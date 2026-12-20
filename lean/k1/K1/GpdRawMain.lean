@@ -219,7 +219,7 @@ theorem loop_collapse : Collapse loops.raw oneLoop (erase oneLoop) := by
     | 2 => exact .inl .unit
     | i+3 => exact .inr rfl
 
-private theorem double_path (h : HasType bare loops.raw f kGoal) :
+theorem double_path (h : HasType bare loops.raw f kGoal) :
     ∃ C a, Whnf bare (inst (erase oneLoop) f) (.Refl C a) ∧ Raw.path a := by
   have d : Domain oneLoop (.Var 2) Space.circle := .var (c := Space.circleCode 0) rfl
   have a : Value oneLoop (.Var 1) Space.circle Space.pt := .var rfl

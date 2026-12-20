@@ -32,14 +32,14 @@ private theorem Collapse.inert (e : Collapse G σ ρ) (i : Nat) :
     cases s <;> cases h
   · rw [s] at h; cases h
 
-private def Progress (ρ : Env) (f : Expr) := (∃ g, Step bare f g) ∨ Frozen ρ f
+def Progress (ρ : Env) (f : Expr) := (∃ g, Step bare f g) ∨ Frozen ρ f
 
 private theorem Progress.lift {F : Expr → Expr} (h : Progress ρ f)
     (step : ∀ {a b}, Step bare a b → Step bare (F a) (F b))
     (block : ∀ {a}, Frozen ρ a → Frozen ρ (F a)) : Progress ρ (F f) :=
   h.imp (fun ⟨_,s⟩ => ⟨_,step s⟩) block
 
-private theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
+theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     (eq : inst ρ f = t) : Progress ρ f := by
   have orig := s
   induction s generalizing f <;> cases f <;>
