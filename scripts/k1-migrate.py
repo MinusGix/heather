@@ -12,6 +12,7 @@ import tempfile
 TRIVIA = re.compile(
     r"//[^\n]*|/\*.*?(?:\*/|\Z)"
     r'|"(?:\\[^\n]|[^"\\\n])*(?:"|(?=\n|\Z))'
+    r"|(?<![\w'])b'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|[^\n])|[^'\\\n])'"
     r"|(?<![\w'])'(?:\\[^\n]|[^'\\\n])*(?:'|(?=\n|\Z))", re.S)
 WORDS = """let have record inductive while for mut mutual calc by class instance
     codata owned runtime generate register designation datarepr partial meta
@@ -531,6 +532,10 @@ def diagnostics(path, hits):
 
 
 def self_test():
+    # A quote in a byte literal must not mask the next binding.
+    assert convert("""let c = b'"'; let n = 1;""")[0] == """let c := b'"'; let n := 1;"""
+
+    assert convert("let x = b'; let n = 1;")[0] == "let x := b'; let n := 1;"
     unchanged = [
         "fn f<A>({x: A}, a, b: Nat) -> A { x }",
         "have h: a = b := proof;",

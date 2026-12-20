@@ -48,6 +48,14 @@ back their annotations together with their arena nodes.
 | `match <- action { ... }` | `Match` with a binding annotation. Nested pulls in arguments use a unary call headed by the arrow. |
 | `calc { x = y := p, <= z := q }` | A call headed by `calc` with an initial term and alternating relation-labelled endpoints and proofs. Each endpoint occurs once. |
 
+The converted test, language and native directories also use generator
+calls with positional and named arguments, generator prefixes, record
+extensions and patterns, named tuple results, ownership views, ranges,
+loop invariants, proof statements and quoted code. Their annotations live
+in the non-exhaustive `Surface` table. For example, a generator with
+multiple arguments retains a full call in the axiom's expression slot.
+A single positional target keeps the original `Generate` representation.
+
 These are syntax and formatting conventions. Typeclass search, section
 generalization, tactic registration and termination checking remain the
 responsibility of later stages. A consumer that requires core input can
@@ -59,8 +67,10 @@ inspect `Ast::syntax` before elaboration.
 entry. Both allow a trailing comma. Names begin with a Unicode alphabetic
 character or underscore and continue with alphanumerics, underscores or
 apostrophes. A lone underscore is a hole. Keywords include the literal
-words below plus reserved `where`. `have`, `with` and `generalizing` are contextual. Numbers are unsigned decimal, hexadecimal (`0x`), binary (`0b`) or octal
-(`0o`), with optional underscores between digits. Strings retain their quotes and escapes, with backslash quoting
+words below plus contextual `where`. `have`, `with` and `generalizing` are contextual. Numbers are unsigned decimal, hexadecimal (`0x`), binary (`0b`) or octal
+(`0o`), with optional underscores between digits. Width suffixes such as
+`u8`, decimal and hexadecimal exponents, and byte literals retain their
+spelling. Strings retain their quotes and escapes, with backslash quoting
 the next character. Raw line breaks end a malformed string. Whitespace
 and `//` line comments separate tokens. Newlines otherwise have no role.
 
@@ -196,8 +206,10 @@ excluded. Throughput uses decimal MB and each input's actual byte length.
   denote a constructor or a binder.
 - Spans are half-open UTF-8 byte ranges. Sources must fit in a u32.
   Calls, operators, levels and parentheses use an explicit stack. Other
-  recursive forms share a limit of 64 active expression, block and pattern
-  entries. Crossing the limit produces a recoverable diagnostic.
+  recursive forms share a budget of 112 active frames including namespaces,
+  expressions, blocks and patterns. Recursive prefix parsing costs an extra
+  frame. Compact binds reserve space for the typed continuation they print.
+  Crossing the limit produces a recoverable diagnostic.
 - A bad declaration loses its nodes. Its tokens and any interned spellings
   remain. File-level recovery resumes at the next declaration keyword.
   Namespace recovery skips braces belonging to a failed item. If no closing

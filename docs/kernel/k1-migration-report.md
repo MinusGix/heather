@@ -1,5 +1,162 @@
 # Legacy Heather to K1 migration yield
 
+## Whole-library syntax and formatting
+
+All **1,816 of 1,816** converted files passed the four CLI stages, up from
+**1,518 of 1,816** at `8b2f1bfb7` (83.59% → 100%). All 298 baseline
+failures occurred on the first parse. Every file that parsed also passed
+formatting, reparsing and `fmt --check` in both runs. No failing files remain.
+A second conversion was byte-identical for all 1,816 files in each run.
+
+| Converted input | Files | Parse | Format | Reparse | `fmt --check` |
+|---|---:|---:|---:|---:|---:|
+| `lib/_tests` | 766 | 584 → 766 | 584 → 766 | 584 → 766 | 584 → 766 |
+| `lib/native` | 367 | 285 → 367 | 285 → 367 | 285 → 367 | 285 → 367 |
+| `lib/lang` | 182 | 149 → 182 | 149 → 182 | 149 → 182 | 149 → 182 |
+| `lib/kernel_model/` | 3 | 2 → 3 | 2 → 3 | 2 → 3 | 2 → 3 |
+| `lib/kernel_model.hthr` | 1 | 1 → 1 | 1 → 1 | 1 → 1 | 1 → 1 |
+| `lib/std` | 423 | 423 → 423 | 423 → 423 | 423 → 423 | 423 → 423 |
+| `lib/c0` | 74 | 74 → 74 | 74 → 74 | 74 → 74 | 74 → 74 |
+| **Total** | **1,816** | **1,518 → 1,816** | **1,518 → 1,816** | **1,518 → 1,816** | **1,518 → 1,816** |
+
+The sweep includes negative fixtures. It measures syntax acceptance and
+formatter stability only. It makes no claims about elaboration, kernel
+checking or semantic equivalence. There was no `lib/examples` input in
+this checkout.
+
+Of the 90 `expected declaration, found Ident` failures, 57 began with
+`runtime` and 19 with `laid`. Other large groups included generators with
+string and named arguments, `..` ranges, and contextual proof statements.
+Later errors in those files exposed ownership views, named results,
+record patterns, proof statements and quoted code. The parser keeps
+these distinctions in the existing arenas and sparse `Ast::syntax`
+annotations. The converter now masks quoted byte characters so that a
+double quote inside one cannot hide a later binding on the same line.
+
+The Pratt parser separates operand parsing and frame reduction to reduce
+native stack use. A bounded nesting budget of 112 covers the longest
+converted continuations and nested matches. Deep malformed inputs still
+produce a recoverable error.
+
+### Verification
+
+All 79 regular tests passed, including eight new regression tests and the
+existing doctest. The ignored release benchmark passed separately. Clippy
+reported no warnings across all syntax targets. The arena elaborator, module
+loader and CLI passed `cargo check --tests`. The converter self-test passed.
+
+The table shows median throughput across three isolated runs of the
+release `angle_cost` benchmark on the same machine, in decimal MB/s.
+Adjacent-angle throughput was slightly below the 30 MB/s target.
+
+| 50,000 declarations | `8b2f1bfb7` | Updated | Change |
+|---|---:|---:|---:|
+| Parentheses and explicit `::<…>` | 31.313 | 31.121 | −0.192 |
+| Adjacent `<…>` | 29.765 | 28.599 | −1.166 |
+
+### Baseline first errors
+
+Each file contributes once, by its first diagnostic and top-level directory.
+The 54 distinct messages below omit the path, line, column and source excerpt.
+
+| First parse error | `_tests` | `native` | `lang` | `kernel_model` | Total |
+|---|---:|---:|---:|---:|---:|
+| `` expected declaration, found Ident `` | 65 | 19 | 5 | 1 | 90 |
+| `` expected identifier, found Str `` | 17 | 16 | 1 | 0 | 34 |
+| `` expected field, found Dot `` | 17 | 2 | 2 | 0 | 21 |
+| `` expected ; or }, found Ident `` | 4 | 14 | 2 | 0 | 20 |
+| `` expected ;, found LBrace `` | 2 | 2 | 13 | 0 | 17 |
+| `` expected ), found Ident `` | 8 | 3 | 5 | 0 | 16 |
+| `` expected expression, found Invalid `` | 12 | 0 | 0 | 0 | 12 |
+| `` expected ), found Assign `` | 2 | 4 | 0 | 0 | 6 |
+| `` expected -> after dependent binder, found LBrace `` | 5 | 0 | 1 | 0 | 6 |
+| `` expected ; or }, found LBrace `` | 4 | 1 | 0 | 0 | 5 |
+| `` expected { after induction target, found Semi `` | 5 | 0 | 0 | 0 | 5 |
+| `` expected {, found Ident `` | 5 | 0 | 0 | 0 | 5 |
+| `` expected :, found Assign `` | 4 | 0 | 0 | 0 | 4 |
+| `` expected ;, found Assign `` | 1 | 1 | 1 | 0 | 3 |
+| `` expected => after lambda parameters, found By `` | 0 | 2 | 1 | 0 | 3 |
+| `` expected shared parameter type after `:`, found Ident `` | 3 | 0 | 0 | 0 | 3 |
+| `` expected ), found LParen `` | 2 | 0 | 0 | 0 | 2 |
+| `` expected expression, found Assign `` | 2 | 0 | 0 | 0 | 2 |
+| `` expected identifier, found Dot `` | 2 | 0 | 0 | 0 | 2 |
+| `` expected identifier, found Theorem `` | 0 | 2 | 0 | 0 | 2 |
+| `` expected pattern, found By `` | 0 | 2 | 0 | 0 | 2 |
+| `` expected pattern, found Var `` | 0 | 2 | 0 | 0 | 2 |
+| `` expected shallower nesting, found Ident `` | 0 | 1 | 1 | 0 | 2 |
+| `` expected shared parameter type after `:`, found RParen `` | 2 | 0 | 0 | 0 | 2 |
+| `` expected {, found Comma `` | 2 | 0 | 0 | 0 | 2 |
+| `` expected \|, found Ident `` | 2 | 0 | 0 | 0 | 2 |
+| `` expected ), found By `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected ), found Colon `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected ->, found Ident `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected :=, found Comma `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected ; or }, found Invalid `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected ;, found Ident `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected ;, found RBrace `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected =>, found Gt `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected =>, found LBrace `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected ], found Assign `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected ], found Ident `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected comma or closing delimiter, found Str `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected declaration after modifier, found Ident `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected expression, found Dot `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected expression, found Le `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected expression, found Lt `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected expression, found RAngle `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected identifier, found Fn `` | 0 | 0 | 1 | 0 | 1 |
+| `` expected identifier, found Inductive `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected identifier, found LAngle `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected identifier, found Nat `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected identifier, found Pipe `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected identifier, found Plus `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected identifier, found Pub `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected identifier, found RAngle `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected identifier, found Where `` | 0 | 1 | 0 | 0 | 1 |
+| `` expected pattern, found LBracket `` | 1 | 0 | 0 | 0 | 1 |
+| `` expected {, found Str `` | 1 | 0 | 0 | 0 | 1 |
+| **Total** | **182** | **82** | **33** | **1** | **298** |
+
+### Reproduce the four stages
+
+Run from the repository root at each revision. Only the temporary
+directory receives converted and formatted inputs.
+
+```bash
+cargo build --release -p heather-k1-cli
+python3 scripts/k1-migrate.py --self-test
+python3 - <<'SWEEP'
+from collections import Counter
+from pathlib import Path
+from runpy import run_path
+from subprocess import run
+from tempfile import TemporaryDirectory
+
+convert = run_path("scripts/k1-migrate.py")["convert"]
+files = sorted(Path("lib").rglob("*.hthr"))
+assert len(files) == 1816
+passed, failures = Counter(), Counter()
+with TemporaryDirectory() as tmp:
+    src, fmt = (Path(tmp) / name for name in ("input.hthr", "formatted.hthr"))
+    for file in files:
+        first = convert(file.read_bytes().decode())[0].encode()
+        assert convert(first.decode())[0].encode() == first, file
+        src.write_bytes(first)
+        stages = [("parse", src), ("fmt", src), ("parse", fmt), ("fmt", fmt, "--check")]
+        for i, args in enumerate(stages):
+            r = run(["target/release/heather-k1", *args], capture_output=True)
+            if r.returncode:
+                error = r.stderr.decode().partition("error: ")[2].splitlines()
+                failures[i, file.parts[1], error[0] if error else r.returncode] += 1
+                print(file, r.stderr.decode())
+                break
+            if i == 1:
+                fmt.write_bytes(r.stdout)
+            passed[i] += 1
+print(passed, failures)
+SWEEP
+```
+
 ## FQ Part A round trips
 
 On the changes based on `0409cc03da20` (including FP `f6c22e28f`), all

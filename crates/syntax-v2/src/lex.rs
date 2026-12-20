@@ -42,6 +42,7 @@ fn character(chars: &mut std::str::Chars<'_>) -> bool {
     match rest.next() {
         Some('\\') => match rest.next() {
             Some('n' | 'r' | 't' | '0' | '\\' | '\'' | '"') => {}
+            Some('x') if (0..2).all(|_| rest.next().is_some_and(|c| c.is_ascii_hexdigit())) => {}
             Some('u') if take(&mut rest, '{') => {
                 let mut code = 0;
                 for i in 0..=6 {
@@ -63,13 +64,25 @@ fn character(chars: &mut std::str::Chars<'_>) -> bool {
     true
 }
 
+fn string(chars: &mut std::str::Chars<'_>) -> Kind {
+    let mut escaped = false;
+    loop {
+        match chars.next() {
+            None | Some('\n' | '\r') => break Invalid,
+            Some('"') if !escaped => break Str,
+            Some(c) => escaped = !escaped && c == '\\',
+        }
+    }
+}
+
 /// Skips whitespace and line comments. Invalid input stays in the token
 /// stream so ordinary declaration recovery also handles lexical errors.
 /// Sources must fit in a u32 byte offset.
 pub fn lex(source: &str) -> Vec<Token> {
     assert!(u32::try_from(source.len()).is_ok(), "source exceeds 4 GiB - 1");
     // Cap speculative allocation for long comments and literals.
-    let mut tokens = Vec::with_capacity((source.len() / 2).min(1 << 18) + 1);
+    const INITIAL_CAP: usize = 1 << 18;
+    let mut tokens = Vec::with_capacity((source.len() / 2).min(INITIAL_CAP) + 1);
     let mut chars = source.chars();
     let offset = |rest: &str| (source.len() - rest.len()) as u32;
     while let Some(c) = chars.next() {
@@ -82,10 +95,30 @@ pub fn lex(source: &str) -> Vec<Token> {
                 }
                 continue;
             }
+            // A trailing apostrophe is also legal in an identifier (b').
+            'b' if chars.as_str().starts_with('\'') && {
+                let mut literal = chars.clone();
+                literal.next();
+                let valid = character(&mut literal);
+                if valid { chars = literal; }
+                valid
+            } => Str,
+            'b' if take(&mut chars, '"') => string(&mut chars),
             c if c.is_alphabetic() || c == '_' => {
-                chars = chars.as_str().trim_start_matches(|c: char| {
-                    c.is_alphanumeric() || c == '_' || c == '\''
-                }).chars();
+                let rest = chars.as_str();
+                let mut i = 0;
+                while let Some(&byte) = rest.as_bytes().get(i) {
+                    if byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\'') {
+                        i += 1;
+                    } else if byte.is_ascii() {
+                        break;
+                    } else {
+                        let ch = rest[i..].chars().next().unwrap();
+                        if !ch.is_alphanumeric() { break; }
+                        i += ch.len_utf8();
+                    }
+                }
+                chars = rest[i..].chars();
                 word(&source[start as usize..offset(chars.as_str()) as usize])
             }
             '0'..='9' => {
@@ -100,7 +133,26 @@ pub fn lex(source: &str) -> Vec<Token> {
                 // prefixed literals together for declaration recovery.
                 let mut digit = radix == 10;
                 let mut valid = true;
+                let mut fraction = false;
                 while let Some(&b) = chars.as_str().as_bytes().first() {
+                    if b == b'.' && digit && !fraction && matches!(radix, 10 | 16)
+                        && chars.as_str().as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+                        chars.next();
+                        fraction = true;
+                        digit = false;
+                        continue;
+                    }
+                    let exponent = matches!((radix, b), (10, b'e' | b'E') | (16, b'p' | b'P'));
+                    let width = !fraction && matches!(b, b'u' | b'i');
+                    if digit && (exponent || width) {
+                        let tail = &chars.as_str()[1..];
+                        let digits = if exponent { tail.strip_prefix(['+', '-']).unwrap_or(tail) } else { tail };
+                        let rest = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+                        if rest.len() < digits.len() && !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                            chars = rest.chars();
+                            break;
+                        }
+                    }
                     if b == b'_' {
                         valid &= digit;
                         digit = false;
@@ -113,16 +165,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                 if valid && digit { Nat } else { Invalid }
             }
             '\'' if character(&mut chars) => Str,
-            '"' => {
-                let mut escaped = false;
-                loop {
-                    match chars.next() {
-                        None | Some('\n' | '\r') => break Invalid,
-                        Some('"') if !escaped => break Str,
-                        Some(c) => escaped = !escaped && c == '\\',
-                    }
-                }
-            }
+            '"' => string(&mut chars),
             ':' if take(&mut chars, '=') => Define,
             ':' if take(&mut chars, ':') => Scope,
             '-' if take(&mut chars, '>') => Arrow,
@@ -145,6 +188,14 @@ pub fn lex(source: &str) -> Vec<Token> {
             '*' => Star, '/' => Slash, '%' => Percent, '!' => Bang,
             _ => Invalid,
         };
+        // Once a large file fills the initial allocation, estimate the
+        // remaining tokens from the density seen so far. Long comments and
+        // literals alone never trigger this reservation.
+        if tokens.len() == INITIAL_CAP + 1 && tokens.len() == tokens.capacity() {
+            let consumed = source.len() - chars.as_str().len();
+            let estimate = chars.as_str().len().saturating_mul(tokens.len()) / consumed;
+            tokens.reserve((estimate + estimate / 8).min(1 << 21));
+        }
         tokens.push(Node { kind, span: Span { start, end: offset(chars.as_str()) } });
     }
     let end = source.len() as u32;
