@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 /// Context domains run outermost first, each relative to the previous
 /// domains. Goal, arguments and result use de Bruijn indices in that context.
-/// Registered calls require an axiom-free prefix. Native callbacks are
+/// Returned proofs must be axiom-free. Native callbacks are
 /// untrusted for proof validity but still run in process. Use TacRunner to
 /// execute fuel-bounded Heather programs.
 pub trait TacticProducer {
@@ -43,18 +43,16 @@ impl Elab<'_, '_> {
         }
         let mut host = tac_host::TacHost {
             inputs: &inputs, goal: self.kernel_term(goal)?, domains: self.domains()?, module: self.module,
-            levels: self.a.levels.tactic_params(), trail: vec![], remaining: Some(64),
+            levels: self.a.levels.tactic_params(), trail: vec![], checked: None, remaining: Some(64),
         };
-        // The conversion prefix erases opaque bodies. Inspect the original
-        // publications to exclude assumptions, including indirect dependencies.
-        ensure(!self.module.derivations.pending.iter().any(|d|
-            matches!(d, Checked::Term(t) if matches!(t.decl, Decl::Axiom(_)))),
-            "producer requires an axiom-free prefix")?;
         let proof = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
             producer.run(&mut host, &inputs)))
             .map_err(|_| tactics::err("tactic producer panicked"))?.map_err(tactics::err)?;
+        self.module.check_assumptions(&proof)?;
         let term = self.a.proof(self.module, &proof, &mut Default::default(), d)?;
-        host.check(proof).map_err(|e| Error::kernel(e, "K1 rejected declaration"))?;
+        if host.checked.as_ref() != Some(&proof) {
+            host.check(proof).map_err(|e| Error::kernel(e, "K1 rejected declaration"))?;
+        }
         ensure(host.remaining.is_some(), "producer exhausted host fuel")?;
         // Keep the exact obligation in the declaration even inside a larger
         // proof. K1 checks this application before committing its checkpoint.
@@ -64,7 +62,24 @@ impl Elab<'_, '_> {
     }
 }
 
-use heather_k1_tactics::live::{Host, TacRunner};
+use heather_k1_tactics::live::{CompiledTacticLib, Host, TacRunner};
+
+impl Module {
+    fn check_assumptions(&self, proof: &Expr) -> Result<()> {
+        let batch = &self.derivations.pending;
+        let state = self.tactics.as_ref().unwrap();
+        let mut deps = state.assumptions.borrow_mut();
+        let new = &batch[deps.blocks()..];
+        if !deps.has_assumptions() && !new.iter().any(|d|
+            matches!(d, Checked::Term(t) if matches!(t.decl, Decl::Axiom(_)))) {
+            deps.clean_prefix(batch.len(), self.count)?;
+            return Ok(())
+        }
+        let pending = self.reference_batch(deps.slots(), new)?;
+        deps.extend(&state.env, pending)?;
+        ensure(!deps.uses(proof), "producer proof must be axiom-free")
+    }
+}
 use tac_host::{Mark, TacHost};
 
 impl TacticProducer for TacRunner {
@@ -74,12 +89,12 @@ impl TacticProducer for TacRunner {
         let goal = &snap.view(snap.goal).ok_or("missing goal")?.term;
         let args = snap.args.iter().map(|&id| snap.view(id).map(|v| v.term.clone()))
             .collect::<Option<Vec<_>>>().ok_or("argument cut from snapshot")?;
-        self.run(&mut Live(host, None), goal, &args)
+        self.run(&mut Live(host), goal, &args)
     }
 }
 
-// Lazy disposable evaluator. Never lend producers the publication arena.
-struct Live<'a, 'b>(&'a mut TacHost<'b>, Option<k1_arena::Arena>);
+// Module-local checked replica. Never lend producers the publication arena.
+struct Live<'a, 'b>(&'a mut TacHost<'b>);
 impl Host for Live<'_, '_> {
     type Mark = Mark;
     fn global(&self, name: &str) -> Option<u32> { self.0.global(name) }
@@ -88,24 +103,34 @@ impl Host for Live<'_, '_> {
     }
     fn reduce(&mut self, term: &Expr, fuel: u64) -> k::Result<Expr> {
         self.0.request()?;
-        if self.1.is_none() {
-            let mut db = k1_arena::Arena::new(true);
-            let m = self.0.module;
-            let mut id = 0;
-            while id < m.count as u32 {
-                id = omega::replay(&mut db, &m.entry(id)?)?;
-            }
-            for d in &m.tactics.as_ref().unwrap().pending { omega::replay(&mut db, d)?; }
-            self.1 = Some(db);
-        }
-        let db = self.1.as_mut().unwrap();
-        let ctx = self.0.domains().iter().map(|d| db.import(d)).collect::<k::Result<Vec<_>>>()?;
-        let e = db.import(term)?;
-        db.whnf_in(self.0.levels, &ctx, e, fuel.min(GAS))
+        let m = self.0.module;
+        let state = m.tactics.as_ref().unwrap();
+        // Provisional arithmetic can roll back and reuse global IDs.
+        let mut temporary = None;
+        let mut cached = state.live.borrow_mut();
+        let slot = if state.pending.is_empty() { &mut *cached } else { &mut temporary };
+        let lib = slot.get_or_insert_with(|| CompiledTacticLib::new(k1_arena::Arena::new(true)));
+        let db = lib.sync(m.count, |db, id| omega::replay(db, &m.entry(id)?))?;
+        for d in &state.pending { omega::replay(db, d)?; }
+        let cp = db.checkpoint();
+        let result = (|| {
+            let ctx = self.0.domains().iter().map(|d| db.import(d)).collect::<k::Result<Vec<_>>>()?;
+            let e = db.import(term)?;
+            db.whnf_in(self.0.levels, &ctx, e, fuel.min(GAS))
+        })();
+        db.rewind(cp)?;
+        result
     }
     fn mark(&self) -> Mark { self.0.mark() }
     fn restore(&mut self, m: Mark) { self.0.restore(m) }
     fn assign(&mut self, i: u32, e: Expr) -> bool { self.0.assign(i, e) }
     fn get(&self, i: u32) -> Option<&Expr> { self.0.get(i) }
-    fn quote(&mut self, e: Expr) -> k::Result<Expr> { self.0.quote(e) }
+    fn quote(&mut self, e: Expr) -> k::Result<Expr> {
+        // Checked WHNF infers the entire application before beta reduction.
+        // Discard the result so even large proof values need no export.
+        let check = k::Node::Lam(self.0.goal.clone(), k::Node::Zero.expr()).expr().app(e.clone());
+        self.reduce(&check, GAS)?;
+        self.0.checked = Some(e.clone());
+        Ok(e)
+    }
 }

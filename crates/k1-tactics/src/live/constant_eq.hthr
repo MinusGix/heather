@@ -1,0 +1,13 @@
+// Load after cutsat_cert. A constant equality row has no variables.
+// Transporting checker success along c == 0 would make zero nonzero.
+fn cs_constant_db(c: Int) -> NatMap<CAtom> {
+    db_set(vacant(), 0, CEq(MkCPoly(Nil, c)))
+}
+fn cs_constant_check(c: Int) -> Bool {
+    check_proof(cs_constant_db(c), PFalseEq(0))
+}
+theorem cs_nonzero(c: Int, ok: cs_constant_check(c) == True): c == OfNat(0) -> Empty {
+    |h: c == OfNat(0)| impossible(
+        trans(cs_constant_check(OfNat(0)), cs_constant_check(c), True,
+            cong(cs_constant_check, OfNat(0), c, sym(c, OfNat(0), h)), ok))
+}

@@ -322,6 +322,13 @@ impl Simp<'_> {
     /// Coefficients use repeated summands. More than 48 factors per expanded side (including units)
     /// returns Fuel and different normal forms return Mismatch.
     pub fn nat_ring(&self, goal: &Expr, laws: &NatLemmas) -> Result<Expr> {
+        let proof = self.nat_ring_candidate(goal, laws)?;
+        self.check(goal.clone(), proof.clone())?;
+        Ok(proof)
+    }
+
+    // Live submission checks the candidate against the original target in the arena.
+    pub(crate) fn nat_ring_candidate(&self, goal: &Expr, laws: &NatLemmas) -> Result<Expr> {
         let Id(t, x, y) = &**goal else {
             return Err(Error::Expected("Id"));
         };
@@ -340,8 +347,6 @@ impl Simp<'_> {
         if a.rhs != b.rhs {
             return Err(Error::Mismatch);
         }
-        let proof = a.then(b.reverse()?)?.proof;
-        self.check(goal.clone(), proof.clone())?;
-        Ok(proof)
+        Ok(a.then(b.reverse()?)?.proof)
     }
 }

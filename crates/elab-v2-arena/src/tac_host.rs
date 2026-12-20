@@ -13,6 +13,7 @@ pub struct TacHost<'a> {
     pub(super) domains: Vec<Expr>,
     pub(super) levels: u16,
     pub(super) trail: Vec<(u32, Expr)>,
+    pub(super) checked: Option<Expr>,
     pub(super) remaining: Option<usize>,
 }
 
