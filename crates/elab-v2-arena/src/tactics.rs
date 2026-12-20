@@ -18,7 +18,44 @@ pub(super) fn constant(e: &E) -> Option<u32> {
     if let Const(i, _) = **e.spine().0 { Some(i) } else { None }
 }
 
+pub(super) fn tactic_name(name: &str) -> Option<&'static str> {
+    match name {
+        "calc" => Some("calc"),
+        "linarith_chain" => Some("linarith_chain"),
+        "expose" => Some("expose"),
+        "unfold_eq" => Some("unfold_eq"),
+        "ext_pi" => Some("ext_pi"),
+        "ext_sigma" => Some("ext_sigma"),
+        "omega" => Some("omega"),
+        "rw" => Some("rw"),
+        "rw_then" => Some("rw_then"),
+        "rewrite" => Some("rewrite"),
+        "simp" => Some("simp"),
+        "finite_cases" => Some("finite_cases"),
+        "rewrite_exact" => Some("rewrite_exact"),
+        "frame" => Some("frame"),
+        "chain_eq" => Some("chain_eq"),
+        "congr_args" => Some("congr_args"),
+        "nat_ring" => Some("nat_ring"),
+        _ => None,
+    }
+}
+
+pub(super) fn is_tactic(name: &str) -> bool {
+    tactic_name(name).is_some()
+}
+
 impl Elab<'_, '_> {
+    #[cold]
+    pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
+            return Err(err("tactic needs a synchronized kernel context"))
+        }
+        self.resolve()?;
+        let proof = self.tactic(name, goal, args, d)?;
+        self.a.proof(self.module, &proof, &mut Default::default(), d)
+    }
+
     #[cold]
     pub(super) fn by(&mut self, block: Index, goal: Local, d: usize) -> Result<Local> {
         let call = match &self.ast[block].kind {
@@ -35,12 +72,7 @@ impl Elab<'_, '_> {
         let name = self.ast[n.kind];
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
-        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
-            return Err(err("tactic needs a synchronized kernel context"))
-        }
-        self.resolve()?;
-        let proof = self.tactic(name, goal, args, d)?;
-        self.a.proof(self.module, &proof, &mut Default::default(), d)
+        self.by_call(name, args, goal, d)
     }
 
     fn state(&self) -> &super::omega::State { self.module.tactics.as_ref().unwrap() }
@@ -110,7 +142,12 @@ impl Elab<'_, '_> {
         } else { Ok(term) }
     }
     fn tactic(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
-        if let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
+        let surface_calc = name == "calc"
+            && args.len() >= 3
+            && (args.len() - 1).is_multiple_of(2)
+            && args[0].kind.name.is_none()
+            && args[1..].as_chunks::<2>().0.iter().all(|[r, p]| r.kind.name.is_some() && p.kind.name.is_none());
+        if !surface_calc && let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
         if matches!(name,"calc"|"linarith_chain") {
@@ -336,11 +373,31 @@ impl Elab<'_, '_> {
         let mut terms = vec![];
         let mut relations = vec![];
         let mut weights = vec![];
+        let surface_calc = name == "calc"
+            && args.len() >= 3
+            && (args.len() - 1).is_multiple_of(2)
+            && args[0].kind.name.is_none()
+            && args[1..].as_chunks::<2>().0.iter().all(|[r, p]| r.kind.name.is_some() && p.kind.name.is_none());
         let steps = if name=="calc" {
             let (first,rest) = args.split_first().ok_or_else(||err("expected calc(start, steps...)"))?;
             terms.push(self.rule(first.kind.value,d)?.0);
             rest
         } else { args };
+        if surface_calc {
+            for [rhs, proof] in steps.as_chunks::<2>().0 {
+                let op = rhs.kind.name.unwrap();
+                relations.push(match self.ast[op.kind] {
+                    "=" | "==" => CalcRel::Eq,
+                    "<=" | "≤" => CalcRel::Le,
+                    "<" => CalcRel::Lt,
+                    other => return Err(err(format!("unsupported calc relation `{other}` (expected =, ==, <= or <)")).at(op.span)),
+                });
+                terms.push(self.rule(rhs.kind.value, d)?.0);
+                let (term, ty) = self.rule(proof.kind.value, d)?;
+                self.check_calc_order(&ty).map_err(|e| e.at(proof.span))?;
+                terms.push(term);
+            }
+        } else {
         for step in steps {
             let parts = match &self.ast[step.kind.value].kind {
                 X::Tuple(xs) => xs.as_slice(),
@@ -369,6 +426,7 @@ impl Elab<'_, '_> {
             let (term,ty) = self.rule(proof,d)?;
             self.check_calc_order(&ty).map_err(|e|e.at(step.span))?;
             terms.push(term);
+        }
         }
         let goal = self.kernel_term(expected)?;
         self.check_calc_order(&goal)?;

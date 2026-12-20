@@ -131,6 +131,11 @@ impl Elab<'_, '_> {
                     }
                     global = Some(id);
                     self.global(id, levels)?
+                } else if call && p.len() == 1 && tactics::is_tactic(&name) {
+                    return Err(Box::new(Error {
+                        message: format!("tactic `{name}` requires an expected type (e.g. `let h: P = {name}();`)"),
+                        .."tactic requires expected type".into()
+                    }).at(head_span));
                 } else {
                     ensure(!named && types.is_empty(), "unexpected primitive arguments")?;
                     return self.primitive(&name, args, levels, d)

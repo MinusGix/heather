@@ -1,7 +1,7 @@
 //! Discriminate on class and rigid argument heads. Unknown heads on
 //! either side broaden the search. Always recheck under a solver mark.
 use super::*;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashSet};
 
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) enum Head {
@@ -19,10 +19,15 @@ struct Branch {
 #[derive(Default)]
 pub(super) struct Trie {
     nodes: Vec<Branch>,
-    entries: Vec<(u32, Vec<Mode>)>,
+    // (decl_id, modes, priority, specificity)
+    entries: Vec<(u32, Vec<Mode>, i32, u8)>,
 }
 impl Trie {
     pub fn insert(&mut self, key: Key, id: u32, modes: Vec<Mode>) {
+        self.insert_with_priority(key, id, modes, 0);
+    }
+    pub fn insert_with_priority(&mut self, key: Key, id: u32, modes: Vec<Mode>, priority: i32) {
+        let specificity = key.iter().skip(1).filter(|&&h| h != Head::Any).count() as u8;
         if self.nodes.is_empty() {
             self.nodes.push(Branch::default())
         }
@@ -35,9 +40,9 @@ impl Trie {
             }
         }
         self.nodes[node].entries.push(self.entries.len());
-        self.entries.push((id, modes));
+        self.entries.push((id, modes, priority, specificity));
     }
-    fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>)> {
+    fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
         let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
         let mut next = vec![];
         for h in key {
@@ -55,15 +60,13 @@ impl Trie {
         let mut heap = BinaryHeap::new();
         for i in frontier {
             let entries = &self.nodes[i as usize].entries;
-            if let Some(&last) = entries.last() {
-                heap.push((last, i, entries.len() - 1))
+            for &id in entries {
+                let (_, _, prio, spec) = self.entries[id];
+                heap.push((prio, spec, id));
             }
         }
         std::iter::from_fn(move || {
-            let (id, i, j) = heap.pop()?;
-            if j > 0 {
-                heap.push((self.nodes[i as usize].entries[j - 1], i, j - 1))
-            }
+            let (_, _, id) = heap.pop()?;
             Some(&self.entries[id])
         })
     }
@@ -126,7 +129,9 @@ impl Elab<'_, '_> {
     }
     pub fn resolve(&mut self) -> Result<()> {
         for goal in self.pending.drain(..) {
-            let value = goal.search(self.module, self.a, goal.ty, &mut vec![])?;
+            let mut failed = HashSet::new();
+            let mut hit_cycle = false;
+            let value = goal.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
             self.a.attempt(self.module, goal.hole, value, false)?;
         }
         // Type holes can be solved after leaving the binder that created
@@ -147,10 +152,16 @@ impl Goal {
         a: &mut Arena,
         ty: E,
         path: &mut Vec<(Head, usize)>,
+        failed: &mut HashSet<Key>,
+        hit_cycle: &mut bool,
     ) -> Result<E> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
         let key = a.key(module, ty)?;
+        let memoizable = !key.contains(&Head::Any) && a.is_ground(ty);
+        if memoizable && failed.contains(&key) {
+            return Err("no instance".into());
+        }
         for &i in self.locals.iter().rev() {
             let lift = (self.ctx.len() - i) as u32;
             let t = a.shift(self.ctx[i].1, lift)?;
@@ -161,15 +172,17 @@ impl Goal {
             }
         }
         let weight = a.weight(ty)?;
-        ensure(
-            path.len() < 24 && path.iter().all(|&(h, w)| h != key[0] || weight < w),
-            "non-decreasing instance search",
-        )?;
+        if !(path.len() < 24 && path.iter().all(|&(h, w)| h != key[0] || weight < w)) {
+            *hit_cycle = true;
+            return Err("non-decreasing instance search".into());
+        }
         let parent = (key[0], weight);
-        for (id, modes) in module.instances.candidates(key) {
+        let mut local_cycle = false;
+        for (id, modes, _, _) in module.instances.candidates(key.clone()) {
             a.tick(0)?;
             let mark = a.mark();
             path.push(parent);
+            let mut sub_cycle = false;
             let result: Result<E> = (|| {
                 let ls = a.levels.fresh_args(module.arity(*id))?;
                 let mut x = a.put(Global(*id, ls))?;
@@ -192,7 +205,7 @@ impl Goal {
                 }
                 a.attempt(module, t, ty, false)?;
                 for (hole, dom) in subgoals {
-                    let value = self.search(module, a, dom, path)?;
+                    let value = self.search(module, a, dom, path, failed, &mut sub_cycle)?;
                     a.attempt(module, hole, value, false)?;
                 }
                 ensure(a.solved_since(&mark), "incomplete candidate")?;
@@ -202,7 +215,13 @@ impl Goal {
             if result.is_ok() || result.as_ref().is_err_and(|e| e.is_resource_error()) {
                 return result;
             }
+            local_cycle |= sub_cycle;
             a.rollback(mark);
+        }
+        if local_cycle {
+            *hit_cycle = true;
+        } else if memoizable {
+            failed.insert(key);
         }
         Err("no instance".into())
     }
@@ -226,19 +245,35 @@ mod tests {
             }
         }
         for query in &all {
-            let expected: Vec<_> = all
+            let mut expected: Vec<_> = all
                 .iter()
                 .enumerate()
-                .rev()
                 .filter(|(_, key)| {
                     key.iter()
                         .zip(query)
                         .all(|(&x, &y)| x == Head::Any || y == Head::Any || x == y)
                 })
-                .map(|(i, _)| i as u32)
+                .map(|(i, key)| {
+                    let spec = key.iter().skip(1).filter(|&&h| h != Head::Any).count() as u8;
+                    (0i32, spec, i, i as u32)
+                })
                 .collect();
+            expected.sort_by_key(|b| std::cmp::Reverse((b.0, b.1, b.2)));
+            let expected: Vec<_> = expected.into_iter().map(|x| x.3).collect();
             let actual: Vec<_> = trie.candidates(query.clone()).map(|x| x.0).collect();
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn priority_and_specificity_ordering() {
+        let mut trie = Trie::default();
+        // Generic inserted AFTER specific: specific must still win at equal priority.
+        trie.insert_with_priority(vec![Head::Global(0), Head::Nat], 10, vec![], 0);
+        trie.insert_with_priority(vec![Head::Global(0), Head::Any], 20, vec![], 0);
+        // Higher priority wins even when less specific.
+        trie.insert_with_priority(vec![Head::Global(0), Head::Any], 30, vec![], 5);
+        let order: Vec<_> = trie.candidates(vec![Head::Global(0), Head::Nat]).map(|x| x.0).collect();
+        assert_eq!(order, vec![30, 10, 20]);
     }
 }

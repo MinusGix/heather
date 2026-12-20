@@ -79,6 +79,20 @@ macro_rules! nodes {
                 memo.insert(ptr, x);
                 Ok(x)
             }
+            pub fn is_ground(&self, root: ExprId) -> bool {
+                let mut todo = vec![root];
+                let mut seen = std::collections::HashSet::new();
+                while let Some(x) = todo.pop() {
+                    if !seen.insert(x) { continue; }
+                    if seen.len() > 4096 { return false; }
+                    match self.get(x) {
+                        Meta(_) => return false,
+                        Var(_) | Lit(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
+                        $($tag($($x),+) => { $(todo.push($x);)+ })*
+                    }
+                }
+                true
+            }
         }
         impl Node {
             pub fn tag(self) -> Option<Tag> {

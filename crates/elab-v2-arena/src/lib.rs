@@ -588,9 +588,14 @@ impl Elab<'_, '_> {
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
             }
-            X::Call(h, args) if !self.module.constructors.is_empty() => {
-                if let Some(x) = self.expected_constructor(*h, args, t, d + 1)? {
+            X::Call(h, args) => {
+                if !self.module.constructors.is_empty()
+                    && let Some(x) = self.expected_constructor(*h, args, t, d + 1)?
+                {
                     return Ok(x);
+                }
+                if let Some(name) = self.unbound_tactic(*h) {
+                    return self.by_call(name, args, t, d + 1);
                 }
             }
             X::Corec {
@@ -780,6 +785,19 @@ impl Elab<'_, '_> {
             && !self.lets.iter().any(|l| l.0 == Some(head.kind))
             && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
             && self.module.lookup(name).is_none()
+    }
+    fn unbound_tactic(&self, i: Index) -> Option<&'static str> {
+        let X::Path(path) = &self.ast[i].kind else { return None };
+        let [head] = path.as_slice() else { return None };
+        let name = tactics::tactic_name(self.ast[head.kind])?;
+        if self.local(head.kind).is_some()
+            || self.lets.iter().any(|l| l.0 == Some(head.kind))
+            || (self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
+            || self.module.lookup(name).is_some()
+        {
+            return None;
+        }
+        Some(name)
     }
 
     fn name(&self, i: Index) -> Option<&str> {

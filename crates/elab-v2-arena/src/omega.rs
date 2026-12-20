@@ -210,7 +210,25 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     let mut requested = (false,false);
     let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
     ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
-        let X::By(mut i) = n.kind else { return };
+        let mut i = match n.kind {
+            X::By(i) => i,
+            X::Call(f, _) => {
+                if let X::Path(p) = &ast[f].kind
+                    && p.len() == 1
+                    && tactics::is_tactic(ast[p[0].kind])
+                {
+                    by = true;
+                    match ast[p[0].kind] {
+                        "omega" => requested.0 = true,
+                        "rw_then" | "rewrite" => rewrite = true,
+                        "calc" | "linarith_chain" => requested.1 = true,
+                        _ => {}
+                    }
+                }
+                return;
+            }
+            _ => return,
+        };
         by = true;
         if let X::Block(_,Some(b)) = ast[i].kind { i = b }
         if let X::Call(f,_) = ast[i].kind { i = f }

@@ -1374,7 +1374,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.word() == "calc"
                 && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..])
                 && (context == Context::Statement || matches!(self.ast[TokId(self.pos.0-1)].kind,
-                    FatArrow | LParen | Comma | Assign | Define | Return | Pipe | Turnstile))
+                    LBrace | FatArrow | LParen | Comma | Assign | Define | Return | Pipe | Turnstile))
                 => self.calculation()?,
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("within") => {
                 self.within(start)?
@@ -1949,7 +1949,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             By => {
                 self.bump();
                 if self.kind() == LBrace { Expr::By(self.block()?) }
-                else {
+                else if self.kind() == Ident && self.word() == "calc"
+                    && self.ast[TokId(self.pos.0 + 1)].kind == LBrace
+                    && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize + 1..])
+                {
+                    Expr::By(self.calculation()?)
+                } else {
                     let at = self.start();
                     let name = self.name()?;
                     let f = self.push(at, Expr::Path(vec![name]));

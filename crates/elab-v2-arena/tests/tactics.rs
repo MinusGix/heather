@@ -36,6 +36,39 @@ fn rewriting_a_function_preserves_the_local_argument() {
 }
 
 #[test]
+fn expression_position_tactics_and_calc() {
+    let src = "
+        axiom f: Nat -> Nat;
+        axiom g: Nat -> Nat;
+        theorem inline_simp(p: f == g, x: Nat): f(x) == g(x) = simp(p);
+        theorem inline_omega(n: Nat): n < n + 1 = omega();
+        axiom use_lt: (a: Nat) -> (b: Nat) -> a < b -> a <= b;
+        theorem inline_arg(n: Nat): n <= n + 1 = use_lt(n, n + 1, omega());
+        theorem inline_let(n: Nat): n < n + 1 = { let h: n < n + 1 = omega(); h };
+        theorem shadow_local(omega: Nat -> Nat, x: Nat): Nat = omega(x);
+        theorem expr_calc(a, b, c: Nat, p: a == b, q: b < c): a < c := calc {
+            a = b := p,
+            < c := q,
+        };
+        theorem by_calc_sugar(a, b, c: Nat, p: a <= b, q: b <= c): a <= c = by calc {
+            a <= b := p,
+            <= c := q,
+        };
+    ";
+    let mut decls = vec![];
+    let mut m = Module::default();
+    m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
+    let bytes = wire::encode(&terms(&m, decls)).unwrap();
+    assert!(wire::replay(&bytes, wire::Limits::default()).unwrap().len() >= 10);
+
+    let err = m.extend(&parse_file("theorem missing_goal: Nat = { let h = omega(); 0 };")).unwrap_err();
+    assert!(err.message.contains("requires an expected type"), "{err:?}");
+
+    let err = m.extend(&parse_file("theorem bad_inline(n: Nat): n + 1 < n = omega();")).unwrap_err();
+    assert!(m.lookup("bad_inline").is_none(), "{err:?}");
+}
+
+#[test]
 fn failures_locate_the_call_or_rule_and_preserve_the_prefix() {
     let mut m =
         elaborate("axiom a: Nat; axiom b: Nat; axiom ab: a == b; axiom ba: b == a;").unwrap();
