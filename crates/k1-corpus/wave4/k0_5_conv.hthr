@@ -1,0 +1,117 @@
+// lib/c0/k0_5_conv.hthr
+import k0_5_core;
+
+fn hc_all_ones() → HExpr { HBin(Sub, h_imm(0), h_imm(1)) }
+
+fn hc_if_ok(body: HCmd) → HCmd {
+    HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), body, HNop)
+}
+
+fn hc_is_some_ok(v: Nat) → HExpr {
+    hc_and(hc_eq(hc_ctx_load(7), h_imm(0)),
+        HSelectEq(HBin(Add, HVar(v), h_imm(1)), h_imm(0), h_imm(0), h_imm(1)))
+}
+
+fn hc_is_true_ok(v: Nat) → HExpr {
+    hc_and(hc_eq(hc_ctx_load(7), h_imm(0)),
+        HSelectEq(HVar(v), h_imm(0), h_imm(0), h_imm(1)))
+}
+
+fn hc_spend_fuel(ok_v: Nat) → HCmd {
+    HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+        HIfNz(hc_lt(h_imm(0), hc_ctx_load(8)),
+            hc_seq([
+                hc_ctx_store(8, HBin(Sub, hc_ctx_load(8), h_imm(1))),
+                HSet(ok_v, h_imm(1)),
+            ]),
+            hc_seq([
+                hc_ctx_store(7, h_imm(1)),
+                HSet(ok_v, h_imm(0)),
+            ])),
+        HSet(ok_v, h_imm(0)))
+}
+
+fn hc_depth_enter(ok_v: Nat) → HCmd {
+    HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+        HIfNz(hc_lt(hc_ctx_load(9), hc_ctx_load(10)),
+            hc_seq([
+                hc_ctx_store(9, HBin(Add, hc_ctx_load(9), h_imm(1))),
+                HSet(ok_v, h_imm(1)),
+            ]),
+            hc_seq([
+                hc_ctx_store(7, h_imm(4)),
+                HSet(ok_v, h_imm(0)),
+            ])),
+        HSet(ok_v, h_imm(0)))
+}
+
+fn hc_depth_exit() → HCmd {
+    hc_ctx_store(9, HBin(Sub, hc_ctx_load(9), h_imm(1)))
+}
+
+fn hc_lctx_push(ty_e: HExpr) → HCmd {
+    HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+        HIfNz(hc_lt(hc_ctx_load(13), h_imm(4096)),
+            hc_seq([
+                HStore(HBin(Add, hc_ctx_load(12), HShiftImm(OpShl, hc_ctx_load(13), BitVec::ofNat(3))), ty_e),
+                hc_ctx_store(13, HBin(Add, hc_ctx_load(13), h_imm(1))),
+            ]),
+            hc_ctx_store(7, h_imm(4))),
+        HNop)
+}
+
+fn hc_lctx_pop() → HCmd {
+    hc_ctx_store(13, HBin(Sub, hc_ctx_load(13), h_imm(1)))
+}
+
+fn hc_whnf(dst: Nat, e: HExpr, unfold_delta: Nat) → HCmd {
+    HCall3(dst, LBL_WHNF(), HVar(0), e, h_imm(unfold_delta))
+}
+
+fn hc_same_leaf(dst: Nat, a, b: HExpr) → HCmd {
+    HCall3(dst, LBL_SAME_LEAF(), HVar(0), a, b)
+}
+
+fn hc_eq_ty(dst: Nat, a, b: HExpr) → HCmd {
+    HCall3(dst, LBL_IS_DEF_EQ_TY(), HVar(0), a, b)
+}
+
+fn hc_eq_tm(dst: Nat, a, b, ty: HExpr) → HCmd {
+    HCall4(dst, LBL_IS_DEF_EQ(), HVar(0), a, b, ty)
+}
+
+fn hc_eq_neut(dst: Nat, a, b: HExpr) → HCmd {
+    HCall3(dst, LBL_EQ_NEUTRAL(), HVar(0), a, b)
+}
+
+fn hc_infer(dst: Nat, e: HExpr) → HCmd {
+    HCall2(dst, LBL_INFER(), HVar(0), e)
+}
+
+fn hc_reduce_eq(st_dst, ra_dst, rb_dst: Nat, a, b: HExpr, eta_mode: Nat) → HCmd {
+    hc_seq([
+        HCall4(st_dst, LBL_REDUCE_EQ(), HVar(0), a, b, h_imm(eta_mode)),
+        HSet(ra_dst, hc_ctx_load(26)),
+        HSet(rb_dst, hc_ctx_load(27)),
+    ])
+}
+
+// Eliminator scrutinee arena word index (exact 10 reducible eliminators matching `K0RedCongA`/`K0RedCongB`):
+//   2 = c0: Fst(10), Snd(11), UnsquashEmpty(14), App(15)
+//   4 = c2: J(31), ElimSquash(32), ElimW(33), ElimWf(34)
+//   5 = c3: Case(38), ElimNat(39)
+//   0 = non-eliminator
+fn hc_set_elim_scrut_field(dst_v, tag_v: Nat) → HCmd {
+    hc_seq([
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(10), h_imm(2), h_imm(0))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(11), h_imm(2), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(14), h_imm(2), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(15), h_imm(2), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(31), h_imm(4), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(32), h_imm(4), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(33), h_imm(4), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(34), h_imm(4), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(38), h_imm(5), HVar(dst_v))),
+        HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(39), h_imm(5), HVar(dst_v))),
+    ])
+}

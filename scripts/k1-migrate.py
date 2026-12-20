@@ -113,6 +113,16 @@ def surface_edits(source, code):
     for m in re.finditer(r"\bself(?=\s+\w+(?:\s*,\s*\w+)*\s*:)", code):
         yield m.start(), m.end() + int(source[m.end()] == " "), ""
 
+    # CCApart::watch ends in a Boolean choice. K1 accepts statement if,
+    # but a value-producing tail needs match. Keep both arms to simple
+    # names/calls, and edit only punctuation so comments survive.
+    value = r"\w+(?:\.\w+)*(?:\(\s*(?:\w+(?:\s*,\s*\w+)*)?\s*\))?"
+    choice = (r"(?<=[{;])\s*(if)\s+\w+\.same\(\s*\w+\s*\)\s*({)\s*"
+              + value + r"\s*(})\s*(else)\s*({)\s*" + value + r"\s*}(?=\s*})")
+    for m in re.finditer(choice, code):
+        for i, token in enumerate(("match", "{ True =>", ",", "False", "=>"), 1):
+            yield m.start(i), m.end(i), token
+
     # Inferred binders already parse. Normalize the single typed form.
     for m in re.finditer(r"λ\s*(\()\s*\w+\s*:[^(){};]+?(\))\s*(=>)", code):
         yield m.start(), m.start()+1 + int(source[m.start()+1] == " "), ""
@@ -184,6 +194,11 @@ def convert(source):
         if word in ("let", "have"):
             sep = binding(code, end)
             if sep and sep[0] in ("=", ":=", "<-", "←"):
+                # K1's have requires an annotation. An inferred proof
+                # binding uses let, with the same name and scope.
+                if (word == "have" and sep[0] in ("=", ":=")
+                        and re.fullmatch(r"\s+\w+\s*", code[end:sep.start()])):
+                    edits.append((i, end, "let"))
                 if sep[0] == "=":
                     j = sep.start()
                     before = "" if source[j-1].isspace() else " "
@@ -281,6 +296,8 @@ def self_test():
     unchanged = [
         "fn f<A>({x: A}, a, b: Nat) -> A { x }",
         "have h: a = b := proof;",
+        "{ if l.same(r) { x = y; } else { x = z; }; x }",
+        "{ if l.same(r) { one } else { one.add(r, id) }; tail }",
         "let f := λ have b => have;",
         "{ by omega }", "{ by rw(p) }",
         "theorem same(a: Nat): a = a { Refl() }",
@@ -290,6 +307,10 @@ def self_test():
     ]
     cases = [
         ("theorem same(a: Nat): a == a = refl;", "theorem same(a: Nat): a = a { Refl() }"),
+        ("{ if l.same(r) { one } else { one.add(r, id) } }",
+         "{ match l.same(r) { True => one , False => one.add(r, id) } }"),
+        ("{ if a.same(b) { x } /* keep */ else { y } }",
+         "{ match a.same(b) { True => x , /* keep */ False => y } }"),
         ("{ rewrite(p, refl) }", "{ by rw(p) }"),
         ("fn merge(self a, b: T) → T { a }", "fn merge(a, b: T) → T { a }"),
         ("fn Box::id<A>(self x: Box<A>) → Box<A> { x }",
@@ -308,7 +329,9 @@ def self_test():
         ("have h: Eq<x = y> = pf;", "have h: Eq<x = y> := pf;"),
         ("let x=1;", "let x := 1;"),
         ("have h: (a = b) = pf;", "have h: (a = b) := pf;"),
-        ("have h = by simp;", "have h := by simp;"),
+        ("have h = by simp;", "let h := by simp;"),
+        ("have p = trans(a, b);", "let p := trans(a, b);"),
+        ("have /* note */ h := f(x);", "let /* note */ h := f(x);"),
         ("let x: F(a := b) = a = b;", "let x: F(a := b) := a = b;"),
         ("record R<A> { x: A }", "struct R<A> { x: A }"),
         ("theorem t(): T { have h: T = { let x = y; x }; h }",

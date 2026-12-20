@@ -300,6 +300,143 @@ Graph first needs when. These results do not establish whether those
 entries elaborate. Receiver resolution and legacy universe spelling are
 the most frequent observed elaboration gaps.
 
+## Wave 4 (`lib/c0` + `lib/std`) results
+
+At base `ea7e1003d`, **21 new library slices** passed together, with
+**1,705 physical LOC, 247 source declarations, 25 theorems, 0 axioms and
+0 sorry**. Twelve come from C0 (1,224 LOC) and nine from std (481 LOC).
+The entry also checks the three independent binder calculations against
+each other, lowers assignments and variables, exercises both rotations,
+and tests watch registration and requeueing. The compiler slices construct
+IR. They do not establish native execution or compiler soundness.
+
+### Cumulative checked coverage
+
+Count each library source once, at its first passing fixture. This keeps
+the larger Wave 1 Logic port and excludes later repeats, including Galois
+which already passed in Wave 2. Only Store and Store Graph were new in
+Wave 3. LOC includes comments, blanks and local helpers in each port.
+
+| First checked | New sources | LOC | Decls | Theorems | Axioms |
+|---|---:|---:|---:|---:|---:|
+| Wave 1 | 7 | 592 | 99 | 62 | 0 |
+| Wave 2 | 13 | 847 | 164 | 68 | 0 |
+| Wave 3 | 2 | 52 | 12 | 0 | 0 |
+| Wave 4 | 21 | 1,705 | 247 | 25 | 0 |
+| **Distinct library sources** | **43** | **3,196** | **522** | **155** | **0** |
+
+Counting every fixture, including repeated ports, support and entry files,
+gives 59 files, 4,082 LOC, 702 declarations and 233 theorems. Both counts
+exclude Rust-only examples and generated declarations.
+
+### Wave 4 project
+
+Fixture names under `crates/k1-corpus/wave4/` match the last path component
+of the source, with the same `.hthr` extension. Rows follow loader postorder.
+Imports and namespaces do not count as declarations.
+
+| Source under `lib/` or fixture | LOC | Decls | Theorems | Axioms | Checked slice |
+|---|---:|---:|---:|---:|---|
+| `support` | 70 | 15 | 3 | 0 | Bool, Option, List and Nat prerequisites |
+| `std/bitvec/bitvec` | 79 | 14 | 1 | 0 | Indexed bits, conversions, OR and shifts |
+| `std/data/nat_map` | 56 | 10 | 0 | 0 | Binary trie lookup and insertion |
+| `std/data/incremental_cc` | 35 | 9 | 0 | 0 | Incidence rows, watch and move |
+| `std/data/set/tree_finite_set` | 14 | 3 | 0 | 0 | Set trees, union and image |
+| `std/data/set/tree_list_set_transfer` | 25 | 4 | 2 | 0 | Both conversions and list round trip |
+| `std/bitvec/bitvec_rotate` | 18 | 4 | 2 | 0 | Both rotations and shift equations |
+| `std/os/linux/elf64` | 119 | 14 | 3 | 0 | Static image, header length and entry bytes |
+| `c0/k0_5_elf` | 57 | 5 | 2 | 0 | BSS header, 232-byte length and code suffix |
+| `std/arch/x86_64/x86_64` | 98 | 15 | 2 | 0 | Register reads and writes, shift ops and SIB bases |
+| `c0/c0` | 63 | 10 | 0 | 0 | Slots, statement IR, environments and atom evaluation |
+| `c0/k0_5_dag` | 22 | 3 | 0 | 0 | Initialization, pointer step and node check |
+| `std/arch/x86_64/x86_64_data_read` | 37 | 9 | 1 | 0 | Byte loads and SIB index round trip |
+| `c0/c0_ir` | 51 | 7 | 1 | 0 | Slot addressing, load builders and Cmd |
+| `c0/c0_func` | 32 | 3 | 0 | 0 | Slot length, FCmd and SysV initial environment |
+| `c0/c0_high` | 210 | 19 | 11 | 0 | Environment laws, expression and command lowering, fuel bound |
+| `c0/k0_5_arena` | 161 | 17 | 0 | 0 | Binder counts and full validator command body |
+| `c0/k0_5_whnf` | 231 | 17 | 0 | 0 | Context, arena, substitution frames and rebuilding |
+| `c0/k0_5_core` | 138 | 48 | 0 | 0 | Labels, allocation, substitution and binder helpers |
+| `c0/k0_5_conv` | 117 | 17 | 0 | 0 | Fuel, depth, context and conversion helpers |
+| `c0/k0_5_check` | 117 | 12 | 0 | 0 | Sort inference, checking and leaf cases |
+| `c0/k0_5_parse` | 25 | 7 | 0 | 0 | Whitespace and ASCII digit predicates |
+| `entry` | 40 | 13 | 13 | 0 | Cross-module computation and equality checks |
+| **Whole project** | **1,815** | **275** | **41** | **0** | **23 files** |
+
+`support` installs the omega prefix of 57 declarations, 50 opaque.
+The CLI wrote **332 declarations** in 214,087 bytes and replayed **493
+environment entries** including generated entries. The test pins each
+file's source and emitted counts, checks the shared import order and
+rejects axioms in the syntax, stream and replayed environment.
+
+```sh
+cargo build --bin heather-k1
+w=crates/k1-corpus/wave4
+k=target/debug/heather-k1
+"$k" check --root "$w" "$w/entry.hthr" --wire-out /tmp/wave4.k1w
+"$k" replay /tmp/wave4.k1w
+cargo test -p heather-k1-corpus --test wave4 -- --nocapture
+```
+
+BitVec uses an indexed Boolean spine with low bits first. Parity and
+halving use `var` and counted `for` loops. Shifts update a local `mut`
+parameter, and rotation uses saturating subtraction implemented by
+predecessor iteration. These implementations are intended for small
+fixtures. Halving now costs a loop over the input. The trie similarly
+uses structural fuel initialized to the key in place of `decreases`.
+C0 uses `Type` for Env, receiver calls for slot comparisons, named
+constructor arguments for loads and `j` for environment update laws.
+Fuel bounds use `by omega`. List congruence uses `by rw`.
+
+### Whole-file probes and remaining gaps
+
+At this base, 48/74 C0 files (64.9%) had no lexical blocker. For each
+clean file, convert the complete entry from `lib/c0` with the following
+command, keeping the root fixed. Only the first diagnostic is counted.
+The root contains the Wave 4 slices, so a missing import measures the
+available dependencies and file layout.
+
+```sh
+python3 scripts/k1-migrate.py --input lib/c0/k0_5_check.hthr --check --root "$w" --k1 "$k" >/dev/null
+```
+
+Before the inferred binding edit, **30** stopped at the typed `have`
+requirement and only **4** reached missing imports. The converter now
+uses `let` for a single inferred `have` name, preserving annotated proofs.
+It also lowers simple tail choices such as `if l.same(r) { one } else
+{ one.add(r, id) }` to Boolean matches. Assignments and statement branches
+are left alone. The self-test passed and applying conversion twice was
+byte-stable on all 1,816 library files.
+
+* **27 missing imports** after conversion. List, Nat and Bool account for
+  7, 5 and 4 respectively. Their definitions live together in support.
+  Three need x86_64_fetch and three need c0_high_state. The other five
+  need c0_asm, linux_x86_64_entry, k0_spec, k0_batch or k0_domain_proj.
+  First expose the foundations by their original paths, then bring up
+  machine semantics and the K0 specification before retrying proof files.
+* **21 syntax-v2 failures**. Nine expected a closing parenthesis at an
+  equality token, four expected a semicolon at an opening brace, two
+  stopped at a closing brace, two rejected the field name `by` in
+  `op.by(...)`, two expected a dependent arrow before a dot, one stopped
+  at a colon and one exceeded parser nesting. No whole clean entry passed.
+  The other 26 C0 files still have lexical blockers such as explicit
+  omega calls, general rewrites and complex records.
+* **elab-v2 and checking limits observed during slicing**. The value
+  conditional in CCApart reported unsupported expression. The recursive
+  expression compiler needs `generalizing (dst)` because children use
+  different destinations. Direct `by rw(ih)` on the tree round trip missed
+  the occurrence under enumeration, so the port factors out congruence.
+  Omega needed explicit arithmetic goals for the leaf cases of
+  `hexpr_fuel_ge1`. The original 176-byte ELF list hit K1 depth and
+  local chunk bindings hit fuel. Six top-level block functions let both
+  header lengths and both entry-offset proofs check.
+
+Among the ten standard candidates probed with this root, eight stopped
+at imports. Rotate needs nat, ELF64 needs list, Linux Entry needs
+x86_64_block, Linux Trees Sim needs linux_calls, Deep needs itree, and
+Transfer, Galois and Footprint Frame need logic. Formal Topology hit
+the reserved name `inductive`. Incremental CC stopped at record update
+syntax, replaced with explicit construction in its port.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.

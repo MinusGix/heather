@@ -1,0 +1,51 @@
+// lib/c0/c0_ir.hthr
+import c0;
+import x86_64_data_read;
+
+fn slot_sib_base(s: Slot) → SibBase {
+    match s {
+        S0 => BR8, S1 => BR9, S2 => BR10, S3 => BR11,
+        S4 => BR12, S5 => BR8, S6 => BR14, S7 => BR15,
+    }
+}
+
+fn slot_sib_base_ok(s: Slot) → Bool {
+    match s { S5 => False, _ => True }
+}
+
+fn slot_sib_index(s: Slot) → SibIndex {
+    match s {
+        S0 => XR8, S1 => XR9, S2 => XR10, S3 => XR11,
+        S4 => XR12, S5 => XR13, S6 => XR14, S7 => XR15,
+    }
+}
+
+theorem slot_sib_index_gpr(s: Slot): slot_sib_index(s).gpr() = slot_gpr(s) {
+    match s {
+        S0 => Refl(), S1 => Refl(), S2 => Refl(), S3 => Refl(),
+        S4 => Refl(), S5 => Refl(), S6 => Refl(), S7 => Refl(),
+    }
+}
+
+fn c0_indexed_load(dst, base, idx: Slot) → IndexedWordLoad {
+    MkIndexedWordLoad(destination := slot_gpr(dst), base := slot_sib_base(base), index := slot_sib_index(idx))
+}
+
+fn c0_byte_load(dst, base: Slot) → ByteLoad {
+    MkByteLoad(destination := slot_gpr(dst), base := slot_gpr(base))
+}
+
+inductive Cmd {
+    CNop,
+    CStmt(stmt: Stmt),
+    CShiftImm(dst: Slot, op: ShiftOp, src: Atom, imm: BitVec(8)),
+    CShift(dst: Slot, op: ShiftOp, lhs: Atom, rhs: Atom),
+    CLoad(dst: Slot, base: Slot),
+    CLoadByte(dst: Slot, base: Slot),
+    CIndexedLoad(dst: Slot, base: Slot, idx: Slot),
+    CStore(base: Slot, src: Slot),
+    CStoreByte(base: Slot, src: Slot),
+    CSeq(first: Cmd, second: Cmd),
+    CIfNz(cond: Slot, then_cmd: Cmd, else_cmd: Cmd),
+    CWhileNz(cond: Slot, body: Cmd),
+}

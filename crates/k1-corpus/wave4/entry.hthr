@@ -1,0 +1,40 @@
+import incremental_cc;
+import tree_list_set_transfer;
+import bitvec_rotate;
+import k0_5_elf;
+import k0_5_dag;
+import k0_5_whnf;
+import k0_5_check;
+import k0_5_parse;
+
+// Compare independently ported binder calculations.
+theorem binder_zero: hc_set_b0(9, 8) = set_b0_h() { Refl() }
+theorem binder_one: hc_set_b1(9, 8) = set_b1_h() { Refl() }
+theorem binder_two: hc_set_b2(9, 8) = set_b2_h() { Refl() }
+
+theorem lower_error: compile_hcmd(HSet(4, h_imm(3))) =
+    FSeq(FBase(CStmt(Assign(S0, imm64(3)))), FSpill(S0, 4)) { Refl() }
+
+theorem digit_test(k: Nat): h_is_digit(k) =
+    HBin(And, h_ge(HVar(k), h_imm(48)), arena_lt(HVar(k), h_imm(58))) { Refl() }
+
+theorem rotate_wrap: BitVec::rotl(BitVec::ofNat(9, n := 4), 1) =
+    BitVec::ofNat(3, n := 4) { Refl() }
+
+theorem watch_both: CCApart::empty().watch(1, 2, 7).row(2) = [7] { Refl() }
+theorem watch_once: CCApart::empty().watch(2, 2, 7).row(2) = [7] { Refl() }
+theorem requeue: CCApart::empty().watch(1, 2, 7).moved(2, 1).pending = [7, 7] { Refl() }
+
+theorem rotate_right_wrap: BitVec::rotr(BitVec::ofNat(3, n := 4), 1) =
+    BitVec::ofNat(9, n := 4) { Refl() }
+
+theorem slot_index(dst, base, index: Slot):
+    c0_indexed_load(dst, base, index).index.gpr() = slot_gpr(index) {
+    slot_sib_index_gpr(index)
+}
+
+theorem lower_var(k: Nat): compile_hexpr(HVar(k), 7) = FReload(S7, k) { Refl() }
+
+theorem check_error_slot: hc_type_err() = HStore(HBin(Add, HVar(0), h_imm(8 * 7)), h_imm(5)) {
+    Refl()
+}

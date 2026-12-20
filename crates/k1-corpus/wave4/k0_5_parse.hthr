@@ -1,0 +1,25 @@
+// lib/c0/k0_5_parse.hthr
+import c0_high;
+
+// Helper expressions over local variables (keep AST shallow so dst <= 4!)
+fn h_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+fn h_ne(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(0), h_imm(1)) }
+fn h_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+fn h_ge(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(0), h_imm(1)) }
+
+// Horizontal whitespace test: b == ' ' (32) || b == '\t' (9)
+fn h_is_hspace(b_var: Nat) → HExpr {
+    HBin(Or, h_eq(HVar(b_var), h_imm(32)), h_eq(HVar(b_var), h_imm(9)))
+}
+
+// Any line/token whitespace test: b == ' ' (32) || b == '\t' (9) || b == '\n' (10) || b == '\r' (13)
+fn h_is_ws(b_var: Nat) → HExpr {
+    HBin(Or,
+        HBin(Or, h_eq(HVar(b_var), h_imm(32)), h_eq(HVar(b_var), h_imm(9))),
+        HBin(Or, h_eq(HVar(b_var), h_imm(10)), h_eq(HVar(b_var), h_imm(13))))
+}
+
+// ASCII digit test: 48 <= b && b < 58
+fn h_is_digit(b_var: Nat) → HExpr {
+    HBin(And, h_ge(HVar(b_var), h_imm(48)), h_lt(HVar(b_var), h_imm(58)))
+}

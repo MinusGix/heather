@@ -1,0 +1,32 @@
+// lib/c0/c0_func.hthr
+import c0_ir;
+
+fn c0_slot_len(k: Nat) → Nat {
+    match (k + 1).leb(16) {
+        True => 5,
+        False => 8,
+    }
+}
+
+inductive FCmd {
+    FBase(cmd: Cmd),
+    FSpill(src: Slot, frame_slot: Nat),
+    FReload(dst: Slot, frame_slot: Nat),
+    FCall(target: Nat),
+    FSeq(first: FCmd, second: FCmd),
+    FIfNz(cond: Slot, then_cmd: FCmd, else_cmd: FCmd),
+    FWhileNz(cond: Slot, body: FCmd),
+}
+
+fn sysv_init_env(g: Gprs) → Env() {
+    λ s => match s {
+        S0 => read_gpr(Rdi, g),
+        S1 => read_gpr(Rsi, g),
+        S2 => read_gpr(Rdx, g),
+        S3 => read_gpr(Rcx, g),
+        S4 => read_gpr(R12, g),
+        S5 => read_gpr(R13, g),
+        S6 => read_gpr(R14, g),
+        S7 => read_gpr(R15, g),
+    }
+}
