@@ -1,0 +1,228 @@
+import int;
+
+// Unreduced signed fractions. The denominator is one plus the stored index.
+struct Rat { num: Int, denominator_index: Nat }
+fn den(x: Rat) -> Nat { Succ(x.denominator_index) }
+fn cross(x, y: Rat) -> Int { imul(x.num, OfNat(den(y))) }
+fn rSame(x, y: Rat) -> Sort { cross(x, y) == cross(y, x) }
+fn rLe(x, y: Rat) -> Sort { iLe(cross(x, y), cross(y, x)) }
+fn rLt(x, y: Rat) -> Sort { iLt(cross(x, y), cross(y, x)) }
+fn ofInt(n: Int) -> Rat { MkRat(n, 0) }
+fn rzero() -> Rat { ofInt(OfNat(0)) }
+fn rone() -> Rat { ofInt(OfNat(1)) }
+fn scaled(base: Nat, positive: 1 <= base, mant: Nat, exp: Int) -> Rat {
+    MkRat(OfNat(mul(mant, pow(base, pos_part(exp)))), pred(pow(base, neg_part(exp))))
+}
+struct Decimal { mant: Nat, exp: Int }
+struct HexFloat { mant: Nat, exp: Int }
+fn decimal_lit(mant, up, down: Nat) -> Decimal { MkDecimal(mant, isub(OfNat(up), OfNat(down))) }
+fn hex_lit(mant, up, down: Nat) -> HexFloat { MkHexFloat(mant, isub(OfNat(up), OfNat(down))) }
+theorem ten_positive(): 1 <= 10 = by omega;
+theorem two_positive(): 1 <= 2 = by omega;
+fn decimal_rat(d: Decimal) -> Rat { scaled(10, ten_positive(), d.mant, d.exp) }
+fn hex_rat(d: HexFloat) -> Rat { scaled(2, two_positive(), d.mant, d.exp) }
+fn inexact() -> Bool { False }
+
+// (a+1)(b+1) - 1 = b + a(b+1).
+fn product_index(x, y: Rat) -> Nat { y.denominator_index + mul(x.denominator_index, den(y)) }
+fn radd(x, y: Rat) -> Rat { MkRat(iadd(cross(x, y), cross(y, x)), product_index(x, y)) }
+fn rmul(x, y: Rat) -> Rat { MkRat(imul(x.num, y.num), product_index(x, y)) }
+fn rneg(x: Rat) -> Rat { MkRat(neg(x.num), x.denominator_index) }
+fn rsub(x, y: Rat) -> Rat { radd(x, rneg(y)) }
+fn rabs(x: Rat) -> Rat { MkRat(abs(x.num), x.denominator_index) }
+fn recip_parts(a: Int, d: Nat) -> Rat {
+    match a {
+        OfNat(n) => match n { Zero => rzero(), Succ(k) => MkRat(OfNat(Succ(d)), k) },
+        NegSucc(k) => MkRat(NegSucc(d), k),
+    }
+}
+fn recip(x: Rat) -> Rat { recip_parts(x.num, x.denominator_index) }
+fn rle_dec(x, y: Rat) -> Or::<rLe(x, y), rLe(x, y) -> Empty> { ile_dec(cross(x, y), cross(y, x)) }
+fn same_dec(x, y: Rat) -> Or::<rSame(x, y), rSame(x, y) -> Empty> {
+    decide_bit(isame(cross(x, y), cross(y, x)), isame_reflects(cross(x, y), cross(y, x)))
+}
+fn id(q: Rat) -> Rat { q }
+fn inv_succ(n: Nat) -> Rat { MkRat(OfNat(1), n) }
+fn inv_pow2(n: Nat) -> Rat { inv_succ(pred(pow(2, n))) }
+fn abs_ceil(x: Rat) -> Nat { Succ(quot(ldiv(natAbs(x.num), den(x)))) }
+fn Apart(x, y: Rat) -> Sort { Or::<rLt(x, y), rLt(y, x)> }
+fn Positive(x: Rat) -> Sort { rLt(rzero(), x) }
+fn Negative(x: Rat) -> Sort { rLt(x, rzero()) }
+fn NonNeg(x: Rat) -> Sort { rLe(rzero(), x) }
+fn Nonzero(x: Rat) -> Sort { rSame(x, rzero()) -> Empty }
+fn same_bool(x, y: Rat) -> Bool { isame(cross(x, y), cross(y, x)) }
+fn le_bool(x, y: Rat) -> Bool { ileb(cross(x, y), cross(y, x)) }
+fn lt_bool(x, y: Rat) -> Bool { ileb(isucc(cross(x, y)), cross(y, x)) }
+fn inv(x: Rat, h: Apart(x, rzero())) -> Rat { recip(x) }
+fn npow(x: Rat, n: Nat) -> Rat {
+    match n { Zero => rone(), Succ(k) with (ih) => rmul(ih, x) }
+}
+fn PowOk(x: Rat, n: Int) -> Sort { match n { OfNat(_) => Unit, NegSucc(_) => Apart(x, rzero()) } }
+fn pow_parts(x: Rat, n: Int) -> PowOk(x, n) -> Rat {
+    match n {
+        OfNat(m) => |h: Unit| npow(x, m),
+        NegSucc(k) => |h: Apart(x, rzero())| npow(inv(x, h), Succ(k)),
+    }
+}
+fn rpow(x: Rat, n: Int, h: PowOk(x, n)) -> Rat { pow_parts(x, n, h) }
+fn mid(x, y: Rat) -> Rat { rmul(radd(x, y), inv_succ(1)) }
+fn rdiv(x, y: Rat, h: Apart(y, rzero())) -> Rat { rmul(x, inv(y, h)) }
+fn root_floor(q: Rat, n: Nat) -> Rat {
+    MkRat(OfNat(isqrt(quot(ldiv(mul(natAbs(q.num), mul(pow(2, n), pow(2, n))), den(q))))), pred(pow(2, n)))
+}
+
+theorem same_refl(x: Rat): rSame(x, x) = Refl();
+theorem same_sym(x, y: Rat, h: rSame(x, y)): rSame(y, x) = sym(cross(x, y), cross(y, x), h);
+theorem same_of_parts(x, y: Rat, h: x.num == y.num, e: den(x) == den(y)): rSame(x, y) =
+    trans(cross(x, y), cross(y, y), cross(y, x),
+        icong(|a: Int| imul(a, OfNat(den(y))), x.num, y.num, h),
+        cong_of(|b: Nat| imul(y.num, OfNat(b)), den(y), den(x), sym(den(x), den(y), e)));
+theorem den_add(x, y: Rat): OfNat(den(radd(x, y))) == imul(OfNat(den(x)), OfNat(den(y))) = Refl();
+theorem den_mul(x, y: Rat): OfNat(den(rmul(x, y))) == imul(OfNat(den(x)), OfNat(den(y))) = Refl();
+theorem rle_refl(x: Rat): rLe(x, x) = ile_refl(cross(x, x));
+theorem ofInt_mul(a, b: Int): rSame(ofInt(imul(a, b)), rmul(ofInt(a), ofInt(b))) = Refl();
+theorem ofInt_neg(a: Int): rSame(ofInt(neg(a)), rneg(ofInt(a))) = Refl();
+theorem ofInt_respects(a, b: Int, h: a == b): rSame(ofInt(a), ofInt(b)) =
+    same_of_parts(ofInt(a), ofInt(b), h, Refl());
+theorem ofInt_inj(a, b: Int, h: rSame(ofInt(a), ofInt(b))): a == b =
+    trans(a, imul(a, OfNat(1)), b, sym(imul(a, OfNat(1)), a, mul_one(a)),
+        trans(imul(a, OfNat(1)), imul(b, OfNat(1)), b, h, mul_one(b)));
+theorem rneg_neg(x: Rat): rSame(rneg(rneg(x)), x) = same_of_parts(rneg(rneg(x)), x, neg_neg(x.num), Refl());
+theorem rabs_neg(x: Rat): rSame(rabs(rneg(x)), rabs(x)) = same_of_parts(rabs(rneg(x)), rabs(x), abs_neg(x.num), Refl());
+theorem inv_any_proof(x: Rat, p, q: Apart(x, rzero())): inv(x, p) == inv(x, q) = Refl();
+theorem rabs_nonneg(x: Rat): rLe(rzero(), rabs(x)) = nonneg(mul(natAbs(x.num), 1));
+theorem inv_succ_pos(n: Nat): rLt(rzero(), inv_succ(n)) = le_refl(1);
+
+struct DecimalLiteral<A> { ofDecimal: Decimal -> A, exact: Decimal -> Bool }
+struct HexLiteral<A>(ok: HexFloat -> Sort) { ofHex: Pi(|h: HexFloat| ok(h) -> A) }
+
+// Order and decisions use precisely the same cross products as equality.
+theorem le_of_same(x, y: Rat, h: rSame(x, y)): rLe(x, y) =
+    le_respects(cross(x, y), cross(x, y), cross(x, y), cross(y, x), Refl(), h, ile_refl(cross(x, y)));
+theorem le_antisymm(x, y: Rat, p: rLe(x, y), q: rLe(y, x)): rSame(x, y) =
+    ile_antisym(cross(x, y), cross(y, x), p, q);
+theorem rle_total(x, y: Rat): Or::<rLe(x, y), rLe(y, x)> = ile_total(cross(x, y), cross(y, x));
+theorem rle_of_lt(x, y: Rat, h: rLt(x, y)): rLe(x, y) = ile_of_lt(cross(x, y), cross(y, x), h);
+theorem rlt_irrefl(x: Rat): rLt(x, x) -> Empty = ilt_irrefl(cross(x, x));
+theorem not_le_of_lt(x, y: Rat, h: rLt(x, y), p: rLe(y, x)): Empty = not_lt_of_ge(cross(y, x), cross(x, y), p, h);
+theorem not_lt_of_le(x, y: Rat, p: rLe(x, y)): rLt(y, x) -> Empty = not_lt_of_ge(cross(x, y), cross(y, x), p);
+theorem rlt_of_not_le(x, y: Rat, h: rLe(y, x) -> Empty): rLt(x, y) = ilt_of_not_le(cross(x, y), cross(y, x), h);
+theorem rle_of_not_lt(x, y: Rat, h: rLt(x, y) -> Empty): rLe(y, x) = ile_of_not_lt(cross(x, y), cross(y, x), h);
+theorem rlt_trichotomy(x, y: Rat): Or::<rLt(x, y), Or::<rSame(x, y), rLt(y, x)>> = ilt_trichotomy(cross(x, y), cross(y, x));
+theorem same_of_not_lt(x, y: Rat, p: rLt(x, y) -> Empty, q: rLt(y, x) -> Empty): rSame(x, y) =
+    le_antisymm(x, y, rle_of_not_lt(y, x, q), rle_of_not_lt(x, y, p));
+theorem same_of_bool(x, y: Rat, h: same_bool(x, y) == True): rSame(x, y) =
+    isame_sound(cross(x, y), cross(y, x), h);
+theorem not_same_of_bool(x, y: Rat, h: same_bool(x, y) == False): rSame(x, y) -> Empty =
+    ine_of_same(cross(x, y), cross(y, x), h);
+theorem le_of_bool(x, y: Rat, h: le_bool(x, y) == True): rLe(x, y) =
+    ile_of_leb(cross(x, y), cross(y, x), h);
+theorem not_le_of_bool(x, y: Rat, h: le_bool(x, y) == False): rLe(x, y) -> Empty =
+    inot_le_of_leb(cross(x, y), cross(y, x), h);
+theorem lt_of_bool(x, y: Rat, h: lt_bool(x, y) == True): rLt(x, y) =
+    ile_of_leb(isucc(cross(x, y)), cross(y, x), h);
+theorem not_lt_of_bool(x, y: Rat, h: lt_bool(x, y) == False): rLt(x, y) -> Empty =
+    inot_le_of_leb(isucc(cross(x, y)), cross(y, x), h);
+theorem apart_of_lt_bool(x, y: Rat, h: lt_bool(x, y) == True): Apart(x, y) = Inl(lt_of_bool(x, y, h));
+theorem apart_of_gt_bool(x, y: Rat, h: lt_bool(y, x) == True): Apart(x, y) = Inr(lt_of_bool(y, x, h));
+theorem not_apart_of_bool(x, y: Rat, p: lt_bool(x, y) == False, q: lt_bool(y, x) == False, h: Apart(x, y)): Empty {
+    match h { Inl(l) => not_lt_of_bool(x, y, p, l), Inr(r) => not_lt_of_bool(y, x, q, r) }
+}
+theorem apart_sym(x, y: Rat, h: Apart(x, y)): Apart(y, x) { match h { Inl(l) => Inr(l), Inr(r) => Inl(r) } }
+theorem apart_irrefl(x: Rat, h: Apart(x, x)): Empty { match h { Inl(l) => rlt_irrefl(x, l), Inr(r) => rlt_irrefl(x, r) } }
+theorem apart_of_positive(x: Rat, p: Positive(x)): Apart(x, rzero()) = Inr(p);
+theorem apart_of_negative(x: Rat, p: Negative(x)): Apart(x, rzero()) = Inl(p);
+theorem apart_of_nonzero(x: Rat, h: Nonzero(x)): Apart(x, rzero()) {
+    match rlt_trichotomy(x, rzero()) {
+        Inl(l) => Inl(l),
+        Inr(c) => match c { Inl(p) => ElimEmpty(|e: Empty| Apart(x, rzero()), h(p)), Inr(r) => Inr(r) },
+    }
+}
+theorem nonneg_abs(x: Rat): NonNeg(rabs(x)) = rabs_nonneg(x);
+theorem lt_of_positive(x: Rat, h: Positive(x)): rLt(rzero(), x) = h;
+theorem lt_of_negative(x: Rat, h: Negative(x)): rLt(x, rzero()) = h;
+theorem le_of_nonneg(x: Rat, h: NonNeg(x)): rLe(rzero(), x) = h;
+
+theorem product_swap(x, y: Rat): den(rmul(x, y)) == den(rmul(y, x)) = mul_comm(den(x), den(y));
+theorem radd_comm(x, y: Rat): rSame(radd(x, y), radd(y, x)) =
+    same_of_parts(radd(x, y), radd(y, x), iadd_comm(cross(x, y), cross(y, x)), product_swap(x, y));
+theorem rmul_comm(x, y: Rat): rSame(rmul(x, y), rmul(y, x)) =
+    same_of_parts(rmul(x, y), rmul(y, x), imul_comm(x.num, y.num), product_swap(x, y));
+theorem rmul_one(x: Rat): rSame(rmul(x, rone()), x) =
+    same_of_parts(rmul(x, rone()), x, mul_one(x.num), times_one(den(x)));
+theorem rone_mul(x: Rat): rSame(rmul(rone(), x), x) =
+    same_of_parts(rmul(rone(), x), x, one_mul(x.num), mul_left_one(den(x)));
+theorem radd_zero(x: Rat): rSame(radd(x, rzero()), x) =
+    same_of_parts(radd(x, rzero()), x,
+        trans(iadd(cross(x, rzero()), OfNat(0)), cross(x, rzero()), x.num,
+            add_zero(cross(x, rzero())), mul_one(x.num)), times_one(den(x)));
+theorem rzero_add(x: Rat): rSame(radd(rzero(), x), x) =
+    same_of_parts(radd(rzero(), x), x,
+        trans(iadd(OfNat(0), cross(x, rzero())), cross(x, rzero()), x.num,
+            zero_add(cross(x, rzero())), mul_one(x.num)), mul_left_one(den(x)));
+theorem ofInt_add(a, b: Int): rSame(ofInt(iadd(a, b)), radd(ofInt(a), ofInt(b))) =
+    same_of_parts(ofInt(iadd(a, b)), radd(ofInt(a), ofInt(b)),
+        add_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)),
+            sym(imul(a, OfNat(1)), a, mul_one(a)), sym(imul(b, OfNat(1)), b, mul_one(b))), Refl());
+theorem ofInt_le(a, b: Int, h: iLe(a, b)): rLe(ofInt(a), ofInt(b)) =
+    le_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)),
+        sym(imul(a, OfNat(1)), a, mul_one(a)), sym(imul(b, OfNat(1)), b, mul_one(b)), h);
+theorem le_of_ofInt_le(a, b: Int, h: rLe(ofInt(a), ofInt(b))): iLe(a, b) =
+    le_respects(imul(a, OfNat(1)), a, imul(b, OfNat(1)), b, mul_one(a), mul_one(b), h);
+theorem ofInt_lt(a, b: Int, h: iLt(a, b)): rLt(ofInt(a), ofInt(b)) =
+    lt_respects(a, imul(a, OfNat(1)), b, imul(b, OfNat(1)),
+        sym(imul(a, OfNat(1)), a, mul_one(a)), sym(imul(b, OfNat(1)), b, mul_one(b)), h);
+theorem lt_of_ofInt_lt(a, b: Int, h: rLt(ofInt(a), ofInt(b))): iLt(a, b) =
+    lt_respects(imul(a, OfNat(1)), a, imul(b, OfNat(1)), b, mul_one(a), mul_one(b), h);
+theorem inv_succ_antitone(m, n: Nat, h: m <= n): rLe(inv_succ(n), inv_succ(m)) =
+    le_cast(Succ(m), mul(1, Succ(m)), Succ(n), mul(1, Succ(n)),
+        sym(mul(1, Succ(m)), Succ(m), mul_left_one(Succ(m))),
+        sym(mul(1, Succ(n)), Succ(n), mul_left_one(Succ(n))), lift_le(m, n, h));
+theorem inv_succ_le_one(n: Nat): rLe(inv_succ(n), rone()) = inv_succ_antitone(0, n, nonneg(n));
+theorem inv_pow2_pos(n: Nat): Positive(inv_pow2(n)) = inv_succ_pos(pred(pow(2, n)));
+theorem inv_pow2_nonneg(n: Nat): NonNeg(inv_pow2(n)) = rle_of_lt(rzero(), inv_pow2(n), inv_pow2_pos(n));
+theorem inv_pow2_le_one(n: Nat): rLe(inv_pow2(n), rone()) = inv_succ_le_one(pred(pow(2, n)));
+
+// Cancel the strictly positive middle denominator after exchanging factors.
+theorem same_trans(x, y, z: Rat, p: rSame(x, y), q: rSame(y, z)): rSame(x, z) =
+    cancel_den(cross(x, z), cross(z, x), y.denominator_index,
+        chain(mul_right_comm(x.num, OfNat(den(z)), OfNat(den(y))),
+        chain(under(|v: Int| imul(v, OfNat(den(z))), p),
+        chain(mul_right_comm(y.num, OfNat(den(x)), OfNat(den(z))),
+        chain(under(|v: Int| imul(v, OfNat(den(x))), q),
+              mul_right_comm(z.num, OfNat(den(y)), OfNat(den(x))))))));
+theorem rneg_respects(x, y: Rat, p: rSame(x, y)): rSame(rneg(x), rneg(y)) =
+    chain(mul_neg_l(x.num, OfNat(den(y))), chain(under(neg, p), flip(mul_neg_l(y.num, OfNat(den(x))))));
+theorem rmul_respects(x, a, y, b: Rat, p: rSame(x, a), q: rSame(y, b)): rSame(rmul(x, y), rmul(a, b)) =
+    chain(imul_shuffle(x.num, y.num, OfNat(den(a)), OfNat(den(b))),
+        chain(mul_respects(cross(x, a), cross(a, x), cross(y, b), cross(b, y), p, q),
+            flip(imul_shuffle(a.num, b.num, OfNat(den(x)), OfNat(den(y))))));
+theorem rmul_assoc(x, y, z: Rat): rSame(rmul(rmul(x, y), z), rmul(x, rmul(y, z))) =
+    same_of_parts(rmul(rmul(x, y), z), rmul(x, rmul(y, z)), imul_assoc(x.num, y.num, z.num),
+        mul_assoc(den(x), den(y), den(z)));
+theorem abs_respects(x, y: Rat, h: rSame(x, y)): rSame(rabs(x), rabs(y)) =
+    chain(flip(abs_mul(x.num, OfNat(den(y)))), chain(under(abs, h), abs_mul(y.num, OfNat(den(x)))));
+theorem rabs_mul(x, y: Rat): rSame(rabs(rmul(x, y)), rmul(rabs(x), rabs(y))) =
+    same_of_parts(rabs(rmul(x, y)), rmul(rabs(x), rabs(y)), abs_mul(x.num, y.num), Refl());
+theorem rzero_mul(x: Rat): rSame(rmul(rzero(), x), rzero()) =
+    chain(under(|v: Int| imul(v, OfNat(1)), zero_mul(x.num)), zero_mul(OfNat(1)));
+theorem radd_neg(x: Rat): rSame(radd(x, rneg(x)), rzero()) =
+    chain(mul_one(radd(x, rneg(x)).num),
+        chain(under(iadd(cross(x, x)), mul_neg_l(x.num, OfNat(den(x)))), add_neg(cross(x, x))));
+theorem rneg_add_self(x: Rat): rSame(radd(rneg(x), x), rzero()) =
+    same_trans(radd(rneg(x), x), radd(x, rneg(x)), rzero(), radd_comm(rneg(x), x), radd_neg(x));
+theorem zero_div(b: Rat, h: Apart(b, rzero())): rSame(rdiv(rzero(), b, h), rzero()) = rzero_mul(inv(b, h));
+theorem nonzero_of_pos(y: Rat, h: Positive(y), e: rSame(y, rzero())): Empty =
+    not_le_of_lt(rzero(), y, h, le_of_same(y, rzero(), e));
+theorem npow_respects(x, y: Rat, p: rSame(x, y), n: Nat): rSame(npow(x, n), npow(y, n)) {
+    match n {
+        Zero => same_refl(rone()),
+        Succ(k) with (ih) => rmul_respects(npow(x, k), npow(y, k), x, y, ih, p),
+    }
+}
+theorem pow_ofNat(x: Rat, n: Nat): rpow(x, OfNat(n), Triv) == npow(x, n) = Refl();
+theorem rpow_zero(x: Rat): rSame(rpow(x, OfNat(0), Triv), rone()) = Refl();
+theorem rpow_one(x: Rat): rSame(rpow(x, OfNat(1), Triv), x) = rone_mul(x);
+theorem pow_two(x: Rat): rSame(rpow(x, OfNat(2), Triv), rmul(x, x)) =
+    rmul_respects(npow(x, 1), x, x, x, rpow_one(x), same_refl(x));
+theorem pow_neg_one(x: Rat, h: Apart(x, rzero())): rSame(rpow(x, NegSucc(0), h), inv(x, h)) = rpow_one(inv(x, h));
