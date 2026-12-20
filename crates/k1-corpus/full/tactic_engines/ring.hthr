@@ -1,0 +1,375 @@
+import arithmetic;
+
+inductive RingExpr {
+    RAtom(index: Nat),
+    RConst(value: Int),
+    RAdd(left: RingExpr, right: RingExpr),
+    RSub(left: RingExpr, right: RingExpr),
+    RMul(left: RingExpr, right: RingExpr),
+    RNeg(inner: RingExpr),
+}
+
+// An atom list read past its end yields zero; the reifier never does that,
+// and the soundness proof does not need to know.
+fn head(xs: List<Int>) -> Int { match xs { Nil => OfNat(0), Cons(x, _) => x } }
+
+fn tail(xs: List<Int>) -> List<Int> { match xs { Nil => Nil, Cons(_, rest) => rest } }
+
+fn atom(i: Nat) -> List<Int> -> Int {
+    match i {
+        Zero => |xs: List<Int>| head(xs),
+        Succ(j) with (ih) => |xs: List<Int>| ih(tail(xs)),
+    }
+}
+
+fn expr_eval(e: RingExpr, xs: List<Int>) -> Int {
+    match e {
+        RAtom(i) => atom(i, xs),
+        RConst(c) => c,
+        RAdd(a, b) with (l, r) => iadd(l, r),
+        RSub(a, b) with (l, r) => iadd(l, ineg(r)),
+        RMul(a, b) with (l, r) => imul(l, r),
+        RNeg(a) with (ih) => ineg(ih),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Normal forms: `PTerm(c, m, rest)` is `c · Π xs[i]^m[i] + rest`. A monomial
+// is a dense exponent vector with no trailing zero, so equal monomials have
+// equal vectors.
+
+inductive RingPoly { PZero, PTerm(coeff: Int, mono: List<Nat>, rest: RingPoly) }
+
+fn pow(x: Int, k: Nat) -> Int { match k { Zero => OfNat(1), Succ(j) with (ih) => imul(x, ih) } }
+
+fn mono(m: List<Nat>) -> List<Int> -> Int {
+    match m {
+        Nil => |xs: List<Int>| OfNat(1),
+        Cons(k, rest) with (ih) => |xs: List<Int>|
+            imul(pow(head(xs), k), ih(tail(xs))),
+    }
+}
+
+fn poly_eval(p: RingPoly, xs: List<Int>) -> Int {
+    match p {
+        PZero => OfNat(0),
+        PTerm(c, m, rest) with (ih) => iadd(imul(c, mono(m, xs)), ih),
+    }
+}
+
+// Monomial order: lexicographic on exponent vectors, a shorter vector first.
+// With no trailing zeros that is the order of the vectors padded with zeros,
+// which multiplying by a fixed monomial preserves; `scale` relies on it.
+inductive RingOrder { RLess, RSame, RMore }
+
+fn cmp_nat(a: Nat) -> Nat -> RingOrder {
+    match a {
+        Zero => |b: Nat| match b { Zero => RSame, Succ(_) => RLess },
+        Succ(x) with (ih) => |b: Nat| match b { Zero => RMore, Succ(y) => ih(y) },
+    }
+}
+
+fn then(o: RingOrder, next: RingOrder) -> RingOrder {
+    match o { RLess => RLess, RSame => next, RMore => RMore }
+}
+
+fn cmp(m: List<Nat>) -> List<Nat> -> RingOrder {
+    match m {
+        Nil => |n: List<Nat>| match n { Nil => RSame, Cons(_, _) => RLess },
+        Cons(a, ms) with (ih) => |n: List<Nat>| match n {
+            Nil => RMore,
+            Cons(b, ns) => then(cmp_nat(a, b), ih(ns)),
+        },
+    }
+}
+
+// What a comparison promises: only `RSame` promises anything. The other two
+// cases are a trivially true equation, so no case needs constructor
+// disjointness.
+fn SameNat(o: RingOrder, a, b: Nat) -> Sort {
+    match o { RLess => a == a, RSame => a == b, RMore => a == a }
+}
+
+fn Same(o: RingOrder, m, n: List<Nat>) -> Sort {
+    match o { RLess => m == m, RSame => m == n, RMore => m == m }
+}
+
+// The coefficient's zero test: a zero coefficient drops its monomial.
+fn term(c: Int, m: List<Nat>, rest: RingPoly) -> RingPoly {
+    match c {
+        OfNat(n) => match n { Zero => rest, Succ(_) => PTerm(c, m, rest) },
+        NegSucc(_) => PTerm(c, m, rest),
+    }
+}
+
+// Merging two sorted polynomials. The second list is walked by `add_into`,
+// with the first one's tail already merged into `rec`, so both recursions
+// are structural.
+fn add_step(o: RingOrder, c: Int, m: List<Nat>, d: Int, n: List<Nat>,
+    less, more, same: RingPoly) -> RingPoly
+{
+    match o {
+        RLess => PTerm(c, m, less),
+        RSame => term(iadd(c, d), m, same),
+        RMore => PTerm(d, n, more),
+    }
+}
+
+fn add_into(c: Int, m: List<Nat>, rest: RingPoly, rec: RingPoly -> RingPoly,
+    q: RingPoly) -> RingPoly
+{
+    match q {
+        PZero => PTerm(c, m, rest),
+        PTerm(d, n, qs) with (ih) => add_step(cmp(m, n), c, m, d, n,
+            rec(PTerm(d, n, qs)), ih, rec(qs)),
+    }
+}
+
+fn poly_add(p: RingPoly) -> RingPoly -> RingPoly {
+    match p {
+        PZero => |q: RingPoly| q,
+        PTerm(c, m, rest) with (ih) => |q: RingPoly| add_into(c, m, rest, ih, q),
+    }
+}
+
+fn poly_neg(p: RingPoly) -> RingPoly {
+    match p { PZero => PZero, PTerm(c, m, rest) with (ih) => PTerm(ineg(c), m, ih) }
+}
+
+fn mul_mono(m: List<Nat>) -> List<Nat> -> List<Nat> {
+    match m {
+        Nil => |n: List<Nat>| n,
+        Cons(a, ms) with (ih) => |n: List<Nat>| match n {
+            Nil => Cons(a, ms),
+            Cons(b, ns) => Cons(plus(a, b), ih(ns)),
+        },
+    }
+}
+
+// `c·m` times a polynomial. Nonzero coefficients stay nonzero and the order
+// is preserved, so the result is a normal form again.
+fn scale(c: Int, m: List<Nat>, q: RingPoly) -> RingPoly {
+    match q {
+        PZero => PZero,
+        PTerm(d, n, rest) with (ih) => PTerm(imul(c, d), mul_mono(m, n), ih),
+    }
+}
+
+fn poly_mul(p: RingPoly, q: RingPoly) -> RingPoly {
+    match p {
+        PZero => PZero,
+        PTerm(c, m, rest) with (ih) => poly_add(scale(c, m, q), ih),
+    }
+}
+
+fn basis(i: Nat) -> List<Nat> {
+    match i { Zero => [1], Succ(j) with (ih) => Cons(0, ih) }
+}
+
+fn norm(e: RingExpr) -> RingPoly {
+    match e {
+        RAtom(i) => PTerm(OfNat(1), basis(i), PZero),
+        RConst(c) => term(c, Nil, PZero),
+        RAdd(a, b) with (l, r) => poly_add(l, r),
+        RSub(a, b) with (l, r) => poly_add(l, poly_neg(r)),
+        RMul(a, b) with (l, r) => poly_mul(l, r),
+        RNeg(a) with (ih) => poly_neg(ih),
+    }
+}
+inductive RingNat {
+    NAtom(index: Nat),
+    NConst(value: Nat),
+    NAdd(left: RingNat, right: RingNat),
+    NMul(left: RingNat, right: RingNat),
+}
+
+fn nat_head(ys: List<Nat>) -> Nat { match ys { Nil => 0, Cons(y, _) => y } }
+
+fn nat_tail(ys: List<Nat>) -> List<Nat> { match ys { Nil => Nil, Cons(_, rest) => rest } }
+
+fn nat_atom(i: Nat) -> List<Nat> -> Nat {
+    match i {
+        Zero => |ys: List<Nat>| nat_head(ys),
+        Succ(j) with (ih) => |ys: List<Nat>| ih(nat_tail(ys)),
+    }
+}
+
+fn nat_eval(e: RingNat, ys: List<Nat>) -> Nat {
+    match e {
+        NAtom(i) => nat_atom(i, ys),
+        NConst(n) => n,
+        NAdd(a, b) with (l, r) => plus(l, r),
+        NMul(a, b) with (l, r) => times(l, r),
+    }
+}
+
+fn lift(e: RingNat) -> RingExpr {
+    match e {
+        NAtom(i) => RAtom(i),
+        NConst(n) => RConst(OfNat(n)),
+        NAdd(a, b) with (l, r) => RAdd(l, r),
+        NMul(a, b) with (l, r) => RMul(l, r),
+    }
+}
+
+fn lift_atoms(ys: List<Nat>) -> List<Int> {
+    match ys { Nil => Nil, Cons(y, rest) with (ih) => Cons(OfNat(y), ih) }
+}
+
+theorem norm_atom(i: Nat): norm(RAtom(i)) == PTerm(OfNat(1), basis(i), PZero) = Refl();
+
+theorem cmp_nat_succ(o: RingOrder, x, y: Nat):
+    SameNat(o, x, y) -> SameNat(o, Succ(x), Succ(y)) {
+    match o {
+        RLess => |h: x == x| Refl(),
+        RSame => |h: x == y| cong(|z: Nat| Succ(z), x, y, h),
+        RMore => |h: x == x| Refl()
+    }
+}
+theorem cmp_nat_same(a, b: Nat): SameNat(cmp_nat(a, b), a, b) {
+    match a generalizing (b) {
+        Zero => match b { Zero => Refl(), Succ(_) => Refl() },
+        Succ(x) with (ih) => match b {
+            Zero => Refl(),
+            Succ(y) => cmp_nat_succ(cmp_nat(x, y), x, y, ih(y))
+        }
+    }
+}
+theorem cons_equal(a, b: Nat, ms, ns: List<Nat>, h: a == b, t: ms == ns):
+    Cons(a, ms) == Cons(b, ns) {
+    trans(Cons(a, ms), Cons(b, ms), Cons(b, ns),
+        cong(|x: Nat| Cons(x, ms), a, b, h),
+        cong(|xs: List<Nat>| Cons(b, xs), ms, ns, t))
+}
+theorem then_same(o, next: RingOrder, a, b: Nat, ms, ns: List<Nat>):
+    SameNat(o, a, b) -> Same(next, ms, ns) -> Same(then(o, next), Cons(a, ms), Cons(b, ns)) {
+    match o {
+        RLess => |h: a == a, t: Same(next, ms, ns)| Refl(),
+        RSame => |h: a == b| match next {
+            RLess => |t: ms == ms| Refl(),
+            RSame => |t: ms == ns| cons_equal(a, b, ms, ns, h, t),
+            RMore => |t: ms == ms| Refl()
+        },
+        RMore => |h: a == a, t: Same(next, ms, ns)| Refl()
+    }
+}
+theorem cmp_same(m, n: List<Nat>): Same(cmp(m, n), m, n) {
+    match m generalizing (n) {
+        Nil => match n { Nil => Refl(), Cons(_, _) => Refl() },
+        Cons(a, ms) with (ih) => match n {
+            Nil => Refl(),
+            Cons(b, ns) => then_same(cmp_nat(a, b), cmp(ms, ns), a, b, ms, ns,
+                cmp_nat_same(a, b), ih(ns))
+        }
+    }
+}
+theorem atom_lift(i: Nat, ys: List<Nat>): OfNat(nat_atom(i, ys)) == atom(i, lift_atoms(ys)) {
+    match i generalizing (ys) {
+        Zero => match ys { Nil => Refl(), Cons(_, _) => Refl() },
+        Succ(j) with (ih) => match ys { Nil => ih(Nil), Cons(y, rest) => ih(rest) }
+    }
+}
+theorem int_cong(f: Int -> Int -> Int, x, y, u, v: Int, h: x == u, g: y == v):
+    f(x, y) == f(u, v) {
+    trans(f(x, y), f(u, y), f(u, v),
+        cong(|z: Int| f(z, y), x, u, h), cong(f(u), y, v, g))
+}
+theorem eval_lift(ys: List<Nat>, e: RingNat): OfNat(nat_eval(e, ys)) == expr_eval(lift(e), lift_atoms(ys)) {
+    match e {
+        NAtom(i) => atom_lift(i, ys),
+        NConst(n) => Refl(),
+        NAdd(a, b) with (l, r) => int_cong(iadd, OfNat(nat_eval(a, ys)), OfNat(nat_eval(b, ys)),
+            expr_eval(lift(a), lift_atoms(ys)), expr_eval(lift(b), lift_atoms(ys)), l, r),
+        NMul(a, b) with (l, r) => int_cong(imul, OfNat(nat_eval(a, ys)), OfNat(nat_eval(b, ys)),
+            expr_eval(lift(a), lift_atoms(ys)), expr_eval(lift(b), lift_atoms(ys)), l, r)
+    }
+}
+fn to_nat(x: Int) -> Nat { match x { OfNat(n) => n, NegSucc(_) => 0 } }
+theorem lower(ys: List<Nat>, a, b: RingNat,
+    h: expr_eval(lift(a), lift_atoms(ys)) == expr_eval(lift(b), lift_atoms(ys))):
+    nat_eval(a, ys) == nat_eval(b, ys) {
+    let x := expr_eval(lift(a), lift_atoms(ys));
+    let y := expr_eval(lift(b), lift_atoms(ys));
+    let u := OfNat(nat_eval(a, ys));
+    let v := OfNat(nat_eval(b, ys));
+    cong(to_nat, u, v, trans(u, x, v, eval_lift(ys, a),
+        trans(x, y, v, h, sym(v, y, eval_lift(ys, b)))))
+}
+
+// Explicit operation dictionary for the relative interpreter.
+struct RingOps<A> {
+    zero: A, one: A, ofInt: Int -> A, inv: A -> A,
+    add: A -> A -> A, mul: A -> A -> A
+}
+fn head_rel<A>(r: RingOps<A>, xs: List<A>) -> A { match xs { Nil => r.zero, Cons(x, _) => x } }
+fn tail_rel<A>(xs: List<A>) -> List<A> { match xs { Nil => Nil, Cons(_, t) => t } }
+fn atom_rel<A>(r: RingOps<A>, i: Nat, xs: List<A>) -> A {
+    match i generalizing (xs) {
+        Zero => head_rel(r, xs),
+        Succ(j) with (ih) => ih(tail_rel(xs))
+    }
+}
+fn expr_eval_rel<A>(r: RingOps<A>, e: RingExpr, xs: List<A>) -> A {
+    match e {
+        RAtom(i) => atom_rel(r, i, xs),
+        RConst(c) => r.ofInt(c),
+        RAdd(a, b) with (u, v) => r.add(u, v),
+        RSub(a, b) with (u, v) => r.add(u, r.inv(v)),
+        RMul(a, b) with (u, v) => r.mul(u, v),
+        RNeg(a) with (u) => r.inv(u)
+    }
+}
+fn pow_rel<A>(r: RingOps<A>, x: A, k: Nat) -> A {
+    match k { Zero => r.one, Succ(j) with (ih) => r.mul(x, ih) }
+}
+fn mono_rel<A>(r: RingOps<A>, m: List<Nat>, xs: List<A>) -> A {
+    match m generalizing (xs) {
+        Nil => r.one,
+        Cons(k, rest) with (ih) => r.mul(pow_rel(r, head_rel(r, xs), k), ih(tail_rel(xs)))
+    }
+}
+fn poly_eval_rel<A>(r: RingOps<A>, p: RingPoly, xs: List<A>) -> A {
+    match p {
+        PZero => r.zero,
+        PTerm(c, m, rest) with (ih) => r.add(r.mul(r.ofInt(c), mono_rel(r, m, xs)), ih)
+    }
+}
+
+theorem dropped_term(x, y: Int): y == iadd(imul(OfNat(0), x), y) {
+    sym(iadd(imul(OfNat(0), x), y), y,
+        trans(iadd(imul(OfNat(0), x), y), iadd(OfNat(0), y), y,
+            cong(|z: Int| iadd(z, y), imul(OfNat(0), x), OfNat(0), int_zero_mul(x)),
+            int_zero_add(y)))
+}
+theorem term_eval(c: Int, m: List<Nat>, rest: RingPoly, xs: List<Int>):
+    poly_eval(term(c, m, rest), xs) == iadd(imul(c, mono(m, xs)), poly_eval(rest, xs)) {
+    match c {
+        OfNat(n) => match n {
+            Zero => dropped_term(mono(m, xs), poly_eval(rest, xs)),
+            Succ(_) => Refl()
+        },
+        NegSucc(_) => Refl()
+    }
+}
+theorem mono_basis(i: Nat, xs: List<Int>): mono(basis(i), xs) == atom(i, xs) {
+    match i generalizing (xs) {
+        Zero => trans(mono(basis(0), xs), imul(head(xs), OfNat(1)), head(xs),
+            int_mul_one(imul(head(xs), OfNat(1))), int_mul_one(head(xs))),
+        Succ(k) with (ih) => trans(mono(basis(Succ(k)), xs), mono(basis(k), tail(xs)), atom(k, tail(xs)),
+            int_one_mul(mono(basis(k), tail(xs))), ih(tail(xs)))
+    }
+}
+theorem hyp(xs: List<Int>, c, a, b: RingExpr, h: expr_eval(a, xs) == expr_eval(b, xs)):
+    expr_eval(RMul(c, RSub(a, b)), xs) == OfNat(0) {
+    let u := expr_eval(c, xs);
+    let y := expr_eval(b, xs);
+    let x := expr_eval(a, xs);
+    let sub := trans(iadd(x, ineg(y)), iadd(y, ineg(y)), OfNat(0),
+        cong(|z: Int| iadd(z, ineg(y)), x, y, h), sub_self(y));
+    trans(imul(u, iadd(x, ineg(y))), imul(u, OfNat(0)), OfNat(0),
+        cong(imul(u), iadd(x, ineg(y)), OfNat(0), sub), int_mul_zero(u))
+}
+theorem hyp_add(xs: List<Int>, u, v: RingExpr, hu: expr_eval(u, xs) == OfNat(0), hv: expr_eval(v, xs) == OfNat(0)):
+    expr_eval(RAdd(u, v), xs) == OfNat(0) {
+    int_cong(iadd, expr_eval(u, xs), expr_eval(v, xs), OfNat(0), OfNat(0), hu, hv)
+}

@@ -1,0 +1,426 @@
+import arithmetic;
+
+// Expressions in the graph are interned handles. None represents Blank.
+theorem hg_and_intro<P, Q>(p: P, q: Q): Pair<P, Q> { MkPair(p, q) }
+theorem hg_refl<A>(x: A): x == x = Refl();
+theorem hg_sym<A>(x, y: A, h: x == y): y == x { sym(x, y, h) }
+theorem hg_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { trans(x, y, z, h, g) }
+theorem hg_congr_arg<A, B>(f: A -> B, a, b: A, h: a == b): f(a) == f(b) { cong(f, a, b, h) }
+theorem hg_congr_fun<A, B>(f, g: A -> B, a: A, h: f == g): f(a) == g(a) {
+    cong(|u: A -> B| u(a), f, g, h)
+}
+theorem hg_congr<A, B>(f, g: A -> B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) {
+    trans(f(a), g(a), g(b), hg_congr_fun(f, g, a, hf), hg_congr_arg(g, a, b, ha))
+}
+theorem hg_congr_irrel<A, C>(Q: A -> Sort, irrel: (x: A) -> (u: Q(x)) -> (v: Q(x)) -> u == v,
+    f: (a: A) -> Q(a) -> C, a, b: A, pa: Q(a), pb: Q(b), h: a == b): f(a, pa) == f(b, pb) {
+    J(|y: A, e: a == y| (py: Q(y)) -> f(a, pa) == f(y, py),
+        |py: Q(a)| cong(f(a), pa, py, irrel(a, pa, py)), h)(pb)
+}
+theorem hg_defeq_eq<A>(x, y: A, h: x == y): x == y { h }
+theorem hg_absurd<A>(a, b: A, eq: a == b, neq: a == b -> Empty): Empty { neq(eq) }
+theorem hg_false_elim<G>(h: Empty): G { ElimEmpty(|e: Empty| G, h) }
+theorem hg_ne_symm<A>(a, b: A, h: a == b -> Empty): b == a -> Empty {
+    |e: b == a| h(sym(b, a, e))
+}
+theorem hg_same_true(a, b: Nat, h: a == b): same(a, b) == True {
+    J(|y: Nat, e: a == y| same(a, y) == True, same_self(a), h)
+}
+theorem hg_same_false(a, b: Nat, h: a == b -> Empty): same(a, b) == False {
+    force_false(same(a, b), |e: same(a, b) == True| h(same_sound(a, b, e)))
+}
+fn hg_empty_ty() -> Sort { Empty }
+theorem hg_false_ty(h: Empty): Empty { h }
+theorem hg_pin_false<G>(h: True == False): G { impossible(sym(True, False, h)) }
+theorem hg_not_true(b: Bool): neg(b) == True -> b == False {
+    match b { True => |h: False == True| impossible(h), False => |h: True == True| Refl() }
+}
+theorem hg_not_false(b: Bool): neg(b) == False -> b == True {
+    match b { True => |h: False == False| Refl(), False => |h: True == False| hg_pin_false(h) }
+}
+theorem hg_ne_transport<A>(a, b, c, d: A, h: a == b -> Empty, ha: a == c, hb: d == b): c == d -> Empty {
+    |e: c == d| h(trans(a, c, b, ha, trans(c, d, b, e, hb)))
+}
+theorem hg_and_left(a, b: Bool): both(a, b) == True -> a == True {
+    match a {
+        False => |h: False == True| h,
+        True => |h: b == True| Refl(),
+    }
+}
+theorem hg_and_right(a, b: Bool): both(a, b) == True -> b == True {
+    match a {
+        False => |h: False == True| impossible(h),
+        True => |h: b == True| h,
+    }
+}
+theorem hg_or_left(a, b: Bool): either(a, b) == False -> a == False {
+    match a {
+        False => |h: b == False| Refl(),
+        True => |h: True == False| h,
+    }
+}
+theorem hg_or_right(a, b: Bool): either(a, b) == False -> b == False {
+    match a {
+        False => |h: b == False| h,
+        True => |h: True == False| impossible(sym(True, False, h)),
+    }
+}
+
+fn hg_shared<A, B>(a: A, k: A -> B) -> B { k(a) }
+
+// O(N) tail-accumulator list reversal (unlike `List::rev` which is O(N²) via `append`!).
+fn hg_rev_go<A>(xs, acc: List<A>) -> List<A> {
+    match xs generalizing (acc) {
+        Nil => acc,
+        Cons(h, t) with (ih) => ih(Cons(h, acc)),
+    }
+}
+
+fn hg_rev<A>(xs: List<A>) -> List<A> { hg_rev_go(xs, []) }
+inductive HeadKey {
+    HKGlobal(g: Nat, hidden: List<Nat>),
+    HKLocal(x: Nat, hidden: List<Nat>),
+    HKField(name: List<Nat>, hidden: List<Nat>),
+    HKCtor(ty: Nat, tag: Nat, hidden: List<Nat>),
+}
+
+fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
+    match xs generalizing (ys) {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(a, ar) with (ih) => match ys {
+            Nil => False,
+            Cons(b, br) => match same(a, b) { True => ih(br), False => False },
+        },
+    }
+}
+
+fn str_eq(a, b: List<Nat>) -> Bool {
+    nat_list_eq(a, b)
+}
+
+// Extract the unqualified tail after the last `:` (e.g. `"list::List::update"` -> `"update"`).
+fn chars_after_last_colon(cs, cur: List<Nat>) -> List<Nat> {
+    match cs generalizing (cur) {
+        Nil => hg_rev(cur),
+        Cons(c, rest) with (ih) => match same(c, 58) {
+            True => ih([]),
+            False => ih(Cons(c, cur)),
+        },
+    }
+}
+
+fn hg_short_suffix(s: List<Nat>) -> List<Nat> {
+    chars_after_last_colon(s, Nil)
+}
+
+fn head_key_eq(a, b: HeadKey) -> Bool {
+    match a {
+        HKGlobal(g1, h1) => match b {
+            HKGlobal(g2, h2) => both(same(g1, g2), nat_list_eq(h1, h2)),
+            HKLocal(_, _) => False, HKField(_, _) => False, HKCtor(_, _, _) => False
+        },
+        HKLocal(x1, h1) => match b {
+            HKLocal(x2, h2) => both(same(x1, x2), nat_list_eq(h1, h2)),
+            HKGlobal(_, _) => False, HKField(_, _) => False, HKCtor(_, _, _) => False
+        },
+        HKField(n1, h1) => match b {
+            HKField(n2, h2) => both(str_eq(n1, n2), nat_list_eq(h1, h2)),
+            HKGlobal(_, _) => False, HKLocal(_, _) => False, HKCtor(_, _, _) => False
+        },
+        HKCtor(t1, c1, h1) => match b {
+            HKCtor(t2, c2, h2) => both(both(same(t1, t2), same(c1, c2)), nat_list_eq(h1, h2)),
+            HKGlobal(_, _) => False, HKLocal(_, _) => False, HKField(_, _) => False
+        },
+    }
+}
+
+// A node in our binary-curried CC graph (with E-matching generation `gen`).
+struct HGNode {
+    kind: Nat,        // 0 = atom, 1 = App(left, right)
+    left: Nat,
+    right: Nat,
+    ctor_ty: Nat,     // 0 = non-ctor, else ty_idx + 1
+    ctor_tag: Nat,
+    ctor_arity: Nat,
+    snap: Option<Nat>,
+    expr: Option<Nat>,
+    is_field: Bool,
+    field_name: List<Nat>,
+    has_hidden: Bool,
+    is_ctor: Bool,
+    ctor_name: List<Nat>,
+    gen: Nat,
+}
+
+struct HGEq {
+    lhs: Nat,
+    rhs: Nat,
+    proof: Option<Nat>,
+}
+
+struct HGNeq {
+    lhs: Nat,
+    rhs: Nat,
+    proof: Option<Nat>,
+}
+
+struct HeadEntry { key: HeadKey, cc_id: Nat }
+struct AppEntry { left: Nat, right: Nat, cc_id: Nat }
+
+struct CCBuild {
+    nodes_rev: List<HGNode>,
+    count: Nat,
+    snap_to_cc_rev: List<Nat>, // entry `i` (after rev) is CC id of SnapInfo node `i`
+    heads: List<HeadEntry>,
+    apps: List<AppEntry>,
+    ctor_tys: List<Nat>,       // interned GlobalRef.id -> 0-based index
+}
+
+fn empty_build() -> CCBuild { MkCCBuild([], 0, [], [], [], []) }
+
+fn find_head(hs: List<HeadEntry>, key: HeadKey) -> Option<Nat> {
+    match hs {
+        Nil => None,
+        Cons(e, rest) with (ih) => match head_key_eq(e.key, key) {
+            True => Some(e.cc_id),
+            False => ih,
+        },
+    }
+}
+
+fn find_app(as0: List<AppEntry>, l, r: Nat) -> Option<Nat> {
+    match as0 {
+        Nil => None,
+        Cons(e, rest) with (ih) => match both(same(e.left, l), same(e.right, r)) {
+            True => Some(e.cc_id),
+            False => ih,
+        },
+    }
+}
+
+fn find_nat_idx(xs: List<Nat>, target, idx: Nat) -> Option<Nat> {
+    match xs generalizing (idx) {
+        Nil => None,
+        Cons(x, rest) with (ih) => match same(x, target) {
+            True => Some(idx),
+            False => ih(Succ(idx)),
+        },
+    }
+}
+
+fn intern_ctor_ty(b: CCBuild, ty_gid: Nat) -> Pair<Nat, CCBuild> {
+    match find_nat_idx(b.ctor_tys, ty_gid, 0) {
+        Some(idx) => MkPair(Succ(idx), b),
+        None => {
+            let idx := len(b.ctor_tys);
+            MkPair(Succ(idx), MkCCBuild(b.nodes_rev, b.count, b.snap_to_cc_rev, b.heads, b.apps, append(b.ctor_tys, [ty_gid])))
+        },
+    }
+}
+
+fn snap_cc_at(snap_to_cc_rev: List<Nat>, total_done, sn: Nat) -> Nat {
+    // `snap_to_cc_rev` has length `total_done`, stored newest-first (`total_done - 1` at head).
+    match nth(snap_to_cc_rev, minus(total_done, Succ(sn))) {
+        Some(cid) => cid,
+        None => 0,
+    }
+}
+
+fn cc_node_expr_rev(nodes_rev: List<HGNode>, count, cid: Nat) -> Option<Nat> {
+    match nth(nodes_rev, minus(count, Succ(cid))) {
+        Some(n) => n.expr,
+        None => None,
+    }
+}
+
+struct CCGraph {
+    nodes: List<HGNode>,
+    snap_to_cc: List<Nat>,
+    eqs: List<HGEq>,
+    neqs: List<HGNeq>,
+    heads: List<HeadEntry>,
+    apps: List<AppEntry>,
+    ctor_tys: List<Nat>,
+}
+
+fn cc_of_snap(g: CCGraph, sn: Nat) -> Nat {
+    match nth(g.snap_to_cc, sn) { Some(c) => c, None => 0 }
+}
+
+fn node_at(g: CCGraph, cid: Nat) -> Option<HGNode> {
+    nth(g.nodes, cid)
+}
+
+fn gen_of(g: CCGraph, cid: Nat) -> Nat {
+    match nth(g.nodes, cid) { Some(n) => n.gen, None => 0 }
+}
+fn push_rev_words(xs, acc: List<Nat>) -> List<Nat> {
+    match xs generalizing (acc) {
+        Nil => acc,
+        Cons(x, rest) with (ih) => ih(Cons(x, acc)),
+    }
+}
+
+fn ser_nodes(ns: List<HGNode>, acc: List<Nat>) -> List<Nat> {
+    match ns generalizing (acc) {
+        Nil => acc,
+        Cons(n, rest) with (ih) => {
+            let acc1 := Cons(n.ctor_arity, Cons(n.ctor_tag, Cons(n.ctor_ty, Cons(n.right, Cons(n.left, Cons(n.kind, acc))))));
+            ih(acc1)
+        },
+    }
+}
+
+fn ser_eqs(es: List<HGEq>, acc: List<Nat>) -> List<Nat> {
+    match es generalizing (acc) {
+        Nil => acc,
+        Cons(e, rest) with (ih) => ih(Cons(e.rhs, Cons(e.lhs, acc))),
+    }
+}
+
+fn ser_neqs(ns: List<HGNeq>, acc: List<Nat>) -> List<Nat> {
+    match ns generalizing (acc) {
+        Nil => acc,
+        Cons(e, rest) with (ih) => ih(Cons(e.rhs, Cons(e.lhs, acc))),
+    }
+}
+
+fn serialize_cc(g: CCGraph, target: Option<Pair<Nat, Nat>>) -> List<Nat> {
+    let n_nodes := len(g.nodes);
+    let tl := match target { Some(p) => p.fst, None => n_nodes };
+    let tr := match target { Some(p) => p.snd, None => n_nodes };
+    let hdr: List<Nat> := [tr, tl, len(g.neqs), len(g.eqs), n_nodes];
+    let w1 := ser_nodes(g.nodes, hdr);
+    let w2 := ser_eqs(g.eqs, w1);
+    let w3 := ser_neqs(g.neqs, w2);
+    hg_rev(w3)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Minimal Nieuwenhuis–Oliveras proof-edge replayer
+
+struct ProofEdge {
+    u: Nat,
+    v: Nat,
+    kind: Nat,   // 1 = Given, 2 = Cong, 3 = CtorInj
+    arg_a: Nat,
+    arg_b: Nat,
+    dir: Nat,    // 0 = justifies u = v, 1 = justifies v = u
+}
+
+fn parse_edges_go(fuel: Nat, ws: List<Nat>, acc: List<ProofEdge>) -> List<ProofEdge> {
+    match fuel generalizing (ws, acc) {
+        Zero => hg_rev(acc),
+        Succ(f) with (ih) => match ws {
+            Nil => hg_rev(acc),
+            Cons(u, r1) => match r1 {
+                Nil => hg_rev(acc),
+                Cons(v, r2) => match r2 {
+                    Nil => hg_rev(acc),
+                    Cons(k, r3) => match r3 {
+                        Nil => hg_rev(acc),
+                        Cons(a, r4) => match r4 {
+                            Nil => hg_rev(acc),
+                            Cons(b, r5) => match r5 {
+                                Nil => hg_rev(acc),
+                                Cons(d, rest) => ih(rest, Cons(MkProofEdge(u, v, k, a, b, d), acc)),
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn parse_edges(ws: List<Nat>, acc: List<ProofEdge>) -> List<ProofEdge> {
+    parse_edges_go(len(ws), ws, acc)
+}
+
+fn hg_nat_in(xs: List<Nat>, x: Nat) -> Bool {
+    match xs {
+        Nil => False,
+        Cons(y, rest) with (ih) => match same(y, x) { True => True, False => ih },
+    }
+}
+
+// Step along an undirected edge: `fwd = True` means we traverse `u -> v`, `False` means `v -> u`.
+struct PathStep { edge: ProofEdge, fwd: Bool }
+
+fn find_path_scan(
+    rem: List<ProofEdge>,
+    cur, dst: Nat,
+    vis: List<Nat>,
+    rec: Nat -> List<Nat> -> Option<List<PathStep>>,
+) -> Option<List<PathStep>> {
+    match rem {
+        Nil => None,
+        Cons(e, rest) with (ih) => {
+            let cand: Option<Pair<Nat, Bool>> := match same(e.u, cur) {
+                True => Some(MkPair(e.v, True)),
+                False => match same(e.v, cur) {
+                    True => Some(MkPair(e.u, False)),
+                    False => None,
+                },
+            };
+            match cand {
+                None => ih,
+                Some(hit) => match hg_nat_in(vis, hit.fst) {
+                    True => ih,
+                    False => match rec(hit.fst, Cons(hit.fst, vis)) {
+                        Some(tail) => Some(Cons(MkPathStep(e, hit.snd), tail)),
+                        None => ih,
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn find_path(all_edges: List<ProofEdge>, cur, dst: Nat, vis: List<Nat>, fuel: Nat) -> Option<List<PathStep>> {
+    match fuel generalizing (cur, vis) {
+        Zero => choose(same(cur, dst), Some(Nil), None),
+        Succ(f) with (ih) => choose(same(cur, dst), Some(Nil),
+            find_path_scan(all_edges, cur, dst, vis, ih))
+    }
+}
+
+fn nat_max(a, b: Nat) -> Nat {
+    match leb(a, b) { True => b, False => a }
+}
+
+fn nat_lt_bool(a, b: Nat) -> Bool {
+    leb(Succ(a), b)
+}
+
+fn rep_of(reps: List<Nat>, cid: Nat) -> Nat {
+    match nth(reps, cid) { Some(x) => x, None => cid }
+}
+
+fn nat_list_in(xs: List<List<Nat>>, target: List<Nat>) -> Bool {
+    match xs {
+        Nil => False,
+        Cons(x, rest) with (ih) => match nat_list_eq(x, target) { True => True, False => ih },
+    }
+}
+
+fn str_in_list(xs: List<List<Nat>>, s: List<Nat>) -> Bool {
+    match xs {
+        Nil => False,
+        Cons(x, rest) with (ih) => match str_eq(x, s) { True => True, False => ih },
+    }
+}
+
+fn hg_list_any<A>(xs: List<A>, f: A -> Bool) -> Bool {
+    match xs {
+        Nil => False,
+        Cons(x, rest) with (ih) => match f(x) { True => True, False => ih },
+    }
+}
+
+fn hg_list_sum<A>(xs: List<A>, f: A -> Nat) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, rest) with (ih) => plus(f(x), ih),
+    }
+}

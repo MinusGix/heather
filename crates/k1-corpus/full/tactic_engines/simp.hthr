@@ -1,0 +1,158 @@
+import simp_laws;
+
+// Snapshot handles, global IDs and interned names occupy separate host tables.
+struct SimpType { id: Nat, name: Nat }
+inductive Head {
+    HEq(l: Nat, r: Nat), HGlobal(g: Nat, name: Nat, args: List<Nat>),
+    HLocal(args: List<Nat>), HField(obj: Nat, args: List<Nat>),
+    HCtor(fields: List<Nat>), HPi(dom: Nat), HLam, HMatch(scrut: Nat), HOther
+}
+struct Arms { args: List<Nat>, bodies: List<Nat> }
+inductive Reason { Named, DefaultOf(name: Nat) }
+struct SimpChoice { set: SimpSet, why: Reason }
+inductive Note { Tried(name: Nat, why: Reason), NoDefaults(enabled: Bool) }
+inductive Reply<A> {
+    Accepted(value: A), Refused(why: Nat, notes: List<Note>),
+    Unresolved(setName: Nat, law: Nat, reason: Nat)
+}
+struct Host {
+    infer: Nat -> Option<Nat>, view: Nat -> Head,
+    openBody: Nat -> Option<Nat>, arms: Nat -> Option<Arms>,
+    lookup: Nat -> Option<Nat>, resolve: Nat -> Reply<Nat>,
+    simplify: List<Nat> -> Nat -> Reply<Nat>, check: List<Nat> -> Reply<Nat>
+}
+fn simp_same_name(a, b: Nat) -> Bool { same(a, b) }
+fn simp_has(ts: List<SimpType>, t: SimpType) -> Bool {
+    match ts {
+        Nil => False,
+        Cons(u, rest) with (ih) => either(both(same(u.id, t.id), simp_same_name(u.name, t.name)), ih)
+    }
+}
+fn simp_add(ts: List<SimpType>, t: Option<SimpType>) -> List<SimpType> {
+    match t { None => ts, Some(u) => choose(simp_has(ts, u), ts, Cons(u, ts)) }
+}
+fn simp_type_of(h: Host, i: Nat) -> Option<SimpType> {
+    match h.infer(i) {
+        None => None,
+        Some(t) => match h.view(t) {
+            HGlobal(g, n, args) => Some(MkSimpType(g, n)),
+            HEq(_, _) => None, HLocal(_) => None, HField(_, _) => None,
+            HCtor(_) => None, HPi(_) => None, HLam => None, HMatch(_) => None, HOther => None
+        }
+    }
+}
+fn simp_children(v: Head) -> List<Nat> {
+    match v {
+        HEq(l, r) => [l, r], HGlobal(_, _, args) => args, HLocal(args) => args,
+        HField(x, args) => Cons(x, args), HCtor(fs) => fs,
+        HPi(_) => Nil, HLam => Nil, HMatch(_) => Nil, HOther => Nil
+    }
+}
+fn simp_below(h: Host, i: Nat, v: Head) -> List<Nat> {
+    match v {
+        HPi(d) => match h.openBody(i) { None => [d], Some(b) => [d, b] },
+        HLam => match h.openBody(i) { None => Nil, Some(b) => [b] },
+        HMatch(s) => match h.arms(i) { None => [s], Some(a) => Cons(s, append(a.args, a.bodies)) },
+        HEq(_, _) => Nil, HGlobal(_, _, _) => Nil, HLocal(_) => Nil, HField(_, _) => Nil,
+        HCtor(_) => Nil, HOther => Nil
+    }
+}
+fn simp_types(h: Host, fuel: Nat, todo: List<Nat>, seen: List<SimpType>) -> List<SimpType> {
+    match fuel generalizing (todo, seen) {
+        Zero => seen,
+        Succ(f) with (ih) => match todo {
+            Nil => seen,
+            Cons(i, rest) => {
+                let v := h.view(i);
+                let below := simp_below(h, i, v);
+                let front := append(simp_children(v), append(below, rest));
+                let next := match v {
+                    HMatch(_) => append(rest, below),
+                    HEq(_, _) => front, HGlobal(_, _, _) => front, HLocal(_) => front,
+                    HField(_, _) => front, HCtor(_) => front, HPi(_) => front,
+                    HLam => front, HOther => front
+                };
+                ih(next, simp_add(seen, simp_type_of(h, i)))
+            }
+        }
+    }
+}
+fn simp_met(key: Nat, g: Option<Nat>, types: List<SimpType>) -> Option<Nat> {
+    match types {
+        Nil => None,
+        Cons(t, rest) with (ih) => {
+            let hit := match g { Some(r) => same(r, t.id), None => False };
+            choose(either(hit, simp_same_name(key, t.name)), Some(t.name), ih)
+        }
+    }
+}
+fn simp_default_at(h: Host, keys: List<Nat>, types: List<SimpType>) -> Option<Nat> {
+    match keys {
+        Nil => None,
+        Cons(k, rest) with (ih) => match simp_met(k, h.lookup(k), types) {
+            None => ih, Some(n) => Some(n)
+        }
+    }
+}
+fn simp_pick(h: Host, entries: List<SimpSet>, types: List<SimpType>) -> List<SimpChoice> {
+    match entries {
+        Nil => Nil,
+        Cons(s, rest) with (ih) => match simp_default_at(h, s.default_for, types) {
+            None => ih, Some(n) => Cons(MkSimpChoice(s, DefaultOf(n)), ih)
+        }
+    }
+}
+fn simp_named(sets: List<SimpSet>) -> List<SimpChoice> {
+    map(sets, |s: SimpSet| MkSimpChoice(s, Named))
+}
+fn prepend_laws(xs: List<Nat>, tailReply: Reply<List<Nat>>) -> Reply<List<Nat>> {
+    match tailReply {
+        Accepted(ys) => Accepted(append(xs, ys)),
+        Refused(w, ns) => Refused(w, ns), Unresolved(s, l, w) => Unresolved(s, l, w)
+    }
+}
+fn simp_resolve(h: Host, setName: Nat, laws: List<Nat>) -> Reply<List<Nat>> {
+    match laws {
+        Nil => Accepted(Nil),
+        Cons(l, rest) with (ih) => match h.resolve(l) {
+            Accepted(x) => prepend_laws([x], ih),
+            Refused(w, ns) => Unresolved(setName, l, w),
+            Unresolved(s, k, w) => Unresolved(s, k, w)
+        }
+    }
+}
+fn simp_laws_of(h: Host, chosen: List<SimpChoice>) -> Reply<List<Nat>> {
+    match chosen {
+        Nil => Accepted(Nil),
+        Cons(c, rest) with (ih) => match simp_resolve(h, c.set.name, c.set.laws) {
+            Accepted(xs) => prepend_laws(xs, ih),
+            Refused(w, ns) => Refused(w, ns), Unresolved(s, l, w) => Unresolved(s, l, w)
+        }
+    }
+}
+fn simp_notes(chosen: List<SimpChoice>) -> List<Note> {
+    map(chosen, |c: SimpChoice| Tried(c.set.name, c.why))
+}
+fn run_laws(h: Host, chosen: List<SimpChoice>, run: List<Nat> -> Reply<Nat>, notes: List<Note>) -> Reply<Nat> {
+    match simp_laws_of(h, chosen) {
+        Refused(w, ns) => Refused(w, ns), Unresolved(s, l, w) => Unresolved(s, l, w),
+        Accepted(ls) => match run(ls) {
+            Accepted(p) => Accepted(p), Refused(w, ns) => Refused(w, notes),
+            Unresolved(s, l, w) => Unresolved(s, l, w)
+        }
+    }
+}
+fn simp_with(h: Host, target: Nat, sets: List<SimpSet>, extra: List<Nat>, defaults: Bool, entries: List<SimpSet>) -> Reply<Nat> {
+    let picked := choose(defaults, simp_pick(h, entries, simp_types(h, 256, [target], Nil)), Nil);
+    let chosen := append(simp_named(sets), picked);
+    let notes := match chosen { Nil => [NoDefaults(defaults)], Cons(_, _) => simp_notes(chosen) };
+    run_laws(h, chosen, |ls: List<Nat>| h.simplify(append(extra, ls), target), notes)
+}
+fn simp(h: Host, target: Nat, extra: List<Nat>, defaults: Bool, entries: List<SimpSet>) -> Reply<Nat> {
+    simp_with(h, target, Nil, extra, defaults, entries)
+}
+fn simp_check(h: Host, sets: List<SimpSet>) -> Reply<Nat> {
+    run_laws(h, simp_named(sets), h.check, simp_notes(simp_named(sets)))
+}
+theorem disabled_types(h: Host, todo: List<Nat>, seen: List<SimpType>):
+    simp_types(h, 0, todo, seen) == seen = Refl();
