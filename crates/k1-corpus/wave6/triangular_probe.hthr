@@ -1,0 +1,17 @@
+import support;
+fn tri(k: Nat) -> Nat {
+    var total := 0;
+    for k |j| {
+        total = total + (j + 1);
+    }
+    total
+}
+theorem tri_zero: tri(0) == 0 {
+    Refl()
+}
+theorem tri_step(k: Nat): tri(Succ(k)) == tri(k) + (k + 1) {
+    Refl()
+}
+theorem two_mul_tri_four: tri(4) + tri(4) == 20 {
+    Refl()
+}

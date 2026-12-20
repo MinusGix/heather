@@ -1,0 +1,14 @@
+import collections;
+import indexed_heap;
+import interval_tree;
+import ring_buffer;
+import static_btree;
+theorem first_row(k: Nat): k + k + 1 == 9 * 0 + (k + k) + 1 {
+    by omega
+}
+theorem left_slot(k: Nat): heap_left(k) == stree_child(0, k + k) {
+    first_row(k)
+}
+theorem heap_interval: overlaps_bool(point(heap_left(1)), MkInterval(2, heap_right(1))) == True {
+    Refl()
+}

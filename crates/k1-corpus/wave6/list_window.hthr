@@ -1,0 +1,40 @@
+import support;
+fn take<A>(xs: List<A>, n: Nat) -> List<A> {
+    match n generalizing (xs) {
+        Zero => Nil,
+        Succ(k) with (ih) => match xs {
+            Nil => Nil,
+            Cons(x, t) => Cons(x, ih(t)),
+        },
+    }
+}
+fn drop<A>(mut xs: List<A>, n: Nat) -> List<A> {
+    for n |i| {
+        xs = match xs {
+            Nil => Nil,
+            Cons(x, t) => t,
+        };
+    }
+    xs
+}
+fn window<A>(xs: List<A>, start, end: Nat) -> List<A> {
+    take(drop(xs, start), nat_sub(end, start))
+}
+theorem window_from_zero<A>(xs: List<A>, end: Nat): window(xs, 0, end) == take(xs, end) {
+    Refl()
+}
+theorem window_reversed<A>(xs: List<A>): window(xs, 3, 1) == Nil {
+    Refl()
+}
+theorem window_inside: window(Cons(2, Cons(3, Cons(4, Nil))), 1, 2) == Cons(3, Nil) {
+    Refl()
+}
+fn joined<A>(xss: List<List<A>>, prefix: List<A> := Nil) -> List<A> {
+    match xss {
+        Nil => prefix,
+        Cons(x, rest) => append(prefix, append(x, joined(xss = rest))),
+    }
+}
+theorem join_prefix: joined(Cons(Cons(2, Nil), Cons(Cons(3, Nil), Nil)), Cons(1, Nil)) == Cons(1, Cons(2, Cons(3, Nil))) {
+    Refl()
+}

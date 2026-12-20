@@ -1,0 +1,26 @@
+import support;
+inductive HeapTree {
+    HEmpty,
+    HNode(rank: Nat, val: Nat, left: HeapTree, right: HeapTree),
+}
+fn rank(t: HeapTree) -> Nat {
+    match t {
+        HEmpty => 0,
+        HNode(r, _, _, _) => r,
+    }
+}
+fn size(t: HeapTree) -> Nat {
+    match t {
+        HEmpty => 0,
+        HNode(_, _, l, r) with (il, ir) => il + ir + 1,
+    }
+}
+theorem singleton_size(v: Nat): size(HNode(1, v, HEmpty, HEmpty)) == 1 {
+    Refl()
+}
+theorem rank_node(t: HeapTree, k, v: Nat, l, r: HeapTree, h: t == HNode(k, v, l, r)): rank(t) == k {
+    by rewrite(h, Refl(k))
+}
+theorem size_node(k, v: Nat, l, r: HeapTree): size(HNode(k, v, l, r)) == size(l) + size(r) + 1 {
+    Refl()
+}

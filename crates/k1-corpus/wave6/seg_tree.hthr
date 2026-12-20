@@ -1,0 +1,32 @@
+import list_window;
+inductive SegNode<A> {
+    SEmpty,
+    SLeaf(val: A),
+    SBranch(size: Nat, agg: A, left: SegNode<A>, right: SegNode<A>),
+}
+fn seg_len<A>(n: SegNode<A>) -> Nat {
+    match n {
+        SEmpty => 0,
+        SLeaf(_) => 1,
+        SBranch(s, _, _, _) => s,
+    }
+}
+fn agg_or<A>(n: SegNode<A>, unit: A) -> A {
+    match n {
+        SEmpty => unit,
+        SLeaf(v) => v,
+        SBranch(_, a, _, _) => a,
+    }
+}
+fn list_slice<A>(xs: List<A>, l, r: Nat) -> List<A> {
+    window(xs, l, r)
+}
+theorem list_slice_from_zero<A>(xs: List<A>, r: Nat): list_slice(xs, 0, r) == take(xs, r) {
+    window_from_zero(xs, r)
+}
+theorem branch_agg<A>(s: Nat, a, u: A, l, r: SegNode<A>): agg_or(SBranch(s, a, l, r), u) == a {
+    Refl()
+}
+theorem leaf_len<A>(a: A): seg_len(SLeaf(a)) == 1 {
+    Refl()
+}

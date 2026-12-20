@@ -1,0 +1,19 @@
+import support;
+theorem stree_add_zero(n: Nat): n + 0 == n {
+    by omega
+}
+fn stree_child(k, j: Nat) -> Nat {
+    9 * k + j + 1
+}
+theorem child_gt(k, j: Nat): k < 9 * k + j + 1 {
+    by omega
+}
+theorem child_before_next(k, j: Nat, h: j < 9): 9 * k + j + 1 < 9 * (k + 1) + 1 {
+    by omega
+}
+theorem stree_distinct_rows(k, l, i, j: Nat, h: k < l, p: i < 9): 9 * k + i + 1 < 9 * l + j + 1 {
+    by omega
+}
+theorem stree_first(k: Nat): stree_child(k, 0) == 9 * k + 1 {
+    by rw(stree_add_zero(9 * k))
+}

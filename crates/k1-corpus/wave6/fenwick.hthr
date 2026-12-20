@@ -1,0 +1,48 @@
+import support;
+fn at0(xs: List<Nat>, i: Nat) -> Nat {
+    match xs generalizing (i) {
+        Nil => 0,
+        Cons(x, t) with (ih) => match i {
+            Zero => x,
+            Succ(j) => ih(j),
+        },
+    }
+}
+fn list_sum(xs: List<Nat>) -> Nat {
+    var total := 0;
+    for xs |v| {
+        total = total + v;
+    }
+    total
+}
+fn sum_prefix(vals: List<Nat>, k: Nat) -> Nat {
+    var total := 0;
+    for k |i| {
+        total = total + at0(vals, i);
+    }
+    total
+}
+fn sum_range(vals: List<Nat>, l, r: Nat) -> Nat {
+    nat_sub(sum_prefix(vals, r), sum_prefix(vals, l))
+}
+theorem range_prefix(xs: List<Nat>, r: Nat): sum_range(xs, 0, r) == sum_prefix(xs, r) {
+    Refl()
+}
+theorem range_middle: sum_range(Cons(3, Cons(5, Nil)), 1, 2) == 5 {
+    Refl()
+}
+theorem sum_two: list_sum(Cons(3, Cons(5, Nil))) == 8 {
+    Refl()
+}
+fn set_at(xs: List<Nat>, i, v: Nat) -> List<Nat> {
+    (match xs {
+        Nil => |j: Nat| Nil<Nat>,
+        Cons(x, t) with (ih) => |j: Nat| match j {
+            Zero => Cons(v, t),
+            Succ(k) => Cons(x, ih(k)),
+        },
+    })(i)
+}
+theorem set_at_second: set_at(Cons(1, Cons(2, Nil)), 1, 3) == Cons(1, Cons(3, Nil)) {
+    Refl()
+}

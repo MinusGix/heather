@@ -1,0 +1,16 @@
+import bounded_list;
+import deque;
+import list_annotate;
+import min_heap;
+import seg_tree;
+import skew_list;
+import slot_map;
+import sorted_vec;
+import triangular_probe;
+import union_find;
+theorem root_sum: sum_range(Cons(root_bit(Cons(0, Nil), 0), Nil), 0, 1) == 1 {
+    Refl()
+}
+theorem sorted_window: window(sorted_insert(Cons(1, Cons(4, Nil)), 3), 1, 2) == Cons(3, Nil) {
+    Refl()
+}

@@ -1,0 +1,25 @@
+import support;
+fn sorted_insert(xs: List<Nat>, x: Nat) -> List<Nat> {
+    match xs {
+        Nil => Cons(x, Nil),
+        Cons(y, rest) with (ih) => match less(x, y) {
+            True => Cons(x, Cons(y, rest)),
+            False => match same(x, y) {
+                True => Cons(y, rest),
+                False => Cons(y, ih),
+            },
+        },
+    }
+}
+theorem insert_empty(x: Nat): sorted_insert(Nil, x) == Cons(x, Nil) {
+    Refl()
+}
+theorem insert_transport(xs, ys: List<Nat>, x, y: Nat, h: xs == ys, p: x == y): sorted_insert(xs, x) == sorted_insert(ys, y) {
+    by rw_then(h, p, Refl(sorted_insert(ys, y)))
+}
+theorem insert_middle: sorted_insert(Cons(1, Cons(3, Nil)), 2) == Cons(1, Cons(2, Cons(3, Nil))) {
+    Refl()
+}
+theorem insert_dup: sorted_insert(Cons(1, Cons(3, Nil)), 3) == Cons(1, Cons(3, Nil)) {
+    Refl()
+}
