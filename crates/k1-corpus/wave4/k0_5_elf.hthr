@@ -1,0 +1,57 @@
+// lib/c0/k0_5_elf.hthr
+import elf64;
+
+fn k0_5_bss_phdr() → List<BitVec(8)> {
+    [
+        // p_type = PT_LOAD (1); p_flags = PF_R | PF_W (6)
+        elf_byte(0x01), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x06), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_offset = 0
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_vaddr = 0x500000
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x50), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_paddr = 0x500000
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x50), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_filesz = 0 (zero-filled BSS)
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_memsz = 0x80000000 (2 GiB demand-paged zero BSS)
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x80),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        // p_align = 0x1000 (4096)
+        elf_byte(0x00), elf_byte(0x10), elf_byte(0x00), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
+    ]
+}
+
+// 232-byte ELF64 header: entry at 0x4000e8 (offset 232), e_phnum = 3,
+// 24-bit file/memory size `(b0, b1, b2)` supporting up to 1 MiB RX at 0x400000.
+fn k0_5_elf_header(b0, b1, b2: BitVec(8)) → List<BitVec(8)> {
+    let base := static_elf64_header(b0, b1);
+    let entry: List<BitVec(8)> := [
+        elf_byte(0xe8), elf_byte(0x00), elf_byte(0x40), elf_byte(0x00),
+        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
+    ];
+    let phnum: List<BitVec(8)> := [elf_byte(0x03), elf_byte(0x00)];
+    let sz24: List<BitVec(8)> := [
+        b0, b1, b2, elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
+        b0, b1, b2, elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
+    ];
+    base.take(24) ++ (entry ++ (base.drop(32).take(24) ++ (phnum ++
+        (base.drop(58).take(38) ++ (sz24 ++ (base.drop(112) ++ k0_5_bss_phdr()))))))
+}
+
+theorem k0_5_elf_header_len(b0, b1, b2: BitVec(8)):
+    k0_5_elf_header(b0, b1, b2).len() = 232 { Refl() }
+
+fn k0_5_elf_bytes(b0, b1, b2: BitVec(8), code: List<BitVec(8)>) → List<BitVec(8)> {
+    k0_5_elf_header(b0, b1, b2).append(code)
+}
+
+theorem k0_5_elf_entry_bytes(b0, b1, b2: BitVec(8), code: List<BitVec(8)>):
+    k0_5_elf_bytes(b0, b1, b2, code).drop(232) = code {
+    elf_drop_zero(code)
+}

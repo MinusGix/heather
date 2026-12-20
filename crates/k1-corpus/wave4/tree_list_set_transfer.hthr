@@ -1,0 +1,25 @@
+// lib/std/data/set/tree_list_set_transfer.hthr
+import tree_finite_set;
+
+fn enumerate_tree<A>(xs: SetTree<A>) → List<A> {
+    match xs {
+        Vacant => Nil,
+        Item(a) => [a],
+        Join(left, right) => enumerate_tree(left) ++ enumerate_tree(right),
+    }
+}
+
+fn tree_of_list<A>(xs: List<A>) → SetTree<A> {
+    match xs { Nil => Vacant, Cons(a, rest) => Join(Item(a), tree_of_list(rest)) }
+}
+
+theorem cons_cong<A: Sort>(a: A, xs, ys: List<A>, p: xs = ys):
+    Cons(a, xs) = Cons(a, ys) { by rw(p) }
+
+// Enumeration even preserves order and multiplicity on this round trip.
+theorem list_round_trip<A: Sort>(xs: List<A>): enumerate_tree(tree_of_list(xs)) = xs {
+    match xs {
+        Nil => Refl(),
+        Cons(a, rest) with (ih) => cons_cong(a, enumerate_tree(tree_of_list(rest)), rest, ih),
+    }
+}

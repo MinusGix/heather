@@ -1,0 +1,70 @@
+// Shared prerequisites adapted from the Wave 3 foundations.
+inductive Bool { False, True }
+inductive Option<A> { None, Some(value: A) }
+inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+
+namespace Nat {
+    theorem add_left_zero(x: Nat): 0 + x = x { by omega }
+    fn leb(n, m: Nat) → Bool {
+        match n generalizing (m) {
+            Zero => True,
+            Succ(k) with (ih) => match m { Zero => False, Succ(l) => ih(l) },
+        }
+    }
+
+    fn same(n, m: Nat) → Bool {
+        match n generalizing (m) {
+            Zero => match m { Zero => True, Succ(_) => False },
+            Succ(k) with (ih) => match m { Zero => False, Succ(l) => ih(l) },
+        }
+    }
+}
+
+namespace Option {
+    fn unwrap_or<A>(o: Option<A>, fallback: A) → A {
+        match o { None => fallback, Some(a) => a }
+    }
+}
+
+fn remaining(mut n: Nat, count: Nat) → Nat {
+    for count |i| { n = match n { Zero => 0, Succ(k) => k }; }
+    n
+}
+
+namespace List {
+    fn take<A>(xs: List<A>, n: Nat) → List<A> {
+        match xs generalizing (n) {
+            Nil => Nil,
+            Cons(h, t) with (ih) => match n {
+                Zero => Nil,
+                Succ(k) => Cons(h, ih(k)),
+            },
+        }
+    }
+
+    fn append<A>(xs, ys: List<A>) → List<A> {
+        match xs {
+            Nil => ys,
+            Cons(h, t) => Cons(h, append(t, ys)),
+        }
+    }
+
+    fn len<A>(xs: List<A>) → Nat {
+        match xs { Nil => 0, Cons(_, t) => Succ(len(t)) }
+    }
+
+    theorem len_nil<A>(): len(Nil<A>) = 0 { Refl() }
+    theorem len_cons<A>(x: A, xs: List<A>): len(Cons(x, xs)) = Succ(len(xs)) { Refl() }
+
+    fn drop<A>(xs: List<A>, n: Nat) → List<A> {
+        match xs generalizing (n) {
+            Nil => Nil,
+            Cons(h, t) with (ih) => match n {
+                Zero => Cons(h, t),
+                Succ(k) => ih(k),
+            },
+        }
+    }
+}
+
+fn Concat<A>(xs, ys: List<A>) → List<A> { xs.append(ys) }

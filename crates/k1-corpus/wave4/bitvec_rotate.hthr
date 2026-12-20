@@ -1,0 +1,18 @@
+// lib/std/bitvec/bitvec_rotate.hthr
+import bitvec;
+
+namespace BitVec { fn rotr({n: Nat}, x: BitVec(n), count: Nat) → BitVec(n) {
+    x.shift_right(count).bor(x.shift_left(remaining(n, count)))
+} }
+
+namespace BitVec { fn rotl({n: Nat}, x: BitVec(n), count: Nat) → BitVec(n) {
+    x.shift_left(count).bor(x.shift_right(remaining(n, count)))
+} }
+
+// The pair, named: what a caller rewrites with when its other side spells
+// the shifts.
+namespace BitVec { theorem rotr_shifts(n: Nat, x: BitVec(n), count: Nat):
+    x.rotr(count) = x.shift_right(count).bor(x.shift_left(remaining(n, count))) { Refl() } }
+
+namespace BitVec { theorem rotl_shifts(n: Nat, x: BitVec(n), count: Nat):
+    x.rotl(count) = x.shift_left(count).bor(x.shift_right(remaining(n, count))) { Refl() } }

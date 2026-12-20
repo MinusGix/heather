@@ -1,0 +1,79 @@
+// lib/std/bitvec/bitvec.hthr, with an explicit indexed vector.
+// Compute parity and half by counting pairs of successors.
+import support;
+
+inductive BitVec: Nat → Sort {
+    BNil: BitVec(0),
+    BCons(n: Nat, bit: Bool, tail: BitVec(n)): BitVec(Succ(n)),
+}
+
+namespace BitVec {
+    fn odd_bit(x: Nat) → Bool {
+        var odd := False;
+        for x |i| { odd = match odd { False => True, True => False }; }
+        odd
+    }
+
+    fn half(x: Nat) → Nat {
+        var pairs := 0;
+        var odd := False;
+        for x |i| {
+            if odd { pairs = Succ(pairs); odd = False; } else { odd = True; };
+        }
+        pairs
+    }
+
+    fn ofNat({n: Nat}, x: Nat) → BitVec(n) {
+        match n generalizing (x) {
+            Zero => BNil,
+            Succ(k) with (ih) => BCons(k, odd_bit(x), ih(half(x))),
+        }
+    }
+
+    fn zero({n: Nat}) → BitVec(n) { ofNat(0) }
+
+    fn toNat({n: Nat}, x: BitVec(n)) → Nat {
+        match x {
+            BNil => 0,
+            BCons(_, b, _) with (ih) => match b { False => ih + ih, True => Succ(ih + ih) },
+        }
+    }
+
+    fn get_or_zero({n: Nat}, x: BitVec(n), i: Nat) → Bool {
+        match x generalizing (i) {
+            BNil => False,
+            BCons(_, b, _) with (ih) => match i { Zero => b, Succ(j) => ih(j) },
+        }
+    }
+
+    fn tabulate(n: Nat, f: Nat → Bool) → BitVec(n) {
+        match n generalizing (f) {
+            Zero => BNil,
+            Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))),
+        }
+    }
+
+    fn bor({n: Nat}, x, y: BitVec(n)) → BitVec(n) {
+        tabulate(n, |i: Nat| match x.get_or_zero(i) { True => True, False => y.get_or_zero(i) })
+    }
+
+    fn shift_left_one({n: Nat}, x: BitVec(n)) → BitVec(n) {
+        tabulate(n, |i: Nat| match i { Zero => False, Succ(k) => x.get_or_zero(k) })
+    }
+
+    fn shift_right_one({n: Nat}, x: BitVec(n)) → BitVec(n) {
+        tabulate(n, |i: Nat| x.get_or_zero(Succ(i)))
+    }
+
+    fn shift_left({n: Nat}, mut x: BitVec(n), count: Nat) → BitVec(n) {
+        for count |i| { x = x.shift_left_one(); }
+        x
+    }
+
+    fn shift_right({n: Nat}, mut x: BitVec(n), count: Nat) → BitVec(n) {
+        for count |i| { x = x.shift_right_one(); }
+        x
+    }
+
+    theorem low_bits: ofNat(6, n := 2) = BCons(1, False, BCons(0, True, BNil)) { Refl() }
+}

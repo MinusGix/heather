@@ -1,0 +1,56 @@
+// lib/std/data/nat_map.hthr
+import bitvec;
+
+inductive NatMap<A> { MEmpty, MNode(here: Option<A>, even: NatMap<A>, odd: NatMap<A>) }
+
+namespace NatMap { fn empty<A>() → NatMap<A> { MEmpty } }
+
+// The root of `m`, opened: an empty map is a node with nothing in it.
+namespace NatMap { fn here_of<A>(m: NatMap<A>) → Option<A> { match m { MEmpty => None, MNode(h, _, _) => h } } }
+
+namespace NatMap { fn even_of<A>(m: NatMap<A>) → NatMap<A> { match m { MEmpty => MEmpty, MNode(_, e, _) => e } } }
+
+namespace NatMap { fn odd_of<A>(m: NatMap<A>) → NatMap<A> { match m { MEmpty => MEmpty, MNode(_, _, o) => o } } }
+
+// One of two answers by a low bit: `even` at `0`, `odd` otherwise. Both
+// are arguments and only the chosen one is evaluated, so the recursions
+// below pass both children's and pay for one.
+namespace NatMap { fn pick<B>(b: Nat, even: B, odd: B) → B { match b { Zero => even, Succ(_) => odd } } }
+
+// `m` with the child a low bit `b` picks replaced: `even` at `0`, `odd`
+// otherwise.
+namespace NatMap { fn rebuild<A>(b: Nat, m: NatMap<A>, even: NatMap<A>, odd: NatMap<A>) → NatMap<A> {
+    match b { Zero => MNode(m.here_of(), even, m.odd_of()), Succ(_) => MNode(m.here_of(), m.even_of(), odd) }
+} }
+
+namespace NatMap {
+    fn get<A>(m: NatMap<A>, k: Nat) → Option<A> {
+        match m generalizing (k) {
+            MEmpty => None,
+            MNode(here, even, odd) with (left, right) => match k {
+                Zero => here,
+                Succ(j) => match BitVec::odd_bit(j) {
+                    False => left(BitVec::half(j)),
+                    True => right(BitVec::half(j)),
+                },
+            },
+        }
+    }
+
+    // At most k branches precede key k. Use structural fuel in place
+    // of the source's decreases annotation on the halved key.
+    fn insert<A>(fuel: Nat, m: NatMap<A>, k: Nat, x: A) → NatMap<A> {
+        match fuel generalizing (m, k) {
+            Zero => MNode(Some(x), m.even_of(), m.odd_of()),
+            Succ(_) with (ih) => match k {
+                Zero => MNode(Some(x), m.even_of(), m.odd_of()),
+                Succ(j) => match BitVec::odd_bit(j) {
+                    False => MNode(m.here_of(), ih(m.even_of(), BitVec::half(j)), m.odd_of()),
+                    True => MNode(m.here_of(), m.even_of(), ih(m.odd_of(), BitVec::half(j))),
+                },
+            },
+        }
+    }
+
+    fn set<A>(m: NatMap<A>, k: Nat, x: A) → NatMap<A> { insert(k, m, k, x) }
+}

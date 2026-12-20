@@ -1,0 +1,138 @@
+// lib/c0/k0_5_core.hthr
+import c0_high;
+
+fn LBL_LOAD_ARENA() → Nat { 10 }
+fn LBL_ALLOC_NODE() → Nat { 11 }
+fn LBL_SUBST_LIFT() → Nat { 12 }
+fn LBL_SUBST2() → Nat { 13 }
+fn LBL_SUBST3() → Nat { 14 }
+fn LBL_MK_VEC() → Nat { 15 }
+fn LBL_MK_FIN() → Nat { 16 }
+fn LBL_MK_NTH() → Nat { 17 }
+fn LBL_WHNF() → Nat { 18 }
+fn LBL_WHNF_W() → Nat { 19 }
+fn LBL_LCTX_LOOKUP() → Nat { 20 }
+
+fn LBL_SAME_LEAF() → Nat { 21 }
+fn LBL_DELTA_HEAD() → Nat { 22 }
+fn LBL_UNFOLD_ONCE() → Nat { 23 }
+fn LBL_REDUCE_EQ() → Nat { 24 }
+fn LBL_TRY_MEET_ETA() → Nat { 25 }
+fn LBL_IS_DEF_EQ_TY() → Nat { 26 }
+fn LBL_IS_DEF_EQ() → Nat { 27 }
+fn LBL_EQ_NEUTRAL() → Nat { 28 }
+fn LBL_EQ_NEUTRAL_HI() → Nat { 29 }
+
+fn LBL_INFER_SORT() → Nat { 30 }
+fn LBL_CHECK() → Nat { 31 }
+fn LBL_INFER() → Nat { 32 }
+fn LBL_INFER_HI() → Nat { 33 }
+fn LBL_CHECK_DEPS() → Nat { 34 }
+fn LBL_CHECK_ENV() → Nat { 35 }
+
+// `c0_high` expression and command combinators (zero `And`/`Or`, pure `HSelectEq`/`HSelectLt`).
+fn hc_seq(xs: List<HCmd>) → HCmd {
+    match xs {
+        Nil => HNop,
+        Cons(x, rest) => match rest {
+            Nil => x,
+            Cons(_, _) => HSeq(x, hc_seq(rest)),
+        },
+    }
+}
+
+fn hc_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+fn hc_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+fn hc_and(a, b: HExpr) → HExpr { HSelectEq(a, h_imm(0), h_imm(0), b) }
+fn hc_or(a, b: HExpr) → HExpr { HSelectEq(a, h_imm(0), b, h_imm(1)) }
+
+fn hc_ctx_load(field: Nat) → HExpr {
+    HLoad(HBin(Add, HVar(0), h_imm(8 * field)))
+}
+
+fn hc_ctx_store(field: Nat, val: HExpr) → HCmd {
+    HStore(HBin(Add, HVar(0), h_imm(8 * field)), val)
+}
+
+fn hc_load_arena(dst: Nat, nid: HExpr, field: Nat) → HCmd {
+    HCall3(dst, LBL_LOAD_ARENA(), HVar(0), nid, h_imm(field))
+}
+
+fn hc_alloc_node(dst: Nat, tag, aux, c0, c1, c2, c3: HExpr) → HCmd {
+    hc_seq([
+        hc_ctx_store(20, c0),
+        hc_ctx_store(21, c1),
+        hc_ctx_store(22, c2),
+        hc_ctx_store(23, c3),
+        HCall3(dst, LBL_ALLOC_NODE(), HVar(0), tag, aux),
+    ])
+}
+
+fn hc_alloc0(dst, tag: Nat, aux: HExpr) → HCmd {
+    hc_alloc_node(dst, h_imm(tag), aux, h_imm(0), h_imm(0), h_imm(0), h_imm(0))
+}
+
+fn hc_alloc1(dst, tag: Nat, c0: HExpr) → HCmd {
+    hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, h_imm(0), h_imm(0), h_imm(0))
+}
+
+fn hc_alloc2(dst, tag: Nat, c0, c1: HExpr) → HCmd {
+    hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, h_imm(0), h_imm(0))
+}
+
+fn hc_alloc3(dst, tag: Nat, c0, c1, c2: HExpr) → HCmd {
+    hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, c2, h_imm(0))
+}
+
+fn hc_alloc4(dst, tag: Nat, c0, c1, c2, c3: HExpr) → HCmd {
+    hc_alloc_node(dst, h_imm(tag), h_imm(0), c0, c1, c2, c3)
+}
+
+fn hc_subst_at(dst: Nat, e, depth, val: HExpr) → HCmd {
+    HSeq(hc_ctx_store(24, h_imm(0)),
+         HCall4(dst, LBL_SUBST_LIFT(), HVar(0), e, depth, val))
+}
+
+fn hc_subst0(dst: Nat, e, val: HExpr) → HCmd {
+    hc_subst_at(dst, e, h_imm(0), val)
+}
+
+fn hc_lift(dst: Nat, e, cutoff, amt: HExpr) → HCmd {
+    HSeq(hc_ctx_store(24, h_imm(1)),
+         HCall4(dst, LBL_SUBST_LIFT(), HVar(0), e, cutoff, amt))
+}
+
+fn hc_subst3(dst: Nat, e, v2, v1, v0: HExpr) → HCmd {
+    HSeq(hc_ctx_store(24, v0),
+         HCall4(dst, LBL_SUBST3(), HVar(0), e, v2, v1))
+}
+
+fn hc_mk_nth(dst: Nat, lvl, elem, len, cs, idx: HExpr) → HCmd {
+    hc_seq([
+        hc_ctx_store(24, cs),
+        hc_ctx_store(25, idx),
+        HCall4(dst, LBL_MK_NTH(), HVar(0), lvl, elem, len),
+    ])
+}
+
+// Compute binder counts `b0, b1, b2` from `HVar(tag_v)` into `HVar(dst_v)` (exact mirror of `k0_5_arena`).
+fn hc_set_b0(dst_v, tag_v: Nat) → HCmd {
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0))),
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(26), h_imm(1), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectLt(h_imm(31), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(35), h_imm(1), HVar(dst_v)), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectLt(h_imm(37), HVar(tag_v), h_imm(1), HVar(dst_v))),
+         HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(31), h_imm(2), HVar(dst_v)))))))
+}
+
+fn hc_set_b1(dst_v, tag_v: Nat) → HCmd {
+    HSeq(HSet(dst_v, HSelectLt(h_imm(19), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))),
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(32), h_imm(1), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectLt(h_imm(34), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(39), h_imm(1), HVar(dst_v)), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(33), h_imm(3), HVar(dst_v))),
+         HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(34), h_imm(3), HVar(dst_v)))))))
+}
+
+fn hc_set_b2(dst_v, tag_v: Nat) → HCmd {
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(38), h_imm(1), h_imm(0))),
+         HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(39), h_imm(2), HVar(dst_v))))
+}

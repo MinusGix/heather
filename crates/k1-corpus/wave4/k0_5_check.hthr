@@ -1,0 +1,117 @@
+// lib/c0/k0_5_check.hthr
+import k0_5_conv;
+
+// O(1) K0-friendly factored epoch cap `10^12 = 1000000000000`.
+fn k0_5_ep_cap() → Nat {
+    ((10 * (10 * 10)) * (10 * (10 * 10))) * ((10 * (10 * 10)) * (10 * (10 * 10)))
+}
+
+fn hc_infer_sort(dst: Nat, e: HExpr) → HCmd {
+    HCall2(dst, LBL_INFER_SORT(), HVar(0), e)
+}
+
+fn hc_check(dst: Nat, e, exp: HExpr) → HCmd {
+    HCall3(dst, LBL_CHECK(), HVar(0), e, exp)
+}
+
+fn hc_type_err() → HCmd {
+    hc_ctx_store(7, h_imm(5))
+}
+
+fn hc_subst2(dst: Nat, e, v1, v0: HExpr) → HCmd {
+    HCall4(dst, LBL_SUBST2(), HVar(0), e, v1, v0)
+}
+
+fn hc_mk_vec(dst: Nat, lvl, elem, len: HExpr) → HCmd {
+    HCall4(dst, LBL_MK_VEC(), HVar(0), lvl, elem, len)
+}
+
+fn hc_mk_fin(dst: Nat, len: HExpr) → HCmd {
+    HCall2(dst, LBL_MK_FIN(), HVar(0), len)
+}
+
+// ---------------------------------------------------------------------------
+// 2. Label 30: `k0_5_infer_sort_fn` (`n_args=2, locals=4`)
+//    L0=ctx, L1=e -> L2=level (`ctx[7] == 0` iff ok)
+
+fn infer_sort_hbody() → HCmd {
+    hc_seq([
+        HSet(2, h_imm(0)),
+        hc_infer(3, HVar(1)),
+        hc_if_ok(hc_seq([
+            hc_whnf(3, HVar(3), 1),
+            hc_if_ok(hc_seq([
+                hc_load_arena(2, HVar(3), 0),
+                HIfNz(hc_eq(HVar(2), h_imm(2)),
+                    hc_load_arena(2, HVar(3), 1),
+                    hc_seq([hc_type_err(), HSet(2, h_imm(0))])),
+            ])),
+        ])),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// 3. Label 31: `k0_5_check_fn` (`n_args=3, locals=5`)
+//    L0=ctx, L1=e, L2=expected -> L3=ok(1/0) (`ctx[7] == 0` iff ok)
+
+fn check_hbody() → HCmd {
+    hc_seq([
+        HSet(3, h_imm(0)),
+        hc_infer(4, HVar(1)),
+        hc_if_ok(hc_seq([
+            hc_eq_ty(4, HVar(4), HVar(2)),
+            hc_if_ok(HIfNz(HVar(4), HSet(3, h_imm(1)), hc_type_err())),
+        ])),
+    ])
+}
+
+fn hc_lctx_word(idx_e: HExpr) → HExpr {
+    HLoad(HBin(Add, hc_ctx_load(12), HShiftImm(OpShl, idx_e, BitVec::ofNat(3))))
+}
+
+fn hc_lctx_store(idx_e, val_e: HExpr) → HCmd {
+    HStore(HBin(Add, hc_ctx_load(12), HShiftImm(OpShl, idx_e, BitVec::ofNat(3))), val_e)
+}
+
+// ---------------------------------------------------------------------------
+// 4. Label 32: `k0_5_infer_fn` (`n_args=2, locals=12`) — tags 0..24 (25..39 -> LBL_INFER_HI)
+//    L0=ctx, L1=e, L2=tag/hit, L3=res, L4..L9=scratch, L10=cur_ep(0=off), L11=slot_addr
+
+fn infer_leaves_0_9_h() → HCmd {
+    // 0 = Var(i)
+    HIfNz(hc_eq(HVar(2), h_imm(0)),
+        hc_seq([
+            hc_load_arena(4, HVar(1), 1),
+            HCall2(3, LBL_LCTX_LOOKUP(), HVar(0), HVar(4)),
+            HIfNz(HBin(Add, HVar(3), h_imm(1)), HNop, hc_type_err()),
+        ]),
+    // 1 = Const(id)
+    HIfNz(hc_eq(HVar(2), h_imm(1)),
+        hc_seq([
+            hc_load_arena(4, HVar(1), 1),
+            HIfNz(hc_lt(HVar(4), hc_ctx_load(4)),
+                hc_seq([
+                    HSet(5, HLoad(HBin(Add, hc_ctx_load(11), HShiftImm(OpShl, HVar(4), BitVec::ofNat(3))))),
+                    HIfNz(HBin(Add, HVar(5), h_imm(1)), HSet(3, HVar(5)), hc_type_err()),
+                ]),
+                hc_type_err()),
+        ]),
+    // 2 = Sort(l) -> Sort(l + 1) (guard u64::MAX!)
+    HIfNz(hc_eq(HVar(2), h_imm(2)),
+        hc_seq([
+            hc_load_arena(4, HVar(1), 1),
+            HSet(4, HBin(Add, HVar(4), h_imm(1))),
+            HIfNz(HVar(4), hc_alloc0(3, 2, HVar(4)), hc_type_err()),
+        ]),
+    // 3(Unit), 5(Empty), 9(SEmpty) -> Sort(l)
+    HIfNz(hc_or(hc_eq(HVar(2), h_imm(3)), hc_or(hc_eq(HVar(2), h_imm(5)), hc_eq(HVar(2), h_imm(9)))),
+        hc_seq([hc_load_arena(4, HVar(1), 1), hc_alloc0(3, 2, HVar(4))]),
+    // 4(Triv) -> Unit(l)
+    HIfNz(hc_eq(HVar(2), h_imm(4)),
+        hc_seq([hc_load_arena(4, HVar(1), 1), hc_alloc0(3, 3, HVar(4))]),
+    // 6(Nat) -> Sort(0)
+    HIfNz(hc_eq(HVar(2), h_imm(6)),
+        hc_alloc0(3, 2, h_imm(0)),
+    // 7(Zero), 8(NatLit) -> Nat
+        hc_alloc0(3, 6, h_imm(0))))))))
+}

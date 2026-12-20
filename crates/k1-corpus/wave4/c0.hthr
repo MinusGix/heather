@@ -1,0 +1,63 @@
+// lib/c0/c0.hthr
+import x86_64;
+
+inductive Slot { S0, S1, S2, S3, S4, S5, S6, S7 }
+
+namespace Slot { fn same(a, b: Slot) → Bool {
+    match a {
+        S0 => match b { S0 => True, _ => False },
+        S1 => match b { S1 => True, _ => False },
+        S2 => match b { S2 => True, _ => False },
+        S3 => match b { S3 => True, _ => False },
+        S4 => match b { S4 => True, _ => False },
+        S5 => match b { S5 => True, _ => False },
+        S6 => match b { S6 => True, _ => False },
+        S7 => match b { S7 => True, _ => False },
+    }
+} }
+
+fn slot_gpr(s: Slot) → Gpr {
+    match s {
+        S0 => R8,  S1 => R9,  S2 => R10, S3 => R11,
+        S4 => R12, S5 => R13, S6 => R14, S7 => R15,
+    }
+}
+
+inductive Atom {
+    Imm(value: BitVec(64)),
+    Var(slot: Slot),
+}
+
+inductive BinOp { Add, Sub, And, Or, Xor, Mul }
+
+inductive Stmt {
+    Nop,
+    Assign(dst: Slot, src: Atom),
+    Bin(dst: Slot, op: BinOp, lhs: Atom, rhs: Atom),
+    // Branchless conditional select: `dst := if lhs == rhs then if_eq else if_ne`.
+    SelectEq(dst: Slot, lhs: Atom, rhs: Atom, if_eq: Atom, if_ne: Atom),
+    // Branchless unsigned comparison: `dst := if lhs <u rhs then if_lt else if_ge`.
+    SelectLt(dst: Slot, lhs: Atom, rhs: Atom, if_lt: Atom, if_ge: Atom),
+    Seq(first: Stmt, second: Stmt),
+}
+
+struct C0Prog {
+    body: Stmt,
+    ret: Atom,
+}
+
+// ---------------------------------------------------------------------------
+// 2. Denotational semantics of C0
+
+fn Env() → Type { Slot → BitVec(64) }
+
+fn env_set(env: Env(), dst: Slot, val: BitVec(64)) → Env() {
+    λ q => match dst.same(q) { True => val, False => env(q) }
+}
+
+fn eval_atom(a: Atom, env: Env()) → BitVec(64) {
+    match a {
+        Imm(v) => v,
+        Var(s) => env(s),
+    }
+}
