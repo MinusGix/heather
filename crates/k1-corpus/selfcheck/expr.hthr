@@ -4,6 +4,9 @@ import level;
 // Const is a monomorphic reference.
 inductive Expr {
     Var(i: Nat), ESort(l: LevelExpr),
+    // A wire index beyond every possible context or signature. Keep the
+    // full u32 in unused DAG nodes without materialising a huge Nat.
+    Unresolved(tag: Nat, index: Digits),
     Pi(a: Expr, b: Expr), Lam(a: Expr, b: Expr), App(f: Expr, x: Expr),
     Sigma(a: Expr, b: Expr), Pair(t: Expr, x: Expr, y: Expr),
     Fst(p: Expr), Snd(p: Expr),
@@ -15,6 +18,7 @@ inductive Expr {
 // Only binder bodies increase the cutoff.
 fn walk(e: Expr, action: Nat → Nat → Expr, d: Nat) → Expr {
     match e generalizing (d) {
+        Unresolved(t, w) => Unresolved(t, w),
         Var(i) => action(d, i),
         Pi(a, b) with (f, g) => Pi(f(d), g(Succ(d))),
         Lam(a, b) with (f, g) => Lam(f(d), g(Succ(d))),
@@ -49,6 +53,10 @@ fn subst(body, arg: Expr) → Expr {
 
 fn expr_eq(x, y: Expr) → Bool {
     match x generalizing (y) {
+        Unresolved(t, w) => match y {
+            Unresolved(u, v) => both(same(t, u), both(compare_digits(w, v, True), compare_digits(v, w, True))),
+            _ => False,
+        },
         Var(i) => match y { Var(j) => same(i, j), _ => False },
         ESort(l) => match y { ESort(j) => level_eq(l, j), _ => False },
         Pi(a, b) with (f, g) => match y { Pi(p, q) => both(f(p), g(q)), _ => False },
