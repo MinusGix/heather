@@ -81,10 +81,10 @@ pub enum Ir {
     },
     /// First-order Nat case. Only succ binds the predecessor.
     NatCase { test: Term, zero: Term, succ: Term },
-    /// Direct unary Nat recursion, with no escaping stack bindings.
+    /// Saturated first-order Nat recursion, with no escaping stack bindings.
     /// C99 loops across result branches and pending successors. Other
     /// uses retain the frame limit, as does the strict interpreter.
-    Recur(u32, Term),
+    Recur(u32, Vec<Ir>),
     Iter {
         base: Term,
         step: Term,
@@ -183,7 +183,7 @@ fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Progra
     while let Some((id, body)) = lower.pending.pop() {
         if let std::collections::btree_map::Entry::Vacant(slot) = globals.entry(id) {
             if let Some(step) = equations.get(&id) {
-                slot.insert(decreases::compile(id,step,&mut lower.fuel)?);
+                slot.insert(step.compile(&mut lower.fuel)?);
                 continue;
             }
             let Ir::Lam(code) = *lower.term(&body)? else {
