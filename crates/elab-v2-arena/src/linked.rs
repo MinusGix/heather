@@ -3,7 +3,28 @@
 use super::*;
 use registry::{DesignationRow, RegistryRow};
 
+/// Opt-in so projects defining logical And/Or retain their existing slots.
+pub const OPERATOR_PRELUDE: &str = "
+    class Not(A: Sort) { not: A -> A }
+    class And(A: Sort) { and: A -> A -> A }
+    class Or(A: Sort) { or: A -> A -> A }
+    class Ord(A: Sort) { le: A -> A -> Sort }
+";
+
 impl Module {
+    pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {
+        if let Some((id, method)) = self.links.get(symbol) {
+            return Some((*id, method));
+        }
+        let (class, method) = match symbol {
+            "!" => ("Not", "not"), "&&" => ("And", "and"),
+            "||" => ("Or", "or"), "<=" => ("Ord", "le"),
+            _ => return None,
+        };
+        let id = self.lookup(class)?;
+        self.families.get(&id)?.projections.iter().any(|f| f == method).then_some((id, method))
+    }
+
     pub fn registry_delta(&self) -> &RegistryDelta { &self.delta }
     pub fn registry_reads(&self) -> RegistryReads { self.reads.borrow().clone() }
 
@@ -12,7 +33,7 @@ impl Module {
         (std::mem::take(&mut self.delta), self.reads.take())
     }
 
-    fn global_name(&self, id: u32) -> String {
+    pub(super) fn global_name(&self, id: u32) -> String {
         if let Some((key, _)) = self.names.short.iter().find(|(_, v)| **v == id) {
             return std::str::from_utf8(&key[..key[11] as usize]).unwrap().to_owned();
         }
@@ -36,6 +57,7 @@ impl Module {
         self.db.decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);
         let table = ast[table.kind].to_owned();
+        if self.register_typed(&table, &head, id)? { return Ok(()) }
         let payload_hash = sha::digest(head.as_bytes());
         self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
         Ok(())
@@ -43,7 +65,7 @@ impl Module {
 
     pub(super) fn link(&mut self, ast: &s::Ast<'_>, op: s::Name, path: &[s::Name]) -> Result<()> {
         let op = ast[op.kind];
-        ensure(matches!(op, "+" | "-" | "*" | "<" | "<=" | "=="), "unsupported designation")?;
+        ensure(matches!(op, "+" | "-" | "*" | "<" | "<=" | "==" | "!" | "&&" | "||"), "unsupported designation")?;
         ensure(path.len() >= 2, "expected Class::method")?;
         let (method, owner) = path.split_last().unwrap();
         let name = owner.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
@@ -63,15 +85,16 @@ impl Module {
     pub(super) fn designated(&self, op: &Binary) -> Option<(u32, &str)> {
         let symbol = match op {
             Binary::Add => "+", Binary::Sub => "-", Binary::Mul => "*",
+            Binary::And => "&&", Binary::Or => "||",
             Binary::Lt => "<", Binary::Le => "<=", Binary::Eq => "==",
             _ => return None,
         };
-        self.links.get(symbol).map(|(id, name)| (*id, name.as_str()))
+        self.operator(symbol)
     }
 }
 
 impl Elab<'_, '_> {
-    pub(super) fn linked_call(&mut self, class: u32, method: &str, operands: [Index; 2], d: usize)
+    pub(super) fn linked_call<const N: usize>(&mut self, class: u32, method: &str, operands: [Index; N], d: usize)
         -> Result<(E, E)>
     {
         let (mut ty, mut kind) = self.global(class, None)?;

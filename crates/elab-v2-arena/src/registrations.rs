@@ -1,0 +1,103 @@
+//! Checked registrations use module-local IDs, relocated on sidecar import.
+use super::*;
+use registry::{RegistryRow, RegistryView, TacticEntry};
+
+#[derive(Default)]
+pub(super) struct Entries {
+    pub tactics: HashMap<String, (TacticEntry, u32)>,
+    pub rules: Vec<RegistryRow>,
+}
+
+impl Entries {
+    fn insert(&mut self, row: &RegistryRow) -> Result<()> {
+        if let Some((kind, target)) = row.tactic() {
+            let name = target.rsplit("::").next().unwrap();
+            let entry = (kind, row.decl_id);
+            ensure(self.tactics.get(name).is_none_or(|e| *e == entry), "ambiguous tactic")?;
+            self.tactics.insert(name.into(), entry);
+        } else if row.grind_rule().is_some() {
+            if !self.rules.contains(row) { self.rules.push(row.clone()); }
+        } else {
+            return Err("invalid registration".into());
+        }
+        Ok(())
+    }
+}
+
+impl Module {
+    /// Replace the replay scope with the exact deduplicated import view.
+    pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
+        let mut entries = Entries::default();
+        for row in view.table("tactic").iter().chain(view.table("GrindRule"))
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())) {
+            let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma));
+            if target.and_then(|s| self.lookup(s)) != Some(row.decl_id) {
+                return Err("invalid registered target".into());
+            }
+            entries.insert(row).map_err(|e| *e)?;
+        }
+        self.registrations = entries;
+        Ok(())
+    }
+
+    /// The standard reflection library predates explicit registration.
+    /// Recognize its checked entry signature at the exporting boundary.
+    pub fn register_bool_taut(&mut self) -> std::result::Result<(), Error> {
+        let Some(id) = self.lookup("bool_taut") else { return Ok(()) };
+        if self.registrations.tactics.contains_key("bool_taut") { return Ok(()) }
+        let Ok(mut ty) = self.db.decl_type(id).and_then(|t| self.db.export(t)) else { return Ok(()) };
+        for name in ["SnapInfo", "KitRefs", "BoolRefs", "NatMap"] {
+            let k::Node::Pi(dom, tail) = &*ty else { return Ok(()) };
+            if !tactics::constant(dom).is_some_and(|i| Some(i) == self.lookup(name)) { return Ok(()) }
+            ty = tail.clone();
+        }
+        if tactics::constant(&ty).is_some_and(|i| Some(i) == self.lookup("TautResult")) {
+            self.register_typed("tactic", "bool_taut", id).map_err(|e| *e)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn register_typed(&mut self, table: &str, name: &str, id: u32) -> Result<bool> {
+        use k::Node as N;
+        let group = table.strip_prefix("grind_");
+        if !matches!(table, "tactic" | "GrindRule" | "grind") && group.is_none() {
+            return Ok(false)
+        }
+        let mut ty = self.db.export(self.db.decl_type(id)?)?;
+        let mut arity = 0;
+        while let N::Pi(_, body) = &*ty {
+            ty = body.clone();
+            arity += 1;
+        }
+        let (table, head) = if table == "tactic" {
+            let result = tactics::constant(&ty).map(|i| self.global_name(i));
+            let tag = match result.as_deref() {
+                Some("TautResult") if arity == 4 && name == "bool_taut" => "bool",
+                Some("Tac") if arity == 0 && matches!(ty.spine().1.as_slice(), [arg]
+                    if tactics::constant(arg).is_some_and(|i|
+                        ["Expr", "Bool"].iter().any(|name| self.lookup(name) == Some(i)))) => "program",
+                _ if matches!(*ty, N::Id(..)) => "lemma",
+                _ => return Err("expected tactic program or equality lemma".into()),
+            };
+            ("tactic", format!("{tag}\0{name}"))
+        } else {
+            let N::Id(_, lhs, _) = &*ty else {
+                if table == "grind" { return Ok(false) }
+                return Err("expected equality rule".into());
+            };
+            let Some(trigger) = tactics::constant(lhs) else {
+                if table == "grind" { return Ok(false) }
+                return Err("expected constant-headed trigger".into());
+            };
+            let trigger = self.global_name(trigger);
+            let group = group.unwrap_or("default");
+            let table = if table == "grind" { "grind" } else { "GrindRule" };
+            (table, format!("{group}\0{trigger}\0{name}"))
+        };
+        let payload_hash = sha::digest(head.as_bytes());
+        let row = RegistryRow { table: table.into(), head, decl_id: id, priority: 0, payload_hash };
+        self.registrations.insert(&row)?;
+        self.delta.entries.push(row);
+        Ok(true)
+    }
+}

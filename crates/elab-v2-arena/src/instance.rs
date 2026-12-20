@@ -170,6 +170,21 @@ impl Goal {
                 Err(_) => (),
             }
         }
+        // An inherited local dictionary outranks a global default.
+        if module.has_parents {
+            for &i in self.locals.iter().rev() {
+                let lift = (self.ctx.len() - i) as u32;
+                let t = a.shift(self.ctx[i].1, lift)?;
+                let x = a.put(Var(lift - 1))?;
+                if let Some((parent, dom)) = a.inherited(module, x, t, |id, _| key[0] == Head::Global(id))? {
+                    match a.attempt(module, dom, ty, false) {
+                        Ok(()) => return Ok(parent),
+                        Err(e) if e.is_resource_error() => return Err(e),
+                        Err(_) => (),
+                    }
+                }
+            }
+        }
         let memo_key = a.ground_term_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err("no instance".into());

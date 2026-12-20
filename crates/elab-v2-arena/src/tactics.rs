@@ -5,6 +5,7 @@ use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::OmegaError;
+mod carrier;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -19,8 +20,8 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
-        | "omega" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
+    matches!(name, "grind" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+        | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
 
@@ -29,6 +30,10 @@ impl Elab<'_, '_> {
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
+        }
+        if let Some(&(kind, id)) = self.module.registrations.tactics.get(name) {
+            self.module.reads.borrow_mut().record_table("tactic");
+            return self.produce(&super::hooks::Imported(kind, id), args, goal, d);
         }
         match name {
             "defer" => return self.defer_goal(args, goal),
@@ -57,6 +62,10 @@ impl Elab<'_, '_> {
         let X::Path(p) = &self.ast[h].kind else { return Err(err("expected tactic name")) };
         let [n] = p.as_slice() else { return Err(err("expected one tactic call in by block")) };
         let name = self.ast[n.kind];
+        if self.module.registrations.tactics.contains_key(name)
+            && (self.local(n.kind).is_some() || self.lets.iter().any(|l| l.0 == Some(n.kind))) {
+            return Err(err("registered tactic is shadowed"));
+        }
         if self.module.producers.contains_key(name) && !self.unbound(h, name) {
             return Err(err("tactic producer is shadowed"));
         }
@@ -486,6 +495,29 @@ impl Elab<'_, '_> {
         if !surface_calc && let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
+        if matches!(name, "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
+            && let Some(proof) = self.carrier_proof(name, expected, args, d)? {
+            return Ok(proof);
+        }
+        if name == "grind" {
+            let group = match args {
+                [] => None,
+                [a] => Some(self.name(a.kind.value).ok_or("expected rule group")?.to_owned()),
+                _ => return Err(err("expected grind() or grind(group)")),
+            };
+            self.module.reads.borrow_mut().record_table("GrindRule");
+            self.module.reads.borrow_mut().record_table("grind");
+            let goal = self.kernel_term(expected)?;
+            let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
+            let mut simp = Simp::in_context(&self.state().env, levels, &ctx);
+            for row in &self.module.registrations.rules {
+                let rule = row.grind_rule().unwrap();
+                if group.as_deref().is_some_and(|g| g != rule.group) { continue }
+                let levels = vec![L::zero(); self.module.arity(row.decl_id).into()];
+                simp.insert_proof(Const(row.decl_id, levels).expr())?;
+            }
+            return Ok(simp.simp_eq(&goal, 64)?);
+        }
         if matches!(name,"calc"|"linarith_chain"|"linarith") {
             return self.calculation(name,expected,args,d)
         }
@@ -562,11 +594,11 @@ impl Elab<'_, '_> {
             args.iter().map(|a|self.rule(a.kind.value,d).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
         let goal = self.kernel_term(expected)?;
-        if name=="omega" { return self.omega(&goal) }
+        if name=="omega" { return self.omega(&goal, &[]) }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
         let goal = if continuation { self.beta(&goal,false,&[])? }
-            else if name!="frame" && !matches!(*goal,Id(..)) {
+            else if name!="frame" && !self.rat_goal(&goal) && !matches!(*goal,Id(..)) {
                 let domains = self.domains()?;
                 self.state().env.whnf_in(self.a.levels.tactic_params(),&domains,&goal,GAS)?
             } else { goal };
@@ -635,7 +667,11 @@ impl Elab<'_, '_> {
                     mul_succ: mul_succ.clone(), mul_assoc: mul_assoc.clone(), mul_comm: mul_comm.clone(),
                     left_distrib: left_distrib.clone(),
                 };
-                simp.nat_ring(&goal,&laws).map_err(ProofError::from)
+                if self.rat_goal(&goal) {
+                    simp.rat_ring(&goal, self.rat_ids()?, &laws)
+                } else {
+                    simp.nat_ring(&goal,&laws)
+                }.map_err(ProofError::from)
             }
             "finite_cases" => {
                 let mut vars = vec![];
@@ -1003,7 +1039,7 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
-    fn omega(&mut self, goal: &E) -> Result<E> {
+    fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
         let domains_in = self.domains()?;
         let laws = self.state().omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
@@ -1046,8 +1082,10 @@ impl Elab<'_, '_> {
             if arithmetic { hyps.push(var(self.ctx.len()-1-level)) }
             domains.push(t);
         }
-        let ctx = context(goal,&hyps,&domains)?;
-        let decl = laws.prove(&ctx,goal,GAS).map_err(|e| match e {
+        let ctx = if cuts.is_empty() { context(goal,&hyps,&domains)? } else { domains };
+        let proof = if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
+            else { laws.cutsat(&self.state().env, &ctx, cuts, goal, GAS) };
+        let decl = proof.map_err(|e| match e {
             OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),

@@ -92,6 +92,13 @@ impl Elab<'_, '_> {
                             let (x, t) = self.project(v, ty, field)?;
                             return self.positional(x, t, args, types, d);
                         }
+                        if !family.parents.is_empty()
+                            && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
+                                |_, f| f.projections.iter().any(|s| s == field))? {
+                            ensure(!decorated, "expected global")?;
+                            let (x, t) = self.project(parent, ty, field)?;
+                            return self.positional(x, t, args, types, d);
+                        }
                         family.owner.as_str()
                     }
                     Nat => "Nat",
@@ -289,7 +296,7 @@ impl Elab<'_, '_> {
                 self.a.put(Var(offset - 1))?
             };
             values.push(value);
-            if self.children[0].varied & (1 << i) != 0 {
+            if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
                 continue;
             }
             let Var(index) = self.a.get(value) else { return Err("expected structural argument".into()) };
@@ -308,7 +315,7 @@ impl Elab<'_, '_> {
         let mut term = self.a.put(Var(offset - 1))?;
         let mut ty = self.a.shift(self.ctx[ih].1, offset)?;
         for (i, x) in values.into_iter().enumerate() {
-            if self.children[0].varied & (1 << i) != 0 {
+            if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
                 let head = self.a.whnf(self.module, ty, d)?;
                 let Pi(_, cod) = self.a.get(head) else { return Err("expected recursive IH function".into()) };
                 term = self.a.put(App(term, x))?;

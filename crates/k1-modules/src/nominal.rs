@@ -14,6 +14,8 @@ pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)
         Item::Struct(h, _, fields) => {
             let owner = ast[h.name.kind];
             let mut names = vec![owner.to_owned(), format!("Mk{owner}")];
+            names.extend(heather_elab_v2_arena::parents(ast, h).iter()
+                .map(|(sym, _)| format!("{owner}::{}", ast[*sym])));
             names.extend(fields.iter().map(|f| format!("{owner}::{}", ast[f.kind.name.kind])));
             return Ok((IND, names))
         }

@@ -130,6 +130,10 @@ fn leaf(ast: &s::Ast<'_>, mut id: s::DeclId) -> (String, s::DeclId) {
         scope.push_str("::");
         id = children[0];
     }
+    for n in Module::qualifier(ast, id) {
+        scope.push_str(ast[n.kind]);
+        scope.push_str("::");
+    }
     (scope, id)
 }
 
@@ -185,7 +189,18 @@ impl<'a> Unit<'a> {
                     // argument modes, names, defaults and ordered universe binders.
                     let start = ast.tokens.partition_point(|t| t.span.start < decl.span.start);
                     let end = ast.tokens.partition_point(|t| t.span.start < decl.span.end);
-                    let facts = digest(&token_bytes(source, &ast.tokens[start..end]));
+                    let tokens = &ast.tokens[start..end];
+                    let path = Module::qualifier(&ast, id);
+                    let facts = if let Some(first) = path.first() {
+                        // The scope is already part of each slot name. Exclude
+                        // just the prefix and its separators from nominal facts.
+                        let i = tokens.partition_point(|t| t.span.start < first.span.start);
+                        let mut canonical = tokens.to_vec();
+                        canonical.drain(i..i + 2 * path.len());
+                        digest(&token_bytes(source, &canonical))
+                    } else {
+                        digest(&token_bytes(source, tokens))
+                    };
                     let (tag, names) = nominal::names(&ast, id)?;
                     widths.push(names.len());
                     for (i, name) in names.into_iter().enumerate() {
@@ -354,7 +369,7 @@ struct Compiled {
     reads: RegistryReads,
 }
 
-fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol]) -> Result<()> {
+fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_proofs: bool) -> Result<()> {
     // Resolve persistent symbols once per import plan, not by scanning
     // the full namespace for each constant in each declaration.
     let ids: HashMap<_, _> = slots.iter().enumerate().rev().map(|(i, s)| (s, i as u32)).collect();
@@ -374,12 +389,15 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol]) -> Resu
                     installs = true;
                 }
                 let sig = rows.nth(width - 1).ok_or_else(|| invalid("import width"))?;
-                if !installs { import_signature(&mut ast, i, dep.phase, sig); }
+                if !installs && !keep_proofs { import_signature(&mut ast, i, dep.phase, sig); }
             }
         }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
         let rows = elaborate(m, &ast)?;
+        if keep_proofs && dep.unit.rows.iter().any(|row| row.0 == "bool_taut") {
+            m.register_bool_taut().map_err(invalid)?;
+        }
         if rows.len() != dep.rows.len() { return Err(invalid("import width")) }
         for ((d, block), &i) in rows.into_iter().zip(&dep.rows) {
             let sig = &seg.declarations()[i];
@@ -404,23 +422,27 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol]) -> Resu
     Ok(())
 }
 
-fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>)
+fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, view: &RegistryView)
     -> Result<(Compiled, Module)>
 {
-    let mut m = if let Some(m) = prefix {
+    let mut ast = unit.ast();
+    // Live producers audit transitive assumptions. An inherited prefix
+    // can already contain opaque signatures substituted for proofs.
+    let live = view.table("tactic").iter().any(|row| row.tactic()
+        .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
+    let mut m = if let Some(m) = prefix.filter(|_| !live) {
         m
     } else {
-        // Share repeated subterms of generated proofs during conversion.
         let mut m = Module::with_interning(true);
-        replay_imports(&mut m, deps, slots)?;
+        replay_imports(&mut m, deps, slots, live)?;
         m
     };
     if m.len() != slots.len() { return Err(invalid("import width")) }
 
+    m.import_registrations(view).map_err(invalid)?;
     m.take_registry();
     // Helpers are emitted immediately before the root that requested them.
     // Record their source boundary and kinds, including roots after blocks.
-    let mut ast = unit.ast();
     let mut output = Vec::new();
     let mut layout = Vec::new();
     for (root, &width) in std::mem::take(&mut ast.roots).into_iter().zip(&unit.widths) {
@@ -442,6 +464,9 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
             }
         }
         output.extend(rows);
+    }
+    if unit.rows.iter().any(|row| row.0 == "bool_taut") {
+        m.register_bool_taut().map_err(invalid)?;
     }
     let (delta, reads) = m.take_registry();
     Ok((Compiled { output, layout, delta, reads }, m))
@@ -505,7 +530,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules9/elab2".to_vec();
+    let mut context = b"K1DB/modules9/elab3".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {
@@ -563,7 +588,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let prefix = prefix.filter(|_| matches!(unit.imports.as_slice(),
         [parent] if done[parent].slots == slots));
     storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
-        |slots| compile(unit, &deps, slots, prefix))
+        |slots, view| compile(unit, &deps, slots, prefix, view))
 }
 
 /// Build a complete source snapshot. Publish only after joining a batch.

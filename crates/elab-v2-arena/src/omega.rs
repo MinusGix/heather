@@ -268,7 +268,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                     if !matches!(name, "defer" | "apply") {
                         by = true;
                         match name {
-                            "omega" => requested.0 = true,
+                            "omega" | "cutsat" | "le_unique" => requested.0 = true,
                             "rw_then" | "rewrite" => rewrite = true,
                             "calc" | "linarith_chain" | "linarith" | "ring" => requested.1 = true,
                             _ => {}
@@ -286,7 +286,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
             if !matches!(name, "defer" | "apply") {
                 by = true;
                 match name {
-                    "omega" => requested.0 = true,
+                    "omega" | "cutsat" | "le_unique" => requested.0 = true,
                     "rw_then" | "rewrite" => rewrite = true,
                     "calc" | "linarith_chain" | "linarith" | "ring" => requested.1 = true,
                     _ => {}
@@ -299,6 +299,14 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     // Rewriting accepts either representation. Only bootstrap arithmetic
     // on a failed first pass when neither producer has supplied it.
     if cold && rewrite && !requested.0 { requested.1 = true }
+    if requested.1 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
+        .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
+        requested.0 = true;
+    }
+    if requested.0 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
+        .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "rSame"))) {
+        requested.1 = true;
+    }
     (by, requested.0, requested.1)
 }
 

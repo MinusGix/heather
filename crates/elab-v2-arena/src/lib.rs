@@ -17,9 +17,12 @@ mod instance;
 pub mod registry;
 pub mod sha;
 mod linked;
+mod registrations;
+pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
 mod nominal;
+pub use nominal::parents;
 mod solve;
 use heather_k1 as k;
 use heather_syntax_v2::{
@@ -179,6 +182,7 @@ impl Parameter {
 }
 
 pub struct Module {
+    registrations: registrations::Entries,
     producers: hooks::Producers,
     derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
@@ -198,6 +202,7 @@ pub struct Module {
     count: usize,
     definitions: Vec<Option<k1_arena::ExprId>>,
     families: HashMap<u32, Family>,
+    has_parents: bool,
     recursors: HashMap<u32, u32>,
     observations: HashMap<u32, (u32, bool)>,
     instances: Trie,
@@ -223,6 +228,7 @@ impl Module {
         }
         Self {
             scratch: None,
+            registrations: Default::default(),
             producers: Default::default(),
             tactics: None,
             intern,
@@ -241,6 +247,7 @@ impl Module {
             count: 0,
             definitions: vec![],
             families: HashMap::new(),
+            has_parents: false,
             recursors: HashMap::new(),
             observations: HashMap::new(),
             instances: Trie::default(),
@@ -316,6 +323,19 @@ impl Module {
         result.map_err(|e| *e)
     }
 
+    /// Header prefixes are keyed by occurrence, including the source span.
+    pub fn qualifier<'a>(ast: &'a s::Ast<'_>, id: s::DeclId) -> &'a [s::Name] {
+        let h = match &ast[id].kind.item {
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+            | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => h,
+            _ => return &[],
+        };
+        ast.syntax.iter().find_map(|s| match s {
+            s::Surface::Qualifier(n, path) if *n == h.name => Some(path.as_slice()),
+            _ => None,
+        }).unwrap_or_default()
+    }
+
     fn items(
         &mut self, ast: &s::Ast<'_>, roots: &[s::DeclId],
         accept: &mut dyn FnMut(Checked), scratch: &mut Scratch,
@@ -331,10 +351,15 @@ impl Module {
                 if !nested { published.push(d.clone()) }
                 accept(d)
             };
-            let result = self.item(ast, root, &mut emit, scratch);
-            if let Err(e) = result {
-                self.retry_tactics(ast, root, &mut emit, scratch, e).map_err(|e| e.at(ast[root].span))?;
+            let start = self.scope.len();
+            for n in Self::qualifier(ast, root) {
+                self.scope.push_str(ast[n.kind]);
+                self.scope.push_str("::");
             }
+            let result = self.item(ast, root, &mut emit, scratch)
+                .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e));
+            self.scope.truncate(start);
+            result.map_err(|e| e.at(ast[root].span))?;
             self.derivations.pending.append(&mut published);
         }
         Ok(())
@@ -431,7 +456,7 @@ impl Module {
         };
         let instance = ast[root].kind.instance;
         let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
-        let (mut ty, _) = el.ty(t, 0)?;
+        let (ty, _) = el.ty(t, 0)?;
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
@@ -460,12 +485,6 @@ impl Module {
         } else {
             None
         };
-        for &(_, dom) in ctx.iter().rev() {
-            ty = arena.put(Pi(dom, ty))?;
-            if let Some(x) = body {
-                body = Some(arena.put(Lam(dom, x))?)
-            }
-        }
         let univ_params = arena.levels.generalize()?;
         arena.finish()?;
         let ty = arena.zonk(ty)?;
@@ -474,8 +493,17 @@ impl Module {
         let inputs = (|| {
             let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
-            let ty = export(ty)?;
-            let body = body.map(export).transpose()?;
+            let mut ty = export(ty)?;
+            let mut body = body.map(export).transpose()?;
+            // Export each domain independently of the depth of the telescope.
+            for &(_, dom) in ctx.iter().rev() {
+                let dom = arena.zonk(dom)?;
+                let dom = arena.export(self, dom, memo, 0)?;
+                ty = self.db.make(k1_arena::Tag::Pi, &[dom, ty])?;
+                if let Some(x) = body {
+                    body = Some(self.db.make(k1_arena::Tag::Lam, &[dom, x])?);
+                }
+            }
             Ok((ty, body, defaults))
         })();
         let (ty, body, defaults) = match inputs {
@@ -498,7 +526,12 @@ impl Module {
         } else {
             self.db.add_checked(cp, univ_params, decl, GAS)
         }
-            .map_err(|e| Error::kernel(e, "K1 rejected declaration").at(b.map_or(ast[t].span, |i| ast[i].span)))?;
+            .map_err(|e| {
+                let msg = if e == k::Error::Depth {
+                    "K1 depth limit exceeded checking declaration"
+                } else { "K1 rejected declaration" };
+                Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
+            })?;
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }
@@ -518,16 +551,20 @@ impl Module {
                 vec![]
             };
         if let Some(key) = key {
-            let heads = key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
-            let (priority, specificity) = self.instances.insert(key, id, modes.iter().map(|p|p.mode).collect());
-            self.delta.instances.push(registry::InstanceRow {
-                class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
-            });
+            self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
         }
         self.register(&name, id, modes);
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
         accept(checked);
         Ok(())
+    }
+
+    fn add_instance(&mut self, key: Vec<instance::Head>, id: u32, modes: Vec<Mode>) {
+        let heads = key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
+        let (priority, specificity) = self.instances.insert(key, id, modes);
+        self.delta.instances.push(registry::InstanceRow {
+            class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
+        });
     }
 }
 
@@ -566,7 +603,7 @@ impl<'a> Elab<'a, '_> {
     }
     fn parameters(&mut self, ps: &[s::Node<s::Param>], d: usize, mutable: bool) -> Result<u32> {
         let start = self.ctx.len();
-        ensure(start + ps.len() < 64, "telescope too long")?;
+        ensure(start + ps.len() <= 256, "telescope too long")?;
         let mut level = 0;
         for p in ps {
             let name = Some(p.kind.name.kind);
@@ -640,7 +677,11 @@ impl<'a> Elab<'a, '_> {
                 return self.a.put(SRefl(a, x));
             }
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => {
-                let goal = self.a.whnf(self.module, t, d)?;
+                let mut goal = self.a.whnf(self.module, t, d)?;
+                if !self.pending.is_empty() && !matches!(self.a.get(goal), Id(..)) {
+                    self.resolve()?;
+                    goal = self.a.whnf(self.module, t, d)?;
+                }
                 let Id(a, x, _) = self.a.get(goal) else {
                     return Err("expected equality".into());
                 };
@@ -705,6 +746,13 @@ impl<'a> Elab<'a, '_> {
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
         // here and leave endpoint reduction to the kernel.
+        if self.module.has_parents && let Global(from, _) = self.a.head_args(u).0
+            && self.module.families.get(&from).is_some_and(|f| !f.parents.is_empty())
+            && let Global(to, _) = self.a.head_args(t).0 && from != to
+            && let Some((parent, ty)) = self.a.inherited(self.module, x, u, |id, _| id == to)? {
+            self.a.attempt(self.module, ty, t, true)?;
+            return Ok(parent);
+        }
         let comparison = self.a.attempt(self.module, u, t, true);
         if let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
@@ -753,6 +801,13 @@ impl<'a> Elab<'a, '_> {
                 self.a.shift(*ty, i + 1)
             }
             Global(id, ls) | Rec(id, ls) => {
+                // Pending arithmetic has a checked signature in the staging
+                // environment before its slots are committed to the arena.
+                if id as usize >= self.module.len() && let Some(state) = &self.module.tactics
+                    && state.dispatching && ls == 0 {
+                    let ty = &state.env.decl(id)?.ty;
+                    return self.a.proof(self.module, ty, &mut HashMap::new(), d);
+                }
                 let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
                 self.a.import(self.module, ty, ls, d)
             }
@@ -815,6 +870,9 @@ impl<'a> Elab<'a, '_> {
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
             X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
+            X::Unary(s::Unary::Not, a) if let Some((class, method)) = self.module.operator("!") => {
+                return self.linked_call(class, method, [*a], d);
+            }
             X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
                 return self.linked_call(class, method, [*a, *b], d);
             }
