@@ -1,0 +1,27 @@
+import support;
+inductive Retry {
+    Retryable,
+    Committed,
+}
+generate decidable_eq(Retry);
+struct Failure {
+    offset: Nat,
+    expected: List<Nat>,
+    retry: Retry,
+}
+fn committed(e: Failure) -> Failure {
+    MkFailure(e.offset, e.expected, Committed)
+}
+fn commit_offsets(begin, middle: Nat, e: Failure) -> Failure {
+    match less(begin, middle) {
+        True => committed(e),
+        False => e,
+    }
+}
+theorem commit_keeps(e: Failure): committed(e).expected == e.expected = Refl();
+theorem commit_later(a, b: Nat, e: Failure, h: less(a, b) == True): commit_offsets(a, b, e) == committed(e) = by rw(h);
+theorem commit_idle(a, b: Nat, e: Failure, h: less(a, b) == False): commit_offsets(a, b, e) == e = by rw(h);
+fn is_committed(r: Retry) -> Bool {
+    Retry::decidable_eq(r, Committed, Bool, |p: r == Committed| True, |q: (r == Committed) -> Empty| False)
+}
+theorem committed_flag: is_committed(Committed) == True = Refl();

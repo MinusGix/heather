@@ -1,0 +1,33 @@
+import support;
+fn product(a, b: Bool) -> Bool {
+    match a {
+        True => b,
+        False => False,
+    }
+}
+fn sum_bit(a, b: Bool) -> Bool {
+    match a {
+        True => True,
+        False => b,
+    }
+}
+theorem zero_mul(x: Bool): product(False, x) == False = Refl();
+theorem mul_zero(x: Bool): product(x, False) == False {
+    match x {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+theorem distrib_l(x, y, z: Bool): product(x, sum_bit(y, z)) == sum_bit(product(x, y), product(x, z)) {
+    match x {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+class Multiply(A: Sort) {
+    times: A -> A -> A,
+}
+inst fn bool_mul -> Multiply(Bool) {
+    MkMultiply(product)
+}
+designation * := Multiply::times;

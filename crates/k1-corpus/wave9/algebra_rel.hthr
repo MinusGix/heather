@@ -1,0 +1,15 @@
+import semiring;
+fn fold_bit(xs: List<Bool>) -> Bool {
+    match xs {
+        Nil => True,
+        Cons(x, t) with (ih) => product(x, ih),
+    }
+}
+theorem fold_single(x: Bool): fold_bit(Cons(x, Nil)) == x {
+    match x {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+theorem respects2_relid<A>(op: A -> A -> A, a, b, c, d: A, h: a == c, p: b == d): op(a, b) == op(c, d) = by rw(h, p);
+theorem fold_absorb(xs: List<Bool>): fold_bit(Cons(False, xs)) == False = zero_mul(fold_bit(xs));

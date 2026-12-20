@@ -1,0 +1,7 @@
+import support;
+fn compatible(cap, a, b: Nat) -> Sort {
+    a + b <= cap
+}
+theorem compatible_symm(cap, a, b: Nat, h: a + b <= cap): b + a <= cap = omega();
+theorem valid_inner(cap, a, b, c: Nat, h: a + (b + c) <= cap): a + b <= cap = omega();
+theorem update_frame(cap, a, b, frame: Nat, h: b <= a, p: a + frame <= cap): b + frame <= cap = omega();

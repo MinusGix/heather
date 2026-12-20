@@ -1,0 +1,6 @@
+import support;
+fn gap(a, b, d: Nat) -> Sort {
+    a + d == b
+}
+theorem sub_add_sub(a, b, c, d, e: Nat, p: a + d == b, q: b + e == c): a + (d + e) == c = omega();
+theorem telescope_two(f: Nat -> Nat, k, d, e: Nat, p: gap(f(k), f(Succ(k)), d), q: gap(f(Succ(k)), f(Succ(Succ(k))), e)): gap(f(k), f(Succ(Succ(k))), d + e) = sub_add_sub(f(k), f(Succ(k)), f(Succ(Succ(k))), d, e, p, q);

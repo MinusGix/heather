@@ -1,0 +1,7 @@
+import pcm;
+fn valid_share(a: Nat) -> Sort {
+    a <= 2
+}
+theorem join_swap(a, b: Nat, h: valid_share(a + b)): valid_share(b + a) = compatible_symm(2, a, b, h);
+theorem join_half: valid_share(1 + 1) = omega();
+theorem full_exclusive(b: Nat, h: 2 + b <= 2): b == 0 = omega();

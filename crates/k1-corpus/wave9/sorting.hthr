@@ -1,0 +1,42 @@
+import support;
+fn place(b: Bool, x, y: Nat, t, rest: List<Nat>) -> List<Nat> {
+    match b {
+        True => Cons(y, rest),
+        False => Cons(x, Cons(y, t)),
+    }
+}
+theorem place_len(b: Bool, x, y: Nat, t, rest: List<Nat>, h: len(rest) == Succ(len(t))): len(place(b, x, y, t, rest)) == Succ(Succ(len(t))) {
+    match b {
+        True => lift_succ(len(rest), Succ(len(t)), h),
+        False => Refl(),
+    }
+}
+fn insert_ordered(x: Nat, xs: List<Nat>) -> List<Nat> {
+    match xs {
+        Nil => Cons(x, Nil),
+        Cons(y, t) with (ih) => place(less(y, x), x, y, t, ih),
+    }
+}
+fn insertion_sort(xs: List<Nat>) -> List<Nat> {
+    match xs {
+        Nil => Nil,
+        Cons(x, t) with (ih) => insert_ordered(x, ih),
+    }
+}
+theorem insert_len(x: Nat, xs: List<Nat>): len(insert_ordered(x, xs)) == Succ(len(xs)) {
+    match xs {
+        Nil => Refl(),
+        Cons(y, t) with (ih) => place_len(less(y, x), x, y, t, insert_ordered(x, t), ih),
+    }
+}
+theorem sort_len(xs: List<Nat>): len(insertion_sort(xs)) == len(xs) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => calc {
+            len(insertion_sort(Cons(x, t)))
+            = Succ(len(insertion_sort(t))) := insert_len(x, insertion_sort(t)),
+            = Succ(len(t)) := lift_succ(len(insertion_sort(t)), len(t), ih),
+        },
+    }
+}
+theorem sort_pair: insertion_sort(Cons(2, Cons(1, Nil))) == Cons(1, Cons(2, Nil)) = Refl();

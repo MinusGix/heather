@@ -1,0 +1,10 @@
+import collection_api;
+fn valid<A>(result: Option<A>) -> Bool {
+    match result {
+        None => False,
+        Some(x) => True,
+    }
+}
+theorem valid_of_some<A>(r: Option<A>, x: A, h: r == Some(x)): valid(r) == True = by rw(h);
+theorem invalid_of_none<A>(r: Option<A>, h: r == None): valid(r) == False = by rw(h);
+theorem past_end(xs: List<Nat>): valid(seq_get(xs, len(xs))) == False = invalid_of_none(seq_get(xs, len(xs)), seq_end(xs));

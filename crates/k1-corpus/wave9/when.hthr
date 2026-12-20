@@ -1,0 +1,19 @@
+import support;
+inductive When<A, P> {
+    Present(value: A, holds: P),
+    Absent(fails: P -> Empty),
+}
+fn unwrap_or<A, P>(w: When<A, P>, fallback: A) -> A {
+    match w {
+        Present(x, h) => x,
+        Absent(f) => fallback,
+    }
+}
+fn option_of<A, P>(w: When<A, P>) -> Option<A> {
+    match w {
+        Present(x, h) => Some(x),
+        Absent(f) => None,
+    }
+}
+theorem unwrap_present<A, P>(x, y: A, h: P): unwrap_or(Present(x, h), y) == x = Refl();
+theorem option_present<A, P>(x: A, h: P): option_of(Present(x, h)) == Some(x) = Refl();

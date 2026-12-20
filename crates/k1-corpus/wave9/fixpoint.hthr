@@ -1,0 +1,20 @@
+import support;
+fn iterate(n: Nat, f: Nat -> Nat, x: Nat) -> Nat {
+    match n {
+        Zero => x,
+        Succ(k) with (ih) => f(ih),
+    }
+}
+theorem iterate_step(k: Nat, f: Nat -> Nat, x: Nat): iterate(Succ(k), f, x) == f(iterate(k, f, x)) = Refl();
+theorem iterate_once(f: Nat -> Nat, x: Nat): iterate(1, f, x) == f(x) = apply(iterate_step, 0, f, x);
+register simp iterate_step;
+theorem iterate_fixed(n: Nat, f: Nat -> Nat, x: Nat, h: f(x) == x): iterate(n, f, x) == x {
+    match n {
+        Zero => Refl(),
+        Succ(k) with (ih) => calc {
+            iterate(Succ(k), f, x)
+            = f(x) := transport(f, iterate(k, f, x), x, ih),
+            = x := h,
+        },
+    }
+}
