@@ -389,6 +389,7 @@ fn owned_sum_round_trip() {
     let header = Temp::new("owned.h");
     let c = Temp::new("owned.c");
     let cert = Temp::new("owned.cert");
+    let proof = Temp(format!("{}.k1w", cert.0));
     let caller = Temp::new("owned-caller.c");
     let exe = Temp::new("owned-caller");
     let build = ["build", "--owned", "sum", "--obj", &obj.0, "--header", &header.0,
@@ -401,7 +402,10 @@ fn owned_sum_round_trip() {
     assert!(run(&verify, true).contains("verified sum"));
     let mut json = verify.to_vec();
     json.push("--json");
-    assert!(run(&json, true).contains(r#""verified":true"#));
+    let report = run(&json, true);
+    assert!(report.contains(r#""verified":true"#));
+    assert!(report.contains(r#""coverage":"flat-loop""#));
+    assert!(report.contains(r#""axioms":0"#));
     let nm = Command::new("nm").args(["-u", &obj.0]).output().unwrap();
     assert!(nm.status.success() && nm.stdout.is_empty() && nm.stderr.is_empty());
     fs::write(&caller.0, r#"
@@ -418,7 +422,21 @@ fn owned_sum_round_trip() {
     let result = Command::new(&exe.0).output().unwrap();
     assert!(result.status.success());
     assert_eq!(result.stdout, b"42\n");
-    for path in [&obj.0, &c.0, &cert.0] {
+    let (_, canonical) = heather_k1_owned::Kernel::Sum.compile().unwrap();
+    let offset = canonical.object.windows(canonical.text.len())
+        .position(|s| s == canonical.text).unwrap();
+    let mut flipped = canonical.object.clone();
+    flipped[offset + 0x34] ^= 1;
+    fs::write(&obj.0, flipped).unwrap();
+    assert!(run(&verify, false).contains("object mismatch"));
+    let other = heather_k1_owned::Kernel::FillU64.compile().unwrap().1;
+    fs::write(&obj.0, other.object).unwrap();
+    assert!(run(&verify, false).contains("object mismatch"));
+    fs::write(&obj.0, canonical.object).unwrap();
+    fs::write(&proof.0, other.declaration_wire).unwrap();
+    assert!(run(&verify, false).contains("proof mismatch"));
+    fs::write(&proof.0, canonical.declaration_wire).unwrap();
+    for path in [&obj.0, &c.0, &cert.0, &proof.0] {
         let mut bytes = fs::read(path).unwrap();
         let last = bytes.len() - 1;
         bytes[last] ^= 1;

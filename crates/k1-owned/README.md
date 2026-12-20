@@ -14,7 +14,7 @@ cargo clippy --no-deps --all-targets -p heather-k1-owned -- -D warnings
 cargo run --release -p heather-k1-owned --example bench
 ```
 
-Native verification requires GCC, GNU nm, sha256sum, /proc and /dev/stdout.
+Native verification requires GCC, GNU nm, objcopy, sha256sum, /proc and /dev/stdout.
 The benchmark also uses GNU size and objcopy. To save a standalone export, use
 
 ```rust
@@ -26,6 +26,118 @@ std::fs::write("sum.h", module.header).unwrap();
 std::fs::write("sum.c", module.implementation).unwrap();
 std::fs::write("sum.o", cert.object).unwrap();
 ```
+
+## v2 certificates and proof boundary
+
+```sh
+cargo build -p heather-k1-cli
+target/debug/heather-k1 build --owned sum --obj sum.o --emit-c sum.c --cert sum.cert
+target/debug/heather-k1 verify-cert --cert sum.cert --obj sum.o --emit-c sum.c --json
+target/debug/heather-k1 replay sum.cert.k1w
+```
+
+The CLI also accepts `sum_u64` and `copy_u64` as aliases. Their canonical
+symbols remain `owned_sum` and `owned_copy_slice`. The v2 manifest requires
+the adjacent `<cert>.k1w`. Rebuild old v1 files in a fresh location.
+Verification regenerates the canonical record, including SHA-256 of
+the wire, C, hot text and whole ELF. It requires exact equality of the
+manifest, C, **every object byte** and proof, then checks the supplied wire
+with `heather_k1::wire::replay`. Only the freshly compiled object goes to
+GNU objcopy and nm. Equality of whole objects binds the on-disk text,
+relocations, cold trap and symbol table too. Replaying a wire alone checks
+its declarations. It cannot authenticate an object or choose the intended
+theorem. The certificate carries no signature or assertion of provenance.
+
+**15 exports have K1 flat-loop equivalence theorems. None has a full ISA
+or C abstract-machine correctness proof.** Reverse has a replayed source
+definition and artifact checks only. There is no separate IR-only tier.
+The following rules describe what `coverage=flat-loop` means.
+
+* The source and model share the List declaration and pure root 4.
+  `src/reference/templates.rs` enumerates the exact hot encodings accepted
+  from GCC 14.2. Unknown encodings for modeled kernels fail closed. Each
+  entry separates guards, loop and exits. Rust fixes the instruction
+  boundaries, addressing modes and register routing. `model.rs` splits
+  selected opcode or immediate bytes into nibbles and packs all remaining
+  bytes and the exact length. A K1 identity proof against the fixed
+  encoding is required to instantiate the step. The wire contains both
+  the image and the rule. No digest is used as an equality axiom.
+* K1 interprets selected data opcodes for MOV, ADD, IMUL and unsigned
+  CMOV within that domain. Search uses the back-edge condition. Count
+  uses the CMP immediate and the carry rule for ADC. Separate K1
+  equalities check that the short backward displacement plus block size
+  is 256 and that the scaled cursor increment or decrement is eight
+  bytes. These equalities do not derive the control-flow graph.
+* A cursor is a remaining list of accessible words. Each iteration
+  consumes a cons cell. Nil takes the empty exit. Stores construct a
+  complete output list in order. The reverse sum visits the tail first.
+  The two-stream lemma proves that if the other cursor has length
+  succ n, its tail has length n. Paired loads use totalized head/tail
+  functions outside the same-length domain. Copy traverses src, so its
+  count is len(src), equal to len(dst) under the ABI contract.
+* The final declaration is an identity theorem quantified over arbitrary
+  lists and words. Map induction transports the recursive equality
+  through increment and store, proving both the count and output.
+  Dot and count prove a generalized forward-accumulator invariant by
+  induction and specialize it to zero. Dot proves associativity of
+  addition. Sum, search, comparison and AXPY reduce to the source by
+  conversion. Search models the relative index as successful advances.
+  AXPY pairs the unchanged destination length with the store trace.
+  Sum additionally has the suffix-bound induction described below.
+  All files reject explicit axioms and contain no proof placeholders.
+* Words are represented by naturals. For wrapping arithmetic the theorem
+  equates mathematical representatives. The low-64-bit interpretation,
+  including that truncation commutes with addition and multiplication,
+  is external. For sum the total must fit. No proof here connects
+  bit-vector flags, pointer arithmetic or actual byte-addressed memory
+  to the list cursor. The model assumes the System V argument mapping,
+  correct guard, exit, trap and relocation behavior, the routing and
+  instruction meanings above, valid aligned spans, no address wrap,
+  equal paired lengths and exclusive mutable storage. Under these
+  assumptions each modeled access has a cell. K1 does not prove C
+  provenance, absence of C undefined behavior, linking, or a hardware
+  frame property. The Rust ownership checker, object extraction,
+  template interpretation and mapping to the actual ISA remain review
+  boundaries. Reverse's two-ended swaps fall outside this cursor model.
+
+## HY measurements
+
+AMD EPYC 9V74, GCC Debian 14.2.0-19, rustc 1.100.1, shared host.
+The benchmark builds separate owned and hand objects, checks empty
+`nm -u` on every owned object, links each to a C caller and checks
+return values and buffers. Both C implementations use
+`-std=c99 -O2 -fno-unroll-loops -falign-functions=64 -ffreestanding -fno-builtin -Wall -Wextra -Werror`.
+Unrolling is disabled to keep one cell per loop. Reverse now spells
+the mirror as `n - i - 1`. The previous mismatch was in address setup.
+
+Results at 16,384 elements are medians of five batches, 33,554,432
+elements per native batch. Throughput counts 8n logical bytes, regardless
+of streams. Inputs are ones ending in zero, so searches traverse the
+whole span. Scalar factors are one, clamp bounds are 1 and 2. Timing
+noise can differ even for identical machine code. Replay is the median
+of 11 release calls to `replay_wire` including canonical byte comparison,
+decoding, axiom scan and kernel replay. Nodes count the complete wire DAG.
+The theorem column gives the final checked environment index. All rows
+have zero axioms. Hot bytes exclude the additional two-byte cold UD2.
+
+| Kernel | Theorem | Nodes | Replay ns | Hot bytes owned / C | Identical | Owned ns / GB/s | C ns / GB/s |
+|---|---:|---:|---:|---:|---|---:|---:|
+| memcmp_u64 | 18 | 342 | 660830 | 160 / 160 | yes | 6502.17 / 20.15821 | 7394.21 / 17.72630 |
+| dot_product | 21 | 497 | 1788962 | 171 / 171 | yes | 5710.84 / 22.95146 | 6867.65 / 19.08543 |
+| floor_inplace | 13 | 347 | 1946771 | 88 / 88 | yes | 5380.35 / 24.36125 | 5159.63 / 25.40338 |
+| cap_inplace | 13 | 346 | 2052112 | 88 / 88 | yes | 5479.77 / 23.91927 | 5527.35 / 23.71335 |
+| zero_u64 | 13 | 300 | 975685 | 65 / 65 | yes | 7033.18 / 18.63623 | 7220.22 / 18.15345 |
+| square_inplace | 13 | 337 | 1535121 | 85 / 85 | yes | 4761.14 / 27.52952 | 4665.81 / 28.09202 |
+| scale_inplace | 13 | 344 | 1787753 | 85 / 85 | yes | 5623.17 / 23.30929 | 5134.07 / 25.52984 |
+| clamp_inplace | 13 | 373 | 3029560 | 95 / 95 | yes | 11007.16 / 11.90788 | 12007.72 / 10.91564 |
+| axpy_inplace | 18 | 380 | 1118962 | 166 / 166 | yes | 6688.02 / 19.59802 | 6698.69 / 19.56682 |
+| reverse_inplace | — | 29 | 34652 | 93 / 93 | yes | 6100.77 / 21.48449 | 6076.04 / 21.57193 |
+| copy_slice | 16 | 396 | 1349210 | 161 / 161 | yes | 5712.49 / 22.94483 | 6585.53 / 19.90302 |
+| add_inplace | 13 | 304 | 1040612 | 61 / 61 | yes | 6260.68 / 20.93573 | 6580.66 / 19.91775 |
+| fill_u64 | 13 | 304 | 1115636 | 61 / 61 | yes | 4737.46 / 27.66713 | 4924.63 / 26.61563 |
+| find_zero | 12 | 227 | 392844 | 89 / 89 | yes | 5383.32 / 24.34782 | 7102.96 / 18.45315 |
+| count_zero | 15 | 329 | 767045 | 82 / 82 | yes | 5645.75 / 23.21603 | 6074.35 / 21.57794 |
+| sum | 21 | 391 | 748201 | 68 / 68 | yes | 10454.05 / 12.53792 | 9865.48 / 13.28592 |
 
 ## Contract and evidence
 
@@ -72,9 +184,6 @@ std::fs::write("sum.o", cert.object).unwrap();
   `verify` rebuilds and replays the fixed definitions, recompiles with the
   local GCC and compares the entire record. Compiler changes may invalidate
   the record. Tests reject changed object bytes, wire data and premises.
-  The mapping from K1 to these IR bodies and GCC's machine code remain
-  trusted. This record supplies source proofs and reproducibility checks.
-  The design's full machine-level EndToEnd theorem remains open.
 
 ## Mutable exports
 
@@ -89,6 +198,11 @@ and checks the entire record against the fixed kernel table.
 | `owned_fill_u64` | word v | map (constant v) over dst |
 | `owned_add_inplace` | word v | map (+ v) over dst, projected modulo 2^64 |
 | `owned_copy_slice` | shared src, src count | src |
+| `owned_zero_u64` | none | clear all words |
+| `owned_square_inplace` | none | square each word modulo 2^64 |
+| `owned_scale_inplace` | word a | multiply by a modulo 2^64 |
+| `owned_floor_inplace` | word lo | map max(x,lo) |
+| `owned_cap_inplace` | word hi | map min(x,hi) |
 | `owned_reverse_inplace` | none | reverse dst |
 
 For copy, the ordered SameLength premise transfers the innermost destination
@@ -128,7 +242,7 @@ MAX + 1 in dot and MAX + 2 in AXPY through K1. They check multiplication
 overflow directly in C because repeated unary addition of MAX exceeds
 the practical reduction budget.
 
-## Why count_zero slowed down
+## Historical count_zero alignment experiment
 
 GP reported 9735.48 vs 5802.78 ns at 16384 on EPYC. On this Xeon the
 unchanged baseline also showed a gap (14896.06 vs 7601.48 ns unpinned).
@@ -171,7 +285,7 @@ The experiment isolates code placement on this host. It cannot distinguish
 specific CPU front-end mechanisms or establish the original EPYC addresses
 without the historical executable.
 
-## Measured run
+## Historical Phase 3 run (before v2)
 
 Intel Xeon Platinum 8573C, rustc 1.100.1 (20ddd0171 2026-11-25), GCC
 (Debian 14.2.0-19) 14.2.0. The release command above ran without CPU

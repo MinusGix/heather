@@ -1,4 +1,6 @@
 //! Closed, replayable source definitions for the supported exports.
+mod model;
+mod templates;
 use super::{OwnedIr, Param, Premise};
 use heather_k1::{
     CtorDecl, Decl, Env, Expr, FieldDecl::*, IndBlock, IndDecl, LevelExpr as L, Node::*, wire,
@@ -22,13 +24,20 @@ pub enum Kernel {
     AxpyInplace,
     MemcmpU64,
     ClampInplace,
+    ScaleInplace,
+    SquareInplace,
+    ZeroU64,
+    CapInplace,
+    FloorInplace,
 }
-pub const MUTABLE: [Kernel; 6] = [
+pub const MUTABLE: [Kernel; 11] = [
     Kernel::FillU64, Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace, Kernel::AxpyInplace, Kernel::ClampInplace,
+    Kernel::ScaleInplace, Kernel::SquareInplace, Kernel::ZeroU64, Kernel::CapInplace, Kernel::FloorInplace,
 ];
-pub const ALL: [Kernel; 11] = [
+pub const ALL: [Kernel; 16] = [
     Kernel::Sum, Kernel::CountZero, Kernel::FindZero, Kernel::FillU64,
     Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace, Kernel::AxpyInplace, Kernel::ClampInplace,
+    Kernel::ScaleInplace, Kernel::SquareInplace, Kernel::ZeroU64, Kernel::CapInplace, Kernel::FloorInplace,
     Kernel::DotProduct, Kernel::MemcmpU64,
 ];
 pub const SCALAR: [Kernel; 5] = [Kernel::DotProduct, Kernel::MemcmpU64, Kernel::Sum, Kernel::CountZero, Kernel::FindZero];
@@ -82,9 +91,21 @@ fn transform(k: Kernel) -> Expr {
     let prepend = |x, xs| c(2).apps([Nat.expr(), x, xs]);
     match k {
         Kernel::CopySlice => lam(list(), lam(list(), v(0))),
+        Kernel::ZeroU64 | Kernel::SquareInplace => {
+            let x = if k == Kernel::ZeroU64 { Zero.expr() } else { product(v(2), v(2)) };
+            let step = fun(lam(list(), lam(list(), prepend(x, v(0)))));
+            lam(list(), fold.apps([lam(list(), list()), nil(), step, v(0)]))
+        }
+        Kernel::ScaleInplace | Kernel::CapInplace | Kernel::FloorInplace |
         Kernel::FillU64 | Kernel::AddInplace => {
             // xs, scalar, head, tail, ih. Iterate over the scalar for addition.
-            let x = if k == Kernel::FillU64 { v(3) } else { add(v(2), v(3)) };
+            let x = match k {
+                Kernel::FillU64 => v(3),
+                Kernel::ScaleInplace => product(v(2), v(3)),
+                Kernel::CapInplace => choose(compare(v(3), v(2), false), v(3), v(2)),
+                Kernel::FloorInplace => choose(compare(v(3), v(2), false), v(2), v(3)),
+                _ => add(v(2), v(3)),
+            };
             let step = fun(lam(list(), lam(list(), prepend(x, v(0)))));
             lam(list(), fun(fold.apps([lam(list(), list()), nil(), step, v(1)])))
         }
@@ -243,6 +264,11 @@ impl Kernel {
             Self::AxpyInplace => "axpy_inplace",
             Self::MemcmpU64 => "memcmp_u64",
             Self::ClampInplace => "clamp_inplace",
+            Self::ScaleInplace => "scale_inplace",
+            Self::SquareInplace => "square_inplace",
+            Self::ZeroU64 => "zero_u64",
+            Self::CapInplace => "cap_inplace",
+            Self::FloorInplace => "floor_inplace",
             Self::Sum => "sum",
             Self::CountZero => "count_zero",
             Self::FindZero => "find_zero",
@@ -299,6 +325,17 @@ impl Kernel {
                     write(Select(bx(Lt(bx(Arg(2)), bx(Acc))), bx(Arg(2)), bx(Acc)))]));
                 return ir;
             }
+            Self::ZeroU64 => write(Lit(0)),
+            Self::SquareInplace => write(Mul(bx(read.clone()), bx(read))),
+            Self::ScaleInplace | Self::CapInplace | Self::FloorInplace => {
+                ir.params.push(Param::Word);
+                let lt = Lt(bx(read.clone()), bx(Arg(1)));
+                write(match self {
+                    Self::ScaleInplace => Mul(bx(read), bx(Arg(1))),
+                    Self::CapInplace => Select(bx(lt), bx(read), bx(Arg(1))),
+                    _ => Select(bx(lt), bx(Arg(1)), bx(read)),
+                })
+            }
             Self::FillU64 | Self::AddInplace => {
                 ir.params.push(Param::Word);
                 write(if self == Self::FillU64 {
@@ -351,7 +388,7 @@ impl Kernel {
         let mut e = f.app(xs.clone());
         if self == Self::CopySlice {
             e = e.app(xs)
-        } else if matches!(self, Self::Sum | Self::FillU64 | Self::AddInplace) {
+        } else if matches!(self, Self::Sum | Self::FillU64 | Self::AddInplace | Self::ScaleInplace | Self::CapInplace | Self::FloorInplace) {
             e = e.app(NatLit(seed).expr())
         }
         (env, e)
@@ -382,8 +419,9 @@ impl Kernel {
             Self::ClampInplace if src.len() == 1 =>
                 dst.apps([NatLit(scalar).expr(), NatLit(src[0]).expr()]),
             Self::CopySlice if src.len() == xs.len() => dst.app(input(src)),
+            Self::ScaleInplace | Self::CapInplace | Self::FloorInplace |
             Self::FillU64 | Self::AddInplace => dst.app(NatLit(scalar).expr()),
-            Self::ReverseInplace => dst,
+            Self::SquareInplace | Self::ZeroU64 | Self::ReverseInplace => dst,
             _ => return Err(heather_k1::Error::Mismatch),
         };
         Self::words(&env, e, xs.len())
@@ -479,6 +517,9 @@ pub struct CompileCert {
     pub root: u32,
     pub sum_evidence: Option<SumEvidence>,
     pub object: Vec<u8>,
+    pub text: Vec<u8>,
+    pub text_sha256: String,
+    pub theorem: Option<usize>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct SumEvidence {
@@ -491,6 +532,7 @@ pub struct SumEvidence {
 pub const FLAGS: &[&str] = &[
     "-std=c99",
     "-O2",
+    "-fno-unroll-loops",
     "-falign-functions=64",
     "-ffreestanding",
     "-fno-builtin",
@@ -549,6 +591,15 @@ impl Kernel {
         if !symbols.status.success() || !symbols.stdout.is_empty() || !symbols.stderr.is_empty() {
             return Err(format!("nm -u failed or found undefined symbols: {symbols:?}"));
         }
+        let hot = Command::new("objcopy").args(["-O", "binary", "-j", ".text"])
+            .arg(format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd()))
+            .arg("/dev/stdout").output().map_err(|e| e.to_string())?;
+        if !hot.status.success() || hot.stdout.is_empty() || !hot.stderr.is_empty() {
+            return Err(format!("cannot extract .text: {hot:?}"));
+        }
+        let text = hot.stdout;
+        let (bytes, theorem) = model::prove(self, &bytes, &text)?;
+        replay(&bytes)?;
         let mut object = vec![];
         std::io::Read::read_to_end(&mut &file, &mut object).map_err(|e| e.to_string())?;
         let implementation = module.implementation.clone();
@@ -556,6 +607,9 @@ impl Kernel {
             module,
             CompileCert {
                 kernel: self,
+                text_sha256: sha256(&text)?,
+                text,
+                theorem,
                 root: 4,
                 sum_evidence: (self == Self::Sum).then_some(SumEvidence {
                     contract: 9,
@@ -602,8 +656,32 @@ pub fn verify_cert(cert: &CompileCert, c: &[u8], object: &[u8]) -> Result<(), St
     }
     cert.verify()
 }
+fn replay(bytes: &[u8]) -> Result<(), String> {
+    let decls = wire::decode(bytes).map_err(|e| format!("wire: {e:?}"))?;
+    if decls.iter().any(|d| matches!(d, Decl::Axiom { .. })) {
+        return Err("axiom in certificate".into());
+    }
+    wire::replay(bytes, wire::Limits::default()).map_err(|e| format!("replay: {e:?}"))?;
+    Ok(())
+}
+
 impl CompileCert {
-    /// Exact reproducibility check, not a machine-code correctness theorem.
+    /// Compare to this record and replay. Use a freshly compiled record
+    /// as the authority, or call verify first on an untrusted record.
+    pub fn replay_wire(&self, bytes: &[u8]) -> Result<(), String> {
+        if bytes != self.declaration_wire {
+            return Err("proof mismatch".into());
+        }
+        replay(bytes)
+    }
+
+    /// Declared DAG size in the v2 wire header. Only meaningful after replay.
+    pub fn nodes(&self) -> u32 {
+        self.declaration_wire.get(4..8).and_then(|b| b.try_into().ok())
+            .map_or(0, u32::from_le_bytes)
+    }
+
+    /// Regenerate the checked prefix and require exact artifact identity.
     pub fn verify(&self) -> Result<(), String> {
         if self.kernel.compile()?.1 != *self {
             return Err("certificate or object mismatch".into());
