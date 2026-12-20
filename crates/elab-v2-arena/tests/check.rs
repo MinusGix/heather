@@ -764,3 +764,47 @@ fn nat_literal_radices_and_overflow() {
         assert_eq!(run(&format!("fn bad -> Nat {{ {n} }}")), Err("Nat literal overflow".into()));
     }
 }
+
+#[test]
+fn dependent_field_patterns_refine_or_reject() {
+    let prelude = "inductive B { F, T }
+        fn pick(n: Nat) -> Sort { match n { Zero => B, Succ(_) => Nat } }
+        inductive W { Wrap(n: Nat, x: pick(n)) }";
+    let f = format!("{prelude}
+        fn f(w: W) -> Nat {{ match w {{ Wrap(Zero, F) => 0, _ => 1 }} }}");
+    use heather_k1::{Node, wire};
+    let src = format!("{f}
+        fn probe -> Nat {{ f(Wrap(Zero, T)) }}
+        theorem hit: f(Wrap(Zero, F)) == 0 = Refl();
+        theorem miss: f(Wrap(Zero, T)) == 1 = Refl();
+        theorem other: f(Wrap(1, 2)) == 1 = Refl();");
+    let mut module = Module::default();
+    let mut batch = vec![];
+    let ast = parse_file(&src);
+    assert!(ast.errors.is_empty());
+    module.extend_with(&ast, |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&module.reference_batch(0, &batch).unwrap()).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    let probe = Node::Const(module.lookup("probe").unwrap(), vec![]).expr();
+    assert_eq!(*env.whnf(0, &probe, 100_000).unwrap(), Node::NatLit(1));
+    assert!(run(&format!("{f} theorem wrong: f(Wrap(Zero, T)) == 0 = Refl();")).is_err());
+    assert!(run(&format!("{prelude}
+        fn bad(w: W) -> Nat {{ match w {{ Wrap(_, F) => 0, _ => 1 }} }}"))
+        .unwrap_err().contains("ambiguous constructor"));
+}
+
+#[test]
+fn literal_tests_are_nat_only_and_ordered() {
+    run("fn pick(n: Nat) -> Nat { match n { 2 => 5, 0 => 7, _ => 9 } }
+         theorem a: pick(2) == 5 = Refl();
+         theorem b: pick(0) == 7 = Refl();
+         theorem c: pick(1) == 9 = Refl();
+         theorem d: pick(3) == 9 = Refl();").unwrap();
+    assert!(run("inductive B { F, T }
+        fn bad(b: B) -> Nat { match b { 0 => 0, _ => 1 } }").is_err());
+}
+
+#[test]
+fn oversized_literal_pattern_exhausts_depth_safely() {
+    assert!(run("fn bad(n: Nat) -> Nat { match n { 100000 => 1, _ => 0 } }").is_err());
+}

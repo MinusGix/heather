@@ -149,10 +149,10 @@ fn generated_names_and_diagnostics() {
 }
 
 #[test]
-fn structural_calls_require_a_child_and_fixed_prefix() {
+fn structural_calls_require_a_child_and_allow_a_changing_prefix() {
     let mut module = Module::default();
     extend(&mut module, "inductive Chain { End, Link(tail: Chain) }").unwrap();
-    for args in ["n, xs", "Succ(n), tail", "tail"] {
+    for args in ["n, xs", "Succ(n), xs", "tail", "n, tail, n"] {
         let src = format!(
             "fn first(n: Nat, xs: Chain) -> Nat {{
             match xs {{ End => n, Link(tail) => first({args}) }}
@@ -163,6 +163,10 @@ fn structural_calls_require_a_child_and_fixed_prefix() {
     extend(
         &mut module,
         "
+        fn count(n: Nat, xs: Chain) -> Nat {
+            match xs { End => n, Link(tail) => count(Succ(n), tail) }
+        }
+        theorem counted: count(3, Link(Link(End))) == 5 = Refl();
         fn first(n: Nat, xs: Chain) -> Nat {
             match xs { End => n, Link(tail) => first(n, tail) }
         }
@@ -264,14 +268,22 @@ fn refl_shorthand_respects_declaration_scope() {
 }
 
 #[test]
-fn recursive_counter_can_precede_fixed_parameters() {
+fn recursive_counter_can_precede_fixed_or_changing_parameters() {
     extend(&mut Module::default(), "
         fn iterate(n: Nat, x: Nat) -> Nat {
             match (n) { Zero => x, Succ(k) => Succ(iterate(k, x)) }
         }
         theorem steps: iterate(2, 3) == 5 = Refl();
+        fn accumulate(n: Nat, x: Nat) -> Nat {
+            match n { Zero => x, Succ(k) => accumulate(k, Succ(x)) }
+        }
+        fn replace(n: Nat, x: Nat) -> Nat {
+            match n { Zero => x, Succ(k) => replace(k, k) }
+        }
+        theorem accumulated: accumulate(2, 3) == 5 = Refl();
+        theorem replaced: replace(2, 3) == 0 = Refl();
     ").unwrap();
-    for args in ["k, k", "n, k", "k, Succ(x)"] {
+    for args in ["Succ(k), x", "n, k", "k, n", "k, Succ(x), x"] {
         let src = format!("fn bad(n: Nat, x: Nat) -> Nat {{
             match n {{ Zero => x, Succ(k) => bad({args}) }}
         }}");

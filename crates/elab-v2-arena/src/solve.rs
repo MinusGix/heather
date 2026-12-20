@@ -400,6 +400,16 @@ impl Arena {
         }
         Ok(y)
     }
+    pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        self.tick(d)?;
+        let mut found = self.get(x) == Var(index);
+        self.get(x).map(|child, bind| {
+            found = found || self.depends_on(child, index + bind, d + 1)?;
+            Ok(child)
+        })?;
+        Ok(found)
+    }
+
     // Abstract indices and the scrutinee simultaneously, respecting inner binders.
     pub fn abstract_vars(&mut self, body: ExprId, targets: &[ExprId]) -> Result<ExprId> {
         let vars: Vec<_> = targets.iter().map(|&t| match self.get(t) {
