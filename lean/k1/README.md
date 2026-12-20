@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 33 modules
-use only Lean and Std. The audit lists all 605 explicitly named public theorems.
+use only Lean and Std. The audit lists all 619 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -73,7 +73,7 @@ reduces both closed refutations to preservation of parallel arrows over free typ
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 605 public theorems are checked without admitted proofs or project axioms.
+All 619 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
@@ -81,16 +81,17 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 4 |
 | `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 495 | 230 | 13 | 133 | 47 | 19 |
+| `propext`, `Quot.sound` | 509 | 230 | 13 | 134 | 60 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
-| Total | 605 | 291 | 26 | 134 | 47 | 23 |
+| Total | 619 | 291 | 26 | 135 | 60 | 23 |
 
-Since the 546-theorem audit, the eight GpdRaw modules add 47 theorems
+The 619-theorem audit adds 13 GpdRaw theorems and one Raw theorem.
+Between the 546- and 605-theorem audits, the eight GpdRaw modules add 47 theorems
 and Nominal adds ten. The direct membership proof of `forbidden_index`
 removes the last use of choice in Nominal. The remaining choice
 dependencies occur in Sets and Model.
 
-The 134 theorems in the eight Raw modules use no choice. All eleven Raw additions
+The 135 theorems in the eight Raw modules use no choice. All eleven Raw additions
 between the 535- and 546-theorem audits use exactly `propext` and `Quot.sound`.
 
 The 291 groupoid theorems include the 26 universe results. None uses
@@ -147,7 +148,11 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw | `arrow_var`, `arrow_higher`, `arrowSound_iff_parallel`, `exclude_both_of_parallelSound` |
 | K1.GpdRaw.Space.Display | `display_classify` |
 | K1.Gpd.Univ.Iso | `ext` |
-| K1.Raw | `decode_eq` |
+| K1.Raw | `decode_eq`, `Number.elimRelated` |
+| K1.GpdRaw.Space | `raiseRank_display` |
+| K1.GpdRaw.Space.Display | `points_subst`, `variable_beta`, `elimNat_zero`, `elimNat_succ` |
+| K1.GpdRaw.Frame | `bind_subst`, `bind_beta`, `bind_tree`, `apply_abstract`, `fresh_ext` |
+| K1.GpdRaw | `probe_refl`, `transport_iff_probe`, `exclude_both_of_transportSound` |
 | K1.GpdRaw | `code_rel`, `parallel_iff_transport` |
 | K1.GpdRaw.Frame | `agree`, `decodes`, `decode_code`, `code_subst`, `convert`, `related` |
 | K1.GpdRaw.Space.Display | `j_rel`, `j_beta` |
@@ -2035,12 +2040,53 @@ expression. Transport of reflexivity recovers the input arrow
 `TransportSound`, which asks that every realized code family at the
 assigned rank act equally on the two arrows of the test.
 
-The semantic inputs remain a gap. In particular, `Frame.convert`
-cannot identify two independently synthesized families from raw
-conversion alone. An unrestricted interpretation still needs coherent
-families and sections for typing and conversion, including dependent
-Nat elimination and changes of universe. Neither transport agreement
-nor the closed refutations follow from the classifier alone.
+### Generic arguments and dependent recursion
+
+`Display.points` forms a family whose objects include raw representatives.
+Transport moves the semantic object and keeps the representative. A term
+lifts to a section of this family. Substituting the lifted section for the
+generic variable recovers the entire term (`variable_beta`).
+
+`Frame.bind` extends the frame over this family. In particular the
+environment at a point uses that point's own representative. Reindexing
+commutes with binding, and substitution into the generic extension gives
+`Frame.extend` (`bind_subst`, `bind_beta`). The tree of the body there
+is the tree of the substituted expression (`bind_tree`). Given a domain
+family and a body family over the extension, `abstractTerm`, `applyTerm`
+and `freshTerm` use the corresponding typing rules. The section equations
+`apply_abstract` and `fresh_ext` include naturality arrows.
+
+`Display.elimNat` takes a motive over the context extended by Nat and
+terms for zero, the dependent step and the scrutinee. It iterates
+sections at each numeral and assembles them using discreteness of Nat.
+`Number.elimRelated` compares two reductions using their actual predecessor
+representatives. `elimNat_zero` and `elimNat_succ` compute on sections.
+
+### Remaining transport obligation
+
+`Space.raiseRank` raises a raw decoding bound while preserving the
+decoded display. This lets `transport_iff_probe` test just one family at
+rank zero. Its raw code is always Unit. Its semantic fibre consists of
+paths out of x, so the action on reflexivity recovers the input arrow.
+The remaining goal on this route is exactly
+
+```lean
+def ProbeSound : Prop :=
+  ∀ {G σ i a b p q f} {A : Space.{0}} {x y : A.Point} {u v : (A.ident x y).Point},
+    K1.Context bare G → Assigned G σ →
+    Domain σ (.Var i) A → Value σ a A x → Value σ b A y →
+    Value σ p (A.ident x y) u → Value σ q (A.ident x y) v →
+    Direct bare G f (.Id (.Id (.Var i) a b) p q) → Elimination f →
+    ((probe x).map u.obj).val.val.hom.obj (A.realized.refl x) =
+      ((probe x).map v.obj).val.val.hom.obj (A.realized.refl x)
+```
+
+`exclude_both_of_transportSound` composes the equivalences with
+`exclude_both_of_arrowSound`. The proof of `ProbeSound` is open. In
+particular, the frame operations still take semantic families and sections
+as inputs. Raw conversion identifies trees, but does not supply equality
+of independently constructed families or their transports. Raising the
+raw bound also leaves the Lean universe of the carrier unchanged.
 
 ### Remaining work on independence
 

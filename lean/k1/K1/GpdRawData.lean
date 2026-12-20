@@ -131,3 +131,77 @@ def elimSquash (p : A.squashTy.Term) (m f : G.Obj → Expr)
   exact ⟨s,t,fun i => ⟨(valid _).1,B.packAlong (G.symm i) (valid _).2⟩⟩
 
 end K1.GpdRaw.Space.Display
+
+namespace K1.GpdRaw.Space.Display
+
+open Gpd Raw
+
+universe u v
+variable {G : Groupoid.{u}}
+
+abbrev naturals (G : Groupoid.{u}) := constant G nat
+
+def atNumber (G : Groupoid.{u}) (n : Nat) :=
+  (naturals G).fam.diag (numeral G n).sec
+
+variable (M : Display.{u,v} (naturals G).fam.ext)
+
+/-- Glue independently coherent sections over the discrete Nat coordinate.
+The context arrows need not be discrete. -/
+def assemble (s : ∀ n, (M.subst (atNumber G n)).fam.Section) : M.fam.Section where
+  val x := (s x.2).val x.1
+  natural := by
+    rintro ⟨x,i⟩ ⟨y,j⟩ ⟨p,h⟩
+    have e : i = j := h.down.down
+    cases e
+    exact (s i).natural p
+  unit x := (s x.2).unit x.1
+  comp := by
+    rintro ⟨x,i⟩ ⟨y,j⟩ ⟨z,k⟩ ⟨p,h⟩ ⟨q,t⟩
+    have e : i = j := h.down.down
+    have f : j = k := t.down.down
+    cases e
+    cases f
+    exact (s i).comp p q
+
+def nextNumber (G : Groupoid.{u}) :
+    (naturals G).fam.ext ⥤ (naturals G).fam.ext :=
+  (naturals G).fam.pair (naturals G).fam.proj
+    (((naturals G).fam.reindex (naturals G).fam.proj).strictSection
+      (fun x => Nat.succ x.2) (fun p => congrArg Nat.succ p.2.down.down))
+
+def stepTarget := (M.subst (nextNumber G)).subst M.fam.proj
+
+def stepType := (naturals G).piTy (M.piTy (stepTarget M))
+
+variable (b : (M.subst (atNumber G 0)).Term) (s : (stepType M).Term)
+
+/-- Recursion retains the branch's chosen naturality arrows. -/
+def iterate : ∀ n, (M.subst (atNumber G n)).fam.Section
+  | 0 => b.sec
+  | n+1 =>
+    let k := (naturals G).fam.unlam (M.piTy (stepTarget M)).fam s.sec
+    (M.fam.unlam (stepTarget M).fam k).reindex
+      (M.fam.pair (atNumber G n) (iterate n))
+
+def elimNat (p : (naturals G).Term) (m : G.Obj → Expr) :
+    (M.subst ((naturals G).fam.diag p.sec)).Term where
+  sec := (assemble M (iterate M b s)).reindex ((naturals G).fam.diag p.sec)
+  raw x := .ElimNat (m x) (b.raw x) (s.raw x) (p.raw x)
+  resp := by
+    intro x y f
+    let P := fun n => M.rel ⟨x,n⟩ ((iterate M b s n).val x)
+    apply Number.elimRelated (P := P) (fun _ => M.per _ _) (b.resp f) _ (p.resp f).1 (p.resp f).2
+    intro n a c r t ha hc h
+    exact s.resp f n a c ⟨ha,hc⟩ ((iterate M b s n).val x) r t h
+
+theorem elimNat_zero (m : G.Obj → Expr) :
+    (elimNat M b s (numeral G 0) m).sec = b.sec := rfl
+
+theorem elimNat_succ (n : Nat) (m : G.Obj → Expr) :
+    (elimNat M b s (numeral G (n+1)) m).sec =
+      (M.fam.unlam (stepTarget M).fam
+        ((naturals G).fam.unlam (M.piTy (stepTarget M)).fam s.sec)).reindex
+          (M.fam.pair (atNumber G n) (elimNat M b s (numeral G n) m).sec) := rfl
+
+end K1.GpdRaw.Space.Display
