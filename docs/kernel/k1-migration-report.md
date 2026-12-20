@@ -1,6 +1,6 @@
 # Legacy Heather to K1 migration yield
 
-At `c2b4a473b`, **591 of 1,816 files (32.5%)** have no detected surface blocker. Of these, 567 need automatic edits and 24 pass through unchanged. Start with the four import-free modules in wave 1. Only those four can be scheduled without first arranging dependencies.
+After the C0 parser sweep on base `b2f3d6255`, **631 of 1,816 files (34.7%)** have no detected surface blocker. Start with the four import-free modules in wave 1. Only those four can be scheduled without first arranging dependencies.
 
 ## Reproduce
 
@@ -387,9 +387,24 @@ C0 uses `Type` for Env, receiver calls for slot comparisons, named
 constructor arguments for loads and `j` for environment update laws.
 Fuel bounds use `by omega`. List congruence uses `by rw`.
 
-### Whole-file probes and remaining gaps
+### C0 whole-file syntax sweep
 
-At this base, 48/74 C0 files (64.9%) had no lexical blocker. For each
+On the same 74 unedited `lib/c0/*.hthr` inputs (174,428 lines), scanner yield
+rose from **48/74 to 63/74**. The record fix alone reached 51/74 because
+one of the four affected files also uses `rewrite`. Bare proof positions
+now become `by omega`. Eleven files still flag general rewrites, including
+one with argument-bearing omega calls. Conversion was byte-idempotent
+on all 1,816 library files.
+
+Running the CLI on every converted file, including flagged ones, raised
+both **parse and format/reparse from 57/74 to 74/74**. All 74 formatted
+outputs also passed `fmt --check`. These counts measure syntax only.
+See the [diagnostics and reproduction steps](../../crates/syntax-v2/c0_74.md).
+Import resolution and proof checking remain separate work.
+
+### Historical Wave 4 whole-file probes and remaining gaps
+
+At the Wave 4 base, 48/74 C0 files (64.9%) had no lexical blocker. For each
 clean file, convert the complete entry from `lib/c0` with the following
 command, keeping the root fixed. Only the first diagnostic is counted.
 The root contains the Wave 4 slices, so a missing import measures the
@@ -443,23 +458,23 @@ Lines count physical source lines including comments and blanks. Changed counts 
 
 | Scope | Files | Lines | Changed | Clean | Yield | Leading blockers (files) |
 |---|---:|---:|---:|---:|---:|---|
-| _tests | 766 | 116621 | 709 | 306 | 39.9% | omega (139), mut (99), def (84) |
-| c0 | 74 | 174428 | 74 | 48 | 64.9% | omega (14), rewrite (11), complex record (4) |
-| kernel_model | 3 | 1933 | 3 | 1 | 33.3% | monadic bind (1), rewrite (1), generate (1) |
+| _tests | 766 | 116621 | 712 | 323 | 42.2% | omega (104), mut (99), def (84) |
+| c0 | 74 | 174428 | 74 | 63 | 85.1% | rewrite (11), omega (1) |
+| kernel_model | 3 | 1933 | 3 | 1 | 33.3% | monadic bind (1), generate (1), partial (1) |
 | kernel_model.hthr | 1 | 4 | 0 | 0 | 0.0% | export (1) |
-| lang | 182 | 125214 | 178 | 47 | 25.8% | omega (81), rewrite (77), def (10) |
-| native | 367 | 251894 | 357 | 105 | 28.6% | rewrite (130), omega (126), mut (33) |
-| std | 423 | 260125 | 403 | 84 | 19.9% | rewrite (167), omega (138), instance (86) |
-| Total | 1816 | 930219 | 1724 | 591 | 32.5% | omega (498), rewrite (466), def (168) |
+| lang | 182 | 125214 | 178 | 49 | 26.9% | rewrite (77), omega (68), def (10) |
+| native | 367 | 251894 | 357 | 108 | 29.4% | rewrite (130), omega (114), mut (33) |
+| std | 423 | 260125 | 403 | 87 | 20.6% | rewrite (166), omega (128), instance (86) |
+| Total | 1816 | 930219 | 1727 | 631 | 34.7% | rewrite (463), omega (415), def (168) |
 
 ## Twenty most widespread blockers
 
-Ranked by distinct files, then by distinct (file, line) pairs. A construct counts once per line even when repeated. A line can contain several constructs. The scanner masks comments, quoted strings and character literals before matching. Multiline constructs count at their leading token, nested recursion at the field occurrence. Direct `omega` and `linarith` references exclude imports, declarations and `by` calls. The monadic bind row covers `<-` and `←`.
+Ranked by distinct files, then by distinct (file, line) pairs. A construct counts once per line even when repeated. A line can contain several constructs. The scanner masks comments, quoted strings and character literals before matching. Multiline constructs count at their leading token, nested recursion at the field occurrence. Direct `omega` and `linarith` references exclude imports, declarations and `by` calls. Bare omega proofs lowered by the converter are also excluded. The monadic bind row covers `<-` and `←`.
 
 | Construct | Files | Lines |
 |---|---:|---:|
-| `omega` | 498 | 10344 |
-| `rewrite` | 466 | 4566 |
+| `rewrite` | 463 | 4530 |
+| `omega` | 415 | 7231 |
 | `def` | 168 | 941 |
 | `mut` | 145 | 1630 |
 | `instance` | 113 | 708 |
@@ -472,10 +487,10 @@ Ranked by distinct files, then by distinct (file, line) pairs. A construct count
 | `while` | 60 | 220 |
 | `for` | 53 | 209 |
 | `by cs_grind` | 51 | 414 |
-| `complex record` | 50 | 129 |
 | `section` | 47 | 126 |
 | `class` | 46 | 155 |
 | `linarith` | 45 | 898 |
+| `complex record` | 45 | 118 |
 | `export` | 31 | 194 |
 | `evidence` | 31 | 167 |
 

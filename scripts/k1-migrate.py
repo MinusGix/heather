@@ -21,7 +21,10 @@ EVENT = re.compile(r"(?<![\w.])\b(?:" + "|".join(WORDS) + r")\b|<-|←")
 PUNCT = re.compile(r":=|==|=>|!=|<=|>=|<-|←|[(){}\[\]⟨⟩;=<>]")
 CLOSE = dict(zip("([{⟨", ")]}⟩"))
 NAME = re.compile(r"\s*([^\W\d]\w*)")
-HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(?:\([^;{}]*\)\s*)?\{")
+INDUCTIVE_HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(?:\([^;{}]*\)\s*)?\{")
+HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(\(|\{)")
+BODY = re.compile(r"\s*\{")
+BARE_OMEGA = re.compile(r"\{\s*(omega)(?=\s*})|(?<![=!<>])=\s*(omega)(?=\s*;)")
 # Several contextual keywords are common parameter and field names.
 CONTEXT = {w: re.compile(r"\s*" + pattern) for w, pattern in {
     "have": r"\w+\s*(?::|=(?!>)|<-|←)",
@@ -83,6 +86,37 @@ def binding(code, start):
         elif not stack and t in (":=", ";", "<-", "←"):
             return token if t == ":=" else first_eq or token
     return first_eq
+
+
+def record_body(code, header):
+    if header[2] == "{":
+        return header.end()
+    depth = 1
+    for tok in PUNCT.finditer(code, header.end()):
+        if tok[0] in ";{}":
+            break
+        if tok[0] == "(":
+            depth += 1
+        elif tok[0] == ")":
+            depth -= 1
+            if not depth:
+                body = BODY.match(code, tok.end())
+                return body.end() if body else None
+
+
+def simple_fields(fields):
+    if fields.strip() and not re.match(r"\s*\w+(?:\s*,\s*\w+)*\s*:", fields):
+        return False
+    # Named arguments inside field types are not field defaults.
+    depth = 0
+    for token in re.finditer(r"[(){|]|:=|\b(?:constructor|inductive|record|where)\b", fields):
+        if token[0] == "(":
+            depth += 1
+        elif token[0] == ")" and depth:
+            depth -= 1
+        elif token[0] != ":=" or not depth:
+            return False
+    return depth == 0
 
 
 def nested(code, header):
@@ -169,6 +203,7 @@ def convert(source):
     edits = list(surface_edits(source, code))
     constructors = set()
     hits = defaultdict(set)
+    bare = {m.start(m.lastindex) for m in BARE_OMEGA.finditer(code)}
     tactic_pos = -1
     last = 0
     line = 1
@@ -186,6 +221,9 @@ def convert(source):
             if call and code[:i].rstrip().endswith("{"):
                 edits.append((i, call.end(), f"by rw({call[1]})"))
                 continue
+        if i in bare:
+            edits.append((i, i, "by "))
+            continue
         if word in ("omega", "linarith"):
             if re.search(r"\b(?:import|fn|theorem|def)\s+$", code[max(0, i-80):i]):
                 continue
@@ -207,22 +245,21 @@ def convert(source):
                 continue
             word = "unresolved " + word
         elif word in ("record", "inductive"):
-            header = HEADER.match(code, end)
             if word == "inductive":
+                header = INDUCTIVE_HEADER.match(code, end)
                 if header:
                     for pos in nested(code, header):
                         hits["nested inductive"].add(line + code.count("\n", i, pos))
                 continue
-            if header and not re.search(r"\bextends\b", header[0]):
-                close = code.find("}", header.end())
-                fields = code[header.end():close]
-                simple = not fields.strip() or re.match(r"\s*\w+(?:\s*,\s*\w+)*\s*:", fields)
-                complex_field = re.search(r"[{|]|:=|\b(?:constructor|inductive|record|where)\b", fields)
-                if close >= 0 and simple and not complex_field:
+            header = HEADER.match(code, end)
+            body = header and record_body(code, header)
+            if body and not re.search(r"\bextends\b", code[end:body]):
+                close = code.find("}", body)
+                if close >= 0 and simple_fields(code[body:close]):
                     edits.append((i, end, "struct"))
                     # With no value parameters, R(args) is a constructor or
                     # pattern. The type itself is written R or R<T>.
-                    if "(" not in header[0]:
+                    if header[2] == "{":
                         constructors.add(header[1])
                     continue
             word = "complex record"
@@ -306,6 +343,12 @@ def self_test():
         "import tactic for tactics; fn g(have: T, by: Nat) { have }",
     ]
     cases = [
+        ("λ e => { /* omega */ omega }", "λ e => { /* omega */ by omega }"),
+        ('have h: P = omega; // { omega }', 'have h: P := by omega; // { omega }'),
+        ('"{ omega }" /* = omega; */', '"{ omega }" /* = omega; */'),
+        ("record R<M>(s: S<M>(a, f(b))) { x: F(n := 1) }",
+         "struct R<M>(s: S<M>(a, f(b))) { x: F(n := 1) }"),
+        ("record R { x: T := y }", "record R { x: T := y }"),
         ("theorem same(a: Nat): a == a = refl;", "theorem same(a: Nat): a = a { Refl() }"),
         ("{ if l.same(r) { one } else { one.add(r, id) } }",
          "{ match l.same(r) { True => one , False => one.add(r, id) } }"),
@@ -350,6 +393,9 @@ def self_test():
                 "mutual": {6}, "calc": {6}, "complex record": {7}}
     expected.update({"by " + t: {8} for t in tactics if t != "omega"})
     assert convert(sample)[1] == expected
+    assert convert("theorem t: T = omega;")[:2] == ("theorem t: T { by omega }", {})
+    assert convert("{ omega(h) }")[:2] == ("{ omega(h) }", {"omega": {1}})
+    assert convert("record R(s: S(a) { x: T }")[1] == {"complex record": {1}}
     assert convert("{ rewrite(p, refl) }")[1] == {}
     assert convert("{ rewrite(p, q, refl) }")[1] == {"rewrite": {1}}
     print("self-test passed")
