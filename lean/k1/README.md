@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 22 modules
-use only Lean and Std. The audit lists all 495 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 23 modules
+use only Lean and Std. The audit lists all 505 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -14,31 +14,32 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawConv}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-**Full raw syntax remains open.** For signatures without globals,
+**Raw consistency is proved. Full raw ¬K and ¬UIP remain open.** For signatures without globals,
 [excluding five ways to reach closed Nat](#entering-closed-nat) would prove
 both ¬K and ¬UIP. The reduction needs no normalization assumption.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
-reduces consistency to coherence of two typings of the same path.
+excludes closed terms of Empty in every signature without globals.
 
-All 495 public theorems are checked without admitted proofs or project axioms.
+All 505 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
-| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
-| --- | ---: | ---: | ---: |
-| None | 39 | 36 | 5 |
-| `Quot.sound` | 22 | 21 | 5 |
-| `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 386 | 230 | 13 |
-| `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 |
+| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw |
+| --- | ---: | ---: | ---: | ---: |
+| None | 39 | 36 | 5 | 0 |
+| `Quot.sound` | 22 | 21 | 5 | 1 |
+| `propext` | 6 | 3 | 2 | 0 |
+| `propext`, `Quot.sound` | 396 | 230 | 13 | 91 |
+| `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 | 0 |
+| Total | 505 | 290 | 25 | 92 |
 
-The 82 theorems in the five Raw modules use no choice. One uses only
-`Quot.sound` and 81 use both `propext` and `Quot.sound`.
+The 92 theorems in the six Raw modules use no choice. All ten additions
+since the 495-theorem audit use exactly `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -1600,8 +1601,9 @@ the missing hypothesis. The hypothesis also entails consistency of raw
 typing at every valid level in the bare signature. Given a closed term
 of `Empty u`, `entry_of_empty` closes the three binders of the loop goal,
 expands the resulting schema to a constant motive applied to the term,
-and follows `Trace.empty` to the inhabited empty type. The bounded
-consistency theorem below concerns a different judgment.
+and follows `Trace.empty` to the inhabited empty type. The
+[raw consistency theorem](#unbounded-raw-interpretation) proves this
+consequence independently of trace exclusion.
 
 The five constructors of `IntoNat` retain the typing premises at the
 transition. Only the source and target of this transition have to be in
@@ -1754,11 +1756,11 @@ See the [K1 proof plan](../../docs/kernel/k1-metatheory.md).
 ## Unbounded raw interpretation
 
 `K1.RawConv` proves `Raw.fundamental` for the original mutually inductive
-`HasType`, `Direct`, `Conv` and `Edge` rules at the bare signature, **assuming
-`Raw.PathCoherence`**. Under that same hypothesis,
+`HasType`, `Direct`, `Conv` and `Edge` rules at the bare signature.
+`Raw.pathCoherence` proves the original `Raw.PathCoherence` statement.
 `Raw.consistent_no_globals` excludes every closed term of `Empty u` in
 any signature without globals. It specializes universe parameters to
-zero and needs no validity premise on u.
+zero and needs no validity premise on u. Neither result assumes coherence.
 
 * `Raw` interprets a type by a tree of partial equivalence relations
   on raw expressions. The root compares inhabitants. A domain edge or
@@ -1775,26 +1777,41 @@ zero and needs no validity premise on u.
 * `RawElim` checks J, squash and natural number elimination.
   `natComparison` recovers compatibility of the motive from the step
   type alone, including comparisons between literals and constructors.
-* `RawConv` treats conversion links in both directions. The direct J
-  typing rule supplies the motive telescope. The J comparison rule
-  instead compares motives at an arbitrary F. `Origin` retains the
-  telescope from the left endpoint across changes of type.
+* `RawObserve` tests a tree with the raw expression `Refl Nat a` on
+  trails ending in a domain edge. At an inhabited identity leaf the
+  test succeeds exactly when a belongs to the base point’s class.
+  `Based` ignores the annotation, so Nat works for every domain. At a
+  universe leaf the test always fails because Refl has no decoding.
+  This makes the answer independent of the universe rank.
+* `RawConv` proves soundness and `Observed` together. The latter says
+  the test agrees with a function of the term, context and realizing
+  environment. Application and projections extend the trail. Lambda
+  consumes an edge, and weakening gives the same answer for `freshApp`
+  as for ordinary application. For a typed J, `motiveJ` identifies the
+  result tree with the tree at the reflexivity branch.
 
-The remaining use of `PathCoherence` is in `Link.j`. Suppose the edge
-compares p and q at `Id A x y` while the original typing of the left J
-uses p at `Id C z w`. In each realizing environment the relation for C
-must relate z to x and z to y. This lets the original motive compare
-the two specialized types. `sharedBase` handles identical domains and
-base points. More generally, `alignDomains` proves both facts if the
-relation for A is included in the relation for C. The two realizations
-of p reduce to the same reflexivity witness by head determinism.
-Establishing that inclusion for the two typings (`PathDomains`) is a
-sufficient next step. It is stronger than the two comparisons used.
+In `Link.j`, the edge compares p and q at `Id A x y`, while the original
+J uses p at `Id C z w`. The conversion induction supplies the observation
+for the first typing of p. `Origin` retains the second observation and the
+original motive telescope across changes of type. Both observations agree
+because they inspect the same p. In the first tree, the probes for x and
+y succeed by soundness. In the second, inversion of the same reflexivity
+witnesses gives precisely the relations from z to x and z to y.
+`Observed.coherent` thus suffices without proving the stronger inclusion
+`PathDomains`.
 
-This interpretation validates proof irrelevance for realized paths.
-It does not separate the groupoid loop from reflexivity. Even completing
-the consistency argument would leave the converse of `entry_of_empty`
-unproved. No exclusion of `NatEntry bare`, K or UIP follows here.
+The interpretation validates proof irrelevance for realized paths and
+does not separate the groupoid loop from reflexivity. To derive
+`¬ NatEntry bare` from consistency, a sufficient converse to
+`entry_of_empty` would be
+
+```lean
+NatEntry bare → ∃ u t, HasType bare [] t (.Empty u)
+```
+
+This bridge remains open. With it, `Raw.consistent` would rule out the
+witness and `exclude_both_of_no_nat_entry` would give ¬K and ¬UIP for
+every signature without globals.
 
 ## Bounded consistency
 
@@ -1876,8 +1893,9 @@ lambda domain and of the successor predecessor at Nat. Squash computation
 requires the witness at the constructor domain and the branch at
 `squashBranch A m`. Unpacking requires the witness at an Empty type.
 These premises apply under forcing frames too. The erasure theorems
-embed both judgments into `K1.Typing`. The converse and consistency for
-unrestricted `K1.HasType` remain open.
+embed both judgments into `K1.Typing`. The converse remains open.
+`Raw.consistent_no_globals` covers unrestricted `K1.HasType` for
+signatures without globals.
 
 `K1.Sets` adapts the pure set library in sections 1–2 of
 [K0 consistency](../../crates/core-kernel/lean/CoreKernel/Spec/Consistency.lean)
