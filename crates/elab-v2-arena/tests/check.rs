@@ -892,6 +892,21 @@ fn recursive_domains_use_the_child() {
 }
 
 #[test]
+fn recursive_fixed_argument_wrappers() {
+    let source = |arg: &str| format!("
+        fn f(n: Nat, x: Nat, p: x == x) -> Nat {{
+            match n {{ Zero => x, Succ(k) => f(k, {arg}, p) }}
+        }}
+        fn result -> Nat {{ f(2, 7, Refl()) }}
+    ");
+    for arg in ["x", "(x)", "((x))", "{ (x) }"] {
+        check_nat_probes(&source(arg), &[("result", 7)]);
+    }
+    assert_eq!(run(&source("Succ(x)")).unwrap_err(),
+        "fixed recursive parameter depends on accumulator");
+}
+
+#[test]
 fn recursive_shadowed_accumulator() {
     check_nat_probes("
         fn f(n: Nat, x: Nat) -> Nat { match n { Zero => x, Succ(x) => f(n := x, x := x) } }
