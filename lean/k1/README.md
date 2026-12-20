@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 27 modules
-use only Lean and Std. The audit lists all 582 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 29 modules
+use only Lean and Std. The audit lists all 591 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -14,10 +14,12 @@ lake clean && lake build
   echo 'import K1.RawEntry'
   echo 'import K1.RawTrace'
   echo 'import K1.GpdRawTest'
+  echo 'import K1.GpdRawSound'
+  echo 'import K1.GpdRawUniv'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv}.lean
 } | lake env lean --stdin
 ```
 
@@ -29,6 +31,8 @@ It rejects `sorryAx` anywhere and choice in Gpd*, Raw* and Nominal.
 lake env lean --stdin <<'EOF'
 import Lean
 import K1.GpdRawTest
+import K1.GpdRawSound
+import K1.GpdRawUniv
 import K1.CheckSound
 open Lean
 set_option maxHeartbeats 0
@@ -57,11 +61,11 @@ would yield a
 [restricted construction of a raw K realizer](#reconstructing-a-term-from-a-route).
 The reduction needs no normalization assumption.
 The [groupoid interpretation of raw realizers](#groupoids-of-raw-realizers)
-reduces both closed refutations directly to one open preservation law for eliminations.
+reduces both closed refutations to preservation of parallel arrows over free types.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 582 public theorems are checked without admitted proofs or project axioms.
+All 591 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
@@ -69,11 +73,11 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 40 | 36 | 5 | 0 | 0 | 4 |
 | `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 473 | 230 | 13 | 132 | 26 | 19 |
+| `propext`, `Quot.sound` | 482 | 230 | 13 | 132 | 35 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
-| Total | 582 | 290 | 25 | 133 | 26 | 23 |
+| Total | 591 | 290 | 25 | 133 | 35 | 23 |
 
-Since the 546-theorem audit, the two GpdRaw modules add 26 theorems
+Since the 546-theorem audit, the four GpdRaw modules add 35 theorems
 and Nominal adds ten. The direct membership proof of `forbidden_index`
 removes the last use of choice in Nominal. The remaining choice
 dependencies occur in Sets and Model.
@@ -132,6 +136,9 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw.Space | `head`, `beta`, `pi_eta`, `sigma_eta`, `parallel`, `j`, `j_beta`, `irrelevant`, `cumulative` |
 | K1.GpdRaw.Space | `squash_irrel`, `strict_irrel`, `empty_elim`, `squash_elim`, `nat_elim`, `same_raw`, `separate`, `j_twist`, `arrow_iff` |
 | K1.GpdRaw | `Value.raw`, `raw_path`, `lift_iff`, `Covers.ident`, `Domain.covers`, `Assigned.fits`, `realize_elim`, `exclude_both_of_arrowSound` |
+| K1.GpdRaw | `arrow_var`, `arrow_higher`, `arrowSound_iff_parallel`, `exclude_both_of_parallelSound` |
+| K1.GpdRaw.Space.Display | `display_classify` |
+| K1.GpdRaw.Space | `display_subst`, `display_realize`, `discrete_obstruction`, `loop_transport` |
 | K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
 | K1.Gpd | `J_refl`, `seq_irrel` |
 | K1.Gpd.BZ2 | `J_loop`, `two_paths`, `loop_ne_refl`, `no_K`, `no_UIP`, `no_strict_transport` |
@@ -1936,6 +1943,57 @@ these derivations preserve the assigned arrows. This is a substantial
 open soundness problem. `exclude_both_of_arrowSound` proves both
 conditional results by applying functions to generic arguments, after
 substituting level zero to pass to `bare`. It does not use a trace.
+
+### Which arrows remain open?
+
+`K1.GpdRawSound` splits the problem by the shape of `T`.
+
+* For a variable, `arrow_var` works for arbitrary `HasType`, including
+  final conversion. It interprets each free type as Nat. A new point
+  gets a fresh label. A path between points identifies their labels
+  because its assigned arrow proves that both points reach exactly
+  the same objects. Keeping a substitution for every renaming of the
+  labels makes this merge possible even late in the telescope. Higher
+  paths impose no further constraints on the raw substitution.
+  `Raw.fundamental` now forces equal endpoint labels. The construction
+  never decides whether two arbitrary objects are connected.
+* For an identity of identities or any deeper type, `arrow_higher`
+  uses subsingleton arrows in the discrete identity fibre.
+* For an identity over a variable, `arrowSound_iff_parallel` leaves
+  exactly the following proposition. Both generic schema tests are
+  in this case.
+
+```lean
+def ParallelSound : Prop :=
+  ∀ {G σ i a b p q f} {A : Space.{0}} {x y : A.Point} {u v : (A.ident x y).Point},
+    K1.Context bare G → Assigned G σ →
+    Domain σ (.Var i) A → Value σ a A x → Value σ b A y →
+    Value σ p (A.ident x y) u → Value σ q (A.ident x y) v →
+    Direct bare G f (.Id (.Id (.Var i) a b) p q) → Elimination f →
+    u.obj.val = v.obj.val
+```
+
+`exclude_both_of_parallelSound` passes this law to
+`exclude_both_of_arrowSound`. The law is still open.
+
+### Transport in the universe
+
+`K1.GpdRawUniv` proves an obstruction to using the discrete
+`universeAt` for general families. Every loop in its realized groupoid
+is trivial, so no decoding functor through it can classify the BZ₂
+paths family (`discrete_obstruction`).
+
+`Space.universeIso` retains the same code objects and rank checks.
+An arrow preserves the raw tree and carries an isomorphism preserving
+the PER at each object. A displayed family with an invariant tree
+assignment can be classified and decoded (`display_classify`).
+Decoding commutes with substitution and with adding raw representatives
+(`display_subst`, `display_realize`). In `loop_transport` the raw code
+stays Unit while transport sends reflexivity to the nontrivial loop.
+
+The classifier takes a family and its tree assignment as inputs.
+Constructing these coherently from unrestricted typing and conversion
+derivations, including changes of universe and J motives, remains open.
 
 ### Remaining work on independence
 
