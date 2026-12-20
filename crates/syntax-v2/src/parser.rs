@@ -198,11 +198,20 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(self.symbol())
     }
 
+    fn contextual_name(&mut self) -> Parsed<Name> {
+        if !Self::is_contextual_name(self.kind()) { return self.error("identifier"); }
+        Ok(self.symbol())
+    }
+
+    fn is_contextual_name(kind: Kind) -> bool {
+        matches!(kind, Ident | Inst | Inductive)
+    }
+
     fn path(&mut self) -> Parsed<Path> {
         let mut names = vec![self.name()?];
         while self.kind() == Scope && self.ast[TokId(self.pos.0+1)].kind != Lt {
             self.bump();
-            names.push(if self.kind() == Inductive { self.symbol() } else { self.name()? });
+            names.push(self.contextual_name()?);
         }
         Ok(names)
     }
@@ -308,10 +317,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 while self.eat(Scope) {
                     if self.eat(LBrace) {
                         if self.kind() == RBrace { return self.error("imported name"); }
-                        selection = Some(self.list(RBrace, Self::name)?);
+                        selection = Some(self.list(RBrace, Self::contextual_name)?);
                         break;
                     }
-                    path.push(self.name()?);
+                    path.push(self.contextual_name()?);
                 }
                 self.need(Semi, ";")?;
                 if let Some(names) = selection {
@@ -344,7 +353,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             Fn | Theorem | Axiom | Inductive | Coinductive | Struct => {
                 let head = self.bump().kind;
-                let name = if head == Fn && self.kind() == Inductive { self.symbol() } else { self.name()? };
+                let name = if head == Fn { self.contextual_name()? } else { self.name()? };
                 if self.kind() == Scope {
                     return self.error("a plain declaration name (qualify references and modules with `::`)");
                 }
@@ -532,6 +541,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         for (i, t) in rest.iter().enumerate() {
             if i < through { continue; }
             match t.kind {
+                k if i > 0 && rest[i-1].kind == Scope && Self::is_contextual_name(k) => {}
                 Eof | Namespace | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Import => return false,
                 LBrace if braces > 0 => braces += 1,
@@ -539,6 +549,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 _ if braces > 0 => {}
                 LParen | LBracket | LAngle => depth += 1,
                 RParen | RBracket | RAngle => depth = depth.saturating_sub(1),
+                Lt | LeftArrow if !goal && depth == 0 && scoped == 0
+                    && Self::bind_arrow_at(&rest[i..]) => return true,
                 // Explicit applications bypass Option C, including its budget.
                 Lt if depth == 0 && i > 0 && rest[i-1].kind == Scope => scoped += 1,
                 Gt if depth == 0 && scoped > 0 => scoped -= 1,
@@ -550,6 +562,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 If if goal && i > 0 && rest[i-1].kind == Else => pending += 1,
                 If if goal => pending += 2,
                 Match | Corec if goal => pending += 1,
+                // Require an update field: 'with' can itself be a name before a proof.
+                LBrace if goal && i >= 2 && rest[i-1].kind == Ident
+                    && &self.source[rest[i-1].span] == "with"
+                    && matches!(&rest[i+1..], [Token { kind: Ident | Inst, .. },
+                        Token { kind: Assign, .. }, ..]) => braces = 1,
                 LBrace if goal && Self::record_fields(&rest[i..]) => braces = 1,
                 LBrace if pending > 0 => {
                     pending -= 1;
@@ -679,9 +696,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
-        // A weaker connective starts another proposition, where '='
-        // can again be equality even after an earlier equation in a goal.
-        let goal = context == Context::Goal;
+        // Consuming an equation changes only the next top-level separator.
+        // Nested operands still inherit the goal or binding's type context.
+        let mut equation = false;
         let mut angle_depths = Vec::new();
         let mut delimiters = 0usize;
         let mut stack = Vec::new();
@@ -904,10 +921,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         if matches!(stack.last(), Some(Frame::Parens(..))) { Eq } else { Assign }
                     }
                     Assign if delimiters > 0 && context != Context::Value => Eq,
-                    Assign if self.equality(context) => {
+                    Assign if !equation && self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
                         if context == Context::Statement { context = Context::Type; }
-                        if matches!(context, Context::Goal | Context::Binding) { context = Context::Value; }
+                        equation = matches!(context, Context::Goal | Context::Binding);
                         Eq
                     }
                     Assign => { context = Context::Value; Assign }
@@ -926,8 +943,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 if let Some((op, left, right)) = infix(k) && left >= min {
                     self.bump();
-                    if goal && context == Context::Value && left < 5 && delimiters == 0 && angle_depths.is_empty() {
-                        context = Context::Goal;
+                    // A weaker connective starts a new proposition in the goal.
+                    if context == Context::Goal && left < 5 && delimiters == 0 && angle_depths.is_empty() {
+                        equation = false;
                     }
                     stack.push(Frame::Infix(lhs, op, right));
                     continue 'operand;
@@ -1179,9 +1197,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
     // Keep x<-y as a comparison against a negative operand outside let.
     fn bind_arrow(&self) -> bool {
-        self.kind() == LeftArrow || (self.kind() == Lt
-            && self.ast[TokId(self.pos.0+1)].kind == Minus
-            && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start)
+        Self::bind_arrow_at(&self.ast.tokens[self.pos.0 as usize..])
+    }
+
+    fn bind_arrow_at(tokens: &[Token]) -> bool {
+        tokens[0].kind == LeftArrow || (tokens[0].kind == Lt
+            && tokens[1].kind == Minus && tokens[0].span.end == tokens[1].span.start)
     }
 
     fn block_body(&mut self) -> Parsed<ExprId> {

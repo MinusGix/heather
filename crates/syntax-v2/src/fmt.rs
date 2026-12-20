@@ -235,6 +235,20 @@ impl Printer<'_> {
                 Binary(op, l, r) => todo.extend([E(*l), S(operator(*op)), E(*r)]),
                 Project(x, n) => todo.extend([E(*x), S("."), S(self.ast[n.kind])]),
                 Try(x) => todo.extend([E(*x), S("?")]),
+                // Only desugared ∃ shares the domain ID with its lambda.
+                // Visiting both edges would double output at every nesting level.
+                Call(f, args) if let [arg] = args.as_slice()
+                    && let Generic(head, types, false) = &self.ast[*f].kind
+                    && let [domain] = types.as_slice()
+                    && let Lambda(params, body) = &self.ast[arg.kind.value].kind
+                    && let [param] = params.as_slice()
+                    && param.kind.ty == domain.kind.value
+                    && let Path(path) = &self.ast[*head].kind
+                    && let [name] = path.as_slice() && self.ast[name.kind] == "Exists" =>
+                {
+                    self.text("∃ "); self.name(param.kind.name); self.text(": ");
+                    todo.extend([E(param.kind.ty), S(", "), E(*body)]);
+                }
                 Call(f, args) | Generic(f, args, _) => {
                     let generic = matches!(self.ast[id].kind, Generic(..));
                     let open = match self.ast[id].kind {

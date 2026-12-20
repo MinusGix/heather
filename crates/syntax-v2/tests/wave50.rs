@@ -54,7 +54,7 @@ fn generic_domains_and_legacy_binders() {
         ("Or<F(λ x y => f(x, y)), B>", "Or<F(|x: _, y: _| f(x, y)), B>"),
         ("x y ⊢ f(x, y)", "|x: _, y: _| f(x, y)"),
         ("λ (_: T) => True", "|_: T| True"),
-        ("∃ p: Rat, f(p) < x", "Exists<Rat>(|p: Rat| f(p) < x)"),
+        ("∃ p: Rat, f(p) < x", "∃ p: Rat, f(p) < x"),
     ] {
         assert_eq!(canonical(&format!("axiom t: {surface};")), format!("axiom t: {core};\n"));
     }
@@ -102,4 +102,50 @@ fn malformed_forms_keep_the_following_declaration() {
         assert_eq!(ast.roots.len(), 1, "{bad}");
         assert_eq!(format_ast(&ast), "axiom next: T;\n");
     }
+}
+
+#[test]
+fn existential_domains_print_once() {
+    for depth in [2, 28] {
+        let src = format!("axiom t: {}Nat{};\n", "∃ x: ".repeat(depth), ", P".repeat(depth));
+        let out = canonical(&src);
+        assert_eq!(out.len(), src.len());
+        assert_eq!(out, src);
+    }
+    let explicit = "axiom t: Exists<Nat>(|x: Nat| P);";
+    assert_eq!(canonical(explicit).trim(), explicit);
+}
+
+#[test]
+fn theorem_update_braces_belong_to_the_rhs() {
+    let src = "theorem t: P = r with { x = v };";
+    assert_eq!(canonical(src), "theorem t: P = RecordUpdate(r, x = v);\n");
+    assert!(canonical("theorem t: a = r.with { p }").contains("a == r.with"));
+    let out = canonical("theorem t: a = r with { x = s with { y = v } } { p }");
+    assert!(out.contains("a == RecordUpdate(r, x = RecordUpdate(s, y = v))"));
+}
+
+#[test]
+fn bind_arrows_delimit_equality_annotations() {
+    for arrow in ["<-", "←"] {
+        let src = format!("fn f -> M {{ let h: x = y {arrow} proof; use(h) }}");
+        assert!(canonical(&src).contains("Bind::seq(proof, |h: x == y|"));
+    }
+    assert!(canonical("fn f -> M { let h: T = f(x<-y); h }").contains("let h: T := f(x < -y)"));
+}
+
+#[test]
+fn nested_rhs_equality_preserves_the_proof_separator() {
+    for proof in ["{ p }", "= p;"] {
+        let src = format!("theorem t: a = (b = c) {proof}");
+        assert!(canonical(&src).contains("a == (b == c)"));
+    }
+}
+
+#[test]
+fn contextual_inductive_in_imports_and_goals() {
+    for src in ["import M::{inductive};", "import M::inductive;"] {
+        assert_eq!(canonical(src).trim(), src);
+    }
+    assert!(canonical("theorem t: a = M::inductive { p }").contains("a == M::inductive"));
 }
