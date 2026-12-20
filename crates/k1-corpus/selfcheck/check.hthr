@@ -562,8 +562,8 @@ fn within_depth(e: Expr, remaining: Nat) → Bool {
         _ => match remaining { Zero => False, Succ(_) => True },
     }
 }
-fn signature(i: Nat, ty: Expr, u: Nat, rule: Rule, g: Table, prefix: Ctx) → Build {
-    match within_depth(ty, 160) {
+fn signature(i: Nat, ty: Expr, remaining, u: Nat, rule: Rule, g: Table, prefix: Ctx) → Build {
+    match within_depth(ty, remaining) {
         False => Failed, True => Built(Entry(i, ty, u, rule, g), prefix),
     }
 }
@@ -576,7 +576,14 @@ fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: Nat)
                 True => match state {
                     Failed => Failed,
                     Built(out, prefix) => go(signature(plus(base, i),
-                        close_pi(params, close_pi(ix, ESort(l))), u, Rigid, out,
+                        close_pi(params, close_pi(ix, ESort(l))),
+                        // Fuel::levels skips empty substitutions. Otherwise the
+                        // motive holds r index Pis, the target Pi, p+r Apps
+                        // and the Const frame while traversing the family type.
+                        match u {
+                            Zero => 160,
+                            Succ(_) => subtract(160, plus(plus(size(ix), 2), plus(size(params), size(ix)))),
+                        }, u, Rigid, out,
                         Bind(shift(close_pi(ix, Pi(variables(Const(plus(base, i), params_ls(u, 0)),
                             plus(size(params), size(ix)), 0), ESort(Atom(u, Done)))), i, 0), prefix)), Succ(i)),
                 },
@@ -593,7 +600,7 @@ fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: Level
         False => Failed,
         True => signature(plus(plus(base, m), j),
             close_pi(params, close_pi(fields, apply_terms(variables(
-                Const(plus(base, i), params_ls(u, 0)), p, k), results))), u,
+                Const(plus(base, i), params_ls(u, 0)), p, k), results))), 160, u,
             Constructor(plus(first, i), k, computation(fs,
                 variables(Var(plus(k, subtract(pred(count), j))), k, 0),
                 first, u, plus(plus(p, m), count), p, k)), g,
@@ -639,7 +646,7 @@ fn recursors(ms: Members, state: Build, base, u, p, extra, i: Nat) → Build {
                     close_pi(prefix, close_pi(rebase(ix, extra, 0, 0, True),
                         Pi(shift(variables(Const(plus(base, i), params_ls(u, 0)), plus(p, size(ix)), 0),
                             extra, size(ix)), variables(Var(plus(size(ix), subtract(extra, i))),
-                            Succ(size(ix)), 0)))), Succ(u), Recursor(size(prefix), size(ix)), out, prefix), Succ(i)),
+                            Succ(size(ix)), 0)))), 160, Succ(u), Recursor(size(prefix), size(ix)), out, prefix), Succ(i)),
             },
         },
     }
