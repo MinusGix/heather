@@ -54,7 +54,7 @@ impl Levels {
         self.exprs.push(l);
         Ok(i)
     }
-    fn fresh(&mut self, name: Option<SymId>) -> Result<u32> {
+    pub(super) fn fresh(&mut self, name: Option<SymId>) -> Result<u32> {
         if let Some(i) = name.and_then(|n| self.names.get(&n)) {
             return self.put(L::param(*i));
         }

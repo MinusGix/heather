@@ -12,7 +12,11 @@ impl Arena {
         let node = match n.tag {
             T::Var => Var(i),
             T::Const if l == 0 => Global(i),
-            T::Const if l == 1 => Rec(i),
+            T::Const if l == 1 => {
+                let level = module.rec_levels.binary_search_by_key(&j, |x| x.0)
+                    .map_or(0, |index| module.rec_levels[index].1);
+                Rec(i, self.levels.put(k::LevelExpr::constant(level))?)
+            }
             // Module seeds these two levels before any checker transaction.
             T::Sort if i < 2 => Sort(i),
             T::Sort => {
@@ -25,6 +29,15 @@ impl Arena {
                         .put(k::LevelExpr::constant(module.levels[value].1))?,
                 )
             }
+            T::Empty if i == 0 => Empty,
+            T::Unit if i == 0 => Unit,
+            T::Triv if i == 0 => Triv,
+            T::Squash => Squash(go()?),
+            T::UnsquashEmpty => UnsquashEmpty(go()?),
+            T::MkSquash => MkSquash(go()?, go()?),
+            T::ElimEmpty => ElimEmpty(go()?, go()?),
+            T::J => J(go()?, go()?, go()?),
+            T::ElimSquash => ElimSquash(go()?, go()?, go()?),
             T::Nat => Nat,
             T::Zero => Zero,
             T::NatLit => Lit(i as u64 | ((j as u64) << 32)),
@@ -62,11 +75,16 @@ impl Arena {
         let y = match node {
             Var(i) => db.var(i),
             Global(i) => db.constant(i, &[]),
-            Rec(i) => {
-                let l = db
-                    .intern_level(&k::LevelExpr::constant(0))
-                    .map_err(|_| "level")?;
-                db.constant(i, &[l])
+            Rec(i, level) => {
+                let level = self.levels.closed(level)?;
+                let l = db.intern_level(&level).map_err(|_| "level")?;
+                let rec = db.constant(i, &[l]).map_err(|_| "arena overflow")?;
+                // Non-interning arena argument offsets increase on each
+                // allocation. Record only nonzero levels for re-import.
+                if level.floor() != 0 {
+                    module.rec_levels.push((db.view(rec).unwrap().operands[1], level.floor()));
+                }
+                Ok(rec)
             }
             Sort(i) => {
                 let value = self.levels.closed(i)?;
@@ -81,6 +99,24 @@ impl Arena {
                 }
                 Ok(sort)
             }
+            Empty => {
+                let l = db.intern_level(&k::LevelExpr::zero()).map_err(|_| "level")?;
+                db.at_level(T::Empty, l)
+            },
+            Unit => {
+                let l = db.intern_level(&k::LevelExpr::zero()).map_err(|_| "level")?;
+                db.at_level(T::Unit, l)
+            },
+            Triv => {
+                let l = db.intern_level(&k::LevelExpr::zero()).map_err(|_| "level")?;
+                db.at_level(T::Triv, l)
+            },
+            Squash(a) => make!(Squash, a),
+            UnsquashEmpty(a) => make!(UnsquashEmpty, a),
+            MkSquash(a, b) => make!(MkSquash, a, b),
+            ElimEmpty(a, b) => make!(ElimEmpty, a, b),
+            J(a, b, c) => make!(J, a, b, c),
+            ElimSquash(a, b, c) => make!(ElimSquash, a, b, c),
             Nat => Ok(module.nat),
             Zero => make!(Zero),
             Lit(i) => db.literal(i),

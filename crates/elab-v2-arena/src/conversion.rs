@@ -6,7 +6,7 @@ impl Arena {
     pub(super) fn whnf(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
         let original = self.zonk(x)?;
         match self.get(original) {
-            App(..) | Global(_) | Elim(..) => self.reduce_head(module, original, d),
+            App(..) | Global(_) | Elim(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => self.reduce_head(module, original, d),
             _ => Ok(original),
         }
     }
@@ -21,7 +21,7 @@ impl Arena {
         let arity = module.families[&id].indices;
         let Some(extra) = stack.len().checked_sub(params + arity + 1) else { return Ok(None) };
         let target = self.whnf(module, stack[extra], d + 1)?;
-        let (Rec(rec), args) = self.head_args(target) else { return Ok(None) };
+        let (Rec(rec, _), args) = self.head_args(target) else { return Ok(None) };
         let prefix = params + 1 + module.families[&id].projections.len();
         if rec != module.families[&id].rec || args.len() != prefix + arity + 1 {
             return Ok(None);
@@ -79,9 +79,24 @@ impl Arena {
                 Lam(_, body) if !args.is_empty() => {
                     head = self.sub(body, args.pop().unwrap())?;
                 }
-                Rec(id) => {
-                    let Some(value) = self.iota(module, id, &mut args, d)? else { break };
+                Rec(id, level) => {
+                    let Some(value) = self.iota(module, id, level, &mut args, d)? else { break };
                     head = value;
+                }
+                J(_, base, proof) => {
+                    let p = self.whnf(module, proof, d + 1)?;
+                    if !matches!(self.get(p), Refl(..)) { break }
+                    head = base;
+                }
+                ElimSquash(_, step, proof) => {
+                    let p = self.whnf(module, proof, d + 1)?;
+                    let MkSquash(_, x) = self.get(p) else { break };
+                    head = self.put(App(step, x))?;
+                }
+                UnsquashEmpty(proof) => {
+                    let p = self.whnf(module, proof, d + 1)?;
+                    let MkSquash(_, x) = self.get(p) else { break };
+                    head = x;
                 }
                 Elim(m, base, step, x) => {
                     let x = self.whnf(module, x, d + 1)?;
@@ -138,7 +153,7 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     a.reset();
     let stream = a.put(Global(module.names.get("stream").copied().unwrap()))?;
     let corec = a.whnf(&module, stream, 0)?;
-    assert_eq!(a.head_args(corec).0, Rec(module.families[&id].rec));
+    assert_eq!(a.head_args(corec).0, Rec(module.families[&id].rec, 0));
     assert_eq!(a.whnf(&module, corec, 0)?, corec);
     let head = a.put(Global(id + 1))?;
     let x = a.put(Var(0))?;
@@ -147,7 +162,7 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     let tail = a.put(Global(id + 2))?;
     let next = a.put(App(tail, corec))?;
     let suspended = a.whnf(&module, next, 0)?;
-    assert_eq!(a.head_args(suspended).0, Rec(module.families[&id].rec));
+    assert_eq!(a.head_args(suspended).0, Rec(module.families[&id].rec, 0));
     assert_eq!(a.whnf(&module, suspended, 0)?, suspended);
     Ok(())
 }

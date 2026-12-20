@@ -8,7 +8,22 @@ enum Field {
     Recursive(u16, Vec<E>),
 }
 
+impl Family {
+    pub(super) fn argument(&self, ctor: u32, name: &str) -> Option<usize> {
+        let shape = self.ctors.get(ctor.checked_sub(self.first_ctor)? as usize)?;
+        shape.labels.iter().position(|s| s == name).map(|i| self.params.len() + i)
+            .or_else(|| self.params.iter().position(|s| s == name))
+    }
+
+    pub(super) fn constructor(&self) -> Result<u32> {
+        ensure(!self.co && self.ctors.len() == 1, "expected record")?;
+        Ok(self.first_ctor)
+    }
+}
+
 pub(super) struct Family {
+    pub(super) owner: String,
+    pub(super) params: Vec<String>,
     pub(super) rec: u32,
     pub(super) indices: usize,
     co: bool,
@@ -32,6 +47,7 @@ struct Matrix<'a> {
     arms: &'a [s::Node<s::Arm>],
     used: Vec<bool>,
     inferred: Option<E>,
+    recursive: bool,
     nat_motive: Option<E>,
 }
 
@@ -44,6 +60,7 @@ enum NatIndex {
 struct Shape {
     name: String,
     fields: usize,
+    labels: Vec<String>,
     // Field position and destination member for each IH.
     children: Vec<(usize, u16)>,
 }
@@ -55,6 +72,7 @@ struct Header<'a> {
 }
 
 struct Lowered {
+    defaults: Vec<defaults::DefaultArg>,
     params: Vec<k1_arena::ExprId>,
     decl: IndDecl,
     shapes: Vec<Shape>,
@@ -115,15 +133,16 @@ impl Module {
         for header in headers {
             let h = header.h;
             ctx.clear();
-            let name = ast[h.name.kind];
+            let name = self.qualified(ast[h.name.kind]).into_owned();
+            let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes = h.params.iter().map(|x| x.kind.mode).collect::<Vec<_>>();
-            let Lowered { params, mut decl, shapes, projections } =
+            let Lowered { defaults, params, mut decl, shapes, projections } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             for shape in &shapes {
                 ensure(co || seen.insert(shape.name.clone()), "duplicate constructor")?;
             }
-            ensure(self.names.get(name).is_none() &&
-                   (co || shapes.iter().all(|c| self.names.get(&c.name).is_none())),
+            ensure(self.names.get(&name).is_none() &&
+                   (co || shapes.iter().all(|c| self.names.get(&self.qualified(&c.name)).is_none())),
                    "duplicate global")?;
             if co {
                 let block = Box::new(CoIndDecl {
@@ -132,13 +151,14 @@ impl Module {
                 });
                 let range = self.db.add_coind(&block, GAS).map_err(|_| "K1 rejected coinductive")?;
                 self.count = range.end as usize;
-                self.register(name, range.start, modes);
+                self.register(&name, range.start, modes);
+                if !defaults.is_empty() { self.defaults.insert(range.start, defaults); }
                 for (i, field) in block.fields.iter().enumerate() {
                     let recursive = matches!(field, FieldDecl::Rec { .. });
                     self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
                 }
                 self.families.insert(range.start, Family {
-                    rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
+                    owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
                 return Ok(Checked::Coind(block));
@@ -151,25 +171,27 @@ impl Module {
                     "different mutual parameters")?;
             }
             block.members.push(decl);
-            metadata.push((name, modes, shapes, projections));
+            metadata.push((name, labels, defaults, modes, shapes, projections));
         }
         let range = self.db.add_ind(&block, GAS).map_err(|_| "K1 rejected block")?;
         self.count = range.end as usize;
         // K1 allocates families, then all constructors, then recursors.
         let members = block.members.len() as u32;
         let mut ctor = range.start + members;
-        for (i, (name, modes, ctors, projections)) in metadata.into_iter().enumerate() {
+        for (i, (name, labels, defaults, modes, ctors, projections)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
             let rec = range.end - members + i as u32;
-            self.register(name, id, modes);
+            self.register(&name, id, modes);
+            if !defaults.is_empty() { self.defaults.insert(id, defaults); }
             let first_ctor = ctor;
+            if !ctors.is_empty() { self.constructors.push((ctor, id)); }
             for shape in &ctors {
-                self.register(&shape.name, ctor, vec![Mode::Implicit; block.params.len()]);
+                self.register(&self.qualified(&shape.name), ctor, vec![Mode::Implicit; block.params.len()]);
                 ctor += 1;
             }
             self.recursors.insert(rec, id);
             self.families.insert(id, Family {
-                rec, ctors, projections, indices: block.members[i].indices.len(),
+                owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
                 co, first: range.start, members, first_ctor,
             });
         }
@@ -224,13 +246,15 @@ impl Module {
         let mut el = Elab {
             ast,
             module: self,
+            function: None,
+            children: vec![],
             a,
             ctx,
             lets: vec![],
             locals: vec![],
             pending: vec![],
         };
-        el.params(&h.params, 0)?;
+        let defaults = el.header(h)?;
         let p = el.ctx.len();
         ensure(p + index_syntax.len() < 64, "too many indices")?;
         let mut indices = vec![];
@@ -249,13 +273,14 @@ impl Module {
             let mut field_names = std::collections::HashSet::new();
             let mut domains = vec![];
             let mut children = vec![];
+            let labels = fields.iter().map(|(sym, _)| ast[*sym].to_owned()).collect();
             for (sym, i) in fields {
                 ensure(
                     el.ctx.len() < 64 && field_names.insert(sym),
                     "duplicate or excessive fields",
                 )?;
                 let head = match el.ast[i].kind {
-                    X::Call(f, _) => f,
+                    X::Call(f, _) | X::Generic(f, ..) => f,
                     _ => i,
                 };
                 if let Some(&(member, arity)) = el.family_head(head).and_then(|n| targets.get(n)) {
@@ -279,7 +304,7 @@ impl Module {
             let result = match result {
                 Some(i) => {
                     let head = match el.ast[i].kind {
-                        X::Call(f, _) => f,
+                        X::Call(f, _) | X::Generic(f, ..) => f,
                         _ => i,
                     };
                     ensure(el.family_head(head) == Some(name), "wrong constructor result")?;
@@ -288,13 +313,14 @@ impl Module {
                 None if count == 0 || co => vec![],
                 None => return Err("missing result indices"),
             };
-            shapes.push(Shape { name: ctor, fields: domains.len(), children });
+            shapes.push(Shape { labels, name: ctor, fields: domains.len(), children });
             ctors.push((domains, result));
             el.ctx.truncate(p);
         }
         el.resolve()?;
         a.finish()?;
         let mut memo = vec![];
+        let defaults = self.export_defaults(ast, h, a, defaults, &mut memo)?;
         let mut export = |x| {
             let x = a.zonk(x)?;
             a.export(self, x, &mut memo, 0)
@@ -323,7 +349,7 @@ impl Module {
             });
         }
         Ok(Lowered {
-            params, shapes, projections,
+            defaults, params, shapes, projections,
             decl: IndDecl { indices, sort: k::LevelExpr::zero(), ctors: out },
         })
     }
@@ -349,7 +375,7 @@ impl Arena {
     // The argument stack is reversed. Consume the saturated prefix only,
     // leaving applications of the result for the head reduction loop.
     pub(super) fn iota(
-        &mut self, module: &Module, rec: u32, stack: &mut Vec<E>, d: usize,
+        &mut self, module: &Module, rec: u32, level: u32, stack: &mut Vec<E>, d: usize,
     ) -> Result<Option<E>> {
         let Some(&id) = module.recursors.get(&rec) else { return Ok(None) };
         let family = &module.families[&id];
@@ -372,7 +398,7 @@ impl Arena {
         let mut value = self.apply(minor, fields)?;
         for &(pos, member) in &shape.children {
             let child = &module.families[&(family.first + member as u32)];
-            let ih = self.put(Rec(child.rec))?;
+            let ih = self.put(Rec(child.rec, level))?;
             let mut ih = self.apply(ih, &inputs[..prefix])?;
             if child.indices != 0 {
                 let ty = self.fields(module, ctor, &args[..params + pos])?;
@@ -407,7 +433,7 @@ impl Arena {
         Ok(domains)
     }
     fn recursor(&mut self, id: u32, params: &[E], ty: E, body: E) -> Result<E> {
-        let mut r = self.put(Rec(id))?;
+        let mut r = self.put(Rec(id, 0))?;
         for &p in params {
             r = self.put(App(r, p))?
         }
@@ -446,7 +472,7 @@ impl Elab<'_, '_> {
 
     fn family_indices(&mut self, i: Index, h: &s::Header, n: usize) -> Result<Vec<E>> {
         let args = match &self.ast[i].kind {
-            X::Call(_, args) => args.as_slice(),
+            X::Call(_, args) | X::Generic(_, args, _) => args.as_slice(),
             X::Path(_) => &[][..],
             _ => return Err("expected family"),
         };
@@ -542,6 +568,7 @@ impl Elab<'_, '_> {
         }
         let mut matrix = Matrix {
             arms, nat_motive: None, used: vec![false; arms.len()],
+            recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(goal),
         };
         let result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
@@ -607,7 +634,11 @@ impl Elab<'_, '_> {
         let family = self.module.families.get(&id).ok_or("unknown family")?;
         ensure(!family.co && args.len() >= family.indices, "expected inductive")?;
         let (params, indices) = args.split_at(args.len() - family.indices);
-        let rec = self.a.put(Rec(family.rec))?;
+        let level = match self.a.get(goal) {
+            Sort(l) => self.a.levels.add(l, 1)?,
+            _ => 0,
+        };
+        let rec = self.a.put(Rec(family.rec, level))?;
         let mut r = self.a.apply(rec, params)?;
         let members = family.first..family.first + family.members;
         let annotations = match &annotation {
@@ -689,6 +720,17 @@ impl Elab<'_, '_> {
                     let ty = self.specialize(motives[child as usize], start, dom, params.len(), v)?;
                     self.ctx.push((None, ty));
                 }
+                // A top-level split of the final argument makes each
+                // direct recursive field available via its checked IH.
+                let saved = self.children.len();
+                if matrix.recursive && self.function.is_some_and(|(h, _)| h.params.len() == start)
+                    && self.a.get(x) == Var(0) && family.members == 1
+                    && annotation.is_none() && family.indices == 0 && !family.co
+                {
+                    for (index, &(pos, _)) in shape.children.iter().enumerate() {
+                        self.children.push((start + pos, start + n + index));
+                    }
+                }
                 let minor = if split.is_some() && impossible[k] {
                     self.a.put(Zero)?
                 } else if let Some(case) = split
@@ -715,6 +757,7 @@ impl Elab<'_, '_> {
                     let expected = self.specialize(motives[j], start, result, params.len(), value)?;
                     self.branch(&rows, (&shape.name, n, ih), expected, matrix, d + 1)?
                 };
+                self.children.truncate(saved);
                 let minor = self.a.bind(&self.ctx[start..], minor)?;
                 self.ctx.truncate(start);
                 r = self.a.put(App(r, minor))?;
@@ -887,7 +930,7 @@ impl Elab<'_, '_> {
         let (init, state) = self.infer(init, d)?;
         let state_type = self.a.shift(state, family.indices as u32)?;
         let state = self.a.bind(&domains, state_type)?;
-        let r = self.a.put(Rec(family.rec))?;
+        let r = self.a.put(Rec(family.rec, 0))?;
         let r = self.a.apply(r, params)?;
         let mut r = self.a.put(App(r, state))?;
         for (pos, name) in family.projections.iter().enumerate() {
@@ -917,9 +960,7 @@ impl Elab<'_, '_> {
         let r = self.a.apply(r, indices)?;
         self.a.put(App(r, init))
     }
-    pub(super) fn project(&mut self, i: Index, name: &str, d: usize) -> Result<(E, E)> {
-        let (x, ty) = self.infer(i, d)?;
-        let ty = self.a.whnf(self.module, ty, d)?;
+    pub(super) fn project(&mut self, x: E, ty: E, name: &str) -> Result<(E, E)> {
         let (Global(id), args) = self.a.head_args(ty) else {
             return Err("expected struct");
         };

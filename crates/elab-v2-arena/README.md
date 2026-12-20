@@ -1,4 +1,4 @@
-# Declaration-local elaboration, stage 4
+# Declaration-local elaboration, Wave 1
 
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
@@ -16,11 +16,35 @@ including generated recursors. The optional `Module::reference` converts
 ordinary declarations for differential tests. Checking and storage never
 construct a reference environment or Arc expressions.
 
-Parameter defaults are unsupported. `extend_with` rejects an entire AST
-containing any default before checking or publishing its first declaration.
+## Wave 1
+
+`cargo test -p heather-elab-v2-arena --test wave1_arena` parses each
+of the seven unmodified files in `../k1-corpus/wave1` into a fresh module.
+All 99 declarations pass, counting each checked block once. Each test
+asserts the number of callbacks so skipped declarations fail the test.
+
+Run `cargo build --release -p heather-elab-v2-arena --examples` from
+the workspace. For example, run `target/release/examples/wave1 new logic 11`
+and repeat with `old` for elab-v2. The timer includes a fresh module,
+elaboration, checking and collecting checked declarations. It excludes
+parsing and destruction. Wall time is the median across iterations.
+Peak memory is Linux process VmHWM in KiB, including the source, AST,
+allocator and runtime. For the full comparison, first save the baseline
+`single` and `features` binaries from `ea7e1003d` with a `master-` prefix
+in the same directory. Run `examples/medians.py` as described below.
+
+Defaults are elaborated in the declaration's lexical scope with only
+the preceding parameters available. K1 checks even unused values before
+publication. Closed defaults survive across files and are applied to the
+actual prefix on a call. A bare reference keeps its explicit parameters.
 
 ## Supported fragment
 
+- Lexical namespaces, shadowable `Type`, generated syntax heads, angle
+  arguments, named constructor fields and receiver calls. Function-valued
+  fields take precedence over methods in the family's namespace.
+- Equality transport with `J` and legacy proof-first `j`, Unit, Empty,
+  Squash and their eliminators. Lambda binders can use a known Pi domain.
 - Monomorphic positional calls, typed lambdas, implicit pattern assignment,
   Nat elimination and equality. Nat literals accept decimal, hexadecimal
   (`0x`), binary (`0b`) and octal (`0o`) digits with optional underscore
@@ -70,15 +94,54 @@ containing any default before checking or publishing its first declaration.
   and bound growth of fuel and node/memo counts by 2.2×. A separate
   200-hop test checks saturation with two different arguments.
 
-## Stage 4 limits
+## Current limits
 
 Universe-polymorphic headers and instantiation, general max constraints,
-match generalization, recursive function lowering, tactics and corpus
-parity remain open. Index discrimination is limited to the outer Nat
-constructor. Non-variable scrutinees need explicit motives for dependency. Recursor motives and corecursor states live in Sort 0.
+match generalization and tactics remain open. Untyped generic parameters
+use Sort 0. Structural recursive calls are supported for a direct match
+on the last parameter of a single non-indexed family, with fixed earlier
+arguments and a direct recursive field as the last argument. Other
+recursion still requires explicit induction hypotheses. Index discrimination is limited to the outer Nat
+constructor. Non-variable scrutinees need explicit motives for dependency. Ordinary motives and corecursor states live in Sort 0. A match checked
+against a sort can also eliminate into the next universe.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.
 Instance search has no module graph or shared subgoal cache.
+
+## Wave 1 release measurements
+
+Seven interleaved rounds on an AMD EPYC 9V74 pinned to CPU 2, Rust
+1.100.1. Each Wave 1 process used 11 iterations. Columns report medians
+across processes. RSS is peak KiB. Both engines checked all seven files.
+
+| File | Arena ms | Decls/s | RSS | elab-v2 ms | Decls/s | RSS |
+|---|---:|---:|---:|---:|---:|---:|
+| pair | 0.927 | 3237 | 2548 | 1.840 | 1631 | 2368 |
+| erased | 0.118 | 16961 | 1936 | 0.163 | 12251 | 2068 |
+| location | 6.408 | 1405 | 2616 | 6.789 | 1326 | 2656 |
+| option_result | 0.156 | 32050 | 1940 | 0.454 | 11012 | 2116 |
+| relation_function | 0.354 | 8463 | 2060 | 0.455 | 6591 | 2152 |
+| certified_lookup | 16.708 | 718 | 7508 | 16.071 | 747 | 3004 |
+| logic | 5.409 | 12017 | 3268 | 8.831 | 7360 | 2960 |
+
+At 100k the arena took 502.861 ms and 308,704 KiB versus 2,147.709 ms
+and 438,100 KiB for elab-v2. Verification matched all declarations at
+10k and 100k. The synthetic speedup does not generalize to every file.
+In particular, certified_lookup used 2.5 times the memory of elab-v2.
+The next performance investigation should measure allocations during
+conversion and substitution in step_sound and lookup_sound.
+
+| Workload | Base ea7e1003d | Arena | elab-v2 |
+|---|---:|---:|---:|
+| Single 10k ms | 54.433 | 49.461 | 186.670 |
+| Single 100k ms | 551.861 | 502.861 | 2147.709 |
+| Rollback 10k ns | 821 | 802 | 4286 |
+| Rollback 100k ns | 812 | 812 | 4336 |
+| Nested 5k ms | 39.057 | 38.337 | 59.762 |
+| Match 5k ms | 55.273 | 57.772 | 107.459 |
+| Mutual 5k ms | 79.832 | 82.388 | 68.552 |
+| Observe 5k ms | 25.460 | 25.545 | 31.926 |
+| Coind 5k ms | 42.672 | 43.153 | 52.105 |
 
 ## Stage 4 release measurements
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 binaries = Path(sys.argv[1]).resolve()
 samples = defaultdict(list)
-engines = ["master", "stage4", "elab-v2"]
+engines = ["master", "arena", "elab-v2"]
 
 
 def sample(engine, workload, n):
@@ -17,6 +17,8 @@ def sample(engine, workload, n):
         if workload == "rollback":
             mode = "old-rollback" if mode == "old" else "rollback"
         command = [binaries / (prefix + "single"), mode, str(n)]
+    elif workload == "wave1":
+        command = [binaries / "wave1", mode, n, "11"]
     else:
         command = [binaries / (prefix + "features"), mode, workload, str(n)]
     result = subprocess.check_output(command, text=True).split()
@@ -35,9 +37,12 @@ for round_id in range(7):
                 sample(engine, workload, n)
     for workload in ("nested", "match", "mutual", "observe", "coind"):
         for engine in order:
-            if engine == "master" and workload in ("match", "coind"):
-                continue
             sample(engine, workload, 5000)
+    for module in ("pair", "erased", "location", "option_result",
+                   "relation_function", "certified_lookup", "logic"):
+        for engine in order:
+            if engine != "master":
+                sample(engine, "wave1", module)
     print("completed round", round_id + 1, flush=True)
 
 for key, runs in samples.items():
