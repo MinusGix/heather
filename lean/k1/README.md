@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 23 modules
-use only Lean and Std. The audit lists all 505 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 24 modules
+use only Lean and Std. The audit lists all 515 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -11,22 +11,23 @@ lake clean && lake build
   echo 'import K1.GpdSlot'
   echo 'import K1.GpdNat'
   echo 'import K1.RawConv'
+  echo 'import K1.RawEntry'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
 **Raw consistency is proved. Full raw ¬K and ¬UIP remain open.** For signatures without globals,
-[excluding five ways to reach closed Nat](#entering-closed-nat) would prove
+[excluding three remaining transitions to closed Nat](#using-raw-soundness-at-the-transition) would prove
 both ¬K and ¬UIP. The reduction needs no normalization assumption.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 505 public theorems are checked without admitted proofs or project axioms.
+All 515 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw |
@@ -34,12 +35,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 | 0 |
 | `Quot.sound` | 22 | 21 | 5 | 1 |
 | `propext` | 6 | 3 | 2 | 0 |
-| `propext`, `Quot.sound` | 396 | 230 | 13 | 91 |
+| `propext`, `Quot.sound` | 406 | 230 | 13 | 101 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 | 0 |
-| Total | 505 | 290 | 25 | 92 |
+| Total | 515 | 290 | 25 | 102 |
 
-The 92 theorems in the six Raw modules use no choice. All ten additions
-since the 495-theorem audit use exactly `propext` and `Quot.sound`.
+The 102 theorems in the seven Raw modules use no choice. All ten additions
+since the 505-theorem audit use exactly `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -1648,6 +1649,35 @@ sum is rigid, and `pair` returns to Nat. This constructs an entry without
 deciding termination. It may revisit Nat, so it gives no smaller prefix
 for induction. Excluding the fixed sum still requires a reachability proof.
 
+### Using raw soundness at the transition
+
+`K1.RawEntry` proves the following reduction in `K1.Raw`.
+
+```lean
+theorem entry_iff_crossing : NatEntry bare ↔ Crossing
+```
+
+The raw tree for Nat is rigid. Its root relates zero to itself and
+excludes the type Nat as a realizer. A Pi or Sigma with the same tree
+would have numbers as its domain relation. Its fiber at the type Nat
+would then be empty, whereas the Nat tree relates zero to itself at
+every observation. Inverting the remaining codes gives
+`toNat_iff_of_universe`, which transfers computation to Nat in both
+directions between types related in a raw universe.
+
+* `fundamentalConv` interprets conversion. Applying it to the premises
+  of each active residual yields `active_toNat`, excluding comparison.
+* `path_toNat` uses `motiveJ` to relate both motive instances, excluding J.
+* `nat_toNat` relates instances at equal numerical values. Raw soundness
+  supplies a value for the closed index, so the zero case is excluded
+  even when the expression is syntactically different from zero.
+
+The open goal is **`¬ K1.Raw.Crossing`**. Its constructors retain the
+source trace and typing premises for a pair, a squash introduction, or
+Nat induction at a positive index. `exclude_both_of_no_crossing` gives
+both syntax conclusions conditional on that exclusion. The pair of zeros
+above shows why dropping the trace premise would make exclusion false.
+
 ### Remaining work on independence
 
 The unconditional syntax-only refutations cover `Core.Deriv`. The
@@ -1801,7 +1831,16 @@ witnesses gives precisely the relations from z to x and z to y.
 `PathDomains`.
 
 The interpretation validates proof irrelevance for realized paths and
-does not separate the groupoid loop from reflexivity. To derive
+does not separate the groupoid loop from reflexivity. In fact,
+`Raw.Sound.pathIrrel` realizes equality between arbitrary realizers of
+the same identity type. Abstracting over the binders gives
+
+```lean
+theorem schemas_realized : (∃ f, Sound [] f kSchema) ∧ (∃ f, Sound [] f uipSchema)
+```
+
+These are witnesses for the conclusion of `Raw.fundamental`. Obtaining
+a syntax derivation would require a converse to soundness. To derive
 `¬ NatEntry bare` from consistency, a sufficient converse to
 `entry_of_empty` would be
 
