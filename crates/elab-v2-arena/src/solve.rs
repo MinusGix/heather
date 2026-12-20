@@ -72,12 +72,12 @@ macro_rules! nodes {
                     K::Var(i) => Var(*i),
                     K::NatLit(n) => Lit(*n),
                     K::Const(i, ls) => {
-                        let args = ls.iter().map(|l| self.levels.put(l.clone())).collect::<Result<_>>()?;
+                        let args = ls.iter().map(|l| self.levels.proof_level(l)).collect::<Result<_>>()?;
                         let args = self.levels.list(args)?;
                         if module.recursors.contains_key(i) { Rec(*i, args) } else { Global(*i, args) }
                     }
                     $(K::$atom => $atom,)*
-                    $(K::$level(l) => $level(self.levels.put(l.clone())?),)*
+                    $(K::$level(l) => $level(self.levels.proof_level(l)?),)*
                     $(K::$tag($($x),+) => $tag($(self.proof(module, $x, memo, depth+1)?),+),)*
                 };
                 let x = self.put(node)?;

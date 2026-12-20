@@ -5,6 +5,8 @@ mod bridge;
 pub mod derive_wire;
 mod decreases;
 mod tactics;
+mod hooks;
+pub use hooks::TacticProducer;
 mod omega;
 mod defaults;
 mod surface;
@@ -176,6 +178,7 @@ impl Parameter {
 }
 
 pub struct Module {
+    producers: hooks::Producers,
     derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
     intern: bool,
@@ -219,6 +222,7 @@ impl Module {
         }
         Self {
             scratch: None,
+            producers: Default::default(),
             tactics: None,
             intern,
             auto_intern: false,
@@ -291,6 +295,7 @@ impl Module {
                 || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
+            candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
             let result = candidate.items(ast, &ast.roots, &mut |d| staged.push(d), &mut scratch);
             if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some() || state.decreases.is_some()) {
@@ -554,7 +559,7 @@ struct Elab<'a, 'b> {
     locals: Vec<usize>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
-impl Elab<'_, '_> {
+impl<'a> Elab<'a, '_> {
     fn params(&mut self, ps: &[s::Node<s::Param>], d: usize) -> Result<u32> {
         self.parameters(ps, d, false)
     }
@@ -610,6 +615,8 @@ impl Elab<'_, '_> {
                 let b = self.check(*no,t,d+1)?;
                 return self.a.apply(elim,&if false_first { [b,a,x] } else { [a,b,x] })
             }
+            X::Path(_) if let Some(name) = self.unbound_tactic(i)
+                && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
             X::Group(x) => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
@@ -876,18 +883,12 @@ impl Elab<'_, '_> {
             && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
             && self.module.lookup(name).is_none()
     }
-    fn unbound_tactic(&self, i: Index) -> Option<&'static str> {
+    fn unbound_tactic(&self, i: Index) -> Option<&'a str> {
         let X::Path(path) = &self.ast[i].kind else { return None };
         let [head] = path.as_slice() else { return None };
-        let name = tactics::tactic_name(self.ast[head.kind])?;
-        if self.local(head.kind).is_some()
-            || self.lets.iter().any(|l| l.0 == Some(head.kind))
-            || (self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
-            || self.module.lookup(name).is_some()
-        {
-            return None;
-        }
-        Some(name)
+        let name = self.ast[head.kind];
+        ((tactics::is_tactic(name) || self.module.producers.contains_key(name))
+            && self.unbound(i, name)).then_some(name)
     }
 
     fn name(&self, i: Index) -> Option<&str> {

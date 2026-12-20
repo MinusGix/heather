@@ -225,6 +225,14 @@ impl Levels {
         }
         Ok(out)
     }
+    // External proofs can mention arbitrary level parameters. Validate them
+    // before resolve indexes the declaration-local slots.
+    pub fn proof_level(&mut self, l: &L) -> Result<u32> {
+        ensure(l.offsets().iter().all(|&(p, _)| (p as usize) < self.slots.len()),
+            "unknown proof universe")?;
+        self.put(l.clone())
+    }
+
     // A tactic may use open header parameters as rigid constants. Leave
     // their original slot numbers in proofs for subsequent inference.
     pub fn tactic_level(&mut self, a: u32) -> Result<L> {

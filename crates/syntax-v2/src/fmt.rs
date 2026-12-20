@@ -468,6 +468,13 @@ impl Printer<'_> {
         while let Some(part) = todo.pop() {
             let id = match part { E(x) => x, S(s) => { self.text(s); continue; } };
             let mark = todo.len();
+            let (id, bound) = if self.notes.bindings.contains(&id)
+                && let Call(_, args) = &self.ast[id].kind
+                && let [value, cont] = args.as_slice()
+                && let Lambda(_, body) = self.ast[cont.kind.value].kind
+            {
+                (body, Some(value.kind.value))
+            } else { (id, None) };
             match &self.ast[id].kind {
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
@@ -626,7 +633,8 @@ impl Printer<'_> {
                         "induct "
                     } else { "match " });
                     if matches!(self.notes.extra.get(&id), Some(Surface::CodeMatch(_))) { self.text("code "); }
-                    if self.notes.bindings.contains(&id) { self.text("<- "); }
+                    if bound.is_some() { self.text("<- "); }
+                    let x = bound.as_ref().unwrap_or(x);
                     let equation = self.notes.equations.get(&id).copied();
                     if let Some(n) = equation { self.name(n); } else { self.expr(*x); }
                     if !names.is_empty() {
