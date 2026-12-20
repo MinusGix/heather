@@ -1,10 +1,14 @@
 //! Declaration-local level expressions. K1's sorted offsets represent holes
-//! here. Only closed constants cross the kernel boundary.
+//! above the rigid declaration parameters. Only solved levels reach K1.
 use super::*;
 use k::LevelExpr as L;
 
 #[derive(Default)]
 pub(super) struct Levels {
+    params: Vec<SymId>,
+    generic: Vec<(SymId, u32)>,
+    rigid: usize,
+    lists: Vec<Vec<u32>>,
     exprs: Vec<L>,
     slots: Vec<Slot>,
     names: HashMap<SymId, u16>,
@@ -15,20 +19,98 @@ pub(super) struct Levels {
     trail: Vec<u16>,
 }
 struct Slot {
+    site: Option<Span>,
     name: Option<SymId>,
     value: Option<L>,
     cache: Option<(u64, L)>,
 }
-pub(super) type Mark = (usize, usize, usize, usize);
+pub(super) type Mark = (usize, usize, usize, usize, usize);
 impl Levels {
+    pub fn bind(&mut self, ast: &s::Ast<'_>, h: &s::Header) -> Result<()> {
+        let generic = || h.params.iter().filter(|p| matches!(ast[p.kind.ty].kind, X::InferredSort));
+        self.rigid = h.universes.len() + generic().count();
+        ensure(u16::try_from(self.rigid).is_ok(), "too many universes")?;
+        for name in &h.universes {
+            self.charge(self.params.len())?;
+            ensure(!self.params.contains(&name.kind), "duplicate universe").map_err(|e| e.at(name.span))?;
+            self.params.push(name.kind);
+        }
+        // Keep the possible generalized parameters below all inference slots.
+        self.slots.resize_with(self.rigid, || Slot { site: None, name: None, value: None, cache: None });
+        for p in generic() {
+            let l = self.fresh(None)?;
+            self.generic.push((p.kind.name.kind, l));
+        }
+        Ok(())
+    }
+    pub fn generic(&self, name: SymId) -> Result<u32> {
+        self.generic.iter().find(|x| x.0 == name).map(|x| x.1).ok_or_else(|| "different mutual parameters".into())
+    }
+    pub fn generalize(&mut self) -> Result<u16> {
+        let mut count = self.params.len() as u16;
+        for i in 0..self.generic.len() {
+            let l = self.generic[i].1;
+            let value = self.resolve(l)?;
+            if let &[(p, 0)] = value.offsets() && p as usize >= self.rigid {
+                let param = self.put(L::param(count))?;
+                self.unify(l, param)?;
+                count += 1;
+            } else if let &[(p, 0)] = value.offsets() {
+                count = count.max(p + 1);
+            }
+        }
+        Ok(count)
+    }
+    pub fn args(&self, id: u32) -> &[u32] {
+        if id == 0 { &[] } else { &self.lists[id as usize - 1] }
+    }
+    pub fn list(&mut self, args: Vec<u32>) -> Result<u32> {
+        if args.is_empty() { return Ok(0) }
+        if let Some(i) = self.lists.iter().rev().take(8).position(|xs| *xs == args) {
+            return Ok((self.lists.len() - i) as u32);
+        }
+        self.lists.push(args);
+        self.lists.len().try_into().map_err(|_| "level overflow".into())
+    }
+    pub fn rec(&mut self, id: u32, args: u32, result: u32) -> Result<solve::Node> {
+        let mut ls = self.args(args).to_vec();
+        ls.push(result);
+        Ok(Rec(id, self.list(ls)?))
+    }
+    pub fn fresh_args(&mut self, n: u16) -> Result<u32> {
+        let args = (0..n).map(|_| self.fresh(None)).collect::<Result<_>>()?;
+        self.list(args)
+    }
+    pub fn unify_args(&mut self, a: u32, b: u32) -> Result<()> {
+        let n = self.args(a).len();
+        ensure(n == self.args(b).len(), "universe arity mismatch")?;
+        for i in 0..n { self.unify(self.args(a)[i], self.args(b)[i])?; }
+        Ok(())
+    }
+    pub fn instantiate(&mut self, l: &L, args: u32) -> Result<u32> {
+        if let &[(p, 0)] = l.offsets() && l.floor() == 0 {
+            return self.args(args).get(p as usize).copied().ok_or_else(|| "missing universe".into());
+        }
+        let mut out = self.put(L::constant(l.floor()))?;
+        for &(p, k) in l.offsets() {
+            let a = *self.args(args).get(p as usize).ok_or("missing universe")?;
+            let part = if k == 0 { a } else { self.add(a, k)? };
+            out = self.max(out, part)?;
+        }
+        Ok(out)
+    }
     pub fn reset(&mut self) {
+        self.generic.clear();
+        self.rigid = 0;
         self.fuel = 1_000_000;
         self.exprs.extend([L::zero(), L::constant(1)]);
     }
     pub fn mark(&self) -> Mark {
-        (self.exprs.len(), self.slots.len(), self.trail.len(), self.pending.len())
+        (self.exprs.len(), self.slots.len(), self.trail.len(), self.pending.len(), self.lists.len())
     }
-    pub fn rollback(&mut self, (n, s, t, q): Mark) {
+    pub fn rollback(&mut self, (n, s, t, q, lists): Mark) {
+        self.lists.truncate(lists);
+        self.params.truncate(s);
         self.pending.truncate(q);
         if t != self.trail.len() {
             self.generation += 1;
@@ -44,7 +126,12 @@ impl Levels {
         self.exprs.truncate(n);
     }
     pub fn finish(&self) -> Result<()> {
-        ensure(self.slots.len() == self.trail.len(), "unsolved universe")
+        if self.slots.len() != self.rigid + self.trail.len() {
+            let e = Box::<Error>::from("unsolved universe");
+            let site = self.slots[self.rigid..].iter().find(|s| s.value.is_none()).and_then(|s| s.site);
+            return Err(if let Some(span) = site { e.at(span) } else { e });
+        }
+        Ok(())
     }
     pub fn put(&mut self, l: L) -> Result<u32> {
         if l.const_only() && l.floor() < 2 {
@@ -62,7 +149,7 @@ impl Levels {
         if let Some(n) = name {
             self.names.insert(n, i);
         }
-        self.slots.push(Slot { name, value: None, cache: None });
+        self.slots.push(Slot { site: None, name, value: None, cache: None });
         self.put(L::param(i))
     }
     pub fn charge(&mut self, n: usize) -> Result<()> {
@@ -137,7 +224,7 @@ impl Levels {
     }
     pub fn closed(&mut self, a: u32) -> Result<L> {
         let l = self.resolve(a)?;
-        ensure(l.const_only(), "unsolved universe")?;
+        ensure(l.offsets().iter().all(|&(p, _)| (p as usize) < self.rigid), "unsolved universe")?;
         Ok(l)
     }
     fn assign(&mut self, m: u16, value: L) {
@@ -175,7 +262,7 @@ impl Levels {
                 // zero even when other, looser summands remain blocked.
                 let mut tight = 0;
                 for &(m, k) in rhs.offsets() {
-                    if k == lhs.floor() {
+                    if k == lhs.floor() && m as usize >= self.rigid {
                         self.assign(m, L::zero());
                         tight += 1;
                     }
@@ -185,7 +272,7 @@ impl Levels {
                 }
             }
             let &[(m, k)] = lhs.offsets() else { continue };
-            if lhs.floor() != k {
+            if (m as usize) < self.rigid || lhs.floor() != k {
                 continue;
             }
             if let Some(&(_, j)) = rhs.offsets().iter().find(|x| x.0 == m) {
@@ -203,18 +290,32 @@ impl Levels {
             self.assign(m, value);
             return Ok(true);
         }
+        ensure(a.offsets().iter().chain(b.offsets()).any(|&(p, _)| p as usize >= self.rigid),
+               "universe mismatch")?;
         Ok(false)
     }
 }
 impl Elab<'_, '_> {
     pub(super) fn level(&mut self, i: Index, d: usize) -> Result<u32> {
+        self.level_inner(i, d).map_err(|e| e.at(self.ast[i].span))
+    }
+    fn level_inner(&mut self, i: Index, d: usize) -> Result<u32> {
         self.a.tick(d)?;
         let number = |x: Index| match self.ast[x].kind {
             X::Nat(n) => natural(self.ast[n]),
-            _ => Err("expected level offset"),
+            _ => Err("expected level offset".into()),
         };
         match &self.ast[i].kind {
-            X::Hole(name) => self.a.levels.fresh(name.as_ref().map(|n| n.kind)),
+            X::Path(p) if p.len() == 1 => {
+                let i = self.a.levels.params.iter().position(|&n| n == p[0].kind).ok_or("unknown level")?;
+                self.a.levels.put(L::param(i as u16))
+            }
+            X::Hole(name) => {
+                let l = self.a.levels.fresh(name.as_ref().map(|n| n.kind))?;
+                let id = self.a.levels.exprs[l as usize].offsets()[0].0;
+                self.a.levels.slots[id as usize].site.get_or_insert(self.ast[i].span);
+                Ok(l)
+            }
             X::Nat(_) => self.a.levels.put(L::constant(number(i)?)),
             X::Group(x) => self.level(*x, d + 1),
             X::Binary(Binary::Add, x, y) => {
@@ -226,7 +327,7 @@ impl Elab<'_, '_> {
                 let y = self.level(args[1].kind.value, d + 1)?;
                 self.a.levels.max(x, y)
             }
-            _ => Err("unsupported level"),
+            _ => Err("unsupported level".into()),
         }
     }
 }
@@ -242,9 +343,9 @@ mod tests {
         let u = l.fresh(None)?;
         let bound = l.max(u, 1)?;
         l.unify(bound, u)?;
-        assert_eq!(l.finish(), Err("unsolved universe"));
+        assert_eq!(l.finish(), Err("unsolved universe".into()));
         let mark = l.mark();
-        assert_eq!(l.unify(u, 0), Err("universe mismatch"));
+        assert_eq!(l.unify(u, 0), Err("universe mismatch".into()));
         l.rollback(mark);
         let two = l.add(1, 1)?;
         l.unify(u, two)?;
@@ -260,7 +361,7 @@ mod tests {
         let v = l.fresh(None)?;
         let sum = l.add(u, 1)?;
         let strict = l.max(sum, v)?;
-        assert_eq!(l.unify(strict, u), Err("universe cycle"));
+        assert_eq!(l.unify(strict, u), Err("universe cycle".into()));
         let both = l.max(u, v)?;
         l.unify(both, 0)?;
         assert_eq!(l.closed(u)?, L::zero());
@@ -282,7 +383,7 @@ mod tests {
         let mark = l.mark();
         l.unify(last, 1)?;
         l.fuel = 100;
-        assert_eq!(l.closed(first), Err("fuel"));
+        assert_eq!(l.closed(first), Err("fuel".into()));
         l.fuel = 100_000;
         assert_eq!(l.closed(first)?, L::constant(1));
         l.fuel = 8;
@@ -306,7 +407,7 @@ mod tests {
         assert_eq!(l.resolve(combined)?.offsets(), &[(0, 2)]);
         let mark = l.mark();
         l.unify(v, u1)?;
-        assert_eq!(l.unify(u, v), Err("universe cycle"));
+        assert_eq!(l.unify(u, v), Err("universe cycle".into()));
         l.rollback(mark);
         l.unify(u, 1)?;
         l.unify(v, combined)?;

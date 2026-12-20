@@ -3,52 +3,38 @@ use super::*;
 use k1_arena::{ExprId as K, Tag as T};
 
 impl Arena {
-    pub fn import(&mut self, module: &Module, x: K, d: usize) -> Result<E> {
+    pub fn import(&mut self, module: &Module, x: K, args: u32, d: usize) -> Result<E> {
         self.tick(d)?;
+        if x == module.nat { return self.put(Nat); }
         let n = module.db.view(x).ok_or("invalid signature")?;
-        let [i, j, l, ..] = n.operands;
-        let mut kids = n.children();
-        let mut go = || self.import(module, kids.next().unwrap(), d + 1);
+        let [i, j, len, ..] = n.operands;
         let node = match n.tag {
-            T::Var => Var(i),
-            T::Const if l == 0 => Global(i),
-            T::Const if l == 1 => {
-                let level = module.rec_levels.binary_search_by_key(&j, |x| x.0)
-                    .map_or(0, |index| module.rec_levels[index].1);
-                Rec(i, self.levels.put(k::LevelExpr::constant(level))?)
-            }
-            // Module seeds these two levels before any checker transaction.
-            T::Sort if i < 2 => Sort(i),
-            T::Sort => {
-                let value = module
-                    .levels
-                    .binary_search_by_key(&i, |x| x.0)
-                    .map_err(|_| "unknown signature level")?;
-                Sort(
-                    self.levels
-                        .put(k::LevelExpr::constant(module.levels[value].1))?,
-                )
-            }
-            T::Empty if i == 0 => Empty,
-            T::Unit if i == 0 => Unit,
-            T::Triv if i == 0 => Triv,
-            T::Squash => Squash(go()?),
-            T::UnsquashEmpty => UnsquashEmpty(go()?),
-            T::MkSquash => MkSquash(go()?, go()?),
-            T::ElimEmpty => ElimEmpty(go()?, go()?),
-            T::J => J(go()?, go()?, go()?),
-            T::ElimSquash => ElimSquash(go()?, go()?, go()?),
             T::Nat => Nat,
-            T::Zero => Zero,
+            T::Var => Var(i),
             T::NatLit => Lit(i as u64 | ((j as u64) << 32)),
-            T::Succ => Succ(go()?),
-            T::Pi => Pi(go()?, go()?),
-            T::Lam => Lam(go()?, go()?),
-            T::App => App(go()?, go()?),
-            T::Id => Id(go()?, go()?, go()?),
-            T::Refl => Refl(go()?, go()?),
-            T::ElimNat => Elim(go()?, go()?, go()?, go()?),
-            _ => return Err("unsupported signature"),
+            T::Const if len == 0 => Global(i, 0),
+            T::Const => {
+                // Argument slices and generated signature levels are private
+                // to K1. Export only the leaf, never the enclosing DAG.
+                let leaf = module.db.export(x).map_err(|_| "invalid constant")?;
+                let k::Node::Const(_, ls) = &*leaf else { unreachable!() };
+                let ls = ls.iter().map(|l| self.levels.instantiate(l, args)).collect::<Result<_>>()?;
+                let ls = self.levels.list(ls)?;
+                if module.recursors.contains_key(&i) { Rec(i, ls) } else { Global(i, ls) }
+            }
+            tag => {
+                let level = if i < 2 || !solve::Node::at_level(tag) {
+                    i
+                } else {
+                    let leaf = module.db.export(x).map_err(|_| "invalid level")?;
+                    use k::Node as N;
+                    let (N::Sort(l) | N::Empty(l) | N::Unit(l) | N::Triv(l) | N::SEmpty(l)) = &*leaf
+                        else { unreachable!() };
+                    self.levels.instantiate(l, args)?
+                };
+                let mut kids = n.children();
+                solve::Node::from_tag(tag, level, || self.import(module, kids.next().unwrap(), args, d + 1))?
+            }
         };
         self.put(node)
     }
@@ -61,73 +47,41 @@ impl Arena {
     ) -> Result<K> {
         self.tick(d)?;
         let i = x.index();
+        if x == E::NAT { return Ok(module.nat); }
         if let Some(Some(y)) = memo.get(i) {
             return Ok(*y);
         }
         let node = self.get(x);
-        macro_rules! make {
-            ($tag:ident $(,$kid:expr)*)=>{{
-                let kids=[$(self.export(module,$kid,memo,d+1)?),*];
-                module.db.make(T::$tag,&kids)
-            }}
-        }
-        let db = &mut module.db;
         let y = match node {
-            Var(i) => db.var(i),
-            Global(i) => db.constant(i, &[]),
-            Rec(i, level) => {
-                let level = self.levels.closed(level)?;
-                let l = db.intern_level(&level).map_err(|_| "level")?;
-                let rec = db.constant(i, &[l]).map_err(|_| "arena overflow")?;
-                // Non-interning arena argument offsets increase on each
-                // allocation. Record only nonzero levels for re-import.
-                if level.floor() != 0 {
-                    module.rec_levels.push((db.view(rec).unwrap().operands[1], level.floor()));
+            Var(i) => module.db.var(i),
+            Global(i, 0) => module.db.constant(i, &[]),
+            Global(i, args) | Rec(i, args) => {
+                let mut ls = Vec::with_capacity(self.levels.args(args).len());
+                for j in 0..self.levels.args(args).len() {
+                    let l = self.levels.closed(self.levels.args(args)[j])?;
+                    ls.push(module.db.intern_level(&l).map_err(|_| "level")?);
                 }
-                Ok(rec)
+                module.db.constant(i, &ls)
             }
-            Sort(i) => {
-                let value = self.levels.closed(i)?;
-                let l = db.intern_level(&value).map_err(|_| "level")?;
-                let sort = db.at_level(T::Sort, l).map_err(|_| "arena overflow")?;
-                // Levels remain interned even though Sort nodes do not.
-                if value.floor() > 1 {
-                    let id = db.view(sort).unwrap().operands[0];
-                    if module.levels.last().is_none_or(|&(last, _)| last < id) {
-                        module.levels.push((id, value.floor()));
-                    }
-                }
-                Ok(sort)
-            }
-            Empty => {
-                let l = db.intern_level(&k::LevelExpr::zero()).map_err(|_| "level")?;
-                db.at_level(T::Empty, l)
-            },
-            Unit => {
-                let l = db.intern_level(&k::LevelExpr::zero()).map_err(|_| "level")?;
-                db.at_level(T::Unit, l)
-            },
-            Triv => {
-                let l = db.intern_level(&k::LevelExpr::zero()).map_err(|_| "level")?;
-                db.at_level(T::Triv, l)
-            },
-            Squash(a) => make!(Squash, a),
-            UnsquashEmpty(a) => make!(UnsquashEmpty, a),
-            MkSquash(a, b) => make!(MkSquash, a, b),
-            ElimEmpty(a, b) => make!(ElimEmpty, a, b),
-            J(a, b, c) => make!(J, a, b, c),
-            ElimSquash(a, b, c) => make!(ElimSquash, a, b, c),
             Nat => Ok(module.nat),
-            Zero => make!(Zero),
-            Lit(i) => db.literal(i),
-            Succ(a) => make!(Succ, a),
-            App(a, b) => make!(App, a, b),
-            Pi(a, b) => make!(Pi, a, b),
-            Lam(a, b) => make!(Lam, a, b),
-            Refl(a, b) => make!(Refl, a, b),
-            Id(a, b, c) => make!(Id, a, b, c),
-            Elim(a, b, c, e) => make!(ElimNat, a, b, c, e),
-            Meta(_) => return Err("unresolved meta"),
+            Lit(i) => module.db.literal(i),
+            Meta(_) => return Err("unresolved meta".into()),
+            _ => {
+                let tag = node.tag().unwrap();
+                if let Some(i) = node.level() {
+                    let value = self.levels.closed(i)?;
+                    let l = module.db.intern_level(&value).map_err(|_| "level")?;
+                    module.db.at_level(tag, l)
+                } else {
+                    let mut kids = [module.nat; 4];
+                    let children = node.children();
+                    let n = children.len();
+                    for (slot, child) in kids.iter_mut().zip(children) {
+                        *slot = self.export(module, child, memo, d + 1)?;
+                    }
+                    module.db.make(tag, &kids[..n])
+                }
+            }
         }
         .map_err(|_| "arena overflow")?;
         if memo.len() <= i {
@@ -148,8 +102,7 @@ fn repeated_rejections_keep_inputs_flat_and_slots_dense() {
     for i in 1..=500 {
         let bad = format!("theorem v{i}(A: Sort({})): 0 == {i} = Refl();", i + 2);
         let result = m.extend_with(&parse_file(&bad), |_| panic!());
-        assert_eq!(result, Err("K1 rejected declaration"));
-        assert!(m.levels.is_empty());
+        assert_eq!(result.unwrap_err().message, "K1 rejected declaration");
         assert!(m.arena().decl_type(i).is_err());
         let good = format!("axiom v{i}: Nat;");
         m.extend_with(&parse_file(&good), drop).unwrap();
@@ -160,11 +113,37 @@ fn repeated_rejections_keep_inputs_flat_and_slots_dense() {
 }
 
 #[test]
-fn repeated_sorts_keep_level_lookup_ordered() {
+fn repeated_sorts_reimport_in_any_order() {
     let mut m = Module::default();
     let ast = s::parse_file("axiom A: Sort(7); axiom B: Sort(3); axiom C: Sort(7);
         fn reuse -> Sort(3) { B }");
     m.extend_with(&ast, drop).unwrap();
-    assert_eq!(m.levels.len(), 2);
-    assert!(m.levels[0].0 < m.levels[1].0);
+    assert_eq!(m.len(), 4);
+}
+
+#[test]
+fn all_kernel_tags_round_trip_with_ordered_children() -> Result<()> {
+    assert_eq!(T::ALL.len(), 30);
+    let mut m = Module::default();
+    let mut a = Arena::default();
+    a.reset();
+    let level = m.db.intern_level(&k::LevelExpr::constant(7)).unwrap();
+    for &tag in T::ALL {
+        let root = match tag {
+            T::Const => m.db.constant(7, &[level, level]),
+            T::Var => m.db.var(4),
+            T::NatLit => m.db.literal(u64::MAX),
+            t if solve::Node::at_level(t) => m.db.at_level(t, level),
+            t => {
+                let arity = k1_arena::Node { tag, loose_bvars: 0, operands: [0; 4] }.children().count();
+                let children: Vec<_> = (0..arity).map(|i| m.db.var(i as u32).unwrap()).collect();
+                m.db.make(t, &children)
+            }
+        }.unwrap();
+        let x = a.import(&m, root, 0, 0)?;
+        assert_eq!(a.get(x).tag(), Some(tag));
+        let y = a.export(&mut m, x, &mut vec![], 0)?;
+        assert!(m.db.equal(root, y), "{tag:?}");
+    }
+    Ok(())
 }

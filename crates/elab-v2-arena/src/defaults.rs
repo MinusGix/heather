@@ -46,6 +46,7 @@ impl Module {
         a: &mut Arena,
         values: Vec<(usize, E)>,
         memo: &mut Vec<Option<k1_arena::ExprId>>,
+        univ_params: u16,
     ) -> Result<Vec<DefaultArg>> {
         if values.is_empty() {
             return Ok(vec![]);
@@ -59,7 +60,7 @@ impl Module {
             let value = a.zonk(value)?;
             let root = a.export(self, value, memo, 0)?;
             ensure(
-                self.db.def_eq(0, root, root, GAS).map_err(|_| "K1 rejected default")?,
+                self.db.def_eq(univ_params, root, root, GAS).map_err(|e| Error::kernel(e, "K1 rejected default"))?,
                 "invalid default",
             )?;
             params[i].value = Some(root);

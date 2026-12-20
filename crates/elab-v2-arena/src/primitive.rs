@@ -2,12 +2,18 @@ use super::*;
 
 impl Elab<'_, '_> {
     #[inline(never)]
-    pub(super) fn primitive(&mut self, name: &str, args: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
+    pub(super) fn primitive(&mut self, name: &str, args: &[s::Node<s::Arg>], levels: Option<Vec<u32>>, d: usize) -> Result<(E, E)> {
+        let l = match (name, levels.as_deref()) {
+            (_, None) => 0,
+            ("Empty" | "SEmpty" | "Unit" | "Triv", Some([l])) => *l,
+            _ => return Err("universe arity mismatch".into()),
+        };
         let (x, t) = match (name, args) {
             ("Type", []) => (Sort(0), Sort(1)),
-            ("Unit", []) => (Unit, Sort(0)),
-            ("Triv", []) => (Triv, Unit),
-            ("Empty", []) => (Empty, Sort(0)),
+            ("Unit", []) => (Unit(l), Sort(l)),
+            ("Triv", []) => (Triv(l), Unit(l)),
+            ("Empty", []) => (Empty(l), Sort(l)),
+            ("SEmpty", []) => (SEmpty(l), Sort(l)),
             ("Squash", [a]) => {
                 let (ty, level) = self.ty(a.kind.value, d)?;
                 (Squash(ty), Sort(level))
@@ -17,14 +23,15 @@ impl Elab<'_, '_> {
                 (MkSquash(ty, x), Squash(ty))
             }
             ("UnsquashEmpty", [a]) => {
-                let empty = self.a.put(Empty)?;
-                let ty = self.a.put(Squash(empty))?;
-                (UnsquashEmpty(self.check(a.kind.value, ty, d)?), Empty)
+                let (x, ty) = self.infer(a.kind.value, d)?;
+                let ty = self.a.whnf(self.module, ty, d)?;
+                let Squash(empty) = self.a.get(ty) else { return Err("expected Squash".into()) };
+                return Ok((self.a.put(UnsquashEmpty(x))?, empty));
             }
             ("J", [m, b, p]) | ("j", [p, m, b]) => {
                 let (p, t) = self.infer(p.kind.value, d)?;
                 let t = self.a.whnf(self.module, t, d)?;
-                let Id(a, x, y) = self.a.get(t) else { return Err("expected Id proof") };
+                let Id(a, x, y) = self.a.get(t) else { return Err("expected Id proof".into()) };
                 let dom = self.a.shift(a, 1)?;
                 let lhs = self.a.shift(x, 1)?;
                 let var = self.a.put(Var(0))?;
@@ -39,19 +46,21 @@ impl Elab<'_, '_> {
                 let b = self.check(b.kind.value, base, d)?;
                 return Ok((self.a.put(J(m, b, p))?, self.a.apply(m, &[y, p])?));
             }
-            ("ElimEmpty", [m, p]) => {
-                let empty = self.a.put(Empty)?;
-                let p = self.check(p.kind.value, empty, d)?;
+            ("ElimEmpty" | "ElimSEmpty", [m, p]) => {
+                let (p, empty) = self.infer(p.kind.value, d)?;
+                let empty = self.a.whnf(self.module, empty, d)?;
+                ensure(matches!((name, self.a.get(empty)),
+                    ("ElimEmpty", Empty(_)) | ("ElimSEmpty", SEmpty(_))), "expected empty type")?;
                 let level = self.a.levels.fresh(None)?;
                 let sort = self.a.put(Sort(level))?;
                 let family = self.a.put(Pi(empty, sort))?;
                 let m = self.check(m.kind.value, family, d)?;
-                (ElimEmpty(m, p), App(m, p))
+                (if name == "ElimEmpty" { ElimEmpty(m, p) } else { ElimSEmpty(m, p) }, App(m, p))
             }
             ("ElimSquash", [m, b, p]) => {
                 let (p, t) = self.infer(p.kind.value, d)?;
                 let t = self.a.whnf(self.module, t, d)?;
-                let Squash(a) = self.a.get(t) else { return Err("expected Squash") };
+                let Squash(a) = self.a.get(t) else { return Err("expected Squash".into()) };
                 let level = self.a.levels.fresh(None)?;
                 let sort = self.a.put(Sort(level))?;
                 let family = self.a.put(Pi(t, sort))?;
@@ -66,11 +75,11 @@ impl Elab<'_, '_> {
                 let b = self.check(b.kind.value, step, d)?;
                 (ElimSquash(m, b, p), Squash(self.a.put(App(m, p))?))
             }
-            ("Concat", _) => return Err("define Concat in scope to use ++"),
-            ("Not", _) => return Err("define Not in scope to use ¬"),
-            ("AnonCtor", _) => return Err("define AnonCtor in scope to use ⟨…⟩"),
-            ("Same", _) => return Err("define Same in scope to use ≈"),
-            ("Vec", _) => return Err("define Vec in scope to use [T; n]"),
+            ("Concat", _) => return Err("define Concat in scope to use ++".into()),
+            ("Not", _) => return Err("define Not in scope to use ¬".into()),
+            ("AnonCtor", _) => return Err("define AnonCtor in scope to use ⟨…⟩".into()),
+            ("Same", _) => return Err("define Same in scope to use ≈".into()),
+            ("Vec", _) => return Err("define Vec in scope to use [T; n]".into()),
             ("Nat", []) => (Nat, Sort(0)),
             ("Zero", []) => (Zero, Nat),
             ("Succ", [a]) => {
@@ -80,26 +89,34 @@ impl Elab<'_, '_> {
             ("Id", [a, b, c]) => {
                 return self.identity(Some(a.kind.value), b.kind.value, c.kind.value, d);
             }
+            ("SEq", [a, b, c]) => {
+                let (ty, l) = self.ty(a.kind.value, d)?;
+                (SEq(ty, self.check(b.kind.value, ty, d)?, self.check(c.kind.value, ty, d)?), Sort(l))
+            }
+            ("SRefl", [a]) => {
+                let (x, t) = self.infer(a.kind.value, d)?;
+                (SRefl(t, x), SEq(t, x, x))
+            }
             ("Refl", [a]) => {
                 let (x, t) = self.infer(a.kind.value, d)?;
                 (Refl(t, x), Id(t, x, x))
             }
-            ("Pi", [a]) => {
+            ("Pi" | "Sigma", [a]) => {
                 let X::Lambda(ps, b) = &self.ast[a.kind.value].kind else {
-                    return Err("expected family");
+                    return Err("expected family".into());
                 };
                 let n = self.ctx.len();
                 let l = self.params(ps, d)?;
                 let (mut t, r) = self.ty(*b, d)?;
                 for &(_, a) in self.ctx[n..].iter().rev() {
-                    t = self.a.put(Pi(a, t))?;
+                    t = self.a.put(if name == "Pi" { Pi(a, t) } else { Sigma(a, t) })?;
                 }
                 self.locals.retain(|&i| i < n);
                 self.ctx.truncate(n);
                 let level = self.a.levels.max(l, r)?;
                 return Ok((t, self.a.put(Sort(level))?));
             }
-            _ => return Err("unknown primitive or wrong arity"),
+            _ => return Err("unknown primitive or wrong arity".into()),
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
     }

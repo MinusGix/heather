@@ -71,14 +71,14 @@ impl Trie {
 impl Arena {
     pub fn key(&mut self, module: &Module, t: E) -> Result<Key> {
         let t = self.whnf(module, t, 0)?;
-        let (Global(class), args) = self.head_args(t) else {
-            return Err("expected instance class");
+        let (Global(class, _), args) = self.head_args(t) else {
+            return Err("expected instance class".into());
         };
         let mut key = vec![Head::Global(class)];
         for arg in args.into_iter().take(7) {
             let arg = self.whnf(module, arg, 0)?;
             key.push(match self.head_args(arg).0 {
-                Global(i) => Head::Global(i),
+                Global(i, _) => Head::Global(i),
                 Nat => Head::Nat,
                 Zero => Head::Literal(0),
                 Lit(n) => Head::Literal(n),
@@ -117,10 +117,25 @@ impl Elab<'_, '_> {
         });
         Ok(hole)
     }
+    pub fn implicit(&mut self, ty: E) -> Result<E> {
+        let term = self.a.fresh(self.ctx, ty)?;
+        if let Sort(level) = self.a.get(ty) && level != 0 {
+            self.inferred.push(InferredType { term, level, ctx: self.ctx.clone() });
+        }
+        Ok(term)
+    }
     pub fn resolve(&mut self) -> Result<()> {
         for goal in self.pending.drain(..) {
             let value = goal.search(self.module, self.a, goal.ty, &mut vec![])?;
             self.a.attempt(self.module, goal.hole, value, false)?;
+        }
+        // Type holes can be solved after leaving the binder that created
+        // them. Recover their universe in the original context.
+        while let Some(mut goal) = self.inferred.pop() {
+            std::mem::swap(self.ctx, &mut goal.ctx);
+            let level = self.carrier_level(goal.term, 0);
+            std::mem::swap(self.ctx, &mut goal.ctx);
+            self.a.levels.unify(goal.level, level?)?;
         }
         Ok(())
     }
@@ -139,8 +154,10 @@ impl Goal {
         for &i in self.locals.iter().rev() {
             let lift = (self.ctx.len() - i) as u32;
             let t = a.shift(self.ctx[i].1, lift)?;
-            if a.attempt(module, t, ty, false).is_ok() {
-                return a.put(Var(lift - 1));
+            match a.attempt(module, t, ty, false) {
+                Ok(()) => return a.put(Var(lift - 1)),
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => (),
             }
         }
         let weight = a.weight(ty)?;
@@ -153,17 +170,18 @@ impl Goal {
             a.tick(0)?;
             let mark = a.mark();
             path.push(parent);
-            let result = (|| {
-                let mut x = a.put(Global(*id))?;
+            let result: Result<E> = (|| {
+                let ls = a.levels.fresh_args(module.arity(*id))?;
+                let mut x = a.put(Global(*id, ls))?;
                 let mut t = a.import(
                     module,
                     module.db.decl_type(*id).map_err(|_| "missing instance")?,
-                    0,
+                    ls, 0,
                 )?;
                 let mut subgoals = vec![];
                 for mode in modes {
                     let Pi(dom, cod) = a.get(t) else {
-                        return Err("instance arity");
+                        return Err("instance arity".into());
                     };
                     let arg = a.fresh(&self.ctx, dom)?;
                     if *mode == Mode::Inst {
@@ -181,12 +199,12 @@ impl Goal {
                 Ok(x)
             })();
             path.pop();
-            if result.is_ok() {
+            if result.is_ok() || result.as_ref().is_err_and(|e| e.is_resource_error()) {
                 return result;
             }
             a.rollback(mark);
         }
-        Err("no instance")
+        Err("no instance".into())
     }
 }
 

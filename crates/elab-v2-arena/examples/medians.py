@@ -1,4 +1,4 @@
-"""Run with taskset -c CPU python3 examples/medians.py RELEASE_EXAMPLES."""
+"""Run with taskset -c CPU python3 examples/medians.py RELEASE_EXAMPLES [--parity]."""
 import statistics
 import subprocess
 import sys
@@ -7,7 +7,8 @@ from pathlib import Path
 
 binaries = Path(sys.argv[1]).resolve()
 samples = defaultdict(list)
-engines = ["master", "arena", "elab-v2"]
+parity = "--parity" in sys.argv[2:]
+engines = ["arena", "elab-v2"] if parity else ["master", "arena", "elab-v2"]
 
 
 def sample(engine, workload, n):
@@ -27,15 +28,15 @@ def sample(engine, workload, n):
 
 
 for round_id in range(7):
-    i = round_id % 3
+    i = round_id % len(engines)
     order = engines[i:] + engines[:i]
-    if round_id % 2:
+    if not parity and round_id % 2:
         order.reverse()
     for n in (10000, 100000):
         for workload in ("single", "rollback"):
             for engine in order:
                 sample(engine, workload, n)
-    for workload in ("nested", "match", "mutual", "observe", "coind"):
+    for workload in () if parity else ("nested", "match", "mutual", "observe", "coind"):
         for engine in order:
             sample(engine, workload, 5000)
     for module in ("pair", "erased", "location", "option_result",

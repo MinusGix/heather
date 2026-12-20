@@ -2,59 +2,90 @@ use super::{Module, Result, ensure};
 use Node::*;
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExprId(u32);
 impl ExprId {
+    pub const NAT: Self = Self(0);
     pub fn index(self) -> usize {
         self.0 as usize
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct MetaId(u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Node {
-    Var(u32),
-    Global(u32),
-    Rec(u32, u32),
-    Meta(MetaId),
-    Sort(u32),
-    Empty,
-    Unit,
-    Triv,
-    Squash(ExprId),
-    UnsquashEmpty(ExprId),
-    MkSquash(ExprId, ExprId),
-    ElimEmpty(ExprId, ExprId),
-    J(ExprId, ExprId, ExprId),
-    ElimSquash(ExprId, ExprId, ExprId),
-    Nat,
-    Zero,
-    Lit(u64),
-    Succ(ExprId),
-    Pi(ExprId, ExprId),
-    Lam(ExprId, ExprId),
-    App(ExprId, ExprId),
-    Id(ExprId, ExprId, ExprId),
-    Refl(ExprId, ExprId),
-    Elim(ExprId, ExprId, ExprId, ExprId),
-}
+use k1_arena::Tag;
 
-impl Node {
-    fn children(self) -> impl Iterator<Item = ExprId> {
-        let (xs, n) = match self {
-            Squash(x) | UnsquashEmpty(x) | Succ(x) => ([x; 4], 1),
-            Pi(x, y) | Lam(x, y) | App(x, y) | MkSquash(x, y) | ElimEmpty(x, y) | Refl(x, y) => ([x, y, y, y], 2),
-            J(x, y, z) | ElimSquash(x, y, z) | Id(x, y, z) => ([x, y, z, z], 3),
-            Elim(x, y, z, w) => ([x, y, z, w], 4),
-            Var(_) | Global(_) | Rec(..) | Meta(_) | Sort(_) | Empty | Unit | Triv | Nat | Zero | Lit(_) => {
-                ([ExprId(0); 4], 0)
+// Typed patterns for K1 nodes. Each child is annotated with the number
+// of binders it crosses. Both directions of the bridge use this same row.
+macro_rules! nodes {
+    (@id $x:ident) => { ExprId };
+    ($($atom:ident),* ; $($level:ident),* ; $($tag:ident($($x:ident:$bind:literal),+)),*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[repr(u32)]
+        pub(super) enum Node {
+            Var(u32) = Tag::Var as u32,
+            Global(u32, u32) = Tag::Const as u32,
+            Lit(u64) = Tag::NatLit as u32,
+            $($atom = Tag::$atom as u32,)*
+            $($level(u32) = Tag::$level as u32,)*
+            $($tag($(nodes!(@id $x)),+) = Tag::$tag as u32,)*
+            // Solver-only cases. A recursor exports as a saturated level list on Const.
+            Rec(u32, u32) = Tag::ALL.len() as u32,
+            Meta(MetaId),
+        }
+        impl Node {
+            pub fn tag(self) -> Option<Tag> {
+                Some(match self {
+                    Meta(_) => return None,
+                    Var(_) => Tag::Var, Global(..) | Rec(..) => Tag::Const, Lit(_) => Tag::NatLit,
+                    $($atom => Tag::$atom,)* $($level(_) => Tag::$level,)*
+                    $($tag(..) => Tag::$tag,)*
+                })
             }
-        };
-        xs.into_iter().take(n)
-    }
+            #[inline]
+            pub fn from_tag(tag: Tag, level: u32, mut next: impl FnMut() -> Result<ExprId>) -> Result<Self> {
+                Ok(match tag {
+                    Tag::Var | Tag::Const | Tag::NatLit => unreachable!("payload handled by bridge"),
+                    $(Tag::$atom => $atom,)* $(Tag::$level => $level(level),)*
+                    $(Tag::$tag => { $(let $x = next()?;)+ $tag($($x),+) },)*
+                })
+            }
+            pub fn at_level(tag: Tag) -> bool {
+                matches!(tag, $(Tag::$level)|*)
+            }
+            pub fn level(self) -> Option<u32> {
+                match self { $($level(l) => Some(l),)* _ => None }
+            }
+            #[inline]
+            fn map(self, mut f: impl FnMut(ExprId, u32) -> Result<ExprId>) -> Result<Self> {
+                Ok(match self {
+                    $($tag($($x),+) => $tag($(f($x, $bind)?),+),)*
+                    leaf => leaf,
+                })
+            }
+            #[inline]
+            pub fn children(self) -> impl ExactSizeIterator<Item = ExprId> {
+                let mut ids = [ExprId(0); 4];
+                let mut n = 0;
+                self.map(|x, _| {
+                    ids[n] = x;
+                    n += 1;
+                    Ok(x)
+                }).expect("collecting children cannot fail");
+                ids.into_iter().take(n)
+            }
+        }
+    };
 }
+nodes!(Nat, Zero; Sort, Unit, Triv, Empty, SEmpty;
+    Pi(a:0,b:1), Lam(a:0,b:1), Sigma(a:0,b:1), App(a:0,b:0),
+    Pair(a:0,b:0,c:0), Fst(a:0), Snd(a:0), ElimEmpty(a:0,b:0),
+    Id(a:0,b:0,c:0), Refl(a:0,b:0), J(a:0,b:0,c:0), SEq(a:0,b:0,c:0),
+    SRefl(a:0,b:0), ElimSEmpty(a:0,b:0), Squash(a:0), MkSquash(a:0,b:0),
+    ElimSquash(a:0,b:0,c:0), UnsquashEmpty(a:0), Succ(a:0), ElimNat(a:0,b:0,c:0,d:0));
+
 struct Slot {
+    site: Option<super::Span>,
     ty: ExprId,
     solution: Option<ExprId>,
     watch: Option<usize>,
@@ -72,6 +103,7 @@ struct Watch {
 #[derive(Default)]
 pub(super) struct Arena {
     nodes: Vec<Node>,
+    shared: Vec<ExprId>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
     normal: Vec<Option<ExprId>>,
@@ -137,7 +169,15 @@ impl Arena {
             self.waiting.len() == self.retired.len(),
             "blocked conversion",
         )?;
-        ensure(self.slots.len() == self.trail.len(), "unsolved implicit")
+        if self.slots.len() != self.trail.len() {
+            let e = Box::<super::Error>::from("unsolved implicit");
+            let site = self.slots.iter().find(|s| s.solution.is_none()).and_then(|s| s.site);
+            return Err(if let Some(span) = site { e.at(span) } else { e });
+        }
+        Ok(())
+    }
+    pub fn locate_last_meta(&mut self, span: super::Span) {
+        self.slots.last_mut().unwrap().site = Some(span);
     }
     pub fn meta_type(&self, m: MetaId) -> ExprId {
         self.slots[m.0 as usize].ty
@@ -148,7 +188,7 @@ impl Arena {
     #[inline]
     pub fn put(&mut self, node: Node) -> Result<ExprId> {
         match node {
-            Nat => return Ok(ExprId(0)),
+            Nat => return Ok(ExprId::NAT),
             Sort(0) => return Ok(ExprId(1)),
             _ => (),
         }
@@ -158,8 +198,27 @@ impl Arena {
                 .try_into()
                 .map_err(|_| "expression overflow")?,
         );
+        if id.0 >= 512 {
+            let old = self.share(node, id);
+            if old != id { return Ok(old); }
+        }
         self.nodes.push(node);
         Ok(id)
+    }
+    // Large dependent substitutions rebuild the same spines. A bounded
+    // cache of IDs avoids storing duplicate keys. Recheck against the live
+    // node vector so collisions and rolled-back IDs are harmless.
+    #[inline(never)]
+    fn share(&mut self, node: Node, id: ExprId) -> ExprId {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        const SIZE: usize = 1 << 14;
+        if self.shared.is_empty() { self.shared.resize(SIZE, ExprId(0)); }
+        let mut hash = DefaultHasher::new();
+        node.hash(&mut hash);
+        let slot = &mut self.shared[hash.finish() as usize % SIZE];
+        if self.nodes.get(slot.index()) == Some(&node) { return *slot; }
+        *slot = id;
+        id
     }
     pub fn tick(&mut self, d: usize) -> Result<()> {
         ensure(d < 96, "depth")?;
@@ -176,6 +235,7 @@ impl Arena {
         }
         let m = MetaId(self.slots.len().try_into().map_err(|_| "meta overflow")?);
         self.slots.push(Slot {
+            site: None,
             ty,
             solution: None,
             watch: None,
@@ -214,20 +274,7 @@ impl Arena {
                 }),
                 Op::Zonk => Var(i),
             },
-            Pi(a, b) => Pi(go(a, cut)?, go(b, cut + 1)?),
-            Lam(a, b) => Lam(go(a, cut)?, go(b, cut + 1)?),
-            Squash(a) => Squash(go(a, cut)?),
-            UnsquashEmpty(a) => UnsquashEmpty(go(a, cut)?),
-            MkSquash(a, b) => MkSquash(go(a, cut)?, go(b, cut)?),
-            ElimEmpty(a, b) => ElimEmpty(go(a, cut)?, go(b, cut)?),
-            J(a, b, c) => J(go(a, cut)?, go(b, cut)?, go(c, cut)?),
-            ElimSquash(a, b, c) => ElimSquash(go(a, cut)?, go(b, cut)?, go(c, cut)?),
-            Succ(a) => Succ(go(a, cut)?),
-            App(a, b) => App(go(a, cut)?, go(b, cut)?),
-            Refl(a, b) => Refl(go(a, cut)?, go(b, cut)?),
-            Id(a, b, c) => Id(go(a, cut)?, go(b, cut)?, go(c, cut)?),
-            Elim(a, b, c, e) => Elim(go(a, cut)?, go(b, cut)?, go(c, cut)?, go(e, cut)?),
-            n => n,
+            n => n.map(|y, bind| go(y, cut + bind))?,
         };
         let y = if original == node { x } else { self.put(node)? };
         if matches!(op, Op::Zonk) {
@@ -295,20 +342,20 @@ impl Arena {
     }
 
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
-        if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Zero | Global(_)) {
+        if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Zero | Global(..)) {
             return Ok(x);
         }
         self.walk(x, 0, 0, Op::Shift(n))
     }
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
-            Nat | Sort(_) | Lit(_) | Zero | Global(_) => Ok(x),
+            Nat | Sort(_) | Lit(_) | Zero | Global(..) => Ok(x),
             Var(0) => Ok(a),
             _ => self.walk(x, 0, 0, Op::Sub(a)),
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(_) | Lit(_) | Zero) {
+        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(..) | Lit(_) | Zero) {
             return Ok(x);
         }
         self.walk(x, 0, 0, Op::Zonk)
@@ -336,7 +383,7 @@ impl Arena {
         for _ in 0..vars.len {
             let t = self.whnf(module, ty, 0)?;
             let Pi(a, b) = self.get(t) else {
-                return Err("meta arity");
+                return Err("meta arity".into());
             };
             domains.push(a);
             ty = b;
@@ -357,7 +404,7 @@ impl Arena {
     fn occurs(&mut self, m: MetaId, x: ExprId) -> Result<()> {
         if matches!(
             self.get(x),
-            Nat | Sort(_) | Var(_) | Global(_) | Lit(_) | Zero
+            Nat | Sort(_) | Var(_) | Global(..) | Lit(_) | Zero
         ) {
             return Ok(());
         }
@@ -500,38 +547,20 @@ impl Arena {
         }
         let mut eq = |x, y| self.compare(module, x, y, d + 1, defer);
         match pair {
-            (Sort(l), Sort(r)) => self.levels.unify(l, r),
             (Succ(x), Lit(i)) | (Lit(i), Succ(x)) if i > 0 => {
                 let y = self.put(Lit(i - 1))?;
                 self.compare(module, x, y, d + 1, defer)
             }
-            (Pi(a, b), Pi(x, y))
-            | (Lam(a, b), Lam(x, y))
-            | (App(a, b), App(x, y))
-            | (MkSquash(a, b), MkSquash(x, y))
-            | (ElimEmpty(a, b), ElimEmpty(x, y))
-            | (Refl(a, b), Refl(x, y)) => {
-                eq(a, x)?;
-                eq(b, y)
-            }
-            (Elim(a, b, c, e), Elim(w, x, y, z)) => {
-                eq(a, w)?;
-                eq(b, x)?;
-                eq(c, y)?;
-                eq(e, z)
-            }
-            (Squash(a), Squash(x))
-            | (UnsquashEmpty(a), UnsquashEmpty(x))
-            | (Succ(a), Succ(x)) => eq(a, x),
-            (J(a, b, c), J(x, y, z))
-            | (ElimSquash(a, b, c), ElimSquash(x, y, z))
-            | (Id(a, b, c), Id(x, y, z)) => {
-                eq(a, x)?;
-                eq(b, y)?;
-                eq(c, z)
+            (Global(i, l), Global(j, r)) | (Rec(i, l), Rec(j, r)) if i == j =>
+                self.levels.unify_args(l, r),
+            (x, y) if x.tag() == y.tag() && x.level().is_some() =>
+                self.levels.unify(x.level().unwrap(), y.level().unwrap()),
+            (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
+                for (a, b) in x.children().zip(y.children()) { eq(a, b)?; }
+                Ok(())
             }
             (Zero, Lit(0)) | (Lit(0), Zero) => Ok(()),
-            _ => Err("type mismatch"),
+            _ => Err("type mismatch".into()),
         }
     }
 }
@@ -590,7 +619,7 @@ mod tests {
         let x = a.put(Var(0))?;
         let fx = a.put(App(f, x))?;
         let before = a.nodes.len();
-        assert_eq!(a.unify(fx, zero), Err("occurs check"));
+        assert_eq!(a.unify(fx, zero), Err("occurs check".into()));
         assert_eq!(before, a.nodes.len());
         assert_eq!(a.zonk(f)?, f);
         assert_eq!(a.zonk(ty)?, domain);
@@ -628,9 +657,9 @@ mod tests {
         let fx = a.put(App(f, x))?;
         let fy = a.put(App(f, y))?;
         a.constrain(fx, fy)?;
-        assert_eq!(a.finish(), Err("blocked conversion"));
+        assert_eq!(a.finish(), Err("blocked conversion".into()));
         let identity = a.put(Lam(sort, x))?;
-        assert_eq!(a.unify(f, identity), Err("type mismatch"));
+        assert_eq!(a.unify(f, identity), Err("type mismatch".into()));
         let nat = a.put(Nat)?;
         let constant = a.put(Lam(sort, nat))?;
         a.unify(f, constant)?;
@@ -650,12 +679,12 @@ mod tests {
         let wrong = a.put(Lam(n, one))?;
         let right = a.put(Lam(n, z))?;
         a.constrain(fz, z)?;
-        assert_eq!(a.finish(), Err("blocked conversion"));
+        assert_eq!(a.finish(), Err("blocked conversion".into()));
         let mark = a.mark();
         a.unify(f, right)?;
         a.finish()?;
         a.rollback(mark);
-        assert_eq!(a.unify(f, wrong), Err("type mismatch"));
+        assert_eq!(a.unify(f, wrong), Err("type mismatch".into()));
         assert_eq!(a.zonk(f)?, f);
         a.unify(f, right)?;
         a.finish()
@@ -719,7 +748,7 @@ mod tests {
         let mut a = Arena::default();
         a.reset();
         let nat = a.put(Nat)?;
-        let endo = a.put(Global(0))?;
+        let endo = a.put(Global(0, 0))?;
         let ty = a.put(Pi(nat, endo))?;
         let f = a.fresh(&[], ty)?;
         let x = a.put(Var(1))?;
@@ -729,7 +758,7 @@ mod tests {
         let lhs = a.put(Id(nat, fxy, x))?;
         let rhs = a.put(Id(nat, y, y))?;
         let before = a.nodes.len();
-        assert_eq!(a.attempt(&module, lhs, rhs, false), Err("type mismatch"));
+        assert_eq!(a.attempt(&module, lhs, rhs, false), Err("type mismatch".into()));
         assert_eq!(a.nodes.len(), before);
         assert_eq!(a.zonk(f)?, f);
         a.attempt(&module, fxy, x, false)?;
@@ -753,7 +782,7 @@ mod tests {
         }
         // The duplicate is the last argument visited, next to the head.
         a.levels.fuel = 4096;
-        assert_eq!(a.assign(&module, spine, v), Err("fuel"));
+        assert_eq!(a.assign(&module, spine, v), Err("fuel".into()));
         a.levels.fuel = 4097;
         assert!(!a.assign(&module, spine, v)?);
         assert_eq!(a.levels.fuel, 0);
@@ -770,9 +799,9 @@ mod tests {
         let alias = a.fresh(&[], n)?;
         a.unify(alias, m)?;
         let bad = a.put(Succ(alias))?;
-        assert_eq!(a.unify(m, bad), Err("occurs check"));
+        assert_eq!(a.unify(m, bad), Err("occurs check".into()));
         let v = a.put(Var(0))?;
-        assert_eq!(a.unify(m, v), Err("scope escape"));
+        assert_eq!(a.unify(m, v), Err("scope escape".into()));
         let applied = a.fresh(&[(None, n), (None, n)], n)?;
         let repeated = a.sub(applied, v)?;
         assert!(a.unify(repeated, v).is_err());
@@ -788,7 +817,7 @@ mod scaling {
         let mut a = Arena::default();
         a.reset();
         let nat = a.put(Nat)?;
-        let f = a.put(Global(0))?;
+        let f = a.put(Global(0, 0))?;
         let arg = a.put(Lit(8))?;
         let m = a.fresh(&[], nat)?;
         let other = a.fresh(&[], nat)?;

@@ -1,4 +1,4 @@
-# Declaration-local elaboration, Wave 1
+# Declaration-local elaboration
 
 The open builder owns a flat vector of nodes and direct metavariable slots.
 Each declaration (including a whole inductive block) resets that scratch.
@@ -6,15 +6,26 @@ After solving, only reachable roots are copied to a non-interning
 `k1_arena::Arena` with 24-byte nodes and 4-byte expression IDs. The
 module checkpoints before exporting inputs. On rejection, `add_checked`
 rewinds terms automatically. Export and block errors rewind explicitly.
-The module also truncates its level table. Recovery is constant in the
+Recovery is constant in the
 committed prefix and removes only new inputs. Failed declarations
 publish no names, instances, signatures or callbacks.
 
 `Module::extend_with` passes `Checked::Term`, `Checked::Block` or `Checked::Coind` to the
 sink. Keep IDs with their owning module. `Module::len` counts kernel slots,
 including generated recursors. The optional `Module::reference` converts
-ordinary declarations for differential tests. Checking and storage never
-construct a reference environment or Arc expressions.
+ordinary declarations for differential tests. The bridge reads nontrivial
+universe arguments through the kernel's public export of individual leaves.
+It never builds a second environment.
+
+The solver uses K1 tag discriminants. One exhaustive table in `solve.rs`
+specifies the children and binder depths used for traversal, comparison
+and copying in both directions. Metavariables stay local. Recursors cross
+the bridge as constants with the motive or state level appended to their
+family arguments. The bridge test round-trips every entry in `Tag::ALL`.
+
+Errors expose a UTF-8 byte `span`, a `message` and `is_resource_error()`.
+Expression errors keep their innermost span. Deferred checks fall back to
+the enclosing declaration when no more specific location is available.
 
 ## Wave 1
 
@@ -29,7 +40,16 @@ and repeat with `old` for elab-v2. The timer includes a fresh module,
 elaboration, checking and collecting checked declarations. It excludes
 parsing and destruction. Wall time is the median across iterations.
 Peak memory is Linux process VmHWM in KiB, including the source, AST,
-allocator and runtime. For the full comparison, first save the baseline
+allocator and runtime. Run the two-engine comparison and declaration
+diffs from the workspace root after building the examples.
+
+```sh
+taskset -c 2 python3 crates/elab-v2-arena/examples/medians.py target/release/examples --parity
+target/release/examples/single verify 10000
+target/release/examples/single verify 100000
+```
+
+For the historical three-engine comparison, first save the baseline
 `single` and `features` binaries from `ea7e1003d` with a `master-` prefix
 in the same directory. Run `examples/medians.py` as described below.
 
@@ -45,7 +65,13 @@ actual prefix on a call. A bare reference keeps its explicit parameters.
   fields take precedence over methods in the family's namespace.
 - Equality transport with `J` and legacy proof-first `j`, Unit, Empty,
   Squash and their eliminators. Lambda binders can use a known Pi domain.
-- Monomorphic positional calls, typed lambdas, implicit pattern assignment,
+- Dependent pairs via `Sigma`, tuples and `.fst` / `.snd`, strict equality
+  (`SEq`, `SRefl`) and `SEmpty` with `ElimSEmpty`.
+- Universe parameters on functions, axioms, theorems and nominal blocks.
+  Calls infer levels or accept an explicit list, as in `@id.[u](A, x)`.
+  Unconstrained type parameters in angle brackets generalize at the end
+  of the declaration. Explicitly declared levels remain rigid.
+- Positional calls, typed lambdas, implicit pattern assignment,
   Nat elimination and equality. Nat literals accept decimal, hexadecimal
   (`0x`), binary (`0b`) and octal (`0o`) digits with optional underscore
   separators and checked `u64` bounds. Local lets share their values under
@@ -54,7 +80,7 @@ actual prefix on a call. A bare reference keeps its explicit parameters.
 - Universe holes in `Sort(_)` and `Sort(?u)`, natural offsets and binary
   `max`. Level equality isolates a single hole plus offset and checks for
   cycles after substitution. Against a constant bound, each variable
-  whose offset reaches the bound must be zero. Export requires closed levels.
+  whose offset reaches the bound must be zero. Export rejects unsolved holes.
 - Checking and unification use metered head reduction for transparent
   definitions, beta redexes, Nat elimination and inductive recursors.
   Theorems stay opaque. Conversion leaves original terms intact for K1.
@@ -63,7 +89,7 @@ actual prefix on a call. A bare reference keeps its explicit parameters.
   equations watch their term holes, including those in arguments. The
   assignment trail drives retries. Backtracking undoes watches, retired
   equations and both kinds of assignments.
-- Small mutual inductives share a parameter telescope and support arrow
+- Mutual inductives share a parameter telescope and support arrow
   indices, explicit indexed results and direct recursive fields. Matches
   accept explicit motives (a tuple for mutual blocks) or abstract variable
   indices and the scrutinee from the expected type. Each induction
@@ -76,9 +102,9 @@ actual prefix on a call. A bare reference keeps its explicit parameters.
   column follows every constructor. Each source arm must be selected at
   least once. With an inferred motive and a single Nat index on a single
   member, a Zero/Succ clash rules out a constructor. The generated
-  motive returns Nat in impossible cases so K1 can check a Zero minor.
+  motive returns Unit at the goal level in impossible cases, with a Triv minor.
   Unknown indices still require coverage.
-- Small coinductive families have independent observations and direct
+- Coinductive families have independent observations and direct
   recursion. Step types use the chosen index-independent state and the
   checked field signatures. Conversion reduces saturated projections of
   matching corecursors. A recursive observation constructs a suspended
@@ -96,19 +122,52 @@ actual prefix on a call. A bare reference keeps its explicit parameters.
 
 ## Current limits
 
-Universe-polymorphic headers and instantiation, general max constraints,
-match generalization and tactics remain open. Untyped generic parameters
-use Sort 0. Structural recursive calls are supported for a direct match
+General max constraints, match generalization and tactics remain open.
+Structural recursive calls are supported for a direct match
 on the last parameter of a single non-indexed family, with fixed earlier
 arguments and a direct recursive field as the last argument. Other
 recursion still requires explicit induction hypotheses. Index discrimination is limited to the outer Nat
-constructor. Non-variable scrutinees need explicit motives for dependency. Ordinary motives and corecursor states live in Sort 0. A match checked
-against a sort can also eliminate into the next universe.
+constructor. Non-variable scrutinees need explicit motives for dependency.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.
 Instance search has no module graph or shared subgoal cache.
 
-## Wave 1 release measurements
+## Core parity release measurements
+
+The release comparison uses seven rounds pinned to CPU 2 on an AMD EPYC
+9V74 with Rust 1.100.1. Engine order alternates each round. Each Wave 1
+process checks its file 11 times. Rollback measures 11 rejections against
+an already checked prefix. The table reports medians across processes.
+
+Elapsed times are milliseconds except for rollback, which uses nanoseconds.
+RSS is peak process memory in KiB. Speedup divides elab-v2 time by arena time.
+
+| Workload | Arena | elab-v2 | Speedup | Arena RSS | elab-v2 RSS |
+|---|---:|---:|---:|---:|---:|
+| 10k | 51.949 | 188.402 | 3.63× | 33116 | 45860 |
+| Rollback 10k | 921 | 4186 | 4.55× | — | — |
+| 100k | 572.843 | 2052.127 | 3.58× | 308780 | 438164 |
+| Rollback 100k | 932 | 4296 | 4.61× | — | — |
+| pair | 1.160 | 1.815 | 1.56× | 2344 | 2452 |
+| erased | 0.152 | 0.162 | 1.07× | 1996 | 2144 |
+| location | 6.907 | 6.801 | 0.98× | 2600 | 2720 |
+| option_result | 0.254 | 0.457 | 1.80× | 2028 | 2204 |
+| relation_function | 0.467 | 0.448 | 0.96× | 2092 | 2252 |
+| certified_lookup | 17.277 | 15.504 | 0.90× | 4972 | 3080 |
+| logic | 7.339 | 8.741 | 1.19× | 3104 | 3016 |
+
+All seven files checked in both engines. The 10k and 100k runs matched
+every reference declaration. At 100k the arena used 29.5% less peak RSS.
+
+Repeated substitutions in `certified_lookup` rebuilt large application
+spines. Once a declaration reaches 512 nodes, a bounded 64 KiB cache
+stores candidate IDs. Checking the current node at an ID handles both
+hash collisions and rollback. Peak RSS fell 33.8% from the historical
+7,508 KiB to 4,972 KiB. It still exceeds the reference engine's peak.
+A useful next measurement is the cost of repeated polymorphic signature
+imports in `step_sound` and `lookup_sound`.
+
+## Historical Wave 1 release measurements
 
 Seven interleaved rounds on an AMD EPYC 9V74 pinned to CPU 2, Rust
 1.100.1. Each Wave 1 process used 11 iterations. Columns report medians
@@ -128,8 +187,7 @@ At 100k the arena took 502.861 ms and 308,704 KiB versus 2,147.709 ms
 and 438,100 KiB for elab-v2. Verification matched all declarations at
 10k and 100k. The synthetic speedup does not generalize to every file.
 In particular, certified_lookup used 2.5 times the memory of elab-v2.
-The next performance investigation should measure allocations during
-conversion and substitution in step_sound and lookup_sound.
+The core parity measurements above supersede these figures.
 
 | Workload | Base ea7e1003d | Arena | elab-v2 |
 |---|---:|---:|---:|
