@@ -17,6 +17,7 @@ theorem add_swap_middle(a, b, c, d: Nat):
 
 theorem nonneg(m: Nat): 0 <= m { by omega }
 theorem le_refl(n: Nat): n <= n { by omega }
+theorem le_unique(n, m: Nat, p, q: n <= m): p == q { by le_unique() }
 theorem le_trans(n, m, k: Nat, p: n <= m, q: m <= k): n <= k { by omega }
 theorem le_antisym(n, m: Nat, p: n <= m, q: m <= n): n == m { by omega }
 

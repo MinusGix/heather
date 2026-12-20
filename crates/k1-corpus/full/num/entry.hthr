@@ -24,3 +24,6 @@ fn word_wrap() -> Bool {
         restrict(below(pow(2, 3)), 3, MkSquash(fits_three())), 2,
         MkSquash(fits_one()), MkSquash(fits_four())).value, 0)
 }
+
+fn rational_midpoint() -> Bool { same_bool(mid(rzero(), ofInt(OfNat(1))), inv_succ(1)) }
+fn rational_recip_zero() -> Bool { same_bool(recip(rzero()), rzero()) }

@@ -190,6 +190,7 @@ fn port_name<'a>(file: &str, name: &'a str) -> &'a str {
         ("rat", "Rat::sq_nonneg") => "rsq_nonneg",
         ("rat", "Rat::abs_of_nonneg") => "rabs_of_nonneg",
         ("rat", "Rat::div_one") => "rdiv_one",
+        ("rat", "Rat::le_div_of_mul_le") => "rle_div_of_mul_le",
         ("creal_lipschitz", "RatLip::scaled") => "cscaled",
         _ => name.rsplit("::").next().unwrap(),
     }
@@ -247,10 +248,10 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) {
         "sub_repr" => (3, 3),
         "bounded" => (30, 30),
         "bounded_int" => (28, 28),
-        "nat" => (340, 341),
+        "nat" => (341, 341),
         "int" => (220, 220),
-        "creal_lipschitz" => (5, 13),
-        "rat" => (280, 377),
+        "creal_lipschitz" => (13, 13),
+        "rat" => (377, 377),
         _ => panic!("unexpected module {}", file.name),
     };
     assert_eq!((mapped, total), expected, "{}", file.name);
@@ -338,6 +339,8 @@ const PROBLEMS: &[&str] = &[
     "word_wrap",
     "bounded_clamp",
     "rational_sum",
+    "rational_midpoint",
+    "rational_recip_zero",
 ];
 
 fn decisions(module: &arena::Module, env: &heather_k1::Env, bench: bool) {
