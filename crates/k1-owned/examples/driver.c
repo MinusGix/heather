@@ -26,25 +26,32 @@ int main(int argc, char **argv) {
         input[i] = src[i];
 #endif
     }
+    int paired = 0;
+#if IS_dot_product || IS_axpy_inplace || IS_memcmp_u64
+    paired = 1;
+#endif
     double samples[3][5];
     for (int round = 0; round < 5; ++round) {
       for (int k = 0; k < 3; ++k) {
         int mode = (k + round) % 3;
-        size_t reps = (mode ? 33554432 : 262144) / n;
+        if (!mode && paired && n > 64) continue;
+        size_t reps = (mode ? 33554432 : paired ? 4096 : 262144) / n;
         for (size_t i = 0; i < n; ++i) x[i] = input[i];
         double start = 0;
         for (size_t j = 0; j <= reps; ++j) {
             if (j == 1) start = now();
             Arena a = {slots, sizeof slots / sizeof *slots, OK};
-            uint64_t y = mode == 0 ? boxed_KERNEL(&a,input,n EXTRA OUTPUT) :
-                         mode == 1 ? owned_KERNEL(x,n EXTRA) : hand(x,n EXTRA);
+            uint64_t y = mode == 0 ? boxed_KERNEL(&a,PREFIX input,n EXTRA OUTPUT) :
+                         mode == 1 ? owned_KERNEL(PREFIX x,n EXTRA) : hand(PREFIX x,n EXTRA);
             if (a.fault || y != expected) return 2;
         }
         samples[mode][round] = (now() - start) / reps;
         size_t calls = mode ? reps + 1 : 1;
         for (size_t i = 0; i < n; ++i) {
             uint64_t want = input[i];
-#if IS_fill_u64
+#if IS_axpy_inplace
+            want += calls * src[i];
+#elif IS_fill_u64 || IS_clamp_inplace
             want = 1;
 #elif IS_add_inplace
             want += calls;
@@ -58,6 +65,7 @@ int main(int argc, char **argv) {
       }
     }
     for (int mode = 0; mode < 3; ++mode) {
+        if (!mode && paired && n > 64) { printf("boxed skipped - "); continue; }
         double *s = samples[mode];
         for (int i = 1; i < 5; ++i) {
             for (int j = i; j && s[j] < s[j-1]; --j) {

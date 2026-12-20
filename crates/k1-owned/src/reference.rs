@@ -18,15 +18,20 @@ pub enum Kernel {
     AddInplace,
     CopySlice,
     ReverseInplace,
+    DotProduct,
+    AxpyInplace,
+    MemcmpU64,
+    ClampInplace,
 }
-pub const MUTABLE: [Kernel; 4] = [
-    Kernel::FillU64, Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace,
+pub const MUTABLE: [Kernel; 6] = [
+    Kernel::FillU64, Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace, Kernel::AxpyInplace, Kernel::ClampInplace,
 ];
-pub const ALL: [Kernel; 7] = [
+pub const ALL: [Kernel; 11] = [
     Kernel::Sum, Kernel::CountZero, Kernel::FindZero, Kernel::FillU64,
-    Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace,
+    Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace, Kernel::AxpyInplace, Kernel::ClampInplace,
+    Kernel::DotProduct, Kernel::MemcmpU64,
 ];
-pub const SCALAR: [Kernel; 3] = [Kernel::Sum, Kernel::CountZero, Kernel::FindZero];
+pub const SCALAR: [Kernel; 5] = [Kernel::DotProduct, Kernel::MemcmpU64, Kernel::Sum, Kernel::CountZero, Kernel::FindZero];
 fn c(i: u32) -> Expr {
     Const(i, vec![]).expr()
 }
@@ -93,6 +98,70 @@ fn transform(k: Kernel) -> Expr {
         _ => unreachable!(),
     }
 }
+// Compare by consuming one successor from each operand. At zero on
+// the left, <= succeeds unconditionally and equality tests the right.
+fn compare(a: Expr, b: Expr, equality: bool) -> Expr {
+    let one = NatLit(1).expr();
+    let z = Zero.expr();
+    let base = if equality {
+        ElimNat(fun(Nat.expr()), one, fun(fun(z.clone())), v(0)).expr()
+    } else { one };
+    let ty = pi(Nat.expr(), Nat.expr());
+    // predecessor, recursive comparison, rhs, predecessor(rhs), ignored
+    let arm = ElimNat(fun(Nat.expr()), z, fun(fun(v(3).app(v(1)))), v(0)).expr();
+    ElimNat(fun(ty.clone()), fun(base), fun(lam(ty, fun(arm))), a).expr().app(b)
+}
+fn choose(test: Expr, yes: Expr, no: Expr) -> Expr {
+    // Bind both alternatives outside the Nat step.
+    fun(fun(fun(ElimNat(fun(Nat.expr()), v(0), fun(fun(v(3))), v(2)).expr())))
+        .apps([test, yes, no])
+}
+fn clamp() -> Expr {
+    // xs lo hi head tail ih
+    let lower = choose(compare(v(4), v(2), false), v(2), v(4));
+    let word = choose(compare(v(3), lower.clone(), false), v(3), lower);
+    let step = fun(lam(list(), lam(list(), c(2).apps([Nat.expr(), word, v(0)]))));
+    let fold = Const(3, vec![L::zero()]).expr().apps([
+        Nat.expr(), lam(list(), list()), nil(), step, v(2),
+    ]);
+    lam(list(), fun(fun(fold)))
+}
+fn product(x: Expr, y: Expr) -> Expr {
+    let step = fun(fun(add(v(3), v(0))));
+    fun(fun(ElimNat(fun(Nat.expr()), Zero.expr(), step, v(0)).expr())).apps([x, y])
+}
+// Fold xs to a function on ys. Two inner eliminators destructure
+// ys. Their nil case for a nonempty xs is unreachable under SameLength.
+fn zip(k: Kernel) -> Expr {
+    let axpy = k == Kernel::AxpyInplace;
+    let result = if axpy { list() } else { Nat.expr() };
+    let empty = if axpy { nil() } else { Zero.expr() };
+    let ty = pi(list(), result.clone());
+    let fold = Const(3, vec![L::zero()]).expr().app(Nat.expr());
+    // [a] xs ys x xt ih remaining_ys. Project head and tail separately
+    // so strict evaluation never calls ih inside a fold over remaining_ys.
+    let head = fold.clone().apps([
+        lam(list(), Nat.expr()), Zero.expr(), fun(lam(list(), fun(v(2)))), v(0),
+    ]);
+    let tail = fold.clone().apps([
+        lam(list(), list()), nil(), fun(lam(list(), lam(list(), v(1)))), v(0),
+    ]);
+    let rest = v(1).app(tail);
+    let body = match k {
+        Kernel::DotProduct => add(product(v(3), head), rest),
+        Kernel::MemcmpU64 => choose(compare(v(3), head, true), Succ(rest).expr(), Zero.expr()),
+        Kernel::AxpyInplace => {
+            let word = add(head, product(v(6), v(3)));
+            c(2).apps([Nat.expr(), word, rest])
+        }
+        _ => unreachable!(),
+    };
+    let step = fun(lam(list(), lam(ty.clone(), lam(list(), body))));
+    let outer = fold.apps([lam(list(), ty), lam(list(), empty), step, v(1), v(0)]);
+    let pair = lam(list(), lam(list(), outer));
+    if axpy { fun(pair) } else { pair }
+}
+
 fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
     let ctor = |fields| CtorDecl {
         fields,
@@ -117,7 +186,12 @@ fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
             ],
         }],
     });
-    let body = if MUTABLE.contains(&k) { transform(k) } else { scalar(k) };
+    let body = match k {
+        Kernel::ClampInplace => clamp(),
+        Kernel::DotProduct | Kernel::MemcmpU64 | Kernel::AxpyInplace => zip(k),
+        _ if MUTABLE.contains(&k) => transform(k),
+        _ => scalar(k),
+    };
     let mut env = Env::default();
     env.add(&data, 1000000).unwrap();
     let def = Decl::Def {
@@ -128,6 +202,29 @@ fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
     };
     let id = env.add(&def, 1000000).unwrap().start;
     let mut decls = vec![data, def];
+    if matches!(k, Kernel::DotProduct | Kernel::MemcmpU64 | Kernel::AxpyInplace) {
+        // Bind the erased premise in a checked contract wrapper. Declaration
+        // 4 remains the proof-independent executable used for ABI inference.
+        let length = lam(list(), Const(3, vec![L::zero()]).expr().apps([
+            Nat.expr(), lam(list(), Nat.expr()), Zero.expr(),
+            fun(lam(list(), fun(Succ(v(0)).expr()))), v(0),
+        ]));
+        let equal = Id(Nat.expr(), c(5).app(v(1)), c(5).app(v(0))).expr();
+        let axpy = k == Kernel::AxpyInplace;
+        let root = if axpy { c(id).app(v(3)) } else { c(id) };
+        let contract = lam(list(), lam(list(),
+            lam(Squash(equal).expr(), root.apps([v(2), v(1)]))));
+        for body in [length, if axpy { fun(contract) } else { contract }] {
+            let def = Decl::Def {
+                univ_params: 0,
+                ty: env.infer(0, &body, 1000000).unwrap(),
+                body,
+                reducible: true,
+            };
+            env.add(&def, 1000000).unwrap();
+            decls.push(def);
+        }
+    }
     if k == Kernel::Sum {
         sum_proofs(&mut env, &mut decls)
     }
@@ -141,6 +238,10 @@ fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
 impl Kernel {
     pub fn name(self) -> &'static str {
         match self {
+            Self::DotProduct => "dot_product",
+            Self::AxpyInplace => "axpy_inplace",
+            Self::MemcmpU64 => "memcmp_u64",
+            Self::ClampInplace => "clamp_inplace",
             Self::Sum => "sum",
             Self::CountZero => "count_zero",
             Self::FindZero => "find_zero",
@@ -167,7 +268,36 @@ impl Kernel {
         }
         let bound = Some(Witness::LoopBound);
         let write = |e| Write(0, Index::Loop, bound, e);
+        let bx = Box::new;
         let step = match self {
+            Self::DotProduct | Self::MemcmpU64 => {
+                ir.params.push(Param::Shared);
+                ir.proofs.push(Premise::SameLength(0, 1));
+                let rhs = Read(1, Index::Loop, Some(Witness::Proof(0)));
+                if self == Self::DotProduct {
+                    Set(Add(bx(Acc), bx(Mul(bx(read), bx(rhs)))))
+                } else {
+                    ir.result = Len(0);
+                    ReturnIf(Eq(bx(Eq(bx(read), bx(rhs))), bx(Lit(0))), super::Expr::Index)
+                }
+            }
+            Self::AxpyInplace => {
+                ir.params = vec![Param::Word, Param::Shared, Param::Exclusive];
+                ir.proofs.push(Premise::SameLength(1, 2));
+                let y = Some(Witness::Proof(0));
+                let product = Mul(bx(Arg(0)), bx(Read(1, Index::Loop, bound)));
+                let value = Add(bx(product), bx(Read(2, Index::Loop, y)));
+                ir.body.push(For(1, vec![Write(2, Index::Loop, y, value)]));
+                ir.result = Len(2);
+                return ir;
+            }
+            Self::ClampInplace => {
+                ir.params.extend([Param::Word, Param::Word]);
+                let lower = Select(bx(Lt(bx(read.clone()), bx(Arg(1)))), bx(Arg(1)), bx(read));
+                ir.body.push(For(0, vec![Set(lower),
+                    write(Select(bx(Lt(bx(Arg(2)), bx(Acc))), bx(Arg(2)), bx(Acc)))]));
+                return ir;
+            }
             Self::FillU64 | Self::AddInplace => {
                 ir.params.push(Param::Word);
                 write(if self == Self::FillU64 {
@@ -210,6 +340,13 @@ impl Kernel {
     }
     fn application(self, xs: Expr, seed: u64) -> (Env, Expr) {
         let (env, f, _) = source(self);
+        let word = NatLit(seed).expr();
+        match self {
+            Self::AxpyInplace => return (env, f.apps([word, xs.clone(), xs])),
+            Self::ClampInplace => return (env, f.apps([xs, word, NatLit(2).expr()])),
+            Self::DotProduct | Self::MemcmpU64 => return (env, f.apps([xs.clone(), xs])),
+            _ => {}
+        }
         let mut e = f.app(xs.clone());
         if self == Self::CopySlice {
             e = e.app(xs)
@@ -231,25 +368,41 @@ impl Kernel {
         let (env, e) = self.application(input(xs), seed);
         Self::wide(&env, e)
     }
+    /// The first argument is the original destination. For AXPY pass
+    /// (y, a, x), for clamp pass (x, lo, &[hi]).
     /// Small input oracle. Project mathematical Nat results to words only
     /// after reduction so a carry out of MAX is observable.
     pub fn transform_words(self, xs: &[u64], scalar: u64, src: &[u64]) -> heather_k1::Result<Vec<u64>> {
         let (env, f, _) = source(self);
         let dst = f.app(input(xs));
-        let mut e = match self {
+        let e = match self {
+            Self::AxpyInplace if src.len() == xs.len() =>
+                f.apps([NatLit(scalar).expr(), input(src), input(xs)]),
+            Self::ClampInplace if src.len() == 1 =>
+                dst.apps([NatLit(scalar).expr(), NatLit(src[0]).expr()]),
             Self::CopySlice if src.len() == xs.len() => dst.app(input(src)),
             Self::FillU64 | Self::AddInplace => dst.app(NatLit(scalar).expr()),
             Self::ReverseInplace => dst,
             _ => return Err(heather_k1::Error::Mismatch),
         };
+        Self::words(&env, e, xs.len())
+    }
+    pub fn reduce_pair(self, xs: &[u64], ys: &[u64]) -> heather_k1::Result<u64> {
+        if xs.len() != ys.len() || !matches!(self, Self::DotProduct | Self::MemcmpU64) {
+            return Err(heather_k1::Error::Mismatch);
+        }
+        let (env, f, _) = source(self);
+        Ok(Self::wide(&env, f.apps([input(xs), input(ys)]))? as u64)
+    }
+    fn words(env: &Env, mut e: Expr, len: usize) -> heather_k1::Result<Vec<u64>> {
         let mut out = vec![];
         loop {
             let term = env.whnf(0, &e, 1000000)?;
             let (head, args) = term.spine();
             match (&**head, args.as_slice()) {
-                (Const(1, _), [_]) if out.len() == xs.len() => return Ok(out),
-                (Const(2, _), [_, x, tail]) if out.len() < xs.len() => {
-                    out.push(Self::wide(&env, x.clone())? as u64);
+                (Const(1, _), [_]) if out.len() == len => return Ok(out),
+                (Const(2, _), [_, x, tail]) if out.len() < len => {
+                    out.push(Self::wide(env, x.clone())? as u64);
                     e = tail.clone();
                 }
                 _ => return Err(heather_k1::Error::Mismatch),
@@ -309,12 +462,16 @@ pub struct CompileCert {
     pub kernel: Kernel,
     pub symbol: String,
     pub params: Vec<AbiType>,
-    /// Ordered ownership modes, including the in-place destination at 0
+    /// Ordered ownership modes, including the exclusive destination
     /// for list-valued sources. Native exports return its length.
     pub loans: Vec<Param>,
     pub source_result: AbiType,
     pub result: AbiType,
-    pub declaration_hash: u64,
+    pub declaration_hash: String,
+    pub c_sha256: String,
+    pub object_sha256: String,
+    pub implementation: String,
+    pub undefined_symbols: Vec<u8>,
     pub declaration_wire: Vec<u8>,
     pub erased: Vec<Premise>,
     /// Declaration indices in the replayed prefix.
@@ -384,9 +541,16 @@ impl Kernel {
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).into_owned());
         }
-        let declaration_hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
-            (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
-        });
+        use std::os::fd::AsRawFd;
+        let symbols = Command::new("nm").arg("-u")
+            .arg(format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd()))
+            .output().map_err(|e| e.to_string())?;
+        if !symbols.status.success() || !symbols.stdout.is_empty() || !symbols.stderr.is_empty() {
+            return Err(format!("nm -u failed or found undefined symbols: {symbols:?}"));
+        }
+        let mut object = vec![];
+        std::io::Read::read_to_end(&mut &file, &mut object).map_err(|e| e.to_string())?;
+        let implementation = module.implementation.clone();
         Ok((
             module,
             CompileCert {
@@ -404,17 +568,38 @@ impl Kernel {
                 loans: ir.params,
                 source_result: result,
                 result: AbiType::U64,
-                declaration_hash,
+                declaration_hash: sha256(&bytes)?,
+                c_sha256: sha256(implementation.as_bytes())?,
+                object_sha256: sha256(&object)?,
+                undefined_symbols: symbols.stdout,
                 declaration_wire: bytes,
                 erased: ir.proofs,
-                object: {
-                    let mut buf = vec![];
-                    std::io::Read::read_to_end(&mut &file, &mut buf).map_err(|e| e.to_string())?;
-                    buf
-                },
+                implementation,
+                object,
             },
         ))
     }
+}
+fn sha256(bytes: &[u8]) -> Result<String, String> {
+    let mut child = Command::new("sha256sum")
+        .stdin(Stdio::piped()).stdout(Stdio::piped())
+        .spawn().map_err(|e| e.to_string())?;
+    let sent = child.stdin.take().unwrap().write_all(bytes);
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    sent.map_err(|e| e.to_string())?;
+    let digest = output.stdout.split(|b| *b == b' ').next().unwrap_or_default();
+    if !output.status.success() || digest.len() != 64 || !digest.iter().all(u8::is_ascii_hexdigit) {
+        return Err("invalid sha256sum output".into());
+    }
+    String::from_utf8(digest.to_vec()).map_err(|e| e.to_string())
+}
+
+/// Verify external artifacts as well as the embedded record and regenerated ABI.
+pub fn verify_cert(cert: &CompileCert, c: &[u8], object: &[u8]) -> Result<(), String> {
+    if c != cert.implementation.as_bytes() || object != cert.object {
+        return Err("emitted C or object mismatch".into());
+    }
+    cert.verify()
 }
 impl CompileCert {
     /// Exact reproducibility check, not a machine-code correctness theorem.
