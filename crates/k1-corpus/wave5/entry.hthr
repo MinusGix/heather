@@ -1,0 +1,15 @@
+import bitblast;
+import bitvec_omega;
+import cdcl_replay_complete;
+import hgrind_core;
+import k0_domain_tok;
+import longest;
+import omega;
+import regalloc;
+import relation;
+import robin_hood;
+import solver_auto_path;
+import string;
+theorem same_path(a, b: Nat, h: a == b, v: Bool): Bool::and(Nat::same(a, b), v) == v {
+    path_and_take(Nat::same(a, b), v, v, hg_same_true(a, b, h), Refl())
+}

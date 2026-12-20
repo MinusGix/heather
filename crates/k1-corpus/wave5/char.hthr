@@ -1,0 +1,33 @@
+import support;
+inductive Outside<P, Q> {
+    Before(p: P),
+    After(q: Q),
+}
+struct Scalar(code: Nat) {
+    bound: code < 1114112,
+    valid: Outside<(code < 55296), (57344 <= code)>,
+}
+struct Char {
+    code: Nat,
+    valid: Scalar(code),
+}
+fn ofNat(code: Nat, p: Scalar(code)) -> Char {
+    MkChar(code, p)
+}
+namespace Char {
+    fn toNat(c: Char) -> Nat {
+        c.code
+    }
+}
+theorem cong_code(a, b: Char, p: a == b): a.code == b.code {
+    by rewrite(p, Refl(b.code))
+}
+theorem scalar_bound(code: Nat, p: Scalar(code)): code < 1114112 {
+    p.bound
+}
+fn char_eq_bit(a, b: Char) -> Bool {
+    Nat::same(a.code, b.code)
+}
+fn code_is(c: Char, code: Nat) -> Bool {
+    Nat::same(c.code, code)
+}

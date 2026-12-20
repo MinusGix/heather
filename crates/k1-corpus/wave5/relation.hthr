@@ -1,0 +1,20 @@
+import support;
+struct Exists<A>(P: A -> Sort) {
+    witness: A,
+    proof: P(witness),
+}
+fn Compose<A, B, C>(r: A -> B -> Sort, s: B -> C -> Sort, a: A, c: C) -> Sort {
+    ∃ b: B, Pair<r(a, b), s(b, c)>
+}
+theorem compose_left_id<A, B>(r: A -> B -> Sort, a: A, b: B, h: Compose<A, A, B>(|x: A, y: A| x == y, r, a, b)): r(a, b) {
+    by rewrite(h.proof.fst, h.proof.snd)
+}
+theorem compose_right_id<A, B>(r: A -> B -> Sort, a: A, b: B, h: Compose<A, B, B>(r, |x: B, y: B| x == y, a, b)): r(a, b) {
+    by rewrite(-h.proof.snd, h.proof.fst)
+}
+theorem compose_left_intro<A, B>(r: A -> B -> Sort, a: A, b: B, h: r(a, b)): Compose<A, A, B>(|x: A, y: A| x == y, r, a, b) {
+    MkExists(a, MkPair(Refl(a), h))
+}
+theorem compose_right_intro<A, B>(r: A -> B -> Sort, a: A, b: B, h: r(a, b)): Compose<A, B, B>(r, |x: B, y: B| x == y, a, b) {
+    MkExists(b, MkPair(h, Refl(b)))
+}

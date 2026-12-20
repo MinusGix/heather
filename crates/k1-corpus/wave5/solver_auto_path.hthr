@@ -1,0 +1,19 @@
+import support;
+theorem path_and_stop(a, b: Bool, h: a == False): Bool::and(a, b) == False {
+    by rewrite(h, Refl(False))
+}
+theorem path_or_stop(a, b: Bool, h: a == True): Bool::or(a, b) == True {
+    by rewrite(h, Refl(True))
+}
+theorem path_and_take(a, b, v: Bool, h: a == True, k: b == v): Bool::and(a, b) == v {
+    by rewrite(h, k)
+}
+theorem path_or_take(a, b, v: Bool, h: a == False, k: b == v): Bool::or(a, b) == v {
+    by rewrite(h, k)
+}
+theorem path_not_yes(a: Bool, h: a == False): Bool::not(a) == True {
+    by rw_then(h, Refl(True))
+}
+theorem path_not_no(a: Bool, h: a == True): Bool::not(a) == False {
+    by rw_then(h, Refl(False))
+}

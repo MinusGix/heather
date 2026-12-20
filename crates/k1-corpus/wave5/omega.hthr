@@ -1,0 +1,29 @@
+import support;
+namespace Certificate {
+    struct Arithmetic<A> {
+        zero: A,
+        add: A -> A -> A,
+        mul: A -> A -> A,
+    }
+    fn dot<A>(ops: Arithmetic<A>, coeffs: List<A>) -> List<A> -> A {
+        match coeffs {
+            Nil => |atoms: List<A>| ops.zero,
+            Cons(c, cs) with (ih) => |atoms: List<A>| match atoms {
+                Nil => ops.zero,
+                Cons(x, xs) => ops.add(ops.mul(c, x), ih(xs)),
+            },
+        }
+    }
+    theorem cong_dot<A>(ops: Arithmetic<A>, atoms, left, right: List<A>, equality: left == right): dot(ops, left, atoms) == dot(ops, right, atoms) {
+        by rewrite(equality, Refl(dot(ops, right, atoms)))
+    }
+    theorem le_transport<A>(le: A -> A -> Sort, a, b, c, d: A, left: a == b, right: c == d, h: le(a, c)): le(b, d) {
+        by rw_then(-right, -left, h)
+    }
+    theorem lower_transport<A>(ops: Arithmetic<A>, le: A -> A -> Sort, coeffs, atoms: List<A>, lower, value: A, hvalue: le(lower, value), value_eq: value == dot(ops, coeffs, atoms)): le(lower, dot(ops, coeffs, atoms)) {
+        by rewrite(-value_eq, hvalue)
+    }
+    theorem upper_transport<A>(ops: Arithmetic<A>, le: A -> A -> Sort, coeffs, atoms: List<A>, upper, value: A, hvalue: le(value, upper), value_eq: value == dot(ops, coeffs, atoms)): le(dot(ops, coeffs, atoms), upper) {
+        by rewrite(-value_eq, hvalue)
+    }
+}
