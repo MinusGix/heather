@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 766 explicitly named public theorems.
+use only Lean and Std. The audit lists all 775 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -96,10 +96,13 @@ and shows that every candidate must reduce to a frozen J.
 remaining condition along the computation after erasing the loop.
 [Consecutive root releases](#consecutive-root-releases) cannot finish
 that computation on their own.
+[Descent through forcing frames](#descent-through-forcing-frames) reduces
+the conditional exclusion to a minimal tested term with an ordinary step
+or one of four outer frames.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 766 public theorems are checked without admitted proofs or project axioms.
+All 775 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -107,12 +110,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 655 | 235 | 13 | 134 | 89 | 111 | 19 |
+| `propext`, `Quot.sound` | 664 | 235 | 13 | 134 | 89 | 120 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 766 | 296 | 26 | 135 | 90 | 111 | 23 |
+| Total | 775 | 296 | 26 | 135 | 90 | 120 | 23 |
 
-The 766-theorem audit adds nine GpdRaw theorems. All nine use exactly
-`propext` and `Quot.sound`. The all-declaration audit covers 9,478
+The 775-theorem audit adds nine GpdRaw theorems on forcing frames and
+branch descent. Each uses exactly `propext` and `Quot.sound`. The clean
+Lean 4.19.0 build emitted zero warnings. All 9,536 declarations across
+43 modules passed the check for admitted proofs, and the kernel-safe
+audit found zero project axioms. None of the 6,242 declarations in
+Gpd*, Raw* and Nominal depends on `Classical.choice`.
+
+The 766-theorem audit added nine GpdRaw theorems. All nine used exactly
+`propext` and `Quot.sound`. That all-declaration audit covered 9,478
 declarations in 43 modules, including 6,184 in Gpd*, Raw* and Nominal.
 None of these 6,184 depends on choice.
 
@@ -206,6 +216,8 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw | `Collapse.induct_path`, `probe_iff_boundary`, `exclude_both_of_boundarySound`, `loop_collapse`, `loop_normal`, `no_loopBreak_iff`, `no_loopBreak_iff_exclusion` |
 | K1.GpdRaw | `sample_progress`, `slotZero`, `slotBranch`, `testedChain`, `loopTest_goal` |
 | K1.GpdRaw | `loop_no_slot_chain`, `loop_no_slot_branch`, `release_counterexample_untyped`, `loop_remaining` |
+| K1.GpdRaw | `inert_progress`, `natBranch`, `pathBranch`, `testedDoublePath`, `testedHead` |
+| K1.GpdRaw | `testedLastRelease`, `Release.spine`, `testedDescent`, `exclude_of_no_obstruction` |
 | K1.Gpd.Interp.Test.Spine | `zeroLevels` |
 | K1.GpdRaw.Comparison | `extend_trans`, `extend_depJ`, `elimJ` |
 | K1.GpdRaw.Frame | `transport_obstruction`, `convertJ_trans`, `changeJ_raw` |
@@ -2373,9 +2385,62 @@ provides a reachable `g` with a derivation at some type passing `LoopTest`,
 a witness of `LastRelease g`, and proof that `g` is not a root J on
 variable 0. The next contraction must therefore be an ordinary step or
 a release inside a nonempty forcing context. Either can occur before the
-final release. Extending the invariant to these cases remains open.
-In particular `loop_step` preserves the open relation but does not supply
-the typing derivation needed by `slotBranch`.
+final release. The following argument uses a different descent measure.
+
+### Descent through forcing frames
+
+`K1.GpdRaw.testedDescent` uses the size of the typed term. Its consequence
+in `GpdRawRelease` is conditional.
+
+```lean
+theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
+    (exclude : ∀ f T, ¬ Obstruction f T) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema)
+```
+
+The induction hypothesis `MinimalTest f` excludes every smaller typed
+term at **any** type passing `LoopTest`. This allows descent into a branch
+even when the erased computation selects a different branch. To restart
+the computation, `inert_progress` permits a slot containing the type Nat.
+Substituting Nat and variables cannot create a weak-head contraction.
+Thus `testedDoublePath` reflects both identity heads from the test to the
+original type, then applies raw soundness after erasure. The argument of
+the resulting reflexivity itself computes to reflexivity.
+`testedLastRelease` now applies to every tested branch.
+
+For a frozen term, `testedHead` shows that the entire forcing spine is an
+open neutral head. This excludes `ElimSquash` and `UnsquashEmpty` at
+**any depth** on that spine. `Release.spine` recovers the typing required
+by each parent all the way to the slot and records the branch typing.
+The `freshApp` rule cannot supply such an application because shifting
+the function by one rules out a release on variable zero.
+
+| Outermost frozen form | Descent |
+| --- | --- |
+| J directly on variable zero | `slotBranch` transfers the test to the branch. |
+| ElimNat | `natBranch` transfers the test to the zero case for every frozen target. |
+| J on a frozen path | `pathBranch` transfers the test when the input endpoints are related by the open interpretation (`LoopRelated`). |
+
+For Nat, the frozen target represents the unknown number. The typed
+motive therefore gives the same decoding at a fresh variable. Substituting
+zero for that variable preserves both identity heads, the computation to
+slot zero and the computation to reflexivity. For J, related endpoints
+allow the target to move to the source. A fresh stuck J represents the
+nonvariable neutral path there. Substitution releases that fresh J while
+leaving the ambient loop untouched. In both proofs the new decoding
+supplies the inner endpoint relation required by the test.
+
+**Open obligation.** Exclude `Obstruction f T`. It carries typing,
+`LoopTest T`, `LastRelease f` and `MinimalTest f`. Either there is an
+ordinary step, or the term has a typed forcing spine with outermost
+`App`, `Fst`, `Snd` or a J whose input typing has unrelated endpoints.
+The minimality argument uses induction and requires no choice of a least
+witness. It gives a sufficient condition for exclusion. It does not
+assert that the selected branch is reachable from the original term.
+For ordinary steps, `loop_step` alone supplies no typing derivation for
+the reduct. For projections and application, the next problem is to
+transport the test through the pair or function type when the released
+branch has a different type.
 
 ### Remaining work on independence
 
