@@ -364,17 +364,9 @@ pub(super) fn source(name: &str, n: usize) -> Point {
             m.extend(&prefix).unwrap();
         }
         let (ns, result) = timed(|| m.extend(&ast));
-        if matches!(name, "context" | "linarith" | "calc") && n >= 64 {
-            assert_eq!(result.unwrap_err().message, "telescope too long");
-            return Point {
-                ns,
-                limit: 1,
-                ..Point::default()
-            };
-        }
         if let Err(e) = &result
             && ((name.starts_with("ring") && e.message.contains("ring exhausted"))
-                || (matches!(name, "calc" | "linarith")
+                || (matches!(name, "context" | "calc" | "linarith")
                     && e.message.to_lowercase().contains("depth")))
         {
             return Point {
@@ -422,7 +414,10 @@ fn generated_inputs() {
                 let p = source(name, 8);
                 assert_eq!(p.limit, 0);
             }
-            assert_eq!(source("context", 80).limit, 1);
+            for (name, n) in [("context", 80), ("calc", 64), ("linarith", 64)] {
+                assert_eq!(source(name, n).limit, 0, "{name} at {n}");
+            }
+            assert_eq!(source("context", 160).limit, 2);
             assert!(open_context(160).ns > 0);
         })
         .unwrap()
