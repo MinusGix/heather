@@ -1,0 +1,67 @@
+inductive Bool { False, True }
+fn both(a, b: Bool) → Bool { match a { False => False, True => b } }
+fn either(a, b: Bool) → Bool { match a { False => b, True => True } }
+fn le(n, m: Nat) → Bool {
+    match n generalizing (m) {
+        Zero => True,
+        Succ(i) with (ih) => match m { Zero => False, Succ(j) => ih(j) },
+    }
+}
+fn plus(n, m: Nat) → Nat { match m { Zero => n, Succ(i) => Succ(plus(n, i)) } }
+fn same(n, m: Nat) → Bool { both(le(n, m), le(m, n)) }
+fn larger(n, m: Nat) → Nat { match le(n, m) { True => m, False => n } }
+
+// A tree presents a sparse max. Evaluation at zero includes every offset
+// in the floor, even when there is no explicit constant leaf.
+inductive LevelExpr {
+    Lit(n: Nat), Atom(p: Nat, offset: Nat), Max(a: LevelExpr, b: LevelExpr),
+}
+fn level_eval(l: LevelExpr, v: Nat → Nat) → Nat {
+    match l {
+        Lit(n) => n,
+        Atom(p, k) => plus(v(p), k),
+        Max(a, b) => larger(level_eval(a, v), level_eval(b, v)),
+    }
+}
+fn floor(l: LevelExpr) → Nat { level_eval(l, |i: Nat| 0) }
+fn next_level(l: LevelExpr) → LevelExpr {
+    match l {
+        Lit(n) => Lit(Succ(n)),
+        Atom(p, k) => Atom(p, Succ(k)),
+        Max(a, b) => Max(next_level(a), next_level(b)),
+    }
+}
+fn valid(l: LevelExpr, universes: Nat) → Bool {
+    match l {
+        Lit(_) => True,
+        Atom(p, _) => le(Succ(p), universes),
+        Max(a, b) => both(valid(a, universes), valid(b, universes)),
+    }
+}
+fn covers(l: LevelExpr, p, k: Nat) → Bool {
+    match l {
+        Lit(_) => False,
+        Atom(q, j) => both(same(p, q), le(k, j)),
+        Max(a, b) => either(covers(a, p, k), covers(b, p, k)),
+    }
+}
+fn level_le(l, r: LevelExpr) → Bool {
+    match l {
+        Lit(n) => le(n, floor(r)),
+        Atom(p, k) => covers(r, p, k),
+        Max(a, b) => both(level_le(a, r), level_le(b, r)),
+    }
+}
+fn level_eq(l, r: LevelExpr) → Bool { both(level_le(l, r), level_le(r, l)) }
+
+theorem level_eval_max(a, b: LevelExpr, v: Nat → Nat):
+    level_eval(Max(a, b), v) = larger(level_eval(a, v), level_eval(b, v)) { Refl() }
+theorem level_le_max(a, b, c: LevelExpr):
+    level_le(Max(a, b), c) = both(level_le(a, c), level_le(b, c)) { Refl() }
+theorem subsumed_floor():
+    level_eq(Max(Lit(2), Max(Atom(0, 1), Atom(0, 2))), Atom(0, 2)) = True { Refl() }
+
+theorem literal_le_refl(n: Nat): level_le(Lit(n), Lit(n)) = True {
+    match n { Zero => Refl(), Succ(i) with (ih) => ih }
+}
+theorem distinct_atoms(): level_le(Atom(0, 0), Atom(1, 2)) = False { Refl() }

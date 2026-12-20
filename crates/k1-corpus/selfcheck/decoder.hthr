@@ -1,0 +1,45 @@
+import check;
+
+// K1 v1 leaf records only. The caller supplies exactly one node after
+// the magic and table count. Restrict floors to one byte and no offsets.
+inductive List<A> { Nil, Cons(x: A, xs: List<A>) }
+inductive Decoded<A> { Invalid, Read(x: A) }
+
+fn zeros(xs: List<Nat>, count: Nat) → Bool {
+    match xs generalizing (count) {
+        Nil => same(count, 0),
+        Cons(x, tail) with (go) => match count {
+            Zero => False, Succ(k) => both(same(x, 0), go(k)),
+        },
+    }
+}
+fn decode_level(xs: List<Nat>) → Decoded<LevelExpr> {
+    match xs {
+        Nil => Invalid,
+        Cons(n, rest) => match both(le(n, 255), zeros(rest, 11)) {
+            True => Read(Lit(n)), False => Invalid,
+        },
+    }
+}
+fn decode_expr(xs: List<Nat>) → Decoded<Expr> {
+    match xs {
+        Nil => Invalid,
+        Cons(tag, rest) => match same(tag, 2) {
+            True => match decode_level(rest) {
+                Invalid => Invalid, Read(l) => Read(ESort(l)),
+            },
+            False => match rest {
+                Nil => match same(tag, 25) {
+                    True => Read(ENat),
+                    False => match same(tag, 26) { True => Read(EZero), False => Invalid },
+                },
+                Cons(_, _) => Invalid,
+            },
+        },
+    }
+}
+
+theorem wire_sort():
+    decode_expr([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) = Read<Expr>(ESort(Lit(1))) { Refl() }
+theorem wire_short():
+    decode_expr([2, 1]) = Invalid<Expr> { Refl() }

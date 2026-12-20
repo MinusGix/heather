@@ -1,0 +1,162 @@
+import expr;
+
+// Fuel bounds head descent and contraction depth. Exhaustion leaves a
+// residual term, so conversion may miss equalities but never assumes one.
+fn whnf(fuel: Nat, e: Expr) → Expr {
+    match fuel generalizing (e) {
+        Zero => e,
+        Succ(k) with (go) => match e {
+            App(f, x) => match go(f) {
+                Lam(_, b) => go(subst(b, x)), _ => e,
+            },
+            Fst(p) => match go(p) { Pair(_, x, _) => go(x), _ => e },
+            Snd(p) => match go(p) { Pair(_, _, y) => go(y), _ => e },
+            ElimNat(m, b, s, n) => match go(n) {
+                EZero => go(b),
+                ESucc(i) => go(App(App(s, i), ElimNat(m, b, s, i))),
+                _ => e,
+            },
+            _ => e,
+        },
+    }
+}
+
+// Reduce at each head before descending, including both Id endpoints.
+// The depth bound makes this a conservative test even on open terms.
+fn normalize(fuel: Nat, e: Expr) → Expr {
+    match fuel generalizing (e) {
+        Zero => e,
+        Succ(k) with (go) => match whnf(Succ(k), e) {
+            Pi(a, b) => Pi(go(a), go(b)),
+            Lam(a, b) => Lam(go(a), go(b)),
+            Sigma(a, b) => Sigma(go(a), go(b)),
+            App(f, x) => App(go(f), go(x)),
+            Pair(t, x, y) => Pair(go(t), go(x), go(y)),
+            Fst(p) => Fst(go(p)),
+            Snd(p) => Snd(go(p)),
+            EId(t, x, y) => EId(go(t), go(x), go(y)),
+            ERefl(t, x) => ERefl(go(t), go(x)),
+            ESucc(n) => ESucc(go(n)),
+            ElimNat(m, b, s, n) => ElimNat(go(m), go(b), go(s), go(n)),
+            Var(i) => Var(i), Const(i) => Const(i), ESort(l) => ESort(l),
+            ENat => ENat, EZero => EZero,
+            EEmpty(l) => EEmpty(l), EUnit(l) => EUnit(l), ETriv(l) => ETriv(l),
+        },
+    }
+}
+
+// De Bruijn indices account for alpha. No eta or proof irrelevance.
+fn conv(fuel: Nat, x, y: Expr) → Bool {
+    expr_eq(normalize(fuel, x), normalize(fuel, y))
+}
+
+inductive Result<A, E> { Ok(value: A), Err(error: E) }
+inductive CheckErr { BadLevel, Unbound, Unknown, ExpectedSort, ExpectedPi, ExpectedSigma, Mismatch }
+inductive Ctx { Closed, Bind(t: Expr, rest: Ctx) }
+
+fn lookup(c: Ctx, i: Nat) → Result<Expr, CheckErr> {
+    match c generalizing (i) {
+        Closed => Err(Unbound),
+        Bind(t, rest) with (go) => match i {
+            Zero => Ok(shift(t, 1, 0)),
+            Succ(j) => match go(j) {
+                Ok(a) => Ok(shift(a, 1, 0)), Err(r) => Err(r),
+            },
+        },
+    }
+}
+fn guard(ok: Bool, t: Expr) → Result<Expr, CheckErr> {
+    match ok { True => Ok(t), False => Err(BadLevel) }
+}
+fn head(r: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match r { Ok(t) => Ok(whnf(12, t)), Err(e) => Err(e) }
+}
+fn expect(r: Result<Expr, CheckErr>, t: Expr, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match r {
+        Err(e) => Err(e),
+        Ok(a) => match conv(12, a, t) { True => out, False => Err(Mismatch) },
+    }
+}
+fn sorted(r: Result<Expr, CheckErr>, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match head(r) {
+        Err(e) => Err(e),
+        Ok(t) => match t { ESort(_) => out, _ => Err(ExpectedSort) },
+    }
+}
+fn formation(a, b: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match head(a) {
+        Err(e) => Err(e),
+        Ok(t) => match t {
+            ESort(l) => match head(b) {
+                Err(e) => Err(e),
+                Ok(u) => match u { ESort(j) => Ok(ESort(Max(l, j))), _ => Err(ExpectedSort) },
+            },
+            _ => Err(ExpectedSort),
+        },
+    }
+}
+fn project(p: Expr, r: Result<Expr, CheckErr>, first: Bool) → Result<Expr, CheckErr> {
+    match head(r) {
+        Err(e) => Err(e),
+        Ok(t) => match t {
+            Sigma(a, b) => match first { True => Ok(a), False => Ok(subst(b, Fst(p))) },
+            _ => Err(ExpectedSigma),
+        },
+    }
+}
+
+// A motive must have domain Nat and return a sort under the fresh binder.
+fn family(r: Result<Expr, CheckErr>, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
+    match head(r) {
+        Err(e) => Err(e),
+        Ok(t) => match t {
+            Pi(a, b) => expect(Ok(a), ENat, sorted(Ok(b), out)),
+            _ => Err(ExpectedPi),
+        },
+    }
+}
+fn step_type(m: Expr) → Expr {
+    Pi(ENat, Pi(App(shift(m, 1, 0), Var(0)), App(shift(m, 2, 0), ESucc(Var(1)))))
+}
+
+fn infer(u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
+    match e generalizing (c) {
+        Var(i) => lookup(c, i),
+        Const(_) => Err(Unknown),
+        ESort(l) => guard(valid(l, u), ESort(next_level(l))),
+        EEmpty(l) => guard(valid(l, u), ESort(l)),
+        EUnit(l) => guard(valid(l, u), ESort(l)),
+        ETriv(l) => guard(valid(l, u), EUnit(l)),
+        Pi(a, b) with (f, g) => formation(f(c), g(Bind(a, c))),
+        Sigma(a, b) with (f, g) => formation(f(c), g(Bind(a, c))),
+        Lam(a, b) with (f, g) => sorted(f(c), match g(Bind(a, c)) {
+            Ok(t) => Ok(Pi(a, t)), Err(r) => Err(r),
+        }),
+        App(fun, x) with (f, g) => match head(f(c)) {
+            Err(r) => Err(r),
+            Ok(t) => match t {
+                Pi(a, b) => expect(g(c), a, Ok(subst(b, x))),
+                _ => Err(ExpectedPi),
+            },
+        },
+        Pair(t, x, y) with (f, g, h) => sorted(f(c), match whnf(12, t) {
+            Sigma(a, b) => expect(g(c), a, expect(h(c), subst(b, x), Ok(t))),
+            _ => Err(ExpectedSigma),
+        }),
+        Fst(p) with (f) => project(p, f(c), True),
+        Snd(p) with (f) => project(p, f(c), False),
+        EId(t, x, y) with (f, g, h) => sorted(f(c), expect(g(c), t, expect(h(c), t, head(f(c))))),
+        ERefl(t, x) with (f, g) => sorted(f(c), expect(g(c), t, Ok(EId(t, x, x)))),
+        ENat => Ok(ESort(Lit(0))),
+        EZero => Ok(ENat),
+        ESucc(n) with (f) => expect(f(c), ENat, Ok(ENat)),
+        ElimNat(m, b, s, n) with (f, g, h, j) =>
+            family(f(c), expect(g(c), App(m, EZero),
+                expect(h(c), step_type(m), expect(j(c), ENat, Ok(App(m, n)))))),
+    }
+}
+
+// As in Checker::check the context and target are assumed well formed.
+fn check(u: Nat, e, t: Expr, c: Ctx) → Result<Expr, CheckErr> {
+    expect(infer(u, e, c), t, Ok(t))
+}
