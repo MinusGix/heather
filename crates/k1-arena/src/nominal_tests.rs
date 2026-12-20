@@ -125,13 +125,7 @@ impl Env {
         let expected = self.0.whnf(u, x, gas);
         for db in &mut self.1 {
             let x = db.import(x).unwrap();
-            assert_eq!(
-                db.transaction(u, gas, |c| {
-                    let y = c.whnf(x)?;
-                    c.db.export(y)
-                }),
-                expected
-            );
+            assert_eq!(db.whnf(u, x, gas), expected, "fuel {gas}");
         }
         expected
     }
@@ -933,4 +927,157 @@ fn empty_eliminators_skip_proof_inference() {
         assert_eq!(db.def_eq(0, a, b, GAS), Ok(true));
         assert_eq!(db.transaction(0, 100, |c| c.equal(a, b, n)), Ok(true));
     }
+}
+
+impl Env {
+    fn open_head(&mut self, dom: Expr, term: Expr) -> Expr {
+        let ctx = [dom];
+        let expected = self.0.whnf_in(0, &ctx, &term, GAS).unwrap();
+        for db in &mut self.1 {
+            let ctx = terms(db, &ctx);
+            let e = db.import(&term).unwrap();
+            assert_eq!(db.whnf_in(0, &ctx, e, GAS).unwrap(), expected);
+        }
+        expected
+    }
+}
+
+#[test]
+fn demanded_heads_and_discarded_operands_at_the_fuel_boundary() {
+    let mut env = Env::default();
+    let motive = lam(nat(), nat());
+    let ty = pi(nat(), pi(nat(), nat()));
+    let step = lam(nat(), lam(nat(), var(0)));
+    let slow = ElimNat(lam(nat(), ty.clone()), step.clone(),
+        lam(nat(), lam(ty, var(0))), lit(100_000)).expr();
+    assert_eq!(env.whnf(0, &slow, 2000), Err(Error::Fuel));
+    let elim = |step, x| ElimNat(motive.clone(), lit(7), step, x).expr();
+    let lazy = elim(slow, lit(0));
+    assert_eq!(env.whnf(0, &lazy, 2000), Ok(lit(7)));
+    // A right-recursive function can also discard its extra argument.
+    let expensive = elim(step.clone(), lit(100_000));
+    assert_eq!(env.whnf(0, &expensive, 2000), Err(Error::Fuel));
+    let fun = pi(nat(), nat());
+    let ignore = lam(nat(), lit(8));
+    let next = lam(nat(), lam(fun.clone(), ignore.clone()));
+    let call = ElimNat(lam(nat(), fun), ignore, next, lit(1)).expr().app(expensive);
+    assert_eq!(env.whnf(0, &call, 2000), Ok(lit(8)));
+    let stuck = elim(step, var(0));
+    assert_eq!(env.open_head(nat(), stuck.clone()), stuck);
+
+    // Inference and WHNF each cost one tick here in both kernels.
+    for gas in 0..=2 {
+        let expected = if gas < 2 { Err(Error::Fuel) } else { Ok(lit(3)) };
+        assert_eq!(env.whnf(0, &lit(3), gas), expected);
+    }
+    let path = Id(nat(), zero(), var(0)).expr();
+    let family = lam(nat(), lam(path, nat()));
+    let j = |proof| J(family.clone(), lit(4), proof).expr();
+    assert_eq!(env.whnf(0, &j(Refl(nat(), zero()).expr()), GAS), Ok(lit(4)));
+    let domain = Id(nat(), zero(), zero()).expr();
+    assert_eq!(env.open_head(domain, j(var(0))), j(var(0)));
+}
+
+#[test]
+fn cached_beta_pays_the_full_reduction_charge() {
+    let shared = lam(nat(), var(0)).app(lit(0));
+    let elim = |base| ElimNat(lam(nat(), nat()), base,
+        lam(nat(), lam(nat(), var(0))), shared.clone()).expr();
+    let repeated = elim(elim(lit(3)));
+    let mut env = Env::default();
+    assert_eq!(env.whnf(0, &repeated, GAS), Ok(lit(3)));
+    // A checked definition costs one inference tick and one delta
+    // tick before both kernels reach the same eleven-tick reduction.
+    add(&mut env, def(nat(), repeated));
+    for gas in 0..=13 {
+        let expected = if gas < 13 { Err(Error::Fuel) } else { Ok(lit(3)) };
+        assert_eq!(env.whnf(0, &con(0), gas), expected);
+    }
+}
+
+#[test]
+fn cached_target_cannot_skip_the_pending_depth_limit() {
+    use crate::Tag;
+    for mut db in [Arena::default(), Arena::new(true)] {
+        // Isolate the iterative reducer from the shallower type checker.
+        let z = db.literal(0).unwrap();
+        let inner = db.make(Tag::Pair, &[z, z, z]).unwrap();
+        let pair = db.make(Tag::Pair, &[z, inner, z]).unwrap();
+        let fst = db.make(Tag::Fst, &[pair]).unwrap();
+        let shared = db.make(Tag::Fst, &[fst]).unwrap();
+        let mut deep = shared;
+        for _ in 0..4095 {
+            deep = db.make(Tag::Fst, &[deep]).unwrap();
+        }
+        // Force shared first, then demand it again under 4095 projections.
+        let e = db.make(Tag::ElimNat, &[z, deep, z, shared]).unwrap();
+        assert_eq!(db.transaction(0, GAS, |c| c.whnf(e).map(|_| ())), Err(Error::Depth));
+    }
+}
+
+#[test]
+fn paired_countdown_matches_unbatched_successors() {
+    let mut env = Env::default();
+    let motive = lam(nat(), pi(nat(), nat()));
+    let inner = lam(nat(), nat());
+    let base = lam(nat(), var(0));
+    let compare = |x, y, result| {
+        let next = lam(nat(), lam(inner.app(var(0)), result));
+        let body = ElimNat(inner.clone(), lit(99), next, var(0)).expr();
+        let step = lam(nat(), lam(motive.app(var(0)), lam(nat(), body)));
+        ElimNat(motive.clone(), base.clone(), step, x).expr().app(y)
+    };
+    let ih = var(3).app(var(1));
+    for (x, y, answer) in [(0, 3, 3), (3, 0, 99), (2, 3, 1), (3, 2, 99), (3, 3, 0)] {
+        let call = compare(lit(x), lit(y), ih.clone());
+        let unary = (0..y).fold(lit(0), |n, _| succ(n));
+        let slow = compare(lit(x), unary, ih.clone());
+        assert_eq!(env.whnf(0, &call, GAS), Ok(lit(answer)));
+        assert!(env.whnf(0, &slow, GAS).is_ok());
+        // Checker-specific inference costs differ. Compare the arena's
+        // reduction budget at every tick against its own unbatched path.
+        for db in &mut env.1 {
+            let fast = db.import(&call).unwrap();
+            let ordinary = db.import(&slow).unwrap();
+            for gas in 0..=120 {
+                let mut run = |e| db.transaction(0, gas, |c| c.whnf(e).map(|_| ()));
+                assert_eq!(run(fast), run(ordinary), "{x}, {y}, fuel {gas}");
+            }
+        }
+    }
+    let different = compare(lit(3), lit(3), var(1));
+    assert_eq!(env.whnf(0, &different, GAS), Ok(lit(2)));
+    let open = compare(lit(3), var(0), ih.clone());
+    env.open_head(nat(), open);
+    let huge = compare(lit(u64::MAX), lit(u64::MAX), ih);
+    assert_eq!(env.whnf(0, &huge, 100), Err(Error::Fuel));
+}
+
+#[test]
+fn projection_demands_only_the_target_and_selected_field() {
+    let mut env = Env::default();
+    add(&mut env, structure(vec![Plain(nat()), Plain(nat())]));
+    let stuck = con(2).app(var(0));
+    assert_eq!(env.open_head(con(0), stuck.clone()), stuck);
+    for x in [lit(8), var(0)] {
+        let target = con(1).app(x.clone()).app(lit(999));
+        let term = con(2).app(target);
+        assert_eq!(env.open_head(nat(), term.clone()), x);
+        if x == lit(8) {
+            assert_eq!(env.whnf(0, &term, GAS), Ok(x));
+        }
+    }
+
+    let mut env = Env::default();
+    add(&mut env, stream(vec![Plain(nat()), rec(0)]));
+    let builder = poly(3).apps([nat(), lam(nat(), var(0)), lam(nat(), succ(var(0)))]);
+    for seed in [lit(7), var(0)] {
+        let head = con(1).app(builder.app(seed.clone()));
+        assert_eq!(env.open_head(nat(), head.clone()), seed);
+        if seed == lit(7) {
+            assert_eq!(env.whnf(0, &head, GAS), Ok(seed));
+        }
+    }
+    let stuck = con(1).app(var(0));
+    assert_eq!(env.open_head(con(0), stuck.clone()), stuck);
 }

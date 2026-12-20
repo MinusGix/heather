@@ -7,8 +7,16 @@ CPU and mode across revisions. Unified reads the checked-in Wave files from `cra
 cargo run --release -p heather-k1-bench -- --quick
 cargo run --release -p heather-k1-bench -- --full --json
 cargo run --release -p heather-k1-bench -- --million
+cargo run --release -p heather-k1-bench -- --eval
 cargo test -p heather-k1-bench
 ```
+
+The standalone `--eval` mode exports the full tactic, num and tactic_engines
+projects and replays each wire in both kernels. Each row reports median
+nanoseconds for five checked WHNF calls after one warmup. The flat arena
+exports the resulting head and releases scratch storage inside the timer.
+Both kernels must return the project's `True` constructor on every call.
+Elaboration, replay and input construction are untimed.
 
 Quick (default) takes the median of 3 batches, full and million use 11.
 The harness doubles repetitions to reach 3 ms before sampling. Times include

@@ -147,6 +147,16 @@ fn wide(lo: u32, hi: u32) -> u64 {
     lo as u64 | ((hi as u64) << 32)
 }
 
+// Rewrites and level reads share the caller's fuel, including when
+// the checker is measuring the cost of a suspended reduction.
+trait Charge {
+    fn charge(&mut self, n: usize) -> Result<()>;
+    fn tick(&mut self) -> Result<()> { self.charge(1) }
+}
+impl Charge for Fuel {
+    fn charge(&mut self, n: usize) -> Result<()> { Fuel::charge(self, n) }
+}
+
 impl Arena {
     pub fn new(intern: bool) -> Self {
         Self {
@@ -314,6 +324,9 @@ impl Arena {
         cut: u32,
         fuel: &mut Fuel,
     ) -> Result<ExprId> {
+        self.shift_charged(id, by, cut, fuel)
+    }
+    fn shift_charged(&mut self, id: ExprId, by: u32, cut: u32, fuel: &mut impl Charge) -> Result<ExprId> {
         self.validate_ids(&[id])?;
         if by == 0 || self.node(id).loose_bvars <= cut {
             return Ok(id);
@@ -329,6 +342,9 @@ impl Arena {
         self.subst_metered(id, arg, &mut Fuel::new(u64::MAX))
     }
     pub fn subst_metered(&mut self, id: ExprId, arg: ExprId, fuel: &mut Fuel) -> Result<ExprId> {
+        self.subst_charged(id, arg, fuel)
+    }
+    fn subst_charged(&mut self, id: ExprId, arg: ExprId, fuel: &mut impl Charge) -> Result<ExprId> {
         self.validate_ids(&[id, arg])?;
         let n = self.node(id);
         if n.loose_bvars == 0 {
@@ -348,7 +364,7 @@ impl Arena {
         cut: u32,
         shift: Option<u32>,
         args: &[ExprId],
-        fuel: &mut Fuel,
+        fuel: &mut impl Charge,
     ) -> Result<ExprId> {
         let root = (id, cut, shift);
         let mut done = RewriteMemo {
