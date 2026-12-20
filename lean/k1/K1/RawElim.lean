@@ -153,6 +153,24 @@ private theorem succRed (z : Number x (i+1)) :
     obtain ⟨_,a,r⟩ := ih e
     exact ⟨_,a,.more (.target t) r⟩
 
+/-- Relational induction for two independently reducing numerals. The
+step sees the actual predecessor representatives on both sides. -/
+theorem Number.elimRelated {P : Nat → Rel} (d : ∀ j, Stable (P j))
+    {m' b' s' : Expr} (base : P 0 b b')
+    (step : ∀ j a c r t, Number a j → Number c j → P j r t →
+      P (j+1) (.App (.App s a) r) (.App (.App s' c) t))
+    (l : Number x i) (r : Number y i) :
+    P i (.ElimNat m b s x) (.ElimNat m' b' s' y) := by
+  have both {j a c u w} (h : P j u w) (e : Red a u) (f : Red c w) : P j a c :=
+    redLeft (R := leaf (P j)) e (d j) ((d j).symm
+      (redLeft (R := leaf (P j)) f (d j) ((d j).symm h)))
+  induction i generalizing x y with
+  | zero => exact both base (zeroRed l) (zeroRed r)
+  | succ j ih =>
+    obtain ⟨a,ha,ea⟩ := succRed (m := m) (b := b) (s := s) l
+    obtain ⟨c,hc,ec⟩ := succRed (m := m') (b := b') (s := s') r
+    exact both (step j a c _ _ ha hc (ih ha hc)) ea ec
+
 theorem natBranch {s'} (t : At n (inst ρ (natStep m)) (inst σ (natStep m))
     (inst ρ s) (inst σ s')) (a : Number x i) (c : Number y i)
     (r : At k (.App (inst ρ m) x) (.App (inst σ m) y) A B) :

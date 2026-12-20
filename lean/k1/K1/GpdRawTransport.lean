@@ -2,7 +2,7 @@ import K1.GpdRawUnivConv
 
 namespace K1.GpdRaw
 
-open Gpd Raw Gpd.Interp.Test.Spine
+open Gpd Raw Gpd.Interp.Test Gpd.Interp.Test.Spine
 
 namespace Space
 
@@ -71,5 +71,49 @@ theorem parallel_iff_transport : ParallelSound ↔ TransportSound := by
       have rel : ∀ i, c.obj.1 [] = c.obj.2.rel i := code_rel ctx e
       exact congrArg Subtype.val (Space.pathCode_faithful c.valid.1 rel
         (h wf ctx e l r s t g z (Space.pathCode c.valid.1 rel x)))
+
+/-- A single probe suffices at every rank. Give the paths out of x
+the indiscriminate Unit relation, keeping the entire transport action. -/
+def probe {A : Space.{0}} (x : A.Point) :
+    A.realized ⥤ (Space.universeIso.{0} 0).realized :=
+  let P : Space.Display A.realized := {
+    fam := (Gpd.paths (G := A.realized) x).toGpd
+    rel := fun _ _ _ _ => True
+    per := fun _ _ => ⟨fun _ => trivial,fun _ _ => trivial,fun _ => Iff.rfl⟩
+    along := fun _ _ => rfl }
+  Space.realizeCodes (P.classify (fun _ => leaf (fun _ _ => True)) (fun _ => rfl))
+    (fun _ => .Unit .zero) (fun _ => .unit)
+
+theorem probe_refl {A : Space.{0}} {x y : A.Point} (p : A.realized.Id x y) :
+    ((probe x).map p).val.val.hom.obj (A.realized.refl x) = p :=
+  A.realized.left p
+
+/-- Test only the image of reflexivity in one fixed rank-zero family. -/
+def ProbeSound : Prop :=
+  ∀ {G σ i a b p q f} {A : Space.{0}} {x y : A.Point} {u v : (A.ident x y).Point},
+    K1.Context bare G → Assigned G σ →
+    Domain σ (.Var i) A → Value σ a A x → Value σ b A y →
+    Value σ p (A.ident x y) u → Value σ q (A.ident x y) v →
+    Direct bare G f (.Id (.Id (.Var i) a b) p q) → Elimination f →
+    ((probe x).map u.obj).val.val.hom.obj (A.realized.refl x) =
+      ((probe x).map v.obj).val.val.hom.obj (A.realized.refl x)
+
+theorem transport_iff_probe : TransportSound ↔ ProbeSound := by
+  constructor
+  · intro h G σ i a b p q f A x y u v wf ctx d l r s t g z
+    cases d with
+    | @var _ n c e =>
+      have eq := h wf ctx e l r s t g z ((probe x).comp (Space.raiseRank (Nat.zero_le n)))
+      exact congrArg (fun k => k.val.val.hom.obj (c.obj.2.realized.refl x)) eq
+  · intro h G σ i a b p q f n c x y u v wf ctx e l r s t g z C
+    have eq := h wf ctx (.var e) l r s t g z
+    rw [probe_refl,probe_refl] at eq
+    exact congrArg C.map eq
+
+theorem exclude_both_of_transportSound {D : Signature} (law : TransportSound)
+    (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  exclude_both_of_arrowSound
+    (arrowSound_iff_parallel.mpr (parallel_iff_transport.mpr law)) ng
 
 end K1.GpdRaw
