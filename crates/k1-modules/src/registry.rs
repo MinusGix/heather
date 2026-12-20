@@ -3,7 +3,7 @@
 //!
 //! See `docs/kernel/k1-registry-snapshot-design.md`.
 
-use crate::{Hash, Sha256, digest, field, invalid};
+use super::{Hash, Sha256, digest, field, invalid};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Result;
@@ -731,7 +731,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("k1-reg-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let build = crate::build(&dir, &[("m", "axiom x: Nat;")]).unwrap();
+        let build = super::super::build(&dir, &[("m", "axiom x: Nat;")]).unwrap();
         let seg = &build.modules["m"];
 
         assert_eq!(seg.load_registry().unwrap(), RegistryDelta::default());

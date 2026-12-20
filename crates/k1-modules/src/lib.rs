@@ -11,6 +11,7 @@ mod nominal;
 pub mod registry;
 mod sha;
 mod storage;
+#[allow(unused_imports)]
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
