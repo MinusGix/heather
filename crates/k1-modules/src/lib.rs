@@ -18,7 +18,8 @@ pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
 use sha::{Sha256, digest};
-pub use storage::Segment;
+#[allow(unused_imports)] // k1-bench also includes this file as a private module.
+pub use storage::{Segment, prune_registry_sidecars};
 
 pub type Hash = [u8; 32];
 type Modules = BTreeMap<String, Segment>;
