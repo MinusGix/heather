@@ -303,6 +303,12 @@ grammar, even under the frames that Ready itself supports. -/
 theorem blocked_not_ready {Γ : Scope} (b : Blocked e) : ¬ Core.Ready D Γ e := by
   induction b <;> intro r <;> cases r <;> apply_assumption <;> assumption
 
+private theorem root_normal {m b i} : ¬ Advance D (.J m b (.Var i)) := by
+  intro adv
+  cases adv with
+  | j h => cases h with | step s => cases s
+  | step s => cases s with | path t => cases t
+
 /-- Positive control in the actual loop context. Even with no globals
 the generic loop supports a stuck, fully interpreted Nat computation. -/
 theorem typed_blocked (D : Signature) :
@@ -314,10 +320,7 @@ theorem typed_blocked (D : Signature) :
   have p : Core.Full D loops (.Var 0) nextDomain (.tm _ L.var) := .var .here
   have j := Core.Full.pathRec (M := .Nat) a x .nat .zero x p
   refine ⟨_,j.hasType,.root,?_,blocked_not_ready .root⟩
-  intro adv
-  cases adv with
-  | j h => cases h with | step s => cases s
-  | step s => cases s with | path t => cases t
+  exact root_normal
 
 /-- No family-alignment assumption is needed to extract a concrete
 obstruction from a normal Ready representative. -/
@@ -485,9 +488,150 @@ forcing spine is needed. No normalization of arguments or motives. -/
 def HasNormalRepresentative (D : Signature) (G : Ctx) (e T : Expr) :=
   HasType D G e T → ∃ t, HasType D G t T ∧ ¬ Advance D t
 
+/-! The representative need not be a reduct. Use the generic loop as
+scrutinee and a constant motive. The branch is an identity application
+so that its final rule is Direct even if the input ended in change. -/
+
+private abbrev fiber (A x : Expr) :=
+  Expr.Id (A.shift 1 0) (x.shift 1 0) (.Var 0)
+
+private theorem suspend {A x : Expr} {i : Nat}
+    (a : HasType D G A (.Sort .zero)) (pt : HasType D G x A)
+    (p : HasType D G (.Var i) (.Id A x x))
+    (ty : HasType D G T (.Sort .zero))
+    (one : HasType D (.Id A x x :: G) (T.shift 1 0) (.Sort .zero))
+    (two : HasType D (fiber A x :: A :: G) (T.shift 2 0) (.Sort .zero))
+    (domain : HasType D (A :: G) (fiber A x) (.Sort .zero))
+    (sub : (fiber A x).subst [x] = .Id A x x)
+    (lam : (Expr.Lam (fiber A x) (T.shift 2 0)).subst [x] =
+      .Lam (.Id A x x) (T.shift 1 0))
+    (drop : ∀ z, (T.shift 1 0).subst [z] = T)
+    (h : HasType D G e T) :
+    ∃ m b, HasType D G (.J m b (.Var i)) T := by
+  let m := Expr.Lam A (.Lam (fiber A x) (T.shift 2 0))
+  have mt : HasType D G m (.Pi A (.Pi (fiber A x) (.Sort .zero))) :=
+    .direct (.lam a (.direct (.lam domain two)))
+  have mx := HasType.direct (Direct.app mt pt)
+  change HasType D G _ (.Pi ((fiber A x).subst [x]) (.Sort .zero)) at mx
+  rw [sub] at mx
+  have eval : ∀ {z}, HasType D G z (.Id A x x) →
+      Conv D G (.Sort .zero) (.App (.App m x) z) T := by
+    intro z hz
+    have red : Step D (.App m x) (.Lam (.Id A x x) (T.shift 1 0)) :=
+      lam ▸ Step.beta (D := D) (A := A) (b := .Lam (fiber A x) (T.shift 2 0)) (x := x)
+    have sc : Step D (.App (.Lam (.Id A x x) (T.shift 1 0)) z) T :=
+      by
+        have s := Step.beta (D := D) (A := .Id A x x) (b := T.shift 1 0) (x := z)
+        rw [drop] at s
+        exact s
+    have mid := HasType.direct (Direct.lam (.direct (.id a pt pt)) one)
+    exact .link (.direct (.app mx hz)) (.compute (.appFn red))
+      (.single (.direct (.app mid hz)) ty (.compute sc))
+  have ident : HasType D G (.Lam T (.Var 0)) (.Pi T (T.shift 1 0)) :=
+    .direct (.lam ty (.direct (.var (A := T) rfl)))
+  have branch := Direct.app ident h
+  rw [drop] at branch
+  exact ⟨m,_,.change (.j p .intro (.direct (.freshApp (.direct (.freshApp mt))))
+    (.change branch (eval (.direct (.refl a pt))).symm)) (eval p)⟩
+
+private theorem under {i : Nat} {A : Expr} (H : Ctx) (look : G[i]? = some A) :
+    HasType D (H ++ G) (.Var (H.length + i)) (A.shift (H.length + i + 1) 0) := by
+  apply HasType.direct
+  apply Direct.var
+  rw [List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
+  exact look
+
+private theorem k_shift (H : Ctx) :
+    HasType D (H ++ loops.raw) (kGoal.shift H.length 0) (.Sort .zero) := by
+  have a := under (D := D) (G := loops.raw) (i := 2) (A := .Sort .zero) H rfl
+  have x := under (D := D) (G := loops.raw) (i := 1) (A := .Var 0) H rfl
+  have p := under (D := D) (G := loops.raw) (i := 0) (A := loopDomain) H rfl
+  simp [kGoal, loopDomain, Expr.shift, Expr.mapVars,
+    Nat.add_comm _ H.length, Nat.add_left_comm _ H.length, Nat.add_assoc] at *
+  exact .direct (.id (.direct (.id a x x)) p (.direct (.refl a x)))
+
+private theorem uip_shift (H : Ctx) :
+    HasType D (H ++ twice.raw) (uipGoal.shift H.length 0) (.Sort .zero) := by
+  have a := under (D := D) (G := twice.raw) (i := 3) (A := .Sort .zero) H rfl
+  have x := under (D := D) (G := twice.raw) (i := 2) (A := .Var 0) H rfl
+  have p := under (D := D) (G := twice.raw) (i := 1) (A := loopDomain) H rfl
+  have q := under (D := D) (G := twice.raw) (i := 0) (A := nextDomain) H rfl
+  simp [uipGoal, loopDomain, nextDomain, Expr.shift, Expr.mapVars,
+    Nat.add_comm _ H.length, Nat.add_left_comm _ H.length, Nat.add_assoc] at *
+  exact .direct (.id (.direct (.id a x x)) p q)
+
+theorem k_root (h : HasType D loops.raw e kGoal) :
+    ∃ m b, HasType D loops.raw (.J m b (.Var 0)) kGoal := by
+  exact suspend (A := .Var 2) (x := .Var 1) (e := e)
+    (.direct (.var (i := 2) (A := .Sort .zero) rfl)) (.direct (.var (A := .Var 0) rfl))
+    (.direct (.var (A := loopDomain) rfl)) (typed k_type)
+    (k_shift [nextDomain]) (k_shift [fiber (.Var 2) (.Var 1), .Var 2])
+    (.direct (.id (.direct (.var (i := 3) (A := .Sort .zero) rfl))
+      (.direct (.var (i := 2) (A := .Var 0) rfl)) (.direct (.var (A := .Var 2) rfl))))
+    rfl rfl (fun _ => rfl) h
+
+theorem k_normal : HasNormalRepresentative D loops.raw e kGoal := by
+  intro h
+  obtain ⟨_,_,j⟩ := k_root h
+  exact ⟨_,j,root_normal⟩
+
+theorem uip_root (h : HasType D twice.raw e uipGoal) :
+    ∃ m b, HasType D twice.raw (.J m b (.Var 0)) uipGoal := by
+  apply suspend (A := .Var 3) (x := .Var 2) (e := e)
+    (.direct (.var (i := 3) (A := .Sort .zero) rfl)) (.direct (.var (A := .Var 0) rfl))
+    (.direct (.var (A := nextDomain) rfl)) (typed uip_type)
+    (uip_shift [.Id (.Var 3) (.Var 2) (.Var 2)]) (uip_shift [fiber (.Var 3) (.Var 2), .Var 3])
+    (.direct (.id (.direct (.var (i := 4) (A := .Sort .zero) rfl))
+      (.direct (.var (i := 3) (A := .Var 0) rfl)) (.direct (.var (A := .Var 3) rfl))))
+    rfl rfl (fun _ => rfl) h
+
+theorem uip_normal : HasNormalRepresentative D twice.raw e uipGoal := by
+  intro h
+  obtain ⟨_,_,j⟩ := uip_root h
+  exact ⟨_,j,root_normal⟩
+
 end Spine
 
 open Spine
+
+/-- Apply the second loop argument to reflexivity directly. -/
+theorem specialize_uip_k (h : HasType D [] f uipSchema) :
+    HasType D loops.raw (.App (atLoops f) (.Refl (.Var 2) (.Var 1))) kGoal := by
+  have x : HasType D points.raw (.Var 0) (.Var 1) := .direct (.var (A := .Var 0) rfl)
+  have g := HasType.direct (Direct.app (.direct (.freshApp (.direct (.freshApp h)))) x)
+  have r : HasType D loops.raw (.Refl (.Var 2) (.Var 1)) nextDomain :=
+    .direct (.refl (.direct (.var (A := .Sort .zero) rfl)) (.direct (.var (A := .Var 0) rfl)))
+  exact .direct (.app (.direct (.freshApp g)) r)
+
+/-- Abstract the three slots of the loop context in telescope order. -/
+theorem abstract_k {e} (h : HasType D loops.raw e kGoal) :
+    HasType D [] (.Lam (.Sort .zero) (.Lam (.Var 0) (.Lam loopDomain e))) kSchema := by
+  have v : Valid D .zero := by simp [Valid, Level.Canonical, Level.zero, Level.constant]
+  have x : HasType D types.raw (.Var 0) (.Sort .zero) := .direct (.var (A := .Sort .zero) rfl)
+  exact .direct (.lam (.direct (.sort v)) (.direct (.lam x (.direct (.lam (typed loop_type) h)))))
+
+/-- Only a single J frame is needed to test both closed schemas. -/
+def RootCoverage (D : Signature) :=
+  ∀ m b, HasType D loops.raw (.J m b (.Var 0)) kGoal →
+    Covers D loops (.J m b (.Var 0)) kGoal KFam
+
+theorem root_iff : RootCoverage D ↔ ∀ f, ¬ HasType D [] f kSchema := by
+  constructor
+  · intro cover f h
+    obtain ⟨m,b,j⟩ := k_root (specialize_k h)
+    obtain ⟨_,_,_,d,c⟩ := cover m b j
+    exact no_k_full (D := D) _ ⟨_,.change c d⟩
+  · exact fun noK _ _ j => False.elim (noK _ (abstract_k j))
+
+theorem blocked_k_iff :
+    (∀ t, HasType D loops.raw t kGoal → Blocked t → Covers D loops t kGoal KFam) ↔
+      RootCoverage D := by
+  constructor
+  · exact fun cover _ _ j => cover _ j .root
+  · exact fun cover _ h _ => False.elim (root_iff.mp cover _ (abstract_k h))
+
+theorem exclude_uip_root (cover : RootCoverage D) : ¬ HasType D [] f uipSchema :=
+  fun h => root_iff.mp cover _ (abstract_k (specialize_uip_k h))
 
 theorem exclude_k_spine (ng : Transparent D) (ok : StableTails D loops.raw)
     (norm : HasNormalRepresentative D loops.raw (fresh (fresh (fresh f))) kGoal)

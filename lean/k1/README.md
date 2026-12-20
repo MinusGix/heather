@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All thirteen modules
-use only Lean and Std. The audit lists all 306 explicitly named public theorems.
+use only Lean and Std. The audit lists all 315 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,7 +18,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 306 public theorems are checked without admitted proofs or project axioms.
+All 315 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +26,11 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 196 | 132 | 13 |
+| `propext`, `Quot.sound` | 205 | 141 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 190 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All 46 additions since the 260-theorem audit use exactly
+The 199 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All 55 additions since the 260-theorem audit use exactly
 `propext` and `Quot.sound`. The 16 additions between the 244- and 260-theorem audits use exactly
 `propext` and `Quot.sound`, as do the revised `exclude_k` and `exclude_uip`.
 The 36 additions between the 208- and 244-theorem audits use the same pair.
@@ -99,6 +99,8 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Interp.Test | `exclude_k_ready`, `exclude_uip_ready` |
 | K1.Gpd.Interp.Test.Spine | `classify`, `higher_spine`, `k_spine`, `uip_spine`, `blocked_not_ready`, `typed_blocked`, `ready_obstacle` |
 | K1.Gpd.Interp.Test.Spine | `step_unique`, `whnf_unique`, `conv_tests`, `no_clash`, `no_obstacle`, `normal_higher` |
+| K1.Gpd.Interp.Test.Spine | `k_root`, `k_normal`, `uip_root`, `uip_normal` |
+| K1.Gpd.Interp.Test | `specialize_uip_k`, `abstract_k`, `root_iff`, `blocked_k_iff`, `exclude_uip_root` |
 | K1.Gpd.Interp.Test | `exclude_k_spine`, `exclude_uip_spine` |
 
 ## Groupoid fragment
@@ -1227,20 +1229,51 @@ would admit convertible endpoints. Determinism of `Step` and `Whnf`
 handles computation in both directions and prevents a diagonal from
 passing this test. `no_clash` also handles the two-universe pair case.
 
-For an empty signature, `Transparent` is immediate. The exact remaining
-inputs to `exclude_k_spine` and `exclude_uip_spine` are then
+### Normal representatives and the remaining J case
 
-1. Prove `StableTails` for the test context. On each tail, preserve
-   `Sees` across typed sort edges in `Pending` (change, application,
-   either projection, and identity congruence for the higher test).
-2. From the specialized judgment obtain a term at the same goal with
-   no `Advance` (`HasNormalRepresentative`). No reduction trace is required.
-3. For each `Blocked t` typed at that goal, produce `Covers` at `KFam`
-   or `UIPFam`. This is where a general interpretation of neutral J and
-   its surrounding eliminators is still needed.
+`k_normal` and `uip_normal` prove `HasNormalRepresentative` for **every**
+term at the corresponding open goal, for any signature. Given a witness
+`e : T`, use J on the newest loop with constant motive T and branch
+`(λ z : T, z) e`. The identity application supplies a direct typing rule
+even if e was typed by conversion. Two typed beta steps compare the
+motive application with T at both reflexivity and the loop. The scrutinee
+is a variable, so the result admits no `Advance`. This proves existence
+at the same type. It gives no reduction from e and no normalization of
+the branch. In fact the representative is always `Blocked`.
 
-`normal_higher` proves that only this last class of normal terms needs
-coverage. Transparency alone gives no termination guarantee for definitions.
+For the empty signature D, a single open obligation now suffices for
+both closed syntactic refutations. It is `RootCoverage D`:
+
+```lean
+∀ m b, HasType D loops.raw (.J m b (.Var 0)) kGoal →
+  Covers D loops (.J m b (.Var 0)) kGoal KFam
+```
+
+`root_iff` proves this is equivalent to `∀ f, ¬ HasType D [] f kSchema`.
+In one direction, specialize f and use `k_root` to get the displayed J.
+Coverage would give a section of KFam after change, contradicting
+`no_k_full`. Conversely, `abstract_k` turns any such J into a closed K
+by three lambdas. Thus the reverse implication gives coverage by
+contradiction alone. `blocked_k_iff` establishes the same equivalence
+between the original blocked K coverage premise and root coverage.
+
+`specialize_uip_k` supplies reflexivity as the second loop in UIP.
+Consequently `exclude_uip_root` uses the same K premise without a
+separate UIP interpretation. Neither unconditional refutation is proved.
+Even the one-frame case can contain an arbitrary witness in the branch.
+A semantic proof still needs to justify the canonical family for such
+terms, including changes of type.
+
+On the original `exclude_k_spine` and `exclude_uip_spine` route,
+`Transparent` is immediate for an empty signature. Two obligations remain:
+
+1. Prove `StableTails` in the test contexts by transporting `Sees` on
+   each tail across the typed `Pending` edges (change, application, both
+   projections, and identity congruence for the higher test).
+2. Supply `Covers` for blocked terms at KFam and UIPFam respectively.
+
+The root argument bypasses the first obligation and the UIP instance of
+the second. It does not establish those properties.
 
 ### Remaining work on independence
 
