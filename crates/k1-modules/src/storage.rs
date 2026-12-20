@@ -26,6 +26,13 @@ pub struct Segment {
 }
 
 impl Segment {
+    pub(super) fn arithmetic_phase(&self) -> u8 {
+        self.slots[..self.slots.len() - self.rows.len()].iter()
+            .map(|s| phase_of(&s.name)).max().unwrap_or(0)
+    }
+    pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
+        &self.slots[self.slots.len() - self.rows.len() + i]
+    }
     pub fn path(&self) -> &Path { &self.path }
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
@@ -52,7 +59,12 @@ impl Segment {
         let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
         if let Some(d) = b.decoded.get() { return Ok(Some(d)) }
         let bytes = b.read(&mut *file)?;
-        let decl = decode_one(&bytes)?;
+        let decl = self.check_body(i, &bytes)?;
+        Ok(Some(b.decoded.get_or_init(|| decl)))
+    }
+
+    fn check_body(&self, i: usize, bytes: &[u8]) -> Result<Decl> {
+        let decl = decode_one(bytes)?;
         let sig = &self.rows[i];
         match &decl {
             Decl::Def { univ_params, ty, body, reducible }
@@ -60,7 +72,7 @@ impl Segment {
                 && Some(term_hash(body, &self.slots, *univ_params)?) == sig.unfolding.or(sig.proof) => {}
             _ => return Err(invalid("body signature")),
         }
-        Ok(Some(b.decoded.get_or_init(|| decl)))
+        Ok(decl)
     }
 }
 
@@ -92,10 +104,53 @@ fn hash(input: &mut &[u8]) -> Result<Hash> {
 const MAX_BYTES: u64 = 512 << 20;
 const MODULE: u16 = u16::MAX;
 
-fn encode(key: &Hash, decls: Vec<(Decl, Option<Decl>)>, slots: &[Symbol], unit: &Unit<'_>) -> Result<Vec<u8>> {
-    if decls.len() != unit.rows.len() { return Err(invalid("declaration count")) }
+// Each installation is (local offset, width, declaration kinds). The
+// producers publish omega before order when a root requests both. Pin
+// their widths to this cache version and reject partial or repeated blocks.
+fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
+    -> Result<(Vec<Row>, Vec<Symbol>)>
+{
+    const OMEGA: usize = 57;
+    const ORDER: usize = 12;
+    let mut rows = unit.rows.clone();
+    let mut slots = imports.to_vec();
+    let mut installed = BTreeSet::new();
+    let mut next = 0;
+    while !layout.is_empty() {
+        let start = u32::from_le_bytes(take(&mut layout, 4)?.try_into().unwrap()) as usize;
+        let width = take(&mut layout, 1)?[0] as usize;
+        if start < next || !matches!(rows.get(start), Some((_, 0..=2, _))) {
+            return Err(invalid("helper offset"))
+        }
+        let mut kinds = take(&mut layout, width)?;
+        let mut generated = Vec::with_capacity(width);
+        let both = width == OMEGA + ORDER;
+        for (producer, n) in [("omega", OMEGA), ("order", ORDER)] {
+            if width != n && !both { continue }
+            let first = format!("#{producer}/0");
+            if !installed.insert(producer) || imports.iter().any(|s| s.name == first) {
+                return Err(invalid("duplicate helpers"))
+            }
+            for (i, &tag) in take(&mut kinds, n)?.iter().enumerate() {
+                if !matches!(tag, 1 | 2) { return Err(invalid("helper kind")) }
+                let id = format!("#{producer}/{i}");
+                let facts = digest(id.as_bytes());
+                generated.push((id, tag, facts));
+            }
+        }
+        if width == 0 || !kinds.is_empty() { return Err(invalid("helper count")) }
+        rows.splice(start..start, generated);
+        next = start + width + 1;
+    }
+    slots.extend(rows.iter().map(|(id, ..)| symbol(name, id)));
+    u32::try_from(slots.len()).map_err(invalid)?;
+    Ok((rows, slots))
+}
+
+fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Result<Vec<u8>> {
+    if decls.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
-    for ((d, block), (_, tag, facts)) in decls.into_iter().zip(&unit.rows) {
+    for ((d, block), (_, tag, facts)) in decls.into_iter().zip(rows) {
         let (ty, arity, value) = match &d {
             Decl::Def { ty, univ_params, body, .. } => (ty, *univ_params, Some(body)),
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
@@ -117,7 +172,7 @@ fn encode(key: &Hash, decls: Vec<(Decl, Option<Decl>)>, slots: &[Symbol], unit: 
         parts.push((u16::from(*tag), interface, body));
     }
     let mut entries = Vec::with_capacity(parts.len() + 1);
-    entries.push(store::Decl { kind: MODULE, flags: 0, interface: key, body: &[] });
+    entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
     entries.extend(parts.iter().map(|(kind, interface, body)| store::Decl {
         kind: *kind, flags: 0, interface, body,
     }));
@@ -149,8 +204,8 @@ fn read_segment(file: &mut File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
-    slots: Vec<Symbol>, dependencies: Vec<String>, compile: impl FnOnce(&[Symbol]) -> Result<Vec<(Decl, Option<Decl>)>>)
+pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
+    slots: Vec<Symbol>, dependencies: Vec<String>, compile: impl FnOnce(&[Symbol]) -> Result<(Output, Vec<u8>)>)
     -> Result<(Segment, bool)>
 {
     context.extend((slots.len() as u64).to_le_bytes());
@@ -159,6 +214,7 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         field(&mut context, sym.name.as_bytes());
     }
     context.extend((unit.rows.len() as u64).to_le_bytes());
+    for (id, ..) in &unit.rows { field(&mut context, id.as_bytes()) }
     let mut input = Sha256::new();
     input.update(&context);
     input.update(&unit.tokens);
@@ -169,19 +225,21 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
         let mut file = File::open(&path)?;
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
-        if db.len() != unit.rows.len() + 1 { return Err(invalid("row count")) }
-        let header = db.get(0).unwrap();
-        if header.kind != MODULE || header.flags != 0 || header.interface().map_err(invalid)? != key
+        let header = db.get(0).ok_or_else(|| invalid("module header"))?;
+        let mut data = header.interface().map_err(invalid)?;
+        if header.kind != MODULE || header.flags != 0 || hash(&mut data)? != key
             || !header.body().map_err(invalid)?.is_empty()
         { return Err(invalid("module header")) }
+        let (schema, slots) = expand(unit, data, name, &slots)?;
+        if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
         let mut exported = Sha256::new();
         exported.update(&context);
-        let mut rows = Vec::with_capacity(unit.rows.len());
+        let mut rows = Vec::with_capacity(schema.len());
         let mut signatures = Vec::new();
         let mut blocks = BTreeMap::new();
         let mut block_end = 0;
-        let mut bodies = Vec::with_capacity(unit.rows.len());
-        for (i, (name, tag, facts)) in unit.rows.iter().enumerate() {
+        let mut bodies = Vec::with_capacity(schema.len());
+        for (i, (name, tag, facts)) in schema.iter().enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
             if entry.kind != u16::from(*tag) || entry.flags != 0 || hash(&mut data)? != *facts {
@@ -200,7 +258,7 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
             if matches!(*tag, nominal::IND | nominal::COIND) {
                 let block = envelope.pop().ok_or_else(|| invalid("missing block"))?;
                 let (kind, width) = nominal::layout(&block).ok_or_else(|| invalid("block"))?;
-                if kind != *tag || width == 0 || width > unit.rows.len() - i {
+                if kind != *tag || width == 0 || width > schema.len() - i {
                     return Err(invalid("block layout"))
                 }
                 block_end = i + width;
@@ -226,14 +284,18 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
             let signature = start..signatures.len();
             bodies.push(Body { location, signature, decoded: OnceLock::new() });
         }
-        Ok((file, rows, blocks, signatures, bodies, exported.finish()))
+        Ok((file, slots, rows, blocks, signatures, bodies, exported.finish()))
     };
     let mut checked = false;
-    let (file, rows, blocks, signatures, bodies, interface) = match open() {
+    let (file, slots, rows, blocks, signatures, bodies, interface) = match open() {
         Ok(hit) => hit,
         Err(_) => {
             checked = true;
-            let bytes = encode(&key, compile(&slots)?, &slots, unit)?;
+            let (decls, layout) = compile(&slots)?;
+            let (schema, all) = expand(unit, &layout, name, &slots)?;
+            let mut header = key.to_vec();
+            header.extend(layout);
+            let bytes = encode(&header, decls, &all, &schema)?;
             publish(&path, &bytes)?;
             drop(bytes);
             open()?
@@ -373,31 +435,46 @@ impl Build {
         } else {
             self.batches.iter().flatten().map(String::as_str).collect()
         };
-        // Each module occupies one contiguous range. Rebuild each owner's
-        // local numbering from those ranges, even when sibling order differs.
-        let mut ranges = HashMap::<&str, std::ops::Range<u32>>::new();
+        // Sibling imports can interleave prefixes and share closed arithmetic
+        // blocks. Resolve each pinned symbol to its actual replay ID.
+        let mut seen = BTreeSet::new();
+        let mut ids = HashMap::<&Symbol, u32>::new();
+        let mut helpers = HashMap::<&str, &Signature>::new();
         let mut next = 0u32;
         for name in order {
             let owner = segment(name)?;
-            let end = next.checked_add(u32::try_from(owner.rows.len()).map_err(invalid)?)
-                .ok_or_else(|| invalid("too many declarations"))?;
-            let mut slots = Vec::with_capacity(owner.slots.len());
-            if ranges.insert(name, next..end).is_some() {
-                return Err(invalid(("duplicate module", name)))
-            }
-            let mut symbols = owner.slots.iter();
-            for dep in owner.dependencies.iter().map(String::as_str).chain([name]) {
-                let range = ranges.get(dep).ok_or_else(|| invalid(("missing dependency", dep)))?;
-                // Build.modules is public. A substituted segment of equal
-                // length must not silently change a pinned symbol's meaning.
-                for row in &segment(dep)?.rows {
-                    if !symbols.next().is_some_and(|s| s.module == dep && s.name == row.name) {
-                        return Err(invalid(("slot mismatch", dep, &row.name)))
-                    }
+            if !seen.insert(name) { return Err(invalid(("duplicate module", name))) }
+            let mut expected = std::collections::HashSet::new();
+            for dep in &owner.dependencies {
+                let module = segment(dep)?;
+                for i in 0..module.rows.len() {
+                    expected.insert(module.local_symbol(i));
                 }
-                slots.extend(range.clone());
             }
-            if symbols.next().is_some() { return Err(invalid(("extra slots", name))) }
+            let mut slots = Vec::with_capacity(owner.slots.len());
+            for sym in &owner.slots[..owner.slots.len() - owner.rows.len()] {
+                if !expected.remove(sym) {
+                    return Err(invalid(("slot mismatch", sym)))
+                }
+                slots.push(*ids.get(sym).ok_or_else(|| invalid(("missing slot", sym)))?);
+            }
+            if !expected.is_empty() { return Err(invalid(("missing slots", name))) }
+            let mut end = next;
+            for (i, sig) in owner.rows.iter().enumerate() {
+                let sym = owner.local_symbol(i);
+                if let Some(&id) = ids.get(sym) {
+                    let prior = helpers.get(sig.name.as_str()).ok_or_else(|| invalid("duplicate slot"))?;
+                    if (prior.interface, prior.unfolding, prior.proof) != (sig.interface, sig.unfolding, sig.proof) {
+                        return Err(invalid("inconsistent helper"))
+                    }
+                    slots.push(id);
+                } else {
+                    if sig.name.starts_with('#') { helpers.insert(&sig.name, sig); }
+                    ids.insert(sym, end);
+                    slots.push(end);
+                    end = end.checked_add(1).ok_or_else(|| invalid("too many declarations"))?;
+                }
+            }
             let identity = slots.iter().copied().eq(0..end);
             let local = target.is_none_or(|t| t == name);
             let mut file = owner.file.lock().map_err(|_| invalid("file lock"))?;
@@ -423,6 +500,15 @@ impl Build {
                     None if sig.reducible() => Some(body.read(&mut *file)?),
                     _ => None,
                 };
+                if slots[slots.len() - owner.rows.len() + i] < next {
+                    // The canonical copy was checked already. Check the pinned
+                    // duplicate body against its canonical fingerprint too.
+                    if let Some(data) = bytes.as_deref() {
+                        owner.check_body(i, data)?;
+                    }
+                    i += 1;
+                    continue
+                }
                 let signature = &owner.signatures[body.signature.clone()];
                 let rows = &owner.rows[i..i + width];
                 let id = add(ReplayRow { block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
@@ -432,7 +518,7 @@ impl Build {
                 i += width;
             }
         }
-        if target.is_none() && ranges.len() != self.modules.len() {
+        if target.is_none() && seen.len() != self.modules.len() {
             return Err(invalid("incomplete project"))
         }
         Ok(())
