@@ -1,45 +1,245 @@
 import check;
 
-// K1 v1 leaf records only. The caller supplies exactly one node after
-// the magic and table count. Restrict floors to one byte and no offsets.
 inductive List<A> { Nil, Cons(x: A, xs: List<A>) }
-inductive Decoded<A> { Invalid, Read(x: A) }
+inductive Parsed<A> { Invalid, Read(value: A, rest: List<Nat>) }
 
-fn zeros(xs: List<Nat>, count: Nat) → Bool {
-    match xs generalizing (count) {
-        Nil => same(count, 0),
-        Cons(x, tail) with (go) => match count {
-            Zero => False, Succ(k) => both(same(x, 0), go(k)),
-        },
-    }
+// A nonrecursive view keeps the strict IR from running each parser
+// continuation on every suffix when it folds the list.
+inductive View { End, More(byte: Nat, tail: List<Nat>) }
+fn uncons(xs: List<Nat>) → View {
+    match xs { Nil => End, Cons(b, tail) => More(b, tail) }
 }
-fn decode_level(xs: List<Nat>) → Decoded<LevelExpr> {
-    match xs {
-        Nil => Invalid,
-        Cons(n, rest) => match both(le(n, 255), zeros(rest, 11)) {
-            True => Read(Lit(n)), False => Invalid,
-        },
-    }
+
+// The inner lambda captures n, keeping the fold accumulator a Nat.
+// Generalizing n instead builds a chain of calls beyond the IR stack limit.
+fn subtract(n, m: Nat) → Nat {
+    (|x: Nat| match x { Zero => n, Succ(k, ih) => pred(ih) })(m)
 }
-fn decode_expr(xs: List<Nat>) → Decoded<Expr> {
-    match xs {
-        Nil => Invalid,
-        Cons(tag, rest) => match same(tag, 2) {
-            True => match decode_level(rest) {
-                Invalid => Invalid, Read(l) => Read(ESort(l)),
+fn at_most(n, m: Nat) → Bool {
+    match subtract(n, m) { Zero => True, Succ(_) => False }
+}
+fn byte_eq(n, m: Nat) → Bool { both(at_most(n, m), at_most(m, n)) }
+fn fits(n: Nat) → Bool { at_most(n, 255) }
+
+// Consume fixed-width little-endian fields. This small profile bounds
+// counts, indices and literal floors to 255. Reject nonzero high bytes.
+fn padding(n: Nat, xs: List<Nat>) → Parsed<Nat> {
+    match n {
+        Zero => Read(0, xs),
+        Succ(k) with (ih) => match ih {
+            Invalid => Invalid,
+            Read(_, rest) => match uncons(rest) {
+                End => Invalid,
+                More(x, tail) => match byte_eq(x, 0) { True => Read(0, tail), False => Invalid },
             },
-            False => match rest {
-                Nil => match same(tag, 25) {
-                    True => Read(ENat),
-                    False => match same(tag, 26) { True => Read(EZero), False => Invalid },
+        },
+    }
+}
+fn field(high: Nat, xs: List<Nat>) → Parsed<Nat> {
+    match uncons(xs) {
+        End => Invalid,
+        More(x, tail) => match padding(high, tail) {
+            Invalid => Invalid,
+            Read(_, rest) => match fits(x) { True => Read(x, rest), False => Invalid },
+        },
+    }
+}
+fn reference(tab: Table, xs: List<Nat>) → Parsed<Expr> {
+    match field(3, xs) {
+        Invalid => Invalid,
+        Read(i, rest) => match find(tab, i) {
+            Err(_) => Invalid, Ok(e) => Read(e, rest),
+        },
+    }
+}
+
+fn binary(tag: Nat, a, b: Expr, tab: Table, xs: List<Nat>) → Parsed<Expr> {
+    match byte_eq(tag, 3) {
+        True => Read(Pi(a, b), xs),
+        False => match byte_eq(tag, 4) {
+            True => Read(Lam(a, b), xs),
+            False => match byte_eq(tag, 5) {
+                True => Read(App(a, b), xs),
+                False => match byte_eq(tag, 15) {
+                    True => Read(ERefl(a, b), xs),
+                    False => match byte_eq(tag, 14) {
+                        False => Invalid,
+                        True => match reference(tab, xs) {
+                            Invalid => Invalid, Read(c, rest) => Read(EId(a, b, c), rest),
+                        },
+                    },
                 },
-                Cons(_, _) => Invalid,
+            },
+        },
+    }
+}
+fn compound(tag: Nat, tab: Table, xs: List<Nat>) → Parsed<Expr> {
+    match reference(tab, xs) {
+        Invalid => Invalid,
+        Read(a, tail) => match byte_eq(tag, 27) {
+            True => Read(ESucc(a), tail),
+            False => match reference(tab, tail) {
+                Invalid => Invalid, Read(b, rest) => binary(tag, a, b, tab, rest),
+            },
+        },
+    }
+}
+// Var has a u32 index. Const adds an empty level vector. Sort has
+// a u64 floor and an empty offset vector.
+fn indexed(tag: Nat, xs: List<Nat>) → Parsed<Expr> {
+    match field(match tag { Zero => 3, Succ(k) => match k { Zero => 7, Succ(_) => 11 } }, xs) {
+        Invalid => Invalid,
+        Read(i, rest) => match tag {
+            Zero => Read(Var(i), rest),
+            Succ(k) => match k {
+                Zero => Read(Const(i), rest), Succ(_) => Read(ESort(Lit(i)), rest),
+            },
+        },
+    }
+}
+fn node(tab: Table, xs: List<Nat>) → Parsed<Expr> {
+    match uncons(xs) {
+        End => Invalid,
+        More(tag, tail) => match at_most(tag, 2) {
+            True => indexed(tag, tail),
+            False => match byte_eq(tag, 25) {
+                True => Read(ENat, tail),
+                False => match byte_eq(tag, 26) {
+                    True => Read(EZero, tail), False => compound(tag, tab, tail),
+                },
+            },
+        },
+    }
+}
+fn nodes(n, i: Nat, tab: Table, xs: List<Nat>) → Parsed<Table> {
+    match n generalizing (i, tab, xs) {
+        Zero => Read(tab, xs),
+        Succ(k) with (go) => match node(tab, xs) {
+            Invalid => Invalid,
+            Read(e, tail) => go(Succ(i), Entry(i, e, tab), tail),
+        },
+    }
+}
+
+inductive Extension { Reject, Extend(next: Nat, globals: Table, rest: List<Nat>) }
+inductive Definition { Define(ty: Expr, body: Expr) }
+fn read_def(tab: Table, xs: List<Nat>) → Parsed<Definition> {
+    match reference(tab, xs) {
+        Invalid => Invalid,
+        Read(t, tail) => match reference(tab, tail) {
+            Invalid => Invalid,
+            Read(body, flags) => match uncons(flags) {
+                End => Invalid,
+                More(flag, rest) => match at_most(flag, 1) {
+                    False => Invalid, True => Read(Define(t, body), rest),
+                },
+            },
+        },
+    }
+}
+fn definition(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
+    match read_def(tab, xs) {
+        Invalid => Reject,
+        Read(d, rest) => match d {
+            Define(t, body) => match admit(g, i, t, body) {
+                Err(_) => Reject, Ok(h) => Extend(Succ(i), h, rest),
             },
         },
     }
 }
 
+// After the zero universe arity: no parameters, one member, no indices,
+// Sort 0, two constructors, both with empty fields and result indices.
+fn enum_block(g: Table, i: Nat, xs: List<Nat>) → Extension {
+    match padding(4, xs) {
+        Invalid => Reject,
+        Read(_, members) => match field(19, members) {
+            Invalid => Reject,
+            Read(m, ctors) => match field(19, ctors) {
+                Invalid => Reject,
+                Read(c, rest) => match both(byte_eq(m, 1), byte_eq(c, 2)) {
+                    False => Reject, True => Extend(plus(i, 4), enum_signature(g, i), rest),
+                },
+            },
+        },
+    }
+}
+fn declaration(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
+    match field(2, xs) {
+        Invalid => Reject,
+        Read(tag, tail) => match byte_eq(tag, 1) {
+            True => definition(tab, g, i, tail),
+            False => match byte_eq(tag, 2) { True => enum_block(g, i, tail), False => Reject },
+        },
+    }
+}
+fn declarations(n: Nat, tab, g: Table, i: Nat, xs: List<Nat>) → Nat {
+    match n generalizing (g, i, xs) {
+        Zero => match uncons(xs) { End => 1, More(_, _) => 0 },
+        Succ(k) with (go) => match declaration(tab, g, i, xs) {
+            Reject => 0, Extend(j, h, tail) => go(h, j, tail),
+        },
+    }
+}
+fn header(xs: List<Nat>) → Parsed<Nat> {
+    match uncons(xs) {
+        End => Invalid,
+        More(a, t) => match uncons(t) {
+            End => Invalid,
+            More(b, u) => match uncons(u) {
+                End => Invalid,
+                More(c, v) => match uncons(v) {
+                    End => Invalid,
+                    More(d, rest) => match both(both(byte_eq(a, 75), byte_eq(b, 49)), both(byte_eq(c, 0), byte_eq(d, 1))) {
+                        True => field(3, rest), False => Invalid,
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn decode(finish: Table → Nat → List<Nat> → Nat, xs: List<Nat>) → Nat {
+    match header(xs) {
+        Invalid => 0,
+        Read(n, tail) => match nodes(n, 0, Vacant, tail) {
+            Invalid => 0,
+            Read(tab, ds) => match field(3, ds) {
+                Invalid => 0, Read(count, rest) => finish(tab, count, rest),
+            },
+        },
+    }
+}
 theorem wire_sort():
-    decode_expr([2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) = Read<Expr>(ESort(Lit(1))) { Refl() }
+    node(Vacant, [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) = Read<Expr>(ESort(Lit(1)), Nil) { Refl() }
 theorem wire_short():
-    decode_expr([2, 1]) = Invalid<Expr> { Refl() }
+    node(Vacant, [2, 1]) = Invalid<Expr> { Refl() }
+
+fn decode_and_check(xs: List<Nat>) → Nat {
+    decode(|tab: Table, count: Nat, rest: List<Nat>| declarations(count, tab, Vacant, 0, rest), xs)
+}
+
+// Small executable profile: one closed Nat definition built from Zero and Succ.
+fn numeral(e: Expr) → Nat {
+    match e { EZero => 1, ESucc(n) with (ih) => ih, _ => 0 }
+}
+fn nat_body(tab: Table, xs: List<Nat>) → Nat {
+    match read_def(tab, xs) {
+        Invalid => 0,
+        Read(d, rest) => match uncons(rest) {
+            More(_, _) => 0,
+            End => match d {
+                Define(t, body) => match t { ENat => numeral(body), _ => 0 },
+            },
+        },
+    }
+}
+fn nat_file(tab: Table, count: Nat, xs: List<Nat>) → Nat {
+    match field(2, xs) {
+        Invalid => 0,
+        Read(tag, tail) => match both(byte_eq(count, 1), byte_eq(tag, 1)) {
+            True => nat_body(tab, tail), False => 0,
+        },
+    }
+}
+fn check_numeral(xs: List<Nat>) → Nat { decode(nat_file, xs) }

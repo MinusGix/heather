@@ -15,10 +15,10 @@ fn selfcheck() {
     let mut module = Module::default();
     let mut decls = Vec::new();
     let counts = [
-        ("level", 20, 5),
+        ("level", 21, 5),
         ("expr", 5, 0),
-        ("check", 17, 0),
-        ("decoder", 7, 2),
+        ("check", 21, 0),
+        ("decoder", 32, 2),
         ("examples", 31, 18),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -33,6 +33,7 @@ fn selfcheck() {
     for (file, (name, count, nproofs)) in sources.into_iter().zip(counts) {
         assert_eq!(file.name, name);
         assert!(!file.text.contains("sorry"));
+        assert!(!file.text.contains("c0_high"));
         let mut ast = parse_file(&file.text);
         assert!(
             ast.errors.is_empty(),
@@ -99,6 +100,7 @@ fn selfcheck() {
         );
     }
     reader.wire_sort();
+    reader.files();
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -221,8 +223,8 @@ impl Reader<'_> {
     fn wire_sort(&self) {
         let (lhs, rhs) = self.equation("wire_sort");
         let (fun, args) = spine(lhs);
-        assert_eq!(fun, self.id("decode_expr"));
-        let mut list = args[0];
+        assert_eq!(fun, self.id("node"));
+        let mut list = args[1];
         let mut record = Vec::new();
         loop {
             let (id, fields) = spine(list);
@@ -260,4 +262,90 @@ fn spine(mut e: &Expr) -> (u32, Vec<&Expr>) {
         panic!("expected constant {e:?}")
     };
     (*id, args)
+}
+
+impl Reader<'_> {
+    fn file(&self, label: &str, bytes: &[u8], expected: bool) {
+        let native = wire::replay(bytes, wire::Limits::default()).is_ok();
+        assert_eq!(native, expected, "{label}");
+        let ctor = |name| Const(self.id(name), vec![L::zero()]).expr().app(Nat.expr());
+        let xs = bytes.iter().rev().fold(ctor("Nil"), |tail, &b| {
+            ctor("Cons").app(NatLit(b.into()).expr()).app(tail)
+        });
+        let call = Const(self.id("decode_and_check"), vec![]).expr().app(xs);
+
+        assert_eq!(self.natural(&call), u64::from(native), "{label}");
+    }
+
+    fn files(&self) {
+        use heather_k1::{IndBlock, IndDecl, CtorDecl};
+        let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
+        let c = |i| Const(i, vec![]).expr();
+        let n = Nat.expr();
+        let z = Zero.expr();
+        let v = Var(0).expr();
+        let s = Sort(L::zero()).expr();
+        let inc = def(
+            Pi(n.clone(), n.clone()).expr(),
+            Lam(n.clone(), Succ(v).expr()).expr(),
+        );
+        let use_inc = def(n.clone(), c(0).app(z.clone()));
+        let one = c(1);
+        let proof = def(
+            Id(n.clone(), one.clone(), one.clone()).expr(),
+            Refl(n.clone(), one).expr(),
+        );
+        let color = Decl::IndBlock(IndBlock {
+            univ_params: 0, params: vec![],
+            members: vec![IndDecl {
+                indices: vec![], sort: L::zero(),
+                ctors: vec![CtorDecl { fields: vec![], result_indices: vec![] }; 2],
+            }],
+        });
+        let quoted = |name| self.term(&Const(self.id(name), vec![]).expr());
+        for (label, ds, ok) in [
+            ("zero", vec![def(n.clone(), z.clone())], true),
+            ("succ", vec![def(n.clone(), Succ(z.clone()).expr())], true),
+            ("type", vec![def(s.clone(), n.clone())], true),
+            ("universe", vec![def(Sort(L::constant(1)).expr(), s.clone())], true),
+            ("increment", vec![inc.clone(), use_inc, proof], true),
+            ("enum", vec![color.clone(), def(c(0), c(2)), def(c(0), c(4))], true),
+            ("bad constructor", vec![color, def(c(0), c(3))], false),
+            ("bad succ", vec![def(n.clone(), Succ(n.clone()).expr())], false),
+            ("bad body", vec![def(n.clone(), n.clone())], false),
+            ("free variable", vec![def(n.clone(), Var(0).expr())], false),
+            ("unknown", vec![def(n.clone(), c(1))], false),
+            ("self", vec![def(n.clone(), c(0))], false),
+            ("bad argument", vec![inc, def(n.clone(), c(0).app(n.clone()))], false),
+            ("bad annotation", vec![def(z.clone(), z.clone())], false),
+            ("sort in sort", vec![def(s.clone(), s)], false),
+            ("fake K", vec![def(quoted("k_type"), quoted("fake_k"))], false),
+        ] {
+            self.file(label, &wire::encode(&ds).unwrap(), ok);
+        }
+
+        // Mutate a real file with three nodes (Nat, Zero, Succ(1)).
+        let bytes = wire::encode(&[def(n, Succ(z).expr())]).unwrap();
+        assert_eq!(&bytes[8..15], &[25, 26, 27, 1, 0, 0, 0]);
+        self.file("truncated", &bytes[..bytes.len() - 1], false);
+        for (label, offset, value) in [
+            ("magic", 0, 0),
+            ("version", 3, 2),
+            ("node tag", 10, 255),
+            ("cycle", 11, 2),
+            ("forward reference", 11, 3),
+            ("high byte", 12, 1),
+            ("declaration count", 15, 2),
+            ("declaration tag", 19, 255),
+            ("dangling body", 26, 3),
+            ("reducibility flag", 30, 2),
+        ] {
+            let mut bad = bytes.clone();
+            bad[offset] = value;
+            self.file(label, &bad, false);
+        }
+        let mut trailing = bytes;
+        trailing.push(0);
+        self.file("trailing", &trailing, false);
+    }
 }

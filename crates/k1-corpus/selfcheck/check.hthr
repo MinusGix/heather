@@ -119,10 +119,21 @@ fn step_type(m: Expr) → Expr {
     Pi(ENat, Pi(App(shift(m, 1, 0), Var(0)), App(shift(m, 2, 0), ESucc(Var(1)))))
 }
 
-fn infer(u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
+// Node IDs and global IDs are separate absolute indices. Neither is shifted.
+inductive Table { Vacant, Entry(index: Nat, value: Expr, older: Table) }
+fn find(tab: Table, i: Nat) → Result<Expr, CheckErr> {
+    match tab {
+        Vacant => Err(Unknown),
+        Entry(j, v, rest) with (previous) => match same(i, j) {
+            True => Ok(v), False => previous,
+        },
+    }
+}
+
+fn infer(globals: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
     match e generalizing (c) {
         Var(i) => lookup(c, i),
-        Const(_) => Err(Unknown),
+        Const(i) => find(globals, i),
         ESort(l) => guard(valid(l, u), ESort(next_level(l))),
         EEmpty(l) => guard(valid(l, u), ESort(l)),
         EUnit(l) => guard(valid(l, u), ESort(l)),
@@ -158,5 +169,20 @@ fn infer(u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
 
 // As in Checker::check the context and target are assumed well formed.
 fn check(u: Nat, e, t: Expr, c: Ctx) → Result<Expr, CheckErr> {
-    expect(infer(u, e, c), t, Ok(t))
+    expect(infer(Vacant, u, e, c), t, Ok(t))
+}
+
+// Admit a closed definition only after checking its annotation and body
+// against the preceding signature. Conversion treats globals as opaque.
+fn admit(g: Table, i: Nat, t, body: Expr) → Result<Table, CheckErr> {
+    match sorted(infer(g, 0, t, Closed), expect(infer(g, 0, body, Closed), t, Ok(t))) {
+        Err(e) => Err(e),
+        Ok(a) => Ok(Entry(i, a, g)),
+    }
+}
+
+// One non-indexed family in Sort 0 with two nullary constructors.
+// The polymorphic recursor occupies i+3 but cannot be used monomorphically.
+fn enum_signature(g: Table, i: Nat) → Table {
+    Entry(plus(i, 2), Const(i), Entry(Succ(i), Const(i), Entry(i, ESort(Lit(0)), g)))
 }
