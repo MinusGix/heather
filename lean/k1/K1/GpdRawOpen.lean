@@ -123,14 +123,9 @@ private theorem goalCode (n : Nat) : Decodes n kGoal goalTree :=
   .id (.id (.dark .var) trivial) (.inl ⟨trivial,
     ⟨_,_,.done (by intro _ s; cases s)⟩,⟨_,_,.done (by intro _ s; cases s)⟩⟩)
 
-/-- Sort conversion to the loop goal forces the identity head and both
-endpoint computations, without requiring typing of any reduct. -/
-theorem loop_conversion {T u} (c : Conv bare loops.raw (.Sort u) T kGoal) :
+private theorem goal_heads {n T} (l : Decodes n T goalTree) :
     ∃ A x y B a b, Whnf bare T (.Id A x y) ∧ Whnf bare A (.Id B a b) ∧
       Whnf bare x (.Var 0) ∧ path y := by
-  obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv c).agree fitsOpen)
-  rw [inst_openLoop] at l r
-  cases unique (goalCode 0) r
   obtain ⟨A,x,y,D,w,e,d⟩ := idHead l (by rintro ⟨_,h,_⟩; contradiction)
   have p : path (.Refl (.Var 2) (.Var 1)) := ⟨_,_,.done (by intro _ s; cases s)⟩
   obtain ⟨a,b⟩ := identEndpoints (B := pathTree) (z := .Var 0)
@@ -146,6 +141,16 @@ theorem loop_conversion {T u} (c : Conv bare loops.raw (.Sort u) T kGoal) :
   · rcases b with ⟨_,h,_⟩|⟨_,h,_⟩
     · exact h
     · exact (h.noPath p).elim
+
+/-- Sort conversion to the loop goal forces the identity head and both
+endpoint computations, without requiring typing of any reduct. -/
+theorem loop_conversion {T u} (c : Conv bare loops.raw (.Sort u) T kGoal) :
+    ∃ A x y B a b, Whnf bare T (.Id A x y) ∧ Whnf bare A (.Id B a b) ∧
+      Whnf bare x (.Var 0) ∧ path y := by
+  obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv c).agree fitsOpen)
+  rw [inst_openLoop] at l r
+  cases unique (goalCode 0) r
+  exact goal_heads l
 
 /-- A root J must expose both identity constructors in its applied motive.
 No final conversion can hide a stuck computation in either endpoint. -/
@@ -174,5 +179,115 @@ theorem no_frozen_trace_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = n
     obtain ⟨g,t,k⟩ := loop_frozen h
     exact law f g h t k
   · exact fun law f _ h => (law f h).elim
+
+private theorem fixed {ρ : Env} {i} (e : ∀ j, j < i → ρ j = .Var j) (t : Expr)
+    (d : Nat) (h : t.Scoped (d+i)) : inst ρ t d = t := by
+  unfold inst
+  induction t generalizing d <;>
+    simp only [Expr.mapVars, Expr.Scoped, Nat.add_right_comm _ i 1] at * <;>
+    first | rfl | simp_all
+  case Var j =>
+    intro h
+    rw [e _ (by omega)]
+    simp [Expr.shift,Expr.mapVars,show j-d+d = j by omega]
+
+private theorem map_trace {t z} (w : Whnf bare t z) (ρ : Env)
+    (stop : ∀ a, ¬ Step bare (inst ρ z) a) :
+    Whnf bare (inst ρ t) (inst ρ z) := by
+  induction w with
+  | done => exact .done stop
+  | more s _ ih => exact .more (inst_step (fun _ => rfl) ρ s) (ih stop)
+
+private theorem trace_code {n t z R} (w : Whnf bare t z) (d : Decodes n t R) :
+    Decodes n z R := by
+  induction w with
+  | done => exact d
+  | more s _ ih => exact ih ((Code.after s).mp d)
+
+/-- If the motive at a fresh stuck J still exhibits the two distinct
+heads, the branch cannot compute to reflexivity. The fresh variable can
+be released without changing the motive, the endpoint or the loop. -/
+private theorem fresh_branch {m x b i n D}
+    (mx : max m.looseBvars x.looseBvars < i)
+    (d : Decodes n (.App (.App m x) (.J .Nat (.Refl .Nat .Zero) (.Var i))) goalTree)
+    (base : Decodes n (.App (.App m x) (.J .Nat (.Refl .Nat .Zero) (.Refl .Nat .Zero))) D)
+    (z : D [] b b) : ¬ path b := by
+  let ρ : Env := fun j => if j = i then .Refl .Nat .Zero else .Var j
+  have fix : ∀ j, j < i → ρ j = .Var j := fun j h => if_neg (Nat.ne_of_lt h)
+  have same (t : Expr) (h : t.looseBvars < i) : inst ρ t = t :=
+    fixed fix t 0 ((Expr.looseBvars_sound ..).mp (by omega))
+  obtain ⟨T,l,r,B,a,c,w,v,u,C,y,p⟩ := goal_heads d
+  have w' := map_trace w ρ (by intro _ s; cases s)
+  change Whnf bare (.App (.App (inst ρ m) (inst ρ x))
+    (.J .Nat (.Refl .Nat .Zero) (inst ρ (.Var i)))) _ at w'
+  rw [same m (by omega),same x (by omega),Raw.inst_var,show ρ i = .Refl .Nat .Zero by simp [ρ]] at w'
+  have v' := map_trace v ρ (by intro _ s; cases s)
+  have u' := map_trace u ρ (by rw [Raw.inst_var,fix 0 (by omega)]; intro _ s; cases s)
+  rw [Raw.inst_var,fix 0 (by omega)] at u'
+  have p' : path (inst ρ r) := ⟨_,_,map_trace p ρ (by intro _ s; cases s)⟩
+  have out := trace_code w' base
+  change Decodes _ (.Id (inst ρ T) (inst ρ l) (inst ρ r)) _ at out
+  cases out with
+  | dark h => cases h
+  | step s => cases s
+  | id t =>
+    have inner := trace_code v' t
+    change Decodes _ (.Id _ _ _) _ at inner
+    cases inner with
+    | dark h => cases h
+    | step s => cases s
+    | id =>
+      intro pb
+      rcases z with ⟨h,_⟩|⟨q,_⟩
+      · rcases h with ⟨_,q,_⟩|⟨_,q,_⟩
+        · exact Neutral.noPath ⟨_,u',.var⟩ q
+        · exact q.noPath p'
+      · exact q.noPath pb
+
+/-- A based J on a loop with a nonvariable neutral scrutinee cannot
+finish the computation by returning a branch that exposes reflexivity.
+The endpoint is the same expression at both ends of the input type. -/
+theorem loop_no_neutral_branch {p A x H m b u v}
+    (t : HasType bare loops.raw p (.Id A x x))
+    (j : JScope loops.raw A x H)
+    (mty : HasType bare H (fresh (fresh m)) (.Sort v))
+    (bt : HasType bare loops.raw b (.App (.App m x) (.Refl A x)))
+    (c : Conv bare loops.raw (.Sort u) (.App (.App m x) p) kGoal)
+    (np : Neutral p) (nv : NoVar p) : ¬ path b := by
+  obtain ⟨n,w⟩ := fundamental t 1
+  obtain ⟨_,d,_,_⟩ := w fitsOpen
+  rw [inst_openLoop] at d
+  cases d with
+  | dark h => cases h
+  | step s => cases s
+  | id a xx =>
+    let i := max m.looseBvars x.looseBvars + 1
+    let q := Expr.J .Nat (.Refl .Nat .Zero) (.Var i)
+    let r := Expr.J .Nat (.Refl .Nat .Zero) (.Refl .Nat .Zero)
+    have applyM {l k} (e : At n (.Id A x x) (.Id A x x) l k) :
+        universeRel (rank v) (.App (.App m x) l) (.App (.App m x) k) := by
+      rw [← inst_openLoop A,← inst_openLoop x] at e
+      have h := motive (y := inst openLoop x) (z := inst openLoop x) j
+        (fundamental mty) fitsOpen e
+      rwa [inst_openLoop,inst_openLoop] at h
+    have qh : Head q := .j .var
+    have nq : NoVar q := by
+      intro k s
+      have bad := whnf_unique (.done qh.stop) s
+      contradiction
+    obtain ⟨_,dp,dq⟩ := universe_iff.mp (applyM (l := p) (k := q)
+      ⟨_,.id a xx,.id a xx,.inr ⟨np,qh.neutral,fun k => iff_of_false (nv k) (nq k)⟩⟩)
+    obtain ⟨_,dc,dg⟩ := universe_iff.mp ((fundamentalConv c).agree fitsOpen)
+    rw [inst_openLoop] at dc dg
+    cases unique (goalCode 0) dg
+    cases unique dc dp
+    have rp : path r := ⟨_,_,.more .j (.done (by intro _ s; cases s))⟩
+    obtain ⟨_,db,dr⟩ := universe_iff.mp (applyM (l := .Refl A x) (k := r)
+      ⟨_,.id a xx,.id a xx,.inl ⟨xx,⟨_,_,.done (by intro _ s; cases s)⟩,rp⟩⟩)
+    obtain ⟨_,s⟩ := fundamental bt 1
+    obtain ⟨_,e,_,z⟩ := s fitsOpen
+    rw [inst_openLoop] at e z
+    cases unique db e
+    exact fresh_branch (Nat.lt_succ_self _) dq dr z
 
 end K1.GpdRaw

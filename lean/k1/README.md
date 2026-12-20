@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 42 modules
-use only Lean and Std. The audit lists all 747 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 43 modules
+use only Lean and Std. The audit lists all 757 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -24,10 +24,11 @@ lake clean && lake build
   echo 'import K1.GpdRawCoherence'
   echo 'import K1.GpdRawMain'
   echo 'import K1.GpdRawOpen'
+  echo 'import K1.GpdRawRelease'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -52,6 +53,7 @@ import K1.GpdRawInterp
 import K1.GpdRawCoherence
 import K1.GpdRawMain
 import K1.GpdRawOpen
+import K1.GpdRawRelease
 import K1.CheckSound
 open Lean
 set_option maxHeartbeats 0
@@ -90,10 +92,12 @@ reduces both closed refutations to preservation of parallel arrows over free typ
 a necessary and sufficient test in the single three-slot loop context.
 [Open conversion](#open-conversion) rules out a change from reflexivity
 and shows that every candidate must reduce to a frozen J.
+[The final J contraction](#the-final-j-contraction) isolates a single
+remaining condition along the computation after erasing the loop.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 747 public theorems are checked without admitted proofs or project axioms.
+All 757 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -101,13 +105,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 636 | 235 | 13 | 134 | 89 | 92 | 19 |
+| `propext`, `Quot.sound` | 646 | 235 | 13 | 134 | 89 | 102 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 747 | 296 | 26 | 135 | 90 | 92 | 23 |
+| Total | 757 | 296 | 26 | 135 | 90 | 102 | 23 |
+
+The 757-theorem audit includes ten additional public GpdRaw theorems,
+including two previously private helpers. All ten use exactly `propext`
+and `Quot.sound`. The all-declaration audit covers 9,421 declarations
+in 43 modules, including 6,127 in Gpd*, Raw* and Nominal. None of those
+6,127 depends on choice.
 
 The 747-theorem audit adds 90 RawOpen and six GpdRaw theorems.
 `RawOpen.domain` uses only `Quot.sound`. The other 95 use exactly
-`propext` and `Quot.sound`. The all-declaration audit covers 9,359
+`propext` and `Quot.sound`. That audit covered 9,359
 declarations in 42 modules, including 6,065 in Gpd*, Raw* and Nominal.
 None of these 6,065 depends on choice.
 
@@ -2253,6 +2263,52 @@ exclude a frozen trace starting at a typed candidate. If the trace
 preserves typing, its endpoint gives the stuck case. A failure of
 preservation can occur earlier. The interpretation permits a neutral
 at the goal, so the trace theorem alone cannot discharge either case.
+
+The theorem `loop_no_neutral_branch` excludes one way a root J could
+return reflexivity. Suppose the scrutinee has type `Id A x x`, it is
+neutral with no variable head, and the applied motive converts to
+`kGoal`. Then the branch cannot reduce to reflexivity. To see this,
+replace the scrutinee by a J stuck on a fresh variable. The two are
+related, so the applied motive still exposes the two identity heads,
+variable 0 and reflexivity. Substitute reflexivity for the fresh
+variable. This preserves those four computations and leaves the motive
+and x unchanged. The substituted J now computes to reflexivity, so the
+motive interprets the branch at a type with incompatible endpoints.
+The argument requires a nonvariable neutral because the open relation
+distinguishes each variable head.
+
+### The final J contraction
+
+`GpdRawRelease` follows the finite trace from `double_path` one step
+at a time. Each step either reflects to an ordinary open step or forces
+a J on variable 0. In the latter case `Release` replaces just that J
+by its branch inside the forcing context. Erasing the loop turns this
+operation into one ordinary step. Other occurrences of the variable
+stay open. Each earlier release must still lead to a frozen J.
+After the last release ordinary steps alone expose reflexivity, and
+its argument also has an open weak-head result.
+
+```lean
+theorem loop_last_release {f} (h : HasType bare loops.raw f kGoal) : LastRelease f
+
+theorem no_last_release_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
+    (∀ f, HasType bare loops.raw f kGoal → ¬ LastRelease f) ↔
+      (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema)
+```
+
+This reduction uses typing only at the initial term. `loop_step`
+preserves the open interpretation across ordinary computation. It gives
+no syntactic subject reduction theorem. The remaining problem is to
+exclude the final release **from a typed start**, including when the
+forcing context is nonempty or earlier releases occurred.
+
+`release_counterexample` checks why replacing typing by the open
+interpretation loses essential information. The raw expression
+`J Nat (Refl Nat (Refl Nat Zero)) (Var 0)` satisfies the open goal
+relation and the erased double-path test. Releasing the slot immediately
+produces reflexivity and violates the open relation. The example makes
+no typing claim. A proof using this route needs an invariant of typed
+derivations that survives earlier releases and constrains the final branch.
 
 ### Remaining work on independence
 
