@@ -95,7 +95,7 @@ fn single(rows: &mut Vec<Row>, n: usize) {
 
 // Wire has no standalone expression codec. Use a one-axiom envelope for
 // each expression so types and bodies can be decoded independently.
-fn pack(decls: &[Decl]) -> Vec<u8> {
+pub(super) fn pack(decls: &[Decl]) -> Vec<u8> {
     let expr = |univ_params, ty| wire::encode(&[Decl::Axiom { univ_params, ty }]).unwrap();
     let parts: Vec<_> = decls
         .iter()
