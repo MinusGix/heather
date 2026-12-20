@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 775 explicitly named public theorems.
+use only Lean and Std. The audit lists all 785 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -97,12 +97,13 @@ remaining condition along the computation after erasing the loop.
 [Consecutive root releases](#consecutive-root-releases) cannot finish
 that computation on their own.
 [Descent through forcing frames](#descent-through-forcing-frames) reduces
-the conditional exclusion to a minimal tested term with an ordinary step
-or one of four outer frames.
+the conditional exclusion to a minimal tested term satisfying `Critical`.
+It rules out both pair projection redexes and identifies where typing
+must fail along a frozen spine.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 775 public theorems are checked without admitted proofs or project axioms.
+All 785 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -110,11 +111,18 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 664 | 235 | 13 | 134 | 89 | 120 | 19 |
+| `propext`, `Quot.sound` | 674 | 235 | 13 | 134 | 89 | 130 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 775 | 296 | 26 | 135 | 90 | 120 | 23 |
+| Total | 785 | 296 | 26 | 135 | 90 | 130 | 23 |
 
-The 775-theorem audit adds nine GpdRaw theorems on forcing frames and
+The 785-theorem audit adds ten public GpdRaw theorems, including the
+previously private `directTest`. All ten use exactly `propext` and
+`Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
+All 9,601 declarations in 43 modules passed the check for admitted
+proofs. The kernel-safe audit found zero project axioms. None of the
+6,307 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
+
+The 775-theorem audit added nine GpdRaw theorems on forcing frames and
 branch descent. Each uses exactly `propext` and `Quot.sound`. The clean
 Lean 4.19.0 build emitted zero warnings. All 9,536 declarations across
 43 modules passed the check for admitted proofs, and the kernel-safe
@@ -218,6 +226,8 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw | `loop_no_slot_chain`, `loop_no_slot_branch`, `release_counterexample_untyped`, `loop_remaining` |
 | K1.GpdRaw | `inert_progress`, `natBranch`, `pathBranch`, `testedDoublePath`, `testedHead` |
 | K1.GpdRaw | `testedLastRelease`, `Release.spine`, `testedDescent`, `exclude_of_no_obstruction` |
+| K1.GpdRaw | `directTest`, `testedNat`, `pairTests`, `noTestSquash`, `noTestEmpty`, `jCases` |
+| K1.GpdRaw | `Obstruction.critical`, `Release.smaller`, `Obstruction.boundary`, `exclude_of_no_critical` |
 | K1.Gpd.Interp.Test.Spine | `zeroLevels` |
 | K1.GpdRaw.Comparison | `extend_trans`, `extend_depJ`, `elimJ` |
 | K1.GpdRaw.Frame | `transport_obstruction`, `convertJ_trans`, `changeJ_raw` |
@@ -2430,17 +2440,55 @@ nonvariable neutral path there. Substitution releases that fresh J while
 leaving the ambient loop untouched. In both proofs the new decoding
 supplies the inner endpoint relation required by the test.
 
-**Open obligation.** Exclude `Obstruction f T`. It carries typing,
-`LoopTest T`, `LastRelease f` and `MinimalTest f`. Either there is an
-ordinary step, or the term has a typed forcing spine with outermost
-`App`, `Fst`, `Snd` or a J whose input typing has unrelated endpoints.
-The minimality argument uses induction and requires no choice of a least
-witness. It gives a sufficient condition for exclusion. It does not
-assert that the selected branch is reachable from the original term.
-For ordinary steps, `loop_step` alone supplies no typing derivation for
-the reduct. For projections and application, the next problem is to
-transport the test through the pair or function type when the released
-branch has a different type.
+An `Obstruction f T` carries typing, `LoopTest T`, `LastRelease f` and
+`MinimalTest f`. Either there is an ordinary step, or the term has a
+typed frozen spine with outermost `App`, `Fst`, `Snd` or a J whose
+input typing has unrelated endpoints.
+
+**Ordinary steps.** `Obstruction.critical` gives the following restrictions
+on a minimal tested term, including when its first step is ordinary.
+
+| Outer form | What remains possible |
+| --- | --- |
+| `App` | For ordinary application, no smaller function has the demanded Pi type. Binder application (`freshApp`) remains separate. |
+| `Fst` | The input cannot be a pair. No smaller term has the demanded Sigma type. |
+| `Snd` | The input cannot be a pair. A smaller term at the demanded Sigma type must fail the test on its new fiber. |
+| `J` | The path is neutral under the loop substitution. A nonvariable head requires unrelated endpoints. The input identity itself cannot pass the test. |
+| `ElimNat` | The target denotes a successor in the open interpretation. Its predecessor may be unknown. |
+
+`pairTests` handles conversion of both the pair annotation and the type
+used by the projection. For the second projection, stability under the
+first projection step identifies the fiber at `Fst (Pair P a b)` with
+the fiber at `a`. Thus a projection redex gives a strictly smaller typed
+component passing the test. Similarly, `testedNat` transfers the test to
+the base case for zero and unknown targets, and `jCases` rules out paths
+computing to reflexivity. The direct result types of `ElimSquash` and
+`UnsquashEmpty` cannot pass the test even after conversion.
+
+**Frozen frames.** Every release strictly decreases size
+(`Release.smaller`). If its result had the original tested type, minimality
+would give a contradiction. `Obstruction.boundary` follows this failure
+of typing through any sequence of applications and first projections,
+reusing each final conversion. At the slot, the typed branch cannot have
+the demanded type. At the first dependent frame (`Snd`, `J` or
+`ElimNat`), if the released input has the required type, the new result
+type must fail `TypeMatch` against the parent's demand. The original
+match and the typed input spine are recorded in `ReleaseBoundary`.
+
+**Open obligation.** The exact sufficient lemma for
+`exclude_of_no_critical` in `K1.GpdRaw` is
+
+```lean
+∀ f T, Obstruction f T → Critical f →
+  (∀ g, Release f g → ReleaseBoundary f g T) → False
+```
+
+For an ordinary step the release premise is vacuous because a frozen
+term cannot step. In particular, beta substitution can increase size,
+and `loop_step` gives no typing derivation for the reduct. For a frozen
+term the remaining problem is to transfer the test across a change of
+branch type or a dependent result type, including J with unrelated
+endpoints. The evidence above does not yet prove `no_last_release`.
 
 ### Remaining work on independence
 
