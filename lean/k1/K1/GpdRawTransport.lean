@@ -117,3 +117,229 @@ theorem exclude_both_of_transportSound {D : Signature} (law : TransportSound)
     (arrowSound_iff_parallel.mpr (parallel_iff_transport.mpr law)) ng
 
 end K1.GpdRaw
+
+namespace K1.GpdRaw
+
+open Gpd Raw Space Gpd.Interp.Test Gpd.Interp.Test.Spine
+
+universe u v w
+variable {G : Groupoid.{u}} {X Y Z : Display.{u,v} G}
+
+/-- A strict change of family. Both directions act on arrows, and
+the computational relation is unchanged on the nose. -/
+structure Comparison (X Y : Display.{u,v} G) where
+  toMap : X.fam.Hom Y.fam
+  fromMap : Y.fam.Hom X.fam
+  left : toMap.comp fromMap = GpdFam.Hom.id _
+  right : fromMap.comp toMap = GpdFam.Hom.id _
+  rel : ∀ x i, X.rel x i = Y.rel x ((toMap.app x).obj i)
+
+namespace Comparison
+
+def refl (X : Display G) : Comparison X X :=
+  ⟨.id _,.id _,rfl,rfl,fun _ _ => rfl⟩
+
+def symm (e : Comparison X Y) : Comparison Y X where
+  toMap := e.fromMap
+  fromMap := e.toMap
+  left := e.right
+  right := e.left
+  rel x i := by
+    rw [e.rel]
+    exact congrArg (Y.rel x) (congrArg (fun h => (h.app x).obj i) e.right).symm
+
+def trans (e : Comparison X Y) (d : Comparison Y Z) : Comparison X Z where
+  toMap := e.toMap.comp d.toMap
+  fromMap := d.fromMap.comp e.fromMap
+  left := by
+    rw [GpdFam.Hom.assoc, ← GpdFam.Hom.assoc d.toMap, d.left]
+    exact e.left
+  right := by
+    rw [GpdFam.Hom.assoc, ← GpdFam.Hom.assoc e.fromMap, e.right]
+    exact d.right
+  rel x i := (e.rel x i).trans (d.rel x _)
+
+private def ofEq (h : X = Y) : Comparison X Y := h ▸ refl X
+
+private theorem ofEq_trans (d : X = Y) (e : Y = Z) :
+    (ofEq d).trans (ofEq e) = ofEq (d.trans e) := by
+  cases d
+  cases e
+  rfl
+
+def subst (e : Comparison X Y) {H : Groupoid.{w}} (F : H ⥤ G) :
+    Comparison (X.subst F) (Y.subst F) where
+  toMap := e.toMap.reindex F
+  fromMap := e.fromMap.reindex F
+  left := congrArg (fun h => h.reindex F) e.left
+  right := congrArg (fun h => h.reindex F) e.right
+  rel x := e.rel (F.obj x)
+
+def push (e : Comparison X Y) (s : X.Term) : Y.Term where
+  sec := e.toMap.push s.sec
+  raw := s.raw
+  resp := fun {x _} p => by
+    change Y.rel x ((e.toMap.app x).obj _) _ _
+    rw [← e.rel]
+    exact s.resp p
+
+variable {A : GpdFam.{u,0} G} {a : A.Section}
+  {M N : Display.{u,v} (A.Id a).ext}
+
+/-- The comparison of the reflexivity branches determines a comparison
+of the full motives. No equality of the two fibre assignments is required. -/
+def extend (e : Comparison (M.subst (A.introId a)) (N.subst (A.introId a))) :
+    Comparison M N where
+  toMap := A.extendComparison a M.fam N.fam e.toMap
+  fromMap := A.extendComparison a N.fam M.fam e.fromMap
+  left := A.comparison_inverse a M.fam N.fam _ _ e.left
+  right := A.comparison_inverse a N.fam M.fam _ _ e.right
+  rel t i := by
+    let r := (A.Id a).ext.symm (A.ray a t)
+    let j := (M.fam.transport r).obj i
+    let k := (e.toMap.app t.1.1).obj j
+    exact (M.along r ((M.fam.fibre _).refl j)).trans
+      ((e.rel t.1.1 j).trans (N.along (A.ray a t) ((N.fam.fibre _).refl _ :
+        (N.fam.fibre t).Id ((N.fam.transport (A.ray a t)).obj k) _)))
+
+private theorem extend_comp {L : Display.{u,v} (A.Id a).ext}
+    (e : Comparison (M.subst (A.introId a)) (N.subst (A.introId a)))
+    (d : Comparison (N.subst (A.introId a)) (L.subst (A.introId a))) :
+    ((extend (M := M) (N := N) e).trans (extend (M := N) (N := L) d)).toMap =
+      (extend (M := M) (N := L) (e.trans d)).toMap := by
+  let h := (A.extendComparison a M.fam N.fam e.toMap).comp
+    (A.extendComparison a N.fam L.fam d.toMap)
+  have r : h.reindex (A.introId a) = e.toMap.comp d.toMap := by
+    unfold h
+    rw [GpdFam.Hom.map_comp, A.comparison_refl, A.comparison_refl]
+  exact (A.comparison_unique a M.fam L.fam h).symm.trans
+    (congrArg (A.extendComparison a M.fam L.fam) r)
+
+theorem extend_trans {L : Display.{u,v} (A.Id a).ext}
+    (e : Comparison (M.subst (A.introId a)) (N.subst (A.introId a)))
+    (d : Comparison (N.subst (A.introId a)) (L.subst (A.introId a))) :
+    (extend (M := M) (N := N) e).trans (extend (M := N) (N := L) d) =
+      extend (M := M) (N := L) (e.trans d) := by
+  have ext {X Y : Display.{u,v} (A.Id a).ext} {f g : Comparison X Y}
+      (h : f.toMap = g.toMap) (k : f.fromMap = g.fromMap) : f = g := by
+    cases f
+    cases g
+    congr
+  exact ext (extend_comp (M := M) (N := N) (L := L) e d)
+    (extend_comp (M := L) (N := N) (L := M) d.symm e.symm)
+
+theorem extend_depJ (e : Comparison (M.subst (A.introId a)) (N.subst (A.introId a)))
+    (c : (M.subst (A.introId a)).Term) :
+    (extend (M := M) (N := N) e).toMap.push (A.depJ a M.fam c.sec) =
+      A.depJ a N.fam (e.push c).sec := by
+  rw [A.depJ_natural]
+  change A.depJ a N.fam (((A.extendComparison a M.fam N.fam e.toMap).reindex
+    (A.introId a)).push c.sec) = _
+  rw [A.comparison_refl]
+  rfl
+
+end Comparison
+
+/-- Raw conversion supplies the PER part of an independently constructed
+semantic isomorphism, including for families with different fibres. -/
+def Frame.compare {Γ : Ctx} (ρ : Frame Γ G) {T U : Expr} {l : Level}
+    (t : HasType bare Γ T (.Sort l)) (s : HasType bare Γ U (.Sort l))
+    (c : Conv bare Γ (.Sort l) T U) {A B : GpdFam.{u,v} G}
+    (h : A.Hom B) (k : B.Hom A) (d : h.comp k = .id _) (e : k.comp h = .id _) :
+    Comparison (ρ.decorate t A) (ρ.decorate s B) :=
+  ⟨h,k,d,e,fun x _ => congrFun (ρ.agree c (G.refl x)) []⟩
+
+/-- Only the reflexivity restrictions of the two semantic families
+need agree strictly. The raw trees agree by conversion. -/
+def Frame.compareJ {Γ : Ctx} {A : GpdFam.{u,0} G} {a : A.Section}
+    (ρ : Frame Γ (A.Id a).ext) {T U : Expr} {l : Level}
+    (t : HasType bare Γ T (.Sort l)) (s : HasType bare Γ U (.Sort l))
+    (c : Conv bare Γ (.Sort l) T U) {M N : GpdFam.{u,v} (A.Id a).ext}
+    (h : M.reindex (A.introId a) = N.reindex (A.introId a)) :
+    Comparison (ρ.decorate t M) (ρ.decorate s N) := by
+  apply Comparison.extend
+  have e : (ρ.decorate t M).subst (A.introId a) = (ρ.decorate s N).subst (A.introId a) := by
+    rw [ρ.convert t s c M]
+    change (ρ.subst (A.introId a)).decorate s (M.reindex (A.introId a)) = _
+    rw [h]
+    rfl
+  exact Comparison.ofEq e
+
+/-- Change the motive of an actual elimination. The result preserves
+the section, its chosen naturality arrows, and the raw J expression. -/
+theorem Comparison.elimJ {D : Display.{u,0} G} (a b : D.Term)
+    {M N : Display.{u,v} (D.fam.Id a.sec).ext}
+    (e : Comparison (M.subst (D.fam.introId a.sec)) (N.subst (D.fam.introId a.sec)))
+    (c : (M.subst (D.fam.introId a.sec)).Term) (p : (Display.idTy a b).Term)
+    (m : G.Obj → Expr) :
+    ((e.extend (M := M) (N := N)).subst (Display.atPath a b p)).push
+        (Display.elimJ a b M c p m) =
+      Display.elimJ a b N (e.push c) p m := by
+  have h := congrArg (fun s => GpdFam.Section.reindex s (Display.atPath a b p))
+    (e.extend_depJ (M := M) (N := N) c)
+  unfold Comparison.push Display.elimJ
+  congr 1
+
+open BZ2
+
+/-- Even reflexive conversion and identical semantic fibres do not
+justify an arbitrary choice of transport. A constant action cannot be
+isomorphic over B to the swap action on its two paths. -/
+theorem Frame.transport_obstruction {Γ : Ctx} (ρ : Frame Γ B) {T : Expr} {l : Level}
+    (t : HasType bare Γ T (.Sort l)) :
+    let C := GpdFam.constFam B (P.fibre b)
+    (∀ x, P.fibre x = C.fibre x) ∧ Conv bare Γ (.Sort l) T T ∧
+      ¬ Nonempty (Comparison (ρ.decorate t P) (ρ.decorate t C)) := by
+  refine ⟨fun _ => rfl,.nil t,?_⟩
+  rintro ⟨e⟩
+  have h : (e.toMap.app b).obj loop = (e.toMap.app b).obj BZ2.refl :=
+    congrArg (fun f => f.obj BZ2.refl) (e.toMap.natural loop)
+  have inv (i : B.Id b b) : (e.fromMap.app b).obj ((e.toMap.app b).obj i) = i :=
+    congrArg (fun f => (f.app b).obj i) e.left
+  exact loop_ne_refl ((inv loop).symm.trans
+    ((congrArg (e.fromMap.app b).obj h).trans (inv _)))
+
+namespace Frame
+
+variable {Γ : Ctx} {A : GpdFam.{u,0} G} {a : A.Section}
+  (ρ : Frame Γ (A.Id a).ext) {l : Level}
+  (F : ∀ T, HasType bare Γ T (.Sort l) → GpdFam.{u,v} (A.Id a).ext)
+  (step : ∀ {T U} (t : HasType bare Γ T (.Sort l)) (s : HasType bare Γ U (.Sort l)),
+    Edge bare Γ (.Sort l) T U →
+    (F T t).reindex (A.introId a) = (F U s).reindex (A.introId a))
+  {T U f : Expr}
+
+/-- In a path telescope the semantic action of a conversion can be
+constructed from edge agreement just on the reflexivity restriction.
+Proof irrelevance makes this independent of the chosen conversion path. -/
+def convertJ (c : Conv bare Γ (.Sort l) T U) :
+    Comparison (ρ.decorate c.left (F T c.left)) (ρ.decorate c.right (F U c.right)) :=
+  ρ.compareJ c.left c.right c
+    (c.invariant (fun V v => (F V v).reindex (A.introId a)) step)
+
+/-- Acting in two stages agrees with the comparison for the composite,
+including the inverse and the action on arrows. -/
+theorem convertJ_trans {V : Expr} (c : Conv bare Γ (.Sort l) T U)
+    (d : Conv bare Γ (.Sort l) U V) :
+    (ρ.convertJ F step c).trans (ρ.convertJ F step d) = ρ.convertJ F step (c.trans d) := by
+  unfold convertJ compareJ
+  rw [Comparison.extend_trans, Comparison.ofEq_trans]
+
+/-- Interpret the final change of type given a section for the direct
+judgment. The same raw representative realizes the converted section. -/
+def changeJ (d : Direct bare Γ f T) (c : Conv bare Γ (.Sort l) T U)
+    (s : (F T c.left).Section) : (ρ.decorate c.right (F U c.right)).Term :=
+  (ρ.convertJ F step c).push (ρ.term c.left _ (.direct d) s)
+
+theorem changeJ_raw (d : Direct bare Γ f T) (c : Conv bare Γ (.Sort l) T U)
+    (s : (F T c.left).Section) (x : (A.Id a).ext.Obj) :
+    (ρ.changeJ F step d c s).raw x = inst (ρ.env x) f := rfl
+
+end Frame
+
+theorem exclude_both_of_probeSound {D : Signature} (law : ProbeSound)
+    (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  exclude_both_of_transportSound (transport_iff_probe.mpr law) ng
+
+end K1.GpdRaw

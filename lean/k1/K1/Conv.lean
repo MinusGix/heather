@@ -116,6 +116,25 @@ theorem left (h : Conv D G A a b) : HasType D G a A := by
 theorem right (h : Conv D G A a b) : HasType D G b A := by
   apply pathInd (P := fun H t _ r => HasType D H r t) _ _ _ h <;> intros <;> assumption
 
+/-- An interpretation indexed by typing evidence need only agree on
+edges whose two endpoints are typed at the common type. -/
+theorem invariant {α : Sort _} (h : Conv D G A a b)
+    (F : ∀ x, HasType D G x A → α)
+    (step : ∀ {x y} (l : HasType D G x A) (r : HasType D G y A),
+      Edge D G A x y → F x l = F y r) :
+    F a h.left = F b h.right := by
+  refine pathInd (P := fun H t x y =>
+    ∀ (f : ∀ z, HasType D H z t → α),
+      (∀ {i j} (l : HasType D H i t) (r : HasType D H j t),
+        Edge D H t i j → f i l = f j r) →
+      ∀ (l : HasType D H x t) (r : HasType D H y t), f x l = f y r)
+    ?_ ?_ ?_ h F step h.left h.right
+  · intro _ _ _ _ _ _ _ _; rfl
+  · intro _ _ _ _ _ l e c ih f d _ r
+    exact (d l c.left e).trans (ih f d c.left r)
+  · intro _ _ _ _ _ l e c ih f d _ r
+    exact (d c.left l e).symm.trans (ih f d c.left r)
+
 theorem refl (ha : HasType D G a A) : Conv D G A a a := .nil ha
 
 theorem trans (h : Conv D G A a b) (k : Conv D G A b c) : Conv D G A a c := by
