@@ -8,7 +8,7 @@ impl Module {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
 
-    fn lookup(&self, name: &str) -> Option<u32> {
+    pub(super) fn lookup(&self, name: &str) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(parent) = scope.strip_suffix("::") {
             if let Some(id) = self.names.get(&format!("{scope}{name}")) {
@@ -120,7 +120,7 @@ impl Elab<'_, '_> {
                         && let Some(f) = self.module.families.get(&id)
                         && args.iter().filter_map(|a| a.kind.name).any(|n| {
                             let key = self.ast[n.kind];
-                            f.projections.iter().any(|s| s == key) && !f.params.iter().any(|s| s == key)
+                            f.selects_field(key, types.len())
                         })
                     {
                         id = f.constructor()?;
@@ -156,7 +156,7 @@ impl Elab<'_, '_> {
                 && let Sort(level) = self.a.get(sort)
                 && let Pi(dom, _) = self.a.get(body)
                 && self.a.get(dom) == Var(0)
-                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.name(*h) == Some("Refl"))
+                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.unbound(*h, "Refl"))
             {
                 let (v, ty) = self.infer(first.kind.value, d)?;
                 if level != 0 {

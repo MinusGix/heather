@@ -449,12 +449,12 @@ impl Elab<'_, '_> {
                 let y = self.check(xs[1], b, d + 1)?;
                 return self.a.put(Pair(t, x, y));
             }
-            X::Call(h, args) if args.is_empty() && self.name(*h) == Some("SRefl") => {
+            X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
                 return self.a.put(SRefl(a, x));
             }
-            X::Call(h, args) if args.is_empty() && self.name(*h) == Some("Refl") => {
+            X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let Id(a, x, _) = self.a.get(goal) else {
                     return Err("expected equality".into());
@@ -663,6 +663,15 @@ impl Elab<'_, '_> {
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
     }
+    fn unbound(&self, i: Index, name: &str) -> bool {
+        let X::Path(path) = &self.ast[i].kind else { return false };
+        let [head] = path.as_slice() else { return false };
+        self.ast[head.kind] == name && self.local(head.kind).is_none()
+            && !self.lets.iter().any(|l| l.0 == head.kind)
+            && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
+            && self.module.lookup(name).is_none()
+    }
+
     fn name(&self, i: Index) -> Option<&str> {
         if let X::Path(p) = &self.ast[i].kind
             && p.len() == 1

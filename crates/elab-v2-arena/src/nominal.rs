@@ -15,6 +15,12 @@ impl Family {
             .or_else(|| self.params.iter().position(|s| s == name))
     }
 
+    // Angle arguments have already occupied the leading uniform slots.
+    pub(super) fn selects_field(&self, name: &str, occupied: usize) -> bool {
+        self.projections.iter().any(|s| s == name)
+            && !self.params.iter().skip(occupied).any(|s| s == name)
+    }
+
     pub(super) fn constructor(&self) -> Result<u32> {
         ensure(!self.co && self.ctors.len() == 1, "expected record")?;
         Ok(self.first_ctor)
@@ -532,16 +538,13 @@ impl Elab<'_, '_> {
     fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
         let builtin = matches!(name, "Zero" | "Succ");
         if self.a.get(ty) == Nat { return Ok(builtin) }
-        let ctor = self.module.names.get(name).copied();
-        if !builtin && ctor.is_none() { return Ok(false) }
         ty = self.a.whnf(self.module, ty, d)?;
         if self.a.get(ty) == Nat { return Ok(builtin) }
         while let App(f, _) = self.a.get(ty) {
             self.a.tick(d)?;
             ty = f;
         }
-        let owns_ctor = |family: &Family| ctor.is_some_and(|ctor|
-            ctor >= family.first_ctor && ctor - family.first_ctor < family.ctors.len() as u32);
+        let owns_ctor = |family: &Family| family.ctors.iter().any(|shape| shape.name == name);
         match self.a.get(ty) {
             Global(id, _) => Ok(self.module.families.get(&id).is_some_and(owns_ctor)),
             // Checking the body could solve this meta after the matrix
