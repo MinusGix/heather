@@ -245,11 +245,30 @@ pub(super) fn materialize(dir: &Path, unit: &Unit<'_>, mut context: Vec<u8>,
 
 struct ReplayRow<'a> {
     block: Option<&'a Decl>,
-    sig: &'a Signature,
+    rows: &'a [Signature],
     signature: &'a [u8],
     body: Option<&'a [u8]>,
     slots: &'a [u32],
     identity: bool,
+}
+
+impl ReplayRow<'_> {
+    fn link(&self, ty: &Expr) -> Result<Expr> {
+        if self.identity { return Ok(ty.clone()) }
+        remap(ty, |id| self.slots.get(id as usize).copied().ok_or(k::Error::Unknown(id)))
+    }
+
+    fn check_generated(&self, ids: std::ops::Range<u32>,
+        mut matches: impl FnMut(u32, u16, &Expr) -> Result<bool>) -> Result<std::ops::Range<u32>>
+    {
+        if ids.len() != self.rows.len() { return Err(invalid("block width")) }
+        for (id, sig) in ids.clone().zip(self.rows) {
+            if !matches(id, sig.univ_params, &self.link(&sig.ty)?)? {
+                return Err(invalid(("generated signature", &sig.name)))
+            }
+        }
+        Ok(ids)
+    }
 }
 
 impl Build {
@@ -273,8 +292,25 @@ impl Build {
 
         let mut db = Arena::new(false);
         self.replay(target, |row| {
-            if let Some(block) = row.block { return nominal::add(&mut db, block, fuel) }
-            let ReplayRow { sig, signature, body, slots, .. } = row;
+            if let Some(block) = row.block {
+                let ids = nominal::add(&mut db, block, fuel)?;
+                // Arena exposes the type only. The trailing recursors or
+                // corecursor take one extra universe for the motive or state.
+                let (params, extra) = match block {
+                    Decl::IndBlock(b) => (b.univ_params, b.members.len()),
+                    Decl::CoInd(b) => (b.univ_params, 1),
+                    _ => return Err(invalid("block")),
+                };
+                let end = ids.end;
+                return row.check_generated(ids, |id, arity, ty| {
+                    let expected = params.checked_add(u16::from((end - id) as usize <= extra));
+                    let actual = db.decl_type(id).map_err(invalid)?;
+                    let advertised = db.import(ty).map_err(invalid)?;
+                    Ok(expected == Some(arity) && db.equal(actual, advertised))
+                })
+            }
+            let sig = &row.rows[0];
+            let ReplayRow { signature, body, slots, .. } = row;
             let (params, Local::Axiom(ty)) = db.decode_local(signature, slots).map_err(invalid)?
                 else { return Err(invalid("signature")) };
             let decl = if let Some(bytes) = body {
@@ -309,25 +345,26 @@ impl Build {
     fn verify_k1(&self, target: Option<&str>, fuel: u64) -> Result<()> {
         let mut env = k::Env::default();
         self.replay(target, |row| {
-            if let Some(block) = row.block { return env.add(block, fuel).map_err(invalid) }
-            let ReplayRow { sig, signature, body, slots, identity, .. } = row;
+            if let Some(block) = row.block {
+                let ids = env.add(block, fuel).map_err(invalid)?;
+                return row.check_generated(ids, |id, arity, ty| {
+                    let entry = env.decl(id).map_err(invalid)?;
+                    Ok(entry.univ_params == arity && entry.ty == *ty)
+                })
+            }
+            let sig = &row.rows[0];
+            let ReplayRow { signature, body, .. } = row;
             let Decl::Axiom { univ_params, ty } = decode_one(signature)?
                 else { return Err(invalid("signature")) };
-            let link = |e: Expr| {
-                if identity { return Ok(e) }
-                remap(&e, |id| {
-                    slots.get(id as usize).copied().ok_or(k::Error::Unknown(id))
-                })
-            };
             let decl = if let Some(bytes) = body {
                 let Decl::Def { univ_params: arity, ty: actual, body, reducible } = decode_one(bytes)?
                     else { return Err(invalid("body kind")) };
                 if arity != univ_params || ty != actual || reducible != sig.reducible() {
                     return Err(invalid("body signature"))
                 }
-                Decl::Def { univ_params, ty: link(ty)?, body: link(body)?, reducible }
+                Decl::Def { univ_params, ty: row.link(&ty)?, body: row.link(&body)?, reducible }
             } else {
-                Decl::Axiom { univ_params, ty: link(ty)? }
+                Decl::Axiom { univ_params, ty: row.link(&ty)? }
             };
             env.add(&decl, fuel).map_err(invalid)
         })
@@ -393,7 +430,8 @@ impl Build {
                     _ => None,
                 };
                 let signature = &owner.signatures[body.signature.clone()];
-                let id = add(ReplayRow { block, sig, signature, body: bytes.as_deref(), slots: &slots, identity })
+                let rows = &owner.rows[i..i + width];
+                let id = add(ReplayRow { block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
                     .map_err(|e| invalid((name, &sig.name, e)))?;
                 if id != (next..next + width as u32) { return Err(invalid("declaration order")) }
                 next = id.end;

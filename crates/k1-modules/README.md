@@ -25,7 +25,8 @@ discovery and resolves relative names before the K1DB batch build.
 `Build::checked` lists segment misses. The builder replays dependency
 signatures and transparent definitions into each missing module's context.
 Opaque proof changes with unchanged interfaces leave consumer segments valid.
-The modules4 cache key covers the linked slot order. Nominal interfaces include
+The modules5 cache key covers the linked slot order and spacing that affects
+generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
 `Family::rec` slots. Coinductive families precede `Family::field` slots and

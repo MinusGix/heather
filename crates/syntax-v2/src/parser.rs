@@ -562,8 +562,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 If if goal && i > 0 && rest[i-1].kind == Else => pending += 1,
                 If if goal => pending += 2,
                 Match | Corec if goal => pending += 1,
+                // A goal cannot end at a comma. In ∃ x: T, { ... } the
+                // block belongs to the existential, even after a proof '='.
+                LBrace if goal && i > 0 && rest[i-1].kind == Comma => braces = 1,
                 // Require an update field: 'with' can itself be a name before a proof.
-                LBrace if goal && i >= 2 && rest[i-1].kind == Ident
+                LBrace if goal && i >= 2 && rest[i-2].kind != Dot && rest[i-1].kind == Ident
                     && &self.source[rest[i-1].span] == "with"
                     && matches!(&rest[i+1..], [Token { kind: Ident | Inst, .. },
                         Token { kind: Assign, .. }, ..]) => braces = 1,

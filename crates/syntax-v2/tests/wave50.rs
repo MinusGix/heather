@@ -20,6 +20,11 @@ fn bound_and_nested_comparisons() {
 }
 
 #[test]
+fn existential_proof_with_block_body_round_trips() {
+    assert!(canonical("theorem t: Sort := ∃ x: Nat, { P };").contains("∃ x: Nat, {"));
+}
+
+#[test]
 fn theorem_separator_skips_only_generic_arguments() {
     for proof in ["prove<A = B>(p)", "prove::<A = B>(p)", "M::prove<F<A = B>>(p)",
                   "x.prove<A = B>(p)", "prove<(a > b) = c>(p)"] {
@@ -121,6 +126,7 @@ fn theorem_update_braces_belong_to_the_rhs() {
     let src = "theorem t: P = r with { x = v };";
     assert_eq!(canonical(src), "theorem t: P = RecordUpdate(r, x = v);\n");
     assert!(canonical("theorem t: a = r.with { p }").contains("a == r.with"));
+    assert!(canonical("theorem t: a = r.with { x = v; p }").contains("a == r.with"));
     let out = canonical("theorem t: a = r with { x = s with { y = v } } { p }");
     assert!(out.contains("a == RecordUpdate(r, x = RecordUpdate(s, y = v))"));
 }

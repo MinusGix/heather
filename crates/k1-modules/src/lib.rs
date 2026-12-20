@@ -56,11 +56,14 @@ fn field(out: &mut Vec<u8>, bytes: &[u8]) {
 fn token_bytes(source: &str, tokens: &[s::Token]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut prev_end = None;
-    for t in tokens {
+    for (i, t) in tokens.iter().enumerate() {
         field(&mut bytes, source[t.span].as_bytes());
         // syntax-v2 recognizes generic arguments only at an adjacent '<'.
         if t.kind == s::Kind::Lt {
             bytes.push((prev_end == Some(t.span.start)) as u8);
+            // In a let binding only adjacent '<' and '-' form a bind arrow.
+            bytes.push(tokens.get(i + 1).is_some_and(|next|
+                next.kind == s::Kind::Minus && t.span.end == next.span.start) as u8);
         }
         prev_end = Some(t.span.end);
     }
@@ -259,7 +262,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Version 4 adds nominal blocks and their generated constant slots.
-    let mut context = b"K1DB/modules4/elab2".to_vec();
+    let mut context = b"K1DB/modules5/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {

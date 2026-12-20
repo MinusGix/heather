@@ -344,6 +344,20 @@ fn universe_reorder_rebuilds_default_caller_like_cold_build() {
 }
 
 #[test]
+fn bind_arrow_spacing_invalidates_warm_cache() {
+    let cache = Cache::new();
+    let src = "inductive Bind { seq(x: Nat, f: (0 == 0) -> Nat) }
+        fn f -> Bind { let h: 0 = 0 <- 0; 0 }";
+    let project = |dir: &Cache, src: &str| build(&dir.0, &[("a", src)]);
+    project(&cache, src).unwrap();
+    checked(&project(&cache, src).unwrap(), &[]);
+    let spaced = src.replace("<-", "< -");
+    let cold = project(&Cache::new(), &spaced).unwrap_err();
+    let warm = project(&cache, &spaced).unwrap_err();
+    assert_eq!(warm.to_string(), cold.to_string());
+}
+
+#[test]
 fn generic_spacing_rejects_stale_cache_like_cold_build() {
     for body in ["fn answer -> Nat { id<Nat>(0) }",
                  "fn pick(x: Nat := id<Nat>(0)) -> Nat { x }"] {
@@ -468,15 +482,16 @@ fn cached_mutual_and_indexed_eliminators() {
 }
 
 #[test]
-fn nominal_cache_rejects_stale_keys_wrong_kinds_and_ill_typed_blocks() {
+fn nominal_cache_rejects_stale_keys_wrong_kinds_and_inconsistent_blocks() {
     use heather_k1_store as store;
     let c = Cache::new();
-    let load = || build(&c.0, &[("types", NOMINAL), ("user", "import types;")]).unwrap();
+    let src = NOMINAL.replace("Red,", "Red(x: Nat),").replace("head: A", "head: Nat");
+    let load = || build(&c.0, &[("types", src.as_str()), ("user", "import types;")]).unwrap();
     let valid = load();
     let path = valid.modules["types"].path();
     let bytes = fs::read(path).unwrap();
     let db = store::Segment::open(&bytes).unwrap();
-    for case in 0..4 {
+    for case in 0..7 {
         let mut rows: Vec<_> = (0..db.len()).map(|i| {
             let r = db.get(i).unwrap();
             store::Decl { kind: r.kind, flags: r.flags,
@@ -487,13 +502,18 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_ill_typed_blocks() {
             0 => rows[0].interface = &[0; 32],
             1 => rows[1].kind = rows[5].kind,
             _ => {
-                // Keep valid store checksums, wire shape and slot counts. A
-                // non-type in a telescope must fail in both kernels.
-                let row = &mut rows[if case == 2 { 1 } else { 5 }];
+                // Cases 2/3 are ill-typed. Cases 4–6 are valid blocks with
+                // stale generated signatures. Recompute all store checksums.
+                let row = &mut rows[if case % 2 == 0 { 1 } else { 5 }];
                 interface = row.interface[..64].to_vec();
                 let mut ds = heather_k1::wire::decode(&row.interface[64..]).unwrap();
                 let bad = heather_k1::Node::NatLit(0).expr();
+                let unit = heather_k1::FieldDecl::Plain(
+                    heather_k1::Node::Unit(heather_k1::LevelExpr::zero()).expr());
                 match &mut ds[1] {
+                    Decl::IndBlock(b) if case == 6 => b.univ_params += 1,
+                    Decl::IndBlock(b) if case == 4 => b.members[0].ctors[0].fields[0] = unit,
+                    Decl::CoInd(b) if case == 5 => b.fields[0] = unit,
                     Decl::IndBlock(b) => b.params.push(bad),
                     Decl::CoInd(b) => b.params[0] = bad,
                     _ => unreachable!(),
@@ -504,12 +524,19 @@ fn nominal_cache_rejects_stale_keys_wrong_kinds_and_ill_typed_blocks() {
         }
         fs::write(path, store::encode(&rows).unwrap()).unwrap();
         if case >= 2 {
-            let corrupt = build(&c.0, &[("types", NOMINAL)]).unwrap();
+            let corrupt = build(&c.0, &[("types", src.as_str())]).unwrap();
             checked(&corrupt, &[]);
-            assert!(corrupt.verify_segment("types", FUEL).is_err());
-            assert!(corrupt.verify_segment_arena("types", FUEL).is_err());
-            assert!(corrupt.verify_project_k1(FUEL).is_err());
-            assert!(corrupt.verify_project_arena(FUEL).is_err());
+            for result in [
+                corrupt.verify_segment("types", FUEL),
+                corrupt.verify_segment_arena("types", FUEL),
+                corrupt.verify_project_k1(FUEL),
+                corrupt.verify_project_arena(FUEL),
+            ] {
+                let err = result.unwrap_err();
+                if case >= 4 {
+                    assert!(err.to_string().contains("generated signature"), "{err}");
+                }
+            }
             fs::write(path, &bytes).unwrap();
             continue
         }
