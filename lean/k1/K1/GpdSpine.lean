@@ -541,7 +541,7 @@ private theorem under {i : Nat} {A : Expr} (H : Ctx) (look : G[i]? = some A) :
   rw [List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
   exact look
 
-private theorem k_shift (H : Ctx) :
+theorem k_shift (H : Ctx) :
     HasType D (H ++ loops.raw) (kGoal.shift H.length 0) (.Sort .zero) := by
   have a := under (D := D) (G := loops.raw) (i := 2) (A := .Sort .zero) H rfl
   have x := under (D := D) (G := loops.raw) (i := 1) (A := .Var 0) H rfl
