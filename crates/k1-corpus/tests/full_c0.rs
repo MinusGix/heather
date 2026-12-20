@@ -12,7 +12,7 @@ use std::{fs, path::Path};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/c0");
 
-// All legacy names are retained. These are the exact owners of the moved
+// These are the exact owners of the moved
 // declarations. Unlisted names stay in their original module.
 fn owner<'a>(file: &'a str, name: &str) -> &'a str {
     match (file, name) {
@@ -221,6 +221,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_lift_eq",
             "k0_lift_closed",
             "k0_weak_has_type_base",
+            "k0_weak_has_type_pair_unit",
             "k0_weak_def_eq_ty",
         ],
         "k0_substitution" => &[
@@ -236,6 +237,9 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_lookup_tail",
             "k0_sub_lookup_zero",
             "k0_sa_eq_of_eq",
+            "k0_sub_has_type_pair_unit",
+            "k0_sub_def_eq_ty",
+            "k0_sub_pad",
         ],
         "k0_subst_cong" => &[
             "k0_v_max3",
@@ -246,12 +250,17 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_ctx_domain_at",
             "k0_eta_cancel_at",
             "K0MoveTyping",
+            "k0_move_suffix",
             "K0SubPair",
             "K0SortValidity",
             "K0VariedType",
             "k0_ctx_wf_of_def_eq_ty",
         ],
-        "k0_fund_main" => &["k0_def_eq_delta_intro"],
+        "k0_fund_main" => &[
+            "k0_def_eq_delta_intro",
+            "k0_ctx_wf_of_def_eq_ty_at",
+            "k0_ctx_wf_of_def_eq_ty",
+        ],
         "k0_uniqueness" => &[
             "K0ConvOpt",
             "k0_conv_opt_to_def_eq_ty",
@@ -260,6 +269,19 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_has_type_s_eq",
             "k0_has_type_squash",
             "k0_id_up_subst",
+            "K0RawInv",
+            "k0_raw_inv_cast",
+            "k0_raw_inv_base",
+            "k0_raw_inv_pair_unit",
+            "k0_raw_inv_sum",
+            "k0_raw_inv_nat_id",
+            "k0_raw_inv_irr",
+            "k0_raw_inv_tree",
+            "k0_has_type_raw_inv_at",
+            "k0_has_type_raw_inv",
+            "K0ValidityAt",
+            "K0UniqAt",
+            "K0SmallTyEquiv",
         ],
         "k0_5_arena" => &[
             "imm64",
@@ -282,7 +304,12 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_arena_fcmd",
             "compile_k0_5_arena_elf",
             "k0_5_arena_prog",
+            "compile_k0_5_arena_elf_fits",
+            "prog_len_compile_k0_5_arena_elf",
             "len_k0_5_arena_fcmd_le",
+            "k0_5_arena_fits",
+            "prog_len_k0_5_arena",
+            "k0_5_arena_prog_bound",
         ],
         "k0_5_dag" => &[
             "DagNode",
@@ -290,6 +317,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "node_ok0",
             "node_ok1",
             "dag_nodes_acyclic",
+            "near_forward_1024",
             "k05_init_stmt",
             "k05_ptr_step_stmt",
             "k05_check_node_body",
@@ -400,62 +428,18 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "len_whnf_outer_step",
             "len_k0_5_whnf_body",
             "k0_5_whnf_prog",
+            "k0_5_whnf_prog_bound",
         ],
 
-        "k0_5_check" => &[
-            "k0_5_ep_cap",
-            "hc_infer_sort",
-            "hc_check",
-            "hc_type_err",
-            "hc_subst2",
-            "hc_mk_vec",
-            "hc_mk_fin",
-            "infer_sort_hbody",
-            "infer_sort_fcmd",
-            "check_hbody",
-            "check_fcmd",
-            "hc_lctx_word",
-            "hc_lctx_store",
-            "infer_leaves_0_9_h",
-            "infer_10_19_h",
-            "infer_20_24_h",
-            "infer_cache_sync_h",
-            "infer_hbody_of",
-            "infer_hbody",
-            "infer_fcmd",
-            "infer_25_30_h",
-            "infer_31_32_h",
-            "infer_33_elimw_h",
-            "infer_34_elimwf_h",
-            "infer_33_34_w_wf_h_of",
-            "infer_35_37_intro_h",
-            "infer_38_case_h",
-            "infer_39_elimnat_h",
-            "infer_hi_hbody_of",
-            "infer_hi_hbody",
-            "infer_hi_fcmd",
-            "hc_deps_push_child",
-            "check_deps_step_h",
-            "check_deps_hbody",
-            "check_deps_fcmd",
-            "hc_inc_summary",
-            "hc_store_decl_slot",
-            "check_env_one_decl_h",
-            "check_env_hbody_of",
-            "check_env_hbody",
-            "check_env_fcmd",
-            "compile_k0_5_check",
-            "k0_5_check_size",
-            "len_chk_0_le",
-            "len_chk_1_le",
-            "len_chk_2_le",
-            "len_chk_3_le",
-            "len_chk_4_le",
-            "len_chk_5_le",
-            "k0_5_check_size_le",
-        ],
         "k0_5_conv_sound" => &["d_sub_ge_conv"],
-        "k0_5_check_sound" => &["check_r0", "check_r1", "check_r2", "check_r3", "check_r4"],
+        "k0_5_check_sound" => &[
+            "ProgAfterCheck",
+            "check_r0",
+            "check_r1",
+            "check_r2",
+            "check_r3",
+            "check_r4",
+        ],
         "k0_5_elf" => &[
             "k0_5_bss_phdr",
             "k0_5_elf_header",
@@ -492,6 +476,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_nat_le_pow2_14",
             "k0_5_pow2_add_le",
             "k0_5_nat_le_pow2_17_81920",
+            "k0_5_elf_const_fits_19",
         ],
         _ => return None,
     })
@@ -508,19 +493,19 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         ("k0_scope", 15, 15),
         ("k0_primitive_levels", 9, 9),
         ("k0_transport", 6, 1),
-        ("k0_weaken", 33, 14),
-        ("k0_substitution", 39, 12),
-        ("k0_subst_cong", 26, 12),
+        ("k0_weaken", 33, 15),
+        ("k0_substitution", 39, 15),
+        ("k0_subst_cong", 26, 13),
         ("k0_inversion", 17, 17),
-        ("k0_fund_main", 25, 1),
-        ("k0_uniqueness", 42, 7),
-        ("k0_5_arena", 29, 21),
-        ("k0_5_dag", 42, 38),
-        ("k0_5_whnf", 77, 75),
-        ("k0_5_check", 52, 50),
+        ("k0_fund_main", 25, 3),
+        ("k0_uniqueness", 42, 20),
+        ("k0_5_arena", 29, 26),
+        ("k0_5_dag", 42, 39),
+        ("k0_5_whnf", 77, 76),
+        ("k0_5_check", 52, 52),
         ("k0_5_conv_sound", 22, 1),
-        ("k0_5_elf", 42, 35),
-        ("k0_5_check_sound", 21, 5),
+        ("k0_5_elf", 42, 36),
+        ("k0_5_check_sound", 21, 6),
     ] {
         let legacy = fs::read_to_string(
             Path::new(ROOT)
@@ -551,6 +536,11 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
                 assert_eq!(kind, "fn");
                 kind = "struct";
             }
+            // The same legacy name also occurs in k0_subst_cong.
+            let name = match (file, name) {
+                ("k0_fund_main", "k0_ctx_wf_of_def_eq_ty") => "fund_ctx_wf_of_def_eq_ty",
+                _ => name,
+            };
             let key = (owner(file, name).to_owned(), name.to_owned());
             assert_eq!(actual.remove(&key), Some(kind), "{file}: {key:?}");
             found += 1;
@@ -559,7 +549,7 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         eprintln!("{file} {found}/{count}");
         mapped += found;
     }
-    assert_eq!(mapped, 577);
+    assert_eq!(mapped, 608);
     eprintln!(
         "mapped {mapped}, {} helpers and client declarations excluded",
         actual.len()
@@ -618,7 +608,7 @@ fn project(bench: bool) {
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1957);
+    assert_eq!(env.len(), 2073);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);

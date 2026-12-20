@@ -883,13 +883,17 @@ fn check_env_fcmd → FCmd { compile_hfn_body(3, check_env_hbody, HVar(11)) }
 theorem checkReturn: compile_hexpr(HVar(3),0) == FReload(S0,3) { Refl() }
 
 fn LBL_CHECK_ENV → Nat { 35 }
+fn checkGroup(a,b,c,d,e,f: FCmd,start: Prog, lo: Nat) → Compiled {
+    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
+    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
+    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
+    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
+    compile_c0_fn(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f)
+}
+
 fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
-    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, infer_sort_fcmd);
-    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, check_fcmd);
-    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, infer_fcmd);
-    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, infer_hi_fcmd);
-    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, check_deps_fcmd);
-    compile_c0_fn(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, check_env_fcmd)
+    checkGroup(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,start,lo)
 }
 
 fn k0_5_check_size → Nat {
@@ -905,3 +909,65 @@ theorem len_chk_3_le: (27 + fcmd_len(infer_hi_fcmd)) + 29049 == 65536 { Refl() }
 theorem len_chk_4_le: (27 + fcmd_len(check_deps_fcmd)) + 4608 == 8192 { Refl() }
 theorem len_chk_5_le: (27 + fcmd_len(check_env_fcmd)) + 3886 == 8192 { Refl() }
 theorem k0_5_check_size_le: (k0_5_check_size) + 66332 == 131072 { Refl() }
+
+struct CheckFits(a,b,c,d,e,f: FCmd,start: Prog,lo: Nat) {
+    ok: FitsProgram(checkGroup(a,b,c,d,e,f,start,lo).prog)
+}
+theorem checkGroup_fits(a,b,c,d,e,f: FCmd,start: Prog, lo: Nat, h: FitsProgram(start)):
+    CheckFits(a,b,c,d,e,f,start,lo) {
+    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
+    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
+    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
+    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
+    MkCheckFits(compile_c0_fn_fits(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f,
+    compile_c0_fn_fits(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e,
+    compile_c0_fn_fits(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d,
+    compile_c0_fn_fits(r1.prog, LBL_INFER, r1.next_lbl, 12, c,
+    compile_c0_fn_fits(r0.prog, LBL_CHECK, r0.next_lbl, 5, b,
+    compile_c0_fn_fits(start, LBL_INFER_SORT, lo, 4, a, h)))))))
+}
+theorem compile_k0_5_check_fits(start: Prog, lo: Nat, h: FitsProgram(start)):
+    CheckFits(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,start,lo) {
+    checkGroup_fits(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,start,lo,h)
+}
+
+theorem c0AddSize(x,y,k,base,prev: Nat,h:x == 1+(13+(k+(13+y))),g:y == base+prev):
+    x == base+(prev+(27+k)) = omega();
+theorem c0Bytes(p: Prog,l,n,k: Nat,c: FCmd,base,prev: Nat,h:prog_len(p) == base+prev):
+    prog_len(compile_c0_fn(p,l,n,k,c).prog) == base+(prev+(27+fcmd_len(c))) {
+    c0AddSize(prog_len(compile_c0_fn(p,l,n,k,c).prog),prog_len(p),fcmd_len(c),base,prev,
+        frameBytes(p,l,n,AllocFrame(byteOffset(k)),FreeFrame(byteOffset(k)),c),h)
+}
+fn checkSize(a,b,c,d,e,f: FCmd) → Nat {
+    (((((0+(27+fcmd_len(a)))+(27+fcmd_len(b)))+(27+fcmd_len(c)))+
+        (27+fcmd_len(d)))+(27+fcmd_len(e)))+(27+fcmd_len(f))
+}
+struct CheckBytes(a,b,c,d,e,f: FCmd,start: Prog,lo,base: Nat) {
+    size: prog_len(checkGroup(a,b,c,d,e,f,start,lo).prog) == base+checkSize(a,b,c,d,e,f),
+}
+theorem checkBase(x,y: Nat,h:x == y): x == y+0 = omega();
+theorem checkGroupBytes(a,b,c,d,e,f: FCmd,start: Prog,lo,base: Nat,h:prog_len(start) == base):
+    CheckBytes(a,b,c,d,e,f,start,lo,base) {
+    let r0 = compile_c0_fn(start, LBL_INFER_SORT, lo, 4, a);
+    let h0 = c0Bytes(start, LBL_INFER_SORT, lo, 4, a,base,0,checkBase(prog_len(start),base,h));
+    let s0 = 0+(27+fcmd_len(a));
+    let r1 = compile_c0_fn(r0.prog, LBL_CHECK, r0.next_lbl, 5, b);
+    let h1 = c0Bytes(r0.prog, LBL_CHECK, r0.next_lbl, 5, b,base,s0,h0);
+    let s1 = s0+(27+fcmd_len(b));
+    let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
+    let h2 = c0Bytes(r1.prog, LBL_INFER, r1.next_lbl, 12, c,base,s1,h1);
+    let s2 = s1+(27+fcmd_len(c));
+    let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
+    let h3 = c0Bytes(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d,base,s2,h2);
+    let s3 = s2+(27+fcmd_len(d));
+    let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
+    let h4 = c0Bytes(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e,base,s3,h3);
+    let s4 = s3+(27+fcmd_len(e));
+    let h5 = c0Bytes(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f,base,s4,h4);
+    MkCheckBytes(h5)
+}
+theorem prog_len_compile_k0_5_check(start: Prog,lo,base: Nat,h:prog_len(start) == base):
+    CheckBytes(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,start,lo,base) {
+    checkGroupBytes(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,start,lo,base,h)
+}

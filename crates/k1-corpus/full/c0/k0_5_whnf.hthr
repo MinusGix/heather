@@ -916,3 +916,9 @@ theorem len_rebuild_stuck_frame_dyn: fcmd_len(rebuild_stuck_frame_dyn) == 1449 {
 theorem len_whnf_unwind_step: fcmd_len(whnf_unwind_step) == 8096 { Refl() }
 theorem len_whnf_outer_step: fcmd_len(whnf_outer_step) == 9642 { Refl() }
 theorem len_k0_5_whnf_body: fcmd_len(k0_5_whnf_body) == 23648 { Refl() }
+
+theorem k0_5_whnf_prog_bound: SysvBound(k0_5_whnf_body) {
+    smallProgram(k0_5_whnf_body,
+        sysvBytes(Start,0,1,k0_5_whnf_body,0,Refl()),
+        2147459917,Refl())
+}

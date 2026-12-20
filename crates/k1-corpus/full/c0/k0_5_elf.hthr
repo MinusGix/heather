@@ -376,3 +376,8 @@ theorem k0_5_pow2_add_le(a,b,k: Nat,h:a <= elfPow(k),g:b <= elfPow(k)): a+b <= e
 // The closed ELF budget limit is 2^17 bytes.
 theorem k0_5_nat_le_pow2_17_81920: 81920 <= 131072 = omega();
 theorem k0_5_arena_len_le: 82+fcmd_len(k0_5_arena_fcmd)+2124 == 6144 { Refl() }
+
+// All segment budgets and the 232-byte header are multiples of eight.
+// Compare in eight-byte units to keep unary arithmetic within kernel fuel.
+theorem k0_5_elf_const_fits_19:
+    29+(512+(768+(10240+(16384+(16384+(512+(512+(2048+18147)))))))) == 65536 { Refl() }

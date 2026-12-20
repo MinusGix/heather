@@ -88,3 +88,31 @@ theorem k0_ctx_domain_at(env: K0Env,ctx: K0Ctx,d: K0Expr,n: Nat):
         },
     }
 }
+
+theorem etaIndex(d: Nat): d+1 == Succ(d) = omega();
+theorem etaAt(e: K0Expr,d: Nat): k0_subst_at(k0_lift(e,1,Succ(d)),K0Var(0),d) == e {
+    let h = k0_eta_cancel_at(e,d);
+    let f = |i: Nat| k0_subst_at(k0_lift(e,1,i),K0Var(0),d);
+    let g = |i: Nat| k0_subst_at(k0_lift(e,1,d+1),K0Var(0),i);
+    chain(flip(cong_fn<Nat,K0Expr>(f,etaIndex(d))),chain(flip(cong_fn<Nat,K0Expr>(g,addZero(d))),h))
+}
+theorem pushBoth(e,f: K0Expr,xs,ys: K0Ctx,h:e == f,g:xs == ys):
+    k0_ctx_push(xs,e) == k0_ctx_push(ys,f) { by rw(h,g) }
+theorem k0_move_suffix(env: K0Env,ctx: K0Ctx,a,b: K0Expr,i,j: Nat,
+    wf: K0Valid(i,env,k0_ctx_push(ctx,b),JCtxWF),
+    hv: K0Valid(j,env,k0_ctx_push(ctx,b),JHasType(K0Var(0),k0_lift(a,1,0))),xs: K0Ctx):
+    And::<K0InsertOk(env,b,i,Succ(len(xs)),append(xs,k0_ctx_push(ctx,a))),
+        And::<K0CanSubst(env,K0Var(0),j,len(xs),k0_insert(b,Succ(len(xs)),append(xs,k0_ctx_push(ctx,a)))),
+        k0_drop_binder(K0Var(0),len(xs),k0_insert(b,Succ(len(xs)),append(xs,k0_ctx_push(ctx,a)))) ==
+            append(xs,k0_ctx_push(ctx,b))>> {
+    match xs {
+        Nil => MkAnd(wf,MkAnd(hv,Refl())),
+        Cons(d,rest) with (ih) => {
+            let k = len(rest);
+            let t = k0_drop_binder(K0Var(0),k,k0_insert(b,Succ(k),append(rest,k0_ctx_push(ctx,a))));
+            MkAnd(ih.left,MkAnd(ih.right.left,
+                pushBoth(k0_subst_at(k0_lift(d,1,Succ(k)),K0Var(0),k),d,t,
+                    append(rest,k0_ctx_push(ctx,b)),etaAt(d,k),ih.right.right)))
+        },
+    }
+}

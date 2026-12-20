@@ -329,3 +329,22 @@ theorem k05_check_node_bytes_eq: dagBodyCode == k05_check_node_hex {
 theorem k05_dag_acyclic_bytes_eq: k05_dag_acyclic_bytes == k05_dag_acyclic_hex {
     dagSound(k05_dag_acyclic_bytes,k05_dag_acyclic_hex,Refl())
 }
+
+// Forward near jumps use a nonnegative displacement. Below 1024 the
+// high 22 bits are clear, so sign extension leaves the offset unchanged.
+theorem zeroOffset(d,t: Nat,h:0+d == t): t == d = omega();
+theorem forwardSucc(pc,d,t: Nat,h:Succ(pc)+d == t): pc+Succ(d) == t = omega();
+theorem forwardSub(t,pc,d: Nat): pc+d == t → subN(t,pc) == d {
+    match pc generalizing (d) {
+        Zero => |h:0+d == t| zeroOffset(d,t,h),
+        Succ(i) with (ih) => |h:Succ(i)+d == t|
+            congBytes(pred,ih(Succ(d),forwardSucc(i,d,t,h))),
+    }
+}
+theorem near_forward_1024(pc,t,d: Nat,h:pc+5+d == t,small:d < 1024):
+    And::<pc+5+subN(t,pc+5) == t,subN(t,pc+5) < 1024> {
+    let g = forwardSub(t,pc+5,d,h);
+    J(|x: Nat,p:subN(t,pc+5) == x| And::<pc+5+x == t,x < 1024> →
+        And::<pc+5+subN(t,pc+5) == t,subN(t,pc+5) < 1024>,
+        |q:And::<pc+5+subN(t,pc+5) == t,subN(t,pc+5) < 1024>| q,g)(MkAnd(h,small))
+}

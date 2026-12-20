@@ -524,3 +524,177 @@ fn asmWidth(op: AsmOp) → Nat {
 fn prog_len(p: Prog) → Nat {
     match p { Start => 0, Emit(q,l,o) with (n) => asmWidth(o)+n }
 }
+
+// A reserve is the only operation that consumes a fill. Lowering ordinary
+// commands preserves the outstanding requests of an arbitrary prefix.
+fn noFills(p: Prog) → Bool {
+    match p {
+        Start => True,
+        Emit(q,l,o) with (ih) => match o { Reserve(n) => False, _ => ih },
+    }
+}
+fn KeepsFills(f: Lower) → Sort {
+    Pi(|p: Prog,n: Nat| noFills(f(p,n).prog) == noFills(p))
+}
+theorem joinBool({a,b,c: Bool},h:a == b,k:b == c): a == c = by rw(h,k);
+theorem seqFills(a,b: Lower,x: KeepsFills(a),y: KeepsFills(b)): KeepsFills(lowerSeq(a,b)) {
+    |p: Prog,n: Nat| {
+        let r = a(p,n);
+        joinBool(y(r.prog,r.next_lbl),x(p,n))
+    }
+}
+theorem ifFills(s: Slot,a,b: Lower,x: KeepsFills(a),y: KeepsFills(b)): KeepsFills(lowerIf(s,a,b)) {
+    |p: Prog,n: Nat| {
+        let q = Emit(p,None,BranchZero(s,n));
+        let r = a(q,Succ(Succ(n)));
+        let t = Emit(Emit(r.prog,None,JumpLabel(Succ(n))),Some(n),Mark);
+        joinBool(y(t,r.next_lbl),x(q,Succ(Succ(n))))
+    }
+}
+theorem loopFills(s: Slot,a: Lower,x: KeepsFills(a)): KeepsFills(lowerWhile(s,a)) {
+    |p: Prog,n: Nat| x(Emit(Emit(p,Some(n),Mark),None,BranchZero(s,Succ(n))),Succ(Succ(n)))
+}
+theorem lowerCmdFills(c: Cmd): KeepsFills(lowerCmd(c)) {
+    match c {
+        CNop => |p: Prog,n: Nat| Refl(),
+        CSeq(a,b) with (l,r) => seqFills(lowerCmd(a),lowerCmd(b),l,r),
+        CIfNz(s,a,b) with (l,r) => ifFills(s,lowerCmd(a),lowerCmd(b),l,r),
+        CWhileNz(s,a) with (body) => loopFills(s,lowerCmd(a),body),
+        CStmt(x) => |p: Prog,n: Nat| Refl(),
+        CShiftImm(d,o,x,i) => |p: Prog,n: Nat| Refl(),
+        CShift(d,o,x,y) => |p: Prog,n: Nat| Refl(),
+        CLoad(d,b) => |p: Prog,n: Nat| Refl(),
+        CLoadByte(d,b) => |p: Prog,n: Nat| Refl(),
+        CIndexedLoad(d,b,i) => |p: Prog,n: Nat| Refl(),
+        CStore(b,x) => |p: Prog,n: Nat| Refl(),
+        CStoreByte(b,x) => |p: Prog,n: Nat| Refl(),
+    }
+}
+theorem lowerFrameFills(c: FCmd): KeepsFills(lowerFrame(c)) {
+    match c {
+        FBase(b) => lowerCmdFills(b),
+        FSpill(s,k) => |p: Prog,n: Nat| Refl(),
+        FReload(s,k) => |p: Prog,n: Nat| Refl(),
+        FCall(t) => |p: Prog,n: Nat| Refl(),
+        FSeq(a,b) with (l,r) => seqFills(lowerFrame(a),lowerFrame(b),l,r),
+        FIfNz(s,a,b) with (l,r) => ifFills(s,lowerFrame(a),lowerFrame(b),l,r),
+        FWhileNz(s,a) with (body) => loopFills(s,lowerFrame(a),body),
+    }
+}
+struct FitsProgram(p: Prog) { fits: noFills(p) == True }
+theorem compile_c0_fn_fits(p: Prog,l,n,k: Nat,b: FCmd,h:FitsProgram(p)):
+    FitsProgram(compile_c0_fn(p,l,n,k,b).prog) {
+    MkFitsProgram(joinBool(lowerFrameFills(b,Emit(p,Some(l),AllocFrame(byteOffset(k))),n),h.fits))
+}
+struct SysvFit(p: Prog,l,n,k: Nat,b: FCmd,s: Slot) {
+    ok: noFills(compile_sysv_fn(p,l,n,k,b,s).prog) == True
+}
+theorem sysvFits(p: Prog,l,n,k: Nat,b: FCmd,s: Slot,h:FitsProgram(p)):
+    SysvFit(p,l,n,k,b,s) {
+    MkSysvFit(joinBool(lowerFrameFills(b,Emit(p,Some(l),SysVEnter(k)),n),h.fits))
+}
+theorem compile_k0_5_arena_elf_fits(p: Prog,l,n: Nat,h:FitsProgram(p)):
+    SysvFit(p,l,n,12,k0_5_arena_fcmd,S0) {
+    sysvFits(p,l,n,12,k0_5_arena_fcmd,S0,h)
+}
+theorem k0_5_arena_fits: SysvFit(Start,0,1,12,k0_5_arena_fcmd,S0) {
+    compile_k0_5_arena_elf_fits(Start,0,1,MkFitsProgram(Refl()))
+}
+
+// Count bytes without evaluating an entire generated instruction stream.
+fn AddsBytes(f: Lower,k: Nat) → Sort {
+    Pi(|p: Prog,n: Nat| prog_len(f(p,n).prog) == k+prog_len(p))
+}
+theorem spanSeq(x,y,p,q,t: Nat,h:q == x+p,g:t == y+q): t == (x+y)+p = omega();
+theorem spanIf(x,y,p,q,t: Nat,h:q == x+(9+p),g:t == y+(0+(5+q))):
+    0+t == (14+x+y)+p = omega();
+theorem spanLoop(x,p,q: Nat,h:q == x+(9+(0+p))): 0+(5+q) == (14+x)+p = omega();
+theorem seqBytes(a,b: Lower,x,y: Nat,l:AddsBytes(a,x),r:AddsBytes(b,y)):
+    AddsBytes(lowerSeq(a,b),x+y) {
+    |p: Prog,n: Nat| {
+        let q = a(p,n);
+        spanSeq(x,y,prog_len(p),prog_len(q.prog),prog_len(b(q.prog,q.next_lbl).prog),
+            l(p,n),r(q.prog,q.next_lbl))
+    }
+}
+theorem ifBytes(s: Slot,a,b: Lower,x,y: Nat,l:AddsBytes(a,x),r:AddsBytes(b,y)):
+    AddsBytes(lowerIf(s,a,b),14+x+y) {
+    |p: Prog,n: Nat| {
+        let q = Emit(p,None,BranchZero(s,n));
+        let u = a(q,Succ(Succ(n)));
+        let t = Emit(Emit(u.prog,None,JumpLabel(Succ(n))),Some(n),Mark);
+        spanIf(x,y,prog_len(p),prog_len(u.prog),prog_len(b(t,u.next_lbl).prog),
+            l(q,Succ(Succ(n))),r(t,u.next_lbl))
+    }
+}
+theorem loopBytes(s: Slot,a: Lower,x: Nat,l:AddsBytes(a,x)): AddsBytes(lowerWhile(s,a),14+x) {
+    |p: Prog,n: Nat| {
+        let q = Emit(Emit(p,Some(n),Mark),None,BranchZero(s,Succ(n)));
+        spanLoop(x,prog_len(p),prog_len(a(q,Succ(Succ(n))).prog),l(q,Succ(Succ(n))))
+    }
+}
+theorem zeroBytes(n: Nat): n == 0+n = ring();
+theorem lowerCmdBytes(c: Cmd): AddsBytes(lowerCmd(c),cmd_len(c)) {
+    match c {
+        CNop => |p: Prog,n: Nat| zeroBytes(prog_len(p)),
+        CSeq(a,b) with (l,r) => seqBytes(lowerCmd(a),lowerCmd(b),cmd_len(a),cmd_len(b),l,r),
+        CIfNz(s,a,b) with (l,r) => ifBytes(s,lowerCmd(a),lowerCmd(b),cmd_len(a),cmd_len(b),l,r),
+        CWhileNz(s,a) with (body) => loopBytes(s,lowerCmd(a),cmd_len(a),body),
+        CStmt(x) => |p: Prog,n: Nat| Refl(),
+        CShiftImm(d,o,x,i) => |p: Prog,n: Nat| Refl(),
+        CShift(d,o,x,y) => |p: Prog,n: Nat| Refl(),
+        CLoad(d,b) => |p: Prog,n: Nat| Refl(),
+        CLoadByte(d,b) => |p: Prog,n: Nat| Refl(),
+        CIndexedLoad(d,b,i) => |p: Prog,n: Nat| Refl(),
+        CStore(b,x) => |p: Prog,n: Nat| Refl(),
+        CStoreByte(b,x) => |p: Prog,n: Nat| Refl(),
+    }
+}
+theorem lowerFrameBytes(c: FCmd): AddsBytes(lowerFrame(c),fcmd_len(c)) {
+    match c {
+        FBase(b) => lowerCmdBytes(b),
+        FSpill(s,k) => |p: Prog,n: Nat| Refl(),
+        FReload(s,k) => |p: Prog,n: Nat| Refl(),
+        FCall(t) => |p: Prog,n: Nat| Refl(),
+        FSeq(a,b) with (l,r) => seqBytes(lowerFrame(a),lowerFrame(b),fcmd_len(a),fcmd_len(b),l,r),
+        FIfNz(s,a,b) with (l,r) => ifBytes(s,lowerFrame(a),lowerFrame(b),fcmd_len(a),fcmd_len(b),l,r),
+        FWhileNz(s,a) with (body) => loopBytes(s,lowerFrame(a),fcmd_len(a),body),
+    }
+}
+theorem congBytes(f: Nat → Nat,{x,y: Nat},h:x == y): f(x) == f(y) = by rw(h);
+theorem frameBytes(p: Prog,l,n: Nat,a,b: AsmOp,c: FCmd):
+    prog_len(lowerFn(p,l,n,a,b,c).prog) == 1+(asmWidth(b)+(fcmd_len(c)+(asmWidth(a)+prog_len(p)))) {
+    let h = lowerFrameBytes(c,Emit(p,Some(l),a),n);
+    let f = |x: Nat| 1+(asmWidth(b)+x);
+    congBytes(f,h)
+}
+struct SysvSize(p: Prog,l,n: Nat,c: FCmd,z: Nat) {
+    size: prog_len(compile_sysv_fn(p,l,n,12,c,S0).prog) == z+(82+fcmd_len(c))
+}
+theorem sysvSize(k,x,y,z: Nat,h:x == 1+(36+(k+(45+y))),g:y == z):
+    x == z+(82+k) = omega();
+theorem sysvBytes(p: Prog,l,n: Nat,c: FCmd,z: Nat,h:prog_len(p) == z):
+    SysvSize(p,l,n,c,z) {
+    MkSysvSize(sysvSize(fcmd_len(c),prog_len(compile_sysv_fn(p,l,n,12,c,S0).prog),prog_len(p),z,
+        frameBytes(p,l,n,SysVEnter(12),SysVLeave(12,S0),c),h))
+}
+theorem prog_len_compile_k0_5_arena_elf(p: Prog,l,n,z: Nat,h:prog_len(p) == z):
+    SysvSize(p,l,n,k0_5_arena_fcmd,z) {
+    sysvBytes(p,l,n,k0_5_arena_fcmd,z,h)
+}
+theorem prog_len_k0_5_arena: SysvSize(Start,0,1,k0_5_arena_fcmd,0) {
+    prog_len_compile_k0_5_arena_elf(Start,0,1,0,Refl())
+}
+// A gap to the largest signed displacement witnesses the strict bound.
+struct SysvBound(c: FCmd) {
+    gap: Nat,
+    bound: prog_len(compile_sysv_fn(Start,0,1,12,c,S0).prog)+gap == 2147483647,
+}
+theorem smallProgram(c: FCmd,h:SysvSize(Start,0,1,c,0),gap: Nat,
+    g:(0+(82+fcmd_len(c)))+gap == 2147483647): SysvBound(c) {
+    let eq = h.size;
+    MkSysvBound(gap,by rw(eq,g))
+}
+theorem k0_5_arena_prog_bound: SysvBound(k0_5_arena_fcmd) {
+    smallProgram(k0_5_arena_fcmd,prog_len_k0_5_arena,2147479627,Refl())
+}

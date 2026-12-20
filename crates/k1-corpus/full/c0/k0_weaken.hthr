@@ -215,3 +215,44 @@ theorem k0_weak_context(env: K0Env,x: K0Expr,extra,n: Nat,ctx: K0Ctx,
         },
     }
 }
+
+theorem transportPremise(env: K0Env,n: Nat,ctx: K0Ctx,e,a,b: K0Expr,
+    h:a == b,p:K0Valid(n,env,ctx,JHasType(e,a))): K0Valid(n,env,ctx,JHasType(e,b)) {
+    J(|t: K0Expr,q:a == t| K0Valid(n,env,ctx,JHasType(e,t)),p,h)
+}
+
+theorem k0_weak_has_type_pair_unit(env: K0Env, local: K0Expr, extra, n: Nat,
+    ctx: K0Ctx, e, ty: K0Expr, cut: Nat, ok: K0InsertOk(env, local, extra, cut, ctx),
+    step: HasTypePairUnitStep(env, K0WeakPremise(env, local, extra, n), ctx, e, ty)):
+    HasTypePairUnitStep(env, K0Valid(n + extra, env), k0_insert(local, cut, ctx),
+        k0_lift(e, 1, cut), k0_lift(ty, 1, cut)) {
+    match step {
+        HTSigma(a, b, l1, l2, eq_e, eq_ty, h1, h2) =>
+            HTSigma(k0_lift(a, 1, cut), k0_lift(b, 1, 1 + cut), l1, l2, k0_lift_eq(cut, e, K0Sigma(a, b), eq_e),
+                k0_lift_eq(cut, ty, K0Sort(maxN(l1,l2)), eq_ty), h1.right(cut, ok), h2.right(1 + cut, ok)),
+        HTPair(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            HTPair(MkK0PairData(k0_lift(d.aT, 1, cut), k0_lift(d.bT, 1, 1 + cut), k0_lift(d.x, 1, cut), k0_lift(d.y, 1, cut), d.l1, d.l2),
+                k0_lift_eq(cut, e, K0Pair(d.aT, d.bT, d.x, d.y), eq_e),
+                k0_lift_eq(cut, ty, K0Sigma(d.aT, d.bT), eq_ty), h1.right(cut, ok), h2.right(1 + cut, ok),
+                h3.right(cut, ok), transportPremise(env,n+extra,k0_insert(local,cut,ctx),k0_lift(d.y,1,cut),
+                    k0_lift(k0_subst(d.bT,d.x),1,cut),k0_subst(k0_lift(d.bT,1,1+cut),k0_lift(d.x,1,cut)),
+                    k0_lift_subst(d.bT, d.x, cut),h4.right(cut, ok))),
+        HTFst(p, aT, bT, eq_e, eq_ty, h1) =>
+            HTFst(k0_lift(p, 1, cut), k0_lift(aT, 1, cut), k0_lift(bT, 1, 1 + cut), k0_lift_eq(cut, e, K0Fst(p), eq_e),
+                k0_lift_eq(cut, ty, aT, eq_ty), h1.right(cut, ok)),
+        HTSnd(p, aT, bT, eq_e, eq_ty, h1) =>
+            HTSnd(k0_lift(p, 1, cut), k0_lift(aT, 1, cut), k0_lift(bT, 1, 1 + cut), k0_lift_eq(cut, e, K0Snd(p), eq_e),
+                chain(k0_lift_eq(cut, ty, k0_subst(bT, K0Fst(p)), eq_ty),k0_lift_subst(bT, K0Fst(p), cut)),
+                h1.right(cut, ok)),
+        HTUnit(l, bound, eq_e, eq_ty, wf) =>
+            HTUnit(l, bound, k0_lift_eq(cut, e, K0Unit(l), eq_e), k0_lift_eq(cut, ty, K0Sort(l), eq_ty), wf.right(cut, ok)),
+        HTTriv(l, bound, eq_e, eq_ty, wf) =>
+            HTTriv(l, bound, k0_lift_eq(cut, e, K0Triv(l), eq_e), k0_lift_eq(cut, ty, K0Unit(l), eq_ty), wf.right(cut, ok)),
+        HTEmpty(l, bound, eq_e, eq_ty, wf) =>
+            HTEmpty(l, bound, k0_lift_eq(cut, e, K0Empty(l), eq_e), k0_lift_eq(cut, ty, K0Sort(l), eq_ty), wf.right(cut, ok)),
+        HTElimEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
+            HTElimEmpty(k0_lift(m, 1, 1 + cut), k0_lift(s, 1, cut), ls, lm, k0_lift_eq(cut, e, K0ElimEmpty(m, s), eq_e),
+                chain(k0_lift_eq(cut, ty, k0_subst(m, s), eq_ty),k0_lift_subst(m, s, cut)),
+                h1.right(cut, ok), h2.right(1 + cut, ok)),
+    }
+}

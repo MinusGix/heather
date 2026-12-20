@@ -1,4 +1,5 @@
 import spines;
+import k0_subst_cong;
 
 theorem k0_def_eq_delta_intro(env: K0Env, ctx: K0Ctx, id: Nat, d: K0Decl, body: K0Expr,
     hwf: K0CtxWF(env, ctx), hget: k0_env_get(env, id) == Some(d), hbody: d.body == Some(body),
@@ -9,4 +10,15 @@ theorem k0_def_eq_delta_intro(env: K0Env, ctx: K0Ctx, id: Nat, d: K0Decl, body: 
         k0_valid_mono(env, hwf.witness, n, boundL(hwf.witness, hok.witness), ctx, JCtxWF, hwf.proof),
         hget, hbody,
         k0_valid_mono(env, hok.witness, n, boundR(hwf.witness, hok.witness), Nil, JHasType(body, d.ty), hok.proof)))))
+}
+
+// Only the regularity component of environment metadata is used here.
+// Share the height induction with the substitution congruence proof.
+theorem k0_ctx_wf_of_def_eq_ty_at(env: K0Env,reg: K0DefEqRegular(env),ctx: K0Ctx,n: Nat):
+    (a: K0Expr) → (b: K0Expr) → K0Valid(n,env,ctx,JDefEqTy(a,b)) → K0CtxWF(env,ctx) {
+    |a,b: K0Expr| k0_ctx_wf_of_def_eq_ty(env,reg,ctx,n,a,b)
+}
+theorem fund_ctx_wf_of_def_eq_ty(env: K0Env,reg: K0DefEqRegular(env),ctx: K0Ctx,a,b: K0Expr,
+    h:K0DefEqTy(env,ctx,a,b)): K0CtxWF(env,ctx) {
+    k0_ctx_wf_of_def_eq_ty_at(env,reg,ctx,h.witness,a,b,h.proof)
 }
