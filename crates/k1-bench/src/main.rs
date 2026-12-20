@@ -145,6 +145,13 @@ fn report(rows: &[Row], json: bool) {
 }
 
 fn main() {
+    if std::env::args().skip(1).eq(["--scale-audit"]) {
+        let status = std::process::Command::new("bash")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scale-audit.sh"))
+            .status()
+            .expect("launch scale audit");
+        std::process::exit(status.code().unwrap_or(1));
+    }
     let mut mode = None;
     let mut json = false;
     for arg in std::env::args().skip(1) {
@@ -154,7 +161,7 @@ fn main() {
             }
             "--json" => json = true,
             _ => {
-                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json] or --unified");
+                eprintln!("usage: heather-k1-bench [--quick|--full|--million|--mathlib] [--json] or --unified or --scale-audit");
                 std::process::exit(if arg == "--help" { 0 } else { 2 });
             }
         }
