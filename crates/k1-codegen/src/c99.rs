@@ -175,10 +175,18 @@ static Value {name}(Arena *a, Slot *env, unsigned depth) {{
                 };
                 format!("k1_fold(a, {t}, {first}, {args}, {n}, env, depth, {resume})")
             }
+            Iter { base, step, count } if super::predecessor(base, step) => {
+                let n = self.expr(count, b);
+                format!("(Value){{.kind=NAT, .number={n}.number ? {n}.number - 1 : 0}}")
+            }
             Iter { base, step, count } => {
                 let base = self.expr(base, b);
+                let constant = super::constant_step(step);
                 let step = self.expr(step, b);
                 let count = self.expr(count, b);
+                if constant {
+                    writeln!(b, "    {count}.number = !!{count}.number;").unwrap();
+                }
                 format!("k1_iter(a, {base}, {step}, {count}, depth)")
             }
         };

@@ -10,7 +10,8 @@ use heather_k1_codegen::{AbiType::*, ExportSpec, emit_c99_module};
 use heather_syntax_v2::parse_file;
 use std::{fs, path::Path, process::Command};
 
-fn load() -> Module {
+fn load() -> (Module, Vec<Decl>) {
+    let mut decls = Vec::new();
     let mut m = Module::default();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus/selfcheck");
     for name in ["level", "expr", "check", "decoder", "examples"] {
@@ -19,9 +20,9 @@ fn load() -> Module {
         assert!(ast.errors.is_empty(), "{:?}", ast.errors);
         ast.roots
             .drain(..src.lines().take_while(|l| l.starts_with("import ")).count());
-        m.extend(&ast).unwrap();
+        m.extend_with(&ast, |d| decls.push(d)).unwrap();
     }
-    m
+    (m, decls)
 }
 
 #[test]
@@ -34,7 +35,7 @@ fn selfcheck_elf() {
         .unwrap();
 }
 fn exercise() {
-    let m = load();
+    let (m, _) = load();
     let root = Const(m.lookup("decode_and_check").unwrap(), vec![]).expr();
     let module = emit_c99_module(
         m.env(),
@@ -52,7 +53,7 @@ fn exercise() {
     fs::write(dir.join("checker.c"), module.implementation).unwrap();
     fs::write(dir.join("checker.h"), module.header).unwrap();
     fs::write(dir.join("caller.c"), CALLER).unwrap();
-    build(&dir);
+    build(&dir, "decode_and_check");
     let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
     let c = |i| Const(i, vec![]).expr();
     let n = Nat.expr();
@@ -170,7 +171,7 @@ fn exercise() {
     }
 }
 
-fn build(dir: &Path) {
+fn build(dir: &Path, symbol: &str) {
     let run = |program: &str, args: &[&str]| {
         let out = Command::new(program)
             .current_dir(dir)
@@ -190,7 +191,7 @@ fn build(dir: &Path) {
     assert!(run("nm", &["-u", "checker.o"]).is_empty());
     let symbols = run("nm", &["-g", "checker.o"]);
     let fields: Vec<_> = symbols.split_whitespace().collect();
-    assert_eq!(&fields[1..], &["T", "decode_and_check"], "{symbols}");
+    assert_eq!(&fields[1..], &["T", symbol], "{symbols}");
     gcc(&[
         "-DSTANDALONE",
         "-ffreestanding",
@@ -283,3 +284,71 @@ int main(void) {
 }
 #endif
 "#;
+
+#[test]
+fn full_replay() {
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(replay)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn replay() {
+    let (m, mut decls) = load();
+    let root = Const(m.lookup("decode_and_check").unwrap(), vec![]).expr();
+    let module = heather_k1_codegen::emit_lazy_bytes(m.env(), &root).unwrap();
+    let dir = std::env::temp_dir().join(format!("k1-full-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    eprintln!("replay artifacts in {}", dir.display());
+    fs::write(dir.join("checker.c"), module.implementation).unwrap();
+    fs::write(dir.join("checker.h"), module.header).unwrap();
+    fs::write(dir.join("caller.c"), include_str!("full_replay.c")).unwrap();
+    let ff = include_bytes!("../../k1-corpus/selfcheck/ff.k1w");
+    // FM had 11,750 nodes. Encode the current checker including its later
+    // signature-depth and cumulative wire-budget checks.
+    let current = wire::encode(&decls).unwrap();
+    // Keep the wire well formed and change only the final proof.
+    let Some(Decl::Def { body, .. }) = decls.last_mut() else { unreachable!() };
+    *body = NatLit(0).expr();
+    let bad = wire::encode(&decls).unwrap();
+    let files = [
+        ("ff", &ff[..], 196, 10_471, true),
+        ("current", &current[..], 208, 11_932, true),
+        ("bad", &bad[..], 208, 11_919, false),
+    ];
+    for (name, bytes, count, nodes, ok) in files {
+        assert_eq!(wire::decode(bytes).unwrap().len(), count);
+        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), nodes);
+        assert_eq!(wire::replay(bytes, wire::Limits::default()).is_ok(), ok);
+        fs::write(dir.join(format!("{name}.k1w")), bytes).unwrap();
+    }
+    build(&dir, "k1_bytes");
+    if std::env::var_os("K1_SANITIZE").is_some() {
+        let out = Command::new(dir.join("caller"))
+            .stdin(fs::File::open(dir.join("current.k1w")).unwrap())
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    }
+    for (name, bytes, count, nodes, ok) in files {
+        let start = std::time::Instant::now();
+        let out = Command::new(dir.join("standalone"))
+            .stdin(fs::File::open(dir.join(format!("{name}.k1w"))).unwrap())
+            .output().unwrap();
+        eprintln!("{name} {count} declarations, {nodes} nodes, {} bytes in {:?}",
+            bytes.len(), start.elapsed());
+        assert_eq!(out.status.code(), Some(i32::from(!ok)), "{out:?}");
+        assert!(out.stderr.is_empty());
+        assert_eq!(out.stdout.len(), 48);
+        let stats: Vec<_> = out.stdout.as_chunks::<8>().0.iter()
+            .map(|&b| u64::from_le_bytes(b)).collect();
+        eprintln!("result, allocations, peak, live, collections, RSS KiB: {stats:?}");
+        assert!(stats[4] > 0);
+        assert_eq!(stats[0], u64::from(ok));
+    }
+    if std::env::var_os("K1_KEEP_ELF").is_none() {
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

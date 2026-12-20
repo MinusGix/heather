@@ -122,6 +122,29 @@ int main(void) {
             "caller.c", "module.c", "-o", "sanitized"]);
         run("./sanitized", &[]);
     }
+    // The lazy backend must also work on ordinary folds. This sum forces
+    // every recursive result, including across copying collections.
+    let lazy = heather_k1_codegen::emit_lazy_bytes(m.env(), &sum).unwrap();
+    fs::write(dir.join("lazy.h"), lazy.header).unwrap();
+    fs::write(dir.join("lazy.c"), lazy.implementation).unwrap();
+    fs::write(dir.join("bytes.c"), r#"
+#include "lazy.h"
+static K1Cell cells[1 << 20];
+static uint8_t input[32768];
+int main(void) {
+    K1Stats s;
+    size_t cap = sizeof cells / sizeof *cells;
+    if (k1_bytes(NULL, 1, cells, cap, &s) != 3) return 1;
+    if (k1_bytes(input, sizeof input, cells, 32, &s) != 1) return 2;
+    for (size_t i = 0; i < sizeof input; ++i) input[i] = (uint8_t)i;
+    if (k1_bytes(input, sizeof input, cells, cap, &s)) return 3;
+    if (!s.collections || s.result != 128 * 255 * 256 / 2) return 4;
+    if (k1_bytes(NULL, 0, cells, cap, &s) || s.result) return 5;
+    return 0;
+}
+"#).unwrap();
+    gcc(&["lazy.c", "bytes.c", "-o", "bytes"]);
+    run("./bytes", &[]);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -137,6 +160,7 @@ fn rejects_other_element_types_and_layouts() {
     "#)).unwrap();
     for name in ["flags", "maybe"] {
         let root = Const(m.lookup(name).unwrap(), vec![]).expr();
+        assert!(heather_k1_codegen::emit_lazy_bytes(m.env(), &root).is_err());
         assert!(heather_k1_codegen::infer_c_abi(m.env(), &root).is_err());
         assert!(emit_c99_module(m.env(), &[ExportSpec {
             name, root: &root, params: &[U64Slice], result: U64, arena: true,
