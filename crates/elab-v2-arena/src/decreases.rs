@@ -305,6 +305,7 @@ fn rewrite_ast<'s>(
     body: Index,
     fn_name: SymId,
     fn_str: &str,
+    shadowed: bool,
 ) -> Result<(s::Ast<'s>, Index, SymId)> {
     let mut ast = s::Ast {
         roots: src.roots.clone(),
@@ -331,7 +332,7 @@ fn rewrite_ast<'s>(
         ast.symbols.push("omega");
         i
     };
-    let new_body = rewrite_expr(&mut ast, body, fn_name, fn_str, rec_sym, omega_sym, true, false)?;
+    let new_body = rewrite_expr(&mut ast, body, fn_name, fn_str, rec_sym, omega_sym, true, shadowed)?;
     Ok((ast, new_body, rec_sym))
 }
 
@@ -463,7 +464,9 @@ fn expr_mentions_call(ast: &s::Ast<'_>, id: Index, fn_name: SymId, shadowed: boo
                     }
                     s::Stmt::Eval(x) => if expr_mentions_call(ast, *x, fn_name, s) { return true; },
                     s::Stmt::While(a, b) => {
-                        if expr_mentions_call(ast, *a, fn_name, s) || expr_mentions_call(ast, *b, fn_name, s) {
+                        if expr_mentions_call(ast, *a, fn_name, s) || expr_mentions_call(ast, *b, fn_name, s)
+                            || loop_measure(ast, st).is_some_and(|m| expr_mentions_call(ast, m, fn_name, s))
+                        {
                             return true;
                         }
                     }
@@ -586,11 +589,23 @@ fn rewrite_expr(
                         rewrite_expr(ast, b, fn_name, fn_str, rec_sym, omega_sym, false, s)?,
                     ),
                     s::Stmt::Eval(x) => s::Stmt::Eval(rewrite_expr(ast, x, fn_name, fn_str, rec_sym, omega_sym, false, s)?),
-                    other => other,
+                    s::Stmt::While(cond, body) => s::Stmt::While(
+                        rewrite_expr(ast, cond, fn_name, fn_str, rec_sym, omega_sym, false, s)?,
+                        rewrite_expr(ast, body, fn_name, fn_str, rec_sym, omega_sym, false, s)?,
+                    ),
+                    s::Stmt::For { iter, capture, body } => s::Stmt::For {
+                        iter: rewrite_expr(ast, iter, fn_name, fn_str, rec_sym, omega_sym, false, s)?,
+                        capture,
+                        body: rewrite_expr(ast, body, fn_name, fn_str, rec_sym, omega_sym, false,
+                            s || capture.kind == fn_name)?,
+                    },
+                    s::Stmt::Return(value) => s::Stmt::Return(value.map(|x|
+                        rewrite_expr(ast, x, fn_name, fn_str, rec_sym, omega_sym, false, s)).transpose()?),
                 };
                 let nid = s::StmtId(ast.stmts.len() as u32);
                 ast.stmts.push(s::Node { span: st_span, kind: new_st });
                 if let Some(m) = loop_measure(ast,st_id) {
+                    let m = rewrite_expr(ast, m, fn_name, fn_str, rec_sym, omega_sym, false, s)?;
                     ast.syntax.push(s::Surface::LoopMeasure(nid,m));
                 }
                 new_ss.push(nid);
@@ -690,7 +705,8 @@ impl Module {
             .map_err(|e| e.at(h.name.span))?;
 
         let fn_str = ast[h.name.kind];
-        let (rewritten_ast, new_body, rec_sym) = rewrite_ast(ast, body_expr, h.name.kind, fn_str)?;
+        let shadowed = h.params.iter().any(|p| p.kind.name.kind == h.name.kind);
+        let (rewritten_ast, new_body, rec_sym) = rewrite_ast(ast, body_expr, h.name.kind, fn_str, shadowed)?;
 
         // Stage NatArithLemmas + Acc/nat_lt_wf support atomically.
         let mut state = self.tactics.take().unwrap_or_default();

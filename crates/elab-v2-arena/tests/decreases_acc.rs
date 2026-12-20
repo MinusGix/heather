@@ -379,3 +379,41 @@ fn equation_failure_does_not_publish_the_step_or_prelude() {
     m.extend(&parse_file("fn higher(n: Nat) -> Nat decreases n { n }")).unwrap();
     assert!(m.lookup("higher_eq").is_some());
 }
+
+#[test]
+fn header_and_for_capture_shadow_recursive_name() {
+    let ast = parse_file("
+        fn f(f: Nat, n: Nat) -> Nat decreases n { f }
+        fn count(n: Nat) -> Nat decreases n {
+            match n {
+                Zero => 1,
+                Succ(k) => {
+                    var x := 0;
+                    for count(k) |count| { x = Succ(count); }
+                    x
+                }
+            }
+        }
+        theorem parameter: f(7, 0) == 7 = Refl();
+    ");
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    Module::default().extend(&ast).unwrap();
+}
+
+#[test]
+fn recursive_references_in_loop_children_are_checked() {
+    for stmt in [
+        "while f > 0 decreasing x { x = x - 1; }",
+        "while x > 0 decreasing f { x = x - 1; }",
+        "while x > 0 decreasing x { x = f; }",
+        "for f |f| { x = f; }",
+        "for n |i| { x = f; }",
+        "for n |f| { x = f; } x = f;",
+    ] {
+        let src = format!("fn f(n: Nat) -> Nat decreases n {{ var x := n; {stmt} x }}");
+        let ast = parse_file(&src);
+        assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+        let err = Module::default().extend(&ast).unwrap_err();
+        assert!(err.message.contains("must be directly called"), "{stmt}: {err:?}");
+    }
+}
