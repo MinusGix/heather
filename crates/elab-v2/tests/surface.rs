@@ -175,3 +175,10 @@ fn family_namespace_allows_noncolliding_helpers() {
         fn use -> T { T::helper(T::C) }
     ");
 }
+
+#[test]
+fn field_shadows_uniform_parameter() {
+    heather_elab_v2::elaborate("struct R<A> { A: Nat } fn make() -> R<Nat> { MkR<Nat>(A := 1) }
+        fn inferred() -> R<Nat> { MkR(A := 2) }
+        theorem value: make().A == 1 = Refl();").unwrap();
+}

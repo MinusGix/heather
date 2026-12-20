@@ -808,11 +808,15 @@ fn abstract_vars(fuel: &mut Fuel, targets: &[E], expected: &E) -> Result<E> {
     Ok(body)
 }
 
-// Specialize a user-declared Bool or List eliminator to a constant motive.
+// Specialize a user-declared Bool, Option or List eliminator to a constant motive.
 // Check constructor shapes before assuming the order of the step binders.
 impl Elab<'_> {
-    pub(super) fn state_elim(&mut self, ty: &E, result: &E, list: bool) -> Result<(E,bool,Option<E>)> {
-        let (name,base,step) = if list { ("List","Nil","Cons") } else { ("Bool","False","True") };
+    pub(super) fn state_elim(&mut self, ty: &E, result: &E, sequence: bool) -> Result<(E,bool,Option<E>,bool)> {
+        let option = sequence && constant(ty).and_then(|id|self.module.families.get(&id))
+            .is_some_and(|f|f.owner.rsplit("::").next()==Some("Option"));
+        let (name,base,step) = if option { ("Option","None","Some") }
+            else if sequence { ("List","Nil","Cons") }
+            else { ("Bool","False","True") };
         let invalid = || err(format!("expected {name} with constructors {base} and {step}"));
         let (h,args) = ty.spine();
         let Const(id,us) = &**h else { return Err(invalid()) };
@@ -825,8 +829,10 @@ impl Elab<'_> {
         let mut element = None;
         for (ctor,cid) in &f.ctors {
             let Kind::Ctor { fields,.. } = &self.module.env.decl(*cid)?.kind else { return Err(invalid()) };
-            if list && ctor==step {
-                if !matches!(fields.as_slice(),[FieldDecl::Plain(_),FieldDecl::Rec { .. }])
+            if sequence && ctor==step {
+                if option {
+                    if !matches!(fields.as_slice(),[FieldDecl::Plain(_)]) { return Err(invalid()) }
+                } else if !matches!(fields.as_slice(),[FieldDecl::Plain(_),FieldDecl::Rec { .. }])
                     || !f.direct_fold { return Err(invalid()) }
                 let mut signature = self.signature(*cid,us)?;
                 for a in &args { signature = self.sub(&self.pi(&signature)?.1,a)? }
@@ -836,6 +842,6 @@ impl Elab<'_> {
         let mut levels = us.clone();
         levels.push(self.sort_of(result)?);
         let motive = Lam(ty.clone(),self.up(result,1)?).expr();
-        Ok((Const(f.elim,levels).expr().apps(args).app(motive),f.ctors[0].0==base,element))
+        Ok((Const(f.elim,levels).expr().apps(args).app(motive),f.ctors[0].0==base,element,option))
     }
 }

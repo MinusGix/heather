@@ -9,6 +9,10 @@ impl Module {
         let mut staged = k::Env::default();
         while staged.len() < self.env.len() {
             let id = staged.len() as u32;
+            if self.order.as_ref().is_some_and(|o|o.start==id) {
+                heather_k1_tactics::NatOrder::install(&mut staged)?;
+                continue
+            }
             let entry = self.env.decl(id)?;
             let univ_params = entry.univ_params;
             let ty = entry.ty.clone();
@@ -23,19 +27,30 @@ impl Module {
         Ok(staged)
     }
 
-    pub(super) fn commit_omega(&mut self, ast: &s::Ast<'_>, root: s::DeclId, scope: &str,
-                               accept: &mut impl FnMut(Decl)) -> Result<Decl> {
+    pub(super) fn commit_arithmetic(&mut self, ast: &s::Ast<'_>, root: s::DeclId, scope: &str,
+                                    accept: &mut impl FnMut(Decl), omega: bool, order: bool) -> Result<Decl> {
         let mut staged = self.preflight()?;
-        let (laws, decls) = heather_k1_omega::NatArithLemmas::install_with_decls(&mut staged).map_err(|e| {
-            let mut error = Error::from(e);
-            error.message = format!("omega failed to install Nat arithmetic: {}",error.message);
-            error
-        })?;
+        let mut decls = vec![];
+        let new_omega = omega && self.omega.is_none();
+        let new_order = order && self.order.is_none();
+        let arithmetic = if new_omega {
+            let (laws,block) = heather_k1_omega::NatArithLemmas::install_with_decls(&mut staged)?;
+            decls.extend(block);
+            Some(laws)
+        } else { None };
+        if new_order {
+            let (laws,block) = order::install(&mut staged)?;
+            decls.extend(block);
+            self.order = Some(laws);
+        }
+        if new_omega { self.omega = arithmetic }
         let mut old = std::mem::replace(&mut self.env, staged);
-        self.omega = Some(laws);
         let result = self.commit(ast,root,scope,Some((&mut old,&decls)));
         self.env = old;
-        if result.is_err() { self.omega = None }
+        if result.is_err() {
+            if new_omega { self.omega = None }
+            if new_order { self.order = None }
+        }
         let decl = result?;
         decls.into_iter().for_each(accept);
         Ok(decl)
@@ -109,14 +124,22 @@ impl Elab<'_> {
 
 // Parser nodes are emitted in closing-token order. Inspect only this
 // declaration, including nested proofs, before elaborating its signature.
-pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> bool {
+pub(super) fn requested(ast: &s::Ast<'_>, span: Span) -> (bool,bool) {
+    let mut requested = (false,false);
     let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
-    ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).any(|n| {
-        let X::By(mut i) = n.kind else { return false };
+    ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
+        let X::By(mut i) = n.kind else { return };
         if let X::Block(_,Some(b)) = ast[i].kind { i = b }
         if let X::Call(f,_) = ast[i].kind { i = f }
-        matches!(&ast[i].kind,X::Path(p) if p.len()==1 && ast[p[0].kind]=="omega")
-    })
+        if let X::Path(p) = &ast[i].kind && p.len()==1 {
+            match ast[p[0].kind] {
+                "omega" => requested.0 = true,
+                "calc" | "linarith_chain" => requested.1 = true,
+                _ => {}
+            }
+        }
+    });
+    requested
 }
 
 #[cfg(test)]

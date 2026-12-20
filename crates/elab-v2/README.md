@@ -183,6 +183,18 @@ Other single-call proofs accept both `by tactic(...)` and `by { tactic(...) }`.
   `by { ext_sigma(p, q) }` takes a path between first projections and a
   path from the transported second projection to its target.
 
+- `by { calc(x, (Eq, y, p), (Le, z, q), (Lt, w, r)) }` proves `x < w`
+  from `p: x == y`, `q: y <= z`, and `r: z < w`. Equality-only chains
+  work over any type. `calc(x)` proves reflexivity. Step numbers start at one.
+- `by { linarith_chain((2, p), (3, q)) }` adds weighted Nat bounds in
+  order. A positive strict summand makes the result strict. A strict
+  cycle such as `x < y` and `y <= x` with equal positive weights proves
+  `Empty`. Weights are Nat literals. Zero-weight proofs are checked.
+  Both tactics install checked computational Nat definitions on first use.
+  Omega uses separate sealed order and multiplication definitions. When both
+  are installed, declarations containing these chains use computational
+  arithmetic. Other declarations use omega arithmetic. Avoid passing order
+  proofs between the two representations.
 - `by { chain_eq(x, (y, p), (z, q)) }` checks each endpoint in order.
   Here `p` proves `x == y` and `q` proves `y == z`. Use `chain_eq(x)` for reflexivity.
 - `by { congr_args(f, p, q) }` proves e.g. `f(x, a, y) == f(y, a, z)`
@@ -239,8 +251,9 @@ and closures cannot assign to enclosing state.
   but excluding `n`. A declared non-indexed, non-mutual `List` with
   `Nil` and `Cons(head, tail)` (one plain field and a direct recursive
   tail) uses its generated eliminator at type `State -> State`. The head
-  updates state before the tail, preserving source order. Both loops
-  evaluate the iterator expression in the incoming scope.
+  updates state before the tail, preserving source order. A declared `Option` with
+  `None` and `Some(value)` skips the body or executes it once, respectively.
+  All loops evaluate the iterator expression in the incoming scope.
 - Every `while` is rejected at its statement span. The parsed form has
   no explicit fuel or measure and the elaborator does not infer one.
   Use a structural `for` with a known bound instead.
@@ -264,9 +277,28 @@ integer contradictions such as `2 * x == 1`. Proof size and fuel are bounded.
 ## Release benchmark
 
 Run `cargo run --release -p heather-elab-v2 --example waves` from the checkout.
-Append `-- synthetic` for 10,000 independent Nat definitions. The example
+Append `-- waves12` for the previous two-wave workload or `-- synthetic`
+for 10,000 independent Nat definitions. The example
 loads source text once and measures parsing, elaboration, K1 admission and
 module teardown. It reports the median of 30 runs after one warmup and the
-process high-water RSS on Linux. Wave 1 uses independent modules. Wave 2
-shares a module in dependency order. Throughput counts 263 source declarations.
-The timed work includes the 57 arithmetic declarations installed by omega.
+process high-water RSS on Linux. Wave 1 uses independent modules. Waves 2 and 3
+each share a fresh module in dependency order. Wave 3 follows the corpus
+entry point's import postorder, counting shared dependencies once. Throughput
+counts 427 source declarations (263 for Waves 1+2). The timed work includes
+57 additional arithmetic declarations per shared module.
+
+### Release comparison
+
+On an AMD EPYC 9V74 with rustc 1.100.1, using the same example for both
+elaborators, the back-to-back release measurements were as follows.
+The synthetic row uses the median of five runs per binary, alternating
+which binary ran first. Deltas are elapsed time relative to master.
+
+| Workload | Master `ea7e1003d` | Branch `a73522bd1` | Delta |
+| --- | ---: | ---: | ---: |
+| Waves 1+2 | 695.118 ms | 683.834 ms | −1.62% |
+| Waves 1+2+3 | 1395.484 ms | 1422.974 ms | +1.97% |
+| Synthetic 10k | 14.612 ms | 14.865 ms | +1.73% |
+
+These are local measurements. Synthetic medians ranged from 14.260 to
+16.696 ms on master and 14.645 to 18.253 ms on the branch.

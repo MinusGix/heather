@@ -394,3 +394,52 @@ fn unfold_eq_reports_residual_at_tactic() {
     assert_eq!(&src[e.span], "by unfold_eq(inc)");
     assert_eq!(e.message, "unfold_eq endpoint mismatch, expected Succ(x), got x");
 }
+
+#[test]
+fn calculation_chains_replay_in_both_installation_orders() {
+    let chains = r#"
+        theorem mixed(a,b,c,d: Nat, p: a == b, q: b <= c, r: c < d): a < d =
+            by { calc(a, (Eq, b, p), (Le, c, q), (Lt, d, r)) };
+        theorem generic<A>(x,y,z: A, p: x == y, q: y == z): x == z =
+            by { calc(x, (Eq, y, p), (Eq, z, q)) };
+        theorem weighted(a,b,c,d: Nat, p: a <= b, q: c < d):
+            2 * a + 3 * c < 2 * b + 3 * d = by { linarith_chain((2,p), (3,q)) };
+        theorem cycle(x,y: Nat, p: x < y, q: y <= x): Empty =
+            by { linarith_chain((2,p), (2,q)) };
+    "#;
+    let omega = "theorem arithmetic(x: Nat): x < Succ(x) = by omega;";
+    for files in [[chains,omega],[omega,chains]] {
+        let mut m = Module::default();
+        let mut decls = vec![];
+        for src in files {
+            m.extend_with(&parse_file(src), |d|decls.push(d))
+                .unwrap_or_else(|e|panic!("{e:?} at {}", &src[e.span]));
+        }
+        assert!(!decls.iter().any(|d|matches!(d,heather_k1::Decl::Axiom { .. })));
+        let bytes = wire::encode(&decls).unwrap();
+        assert_eq!(wire::replay(&bytes,wire::Limits::default()).unwrap().len(),m.env().len());
+    }
+}
+
+#[test]
+fn calculation_errors_are_atomic_and_step_indexed() {
+    let mut m = heather_elab_v2::elaborate("fn keep -> Nat { 1 }").unwrap();
+    let before = m.env().len();
+    for (call,span,msg) in [
+        ("calc(x, (Eq,y,p), (Eq,y,p))","(Eq,y,p)","calc step 2 expected y, got x"),
+        ("calc(x, (Eq,y,p), (Eq,x,q))","(Eq,x,q)","calc step 2 endpoint mismatch, expected x, got z"),
+        ("calc(x, (Le,y,p))","(Le,y,p)","calc step 1 endpoint mismatch, expected x <= y, got x == y"),
+        ("calc(x, (Eq,y,p))","(Eq,y,p)","calc step 1 endpoint mismatch, expected x == z, got x == y"),
+        ("linarith_chain((1,p), (0,h))","(0,h)","linarith_chain step 2 endpoint mismatch, expected Nat, got A"),
+    ] {
+        let src = format!("theorem bad(A: Sort, x,y,z: Nat, p: x == y, q: y == z, a: A, h: a == a):
+            x == z = by {{ {call} }};");
+        let e = m.extend_with(&parse_file(&src), |_|panic!("published failed proof")).unwrap_err();
+        assert_eq!(e.span.start as usize,src.rfind(span).unwrap(),"{e:?}");
+        assert_eq!(&src.as_str()[e.span],span);
+        assert_eq!(e.message,msg);
+        assert_eq!(m.env().len(),before);
+        assert!(m.lookup("bad").is_none());
+    }
+    m.extend(&parse_file("theorem bad(x: Nat): x == x = by { calc(x) };")).unwrap();
+}
