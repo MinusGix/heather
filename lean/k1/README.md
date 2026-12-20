@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All sixteen modules
-use only Lean and Std. The audit lists all 399 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All seventeen modules
+use only Lean and Std. The audit lists all 409 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -9,20 +9,21 @@ lake clean && lake build
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
   echo 'import K1.GpdSlot'
+  echo 'import K1.GpdNat'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
 **Full raw syntax remains open.** For signatures without globals,
-[one finite trace exclusion](#one-slot-in-the-loop-context) would prove
+[excluding five ways to reach closed Nat](#entering-closed-nat) would prove
 both ¬K and ¬UIP. The reduction needs no normalization assumption.
 
-All 399 public theorems are checked without admitted proofs or project axioms.
+All 409 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -30,11 +31,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 |
 | `Quot.sound` | 21 | 21 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 291 | 216 | 13 |
+| `propext`, `Quot.sound` | 301 | 226 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 |
 
-The 276 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. The 13 additions since the 386-theorem audit concern
+The 286 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. The ten additions since the 399-theorem audit use exactly
+`propext` and `Quot.sound`. The 13 additions between the 386- and 399-theorem audits concern
 conversion and finite traces. The 21 additions between the 365- and
 386-theorem audits include seven newly public level substitution lemmas
 and fourteen groupoid theorems.
@@ -1565,6 +1567,61 @@ applies in either case. With no globals, `slotFree_iff_no_routeHit`
 identifies exclusion of all such hits with the stronger slot condition.
 A route may pass through raw contexts. Applying `Trace.closed_nat` to
 an arbitrary hit would require context validity and type formation.
+
+### Entering closed Nat
+
+`K1.GpdNat` works backwards from the destination in
+`K1.Gpd.Interp.Test.Spine`. Write `ToNat D T` for a finite sequence of
+zero or more weak-head steps from T to Nat. The exact remaining lemma is
+
+```lean
+theorem no_nat_entry : ¬ NatEntry bare
+```
+
+This is **open**. Unfolding the statement gives
+
+```lean
+¬ ∃ S T, Trace bare [] S ∧ IntoNat bare S T ∧ ToNat bare T ∧ ¬ ToNat bare S
+```
+
+`no_trace_nat_iff_no_entry` proves equivalence with `¬ Trace bare [] .Nat`.
+`no_point_trace_iff_no_entry` transfers that equivalence to point exclusion
+for every global-free signature. Neither unconditional syntax exclusion
+follows until the remaining lemma is proved.
+
+The five constructors of `IntoNat` retain the typing premises at the
+transition. Only the source and target of this transition have to be in
+the empty context. The prefix may still traverse arbitrary raw contexts.
+
+| Rule | Source | Target |
+| --- | --- | --- |
+| `compare` | A type at a sort | Its residual neighbor at that sort, in either direction |
+| `pair` | Σ A B | B instantiated at the first component |
+| `pack` | Squash A | A |
+| `path` | J motive at the given endpoint and path | Motive at the base point and reflexivity |
+| `nat` | Nat motive at the given number | Motive at zero |
+
+**Why these suffice.** Determinism makes `ToNat` invariant in both
+directions across a head step. Opening a Pi or changing a binder leaves
+a nonempty context. Closing a Pi produces a rigid head, as do the
+remaining projection, squash and empty rules. For arbitrary sort
+conversion, `conv_of_residual` applies the same argument inside the
+conversion. Of the eight residual shapes, only change of common type,
+application and the two projections survive (`Residual.active`).
+
+**Constructive use.** `Trace.natCut` supplies the reached source, the
+transition, a computation from the target and a continuation. A proof
+that the source also computes to Nat lets the continuation handle the
+earlier part of the trace. Taking the conclusion to be False makes
+the continuation exactly the negative premise in `NatEntry`. This proves
+the equivalence of exclusions without deciding termination.
+`Trace.entry_outside` also gives a positive witness outside any decidable
+collection of expressions known to compute to Nat.
+
+The source trace matters. For example, a pair of zeros gives a valid
+`IntoNat` from Σ Nat Nat to Nat even though the sum cannot step to Nat.
+Thus a proof for the pair case must use reachability. The local typing
+premises alone cannot force backwards preservation of `ToNat`.
 
 ### Remaining work on independence
 
