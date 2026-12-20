@@ -10,7 +10,7 @@ inductive Expr {
     Sigma(a: Expr, b: Expr), Pair(t: Expr, x: Expr, y: Expr),
     Fst(p: Expr), Snd(p: Expr),
     EId(t: Expr, x: Expr, y: Expr), ERefl(t: Expr, x: Expr),
-    ENat, EZero, ESucc(n: Expr), ElimNat(m: Expr, b: Expr, s: Expr, n: Expr),
+    ENat, EZero, ESucc(n: Expr), ENatLit(value: Digits), ElimNat(m: Expr, b: Expr, s: Expr, n: Expr),
     EEmpty(l: LevelExpr), EUnit(l: LevelExpr), ETriv(l: LevelExpr), Const(i: Nat, ls: Levels),
 }
 
@@ -28,6 +28,7 @@ fn walk(e: Expr, levels: LevelExpr → LevelExpr, action: Nat → Nat → Expr, 
         Snd(p) with (f) => Snd(f(d)),
         EId(t, x, y) with (f, g, h) => EId(f(d), g(d), h(d)),
         ERefl(t, x) with (f, g) => ERefl(f(d), g(d)),
+        ENatLit(w) => ENatLit(w),
         ESucc(n) with (f) => ESucc(f(d)),
         ElimNat(m, b, s, n) with (f, g, h, j) => ElimNat(f(d), g(d), h(d), j(d)),
         ESort(l) => ESort(levels(l)), ENat => ENat, EZero => EZero,
@@ -50,6 +51,25 @@ fn subst(body, arg: Expr) → Expr {
     }, 0)
 }
 
+// Borrow through zero bytes and trim a high byte that becomes zero.
+// Callers split off Done before requesting a predecessor.
+fn decrement(w: Digits) → Digits {
+    match w {
+        Done => Done,
+        Digit(b, h) with (borrow) => match b {
+            Zero => Digit(255, borrow), Succ(k) => digit(k, h),
+        },
+    }
+}
+fn literal_eq(e: Expr, w: Digits) → Bool {
+    match e generalizing (w) {
+        EZero => match w { Done => True, _ => False },
+        ENatLit(v) => both(compare_digits(v, w, True), compare_digits(w, v, True)),
+        ESucc(_) with (go) => match w { Done => False, _ => go(decrement(w)) },
+        _ => False,
+    }
+}
+
 fn expr_eq(x, y: Expr) → Bool {
     match x generalizing (y) {
         Unresolved(t, w) => match y {
@@ -68,8 +88,9 @@ fn expr_eq(x, y: Expr) → Bool {
         EId(a, b, c) with (f, g, h) => match y { EId(p, q, r) => both(f(p), both(g(q), h(r))), _ => False },
         ERefl(a, b) with (f, g) => match y { ERefl(p, q) => both(f(p), g(q)), _ => False },
         ENat => match y { ENat => True, _ => False },
-        EZero => match y { EZero => True, _ => False },
-        ESucc(a) with (f) => match y { ESucc(p) => f(p), _ => False },
+        ENatLit(w) => literal_eq(y, w),
+        EZero => literal_eq(y, Done),
+        ESucc(a) with (f) => match y { ESucc(p) => f(p), ENatLit(w) => literal_eq(ESucc(a), w), _ => False },
         ElimNat(a, b, c, d) with (f, g, h, i) => match y { ElimNat(p, q, r, s) => both(f(p), both(g(q), both(h(r), i(s)))), _ => False },
         EEmpty(l) => match y { EEmpty(j) => level_eq(l, j), _ => False },
         EUnit(l) => match y { EUnit(j) => level_eq(l, j), _ => False },

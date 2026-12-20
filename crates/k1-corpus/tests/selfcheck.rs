@@ -10,6 +10,16 @@ use std::{fs, path::Path};
 
 #[test]
 fn selfcheck() {
+    // Leave room for forcing and dropping the long quoted input lists.
+    std::thread::Builder::new()
+        .stack_size(128 << 20)
+        .spawn(exercise)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn exercise() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("selfcheck");
     let entry = root.join("examples.hthr");
     let sources =
@@ -18,9 +28,9 @@ fn selfcheck() {
     let mut decls = Vec::new();
     let counts = [
         ("level", 44, 5),
-        ("expr", 7, 0),
-        ("check", 62, 0),
-        ("decoder", 52, 2),
+        ("expr", 9, 0),
+        ("check", 70, 0),
+        ("decoder", 54, 2),
         ("examples", 31, 18),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -61,7 +71,8 @@ fn selfcheck() {
         assert_eq!((decls.len() - before, proofs), (count, nproofs), "{name}");
     }
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
-    let mut env = wire::replay(&wire::encode(&decls).unwrap(), wire::Limits::default()).unwrap();
+    let current = wire::encode(&decls).unwrap();
+    let mut env = wire::replay(&current, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
 
@@ -70,6 +81,19 @@ fn selfcheck() {
         module: &module,
         verdicts: [0, 0],
     };
+    reader.literals();
+    // Frozen via wire::encode(&decls) at e2f3b3946, before adding tag 28
+    // support. Also replay the current checker, including its new evaluator.
+    let ff = include_bytes!("../selfcheck/ff.k1w");
+    assert_eq!(u32::from_le_bytes(ff[4..8].try_into().unwrap()), 10_471);
+    assert_eq!(wire::decode(ff).unwrap().len(), 196);
+    reader.corpus("FF", ff, 196, true);
+    reader.corpus("current", &current, decls.len(), true);
+    // Check that replay reaches and checks even the last body.
+    let Some(Decl::Def { body, .. }) = decls.last_mut() else { unreachable!() };
+    *body = NatLit(0).expr();
+    reader.corpus("bad last proof", &wire::encode(&decls).unwrap(), decls.len(), false);
+
     for name in [
         "identity_ok",
         "add_ok",
@@ -105,7 +129,7 @@ fn selfcheck() {
     reader.wire_sort();
     reader.extended();
     reader.files();
-    assert_eq!(reader.verdicts, [79, 50]); // rejected, accepted
+    assert_eq!(reader.verdicts, [89, 61]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -199,6 +223,7 @@ impl Reader<'_> {
             [a, b] if id == self.id("ERefl") => Refl(t(a), t(b)),
             [] if id == self.id("ENat") => Nat,
             [] if id == self.id("EZero") => Zero,
+            [w] if id == self.id("ENatLit") => NatLit(self.digits(w)),
             [n] if id == self.id("ESucc") => Succ(t(n)),
             [m, b, s, n] if id == self.id("ElimNat") => ElimNat(t(m), t(b), t(s), t(n)),
             _ => panic!("unexpected expression {value:?}"),
@@ -300,9 +325,21 @@ fn spine(mut e: &Expr) -> (u32, Vec<&Expr>) {
 }
 
 impl Reader<'_> {
+    fn corpus(&mut self, label: &str, bytes: &[u8], count: usize, ok: bool) {
+        let nodes = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        eprintln!("{label}: {count} declarations, {nodes} nodes");
+        let native = wire::replay(bytes, wire::Limits::default()).is_ok();
+        assert_eq!(native, ok, "{label}");
+        assert_eq!(lazy::replay(self, bytes), (native, count), "{label}");
+        self.verdicts[usize::from(native)] += 1;
+    }
+
     fn file(&mut self, label: &str, bytes: &[u8], expected: bool) {
         let native = wire::replay(bytes, wire::Limits::default()).is_ok();
         assert_eq!(native, expected, "{label}");
+        // Cross-check the long-input evaluator on every small file for
+        // which the reference kernel also checks a reflexivity proof.
+        assert_eq!(lazy::replay(self, bytes).0, native, "{label}");
         // Keep the quoted input below K1's syntax depth limit by naming
         // long suffixes. Reduction still consumes the exact same byte list.
         let ctor = |name| Const(self.id(name), vec![L::zero()]).expr().app(Nat.expr());
@@ -332,6 +369,52 @@ impl Reader<'_> {
         };
         self.env.check_decl(&theorem, 100_000_000)
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+    }
+
+    fn literals(&mut self) {
+        let lit = |n| NatLit(n).expr();
+        let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
+        let equation = |x: Expr, y: Expr| def(
+            Id(Nat.expr(), x, y.clone()).expr(), Refl(Nat.expr(), y).expr());
+        let elim = |n, base, step| ElimNat(
+            Lam(Nat.expr(), Nat.expr()).expr(), lit(base),
+            Lam(Nat.expr(), Lam(Nat.expr(), step).expr()).expr(), lit(n),
+        ).expr();
+        // Conversion of the annotation itself exercises whnf independently
+        // of the evaluator for closed equality endpoints.
+        let sort = Sort(L::zero()).expr();
+        let family = |n| ElimNat(
+            Lam(Nat.expr(), sort.clone()).expr(), Nat.expr(),
+            Lam(Nat.expr(), Lam(sort.clone(), Unit(L::zero()).expr()).expr()).expr(), lit(n),
+        ).expr();
+        let max = u64::MAX;
+        for (label, decl, ok) in [
+            ("literal zero", equation(lit(0), Zero.expr()), true),
+            ("literal successor", equation(lit(256), Succ(lit(255)).expr()), true),
+            ("literal borrow", equation(Succ(lit(65535)).expr(), lit(65536)), true),
+            ("literal max", equation(lit(max), Succ(lit(max - 1)).expr()), true),
+            ("literal zero mismatch", equation(lit(1), Zero.expr()), false),
+            ("literal successor mismatch", equation(lit(256), Succ(lit(256)).expr()), false),
+            ("no successor wrap", equation(Succ(lit(max)).expr(), lit(0)), false),
+            ("literal as type", def(lit(0), lit(0)), false),
+            ("literal wrong type", def(Unit(L::zero()).expr(), lit(0)), false),
+            ("literal base type", def(family(0), lit(3)), true),
+            ("literal step type", def(family(256), Triv(L::zero()).expr()), true),
+            ("literal wrong branch", def(family(1), lit(3)), false),
+            ("literal base", equation(elim(0, 7, Var(1).expr()), lit(7)), true),
+            ("literal predecessor", equation(elim(max, 0, Var(1).expr()), lit(max - 1)), true),
+            ("literal recursive answer", equation(elim(2, 4, Succ(Var(0).expr()).expr()), lit(6)), true),
+            ("literal bad answer", equation(elim(1, 4, Var(0).expr()), lit(5)), false),
+        ] {
+            self.file(label, &wire::encode(&[decl]).unwrap(), ok);
+        }
+        // Every eight-byte payload is valid. A ninth byte is outside
+        // the field and must not be silently truncated to a u64.
+        let mut bytes = wire::encode(&[def(Nat.expr(), lit(0x0807060504030201))]).unwrap();
+        assert_eq!(&bytes[8..18], &[25, 28, 1, 2, 3, 4, 5, 6, 7, 8]);
+        self.file("truncated literal", &bytes[..17], false);
+        bytes.insert(18, 1);
+        self.file("overlong literal", &bytes, false);
     }
 
     fn extended(&mut self) {
@@ -721,5 +804,199 @@ impl Reader<'_> {
         let mut trailing = bytes;
         trailing.push(0);
         self.file("trailing", &trailing, false);
+    }
+}
+
+// The reference reducer substitutes syntax and caps pending eliminators
+// at 4096. For the long byte stream run the same checked K1 definitions
+// by call-by-need, sharing closures for list tails and recursive answers.
+// Only the executable fragment is needed: no type checking or wire rules
+// live here. Types and universe arguments are never scrutinized.
+mod lazy {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone)]
+    struct Value(Rc<RefCell<Term>>);
+    #[derive(Clone)]
+    enum Term {
+        Code(Expr, Rc<Vec<Value>>),
+        Apply(Value, Value),
+        Data(u32, Vec<Value>),
+        Number(u64),
+    }
+    use Term::*;
+
+    impl Term {
+        fn value(self) -> Value { Value(Rc::new(RefCell::new(self))) }
+    }
+    impl Value {
+        fn delay(e: &Expr, locals: &Rc<Vec<Self>>) -> Self {
+            match &**e {
+                Var(i) => locals[locals.len() - 1 - *i as usize].clone(),
+                NatLit(n) => Number(*n).value(),
+                _ => Code(e.clone(), locals.clone()).value(),
+            }
+        }
+    }
+
+    struct Machine<'a> {
+        env: &'a Env,
+        arithmetic: Vec<Option<&'static str>>,
+        bools: [u32; 2],
+        rule: u32,
+        cache: RefCell<std::collections::HashMap<(usize, u64), (Value, Term)>>,
+        declaration: u32,
+        progress: std::cell::Cell<usize>,
+    }
+
+    impl Machine<'_> {
+        fn number(&self, v: &Value) -> u64 {
+            let Number(n) = self.force(v) else { panic!("expected Nat") };
+            n
+        }
+
+        fn force(&self, v: &Value) -> Term {
+            let code = v.0.borrow().clone();
+            if matches!(code, Number(_) | Data(..)) { return code }
+            let result = self.run(code);
+            *v.0.borrow_mut() = result.clone();
+            result
+        }
+
+        fn unfold(&self, id: u32, body: &Expr, args: &mut Vec<Value>) -> Term {
+            if id == self.declaration {
+                self.progress.set(self.progress.get() + 1);
+            }
+            if id == self.rule {
+                // Memoize rule_of on the immutable signature and index.
+                // Retain the signature to prevent pointer reuse.
+                let g = args.pop().unwrap();
+                let index = args.pop().unwrap();
+                let key = (Rc::as_ptr(&g.0) as usize, self.number(&index));
+                if let Some((_, value)) = self.cache.borrow().get(&key) {
+                    return value.clone();
+                }
+                let start = Code(body.clone(), Rc::default()).value();
+                let value = self.run(Apply(Apply(start, g.clone()).value(), index));
+                self.cache.borrow_mut().insert(key, (g, value.clone()));
+                return value;
+            }
+            // Accelerate elementary Nat folds on counters and bytes. Object
+            // numerals remain K1 Digits throughout decoding and conversion.
+            let Some(op) = self.arithmetic[id as usize] else {
+                return Code(body.clone(), Rc::default());
+            };
+            let a = self.number(&args.pop().unwrap());
+            let b = self.number(&args.pop().unwrap());
+            match op {
+                "plus" => Number(a + b),
+                "subtract" => Number(a.saturating_sub(b)),
+                "larger" => Number(a.max(b)),
+                "same" | "byte_eq" => Data(self.bools[usize::from(a == b)], vec![]),
+                "le" | "at_most" => Data(self.bools[usize::from(a <= b)], vec![]),
+                _ => unreachable!(),
+            }
+        }
+
+        fn run(&self, mut code: Term) -> Term {
+            let mut args: Vec<Value> = Vec::new();
+            loop {
+                let (e, mut locals) = match code {
+                    Apply(f, x) => {
+                        args.push(x);
+                        code = f.0.borrow().clone();
+                        continue;
+                    }
+                    Code(e, locals) => (e, locals),
+                    Data(i, mut values) => {
+                        values.extend(args.into_iter().rev());
+                        return Data(i, values);
+                    }
+                    Number(_) => {
+                        assert!(args.is_empty());
+                        return code;
+                    }
+                };
+                let delay = |t| Value::delay(t, &locals);
+                code = match &*e {
+                    Var(_) => delay(&e).0.borrow().clone(),
+                    App(f, x) => {
+                        args.push(delay(x));
+                        Code(f.clone(), locals)
+                    }
+                    Lam(_, body) => {
+                        Rc::make_mut(&mut locals).push(args.pop().unwrap());
+                        Code(body.clone(), locals)
+                    }
+                    Zero => Number(0),
+                    NatLit(n) => Number(*n),
+                    Succ(x) => Number(self.number(&delay(x)) + 1),
+                    ElimNat(m, b, s, n) => match self.number(&delay(n)) {
+                        0 => Code(b.clone(), locals),
+                        k => {
+                            args.push(Code(ElimNat(m.clone(), b.clone(), s.clone(),
+                                NatLit(k - 1).expr()).expr(), locals.clone()).value());
+                            args.push(Number(k - 1).value());
+                            Code(s.clone(), locals)
+                        }
+                    },
+                    Const(i, _) => match &self.env.decl(*i).unwrap().kind {
+                        Kind::Def(body) => self.unfold(*i, body, &mut args),
+                        Kind::Ctor { .. } => return Data(*i, args.into_iter().rev().collect()),
+                        Kind::Rec { params, prefix, indices, .. } => {
+                            assert_eq!(*indices, 0);
+                            // The checker itself uses unindexed inductives with
+                            // direct recursive fields. Push IHs then fields in
+                            // reverse order so the minor receives fields first.
+                            let prefix_args = args.split_off(args.len() - prefix);
+                            let Data(ctor, values) = self.force(&args.pop().unwrap()) else {
+                                panic!("expected constructor")
+                            };
+                            let Kind::Ctor { rec, minor, fields } = &self.env.decl(ctor).unwrap().kind
+                                else { unreachable!() };
+                            assert_eq!(rec, i);
+                            let actual = &values[*params..];
+                            assert_eq!(actual.len(), fields.len());
+                            for (field, x) in fields.iter().zip(actual).rev() {
+                                if let heather_k1::FieldDecl::Rec { member, tele, indices } = field {
+                                    assert!(*member == 0 && tele.is_empty() && indices.is_empty());
+                                    let ih = prefix_args.iter().rev().fold(Code(e.clone(), Rc::default()),
+                                        |f, a| Apply(f.value(), a.clone()));
+                                    args.push(Apply(ih.value(), x.clone()).value());
+                                }
+                            }
+                            args.extend(actual.iter().rev().cloned());
+                            prefix_args[prefix - 1 - minor].0.borrow().clone()
+                        }
+                        _ => panic!("non-executable global {i}"),
+                    },
+                    _ => panic!("non-executable term {e:?}"),
+                };
+            }
+        }
+    }
+
+    pub(super) fn replay(reader: &Reader<'_>, bytes: &[u8]) -> (bool, usize) {
+        let mut arithmetic = vec![None; reader.env.len()];
+        for op in ["plus", "subtract", "larger", "same", "byte_eq", "le", "at_most"] {
+            arithmetic[reader.id(op) as usize] = Some(op);
+        }
+        let machine = Machine {
+            env: reader.env, arithmetic,
+            bools: [reader.id("False"), reader.id("True")],
+            rule: reader.id("rule_of"), cache: Default::default(),
+            declaration: reader.id("declaration"), progress: Default::default(),
+        };
+        let nat = Code(Nat.expr(), Rc::default()).value();
+        let cons = reader.id("Cons");
+        let nil = Data(reader.id("Nil"), vec![nat.clone()]).value();
+        let input = bytes.iter().rev().fold(nil, |tail, &b| {
+            Data(cons, vec![nat.clone(), Number(b.into()).value(), tail]).value()
+        });
+        let root = Code(Const(reader.id("decode_and_check"), vec![]).expr(), Rc::default()).value();
+        let result = machine.number(&Apply(root, input).value());
+        assert!(result <= 1);
+        (result == 1, machine.progress.get())
     }
 }

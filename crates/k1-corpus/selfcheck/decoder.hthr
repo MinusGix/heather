@@ -98,34 +98,52 @@ fn levels(n: Nat, xs: List<Nat>) → Parsed<Levels> {
         },
     }
 }
-fn reference(tab: Table, xs: List<Nat>) → Parsed<Expr> {
-    match bounded(node_limit(), xs) {
-        Invalid => Invalid,
-        Read(i, rest) => match find(tab, i) {
-            Err(_) => Invalid, Ok(e) => Read(e, rest),
+// Skew binary random access list. Each tree covers a contiguous range,
+// newest node at the root. Joining the first two equal-height trees
+// keeps insertion constant and lookup logarithmic in the node count.
+inductive Tree { Leaf, Fork(index: Nat, value: Expr, depth: Nat, split: Nat, left: Tree, right: Tree) }
+inductive Dag { NoNodes, Single(index: Nat, value: Expr, depth: Nat, prev: Dag), Stored(low: Nat, height: Nat, tree: Tree, older: Dag) }
+inductive NodeRead { BadNode, ReadNode(value: Expr, depth: Nat, rest: List<Nat>) }
+fn store_node(i: Nat, e: Expr, depth: Nat, tab: Dag) → Dag {
+    match tab {
+        Single(_, _, _, _) => Single(i, e, depth, tab),
+        NoNodes => Stored(i, 0, Fork(i, e, depth, i, Leaf, Leaf), tab),
+        Stored(mid, h, r, rest) => match rest {
+            Single(_, _, _, _) => Single(i, e, depth, tab),
+            NoNodes => Stored(i, 0, Fork(i, e, depth, i, Leaf, Leaf), tab),
+            Stored(lo, k, l, tail) => match same(h, k) {
+                True => Stored(lo, Succ(h), Fork(i, e, depth, mid, l, r), tail),
+                False => Stored(i, 0, Fork(i, e, depth, i, Leaf, Leaf), tab),
+            },
         },
     }
 }
-
-// Cache each accepted depth beside its expression. References never
-// traverse the expression tree, even when children are shared.
-inductive Dag { NoNodes, Stored(index: Nat, value: Expr, depth: Nat, older: Dag) }
-inductive NodeRead { BadNode, ReadNode(value: Expr, depth: Nat, rest: List<Nat>) }
+fn tree_node(t: Tree, i: Nat, xs: List<Nat>) → NodeRead {
+    match t {
+        Leaf => BadNode,
+        Fork(j, e, d, mid, _, _) with (l, r) => match byte_eq(i, j) {
+            True => ReadNode(e, d, xs),
+            False => match at_most(mid, i) { True => r, False => l },
+        },
+    }
+}
 fn child(tab: Dag, xs: List<Nat>) → NodeRead {
     match bounded(node_limit(), xs) {
         Invalid => BadNode,
         Read(i, rest) => match tab {
             NoNodes => BadNode,
-            Stored(j, e, d, _) with (previous) => match byte_eq(i, j) {
+            Single(j, e, d, _) with (previous) => match byte_eq(i, j) {
                 True => ReadNode(e, d, rest), False => previous,
+            },
+            Stored(lo, _, t, _) with (previous) => match at_most(lo, i) {
+                True => tree_node(t, i, rest), False => previous,
             },
         },
     }
 }
-fn expressions(tab: Dag) → Table {
-    match tab {
-        NoNodes => Vacant,
-        Stored(i, e, _, _) with (older) => Entry(i, e, 0, Rigid, older),
+fn reference(tab: Dag, xs: List<Nat>) → Parsed<Expr> {
+    match child(tab, xs) {
+        BadNode => Invalid, ReadNode(e, _, rest) => Read(e, rest),
     }
 }
 
@@ -228,7 +246,13 @@ fn node(tab: Dag, xs: List<Nat>) → NodeRead {
                 False => match byte_eq(tag, 25) {
                     True => ReadNode(ENat, 1, tail),
                     False => match byte_eq(tag, 26) {
-                        True => ReadNode(EZero, 1, tail), False => compound(tag, tab, tail),
+                        True => ReadNode(EZero, 1, tail),
+                        False => match byte_eq(tag, 28) {
+                            True => match word(8, tail) {
+                                Invalid => BadNode, Read(w, rest) => ReadNode(ENatLit(w), 1, rest),
+                            },
+                            False => compound(tag, tab, tail),
+                        },
                     },
                 },
             },
@@ -245,19 +269,19 @@ fn checked_node(tab: Dag, xs: List<Nat>) → NodeRead {
         },
     }
 }
-fn nodes(n, i: Nat, tab: Dag, xs: List<Nat>) → Parsed<Table> {
+fn nodes(n, i: Nat, tab: Dag, xs: List<Nat>, insert: Nat → Expr → Nat → Dag → Dag) → Parsed<Dag> {
     match n generalizing (i, tab, xs) {
-        Zero => Read(expressions(tab), xs),
+        Zero => Read(tab, xs),
         Succ(k) with (go) => match checked_node(tab, xs) {
             BadNode => Invalid,
-            ReadNode(e, d, tail) => go(Succ(i), Stored(i, e, d, tab), tail),
+            ReadNode(e, d, tail) => go(Succ(i), insert(i, e, d, tab), tail),
         },
     }
 }
 
 inductive Extension { Reject, Extend(next: Nat, globals: Table, rest: List<Nat>) }
 inductive Definition { Define(ty: Expr, body: Expr, flag: Nat) }
-fn read_def(tab: Table, xs: List<Nat>) → Parsed<Definition> {
+fn read_def(tab: Dag, xs: List<Nat>) → Parsed<Definition> {
     match reference(tab, xs) {
         Invalid => Invalid,
         Read(t, tail) => match reference(tab, tail) {
@@ -271,7 +295,7 @@ fn read_def(tab: Table, xs: List<Nat>) → Parsed<Definition> {
         },
     }
 }
-fn definition(tab, g: Table, i, u: Nat, xs: List<Nat>) → Extension {
+fn definition(tab: Dag, g: Table, i, u: Nat, xs: List<Nat>) → Extension {
     match read_def(tab, xs) {
         Invalid => Reject,
         Read(d, rest) => match d {
@@ -283,7 +307,7 @@ fn definition(tab, g: Table, i, u: Nat, xs: List<Nat>) → Extension {
 }
 
 fn width(xs: List<Nat>) → Parsed<Nat> { bounded(Digit(160, Done), xs) }
-fn terms(n: Nat, tab: Table, c: Ctx, xs: List<Nat>) → Parsed<Ctx> {
+fn terms(n: Nat, tab: Dag, c: Ctx, xs: List<Nat>) → Parsed<Ctx> {
     match n generalizing (c, xs) {
         Zero => Read(c, xs),
         Succ(_) with (go) => match reference(tab, xs) {
@@ -291,10 +315,10 @@ fn terms(n: Nat, tab: Table, c: Ctx, xs: List<Nat>) → Parsed<Ctx> {
         },
     }
 }
-fn telescope(tab: Table, xs: List<Nat>) → Parsed<Ctx> {
+fn telescope(tab: Dag, xs: List<Nat>) → Parsed<Ctx> {
     match width(xs) { Invalid => Invalid, Read(n, tail) => terms(n, tab, Closed, tail) }
 }
-fn recursive_field(tab: Table, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
+fn recursive_field(tab: Dag, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
     match short_word(xs) {
         Invalid => Invalid,
         Read(i, tail) => match telescope(tab, tail) {
@@ -305,7 +329,7 @@ fn recursive_field(tab: Table, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
         },
     }
 }
-fn fields(n: Nat, tab: Table, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
+fn fields(n: Nat, tab: Dag, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
     match n generalizing (fs, xs) {
         Zero => Read(fs, xs),
         Succ(_) with (go) => match uncons(xs) {
@@ -324,7 +348,7 @@ fn fields(n: Nat, tab: Table, fs: Fields, xs: List<Nat>) → Parsed<Fields> {
         },
     }
 }
-fn constructors(n: Nat, tab: Table, xs: List<Nat>) → Parsed<Ctors> {
+fn constructors(n: Nat, tab: Dag, xs: List<Nat>) → Parsed<Ctors> {
     match n generalizing (xs) {
         Zero => Read(NoCtors, xs),
         Succ(_) with (go) => match width(xs) {
@@ -341,7 +365,7 @@ fn constructors(n: Nat, tab: Table, xs: List<Nat>) → Parsed<Ctors> {
         },
     }
 }
-fn members(n: Nat, tab: Table, xs: List<Nat>) → Parsed<Members> {
+fn members(n: Nat, tab: Dag, xs: List<Nat>) → Parsed<Members> {
     match n generalizing (xs) {
         Zero => Read(NoMembers, xs),
         Succ(_) with (go) => match telescope(tab, xs) {
@@ -361,7 +385,7 @@ fn members(n: Nat, tab: Table, xs: List<Nat>) → Parsed<Members> {
         },
     }
 }
-fn block(tab, g: Table, base, u: Nat, xs: List<Nat>) → Extension {
+fn block(tab: Dag, g: Table, base, u: Nat, xs: List<Nat>) → Extension {
     match telescope(tab, xs) {
         Invalid => Reject,
         Read(params, tail) => match width(tail) {
@@ -377,7 +401,7 @@ fn block(tab, g: Table, base, u: Nat, xs: List<Nat>) → Extension {
         },
     }
 }
-fn declaration(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
+fn declaration(tab: Dag, g: Table, i: Nat, xs: List<Nat>) → Extension {
     match uncons(xs) {
         End => Reject,
         More(tag, body) => match word(2, body) {
@@ -394,7 +418,7 @@ fn declaration(tab, g: Table, i: Nat, xs: List<Nat>) → Extension {
         },
     }
 }
-fn declarations(n: Nat, tab, g: Table, i: Nat, xs: List<Nat>) → Nat {
+fn declarations(n: Nat, tab: Dag, g: Table, i: Nat, xs: List<Nat>) → Nat {
     match n generalizing (g, i, xs) {
         Zero => match uncons(xs) { End => 1, More(_, _) => 0 },
         Succ(k) with (go) => match declaration(tab, g, i, xs) {
@@ -420,10 +444,15 @@ fn header(xs: List<Nat>) → Parsed<Nat> {
     }
 }
 
-fn decode(finish: Table → Nat → List<Nat> → Nat, xs: List<Nat>) → Nat {
+fn decode(finish: Dag → Nat → List<Nat> → Nat, xs: List<Nat>) → Nat {
     match header(xs) {
         Invalid => 0,
-        Read(n, tail) => match nodes(n, 0, NoNodes, tail) {
+        // On small files a flat spine avoids rebuilding the tree at
+        // each reference under the kernel's substitution-based reducer.
+        Read(n, tail) => match (match at_most(n, 512) {
+            True => nodes(n, 0, NoNodes, tail, |i: Nat, e: Expr, depth: Nat, t: Dag| Single(i, e, depth, t)),
+            False => nodes(n, 0, NoNodes, tail, store_node),
+        }) {
             Invalid => 0,
             Read(tab, ds) => match bounded(declaration_limit(), ds) {
                 Invalid => 0, Read(count, rest) => finish(tab, count, rest),
@@ -437,14 +466,14 @@ theorem wire_short():
     node(NoNodes, [2, 1]) = BadNode { Refl() }
 
 fn decode_and_check(xs: List<Nat>) → Nat {
-    decode(|tab: Table, count: Nat, rest: List<Nat>| declarations(count, tab, Vacant, 0, rest), xs)
+    decode(|tab: Dag, count: Nat, rest: List<Nat>| declarations(count, tab, Vacant, 0, rest), xs)
 }
 
-// Small executable profile: one closed Nat definition built from Zero and Succ.
+// Small executable profile: one closed Nat definition built from literals, Zero and Succ.
 fn numeral(e: Expr) → Nat {
-    match e { EZero => 1, ESucc(n) with (ih) => ih, _ => 0 }
+    match e { EZero => 1, ENatLit(_) => 1, ESucc(n) with (ih) => ih, _ => 0 }
 }
-fn nat_body(tab: Table, xs: List<Nat>) → Nat {
+fn nat_body(tab: Dag, xs: List<Nat>) → Nat {
     match read_def(tab, xs) {
         Invalid => 0,
         Read(d, rest) => match uncons(rest) {
@@ -455,7 +484,7 @@ fn nat_body(tab: Table, xs: List<Nat>) → Nat {
         },
     }
 }
-fn nat_file(tab: Table, count: Nat, xs: List<Nat>) → Nat {
+fn nat_file(tab: Dag, count: Nat, xs: List<Nat>) → Nat {
     match monomorphic(xs) {
         Invalid => 0,
         Read(tag, tail) => match both(byte_eq(count, 1), byte_eq(tag, 1)) {
