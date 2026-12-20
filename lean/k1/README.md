@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 25 modules
-use only Lean and Std. The audit lists all 546 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 27 modules
+use only Lean and Std. The audit lists all 582 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -13,11 +13,36 @@ lake clean && lake build
   echo 'import K1.RawConv'
   echo 'import K1.RawEntry'
   echo 'import K1.RawTrace'
+  echo 'import K1.GpdRawTest'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest}.lean
 } | lake env lean --stdin
+```
+
+The following additional check collects dependencies of every declaration
+in each imported K1 module, including private helpers and definitions.
+It rejects `sorryAx` anywhere and choice in Gpd*, Raw* and Nominal.
+
+```sh
+lake env lean --stdin <<'EOF'
+import Lean
+import K1.GpdRawTest
+import K1.CheckSound
+open Lean
+set_option maxHeartbeats 0
+run_cmd do
+  let env ← getEnv
+  for (name, data) in env.header.moduleNames.zip env.header.moduleData do
+    let n := name.toString
+    if n.startsWith "K1." then
+      let (_, s) := ((data.constNames.forM CollectAxioms.collect).run env).run {}
+      logInfo m!"{name} {data.constNames.size} choice={s.axioms.contains `Classical.choice} sorry={s.axioms.contains `sorryAx}"
+      let restricted := n.startsWith "K1.Gpd" || n.startsWith "K1.Raw" || n == "K1.Nominal"
+      if (restricted && s.axioms.contains `Classical.choice) || s.axioms.contains `sorryAx then
+        throwError "unexpected dependency in {n}"
+EOF
 ```
 
 ## Proof status
@@ -31,23 +56,30 @@ remains equivalent to Crossing. A restricted exit or a trace to Nat → Nat
 would yield a
 [restricted construction of a raw K realizer](#reconstructing-a-term-from-a-route).
 The reduction needs no normalization assumption.
+The [groupoid interpretation of raw realizers](#groupoids-of-raw-realizers)
+reduces both closed refutations directly to one open preservation law for eliminations.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 546 public theorems are checked without admitted proofs or project axioms.
+All 582 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
-| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw |
-| --- | ---: | ---: | ---: | ---: |
-| None | 39 | 36 | 5 | 0 |
-| `Quot.sound` | 22 | 21 | 5 | 1 |
-| `propext` | 6 | 3 | 2 | 0 |
-| `propext`, `Quot.sound` | 437 | 230 | 13 | 132 |
-| `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 | 0 |
-| Total | 546 | 290 | 25 | 133 |
+| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 40 | 36 | 5 | 0 | 0 | 4 |
+| `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
+| `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
+| `propext`, `Quot.sound` | 473 | 230 | 13 | 132 | 26 | 19 |
+| `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
+| Total | 582 | 290 | 25 | 133 | 26 | 23 |
 
-The 133 theorems in the eight Raw modules use no choice. All eleven additions
-since the 535-theorem audit use exactly `propext` and `Quot.sound`.
+Since the 546-theorem audit, the two GpdRaw modules add 26 theorems
+and Nominal adds ten. The direct membership proof of `forbidden_index`
+removes the last use of choice in Nominal. The remaining choice
+dependencies occur in Sets and Model.
+
+The 133 theorems in the eight Raw modules use no choice. All eleven Raw additions
+between the 535- and 546-theorem audits use exactly `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -95,6 +127,11 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Nominal | `raw_scoped`, `negative_arrow`, `to_empty`, `indirect`, `nested` |
 | K1.Nominal | `forbidden_later`, `forbidden_result`, `forbidden_index`, `index_bound` |
 | K1.Nominal | `independent`, `list_positive`, `vec_positive`, `only_proj` |
+| K1.Nominal | `plain_iff`, `eta_iff`, `checked_eta`, `dependent_projection` |
+| K1.Nominal.StructDesc | `emit_iff`, `only_struct_proj`, `project_rebuild`, `zero_eta`, `struct_eta`, `eta_rebuild` |
+| K1.GpdRaw.Space | `head`, `beta`, `pi_eta`, `sigma_eta`, `parallel`, `j`, `j_beta`, `irrelevant`, `cumulative` |
+| K1.GpdRaw.Space | `squash_irrel`, `strict_irrel`, `empty_elim`, `squash_elim`, `nat_elim`, `same_raw`, `separate`, `j_twist`, `arrow_iff` |
+| K1.GpdRaw | `Value.raw`, `raw_path`, `lift_iff`, `Covers.ident`, `Domain.covers`, `Assigned.fits`, `realize_elim`, `exclude_both_of_arrowSound` |
 | K1.CheckSound | `infer_sound`, `convert_sound`, `convertAt_sound`, `check_sound` |
 | K1.Gpd | `J_refl`, `seq_irrel` |
 | K1.Gpd.BZ2 | `J_loop`, `two_paths`, `loop_ne_refl`, `no_K`, `no_UIP`, `no_strict_transport` |
@@ -1848,6 +1885,58 @@ interpreting only the reconstructed base case recursively. The raw
 interpretation establishes those operations but identifies all parallel
 paths. It cannot refute K by soundness alone.
 
+### Groupoids of raw realizers
+
+`K1.GpdRaw.Space` equips each object of a groupoid with a head-stable
+PER. An object of `realized` pairs a semantic object with a raw self-related
+expression. An arrow retains the semantic arrow and witnesses the raw
+relation between the expressions. The identity space is discrete on those
+arrows. Its realizers reduce to reflexivity based at the source class.
+
+For example, the code `circleCode 0` pairs a raw Unit tree with BZ₂.
+`twist` and `stay` have the same raw expression. The motive in `j_twist`
+transports the identity arrow to the loop even as the raw J computes to
+the branch. A further identity between the two points has no realizer
+(`separate`). This explains why an argument using just `Raw.Sound` loses
+the distinction.
+
+A `Display` assigns PERs invariant under arrows in the total groupoid.
+The Π relation tests applications at related inputs and the Σ relation
+tests projections. Their semantic carriers use sections and the
+Grothendieck construction. The local rules also cover strict equality,
+squash, Empty and natural number recursion. `universeAt n` pairs a raw
+tree checked by `Raw.Decodes n` with a space. The raw rank is a natural
+number. The Lean universe of the decoration is a separate parameter.
+`sortCode` raises that parameter. These constructions do not yet give
+a coherent interpretation of arbitrary type formers and conversions
+through the entire universe hierarchy.
+
+`K1.GpdRawTest` works directly with open `Direct` judgments. An
+`Assigned` telescope contains type variables, points and iterated paths.
+A type variable's decoration must agree with its raw tree at every
+object. `Domain.covers` propagates this agreement through identity
+formation, and `Assigned.fits` gives a raw substitution. With these
+facts, `lift_iff` reduces lifting an identity realizer to producing a
+semantic arrow. The remaining obligation is the following proposition.
+
+```lean
+def ArrowSound : Prop :=
+  ∀ {G σ T p q f} {A : Space.{0}} {x y : A.Point},
+    K1.Context bare G → Assigned G σ →
+    Domain σ T A → Value σ p A x → Value σ q A y →
+    Direct bare G f (.Id T p q) → Elimination f →
+    Nonempty (A.carrier.Id x.obj y.obj)
+```
+
+The restriction is on the test context, endpoints and final rule.
+The premises of the elimination can use arbitrary K1 typing and
+conversion. In particular `freshApp` can start from a function typed
+by conversion. The local semantic operations alone do not show that
+these derivations preserve the assigned arrows. This is a substantial
+open soundness problem. `exclude_both_of_arrowSound` proves both
+conditional results by applying functions to generic arguments, after
+substituting level zero to pass to `bare`. It does not use a trace.
+
 ### Remaining work on independence
 
 The unconditional syntax-only refutations cover `Core.Deriv`. The
@@ -2178,3 +2267,25 @@ Coinductive observations share only parameters and indices.
 an in-range field and step for every successful observation. Decoding,
 ID checks and the link to Rust reduction remain open. The consistency
 theorem covers the non-nominal core alone.
+
+
+### Checked η structures
+
+`Checked p b eta` keeps the flag separate from the existing `IndBlock`
+literals. The true branch requires positivity and a successful
+`etaShape` check. It accepts one member, one constructor, no indices
+and only plain fields, with the Rust width limits on the field count
+and the parameters plus two declarations. `StructDesc.emit` produces
+a primitive projection for each field. The constructor is at base + 1
+and the projections start at base + 2. No recursor is emitted by this
+branch. `dependent_projection` checks the simultaneous replacement of
+previous fields under the target binder.
+
+`only_struct_proj` characterizes successful reduction on a decoded
+constructor spine. `EqualAt` requires the saturated structure type and
+instantiates field types at the supplied levels, parameters and earlier
+left projections. The recursive field comparison is a parameter.
+`struct_eta` uses right projection contraction, and `eta_rebuild` proves
+reconstruction for the comparison extended by that rule. These are
+local nominal rules. Integration with the core `Edge` judgment and a
+proof that the Rust checker implements them remain open.

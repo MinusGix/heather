@@ -2,40 +2,6 @@ import K1.Conv
 import K1.Nominal
 import K1.Sets
 
-open K1 in
-/-- Substitute in every level annotation, including global arguments. -/
-def K1.Expr.substLevel (σ : _root_.Nat → Level) : Expr → Expr
-  | .Var a => .Var a
-  | .Const a ls => .Const a (ls.map (·.subst σ))
-  | .Sort a => .Sort (a.subst σ)
-  | .Pi a b => .Pi (substLevel σ a) (substLevel σ b)
-  | .Lam a b => .Lam (substLevel σ a) (substLevel σ b)
-  | .App a b => .App (substLevel σ a) (substLevel σ b)
-  | .Sigma a b => .Sigma (substLevel σ a) (substLevel σ b)
-  | .Pair a b c => .Pair (substLevel σ a) (substLevel σ b) (substLevel σ c)
-  | .Fst a => .Fst (substLevel σ a)
-  | .Snd a => .Snd (substLevel σ a)
-  | .Unit a => .Unit (a.subst σ)
-  | .Triv a => .Triv (a.subst σ)
-  | .Empty a => .Empty (a.subst σ)
-  | .ElimEmpty a b => .ElimEmpty (substLevel σ a) (substLevel σ b)
-  | .Id a b c => .Id (substLevel σ a) (substLevel σ b) (substLevel σ c)
-  | .Refl a b => .Refl (substLevel σ a) (substLevel σ b)
-  | .J a b c => .J (substLevel σ a) (substLevel σ b) (substLevel σ c)
-  | .SEq a b c => .SEq (substLevel σ a) (substLevel σ b) (substLevel σ c)
-  | .SRefl a b => .SRefl (substLevel σ a) (substLevel σ b)
-  | .SEmpty a => .SEmpty (a.subst σ)
-  | .ElimSEmpty a b => .ElimSEmpty (substLevel σ a) (substLevel σ b)
-  | .Squash a => .Squash (substLevel σ a)
-  | .MkSquash a b => .MkSquash (substLevel σ a) (substLevel σ b)
-  | .ElimSquash a b c => .ElimSquash (substLevel σ a) (substLevel σ b) (substLevel σ c)
-  | .UnsquashEmpty a => .UnsquashEmpty (substLevel σ a)
-  | .Nat => .Nat
-  | .Zero => .Zero
-  | .Succ a => .Succ (substLevel σ a)
-  | .NatLit a => .NatLit a
-  | .ElimNat a b c d => .ElimNat (substLevel σ a) (substLevel σ b) (substLevel σ c) (substLevel σ d)
-
 namespace K1
 
 /-- Global lookup commutes with substitution on legal instances. A global-free
