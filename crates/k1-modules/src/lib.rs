@@ -1,7 +1,7 @@
-//! Checked flat and nominal modules in elab-v2's flat namespace. Imports
+//! Checked flat and nominal modules in elab-v2-arena's flat namespace. Imports
 //! expose the transitive closure in postorder. Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
-use heather_elab_v2::Module;
+use heather_elab_v2_arena::Module;
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
@@ -154,54 +154,59 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize) {
     }
 }
 
-fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) -> Result<Vec<(Decl, Option<Decl>)>> {
-    let mut m = Module::default();
-    for (dep, seg) in deps {
-        let mut ast = dep.ast();
-        for i in 0..ast.roots.len() { import_signature(&mut ast, i) }
-        let mut blocks = Vec::new();
-        m.extend_with(&ast, |d| {
-            if matches!(d, Decl::IndBlock(_) | Decl::CoInd(_)) { blocks.push(d) }
-        }).map_err(invalid)?;
-        let mut pinned = seg.blocks.values();
-        for d in blocks {
-            let block = pinned.next().ok_or_else(|| invalid("unexpected block"))?;
-            if d != nominal::map(block, |e| relocate(seg, slots, e))? {
-                return Err(invalid("nominal import changed during replay"))
-            }
-        }
-        if pinned.next().is_some() { return Err(invalid("missing block")) }
-    }
-    // A sibling can change instance resolution in a flat namespace.
-    // Never accept a replay whose meaning differs from its pinned segment.
-    let entries = deps.iter().flat_map(|(_, seg)| seg.declarations().iter().map(move |s| (*seg, s)));
-    for (id, (own, sig)) in entries.enumerate() {
-        let e = m.env().decl(id as u32).map_err(invalid)?;
-        if e.univ_params != sig.univ_params || e.ty != relocate(own, slots, &sig.ty)?
-            || match &e.kind {
-                k::Kind::Def(body) => Some(term_hash(body, slots, e.univ_params)?) != sig.unfolding,
-                k::Kind::Axiom => sig.reducible(),
-                _ => sig.reducible() || sig.is_theorem(),
-            }
-        { return Err(invalid(("import changed during replay", &slots[id]))) }
-    }
-    let mut decls = Vec::new();
-    let base = m.env().len();
-    if base + unit.rows.len() != slots.len() { return Err(invalid("import width")) }
-    m.extend_with(&unit.ast(), |d| decls.push(d)).map_err(invalid)?;
-    let mut out = Vec::with_capacity(unit.rows.len());
-    for d in decls {
+// One callback can publish many slots. Export from the pre-extension
+// offset so even unused universe parameters are recovered by slot.
+fn elaborate(m: &mut Module, ast: &s::Ast<'_>) -> Result<Vec<(Decl, Option<Decl>)>> {
+    let start = m.len();
+    let mut batch = Vec::new();
+    m.extend_with(ast, |d| batch.push(d)).map_err(invalid)?;
+    let mut out = Vec::with_capacity(m.len() - start);
+    for d in m.reference_batch(start, &batch).map_err(invalid)? {
         if let Some((_, width)) = nominal::layout(&d) {
+            let arity = nominal::arities(&d)?;
             let mut block = Some(d);
-            for _ in 0..width {
-                let e = m.env().decl((base + out.len()) as u32).map_err(invalid)?;
-                out.push((Decl::Axiom { univ_params: e.univ_params, ty: e.ty.clone() }, block.take()));
+            for remaining in (1..=width).rev() {
+                let id = (start + out.len()) as u32;
+                let root = m.arena().decl_type(id).map_err(invalid)?;
+                let ty = m.arena().export(root).map_err(invalid)?;
+                out.push((Decl::Axiom { univ_params: arity(remaining)?, ty }, block.take()));
             }
         } else {
             out.push((d, None));
         }
     }
+    if start + out.len() != m.len() { return Err(invalid("declaration width")) }
     Ok(out)
+}
+
+fn compile(unit: &Unit<'_>, deps: &[(&Unit<'_>, &Segment)], slots: &[Symbol]) -> Result<Vec<(Decl, Option<Decl>)>> {
+    let mut m = Module::default();
+    for (dep, seg) in deps {
+        let mut ast = dep.ast();
+        for i in 0..ast.roots.len() { import_signature(&mut ast, i) }
+        // A sibling can change instance resolution in a flat namespace.
+        // Check every slot and the exact block against the pinned segment.
+        let base = m.len();
+        let rows = elaborate(&mut m, &ast)?;
+        if rows.len() != seg.declarations().len() { return Err(invalid("import width")) }
+        for (i, ((d, block), sig)) in rows.into_iter().zip(seg.declarations()).enumerate() {
+            let pinned = seg.blocks.get(&i);
+            if block != pinned.map(|b| nominal::map(b, |e| relocate(seg, slots, e))).transpose()? {
+                return Err(invalid("nominal import changed during replay"))
+            }
+            let (univ_params, ty, unfolding) = match d {
+                Decl::Axiom { univ_params, ty } => (univ_params, ty, None),
+                Decl::Def { univ_params, ty, body, reducible: true } =>
+                    (univ_params, ty, Some(term_hash(&body, slots, univ_params)?)),
+                _ => return Err(invalid("unexpected import")),
+            };
+            if univ_params != sig.univ_params || ty != relocate(seg, slots, &sig.ty)?
+                || unfolding != sig.unfolding || (sig.is_theorem() && dep.rows[i].1 >= nominal::IND)
+            { return Err(invalid(("import changed during replay", &slots[base + i]))) }
+        }
+    }
+    if m.len() + unit.rows.len() != slots.len() { return Err(invalid("import width")) }
+    elaborate(&mut m, &unit.ast())
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -261,8 +266,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    // Version 4 adds nominal blocks and their generated constant slots.
-    let mut context = b"K1DB/modules5/elab2".to_vec();
+    // Arena export changes expression sharing in the serialized K1 terms.
+    let mut context = b"K1DB/modules6/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {

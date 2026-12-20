@@ -1,4 +1,5 @@
 //! cargo run --release -p heather-k1-modules --example multi_file
+//! Set K1_NOMINAL=1 to include nominal blocks and verify with arena replay.
 //! A fresh process per measurement isolates Linux VmHWM. Only the segment
 //! directory persists between runs. Generation and process startup are untimed.
 use heather_k1_modules::build_file;

@@ -294,19 +294,13 @@ impl Build {
         self.replay(target, |row| {
             if let Some(block) = row.block {
                 let ids = nominal::add(&mut db, block, fuel)?;
-                // Arena exposes the type only. The trailing recursors or
-                // corecursor take one extra universe for the motive or state.
-                let (params, extra) = match block {
-                    Decl::IndBlock(b) => (b.univ_params, b.members.len()),
-                    Decl::CoInd(b) => (b.univ_params, 1),
-                    _ => return Err(invalid("block")),
-                };
+                let arity_at = nominal::arities(block)?;
                 let end = ids.end;
                 return row.check_generated(ids, |id, arity, ty| {
-                    let expected = params.checked_add(u16::from((end - id) as usize <= extra));
+                    let expected = arity_at((end - id) as usize)?;
                     let actual = db.decl_type(id).map_err(invalid)?;
                     let advertised = db.import(ty).map_err(invalid)?;
-                    Ok(expected == Some(arity) && db.equal(actual, advertised))
+                    Ok(expected == arity && db.equal(actual, advertised))
                 })
             }
             let sig = &row.rows[0];

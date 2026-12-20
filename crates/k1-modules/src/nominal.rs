@@ -7,7 +7,7 @@ pub(super) const IND: u8 = 3;
 pub(super) const COIND: u8 = 4;
 pub(super) const GENERATED: u8 = 5;
 
-// Mirror elab-v2's publication order. Generated eliminators and observations
+// Mirror elab-v2-arena's publication order. Generated eliminators and observations
 // need stable qualified names even though they are accessed via syntax.
 pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)> {
     let roots = match &ast[id].kind.item {
@@ -48,6 +48,18 @@ pub(super) fn layout(d: &Decl) -> Option<(u8, usize)> {
         Decl::CoInd(b) => Some((COIND, 2 + b.fields.len())),
         _ => None,
     }
+}
+
+// The trailing recursors or corecursor take one extra universe for
+// the motive or state. Count slots remaining including the current one.
+pub(super) fn arities(d: &Decl) -> Result<impl Fn(usize) -> Result<u16> + use<>> {
+    let (params, extra) = match d {
+        Decl::IndBlock(b) => (b.univ_params, b.members.len()),
+        Decl::CoInd(b) => (b.univ_params, 1),
+        _ => return Err(invalid("block")),
+    };
+    Ok(move |remaining| params.checked_add(u16::from(remaining <= extra))
+        .ok_or_else(|| invalid("universe overflow")))
 }
 
 // Only global references inside expressions move. Recursive member numbers

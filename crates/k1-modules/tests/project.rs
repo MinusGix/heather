@@ -390,6 +390,27 @@ fn verify_nominals(b: &Build) {
 }
 
 #[test]
+fn universe_arities_follow_slots_across_imports_and_blocks() {
+    let cache = Cache::new();
+    let sources = [
+        ("base", NOMINAL),
+        ("mid", "import base; axiom a.[u](): Nat;
+            inductive Flag { On }
+            axiom b.[u,v](): Nat; axiom c(): Nat;"),
+        ("app", "import mid; fn answer -> Nat { b.[0,1]() }"),
+    ];
+    for expected in [&["base", "mid", "app"][..], &[]] {
+        let b = build(&cache.0, &sources).unwrap();
+        checked(&b, expected);
+        let arities = |name: &str| b.modules[name].declarations().iter()
+            .map(|sig| sig.univ_params).collect::<Vec<_>>();
+        assert_eq!(arities("base"), [2, 2, 2, 3, 0, 0, 0, 1, 0]);
+        assert_eq!(arities("mid"), [1, 0, 0, 1, 2, 0]);
+        verify_nominals(&b);
+    }
+}
+
+#[test]
 fn nominal_file_diamond_cutoff_and_interface_edits() {
     use heather_k1_modules::build_file;
     let c = Cache::new();
