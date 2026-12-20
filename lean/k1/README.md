@@ -1,36 +1,38 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All fourteen modules
-use only Lean and Std. The audit lists all 343 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All fifteen modules
+use only Lean and Std. The audit lists all 365 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
-  echo 'import K1.GpdReject'
+  echo 'import K1.GpdInvariant'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 343 public theorems are checked without admitted proofs or project axioms.
+All 365 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
 | --- | ---: | ---: | ---: |
 | None | 39 | 36 | 5 |
-| `Quot.sound` | 20 | 20 | 5 |
+| `Quot.sound` | 21 | 21 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 232 | 168 | 13 |
+| `propext`, `Quot.sound` | 253 | 189 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 227 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. Of the 19 additions since the 324-theorem audit,
+The 249 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. Of the 22 additions since the 343-theorem audit,
+`natDiagram_iff` uses only `Quot.sound`. The other 21 use `propext` and
+`Quot.sound`. Of the 19 additions between the 324- and 343-theorem audits,
 `reject_zero` uses no axioms. The other 18, including the newly public
 `k_shift`, use only `propext` and `Quot.sound`. The 64 additions between
 the 260- and 324-theorem audits use exactly
@@ -1373,8 +1375,8 @@ This is a test result. Soundness for raw typing needs a separate proof.
 * `reject_branch` pulls failure back along J using `depJ` and reindexing.
   `reject_zero` uses dependent Nat recursion. The diagrams require
   agreement of the raw tests with absence of sections for the two
-  instances of a shared semantic motive. Constructing those diagrams
-  for arbitrary raw motives remains open.
+  instances of a shared semantic motive. The next module characterizes
+  exactly when such diagrams exist.
 * `reject_need` propagates failure down a demand with a typed hole under
   the local hypotheses in `Frames`. `rejected_seed` and `hit_boundary`
   reduce terminal cases to slots, dependent projections and the two
@@ -1382,18 +1384,81 @@ This is a test result. Soundness for raw typing needs a separate proof.
   by mutual induction on typing, with the slot and empty rules of
   `Invariant`. This gives `no_hit_of_invariant`.
 
-**Single next lemma (open).** In the same namespace, construct
+### The least closed test
+
+`K1.GpdInvariant` works in the same namespace. The following statement
+remains **open** for signatures without globals.
 
 ```lean
 theorem invariant_exists {D : Signature} (ng : ∀ i, D.arity i = none) :
     ∃ R : TestRel, Invariant D R
 ```
 
-This is a sufficient condition. It includes the raw substitution,
-conversion, slot, eliminator and motive alignment obligations above.
-No existence or necessity claim is proved here. Given `⟨R, ok⟩`,
-`no_hit_of_invariant ng ok` supplies the premise of both
-`exclude_k_no_hit` and `exclude_uip_no_hit`.
+**Diagrams.** Both `pathDiagram_iff` and `natDiagram_iff` characterize
+their diagram by `PullbackTest s t`. Each endpoint must be stable under
+double negation, and target rejection must imply source rejection.
+Necessity follows from the section tests and the elimination laws.
+For sufficiency use discrete fibres of proofs of `¬ s` at zero and
+`¬ t` at every successor. The Nat step uses the contrapositive of
+`t → s` at zero and identity thereafter. For J the base already carries
+the natural number. Pull the family back along the map forgetting the
+based path. The target functor selects index one, while a source section
+must also cover index zero. This uses the arbitrary functor permitted by
+`PathDiagram`. It does not reconstruct a denotation of a raw motive.
+
+**Concrete relation.** `forced D G T` means that every predicate satisfying
+`ClosedTests D` holds at `G,T`. The rules include the loop, computation,
+opening Pi, conversion, the guarded frame implications and the two
+propositional diagram conditions. They impose no slot exclusion or
+finite observation. The intersection itself satisfies the rules
+(`forced_closed`), and every invariant's rejection predicate contains it
+(`forced_le`). The key distinction is proved in `reject_forced`.
+
+```lean
+Reject D (forced D) G T ↔ forced D G T ∧ Observable D T
+```
+
+An observation follows finitely many head steps and Pi openings to an
+`Atomic` expression. It depends only on syntax and the signature.
+Consequently changing a binder preserves the observation, and Sigma,
+squash, the squash branch and both empty types have immediate observations.
+
+| Fields of the original invariant for `forced D` | Proof status |
+| --- | --- |
+| `binder`, `fst`, `snd`, `unpack`, `squashCase`, `empty`, `sempty` | Proved unconditionally |
+| `residual`, `app`, `pair`, `pack`, `path`, `nat` | Proved under `Exposure D` in `forced_frames` |
+| `slot` | Follows from `SlotFree D` by `reject_forced` |
+
+For example, `forced_residual_observable` already covers a residual edge
+with two observable endpoints, including every Sigma or squash edge.
+A conversion to a diagonal identity type needs more work because the
+diagonal is never atomic.
+
+**Exact remaining obligations.** `invariant_exists_iff` proves both
+directions of the equivalence below, even before assuming no globals.
+
+```lean
+(∃ R : TestRel, Invariant D R) ↔ Exposure D ∧ SlotFree D
+```
+
+1. Show that each forced demand has a finite observation. This includes
+   proving that a forced computation cannot diverge or end at a canonical
+   type such as Nat. There is no general normalization assumption.
+2. Exclude forced demands at every shifted lookup type, including in
+   contexts with no well-formedness hypothesis.
+
+Both facts are necessary for any solution. Together they give
+`forced_invariant` and, with no globals, `no_hit_of_forced`.
+
+**Direct route to both exclusions.** For signatures without globals,
+`clash_of_hit` reduces a hit to `TerminalClash D`, a forced demand at
+a shifted slot, a sort with a formation witness, a valid unit type,
+Nat, or a typed Id or SEq diagonal. The induction in `forced_terminal`
+follows actual operands of projections and empty eliminations. It never
+needs termination of intermediate computations. Thus one can instead
+try to separate those six terminal cases from the closure.
+`exclude_both_of_no_clash` proves both exclusions conditional on this
+separation. Neither unconditional syntax theorem has been established.
 
 ### Remaining work on independence
 
