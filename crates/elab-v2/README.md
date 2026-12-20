@@ -277,7 +277,8 @@ integer contradictions such as `2 * x == 1`. Proof size and fuel are bounded.
 ## Release benchmark
 
 Run `cargo run --release -p heather-elab-v2 --example waves` from the checkout.
-Append `-- waves12` for the previous two-wave workload or `-- synthetic` for 10,000 independent Nat definitions. The example
+Append `-- waves12` for the previous two-wave workload or `-- synthetic`
+for 10,000 independent Nat definitions. The example
 loads source text once and measures parsing, elaboration, K1 admission and
 module teardown. It reports the median of 30 runs after one warmup and the
 process high-water RSS on Linux. Wave 1 uses independent modules. Waves 2 and 3
@@ -285,3 +286,19 @@ each share a fresh module in dependency order. Wave 3 follows the corpus
 entry point's import postorder, counting shared dependencies once. Throughput
 counts 427 source declarations (263 for Waves 1+2). The timed work includes
 57 additional arithmetic declarations per shared module.
+
+### Release comparison
+
+On an AMD EPYC 9V74 with rustc 1.100.1, using the same example for both
+elaborators, the back-to-back release measurements were as follows.
+The synthetic row uses the median of five runs per binary, alternating
+which binary ran first. Deltas are elapsed time relative to master.
+
+| Workload | Master `ea7e1003d` | Branch `a73522bd1` | Delta |
+| --- | ---: | ---: | ---: |
+| Waves 1+2 | 695.118 ms | 683.834 ms | −1.62% |
+| Waves 1+2+3 | 1395.484 ms | 1422.974 ms | +1.97% |
+| Synthetic 10k | 14.612 ms | 14.865 ms | +1.73% |
+
+These are local measurements. Synthetic medians ranged from 14.260 to
+16.696 ms on master and 14.645 to 18.253 ms on the branch.
