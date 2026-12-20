@@ -397,15 +397,69 @@ private theorem shiftSize (b : Expr) (d : Nat) : sizeOf b ≤ sizeOf (b.shift 1 
   case Var => split <;> simp
   all_goals repeat' first | apply Nat.add_le_add | exact Nat.le_refl _ | apply_assumption
 
+/-- Descend through one or more based eliminations. A slot release and
+a path computing to reflexivity may alternate in either order. -/
+inductive JBranches : Expr → Expr → Prop where
+  | slot : JBranches (.J m b (.Var 0)) b
+  | refl : path p → JBranches (.J m b p) b
+  | trans : JBranches p q → JBranches q r → JBranches p r
+
+private theorem JBranches.descend {p q} (j : JBranches p q) :
+    ∀ {T}, HasType bare loops.raw p T → DomainTest T →
+      natDepth q ≤ natDepth p ∧ sizeOf q < sizeOf p ∧
+      ∃ S, HasType bare loops.raw q S ∧ DomainTest S := by
+  induction j with
+  | slot =>
+    intro T h d
+    exact ⟨by simp only [natDepth]; omega, by simp only [Expr.J.sizeOf_spec]; omega, slotDomain h d⟩
+  | refl w =>
+    intro T h d
+    exact ⟨by simp only [natDepth]; omega, by simp only [Expr.J.sizeOf_spec]; omega, pathDomain h d w⟩
+  | trans _ _ ih ih' =>
+    intro T h d
+    obtain ⟨a,b,_,u,t⟩ := ih h d
+    obtain ⟨c,e,r⟩ := ih' u t
+    exact ⟨Nat.le_trans c a,Nat.lt_trans e b,r⟩
+
+def BlockedDomains (p : Expr) :=
+  ∀ q, JBranches p q → ∃ S, Direct bare loops.raw q S ∧ DomainTest S ∧
+    ∀ A B, ¬ TypeMatch bare loops.raw S (.Sigma A B)
+
+private theorem blockedDomains {p A B} (h : HasType bare loops.raw p (.Sigma A B))
+    (t : LoopTest A) (small : MinimalTest (.Fst p)) : BlockedDomains p := by
+  intro q j
+  obtain ⟨a,b,_,u,d⟩ := j.descend h (sigmaDomain h t)
+  obtain ⟨_,v,e⟩ := directDomain u d
+  refine ⟨_,v,e,?_⟩
+  intro A B c
+  have qt : HasType bare loops.raw q (.Sigma A B) := by
+    rcases c with rfl|⟨_,conv⟩
+    · exact .direct v
+    · exact .change v conv
+  exact small (.Fst q) A (.inr ⟨a,by simp only [Expr.Fst.sizeOf_spec]; omega⟩)
+    (.direct (.fst qt)) (e.sigma c)
+
+private theorem freshSmaller (A b : Expr) : Smaller b (fresh (.Lam A b)) := by
+  have le := shiftSize b 1
+  right
+  constructor
+  · change natDepth b ≤ max (max _ (natDepth (b.shift 1 1))) _
+    rw [shiftDepth]
+    omega
+  · simp only [Nat.zero_add, fresh, Expr.App.sizeOf_spec, Expr.shift, Expr.mapVars, Expr.Lam.sizeOf_spec]
+    unfold Expr.shift at le
+    omega
+
 inductive Critical : Expr → Prop where
   | app : HasType bare loops.raw f (.Pi A B) → HasType bare loops.raw a A →
       LoopTest (B.subst [a]) → LeastInput f (.Pi A B) (fun _ => True) →
-      (LoopNeutral a → LoopNonVar a → LeastTyped a A) → Critical (.App f a)
+      (LoopNeutral a → LoopNonVar a → LeastTyped a A) →
+      (∀ C i, f ≠ .Lam C (.Var i)) → Critical (.App f a)
   | fresh : loops.raw = A :: G → HasType bare G f (.Pi A B) → LoopTest B →
-      (∀ b, f ≠ .Lam A b) → Critical (fresh f)
+      (∀ b, f ≠ .Lam A b) → (∀ C i, f ≠ .Lam C (.Var i)) → Critical (fresh f)
   | fst : HasType bare loops.raw p (.Sigma A B) → LoopTest A →
       LeastInput p (.Sigma A B) (fun _ => True) →
-      (∀ P a b, p ≠ .Pair P a b) → Critical (.Fst p)
+      (∀ P a b, p ≠ .Pair P a b) → BlockedDomains p → Critical (.Fst p)
   | snd : HasType bare loops.raw p (.Sigma A B) → LoopTest (B.subst [.Fst p]) →
       LeastInput p (.Sigma A B) (fun q => LoopTest (B.subst [.Fst q])) →
       (LoopNeutral p → LeastTyped p (.Sigma A B)) →
@@ -418,24 +472,35 @@ private theorem criticalApp {f a T} (h : HasType bare loops.raw (.App f a) T)
   obtain ⟨_,t,c⟩ := h.invert
   cases t with
   | freshApp ft =>
-    refine .fresh rfl ft (directTest c d) ?_
-    rintro b rfl
-    obtain ⟨_,bt,test⟩ := freshLamTest rfl ft (directTest c d)
-    apply small b _ _ bt test
-    have le := shiftSize b 1
-    right
-    constructor
-    · change natDepth b ≤ max (max _ (natDepth (b.shift 1 1))) _
-      rw [shiftDepth]
-      omega
-    · simp only [Nat.zero_add, fresh, Expr.App.sizeOf_spec, Expr.shift, Expr.mapVars, Expr.Lam.sizeOf_spec]
-      unfold Expr.shift at le
-      omega
+    refine .fresh rfl ft (directTest c d) ?_ ?_
+    · rintro b rfl
+      obtain ⟨_,bt,test⟩ := freshLamTest rfl ft (directTest c d)
+      exact small b _ (freshSmaller _ _) bt test
+    · rintro C i rfl
+      obtain ⟨_,u,test,no⟩ := freshBodyTest rfl ft (directTest c d)
+      cases i with
+      | zero => exact no rfl
+      | succ i =>
+        cases u with
+        | var h => exact small _ _ (freshSmaller _ _) (.direct (.var h)) test
   | app ft at' =>
     have test := directTest c d
     refine .app ft at' test (fun q depth lt qt _ =>
       small (.App q a) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
-        (.direct (.app qt at')) test) ?_
+        (.direct (.app qt at')) test) ?_ ?_
+    case refine_2 =>
+      rintro C i rfl
+      obtain ⟨_,u,t,v⟩ := betaBodyTest ft at' test
+      cases i with
+      | zero =>
+        exact small a _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
+          at' (v rfl)
+      | succ i =>
+        cases u with
+        | var h =>
+          exact small (.Var i) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec,
+            Expr.Lam.sizeOf_spec,Expr.Var.sizeOf_spec,sizeOf_nat]; constructor <;> omega)
+            (.direct (.var h)) (dropVarTest t)
     intro n v q depth lt qt _
     exact small (.App _ q) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
       (.direct (.app ft qt)) (replaceApp ft n v qt test)
@@ -447,7 +512,7 @@ private theorem criticalFst {p T} (h : HasType bare loops.raw (.Fst p) T)
   | fst pt =>
     have test := directTest c d
     refine .fst pt test (fun q depth lt qt _ => small (.Fst q) _
-      (by right; simp only [natDepth,Expr.Fst.sizeOf_spec]; constructor <;> omega) (.direct (.fst qt)) test) ?_
+      (by right; simp only [natDepth,Expr.Fst.sizeOf_spec]; constructor <;> omega) (.direct (.fst qt)) test) ?_ (blockedDomains pt test small)
     rintro P a b rfl
     obtain ⟨_,ht,u⟩ := (pairTests pt).1 test
     exact small a _ (by right; simp only [natDepth,Expr.Fst.sizeOf_spec,Expr.Pair.sizeOf_spec]; constructor <;> omega) ht u
@@ -513,6 +578,20 @@ theorem Obstruction.critical {f T} (o : Obstruction f T) : Critical f := by
     | fst => exact criticalFst h d small
     | snd => exact criticalSnd h d small
     | path => exact criticalJ h d small
+
+/-- No Sigma conversion of the selected direct type is possible, even
+to a Sigma with a different domain and fiber from the original one. -/
+theorem Obstruction.fstBranch {p q T} (o : Obstruction (.Fst p) T) (j : JBranches p q) :
+    ∃ S, Direct bare loops.raw q S ∧ DomainTest S ∧
+      ∀ A B, ¬ TypeMatch bare loops.raw S (.Sigma A B) := by
+  cases o.critical with
+  | fst _ _ _ _ blocked => exact blocked q j
+
+theorem Obstruction.noFstPair {p P a b T} (o : Obstruction (.Fst p) T)
+    (j : JBranches p (.Pair P a b)) : False := by
+  obtain ⟨_,v,_,no⟩ := o.fstBranch j
+  cases v with
+  | pair _ c => exact no _ _ (.inr ⟨_,c⟩)
 
 theorem Release.smaller {f g} (r : Release f g) : sizeOf g < sizeOf f := by
   induction r <;> simp only [Expr.J.sizeOf_spec, Expr.App.sizeOf_spec, Expr.Fst.sizeOf_spec,
@@ -638,10 +717,10 @@ theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g
     cases k with | app k =>
       cases cr with
       | fresh => exact (noShiftRelease r _ rfl).elim
-      | app ft a t least _ => exact .app (inputFailure r k ft least) a t
+      | app ft a t least _ _ => exact .app (inputFailure r k ft least) a t
   | fst r =>
     cases k with | fst k =>
-      cases cr with | fst pt t least _ => exact .fst (inputFailure r k pt least) t
+      cases cr with | fst pt t least _ _ => exact .fst (inputFailure r k pt least) t
   | snd r =>
     cases k with | snd k =>
       cases cr with | snd pt t _ least _ =>

@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 795 explicitly named public theorems.
+use only Lean and Std. The audit lists all 805 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -104,7 +104,7 @@ immediate input must lose its required typing on release.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 795 public theorems are checked without admitted proofs or project axioms.
+All 805 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -112,11 +112,18 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 684 | 235 | 13 | 134 | 89 | 140 | 19 |
+| `propext`, `Quot.sound` | 694 | 235 | 13 | 134 | 89 | 150 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 795 | 296 | 26 | 135 | 90 | 140 | 23 |
+| Total | 805 | 296 | 26 | 135 | 90 | 150 | 23 |
 
-The 795-theorem audit adds ten public GpdRaw theorems on Nat descent,
+The 805-theorem audit adds ten public GpdRaw theorems on domain
+transfer through J and lambda body tests. All ten use exactly `propext`
+and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
+All 9,805 declarations in 43 modules passed the check for admitted proofs.
+The kernel-safe audit found zero project axioms. None of the 6,511
+declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
+
+The 795-theorem audit added ten public GpdRaw theorems on Nat descent,
 neutral replacement and frozen inputs. All ten use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
 All 9,762 declarations in 43 modules passed the check for admitted proofs.
@@ -2465,9 +2472,9 @@ frame, even when a sibling determines the maximum depth.
 
 | Outer form | What remains possible |
 | --- | --- |
-| `App` | No smaller function has the demanded Pi type. For a nonvariable neutral argument, no smaller argument has its domain type either. |
-| `freshApp` | The function cannot be a lambda whose annotation is the newest domain. |
-| `Fst` | The input cannot be a pair. No smaller term has the demanded Sigma type. |
+| `App` | A lambda body cannot be a variable. No smaller function has the demanded Pi type. For a nonvariable neutral argument, no smaller argument has its domain type either. |
+| `freshApp` | A lambda must have a different annotation from the newest domain and a nonvariable body. |
+| `Fst` | The input cannot be a pair or reach a pair by `JBranches`. No smaller term has the demanded Sigma type. |
 | `Snd` | The input cannot be a pair. For a neutral input, no smaller term has the demanded Sigma type. Otherwise a smaller typed replacement must fail the new fiber test. |
 | `J` | The path is neutral and its identity type fails the test. For a nonvariable head the endpoints are unrelated and no smaller path has the demanded identity type. |
 
@@ -2495,9 +2502,20 @@ projection of a neutral yields the required nonvariable index. For `J`,
 the argument keeps the endpoint fixed, so it works even for unrelated
 endpoints.
 
-For `freshApp`, `freshLamTest` compares the two Pi fibers at slot zero
-through the function's final conversion. When the annotation matches,
-the lambda body is already typed in the loop context and passes the test.
+**Lambda bodies.** Given an application of `Lam C b` to `a`, let
+`Pi A B` be the demanded function type. The two domains may differ.
+`betaBodyTest` finds a direct typing of `b` at some `E` under `C` and
+transfers the test from `B.subst [a]` to `E.subst [a]`. The proof compares
+the decoded Pi domains, specializes both fibers at the actual argument
+and follows the body's final conversion in that extended environment.
+
+If the body is variable zero, the argument itself passes at `A`.
+For variable `i+1`, `dropVarTest` transfers the test to the lookup type
+of variable `i` in the original context. Both witnesses are smaller.
+For `freshApp`, `freshBodyTest` uses the same comparison at the loop slot.
+The slot type lacks the second identity head, and older lookups ignore
+the changed annotation. When the annotation matches, `freshLamTest`
+still gives a smaller tested body of any shape.
 
 `pairTests` handles conversion of both the pair annotation and the type
 used by the projection. For the second projection, stability under the
@@ -2526,6 +2544,28 @@ the input itself. In particular, a mismatch of the dependent result type
 alone cannot explain a frozen outer `Snd` or `J`. Deeper dependent frames
 can still have such a mismatch.
 
+**First projections through J.** Suppose `Fst (J m b (Var 0))` passes
+the test via a Sigma type. `sigmaDomain` records the test one domain edge
+down the decoded tree. `slotDomain` transfers this `DomainTest` to the
+type of `b` at reflexivity. The type can change during this step.
+
+To see why the transfer works, the marked domain must accept slot zero
+at its root and reject a particular neutral term one edge deeper.
+Inverting the decoding leaves a Pi or Sigma head. Reflecting this head
+before identifying the path slots gives a single domain expression
+that specializes at every argument of the motive. The same origin
+argument as for `slotBranch` now applies to that expression.
+
+`JBranches` allows any nonempty chain of slot releases and J terms
+whose paths compute to reflexivity. For the latter, `pathDomain` uses
+agreement of the entire motive decoding. At each reachable branch
+`q`, `Obstruction.fstBranch` gives a direct typing at some `S` with
+`DomainTest S`. This particular `S` cannot match **any** `Sigma A' B'`.
+Such a match would type the smaller `Fst q`, and `DomainTest.sigma`
+would give `LoopTest A'`. In particular a pair supplies that conversion
+in its own typing rule, so `Obstruction.noFstPair` excludes it. This
+restriction is part of `Critical.fst` for ordinary and frozen inputs.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2537,13 +2577,13 @@ can still have such a mismatch.
 `exclude_of_no_input_failure` separates this into ordinary steps and
 frozen frames with `FrozenFailure`. Ordinary beta substitution can increase
 size and `loop_step` supplies no typing derivation for the reduct.
-For frozen frames the remaining problem includes a branch with a
-different type at the loop slot. The replacement lemmas require a
-typed replacement at the demanded input type. They cannot supply that
-typing. One next step is to transfer the outer test across a change of
-the input type at the slot, starting with the first projection of a
-slot J whose branch has a different Sigma type. Neither `no_last_release` nor unconditional full-K1 exclusion
-follows yet.
+Even a tested substituted body type leaves the typing of the substituted
+term open. For `Fst`, a decoded domain does not supply a syntactic
+Sigma conversion. A next step is to descend from `Direct q S` and
+`DomainTest S` when `q` is itself an elimination and `S` has no such
+match. The other frozen frames need observations of a fiber or identity
+endpoints. The domain argument alone does not transfer those observations.
+Neither `no_last_release` nor unconditional full-K1 exclusion follows yet.
 
 ### Remaining work on independence
 
