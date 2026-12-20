@@ -239,9 +239,9 @@ private theorem impossibleTyping (h : ∀ {k ρ}, Fits k G ρ ρ → False) :
 -- Conv carries the observation of its left endpoint. In the J edge
 -- this and the observation saved in Origin come from smaller derivations.
 set_option maxHeartbeats 3000000 in
-private theorem interpret (t : HasType bare G x A) :
-    Sound G x A ∧ Origin G x ∧ Observed G x A := by
-  apply HasType.rec
+private theorem interpretConv (t : Conv bare G A x y) :
+    Related G A x y ∧ Origin G x ∧ Observed G x A := by
+  apply Conv.rec
     (motive_1 := fun g e a _ => Sound g e a ∧ Origin g e ∧ Observed g e a)
     (motive_2 := fun g e a _ => Sound g e a ∧ Origin g e ∧ Observed g e a)
     (motive_3 := fun g a e b _ => Related g a e b ∧ Origin g e ∧ Observed g e a)
@@ -395,6 +395,13 @@ private theorem interpret (t : HasType bare G x A) :
   · intros; rename_i a b c d e f; intro o; exact Link.j e.2.2 e.1 f.1 o
   · intros; intro _origin; rename_i a b c
     intro k ρ n R h; exact Link.nat a.1 b.1 c.1 h
+
+theorem fundamentalConv (c : Conv bare G A x y) : Related G A x y :=
+  (interpretConv c).1
+
+private theorem interpret (t : HasType bare G x A) :
+    Sound G x A ∧ Origin G x ∧ Observed G x A :=
+  ⟨(fundamentalConv (.nil t)).1, (interpretConv (.nil t)).2⟩
 
 theorem fundamental (t : HasType bare G x A) : Sound G x A := (interpret t).1
 
