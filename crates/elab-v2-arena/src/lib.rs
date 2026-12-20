@@ -561,6 +561,14 @@ impl Elab<'_, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
+            X::If { cond, capture: None, yes, no } => {
+                let (x,ty) = self.infer(*cond,d+1)?;
+                let ty = self.a.whnf(self.module,ty,d+1)?;
+                let (elim,false_first,_,_) = self.state_elim(ty,t,false,d+1)?;
+                let a = self.check(*yes,t,d+1)?;
+                let b = self.check(*no,t,d+1)?;
+                return self.a.apply(elim,&if false_first { [b,a,x] } else { [a,b,x] })
+            }
             X::By(block) => return self.by(*block, t, d + 1),
             X::Group(x) => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
@@ -770,6 +778,16 @@ impl Elab<'_, '_> {
                 if *op != Binary::Add || self.module.operations().is_some() => {
                 let i = match op { Binary::Add => 0, Binary::Mul => 1, Binary::Le => 2, _ => 3 };
                 return self.nat_operation(i, *a, *b, d);
+            }
+            X::Binary(Binary::Sub, a, b) if matches!(self.ast[*b].kind,X::Nat(n) if self.ast[n] == "1") => {
+                let x = self.check(*a,E::NAT,d)?;
+                let motive = self.a.put(Lam(E::NAT,E::NAT))?;
+                let z = self.a.put(Zero)?;
+                let pred = self.a.put(Var(1))?;
+                let step = self.a.put(Lam(E::NAT,pred))?;
+                let step = self.a.put(Lam(E::NAT,step))?;
+                let term = self.a.put(ElimNat(motive,z,step,x))?;
+                return Ok((self.a.whnf(self.module,term,d)?,E::NAT))
             }
             // Structural addition, recursive in the right argument.
             X::Binary(Binary::Add, a, b) => {

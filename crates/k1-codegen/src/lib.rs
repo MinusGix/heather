@@ -16,6 +16,7 @@
 
 mod c99;
 pub use c99::exports::{AbiType, C99Module, ExportSpec, emit_c99_module, infer_c_abi};
+mod decreases;
 mod eval;
 mod lazy;
 pub use lazy::emit_lazy_bytes;
@@ -78,6 +79,10 @@ pub enum Ir {
         has_telescope: bool,
         target: Term,
     },
+    /// First-order Nat case. Only succ binds the predecessor.
+    NatCase { test: Term, zero: Term, succ: Term },
+    /// Direct unary Nat recursion, with no escaping stack bindings.
+    Recur(u32, Term),
     Iter {
         base: Term,
         step: Term,
@@ -129,6 +134,7 @@ fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Progra
     env.infer(0, root, BUDGET)?;
     let mut pending = vec![root.clone()];
     let mut seen = HashSet::new();
+    let mut equations = HashMap::new();
     while let Some(e) = pending.pop() {
         if !seen.insert(e.clone()) {
             continue;
@@ -139,7 +145,15 @@ fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Progra
             match &entry.kind {
                 Kind::Axiom => return Err(Error::Axiom(i)),
                 Kind::Opaque => pending.push(bodies.get(&i).ok_or(Error::Opaque(i))?.clone()),
-                Kind::Def(body) => pending.push(body.clone()),
+                Kind::Def(body) => {
+                    pending.push(body.clone());
+                    if let Some((eq,step)) = decreases::equation(env,i,body)
+                        && bodies.contains_key(&eq)
+                    {
+                        pending.push(Const(eq,vec![]).expr());
+                        equations.insert(i,step);
+                    }
+                }
                 _ => {}
             }
         }
@@ -166,6 +180,10 @@ fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Progra
     let mut globals = BTreeMap::new();
     while let Some((id, body)) = lower.pending.pop() {
         if let std::collections::btree_map::Entry::Vacant(slot) = globals.entry(id) {
+            if let Some(step) = equations.get(&id) {
+                slot.insert(decreases::compile(id,step,&mut lower.fuel)?);
+                continue;
+            }
             let Ir::Lam(code) = *lower.term(&body)? else {
                 return Err(Error::InvalidIr);
             };
@@ -174,7 +192,7 @@ fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Progra
     }
     // Keep a bare entry lambda in the same form as its direct expansion.
     let root = match *root {
-        Ir::Global(id) => Box::new(Ir::Lam(globals.remove(&id).ok_or(Error::InvalidIr)?)),
+        Ir::Global(id) if !equations.contains_key(&id) => Box::new(Ir::Lam(globals.remove(&id).ok_or(Error::InvalidIr)?)),
         _ => root,
     };
     Ok(Program { root, globals })

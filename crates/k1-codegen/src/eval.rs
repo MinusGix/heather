@@ -177,6 +177,19 @@ impl<'a> Machine<'a> {
                 let thunk = self.eval(f, env)?;
                 self.force(&thunk)?
             }
+            Recur(id,x) => {
+                let code = self.program.globals.get(id).ok_or(Error::InvalidIr)?;
+                let value = self.eval(x,env)?;
+                self.eval(code,&[value])?
+            }
+            NatCase { test,zero,succ } => {
+                let Value::Nat(n) = self.eval(test,env)? else { return Err(Error::InvalidIr) };
+                if n == 0 { self.eval(zero,env)? } else {
+                    let mut locals = env.to_vec();
+                    locals.push(Value::Nat(n-1));
+                    self.eval(succ,&locals)?
+                }
+            }
             Global(id) => {
                 let code = self.program.globals.get(id).ok_or(Error::InvalidIr)?;
                 Value::Closure(code, Rc::from([]))

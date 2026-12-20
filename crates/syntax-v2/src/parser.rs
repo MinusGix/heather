@@ -840,7 +840,7 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding, Calculation }
+enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding, Calculation }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
     const NESTING_LIMIT: usize = 112;
@@ -1627,7 +1627,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         lhs = self.record_update(start, lhs)?;
                         continue;
                     }
-                    Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("decreasing") => {
+                    Ident if context != Context::WhileGuard && self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("decreasing") => {
                         let name = self.name()?;
                         let id = self.push(start, Expr::Group(lhs));
                         self.ast.syntax.push(Surface::Decreasing(id, name));
@@ -2328,9 +2328,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 While => {
                     self.bump();
-                    let cond = self.type_expr()?;
+                    let cond = self.nested(|p| p.pratt(Context::WhileGuard))?;
                     let invariant = if self.keyword("invariant") { Some(self.expr()?) } else { None };
-                    let measure = if self.keyword("decreases") { Some(self.expr()?) } else { None };
+                    let measure = if self.keyword("decreases") || self.keyword("decreasing") { Some(self.expr()?) } else { None };
                     let body = self.block()?;
                     if let Some(e) = invariant {
                         self.ast.syntax.push(Surface::LoopInvariant(StmtId(self.ast.stmts.len() as u32), e));
