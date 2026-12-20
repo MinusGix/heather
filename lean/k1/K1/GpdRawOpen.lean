@@ -349,14 +349,73 @@ private theorem reflectId {ρ : Env} (env : ∀ i, ρ i = .Nat ∨ ∃ j, ρ i =
 
 private theorem mergeEnv (i) : merge i = .Nat ∨ ∃ j, merge i = .Var j := .inr (mergeVar i)
 
+/-- A marked domain distinguishes a binder from both a leaf and an
+identity. At the root of the domain, slot zero must be accepted. One
+edge deeper the neutral test must be rejected. -/
+private def focus (dom : Bool) (R : Tree) : Tree :=
+  if dom then fun t => R (none :: t) else R
+
+private theorem binderHead {n T R} (d : Decodes n T R)
+    (m : Marked (focus true R)) :
+    ∃ A B, Whnf bare T (.Pi A B) ∨ Whnf bare T (.Sigma A B) := by
+  have hit : R [none] (.Var 0) (.Var 0) := by
+    change focus true R [] _ _
+    obtain ⟨_,_,_,_,_,e,_⟩ := m
+    rw [e]
+    exact slotZero
+  have miss : ¬ R [none,none] test test := by
+    change ¬ focus true R [none] test test
+    obtain ⟨_,_,_,_,_,e,_⟩ := m
+    rw [e]
+    rintro ⟨_,h,_⟩
+    contradiction
+  clear m
+  induction d with
+  | step s _ ih =>
+    obtain ⟨_,_,w|w⟩ := ih hit miss
+    · exact ⟨_,_,.inl (.more s w)⟩
+    · exact ⟨_,_,.inr (.more s w)⟩
+  | pi => exact ⟨_,_,.inl (.done (by intro _ s; cases s))⟩
+  | sigma => exact ⟨_,_,.inr (.done (by intro _ s; cases s))⟩
+  | id => obtain ⟨_,h,_⟩ := hit; contradiction
+  | sort => exact (miss (universe_iff.mpr ⟨_,.dark .empty,.dark .empty⟩)).elim
+  | nat => exact (miss ⟨_,.dark .empty,.dark .empty⟩).elim
+  | _ => exact (miss trivial).elim
+
+/-- Reflect the binder before splitting the two path slots. Its domain
+then decodes at every specialization, including the reflexive one. -/
+private theorem focusTerm {dom n R f} (d : Decodes n (inst merge f) R)
+    (m : Marked (focus dom R)) :
+    ∃ g, ∀ ρ k S, Decodes k (inst ρ f) S → Decodes k (inst ρ g) (focus dom S) := by
+  cases dom with
+  | false => exact ⟨f,fun _ _ _ h => h⟩
+  | true =>
+    obtain ⟨_,_,w|w⟩ := binderHead d m
+    all_goals
+      obtain ⟨g,u,q⟩ := reflectTrace mergeEnv w f rfl
+      cases g <;> try contradiction
+      · rw [Raw.inst_var] at q
+        rename_i i
+        obtain ⟨_,e⟩ := mergeVar i
+        rw [e] at q
+        contradiction
+      · rename_i A B
+        refine ⟨A,?_⟩
+        intro ρ k S h
+        have out := trace_code (map_trace u ρ (by intro _ s; cases s)) h
+        cases out with
+        | dark l => cases l
+        | step l => cases l
+        | _ => assumption
+
 /-- Undo the identification of the two endpoint slots and the two path
 slots. Only the path argument (0) and the ambient loop (2) map to 0. -/
 private theorem origins {m n R} (xx : Marked R)
-    (d : Decodes n (.App (.App m (.Var 1)) (.Var 0)) R) :
-    ∃ A x y B a b i, Whnf bare (fresh (fresh m)) (.Id A x y) ∧
+    (d : Decodes n (inst merge m) R) :
+    ∃ A x y B a b i, Whnf bare m (.Id A x y) ∧
       Whnf bare A (.Id B a b) ∧ Whnf bare x (.Var i) ∧ path y ∧ (i = 0 ∨ i = 2) := by
   obtain ⟨_,_,_,_,_,_,w,v,u,_,_,r⟩ := heads xx d
-  obtain ⟨_,_,y,h,e,l,q⟩ := reflectId mergeEnv w (applyArgs m _ _)
+  obtain ⟨_,_,y,h,e,l,q⟩ := reflectId mergeEnv w rfl
   obtain ⟨_,_,_,k,_⟩ := reflectId mergeEnv v e
   obtain ⟨z,t,g⟩ := reflectTrace mergeEnv r _ q
   have py : path y := by
@@ -378,13 +437,12 @@ private theorem origins {m n R} (xx : Marked R)
   | 1 | 3 | 4 | _+5 => cases c
 
 private theorem checkOrigin {m A x y B a b i n R z p j}
-    (h : Whnf bare (fresh (fresh m)) (.Id A x y))
+    (h : Whnf bare m (.Id A x y))
     (k : Whnf bare A (.Id B a b)) (u : Whnf bare x (.Var i)) (r : path y)
-    (e : args z p i = .Var j) (d : Decodes n (.App (.App m z) p) R) :
+    (e : args z p i = .Var j) (d : Decodes n (inst (args z p) m) R) :
     j = 0 ∧ Marked R := by
   let ρ := args z p
   have w := map_trace h ρ (by intro _ s; cases s)
-  rw [show ρ = args z p from rfl,applyArgs] at w
   have v := map_trace k ρ (by intro _ s; cases s)
   change ρ i = .Var j at e
   have t := map_trace u ρ (by rw [Raw.inst_var,e]; exact Head.var.stop)
@@ -443,14 +501,20 @@ private theorem slotCode {T} (h : HasType bare loops.raw (.Var 0) T) :
       cases unique (d 0) l
       exact ⟨_,r⟩
 
-def LoopTest (T : Expr) := ∃ n R, Decodes n (inst natLoop T) R ∧ Marked R
+private def FocusTest (dom : Bool) (T : Expr) :=
+  ∃ n R, Decodes n (inst natLoop T) R ∧ Marked (focus dom R)
 
-private theorem slotTest {A x y H m v}
+def LoopTest := FocusTest false
+
+/-- Observe the domain of a decoded Pi or Sigma, even through conversion. -/
+def DomainTest := FocusTest true
+
+private theorem slotTest {dom A x y H m v}
     (t : HasType bare loops.raw (.Var 0) (.Id A x y))
     (j : JScope loops.raw A x H)
     (mt : HasType bare H (fresh (fresh m)) (.Sort v))
-    (c : LoopTest (.App (.App m y) (.Var 0))) :
-    LoopTest (.App (.App m x) (.Refl A x)) := by
+    (c : FocusTest dom (.App (.App m y) (.Var 0))) :
+    FocusTest dom (.App (.App m x) (.Refl A x)) := by
   obtain ⟨n,d⟩ := slotCode t
   change Decodes n (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) numPath at d
   generalize eq : numPath = E at d
@@ -471,7 +535,14 @@ private theorem slotTest {A x y H m v}
       (p := .Var 0) (q := .Var 0)
       ⟨_,.id a xx yy,by rw [st.identEq xx yl]; exact .id a xx unknownSelf,slotZero⟩)
     cases unique dc dl
-    obtain ⟨_,_,_,_,_,_,i,h,k,s,r,o⟩ := origins mark dr
+    have specialize (z p : Expr) {k S} (d : Decodes k (.App (.App (inst natLoop m) z) p) S) :
+        Decodes k (inst (args z p) (fresh (fresh (inst natLoop m)))) S := by
+      rwa [applyArgs]
+    have merged := specialize _ _ dr
+    obtain ⟨g,get⟩ := focusTerm merged mark
+    have atArgs {z p k S} (d : Decodes k (.App (.App (inst natLoop m) z) p) S) :=
+      get (args z p) _ _ (specialize _ _ d)
+    obtain ⟨_,_,_,_,_,_,i,h,k,s,r,o⟩ := origins mark (get merge _ _ merged)
     rcases o with rfl|rfl
     · have diff : ¬ numbers (inst natLoop x) .Zero := by
         intro e
@@ -483,15 +554,15 @@ private theorem slotTest {A x y H m v}
         (p := .Var 1) (q := .Var 1)
         ⟨_,.id a xx zz,.id a xx zz,.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,
           fun _ _ => diff⟩⟩)
-      cases (checkOrigin h k s r (j := 1) rfl dz).1
+      cases (checkOrigin h k s r (j := 1) rfl (atArgs dz)).1
     · obtain ⟨_,db,de⟩ := universe_iff.mp (useM (l := inst natLoop x) (r := .Var 1)
         (p := inst natLoop (.Refl A x)) (q := .Refl .Nat (.Var 1))
         ⟨_,.id a xx xx,by rw [st.identEq xx xl]; exact .id a xx unknownSelf,
           .inl ⟨xx,⟨_,_,.done (by intro _ l; cases l)⟩,⟨_,_,.done (by intro _ l; cases l)⟩⟩⟩)
-      exact ⟨_,_,db,(checkOrigin h k s r (j := 0) rfl de).2⟩
+      exact ⟨_,_,db,(checkOrigin h k s r (j := 0) rfl (atArgs de)).2⟩
 
-theorem slotBranch {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
-    (d : LoopTest T) : ∃ S, HasType bare loops.raw b S ∧ LoopTest S := by
+private theorem slotFocus {dom T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
+    (d : FocusTest dom T) : ∃ S, HasType bare loops.raw b S ∧ FocusTest dom S := by
   cases h with
   | direct t =>
     cases t with
@@ -501,7 +572,15 @@ theorem slotBranch {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
     obtain ⟨_,dl,dr⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
     cases unique dc dr
     cases t with
-    | j p j mt bt => exact ⟨_,bt,slotTest p j mt ⟨_,_,dl,mark⟩⟩
+    | j p j mt bt => exact ⟨_,bt,slotTest (dom := dom) p j mt ⟨_,_,dl,mark⟩⟩
+
+theorem slotBranch {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
+    (d : LoopTest T) : ∃ S, HasType bare loops.raw b S ∧ LoopTest S :=
+  slotFocus h d
+
+theorem slotDomain {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
+    (d : DomainTest T) : ∃ S, HasType bare loops.raw b S ∧ DomainTest S :=
+  slotFocus h d
 
 /-- Consecutive root releases followed by ordinary computation. -/
 inductive SlotChain : Expr → Prop where
@@ -821,6 +900,52 @@ private theorem matchCode {S T n R} (c : TypeMatch bare loops.raw S T)
   cases unique d a
   exact ⟨_,b⟩
 
+theorem sigmaDomain {p A B} (h : HasType bare loops.raw p (.Sigma A B))
+    (t : LoopTest A) : DomainTest (.Sigma A B) := by
+  obtain ⟨_,w⟩ := fundamental h 1
+  obtain ⟨_,d,_,_⟩ := w natFits
+  change Decodes _ (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at d
+  obtain ⟨_,_,a,m⟩ := t
+  refine ⟨_,_,d,?_⟩
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | sigma e => cases unique e a; exact m
+
+theorem DomainTest.sigma {S A B} (t : DomainTest S)
+    (c : TypeMatch bare loops.raw S (.Sigma A B)) : LoopTest A := by
+  obtain ⟨_,_,d,m⟩ := t
+  obtain ⟨_,e⟩ := matchCode c d
+  change Decodes _ (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at e
+  cases e with
+  | dark l => cases l
+  | step l => cases l
+  | sigma a => exact ⟨_,_,a,m⟩
+
+theorem directDomain {p T} (h : HasType bare loops.raw p T) (t : DomainTest T) :
+    ∃ S, Direct bare loops.raw p S ∧ DomainTest S := by
+  obtain ⟨_,u,rfl|⟨_,c⟩⟩ := h.invert
+  · exact ⟨_,u,t⟩
+  obtain ⟨_,_,d,m⟩ := t
+  obtain ⟨_,a,b⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
+  cases unique d b
+  exact ⟨_,u,_,_,a,m⟩
+
+/-- Ordinary path computation preserves the entire decoding of the
+motive. The path may take any number of steps to expose reflexivity. -/
+theorem pathDomain {m b p T} (h : HasType bare loops.raw (.J m b p) T)
+    (t : DomainTest T) (w : path p) :
+    ∃ S, HasType bare loops.raw b S ∧ DomainTest S := by
+  obtain ⟨_,u,_,_,dc,mark⟩ := directDomain h t
+  cases u with
+  | j pt j mt bt =>
+    obtain ⟨_,a⟩ := fundamental pt 1
+    obtain ⟨_,_,r⟩ := w
+    have l : path (inst natLoop p) := ⟨_,_,map_trace r natLoop (by intro _ s; cases s)⟩
+    obtain ⟨_,db,de⟩ := universe_iff.mp (motiveJ j (fundamental mt) natFits (a natFits) l)
+    cases unique dc de
+    exact ⟨_,bt,_,_,db,mark⟩
+
 /-- Both projections survive conversion of the pair annotation. For the
 second projection we must also change the index of the dependent fiber. -/
 theorem pairTests {P a b A B}
@@ -998,50 +1123,116 @@ theorem replacePath {A x y H m p q v}
   exact ⟨_,universe_iff.mp (motive (n := n) (y := inst natLoop y) (z := inst natLoop y)
     (p := l) (q := r) j (fundamental mt) natFits ⟨_,a,a,z⟩)⟩
 
-/-- At a binder application the matching lambda body already lives in
-the loop context. Conversion of the function changes its codomain, so
-compare both fibers at the distinguished slot. -/
-theorem freshLamTest {A G b B} (ctx : loops.raw = A :: G)
-    (ft : HasType bare G (.Lam A b) (.Pi A B)) (test : LoopTest B) :
-    ∃ E, HasType bare loops.raw b E ∧ LoopTest E := by
+/-- Compare the direct body type with the demanded fiber. Both the
+lambda annotation and the body type may have been converted. -/
+private theorem lamFiber {G C b A B ρ a k n R}
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (env : Fits k G ρ ρ)
+    (arg : At n (inst ρ A) (inst ρ A) a a)
+    (test : ∃ l, Decodes l (inst (push a ρ) B) R) :
+    ∃ E, Direct bare (C :: G) b E ∧ (∃ l, Decodes l (inst (push a ρ) E) R) ∧
+      (b = .Var 0 → ∃ l, Decodes l (inst ρ A) R) := by
   obtain ⟨_,t,c⟩ := ft.invert
   cases t with
-  | @lam _ _ _ _ E _ bt =>
-    refine ⟨E,ctx.symm ▸ bt,?_⟩
-    rcases c with eq|⟨_,conv⟩
-    · cases eq; exact test
-    let ρ := push (.Var 1) (push .Nat openLoop)
-    change Expr.Id (.Var 1) (.Var 0) (.Var 0) :: points.raw = A :: G at ctx
-    injection ctx with ha hg
-    subst G
-    have tail : Fits 1 points.raw ρ ρ := .cons (.cons .nil
-      ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
-      ⟨_,.nat,.nat,unknownSelf⟩
-    have arg : At 1 (inst ρ A) (inst ρ A) (.Var 0) (.Var 0) := by
-      rw [← ha]
-      exact ⟨_,.id .nat unknownSelf unknownSelf,.id .nat unknownSelf unknownSelf,slotZero⟩
-    obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv conv).agree tail)
-    change Decodes _ (.Pi (inst ρ A) (inst ρ E 1)) _ at l
-    change Decodes _ (.Pi (inst ρ A) (inst ρ B 1)) _ at r
+  | @lam _ _ _ _ U ct bt =>
+    obtain ⟨_,_,l,r⟩ : ∃ n S, Decodes n (.Pi (inst ρ C) (inst ρ U 1)) S ∧
+        Decodes n (.Pi (inst ρ A) (inst ρ B 1)) S := by
+      rcases c with e|⟨_,conv⟩
+      · cases e
+        obtain ⟨_,f⟩ := fundamental ft k
+        obtain ⟨_,d,_,_⟩ := f env
+        exact ⟨_,_,d,d⟩
+      · exact ⟨_,universe_iff.mp ((fundamentalConv conv).agree env)⟩
     cases l with
     | dark h => cases h
     | step s => cases s
     | pi d i _ =>
-      generalize eq : fnTree _ _ = R at r
+      generalize eq : fnTree _ _ = S at r
       cases r with
       | dark h => cases h
       | step s => cases s
-      | pi _ j _ =>
+      | pi e j _ =>
         cases domain eq
-        obtain ⟨_,a,_,z⟩ := arg
-        cases unique d a
+        obtain ⟨_,a',_,z⟩ := arg
+        cases unique e a'
         have left := i _ z
         have right := j _ z
         rw [Raw.inst_body, fiber eq z] at left
         rw [Raw.inst_body] at right
-        obtain ⟨_,_,w,m⟩ := test
-        cases unique right w
-        exact ⟨_,_,left,m⟩
+        obtain ⟨_,w⟩ := test
+        have same := unique right w
+        rw [same] at left
+        obtain ⟨E,u,c'⟩ := bt.invert
+        have out : ∃ l, Decodes l (inst (push a ρ) E) R := by
+          rcases c' with rfl|⟨_,conv⟩
+          · exact ⟨_,left⟩
+          · have fit := Fits.cons (env.lift (Nat.le_max_left k _))
+              (At.lift (A := inst ρ C) (B := inst ρ C) ⟨_,d,d,z⟩ (Nat.le_max_right k _))
+            obtain ⟨_,l',r'⟩ := universe_iff.mp ((fundamentalConv conv).agree fit)
+            cases unique left r'
+            exact ⟨_,l'⟩
+        refine ⟨_,u,out,?_⟩
+        rintro rfl
+        cases u with
+        | var h =>
+          cases h
+          obtain ⟨_,w⟩ := out
+          rw [Raw.inst_shift] at w
+          cases unique d w
+          exact ⟨_,e⟩
+
+theorem betaBodyTest {C b A B a}
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a])) :
+    ∃ E, Direct bare (C :: loops.raw) b E ∧ LoopTest (E.subst [a]) ∧
+      (b = .Var 0 → LoopTest A) := by
+  obtain ⟨_,s⟩ := fundamental at' 1
+  obtain ⟨_,_,d,m⟩ := t
+  rw [Raw.inst_subst] at d
+  obtain ⟨_,u,⟨k,l⟩,v⟩ := lamFiber ft natFits (s natFits) ⟨_,d⟩
+  refine ⟨_,u,⟨k,_,?_,m⟩,?_⟩
+  · rwa [Raw.inst_subst]
+  · intro e
+    obtain ⟨_,a⟩ := v e
+    exact ⟨_,_,a,m⟩
+
+/-- The instantiated direct body type passes the test even when the
+annotation differs. Only the typing context still uses the annotation. -/
+theorem freshBodyTest {A C G b B} (ctx : loops.raw = A :: G)
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (test : LoopTest B) :
+    ∃ E, Direct bare (C :: G) b E ∧ LoopTest E ∧ b ≠ .Var 0 := by
+  let ρ := push (.Var 1) (push .Nat openLoop)
+  change Expr.Id (.Var 1) (.Var 0) (.Var 0) :: points.raw = A :: G at ctx
+  injection ctx with ha hg
+  subst G
+  subst A
+  have tail : Fits 1 points.raw ρ ρ := .cons (.cons .nil
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+    ⟨_,.nat,.nat,unknownSelf⟩
+  have arg : At 1 (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0)))
+      (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0))) (.Var 0) (.Var 0) :=
+    ⟨_,.id .nat unknownSelf unknownSelf,.id .nat unknownSelf unknownSelf,slotZero⟩
+  obtain ⟨_,_,d,m⟩ := test
+  obtain ⟨_,u,⟨_,l⟩,v⟩ := lamFiber ft tail arg ⟨_,d⟩
+  refine ⟨_,u,⟨_,_,l,m⟩,?_⟩
+  intro e
+  obtain ⟨_,a⟩ := v e
+  obtain ⟨_,_,_,_,_,_,w,r,_⟩ := heads m a
+  cases whnf_unique (Whnf.done (x := Expr.Id .Nat (.Var 1) (.Var 1)) (by intro _ s; cases s)) w
+  cases whnf_unique (Whnf.done (x := Expr.Nat) (by intro _ s; cases s)) r
+
+theorem freshLamTest {A G b B} (ctx : loops.raw = A :: G)
+    (ft : HasType bare G (.Lam A b) (.Pi A B)) (test : LoopTest B) :
+    ∃ E, HasType bare loops.raw b E ∧ LoopTest E := by
+  obtain ⟨_,u,t,_⟩ := freshBodyTest ctx ft test
+  exact ⟨_,ctx.symm ▸ HasType.direct u,t⟩
+
+theorem dropVarTest {A a : Expr} {i : Nat} (t : LoopTest ((A.shift (i+1+1) 0).subst [a])) :
+    LoopTest (A.shift (i+1) 0) := by
+  obtain ⟨_,_,d,m⟩ := t
+  rw [Raw.inst_subst,Raw.inst_shift] at d
+  unfold LoopTest FocusTest
+  simp only [Raw.inst_shift]
+  exact ⟨_,_,d,m⟩
 
 def prefixNat : Nat → Expr → Expr
   | 0, x => x
