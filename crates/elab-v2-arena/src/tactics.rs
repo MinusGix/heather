@@ -128,6 +128,7 @@ impl Elab<'_, '_> {
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
         let mut options = Vec::new();
+        let mut types = Vec::new();
         let continuation = matches!(name,"rw_then"|"rewrite");
         let proofs = if name=="rw" || continuation {
             let (rules,body) = if continuation {
@@ -151,9 +152,15 @@ impl Elab<'_, '_> {
                     true
                 } else { false };
                 options.push((reverse,occ));
-                proofs.push(self.rule(rule,d)?.0);
+                let (proof, ty) = self.rule(rule,d)?;
+                proofs.push(proof);
+                types.push(ty);
             }
-            if let Some(body) = body { proofs.push(self.rule(body.kind.value,d)?.0) }
+            if let Some(body) = body {
+                let (proof, ty) = self.rule(body.kind.value,d)?;
+                proofs.push(proof);
+                types.push(ty);
+            }
             proofs
         } else if name=="nat_ring" {
             self.ring_arguments(args,d)?
@@ -169,6 +176,11 @@ impl Elab<'_, '_> {
                 let domains = self.domains()?;
                 self.state().env.whnf_in(self.a.levels.tactic_params(),&domains,&goal,GAS)?
             } else { goal };
+        if continuation && !self.lets.is_empty()
+            && let Ok(term) = self.rewrite_with_locals(&goal, &options, &types, &proofs)
+        {
+            return Ok(term);
+        }
         let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
         let mut simp = Simp::in_context(&self.state().env,levels,&ctx);
         let mut steps = args;
@@ -284,6 +296,27 @@ impl Elab<'_, '_> {
             error
         })
     }
+    // A local argument can expand to an entire omega derivation. Rewrite
+    // under fresh hypotheses so the producer need not repeatedly infer
+    // those proofs. Substitute every actual argument before K1 checks the
+    // result. If matching needs a concrete term, retry the ordinary path
+    // (which also reports errors in the original context).
+    fn rewrite_with_locals(&mut self, goal: &E, options: &[(bool, Option<usize>)],
+        types: &[E], proofs: &[E]) -> Result<E> {
+        let (mut ctx, levels) = self.tactic_ctx(goal, types)?;
+        let mut fuel = k::Fuel::new(GAS);
+        for (i, ty) in types.iter().enumerate() {
+            ctx.push(fuel.shift(ty, i, 0)?);
+        }
+        let goal = fuel.shift(goal, types.len(), 0)?;
+        let steps = options.iter().enumerate().map(|(i, &(reverse, occ))| RwStep {
+            proof: var(options.len() - i), reverse, occ,
+        }).collect::<Vec<_>>();
+        let proof = Simp::in_context(&self.state().env, levels, &ctx)
+            .rw_then(&goal, &steps, &var(0)).map_err(|_| err("abstract rewrite failed"))?;
+        Ok(fuel.replace(&proof, proofs, 0, 0)?)
+    }
+
     fn calculation(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
 
         let mut terms = vec![];
@@ -580,9 +613,21 @@ impl Elab<'_, '_> {
                 else { err(format!("omega: counterexample to {goal} [{values}]")) }
             }
         })?;
-        // Check the closed producer result before opening its telescope in
-        // the enclosing declaration checked by the arena kernel.
-        self.state().env.check_decl(&decl,GAS).map_err(omega_kernel_error)?;
+        // Keep the solver's fragment, diagnostics and resource limits. For
+        // elementary goals a single installed law can replace a much larger
+        // refutation certificate. A failed probe leaves the proof intact.
+        if let Some(short) = short_arithmetic(laws, &ctx, goal) {
+            let candidate = k::Decl::Def {
+                univ_params: 0, ty: bind(&ctx, goal.clone(), false),
+                body: bind(&ctx, short.clone(), true), reducible: false,
+            };
+            if self.state().env.check_decl(&candidate, 10_000).is_ok() {
+                return Ok(short);
+            }
+        }
+        // The producer is untrusted. Open its result like the other tactics
+        // and let K1 check the actual proof against the original goal in
+        // context. Even unused local proofs survive close_block.
         let k::Decl::Def { mut body,.. } = decl else { return Err(err("omega expected a proof")) };
         for _ in ctx {
             let Lam(_,p) = &*body else { return Err(err("omega expected a lambda")) };
@@ -590,6 +635,39 @@ impl Elab<'_, '_> {
         }
         Ok(body)
     }
+}
+
+// Addition computes on its first argument. The second argument needs
+// add_zero or add_succ. For successor equalities, try lifting a local
+// equality through Succ, allowing conversion on either side.
+fn short_arithmetic(laws: &heather_k1_omega::NatArithLemmas, ctx: &[E], goal: &E) -> Option<E> {
+    let law = |i| Const(i, vec![]).expr();
+    let refl = |x: &E| Refl(Nat.expr(), x.clone()).expr();
+    let Id(_, x, _) = &**goal else {
+        let (head, args) = goal.spine();
+        if let Const(i, _) = **head && i == laws.le && let [x, y] = args.as_slice() {
+            if matches!(**x, Zero | NatLit(0)) { return Some(law(laws.nonneg).app(y.clone())) }
+            if x == y { return Some(law(laws.of_eq).apps([x.clone(), y.clone(), refl(x)])) }
+        }
+        return None;
+    };
+    let (head, args) = x.spine();
+    if let Const(i, _) = **head && i == laws.add && let [a, b] = args.as_slice() {
+        match &**b {
+            Zero | NatLit(0) => return Some(law(laws.add_zero).app(a.clone())),
+            Succ(n) => return Some(law(laws.add_succ).apps([n.clone(), a.clone()])),
+            _ => (),
+        }
+    }
+    for (i, ty) in ctx.iter().rev().enumerate() {
+        if let Id(_, a, b) = &**ty {
+            let mut fuel = k::Fuel::new(10_000);
+            return Some(law(laws.succ_cong).apps([
+                fuel.shift(a, i+1, 0).ok()?, fuel.shift(b, i+1, 0).ok()?, var(i),
+            ]));
+        }
+    }
+    Some(refl(x))
 }
 
 fn brief(t: &E) -> String {

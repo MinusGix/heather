@@ -33,6 +33,9 @@ family arguments. The bridge test round-trips every entry in `Tag::ALL`.
 Errors expose a UTF-8 byte `span`, a `message` and `is_resource_error()`.
 Expression errors keep their innermost span. Deferred checks fall back to
 the enclosing declaration when no more specific location is available.
+When a body’s inferred and expected types are both equalities and
+all metavariables are solved, the arena kernel decides endpoint conversion
+at publication. Nested expressions still use elaborator conversion.
 
 ## Wave 1
 
@@ -91,6 +94,17 @@ The bridge handles `omega`, `rw`, `rewrite`, `rw_then`, `rewrite_exact`,
 `unfold_eq`, `ext_sigma`, `ext_pi`, `chain_eq` and `congr_args`. Surface
 arguments are elaborated locally. The producer receives solved terms
 with rigid universe parameters. Proofs come back through arena checking.
+For local rewrites, the producer can work under fresh hypotheses for
+the rules and continuation. The bridge substitutes the actual arguments
+before returning the proof. If matching fails, it retries with the original
+terms and reports diagnostics in the original context.
+
+After successful omega search, a short application of an installed law
+can replace a refutation certificate. The reference kernel checks that
+candidate against the closed goal. On failure the bridge keeps the
+original certificate. The arena kernel checks the resulting open proof
+in its enclosing declaration, including unused local bindings.
+
 The first arithmetic installation stages the producer's declarations
 and preflights them together with the client in a disposable arena.
 A successful installation emits the helpers before the client. Failed

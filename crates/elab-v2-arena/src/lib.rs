@@ -515,14 +515,17 @@ impl Elab<'_, '_> {
         Ok((x, l))
     }
     fn check(&mut self, i: Index, t: E, d: usize) -> Result<E> {
-        self.check_inner(i, t, d).map_err(|e| e.at(self.ast[i].span))
+        self.check_at(i, t, d, false)
     }
-    fn check_inner(&mut self, i: Index, t: E, d: usize) -> Result<E> {
+    fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
+        self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span))
+    }
+    fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
             X::By(block) => return self.by(*block, t, d + 1),
-            X::Group(x) => return self.check(*x, t, d + 1),
-            X::Block(ss, Some(x)) if ss.is_empty() => return self.check(*x, t, d + 1),
+            X::Group(x) => return self.check_at(*x, t, d + 1, body),
+            X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
             X::Tuple(xs) if xs.is_empty() => {
                 let goal = self.a.whnf(self.module, t, d)?;
@@ -591,6 +594,14 @@ impl Elab<'_, '_> {
             _ => (),
         }
         let (x, u) = self.infer(i, d + 1)?;
+        // A solved declaration body is checked against this exact signature
+        // by K1. Avoid normalizing both equality endpoints twice. Nested
+        // checks and comparisons that could solve implicits still run here.
+        if body && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
+            && self.a.finish().is_ok()
+        {
+            return Ok(x);
+        }
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
         // here and leave endpoint reduction to the kernel.

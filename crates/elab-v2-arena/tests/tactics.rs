@@ -632,3 +632,54 @@ fn local_rules_preservation_and_enumerations() {
             Below(d,r,t) = by frame(previous, weaken, p, q);
     ").unwrap();
 }
+
+#[test]
+fn kernel_rejects_wrong_endpoints_and_unused_proofs_before_publication() {
+    let mut m = elaborate("theorem same(n: Nat): n == n = Refl();").unwrap();
+    for body in [
+        "same(n)",
+        "{ let bound: n + 0 == n := by omega; let bad: n == Succ(n) := Refl(); same(n) }",
+    ] {
+        let rhs = if body.starts_with('{') { "n" } else { "Succ(n)" };
+        let src = format!("theorem rejected(n: Nat): n == {rhs} = {body};");
+        let ast = parse_file(&src);
+        assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+        let e = m.extend_with(&ast, |_| panic!("published invalid proof")).unwrap_err();
+        assert_eq!(e.message, "K1 rejected declaration");
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.lookup("rejected"), None);
+    }
+}
+
+#[test]
+fn rewrite_substitutes_local_proofs_under_binders() {
+    let ast = parse_file("
+        theorem transport(x, y, z: Nat, p: x == y, q: y == z): x + 0 == z {
+            let h: x + 0 == x := by omega;
+            by rewrite(h, p, q)
+        }
+    ");
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let mut module = Module::default();
+    let mut batch = vec![];
+    module.extend_with(&ast, |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&module.reference_batch(0, &batch).unwrap()).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), module.len());
+}
+
+#[test]
+fn omega_replays_short_laws_and_falls_back_on_endpoint_mismatch() {
+    let ast = parse_file("
+        theorem right(x: Nat): x + 0 == x = by omega;
+        theorem step(x, y: Nat): x + Succ(y) == Succ(x + y) = by omega;
+        theorem lift(x, y: Nat, p: x == y): Succ(x) == Succ(y) = by omega;
+        theorem other(x, y: Nat, p: x == y): x + 0 == y = by omega;
+        theorem diagonal(x: Nat): x <= x = by omega;
+    ");
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let mut m = Module::default();
+    let mut batch = vec![];
+    m.extend_with(&ast, |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&m.reference_batch(0, &batch).unwrap()).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+}

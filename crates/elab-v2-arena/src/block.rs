@@ -11,7 +11,7 @@ impl Elab<'_, '_> {
             return self.local_block(ss, *tail, Some(ty), params, 1)
                 .map(|r| r.0).map_err(|e| e.at(self.ast[i].span));
         }
-        self.check(i, ty, 0)
+        self.check_at(i, ty, 0, true)
     }
 
     fn define(&mut self, name: SymId, value: E, ty: E) -> usize {
