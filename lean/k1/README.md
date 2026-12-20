@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All thirteen modules
-use only Lean and Std. The audit lists all 315 explicitly named public theorems.
+use only Lean and Std. The audit lists all 324 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -18,7 +18,7 @@ lake clean && lake build
 
 ## Proof status
 
-All 315 public theorems are checked without admitted proofs or project axioms.
+All 324 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +26,11 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 38 | 35 | 5 |
 | `Quot.sound` | 20 | 20 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 205 | 141 | 13 |
+| `propext`, `Quot.sound` | 214 | 150 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
 
-The 199 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. All 55 additions since the 260-theorem audit use exactly
+The 208 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. All 64 additions since the 260-theorem audit use exactly
 `propext` and `Quot.sound`. The 16 additions between the 244- and 260-theorem audits use exactly
 `propext` and `Quot.sound`, as do the revised `exclude_k` and `exclude_uip`.
 The 36 additions between the 208- and 244-theorem audits use the same pair.
@@ -102,6 +102,8 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Gpd.Interp.Test.Spine | `k_root`, `k_normal`, `uip_root`, `uip_normal` |
 | K1.Gpd.Interp.Test | `specialize_uip_k`, `abstract_k`, `root_iff`, `blocked_k_iff`, `exclude_uip_root` |
 | K1.Gpd.Interp.Test | `exclude_k_spine`, `exclude_uip_spine` |
+| K1.Gpd.Interp.Test.Spine | `independent`, `fill`, `seed_direct`, `no_goal_seed`, `descend` |
+| K1.Gpd.Interp.Test | `hit_iff`, `root_iff_no_hit`, `exclude_k_no_hit`, `exclude_uip_no_hit` |
 
 ## Groupoid fragment
 
@@ -1275,6 +1277,62 @@ On the original `exclude_k_spine` and `exclude_uip_spine` route,
 The root argument bypasses the first obligation and the UIP instance of
 the second. It does not establish those properties.
 
+### Descending into the branch
+
+`Spine.Need D G T` starts at `loops.raw, kGoal` and records a sequence
+of typing rules with one missing premise. Any term of type T in G can
+fill that premise. Each step records the optional final `TypeMatch`
+of **one** direct rule. This matters because `HasType.change` requires a
+direct derivation and conversions can occur at different universes.
+
+For J the step is
+
+```lean
+Need D G T → TypeMatch D G (.App (.App m y) p) T →
+HasType D G p (.Id A x y) → JScope G A x H →
+HasType D H (fresh (fresh m)) (.Sort v) →
+Need D G (.App (.App m x) (.Refl A x))
+```
+
+The branch is absent from the step. In the forward search, `descend`
+recurses on its strictly smaller typing derivation. This handles arbitrary
+motives, scrutinees and nested J frames. For the constant suspension used
+in `k_root` it goes inside the suspension. At applications it follows the
+function, at lambdas the body, at pairs the second component, and at Nat
+and squash elimination the branch. The other premises stay as raw
+judgments. In particular an application argument can still contain an
+arbitrary witness.
+
+For a second projection, `independent` proves that if `B.subst [.Fst p]`
+contains no first projection, replacing p by any q gives the same type.
+This lets the search descend to the pair in that case. A result that
+contains a first projection may still be independent of p. The search
+conservatively stops there.
+
+`Seed` lists the terminal types. They come from slots, globals, sorts,
+unit, Nat, diagonal identities and strict equalities, the remaining second
+projections and the two empty eliminators. `seed_direct` produces a direct
+witness for each seed. `fill` reconstructs an open K term from any filled
+demand. Consequently the following equivalences hold for every signature.
+
+```lean
+def Hit (D : Signature) :=
+  ∃ G T S, Need D G T ∧ TypeMatch D G S T ∧ Seed D G S
+
+theorem hit_iff : Hit D ↔ ∃ f, HasType D [] f kSchema
+theorem root_iff_no_hit : RootCoverage D ↔ ¬ Hit D
+```
+
+With no declared globals, `no_goal_seed` proves `¬ Seed D loops.raw kGoal`.
+This closes the initial case with no change of type. **Open** is separation
+of all reachable demands from seeds up to the final type match, including
+under binders. A possible next step is an invariant of `Need` expressing
+emptiness at a valuation, starting with the nonidentity BZ2 loop. Its
+J step would need to transport emptiness back to the reflexivity fibre
+and its conversion step would have to preserve emptiness. The search is
+finite for a supplied typing derivation. There is no bound on derivations
+to search. `exclude_k_no_hit` and `exclude_uip_no_hit` both require `¬ Hit D`.
+
 ### Remaining work on independence
 
 The unconditional syntax-only refutations cover `Core.Deriv`. The
@@ -1282,8 +1340,8 @@ The unconditional syntax-only refutations cover `Core.Deriv`. The
 `HasType` results are conditional. Arbitrary signatures can declare
 inhabitants of the schemas.
 
-For an empty or suitably sound signature, one still needs to produce a
-covered representative from each specialized raw judgment. The earlier
+For an empty or suitably sound signature, one can either prove `¬ Hit D`
+or produce a covered representative from each specialized raw judgment. The earlier
 `Ready` route needs a change of representative or a larger grammar.
 A general reconstruction proof must align independently reconstructed meanings, handle noncanonical
 annotations and fresh application, and interpret the last `TypeMatch`.
