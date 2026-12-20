@@ -24,10 +24,10 @@ theorem Frozen.stuck (h : Frozen ρ f) : ∀ g, ¬ Step bare f g := by
   induction h <;> intro g s <;> cases s <;>
     first | solve | apply_assumption; assumption | rename_i h; cases h | rename_i h _; cases h
 
-private theorem Collapse.inert (e : Collapse G σ ρ) (i : Nat) :
+private theorem inert (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) (i : Nat) :
     ∀ z, ¬ Step bare (ρ i) z := by
   intro z h
-  rcases e.slot i with s|s
+  rcases e i with s|⟨_,s⟩
   · generalize ρ i = t at s h
     cases s <;> cases h
   · rw [s] at h; cases h
@@ -39,11 +39,11 @@ private theorem Progress.lift {F : Expr → Expr} (h : Progress ρ f)
     (block : ∀ {a}, Frozen ρ a → Frozen ρ (F a)) : Progress ρ (F f) :=
   h.imp (fun ⟨_,s⟩ => ⟨_,step s⟩) block
 
-theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
+theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t : Expr} (s : Step bare t g)
     (eq : inst ρ f = t) : Progress ρ f := by
   have orig := s
   induction s generalizing f <;> cases f <;>
-    first | rw [inst_var] at eq; rw [← eq] at orig; exact False.elim (e.inert _ _ orig)
+    first | rw [inst_var] at eq; rw [← eq] at orig; exact False.elim (inert e _ _ orig)
           | injection eq
   case delta.Const => rename_i h _ _ _ _ _; cases h.1
   case appFn.App =>
@@ -73,7 +73,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.beta⟩
   case fst.Fst =>
     rename_i x h
@@ -81,7 +81,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.fst⟩
   case snd.Snd =>
     rename_i x h
@@ -89,7 +89,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.snd⟩
   case j.J =>
     rename_i x _ _ h
@@ -105,7 +105,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.squash⟩
   case unpack.UnsquashEmpty =>
     rename_i x h
@@ -113,7 +113,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.unpack⟩
   case zero.ElimNat =>
     rename_i x _ _ _ h
@@ -121,7 +121,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.zero⟩
   case litZero.ElimNat =>
     rename_i x _ _ _ h
@@ -129,7 +129,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     injection h with r; cases r
     exact .inl ⟨_,.litZero⟩
   case succ.ElimNat =>
@@ -138,7 +138,7 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.succ⟩
   case litSucc.ElimNat =>
     rename_i x _ _ _ h
@@ -146,9 +146,13 @@ theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e.slot i with r|r <;> rw [h] at r <;> cases r
+      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     injection h with r; cases r
     exact .inl ⟨_,.litSucc⟩
+
+theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
+    (eq : inst ρ f = t) : Progress ρ f :=
+  sample_progress (fun i => (e.slot i).imp_right fun h => ⟨_,h⟩) s eq
 
 /-- An open path either computes to a constructor or slot, or gets stuck
 precisely at a variable J under a sequence of forcing positions. -/

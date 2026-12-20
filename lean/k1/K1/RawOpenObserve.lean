@@ -236,9 +236,9 @@ theorem Observed.projections (s : Sound G p (.Sigma A B)) (o : Observed G p (.Si
     exact ⟨fun v => ⟨w.1,v⟩,fun v => v.2⟩
 
 theorem Observed.target (o : Observed G p (.Id A x y))
-    (h : Fits k G ρ ρ) (d : Decodes n (inst ρ A) R) (yy : R [] (inst ρ y) (inst ρ y))
+    (h : Fits k G ρ ρ) (d : Decodes n (inst ρ A) R) (xx : R [] (inst ρ x) (inst ρ x)) (yy : R [] (inst ρ y) (inst ρ y))
     (z : Expr) : observe ρ (slots G ρ) p [] z ↔ R [] (inst ρ y) z := by
-  have c : Decodes n (inst ρ (.Id A x y)) (ident R (inst ρ x) (inst ρ y)) := .id d yy
+  have c : Decodes n (inst ρ (.Id A x y)) (ident R (inst ρ x) (inst ρ y)) := .id d xx yy
   rw [← o h,decode_eq c]
   simp [probe,ident]
 
@@ -253,13 +253,13 @@ theorem Observed.j (w : Sound G p (.Id A x y)) (j : JScope G A x H)
   cases l with
   | dark h => cases h
   | step e => cases e
-  | id d yy =>
+  | id d xx yy =>
     rename_i D _
     rw [observe]
     constructor
-    · exact fun z => ⟨_,(o.target h d yy _).mpr yy,z⟩
+    · exact fun z => ⟨_,(o.target h d xx yy _).mpr yy,z⟩
     · rintro ⟨z,u,f⟩
-      have yz := (o.target h d yy _).mp u
+      have yz := (o.target h d xx yy _).mp u
       have st := stable d
       have e : ident D (inst ρ x) (inst ρ y) = ident D (inst ρ x) z := by
         have a1 : D [] (inst ρ x) (inst ρ y) = D [] (inst ρ x) z :=
@@ -272,7 +272,7 @@ theorem Observed.j (w : Sound G p (.Id A x y)) (j : JScope G A x H)
         | cons c => cases c <;> simp only [ident,a2]
       have out := motive (n := n) (y := inst ρ y) (z := z)
         (p := inst ρ p) (q := inst ρ p) j s h
-        ⟨_,.id d yy,by rw [e]; exact .id d (st.leftSelf (st.symm yz)),r⟩
+        ⟨_,.id d xx yy,by rw [e]; exact .id d xx (st.leftSelf (st.symm yz)),r⟩
       obtain ⟨_,u,v⟩ := universe_iff.mp out
       rw [decode_eq v,← decode_eq u] at f
       exact f

@@ -151,9 +151,10 @@ theorem release_counterexample :
   have p : path (.Refl (.Var 2) (.Var 1)) := ⟨_,_,stop⟩
   have d : Decodes 0 kGoal (ident (ident (leaf fun _ _ => True) (.Var 1) (.Var 1))
       (.Var 0) (.Refl (.Var 2) (.Var 1))) :=
-    .id (.id (.dark .var) trivial) (.inl ⟨trivial,p,p⟩)
+    .id (.id (.dark .var) trivial trivial) slotZero (.inl ⟨trivial,p,p⟩)
   have n : Neutral f := (Head.j Head.var).neutral
-  refine ⟨f,g,.Nat,.Refl .Nat .Zero,⟨_,d,d,.inr ⟨n,n,fun _ => Iff.rfl⟩⟩,r,
+  refine ⟨f,g,.Nat,.Refl .Nat .Zero,⟨_,d,d,.inr ⟨n,n,fun _ => Iff.rfl,
+    fun i w => by cases whnf_unique (.done (Head.j Head.var).stop) w⟩⟩,r,
     ⟨_,_,_,_,_,.start,r,stop,stop,.refl⟩,.more r.erase_step stop,⟨_,_,stop⟩,?_⟩
   rintro ⟨_,e,_,z⟩
   cases unique d e
@@ -162,5 +163,59 @@ theorem release_counterexample :
     · exact Head.var.neutral.noPath q
     · exact q.noPath p
   · exact q.noPath ⟨_,_,stop⟩
+
+theorem release_counterexample_untyped :
+    ¬ HasType bare loops.raw (.J .Nat (.Refl .Nat (.Refl .Nat .Zero)) (.Var 0)) kGoal :=
+  fun h => loop_no_slot_branch h ⟨_,_,.done (by intro _ s; cases s)⟩
+
+/-- After stripping consecutive root releases, a typed candidate still
+has a typed subterm with distinct path heads. Its next contraction must
+be an ordinary step or a release under a nonempty forcing context. -/
+def Remaining (f : Expr) : Prop :=
+  ∃ g T, Reach f g ∧ HasType bare loops.raw g T ∧ LoopTest T ∧ LastRelease g ∧
+    (∀ m b, g ≠ .J m b (.Var 0))
+
+private theorem rootCases (g : Expr) :
+    (∃ m b, g = .J m b (.Var 0)) ∨ (∀ m b, g ≠ .J m b (.Var 0)) := by
+  cases g <;> try solve | right; intro _ _ h; cases h
+  rename_i m b p
+  cases p <;> try solve | right; intro _ _ h; cases h
+  rename_i i
+  cases i with
+  | zero => exact .inl ⟨_,_,rfl⟩
+  | succ => right; intro _ _ h; cases h
+
+private theorem stripSlots {f t z} (w : Whnf bare t z)
+    (out : ∃ C a, z = .Refl C a ∧ Raw.path a) :
+    ∀ g T, Reach f g → HasType bare loops.raw g T → LoopTest T →
+      inst (erase oneLoop) g = t → Remaining f := by
+  induction w with
+  | done h =>
+    intro g T _ ht d e
+    rcases divide (.done h) out g e with ⟨_,_,_,v,_⟩|⟨⟨_,v,b⟩,_⟩
+    · exact (testedChain (.finish ⟨_,_,v⟩) ht d).elim
+    · cases v with
+      | more s => exact (h _ (e ▸ inst_step (fun _ => rfl) (erase oneLoop) s)).elim
+      | done =>
+        obtain ⟨_,r⟩ := b.release
+        exact (h _ (e ▸ r.erase_step)).elim
+  | more s w ih =>
+    intro g T reach ht d e
+    rcases divide (.more s w) out g e with ⟨_,_,_,v,_⟩|⟨_,last⟩
+    · exact (testedChain (.finish ⟨_,_,v⟩) ht d).elim
+    rcases rootCases g with root|other
+    · obtain ⟨m,b,rfl⟩ := root
+      obtain ⟨U,bt,u⟩ := slotBranch ht d
+      have k := (show Release (.J m b (.Var 0)) b from .slot).erase_step
+      rw [e] at k
+      have eq := step_unique k s
+      rcases divide w out b eq with ⟨_,_,_,v,_⟩|⟨blocked,_⟩
+      · exact (testedChain (.finish ⟨_,_,v⟩) bt u).elim
+      exact ih out b U (.release reach .slot blocked) bt u eq
+    · exact ⟨g,T,reach,ht,d,last _ .start,other⟩
+
+theorem loop_remaining {f} (h : HasType bare loops.raw f kGoal) : Remaining f := by
+  obtain ⟨_,_,w,p⟩ := double_path h
+  exact stripSlots w ⟨_,_,rfl,p⟩ f kGoal .start h loopTest_goal rfl
 
 end K1.GpdRaw

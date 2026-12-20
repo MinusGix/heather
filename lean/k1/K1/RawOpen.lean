@@ -10,8 +10,10 @@ eliminations. Neutral types, Empty and proof-irrelevant types have the
 total relation. This model tests conversion, not consistency.
 
 At identity types, reflexivity and neutral proofs are disjoint. Two
-neutral proofs must agree on every variable head. Eliminating either
-one by J produces a neutral that cannot have a variable head, so the
+neutral proofs must agree on every variable head. Slot zero is unrestricted.
+Positive variable indices witness unrelated endpoints. This lets a test
+separate a fresh path from a loop even after changing the ambient type.
+Eliminating either one by J produces a neutral that cannot have a variable head, so the
 result is related at any decoded motive, including a universe. -/
 
 abbrev Rel := Expr → Expr → Prop
@@ -173,7 +175,8 @@ the whole underlying tree. This lets J recover its endpoint and domain
 even when the principal argument has been converted. -/
 def ident (D : Tree) (x y : Expr) : Tree
   | [] => fun p q => (D [] x y ∧ path p ∧ path q) ∨ (Neutral p ∧ Neutral q ∧
-      ∀ i, Whnf bare p (.Var i) ↔ Whnf bare q (.Var i))
+      (∀ i, Whnf bare p (.Var i) ↔ Whnf bare q (.Var i)) ∧
+      (∀ i, Whnf bare p (.Var (i+1)) → ¬ D [] x y))
   | none :: t => fun p _ => ∃ a, p = .Refl .Nat a ∧
       (if t.isEmpty then D [] y a else D [] x a)
   | some _ :: t => D t
@@ -204,7 +207,7 @@ inductive Code (n : Nat) (lower : ∀ i, i < n → Rel) : Expr → Tree → Prop
   | unit : Code n lower (.Unit u) (leaf fun _ _ => True)
   | empty : Code n lower (.Empty u) (leaf fun _ _ => True)
   | sempty : Code n lower (.SEmpty u) (leaf fun _ _ => True)
-  | id {R : Tree} : Code n lower A R → R [] y y →
+  | id {R : Tree} : Code n lower A R → R [] x x → R [] y y →
       Code n lower (.Id A x y) (ident R x y)
   | seq : Code n lower A R → Code n lower (.SEq A x y) (leaf fun _ _ => True)
   | squash : Code n lower A R → Code n lower (.Squash A) (leaf fun _ _ => True)
@@ -236,7 +239,7 @@ theorem liftCode (h : Decodes n A R) (le : n ≤ m) : Decodes m A R := by
   | step s _ ih => exact .step s ih
   | pi _ _ e d f => exact .pi d f e
   | sigma _ _ e d f => exact .sigma d f e
-  | id _ y ih => exact .id ih y
+  | id _ x y ih => exact .id ih x y
   | dark h => exact .dark h
   | seq _ ih => exact .seq ih
   | squash _ ih => exact .squash ih
@@ -305,13 +308,14 @@ private theorem stableCode (low : ∀ i h, Stable (L i h)) (h : Code n L A R) :
   | id =>
     constructor
     · intro x y h
-      exact h.imp (fun z => ⟨z.1,z.2.2,z.2.1⟩) (fun z => ⟨z.2.1,z.1,fun i => (z.2.2 i).symm⟩)
+      exact h.imp (fun z => ⟨z.1,z.2.2,z.2.1⟩) (fun z => ⟨z.2.1,z.1,fun i => (z.2.2.1 i).symm,
+        fun i w => z.2.2.2 i ((z.2.2.1 _).mpr w)⟩)
     · intro x y z h k
       rcases h with h|h <;> rcases k with k|k
       · exact .inl ⟨h.1,h.2.1,k.2.2⟩
       · exact (k.1.noPath h.2.2).elim
       · exact (h.2.1.noPath k.2.1).elim
-      · exact .inr ⟨h.1,k.2.1,fun i => (h.2.2 i).trans (k.2.2 i)⟩
+      · exact .inr ⟨h.1,k.2.1,fun i => (h.2.2.1 i).trans (k.2.2.1 i),h.2.2.2⟩
     · intro x y z s
       simp only [ident,path,whnfAfter s,Neutral.after s]
   | nat =>
@@ -381,7 +385,7 @@ private theorem uniqueCode (low : ∀ i h, Stable (L i h)) (h : Code n L A R)
     | step s => exact (h.stop _ s).elim
     | dark => rfl
     | _ => cases h
-  | id _ _ ih =>
+  | id _ _ _ ih =>
     cases k with
     | dark h => cases h
     | step s => cases s
@@ -444,7 +448,7 @@ theorem neutral (d : Decodes n A R) {x y} (l : Neutral x) (r : Neutral y)
       (r.frame (F := Expr.Snd) .sndArg .snd)
       (l.noVarFrame (F := Expr.Snd) .sndArg .snd (by intros; intro eq; cases eq))
       (r.noVarFrame (F := Expr.Snd) .sndArg .snd (by intros; intro eq; cases eq))⟩
-  | id => exact .inr ⟨l,r,fun i => iff_of_false (lx i) (ry i)⟩
+  | id => exact .inr ⟨l,r,fun i => iff_of_false (lx i) (ry i),fun _ w => (lx _ w).elim⟩
   | nat => exact ⟨_,l.number,r.number⟩
   | _ => trivial
 

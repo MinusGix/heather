@@ -90,10 +90,10 @@ theorem Related.identities (a : Related G (.Sort u) A C) (s : Related G A x z)
   have j := (t.2 h).get l
   have d := stable l
   constructor
-  · refine universe_iff.mpr ⟨_,.id l (d.leftSelf j),?_⟩
+  · refine universe_iff.mpr ⟨_,.id l (d.leftSelf i) (d.leftSelf j),?_⟩
     have o := d.identEq i j
     unfold inst at o
-    rw [o]; exact .id r (d.leftSelf (d.symm j))
+    rw [o]; exact .id r (d.leftSelf (d.symm i)) (d.leftSelf (d.symm j))
   · exact universe_iff.mpr ⟨_,.seq l,.seq r⟩
 
 theorem Link.identities (a : Related G (.Sort u) A C) (s : Related G A x z)
@@ -181,25 +181,25 @@ theorem Link.j {m m' b c} (e : Observed G p (.Id A x y))
   cases g with
   | dark h => cases h
   | step st => cases st
-  | id da yy =>
+  | id da xx yy =>
     rcases bq with ⟨xy,lp,lq⟩|⟨lp,lq,_⟩
     · cases l with
       | dark h => cases h
       | step st => cases st
-      | id dc ww =>
+      | id dc cc ww =>
         rcases base with ⟨zw,_,_⟩|bad
-        · have transfer (a : Expr) := (e.target h da yy a).symm.trans (r.target h dc ww a)
+        · have transfer (a : Expr) := (e.target h da xx yy a).symm.trans (r.target h dc cc ww a)
           have st := stable dc
           have zx := st.trans zw ((transfer _).mp ((stable da).symm xy))
           have zy := st.trans zw ((transfer _).mp yy)
           have zz := st.leftSelf zw
           have left := motive (n := i) (y := inst ρ z) (z := inst ρ x)
             (p := inst ρ (.Refl C z)) (q := inst ρ (.Refl A x)) j f h
-            ⟨_,.id dc zz,by rw [st.identEq zz zx]; exact .id dc (st.leftSelf (st.symm zx)),
+            ⟨_,.id dc zz zz,by rw [st.identEq zz zx]; exact .id dc zz (st.leftSelf (st.symm zx)),
               .inl ⟨zz,⟨_,_,.done (by intro _ s; cases s)⟩,⟨_,_,.done (by intro _ s; cases s)⟩⟩⟩
           have right := motive (n := i) (y := inst ρ z) (z := inst ρ y)
             (p := inst ρ (.Refl C z)) (q := inst ρ p) j f h
-            ⟨_,.id dc zz,by rw [st.identEq zz zy]; exact .id dc (st.leftSelf (st.symm zy)),
+            ⟨_,.id dc zz zz,by rw [st.identEq zz zy]; exact .id dc zz (st.leftSelf (st.symm zy)),
               .inl ⟨zz,⟨_,_,.done (by intro _ s; cases s)⟩,lp⟩⟩
           obtain ⟨_,l',r'⟩ := universe_iff.mp
             ((stableUniverse _).trans ((stableUniverse _).symm left) right)

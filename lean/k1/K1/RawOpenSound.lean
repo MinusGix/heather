@@ -306,10 +306,10 @@ theorem Sound.identities (a : Sound G A (.Sort u)) (s : Sound G x A) (t : Sound 
     cases unique l i
     cases unique l j
     have d := stable l
-  · refine universe_iff.mpr ⟨_,.id l (d.leftSelf w),?_⟩
+  · refine universe_iff.mpr ⟨_,.id l (d.leftSelf z) (d.leftSelf w),?_⟩
     have eq := d.identEq z w
     unfold inst at eq
-    rw [eq]; exact .id r (d.leftSelf (d.symm w))
+    rw [eq]; exact .id r (d.leftSelf (d.symm z)) (d.leftSelf (d.symm w))
   · exact universe_iff.mpr ⟨_,.seq l,.seq r⟩
 
 theorem Sound.refl (s : Sound G x A) :
@@ -318,10 +318,10 @@ theorem Sound.refl (s : Sound G x A) :
   all_goals
     obtain ⟨D,l,r,z⟩ := p h
     have d := stable l
-  · refine ⟨_,.id l (d.leftSelf z),?_,.inl ⟨d.leftSelf z,⟨_,_,.done ?_⟩,⟨_,_,.done ?_⟩⟩⟩
+  · refine ⟨_,.id l (d.leftSelf z) (d.leftSelf z),?_,.inl ⟨d.leftSelf z,⟨_,_,.done ?_⟩,⟨_,_,.done ?_⟩⟩⟩
     · have eq := d.identEq z z
       unfold inst at eq
-      rw [eq]; exact .id r (d.leftSelf (d.symm z))
+      rw [eq]; exact .id r (d.leftSelf (d.symm z)) (d.leftSelf (d.symm z))
     all_goals intro _ t; cases t
   · exact ⟨_,.seq l,.seq r,trivial⟩
 

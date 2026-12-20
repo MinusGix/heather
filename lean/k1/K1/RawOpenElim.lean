@@ -33,12 +33,12 @@ theorem targetAt {z w} (t : At n (.Id A x y) (.Id C z w) p b) : At n A C y w := 
   cases l with
   | dark opaqueHead => cases opaqueHead
   | step e => cases e
-  | id a yy =>
+  | id a _ yy =>
     generalize eq : ident _ _ _ = T at r
     cases r with
     | dark opaqueHead => cases opaqueHead
     | step e => cases e
-    | id c ww =>
+    | id c _ ww =>
       cases identDom eq
       have h := congrFun eq [none]
       have u := congrFun (congrFun h (.Refl .Nat w)) .Nat
@@ -72,14 +72,14 @@ theorem motiveJ (j : JScope G A x H)
   cases d with
   | dark opaqueHead => cases opaqueHead
   | step e => cases e
-  | id a yy =>
+  | id a _ yy =>
     rcases z with z|z
     · have s := stable a
       have xx := s.leftSelf z.1
       apply motive (n := n) (y := inst ρ x) (z := inst ρ y) j t h
-      refine ⟨_,.id a xx,?_,.inl ⟨xx,⟨_,_,.done (by intro _ e; cases e)⟩,l⟩⟩
+      refine ⟨_,.id a xx xx,?_,.inl ⟨xx,⟨_,_,.done (by intro _ e; cases e)⟩,l⟩⟩
       rw [s.identEq xx z.1]
-      exact .id a yy
+      exact .id a xx yy
     · exact (z.1.noPath l).elim
 
 theorem Sound.j (w : Sound G p (.Id A x y)) (j : JScope G A x H)

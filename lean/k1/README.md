@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 757 explicitly named public theorems.
+use only Lean and Std. The audit lists all 766 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -94,10 +94,12 @@ a necessary and sufficient test in the single three-slot loop context.
 and shows that every candidate must reduce to a frozen J.
 [The final J contraction](#the-final-j-contraction) isolates a single
 remaining condition along the computation after erasing the loop.
+[Consecutive root releases](#consecutive-root-releases) cannot finish
+that computation on their own.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 757 public theorems are checked without admitted proofs or project axioms.
+All 766 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -105,13 +107,18 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 646 | 235 | 13 | 134 | 89 | 102 | 19 |
+| `propext`, `Quot.sound` | 655 | 235 | 13 | 134 | 89 | 111 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 757 | 296 | 26 | 135 | 90 | 102 | 23 |
+| Total | 766 | 296 | 26 | 135 | 90 | 111 | 23 |
+
+The 766-theorem audit adds nine GpdRaw theorems. All nine use exactly
+`propext` and `Quot.sound`. The all-declaration audit covers 9,478
+declarations in 43 modules, including 6,184 in Gpd*, Raw* and Nominal.
+None of these 6,184 depends on choice.
 
 The 757-theorem audit includes ten additional public GpdRaw theorems,
 including two previously private helpers. All ten use exactly `propext`
-and `Quot.sound`. The all-declaration audit covers 9,421 declarations
+and `Quot.sound`. That audit covered 9,421 declarations
 in 43 modules, including 6,127 in Gpd*, Raw* and Nominal. None of those
 6,127 depends on choice.
 
@@ -197,6 +204,8 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw | `assignedOne`, `Assigned.collapse`, `Collapse.normalize`, `Frozen.stuck`, `Collapse.reflect_path`, `Collapse.open_path` |
 | K1.GpdRaw | `Value.unique`, `Domain.unique`, `Domain.weaken`, `Assigned.lookup`, `arrowSound_iff_typed`, `direct_leaf` |
 | K1.GpdRaw | `Collapse.induct_path`, `probe_iff_boundary`, `exclude_both_of_boundarySound`, `loop_collapse`, `loop_normal`, `no_loopBreak_iff`, `no_loopBreak_iff_exclusion` |
+| K1.GpdRaw | `sample_progress`, `slotZero`, `slotBranch`, `testedChain`, `loopTest_goal` |
+| K1.GpdRaw | `loop_no_slot_chain`, `loop_no_slot_branch`, `release_counterexample_untyped`, `loop_remaining` |
 | K1.Gpd.Interp.Test.Spine | `zeroLevels` |
 | K1.GpdRaw.Comparison | `extend_trans`, `extend_depJ`, `elimJ` |
 | K1.GpdRaw.Frame | `transport_obstruction`, `convertJ_trans`, `changeJ_raw` |
@@ -2230,13 +2239,19 @@ covers the full mutual typing and conversion rules at `bare`.
 
 In this interpretation, an identity proof can reduce to reflexivity
 only if its endpoints are related. It can also reduce to a neutral.
-Related neutral proofs agree on every variable head. Applying J to
+Related neutral proofs agree on every variable head. A proof headed
+by a positive variable index requires unrelated endpoints. Variable 0
+has no such restriction. This convention concerns values in the test
+environment, where the loop is assigned variable 0. It imposes no new
+rule on the syntax or on `HasType`. Applying J to
 a neutral yields a neutral with no variable head. Two such results
 are related at every decoded type. In particular a neutral type decodes
 to the total relation. Empty and the proof-irrelevant types also use
 the total relation, so consistency still relies on the original model.
 
 The identity tree records the domain and both endpoint classes.
+`Code.id` requires each endpoint to be related to itself. Accordingly
+`Observed.target` takes both endpoint witnesses.
 `Observed.target` recovers the target class from the principal argument
 of J, even through a change of type. The motive respects that class.
 This lets the proof compare J terms when the edge and the typing
@@ -2306,9 +2321,61 @@ forcing context is nonempty or earlier releases occurred.
 interpretation loses essential information. The raw expression
 `J Nat (Refl Nat (Refl Nat Zero)) (Var 0)` satisfies the open goal
 relation and the erased double-path test. Releasing the slot immediately
-produces reflexivity and violates the open relation. The example makes
-no typing claim. A proof using this route needs an invariant of typed
-derivations that survives earlier releases and constrains the final branch.
+produces reflexivity and violates the open relation. The theorem
+`release_counterexample_untyped` now proves that this expression cannot
+have type `kGoal` in `loops.raw`.
+
+### Consecutive root releases
+
+`GpdRawOpen` proves the following statements in `K1.GpdRaw`.
+
+```lean
+theorem slotBranch {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
+    (d : LoopTest T) : ∃ S, HasType bare loops.raw b S ∧ LoopTest S
+
+theorem loop_no_slot_chain {f} (h : HasType bare loops.raw f kGoal) : ¬ SlotChain f
+
+theorem loop_no_slot_branch {m b} (h : HasType bare loops.raw (.J m b (.Var 0)) kGoal) :
+    ¬ RawOpen.path b
+```
+
+`SlotChain` allows zero or more consecutive contractions of a root
+`J m b (Var 0)`, then arbitrary ordinary weak head computation to
+reflexivity. Neither the argument of reflexivity nor its type annotation
+needs to pass a further test. The proof uses each branch at its own
+derived type. That type may change at every contraction.
+
+`LoopTest T` interprets the type slot as Nat, the point as the neutral
+variable 1 and the loop as variable 0. It requires an identity between
+paths whose left endpoint computes to variable 0 and whose right endpoint
+computes to reflexivity. Both endpoints inhabit the inner identity relation.
+The test accepts `kGoal`. To see why it passes to the branch, apply the
+motive with the endpoint and path still free. Instantiating them with
+variables 1 and 0 only renames variables. The theorem `sample_progress`
+lets the proof reflect the two identity heads and both endpoint computations
+through that renaming. There are exactly two possible origins for the left
+endpoint.
+
+* If it comes from the path argument, apply the typed motive at Zero
+  with a fresh path represented by variable 1. The neutral source and
+  Zero are unrelated in the Nat interpretation, so this is a valid
+  motive input. The resulting inner identity would have both a positive
+  variable proof and a reflexive proof. The former requires unrelated
+  endpoints and the latter requires related endpoints.
+* If it comes from the ambient loop, applying the motive at reflexivity
+  preserves the two distinct heads. This gives `LoopTest` for the branch.
+  The argument uses conversion at the input and output of J, so it also
+  covers converted presentations of the loop type.
+
+In `GpdRawRelease`, `K1.GpdRaw.loop_remaining` strips this
+initial sequence from the erased computation. In detail, `Remaining f`
+provides a reachable `g` with a derivation at some type passing `LoopTest`,
+a witness of `LastRelease g`, and proof that `g` is not a root J on
+variable 0. The next contraction must therefore be an ordinary step or
+a release inside a nonempty forcing context. Either can occur before the
+final release. Extending the invariant to these cases remains open.
+In particular `loop_step` preserves the open relation but does not supply
+the typing derivation needed by `slotBranch`.
 
 ### Remaining work on independence
 

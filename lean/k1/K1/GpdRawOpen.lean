@@ -21,6 +21,11 @@ private theorem inst_openLoop (t : Expr) (k := 0) : inst openLoop t k = t := by
     · rfl
     · simp [Expr.shift,Expr.mapVars,show i-k+k = i by omega]
 
+theorem slotZero {D : Tree} {x y} : ident D x y [] (.Var 0) (.Var 0) := by
+  refine .inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,?_⟩
+  intro i w
+  cases whnf_unique (.done Head.var.stop) w
+
 private theorem fitsOpen : Fits 1 loops.raw openLoop openLoop := by
   have u : At 1 (.Sort .zero) (.Sort .zero) (.Var 2) (.Var 2) :=
     ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,(.dark .var),(.dark .var)⟩⟩
@@ -28,7 +33,7 @@ private theorem fitsOpen : Fits 1 loops.raw openLoop openLoop := by
     ⟨_,(.dark .var),(.dark .var),trivial⟩
   have p : At 1 (.Id (.Var 2) (.Var 1) (.Var 1))
       (.Id (.Var 2) (.Var 1) (.Var 1)) (.Var 0) (.Var 0) :=
-    ⟨_,.id (.dark .var) trivial,.id (.dark .var) trivial,.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl⟩⟩
+    ⟨_,.id (.dark .var) trivial trivial,.id (.dark .var) trivial trivial,slotZero⟩
   exact .cons (.cons (.cons .nil u) x) p
 
 private theorem goal_neutral {n D f} (d : Decodes n (inst openLoop kGoal) D)
@@ -58,7 +63,7 @@ theorem no_diagonal_conversion {C a u} :
   cases l with
   | step s => cases s
   | dark h => cases h
-  | id _ aa =>
+  | id _ _ aa =>
     have p : path (.Refl .Nat .Zero) := ⟨_,_,.done (by intro _ s; cases s)⟩
     exact (goal_neutral (f := .Refl .Nat .Zero) r (.inl ⟨aa,p,p⟩)).noPath p
 
@@ -120,24 +125,32 @@ private def pathTree := ident pointTree (.Var 1) (.Var 1)
 private def goalTree := ident pathTree (.Var 0) (.Refl (.Var 2) (.Var 1))
 
 private theorem goalCode (n : Nat) : Decodes n kGoal goalTree :=
-  .id (.id (.dark .var) trivial) (.inl ⟨trivial,
+  .id (.id (.dark .var) trivial trivial) slotZero (.inl ⟨trivial,
     ⟨_,_,.done (by intro _ s; cases s)⟩,⟨_,_,.done (by intro _ s; cases s)⟩⟩)
 
-private theorem goal_heads {n T} (l : Decodes n T goalTree) :
+/-- The type tree remembers the two distinct path heads even when the
+underlying point type changes during a release. -/
+private def Marked (R : Tree) :=
+  ∃ D a b l r, R = ident (ident D a b) l r ∧ Whnf bare l (.Var 0) ∧ path r ∧ D [] a b
+
+private theorem markedGoal : Marked goalTree :=
+  ⟨_,_,_,_,_,rfl,.done Head.var.stop,⟨_,_,.done (by intro _ s; cases s)⟩,trivial⟩
+
+private theorem heads {n T R} (mark : Marked R) (l : Decodes n T R) :
     ∃ A x y B a b, Whnf bare T (.Id A x y) ∧ Whnf bare A (.Id B a b) ∧
       Whnf bare x (.Var 0) ∧ path y := by
-  obtain ⟨A,x,y,D,w,e,d⟩ := idHead l (by rintro ⟨_,h,_⟩; contradiction)
-  have p : path (.Refl (.Var 2) (.Var 1)) := ⟨_,_,.done (by intro _ s; cases s)⟩
-  obtain ⟨a,b⟩ := identEndpoints (B := pathTree) (z := .Var 0)
-    (w := .Refl (.Var 2) (.Var 1)) e.symm
-    (.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl⟩) (.inl ⟨trivial,p,p⟩)
-  have dom : pathTree = D := funext fun t => congrFun e (some .Nat :: t)
+  obtain ⟨D,i,j,f,g,rfl,t,p,xx⟩ := mark
+  obtain ⟨A,x,y,E,w,e,d⟩ := idHead l (by rintro ⟨_,h,_⟩; contradiction)
+  have nf : Neutral f := ⟨_,t,.var⟩
+  obtain ⟨a,b⟩ := identEndpoints (B := ident D i j) (z := f) (w := g) e.symm
+    (.inr ⟨nf,nf,fun _ => Iff.rfl,fun _ u => by cases whnf_unique t u⟩) (.inl ⟨xx,p,p⟩)
+  have dom : ident D i j = E := funext fun t => congrFun e (some .Nat :: t)
   rw [← dom] at d
   obtain ⟨_,_,_,_,inner,_⟩ := idHead d (by rintro ⟨_,h,_⟩; contradiction)
   refine ⟨A,x,y,_,_,_,w,inner,?_,?_⟩
   · rcases a with ⟨_,_,h⟩|⟨_,_,h⟩
-    · exact (Head.var.neutral.noPath h).elim
-    · exact (h 0).mpr (.done Head.var.stop)
+    · exact (nf.noPath h).elim
+    · exact (h.1 0).mpr t
   · rcases b with ⟨_,h,_⟩|⟨_,h,_⟩
     · exact h
     · exact (h.noPath p).elim
@@ -150,7 +163,7 @@ theorem loop_conversion {T u} (c : Conv bare loops.raw (.Sort u) T kGoal) :
   obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv c).agree fitsOpen)
   rw [inst_openLoop] at l r
   cases unique (goalCode 0) r
-  exact goal_heads l
+  exact heads markedGoal l
 
 /-- A root J must expose both identity constructors in its applied motive.
 No final conversion can hide a stuck computation in either endpoint. -/
@@ -216,7 +229,7 @@ private theorem fresh_branch {m x b i n D}
   have fix : ∀ j, j < i → ρ j = .Var j := fun j h => if_neg (Nat.ne_of_lt h)
   have same (t : Expr) (h : t.looseBvars < i) : inst ρ t = t :=
     fixed fix t 0 ((Expr.looseBvars_sound ..).mp (by omega))
-  obtain ⟨T,l,r,B,a,c,w,v,u,C,y,p⟩ := goal_heads d
+  obtain ⟨T,l,r,B,a,c,w,v,u,C,y,p⟩ := heads markedGoal d
   have w' := map_trace w ρ (by intro _ s; cases s)
   change Whnf bare (.App (.App (inst ρ m) (inst ρ x))
     (.J .Nat (.Refl .Nat .Zero) (inst ρ (.Var i)))) _ at w'
@@ -260,7 +273,7 @@ theorem loop_no_neutral_branch {p A x H m b u v}
   cases d with
   | dark h => cases h
   | step s => cases s
-  | id a xx =>
+  | id a _ xx =>
     let i := max m.looseBvars x.looseBvars + 1
     let q := Expr.J .Nat (.Refl .Nat .Zero) (.Var i)
     let r := Expr.J .Nat (.Refl .Nat .Zero) (.Refl .Nat .Zero)
@@ -276,18 +289,258 @@ theorem loop_no_neutral_branch {p A x H m b u v}
       have bad := whnf_unique (.done qh.stop) s
       contradiction
     obtain ⟨_,dp,dq⟩ := universe_iff.mp (applyM (l := p) (k := q)
-      ⟨_,.id a xx,.id a xx,.inr ⟨np,qh.neutral,fun k => iff_of_false (nv k) (nq k)⟩⟩)
+      ⟨_,.id a xx xx,.id a xx xx,.inr ⟨np,qh.neutral,fun k => iff_of_false (nv k) (nq k),fun _ w => (nv _ w).elim⟩⟩)
     obtain ⟨_,dc,dg⟩ := universe_iff.mp ((fundamentalConv c).agree fitsOpen)
     rw [inst_openLoop] at dc dg
     cases unique (goalCode 0) dg
     cases unique dc dp
     have rp : path r := ⟨_,_,.more .j (.done (by intro _ s; cases s))⟩
     obtain ⟨_,db,dr⟩ := universe_iff.mp (applyM (l := .Refl A x) (k := r)
-      ⟨_,.id a xx,.id a xx,.inl ⟨xx,⟨_,_,.done (by intro _ s; cases s)⟩,rp⟩⟩)
+      ⟨_,.id a xx xx,.id a xx xx,.inl ⟨xx,⟨_,_,.done (by intro _ s; cases s)⟩,rp⟩⟩)
     obtain ⟨_,s⟩ := fundamental bt 1
     obtain ⟨_,e,_,z⟩ := s fitsOpen
     rw [inst_openLoop] at e z
     cases unique db e
     exact fresh_branch (Nat.lt_succ_self _) dq dr z
+
+private def args (y p : Expr) := push p (push y openLoop)
+
+private theorem applyArgs (m y p : Expr) :
+    inst (args y p) (fresh (fresh m)) = .App (.App m y) p := by
+  unfold args
+  rw [Raw.inst_fresh,Raw.inst_fresh,inst_openLoop]
+
+private abbrev merge := args (.Var 1) (.Var 0)
+
+private theorem mergeVar (i : Nat) : ∃ j, merge i = .Var j := by
+  match i with
+  | 0 | 1 | 2 | 3 | 4 | _+5 => exact ⟨_,rfl⟩
+
+private theorem reflectMerge {t z} (w : Whnf bare t z) :
+    ∀ f, inst merge f = t → ∃ g, Whnf bare f g ∧ inst merge g = z := by
+  induction w with
+  | done h =>
+    intro f e
+    exact ⟨_,.done (fun _ s => h _ (e ▸ inst_step (fun _ => rfl) merge s)),e⟩
+  | more s _ ih =>
+    intro f e
+    rcases sample_progress (ρ := merge) (fun i => .inr (mergeVar i)) s e with ⟨g,k⟩|b
+    · have p := inst_step (fun _ => rfl) merge k
+      rw [e] at p
+      obtain ⟨_,u,r⟩ := ih g (step_unique p s)
+      exact ⟨_,.more k u,r⟩
+    · suffices ∀ a, Frozen merge a → False from (this _ b).elim
+      intro a h
+      induction h with
+      | @slot i _ _ _ _ r => obtain ⟨_,q⟩ := mergeVar i; rw [q] at r; contradiction
+      | _ => assumption
+
+private theorem mergeId {t A x y f} (w : Whnf bare t (.Id A x y)) (e : inst merge f = t) :
+    ∃ B l r, Whnf bare f (.Id B l r) ∧ inst merge B = A ∧ inst merge l = x ∧ inst merge r = y := by
+  obtain ⟨g,u,q⟩ := reflectMerge w f e
+  cases g <;> try contradiction
+  · rw [Raw.inst_var] at q
+    rename_i i
+    obtain ⟨_,r⟩ := mergeVar i
+    rw [r] at q
+    contradiction
+  · injection q with a b c
+    exact ⟨_,_,_,u,a,b,c⟩
+
+/-- Undo the identification of the two endpoint slots and the two path
+slots. Only the path argument (0) and the ambient loop (2) map to 0. -/
+private theorem origins {m n R} (xx : Marked R)
+    (d : Decodes n (.App (.App m (.Var 1)) (.Var 0)) R) :
+    ∃ A x y B a b i, Whnf bare (fresh (fresh m)) (.Id A x y) ∧
+      Whnf bare A (.Id B a b) ∧ Whnf bare x (.Var i) ∧ path y ∧ (i = 0 ∨ i = 2) := by
+  obtain ⟨_,_,_,_,_,_,w,v,u,_,_,r⟩ := heads xx d
+  obtain ⟨_,_,y,h,e,l,q⟩ := mergeId w (applyArgs m _ _)
+  obtain ⟨_,_,_,k,_⟩ := mergeId v e
+  obtain ⟨z,t,g⟩ := reflectMerge r _ q
+  have py : path y := by
+    cases z <;> try contradiction
+    · rw [Raw.inst_var] at g
+      rename_i i
+      obtain ⟨_,s⟩ := mergeVar i
+      rw [s] at g
+      contradiction
+    · exact ⟨_,_,t⟩
+  obtain ⟨j,b,c⟩ := reflectMerge u _ l
+  cases j <;> try contradiction
+  rw [Raw.inst_var] at c
+  rename_i i
+  refine ⟨_,_,_,_,_,_,i,h,k,b,py,?_⟩
+  match i with
+  | 0 => exact .inl rfl
+  | 2 => exact .inr rfl
+  | 1 | 3 | 4 | _+5 => cases c
+
+private theorem checkOrigin {m A x y B a b i n R z p j}
+    (h : Whnf bare (fresh (fresh m)) (.Id A x y))
+    (k : Whnf bare A (.Id B a b)) (u : Whnf bare x (.Var i)) (r : path y)
+    (e : args z p i = .Var j) (d : Decodes n (.App (.App m z) p) R) :
+    j = 0 ∧ Marked R := by
+  let ρ := args z p
+  have w := map_trace h ρ (by intro _ s; cases s)
+  rw [show ρ = args z p from rfl,applyArgs] at w
+  have v := map_trace k ρ (by intro _ s; cases s)
+  change ρ i = .Var j at e
+  have t := map_trace u ρ (by rw [Raw.inst_var,e]; exact Head.var.stop)
+  rw [Raw.inst_var,e] at t
+  obtain ⟨_,_,s⟩ := r
+  have q : path (inst ρ y) := ⟨_,_,map_trace s ρ (by intro _ l; cases l)⟩
+  have out := trace_code w d
+  change Decodes _ (.Id (inst ρ A) (inst ρ x) (inst ρ y)) _ at out
+  cases out with
+  | dark l => cases l
+  | step l => cases l
+  | id dt xx yy =>
+    have inner := trace_code v dt
+    change Decodes _ (.Id _ _ _) _ at inner
+    cases inner with
+    | dark l => cases l
+    | step l => cases l
+    | id =>
+      have nx : Neutral (inst ρ x) := ⟨_,t,.var⟩
+      rcases yy with ⟨ab,_⟩|bad
+      · cases j with
+        | zero => exact ⟨rfl,_,_,_,_,_,rfl,t,q,ab⟩
+        | succ i =>
+          rcases xx with ⟨_,l,_⟩|l
+          · exact (nx.noPath l).elim
+          · exact (l.2.2.2 i t ab).elim
+      · exact (bad.1.noPath q).elim
+
+private def natLoop := push (.Var 0) (push (.Var 1) (push .Nat openLoop))
+private abbrev numTree := leaf numbers
+private abbrev numPath := ident numTree (.Var 1) (.Var 1)
+private theorem unknownSelf : numbers (.Var 1) (.Var 1) := ⟨_,.dark .var,.dark .var⟩
+
+private theorem natFits : Fits 1 loops.raw natLoop natLoop := by
+  have u : At 1 (.Sort .zero) (.Sort .zero) .Nat .Nat :=
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩
+  have x : At 1 .Nat .Nat (.Var 1) (.Var 1) := ⟨_,.nat,.nat,unknownSelf⟩
+  have p : At 1 (.Id .Nat (.Var 1) (.Var 1)) (.Id .Nat (.Var 1) (.Var 1)) (.Var 0) (.Var 0) :=
+    ⟨_,.id .nat unknownSelf unknownSelf,.id .nat unknownSelf unknownSelf,slotZero⟩
+  exact .cons (.cons (.cons .nil u) x) p
+
+private theorem slotCode {T} (h : HasType bare loops.raw (.Var 0) T) :
+    ∃ n, Decodes n (inst natLoop T) numPath := by
+  have d (n) : Decodes n (.Id .Nat (.Var 1) (.Var 1)) numPath :=
+    .id .nat unknownSelf unknownSelf
+  cases h with
+  | direct t =>
+    cases t with
+    | var a => cases a; exact ⟨0,d 0⟩
+  | change t c =>
+    cases t with
+    | var a =>
+      cases a
+      obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
+      change Decodes _ (.Id .Nat (.Var 1) (.Var 1)) _ at l
+      cases unique (d 0) l
+      exact ⟨_,r⟩
+
+def LoopTest (T : Expr) := ∃ n R, Decodes n (inst natLoop T) R ∧ Marked R
+
+private theorem slotTest {A x y H m v}
+    (t : HasType bare loops.raw (.Var 0) (.Id A x y))
+    (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (c : LoopTest (.App (.App m y) (.Var 0))) :
+    LoopTest (.App (.App m x) (.Refl A x)) := by
+  obtain ⟨n,d⟩ := slotCode t
+  change Decodes n (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) numPath at d
+  generalize eq : numPath = E at d
+  cases d with
+  | step s => cases s
+  | dark h => cases h
+  | id a xx yy =>
+    rename_i D
+    have dom : numTree = D := funext fun t => congrFun eq (some .Nat :: t)
+    subst D
+    obtain ⟨xl,yl⟩ := identEndpoints eq.symm unknownSelf unknownSelf
+    have st := stable a
+    have useM {l r p q} (w : At n (.Id (inst natLoop A) (inst natLoop x) l)
+        (.Id (inst natLoop A) (inst natLoop x) r) p q) :=
+      motive (y := l) (z := r) j (fundamental mt) natFits w
+    obtain ⟨_,_,dc,mark⟩ := c
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp (useM (l := inst natLoop y) (r := .Var 1)
+      (p := .Var 0) (q := .Var 0)
+      ⟨_,.id a xx yy,by rw [st.identEq xx yl]; exact .id a xx unknownSelf,slotZero⟩)
+    cases unique dc dl
+    obtain ⟨_,_,_,_,_,_,i,h,k,s,r,o⟩ := origins mark dr
+    rcases o with rfl|rfl
+    · have diff : ¬ numbers (inst natLoop x) .Zero := by
+        intro e
+        obtain ⟨_,l,z⟩ := st.trans (st.symm xl) e
+        cases Number.unique l (.dark .var)
+        cases Number.unique z .zero
+      have zz : numbers .Zero .Zero := ⟨_,.zero,.zero⟩
+      obtain ⟨_,dz,_⟩ := universe_iff.mp (useM (l := .Zero) (r := .Zero)
+        (p := .Var 1) (q := .Var 1)
+        ⟨_,.id a xx zz,.id a xx zz,.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,
+          fun _ _ => diff⟩⟩)
+      cases (checkOrigin h k s r (j := 1) rfl dz).1
+    · obtain ⟨_,db,de⟩ := universe_iff.mp (useM (l := inst natLoop x) (r := .Var 1)
+        (p := inst natLoop (.Refl A x)) (q := .Refl .Nat (.Var 1))
+        ⟨_,.id a xx xx,by rw [st.identEq xx xl]; exact .id a xx unknownSelf,
+          .inl ⟨xx,⟨_,_,.done (by intro _ l; cases l)⟩,⟨_,_,.done (by intro _ l; cases l)⟩⟩⟩)
+      exact ⟨_,_,db,(checkOrigin h k s r (j := 0) rfl de).2⟩
+
+theorem slotBranch {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
+    (d : LoopTest T) : ∃ S, HasType bare loops.raw b S ∧ LoopTest S := by
+  cases h with
+  | direct t =>
+    cases t with
+    | j p j mt bt => exact ⟨_,bt,slotTest p j mt d⟩
+  | change t c =>
+    obtain ⟨_,_,dc,mark⟩ := d
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
+    cases unique dc dr
+    cases t with
+    | j p j mt bt => exact ⟨_,bt,slotTest p j mt ⟨_,_,dl,mark⟩⟩
+
+/-- Consecutive root releases followed by ordinary computation. -/
+inductive SlotChain : Expr → Prop where
+  | finish : path b → SlotChain b
+  | slot : SlotChain b → SlotChain (.J m b (.Var 0))
+
+theorem testedChain {f} (chain : SlotChain f) :
+    ∀ {T}, HasType bare loops.raw f T → LoopTest T → False := by
+  induction chain with
+  | slot _ ih =>
+    intro T h d
+    obtain ⟨_,bt,z⟩ := slotBranch h d
+    exact ih bt z
+  | finish p =>
+    intro T h d
+    obtain ⟨_,_,dc,mark⟩ := d
+    obtain ⟨_,w⟩ := fundamental h 1
+    obtain ⟨_,e,_,z⟩ := w natFits
+    cases unique dc e
+    obtain ⟨_,_,_,_,_,rfl,t,q,_⟩ := mark
+    obtain ⟨_,_,v⟩ := p
+    rcases z with ⟨l,_⟩|l
+    · rcases l with ⟨_,a,_⟩|l
+      · exact Neutral.noPath ⟨_,t,.var⟩ a
+      · exact l.2.1.noPath q
+    · exact l.1.noPath ⟨_,_,map_trace v natLoop (by intro _ s; cases s)⟩
+
+theorem loopTest_goal : LoopTest kGoal := by
+  have code : Decodes 0 (inst natLoop kGoal)
+      (ident numPath (.Var 0) (.Refl .Nat (.Var 1))) :=
+    .id (.id .nat unknownSelf unknownSelf) slotZero
+      (.inl ⟨unknownSelf,⟨_,_,.done (by intro _ s; cases s)⟩,⟨_,_,.done (by intro _ s; cases s)⟩⟩)
+  exact ⟨_,_,code,_,_,_,_,_,rfl,.done Head.var.stop,
+    ⟨_,_,.done (by intro _ s; cases s)⟩,unknownSelf⟩
+
+/-- No number of consecutive root releases suffices, even allowing
+conversion at every J and arbitrary final weak head computation. -/
+theorem loop_no_slot_chain {f} (h : HasType bare loops.raw f kGoal) : ¬ SlotChain f := by
+  exact fun c => testedChain c h loopTest_goal
+
+theorem loop_no_slot_branch {m b} (h : HasType bare loops.raw (.J m b (.Var 0)) kGoal) :
+    ¬ path b := fun p => loop_no_slot_chain h (.slot (.finish p))
 
 end K1.GpdRaw
