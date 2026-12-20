@@ -2,6 +2,7 @@
 //! Declaration-local, elaboration experiment.
 mod block;
 mod bridge;
+mod decreases;
 mod tactics;
 mod omega;
 mod defaults;
@@ -269,13 +270,15 @@ impl Module {
         let mut scratch = self.scratch.take().unwrap_or_default();
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
-        if self.auto_intern && self.is_empty() && ast.symbols.contains(&"omega")
-            && omega::requested(ast, Span { start: 0, end: u32::MAX }, false).1
+        if self.auto_intern && self.is_empty()
+            && ((ast.symbols.contains(&"omega")
+                && omega::requested(ast, Span { start: 0, end: u32::MAX }, false).1)
+                || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
             let mut staged = vec![];
             let result = candidate.items(ast, &ast.roots, &mut |d| staged.push(d), &mut scratch);
-            if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some()) {
+            if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some() || state.decreases.is_some()) {
                 *self = candidate;
                 staged.into_iter().for_each(accept);
                 return result.map_err(|e| *e);
@@ -331,6 +334,16 @@ impl Module {
             item,
             Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
         ) {
+            if let Item::Mutual(ids) = item {
+                for &id in ids {
+                    if let Some(m) = decreases::measure_for(ast, id) {
+                        return Err(Box::new(Error {
+                            span: ast[m].span,
+                            .."mutual decreases groups are not supported yet".into()
+                        }));
+                    }
+                }
+            }
             ensure(!ast[root].kind.instance, "instance block")?;
             let cp = self.db.checkpoint();
             let block = self.block(ast, item, arena, ctx, accept).inspect_err(|_| {
@@ -338,6 +351,21 @@ impl Module {
             })?;
             accept(block);
             return Ok(());
+        }
+        if let Some(measure) = decreases::measure_for(ast, root) {
+            return match item {
+                Item::Fn(h, t, b) => {
+                    self.decreases_fn(ast, root, h, *t, *b, measure, accept, scratch)
+                }
+                Item::Theorem(..) => Err(Box::new(Error {
+                    span: ast[measure].span,
+                    .."decreases on theorem is not supported yet".into()
+                })),
+                _ => Err(Box::new(Error {
+                    span: ast[measure].span,
+                    .."decreases is only supported on fn declarations".into()
+                })),
+            };
         }
         let (h, t, b) = match item {
             Item::Fn(h, t, b) | Item::Theorem(h, t, b) => (h, *t, Some(*b)),

@@ -9,6 +9,7 @@ pub(super) const MISSING_ARITHMETIC: &str = "Nat operation requires omega or cal
 pub(super) struct State {
     pub env: k::Env,
     pub omega: Option<NatArithLemmas>,
+    pub decreases: Option<decreases::Support>,
     pub order: Option<Order>,
     pub pending: Vec<k::Decl>,
     use_order: bool,
@@ -38,7 +39,10 @@ impl Module {
         state.order.as_ref().map(|o| o.ops)
     }
 
-    fn entry(&self, id: u32) -> k::Result<k::Decl> {
+    pub(super) fn entry(&self, id: u32) -> k::Result<k::Decl> {
+        if self.tactics.as_ref().and_then(|s| s.decreases).is_some_and(|d| d.acc == id) {
+            return Ok(decreases::acc_decl());
+        }
         if self.families.contains_key(&id) { return self.nominal_block(id) }
         let ty = self.db.export(self.db.decl_type(id)?)?;
         let univ_params = self.arity(id);
@@ -48,6 +52,24 @@ impl Module {
             // Opaque theorem bodies are never needed for conversion.
             k::Decl::Axiom { univ_params, ty }
         })
+    }
+
+    pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
+        while state.env.len() < self.count {
+            let id = state.env.len() as u32;
+            // Producers distinguish their sealed theorems from axioms
+            // when rebuilding a discarded view after rollback.
+            if state.order.as_ref().is_some_and(|o| o.start == id) {
+                NatOrder::install(&mut state.env)?;
+            } else if state.omega.as_ref().is_some_and(|o| o.add == id) {
+                NatArithLemmas::install(&mut state.env)?;
+            } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
+                state.env.add(&decreases::acc_decl(), GAS)?;
+            } else {
+                state.env.add(&self.entry(id)?, GAS)?;
+            }
+        }
+        Ok(())
     }
 
     #[cold]
@@ -63,18 +85,7 @@ impl Module {
         state.use_order = order;
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
-            while state.env.len() < self.count {
-                let id = state.env.len() as u32;
-                // Producers distinguish their sealed theorems from axioms
-                // when rebuilding a discarded view after rollback.
-                if state.order.as_ref().is_some_and(|o| o.start == id) {
-                    NatOrder::install(&mut state.env)?;
-                } else if state.omega.as_ref().is_some_and(|o| o.add == id) {
-                    NatArithLemmas::install(&mut state.env)?;
-                } else {
-                    state.env.add(&self.entry(id)?, GAS)?;
-                }
-            }
+            self.sync_tactics_env(&mut state)?;
             if new_omega {
                 let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
                 state.pending.extend(block);
@@ -154,7 +165,7 @@ fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
     })
 }
 
-fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
+pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
     use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
     fn list(db: &mut k1_arena::Arena, xs: &[k::Expr]) -> k::Result<Vec<k1_arena::ExprId>> {
         xs.iter().map(|x| db.import(x)).collect()

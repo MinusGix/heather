@@ -108,3 +108,161 @@ fn acc_nat_wf_and_non_structural_halve() {
         21 // 2 IndBlocks (Le, Acc) expand to 7 kernel entries on replay.
     );
 }
+
+#[test]
+fn decreases_halve_and_countdown_replay_via_acc() {
+    let src = "
+        fn halve(n: Nat) -> Nat decreases n {
+            match n {
+                0 => 0,
+                1 => 0,
+                Succ(Succ(k)) => Succ(halve(k))
+            }
+        }
+
+        fn countdown(n: Nat) -> Nat decreases n {
+            match n {
+                Zero => 0,
+                Succ(k) => countdown(k)
+            }
+        }
+
+        theorem halve_zero: halve(0) == 0 = Refl();
+        theorem halve_one: halve(1) == 0 = Refl();
+        theorem halve_two: halve(2) == 1 = Refl();
+        theorem halve_four: halve(4) == 2 = Refl();
+        theorem halve_five: halve(5) == 2 = Refl();
+        theorem countdown_three: countdown(3) == 0 = Refl();
+    ";
+    let mut batch = vec![];
+    let mut m = Module::default();
+    let parsed = parse_file(src);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    m.extend_with(&parsed, |d| batch.push(d)).unwrap();
+    assert!(m.lookup("halve").is_some());
+    assert!(m.lookup("countdown").is_some());
+    // Prelude + both functions + all 6 theorems replay cleanly in standalone K1.
+    let decls = m.reference_batch(0, &batch).unwrap();
+    let bytes = wire::encode(&decls).unwrap();
+    let replayed = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(replayed.len(), m.len());
+}
+
+#[test]
+fn decreases_multiparam_sum_measure_replays() {
+    let src = "
+        fn gap(a: Nat, b: Nat) -> Nat decreases a + b {
+            match a {
+                0 => match b {
+                    0 => 0,
+                    Succ(k) => gap(0, k)
+                },
+                Succ(k) => gap(k, b)
+            }
+        }
+
+        theorem gap_two_three: gap(2, 3) == 0 = Refl();
+    ";
+    let mut batch = vec![];
+    let mut m = Module::default();
+    let parsed = parse_file(src);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    m.extend_with(&parsed, |d| batch.push(d)).unwrap();
+    let decls = m.reference_batch(0, &batch).unwrap();
+    let bytes = wire::encode(&decls).unwrap();
+    let replayed = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(replayed.len(), m.len());
+}
+
+#[test]
+fn decreases_rejects_non_decreasing_calls_atomically() {
+    let src = "fn loop_bad(n: Nat) -> Nat decreases n { loop_bad(n) }";
+    let parsed = parse_file(src);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut m = Module::default();
+    let err = m.extend(&parsed).unwrap_err();
+    assert!(err.message.contains("decreases proof failed"), "{}", err.message);
+    assert_eq!(&src[err.span.start as usize..err.span.end as usize], "loop_bad(n)");
+    assert!(m.lookup("loop_bad").is_none());
+    assert!(m.lookup("loop_bad#step").is_none());
+    assert!(m.is_empty());
+
+    let src2 = "fn bad_step(n: Nat) -> Nat decreases n { match n { 0 => 0, Succ(k) => bad_step(Succ(k)) } }";
+    let parsed2 = parse_file(src2);
+    assert!(parsed2.errors.is_empty(), "{:?}", parsed2.errors);
+    let mut m2 = Module::default();
+    let err2 = m2.extend(&parsed2).unwrap_err();
+    assert!(err2.message.contains("decreases proof failed"), "{}", err2.message);
+    assert_eq!(&src2[err2.span.start as usize..err2.span.end as usize], "bad_step(Succ(k))");
+    assert!(m2.lookup("bad_step").is_none());
+    assert!(m2.lookup("bad_step#step").is_none());
+    assert!(m2.is_empty());
+}
+
+#[test]
+fn decreases_rejects_unsupported_forms() {
+    // Non-Nat measure.
+    let src = "fn bad_m(n: Nat) -> Nat decreases Nat { n }";
+    let parsed = parse_file(src);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut m = Module::default();
+    let err = m.extend(&parsed).unwrap_err();
+    assert!(err.message.contains("Nat"), "{}", err.message);
+    assert!(m.lookup("bad_m").is_none());
+    assert!(m.is_empty());
+
+    // decreases on theorem.
+    let src2 = "theorem bad_t(n: Nat): n == n decreases n = Refl();";
+    let parsed2 = parse_file(src2);
+    assert!(parsed2.errors.is_empty(), "{:?}", parsed2.errors);
+    let mut m2 = Module::default();
+    let err2 = m2.extend(&parsed2).unwrap_err();
+    assert!(err2.message.contains("theorem"), "{}", err2.message);
+    assert!(m2.is_empty());
+}
+
+#[test]
+fn decreases_rollback_preserves_prior_omega_and_module_state() {
+    let mut batch = vec![];
+    let mut m = Module::default();
+
+    let first = parse_file("theorem t1: 1 + 2 == 3 = by omega();");
+    assert!(first.errors.is_empty());
+    m.extend_with(&first, |d| batch.push(d)).unwrap();
+    let count_after_t1 = m.len();
+
+    let bad = parse_file("fn loop_bad(n: Nat) -> Nat decreases n { loop_bad(n) }");
+    assert!(bad.errors.is_empty());
+    assert!(m.extend_with(&bad, |d| batch.push(d)).is_err());
+    assert_eq!(m.len(), count_after_t1);
+    assert!(m.lookup("loop_bad").is_none());
+
+    let ok = parse_file("
+        fn countdown(n: Nat) -> Nat decreases n {
+            match n {
+                0 => 0,
+                Succ(k) => countdown(k)
+            }
+        }
+        theorem c2: countdown(2) == 0 = Refl();
+        theorem t2: 2 + 2 == 4 = by omega();
+    ");
+    assert!(ok.errors.is_empty());
+    m.extend_with(&ok, |d| batch.push(d)).unwrap();
+    assert!(m.lookup("countdown").is_some());
+
+    let bad2 = parse_file("fn bad2(n: Nat) -> Nat decreases n { bad2(n) }");
+    assert!(bad2.errors.is_empty());
+    let count_before_bad2 = m.len();
+    assert!(m.extend_with(&bad2, |d| batch.push(d)).is_err());
+    assert_eq!(m.len(), count_before_bad2);
+    assert!(m.lookup("bad2").is_none());
+
+    let t3 = parse_file("theorem t3: countdown(1) == 0 = Refl();");
+    assert!(t3.errors.is_empty());
+    m.extend_with(&t3, |d| batch.push(d)).unwrap();
+
+    let decls = m.reference_batch(0, &batch).unwrap();
+    let bytes = wire::encode(&decls).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+}
