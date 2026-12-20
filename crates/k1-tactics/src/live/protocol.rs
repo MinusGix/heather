@@ -4,6 +4,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod quote;
+mod replies;
 mod snapshot;
 
 #[derive(Clone)]
@@ -115,7 +116,7 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
-    pub(super) fn program(&mut self, program: &str, goal: &Expr, args: &[Expr]) -> Result<Expr> {
+    pub(super) fn program(&mut self, program: &str, goal: &Expr, args: &[Expr], search: bool) -> Result<Expr> {
         let mut s = Session::default();
         s.register(goal.clone())?;
         for arg in args {
@@ -157,7 +158,7 @@ impl<H: Host> Run<'_, H> {
                 [_, req, k] if self.is(head, "Ask") => {
                     let request = self.whnf(req)?;
                     let (op, fields) = request.spine();
-                    let reply = if self.is(op, "MatchConclusion") && s.state.focus == 0 {
+                    let reply = if search && self.is(op, "MatchConclusion") && s.state.focus == 0 {
                         self.candidate(&fields, args, &mut s.state.found)?
                     } else {
                         self.respond(&mut s, op, &fields)?
@@ -172,6 +173,18 @@ impl<H: Host> Run<'_, H> {
     fn respond(&mut self, s: &mut Session, op: &Expr, fields: &[Expr]) -> Result<Expr> {
         let yes = self.sym("True")?;
         match fields {
+            [ty, target] if self.is(op, "MatchConclusion") => {
+                let ty = s.get(self.number(ty)?)?;
+                let target = s.get(self.number(target)?)?;
+                self.match_conclusion(s, &ty, &target)
+            }
+            [h] if self.is(op, "Constructors") => {
+                let ty = s.get(self.number(h)?)?;
+                self.constructors(s, &ty)
+            }
+            [slots, proof, ty, goal] if self.is(op, "CompleteSlots") => {
+                self.complete(s, slots, proof, ty, goal)
+            }
             [roots, depth, budget] if self.is(op, "Snapshot") => {
                 let depth = self.number(depth)?;
                 let budget = self.number(budget)?;

@@ -30,6 +30,9 @@
 //! laws.prove_and_add(&mut env, &[Nat.expr()], &goal, 1_000_000).unwrap();
 //! ```
 use k1::{Decl, Env, Expr, LevelExpr, Node::*};
+pub mod cutsat;
+pub mod int;
+mod int_cases;
 mod laws;
 mod lower;
 pub use lower::nat_sub;
@@ -90,7 +93,7 @@ pub enum OmegaError {
     Fuel,
     Kernel(k1::Error),
     /// A counterexample indexed by de Bruijn variable in the original context.
-    /// None means the rational relaxation survived but rounding failed.
+    /// None means no model is available in the caller’s original variables.
     Unproved(Option<BTreeMap<u32, i128>>),
 }
 impl From<k1::Error> for OmegaError {

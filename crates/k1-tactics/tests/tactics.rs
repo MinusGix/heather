@@ -1136,3 +1136,6 @@ fn rw_expansion_limit_and_id_carrier() {
         Err(ProofError::Rewrite { .. })));
     close_proof(&mut env, &ctx, goal, p);
 }
+
+#[path = "tactics/rat.rs"]
+mod rat;

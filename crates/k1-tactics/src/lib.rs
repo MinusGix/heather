@@ -24,6 +24,8 @@ mod order;
 mod producers;
 pub mod live;
 mod ring;
+mod rat;
+pub use rat::RatIds;
 mod rw;
 pub use calc::{CalcRel, CalcStep};
 pub use order::NatOrder;

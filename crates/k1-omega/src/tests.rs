@@ -503,3 +503,55 @@ fn match_selects_arithmetic_goal() {
     let goal = laws::rec(Sort(LevelExpr::zero()).expr(), bot(), branch, s(v(0)));
     t.l.prove_and_add(&mut t.env, &[n()], &goal, FUEL).unwrap();
 }
+
+#[test]
+fn sealed_uniqueness_and_mul_comm_replay() {
+    let mut env = Env::default();
+    let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
+    let le = |i| c(l.le).apps([v(i + 1), v(i)]);
+    let ctx = [n(), n(), le(0), le(1)];
+    ds.push(Decl::Def {
+        univ_params: 0,
+        reducible: false,
+        ty: bind(&ctx, Id(le(2), v(1), v(0)).expr(), pi),
+        body: bind(&ctx, c(l.le_unique()).apps([v(3), v(2), v(1), v(0)]), lam),
+    });
+    let mul = |a,b| c(l.mul).apps([a,b]);
+    ds.push(Decl::Def {
+        univ_params: 0,
+        reducible: false,
+        ty: bind(&[n(),n()], eq(mul(v(1),v(0)),mul(v(0),v(1))), pi),
+        body: bind(&[n(),n()], c(l.mul_comm).apps([v(0),v(1)]), lam),
+    });
+    k1::wire::replay(&k1::wire::encode(&ds).unwrap(), Default::default()).unwrap();
+}
+
+#[test]
+#[ignore]
+fn arithmetic_latency() {
+    use int::{Constraint, IntOrder, Linear};
+    let mut t = Fixture::new();
+    let (o, _) = IntOrder::install(&mut t.env, &t.l).unwrap();
+    let (x,y) = (Linear::Var(1),Linear::Var(0));
+    let le = |a,b| Constraint::Le(a,b);
+    let hs = [le(Linear::OfNat(0),x.clone()), le(Linear::OfNat(0),y.clone())];
+    let g = le(Linear::OfNat(0),Linear::Add(Box::new(x),Box::new(y)));
+    let ctx = [n(), t.le(t.m(lit(2),v(0)),lit(5))];
+    let cuts = [cutsat::Cut::Derive(t.le(v(1),lit(2)))];
+    let goal = t.lt(v(1),lit(3));
+    for name in ["int_omega","cutsat"] {
+        let mut times = vec![];
+        for _ in 0..31 {
+            let start = Instant::now();
+            if name == "cutsat" {
+                t.l.cutsat(&t.env,&ctx,&cuts,&goal,FUEL).unwrap();
+            } else {
+                o.int_omega(&t.env,2,&hs,&g,FUEL).unwrap();
+            }
+            times.push(start.elapsed());
+        }
+        times.remove(0);
+        times.sort();
+        println!("{name} median {:?} p95 {:?}",times[14],times[28]);
+    }
+}
