@@ -22,6 +22,30 @@ assert!(matches!(ast[*ty].kind, Expr::Binary(..)));
 assert_eq!(&src[ast[*ty].span], "T -> T");
 ```
 
+## Converted standard-library syntax
+
+The grammar below describes the core forms. The parser also accepts the
+following contextual forms in converted files. The existing item and
+expression variants carry their children. The sparse `Ast::syntax` table
+records distinctions needed by the formatter. Failed declarations roll
+back their annotations together with their arena nodes.
+
+| Source | Arena representation |
+|---|---|
+| `class C<A> extends P<A> { op: A → A }` | `Struct` with method types as fields. `Surface::Class` retains parents and optional tags. |
+| `instance(n: Nat) C<Fin(n)> { op := f(n) }` | Instance-marked `Fn` named by the `instance` token, with the target as its result and an `AnonCtor` call with named arguments as its body. `requires` adds instance parameters. |
+| `section<A>(x: A) { ... }` | `Namespace` with the section token as its name. `Surface::Section` owns the parameters. |
+| `export import m;`, `export m::{A, B};`, `import m for tactics;` | `Import` with the public flag for exports, the usual selections and a separate tactics annotation. |
+| `def n: Nat = 1;` and `designation + at Nat := Nat::add` | `Fn` with expression body. For a designation the name is the operator, the result is the carrier and the body is the target path. |
+| `spec fn`, `priv fn`, `evidence theorem`, `register def` | The underlying declaration with modifier and any name qualifier recorded separately. A `decreases` clause retains its expression ID. |
+| `match <- action { ... }` | `Match` with a binding annotation. Nested pulls in arguments use a unary call headed by the arrow. |
+| `calc { x = y := p, <= z := q }` | A call headed by `calc` with an initial term and alternating relation-labelled endpoints and proofs. Each endpoint occurs once. |
+
+These are syntax and formatting conventions. Typeclass search, section
+generalization, tactic registration and termination checking remain the
+responsibility of later stages. A consumer that requires core input can
+inspect `Ast::syntax` before elaboration.
+
 ## Grammar
 
 `list(X)` is a possibly empty comma list. `some(X)` requires at least one

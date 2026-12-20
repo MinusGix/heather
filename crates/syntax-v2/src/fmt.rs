@@ -1,9 +1,49 @@
 use super::*;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+struct Annotations<'a> {
+    forms: HashMap<DeclId, &'a Surface>,
+    modifiers: HashMap<DeclId, Name>,
+    decreases: HashMap<DeclId, ExprId>,
+    bindings: HashSet<ExprId>,
+    equations: HashMap<ExprId, Name>,
+    calculations: HashSet<ExprId>,
+    worlds: HashSet<ExprId>,
+    qualifiers: HashMap<u32, &'a Path>,
+    aliases: HashMap<u32, Name>,
+    outputs: HashSet<u32>,
+    specs: HashSet<u32>,
+}
+
+impl<'a> From<&'a [Surface]> for Annotations<'a> {
+    fn from(entries: &'a [Surface]) -> Self {
+        use Surface::*;
+        let mut a = Self::default();
+        for entry in entries {
+            match *entry {
+                Modifier(id, name) => { a.modifiers.insert(id, name); }
+                Decreases(id, e) => { a.decreases.insert(id, e); }
+                EquationMatch(id, n) => { a.equations.insert(id, n); }
+                Within(id) => { a.worlds.insert(id); }
+                Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
+                Calculation(id) => { a.calculations.insert(id); }
+                BindingMatch(id) => { a.bindings.insert(id); }
+                Alias(n, op) => { a.aliases.insert(n.span.start, op); }
+                Output(n) => { a.outputs.insert(n.span.start); }
+                SpecField(n) => { a.specs.insert(n.span.start); }
+                Tactics(id) | Class(id, _) | Instance(id) | Section(id, _) |
+                Definition(id) | Designation(id, _) => { a.forms.insert(id, entry); }
+            }
+        }
+        a
+    }
+}
 
 /// Print complete roots in source order, discarding trivia and failed declarations.
 pub fn format_ast(ast: &Ast<'_>) -> String {
     let defaults = ast.defaults.iter().copied().collect();
-    let mut p = Printer { ast, defaults, out: String::new(), indent: 0 };
+    let mut p = Printer { ast, defaults, notes: ast.syntax.as_slice().into(), out: String::new(), indent: 0 };
     for &id in &ast.roots {
         p.decl(id);
         p.text("\n");
@@ -12,6 +52,7 @@ pub fn format_ast(ast: &Ast<'_>) -> String {
 }
 
 struct Printer<'a> {
+    notes: Annotations<'a>,
     ast: &'a Ast<'a>,
     defaults: std::collections::HashMap<ExprId, ExprId>,
     out: String,
@@ -20,7 +61,13 @@ struct Printer<'a> {
 
 impl Printer<'_> {
     fn text(&mut self, s: &str) { self.out.push_str(s); }
-    fn name(&mut self, n: Name) { self.text(self.ast[n.kind]); }
+    fn name(&mut self, n: Name) {
+        if let Some(&prefix) = self.notes.qualifiers.get(&n.span.start) {
+            self.path(prefix);
+            self.text("::");
+        }
+        self.text(self.ast[n.kind]);
+    }
 
     fn line(&mut self) {
         self.text("\n");
@@ -62,6 +109,9 @@ impl Printer<'_> {
                 });
             }
             self.name(n.kind.name);
+            if let Some(&op) = self.notes.aliases.get(&n.kind.name.span.start) {
+                self.text(" as "); self.name(op);
+            }
             if params.get(i+1).is_none_or(|next| next.kind.ty != n.kind.ty) {
                 self.annotation(Some(n.kind.ty));
                 if let Some(&value) = self.defaults.get(&n.kind.ty) {
@@ -82,10 +132,15 @@ impl Printer<'_> {
             self.list(&h.universes, ", ", |p, &n| p.name(n));
             self.text("]");
         }
-        let n = h.params.partition_point(|p| p.kind.generic);
+        self.parameters(&h.params);
+    }
+
+    fn parameters(&mut self, params: &[Node<Param>]) {
+        let n = params.partition_point(|p| p.kind.generic);
         if n > 0 {
             self.text("<");
-            self.list(&h.params[..n], ", ", |p, a| {
+            self.list(&params[..n], ", ", |p, a| {
+                if p.notes.outputs.contains(&a.kind.name.span.start) { p.text("out "); }
                 p.name(a.kind.name);
                 if !matches!(p.ast[a.kind.ty].kind, Expr::InferredSort) {
                     p.annotation(Some(a.kind.ty));
@@ -93,14 +148,16 @@ impl Printer<'_> {
             });
             self.text(">");
         }
-        self.params(&h.params[n..], false);
+        self.params(&params[n..], false);
     }
 
     fn decl(&mut self, id: DeclId) {
         use Item::*;
         let d = &self.ast[id].kind;
-        if d.public { self.text("pub "); }
-        if d.instance { self.text("inst "); }
+        let form = self.notes.forms.get(&id).copied();
+        if d.public { self.text(if matches!(d.item, Import(_)) { "export " } else { "pub " }); }
+        if let Some(&name) = self.notes.modifiers.get(&id) { self.name(name); self.text(" "); }
+        if d.instance && !matches!(form, Some(Surface::Instance(_))) { self.text("inst "); }
         match &d.item {
             Import(path) => {
                 self.text("import "); self.path(path);
@@ -110,14 +167,34 @@ impl Printer<'_> {
                     self.list(names, ", ", |p, &n| p.name(n));
                     self.text("}");
                 }
+                if matches!(form, Some(Surface::Tactics(_))) { self.text(" for tactics"); }
                 self.text(";");
             }
+            Fn(h, ty, body) if matches!(form, Some(Surface::Instance(_))) => {
+                self.text("instance"); self.parameters(&h.params);
+                self.text(" "); self.expr(*ty); self.text(" ");
+                let Expr::Call(_, args) = &self.ast[*body].kind else { unreachable!() };
+                self.braces(|p| for a in args {
+                    p.line(); p.name(a.kind.name.unwrap()); p.text(" := ");
+                    p.expr(a.kind.value); p.text(",");
+                });
+            }
+            Fn(h, ty, body) if let Some(Surface::Designation(_, fixity)) = form => {
+                self.text("designation"); self.parameters(&h.params);
+                if let Some(n) = fixity { self.text(" "); self.name(*n); }
+                self.text(" "); self.name(h.name);
+                self.text(" at "); self.expr(*ty); self.text(" := "); self.expr(*body);
+            }
+            Fn(h, ty, body) if matches!(form, Some(Surface::Definition(_))) => {
+                self.header("def ", h); self.annotation(Some(*ty));
+                self.text(" = "); self.expr(*body); self.text(";");
+            }
             Fn(h, ty, body) => {
-                self.header("fn ", h); self.text(" -> "); self.expr(*ty);
+                self.header("fn ", h); self.text(" -> "); self.expr(*ty); self.measure(id);
                 self.text(" "); self.expr(*body);
             }
             Theorem(h, ty, proof) => {
-                self.header("theorem ", h); self.annotation(Some(*ty));
+                self.header("theorem ", h); self.annotation(Some(*ty)); self.measure(id);
                 if matches!(self.ast[*proof].kind, Expr::Block(..))
                     && self.ascription(*proof).is_none()
                 {
@@ -133,13 +210,25 @@ impl Printer<'_> {
                 });
             }
             Struct(h, ty, fs) => {
-                self.header("struct ", h); self.annotation(*ty); self.fields(fs, ": ");
+                if let Some(Surface::Class(_, parents)) = form {
+                    self.header("class ", h);
+                    if !parents.is_empty() {
+                        self.text(" extends "); self.list(parents, ", ", |p, &(e, tag)| {
+                            p.expr(e);
+                            if let Some(n) = tag { p.text(" as "); p.name(n); }
+                        });
+                    }
+                } else { self.header("struct ", h); }
+                self.annotation(*ty); self.fields(fs, ": ");
             }
             Coinductive(h, ty, fs) => {
                 self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
             }
             Namespace(name, ids) => {
-                self.text("namespace "); self.name(*name); self.text(" ");
+                if let Some(Surface::Section(_, params)) = form {
+                    self.text("section"); self.parameters(params);
+                } else { self.text("namespace "); self.name(*name); }
+                self.text(" ");
                 self.braces(|p| for &id in ids { p.line(); p.decl(id); });
             }
             Mutual(ids) => {
@@ -149,10 +238,18 @@ impl Printer<'_> {
         }
     }
 
+    fn measure(&mut self, id: DeclId) {
+        if let Some(&value) = self.notes.decreases.get(&id) {
+            self.text(" decreases "); self.expr(value);
+        }
+    }
+
     fn fields(&mut self, fs: &[Node<Field>], sep: &str) {
         self.text(" ");
         self.braces(|p| for f in fs {
-            p.line(); p.name(f.kind.name); p.text(sep); p.expr(f.kind.value); p.text(",");
+            p.line();
+            if p.notes.specs.contains(&f.kind.name.span.start) { p.text("spec "); }
+            p.name(f.kind.name); p.text(sep); p.expr(f.kind.value); p.text(",");
         });
     }
 
@@ -259,6 +356,32 @@ impl Printer<'_> {
                     self.text("∃ "); self.name(param.kind.name); self.text(": ");
                     todo.extend([E(param.kind.ty), S(", "), E(*body)]);
                 }
+                Call(_, args) if self.notes.worlds.contains(&id) => {
+                    todo.extend([S("within "), E(args[0].kind.value), S(" "), E(args[1].kind.value)]);
+                }
+                Call(f, args) if let Path(path) = &self.ast[*f].kind
+                    && let [op] = path.as_slice()
+                    && matches!(self.ast[op.kind], "∙" | "⊓" | "⊔" | "⁻¹" | "<-") =>
+                {
+                    let op = self.ast[op.kind];
+                    let x = E(args[0].kind.value);
+                    match op {
+                        "<-" => todo.extend([S("<- "), x]),
+                        "⁻¹" => todo.extend([x, S(op)]),
+                        _ => todo.extend([x, S(" "), S(op), S(" "), E(args[1].kind.value)]),
+                    }
+                }
+                Call(_, args) if self.notes.calculations.contains(&id) => {
+                    self.text("calc ");
+                    self.braces(|p| {
+                        p.line(); p.expr(args[0].kind.value);
+                        for step in args[1..].as_chunks::<2>().0 {
+                            p.line(); p.name(step[0].kind.name.unwrap()); p.text(" ");
+                            p.expr(step[0].kind.value); p.text(" := ");
+                            p.expr(step[1].kind.value); p.text(",");
+                        }
+                    });
+                }
                 Call(f, args) | Generic(f, args, _) => {
                     let generic = matches!(self.ast[id].kind, Generic(..));
                     let open = match self.ast[id].kind {
@@ -284,12 +407,19 @@ impl Printer<'_> {
                     self.fields(fields, " => ");
                 }
                 Match(x, names, motive, arms) => {
-                    self.text("match "); self.expr(*x);
+                    self.text("match ");
+                    if self.notes.bindings.contains(&id) { self.text("<- "); }
+                    let equation = self.notes.equations.get(&id).copied();
+                    if let Some(n) = equation { self.name(n); self.text(": "); }
+                    self.expr(*x);
                     if !names.is_empty() {
                         self.text(" generalizing (");
                         self.list(names, ", ", |p, &n| p.name(n)); self.text(")");
                     }
-                    self.annotation(*motive); self.text(" ");
+                    if let (Some(_), Some(m)) = (equation, motive) {
+                        self.text(" as "); self.expr(*m);
+                    } else { self.annotation(*motive); }
+                    self.text(" ");
                     self.braces(|p| for a in arms {
                         p.line(); p.pattern(a.kind.pat);
                         if let Some(ih) = &a.kind.ih {

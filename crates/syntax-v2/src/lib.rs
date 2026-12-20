@@ -50,8 +50,33 @@ pub struct Ast<'s> {
     pub defaults: Vec<(ExprId, ExprId)>,
     /// Selective imports retain the module path in Item::Import.
     pub selections: Vec<(DeclId, Vec<Name>)>,
+    /// Sparse syntax annotations for forms without a dedicated core variant.
+    pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
     pub patterns: Vec<Node<Pattern>>,
+}
+
+/// Source forms retained alongside the ordinary arena nodes. Consumers that
+/// elaborate only core syntax can check this table before processing a file.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Surface {
+    Modifier(DeclId, Name),
+    Tactics(DeclId),
+    Class(DeclId, Vec<(ExprId, Option<Name>)>),
+    Instance(DeclId),
+    Section(DeclId, Vec<Node<Param>>),
+    Definition(DeclId),
+    Designation(DeclId, Option<Name>),
+    Decreases(DeclId, ExprId),
+    BindingMatch(ExprId),
+    EquationMatch(ExprId, Name),
+    Calculation(ExprId),
+    Within(ExprId),
+    Qualifier(Name, Path),
+    Alias(Name, Name),
+    Output(Name),
+    SpecField(Name),
 }
 
 macro_rules! index {
