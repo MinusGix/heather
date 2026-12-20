@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 36 modules
-use only Lean and Std. The audit lists all 651 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 42 modules
+use only Lean and Std. The audit lists all 747 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -23,10 +23,11 @@ lake clean && lake build
   echo 'import K1.GpdRawInterp'
   echo 'import K1.GpdRawCoherence'
   echo 'import K1.GpdRawMain'
+  echo 'import K1.GpdRawOpen'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen}.lean
 } | lake env lean --stdin
 ```
 
@@ -50,6 +51,7 @@ import K1.GpdRawData
 import K1.GpdRawInterp
 import K1.GpdRawCoherence
 import K1.GpdRawMain
+import K1.GpdRawOpen
 import K1.CheckSound
 open Lean
 set_option maxHeartbeats 0
@@ -86,25 +88,31 @@ The [groupoid interpretation of raw realizers](#groupoids-of-raw-realizers)
 reduces both closed refutations to preservation of parallel arrows over free types.
 [Open weak-head normalization](#open-weak-head-normalization) further gives
 a necessary and sufficient test in the single three-slot loop context.
+[Open conversion](#open-conversion) rules out a change from reflexivity
+and shows that every candidate must reduce to a frozen J.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 651 public theorems are checked without admitted proofs or project axioms.
+All 747 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
-| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 41 | 37 | 6 | 0 | 0 | 4 |
-| `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
-| `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 541 | 235 | 13 | 134 | 86 | 19 |
-| `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
-| Total | 651 | 296 | 26 | 135 | 86 | 23 |
+| Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
+| `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
+| `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
+| `propext`, `Quot.sound` | 636 | 235 | 13 | 134 | 89 | 92 | 19 |
+| `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 747 | 296 | 26 | 135 | 90 | 92 | 23 |
+
+The 747-theorem audit adds 90 RawOpen and six GpdRaw theorems.
+`RawOpen.domain` uses only `Quot.sound`. The other 95 use exactly
+`propext` and `Quot.sound`. The all-declaration audit covers 9,359
+declarations in 42 modules, including 6,065 in Gpd*, Raw* and Nominal.
+None of these 6,065 depends on choice.
 
 The 651-theorem audit adds 18 new theorems and exposes `zeroLevels` and
 `assignedOne`. All 20 use exactly `propext` and `Quot.sound`.
-The all-declaration audit covers 8,934 declarations in 36 modules, including
-5,640 in Gpd*, Raw* and Nominal. None of these 5,640 depends on choice.
 
 The 631-theorem audit adds four groupoid theorems, seven GpdRaw theorems
 and `Conv.invariant`. The 619-theorem audit adds 13 GpdRaw theorems and one Raw theorem.
@@ -2185,7 +2193,8 @@ The remaining proposition `LoopBreak` has three constructors, all at
 * A directly typed reflexivity term changes from a diagonal identity type
   to the goal by sort conversion. Its argument has a finite open path computation.
 
-The following equivalence is checked. Excluding these cases remains open.
+The following equivalence is checked. The third case is now excluded
+by [open conversion](#open-conversion). The first two remain open.
 
 ```lean
 theorem no_loopBreak_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
@@ -2199,6 +2208,51 @@ first constructor constructively. In reverse, every constructor already
 supplies a term that can be abstracted over the three slots to inhabit K.
 The equivalence does not identify the closed refutations with the stronger
 claim about arbitrary assignments in `ProbeSound`.
+
+### Open conversion
+
+The original raw interpretation realizes the loop by reflexivity.
+This gives terminating computations but loses the distinction between
+the two endpoints of `kGoal`. The five `RawOpen*` modules adapt the raw
+interpretation to keep the three variables unchanged. They use the same
+syntax, reduction and substitution operations. Their fundamental theorem
+covers the full mutual typing and conversion rules at `bare`.
+
+In this interpretation, an identity proof can reduce to reflexivity
+only if its endpoints are related. It can also reduce to a neutral.
+Related neutral proofs agree on every variable head. Applying J to
+a neutral yields a neutral with no variable head. Two such results
+are related at every decoded type. In particular a neutral type decodes
+to the total relation. Empty and the proof-irrelevant types also use
+the total relation, so consistency still relies on the original model.
+
+The identity tree records the domain and both endpoint classes.
+`Observed.target` recovers the target class from the principal argument
+of J, even through a change of type. The motive respects that class.
+This lets the proof compare J terms when the edge and the typing
+derivation use different presentations of the identity type.
+Natural numbers include finite successor chains ending in a neutral,
+so elimination covers stuck arguments as well as numerals.
+
+In `GpdRawOpen`, `loop_conversion` proves that every type convertible
+to `kGoal` reduces to an identity over an identity. Its left endpoint
+reduces to variable 0 and its right endpoint reduces to reflexivity.
+`loop_j_motive` applies this to the result of a J motive.
+`no_diagonal_conversion` rules out the conversion premise of
+`LoopBreak.change` alone. More generally, `loop_no_refl` excludes
+any trace from a typed candidate to reflexivity, without subject
+reduction. Combining this with `loop_normal` gives
+
+```lean
+theorem loop_frozen {f} (h : HasType bare loops.raw f kGoal) :
+    ∃ g, Whnf bare f g ∧ Frozen (erase oneLoop) g
+```
+
+The remaining obligation in `no_frozen_trace_iff_exclusion` is to
+exclude a frozen trace starting at a typed candidate. If the trace
+preserves typing, its endpoint gives the stuck case. A failure of
+preservation can occur earlier. The interpretation permits a neutral
+at the goal, so the trace theorem alone cannot discharge either case.
 
 ### Remaining work on independence
 
