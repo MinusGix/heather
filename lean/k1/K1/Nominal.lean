@@ -226,4 +226,165 @@ theorem only_proj {d : CoIndDecl} {c : Producer} {r : Demand} {e : Expr}
     · apply Nat.lt_of_not_ge; intro hi
       cases hf : d.fields[i]? <;> simp [observe, hf, List.getElem?_eq_none hi] at h
 
+/-! The flag is an argument to the checker so old IndBlock literals still
+describe ordinary inductives. As for Positive, levels annotate sort checks.
+We model successful allocation with unbounded global identifiers. -/
+
+def plainDomains : List Field → Option (List Expr)
+  | [] => some []
+  | (.Plain t, _) :: tail => List.cons t <$> plainDomains tail
+  | (.Rec .., _) :: _ => none
+
+theorem plain_iff :
+    (∃ ts, plainDomains fs = some ts) ↔ ∀ f ∈ fs, ∃ t, f.1 = .Plain t := by
+  induction fs with
+  | nil => simp [plainDomains]
+  | cons f fs ih =>
+    obtain ⟨f,u⟩ := f
+    cases f <;> simp [plainDomains] at *
+    rw [← ih]
+    exact ⟨fun ⟨_,a,h,_⟩ => ⟨a,h⟩,fun ⟨a,h⟩ => ⟨_,a,h,rfl⟩⟩
+
+def etaShape (b : IndBlock) : Option (List Expr) :=
+  match b.members with
+  | [⟨[], _, [c]⟩] =>
+    if b.params.length + 2 ≤ 160 ∧ c.fields.length ≤ 160 then
+      plainDomains c.fields
+    else none
+  | _ => none
+
+def Checked (p : Prefix) (b : IndBlock) (eta : Bool) :=
+  Positive p b ∧ (eta = true → ∃ ts, etaShape b = some ts)
+
+theorem eta_iff {b : IndBlock} {ts : List Expr} :
+    etaShape b = some ts ↔
+      ∃ s c, b.members = [⟨[],s,[c]⟩] ∧ b.params.length + 2 ≤ 160 ∧
+        c.fields.length ≤ 160 ∧ plainDomains c.fields = some ts := by
+  unfold etaShape
+  split
+  · rename_i s c e
+    rw [e]
+    constructor
+    · split
+      · rename_i h
+        exact fun a => ⟨s,c,rfl,h.1,h.2,a⟩
+      · simp
+    · rintro ⟨s',c',h,a,b,r⟩
+      cases h
+      exact (if_pos ⟨a,b⟩).trans r
+  · rename_i h
+    simp only [reduceCtorEq, false_iff]
+    rintro ⟨s,c,e,_⟩
+    exact h s c e
+
+structure StructDesc (p : Prefix) (b : IndBlock) where
+  domains : List Expr
+  positive : Positive p b
+  shape : etaShape b = some domains
+
+theorem checked_eta {b : IndBlock} : Checked p b true ↔ Nonempty (StructDesc p b) := by
+  constructor
+  · rintro ⟨a,h⟩
+    obtain ⟨ts,e⟩ := h rfl
+    exact ⟨⟨ts,a,e⟩⟩
+  · rintro ⟨d⟩
+    exact ⟨d.positive, fun _ => ⟨_,d.shape⟩⟩
+
+structure StructProj where
+  ctor : Nat
+  params : Nat
+  field : Nat
+  ty : Expr
+
+namespace StructDesc
+variable {b : IndBlock} (d : StructDesc p b)
+
+private def vars (k : Nat) := (List.range k).reverse.map Expr.Var
+
+def project (p : Prefix) (ls : List Level) (ps : List Expr) (x : Expr) (i : Nat) :=
+  Expr.App (ps.foldl Expr.App (.Const (p.base + 2 + i) ls)) x
+
+/-- Only projection declarations follow the constructor in the eta branch.
+Previous projections and the target live under one extra binder. -/
+def emit (i : Nat) : Option StructProj := do
+  let t ← d.domains[i]?
+  let n := b.params.length
+  let ls := (List.range p.levels).map Level.param
+  let target := (vars n).foldl Expr.App (.Const p.base ls)
+  let prev := (List.range i).map fun j =>
+    (vars (n+1)).foldl Expr.App (.Const (p.base + 2 + j) ls)
+  let ty := (b.params.map Prod.fst).foldr Expr.Pi (.Pi target (t.replace prev 1 0))
+  return ⟨p.base + 1,n,i,ty⟩
+
+theorem emit_iff {i : Nat} :
+    (∃ ty, d.emit i = some ⟨p.base+1,b.params.length,i,ty⟩) ↔ i < d.domains.length := by
+  by_cases h : i < d.domains.length
+  · simp [emit, List.getElem?_eq_getElem h,h]
+  · simp [emit, List.getElem?_eq_none (Nat.le_of_not_lt h),h]
+
+/-- The target is presented as a head id and its application spine. -/
+def reduce (head : Nat) (args : List Expr) : Demand → Option Expr
+  | .openHead => none
+  | .proj i => do
+    let decl ← d.emit i
+    if head = decl.ctor then args[decl.params + decl.field]? else none
+
+theorem only_struct_proj {head : Nat} {args : List Expr} {r : Demand} {v : Expr} :
+    d.reduce head args r = some v ↔
+      ∃ i, r = .proj i ∧ i < d.domains.length ∧ head = p.base + 1 ∧
+        args[b.params.length + i]? = some v := by
+  cases r with
+  | openHead => simp [reduce]
+  | proj i =>
+    by_cases h : i < d.domains.length
+    · obtain ⟨ty,e⟩ := (d.emit_iff).mpr h
+      simp [reduce,e,h]
+    · simp [reduce,emit,List.getElem?_eq_none (Nat.le_of_not_lt h),h]
+
+variable (σ : Nat → Level) (ps : List Expr)
+
+def levels (p : Prefix) (σ : Nat → Level) := (List.range p.levels).map σ
+
+def projections (p : Prefix) (σ : Nat → Level) (ps : List Expr) (x : Expr) (n : Nat) :=
+  (List.range n).map (project p (levels p σ) ps x)
+
+def rebuild (x : Expr) :=
+  (ps ++ projections p σ ps x d.domains.length).foldl Expr.App
+    (.Const (p.base + 1) (levels p σ))
+
+theorem project_rebuild (x : Expr) (arity : ps.length = b.params.length)
+    {i : Nat} (hi : i < d.domains.length) :
+    d.reduce (p.base+1) (ps ++ projections p σ ps x d.domains.length) (.proj i) =
+      some (project p (levels p σ) ps x i) := by
+  apply d.only_struct_proj.mpr
+  refine ⟨i,rfl,hi,rfl,?_⟩
+  rw [← arity, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]
+  rw [projections,List.getElem?_map,List.getElem?_eq_getElem (by simpa using hi)]
+  simp
+
+/-- The local recursive equality test takes the expected type first.
+Instantiate the dependent telescope using only earlier left projections. -/
+def EqualAt (eq : Expr → Expr → Expr → Prop) (T x y : Expr) :=
+  ps.length = b.params.length ∧ T = ps.foldl Expr.App (.Const p.base (levels p σ)) ∧
+    ∀ i (hi : i < d.domains.length),
+      eq ((d.domains[i].substLevel σ).subst (ps ++ projections p σ ps x i))
+        (project p (levels p σ) ps x i) (project p (levels p σ) ps y i)
+
+variable {eq : Expr → Expr → Expr → Prop} {T x y : Expr}
+
+theorem zero_eta (empty : d.domains = []) (arity : ps.length = b.params.length) :
+    d.EqualAt σ ps eq (ps.foldl Expr.App (.Const p.base (levels p σ))) x y :=
+  ⟨arity,rfl,by simp [empty]⟩
+
+/-- Any field comparison admitting a projection contraction on the right
+validates eta reconstruction, including for a neutral left operand. -/
+theorem struct_eta (x : Expr) (arity : ps.length = b.params.length)
+    (contract : ∀ A args i v, d.reduce (p.base+1) args (.proj i) = some v →
+      eq A v (project p (levels p σ) ps
+        (args.foldl Expr.App (.Const (p.base+1) (levels p σ))) i)) :
+    d.EqualAt σ ps eq (ps.foldl Expr.App (.Const p.base (levels p σ))) x
+      (d.rebuild σ ps x) :=
+  ⟨arity,rfl,fun _ hi => contract _ _ _ _ (d.project_rebuild σ ps x arity hi)⟩
+
+end StructDesc
 end K1.Nominal
