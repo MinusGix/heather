@@ -129,11 +129,16 @@ theorem k0_sa_subst(e, a, v: K0Expr, c: Nat):
     k0_sa_comp(e, a, v, c, 0)
 }
 
-theorem k0_sa_subst2(e, a, b, v: K0Expr, c: Nat):
-    k0_subst_at(k0_subst2(e, a, b), v, c) =
-    k0_subst2(k0_subst_at(e, v, 2 + c), k0_subst_at(a, v, c), k0_subst_at(b, v, c)) {
-    chain(k0_sa_comp(k0_subst_at(e, a, 1), b, v, c, 0),
-        under(|x: K0Expr| k0_subst(x, k0_subst_at(b, v, c)), k0_sa_comp(e, a, v, c, 1)))
+theorem substTwoExpanded(e, a, b, v: K0Expr, c: Nat):
+    k0_subst_at(k0_subst(k0_subst_at(e,a,1), b), v, c) ==
+    k0_subst(k0_subst_at(k0_subst_at(e,v,2+c),k0_subst_at(a,v,c),1), k0_subst_at(b,v,c)) {
+    by rw(k0_sa_subst(k0_subst_at(e,a,1),b,v,c), k0_sa_comp(e,a,v,c,1))
+}
+
+theorem k0_sa_subst2(e,a,b,v: K0Expr,c: Nat):
+    k0_subst_at(k0_subst2(e,a,b),v,c) ==
+    k0_subst2(k0_subst_at(e,v,2+c),k0_subst_at(a,v,c),k0_subst_at(b,v,c)) {
+    substTwoExpanded(e,a,b,v,c)
 }
 
 theorem k0_sa_subst3(e, a, b, z, v: K0Expr, c: Nat):
@@ -170,15 +175,24 @@ theorem nthCong(x,y,z,u,r,a,b,t,j,k,n,cs,i: K0Expr,
 theorem bridge(a,b,x,y: K0Expr,p:a == x,q:x == y,r:b == y): a == b { by rw(p,q,r) }
 theorem fixedOne(v: K0Expr,c: Nat): k0_subst_at(K0Succ(K0Var(1)),v,2+c) == K0Succ(K0Var(1)) { Refl() }
 theorem fixedZero(v: K0Expr,c: Nat): k0_subst_at(K0Var(0),v,1+c) == K0Var(0) { Refl() }
-theorem k0_sa_nth(l: Nat, e, n, cs, i, val: K0Expr, c: Nat):
-    k0_subst_at(k0_mk_nth(l, e, n, cs, i), val, c) =
-    k0_mk_nth(l, k0_subst_at(e, val, c), k0_subst_at(n, val, c), k0_subst_at(cs, val, c), k0_subst_at(i, val, c)) {
+theorem nthMiddle(l: Nat,e,n,cs,i,val: K0Expr,c: Nat):
+        assembleNth(k0_subst_at(k0_mk_vec(l,k0_lift(e,1,0),K0Var(0)),val,1+c),
+        k0_subst_at(k0_mk_vec(l,e,K0Zero),val,c),
+        k0_subst_at(k0_mk_vec(l,k0_lift(e,2,0),K0Succ(K0Var(1))),val,2+c),
+        k0_subst_at(k0_lift(e,3,0),val,3+c),k0_subst_at(k0_lift(e,5,0),val,5+c),
+        k0_subst_at(n,val,c),k0_subst_at(cs,val,c),k0_subst_at(i,val,c)) ==
+        assembleNth(k0_mk_vec(l,k0_lift(k0_subst_at(e,val,c),1,0),K0Var(0)),k0_mk_vec(l,k0_subst_at(e,val,c),K0Zero),
+        k0_mk_vec(l,k0_lift(k0_subst_at(e,val,c),2,0),K0Succ(K0Var(1))),
+        k0_lift(k0_subst_at(e,val,c),3,0),k0_lift(k0_subst_at(e,val,c),5,0),
+        k0_subst_at(n,val,c),k0_subst_at(cs,val,c),k0_subst_at(i,val,c)) {
     let h1: k0_subst_at(k0_mk_vec(l, k0_lift(e, 1, 0), K0Var(0)),val,1+c) == k0_mk_vec(l, k0_lift(k0_subst_at(e,val,c), 1, 0), K0Var(0)) =
         by rw(k0_sa_vec(l, k0_lift(e, 1, 0), K0Var(0), val, 1 + c),k0_sa_lift(e,val,1,0,c,nn(c)),fixedZero(val,c));
     let h2: k0_subst_at(k0_mk_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1))),val,2+c) == k0_mk_vec(l, k0_lift(k0_subst_at(e,val,c), 2, 0), K0Succ(K0Var(1))) =
         by rw(k0_sa_vec(l, k0_lift(e, 2, 0), K0Succ(K0Var(1)), val, 2 + c),k0_sa_lift(e,val,2,0,c,nn(c)),fixedOne(val,c));
     let zeroVec: k0_subst_at(k0_mk_vec(l,e,K0Zero),val,c) == k0_mk_vec(l,k0_subst_at(e,val,c),K0Zero) = k0_sa_vec(l,e,K0Zero,val,c);
-    let mid = nthCong(k0_subst_at(k0_mk_vec(l,k0_lift(e,1,0),K0Var(0)),val,1+c),
+    let liftThree = k0_sa_lift(e,val,3,0,c,nn(c));
+    let liftFive = k0_sa_lift(e,val,5,0,c,nn(c));
+    nthCong(k0_subst_at(k0_mk_vec(l,k0_lift(e,1,0),K0Var(0)),val,1+c),
         k0_subst_at(k0_mk_vec(l,e,K0Zero),val,c),
         k0_subst_at(k0_mk_vec(l,k0_lift(e,2,0),K0Succ(K0Var(1))),val,2+c),
         k0_subst_at(k0_lift(e,3,0),val,3+c),k0_subst_at(k0_lift(e,5,0),val,5+c),
@@ -186,7 +200,11 @@ theorem k0_sa_nth(l: Nat, e, n, cs, i, val: K0Expr, c: Nat):
         k0_mk_vec(l,k0_lift(k0_subst_at(e,val,c),2,0),K0Succ(K0Var(1))),
         k0_lift(k0_subst_at(e,val,c),3,0),k0_lift(k0_subst_at(e,val,c),5,0),
         k0_subst_at(n,val,c),k0_subst_at(cs,val,c),k0_subst_at(i,val,c),
-        h1,zeroVec,h2,k0_sa_lift(e,val,3,0,c,nn(c)),k0_sa_lift(e,val,5,0,c,nn(c)));
+        h1,zeroVec,h2,liftThree,liftFive)
+}
+theorem k0_sa_nth(l: Nat, e, n, cs, i, val: K0Expr, c: Nat):
+    k0_subst_at(k0_mk_nth(l, e, n, cs, i), val, c) =
+    k0_mk_nth(l, k0_subst_at(e, val, c), k0_subst_at(n, val, c), k0_subst_at(cs, val, c), k0_subst_at(i, val, c)) {
     bridge(k0_subst_at(k0_mk_nth(l,e,n,cs,i),val,c),
         k0_mk_nth(l,k0_subst_at(e,val,c),k0_subst_at(n,val,c),k0_subst_at(cs,val,c),k0_subst_at(i,val,c)),
         assembleNth(k0_subst_at(k0_mk_vec(l,k0_lift(e,1,0),K0Var(0)),val,1+c),
@@ -198,7 +216,7 @@ theorem k0_sa_nth(l: Nat, e, n, cs, i, val: K0Expr, c: Nat):
         k0_mk_vec(l,k0_lift(k0_subst_at(e,val,c),2,0),K0Succ(K0Var(1))),
         k0_lift(k0_subst_at(e,val,c),3,0),k0_lift(k0_subst_at(e,val,c),5,0),
         k0_subst_at(n,val,c),k0_subst_at(cs,val,c),k0_subst_at(i,val,c)),
-        nthSub(l,e,n,cs,i,val,c),mid,Refl())
+        nthSub(l,e,n,cs,i,val,c),nthMiddle(l,e,n,cs,i,val,c),Refl())
 }
 theorem k0_sa_pred(n: Nat,val: K0Expr,c: Nat):
     k0_subst_at(k0_nat_lit_pred(n),val,c) == k0_nat_lit_pred(n) {

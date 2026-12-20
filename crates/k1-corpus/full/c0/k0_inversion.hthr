@@ -364,7 +364,8 @@ theorem k0_view_nat_id(env: K0Env, k: Nat, ctx: K0Ctx, e, raw, ty: K0Expr,
         HTRefl(aTy, a, _, eq_e, eq_ty, _, h2) =>
             k0_view_cast(env, ctx, e, K0Refl(aTy, a), ty, eq_e, MkViewRefl(MkDerivation(k, h2), viewConv(env,ctx,raw,ty,eq_ty,conv))),
         HTJ(d, eq_e, eq_ty, h1, h2, h3) =>
-            k0_view_cast(env, ctx, e, K0J(d.m, d.base, d.eq), ty, eq_e, MkViewJ(d, Refl(), Refl(), Refl(), MkDerivation(k, h1), MkDerivation(k, h2), MkDerivation(k, h3), viewConv(env,ctx,raw,ty,eq_ty,conv))),
+            { let conversion = viewConv(env,ctx,raw,ty,eq_ty,conv);
+            k0_view_cast(env, ctx, e, K0J(d.m, d.base, d.eq), ty, eq_e, MkViewJ(d, Refl(), Refl(), Refl(), MkDerivation(k, h1), MkDerivation(k, h2), MkDerivation(k, h3), conversion)) },
     }
 }
 

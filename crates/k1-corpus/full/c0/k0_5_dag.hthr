@@ -74,20 +74,9 @@ fn k05_dag_acyclic_prog → DagProg {
     EmitDag(callee_ret, Some(4), EndDag)
 }
 
-fn loadWidth(a: Atom) → Nat { match a { Imm(_) => 10, Var(_) => 3 } }
-fn dagStmtWidth(s: Stmt) → Nat {
-    match s {
-        Nop => 0,
-        Assign(d,a) => loadWidth(a),
-        Bin(d,op,a,b) => loadWidth(a)+loadWidth(b)+6,
-        SelectEq(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
-        SelectLt(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
-        Seq(a,b) with (x,y) => x+y,
-    }
-}
 fn dagWidth(i: DagInsn) → Nat {
     match i {
-        Statements(s) => dagStmtWidth(s),
+        Statements(s) => stmt_len(s),
         TestSelf(s) => 3, ExitZero(l) => 2, ReadWord(d,b) => 3,
         Invoke(l) => 5, Back(l) => 2, Result(s) => 3, SkipTo(l) => 5,
         ReturnDag => 1, EndDag => 0,
@@ -105,7 +94,7 @@ fn dagLabel(p: DagProg,key: Nat) → Nat {
         },
     }
 }
-theorem k05_callee_body_len: dagStmtWidth(k05_check_node_body) == 194 { Refl() }
+theorem k05_callee_body_len: stmt_len(k05_check_node_body) == 194 { Refl() }
 theorem k05_lbl3_eq: dagLabel(k05_dag_acyclic_prog,3) == dagSize(k05_prog_skip_callee) { Refl() }
 theorem k05_lbl4_eq: dagLabel(k05_dag_acyclic_prog,4) == dagSize(k05_dag_acyclic_prog) { Refl() }
 theorem k05_call_d_eq: dagSize(k05_prog_a2)+5+10 == dagSize(k05_prog_skip_callee) { Refl() }
@@ -192,5 +181,151 @@ fn k05_dag_acyclic_hex → List<Nat> {
         Cons(0,Cons(0,Cons(73,Cons(187,Cons(1,Cons(0,Cons(0,Cons(0,k05_dag_acyclic_hexPart16))))))))))))))))
 }
 
-theorem calleeVectorSize: len(k05_check_node_hex) == dagStmtWidth(k05_check_node_body) { Refl() }
+theorem calleeVectorSize: len(k05_check_node_hex) == stmt_len(k05_check_node_body) { Refl() }
 theorem dagVectorSize: len(k05_dag_acyclic_hex) == dagSize(k05_dag_acyclic_prog) { Refl() }
+
+// Consecutive readable triples, in the low canonical address range.
+// The callback already reads a little-endian word.
+struct DagWords(addr: Nat, nd: DagNode, read: Nat → Option<Nat>) {
+    endOk: addr+24 <= 140737488355328,
+    arityRead: read(addr) == Some(nd.arity),
+    firstRead: read(addr+8) == Some(nd.c0),
+    secondRead: read(addr+16) == Some(nd.c1),
+}
+struct DagBoth<A,B> { first: A, rest: B }
+fn dag_nodes_at(read: Nat → Option<Nat>,addr: Nat,nodes: List<DagNode>) → Sort {
+    match nodes generalizing (addr) {
+        Nil => addr == addr,
+        Cons(n,t) with (ih) => DagBoth::<DagWords(addr,n,read),ih(addr+24)>,
+    }
+}
+
+// Difference lists encode the DAG subset. Immediates and forward
+// displacements in this program have only one nonzero byte.
+fn octets(k: Nat) → Nat { byteOffset(k) }
+fn dagReg(s: Slot) → Nat {
+    match s { S0 => 0, S1 => 1, S2 => 2, S3 => 3, S4 => 4, S5 => 5, S6 => 6, S7 => 7 }
+}
+fn dagLoad(high: Bool,d: Nat,a: Atom,t: List<Nat>) → List<Nat> {
+    match a {
+        Imm(n) => Cons(match high { True => 73, False => 72 },Cons(wordPlus(184,d),
+            Cons(n,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,t)))))))))),
+        Var(s) => Cons(match high { True => 77, False => 76 },
+            Cons(137,Cons(wordPlus(192,wordPlus(octets(dagReg(s)),d)),t))),
+    }
+}
+fn dagSelect(cc: Nat,d: Slot,a,b,x,y: Atom,t: List<Nat>) → List<Nat> {
+    dagLoad(False,0,a,dagLoad(False,1,b,dagLoad(False,2,x,dagLoad(True,dagReg(d),y,
+        Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,Cons(cc,Cons(wordPlus(194,octets(dagReg(d))),t)))))))))))
+}
+fn dagBin(op: BinOp,t: List<Nat>) → List<Nat> {
+    match op {
+        OpMul => Cons(72,Cons(15,Cons(175,Cons(193,t)))),
+        _ => Cons(72,Cons(match op {
+            OpAdd => 1, OpSub => 41, OpAnd => 33, BitOr => 9, OpXor => 49, OpMul => 0,
+        },Cons(200,t))),
+    }
+}
+fn dagStmtBytes(s: Stmt,t: List<Nat>) → List<Nat> {
+    match s generalizing (t) {
+        Nop => t,
+        Assign(d,a) => dagLoad(True,dagReg(d),a,t),
+        Bin(d,o,a,b) => dagLoad(False,0,a,dagLoad(False,1,b,
+            dagBin(o,Cons(73,Cons(137,Cons(wordPlus(192,dagReg(d)),t)))))),
+        SelectEq(d,a,b,x,y) => dagSelect(68,d,a,b,x,y,t),
+        SelectLt(d,a,b,x,y) => dagSelect(66,d,a,b,x,y,t),
+        Seq(a,b) with (l,r) => l(r(t)),
+    }
+}
+fn dagForward(pc,label: Nat) → Nat { subN(dagLabel(k05_dag_acyclic_prog,label),pc) }
+fn dagBack(pc,label: Nat) → Nat { subN(256+dagLabel(k05_dag_acyclic_prog,label),pc) }
+fn dagNear(op,pc,l: Nat,t: List<Nat>) → List<Nat> {
+    Cons(op,Cons(dagForward(pc+5,l),Cons(0,Cons(0,Cons(0,t)))))
+}
+fn dagEncode(pc: Nat,i: DagInsn,t: List<Nat>) → List<Nat> {
+    match i {
+        Statements(s) => dagStmtBytes(s,t),
+        TestSelf(s) => Cons(77,Cons(133,Cons(wordPlus(192,wordPlus(octets(dagReg(s)),dagReg(s))),t))),
+        ExitZero(l) => Cons(116,Cons(dagForward(pc+2,l),t)),
+        ReadWord(d,b) => Cons(77,Cons(139,Cons(wordPlus(octets(dagReg(d)),dagReg(b)),t))),
+        Invoke(l) => dagNear(232,pc,l,t),
+        Back(l) => Cons(235,Cons(dagBack(pc+2,l),t)),
+        Result(s) => dagLoad(False,0,Var(s),t),
+        SkipTo(l) => dagNear(233,pc,l,t),
+        ReturnDag => Cons(195,t),
+        EndDag => t,
+    }
+}
+fn dagBytes(p: DagProg,t: List<Nat>) → List<Nat> {
+    match p generalizing (t) {
+        StartDag => t,
+        EmitDag(q,l,i) with (ih) => ih(dagEncode(dagSize(q),i,t)),
+    }
+}
+fn k05_dag_acyclic_bytes → List<Nat> { dagBytes(k05_dag_acyclic_prog,Nil) }
+theorem k05_exit_lands: dagSize(k05_prog_tested)+2+dagForward(dagSize(k05_prog_tested)+2,2)
+    == dagSize(k05_prog_looped) { Refl() }
+theorem k05_back_lands: dagSize(k05_prog_called)+2+dagBack(dagSize(k05_prog_called)+2,1)
+    == dagSize(k05_prog_init)+256 { Refl() }
+theorem k05_call_lands: dagSize(k05_prog_a2)+5+dagForward(dagSize(k05_prog_a2)+5,3)
+    == dagSize(k05_prog_skip_callee) { Refl() }
+theorem k05_skip_lands: dagSize(k05_prog_ret_val)+5+dagForward(dagSize(k05_prog_ret_val)+5,4)
+    == dagSize(k05_dag_acyclic_prog) { Refl() }
+
+fn byteEq(i,k: Nat) → Bool {
+    match i generalizing (k) {
+        Zero => match k { Zero => True, Succ(_) => False },
+        Succ(n) with (ih) => match k { Zero => False, Succ(j) => ih(j) },
+    }
+}
+theorem byteSound(i,k: Nat): byteEq(i,k) == True → i == k {
+    match i generalizing (k) {
+        Zero => match k {
+            Zero => |h: True == True| Refl(),
+            Succ(j) => |h: False == True| ElimEmpty(|z: Empty| 0 == Succ(j),noBool(h)),
+        },
+        Succ(n) with (ih) => match k {
+            Zero => |h: False == True| ElimEmpty(|z: Empty| Succ(n) == 0,noBool(h)),
+            Succ(j) => |h: byteEq(n,j) == True| cong_fn<Nat,Nat>(|a: Nat| Succ(a),ih(j,h)),
+        },
+    }
+}
+
+// Compare the folded code without building a deeply nested proof term.
+fn dagSame(xs,ys: List<Nat>) → Bool {
+    match xs generalizing (ys) {
+        Nil => match ys { Nil => True, Cons(_,_) => False },
+        Cons(x,t) with (ih) => match ys {
+            Nil => False,
+            Cons(y,u) => match byteEq(x,y) { True => ih(u), False => False },
+        },
+    }
+}
+theorem dagHead(b,c: Bool): (match b { True => c, False => False }) == True → b == True {
+    match b { False => |h:False == True| h, True => |h:c == True| Refl() }
+}
+theorem dagTail(b,c: Bool): (match b { True => c, False => False }) == True → c == True {
+    match b { False => |h:False == True| ElimEmpty(|z:Empty| c == True,noBool(h)), True => |h:c == True| h }
+}
+theorem dagCons(x,y: Nat,t,u: List<Nat>,p:x == y,q:t == u): Cons(x,t) == Cons(y,u) { by rw(p,q) }
+theorem dagSound(xs,ys: List<Nat>): dagSame(xs,ys) == True → xs == ys {
+    match xs generalizing (ys) {
+        Nil => match ys {
+            Nil => |h:True == True| Refl(),
+            Cons(y,u) => |h:False == True| ElimEmpty(|z:Empty| Nil::<Nat> == Cons(y,u),noBool(h)),
+        },
+        Cons(x,t) with (ih) => match ys {
+            Nil => |h:False == True| ElimEmpty(|z:Empty| Cons(x,t) == Nil,noBool(h)),
+            Cons(y,u) => |h:dagSame(Cons(x,t),Cons(y,u)) == True|
+                dagCons(x,y,t,u,byteSound(x,y,dagHead(byteEq(x,y),dagSame(t,u),h)),
+                    ih(u,dagTail(byteEq(x,y),dagSame(t,u),h))),
+        },
+    }
+}
+fn dagBodyCode → List<Nat> { dagStmtBytes(k05_check_node_body,Nil) }
+theorem k05_check_node_bytes_eq: dagBodyCode == k05_check_node_hex {
+    dagSound(dagBodyCode,k05_check_node_hex,Refl())
+}
+theorem k05_dag_acyclic_bytes_eq: k05_dag_acyclic_bytes == k05_dag_acyclic_hex {
+    dagSound(k05_dag_acyclic_bytes,k05_dag_acyclic_hex,Refl())
+}

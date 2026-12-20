@@ -312,7 +312,7 @@ fn def_eq_cong_proj_step_map(env, larger: List<Option<K0Decl>>, R1, R2: List<K0E
         DECongFst(p1, p2, aT, bT, eq_ty, eq_a, eq_b, h1) => DECongFst(p1, p2, aT, bT, eq_ty, eq_a, eq_b,
             f(ctx, JDefEq(K0Sigma(aT, bT), p1, p2), h1)),
         DECongSnd(p1, p2, aT, bT, eq_ty, eq_a, eq_b, h1, h2) => DECongSnd(p1, p2, aT, bT, eq_ty, eq_a, eq_b,
-            f(ctx, JDefEq(K0Sigma(aT, bT), p1, p2), h1), f(ctx, JDefEqTy(k0_subst(bT, K0Fst(p2)), k0_subst(bT, K0Fst(p1))), h2)),
+            f(ctx, JDefEq(K0Sigma(aT, bT), p1, p2), h1), f(ctx, sndEquality(bT,p2,p1), h2)),
         DECongSucc(x, y, eq_ty, eq_a, eq_b, h1) => DECongSucc(x, y, eq_ty, eq_a, eq_b, f(ctx, JDefEq(K0Nat, x, y), h1)),
         DECongInl(d, eq_ty, eq_a, eq_b, h1, h2, h3) =>
             DECongInl(d, eq_ty, eq_a, eq_b,

@@ -891,3 +891,17 @@ fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, check_deps_fcmd);
     compile_c0_fn(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, check_env_fcmd)
 }
+
+fn k0_5_check_size → Nat {
+    (((((27 + fcmd_len(infer_sort_fcmd)) + (27 + fcmd_len(check_fcmd))) +
+        (27 + fcmd_len(infer_fcmd))) + (27 + fcmd_len(infer_hi_fcmd))) +
+        (27 + fcmd_len(check_deps_fcmd))) + (27 + fcmd_len(check_env_fcmd))
+}
+
+theorem len_chk_0_le: (27 + fcmd_len(infer_sort_fcmd)) + 1572 == 2048 { Refl() }
+theorem len_chk_1_le: (27 + fcmd_len(check_fcmd)) + 1681 == 2048 { Refl() }
+theorem len_chk_2_le: (27 + fcmd_len(infer_fcmd)) + 13248 == 32768 { Refl() }
+theorem len_chk_3_le: (27 + fcmd_len(infer_hi_fcmd)) + 29049 == 65536 { Refl() }
+theorem len_chk_4_le: (27 + fcmd_len(check_deps_fcmd)) + 4608 == 8192 { Refl() }
+theorem len_chk_5_le: (27 + fcmd_len(check_env_fcmd)) + 3886 == 8192 { Refl() }
+theorem k0_5_check_size_le: (k0_5_check_size) + 66332 == 131072 { Refl() }
