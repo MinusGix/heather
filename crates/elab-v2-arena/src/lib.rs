@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, elaboration experiment.
+mod block;
 mod bridge;
 mod defaults;
 mod surface;
@@ -123,12 +124,14 @@ struct Scratch {
     arena: Arena,
     ctx: Vec<(Option<SymId>, E)>,
     memo: Vec<Option<k1_arena::ExprId>>,
+    children: Vec<Child>,
 }
 
 pub struct Module {
     scratch: Option<Box<Scratch>>,
     db: k1_arena::Arena,
     nat: k1_arena::ExprId,
+    vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
     term_params: HashMap<k1_arena::ExprId, u16>,
     names: Names,
@@ -154,7 +157,9 @@ impl Default for Module {
         }
         Self {
             scratch: None,
-            // Share the common Nat leaf across declarations and checkpoints.
+            // A de Bruijn index is syntax. Its type is still checked in
+            // the current context, even when the node itself is shared.
+            vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             arities: HashMap::new(),
             term_params: HashMap::new(),
@@ -219,7 +224,7 @@ impl Module {
         // boundaries. No scratch ID is visible after the next reset.
         let mut scratch = self.scratch.take().unwrap_or_default();
         let result = self.items(ast, &ast.roots, &mut accept, &mut scratch);
-        if scratch.arena.small() && scratch.memo.capacity() <= 1024 {
+        if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
             self.scratch = Some(scratch);
         }
         result.map_err(|e| *e)
@@ -252,10 +257,11 @@ impl Module {
             result?;
             return Ok(());
         }
-        let Scratch { arena, ctx, memo } = scratch;
+        let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();
         memo.clear();
+        children.clear();
         if matches!(
             item,
             Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
@@ -280,7 +286,7 @@ impl Module {
             ast,
             module: self,
             function: None,
-            children: vec![],
+            children,
             a: arena,
             ctx,
             lets: vec![],
@@ -288,9 +294,9 @@ impl Module {
             inferred: vec![],
             locals: vec![],
         };
-        let defaults = el.header(h)?;
-        let (mut ty, _) = el.ty(t, 0)?;
         let instance = ast[root].kind.instance;
+        let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
+        let (mut ty, _) = el.ty(t, 0)?;
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
@@ -302,7 +308,7 @@ impl Module {
                 el.function = Some((h, scrutinee));
             }
         }
-        let mut body = b.map(|i| el.check(i, ty, 0)).transpose()?;
+        let mut body = b.map(|i| el.check_body(i, ty, &h.params)).transpose()?;
         el.resolve()?;
         let key = if instance {
             ensure(
@@ -362,7 +368,7 @@ impl Module {
         }
         let modes: Vec<_> =
             if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
-                h.params.iter().map(|p| p.kind.mode).collect()
+                h.params.iter().map(|p| match p.kind.mode { Mode::Mut => Mode::Explicit, m => m }).collect()
             } else {
                 vec![]
             };
@@ -382,13 +388,21 @@ struct InferredType {
     ctx: Vec<(Option<SymId>, E)>,
 }
 
+// Absolute context positions. Use the resolved scrutinee even when
+// parentheses or a pattern binder hide the original parameter name.
+struct Child {
+    parameter: usize,
+    field: usize,
+    ih: usize,
+}
+
 struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
-    children: Vec<(usize, usize)>,
+    children: &'b mut Vec<Child>,
     a: &'b mut Arena,
-    lets: Vec<(SymId, usize, E, E)>,
+    lets: Vec<(Option<SymId>, usize, E, E)>,
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
@@ -396,13 +410,17 @@ struct Elab<'a, 'b> {
 }
 impl Elab<'_, '_> {
     fn params(&mut self, ps: &[s::Node<s::Param>], d: usize) -> Result<u32> {
+        self.parameters(ps, d, false)
+    }
+    fn parameters(&mut self, ps: &[s::Node<s::Param>], d: usize, mutable: bool) -> Result<u32> {
         let start = self.ctx.len();
         ensure(start + ps.len() < 64, "telescope too long")?;
         let mut level = 0;
         for p in ps {
             let name = Some(p.kind.name.kind);
             ensure(
-                matches!(p.kind.mode, Mode::Explicit | Mode::Implicit | Mode::Inst)
+                (matches!(p.kind.mode, Mode::Explicit | Mode::Implicit | Mode::Inst)
+                    || mutable && p.kind.mode == Mode::Mut)
                     && !self.ctx[start..].iter().any(|x| x.0 == name),
                 "bad parameter",
             )?;
@@ -436,7 +454,8 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
             X::Group(x) => return self.check(*x, t, d + 1),
-            X::Block(ss, Some(x)) => return Ok(self.local_block(ss, *x, Some(t), d + 1)?.0),
+            X::Block(ss, Some(x)) if ss.is_empty() => return self.check(*x, t, d + 1),
+            X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
             X::Tuple(xs) if xs.is_empty() => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
@@ -449,12 +468,12 @@ impl Elab<'_, '_> {
                 let y = self.check(xs[1], b, d + 1)?;
                 return self.a.put(Pair(t, x, y));
             }
-            X::Call(h, args) if args.is_empty() && self.name(*h) == Some("SRefl") => {
+            X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
                 return self.a.put(SRefl(a, x));
             }
-            X::Call(h, args) if args.is_empty() && self.name(*h) == Some("Refl") => {
+            X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let Id(a, x, _) = self.a.get(goal) else {
                     return Err("expected equality".into());
@@ -484,13 +503,18 @@ impl Elab<'_, '_> {
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
             }
+            X::Call(h, args) if !self.module.constructors.is_empty() => {
+                if let Some(x) = self.expected_constructor(*h, args, t, d + 1)? {
+                    return Ok(x);
+                }
+            }
             X::Corec {
                 target,
                 init,
                 fields,
             } => return self.corec(target, *init, fields, t, d + 1),
-            X::Match(x, n, motive, arms) if n.is_empty() => {
-                return self.cases(*x, arms, *motive, Some(t), d + 1).map(|r| r.0);
+            X::Match(x, n, motive, arms) => {
+                return self.cases((*x, n), arms, *motive, Some(t), d + 1).map(|r| r.0);
             }
             _ => (),
         }
@@ -510,46 +534,6 @@ impl Elab<'_, '_> {
         Ok(x)
     }
 
-    fn local_block(
-        &mut self,
-        ss: &[s::StmtId],
-        tail: Index,
-        goal: Option<E>,
-        d: usize,
-    ) -> Result<(E, E)> {
-        let start = self.lets.len();
-        for &stmt in ss {
-            let s::Stmt::Bind {
-                binding: s::Binding::Let,
-                ref name,
-                ty,
-                value,
-            } = self.ast[stmt].kind
-            else {
-                return Err("expected let".into());
-            };
-            let (v, t) = if let Some(ty) = ty {
-                let t = self.ty(ty, d)?.0;
-                (self.check(value, t, d)?, t)
-            } else {
-                self.infer(value, d)?
-            };
-            self.lets.push((name.kind, self.ctx.len(), v, t));
-        }
-        let (mut x, t) = if let Some(t) = goal {
-            (self.check(tail, t, d)?, t)
-        } else {
-            self.infer(tail, d)?
-        };
-        // References share the value directly. Keep every binding checkable,
-        // including unused annotations and proofs whose conversion is deferred.
-        for (_, _, v, ty) in self.lets.drain(start..).rev() {
-            let body = self.a.shift(x, 1)?;
-            let f = self.a.put(Lam(ty, body))?;
-            x = self.a.put(App(f, v))?;
-        }
-        Ok((x, t))
-    }
     // Recover the universe of an already elaborated carrier. A neutral
     // carrier gets its sort from the head signature instantiated at its spine.
     fn carrier_level(&mut self, t: E, d: usize) -> Result<u32> {
@@ -620,9 +604,9 @@ impl Elab<'_, '_> {
         let (x, t) = match &self.ast[i].kind {
             X::Hole(_) => return Err("unsolved hole".into()),
             X::Group(x) => return self.infer(*x, d),
-            X::Block(ss, Some(x)) => return self.local_block(ss, *x, None, d),
+            X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),
             X::Match(x, n, motive, arms) if n.is_empty() => {
-                return self.cases(*x, arms, *motive, None, d);
+                return self.cases((*x, n), arms, *motive, None, d);
             }
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
             X::Sort(None) => (Sort(0), Sort(1)),
@@ -639,6 +623,17 @@ impl Elab<'_, '_> {
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
             X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
+            // Structural addition, recursive in the right argument.
+            X::Binary(Binary::Add, a, b) => {
+                let x = self.check(*a, E::NAT, d)?;
+                let y = self.check(*b, E::NAT, d)?;
+                let motive = self.a.put(Lam(E::NAT, E::NAT))?;
+                let ih = self.a.put(Var(0))?;
+                let next = self.a.put(Succ(ih))?;
+                let step = self.a.put(Lam(E::NAT, next))?;
+                let step = self.a.put(Lam(E::NAT, step))?;
+                (ElimNat(motive, x, step, y), Nat)
+            }
             X::Binary(Binary::Arrow, a, b) => {
                 let (a, l) = self.ty(*a, d)?;
                 let (b, r) = self.ty(*b, d)?;
@@ -663,6 +658,15 @@ impl Elab<'_, '_> {
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
     }
+    fn unbound(&self, i: Index, name: &str) -> bool {
+        let X::Path(path) = &self.ast[i].kind else { return false };
+        let [head] = path.as_slice() else { return false };
+        self.ast[head.kind] == name && self.local(head.kind).is_none()
+            && !self.lets.iter().any(|l| l.0 == Some(head.kind))
+            && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
+            && self.module.lookup(name).is_none()
+    }
+
     fn name(&self, i: Index) -> Option<&str> {
         if let X::Path(p) = &self.ast[i].kind
             && p.len() == 1

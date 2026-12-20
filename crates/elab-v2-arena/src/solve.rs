@@ -104,6 +104,7 @@ struct Watch {
 pub(super) struct Arena {
     nodes: Vec<Node>,
     shared: Vec<ExprId>,
+    pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
     normal: Vec<Option<ExprId>>,
@@ -150,11 +151,16 @@ impl Arena {
         self.nodes.truncate(n);
         self.normal.clear();
     }
+    #[inline]
+    pub(super) fn sharing(&self) -> bool {
+        self.nodes.len() >= 128
+    }
     pub fn small(&self) -> bool {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
+        self.leaves.clear();
         self.nodes.reserve(16);
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
@@ -182,6 +188,7 @@ impl Arena {
     pub fn meta_type(&self, m: MetaId) -> ExprId {
         self.slots[m.0 as usize].ty
     }
+    #[inline]
     pub fn get(&self, x: ExprId) -> Node {
         self.nodes[x.0 as usize]
     }
@@ -198,7 +205,7 @@ impl Arena {
                 .try_into()
                 .map_err(|_| "expression overflow")?,
         );
-        if id.0 >= 512 {
+        if self.sharing() {
             let old = self.share(node, id);
             if old != id { return Ok(old); }
         }
@@ -210,16 +217,30 @@ impl Arena {
     // node vector so collisions and rolled-back IDs are harmless.
     #[inline(never)]
     fn share(&mut self, node: Node, id: ExprId) -> ExprId {
-        use std::hash::{DefaultHasher, Hash, Hasher};
+        // Mix the common spine and variable keys directly. Every hit
+        // still requires full equality, including universe arguments.
         const SIZE: usize = 1 << 14;
         if self.shared.is_empty() { self.shared.resize(SIZE, ExprId(0)); }
-        let mut hash = DefaultHasher::new();
-        node.hash(&mut hash);
-        let slot = &mut self.shared[hash.finish() as usize % SIZE];
+        let (a, b) = match node {
+            Var(i) => (i, 0),
+            App(f, a) => (f.0, a.0),
+            Pi(a, b) => (a.0, b.0 ^ 0x10000),
+            Lam(a, b) => (a.0, b.0 ^ 0x20000),
+            Global(i, ls) => (i, ls ^ 0x30000),
+            _ => {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hash = DefaultHasher::new();
+                node.hash(&mut hash);
+                (hash.finish() as u32, 0)
+            }
+        };
+        let key = a.wrapping_mul(0x9e3779b9) ^ b.wrapping_mul(0x85ebca6b);
+        let slot = &mut self.shared[(key >> (32 - SIZE.ilog2())) as usize];
         if self.nodes.get(slot.index()) == Some(&node) { return *slot; }
         *slot = id;
         id
     }
+    #[inline]
     pub fn tick(&mut self, d: usize) -> Result<()> {
         ensure(d < 96, "depth")?;
         self.levels.charge(1)
@@ -547,6 +568,14 @@ impl Arena {
         }
         let mut eq = |x, y| self.compare(module, x, y, d + 1, defer);
         match pair {
+            // Compare a function with a lambda under the same fresh binder.
+            (Lam(_, body), _) | (_, Lam(_, body)) if !matches!(pair, (Lam(..), Lam(..))) => {
+                let neutral = if matches!(pair.0, Lam(..)) { b } else { a };
+                let f = self.shift(neutral, 1)?;
+                let arg = self.put(Var(0))?;
+                let applied = self.put(App(f, arg))?;
+                self.compare(module, body, applied, d + 1, defer)
+            }
             (Succ(x), Lit(i)) | (Lit(i), Succ(x)) if i > 0 => {
                 let y = self.put(Lit(i - 1))?;
                 self.compare(module, x, y, d + 1, defer)

@@ -195,3 +195,86 @@ fn failed_default_leaves_checked_prefix_and_restores_namespace() {
     )
     .unwrap();
 }
+
+#[test]
+fn namespaced_field_patterns_are_not_catch_alls() {
+    let prefix = "namespace N {
+        inductive B { F, T }
+        inductive W { Wrap(b: B) }
+        fn f(w: W) -> Nat { match w { Wrap(F) => 0";
+    let bad = format!("{prefix} }} }} }}");
+    assert_eq!(extend(&mut Module::default(), &bad).unwrap_err(), "missing arm");
+    let good = format!("{prefix}, Wrap(T) => 1 }} }}
+        theorem second: f(Wrap(T)) == 1 = Refl(); }}");
+    extend(&mut Module::default(), &good).unwrap();
+    extend(&mut Module::default(), "
+        inductive Other { F }
+        namespace N {
+            inductive B { F, T }
+            fn Alias -> Sort { B }
+            inductive W { Wrap(b: Alias) }
+            namespace Inner {
+                fn f(w: W) -> Nat { match w { Wrap(F) => 0, Wrap(T) => 1 } }
+            }
+        }
+    ").unwrap();
+}
+
+#[test]
+fn motive_uses_the_carrier_universe() {
+    extend(&mut Module::default(), "
+        inductive B { F, T }
+        fn choose(b: B) -> Sort { match b : |x: B| Sort { F => Nat, T => Unit } }
+        fn higher(A: Sort(1), a: A, b: B) -> A {
+            match b : |x: B| A { F => a, T => a }
+        }
+        fn inferred(A: Sort(1), a: A, b: B) -> A { match b { F => a, T => a } }
+    ").unwrap();
+}
+
+#[test]
+fn occupied_uniform_parameter_selects_record_field() {
+    extend(&mut Module::default(), "
+        struct R<A> { A: Nat }
+        fn f -> R<Nat> { R<Nat> { A: 1 } }
+        theorem value: f.A == 1 = Refl();
+        fn alias -> Sort { R { A: Nat } }
+        fn plain -> alias { f }
+    ").unwrap();
+    for literal in ["R<Nat> { A: Nat }", "R<Nat> { A: 1, A: 2 }", "R { A: Nat }"] {
+        let src = format!("struct R<A> {{ A: Nat }} fn f -> R<Nat> {{ {literal} }}");
+        assert!(extend(&mut Module::default(), &src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn refl_shorthand_respects_declaration_scope() {
+    extend(&mut Module::default(), "
+        fn Refl() -> Nat { 7 }
+        fn f(p: Nat := Refl()) -> Nat { Refl() }
+    ").unwrap();
+    for src in [
+        "fn Refl() -> Nat { 7 } fn f(p: 0 == 0 := Refl()) -> Nat { 1 }",
+        "namespace N { fn Refl() -> Nat { 7 } theorem bad: 0 == 0 = Refl(); }",
+        "fn f(Refl: Nat, p: 0 == 0 := Refl()) -> Nat { 1 }",
+        "theorem bad: 0 == 0 { let Refl = 7; Refl() }",
+    ] {
+        assert!(extend(&mut Module::default(), src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn recursive_counter_can_precede_fixed_parameters() {
+    extend(&mut Module::default(), "
+        fn iterate(n: Nat, x: Nat) -> Nat {
+            match (n) { Zero => x, Succ(k) => Succ(iterate(k, x)) }
+        }
+        theorem steps: iterate(2, 3) == 5 = Refl();
+    ").unwrap();
+    for args in ["k, k", "n, k", "k, Succ(x)"] {
+        let src = format!("fn bad(n: Nat, x: Nat) -> Nat {{
+            match n {{ Zero => x, Succ(k) => bad({args}) }}
+        }}");
+        assert!(extend(&mut Module::default(), &src).is_err());
+    }
+}

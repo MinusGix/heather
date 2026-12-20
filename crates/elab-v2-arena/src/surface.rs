@@ -8,7 +8,7 @@ impl Module {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
 
-    fn lookup(&self, name: &str) -> Option<u32> {
+    pub(super) fn lookup(&self, name: &str) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(parent) = scope.strip_suffix("::") {
             if let Some(id) = self.names.get(&format!("{scope}{name}")) {
@@ -101,7 +101,7 @@ impl Elab<'_, '_> {
                 };
                 let local = if p.len() == 1 { self.local(sym) } else { None };
                 if p.len() == 1
-                    && let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == sym)
+                    && let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == Some(sym))
                     && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
                 {
                     let lift = (self.ctx.len() - depth) as u32;
@@ -120,7 +120,7 @@ impl Elab<'_, '_> {
                         && let Some(f) = self.module.families.get(&id)
                         && args.iter().filter_map(|a| a.kind.name).any(|n| {
                             let key = self.ast[n.kind];
-                            f.projections.iter().any(|s| s == key) && !f.params.iter().any(|s| s == key)
+                            f.selects_field(key, types.len())
                         })
                     {
                         id = f.constructor()?;
@@ -156,7 +156,7 @@ impl Elab<'_, '_> {
                 && let Sort(level) = self.a.get(sort)
                 && let Pi(dom, _) = self.a.get(body)
                 && self.a.get(dom) == Var(0)
-                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.name(*h) == Some("Refl"))
+                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.unbound(*h, "Refl"))
             {
                 let (v, ty) = self.infer(first.kind.value, d)?;
                 if level != 0 {
@@ -205,24 +205,24 @@ impl Elab<'_, '_> {
         let mut inputs = args.iter();
         let mut child = None;
         for (i, param) in header.params.iter().enumerate() {
-            if param.kind.mode != Mode::Explicit {
+            if !matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
                 continue;
             }
             let input = inputs.next().ok_or("missing recursive argument")?;
             let (term, _) = self.infer(input.kind.value, d)?;
             let Var(index) = self.a.get(term) else { return Err("expected structural argument".into()) };
             let pos = self.ctx.len() - 1 - index as usize;
-            if i + 1 == header.params.len() {
+            if i == self.children[0].parameter {
                 child = Some(pos)
             } else {
                 ensure(pos == i, "changed recursive parameter")?
             }
         }
         ensure(inputs.next().is_none(), "extra recursive argument")?;
-        let (_, ih) =
-            self.children.iter().find(|&&(pos, _)| Some(pos) == child).ok_or("expected recursive child")?;
+        let ih = self.children.iter().find(|c| Some(c.field) == child)
+            .ok_or("expected recursive child")?.ih;
         let offset = (self.ctx.len() - ih) as u32;
-        Ok((self.a.put(Var(offset - 1))?, self.a.shift(self.ctx[*ih].1, offset)?))
+        Ok((self.a.put(Var(offset - 1))?, self.a.shift(self.ctx[ih].1, offset)?))
     }
 
     fn arrange(
@@ -312,6 +312,30 @@ impl Elab<'_, '_> {
         }
         ensure(supplied.is_empty(), "unreachable named argument")?;
         Ok((x, t))
+    }
+
+    // A saturated positional constructor can take its uniform prefix
+    // directly from the goal. In particular a higher-order parameter such
+    // as an order relation need not be guessed from its applications.
+    pub(super) fn expected_constructor(&mut self, h: Index, args: &[s::Node<s::Arg>],
+        goal: E, d: usize) -> Result<Option<E>>
+    {
+        let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
+        let [head] = path.as_slice() else { return Ok(None) };
+        let sym = head.kind;
+        if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym))
+            || self.function.is_some_and(|(f, _)| f.name.kind == sym)
+            || args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
+        let Some(ctor) = self.module.lookup(self.ast[sym]) else { return Ok(None) };
+        let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
+        let Some(f) = self.module.families.get(&id) else { return Ok(None) };
+        if !f.saturated_constructor(ctor, params.len(), args.len()) { return Ok(None) }
+        let x = self.a.put(Global(ctor, ls))?;
+        let x = self.a.apply(x, &params)?;
+        let ty = self.a.fields(self.module, ctor, ls, &params)?;
+        let (x, result) = self.positional(x, ty, args, &[], d)?;
+        self.a.attempt(self.module, result, goal, true)?;
+        Ok(Some(x))
     }
 
     fn positional(

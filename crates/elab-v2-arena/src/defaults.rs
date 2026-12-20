@@ -8,9 +8,12 @@ pub(super) struct DefaultArg {
 }
 
 impl Elab<'_, '_> {
-    pub(super) fn header(&mut self, h: &s::Header) -> Result<Vec<(usize, E)>> {
+    pub(super) fn header(&mut self, h: &s::Header, mutable: bool) -> Result<Vec<(usize, E)>> {
+        if !mutable && let Some(p) = h.params.iter().find(|p| p.kind.mode == Mode::Mut) {
+            return Err(Box::<Error>::from("mut parameters are only supported on fn declarations").at(p.kind.name.span));
+        }
         if self.ast.defaults.is_empty() {
-            self.params(&h.params, 0)?;
+            self.parameters(&h.params, 0, mutable)?;
             return Ok(vec![]);
         }
         let mut values = vec![];
@@ -28,10 +31,10 @@ impl Elab<'_, '_> {
                     closed = self.a.put(Lam(dom, closed))?;
                 }
                 values.push((i, closed));
-                ensure(i < 63 && p.kind.mode == Mode::Explicit, "bad default")?;
+                ensure(i < 63 && matches!(p.kind.mode, Mode::Explicit | Mode::Mut), "bad default")?;
                 self.ctx.push((Some(p.kind.name.kind), ty));
             } else {
-                self.params(std::slice::from_ref(p), 0)?;
+                self.parameters(std::slice::from_ref(p), 0, mutable)?;
             }
         }
         Ok(values)
