@@ -1,0 +1,197 @@
+#![forbid(unsafe_code)]
+use heather_elab_v2_arena::Module;
+use heather_syntax_v2::parse_file;
+
+fn extend(module: &mut Module, src: &str) -> Result<(), &'static str> {
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    module.extend_with(&ast, drop)
+}
+
+#[test]
+fn shadowable_aliases_and_proof_first_transport() {
+    extend(
+        &mut Module::default(),
+        "
+        fn id_type(A: Type) -> Sort { A }
+        fn local(Type: Nat) -> Nat { Type }
+        fn Type() -> Nat { 1 }
+        theorem global: Type == 1 { Refl() }
+        theorem transport(x, y: Nat, p: x = y): x = y {
+            j(p, λ z q => x = z, Refl())
+        }
+        fn j(x: Nat) -> Nat { x }
+        theorem shadow: j(1) = 1 { Refl() }
+    ",
+    )
+    .unwrap();
+}
+
+#[test]
+fn defaults_capture_only_the_declaration_prefix() {
+    let mut module = Module::default();
+    extend(
+        &mut module,
+        "
+        namespace N {
+            fn seed -> Nat { 7 }
+            fn pick(x: Nat := seed, y: Nat := Succ(x), z: Nat := y) -> Nat { z }
+            fn same<A>(x: A, y: A := x, h: x = x := Refl()) -> A { y }
+            fn apply(x: Nat, f: Nat -> Nat := |y| x) -> Nat { f(0) }
+        }
+        struct Box(A: Sort := Nat) { value: A }
+        axiom get(n: Nat := 1): Nat;
+    ",
+    )
+    .unwrap();
+    extend(
+        &mut module,
+        "
+        theorem scoped(seed: Nat): N::pick() = 8 { Refl() }
+        theorem skip: N::pick(y := 4) = 4 { Refl() }
+        theorem override: N::pick(0, z := 9) = 9 { Refl() }
+        theorem generic(x: Nat): N::same<Nat>(x) = x { Refl() }
+        theorem capture(x: Nat): N::apply(x) = x { Refl() }
+        fn reference -> Nat -> Nat -> Nat -> Nat { N::pick }
+        fn boxed -> Box() { MkBox(7) }
+        theorem use_get: get() = get(1) { Refl() }
+    ",
+    )
+    .unwrap();
+    let before = module.len();
+    for value in ["x", "later", "bad()", "()", "_"] {
+        let src = format!("fn bad(x: Nat := {value}, later: Nat := 0) -> Nat {{ x }}");
+        assert!(extend(&mut module, &src).is_err());
+        assert_eq!(module.len(), before);
+    }
+}
+
+#[test]
+fn fields_and_methods() {
+    extend(
+        &mut Module::default(),
+        "
+        namespace N {
+            struct Box { get: Nat → Nat }
+            namespace Box {
+                fn get(b: Box, n: Nat) -> Nat { 0 }
+                fn read(b: Box, n: Nat := 1) -> Nat { b.get(n) }
+            }
+        }
+        theorem read: N::MkBox(|n| n).read() = 1 { Refl() }
+        theorem named: N::MkBox(|n| n).read(n := 2) = 2 { Refl() }
+        inductive Option<A> { None, Some(v: A) }
+        namespace Option {
+            fn fallback<A>(o: Option<A>, e: A) → A {
+                match o { None => e, Some(v) => v }
+            }
+        }
+        theorem picked: Some(3).fallback(2) = 3 { Refl() }
+    ",
+    )
+    .unwrap();
+}
+
+#[test]
+fn named_fields_follow_the_uniform_prefix() {
+    let mut module = Module::default();
+    extend(
+        &mut module,
+        "
+        inductive Data<A> { Build(left: A, right: Nat) }
+        struct Row<A> { value: A, proof: value = value }
+        fn data() -> Data<Nat> { Build(right := 2, left := 1) }
+        fn row() -> Row<Nat> { MkRow(proof := Refl(), value := 2) }
+        fn legacy() -> Row<Nat> { Row(proof := Refl(), value := 2) }
+        struct D(A: Sort) { x: A }
+        fn typed -> D(A := Nat) { D(x := 1) }
+        fn explicit -> D(Nat) { MkD(x := 1, A := Nat) }
+    ",
+    )
+    .unwrap();
+    for args in ["x := 1, x := 2", "x := 1, y := 2", "A := Unit, x := 1", "0, x := 2"] {
+        assert!(extend(&mut module, &format!("fn bad -> D(Nat) {{ MkD({args}) }}")).is_err());
+    }
+}
+
+#[test]
+fn generated_names_and_diagnostics() {
+    extend(
+        &mut Module::default(),
+        "
+        namespace M {
+            fn Concat(a, b: Nat) -> Nat { a }
+            fn Vec(A: Sort, n: Nat) -> Sort { A }
+            fn AnonCtor(x: Nat) -> Nat { x }
+            fn Same(x, y: Nat) -> Sort { x == y }
+            fn Not(P: Sort) -> Sort { P -> Empty }
+            namespace Inner {
+                fn v -> [Nat; 1] { ⟨3 ++ 4⟩ }
+                theorem equal: v ≈ 3 { Refl() }
+                fn negate(p: ¬Empty) -> Empty -> Empty { p }
+            }
+        }
+        fn local(Concat: Nat -> Nat -> Nat) -> Nat { 1 ++ 2 }
+    ",
+    )
+    .unwrap();
+    for (expr, head, form) in [
+        ("0 ++ 1", "Concat", "++"),
+        ("[Nat; 1]", "Vec", "[T; n]"),
+        ("⟨0⟩", "AnonCtor", "⟨…⟩"),
+        ("0 ≈ 1", "Same", "≈"),
+        ("¬Empty", "Not", "¬"),
+    ] {
+        let src = format!("fn f -> Nat {{ {expr} }}");
+        let err = extend(&mut Module::default(), &src).unwrap_err();
+        assert!(err.contains(head) && err.contains(form), "{err}");
+    }
+}
+
+#[test]
+fn structural_calls_require_a_child_and_fixed_prefix() {
+    let mut module = Module::default();
+    extend(&mut module, "inductive Chain { End, Link(tail: Chain) }").unwrap();
+    for args in ["n, xs", "Succ(n), tail", "tail"] {
+        let src = format!(
+            "fn first(n: Nat, xs: Chain) -> Nat {{
+            match xs {{ End => n, Link(tail) => first({args}) }}
+        }}"
+        );
+        assert!(extend(&mut module, &src).is_err());
+    }
+    extend(
+        &mut module,
+        "
+        fn first(n: Nat, xs: Chain) -> Nat {
+            match xs { End => n, Link(tail) => first(n, tail) }
+        }
+        theorem computed: first(3, Link(Link(End))) = 3 {
+            let x := 3;
+            have proof: x = 3 := Refl();
+            proof
+        }
+    ",
+    )
+    .unwrap();
+}
+
+#[test]
+fn failed_default_leaves_checked_prefix_and_restores_namespace() {
+    let mut module = Module::default();
+    let src = "namespace N {
+        fn seed -> Nat { 7 }
+        struct Bad(h: 0 = 1 := Refl()) { n: Nat }
+    }";
+    assert!(extend(&mut module, src).is_err());
+    assert_eq!(module.len(), 1);
+    extend(
+        &mut module,
+        "
+        fn seed -> Nat { 9 }
+        namespace N { struct Bad(n: Nat := seed) { value: Nat } }
+        fn item -> N::Bad() { N::MkBad(n := 7, value := 0) }
+    ",
+    )
+    .unwrap();
+}

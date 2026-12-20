@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, monomorphic elaboration experiment.
 mod bridge;
+mod defaults;
+mod surface;
+mod primitive;
 mod conversion;
 mod instance;
 mod levels;
@@ -83,10 +86,23 @@ impl Names {
     }
 }
 
+#[derive(Default)]
+struct Scratch {
+    arena: Arena,
+    ctx: Vec<(Option<SymId>, E)>,
+    memo: Vec<Option<k1_arena::ExprId>>,
+}
+
 pub struct Module {
+    scratch: Option<Box<Scratch>>,
     db: k1_arena::Arena,
     nat: k1_arena::ExprId,
+    rec_levels: Vec<(u32, u64)>,
     names: Names,
+    scope: String,
+    defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
+    // Sorted (first constructor, family) ranges for named calls.
+    constructors: Vec<(u32, u32)>,
     modes: HashMap<u32, Vec<Mode>>,
     // Higher constant Sort inputs in allocation order (level ID, value).
     // Generated recursor levels may leave gaps in the kernel ID space.
@@ -107,10 +123,15 @@ impl Default for Module {
             db.intern_level(&k::LevelExpr::constant(i)).unwrap();
         }
         Self {
+            scratch: None,
             // Share the common Nat leaf across declarations and checkpoints.
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
+            rec_levels: vec![],
             db,
             names: Names::default(),
+            scope: String::new(),
+            defaults: HashMap::new(),
+            constructors: vec![],
             modes: HashMap::new(),
             levels: vec![],
             count: 0,
@@ -148,6 +169,10 @@ impl Module {
             },
         }
     }
+    fn restore_levels(&mut self, (sorts, recs): (usize, usize)) {
+        self.levels.truncate(sorts);
+        self.rec_levels.truncate(recs);
+    }
     fn register(&mut self, name: &str, id: u32, modes: Vec<Mode>) {
         self.names.insert(name, id);
         if !modes.is_empty() {
@@ -156,28 +181,48 @@ impl Module {
     }
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> Result<()> {
         ensure(ast.errors.is_empty(), "parse error")?;
-        ensure(ast.defaults.is_empty(), "parameter defaults are unsupported")?;
-        if ast.roots.len() > 1 {
-            self.names.short.reserve(ast.roots.len());
+        // Reuse small working sets across incremental edits and namespace
+        // boundaries. No scratch ID is visible after the next reset.
+        let mut scratch = self.scratch.take().unwrap_or_default();
+        let result = self.items(ast, &ast.roots, &mut accept, &mut scratch);
+        if scratch.arena.small() && scratch.memo.capacity() <= 1024 {
+            self.scratch = Some(scratch);
         }
-        let mut arena = Arena::default();
-        let mut ctx = vec![];
-        let mut memo = Vec::with_capacity(16);
-        for &root in &ast.roots {
+        result
+    }
+
+    fn items(
+        &mut self, ast: &s::Ast<'_>, roots: &[s::DeclId],
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        if roots.len() > 1 {
+            self.names.short.reserve(roots.len());
+        }
+        for &root in roots {
+            let item = &ast[root].kind.item;
+            if let Item::Namespace(n, children) = item {
+                let start = self.scope.len();
+                self.scope.push_str(ast[n.kind]);
+                self.scope.push_str("::");
+                let result = self.items(ast, children, accept, scratch);
+                self.scope.truncate(start);
+                result?;
+                continue;
+            }
+            let Scratch { arena, ctx, memo } = scratch;
             arena.reset();
             ctx.clear();
             memo.clear();
-            let item = &ast[root].kind.item;
             if matches!(
                 item,
                 Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
             ) {
                 ensure(!ast[root].kind.instance, "instance block")?;
-                let levels = self.levels.len();
+                let levels = (self.levels.len(), self.rec_levels.len());
                 let cp = self.db.checkpoint();
-                let block = self.block(ast, item, &mut arena, &mut ctx).inspect_err(|_| {
+                let block = self.block(ast, item, arena, ctx).inspect_err(|_| {
                     self.db.rewind(cp).expect("unpublished block");
-                    self.levels.truncate(levels);
+                    self.restore_levels(levels);
                 })?;
                 accept(block);
                 continue;
@@ -187,21 +232,34 @@ impl Module {
                 Item::Axiom(h, t) => (h, *t, None),
                 _ => return Err("unsupported declaration"),
             };
-            let name = ast[h.name.kind];
-            ensure(self.names.get(name).is_none(), "duplicate global")?;
+            let name = self.qualified(ast[h.name.kind]);
+            ensure(self.names.get(&name).is_none(), "duplicate global")?;
             ensure(h.universes.is_empty(), "unsupported header")?;
             let mut el = Elab {
                 ast,
                 module: self,
-                a: &mut arena,
-                ctx: &mut ctx,
+                function: None,
+                children: vec![],
+                a: arena,
+                ctx,
                 lets: vec![],
                 pending: vec![],
                 locals: vec![],
             };
-            el.params(&h.params, 0)?;
+            let defaults = el.header(h)?;
             let (mut ty, _) = el.ty(t, 0)?;
             let instance = ast[root].kind.instance;
+            // Only a direct match body can use its minors as the
+            // function's recursive results. Nested computations cannot.
+            if let Some(body) = b {
+                let tail = match &ast[body].kind {
+                    X::Block(ss, Some(x)) if ss.is_empty() => *x,
+                    _ => body,
+                };
+                if let X::Match(scrutinee, ..) = ast[tail].kind {
+                    el.function = Some((h, scrutinee));
+                }
+            }
             let mut body = b.map(|i| el.check(i, ty, 0)).transpose()?;
             el.resolve()?;
             let key = if instance {
@@ -223,15 +281,18 @@ impl Module {
             arena.finish()?;
             let ty = arena.zonk(ty)?;
             let body = body.map(|x| arena.zonk(x)).transpose()?;
-            let levels = self.levels.len();
+            let levels = (self.levels.len(), self.rec_levels.len());
             let cp = self.db.checkpoint();
-            let mut export = |x| arena.export(self, x, &mut memo, 0);
-            let inputs = export(ty).and_then(|t| Ok((t, body.map(export).transpose()?)));
-            let (ty, body) = match inputs {
+            let inputs = (|| {
+                let defaults = self.export_defaults(ast, h, arena, defaults, memo)?;
+                let mut export = |x| arena.export(self, x, memo, 0);
+                Ok((export(ty)?, body.map(export).transpose()?, defaults))
+            })();
+            let (ty, body, defaults) = match inputs {
                 Ok(pair) => pair,
                 Err(e) => {
                     self.db.rewind(cp).expect("unpublished inputs");
-                    self.levels.truncate(levels);
+                    self.restore_levels(levels);
                     return Err(e);
                 }
             };
@@ -241,7 +302,7 @@ impl Module {
                 None => Decl::Axiom(ty),
             };
             let id = self.db.add_checked(cp, 0, decl, GAS).map_err(|_| {
-                self.levels.truncate(levels);
+                self.restore_levels(levels);
                 "K1 rejected declaration"
             })?;
             self.count = id as usize + 1;
@@ -258,7 +319,8 @@ impl Module {
             if let Some(key) = key {
                 self.instances.insert(key, id, modes.clone())
             }
-            self.register(name, id, modes);
+            self.register(&name, id, modes);
+            if !defaults.is_empty() { self.defaults.insert(id, defaults); }
             accept(Checked::Term(decl));
         }
         Ok(())
@@ -268,6 +330,8 @@ impl Module {
 struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
+    function: Option<(&'a s::Header, Index)>,
+    children: Vec<(usize, usize)>,
     a: &'b mut Arena,
     lets: Vec<(SymId, usize, E, E)>,
     pending: Vec<instance::Goal>,
@@ -315,6 +379,28 @@ impl Elab<'_, '_> {
                 };
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
+            }
+            X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..)) || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None))) => {
+                let start = self.ctx.len();
+                let mut goal = t;
+                for p in ps {
+                    let head = self.a.whnf(self.module, goal, d)?;
+                    let Pi(dom, cod) = self.a.get(head) else { return Err("expected function") };
+                    ensure(!self.ctx[start..].iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
+                    if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
+                        ensure(self.ctx.len() < 63 && p.kind.mode == Mode::Explicit, "bad parameter")?;
+                        self.ctx.push((Some(p.kind.name.kind), dom));
+                    } else {
+                        self.params(std::slice::from_ref(p), d)?;
+                        self.a.attempt(self.module, self.ctx.last().unwrap().1, dom, true)?;
+                    }
+                    goal = cod;
+                }
+                let mut x = self.check(*body, goal, d + 1)?;
+                for &(_, dom) in self.ctx[start..].iter().rev() { x = self.a.put(Lam(dom, x))?; }
+                self.ctx.truncate(start);
+                self.locals.retain(|&i| i < start);
+                return Ok(x);
             }
             X::Corec {
                 target,
@@ -388,7 +474,8 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         let t = self.a.whnf(self.module, t, d)?;
         match self.a.get(t) {
-            Nat => Ok(0),
+            Nat | Empty | Unit => Ok(0),
+            Squash(a) => self.carrier_level(a, d + 1),
             Sort(l) => self.a.levels.add(l, 1),
             Id(a, ..) => self.carrier_level(a, d + 1),
             Pi(a, b) => {
@@ -450,8 +537,8 @@ impl Elab<'_, '_> {
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases(*x, arms, *motive, None, d);
             }
-            X::Project(x, f) => return self.project(*x, self.ast[f.kind], d),
-            X::Sort(None) => (Sort(0), Sort(1)),
+            X::Project(..) | X::Generic(..) => return self.call(i, &[], false, d),
+            X::InferredSort | X::Sort(None) => (Sort(0), Sort(1)),
             X::Sort(Some(i)) => {
                 let l = self.level(*i, d)?;
                 (Sort(l), Sort(self.a.levels.add(l, 1)?))
@@ -475,8 +562,8 @@ impl Elab<'_, '_> {
                 self.ctx.truncate(n);
                 return Ok((x, t));
             }
-            X::Path(_) => return self.call(i, &[], d),
-            X::Call(h, args) => return self.call(*h, args, d),
+            X::Path(_) => return self.call(i, &[], false, d),
+            X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression"),
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
@@ -493,99 +580,5 @@ impl Elab<'_, '_> {
     fn local(&self, sym: SymId) -> Option<(usize, E)> {
         self.ctx.iter().rev().enumerate()
             .find_map(|(i, &(name, ty))| (name == Some(sym)).then_some((i, ty)))
-    }
-    fn call(&mut self, h: Index, args: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
-        ensure(
-            args.iter().all(|a| a.kind.name.is_none()),
-            "positional arguments only",
-        )?;
-        let (mut x, mut t, modes) = if let X::Path(p) = &self.ast[h].kind {
-            let name = self.name(h).ok_or("expected simple path")?;
-            let sym = p[0].kind;
-            let local = self.local(sym);
-            if let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == sym)
-                && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
-            {
-                let lift = (self.ctx.len() - depth) as u32;
-                (self.a.shift(v, lift)?, self.a.shift(ty, lift)?, &[][..])
-            } else if let Some((i, a)) = local {
-                (
-                    self.a.put(Var(i as u32))?,
-                    self.a.shift(a, i as u32 + 1)?,
-                    &[][..],
-                )
-            } else if let Some(id) = self.module.names.get(name) {
-                let ty = self
-                    .module
-                    .db
-                    .decl_type(*id)
-                    .map_err(|_| "invalid global")?;
-                (
-                    self.a.put(Global(*id))?,
-                    self.a.import(self.module, ty, 0)?,
-                    self.module.modes.get(id).map_or(&[][..], Vec::as_slice),
-                )
-            } else {
-                let (x, t) = match (name, args) {
-                    ("Nat", []) => (Nat, Sort(0)),
-                    ("Zero", []) => (Zero, Nat),
-                    ("Succ", [a]) => {
-                        let n = self.a.put(Nat)?;
-                        (Succ(self.check(a.kind.value, n, d)?), Nat)
-                    }
-                    ("Id", [a, b, c]) => {
-                        return self.identity(Some(a.kind.value), b.kind.value, c.kind.value, d);
-                    }
-                    ("Refl", [a]) => {
-                        let (x, t) = self.infer(a.kind.value, d)?;
-                        (Refl(t, x), Id(t, x, x))
-                    }
-                    ("Pi", [a]) => {
-                        let X::Lambda(ps, b) = &self.ast[a.kind.value].kind else {
-                            return Err("expected family");
-                        };
-                        let n = self.ctx.len();
-                        let l = self.params(ps, d)?;
-                        let (mut t, r) = self.ty(*b, d)?;
-                        for &(_, a) in self.ctx[n..].iter().rev() {
-                            t = self.a.put(Pi(a, t))?;
-                        }
-                        self.locals.retain(|&i| i < n);
-                        self.ctx.truncate(n);
-                        let level = self.a.levels.max(l, r)?;
-                        return Ok((t, self.a.put(Sort(level))?));
-                    }
-                    _ => return Err("unknown primitive or wrong arity"),
-                };
-                return Ok((self.a.put(x)?, self.a.put(t)?));
-            }
-        } else {
-            let (x, t) = self.infer(h, d)?;
-            (x, t, &[][..])
-        };
-        let mut args = args.iter();
-        for mode in modes
-            .iter()
-            .copied()
-            .chain(std::iter::repeat(Mode::Explicit))
-        {
-            if mode == Mode::Explicit && args.len() == 0 {
-                break;
-            }
-            let head = self.a.whnf(self.module, t, d)?;
-            let Pi(a, b) = self.a.get(head) else {
-                return Err("expected function");
-            };
-            let arg = if mode == Mode::Inst {
-                self.defer(a)?
-            } else if mode == Mode::Implicit {
-                self.a.fresh(self.ctx, a)?
-            } else {
-                self.check(args.next().unwrap().kind.value, a, d)?
-            };
-            x = self.a.put(App(x, arg))?;
-            t = self.a.sub(b, arg)?;
-        }
-        Ok((x, t))
     }
 }

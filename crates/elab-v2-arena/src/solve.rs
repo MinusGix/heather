@@ -16,9 +16,18 @@ pub(super) struct MetaId(u32);
 pub(super) enum Node {
     Var(u32),
     Global(u32),
-    Rec(u32),
+    Rec(u32, u32),
     Meta(MetaId),
     Sort(u32),
+    Empty,
+    Unit,
+    Triv,
+    Squash(ExprId),
+    UnsquashEmpty(ExprId),
+    MkSquash(ExprId, ExprId),
+    ElimEmpty(ExprId, ExprId),
+    J(ExprId, ExprId, ExprId),
+    ElimSquash(ExprId, ExprId, ExprId),
     Nat,
     Zero,
     Lit(u64),
@@ -34,11 +43,11 @@ pub(super) enum Node {
 impl Node {
     fn children(self) -> impl Iterator<Item = ExprId> {
         let (xs, n) = match self {
-            Succ(x) => ([x; 4], 1),
-            Pi(x, y) | Lam(x, y) | App(x, y) | Refl(x, y) => ([x, y, y, y], 2),
-            Id(x, y, z) => ([x, y, z, z], 3),
+            Squash(x) | UnsquashEmpty(x) | Succ(x) => ([x; 4], 1),
+            Pi(x, y) | Lam(x, y) | App(x, y) | MkSquash(x, y) | ElimEmpty(x, y) | Refl(x, y) => ([x, y, y, y], 2),
+            J(x, y, z) | ElimSquash(x, y, z) | Id(x, y, z) => ([x, y, z, z], 3),
             Elim(x, y, z, w) => ([x, y, z, w], 4),
-            Var(_) | Global(_) | Rec(_) | Meta(_) | Sort(_) | Nat | Zero | Lit(_) => {
+            Var(_) | Global(_) | Rec(..) | Meta(_) | Sort(_) | Empty | Unit | Triv | Nat | Zero | Lit(_) => {
                 ([ExprId(0); 4], 0)
             }
         };
@@ -108,6 +117,9 @@ impl Arena {
         self.slots.truncate(s);
         self.nodes.truncate(n);
         self.normal.clear();
+    }
+    pub fn small(&self) -> bool {
+        self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
@@ -195,7 +207,7 @@ impl Arena {
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) => Var(i - 1),
-                Op::Invert(xs) => Var(cut + xs.get(&(i - cut)).ok_or("scope escape")?),
+                Op::Invert(xs) => Var(cut + xs.lookup(i - cut).ok_or("scope escape")?),
                 Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
                     Some(j) => cut + j as u32,
                     None => i.checked_add(vars.len() as u32).ok_or("index overflow")?,
@@ -204,6 +216,12 @@ impl Arena {
             },
             Pi(a, b) => Pi(go(a, cut)?, go(b, cut + 1)?),
             Lam(a, b) => Lam(go(a, cut)?, go(b, cut + 1)?),
+            Squash(a) => Squash(go(a, cut)?),
+            UnsquashEmpty(a) => UnsquashEmpty(go(a, cut)?),
+            MkSquash(a, b) => MkSquash(go(a, cut)?, go(b, cut)?),
+            ElimEmpty(a, b) => ElimEmpty(go(a, cut)?, go(b, cut)?),
+            J(a, b, c) => J(go(a, cut)?, go(b, cut)?, go(c, cut)?),
+            ElimSquash(a, b, c) => ElimSquash(go(a, cut)?, go(b, cut)?, go(c, cut)?),
             Succ(a) => Succ(go(a, cut)?),
             App(a, b) => App(go(a, cut)?, go(b, cut)?),
             Refl(a, b) => Refl(go(a, cut)?, go(b, cut)?),
@@ -290,7 +308,7 @@ impl Arena {
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() {
+        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(_) | Lit(_) | Zero) {
             return Ok(x);
         }
         self.walk(x, 0, 0, Op::Zonk)
@@ -298,7 +316,7 @@ impl Arena {
 
     fn assign(&mut self, module: &Module, mut x: ExprId, rhs: ExprId) -> Result<bool> {
         // The outermost argument becomes de Bruijn index zero.
-        let mut vars = HashMap::new();
+        let mut vars = Inverse::default();
         let mut domains = std::mem::take(&mut self.domains);
         domains.clear();
         while let App(f, a) = self.get(x) {
@@ -306,7 +324,7 @@ impl Arena {
             let Var(i) = self.get(a) else {
                 return Ok(false);
             };
-            if vars.insert(i, vars.len() as u32).is_some() {
+            if !vars.push(i) {
                 return Ok(false);
             }
             x = f;
@@ -315,7 +333,7 @@ impl Arena {
             return Ok(false);
         };
         let mut ty = self.slots[m.0 as usize].ty;
-        for _ in 0..vars.len() {
+        for _ in 0..vars.len {
             let t = self.whnf(module, ty, 0)?;
             let Pi(a, b) = self.get(t) else {
                 return Err("meta arity");
@@ -490,6 +508,8 @@ impl Arena {
             (Pi(a, b), Pi(x, y))
             | (Lam(a, b), Lam(x, y))
             | (App(a, b), App(x, y))
+            | (MkSquash(a, b), MkSquash(x, y))
+            | (ElimEmpty(a, b), ElimEmpty(x, y))
             | (Refl(a, b), Refl(x, y)) => {
                 eq(a, x)?;
                 eq(b, y)
@@ -500,8 +520,12 @@ impl Arena {
                 eq(c, y)?;
                 eq(e, z)
             }
-            (Succ(a), Succ(x)) => eq(a, x),
-            (Id(a, b, c), Id(x, y, z)) => {
+            (Squash(a), Squash(x))
+            | (UnsquashEmpty(a), UnsquashEmpty(x))
+            | (Succ(a), Succ(x)) => eq(a, x),
+            (J(a, b, c), J(x, y, z))
+            | (ElimSquash(a, b, c), ElimSquash(x, y, z))
+            | (Id(a, b, c), Id(x, y, z)) => {
                 eq(a, x)?;
                 eq(b, y)?;
                 eq(c, z)
@@ -512,11 +536,35 @@ impl Arena {
     }
 }
 
+// Fresh holes applied to their creation context have the identity
+// permutation. Allocate a map only when an argument actually moves.
+#[derive(Default)]
+struct Inverse {
+    len: u32,
+    moved: Option<HashMap<u32, u32>>,
+}
+impl Inverse {
+    fn push(&mut self, index: u32) -> bool {
+        if index != self.len || self.moved.is_some() {
+            let map = self.moved.get_or_insert_with(|| (0..self.len).map(|i| (i, i)).collect());
+            if map.insert(index, self.len).is_some() { return false }
+        }
+        self.len += 1;
+        true
+    }
+    fn lookup(&self, index: u32) -> Option<u32> {
+        match &self.moved {
+            Some(map) => map.get(&index).copied(),
+            None => (index < self.len).then_some(index),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
-    Invert(&'a HashMap<u32, u32>),
+    Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),
     Zonk,
 }

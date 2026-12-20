@@ -1,0 +1,291 @@
+//! Resolve heads before arranging arguments. Constructor fields start after
+//! the entire uniform prefix, including ordinary value parameters.
+use super::*;
+use std::borrow::Cow;
+
+impl Module {
+    pub(super) fn qualified<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
+    }
+
+    fn lookup(&self, name: &str) -> Option<u32> {
+        let mut scope = self.scope.as_str();
+        while let Some(parent) = scope.strip_suffix("::") {
+            if let Some(id) = self.names.get(&format!("{scope}{name}")) {
+                return Some(*id);
+            }
+            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+        }
+        self.names.get(name).copied()
+    }
+}
+
+impl Elab<'_, '_> {
+    fn global(&mut self, id: u32) -> Result<(E, E)> {
+        let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
+        Ok((self.a.put(Global(id))?, self.a.import(self.module, ty, 0)?))
+    }
+
+    pub(super) fn call(
+        &mut self,
+        h: Index,
+        args: &[s::Node<s::Arg>],
+        call: bool,
+        d: usize,
+    ) -> Result<(E, E)> {
+        let (h, types) = match &self.ast[h].kind {
+            X::Generic(f, types, _) => (*f, types.as_slice()),
+            _ => (h, &[][..]),
+        };
+        let mut receiver = None;
+        let mut global = None;
+        let named = args.iter().any(|a| a.kind.name.is_some());
+        let (mut x, mut t) = match &self.ast[h].kind {
+            X::Project(obj, f) => {
+                let (v, ty) = self.infer(*obj, d)?;
+                let ty = self.a.whnf(self.module, ty, d)?;
+                let field = self.ast[f.kind];
+                let owner = match self.a.head_args(ty).0 {
+                    Global(id) => {
+                        let family = self.module.families.get(&id).ok_or("unknown receiver")?;
+                        if family.projections.iter().any(|s| s == field) {
+                            let (x, t) = self.project(v, ty, field)?;
+                            return self.positional(x, t, args, types, d);
+                        }
+                        family.owner.as_str()
+                    }
+                    Nat => "Nat",
+                    Squash(_) => "Squash",
+                    _ => return Err("unknown observation or method"),
+                };
+                let key = format!("{owner}::{field}");
+                let id = self.module.names.get(&key).copied().ok_or("unknown observation or method")?;
+                receiver = Some((v, ty));
+                global = Some(id);
+                self.global(id)?
+            }
+            X::Path(p) => {
+                let sym = p[0].kind;
+                let name = if p.len() == 1 {
+                    Cow::Borrowed(self.ast[sym])
+                } else {
+                    Cow::Owned(p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))
+                };
+                let local = if p.len() == 1 { self.local(sym) } else { None };
+                if p.len() == 1
+                    && let Some(&(_, depth, v, ty)) = self.lets.iter().rev().find(|l| l.0 == sym)
+                    && local.is_none_or(|(i, _)| self.ctx.len() - i <= depth)
+                {
+                    let lift = (self.ctx.len() - depth) as u32;
+                    (self.a.shift(v, lift)?, self.a.shift(ty, lift)?)
+                } else if let Some((i, ty)) = local {
+                    (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?)
+                } else if p.len() == 1
+                    && let Some((header, _)) = self.function
+                    && header.name.kind == sym
+                    && !self.children.is_empty()
+                {
+                    return self.recursive_call(header, args, types, named, d);
+                } else if let Some(mut id) = self.module.lookup(&name) {
+                    if named
+                        && let Some(f) = self.module.families.get(&id)
+                        && args.iter().filter_map(|a| a.kind.name).any(|n| {
+                            let key = self.ast[n.kind];
+                            f.projections.iter().any(|s| s == key) && !f.params.iter().any(|s| s == key)
+                        })
+                    {
+                        id = f.constructor()?;
+                    }
+                    global = Some(id);
+                    self.global(id)?
+                } else {
+                    ensure(!named && types.is_empty(), "unexpected primitive arguments")?;
+                    return self.primitive(&name, args, d);
+                }
+            }
+            _ => self.infer(h, d)?,
+        };
+        let Some(id) = global else { return self.positional(x, t, args, types, d) };
+        let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let defaults =
+            if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };
+        if !named && defaults.is_none() && receiver.is_none() && types.is_empty() {
+            let mut inputs = args.iter();
+            let mut modes = modes;
+            // For (implicit A : Sort, x : A), a synthesizing argument
+            // supplies A directly. K1 still checks the universe of A.
+            if modes.starts_with(&[Mode::Implicit, Mode::Explicit])
+                && let Some(first) = args.first()
+                && matches!(self.ast[first.kind.value].kind, X::Path(_) | X::Nat(_) | X::Call(..))
+                && let Pi(sort, body) = self.a.get(t)
+                && self.a.get(sort) == Sort(0)
+                && let Pi(dom, _) = self.a.get(body)
+                && self.a.get(dom) == Var(0)
+                && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.name(*h) == Some("Refl"))
+            {
+                let (v, ty) = self.infer(first.kind.value, d)?;
+                x = self.a.apply(x, &[ty, v])?;
+                let tail = self.a.sub(body, ty)?;
+                let Pi(_, cod) = self.a.get(tail) else { return Err("expected function") };
+                t = self.a.sub(cod, v)?;
+                inputs.next();
+                modes = &modes[2..];
+            }
+            for &mode in modes {
+                let head = self.a.whnf(self.module, t, d)?;
+                let Pi(a, b) = self.a.get(head) else { return Err("expected function") };
+                let arg = match mode {
+                    Mode::Implicit => self.a.fresh(self.ctx, a)?,
+                    Mode::Inst => self.defer(a)?,
+                    _ => {
+                        let Some(arg) = inputs.next() else { return Ok((x, t)) };
+                        self.check(arg.kind.value, a, d)?
+                    }
+                };
+                x = self.a.put(App(x, arg))?;
+                t = self.a.sub(b, arg)?;
+            }
+            return self.positional(x, t, inputs.as_slice(), &[], d);
+        }
+        self.arrange(id, (x, t), receiver, (types, args), defaults.map(Vec::as_slice), d)
+    }
+
+    fn recursive_call(
+        &mut self,
+        header: &s::Header,
+        args: &[s::Node<s::Arg>],
+        types: &[s::Node<s::Arg>],
+        named: bool,
+        d: usize,
+    ) -> Result<(E, E)> {
+        ensure(!named && types.is_empty(), "expected positional recursive call")?;
+        let mut inputs = args.iter();
+        let mut child = None;
+        for (i, param) in header.params.iter().enumerate() {
+            if param.kind.mode != Mode::Explicit {
+                continue;
+            }
+            let input = inputs.next().ok_or("missing recursive argument")?;
+            let (term, _) = self.infer(input.kind.value, d)?;
+            let Var(index) = self.a.get(term) else { return Err("expected structural argument") };
+            let pos = self.ctx.len() - 1 - index as usize;
+            if i + 1 == header.params.len() {
+                child = Some(pos)
+            } else {
+                ensure(pos == i, "changed recursive parameter")?
+            }
+        }
+        ensure(inputs.next().is_none(), "extra recursive argument")?;
+        let (_, ih) =
+            self.children.iter().find(|&&(pos, _)| Some(pos) == child).ok_or("expected recursive child")?;
+        let offset = (self.ctx.len() - ih) as u32;
+        Ok((self.a.put(Var(offset - 1))?, self.a.shift(self.ctx[*ih].1, offset)?))
+    }
+
+    fn arrange(
+        &mut self,
+        id: u32,
+        (mut x, mut t): (E, E),
+        mut receiver: Option<(E, E)>,
+        (types, args): (&[s::Node<s::Arg>], &[s::Node<s::Arg>]),
+        defaults: Option<&[defaults::DefaultArg]>,
+        d: usize,
+    ) -> Result<(E, E)> {
+        let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let named = args.iter().any(|a| a.kind.name.is_some());
+        let mut supplied = Vec::new();
+        if named {
+            let ranges = &self.module.constructors;
+            let end = ranges.partition_point(|&(first, _)| first <= id);
+            let owner = ranges[..end].last().map(|&(_, family)| &self.module.families[&family]);
+            let family = self.module.families.get(&id);
+            let mut seen = false;
+            for arg in args {
+                let Some(name) = arg.kind.name else {
+                    ensure(!seen, "positional argument after named argument")?;
+                    continue;
+                };
+                seen = true;
+                let name = self.ast[name.kind];
+                let pos = if let Some(f) = family {
+                    f.params.iter().position(|s| s == name)
+                } else {
+                    defaults
+                        .and_then(|ps| ps.iter().position(|p| p.name == name))
+                        .or_else(|| owner.and_then(|f| f.argument(id, name)))
+                }
+                .ok_or("unknown named argument")?;
+                ensure(pos >= types.len() && !supplied.iter().any(|&(i, _)| i == pos), "duplicate argument")?;
+                supplied.push((pos, arg.kind.value));
+            }
+        }
+        let mut prefix = vec![];
+        let mut args = args.iter().take_while(|a| a.kind.name.is_none()).peekable();
+        for i in 0.. {
+            let mode = modes.get(i).copied().unwrap_or(Mode::Explicit);
+            let value = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.value);
+            let input = if let Some(a) = types.get(i) {
+                Some(a.kind.value)
+            } else if let Some(j) = supplied.iter().position(|&(pos, _)| pos == i) {
+                ensure(
+                    mode != Mode::Explicit || (args.peek().is_none() && receiver.is_none()),
+                    "duplicate argument",
+                )?;
+                Some(supplied.swap_remove(j).1)
+            } else {
+                None
+            };
+            if input.is_none()
+                && mode == Mode::Explicit
+                && receiver.is_none()
+                && args.peek().is_none()
+                && value.is_none()
+            {
+                break;
+            }
+            let head = self.a.whnf(self.module, t, d)?;
+            let Pi(a, b) = self.a.get(head) else { return Err("expected function") };
+            let arg = if let Some(input) = input {
+                self.check(input, a, d)?
+            } else if mode == Mode::Inst {
+                self.defer(a)?
+            } else if mode == Mode::Implicit {
+                self.a.fresh(self.ctx, a)?
+            } else if let Some((v, ty)) = receiver.take() {
+                self.a.attempt(self.module, ty, a, true)?;
+                v
+            } else if let Some(arg) = args.next() {
+                self.check(arg.kind.value, a, d)?
+            } else {
+                let default = self.a.import(self.module, value.ok_or("missing argument")?, d)?;
+                self.a.apply(default, &prefix)?
+            };
+            if defaults.is_some() {
+                prefix.push(arg)
+            }
+            x = self.a.put(App(x, arg))?;
+            t = self.a.sub(b, arg)?;
+        }
+        ensure(supplied.is_empty(), "unreachable named argument")?;
+        Ok((x, t))
+    }
+
+    fn positional(
+        &mut self,
+        mut x: E,
+        mut t: E,
+        args: &[s::Node<s::Arg>],
+        types: &[s::Node<s::Arg>],
+        d: usize,
+    ) -> Result<(E, E)> {
+        for arg in types.iter().chain(args) {
+            ensure(arg.kind.name.is_none(), "unexpected named argument")?;
+            let head = self.a.whnf(self.module, t, d)?;
+            let Pi(a, b) = self.a.get(head) else { return Err("expected function") };
+            let v = self.check(arg.kind.value, a, d)?;
+            x = self.a.put(App(x, v))?;
+            t = self.a.sub(b, v)?;
+        }
+        Ok((x, t))
+    }
+}

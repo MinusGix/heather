@@ -648,14 +648,15 @@ fn higher_order_assignment_unfolds_endo() {
 }
 
 #[test]
-fn unsupported_defaults_publish_nothing() {
+fn invalid_defaults_publish_nothing() {
     let mut m = Module::default();
     let before = m.arena().nodes().len();
     for src in ["fn bad(x: Nat := Nat) -> Nat { x }",
-                "axiom first: Nat; fn ok(x: Nat := 0) -> Nat { x }"] {
+                "fn bad(x: Nat := y, y: Nat := 0) -> Nat { x }",
+                "axiom bad(h: 0 == 1 := Refl()): Nat;"] {
         let ast = parse_file(src);
-        assert_eq!(m.extend_with(&ast, |_| panic!("published {src}")),
-                   Err("parameter defaults are unsupported"));
+        assert!(ast.errors.is_empty());
+        assert!(m.extend_with(&ast, |_| panic!("published {src}")).is_err());
         assert!(m.is_empty());
         assert_eq!(m.arena().nodes().len(), before);
     }
