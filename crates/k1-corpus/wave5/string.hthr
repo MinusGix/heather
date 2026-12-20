@@ -1,0 +1,59 @@
+import char;
+namespace List {
+    fn len<A>(xs: List<A>) -> Nat {
+        match xs {
+            Nil => 0,
+            Cons(_, t) with (ih) => Succ(ih),
+        }
+    }
+    fn append<A>(xs, ys: List<A>) -> List<A> {
+        match xs {
+            Nil => ys,
+            Cons(h, t) with (ih) => Cons(h, ih),
+        }
+    }
+}
+struct String {
+    chars: List<Char>,
+}
+fn append(s, t: String) -> String {
+    MkString(List::append(s.chars, t.chars))
+}
+fn string_len(s: String) -> Nat {
+    List::len(s.chars)
+}
+namespace String {
+    fn len(s: String) -> Nat {
+        string_len(s)
+    }
+}
+theorem chars_injective(s, t: String): s.chars == t.chars -> s == t {
+    match s {
+        MkString(xs) => match t {
+            MkString(ys) => |p: xs == ys| J(|zs: List<Char>, q: xs == zs| MkString(xs) == MkString(zs), Refl(), p),
+        },
+    }
+}
+theorem cong_chars(s, t: String, p: s == t): s.chars == t.chars {
+    by rw_then(p, Refl(t.chars))
+}
+theorem len_nil: string_len(MkString(Nil<Char>)) == 0 {
+    Refl()
+}
+theorem append_step(x, y, z: Nat, h: x == y + z): Succ(x) == Succ(y) + z {
+    by omega
+}
+theorem append_base(n: Nat): n == 0 + n {
+    by omega
+}
+namespace List {
+    theorem len_append<A>(xs, ys: List<A>): len(append(xs, ys)) == len(xs) + len(ys) {
+        match xs {
+            Nil => append_base(len(ys)),
+            Cons(x, t) with (ih) => append_step(len(append(t, ys)), len(t), len(ys), ih),
+        }
+    }
+}
+theorem len_append(s, t: String): string_len(append(s, t)) == string_len(s) + string_len(t) {
+    List::len_append(s.chars, t.chars)
+}

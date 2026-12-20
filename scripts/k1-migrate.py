@@ -24,7 +24,7 @@ NAME = re.compile(r"\s*([^\W\d]\w*)")
 INDUCTIVE_HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(?:\([^;{}]*\)\s*)?\{")
 HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(\(|\{)")
 BODY = re.compile(r"\s*\{")
-BARE_OMEGA = re.compile(r"\{\s*(omega)(?=\s*})|(?<![=!<>])=\s*(omega)(?=\s*;)")
+BARE_OMEGA = re.compile(r"[{;]\s*(omega)(?=\s*})|(?<![=!<>])=\s*(omega)(?=\s*;)")
 # Several contextual keywords are common parameter and field names.
 CONTEXT = {w: re.compile(r"\s*" + pattern) for w, pattern in {
     "have": r"\w+\s*(?::|=(?!>)|<-|←)",
@@ -195,11 +195,121 @@ def surface_edits(source, code):
         yield m.start(3), m.end(3), " }"
 
 
+# K1 omega reads local hypotheses from context. Only erase an explicit
+# selection of local names, never proof expressions or comments.
+OMEGA_LOCALS = re.compile(r"omega\(\s*[^\W\d]\w*(?:\s*,\s*[^\W\d]\w*)*\s*\)(?=\s*})")
+
+
+REWRITE_PUNCT = re.compile(r"[(){}\[\]⟨⟩,;]")
+REWRITE_OPEN = re.compile(r"\s*\(")
+REWRITE_LABEL = re.compile(r"\s*(in)\s*(:=)")
+
+
+def rewrite_edits(source, code, start, end):
+    """Lower a call or a statement whose continuation is the block suffix."""
+    opening = REWRITE_OPEN.match(code, end)
+    if not opening and not re.match(r"\s+[^\W\d]", code[end:end+80]):
+        return
+    first = opening.end() if opening else end
+    stack = []
+    commas = []
+    semi = None
+    for token in REWRITE_PUNCT.finditer(code, first):
+        ch = token[0]
+        if ch in CLOSE:
+            stack.append(CLOSE[ch])
+        elif ch in ",;":
+            if not stack and semi is None:
+                if ch == ",":
+                    commas.append(token.start())
+                elif opening:
+                    return
+                else:
+                    semi = token.start()
+        elif stack:
+            if stack.pop() != ch:
+                return
+        else:
+            close = token.start()
+            break
+    else:
+        return
+
+    edits = []
+    label = None
+    if opening:
+        if ch != ")" or not commas:
+            return
+        last = commas.pop()
+        # Legacy occurrences start at one. K1 attaches a zero-based
+        # occurrence to the rule. Do not guess for multiple rules or lists.
+        if re.match(r"\s*at\s*:=", code[last+1:close]):
+            at = re.fullmatch(r"\s*at\s*:=\s*([1-9][0-9]{0,8})\s*", source[last+1:close])
+            if len(commas) != 1 or not at:
+                return
+            edits.extend([(first, first, "("), (commas[0], commas[0], f", {int(at[1])-1})"),
+                          (last, close, "")])
+            close = last
+            last = commas.pop()
+        # Tactics take positional arguments only. Keep any intervening trivia.
+        label = REWRITE_LABEL.match(code, last+1)
+        if source[last+1:close].strip() == "refl":
+            edits.extend([(start, end, "by rw"), (last, close, "")])
+        else:
+            edits.append((start, start, "by "))
+            if label:
+                name_end = label.end(1)
+                if not source[name_end:label.start(2)].strip():
+                    name_end = label.start(2)
+                edits.append((label.start(1), name_end, ""))
+                stop = label.end(2)
+                while source[stop:stop+1] in (" ", "\t"):
+                    stop += 1
+                edits.append((label.start(2), stop, ""))
+    else:
+        if ch != "}" or semi is None:
+            return
+        last = semi
+        tail = source[semi+1:close]
+        end += int(source[end] == " ")
+        if not code[semi+1:close].strip() or tail.strip() == "refl":
+            # Legacy proofs can end immediately after the semicolon.
+            stop = semi + 1 + (len(tail.rstrip()) if tail.strip() == "refl" else 0)
+            edits.extend([(start, end, "by rw("), (semi, stop, ")")])
+        else:
+            edits.extend([(start, end, "by rewrite("), (semi, semi+1, ", {"),
+                          (close, close, "}) ")])
+
+    # Legacy "in" transports a hypothesis forward. A goal-directed tactic
+    # must undo the same steps in reverse order to reach the hypothesis.
+    if label and commas:
+        rules = []
+        left = first
+        for right in commas + [last]:
+            text = source[left:right].strip()
+            if re.fullmatch(r"\w+(?:\.\w+)*", text):
+                rules.append("-" + text)
+            elif match := re.fullmatch(r"sym\((\w+(?:\.\w+)*)\)", text):
+                rules.append(match[1])
+            else:
+                return  # Complex arguments can contain other edits or comments.
+            left = right + 1
+        edits.append((first, last, ", ".join(reversed(rules))))
+        return edits
+
+    # Reverse rules only, never a sym call in the continuation or a subterm.
+    for stop in commas + [last]:
+        rule = re.fullmatch(r"\s*(sym)\(\s*\w+(?:\.\w+)*\s*\)\s*", code[first:stop])
+        if rule:
+            edits.append((first + rule.start(1), first + rule.end(1), "" if label else "-"))
+        elif label:
+            edits.extend([(first, first, "-("), (stop, stop, ")")])
+        first = stop + 1
+    return edits
+
+
 def convert(source):
     code = TRIVIA.sub(mask, source)
-    # A single local equality followed by reflexivity is a closing rw.
-    # Restrict this to whole blocks and preserve trivia outside the call.
-    closing = re.compile(r"rewrite\([ \t]*([^\W\d]\w*)[ \t]*,[ \t]*refl[ \t]*\)(?=\s*})")
     edits = list(surface_edits(source, code))
     constructors = set()
     hits = defaultdict(set)
@@ -217,9 +327,15 @@ def convert(source):
         if i == tactic_pos:
             continue
         if word == "rewrite":
-            call = closing.match(source, i)
-            if call and code[:i].rstrip().endswith("{"):
-                edits.append((i, call.end(), f"by rw({call[1]})"))
+            if re.search(r"\b(?:fn|theorem|def|by\s*\{)\s*$", code[max(0, i-80):i]):
+                continue
+            rewrite = rewrite_edits(source, code, i, end)
+            if rewrite:
+                edits.extend(rewrite)
+                continue
+        if word == "omega" and (call := OMEGA_LOCALS.match(source, i)):
+            if code[:i].rstrip().endswith(("{", ";")):
+                edits.append((i, call.end(), "by omega"))
                 continue
         if i in bare:
             edits.append((i, i, "by "))
@@ -267,7 +383,7 @@ def convert(source):
             tactic = NAME.match(code, end)
             if tactic:
                 tactic_pos = tactic.start(1)
-                if tactic[1] == "omega" or (tactic[1] == "rw" and
+                if tactic[1] == "omega" or (tactic[1] in ("rw", "rw_then", "rewrite") and
                                              code[tactic.end():].lstrip().startswith("(")):
                     continue
                 word += " " + tactic[1]
@@ -355,6 +471,23 @@ def self_test():
         ("{ if a.same(b) { x } /* keep */ else { y } }",
          "{ match a.same(b) { True => x , /* keep */ False => y } }"),
         ("{ rewrite(p, refl) }", "{ by rw(p) }"),
+        ("{ rewrite(p, f(x, y), refl) }", "{ by rw(p, f(x, y)) }"),
+        ("{ rewrite(p, in := f(x, y)) }", "{ by rewrite(-(p), f(x, y)) }"),
+        ("{ rewrite(h, k, at := 2) }", "{ by rewrite((h, 1), k) }"),
+        ("{ rewrite(sym(h), refl, at := 1) }", "{ by rw((-(h), 0)) }"),
+        ("{ rewrite(p, sym(q), in := k) }", "{ by rewrite(q, -p, k) }"),
+        ("{ rewrite(sym(p), in := k) }", "{ by rewrite((p), k) }"),
+        ("{ rewrite p; }", "{ by rw(p) }"),
+        ("{ rewrite p; refl }", "{ by rw(p) }"),
+        ("{ rewrite f({ rewrite h; k }); z }", "{ by rewrite(f({ by rewrite(h, { k }) }), { z }) }"),
+        ("{ rewrite p; omega(h) }", "{ by rewrite(p, { by omega }) }"),
+        ("{ rewrite(p, q, h) }", "{ by rewrite(p, q, h) }"),
+        ("{ rewrite p; let x = f(); x }", "{ by rewrite(p, { let x := f(); x }) }"),
+        ("{ rewrite p; rewrite q; h }", "{ by rewrite(p, { by rewrite(q, { h }) }) }"),
+        ("{ rewrite(sym(h), sym(x.eq), sym(k)) }", "{ by rewrite(-(h), -(x.eq), sym(k)) }"),
+        ("{ rewrite sym(h); proof }", "{ by rewrite(-(h), { proof }) }"),
+        ("{ rewrite(p, /* keep */ in := k) }", "{ by rewrite(-(p), /* keep */ k) }"),
+        ("{ omega(h1, h2) }", "{ by omega }"),
         ("fn merge(self a, b: T) → T { a }", "fn merge(a, b: T) → T { a }"),
         ("fn Box::id<A>(self x: Box<A>) → Box<A> { x }",
          "namespace Box { fn id<A>(x: Box<A>) → Box<A> { x } }"),
@@ -394,10 +527,13 @@ def self_test():
     expected.update({"by " + t: {8} for t in tactics if t != "omega"})
     assert convert(sample)[1] == expected
     assert convert("theorem t: T = omega;")[:2] == ("theorem t: T { by omega }", {})
-    assert convert("{ omega(h) }")[:2] == ("{ omega(h) }", {"omega": {1}})
+    assert convert("{ omega(h) }")[:2] == ("{ by omega }", {})
+    assert convert("{ omega(f(h)) }")[1] == {"omega": {1}}
     assert convert("record R(s: S(a) { x: T }")[1] == {"complex record": {1}}
     assert convert("{ rewrite(p, refl) }")[1] == {}
-    assert convert("{ rewrite(p, q, refl) }")[1] == {"rewrite": {1}}
+    assert convert("{ by rw_then(p, q, h) }")[1] == {}
+    assert convert("{ rewrite(p, k, at := [1, 3]) }")[1] == {"rewrite": {1}}
+    assert convert("{ rewrite p }")[1] == {"rewrite": {1}}
     print("self-test passed")
 
 

@@ -1,0 +1,16 @@
+import support;
+theorem hg_refl<A>(x: A): x == x {
+    Refl()
+}
+theorem hg_congr<A, B>(f, g: A -> B, a, b: A, hf: f == g, ha: a == b): f(a) == g(b) {
+    by rewrite(hf, ha, hg_refl(g(b)))
+}
+theorem hg_congr_arg<A, B>(f: A -> B, a, b: A, ha: a == b): f(a) == f(b) {
+    by rw_then(ha, hg_refl(f(b)))
+}
+theorem hg_congr_fun<A, B>(f, g: A -> B, a: A, hf: f == g): f(a) == g(a) {
+    by rewrite(hf, Refl(g(a)))
+}
+theorem hg_same_true(a, b: Nat, h: a == b): Nat::same(a, b) == True {
+    by rewrite(h, Nat::same_self(b))
+}

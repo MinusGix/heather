@@ -1,6 +1,6 @@
 # Legacy Heather to K1 migration yield
 
-After the C0 parser sweep on base `b2f3d6255`, **631 of 1,816 files (34.7%)** have no detected surface blocker. Start with the four import-free modules in wave 1. Only those four can be scheduled without first arranging dependencies.
+On `a5b00558b` with the Wave 5 converter, **881 of 1,816 files (48.5%)** have no detected surface blocker. All 74 C0 files parse and format. See [Wave 5](#wave-5-rewrite-continuations) for checked slices and whole-file results.
 
 ## Reproduce
 
@@ -310,7 +310,7 @@ each other, lowers assignments and variables, exercises both rotations,
 and tests watch registration and requeueing. The compiler slices construct
 IR. They do not establish native execution or compiler soundness.
 
-### Cumulative checked coverage
+### Cumulative checked coverage through Wave 5
 
 Count each library source once, at its first passing fixture. This keeps
 the larger Wave 1 Logic port and excludes later repeats, including Galois
@@ -323,10 +323,11 @@ Wave 3. LOC includes comments, blanks and local helpers in each port.
 | Wave 2 | 13 | 847 | 164 | 68 | 0 |
 | Wave 3 | 2 | 52 | 12 | 0 | 0 |
 | Wave 4 | 21 | 1,705 | 247 | 25 | 0 |
-| **Distinct library sources** | **43** | **3,196** | **522** | **155** | **0** |
+| Wave 5 | 13 | 412 | 99 | 65 | 0 |
+| **Distinct library sources** | **56** | **3,608** | **621** | **220** | **0** |
 
 Counting every fixture, including repeated ports, support and entry files,
-gives 59 files, 4,082 LOC, 702 declarations and 233 theorems. Both counts
+gives 74 files, 4,572 LOC, 812 declarations and 301 theorems. Both counts
 exclude Rust-only examples and generated declarations.
 
 ### Wave 4 project
@@ -452,20 +453,161 @@ Transfer, Galois and Footprint Frame need logic. Formal Topology hit
 the reserved name `inductive`. Incremental CC stopped at record update
 syntax, replaced with explicit construction in its port.
 
+## Wave 5 rewrite continuations
+
+The base is `a5b00558b`, including DZ `99382f35c` and EA `f60e37c38`.
+The unmodified scanner still reported 63/74 clean C0 and 87/423 clean std.
+Twelve of the thirteen sources below had rewrite diagnostics on that base.
+String is an additional consumer of Char. Its single closing rewrite already
+converted. These are checked slices, with helpers included in the counts.
+Whole-file measurements follow separately.
+
+| Source under lib (omit .hthr) | LOC | Decls | Thms | rewrite | rw_then | omega | Checked portion |
+|---|---:|---:|---:|---:|---:|---:|---|
+| c0/k0_domain_tok | 35 | 5 | 4 | 2 | 1 | 6 | Chain monotonicity by induction, generalized over the domain, reflexivity and transitivity |
+| std/algo/regalloc | 48 | 10 | 4 | 1 | 1 | 0 | Live ranges, maximum endpoint extraction and both cons equations |
+| std/data/robin_hood | 39 | 8 | 4 | 2 | 0 | 0 | Nested option lookup and key projection for occupied and empty slots |
+| std/relation/relation | 20 | 6 | 4 | 2 | 0 | 0 | Composition via EA’s `∃`, both directions of both identity laws |
+| std/tactic/bitblast | 13 | 4 | 4 | 3 | 1 | 0 | Layout congruence, equality reflection and Boolean conjunction |
+| std/tactic/bitvec_omega | 28 | 8 | 8 | 4 | 1 | 7 | Cancellation, extension, bounds and sign addition |
+| std/tactic/cdcl_replay_complete | 8 | 2 | 2 | 0 | 1 | 3 | Case and head fuel inequalities |
+| std/tactic/hgrind_core | 16 | 5 | 5 | 3 | 1 | 0 | Reflexivity, function and argument congruence and Nat comparison |
+| std/tactic/omega | 29 | 6 | 4 | 3 | 1 | 0 | Truncating dot product and certificate transport generalized over arithmetic operations and order |
+| std/tactic/solver_auto_path | 19 | 6 | 6 | 4 | 2 | 0 | Six short-circuit and negation rules |
+| std/text/char | 33 | 9 | 2 | 1 | 0 | 0 | Scalar bounds and surrogate exclusion as inequalities, code projection and tests |
+| std/text/regex/longest | 65 | 17 | 11 | 1 | 1 | 2 | DFA longest scan, initialization, step equations and best-length bounds |
+| std/text/string | 59 | 13 | 7 | 0 | 1 | 2 | Projection, injectivity, append and length |
+| **New sources** | **412** | **99** | **65** | **26** | **11** | **20** | |
+| support | 63 | 10 | 2 | 0 | 0 | 1 | Boolean operations, lists, options, pairs, Nat comparison and arithmetic |
+| entry | 15 | 1 | 1 | 0 | 0 | 0 | Use HGrind reflection to prove a solver path equation |
+| **Project** | **490** | **110** | **68** | **26** | **11** | **21** | **0 axioms, 0 sorry** |
+
+Counts are tactic invocations, including multi-rule calls once. The Rust
+test pins the loader order, canonical formatting and counts. It rejects
+source and emitted axioms and checks every replayed environment entry.
+The shared project emitted 167 declarations including 57 arithmetic
+declarations. Replay produced 199 environment entries including generated
+names. All 15 files passed individual check, replay and format checks.
+With test binaries prebuilt, 27 corpus tests passed under the limits below.
+Clippy passed with warnings denied.
+
+```sh
+cargo build -p heather-k1-cli
+w=crates/k1-corpus/wave5
+k=target/debug/heather-k1
+for f in "$w"/*.hthr; do
+    "$k" fmt "$f" --check || exit 1
+    "$k" check --root "$w" "$f" --wire-out /tmp/wave5.k1w || exit 1
+    "$k" replay /tmp/wave5.k1w || exit 1
+done
+cargo test -p heather-k1-corpus --no-run
+(ulimit -v 8388608 -t 120 -c 0 && cargo test -p heather-k1-corpus -- --test-threads=4)
+cargo clippy -p heather-k1-corpus --all-targets -- -D warnings
+python3 - <<'PY'
+from pathlib import Path
+import runpy
+convert = runpy.run_path('scripts/k1-migrate.py')['convert']
+files = list(Path('lib').rglob('*.hthr'))
+for path in files:
+    out = convert(path.read_bytes().decode())[0]
+    assert convert(out)[0] == out, path
+print(len(files))
+PY
+```
+
+### What still needs work
+
+* **Tactic dispatch and inference.** A bare `rewrite(h, k)` parsed but
+  reported unknown name. Statement syntax lowers to the same ordinary
+  call. Use `by rewrite(h, k)` or `by rw_then(h, k)`. Tactic arguments
+  reject the legacy `in :=` label at `Define`. The continuation is inferred
+  before the residual goal is known. `Refl()` reported missing equality
+  type, so use `Refl(endpoint)` or close with `by rw`. A legacy `sym(h)`
+  without imports reported unknown name. Reverse rules accept `-h`.
+* **Matching under definitions.** Rewriting the acceptance test inside
+  `next_best` and the lookup inside `slot_key` left the original goal
+  unchanged. Factor the match into a function with the discriminant as
+  an explicit argument. The same approach works for `extract_max_hi`.
+  Rewriting under `MkString` in nested matches also missed, so use J.
+  In the chain base case the rule needed `i + Zero` to match the branch
+  exactly. Literal `i + 0` left a residual. In `below_arith`, a proof of
+  `p < top + 0` gave an endpoint mismatch for `p < top`. Normalize the
+  bound with omega before transport.
+* **Arithmetic.** The standalone DFA initially reported “Nat Add requires
+  omega arithmetic”. Support now proves an addition law first. Subtraction
+  in `i + (j - i)` reported unsupported expression. The C0 port constructs
+  the distance and its equality by induction on the lower index. Omega
+  rejected the projected distance in a constructor goal and the Boolean
+  match inside the DFA bounds. Pass Nat arguments to separate arithmetic
+  lemmas. The C0 proof takes the two order laws as parameters. Instantiating
+  them with the full token closure remains open.
+* **Types and syntax.** Parenthesize inequalities inside generic arguments
+  such as `Outside<(code < 55296), (57344 <= code)>` to avoid “expected
+  identifier, found Nat”. A Sort-valued relation field in the generic
+  arithmetic record produced `K1 Level`. Passing the order separately
+  checks. The certificate slice leaves signed arithmetic abstract.
+
+### Whole-file sweep
+
+The scanner now balances delimiters in rewrite arguments and proof
+suffixes, retains comments, removes the final argument label, and turns
+simple reversed names or projections into negative rules. Closing
+reflexivity and an empty statement suffix use `by rw`. For block-final
+`omega(h1, h2)` K1 reads the local context, so the converter drops a
+selection of plain names. Expressions and commented selections still need
+review. No conversion establishes that the resulting proof checks.
+
+For `in := hyp`, the original elaborator transports the hypothesis
+forward. To prove the resulting goal, reverse the order and direction of
+the rules. For example, `rewrite(p, q, in := h)` becomes
+`by rewrite(-q, -p, h)`. Multi-rule transports with complex arguments
+remain flagged. This translation requires an expected goal and may miss
+when several occurrences coincide. A trailing `at := 2` on one rule
+becomes a zero-based `(rule, 1)`. Lists and ambiguous selections need
+review. This moved the first error in `bitvec_shift_nat` from the named
+argument at line 107 to standalone calc at line 185.
+
+The second conversion was byte-identical for all 1,816 inputs. C0 went
+from 11 files with rewrite findings (271 lines) and one with omega
+findings (8 lines) to zero findings. In std, rewrite went from 166 files
+to 2 and omega from 128 to 101 (1,904 lines). Instance declarations
+still affect 86 files (625 lines) and monadic binds 55 (2,021 lines).
+The scanner conservatively flags binds even when the parser accepts them.
+
+Run `parse` on every converted input, including those with findings.
+For each parse success run `check --root crates/k1-corpus/wave5` on the
+unformatted conversion, then `fmt FILE --write`, parse again and run
+`fmt FILE --check`. Count only the first failure per file.
+
+| Directory | Inputs | Parsed and format-stable | Missing imports | Other check errors | Checked whole |
+|---|---:|---:|---:|---:|---:|
+| c0 | 74 | 74 | 74 | 0 | 0 |
+| std | 423 | 185 | 181 | 2 | 2 |
+
+Of 238 std parse failures, 146 expected a declaration at an identifier
+(including class and section), 15 expected an expression at `<` (shifts
+and `match <-`), 13 expected a semicolon at `for`, 10 expected a brace
+at an identifier and 6 rejected standalone calc. Logic stopped at the
+conjunction in `and_swap` and Pair at a dependent type mismatch. Erased
+and Location checked directly. The import counts depend on this root.
+Shared declarations in support do not supply standalone modules named
+`logic`, `list` or `nat`. Providing these modules is the next step for
+whole-file checking.
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.
 
 | Scope | Files | Lines | Changed | Clean | Yield | Leading blockers (files) |
 |---|---:|---:|---:|---:|---:|---|
-| _tests | 766 | 116621 | 712 | 323 | 42.2% | omega (104), mut (99), def (84) |
-| c0 | 74 | 174428 | 74 | 63 | 85.1% | rewrite (11), omega (1) |
+| _tests | 766 | 116621 | 712 | 371 | 48.4% | mut (99), def (84), omega (73) |
+| c0 | 74 | 174428 | 74 | 74 | 100.0% |  |
 | kernel_model | 3 | 1933 | 3 | 1 | 33.3% | monadic bind (1), generate (1), partial (1) |
 | kernel_model.hthr | 1 | 4 | 0 | 0 | 0.0% | export (1) |
-| lang | 182 | 125214 | 178 | 49 | 26.9% | rewrite (77), omega (68), def (10) |
-| native | 367 | 251894 | 357 | 108 | 29.4% | rewrite (130), omega (114), mut (33) |
-| std | 423 | 260125 | 403 | 87 | 20.6% | rewrite (166), omega (128), instance (86) |
-| Total | 1816 | 930219 | 1727 | 631 | 34.7% | rewrite (463), omega (415), def (168) |
+| lang | 182 | 125214 | 178 | 108 | 59.3% | omega (44), def (10), by auto_path (6) |
+| native | 367 | 251894 | 357 | 170 | 46.3% | omega (99), mut (33), complex record (25) |
+| std | 423 | 260125 | 403 | 157 | 37.1% | omega (101), instance (86), monadic bind (55) |
+| Total | 1816 | 930219 | 1727 | 881 | 48.5% | omega (317), def (168), mut (145) |
 
 ## Twenty most widespread blockers
 
@@ -473,8 +615,7 @@ Ranked by distinct files, then by distinct (file, line) pairs. A construct count
 
 | Construct | Files | Lines |
 |---|---:|---:|
-| `rewrite` | 463 | 4530 |
-| `omega` | 415 | 7231 |
+| `omega` | 317 | 4087 |
 | `def` | 168 | 941 |
 | `mut` | 145 | 1630 |
 | `instance` | 113 | 708 |
@@ -493,6 +634,7 @@ Ranked by distinct files, then by distinct (file, line) pairs. A construct count
 | `complex record` | 45 | 118 |
 | `export` | 31 | 194 |
 | `evidence` | 31 | 167 |
+| `designation` | 30 | 117 |
 
 ### Additional probes
 
@@ -585,9 +727,8 @@ lexical conventions and cannot resolve shadowing. Review the output before
 porting callers. A legacy `def` stays flagged because choosing a function
 signature and reduction behavior needs review.
 
-The directory tables are lexical estimates. The clean count is unchanged
-even though more files receive edits. Only the real-check table records
-parser, elaborator and kernel runs. Contextual names can resemble keywords,
+The directory tables are lexical estimates. The individual wave reports
+record parser, elaborator and kernel runs separately. Contextual names can resemble keywords,
 and the nesting heuristic can miss aliases or complex headers. Import
 availability, implicit arguments, proof terms and intentionally invalid
 tests all affect actual migration effort.

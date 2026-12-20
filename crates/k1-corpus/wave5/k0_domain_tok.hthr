@@ -1,0 +1,35 @@
+theorem chain_le_of_le_aux<D>(le: D -> D -> Sort, r: Pi(|x: D| le(x, x)), t: Pi(|x, y, z: D| le(x, y) -> le(y, z) -> le(x, z)), s: Nat -> D, hch: Pi(|k: Nat| le(s(k), s(Succ(k)))), d: Nat): Pi(|i: Nat| le(s(i), s(i + d))) {
+    match d {
+        Zero => |i: Nat| {
+            let eq: i + Zero == i := by omega;
+            by rewrite(eq, r(s(i)))
+        },
+        Succ(d1) with (ih) => |i: Nat| {
+            let eq: i + Succ(d1) == Succ(i + d1) := by omega;
+            by rw_then(eq, t(s(i), s(i + d1), s(Succ(i + d1)), ih(i), hch(i + d1)))
+        },
+    }
+}
+struct Gap(i, j: Nat) {
+    dist: Nat,
+    eq: i + dist == j,
+}
+theorem gap_step(k, l, d: Nat, e: k + d == l): Gap(Succ(k), Succ(l)) {
+    MkGap(d, by omega)
+}
+theorem gap(i: Nat): Pi(|j: Nat| i <= j -> Gap(i, j)) {
+    match i {
+        Zero => |j: Nat, h: Zero <= j| MkGap(j, by omega),
+        Succ(k) with (ih) => |j: Nat| match j {
+            Zero => |h: Succ(k) <= Zero| MkGap(0, by omega),
+            Succ(l) => |h: Succ(k) <= Succ(l)| {
+                let g := ih(l, by omega);
+                gap_step(k, l, g.dist, g.eq)
+            },
+        },
+    }
+}
+theorem chain_le_of_le<D>(le: D -> D -> Sort, r: Pi(|x: D| le(x, x)), t: Pi(|x, y, z: D| le(x, y) -> le(y, z) -> le(x, z)), s: Nat -> D, hch: Pi(|k: Nat| le(s(k), s(Succ(k)))), i, j: Nat, hij: i <= j): le(s(i), s(j)) {
+    let g := gap(i, j, hij);
+    by rewrite(-g.eq, chain_le_of_le_aux(le, r, t, s, hch, g.dist, i))
+}

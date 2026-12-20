@@ -1,0 +1,65 @@
+import support;
+struct Dfa<S> {
+    start: S,
+    step: S -> Nat -> S,
+    accept: S -> Bool,
+}
+namespace Dfa {
+    fn choose(b: Bool, yes, no: Nat) -> Nat {
+        match b {
+            True => yes,
+            False => no,
+        }
+    }
+    theorem choose_yes(b: Bool, yes, no: Nat, h: b == True): choose(b, yes, no) == yes {
+        by rewrite(h, Refl(yes))
+    }
+    theorem choose_no(b: Bool, yes, no: Nat, h: b == False): choose(b, yes, no) == no {
+        by rw_then(h, Refl(no))
+    }
+    fn next_best<S>(d: Dfa<S>, s: S, c, n, best: Nat) -> Nat {
+        choose(d.accept(d.step(s, c)), n + 2, best)
+    }
+    fn longest_init<S>(d: Dfa<S>) -> Nat {
+        choose(d.accept(d.start), 1, 0)
+    }
+    theorem next_best_acc<S>(d: Dfa<S>, s: S, c, n, best: Nat, ha: d.accept(d.step(s, c)) == True): next_best(d, s, c, n, best) == n + 2 {
+        choose_yes(d.accept(d.step(s, c)), n + 2, best, ha)
+    }
+    theorem next_best_rej<S>(d: Dfa<S>, s: S, c, n, best: Nat, ha: d.accept(d.step(s, c)) == False): next_best(d, s, c, n, best) == best {
+        choose_no(d.accept(d.step(s, c)), n + 2, best, ha)
+    }
+    theorem init_acc<S>(d: Dfa<S>, ha: d.accept(d.start) == True): longest_init(d) == 1 {
+        choose_yes(d.accept(d.start), 1, 0, ha)
+    }
+    theorem init_rej<S>(d: Dfa<S>, ha: d.accept(d.start) == False): longest_init(d) == 0 {
+        choose_no(d.accept(d.start), 1, 0, ha)
+    }
+    fn longest_from<S>(d: Dfa<S>, s: S, w: List<Nat>, n, best: Nat) -> Nat {
+        match w generalizing (s, n, best) {
+            Nil => best,
+            Cons(c, t) with (ih) => ih(d.step(s, c), n + 1, next_best(d, s, c, n, best)),
+        }
+    }
+    fn longest<S>(d: Dfa<S>, w: List<Nat>) -> Nat {
+        longest_from(d, d.start, w, 0, longest_init(d))
+    }
+    theorem longest_cons<S>(d: Dfa<S>, s: S, c: Nat, t: List<Nat>, n, best: Nat): longest_from(d, s, Cons(c, t), n, best) == longest_from(d, d.step(s, c), t, n + 1, next_best(d, s, c, n, best)) {
+        Refl()
+    }
+    theorem reflexive(n: Nat): n <= n {
+        by omega
+    }
+    theorem advance(n, best: Nat, le: best <= n + 1): best <= n + 2 {
+        by omega
+    }
+    theorem choose_bounds(b: Bool, n, best: Nat, le: best <= n + 1): Pair<(best <= choose(b, n + 2, best)), (choose(b, n + 2, best) <= n + 2)> {
+        match b {
+            True => MkPair(advance(n, best, le), reflexive(n + 2)),
+            False => MkPair(reflexive(best), advance(n, best, le)),
+        }
+    }
+    theorem next_best_le<S>(d: Dfa<S>, s: S, c, n, best: Nat, le: best <= n + 1): Pair<(best <= next_best(d, s, c, n, best)), (next_best(d, s, c, n, best) <= n + 2)> {
+        choose_bounds(d.accept(d.step(s, c)), n, best, le)
+    }
+}
