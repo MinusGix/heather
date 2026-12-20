@@ -178,14 +178,63 @@ theorem NatEntry.trace (h : NatEntry D) : Trace D [] .Nat := by
   obtain ⟨_,_,q,e,t,_⟩ := h
   exact t.trace (e.trace q)
 
-theorem no_trace_nat_iff_no_entry : (¬ Trace D [] .Nat) ↔ ¬ NatEntry D := by
-  refine ⟨fun n e => n e.trace, ?_⟩
-  intro n r
-  exact r.natCut fun q e t next => n ⟨_,_,q,e,t,next⟩
+private theorem pairZeros (r : Trace D [] .Nat) : Trace D [] (.Sigma .Nat .Nat) := by
+  have s := HasType.direct (D := D) (G := []) (Direct.sigma (.direct .nat) (.direct .nat))
+  exact .fst (.direct (.pair s (.nil s) (.direct .zero) (.direct .zero))) r
+
+/-- The last edge can always be chosen to be the second component of
+a pair of zeros. This may extend the trace, without testing normalization. -/
+theorem natEntry_iff_pair_trace : NatEntry D ↔ Trace D [] (.Sigma .Nat .Nat) := by
+  refine ⟨fun e => pairZeros e.trace, fun r => ?_⟩
+  refine ⟨_,_,r,.pair (.direct .zero) (.direct .zero) (.direct (.sigma (.direct .nat)
+    (.direct .nat))),.done,?_⟩
+  intro h
+  cases h with | step e => cases e
+
+/-- Positive reachability suffices even constructively. There is no need
+to locate the first crossing into the terms that compute to Nat. -/
+theorem trace_nat_iff_entry : Trace D [] .Nat ↔ NatEntry D :=
+  ⟨fun r => natEntry_iff_pair_trace.mpr (pairZeros r), NatEntry.trace⟩
+
+theorem no_trace_nat_iff_no_entry : (¬ Trace D [] .Nat) ↔ ¬ NatEntry D :=
+  not_congr trace_nat_iff_entry
 
 theorem no_point_trace_iff_no_entry :
     (∀ {E : Signature}, (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
       ¬ NatEntry bare :=
   no_point_trace_iff_bare.trans no_trace_nat_iff_no_entry
+
+/-- A single exclusion at the bare signature covers all signatures
+without globals, including those with universe parameters. -/
+theorem exclude_both_of_no_nat_entry (h : ¬ NatEntry bare) (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  exclude_both_of_no_point_trace (no_point_trace_iff_no_entry.mpr h ng)
+
+/-- The strength of the missing exclusion includes consistency of the
+unbounded raw judgment. Eliminate a hypothetical empty term into the
+constant K schema, then follow the trace back to the empty type. -/
+theorem entry_of_empty {u t} (v : Valid D u) (h : HasType D [] t (.Empty u)) :
+    NatEntry D := by
+  have z : Valid D .zero := by simp [Valid, Level.Canonical, Level.zero, Level.constant]
+  have schema : HasType D [.Empty u] kSchema
+      (.Sort (Level.zero.succ.max (.max .zero (.max .zero .zero)))) := by
+    have a : HasType D [.Var 0,.Sort .zero,.Empty u] (.Var 1) (.Sort .zero) :=
+      .direct (.var (A := .Sort .zero) rfl)
+    have x : HasType D [.Var 0,.Sort .zero,.Empty u] (.Var 0) (.Var 1) :=
+      .direct (.var (A := .Var 0) rfl)
+    have b : HasType D [loopDomain,.Var 0,.Sort .zero,.Empty u] (.Var 2) (.Sort .zero) :=
+      .direct (.var (A := .Sort .zero) rfl)
+    have y : HasType D [loopDomain,.Var 0,.Sort .zero,.Empty u] (.Var 1) (.Var 2) :=
+      .direct (.var (A := .Var 0) rfl)
+    have p : HasType D [loopDomain,.Var 0,.Sort .zero,.Empty u] (.Var 0) nextDomain :=
+      .direct (.var (A := loopDomain) rfl)
+    exact .direct (.pi (.direct (.sort z)) (.direct (.pi (.direct (.var (A := .Sort .zero) rfl))
+      (.direct (.pi (.direct (.id a x x)) (.direct (.id (.direct (.id b y y)) p
+        (.direct (.refl b y)))))))))
+  have m := HasType.direct (Direct.lam (.direct (.empty v)) schema)
+  have r : Trace D [] kSchema := .pi (.pi (.pi .loop))
+  have e : Trace D [] (.Empty u) :=
+    .empty h (.direct (.freshApp m)) (.back (.beta (b := kSchema)) r)
+  exact trace_nat_iff_entry.mp (e.closed_nat .empty (.direct (.empty v)) h)
 
 end K1.Gpd.Interp.Test.Spine

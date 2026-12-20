@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All seventeen modules
-use only Lean and Std. The audit lists all 409 explicitly named public theorems.
+use only Lean and Std. The audit lists all 413 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -23,7 +23,7 @@ lake clean && lake build
 [excluding five ways to reach closed Nat](#entering-closed-nat) would prove
 both ¬K and ¬UIP. The reduction needs no normalization assumption.
 
-All 409 public theorems are checked without admitted proofs or project axioms.
+All 413 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -31,11 +31,11 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 |
 | `Quot.sound` | 21 | 21 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 301 | 226 | 13 |
+| `propext`, `Quot.sound` | 305 | 230 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 |
 
-The 286 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. The ten additions since the 399-theorem audit use exactly
+The 290 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
 `propext` and `Quot.sound`. The 13 additions between the 386- and 399-theorem audits concern
 conversion and finite traces. The 21 additions between the 365- and
 386-theorem audits include seven newly public level substitution lemmas
@@ -1589,6 +1589,14 @@ This is **open**. Unfolding the statement gives
 for every global-free signature. Neither unconditional syntax exclusion
 follows until the remaining lemma is proved.
 
+`exclude_both_of_no_nat_entry` combines the two syntax conclusions under
+the missing hypothesis. The hypothesis also entails consistency of raw
+typing at every valid level in the bare signature. Given a closed term
+of `Empty u`, `entry_of_empty` closes the three binders of the loop goal,
+expands the resulting schema to a constant motive applied to the term,
+and follows `Trace.empty` to the inhabited empty type. The bounded
+consistency theorem below concerns a different judgment.
+
 The five constructors of `IntoNat` retain the typing premises at the
 transition. Only the source and target of this transition have to be in
 the empty context. The prefix may still traverse arbitrary raw contexts.
@@ -1620,8 +1628,17 @@ collection of expressions known to compute to Nat.
 
 The source trace matters. For example, a pair of zeros gives a valid
 `IntoNat` from Σ Nat Nat to Nat even though the sum cannot step to Nat.
-Thus a proof for the pair case must use reachability. The local typing
-premises alone cannot force backwards preservation of `ToNat`.
+In fact `natEntry_iff_pair_trace` and `trace_nat_iff_entry` prove
+
+```lean
+NatEntry D ↔ Trace D [] (.Sigma .Nat .Nat)
+Trace D [] .Nat ↔ NatEntry D
+```
+
+Given a trace to Nat, append `fst` using the pair of zeros. The resulting
+sum is rigid, and `pair` returns to Nat. This constructs an entry without
+deciding termination. It may revisit Nat, so it gives no smaller prefix
+for induction. Excluding the fixed sum still requires a reachability proof.
 
 ### Remaining work on independence
 
