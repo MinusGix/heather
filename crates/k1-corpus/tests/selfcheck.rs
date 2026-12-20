@@ -28,10 +28,10 @@ fn checker() -> (Module, Vec<Decl>) {
     let mut decls = Vec::new();
     let counts = [
         ("level", 44, 5),
-        ("expr", 9, 0),
-        ("check", 72, 0),
-        ("decoder", 52, 2),
-        ("examples", 31, 18),
+        ("expr", 10, 0),
+        ("check", 81, 0),
+        ("decoder", 54, 2),
+        ("examples", 33, 20),
     ];
     assert_eq!(sources.len(), counts.len());
     assert_eq!(
@@ -86,6 +86,8 @@ fn exercise() {
         module: &module,
         verdicts: [0, 0],
     };
+    reader.paths_and_squash();
+    reader.observations();
     reader.signature_depth();
     reader.budgets();
     reader.literals();
@@ -136,7 +138,7 @@ fn exercise() {
     reader.wire_sort();
     reader.extended();
     reader.files();
-    assert_eq!(reader.verdicts, [98, 68]); // rejected, accepted
+    assert_eq!(reader.verdicts, [126, 79]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -460,6 +462,16 @@ impl Reader<'_> {
             }
             self.corpus(&format!("u={univ_params} indices={indices} domain depth {depth}"), &bytes, 1, ok);
         }
+        // A single parameter, state family and seed, then the family
+        // application and constant leave 155 frames for its signature.
+        for (depth, ok) in [(154, true), (155, false)] {
+            let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
+            let co = Decl::CoInd(heather_k1::CoIndDecl {
+                univ_params: 1, params: vec![domain], indices: vec![],
+                sort: L::zero(), fields: vec![],
+            });
+            self.corpus(&format!("Corec domain depth {depth}"), &wire::encode(&[co]).unwrap(), 1, ok);
+        }
         // Empty substitutions skip the traversal. Otherwise, in the minor, the field Pi, motive app, two ctor apps and
         // ctor constant leave 155 levels for the signature (domain + 1).
         for (univ_params, depth, ok) in [
@@ -545,6 +557,116 @@ impl Reader<'_> {
         self.file("truncated literal", &bytes[..17], false);
         bytes.insert(18, 1);
         self.file("overlong literal", &bytes, false);
+    }
+
+    fn paths_and_squash(&mut self) {
+        let n = Nat.expr();
+        let z = Zero.expr();
+        let one = Succ(z.clone()).expr();
+        let v = Var(0).expr();
+        let s = Sort(L::zero()).expr();
+        let empty = Empty(L::zero()).expr();
+        let path = |x, y| Id(n.clone(), x, y).expr();
+        let refl = Refl(n.clone(), z.clone()).expr();
+        let motive = |dom, cod| Lam(n.clone(), Lam(dom, cod).expr()).expr();
+        let family = motive(path(z.clone(), v.clone()), n.clone());
+        let j = |m, b, p| J(m, b, p).expr();
+        let mut case = |label: &str, ty, body, ok| {
+            let d = Decl::Def { univ_params: 0, ty, body, reducible: true };
+            self.file(label, &wire::encode(&[d]).unwrap(), ok);
+        };
+        case("Id formation", s.clone(), path(z.clone(), one.clone()), true);
+        case("Id endpoint", s.clone(), path(z.clone(), n.clone()), false);
+        case("Refl mismatch", path(z.clone(), one.clone()), refl.clone(), false);
+        case("Refl witness", path(z.clone(), z.clone()), Refl(n.clone(), n.clone()).expr(), false);
+        let computed = j(family.clone(), z.clone(), refl.clone());
+        case("J iota", path(computed.clone(), z.clone()), refl.clone(), true);
+        case("J unequal", path(computed, one.clone()), refl.clone(), false);
+        case("J proof", n.clone(), j(family.clone(), z.clone(), z.clone()), false);
+        case("J branch", n.clone(), j(family.clone(), n.clone(), refl.clone()), false);
+        case("J loops only", n.clone(), j(motive(path(z.clone(), z.clone()), n.clone()),
+            z.clone(), refl.clone()), false);
+        case("J non-family", n.clone(), j(motive(path(z.clone(), v.clone()), z.clone()),
+            z.clone(), refl.clone()), false);
+        case("J universe", Sort(L::constant(1)).expr(),
+            j(motive(path(z.clone(), v.clone()), s.clone()), n.clone(), refl.clone()), false);
+        // Abstract over y and p. The result family mentions both.
+        let dom = path(z.clone(), v.clone());
+        let cod = Id(path(z.clone(), Var(1).expr()), v.clone(), v.clone()).expr();
+        let branch = Refl(path(z.clone(), z.clone()), refl).expr();
+        case("dependent J", Pi(n.clone(), Pi(dom.clone(), cod.clone()).expr()).expr(),
+            Lam(n.clone(), Lam(dom.clone(), j(motive(dom, cod), branch, v.clone())).expr()).expr(), true);
+
+        let sq = Squash(n.clone()).expr();
+        let pack = |x| MkSquash(n.clone(), x).expr();
+        let packed = pack(z.clone());
+        let m = Lam(sq.clone(), n.clone()).expr();
+        let b = Lam(n.clone(), pack(v.clone())).expr();
+        let elim = |m, b, p| ElimSquash(m, b, p).expr();
+        case("Squash sort", s.clone(), sq.clone(), true);
+        case("Squash universe", Sort(L::constant(1)).expr(), sq.clone(), false);
+        case("Squash non-type", s, Squash(z.clone()).expr(), false);
+        case("MkSquash witness", sq.clone(), pack(n.clone()), false);
+        case("Squash irrelevance", Id(sq.clone(), packed.clone(), pack(one)).expr(),
+            Refl(sq.clone(), packed.clone()).expr(), true);
+        case("ElimSquash", sq.clone(), elim(m.clone(), b.clone(), packed.clone()), true);
+        case("unwrapped result", n.clone(), elim(m.clone(), b.clone(), packed.clone()), false);
+        case("unwrapped branch", sq.clone(), elim(m.clone(), Lam(n.clone(), v.clone()).expr(), packed.clone()), false);
+        case("wrong domain", sq.clone(), elim(Lam(n.clone(), n.clone()).expr(), b.clone(), packed.clone()), false);
+        case("wrong proof", sq.clone(), elim(m, b, z), false);
+        case("Unsquash Nat", n, UnsquashEmpty(packed).expr(), false);
+        case("Unsquash Empty", Pi(Squash(empty.clone()).expr(), empty.clone()).expr(),
+            Lam(Squash(empty).expr(), UnsquashEmpty(v).expr()).expr(), true);
+    }
+
+    fn observations(&mut self) {
+        use heather_k1::{CoIndDecl, FieldDecl::{Plain, Rec}};
+        let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
+        let n = Nat.expr();
+        let z = Zero.expr();
+        let v = |i| Var(i).expr();
+        let c = |i| Const(i, vec![]).expr();
+        let next = |member, tele, indices| Rec { member, tele, indices };
+        let block = |fields| Decl::CoInd(CoIndDecl {
+            univ_params: 0, params: vec![], indices: vec![], sort: L::zero(), fields,
+        });
+        let stream = block(vec![Plain(n.clone()), next(0, vec![], vec![])]);
+        let mut case = |label: &str, ds: Vec<Decl>, ok| {
+            self.file(label, &wire::encode(&ds).unwrap(), ok);
+        };
+        let id = Lam(n.clone(), v(0)).expr();
+        let inc = Lam(n.clone(), Succ(v(0)).expr()).expr();
+        let build = Const(3, vec![L::zero()]).expr().app(n.clone()).app(id.clone()).app(inc);
+        let stream_value = build.app(z.clone());
+        let second = c(1).app(c(2).app(stream_value.clone()));
+        let proof = |x, y: Expr| def(Id(n.clone(), x, y.clone()).expr(), Refl(n.clone(), y).expr());
+        case("Corec", vec![stream.clone(), def(c(0), stream_value)], true);
+        case("Out tail head", vec![stream.clone(), proof(second.clone(), Succ(z.clone()).expr())], true);
+        case("Out wrong value", vec![stream.clone(), proof(second, z.clone())], false);
+        case("Out target", vec![stream.clone(), def(n.clone(), c(1).app(z.clone()))], false);
+        case("Corec state", vec![stream.clone(), def(c(0), build.app(n.clone()))], false);
+        case("Corec universe", vec![stream.clone(), def(c(0), c(3).app(n.clone()).app(id.clone())
+            .app(id).app(z.clone()))], false);
+        case("Corec step", vec![stream, def(c(0), Const(3, vec![L::zero()]).expr()
+            .app(n.clone()).app(z.clone()))], false);
+        case("nonzero member", vec![block(vec![next(1, vec![], vec![])])], false);
+        case("index arity", vec![block(vec![next(0, vec![], vec![z.clone()])])], false);
+        case("large field", vec![block(vec![Plain(Sort(L::zero()).expr())])], false);
+        case("pending family", vec![block(vec![Plain(c(0))])], false);
+        case("independent fields", vec![block(vec![Plain(n.clone()), Plain(v(0))])], false);
+        // Tree(A, i) with value : A and child : (j : Nat) -> Tree(A, j).
+        let tree = Decl::CoInd(CoIndDecl {
+            univ_params: 1, params: vec![Sort(L::param(0)).expr()], indices: vec![n.clone()],
+            sort: L::param(0), fields: vec![Plain(v(1)), next(0, vec![n.clone()], vec![v(0)])],
+        });
+        let step = |body| Lam(n.clone(), Lam(n.clone(), body).expr()).expr();
+        let root = Const(3, vec![L::zero(), L::zero()]).expr().app(n.clone())
+            .app(Lam(n.clone(), n.clone()).expr()).app(step(v(0)))
+            .app(step(Lam(n.clone(), v(0)).expr())).app(z.clone()).app(z.clone());
+        let out = |i| Const(i, vec![L::zero()]).expr().app(n.clone());
+        let one = Succ(z.clone()).expr();
+        let child = out(2).app(z.clone()).app(root).app(one.clone());
+        case("indexed child", vec![tree, proof(out(1).app(one.clone()).app(child), one)], true);
     }
 
     fn extended(&mut self) {

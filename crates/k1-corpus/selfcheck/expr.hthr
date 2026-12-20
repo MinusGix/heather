@@ -10,6 +10,11 @@ inductive Expr {
     Sigma(a: Expr, b: Expr), Pair(t: Expr, x: Expr, y: Expr),
     Fst(p: Expr), Snd(p: Expr),
     EId(t: Expr, x: Expr, y: Expr), ERefl(t: Expr, x: Expr),
+    EJ(m: Expr, b: Expr, p: Expr),
+    ESquash(t: Expr),
+    EMkSquash(t: Expr, x: Expr),
+    EElimSquash(m: Expr, b: Expr, p: Expr),
+    EUnsquashEmpty(p: Expr),
     ENat, EZero, ESucc(n: Expr), ENatLit(value: Digits), ElimNat(m: Expr, b: Expr, s: Expr, n: Expr),
     EEmpty(l: LevelExpr), EUnit(l: LevelExpr), ETriv(l: LevelExpr), Const(i: Nat, ls: Levels),
 }
@@ -28,6 +33,11 @@ fn walk(e: Expr, levels: LevelExpr → LevelExpr, action: Nat → Nat → Expr, 
         Snd(p) with (f) => Snd(f(d)),
         EId(t, x, y) with (f, g, h) => EId(f(d), g(d), h(d)),
         ERefl(t, x) with (f, g) => ERefl(f(d), g(d)),
+        EJ(_, _, _) with (f, g, h) => EJ(f(d), g(d), h(d)),
+        ESquash(_) with (f) => ESquash(f(d)),
+        EMkSquash(_, _) with (f, g) => EMkSquash(f(d), g(d)),
+        EElimSquash(_, _, _) with (f, g, h) => EElimSquash(f(d), g(d), h(d)),
+        EUnsquashEmpty(_) with (f) => EUnsquashEmpty(f(d)),
         ENatLit(w) => ENatLit(w),
         ESucc(n) with (f) => ESucc(f(d)),
         ElimNat(m, b, s, n) with (f, g, h, j) => ElimNat(f(d), g(d), h(d), j(d)),
@@ -70,6 +80,11 @@ fn literal_eq(e: Expr, w: Digits) → Bool {
     }
 }
 
+// Native equal compares checked endpoints at their common type.
+// Conversion retries after normalization when the carrier is reducible.
+fn irrelevant(t: Expr) → Bool {
+    match t { ESquash(_) => True, EUnit(_) => True, EEmpty(_) => True, _ => False }
+}
 fn expr_eq(x, y: Expr) → Bool {
     match x generalizing (y) {
         Unresolved(t, w) => match y {
@@ -85,8 +100,13 @@ fn expr_eq(x, y: Expr) → Bool {
         Pair(a, b, c) with (f, g, h) => match y { Pair(p, q, r) => both(f(p), both(g(q), h(r))), _ => False },
         Fst(a) with (f) => match y { Fst(p) => f(p), _ => False },
         Snd(a) with (f) => match y { Snd(p) => f(p), _ => False },
-        EId(a, b, c) with (f, g, h) => match y { EId(p, q, r) => both(f(p), both(g(q), h(r))), _ => False },
-        ERefl(a, b) with (f, g) => match y { ERefl(p, q) => both(f(p), g(q)), _ => False },
+        EId(a, b, c) with (f, g, h) => match y { EId(p, q, r) => both(f(p), either(irrelevant(a), both(g(q), h(r)))), _ => False },
+        ERefl(a, b) with (f, g) => match y { ERefl(p, q) => both(f(p), either(irrelevant(a), g(q))), _ => False },
+        EJ(_, _, _) with (f, g, h) => match y { EJ(q, r, s) => both(f(q), both(g(r), h(s))), _ => False },
+        ESquash(_) with (f) => match y { ESquash(q) => f(q), _ => False },
+        EMkSquash(_, _) with (f, g) => match y { EMkSquash(q, r) => both(f(q), g(r)), _ => False },
+        EElimSquash(_, _, _) with (f, g, h) => match y { EElimSquash(q, r, s) => both(f(q), both(g(r), h(s))), _ => False },
+        EUnsquashEmpty(_) with (f) => match y { EUnsquashEmpty(q) => f(q), _ => False },
         ENat => match y { ENat => True, _ => False },
         ENatLit(w) => literal_eq(y, w),
         EZero => literal_eq(y, Done),
@@ -118,6 +138,11 @@ fn scoped(t: Expr, u: Nat, permitted: Nat → Bool) → Bool {
         Fst(_) with (a) => a, Snd(_) with (a) => a,
         EId(_, _, _) with (a, b, c) => both(a, both(b, c)),
         ERefl(_, _) with (a, b) => both(a, b),
+        EJ(_, _, _) with (f, g, h) => both(f, both(g, h)),
+        ESquash(_) with (f) => f,
+        EMkSquash(_, _) with (f, g) => both(f, g),
+        EElimSquash(_, _, _) with (f, g, h) => both(f, both(g, h)),
+        EUnsquashEmpty(_) with (f) => f,
         ESucc(_) with (a) => a,
         ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a, b), both(c, d)),
         _ => True,
