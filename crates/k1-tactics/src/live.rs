@@ -1,5 +1,13 @@
 //! Invocation-local drivers for the K1 tactic corpus. All globals are
 //! resolved against the current prefix. No arena IDs survive a call.
+mod cache;
+mod solvers;
+mod protocol;
+/// Extended dependent request signature. Load after reflect_kit.
+pub const REQUESTS_V2: &str = include_str!("live/requests.hthr");
+pub use cache::*;
+/// Optional checked CutSat bridge from a constant equality clash to disequality.
+pub const CUTSAT_CONSTANT_EQ: &str = include_str!("live/constant_eq.hthr");
 use crate::{NatLemmas, Simp, refl};
 use k1::{Env, Expr, LevelExpr, Node::*};
 
@@ -24,13 +32,19 @@ pub enum Procedure {
     BoolTaut,
     /// Given clauses, steps and valuation, apply the imported refutation theorem.
     Lrat,
+    /// Search clauses with variable count and fuel. Supply a valuation for refutation.
+    Cdcl,
+    /// Check a certificate or evaluate a wraparound diagnosis.
+    CutSat,
     /// Use the checked add/mul laws from ring.hthr.
     Ring,
     /// Run a closed Tac<Bool> program. MatchConclusion(i, 0) tests the
     /// i-th argument against the live goal, replying with empty slots for
     /// an exact proof and None for a mismatch. Pure(True) submits the last
-    /// successful candidate. Other request types fail closed.
+    /// successful candidate. Also accepts protocol requests.
     Search(&'static str),
+    /// Run a closed Tac<Expr> or Tac<Bool> program with scoped requests.
+    Program(&'static str),
     /// Apply a named lemma to the checked arguments.
     Apply(&'static str),
 }
@@ -68,14 +82,13 @@ impl TacRunner {
                 let [cs, steps, v] = args else {
                     return Err("expected clauses, steps, valuation".into());
                 };
-                let db = r.sym("formula_of")?.app(cs.clone());
-                let ok = r.decide(r.sym("check")?.apps([db, steps.clone()]))?;
-                r.sym("refuted")?
-                    .apps([cs.clone(), steps.clone(), ok, v.clone()])
+                r.refute("refuted", cs, steps, v)?
             }
+            Procedure::Cdcl => r.cdcl(args)?,
+            Procedure::CutSat => r.cutsat(args)?,
             Procedure::Ring if args.is_empty() => r.ring(goal)?,
             Procedure::Ring => return Err("ring takes no arguments".into()),
-            Procedure::Search(program) => r.search(program, args)?,
+            Procedure::Search(program) | Procedure::Program(program) => r.program(program, goal, args)?,
             Procedure::Apply(name) => r.sym(name)?.apps(args.iter().cloned()),
         };
         r.host.quote(proof).map_err(kernel)
@@ -190,69 +203,48 @@ impl<H: Host> Run<'_, H> {
         };
         let (env, levels, ctx) = self.host.context();
         Simp::in_context(env, levels, ctx)
-            .nat_ring(&goal, &laws)
+            .nat_ring_candidate(&goal, &laws)
             .map_err(kernel)
     }
 
-    fn search(&mut self, program: &str, args: &[Expr]) -> Result<Expr> {
-        let mut t = self.sym(program)?;
-        let mut found = None;
-        loop {
-            let action = self.whnf(&t)?;
-            let (head, fields) = action.spine();
-            match fields.as_slice() {
-                [_, value] if *head == self.sym("Pure")? => {
-                    if self.whnf(value)? == self.sym("True")? {
-                        return found.ok_or_else(|| "no checked candidate".into());
-                    }
-                    return Err("candidate search failed".into());
-                }
-                [_, req, k] if *head == self.sym("Ask")? => {
-                    let request = self.whnf(req)?;
-                    let (op, fields) = request.spine();
-                    let [index, target] = fields.as_slice() else {
-                        return Err("unsupported request".into());
-                    };
-                    if *op != self.sym("MatchConclusion")?
-                        || !matches!(*self.whnf(target)?, Zero | NatLit(0))
-                    {
-                        return Err("expected MatchConclusion for goal 0".into());
-                    }
-                    let i = match *self.whnf(index)? {
-                        Zero => 0,
-                        NatLit(i) => usize::try_from(i).map_err(|_| "candidate overflow")?,
-                        _ => return Err("expected candidate index".into()),
-                    };
-                    let p = args.get(i).ok_or("unknown candidate")?.clone();
-                    let mark = self.host.mark();
-                    let checked = if self.host.assign(0, p) {
-                        self.host
-                            .get(0)
-                            .cloned()
-                            .ok_or(k1::Error::Expected("candidate hole"))
-                            .and_then(|term| self.host.quote(term))
-                    } else {
-                        self.host.restore(mark);
-                        return Err("candidate hole occupied".into());
-                    };
-                    self.host.restore(mark);
-                    let slots = self.sym("TypedSlots")?;
-                    let reply = match checked {
-                        Ok(p) => {
-                            found = Some(p);
-                            let empty = self
-                                .sym("Nil")?
-                                .app(self.sym("Option")?.app(self.sym("Expr")?));
-                            self.sym("Some")?
-                                .apps([slots, self.sym("MkTypedSlots")?.app(empty)])
-                        }
-                        Err(k1::Error::Mismatch) => self.sym("None")?.app(slots),
-                        Err(e) => return Err(kernel(e)),
-                    };
-                    t = k.app(reply);
-                }
-                _ => return Err("expected Tac action".into()),
-            }
+    fn candidate(&mut self, fields: &[Expr], args: &[Expr], found: &mut Option<Expr>) -> Result<Expr> {
+        let [index, target] = fields else {
+            return Err("unsupported request".into());
+        };
+        if !matches!(*self.whnf(target)?, Zero | NatLit(0)) {
+            return Err("expected MatchConclusion for goal 0".into());
         }
+        let i = match *self.whnf(index)? {
+            Zero => 0,
+            NatLit(i) => usize::try_from(i).map_err(|_| "candidate overflow")?,
+            _ => return Err("expected candidate index".into()),
+        };
+        let p = args.get(i).ok_or("unknown candidate")?.clone();
+        let mark = self.host.mark();
+        let checked = if self.host.assign(0, p) {
+            self.host
+                .get(0)
+                .cloned()
+                .ok_or(k1::Error::Expected("candidate hole"))
+                .and_then(|term| self.host.quote(term))
+        } else {
+            self.host.restore(mark);
+            return Err("candidate hole occupied".into());
+        };
+        self.host.restore(mark);
+        let slots = self.sym("TypedSlots")?;
+        let reply = match checked {
+            Ok(p) => {
+                *found = Some(p);
+                let empty = self
+                    .sym("Nil")?
+                    .app(self.sym("Option")?.app(self.sym("Expr")?));
+                self.sym("Some")?
+                    .apps([slots, self.sym("MkTypedSlots")?.app(empty)])
+            }
+            Err(k1::Error::Mismatch) => self.sym("None")?.app(slots),
+            Err(e) => return Err(kernel(e)),
+        };
+        Ok(reply)
     }
 }

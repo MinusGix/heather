@@ -14,6 +14,8 @@ pub(super) struct State {
     pub pending: Vec<k::Decl>,
     use_order: bool,
     pub dispatching: bool,
+    pub assumptions: std::cell::RefCell<heather_k1_tactics::live::Assumptions>,
+    pub live: std::cell::RefCell<Option<heather_k1_tactics::live::CompiledTacticLib<k1_arena::Arena>>>,
 }
 pub(super) struct Order {
     start: u32,

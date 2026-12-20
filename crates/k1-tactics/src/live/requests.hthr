@@ -1,0 +1,83 @@
+struct GoalInfo { target: Nat, locals: List<LocalInfo> }
+struct Opened { local: LocalInfo, body: Nat }
+struct FieldInfo { ty: Option<Nat> }
+struct Constructor { ctor: Option<Nat>, fields: List<FieldInfo> }
+struct TypedSlots { args: List<Option<Expr>> }
+inductive Head {
+    HPi,
+    HGlobal(name: Nat, args: List<Nat>),
+    HOther,
+}
+inductive Failure {
+    BinderLimit,
+    InvalidProof,
+    RequestLimit,
+    MissingConstructor,
+    NotRecord,
+    DependentField,
+    ExpectedExists,
+    CannotOpen,
+    InvalidType,
+}
+// Invocation-local handles start with target 0, then arguments 1..n.
+// Binder bodies can only be quoted beneath their own local. Open creates
+// a subgoal from a type handle. Assign checks the focused target.
+// Restore consumes its mark and all newer marks. IDs are never recycled.
+struct SpineInfo { head: Nat, args: List<Nat> }
+inductive Req {
+    Snapshot(roots: List<Nat>, depth: Nat, budget: Nat),
+    Spine(h: Nat),
+    Defeq(a: Expr, b: Expr),
+    Unfold(h: Nat),
+    Open(target: Nat),
+    Focus(id: Nat),
+    Assign(proof: Expr),
+    Solution(id: Nat),
+    Mark,
+    Restore(id: Nat),
+    View(h: Nat),
+    OpenBinder(h: Nat),
+    Infer(expr: Expr),
+    MatchConclusion(ty: Nat, target: Nat),
+    CompleteSlots(slots: TypedSlots, proof: Expr, ty: Nat, goal: GoalInfo),
+    Constructors(h: Nat),
+    Whnf(h: Nat),
+    AsType(expr: Expr),
+    Fail(reason: Failure),
+}
+fn Resp(r: Req) -> Sort {
+    match r {
+        Snapshot(_, _, _) => SnapInfo,
+        Spine(_) => SpineInfo,
+        Defeq(_, _) => Bool,
+        Unfold(_) => Option<Nat>,
+        Open(_) => Nat,
+        Focus(_) => Nat,
+        Assign(_) => Bool,
+        Solution(_) => Expr,
+        Mark => Nat,
+        Restore(_) => Bool,
+        View(_) => Head,
+        OpenBinder(_) => Option<Opened>,
+        Infer(_) => Option<Nat>,
+        MatchConclusion(_, _) => Option<TypedSlots>,
+        CompleteSlots(_, _, _, _) => Option<Expr>,
+        Constructors(_) => List<Constructor>,
+        Whnf(_) => Option<Nat>,
+        AsType(_) => Option<Nat>,
+        Fail(_) => Empty,
+    }
+}
+inductive Tac<A> {
+    Pure(value: A),
+    Ask(r: Req, k: Resp(r) -> Tac<A>),
+}
+fn bind<A, B>(t: Tac<A>, f: A -> Tac<B>) -> Tac<B> {
+    match t {
+        Pure(a) => f(a),
+        Ask(r, k) with (ih) => Ask<B>(r, ih),
+    }
+}
+fn fail<A>(reason: Failure) -> Tac<A> {
+    Ask<A>(Fail(reason), |e: Empty| ElimEmpty(|u: Empty| Tac<A>, e))
+}
