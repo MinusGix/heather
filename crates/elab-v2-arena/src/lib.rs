@@ -2,6 +2,8 @@
 //! Declaration-local, elaboration experiment.
 mod block;
 mod bridge;
+mod tactics;
+mod omega;
 mod defaults;
 mod surface;
 mod primitive;
@@ -127,7 +129,32 @@ struct Scratch {
     children: Vec<Child>,
 }
 
+// Keep parameter labels in the existing modes allocation for named
+// implicit arguments. Most identifiers fit the same inline key as globals.
+#[derive(Clone)]
+struct Parameter {
+    mode: Mode,
+    name: Option<Label>,
+}
+#[derive(Clone)]
+enum Label {
+    Inline([u8; 12]),
+    Long(Box<str>),
+}
+impl Parameter {
+    fn unnamed(mode: Mode) -> Self { Self { mode, name: None } }
+    fn matches(&self, name: &str) -> bool {
+        match &self.name {
+            Some(Label::Inline(key)) => Names::inline(name).as_ref() == Some(key),
+            Some(Label::Long(s)) => &**s == name,
+            None => false,
+        }
+    }
+}
+
 pub struct Module {
+    tactics: Option<Box<omega::State>>,
+    intern: bool,
     scratch: Option<Box<Scratch>>,
     db: k1_arena::Arena,
     nat: k1_arena::ExprId,
@@ -139,7 +166,7 @@ pub struct Module {
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     // Sorted (first constructor, family) ranges for named calls.
     constructors: Vec<(u32, u32)>,
-    modes: HashMap<u32, Vec<Mode>>,
+    modes: HashMap<u32, Vec<Parameter>>,
     count: usize,
     definitions: Vec<Option<k1_arena::ExprId>>,
     families: HashMap<u32, Family>,
@@ -151,12 +178,21 @@ impl Default for Module {
     fn default() -> Self {
         // Generated signatures are mostly unique. Avoid indexing and logging
         // their nodes twice (kernel scratch, then signature promotion).
-        let mut db = k1_arena::Arena::new(false);
+        Self::with_interning(false)
+    }
+}
+impl Module {
+    /// Select sharing before any caller can retain arena IDs. For long
+    /// computations, sharing also bounds conversion work in the kernel.
+    pub fn with_interning(intern: bool) -> Self {
+        let mut db = k1_arena::Arena::new(intern);
         for i in 0..2 {
             db.intern_level(&k::LevelExpr::constant(i)).unwrap();
         }
         Self {
             scratch: None,
+            tactics: None,
+            intern,
             // A de Bruijn index is syntax. Its type is still checked in
             // the current context, even when the node itself is shared.
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
@@ -190,19 +226,9 @@ impl Module {
     }
     /// Optional reference representation for differential tests.
     pub fn reference(&self, decl: Decl) -> k::Decl {
-        let export = |x| self.db.export(x).expect("checked root");
-        match decl {
-            Decl::Def(t, b) | Decl::Theorem(t, b) => k::Decl::Def {
-                univ_params: self.term_params.get(&t).copied().unwrap_or(0),
-                ty: export(t),
-                body: export(b),
-                reducible: matches!(decl, Decl::Def(..)),
-            },
-            Decl::Axiom(t) => k::Decl::Axiom {
-                univ_params: self.term_params.get(&t).copied().unwrap_or(0),
-                ty: export(t),
-            },
-        }
+        let (Decl::Def(t, _) | Decl::Theorem(t, _) | Decl::Axiom(t)) = decl;
+        let params = self.term_params.get(&t).copied().unwrap_or(0);
+        self.reference_input(&Checked::Term(decl), params).expect("checked root")
     }
     fn arity(&self, id: u32) -> u16 {
         self.arities.get(&id).copied().unwrap_or(0)
@@ -210,15 +236,24 @@ impl Module {
     fn record_params(&mut self, ids: std::ops::Range<u32>, n: u16) {
         if n != 0 { self.arities.extend(ids.map(|i| (i, n))); }
     }
-    fn register(&mut self, name: &str, id: u32, modes: Vec<Mode>) {
+    fn register(&mut self, name: &str, id: u32, modes: Vec<Parameter>) {
         self.names.insert(name, id);
         if !modes.is_empty() {
             self.modes.insert(id, modes);
         }
     }
+    pub fn extend(&mut self, ast: &s::Ast<'_>) -> std::result::Result<(), Error> {
+        self.extend_with(ast, drop)
+    }
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         if let Some(e) = ast.errors.first() {
             return Err(Error { span: e.span, .."parse error".into() });
+        }
+        // A project starting with arithmetic often evaluates large closed
+        // expressions. Check the interned symbol table once, never per item.
+        if !self.intern && self.is_empty() && ast.symbols.contains(&"omega")
+            && omega::requested(ast, Span { start: 0, end: u32::MAX }, false).1 {
+            *self = Self::with_interning(true);
         }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
@@ -238,7 +273,10 @@ impl Module {
             self.names.short.reserve(roots.len());
         }
         for &root in roots {
-            self.item(ast, root, accept, scratch).map_err(|e| e.at(ast[root].span))?;
+            let result = self.item(ast, root, accept, scratch);
+            if let Err(e) = result {
+                self.retry_tactics(ast, root, accept, scratch, e).map_err(|e| e.at(ast[root].span))?;
+            }
         }
         Ok(())
     }
@@ -268,7 +306,7 @@ impl Module {
         ) {
             ensure(!ast[root].kind.instance, "instance block")?;
             let cp = self.db.checkpoint();
-            let block = self.block(ast, item, arena, ctx).inspect_err(|_| {
+            let block = self.block(ast, item, arena, ctx, accept).inspect_err(|_| {
                 self.db.rewind(cp).expect("unpublished block");
             })?;
             accept(block);
@@ -355,7 +393,13 @@ impl Module {
             Some(b) => Decl::Theorem(ty, b),
             None => Decl::Axiom(ty),
         };
-        let id = self.db.add_checked(cp, univ_params, decl, GAS)
+        let id = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &Checked::Term(decl), accept)
+                .map(|range| range.start)
+                .inspect_err(|_| self.db.rewind(cp).expect("unpublished batch"))
+        } else {
+            self.db.add_checked(cp, univ_params, decl, GAS)
+        }
             .map_err(|e| Error::kernel(e, "K1 rejected declaration").at(b.map_or(ast[t].span, |i| ast[i].span)))?;
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
@@ -368,12 +412,16 @@ impl Module {
         }
         let modes: Vec<_> =
             if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
-                h.params.iter().map(|p| match p.kind.mode { Mode::Mut => Mode::Explicit, m => m }).collect()
+                h.params.iter().map(|p| {
+                    let mode = match p.kind.mode { Mode::Mut => Mode::Explicit, m => m };
+                    let name = ast[p.kind.name.kind];
+                    Parameter { mode, name: Some(Names::inline(name).map_or_else(||Label::Long(name.into()), Label::Inline)) }
+                }).collect()
             } else {
                 vec![]
             };
         if let Some(key) = key {
-            self.instances.insert(key, id, modes.clone())
+            self.instances.insert(key, id, modes.iter().map(|p|p.mode).collect())
         }
         self.register(&name, id, modes);
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
@@ -394,6 +442,7 @@ struct Child {
     parameter: usize,
     field: usize,
     ih: usize,
+    varied: u64,
 }
 
 struct Elab<'a, 'b> {
@@ -453,6 +502,7 @@ impl Elab<'_, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
+            X::By(block) => return self.by(*block, t, d + 1),
             X::Group(x) => return self.check(*x, t, d + 1),
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check(*x, t, d + 1),
             X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
@@ -481,7 +531,11 @@ impl Elab<'_, '_> {
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
             }
-            X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..)) || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None))) => {
+            X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..))
+                || matches!(self.ast[*body].kind, X::By(_))
+                || matches!(&self.ast[*body].kind, X::Call(h, args) if args.is_empty()
+                    && (self.unbound(*h, "Refl") || self.unbound(*h, "SRefl")))
+                || ps.iter().any(|p| matches!(self.ast[p.kind.ty].kind, X::Hole(None))) => {
                 let start = self.ctx.len();
                 let mut goal = t;
                 for p in ps {
@@ -581,6 +635,14 @@ impl Elab<'_, '_> {
                 let Pi(_, b) = self.a.get(ty) else { return Err("expected function".into()) };
                 self.a.sub(b, x)
             }
+            Fst(pair) | Snd(pair) => {
+                let ty = self.neutral_type(pair,d+1)?;
+                let ty = self.a.whnf(self.module,ty,d)?;
+                let Sigma(a,b) = self.a.get(ty) else { return Err("expected Sigma".into()) };
+                if matches!(self.a.get(t), Fst(_)) { return Ok(a) }
+                let fst = self.a.put(Fst(pair))?;
+                self.a.sub(b,fst)
+            }
             _ => Err("expected type".into()),
         }
     }
@@ -602,6 +664,7 @@ impl Elab<'_, '_> {
         self.a.tick(d)?;
         let d = d + 1;
         let (x, t) = match &self.ast[i].kind {
+            X::By(_) => return Err("tactic needs an expected type".into()),
             X::Hole(_) => return Err("unsolved hole".into()),
             X::Group(x) => return self.infer(*x, d),
             X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),
@@ -623,6 +686,19 @@ impl Elab<'_, '_> {
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
             X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
+            X::Binary(Binary::Ne, a, b) => {
+                let x = self.check(*a, E::NAT, d)?;
+                let y = self.check(*b, E::NAT, d)?;
+                let eq = self.a.put(Id(E::NAT, x, y))?;
+                let sort = self.a.put(Sort(0))?;
+                let empty = self.a.put(Empty(0))?;
+                return Ok((self.a.put(Pi(eq, empty))?, sort));
+            }
+            X::Binary(op @ (Binary::Mul | Binary::Le | Binary::Lt | Binary::Add), a, b)
+                if *op != Binary::Add || self.module.operations().is_some() => {
+                let i = match op { Binary::Add => 0, Binary::Mul => 1, Binary::Le => 2, _ => 3 };
+                return self.nat_operation(i, *a, *b, d);
+            }
             // Structural addition, recursive in the right argument.
             X::Binary(Binary::Add, a, b) => {
                 let x = self.check(*a, E::NAT, d)?;

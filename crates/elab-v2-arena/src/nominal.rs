@@ -10,9 +10,9 @@ enum Field {
 
 impl Family {
     pub(super) fn saturated_constructor(&self, ctor: u32, params: usize, fields: usize) -> bool {
-        !self.projections.is_empty() && self.indices == 0 && params == self.params.len() && params != 0
+        self.indices == 0 && params == self.params.len() && params != 0
             && ctor.checked_sub(self.first_ctor).and_then(|i| self.ctors.get(i as usize))
-                .is_some_and(|c| c.fields == fields)
+                .is_some_and(|c| c.fields == fields && (!self.projections.is_empty() || !c.children.is_empty()))
     }
 
     pub(super) fn argument(&self, ctor: u32, name: &str) -> Option<usize> {
@@ -60,7 +60,8 @@ struct Matrix<'a> {
     used: Vec<bool>,
     inferred: Option<E>,
     recursive: bool,
-    general: Option<SymId>,
+    general: Vec<SymId>,
+    varied: u64,
     nat_motive: Option<E>,
 }
 
@@ -101,6 +102,7 @@ impl Module {
         item: &Item,
         a: &mut Arena,
         ctx: &mut Vec<(Option<SymId>, E)>,
+        accept: &mut dyn FnMut(Checked),
     ) -> Result<Checked> {
         let items = match item {
             Item::Mutual(ids) => {
@@ -154,7 +156,7 @@ impl Module {
             ctx.clear();
             let name = self.qualified(ast[h.name.kind]).into_owned();
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
-            let modes = vec![Mode::Explicit; h.params.len()];
+            let modes = vec![Parameter::unnamed(Mode::Explicit); h.params.len()];
             let Lowered { univ_params, defaults, params, mut decl, shapes, projections } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             for shape in &shapes {
@@ -168,7 +170,11 @@ impl Module {
                     univ_params, params, indices: decl.indices, sort: decl.sort,
                     fields: decl.ctors.pop().unwrap().fields,
                 });
-                let range = self.db.add_coind(&block, GAS).map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
+                let checked = Checked::Coind(block);
+                let Checked::Coind(block) = &checked else { unreachable!() };
+                let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+                    self.publish(univ_params, &checked, accept)
+                } else { self.db.add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
                 self.record_params(range.start..range.end - 1, univ_params);
                 self.recursors.insert(range.end - 1, range.start);
                 self.count = range.end as usize;
@@ -182,7 +188,7 @@ impl Module {
                     owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
-                return Ok(Checked::Coind(block));
+                return Ok(checked);
             }
             if block.members.is_empty() {
                 block.univ_params = univ_params;
@@ -195,7 +201,11 @@ impl Module {
             block.members.push(decl);
             metadata.push((name, labels, defaults, modes, shapes, projections));
         }
-        let range = self.db.add_ind(&block, GAS).map_err(|e| Error::kernel(e, "K1 rejected block"))?;
+        let checked = Checked::Block(block);
+        let Checked::Block(block) = &checked else { unreachable!() };
+        let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(block.univ_params, &checked, accept)
+        } else { self.db.add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
         self.count = range.end as usize;
         self.record_params(range.start..range.end - block.members.len() as u32, block.univ_params);
         // K1 allocates families, then all constructors, then recursors.
@@ -209,7 +219,7 @@ impl Module {
             let first_ctor = ctor;
             if !ctors.is_empty() { self.constructors.push((ctor, id)); }
             for shape in &ctors {
-                self.register(&self.qualified(&shape.name), ctor, vec![Mode::Implicit; block.params.len()]);
+                self.register(&self.qualified(&shape.name), ctor, vec![Parameter::unnamed(Mode::Implicit); block.params.len()]);
                 ctor += 1;
             }
             self.recursors.insert(rec, id);
@@ -218,7 +228,7 @@ impl Module {
                 co, first: range.start, members, first_ctor,
             });
         }
-        Ok(Checked::Block(block))
+        Ok(checked)
     }
 
     fn lower_member(
@@ -573,20 +583,33 @@ impl Elab<'_, '_> {
             let sort = self.a.put(Sort(level))?;
             self.implicit(sort)?
         };
-        // Generalize one independent Nat counter (e.g. List::nth). The
-        // IH becomes a function and each arm binds a fresh counter.
-        let (goal, general) = match names {
-            [] => (goal, None),
-            [name] if annotation.is_none() && expected.is_some() => {
-                let (index, dom) = self.local(name.kind).ok_or("unknown generalizing local")?;
-                ensure(self.a.get(dom) == Nat && self.a.get(x) != Var(index as u32)
-                    && self.visible(name.kind).is_none(), "expected independent Nat counter")?;
-                let v = self.a.put(Var(index as u32))?;
-                let cod = self.a.abstract_vars(goal, &[v])?;
-                (self.a.put(Pi(dom, cod))?, Some((name.kind, v)))
-            }
-            _ => return Err("unsupported generalizing clause".into()),
-        };
+        // Abstract the selected telescope in context order. Each domain
+        // may mention any earlier generalized parameter.
+        let mut selected = vec![];
+        for name in names {
+            ensure(annotation.is_none() && expected.is_some(), "expected generalized goal")?;
+            let (index, dom) = self.local(name.kind).ok_or("unknown generalizing local")?;
+            ensure(self.a.get(x) != Var(index as u32) && self.visible(name.kind).is_none()
+                && !selected.iter().any(|&(i,_,_)| i == index), "invalid generalizing local")?;
+            selected.push((index, name.kind, dom));
+        }
+        selected.sort_unstable_by_key(|&(i,_,_)| std::cmp::Reverse(i));
+        let mut general = vec![];
+        let mut args = vec![];
+        let mut domains = vec![];
+        let mut varied = 0;
+        for (index,name,dom) in selected {
+            let lifted = self.a.shift(dom,index as u32+1)?;
+            domains.push(self.a.abstract_vars(lifted,&args)?);
+            args.push(self.a.put(Var(index as u32))?);
+            general.push(name);
+            if self.ctx.len() <= 64 { varied |= 1 << (self.ctx.len()-1-index); }
+        }
+        let mut goal = goal;
+        if !args.is_empty() {
+            goal = self.a.abstract_vars(goal,&args)?;
+            for dom in domains.into_iter().rev() { goal = self.a.put(Pi(dom,goal))?; }
+        }
         // Keep the common nondependent two-arm case allocation-free
         // with respect to the pattern matrix.
         if annotation.is_none() && self.a.get(ty) == Nat && self.a.get(goal) == Nat
@@ -605,7 +628,7 @@ impl Elab<'_, '_> {
             let k = self.a.put(Var(0))?;
             let ih = self.a.put(App(motive, k))?;
             let saved = self.children.len();
-            self.nat_child(x, self.function.is_some_and(|(_, i)| i == scrutinee));
+            self.nat_child(x, self.function.is_some_and(|(_, i)| i == scrutinee), 0);
             self.ctx.push((Some(pred.kind), ty));
             self.ctx.push((None, ih));
             let step = self.check(s.kind.body, goal, d)?;
@@ -630,24 +653,24 @@ impl Elab<'_, '_> {
         }
         let mut matrix = Matrix {
             arms, nat_motive: None, used: vec![false; arms.len()],
-            general: general.map(|p| p.0),
-            recursive: general.is_none() && self.function.is_some_and(|(_, target)| target == scrutinee),
+            general, varied,
+            recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(goal),
         };
         let result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
-        if let Some((_, arg)) = general {
-            return Ok((self.a.put(App(result, arg))?, expected.unwrap()));
+        if !args.is_empty() {
+            return Ok((self.a.apply(result, &args)?, expected.unwrap()));
         }
         Ok((result, self.a.zonk(goal)?))
     }
 
-    fn nat_child(&mut self, x: E, recursive: bool) {
+    fn nat_child(&mut self, x: E, recursive: bool, varied: u64) {
         let n = self.ctx.len();
         if recursive && self.function.is_some_and(|(h, _)| h.params.len() == n)
             && let Var(index) = self.a.get(x)
         {
-            self.children.push(Child { parameter: n - 1 - index as usize, field: n, ih: n + 1 });
+            self.children.push(Child { parameter: n - 1 - index as usize, field: n, ih: n + 1, varied });
         }
     }
 
@@ -696,7 +719,7 @@ impl Elab<'_, '_> {
             };
             let base = self.branch(&rows, ("Zero", 0, 0), base_ty, matrix, d + 1)?;
             let saved = self.children.len();
-            self.nat_child(x, matrix.recursive && annotation.is_none());
+            self.nat_child(x, matrix.recursive && annotation.is_none(), matrix.varied);
             self.ctx.push((None, ty));
             self.ctx.push((None, ih));
             let step = self.branch(&rows, ("Succ", 1, 1), expected, matrix, d + 1)?;
@@ -796,16 +819,17 @@ impl Elab<'_, '_> {
                     let ty = self.specialize(motives[child as usize], start, dom, params.len(), v)?;
                     self.ctx.push((None, ty));
                 }
-                // A top-level split of the final argument makes each
+                // A top-level split of a parameter makes each
                 // direct recursive field available via its checked IH.
                 let saved = self.children.len();
                 if matrix.recursive && self.function.is_some_and(|(h, _)| h.params.len() == start)
-                    && self.a.get(x) == Var(0) && family.members == 1
+                    && let Var(index) = self.a.get(x) && family.members == 1
                     && annotation.is_none() && family.indices == 0 && !family.co
                 {
+                    let parameter = start - 1 - index as usize;
                     for (index, &(pos, _)) in shape.children.iter().enumerate() {
                         self.children.push(Child {
-                            parameter: start - 1, field: start + pos, ih: start + n + index,
+                            parameter, varied: matrix.varied, field: start + pos, ih: start + n + index,
                         });
                     }
                 }
@@ -954,7 +978,10 @@ impl Elab<'_, '_> {
             selected.push(row);
         }
         let first = selected.first().ok_or("missing arm")?;
-        let goal = self.a.whnf(self.module, goal, d)?;
+        // Keep arithmetic heads intact for the tactic's own reducer.
+        let goal = if matches!(self.ast[matrix.arms[first.arm].kind.body].kind, X::By(_)) {
+            goal
+        } else { self.a.whnf(self.module, goal, d)? };
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.
         if let Some(&(pos, _)) = first.columns.first() {
@@ -975,14 +1002,20 @@ impl Elab<'_, '_> {
             self.ctx[pos].0 = Some(name);
         }
         let body = matrix.arms[first.arm].kind.body;
-        let value = if let Some(name) = matrix.general {
-            let Pi(dom, cod) = self.a.get(goal) else { return Err("expected generalized motive".into()) };
+        let start = self.ctx.len();
+        let mut target = goal;
+        for &name in &matrix.general {
+            let head = self.a.whnf(self.module,target,d)?;
+            let Pi(dom, cod) = self.a.get(head) else { return Err("expected generalized motive".into()) };
             ensure(!first.bindings.iter().any(|&(_, n)| n == name), "duplicate binder")?;
             self.ctx.push((Some(name), dom));
-            let value = self.check(body, cod, d)?;
-            self.ctx.pop();
-            self.a.put(Lam(dom, value))?
-        } else { self.check(body, goal, d)? };
+            target = cod;
+        }
+        let mut value = self.check(body, target, d)?;
+        while self.ctx.len() > start {
+            let (_,dom) = self.ctx.pop().unwrap();
+            value = self.a.put(Lam(dom,value))?;
+        }
         for &(pos, _) in &first.bindings {
             self.ctx[pos].0 = None;
         }
@@ -1139,5 +1172,59 @@ impl Elab<'_, '_> {
         let rec = self.a.levels.rec(f.rec, ls, level)?;
         let body = self.a.shift(result, 1)?;
         Ok((self.a.recursor(rec, &args, ty, body)?, first, element, option))
+    }
+}
+
+// Recover the original block on demand. Constructor signatures retain
+// field domains, and recursive applications identify their member.
+impl Module {
+    pub(super) fn nominal_block(&self, first: u32) -> k::Result<k::Decl> {
+        use k::Node::*;
+        let f = &self.families[&first];
+        let p = f.params.len();
+        let univ_params = self.arity(first);
+        let signature = |id| self.db.export(self.db.decl_type(id)?);
+        let split = |mut t: k::Expr, n| {
+            let mut domains = vec![];
+            while let Pi(a, b) = &*t && domains.len() < n {
+                domains.push(a.clone());
+                t = b.clone();
+            }
+            (domains, t)
+        };
+        let field = |ty: k::Expr| {
+            let (tele, target) = split(ty.clone(), usize::MAX);
+            let (head, mut args) = target.spine();
+            if let Const(id, _) = **head && (first..first+f.members).contains(&id) {
+                k::FieldDecl::Rec { member: (id-first) as u16, tele, indices: args.split_off(p) }
+            } else { k::FieldDecl::Plain(ty) }
+        };
+        let mut members = vec![];
+        let params = split(signature(first)?, p).0;
+        for id in first..first+f.members {
+            let family = &self.families[&id];
+            let (mut domains, result) = split(signature(id)?, usize::MAX);
+            let indices = domains.split_off(p);
+            let Sort(level) = &*result else { return Err(k::Error::InvalidBlock) };
+            let sort = level.clone();
+            if family.co {
+                let mut fields = vec![];
+                for proj in first+1..family.rec {
+                    let (_, ty) = split(signature(proj)?, p+indices.len()+1);
+                    // Remove the projection's unused target binder.
+                    fields.push(field(k::Fuel::new(GAS).sub(&ty, &Nat.expr())?));
+                }
+                return Ok(k::Decl::CoInd(k::CoIndDecl { univ_params, params, indices, sort, fields }));
+            }
+            let mut ctors = vec![];
+            for i in 0..family.ctors.len() {
+                let (domains, target) = split(signature(family.first_ctor+i as u32)?, usize::MAX);
+                let fields = domains.into_iter().skip(p).map(field).collect();
+                let result_indices = target.spine().1.split_off(p);
+                ctors.push(k::CtorDecl { fields, result_indices });
+            }
+            members.push(k::IndDecl { indices, sort, ctors });
+        }
+        Ok(k::Decl::IndBlock(k::IndBlock { univ_params, params, members }))
     }
 }

@@ -104,7 +104,7 @@ impl Levels {
     pub fn reset(&mut self) {
         self.generic.clear();
         self.rigid = 0;
-        self.fuel = 1_000_000;
+        self.fuel = GAS as usize;
         self.exprs.extend([L::zero(), L::constant(1)]);
     }
     pub fn mark(&self) -> Mark {
@@ -225,6 +225,22 @@ impl Levels {
         }
         Ok(out)
     }
+    // A tactic may use open header parameters as rigid constants. Leave
+    // their original slot numbers in proofs for subsequent inference.
+    pub fn tactic_level(&mut self, a: u32) -> Result<L> {
+        let value = self.resolve(a)?;
+        for &(p, _) in value.offsets() {
+            if (p as usize) < self.rigid { continue }
+            let mut header = false;
+            for i in 0..self.generic.len() {
+                if self.resolve(self.generic[i].1)?.offsets() == [(p, 0)] { header = true; break }
+            }
+            ensure(header, "tactic needs a fully resolved goal and rules")?;
+        }
+        Ok(value)
+    }
+    pub fn tactic_params(&self) -> u16 { self.slots.len() as u16 }
+
     pub fn closed(&mut self, a: u32) -> Result<L> {
         let l = self.resolve(a)?;
         ensure(l.offsets().iter().all(|&(p, _)| (p as usize) < self.rigid), "unsolved universe")?;

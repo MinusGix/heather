@@ -10,11 +10,16 @@ macro_rules! wave {
             let ast = parse_file(src);
             assert!(ast.errors.is_empty(), "{:?}", ast.errors);
             let mut module = Module::default();
-            let mut n = 0;
-            let result = module.extend_with(&ast, |_| n += 1);
+            let mut batch = vec![];
+            let result = module.extend_with(&ast, |decl| batch.push(decl));
+            let n = batch.len();
             assert!(result.is_ok(), "{} after {n} items: {result:?}", stringify!($name));
             assert_eq!(n, $count, "checked declarations");
             assert!(module.len() >= n);
+            let decls = module.reference_batch(0, &batch).unwrap();
+            let bytes = heather_k1::wire::encode(&decls).unwrap();
+            let env = heather_k1::wire::replay(&bytes, Default::default()).unwrap();
+            assert_eq!(env.len(), module.len());
         }
     )*};
 }

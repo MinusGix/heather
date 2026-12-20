@@ -1,0 +1,631 @@
+//! Cold path. Surface arguments still go through the arena elaborator.
+//! Only solved terms and rigid header universes cross the producer boundary.
+use super::{Elab, Error, Result, GAS, Index, X, k, s, natural, E as Local};
+use k::{Expr as E, Node::*, Kind, LevelExpr as L};
+use s::{Arg, Node};
+use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
+use heather_k1_omega::OmegaError;
+
+fn err(message: impl Into<String>) -> Box<Error> {
+    Box::new(Error { message: message.into(), .."tactic failed".into() })
+}
+fn var(i: usize) -> E { Var(i as u32).expr() }
+fn bind(dom: &[E], body: E, lambda: bool) -> E {
+    let ctor = if lambda { Lam } else { Pi };
+    dom.iter().rev().fold(body, |b, a| ctor(a.clone(), b).expr())
+}
+pub(super) fn constant(e: &E) -> Option<u32> {
+    if let Const(i, _) = **e.spine().0 { Some(i) } else { None }
+}
+
+impl Elab<'_, '_> {
+    #[cold]
+    pub(super) fn by(&mut self, block: Index, goal: Local, d: usize) -> Result<Local> {
+        let call = match &self.ast[block].kind {
+            X::Block(stmts, Some(call)) if stmts.is_empty() => *call,
+            _ => block,
+        };
+        let (h,args) = match &self.ast[call].kind {
+            X::Call(h,args) => (*h,args.as_slice()),
+            X::Path(_) => (call,&[][..]),
+            _ => return Err(err("expected one tactic call in by block")),
+        };
+        let X::Path(p) = &self.ast[h].kind else { return Err(err("expected tactic name")) };
+        let [n] = p.as_slice() else { return Err(err("expected one tactic call in by block")) };
+        let name = self.ast[n.kind];
+        // Ask the owning module to synchronize at a declaration boundary,
+        // before elaborating any part of the arithmetic telescope.
+        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
+            return Err(err("tactic needs a synchronized kernel context"))
+        }
+        self.resolve()?;
+        let proof = self.tactic(name, goal, args, d)?;
+        self.a.proof(self.module, &proof, &mut Default::default(), d)
+    }
+
+    fn state(&self) -> &super::omega::State { self.module.tactics.as_ref().unwrap() }
+
+    fn kernel_term(&mut self, t: Local) -> Result<E> {
+        let x = self.a.zonk(t)?;
+        self.a.kernel_expr(x, &mut Default::default(), 0)
+    }
+
+    fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
+        let (x,t) = self.infer(i,d).map_err(|mut e| {
+            if e.message == "unknown primitive or wrong arity" { e.message = "unknown name or wrong arity".into(); }
+            e
+        })?;
+        self.resolve()?;
+        Ok((self.kernel_term(x)?,self.kernel_term(t)?))
+    }
+
+    fn domains(&mut self) -> Result<Vec<E>> {
+        (0..self.ctx.len()).map(|i| self.kernel_term(self.ctx[i].1)).collect()
+    }
+
+    fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
+        let domains = self.domains()?;
+        Ok((context(goal, proofs, &domains)?, self.a.levels.tactic_params()))
+    }
+
+    fn beta(&self, t: &E, arithmetic: bool, domains: &[E]) -> Result<E> {
+        let state = self.state();
+        let mut fuel = k::Fuel::new(GAS);
+        let mut args = vec![];
+        let mut head = t.clone();
+        loop {
+            fuel.tick()?;
+            match &*head {
+                App(f,x) => { args.push(x.clone()); head = f.clone(); }
+                Lam(_,b) if !args.is_empty() => head = fuel.sub(b,&args.pop().unwrap())?,
+                Const(id,ls) if arithmetic => {
+                    if state.omega.as_ref().is_some_and(|o| [o.add,o.mul,o.lt,o.le].contains(id))
+                        || state.order.as_ref().is_some_and(|o| o.ops.contains(id)) { break }
+                    let Kind::Def(body) = &state.env.decl(*id)?.kind else { break };
+                    head = fuel.levels(body,ls)?;
+                }
+                _ => break,
+            }
+        }
+        let reduce = arithmetic && (matches!(*head,ElimNat(..) | Fst(_) | Snd(_) | J(..))
+            || matches!(&*head,Const(i,_) if self.module.recursors.contains_key(i)));
+        let term = head.apps(args.into_iter().rev());
+        if reduce {
+            state.env.whnf_in(self.a.levels.tactic_params(), domains, &term, GAS).map_err(Into::into)
+        } else { Ok(term) }
+    }
+    fn tactic(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
+        if let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
+            return Err(err("expected positional argument").at(a.span))
+        }
+        if matches!(name,"calc"|"linarith_chain") {
+            return self.calculation(name,expected,args,d)
+        }
+        // Fold names denote declarations, without implicit argument insertion.
+        let mut folds = vec![];
+        let args = match name {
+            "expose"|"unfold_eq" => {
+                let Some((first,rest)) = args.split_first() else { return Err(err("expected fold names")) };
+                let xs = match &self.ast[first.kind.value].kind {
+                    X::Tuple(xs) if !xs.is_empty() => xs.as_slice(),
+                    _ => std::slice::from_ref(&first.kind.value),
+                };
+                for &x in xs {
+                    let id = if let X::Path(p) = &self.ast[x].kind { self.module.lookup(&p.iter().map(|n|self.ast[n.kind]).collect::<Vec<_>>().join("::")) } else { None }
+                        .filter(|&id|matches!(self.state().env.decl(id).map(|d|&d.kind),Ok(Kind::Def(_))))
+                        .ok_or_else(||err("expected reducible definition").at(self.ast[x].span))?;
+                    folds.push(id);
+                }
+                if name=="unfold_eq" && !rest.is_empty() {
+                    return Err(err("expected unfold_eq(name) or unfold_eq((names...))").at(rest[0].span))
+                }
+                rest
+            }
+            "ext_pi"|"omega" if !args.is_empty() =>
+                return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
+            "ext_pi"|"ext_sigma"|"omega"|"rw"|"rw_then"|"rewrite"|
+            "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
+            _ => return Err(err(format!("unknown tactic `{name}`"))),
+        };
+        let mut options = Vec::new();
+        let continuation = matches!(name,"rw_then"|"rewrite");
+        let proofs = if name=="rw" || continuation {
+            let (rules,body) = if continuation {
+                let Some((body,rules)) = args.split_last().filter(|(_,rules)|!rules.is_empty()) else {
+                    return Err(err(format!("expected {name}(rule, ..., body)")))
+                };
+                (rules,Some(body))
+            } else { (args,None) };
+            let mut proofs = Vec::new();
+            for a in rules {
+                let (mut rule,occ) = match &self.ast[a.kind.value].kind {
+                    X::Tuple(xs) if xs.len()==2 => {
+                        let n = &self.ast[xs[1]];
+                        let X::Nat(i) = n.kind else { return Err(err("expected occurrence index").at(n.span)) };
+                        (xs[0],Some(natural(self.ast[i]).map_err(|e|e.at(n.span))?.try_into().map_err(|_|err("bad occurrence index").at(n.span))?))
+                    }
+                    _ => (a.kind.value,None),
+                };
+                let reverse = if let X::Unary(s::Unary::Neg,p) = self.ast[rule].kind {
+                    rule = p;
+                    true
+                } else { false };
+                options.push((reverse,occ));
+                proofs.push(self.rule(rule,d)?.0);
+            }
+            if let Some(body) = body { proofs.push(self.rule(body.kind.value,d)?.0) }
+            proofs
+        } else if name=="nat_ring" {
+            self.ring_arguments(args,d)?
+        } else {
+            args.iter().map(|a|self.rule(a.kind.value,d).map(|p|p.0)).collect::<Result<Vec<_>>>()?
+        };
+        let goal = self.kernel_term(expected)?;
+        if name=="omega" { return self.omega(&goal) }
+        // Match branches can leave the motive applied to a constructor.
+        // Keep predicate applications intact for occurrence selection.
+        let goal = if continuation { self.beta(&goal,false,&[])? }
+            else if name!="frame" && !matches!(*goal,Id(..)) {
+                let domains = self.domains()?;
+                self.state().env.whnf_in(self.a.levels.tactic_params(),&domains,&goal,GAS)?
+            } else { goal };
+        let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
+        let mut simp = Simp::in_context(&self.state().env,levels,&ctx);
+        let mut steps = args;
+        let result = match name {
+            "chain_eq" => {
+                let Some((start, pairs)) = proofs.split_first() else {
+                    return Err(err("expected chain_eq(start, (next, proof), ...)"))
+                };
+                let Id(_,left,right) = &*goal else { return Err(err("chain_eq needs an equality")) };
+                if !simp.convertible(left,start)? {
+                    return Err(err(format!("chain_eq start expected {}, got {}",
+                        self.tactic_term(left),self.tactic_term(start))).at(args[0].span))
+                }
+                steps = &args[1..];
+                let mut paths = Vec::new();
+                for (pair,arg) in pairs.iter().zip(steps) {
+                    let Pair(_,x,p) = &**pair else {
+                        return Err(err("expected (next, proof)").at(arg.span))
+                    };
+                    paths.push((x.clone(),p.clone()));
+                }
+                let proof = simp.chain_eq(start,&paths);
+                let end = paths.last().map_or(start,|pair|&pair.0);
+                if proof.is_ok() && !simp.convertible(right,end)? {
+                    return Err(err(format!("chain_eq endpoint mismatch after step {}, expected {}, got {}",
+                        paths.len(),self.tactic_term(right),self.tactic_term(end))).at(args[paths.len()].span))
+                }
+                proof
+            }
+            "congr_args" => {
+                let Some((head,paths)) = proofs.split_first() else {
+                    return Err(err("expected congr_args(head, proofs...)"))
+                };
+                let Id(_,x,y) = &*goal else { return Err(err("congr_args needs an equality")) };
+                let (f,left) = x.spine();
+                let (g,right) = y.spine();
+                if head!=f || head!=g || left.len()!=right.len() {
+                    return Err(err(format!("congr_args expected matching heads and arity, goal {} == {}",
+                        self.tactic_term(x),self.tactic_term(y))).at(args[0].span))
+                }
+                let count = left.iter().zip(right).filter(|(a,b)| *a!=b).count();
+                if paths.len()!=count {
+                    let e = err(format!("congr_args expected {count} argument proofs, got {}",paths.len()));
+                    return Err(if let Some(extra) = args.get(count+1) { e.at(extra.span) } else { e })
+                }
+                steps = &args[1..];
+                simp.congr_args(&goal,paths)
+            }
+            "nat_ring" => {
+                let [add,mul,add_zero,zero_add,add_succ,add_assoc,add_comm,
+                    mul_zero,mul_succ,mul_assoc,mul_comm,left_distrib] = proofs.as_slice() else {
+                    unreachable!()
+                };
+                let laws = NatLemmas {
+                    add: constant(add).unwrap(), mul: constant(mul).unwrap(),
+                    add_zero: add_zero.clone(), zero_add: zero_add.clone(), add_succ: add_succ.clone(),
+                    add_assoc: add_assoc.clone(), add_comm: add_comm.clone(), mul_zero: mul_zero.clone(),
+                    mul_succ: mul_succ.clone(), mul_assoc: mul_assoc.clone(), mul_comm: mul_comm.clone(),
+                    left_distrib: left_distrib.clone(),
+                };
+                simp.nat_ring(&goal,&laws).map_err(ProofError::from)
+            }
+            "finite_cases" => {
+                let mut vars = vec![];
+                for (p,a) in proofs.iter().zip(args) {
+                    let Var(i) = **p else { return Err(err("expected local variable").at(a.span)) };
+                    vars.push(i);
+                }
+                simp.finite_cases(&goal,&vars)
+            }
+            "frame" => {
+                if proofs.len() < 3 {
+                    return Err(err("expected frame(previous, weaken, results...)"))
+                };
+                steps = &args[2..];
+                simp.frame(&goal,&proofs[2..],&proofs[0],&proofs[1])
+            }
+            "rw"|"rw_then"|"rewrite" => {
+                let rules = proofs.iter().zip(options).map(|(proof,(reverse,occ))|
+                    RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
+                if continuation { simp.rw_then(&goal,&rules,&proofs[rules.len()]) }
+                else { simp.rw(&goal,&rules) }
+            }
+            "ext_pi" => simp.ext_pi(&goal).map_err(ProofError::from),
+            "ext_sigma" => {
+                let [first,second] = proofs.as_slice() else {
+                    return Err(err("expected ext_sigma(first, second)"))
+                };
+                simp.ext_sigma(&goal,first,second).map_err(ProofError::from)
+            }
+            "unfold_eq" => {
+                let Id(_,left,right) = &*goal else { return Err(err("unfold_eq needs an equality")) };
+                simp.unfold_eq(left,&folds,folds.len()).map_err(ProofError::from).and_then(|(end,p)| {
+                    if simp.convertible(&end,right)? { Ok(p) }
+                    else { Err(ProofError::Endpoint { step:steps.len(),expected:end,actual:right.clone() }) }
+                })
+            }
+            "rewrite_exact" => simp.rewrite_exact(&goal,&proofs),
+            _ => {
+                for (proof,arg) in proofs.iter().zip(args) {
+                    simp.insert_proof(proof.clone()).map_err(|e|Box::<Error>::from(e).at(arg.span))?;
+                }
+                if name=="simp" { simp.simp_eq(&goal,64) }
+                else { simp.expose(&goal,&folds,64) }.map_err(ProofError::from)
+            }
+        };
+        result.map_err(|e| {
+            let mut error = self.tactic_error(name,steps,&proofs,&goal,e);
+            if matches!(name,"simp"|"expose"|"nat_ring") && let Id(_,x,y) = &*goal {
+                let (a,b) = simp.residual().map_or((x,y),|(a,b)|(a,b));
+                error.message.push_str(&format!(" ({} == {})",self.tactic_term(a),self.tactic_term(b)));
+            }
+            error
+        })
+    }
+    fn calculation(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
+
+        let mut terms = vec![];
+        let mut relations = vec![];
+        let mut weights = vec![];
+        let steps = if name=="calc" {
+            let (first,rest) = args.split_first().ok_or_else(||err("expected calc(start, steps...)"))?;
+            terms.push(self.rule(first.kind.value,d)?.0);
+            rest
+        } else { args };
+        for step in steps {
+            let parts = match &self.ast[step.kind.value].kind {
+                X::Tuple(xs) => xs.as_slice(),
+                _ => &[],
+            };
+            let proof = match (name,parts) {
+                ("calc",[rel,rhs,p]) => {
+                    relations.push(match self.name(*rel) {
+                        Some("Eq") => CalcRel::Eq,
+                        Some("Le") => CalcRel::Le,
+                        Some("Lt") => CalcRel::Lt,
+                        _ => return Err(err("expected Eq, Le or Lt").at(self.ast[*rel].span)),
+                    });
+                    terms.push(self.rule(*rhs,d)?.0);
+                    *p
+                }
+                ("calc",_) => return Err(err("expected (relation, next, proof)").at(step.span)),
+                (_,[weight,p]) => {
+                    let w = &self.ast[*weight];
+                    let X::Nat(i) = w.kind else { return Err(err("expected Nat weight").at(w.span)) };
+                    weights.push(natural(self.ast[i]).map_err(|e|e.at(w.span))?);
+                    *p
+                }
+                _ => return Err(err("expected (weight, proof)").at(step.span)),
+            };
+            let (term,ty) = self.rule(proof,d)?;
+            self.check_calc_order(&ty).map_err(|e|e.at(step.span))?;
+            terms.push(term);
+        }
+        let goal = self.kernel_term(expected)?;
+        self.check_calc_order(&goal)?;
+        let (ctx,levels) = self.tactic_ctx(&goal,&terms)?;
+        let simp = Simp::in_context(&self.state().env,levels,&ctx);
+        let order = &self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?.laws;
+        let proof = if name=="calc" {
+            let path: Vec<_> = relations.into_iter().zip(terms[1..].as_chunks::<2>().0)
+                .map(|(rel,[rhs,proof])|CalcStep { rel,rhs:rhs.clone(),proof:proof.clone() }).collect();
+            simp.calc(order,&terms[0],&path)
+        } else {
+            let bounds: Vec<_> = weights.into_iter().zip(terms.iter().cloned()).collect();
+            simp.linarith_chain(order,&bounds)
+        }.map_err(|e|self.tactic_error(name,steps,&terms,&goal,e))?;
+        // The producer checks its computed conclusion. Also check it against
+        // the caller's goal, even when this proof is an unused local binding.
+        let mut actual = self.state().env.infer(levels,&bind(&ctx,proof.clone(),true),GAS)?;
+        for _ in &ctx {
+            let Pi(_,rest) = &*actual else { return Err(err("expected Pi")) };
+            actual = rest.clone();
+        }
+        if !simp.convertible(&goal,&actual)? {
+            let step = steps.len().saturating_sub(1);
+            return Err(self.tactic_error(name,steps,&terms,&goal,
+                ProofError::Endpoint { step,expected:goal.clone(),actual }))
+        }
+        Ok(proof)
+    }
+    // Check even unused laws at their source spans. Operations are closed
+    // constants, so their applications can be built directly under Nat binders.
+    fn ring_arguments(&mut self, args:&[Node<Arg>], d: usize) -> Result<Vec<E>> {
+        if args.len()!=12 { return Err(err("expected nat_ring(add, mul, ten laws)")) }
+        let mut terms = vec![];
+        let binary = bind(&[Nat.expr(),Nat.expr()],Nat.expr(),false);
+        for arg in &args[..2] {
+            let (op,ty) = self.rule(arg.kind.value,d)?;
+            if !matches!(&*op,Const(_,ls) if ls.is_empty()) {
+                return Err(err("expected monomorphic operation name").at(arg.span))
+            }
+            if !self.state().env.def_eq(self.a.levels.tactic_params(),&ty,&binary,GAS)? { return Err(err("expected binary Nat operation").at(arg.span)) }
+            terms.push(op);
+        }
+        if terms[0]==terms[1] {
+            return Err(err("nat_ring needs distinct operations").at(args[1].span))
+        }
+        let add = |x,y| terms[0].apps([x,y]);
+        let mul = |x,y| terms[1].apps([x,y]);
+        let (x,y,z) = (||var(2),||var(1),||var(0));
+        let succ = |t| Succ(t).expr();
+        let laws = [
+            (1,add(z(),Zero.expr()),z()),
+            (1,add(Zero.expr(),z()),z()),
+            (2,add(y(),succ(z())),succ(add(y(),z()))),
+            (3,add(add(x(),y()),z()),add(x(),add(y(),z()))),
+            (2,add(y(),z()),add(z(),y())),
+            (1,mul(z(),Zero.expr()),Zero.expr()),
+            (2,mul(y(),succ(z())),add(mul(y(),z()),y())),
+            (3,mul(mul(x(),y()),z()),mul(x(),mul(y(),z()))),
+            (2,mul(y(),z()),mul(z(),y())),
+            (3,mul(x(),add(y(),z())),add(mul(x(),y()),mul(x(),z()))),
+        ];
+        for (arg,(arity,l,r)) in args[2..].iter().zip(laws) {
+            let ty = bind(&vec![Nat.expr();arity],Id(Nat.expr(),l,r).expr(),false);
+            let want = self.a.proof(self.module,&ty,&mut Default::default(),d)?;
+            let proof = self.check(arg.kind.value,want,d).map_err(|mut e| {
+                e.message = format!("nat_ring law {} failed: {}",terms.len()-1,e.message);
+                e
+            })?;
+            terms.push(self.kernel_term(proof)?);
+        }
+        Ok(terms)
+    }
+    fn tactic_term(&self, t:&E) -> String {
+        fn render(el:&Elab<'_, '_>, t:&E, budget:&mut usize) -> String {
+            if *budget==0 { return "…".into() }
+            *budget-=1;
+            match &**t {
+                Var(i) if (*i as usize)<el.ctx.len() =>
+                    el.ctx[el.ctx.len()-1-*i as usize].0.map_or_else(
+                        ||brief(t),|n|el.ast[n].to_string()),
+                NatLit(n) => n.to_string(),
+                Id(_,x,y) => format!("{} == {}",render(el,x,budget),render(el,y,budget)),
+                Lam(..) => "λ…".into(),
+                ElimNat(..) => "ElimNat(…)".into(),
+                Const(i,_) if matches!(el.state().env.decl(*i).map(|d|&d.kind),Ok(Kind::Rec { .. })) =>
+                    format!("rec#{i}"),
+                Const(i,_) => {
+                    let names = &el.module.names;
+                    if let Some((key,_)) = names.short.iter().find(|&(_,id)| id == i) {
+                        String::from_utf8_lossy(&key[..key[11] as usize]).into_owned()
+                    } else {
+                        names.long.iter().find(|&(_,id)| id == i).map_or_else(||brief(t), |(name,_)|name.to_string())
+                    }
+                }
+                Succ(x) => format!("Succ({})",render(el,x,budget)),
+                App(..) => {
+                    let (h,args) = t.spine();
+                    if let [x,y] = args.as_slice() && let Const(id,_) = &**h
+                        && let Some(order) = &el.state().order
+                        && let Some(i) = order.ops.iter().position(|op|op==id) {
+                        return format!("{} {} {}",render(el,x,budget),["+","*","<=","<"][i],render(el,y,budget))
+                    }
+                    let head = render(el,h,budget);
+                    let mut parts = vec![];
+                    for a in args {
+                        if *budget==0 { parts.push("…".into()); break }
+                        parts.push(render(el,&a,budget));
+                    }
+                    format!("{head}({})",parts.join(", "))
+                }
+                _ => brief(t),
+            }
+        }
+        let mut out = render(self,t,&mut 16);
+        if out.len()>96 {
+            out.truncate(out.floor_char_boundary(96));
+            out.push('…');
+        }
+        out
+    }
+    fn tactic_error(&self, name: &str, steps: &[Node<Arg>], proofs: &[E], goal: &E, e: ProofError) -> Box<Error> {
+        let show = |t:&E| self.tactic_term(t);
+        let at = |step:usize, msg:String| {
+            let (step,label) = if name=="congr_args" && let Id(_,x,y) = &**goal {
+                // Producer indices include unchanged arguments.
+                let n = x.spine().1.iter().zip(y.spine().1).take(step).filter(|(a,b)| *a!=b).count();
+                (n,format!("argument {} ",step+1))
+            } else if matches!(name,"chain_eq"|"calc"|"linarith_chain") { (step,format!("step {} ",step+1)) }
+            else { (step,String::new()) };
+            let mut e = err(format!("{name} {label}{msg}"));
+            if let Some(a) = steps.get(step) { e = e.at(a.span) }
+            e
+        };
+        match e {
+            ProofError::NotEquality(step) if name=="linarith_chain" =>
+                at(step,"expected Nat equality or order".into()),
+            ProofError::NotEquality(step) => at(step,"expected equality proof".into()),
+            ProofError::Kernel(k) => {
+                let message = match k {
+                    k::Error::Mismatch => format!("{name} could not prove the equality"),
+                    k::Error::Fuel => format!("{name} exhausted its rewrite or kernel budget"),
+                    _ => format!("{name} failed: {k:?}"),
+                };
+                let mut e = Box::<Error>::from(k);
+                e.message = message;
+                e
+            }
+            ProofError::NotBinary(i) | ProofError::Duplicate(i) => {
+                let step = proofs.iter().rposition(|p|matches!(**p,Var(j) if i==j))
+                    .unwrap_or(steps.len());
+                at(step,if matches!(e,ProofError::Duplicate(_)) { "duplicate variable" }
+                    else { "expected a two-constructor enumeration" }.into())
+            }
+            ProofError::Counterexample(xs) if xs.is_empty() => err("finite_cases needs a split to prove this goal"),
+            ProofError::Counterexample(xs) => {
+                let values = xs.iter().map(|(i,x)| {
+                    let local = self.ctx[self.ctx.len()-1-*i as usize].0;
+                    format!("{} = {}",local.map_or("_",|n|self.ast[n]),show(x))
+                }).collect::<Vec<_>>().join(", ");
+                err(format!("finite_cases failed for {values}"))
+            }
+            ProofError::Gap { step,expected,actual } if name!="frame" =>
+                at(step,format!("expected {}, got {}",show(&expected),show(&actual))),
+            ProofError::Gap { step,expected,actual } =>
+                at(step,format!("destination gap, expected {}, got {}",show(&expected),show(&actual))),
+            ProofError::Endpoint { step,expected,actual } =>
+                at(step,format!("endpoint mismatch, expected {}, got {}",show(&expected),show(&actual))),
+            // Frame rewrite indices count generated paths, not Result arguments.
+            ProofError::NoMatch { lhs,.. } if name=="frame" =>
+                err(format!("frame could not find register read {}",show(&lhs))),
+            ProofError::NoMatch { step,lhs } =>
+                at(step,format!("no match for {} at rewrite {}",show(&lhs),step+1)),
+            ProofError::Rewrite { step,residual,occurrence } =>
+                at(step,format!("rewrite step {} left residual {} (occurrence {})",step+1,show(&residual),occurrence)),
+        }
+    }
+
+}
+fn omega_kernel_error(k: k::Error) -> Box<Error> {
+    let mut e = Box::<Error>::from(k);
+    e.message = format!("omega proof failed: {}",e.message);
+    e
+}
+
+fn incompatible_order() -> Box<Error> {
+    err("incompatible Nat order: calc/linarith_chain use computational <= and <, omega expects sealed order relations. Use one tactic family for the bounds and their proofs or split the declaration")
+}
+
+impl Elab<'_, '_> {
+    fn check_calc_order(&mut self, ty: &E) -> Result<()> {
+        if self.state().omega.is_none() { return Ok(()) }
+        let domains = self.domains()?;
+        if let Some(laws) = &self.state().omega
+            && constant(&self.beta(ty,true,&domains)?).is_some_and(|id|id==laws.le || id==laws.lt) {
+            return Err(incompatible_order())
+        }
+        Ok(())
+    }
+
+    fn omega(&mut self, goal: &E) -> Result<E> {
+        let domains_in = self.domains()?;
+        let laws = self.state().omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
+        // Expose applied match motives and aliases without unfolding the
+        // arithmetic constants that the producer recognizes syntactically.
+        let reduce = |t:&E,level| -> Result<E> {
+            let domains = &domains_in[..level];
+            let t = self.beta(t,true,domains)?;
+            // A computed successor can leave a suspended predecessor
+            // recursor in a specialized equality.
+            if let Id(a,x,y) = &*t && (matches!(**x,ElimNat(..)) || matches!(**y,ElimNat(..))) {
+                return Ok(Id(a.clone(),self.beta(x,true,domains)?,self.beta(y,true,domains)?).expr())
+            }
+            // Equality also requires a syntactic Nat carrier.
+            if let Id(a,x,y) = &*t && !matches!(**a,Nat)
+                && matches!(*self.beta(a,true,domains)?,Nat) {
+                return Ok(Id(Nat.expr(),x.clone(),y.clone()).expr())
+            }
+            Ok(t)
+        };
+        let goal = &reduce(goal,self.ctx.len())?;
+        let computational = |t:&E| self.state().order.as_ref().is_some_and(|order|
+            constant(t).is_some_and(|id|order.ops[2..].contains(&id)));
+        if computational(goal) { return Err(incompatible_order()) }
+        // Include arithmetic assumptions even when their proofs are absent
+        // from the goal. Close over the same reduced domains the producer sees.
+        let mut skipped_order = false;
+        let mut hyps = Vec::new();
+        let mut domains = Vec::new();
+        for (level,t) in domains_in.iter().enumerate() {
+            let t = reduce(t,level)?;
+            // An unrelated computational hypothesis need not prevent a proof.
+            skipped_order |= computational(&t);
+            let arithmetic = match &*t {
+                Id(a,..) => matches!(**a,Nat),
+                Pi(d,b) => matches!(&**d,Id(a,..) if matches!(**a,Nat)) && **b==Empty(L::zero()),
+                App(..) => constant(&t).is_some_and(|id|id==laws.lt || id==laws.le),
+                _ => false,
+            };
+            if arithmetic { hyps.push(var(self.ctx.len()-1-level)) }
+            domains.push(t);
+        }
+        let ctx = context(goal,&hyps,&domains)?;
+        let decl = laws.prove(&ctx,goal,GAS).map_err(|e| match e {
+            OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
+            OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
+            OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),
+            OmegaError::Overflow => Error::kernel(k::Error::Overflow,"omega: arithmetic overflow"),
+            OmegaError::Fuel => Error::kernel(k::Error::Fuel,"omega: exhausted fuel or structural limit"),
+            OmegaError::Kernel(k) => omega_kernel_error(k),
+            OmegaError::Unproved(None) => err("omega: unproved (possible integer gap)"),
+            OmegaError::Unproved(Some(xs)) => {
+                let values = xs.into_iter().map(|(i,x)|format!("{} = {x}",self.tactic_term(&Var(i).expr())))
+                    .collect::<Vec<_>>().join(", ");
+                let goal = self.tactic_term(goal);
+                if values.is_empty() { err(format!("omega: counterexample to {goal}")) }
+                else { err(format!("omega: counterexample to {goal} [{values}]")) }
+            }
+        })?;
+        // Check the closed producer result before opening its telescope in
+        // the enclosing declaration checked by the arena kernel.
+        self.state().env.check_decl(&decl,GAS).map_err(omega_kernel_error)?;
+        let k::Decl::Def { mut body,.. } = decl else { return Err(err("omega expected a proof")) };
+        for _ in ctx {
+            let Lam(_,p) = &*body else { return Err(err("omega expected a lambda")) };
+            body = p.clone();
+        }
+        Ok(body)
+    }
+}
+
+fn brief(t: &E) -> String {
+    match &**t {
+        Nat => "Nat".into(),
+        Zero => "0".into(),
+        Const(i,_) => format!("#{i}"),
+        Var(i) => format!("@{i}"),
+        Empty(_) => "Empty".into(),
+        _ => "…".into(),
+    }
+}
+
+// Retain transitive dependencies without renumbering local references.
+fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
+    fn mark(t: &E, depth: u32, used: &mut [bool], fuel: &mut k::Fuel) -> k::Result<()> {
+        if t.loose_bvars() <= u64::from(depth) { return Ok(()) }
+        fuel.enter()?;
+        if let Var(i) = **t {
+            let index = used.len().checked_sub((i-depth) as usize+1).ok_or(k::Error::Unbound(i))?;
+            used[index] = true;
+        } else {
+            t.map(fuel, |f,x,n| { mark(x,depth+n,used,f)?; Ok(x.clone()) }, |_,l| Ok(l.clone()))?;
+        }
+        fuel.leave();
+        Ok(())
+    }
+    let mut fuel = k::Fuel::new(GAS);
+    let mut used = vec![false; domains.len()];
+    for t in std::iter::once(goal).chain(proofs) { mark(t,0,&mut used,&mut fuel)? }
+    let mut ctx = vec![Nat.expr(); domains.len()];
+    for i in (0..domains.len()).rev() {
+        if used[i] {
+            ctx[i] = domains[i].clone();
+            mark(&ctx[i],0,&mut used[..i],&mut fuel)?;
+        }
+    }
+    Ok(ctx)
+}

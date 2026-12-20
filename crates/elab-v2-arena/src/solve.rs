@@ -33,6 +33,53 @@ macro_rules! nodes {
             Rec(u32, u32) = Tag::ALL.len() as u32,
             Meta(MetaId),
         }
+        // Use the same child order as arena import/export. Memoize both
+        // directions so shared proof subtrees stay shared.
+        impl Arena {
+            pub fn kernel_expr(&mut self, x: ExprId, memo: &mut HashMap<ExprId, heather_k1::Expr>, depth: usize) -> Result<heather_k1::Expr> {
+                use heather_k1::Node as K;
+                self.tick(depth)?;
+                if let Some(t) = memo.get(&x) { return Ok(t.clone()) }
+                let t = match self.get(x) {
+                    Var(i) => K::Var(i),
+                    Lit(n) => K::NatLit(n),
+                    Global(i, args) | Rec(i, args) => {
+                        let mut ls = vec![];
+                        for j in 0..self.levels.args(args).len() {
+                            ls.push(self.levels.tactic_level(self.levels.args(args)[j])?);
+                        }
+                        K::Const(i, ls)
+                    }
+                    Meta(_) => return Err("tactic needs a fully resolved goal and rules".into()),
+                    $($atom => K::$atom,)*
+                    $($level(l) => K::$level(self.levels.tactic_level(l)?),)*
+                    $($tag($($x),+) => K::$tag($(self.kernel_expr($x, memo, depth+1)?),+),)*
+                }.expr();
+                memo.insert(x, t.clone());
+                Ok(t)
+            }
+            pub fn proof(&mut self, module: &Module, t: &heather_k1::Expr, memo: &mut HashMap<*const heather_k1::Node, ExprId>, depth: usize) -> Result<ExprId> {
+                use heather_k1::Node as K;
+                self.tick(depth)?;
+                let ptr = std::ptr::from_ref(&**t);
+                if let Some(&x) = memo.get(&ptr) { return Ok(x) }
+                let node = match &**t {
+                    K::Var(i) => Var(*i),
+                    K::NatLit(n) => Lit(*n),
+                    K::Const(i, ls) => {
+                        let args = ls.iter().map(|l| self.levels.put(l.clone())).collect::<Result<_>>()?;
+                        let args = self.levels.list(args)?;
+                        if module.recursors.contains_key(i) { Rec(*i, args) } else { Global(*i, args) }
+                    }
+                    $(K::$atom => $atom,)*
+                    $(K::$level(l) => $level(self.levels.put(l.clone())?),)*
+                    $(K::$tag($($x),+) => $tag($(self.proof(module, $x, memo, depth+1)?),+),)*
+                };
+                let x = self.put(node)?;
+                memo.insert(ptr, x);
+                Ok(x)
+            }
+        }
         impl Node {
             pub fn tag(self) -> Option<Tag> {
                 Some(match self {
@@ -520,6 +567,7 @@ impl Arena {
         if self.get(a) == self.get(b) {
             return Ok(());
         }
+        let original = (a,b);
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;
         let pair = (self.get(a), self.get(b));
@@ -533,10 +581,18 @@ impl Arena {
             if self.same(a, b)? {
                 return Ok(());
             }
-        } else if (left.is_some() && self.assign(module, a, b)?)
-            || (right.is_some() && self.assign(module, b, a)?)
-        {
-            return Ok(());
+        } else if left.is_some() || right.is_some() {
+            // A rule inferred through symmetry must keep the original
+            // constant-headed endpoints for syntactic simp matching.
+            let preserve = module.tactics.as_ref().is_some_and(|s| s.dispatching);
+            if left.is_some() {
+                let rhs = if preserve { self.zonk(original.1)? } else { b };
+                if self.assign(module, a, rhs)? { return Ok(()) }
+            }
+            if right.is_some() {
+                let rhs = if preserve { self.zonk(original.0)? } else { a };
+                if self.assign(module, b, rhs)? { return Ok(()) }
+            }
         }
         if left.or(right).is_some() {
             ensure(defer, "non-pattern")?;
