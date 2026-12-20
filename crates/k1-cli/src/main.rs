@@ -1,3 +1,4 @@
+mod build;
 // Share discovery without changing the workspace dependency graph.
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
@@ -8,6 +9,7 @@ use heather_syntax_v2::{self as syntax, Ast, Item};
 use std::{env, fs, io::{self, Write}, path::Path, process::ExitCode, time::Instant};
 
 const HELP: &str = "Usage:
+  heather-k1 build <file.hthr> --export <fn> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--root <dir>]
   heather-k1 check [--root <dir>] <file.hthr> [--wire-out <out.k1>]
   heather-k1 fmt <file.hthr> [--check|--write]
   heather-k1 wire <file.hthr> -o <out.k1>
@@ -57,6 +59,7 @@ fn run(args: &[&str]) -> Result<(), String> {
             println!("{HELP}");
             return Ok(());
         }
+        ["build", file, ref flags @ ..] => return build::run(file, flags),
         ["parse", file] => (file, Parse),
         ["check", "--root", root, file] => (file, Check(Some(root), None)),
         ["check", "--root", root, file, "--wire-out", out] => (file, Check(Some(root), Some(out))),
@@ -162,7 +165,7 @@ fn check_output<'a>(out: &str, sources: impl Iterator<Item = &'a Path>) -> Resul
             && fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?
                 == fs::read(out).map_err(|e| format!("{out}: {e}"))?;
         if aliases {
-            return Err(format!("{out}: wire output would overwrite the source"));
+            return Err(format!("{out}: output would overwrite the source"));
         }
     }
     Ok(())

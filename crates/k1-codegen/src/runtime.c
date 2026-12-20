@@ -113,3 +113,46 @@ static inline Value k1_iter(Arena *a, Value acc, Value step, Value count, unsign
     }
     return acc;
 }
+
+/* List<Nat> has minor slots 2 (Nil) and 3 (Cons). Check the byte
+ * extent before indexing. The caller supplies the actual storage. */
+static inline int k1_span(const uint64_t *p, size_t n) {
+    return !n || (p && n <= PTRDIFF_MAX / sizeof(*p)
+        && (uintptr_t)p <= UINTPTR_MAX - n * sizeof(*p));
+}
+
+static inline Value k1_list(Arena *a, const uint64_t *p, size_t n) {
+    Value xs = {.kind=DATA, .number=2};
+    if (a->fault || !n) return xs;
+    if (n > a->remaining / 2) {
+        a->fault = NO_SPACE;
+        return (Value){0};
+    }
+    Slot *s = reserve(a, 2 * n);
+    if (!s) return (Value){0};
+    while (n) {
+        s[0] = (Slot){.value={.kind=NAT, .number=p[--n]}};
+        s[1] = (Slot){xs, NULL, 1};
+        xs = (Value){.kind=DATA, .number=3, .items=s, .length=2};
+        s += 2;
+    }
+    return xs;
+}
+
+static inline size_t k1_copy_list(Arena *a, Value xs, uint64_t *out, size_t cap) {
+    size_t n = 0;
+    while (!a->fault) {
+        if (xs.kind != DATA) break;
+        if (xs.number == 2 && !xs.length) return n;
+        if (xs.number != 3 || xs.length != 2 || !xs.items
+            || xs.items[0].value.kind != NAT) break;
+        if (n == cap) {
+            a->fault = NO_SPACE;
+            return 0;
+        }
+        out[n++] = xs.items[0].value.number;
+        xs = xs.items[1].value;
+    }
+    if (!a->fault) a->fault = BAD_VALUE;
+    return 0;
+}

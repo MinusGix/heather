@@ -18,9 +18,9 @@ impl Drop for Temp {
     }
 }
 
-fn run(args: &[&str], success: bool) -> String {
+fn binary() -> std::path::PathBuf {
     // The workspace's /bin/sh rustc wrapper can drop hyphenated environment keys.
-    let binary = option_env!("CARGO_BIN_EXE_heather-k1")
+    option_env!("CARGO_BIN_EXE_heather-k1")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             let exe = std::env::current_exe().unwrap();
@@ -31,8 +31,11 @@ fn run(args: &[&str], success: bool) -> String {
             dir.parent()
                 .unwrap()
                 .join(format!("heather-k1{}", std::env::consts::EXE_SUFFIX))
-        });
-    let output = Command::new(binary).args(args).output().unwrap();
+        })
+}
+
+fn run(args: &[&str], success: bool) -> String {
+    let output = Command::new(binary()).args(args).output().unwrap();
     assert_eq!(
         output.status.code(),
         Some(if success { 0 } else { 1 }),
@@ -318,4 +321,53 @@ fn wave_four_replays_with_default_arena_fuel() {
     let out = Temp::new("wave4.k1");
     run(&["wire", entry, "-o", &out.0], true);
     assert!(run(&["replay", "--arena", &out.0], true).contains("493 entries"));
+}
+
+#[test]
+fn build_object() {
+    let source = Temp::new("sum.hthr");
+    let obj = Temp::new("sum.o");
+    let header = Temp::new("sum.h");
+    let generated = Temp::new("sum.c");
+    let caller = Temp::new("caller.c");
+    let exe = Temp::new("caller");
+    fs::write(&source.0, r#"
+        inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+        fn add(a, b: Nat) -> Nat { match a { Zero => b, Succ(_, ih) => Succ(ih) } }
+        fn sum_u64(xs: List<Nat>) -> Nat {
+            match xs { Nil => 0, Cons(x, tail) => add(x, sum_u64(tail)) }
+        }
+    "#).unwrap();
+    let args = ["build", &source.0, "--export", "sum_u64", "--obj", &obj.0,
+        "--header", &header.0, "--emit-c", &generated.0];
+    run(&args, true);
+    assert!(fs::read_to_string(&generated.0).unwrap().contains("uint64_t sum_u64("));
+    let nm = Command::new("nm").args(["-g", &obj.0]).output().unwrap();
+    assert!(nm.status.success());
+    let symbols = String::from_utf8(nm.stdout).unwrap();
+    assert_eq!(symbols.lines().count(), 1);
+    assert!(symbols.trim_end().ends_with(" T sum_u64"));
+    fs::write(&caller.0, r#"
+        int main(void) {
+            uint64_t xs[] = {10, 20, 12};
+            uint64_t edge[] = {UINT64_MAX};
+            return sum_u64(xs, 3) != 42 || sum_u64(NULL, 0) != 0 ||
+                   sum_u64(edge, 1) != UINT64_MAX;
+        }
+    "#).unwrap();
+    assert!(Command::new("gcc").args(["-std=c99", "-Wall", "-Wextra", "-Werror",
+        "-include", &header.0, &caller.0, &obj.0, "-o", &exe.0]).status().unwrap().success());
+    assert!(Command::new(&exe.0).status().unwrap().success());
+
+    let before = fs::read(&obj.0).unwrap();
+    let result = Command::new(binary()).env("PATH", "/nonexistent").args(args).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8(result.stderr).unwrap().contains("install cc or gcc"));
+    assert!(run(&["build", &source.0, "--obj", &obj.0, "--export", "missing"], false)
+        .contains("unknown export"));
+    assert!(run(&["build", &source.0, "--obj", &obj.0, "--header", &obj.0, "--export", "add"], false)
+        .contains("distinct"));
+    assert!(run(&["build", &source.0, "--obj", &source.0, "--export", "add"], false)
+        .contains("overwrite"));
+    assert_eq!(fs::read(&obj.0).unwrap(), before);
 }

@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+heather-k1-codegen = { path = "../k1-codegen" }
 heather-k1-arena = { path = "../k1-arena" }
 heather-k1 = { path = "../k1" }
 heather-syntax-v2 = { path = "../syntax-v2" }

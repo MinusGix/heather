@@ -12,7 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod c99;
-pub use c99::exports::{AbiType, C99Module, ExportSpec, emit_c99_module};
+pub use c99::exports::{AbiType, C99Module, ExportSpec, emit_c99_module, infer_c_abi};
 mod eval;
 pub use eval::Value;
 use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, Kind, Node::*};

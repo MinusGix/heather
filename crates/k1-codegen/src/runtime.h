@@ -1,7 +1,7 @@
 #ifndef K1_VALUE_ABI_H
 #define K1_VALUE_ABI_H
 /* Experimental K1. Caller supplies fresh slots, retained through result use.
- * On fault discard the result and reset the arena before reuse. */
+ * On fault discard the result (including any output buffer contents) and reset the arena before reuse. */
 #include <stdint.h>
 #include <stddef.h>
 

@@ -1,3 +1,4 @@
+mod fast;
 pub(crate) mod exports;
 use super::{Ir, Program};
 use std::fmt::Write;
