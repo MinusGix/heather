@@ -64,6 +64,8 @@ fn imports_and_designations() {
         export import nat;
         export data::{Fin :: succ, Fin::pred};
         import grind for tactics;
+        designation + := Add::add;
+        register simp Nat::add;
         designation + at Nat := Nat::add
         designation < at Nat := Nat::Lt
         designation<A> ++ at List<A> := List::append

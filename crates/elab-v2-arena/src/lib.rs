@@ -10,6 +10,10 @@ mod surface;
 mod primitive;
 mod conversion;
 mod instance;
+pub mod registry;
+pub mod sha;
+mod linked;
+pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
 mod nominal;
 mod solve;
@@ -191,6 +195,10 @@ pub struct Module {
     recursors: HashMap<u32, u32>,
     observations: HashMap<u32, (u32, bool)>,
     instances: Trie,
+    delta: RegistryDelta,
+    reads: std::cell::RefCell<RegistryReads>,
+    head_names: std::cell::RefCell<HashMap<u32, String>>,
+    links: HashMap<String, (u32, String)>,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -229,6 +237,10 @@ impl Module {
             recursors: HashMap::new(),
             observations: HashMap::new(),
             instances: Trie::default(),
+            delta: RegistryDelta::default(),
+            reads: Default::default(),
+            head_names: Default::default(),
+            links: HashMap::new(),
         }
     }
 }
@@ -316,6 +328,11 @@ impl Module {
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
         let item = &ast[root].kind.item;
+        match item {
+            Item::Register(table, path) => return self.register_entry(ast, *table, path),
+            Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
+            _ => {}
+        }
         if let Item::Namespace(n, children) = item {
             let start = self.scope.len();
             self.scope.push_str(ast[n.kind]);
@@ -372,7 +389,10 @@ impl Module {
             Item::Axiom(h, t) => (h, *t, None),
             _ => return Err("unsupported declaration".into()),
         };
-        let name = self.qualified(ast[h.name.kind]);
+        let anonymous = ast[root].kind.instance && ast[h.name.kind] == "instance"
+            && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
+        let name = if anonymous { format!("$instance{}", self.len()).into() }
+            else { self.qualified(ast[h.name.kind]) };
         ensure(self.names.get(&name).is_none(), "duplicate global").map_err(|e| e.at(h.name.span))?;
         arena.levels.bind(ast, h)?;
         let mut el = Elab {
@@ -401,7 +421,10 @@ impl Module {
                 el.recursive_defaults = &defaults;
             }
         }
-        let mut body = b.map(|i| el.check_body(i, ty, &h.params)).transpose()?;
+        let mut body = if anonymous {
+            let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
+            Some(el.dictionary(ty, fields)?)
+        } else { b.map(|i| el.check_body(i, ty, &h.params)).transpose()? };
         el.resolve()?;
         if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
             let term = el.a.zonk(term)?;
@@ -475,7 +498,11 @@ impl Module {
                 vec![]
             };
         if let Some(key) = key {
-            self.instances.insert(key, id, modes.iter().map(|p|p.mode).collect())
+            let heads = key.iter().map(|&h| self.head_name(h)).collect::<Vec<_>>();
+            let (priority, specificity) = self.instances.insert(key, id, modes.iter().map(|p|p.mode).collect());
+            self.delta.instances.push(registry::InstanceRow {
+                class_sym: heads[0].clone(), heads: heads[1..].to_vec(), decl_id: id, priority, specificity,
+            });
         }
         self.register(&name, id, modes);
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
@@ -758,6 +785,9 @@ impl Elab<'_, '_> {
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
             X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
+            X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
+                return self.linked_call(class, method, [*a, *b], d);
+            }
             X::Binary(Binary::Ne, a, b) => {
                 let x = self.check(*a, E::NAT, d)?;
                 let y = self.check(*b, E::NAT, d)?;

@@ -1,0 +1,144 @@
+//! Import-scoped registry dependencies for the segment cache.
+use super::registry::*;
+use super::{Hash, Modules, Symbol, Unit, digest, field, invalid};
+use std::{collections::{BTreeMap, HashMap, HashSet}, io::Result};
+
+type Hashes = BTreeMap<String, Hash>;
+
+pub(super) struct Imports {
+    pub view: RegistryView,
+    pub instances: BTreeMap<u32, String>,
+    classes: Hashes,
+    tables: Hashes,
+}
+
+impl Imports {
+    pub fn collect(order: &[String], done: &Modules, slots: &[Symbol], unit: &Unit<'_>,
+        context: &mut Vec<u8>) -> Result<Self>
+    {
+        let mut deltas = Vec::new();
+        let mut instances = BTreeMap::new();
+        let mut classes = BTreeMap::<String, Vec<u8>>::new();
+        let mut ids = HashMap::new();
+        for name in order {
+            let seg = &done[name];
+            if seg.registry_delta.is_empty() { continue }
+            if ids.is_empty() {
+                ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));
+            }
+            let relocate = |id| {
+                let sym = seg.symbol(id).ok_or_else(|| invalid("registry slot"))?;
+                ids.get(sym).copied().ok_or_else(|| invalid("registry import"))
+            };
+            let mut delta = seg.registry_delta.clone();
+            for row in &mut delta.entries { row.decl_id = relocate(row.decl_id)? }
+            for row in &mut delta.instances {
+                let id = relocate(row.decl_id)?;
+                let sym = &slots[id as usize];
+                let local = (row.decl_id as usize).checked_sub(seg.import_count())
+                    .ok_or_else(|| invalid("nonlocal instance"))?;
+                let sig = &seg.declarations()[local];
+                instances.insert(id, sym.name.clone());
+                row.decl_id = id;
+                // Tie order, types and reducible bodies matter even when head keys agree.
+                let bytes = classes.entry(row.class_sym.clone()).or_default();
+                field(bytes, sym.module.as_bytes());
+                field(bytes, sym.name.as_bytes());
+                bytes.extend(sig.interface);
+                if let Some(value) = sig.unfolding { bytes.extend(value) }
+            }
+            deltas.push(delta);
+        }
+        let view = RegistryView::merge(&deltas.iter().collect::<Vec<_>>());
+        // The view uses replay IDs. Hash class-local ordinals instead so
+        // an earlier unrelated instance cannot perturb a queried class.
+        let mut normalized = RegistryDelta::default();
+        let mut ordinals = BTreeMap::new();
+        for row in deltas.into_iter().flat_map(|d| d.instances) {
+            let next = ordinals.entry(row.class_sym.clone()).or_insert(0);
+            normalized.instances.push(InstanceRow { decl_id: *next, ..row });
+            *next += 1;
+        }
+        let mut hashes = normalized.class_hashes();
+        for (class, bytes) in classes {
+            let hash = hashes.get_mut(&class).unwrap();
+            *hash = digest(&[hash.as_slice(), &bytes].concat());
+        }
+        // Direct references to named dictionaries are ordinary dependencies.
+        if !instances.is_empty() {
+            let ast = unit.ast();
+            let names: HashSet<_> = ast.symbols.iter().copied().collect();
+            let mut seen = HashSet::new();
+            for sym in slots.iter().filter(|s| !s.name.starts_with(['#', '$'])) {
+                if !seen.insert(&sym.name) { return Err(invalid(("duplicate global", &sym.name))) }
+            }
+            for (key, rows) in view.all_instances() {
+                if rows.iter().any(|r| names.contains(instances[&r.decl_id].as_str())) {
+                    context.extend(hashes[key]);
+                }
+            }
+        }
+        context.extend((view.all_designations().len() as u64).to_le_bytes());
+        for rows in view.all_designations().values() {
+            if rows.len() > 1 { return Err(invalid("conflicting designation")) }
+            for row in rows {
+                field(context, row.op.as_bytes());
+                field(context, row.method_sym.as_bytes());
+            }
+        }
+        Ok(Self { tables: view.table_hashes(), view, instances, classes: hashes })
+    }
+
+    pub fn stamp(&self, reads: &RegistryReads) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for (keys, hashes) in [(&reads.classes, &self.classes), (&reads.tables, &self.tables)] {
+            bytes.extend((keys.len() as u32).to_le_bytes());
+            for key in keys {
+                field(&mut bytes, key.as_bytes());
+                bytes.push(hashes.contains_key(key) as u8);
+                if let Some(hash) = hashes.get(key) { bytes.extend(hash) }
+            }
+        }
+        bytes
+    }
+
+    pub fn validate(&self, reads: &RegistryReads, classes: &Hashes, tables: &Hashes) -> Result<()> {
+        if reads.matches_hashes(classes, &self.classes, tables, &self.tables) { Ok(()) }
+        else { Err(invalid("registry dependency changed")) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_registry_sidecar_round_trip_and_missing_default() {
+        let dir = std::env::temp_dir().join(format!("k1-reg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let build = super::super::build(&dir, &[("m", "axiom x: Nat;")]).unwrap();
+        let seg = &build.modules["m"];
+
+        assert_eq!(seg.load_registry().unwrap(), RegistryDelta::default());
+
+        let delta = RegistryDelta {
+            instances: vec![InstanceRow { class_sym: "Eq".into(), heads: vec!["Nat".into()],
+                decl_id: 0, priority: 10, specificity: 2 }],
+            designations: vec![DesignationRow { op: "==".into(), class_sym: "Eq".into(),
+                method_sym: "Eq::eq".into() }],
+            entries: vec![RegistryRow { table: "simp_rule".into(), head: "x".into(),
+                decl_id: 0, priority: 0, payload_hash: [0x11; 32] }],
+        };
+        seg.write_registry(&delta).unwrap();
+        assert_eq!(seg.load_registry().unwrap(), delta);
+
+        // Corrupting the sidecar is rejected cleanly.
+        let mut raw = std::fs::read(seg.registry_path()).unwrap();
+        *raw.last_mut().unwrap() ^= 0xff;
+        std::fs::write(seg.registry_path(), raw).unwrap();
+        assert!(seg.load_registry().is_err());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

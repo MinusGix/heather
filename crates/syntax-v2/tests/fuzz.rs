@@ -21,6 +21,9 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
     for e in &a.errors { let _ = &src[e.span]; }
     for d in &mut a.decls {
         let h = match &mut node(src, d).item {
+            Item::LinkedDesignation(n, path) | Item::Register(n, path) => {
+                name(n); path.iter_mut().for_each(name); continue;
+            }
             Item::Import(path) => { path.iter_mut().for_each(name); continue; }
             Item::Namespace(n, _) => { name(n); continue; }
             Item::Mutual(_) => continue,

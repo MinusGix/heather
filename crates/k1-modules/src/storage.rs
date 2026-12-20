@@ -13,6 +13,11 @@ struct Body {
 #[derive(Debug)]
 pub struct Segment {
     path: PathBuf,
+    /// Only declarations and directives published by this unit.
+    pub registry_delta: RegistryDelta,
+    pub registry_reads: RegistryReads,
+    /// Deduplicated transitive imports in this segment's slot numbering.
+    pub registry_view: RegistryView,
     file: Mutex<File>,
     pub(super) dependencies: Vec<String>,
     imports: Vec<String>,
@@ -33,22 +38,17 @@ impl Segment {
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
+    pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     pub fn path(&self) -> &Path { &self.path }
     /// Path to the optional registry delta sidecar alongside this segment.
     pub fn registry_path(&self) -> PathBuf { self.path.with_extension("k1r") }
     /// Persist a registry delta sidecar atomically beside this segment.
     pub fn write_registry(&self, delta: &RegistryDelta) -> Result<()> {
-        publish(&self.registry_path(), &delta.encode()?)
+        write_delta(&self.registry_path(), delta)
     }
     /// Load the optional registry delta sidecar, returning an empty delta when absent.
     pub fn load_registry(&self) -> Result<RegistryDelta> {
-        let mut file = match File::open(self.registry_path()) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(RegistryDelta::default()),
-            Err(e) => return Err(e),
-        };
-        let bytes = read_segment(&mut file)?;
-        RegistryDelta::decode(&bytes)
+        load_delta(&self.registry_path())
     }
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
@@ -234,23 +234,136 @@ fn read_segment(file: &mut File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn write_delta(path: &Path, delta: &RegistryDelta) -> Result<()> {
+    if !delta.is_empty() { return publish(path, &delta.encode()?) }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+fn load_delta(path: &Path) -> Result<RegistryDelta> {
+    match File::open(path) {
+        Ok(mut file) => RegistryDelta::decode(&read_segment(&mut file)?),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(RegistryDelta::default()),
+        Err(e) => Err(e),
+    }
+}
+
+fn number(data: &mut &[u8]) -> Result<u32> {
+    Ok(u32::from_le_bytes(take(data, 4)?.try_into().unwrap()))
+}
+
+fn string(data: &mut &[u8]) -> Result<String> {
+    let len = u64::from_le_bytes(take(data, 8)?.try_into().unwrap());
+    String::from_utf8(take(data, usize::try_from(len).map_err(invalid)?)?.to_vec()).map_err(invalid)
+}
+
+// No helper can start at u32::MAX. Keep the plain header for registry-free files.
+const REGISTRY: [u8; 4] = u32::MAX.to_le_bytes();
+
+fn registry_header(header: &mut Vec<u8>, imports: &registry_cache::Imports, slots: &[Symbol],
+    delta: &RegistryDelta, reads: &RegistryReads) -> Result<()>
+{
+    if delta.is_empty() && reads.is_empty() && imports.instances.is_empty() { return Ok(()) }
+    header.extend(REGISTRY);
+    header.extend(if delta.is_empty() { [0; 32] } else { digest(&delta.encode()?) });
+    header.extend(imports.stamp(reads));
+    header.extend((imports.instances.len() as u32).to_le_bytes());
+    for &id in imports.instances.keys() {
+        header.extend(id.to_le_bytes());
+        let sym = &slots[id as usize];
+        field(header, sym.module.as_bytes());
+        field(header, sym.name.as_bytes());
+    }
+    Ok(())
+}
+
+fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Imports, slots: &[Symbol])
+    -> Result<(RegistryDelta, RegistryReads, Vec<Symbol>)>
+{
+    let mut reads = RegistryReads::default();
+    let mut original = slots.iter().enumerate().filter(|(i, _)| !imports.instances.contains_key(&(*i as u32)))
+        .map(|(_, sym)| sym.clone()).collect::<Vec<_>>();
+    let mut expected = [0; 32];
+    if data.starts_with(&REGISTRY) {
+        take(data, 4)?;
+        expected = hash(data)?;
+        let mut classes = BTreeMap::new();
+        let mut tables = BTreeMap::new();
+        for (keys, hashes) in [(&mut reads.classes, &mut classes), (&mut reads.tables, &mut tables)] {
+            for _ in 0..number(data)? {
+                let key = string(data)?;
+                if take(data, 1)?[0] != 0 { hashes.insert(key.clone(), hash(data)?); }
+                keys.insert(key);
+            }
+        }
+        imports.validate(&reads, &classes, &tables)?;
+        for _ in 0..number(data)? {
+            let id = number(data)? as usize;
+            if id > original.len() { return Err(invalid("instance slot")) }
+            original.insert(id, Symbol { module: string(data)?, name: string(data)? });
+        }
+    }
+    let delta = if expected == [0; 32] {
+        if path.try_exists()? { write_delta(path, &RegistryDelta::default())? }
+        RegistryDelta::default()
+    } else {
+        let delta = load_delta(path)?;
+        if digest(&delta.encode()?) != expected { return Err(invalid("stale registry")) }
+        delta
+    };
+    Ok((delta, reads, original))
+}
+
+// Adding an unqueried instance can still move Const IDs. Translate a validated
+// cache hit once into the new numbering, including lazy bodies and sidecar IDs.
+fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled> {
+    let mut slots = imports.to_vec();
+    slots.extend_from_slice(&seg.slots[seg.import_count()..]);
+    let mut output = Vec::new();
+    for (i, sig) in seg.rows.iter().enumerate() {
+        let id = (seg.import_count() + i) as u32;
+        let ty = relocate(seg, &slots, &sig.ty)?;
+        let univ_params = sig.univ_params;
+        let decl = match seg.body(id)? {
+            Some(Decl::Def { body, reducible, .. }) => Decl::Def {
+                univ_params, ty, body: relocate(seg, &slots, body)?, reducible: *reducible,
+            },
+            _ => Decl::Axiom { univ_params, ty },
+        };
+        let block = seg.blocks.get(&i).map(|b| nominal::map(b, |e| relocate(seg, &slots, e))).transpose()?;
+        output.push((decl, block));
+    }
+    let mut delta = seg.registry_delta.clone();
+    for id in delta.entries.iter_mut().map(|r| &mut r.decl_id)
+        .chain(delta.instances.iter_mut().map(|r| &mut r.decl_id)) {
+        let sym = seg.symbol(*id).ok_or_else(|| invalid("registry slot"))?;
+        *id = slots.iter().position(|s| s == sym).ok_or_else(|| invalid("removed slot"))? as u32;
+    }
+    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone() })
+}
+
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
-    slots: Vec<Symbol>, dependencies: Vec<String>, compile: impl FnOnce(&[Symbol]) -> Result<(Output, Vec<u8>)>)
+    slots: Vec<Symbol>, (dependencies, imports): (Vec<String>, registry_cache::Imports),
+    compile: impl FnOnce(&[Symbol]) -> Result<Compiled>)
     -> Result<(Segment, bool)>
 {
-    context.extend((slots.len() as u64).to_le_bytes());
-    for sym in &slots {
+    context.extend(((slots.len() - imports.instances.len()) as u64).to_le_bytes());
+    for (i, sym) in slots.iter().enumerate() {
+        if imports.instances.contains_key(&(i as u32)) { continue }
         field(&mut context, sym.module.as_bytes());
         field(&mut context, sym.name.as_bytes());
     }
-    context.extend((unit.rows.len() as u64).to_le_bytes());
-    for (id, ..) in &unit.rows { field(&mut context, id.as_bytes()) }
+    // Local names are already bound by the token hash. Instance names
+    // participate through per-class hashes instead of the public context.
     let mut input = Sha256::new();
     input.update(&context);
     input.update(&unit.tokens);
     let key = input.finish();
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
     let path = dir.join(format!("{hex}.k1s"));
+    let sidecar = path.with_extension("k1r");
     let open = || -> Result<_> {
         let mut file = File::open(&path)?;
         let bytes = read_segment(&mut file)?;
@@ -260,10 +373,14 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         if header.kind != MODULE || header.flags != 0 || hash(&mut data)? != key
             || !header.body().map_err(invalid)?.is_empty()
         { return Err(invalid("module header")) }
-        let (schema, slots) = expand(unit, data, name, &slots)?;
+        let (delta, registry_reads, original) = read_registry(&mut data, &sidecar, &imports, &slots)?;
+        let layout = data.to_vec();
+        let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
         let mut exported = Sha256::new();
         exported.update(&context);
+        exported.update(&imports.stamp(&registry_reads));
+        let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
         let mut rows = Vec::with_capacity(schema.len());
         let mut signatures = Vec::new();
         let mut blocks = BTreeMap::new();
@@ -305,8 +422,12 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                 fingerprint.update(&block_hash(block, &slots)?);
             }
             let interface = fingerprint.finish();
-            exported.update(&interface);
-            if *tag == 1 { exported.update(&value) }
+            if !instance_ids.contains(&(original.len() + i)) {
+                exported.update(&(name.len() as u64).to_le_bytes());
+                exported.update(name.as_bytes());
+                exported.update(&interface);
+                if *tag == 1 { exported.update(&value) }
+            }
             rows.push(Signature { name: name.clone(), univ_params, ty, interface,
                 unfolding: (*tag == 1).then_some(value), proof: (*tag == 2).then_some(value) });
             let start = signatures.len();
@@ -314,25 +435,36 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             let signature = start..signatures.len();
             bodies.push(Body { location, signature, decoded: OnceLock::new() });
         }
-        Ok((file, slots, rows, blocks, signatures, bodies, exported.finish()))
+        Ok((Segment { path: path.clone(), file: Mutex::new(file), dependencies: dependencies.clone(),
+            imports: unit.imports.clone(), slots, rows, blocks, interface: exported.finish(), signatures,
+            bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
-    let mut checked = false;
-    let (file, slots, rows, blocks, signatures, bodies, interface) = match open() {
-        Ok(hit) => hit,
-        Err(_) => {
-            checked = true;
-            let (decls, layout) = compile(&slots)?;
-            let (schema, all) = expand(unit, &layout, name, &slots)?;
-            let mut header = key.to_vec();
-            header.extend(layout);
-            let bytes = encode(&header, decls, &all, &schema)?;
-            publish(&path, &bytes)?;
-            drop(bytes);
-            open()?
+    let translated = match open() {
+        Ok((mut seg, layout)) => {
+            if seg.slots[..seg.import_count()] == slots {
+                seg.registry_view = imports.view;
+                return Ok((seg, false))
+            }
+            rebase(&seg, &slots, layout).ok()
         }
+        Err(_) => None,
     };
-    Ok((Segment { path, file: Mutex::new(file), dependencies, imports: unit.imports.clone(),
-        slots, rows, blocks, interface, signatures, bodies }, checked))
+    let checked = translated.is_none();
+    let compiled = match translated {
+        Some(hit) => hit,
+        None => compile(&slots)?,
+    };
+    let (schema, all) = expand(unit, &compiled.layout, name, &slots)?;
+    let mut header = key.to_vec();
+    registry_header(&mut header, &imports, &slots, &compiled.delta, &compiled.reads)?;
+    header.extend(compiled.layout);
+    let bytes = encode(&header, compiled.output, &all, &schema)?;
+    write_delta(&sidecar, &compiled.delta)?;
+    publish(&path, &bytes)?;
+    drop(bytes);
+    let mut segment = open()?.0;
+    segment.registry_view = imports.view;
+    Ok((segment, checked))
 }
 
 struct ReplayRow<'a> {

@@ -204,6 +204,12 @@ impl Printer<'_> {
         if let Some(&name) = self.notes.modifiers.get(&id) { self.name(name); self.text(" "); }
         if d.instance && !matches!(form, Some(Surface::Instance(_))) { self.text("inst "); }
         match &d.item {
+            Register(table, path) => {
+                self.text("register "); self.name(*table); self.text(" "); self.path(path); self.text(";");
+            }
+            LinkedDesignation(op, path) => {
+                self.text("designation "); self.name(*op); self.text(" := "); self.path(path); self.text(";");
+            }
             Import(path) => {
                 self.text("import "); self.path(path);
                 if let Ok(i) = self.ast.selections.binary_search_by_key(&id.0, |(key, _)| key.0) {

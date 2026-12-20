@@ -975,3 +975,40 @@ fn recursive_match_under_groups_and_empty_blocks() {
         fn nested -> Nat { g(2) }
     ", &[("single", 0), ("nested", 1)]);
 }
+
+#[test]
+fn linked_operators_use_dictionary_search() {
+    for op in ["+", "-", "*", "<", "<=", "=="] {
+        let mut m = Module::default();
+        let src = format!("class Pick(A: Sort) {{ pick: A -> A -> A }}
+            designation {op} := Pick::pick;");
+        m.extend(&parse_file(&src)).unwrap();
+        let call = format!("fn chosen -> Nat {{ 2 {op} 3 }}");
+        let err = m.extend(&parse_file(&call)).unwrap_err();
+        assert!(err.message.contains("no instance"), "{err:?}");
+        assert!(m.registry_reads().classes.contains("Pick"));
+        m.extend(&parse_file("inst fn left -> Pick(Nat) { MkPick(|x: Nat, y: Nat| x) }")).unwrap();
+        m.extend(&parse_file(&call)).unwrap();
+        m.extend(&parse_file("theorem ok: Id(Nat, chosen, 2) = Refl();")).unwrap();
+        let delta = m.registry_delta();
+        assert_eq!(delta.designations[0].method_sym, "Pick::pick");
+        assert_eq!(delta.instances[0].heads, ["Nat"]);
+        assert_eq!(delta.instances[0].specificity, 1);
+    }
+}
+
+#[test]
+fn registry_directives_require_checked_targets() {
+    let mut m = Module::default();
+    for bad in ["register simp missing;", "designation + := Missing::add;",
+        "class D { x: Nat } designation + := D::missing;"] {
+        assert!(m.extend(&parse_file(bad)).is_err());
+    }
+    assert!(m.registry_delta().is_empty());
+    m.extend(&parse_file("axiom rule1: Nat; register simp rule1;")).unwrap();
+    let (delta, reads) = m.take_registry();
+    assert!(reads.is_empty());
+    assert_eq!(delta.entries[0].decl_id, m.lookup("rule1").unwrap());
+    assert_eq!(delta.entries[0].head, "rule1");
+    assert!(m.registry_delta().is_empty());
+}

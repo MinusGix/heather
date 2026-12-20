@@ -171,6 +171,8 @@ pub struct Decl {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Item {
     Import(Path),
+    Register(Name, Path),
+    LinkedDesignation(Name, Path),
     Fn(Header, ExprId, ExprId),
     Theorem(Header, ExprId, ExprId),
     Axiom(Header, ExprId),

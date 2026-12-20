@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Checked flat and nominal modules in elab-v2-arena's flat namespace. Imports
 //! expose the transitive closure in postorder within each arithmetic phase.
 //! Ambiguous names are errors.
@@ -8,8 +9,9 @@ use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
 pub mod files;
 mod nominal;
-pub mod registry;
-mod sha;
+pub use heather_elab_v2_arena::registry;
+mod registry_cache;
+use heather_elab_v2_arena::sha;
 mod storage;
 #[allow(unused_imports)]
 pub use registry::{
@@ -112,6 +114,10 @@ impl<'a> Unit<'a> {
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
                     continue
                 }
+                Item::Register(..) | Item::LinkedDesignation(..) => {
+                    widths.push(0);
+                    continue
+                }
                 Item::Axiom(h, _) => (h, 0),
                 Item::Fn(h, ..) => (h, 1),
                 Item::Theorem(h, ..) => (h, 2),
@@ -152,7 +158,11 @@ impl<'a> Unit<'a> {
                 }
             }
             widths.push(1);
-            rows.push((ast[h.name.kind].to_owned(), tag, digest(&facts)));
+            let name = if decl.kind.instance && ast[h.name.kind] == "instance"
+                && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
+                format!("$instance{}", rows.len())
+            } else { ast[h.name.kind].to_owned() };
+            rows.push((name, tag, digest(&facts)));
         }
         Ok(Self { source, imports, rows, widths, tokens })
     }
@@ -226,7 +236,7 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
     for (root, width) in unit.widths.iter().enumerate() {
         let mut new = phase;
         let before = row;
-        while segment.declarations()[row].name.starts_with('#') {
+        while *width != 0 && segment.declarations()[row].name.starts_with('#') {
             new = new.max(phase_of(&segment.declarations()[row].name));
             row += 1;
         }
@@ -247,7 +257,14 @@ fn phase_of(name: &str) -> u8 {
     if name.starts_with("#omega/") { 2 } else if name.starts_with("#order/") { 1 } else { 0 }
 }
 
-fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<(Output, Vec<u8>)> {
+struct Compiled {
+    output: Output,
+    layout: Vec<u8>,
+    delta: RegistryDelta,
+    reads: RegistryReads,
+}
+
+fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<Compiled> {
     let mut m = Module::default();
     for dep in deps {
         let seg = dep.segment;
@@ -280,6 +297,7 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<(Ou
     }
     if m.len() != slots.len() { return Err(invalid("import width")) }
 
+    m.take_registry();
     // Helpers are emitted immediately before the root that requested them.
     // Record their source boundary and kinds, including roots after blocks.
     let mut ast = unit.ast();
@@ -303,7 +321,8 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<(Ou
         }
         output.extend(rows);
     }
-    Ok((output, layout))
+    let (delta, reads) = m.take_registry();
+    Ok(Compiled { output, layout, delta, reads })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -364,7 +383,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules8/elab2".to_vec();
+    let mut context = b"K1DB/modules9/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {
@@ -392,7 +411,9 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
         slots.extend(part.rows.iter().map(|&i| seg.local_symbol(i).clone()));
     }
     u32::try_from(slots.len()).map_err(invalid)?;
-    storage::materialize(dir, name, unit, context, slots, order, |slots| compile(unit, &deps, slots))
+    let registry = registry_cache::Imports::collect(&order, done, &slots, unit, &mut context)?;
+    storage::materialize(dir, name, unit, context, slots, (order, registry),
+        |slots| compile(unit, &deps, slots))
 }
 
 /// Build a complete source snapshot. Publish only after joining a batch.

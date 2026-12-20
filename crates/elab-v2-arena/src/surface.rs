@@ -21,7 +21,19 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    fn global(&mut self, id: u32, levels: Option<Vec<u32>>) -> Result<(E, E)> {
+    // The parser lowers an anonymous instance to named fields. Use the
+    // target dictionary's constructor and the usual named argument checker.
+    pub(super) fn dictionary(&mut self, goal: E, fields: &[s::Node<s::Arg>]) -> Result<E> {
+        let (Global(class, _), _) = self.a.head_args(goal) else { return Err("instance class".into()) };
+        let family = self.module.families.get(&class).ok_or("instance dictionary")?;
+        let ctor = family.constructor()?;
+        let head = self.global(ctor, None)?;
+        let (term, ty) = self.arrange(ctor, head, None, (&[], fields), None, 0)?;
+        self.a.attempt(self.module, ty, goal, true)?;
+        Ok(term)
+    }
+
+    pub(super) fn global(&mut self, id: u32, levels: Option<Vec<u32>>) -> Result<(E, E)> {
         let n = self.module.arity(id);
         let ls = if let Some(ls) = levels {
             ensure(ls.len() == n as usize, "universe arity mismatch")?;
@@ -409,7 +421,7 @@ impl Elab<'_, '_> {
         Ok(Some(x))
     }
 
-    fn positional(
+    pub(super) fn positional(
         &mut self,
         mut x: E,
         mut t: E,

@@ -3,10 +3,21 @@
 //!
 //! See `docs/kernel/k1-registry-snapshot-design.md`.
 
-use super::{Hash, Sha256, digest, field, invalid};
+use super::sha::{Sha256, digest};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Result;
+
+type Hash = [u8; 32];
+
+fn invalid(message: &'static str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+}
+
+fn field(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u64).to_le_bytes());
+    out.extend(bytes);
+}
 
 const MAGIC: &[u8; 8] = b"K1REG001";
 const CHECKSUM_LEN: usize = 32;
@@ -724,32 +735,5 @@ mod tests {
         let mut absent_table_reads = RegistryReads::default();
         absent_table_reads.record_table("derive_rule");
         assert!(absent_table_reads.matches_hashes(&old_c, &new_c2, &old_t, &new_t2));
-    }
-
-    #[test]
-    fn segment_registry_sidecar_round_trip_and_missing_default() {
-        let dir = std::env::temp_dir().join(format!("k1-reg-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let build = super::super::build(&dir, &[("m", "axiom x: Nat;")]).unwrap();
-        let seg = &build.modules["m"];
-
-        assert_eq!(seg.load_registry().unwrap(), RegistryDelta::default());
-
-        let delta = RegistryDelta {
-            instances: vec![inst("Eq", &["Nat"], 0, 10, 2)],
-            designations: vec![desig("==", "Eq", "Eq::eq")],
-            entries: vec![entry("simp_rule", "x", 0, 0, 0x11)],
-        };
-        seg.write_registry(&delta).unwrap();
-        assert_eq!(seg.load_registry().unwrap(), delta);
-
-        // Corrupting the sidecar is rejected cleanly.
-        let mut raw = std::fs::read(seg.registry_path()).unwrap();
-        *raw.last_mut().unwrap() ^= 0xff;
-        std::fs::write(seg.registry_path(), raw).unwrap();
-        assert!(seg.load_registry().is_err());
-
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

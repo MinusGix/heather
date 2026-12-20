@@ -759,3 +759,90 @@ fn independent_sibling_tactic_orders() {
         load(&edit_a, &edit_b, &[]);
     }
 }
+
+#[test]
+fn registry_sidecar_lifecycle_and_diamond_cutoff() {
+    let cache = Cache::new();
+    let project = |extra: &str| build(&cache.0, &[
+        ("top", "import left; import right; fn useX -> Nat { x }"),
+        ("left", "import core; axiom z: Nat; register simp z;"),
+        ("right", "import core; register simp x;"),
+        ("core", &format!("axiom x: Nat; register simp x; {extra}")),
+    ]).unwrap();
+    let cold = project("");
+    let base = &cold.modules["core"];
+    assert!(base.registry_path().is_file());
+    assert_eq!(base.load_registry().unwrap(), base.registry_delta);
+    let top = &cold.modules["top"];
+    assert!(!top.registry_path().exists());
+    top.write_registry(&base.registry_delta).unwrap();
+    let warm = project("");
+    checked(&warm, &[]);
+    assert!(!top.registry_path().exists());
+    let rows = warm.modules["top"].registry_view.table("simp");
+    assert_eq!(rows.iter().map(|r| r.head.as_str()).collect::<Vec<_>>(), ["x", "z"]);
+    assert_eq!(Some(rows[1].decl_id), top.id("left", "z"));
+    assert_eq!(warm.modules["top"].registry_view, top.registry_view);
+    for corrupt in [false, true] {
+        if corrupt { fs::write(base.registry_path(), b"broken").unwrap() }
+        else { fs::remove_file(base.registry_path()).unwrap() }
+        checked(&project(""), &["core"]);
+        assert_eq!(base.load_registry().unwrap(), base.registry_delta);
+    }
+    let changed = project("register grind x;");
+    checked(&changed, &["core"]);
+    assert_eq!(changed.modules["top"].registry_view.table("grind").len(), 1);
+    assert!(build(&cache.0, &[("bad", "register simp missing;")]).is_err());
+}
+
+#[test]
+fn linked_imports_track_reads_and_relocate_pure_hits() {
+    let cache = Cache::new();
+    let project = |extra: &str| build(&cache.0, &[
+        ("base", &format!("class Pick(A: Sort) {{ pick: A -> A -> A }}
+            axiom Other(A: Sort): Sort;
+            inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+            designation + := Pick::pick; {extra}")),
+        ("pure", "import base; fn one -> Nat { 1 } fn two -> Nat { Succ(one) } register simp two;"),
+        ("user", "import base; fn selected -> Nat { 1 + 2 }"),
+        ("app", "import pure; import user; fn copy -> Nat { two }"),
+    ]).unwrap();
+    let cold = project("");
+    checked(&project(""), &[]);
+    let base = &cold.modules["base"];
+    assert_eq!(base.registry_delta.designations[0].op, "+");
+    assert_eq!(base.registry_delta.instances[0].specificity, 1);
+    assert!(cold.modules["user"].registry_reads.classes.contains("Pick"));
+    assert!(cold.modules["pure"].registry_reads.is_empty());
+    let extra = "inst axiom unrelated: Other(Nat);";
+    let warm = project(extra);
+    checked(&warm, &["base"]);
+    let pure = &warm.modules["pure"];
+    assert_eq!(pure.id("pure", "two"), Some(pure.registry_delta.entries[0].decl_id));
+    assert_eq!(pure.id("pure", "two").unwrap(), cold.modules["pure"].id("pure", "two").unwrap() + 1);
+    warm.verify_project_arena(10_000_000).unwrap();
+    warm.verify_project_k1(10_000_000).unwrap();
+    checked(&project(extra), &[]);
+    checked(&project(""), &[]);
+    let changed = project("instance Pick(Nat) { pick := |x: Nat, y: Nat| y }");
+    checked(&changed, &["base", "user", "app"]);
+    assert_ne!(cold.modules["user"].interface(), changed.modules["user"].interface());
+    changed.verify_project_k1(10_000_000).unwrap();
+}
+
+#[test]
+fn instance_body_invalidates_search_and_explicit_references_only() {
+    let cache = Cache::new();
+    let project = |value: u32| build(&cache.0, &[
+        ("dict", &format!("class D {{ value: Nat }}
+            inst fn d -> D {{ MkD({value}) }} fn read(inst x: D) -> Nat {{ x.value }}")),
+        ("explicit", "import dict; fn direct -> Nat { d.value }"),
+        ("inferred", "import dict; fn selected -> Nat { read() }"),
+        ("pure", "import dict; fn unchanged -> Nat { 42 }"),
+    ]).unwrap();
+    let old = project(1);
+    let new = project(2);
+    checked(&new, &["dict", "explicit", "inferred"]);
+    assert_eq!(old.modules["dict"].registry_delta, new.modules["dict"].registry_delta);
+    checked(&project(2), &[]);
+}

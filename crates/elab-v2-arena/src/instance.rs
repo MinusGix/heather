@@ -23,10 +23,10 @@ pub(super) struct Trie {
     entries: Vec<(u32, Vec<Mode>, i32, u8)>,
 }
 impl Trie {
-    pub fn insert(&mut self, key: Key, id: u32, modes: Vec<Mode>) {
-        self.insert_with_priority(key, id, modes, 0);
+    pub fn insert(&mut self, key: Key, id: u32, modes: Vec<Mode>) -> (i32, u8) {
+        self.insert_with_priority(key, id, modes, 0)
     }
-    pub fn insert_with_priority(&mut self, key: Key, id: u32, modes: Vec<Mode>, priority: i32) {
+    pub fn insert_with_priority(&mut self, key: Key, id: u32, modes: Vec<Mode>, priority: i32) -> (i32, u8) {
         let specificity = key.iter().skip(1).filter(|&&h| h != Head::Any).count() as u8;
         if self.nodes.is_empty() {
             self.nodes.push(Branch::default())
@@ -41,6 +41,7 @@ impl Trie {
         }
         self.nodes[node].entries.push(self.entries.len());
         self.entries.push((id, modes, priority, specificity));
+        (priority, specificity)
     }
     fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
         let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
@@ -158,6 +159,7 @@ impl Goal {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
         let key = a.key(module, ty)?;
+        module.reads.borrow_mut().record_class(module.head_name(key[0]));
         let memoizable = !key.contains(&Head::Any) && a.is_ground(ty);
         if memoizable && failed.contains(&key) {
             return Err("no instance".into());

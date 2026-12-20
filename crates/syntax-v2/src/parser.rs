@@ -461,6 +461,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.ast[TokId(self.pos.0-1)].span.end { self.params(true)? } else { Vec::new() };
         let fixity = matches!(self.word(), "prefix" | "postfix").then(|| self.symbol());
         let name = self.operator_name()?;
+        if self.eat(Define) {
+            if !params.is_empty() || fixity.is_some() { return self.error("plain operator"); }
+            let path = self.path()?;
+            self.need(Semi, ";")?;
+            return Ok(Item::LinkedDesignation(name, path));
+        }
         if !self.keyword("at") { return self.error("at"); }
         let ty = self.type_expr()?;
         self.need(Define, ":=")?;
@@ -510,7 +516,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let export = self.keyword("export");
         let public = export || self.eat(Pub);
         let prefix = if !export && self.kind() == Ident { self.generator_prefix()? } else { None };
-        let modifier = (!export && self.is_modifier()).then(|| self.symbol());
+        let register = !export && self.word() == "register"
+            && &self.source[self.ast[TokId(self.pos.0+1)].span] != "def";
+        let modifier = (!register && !export && self.is_modifier()).then(|| self.symbol());
         let mut instance = !export && self.eat(Inst);
         if instance && !matches!(self.kind(), Fn | Theorem | Axiom) {
             return self.error("instance function, theorem or axiom");
@@ -563,6 +571,13 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             Ident if self.word() == "instance" => {
                 instance = true;
                 self.instance_item(id)?
+            }
+            Ident if register => {
+                self.bump();
+                let table = self.name()?;
+                let target = self.path()?;
+                self.need(Semi, ";")?;
+                Item::Register(table, target)
             }
             Ident if self.word() == "designation" => self.designation(id)?,
             k if matches!(k, Fn | Theorem | Axiom | Inductive | Coinductive | Struct)
