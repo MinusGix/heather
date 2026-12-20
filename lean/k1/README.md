@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All sixteen modules
-use only Lean and Std. The audit lists all 386 explicitly named public theorems.
+use only Lean and Std. The audit lists all 399 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -22,7 +22,7 @@ lake clean && lake build
 [one finite trace exclusion](#one-slot-in-the-loop-context) would prove
 both ¬K and ¬UIP. The reduction needs no normalization assumption.
 
-All 386 public theorems are checked without admitted proofs or project axioms.
+All 399 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -30,12 +30,14 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 |
 | `Quot.sound` | 21 | 21 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 278 | 203 | 13 |
+| `propext`, `Quot.sound` | 291 | 216 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 |
 
-The 263 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. The 21 additions since the 365-theorem audit include seven
-newly public level substitution lemmas and fourteen groupoid theorems.
+The 276 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. The 13 additions since the 386-theorem audit concern
+conversion and finite traces. The 21 additions between the 365- and
+386-theorem audits include seven newly public level substitution lemmas
+and fourteen groupoid theorems.
 Decidable list search and explicit order proofs remove choice from
 `isLeq_iff_eval`, `eq_iff_eval`, `Conv.substLevel` and `HasType.substLevel`.
 Of the 22 additions between the 343- and 365-theorem audits,
@@ -1518,6 +1520,51 @@ the displayed exclusion. It does not assert the reverse implication.
 A proof must handle paths of arbitrary finite length, including conversions
 and changes of motive instance. Ruling out head computation alone leaves
 these rules untreated.
+
+### Equivalent closed goal and shorter traces
+
+In the same namespace, `no_point_trace_iff_bare` proves
+
+```lean
+(∀ {E : Signature}, (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
+  ¬ Trace bare [] .Nat
+```
+
+The right side **remains open**. The signature `bare` has no universe
+parameters or globals. The start of the trace is still the generic loop
+goal. Only its destination has changed to Nat in the empty context.
+
+* `Trace.closed_nat` abstracts a traced, formed, inhabited type over a
+  well-formed telescope. Pair the resulting function with zero and use
+  `fst` and `pair` to reach closed Nat. Conversely, from closed Nat pair
+  zero with the function returning the generic point, then open its three
+  binders. This gives `point_trace_iff_closed_nat` for each signature and
+  `point_trace_iff_inhabited` for the existential over well-formed contexts.
+* To transfer **exclusion** from `bare`, substitute zero for all level
+  parameters in a forced demand for closed Nat. Use `not_forced_iff` to
+  contradict exclusion. No extraction of a trace from double negation is
+  required.
+
+**Where a trace can first reach an inhabited type.** `Descent` follows
+head steps and opens Pi binders. Two states `Meet` if finite descents
+reach the same context and expression. Determinism gives `Meet.trans`,
+so arbitrarily many forward and backward moves require only a single
+common descendant. `no_point_meet` excludes the point for these moves.
+
+A `Route` alternates such comparisons with residual edges, binder changes
+or changes of J or Nat motive instance. `route_conv` handles arbitrary
+sort conversions via `conv_of_residual`. The other nine trace rules each
+supply a term at their input type. For example, the application rule
+supplies both the function and its argument. `Trace.cut` stops at the
+first such input and reverses any final type conversion to obtain a
+`RouteHit`, a route ending at the type of a direct typing derivation.
+If no such rule occurs, the whole trace is a route.
+
+The point itself has a direct inhabitant, so `routeHit_of_point_trace`
+applies in either case. With no globals, `slotFree_iff_no_routeHit`
+identifies exclusion of all such hits with the stronger slot condition.
+A route may pass through raw contexts. Applying `Trace.closed_nat` to
+an arbitrary hit would require context validity and type formation.
 
 ### Remaining work on independence
 

@@ -118,18 +118,25 @@ structure Stable (D : Signature) (R : TestRel) : Prop where
     HasType D (A :: G) E (.Sort v) →
     (Reject D R (A :: G) E ↔ Reject D R (C :: G) E)
 
-private def Respects (D : Signature) (R : TestRel) (G : Ctx) (U S T : Expr) :=
-  ∀ u, U = .Sort u → (Reject D R G S ↔ Reject D R G T)
+private def Respects (R : TestRel) (G : Ctx) (U S T : Expr) :=
+  ∀ u, U = .Sort u → (R G S ↔ R G T)
 
 set_option maxHeartbeats 800000 in
-theorem reject_conv (ok : Stable D R) {u} (h : Conv D G (.Sort u) S T) :
-    Reject D R G S ↔ Reject D R G T := by
-  suffices ∀ {H U x y}, Conv D H U x y → Respects D R H U x y from this h u rfl
+theorem conv_of_residual
+    (step : ∀ {G S T}, Step D S T → (R G S ↔ R G T))
+    (pi : ∀ {G A B}, R G (.Pi A B) ↔ R (A :: G) B)
+    (residual : ∀ {G u S T}, HasType D G S (.Sort u) → HasType D G T (.Sort u) →
+      Residual D G S T → (R G S ↔ R G T))
+    (binder : ∀ {G u v A C E}, Conv D G (.Sort u) A C →
+      HasType D (A :: G) E (.Sort v) → (R (A :: G) E ↔ R (C :: G) E))
+    {u} (h : Conv D G (.Sort u) S T) :
+    R G S ↔ R G T := by
+  suffices ∀ {H U x y}, Conv D H U x y → Respects R H U x y from this h u rfl
   intro H U x y c
   apply Conv.rec (motive_1 := fun _ _ _ _ => True) (motive_2 := fun _ _ _ _ => True)
-    (motive_3 := fun g t a b _ => Respects D R g t a b)
+    (motive_3 := fun g t a b _ => Respects R g t a b)
     (motive_4 := fun g t a b _ => HasType D g a t → HasType D g b t →
-      Respects D R g t a b) (t := c)
+      Respects R g t a b) (t := c)
   all_goals intros
   all_goals try exact True.intro
   · exact fun _ _ => Iff.rfl
@@ -139,29 +146,33 @@ theorem reject_conv (ok : Stable D R) {u} (h : Conv D G (.Sort u) S T) :
     exact fun v e => (edge a d.left v e).trans (ih v e)
   all_goals intro a b v eq
   all_goals try contradiction
-  · rename_i s; exact reject_step s
+  · rename_i s; exact step s
   · rename_i c d _ _
     cases eq
-    exact ok.residual a b (.change c d)
+    exact residual a b (.change c d)
   · rename_i c d _ ih
-    exact reject_pi.trans (((ih _ rfl).trans (ok.binder c d.right)).trans reject_pi.symm)
+    exact pi.trans (((ih _ rfl).trans (binder c d.right)).trans pi.symm)
   · rename_i c d _ _
-    exact ok.residual a b (.sigma c d)
+    exact residual a b (.sigma c d)
   · rename_i c d f _ _ _
-    exact ok.residual a b (.id c d f)
+    exact residual a b (.id c d f)
   · rename_i c d f _ _ _
-    exact ok.residual a b (.seq c d f)
+    exact residual a b (.seq c d f)
   · rename_i c _
-    exact ok.residual a b (.squash c)
+    exact residual a b (.squash c)
   · rename_i c _
     cases eq
-    exact ok.residual a b (.fst c)
+    exact residual a b (.fst c)
   · rename_i c _
     rw [eq] at a b
-    exact ok.residual a b (.snd c eq)
+    exact residual a b (.snd c eq)
   · rename_i c d _ _
     rw [eq] at a b
-    exact ok.residual a b (.app c d eq)
+    exact residual a b (.app c d eq)
+
+theorem reject_conv (ok : Stable D R) {u} (h : Conv D G (.Sort u) S T) :
+    Reject D R G S ↔ Reject D R G T :=
+  conv_of_residual reject_step reject_pi ok.residual ok.binder h
 
 /-- Local obligations on raw syntax. The missing premise of a search
 frame is guarded by its typing, so no substitution principle for arbitrary
