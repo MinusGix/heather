@@ -34,6 +34,22 @@ impl Segment {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
     pub fn path(&self) -> &Path { &self.path }
+    /// Path to the optional registry delta sidecar alongside this segment.
+    pub fn registry_path(&self) -> PathBuf { self.path.with_extension("k1r") }
+    /// Persist a registry delta sidecar atomically beside this segment.
+    pub fn write_registry(&self, delta: &RegistryDelta) -> Result<()> {
+        publish(&self.registry_path(), &delta.encode()?)
+    }
+    /// Load the optional registry delta sidecar, returning an empty delta when absent.
+    pub fn load_registry(&self) -> Result<RegistryDelta> {
+        let mut file = match File::open(self.registry_path()) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(RegistryDelta::default()),
+            Err(e) => return Err(e),
+        };
+        let bytes = read_segment(&mut file)?;
+        RegistryDelta::decode(&bytes)
+    }
     pub fn imports(&self) -> &[String] { &self.imports }
     pub fn interface(&self) -> Hash { self.interface }
     pub fn declarations(&self) -> &[Signature] { &self.rows }

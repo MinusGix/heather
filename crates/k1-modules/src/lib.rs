@@ -8,8 +8,12 @@ use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
 pub mod files;
 mod nominal;
+pub mod registry;
 mod sha;
 mod storage;
+pub use registry::{
+    DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
+};
 use sha::{Sha256, digest};
 pub use storage::Segment;
 
