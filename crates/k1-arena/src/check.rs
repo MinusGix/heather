@@ -27,6 +27,7 @@ pub(super) struct Entry {
 impl Arena {
     fn checker(&mut self, params: u16, fuel: Fuel) -> Checker<'_> {
         Checker {
+            substitutions: Vec::new(),
             base: self.prefix.len(),
             nat_types: self.nat_types,
             ctx: std::mem::take(&mut self.context),
@@ -113,6 +114,9 @@ impl Meter {
 }
 
 struct Checker<'a> {
+    // Direct-mapped and transaction-local. Both inputs are exact syntax IDs,
+    // independent of telescope and prefix. No entry outlives scratch rollback.
+    substitutions: Vec<Option<(E, E, E, usize)>>,
     base: usize,
     nat_types: Option<(E, E)>,
     db: &'a mut Arena,

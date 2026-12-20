@@ -1,6 +1,7 @@
 //! Invocation-local drivers for the K1 tactic corpus. All globals are
 //! resolved against the current prefix. No arena IDs survive a call.
 mod cache;
+mod boolean;
 mod solvers;
 mod protocol;
 /// Extended dependent request signature. Load after reflect_kit.
@@ -35,7 +36,8 @@ pub trait Host {
 
 #[derive(Clone, Copy)]
 pub enum Procedure {
-    /// Reify the endpoints using the supplied atoms in order.
+    /// Reify using the supplied atoms. Above four distinct inputs, load
+    /// cdcl_bool alongside bool_taut for non-convertible endpoints.
     BoolTaut,
     /// Given clauses, steps and valuation, apply the imported refutation theorem.
     Lrat,
@@ -70,6 +72,8 @@ struct Run<'a, H> {
     left: usize,
     fuel: u64,
 }
+
+const TABLE_ATOMS: usize = 4;
 
 fn kernel(e: k1::Error) -> String {
     format!("live tactic: {e:?}")
@@ -135,10 +139,14 @@ impl<H: Host> Run<'_, H> {
         Ok(refl(self.sym("Bool")?, yes))
     }
 
-    fn reify(&mut self, e: &Expr, atoms: &[Expr], depth: usize) -> Result<Expr> {
+    fn reify(&mut self, e: &Expr, atoms: &[Expr], used: &mut Vec<Expr>, depth: usize) -> Result<Expr> {
         self.step()?;
         let depth = depth.checked_sub(1).ok_or("formula too deep")?;
-        if let Some(i) = atoms.iter().position(|a| a == e) {
+        if atoms.contains(e) {
+            let i = used.iter().position(|a| a == e).unwrap_or_else(|| {
+                used.push(e.clone());
+                used.len() - 1
+            });
             return Ok(self.sym("BAtom")?.app(NatLit(i as u64).expr()));
         }
         let (head, args) = e.spine();
@@ -153,7 +161,7 @@ impl<H: Host> Run<'_, H> {
                 if args.len() == n && self.host.global(op) == Some(id) {
                     let mut t = self.sym(ctor)?;
                     for arg in &args {
-                        t = t.app(self.reify(arg, atoms, depth)?);
+                        t = t.app(self.reify(arg, atoms, used, depth)?);
                     }
                     return Ok(t);
                 }
@@ -169,21 +177,26 @@ impl<H: Host> Run<'_, H> {
         let Id(_, x, y) = &**goal else {
             return Err("expected equality".into());
         };
-        let rows = 1usize
-            .checked_shl(atoms.len() as u32)
-            .ok_or("too many atoms")?;
-        self.left = self
-            .left
-            .checked_sub(rows)
-            .ok_or("tactic steps exhausted")?;
-        let l = self.reify(x, atoms, 64)?;
-        let r = self.reify(y, atoms, 64)?;
-        let ty = self.sym("Bool")?;
-        let mut xs = self.sym("Nil")?.app(ty.clone());
-        for a in atoms.iter().rev() {
-            xs = self.sym("Cons")?.apps([ty.clone(), a.clone(), xs]);
+        // Keep the original small-table order. Larger requests can list
+        // duplicates and unused inputs, which need no valuation slots.
+        let mut used = if atoms.len() <= TABLE_ATOMS { atoms.to_vec() } else { Vec::new() };
+        let l = self.reify(x, atoms, &mut used, 64)?;
+        let r = self.reify(y, atoms, &mut used, 64)?;
+        if used.len() > TABLE_ATOMS {
+            // Still validate the complete formula and the atom list above.
+            // Quotation independently checks this conversion at the live goal.
+            let (env, levels, ctx) = self.host.context();
+            if Simp::in_context(env, levels, ctx).convertible(x, y).map_err(kernel)? {
+                return Ok(refl(self.sym("Bool")?, x.clone()));
+            }
+            self.id("cd_search")?;
+            return self.boolean_cdcl(x, y, &used);
         }
-        let n = NatLit(atoms.len() as u64).expr();
+        let rows = 1usize << used.len();
+        self.left = self.left.checked_sub(rows).ok_or("tactic steps exhausted")?;
+        let ty = self.sym("Bool")?;
+        let n = NatLit(used.len() as u64).expr();
+        let xs = self.list(ty, used)?;
         let env = self.sym("bool_env")?.app(xs.clone());
         let ok =
             self.decide(

@@ -176,6 +176,29 @@ impl Bound {
     }
 }
 
+// Split only after validating edges in source order. Each subtree proves
+// the relation between its original endpoints, including across Eq runs.
+fn compose(o: &NatOrder, ty: &Expr, start: &Expr, steps: &[CalcStep]) -> Result<(CalcRel, Expr)> {
+    match steps {
+        [] => return Ok((Eq, refl(ty.clone(), start.clone()))),
+        [s] => return Ok((s.rel, s.proof.clone())),
+        _ => {}
+    }
+    let (left, right) = steps.split_at(steps.len() / 2);
+    let mid = &left.last().unwrap().rhs;
+    let end = &right.last().unwrap().rhs;
+    let (a, p) = compose(o, ty, start, left)?;
+    let (b, q) = compose(o, ty, mid, right)?;
+    if a == Eq && b == Eq {
+        let proof = trans(ty.clone(), start.clone(), mid.clone(), end.clone(), p, q)?;
+        return Ok((Eq, proof));
+    }
+    let lhs = Bound::new(o, start.clone(), mid.clone(), a, p)?;
+    let rhs = Bound::new(o, mid.clone(), end.clone(), b, q)?;
+    let result = lhs.then(o, rhs);
+    Ok((if result.strict { Lt } else { Le }, result.proof))
+}
+
 impl Simp<'_> {
     // Preserve the syntactic relation on inference, even if the proof's
     // original type computes to Unit or to a successor-shifted Le.
@@ -206,55 +229,51 @@ impl Simp<'_> {
         o.verify(self.env)?;
         let ty = self.infer(start)?;
         let mut current = start;
-        let mut rel = Eq;
-        let mut proof = refl(ty.clone(), start.clone());
+        // Inferring start checks the telescope once. A hypothesis already
+        // has a checked domain, in the scope preceding its own binder.
+        let same = |x: &Expr, y: &Expr| {
+            if x == y {
+                Ok(true)
+            } else if x.loose_bvars() == 0 && y.loose_bvars() == 0 {
+                self.env.def_eq(self.universes, x, y, FUEL)
+            } else {
+                self.convertible(x, y)
+            }
+        };
         for (step, s) in steps.iter().enumerate() {
-            self.infer(&s.rhs)?;
-            let actual = self.infer(&s.proof)?;
+            let actual = if let Var(i) = *s.proof {
+                let offset = i as usize;
+                let domain = self.ctx.iter().rev().nth(offset).ok_or(Error::Unbound(i))?;
+                lift(domain, offset + 1)?
+            } else {
+                self.infer(&s.proof)?
+            };
             let mismatch = || ProofError::Endpoint {
                 step,
                 expected: s.rel.goal(o, &ty, current, &s.rhs),
                 actual: actual.clone(),
             };
             let (kind, t, x, y) = self.relation(o, &actual)?.ok_or_else(mismatch)?;
-            if kind != s.rel || !self.convertible(&ty, &t)? {
+            if kind != s.rel || !same(&ty, &t)? {
                 return Err(mismatch());
             }
-            if !self.convertible(current, &x)? {
+            if !same(current, &x)? {
                 return Err(ProofError::Gap {
                     step,
                     expected: current.clone(),
                     actual: x,
                 });
             }
-            if !self.convertible(&s.rhs, &y)? {
+            if !same(&s.rhs, &y)? {
                 return Err(ProofError::Endpoint {
                     step,
                     expected: s.rhs.clone(),
                     actual: y,
                 });
             }
-            proof = if step == 0 {
-                rel = s.rel;
-                s.proof.clone()
-            } else if rel == Eq && s.rel == Eq {
-                trans(
-                    ty.clone(),
-                    start.clone(),
-                    current.clone(),
-                    s.rhs.clone(),
-                    proof,
-                    s.proof.clone(),
-                )?
-            } else {
-                let a = Bound::new(o, start.clone(), current.clone(), rel, proof)?;
-                let b = Bound::new(o, current.clone(), s.rhs.clone(), s.rel, s.proof.clone())?;
-                let result = a.then(o, b);
-                rel = if result.strict { Lt } else { Le };
-                result.proof
-            };
             current = &s.rhs;
         }
+        let (rel, proof) = compose(o, &ty, start, steps)?;
         self.ascribed(rel.goal(o, &ty, start, current), proof)
     }
 

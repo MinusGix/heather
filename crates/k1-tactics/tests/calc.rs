@@ -437,3 +437,46 @@ fn continuation_rewrites_the_previous_predicate_argument() {
     let p = simp.rw_then(&target, &steps, &v(0)).unwrap();
     check(&env, 0, &ctx, target, p);
 }
+
+#[test]
+fn long_order_paths_replay() {
+    let mut env = Env::default();
+    let (o, decls) = NatOrder::install_with_decls(&mut env).unwrap();
+    for len in [8, 16, 32, 64, 128] {
+        let ctx = [n(), o.le(v(0), v(0))];
+        let steps = vec![step(Le, v(1), v(0)); len];
+        let simp = Simp::in_context(&env, 0, &ctx);
+        let p = simp.calc(&o, &v(1), &steps).unwrap();
+        let mut all = decls.clone();
+        all.push(Decl::Def {
+            univ_params: 0,
+            ty: Pi(n(), Pi(ctx[1].clone(), o.le(v(1), v(1))).expr()).expr(),
+            body: Lam(n(), Lam(ctx[1].clone(), p).expr()).expr(),
+            reducible: false,
+        });
+        let bytes = k1::wire::encode(&all).unwrap();
+        assert_eq!(k1::wire::replay(&bytes, Default::default()).unwrap().len(), all.len());
+    }
+}
+
+#[test]
+fn long_paths_check_both_sides_of_the_split() {
+    let (env, o) = fixture();
+    let ctx: Vec<_> = (0..128).map(|i| o.le(lit(i), lit(i + 1))).collect();
+    let mut steps: Vec<_> = (0..128)
+        .map(|i| step(Le, lit(i + 1), v(127 - i as u32)))
+        .collect();
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let proof = simp.calc(&o, &lit(0), &steps).unwrap();
+    check(&env, 0, &ctx, o.le(lit(0), lit(128)), proof);
+    steps[64].proof = steps[63].proof.clone();
+    assert!(matches!(
+        simp.calc(&o, &lit(0), &steps),
+        Err(ProofError::Gap { step: 64, .. })
+    ));
+    steps[63].rhs = lit(65);
+    assert!(matches!(
+        simp.calc(&o, &lit(0), &steps),
+        Err(ProofError::Endpoint { step: 63, .. })
+    ));
+}

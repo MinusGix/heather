@@ -8,12 +8,13 @@ struct Module {
     env: Env,
     ctx: Vec<Expr>,
     cert: Decl,
+    names: Vec<&'static str>,
 }
 
 impl Host for Module {
     type Mark = ();
-    fn global(&self, _: &str) -> Option<u32> {
-        None
+    fn global(&self, name: &str) -> Option<u32> {
+        self.names.iter().position(|&n| n == name).map(|i| i as u32)
     }
     fn context(&self) -> (&Env, u16, &[Expr]) {
         (&self.env, 0, &self.ctx)
@@ -57,7 +58,12 @@ fn live_arithmetic_checks_goal_and_replays() {
         body: ctx.iter().rev().fold(p, |b, t| Lam(t.clone(), b).expr()),
     };
     let cert = close(&ctx, p);
-    let mut host = Module { env, ctx, cert };
+    let mut host = Module {
+        env,
+        ctx,
+        cert,
+        names: vec![],
+    };
     let runner = TacRunner {
         name: "cutsat",
         procedure: Procedure::CutSat,
@@ -73,4 +79,66 @@ fn live_arithmetic_checks_goal_and_replays() {
         ty: goal.clone(),
     };
     assert!(runner.run(&mut host, &goal, &[]).is_err());
+}
+
+#[test]
+fn large_convertible_formulas_need_no_table_or_solver() {
+    // A minimal definitional model for this dispatch test. The conjunction
+    // projects its second input, and no table checker or SAT globals exist.
+    let def = |ty, body| Decl::Def {
+        univ_params: 0,
+        ty,
+        body,
+        reducible: true,
+    };
+    let n = Nat.expr();
+    let v = |i| Var(i).expr();
+    let mut ds = vec![
+        def(Sort(LevelExpr::zero()).expr(), n.clone()),
+        def(
+            Pi(n.clone(), Pi(n.clone(), n.clone()).expr()).expr(),
+            Lam(n.clone(), Lam(n.clone(), v(0)).expr()).expr(),
+        ),
+        def(Pi(n.clone(), n.clone()).expr(), Lam(n.clone(), v(0)).expr()),
+    ];
+    ds.push(ds[1].clone());
+    let mut host = Module {
+        env: Env::default(),
+        ctx: vec![n; 16],
+        cert: ds[0].clone(),
+        names: vec!["Bool", "both", "BAtom", "BAnd"],
+    };
+    for d in &ds {
+        host.env.add(d, 100_000).unwrap();
+    }
+    let atoms: Vec<_> = (0..16).map(v).collect();
+    let both = Const(1, vec![]).expr();
+    let lhs = (1..16).fold(v(0), |e, i| both.apps([v(i), e]));
+    let goal = Id(Const(0, vec![]).expr(), lhs.clone(), v(0)).expr();
+    let runner = TacRunner {
+        name: "bool_taut",
+        procedure: Procedure::BoolTaut,
+        steps: 64,
+        fuel: 1_000_000,
+    };
+    let proof = runner.run(&mut host, &goal, &atoms).unwrap();
+    assert!(runner.run(&mut host, &goal, &atoms[..15]).is_err());
+    let wrong = Id(Const(0, vec![]).expr(), lhs, v(1)).expr();
+    assert!(
+        runner
+            .run(&mut host, &wrong, &atoms)
+            .unwrap_err()
+            .contains("cd_search")
+    );
+    ds.push(def(
+        host.ctx
+            .iter()
+            .rev()
+            .fold(goal, |e, t| Pi(t.clone(), e).expr()),
+        host.ctx
+            .iter()
+            .rev()
+            .fold(proof, |e, t| Lam(t.clone(), e).expr()),
+    ));
+    k1::wire::replay(&k1::wire::encode(&ds).unwrap(), Default::default()).unwrap();
 }

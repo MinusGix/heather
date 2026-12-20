@@ -51,7 +51,28 @@ impl Checker<'_> {
         self.db.shift_charged(x, n, 0, &mut self.f)
     }
     pub(super) fn sub(&mut self, x: E, y: E) -> Result<E> {
-        self.db.subst_charged(x, y, &mut self.f)
+        let n = self.db.node(x);
+        if n.loose_bvars == 0 || n.tag == Var || self.db.intern.is_none() {
+            return self.db.subst_charged(x, y, &mut self.f);
+        }
+        const SLOTS: usize = 256;
+        if self.substitutions.is_empty() {
+            self.substitutions.resize(SLOTS, None);
+        }
+        let index = (x.0.wrapping_mul(31) ^ y.0) as usize % SLOTS;
+        let slot = &mut self.substitutions[index];
+        if let Some((a, b, result, cost)) = *slot
+            && (a, b) == (x, y)
+        {
+            self.f.charge(cost)?;
+            return Ok(result);
+        }
+        let start = self.f.spent;
+        let result = self.db.subst_charged(x, y, &mut self.f)?;
+        if let Ok(cost) = usize::try_from(self.f.spent - start) {
+            *slot = Some((x, y, result, cost));
+        }
+        Ok(result)
     }
     // Reuse the two closed types across declarations even in flat mode.
     pub(super) fn nat_types(&mut self) -> Result<(E, E)> {
@@ -305,4 +326,27 @@ impl Checker<'_> {
             _ => return Ok(None),
         }))
     }
+}
+
+#[test]
+fn substitution_hits_charge_full_cost_and_check_both_ids() {
+    let mut db = Arena::new(true);
+    let var = db.var(0).unwrap();
+    let open = db.make(Succ, &[var]).unwrap();
+    let a = db.literal(0).unwrap();
+    // Force the same direct-mapped slot with a different argument.
+    let mut b = a;
+    for i in 1..=256 {
+        b = db.literal(i).unwrap();
+    }
+    let mut checker = db.checker(0, Fuel::new(1000));
+    let first = checker.sub(open, a).unwrap();
+    let cost = checker.f.spent;
+    assert!(cost > 0);
+    assert_eq!(checker.sub(open, a).unwrap(), first);
+    assert_eq!(checker.f.spent, 2 * cost);
+    assert_ne!(checker.sub(open, b).unwrap(), first);
+    assert_eq!(checker.sub(open, a).unwrap(), first);
+    checker.f.fuel = Fuel::new(cost - 1);
+    assert_eq!(checker.sub(open, a), Err(Error::Fuel));
 }

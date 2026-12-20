@@ -100,7 +100,7 @@ impl<H: Host> Run<'_, H> {
         }
     }
 
-    fn list(&self, ty: Expr, xs: Vec<Expr>) -> Result<Expr> {
+    pub(super) fn list(&self, ty: Expr, xs: Vec<Expr>) -> Result<Expr> {
         let cons = self.sym("Cons")?.app(ty.clone());
         let nil = self.sym("Nil")?.app(ty);
         Ok(xs

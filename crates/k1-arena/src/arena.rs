@@ -125,7 +125,7 @@ pub struct Arena {
     checkpoint: Option<Arc<()>>,
     // Exact probe keys for the active input or checker transaction.
     undo: Option<Vec<Probe>>,
-    // Private flat replay never exposes structural_hash or uses equal.
+    // Private replay never exposes structural_hash or uses equal.
     skip_hashes: bool,
     hashes: Vec<u64>,
     levels: Vec<k1::LevelExpr>,
@@ -229,7 +229,7 @@ impl Arena {
             let child = self.nodes.get(x as usize).ok_or(Error::InvalidBlock)?;
             loose = loose.max(child.loose_bvars.saturating_sub(tag.binds(i)));
         }
-        let hash = if self.skip_hashes {
+        let hash = if self.skip_hashes && self.intern.is_none() {
             0
         } else {
             let mut h = DefaultHasher::new();
@@ -237,7 +237,7 @@ impl Arena {
             if tag == Const {
                 a[0].hash(&mut h);
                 args.hash(&mut h);
-            } else if children.is_empty() {
+            } else if self.skip_hashes || children.is_empty() {
                 a.hash(&mut h);
             } else {
                 for &x in children {
@@ -247,8 +247,8 @@ impl Arena {
             h.finish()
         };
         let mut key = hash;
-        // Probe past collisions. Earlier interned children and levels
-        // already have canonical IDs, so exact operand checks suffice.
+        // Probe past collisions. Compare operands even in private replay,
+        // where the index may have been enabled partway through decoding.
         if let Some(index) = &self.intern {
             while let Some(&id) = index.get(&key) {
                 let n = self.node(id);
