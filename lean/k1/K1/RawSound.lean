@@ -161,7 +161,7 @@ theorem domain {r s : Rel} {E : Tree} {H : Expr → Tree}
     (e : node r D F = node s E H) : D = E :=
   funext fun t => congrFun e (none :: t)
 
-private theorem fiber {r s : Rel} {H : Expr → Tree}
+theorem fiber {r s : Rel} {H : Expr → Tree}
     (e : node r D F = node s D H) (a : D [] x x) : F x = H x := by
   funext t p q
   have h := congrFun (congrFun (congrFun e (some x :: t)) p) q

@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 24 modules
-use only Lean and Std. The audit lists all 535 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 25 modules
+use only Lean and Std. The audit lists all 546 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -12,10 +12,11 @@ lake clean && lake build
   echo 'import K1.GpdNat'
   echo 'import K1.RawConv'
   echo 'import K1.RawEntry'
+  echo 'import K1.RawTrace'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace}.lean
 } | lake env lean --stdin
 ```
 
@@ -26,12 +27,14 @@ lake clean && lake build
 both ¬K and ¬UIP. Each transition alone is equivalent to the full
 obligation. The [positive lambda exit](#a-counterexample-to-lambda-exclusion)
 is provable. A [restricted first projection](#a-restricted-first-projection)
-remains equivalent to Crossing.
+remains equivalent to Crossing. A restricted exit or a trace to Nat → Nat
+would yield a
+[restricted construction of a raw K realizer](#reconstructing-a-term-from-a-route).
 The reduction needs no normalization assumption.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 535 public theorems are checked without admitted proofs or project axioms.
+All 546 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw |
@@ -39,12 +42,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 | 0 |
 | `Quot.sound` | 22 | 21 | 5 | 1 |
 | `propext` | 6 | 3 | 2 | 0 |
-| `propext`, `Quot.sound` | 426 | 230 | 13 | 121 |
+| `propext`, `Quot.sound` | 437 | 230 | 13 | 132 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 | 0 |
-| Total | 535 | 290 | 25 | 122 |
+| Total | 546 | 290 | 25 | 133 |
 
-The 122 theorems in the seven Raw modules use no choice. All seven additions
-since the 528-theorem audit use exactly `propext` and `Quot.sound`.
+The 133 theorems in the eight Raw modules use no choice. All eleven additions
+since the 535-theorem audit use exactly `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -1797,6 +1800,53 @@ of the typed pair inhabits the traced domain, so `Trace.closed_nat`
 applies. Thus **`¬ Trace bare [] (.Pi .Nat .Nat)`** is a single open
 goal sufficient for both exclusions. The positive exit above supplies
 neither a typed pair for this argument nor a trace to this function type.
+
+### Reconstructing a term from a route
+
+`K1.RawTrace` proves the following in `K1.Raw`.
+
+```lean
+theorem trace_formed (r : Trace bare G T) : Formed G T
+theorem routeHit_iff_replay : RouteHit bare ↔ ∃ f, Replay [] f kSchema
+theorem Replay.sound (r : Replay G x T) (t : Trace bare G T) : Sound G x T
+theorem replay_of_identity_trace (t : Trace bare [] (.Pi .Nat .Nat)) :
+    ∃ f, Replay [] f kSchema ∧ Sound [] f kSchema
+theorem replay_of_first_exit (h : FirstExit) :
+    ∃ f, Replay [] f kSchema ∧ Sound [] f kSchema
+```
+
+Every traced context is a telescope of semantically formed domains, and
+its target is sound at some sort. `Telescope.bound` gives a uniform rank
+for substitutions into the context. This lets `Sound.formed` recover a
+single sort from the rank bounds in term soundness. Inverting the two
+Pi trees then justifies opening a binder even after untyped computation.
+
+`Replay` starts with a direct typing derivation. It builds a term by
+abstracting, applying to a fresh variable, or filling the base case of J
+or Nat induction. Computation, residual comparison and changes of binder
+leave the term unchanged. A route to a direct typing can be read backwards
+using these operations. Conversely, start a trace at the closed K schema
+and follow the replay down to its direct leaf, then use `Trace.cut`.
+This proves the equivalence with `RouteHit`. The implication from the
+identity trace uses the closed Nat and point equivalences. The converse
+from an arbitrary route hit to an identity trace remains open.
+
+**Why replay does not immediately give a typing derivation.** Let
+`discard T` be the application of the constant lambda with body T to
+`0 0`. In the empty context the argument cannot type-check. Inverting
+its typing would require zero to have a Pi type, contradicting Nat
+rigidity. Yet `discard kSchema` contracts to the schema in one step, so
+it is traced and has no type at all (`trace_untyped`). Similarly zero
+replays and realizes `discard Nat` but cannot be typed at it
+(`replay_untyped`). Neither example supplies a trace to Nat → Nat.
+
+A sufficient next target is to exclude `Replay [] f kSchema` for every f.
+A groupoid interpretation of replay would need to validate direct
+leaves, then respect type computation and binder changes on traced
+states. At J and Nat it could reuse the typed motive and step while
+interpreting only the reconstructed base case recursively. The raw
+interpretation establishes those operations but identifies all parallel
+paths. It cannot refute K by soundness alone.
 
 ### Remaining work on independence
 
