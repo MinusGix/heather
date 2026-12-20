@@ -306,8 +306,8 @@ fn replay() {
     fs::write(dir.join("checker.h"), module.header).unwrap();
     fs::write(dir.join("caller.c"), include_str!("full_replay.c")).unwrap();
     let ff = include_bytes!("../../k1-corpus/selfcheck/ff.k1w");
-    // FM had 11,750 nodes. Encode the current checker including its later
-    // signature-depth and cumulative wire-budget checks.
+    // FM had 11,750 nodes; GB pinned 11,932 at 8b2f1bfb7. GE (f9dd5861d)
+    // added polymorphic constructor level-traversal accounting (+18 nodes).
     let current = wire::encode(&decls).unwrap();
     // Keep the wire well formed and change only the final proof.
     let Some(Decl::Def { body, .. }) = decls.last_mut() else { unreachable!() };
@@ -315,8 +315,8 @@ fn replay() {
     let bad = wire::encode(&decls).unwrap();
     let files = [
         ("ff", &ff[..], 196, 10_471, true),
-        ("current", &current[..], 208, 11_932, true),
-        ("bad", &bad[..], 208, 11_919, false),
+        ("current", &current[..], 208, 11_950, true),
+        ("bad", &bad[..], 208, 11_937, false),
     ];
     for (name, bytes, count, nodes, ok) in files {
         assert_eq!(wire::decode(bytes).unwrap().len(), count);
