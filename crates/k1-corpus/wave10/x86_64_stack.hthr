@@ -1,0 +1,15 @@
+import support;
+inductive StackOp {
+    Load,
+    Store,
+}
+generate decidable_eq(StackOp);
+fn opcode(op: StackOp) -> Nat {
+    StackOp::decidable_eq(op, Load, Nat, |p: op == Load| 139, |q: (op == Load) -> Empty| 137)
+}
+fn operand(op: StackOp, rex, modrm, disp: Nat) -> List<Nat> {
+    Cons(rex, Cons(opcode(op), Cons(modrm, Cons(36, Cons(disp, Nil)))))
+}
+theorem load_code: opcode(Load) == 139 = Refl();
+theorem store_code: opcode(Store) == 137 = Refl();
+theorem operand_size(op: StackOp, rex, modrm, disp: Nat): len(operand(op, rex, modrm, disp)) == 5 = Refl();

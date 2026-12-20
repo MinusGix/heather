@@ -1,0 +1,8 @@
+import part;
+fn path_at(p: Part, base: Nat) -> Nat {
+    p.offset + base
+}
+theorem apart_shift(a, b, n, base: Nat, h: a + n <= b): a + base + n <= b + base = omega();
+theorem path_fits(a, n, total, base, limit: Nat, h: n + a <= total, p: total + base <= limit): n + (a + base) <= limit = omega();
+theorem nested_at(a, b, base: Nat): b + a + base == b + (a + base) = omega();
+theorem path_compose(p, q: Part, base: Nat): path_at(compose(p, q), base) == path_at(q, path_at(p, base)) = nested_at(p.offset, q.offset, base);

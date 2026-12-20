@@ -1,0 +1,17 @@
+import support;
+fn zero_bit(k: Bool) -> Bool {
+    match k {
+        True => False,
+        False => True,
+    }
+}
+fn match_prefix(k, p: Nat) -> Bool {
+    same(k, p)
+}
+theorem prefix_self(k: Nat): match_prefix(k, k) == True = same_self(k);
+theorem flip_twice(b: Bool): zero_bit(zero_bit(b)) == b {
+    match b {
+        False => Refl(),
+        True => Refl(),
+    }
+}

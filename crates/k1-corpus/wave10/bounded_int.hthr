@@ -1,0 +1,8 @@
+import int;
+import bitvec_nat;
+fn unsigned_int(b: Bool) -> Int {
+    OfNat(bit_nat(b))
+}
+theorem unsigned_roundtrip(b: Bool): to_nat(unsigned_int(b)) == bit_nat(b) = Refl();
+theorem unsigned_fits(b: Bool): to_nat(unsigned_int(b)) < 2 = bit_bound(b);
+theorem cast_bound(n, bound: Nat, h: n < bound): to_nat(OfNat(n)) < bound = h;

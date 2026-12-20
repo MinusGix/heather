@@ -1,0 +1,10 @@
+import support;
+fn pick(w, n, best: Nat) -> Nat {
+    match same(w, 1) {
+        True => n + 1 + 1,
+        False => best,
+    }
+}
+theorem pick_acc(n, best: Nat): pick(1, n, best) == n + 1 + 1 = Refl();
+theorem pick_rej(n, best: Nat): pick(0, n, best) == best = Refl();
+theorem pick_preserves(w, n, best: Nat, h: same(w, 1) == False): pick(w, n, best) == best = by rw(h);

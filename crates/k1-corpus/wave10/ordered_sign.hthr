@@ -1,0 +1,7 @@
+import support;
+fn positive(x: Nat) -> Sort {
+    0 < x
+}
+theorem succ_pos(n: Nat): 0 < n + 1 = omega();
+theorem sum_pos(a, b: Nat, h: 0 < a): 0 < a + b = omega();
+theorem pos_shift(a, b: Nat, h: positive(a)): positive(a + b) = sum_pos(a, b, h);

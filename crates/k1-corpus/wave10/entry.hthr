@@ -1,0 +1,68 @@
+import patricia_map;
+import egraph_history;
+import bitvec_order;
+import bitvec_zero_mask;
+import bitvec_bytes;
+import bounded_int;
+import interval;
+import summation;
+import frame;
+import formal_topology;
+import ordered_sign;
+import dfa;
+import matcher;
+import coitree_lag;
+import itree_deep;
+import part_path;
+import vector_path;
+import linux_world;
+import x86_64_relative_bounds;
+import x86_64_layout;
+fn intersect(a, b: Bool) -> Bool {
+    a * b
+}
+theorem diagonal(a: Bool): intersect(a, a) == a = meet_self(a);
+theorem scale_small: pow_two(1) == 2 = simp();
+fn stride(n, x: Nat) -> Nat decreases n {
+    match n {
+        Zero => x,
+        Succ(k) => stride(k, x) + 5,
+    }
+}
+theorem stride_next(k, x: Nat): stride(Succ(k), x) == stride(k, x) + 5 = stride_eq(Succ(k), x);
+fn walk(mut m: Nat, mut x: Nat) -> Nat {
+    while m > 0 decreasing m {
+        x = x + 5;
+        m = m - 1;
+    }
+    x
+}
+theorem walk_two(x: Nat): walk(2, x) == stride(2, x) = Refl();
+theorem walk_pair(x: Nat): walk(2, x) == layout_end(x, Cons(5, Cons(5, Nil))) := calc {
+    walk(2, x)
+    = stride(2, x) := walk_two(x),
+    = layout_end(x, Cons(5, Cons(5, Nil))) := stride_next(1, x),
+};
+theorem twice_width: pow_two(2) == 4 = by calc {
+    pow_two(2)
+    = pow_two(1) + pow_two(1) := scale_step(1),
+    = 4 := transport(|n: Nat| n + n, pow_two(1), 2, scale_once),
+};
+theorem stride_grows(x: Nat): x < x + 5 = omega();
+theorem one_operand(start, r, m, d: Nat): layout_end(start, Cons(len(operand(Load, r, m, d)), Nil)) == start + 5 = apply(stack_end, start, r, m, d);
+fn repeated_end(n, start: Nat) -> Nat {
+    match n {
+        Zero => start,
+        Succ(k) with (ih) => layout_end(ih, Cons(5, Nil)),
+    }
+}
+theorem stride_layout(n, start: Nat): stride(n, start) == repeated_end(n, start) {
+    match n {
+        Zero => stride_eq(0, start),
+        Succ(k) with (ih) => calc {
+            stride(Succ(k), start)
+            = stride(k, start) + 5 := stride_next(k, start),
+            = repeated_end(Succ(k), start) := transport(|x: Nat| x + 5, stride(k, start), repeated_end(k, start), ih),
+        },
+    }
+}

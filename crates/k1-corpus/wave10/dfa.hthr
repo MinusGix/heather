@@ -1,0 +1,14 @@
+import patricia_bits;
+fn run_from(step: Nat -> Nat -> Nat, accept: Nat -> Bool, s: Nat, w: List<Nat>) -> Bool {
+    match w generalizing (s) {
+        Nil => accept(s),
+        Cons(c, t) with (ih) => ih(step(s, c)),
+    }
+}
+theorem run_nil(step: Nat -> Nat -> Nat, accept: Nat -> Bool, s: Nat): run_from(step, accept, s, Nil) == accept(s) = Refl();
+theorem run_complement(step: Nat -> Nat -> Nat, accept: Nat -> Bool, s: Nat, w: List<Nat>): run_from(step, |x: Nat| zero_bit(accept(x)), s, w) == zero_bit(run_from(step, accept, s, w)) {
+    match w generalizing (s) {
+        Nil => Refl(),
+        Cons(c, t) with (ih) => ih(step(s, c)),
+    }
+}

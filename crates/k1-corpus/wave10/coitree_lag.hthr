@@ -1,0 +1,13 @@
+import coitree;
+fn delay(n: Nat, t: Tree) -> Tree {
+    match n {
+        Zero => t,
+        Succ(k) with (ih) => Silent(ih),
+    }
+}
+fn lag(n: Nat, t, u: Tree) -> Sort {
+    delay(n, t) == u
+}
+theorem lag_refl(t: Tree): lag(0, t, t) = Refl();
+theorem lag_step(n: Nat, t, u: Tree, h: lag(n, t, u)): lag(Succ(n), t, Silent(u)) = transport(|v: Tree| Silent(v), delay(n, t), u, h);
+theorem lag_return(x: Nat): lag(1, Return(x), Silent(Return(x))) = lag_step(0, Return(x), Return(x), lag_refl(Return(x)));

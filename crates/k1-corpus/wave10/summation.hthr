@@ -1,0 +1,17 @@
+import int;
+fn magnitude(x: Int) -> Nat {
+    match x {
+        OfNat(n) => n,
+        NegSucc(k) => Succ(k),
+    }
+}
+fn abs_sum(xs: List<Int>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, t) with (ih) => magnitude(x) + ih,
+    }
+}
+theorem abs_nonneg(xs: List<Int>): 0 <= abs_sum(xs) = nonnegative(abs_sum(xs));
+theorem abs_head(x: Int, xs: List<Int>): magnitude(x) <= magnitude(x) + abs_sum(xs) = le_sum(magnitude(x), abs_sum(xs));
+theorem add_nil(n: Nat): n + 0 == n = omega();
+theorem abs_negative(k: Nat): abs_sum(Cons(NegSucc(k), Nil)) == Succ(k) = add_nil(Succ(k));

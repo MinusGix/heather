@@ -1,0 +1,28 @@
+import support;
+fn bit_nat(x: Bool) -> Nat {
+    match x {
+        False => 0,
+        True => 1,
+    }
+}
+fn band(x, y: Bool) -> Bool {
+    match x {
+        False => False,
+        True => y,
+    }
+}
+theorem band_le(x, y: Bool): bit_nat(band(x, y)) <= bit_nat(x) {
+    match x {
+        False => le_self(0),
+        True => match y {
+            False => le_next(0),
+            True => le_self(1),
+        },
+    }
+}
+theorem bit_bound(x: Bool): bit_nat(x) < 2 {
+    match x {
+        False => zero_small,
+        True => offset_step(1),
+    }
+}

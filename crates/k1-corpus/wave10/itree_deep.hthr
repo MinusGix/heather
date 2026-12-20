@@ -1,0 +1,8 @@
+import support;
+fn cut_deep(steps, depth: Nat) -> Sort {
+    depth <= steps
+}
+theorem deep_zero(n: Nat): 0 <= n = omega();
+theorem deep_mono(n, d, e: Nat, h: d <= n, p: e <= d): e <= n = omega();
+theorem deep_tau(n, d: Nat, h: d <= n): d + 1 <= n + 1 = omega();
+theorem cut_shallower(n, d, e: Nat, h: cut_deep(n, d), p: e <= d): cut_deep(n, e) = deep_mono(n, d, e, h, p);

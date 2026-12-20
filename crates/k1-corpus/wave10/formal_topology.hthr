@@ -1,0 +1,7 @@
+import support;
+fn basic(a, b: Nat) -> Sort {
+    b <= a
+}
+theorem generator_in(a: Nat): basic(a, a) = le_self(a);
+theorem down_closed(a, b, c: Nat, h: b <= a, p: c <= b): c <= a = omega();
+theorem basic_mono(a, b, c: Nat, h: basic(b, c), p: basic(a, b)): basic(a, c) = down_closed(a, b, c, p, h);

@@ -1,0 +1,10 @@
+import x86_64_stack;
+fn layout_end(start: Nat, lens: List<Nat>) -> Nat {
+    match lens generalizing (start) {
+        Nil => start,
+        Cons(n, t) with (ih) => ih(start + n),
+    }
+}
+theorem layout_nil(start: Nat): layout_end(start, Nil) == start = Refl();
+theorem layout_cons(start, n: Nat, t: List<Nat>): layout_end(start, Cons(n, t)) == layout_end(start + n, t) = Refl();
+theorem stack_end(start, r, m, d: Nat): layout_end(start, Cons(len(operand(Load, r, m, d)), Nil)) == start + 5 = Refl();

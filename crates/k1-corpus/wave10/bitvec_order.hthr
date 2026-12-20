@@ -1,0 +1,7 @@
+import bitvec_nat;
+fn unsigned_le(x, y: Bool) -> Sort {
+    bit_nat(x) <= bit_nat(y)
+}
+theorem unsigned_refl(x: Bool): unsigned_le(x, x) = le_self(bit_nat(x));
+theorem unsigned_trans(x, y, z: Bool, h: bit_nat(x) <= bit_nat(y), p: bit_nat(y) <= bit_nat(z)): bit_nat(x) <= bit_nat(z) = le_chain(bit_nat(x), bit_nat(y), bit_nat(z), h, p);
+theorem masked_le(x, y: Bool): unsigned_le(band(x, y), x) = band_le(x, y);

@@ -1,0 +1,13 @@
+import bitvec_nat;
+import patricia_bits;
+fn zero_mask(y: Bool) -> Bool {
+    band(True, zero_bit(y))
+}
+theorem all_ones_left(x: Bool): band(True, x) == x = Refl();
+theorem comp_sum(y: Bool): bit_nat(y) + bit_nat(zero_bit(y)) == 1 {
+    match y {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+theorem mask_comp(y: Bool): zero_mask(zero_bit(y)) == y = flip_twice(y);
