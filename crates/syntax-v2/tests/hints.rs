@@ -5,7 +5,7 @@ fn legacy_boundaries_and_recovery() {
     use Kind::*;
     const NEXT: &str = "pub fn after() -> Nat { 0 }";
     for (bad, token, found, hint) in [
-        ("fn List::foo<A>(x: A) -> A { x }", "::", Scope, "plain declaration name"),
+        ("fn List::<A>(x: A) -> A { x }", "<", Lt, "identifier"),
         ("fn f<A(x: A) -> A { x }", "(", LParen, "generic parameter"),
         ("fn f({x: Nat) -> Nat { x }", ")", RParen, "}"),
         ("fn f(a, b) -> Nat { a }", ")", RParen, "shared parameter"),

@@ -22,6 +22,25 @@ assert!(matches!(ast[*ty].kind, Expr::Binary(..)));
 assert_eq!(&src[ast[*ty].span], "T -> T");
 ```
 
+## Qualified headers and library checks
+
+In `fn A::B::f(self x: T) -> T { x }`, `Header.name` is still the final
+name `f`. The matching `Surface::Qualifier` stores the prefix `[A, B]` in
+source order. Match by name span to distinguish declarations with the
+same final spelling. `Surface::Receiver` marks `x`. Formatting restores
+both the prefix and `self`. Name resolution belongs to the elaborator.
+
+`cargo test -p heather-syntax-v2` checks seven original declarations
+from `lib/std/num`. Run the full converted library sweep separately from
+the repository root. It uses temporary copies for parse, format, reparse
+and `fmt --check` and reports the file and source line counts.
+
+```sh
+cargo build --bin heather-k1
+python3 crates/syntax-v2/tests/sweep.py --help
+python3 crates/syntax-v2/tests/sweep.py
+```
+
 ## Converted standard-library syntax
 
 The grammar below describes the core forms. The parser also accepts the
@@ -86,7 +105,7 @@ item      = "inst"? "fn" header "->" expr block
           | "mutual" "{" inductive+ "}"
 inductive = "inductive" header annotation? "{" (ctor sep?)* "}"
 ctor      = name params? annotation?
-header    = name ("." "[" some(name) "]")? ("<" some(name annotation?) ">")? params?
+header    = path ("." "[" some(name) "]")? ("<" some(name annotation?) ">")? params?
 params    = "(" list(param) ")"
 param     = ("implicit" | "inst" | "mut")? some(name) ":" expr | "{" some(name) ":" expr "}"
 annotation = ":" expr

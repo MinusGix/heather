@@ -140,3 +140,52 @@ fn malformed_extensions_roll_back() {
         assert!(parse_decl(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn qualified_headers_keep_prefixes_by_occurrence() {
+    let src = "struct A :: B :: C { x: Nat } struct D::C { y: Nat } struct C {}";
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty());
+    let heather_syntax_v2::Item::Struct(h, ..) = &ast[ast.roots[0]].kind.item else { panic!() };
+    assert_eq!(ast[h.name.kind], "C");
+    assert_eq!(&src[h.name.span], "C");
+    let Surface::Qualifier(name, prefix) = &ast.syntax[0] else { panic!() };
+    assert_eq!(*name, h.name);
+    assert_eq!(prefix.iter().map(|n| ast[n.kind]).collect::<Vec<_>>(), ["A", "B"]);
+    let out = canonical(src);
+    assert!(out.starts_with("struct A::B::C "));
+    assert!(out.contains("struct D::C "));
+    assert!(out.contains("struct C "));
+    let alias = canonical("fn A::f(self as +: T) -> T { self }");
+    assert!(alias.contains("(self as +: T)"));
+    for bad in ["fn ::f() {}", "theorem A::::b: T { p }", "struct A::B:: {}"] {
+        assert!(parse_decl(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn original_num_declarations_round_trip() {
+    for (file, line, count, name) in [
+        ("sub_repr", 25, 5, "SubRepr::of_model_to_model"),
+        ("bounded", 45, 1, "ToNat::id_nat"),
+        ("bounded_int", 45, 1, "ToInt::id_int"),
+        ("nat", 13, 1, "Nat::add"),
+        ("int", 15, 3, "Int::cong"),
+        ("rat", 43, 1, "Rat::Same"),
+        ("creal_lipschitz", 54, 1, "CReal::bound_rat"),
+    ] {
+        let path = format!("{}/../../lib/std/num/{file}.hthr", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(path).unwrap();
+        let decl = source.lines().skip(line - 1).take(count).collect::<Vec<_>>().join("\n");
+        parse_decl(&decl).unwrap_or_else(|e| panic!("{file}:{line}: {e:?}"));
+        let printed = canonical(&decl);
+        assert!(printed.contains(name), "{file}:{line}");
+        if decl.contains("(self ") { assert!(printed.contains("(self "), "{printed}"); }
+    }
+}
+
+#[test]
+fn equality_in_while_guard() {
+    let out = canonical("fn forever() { while True = True { n := n + 1 } }");
+    assert!(out.contains("while True == True {"));
+}

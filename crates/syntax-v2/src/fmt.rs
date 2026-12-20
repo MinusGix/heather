@@ -11,6 +11,7 @@ struct Annotations<'a> {
     obligation_types: HashMap<u32, ExprId>,
     lists: HashMap<PatId, Option<PatId>>,
     moves: HashSet<u32>,
+    receivers: HashSet<u32>,
     loops: HashMap<StmtId, ExprId>,
     varies: HashMap<DeclId, Name>,
     forms: HashMap<DeclId, &'a Surface>,
@@ -52,6 +53,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 ObligationType(n, e) => { a.obligation_types.insert(n.span.start, e); }
                 ListPattern(id, tail) => { a.lists.insert(id, tail); }
                 Move(n) => { a.moves.insert(n.span.start); }
+                Receiver(n) => { a.receivers.insert(n.span.start); }
                 CodeBind(id) | Suffices(id, _, _) | RecordPattern(id, _, _) | Cases(id, _) |
                 LoopInvariant(id, _) | CompoundAssign(id, _) |
                 Require(id, _) | Invert(id, _) | RecordBind(id, _) => { a.statements.insert(id, entry); }
@@ -145,6 +147,7 @@ impl Printer<'_> {
                 });
             }
             if self.notes.moves.contains(&n.kind.name.span.start) { self.text("move "); }
+            if self.notes.receivers.contains(&n.kind.name.span.start) { self.text("self "); }
             self.name(n.kind.name);
             if let Some(&op) = self.notes.aliases.get(&n.kind.name.span.start) {
                 self.text(" as "); self.name(op);
