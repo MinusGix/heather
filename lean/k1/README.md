@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 33 modules
-use only Lean and Std. The audit lists all 619 explicitly named public theorems.
+use only Lean and Std. The audit lists all 631 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -73,7 +73,7 @@ reduces both closed refutations to preservation of parallel arrows over free typ
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 619 public theorems are checked without admitted proofs or project axioms.
+All 631 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.GpdRaw | K1.Nominal |
@@ -81,11 +81,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 4 |
 | `Quot.sound` | 22 | 21 | 5 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 509 | 230 | 13 | 134 | 60 | 19 |
+| `propext`, `Quot.sound` | 521 | 234 | 13 | 134 | 67 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 |
-| Total | 619 | 291 | 26 | 135 | 60 | 23 |
+| Total | 631 | 295 | 26 | 135 | 67 | 23 |
 
-The 619-theorem audit adds 13 GpdRaw theorems and one Raw theorem.
+The 631-theorem audit adds four groupoid theorems, seven GpdRaw theorems
+and `Conv.invariant`. The 619-theorem audit adds 13 GpdRaw theorems and one Raw theorem.
 Between the 546- and 605-theorem audits, the eight GpdRaw modules add 47 theorems
 and Nominal adds ten. The direct membership proof of `forbidden_index`
 removes the last use of choice in Nominal. The remaining choice
@@ -94,7 +95,7 @@ dependencies occur in Sets and Model.
 The 135 theorems in the eight Raw modules use no choice. All eleven Raw additions
 between the 535- and 546-theorem audits use exactly `propext` and `Quot.sound`.
 
-The 291 groupoid theorems include the 26 universe results. None uses
+The 295 groupoid theorems include the 26 universe results. None uses
 `Classical.choice`. The fourteen additions between the 399- and 413-theorem audits use exactly
 `propext` and `Quot.sound`. The 13 additions between the 386- and 399-theorem audits concern
 conversion and finite traces. The 21 additions between the 365- and
@@ -127,7 +128,7 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Expr | `looseBvars_sound`, `shift_zero`, `shift_closed`, `replace_closed`, `replace_above`, `subst_nil`, `subst_slot`, `subst_closed` |
 | K1 | `HasType.invert`, `sort_inv`, `pi_inv`, `sigma_inv`, `id_inv`, `nat_inv`, `j_inv`, `no_fixed_endpoint` |
 | K1 | `trivialFn_typed`, `unit_beta`, `natLit_eq_iterSucc`, `unit_functions`, `unit_triangle`, `unit_pairs`, `Check.unit_functions` |
-| K1.Conv | `left`, `right`, `refl`, `symm`, `trans`, `equivalence`, `single` |
+| K1.Conv | `left`, `right`, `refl`, `symm`, `trans`, `equivalence`, `single`, `invariant` |
 | K1.Conv | `pi`, `sigma`, `id`, `seq`, `squash`, `succ`, `fst`, `snd`, `pi_eta`, `sigma_eta` |
 | K1.Model.ZFSet | 25 set membership, closure, computation and extensionality lemmas |
 | K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
@@ -153,6 +154,10 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.GpdRaw.Space.Display | `points_subst`, `variable_beta`, `elimNat_zero`, `elimNat_succ` |
 | K1.GpdRaw.Frame | `bind_subst`, `bind_beta`, `bind_tree`, `apply_abstract`, `fresh_ext` |
 | K1.GpdRaw | `probe_refl`, `transport_iff_probe`, `exclude_both_of_transportSound` |
+| K1.GpdRaw | `exclude_both_of_probeSound` |
+| K1.GpdRaw.Comparison | `extend_trans`, `extend_depJ`, `elimJ` |
+| K1.GpdRaw.Frame | `transport_obstruction`, `convertJ_trans`, `changeJ_raw` |
+| K1.Gpd.GpdFam | `comparison_refl`, `comparison_unique`, `comparison_inverse`, `depJ_natural` |
 | K1.GpdRaw | `code_rel`, `parallel_iff_transport` |
 | K1.GpdRaw.Frame | `agree`, `decodes`, `decode_code`, `code_subst`, `convert`, `related` |
 | K1.GpdRaw.Space.Display | `j_rel`, `j_beta` |
@@ -2062,6 +2067,36 @@ sections at each numeral and assembles them using discreteness of Nat.
 `Number.elimRelated` compares two reductions using their actual predecessor
 representatives. `elimNat_zero` and `elimNat_succ` compute on sections.
 
+### Comparing independently constructed J motives
+
+A `Comparison` consists of inverse strict maps of families that preserve
+the raw relation. `Frame.compare` derives the relation equation from raw
+conversion once the semantic maps and their inverse laws are known.
+
+Over the path telescope of a section a, it suffices to compare the motives
+on the reflexivity branch. At (γ, y, p), `extendComparison` transports
+back along the inverse ray to (γ, a(γ), refl), applies the branch map,
+then transports along the ray in the target motive. Naturality forces
+this extension to be unique. The construction preserves inverses and
+composition. `Comparison.elimJ` shows that changing the motive this way
+commutes with J, including the chosen arrows and raw representative.
+
+For a proposed interpretation F of types in this telescope,
+`Frame.convertJ` needs equality of the restrictions of F to reflexivity
+for each **typed** edge at the common sort. `Conv.invariant` propagates
+this equality along the whole conversion in either direction.
+`Frame.convertJ_trans` proves that converting twice gives the same
+comparison as converting along the composite. `Frame.changeJ` consumes
+a section for the direct judgment and keeps its raw representative.
+
+The restriction hypothesis matters. In `Frame.transport_obstruction`
+the same raw type over B decorates two families with identical fibres.
+One swaps the two paths on the loop and the other acts trivially. Any
+comparison would send the two paths to the same object, contradicting
+its inverse law. This rules out inferring a comparison from raw conversion
+and fibre equality alone. It leaves open constructing coherent families
+by interpreting the derivations themselves.
+
 ### Remaining transport obligation
 
 `Space.raiseRank` raises a raw decoding bound while preserving the
@@ -2081,7 +2116,7 @@ def ProbeSound : Prop :=
       ((probe x).map v.obj).val.val.hom.obj (A.realized.refl x)
 ```
 
-`exclude_both_of_transportSound` composes the equivalences with
+`exclude_both_of_probeSound` composes all three equivalences with
 `exclude_both_of_arrowSound`. The proof of `ProbeSound` is open. In
 particular, the frame operations still take semantic families and sections
 as inputs. Raw conversion identifies trees, but does not supply equality

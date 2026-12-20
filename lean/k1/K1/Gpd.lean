@@ -1742,3 +1742,101 @@ theorem no_UIP : ¬ (∀ p q : (decodedLoops.fibre b).Obj,
   fun h => no_K fun p => h p _
 
 end K1.Gpd.Univ
+
+namespace K1.Gpd.GpdFam
+
+variable {G : Groupoid} (A : GpdFam G) (a : A.Section)
+  (M N : GpdFam (A.Id a).ext)
+
+private def outward :=
+  M.slide (F := (A.forget a).comp (A.introId a)) (D := Functor.id _)
+    (A.ray a) (A.rayNat a)
+
+private theorem reverseSquare {E : Groupoid} {x y z w : E.Obj}
+    (i : E.Id x y) (j : E.Id z w) (p : E.Id y w) (q : E.Id x z)
+    (e : E.trans q j = E.trans i p) :
+    E.trans p (E.symm j) = E.trans (E.symm i) q := by
+  have d : E.trans (E.symm i) (E.trans q j) = p := by
+    rw [e, ← E.assoc, E.cancel', E.left]
+  rw [← d, E.assoc, E.assoc, E.cancel, E.right]
+
+private def inward :=
+  M.slide (F := Functor.id _) (D := (A.forget a).comp (A.introId a))
+    (fun t => (A.Id a).ext.symm (A.ray a t)) (fun p =>
+      reverseSquare (E := (A.Id a).ext) _ _ _ _ (A.rayNat a p))
+
+private theorem rays_cancel :
+    (A.inward a M).comp (A.outward a M) = Hom.id M := by
+  apply homEq
+  intro t
+  exact (M.map_comp _ _).symm.trans
+    ((congrArg M.transport ((A.Id a).ext.cancel' (A.ray a t))).trans (M.map_id _))
+
+/-- Compare independently chosen J motives by transporting back to
+reflexivity, comparing there, and transporting out in the other motive. -/
+def extendComparison
+    (h : Hom (M.reindex (A.introId a)) (N.reindex (A.introId a))) : Hom M N :=
+  ((A.inward a M).comp (h.reindex (A.forget a))).comp (A.outward a N)
+
+theorem comparison_refl
+    (h : Hom (M.reindex (A.introId a)) (N.reindex (A.introId a))) :
+    (A.extendComparison a M N h).reindex (A.introId a) = h := by
+  apply homEq
+  intro x
+  have r : A.ray a ((A.introId a).obj x) = (A.Id a).ext.refl _ :=
+    A.thin a (A.vertId (a.val x))
+  have i : (A.Id a).ext.symm (A.ray a ((A.introId a).obj x)) = (A.Id a).ext.refl _ := by
+    rw [r]
+    exact ((A.Id a).ext.left _).symm.trans ((A.Id a).ext.cancel _)
+  change ((M.transport _).comp (h.app x)).comp (N.transport _) = _
+  dsimp only
+  erw [i,r,M.map_id,N.map_id]
+  rfl
+
+/-- A comparison on the reflexivity branch has exactly one extension. -/
+theorem comparison_unique (h : Hom M N) :
+    A.extendComparison a M N (h.reindex (A.introId a)) = h := by
+  unfold extendComparison
+  rw [Hom.assoc]
+  have e : ((h.reindex (A.introId a)).reindex (A.forget a)).comp (A.outward a N) =
+      (A.outward a M).comp h := by
+    apply homEq
+    intro t
+    exact (h.natural (A.ray a t)).symm
+  rw [e, ← Hom.assoc, rays_cancel]
+  rfl
+
+private theorem push_comp {X Y Z : GpdFam G} (h : Hom X Y) (k : Hom Y Z)
+    (s : X.Section) : (h.comp k).push s = k.push (h.push s) := by
+  refine sectionEq (fun _ => rfl) ?_
+  intro x y p
+  exact heq_of_eq (actComp h k (s.natural p))
+
+/-- Naturality of dependent J includes the chosen arrows of the section. -/
+theorem depJ_natural (h : Hom M N) (c : (M.reindex (A.introId a)).Section) :
+    h.push (A.depJ a M c) =
+      A.depJ a N ((h.reindex (A.introId a)).push c) := by
+  have e : (A.outward a M).comp h =
+      ((h.reindex (A.introId a)).reindex (A.forget a)).comp (A.outward a N) := by
+    apply homEq
+    intro t
+    exact h.natural (A.ray a t)
+  change h.push ((A.outward a M).push (c.reindex (A.forget a))) = _
+  rw [← push_comp, e, push_comp]
+  rfl
+
+/-- Coherence of a round trip reduces to its reflexivity branch. -/
+theorem comparison_inverse
+    (h : Hom (M.reindex (A.introId a)) (N.reindex (A.introId a)))
+    (k : Hom (N.reindex (A.introId a)) (M.reindex (A.introId a)))
+    (e : h.comp k = Hom.id _) :
+    (A.extendComparison a M N h).comp (A.extendComparison a N M k) = Hom.id M := by
+  let f := (A.extendComparison a M N h).comp (A.extendComparison a N M k)
+  have r : f.reindex (A.introId a) = (Hom.id M).reindex (A.introId a) := by
+    unfold f
+    rw [Hom.map_comp, comparison_refl, comparison_refl, e]
+    rfl
+  exact (A.comparison_unique a M M f).symm.trans
+    ((congrArg (A.extendComparison a M M) r).trans (A.comparison_unique a M M _))
+
+end K1.Gpd.GpdFam
