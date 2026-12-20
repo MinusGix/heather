@@ -353,7 +353,7 @@ impl Arena {
     }
     #[inline]
     pub fn tick(&mut self, d: usize) -> Result<()> {
-        ensure(d < 96, "depth")?;
+        ensure(d < 160, "depth")?;
         self.levels.charge(1)
     }
     // Every slot is closed over its creation context, oldest argument first.

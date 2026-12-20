@@ -101,7 +101,7 @@ fn exact_byte_spans_and_recovery() {
 
 #[test]
 fn resource_errors_keep_the_failing_expression() {
-    let src = format!("fn α -> Nat {{ {}0{} }}", "Succ(".repeat(60), ")".repeat(60));
+    let src = format!("fn α -> Nat {{ {}0{} }}", "Succ(".repeat(100), ")".repeat(100));
     let ast = parse_file(&src);
     assert!(ast.errors.is_empty());
     let e = Module::default().extend_with(&ast, drop).unwrap_err();

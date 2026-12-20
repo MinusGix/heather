@@ -73,7 +73,7 @@ impl Arena {
                 }
                 Global(id, ls) => {
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
-                        head = self.import(module, body, ls, d)?;
+                        head = self.import(module, body, ls, 0)?;
                     } else if let Some(&observation) = module.observations.get(&id) {
                         let Some(value) = self.observe(module, id, observation, &mut args, d)? else {
                             break;
