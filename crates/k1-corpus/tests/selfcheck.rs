@@ -17,10 +17,10 @@ fn selfcheck() {
     let mut module = Module::default();
     let mut decls = Vec::new();
     let counts = [
-        ("level", 35, 5),
-        ("expr", 5, 0),
-        ("check", 23, 0),
-        ("decoder", 46, 2),
+        ("level", 44, 5),
+        ("expr", 7, 0),
+        ("check", 62, 0),
+        ("decoder", 52, 2),
         ("examples", 31, 18),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -68,6 +68,7 @@ fn selfcheck() {
     let mut reader = Reader {
         env: &mut env,
         module: &module,
+        verdicts: [0, 0],
     };
     for name in [
         "identity_ok",
@@ -96,13 +97,15 @@ fn selfcheck() {
         assert_eq!(id, reader.id(operation));
         assert!(
             Env::default()
-                .def_eq(0, &reader.term(args[1]), &reader.term(rhs), FUEL)
+                .def_eq(0, &reader.term(args[2]), &reader.term(rhs), FUEL)
                 .unwrap(),
             "{name}"
         );
     }
     reader.wire_sort();
+    reader.extended();
     reader.files();
+    assert_eq!(reader.verdicts, [79, 50]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -111,6 +114,7 @@ fn selfcheck() {
 struct Reader<'a> {
     env: &'a mut Env,
     module: &'a Module,
+    verdicts: [usize; 2],
 }
 
 const FUEL: u64 = 10_000_000;
@@ -135,13 +139,38 @@ impl Reader<'_> {
         }
     }
 
+    fn digits(&self, e: &Expr) -> u64 {
+        let value = self.whnf(e);
+        let (id, args) = spine(&value);
+        match args.as_slice() {
+            [] if id == self.id("Done") => 0,
+            [b, tail] if id == self.id("Digit") => self.natural(b) + 256 * self.digits(tail),
+            _ => panic!("unexpected digits {value:?}"),
+        }
+    }
+
+    fn levels(&self, e: &Expr) -> Vec<L> {
+        let value = self.whnf(e);
+        let (id, args) = spine(&value);
+        match args.as_slice() {
+            [] if id == self.id("NoneL") => vec![],
+            [l, tail] if id == self.id("MoreL") => {
+                let mut out = vec![self.level(l)];
+                out.extend(self.levels(tail));
+                out
+            }
+            _ => panic!("unexpected levels {value:?}"),
+        }
+    }
+
     fn level(&self, e: &Expr) -> L {
         let value = self.whnf(e);
         let (id, args) = spine(&value);
         match args.as_slice() {
             [n] if id == self.id("Lit") => L::constant(self.natural(n)),
+            [x] if id == self.id("Wide") => L::constant(self.digits(x)),
             [p, k] if id == self.id("Atom") => L::param(self.natural(p).try_into().unwrap())
-                .add(self.natural(k))
+                .add(self.digits(k))
                 .unwrap(),
             [a, b] if id == self.id("Max") => self.level(a).max(&self.level(b)),
             _ => panic!("unexpected level {value:?}"),
@@ -154,7 +183,7 @@ impl Reader<'_> {
         let t = |e| self.term(e);
         match args.as_slice() {
             [i] if id == self.id("Var") => Var(self.natural(i).try_into().unwrap()),
-            [i] if id == self.id("Const") => Const(self.natural(i).try_into().unwrap(), vec![]),
+            [i, ls] if id == self.id("Const") => Const(self.natural(i).try_into().unwrap(), self.levels(ls)),
             [l] if id == self.id("ESort") => Sort(self.level(l)),
             [l] if id == self.id("EEmpty") => Empty(self.level(l)),
             [l] if id == self.id("EUnit") => Unit(self.level(l)),
@@ -187,7 +216,8 @@ impl Reader<'_> {
         (lhs, rhs)
     }
 
-    fn verdict(&self, name: &str, expected: Result<(), Error>) {
+    fn verdict(&mut self, name: &str, expected: Result<(), Error>) {
+        self.verdicts[usize::from(expected.is_ok())] += 1;
         let (lhs, rhs) = self.equation(name);
         let (fun, args) = spine(lhs);
         assert_eq!(fun, self.id("check"));
@@ -202,6 +232,8 @@ impl Reader<'_> {
             reducible: true,
         };
         let native = Env::default().check_decl(&decl, FUEL).map(|_| ());
+        let bytes = wire::encode(&[decl]).unwrap();
+        assert_eq!(wire::replay(&bytes, wire::Limits::default()).is_ok(), native.is_ok());
         assert_eq!(native, expected, "{name}");
         let (tag, fields) = spine(rhs);
         match native {
@@ -288,9 +320,179 @@ impl Reader<'_> {
         }
         let call = Const(self.id("decode_and_check"), vec![]).expr().app(xs);
 
-        let verdict = self.env.whnf(0, &call, 100_000_000)
+        self.verdicts[usize::from(native)] += 1;
+        // Ask K1 to admit a proof by reflexivity of the entire wire
+        // computation, with the independently replayed bit as its RHS.
+        let answer = NatLit(u64::from(native)).expr();
+        let theorem = Decl::Def {
+            univ_params: 0,
+            ty: Id(Nat.expr(), call, answer.clone()).expr(),
+            body: Refl(Nat.expr(), answer).expr(),
+            reducible: false,
+        };
+        self.env.check_decl(&theorem, 100_000_000)
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
-        assert_eq!(self.natural(&verdict), u64::from(native), "{label}");
+    }
+
+    fn extended(&mut self) {
+        use heather_k1::{CtorDecl, FieldDecl::{Plain, Rec}, IndBlock, IndDecl};
+        let def = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: true };
+        let poly = |univ_params, ty, body| Decl::Def { univ_params, ty, body, reducible: true };
+        let c = |i| Const(i, vec![]).expr();
+        let v = |i| Var(i).expr();
+        let n = Nat.expr();
+        let z = Zero.expr();
+        let one = Succ(z.clone()).expr();
+        let u = L::param(0);
+        let s = Sort(u.clone()).expr();
+        let id = poly(1, Pi(s.clone(), Pi(v(0), v(1)).expr()).expr(),
+            Lam(s.clone(), Lam(v(0), v(0)).expr()).expr());
+        let mut case = |label: &str, ds: Vec<Decl>, ok| {
+            self.file(label, &wire::encode(&ds).unwrap(), ok);
+        };
+        for level in [0, 1, 256] {
+            let l = L::constant(level);
+            let a = Unit(l.clone()).expr();
+            let x = Triv(l.clone()).expr();
+            let app = Const(0, vec![l]).expr().app(a.clone()).app(x.clone());
+            case(&format!("id at {level}"), vec![id.clone(), def(a.clone(), app.clone())], true);
+            case(&format!("delta id at {level}"), vec![id.clone(), def(
+                Id(a.clone(), app, x.clone()).expr(), Refl(a, x).expr())], true);
+        }
+        for (label, ls) in [
+            ("missing level", vec![]),
+            ("extra level", vec![L::zero(), L::zero()]),
+            ("free level argument", vec![u.clone()]),
+            ("wrong level", vec![L::constant(1)]),
+        ] {
+            case(label, vec![id.clone(), def(n.clone(),
+                Const(0, ls).expr().app(n.clone()).app(z.clone()))], false);
+        }
+        case("open instantiation", vec![id, poly(1, Unit(u.clone()).expr(),
+            Const(0, vec![u.clone()]).expr().app(Unit(u.clone()).expr()).app(Triv(u.clone()).expr()))], true);
+        case("sort u in u", vec![poly(1, s.clone(), s.clone())], false);
+        case("sort u in succ u", vec![poly(1, Sort(u.succ().unwrap()).expr(), s)], true);
+        case("out of range", vec![poly(1, Unit(L::param(1)).expr(), Triv(L::param(1)).expr())], false);
+        let max = u.add(255).unwrap().max(&L::param(1).add(256).unwrap());
+        let high = poly(2, Unit(max.clone()).expr(), Triv(max).expr());
+        for (label, a, b, result, ok) in [
+            ("max carry", 2, 0, 257, true), ("max right", 0, 10, 266, true),
+            ("max mismatch", 2, 0, 256, false), ("offset overflow", u64::MAX, 0, 256, false),
+        ] {
+            case(label, vec![high.clone(), def(Unit(L::constant(result)).expr(),
+                Const(0, vec![L::constant(a), L::constant(b)]).expr())], ok);
+        }
+
+        let ctor = |fields, result_indices| CtorDecl { fields, result_indices };
+        let member = |indices, ctors| IndDecl { indices, sort: L::zero(), ctors };
+        let block = |members| Decl::IndBlock(IndBlock { univ_params: 0, params: vec![], members });
+        let rec = |member, indices| Rec { member, tele: vec![], indices };
+        // Length-indexed unary chains. The step receives the predecessor,
+        // its chain and the recursive answer at that predecessor.
+        let chain = block(vec![member(vec![n.clone()], vec![
+            ctor(vec![], vec![z.clone()]),
+            ctor(vec![Plain(n.clone()), rec(0, vec![v(0)])], vec![Succ(v(1)).expr()]),
+        ])]);
+        let value = c(2).app(z.clone()).app(c(1));
+        let motive = Lam(n.clone(), Lam(c(0).app(v(0)), n.clone()).expr()).expr();
+        let step = Lam(n.clone(), Lam(c(0).app(v(0)),
+            Lam(n.clone(), Succ(v(0)).expr()).expr()).expr()).expr();
+        let elim = |m, b, f, ix, x| Const(3, vec![L::zero()]).expr()
+            .app(m).app(b).app(f).app(ix).app(x);
+        let run = |ix, x| elim(motive.clone(), z.clone(), step.clone(), ix, x);
+        let proof = |a, b: Expr| def(Id(n.clone(), a, b.clone()).expr(), Refl(n.clone(), b).expr());
+        for (label, d, ok) in [
+            ("indexed ctor", def(c(0).app(one.clone()), value.clone()), true),
+            ("wrong ctor index", def(c(0).app(z.clone()), value.clone()), false),
+            ("bad index type", def(c(0).app(n.clone()), c(1)), false),
+            ("elim base type", def(n.clone(), run(z.clone(), c(1))), true),
+            ("iota base", proof(run(z.clone(), c(1)), z.clone()), true),
+            ("iota step", proof(run(one.clone(), value.clone()), one.clone()), true),
+            ("iota mismatch", proof(run(one.clone(), value.clone()), z.clone()), false),
+            ("wrong major index", def(n.clone(), run(z.clone(), value)), false),
+            ("wrong motive", def(n.clone(), elim(Lam(n.clone(), n.clone()).expr(),
+                z.clone(), step.clone(), z.clone(), c(1))), false),
+            ("wrong base", def(n.clone(), elim(motive.clone(), n.clone(),
+                step.clone(), z.clone(), c(1))), false),
+            ("wrong minor", def(n.clone(), elim(motive.clone(), z.clone(),
+                z.clone(), z.clone(), c(1))), false),
+        ] {
+            case(label, vec![chain.clone(), d], ok);
+        }
+        for (label, bad) in [
+            ("large index", member(vec![Sort(L::zero()).expr()], vec![])),
+            ("missing result", member(vec![n.clone()], vec![ctor(vec![], vec![])])),
+            ("bad result", member(vec![n.clone()], vec![ctor(vec![], vec![n.clone()])])),
+            ("missing rec index", member(vec![n.clone()], vec![ctor(vec![rec(0, vec![])], vec![z.clone()])])),
+            ("wrong rec index", member(vec![n.clone()], vec![ctor(vec![rec(0, vec![n.clone()])], vec![z.clone()])])),
+            ("negative", member(vec![], vec![ctor(vec![Plain(Pi(c(0), n.clone()).expr())], vec![])])),
+            ("child dependency", member(vec![], vec![ctor(vec![rec(0, vec![]),
+                Plain(Id(c(0), v(0), v(0)).expr())], vec![])])),
+        ] {
+            case(label, vec![block(vec![bad])], false);
+        }
+
+        // Polymorphic equality with one uniform type, two indices and
+        // a motive depending on both endpoints.
+        let eq = Decl::IndBlock(IndBlock {
+            univ_params: 1, params: vec![Sort(u.clone()).expr()],
+            members: vec![IndDecl {
+                indices: vec![v(0), v(1)], sort: u.clone(),
+                ctors: vec![ctor(vec![Plain(v(0))], vec![v(0), v(0)])],
+            }],
+        });
+        let eq_at = |i| Const(i, vec![L::zero()]).expr().app(n.clone());
+        let refl = eq_at(1).app(z.clone());
+        let eq_m = Lam(n.clone(), Lam(n.clone(), Lam(eq_at(0).app(v(1)).app(v(0)),
+            Id(n.clone(), v(2), v(1)).expr()).expr()).expr()).expr();
+        let eq_minor = Lam(n.clone(), Refl(n.clone(), v(0)).expr()).expr();
+        let eq_elim = Const(2, vec![L::zero(), L::zero()]).expr().app(n.clone())
+            .app(eq_m).app(eq_minor).app(z.clone()).app(z.clone()).app(refl.clone());
+        let zz = Id(n.clone(), z.clone(), z.clone()).expr();
+        let rz = Refl(n.clone(), z.clone()).expr();
+        case("dependent equality motive", vec![eq.clone(), def(zz.clone(), eq_elim.clone())], true);
+        case("equality iota", vec![eq.clone(), def(Id(zz.clone(), eq_elim, rz.clone()).expr(),
+            Refl(zz, rz).expr())], true);
+        case("unequal indices", vec![eq, def(eq_at(0).app(z.clone()).app(one.clone()), refl)], false);
+
+        // A recursive function field induces a function-valued IH.
+        let tree = block(vec![member(vec![], vec![
+            ctor(vec![], vec![]),
+            ctor(vec![Rec { member: 0, tele: vec![n.clone()], indices: vec![] }], vec![]),
+        ])]);
+        let tree_m = Lam(c(0), n.clone()).expr();
+        let branch = Lam(Pi(n.clone(), c(0)).expr(), Lam(Pi(n.clone(), n.clone()).expr(),
+            Succ(v(0).app(z.clone())).expr()).expr()).expr();
+        let node = c(2).app(Lam(n.clone(), c(1)).expr());
+        let fold_tree = Const(3, vec![L::zero()]).expr().app(tree_m).app(z.clone())
+            .app(branch).app(node);
+        case("function field iota", vec![tree, proof(fold_tree, one.clone())], true);
+
+        // Even and Odd share both motives and all three minor premises.
+        let parity = block(vec![
+            member(vec![n.clone()], vec![ctor(vec![], vec![z.clone()]),
+                ctor(vec![Plain(n.clone()), rec(1, vec![v(0)])], vec![Succ(v(1)).expr()])]),
+            member(vec![n.clone()], vec![
+                ctor(vec![Plain(n.clone()), rec(0, vec![v(0)])], vec![Succ(v(1)).expr()])]),
+        ]);
+        let odd = c(4).app(z.clone()).app(c(2));
+        let even = c(3).app(one.clone()).app(odd.clone());
+        let two = Succ(one.clone()).expr();
+        let odd_m = Lam(n.clone(), Lam(c(1).app(v(0)), n.clone()).expr()).expr();
+        let even_step = Lam(n.clone(), Lam(c(1).app(v(0)),
+            Lam(n.clone(), Succ(v(0)).expr()).expr()).expr()).expr();
+        let fold = |i| Const(i, vec![L::zero()]).expr().app(motive.clone())
+            .app(odd_m.clone()).app(z.clone()).app(even_step.clone()).app(step.clone());
+        for (label, d, ok) in [
+            ("mutual even", def(c(0).app(two.clone()), even.clone()), true),
+            ("mutual odd", def(c(1).app(one.clone()), odd.clone()), true),
+            ("mutual mismatch", def(c(0).app(one.clone()), odd.clone()), false),
+            ("odd iota", proof(fold(6).app(one.clone()).app(odd.clone()), one.clone()), true),
+            ("even iota", proof(fold(5).app(two.clone()).app(even), two), true),
+            ("wrong recursor", def(n, fold(5).app(one).app(odd)), false),
+        ] {
+            case(label, vec![parity.clone(), d], ok);
+        }
     }
 
     fn files(&mut self) {
@@ -432,6 +634,28 @@ impl Reader<'_> {
             ("fake K", vec![def(quoted("k_type"), quoted("fake_k"))], false),
         ] {
             self.file(label, &wire::encode(&ds).unwrap(), ok);
+        }
+
+        // Noncanonical sparse levels are wire errors, even without a root.
+        for (label, p, q, offset, ok) in [
+            ("ordered offsets", 0u16, 1u16, 1u64, true),
+            ("duplicate parameter", 0, 0, 1, false),
+            ("unsorted parameters", 1, 0, 1, false),
+            ("reserved parameter", 0, u16::MAX, 1, false),
+            ("offset above floor", 0, 1, 2, false),
+        ] {
+            let mut bytes = wire::encode(&[]).unwrap();
+            bytes.truncate(4);
+            bytes.extend(1u32.to_le_bytes());
+            bytes.push(2);
+            bytes.extend(1u64.to_le_bytes());
+            bytes.extend(2u32.to_le_bytes());
+            for i in [p, q] {
+                bytes.extend(i.to_le_bytes());
+                bytes.extend(offset.to_le_bytes());
+            }
+            bytes.extend(0u32.to_le_bytes());
+            self.file(label, &bytes, ok);
         }
 
         // A valid backward reference with a nonzero second byte, using

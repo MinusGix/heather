@@ -1,7 +1,6 @@
 import level;
 
 // E prefixes keep the object language separate from Heather primitives.
-// Const is a monomorphic reference.
 inductive Expr {
     Var(i: Nat), ESort(l: LevelExpr),
     // A wire index beyond every possible context or signature. Keep the
@@ -12,11 +11,11 @@ inductive Expr {
     Fst(p: Expr), Snd(p: Expr),
     EId(t: Expr, x: Expr, y: Expr), ERefl(t: Expr, x: Expr),
     ENat, EZero, ESucc(n: Expr), ElimNat(m: Expr, b: Expr, s: Expr, n: Expr),
-    EEmpty(l: LevelExpr), EUnit(l: LevelExpr), ETriv(l: LevelExpr), Const(i: Nat),
+    EEmpty(l: LevelExpr), EUnit(l: LevelExpr), ETriv(l: LevelExpr), Const(i: Nat, ls: Levels),
 }
 
 // Only binder bodies increase the cutoff.
-fn walk(e: Expr, action: Nat → Nat → Expr, d: Nat) → Expr {
+fn walk(e: Expr, levels: LevelExpr → LevelExpr, action: Nat → Nat → Expr, d: Nat) → Expr {
     match e generalizing (d) {
         Unresolved(t, w) => Unresolved(t, w),
         Var(i) => action(d, i),
@@ -31,18 +30,18 @@ fn walk(e: Expr, action: Nat → Nat → Expr, d: Nat) → Expr {
         ERefl(t, x) with (f, g) => ERefl(f(d), g(d)),
         ESucc(n) with (f) => ESucc(f(d)),
         ElimNat(m, b, s, n) with (f, g, h, j) => ElimNat(f(d), g(d), h(d), j(d)),
-        ESort(l) => ESort(l), ENat => ENat, EZero => EZero,
-        EEmpty(l) => EEmpty(l), EUnit(l) => EUnit(l), ETriv(l) => ETriv(l),
-        Const(i) => Const(i),
+        ESort(l) => ESort(levels(l)), ENat => ENat, EZero => EZero,
+        EEmpty(l) => EEmpty(levels(l)), EUnit(l) => EUnit(levels(l)), ETriv(l) => ETriv(levels(l)),
+        Const(i, ls) => Const(i, map_levels(ls, levels)),
     }
 }
 fn shift(e: Expr, amount, cutoff: Nat) → Expr {
-    walk(e, |d: Nat, i: Nat| match le(d, i) {
+    walk(e, |l: LevelExpr| l, |d: Nat, i: Nat| match le(d, i) {
         True => Var(plus(i, amount)), False => Var(i),
     }, cutoff)
 }
 fn subst(body, arg: Expr) → Expr {
-    walk(body, |d: Nat, i: Nat| match same(d, i) {
+    walk(body, |l: LevelExpr| l, |d: Nat, i: Nat| match same(d, i) {
         True => shift(arg, d, 0),
         False => match le(i, d) {
             True => Var(i),
@@ -75,6 +74,31 @@ fn expr_eq(x, y: Expr) → Bool {
         EEmpty(l) => match y { EEmpty(j) => level_eq(l, j), _ => False },
         EUnit(l) => match y { EUnit(j) => level_eq(l, j), _ => False },
         ETriv(l) => match y { ETriv(j) => level_eq(l, j), _ => False },
-        Const(i) => match y { Const(j) => same(i, j), _ => False },
+        Const(i, ls) => match y { Const(j, rs) => both(byte_eq(i, j), levels_eq(ls, rs)), _ => False },
+    }
+}
+
+fn instantiate(t: Expr, ls: Levels) → Expr {
+    match ls {
+        NoneL => t,
+        MoreL(_, _) => walk(t, |l: LevelExpr| specialize(l, ls), |d: Nat, i: Nat| Var(i), 0),
+    }
+}
+fn scoped(t: Expr, u: Nat, permitted: Nat → Bool) → Bool {
+    match t {
+        Unresolved(_, _) => False, Const(i, ls) => both(permitted(i), levels_ok(ls, u)),
+        ESort(l) => valid(l, u), EUnit(l) => valid(l, u),
+        EEmpty(l) => valid(l, u), ETriv(l) => valid(l, u),
+        Pi(_, _) with (a, b) => both(a, b),
+        Lam(_, _) with (a, b) => both(a, b),
+        App(_, _) with (a, b) => both(a, b),
+        Sigma(_, _) with (a, b) => both(a, b),
+        Pair(_, _, _) with (a, b, c) => both(a, both(b, c)),
+        Fst(_) with (a) => a, Snd(_) with (a) => a,
+        EId(_, _, _) with (a, b, c) => both(a, both(b, c)),
+        ERefl(_, _) with (a, b) => both(a, b),
+        ESucc(_) with (a) => a,
+        ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a, b), both(c, d)),
+        _ => True,
     }
 }
