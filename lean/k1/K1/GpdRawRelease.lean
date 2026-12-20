@@ -288,9 +288,38 @@ inductive Outer : Expr → Prop where
   | path : HasType bare loops.raw p (.Id A x y) → (¬ LoopRelated A x y) →
       Outer (.J m b p)
 
+/-- Maximum nesting of Nat eliminators. Repeating a step branch in
+an application tree does not increase its depth. -/
+def natDepth : Expr → Nat
+  | .ElimNat m b s p => max (max (natDepth m) (natDepth b)) (max (natDepth s) (natDepth p)) + 1
+  | .Lam a b | .App a b | .Pi a b | .Sigma a b | .ElimEmpty a b | .ElimSEmpty a b
+  | .Refl a b | .SRefl a b | .MkSquash a b => max (natDepth a) (natDepth b)
+  | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c =>
+      max (max (natDepth a) (natDepth b)) (natDepth c)
+  | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => natDepth a
+  | _ => 0
+
+def Smaller (g f : Expr) :=
+  natDepth g < natDepth f ∨ (natDepth g ≤ natDepth f ∧ sizeOf g < sizeOf f)
+
+private theorem shiftDepth (b : Expr) (d : Nat) : natDepth (b.shift 1 d) = natDepth b := by
+  unfold Expr.shift
+  induction b generalizing d <;> simp [Expr.mapVars, natDepth, *]
+  split <;> rfl
+
+private theorem iterateDepth (s b : Expr) (n : Nat) :
+    natDepth (iterateNat s b n) ≤ max (natDepth s) (natDepth b) := by
+  have zero (k) : natDepth (prefixNat k .Zero) = 0 := by
+    induction k <;> simp [prefixNat,natDepth, *]
+  induction n with
+  | zero => exact Nat.le_max_right _ _
+  | succ n ih =>
+    simp only [iterateNat,natDepth,zero]
+    omega
+
 /-- A smaller tested term need not have the same type or lie on the same trace. -/
 def MinimalTest (f : Expr) :=
-  ∀ g U, sizeOf g < sizeOf f → HasType bare loops.raw g U → LoopTest U → False
+  ∀ g U, Smaller g f → HasType bare loops.raw g U → LoopTest U → False
 
 def Obstruction (f T : Expr) :=
   HasType bare loops.raw f T ∧ LoopTest T ∧ LastRelease f ∧ MinimalTest f ∧
@@ -300,46 +329,55 @@ def Obstruction (f T : Expr) :=
 typing. A newly selected branch gets its own erased trace. -/
 theorem testedDescent (exclude : ∀ f T, ¬ Obstruction f T) {f T}
     (h : HasType bare loops.raw f T) (d : LoopTest T) : False := by
-  suffices ∀ n g U, sizeOf g < n → HasType bare loops.raw g U → LoopTest U → False from
+  suffices ∀ n g U, natDepth g < n → HasType bare loops.raw g U → LoopTest U → False from
     this _ f T (Nat.lt_succ_self _) h d
   intro n
   induction n with
   | zero => intro g U lt; omega
-  | succ n ih =>
-    intro g U lt ht test
-    have small : MinimalTest g :=
-      fun x A l => ih x A (Nat.lt_of_lt_of_le l (Nat.le_of_lt_succ lt))
-    have last := testedLastRelease ht test
-    obtain ⟨_,_,w,p⟩ := testedDoublePath ht test
-    rcases divide w ⟨_,_,rfl,p⟩ g rfl with ⟨_,_,_,v,_⟩|⟨⟨_,v,fr⟩,_⟩
-    · exact testedChain (.finish ⟨_,_,v⟩) ht test
-    cases v with
-    | more s => exact exclude g U ⟨ht,test,last,small,.inl ⟨_,s⟩⟩
-    | done =>
-      obtain ⟨_,r⟩ := fr.release
-      have k := testedHead ht test fr
-      have stop : Outer g → False :=
-        fun o => exclude g U ⟨ht,test,last,small,.inr ⟨r.spine k ht,o⟩⟩
-      cases r with
-      | slot =>
-        obtain ⟨_,bt,t⟩ := slotBranch ht test
-        exact small _ _ (by simp only [Expr.J.sizeOf_spec]; omega) bt t
-      | app => exact stop .app
-      | fst => exact stop .fst
-      | snd => exact stop .snd
-      | packed | inner => cases k
-      | target a =>
-        obtain ⟨bt,t⟩ := natBranch ht test a.frozen
-        exact small _ _ (by simp only [Expr.ElimNat.sizeOf_spec]; omega) bt t
-      | path a =>
-        obtain ⟨_,t,c⟩ := ht.invert
-        cases t with
-        | j pt j mt bt =>
-          apply stop
-          apply Outer.path pt
-          intro rel
-          exact small _ _ (by simp only [Expr.J.sizeOf_spec]; omega) bt
-            (pathBranch pt j mt c test a.frozen rel)
+  | succ n outer =>
+    suffices ∀ k g U, sizeOf g < k → natDepth g ≤ n →
+        HasType bare loops.raw g U → LoopTest U → False from
+      fun g U lt => this _ g U (Nat.lt_succ_self _) (Nat.le_of_lt_succ lt)
+    intro k
+    induction k with
+    | zero => intro g U lt; omega
+    | succ k ih =>
+      intro g U lt depth ht test
+      have small : MinimalTest g := by
+        rintro x A (lower|⟨le,l⟩)
+        · exact outer x A (by omega)
+        · exact ih x A (by omega) (by omega)
+      have last := testedLastRelease ht test
+      obtain ⟨_,_,w,p⟩ := testedDoublePath ht test
+      rcases divide w ⟨_,_,rfl,p⟩ g rfl with ⟨_,_,_,v,_⟩|⟨⟨_,v,fr⟩,_⟩
+      · exact testedChain (.finish ⟨_,_,v⟩) ht test
+      cases v with
+      | more s => exact exclude g U ⟨ht,test,last,small,.inl ⟨_,s⟩⟩
+      | done =>
+        obtain ⟨_,r⟩ := fr.release
+        have k := testedHead ht test fr
+        have stop : Outer g → False :=
+          fun o => exclude g U ⟨ht,test,last,small,.inr ⟨r.spine k ht,o⟩⟩
+        cases r with
+        | slot =>
+          obtain ⟨_,bt,t⟩ := slotBranch ht test
+          exact small _ _ (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) bt t
+        | app => exact stop .app
+        | fst => exact stop .fst
+        | snd => exact stop .snd
+        | packed | inner => cases k
+        | target a =>
+          obtain ⟨bt,t⟩ := natBranch ht test a.frozen
+          exact small _ _ (by right; simp only [natDepth,Expr.ElimNat.sizeOf_spec]; constructor <;> omega) bt t
+        | path a =>
+          obtain ⟨_,t,c⟩ := ht.invert
+          cases t with
+          | j pt j mt bt =>
+            apply stop
+            apply Outer.path pt
+            intro rel
+            exact small _ _ (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) bt
+              (pathBranch pt j mt c test a.frozen rel)
 
 theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
     (exclude : ∀ f T, ¬ Obstruction f T) :
@@ -349,34 +387,58 @@ theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
 /-- Minimality transfers to the principal input of a frame. For dependent
 second projections the replacement must still pass the fiber test. -/
 def LeastInput (p A : Expr) (accept : Expr → Prop) :=
-  ∀ q, sizeOf q < sizeOf p → HasType bare loops.raw q A → accept q → False
+  ∀ q, natDepth q ≤ natDepth p → sizeOf q < sizeOf p → HasType bare loops.raw q A → accept q → False
+
+abbrev LeastTyped (p A : Expr) := LeastInput p A (fun _ => True)
+
+private theorem shiftSize (b : Expr) (d : Nat) : sizeOf b ≤ sizeOf (b.shift 1 d) := by
+  unfold Expr.shift
+  induction b generalizing d <;> simp [Expr.mapVars]
+  case Var => split <;> simp
+  all_goals repeat' first | apply Nat.add_le_add | exact Nat.le_refl _ | apply_assumption
 
 inductive Critical : Expr → Prop where
   | app : HasType bare loops.raw f (.Pi A B) → HasType bare loops.raw a A →
       LoopTest (B.subst [a]) → LeastInput f (.Pi A B) (fun _ => True) →
-      Critical (.App f a)
+      (LoopNeutral a → LoopNonVar a → LeastTyped a A) → Critical (.App f a)
   | fresh : loops.raw = A :: G → HasType bare G f (.Pi A B) → LoopTest B →
-      Critical (fresh f)
+      (∀ b, f ≠ .Lam A b) → Critical (fresh f)
   | fst : HasType bare loops.raw p (.Sigma A B) → LoopTest A →
       LeastInput p (.Sigma A B) (fun _ => True) →
       (∀ P a b, p ≠ .Pair P a b) → Critical (.Fst p)
   | snd : HasType bare loops.raw p (.Sigma A B) → LoopTest (B.subst [.Fst p]) →
       LeastInput p (.Sigma A B) (fun q => LoopTest (B.subst [.Fst q])) →
+      (LoopNeutral p → LeastTyped p (.Sigma A B)) →
       (∀ P a b, p ≠ .Pair P a b) → Critical (.Snd p)
   | path : HasType bare loops.raw p (.Id A x y) → LoopStuck A x y p →
-      (¬ LoopTest (.Id A x y)) → Critical (.J m b p)
-  | target : LoopSuccessor p → Critical (.ElimNat m b s p)
+      (¬ LoopTest (.Id A x y)) → (LoopNonVar p → LeastTyped p (.Id A x y)) → Critical (.J m b p)
 
 private theorem criticalApp {f a T} (h : HasType bare loops.raw (.App f a) T)
     (d : LoopTest T) (small : MinimalTest (.App f a)) : Critical (.App f a) := by
   obtain ⟨_,t,c⟩ := h.invert
   cases t with
-  | freshApp ft => exact .fresh rfl ft (directTest c d)
+  | freshApp ft =>
+    refine .fresh rfl ft (directTest c d) ?_
+    rintro b rfl
+    obtain ⟨_,bt,test⟩ := freshLamTest rfl ft (directTest c d)
+    apply small b _ _ bt test
+    have le := shiftSize b 1
+    right
+    constructor
+    · change natDepth b ≤ max (max _ (natDepth (b.shift 1 1))) _
+      rw [shiftDepth]
+      omega
+    · simp only [Nat.zero_add, fresh, Expr.App.sizeOf_spec, Expr.shift, Expr.mapVars, Expr.Lam.sizeOf_spec]
+      unfold Expr.shift at le
+      omega
   | app ft at' =>
     have test := directTest c d
-    exact .app ft at' test fun q lt qt _ =>
-      small (.App q a) _ (by simp only [Expr.App.sizeOf_spec]; omega)
-        (.direct (.app qt at')) test
+    refine .app ft at' test (fun q depth lt qt _ =>
+      small (.App q a) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
+        (.direct (.app qt at')) test) ?_
+    intro n v q depth lt qt _
+    exact small (.App _ q) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
+      (.direct (.app ft qt)) (replaceApp ft n v qt test)
 
 private theorem criticalFst {p T} (h : HasType bare loops.raw (.Fst p) T)
     (d : LoopTest T) (small : MinimalTest (.Fst p)) : Critical (.Fst p) := by
@@ -384,11 +446,11 @@ private theorem criticalFst {p T} (h : HasType bare loops.raw (.Fst p) T)
   cases t with
   | fst pt =>
     have test := directTest c d
-    refine .fst pt test (fun q lt qt _ => small (.Fst q) _
-      (by simp only [Expr.Fst.sizeOf_spec]; omega) (.direct (.fst qt)) test) ?_
+    refine .fst pt test (fun q depth lt qt _ => small (.Fst q) _
+      (by right; simp only [natDepth,Expr.Fst.sizeOf_spec]; constructor <;> omega) (.direct (.fst qt)) test) ?_
     rintro P a b rfl
     obtain ⟨_,ht,u⟩ := (pairTests pt).1 test
-    exact small a _ (by simp only [Expr.Fst.sizeOf_spec,Expr.Pair.sizeOf_spec]; omega) ht u
+    exact small a _ (by right; simp only [natDepth,Expr.Fst.sizeOf_spec,Expr.Pair.sizeOf_spec]; constructor <;> omega) ht u
 
 private theorem criticalSnd {p T} (h : HasType bare loops.raw (.Snd p) T)
     (d : LoopTest T) (small : MinimalTest (.Snd p)) : Critical (.Snd p) := by
@@ -396,30 +458,41 @@ private theorem criticalSnd {p T} (h : HasType bare loops.raw (.Snd p) T)
   cases t with
   | snd pt =>
     have test := directTest c d
-    refine .snd pt test (fun q lt qt v => small (.Snd q) _
-      (by simp only [Expr.Snd.sizeOf_spec]; omega) (.direct (.snd qt)) v) ?_
+    refine .snd pt test (fun q depth lt qt v => small (.Snd q) _
+      (by right; simp only [natDepth,Expr.Snd.sizeOf_spec]; constructor <;> omega) (.direct (.snd qt)) v) ?_ ?_
+    · intro n q depth lt qt _
+      exact small (.Snd q) _ (by right; simp only [natDepth,Expr.Snd.sizeOf_spec]; constructor <;> omega)
+        (.direct (.snd qt)) (replaceSnd pt n qt test)
     rintro P a b rfl
     obtain ⟨_,ht,u⟩ := (pairTests pt).2 test
-    exact small b _ (by simp only [Expr.Snd.sizeOf_spec,Expr.Pair.sizeOf_spec]; omega) ht u
+    exact small b _ (by right; simp only [natDepth,Expr.Snd.sizeOf_spec,Expr.Pair.sizeOf_spec]; constructor <;> omega) ht u
 
 private theorem criticalJ {m b p T} (h : HasType bare loops.raw (.J m b p) T)
     (d : LoopTest T) (small : MinimalTest (.J m b p)) : Critical (.J m b p) := by
   obtain ⟨_,t,c⟩ := h.invert
   cases t with
   | j pt j mt bt =>
-    exact .path pt (jCases pt j mt c d (small b _
-      (by simp only [Expr.J.sizeOf_spec]; omega) bt))
-      (small p _ (by simp only [Expr.J.sizeOf_spec]; omega) pt)
+    have stuck := jCases pt j mt c d (small b _
+      (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) bt)
+    refine .path pt stuck (small p _ (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) pt) ?_
+    intro nv q depth lt qt _
+    exact small (.J m b q) _ (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega)
+      (.direct (.j qt j mt bt)) (replacePath qt j mt stuck.1 nv (directTest c d))
 
-private theorem criticalNat {m b s p T} (h : HasType bare loops.raw (.ElimNat m b s p) T)
+theorem noMinimalNat {m b s p T} (h : HasType bare loops.raw (.ElimNat m b s p) T)
     (d : LoopTest T) (small : MinimalTest (.ElimNat m b s p)) :
-    Critical (.ElimNat m b s p) := by
+    False := by
   rcases testedNat h d with u|⟨bt,t⟩
-  · exact .target u
-  · exact (small b _ (by simp only [Expr.ElimNat.sizeOf_spec]; omega) bt t).elim
+  · obtain ⟨n,ht,t⟩ := unrollSuccessor h d u
+    apply small _ _ _ ht t
+    left
+    have le := iterateDepth s b (n+1)
+    rw [natDepth]
+    omega
+  · exact small b _ (by right; simp only [natDepth,Expr.ElimNat.sizeOf_spec]; constructor <;> omega) bt t
 
 /-- Ordinary steps and frozen frames satisfy the same restrictions.
-In particular no pair projection, squash or unpack redex survives. -/
+No Nat elimination, pair projection, squash or unpack redex survives. -/
 theorem Obstruction.critical {f T} (o : Obstruction f T) : Critical f := by
   obtain ⟨h,d,_,small,⟨_,s⟩|⟨_,frame⟩⟩ := o
   · cases s with
@@ -428,7 +501,7 @@ theorem Obstruction.critical {f T} (o : Obstruction f T) : Critical f := by
     | fst | fstArg => exact criticalFst h d small
     | snd | sndArg => exact criticalSnd h d small
     | j | path => exact criticalJ h d small
-    | zero | litZero | succ | litSucc | target => exact criticalNat h d small
+    | zero | litZero | succ | litSucc | target => exact (noMinimalNat h d small).elim
     | squash | packed =>
       obtain ⟨_,t,c⟩ := h.invert
       cases t with | elimSquash => exact (noTestSquash (directTest c d)).elim
@@ -445,6 +518,9 @@ theorem Release.smaller {f g} (r : Release f g) : sizeOf g < sizeOf f := by
   induction r <;> simp only [Expr.J.sizeOf_spec, Expr.App.sizeOf_spec, Expr.Fst.sizeOf_spec,
     Expr.Snd.sizeOf_spec, Expr.ElimSquash.sizeOf_spec, Expr.UnsquashEmpty.sizeOf_spec,
     Expr.ElimNat.sizeOf_spec] <;> omega
+
+theorem Release.depth {f g} (r : Release f g) : natDepth g ≤ natDepth f := by
+  induction r <;> simp only [natDepth] <;> omega
 
 /-- Follow the actual release through every application and first projection.
 At a dependent frame, retyping the input would force a mismatch between
@@ -521,12 +597,88 @@ private theorem releaseBoundary {f g} (r : Release f g) (k : Head f) :
 theorem Obstruction.boundary {f T g} (o : Obstruction f T) (r : Release f g) :
     ReleaseBoundary f g T := by
   obtain ⟨h,d,_,small,_⟩ := o
-  exact releaseBoundary r (testedHead h d r.frozen) h fun u => small g T r.smaller u d
+  exact releaseBoundary r (testedHead h d r.frozen) h fun u => small g T (.inr ⟨r.depth,r.smaller⟩) u d
+
+/-- The immediate input is already minimal at its own type. Thus its
+release fails before any conversion of the enclosing result is needed. -/
+structure InputFailure (p q S : Expr) : Prop where
+  typed : HasType bare loops.raw p S
+  least : LeastTyped p S
+  release : Release p q
+  failed : ¬ HasType bare loops.raw q S
+  boundary : ReleaseBoundary p q S
+
+inductive FrozenFailure : Expr → Expr → Prop where
+  | app : InputFailure p q (.Pi A B) → HasType bare loops.raw a A →
+      LoopTest (B.subst [a]) → FrozenFailure (.App p a) (.App q a)
+  | fst : InputFailure p q (.Sigma A B) → LoopTest A →
+      FrozenFailure (.Fst p) (.Fst q)
+  | snd : InputFailure p q (.Sigma A B) → LoopTest (B.subst [.Fst p]) →
+      FrozenFailure (.Snd p) (.Snd q)
+  | path : InputFailure p q (.Id A x y) → (¬ LoopRelated A x y) →
+      (¬ LoopTest (.Id A x y)) → FrozenFailure (.J m b p) (.J m b q)
+
+private theorem inputFailure {p q S} (r : Release p q) (k : Head p)
+    (pt : HasType bare loops.raw p S) (least : LeastTyped p S) : InputFailure p q S := by
+  have no : ¬ HasType bare loops.raw q S := fun qt => least q r.depth r.smaller qt trivial
+  exact ⟨pt,least,r,no,releaseBoundary r k pt no⟩
+
+theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g) :
+    FrozenFailure f g := by
+  have k := testedHead o.1 o.2.1 r.frozen
+  have cr := o.critical
+  have small := o.2.2.2.1
+  cases r with
+  | slot =>
+    obtain ⟨_,bt,t⟩ := slotBranch o.1 o.2.1
+    exact (small _ _ (by right; simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega) bt t).elim
+  | target => cases cr
+  | inner | packed => cases k
+  | app r =>
+    cases k with | app k =>
+      cases cr with
+      | fresh => exact (noShiftRelease r _ rfl).elim
+      | app ft a t least _ => exact .app (inputFailure r k ft least) a t
+  | fst r =>
+    cases k with | fst k =>
+      cases cr with | fst pt t least _ => exact .fst (inputFailure r k pt least) t
+  | snd r =>
+    cases k with | snd k =>
+      cases cr with | snd pt t _ least _ =>
+        exact .snd (inputFailure r k pt (least (frozenNeutral r.frozen k).1)) t
+  | path r =>
+    cases k with | j k =>
+      cases cr with | path pt stuck no least =>
+        have nv := (frozenNeutral r.frozen k).2
+        exact .path (inputFailure r k pt (least nv)) (stuck.2 nv) no
 
 theorem exclude_of_no_critical {D : Signature} (ng : ∀ i, D.arity i = none)
     (exclude : ∀ f T, Obstruction f T → Critical f →
       (∀ g, Release f g → ReleaseBoundary f g T) → False) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_of_no_obstruction ng fun f T o => exclude f T o o.critical fun _ => o.boundary
+
+/-- Separate the remaining ordinary contractions from failures at the
+immediate input of a frozen frame. -/
+theorem exclude_of_no_input_failure {D : Signature} (ng : ∀ i, D.arity i = none)
+    (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
+    (frozen : ∀ f T g, Obstruction f T → Critical f → ReleaseBoundary f g T →
+      FrozenFailure f g → False) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_no_critical ng
+  intro f T o cr boundary
+  rcases o.2.2.2.2 with ⟨g,s⟩|⟨sp,_⟩
+  · exact ordinary f T g o cr s
+  have fr : ∀ {p A}, TypedSpine p A → Frozen (erase oneLoop) p := by
+    intro p A spine
+    induction spine with
+    | slot => exact .slot rfl
+    | app _ _ _ ih => exact .app ih
+    | fst _ _ ih => exact .fst ih
+    | snd _ _ ih => exact .snd ih
+    | path _ _ ih => exact .path ih
+    | target _ _ ih => exact .target ih
+  obtain ⟨g,r⟩ := (fr sp).release
+  exact frozen f T g o cr (boundary g r) (o.frozenFailure r)
 
 end K1.GpdRaw
