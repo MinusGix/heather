@@ -615,4 +615,267 @@ theorem schemas_realized : (∃ f, Sound [] f kSchema) ∧ (∃ f, Sound [] f ui
       Sound.var (A := Q) rfl
     exact ⟨_,a.lam (b.lam (c.lam (d.lam (e.lam (p.pathIrrel q)))))⟩
 
+/-! A positive exit requires no assumption that K is typable. At zero require
+a pair of K and Nat. At successors require just K. The step can discard
+the number on the first iteration and pass K through thereafter. -/
+
+section
+set_option maxHeartbeats 1000000
+
+private abbrev one := Level.zero.succ
+private abbrev two := one.succ
+
+private theorem maxOne : one.max .zero = one := by
+  have e := congrArg Level.params Level.max_zero_zero
+  exact congrArg (Level.mk 1) e
+
+private theorem maxSelf : one.max one = one := by
+  have e := congrArg Level.params Level.max_zero_zero
+  exact congrArg (Level.mk 1) e
+
+private theorem smallKDirect {G} : Direct bare G kSchema (.Sort one) := by
+  have v : Valid bare .zero := by simp [Valid, Level.Canonical, Level.zero, Level.constant]
+  have a : HasType bare (.Sort .zero :: G) (.Var 0) (.Sort .zero) :=
+    .direct (.var (A := .Sort .zero) rfl)
+  have b : HasType bare (.Var 0 :: .Sort .zero :: G) (.Var 1) (.Sort .zero) :=
+    .direct (.var (A := .Sort .zero) rfl)
+  have x : HasType bare (.Var 0 :: .Sort .zero :: G) (.Var 0) (.Var 1) :=
+    .direct (.var (A := .Var 0) rfl)
+  let H := loopDomain :: .Var 0 :: .Sort .zero :: G
+  have c : HasType bare H (.Var 2) (.Sort .zero) := .direct (.var (A := .Sort .zero) rfl)
+  have y : HasType bare H (.Var 1) (.Var 2) := .direct (.var (A := .Var 0) rfl)
+  have p : HasType bare H (.Var 0) (.Id (.Var 2) (.Var 1) (.Var 1)) :=
+    .direct (.var (A := loopDomain) rfl)
+  have h := Direct.pi (.direct (.sort v)) (.direct (.pi a (.direct (.pi
+    (.direct (.id b x x)) (.direct (.id (.direct (.id c y y)) p (.direct (.refl c y))))))))
+  rw [Level.max_zero_zero, Level.max_zero_zero, maxOne] at h
+  exact h
+
+private theorem smallK {G} : HasType bare G kSchema (.Sort one) := .direct smallKDirect
+
+private def baseK := Expr.Sigma kSchema .Nat
+
+private theorem baseTyped {G} : Direct bare G baseK (.Sort one) := by
+  have h := Direct.sigma (smallK (G := G)) (.direct .nat)
+  rw [maxOne] at h
+  exact h
+
+private def codesK := Expr.Lam .Nat (.Sort one)
+private def constK := Expr.Lam .Nat (.Lam (fresh codesK) kSchema)
+private def recK (x : Expr) := Expr.ElimNat codesK baseK constK x
+
+/-- The motive switches from a pair at zero to the K schema at every successor. -/
+def exitMotive := Expr.Lam .Nat (recK (.Var 0))
+private def atK (x : Expr) := Expr.App exitMotive x
+
+private theorem codesKBeta {G x} (a : HasType bare G x .Nat) :
+    Conv bare G (.Sort two) (.App codesK x) (.Sort one) := by
+  have v : Valid bare one := by
+    simp [Valid, Level.Canonical, one, Level.succ, Level.add, Level.zero, Level.constant]
+  exact Conv.single (.direct (.app (B := .Sort two)
+    (.direct (.lam (.direct .nat) (.direct (.sort v)))) a)) (.direct (.sort v))
+    (.compute (.beta (b := .Sort one)))
+
+private theorem recKTyped {G x} (a : HasType bare G x .Nat) :
+    Direct bare G (recK x) (.App codesK x) := by
+  have e := codesKBeta (G := .Nat :: G) (x := .Var 0) (.direct (.var (A := .Nat) rfl))
+  have w := codesKBeta (G := fresh codesK :: .Nat :: G) (x := .Succ (.Var 1))
+    (.direct (.succ (.direct (.var (A := .Nat) rfl))))
+  exact .elimNat e.left (.change baseTyped (codesKBeta (.direct .zero)).symm)
+    (.direct (.lam (.direct .nat) (.direct (.lam e.left
+      (.change smallKDirect w.symm))))) a
+
+private theorem exitBeta {G x} (a : HasType bare G x .Nat) :
+    Conv bare G (.Sort one) (atK x) (recK x) := by
+  have v : HasType bare (.Nat :: G) (.Var 0) .Nat := .direct (.var (A := .Nat) rfl)
+  have h := HasType.change (recKTyped v) (codesKBeta v)
+  have e := Step.beta (D := bare) (A := .Nat) (b := recK (.Var 0)) (x := x)
+  change Step bare (atK x) (recK (x.shift 0 0)) at e
+  rw [Expr.shift_zero] at e
+  exact Conv.single (.direct (.app (B := .Sort one) (.direct (.lam (.direct .nat) h)) a))
+    (.change (recKTyped a) (codesKBeta a)) (.compute e)
+
+private theorem atKZero {G} : Conv bare G (.Sort one) (atK .Zero) baseK :=
+  (exitBeta (.direct .zero)).trans (Conv.single
+    (.change (recKTyped (.direct .zero)) (codesKBeta (.direct .zero)))
+    (.direct baseTyped) (.compute .zero))
+
+private theorem atKSucc {G x} (a : HasType bare G x .Nat) :
+    Conv bare G (.Sort one) (atK (.Succ x)) kSchema := by
+  have f : HasType bare G constK (.Pi .Nat (.Pi (fresh codesK) (.Sort one))) :=
+    .direct (.lam (.direct .nat) (.direct (.lam
+      (codesKBeta (.direct (.var (A := .Nat) rfl))).left smallK)))
+  have g : HasType bare G (.Lam (.App codesK x) kSchema)
+      (.Pi (.App codesK x) (.Sort one)) := .direct (.lam (codesKBeta a).left smallK)
+  have h := HasType.direct (recKTyped a)
+  have b := exitBeta (.direct (.succ a))
+  have fx := Direct.app f a
+  change Direct bare G (.App constK x) (.Pi (.App codesK (x.shift 0 0)) (.Sort one)) at fx
+  rw [Expr.shift_zero] at fx
+  have e := Step.beta (D := bare) (A := .Nat) (b := Expr.Lam (fresh codesK) kSchema) (x := x)
+  change Step bare (.App constK x) (.Lam (.App codesK (x.shift 0 0)) kSchema) at e
+  rw [Expr.shift_zero] at e
+  have i := HasType.direct (Direct.app (B := .Sort one)
+    (HasType.direct fx) h)
+  have j := HasType.direct (Direct.app g h)
+  exact b.trans ((Conv.single b.right i (.compute .succ)).trans
+    ((Conv.single i j (.compute (.appFn e))).trans
+      (Conv.single j smallK (.compute (.beta (b := kSchema))))))
+
+/- A second induction constructs maps from each instance back to K.
+The successor branch ignores the previous map and returns identity. -/
+private def mapK := Expr.Lam .Nat (.Pi (atK (.Var 0)) kSchema)
+
+private theorem mapKBeta {G x} (a : HasType bare G x .Nat) :
+    Conv bare G (.Sort one) (.App mapK x) (.Pi (atK x) kSchema) := by
+  have h := Direct.pi (exitBeta (G := .Nat :: G) (x := .Var 0)
+    (.direct (.var (A := .Nat) rfl))).left smallK
+  have t := Direct.pi (exitBeta a).left smallK
+  rw [maxSelf] at h t
+  have e := Step.beta (D := bare) (A := .Nat) (b := Expr.Pi (atK (.Var 0)) kSchema) (x := x)
+  change Step bare (.App mapK x) (.Pi (atK (x.shift 0 0)) kSchema) at e
+  rw [Expr.shift_zero] at e
+  exact Conv.single (.direct (.app (B := .Sort one) (.direct (.lam (.direct .nat)
+    (.direct h))) a)) (.direct t) (.compute e)
+
+private theorem stepK : ∃ s, HasType bare [] s (natStep exitMotive) := by
+  let G := [Expr.Nat]
+  have v : HasType bare (.Nat :: G) (.Var 0) .Nat := .direct (.var (A := .Nat) rfl)
+  have w : HasType bare (fresh mapK :: .Nat :: G) (.Var 1) .Nat :=
+    .direct (.var (A := .Nat) rfl)
+  have p : HasType bare (atK .Zero :: G) (.Var 0) baseK :=
+    .change (.var (A := atK .Zero) rfl) atKZero
+  have z : HasType bare G (.Lam (atK .Zero) (.Fst (.Var 0))) (.App mapK .Zero) :=
+    .change (.lam atKZero.left (.direct (.fst (A := kSchema) (B := .Nat) p)))
+      (mapKBeta (.direct .zero)).symm
+  have q : HasType bare (atK (.Succ (.Var 1)) :: fresh mapK :: .Nat :: G)
+      (.Var 0) kSchema := .change (.var (A := atK (.Succ (.Var 1))) rfl)
+        (atKSucc (.direct (.var (A := .Nat) rfl)))
+  have s : HasType bare G
+      (.Lam .Nat (.Lam (fresh mapK) (.Lam (atK (.Succ (.Var 1))) (.Var 0)))) (natStep mapK) :=
+    .direct (.lam (.direct .nat) (.direct (.lam (mapKBeta v).left
+      (.change (.lam (atKSucc w).left q) (mapKBeta (.direct (.succ w))).symm))))
+  have n : HasType bare G (.Var 0) .Nat := .direct (.var (A := .Nat) rfl)
+  have f := HasType.change (Direct.elimNat (mapKBeta v).left z s n) (mapKBeta n)
+  have i : HasType bare (fresh exitMotive :: G) (.Var 1) .Nat :=
+    .direct (.var (A := .Nat) rfl)
+  exact ⟨_,.direct (.lam (.direct .nat) (.direct (.lam (exitBeta n).left
+    (.change (.freshApp f) (atKSucc i).symm))))⟩
+
+private theorem succTrace : Trace bare [] (atK (.Succ .Zero)) := by
+  have r : Trace bare [] kSchema := .pi (.pi (.pi .loop))
+  exact .conv (atKSucc (.direct .zero)).symm r
+
+/-- The zero instance is reachable, without assuming a typing of K. -/
+theorem trace_sigma_k_nat : Trace bare [] (.Sigma kSchema .Nat) := by
+  obtain ⟨_,s⟩ := stepK
+  exact .conv atKZero (.nat (exitBeta (.direct (.var (A := .Nat) rfl))).left s
+    (.direct (.succ (.direct .zero))) succTrace)
+
+private theorem noBaseLambda : ¬ AdmitsLambda baseK := by
+  obtain ⟨f,h⟩ := schemas_realized.1
+  have p : Sound [] (.Pair baseK f .Zero) baseK :=
+    Sound.pair (B := .Nat) (A := kSchema)
+      (fundamentalConv (.nil (.direct baseTyped))).agree h (fundamental (.direct .zero))
+  obtain ⟨_,a⟩ := p 0
+  have w := a (Fits.nil (ρ := Expr.Var) (σ := Expr.Var))
+  simp only [identityInst] at w
+  intro l
+  obtain ⟨_,_,_,t⟩ := lambdaOfSame l ⟨_,w⟩
+  have z := At.projections (A := kSchema) (C := kSchema) (B := .Nat) (E := .Nat) t
+  obtain ⟨_,n,_⟩ := Same.number ⟨_,z.2⟩
+  cases n with | step s => cases s with | sndArg e => cases e
+
+/-- The positive induction case of LambdaExit holds in the bare signature.
+The lambda comes from the raw model, with no typing assumption on it. -/
+theorem lambda_exit : LambdaExit := by
+  obtain ⟨_,s⟩ := stepK
+  obtain ⟨_,h⟩ := schemas_realized.1
+  obtain ⟨_,a⟩ := h 0
+  have w := a (Fits.nil (ρ := Expr.Var) (σ := Expr.Var))
+  simp only [identityInst] at w
+  obtain ⟨R,d,_,z⟩ := w
+  have e := (closedConv (atKSucc (.direct .zero))).sort
+  obtain ⟨_,i,j⟩ := universe_iff.mp e
+  cases unique j d
+  have l : AdmitsLambda (atK (.Succ .Zero)) :=
+    (admitsLambda_iff_of_universe e).mpr admitsLambda_pi
+  exact .succ succTrace (exitBeta (.direct (.var (A := .Nat) rfl))).left s
+    (.direct (.succ (.direct .zero))) (.succ .zero) (lambdaOfSame l ⟨_,_,i,i,z⟩)
+    (fun q => noBaseLambda ((admitsLambda_iff_of_universe (closedConv atKZero).sort).mp q))
+
+/-- For this exit, supplying the zero branch is exactly as strong as
+typing K. In the forward direction run the step once. -/
+theorem exit_zero_iff_k :
+    (∃ b, HasType bare [] b (.App exitMotive .Zero)) ↔ ∃ f, HasType bare [] f kSchema := by
+  constructor
+  · rintro ⟨_,b⟩
+    obtain ⟨_,s⟩ := stepK
+    exact ⟨_,.change (.elimNat (exitBeta (.direct (.var (A := .Nat) rfl))).left b s
+      (.direct (.succ (.direct .zero)))) (atKSucc (.direct .zero))⟩
+  · rintro ⟨_,f⟩
+    have a := HasType.direct (baseTyped (G := []))
+    exact ⟨_,.change (.pair a (.nil a) f (.direct .zero)) atKZero.symm⟩
+
+theorem exclude_both_of_no_exit_zero {D : Signature}
+    (h : ¬ ∃ b, HasType bare [] b (.App exitMotive .Zero))
+    (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  have zero : LevelSubst D bare (fun _ => .zero) := {
+    valid := fun _ => by simp [Valid, Level.Canonical, Level.zero, Level.constant]
+    inst := fun i => by have e := i.1; rw [ng] at e; contradiction
+    typeAt := fun i => by have e := i.1; rw [ng] at e; contradiction
+    bodyAt := fun i _ => by have e := i.1; rw [ng] at e; contradiction
+  }
+  have noK : ∀ f, ¬ HasType D [] f kSchema :=
+    fun _ t => h (exit_zero_iff_k.mpr ⟨_,t.substLevel zero⟩)
+  exact ⟨noK,fun _ t => noK _ (abstract_k (specialize_uip_k t))⟩
+
+/-- Restrict the first projection case to formed domains and a
+constant Nat fiber. The pair still has to be syntactically typed. -/
+def FirstExit : Prop :=
+  ∃ A p u, Trace bare [] A ∧ HasType bare [] A (.Sort u) ∧
+    HasType bare [] p (.Sigma A .Nat) ∧ LambdaRealizer A ∧
+    ¬ AdmitsLambda (.Sigma A .Nat)
+
+/-- A single fixed function type suffices to test reachability. -/
+theorem crossing_iff_identity_trace : Crossing ↔ Trace bare [] (.Pi .Nat .Nat) := by
+  have f : HasType bare [] (.Lam .Nat (.Var 0)) (.Pi .Nat .Nat) :=
+    .direct (.lam (.direct .nat) (.direct (.var (A := .Nat) rfl)))
+  constructor
+  · intro c
+    have r := (entry_iff_crossing.mpr c).trace
+    have d := HasType.direct (Direct.sigma (D := bare) (G := []) (.direct .nat)
+      (.direct (.pi (.direct .nat) (.direct .nat))))
+    exact .pair (B := .Pi .Nat .Nat) (.direct .zero) f d
+      (.fst (.direct (.pair d (.nil d) (.direct .zero) f)) r)
+  · intro t
+    exact entry_iff_crossing.mp (trace_nat_iff_entry.mp
+      (t.closed_nat .empty (.direct (.pi (.direct .nat) (.direct .nat))) f))
+
+theorem crossing_iff_first_exit : Crossing ↔ FirstExit := by
+  constructor
+  · intro c
+    have t := crossing_iff_identity_trace.mp c
+    let A := Expr.Pi .Nat .Nat
+    have f : HasType bare [] (.Lam .Nat (.Var 0)) A :=
+      .direct (.lam (.direct .nat) (.direct (.var (A := .Nat) rfl)))
+    have a : HasType bare [] A (.Sort (Level.zero.max .zero)) :=
+      .direct (.pi (.direct .nat) (.direct .nat))
+    have s := HasType.direct (Direct.sigma a (.direct .nat))
+    refine ⟨_,_,_,t,a,.direct (.pair s (.nil s) f (.direct .zero)),
+      lambdaOfSame admitsLambda_pi (closedTerm f),?_⟩
+    intro l
+    exact notNumber (admitsLambda_pair f s l (.direct .zero) .Nat .Nat).number
+  · rintro ⟨_,_,_,t,a,p,_,_⟩
+    exact entry_iff_crossing.mp (trace_nat_iff_entry.mp
+      (t.closed_nat .empty a (.direct (.fst p))))
+
+theorem exclude_both_of_no_first_exit {D : Signature} (h : ¬ FirstExit)
+    (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  exclude_both_of_no_crossing (fun c => h (crossing_iff_first_exit.mp c)) ng
+
+end
+
 end K1.Raw

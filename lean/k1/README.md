@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 24 modules
-use only Lean and Std. The audit lists all 528 explicitly named public theorems.
+use only Lean and Std. The audit lists all 535 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -24,13 +24,14 @@ lake clean && lake build
 **Raw consistency is proved. Full raw ¬K and ¬UIP remain open.** For signatures without globals,
 [excluding three remaining transitions to closed Nat](#using-raw-soundness-at-the-transition) would prove
 both ¬K and ¬UIP. Each transition alone is equivalent to the full
-obligation. A [test for lambda realizers](#where-a-closed-trace-can-lose-a-lambda-realizer)
-moves the problem back to the two projections and positive induction.
+obligation. The [positive lambda exit](#a-counterexample-to-lambda-exclusion)
+is provable. A [restricted first projection](#a-restricted-first-projection)
+remains equivalent to Crossing.
 The reduction needs no normalization assumption.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 528 public theorems are checked without admitted proofs or project axioms.
+All 535 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw |
@@ -38,12 +39,12 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 | 0 |
 | `Quot.sound` | 22 | 21 | 5 | 1 |
 | `propext` | 6 | 3 | 2 | 0 |
-| `propext`, `Quot.sound` | 419 | 230 | 13 | 114 |
+| `propext`, `Quot.sound` | 426 | 230 | 13 | 121 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 | 0 |
-| Total | 528 | 290 | 25 | 115 |
+| Total | 535 | 290 | 25 | 122 |
 
-The 115 theorems in the seven Raw modules use no choice. All thirteen additions
-since the 515-theorem audit use exactly `propext` and `Quot.sound`.
+The 122 theorems in the seven Raw modules use no choice. All seven additions
+since the 528-theorem audit use exactly `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -1724,7 +1725,7 @@ expressions. Neither predicate asserts syntactic typing of the lambda.
   induction at numerical zero preserve the test through a shared tree.
   Empty elimination and unpacking an empty squash contradict consistency.
 
-The sufficient open goal is **`¬ K1.Raw.LambdaExit`**. The two projection
+The sufficient condition `¬ K1.Raw.LambdaExit` is **false**. The two projection
 rules `Trace.fst` and `Trace.snd` move from a component to a Sigma with
 a typed inhabitant. The other possible exit moves from a positive motive
 instance to the instance at zero. In all three rules the source has
@@ -1736,7 +1737,8 @@ typing derivation for that realizer.
 The induction proves double negation of the implication at closed
 destinations under exclusion of these exits. This suffices at Nat.
 It does not extract a first exit from an arbitrary trace or prove the
-converse. The new syntax conclusion remains conditional.
+converse. The following implications still hold, but their premise
+contradicts `lambda_exit`.
 
 ```lean
 theorem no_crossing_of_no_lambda_exit (h : ¬ LambdaExit) : ¬ Crossing
@@ -1745,6 +1747,56 @@ theorem exclude_both_of_no_lambda_exit {D : Signature} (h : ¬ LambdaExit)
     (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema)
 ```
+
+### A counterexample to lambda exclusion
+
+In `K1.Raw`, `exitMotive` returns `Sigma kSchema Nat` at zero and
+`kSchema` at every successor. To type the step, a second induction
+builds a function from the instance at each index to `kSchema`.
+At zero it takes the first projection. At successors it returns the
+identity. The successor result type converts to `kSchema` even for
+a variable predecessor.
+
+Closing the three binders of `Trace.loop` reaches `kSchema`.
+Conversion reaches the instance at one, and `Trace.nat` then reaches
+the instance at zero. The raw model supplies a lambda at one via
+`schemas_realized` and Pi eta expansion. At zero the model realizes
+the pair using the same schema witness and zero. A lambda there
+would have a second projection realizing Nat, which is impossible
+because that projection is stuck.
+
+```lean
+theorem lambda_exit : LambdaExit
+theorem trace_sigma_k_nat : Trace bare [] (.Sigma kSchema .Nat)
+theorem exit_zero_iff_k :
+    (∃ b, HasType bare [] b (.App exitMotive .Zero)) ↔ ∃ f, HasType bare [] f kSchema
+```
+
+The trace alone cannot supply the typed first component required by
+`Trace.pair`. Given a typed zero branch, one step of induction yields
+K. Conversely a typed K pairs with zero to give that branch.
+`exclude_both_of_no_exit_zero` transfers exclusion of this one branch
+to both schemas in every signature without globals by specializing
+universe parameters to zero.
+
+### A restricted first projection
+
+```lean
+theorem crossing_iff_identity_trace : Crossing ↔ Trace bare [] (.Pi .Nat .Nat)
+theorem crossing_iff_first_exit : Crossing ↔ FirstExit
+theorem exclude_both_of_no_first_exit {D : Signature} (h : ¬ FirstExit)
+    (ng : ∀ i, D.arity i = none) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema)
+```
+
+`FirstExit` restricts `LambdaExit.fst` to a formed domain and constant
+Nat fiber. From a trace to Nat, pair zero with the identity on Nat and
+follow the second component to its function type. Pair that identity
+with zero to witness the restricted exit. In reverse, the first projection
+of the typed pair inhabits the traced domain, so `Trace.closed_nat`
+applies. Thus **`¬ Trace bare [] (.Pi .Nat .Nat)`** is a single open
+goal sufficient for both exclusions. The positive exit above supplies
+neither a typed pair for this argument nor a trace to this function type.
 
 ### Remaining work on independence
 
