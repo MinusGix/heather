@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 849 explicitly named public theorems.
+use only Lean and Std. The audit lists all 866 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -104,7 +104,7 @@ immediate input must lose its required typing on release.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 849 public theorems are checked without admitted proofs or project axioms.
+All 866 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -112,11 +112,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 738 | 235 | 13 | 134 | 89 | 194 | 19 |
+| `propext`, `Quot.sound` | 755 | 235 | 13 | 134 | 89 | 211 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 849 | 296 | 26 | 135 | 90 | 194 | 23 |
+| Total | 866 | 296 | 26 | 135 | 90 | 211 | 23 |
 
-The 849-theorem audit adds 44 public GpdRaw theorems on nested
+The 866-theorem audit adds 17 public GpdRaw theorems on mixed beta
+spines, slot substitution and frozen input failures. All 17 use exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings. All 10,001 declarations in 43 modules passed the check for
+admitted proofs. The kernel-safe audit found zero project axioms.
+None of the 6,707 declarations in Gpd*, Raw* and Nominal depends on
+`Classical.choice`.
+
+The 849-theorem audit added 44 public GpdRaw theorems on nested
 observations, J branches and beta projections. All 44 use exactly
 `propext` and `Quot.sound`.
 The clean Lean 4.19.0 build emitted zero warnings. All 9,917 declarations
@@ -2639,6 +2647,44 @@ the actual first projection. Applying the projection directly to the
 argument now gives a smaller typed term. `Critical.app` records both
 exclusions in `BetaLimit`.
 
+**JE — Mixed spines in ordinary beta.** `Rebuild A a b q S` starts
+with the parameter at the demanded domain `A` and reconstructs the
+body `b` on the argument `a`. It follows either projection and ordinary
+applications to arguments weakened from the outer context. A change
+of type needs both a type match and a typing at the new type. For example,
+when `A = Sigma U V` and `V.subst [Fst a] = Pi W Z`, a typing of `x`
+at `W` lets the spine rebuild `App (Snd (Var 0)) (x.shift 1 0)`
+as `App (Snd a) x` at `Z.subst [x]`.
+
+`Rebuild.subst` identifies the result with the actual reduct.
+`Rebuild.focus` compares the rebuilt type with each typing of the
+body in the extended environment. At a second projection it compares
+fibers at the actual first projection. At an application the function
+spine still contains the parameter, so it cannot be a weakened function
+from the fresh application rule. The comparison allows different
+lambda annotations and converted intermediate types.
+`Rebuild.smaller` proves the strict decrease, `FocusedBelow.beta`
+preserves an enclosing observation for an argument distinct from
+slot zero, and `Critical.app` excludes every such reconstruction for
+the ordinary application rule, including at slot zero.
+
+For arbitrary bodies, `MinimalTest.beta` identifies a direct body type
+`E` whose substitution passes the test. Whenever the reduct is smaller,
+it cannot be typed at that substituted type. For the argument `Var 0`,
+`MinimalTest.slotBeta` removes the size premise. Substitution preserves
+Nat depth and never increases size, even for repeated uses under binders.
+This does not supply a typing derivation for the reduct.
+
+**JE — Frozen inputs.** `InputFailure.cut` propagates failure through
+any number of applications and first projections. It places no
+neutrality requirement on application arguments. At the slot,
+`InputFailure.noBranchMatch` rules out a match to the demanded type
+from every direct typing reached along mixed J branches. At a second
+projection, path or Nat target, `InputCut` instead records the exact
+result type match that every smaller, depth-bounded typed replacement
+must fail. In particular the Nat motive at zero cannot match the
+required result type. These restrictions apply off the release trace too.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2648,11 +2694,13 @@ exclusions in `BetaLimit`.
 ```
 
 `exclude_of_no_input_failure` separates this into ordinary steps and
-frozen frames with `FrozenFailure`. For ordinary beta, a useful next
-case is a spine of projections from the parameter. It needs successive
-Sigma matches to type the rebuilt projections. General substitution
-can duplicate the argument, and `loop_step` alone supplies no typing
-derivation for the reduct.
+frozen frames with `FrozenFailure`. For ordinary beta, the remaining cases
+include spines without usable intermediate matches and bodies using
+the parameter in application arguments. A general argument needs to
+handle duplication and typing after substitution, including converted
+lambda domains. Even at slot zero, the direct body type may come from
+a different context. For frozen inputs, one still has to contradict
+the slot mismatch or find a replacement passing the dependent guard.
 
 For a remaining branch under `Fst` or `Snd`, a decoded binder need
 not have a syntactic Sigma match. Continue descending the observation
