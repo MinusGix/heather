@@ -695,3 +695,67 @@ fn tactic_cache_rejects_corrupt_counts() {
         checked(&load(), &[]);
     }
 }
+
+#[test]
+fn missing_entire_omega_installation_rebuilds() {
+    use heather_k1_store as store;
+    let c = Cache::new();
+    let load = || build(&c.0, &[("m", "theorem t(x: Nat): x == x = by omega;")]).unwrap();
+    let original = load();
+    let path = original.modules["m"].path();
+    let bytes = fs::read(path).unwrap();
+    let db = store::Segment::open(&bytes).unwrap();
+    assert_eq!(db.len(), 1 + 57 + 1);
+    // Keep the key and the complete theorem row, then recompute K1DB checksums.
+    let mut rows = [0, 58].map(|i| {
+        let r = db.get(i).unwrap();
+        store::Decl { kind: r.kind, flags: r.flags,
+            interface: r.interface().unwrap(), body: r.body().unwrap() }
+    });
+    rows[0].interface = &rows[0].interface[..32];
+    fs::write(path, store::encode(&rows).unwrap()).unwrap();
+    let repaired = load();
+    checked(&repaired, &["m"]);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    repaired.verify_project_arena(FUEL).unwrap();
+    repaired.verify_project_k1(FUEL).unwrap();
+    let warm = load();
+    checked(&warm, &[]);
+    assert_eq!(warm.modules["m"].decoded_bodies(), 0);
+}
+
+#[test]
+fn independent_sibling_tactic_orders() {
+    let a = "theorem a(x: Nat): x == x = by omega; theorem ac(x: Nat): x == x = by calc(x);";
+    let b = "theorem bc(x: Nat): x == x = by calc(x); theorem b(x: Nat): x == x = by omega;";
+    let edit_a = a.replace("= by omega;", "{ have same: x == x := by omega; same }");
+    let edit_b = b.replace("= by calc(x);", "{ have same: x == x := by calc(x); same }");
+    for imports in ["import A; import B;", "import B; import A;"] {
+        let c = Cache::new();
+        let app = format!("{imports} theorem left(x: Nat): x == x = a(x);
+            theorem right(x: Nat): x == x = bc(x);");
+        let load = |a: &str, b: &str, misses: &[&str]| {
+            let build = build(&c.0, &[("A", a), ("B", b), ("app", &app)]).unwrap();
+            checked(&build, misses);
+            assert_eq!(build.modules["A"].id("A", "a"), Some(57));
+            assert_eq!(build.modules["B"].id("B", "bc"), Some(12));
+            assert_eq!(build.modules["app"].id("app", "left"), Some(69 + 4));
+            build.verify_project_arena(FUEL).unwrap();
+            build.verify_project_k1(FUEL).unwrap();
+            build.verify_segment_arena("app", FUEL).unwrap();
+            build.verify_segment("app", FUEL).unwrap();
+            assert!(build.modules.values().all(|m| m.decoded_bodies() == 0));
+            build
+        };
+        let cold = load(a, b, &["A", "B", "app"]);
+        load(a, b, &[]);
+        for (name, row, edited) in [("A", 57, load(&edit_a, b, &["A"])),
+            ("B", 12, load(&edit_a, &edit_b, &["B"]))] {
+            let old = &cold.modules[name];
+            let new = &edited.modules[name];
+            assert_eq!(old.interface(), new.interface());
+            assert_ne!(old.declarations()[row].proof, new.declarations()[row].proof);
+        }
+        load(&edit_a, &edit_b, &[]);
+    }
+}

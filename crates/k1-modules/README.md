@@ -25,7 +25,7 @@ discovery and resolves relative names before the K1DB batch build.
 `Build::checked` lists segment misses. The builder replays dependency
 signatures and transparent definitions into each missing module's context.
 Opaque proof changes with unchanged interfaces leave consumer segments valid.
-The `K1DB/modules7/elab2` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules8/elab2` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
@@ -34,7 +34,9 @@ signatures. Each constant has a slot. Families precede constructors and
 Both segment verifiers check whole blocks and skip imported opaque proofs.
 
 Row zero records where tactics installed helper blocks and the kind of each
-helper. The current format expects 57 omega slots and 12 NatOrder slots.
+helper. Each declaration's flags record which local blocks have been installed
+so far. This lets warm loads detect a missing block even if its layout was
+also removed, without decoding opaque proofs. The current format expects 57 omega slots and 12 NatOrder slots.
 Each helper has its own signature and body. The reserved module `#tactics`
 gives siblings stable names such as `#omega/0` and `#order/0` for linking.
 On a miss, the builder replays imported arithmetic tactics to restore the

@@ -358,8 +358,8 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    // Row zero now includes the layout of lazy tactic installations.
-    let mut context = b"K1DB/modules7/elab2".to_vec();
+    // Declaration flags record the local tactic installations seen so far.
+    let mut context = b"K1DB/modules8/elab2".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for dep in &unit.imports {

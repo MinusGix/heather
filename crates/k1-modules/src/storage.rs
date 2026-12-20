@@ -147,6 +147,20 @@ fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     Ok((rows, slots))
 }
 
+// Pin the local installations in each row independently of row zero.
+// Even if a whole block and its layout disappear together, the triggering
+// declaration still requires those helpers. Imported slots are in the key.
+fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
+    rows.iter().scan(0, |flags, (name, ..)| {
+        *flags |= match name.as_str() {
+            "#omega/0" => 1,
+            "#order/0" => 2,
+            _ => 0,
+        };
+        Some(*flags)
+    })
+}
+
 fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Result<Vec<u8>> {
     if decls.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
@@ -173,8 +187,8 @@ fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Resul
     }
     let mut entries = Vec::with_capacity(parts.len() + 1);
     entries.push(store::Decl { kind: MODULE, flags: 0, interface: header, body: &[] });
-    entries.extend(parts.iter().map(|(kind, interface, body)| store::Decl {
-        kind: *kind, flags: 0, interface, body,
+    entries.extend(parts.iter().zip(helper_flags(rows)).map(|((kind, interface, body), flags)| store::Decl {
+        kind: *kind, flags, interface, body,
     }));
     store::encode(&entries).map_err(invalid)
 }
@@ -239,10 +253,10 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         let mut blocks = BTreeMap::new();
         let mut block_end = 0;
         let mut bodies = Vec::with_capacity(schema.len());
-        for (i, (name, tag, facts)) in schema.iter().enumerate() {
+        for (i, ((name, tag, facts), flags)) in schema.iter().zip(helper_flags(&schema)).enumerate() {
             let entry = db.get(i + 1).unwrap();
             let mut data = entry.interface().map_err(invalid)?;
-            if entry.kind != u16::from(*tag) || entry.flags != 0 || hash(&mut data)? != *facts {
+            if entry.kind != u16::from(*tag) || entry.flags != flags || hash(&mut data)? != *facts {
                 return Err(invalid("frontend facts"))
             }
             // Detect corrupt proofs on warm hits without decoding them.
