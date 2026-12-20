@@ -8,15 +8,18 @@ use k1::{LevelExpr, wire::Limits};
 /// Check a complete K1 wire file, returning (published entries, axioms).
 /// The fuel budget spans the file. Operation costs are checker-specific.
 pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
-    // Wire references already share nodes. Avoid indexing every scratch node.
-    replay_with_interning(bytes, limits, false)
+    // Wire indices already share syntax. The private checker only needs
+    // exact operand keys when it starts sharing generated syntax too.
+    let mut db = Arena { skip_hashes: true, ..Arena::default() };
+    let axioms = check_wire(bytes, limits, &mut db, true)?;
+    Ok((db.prefix.len(), axioms))
 }
 
 /// Select expression interning explicitly for a complete wire replay.
 pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Result<(usize, usize)> {
     let mut db = Arena::new(intern);
     db.skip_hashes = !intern;
-    let axioms = check_wire(bytes, limits, &mut db)?;
+    let axioms = check_wire(bytes, limits, &mut db, false)?;
     Ok((db.prefix.len(), axioms))
 }
 
@@ -24,13 +27,13 @@ impl Arena {
     /// Replay into a fresh arena, retaining the checked prefix for queries.
     pub fn from_wire(bytes: &[u8], limits: Limits, intern: bool) -> Result<Self> {
         let mut db = Self::new(intern);
-        check_wire(bytes, limits, &mut db)?;
+        check_wire(bytes, limits, &mut db, false)?;
         Ok(db)
     }
 }
 
-fn check_wire(bytes: &[u8], limits: Limits, db: &mut Arena) -> Result<usize> {
-    let mut r = Reader::new(bytes, limits, db, None)?;
+fn check_wire(bytes: &[u8], limits: Limits, db: &mut Arena, adaptive: bool) -> Result<usize> {
+    let mut r = Reader::new(bytes, limits, db, None, adaptive)?;
     let mut fuel = Fuel::new(limits.fuel);
     let mut axioms = 0;
     for _ in 0..r.declarations()? {
@@ -55,7 +58,7 @@ impl Arena {
     /// Decode one untrusted module declaration, relocating Const IDs through
     /// the owner's slot map. Call add after checking the pinned signature.
     pub fn decode_local(&mut self, bytes: &[u8], slots: &[u32]) -> Result<(u16, Decl)> {
-        let mut r = Reader::new(bytes, Limits::default(), self, Some(slots))?;
+        let mut r = Reader::new(bytes, Limits::default(), self, Some(slots), false)?;
         if r.declarations()? != 1 {
             return Err(Error::Wire);
         }
@@ -80,7 +83,7 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(bytes: &'a [u8], limits: Limits, db: &mut Arena, slots: Option<&[u32]>) -> Result<Self> {
+    fn new(bytes: &'a [u8], limits: Limits, db: &mut Arena, slots: Option<&[u32]>, mut adaptive: bool) -> Result<Self> {
         let mut r = Self {
             data: bytes.strip_prefix(b"K1\0\x02").ok_or(Error::Wire)?,
             limits,
@@ -93,6 +96,14 @@ impl<'a> Reader<'a> {
         for _ in 0..count {
             // Tag::ALL follows the K1 v2 discriminants.
             let tag = *Tag::ALL.get(r.byte()? as usize).ok_or(Error::Wire)?;
+            // Sorts and eliminators signal instantiation, substitution and
+            // reduction work. Stay flat on simple opaque application DAGs.
+            // Earlier nodes remain valid: a missed duplicate only loses a
+            // cache hit. This partial index never escapes private replay.
+            if adaptive && matches!(tag, Sort | ElimNat | J) {
+                db.intern = Some(HashMap::new());
+                adaptive = false;
+            }
             let mut depth = 1;
             let id = match tag {
                 Var => db.var(r.u32()?)?,
@@ -248,4 +259,48 @@ impl<'a> Reader<'a> {
             _ => return Err(Error::Wire),
         })
     }
+}
+
+#[test]
+fn adaptive_index_is_private_and_preserves_rejection() {
+    use k1::Node as N;
+    let n = N::Nat.expr();
+    let plain = k1::Decl::Def {
+        univ_params: 0,
+        ty: n.clone(),
+        body: N::Zero.expr(),
+        reducible: false,
+    };
+    let mut ds = vec![plain.clone()];
+    for indexed in [false, true] {
+        if indexed {
+            ds.push(k1::Decl::Def {
+                univ_params: 0,
+                ty: N::Sort(LevelExpr::zero()).expr(),
+                body: n.clone(),
+                reducible: true,
+            });
+            ds.push(plain.clone());
+        }
+        let bytes = k1::wire::encode(&ds).unwrap();
+        let limits = Limits::default();
+        let mut db = Arena { skip_hashes: true, ..Arena::default() };
+        assert_eq!(check_wire(&bytes, limits, &mut db, true), Ok(0));
+        assert_eq!(db.intern.is_some(), indexed);
+        assert!(db.hashes.is_empty());
+        let retained = Arena::from_wire(&bytes, limits, false).unwrap();
+        assert!(retained.intern.is_none());
+        assert_eq!(retained.nodes.len(), retained.hashes.len());
+        assert_eq!(replay(&bytes, limits), Ok((ds.len(), 0)));
+    }
+    ds.push(k1::Decl::Def {
+        univ_params: 0,
+        ty: n.clone(),
+        body: n,
+        reducible: false,
+    });
+    let bytes = k1::wire::encode(&ds).unwrap();
+    let limits = Limits::default();
+    assert!(k1::wire::replay(&bytes, limits).is_err());
+    assert_eq!(replay(&bytes, limits), Err(Error::Mismatch));
 }
