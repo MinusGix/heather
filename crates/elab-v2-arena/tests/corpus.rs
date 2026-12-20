@@ -198,10 +198,10 @@ fn wave5_full() {
 fn selfcheck_full() {
     project("selfcheck", "examples.hthr", &[
         ("level", 44),
-        ("expr", 9),
-        ("check", 72),
-        ("decoder", 52),
-        ("examples", 31),
+        ("expr", 10),
+        ("check", 81),
+        ("decoder", 54),
+        ("examples", 33),
     ]);
 }
 
