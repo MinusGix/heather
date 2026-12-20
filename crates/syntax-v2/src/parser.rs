@@ -267,7 +267,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 if matches!(p.kind(), Hole | By) || matches!(p.kind(), Fn | Theorem | Pub)
                     && matches!(p.ast[TokId(p.pos.0+1)].kind, Colon | Comma) { Ok(p.symbol()) } else { p.name() }
             };
-            let first = binder(self)?;
+            let mut first = binder(self)?;
+            if header && !moved && mode == Mode::Explicit && self.ast[first.kind] == "self"
+                && self.kind() == Ident && self.word() != "as" {
+                first = self.symbol();
+                self.ast.syntax.push(Surface::Receiver(first));
+            }
             if moved { self.ast.syntax.push(Surface::Move(first)); }
             if header && self.keyword("as") {
                 let op = self.operator_name()?;
@@ -391,7 +396,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn qualified_name(&mut self) -> Parsed<Name> {
-        let mut name = self.contextual_name()?;
+        let first = self.contextual_name()?;
+        self.qualify(first)
+    }
+
+    fn qualify(&mut self, mut name: Name) -> Parsed<Name> {
         let mut prefix = Vec::new();
         while self.eat(Scope) {
             prefix.push(name);
@@ -586,11 +595,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 let record = self.word() == "record";
                 let codata = self.word() == "codata";
                 let head = self.bump().kind;
-                let name = if modifier.is_some() || prefix.is_some() || head == Ident { self.qualified_name()? }
-                    else if head == Fn { self.contextual_name()? } else { self.name()? };
-                if self.kind() == Scope {
-                    return self.error("a plain declaration name (qualify references and modules with `::`)");
-                }
+                let first = if modifier.is_some() || prefix.is_some() || matches!(head, Ident | Fn) {
+                    self.contextual_name()?
+                } else { self.name()? };
+                let name = self.qualify(first)?;
                 let universes = if self.eat(Dot) {
                     self.need(LBracket, "[")?;
                     if self.kind() == RBracket { return self.error("universe name"); }
@@ -888,7 +896,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn equality(&self, context: Context) -> bool {
         match context {
             Context::Value => return false,
-            Context::Capture | Context::LambdaType | Context::Type | Context::Signature | Context::Fields | Context::Bound => return true,
+            Context::WhileGuard | Context::Capture | Context::LambdaType | Context::Type
+                | Context::Signature | Context::Fields | Context::Bound => return true,
             _ => {}
         }
         let rest = &self.ast.tokens[self.pos.0 as usize + 1..];

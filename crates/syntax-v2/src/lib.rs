@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
 mod fmt;
@@ -106,6 +107,7 @@ pub enum Surface {
     View(ExprId),
     AllGoals(ExprId),
     Move(Name),
+    Receiver(Name),
     GeneratorPrefix(DeclId, ExprId),
     ImportAlias(DeclId, Name),
     Extends(DeclId, Vec<(ExprId, Option<Name>)>),
