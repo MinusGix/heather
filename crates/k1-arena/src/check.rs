@@ -409,7 +409,36 @@ impl Checker<'_> {
         }
         Ok(true)
     }
+    fn same_argument(&mut self, a: E, b: E) -> Result<bool> {
+        let mut todo = vec![(a, b)];
+        for _ in 0..32 {
+            let Some((x, y)) = todo.pop() else {
+                return Ok(true);
+            };
+            self.f.tick()?;
+            if self.same_atom(x, y) {
+                continue;
+            }
+            let (p, q) = (self.db.node(x), self.db.node(y));
+            match (p.tag, q.tag) {
+                (App, App) | (Lam, Lam) | (Pi, Pi) => {
+                    todo.extend([
+                        (E(p.operands[0]), E(q.operands[0])),
+                        (E(p.operands[1]), E(q.operands[1])),
+                    ]);
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(todo.is_empty())
+    }
     fn term(&mut self, x: E, y: E) -> Result<bool> {
+        if self.same_atom(x, y)
+            || ((self.db.skip_hashes || self.db.hashes[x.0 as usize] == self.db.hashes[y.0 as usize])
+                && self.same_argument(x, y)?)
+        {
+            return Ok(true);
+        }
         let t = self.infer(x)?;
         self.equal(x, y, t)
     }
