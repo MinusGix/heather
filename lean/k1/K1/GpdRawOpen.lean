@@ -890,4 +890,256 @@ theorem jCases {A x y H m p v T}
   · exact (no t).elim
   · exact ⟨n,fun nv r => no (k nv r)⟩
 
+/-- A nonvariable neutral index can be replaced by any realizer of its
+domain. Compare with a fresh stuck J, then release just that variable.
+The motive need only respect the domain relation on realizers. -/
+private theorem replaceIndex {A M p q n D k R}
+    (a : Decodes n A D) (np : Neutral p) (nv : NoVar p) (qq : D [] q q)
+    (family : ∀ x y, D [] x y → ∃ i S, Decodes i (.App M x) S ∧ Decodes i (.App M y) S)
+    (d : Decodes k (.App M p) R) (mark : Marked R) :
+    ∃ i S, Decodes i (.App M q) S ∧ Marked S := by
+  let j := max M.looseBvars q.looseBvars + 1
+  let z := Expr.J .Nat q (.Var j)
+  have hz : Head z := .j .var
+  have nz : NoVar z := by
+    intro i t
+    have h := whnf_unique (.done hz.stop) t
+    contradiction
+  obtain ⟨_,_,dl,dr⟩ := family p z (neutral a np hz.neutral nv nz)
+  cases unique d dl
+  let r := Expr.J .Nat q (.Refl .Nat .Zero)
+  obtain ⟨i,_,de,dq⟩ := family r q (((stable a).step (x := r) .j).mpr qq)
+  let ρ : Env := fun l => if l = j then .Refl .Nat .Zero else .Var l
+  have fix : ∀ l, l < j → ρ l = .Var l := fun l h => if_neg (Nat.ne_of_lt h)
+  have fm : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  have fq : inst ρ q = q := fixed fix q 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  refine ⟨_,_,dq,mapMarked (k := i) ρ (fix 0 (by unfold j; omega)) dr mark ?_⟩
+  change Decodes _ (.App (inst ρ M) (.J .Nat (inst ρ q) (inst ρ (.Var j)))) _
+  rw [fm,fq,Raw.inst_var,show ρ j = .Refl .Nat .Zero by simp [ρ]]
+  exact de
+
+def LoopNeutral (p : Expr) := Neutral (inst natLoop p)
+
+theorem frozenNeutral {p} (fr : Frozen (erase oneLoop) p) (h : Head p) :
+    LoopNeutral p ∧ LoopNonVar p := by
+  refine ⟨?_,frozenNoVar (natFrozen fr)⟩
+  induction fr with
+  | slot =>
+    rename_i i _ _ _ _ e
+    match i with
+    | 0 => exact (Head.j Head.var).neutral
+    | 1 | 2 | _+3 => contradiction
+  | app _ ih => cases h with | app h => exact (ih h).frame (F := fun t => .App t _) .appFn .app
+  | fst _ ih => cases h with | fst h => exact (ih h).frame (F := Expr.Fst) .fstArg .fst
+  | snd _ ih => cases h with | snd h => exact (ih h).frame (F := Expr.Snd) .sndArg .snd
+  | path _ ih => cases h with | j h => exact (ih h).frame (F := fun t => .J _ _ t) .path .j
+  | target _ ih =>
+    cases h with | nat h => exact (ih h).frame (F := fun t => .ElimNat _ _ _ t) .target .nat
+  | packed | inner => cases h
+
+private theorem replaceFiber {A B p q n D} {F : Expr → Tree}
+    (a : Decodes n (inst natLoop A) D)
+    (i : ∀ x, D [] x x → Decodes n ((inst natLoop B 1).subst [x]) (F x))
+    (e : ∀ x y, D [] x y → F x = F y)
+    (np : LoopNeutral p) (nv : LoopNonVar p) (qt : HasType bare loops.raw q A)
+    (test : LoopTest (B.subst [p])) : LoopTest (B.subst [q]) := by
+  obtain ⟨_,t⟩ := fundamental qt 1
+  obtain ⟨_,u,_,qq⟩ := t natFits
+  cases unique a u
+  obtain ⟨k,R,d,m⟩ := test
+  rw [Raw.inst_subst, ← Raw.inst_body] at d
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  have fam : ∀ x y, D [] x y → ∃ l S, Decodes l (.App M x) S ∧ Decodes l (.App M y) S := by
+    intro x y xy
+    refine ⟨n,_,.step .beta (i x ((stable a).leftSelf xy)),.step .beta ?_⟩
+    rw [e x y xy]
+    exact i y ((stable a).leftSelf ((stable a).symm xy))
+  obtain ⟨l,_,b,h⟩ := replaceIndex a np nv qq fam (.step .beta d) m
+  refine ⟨l,_,?_,h⟩
+  rw [Raw.inst_subst, ← Raw.inst_body]
+  exact (Code.after .beta).mp b
+
+theorem replaceApp {f A B p q} (ft : HasType bare loops.raw f (.Pi A B))
+    (np : LoopNeutral p) (nv : LoopNonVar p) (qt : HasType bare loops.raw q A)
+    (test : LoopTest (B.subst [p])) : LoopTest (B.subst [q]) := by
+  obtain ⟨_,t⟩ := fundamental ft 1
+  obtain ⟨_,u,_⟩ := t natFits
+  change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at u
+  cases u with
+  | dark h => cases h
+  | step s => cases s
+  | pi a i e => exact replaceFiber a i e np nv qt test
+
+theorem replaceSnd {A B p q} (pt : HasType bare loops.raw p (.Sigma A B))
+    (np : LoopNeutral p) (qt : HasType bare loops.raw q (.Sigma A B))
+    (test : LoopTest (B.subst [.Fst p])) : LoopTest (B.subst [.Fst q]) := by
+  obtain ⟨_,t⟩ := fundamental pt 1
+  obtain ⟨_,u,_⟩ := t natFits
+  change Decodes _ (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at u
+  cases u with
+  | dark h => cases h
+  | step s => cases s
+  | sigma a i e =>
+    exact replaceFiber (p := .Fst p) (q := .Fst q) a i e (np.frame (F := Expr.Fst) .fstArg .fst)
+      (np.noVarFrame (F := Expr.Fst) .fstArg .fst (by intros; intro eq; cases eq))
+      (.direct (.fst qt)) test
+
+theorem replacePath {A x y H m p q v}
+    (qt : HasType bare loops.raw q (.Id A x y))
+    (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (np : LoopNeutral p) (nv : LoopNonVar p)
+    (test : LoopTest (.App (.App m y) p)) : LoopTest (.App (.App m y) q) := by
+  obtain ⟨n,t⟩ := fundamental qt 1
+  obtain ⟨_,a,_,qq⟩ := t natFits
+  obtain ⟨_,_,d,h⟩ := test
+  apply replaceIndex (M := .App (inst natLoop m) (inst natLoop y)) a np nv qq _ d h
+  intro l r z
+  exact ⟨_,universe_iff.mp (motive (n := n) (y := inst natLoop y) (z := inst natLoop y)
+    (p := l) (q := r) j (fundamental mt) natFits ⟨_,a,a,z⟩)⟩
+
+/-- At a binder application the matching lambda body already lives in
+the loop context. Conversion of the function changes its codomain, so
+compare both fibers at the distinguished slot. -/
+theorem freshLamTest {A G b B} (ctx : loops.raw = A :: G)
+    (ft : HasType bare G (.Lam A b) (.Pi A B)) (test : LoopTest B) :
+    ∃ E, HasType bare loops.raw b E ∧ LoopTest E := by
+  obtain ⟨_,t,c⟩ := ft.invert
+  cases t with
+  | @lam _ _ _ _ E _ bt =>
+    refine ⟨E,ctx.symm ▸ bt,?_⟩
+    rcases c with eq|⟨_,conv⟩
+    · cases eq; exact test
+    let ρ := push (.Var 1) (push .Nat openLoop)
+    change Expr.Id (.Var 1) (.Var 0) (.Var 0) :: points.raw = A :: G at ctx
+    injection ctx with ha hg
+    subst G
+    have tail : Fits 1 points.raw ρ ρ := .cons (.cons .nil
+      ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+      ⟨_,.nat,.nat,unknownSelf⟩
+    have arg : At 1 (inst ρ A) (inst ρ A) (.Var 0) (.Var 0) := by
+      rw [← ha]
+      exact ⟨_,.id .nat unknownSelf unknownSelf,.id .nat unknownSelf unknownSelf,slotZero⟩
+    obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv conv).agree tail)
+    change Decodes _ (.Pi (inst ρ A) (inst ρ E 1)) _ at l
+    change Decodes _ (.Pi (inst ρ A) (inst ρ B 1)) _ at r
+    cases l with
+    | dark h => cases h
+    | step s => cases s
+    | pi d i _ =>
+      generalize eq : fnTree _ _ = R at r
+      cases r with
+      | dark h => cases h
+      | step s => cases s
+      | pi _ j _ =>
+        cases domain eq
+        obtain ⟨_,a,_,z⟩ := arg
+        cases unique d a
+        have left := i _ z
+        have right := j _ z
+        rw [Raw.inst_body, fiber eq z] at left
+        rw [Raw.inst_body] at right
+        obtain ⟨_,_,w,m⟩ := test
+        cases unique right w
+        exact ⟨_,_,left,m⟩
+
+def prefixNat : Nat → Expr → Expr
+  | 0, x => x
+  | n+1, x => .Succ (prefixNat n x)
+
+private theorem prefixInst (ρ : Env) (n : Nat) (x : Expr) :
+    inst ρ (prefixNat n x) = prefixNat n (inst ρ x) := by
+  induction n with
+  | zero => rfl
+  | succ n ih => exact congrArg Expr.Succ ih
+
+private theorem prefixNumber (i : Num) :
+    ∃ n, Number (prefixNat n .Zero) i ∨ ∀ j, Number (prefixNat n (.Var j)) i := by
+  induction i with
+  | base => exact ⟨0,.inl .zero⟩
+  | unknown => exact ⟨0,.inr fun _ => .dark .var⟩
+  | next _ ih =>
+    obtain ⟨n,h|h⟩ := ih
+    · exact ⟨n+1,.inl (.succ h)⟩
+    · exact ⟨n+1,.inr fun j => .succ (h j)⟩
+
+private theorem prefixTest {m p v}
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (u : LoopSuccessor p) (test : LoopTest (.App m p)) :
+    ∃ n, LoopTest (.App m (.Succ (prefixNat n .Zero))) := by
+  obtain ⟨i,l⟩ := u
+  obtain ⟨_,_,dc,mark⟩ := test
+  let M := inst natLoop m
+  have fam {x y} (r : numbers x y) : universeRel (rank v) (.App M x) (.App M y) := by
+    have eq := (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
+      ⟨_,.nat,.nat,r⟩)
+    rwa [Raw.inst_fresh,Raw.inst_fresh] at eq
+  obtain ⟨n,h⟩ := prefixNumber i
+  refine ⟨n,?_⟩
+  unfold LoopTest
+  change ∃ k R, Decodes k (.App M (.Succ (inst natLoop (prefixNat n .Zero)))) R ∧ Marked R
+  rw [prefixInst]
+  rcases h with h|h
+  · obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,.succ h⟩)
+    cases unique dc dl
+    exact ⟨_,_,dr,mark⟩
+  let j := M.looseBvars + 1
+  obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,.succ (h j)⟩)
+  cases unique dc dl
+  let ρ : Env := fun k => if k = j then .Zero else .Var k
+  have fix : ∀ k, k < j → ρ k = .Var k := fun k h => if_neg (Nat.ne_of_lt h)
+  have fm : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  have num (k) : Number (prefixNat k .Zero) (numeral k) := by
+    induction k with
+    | zero => exact .zero
+    | succ _ ih => exact .succ ih
+  obtain ⟨_,db,_⟩ := universe_iff.mp (fam ⟨_,.succ (num n),.succ (num n)⟩)
+  refine ⟨_,_,db,mapMarked (k := rank v) ρ (fix 0 (by unfold j; omega)) dr mark ?_⟩
+  change Decodes _ (.App (inst ρ M) (.Succ (inst ρ (prefixNat n (.Var j))))) _
+  rw [fm,prefixInst,Raw.inst_var,show ρ j = .Zero by simp [ρ]]
+  exact db
+
+private theorem applyNatStep {m s a t}
+    (st : HasType bare loops.raw s (natStep m)) (at' : HasType bare loops.raw a .Nat)
+    (ht : HasType bare loops.raw t (.App m a)) :
+    HasType bare loops.raw (.App (.App s a) t) (.App m (.Succ a)) := by
+  let Q := Expr.App (m.shift 2 0) (.Succ (.Var 1))
+  let P := Expr.Pi (fresh m) Q
+  have w : HasType bare loops.raw (.App s a) (P.subst [a]) := .direct (.app st at')
+  rw [← inst_openLoop P 1, Raw.inst_body] at w
+  have e : inst (push a openLoop) P = .Pi (.App m a) (inst (push a openLoop) Q 1) := by
+    change Expr.Pi (inst _ (fresh m)) _ = _
+    rw [Raw.inst_fresh,inst_openLoop]
+    rfl
+  rw [e] at w
+  have out := HasType.direct (Direct.app w ht)
+  rw [Raw.inst_body] at out
+  have eq : inst (push t (push a openLoop)) Q = .App m (.Succ a) := by
+    change Expr.App (inst _ (m.shift 2 0)) (.Succ (inst _ (.Var 1))) = _
+    rw [Raw.inst_shift,Raw.inst_var]
+    exact congrArg (fun f => Expr.App f (.Succ a)) (inst_openLoop m)
+  rwa [eq] at out
+
+def iterateNat (s b : Expr) : Nat → Expr
+  | 0 => b
+  | n+1 => .App (.App s (prefixNat n .Zero)) (iterateNat s b n)
+
+/-- Unroll the observed successor prefix. An unknown tail is replaced
+by zero through a fresh variable, without reducing the original target. -/
+theorem unrollSuccessor {m b s p T}
+    (h : HasType bare loops.raw (.ElimNat m b s p) T) (d : LoopTest T)
+    (u : LoopSuccessor p) :
+    ∃ n, HasType bare loops.raw (iterateNat s b (n+1)) (.App m (.Succ (prefixNat n .Zero))) ∧
+      LoopTest (.App m (.Succ (prefixNat n .Zero))) := by
+  obtain ⟨_,t,c⟩ := h.invert
+  cases t with
+  | elimNat mt bt st _ =>
+    obtain ⟨n,test⟩ := prefixTest mt u (directTest c d)
+    have go (k) : HasType bare loops.raw (prefixNat k .Zero) .Nat ∧
+        HasType bare loops.raw (iterateNat s b k) (.App m (prefixNat k .Zero)) := by
+      induction k with
+      | zero => exact ⟨.direct .zero,bt⟩
+      | succ k ih => exact ⟨.direct (.succ ih.1),applyNatStep st ih.1 ih.2⟩
+    exact ⟨n,(go (n+1)).2,test⟩
+
 end K1.GpdRaw

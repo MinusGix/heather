@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 785 explicitly named public theorems.
+use only Lean and Std. The audit lists all 795 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -98,12 +98,13 @@ remaining condition along the computation after erasing the loop.
 that computation on their own.
 [Descent through forcing frames](#descent-through-forcing-frames) reduces
 the conditional exclusion to a minimal tested term satisfying `Critical`.
-It rules out both pair projection redexes and identifies where typing
-must fail along a frozen spine.
+It rules out every outer Nat elimination, both pair projection redexes
+and binder applications of matching lambdas. For a frozen term, the
+immediate input must lose its required typing on release.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 785 public theorems are checked without admitted proofs or project axioms.
+All 795 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -111,11 +112,18 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 674 | 235 | 13 | 134 | 89 | 130 | 19 |
+| `propext`, `Quot.sound` | 684 | 235 | 13 | 134 | 89 | 140 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 785 | 296 | 26 | 135 | 90 | 130 | 23 |
+| Total | 795 | 296 | 26 | 135 | 90 | 140 | 23 |
 
-The 785-theorem audit adds ten public GpdRaw theorems, including the
+The 795-theorem audit adds ten public GpdRaw theorems on Nat descent,
+neutral replacement and frozen inputs. All ten use exactly `propext`
+and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
+All 9,762 declarations in 43 modules passed the check for admitted proofs.
+The kernel-safe audit found zero project axioms. None of the 6,468
+declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
+
+The 785-theorem audit added ten public GpdRaw theorems, including the
 previously private `directTest`. All ten use exactly `propext` and
 `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
 All 9,601 declarations in 43 modules passed the check for admitted
@@ -2399,8 +2407,9 @@ final release. The following argument uses a different descent measure.
 
 ### Descent through forcing frames
 
-`K1.GpdRaw.testedDescent` uses the size of the typed term. Its consequence
-in `GpdRawRelease` is conditional.
+`K1.GpdRaw.testedDescent` orders typed terms first by the maximum
+nesting depth of Nat eliminators (`natDepth`), then by `sizeOf`.
+Its consequence in `GpdRawRelease` is conditional.
 
 ```lean
 theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
@@ -2409,7 +2418,9 @@ theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
 ```
 
 The induction hypothesis `MinimalTest f` excludes every smaller typed
-term at **any** type passing `LoopTest`. This allows descent into a branch
+term at **any** type passing `LoopTest`. A decrease in depth permits an
+arbitrary increase in size. At equal depth the size must strictly decrease.
+This allows descent into a branch
 even when the erased computation selects a different branch. To restart
 the computation, `inert_progress` permits a slot containing the type Nat.
 Substituting Nat and variables cannot create a weak-head contraction.
@@ -2448,25 +2459,57 @@ input typing has unrelated endpoints.
 **Ordinary steps.** `Obstruction.critical` gives the following restrictions
 on a minimal tested term, including when its first step is ordinary.
 
+Here a **smaller input** means strictly smaller in size with no increase
+in Nat depth (`LeastInput`). This comparison survives rebuilding the outer
+frame, even when a sibling determines the maximum depth.
+
 | Outer form | What remains possible |
 | --- | --- |
-| `App` | For ordinary application, no smaller function has the demanded Pi type. Binder application (`freshApp`) remains separate. |
+| `App` | No smaller function has the demanded Pi type. For a nonvariable neutral argument, no smaller argument has its domain type either. |
+| `freshApp` | The function cannot be a lambda whose annotation is the newest domain. |
 | `Fst` | The input cannot be a pair. No smaller term has the demanded Sigma type. |
-| `Snd` | The input cannot be a pair. A smaller term at the demanded Sigma type must fail the test on its new fiber. |
-| `J` | The path is neutral under the loop substitution. A nonvariable head requires unrelated endpoints. The input identity itself cannot pass the test. |
-| `ElimNat` | The target denotes a successor in the open interpretation. Its predecessor may be unknown. |
+| `Snd` | The input cannot be a pair. For a neutral input, no smaller term has the demanded Sigma type. Otherwise a smaller typed replacement must fail the new fiber test. |
+| `J` | The path is neutral and its identity type fails the test. For a nonvariable head the endpoints are unrelated and no smaller path has the demanded identity type. |
+
+**Nat elimination.** `noMinimalNat` excludes every outer `ElimNat`.
+Zero and unknown targets already permit descent to the base case.
+For a successor, `unrollSuccessor` counts the observed successors. If
+the tail is unknown, the motive at that prefix over a fresh variable
+has the same decoding as at the original target. Substituting zero for
+the fresh variable preserves the two marked heads. This gives a tested
+motive at a concrete numeral in both cases.
+
+Starting with the typed base, `iterateNat` applies the typed step branch
+to each predecessor and the previous result. The two applications use
+the actual substitutions in `natStep`. This can duplicate the branch
+many times, but the maximum Nat depth is bounded by that of the two
+branches, strictly below the original eliminator.
+
+**Dependent frames.** `replaceApp`, `replaceSnd` and `replacePath` use
+one substitution argument. At any decoded domain, a nonvariable neutral
+index is related to a stuck J with a fresh path variable and the desired
+replacement as its branch. The family therefore has the same decoding
+at both indices. Releasing the fresh variable preserves the marked heads
+and gives the test at the replacement. For `Snd`, taking the first
+projection of a neutral yields the required nonvariable index. For `J`,
+the argument keeps the endpoint fixed, so it works even for unrelated
+endpoints.
+
+For `freshApp`, `freshLamTest` compares the two Pi fibers at slot zero
+through the function's final conversion. When the annotation matches,
+the lambda body is already typed in the loop context and passes the test.
 
 `pairTests` handles conversion of both the pair annotation and the type
 used by the projection. For the second projection, stability under the
 first projection step identifies the fiber at `Fst (Pair P a b)` with
 the fiber at `a`. Thus a projection redex gives a strictly smaller typed
-component passing the test. Similarly, `testedNat` transfers the test to
-the base case for zero and unknown targets, and `jCases` rules out paths
+component passing the test. The lemma `jCases` rules out paths
 computing to reflexivity. The direct result types of `ElimSquash` and
 `UnsquashEmpty` cannot pass the test even after conversion.
 
 **Frozen frames.** Every release strictly decreases size
-(`Release.smaller`). If its result had the original tested type, minimality
+(`Release.smaller`) and never increases Nat depth (`Release.depth`).
+If its result had the original tested type, minimality
 would give a contradiction. `Obstruction.boundary` follows this failure
 of typing through any sequence of applications and first projections,
 reusing each final conversion. At the slot, the typed branch cannot have
@@ -2474,6 +2517,14 @@ the demanded type. At the first dependent frame (`Snd`, `J` or
 `ElimNat`), if the released input has the required type, the new result
 type must fail `TypeMatch` against the parent's demand. The original
 match and the typed input spine are recorded in `ReleaseBoundary`.
+
+`Obstruction.frozenFailure` strengthens this conclusion at the outermost
+frame. In each of `App`, `Fst`, `Snd` and `J`, the immediate input is
+minimal at the exact type demanded by the frame. Its release must fail
+that typing, and `InputFailure` supplies a second `ReleaseBoundary` for
+the input itself. In particular, a mismatch of the dependent result type
+alone cannot explain a frozen outer `Snd` or `J`. Deeper dependent frames
+can still have such a mismatch.
 
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
@@ -2483,12 +2534,16 @@ match and the typed input spine are recorded in `ReleaseBoundary`.
   (∀ g, Release f g → ReleaseBoundary f g T) → False
 ```
 
-For an ordinary step the release premise is vacuous because a frozen
-term cannot step. In particular, beta substitution can increase size,
-and `loop_step` gives no typing derivation for the reduct. For a frozen
-term the remaining problem is to transfer the test across a change of
-branch type or a dependent result type, including J with unrelated
-endpoints. The evidence above does not yet prove `no_last_release`.
+`exclude_of_no_input_failure` separates this into ordinary steps and
+frozen frames with `FrozenFailure`. Ordinary beta substitution can increase
+size and `loop_step` supplies no typing derivation for the reduct.
+For frozen frames the remaining problem includes a branch with a
+different type at the loop slot. The replacement lemmas require a
+typed replacement at the demanded input type. They cannot supply that
+typing. One next step is to transfer the outer test across a change of
+the input type at the slot, starting with the first projection of a
+slot J whose branch has a different Sigma type. Neither `no_last_release` nor unconditional full-K1 exclusion
+follows yet.
 
 ### Remaining work on independence
 
