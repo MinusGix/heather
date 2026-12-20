@@ -109,6 +109,51 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
             "== True { valid }",
             "== True { sym(True, check(s, k), sym(check(s, k), True, valid)) }",
         ),
+        (
+            "support",
+            "Zero => Refl(), Succ(k) with (ih) => ih",
+            "Zero => sym(True, True, Refl()), Succ(k) with (ih) => ih",
+        ),
+        (
+            "entry",
+            "conflict(same(a, b), e,",
+            "conflict(same(a, b), sym(False, same(a, b), sym(same(a, b), False, e)),",
+        ),
+        (
+            "list",
+            "len(Nil<A>) == 0 { Refl() }",
+            "len(Nil<A>) == 0 { sym(0, 0, Refl()) }",
+        ),
+        (
+            "bitset",
+            "count_lt(s, 0) == 0 { Refl() }",
+            "count_lt(s, 0) == 0 { sym(0, 0, Refl()) }",
+        ),
+        (
+            "sorted_vec",
+            "vec_len(vec_empty()) == 0 { Refl() }",
+            "vec_len(vec_empty()) == 0 { sym(0, 0, Refl()) }",
+        ),
+        (
+            "ring_buffer",
+            "ring_len(ring_new(v, c)) == 0 { Refl() }",
+            "ring_len(ring_new(v, c)) == 0 { sym(0, 0, Refl()) }",
+        ),
+        (
+            "slot_map",
+            "slot_len(slot_empty<A>()) == 0 { Refl() }",
+            "slot_len(slot_empty<A>()) == 0 { sym(0, 0, Refl()) }",
+        ),
+        (
+            "swiss_table",
+            "swiss_len(swiss_with_log_groups(m)) == 0 { Refl() }",
+            "swiss_len(swiss_with_log_groups(m)) == 0 { sym(0, 0, Refl()) }",
+        ),
+        (
+            "fintype_card",
+            "product_length(d.elems, e.elems)",
+            "sym(product_size(card(d), card(e)), card(finite_pair(d, e)), sym(card(finite_pair(d, e)), product_size(card(d), card(e)), product_length(d.elems, e.elems)))",
+        ),
     ] {
         let path = dir.join(format!("{name}.hthr"));
         let src = fs::read_to_string(&path).unwrap();

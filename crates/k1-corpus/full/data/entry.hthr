@@ -1,3 +1,5 @@
+import swiss_table;
+import slot_map;
 import store_copy;
 import data;
 import store_graph;
@@ -64,3 +66,20 @@ fn agreement() -> Bool {
     agree(finite_bool(), MkDecEq(same, same_sound, true_equal),
         |b: Bool| choose(b, 1, 0), |b: Bool| choose(neg(b), 0, 1))
 }
+
+fn list_reverse() -> Bool { same(head_or(rev_fast(Cons(1, Cons(2, Nil))), 0), 2) }
+fn duplicate_image() -> Bool {
+    present(finite_collision(finite_bool(), MkDecEq(same, same_sound, true_equal), |b: Bool| 1))
+}
+fn bit_count() -> Bool { same(count_lt(bit_remove(bit_insert(bit_insert(bit_empty(), 2), 4), 2), 6), 1) }
+fn vector_search() -> Bool { vec_has(vec_remove(vec_insert(vec_insert(vec_empty(), 4), 1), 1), 4) }
+fn ring_read() -> Bool { same(ring_push_back(ring_new(0, 2), 7, small_zero(1)).read(0), 7) }
+fn slot_reuse() -> Bool {
+    same(slot_alloc(slot_remove(slot_alloc(slot_empty<Nat>(), 5).fst, MkSlotKey(0, 0)), 6).snd.generation, 1)
+}
+fn table_sample() -> SwissTable {
+    swiss_set(swiss_with_log_groups(0), 2, 3,
+        Inr<SwissHas(swiss_with_log_groups(0), 2), 0 < 7>(small_zero(6)))
+}
+fn table_set() -> Bool { same(lookup_option_payload(0, table_sample().view(2)), 3) }
+fn table_delete() -> Bool { swiss_has(swiss_remove(table_sample(), 2), 2) }
