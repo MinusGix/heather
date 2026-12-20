@@ -19,6 +19,7 @@ pub(super) struct Order {
     start: u32,
     pub laws: NatOrder,
     pub ops: [u32; 4],
+    pub ring: std::sync::OnceLock<Vec<k::Expr>>,
 }
 
 impl From<k::Error> for Box<Error> {
@@ -31,6 +32,12 @@ impl From<k::Error> for Box<Error> {
 }
 
 impl Module {
+    /// Import replay must preserve tactic dispatch, including inline calls
+    /// which can select a different arithmetic signature for the whole root.
+    pub fn uses_tactics(ast: &s::Ast<'_>, span: Span) -> bool {
+        requested(ast, span, false).0
+    }
+
     pub(super) fn operations(&self) -> Option<[u32; 4]> {
         let state = self.tactics.as_ref()?;
         if !state.use_order && let Some(l) = &state.omega {
@@ -111,7 +118,7 @@ impl Module {
                     laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
                     .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
                 state.pending.extend(block);
-                state.order = Some(Order { start, laws, ops: [add?,mul?,le?,lt?] });
+                state.order = Some(Order { start, laws, ring: Default::default(), ops: [add?,mul?,le?,lt?] });
             }
             Ok(())
         })();
@@ -256,7 +263,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                         match name {
                             "omega" => requested.0 = true,
                             "rw_then" | "rewrite" => rewrite = true,
-                            "calc" | "linarith_chain" => requested.1 = true,
+                            "calc" | "linarith_chain" | "linarith" | "ring" => requested.1 = true,
                             _ => {}
                         }
                     }
@@ -274,7 +281,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                 match name {
                     "omega" => requested.0 = true,
                     "rw_then" | "rewrite" => rewrite = true,
-                    "calc" | "linarith_chain" => requested.1 = true,
+                    "calc" | "linarith_chain" | "linarith" | "ring" => requested.1 = true,
                     _ => {}
                 }
             }
@@ -286,4 +293,29 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     // on a failed first pass when neither producer has supplied it.
     if cold && rewrite && !requested.0 { requested.1 = true }
     (by, requested.0, requested.1)
+}
+
+// Only translate a computational predecessor. In particular, a declaration
+// called pred supplies no evidence that it computes truncated subtraction.
+pub(super) fn predecessors(t: &k::Expr, env: &k::Env, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
+    use k::Node::*;
+    let is_pred = |f: &k::Expr| {
+        let Const(id, ls) = &**f else { return false };
+        let Ok(entry) = env.decl(*id) else { return false };
+        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
+            if matches!(&**body, Lam(_, b) if matches!(**b, ElimNat(..)))) { return false }
+        let sub = heather_k1_omega::nat_sub(Var(0).expr(), NatLit(1).expr());
+        env.def_eq(0, f, &Lam(Nat.expr(), sub).expr(), 10_000).unwrap_or(false)
+    };
+    fuel.tick()?;
+    fuel.enter()?;
+    let t = match &**t {
+        App(f, x) if is_pred(f) =>
+            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
+        App(..) | Id(..) | Succ(_) | Pi(..) =>
+            t.map(fuel, |f, x, _| predecessors(x, env, f), |_, l| Ok(l.clone()))?.expr(),
+        _ => t.clone(),
+    };
+    fuel.leave();
+    Ok(t)
 }

@@ -1,0 +1,40 @@
+fn add(x,y: Nat) -> Nat { match x { Zero => y, Succ(k) with (ih) => Succ(ih) } }
+fn mul(x,y: Nat) -> Nat { match x { Zero => 0, Succ(k) with (ih) => add(y,ih) } }
+theorem azStep(k: Nat, ih: add(k,0) == k): Succ(add(k,0)) == Succ(k) = by rw(ih);
+theorem az(x: Nat): add(x,0) == x {
+    match x { Zero => Refl(), Succ(k) with (ih) => azStep(k,ih) }
+}
+theorem za(x: Nat): add(0,x) == x = Refl();
+theorem nextStep(k,y: Nat, ih: add(k,Succ(y)) == Succ(add(k,y))): Succ(add(k,Succ(y))) == Succ(Succ(add(k,y))) = by rw(ih);
+theorem next(x,y: Nat): add(x,Succ(y)) == Succ(add(x,y)) {
+    match x { Zero => Refl(), Succ(k) with (ih) => nextStep(k,y,ih) }
+}
+theorem aaStep(k,y,z: Nat, ih: add(add(k,y),z) == add(k,add(y,z))): Succ(add(add(k,y),z)) == Succ(add(k,add(y,z))) = by rw(ih);
+theorem aa(x,y,z: Nat): add(add(x,y),z) == add(x,add(y,z)) {
+    match x { Zero => Refl(), Succ(k) with (ih) => aaStep(k,y,z,ih) }
+}
+theorem acStep(k,y: Nat, ih: add(k,y) == add(y,k)): Succ(add(k,y)) == add(y,Succ(k)) = by rw(next(y,k),ih);
+theorem ac(x,y: Nat): add(x,y) == add(y,x) {
+    match x { Zero => by rw(az(y)), Succ(k) with (ih) => acStep(k,y,ih) }
+}
+theorem mz(x: Nat): mul(x,0) == 0 {
+    match x { Zero => Refl(), Succ(k) with (ih) => ih }
+}
+theorem msStep(k,y: Nat, ih: mul(k,Succ(y)) == add(mul(k,y),k)): Succ(add(y,mul(k,Succ(y)))) == add(add(y,mul(k,y)),Succ(k)) = by rw(next(add(y,mul(k,y)),k),aa(y,mul(k,y),k),ih);
+theorem ms(x,y: Nat): mul(x,Succ(y)) == add(mul(x,y),x) {
+    match x { Zero => Refl(), Succ(k) with (ih) => msStep(k,y,ih) }
+}
+theorem rightStep(k,y,z: Nat, ih: mul(add(k,y),z) == add(mul(k,z),mul(y,z))): add(z,mul(add(k,y),z)) == add(add(z,mul(k,z)),mul(y,z)) = by rw(aa(z,mul(k,z),mul(y,z)),ih);
+theorem right(x,y,z: Nat): mul(add(x,y),z) == add(mul(x,z),mul(y,z)) {
+    match x { Zero => Refl(), Succ(k) with (ih) => rightStep(k,y,z,ih) }
+}
+theorem maStep(k,y,z: Nat, ih: mul(mul(k,y),z) == mul(k,mul(y,z))): mul(add(y,mul(k,y)),z) == add(mul(y,z),mul(k,mul(y,z))) = by rw(right(y,mul(k,y),z),ih);
+theorem ma(x,y,z: Nat): mul(mul(x,y),z) == mul(x,mul(y,z)) {
+    match x { Zero => Refl(), Succ(k) with (ih) => maStep(k,y,z,ih) }
+}
+theorem mcStep(k,y: Nat, ih: mul(k,y) == mul(y,k)): add(y,mul(k,y)) == mul(y,Succ(k)) = by rw(ms(y,k),ac(mul(y,k),y),ih);
+theorem mc(x,y: Nat): mul(x,y) == mul(y,x) {
+    match x { Zero => by rw(mz(y)), Succ(k) with (ih) => mcStep(k,y,ih) }
+}
+theorem dist(x,y,z: Nat): mul(x,add(y,z)) == add(mul(x,y),mul(x,z)) =
+    by rw(mc(x,add(y,z)),right(y,z,x),mc(y,x),mc(z,x));

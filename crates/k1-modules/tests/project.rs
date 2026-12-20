@@ -1005,3 +1005,22 @@ fn namespace_generator_resolves_parent_scope() {
     assert!(b.modules["proof"].id("proof", "A::P::ext").is_some());
     checked(&run(), &[]);
 }
+
+#[test]
+fn inline_arithmetic_and_specialized_universes_replay() {
+    let cache = Cache::new();
+    let sources = [
+        ("a", "theorem commute(x,y: Nat): x * y == y * x = ring();
+               axiom small(T: Sort, x: T): x == x;
+               theorem mixed<A,B>(x: A,y: B): x == x = small(A,x);
+               theorem weak(x,y: Nat,h: x <= y): x <= y = linarith();"),
+        ("b", "import a; theorem ok: 1 == 1 = mixed(1,2);"),
+    ];
+    for expected in [&["a","b"][..], &[]] {
+        let project = build(&cache.0, &sources).unwrap();
+        checked(&project, expected);
+        let mixed = project.modules["a"].declarations().iter().find(|d| d.name == "mixed").unwrap();
+        assert_eq!(mixed.univ_params, 1);
+        project.verify_project_k1(100_000_000).unwrap();
+    }
+}
