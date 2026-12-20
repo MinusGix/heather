@@ -202,7 +202,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let mut names = vec![self.name()?];
         while self.kind() == Scope && self.ast[TokId(self.pos.0+1)].kind != Lt {
             self.bump();
-            names.push(self.name()?);
+            names.push(if self.kind() == Inductive { self.symbol() } else { self.name()? });
         }
         Ok(names)
     }
@@ -226,7 +226,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 else if self.eat(Mut) { Mode::Mut }
                 else { Mode::Explicit };
             let binder = |p: &mut Self| {
-                if close == Pipe && p.kind() == Hole { Ok(p.symbol()) } else { p.name() }
+                if !header && p.kind() == Hole { Ok(p.symbol()) } else { p.name() }
             };
             let first = binder(self)?;
             let mut rest = Vec::new();
@@ -300,8 +300,20 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let item = match self.kind() {
             Import if !public && imports => {
                 self.bump();
-                let path = self.path()?;
+                let mut path = vec![self.name()?];
+                let mut selection = None;
+                while self.eat(Scope) {
+                    if self.eat(LBrace) {
+                        if self.kind() == RBrace { return self.error("imported name"); }
+                        selection = Some(self.list(RBrace, Self::name)?);
+                        break;
+                    }
+                    path.push(self.name()?);
+                }
                 self.need(Semi, ";")?;
+                if let Some(names) = selection {
+                    self.ast.selections.push((DeclId(self.ast.decls.len() as u32), names));
+                }
                 Item::Import(path)
             }
             Namespace => {
@@ -329,7 +341,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             Fn | Theorem | Axiom | Inductive | Coinductive | Struct => {
                 let head = self.bump().kind;
-                let name = self.name()?;
+                let name = if head == Fn && self.kind() == Inductive { self.symbol() } else { self.name()? };
                 if self.kind() == Scope {
                     return self.error("a plain declaration name (qualify references and modules with `::`)");
                 }
@@ -454,7 +466,7 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { Value, Type, Fields, Bound, Goal, Binding }
+enum Context { Statement, Value, Type, Fields, Bound, Goal, Binding }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Guard residual recursion through control forms, blocks and patterns.
@@ -488,6 +500,21 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             _ => {}
         }
         let rest = &self.ast.tokens[self.pos.0 as usize + 1..];
+        if context == Context::Statement {
+            // Assignment requires a semicolon. An unterminated block tail
+            // can instead be a proposition, including a chain of arrows.
+            let mut depth = 0usize;
+            for t in rest {
+                match t.kind {
+                    LBrace | LParen | LBracket => depth += 1,
+                    RBrace if depth == 0 => return true,
+                    RBrace | RParen | RBracket => depth = depth.saturating_sub(1),
+                    Semi | Fn | Axiom | Theorem | Namespace if depth == 0 => break,
+                    _ => {}
+                }
+            }
+            return false;
+        }
         let goal = context == Context::Goal;
         if !goal && rest[0].kind == LBrace { return false; }
         let mut depth = 0usize;
@@ -495,7 +522,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         // Skip its bodies before looking for a separate proof delimiter.
         let mut pending = usize::from(rest[0].kind == LBrace);
         let mut braces = 0usize;
+        let mut through = 0;
+        let mut window = 0;
+        let mut scoped = 0usize;
         for (i, t) in rest.iter().enumerate() {
+            if i < through { continue; }
             match t.kind {
                 Eof | Namespace | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Import => return false,
@@ -504,6 +535,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 _ if braces > 0 => {}
                 LParen | LBracket | LAngle => depth += 1,
                 RParen | RBracket | RAngle => depth = depth.saturating_sub(1),
+                // Explicit applications bypass Option C, including its budget.
+                Lt if depth == 0 && i > 0 && rest[i-1].kind == Scope => scoped += 1,
+                Gt if depth == 0 && scoped > 0 => scoped -= 1,
+                Lt if ANGLES && depth == 0 && i > 0
+                    && matches!(rest[i-1].kind, Ident | RBracket | Inductive | By)
+                    && let Some(end) = Self::angles(rest, i, &mut window) => through = end + 1,
+                Assign | Define if scoped > 0 => {}
                 If if goal => pending += 2,
                 Match | Corec if goal => pending += 1,
                 LBrace if goal && Self::record_fields(&rest[i..]) => braces = 1,
@@ -527,22 +565,22 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         if self.kind() == Scope { return self.ast[TokId(self.pos.0+1)].kind == Lt; }
         ANGLES && matches!(self.ast[lhs].kind, Expr::Path(_) | Expr::Universes(..) |
             Expr::Unary(Unary::Explicit, _) | Expr::Project(..))
-            && self.angles()
+            && Self::angles(&self.ast.tokens, self.pos.0 as usize, &mut self.no_gt_end).is_some()
     }
 
     // Adjacent '<' only. Reject a following operand (a<b>c), and stop
     // after a fixed token budget even for a chain of unmatched openers.
-    fn angles(&mut self) -> bool {
-        let i = self.pos.0 as usize;
-        let ts = &self.ast.tokens;
-        if ts[i-1].span.end != ts[i].span.start { return false; }
+    #[inline]
+    fn angles(ts: &[Token], i: usize, window: &mut usize) -> Option<usize> {
+        let no_gt_end = *window;
+        if ts[i-1].span.end != ts[i].span.start { return None; }
         const BUDGET: usize = 128;
         let end = ts.len().min(i + BUDGET);
         // Monotone token cursor: extend a known '>'-free window only by
         // its new suffix. No parse results or per-position tables.
-        if i < self.no_gt_end && !ts[self.no_gt_end..end].iter().any(|t| t.kind == Gt) {
-            self.no_gt_end = end;
-            return false;
+        if i < no_gt_end && !ts[no_gt_end..end].iter().any(|t| t.kind == Gt) {
+            *window = end;
+            return None;
         }
         // Each delimiter has its own count of possible generic openers.
         // Leaving it discards unmatched '<' comparisons in that expression.
@@ -558,9 +596,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if levels[level].1 == 0 { continue; }
                     levels[level].1 -= 1;
                     if level == 0 && levels[level].1 == 0 {
-                        return !matches!(ts[j+1].kind,
+                        return (!matches!(ts[j+1].kind,
                             Ident | Nat | Str | Sort | Hole | At | Minus | Bang | Not |
-                            Match | If | Corec | By | LAngle);
+                            Match | If | Corec | By | LAngle | Exists)).then_some(j);
                     }
                 }
                 LParen | LBracket | LAngle => {
@@ -576,20 +614,21 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if t.kind == RBracket { brackets -= 1; }
                     level -= 1;
                 }
+                Colon | FatArrow | Pipe if level > 0 => {}
                 Semi if brackets > 0 => {}
                 Ident | Nat | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus |
-                Not | Squash | Assign | Eq | Approx | Concat => {}
-                _ => return false,
+                Not | Squash | Assign | Eq | Approx | Concat | Ge | Le | Ne | And | Or | Iff => {}
+                _ => return None,
             }
         }
-        if !saw_close { self.no_gt_end = end; }
-        false
+        if !saw_close { *window = end; }
+        None
     }
 
     // Inspect only a flat name prefix, never the type or the arrow body.
     fn binder_start(&self, offset: usize) -> bool {
         let mut ts = self.ast.tokens[self.pos.0 as usize + offset..].iter().take(64);
-        while let Some(Token { kind: Ident, .. }) = ts.next() {
+        while let Some(Token { kind: Ident | Hole, .. }) = ts.next() {
             match ts.next().map(|t| t.kind) {
                 Some(Colon) => return true,
                 Some(Comma) => {}
@@ -599,14 +638,21 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         false
     }
 
-    // Keep λ usable as an ordinary identifier, including calls like λ(x).
-    fn lambda_start(&self) -> bool {
-        if &self.source[self.ast[self.pos].span] != "λ" { return false; }
+    fn proof_binders(&self) -> bool {
         match self.ast[TokId(self.pos.0+1)].kind {
-            Ident | Hole => true,
-            LParen => self.binder_start(2),
+            Turnstile => true,
+            Ident | Hole => self.ast.tokens[self.pos.0 as usize+2..].iter().take(62)
+                .find(|t| !matches!(t.kind, Ident | Hole)).is_some_and(|t| t.kind == Turnstile),
             _ => false,
         }
+    }
+
+    // Keep λ usable as an ordinary identifier, including calls like λ(x).
+    fn lambda_start(&self) -> bool {
+        let next = self.ast[TokId(self.pos.0+1)].kind;
+        matches!(next, Ident | Hole | LParen)
+            && &self.source[self.ast[self.pos].span] == "λ"
+            && (next != LParen || self.binder_start(2))
     }
 
     fn lambda_binders(&mut self, params: &mut Vec<Node<Param>>) -> Parsed<()> {
@@ -623,12 +669,30 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     }
 
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
+        // A weaker connective starts another proposition, where '='
+        // can again be equality even after an earlier equation in a goal.
+        let goal = context == Context::Goal;
         let mut angle_depths = Vec::new();
         let mut delimiters = 0usize;
         let mut stack = Vec::new();
         'operand: loop {
             let start = self.start();
             let mut lhs = match self.kind() {
+                Exists => {
+                    let span = self.bump().span;
+                    let name = self.name()?;
+                    self.need(Colon, ": after existential binder")?;
+                    let ty = self.type_expr()?;
+                    let param = self.node(name.span.start, Param {
+                        generic: false, braced: false, mode: Mode::Explicit, name, ty,
+                    });
+                    let head = self.head(span, "Exists");
+                    let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
+                    let f = self.push(start, Expr::Generic(head, vec![arg], false));
+                    self.need(Comma, ", after existential domain")?;
+                    stack.push(Frame::Binder(start, vec![param], Some(f)));
+                    continue;
+                }
                 Minus | Bang => {
                     let op = if self.bump().kind == Minus { Unary::Neg } else { Unary::Not };
                     stack.push(Frame::Prefix(start, op));
@@ -690,6 +754,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     args.push(self.type_expr()?);
                     self.call(start, f, &args)
                 }
+                Ident | Hole if self.proof_binders() => {
+                    let mut params = Vec::new();
+                    self.lambda_binders(&mut params)?;
+                    self.need(Turnstile, "⊢ after proof binders")?;
+                    stack.push(Frame::Binder(start, params, None));
+                    continue;
+                }
                 Ident if self.lambda_start() => {
                     self.bump();
                     let mut params = Vec::new();
@@ -731,6 +802,24 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         lhs = self.push(start, Expr::Call(lhs, args));
                         continue;
                     }
+                    Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.keyword("with") => {
+                        let span = self.ast[TokId(self.pos.0-1)].span;
+                        let f = self.head(span, "RecordUpdate");
+                        self.bump();
+                        if self.kind() == RBrace { return self.error("updated field"); }
+                        let mut args = vec![Node {
+                            span: self.ast[lhs].span, kind: Arg { name: None, value: lhs },
+                        }];
+                        args.extend(self.list(RBrace, |p| {
+                            let at = p.start();
+                            let name = Some(p.name()?);
+                            p.need(Assign, "= after updated field")?;
+                            let value = p.type_expr()?;
+                            Ok(p.node(at, Arg { name, value }))
+                        })?);
+                        lhs = self.push(start, Expr::Call(f, args));
+                        continue;
+                    }
                     Scope | Lt if self.generic_start(lhs) => {
                         let scoped = self.eat(Scope);
                         self.bump();
@@ -755,7 +844,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             stack.push(Frame::Levels(lhs, Vec::new()));
                             continue 'operand;
                         }
-                        if !matches!(self.kind(), Ident | Nat) { return self.error("field"); }
+                        if !matches!(self.kind(), Ident | Nat | By) { return self.error("field"); }
                         let field = self.symbol();
                         lhs = self.push(start, Expr::Project(lhs, field));
                         continue;
@@ -775,12 +864,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     _ => 0,
                 };
                 let k = match self.kind() {
-                    Gt if angle_depths.last() == Some(&delimiters) || context == Context::Bound => Eof,
+                    Lt if context == Context::Binding && delimiters == 0 && self.bind_arrow() => Eof,
+                    Gt if angle_depths.last() == Some(&delimiters) || (context == Context::Bound && delimiters == 0) => Eof,
                     Assign if min > 5 => Assign,
                     Assign if !angle_depths.is_empty() => Eq,
+                    Assign if delimiters > 0 && context == Context::Statement => {
+                        if matches!(stack.last(), Some(Frame::Parens(..))) { Eq } else { Assign }
+                    }
                     Assign if delimiters > 0 && context != Context::Value => Eq,
                     Assign if self.equality(context) => {
                         // A second top-level '=' introduces the legacy proof.
+                        if context == Context::Statement { context = Context::Type; }
                         if matches!(context, Context::Goal | Context::Binding) { context = Context::Value; }
                         Eq
                     }
@@ -800,6 +894,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 if let Some((op, left, right)) = infix(k) && left >= min {
                     self.bump();
+                    if goal && context == Context::Value && left < 5 && delimiters == 0 && angle_depths.is_empty() {
+                        context = Context::Goal;
+                    }
                     stack.push(Frame::Infix(lhs, op, right));
                     continue 'operand;
                 }
@@ -1024,9 +1121,65 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         self.nested(Self::block_body)
     }
 
+    // Keep x<-y as a comparison against a negative operand outside let.
+    fn bind_arrow(&self) -> bool {
+        self.kind() == LeftArrow || (self.kind() == Lt
+            && self.ast[TokId(self.pos.0+1)].kind == Minus
+            && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start)
+    }
+
     fn block_body(&mut self) -> Parsed<ExprId> {
         let open = self.start();
         self.need(LBrace, "{")?;
+        self.statements(open)
+    }
+
+    fn destructure(&mut self, start: u32) -> Parsed<ExprId> {
+        let at = self.start();
+        let close = if self.bump().kind == LParen { RParen } else { RAngle };
+        let fields = self.list(close, |p| {
+            let start = p.start();
+            let kind = if p.eat(Hole) { Pattern::Wild } else { Pattern::Path(vec![p.name()?], None) };
+            let field = PatId(p.ast.patterns.len() as u32);
+            p.ast.patterns.push(p.node(start, kind));
+            Ok(field)
+        })?;
+        if fields.len() < 2 { return self.error("at least two destructured fields"); }
+        let pat = PatId(self.ast.patterns.len() as u32);
+        self.ast.patterns.push(self.node(at, Pattern::Tuple(fields)));
+        if !self.eat(Define) { self.need(Assign, ":= or =")?; }
+        let value = self.expr()?;
+        self.need(Semi, ";")?;
+        let body = self.nested(|p| p.statements(p.start()))?;
+        let arm = self.node(at, Arm { pat, ih: None, body });
+        Ok(self.push(start, Expr::Match(value, Vec::new(), None, vec![arm])))
+    }
+
+    fn sequence(&mut self, start: u32, name: Name, ty: Option<ExprId>) -> Parsed<ExprId> {
+        let arrow = self.bump();
+        if arrow.kind == Lt { self.bump(); }
+        let span = self.node(arrow.span.start, ()).span;
+        let path = vec![self.intern_name(span, "Bind"), self.intern_name(span, "seq")];
+        let f = self.push_node(Node { span, kind: Expr::Path(path) });
+        let value = self.expr()?;
+        self.need(Semi, ";")?;
+        let mut params = Vec::new();
+        if let Some(ty) = ty {
+            let span = Span { start: name.span.start, end: self.ast[ty].span.end };
+            params.push(Node { span, kind: Param {
+                name, ty, generic: false, braced: false, mode: Mode::Explicit,
+            } });
+        } else {
+            self.inferred_param(&mut params, name);
+        }
+        let body = self.nested(|p| p.statements(p.start()))?;
+        let cont = self.push(name.span.start, Expr::Lambda(params, body));
+        Ok(self.call(start, f, &[value, cont]))
+    }
+
+    // A destructuring let or a monadic bind scopes over the remaining
+    // statements. Parse that suffix once, under the normal nesting guard.
+    fn statements(&mut self, open: u32) -> Parsed<ExprId> {
         let mut stmts = Vec::new();
         let mut tail = None;
         while !self.eat(RBrace) {
@@ -1038,11 +1191,19 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let binding = match self.bump().kind {
                         Let | Ident => Binding::Let, Const => Binding::Const, _ => Binding::Var,
                     };
-                    let name = self.name()?;
+                    if k == Let && matches!(self.kind(), LParen | LAngle) {
+                        tail = Some(self.destructure(start)?);
+                        break;
+                    }
+                    let name = if k == Let && self.kind() == Hole { self.symbol() } else { self.name()? };
                     let ty = if self.eat(Colon) {
                         Some(self.nested(|p| p.pratt(Context::Binding))?)
                     } else if k == Ident { return self.error("typed `have` requires `: T`"); }
                     else { None };
+                    if k == Let && self.bind_arrow() {
+                        tail = Some(self.sequence(start, name, ty)?);
+                        break;
+                    }
                     if !self.eat(Define) { self.need(Assign, "`:=` or `=`")?; }
                     let value = self.expr()?;
                     self.need(Semi, ";")?;
@@ -1060,7 +1221,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Stmt::For { iter: self.expr()?, capture: self.capture()?, body: self.block()? }
                 }
                 _ => {
-                    let e = self.expr()?;
+                    let e = self.nested(|p| p.pratt(Context::Statement))?;
                     if self.eat(RBrace) {
                         tail = Some(e);
                         break;

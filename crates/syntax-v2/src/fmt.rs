@@ -102,7 +102,16 @@ impl Printer<'_> {
         if d.public { self.text("pub "); }
         if d.instance { self.text("inst "); }
         match &d.item {
-            Import(path) => { self.text("import "); self.path(path); self.text(";"); }
+            Import(path) => {
+                self.text("import "); self.path(path);
+                if let Ok(i) = self.ast.selections.binary_search_by_key(&id.0, |(key, _)| key.0) {
+                    let names = &self.ast.selections[i].1;
+                    self.text("::{");
+                    self.list(names, ", ", |p, &n| p.name(n));
+                    self.text("}");
+                }
+                self.text(";");
+            }
             Fn(h, ty, body) => {
                 self.header("fn ", h); self.text(" -> "); self.expr(*ty);
                 self.text(" "); self.expr(*body);

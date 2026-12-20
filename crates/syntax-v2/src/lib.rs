@@ -48,6 +48,8 @@ pub struct Ast<'s> {
     /// Declaration parameter defaults as (parameter type, value) pairs.
     /// Each ungrouped parameter has its own type expression ID.
     pub defaults: Vec<(ExprId, ExprId)>,
+    /// Selective imports retain the module path in Item::Import.
+    pub selections: Vec<(DeclId, Vec<Name>)>,
     pub stmts: Vec<Node<Stmt>>,
     pub patterns: Vec<Node<Pattern>>,
 }
