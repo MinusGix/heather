@@ -223,12 +223,20 @@ impl<'a> Machine<'a> {
                 let target = self.eval(target, env)?;
                 self.fold(&target, *first, arms, env)?
             }
+            Iter { base, step, count } if super::predecessor(base, step) => {
+                let Value::Nat(n) = self.eval(count, env)? else {
+                    return Err(Error::InvalidIr);
+                };
+                Value::Nat(n.saturating_sub(1))
+            }
             Iter { base, step, count } => {
                 let mut acc = self.eval(base, env)?;
+                let constant = super::constant_step(step);
                 let step = self.eval(step, env)?;
                 let Value::Nat(n) = self.eval(count, env)? else {
                     return Err(Error::InvalidIr);
                 };
+                let n = if constant { n.min(1) } else { n };
                 for i in 0..n {
                     let f = self.call(step.clone(), Value::Nat(i))?;
                     acc = self.call(f, acc)?;

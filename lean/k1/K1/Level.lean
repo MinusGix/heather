@@ -207,7 +207,7 @@ theorem isLeq_iff_eval {a b : Level} (hb : b.Canonical) :
     let v := fun p => if x.1 = p then b.floor + 1 else 0
     have lower := ((eval_le ..).mp (h v)).2 x hx
     simp only [v, if_true] at lower
-    apply Classical.byContradiction
+    apply Decidable.byContradiction
     intro missing
     have upper : eval v b ≤ b.floor + x.2 := by
       refine (eval_le ..).mpr ⟨by omega, fun y hy => ?_⟩
@@ -228,9 +228,9 @@ private theorem head_le {x y : Nat × Nat} {xs ys : Entries}
     y.1 ≤ x.1 ∧ (x.1 = y.1 → x.2 ≤ y.2) := by
   obtain ⟨z, hz, e, k⟩ := h x (by simp)
   rcases List.mem_cons.mp hz with rfl | hz
-  · omega
+  · exact ⟨Nat.le_of_eq e.symm, fun _ => k⟩
   · have := List.rel_of_pairwise_cons s hz
-    omega
+    constructor <;> omega
 
 private theorem tail_covers {x : Nat × Nat} {xs ys : Entries}
     (s : Sorted (x :: xs)) (h : Covers (x :: xs) (x :: ys)) : Covers xs ys := by
@@ -254,7 +254,8 @@ private theorem covers_antisymm {xs ys : Entries} (sx : Sorted xs) (sy : Sorted 
     | cons y ys =>
       have a := head_le sy h
       have b := head_le sx g
-      have e : x = y := Prod.ext (by omega) (by omega)
+      have key := Nat.le_antisymm b.1 a.1
+      have e : x = y := Prod.ext key (Nat.le_antisymm (a.2 key) (b.2 key.symm))
       subst y
       exact congrArg (x :: ·) (ih (List.pairwise_cons.mp sx).2 (List.pairwise_cons.mp sy).2
         (tail_covers sx h) (tail_covers sy g))

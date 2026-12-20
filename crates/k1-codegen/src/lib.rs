@@ -1,5 +1,5 @@
 //! Experimental, pure, closed K1 programs. This is a strict IR, not
-//! the spec's verified object format. Both engines check every Nat successor.
+//! the spec's verified object format. The default engines check every Nat successor.
 //! An error (including one in a strict, unused argument) is inconclusive.
 //! Direct type applications specialize before erasure. Proof domains disappear
 //! when transports reduce on Refl or sealed order evidence is irrelevant.
@@ -9,11 +9,16 @@
 //! Only projection runs a step. As elsewhere, indices and state are strict.
 //! Execution limits nested frames in both engines. The interpreter also counts
 //! expression traversal, which C inlines. Compilation still expects small terms.
+//!
+//! [emit_lazy_bytes] is an opt-in call-by-need C backend for a subset of this
+//! IR. It checks demanded arithmetic and uses a caller-owned copying heap.
 #![forbid(unsafe_code)]
 
 mod c99;
 pub use c99::exports::{AbiType, C99Module, ExportSpec, emit_c99_module, infer_c_abi};
 mod eval;
+mod lazy;
+pub use lazy::emit_lazy_bytes;
 pub use eval::Value;
 use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, Kind, Node::*};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -699,4 +704,18 @@ fn compact(f: Ir, mask: &[bool]) -> Ir {
         body = Ir::Lam(Box::new(body));
     }
     Ir::Let(Box::new(f), Box::new(body))
+}
+
+// Iterating (i, _) => i from zero is saturating predecessor. Both
+// discarded operands are values, so this also preserves strict faults.
+fn predecessor(base: &Ir, step: &Ir) -> bool {
+    matches!(base, Ir::Nat(0))
+        && matches!(step, Ir::Lam(f) if matches!(&**f, Ir::Lam(x) if **x == Ir::Local(1)))
+}
+
+// A constant nullary constructor step cannot fault or observe the index
+// or accumulator. One iteration suffices for every nonzero count.
+fn constant_step(step: &Ir) -> bool {
+    matches!(step, Ir::Lam(f) if matches!(&**f, Ir::Lam(x)
+        if matches!(&**x, Ir::Pack { fields, .. } if fields.is_empty())))
 }

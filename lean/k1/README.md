@@ -1,24 +1,28 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All fifteen modules
-use only Lean and Std. The audit lists all 365 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All sixteen modules
+use only Lean and Std. The audit lists all 386 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
 { echo 'import K1.Model'
   echo 'import K1.Nominal'
   echo 'import K1.CheckSound'
-  echo 'import K1.GpdInvariant'
+  echo 'import K1.GpdSlot'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot}.lean
 } | lake env lean --stdin
 ```
 
 ## Proof status
 
-All 365 public theorems are checked without admitted proofs or project axioms.
+**Full raw syntax remains open.** For signatures without globals,
+[one finite trace exclusion](#one-slot-in-the-loop-context) would prove
+both ¬K and ¬UIP. The reduction needs no normalization assumption.
+
+All 386 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
@@ -26,11 +30,15 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 39 | 36 | 5 |
 | `Quot.sound` | 21 | 21 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 253 | 189 | 13 |
-| `propext`, `Classical.choice`, `Quot.sound` | 46 | 0 | 0 |
+| `propext`, `Quot.sound` | 278 | 203 | 13 |
+| `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 |
 
-The 249 groupoid theorems include the 25 universe results. None uses
-`Classical.choice`. Of the 22 additions since the 343-theorem audit,
+The 263 groupoid theorems include the 25 universe results. None uses
+`Classical.choice`. The 21 additions since the 365-theorem audit include seven
+newly public level substitution lemmas and fourteen groupoid theorems.
+Decidable list search and explicit order proofs remove choice from
+`isLeq_iff_eval`, `eq_iff_eval`, `Conv.substLevel` and `HasType.substLevel`.
+Of the 22 additions between the 343- and 365-theorem audits,
 `natDiagram_iff` uses only `Quot.sound`. The other 21 use `propext` and
 `Quot.sound`. Of the 19 additions between the 324- and 343-theorem audits,
 `reject_zero` uses no axioms. The other 18, including the newly public
@@ -61,6 +69,7 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
 | K1.Model.ZFSet | `list_nil`, `list_cons`, `listSet_mem_ULevel`, `list_initial` |
 | K1.Model.ZFSet | `w_sup`, `wSet_mem_ULevel`, `w_initial` |
+| K1 | `LevelSubst.ok`, `levels_shift`, `levels_subst`, `levels_fresh`, `levels_branch`, `levels_natStep`, `levels_scope` |
 | K1 | `Step.substLevel`, `Conv.substLevel`, `HasType.substLevel` |
 | K1.Model | `eval_substLevel`, `poly_def_valid`, `SigValid.env` |
 | K1.Model | `Conv.erase`, `HasType.erase`, `poly_id`, `Conv.sound`, `HasType.sound`, `consistent` |
@@ -1447,7 +1456,7 @@ directions of the equivalence below, even before assuming no globals.
 2. Exclude forced demands at every shifted lookup type, including in
    contexts with no well-formedness hypothesis.
 
-Both facts are necessary for any solution. Together they give
+Both facts are necessary for an invariant of this form. Together they give
 `forced_invariant` and, with no globals, `no_hit_of_forced`.
 
 **Direct route to both exclusions.** For signatures without globals,
@@ -1455,10 +1464,60 @@ Both facts are necessary for any solution. Together they give
 a shifted slot, a sort with a formation witness, a valid unit type,
 Nat, or a typed Id or SEq diagonal. The induction in `forced_terminal`
 follows actual operands of projections and empty eliminations. It never
-needs termination of intermediate computations. Thus one can instead
-try to separate those six terminal cases from the closure.
+needs termination of intermediate computations. These six cases can now be reduced to lookup alone.
 `exclude_both_of_no_clash` proves both exclusions conditional on this
 separation. Neither unconditional syntax theorem has been established.
+
+### One slot in the loop context
+
+`K1.GpdSlot` works in `K1.Gpd.Interp.Test.Spine`. For a signature with
+`ng : ∀ i, D.arity i = none`, `no_clash_iff_slotFree ng` proves
+
+```lean
+¬ TerminalClash D ↔ SlotFree D
+```
+
+**How five cases reduce to lookup.** Given a forced type T, a formation
+derivation for T and a term x of T, form the pair (x, 0) in Σ T Nat.
+The first projection rule forces the sum, then the pair rule forces Nat
+(`forced_nat_of_inhabited`). Apply the identity function on Nat to zero.
+The application rule forces Nat under a new Nat binder (`forced_nat_slot`),
+contradicting lookup exclusion at index zero (`SlotFree.no_nat`).
+Unit and both typed diagonals supply their own formation and inhabitants.
+
+The sort case supplies a term at Sort u, but a raw context need not
+validate u. `ClosedTests.levels` pulls all closure rules back along level
+substitution, so `forced_levels` transports demands forward. With no
+globals we can substitute zero for every parameter. The resulting level
+is valid even for an arbitrary input u, giving the missing formation
+derivation in the substituted context (`SlotFree.no_sort`).
+`no_hit_of_slotFree` and `exclude_both_of_slotFree` therefore need no
+`Exposure` premise. These results leave lookup exclusion open.
+
+**Finite witnesses.** `Trace` starts at the generic loop goal and follows
+the individual implications in `ClosedTests`, with all their typing guards.
+`Trace.forces` embeds each finite path into the intersection. Conversely,
+double negation of trace existence satisfies every closure rule, including
+stability at both endpoints of J and Nat. Thus `not_forced_iff` proves
+`¬ forced D G T ↔ ¬ Trace D G T` constructively. This gives
+`slotFree_iff_no_trace` without extracting paths from double negations.
+
+**Exact open lemma sufficient for the two syntax theorems**
+
+```lean
+theorem no_point_trace {D : Signature} (ng : ∀ i, D.arity i = none) :
+    ¬ Trace D loops.raw (.Var 2)
+```
+
+This is one instance of slot exclusion. The point at index 1 has stored
+type `Var 0` and shifted type `Var 2`. Both schemas specialize to a witness
+of `kGoal`. Pairing that witness with the point gives a trace from
+`kGoal` through `Sigma kGoal (Var 3)` to `Var 2` by `fst` and `pair`
+(`point_trace_of_k`). Hence `exclude_both_of_no_point_trace` needs only
+the displayed exclusion. It does not assert the reverse implication.
+A proof must handle paths of arbitrary finite length, including conversions
+and changes of motive instance. Ruling out head computation alone leaves
+these rules untreated.
 
 ### Remaining work on independence
 

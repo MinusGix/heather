@@ -50,7 +50,7 @@ structure LevelSubst (D E : Signature) (σ : Nat → Level) : Prop where
 
 variable {D E : Signature} {σ : Nat → Level} {G : Ctx} {A x y : Expr}
 
-private theorem LevelSubst.ok (h : LevelSubst D E σ) (u : Level) : Valid E (u.subst σ) :=
+theorem LevelSubst.ok (h : LevelSubst D E σ) (u : Level) : Valid E (u.subst σ) :=
   ⟨u.canonical_subst (fun i => (h.valid i).1), u.subst_bound (fun i => (h.valid i).2)⟩
 
 private theorem LevelSubst.succ (h : LevelSubst D E σ) (u : Level) :
@@ -70,13 +70,13 @@ private theorem levels_map (σ : Nat → Level) (e : Expr) (c : Nat) (f g : Nat 
     (e.mapVars f c).substLevel σ = (e.substLevel σ).mapVars g c := by
   induction e generalizing c <;> simp only [Expr.mapVars, Expr.substLevel, *]
 
-private theorem levels_shift (σ : Nat → Level) (e : Expr) (n c : Nat) :
+theorem levels_shift (σ : Nat → Level) (e : Expr) (n c : Nat) :
     (e.shift n c).substLevel σ = (e.substLevel σ).shift n c := by
   apply levels_map
   intro d i
   split <;> rfl
 
-private theorem levels_subst (σ : Nat → Level) (e a : Expr) :
+theorem levels_subst (σ : Nat → Level) (e a : Expr) :
     (e.subst [a]).substLevel σ = (e.substLevel σ).subst [a.substLevel σ] := by
   apply levels_map
   intro d i
@@ -109,19 +109,19 @@ theorem Step.substLevel (t : Step D x y) (h : LevelSubst D E σ) :
   | inner _ ih => exact .inner ih
   | target _ ih => exact .target ih
 
-private theorem levels_fresh (σ : Nat → Level) (e : Expr) :
+theorem levels_fresh (σ : Nat → Level) (e : Expr) :
     (fresh e).substLevel σ = fresh (e.substLevel σ) := by
   simp only [fresh, Expr.substLevel, levels_shift]
 
-private theorem levels_branch (σ : Nat → Level) (a m : Expr) :
+theorem levels_branch (σ : Nat → Level) (a m : Expr) :
     (squashBranch a m).substLevel σ = squashBranch (a.substLevel σ) (m.substLevel σ) := by
   simp only [squashBranch, Expr.substLevel, levels_shift]
 
-private theorem levels_natStep (σ : Nat → Level) (m : Expr) :
+theorem levels_natStep (σ : Nat → Level) (m : Expr) :
     (natStep m).substLevel σ = natStep (m.substLevel σ) := by
   simp only [natStep, Expr.substLevel, levels_shift, levels_fresh]
 
-private theorem levels_scope {H : Ctx} (σ : Nat → Level) (j : JScope G A x H) :
+theorem levels_scope {H : Ctx} (σ : Nat → Level) (j : JScope G A x H) :
     JScope (G.map (Expr.substLevel σ)) (A.substLevel σ) (x.substLevel σ)
       (H.map (Expr.substLevel σ)) := by
   cases j
