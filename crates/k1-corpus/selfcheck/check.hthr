@@ -541,15 +541,45 @@ fn minor(args, results: Ctx, ctor: Expr, p, m, i, k: Nat) → Expr {
 // selected member's indices and major. i and j are zero-based member
 // and constructor positions. k counts fields before adding any IHs.
 inductive Build { Failed, Built(globals: Table, prefix: Ctx) }
-fn families(ms: Members, old, out: Table, params, prefix: Ctx, base, u, i: Nat) → Build {
-    match ms generalizing (out, prefix, i) {
-        NoMembers => Built(out, prefix),
+// Wire depths cover only the input DAG. Closing telescopes and applying
+// heads creates fresh paths, including paths through the original domains.
+fn within_depth(e: Expr, remaining: Nat) → Bool {
+    match e generalizing (remaining) {
+        Pi(_, _) with (a, b) => both(a(pred(remaining)), b(pred(remaining))),
+        Lam(_, _) with (a, b) => both(a(pred(remaining)), b(pred(remaining))),
+        App(_, _) with (a, b) => both(a(pred(remaining)), b(pred(remaining))),
+        Sigma(_, _) with (a, b) => both(a(pred(remaining)), b(pred(remaining))),
+        Pair(_, _, _) with (a, b, c) =>
+            both(a(pred(remaining)), both(b(pred(remaining)), c(pred(remaining)))),
+        EId(_, _, _) with (a, b, c) =>
+            both(a(pred(remaining)), both(b(pred(remaining)), c(pred(remaining)))),
+        ERefl(_, _) with (a, b) => both(a(pred(remaining)), b(pred(remaining))),
+        Fst(_) with (a) => a(pred(remaining)),
+        Snd(_) with (a) => a(pred(remaining)),
+        ESucc(_) with (a) => a(pred(remaining)),
+        ElimNat(_, _, _, _) with (a, b, c, d) =>
+            both(both(a(pred(remaining)), b(pred(remaining))), both(c(pred(remaining)), d(pred(remaining)))),
+        _ => match remaining { Zero => False, Succ(_) => True },
+    }
+}
+fn signature(i: Nat, ty: Expr, u: Nat, rule: Rule, g: Table, prefix: Ctx) → Build {
+    match within_depth(ty, 160) {
+        False => Failed, True => Built(Entry(i, ty, u, rule, g), prefix),
+    }
+}
+fn families(ms: Members, old: Table, state: Build, params: Ctx, base, u, i: Nat) → Build {
+    match ms generalizing (state, i) {
+        NoMembers => state,
         Member(ix, l, _, _) with (go) =>
             match both(valid(next_level(l), u), domains(old, u, params, ix, l, True)) {
                 False => Failed,
-                True => go(Entry(plus(base, i), close_pi(params, close_pi(ix, ESort(l))), u, Rigid, out),
-                    Bind(shift(close_pi(ix, Pi(variables(Const(plus(base, i), params_ls(u, 0)),
-                        plus(size(params), size(ix)), 0), ESort(Atom(u, Done)))), i, 0), prefix), Succ(i)),
+                True => match state {
+                    Failed => Failed,
+                    Built(out, prefix) => go(signature(plus(base, i),
+                        close_pi(params, close_pi(ix, ESort(l))), u, Rigid, out,
+                        Bind(shift(close_pi(ix, Pi(variables(Const(plus(base, i), params_ls(u, 0)),
+                            plus(size(params), size(ix)), 0), ESort(Atom(u, Done)))), i, 0), prefix)), Succ(i)),
+                },
             },
     }
 }
@@ -561,12 +591,12 @@ fn add_ctor(g: Table, prefix, params, fields, results: Ctx, fs: Fields, l: Level
         small_type(g, u, append_ctx(params, fields), apply_terms(variables(
             Const(plus(base, i), params_ls(u, 0)), p, k), results), l, True)) {
         False => Failed,
-        True => Built(Entry(plus(plus(base, m), j),
+        True => signature(plus(plus(base, m), j),
             close_pi(params, close_pi(fields, apply_terms(variables(
                 Const(plus(base, i), params_ls(u, 0)), p, k), results))), u,
             Constructor(plus(first, i), k, computation(fs,
                 variables(Var(plus(k, subtract(pred(count), j))), k, 0),
-                first, u, plus(plus(p, m), count), p, k)), g),
+                first, u, plus(plus(p, m), count), p, k)), g,
             Bind(shift(minor(hypotheses(fs, rebase(fields, m, 0, 0, True), m),
                 results, Const(plus(plus(base, m), j), params_ls(u, 0)), p, m, i, k), j, 0), prefix)),
     }
@@ -594,21 +624,31 @@ fn all_ctors(todo, ms: Members, state: Build, params: Ctx, base, u, m, count, i,
             base, u, m, count, i, j), Succ(i), plus(j, ctor_count(cs))),
     }
 }
-fn recursors(ms: Members, out: Table, prefix: Ctx, base, u, p, extra, i: Nat) → Table {
-    match ms generalizing (out, i) {
-        NoMembers => out,
-        Member(ix, _, _, _) with (go) => go(Entry(plus(plus(base, extra), i),
-            close_pi(prefix, close_pi(rebase(ix, extra, 0, 0, True),
-                Pi(shift(variables(Const(plus(base, i), params_ls(u, 0)), plus(p, size(ix)), 0),
-                    extra, size(ix)), variables(Var(plus(size(ix), subtract(extra, i))),
-                    Succ(size(ix)), 0)))), Succ(u), Recursor(size(prefix), size(ix)), out), Succ(i)),
+fn recursors(ms: Members, state: Build, base, u, p, extra, i: Nat) → Build {
+    match ms generalizing (state, i) {
+        NoMembers => state,
+        Member(ix, _, _, _) with (go) => match state {
+            Failed => Failed,
+            // In the tail, native inference descends through r+1 binders
+            // and r pending apps while substituting into the motive's
+            // remaining r binders and its saturated family application.
+            Built(out, prefix) => match at_most(plus(plus(p, 2),
+                plus(plus(size(ix), size(ix)), plus(size(ix), size(ix)))), 160) {
+                False => Failed,
+                True => go(signature(plus(plus(base, extra), i),
+                    close_pi(prefix, close_pi(rebase(ix, extra, 0, 0, True),
+                        Pi(shift(variables(Const(plus(base, i), params_ls(u, 0)), plus(p, size(ix)), 0),
+                            extra, size(ix)), variables(Var(plus(size(ix), subtract(extra, i))),
+                            Succ(size(ix)), 0)))), Succ(u), Recursor(size(prefix), size(ix)), out, prefix), Succ(i)),
+            },
+        },
     }
 }
 fn signatures(ms: Members, g: Table, params: Ctx, base, u, m, count: Nat) → Build {
     match both(domains(g, u, Closed, params, Lit(0), False),
         both(le(1, m), at_most(plus(plus(size(params), m), count), 160))) {
         False => Failed,
-        True => all_ctors(ms, ms, families(ms, g, g, params, params, base, u, 0),
+        True => all_ctors(ms, ms, families(ms, g, Built(g, params), params, base, u, 0),
             params, base, u, m, count, 0, 0),
     }
 }
