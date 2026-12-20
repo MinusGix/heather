@@ -1,7 +1,7 @@
 import level;
 
 // E prefixes keep the object language separate from Heather primitives.
-// Const is a monomorphic reference. The checker uses an empty global signature.
+// Const is a monomorphic reference.
 inductive Expr {
     Var(i: Nat), ESort(l: LevelExpr),
     Pi(a: Expr, b: Expr), Lam(a: Expr, b: Expr), App(f: Expr, x: Expr),

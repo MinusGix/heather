@@ -1,10 +1,13 @@
 inductive Bool { False, True }
 fn both(a, b: Bool) → Bool { match a { False => False, True => b } }
 fn either(a, b: Bool) → Bool { match a { False => b, True => True } }
+// Keep the recursive call outside the Nat match. The strict backend
+// otherwise evaluates it for every predecessor of m.
+fn pred(n: Nat) → Nat { match n { Zero => 0, Succ(j) => j } }
 fn le(n, m: Nat) → Bool {
     match n generalizing (m) {
         Zero => True,
-        Succ(i) with (ih) => match m { Zero => False, Succ(j) => ih(j) },
+        Succ(i) with (ih) => both(match m { Zero => False, Succ(_) => True }, ih(pred(m))),
     }
 }
 fn plus(n, m: Nat) → Nat { match m { Zero => n, Succ(i) => Succ(plus(n, i)) } }
