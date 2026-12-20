@@ -1,4 +1,6 @@
-use heather_elab_v2::Module;
+#[path = "support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{Decl, wire};
 use heather_syntax_v2::{format_ast, parse_file};
 
@@ -62,8 +64,8 @@ corpus!(isort, 31);
 
 #[test]
 fn rejects_out_of_bounds() {
-    let mut module =
-        heather_elab_v2::elaborate(include_str!("../corpus/vec_indexed.hthr")).unwrap();
+    let mut module = Module::default();
+    module.extend(&parse_file(include_str!("../corpus/vec_indexed.hthr"))).unwrap();
     let bad = parse_file("fn past_end -> Nat { nth(two, Next(2, Next(1, First(0)))) }");
     assert!(bad.errors.is_empty());
     let err = module.extend(&bad).unwrap_err();
@@ -73,8 +75,8 @@ fn rejects_out_of_bounds() {
 
 #[test]
 fn rejects_missing_reachable_arm() {
-    let mut module =
-        heather_elab_v2::elaborate(include_str!("../corpus/vec_indexed.hthr")).unwrap();
+    let mut module = Module::default();
+    module.extend(&parse_file(include_str!("../corpus/vec_indexed.hthr"))).unwrap();
     for index in ["n", "0"] {
         let source = format!(
             "fn partial(n: Nat, xs: Vec(Nat, {index})) -> Nat {{ match xs {{ Cons(_, x, _) => x }} }}"
@@ -82,6 +84,7 @@ fn rejects_missing_reachable_arm() {
         let bad = parse_file(&source);
         assert!(bad.errors.is_empty());
         let err = module.extend(&bad).unwrap_err();
-        assert!(err.message.contains("missing arm Nil"), "{err:?}");
+        assert_eq!(err.message, "missing arm");
+        assert!(module.lookup("partial").is_none());
     }
 }

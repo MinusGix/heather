@@ -2,7 +2,9 @@
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
 
-use heather_elab_v2::Module;
+#[path = "support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, parse_file};
 use std::{fs, path::Path, time::Instant};

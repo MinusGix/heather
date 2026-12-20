@@ -8,7 +8,7 @@ publish = false
 [dev-dependencies]
 heather-k1 = { path = "../k1" }
 heather-syntax-v2 = { path = "../syntax-v2" }
-heather-elab-v2 = { path = "../elab-v2" }
+heather-elab-v2-arena = { path = "../elab-v2-arena" }
 
 [lints]
 workspace = true

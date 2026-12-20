@@ -2,7 +2,9 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #![forbid(unsafe_code)]
 
-use heather_elab_v2::Module;
+#[path = "../../k1-corpus/tests/support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{CtorDecl, Decl, IndBlock, IndDecl, LevelExpr, Node::*, wire};
 use heather_k1_codegen::{AbiType::*, ExportSpec, emit_c99_module};
 use heather_syntax_v2::parse_file;

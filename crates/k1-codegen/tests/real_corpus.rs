@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod support;
-use heather_elab_v2::Module;
+#[path = "../../k1-corpus/tests/support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{
     Decl, Expr,
     Node::{Const, Lam},

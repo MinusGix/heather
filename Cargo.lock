@@ -232,7 +232,7 @@ dependencies = [
 name = "heather-k1-codegen"
 version = "0.0.1"
 dependencies = [
- "heather-elab-v2",
+ "heather-elab-v2-arena",
  "heather-k1",
  "heather-syntax-v2",
 ]
@@ -241,7 +241,7 @@ dependencies = [
 name = "heather-k1-corpus"
 version = "0.0.1"
 dependencies = [
- "heather-elab-v2",
+ "heather-elab-v2-arena",
  "heather-k1",
  "heather-syntax-v2",
 ]

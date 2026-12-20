@@ -5,7 +5,9 @@ mod support;
 #[path = "support/timing.rs"]
 mod timing;
 
-use heather_elab_v2::Module;
+#[path = "../../k1-corpus/tests/support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::Node::Const;
 use heather_k1_codegen::{Value, erase_decls};
 use heather_syntax_v2::parse_file;

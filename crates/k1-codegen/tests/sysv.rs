@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use heather_elab_v2::Module;
+#[path = "../../k1-corpus/tests/support/arena.rs"]
+pub mod arena;
+use arena::Module;
 use heather_k1::{Expr, Node::Const};
 use heather_k1_codegen::{AbiType::*, ExportSpec, emit_c99_module};
 use heather_syntax_v2::parse_file;
@@ -90,7 +92,7 @@ fn separate_c_caller() {
             match xs { Nil => 0, Cons(_, tail) => Succ(length(tail)) }
         }
         fn valid(k: Unit, v: Nat) -> Sort { v == v }
-        fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl(Refl(x)) }
+        fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl::<x == y, x == y → Empty>(Refl()) }
         fn row(v: Nat) -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, v, Refl(v)) }
         fn certified(v: Nat, fallback: Nat, present: Bool) -> Nat {
             lookup_option_payload(fallback, lookup(valid, equal, Triv,
