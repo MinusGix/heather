@@ -8,6 +8,7 @@ pub enum Value<'a> {
     Pair(Rc<[Self]>),
     Corec(Rc<[Self]>),
     Data(usize, Rc<[Self]>, &'a [usize]),
+    Thunk(&'a Ir, Rc<[Self]>),
     Closure(&'a Ir, Rc<[Self]>),
     /// Fold environment followed by the function producing a recursive child.
     Deferred(usize, &'a [Ir], Rc<[Self]>),
@@ -22,6 +23,7 @@ impl Drop for Value<'_> {
                 Value::Pair(xs)
                 | Value::Corec(xs)
                 | Value::Data(_, xs, _)
+                | Value::Thunk(_, xs)
                 | Value::Closure(_, xs)
                 | Value::Deferred(_, _, xs) => xs,
                 _ => return,
@@ -80,6 +82,18 @@ impl Machine {
         self.eval(body, &locals)
     }
 
+    fn force<'a>(&mut self, f: &Value<'a>) -> Result<Value<'a>> {
+        match f {
+            Value::Thunk(body, captured) => self.eval(body, captured),
+            Value::Deferred(first, arms, captured) => self.frame(|m| {
+                let (child, env) = captured.split_last().ok_or(Error::InvalidIr)?;
+                let next = m.force(child)?;
+                m.fold(&next, *first, arms, env)
+            }),
+            _ => Err(Error::InvalidIr),
+        }
+    }
+
     fn fold<'a>(
         &mut self,
         v: &Value<'a>,
@@ -99,7 +113,7 @@ impl Machine {
     ) -> Result<Value<'a>> {
         // A recursive telescope yields a curried IH. Resume after each
         // live argument until the child actually produces a constructor.
-        if matches!(v, Value::Closure(..) | Value::Deferred(..)) {
+        if matches!(v, Value::Closure(..) | Value::Thunk(..) | Value::Deferred(..)) {
             let mut captured = env.to_vec();
             captured.push(v.clone());
             return Ok(Value::Deferred(first, arms, captured.into()));
@@ -136,6 +150,11 @@ impl Machine {
                 };
                 Value::Nat(n.checked_add(1).ok_or(Error::Overflow)?)
             }
+            Thunk(b) => Value::Thunk(b, env.into()),
+            Force(f) => {
+                let thunk = self.eval(f, env)?;
+                self.force(&thunk)?
+            }
             Lam(b) => Value::Closure(b, env.into()),
             Let(x, b) => {
                 let mut locals = env.to_vec();
@@ -156,7 +175,7 @@ impl Machine {
                 let [Value::Pair(table), inputs @ ..] = &**xs else {
                     return Err(Error::InvalidIr);
                 };
-                let mut step = self.call(table[*i].clone(), Value::Unit)?;
+                let mut step = self.force(table.get(*i).ok_or(Error::InvalidIr)?)?;
                 for input in inputs {
                     step = self.call(step, input.clone())?;
                 }
@@ -166,7 +185,7 @@ impl Machine {
                 let (Value::Pair(xs) | Value::Corec(xs)) = &self.eval(p, env)? else {
                     return Err(Error::InvalidIr);
                 };
-                xs[*i].clone()
+                xs.get(*i).ok_or(Error::InvalidIr)?.clone()
             }
             Pack {
                 tag,
@@ -199,4 +218,11 @@ impl Machine {
     fn many<'a>(&mut self, xs: &'a [Ir], env: &[Value<'a>]) -> Result<Rc<[Value<'a>]>> {
         xs.iter().map(|e| self.eval(e, env)).collect()
     }
+}
+
+#[test]
+fn force_impossible_body() {
+    let suspended = Ir::Thunk(Box::new(Ir::Trap));
+    let forced = Program(Box::new(Ir::Force(Box::new(suspended))));
+    assert_eq!(forced.run(100).unwrap_err(), Error::Trap);
 }

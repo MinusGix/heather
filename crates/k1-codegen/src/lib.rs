@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 mod c99;
+pub use c99::exports::{AbiType, C99Module, ExportSpec, emit_c99_module};
 mod eval;
 pub use eval::Value;
 use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, Kind, Node::*};
@@ -49,6 +50,9 @@ pub enum Ir {
     Local(usize),
     Let(Term, Term),
     Lam(Term),
+    /// Suspend a live function without allocating a proof slot.
+    Thunk(Term),
+    Force(Term),
     Call(Term, Term),
     Pair(Vec<Ir>),
     /// A shared table of suspended steps, then live indices and state.
@@ -241,6 +245,21 @@ impl Lower<'_> {
             if matches!(self.env.decl(*id)?.kind, Kind::Ind | Kind::CoInd)))
     }
 
+    // BitVec.head and binary.Lt match an index and may then take
+    // additional arguments. Each branch ends in a fixed live head.
+    fn indexed_data(&self, ty: &Expr) -> Result<bool> {
+        let (head, args) = ty.spine();
+        let ElimNat(_, base, step, _) = &**head else { return Ok(false) };
+        let Lam(_, inner) = &**step else { return Ok(false) };
+        let Lam(_, next) = &**inner else { return Ok(false) };
+        let (mut zero, mut succ) = (base, next);
+        for _ in args {
+            let (Lam(_, a), Lam(_, b)) = (&**zero, &**succ) else { return Ok(false) };
+            (zero, succ) = (a, b);
+        }
+        Ok((matches!(**zero, Unit(_)) || self.nominal(zero)?) && self.nominal(succ)?)
+    }
+
     // Never guess a layout for a type family stuck on runtime data.
     fn live(&self, ty: &Expr) -> Result<bool> {
         match &**ty {
@@ -259,18 +278,15 @@ impl Lower<'_> {
                     _ => Err(Error::Unsupported("dynamic type")),
                 }
             }
-            Nat | Unit(_) | Pi(..) | Sigma(..) | Empty(_) | SEmpty(_) => Ok(true),
-            _ if self.nominal(ty)? => Ok(true),
-            // Indexed matches such as BitVec.head use Unit at zero and a
-            // data type at successors. Both occupy one live Value slot.
-            ElimNat(_, base, step, _)
-                if matches!(**base, Unit(_))
-                    && let Lam(_, inner) = &**step
-                    && let Lam(_, body) = &**inner
-                    && matches!(&**body.spine().0, Const(id, _) if matches!(self.env.decl(*id)?.kind, Kind::Ind)) =>
-            {
+            Pi(a, _) => {
+                // A neutral domain may specialize to sealed order. In that
+                // case even the function itself could disappear at a call.
+                self.live(&self.head(a)?)?;
                 Ok(true)
             }
+            Nat | Unit(_) | Sigma(..) | Empty(_) | SEmpty(_) => Ok(true),
+            _ if self.nominal(ty)? => Ok(true),
+            _ if self.indexed_data(ty)? => Ok(true),
             _ if order(ty) => Ok(true),
             _ if self.sealed_order(ty)? => Ok(false),
             _ => Err(Error::Unsupported("dynamic type")),
@@ -357,7 +373,7 @@ impl Lower<'_> {
                 let body = self.term(b)?;
                 self.ctx.pop();
                 self.live.pop();
-                if keep { Ir::Lam(body) } else { *body }
+                if keep { Ir::Lam(body) } else { Ir::Thunk(body) }
             }
             App(..) | Const(..) => {
                 let ir = self.spine(e, &ty)?;
@@ -399,7 +415,7 @@ impl Lower<'_> {
             self.ctx.push(t);
             self.live.push(keep);
         }
-        let mask = &self.live[self.live.len() - tele.len()..];
+        let mask = self.live[self.live.len() - tele.len()..].to_vec();
         let arity = mask.iter().filter(|x| **x).count();
         let local = || Box::new(Ir::Local(arity));
         let mut slots = vec![Ir::Field(local(), 0)];
@@ -411,13 +427,19 @@ impl Lower<'_> {
             }
         }
         let mut state = Ir::Proj(local(), field);
-        for i in (0..arity).rev() {
-            state = Ir::Call(Box::new(state), Box::new(Ir::Local(i)));
+        let mut index = arity;
+        for keep in &mask {
+            state = if *keep {
+                index -= 1;
+                Ir::Call(Box::new(state), Box::new(Ir::Local(index)))
+            } else {
+                force(state)
+            };
         }
         slots.push(state);
         let mut body = Ir::Corec(slots);
-        for _ in 0..arity {
-            body = Ir::Lam(Box::new(body));
+        for keep in mask.iter().rev() {
+            body = if *keep { Ir::Lam(Box::new(body)) } else { Ir::Thunk(Box::new(body)) };
         }
         self.ctx.truncate(self.ctx.len() - 1 - tele.len());
         self.live.truncate(self.ctx.len());
@@ -447,9 +469,8 @@ impl Lower<'_> {
                     // Suspend even the expression producing the step function.
                     let mut table = Vec::new();
                     for step in &args[start..end] {
-                        let body = self.fuel.shift(step, 1, 0)?;
-                        let thunk = Lam(Unit(heather_k1::LevelExpr::zero()).expr(), body).expr();
-                        table.push(*self.term(&thunk)?);
+                        let body = self.arm(step, indices.len())?;
+                        table.push(Ir::Thunk(Box::new(body)));
                     }
                     let mut slots = vec![Ir::Pair(table)];
                     for input in indices {
@@ -478,7 +499,7 @@ impl Lower<'_> {
                             Ir::Let(source, Box::new(body))
                         }
                     };
-                    return self.apply(result, &args[target + 1..]);
+                    return self.apply(result, h, &args, target + 1);
                 }
                 Kind::Ctor { rec, minor, fields } => {
                     let Kind::Rec { params, .. } = self.env.decl(*rec)?.kind else {
@@ -516,6 +537,7 @@ impl Lower<'_> {
                     // Constructors immediately precede the block's recursors.
                     let mut start = *prefix;
                     let mut has_telescope = false;
+                    let mut counts = Vec::new();
                     for i in (0..*first).rev() {
                         let Kind::Ctor { minor, ref fields, .. } = self.env.decl(i)?.kind else {
                             break;
@@ -523,6 +545,7 @@ impl Lower<'_> {
                         has_telescope |= fields.iter().any(|field| {
                             matches!(field, FieldDecl::Rec { tele, .. } if !tele.is_empty())
                         });
+                        counts.push(fields.len());
                         start = minor;
                     }
                     for m in &args[*params..start] {
@@ -530,7 +553,7 @@ impl Lower<'_> {
                     }
                     let mut arms = vec![];
                     for a in &args[start..*prefix] {
-                        arms.push(*self.term(a)?)
+                        arms.push(self.arm(a, counts.pop().ok_or(Error::InvalidIr)?)?)
                     }
                     let fold = Ir::Fold {
                         first: start,
@@ -538,7 +561,7 @@ impl Lower<'_> {
                         arms,
                         target: self.term(&args[pos])?,
                     };
-                    return self.apply(fold, &args[pos + 1..]);
+                    return self.apply(fold, h, &args, pos + 1);
                 }
                 _ => return Err(Error::Unsupported("nominal type function")),
             }
@@ -550,23 +573,92 @@ impl Lower<'_> {
             return Ok(*self.term(&body.apps(args[1..].iter().cloned()))?);
         }
         let fun = self.term(h)?;
-        self.apply(*fun, &args)
+        self.apply(*fun, h, &args, 0)
     }
 
-    fn apply(&mut self, mut f: Ir, args: &[Expr]) -> Result<Ir> {
-        for x in args {
+    // Folds pass compact fields. Replay omitted applications only in the
+    // selected arm, before its IHs, leaving any returned function suspended.
+    fn arm(&mut self, a: &Expr, fields: usize) -> Result<Ir> {
+        let mask = self.layout(a, fields)?;
+        Ok(compact(*self.term(a)?, &mask))
+    }
+
+    fn layout(&mut self, a: &Expr, fields: usize) -> Result<Vec<bool>> {
+        let mut ty = self.ty(a)?;
+        let mut mask = Vec::new();
+        for _ in 0..fields {
+            let Pi(domain, result) = &*ty else {
+                return Err(Error::Unsupported("dynamic function type"));
+            };
+            mask.push(self.live(&self.head(domain)?)?);
+            self.ctx.push(domain.clone());
+            ty = self.head(result)?;
+        }
+        self.ctx.truncate(self.ctx.len() - fields);
+        Ok(mask)
+    }
+
+    fn apply(&mut self, mut f: Ir, h: &Expr, args: &[Expr], start: usize) -> Result<Ir> {
+        let (prefix, args) = args.split_at(start);
+        if args.is_empty() {
+            return Ok(f);
+        }
+        // Classify the formal telescope under fresh variables. Substituting
+        // actuals first would hide precisely the unstable layouts we reject.
+        let layout = self.layout(&h.apps(prefix.iter().cloned()), args.len())?;
+        for (x, keep) in args.iter().zip(layout) {
             let ty = self.ty(x)?;
             if matches!(*ty, Sort(_)) {
                 return Err(Error::Unsupported("indirect type application"));
             }
-            if self.live(&ty)? {
+            if keep != self.live(&ty)? {
+                return Err(Error::Unsupported("argument layout"));
+            }
+            if keep {
                 let arg = self.term(x)?;
                 f = match f {
                     Ir::Lam(body) => Ir::Let(arg, body),
                     _ => Ir::Call(Box::new(f), arg),
                 }
+            } else {
+                f = force(f);
             }
         }
         Ok(f)
     }
+}
+
+fn force(f: Ir) -> Ir {
+    match f {
+        Ir::Thunk(body) => *body,
+        other => Ir::Force(Box::new(other)),
+    }
+}
+
+// Usually the arm is a literal lambda. Eta-expand an indirect arm once
+// if it needs an adapter between compact fields and source arguments.
+fn compact(f: Ir, mask: &[bool]) -> Ir {
+    let Some(last) = mask.iter().rposition(|keep| !keep) else { return f };
+    if !mask[0] {
+        return compact(force(f), &mask[1..]);
+    }
+    if let Ir::Lam(body) = f {
+        return Ir::Lam(Box::new(compact(*body, &mask[1..])));
+    }
+    let prefix = &mask[..=last];
+    let n = prefix.iter().filter(|x| **x).count();
+    let mut body = Ir::Local(n);
+    let mut index = n;
+    for keep in prefix {
+        body = if *keep {
+            index -= 1;
+            Ir::Call(Box::new(body), Box::new(Ir::Local(index)))
+        } else {
+            force(body)
+        };
+    }
+    for _ in 0..n {
+        body = Ir::Lam(Box::new(body));
+    }
+    Ir::Let(Box::new(f), Box::new(body))
 }
