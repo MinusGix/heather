@@ -12,6 +12,11 @@ impl ExprId {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct MetaId(u32);
+impl MetaId {
+    pub fn index(self) -> u32 {
+        self.0
+    }
+}
 
 use k1_arena::Tag;
 
@@ -229,6 +234,10 @@ impl Arena {
     }
     pub fn solved_since(&self, mark: &Mark) -> bool {
         self.slots[mark.1..].iter().all(|s| s.solution.is_some())
+    }
+    pub fn is_solved(&mut self, x: ExprId) -> bool {
+        let Ok(z) = self.zonk(x) else { return false };
+        self.is_ground(z)
     }
     pub fn finish(&self) -> Result<()> {
         self.levels.finish()?;

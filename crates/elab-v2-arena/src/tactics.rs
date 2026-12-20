@@ -37,6 +37,8 @@ pub(super) fn tactic_name(name: &str) -> Option<&'static str> {
         "chain_eq" => Some("chain_eq"),
         "congr_args" => Some("congr_args"),
         "nat_ring" => Some("nat_ring"),
+        "defer" => Some("defer"),
+        "apply" => Some("apply"),
         _ => None,
     }
 }
@@ -48,6 +50,11 @@ pub(super) fn is_tactic(name: &str) -> bool {
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        match name {
+            "defer" => return self.defer_goal(args, goal),
+            "apply" => return self.apply_tactic(args, goal, d),
+            _ => {}
+        }
         if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
             return Err(err("tactic needs a synchronized kernel context"))
         }
@@ -72,7 +79,353 @@ impl Elab<'_, '_> {
         let name = self.ast[n.kind];
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
-        self.by_call(name, args, goal, d)
+        let res = self.by_call(name, args, goal, d);
+        if matches!(name, "defer" | "apply") {
+            res.map_err(|e| e.at(self.ast[call].span))
+        } else {
+            res
+        }
+    }
+
+    #[cold]
+    fn defer_goal(&mut self, args: &[Node<Arg>], expected: Local) -> Result<Local> {
+        if let Some(arg) = args.first() {
+            return Err(err("defer takes no arguments").at(arg.span));
+        }
+        let goal = self.format_local(expected, self.ctx.len());
+        let ctx = self.format_context();
+        let message = if ctx.is_empty() {
+            format!("deferred goal: {goal}\ncontext: (empty)")
+        } else {
+            format!("deferred goal: {goal}\ncontext:\n{ctx}")
+        };
+        Err(err(message))
+    }
+
+    #[cold]
+    fn apply_tactic(&mut self, args: &[Node<Arg>], expected: Local, d: usize) -> Result<Local> {
+        if let Some(a) = args.iter().find(|a| a.kind.name.is_some()) {
+            return Err(err("expected positional argument").at(a.span));
+        }
+        let Some((lemma_arg, rest_args)) = args.split_first() else {
+            return Err(err("expected apply(lemma, args...)"));
+        };
+        let mark = self.a.mark();
+        let pending_len = self.pending.len();
+        let inferred_len = self.inferred.len();
+        let result = self.apply_inner(lemma_arg, rest_args, expected, d, &mark);
+        if result.is_err() {
+            self.pending.truncate(pending_len);
+            self.inferred.truncate(inferred_len);
+            self.a.rollback(mark);
+        }
+        result
+    }
+
+    fn apply_inner(
+        &mut self,
+        lemma_arg: &Node<Arg>,
+        rest_args: &[Node<Arg>],
+        expected: Local,
+        d: usize,
+        mark: &super::solve::Mark,
+    ) -> Result<Local> {
+        use super::solve::Node as S;
+        use super::Mode;
+        let (mut term, mut ty) = self.infer(lemma_arg.kind.value, d)?;
+        let explicit_head = matches!(self.ast[lemma_arg.kind.value].kind, X::Unary(s::Unary::Explicit, _));
+        let (head, spine) = self.a.head_args(term);
+        let modes = match head {
+            S::Global(id, _) => self.module.modes.get(&id).map_or(&[][..], Vec::as_slice),
+            _ => &[][..],
+        };
+        let mut param_idx = spine.len();
+        let mut implicit_holes: Vec<(Local, Local)> = Vec::new();
+        let mut inputs = rest_args.iter().peekable();
+        while inputs.peek().is_some() {
+            let mode = if explicit_head {
+                Mode::Explicit
+            } else {
+                modes.get(param_idx).map_or(Mode::Explicit, |p| p.mode)
+            };
+            let wh = self.a.whnf(self.module, ty, d)?;
+            let S::Pi(dom, cod) = self.a.get(wh) else {
+                return Err(err("too many arguments in apply").at(inputs.next().unwrap().span));
+            };
+            let arg = match mode {
+                Mode::Implicit => {
+                    let h = self.implicit(dom)?;
+                    self.a.locate_last_meta(lemma_arg.span);
+                    implicit_holes.push((h, dom));
+                    h
+                }
+                Mode::Inst => self.defer(dom)?,
+                _ => {
+                    let input = inputs.next().unwrap();
+                    self.check(input.kind.value, dom, d)?
+                }
+            };
+            term = self.a.put(S::App(term, arg))?;
+            ty = self.a.sub(cod, arg)?;
+            param_idx += 1;
+        }
+        let mut premises: Vec<(Local, Local)> = Vec::new();
+        loop {
+            let attempt_mark = self.a.mark();
+            match self.a.attempt(self.module, ty, expected, true) {
+                Ok(()) => break,
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => self.a.rollback(attempt_mark),
+            }
+            let wh = self.a.whnf(self.module, ty, d)?;
+            let S::Pi(dom, cod) = self.a.get(wh) else {
+                let got = self.format_local(ty, self.ctx.len());
+                let want = self.format_local(expected, self.ctx.len());
+                return Err(err(format!("apply: result type `{got}` does not match goal `{want}`")));
+            };
+            let mode = if explicit_head {
+                Mode::Explicit
+            } else {
+                modes.get(param_idx).map_or(Mode::Explicit, |p| p.mode)
+            };
+            let hole = match mode {
+                Mode::Implicit => {
+                    let h = self.implicit(dom)?;
+                    self.a.locate_last_meta(lemma_arg.span);
+                    implicit_holes.push((h, dom));
+                    h
+                }
+                Mode::Inst => self.defer(dom)?,
+                _ => {
+                    let h = self.a.fresh(self.ctx, dom)?;
+                    premises.push((h, dom));
+                    h
+                }
+            };
+            term = self.a.put(S::App(term, hole))?;
+            ty = self.a.sub(cod, hole)?;
+            param_idx += 1;
+        }
+        let mut unsolved = Vec::new();
+        for &(hole, dom) in &premises {
+            if !self.a.is_solved(hole) {
+                unsolved.push(self.format_local(dom, self.ctx.len()));
+            }
+        }
+        if !unsolved.is_empty() {
+            let mut msg = if unsolved.len() == 1 {
+                format!("apply: unsolved subgoal:\n  {}", unsolved[0])
+            } else {
+                let lines = unsolved.iter().enumerate()
+                    .map(|(i, s)| format!("  {}. {s}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                format!("apply: {} unsolved subgoals:\n{lines}", unsolved.len())
+            };
+            let ctx = self.format_context();
+            if !ctx.is_empty() {
+                msg.push_str(&format!("\ncontext:\n{ctx}"));
+            }
+            return Err(err(msg));
+        }
+        self.resolve()?;
+        let mut unsolved_implicits = Vec::new();
+        for &(hole, dom) in &implicit_holes {
+            if !self.a.is_solved(hole) {
+                unsolved_implicits.push(self.format_local(dom, self.ctx.len()));
+            }
+        }
+        if !unsolved_implicits.is_empty() {
+            let lines = unsolved_implicits.iter()
+                .map(|s| format!("  {s}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(err(format!("apply: unsolved implicit argument(s):\n{lines}")));
+        }
+        if !self.a.solved_since(mark) {
+            return Err(err("apply: unsolved implicit argument"));
+        }
+        Ok(term)
+    }
+
+    fn global_name(&self, id: u32) -> Option<String> {
+        let names = &self.module.names;
+        if let Some((key, _)) = names.short.iter().find(|&(_, &v)| v == id) {
+            Some(String::from_utf8_lossy(&key[..key[11] as usize]).into_owned())
+        } else {
+            names.long.iter().find(|&(_, &v)| v == id).map(|(name, _)| name.to_string())
+        }
+    }
+
+    fn arith_op(&self, id: u32) -> Option<&'static str> {
+        let state = self.module.tactics.as_ref()?;
+        if let Some(o) = &state.order
+            && let Some(i) = o.ops.iter().position(|&op| op == id)
+        {
+            return Some(["+", "*", "<=", "<"][i]);
+        }
+        if let Some(o) = &state.omega
+            && let Some(i) = [o.add, o.mul, o.le, o.lt].iter().position(|&op| op == id)
+        {
+            return Some(["+", "*", "<=", "<"][i]);
+        }
+        None
+    }
+
+    fn format_context(&mut self) -> String {
+        let mut lines = Vec::new();
+        for idx in 0..self.ctx.len() {
+            let Some(sym) = self.ctx[idx].0 else { continue };
+            if self.ctx[idx + 1..].iter().any(|x| x.0 == Some(sym)) || self.visible(sym).is_some() {
+                continue;
+            }
+            let ty = self.ctx[idx].1;
+            let ty_s = self.format_local(ty, idx);
+            lines.push(format!("  {}: {ty_s}", self.ast[sym]));
+        }
+        for id in 0..self.lets.len() {
+            let Some(sym) = self.lets[id].0 else { continue };
+            if self.visible(sym) != Some(id) {
+                continue;
+            }
+            let depth = self.lets[id].1;
+            let ty = self.lets[id].3;
+            let ty_s = self.format_local(ty, depth);
+            lines.push(format!("  {}: {ty_s}", self.ast[sym]));
+        }
+        lines.join("\n")
+    }
+
+    fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String {
+        use super::solve::Node as S;
+        fn render(
+            el: &mut Elab<'_, '_>,
+            t: Local,
+            base_ctx_len: usize,
+            binders: u32,
+            budget: &mut usize,
+        ) -> String {
+            if *budget == 0 {
+                return "…".into();
+            }
+            *budget -= 1;
+            match el.a.get(t) {
+                S::Var(i) => {
+                    if i < binders {
+                        format!("x{}", binders - 1 - i)
+                    } else {
+                        let outer = (i - binders) as usize;
+                        if outer < base_ctx_len {
+                            el.ctx[base_ctx_len - 1 - outer]
+                                .0
+                                .map_or_else(|| format!("@{i}"), |n| el.ast[n].to_string())
+                        } else {
+                            format!("@{i}")
+                        }
+                    }
+                }
+                S::Nat => "Nat".into(),
+                S::Zero => "0".into(),
+                S::Lit(n) => n.to_string(),
+                S::Succ(x) => format!("Succ({})", render(el, x, base_ctx_len, binders, budget)),
+                S::Sort(_) => "Sort".into(),
+                S::Unit(_) => "Unit".into(),
+                S::Triv(_) => "()".into(),
+                S::Empty(_) => "Empty".into(),
+                S::SEmpty(_) => "SEmpty".into(),
+                S::Meta(m) => format!("?{}", m.index()),
+                S::Global(id, _) => el.global_name(id).unwrap_or_else(|| format!("#{id}")),
+                S::Rec(id, _) => format!("rec#{id}"),
+                S::Id(_, x, y) => {
+                    let l = render(el, x, base_ctx_len, binders, budget);
+                    let r = render(el, y, base_ctx_len, binders, budget);
+                    format!("{l} == {r}")
+                }
+                S::SEq(_, x, y) => {
+                    let l = render(el, x, base_ctx_len, binders, budget);
+                    let r = render(el, y, base_ctx_len, binders, budget);
+                    format!("{l} === {r}")
+                }
+                S::Pi(dom, cod) => {
+                    let dep = el.a.depends_on(cod, 0, 0).unwrap_or(false);
+                    let dom_s = render(el, dom, base_ctx_len, binders, budget);
+                    if dep {
+                        let cod_s = render(el, cod, base_ctx_len, binders + 1, budget);
+                        format!("(x{binders}: {dom_s}) -> {cod_s}")
+                    } else {
+                        let cod_s = render(el, cod, base_ctx_len, binders + 1, budget);
+                        if matches!(el.a.get(dom), S::Pi(..)) {
+                            format!("({dom_s}) -> {cod_s}")
+                        } else {
+                            format!("{dom_s} -> {cod_s}")
+                        }
+                    }
+                }
+                S::Sigma(a, b) => {
+                    let a_s = render(el, a, base_ctx_len, binders, budget);
+                    let b_s = render(el, b, base_ctx_len, binders + 1, budget);
+                    format!("Sigma({a_s}, {b_s})")
+                }
+                S::Pair(_, a, b) => {
+                    let a_s = render(el, a, base_ctx_len, binders, budget);
+                    let b_s = render(el, b, base_ctx_len, binders, budget);
+                    format!("({a_s}, {b_s})")
+                }
+                S::Fst(p) => format!("{}.fst", render(el, p, base_ctx_len, binders, budget)),
+                S::Snd(p) => format!("{}.snd", render(el, p, base_ctx_len, binders, budget)),
+                S::Squash(a) => format!("Squash({})", render(el, a, base_ctx_len, binders, budget)),
+                S::Lam(..) => "λ…".into(),
+                S::ElimNat(..) => "ElimNat(…)".into(),
+                S::App(..) => {
+                    let (h, args) = el.a.head_args(t);
+                    if let [x, y] = args.as_slice()
+                        && let S::Global(id, _) = h
+                        && let Some(op) = el.arith_op(id)
+                    {
+                        let l = render(el, *x, base_ctx_len, binders, budget);
+                        let r = render(el, *y, base_ctx_len, binders, budget);
+                        return format!("{l} {op} {r}");
+                    }
+                    let head = match h {
+                        S::Global(id, _) => el.global_name(id).unwrap_or_else(|| format!("#{id}")),
+                        S::Rec(id, _) => format!("rec#{id}"),
+                        S::Var(i) => {
+                            if i < binders {
+                                format!("x{}", binders - 1 - i)
+                            } else {
+                                let outer = (i - binders) as usize;
+                                if outer < base_ctx_len {
+                                    el.ctx[base_ctx_len - 1 - outer]
+                                        .0
+                                        .map_or_else(|| format!("@{i}"), |n| el.ast[n].to_string())
+                                } else {
+                                    format!("@{i}")
+                                }
+                            }
+                        }
+                        S::Meta(m) => format!("?{}", m.index()),
+                        _ => "…".into(),
+                    };
+                    let mut parts = Vec::new();
+                    for a in args {
+                        if *budget == 0 {
+                            parts.push("…".into());
+                            break;
+                        }
+                        parts.push(render(el, a, base_ctx_len, binders, budget));
+                    }
+                    format!("{head}({})", parts.join(", "))
+                }
+                _ => "…".into(),
+            }
+        }
+        let z = self.a.zonk(t).unwrap_or(t);
+        let mut out = render(self, z, base_ctx_len, 0, &mut 32);
+        if out.len() > 160 {
+            out.truncate(out.floor_char_boundary(160));
+            out.push('…');
+        }
+        out
     }
 
     fn state(&self) -> &super::omega::State { self.module.tactics.as_ref().unwrap() }
@@ -513,14 +866,7 @@ impl Elab<'_, '_> {
                 ElimNat(..) => "ElimNat(…)".into(),
                 Const(i,_) if matches!(el.state().env.decl(*i).map(|d|&d.kind),Ok(Kind::Rec { .. })) =>
                     format!("rec#{i}"),
-                Const(i,_) => {
-                    let names = &el.module.names;
-                    if let Some((key,_)) = names.short.iter().find(|&(_,id)| id == i) {
-                        String::from_utf8_lossy(&key[..key[11] as usize]).into_owned()
-                    } else {
-                        names.long.iter().find(|&(_,id)| id == i).map_or_else(||brief(t), |(name,_)|name.to_string())
-                    }
-                }
+                Const(i,_) => el.global_name(*i).unwrap_or_else(|| brief(t)),
                 Succ(x) => format!("Succ({})",render(el,x,budget)),
                 App(..) => {
                     let (h,args) = t.spine();

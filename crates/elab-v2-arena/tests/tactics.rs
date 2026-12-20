@@ -764,3 +764,168 @@ fn rewrite_checks_inline_rule_dropped_by_conversion() {
     assert_eq!(m.lookup("retry"), None);
     m.extend(&parse_file(&src.replace("law(z, Refl())", "good"))).unwrap();
 }
+
+#[test]
+fn defer_reports_goal_context_and_span_without_publication() {
+    let mut m = elaborate("
+        axiom P: Nat -> Sort;
+        axiom Q: Nat -> Sort;
+    ").unwrap();
+    let before = m.len();
+
+    let src = "theorem open_hole(n: Nat, h: P(n)): Q(n) = defer();";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
+    assert_eq!(&src[e.span], "defer()", "{e:?}");
+    assert!(e.message.contains("deferred goal: Q(n)"), "{e:?}");
+    assert!(e.message.contains("n: Nat"), "{e:?}");
+    assert!(e.message.contains("h: P(n)"), "{e:?}");
+    assert_eq!(m.len(), before);
+    assert_eq!(m.lookup("open_hole"), None);
+
+    // Works inside a block and surfaces visible let bindings too.
+    let src = "theorem in_block(x: Nat, p: P(x)): Q(x) { let y: Nat = x; defer() }";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
+    assert_eq!(&src[e.span], "defer()", "{e:?}");
+    assert!(e.message.contains("deferred goal: Q(x)"), "{e:?}");
+    assert!(e.message.contains("x: Nat"), "{e:?}");
+    assert!(e.message.contains("p: P(x)"), "{e:?}");
+    assert!(e.message.contains("y: Nat"), "{e:?}");
+    assert_eq!(m.len(), before);
+
+    // Rejects `by { defer() }` at the `defer()` span.
+    let src = "theorem via_by(n: Nat): P(n) = by { defer() };";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
+    assert_eq!(&src[e.span], "defer()", "{e:?}");
+    assert!(e.message.contains("deferred goal: P(n)"), "{e:?}");
+    assert_eq!(m.len(), before);
+
+    // Rejects arguments strictly.
+    let src = "theorem with_arg(n: Nat): P(n) = defer(n);";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
+    assert_eq!(&src[e.span], "n", "{e:?}");
+    assert!(e.message.contains("takes no arguments"), "{e:?}");
+    assert_eq!(m.len(), before);
+
+    // Empty context.
+    let src = "theorem empty_ctx: 0 == 0 = defer();";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published deferred goal")).unwrap_err();
+    assert_eq!(&src[e.span], "defer()", "{e:?}");
+    assert!(e.message.contains("deferred goal: 0 == 0"), "{e:?}");
+    assert!(e.message.contains("context: (empty)"), "{e:?}");
+    assert_eq!(m.len(), before);
+}
+
+#[test]
+fn apply_closes_goals_and_unifies_partial_applications() {
+    let src = "
+        axiom P: Nat -> Sort;
+        axiom Q: Nat -> Sort;
+        axiom R: Nat -> Nat -> Sort;
+        axiom direct: (n: Nat) -> P(n);
+        axiom eq_sym.[u](implicit A: Sort(u), implicit x: A, implicit y: A, p: x == y): y == x;
+        axiom mk_r: (a: Nat) -> (b: Nat) -> P(a) -> R(a, b);
+        axiom dep_r: (k: Nat) -> (a: Nat) -> (b: Nat) -> R(a, b);
+        axiom dep_r_imp.[u](implicit A: Sort(u), k: Nat, x: A, y: A): x == y -> R(k, k);
+        axiom id_nat: Nat -> Nat;
+
+        theorem close_exact(n: Nat): P(n) = apply(direct, n);
+        theorem close_unify(n: Nat): P(n) = apply(direct);
+        theorem close_implicit(x, y: Nat, p: x == y): y == x = apply(eq_sym, p);
+        theorem close_partial(a, b: Nat): R(a, b) = apply(dep_r, 0);
+        theorem close_partial_implicit(k: Nat, x, y: Nat, p: x == y): R(k, k) = apply(dep_r_imp, k, x, y, p);
+        theorem close_partial_implicit_unify(k: Nat): R(k, k) = apply(dep_r_imp, k, 0, 0, Refl());
+        theorem close_partial_arg(a, b: Nat, pa: P(a)): R(a, b) = apply(mk_r, a, b, pa);
+        theorem close_pi_goal: Nat -> Nat = apply(id_nat);
+        theorem close_from_local(f: (x: Nat) -> P(x) -> Q(x), n: Nat, pn: P(n)): Q(n) = apply(f, n, pn);
+    ";
+    let mut decls = vec![];
+    let mut m = Module::default();
+    m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
+    let bytes = wire::encode(&terms(&m, decls)).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+    // Ensure apply did not bootstrap arithmetic declarations (9 axioms + 9 theorems).
+    assert_eq!(m.len(), 18);
+}
+
+#[test]
+fn apply_unsolved_premises_fail_closed_with_subgoals() {
+    let mut m = elaborate("
+        axiom P: Nat -> Sort;
+        axiom Q: Nat -> Sort;
+        axiom R: Nat -> Nat -> Sort;
+        axiom use_p: (x: Nat) -> P(x) -> Q(x);
+        axiom need_two: (a: Nat) -> (b: Nat) -> P(a) -> Q(b) -> R(a, b);
+        axiom eq_sym.[u](implicit A: Sort(u), implicit x: A, implicit y: A, p: x == y): y == x;
+    ").unwrap();
+    let before = m.len();
+
+    let src = "theorem missing_one(n: Nat): Q(n) = apply(use_p);";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
+    assert_eq!(&src[e.span], "apply(use_p)", "{e:?}");
+    assert!(e.message.contains("unsolved subgoal"), "{e:?}");
+    assert!(e.message.contains("P(n)"), "{e:?}");
+    assert!(e.message.contains("n: Nat"), "{e:?}");
+    assert_eq!(m.len(), before);
+    assert_eq!(m.lookup("missing_one"), None);
+
+    let src = "theorem missing_two(a, b: Nat): R(a, b) = apply(need_two, a);";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
+    assert_eq!(&src[e.span], "apply(need_two, a)", "{e:?}");
+    assert!(e.message.contains("2 unsolved subgoals"), "{e:?}");
+    assert!(e.message.contains("P(a)"), "{e:?}");
+    assert!(e.message.contains("Q(b)"), "{e:?}");
+    assert_eq!(m.len(), before);
+
+    let src = "theorem missing_sym(x, y: Nat): y == x = apply(eq_sym);";
+    let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
+    assert_eq!(&src[e.span], "apply(eq_sym)", "{e:?}");
+    assert!(e.message.contains("unsolved subgoal"), "{e:?}");
+    assert!(e.message.contains("x == y"), "{e:?}");
+    assert_eq!(m.len(), before);
+
+    // Partial application: `b` is unified from goal `R(a, b)`, leaving only `P(a)`.
+    let src = "theorem missing_after_unify(a, b: Nat): R(a, b) = apply(mk_r_one, a);";
+    m.extend(&parse_file("axiom mk_r_one: (a: Nat) -> (b: Nat) -> P(a) -> R(a, b);")).unwrap();
+    let before = m.len();
+    let e = m.extend_with(&parse_file(src), |_| panic!("published incomplete apply")).unwrap_err();
+    assert_eq!(&src[e.span], "apply(mk_r_one, a)", "{e:?}");
+    assert!(e.message.contains("unsolved subgoal:\n  P(a)"), "{e:?}");
+    assert!(!e.message.contains("2 unsolved"), "{e:?}");
+    assert_eq!(m.len(), before);
+}
+
+#[test]
+fn shadow_defer_and_apply() {
+    let src = "
+        theorem local_defer(defer: Nat -> Nat, x: Nat): Nat = defer(x);
+        theorem local_apply(apply: Nat -> Nat, x: Nat): Nat = apply(x);
+    ";
+    let mut m = elaborate(src).unwrap();
+    let e = m.extend(&parse_file("theorem bad_infer_defer: Nat = { let h = defer(); 0 };")).unwrap_err();
+    assert!(e.message.contains("requires an expected type"), "{e:?}");
+    let e = m.extend(&parse_file("axiom f: Nat -> Nat; theorem bad_infer_apply: Nat = { let h = apply(f); 0 };")).unwrap_err();
+    assert!(e.message.contains("requires an expected type"), "{e:?}");
+
+    // Global definitions named `defer` and `apply` also win over tactic fallback.
+    let global_src = "
+        fn defer(x: Nat) -> Nat { x }
+        fn apply(x: Nat) -> Nat { x }
+        theorem call_global_defer: Nat = defer(0);
+        theorem call_global_apply: Nat = apply(0);
+    ";
+    m.extend(&parse_file(global_src)).unwrap();
+}
+
+#[test]
+fn apply_composes_with_inline_omega() {
+    let src = "
+        theorem seed(n: Nat): n < n + 1 = omega();
+        axiom use_lt: (a: Nat) -> (b: Nat) -> a < b -> a <= b;
+        theorem bound(n: Nat): n <= n + 1 = apply(use_lt, n, n + 1, omega());
+    ";
+    let mut decls = vec![];
+    let mut m = Module::default();
+    m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap();
+    let bytes = wire::encode(&terms(&m, decls)).unwrap();
+    assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+}

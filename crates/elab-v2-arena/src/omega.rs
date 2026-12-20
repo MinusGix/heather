@@ -217,28 +217,36 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                     && p.len() == 1
                     && tactics::is_tactic(ast[p[0].kind])
                 {
-                    by = true;
-                    match ast[p[0].kind] {
-                        "omega" => requested.0 = true,
-                        "rw_then" | "rewrite" => rewrite = true,
-                        "calc" | "linarith_chain" => requested.1 = true,
-                        _ => {}
+                    let name = ast[p[0].kind];
+                    if !matches!(name, "defer" | "apply") {
+                        by = true;
+                        match name {
+                            "omega" => requested.0 = true,
+                            "rw_then" | "rewrite" => rewrite = true,
+                            "calc" | "linarith_chain" => requested.1 = true,
+                            _ => {}
+                        }
                     }
                 }
                 return;
             }
             _ => return,
         };
-        by = true;
         if let X::Block(_,Some(b)) = ast[i].kind { i = b }
         if let X::Call(f,_) = ast[i].kind { i = f }
         if let X::Path(p) = &ast[i].kind && p.len()==1 {
-            match ast[p[0].kind] {
-                "omega" => requested.0 = true,
-                "rw_then" | "rewrite" => rewrite = true,
-                "calc" | "linarith_chain" => requested.1 = true,
-                _ => {}
+            let name = ast[p[0].kind];
+            if !matches!(name, "defer" | "apply") {
+                by = true;
+                match name {
+                    "omega" => requested.0 = true,
+                    "rw_then" | "rewrite" => rewrite = true,
+                    "calc" | "linarith_chain" => requested.1 = true,
+                    _ => {}
+                }
             }
+        } else {
+            by = true;
         }
     });
     // Rewriting accepts either representation. Only bootstrap arithmetic
