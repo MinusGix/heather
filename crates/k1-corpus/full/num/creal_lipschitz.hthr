@@ -1,0 +1,33 @@
+import rat;
+
+// Regular rational approximations. A strict gap must persist on a tail.
+struct CReal {
+    at: Nat -> Rat,
+    regular: Pi(|m, n: Nat| rLe(rabs(rsub(at(m), at(n))), radd(inv_pow2(m), inv_pow2(n)))),
+}
+struct Gap(x, y: Nat -> Rat) {
+    k: Nat,
+    start: Nat,
+    persists: Pi(|n: Nat| start <= n -> rLe(radd(x(n), inv_succ(k)), y(n))),
+}
+fn real_le(x, y: Nat -> Rat) -> Sort { Gap(y, x) -> Empty }
+fn distance_bound(x, y: CReal, radius: Rat) -> Sort {
+    And::<real_le(|n: Nat| rneg(radius), |n: Nat| rsub(x.at(Succ(n)), y.at(Succ(n)))),
+        real_le(|n: Nat| rsub(x.at(Succ(n)), y.at(Succ(n))), |n: Nat| radius)>
+}
+struct RatLip {
+    f: Rat -> CReal,
+    lip: Rat -> Rat,
+    lip_nonneg: Pi(|b: Rat| NonNeg(lip(b))),
+    bound: Pi(|b, a, c: Rat| rLe(rabs(a), b) -> rLe(rabs(c), b) ->
+        distance_bound(f(a), f(c), rmul(lip(b), rabs(rsub(a, c))))),
+}
+fn real_bound(x: CReal) -> Nat { abs_ceil(x.at(0)) + 2 }
+fn bound_rat(x: CReal) -> Rat { ofInt(OfNat(real_bound(x))) }
+theorem bound_rat_nonneg(x: CReal): NonNeg(bound_rat(x)) = nonneg(mul(real_bound(x), 1));
+fn bits(g: RatLip, x: CReal) -> Nat { width(abs_ceil(g.lip(bound_rat(x)))) }
+
+// Diagonal of the candidate limit, before the regularity obligation.
+fn diagonal(g: RatLip, x: CReal, n: Nat) -> Rat {
+    g.f(x.at(Succ(n) + bits(g, x))).at(Succ(n))
+}
