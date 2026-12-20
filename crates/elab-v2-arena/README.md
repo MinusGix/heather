@@ -58,6 +58,26 @@ the preceding parameters available. K1 checks even unused values before
 publication. Closed defaults survive across files and are applied to the
 actual prefix on a call. A bare reference keeps its explicit parameters.
 
+## Blocks and corpus coverage
+
+Assignments introduce a new immutable version of a local `var` or `mut`
+function parameter. A caller retains its original argument. Statement
+`if` and `for` return the visible state as Unit, a single value or a
+right-nested Sigma. Branch-local bindings stay local. A Nat loop visits
+indices from zero, an Option body runs zero or one times, and a List
+recursor computes a state transformer so the head runs before the tail.
+K1 checks discarded assignments and unused local proofs. A `while`
+diagnostic covers the complete statement.
+
+`tests/corpus.rs` checks five Wave 2 files (60 declarations) and nine
+Wave 3 files (66 declarations). Together with Wave 1 this covers 21 files
+and 225 declarations. Wave 3 loads the real definitions of `Nat::same`,
+`Option`, `Option::and_then`, `List` and `List::nth` from the mixed
+dependencies. These five definitions are excluded from the totals.
+The two ignored tests retain the complete corpus order for Phase 3.
+The remaining files use tactics or depend on their proofs and arithmetic
+operators, including the parser chain and Wave 3 entry point.
+
 ## Supported fragment
 
 - Lexical namespaces, shadowable `Type`, generated syntax heads, angle
@@ -122,8 +142,11 @@ actual prefix on a call. A bare reference keeps its explicit parameters.
 
 ## Current limits
 
-General max constraints, match generalization and tactics remain open.
-Structural recursive calls are supported for a direct match
+General max constraints and tactics remain open. A checked match can
+generalize one independent Nat counter with an inferred motive.
+Nat addition lowers directly to induction on the right argument.
+A direct Nat match can recurse on its predecessor with other inputs fixed.
+Nominal structural recursive calls are supported for a direct match
 on the last parameter of a single non-indexed family, with fixed earlier
 arguments and a direct recursive field as the last argument. Other
 recursion still requires explicit induction hypotheses. Index discrimination is limited to the outer Nat
@@ -132,7 +155,37 @@ The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.
 Instance search has no module graph or shared subgoal cache.
 
-## Core parity release measurements
+## Phase 2 release measurements
+
+Seven interleaved rounds on CPU 2 of an AMD EPYC 9V74, Rust 1.100.1.
+Times are medians in milliseconds except rollback (nanoseconds). Peak RSS
+is in KiB. The 10k and 100k declaration diffs matched in full.
+
+| Workload | Arena | elab-v2 | Arena RSS | elab-v2 RSS |
+|---|---:|---:|---:|---:|
+| 10k | 50.005 | 178.927 | 33116 | 45904 |
+| Rollback 10k | 962 | 4196 | — | — |
+| 100k | 552.984 | 2082.504 | 308764 | 438128 |
+| Rollback 100k | 942 | 4297 | — | — |
+| pair | 0.967 | 1.793 | 2364 | 2452 |
+| erased | 0.150 | 0.160 | 2080 | 2056 |
+| location | 6.584 | 6.750 | 2620 | 2676 |
+| option_result | 0.264 | 0.463 | 2104 | 2176 |
+| relation_function | 0.395 | 0.453 | 2172 | 2220 |
+| certified_lookup | 15.340 | 15.624 | 4468 | 3076 |
+| logic | 6.889 | 8.713 | 3004 | 3032 |
+
+Repeated signature imports paid for a kernel graph export even for a
+single polymorphic constant. A declaration now caches up to 32 raw leaves
+and instantiates their levels at each use. The bounded node cache starts
+at 128 nodes, with direct keys for common spines and full equality on hits.
+Large terms also reuse common variable nodes during export. Applying that
+last change to small declarations slowed the synthetic run. The final
+100k speedup was 3.77× with 29.5% less RSS. The peak for certified_lookup
+fell 10.1% from DV but remains above elab-v2. The small timing gaps on
+location and certified_lookup can vary between runs.
+
+## Historical core parity release measurements
 
 The release comparison uses seven rounds pinned to CPU 2 on an AMD EPYC
 9V74 with Rust 1.100.1. Engine order alternates each round. Each Wave 1

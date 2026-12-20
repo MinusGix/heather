@@ -77,7 +77,9 @@ impl Levels {
         ls.push(result);
         Ok(Rec(id, self.list(ls)?))
     }
+    #[inline]
     pub fn fresh_args(&mut self, n: u16) -> Result<u32> {
+        if n == 0 { return Ok(0) }
         let args = (0..n).map(|_| self.fresh(None)).collect::<Result<_>>()?;
         self.list(args)
     }
@@ -152,6 +154,7 @@ impl Levels {
         self.slots.push(Slot { site: None, name, value: None, cache: None });
         self.put(L::param(i))
     }
+    #[inline]
     pub fn charge(&mut self, n: usize) -> Result<()> {
         self.fuel = self.fuel.checked_sub(n).ok_or("fuel")?;
         Ok(())

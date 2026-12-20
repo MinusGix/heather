@@ -262,3 +262,19 @@ fn refl_shorthand_respects_declaration_scope() {
         assert!(extend(&mut Module::default(), src).is_err(), "{src}");
     }
 }
+
+#[test]
+fn recursive_counter_can_precede_fixed_parameters() {
+    extend(&mut Module::default(), "
+        fn iterate(n: Nat, x: Nat) -> Nat {
+            match (n) { Zero => x, Succ(k) => Succ(iterate(k, x)) }
+        }
+        theorem steps: iterate(2, 3) == 5 = Refl();
+    ").unwrap();
+    for args in ["k, k", "n, k", "k, Succ(x)"] {
+        let src = format!("fn bad(n: Nat, x: Nat) -> Nat {{
+            match n {{ Zero => x, Succ(k) => bad({args}) }}
+        }}");
+        assert!(extend(&mut Module::default(), &src).is_err());
+    }
+}

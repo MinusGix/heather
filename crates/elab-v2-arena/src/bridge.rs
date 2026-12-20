@@ -3,6 +3,18 @@ use super::*;
 use k1_arena::{ExprId as K, Tag as T};
 
 impl Arena {
+    // The kernel exports a leaf through a general graph traversal. Cache
+    // the raw, closed signature leaf, never its context-specific instance.
+    fn leaf(&mut self, module: &Module, x: K) -> Result<k::Expr> {
+        if let Some((_, leaf)) = self.leaves.iter().rev().find(|(id, _)| *id == x) {
+            return Ok(leaf.clone());
+        }
+        let leaf = module.db.export(x).map_err(|_| "invalid signature leaf")?;
+        if self.leaves.len() == 32 { self.leaves.clear(); }
+        self.leaves.push((x, leaf.clone()));
+        Ok(leaf)
+    }
+
     pub fn import(&mut self, module: &Module, x: K, args: u32, d: usize) -> Result<E> {
         self.tick(d)?;
         if x == module.nat { return self.put(Nat); }
@@ -16,7 +28,7 @@ impl Arena {
             T::Const => {
                 // Argument slices and generated signature levels are private
                 // to K1. Export only the leaf, never the enclosing DAG.
-                let leaf = module.db.export(x).map_err(|_| "invalid constant")?;
+                let leaf = self.leaf(module, x)?;
                 let k::Node::Const(_, ls) = &*leaf else { unreachable!() };
                 let ls = ls.iter().map(|l| self.levels.instantiate(l, args)).collect::<Result<_>>()?;
                 let ls = self.levels.list(ls)?;
@@ -26,7 +38,7 @@ impl Arena {
                 let level = if i < 2 || !solve::Node::at_level(tag) {
                     i
                 } else {
-                    let leaf = module.db.export(x).map_err(|_| "invalid level")?;
+                    let leaf = self.leaf(module, x)?;
                     use k::Node as N;
                     let (N::Sort(l) | N::Empty(l) | N::Unit(l) | N::Triv(l) | N::SEmpty(l)) = &*leaf
                         else { unreachable!() };
@@ -53,6 +65,9 @@ impl Arena {
         }
         let node = self.get(x);
         let y = match node {
+            // Keep small declarations contiguous. Large telescopes reuse
+            // the same indices across many projections and applications.
+            Var(i) if self.sharing() && (i as usize) < module.vars.len() => return Ok(module.vars[i as usize]),
             Var(i) => module.db.var(i),
             Global(i, 0) => module.db.constant(i, &[]),
             Global(i, args) | Rec(i, args) => {

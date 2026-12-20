@@ -9,6 +9,12 @@ enum Field {
 }
 
 impl Family {
+    pub(super) fn saturated_constructor(&self, ctor: u32, params: usize, fields: usize) -> bool {
+        !self.projections.is_empty() && self.indices == 0 && params == self.params.len() && params != 0
+            && ctor.checked_sub(self.first_ctor).and_then(|i| self.ctors.get(i as usize))
+                .is_some_and(|c| c.fields == fields)
+    }
+
     pub(super) fn argument(&self, ctor: u32, name: &str) -> Option<usize> {
         let shape = self.ctors.get(ctor.checked_sub(self.first_ctor)? as usize)?;
         shape.labels.iter().position(|s| s == name).map(|i| self.params.len() + i)
@@ -54,6 +60,7 @@ struct Matrix<'a> {
     used: Vec<bool>,
     inferred: Option<E>,
     recursive: bool,
+    general: Option<SymId>,
     nat_motive: Option<E>,
 }
 
@@ -263,7 +270,7 @@ impl Module {
             ast,
             module: self,
             function: None,
-            children: vec![],
+            children: &mut vec![],
             a,
             ctx,
             lets: vec![],
@@ -271,7 +278,7 @@ impl Module {
             pending: vec![],
             inferred: vec![],
         };
-        let defaults = el.header(h)?;
+        let defaults = el.header(h, false)?;
         let mut sort = sort.map(|i| el.level(i, 0)).transpose()?.unwrap_or(0);
         if matches!(item, Item::Inductive(_, None, _) | Item::Struct(_, None, _) | Item::Coinductive(_, None, _)) {
             for (p, &(_, t)) in h.params.iter().zip(el.ctx.iter()) {
@@ -468,7 +475,7 @@ impl Arena {
         let motive = self.put(Lam(ty, body))?;
         self.put(App(r, motive))
     }
-    fn bind(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
+    pub(super) fn bind(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
         for &(_, t) in ds.iter().rev() {
             body = self.put(Lam(t, body))?
         }
@@ -556,7 +563,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn cases(
-        &mut self, scrutinee: Index, arms: &[s::Node<s::Arm>], annotation: Option<Index>,
+        &mut self, (scrutinee, names): (Index, &[s::Name]), arms: &[s::Node<s::Arm>], annotation: Option<Index>,
         expected: Option<E>, d: usize,
     ) -> Result<(E, E)> {
         let (x, ty) = self.infer(scrutinee, d)?;
@@ -565,6 +572,20 @@ impl Elab<'_, '_> {
             let level = self.a.levels.fresh(None)?;
             let sort = self.a.put(Sort(level))?;
             self.implicit(sort)?
+        };
+        // Generalize one independent Nat counter (e.g. List::nth). The
+        // IH becomes a function and each arm binds a fresh counter.
+        let (goal, general) = match names {
+            [] => (goal, None),
+            [name] if annotation.is_none() && expected.is_some() => {
+                let (index, dom) = self.local(name.kind).ok_or("unknown generalizing local")?;
+                ensure(self.a.get(dom) == Nat && self.a.get(x) != Var(index as u32)
+                    && self.visible(name.kind).is_none(), "expected independent Nat counter")?;
+                let v = self.a.put(Var(index as u32))?;
+                let cod = self.a.abstract_vars(goal, &[v])?;
+                (self.a.put(Pi(dom, cod))?, Some((name.kind, v)))
+            }
+            _ => return Err("unsupported generalizing clause".into()),
         };
         // Keep the common nondependent two-arm case allocation-free
         // with respect to the pattern matrix.
@@ -583,9 +604,12 @@ impl Elab<'_, '_> {
             let motive = self.a.put(Lam(ty, goal))?;
             let k = self.a.put(Var(0))?;
             let ih = self.a.put(App(motive, k))?;
+            let saved = self.children.len();
+            self.nat_child(x, self.function.is_some_and(|(_, i)| i == scrutinee));
             self.ctx.push((Some(pred.kind), ty));
             self.ctx.push((None, ih));
             let step = self.check(s.kind.body, goal, d)?;
+            self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.put(Lam(ih, step))?;
             let step = self.a.put(Lam(ty, step))?;
@@ -606,12 +630,25 @@ impl Elab<'_, '_> {
         }
         let mut matrix = Matrix {
             arms, nat_motive: None, used: vec![false; arms.len()],
-            recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
+            general: general.map(|p| p.0),
+            recursive: general.is_none() && self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(goal),
         };
         let result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
+        if let Some((_, arg)) = general {
+            return Ok((self.a.put(App(result, arg))?, expected.unwrap()));
+        }
         Ok((result, self.a.zonk(goal)?))
+    }
+
+    fn nat_child(&mut self, x: E, recursive: bool) {
+        let n = self.ctx.len();
+        if recursive && self.function.is_some_and(|(h, _)| h.params.len() == n)
+            && let Var(index) = self.a.get(x)
+        {
+            self.children.push(Child { parameter: n - 1 - index as usize, field: n, ih: n + 1 });
+        }
     }
 
     fn split(
@@ -658,9 +695,12 @@ impl Elab<'_, '_> {
                 (base, ih, self.a.put(App(lifted, succ))?)
             };
             let base = self.branch(&rows, ("Zero", 0, 0), base_ty, matrix, d + 1)?;
+            let saved = self.children.len();
+            self.nat_child(x, matrix.recursive && annotation.is_none());
             self.ctx.push((None, ty));
             self.ctx.push((None, ih));
             let step = self.branch(&rows, ("Succ", 1, 1), expected, matrix, d + 1)?;
+            self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.put(Lam(ih, step))?;
             let step = self.a.put(Lam(ty, step))?;
@@ -764,7 +804,9 @@ impl Elab<'_, '_> {
                     && annotation.is_none() && family.indices == 0 && !family.co
                 {
                     for (index, &(pos, _)) in shape.children.iter().enumerate() {
-                        self.children.push((start + pos, start + n + index));
+                        self.children.push(Child {
+                            parameter: start - 1, field: start + pos, ih: start + n + index,
+                        });
                     }
                 }
                 let minor = if split.is_some() && impossible[k] {
@@ -932,7 +974,15 @@ impl Elab<'_, '_> {
             ensure(first.bindings.len() == 1 || names.insert(name), "duplicate binder")?;
             self.ctx[pos].0 = Some(name);
         }
-        let value = self.check(matrix.arms[first.arm].kind.body, goal, d)?;
+        let body = matrix.arms[first.arm].kind.body;
+        let value = if let Some(name) = matrix.general {
+            let Pi(dom, cod) = self.a.get(goal) else { return Err("expected generalized motive".into()) };
+            ensure(!first.bindings.iter().any(|&(_, n)| n == name), "duplicate binder")?;
+            self.ctx.push((Some(name), dom));
+            let value = self.check(body, cod, d)?;
+            self.ctx.pop();
+            self.a.put(Lam(dom, value))?
+        } else { self.check(body, goal, d)? };
         for &(pos, _) in &first.bindings {
             self.ctx[pos].0 = None;
         }
@@ -1049,5 +1099,45 @@ impl Elab<'_, '_> {
             tail = self.a.sub(rest, value)?;
         }
         unreachable!()
+    }
+}
+
+impl Elab<'_, '_> {
+    // Validate the whole shape before using a user-defined family as a fold.
+    pub(super) fn state_elim(&mut self, ty: E, result: E, sequence: bool, d: usize)
+        -> Result<(E, bool, Option<E>, bool)>
+    {
+        let (head, args) = self.a.head_args(ty);
+        let Global(id, ls) = head else { return Err("expected List, Option or Bool".into()) };
+        let f = self.module.families.get(&id).ok_or("expected inductive")?;
+        let name = f.owner.rsplit("::").next().unwrap();
+        let option = sequence && name == "Option";
+        let (family, base, step, error) = if option {
+            ("Option", "None", "Some", "expected Option with None and Some")
+        } else if sequence {
+            ("List", "Nil", "Cons", "expected List with Nil and Cons")
+        } else {
+            ("Bool", "False", "True", "expected Bool with False and True")
+        };
+        ensure(name == family && f.members == 1 && !f.co && f.indices == 0
+            && args.len() == f.params.len() && f.ctors.len() == 2, error)?;
+        let first = f.ctors[0].name == base;
+        let empty = &f.ctors[usize::from(!first)];
+        let full = &f.ctors[usize::from(first)];
+        ensure(empty.name == base && empty.fields == 0 && full.name == step, error)?;
+        let element = if sequence {
+            ensure(if option { full.fields == 1 && full.children.is_empty() }
+                else { full.fields == 2 && full.children == [(1, 0)] }, error)?;
+            let signature = self.a.fields(self.module, f.first_ctor + u32::from(first), ls, &args)?;
+            let Pi(dom, _) = self.a.get(signature) else { return Err(error.into()) };
+            Some(dom)
+        } else {
+            ensure(full.fields == 0, error)?;
+            None
+        };
+        let level = self.carrier_level(result, d)?;
+        let rec = self.a.levels.rec(f.rec, ls, level)?;
+        let body = self.a.shift(result, 1)?;
+        Ok((self.a.recursor(rec, &args, ty, body)?, first, element, option))
     }
 }
