@@ -15,7 +15,7 @@ def decode (A : Expr) : Tree := fun t x y => ∃ n, readTree n A t x y
 variable {G H : Ctx} {A B C x y f p b m : Expr} {ρ σ : Env} {n k : Nat}
   {R : Tree} {u v : Level}
 
-private theorem decode_eq (d : Decodes n A R) : decode A = R := by
+theorem decode_eq (d : Decodes n A R) : decode A = R := by
   funext t x y
   apply propext
   constructor

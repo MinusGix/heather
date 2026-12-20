@@ -106,7 +106,7 @@ theorem Covers.ident {a b : Expr} (h : Covers σ T A x)
   rw [l.raw,r.raw,e]
   exact funext fun _ => funext fun _ => propext ⟨And.right,fun z => ⟨u.obj.property,z⟩⟩
 
-private theorem code_rel {n i : Nat} {c : (Space.universeAt.{0} n).Point}
+theorem code_rel {n i : Nat} {c : (Space.universeAt.{0} n).Point}
     (h : Assigned G σ) (e : σ[i]? = some (.code n c)) :
     ∀ a, c.obj.1 [] = c.obj.2.rel a := by
   induction h generalizing i with
