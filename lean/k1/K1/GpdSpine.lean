@@ -653,3 +653,222 @@ theorem exclude_uip_spine (ng : Transparent D) (ok : StableTails D twice.raw)
     (.vars (by decide)) d n))⟩
 
 end K1.Gpd.Interp.Test
+
+namespace K1.Gpd.Interp.Test
+namespace Spine
+
+/-! Backwards search on *types*. A demand for T accepts any HasType
+witness. First cross the optional final conversion, then follow a premise
+whose witness does not occur in the conclusion type or in sibling premises.
+In particular J follows the branch, even when the scrutinee is neutral.
+The two phases prevent stacking conversions at unrelated universes. -/
+
+def hasFst : Expr → Bool
+  | .Fst _ => true
+  | .Pi a b | .Lam a b | .Sigma a b | .App a b | .ElimEmpty a b | .Refl a b
+  | .SRefl a b | .ElimSEmpty a b | .MkSquash a b => hasFst a || hasFst b
+  | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c =>
+      hasFst a || hasFst b || hasFst c
+  | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => hasFst a
+  | .ElimNat a b c d => hasFst a || hasFst b || hasFst c || hasFst d
+  | _ => false
+
+/-- A substituted projection survives every binder it crosses. -/
+theorem independent (B p q : Expr) (cut : Nat)
+    (h : hasFst (B.subst [.Fst p] cut) = false) :
+    B.subst [.Fst q] cut = B.subst [.Fst p] cut := by
+  unfold Expr.subst Expr.replace at *
+  induction B generalizing cut <;>
+    simp only [Expr.mapVars, hasFst, Bool.or_eq_false_iff] at * <;> try rfl
+  case Var i =>
+    simp [Expr.shift, Expr.mapVars] at h ⊢
+    split <;> try rfl
+    split <;> try rfl
+    simp_all [hasFst]
+  all_goals try contradiction
+  all_goals try rcases h with ⟨⟨⟨ha,hb⟩,hc⟩,hd⟩
+  all_goals try rcases h with ⟨⟨ha,hb⟩,hc⟩
+  all_goals try rcases h with ⟨ha,hb⟩
+  all_goals congr 1 <;> apply_assumption <;> assumption
+
+inductive Need (D : Signature) : Ctx → Expr → Prop where
+  | goal : Need D loops.raw kGoal
+  | branch : Need D G T → TypeMatch D G (.App (.App m y) p) T →
+      HasType D G p (.Id A x y) → JScope G A x H →
+      HasType D H (fresh (fresh m)) (.Sort v) →
+      Need D G (.App (.App m x) (.Refl A x))
+  | fn : Need D G T → TypeMatch D G (B.subst [a]) T → HasType D G a A →
+      Need D G (.Pi A B)
+  | freshFn : Need D (A :: G) T → TypeMatch D (A :: G) B T → Need D G (.Pi A B)
+  | body : Need D G T → TypeMatch D G (.Pi A B) T → HasType D G A (.Sort u) →
+      Need D (A :: G) B
+  | first : Need D G T → TypeMatch D G A T → Need D G (.Sigma A B)
+  | project : Need D G T → TypeMatch D G S T →
+      (∀ q, B.subst [.Fst q] = S) → Need D G (.Sigma A B)
+  | second : Need D G T → TypeMatch D G R T → HasType D G R (.Sort u) →
+      Conv D G (.Sort u) R (.Sigma A B) → HasType D G a A → Need D G (B.subst [a])
+  | pack : Need D G T → TypeMatch D G (.Squash A) T → HasType D G A (.Sort u) →
+      Need D G A
+  | unpack : Need D G T → TypeMatch D G (.Empty u) T → Need D G (.Squash (.Empty u))
+  | squashCase : Need D G T → TypeMatch D G (.Squash (.App m p)) T →
+      HasType D G p (.Squash A) → HasType D (.Squash A :: G) (fresh m) (.Sort v) →
+      Need D G (squashBranch A m)
+  | natCase : Need D G T → TypeMatch D G (.App m n) T →
+      HasType D (.Nat :: G) (fresh m) (.Sort v) → HasType D G s (natStep m) →
+      HasType D G n .Nat → Need D G (.App m .Zero)
+
+variable {D : Signature} {G : Ctx} {T S e : Expr}
+
+private theorem finishDirect (h : Direct D G e S) (c : TypeMatch D G S T) :
+    ∃ t, HasType D G t T := by
+  rcases c with rfl | ⟨_,v⟩
+  · exact ⟨_,.direct h⟩
+  · exact ⟨_,.change h v⟩
+
+/-- Plug any inhabitant into the missing premise. No substitution or
+subject reduction property of the raw judgment is assumed. -/
+theorem fill (d : Need D G T) (h : HasType D G e T) :
+    ∃ t, HasType D loops.raw t kGoal := by
+  induction d generalizing e with
+  | goal => exact ⟨_,h⟩
+  | branch _ c p j m ih => obtain ⟨_,t⟩ := finishDirect (.j p j m h) c; exact ih t
+  | fn _ c a ih => obtain ⟨_,t⟩ := finishDirect (.app h a) c; exact ih t
+  | freshFn _ c ih => obtain ⟨_,t⟩ := finishDirect (.freshApp h) c; exact ih t
+  | body _ c a ih => obtain ⟨_,t⟩ := finishDirect (.lam a h) c; exact ih t
+  | first _ c ih => obtain ⟨_,t⟩ := finishDirect (.fst h) c; exact ih t
+  | project _ c eq ih =>
+    have a := Direct.snd h
+    rw [eq] at a
+    obtain ⟨_,t⟩ := finishDirect a c
+    exact ih t
+  | second _ c r v a ih => obtain ⟨_,t⟩ := finishDirect (.pair r v a h) c; exact ih t
+  | pack _ c a ih => obtain ⟨_,t⟩ := finishDirect (.mkSquash a h) c; exact ih t
+  | unpack _ c ih => obtain ⟨_,t⟩ := finishDirect (.unsquashEmpty h) c; exact ih t
+  | squashCase _ c p m ih => obtain ⟨_,t⟩ := finishDirect (.elimSquash p m h) c; exact ih t
+  | natCase _ c m s n ih => obtain ⟨_,t⟩ := finishDirect (.elimNat m h s n) c; exact ih t
+
+/-- Terminal principal types. The dependent projections and the empty
+eliminators retain their operand because it occurs in the result type. -/
+inductive Seed (D : Signature) (G : Ctx) : Expr → Prop where
+  | slot {A : Expr} : G[i]? = some A → Seed D G (A.shift (i+1) 0)
+  | global : InstanceOf D i ls → Seed D G (D.typeAt i ls)
+  | formation : Direct D G A (.Sort u) → Seed D G (.Sort u)
+  | unit : Valid D u → Seed D G (.Unit u)
+  | number : Seed D G .Nat
+  | diag : HasType D G A (.Sort u) → HasType D G x A → Seed D G (.Id A x x)
+  | strict : HasType D G A (.Sort u) → HasType D G x A → Seed D G (.SEq A x x)
+  | snd : HasType D G p (.Sigma A B) → hasFst (B.subst [.Fst p]) = true → Seed D G (B.subst [.Fst p])
+  | empty : HasType D G t (.Empty u) → HasType D (.Empty u :: G) (fresh m) (.Sort v) →
+      Seed D G (.App m t)
+  | sempty : HasType D G t (.SEmpty u) → HasType D (.SEmpty u :: G) (fresh m) (.Sort v) →
+      Seed D G (.App m t)
+
+theorem seed_direct (s : Seed D G S) : ∃ t, Direct D G t S := by
+  cases s with
+  | slot h => exact ⟨_,.var h⟩
+  | global h => exact ⟨_,.const h⟩
+  | formation h => exact ⟨_,h⟩
+  | unit h => exact ⟨_,.triv h⟩
+  | number => exact ⟨_,.zero⟩
+  | diag a x => exact ⟨_,.refl a x⟩
+  | strict a x => exact ⟨_,.srefl a x⟩
+  | snd p _ => exact ⟨_,.snd p⟩
+  | empty t m => exact ⟨_,.elimEmpty t m⟩
+  | sempty t m => exact ⟨_,.elimSEmpty t m⟩
+
+/-- Before any descent or change, even a dependent second projection
+cannot supply the target as a terminal type. -/
+theorem no_goal_seed (ng : ∀ i, D.arity i = none) : ¬ Seed D loops.raw kGoal := by
+  intro h
+  generalize eq : kGoal = U at h
+  cases h <;> try contradiction
+  case slot i A lookup =>
+    match i with
+    | 0 | 1 | 2 | _ + 3 =>
+      simp [loops, points, types, bindSort, extend, nil] at lookup <;>
+        subst_vars <;> cases eq
+  case diag => simp [kGoal] at eq; obtain ⟨_,rfl,r⟩ := eq; contradiction
+  case global i ls inst =>
+    have v := inst.1
+    rw [ng] at v
+    contradiction
+  case snd p a b hp f => rw [← eq] at f; contradiction
+
+def Hit (D : Signature) :=
+  ∃ G T S, Need D G T ∧ TypeMatch D G S T ∧ Seed D G S
+
+private theorem hit (s : Seed D G S) (c : TypeMatch D G S T) (d : Need D G T) :
+    Hit D := ⟨_,_,_,d,c,s⟩
+
+set_option maxHeartbeats 1000000 in
+theorem descend (h : HasType D G e T) : Need D G T → Hit D := by
+  apply HasType.rec
+    (motive_1 := fun g _ t _ => Need D g t → Hit D)
+    (motive_2 := fun g _ s _ => ∀ {t}, TypeMatch D g s t → Need D g t → Hit D)
+    (motive_3 := fun _ _ _ _ _ => True)
+    (motive_4 := fun _ _ _ _ _ => True) (t := h)
+  all_goals intros
+  all_goals try exact True.intro
+  · rename_i ih; intro d; exact ih (.inl rfl) d
+  · rename_i v ih _; intro d; exact ih (.inr ⟨_,v⟩) d
+  all_goals intro target c d
+  · rename_i h; exact hit (.slot h) c d
+  · rename_i a; exact hit (.global a) c d
+  · rename_i a; exact hit (.formation (.sort a)) c d
+  · rename_i a b _ _; exact hit (.formation (.pi a b)) c d
+  · rename_i a b _ _; exact hit (.formation (.sigma a b)) c d
+  · rename_i a _ _ ih; exact ih (.body d c a)
+  · rename_i ih; exact ih (.freshFn d c)
+  · rename_i a ih _; exact ih (.fn d c a)
+  · rename_i r v a _ _ _ _ ih; exact ih (.second d c r v a)
+  · rename_i ih; exact ih (.first d c)
+  · rename_i g p A B hp ih
+    cases eq : hasFst (B.subst [.Fst p]) with
+    | true => exact hit (.snd hp eq) c d
+    | false => exact ih (.project d c (fun q => independent B p q 0 eq))
+  · rename_i a; exact hit (.formation (.unit a)) c d
+  · rename_i a; exact hit (.unit a) c d
+  · rename_i a; exact hit (.formation (.empty a)) c d
+  · rename_i t m _ _; exact hit (.empty t m) c d
+  · rename_i a x y _ _ _; exact hit (.formation (.id a x y)) c d
+  · rename_i a x _ _; exact hit (.diag a x) c d
+  · rename_i p j m _ _ _ ih; exact ih (.branch d c p j m)
+  · rename_i a x y _ _ _; exact hit (.formation (.seq a x y)) c d
+  · rename_i a x _ _; exact hit (.strict a x) c d
+  · rename_i a; exact hit (.formation (.sempty a)) c d
+  · rename_i t m _ _; exact hit (.sempty t m) c d
+  · rename_i a _; exact hit (.formation (.squash a)) c d
+  · rename_i a _ _ ih; exact ih (.pack d c a)
+  · rename_i p m _ _ _ ih; exact ih (.squashCase d c p m)
+  · rename_i ih; exact ih (.unpack d c)
+  · exact hit (.formation .nat) c d
+  · exact hit .number c d
+  · exact hit .number c d
+  · exact hit .number c d
+  · rename_i m _ s n _ ih _ _; exact ih (.natCase d c m s n)
+
+end Spine
+
+open Spine
+
+theorem hit_iff : Hit D ↔ ∃ f, HasType D [] f kSchema := by
+  constructor
+  · rintro ⟨_,_,_,d,c,s⟩
+    obtain ⟨_,a⟩ := seed_direct s
+    obtain ⟨_,b⟩ := finishDirect a c
+    obtain ⟨_,h⟩ := fill d b
+    exact ⟨_,abstract_k h⟩
+  · rintro ⟨_,h⟩
+    exact descend (specialize_k h) .goal
+
+theorem root_iff_no_hit : RootCoverage D ↔ ¬ Hit D := by
+  rw [root_iff, hit_iff]
+  exact ⟨fun k ⟨_,h⟩ => k _ h, fun n _ h => n ⟨_,h⟩⟩
+
+theorem exclude_k_no_hit (n : ¬ Hit D) : ¬ HasType D [] f kSchema :=
+  fun h => n (hit_iff.mpr ⟨_,h⟩)
+
+theorem exclude_uip_no_hit (n : ¬ Hit D) : ¬ HasType D [] f uipSchema :=
+  fun h => n (descend (specialize_uip_k h) .goal)
+
+end K1.Gpd.Interp.Test
