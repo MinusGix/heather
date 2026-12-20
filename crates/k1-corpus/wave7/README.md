@@ -6,14 +6,13 @@ They contain 454 lines, 112 source declarations (excluding imports and
 directives) and 71 theorems. The K1 ports cover the operations and laws
 listed below. They do not certify the entire original files.
 
-`entry.hthr` reaches all 18 plus `support.hthr` and itself. The integration
+`entry.hthr` reaches all 18 plus support, termination and itself. The integration
 test follows production discovery order, rejects source axioms and proof
 holes, elaborates each file with elab-v2-arena, exports the declarations
 and independently checks the complete wire stream with `k1::wire::replay`.
 It checks for axioms again in the exported declarations and replayed globals.
-The entry stream has 197 declaration roots, 208 global slots and 129473 bytes.
-The second test input `termination.hthr` shares three of these files and adds
-measured implementations. Its stream has 100 roots and 108 slots. Both
+The entry stream has 213 declaration roots, 226 global slots and 150464 bytes.
+The test also checks `termination.hthr` alone with its imports. Its stream has 100 roots and 108 slots. Both
 streams passed with zero axioms, zero `sorry` and zero `defer()` calls.
 
 ## Source map
@@ -48,7 +47,7 @@ The entry uses the imported `Difference(Bool)` instance through
 `designation - := Difference::minus;`. The benchmark checks that the entry
 recorded this class read. The entry also exercises inline `simp()`, `omega()`
 and a two-step `calc`. The Swiss table proof uses `apply(next_larger)` with
-the index inferred from the goal. The separate termination file uses
+the index inferred from the goal. The imported termination file uses
 `measured_eq` to prove by induction that the `decreases` version agrees
 with structural doubling for every input. The `while … decreasing` version
 is checked at zero and three iterations for arbitrary starting values,
@@ -74,24 +73,12 @@ changing the corpus manifest. Compilation and source copying are untimed.
 
 ## Release results
 
-AMD EPYC 9V74 80-Core Processor, Linux x86-64, four CPU equivalents by
-cgroup quota, rustc 1.100.1 (20ddd0171 2026-11-25). One complete warmup
-round was discarded. Each column reports the median of five further
-rounds. Each round starts with a fresh temporary source copy and empty
-segment cache. OS page caches were left alone. Build phases run in order
-in one process, calling `build_file` anew each time. Wall time includes
-discovery, cache lookup and any elaboration and writes. Both project
-verifiers and sidecar round trips run after each timer stops. Rebuilds
-come from `Build.checked`. Throughput uses the 197 entry wire roots,
-including generated helpers. Sizes sum file lengths immediately after cold.
-
-| Phase | Wall ms | Rebuilt | Decls/s | .k1s bytes | .k1r bytes | Peak KiB |
-|---|---:|---:|---:|---:|---:|---:|
-| Cold | 377.207 | 20 | 522.3 | 244039 | 243 | — |
-| Warm | 6.881 | 0 | — | — | — | — |
-| Opaque proof edit | 6.279 | 1 | — | — | — | — |
-| Unrelated register edit | 6.449 | 1 | — | — | — | — |
-| Independent replay | 61.380 | — | — | — | — | 2964 |
+The [Wave 9 release comparison](../wave9/README.md#release-measurements)
+reports the before and after measurements at `44b9d678a` including disk
+sizes and peak replay RSS. The merged build reloads warm with zero
+rebuilds. After the timed rounds the driver edits the zero-iteration
+proof in termination itself and checks proof hash, interface stability,
+one rebuild and a subsequent clean reload.
 
 The opaque edit replaces `apply(doubled_succ, x, 0)` with `Refl()` in
 `doubled_once`. Its proof hash changes and the module interface stays
@@ -108,12 +95,9 @@ Peak RSS is the child's Linux `VmHWM` including its input buffer.
 
 ## Wave 8 friction
 
-- Passing `termination.hthr` to `build_file` fails with `unexpected helper`.
-  Isolated measured recursion and decreasing loops both reproduced it.
-  Segment layout currently recognizes omega and order helper blocks. The
-  measured definitions also generate accessibility machinery and equations.
-  Keep the 20-file entry closure intact for all cache measurements. The
-  supplemental termination file is checked and replayed separately.
+- Resolved at `1b21106d6`. The earlier `unexpected helper` failure no
+  longer prevents caching the measured equation and decreasing loop.
+  Both are now in the entry closure and also replayed in isolation.
 - An imported expression-position `calc` in `fits_under` led to
   `import width` and, with order helpers already installed, `import changed
   during replay`. Using `by calc` there works. Import signature replay
