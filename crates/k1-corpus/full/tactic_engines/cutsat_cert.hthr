@@ -727,3 +727,76 @@ theorem and_intro_goal<P,Q>(p: P,q: Q): Pair<P,Q> { MkPair(p,q) }
 theorem or_inl_goal<P,Q>(p: P): Choice<P,Q> { Left(p) }
 theorem or_inr_goal<P,Q>(q: Q): Choice<P,Q> { Right(q) }
 theorem eq_sym<A>(x,y: A,h: x == y): y == x { sym(x,y,h) }
+
+// Comparison bridges. Strict order is failure of the reverse comparison.
+fn intSame(a,b: Int) → Bool {
+    match a {
+        OfNat(n) => match b { OfNat(m) => same(n,m), NegSucc(_) => False },
+        NegSucc(n) => match b { OfNat(_) => False, NegSucc(m) => same(n,m) },
+    }
+}
+theorem int_eq_of_same_true(a,b: Int): intSame(a,b) == True → a == b {
+    match a {
+        OfNat(n) => match b {
+            OfNat(m) => |h: same(n,m) == True| cong(OfNat,n,m,same_sound(n,m,h)),
+            NegSucc(m) => |h: False == True| impossible(h),
+        },
+        NegSucc(n) => match b {
+            OfNat(m) => |h: False == True| impossible(h),
+            NegSucc(m) => |h: same(n,m) == True| cong(NegSucc,n,m,same_sound(n,m,h)),
+        },
+    }
+}
+theorem intSameSelf(a: Int): intSame(a,a) == True {
+    match a { OfNat(n) => same_self(n), NegSucc(n) => same_self(n) }
+}
+theorem int_same_true_of_eq(a,b: Int,h:a == b): intSame(a,b) == True {
+    J(|x: Int,e:a == x| intSame(a,x) == True,intSameSelf(a),h)
+}
+theorem int_ne_of_same_false(a,b: Int,h:intSame(a,b) == False): a == b → Empty {
+    |e: a == b| impossible(trans(False,intSame(a,b),True,sym(intSame(a,b),False,h),int_same_true_of_eq(a,b,e)))
+}
+theorem int_same_false_of_ne(a,b: Int,h:a == b → Empty): intSame(a,b) == False {
+    force_false(intSame(a,b),|e: intSame(a,b) == True| h(int_eq_of_same_true(a,b,e)))
+}
+theorem int_eq_of_eq_bit_true(a,b: Int,h:intSame(a,b) == True): a == b { int_eq_of_same_true(a,b,h) }
+theorem int_ne_of_eq_bit_false(a,b: Int,h:intSame(a,b) == False): a == b → Empty { int_ne_of_same_false(a,b,h) }
+theorem int_eq_bit_true_of_eq(a,b: Int,h:a == b): intSame(a,b) == True { int_same_true_of_eq(a,b,h) }
+theorem int_eq_bit_false_of_ne(a,b: Int,h:a == b → Empty): intSame(a,b) == False { int_same_false_of_ne(a,b,h) }
+theorem int_ofNat_inj(a,b: Nat,h:OfNat(a) == OfNat(b)): a == b {
+    cong(|x: Int| match x { OfNat(n) => n, NegSucc(_) => 0 },OfNat(a),OfNat(b),h)
+}
+theorem int_pos_of_succ(dm: Nat): ile(OfNat(Succ(dm)),OfNat(0)) == False { Refl() }
+theorem int_nonneg_of_nat(n: Nat): ile(OfNat(0),OfNat(n)) == True { Refl() }
+theorem nat_mul_pos(mm,dm: Nat): leb(1,times(Succ(mm),Succ(dm))) == True { Refl() }
+theorem int_nz_of_succ(dm: Nat): OfNat(Succ(dm)) == OfNat(0) → Empty {
+    int_ne_of_same_false(OfNat(Succ(dm)),OfNat(0),Refl())
+}
+theorem cutsat_squash_elim<P>(q: Squash(P),f: P → Empty): Empty {
+    UnsquashEmpty(ElimSquash(|z: Squash(P)| Empty, |x: P| MkSquash(f(x)), q))
+}
+theorem cutsat_squash_intro<P>(p: P): Squash(P) { MkSquash(p) }
+theorem forceTrue(b: Bool): (b == False → Empty) → b == True {
+    match b {
+        True => |f: True == False → Empty| Refl(),
+        False => |f: False == False → Empty| ElimEmpty(|e: Empty| False == True,f(Refl())),
+    }
+}
+theorem cutsat_by_contra_eq(a,b: Int,f: (a == b → Empty) → Empty): a == b {
+    int_eq_of_same_true(a,b,forceTrue(intSame(a,b),|h: intSame(a,b) == False| f(int_ne_of_same_false(a,b,h))))
+}
+theorem cutsat_by_contra_nat_eq(a,b: Nat,f: (a == b → Empty) → Empty): a == b {
+    same_sound(a,b,forceTrue(same(a,b),|h: same(a,b) == False| f(nat_ne_of_same_false(a,b,h))))
+}
+theorem cutsat_by_contra_le(a,b: Int,f: ile(a,b) == False → Empty): ile(a,b) == True {
+    forceTrue(ile(a,b),f)
+}
+theorem cutsat_by_contra_lt(a,b: Int,f: ile(b,a) == True → Empty): ile(b,a) == False {
+    force_false(ile(b,a),f)
+}
+theorem cutsat_by_contra_nat_le(a,b: Nat,f: ile(OfNat(a),OfNat(b)) == False → Empty): leb(a,b) == True {
+    forceTrue(leb(a,b),f)
+}
+theorem cutsat_by_contra_nat_lt(a,b: Nat,f: ile(OfNat(b),OfNat(a)) == True → Empty): leb(b,a) == False {
+    force_false(leb(b,a),f)
+}

@@ -15,6 +15,15 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/tactic_engines");
 // Registrations with a definition contribute one function each.
 fn port_name(name: &str) -> &str {
     match name {
+        "RingExpr::of_int_neg" => "of_int_neg",
+        "RingExpr::neg_mul_rel" => "neg_mul_rel",
+        "RingExpr::inv_add_rel" => "inv_add_rel",
+        "RingExpr::rel_of_sub_unit" => "rel_of_sub_unit",
+        "RingPoly::term_eval_rel" => "term_eval_rel",
+        "RingPoly::neg_eval_rel" => "neg_eval_rel",
+        "CutCtx::empty" => "cut_empty",
+        "CutCtx::empty_mode" => "empty_mode",
+        "CutCtx::with_omega_facts" => "with_omega_facts",
         "HGRefs::with_under" => "with_under",
         "RingNat::hyp" => "nat_hyp",
         "RingExpr::add_left_comm_rel" => "add_left_comm_rel",
@@ -146,10 +155,10 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
             "simp_laws" => (8, 8, 0),
             "simp" => (19, 25, 0),
             "cutsat_diag" => (31, 31, 0),
-            "ring" => (60, 92, 21),
-            "cutsat_cert" => (106, 230, 25),
-            "cutsat_solver" => (114, 140, 0),
-            "hgrind_core" => (106, 191, 28),
+            "ring" => (66, 92, 27),
+            "cutsat_cert" => (127, 230, 46),
+            "cutsat_solver" => (140, 140, 0),
+            "hgrind_core" => (191, 191, 37),
             _ => panic!("unaccounted module {}", file.name),
         }
     );
@@ -192,12 +201,12 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(mapped, 444);
+    assert_eq!(mapped, 582);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1072);
+    assert_eq!(env.len(), 1356);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
@@ -227,6 +236,10 @@ fn full_tactic_engines() {
 
 const PROBLEMS: &[(&str, bool)] = &[
     ("default_selected", true),
+    ("sharedApplications", true),
+    ("reversedEdge", true),
+    ("noReplayDepth", false),
+    ("scanSpines", true),
     ("distribute", true),
     ("diagnose_wrap", true),
     ("resolution_error", true),
@@ -245,6 +258,8 @@ const PROBLEMS: &[(&str, bool)] = &[
     ("split_invalid", false),
     ("solver_clash", true),
     ("eliminate_clash", true),
+    ("fallbackClash", true),
+    ("exhaustedSearch", false),
     ("unit_priority", true),
     ("residue_found", true),
     ("residue_excluded", false),
