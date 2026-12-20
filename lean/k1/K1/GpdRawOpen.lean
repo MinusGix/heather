@@ -1441,6 +1441,7 @@ private theorem lamFiber {G C b A B ρ a k n R}
     (test : ∃ l, Decodes l (inst (push a ρ) B) R) :
     ∃ E, Direct bare (C :: G) b E ∧ (∃ l, Decodes l (inst (push a ρ) E) R) ∧
       (b = .Var 0 → ∃ l, Decodes l (inst ρ A) R) ∧
+      (∃ j, Fits j (C :: G) (push a ρ) (push a ρ)) ∧
       ∀ T, HasType bare (C :: G) (.Var 0) T →
         ∃ l D, Decodes l (inst ρ A) D ∧ (∃ j, Decodes j (inst (push a ρ) T) D) := by
   obtain ⟨_,t,c⟩ := ft.invert
@@ -1482,7 +1483,7 @@ private theorem lamFiber {G C b A B ρ a k n R}
           · obtain ⟨_,l',r'⟩ := universe_iff.mp ((fundamentalConv conv).agree fit)
             cases unique left r'
             exact ⟨_,l'⟩
-        refine ⟨_,u,out,?_,?_⟩
+        refine ⟨_,u,out,?_,⟨_,fit⟩,?_⟩
         case refine_2 =>
           intro T vt
           refine ⟨_,_,e,?_⟩
@@ -1506,6 +1507,170 @@ private theorem lamFiber {G C b A B ρ a k n R}
           cases unique d w
           exact ⟨_,e⟩
 
+/-- Rebuild a spine rooted at the parameter. Applications use arguments
+from outside the binder. Each frame may use a converted input type. -/
+inductive Rebuild (A a : Expr) : Expr → Expr → Expr → Prop where
+  | param : Rebuild A a (.Var 0) a A
+  | change : Rebuild A a b q S → TypeMatch bare loops.raw S T →
+      HasType bare loops.raw q T → Rebuild A a b q T
+  | fst : Rebuild A a b q (.Sigma U V) → Rebuild A a (.Fst b) (.Fst q) U
+  | snd : Rebuild A a b q (.Sigma U V) →
+      Rebuild A a (.Snd b) (.Snd q) (V.subst [.Fst q])
+  | app : Rebuild A a b q (.Pi U V) → HasType bare loops.raw x U →
+      Rebuild A a (.App b (x.shift 1 0)) (.App q x) (V.subst [x])
+
+namespace Rebuild
+
+variable {A a b q S : Expr}
+
+theorem typed (r : Rebuild A a b q S) (h : HasType bare loops.raw a A) :
+    HasType bare loops.raw q S := by
+  induction r with
+  | param => exact h
+  | change _ _ t => exact t
+  | fst _ ih => exact .direct (.fst ih)
+  | snd _ ih => exact .direct (.snd ih)
+  | app _ x ih => exact .direct (.app ih x)
+
+theorem subst (r : Rebuild A a b q S) : b.subst [a] = q := by
+  induction r with
+  | param => simp [Expr.subst, Expr.replace, Expr.mapVars, Expr.shift_zero]
+  | change _ _ _ ih => exact ih
+  | fst _ ih => exact congrArg Expr.Fst ih
+  | snd _ ih => exact congrArg Expr.Snd ih
+  | @app b q _ _ x _ _ ih =>
+    change Expr.App (b.subst [a]) ((x.shift 1 0).subst [a]) = .App q x
+    rw [ih]
+    apply congrArg (Expr.App q)
+    rw [← inst_openLoop ((x.shift 1 0).subst [a]), Raw.inst_subst, Raw.inst_shift]
+    exact inst_openLoop x
+
+theorem unshiftable (r : Rebuild A a b q S) : ∀ x : Expr, b ≠ x.shift 1 0 := by
+  induction r with
+  | change _ _ _ ih => exact ih
+  | param =>
+    intro x e
+    cases x <;> try contradiction
+    rename_i i
+    change Expr.Var 0 = .Var (i+1) at e
+    cases e
+  | fst _ ih | snd _ ih | app _ _ ih =>
+    intro x e
+    cases x <;> try contradiction
+    injection e
+    apply ih
+    assumption
+
+private def Agree (ρ : Env) (S T : Expr) :=
+  ∃ n D, Decodes n (inst natLoop S) D ∧ ∃ j, Decodes j (inst ρ T) D
+
+private theorem Agree.right {ρ k G U V} (h : Agree ρ S U) (fit : Fits k G ρ ρ)
+    (c : TypeMatch bare G U V) : Agree ρ S V := by
+  rcases c with rfl|⟨_,c⟩
+  · exact h
+  obtain ⟨_,_,d,_,e⟩ := h
+  obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv c).agree fit)
+  cases unique e l
+  exact ⟨_,_,d,_,r⟩
+
+private theorem projections {ρ U V W E}
+    (h : Agree ρ (.Sigma U V) (.Sigma W E))
+    (t : HasType bare loops.raw q (.Sigma U V)) (eqb : inst ρ b = inst natLoop q) :
+    Agree ρ U W ∧ Agree ρ (V.subst [.Fst q]) (E.subst [.Fst b]) := by
+  obtain ⟨_,_,da,_,db⟩ := h
+  change Decodes _ (.Sigma (inst natLoop U) (inst natLoop V 1)) _ at da
+  change Decodes _ (.Sigma (inst ρ W) (inst ρ E 1)) _ at db
+  cases da with
+  | step h => cases h
+  | dark h => cases h
+  | sigma x i e =>
+    generalize eq : pairTree _ _ = R at db
+    cases db with
+    | step h => cases h
+    | dark h => cases h
+    | sigma y j =>
+      cases domain eq
+      refine ⟨⟨_,_,x,_,y⟩,?_⟩
+      obtain ⟨_,s⟩ := fundamental t 1
+      obtain ⟨_,z,_,r⟩ := s natFits
+      cases unique (.sigma x i e) z
+      have xx := r.1
+      unfold Agree
+      rw [Raw.inst_subst, ← Raw.inst_body, Raw.inst_subst, ← Raw.inst_body,
+        show inst ρ (.Fst b) = inst natLoop (.Fst q) from congrArg Expr.Fst eqb]
+      have jj := j _ xx
+      rw [← fiber eq xx] at jj
+      exact ⟨_,_,i _ xx,_,jj⟩
+
+private theorem application {ρ U V W E x y}
+    (h : Agree ρ (.Pi U V) (.Pi W E)) (t : HasType bare loops.raw x U)
+    (eqx : inst ρ y = inst natLoop x) : Agree ρ (V.subst [x]) (E.subst [y]) := by
+  obtain ⟨_,_,da,_,db⟩ := h
+  change Decodes _ (.Pi (inst natLoop U) (inst natLoop V 1)) _ at da
+  change Decodes _ (.Pi (inst ρ W) (inst ρ E 1)) _ at db
+  cases da with
+  | step h => cases h
+  | dark h => cases h
+  | pi u i =>
+    generalize eq : fnTree _ _ = R at db
+    cases db with
+    | step h => cases h
+    | dark h => cases h
+    | pi v j =>
+      cases domain eq
+      obtain ⟨_,s⟩ := fundamental t 1
+      obtain ⟨_,z,_,xx⟩ := s natFits
+      cases unique u z
+      unfold Agree
+      rw [Raw.inst_subst, ← Raw.inst_body, Raw.inst_subst, ← Raw.inst_body, eqx]
+      have jj := j _ xx
+      rw [← fiber eq xx] at jj
+      exact ⟨_,_,i _ xx,_,jj⟩
+
+private theorem agree {k C} (r : Rebuild A a b q S) (at' : HasType bare loops.raw a A)
+    (fit : Fits k (C :: loops.raw) (push (inst natLoop a) natLoop) (push (inst natLoop a) natLoop))
+    (get : ∀ T, HasType bare (C :: loops.raw) (.Var 0) T →
+      Agree (push (inst natLoop a) natLoop) A T) :
+    ∀ {T}, HasType bare (C :: loops.raw) b T → Agree (push (inst natLoop a) natLoop) S T := by
+  induction r with
+  | param => exact fun h => get _ h
+  | change _ c _ ih =>
+    intro T h
+    obtain ⟨_,_,d,e⟩ := ih h
+    obtain ⟨_,w⟩ := matchCode c d
+    exact ⟨_,_,w,e⟩
+  | fst r ih | snd r ih =>
+    intro T h
+    obtain ⟨_,v,c⟩ := h.invert
+    have eqb := (Raw.inst_subst natLoop _ a).symm.trans (congrArg (fun x => inst natLoop x) r.subst)
+    cases v
+    first
+    | exact (projections (ih ‹_›) (r.typed at') eqb).1.right fit c
+    | exact (projections (ih ‹_›) (r.typed at') eqb).2.right fit c
+  | @app _ _ _ _ x r xt ih =>
+    intro T h
+    obtain ⟨_,v,c⟩ := h.invert
+    generalize eq : x.shift 1 0 = y at v
+    cases v with
+    | freshApp => exact (r.unshiftable _ rfl).elim
+    | app t _ =>
+      subst y
+      exact (application (ih t) xt (Raw.inst_shift (push (inst natLoop a) natLoop) x 1 0)).right fit c
+
+theorem focus {C B probe} (r : Rebuild A a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a])) :
+    FocusTest probe S := by
+  obtain ⟨_,s⟩ := fundamental at' 1
+  obtain ⟨_,_,d,m⟩ := t
+  rw [Raw.inst_subst] at d
+  obtain ⟨_,u,⟨_,l⟩,_,⟨_,fit⟩,get⟩ := lamFiber ft natFits (s natFits) ⟨_,d⟩
+  obtain ⟨_,_,w,_,z⟩ := r.agree at' fit get (.direct u)
+  cases unique z l
+  exact ⟨_,_,w,m⟩
+
+end Rebuild
+
 /-- Projection bodies can be retyped directly on the argument. The
 Sigma used inside the lambda may have different components. -/
 theorem betaProjection {probe C b U V B a}
@@ -1513,52 +1678,9 @@ theorem betaProjection {probe C b U V B a}
     (at' : HasType bare loops.raw a (.Sigma U V)) (t : FocusTest probe (B.subst [a])) :
     (b = .Fst (.Var 0) → FocusTest probe U) ∧
     (b = .Snd (.Var 0) → FocusTest probe (V.subst [.Fst a])) := by
-  obtain ⟨_,s⟩ := fundamental at' 1
-  obtain ⟨_,_,d,m⟩ := t
-  rw [Raw.inst_subst] at d
-  obtain ⟨_,u,⟨k,l⟩,_,get⟩ := lamFiber ft natFits (s natFits) ⟨_,d⟩
-  let ρ := push (inst natLoop a) natLoop
-  have compare {A E} (v : HasType bare (C :: loops.raw) (.Var 0) (.Sigma A E)) :
-      (∃ n j D, Decodes n (inst natLoop U) D ∧ Decodes j (inst ρ A) D) ∧
-      (∃ n j D, Decodes n (inst natLoop (V.subst [.Fst a])) D ∧
-        Decodes j (inst ρ (E.subst [.Fst (.Var 0)])) D) := by
-    obtain ⟨_,_,da,_,db⟩ := get _ v
-    change Decodes _ (.Sigma (inst natLoop U) (inst natLoop V 1)) _ at da
-    change Decodes _ (.Sigma (inst ρ A) (inst ρ E 1)) _ at db
-    cases da with
-    | step h => cases h
-    | dark h => cases h
-    | sigma x i e =>
-      generalize eq : pairTree _ _ = R at db
-      cases db with
-      | step h => cases h
-      | dark h => cases h
-      | sigma y j =>
-        cases domain eq
-        refine ⟨⟨_,_,_,x,y⟩,?_⟩
-        obtain ⟨_,z,_,r⟩ := s natFits
-        cases unique (.sigma x i e) z
-        have xx := r.1
-        rw [Raw.inst_subst, ← Raw.inst_body, Raw.inst_subst, ← Raw.inst_body]
-        have eq0 : inst ρ (.Fst (.Var 0)) = .Fst (inst natLoop a) := by
-          change Expr.Fst (inst ρ (.Var 0)) = _
-          rw [Raw.inst_var]
-          rfl
-        rw [eq0]
-        have jj := j _ xx
-        rw [← fiber eq xx] at jj
-        exact ⟨_,_,_,i _ xx,jj⟩
   constructor <;> rintro rfl
-  · cases u with
-    | fst v =>
-      obtain ⟨_,_,_,w,z⟩ := (compare v).1
-      cases unique z l
-      exact ⟨_,_,w,m⟩
-  · cases u with
-    | snd v =>
-      obtain ⟨_,_,_,w,z⟩ := (compare v).2
-      cases unique z l
-      exact ⟨_,_,w,m⟩
+  · exact (Rebuild.fst .param).focus ft at' t
+  · exact (Rebuild.snd .param).focus ft at' t
 
 theorem betaBodyFocus {probe C b A B a}
     (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))

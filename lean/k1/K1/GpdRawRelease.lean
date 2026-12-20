@@ -572,6 +572,102 @@ private theorem freshSmaller (A b : Expr) : Smaller b (fresh (.Lam A b)) := by
     unfold Expr.shift at le
     omega
 
+theorem Rebuild.bounds {A a b q S} (r : Rebuild A a b q S) :
+    natDepth q ≤ max (natDepth b) (natDepth a) ∧ sizeOf q ≤ sizeOf b + sizeOf a := by
+  induction r with
+  | param => simp [natDepth]
+  | change _ _ _ ih => exact ih
+  | fst _ ih | snd _ ih =>
+    simp only [natDepth, Expr.Fst.sizeOf_spec, Expr.Snd.sizeOf_spec]
+    constructor <;> omega
+  | @app _ _ _ _ x _ _ ih =>
+    have le := shiftSize x 0
+    simp only [natDepth, shiftDepth, Expr.App.sizeOf_spec]
+    constructor <;> omega
+
+theorem Rebuild.smaller {A a b q S C} (r : Rebuild A a b q S) :
+    Smaller q (.App (.Lam C b) a) := by
+  obtain ⟨d,s⟩ := r.bounds
+  right
+  simp only [natDepth, Expr.App.sizeOf_spec, Expr.Lam.sizeOf_spec]
+  constructor <;> omega
+
+theorem Rebuild.focused {A a b q S C B probe} (r : Rebuild A a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a])) :
+    FocusedBelow probe (.App (.Lam C b) a) q :=
+  FocusedBelow.make r.smaller (r.typed at') (r.focus ft at' t)
+
+/-- Even under an enclosing observation, ordinary beta on a rebuilt
+spine gives a smaller focused term at the original bound. -/
+theorem FocusedBelow.beta {p f C b a}
+    (h : FocusedBelow p f (.App (.Lam C b) a)) (ordinary : a ≠ .Var 0) :
+    ∃ A B, HasType bare loops.raw (.Lam C b) (.Pi A B) ∧ HasType bare loops.raw a A ∧
+      ∀ q S, Rebuild A a b q S → FocusedBelow p f q := by
+  obtain ⟨s,_,v,d⟩ := h
+  generalize eq : Expr.Lam C b = g at v
+  cases v with
+  | freshApp => exact (ordinary rfl).elim
+  | app ft at' =>
+    subst g
+    refine ⟨_,_,ft,at',?_⟩
+    intro q S r
+    obtain ⟨l,e⟩ := r.focused ft at' d
+    exact ⟨l.trans s,e⟩
+
+/-- At arbitrary bodies, isolate the missing substitution judgment at
+the actual direct type, independently of the demanded Pi annotation. -/
+theorem MinimalTest.beta {C b a A B} (small : MinimalTest (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a])) :
+    (∀ q S, ¬ Rebuild A a b q S) ∧
+    ∃ E, Direct bare (C :: loops.raw) b E ∧ LoopTest (E.subst [a]) ∧
+      (Smaller (b.subst [a]) (.App (.Lam C b) a) →
+        ¬ HasType bare loops.raw (b.subst [a]) (E.subst [a])) := by
+  obtain ⟨_,u,d,_⟩ := betaBodyTest ft at' t
+  exact ⟨fun _ _ r => small _ _ r.smaller (r.typed at') (r.focus ft at' t),
+    _,u,d,fun s h => small _ _ s h d⟩
+
+/-- Substitution of slot zero is a renaming even under binders. Every
+free index above the replaced slot decreases, including repeated uses. -/
+theorem slotSubstDepth (b : Expr) (d : Nat) :
+    natDepth (b.subst [.Var 0] d) = natDepth b := by
+  unfold Expr.subst Expr.replace
+  induction b generalizing d <;> simp only [Expr.mapVars, natDepth, *] <;> try rfl
+  simp
+  split
+  · rfl
+  split
+  · simp [Expr.shift,Expr.mapVars,natDepth]
+  · rfl
+
+theorem slotSubstSize (b : Expr) (d : Nat) :
+    sizeOf (b.subst [.Var 0] d) ≤ sizeOf b := by
+  unfold Expr.subst Expr.replace
+  induction b generalizing d <;> simp [Expr.mapVars] at *
+  case Var =>
+    split
+    · exact Nat.le_refl _
+    split
+    · simp [Expr.shift,Expr.mapVars]; omega
+    · simp
+  all_goals repeat' first | apply Nat.add_le_add | exact Nat.le_refl _ | apply_assumption
+
+theorem slotBetaSmaller (C b : Expr) :
+    Smaller (b.subst [.Var 0]) (.App (.Lam C b) (.Var 0)) := by
+  have le := slotSubstSize b 0
+  right
+  simp only [slotSubstDepth,natDepth,Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec]
+  constructor <;> omega
+
+theorem MinimalTest.slotBeta {C b A B} (small : MinimalTest (.App (.Lam C b) (.Var 0)))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw (.Var 0) A) (t : LoopTest (B.subst [.Var 0])) :
+    ∃ E, Direct bare (C :: loops.raw) b E ∧ LoopTest (E.subst [.Var 0]) ∧
+      ¬ HasType bare loops.raw (b.subst [.Var 0]) (E.subst [.Var 0]) := by
+  obtain ⟨_,u,d,no⟩ := (small.beta ft at' t).2
+  exact ⟨_,u,d,no (slotBetaSmaller C b)⟩
+
 /-- For a demanded Sigma domain either projection of the parameter
 would retype on the argument, strictly decreasing size. -/
 def BetaLimit (f A : Expr) :=
@@ -581,7 +677,8 @@ inductive Critical : Expr → Prop where
   | app : HasType bare loops.raw f (.Pi A B) → HasType bare loops.raw a A →
       LoopTest (B.subst [a]) → LeastInput f (.Pi A B) (fun _ => True) →
       (LoopNeutral a → LoopNonVar a → LeastTyped a A) →
-      (∀ C i, f ≠ .Lam C (.Var i)) → BetaLimit f A → Critical (.App f a)
+      (∀ C i, f ≠ .Lam C (.Var i)) → BetaLimit f A →
+      (∀ C b q S, f = .Lam C b → ¬ Rebuild A a b q S) → Critical (.App f a)
   | fresh : loops.raw = A :: G → HasType bare G f (.Pi A B) → LoopTest B →
       (∀ b, f ≠ .Lam A b) → (∀ C i, f ≠ .Lam C (.Var i)) → Critical (fresh f)
   | fst : HasType bare loops.raw p (.Sigma A B) → LoopTest A →
@@ -614,7 +711,10 @@ private theorem criticalApp {f a T} (h : HasType bare loops.raw (.App f a) T)
     have test := directTest c d
     refine .app ft at' test (fun q depth lt qt _ =>
       small (.App q a) _ (by right; simp only [natDepth,Expr.App.sizeOf_spec]; constructor <;> omega)
-        (.direct (.app qt at')) test) ?_ ?_ ?_
+        (.direct (.app qt at')) test) ?_ ?_ ?_ ?_
+    case refine_4 =>
+      rintro C b q S rfl
+      exact (small.beta ft at' test).1 q S
     case refine_3 =>
       rintro C U V rfl
       constructor <;> rintro rfl
@@ -904,6 +1004,7 @@ structure InputFailure (p q S : Expr) : Prop where
   least : LeastTyped p S
   release : Release p q
   failed : ¬ HasType bare loops.raw q S
+  head : Head p
   boundary : ReleaseBoundary p q S
 
 inductive FrozenFailure : Expr → Expr → Prop where
@@ -933,7 +1034,107 @@ theorem InputFailure.pathBranch {p g q A x y} {right : Bool}
 private theorem inputFailure {p q S} (r : Release p q) (k : Head p)
     (pt : HasType bare loops.raw p S) (least : LeastTyped p S) : InputFailure p q S := by
   have no : ¬ HasType bare loops.raw q S := fun qt => least q r.depth r.smaller qt trivial
-  exact ⟨pt,least,r,no,releaseBoundary r k pt no⟩
+  exact ⟨pt,least,r,no,k,releaseBoundary r k pt no⟩
+
+/-- The failure propagates through every application and first projection.
+At a dependent frame the guard is precisely the new result type match.
+It constrains *every* smaller replacement, including terms off the trace. -/
+inductive InputCut : Expr → Expr → Expr → Prop where
+  | slot : InputFailure (.J m b (.Var 0)) b T →
+      (∀ q S, JBranches (.J m b (.Var 0)) q → Direct bare loops.raw q S →
+        ¬ TypeMatch bare loops.raw S T) → InputCut (.J m b (.Var 0)) b T
+  | app : HasType bare loops.raw a A → TypeMatch bare loops.raw (B.subst [a]) T →
+      InputFailure f g (.Pi A B) → InputCut f g (.Pi A B) →
+      InputCut (.App f a) (.App g a) T
+  | fst : TypeMatch bare loops.raw A T → InputFailure p q (.Sigma A B) →
+      InputCut p q (.Sigma A B) → InputCut (.Fst p) (.Fst q) T
+  | snd : Release p q → HasType bare loops.raw p (.Sigma A B) →
+      TypeMatch bare loops.raw (B.subst [.Fst p]) T →
+      LeastInput p (.Sigma A B) (fun r => TypeMatch bare loops.raw (B.subst [.Fst r]) T) →
+      InputCut (.Snd p) (.Snd q) T
+  | path : Release p q → HasType bare loops.raw p (.Id A x y) →
+      TypeMatch bare loops.raw (.App (.App m y) p) T →
+      LeastInput p (.Id A x y) (fun r => TypeMatch bare loops.raw (.App (.App m y) r) T) →
+      InputCut (.J m b p) (.J m b q) T
+  | target : Release p q → HasType bare loops.raw p .Nat →
+      TypeMatch bare loops.raw (.App m p) T →
+      LeastInput p .Nat (fun r => TypeMatch bare loops.raw (.App m r) T) →
+      (¬ TypeMatch bare loops.raw (.App m .Zero) T) →
+      InputCut (.ElimNat m b s p) (.ElimNat m b s q) T
+
+theorem JBranches.bounds {p q} (j : JBranches p q) :
+    natDepth q ≤ natDepth p ∧ sizeOf q < sizeOf p := by
+  induction j with
+  | slot | refl => simp only [natDepth,Expr.J.sizeOf_spec]; constructor <;> omega
+  | trans _ _ h k => exact ⟨Nat.le_trans k.1 h.1,Nat.lt_trans k.2 h.2⟩
+
+theorem InputFailure.noBranchMatch {p g T q S} (h : InputFailure p g T)
+    (j : JBranches p q) (u : Direct bare loops.raw q S) (c : TypeMatch bare loops.raw S T) :
+    False :=
+  h.least q j.bounds.1 j.bounds.2 (retype u c) trivial
+
+theorem Release.zeroSmaller {p q} (r : Release p q) : sizeOf Expr.Zero < sizeOf p := by
+  apply Nat.lt_of_le_of_lt _ r.smaller
+  cases q <;> simp <;> omega
+
+private theorem cut {p q} (r : Release p q) (k : Head p) :
+    ∀ {T}, InputFailure p q T → InputCut p q T := by
+  induction r with
+  | slot =>
+    intro T h
+    exact .slot h fun _ _ j u => h.noBranchMatch j u
+  | @app f g a r ih =>
+    intro T h
+    obtain ⟨_,t,c⟩ := h.typed.invert
+    cases k with | app k =>
+      cases t with
+      | freshApp => exact (noShiftRelease r _ rfl).elim
+      | app ft at' =>
+        have sub := inputFailure r k ft (by
+          intro w depth lt wt _
+          exact h.least (.App w a) (by simp only [natDepth]; omega)
+            (by simp only [Expr.App.sizeOf_spec]; omega) (retype (.app wt at') c) trivial)
+        exact .app at' c sub (ih k sub)
+  | fst r ih =>
+    intro T h
+    obtain ⟨_,t,c⟩ := h.typed.invert
+    cases k with | fst k =>
+      cases t with | fst pt =>
+        have sub := inputFailure r k pt (by
+          intro w depth lt wt _
+          exact h.least (.Fst w) depth (by simp only [Expr.Fst.sizeOf_spec]; omega)
+            (retype (.fst wt) c) trivial)
+        exact .fst c sub (ih k sub)
+  | snd r _ =>
+    intro T h
+    obtain ⟨_,t,c⟩ := h.typed.invert
+    cases t with | snd pt =>
+      refine .snd r pt c ?_
+      intro w depth lt wt match'
+      exact h.least (.Snd w) depth (by simp only [Expr.Snd.sizeOf_spec]; omega)
+        (retype (.snd wt) match') trivial
+  | @path p q m b r _ =>
+    intro T h
+    obtain ⟨_,t,c⟩ := h.typed.invert
+    cases t with | j pt j mt bt =>
+      refine .path r pt c ?_
+      intro w depth lt wt match'
+      exact h.least (.J m b w) (by simp only [natDepth]; omega)
+        (by simp only [Expr.J.sizeOf_spec]; omega) (retype (.j wt j mt bt) match') trivial
+  | @target p q m b s r _ =>
+    intro T h
+    obtain ⟨_,t,c⟩ := h.typed.invert
+    cases t with | elimNat mt bt st pt =>
+      have least : LeastInput p .Nat (fun w => TypeMatch bare loops.raw (.App m w) T) := by
+        intro w depth lt wt match'
+        exact h.least (.ElimNat m b s w) (by simp only [natDepth]; omega)
+          (by simp only [Expr.ElimNat.sizeOf_spec]; omega)
+          (retype (.elimNat mt bt st wt) match') trivial
+      exact .target r pt c least (least .Zero (Nat.zero_le _) r.zeroSmaller (.direct .zero))
+  | packed | inner => cases k
+
+theorem InputFailure.cut {p q T} (h : InputFailure p q T) : InputCut p q T :=
+  K1.GpdRaw.cut h.release h.head h
 
 theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g) :
     FrozenFailure f g := by
@@ -950,7 +1151,7 @@ theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g
     cases k with | app k =>
       cases cr with
       | fresh => exact (noShiftRelease r _ rfl).elim
-      | app ft a t least _ _ _ => exact .app (inputFailure r k ft least) a t
+      | app ft a t least _ _ _ _ => exact .app (inputFailure r k ft least) a t
   | fst r =>
     cases k with | fst k =>
       cases cr with | fst pt t least _ _ => exact .fst (inputFailure r k pt least) t
