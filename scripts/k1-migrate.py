@@ -24,7 +24,6 @@ NAME = re.compile(r"\s*([^\W\d]\w*)")
 INDUCTIVE_HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(?:\([^;{}]*\)\s*)?\{")
 HEADER = re.compile(r"\s*(\w+)\s*(?:<[^;{}]*?>\s*)?(\(|\{)")
 BODY = re.compile(r"\s*\{")
-BARE_OMEGA = re.compile(r"[{;]\s*(omega)(?=\s*})|(?<![=!<>])=\s*(omega)(?=\s*;)")
 # Several contextual keywords are common parameter and field names.
 CONTEXT = {w: re.compile(r"\s*" + pattern) for w, pattern in {
     "have": r"\w+\s*(?::|=(?!>)|<-|←)",
@@ -137,7 +136,7 @@ def nested(code, header):
             stack.pop()
 
 
-def surface_edits(source, code):
+def surface_edits(source, code, bare):
     """Use masked offsets, removing only tokens and literal horizontal spaces."""
     for m in re.finditer(r"(?<![\w.:'?])refl\b(?!['(])", code):
         if re.search(r"\b(?:fn|theorem|let|have|def)\s+$", code[max(0, m.start()-80):m.start()]):
@@ -189,10 +188,67 @@ def surface_edits(source, code):
               r"\w+(?:\s*(==|=)\s*\w+)?\s*(=(?![=>]))\s*"
               r"\w+(?:\([^;{}]*\))?\s*(;)")
     for m in re.finditer(simple, code):
+        rhs = NAME.match(code, m.end(2))
+        if rhs and rhs[1] == "omega" and rhs.start(1) not in bare:
+            continue
         if m[1] == "==":
             yield m.start(1), m.end(1), "="
         yield m.start(2), m.end(2), "{"
         yield m.start(3), m.end(3), " }"
+
+
+# A bare name has no call syntax. Recognize only complete proof terms,
+# tracking delimiter depth so a parameter, named argument or nested value
+# block cannot inherit the enclosing theorem's proof position.
+PROOF_TOKEN = re.compile(r"::|" + PUNCT.pattern + r"|\w+|\S")
+OMEGA_DECL = re.compile(r"\b(?:const|axiom|def|fn|theorem|lemma)\s+omega\b")
+OMEGA_BINDER = re.compile(
+    r"\b(?:let|have)\s+omega\b|\bomega\s*(?:,|:(?!:))|[(<,]\s*omega\s*[>)]")
+
+
+def bare_omega(code):
+    if "omega" not in code or OMEGA_DECL.search(code):
+        return  # A file-level declaration may shadow the tactic.
+    stack = []
+    context = None
+    proof = False
+    previous = None
+    declaration = 0
+    for token in PROOF_TOKEN.finditer(code):
+        t = token[0]
+        if previous in (".", "::") and t.isidentifier():
+            previous = None
+            continue
+        if t in ("theorem", "lemma", "fn", "axiom", "const", "def"):
+            declaration = token.start()
+            context = "header" if t in ("theorem", "lemma") else None
+        elif t == "have" and CONTEXT["have"].match(code, token.end()):
+            context = "header"
+        elif t == ":" and context == "header":
+            context = "goal"
+        elif t == ":=" and context in ("header", "goal"):
+            context = "rhs"
+        elif t in CLOSE:
+            body = t == "{" and (context == "goal" or previous == "by" or
+                                 (context == "rhs" and previous == ":="))
+            stack.append((CLOSE[t], None if body else context, proof))
+            context, proof = None, body
+        elif t in CLOSE.values():
+            if not stack:
+                return
+            close, context, proof = stack.pop()
+            if t != close:
+                return
+        elif t == ";":
+            context = None
+        elif t == "omega":
+            block = proof and previous in ("{", ";")
+            term = (context == "goal" and previous == "=" or
+                    context == "rhs" and previous == ":=")
+            if ((block or term) and re.match(r"\s*}" if block else r"\s*;", code[token.end():])
+                    and not OMEGA_BINDER.search(code, declaration, token.start())):
+                yield token.start()
+        previous = t
 
 
 # K1 omega reads local hypotheses from context. Only erase an explicit
@@ -310,10 +366,10 @@ def rewrite_edits(source, code, start, end):
 
 def convert(source):
     code = TRIVIA.sub(mask, source)
-    edits = list(surface_edits(source, code))
+    bare = set(bare_omega(code))
+    edits = list(surface_edits(source, code, bare))
     constructors = set()
     hits = defaultdict(set)
-    bare = {m.start(m.lastindex) for m in BARE_OMEGA.finditer(code)}
     tactic_pos = -1
     last = 0
     line = 1
@@ -459,7 +515,11 @@ def self_test():
         "import tactic for tactics; fn g(have: T, by: Nat) { have }",
     ]
     cases = [
-        ("λ e => { /* omega */ omega }", "λ e => { /* omega */ by omega }"),
+        ("theorem t: T { /* omega */ omega }", "theorem t: T { /* omega */ by omega }"),
+        ("lemma t: T { have h: P := p; omega }", "lemma t: T { have h: P := p; by omega }"),
+        ("lemma t: T := omega;", "lemma t: T := by omega;"),
+        ("theorem t: x = y = omega;", "theorem t: x = y { by omega }"),
+        ("by { omega }", "by { by omega }"),
         ('have h: P = omega; // { omega }', 'have h: P := by omega; // { omega }'),
         ('"{ omega }" /* = omega; */', '"{ omega }" /* = omega; */'),
         ("record R<M>(s: S<M>(a, f(b))) { x: F(n := 1) }",
@@ -518,6 +578,25 @@ def self_test():
     for source, expected in cases:
         assert convert(source)[0] == expected, source
         assert convert(expected)[0] == expected, expected
+    for source in (
+        "fn f(omega: Nat) -> Nat { omega }",
+        "axiom t: x = omega;",
+        "const omega: T; theorem t: T { omega }",
+        "lemma t(x, omega: T): T { omega }",
+        "theorem t(omega: T): T = omega;",
+        "lemma t<omega>: T { omega }",
+        "fn have(x: Nat) -> Nat { omega }",
+        "theorem t: T := x = omega;",
+        "theorem t: P(x = omega) { h }",
+        "fn f() -> T { let x := omega; x }",
+        "theorem t(omega, x: Nat): x = omega { omega }",
+        "theorem t: x = omega { h }",
+        "theorem t: T { let omega := h; omega }",
+        "theorem t: T { f({ omega }) }",
+        "theorem t: T { r.omega }",
+        "λ e => { /* omega */ omega }",
+    ):
+        assert convert(source)[0] == source, source
     tactics = "omega linarith rw simp bv_decide grind".split()
     sample = ('// by simp\n"mutual" /* while */\nwhile mut mut\nfor x in xs {}\n'
               'inductive Tree { Node(xs: List<Tree>) }\nmutual { calc {} }\n'

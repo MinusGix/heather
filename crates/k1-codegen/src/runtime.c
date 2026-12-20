@@ -64,27 +64,44 @@ static inline Value k1_proj(Arena *a, Value x, size_t field, unsigned depth) {
 
 static inline Value k1_fold(Arena *a, Value x, size_t first, Code arms[], size_t n, Slot *env, unsigned depth, Code resume) {
     if (!enter(a, &depth)) return (Value){0};
-    if (resume && (x.kind == CLOSURE || x.kind == THUNK)) {
-        /* A force passes captured slots directly. Supply the empty argument
-         * frame that a live application would otherwise create for resume. */
-        Slot *s = reserve(a, x.kind == THUNK ? 2 : 1);
-        if (!s) return (Value){0};
-        *s = (Slot){x, env, 0};
-        if (x.kind == THUNK) s[1] = (Slot){.outer=s};
-        return (Value){.kind=x.kind, .items=s + (x.kind == THUNK), .code=resume};
-    }
-    if (x.kind != DATA || (x.length && !x.items) || x.number < first || x.number - first >= n) {
-        a->fault = BAD_VALUE;
-        return (Value){0};
-    }
-    Value f = arms[x.number - first](a, env, depth);
-    for (size_t i = 0; i < x.length && !a->fault; ++i)
-        f = apply(a, f, x.items[i].value, depth);
-    for (size_t i = 0; i < x.length && !a->fault; ++i) {
-        if (x.items[i].recursive) {
-            Value ih = k1_fold(a, x.items[i].value, first, arms, n, env, depth, resume);
-            f = apply(a, f, ih, depth);
+    /* Save the partially applied arm for a recursive final field.
+     * Unwind inside out so every strict IH is evaluated in source order. */
+    Slot *pending = NULL;
+    Value f;
+    for (;;) {
+        if (resume && (x.kind == CLOSURE || x.kind == THUNK)) {
+            /* A force passes captured slots directly. Supply the empty argument
+             * frame that a live application would otherwise create for resume. */
+            Slot *s = reserve(a, x.kind == THUNK ? 2 : 1);
+            if (!s) return (Value){0};
+            *s = (Slot){x, env, 0};
+            if (x.kind == THUNK) s[1] = (Slot){.outer=s};
+            f = (Value){.kind=x.kind, .items=s + (x.kind == THUNK), .code=resume};
+            break;
         }
+        if (x.kind != DATA || (x.length && !x.items) || x.number < first || x.number - first >= n) {
+            a->fault = BAD_VALUE;
+            return (Value){0};
+        }
+        f = arms[x.number - first](a, env, depth);
+        for (size_t i = 0; i < x.length && !a->fault; ++i)
+            f = apply(a, f, x.items[i].value, depth);
+        for (size_t i = 0; i + 1 < x.length && !a->fault; ++i) {
+            if (x.items[i].recursive) {
+                Value ih = k1_fold(a, x.items[i].value, first, arms, n, env, depth, resume);
+                f = apply(a, f, ih, depth);
+            }
+        }
+        if (a->fault || !x.length || !x.items[x.length - 1].recursive) break;
+        Slot *s = reserve(a, 1);
+        if (!s) return (Value){0};
+        *s = (Slot){f, pending, 0};
+        pending = s;
+        x = x.items[x.length - 1].value;
+    }
+    while (pending && !a->fault) {
+        f = apply(a, pending->value, f, depth);
+        pending = pending->outer;
     }
     return f;
 }
