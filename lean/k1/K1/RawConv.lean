@@ -1,4 +1,4 @@
-import K1.RawElim
+import K1.RawObserve
 
 namespace K1.Raw
 
@@ -152,13 +152,12 @@ theorem Link.nat {m m' b b' s s'} (a : Related G (.App m .Zero) b b')
 /-- Information carried by the direct typing of the left endpoint of
 an edge. A final change of type preserves the original J telescope. -/
 def Origin (G : Ctx) : Expr → Prop
-  | .J m _ p => ∃ C z w H v, HasType bare G p (.Id C z w) ∧ Sound G p (.Id C z w) ∧
+  | .J m _ p => ∃ C z w H v, Observed G p (.Id C z w) ∧ Sound G p (.Id C z w) ∧
       JScope G C z H ∧ Sound H (fresh (fresh m)) (.Sort v)
   | _ => True
 
-/-- The outstanding coherence question. If one path admits two raw
-typings, do both endpoints of the comparison lie in the class of the
-original base point? Only the root relation of C is inspected. -/
+/-- For two typings of one path, both comparison endpoints lie in the
+class of the original base point. Only the root relation of C is inspected. -/
 def PathCoherence :=
   ∀ {G A x y p q C z w}, Conv bare G (.Id A x y) p q → Related G (.Id A x y) p q →
     HasType bare G p (.Id C z w) → Sound G p (.Id C z w) →
@@ -203,7 +202,7 @@ theorem sharedBase (s : Related G (.Id A x y) p q) (h : Fits k G ρ ρ)
 private theorem Based.mkAux {D : Rel} (A : Expr) (r : D z x) : Based D z (.Refl A x) :=
   ⟨_,_,.done (by intro _ st; cases st),r⟩
 
-theorem Link.j {m m' b c} (coh : PathCoherence) (e : Conv bare G (.Id A x y) p q)
+theorem Link.j {m m' b c} (e : Observed G p (.Id A x y))
     (s : Related G (.Id A x y) p q) (t : Related G (.App (.App m x) (.Refl A x)) b c)
     (o : Origin G (.J m b p)) :
     Link G (.App (.App m y) p) (.J m b p) (.J m' c q) := by
@@ -220,7 +219,7 @@ theorem Link.j {m m' b c} (coh : PathCoherence) (e : Conv bare G (.Id A x y) p q
     cases l with
     | step st => cases st
     | id c' =>
-      obtain ⟨zx,zy⟩ := coh e s r u h c'
+      obtain ⟨zx,zy⟩ := e.coherent r s.1 h c'
       have refl := Based.mkAux (A := inst ρ A) zx
       have left := (motiveJ (p := .Refl A x) (y := x) j f h
         (n := i) ⟨_,.id c',.id c',zx,refl,refl⟩).2
@@ -233,82 +232,95 @@ theorem Link.j {m m' b c} (coh : PathCoherence) (e : Conv bare G (.Id A x y) p q
       have st := stable d
       exact transportJ st bq.2.1.path (st.symm (transportJ st bq.2.2.path (st.symm a')))
 
+private theorem impossibleTyping (h : ∀ {k ρ}, Fits k G ρ ρ → False) :
+    Origin G x → Sound G x A ∧ Origin G x ∧ Observed G x A :=
+  fun o => ⟨fun _ => ⟨0,fun g => False.elim (h g.left)⟩,o,fun g => False.elim (h g)⟩
+
+-- Conv carries the observation of its left endpoint. In the J edge
+-- this and the observation saved in Origin come from smaller derivations.
 set_option maxHeartbeats 3000000 in
-theorem fundamental (jok : PathCoherence) (t : HasType bare G x A) : Sound G x A := by
-  suffices Sound G x A ∧ Origin G x from this.1
+private theorem interpret (t : HasType bare G x A) :
+    Sound G x A ∧ Origin G x ∧ Observed G x A := by
   apply HasType.rec
-    (motive_1 := fun g e a _ => Sound g e a ∧ Origin g e)
-    (motive_2 := fun g e a _ => Sound g e a ∧ Origin g e)
-    (motive_3 := fun g a e b _ => Related g a e b ∧ Origin g e)
+    (motive_1 := fun g e a _ => Sound g e a ∧ Origin g e ∧ Observed g e a)
+    (motive_2 := fun g e a _ => Sound g e a ∧ Origin g e ∧ Observed g e a)
+    (motive_3 := fun g a e b _ => Related g a e b ∧ Origin g e ∧ Observed g e a)
     (motive_4 := fun g a e b _ => Origin g e → Link g a e b) (t := t)
   · exact fun _ a => a
-  · intros; rename_i a b; exact ⟨a.1.change b.1.agree,a.2⟩
-  · intros; refine ⟨?_,True.intro⟩; apply Sound.var; assumption
-  · intros; refine ⟨?_,True.intro⟩; rename_i h; cases h.1
-  · intros; refine ⟨?_,True.intro⟩; exact Sound.sort
+  · intros; rename_i a b; exact ⟨a.1.change b.1.agree,a.2.1,Observed.change a.2.2 b.1.agree⟩
+  · intros; refine ⟨?_,True.intro,Observed.var (by assumption)⟩; apply Sound.var; assumption
+  · intros; rename_i h; cases h.1
+  · intros; refine ⟨?_,True.intro,Observed.sort (by intros; rfl)⟩; exact Sound.sort
   · intros; rename_i a b
-    exact ⟨(a.1.binders b.1).1,True.intro⟩
+    exact ⟨(a.1.binders b.1).1,True.intro,Observed.sort (by intros; rfl)⟩
   · intros; rename_i a b
-    exact ⟨(a.1.binders b.1).2,True.intro⟩
+    exact ⟨(a.1.binders b.1).2,True.intro,Observed.sort (by intros; rfl)⟩
   · intros; rename_i a b
-    exact ⟨a.1.lam b.1,True.intro⟩
+    exact ⟨a.1.lam b.1,True.intro,Observed.lam (a.1.lam b.1) b.2.2⟩
   · intros; rename_i a
-    exact ⟨a.1.fresh,True.intro⟩
+    exact ⟨a.1.fresh,True.intro,Observed.fresh a.1 a.2.2⟩
   · intros; rename_i a b
-    exact ⟨a.1.app b.1,True.intro⟩
+    exact ⟨a.1.app b.1,True.intro,Observed.app a.1 a.2.2 b.1⟩
   · intros; rename_i e a b
-    exact ⟨Sound.pair e.1.agree a.1 b.1,True.intro⟩
+    exact ⟨Sound.pair e.1.agree a.1 b.1,True.intro,fun _ _ _ => Iff.rfl⟩
   · intros; rename_i a
-    exact ⟨a.1.fst,True.intro⟩
+    exact ⟨a.1.fst,True.intro,(Observed.projections a.1 a.2.2).1⟩
   · intros; rename_i a
-    exact ⟨a.1.snd,True.intro⟩
-  · intros; refine ⟨?_,True.intro⟩; exact soundType fun _ => universe_iff.mpr ⟨_,.unit,.unit⟩
-  · intros; refine ⟨?_,True.intro⟩; exact fun _ => ⟨0,fun _ => ⟨_,.unit,.unit,True.intro⟩⟩
-  · intros; refine ⟨?_,True.intro⟩; exact soundType fun _ => universe_iff.mpr ⟨_,.empty,.empty⟩
+    exact ⟨a.1.snd,True.intro,(Observed.projections a.1 a.2.2).2⟩
+  · intros; refine ⟨?_,True.intro,Observed.sort (by intros; rfl)⟩
+    exact soundType fun _ => universe_iff.mpr ⟨_,.unit,.unit⟩
+  · intros; refine ⟨?_,True.intro,fun _ _ _ => Iff.rfl⟩
+    exact fun _ => ⟨0,fun _ => ⟨_,.unit,.unit,True.intro⟩⟩
+  · intros; refine ⟨?_,True.intro,Observed.sort (by intros; rfl)⟩
+    exact soundType fun _ => universe_iff.mpr ⟨_,.empty,.empty⟩
   · intros; rename_i a _
-    exact ⟨fun _ => ⟨0, fun h => False.elim (a.1.empty h)⟩,True.intro⟩
-  · intros; rename_i a b c; exact ⟨(a.1.identities b.1 c.1).1,True.intro⟩
-  · intros; rename_i a
-    exact ⟨a.1.refl.1,True.intro⟩
-  · intros; rename_i path j _ _ a b c
-    exact ⟨a.1.j j b.1 c.1,_,_,_,_,_,path,a.1,j,b.1⟩
+    exact impossibleTyping (fun h => a.1.empty h) True.intro
   · intros; rename_i a b c
-    exact ⟨(a.1.identities b.1 c.1).2,True.intro⟩
+    exact ⟨(a.1.identities b.1 c.1).1,True.intro,Observed.sort (by intros; rfl)⟩
   · intros; rename_i a
-    exact ⟨a.1.refl.2,True.intro⟩
-  · intros; refine ⟨?_,True.intro⟩; exact soundType fun _ => universe_iff.mpr ⟨_,.sempty,.sempty⟩
+    exact ⟨a.1.refl.1,True.intro,fun _ _ _ => Iff.rfl⟩
+  · intros; rename_i j _ _ a b c
+    exact ⟨a.1.j j b.1 c.1,⟨_,_,_,_,_,a.2.2,a.1,j,b.1⟩,Observed.j a.1 j b.1 c.2.2⟩
+  · intros; rename_i a b c
+    exact ⟨(a.1.identities b.1 c.1).2,True.intro,Observed.sort (by intros; rfl)⟩
+  · intros; rename_i a
+    exact ⟨a.1.refl.2,True.intro,fun _ _ _ => Iff.rfl⟩
+  · intros; refine ⟨?_,True.intro,Observed.sort (by intros; rfl)⟩
+    exact soundType fun _ => universe_iff.mpr ⟨_,.sempty,.sempty⟩
   · intros; rename_i a _
-    refine ⟨?_,True.intro⟩
-    intro k
+    refine impossibleTyping ?_ True.intro
+    intro k ρ h
     obtain ⟨_,f⟩ := a.1 k
-    refine ⟨0,fun h => ?_⟩
     obtain ⟨_,l,_,r⟩ := f h
     change Decodes _ (.SEmpty _) _ at l
     cases l with
     | step s => cases s
     | sempty => exact False.elim r
   · intros; rename_i a
-    refine ⟨?_,True.intro⟩
+    refine ⟨?_,True.intro,Observed.sort (by intros; rfl)⟩
     apply soundType
     intro k ρ σ h
     obtain ⟨_,l,r⟩ := universe_iff.mp (a.1.type h)
     exact universe_iff.mpr ⟨_,.squash l,.squash r⟩
   · intros; rename_i a
-    exact ⟨a.1.pack,True.intro⟩
+    exact ⟨a.1.pack,True.intro,fun _ _ _ => Iff.rfl⟩
   · intros; rename_i a b c
-    exact ⟨a.1.squashCase b.1 c.1,True.intro⟩
+    exact ⟨a.1.squashCase b.1 c.1,True.intro,fun _ _ _ => Iff.rfl⟩
   · intros; rename_i a
-    exact ⟨fun _ => ⟨0,fun h => False.elim (a.1.unpack h)⟩,True.intro⟩
-  · intros; refine ⟨?_,True.intro⟩; exact soundType fun _ => universe_iff.mpr ⟨_,.nat,.nat⟩
-  · intros; refine ⟨?_,True.intro⟩; exact fun _ => ⟨0,fun _ => ⟨_,.nat,.nat,0,.zero,.zero⟩⟩
+    exact impossibleTyping (fun h => a.1.unpack h) True.intro
+  · intros; refine ⟨?_,True.intro,Observed.sort (by intros; rfl)⟩
+    exact soundType fun _ => universe_iff.mpr ⟨_,.nat,.nat⟩
+  · intros; refine ⟨?_,True.intro,fun _ _ _ => Iff.rfl⟩
+    exact fun _ => ⟨0,fun _ => ⟨_,.nat,.nat,0,.zero,.zero⟩⟩
   · intros; rename_i a
-    exact ⟨a.1.succ,True.intro⟩
-  · intros; refine ⟨?_,True.intro⟩; exact fun _ => ⟨0,fun _ => ⟨_,.nat,.nat,_,.lit,.lit⟩⟩
+    exact ⟨a.1.succ,True.intro,fun _ _ _ => Iff.rfl⟩
+  · intros; refine ⟨?_,True.intro,fun _ _ _ => Iff.rfl⟩
+    exact fun _ => ⟨0,fun _ => ⟨_,.nat,.nat,_,.lit,.lit⟩⟩
   · intros; rename_i a b c d
-    exact ⟨a.1.elimNat b.1 c.1 d.1,True.intro⟩
+    exact ⟨a.1.elimNat b.1 c.1 d.1,True.intro,fun _ _ _ => Iff.rfl⟩
   · intros; rename_i a; exact ⟨Related.nil a.1,a.2⟩
-  · intros; rename_i a b c; exact ⟨Related.link a.1 (.inr (b c.2)) c.1,a.2⟩
-  · intros; rename_i a b c; exact ⟨Related.link a.1 (.inl (b a.2)) c.1,a.2⟩
+  · intros; rename_i a b c; exact ⟨Related.link a.1 (.inr (b c.2.1)) c.1,a.2⟩
+  · intros; rename_i a b c; exact ⟨Related.link a.1 (.inl (b a.2.1)) c.1,a.2⟩
   · intros; intro _origin; rename_i e
     intro k ρ n R _ d _ r
     exact ((stable d).step (inst_step (fun _ => rfl) ρ e)).mpr r
@@ -380,15 +392,21 @@ theorem fundamental (jok : PathCoherence) (t : HasType bare G x A) : Sound G x A
   · intros; intro _origin; rename_i a
     intro k ρ n R h _ _ _
     exact False.elim ((a.1.2 h).get (n := 0) .sempty)
-  · intros; rename_i a b c d e f; intro o; exact Link.j jok b e.1 f.1 o
+  · intros; rename_i a b c d e f; intro o; exact Link.j e.2.2 e.1 f.1 o
   · intros; intro _origin; rename_i a b c
     intro k ρ n R h; exact Link.nat a.1 b.1 c.1 h
 
-/-- There is no restriction on the level annotation of Empty. -/
-theorem consistent (coh : PathCoherence) : ¬ HasType bare [] x (.Empty u) :=
-  fun t => (fundamental coh t).consistent
+theorem fundamental (t : HasType bare G x A) : Sound G x A := (interpret t).1
 
-theorem consistent_no_globals {D : Signature} (coh : PathCoherence)
+theorem pathCoherence : PathCoherence := by
+  intro G A x y p q C z w c s r _ k ρ n D h d
+  exact Observed.coherent (interpret c.left).2.2 (interpret r).2.2 s.1 h d
+
+/-- There is no restriction on the level annotation of Empty. -/
+theorem consistent : ¬ HasType bare [] x (.Empty u) :=
+  fun t => (fundamental t).consistent
+
+theorem consistent_no_globals {D : Signature}
     (ng : ∀ i, D.arity i = none) : ¬ HasType D [] x (.Empty u) := by
   intro t
   have zero : LevelSubst D bare (fun _ => .zero) := {
@@ -397,6 +415,6 @@ theorem consistent_no_globals {D : Signature} (coh : PathCoherence)
     typeAt := fun i => by have e := i.1; rw [ng] at e; contradiction
     bodyAt := fun i _ => by have e := i.1; rw [ng] at e; contradiction
   }
-  exact consistent (u := u.subst (fun _ => .zero)) coh (t.substLevel zero)
+  exact consistent (u := u.subst (fun _ => .zero)) (t.substLevel zero)
 
 end K1.Raw
