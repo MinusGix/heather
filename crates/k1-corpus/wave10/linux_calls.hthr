@@ -1,0 +1,38 @@
+import support;
+inductive WriteResult {
+    Wrote(count: Nat),
+    WriteFailed(errno: Nat),
+}
+fn sent_count(r: WriteResult) -> Nat {
+    match r {
+        Wrote(n) => n,
+        WriteFailed(e) => 0,
+    }
+}
+theorem failure_empty(e: Nat): sent_count(WriteFailed(e)) == 0 = Refl();
+theorem success_count(n: Nat): sent_count(Wrote(n)) == n = Refl();
+theorem valid_write(n, size: Nat, h: n <= size): sent_count(Wrote(n)) <= size = h;
+fn take_bytes(xs: List<Nat>, n: Nat) -> List<Nat> {
+    match xs generalizing (n) {
+        Nil => Nil,
+        Cons(x, t) with (ih) => match n {
+            Zero => Nil,
+            Succ(k) => Cons(x, ih(k)),
+        },
+    }
+}
+fn sent(xs: List<Nat>, r: WriteResult) -> List<Nat> {
+    take_bytes(xs, sent_count(r))
+}
+theorem failed_write(xs: List<Nat>, e: Nat): sent(xs, WriteFailed(e)) == Nil {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) => Refl(),
+    }
+}
+theorem full_write(xs: List<Nat>): sent(xs, Wrote(len(xs))) == xs {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => transport(|l: List<Nat>| Cons(x, l), sent(t, Wrote(len(t))), t, ih),
+    }
+}

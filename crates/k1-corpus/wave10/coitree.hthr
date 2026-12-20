@@ -1,0 +1,33 @@
+import support;
+inductive Tree {
+    Return(value: Nat),
+    Silent(next: Tree),
+}
+inductive Obs {
+    ORet(result: Nat),
+    OTau(tail: Tree),
+}
+fn obs(t: Tree) -> Obs {
+    match t {
+        Return(x) => ORet(x),
+        Silent(u) => OTau(u),
+    }
+}
+fn tree(o: Obs) -> Tree {
+    match o {
+        ORet(x) => Return(x),
+        OTau(u) => Silent(u),
+    }
+}
+theorem obs_tree(o: Obs): obs(tree(o)) == o {
+    match o {
+        ORet(x) => Refl(),
+        OTau(u) => Refl(),
+    }
+}
+theorem tree_obs(t: Tree): tree(obs(t)) == t {
+    match t {
+        Return(x) => Refl(),
+        Silent(u) => Refl(),
+    }
+}

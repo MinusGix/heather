@@ -1,0 +1,12 @@
+import backtrack_union_find;
+struct Graph {
+    nodes: List<Nat>,
+    edges: List<Edge>,
+    pending: List<Nat>,
+}
+fn extraction_view(g: Graph) -> Graph {
+    MkGraph(g.nodes, g.edges, Nil)
+}
+theorem view_edges(g: Graph): extraction_view(g).edges == g.edges = Refl();
+theorem view_twice(g: Graph): extraction_view(extraction_view(g)) == extraction_view(g) = Refl();
+theorem view_count(g: Graph): len(extraction_view(g).nodes) == len(g.nodes) = Refl();

@@ -1,0 +1,17 @@
+import support;
+fn times_nat(a, b: Nat) -> Nat {
+    match b {
+        Zero => 0,
+        Succ(k) with (ih) => ih + a,
+    }
+}
+struct Fraction {
+    num: Nat,
+    pred_den: Nat,
+}
+fn equivalent(a, b: Fraction) -> Sort {
+    times_nat(a.num, Succ(b.pred_den)) == times_nat(b.num, Succ(a.pred_den))
+}
+theorem same_refl(a: Fraction): equivalent(a, a) = Refl();
+theorem same_sym(a, b: Fraction, h: equivalent(a, b)): equivalent(b, a) = reverse_eq(times_nat(a.num, Succ(b.pred_den)), times_nat(b.num, Succ(a.pred_den)), h);
+theorem half_scaled: equivalent(MkFraction(1, 1), MkFraction(2, 3)) = Refl();

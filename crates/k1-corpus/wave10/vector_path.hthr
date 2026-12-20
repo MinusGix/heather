@@ -1,0 +1,20 @@
+import support;
+fn set_entry(xs: List<Nat>, i, v: Nat) -> List<Nat> {
+    match xs generalizing (i) {
+        Nil => Nil,
+        Cons(x, tail) with (ih) => match i {
+            Zero => Cons(v, tail),
+            Succ(k) => Cons(x, ih(k)),
+        },
+    }
+}
+theorem set_head(x, v: Nat, tail: List<Nat>): set_entry(Cons(x, tail), 0, v) == Cons(v, tail) = Refl();
+theorem shapely(xs: List<Nat>, i, v: Nat): len(set_entry(xs, i, v)) == len(xs) {
+    match xs generalizing (i) {
+        Nil => Refl(),
+        Cons(x, tail) with (ih) => match i {
+            Zero => Refl(),
+            Succ(k) => lift_succ(len(set_entry(tail, k, v)), len(tail), ih(k)),
+        },
+    }
+}

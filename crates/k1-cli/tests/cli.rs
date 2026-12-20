@@ -371,3 +371,83 @@ fn build_object() {
         .contains("overwrite"));
     assert_eq!(fs::read(&obj.0).unwrap(), before);
 }
+
+#[test]
+fn owned_unknown_kernel_lists_exports() {
+    let error = run(&["build", "--owned", "missing", "--obj", "unused.o"], false);
+    assert!(error.contains("missing"));
+    for kernel in heather_k1_owned::ALL {
+        assert!(error.contains(kernel.name()), "{error}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn owned_sum_round_trip() {
+    if Command::new("gcc").arg("--version").output().is_err() { return }
+    let obj = Temp::new("owned.o");
+    let header = Temp::new("owned.h");
+    let c = Temp::new("owned.c");
+    let cert = Temp::new("owned.cert");
+    let caller = Temp::new("owned-caller.c");
+    let exe = Temp::new("owned-caller");
+    let build = ["build", "--owned", "sum", "--obj", &obj.0, "--header", &header.0,
+        "--emit-c", &c.0, "--cert", &cert.0];
+    run(&build, true);
+    let first = fs::read(&cert.0).unwrap();
+    run(&build, true);
+    assert_eq!(fs::read(&cert.0).unwrap(), first);
+    let verify = ["verify-cert", "--cert", &cert.0, "--obj", &obj.0, "--emit-c", &c.0];
+    assert!(run(&verify, true).contains("verified sum"));
+    let mut json = verify.to_vec();
+    json.push("--json");
+    assert!(run(&json, true).contains(r#""verified":true"#));
+    let nm = Command::new("nm").args(["-u", &obj.0]).output().unwrap();
+    assert!(nm.status.success() && nm.stdout.is_empty() && nm.stderr.is_empty());
+    fs::write(&caller.0, r#"
+        #include <stdio.h>
+        #include <inttypes.h>
+        int main(void) {
+            const uint64_t xs[] = {10, 20, 5};
+            printf("%" PRIu64 "\n", owned_sum(xs, 3, 7));
+            return 0;
+        }
+    "#).unwrap();
+    assert!(Command::new("gcc").args(["-std=c99", "-Wall", "-Wextra", "-Werror",
+        "-include", &header.0, &caller.0, &obj.0, "-o", &exe.0]).status().unwrap().success());
+    let result = Command::new(&exe.0).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"42\n");
+    for path in [&obj.0, &c.0, &cert.0] {
+        let mut bytes = fs::read(path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        fs::write(path, &bytes).unwrap();
+        assert!(run(&verify, false).contains("mismatch"));
+        bytes[last] ^= 1;
+        fs::write(path, bytes).unwrap();
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn owned_outputs_preserve_sources() {
+    if Command::new("gcc").arg("--version").output().is_err() { return }
+    let source = Temp::new("original.c");
+    let alias = Temp::new("hardlink.o");
+    let link = Temp::new("symlink.o");
+    let header = Temp::new("staged.h");
+    fs::write(&source.0, "int main(void) {}").unwrap();
+    let attempt = |out: &str| {
+        let error = run(&["build", "--owned", "sum", "--header", &header.0, "--obj", out], false);
+        assert!(!std::path::Path::new(&header.0).exists());
+        assert_eq!(fs::read_to_string(&source.0).unwrap(), "int main(void) {}");
+        error
+    };
+    assert!(attempt(&header.0).contains("distinct"));
+    assert!(attempt(&source.0).contains("overwrite"));
+    std::os::unix::fs::symlink(&source.0, &link.0).unwrap();
+    assert!(attempt(&link.0).contains("overwrite"));
+    fs::hard_link(&source.0, &alias.0).unwrap();
+    assert!(attempt(&alias.0).contains("hardlink"));
+}

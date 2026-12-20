@@ -1,3 +1,5 @@
+pub mod owned;
+
 use super::{HELP, check_output, diagnostic, files};
 use heather_elab_v2_arena::Module;
 use heather_k1::{Env, Node, wire};
@@ -26,14 +28,7 @@ pub fn run(path: &str, mut flags: &[&str]) -> Result<(), String> {
     let mut targets = HashSet::new();
     for out in [Some(obj), header, c].into_iter().flatten() {
         check_output(out, files.iter().map(|f| f.path.as_path()))?;
-        let p = Path::new(out);
-        let parent = p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let dir = parent.canonicalize().map_err(|e| format!("{out}: {e}"))?;
-        if (p.exists() && !p.is_file()) || out.ends_with(std::path::MAIN_SEPARATOR)
-            || !targets.insert(dir.join(p.file_name().ok_or("expected output file")?))
-        {
-            return Err(format!("{out}: expected distinct output files"));
-        }
+        check_target(out, &mut targets)?;
     }
 
     let mut module = Module::with_interning(true);
@@ -65,16 +60,31 @@ pub fn run(path: &str, mut flags: &[&str]) -> Result<(), String> {
     let mut staged = Vec::new();
     for (path, text) in [(header, generated.header), (c, generated.implementation)] {
         if let Some(out) = path {
-            let stage = Stage::new(out)?;
-            fs::write(stage.file(), text).map_err(|e| format!("{out}: {e}"))?;
-            staged.push(stage);
+            staged.push(Stage::write(out, text.as_bytes())?);
         }
     }
     staged.push(object);
+    publish(staged)?;
+    println!("wrote {obj} (export {name})");
+    Ok(())
+}
+
+fn publish(staged: Vec<Stage<'_>>) -> Result<(), String> {
     for stage in staged {
         fs::rename(stage.file(), stage.out).map_err(|e| format!("{}: {e}", stage.out))?;
     }
-    println!("wrote {obj} (export {name})");
+    Ok(())
+}
+
+fn check_target(out: &str, targets: &mut HashSet<PathBuf>) -> Result<(), String> {
+    let p = Path::new(out);
+    let parent = p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let dir = parent.canonicalize().map_err(|e| format!("{out}: {e}"))?;
+    if (p.exists() && !p.is_file()) || out.ends_with(std::path::MAIN_SEPARATOR)
+        || !targets.insert(dir.join(p.file_name().ok_or("expected output file")?))
+    {
+        return Err(format!("{out}: expected distinct output files"));
+    }
     Ok(())
 }
 
@@ -97,6 +107,12 @@ impl<'a> Stage<'a> {
             }
         }
         Err(format!("{out}: no available staging directory"))
+    }
+
+    fn write(out: &'a str, bytes: &[u8]) -> Result<Self, String> {
+        let stage = Self::new(out)?;
+        fs::write(stage.file(), bytes).map_err(|e| format!("{out}: {e}"))?;
+        Ok(stage)
     }
 
     fn file(&self) -> PathBuf { self.dir.join("artifact") }

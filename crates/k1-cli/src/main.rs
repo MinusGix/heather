@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod build;
 // Share discovery without changing the workspace dependency graph.
 #[path = "../../k1-modules/src/files.rs"]
@@ -10,6 +12,8 @@ use std::{env, fs, io::{self, Write}, path::Path, process::ExitCode, time::Insta
 
 const HELP: &str = "Usage:
   heather-k1 build <file.hthr> --export <fn> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--root <dir>]
+  heather-k1 build --owned <kernel> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--cert <out.cert>]
+  heather-k1 verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json]
   heather-k1 check [--root <dir>] <file.hthr> [--wire-out <out.k1>]
   heather-k1 fmt <file.hthr> [--check|--write]
   heather-k1 wire <file.hthr> -o <out.k1>
@@ -59,6 +63,8 @@ fn run(args: &[&str]) -> Result<(), String> {
             println!("{HELP}");
             return Ok(());
         }
+        ["build", "--owned", ref args @ ..] => return build::owned::build(args),
+        ["verify-cert", ref args @ ..] => return build::owned::verify(args),
         ["build", file, ref flags @ ..] => return build::run(file, flags),
         ["parse", file] => (file, Parse),
         ["check", "--root", root, file] => (file, Check(Some(root), None)),

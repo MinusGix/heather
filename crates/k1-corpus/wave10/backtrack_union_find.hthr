@@ -1,0 +1,31 @@
+import support;
+struct Edge {
+    a: Nat,
+    b: Nat,
+}
+fn src(e: Edge, forward: Bool) -> Nat {
+    match forward {
+        True => e.a,
+        False => e.b,
+    }
+}
+fn dst(e: Edge, forward: Bool) -> Nat {
+    match forward {
+        True => e.b,
+        False => e.a,
+    }
+}
+theorem reverse_src(e: Edge): src(e, False) == dst(e, True) = Refl();
+theorem reverse_dst(e: Edge): dst(e, False) == src(e, True) = Refl();
+fn reverse_step(f: Bool) -> Bool {
+    match f {
+        True => False,
+        False => True,
+    }
+}
+theorem step_end(e: Edge, f: Bool): src(e, reverse_step(f)) == dst(e, f) {
+    match f {
+        True => Refl(),
+        False => Refl(),
+    }
+}

@@ -1,0 +1,20 @@
+import dyadic;
+inductive Interval {
+    Bnd(lo: Nat, hi: Nat),
+    Whole,
+}
+fn below(i, j: Interval) -> Bool {
+    match i {
+        Whole => False,
+        Bnd(a, b) => match j {
+            Whole => False,
+            Bnd(c, d) => less(b, c),
+        },
+    }
+}
+fn point(m, e: Nat) -> Interval {
+    Bnd(scaled(m, e).num, scaled(m, e).num)
+}
+theorem whole_below(j: Interval): below(Whole, j) == False = Refl();
+theorem point_below(m, e, n, f: Nat): below(point(m, e), point(n, f)) == less(times_nat(m, pow_two(e)), times_nat(n, pow_two(f))) = Refl();
+theorem separated_points: below(point(1, 1), point(1, 2)) == True = Refl();

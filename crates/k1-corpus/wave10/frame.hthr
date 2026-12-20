@@ -1,0 +1,27 @@
+import support;
+fn meet(a, b: Bool) -> Bool {
+    match a {
+        True => b,
+        False => False,
+    }
+}
+class Multiply(A: Sort) {
+    times: A -> A -> A,
+}
+inst fn meet_mul -> Multiply(Bool) {
+    MkMultiply(meet)
+}
+designation * := Multiply::times;
+theorem meet_self(a: Bool): meet(a, a) == a {
+    match a {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+theorem meet_assoc(a, b, c: Bool): meet(meet(a, b), c) == meet(a, meet(b, c)) {
+    match a {
+        False => Refl(),
+        True => Refl(),
+    }
+}
+theorem top_meet(b: Bool): meet(True, b) == b = Refl();

@@ -1,0 +1,4 @@
+import support;
+theorem forward_limit(end, target, gap, limit: Nat, h: end + gap == target, p: gap <= limit): target <= end + limit = omega();
+theorem backward_limit(end, target, comp, limit: Nat, h: end == target + comp + 1, p: comp <= limit): end <= target + (limit + 1) = omega();
+theorem short_back(end, target, comp: Nat, h: end == target + comp + 1, p: comp <= 127): end <= target + 128 = omega();

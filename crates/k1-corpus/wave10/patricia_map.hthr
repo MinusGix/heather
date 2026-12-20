@@ -1,0 +1,13 @@
+import patricia_bits;
+fn lookup_branch(p, k: Nat, b: Bool, l, r: Option<Nat>) -> Option<Nat> {
+    match match_prefix(k, p) {
+        False => None,
+        True => match zero_bit(b) {
+            True => l,
+            False => r,
+        },
+    }
+}
+theorem branch_miss(p, k: Nat, b: Bool, l, r: Option<Nat>, h: match_prefix(k, p) == False): lookup_branch(p, k, b, l, r) == None = by rw(h);
+theorem branch_left(p: Nat, l, r: Option<Nat>): lookup_branch(p, p, False, l, r) == l = by rw(prefix_self(p));
+theorem branch_right(p: Nat, l, r: Option<Nat>): lookup_branch(p, p, True, l, r) == r = by rw(prefix_self(p));
