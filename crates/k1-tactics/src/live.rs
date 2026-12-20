@@ -16,6 +16,13 @@ type Result<T> = std::result::Result<T, String>;
 /// The host owns all mutable state and checks quotations in the original scope.
 pub trait Host {
     type Mark;
+    /// Optional module adapter. Decode arithmetic cuts against the current
+    /// prefix and return e.g. NatArithLemmas::cutsat. The runner specializes
+    /// the closed proof and checks it against the live goal before quotation.
+    fn cutsat_certificate(&self, _goal: &Expr, _args: &[Expr], _fuel: u64)
+        -> Option<k1::Result<k1::Decl>> {
+        None
+    }
     fn global(&self, name: &str) -> Option<u32>;
     fn context(&self) -> (&Env, u16, &[Expr]);
     fn reduce(&mut self, term: &Expr, fuel: u64) -> k1::Result<Expr>;
@@ -85,10 +92,11 @@ impl TacRunner {
                 r.refute("refuted", cs, steps, v)?
             }
             Procedure::Cdcl => r.cdcl(args)?,
-            Procedure::CutSat => r.cutsat(args)?,
+            Procedure::CutSat => r.cutsat(goal, args)?,
             Procedure::Ring if args.is_empty() => r.ring(goal)?,
             Procedure::Ring => return Err("ring takes no arguments".into()),
-            Procedure::Search(program) | Procedure::Program(program) => r.program(program, goal, args)?,
+            Procedure::Search(program) => r.program(program, goal, args, true)?,
+            Procedure::Program(program) => r.program(program, goal, args, false)?,
             Procedure::Apply(name) => r.sym(name)?.apps(args.iter().cloned()),
         };
         r.host.quote(proof).map_err(kernel)
@@ -186,7 +194,6 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn ring(&mut self, goal: &Expr) -> Result<Expr> {
-        let goal = self.whnf(goal)?;
         let laws = NatLemmas {
             add: self.id("add")?,
             mul: self.id("mul")?,
@@ -201,6 +208,21 @@ impl<H: Host> Run<'_, H> {
             mul_comm: self.sym("mc")?,
             left_distrib: self.sym("dist")?,
         };
+        if let Const(id, _) = **goal.spine().0
+            && self.host.global("rSame") == Some(id)
+        {
+            let ids = crate::RatIds {
+                same: id,
+                mk_rat: self.id("MkRat")?,
+                int: self.id("Int")?,
+                of_nat: self.id("OfNat")?,
+                neg_succ: self.id("NegSucc")?,
+                neg_of_nat: self.id("negOfNat")?,
+            };
+            let (env, levels, ctx) = self.host.context();
+            return Simp::in_context(env, levels, ctx).rat_ring(goal, ids, &laws).map_err(kernel);
+        }
+        let goal = self.whnf(goal)?;
         let (env, levels, ctx) = self.host.context();
         Simp::in_context(env, levels, ctx)
             .nat_ring_candidate(&goal, &laws)

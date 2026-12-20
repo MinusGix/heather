@@ -69,6 +69,7 @@ pub struct NatArithIds {
 #[derive(Clone, Debug)]
 pub struct NatArithLemmas {
     ids: NatArithIds,
+    unique: u32,
     block: std::sync::Arc<[ExpectedDef]>,
 }
 
@@ -188,6 +189,9 @@ impl Sealed {
 }
 
 impl NatArithLemmas {
+    /// ID of le_unique x y p q : Id (x <= y) p q.
+    pub fn le_unique(&self) -> u32 { self.unique }
+
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
         Self::append(env, None)
@@ -195,8 +199,8 @@ impl NatArithLemmas {
 
     fn append(env: &mut Env, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
         let mut dst = Installer { kernel: env, block: Vec::new(), decls };
-        let ids = NatArithIds::build(&mut dst)?;
-        Ok(Self { ids, block: dst.block.into() })
+        let (ids, unique) = NatArithIds::build(&mut dst)?;
+        Ok(Self { ids, unique, block: dst.block.into() })
     }
 
     /// Also return every installed definition in insertion order, including
@@ -227,7 +231,7 @@ impl NatArithLemmas {
 }
 
 impl NatArithIds {
-    fn build(env: &mut Installer<'_>) -> k1::Result<Self> {
+    fn build(env: &mut Installer<'_>) -> k1::Result<(Self, u32)> {
         let two = [n(), n()];
         let three = [n(), n(), n()];
         let add = def(env, &two, n(), rec(n(), v(0), s(v(0)), v(1)), true)?;
@@ -447,6 +451,21 @@ impl NatArithIds {
                 .expect("fixed law template")
         };
         let explode = |ty| ElimEmpty(lam(bot(), ty), v(0)).expr();
+        // Unit and Empty are definitionally proof irrelevant. The successor
+        // case reduces to the preceding diagonal, even for open proofs.
+        let unique = diagonal(
+            env,
+            &|x, y| {
+                let t = l(x, y);
+                pi(t.clone(), pi(up(&t, 1), Id(up(&t, 2), v(1), v(0)).expr()))
+            },
+            {
+                let u = Unit(LevelExpr::zero()).expr();
+                lam(n(), lam(u.clone(), lam(u.clone(), Refl(u, v(1)).expr())))
+            },
+            lam(bot(), lam(bot(), Refl(bot(), v(1)).expr())),
+            v(3).app(v(1)),
+        )?;
         let weaken = diagonal(
             env,
             &|x, y| pi(l(x.clone(), y.clone()), l(up(&x, 1), s(up(&y, 1)))),
@@ -617,7 +636,7 @@ impl NatArithIds {
                 return Err(k1::Error::Mismatch);
             }
         }
-        Ok(Self {
+        let ids = Self {
             mul: mult.op,
             le: order.op,
             add,
@@ -640,6 +659,7 @@ impl NatArithIds {
             absurd: order.lift(env, absurd)?,
             total: order.lift(env, total)?,
             antisymm: order.lift(env, antisymm)?,
-        })
+        };
+        Ok((ids, order.lift(env, unique)?))
     }
 }

@@ -46,7 +46,19 @@ impl<H: Host> Run<'_, H> {
         Ok(Lam(ty, Var(0).expr()).expr().app(ok))
     }
 
-    pub(super) fn cutsat(&mut self, args: &[Expr]) -> Result<Expr> {
+    pub(super) fn cutsat(&mut self, goal: &Expr, args: &[Expr]) -> Result<Expr> {
+        if let Some(cert) = self.host.cutsat_certificate(goal, args, self.fuel) {
+            let cert = cert.map_err(kernel)?;
+            let k1::Decl::Def { body, univ_params: 0, .. } = &cert else {
+                return Err("expected monomorphic arithmetic proof".into());
+            };
+            let (env, levels, ctx) = self.host.context();
+            env.check_decl(&cert, self.fuel).map_err(kernel)?;
+            let proof = body.apps((0..ctx.len() as u32).rev().map(|i| Var(i).expr()));
+            Simp::in_context(env, levels, ctx)
+                .check(goal.clone(), proof.clone()).map_err(kernel)?;
+            return Ok(proof);
+        }
         match args {
             [c] => {
                 let check = self.sym("cs_constant_check")?.app(c.clone());

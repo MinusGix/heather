@@ -42,6 +42,21 @@ mark and newer marks. It never refunds fuel or recycles discarded IDs.
 All open subgoals must be solved before Pure. A Bool success requires a
 root assignment or a checked candidate.
 
+For V2 `Procedure::Program`, `Constructors` takes a nominal type handle.
+Each constructor handle has its family parameters applied. An independent
+field carries a type handle. A field referring to earlier fields has
+`None` because it cannot be quoted in the ambient context. Enumeration
+does not solve index constraints.
+
+`MatchConclusion` matches a rule type handle against a target handle.
+It recognizes first-order applications, Id, successors and variables.
+`CompleteSlots` checks the supplied proof against its type, instantiates
+each argument and searches the ambient telescope for missing premises.
+It returns a handle only after checking the full application. Search
+is bounded by 32 slots and the invocation step budget. OpenBinder tokens
+are scoped to quotation and cannot be used as ambient handles. Use
+`Procedure::Search` for the original candidate-index convention.
+
 ## Solvers
 
 - Cdcl accepts clauses, variable count and search fuel. For refutation,
@@ -54,11 +69,31 @@ root assignment or a checked candidate.
   after cutsat_cert also enables the single integer argument form. It
   proves disequality with zero using the constant equality clash checker.
 
+- For arithmetic consequences, implement the optional
+  `Host::cutsat_certificate` hook in a host that owns the omega laws.
+  Return `Some` with the closed definition from
+  `NatArithLemmas::cutsat(env, ctx, cuts, goal, fuel)`, mapping errors to
+  K1 errors. Return `None` to use the existing checker and diagnostic
+  forms. Each `Cut::Derive` states a proposed linear consequence in the
+  original context. `Cut::DivMod` supplies a positive constant divisor,
+  dividend, quotient and remainder. Omega proves both the equation and
+  the strict remainder bound. TacRunner checks the declaration, specializes
+  it to the local variables and checks the goal before quotation. The
+  host remains responsible for rejecting transitive axiom dependencies.
+  This interface does not automatically decode the corpus CProof tree.
+- `Procedure::Ring` dispatches literal `rSame` applications to
+  `Simp::rat_ring`. It expects the ring fixture's Nat laws and the globals
+  named by `RatIds`. A module with different names can supply `NatLemmas`
+  and `RatIds` directly. Each side must be a MkRat with an OfNat numerator
+  on both sides or a NegSucc numerator on both sides. Denominators are
+  successors of the stored indices. The final check uses the original
+  target. Arbitrary signed numerator variables need additional Int laws.
+
 See `../elab-v2-arena/tests/live.rs` for complete imports, registrations,
 hostile programs and wire replay. The tests flatten each import chain.
 Remaining work includes automatic module registration, full legacy reply
-types, constructor enumeration, dependent slot completion, higher-universe
-and implicit argument inference, and a general CutSat soundness bridge.
+types, higher-universe and implicit argument inference, and translation
+of branching corpus CutSat proofs to checked arithmetic sequents.
 The V2 interpreter fails closed on unsupported requests. The 64 host
 request limit includes intermediate checked reductions.
 
