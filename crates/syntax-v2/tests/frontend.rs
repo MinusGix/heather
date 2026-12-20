@@ -158,7 +158,7 @@ fn explicit_calls_and_comparisons() {
     let Expr::Call(_, args) = &a[ty(&a)].kind else { panic!() };
     assert!(matches!(a[args[0].kind.value].kind, Expr::Binary(Binary::Eq, ..)));
     assert!(parse_decl("fn t -> T { f(x.y = z) }").is_err());
-    for bad in ["Vec<>", "f.[]", "f(x = )", "x >> y", "(x, ,)"] {
+    for bad in ["Vec<>", "f.[]", "f(x = )", "x >>", "(x, ,)"] {
         assert!(parse_decl(&format!("axiom a(): {bad};")).is_err(), "{bad}");
     }
 }

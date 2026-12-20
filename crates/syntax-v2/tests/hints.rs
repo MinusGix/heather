@@ -11,7 +11,7 @@ fn legacy_boundaries_and_recovery() {
         ("fn f(a, b) -> Nat { a }", ")", RParen, "shared parameter"),
         ("fn f -> (x: Nat) { g }", "{", LBrace, "after dependent binder"),
         ("fn f(g, h: T := known) -> T { h }", ":=", Define, "single explicit declaration parameter"),
-        ("record BitVec(n: Nat) { bits: [Bool; n] }", "record", Ident, "single-constructor"),
+        ("record BitVec(n: Nat) { bits: }", "}", RBrace, "expression"),
         ("struct Point { x = Nat }", "=", Assign, ":"),
         ("theorem t: T { have h := p; h }", ":=", Define, "typed `have`"),
         ("theorem t: T { calc { x } }", "calc", Ident, "by { ... }"),

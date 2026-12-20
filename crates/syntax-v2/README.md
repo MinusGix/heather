@@ -32,6 +32,13 @@ back their annotations together with their arena nodes.
 
 | Source | Arena representation |
 |---|---|
+| `record R { x: T := v }` | `Struct` with a `Record` annotation. Field defaults share the parameter default table, keyed by type expression ID. |
+| `codata C { Step(next: C) }` | `Inductive` with a `Codata` annotation and ordinary constructor parameters. |
+| `generate decidable(P);` and `datarepr` | An annotated `Axiom` carries the generator and target path. An annotated `Fn` carries a representation target and a call containing the representation, abstraction and constructor mappings. |
+| `$x`, `${e}`, `xs[i]`, `&mut T` | Annotated calls to `Splice`, `Index` and `RefMut`. Splices retain their brace choice. |
+| `∑ i < n, e`, `∏ i < n, e` | `MonoidRel::range` applied to the operation, bound and a lambda over a natural index. The body includes arithmetic through the next comparison. |
+| `induct`, `if let`, destructuring `let ⟨x, y⟩ <- action;` | `Match` nodes. Induction and monadic binding retain their respective annotations. |
+| `require`, `invert`, `let { x := y } := t;` | Annotated evaluation statements carry the operand. The annotation retains the local names. |
 | `class C<A> extends P<A> { op: A → A }` | `Struct` with method types as fields. `Surface::Class` retains parents and optional tags. |
 | `instance(n: Nat) C<Fin(n)> { op := f(n) }` | Instance-marked `Fn` named by the `instance` token, with the target as its result and an `AnonCtor` call with named arguments as its body. `requires` adds instance parameters. |
 | `section<A>(x: A) { ... }` | `Namespace` with the section token as its name. `Surface::Section` owns the parameters. |
@@ -92,14 +99,15 @@ capture   = "|" name "|"
 arm       = pattern ("with" "(" list(pattern) ")")? "=>" expr
 pattern   = "_" | number | path ("(" list(pattern) ")")? | "(" list(pattern) ")"
 postfix   = "(" list(arg) ")" | "::"? "<" some(expr) ">"
-          | "." (name | number | "[" some(expr) "]") | "?"
+          | "[" expr "]" | "." (name | number | "[" some(expr) "]") | "?"
 arg       = (name ("=" | ":="))? expr
 
 block     = "{" stmt* expr? "}"
 stmt      = ("let" | "const" | "var") name annotation? ("=" | ":=") expr ";"
           | "have" name ":" expr ("=" | ":=") expr ";"
           | "return" expr? ";" | expr ("=" expr)? ";"
-          | "while" expr block | "for" expr capture block
+          | "while" expr ("decreases" expr)? block
+          | "for" (expr capture | name "in" expr) block
 ```
 
 A parenthesized prefix of names and commas with a colon in the first
@@ -125,7 +133,7 @@ Generated names refer to the corresponding syntax by span. Their symbol
 text gives the canonical spelling used by the formatter.
 
 Expression precedence increases down the table. Binary operators associate
-left except for arrows and `++`. As in the legacy parser, `a + b ++ c + d`
+left except for arrows, `^` and `++`. As in the legacy parser, `a + b ++ c + d`
 reads as `a + Concat(b, c + d)`. A lambda body consumes a full expression. Use
 `(x,)` for a singleton tuple and `(x)` for grouping.
 
@@ -135,8 +143,13 @@ reads as `a + Concat(b, c + d)`. A lambda body consumes a full expression. Use
 || ∨
 && ∧
 == != ≠ < <= ≤ > >= ≥ ≈
-+ - ++
-* / %
+|
+⊕
+&
+<< >>
++ - ++ ⊓ ⊔
+* / % ∙
+^
 - !                  prefix
 postfix              left to right on an atom
 ```
@@ -152,7 +165,9 @@ projection. It scans up to 128 tokens including the opener for a matching
 Arguments can include `≈` and `++`. A following name, literal, `Sort`, `_`, `@`,
 `-`, `!`, `¬`, `⟨`, `match`, `if`, `corec` or `by` favors comparison.
 Thus `a<b>-c` means `(a < b) > (-c)`. The lexer splits `>>`
-so `List<Option<Nat>>` nests two applications.
+so `List<Option<Nat>>` nests two applications. Outside a generic close,
+the Pratt loop joins adjacent angle tokens for shifts. Shift, bitwise and
+power operations use two-argument calls headed by their source symbols.
 
 A following `(` starts a call, as in `a<b>(c)` and `f(a<b, c>(d))` (matching
 real multi-parameter nested generic calls like `squash_map<B, C>(squash_map<A, B>(q, f), g)`).

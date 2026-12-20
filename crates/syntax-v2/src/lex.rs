@@ -36,6 +36,33 @@ fn take(chars: &mut std::str::Chars<'_>, c: char) -> bool {
     chars.as_str().starts_with(c) && chars.next().is_some()
 }
 
+// Validate a single scalar or escape without consuming a following declaration.
+fn character(chars: &mut std::str::Chars<'_>) -> bool {
+    let mut rest = chars.clone();
+    match rest.next() {
+        Some('\\') => match rest.next() {
+            Some('n' | 'r' | 't' | '0' | '\\' | '\'' | '"') => {}
+            Some('u') if take(&mut rest, '{') => {
+                let mut code = 0;
+                for i in 0..=6 {
+                    match rest.next() {
+                        Some('}') if i > 0 => break,
+                        Some(c) if i < 6 && c.is_ascii_hexdigit() => code = code * 16 + c.to_digit(16).unwrap(),
+                        _ => return false,
+                    }
+                }
+                if char::from_u32(code).is_none() { return false; }
+            }
+            _ => return false,
+        },
+        None | Some('\n' | '\r' | '\'' | '\0') => return false,
+        _ => {}
+    }
+    if !take(&mut rest, '\'') { return false; }
+    *chars = rest;
+    true
+}
+
 /// Skips whitespace and line comments. Invalid input stays in the token
 /// stream so ordinary declaration recovery also handles lexical errors.
 /// Sources must fit in a u32 byte offset.
@@ -85,6 +112,7 @@ pub fn lex(source: &str) -> Vec<Token> {
                 }
                 if valid && digit { Nat } else { Invalid }
             }
+            '\'' if character(&mut chars) => Str,
             '"' => {
                 let mut escaped = false;
                 loop {
