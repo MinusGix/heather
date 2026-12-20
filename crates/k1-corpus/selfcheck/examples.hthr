@@ -1,0 +1,64 @@
+import check;
+import decoder;
+
+fn small() → Expr { ESort(Lit(0)) }
+fn identity() → Expr { Lam(small(), Lam(Var(0), Var(0))) }
+fn identity_type() → Expr { Pi(small(), Pi(Var(0), Var(1))) }
+
+theorem identity_ok():
+    check(0, identity(), identity_type(), Closed) = Ok<Expr, CheckErr>(identity_type()) { Refl() }
+
+fn one() → Expr { ESucc(EZero) }
+fn two() → Expr { ESucc(one()) }
+fn add() → Expr {
+    Lam(ENat, Lam(ENat, ElimNat(Lam(ENat, ENat), Var(1),
+        Lam(ENat, Lam(ENat, ESucc(Var(0)))), Var(0))))
+}
+fn add_type() → Expr { Pi(ENat, Pi(ENat, ENat)) }
+fn sum() → Expr { App(App(add(), one()), one()) }
+fn computed() → Expr { EId(ENat, sum(), two()) }
+
+theorem add_ok():
+    check(0, add(), add_type(), Closed) = Ok<Expr, CheckErr>(add_type()) { Refl() }
+theorem sum_value(): normalize(12, sum()) = two() { Refl() }
+theorem computed_ok():
+    check(0, ERefl(ENat, two()), computed(), Closed) = Ok<Expr, CheckErr>(computed()) { Refl() }
+
+fn package() → Expr { Pair(Sigma(small(), Var(0)), ENat, one()) }
+theorem first_ok():
+    check(0, Fst(package()), small(), Closed) = Ok<Expr, CheckErr>(small()) { Refl() }
+theorem second_ok():
+    check(0, Snd(package()), ENat, Closed) = Ok<Expr, CheckErr>(ENat) { Refl() }
+theorem second_value():
+    whnf(3, Snd(package())) = one() { Refl() }
+
+theorem bad_app():
+    check(0, App(EZero, EZero), ENat, Closed) = Err<Expr, CheckErr>(ExpectedPi) { Refl() }
+theorem bad_level():
+    check(0, ESort(Atom(0, 0)), small(), Closed) = Err<Expr, CheckErr>(BadLevel) { Refl() }
+theorem bad_refl():
+    check(0, ERefl(ENat, EZero), EId(ENat, EZero, one()), Closed) =
+        Err<Expr, CheckErr>(Mismatch) { Refl() }
+
+// For p : 0 = 0, reflexivity proves p = p, not p = refl.
+fn loop_type() → Expr { EId(ENat, EZero, EZero) }
+fn fake_k() → Expr { Lam(loop_type(), ERefl(loop_type(), Var(0))) }
+fn k_type() → Expr { Pi(loop_type(), EId(loop_type(), Var(0), ERefl(ENat, EZero))) }
+theorem bad_k():
+    check(0, fake_k(), k_type(), Closed) = Err<Expr, CheckErr>(Mismatch) { Refl() }
+
+theorem first_value(): whnf(3, Fst(package())) = ENat { Refl() }
+theorem open_substitution():
+    subst(Lam(Var(1), App(Var(1), Var(0))), Var(0)) =
+        Lam(Var(0), App(Var(1), Var(0))) { Refl() }
+theorem shifted_index(): shift(Lam(ENat, Var(1)), 2, 0) = Lam(ENat, Var(3)) { Refl() }
+
+theorem unit_ok():
+    check(0, ETriv(Lit(0)), EUnit(Lit(0)), Closed) = Ok<Expr, CheckErr>(EUnit(Lit(0))) { Refl() }
+theorem empty_ok():
+    check(1, EEmpty(Atom(0, 0)), ESort(Max(Lit(0), Atom(0, 0))), Closed) =
+        Ok<Expr, CheckErr>(ESort(Max(Lit(0), Atom(0, 0)))) { Refl() }
+theorem bad_argument():
+    check(0, App(Lam(ENat, Var(0)), ENat), ENat, Closed) = Err<Expr, CheckErr>(Mismatch) { Refl() }
+theorem bad_universe():
+    check(0, small(), small(), Closed) = Err<Expr, CheckErr>(Mismatch) { Refl() }
