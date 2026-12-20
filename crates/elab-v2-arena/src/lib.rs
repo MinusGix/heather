@@ -6,6 +6,7 @@ pub mod derive_wire;
 mod decreases;
 mod tactics;
 mod hooks;
+pub mod tac_host;
 pub use hooks::TacticProducer;
 mod omega;
 mod defaults;

@@ -938,3 +938,70 @@ fn termination_helpers_across_siblings() {
         b.verify_segment_arena("app", 100_000_000).unwrap();
     }
 }
+
+#[test]
+fn aggregate_imports_when() {
+    let c = Cache::new();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus/full/core");
+    let files: Vec<_> = fs::read_dir(root).unwrap().map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "hthr"))
+        .map(|p| (p.file_stem().unwrap().to_str().unwrap().to_owned(), fs::read_to_string(p).unwrap()))
+        .collect();
+    let mut sources: Vec<_> = files.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
+    sources.push(("aggregate", "import when;"));
+    assert_eq!(build(&c.0, &sources).unwrap().modules.len(), 13);
+}
+
+#[test]
+fn namespace_cutoff() {
+    let c = Cache::new();
+    let run = |proof| build(&c.0, &[
+        ("base", &format!("namespace A {{ fn f(x: Nat) -> Nat {{ x }}
+            namespace B {{ theorem ok: f(1) == 1 = {proof}; }} }}")),
+        ("app", "import base; theorem useIt: A::f(1) == 1 = A::B::ok;"),
+    ]).unwrap();
+    let first = run("Refl()");
+    checked(&first, &["app", "base"]);
+    checked(&run("Refl()"), &[]);
+    let edit = run("Refl(1)");
+    checked(&edit, &["base"]);
+    assert_eq!(first.modules["base"].interface(), edit.modules["base"].interface());
+    edit.verify_segment_arena("app", 10_000_000).unwrap();
+}
+
+#[test]
+fn proof_constrains_inferred_universe() {
+    let c = Cache::new();
+    let b = build(&c.0, &[
+        ("a", "axiom small(T: Sort, x: T): x == x;
+               theorem specialized<T>(x: T): x == x = small(T, x);"),
+        ("b", "import a; theorem useIt: 1 == 1 = specialized(1);"),
+    ]).unwrap();
+    assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
+}
+
+#[test]
+fn qualified_instance_reference_invalidates_consumer() {
+    let cache = Cache::new();
+    let run = |n: u32| build(&cache.0, &[
+        ("dict", &format!("class D {{ value: Nat }}
+            namespace A {{ inst fn d -> D {{ MkD({n}) }} }}")),
+        ("explicit", "import dict; fn direct -> Nat { A::d.value }"),
+        ("pure", "import dict; fn unchanged -> Nat { 42 }"),
+    ]).unwrap();
+    run(1);
+    checked(&run(2), &["dict", "explicit"]);
+}
+
+#[test]
+fn namespace_generator_resolves_parent_scope() {
+    let c = Cache::new();
+    let run = || build(&c.0, &[
+        ("base", "namespace A { struct P { x: Nat } }"),
+        ("proof", "import base; namespace A { namespace B { generate ext(P); } }"),
+        ("app", "import proof; theorem applyExt(a: A::P): a == a = A::P::ext(a, a, Refl());"),
+    ]).unwrap();
+    let b = run();
+    assert!(b.modules["proof"].id("proof", "A::P::ext").is_some());
+    checked(&run(), &[]);
+}

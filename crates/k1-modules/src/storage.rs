@@ -238,6 +238,15 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
     result
 }
 
+fn module_header<'a>(db: &store::Segment<'a>) -> Result<(Hash, &'a [u8])> {
+    let header = db.get(0).ok_or_else(|| invalid("module header"))?;
+    let mut data = header.interface().map_err(invalid)?;
+    if header.kind != MODULE || header.flags != 0 || !header.body().map_err(invalid)?.is_empty() {
+        return Err(invalid("module header"))
+    }
+    Ok((hash(&mut data)?, data))
+}
+
 fn read_segment(file: &mut File) -> Result<Vec<u8>> {
     file.rewind()?;
     // Bound allocation even for a damaged or concurrently grown file.
@@ -399,11 +408,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     let open = |mut file: File| -> Result<_> {
         let bytes = read_segment(&mut file)?;
         let db = store::Segment::open(&bytes).map_err(invalid)?;
-        let header = db.get(0).ok_or_else(|| invalid("module header"))?;
-        let mut data = header.interface().map_err(invalid)?;
-        if header.kind != MODULE || header.flags != 0 || hash(&mut data)? != key
-            || !header.body().map_err(invalid)?.is_empty()
-        { return Err(invalid("module header")) }
+        let (actual, mut data) = module_header(&db)?;
+        if actual != key { return Err(invalid("module header")) }
         let (delta, registry_reads, original, registry_hash) = read_registry(&mut data, &path, &imports, &slots)?;
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
@@ -737,4 +743,75 @@ impl Build {
         }
         Ok(())
     }
+}
+
+/// Offline only. Call with exclusive access to a trusted cache directory
+/// (no builders, pinned readers or filesystem changes during the sweep).
+/// Validate all segment headers before unlinking any digest sidecar.
+pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
+    fn hex(s: &str) -> bool {
+        s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }
+    let dir = cache.join("segments");
+    for path in dir.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        if !fs::symlink_metadata(path)?.is_dir() { return Err(invalid("expected cache directory")) }
+    }
+    let mut live = BTreeSet::new();
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() { return Err(invalid("cache symlink")) }
+        if !kind.is_file() { continue }
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some(key) = name.strip_suffix(".k1s").filter(|s| hex(s)) {
+            let bytes = read_segment(&mut File::open(&path)?)?;
+            let db = store::Segment::open(&bytes).map_err(invalid)?;
+            let (actual, data) = module_header(&db)?;
+            let actual: String = actual.iter().map(|b| format!("{b:02x}")).collect();
+            if actual != key { return Err(invalid("module header")) }
+            if let Some(mut rest) = data.strip_prefix(&REGISTRY) {
+                live.insert(delta_path(&path, hash(&mut rest)?));
+            }
+        } else if let Some((key, digest)) = name.strip_suffix(".k1r").and_then(|s| s.split_once('.'))
+            && hex(key) && hex(digest)
+        {
+            candidates.push(path);
+        }
+    }
+    candidates.retain(|p| !live.contains(p));
+    for path in &candidates { fs::remove_file(path)? }
+    Ok(candidates.len())
+}
+
+#[test]
+fn offline_registry_gc() {
+    let root = std::env::temp_dir().join(format!("k1-gc-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let b = build(&root, &[("a", "axiom x: Nat; register simp x;")]).unwrap();
+    let live = b.modules["a"].registry_path();
+    drop(b);
+    let segment = live.with_extension("").with_extension("k1s");
+    let stale = segment.with_extension(format!("{}.k1r", "0".repeat(64)));
+    let standalone = segment.with_extension("k1r");
+    let orphan = root.join("segments").join(format!("{0}.{0}.k1r", "a".repeat(64)));
+    for p in [&stale, &standalone, &orphan] { fs::write(p, []).unwrap() }
+    #[cfg(unix)] {
+        let link = root.join("segments/link");
+        std::os::unix::fs::symlink(&live, &link).unwrap();
+        assert!(prune_registry_sidecars(&root).is_err());
+        assert!(stale.exists());
+        fs::remove_file(link).unwrap();
+    }
+    let broken = orphan.with_extension("").with_extension("k1s");
+    fs::write(&broken, b"damaged").unwrap();
+    assert!(prune_registry_sidecars(&root).is_err());
+    assert!(orphan.exists());
+    fs::remove_file(broken).unwrap();
+    assert_eq!(prune_registry_sidecars(&root).unwrap(), 2);
+    assert!(live.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
+    assert_eq!(prune_registry_sidecars(&root).unwrap(), 0);
+    fs::remove_dir_all(root).unwrap();
 }

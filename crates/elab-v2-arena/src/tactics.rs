@@ -10,7 +10,7 @@ pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
 }
 fn var(i: usize) -> E { Var(i as u32).expr() }
-fn bind(dom: &[E], body: E, lambda: bool) -> E {
+pub(super) fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };
     dom.iter().rev().fold(body, |b, a| ctor(a.clone(), b).expr())
 }

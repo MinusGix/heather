@@ -7,8 +7,12 @@ use std::sync::Arc;
 /// domains. Goal, arguments and result use de Bruijn indices in that context.
 pub trait TacticProducer {
     fn name(&self) -> &str;
-    fn produce(&self, goal: &Expr, ctx: &[Expr], args: &[Expr])
-        -> std::result::Result<Expr, String>;
+    fn produce(&self, _: &Expr, _: &[Expr], _: &[Expr]) -> std::result::Result<Expr, String> {
+        Err("producer has no implementation".into())
+    }
+    fn run(&self, host: &mut tac_host::TacHost<'_>, args: &[Expr]) -> std::result::Result<Expr, String> {
+        self.produce(host.goal(), host.domains(), args)
+    }
 }
 
 pub(super) type Producers = HashMap<String, Arc<dyn TacticProducer + Send + Sync>>;
@@ -34,9 +38,13 @@ impl Elab<'_, '_> {
             ensure(arg.kind.name.is_none(), "expected positional argument")?;
             inputs.push(self.rule(arg.kind.value, d)?.0);
         }
-        let proof = producer.produce(&self.kernel_term(goal)?, &self.domains()?, &inputs)
-            .map_err(tactics::err)?;
+        let mut host = tac_host::TacHost {
+            inputs: &inputs, goal: self.kernel_term(goal)?, domains: self.domains()?, module: self.module,
+            levels: self.a.levels.tactic_params(), trail: vec![], remaining: 64,
+        };
+        let proof = producer.run(&mut host, &inputs).map_err(tactics::err)?;
         let term = self.a.proof(self.module, &proof, &mut Default::default(), d)?;
+        host.check(proof).map_err(|e| Error::kernel(e, "K1 rejected declaration"))?;
         // Keep the exact obligation in the declaration even inside a larger
         // proof. K1 checks this application before committing its checkpoint.
         let var = self.a.put(Var(0))?;

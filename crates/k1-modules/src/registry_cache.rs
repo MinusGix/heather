@@ -73,7 +73,7 @@ impl Imports {
                 if !seen.insert(&sym.name) { return Err(invalid(("duplicate global", &sym.name))) }
             }
             for (key, rows) in view.all_instances() {
-                if rows.iter().any(|r| names.contains(instances[&r.decl_id].as_str())) {
+                if rows.iter().any(|r| names.contains(instances[&r.decl_id].rsplit("::").next().unwrap())) {
                     context.extend(hashes[key]);
                 }
             }
