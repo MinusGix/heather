@@ -140,25 +140,33 @@ def nested(code, header):
 def refl_bindings(code):
     # A lambda can bind the name of the reflexivity proof. Keep uses in
     # its body up to the enclosing argument, statement or group boundary.
-    for m in re.finditer(r"λ\s*(?:\w+\s+)*refl\b(?:\s+\w+)*\s*=>", code):
-        depth = 0
-        for tok in re.compile(r"[(){}\[\]⟨⟩,;]").finditer(code, m.end()):
-            if tok[0] in CLOSE:
-                depth += 1
-            elif not depth:
+    inferred = r"λ\s*(?:\w+\s+)*refl\b(?:\s+\w+)*\s*=>"
+    # Include the normalized spelling on subsequent conversion passes.
+    typed = r"λ\s*\(\s*refl\s*:[^;]*?\)\s*=>|\|\s*refl\s*:[^|;]*\|"
+    # Only treat a tight application with a closer as a generic group.
+    generic = re.compile(r"(?<=\w)<(?=[^;{}]*>)")
+    tokens = re.compile(r"->|=>|[(){}\[\]⟨⟩<>,;]")
+    for m in re.finditer(inferred + "|" + typed, code):
+        stack = []
+        for tok in tokens.finditer(code, m.end()):
+            t = tok[0]
+            if t in CLOSE:
+                stack.append(CLOSE[t])
+            elif t == "<" and generic.match(code, tok.start()):
+                stack.append(">")
+            elif stack and t == stack[-1]:
+                stack.pop()
+            elif not stack and (t in CLOSE.values() or t in (",", ";")):
                 yield m.start(), tok.start()
                 break
-            elif tok[0] in CLOSE.values():
-                depth -= 1
         else:
             yield m.start(), len(code)
 
 
-def surface_edits(source, code, proofs):
+def surface_edits(source, code, proofs, is_bound):
     """Use masked offsets, removing only tokens and literal horizontal spaces."""
-    bound = list(refl_bindings(code))
     for m in re.finditer(r"(?<![\w.:'?])refl\b(?!['(])", code):
-        if any(start <= m.start() < end for start, end in bound):
+        if is_bound(m.start()):
             continue
         if re.search(r"\b(?:fn|theorem|let|have|def)\s+$", code[max(0, m.start()-80):m.start()]):
             continue
@@ -178,7 +186,7 @@ def surface_edits(source, code, proofs):
             yield m.start(i), m.end(i), token
 
     # Inferred binders already parse. Normalize the single typed form.
-    for m in re.finditer(r"λ\s*(\()\s*\w+\s*:[^(){};]+?(\))\s*(=>)", code):
+    for m in re.finditer(r"λ\s*(\()\s*\w+\s*:[^(){};|]+?(\))\s*(=>)", code):
         yield m.start(), m.start()+1 + int(source[m.start()+1] == " "), ""
         yield m.start(1), m.end(1), "|"
         yield m.start(2), m.end(2), "|"
@@ -204,6 +212,9 @@ def surface_edits(source, code, proofs):
             # A match in the goal ends before the proof block.
             if not stack and t == "}" and matches:
                 matches -= 1
+                continue
+            # An implicit Pi binder is followed by the rest of the type.
+            if not stack and t == "}" and re.match(r"\s*(?:->|→)", code[tok.end():]):
                 continue
             if not stack and t in ("}", ";"):
                 yield m.start(1), m.end(1), "namespace"
@@ -295,7 +306,7 @@ REWRITE_OPEN = re.compile(r"\s*\(")
 REWRITE_LABEL = re.compile(r"\s*(in)\s*(:=)")
 
 
-def rewrite_edits(source, code, start, end):
+def rewrite_edits(source, code, start, end, is_bound):
     """Lower a call or a statement whose continuation is the block suffix."""
     opening = REWRITE_OPEN.match(code, end)
     if not opening and not re.match(r"\s+[^\W\d]", code[end:end+80]):
@@ -343,7 +354,7 @@ def rewrite_edits(source, code, start, end):
             last = commas.pop()
         # Tactics take positional arguments only. Keep any intervening trivia.
         label = REWRITE_LABEL.match(code, last+1)
-        if source[last+1:close].strip() == "refl":
+        if source[last+1:close].strip() == "refl" and not is_bound(last+1):
             edits.extend([(start, end, "by rw"), (last, close, "")])
         else:
             edits.append((start, start, "by "))
@@ -362,7 +373,7 @@ def rewrite_edits(source, code, start, end):
         last = semi
         tail = source[semi+1:close]
         end += int(source[end] == " ")
-        if not code[semi+1:close].strip() or tail.strip() == "refl":
+        if not code[semi+1:close].strip() or (tail.strip() == "refl" and not is_bound(semi+1)):
             # Legacy proofs can end immediately after the semicolon.
             stop = semi + 1 + (len(tail.rstrip()) if tail.strip() == "refl" else 0)
             edits.extend([(start, end, "by rw("), (semi, stop, ")")])
@@ -401,7 +412,12 @@ def rewrite_edits(source, code, start, end):
 def convert(source):
     code = TRIVIA.sub(mask, source)
     proofs = dict(omega_proofs(source, code))
-    edits = list(surface_edits(source, code, proofs))
+    bound = list(refl_bindings(code))
+
+    def is_bound(pos):
+        return any(start <= pos < end for start, end in bound)
+
+    edits = list(surface_edits(source, code, proofs, is_bound))
     constructors = set()
     hits = defaultdict(set)
     tactic_pos = -1
@@ -419,7 +435,7 @@ def convert(source):
         if word == "rewrite":
             if re.search(r"\b(?:fn|theorem|def|by\s*\{)\s*$", code[max(0, i-80):i]):
                 continue
-            rewrite = rewrite_edits(source, code, i, end)
+            rewrite = rewrite_edits(source, code, i, end, is_bound)
             if rewrite:
                 edits.extend(rewrite)
                 continue
@@ -592,6 +608,13 @@ def self_test():
          "namespace N { theorem t(): match x { _ => a } = b { p } }"),
         ("theorem N::t(): a = match x { _ => b } { p }",
          "namespace N { theorem t(): a = match x { _ => b } { p } }"),
+        ("λ (refl: P) => refl", "|refl: P| refl"),
+        ("λ refl => f<A,B>(refl)", "λ refl => f<A,B>(refl)"),
+        ("λ refl => rewrite(p, refl)", "λ refl => by rewrite(p, refl)"),
+        ("f(λ refl => x<y, refl)", "f(λ refl => x<y, Refl())"),
+        ("λ refl => { rewrite p; refl }", "λ refl => { by rewrite(p, { refl }) }"),
+        ("f(λ refl => g<A,B>(refl), refl)", "f(λ refl => g<A,B>(refl), Refl())"),
+        ("fn N::f() -> {x: T} -> T { g }", "namespace N { fn f() -> {x: T} -> T { g } }"),
         ("f(λ refl => g(a, refl), refl)", "f(λ refl => g(a, refl), Refl())"),
         ("theorem N::t(): T = pf;", "namespace N { theorem t(): T { pf } }"),
         ("λ /*refl*/ (x: T) => x", "/*refl*/ |x: T| x"),

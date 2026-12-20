@@ -40,8 +40,9 @@ produce a recoverable error.
 
 ### Verification
 
-All 79 regular tests passed, including eight new regression tests and the
-existing doctest. The ignored release benchmark passed separately. Clippy
+All 81 regular tests passed, including the doctest and two new regressions
+for lambda parameter types containing infix pipes and defaults on equal-typed
+parameters. The ignored release benchmark passed separately. Clippy
 reported no warnings across all syntax targets. The arena elaborator, module
 loader and CLI passed `cargo check --tests`. The converter self-test passed.
 

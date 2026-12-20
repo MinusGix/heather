@@ -15,6 +15,19 @@ fn round_trip(src: &str) -> Ast<'_> {
 }
 
 #[test]
+fn lambda_type_pipe_preserves_the_first_parse() {
+    round_trip("fn f -> T { λ (z: (x: T) | z) => z }");
+    round_trip("fn f -> T { |h: And<P, Q>| h }");
+}
+
+#[test]
+fn defaults_belong_to_parameter_slots() {
+    let first = round_trip("fn f(x: T := a, y: T) -> T { x }");
+    let second = round_trip("fn f(x: T, y: T := a) -> T { x }");
+    assert_ne!(shape::snapshot(&first), shape::snapshot(&second));
+}
+
+#[test]
 fn declaration_forms_keep_their_core_children() {
     let ast = round_trip("
         record BitVec(n: Nat) { bits: [Bool; n] }

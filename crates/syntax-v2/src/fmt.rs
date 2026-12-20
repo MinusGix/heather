@@ -134,6 +134,7 @@ impl Printer<'_> {
 
     fn params(&mut self, params: &[Node<Param>], lambda: bool) {
         if params.is_empty() { return; }
+        let start = self.out.len();
         self.text(if lambda { "|" } else { "(" });
         for (i,n) in params.iter().enumerate() {
             if i != 0 { self.text(", "); }
@@ -157,7 +158,14 @@ impl Printer<'_> {
                 if n.kind.braced { self.text("}"); }
             }
         }
-        self.text(if lambda { "| " } else { ")" });
+        // An infix pipe can end a bar binder early. Delimit the parameters
+        // instead of adding a Group node to the parameter type.
+        if lambda && self.out[start..].contains(" | ") {
+            self.out.replace_range(start..start+1, "λ (");
+            self.text(") => ");
+        } else {
+            self.text(if lambda { "| " } else { ")" });
+        }
     }
 
     fn header(&mut self, keyword: &str, h: &Header) {
