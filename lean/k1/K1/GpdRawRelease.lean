@@ -125,11 +125,15 @@ private theorem divide {t v : Expr} (w : Whnf bare t v)
       · exact ⟨_,_,_,_,_,u,k,t,r⟩
       · exact l a (.release u k z)
 
-theorem loop_last_release {f} (h : HasType bare loops.raw f kGoal) : LastRelease f := by
-  obtain ⟨_,_,w,p⟩ := double_path h
+theorem testedLastRelease {f T} (h : HasType bare loops.raw f T) (d : LoopTest T) :
+    LastRelease f := by
+  obtain ⟨_,_,w,p⟩ := testedDoublePath h d
   rcases divide w ⟨_,_,rfl,p⟩ f rfl with ⟨_,_,_,t,_⟩|⟨_,l⟩
-  · exact (loop_no_refl h t).elim
+  · exact (testedChain (.finish ⟨_,_,t⟩) h d).elim
   · exact l f .start
+
+theorem loop_last_release {f} (h : HasType bare loops.raw f kGoal) : LastRelease f :=
+  testedLastRelease h loopTest_goal
 
 theorem no_last_release_iff_exclusion {D : Signature} (ng : ∀ i, D.arity i = none) :
     (∀ f, HasType bare loops.raw f kGoal → ¬ LastRelease f) ↔
@@ -217,5 +221,129 @@ private theorem stripSlots {f t z} (w : Whnf bare t z)
 theorem loop_remaining {f} (h : HasType bare loops.raw f kGoal) : Remaining f := by
   obtain ⟨_,_,w,p⟩ := double_path h
   exact stripSlots w ⟨_,_,rfl,p⟩ f kGoal .start h loopTest_goal rfl
+
+private theorem noShiftRelease {f g} (r : Release f g) :
+    ∀ a : Expr, f ≠ a.shift 1 0 := by
+  induction r <;> intro a e <;> cases a <;> try contradiction
+  all_goals injection e
+  all_goals try solve | apply_assumption; assumption
+  rename_i p _ _ _
+  cases p <;> try contradiction
+  rename_i i e
+  change Expr.Var 0 = .Var (i+1) at e
+  cases e
+
+/-- Each forcing position carries the actual type required by its parent.
+The slot includes the typed branch at its own (possibly different) type. -/
+inductive TypedSpine : Expr → Expr → Prop where
+  | slot : HasType bare loops.raw (.J m b (.Var 0)) T →
+      HasType bare loops.raw b S → TypedSpine (.J m b (.Var 0)) T
+  | app : HasType bare loops.raw (.App f a) T → HasType bare loops.raw a A →
+      TypedSpine f (.Pi A B) → TypedSpine (.App f a) T
+  | fst : HasType bare loops.raw (.Fst f) T → TypedSpine f (.Sigma A B) → TypedSpine (.Fst f) T
+  | snd : HasType bare loops.raw (.Snd f) T → TypedSpine f (.Sigma A B) → TypedSpine (.Snd f) T
+  | path : HasType bare loops.raw (.J m b p) T → TypedSpine p (.Id A x y) →
+      TypedSpine (.J m b p) T
+  | target : HasType bare loops.raw (.ElimNat m b s p) T → TypedSpine p .Nat →
+      TypedSpine (.ElimNat m b s p) T
+
+theorem Release.spine {f g} (r : Release f g) (k : Head f) :
+    ∀ {T}, HasType bare loops.raw f T → TypedSpine f T := by
+  induction r with
+  | slot =>
+    intro T h
+    obtain ⟨_,t,_⟩ := h.invert
+    cases t with | j _ _ _ bt => exact .slot h bt
+  | app r ih =>
+    intro T h
+    obtain ⟨_,t,_⟩ := h.invert
+    cases k with | app k =>
+      cases t with
+      | freshApp => exact (noShiftRelease r _ rfl).elim
+      | app ft at' => exact .app h at' (ih k ft)
+  | fst _ ih =>
+    intro T h
+    obtain ⟨_,t,_⟩ := h.invert
+    cases k with | fst k => cases t with | fst ft => exact .fst h (ih k ft)
+  | snd _ ih =>
+    intro T h
+    obtain ⟨_,t,_⟩ := h.invert
+    cases k with | snd k => cases t with | snd ft => exact .snd h (ih k ft)
+  | path _ ih =>
+    intro T h
+    obtain ⟨_,t,_⟩ := h.invert
+    cases k with | j k => cases t with | j pt _ _ _ => exact .path h (ih k pt)
+  | target _ ih =>
+    intro T h
+    obtain ⟨_,t,_⟩ := h.invert
+    cases k with | nat k => cases t with | elimNat _ _ _ pt => exact .target h (ih k pt)
+  | packed | inner => cases k
+
+/-- The four possible outer frames after descent. In the path case
+the very typing used for the input must separate its endpoints. -/
+inductive Outer : Expr → Prop where
+  | app : Outer (.App f a)
+  | fst : Outer (.Fst p)
+  | snd : Outer (.Snd p)
+  | path : HasType bare loops.raw p (.Id A x y) → (¬ LoopRelated A x y) →
+      Outer (.J m b p)
+
+/-- A smaller tested term need not have the same type or lie on the same trace. -/
+def MinimalTest (f : Expr) :=
+  ∀ g U, sizeOf g < sizeOf f → HasType bare loops.raw g U → LoopTest U → False
+
+def Obstruction (f T : Expr) :=
+  HasType bare loops.raw f T ∧ LoopTest T ∧ LastRelease f ∧ MinimalTest f ∧
+    ((∃ g, Step bare f g) ∨ (TypedSpine f T ∧ Outer f))
+
+/-- Branch descent is structural, not a claim that a release preserves
+typing. A newly selected branch gets its own erased trace. -/
+theorem testedDescent (exclude : ∀ f T, ¬ Obstruction f T) {f T}
+    (h : HasType bare loops.raw f T) (d : LoopTest T) : False := by
+  suffices ∀ n g U, sizeOf g < n → HasType bare loops.raw g U → LoopTest U → False from
+    this _ f T (Nat.lt_succ_self _) h d
+  intro n
+  induction n with
+  | zero => intro g U lt; omega
+  | succ n ih =>
+    intro g U lt ht test
+    have small : MinimalTest g :=
+      fun x A l => ih x A (Nat.lt_of_lt_of_le l (Nat.le_of_lt_succ lt))
+    have last := testedLastRelease ht test
+    obtain ⟨_,_,w,p⟩ := testedDoublePath ht test
+    rcases divide w ⟨_,_,rfl,p⟩ g rfl with ⟨_,_,_,v,_⟩|⟨⟨_,v,fr⟩,_⟩
+    · exact testedChain (.finish ⟨_,_,v⟩) ht test
+    cases v with
+    | more s => exact exclude g U ⟨ht,test,last,small,.inl ⟨_,s⟩⟩
+    | done =>
+      obtain ⟨_,r⟩ := fr.release
+      have k := testedHead ht test fr
+      have stop : Outer g → False :=
+        fun o => exclude g U ⟨ht,test,last,small,.inr ⟨r.spine k ht,o⟩⟩
+      cases r with
+      | slot =>
+        obtain ⟨_,bt,t⟩ := slotBranch ht test
+        exact small _ _ (by simp only [Expr.J.sizeOf_spec]; omega) bt t
+      | app => exact stop .app
+      | fst => exact stop .fst
+      | snd => exact stop .snd
+      | packed | inner => cases k
+      | target a =>
+        obtain ⟨bt,t⟩ := natBranch ht test a.frozen
+        exact small _ _ (by simp only [Expr.ElimNat.sizeOf_spec]; omega) bt t
+      | path a =>
+        obtain ⟨_,t,c⟩ := ht.invert
+        cases t with
+        | j pt j mt bt =>
+          apply stop
+          apply Outer.path pt
+          intro rel
+          exact small _ _ (by simp only [Expr.J.sizeOf_spec]; omega) bt
+            (pathBranch pt j mt c test a.frozen rel)
+
+theorem exclude_of_no_obstruction {D : Signature} (ng : ∀ i, D.arity i = none)
+    (exclude : ∀ f T, ¬ Obstruction f T) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  (no_last_release_iff_exclusion ng).mp fun _ h _ => testedDescent exclude h loopTest_goal
 
 end K1.GpdRaw

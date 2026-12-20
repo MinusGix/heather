@@ -316,36 +316,38 @@ private theorem mergeVar (i : Nat) : ∃ j, merge i = .Var j := by
   match i with
   | 0 | 1 | 2 | 3 | 4 | _+5 => exact ⟨_,rfl⟩
 
-private theorem reflectMerge {t z} (w : Whnf bare t z) :
-    ∀ f, inst merge f = t → ∃ g, Whnf bare f g ∧ inst merge g = z := by
+private theorem reflectTrace {ρ : Env} (env : ∀ i, ρ i = .Nat ∨ ∃ j, ρ i = .Var j)
+    {t z} (w : Whnf bare t z) :
+    ∀ f, inst ρ f = t → ∃ g, Whnf bare f g ∧ inst ρ g = z := by
   induction w with
   | done h =>
     intro f e
-    exact ⟨_,.done (fun _ s => h _ (e ▸ inst_step (fun _ => rfl) merge s)),e⟩
+    exact ⟨_,.done (fun _ s => h _ (e ▸ inst_step (fun _ => rfl) ρ s)),e⟩
   | more s _ ih =>
     intro f e
-    rcases sample_progress (ρ := merge) (fun i => .inr (mergeVar i)) s e with ⟨g,k⟩|b
-    · have p := inst_step (fun _ => rfl) merge k
+    rcases inert_progress (ρ := ρ) (fun i => .inr (env i)) s e with ⟨g,k⟩|b
+    · have p := inst_step (fun _ => rfl) ρ k
       rw [e] at p
       obtain ⟨_,u,r⟩ := ih g (step_unique p s)
       exact ⟨_,.more k u,r⟩
-    · suffices ∀ a, Frozen merge a → False from (this _ b).elim
+    · suffices ∀ a, Frozen ρ a → False from (this _ b).elim
       intro a h
       induction h with
-      | @slot i _ _ _ _ r => obtain ⟨_,q⟩ := mergeVar i; rw [q] at r; contradiction
+      | @slot i _ _ _ _ r => rcases env i with q|⟨_,q⟩ <;> rw [q] at r <;> contradiction
       | _ => assumption
 
-private theorem mergeId {t A x y f} (w : Whnf bare t (.Id A x y)) (e : inst merge f = t) :
-    ∃ B l r, Whnf bare f (.Id B l r) ∧ inst merge B = A ∧ inst merge l = x ∧ inst merge r = y := by
-  obtain ⟨g,u,q⟩ := reflectMerge w f e
+private theorem reflectId {ρ : Env} (env : ∀ i, ρ i = .Nat ∨ ∃ j, ρ i = .Var j)
+    {t A x y f} (w : Whnf bare t (.Id A x y)) (e : inst ρ f = t) :
+    ∃ B l r, Whnf bare f (.Id B l r) ∧ inst ρ B = A ∧ inst ρ l = x ∧ inst ρ r = y := by
+  obtain ⟨g,u,q⟩ := reflectTrace env w f e
   cases g <;> try contradiction
   · rw [Raw.inst_var] at q
     rename_i i
-    obtain ⟨_,r⟩ := mergeVar i
-    rw [r] at q
-    contradiction
+    rcases env i with r|⟨_,r⟩ <;> rw [r] at q <;> contradiction
   · injection q with a b c
     exact ⟨_,_,_,u,a,b,c⟩
+
+private theorem mergeEnv (i) : merge i = .Nat ∨ ∃ j, merge i = .Var j := .inr (mergeVar i)
 
 /-- Undo the identification of the two endpoint slots and the two path
 slots. Only the path argument (0) and the ambient loop (2) map to 0. -/
@@ -354,9 +356,9 @@ private theorem origins {m n R} (xx : Marked R)
     ∃ A x y B a b i, Whnf bare (fresh (fresh m)) (.Id A x y) ∧
       Whnf bare A (.Id B a b) ∧ Whnf bare x (.Var i) ∧ path y ∧ (i = 0 ∨ i = 2) := by
   obtain ⟨_,_,_,_,_,_,w,v,u,_,_,r⟩ := heads xx d
-  obtain ⟨_,_,y,h,e,l,q⟩ := mergeId w (applyArgs m _ _)
-  obtain ⟨_,_,_,k,_⟩ := mergeId v e
-  obtain ⟨z,t,g⟩ := reflectMerge r _ q
+  obtain ⟨_,_,y,h,e,l,q⟩ := reflectId mergeEnv w (applyArgs m _ _)
+  obtain ⟨_,_,_,k,_⟩ := reflectId mergeEnv v e
+  obtain ⟨z,t,g⟩ := reflectTrace mergeEnv r _ q
   have py : path y := by
     cases z <;> try contradiction
     · rw [Raw.inst_var] at g
@@ -365,7 +367,7 @@ private theorem origins {m n R} (xx : Marked R)
       rw [s] at g
       contradiction
     · exact ⟨_,_,t⟩
-  obtain ⟨j,b,c⟩ := reflectMerge u _ l
+  obtain ⟨j,b,c⟩ := reflectTrace mergeEnv u _ l
   cases j <;> try contradiction
   rw [Raw.inst_var] at c
   rename_i i
@@ -542,5 +544,231 @@ theorem loop_no_slot_chain {f} (h : HasType bare loops.raw f kGoal) : ¬ SlotCha
 
 theorem loop_no_slot_branch {m b} (h : HasType bare loops.raw (.J m b (.Var 0)) kGoal) :
     ¬ path b := fun p => loop_no_slot_chain h (.slot (.finish p))
+
+private theorem directTest {S T} (c : TypeMatch bare loops.raw S T)
+    (d : LoopTest T) : LoopTest S := by
+  rcases c with rfl|⟨_,c⟩
+  · exact d
+  obtain ⟨_,_,dc,mark⟩ := d
+  obtain ⟨_,dl,dr⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
+  cases unique dc dr
+  exact ⟨_,_,dl,mark⟩
+
+/-- Substitution away from slot zero preserves the two observed heads.
+The new decoding supplies related endpoints for the inner identity. -/
+private theorem mapMarked {T n R k S} (ρ : Env) (fix : ρ 0 = .Var 0)
+    (d : Decodes n T R) (mark : Marked R) (e : Decodes k (inst ρ T) S) :
+    Marked S := by
+  obtain ⟨_,_,_,_,_,_,w,v,u,_,_,p⟩ := heads mark d
+  have t := map_trace u ρ (by rw [Raw.inst_var,fix]; exact Head.var.stop)
+  rw [Raw.inst_var,fix] at t
+  have out := trace_code (map_trace w ρ (by intro _ s; cases s)) e
+  change Decodes _ (.Id (inst ρ _) (inst ρ _) (inst ρ _)) _ at out
+  cases out with
+  | dark h => cases h
+  | step s => cases s
+  | id a _ yy =>
+    have inner := trace_code (map_trace v ρ (by intro _ s; cases s)) a
+    change Decodes _ (.Id _ _ _) _ at inner
+    cases inner with
+    | dark h => cases h
+    | step s => cases s
+    | id =>
+      have q : path (inst ρ _) := ⟨_,_,map_trace p ρ (by intro _ s; cases s)⟩
+      rcases yy with ⟨ab,_⟩|bad
+      · exact ⟨_,_,_,_,_,rfl,t,q,ab⟩
+      · exact (bad.1.noPath q).elim
+
+private theorem freshMarked {M z n R k S}
+    (d : Decodes n (.App M (.Var (M.looseBvars + 1))) R) (mark : Marked R)
+    (e : Decodes k (.App M z) S) : Marked S := by
+  let i := M.looseBvars + 1
+  let ρ : Env := fun j => if j = i then z else .Var j
+  have fix : ∀ j, j < i → ρ j = .Var j := fun j h => if_neg (Nat.ne_of_lt h)
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold i; omega))
+  apply mapMarked ρ (fix 0 (by unfold i; omega)) d mark
+  change Decodes _ (.App (inst ρ M) (inst ρ (.Var i))) _
+  rwa [same,Raw.inst_var,show ρ i = z by simp [ρ]]
+
+/-- The loop substitution leaves every frozen forcing spine intact. -/
+private theorem natFrozen {p} (w : Frozen (erase oneLoop) p) :
+    Frozen (erase oneLoop) (inst natLoop p) := by
+  induction w with
+  | @slot i _ _ _ _ e =>
+    match i with
+    | 0 => exact .slot rfl
+    | 1 | 2 | _+3 => contradiction
+  | app _ ih => exact .app ih
+  | fst _ ih => exact .fst ih
+  | snd _ ih => exact .snd ih
+  | path _ ih => exact .path ih
+  | packed _ ih => exact .packed ih
+  | inner _ ih => exact .inner ih
+  | target _ ih => exact .target ih
+
+/-- A frozen natural can be replaced by a fresh neutral in the motive.
+Specializing the fresh slot to zero keeps the test on the base case. -/
+theorem natBranch {T m b s p} (h : HasType bare loops.raw (.ElimNat m b s p) T)
+    (d : LoopTest T) (w : Frozen (erase oneLoop) p) :
+    HasType bare loops.raw b (.App m .Zero) ∧ LoopTest (.App m .Zero) := by
+  obtain ⟨_,t,c⟩ := h.invert
+  cases t with
+  | elimNat mt bt _ pt =>
+    obtain ⟨_,_,dc,mark⟩ := directTest c d
+    obtain ⟨_,q⟩ := fundamental pt 1
+    obtain ⟨_,a,_,z⟩ := q natFits
+    change Decodes _ .Nat _ at a
+    cases a with
+    | dark l => cases l
+    | step l => cases l
+    | nat =>
+      obtain ⟨_,l,_⟩ := z
+      have u : Number (inst natLoop p) .unknown := by
+        have fr := natFrozen w
+        generalize inst natLoop p = x at fr l ⊢
+        cases l with
+        | dark e => exact .dark e
+        | step e => exact (fr.stuck _ e).elim
+        | _ => cases fr
+      have useM {x y} (r : numbers x y) :=
+        (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
+          ⟨_,.nat,.nat,r⟩)
+      let M := inst natLoop m
+      have eq := useM (x := inst natLoop p) (y := .Var (M.looseBvars + 1))
+        ⟨_,u,.dark .var⟩
+      have base := useM (x := .Zero) (y := .Zero) ⟨_,.zero,.zero⟩
+      rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+      rw [Raw.inst_fresh] at base
+      obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+      obtain ⟨_,db,_⟩ := universe_iff.mp base
+      change Decodes _ (.App M (inst natLoop p)) _ at dc
+      cases unique dc dl
+      exact ⟨bt,_,_,db,freshMarked dr mark db⟩
+
+/-- The input identity admits reflexivity in the same open interpretation
+used by LoopTest. This condition allows converted, distinct endpoints. -/
+def LoopRelated (A x y : Expr) :=
+  ∃ n D, Decodes n (inst natLoop A) D ∧ D [] (inst natLoop x) (inst natLoop y)
+
+private theorem frozenNoVar {p} (fr : Frozen (erase oneLoop) p) : NoVar p := by
+  intro i w
+  cases whnf_unique (.done fr.stuck) w
+  cases fr
+
+theorem pathBranch {A x y H m p v T}
+    (pt : HasType bare loops.raw p (.Id A x y))
+    (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (c : TypeMatch bare loops.raw (.App (.App m y) p) T)
+    (d : LoopTest T) (w : Frozen (erase oneLoop) p) (rel : LoopRelated A x y) :
+    LoopTest (.App (.App m x) (.Refl A x)) := by
+  obtain ⟨_,_,dc,mark⟩ := directTest c d
+  obtain ⟨n,t⟩ := fundamental pt 1
+  obtain ⟨_,a,_,z⟩ := t natFits
+  change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at a
+  cases a with
+  | dark l => cases l
+  | step l => cases l
+  | id da xx yy =>
+    obtain ⟨_,_,e,xy⟩ := rel
+    cases unique da e
+    have fr := natFrozen w
+    have np : Neutral (inst natLoop p) := by
+      rcases z with ⟨_,⟨_,_,r⟩,_⟩|r
+      · have bad := whnf_unique (.done fr.stuck) r
+        rw [bad] at fr
+        cases fr
+      · exact r.1
+    have nv := frozenNoVar fr
+    let M := Expr.App (inst natLoop m) (inst natLoop x)
+    let i := M.looseBvars + 1
+    let q := Expr.J .Nat (.Refl .Nat .Zero) (.Var i)
+    let r := Expr.J .Nat (.Refl .Nat .Zero) (.Refl .Nat .Zero)
+    have qh : Head q := .j .var
+    have nq : NoVar q := by
+      intro k s
+      have bad := whnf_unique (.done qh.stop) s
+      contradiction
+    have eq := motive (n := n) (y := inst natLoop y) (z := inst natLoop x)
+      (p := inst natLoop p) (q := q) j (fundamental mt) natFits
+      ⟨_,.id da xx yy,by rw [(stable da).identEq xx ((stable da).symm xy)]; exact .id da xx xx,
+        .inr ⟨np,qh.neutral,fun k => iff_of_false (nv k) (nq k),fun _ h => (nv _ h).elim⟩⟩
+    have rp : path r := ⟨_,_,.more .j (.done (by intro _ s; cases s))⟩
+    have base := motive (n := n) (y := inst natLoop x) (z := inst natLoop x)
+      (p := inst natLoop (.Refl A x)) (q := r) j (fundamental mt) natFits
+      ⟨_,.id da xx xx,.id da xx xx,.inl ⟨xx,⟨_,_,.done (by intro _ s; cases s)⟩,rp⟩⟩
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+    obtain ⟨_,db,de⟩ := universe_iff.mp base
+    cases unique dc dl
+    let ρ : Env := fun k => if k = i then .Refl .Nat .Zero else .Var k
+    have fix : ∀ k, k < i → ρ k = .Var k := fun k h => if_neg (Nat.ne_of_lt h)
+    have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold i; omega))
+    refine ⟨_,_,db,mapMarked (k := rank v) ρ (fix 0 (by unfold i; omega)) dr mark ?_⟩
+    change Decodes _ (.App (inst ρ M) (.J .Nat (.Refl .Nat .Zero) (inst ρ (.Var i)))) _
+    rw [same,Raw.inst_var,show ρ i = .Refl .Nat .Zero by simp [ρ]]
+    exact de
+
+private theorem rawTrace {t z n R} (w : Whnf bare t z) (d : Raw.Decodes n t R) :
+    Raw.Decodes n z R := by
+  induction w with
+  | done => exact d
+  | more s _ ih => exact ih ((Raw.Code.after s).mp d)
+
+/-- The test alone recovers both identity heads before closing the term.
+Thus a branch selected by typing can start a new erased computation. -/
+theorem testedDoublePath {T f} (h : HasType bare loops.raw f T) (d : LoopTest T) :
+    ∃ C a, Whnf bare (inst (erase oneLoop) f) (.Refl C a) ∧ Raw.path a := by
+  have env (i) : natLoop i = .Nat ∨ ∃ j, natLoop i = .Var j := by
+    match i with
+    | 2 => exact .inl rfl
+    | 0 | 1 => exact .inr ⟨_,rfl⟩
+    | i+3 => exact .inr ⟨i,show openLoop i = .Var i from by match i with | 0 | 1 | 2 | _+3 => rfl⟩
+  obtain ⟨_,_,dt,mark⟩ := d
+  obtain ⟨_,_,_,_,_,_,w,v,_⟩ := heads mark dt
+  obtain ⟨_,_,_,u,e,_⟩ := reflectId env w rfl
+  obtain ⟨_,_,_,l,_⟩ := reflectId env v e
+  obtain ⟨k,fit⟩ := assignedOne.fits
+  obtain ⟨_,t⟩ := Raw.fundamental h k
+  obtain ⟨_,a,_,z⟩ := t fit
+  have out := rawTrace (map_trace u (erase oneLoop) (by intro _ s; cases s)) a
+  change Raw.Decodes _ (.Id (inst (erase oneLoop) _) _ _) _ at out
+  cases out with
+  | step s => cases s
+  | id b =>
+    have inner := rawTrace (map_trace l (erase oneLoop) (by intro _ s; cases s)) b
+    change Raw.Decodes _ (.Id _ _ _) _ at inner
+    cases inner with
+    | step s => cases s
+    | id =>
+      obtain ⟨_,⟨_,_,r,_,_,based⟩,_⟩ := z
+      exact ⟨_,_,r,based.path⟩
+
+/-- Squash elimination and unpacking cannot occur anywhere on a tested
+frozen spine, since neither is a neutral head in the open model. -/
+theorem testedHead {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
+    (w : Frozen (erase oneLoop) f) : Head f := by
+  obtain ⟨_,_,dc,mark⟩ := d
+  obtain ⟨_,t⟩ := fundamental h 1
+  obtain ⟨_,e,_,z⟩ := t natFits
+  cases unique dc e
+  obtain ⟨_,_,_,_,_,rfl,u,q,_⟩ := mark
+  have nf : Neutral (inst natLoop f) := by
+    rcases z with ⟨l,_⟩|l
+    · rcases l with ⟨_,a,_⟩|l
+      · exact (Neutral.noPath ⟨_,u,.var⟩ a).elim
+      · exact (l.2.1.noPath q).elim
+    · exact l.1
+  obtain ⟨_,r,k⟩ := nf
+  rw [← whnf_unique (.done (natFrozen w).stuck) r] at k
+  suffices ∀ g, Frozen (erase oneLoop) g → Head (inst natLoop g) → Head g from this f w k
+  intro g fr
+  induction fr with
+  | slot => exact fun _ => .j .var
+  | app _ ih => intro a; cases a; exact .app (ih ‹_›)
+  | fst _ ih => intro a; cases a; exact .fst (ih ‹_›)
+  | snd _ ih => intro a; cases a; exact .snd (ih ‹_›)
+  | path _ ih => intro a; cases a; exact .j (ih ‹_›)
+  | target _ ih => intro a; cases a; exact .nat (ih ‹_›)
+  | packed | inner => intro a; cases a
 
 end K1.GpdRaw

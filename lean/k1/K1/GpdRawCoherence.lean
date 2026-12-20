@@ -24,13 +24,13 @@ theorem Frozen.stuck (h : Frozen ρ f) : ∀ g, ¬ Step bare f g := by
   induction h <;> intro g s <;> cases s <;>
     first | solve | apply_assumption; assumption | rename_i h; cases h | rename_i h _; cases h
 
-private theorem inert (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) (i : Nat) :
+private theorem inert (e : ∀ i, Sample (ρ i) ∨ ρ i = .Nat ∨ ∃ j, ρ i = .Var j) (i : Nat) :
     ∀ z, ¬ Step bare (ρ i) z := by
   intro z h
-  rcases e i with s|⟨_,s⟩
+  rcases e i with s|s|⟨_,s⟩
   · generalize ρ i = t at s h
     cases s <;> cases h
-  · rw [s] at h; cases h
+  all_goals rw [s] at h; cases h
 
 def Progress (ρ : Env) (f : Expr) := (∃ g, Step bare f g) ∨ Frozen ρ f
 
@@ -39,7 +39,7 @@ private theorem Progress.lift {F : Expr → Expr} (h : Progress ρ f)
     (block : ∀ {a}, Frozen ρ a → Frozen ρ (F a)) : Progress ρ (F f) :=
   h.imp (fun ⟨_,s⟩ => ⟨_,step s⟩) block
 
-theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t : Expr} (s : Step bare t g)
+theorem inert_progress (e : ∀ i, Sample (ρ i) ∨ ρ i = .Nat ∨ ∃ j, ρ i = .Var j) {t : Expr} (s : Step bare t g)
     (eq : inst ρ f = t) : Progress ρ f := by
   have orig := s
   induction s generalizing f <;> cases f <;>
@@ -73,7 +73,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.beta⟩
   case fst.Fst =>
     rename_i x h
@@ -81,7 +81,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.fst⟩
   case snd.Snd =>
     rename_i x h
@@ -89,7 +89,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.snd⟩
   case j.J =>
     rename_i x _ _ h
@@ -105,7 +105,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.squash⟩
   case unpack.UnsquashEmpty =>
     rename_i x h
@@ -113,7 +113,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.unpack⟩
   case zero.ElimNat =>
     rename_i x _ _ _ h
@@ -121,7 +121,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.zero⟩
   case litZero.ElimNat =>
     rename_i x _ _ _ h
@@ -129,7 +129,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     injection h with r; cases r
     exact .inl ⟨_,.litZero⟩
   case succ.ElimNat =>
@@ -138,7 +138,7 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     exact .inl ⟨_,.succ⟩
   case litSucc.ElimNat =>
     rename_i x _ _ _ h
@@ -146,9 +146,13 @@ theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t :
     case Var i =>
       change inst ρ (.Var i) = _ at h
       rw [inst_var] at h
-      rcases e i with r|⟨_,r⟩ <;> rw [h] at r <;> cases r
+      rcases e i with r|r|⟨_,r⟩ <;> rw [h] at r <;> cases r
     injection h with r; cases r
     exact .inl ⟨_,.litSucc⟩
+
+theorem sample_progress (e : ∀ i, Sample (ρ i) ∨ ∃ j, ρ i = .Var j) {t : Expr} (s : Step bare t g)
+    (eq : inst ρ f = t) : Progress ρ f :=
+  inert_progress (fun i => (e i).imp_right Or.inr) s eq
 
 theorem Collapse.progress (e : Collapse G σ ρ) {t : Expr} (s : Step bare t g)
     (eq : inst ρ f = t) : Progress ρ f :=
