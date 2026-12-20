@@ -89,7 +89,7 @@ theorem forced_levels (h : LevelSubst D E σ) (r : forced D G T) :
     forced E (G.map (Expr.substLevel σ)) (T.substLevel σ) :=
   r _ ((forced_closed E).levels h)
 
-private theorem zeroLevels {F : Signature} (ng : ∀ i, D.arity i = none) :
+theorem zeroLevels {F : Signature} (ng : ∀ i, D.arity i = none) :
     LevelSubst D F (fun _ => .zero) where
   valid _ := ⟨⟨.nil, by simp [Level.zero, Level.constant]⟩,
     by simp [Level.zero, Level.constant]⟩
