@@ -283,7 +283,7 @@ fn recursive_counter_can_precede_fixed_or_changing_parameters() {
         theorem accumulated: accumulate(2, 3) == 5 = Refl();
         theorem replaced: replace(2, 3) == 0 = Refl();
     ").unwrap();
-    for args in ["Succ(k), x", "n, k", "k, n", "k, Succ(x), x"] {
+    for args in ["Succ(k), x", "n, k", "k, Succ(x), x"] {
         let src = format!("fn bad(n: Nat, x: Nat) -> Nat {{
             match n {{ Zero => x, Succ(k) => bad({args}) }}
         }}");

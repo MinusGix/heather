@@ -84,9 +84,16 @@ fn natural(text: &str) -> Result<u64> {
 }
 
 const GAS: u64 = 10_000_000;
+/// A type root can be shared by declarations with different universe arities.
+#[derive(Debug, Clone, Copy)]
+pub struct CheckedTerm {
+    pub decl: Decl,
+    pub univ_params: u16,
+}
+
 #[derive(Debug, Clone)]
 pub enum Checked {
-    Term(Decl),
+    Term(CheckedTerm),
     Block(IndBlock),
     Coind(Box<CoIndDecl>),
 }
@@ -155,12 +162,12 @@ impl Parameter {
 pub struct Module {
     tactics: Option<Box<omega::State>>,
     intern: bool,
+    auto_intern: bool,
     scratch: Option<Box<Scratch>>,
     db: k1_arena::Arena,
     nat: k1_arena::ExprId,
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
-    term_params: HashMap<k1_arena::ExprId, u16>,
     names: Names,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
@@ -178,7 +185,7 @@ impl Default for Module {
     fn default() -> Self {
         // Generated signatures are mostly unique. Avoid indexing and logging
         // their nodes twice (kernel scratch, then signature promotion).
-        Self::with_interning(false)
+        Self { auto_intern: true, ..Self::with_interning(false) }
     }
 }
 impl Module {
@@ -193,12 +200,12 @@ impl Module {
             scratch: None,
             tactics: None,
             intern,
+            auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in
             // the current context, even when the node itself is shared.
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
             arities: HashMap::new(),
-            term_params: HashMap::new(),
             db,
             names: Names::default(),
             scope: String::new(),
@@ -225,10 +232,8 @@ impl Module {
         self.count == 0
     }
     /// Optional reference representation for differential tests.
-    pub fn reference(&self, decl: Decl) -> k::Decl {
-        let (Decl::Def(t, _) | Decl::Theorem(t, _) | Decl::Axiom(t)) = decl;
-        let params = self.term_params.get(&t).copied().unwrap_or(0);
-        self.reference_input(&Checked::Term(decl), params).expect("checked root")
+    pub fn reference(&self, term: CheckedTerm) -> k::Decl {
+        self.reference_input(&Checked::Term(term), term.univ_params).expect("checked root")
     }
     fn arity(&self, id: u32) -> u16 {
         self.arities.get(&id).copied().unwrap_or(0)
@@ -249,15 +254,27 @@ impl Module {
         if let Some(e) = ast.errors.first() {
             return Err(Error { span: e.span, .."parse error".into() });
         }
-        // A project starting with arithmetic often evaluates large closed
-        // expressions. Check the interned symbol table once, never per item.
-        if !self.intern && self.is_empty() && ast.symbols.contains(&"omega")
-            && omega::requested(ast, Span { start: 0, end: u32::MAX }, false).1 {
-            *self = Self::with_interning(true);
-        }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         let mut scratch = self.scratch.take().unwrap_or_default();
+        // A file can introduce prerequisites before its first omega proof.
+        // Stage their IDs too: switching arenas after publication is unsafe.
+        if self.auto_intern && self.is_empty() && ast.symbols.contains(&"omega")
+            && omega::requested(ast, Span { start: 0, end: u32::MAX }, false).1
+        {
+            let mut candidate = Self::with_interning(true);
+            let mut staged = vec![];
+            let result = candidate.items(ast, &ast.roots, &mut |d| staged.push(d), &mut scratch);
+            if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some()) {
+                *self = candidate;
+                staged.into_iter().for_each(accept);
+                return result.map_err(|e| *e);
+            }
+            if staged.is_empty() {
+                return result.map_err(|e| *e);
+            }
+            // Rebuild any accepted prefix in the original arena on failure.
+        }
         let result = self.items(ast, &ast.roots, &mut accept, &mut scratch);
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
             self.scratch = Some(scratch);
@@ -324,6 +341,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            recursive_parent: None,
             children,
             a: arena,
             ctx,
@@ -348,6 +366,10 @@ impl Module {
         }
         let mut body = b.map(|i| el.check_body(i, ty, &h.params)).transpose()?;
         el.resolve()?;
+        if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
+            let term = el.a.zonk(term)?;
+            body = Some(el.a.close_recursive_fold(term, parent)?);
+        }
         let key = if instance {
             ensure(
                 h.params.iter().all(|p| p.kind.mode != Mode::Explicit),
@@ -374,11 +396,6 @@ impl Module {
             let mut export = |x| arena.export(self, x, memo, 0);
             let ty = export(ty)?;
             let body = body.map(export).transpose()?;
-            // Nat is the only shared type root. Give polymorphic declarations
-            // distinct keys for reference conversion.
-            let ty = if univ_params != 0 && ty == self.nat {
-                self.db.make(k1_arena::Tag::Nat, &[]).map_err(|_| "arena overflow")?
-            } else { ty };
             Ok((ty, body, defaults))
         })();
         let (ty, body, defaults) = match inputs {
@@ -393,8 +410,9 @@ impl Module {
             Some(b) => Decl::Theorem(ty, b),
             None => Decl::Axiom(ty),
         };
+        let checked = Checked::Term(CheckedTerm { decl, univ_params });
         let id = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &Checked::Term(decl), accept)
+            self.publish(univ_params, &checked, accept)
                 .map(|range| range.start)
                 .inspect_err(|_| self.db.rewind(cp).expect("unpublished batch"))
         } else {
@@ -403,7 +421,6 @@ impl Module {
             .map_err(|e| Error::kernel(e, "K1 rejected declaration").at(b.map_or(ast[t].span, |i| ast[i].span)))?;
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
-            self.term_params.insert(ty, univ_params);
         }
         self.count = id as usize + 1;
         if let Decl::Def(_, body) = decl {
@@ -425,7 +442,7 @@ impl Module {
         }
         self.register(&name, id, modes);
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
-        accept(Checked::Term(decl));
+        accept(checked);
         Ok(())
     }
 }
@@ -449,6 +466,7 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    recursive_parent: Option<u32>,
     children: &'b mut Vec<Child>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
@@ -756,4 +774,25 @@ impl Elab<'_, '_> {
         self.ctx.iter().rev().enumerate()
             .find_map(|(i, &(name, ty))| (name == Some(sym)).then_some((i, ty)))
     }
+}
+
+#[test]
+fn omega_interning_respects_failure_and_explicit_choice() {
+    let bad = s::parse_file("theorem bad: 0 == 1 = by omega;");
+    let good = s::parse_file("theorem good: 0 == 0 = by omega;");
+    for (mut module, after_success) in [(Module::default(), true), (Module::with_interning(false), false)] {
+        assert!(module.extend(&bad).is_err());
+        assert!(module.is_empty());
+        assert!(!module.intern);
+        module.extend(&good).unwrap();
+        assert_eq!(module.intern, after_success);
+    }
+
+    let mut module = Module::default();
+    let mut batch = vec![];
+    let mixed = s::parse_file("axiom a: Nat; theorem bad: 0 == 1 = by omega;");
+    assert!(module.extend_with(&mixed, |d| batch.push(d)).is_err());
+    assert!(!module.intern);
+    assert_eq!(module.len(), 1);
+    assert_eq!(module.reference_batch(0, &batch).unwrap().len(), 1);
 }

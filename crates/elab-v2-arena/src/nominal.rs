@@ -291,6 +291,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            recursive_parent: None,
             children: &mut vec![],
             a,
             ctx,
@@ -445,6 +446,48 @@ impl Module {
 }
 
 impl Arena {
+    // Direct calls use an IH closed over the outer environment. Specialize
+    // the parent in both Nat minors, leaving the final fold arguments alone.
+    pub(super) fn close_recursive_fold(&mut self, original: E, parent: u32) -> Result<E> {
+        let mut term = original;
+        let mut args = vec![];
+        while let App(f, x) = self.get(term) {
+            if self.get(x) == Var(parent) {
+                // Nominal recursor applied to its structural argument.
+                ensure(!self.depends_on(f, parent, 0)?, "recursive fold captures parent parameter")?;
+                return Ok(original);
+            }
+            ensure(matches!(self.get(x), Var(_)), "expected recursive fold")?;
+            args.push(x);
+            term = f;
+        }
+        let ElimNat(motive, mut base, mut step, x) = self.get(term) else {
+            return Err("expected recursive fold".into());
+        };
+        ensure(self.get(x) == Var(parent), "expected recursive parameter")?;
+        if self.depends_on(base, parent, 0)? {
+            let body = self.abstract_vars(base, &[x])?;
+            let zero = self.put(Zero)?;
+            base = self.sub(body, zero)?;
+        }
+        if self.depends_on(step, parent, 0)? {
+            let Lam(dom, inner) = self.get(step) else { return Err("expected Nat step".into()) };
+            let Lam(ih, body) = self.get(inner) else { return Err("expected Nat IH".into()) };
+            let outer = self.put(Var(parent + 2))?;
+            let body = self.abstract_vars(body, &[outer])?;
+            let pred = self.put(Var(1))?;
+            let succ = self.put(Succ(pred))?;
+            let body = self.sub(body, succ)?;
+            let inner = self.put(Lam(ih, body))?;
+            step = self.put(Lam(dom, inner))?;
+        }
+        ensure(!self.depends_on(motive, parent, 0)? && !self.depends_on(step, parent, 0)?,
+            "recursive fold captures parent parameter")?;
+        let fold = self.put(ElimNat(motive, base, step, x))?;
+        args.reverse();
+        self.apply(fold, &args)
+    }
+
     pub(super) fn head_args(&self, mut e: E) -> (solve::Node, Vec<E>) {
         let mut args = vec![];
         while let App(f, x) = self.get(e) {
@@ -761,19 +804,6 @@ impl Elab<'_, '_> {
             inferred: expected.is_none().then_some(goal),
         };
         let result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
-        // An IH closes over the original environment. A changing
-        // accumulator may use the child, but capturing the parent here
-        // would reuse the outermost scrutinee at every recursive step.
-        if names.is_empty() && varied != 0 && let Var(parent) = self.a.get(x) {
-            let resolved = self.a.zonk(result)?;
-            let captures = match self.a.get(resolved) {
-                ElimNat(_, base, step, _) => self.a.depends_on(base, parent, d)?
-                    || self.a.depends_on(step, parent, d)?,
-                App(fold, _) => self.a.depends_on(fold, parent, d)?,
-                _ => return Err("expected recursive fold".into()),
-            };
-            ensure(!captures, "recursive fold captures parent parameter")?;
-        }
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
         if !args.is_empty() {
             return Ok((self.a.apply(result, &args)?, expected.unwrap()));
@@ -1117,7 +1147,7 @@ impl Elab<'_, '_> {
                     if n == 0 && name == "Zero" {
                         selected.push(row);
                     } else if n > 0 && name == "Succ" {
-                        row.columns.push((start, Test::Nat(n - 1)));
+                        row.columns.insert(0, (start, Test::Nat(n - 1)));
                         selected.push(row);
                     }
                     continue;
@@ -1137,6 +1167,8 @@ impl Elab<'_, '_> {
             } else {
                 ensure(ps.len() == fields || ps.len() == fields + ih, "pattern arity")?;
             }
+            // Finish specializing this field before its dependent suffix.
+            let pending_columns = row.columns.len();
             for (i, &p) in ps.iter().chain(separate.unwrap_or_default()).enumerate() {
                 self.a.tick(d)?;
                 match &self.ast[p].kind {
@@ -1157,6 +1189,7 @@ impl Elab<'_, '_> {
                     _ => return Err("expected binder or constructor".into()),
                 }
             }
+            row.columns.rotate_left(pending_columns);
             selected.push(row);
         }
         // Delay classification until earlier tests have specialized
