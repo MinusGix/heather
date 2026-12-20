@@ -678,3 +678,52 @@ theorem int_sub_eq_zero(a, b: Int, h: a == b): iadd(a, ineg(b)) == OfNat(0) {
     trans(iadd(a, ineg(b)), iadd(b, ineg(b)), OfNat(0),
         cong(|x: Int| iadd(x, ineg(b)), a, b, h), sub_self(b))
 }
+
+theorem nat_eq_of_same_true(a,b: Nat,h: same(a,b) == True): a == b { same_sound(a,b,h) }
+theorem nat_same_true_of_eq(a,b: Nat,h: a == b): same(a,b) == True {
+    J(|x: Nat,p: a == x| same(a,x) == True,same_self(a),h)
+}
+theorem nat_ne_of_same_false(a,b: Nat,h: same(a,b) == False): a == b -> Empty {
+    |p: a == b| impossible(trans(False,same(a,b),True,sym(same(a,b),False,h),nat_same_true_of_eq(a,b,p)))
+}
+theorem nat_same_false_of_ne(a,b: Nat,h: a == b -> Empty): same(a,b) == False {
+    force_false(same(a,b),|p: same(a,b) == True| h(same_sound(a,b,p)))
+}
+theorem bool_not_true_of_false(b: Bool,h: b == False): neg(b) == True = by rw(h);
+theorem bool_not_false_of_true(b: Bool,h: b == True): neg(b) == False = by rw(h);
+theorem bool_and_false_of_l(a,b: Bool,h: a == False): both(a,b) == False = by rw(h);
+theorem bool_and_false_of_r(a,b: Bool,h: b == False): both(a,b) == False {
+    match a { True => h, False => Refl() }
+}
+theorem bool_or_true_of_l(a,b: Bool,h: a == True): either(a,b) == True = by rw(h);
+theorem bool_or_true_of_r(a,b: Bool,h: b == True): either(a,b) == True {
+    match a { True => Refl(), False => h }
+}
+theorem bool_and_false_imp(a,b: Bool): (a == True -> b == False) -> both(a,b) == False {
+    match a {
+        True => |k: True == True -> b == False| k(Refl()),
+        False => |k: False == True -> b == False| Refl(),
+    }
+}
+theorem bool_or_true_imp(a,b: Bool): (a == False -> b == True) -> either(a,b) == True {
+    match a {
+        True => |k: True == False -> b == True| Refl(),
+        False => |k: False == False -> b == True| k(Refl()),
+    }
+}
+theorem bool_not_is_true_of_false(b: Bool,h: b == False): Truth(b) -> Empty {
+    J(|x: Bool,p: False == x| Truth(x) -> Empty,|e: Empty| e,sym(b,False,h))
+}
+theorem bool_split_goal<G>(b: Bool): (b == True -> G) -> (b == False -> G) -> G {
+    match b {
+        True => |y: True == True -> G,n: True == False -> G| y(Refl()),
+        False => |y: False == True -> G,n: False == False -> G| n(Refl()),
+    }
+}
+theorem or_elim_goal<P,Q,G>(h: Choice<P,Q>,l: P -> G,r: Q -> G): G {
+    match h { Left(p) => l(p), Right(q) => r(q) }
+}
+theorem and_intro_goal<P,Q>(p: P,q: Q): Pair<P,Q> { MkPair(p,q) }
+theorem or_inl_goal<P,Q>(p: P): Choice<P,Q> { Left(p) }
+theorem or_inr_goal<P,Q>(q: Q): Choice<P,Q> { Right(q) }
+theorem eq_sym<A>(x,y: A,h: x == y): y == x { sym(x,y,h) }

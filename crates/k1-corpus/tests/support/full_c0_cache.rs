@@ -131,6 +131,11 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
             "S1)))) { sym<FCmd>(Refl()) }",
         ),
         (
+            "k0_5_elf",
+            "== 232 { Refl() }",
+            "== 232 { sym<Nat>(Refl()) }",
+        ),
+        (
             "k0_5_dag",
             ")+5 = ring();",
             ")+5 { let h: (x+5)+10 == (((x+5)+2)+3)+5 = ring(); sym<Nat>(sym<Nat>(h)) }",
