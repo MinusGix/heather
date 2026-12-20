@@ -1,0 +1,22 @@
+import assoc;
+fn annotate<A, B>(xs: List<A>, read: A -> Option<B>) -> Option<List<Pair<A, B>>> {
+    match xs {
+        Nil => Some(Nil),
+        Cons(x, t) with (ih) => match read(x) {
+            None => None,
+            Some(y) => match ih {
+                None => None,
+                Some(rows) => Some(assoc_set(rows, x, y)),
+            },
+        },
+    }
+}
+theorem annotate_nil<A, B>(read: A -> Option<B>): annotate(Nil, read) == Some(Nil) {
+    Refl()
+}
+theorem annotate_ok: annotate(Cons(2, Nil), |x: Nat| Some(Succ(x))) == Some(Cons(MkPair(2, 3), Nil)) {
+    Refl()
+}
+theorem annotate_fail: annotate(Cons(2, Nil), |x: Nat| None<Nat>) == None {
+    Refl()
+}

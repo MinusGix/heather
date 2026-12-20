@@ -1,0 +1,34 @@
+import support;
+struct Deque<V> {
+    front: List<V>,
+    back: List<V>,
+    flen: Nat,
+    blen: Nat,
+}
+fn deque_len<V>(d: Deque<V>) -> Nat {
+    d.flen + d.blen
+}
+fn is_empty<V>(d: Deque<V>) -> Bool {
+    same(deque_len(d), 0)
+}
+fn reverse<V>(xs: List<V>, acc: List<V> := Nil) -> List<V> {
+    match xs {
+        Nil => acc,
+        Cons(h, t) => reverse(acc = Cons(h, acc), xs = t),
+    }
+}
+fn to_list<V>(d: Deque<V>) -> List<V> {
+    append(d.front, reverse(d.back))
+}
+theorem front_back: to_list(MkDeque(Cons(1, Nil), Cons(3, Cons(2, Nil)), 1, 2)) == Cons(1, Cons(2, Cons(3, Nil))) {
+    Refl()
+}
+theorem len_parts<V>(d: Deque<V>, m, n: Nat, p: d.flen == m, q: d.blen == n): deque_len(d) == m + n {
+    by rw(p, q)
+}
+theorem front_only(n: Nat): (n, Zero).fst == n {
+    Refl()
+}
+theorem front_only_push(n: Nat): Succ((n, 0).fst) == Succ(n) {
+    by rw(front_only)
+}

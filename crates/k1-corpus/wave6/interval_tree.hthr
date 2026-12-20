@@ -1,0 +1,31 @@
+import support;
+struct Interval {
+    lo: Nat,
+    hi: Nat,
+}
+fn point(x: Nat) -> Interval {
+    MkInterval(x, x)
+}
+fn overlaps_bool(a, b: Interval) -> Bool {
+    match less(a.hi, b.lo) {
+        True => False,
+        False => match less(b.hi, a.lo) {
+            True => False,
+            False => True,
+        },
+    }
+}
+theorem touching: overlaps_bool(MkInterval(1, 3), MkInterval(3, 4)) == True {
+    Refl()
+}
+theorem apart: overlaps_bool(point(0), point(2)) == False {
+    Refl()
+}
+theorem point_bounds(x, y, z: Nat, p: x == y, q: y == z): (point(x)).lo == z {
+    by {
+        calc(x, (Eq, y, p), (Eq, z, q))
+    }
+}
+theorem overlap_transport(a, b, c, d: Interval, p: a == c, q: b == d, h: overlaps_bool(c, d) == True): overlaps_bool(a, b) == True {
+    by rw_then(p, q, h)
+}

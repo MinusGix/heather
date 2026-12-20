@@ -1,0 +1,26 @@
+import fenwick;
+fn indicator(b: Bool) -> Nat {
+    match b {
+        True => 1,
+        False => 0,
+    }
+}
+fn root_bit(parent: List<Nat>, i: Nat) -> Nat {
+    indicator(same(at0(parent, i), i))
+}
+theorem self_indicator(i: Nat): indicator(same(i, i)) == 1 {
+    by rewrite(same_self(i), Refl(1))
+}
+fn count_roots_below(parent: List<Nat>, k: Nat) -> Nat {
+    var count := 0;
+    for k |i| {
+        count = count + root_bit(parent, i);
+    }
+    count
+}
+theorem root_bit_eq_one(parent: List<Nat>, i: Nat, h: at0(parent, i) == i): root_bit(parent, i) == 1 {
+    by rewrite(h, self_indicator(i))
+}
+theorem two_roots: count_roots_below(Cons(0, Cons(0, Cons(2, Nil))), 3) == 2 {
+    Refl()
+}

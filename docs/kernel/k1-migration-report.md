@@ -624,6 +624,192 @@ were byte-identical on a second pass. Clean files fell from 798 to 782.
 The scanner reports `omega` in 464 files on 9,297 lines, up from 445 files
 on 7,528 lines.
 
+## Wave 6 collections and syntax
+
+At `d1ef18479`, the 17 new slices all come from `lib/std/data/<name>.hthr`.
+The ports use the same basenames in `crates/k1-corpus/wave6/`. Count a
+library source once, excluding shared support and both integration files.
+
+| Coverage | Sources or files | LOC | Decls | Theorems | Axioms | `sorry` |
+|---|---:|---:|---:|---:|---:|---:|
+| Wave 6 library slices | 17 | 481 | 107 | 58 | 0 | 0 |
+| Wave 6 with support, collections and entry | 20 | 578 | 123 | 66 | 0 | 0 |
+| Distinct sources through Wave 6 | 73 | 4,089 | 728 | 278 | 0 | 0 |
+| All fixtures through Wave 6 | 94 | 5,150 | 935 | 367 | 0 | 0 |
+
+| Source | Checked slice |
+|---|---|
+| `assoc` | Prepend, keys and shadowing lookup specialized to Nat keys |
+| `bounded_list` | Empty state, peek and underflow preserving the input |
+| `deque` | Cached lengths, emptiness and front plus reversed back |
+| `fenwick` | Zero-default lookup, update, list sum, prefix and range sums |
+| `indexed_heap` | Child indices, adjacency and order |
+| `interval_tree` | Point intervals and closed overlap including touching endpoints |
+| `list_annotate` | Option traversal constructing key/value rows, including failure |
+| `list_window` | Drop, take, half-open windows and joining with an optional prefix |
+| `min_heap` | Leftist tree rank and recursive size |
+| `ring_buffer` | One-wrap addition and the bound that makes one wrap sufficient |
+| `seg_tree` | Cached length, aggregate fallback and list slices via windows |
+| `skew_list` | Tree root and preorder flattening |
+| `slot_map` | Generation, clear, occupancy and occupied count |
+| `sorted_vec` | Ordered insertion with duplicate suppression |
+| `static_btree` | Nine-way child indexing and row separation |
+| `triangular_probe` | Triangular offsets by iteration and the successor equation |
+| `union_find` | Root indicator and counting below a bound using Fenwick lookup |
+
+These ports check the operations above. Bounded list, deque and interval
+omit the legacy erased validity fields. The checks do not establish those
+representation invariants or correctness of the complete data structures.
+
+Across 20 formatted files the harness counts 3 `rw`, 4 `rewrite`, 2
+`rw_then`, 8 `omega`, 6 `nat_sub` calls (excluding its definition), 1
+`calc`, 1 `linarith_chain`, 6 `for`, 5 `var` and 1 `mut`. Deque length
+and first-child proofs require transparent unfolding. The deque projection
+rule matches a pair containing `Zero` against literal `0`. Reverse reorders
+named recursive arguments. Joined omits the recursive prefix so it resets
+to Nil. Fenwick update applies a parenthesized match to the index.
+
+### Verification and cache boundary
+
+Built `heather-k1` from the base. All 20 files passed each command below
+using a separate temporary wire file per input. The combined entry emitted
+192 declarations (123 source plus 69 tactic declarations) and replayed
+226 environment entries, including generated nominal slots.
+
+```sh
+out=$(mktemp -d)
+for f in crates/k1-corpus/wave6/*.hthr; do
+    wire="$out/${f##*/}.k1"
+    target/debug/heather-k1 check "$f" &&
+    target/debug/heather-k1 check "$f" --wire-out "$wire" &&
+    target/debug/heather-k1 replay --arena "$wire" &&
+    target/debug/heather-k1 fmt "$f" --check || exit 1
+done
+```
+
+The Wave 6 integration test uses the production discovery order, arena
+elaboration and reference wire replay. It checks tactic counts, formatting,
+declarations, opacity, the subtraction recursor and absence of axioms.
+The capped test and corpus Clippy with warnings denied passed.
+
+The CLI checks from source. A separate temporary Rust driver called
+`heather_k1_modules::build_file(cache, collections_path, None)` twice with
+the same initially empty `K1DB/modules6/elab2` cache. The 13 library ports,
+support and collections produced 15 misses cold and zero warm. Both runs
+passed `verify_project_arena` and `verify_project_k1` with 100,000,000 fuel.
+The full `entry.hthr` cache build stops at `indexed_heap` with
+`declaration count`. The segment writer expects one declaration per source
+row. The first omega and chain tactics install 57 and 12 extra declarations.
+Keeping this arithmetic outside the shared support file preserves the
+cacheable subgraph.
+
+### Five migration friction points
+
+1. **Nat subtraction.** Arena reports `unsupported expression` for infix
+   `a - b`. Omega rejects `nat_sub(a,b) <= a` through a named definition.
+   The port recurses on the subtrahend. A separate Rust probe checked
+   definitional equality with `heather_k1_omega::nat_sub` under both lambdas
+   and proved the bound with `NatArithLemmas::prove_and_add` on the direct
+   core expression. The committed replay test checks the same recursor shape.
+2. **Arithmetic installation order.** Defining heap children before the
+   first omega call gave `K1 rejected declaration` for the adjacency proof.
+   Structural addition recurses on the right and installed addition on the
+   left. Put the first index inequality before both definitions.
+3. **Rewrite search.** Rewriting the lookup in `root_bit` exposed an
+   eliminator instead of a second visible `same(i,i)` call. Factoring out
+   the indicator and supplying a proved continuation avoided the residual.
+4. **Weighted endpoints.** A coefficient of two on `i <= j` yields
+   `2*i <= 2*j`. Adding one to both endpoints still caused a
+   `linarith_chain` endpoint mismatch. Prove the scaled comparison directly.
+5. **Branch expressions.** A value-returning `if` in insertion, wrap and
+   root lookup gave `unsupported expression`. Explicit Bool matches check
+   inside the folds and preserve both outcomes.
+
+### Converted standard library census
+
+Of **423** inputs, **185 parsed and 238 failed**. Reproduce from the
+repository root after building the CLI. Keep directory paths distinct
+and include inputs even when the converter reports lexical blockers.
+
+```sh
+out=$(mktemp -d)
+find lib/std -name '*.hthr' -type f | sort | while read -r f; do
+    mkdir -p "$out/$(dirname "$f")"
+    python3 scripts/k1-migrate.py --input "$f" --out "$out/$f" 2>>"$out/converter.log" || exit 1
+    target/debug/heather-k1 parse "$out/$f" 2>>"$out/errors" || echo "$f"
+done
+```
+
+Count each file once at its first error. For `expected declaration, found Ident`
+split on the leading identifier, ignoring attached parameters. These 146
+files account for **61.3%** of failures. The first five declaration forms
+alone cover 92 files. Prioritize those headers, then binding matches and
+tactic imports. These are first errors removed, with later errors unknown.
+
+| Rank | Syntax form | Files | Example from converted input | Source under lib/std |
+|---:|---|---:|---|---|
+| 1 | Class | 23 | `class Clone<A> {` | core/clone |
+| 2 | Instance | 20 | `instance(n: Nat) DecEq<Fin(n)> {` | data/fin |
+| 3 | Section | 18 | `section<A: CommRing(≈, +, *)> {` | algebra/hurwitz |
+| 4 | Export | 16 | `export import nat;` | num/numbers |
+| 5 | Specification | 15 | `spec fn tri(k: Nat) → Nat {` | data/triangular_probe |
+| 6 | Binding match | 14 | `match <- view(ty) {` | tactic/solver_auto_path |
+| 7 | Tactic import | 13 | `import grind for tactics;` | os/linux/linux_world_co |
+| 8 | Designation | 12 | `designation + at Nat := Nat::add` | num/nat |
+| 9 | Legacy calculation | 10 | `calc {` | tactic/omega |
+| 10 | Termination clause | 8 | `decreases n` | data/fenwick |
+| 10 | Definition | 8 | `def U8_MOD: Nat = 256;` | bitvec/bitvec_bounds |
+| 10 | Evidence | 8 | `evidence theorem List::map_pointwise<A, B>({xs: List<A>}):` | data/list_pointwise |
+| 13 | Registration | 7 | `register def reflect_bitvec_lt: Reflection =` | tactic/reflect_bitvec |
+| 14 | Private declaration | 6 | `priv fn Shrinks(a, b, x, y: Nat) → Type {` | arch/x86_64/x86_64_shorten_lands |
+| 14 | Reserved field name | 6 | `struct CTerm { coeff: Int, var: Nat }` | tactic/cutsat_cert |
+
+The 15 forms account for 184 files. The remaining declaration identifiers
+are `codata` (5), `owned` (5), `generate` (2) and `interface` (1).
+Of 15 expression errors at `Lt`, 14 are binding matches and one is a shift.
+All 13 semicolon errors at `For` are imports. Eight of ten brace errors at
+`Ident` are termination clauses, one is `varies` and one is a match motive.
+The calculation total combines six standalone errors, three let bindings
+and one argument at `LBrace`. Field name `var` splits evenly between
+declarations and projections.
+
+#### Exact first diagnostics
+
+| Files | Parser message |
+|---:|---|
+| 146 | ``expected declaration, found Ident`` |
+| 15 | ``expected expression, found Lt`` |
+| 13 | ``expected ;, found For`` |
+| 10 | ``expected {, found Ident`` |
+| 6 | ``expected a delimited tactic block `by { ... }` instead of standalone `calc`, found Ident`` |
+| 5 | ``expected a single-constructor `struct` declaration, found Ident`` |
+| 4 | ``expected ;, found Ident`` |
+| 3 | ``expected ;, found LBrace`` |
+| 3 | ``expected field, found Var`` |
+| 3 | ``expected identifier, found Var`` |
+| 3 | ``expected pattern, found LAngle`` |
+| 3 | ``expected {, found RBrace`` |
+| 2 | ``expected ), found Invalid`` |
+| 2 | ``expected ;, found RBrace`` |
+| 2 | ``expected expression, found Invalid`` |
+| 2 | ``expected {, found Comma`` |
+| 1 | ``expected ), found Assign`` |
+| 1 | ``expected ), found LBrace`` |
+| 1 | ``expected ), found Pipe`` |
+| 1 | ``expected ; or }, found Define`` |
+| 1 | ``expected ; or }, found Ident`` |
+| 1 | ``expected expression, found Gt`` |
+| 1 | ``expected expression, found Le`` |
+| 1 | ``expected expression, found Plus`` |
+| 1 | ``expected field, found Const`` |
+| 1 | ``expected identifier, found By`` |
+| 1 | ``expected identifier, found Fn`` |
+| 1 | ``expected identifier, found Implicit`` |
+| 1 | ``expected identifier, found LBrace`` |
+| 1 | ``expected lambda parameter, found RParen`` |
+| 1 | ``expected {, found Assign`` |
+| 1 | ``expected {, found Colon`` |
+
 ## Yield by directory
 
 Lines count physical source lines including comments and blanks. Changed counts all files with edits, including blocked files. Clean means zero diagnostics. The root module `lib/kernel_model.hthr` is separate from the three files under `lib/kernel_model/`. All paths below are relative to `lib/`.

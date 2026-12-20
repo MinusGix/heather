@@ -1,0 +1,23 @@
+import support;
+inductive SkewTree<V> {
+    Leaf(val: V),
+    Node(val: V, left: SkewTree<V>, right: SkewTree<V>),
+}
+fn root<V>(t: SkewTree<V>) -> V {
+    match t {
+        Leaf(v) => v,
+        Node(v, _, _) => v,
+    }
+}
+fn flatten<V>(t: SkewTree<V>) -> List<V> {
+    match t {
+        Leaf(v) => Cons(v, Nil),
+        Node(v, l, r) with (il, ir) => Cons(v, append(il, ir)),
+    }
+}
+theorem root_node<V>(v: V, l, r: SkewTree<V>): root(Node(v, l, r)) == v {
+    Refl()
+}
+theorem preorder<V>(a, b, c: V): flatten(Node(a, Leaf(b), Leaf(c))) == Cons(a, Cons(b, Cons(c, Nil))) {
+    Refl()
+}

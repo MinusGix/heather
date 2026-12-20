@@ -1,0 +1,27 @@
+import support;
+fn assoc_set<K, V>(xs: List<Pair<K, V>>, k: K, v: V) -> List<Pair<K, V>> {
+    Cons(MkPair(k, v), xs)
+}
+fn assoc_get<V>(xs: List<Pair<Nat, V>>, k: Nat) -> Option<V> {
+    match xs {
+        Nil => None,
+        Cons(row, t) with (ih) => match row {
+            MkPair(key, v) => match same(k, key) {
+                True => Some(v),
+                False => ih,
+            },
+        },
+    }
+}
+fn assoc_keys<K, V>(xs: List<Pair<K, V>>) -> List<K> {
+    match xs {
+        Nil => Nil,
+        Cons(row, t) with (ih) => Cons(row.fst, ih),
+    }
+}
+theorem keys_set<K, V>(xs: List<Pair<K, V>>, k: K, v: V): assoc_keys(assoc_set(xs, k, v)) == Cons(k, assoc_keys(xs)) {
+    Refl()
+}
+theorem lookup_shadow: assoc_get(assoc_set(assoc_set(Nil, 1, 3), 1, 4), 1) == Some(4) {
+    Refl()
+}

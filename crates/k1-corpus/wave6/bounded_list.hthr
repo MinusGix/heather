@@ -1,0 +1,25 @@
+import support;
+struct BoundedList<A> {
+    capacity: Nat,
+    contents: List<A>,
+}
+inductive Outcome<S, E> {
+    Success(value: S),
+    Underflow(unchanged: E),
+    Overflow(unchanged: E),
+}
+fn empty<A>(capacity: Nat) -> BoundedList<A> {
+    MkBoundedList(capacity, Nil)
+}
+fn peek<A>(xs: BoundedList<A>) -> Outcome<A, BoundedList<A>> {
+    match xs.contents {
+        Nil => Underflow(xs),
+        Cons(h, t) => Success(h),
+    }
+}
+theorem peek_empty<A>(n: Nat): peek(empty<A>(n)) == Underflow(empty<A>(n)) {
+    Refl()
+}
+theorem peek_head<A>(n: Nat, x: A, t: List<A>): peek(MkBoundedList(n, Cons(x, t))) == Success(x) {
+    Refl()
+}

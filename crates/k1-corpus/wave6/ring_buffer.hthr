@@ -1,0 +1,20 @@
+import support;
+fn wrap_add(head, offset, cap: Nat) -> Nat {
+    let next := head + offset;
+    match less(next, cap) {
+        True => next,
+        False => nat_sub(next, cap),
+    }
+}
+theorem wrap_before: wrap_add(2, 1, 4) == 3 {
+    Refl()
+}
+theorem wrap_at: wrap_add(2, 2, 4) == 0 {
+    Refl()
+}
+theorem wrap_after: wrap_add(3, 2, 4) == 1 {
+    Refl()
+}
+theorem wrap_once(h, i, c: Nat, p: h < c, q: i < c): h + i < c + c {
+    by omega
+}
