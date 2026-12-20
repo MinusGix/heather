@@ -245,9 +245,12 @@ impl<'a> Unit<'a> {
 // Preserve tactic dispatch when replaying arithmetic imports. Erasing a
 // triggering proof would lose the lazy installation and can even change
 // which arithmetic constants the elaborator chooses for its signature.
-fn import_signature(ast: &mut s::Ast<'_>, index: usize, arithmetic: bool, sig: &Signature) {
+fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signature) {
     let span = ast[ast.roots[index]].span;
-    if arithmetic && Module::uses_tactics(ast, span) { return }
+    // Once omega is installed, only an order tactic can override its
+    // constants. Helper-producing roots are retained by the caller.
+    if (phase == 1 && Module::uses_tactics(ast, span))
+        || (phase == 2 && Module::uses_order(ast, span)) { return }
     let (_, id) = leaf(ast, ast.roots[index]);
     // Restore proof-specialized small universes from the checked Pi
     // telescope. Each remaining inferred sort can generalize at most one
@@ -351,30 +354,38 @@ struct Compiled {
     reads: RegistryReads,
 }
 
-fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<Compiled> {
-    let mut m = Module::default();
+fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol]) -> Result<()> {
+    // Resolve persistent symbols once per import plan, not by scanning
+    // the full namespace for each constant in each declaration.
+    let ids: HashMap<_, _> = slots.iter().enumerate().rev().map(|(i, s)| (s, i as u32)).collect();
     for dep in deps {
         let seg = dep.segment;
+        let link = |term: &Expr| remap(term, |id| {
+            seg.symbol(id).and_then(|s| ids.get(s)).copied().ok_or(k::Error::Unknown(id))
+        });
         let mut ast = dep.unit.ast();
         ast.roots = ast.roots[dep.roots.clone()].to_vec();
         // Generated arithmetic helpers precede the source declaration.
-        let mut rows = dep.rows.iter().map(|&i| &seg.declarations()[i])
-            .filter(|sig| !sig.name.starts_with('#'));
+        let mut rows = dep.rows.iter().map(|&i| &seg.declarations()[i]).peekable();
         for (i, &width) in dep.unit.widths[dep.roots.clone()].iter().enumerate() {
             if width != 0 {
+                let mut installs = false;
+                while rows.next_if(|sig| sig.name.starts_with('#')).is_some() {
+                    installs = true;
+                }
                 let sig = rows.nth(width - 1).ok_or_else(|| invalid("import width"))?;
-                import_signature(&mut ast, i, dep.phase != 0, sig);
+                if !installs { import_signature(&mut ast, i, dep.phase, sig); }
             }
         }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
-        let rows = elaborate(&mut m, &ast)?;
+        let rows = elaborate(m, &ast)?;
         if rows.len() != dep.rows.len() { return Err(invalid("import width")) }
         for ((d, block), &i) in rows.into_iter().zip(&dep.rows) {
             let sig = &seg.declarations()[i];
             let sym = seg.local_symbol(i);
             let pinned = seg.blocks.get(&i);
-            if block != pinned.map(|b| nominal::map(b, |e| relocate(seg, slots, e))).transpose()? {
+            if block != pinned.map(|b| nominal::map(b, link)).transpose()? {
                 return Err(invalid("nominal import changed during replay"))
             }
             let (univ_params, ty, unfolding) = match d {
@@ -385,11 +396,25 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<Com
                     (univ_params, ty, None),
                 _ => return Err(invalid("unexpected import")),
             };
-            if univ_params != sig.univ_params || ty != relocate(seg, slots, &sig.ty)?
+            if univ_params != sig.univ_params || ty != link(&sig.ty)?
                 || unfolding != sig.unfolding
             { return Err(invalid(("import changed during replay", sym))) }
         }
     }
+    Ok(())
+}
+
+fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>)
+    -> Result<(Compiled, Module)>
+{
+    let mut m = if let Some(m) = prefix {
+        m
+    } else {
+        // Share repeated subterms of generated proofs during conversion.
+        let mut m = Module::with_interning(true);
+        replay_imports(&mut m, deps, slots)?;
+        m
+    };
     if m.len() != slots.len() { return Err(invalid("import width")) }
 
     m.take_registry();
@@ -419,7 +444,7 @@ fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol]) -> Result<Com
         output.extend(rows);
     }
     let (delta, reads) = m.take_registry();
-    Ok(Compiled { output, layout, delta, reads })
+    Ok((Compiled { output, layout, delta, reads }, m))
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -473,8 +498,8 @@ fn canonical_hash(slots: &[Symbol],
 
 type Project<'a> = BTreeMap<String, Unit<'a>>;
 
-fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
-    -> Result<(Segment, bool)>
+fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
+    prefix: Option<Module>) -> Result<(Segment, Option<Module>)>
 {
     let unit = &project[name];
     let mut seen = BTreeSet::new();
@@ -533,8 +558,12 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path)
             targets.insert(req.target.clone(), hash);
         }
     }
+    // Only inherit a sole parent's complete namespace, including
+    // directives with no slots. Siblings require fresh resolution.
+    let prefix = prefix.filter(|_| matches!(unit.imports.as_slice(),
+        [parent] if done[parent].slots == slots));
     storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
-        |slots| compile(unit, &deps, slots))
+        |slots| compile(unit, &deps, slots, prefix))
 }
 
 /// Build a complete source snapshot. Publish only after joining a batch.
@@ -592,21 +621,41 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
     let dir = cache.join("segments");
     fs::create_dir_all(&dir)?;
     let width = thread::available_parallelism().map_or(2, usize::from).clamp(2, 16);
+    // Move a freshly checked arena down a chain, at most once. A single
+    // import always becomes ready in the very next batch. Cache hits
+    // never produce an arena and still require replay on a later miss.
+    let mut prefixes = HashMap::new();
     for batch in &result.batches {
+        let mut next = HashMap::new();
         for chunk in batch.chunks(width) {
             let jobs = thread::scope(|scope| {
-                let handles: Vec<_> = chunk.iter().map(|name| scope.spawn(|| {
-                    build_one(name, project, &result.modules, &dir)
-                })).collect();
+                let done = &result.modules;
+                let handles: Vec<_> = chunk.iter().map(|name| {
+                    let prefix = match project[name].imports.as_slice() {
+                        [parent] => prefixes.remove(parent),
+                        _ => None,
+                    };
+                    let dir = &dir;
+                    scope.spawn(move || build_one(name, project, done, dir, prefix))
+                }).collect();
                 handles.into_iter().map(|h| h.join()).collect::<Vec<_>>()
             });
             for (name, job) in chunk.iter().zip(jobs) {
                 let (segment, checked) = job.map_err(|_| invalid((name, "worker panic")))?
                     .map_err(|e| invalid((name, e)))?;
-                if checked { result.checked.insert(name.clone()); }
+                if let Some(module) = checked {
+                    result.checked.insert(name.clone());
+                    // Bound retained arenas even on very wide graphs.
+                    if next.len() < width && users.get(name.as_str()).is_some_and(|us|
+                        us.iter().any(|u| project[*u].imports.len() == 1))
+                    {
+                        next.insert(name.clone(), module);
+                    }
+                }
                 result.modules.insert(name.clone(), segment);
             }
         }
+        prefixes = next;
     }
     Ok(result)
 }

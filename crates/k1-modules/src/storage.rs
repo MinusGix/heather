@@ -22,7 +22,7 @@ pub struct Segment {
     file: Mutex<File>,
     pub(super) dependencies: Vec<String>,
     imports: Vec<String>,
-    slots: Vec<Symbol>,
+    pub(super) slots: Vec<Symbol>,
     rows: Vec<Signature>,
     pub(super) blocks: BTreeMap<usize, Decl>,
     interface: Hash,
@@ -388,8 +388,8 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
     slots: Vec<Symbol>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
-    compile: impl FnOnce(&[Symbol]) -> Result<Compiled>)
-    -> Result<(Segment, bool)>
+    compile: impl FnOnce(&[Symbol]) -> Result<(Compiled, Module)>)
+    -> Result<(Segment, Option<Module>)>
 {
     context.extend(((slots.len() - imports.instances.len()) as u64).to_le_bytes());
     for (i, sym) in slots.iter().enumerate() {
@@ -497,17 +497,19 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         Ok((mut seg, layout)) => {
             if seg.slots[..seg.import_count()] == slots {
                 seg.registry_view = imports.view;
-                return Ok((seg, false))
+                return Ok((seg, None))
             }
             // Recompile on relocation so local block hashes never retain old IDs.
             if unit.derives.is_empty() { rebase(&seg, &slots, layout).ok() } else { None }
         }
         Err(_) => None,
     };
-    let checked = translated.is_none();
-    let compiled = match translated {
-        Some(hit) => hit,
-        None => compile(&slots)?,
+    let (compiled, checked) = match translated {
+        Some(hit) => (hit, None),
+        None => {
+            let (output, module) = compile(&slots)?;
+            (output, Some(module))
+        }
     };
     let (schema, all) = expand(unit, &compiled.layout, name, &slots)?;
     let mut header = key.to_vec();
