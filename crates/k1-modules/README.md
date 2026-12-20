@@ -16,6 +16,26 @@ checked once and appears once in the output wire stream. All earlier
 declarations are visible, including those of earlier siblings. Declare
 `namespace Foo { ... }` to use `Foo::name`. Paths do not introduce namespaces.
 
+A qualified header such as `fn A::B::f` opens the same scope for its
+signature and body as two nested namespaces. Both spellings publish the same
+slots, including any generated constructors and projections.
+
+## Imported tactics
+
+Use `register tactic A::step;` for a checked equality lemma or a closed
+`Tac<Expr>` or `Tac<Bool>` program. An importer can call `by step(...)`.
+The standard four-argument `bool_taut` entry is recognized by its signature.
+`by bool_taut()` uses local Boolean variables as atoms. Explicit arguments
+select the atoms to reify.
+
+`register GrindRule A::step;` adds a constant-headed equality to the default
+rewrite group. Use `register grind_arith A::step;` to select a named group.
+`by grind(arith)` uses that group and `by grind()` uses all groups.
+Ordinary `register grind` entries retain their table and eligible equalities
+also participate in rewriting. The left-hand constant supplies the trigger.
+The sidecar stores the target slot and typed metadata. Each importer uses
+its own relocated registry view and records the tables it reads.
+
 ## Incremental builds
 
 For flat functions, theorems, axioms, inductives (including mutual blocks),
@@ -25,7 +45,7 @@ discovery and resolves relative names before the K1DB batch build.
 `Build::checked` lists segment misses. The builder replays dependency
 signatures and transparent definitions into each missing module's context.
 Opaque proof changes with unchanged interfaces leave consumer segments valid.
-The `K1DB/modules8/elab2` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules9/elab3` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and

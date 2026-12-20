@@ -37,6 +37,29 @@ When a body’s inferred and expected types are both equalities and
 all metavariables are solved, the arena kernel decides endpoint conversion
 at publication. Nested expressions still use elaborator conversion.
 
+## Cutover syntax
+
+`class X<C> extends ToNat<C> as base` adds an initial dictionary field named
+`base`. Omitting the tag uses the parent family name. The constructor takes
+this field as an instance argument. A named field can override the default.
+A child dictionary supplies parent evidence in instance search, coerces to
+its parent and supports inherited methods.
+
+Load `OPERATOR_PRELUDE` as ordinary source to opt into the four classes
+`Not`, `And`, `Or` and `Ord`. Their methods are `not`, `and`, `or` and `le`.
+Provide instances for the desired carriers. Explicit designations take
+precedence. Projects with their own logical connectives pay no extra slots.
+
+`omega()` and `le_unique()` recognize equality of Nat order proofs.
+`cutsat(bound, ...)` checks intermediate Nat bounds before the goal.
+Signed `iLe` uses cross sums or the imported constructor case definition.
+Equalities under matching `OfNat` or `NegSucc` constructors lift Nat proofs.
+For `rSame` on like-signed `MkRat` fractions the ring producer checks the
+cross products. Every candidate is checked against the original goal.
+
+Telescope export iterates over the domains. Closed declarations still have
+to fit K1's depth budget of 160, including their result and body.
+
 ## Wave 1
 
 `cargo test -p heather-elab-v2-arena --test wave1_arena` parses each

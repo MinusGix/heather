@@ -54,6 +54,38 @@ pub struct RegistryRow {
     pub payload_hash: Hash,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum TacticEntry { BoolTaut, Program, Lemma }
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct GrindRule<'a> {
+    pub group: &'a str,
+    pub trigger: &'a str,
+    pub lemma: &'a str,
+}
+
+// A NUL cannot occur in a source identifier. Keep the v1 row layout so
+// relocation, hashing and unknown extension tables share one codec.
+impl RegistryRow {
+    pub fn tactic(&self) -> Option<(TacticEntry, &str)> {
+        if self.table != "tactic" { return None }
+        let (tag, name) = self.head.split_once('\0')?;
+        Some((match tag {
+            "bool" => TacticEntry::BoolTaut,
+            "program" => TacticEntry::Program,
+            "lemma" => TacticEntry::Lemma,
+            _ => return None,
+        }, name))
+    }
+
+    pub fn grind_rule(&self) -> Option<GrindRule<'_>> {
+        if !matches!(self.table.as_str(), "GrindRule" | "grind") { return None }
+        let (group, rest) = self.head.split_once('\0')?;
+        let (trigger, lemma) = rest.split_once('\0')?;
+        Some(GrindRule { group, trigger, lemma })
+    }
+}
+
 /// Immutable registry metadata emitted by a single compiled module.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RegistryDelta {
@@ -299,7 +331,9 @@ impl RegistryView {
     }
 
     pub fn lookup_table(&self, table: &str, head: &str) -> Vec<&RegistryRow> {
-        self.table(table).iter().filter(|row| row.head == head).collect()
+        self.table(table).iter().filter(|row| row.head == head
+            || row.grind_rule().is_some_and(|r| r.lemma == head)
+            || row.tactic().is_some_and(|(_, target)| target == head)).collect()
     }
 
     pub fn class_hashes(&self) -> BTreeMap<String, Hash> {

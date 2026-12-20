@@ -37,6 +37,7 @@ impl Family {
 }
 
 pub(super) struct Family {
+    pub(super) parents: Vec<u32>,
     pub(super) owner: String,
     pub(super) params: Vec<String>,
     pub(super) eta: bool,
@@ -97,7 +98,28 @@ struct Header<'a> {
     sort: Option<Index>,
 }
 
+/// Untagged parents use their family name as the evidence field.
+pub fn parents(ast: &s::Ast<'_>, header: &s::Header) -> Vec<(SymId, Index)> {
+    ast.syntax.iter().find_map(|s| {
+        let s::Surface::Class(id, parents) = s else { return None };
+        let Item::Struct(h, ..) = &ast[*id].kind.item else { return None };
+        if h.name != header.name { return None }
+        Some(parents.iter().map(|&(ty, tag)| {
+            let head = match ast[ty].kind {
+                X::Generic(f, ..) | X::Call(f, _) => f,
+                _ => ty,
+            };
+            let field = tag.map_or_else(|| match &ast[head].kind {
+                X::Path(path) => path.last().unwrap().kind,
+                _ => header.name.kind,
+            }, |n| n.kind);
+            (field, ty)
+        }).collect())
+    }).unwrap_or_default()
+}
+
 struct Lowered {
+    parents: Vec<Vec<instance::Head>>,
     univ_params: u16,
     defaults: Vec<defaults::DefaultArg>,
     params: Vec<k1_arena::ExprId>,
@@ -168,7 +190,7 @@ impl Module {
             let name = self.qualified(ast[h.name.kind]).into_owned();
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes = vec![Parameter::unnamed(Mode::Explicit); h.params.len()];
-            let Lowered { univ_params, defaults, params, mut decl, shapes, projections } =
+            let Lowered { parents, univ_params, defaults, params, mut decl, shapes, projections } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             for shape in &shapes {
                 ensure(co || seen.insert(shape.name.clone()), "duplicate constructor")?;
@@ -196,7 +218,7 @@ impl Module {
                     self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
                 }
                 self.families.insert(range.start, Family {
-                    eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
+                    parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
                 return Ok(checked);
@@ -210,7 +232,7 @@ impl Module {
                     "different mutual parameters")?;
             }
             block.members.push(decl);
-            metadata.push((name, labels, defaults, modes, shapes, projections));
+            metadata.push((name, labels, defaults, modes, shapes, projections, parents));
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -224,7 +246,7 @@ impl Module {
         let end = if block.eta { range.end } else { range.end - members };
         self.record_params(range.start..end, block.univ_params);
         let mut ctor = range.start + members;
-        for (i, (name, labels, defaults, modes, ctors, projections)) in metadata.into_iter().enumerate() {
+        for (i, (name, labels, defaults, modes, ctors, projections, parents)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             self.register(&name, id, modes);
@@ -232,8 +254,20 @@ impl Module {
             let first_ctor = ctor;
             if !ctors.is_empty() { self.constructors.push((ctor, id)); }
             for shape in &ctors {
-                self.register(&self.qualified(&shape.name), ctor, vec![Parameter::unnamed(Mode::Implicit); block.params.len()]);
+                let mut modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
+                modes.extend(parents.iter().map(|_| Parameter::unnamed(Mode::Inst)));
+                self.register(&self.qualified(&shape.name), ctor, modes);
                 ctor += 1;
+            }
+            // A parent projection is itself an instance with one child goal.
+            self.has_parents |= !parents.is_empty();
+            let mut superclasses = Vec::with_capacity(parents.len());
+            for (pos, key) in parents.into_iter().enumerate() {
+                let instance::Head::Global(parent) = key[0] else { unreachable!() };
+                superclasses.push(parent);
+                let mut modes = vec![Mode::Implicit; block.params.len()];
+                modes.push(Mode::Inst);
+                self.add_instance(key, id + 2 + pos as u32, modes);
             }
             if block.eta {
                 for proj in id + 2..range.end {
@@ -243,7 +277,7 @@ impl Module {
                 self.recursors.insert(rec, id);
             }
             self.families.insert(id, Family {
-                eta: block.eta, owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
+                parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
                 co, first: range.start, members, first_ctor,
             });
         }
@@ -262,6 +296,8 @@ impl Module {
         let co = matches!(item, Item::Coinductive(..));
         let mut projections = vec![];
         let mut specs = vec![];
+        let mut parent_count = 0;
+        let mut parent_keys = vec![];
         match item {
             Item::Inductive(_, _, cs) => {
                 for c in cs {
@@ -281,17 +317,11 @@ impl Module {
                 }
             }
             Item::Struct(_, _, fs) | Item::Coinductive(_, _, fs) => {
-                projections = fs
-                    .iter()
-                    .map(|f| ast[f.kind.name.kind].to_owned())
-                    .collect();
-                specs.push((
-                    format!("Mk{name}"),
-                    None,
-                    fs.iter()
-                        .map(|f| (f.kind.name.kind, f.kind.value))
-                        .collect(),
-                ));
+                let mut fields = parents(ast, h);
+                parent_count = fields.len();
+                fields.extend(fs.iter().map(|f| (f.kind.name.kind, f.kind.value)));
+                projections = fields.iter().map(|(sym, _)| ast[*sym].to_owned()).collect();
+                specs.push((format!("Mk{name}"), None, fields));
             }
             _ => unreachable!(),
         }
@@ -342,6 +372,17 @@ impl Module {
                     el.ctx.len() < 64 && field_names.insert(sym),
                     "duplicate or excessive fields",
                 )?;
+                if domains.len() < parent_count {
+                    let (t, level) = el.ty(i, 0)?;
+                    let key = el.a.key(self, t)?;
+                    ensure(matches!(key[0], instance::Head::Global(id) if self.families.get(&id).is_some_and(|f| f.eta)),
+                        "expected parent dictionary")?;
+                    parent_keys.push(key);
+                    sort = el.a.levels.max(sort, level)?;
+                    el.ctx.push((Some(sym), t));
+                    domains.push(Field::Plain(t));
+                    continue;
+                }
                 // Recognize a positive recursive occurrence at the end
                 // of a function telescope before elaborating its codomain.
                 let mut end = i;
@@ -452,6 +493,7 @@ impl Module {
             });
         }
         Ok(Lowered {
+            parents: parent_keys,
             univ_params, defaults, params, shapes, projections,
             decl: IndDecl { indices, sort: a.levels.closed(sort)?, ctors: out },
         })
@@ -767,6 +809,7 @@ impl Elab<'_, '_> {
         // child expressions before their containing arm body.
         if names.is_empty() && annotation.is_none() && expected.is_some()
             && let Some((h, target)) = self.function
+            && h.params.len() <= u64::BITS as usize
             && target == scrutinee && h.params.len() == self.ctx.len() && h.params.len() > 1
             && let Var(parent) = self.a.get(x)
             && let Some(last) = arms.last()
@@ -1426,21 +1469,47 @@ impl Elab<'_, '_> {
         self.a.put(App(r, init))
     }
     pub(super) fn project(&mut self, x: E, ty: E, name: &str) -> Result<(E, E)> {
-        let (Global(id, ls), args) = self.a.head_args(ty) else {
+        self.a.projection(self.module, x, ty, name)
+    }
+}
+
+impl Arena {
+    // Parents precede their children in the checked prefix. Visit each
+    // inherited dictionary at most once, taking the shortest path first.
+    pub(super) fn inherited(&mut self, module: &Module, x: E, ty: E,
+        matches: impl Fn(u32, &Family) -> bool) -> Result<Option<(E, E)>> {
+        let mut queue = std::collections::VecDeque::from([(x, ty)]);
+        let mut seen = std::collections::HashSet::new();
+        while let Some((x, ty)) = queue.pop_front() {
+            let Global(id, _) = self.head_args(ty).0 else { continue };
+            let Some(f) = module.families.get(&id) else { continue };
+            for (parent, field) in f.parents.iter().zip(&f.projections) {
+                self.tick(0)?;
+                if !seen.insert(*parent) { continue }
+                let pair = self.projection(module, x, ty, field)?;
+                if matches(*parent, &module.families[parent]) { return Ok(Some(pair)) }
+                queue.push_back(pair);
+            }
+        }
+        Ok(None)
+    }
+
+    fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
+        let (Global(id, ls), args) = self.head_args(ty) else {
             return Err("expected struct".into());
         };
-        let family = self.module.families.get(&id).ok_or("unknown struct")?;
+        let family = module.families.get(&id).ok_or("unknown struct")?;
         let pos = family
             .projections
             .iter()
             .position(|f| f == name)
             .ok_or("unknown field")?;
         let proj = id + if family.co { 1 } else { 2 } + pos as u32;
-        let t = self.a.fields(self.module, proj, ls, &args)?;
-        let Pi(_, cod) = self.a.get(t) else { return Err("projection arity".into()) };
-        let p = self.a.put(Global(proj, ls))?;
-        let p = self.a.apply(p, &args)?;
-        Ok((self.a.put(App(p, x))?, self.a.sub(cod, x)?))
+        let t = self.fields(module, proj, ls, &args)?;
+        let Pi(_, cod) = self.get(t) else { return Err("projection arity".into()) };
+        let p = self.put(Global(proj, ls))?;
+        let p = self.apply(p, &args)?;
+        Ok((self.put(App(p, x))?, self.sub(cod, x)?))
     }
 }
 

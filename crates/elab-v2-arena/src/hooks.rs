@@ -89,15 +89,17 @@ impl TacticProducer for TacRunner {
         let goal = &snap.view(snap.goal).ok_or("missing goal")?.term;
         let args = snap.args.iter().map(|&id| snap.view(id).map(|v| v.term.clone()))
             .collect::<Option<Vec<_>>>().ok_or("argument cut from snapshot")?;
-        self.run(&mut Live(host), goal, &args)
+        self.run(&mut Live(host, None), goal, &args)
     }
 }
 
 // Module-local checked replica. Never lend producers the publication arena.
-struct Live<'a, 'b>(&'a mut TacHost<'b>);
+struct Live<'a, 'b>(&'a mut TacHost<'b>, Option<u32>);
 impl Host for Live<'_, '_> {
     type Mark = Mark;
-    fn global(&self, name: &str) -> Option<u32> { self.0.global(name) }
+    fn global(&self, name: &str) -> Option<u32> {
+        if name == "$entry" { self.1 } else { self.0.global(name) }
+    }
     fn context(&self) -> (&k::Env, u16, &[Expr]) {
         (&self.0.module.tactics.as_ref().unwrap().env, self.0.levels, self.0.domains())
     }
@@ -132,5 +134,32 @@ impl Host for Live<'_, '_> {
         self.reduce(&check, GAS)?;
         self.0.checked = Some(e.clone());
         Ok(e)
+    }
+}
+
+pub(super) struct Imported(pub registry::TacticEntry, pub u32);
+
+impl TacticProducer for Imported {
+    fn name(&self) -> &str { "$entry" }
+
+    fn run(&self, host: &mut TacHost<'_>, args: &[Expr]) -> std::result::Result<Expr, String> {
+        use heather_k1_tactics::live::Procedure;
+        use registry::TacticEntry::*;
+        let procedure = match self.0 {
+            BoolTaut => Procedure::BoolTaut,
+            Program => Procedure::Program("$entry"),
+            Lemma => Procedure::Apply("$entry"),
+        };
+        let goal = host.goal.clone();
+        let mut locals = vec![];
+        if self.0 == BoolTaut && args.is_empty() && let Some(id) = host.global("Bool") {
+            for (i, t) in host.domains.iter().rev().enumerate() {
+                if matches!(&**t, k::Node::Const(n, _) if *n == id) {
+                    locals.push(k::Node::Var(i as u32).expr());
+                }
+            }
+        }
+        let runner = TacRunner { name: "$entry", procedure, steps: 8192, fuel: GAS };
+        runner.run(&mut Live(host, Some(self.1)), &goal, if args.is_empty() { &locals } else { args })
     }
 }

@@ -659,7 +659,7 @@ fn shared_tactics_and_opaque_edits() {
     let plain = a.replace("by omega", "Refl(x)").replace("by calc(x)", "Refl(x)");
     let moved = load(&plain, &b, &["a", "b", "app"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
-    assert_eq!(moved.modules["b"].declarations().len(), 69 + 3);
+    assert_eq!(moved.modules["b"].declarations().len(), 59 + 12 + 3);
     load(&plain, &b, &[]);
 }
 
@@ -1047,4 +1047,110 @@ fn transferred_prefix_matches_replay_from_disk() {
     assert_eq!(fs::read(path).unwrap(), bytes);
     replayed.verify_project_arena(FUEL).unwrap();
     replayed.verify_project_k1(FUEL).unwrap();
+}
+
+#[test]
+fn qualified_header_and_registered_diamond() {
+    let c = Cache::new();
+    let load = |proof: &str, header: &str| build(&c.0, &[
+        ("base", &format!("{header}
+            theorem A::step(x: Nat): f(x) == x {{ {proof} }}
+            register tactic A::step;
+            register grind_reduce A::step;")),
+        ("left", "import base; fn l -> Nat { 1 }"),
+        ("right", "import base; fn r -> Nat { 2 }"),
+        ("top", "import left; import right;
+            theorem a(x: Nat): A::f(x) == x { by step(x) }
+            theorem b(x: Nat): A::f(x) == x { by grind(reduce) }"),
+    ]).unwrap();
+    let h = "fn A::f(x: Nat) -> Nat { x }";
+    let b = load("Refl()", h);
+    let view = &b.modules["top"].registry_view;
+    assert_eq!(view.table("tactic").len(), 1);
+    let rule = view.table("GrindRule")[0].grind_rule().unwrap();
+    assert_eq!((rule.group, rule.trigger), ("reduce", "A::f"));
+    assert_eq!(b.modules["base"].load_registry().unwrap(), b.modules["base"].registry_delta);
+    b.verify_project_k1(10_000_000).unwrap();
+    checked(&load("Refl()", h), &[]);
+    checked(&load("Refl(x)", h), &["base"]);
+    checked(&load("Refl(x)", "namespace A { fn f(x: Nat) -> Nat { x } }"), &["base"]);
+    assert!(build(&c.0, &[("bad", "fn wrong -> Nat { 1 } register tactic wrong;")]).is_err());
+}
+
+#[test]
+fn inherited_dictionary_import() {
+    let c = Cache::new();
+    let src = [
+        ("base", "class ToNat<C> { toNat: C -> Nat }
+            class X<C> extends ToNat<C> { y: C }
+            fn read<C>(inst d: ToNat<C>, c: C) -> Nat { d.toNat(c) }"),
+        ("user", "import base; fn inherited<C>(inst d: X<C>, c: C) -> Nat { read(c) }"),
+    ];
+    let b = build(&c.0, &src).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    checked(&build(&c.0, &src).unwrap(), &[]);
+}
+
+#[test]
+fn import_bool_taut() {
+    let cache = Cache::new();
+    let src = [
+        ("support", include_str!("../../k1-corpus/full/tactic/support.hthr")),
+        ("reflect_kit", include_str!("../../k1-corpus/full/tactic/reflect_kit.hthr")),
+        ("bool_taut", include_str!("../../k1-corpus/full/tactic/bool_taut.hthr")),
+        ("use_it", "import bool_taut;
+            theorem commute(a,b: Bool): both(a,b) == both(b,a) { by bool_taut() }"),
+    ];
+    let b = build(&cache.0, &src).unwrap();
+    assert_eq!(b.modules["use_it"].registry_view.table("tactic").len(), 1);
+    b.verify_project_k1(10_000_000).unwrap();
+    checked(&build(&cache.0, &src).unwrap(), &[]);
+    let mut edited = src;
+    edited[3].1 = "import bool_taut; theorem idem(a: Bool): both(a,a) == a { by bool_taut() }";
+    checked(&build(&cache.0, &edited).unwrap(), &["use_it"]);
+}
+
+#[test]
+fn imported_numeric_carriers() {
+    let cache = Cache::new();
+    let src = [
+        ("sub_repr", include_str!("../../k1-corpus/full/num/sub_repr.hthr")),
+        ("nat", include_str!("../../k1-corpus/full/num/nat.hthr")),
+        ("int", include_str!("../../k1-corpus/full/num/int.hthr")),
+        ("rat", include_str!("../../k1-corpus/full/num/rat.hthr")),
+        ("proof", "import rat;
+            theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
+            theorem linear(x: Int): iLe(x,x) { by linarith() }
+            theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }"),
+    ];
+    let b = build(&cache.0, &src).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    checked(&build(&cache.0, &src).unwrap(), &[]);
+}
+
+#[test]
+fn nominal_qualified_header_cutoff() {
+    let c = Cache::new();
+    let load = |header| build(&c.0, &[
+        ("base", header),
+        ("user", "import base; fn x -> A::B::D { A::B::MkD(0) }"),
+    ]).unwrap();
+    let before = load("struct A::B::D { x: Nat }");
+    let after = load("namespace A { namespace B { struct D { x: Nat } } }");
+    checked(&after, &["base"]);
+    assert_eq!(before.modules["base"].interface(), after.modules["base"].interface());
+}
+
+#[test]
+fn rule_group_selection_and_removal() {
+    let cache = Cache::new();
+    let load = |directive: &str, group: &str| build(&cache.0, &[
+        ("rules", &format!("axiom f(x: Nat): Nat; axiom reduce(x: Nat): f(x) == x; {directive}")),
+        ("app", &format!("import rules; theorem t(x: Nat): f(x) == x {{ by grind({group}) }}")),
+    ]);
+    let rule = "register grind_arith reduce;";
+    load(rule, "arith").unwrap();
+    assert!(load(rule, "other").is_err());
+    assert!(load("", "arith").is_err());
+    load("register grind reduce;", "").unwrap();
 }
