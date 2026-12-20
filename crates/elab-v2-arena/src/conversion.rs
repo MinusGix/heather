@@ -21,6 +21,13 @@ impl Arena {
         let arity = module.families[&id].indices;
         let Some(extra) = stack.len().checked_sub(params + arity + 1) else { return Ok(None) };
         let target = self.whnf(module, stack[extra], d + 1)?;
+        if module.families[&id].eta {
+            let (Global(ctor, _), args) = self.head_args(target) else { return Ok(None) };
+            if ctor != id + 1 { return Ok(None); }
+            let Some(&value) = args.get(params + (proj - id - 2) as usize) else { return Ok(None) };
+            stack.truncate(extra);
+            return Ok(Some(value));
+        }
         let (Rec(rec, ls), args) = self.head_args(target) else { return Ok(None) };
         let prefix = params + 1 + module.families[&id].projections.len();
         if rec != module.families[&id].rec || args.len() != prefix + arity + 1 {

@@ -58,7 +58,7 @@ impl AbiType {
             (Self::Value, _)
                 if arena
                     && matches!(&**ty.spine().0, Const(i, _)
-                if matches!(env.decl(*i)?.kind, Kind::Ind)) =>
+                if matches!(env.decl(*i)?.kind, Kind::Ind | Kind::Struct { .. })) =>
             {
                 Ok(())
             }

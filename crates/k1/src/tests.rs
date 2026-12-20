@@ -73,6 +73,7 @@ fn member(ctors: Vec<CtorDecl>) -> IndDecl {
 }
 fn block(members: Vec<IndDecl>) -> Decl {
     Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members,
@@ -347,6 +348,7 @@ fn mutual_iota_selects_the_sibling_recursor() {
 
 fn vec_decl() -> Decl {
     Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 1,
         params: vec![Sort(L::param(0)).expr()],
         members: vec![IndDecl {
@@ -516,7 +518,7 @@ fn flat_wire_round_trip_replay_and_malformed_inputs() {
     extra.push(0);
     assert!(wire::decode(&extra).is_err());
     // First node cannot reference itself.
-    assert!(wire::decode(b"K1\0\x01\x01\0\0\0\x09\0\0\0\0\0\0\0\0").is_err());
+    assert!(wire::decode(b"K1\0\x02\x01\0\0\0\x09\0\0\0\0\0\0\0\0").is_err());
 }
 
 #[test]
@@ -526,6 +528,7 @@ fn nominal_equality_also_requires_a_variable_endpoint() {
     add(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![ty(), var(0)],
             members: vec![IndDecl {
@@ -566,6 +569,7 @@ fn checked_list_length_and_computation_lemma() {
     add(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![ty()],
             members: vec![member(vec![
@@ -961,7 +965,7 @@ fn wire_shared_dag_depth() {
     // Both children point back to the same node. Check longest path without unfolding.
     let n = expr::MAX_DEPTH as u32;
     for count in [n, n + 1] {
-        let mut bytes = b"K1\0\x01".to_vec();
+        let mut bytes = b"K1\0\x02".to_vec();
         bytes.extend(count.to_le_bytes());
         bytes.push(25);
         for i in 0..count - 1 {
@@ -980,6 +984,7 @@ fn large_uniform_parameters_allow_small_dependent_indices() {
     add(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![ty()],
             members: vec![IndDecl {
@@ -1021,6 +1026,7 @@ fn second_index_depends_on_first_and_parameter() {
     // (P : Nat -> Sort 1) (n : Nat) (x : P n)
     let family = |sort| {
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![pi(nat(), Sort(L::constant(1)).expr())],
             members: vec![IndDecl {
@@ -1059,6 +1065,7 @@ fn coinductive_rejects_large_index() {
 fn incomparable_index_and_family_levels_are_rejected() {
     let params = vec![Sort(L::param(0)).expr()];
     reject_large_index(Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 2,
         params: params.clone(),
         members: vec![IndDecl {
@@ -1100,4 +1107,60 @@ fn atom_conversion_at_fuel_and_depth_limits() {
         env.check_decl(&def(nat(), succ(body)), GAS).unwrap_err(),
         Error::Depth
     );
+}
+
+include!("eta_tests.rs");
+
+#[test]
+fn wire_shares_independently_allocated_subtrees() {
+    let a = succ(zero());
+    let b = succ(zero());
+    assert!(!std::ptr::eq(&*a, &*b));
+    let bytes = wire::encode(&[def(nat(), a), def(nat(), b)]).unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 3);
+    let ds = wire::decode(&bytes).unwrap();
+    let [Decl::Def { body: x, .. }, Decl::Def { body: y, .. }] = &ds[..] else { panic!() };
+    assert!(std::ptr::eq(&**x, &**y));
+}
+
+#[test]
+fn eta_wire_v2() {
+    let ds = [structure(vec![Plain(nat())])];
+    let mut bytes = wire::encode(&ds).unwrap();
+    assert!(bytes.starts_with(b"K1\0\x02"));
+    assert_eq!(wire::decode(&bytes).unwrap(), ds);
+    let env = wire::replay(&bytes, Default::default()).unwrap();
+    assert!(matches!(env.decl(2).unwrap().kind, Kind::StructProj { ctor: 1, params: 0, field: 0 }));
+    for i in 0..bytes.len() { assert!(wire::decode(&bytes[..i]).is_err()); }
+    bytes[3] = 1;
+    assert!(wire::decode(&bytes).is_err());
+}
+
+#[test]
+fn elim_nat_ignores_expanding_step_at_zero() {
+    let env = Env::default();
+    let motive = lam(nat(), nat());
+    let ty = pi(nat(), pi(nat(), nat()));
+    let step = ElimNat(lam(nat(), ty.clone()), lam(nat(), lam(nat(), var(0))),
+        lam(nat(), lam(ty, var(0))), lit(100_000)).expr();
+    assert_eq!(env.whnf(0, &step, 2000), Err(Error::Fuel));
+    let e = ElimNat(motive, lit(7), step, lit(0)).expr();
+    assert_eq!(env.whnf(0, &e, 2000), Ok(lit(7)));
+}
+
+#[test]
+fn empty_eliminators_skip_proof_inference() {
+    let mut env = Env::default();
+    for (i, (domain, elim)) in [(Empty(z()), ElimEmpty as fn(Expr, Expr) -> Node),
+                                (SEmpty(z()), ElimSEmpty)].into_iter().enumerate() {
+        let t = domain.expr();
+        add(&mut env, axiom(t.clone()));
+        let p = con(i as u32);
+        let expensive = (0..40).fold(p.clone(), |a, _| lam(t.clone(), var(0)).app(a));
+        let m = lam(t, nat());
+        let a = elim(m.clone(), expensive).expr();
+        let b = elim(m, p).expr();
+        assert_eq!(env.def_eq(0, &a, &b, GAS), Ok(true));
+        assert_eq!(env.checker(0, 100).equal(&a, &b, &nat()), Ok(true));
+    }
 }

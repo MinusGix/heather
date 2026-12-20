@@ -42,7 +42,9 @@ The outer recursor supplies recursive comparisons. Equal constructors use
 identity elimination (`J`) to combine field paths. A negative result projects
 a hypothetical path to the disputed field or transports unit into an empty
 constructor fiber. The opaque extensionality proof uses both case splits and
-the same path composition. Projections are recursor terms in field order.
+the same path composition. For η records, the generator applies
+each branch to primitive projections in field order. Ordinary inductives
+continue to use recursors.
 
 | Target or field | Decision | Extensionality |
 |---|---|---|
@@ -60,7 +62,7 @@ constructor count per expanded family). Arena emission and kernel resource
 limits can also return errors. All proof terms use ordinary K1 rules.
 
 For K1DB use `target_type_hash(&block)` with a derivation kind and builder
-version. The hash covers normalized K1 v1 input including field order and
+version. The hash covers normalized K1 v2 input including field order and
 universe levels. Compare the full block and dependency identities on a hit.
 Globals in emitted declarations are absolute, so preserve the target ID and
 prefix or relocate them before rechecking. This crate owns no database state.

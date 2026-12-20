@@ -75,6 +75,7 @@ fn exercise() {
         Refl(n.clone(), z.clone()).expr(),
     );
     let color = Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members: vec![IndDecl {
@@ -308,6 +309,7 @@ fn replay() {
     let ff = include_bytes!("../../k1-corpus/selfcheck/ff.k1w");
     // FM had 11,750 nodes; GB pinned 11,932; GE bumped to 11,950 (208 decls).
     // HB added J, Squash, and CoIndDecl checking (222 decls, 14,378 nodes).
+    // HJ adds the v2 struct decoder and shares structurally equal nodes.
     let current = wire::encode(&decls).unwrap();
     // Keep the wire well formed and change only the final proof.
     let Some(Decl::Def { body, .. }) = decls.last_mut() else { unreachable!() };
@@ -315,8 +317,8 @@ fn replay() {
     let bad = wire::encode(&decls).unwrap();
     let files = [
         ("ff", &ff[..], 196, 10_471, true),
-        ("current", &current[..], 222, 14_378, true),
-        ("bad", &bad[..], 222, 14_365, false),
+        ("current", &current[..], 226, 8_883, true),
+        ("bad", &bad[..], 226, 8_882, false),
     ];
     for (name, bytes, count, nodes, ok) in files {
         assert_eq!(wire::decode(bytes).unwrap().len(), count);

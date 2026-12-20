@@ -12,6 +12,7 @@ fn rec() -> FieldDecl {
 }
 fn block(rows: Vec<Vec<FieldDecl>>) -> IndBlock {
     IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members: vec![IndDecl {
@@ -324,6 +325,7 @@ fn arena_rewinds_and_matches_reference_wire() {
         let mut db = Arena::new(intern);
         let nat = db.make(Tag::Nat, &[]).unwrap();
         db.add_ind(&check::IndBlock {
+            eta: false,
             univ_params: 0, params: vec![],
             members: vec![check::IndDecl {
                 indices: vec![], sort: L::zero(),

@@ -163,8 +163,9 @@ proofs leave the checked prefix and callback stream untouched.
   accept explicit motives (a tuple for mutual blocks) or abstract variable
   indices and the scrutinee from the expected type. Each induction
   hypothesis uses its recursive field's member, indices and value. Supply
-  IHs after the fields or with `with (...)`. Struct projections lower to
-  checked recursors.
+  IHs after the fields or with `with (...)`. Struct fields lower to primitive
+  projections. A struct match applies its single branch to those projections.
+  K1 checks dependent motives using definitional η.
 - Bare field names bind unless they name a constructor of the field's
   normalized type. Earlier tests refine dependent field types. If the
   carrier stays stuck, an ambiguous constructor name is rejected. Bare

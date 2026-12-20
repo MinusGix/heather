@@ -145,8 +145,9 @@ directory last. A crash may leave orphan packs, never a partially trusted root.
 
 [Expr](../../crates/k1/src/expr.rs) wraps `Arc<Data>` with a cached u64 loose
 bound and u64 hash. Its custom Drop already drains unique children iteratively.
-[Wire v1](../../crates/k1/src/wire.rs) shares by pointer, uses backward IDs
-and reconstructs owned expressions. Keep it as an interchange oracle. For v2
+[K1 wire v2](../../crates/k1/src/wire.rs) shares structurally equal expressions,
+uses backward IDs and reconstructs owned expressions. Keep it as an
+interchange oracle. For the mapped database
 use **the same arrays on wire, in a builder and in a mapped reader**.
 
 | Array | Stride | Fields |

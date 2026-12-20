@@ -361,6 +361,7 @@ fn hash_probe() {
         result_indices: vec![],
     };
     let base = IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members: vec![IndDecl {

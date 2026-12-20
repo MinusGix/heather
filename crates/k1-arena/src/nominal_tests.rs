@@ -34,6 +34,7 @@ fn insert(db: &mut Arena, d: &Decl, gas: u64) -> Result<Range<u32>> {
     match d {
         Decl::IndBlock(b) => {
             let b = flat::IndBlock {
+                eta: b.eta,
                 univ_params: b.univ_params,
                 params: terms(db, &b.params),
                 members: b
@@ -220,6 +221,7 @@ fn member(ctors: Vec<CtorDecl>) -> IndDecl {
 }
 fn block(members: Vec<IndDecl>) -> Decl {
     Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members,
@@ -321,6 +323,7 @@ fn mutual_iota_selects_the_sibling_recursor() {
 
 fn vec_decl() -> Decl {
     Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 1,
         params: vec![Sort(L::param(0)).expr()],
         members: vec![IndDecl {
@@ -456,6 +459,7 @@ fn nominal_equality_also_requires_a_variable_endpoint() {
     add(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![ty(), var(0)],
             members: vec![IndDecl {
@@ -496,6 +500,7 @@ fn checked_list_length_and_computation_lemma() {
     add(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![ty()],
             members: vec![member(vec![
@@ -586,6 +591,7 @@ fn large_uniform_parameters_allow_small_dependent_indices() {
     add(
         &mut env,
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![ty()],
             members: vec![IndDecl {
@@ -627,6 +633,7 @@ fn second_index_depends_on_first_and_parameter() {
     // (P : Nat -> Sort 1) (n : Nat) (x : P n)
     let family = |sort| {
         Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![pi(nat(), Sort(L::constant(1)).expr())],
             members: vec![IndDecl {
@@ -665,6 +672,7 @@ fn coinductive_rejects_large_index() {
 fn incomparable_index_and_family_levels_are_rejected() {
     let params = vec![Sort(L::param(0)).expr()];
     reject_large_index(Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 2,
         params: params.clone(),
         members: vec![IndDecl {
@@ -783,6 +791,7 @@ fn nested_nominal_ids_checked_before_inference() {
             indices: vec![bad],
         };
         let b = flat::IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![t],
             members: vec![flat::IndDecl {
@@ -905,4 +914,23 @@ fn repeated_iota_pays_for_retained_arguments() {
     assert_eq!(db.transaction(0, 400, |c| c.whnf(root)), Err(Error::Fuel));
     db.transaction(0, GAS, |c| c.whnf(root).map(|_| ()))
         .unwrap();
+}
+
+include!("../../k1/src/eta_tests.rs");
+
+#[test]
+fn empty_eliminators_skip_proof_inference() {
+    for (domain, elim) in [(Empty(z()), ElimEmpty as fn(Expr, Expr) -> k1::Node),
+                            (SEmpty(z()), ElimSEmpty)] {
+        let mut db = Arena::default();
+        let t = domain.expr();
+        insert(&mut db, &axiom(t.clone()), GAS).unwrap();
+        let p = (0..40).fold(con(0), |a, _| lam(t.clone(), var(0)).app(a));
+        let m = lam(t, nat());
+        let a = db.import(&elim(m.clone(), p).expr()).unwrap();
+        let b = db.import(&elim(m, con(0)).expr()).unwrap();
+        let n = db.import(&nat()).unwrap();
+        assert_eq!(db.def_eq(0, a, b, GAS), Ok(true));
+        assert_eq!(db.transaction(0, 100, |c| c.equal(a, b, n)), Ok(true));
+    }
 }

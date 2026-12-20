@@ -1,4 +1,4 @@
-//! K1 v1. Little endian, u32 counts and backward node IDs, u8 tags.
+//! K1 v2. Little endian, u32 counts and backward node IDs, u8 tags.
 //! Magic, flat node table, declaration vector. Only source declarations
 //! cross this boundary. Use [replay] to reconstruct trusted rules.
 use super::*;
@@ -8,7 +8,7 @@ use std::collections::HashMap;
 struct Writer {
     data: Vec<u8>,
     nodes: Vec<u8>,
-    ids: HashMap<*const Node, (u32, usize)>,
+    ids: HashMap<Expr, (u32, usize)>,
     depth: usize,
     nesting: usize,
 }
@@ -120,8 +120,7 @@ impl Codec for L {
 
 impl Codec for Expr {
     fn write(&self, w: &mut Writer) -> Result<()> {
-        let key = std::ptr::from_ref(&**self);
-        let (id, depth) = if let Some(&pair) = w.ids.get(&key) {
+        let (id, depth) = if let Some(&pair) = w.ids.get(self) {
             pair
         } else {
             let outer = std::mem::take(&mut w.data);
@@ -139,7 +138,7 @@ impl Codec for Expr {
             w.nodes.append(&mut w.data);
             w.data = outer;
             let id = w.ids.len().try_into().map_err(|_| Error::Wire)?;
-            w.ids.insert(key, (id, depth));
+            w.ids.insert(self.clone(), (id, depth));
             (id, depth)
         };
         w.depth = w.depth.max(depth + 1);
@@ -202,6 +201,7 @@ macro_rules! record {
 }
 record!(IndBlock {
     univ_params,
+    eta,
     params,
     members
 });
@@ -303,7 +303,7 @@ impl Codec for Decl {
     }
 }
 
-const MAGIC: &[u8] = b"K1\0\x01";
+const MAGIC: &[u8] = b"K1\0\x02";
 pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
     let mut w = Writer {
         data: vec![],

@@ -102,6 +102,7 @@ fn add_block(env: &mut Env, params: Vec<Expr>, ctors: Vec<Vec<heather_k1::FieldD
         .collect();
     env.add(
         &Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params,
             members: vec![IndDecl {
@@ -440,6 +441,7 @@ fn mutual() {
     };
     env.add(
         &Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![],
             members: vec![
@@ -567,6 +569,7 @@ fn indexed() {
     };
     env.add(
         &Decl::IndBlock(IndBlock {
+            eta: false,
             params: vec![],
             members: vec![family],
             univ_params: 0,

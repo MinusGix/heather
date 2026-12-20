@@ -113,6 +113,7 @@ fn ripple() {
     let env = &mut block(vec![], vec![vec![], vec![]]);
     env.add(
         &Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![],
             members: vec![IndDecl {

@@ -3,6 +3,8 @@ use super::*;
 const MAX_PENDING: usize = 4096;
 
 impl Checker<'_> {
+    /// Call by name. Demand only the head and saturated eliminator targets.
+    /// Arithmetic shortcuts must preserve discarded arguments' laziness.
     pub(super) fn whnf(&mut self, e: &Expr) -> Result<Expr> {
         self.f.enter()?;
         let result = self.whnf_inner(e);
@@ -36,7 +38,7 @@ impl Checker<'_> {
                     Kind::Rec {
                         prefix, indices, ..
                     } => stack.iter().rev().nth(prefix + indices),
-                    Kind::Proj { target, .. } => stack.iter().rev().nth(*target),
+                    Kind::StructProj { params: target, .. } | Kind::Proj { target, .. } => stack.iter().rev().nth(*target),
                     _ => None,
                 },
                 Fst(t)
@@ -116,14 +118,17 @@ impl Checker<'_> {
             Kind::Rec {
                 prefix, indices, ..
             } => (prefix + indices, false),
-            Kind::Proj { target, .. } => (target, true),
+            Kind::StructProj { params: target, .. } | Kind::Proj { target, .. } => (target, true),
             _ => return Ok(None),
         };
         let (h, values) = scrut.spine();
         let Const(i, levels) = &**h else {
             return Ok(None);
         };
-        let value = if projection {
+        let value = if let Kind::StructProj { ctor, params, field } = self.env.lookup(&self.pending, id)?.kind {
+            if ctor != *i { return Ok(None); }
+            values[params + field].clone()
+        } else if projection {
             let Kind::Proj {
                 corec,
                 field,
@@ -231,6 +236,7 @@ impl Fuel {
 fn repeated_iota_pays_for_retained_arguments() {
     let mut env = Env::default();
     let block = Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![],
         members: vec![IndDecl {

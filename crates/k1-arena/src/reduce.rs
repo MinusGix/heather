@@ -94,6 +94,8 @@ impl Checker<'_> {
         Ok(out)
     }
     #[inline]
+    /// Call by name. Demand only the head and saturated eliminator targets.
+    /// Arithmetic shortcuts must preserve discarded arguments' laziness.
     pub(super) fn whnf(&mut self, e: E) -> Result<E> {
         self.f.enter()?;
         // Already-normal heads need no application stack. Keep the same
@@ -137,7 +139,8 @@ impl Checker<'_> {
                         Some(nominal::Kind::Rec {
                             prefix, indices, ..
                         }) => stack.iter().rev().nth(prefix + indices).copied(),
-                        Some(nominal::Kind::Proj { target, .. }) => {
+                        Some(nominal::Kind::StructProj { params: target, .. })
+                        | Some(nominal::Kind::Proj { target, .. }) => {
                             stack.iter().rev().nth(*target).copied()
                         }
                         _ => None,

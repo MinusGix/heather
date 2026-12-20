@@ -211,7 +211,7 @@ pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
             db.add_coind(&block,GAS)?.end
         }
         k::Decl::IndBlock(b) => {
-            let mut block = IndBlock { univ_params: b.univ_params, params: list(db,&b.params)?, members: vec![] };
+            let mut block = IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(db,&b.params)?, members: vec![] };
             for m in &b.members {
                 let mut ctors = vec![];
                 for c in &m.ctors {

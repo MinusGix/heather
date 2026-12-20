@@ -176,7 +176,7 @@ impl Module {
             let slots = match decl {
                 Checked::Term(_) => 1,
                 Checked::Coind(b) => 2 + b.fields.len(),
-                Checked::Block(b) => b.members.iter().map(|m| 2 + m.ctors.len()).sum(),
+                Checked::Block(b) => if b.eta { 2 + b.members[0].ctors[0].fields.len() } else { b.members.iter().map(|m| 2 + m.ctors.len()).sum() },
             };
             id = id.checked_add(u32::try_from(slots).map_err(|_| k::Error::Overflow)?)
                 .filter(|&n| n as usize <= self.len()).ok_or(k::Error::InvalidBlock)?;
@@ -215,7 +215,7 @@ impl Module {
                     }
                     members.push(k::IndDecl { indices: list(&m.indices)?, sort: m.sort.clone(), ctors });
                 }
-                k::Decl::IndBlock(k::IndBlock { univ_params: b.univ_params, params: list(&b.params)?, members })
+                k::Decl::IndBlock(k::IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(&b.params)?, members })
             }
         })
     }

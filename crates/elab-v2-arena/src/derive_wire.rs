@@ -68,7 +68,7 @@ impl Prefix {
                 Checked::Coind(b) => 2 + b.fields.len() as u32,
                 Checked::Block(b) => {
                     self.blocks.insert(self.slots, i);
-                    b.members.iter().map(|m| 2 + m.ctors.len() as u32).sum()
+                    if b.eta { 2 + b.members[0].ctors[0].fields.len() as u32 } else { b.members.iter().map(|m| 2 + m.ctors.len() as u32).sum() }
                 }
             };
         }

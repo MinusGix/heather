@@ -11,6 +11,12 @@ pub(super) const GENERATED: u8 = 5;
 // need stable qualified names even though they are accessed via syntax.
 pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)> {
     let roots = match &ast[id].kind.item {
+        Item::Struct(h, _, fields) => {
+            let owner = ast[h.name.kind];
+            let mut names = vec![owner.to_owned(), format!("Mk{owner}")];
+            names.extend(fields.iter().map(|f| format!("{owner}::{}", ast[f.kind.name.kind])));
+            return Ok((IND, names))
+        }
         Item::Coinductive(h, _, fields) => {
             let owner = ast[h.name.kind];
             let mut names = vec![owner.to_owned()];
@@ -44,6 +50,7 @@ pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)
 
 pub(super) fn layout(d: &Decl) -> Option<(u8, usize)> {
     match d {
+        Decl::IndBlock(b) if b.eta => Some((IND, 2 + b.members.first()?.ctors.first()?.fields.len())),
         Decl::IndBlock(b) => Some((IND, b.members.iter().map(|m| 2 + m.ctors.len()).sum())),
         Decl::CoInd(b) => Some((COIND, 2 + b.fields.len())),
         _ => None,
@@ -54,7 +61,7 @@ pub(super) fn layout(d: &Decl) -> Option<(u8, usize)> {
 // the motive or state. Count slots remaining including the current one.
 pub(super) fn arities(d: &Decl) -> Result<impl Fn(usize) -> Result<u16> + use<>> {
     let (params, extra) = match d {
-        Decl::IndBlock(b) => (b.univ_params, b.members.len()),
+        Decl::IndBlock(b) => (b.univ_params, if b.eta { 0 } else { b.members.len() }),
         Decl::CoInd(b) => (b.univ_params, 1),
         _ => return Err(invalid("block")),
     };
@@ -125,7 +132,7 @@ pub(super) fn add(db: &mut Arena, d: &Decl, fuel: u64) -> Result<Range<u32>> {
                 }
                 members.push(flat::IndDecl { indices: terms(db, &m.indices)?, sort: m.sort.clone(), ctors });
             }
-            let block = flat::IndBlock { univ_params: b.univ_params, params: terms(db, &b.params)?, members };
+            let block = flat::IndBlock { eta: b.eta, univ_params: b.univ_params, params: terms(db, &b.params)?, members };
             db.add_ind(&block, fuel).map_err(invalid)
         }
         Decl::CoInd(b) => {

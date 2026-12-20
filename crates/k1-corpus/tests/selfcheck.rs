@@ -29,8 +29,8 @@ fn checker() -> (Module, Vec<Decl>) {
     let counts = [
         ("level", 44, 5),
         ("expr", 10, 0),
-        ("check", 81, 0),
-        ("decoder", 54, 2),
+        ("check", 83, 0),
+        ("decoder", 56, 2),
         ("examples", 33, 20),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -91,6 +91,7 @@ fn exercise() {
     reader.signature_depth();
     reader.budgets();
     reader.literals();
+    // Migrated to v2 with eta=false, preserving the original DAG.
     // Frozen via wire::encode(&decls) at e2f3b3946, before adding tag 28
     // support. Also replay the current checker, including its new evaluator.
     let ff = include_bytes!("../selfcheck/ff.k1w");
@@ -138,7 +139,7 @@ fn exercise() {
     reader.wire_sort();
     reader.extended();
     reader.files();
-    assert_eq!(reader.verdicts, [126, 79]); // rejected, accepted
+    assert_eq!(reader.verdicts, [127, 80]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -421,6 +422,7 @@ impl Reader<'_> {
         // a constructor and its field each spend one element.
         use heather_k1::{CtorDecl, FieldDecl, IndBlock, IndDecl};
         let mut bytes = wire::encode(&[Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0, params: vec![],
             members: vec![IndDecl {
                 indices: vec![], sort: L::zero(),
@@ -450,6 +452,7 @@ impl Reader<'_> {
         ] {
             let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
             let block = Decl::IndBlock(IndBlock {
+                eta: false,
                 univ_params, params: vec![domain],
                 members: vec![IndDecl {
                     indices: vec![Nat.expr(); indices], sort: L::zero(), ctors: vec![],
@@ -481,6 +484,7 @@ impl Reader<'_> {
         ] {
             let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
             let block = Decl::IndBlock(IndBlock {
+                eta: false,
                 univ_params, params: vec![domain],
                 members: vec![IndDecl {
                     indices: vec![], sort: L::zero(),
@@ -500,6 +504,7 @@ impl Reader<'_> {
         // exceeds 160 (160 binders followed by Sort).
         for (n, ok) in [(39, true), (40, false), (160, false)] {
             let block = Decl::IndBlock(IndBlock {
+                eta: false,
                 univ_params: 0, params: vec![],
                 members: vec![IndDecl {
                     indices: vec![Nat.expr(); n], sort: L::zero(), ctors: vec![],
@@ -720,7 +725,7 @@ impl Reader<'_> {
 
         let ctor = |fields, result_indices| CtorDecl { fields, result_indices };
         let member = |indices, ctors| IndDecl { indices, sort: L::zero(), ctors };
-        let block = |members| Decl::IndBlock(IndBlock { univ_params: 0, params: vec![], members });
+        let block = |members| Decl::IndBlock(IndBlock { eta: false, univ_params: 0, params: vec![], members });
         let rec = |member, indices| Rec { member, tele: vec![], indices };
         // Length-indexed unary chains. The step receives the predecessor,
         // its chain and the recursive answer at that predecessor.
@@ -770,6 +775,7 @@ impl Reader<'_> {
         // Polymorphic equality with one uniform type, two indices and
         // a motive depending on both endpoints.
         let eq = Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 1, params: vec![Sort(u.clone()).expr()],
             members: vec![IndDecl {
                 indices: vec![v(0), v(1)], sort: u.clone(),
@@ -851,18 +857,39 @@ impl Reader<'_> {
             Refl(n.clone(), one).expr(),
         );
         let color = Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0, params: vec![],
             members: vec![IndDecl {
                 indices: vec![], sort: L::zero(),
                 ctors: vec![CtorDecl { fields: vec![], result_indices: vec![] }; 2],
             }],
         });
+        let record = Decl::IndBlock(IndBlock {
+            eta: true, univ_params: 0, params: vec![],
+            members: vec![IndDecl {
+                indices: vec![], sort: L::zero(),
+                ctors: vec![CtorDecl {
+                    fields: vec![Plain(n.clone()), Plain(Id(n.clone(), Var(0).expr(), Var(0).expr()).expr())],
+                    result_indices: vec![],
+                }],
+            }],
+        });
+        let x = Var(0).expr();
+        let rebuilt = c(1).app(c(2).app(x.clone())).app(c(3).app(x.clone()));
+        let eta = def(Pi(c(0), Id(c(0), x.clone(), rebuilt).expr()).expr(),
+            Lam(c(0), Refl(c(0), x).expr()).expr());
+        self.file("dependent struct eta", &wire::encode(&[record, eta]).unwrap(), true);
+        let mut bad = color.clone();
+        let Decl::IndBlock(b) = &mut bad else { unreachable!() };
+        b.eta = true;
+        self.file("multiple eta constructors", &wire::encode(&[bad]).unwrap(), false);
         let quoted = |name| self.term(&Const(self.id(name), vec![]).expr());
         let sort = |i| Sort(L::constant(i)).expr();
         let unit = |i| Unit(L::constant(i)).expr();
         let triv = |i| Triv(L::constant(i)).expr();
         let package = quoted("package");
         let choice = |fields: Vec<Expr>| Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![s.clone()],
             members: vec![IndDecl {
@@ -879,6 +906,7 @@ impl Reader<'_> {
             }],
         });
         let list = |member| Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![s.clone()],
             members: vec![IndDecl {
@@ -897,6 +925,7 @@ impl Reader<'_> {
             }],
         });
         let dependent = Decl::IndBlock(IndBlock {
+            eta: false,
             univ_params: 0,
             params: vec![s.clone(), Var(0).expr()],
             members: vec![IndDecl {
@@ -1036,7 +1065,7 @@ impl Reader<'_> {
         self.file("truncated", &bytes[..bytes.len() - 1], false);
         for (label, offset, value) in [
             ("magic", 0, 0),
-            ("version", 3, 2),
+            ("version", 3, 1),
             ("oversized node count", 7, 1),
             ("oversized declaration count", 18, 1),
             ("oversized reference", 14, 1),

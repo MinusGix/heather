@@ -326,11 +326,50 @@ impl Checker<'_> {
                         self.equal(l, r, t)?
                     }
                 }
+                Const | App => self.equal_nominal(x, y, t)?,
                 _ => self.rigid_inner(x, y)?,
             }
         };
         self.f.leave();
         Ok(r)
+    }
+    fn equal_nominal(&mut self, x: E, y: E, mut ty: E) -> Result<bool> {
+        let mut args = vec![];
+        while let Ok([f, arg, ..]) = self.expect(ty, App) {
+            self.f.tick()?;
+            args.push(arg);
+            ty = f;
+        }
+        let h = self.db.node(ty);
+        let id = h.operands[0];
+        if h.tag != Const { return self.rigid_inner(x, y); }
+        let Some(&Kind::Struct { params, fields }) = self.db.kinds.get(&id) else {
+            return self.rigid_inner(x, y);
+        };
+        if fields == 0 { return Ok(true); }
+        debug_assert_eq!(params, args.len());
+        args.reverse();
+        self.f.charge(self.db.arguments(h).len())?;
+        let ls = self.db.arguments(h).to_vec();
+        let ctor = self.db.push(Const, [id + 1, 0, 0, 0], &ls)?;
+        let mut tail = self.constant(self.db.node(ctor), false)?.ok_or(Error::InvalidBlock)?;
+
+        for _ in 0..params {
+            tail = self.expect(tail, Pi)?[1];
+        }
+        for j in 0..fields {
+            self.f.charge(params + ls.len())?;
+            let [domain, rest, ..] = self.expect(tail, Pi)?;
+            let dom = self.db.rewrite(domain, 0, None, &args, &mut self.f)?;
+            let mut proj = self.db.push(Const, [id + 2 + j as u32, 0, 0, 0], &ls)?;
+            for &arg in &args[..params] { proj = self.db.make(App, &[proj, arg])?; }
+            let left = self.db.make(App, &[proj, x])?;
+            let right = self.db.make(App, &[proj, y])?;
+            if !self.equal(left, right, dom)? { return Ok(false); }
+            args.push(left);
+            tail = rest;
+        }
+        Ok(true)
     }
     fn term(&mut self, x: E, y: E) -> Result<bool> {
         let t = self.infer(x)?;
@@ -400,8 +439,14 @@ impl Checker<'_> {
                 if !self.rigid(f, g)? {
                     return Ok(false);
                 }
-                for (i, j) in args.into_iter().rev() {
-                    if !self.term(i, j)? {
+                // As for Fst/Snd, compare a stuck target without eta.
+                let head = self.db.node(f);
+                let target = match self.db.kinds.get(&head.operands[0]) {
+                    Some(&Kind::StructProj { params, .. }) if head.tag == Const => Some(params),
+                    _ => None,
+                };
+                for (pos, (i, j)) in args.into_iter().rev().enumerate() {
+                    if !(if target == Some(pos) { self.rigid(i, j)? } else { self.term(i, j)? }) {
                         return Ok(false);
                     }
                 }
@@ -413,7 +458,7 @@ impl Checker<'_> {
             }
             (Refl, Refl) => self.rigid(a, u)? && self.equal(b, v, a)?,
             (ElimEmpty, ElimEmpty) | (ElimSEmpty, ElimSEmpty) => {
-                self.same_family(a, u)? && self.term(b, v)?
+                self.same_family(a, u)?
             }
             (UnsquashEmpty, UnsquashEmpty) => true,
             (J, J) => self.same_family(a, u)? && self.term(c, w)? && self.term(b, v)?,

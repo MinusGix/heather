@@ -168,6 +168,7 @@ fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
         result_indices: vec![],
     };
     let data = Decl::IndBlock(IndBlock {
+        eta: false,
         univ_params: 0,
         params: vec![Sort(L::zero()).expr()],
         members: vec![IndDecl {

@@ -25,7 +25,7 @@ impl From<heather_k1::Error> for Error {
 }
 type Result<T> = std::result::Result<T, Error>;
 
-/// FNV-1a over K1 v1 with normalized expression sharing. Like K1DB,
+/// FNV-1a over K1 v2 with normalized expression sharing. Like K1DB,
 /// compare the full interface on a hit, and scope IDs to the same imports.
 pub fn target_type_hash(block: &IndBlock) -> Result<u64> {
     let mut b = block.clone();
@@ -76,6 +76,7 @@ enum Comparison {
     Unused,
 }
 struct Shape {
+    eta: bool,
     ty: T,
     level: L,
     high: L,
@@ -89,6 +90,7 @@ struct Target {
     universes: u16,
 }
 struct Family<'a> {
+    eta: bool,
     id: u32,
     universes: u16,
     domains: &'a [Expr],
@@ -101,29 +103,25 @@ impl Target {
             return Err(Error::TooLarge);
         }
         let entry = env.decl(i)?;
-        if !matches!(entry.kind, Kind::Ind) {
-            return Err(Error::NotInductive(i));
-        }
-        let mut rec = i + 1;
-        while matches!(env.decl(rec)?.kind, Kind::Ctor { .. }) {
-            rec += 1;
-        }
-        let Kind::Rec {
-            first,
-            params,
-            prefix,
-            indices,
-        } = env.decl(rec)?.kind
-        else {
-            return Err(Error::Mutual);
+        let (eta, end, params) = match entry.kind {
+            Kind::Struct { params, .. } => (true, i + 2, params),
+            Kind::Ind => {
+                let mut rec = i + 1;
+                while matches!(env.decl(rec)?.kind, Kind::Ctor { .. }) {
+                    rec += 1;
+                }
+                let Kind::Rec { first, params, prefix, indices } = env.decl(rec)?.kind else {
+                    return Err(Error::Mutual);
+                };
+                let count = (rec - i - 1) as usize;
+                if first != rec || prefix != params + 1 + count {
+                    return Err(Error::Mutual);
+                }
+                if indices != 0 { return Err(Error::Indexed); }
+                (false, rec, params)
+            }
+            _ => return Err(Error::NotInductive(i)),
         };
-        let count = (rec - i - 1) as usize;
-        if first != rec || prefix != params + 1 + count {
-            return Err(Error::Mutual);
-        }
-        if indices != 0 {
-            return Err(Error::Indexed);
-        }
         if params > 8 { return Err(Error::Parameters) }
         let mut domains = Vec::with_capacity(params);
         let mut result = &entry.ty;
@@ -133,11 +131,11 @@ impl Target {
             result = cod;
         }
         let Node::Sort(level) = &**result else { return Err(Error::Indexed) };
-        let rows = (i + 1..rec).map(|c| {
+        let rows = (i + 1..end).map(|c| {
             let Kind::Ctor { fields, .. } = &env.decl(c)?.kind else { return Err(Error::Mutual) };
             Ok(fields.as_slice())
         });
-        let family = Family { id: i, universes: entry.univ_params, domains: &domains, level };
+        let family = Family { eta, id: i, universes: entry.univ_params, domains: &domains, level };
         Self::build(family, rows, Some(env), ext, depth, budget)
     }
 
@@ -146,7 +144,7 @@ impl Target {
         rows: impl ExactSizeIterator<Item = Result<&'a [FieldDecl]>>,
         env: Option<&Env>, ext: bool, depth: usize, budget: &mut usize,
     ) -> Result<Self> {
-        let Family { id: i, universes, domains, level } = family;
+        let Family { eta, id: i, universes, domains, level } = family;
         let count = rows.len();
         let rec = i.checked_add(1).and_then(|n| n.checked_add(count.try_into().ok()?))
             .ok_or(Error::TooLarge)?;
@@ -246,7 +244,7 @@ impl Target {
                                 Node::Pi(..) => return Err(Error::FunctionField),
                                 Node::Nat => Shape::nat(),
                                 Node::Const(k, ls)
-                                    if ls.is_empty() && matches!(env.decl(*k)?.kind, Kind::Ind) =>
+                                    if ls.is_empty() && matches!(env.decl(*k)?.kind, Kind::Ind | Kind::Struct { .. }) =>
                                 {
                                     let target = Self::read(env, *k, false, depth + 1, budget)?;
                                     if target.universes != 0
@@ -272,7 +270,7 @@ impl Target {
         }
         Ok(Self {
             shape: Shape {
-                ty,
+                eta, ty,
                 level: level.clone(),
                 high,
                 nominal: Some((rec, levels, actual)),
@@ -345,7 +343,7 @@ fn publish(db: &mut Arena, target: ArenaTarget<'_>, ext: bool, fuel: u64)
     if !member.indices.is_empty() { return Err(Error::Indexed) }
     let rows = member.ctors.iter().map(|c| Ok(c.fields.as_slice()));
     let family = Family {
-        id, universes: block.univ_params, domains: &block.params, level: &member.sort,
+        eta: block.eta, id, universes: block.univ_params, domains: &block.params, level: &member.sort,
     };
     let t = Target::build(family, rows, prefix, ext, 0, &mut 4096)?;
     let (ty, body) = t.terms(ext);
@@ -421,7 +419,7 @@ impl Shape {
             ty: ty.clone(),
             level: L::zero(),
             high: L::constant(1),
-            nominal: None,
+            eta: false, nominal: None,
             fields: vec![
                 vec![],
                 vec![Field {
@@ -470,6 +468,13 @@ impl Shape {
             })
             .collect::<Vec<_>>();
         match &self.nominal {
+            Some((first, levels, args)) if self.eta => {
+                let mut result = minors[0].clone();
+                for j in 0..self.fields[0].len() {
+                    result = result.app(&global(first + j as u32, levels.clone()).apps(args).app(x));
+                }
+                result
+            }
             Some((rec, levels, args)) => {
                 let mut ls = levels.clone();
                 ls.push(u.clone());
