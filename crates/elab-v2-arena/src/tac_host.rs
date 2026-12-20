@@ -13,7 +13,7 @@ pub struct TacHost<'a> {
     pub(super) domains: Vec<Expr>,
     pub(super) levels: u16,
     pub(super) trail: Vec<(u32, Expr)>,
-    pub(super) remaining: usize,
+    pub(super) remaining: Option<usize>,
 }
 
 pub struct Mark(usize);
@@ -36,15 +36,24 @@ impl TacHost<'_> {
         true
     }
 
-    fn request(&mut self) -> k::Result<&k::Env> {
-        self.remaining = self.remaining.checked_sub(1).ok_or(k::Error::Fuel)?;
+    pub(super) fn request(&mut self) -> k::Result<&k::Env> {
+        self.remaining = self.remaining.and_then(|n| n.checked_sub(1));
+        self.remaining.ok_or(k::Error::Fuel)?;
         Ok(&self.module.tactics.as_ref().unwrap().env)
+    }
+
+    // A callback may catch an error and submit a different proof. Resource
+    // exhaustion ends the invocation even if the callback ignores it.
+    fn metered<T>(&mut self, result: k::Result<T>) -> k::Result<T> {
+        if matches!(result, Err(k::Error::Fuel)) { self.remaining = None; }
+        result
     }
 
     pub fn infer(&mut self, term: Expr) -> k::Result<Expr> {
         let closed = bind(&self.domains, term, true);
         let levels = self.levels;
-        let mut ty = self.request()?.infer(levels, &closed, GAS)?;
+        let result = self.request()?.infer(levels, &closed, GAS);
+        let mut ty = self.metered(result)?;
         for _ in &self.domains {
             let Node::Pi(_, body) = &*ty else { return Err(k::Error::Expected("function type")) };
             ty = body.clone();
@@ -56,7 +65,7 @@ impl TacHost<'_> {
     /// can be substituted by the producer.
     pub fn quote(&mut self, term: Expr) -> k::Result<Expr> {
         self.request()?;
-        self.check(term)
+        self.metered(self.check(term))
     }
 
     pub(super) fn check(&self, term: Expr) -> k::Result<Expr> {
