@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All seventeen modules
-use only Lean and Std. The audit lists all 413 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 22 modules
+use only Lean and Std. The audit lists all 495 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -10,10 +10,11 @@ lake clean && lake build
   echo 'import K1.CheckSound'
   echo 'import K1.GpdSlot'
   echo 'import K1.GpdNat'
+  echo 'import K1.RawConv'
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); print "#print axioms " ns $2}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,CheckSound,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawConv}.lean
 } | lake env lean --stdin
 ```
 
@@ -22,17 +23,22 @@ lake clean && lake build
 **Full raw syntax remains open.** For signatures without globals,
 [excluding five ways to reach closed Nat](#entering-closed-nat) would prove
 both ¬K and ¬UIP. The reduction needs no normalization assumption.
+A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
+reduces consistency to coherence of two typings of the same path.
 
-All 413 public theorems are checked without admitted proofs or project axioms.
+All 495 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ |
 | --- | ---: | ---: | ---: |
 | None | 39 | 36 | 5 |
-| `Quot.sound` | 21 | 21 | 5 |
+| `Quot.sound` | 22 | 21 | 5 |
 | `propext` | 6 | 3 | 2 |
-| `propext`, `Quot.sound` | 305 | 230 | 13 |
+| `propext`, `Quot.sound` | 386 | 230 | 13 |
 | `propext`, `Classical.choice`, `Quot.sound` | 42 | 0 | 0 |
+
+The 82 theorems in the five Raw modules use no choice. One uses only
+`Quot.sound` and 81 use both `propext` and `Quot.sound`.
 
 The 290 groupoid theorems include the 25 universe results. None uses
 `Classical.choice`. The fourteen additions since the 399-theorem audit use exactly
@@ -1744,6 +1750,51 @@ The original judgments are unbounded. Global lookup supplies instantiated
 types and transparent bodies at checked arity. Executable signature validation, sharing,
 Rust's sorted scan, radix table, machine bounds and fuel remain open.
 See the [K1 proof plan](../../docs/kernel/k1-metatheory.md).
+
+## Unbounded raw interpretation
+
+`K1.RawConv` proves `Raw.fundamental` for the original mutually inductive
+`HasType`, `Direct`, `Conv` and `Edge` rules at the bare signature, **assuming
+`Raw.PathCoherence`**. Under that same hypothesis,
+`Raw.consistent_no_globals` excludes every closed term of `Empty u` in
+any signature without globals. It specializes universe parameters to
+zero and needs no validity premise on u.
+
+* `Raw` interprets a type by a tree of partial equivalence relations
+  on raw expressions. The root compares inhabitants. A domain edge or
+  a realized argument selects a subtree for a dependent elimination.
+  `universeRel n` compares types by equality of their trees. Only Sort
+  refers to a smaller universe. `liftCode`, `unique` and `stable` prove
+  cumulativity of the interpretation, independence of the decoding
+  level and closure under head computation.
+* `RawSubst` proves that instantiating an environment commutes with
+  substitution and preserves head steps without globals. `RawSound`
+  interprets open terms in related environments. The bound on stored
+  types is universally quantified. Lambda uses a uniform bound for
+  the body, and `readTree` obtains the family without choice.
+* `RawElim` checks J, squash and natural number elimination.
+  `natComparison` recovers compatibility of the motive from the step
+  type alone, including comparisons between literals and constructors.
+* `RawConv` treats conversion links in both directions. The direct J
+  typing rule supplies the motive telescope. The J comparison rule
+  instead compares motives at an arbitrary F. `Origin` retains the
+  telescope from the left endpoint across changes of type.
+
+The remaining use of `PathCoherence` is in `Link.j`. Suppose the edge
+compares p and q at `Id A x y` while the original typing of the left J
+uses p at `Id C z w`. In each realizing environment the relation for C
+must relate z to x and z to y. This lets the original motive compare
+the two specialized types. `sharedBase` handles identical domains and
+base points. More generally, `alignDomains` proves both facts if the
+relation for A is included in the relation for C. The two realizations
+of p reduce to the same reflexivity witness by head determinism.
+Establishing that inclusion for the two typings (`PathDomains`) is a
+sufficient next step. It is stronger than the two comparisons used.
+
+This interpretation validates proof irrelevance for realized paths.
+It does not separate the groupoid loop from reflexivity. Even completing
+the consistency argument would leave the converse of `entry_of_empty`
+unproved. No exclusion of `NatEntry bare`, K or UIP follows here.
 
 ## Bounded consistency
 
