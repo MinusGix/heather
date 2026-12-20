@@ -1,0 +1,73 @@
+import support;
+
+// Names are interned. The host supplies the corresponding resolution table.
+struct SimpSet { name: Nat, default_for: List<Nat>, laws: List<Nat> }
+fn simp_set(name: Nat, laws: List<Nat>) -> SimpSet { MkSimpSet(name, Nil, laws) }
+fn simp_default(name, ty: Nat, laws: List<Nat>) -> SimpSet { MkSimpSet(name, [ty], laws) }
+
+// 4 = Nat::arith, 0 = name_of(Nat)
+fn simp_nat_arith() -> SimpSet {
+    simp_default(4, 0, [
+        10, // Nat::add_left_zero
+        11, // Nat::mul_left_zero
+        12, // Nat::mul_left_one
+        13, // Nat::sub_zero
+        14, // Nat::sub_self
+        15, // Nat::add_assoc
+        16 // Nat::mul_assoc
+    ])
+}
+
+// 5 = List::shape, 1 = name_of(List)
+fn simp_list_shape() -> SimpSet {
+    simp_default(5, 1, [
+        17, // List::take_zero
+        18, // List::drop_zero
+        19, // List::append_nil
+        20, // List::append_assoc
+        21, // List::len_append
+        22, // List::len_map
+        23, // List::map_append
+        24, // List::map_map
+        25 // List::mem_append_iff
+    ])
+}
+
+// 6 = List::windows, 1 = name_of(List)
+fn simp_list_windows() -> SimpSet {
+    simp_default(6, 1, [
+        26, // List::take_len
+        27, // List::drop_len
+        28, // List::take_append_len
+        29, // List::drop_append_len
+        30, // List::drop_drop
+        31, // List::len_take
+        32, // List::len_drop
+        33, // List::len_update
+        34, // List::take_update_snoc
+        35 // List::joined_snoc
+    ])
+}
+
+// 7 = Vec::entries, 2 = "Vec"
+fn simp_vector_entries() -> SimpSet {
+    simp_default(7, 2, [
+        36, // vector_entries_len
+        37, // vector_entries_update
+        38 // vector_entries_snoc
+    ])
+}
+
+// 8 = BitVec::nat, 3 = name_of(BitVec)
+fn simp_bitvec_nat() -> SimpSet {
+    simp_default(8, 3, [
+        39, // BitVec::ofNat_toNat
+        40, // BitVec::toNat_ofNat
+        41, // BitVec::toNat_concat
+        42, // BitVec::toNat_shift_right
+        43, // BitVec::toNat_band_low_mask
+        44 // BitVec::eq_bit_self
+    ])
+}
+
+theorem default_key(n, t: Nat, ls: List<Nat>): simp_default(n, t, ls).default_for == [t] = Refl();

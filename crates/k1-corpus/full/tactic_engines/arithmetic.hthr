@@ -1,0 +1,101 @@
+import support;
+
+fn plus(a, b: Nat) -> Nat { match a { Zero => b, Succ(k) with (ih) => Succ(ih) } }
+fn times(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => plus(b, ih) } }
+fn divmod(n, d: Nat) -> Pair<Nat, Nat> {
+    match n {
+        Zero => MkPair(0, 0),
+        Succ(k) with (ih) => {
+            let r := Succ(ih.snd);
+            choose(same(r, d), MkPair(Succ(ih.fst), 0), MkPair(ih.fst, r))
+        }
+    }
+}
+inductive Int { OfNat(n: Nat), NegSucc(n: Nat) }
+fn negative(n: Nat) -> Int { match n { Zero => OfNat(0), Succ(k) => NegSucc(k) } }
+fn ineg(a: Int) -> Int { match a { OfNat(n) => negative(n), NegSucc(k) => OfNat(Succ(k)) } }
+fn diff(a, b: Nat) -> Int {
+    match a generalizing (b) {
+        Zero => negative(b),
+        Succ(i) with (ih) => match b { Zero => OfNat(Succ(i)), Succ(j) => ih(j) }
+    }
+}
+fn iadd(a, b: Int) -> Int {
+    match a {
+        OfNat(n) => match b { OfNat(m) => OfNat(plus(n, m)), NegSucc(k) => diff(n, Succ(k)) },
+        NegSucc(i) => match b { OfNat(m) => diff(m, Succ(i)), NegSucc(k) => NegSucc(Succ(plus(i, k))) }
+    }
+}
+fn imul(a, b: Int) -> Int {
+    match a {
+        OfNat(n) => match b { OfNat(m) => OfNat(times(n, m)), NegSucc(k) => negative(times(n, Succ(k))) },
+        NegSucc(i) => match b { OfNat(m) => negative(times(Succ(i), m)), NegSucc(k) => OfNat(times(Succ(i), Succ(k))) }
+    }
+}
+fn izero(a: Int) -> Bool { match a { OfNat(n) => same(n, 0), NegSucc(_) => False } }
+fn ile(a, b: Int) -> Bool {
+    match a {
+        OfNat(n) => match b { OfNat(m) => leb(n, m), NegSucc(_) => False },
+        NegSucc(i) => match b { OfNat(_) => True, NegSucc(k) => leb(k, i) }
+    }
+}
+// Positive divisor represented by its predecessor.
+fn quotient(a: Int, dm: Nat) -> Int {
+    match a {
+        OfNat(n) => OfNat(divmod(n, Succ(dm)).fst),
+        NegSucc(i) => NegSucc(divmod(i, Succ(dm)).fst)
+    }
+}
+fn residue(a: Int, dm: Nat) -> Nat {
+    match a {
+        OfNat(n) => divmod(n, Succ(dm)).snd,
+        NegSucc(i) => minus(dm, divmod(i, Succ(dm)).snd)
+    }
+}
+fn divides(dm: Nat, a: Int) -> Bool { same(residue(a, dm), 0) }
+fn reverse<A>(xs: List<A>) -> List<A> {
+    match xs { Nil => Nil, Cons(x, rest) with (ih) => append(ih, [x]) }
+}
+
+theorem plus_zero(n: Nat): plus(n, 0) == n {
+    match n { Zero => Refl(), Succ(i) with (ih) => cong(|k: Nat| Succ(k), plus(i, 0), i, ih) }
+}
+theorem times_one(n: Nat): times(n, 1) == n {
+    match n { Zero => Refl(), Succ(i) with (ih) => cong(|k: Nat| Succ(k), times(i, 1), i, ih) }
+}
+theorem times_zero(n: Nat): times(n, 0) == 0 {
+    match n { Zero => Refl(), Succ(i) with (ih) => ih }
+}
+theorem diff_self(n: Nat): diff(n, n) == OfNat(0) {
+    match n { Zero => Refl(), Succ(i) with (ih) => ih }
+}
+theorem int_zero_add(x: Int): iadd(OfNat(0), x) == x {
+    match x { OfNat(n) => Refl(), NegSucc(n) => Refl() }
+}
+theorem int_zero_mul(x: Int): imul(OfNat(0), x) == OfNat(0) {
+    match x { OfNat(n) => Refl(), NegSucc(n) => Refl() }
+}
+theorem int_mul_zero(x: Int): imul(x, OfNat(0)) == OfNat(0) {
+    match x {
+        OfNat(n) => cong(|k: Nat| OfNat(k), times(n, 0), 0, times_zero(n)),
+        NegSucc(n) => cong(negative, times(Succ(n), 0), 0, times_zero(Succ(n)))
+    }
+}
+theorem int_mul_one(x: Int): imul(x, OfNat(1)) == x {
+    match x {
+        OfNat(n) => cong(|k: Nat| OfNat(k), times(n, 1), n, times_one(n)),
+        NegSucc(n) => cong(negative, times(Succ(n), 1), Succ(n), times_one(Succ(n)))
+    }
+}
+theorem int_one_mul(x: Int): imul(OfNat(1), x) == x {
+    match x {
+        OfNat(n) => cong(|k: Nat| OfNat(k), plus(n, 0), n, plus_zero(n)),
+        NegSucc(n) => cong(negative, plus(Succ(n), 0), Succ(n), plus_zero(Succ(n)))
+    }
+}
+theorem sub_self(x: Int): iadd(x, ineg(x)) == OfNat(0) {
+    match x {
+        OfNat(n) => match n { Zero => Refl(), Succ(j) => diff_self(j) },
+        NegSucc(n) => diff_self(n)
+    }
+}

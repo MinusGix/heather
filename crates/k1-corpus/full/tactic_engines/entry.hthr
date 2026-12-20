@@ -1,0 +1,148 @@
+import hgrind_core;
+import cutsat_diag;
+import ring;
+import simp;
+
+// A goal with a list-typed child and a natural-typed child.
+fn goal_view(i: Nat) -> Head {
+    match i {
+        Zero => HEq(1, 2),
+        Succ(k) => HGlobal(i, k, Nil)
+    }
+}
+fn test_host() -> Host {
+    MkHost(|i: Nat| choose(same(i, 0), None, Some(i)), goal_view,
+        |i: Nat| None, |i: Nat| None, |i: Nat| None,
+        |law: Nat| Accepted(law), |ls: List<Nat>, g: Nat| Accepted(len(ls)),
+        |ls: List<Nat>| Accepted(len(ls)))
+}
+fn defaults() -> List<SimpSet> {
+    [simp_nat_arith(), simp_list_shape(), simp_list_windows(), simp_vector_entries(), simp_bitvec_nat()]
+}
+fn default_selected() -> Bool {
+    match simp(test_host(), 0, [9], True, defaults()) {
+        Accepted(n) => same(n, 27), Refused(_, _) => False, Unresolved(_, _, _) => False
+    }
+}
+fn disabled() -> Bool {
+    match simp(test_host(), 0, Nil, False, defaults()) {
+        Accepted(n) => same(n, 0), Refused(_, _) => False, Unresolved(_, _, _) => False
+    }
+}
+fn vanishes(e: RingExpr) -> Bool {
+    match norm(e) { PZero => True, PTerm(_, _, _) => False }
+}
+fn ring_commutes() -> Bool {
+    let x := RAtom(0);
+    let y := RAtom(1);
+    vanishes(RSub(RMul(x, y), RMul(y, x)))
+}
+fn ring_differs() -> Bool { vanishes(RSub(RAtom(0), RAtom(1))) }
+
+// x <= 0 and -x + 1 <= 0. Omitting the second row leaves x unconstrained below.
+fn contradiction(k: Nat) -> Bool {
+    let x := IAtom(0);
+    let p := to_poly(x);
+    let q := to_poly(ISub(IConst(OfNat(1)), x));
+    let db := db_of_list([CLe(p), CLe(q)], 0, vacant());
+    check_proof(db, PStep(SCombLe(2, 1, 0, k, 1), PFalseLe(2)))
+}
+fn cert_valid() -> Bool { contradiction(1) }
+fn cert_bad_weight() -> Bool { contradiction(0) }
+fn split_check(n: Nat) -> Bool {
+    let p := MkCPoly(Nil, OfNat(1));
+    let q := MkCPoly(Nil, OfNat(n));
+    let db := db_set(vacant(), 0, COrLe(p, q));
+    check_proof(db, PSplitOr(0, 1, PFalseLe(1), 2, PFalseLe(2)))
+}
+fn split_valid() -> Bool { split_check(2) }
+fn split_invalid() -> Bool { split_check(0) }
+fn solver_clash() -> Bool {
+    let a := CDvd(2, MkCPoly(Nil, NegSucc(2)));
+    match find_const_clash([MkRow(0, a)]) {
+        Some(prf) => check_proof(db_set(vacant(), 0, a), prf),
+        None => False
+    }
+}
+
+fn width_check(n: Nat) -> Bool {
+    cs_model_fits_bv([MkAtomEntry(0, Some(0), None, 2)], 0, [MkPair(0, OfNat(n))])
+}
+fn fits() -> Bool { width_check(3) }
+fn overflows() -> Bool { width_check(4) }
+fn relaxed() -> Bool {
+    let p := MkCPoly(Nil, OfNat(1));
+    let hs := [MkHypEntry(CDvd(4, p), [154], [0]), MkHypEntry(CLe(p), [81], [0])];
+    let rows := cs_relax_bv_hyps_go(hs, [0], [0], 0, Nil);
+    let db := db_of_list(map(rows, |r: Row| r.atom), 0, vacant());
+    both(same(len(rows), 1), check_proof(db, PFalseEq(0)))
+}
+
+fn decode_weight(k: Nat) -> Bool {
+    let x := IAtom(0);
+    let rows := [MkRow(0, CLe(to_poly(x))), MkRow(1, CLe(to_poly(ISub(IConst(OfNat(1)), x))))];
+    match cs_decode_proof(rows, 2, 1, 2, 0, [1, 2, 1, 0, k, 1]) {
+        None => False, Some(prf) => check_proof(cs_rows_to_db(rows), prf)
+    }
+}
+fn decoded() -> Bool { decode_weight(1) }
+fn bad_decode() -> Bool { decode_weight(0) }
+
+fn path_found() -> Bool {
+    let edges := parse_edges([0, 1, 1, 0, 0, 0, 2, 1, 1, 1, 0, 0], Nil);
+    match find_path(edges, 0, 2, [0], 2) {
+        None => False,
+        Some(path) => match nth(path, 1) {
+            None => False, Some(step) => both(same(len(path), 2), neg(step.fwd))
+        }
+    }
+}
+
+fn render_model() -> Bool {
+    let s := MkSnapInfo([MkSnapLocal(0, [120])], |i: Nat| Local(i), |i: Nat| Nil);
+    let x := MkAtomEntry(0, None, Some(0), 0);
+    // "x = -2"
+    nat_list_eq(cs_format_model(s, [x], [MkPair(0, NegSucc(1))]), [120, 32, 61, 32, 45, 50])
+}
+
+// An untrusted native response is checked even on the direct path.
+fn native_test(n: Nat) -> Bool {
+    let rows := [MkRow(0, CLe(MkCPoly(Nil, OfNat(n))))];
+    let run := |v: Nat, words: List<Nat>| choose(same(len(words), 13), CSUnsat(1, 0, 0, Nil), CSFallback);
+    match cs_try_native(run, 0, rows, 1) { None => False, Some(p) => True }
+}
+fn native_valid() -> Bool { native_test(1) }
+fn native_forged() -> Bool { native_test(0) }
+
+fn distribute() -> Bool {
+    let x := RAtom(0);
+    let y := RAtom(1);
+    let z := RAtom(2);
+    vanishes(RSub(RMul(x, RAdd(y, z)), RAdd(RMul(x, y), RMul(x, z))))
+}
+
+// The modular row 4 | 4 relaxes to the contradiction 4 = 0.
+// The response proposes an equality leaf which the checker validates.
+fn diagnose_wrap() -> Bool {
+    let hs := [MkHypEntry(CDvd(4, MkCPoly(Nil, OfNat(4))), [154], [0])];
+    let s := MkSnapInfo(Nil, |i: Nat| Global(2, Nil), |i: Nat| Nil);
+    let k := MkSolvers(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
+        |fuel: Nat, budget: Nat, rows: List<Row>, next: Nat| Unknown(Nil));
+    let result := cs_diagnose_sat(k, s, [MkAtomEntry(0, Some(0), None, 2)], hs, Nil);
+    match result.snd {
+        Nil => False,
+        Cons(note, rest) => both(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])),
+            member(note.detail, 59))
+    }
+}
+
+// Verify that failure retains the first unresolved law and its owning set.
+fn resolution_error() -> Bool {
+    let h := test_host();
+    let bad := MkHost(h.infer, h.view, h.openBody, h.arms, h.lookup,
+        |law: Nat| choose(same(law, 18), Refused(1, Nil), Accepted(law)), h.simplify, h.check);
+    match simp_check(bad, [simp_nat_arith(), simp_list_shape()]) {
+        Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
+        Refused(_, _) => False, Accepted(_) => False
+    }
+}
