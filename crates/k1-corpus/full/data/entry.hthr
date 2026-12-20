@@ -1,0 +1,66 @@
+import store_copy;
+import data;
+import store_graph;
+
+// Closed observations force the requested position or the whole count.
+fn decide_by(x, y: Nat, b: Bool) -> (same(x, y) == b) -> Decision(x, y) {
+    match b {
+        True => |h: same(x, y) == True| Inl(same_sound(x, y, h)),
+        False => |h: same(x, y) == False| Inr(|p: x == y|
+            impossible(trans(False, same(x, y), True, sym(same(x, y), False, h),
+                J(|z: Nat, e: x == z| same(x, z) == True, same_self(x), p)))),
+    }
+}
+fn decide(x, y: Nat) -> Decision(x, y) { decide_by(x, y, same(x, y), Refl()) }
+fn IdentityRow(k, v: Nat) -> Sort { k == v }
+fn row(k: Nat) -> CertifiedEntry<Nat, Nat>(IdentityRow) { MkCertifiedEntry(k, k, Refl()) }
+fn rows() -> List<CertifiedEntry<Nat, Nat>(IdentityRow)> {
+    Cons(row(2), Cons(row(4), Cons(row(6), Cons(row(8), Nil))))
+}
+fn numbers() -> List<Nat> {
+    Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Cons(7, Cons(8, Nil))))))))
+}
+fn observed(o: Option<Nat>, n: Nat) -> Bool { match o { None => False, Some(i) => same(i, n) } }
+fn lookup_hit() -> Bool { observed(lookup(IdentityRow, decide, 8, rows()), 8) }
+fn insert_hit() -> Bool { observed(lookup(IdentityRow, decide, 9, Cons(row(9), rows())), 9) }
+fn update_hit() -> Bool { observed(nth(update(numbers(), 6, |x: Nat| Succ(x)), 6), 8) }
+fn membership() -> Bool { member(numbers(), 9) }
+fn count_matches() -> Bool { same(count(numbers(), |i: Nat| neg(same(i, 4))), 7) }
+fn sample_graph() -> Store<GraphNode> {
+    MkStore(|i: Nat| Some(2), |i: Nat| MkGraphNode(i, Cons(MkKey(3, 2), Nil)))
+}
+fn after_write(g: Nat) -> Bool {
+    match follow(bump_checked(sample_graph(), MkKey(3, g)), MkKey(1, 2), 0) {
+        None => False, Some(n) => same(n.value, 4),
+    }
+}
+fn shared_write() -> Bool { after_write(2) }
+fn stale_write() -> Bool { after_write(1) }
+fn mirror_size() -> Bool { same(tree_size(tree_mirror(Node(Leaf(0), Node(Leaf(1), Leaf(2))))), 5) }
+fn annotation() -> Bool {
+    match annotate(numbers(), |x: Nat| Some(Succ(x))) {
+        None => False, Some(ys) => same(len(ys), 8),
+    }
+}
+fn word_length() -> Bool { same(len_u64(numbers()), 8) }
+fn small_wrap() -> Bool { same(wrap(Succ(max_word(2)), 9), 1) }
+fn dense_read() -> Bool {
+    observed(nth(dense(MNode(Some(1), MNode(Some(2), MEmpty, MEmpty),
+        MNode(Some(3), MEmpty, MEmpty))), 2), 3)
+}
+fn cloned() -> Bool {
+    same(capacity(store_clone(key_clone()).clone(frees<Key>(4))), 4)
+}
+fn cardinality() -> Bool { same(card(finite_option(finite_option(finite_bool()))), 4) }
+fn finite_search() -> Bool { present(finite_find(finite_bool(), |b: Bool| b)) }
+fn finite_all() -> Bool { all(finite_bool(), |b: Bool| either(b, neg(b))) }
+fn combined_card() -> Bool {
+    same(card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))), 9)
+}
+theorem true_equal(a, b: Nat, e: same(a, b) == False, h: a == b): Empty {
+    conflict(same(a, b), e, J(|x: Nat, q: a == x| same(a, x) == True, same_self(a), h))
+}
+fn agreement() -> Bool {
+    agree(finite_bool(), MkDecEq(same, same_sound, true_equal),
+        |b: Bool| choose(b, 1, 0), |b: Bool| choose(neg(b), 0, 1))
+}
