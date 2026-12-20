@@ -13,7 +13,6 @@ heather-k1-store = { path = "../k1-store" }
 heather-k1-arena = { path = "../k1-arena" }
 heather-k1 = { path = "../k1" }
 heather-syntax-v2 = { path = "../syntax-v2" }
-heather-elab-v2 = { path = "../elab-v2" }
 
 [lints]
 workspace = true

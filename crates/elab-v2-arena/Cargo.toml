@@ -11,8 +11,5 @@ heather-k1-omega = { path = "../k1-omega" }
 heather-k1-tactics = { path = "../k1-tactics" }
 heather-syntax-v2 = { path = "../syntax-v2" }
 
-[dev-dependencies]
-heather-elab-v2 = { path = "../elab-v2" }
-
 [lints]
 workspace = true

@@ -30,13 +30,17 @@ fn polymorphic_terms_agree_with_reference() {
     let mut m = Module::default();
     let mut decls = vec![];
     m.extend_with(&ast, |d| decls.push(d)).unwrap();
-    let mut expected = vec![];
-    heather_elab_v2::Module::default().extend_with(&ast, |d| expected.push(d)).unwrap();
     let actual: Vec<_> = decls.into_iter().map(|d| {
         let Checked::Term(t) = d else { panic!() };
         m.reference(t)
     }).collect();
+    // Reference declarations captured at 8b2f1bfb7 before retirement.
+    use heather_k1::wire;
+    let expected = wire::decode(include_bytes!("parity.k1")).unwrap();
     assert_eq!(actual, expected);
+    let bytes = wire::encode(&actual).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(env.len(), m.len());
 }
 
 #[test]

@@ -162,20 +162,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "heather-elab-v2"
-version = "0.0.1"
-dependencies = [
- "heather-k1",
- "heather-k1-omega",
- "heather-k1-tactics",
- "heather-syntax-v2",
-]
-
-[[package]]
 name = "heather-elab-v2-arena"
 version = "0.0.1"
 dependencies = [
- "heather-elab-v2",
  "heather-k1",
  "heather-k1-arena",
  "heather-k1-omega",
@@ -208,7 +197,6 @@ dependencies = [
 name = "heather-k1-bench"
 version = "0.0.1"
 dependencies = [
- "heather-elab-v2",
  "heather-elab-v2-arena",
  "heather-k1",
  "heather-k1-arena",

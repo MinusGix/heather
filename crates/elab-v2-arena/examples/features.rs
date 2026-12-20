@@ -1,11 +1,10 @@
 #![forbid(unsafe_code)]
-use heather_elab_v2::Module as Old;
-use heather_elab_v2_arena::Module as New;
+use heather_elab_v2_arena::Module;
 use std::{fmt::Write, hint::black_box, time::Instant};
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let engine = args.next().unwrap();
+    assert_eq!(args.next().as_deref(), Some("new"), "use new for arena");
     let mode = args.next().unwrap();
     let n: usize = args.next().unwrap().parse().unwrap();
     let setup = match mode.as_str() {
@@ -34,22 +33,13 @@ fn main() {
     }
     let setup = heather_syntax_v2::parse_file(setup);
     let ast = heather_syntax_v2::parse_file(&src);
-    macro_rules! measure {
-        ($module:ty) => {{
-            let mut module = <$module>::default();
-            module.extend_with(&setup, drop).unwrap();
-            let start = Instant::now();
-            let mut decls = Vec::with_capacity(n);
-            module.extend_with(&ast, |d| decls.push(d)).unwrap();
-            let seconds = start.elapsed().as_secs_f64();
-            assert_eq!(decls.len(), n);
-            println!("{mode} {n} {:.3} {:.0}", seconds * 1000., n as f64 / seconds);
-            black_box((&module, &decls));
-        }};
-    }
-    match engine.as_str() {
-        "old" => measure!(Old),
-        "new" => measure!(New),
-        _ => panic!("use old or new"),
-    }
+    let mut module = Module::default();
+    module.extend_with(&setup, drop).unwrap();
+    let start = Instant::now();
+    let mut decls = Vec::with_capacity(n);
+    module.extend_with(&ast, |d| decls.push(d)).unwrap();
+    let seconds = start.elapsed().as_secs_f64();
+    assert_eq!(decls.len(), n);
+    println!("{mode} {n} {:.3} {:.0}", seconds * 1000., n as f64 / seconds);
+    black_box((&module, &decls));
 }

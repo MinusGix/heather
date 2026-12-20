@@ -165,11 +165,12 @@ pub(super) fn corpus() -> (usize, Vec<(Vec<u8>, usize)>) {
     for source in sources {
         let ast = heather_syntax_v2::parse_file(source);
         assert!(ast.errors.is_empty());
-        let mut module = heather_elab_v2::Module::default();
+        let mut module = heather_elab_v2_arena::Module::default();
         let mut decls = Vec::new();
         module.extend_with(&ast, |d| decls.push(d)).unwrap();
+        let decls = module.reference_batch(0, &decls).unwrap();
         count += decls.len();
-        inputs.push((wire::encode(&decls).unwrap(), module.env().len()));
+        inputs.push((wire::encode(&decls).unwrap(), module.len()));
     }
     (count, inputs)
 }

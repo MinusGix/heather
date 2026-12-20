@@ -124,32 +124,18 @@ fn elaborate(name: &str, n: usize) {
     let ast = parse_file(&src);
     let bad = parse_file("theorem bad: 123 == 456 = Refl();");
     assert!(ast.errors.is_empty() && bad.errors.is_empty());
-    macro_rules! measure {
-        ($ty:ty, $len:expr) => {{
-            let mut module = <$ty>::default();
-            let start = Instant::now();
-            module.extend_with(&ast, drop).unwrap();
-            let elapsed = start.elapsed();
-            assert_eq!(($len)(&module), n);
-            let start = Instant::now();
-            let result = module.extend_with(&bad, |_| panic!("published invalid theorem"));
-            let rollback = start.elapsed();
-            result.unwrap_err();
-            assert_eq!(($len)(&module), n);
-            (elapsed, rollback)
-        }};
-    }
     let (time, rollback) = median(|| {
-        if name == "elab-v2" {
-            measure!(heather_elab_v2::Module, |m: &heather_elab_v2::Module| m
-                .env()
-                .len())
-        } else {
-            measure!(
-                heather_elab_v2_arena::Module,
-                heather_elab_v2_arena::Module::len
-            )
-        }
+        let mut module = heather_elab_v2_arena::Module::default();
+        let start = Instant::now();
+        module.extend_with(&ast, drop).unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(module.len(), n);
+        let start = Instant::now();
+        let result = module.extend_with(&bad, |_| panic!("published invalid theorem"));
+        let rollback = start.elapsed();
+        result.unwrap_err();
+        assert_eq!(module.len(), n);
+        (elapsed, rollback)
     });
     row(
         name,
@@ -275,9 +261,7 @@ const CASES: &[(&str, usize)] = &[
     ("k1-arena", 0),
     ("syntax-v2", 10000),
     ("syntax-v2", 0),
-    ("elab-v2", 10000),
     ("elab-v2-arena", 10000),
-    ("elab-v2", 100000),
     ("elab-v2-arena", 100000),
     ("cold", 100),
     ("warm", 100),
@@ -289,7 +273,7 @@ fn measure(name: &str, n: usize) {
     match name {
         "k1" | "k1-arena" => replay(name, n),
         "syntax-v2" => syntax(n),
-        "elab-v2" | "elab-v2-arena" => elaborate(name, n),
+        "elab-v2-arena" => elaborate(name, n),
         "k1-omega" => omega(n),
         _ => diamond(name, n),
     }
@@ -344,7 +328,6 @@ pub(super) fn run() {
 fn smoke() {
     for name in [
         "syntax-v2",
-        "elab-v2",
         "elab-v2-arena",
         "cold",
         "warm",

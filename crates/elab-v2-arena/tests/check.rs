@@ -13,10 +13,6 @@ fn compare_checked_declarations() {
  fn dep() -> Pi(|A: Sort, x: A| A) { |A: Sort, x: A| ident(x) }
  theorem same: Id(Nat,Zero,Zero) = Refl(Zero);",
     );
-    let mut expected = vec![];
-    heather_elab_v2::Module::default()
-        .extend_with(&ast, |d| expected.push(d))
-        .unwrap();
     let mut got = vec![];
     let mut module = Module::default();
     module.extend_with(&ast, |d| got.push(d)).unwrap();
@@ -27,7 +23,13 @@ fn compare_checked_declarations() {
             _ => panic!(),
         })
         .collect();
+    // Reference declarations captured at 8b2f1bfb7 before retirement.
+    use heather_k1::wire;
+    let expected = wire::decode(include_bytes!("check.k1")).unwrap();
     assert_eq!(got, expected);
+    let bytes = wire::encode(&got).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(env.len(), module.len());
 }
 
 #[test]

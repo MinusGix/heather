@@ -222,7 +222,7 @@ fn standalone_corpus_and_data() {
         ("rose", source!("corpus", rose)),
         ("vec_indexed", source!("corpus", vec_indexed)),
     ];
-    let data = include_str!("../../elab-v2/tests/data.hthr");
+    let data = include_str!("data.hthr");
     for (name, src) in corpus.into_iter().chain([("data", data)]) {
         let ast = parse_file(src);
         assert!(ast.errors.is_empty(), "{name} {:?}", ast.errors);

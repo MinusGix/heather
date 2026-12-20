@@ -21,6 +21,8 @@ prefix). The smoke test runs one pass without performance thresholds.
 - Elaboration uses pre-parsed input and includes K1 checking. Compare inferred
   and explicit identity calls under the same dependent telescope to estimate
   contextual meta and zonking overhead. These are whole-module timings.
+  At 50 binders each variant passes all 50 identity results through two
+  25-argument calls and combines the results to stay within arena depth limits.
 - Instance times are per query declaration after registration. The successful
   instance is oldest. Distinct heads test the index, shared heads test a
   worst-case scan of mismatching conclusions in one bucket.
@@ -53,7 +55,7 @@ and unrounded elapsed times. The compiler version comes from `rustc -V`.
 - Both kernels replay the same wire format for successor chains and six real
   corpus files. The parent encodes synthetic definitions outside the worker.
 - Parsing includes AST destruction. Wave files are read before timing.
-- Both elaborators check pre-parsed zero-argument functions returning zero.
+- The arena elaborator checks pre-parsed zero-argument functions returning zero.
   Rollback times include rejecting a false equality and restoring the module.
   The harness checks that no declaration was published and the size is unchanged.
 - Each diamond has a base, 98 arms and a join. Only `build_file` is timed.
@@ -62,7 +64,9 @@ and unrounded elapsed times. The compiler version comes from `rustc -V`.
 - Omega uses 100 weighted bounds. The two times sum the per-problem costs
   of proof generation and kernel admission separately within each sample.
 
-### Live release run on master `b59efe0ce` with the benchmark changes
+See the [retirement record](../../docs/kernel/elab-v2-retirement.md) for the final paired measurements.
+
+### Historical release run on master `b59efe0ce` with the benchmark changes
 
 **K1 unified** · AMD EPYC 9V74 80-Core Processor · rustc 1.100.1 (20ddd0171 2026-11-25) · 1 warmup, median of 3
 
@@ -108,8 +112,9 @@ per-case allocation count. Missing procfs values are null.
   must reach the last rule. Both table cases exclude registration.
 - `math.single` parses, elaborates, checks and collects a single file with
   implicit arguments, Nat matches, chain and tree edges and equality proofs.
-  It sums `math.parse`, `math.elab` (Module::extend_with including K1 checks
+  It sums `math.parse`, `math.elab` (Module::extend_with including arena checks
   and collection), and AST destruction. RSS sampling is outside the timers.
+  `math.export` converts checked arena declarations to K1 declarations.
   `math.encode` writes one wire file. `math.replay` and `math.arena` decode
   and check those identical bytes with four million nodes and eight million
   vector elements allowed. Arena teardown happens inside its replay API.

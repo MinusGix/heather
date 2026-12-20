@@ -1,5 +1,5 @@
 use super::{Row, kernel, modules};
-use heather_elab_v2::{Module, elaborate};
+use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, Node::*, wire};
 use heather_k1_store as store;
 use heather_k1_tactics as tactics;
@@ -51,9 +51,9 @@ fn single(rows: &mut Vec<Row>, n: usize) {
     let parse_us = parse.us;
 
     let start = Instant::now();
-    let mut decls = Vec::with_capacity(n);
+    let mut batch = Vec::with_capacity(n);
     let mut module = Module::default();
-    module.extend_with(&ast, |d| decls.push(d)).unwrap();
+    module.extend_with(&ast, |d| batch.push(d)).unwrap();
     let elab_us = record(rows, "math.elab", n, n, start).us;
     let start = Instant::now();
     drop(ast);
@@ -61,7 +61,11 @@ fn single(rows: &mut Vec<Row>, n: usize) {
     let total = record(rows, "math.single", n, n, start);
     total.us += parse_us + elab_us;
     total.bytes = src.len();
-    assert_eq!(module.env().len(), n);
+    assert_eq!(module.len(), n);
+    let start = Instant::now();
+    let decls = module.reference_batch(0, &batch).unwrap();
+    record(rows, "math.export", n, n, start);
+    drop(batch);
     drop(module);
     drop(src);
 
@@ -170,7 +174,8 @@ fn dispatch(rows: &mut Vec<Row>, n: usize) {
     for i in 1..=n {
         writeln!(src, "inst axiom base{i}(): Base(1,{i});").unwrap();
     }
-    let mut module = elaborate(&src).unwrap();
+    let mut module = Module::default();
+    module.extend(&heather_syntax_v2::parse_file(&src)).unwrap();
     let queries: String = (0..32)
         .map(|i| format!("fn query{i}() -> Nat {{ read() }}\n"))
         .collect();
@@ -186,8 +191,8 @@ fn rewrite(rows: &mut Vec<Row>, n: usize) {
     for i in 1..=n {
         writeln!(src, "theorem rule{i}(x: Nat): pick({i}, x) == x = Refl();").unwrap();
     }
-    let m = elaborate(&src).unwrap();
-    let mut simp = tactics::Simp::new(m.env());
+    let (m, env) = super::frontend::replay(&src);
+    let mut simp = tactics::Simp::new(&env);
     for i in 1..=n {
         simp.insert_proof(Const(m.lookup(&format!("rule{i}")).unwrap(), vec![]).expr())
             .unwrap();
@@ -318,5 +323,6 @@ pub fn run(rows: &mut Vec<Row>, n: usize, table: usize) {
 fn small_project() {
     let mut rows = vec![];
     run(&mut rows, 100, 16);
-    assert_eq!(rows.len(), 21);
+    assert_eq!(rows.len(), 22);
+    assert!(rows.iter().any(|row| row.name == "math.export" && row.decls == 100));
 }

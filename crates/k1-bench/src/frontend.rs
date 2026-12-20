@@ -1,8 +1,20 @@
 use super::{Instant, Row, Suite, black_box};
-use heather_elab_v2::{Module, elaborate};
+use heather_elab_v2_arena::Module;
 use heather_k1::Node::*;
 use heather_syntax_v2::parse_file;
 use std::fmt::Write;
+
+// Set up the reference kernel outside the timed WHNF and simp queries.
+pub(super) fn replay(src: &str) -> (Module, heather_k1::Env) {
+    use heather_k1::wire;
+    let mut module = Module::default();
+    let mut batch = Vec::new();
+    module.extend_with(&parse_file(src), |d| batch.push(d)).unwrap();
+    let bytes = wire::encode(&module.reference_batch(0, &batch).unwrap()).unwrap();
+    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    assert_eq!(env.len(), module.len());
+    (module, env)
+}
 
 fn parse(s: &mut Suite, name: &'static str, size: usize, src: String, count: usize) {
     let ast = parse_file(&src);
@@ -56,15 +68,24 @@ fn telescope(s: &mut Suite, n: usize) {
         }
     };
     let params = join(&|i| format!("implicit x{i}: {}", ty(i)));
-    let inputs = join(&|i| format!("v{i}: Nat"));
+    // Keep all n binders and identity calls, but bound the application
+    // spine under the telescope to stay below the arena depth limit.
+    let width = if n == 50 { n / 2 } else { n };
+    let inputs = (0..width).map(|i| format!("v{i}: Nat")).collect::<Vec<_>>().join(", ");
     for (name, infer) in [("tele.explicit", false), ("tele.implicit", true)] {
-        let args = join(&|i| {
+        let args: Vec<_> = (0..n).map(|i| {
             if infer {
                 format!("id(x{i})")
             } else {
                 format!("@id({}, x{i})", ty(i))
             }
-        });
+        }).collect();
+        let mut calls = args.chunks(width).map(|xs| format!("consume({})", xs.join(", ")));
+        let first = calls.next().unwrap();
+        let (extra, body) = match calls.next() {
+            Some(second) => ("axiom pairResult(a: Nat, b: Nat): Nat;", format!("pairResult({first}, {second})")),
+            None => ("", first),
+        };
         extend(
             s,
             name,
@@ -73,8 +94,8 @@ fn telescope(s: &mut Suite, n: usize) {
                 "
             fn Next(n: Nat) -> Sort {{ Nat }}
             fn id(implicit A: Sort, x: A) -> A {{ x }}
-            axiom consume({inputs}): Nat;
-            fn wide({params}) -> Nat {{ consume({args}) }}"
+            axiom consume({inputs}): Nat; {extra}
+            fn wide({params}) -> Nat {{ {body} }}"
             ),
         );
     }
@@ -95,7 +116,8 @@ fn instances(s: &mut Suite, n: usize, shared: bool) {
         let head = if shared { 0 } else { i };
         writeln!(src, "inst axiom d{i}(inst p: Missing): C{head}({i});").unwrap();
     }
-    let mut module = elaborate(&src).unwrap();
+    let mut module = Module::default();
+    module.extend(&heather_syntax_v2::parse_file(&src)).unwrap();
     let batch = if s.samples == 1 { 1 } else { 32 };
     let mut times = vec![];
     for i in 0..s.samples {
@@ -134,13 +156,13 @@ pub fn run(s: &mut Suite) {
     const SELECT: &str = "fn Select(A: Sort, n: Nat) -> Sort {
         match n { Zero => A -> A, Succ(_) => A }
     }";
-    let m = elaborate(SELECT).unwrap();
+    let (m, env) = replay(SELECT);
     let term = Const(m.lookup("Select").unwrap(), vec![])
         .expr()
         .apps([Var(0).expr(), Zero.expr()]);
     let ctx = [Sort(heather_k1::LevelExpr::zero()).expr()];
     let reduce = || {
-        m.env()
+        env
             .whnf_in(0, &ctx, black_box(&term), 1_000_000)
             .unwrap()
     };
