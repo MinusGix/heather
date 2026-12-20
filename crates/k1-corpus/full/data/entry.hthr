@@ -83,3 +83,20 @@ fn table_sample() -> SwissTable {
 }
 fn table_set() -> Bool { same(lookup_option_payload(0, table_sample().view(2)), 3) }
 fn table_delete() -> Bool { swiss_has(swiss_remove(table_sample(), 2), 2) }
+
+fn list_prefix_zip() -> Bool {
+    same(len(zip(take(numbers(), 3), drop(numbers(), 6))), 2)
+}
+fn list_equal_roundtrip() -> Bool {
+    let xs = Cons(1, Cons(2, Cons(3, Nil)));
+    list_eq_bit(MkDecEq(same, same_sound, true_equal), xs, append(take(xs, 1), drop(xs, 1)))
+}
+fn packed_boundary() -> Bool { same(position(64).block, 1) }
+fn table_scan_hit() -> Bool {
+    let s = Cons(MkSwissEntry(4, 1), Cons(MkSwissEntry(5, 2), Nil));
+    let w = owned_set_ctrl_byte(owned_set_ctrl_byte(empty_word(), 0, 2), 1, 2);
+    same(swiss_scan_group(s, 0, w, 2, 5, 8), 1)
+}
+fn table_scan_miss() -> Bool {
+    same(swiss_scan_group(Nil, 0, empty_word(), 2, 5, 8), 8)
+}

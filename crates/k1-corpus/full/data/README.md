@@ -1,10 +1,9 @@
 # Data structures in K1
 
-The HU baseline covered nine files and 127 declarations. This wave
-adds 224 mappings from seven larger files at `63434460a`. The same
-16-file denominator gives **127/772 → 351/772**. The project has 19
-modules, 2,421 physical lines, 686 declarations, 369 theorems and
-887 replayed globals.
+Lane IS adds 412 mappings to the previous 351, reaching **763/772**
+across 16 named ports. Fourteen files are complete. The 19 modules,
+including support, the facade and entry, have 5,889 physical lines,
+1,458 declarations, 902 theorems and 1,823 replayed globals.
 
 ## Coverage
 
@@ -19,14 +18,14 @@ modules, 2,421 physical lines, 686 declarations, 369 theorems and
 | store_copy | 92 | 135 | 52 | 18 | 11/11 | 100% |
 | store_graph | 118 | 96 | 27 | 10 | 17/17 | 100% |
 | tree | 195 | 172 | 32 | 13 | 24/24 | 100% |
-| list | 2136 | 241 | 73 | 55 | 59/231 | 25.54% |
-| fintype_card | 109 | 41 | 10 | 8 | 6/14 | 42.86% |
-| bitset | 629 | 83 | 42 | 25 | 31/59 | 52.54% |
-| ring_buffer | 494 | 62 | 35 | 24 | 27/39 | 69.23% |
-| sorted_vec | 566 | 156 | 45 | 19 | 28/51 | 54.90% |
-| slot_map | 890 | 133 | 44 | 25 | 33/68 | 48.53% |
-| swiss_table | 2403 | 114 | 47 | 33 | 40/183 | 21.86% |
-| **Named ports** | 8311 | 2232 | 621 | 358 | 351/772 | 45.47% |
+| list | 2136 | 1261 | 298 | 216 | 230/231 | 99.57% |
+| fintype_card | 109 | 173 | 42 | 32 | 14/14 | 100% |
+| bitset | 629 | 367 | 108 | 69 | 59/59 | 100% |
+| ring_buffer | 494 | 206 | 77 | 59 | 39/39 | 100% |
+| sorted_vec | 566 | 425 | 116 | 82 | 51/51 | 100% |
+| slot_map | 890 | 488 | 112 | 82 | 68/68 | 100% |
+| swiss_table | 2403 | 1361 | 310 | 182 | 175/183 | 95.63% |
+| **Named ports** | 8311 | 5683 | 1388 | 891 | 763/772 | 98.83% |
 | data | 36 | 12 | 0 | 0 | 0/0 | — |
 
 Lines include comments and blanks. The test reads column-zero legacy
@@ -35,7 +34,7 @@ and consumes a distinct parsed K1 declaration of the same category for
 each name. Classes and records count as data. Instances, registrations,
 imports, constructors and generated slots are excluded. Helpers add no
 matches. The extra modules are `support` (92 lines, 28 declarations, 10
-theorems) and `entry` (85 lines, 37 declarations, one theorem).
+theorems) and `entry` (102 lines, 42 declarations, one theorem).
 
 The facade imports **6/19** legacy module names from `data.hthr:18–36`
 directly (list, fintype, bitset, sorted_vec, ring_buffer and tree).
@@ -43,12 +42,12 @@ It does not reproduce selective exports. `entry` imports the store, slot
 and SwissTable examples separately.
 
 The exact mapping is executable in `tests/full_data.rs`. For the nine
-complete files `port_name` lists every rename with identity as the default.
+original files `port_name` lists every rename with identity as the default.
 For the seven new files `target` lists every accepted pair, including
 unchanged names. Only a declaration in the matching file can earn credit.
-For example `support.List`, `fintype.NoDup` and `list_words.sum_map`
-do not fill list slots. The owned function `swiss_has` at line 150 earns
-no match for the port of `SwissTable::has` at 1832.
+The shared `support.List` therefore earns no match in `list`. The owned
+function `swiss_has` at 150 maps to `owned_swiss_has`. The public
+`SwissTable::has` at 1832 independently maps to `swiss_has`.
 
 ## Representations and limits
 
@@ -83,114 +82,72 @@ equivalence to the legacy compiler, runtime, or tactic registrations.
   bounds the sum of all decoded capacities and constructs a larger store.
   Native layout, compiler ownership and byte serialization remain external.
 
-## New ports and remaining work
+## Wave 3 proofs and representations
 
-* List has dependent elimination, append, map, reverse, membership,
-  search and collision soundness. Pairwise monotonicity and exclusion
-  of duplicates are proved. Traversal at 247, duplicate extraction
-  at 1939–1967 and indexed pairwise reasoning at 2043 onward remain.
-* Finite enumeration proves the cardinalities of options, sums, products
-  and finite ordinals. Product size uses repeated addition. Collision
-  soundness uses the list search proof. Lines 29–60 need sublist bounds
-  and permutation arguments, 66 needs duplicate extraction and 96
-  needs the chain bound.
-* Bit sets are Boolean functions with single-coordinate overrides.
-  The model proves insert, remove and Boolean combination laws and
-  bounded counting. Packed words and division by 64 at 32–221, 284
-  and 301 and count changes at 437–523 remain.
-* Sorted vectors store strict ordering evidence. Insert and remove
-  preserve it. The executable binary search still needs the interval
-  proof at 207, the public lower-bound proof at 374 and membership laws.
-* Ring buffers store a read function indexed relative to the front.
-  Pop shifts that function. The proofs cover capacity, size and reads
-  across operations. Physical wraparound at 33–79, squashed list access
-  and the head invariant through 160 are outside the model.
-* Slot maps scan for the first vacancy and recompute occupancy. Allocation
-  proves the new key reads the supplied value. Stale keys cannot be live.
-  The free-list invariant at 152, other-key preservation at 526 and 551,
-  removal making a
-  key stale at 719 and stale persistence at 755, 792 and 797 remain.
-* SwissTable uses a natural-key lookup function, size and reserved capacity.
-  Set takes an update or space witness. The model proves lookup, frame,
-  size and capacity laws. The bound does not establish that arbitrary
-  constructed tables have a size equal to the number of keys. Physical
-  control bytes, empty counts, the invariant at 559, scans at 1002 and
-  1228, insertion at 1545 and deletion at 1660 need a refinement proof.
-  No native ownership or constant-time performance claim follows.
+* List covers traversal, slicing, indexed reads, zip, filter, sums,
+  duplicate extraction, pairwise reasoning, Boolean reflection and
+  products. Fold-based operations have agreement proofs with the shared
+  operations. Indexed membership and pairwise distinctness have proofs
+  in both directions. A vector is a function on bounded indices.
+* Finite cardinalities use removal witnesses and inductive permutations.
+  The proofs include the bounds for injections and surjections, the
+  pigeonhole principle and the length bound for a strict transitive chain.
+* Bit sets expose a Boolean function. The packed view uses masked words
+  and proves index reconstruction with an offset below 64. A countdown
+  carries the remaining lanes so crossing a word boundary takes one
+  successor step. Counts track fresh insertions and present removals.
+  General extensional bit sets need no finite storage witness.
+* Ring buffers retain a front-relative read function. The physical laws
+  describe wrapped indices, movement of the head and access with an
+  explicit `IndexBound`. The public record does not store a backing array
+  or a physical head. `RingValid` records the head and capacity conditions.
+* Sorted vectors use a strictly increasing list of naturals. The search
+  proves the interval invariant for `bsearch_fuel`, the public lower
+  bound and membership reflection. Updates preserve sortedness.
+* Slot maps compute occupancy and search linearly for a vacancy. The
+  alternative `slot_alloc_go` consumes an explicit free list and returns
+  a certified `PoolStep` with the remaining free indices and count.
+  Both strategies satisfy the same allocation laws. Removal updates
+  only the matching generation. The entry and option specializations
+  share that update. Stale keys stay stale across allocation, removal
+  and clearing.
+* The public Swiss table models a natural-key partial map with no
+  tombstones. The physical model represents a control word by its eight
+  lane observations and takes the low byte of a write as input. It proves
+  control and slot reads, counter changes, probe coverage, lookup results,
+  first available lane selection and clearing. `Probe` supplies the hash
+  tag and a bounded, surjective group traversal. The group scan checks
+  tags and keys. The certified table search checks full lanes and keys
+  over the whole permutation. It can visit groups beyond an empty stop.
+  `InsertProbe` distinguishes updates from fresh indices directly.
+  The model omits native SWAR instructions and mutable storage. The
+  public and physical representations have separate semantics. No
+  end-to-end refinement between them is claimed.
 
 ### Unmapped legacy declaration start lines
 
-One-based at `63434460a`. The test compares the complete sequence for
-each file. These include definitions supplied elsewhere in the project
-and proof work left open as well as representation gaps.
+The nine remaining starts in `lib/std/data` at `21e108a75` are asserted
+by `tests/full_data.rs`. All other named files have empty gap lists.
 
-**list.hthr** (172)
+| File | Line | Declaration |
+|---|---:|---|
+| list.hthr | 11 | List |
+| swiss_table.hthr | 953 | probe_advance_next |
+| swiss_table.hthr | 988 | swiss_find_slot_run_spec |
+| swiss_table.hthr | 1213 | swiss_probe_insert_run_spec |
+| swiss_table.hthr | 1425 | swiss_update_valid |
+| swiss_table.hthr | 1437 | swiss_insert_fresh_valid |
+| swiss_table.hthr | 1545 | swiss_commit_insert_spec |
+| swiss_table.hthr | 1609 | swiss_remove_present_valid |
+| swiss_table.hthr | 1660 | swiss_remove_spec |
 
-```text
-11 92 113 229 236 247 251 256 271 280 289 293 304 309
-316 318 322 336 351 360 369 381 398 411 420 430 440 450
-462 472 474 477 487 495 510 520 534 541 545 555 567 586
-600 611 618 620 645 651 658 665 685 692 702 709 720 727
-734 744 756 768 783 800 831 846 864 881 892 905 918 928
-951 958 972 979 989 1002 1014 1024 1044 1054 1065 1076 1089 1094
-1106 1133 1140 1150 1161 1175 1186 1197 1209 1220 1229 1246 1248 1252
-1271 1277 1281 1288 1292 1318 1328 1367 1375 1392 1395 1406 1416 1428
-1444 1446 1450 1461 1467 1471 1476 1488 1503 1517 1532 1538 1543 1548
-1563 1575 1586 1613 1629 1634 1648 1666 1670 1674 1689 1703 1717 1735
-1742 1752 1754 1765 1769 1775 1779 1786 1790 1794 1798 1804 1810 1818
-1824 1832 1864 1868 1881 1895 1914 1918 1926 1939 1954 1968 2043 2062
-2079 2096 2111 2125
-```
-
-**fintype_card.hthr** (8)
-
-```text
-29 34 39 46 52 59 66 96
-```
-
-**bitset.hthr** (28)
-
-```text
-32 42 46 57 68 79 89 100 120 124 137 142 152 164
-169 179 189 199 205 210 215 284 301 437 473 484 490 523
-```
-
-**ring_buffer.hthr** (12)
-
-```text
-33 40 43 46 54 74 79 116 128 139 148 160
-```
-
-**sorted_vec.hthr** (23)
-
-```text
-66 77 95 118 129 157 197 207 251 264 295 309 374 381
-389 398 407 417 478 489 493 498 505
-```
-
-**slot_map.hthr** (35)
-
-```text
-91 98 114 138 152 194 271 316 352 381 404 417 447 464
-469 526 532 551 567 584 592 596 633 643 649 663 691 710
-719 724 755 760 783 792 797
-```
-
-**swiss_table.hthr** (143)
-
-```text
-63 70 91 124 150 157 171 215 245 267 279 280 281 284
-290 296 302 327 333 339 349 354 359 378 379 383 384 385
-386 388 395 400 404 409 410 412 419 420 422 423 425 429
-433 437 441 443 452 456 463 500 507 514 523 527 532 549
-559 583 598 603 609 618 631 645 669 689 754 763 802 812
-837 843 855 867 883 890 924 953 972 988 1002 1025 1053 1083
-1101 1110 1115 1123 1201 1213 1228 1254 1272 1282 1291 1297 1304 1310
-1316 1328 1335 1339 1345 1369 1386 1393 1409 1425 1437 1491 1492 1494
-1506 1513 1517 1545 1585 1586 1588 1600 1609 1660 1689 1693 1705 1741
-1747 1778 1810 1835 1839 1847 1915 1925 1937 1948 1985 1996 2084 2122
-2250 2313 2335
-```
+The shared list type is defined below the list import graph. The first
+three Swiss gaps concern the concrete triangular probe and loop states.
+The remaining five require preservation of the full physical invariant
+and transport of all other bindings across writes. The insertion and
+removal result records specify those obligations. The next proof to
+tackle is the value-only update at 1425, where the key and control
+bytes stay fixed.
 
 ## Verification and release measurements
 
@@ -209,6 +166,20 @@ cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_data full_data_bench -- --ignored --exact --nocapture
 ```
 
+The ordinary suite checks 31 closed evaluations. New cases cover prefix
+zip, list equality after splitting and reassembly, position 64 in packed
+words, a tag collision followed by a key hit and a group miss. The wire
+image is 846,356 bytes. The ignored benchmark is separate.
+
+One release test run on the cloud worker measured a 3.26 s cold build,
+87.6 ms warm build, 194.7 ms edit to `fintype.complete_of` and 6.69 s
+independent wire replay. The module cache occupied 2,260,754 bytes.
+These are single observations taken while another suite was running.
+Build timings exclude verification. The entire release test took 292 s
+because it also verifies the project with both kernels after each edit.
+
+### Historical measurements at 351 mappings
+
 Medians of five samples after one warm-up on the cloud worker. Cold means
 an empty project cache. Warm uses the same sources and cache. The timed
 edit changes the proof of `fintype.complete_of`. Build timers exclude Rust
@@ -217,7 +188,7 @@ reads the wire image before timing `wire::replay` and reports its Linux
 VmHWM. The image is 250,564 bytes. Cold cache segments occupy 751,549
 bytes plus zero registry bytes.
 
-| Operation | HU median ns | Current median ns |
+| Operation | HU median ns | 351-port median ns |
 |---|---:|---:|
 | Cold build | 812,697,277 | 1,980,235,733 |
 | Warm build | 13,163,874 | 23,309,105 |
