@@ -1,7 +1,7 @@
 use heather_k1::{Decl, Node, wire};
 use std::{fs, process::Command};
 
-const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../elab-v2/tests/data.hthr");
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data.hthr");
 
 struct Temp(String);
 
@@ -293,4 +293,29 @@ fn wire_atomically_replaces_existing_output() {
     assert_eq!(fs::read_to_string(old).unwrap(), "previous output");
     run(&["replay", &out], true);
     assert_eq!(fs::read_dir(&p.0).unwrap().count(), 3);
+}
+
+#[test]
+fn wire_preserves_unused_universes_after_imported_block() {
+    let p = Project::new("universes");
+    p.put("base.hthr", "inductive Bit { Off, On } axiom a: Nat;");
+    let entry = p.put("app.hthr", "import base; axiom b.[u]: Nat; axiom c.[u,v]: Nat;");
+    let out = Temp::new("universes.k1");
+    run(&["check", &entry, "--wire-out", &out.0], true);
+    let decls = wire::decode(&fs::read(&out.0).unwrap()).unwrap();
+    assert!(matches!(decls.as_slice(), [
+        Decl::IndBlock(_),
+        Decl::Axiom { univ_params: 0, .. },
+        Decl::Axiom { univ_params: 1, .. },
+        Decl::Axiom { univ_params: 2, .. },
+    ]));
+    run(&["replay", "--arena", &out.0], true);
+}
+
+#[test]
+fn wave_four_replays_with_default_arena_fuel() {
+    let entry = concat!(env!("CARGO_MANIFEST_DIR"), "/../k1-corpus/wave4/entry.hthr");
+    let out = Temp::new("wave4.k1");
+    run(&["wire", entry, "-o", &out.0], true);
+    assert!(run(&["replay", "--arena", &out.0], true).contains("493 entries"));
 }

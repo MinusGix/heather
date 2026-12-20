@@ -2,6 +2,7 @@
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
 use files::diagnostic;
+use heather_elab_v2_arena::{Checked, Module};
 use heather_k1::{Env, Error, Kind, wire};
 use heather_syntax_v2::{self as syntax, Ast, Item};
 use std::{env, fs, io::{self, Write}, path::Path, process::ExitCode, time::Instant};
@@ -188,8 +189,11 @@ fn publish_wire(out: &Path, bytes: &[u8]) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "no available wire temporary file"))
 }
 
-fn write_wire(path: &str, out: &str, decls: &[heather_k1::Decl]) -> Result<(), String> {
-    let bytes = wire::encode(decls).map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
+fn write_wire(path: &str, out: &str, module: &Module, batch: &[Checked]) -> Result<(), String> {
+    // Both callers collect every callback from a fresh module, including imports.
+    let bytes = module.reference_batch(0, batch)
+        .and_then(|decls| wire::encode(&decls))
+        .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
     publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
     println!("wrote {out} ({} bytes)", bytes.len());
     Ok(())
@@ -206,7 +210,7 @@ fn check_project(
     if let Some(out) = out {
         check_output(out, files.iter().map(|file| file.path.as_path()))?;
     }
-    let mut module = heather_elab_v2::Module::default();
+    let mut module = Module::default();
     let mut decls = Vec::new();
     let mut axioms = Vec::new();
     let mut count = 0;
@@ -225,7 +229,7 @@ fn check_project(
         }).map_err(|e| diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message))?;
     }
     if let Some(out) = out {
-        write_wire(path, out, &decls)?;
+        write_wire(path, out, &module, &decls)?;
     }
     println!("{path}: checked {count} declarations in {} files ({:.2} ms)", files.len(), ms(start));
     if !axioms.is_empty() {
@@ -243,15 +247,14 @@ fn check(
 ) -> Result<(), String> {
     if let Some(out) = out {
         check_output(out, std::iter::once(Path::new(path)))?;
-        let mut decls = Vec::new();
-        heather_elab_v2::Module::default()
-            .extend_with(ast, |decl| decls.push(decl))
-            .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
-        write_wire(path, out, &decls)?;
-    } else {
-        heather_elab_v2::Module::default()
-            .extend(ast)
-            .map_err(|e| diagnostic(path, source, e.span, &e.message))?;
+    }
+    let mut module = Module::default();
+    let mut decls = Vec::new();
+    module.extend_with(ast, |decl| {
+        if out.is_some() { decls.push(decl) }
+    }).map_err(|e| diagnostic(path, source, e.span, &e.message))?;
+    if let Some(out) = out {
+        write_wire(path, out, &module, &decls)?;
     }
     println!(
         "{path}: checked {} declarations ({:.2} ms)",
@@ -275,7 +278,8 @@ fn check(
 fn replay(path: &str, limits: wire::Limits, arena: bool, start: Instant) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let (entries, axioms) = if arena {
-        k1_arena::replay(&bytes, limits)
+        // Share intermediate terms during conversion too. Wave 4 otherwise exhausts default fuel.
+        k1_arena::replay_with_interning(&bytes, limits, true)
     } else {
         wire::replay(&bytes, limits).map(|env| (env.len(), count_axioms(&env)))
     }

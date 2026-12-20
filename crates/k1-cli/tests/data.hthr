@@ -1,0 +1,63 @@
+fn add(n: Nat, m: Nat) -> Nat {
+    match n { 0 => m, Succ(k) => Succ(add(k, m)) }
+}
+theorem sum: add(2, 3) == 5 = Refl();
+
+theorem cong(implicit A: Sort, implicit B: Sort, f: A -> B,
+             implicit x: A, implicit y: A, p: x == y): f(x) == f(y) =
+    J(|z: A, q: x == z| f(x) == f(z), Refl(), p);
+
+theorem addZero(n: Nat): add(n, 0) == n {
+    match n {
+        Zero => Refl(),
+        Succ(_, ih) => cong(|n: Nat| Succ(n), ih),
+    }
+}
+
+inductive Bool { False, True }
+fn flip(b: Bool) -> Bool { match b { True => False, False => True } }
+theorem involution(b: Bool): flip(flip(b)) == b {
+    match b { False => Refl(), True => Refl() }
+}
+
+inductive Option(A: Sort) { None, Some(x: A) }
+fn get(implicit A: Sort, x: Option(A), d: A) -> A {
+    match x { None => d, Some(v) => v }
+}
+theorem getSome: get(Some(7), 0) == 7 = Refl();
+
+inductive List.[u](implicit A: Sort(u)): Sort(u) { Nil, Cons(x: A, xs: List(A)) }
+fn append.[u](implicit A: Sort(u), xs: List(A), ys: List(A)) -> List(A) {
+    match xs { List::Nil => ys, List::Cons(x, tail) => List::Cons(x, append(tail, ys)) }
+}
+fn length.[u](implicit A: Sort(u), xs: List(A)) -> Nat {
+    match xs { Nil => 0, Cons(_, _, ih) => Succ(ih) }
+}
+fn map.[u,v](implicit A: Sort(u), implicit B: Sort(v), f: A -> B, xs: List(A)) -> List(B) {
+    match xs { Nil => Nil, Cons(x, _, ih) => Cons(f(x), ih) }
+}
+fn sample -> List(Nat) { Cons(1, Cons(2, Nil)) }
+theorem mapLength: length(map(|n: Nat| Succ(n), sample)) == 2 = Refl();
+theorem appendLength: length(append(sample, sample)) == 4 = Refl();
+theorem appendNil(xs: List(Nat)): append(xs, Nil) == xs {
+    match xs {
+        Nil => Refl(),
+        Cons(x, _, ih) => cong(|ys: List(Nat)| Cons(x, ys), ih),
+    }
+}
+
+theorem lengthMap(f: Nat -> Nat, xs: List(Nat)):
+    length(map(f, xs)) == length(xs) {
+    match xs {
+        Nil => Refl(),
+        Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih),
+    }
+}
+
+theorem lengthAppend(xs: List(Nat), ys: List(Nat)):
+    length(append(xs, ys)) == add(length(xs), length(ys)) {
+    match xs {
+        Nil => Refl(),
+        Cons(_, _, ih) => cong(|n: Nat| Succ(n), ih),
+    }
+}
