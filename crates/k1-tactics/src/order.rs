@@ -137,9 +137,37 @@ impl NatOrder {
     /// Append only kernel-checked definitions. Le computes by cancelling
     /// successors, with 0 <= b reducing to Unit and S a <= 0 to Empty.
     pub fn install(env: &mut Env) -> Result<Self> {
+        Self::build(0)?.install_into(env)
+    }
+
+    // Validate the entire closed block before changing the caller's prefix.
+    fn install_into(self, env: &mut Env) -> Result<Self> {
+        let mut scratch = Env::default();
+        for d in &self.block {
+            scratch.add(d, FUEL)?;
+        }
+        self.verify(&scratch)?;
+        if env.is_empty() {
+            *env = scratch;
+            return Ok(self);
+        }
+
+        // Every constant in build refers to an earlier definition in this
+        // block. Translating all IDs preserves lookup and checking fuel.
+        // Build checks the exclusive end ID before the first append.
+        let base = u32::try_from(env.len()).map_err(|_| Error::Overflow)?;
+        let order = Self::build(base)?;
+        for d in &order.block {
+            env.add(d, FUEL).expect("validated NatOrder block with sufficient ID space");
+        }
+        Ok(order)
+    }
+
+    fn build(mut next: u32) -> Result<Self> {
         let mut block = vec![];
         let mut install = |d: Decl| -> Result<u32> {
-            let id = env.add(&d, FUEL)?.start;
+            let id = next;
+            next = next.checked_add(1).ok_or(Error::Overflow)?;
             block.push(d);
             Ok(id)
         };
@@ -292,7 +320,7 @@ impl NatOrder {
                 v(0),
             )?,
         )?)?);
-        let order = Self {
+        Ok(Self {
             add,
             mul,
             le,
@@ -305,8 +333,32 @@ impl NatOrder {
             add_succ,
             absurd,
             block,
-        };
-        order.verify(env)?;
-        Ok(order)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_checks_the_exclusive_end_id() {
+        let count = NatOrder::build(0).unwrap().block.len() as u32;
+        assert!(NatOrder::build(u32::MAX - count).is_ok());
+        assert!(matches!(NatOrder::build(u32::MAX - count + 1), Err(Error::Overflow)));
+    }
+
+    #[test]
+    fn invalid_last_definition_leaves_prefix_unchanged() {
+        let mut env = Env::default();
+        env.add(&def(&[], n(), z(), true), FUEL).unwrap();
+        let mut order = NatOrder::build(0).unwrap();
+        *order.block.last_mut().unwrap() = def(&[], n(), n(), true);
+        assert!(matches!(order.install_into(&mut env), Err(Error::Mismatch)));
+        assert_eq!(env.len(), 1);
+        assert!(matches!(&env.decl(0).unwrap().kind, Kind::Def(body) if body == &z()));
+        let installed = NatOrder::install(&mut env).unwrap();
+        assert_eq!(installed.add, 1);
+        installed.verify(&env).unwrap();
     }
 }

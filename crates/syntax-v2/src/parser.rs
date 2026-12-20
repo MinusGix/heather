@@ -662,6 +662,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         false
     }
 
+    // After (x: T), a second group must introduce typed parameters
+    // to continue a proof binder. Otherwise it is a call argument list.
+    fn typed_binder_group(&self) -> bool {
+        let mut tokens = self.ast.tokens[self.pos.0 as usize + 1..].iter().peekable();
+        tokens.next_if(|t| matches!(t.kind, LBrace | Implicit | Mut));
+        tokens.find(|t| !matches!(t.kind, Ident | Inst | Hole | Comma))
+            .is_some_and(|t| t.kind == Colon)
+    }
+
     fn proof_binders(&self) -> bool {
         match self.ast[TokId(self.pos.0+1)].kind {
             Turnstile => true,
@@ -744,12 +753,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let span = self.bump().span;
                     if self.binder_start(0) {
                         // A single x : T is also an ascription before a
-                        // projection, infix operator or closing delimiter.
+                        // call, projection, infix operator or closing delimiter.
                         let colon = self.ast[TokId(self.pos.0+1)].span;
                         let mut params = Vec::new();
                         self.param_list(RParen, false, &mut params)?;
                         if let [param] = params.as_slice()
                             && (infix(self.kind()).is_some() && self.kind() != Arrow
+                                || self.kind() == LParen && !self.typed_binder_group()
                                 || matches!(self.kind(), Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
                         {
                             let name = param.kind.name;

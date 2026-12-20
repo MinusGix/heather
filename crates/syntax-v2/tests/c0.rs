@@ -55,3 +55,29 @@ fn nested_constructors_use_the_pratt_stack() {
     let src = format!("axiom a: {}p{};", "⟨x, ".repeat(512), "⟩".repeat(512));
     assert_eq!(canonical(&src).matches("AnonCtor(").count(), 512);
 }
+
+#[test]
+fn theorem_proof_delimiters_pass_format_check() {
+    for source in [
+        "theorem t(p: T): T = (p: T);\n",
+        "theorem t: T {\n    p\n}\n",
+    ] {
+        // fmt --check requires exact file equality, including the final newline.
+        assert_eq!(canonical(source), source);
+    }
+    assert_eq!(canonical("theorem t: T { p }"), "theorem t: T {\n    p\n}\n");
+}
+
+#[test]
+fn callable_ascriptions_and_proof_binders() {
+    let out = canonical("fn f -> Nat { (g: Nat → Nat)(0) }");
+    assert!(out.contains("(g: Nat -> Nat)(0)"));
+    canonical("fn f -> Nat { (g: T)(x, y) }");
+    canonical("fn f -> Nat { (g: T)({ x }) }");
+    canonical("theorem t: T { (h: P) (inst k: Q) ⊢ h }");
+    assert!(canonical("theorem t: T { (h: P) ⊢ h }").contains("|h: P| h"));
+    assert!(canonical("theorem t: T { (h: P) (k: Q) ⊢ h }").contains("|h: P, k: Q| h"));
+    for bad in ["(g: T)(,)", "(h: P) (k: Q)", "(h: P) ⊢", "(g, h: T)(0)"] {
+        assert!(parse_decl(&format!("fn f -> T {{ {bad} }}")).is_err(), "{bad}");
+    }
+}

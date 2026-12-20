@@ -118,7 +118,9 @@ impl Printer<'_> {
             }
             Theorem(h, ty, proof) => {
                 self.header("theorem ", h); self.annotation(Some(*ty));
-                if matches!(self.ast[*proof].kind, Expr::Block(..)) {
+                if matches!(self.ast[*proof].kind, Expr::Block(..))
+                    && self.ascription(*proof).is_none()
+                {
                     self.text(" "); self.expr(*proof);
                 } else { self.text(" = "); self.expr(*proof); self.text(";"); }
             }
@@ -193,6 +195,14 @@ impl Printer<'_> {
             }
         }
         self.text(";");
+    }
+
+    // The parser reserves the colon name for the scoped let in (e : T).
+    fn ascription(&self, id: ExprId) -> Option<(ExprId, ExprId)> {
+        let Expr::Block(stmts, Some(_)) = &self.ast[id].kind else { return None };
+        let [stmt] = stmts.as_slice() else { return None };
+        let Stmt::Bind { name, ty: Some(ty), value, .. } = self.ast[*stmt].kind else { return None };
+        (self.ast[name.kind] == ":").then_some((value, ty))
     }
 
     // Group nodes already record every precedence override. Mirror the parser's
@@ -288,11 +298,7 @@ impl Printer<'_> {
                         p.text(" => "); p.expr(a.kind.body); p.text(",");
                     });
                 }
-                // Restore the ascription from its scoped typed let.
-                Block(stmts, Some(_)) if let [stmt] = stmts.as_slice()
-                    && let Stmt::Bind { name, ty: Some(ty), value, .. } = self.ast[*stmt].kind
-                    && self.ast[name.kind] == ":" =>
-                {
+                Block(..) if let Some((value, ty)) = self.ascription(id) => {
                     todo.extend([S("("), E(value), S(": "), E(ty), S(")")]);
                 }
                 Block(stmts, tail) => self.braces(|p| {
