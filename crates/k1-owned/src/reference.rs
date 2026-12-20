@@ -1,4 +1,4 @@
-//! Closed, replayable source definitions for the three supported exports.
+//! Closed, replayable source definitions for the supported exports.
 use super::{OwnedIr, Param, Premise};
 use heather_k1::{
     CtorDecl, Decl, Env, Expr, FieldDecl::*, IndBlock, IndDecl, LevelExpr as L, Node::*, wire,
@@ -14,8 +14,19 @@ pub enum Kernel {
     Sum,
     CountZero,
     FindZero,
+    FillU64,
+    AddInplace,
+    CopySlice,
+    ReverseInplace,
 }
-pub const ALL: [Kernel; 3] = [Kernel::Sum, Kernel::CountZero, Kernel::FindZero];
+pub const MUTABLE: [Kernel; 4] = [
+    Kernel::FillU64, Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace,
+];
+pub const ALL: [Kernel; 7] = [
+    Kernel::Sum, Kernel::CountZero, Kernel::FindZero, Kernel::FillU64,
+    Kernel::AddInplace, Kernel::CopySlice, Kernel::ReverseInplace,
+];
+pub const SCALAR: [Kernel; 3] = [Kernel::Sum, Kernel::CountZero, Kernel::FindZero];
 fn c(i: u32) -> Expr {
     Const(i, vec![]).expr()
 }
@@ -39,6 +50,48 @@ fn nil() -> Expr {
 }
 fn input(xs: &[u64]) -> Expr {
     xs.iter().rev().fold(nil(), |t, &x| cons(x, t))
+}
+fn scalar(k: Kernel) -> Expr {
+    // List fold arm locals: ih, tail, head. Inside the Nat step two
+    // further binders are in scope (Nat induction result and predecessor).
+    let (base, zero, step) = match k {
+        Kernel::Sum => (v(0), v(0), Succ(v(0)).expr()),
+        Kernel::CountZero => (Zero.expr(), Succ(v(0)).expr(), v(2)),
+        Kernel::FindZero => (Zero.expr(), Zero.expr(), Succ(v(2)).expr()),
+        _ => unreachable!(),
+    };
+    let arm = ElimNat(fun(Nat.expr()), zero, fun(fun(step)), v(2)).expr();
+    let fold = Const(3, vec![L::zero()]).expr().apps([
+        Nat.expr(),
+        lam(list(), Nat.expr()),
+        base,
+        fun(lam(list(), fun(arm))),
+        v(u32::from(k == Kernel::Sum)),
+    ]);
+    lam(list(), if k == Kernel::Sum { fun(fold) } else { fold })
+}
+
+// Each transform returns the complete new destination as a pure List Nat.
+fn transform(k: Kernel) -> Expr {
+    let fold = Const(3, vec![L::zero()]).expr().app(Nat.expr());
+    let prepend = |x, xs| c(2).apps([Nat.expr(), x, xs]);
+    match k {
+        Kernel::CopySlice => lam(list(), lam(list(), v(0))),
+        Kernel::FillU64 | Kernel::AddInplace => {
+            // xs, scalar, head, tail, ih. Iterate over the scalar for addition.
+            let x = if k == Kernel::FillU64 { v(3) } else { add(v(2), v(3)) };
+            let step = fun(lam(list(), lam(list(), prepend(x, v(0)))));
+            lam(list(), fun(fold.apps([lam(list(), list()), nil(), step, v(1)])))
+        }
+        Kernel::ReverseInplace => {
+            // fold xs acc = reverse(xs) ++ acc
+            let ty = pi(list(), list());
+            let step = fun(lam(list(), lam(ty.clone(),
+                lam(list(), v(1).app(prepend(v(3), v(0)))))));
+            lam(list(), fold.apps([lam(list(), ty), lam(list(), v(0)), step, v(0), nil()]))
+        }
+        _ => unreachable!(),
+    }
 }
 fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
     let ctor = |fields| CtorDecl {
@@ -64,22 +117,7 @@ fn source(k: Kernel) -> (Env, Expr, Vec<u8>) {
             ],
         }],
     });
-    // List fold arm locals: ih, tail, head. Inside the Nat step two
-    // further binders are in scope (Nat induction result and predecessor).
-    let (base, zero, step) = match k {
-        Kernel::Sum => (v(0), v(0), Succ(v(0)).expr()),
-        Kernel::CountZero => (Zero.expr(), Succ(v(0)).expr(), v(2)),
-        Kernel::FindZero => (Zero.expr(), Zero.expr(), Succ(v(2)).expr()),
-    };
-    let arm = ElimNat(fun(Nat.expr()), zero, fun(fun(step)), v(2)).expr();
-    let fold = Const(3, vec![L::zero()]).expr().apps([
-        Nat.expr(),
-        lam(list(), Nat.expr()),
-        base,
-        fun(lam(list(), fun(arm))),
-        v(u32::from(k == Kernel::Sum)),
-    ]);
-    let body = lam(list(), if k == Kernel::Sum { fun(fold) } else { fold });
+    let body = if MUTABLE.contains(&k) { transform(k) } else { scalar(k) };
     let mut env = Env::default();
     env.add(&data, 1000000).unwrap();
     let def = Decl::Def {
@@ -106,6 +144,10 @@ impl Kernel {
             Self::Sum => "sum",
             Self::CountZero => "count_zero",
             Self::FindZero => "find_zero",
+            Self::FillU64 => "fill_u64",
+            Self::AddInplace => "add_inplace",
+            Self::CopySlice => "copy_slice",
+            Self::ReverseInplace => "reverse_inplace",
         }
     }
     pub fn ir(self) -> OwnedIr {
@@ -119,7 +161,34 @@ impl Kernel {
             body: vec![],
             result: Acc,
         };
+        if MUTABLE.contains(&self) {
+            ir.params[0] = Param::Exclusive;
+            ir.result = Len(0);
+        }
+        let bound = Some(Witness::LoopBound);
+        let write = |e| Write(0, Index::Loop, bound, e);
         let step = match self {
+            Self::FillU64 | Self::AddInplace => {
+                ir.params.push(Param::Word);
+                write(if self == Self::FillU64 {
+                    Arg(1)
+                } else {
+                    Add(Box::new(read), Box::new(Arg(1)))
+                })
+            }
+            Self::CopySlice => {
+                ir.params.push(Param::Shared);
+                ir.proofs.push(Premise::SameLength(0, 1));
+                write(Read(1, Index::Loop, Some(Witness::Proof(0))))
+            }
+            Self::ReverseInplace => {
+                ir.body.push(FirstHalf(0, vec![
+                    Set(read),
+                    write(Read(0, Index::Mirror, bound)),
+                    Write(0, Index::Mirror, bound, Acc),
+                ]));
+                return ir;
+            }
             Self::Sum => {
                 ir.params.push(Param::Word);
                 ir.proofs.push(Premise::SumFits { slice: 0, seed: 1 });
@@ -141,12 +210,15 @@ impl Kernel {
     }
     fn application(self, xs: Expr, seed: u64) -> (Env, Expr) {
         let (env, f, _) = source(self);
-        let mut e = f.app(xs);
-        if self == Self::Sum {
+        let mut e = f.app(xs.clone());
+        if self == Self::CopySlice {
+            e = e.app(xs)
+        } else if matches!(self, Self::Sum | Self::FillU64 | Self::AddInplace) {
             e = e.app(NatLit(seed).expr())
         }
         (env, e)
     }
+    /// Copy uses xs as both input lists. Use transform_words for distinct values.
     /// For short literal inputs. Large Nat iteration is subject to evaluator fuel.
     pub fn literal(self, xs: &[u64], seed: u64) -> Result<Program, cg::Error> {
         let (env, e) = self.application(input(xs), seed);
@@ -156,7 +228,35 @@ impl Kernel {
     /// Return a wider natural so callers can independently check both
     /// overflow and reduction modulo 2^64. Cap unary expansion.
     pub fn reduce(self, xs: &[u64], seed: u64) -> heather_k1::Result<u128> {
-        let (env, mut e) = self.application(input(xs), seed);
+        let (env, e) = self.application(input(xs), seed);
+        Self::wide(&env, e)
+    }
+    /// Small input oracle. Project mathematical Nat results to words only
+    /// after reduction so a carry out of MAX is observable.
+    pub fn transform_words(self, xs: &[u64], scalar: u64, src: &[u64]) -> heather_k1::Result<Vec<u64>> {
+        let (env, f, _) = source(self);
+        let dst = f.app(input(xs));
+        let mut e = match self {
+            Self::CopySlice if src.len() == xs.len() => dst.app(input(src)),
+            Self::FillU64 | Self::AddInplace => dst.app(NatLit(scalar).expr()),
+            Self::ReverseInplace => dst,
+            _ => return Err(heather_k1::Error::Mismatch),
+        };
+        let mut out = vec![];
+        loop {
+            let term = env.whnf(0, &e, 1000000)?;
+            let (head, args) = term.spine();
+            match (&**head, args.as_slice()) {
+                (Const(1, _), [_]) if out.len() == xs.len() => return Ok(out),
+                (Const(2, _), [_, x, tail]) if out.len() < xs.len() => {
+                    out.push(Self::wide(&env, x.clone())? as u64);
+                    e = tail.clone();
+                }
+                _ => return Err(heather_k1::Error::Mismatch),
+            }
+        }
+    }
+    fn wide(env: &Env, mut e: Expr) -> heather_k1::Result<u128> {
         for n in 0..100_000u128 {
             match &*env.whnf(0, &e, 1000000)? {
                 Zero => return Ok(n),
@@ -177,7 +277,14 @@ impl Kernel {
             NatLit((n - 1) as u64).expr(),
         )
         .expr();
-        let (env, e) = self.application(xs, 0);
+        let (env, e) = if self == Self::CopySlice {
+            let (env, f, _) = source(self);
+            let dst = ElimNat(fun(list()), nil(), fun(lam(list(), cons(0, v(0)))),
+                NatLit(n as u64).expr()).expr();
+            (env, f.apps([dst, xs]))
+        } else {
+            self.application(xs, u64::from(MUTABLE.contains(&self)))
+        };
         cg::erase(&env, &e).unwrap()
     }
     pub fn boxed(self) -> C99Module {
@@ -202,6 +309,10 @@ pub struct CompileCert {
     pub kernel: Kernel,
     pub symbol: String,
     pub params: Vec<AbiType>,
+    /// Ordered ownership modes, including the in-place destination at 0
+    /// for list-valued sources. Native exports return its length.
+    pub loans: Vec<Param>,
+    pub source_result: AbiType,
     pub result: AbiType,
     pub declaration_hash: u64,
     pub declaration_wire: Vec<u8>,
@@ -222,6 +333,7 @@ pub struct SumEvidence {
 pub const FLAGS: &[&str] = &[
     "-std=c99",
     "-O2",
+    "-falign-functions=64",
     "-ffreestanding",
     "-fno-builtin",
     "-Wall",
@@ -235,7 +347,8 @@ impl Kernel {
         let (env, f, bytes) = source(self);
         let (params, result) = cg::infer_c_abi(&env, &f).map_err(|e| format!("{e:?}"))?;
         let ir = self.ir();
-        if params != ir.params.iter().map(|p| p.abi()).collect::<Vec<_>>() || result != AbiType::U64
+        let expected = if MUTABLE.contains(&self) { AbiType::U64Slice } else { AbiType::U64 };
+        if params != ir.params.iter().map(|p| p.abi()).collect::<Vec<_>>() || result != expected
         {
             return Err("K1 signature mismatch".into());
         }
@@ -288,7 +401,9 @@ impl Kernel {
                 }),
                 symbol: ir.symbol,
                 params,
-                result,
+                loans: ir.params,
+                source_result: result,
+                result: AbiType::U64,
                 declaration_hash,
                 declaration_wire: bytes,
                 erased: ir.proofs,

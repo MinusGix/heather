@@ -5,8 +5,9 @@
 #include "owned.h"
 #include "boxed.h"
 PROTOTYPE;
-static Slot slots[16384*16];
-static uint64_t x[16384];
+static Slot slots[16384*64];
+static uint64_t x[16384], input[16384], src[16384];
+#define IS_KERNEL 1
 static double now(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t)) abort();
@@ -17,21 +18,43 @@ int main(int argc, char **argv) {
     size_t n = strtoul(argv[1], NULL, 10);
     uint64_t expected = strtoull(argv[2], NULL, 10);
     if (!n || n > 16384) return 1;
-    for (size_t i = 0; i + 1 < n; ++i) x[i] = 1;
+    for (size_t i = 0; i < n; ++i) {
+        src[i] = i + 1 < n;
+#if IS_copy_slice
+        input[i] = 0;
+#else
+        input[i] = src[i];
+#endif
+    }
     double samples[3][5];
     for (int round = 0; round < 5; ++round) {
       for (int k = 0; k < 3; ++k) {
         int mode = (k + round) % 3;
         size_t reps = (mode ? 33554432 : 262144) / n;
+        for (size_t i = 0; i < n; ++i) x[i] = input[i];
         double start = 0;
         for (size_t j = 0; j <= reps; ++j) {
             if (j == 1) start = now();
             Arena a = {slots, sizeof slots / sizeof *slots, OK};
-            uint64_t y = mode == 0 ? boxed_KERNEL(&a,x,n SEED) :
-                         mode == 1 ? owned_KERNEL(x,n SEED) : hand(x,n SEED);
+            uint64_t y = mode == 0 ? boxed_KERNEL(&a,input,n EXTRA OUTPUT) :
+                         mode == 1 ? owned_KERNEL(x,n EXTRA) : hand(x,n EXTRA);
             if (a.fault || y != expected) return 2;
         }
         samples[mode][round] = (now() - start) / reps;
+        size_t calls = mode ? reps + 1 : 1;
+        for (size_t i = 0; i < n; ++i) {
+            uint64_t want = input[i];
+#if IS_fill_u64
+            want = 1;
+#elif IS_add_inplace
+            want += calls;
+#elif IS_copy_slice
+            want = src[i];
+#elif IS_reverse_inplace
+            if (calls % 2) want = input[n-1-i];
+#endif
+            if (x[i] != want || src[i] != (i+1<n)) return 3;
+        }
       }
     }
     for (int mode = 0; mode < 3; ++mode) {
