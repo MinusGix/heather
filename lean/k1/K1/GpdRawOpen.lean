@@ -545,7 +545,7 @@ theorem loop_no_slot_chain {f} (h : HasType bare loops.raw f kGoal) : ¬ SlotCha
 theorem loop_no_slot_branch {m b} (h : HasType bare loops.raw (.J m b (.Var 0)) kGoal) :
     ¬ path b := fun p => loop_no_slot_chain h (.slot (.finish p))
 
-private theorem directTest {S T} (c : TypeMatch bare loops.raw S T)
+theorem directTest {S T} (c : TypeMatch bare loops.raw S T)
     (d : LoopTest T) : LoopTest S := by
   rcases c with rfl|⟨_,c⟩
   · exact d
@@ -606,15 +606,42 @@ private theorem natFrozen {p} (w : Frozen (erase oneLoop) p) :
   | inner _ ih => exact .inner ih
   | target _ ih => exact .target ih
 
-/-- A frozen natural can be replaced by a fresh neutral in the motive.
-Specializing the fresh slot to zero keeps the test on the base case. -/
-theorem natBranch {T m b s p} (h : HasType bare loops.raw (.ElimNat m b s p) T)
-    (d : LoopTest T) (w : Frozen (erase oneLoop) p) :
-    HasType bare loops.raw b (.App m .Zero) ∧ LoopTest (.App m .Zero) := by
+/-- Only a semantic successor can prevent descent to the base case. -/
+def LoopSuccessor (p : Expr) := ∃ i, Number (inst natLoop p) (.next i)
+
+private theorem natBase {m p v T}
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (c : TypeMatch bare loops.raw (.App m p) T) (d : LoopTest T)
+    (u : Number (inst natLoop p) .unknown ∨ Number (inst natLoop p) .base) :
+    LoopTest (.App m .Zero) := by
+  obtain ⟨_,_,dc,mark⟩ := directTest c d
+  have useM {x y} (r : numbers x y) :=
+    (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
+      ⟨_,.nat,.nat,r⟩)
+  rcases u with u|u
+  · let M := inst natLoop m
+    have eq := useM (x := inst natLoop p) (y := .Var (M.looseBvars + 1))
+      ⟨_,u,.dark .var⟩
+    have base := useM (x := .Zero) (y := .Zero) ⟨_,.zero,.zero⟩
+    rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+    rw [Raw.inst_fresh] at base
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+    obtain ⟨_,db,_⟩ := universe_iff.mp base
+    change Decodes _ (.App M (inst natLoop p)) _ at dc
+    cases unique dc dl
+    exact ⟨_,_,db,freshMarked dr mark db⟩
+  · have eq := useM (x := inst natLoop p) (y := .Zero) ⟨_,u,.zero⟩
+    rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+    cases unique dc dl
+    exact ⟨_,_,dr,mark⟩
+
+theorem testedNat {T m b s p} (h : HasType bare loops.raw (.ElimNat m b s p) T)
+    (d : LoopTest T) : LoopSuccessor p ∨
+    (HasType bare loops.raw b (.App m .Zero) ∧ LoopTest (.App m .Zero)) := by
   obtain ⟨_,t,c⟩ := h.invert
   cases t with
   | elimNat mt bt _ pt =>
-    obtain ⟨_,_,dc,mark⟩ := directTest c d
     obtain ⟨_,q⟩ := fundamental pt 1
     obtain ⟨_,a,_,z⟩ := q natFits
     change Decodes _ .Nat _ at a
@@ -622,28 +649,26 @@ theorem natBranch {T m b s p} (h : HasType bare loops.raw (.ElimNat m b s p) T)
     | dark l => cases l
     | step l => cases l
     | nat =>
-      obtain ⟨_,l,_⟩ := z
-      have u : Number (inst natLoop p) .unknown := by
-        have fr := natFrozen w
-        generalize inst natLoop p = x at fr l ⊢
-        cases l with
-        | dark e => exact .dark e
-        | step e => exact (fr.stuck _ e).elim
-        | _ => cases fr
-      have useM {x y} (r : numbers x y) :=
-        (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
-          ⟨_,.nat,.nat,r⟩)
-      let M := inst natLoop m
-      have eq := useM (x := inst natLoop p) (y := .Var (M.looseBvars + 1))
-        ⟨_,u,.dark .var⟩
-      have base := useM (x := .Zero) (y := .Zero) ⟨_,.zero,.zero⟩
-      rw [Raw.inst_fresh,Raw.inst_fresh] at eq
-      rw [Raw.inst_fresh] at base
-      obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
-      obtain ⟨_,db,_⟩ := universe_iff.mp base
-      change Decodes _ (.App M (inst natLoop p)) _ at dc
-      cases unique dc dl
-      exact ⟨bt,_,_,db,freshMarked dr mark db⟩
+      obtain ⟨i,l,_⟩ := z
+      cases i with
+      | base => exact .inr ⟨bt,natBase mt c d (.inr l)⟩
+      | unknown => exact .inr ⟨bt,natBase mt c d (.inl l)⟩
+      | next => exact .inl ⟨_,l⟩
+
+/-- A frozen natural can be replaced by a fresh neutral in the motive.
+Specializing the fresh slot to zero keeps the test on the base case. -/
+theorem natBranch {T m b s p} (h : HasType bare loops.raw (.ElimNat m b s p) T)
+    (d : LoopTest T) (w : Frozen (erase oneLoop) p) :
+    HasType bare loops.raw b (.App m .Zero) ∧ LoopTest (.App m .Zero) := by
+  rcases testedNat h d with ⟨i,l⟩|out
+  · have fr := natFrozen w
+    generalize inst natLoop p = x at fr l
+    generalize eq : Num.next i = n at l
+    cases l with
+    | dark => contradiction
+    | step e => exact (fr.stuck _ e).elim
+    | _ => cases fr
+  · exact out
 
 /-- The input identity admits reflexivity in the same open interpretation
 used by LoopTest. This condition allows converted, distinct endpoints. -/
@@ -655,13 +680,20 @@ private theorem frozenNoVar {p} (fr : Frozen (erase oneLoop) p) : NoVar p := by
   cases whnf_unique (.done fr.stuck) w
   cases fr
 
-theorem pathBranch {A x y H m p v T}
+/-- The open path computes to a nonvariable head. -/
+def LoopNonVar (p : Expr) := NoVar (inst natLoop p)
+
+/-- A reflexive result always permits descent. For neutral results,
+the fresh-path argument needs related endpoints and no variable head. -/
+private theorem testedJ {A x y H m p v T}
     (pt : HasType bare loops.raw p (.Id A x y))
     (j : JScope loops.raw A x H)
     (mt : HasType bare H (fresh (fresh m)) (.Sort v))
     (c : TypeMatch bare loops.raw (.App (.App m y) p) T)
-    (d : LoopTest T) (w : Frozen (erase oneLoop) p) (rel : LoopRelated A x y) :
-    LoopTest (.App (.App m x) (.Refl A x)) := by
+    (d : LoopTest T) :
+    LoopTest (.App (.App m x) (.Refl A x)) ∨
+    (Neutral (inst natLoop p) ∧ (LoopNonVar p → LoopRelated A x y →
+      LoopTest (.App (.App m x) (.Refl A x)))) := by
   obtain ⟨_,_,dc,mark⟩ := directTest c d
   obtain ⟨n,t⟩ := fundamental pt 1
   obtain ⟨_,a,_,z⟩ := t natFits
@@ -670,16 +702,15 @@ theorem pathBranch {A x y H m p v T}
   | dark l => cases l
   | step l => cases l
   | id da xx yy =>
+    rcases z with ⟨_,l,_⟩|⟨np,_⟩
+    · obtain ⟨_,db,de⟩ := universe_iff.mp (motiveJ (p := p) (y := y) j (fundamental mt)
+        natFits (t natFits) l)
+      cases unique dc de
+      exact .inl ⟨_,_,db,mark⟩
+    refine .inr ⟨np,?_⟩
+    intro nv rel
     obtain ⟨_,_,e,xy⟩ := rel
     cases unique da e
-    have fr := natFrozen w
-    have np : Neutral (inst natLoop p) := by
-      rcases z with ⟨_,⟨_,_,r⟩,_⟩|r
-      · have bad := whnf_unique (.done fr.stuck) r
-        rw [bad] at fr
-        cases fr
-      · exact r.1
-    have nv := frozenNoVar fr
     let M := Expr.App (inst natLoop m) (inst natLoop x)
     let i := M.looseBvars + 1
     let q := Expr.J .Nat (.Refl .Nat .Zero) (.Var i)
@@ -707,6 +738,17 @@ theorem pathBranch {A x y H m p v T}
     change Decodes _ (.App (inst ρ M) (.J .Nat (.Refl .Nat .Zero) (inst ρ (.Var i)))) _
     rw [same,Raw.inst_var,show ρ i = .Refl .Nat .Zero by simp [ρ]]
     exact de
+
+theorem pathBranch {A x y H m p v T}
+    (pt : HasType bare loops.raw p (.Id A x y))
+    (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (c : TypeMatch bare loops.raw (.App (.App m y) p) T)
+    (d : LoopTest T) (w : Frozen (erase oneLoop) p) (rel : LoopRelated A x y) :
+    LoopTest (.App (.App m x) (.Refl A x)) := by
+  rcases testedJ pt j mt c d with t|⟨_,k⟩
+  · exact t
+  · exact k (frozenNoVar (natFrozen w)) rel
 
 private theorem rawTrace {t z n R} (w : Whnf bare t z) (d : Raw.Decodes n t R) :
     Raw.Decodes n z R := by
@@ -770,5 +812,82 @@ theorem testedHead {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
   | path _ ih => intro a; cases a; exact .j (ih ‹_›)
   | target _ ih => intro a; cases a; exact .nat (ih ‹_›)
   | packed | inner => intro a; cases a
+
+private theorem matchCode {S T n R} (c : TypeMatch bare loops.raw S T)
+    (d : Decodes n (inst natLoop S) R) : ∃ k, Decodes k (inst natLoop T) R := by
+  rcases c with rfl|⟨_,c⟩
+  · exact ⟨_,d⟩
+  obtain ⟨_,a,b⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
+  cases unique d a
+  exact ⟨_,b⟩
+
+/-- Both projections survive conversion of the pair annotation. For the
+second projection we must also change the index of the dependent fiber. -/
+theorem pairTests {P a b A B}
+    (h : HasType bare loops.raw (.Pair P a b) (.Sigma A B)) :
+    (LoopTest A → ∃ U, HasType bare loops.raw a U ∧ LoopTest U) ∧
+    (LoopTest (B.subst [.Fst (.Pair P a b)]) →
+      ∃ U, HasType bare loops.raw b U ∧ LoopTest U) := by
+  obtain ⟨_,t,c⟩ := h.invert
+  cases t with
+  | @pair _ _ level C E _ _ _ conv ha hb =>
+    obtain ⟨_,dp,ds⟩ := universe_iff.mp ((fundamentalConv conv).agree natFits)
+    obtain ⟨k,dt⟩ := matchCode c dp
+    change Decodes _ (.Sigma (inst natLoop C) (inst natLoop E 1)) _ at ds
+    change Decodes k (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at dt
+    cases ds with
+    | dark l => cases l
+    | step l => cases l
+    | sigma d i e =>
+      generalize eq : pairTree _ _ = R at dt
+      cases dt with
+      | dark l => cases l
+      | step l => cases l
+      | sigma d' i' _ =>
+        cases domain eq
+        constructor
+        · rintro ⟨_,_,w,m⟩
+          cases unique d' w
+          exact ⟨_,ha,_,_,d,m⟩
+        · rintro ⟨_,_,w,m⟩
+          obtain ⟨_,u⟩ := fundamental ha 1
+          obtain ⟨_,v,_,r⟩ := u natFits
+          cases unique d v
+          let x := Expr.Fst (inst natLoop (.Pair P a b))
+          have xa := ((stable d).step (x := x) .fst).mpr r
+          have xx := (stable d).leftSelf xa
+          rw [Raw.inst_subst, ← Raw.inst_body] at w
+          cases unique (i' x xx) w
+          refine ⟨_,hb,rank level,_,?_,m⟩
+          rw [Raw.inst_subst, ← Raw.inst_body, ← fiber eq xx, e _ _ xa]
+          exact i _ r
+
+/-- A tested elimination cannot return a squash or an empty type,
+even when its principal argument takes ordinary steps. -/
+theorem noTestSquash {A} (d : LoopTest (.Squash A)) : False := by
+  obtain ⟨_,_,dc,m⟩ := d
+  obtain ⟨_,_,_,_,_,_,w,_⟩ := heads m dc
+  cases w with | more s => cases s
+
+theorem noTestEmpty {u} (d : LoopTest (.Empty u)) : False := by
+  obtain ⟨_,_,dc,m⟩ := d
+  obtain ⟨_,_,_,_,_,_,w,_⟩ := heads m dc
+  cases w with | more s => cases s
+
+/-- In a residual J the path is neutral. A nonvariable head forces
+unrelated endpoints. -/
+def LoopStuck (A x y p : Expr) :=
+  Neutral (inst natLoop p) ∧ (LoopNonVar p → ¬ LoopRelated A x y)
+
+theorem jCases {A x y H m p v T}
+    (pt : HasType bare loops.raw p (.Id A x y))
+    (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (c : TypeMatch bare loops.raw (.App (.App m y) p) T)
+    (d : LoopTest T) (no : ¬ LoopTest (.App (.App m x) (.Refl A x))) :
+    LoopStuck A x y p := by
+  rcases testedJ pt j mt c d with t|⟨n,k⟩
+  · exact (no t).elim
+  · exact ⟨n,fun nv r => no (k nv r)⟩
 
 end K1.GpdRaw
