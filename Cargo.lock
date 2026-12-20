@@ -271,6 +271,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "heather-k1-owned"
+version = "0.0.1"
+dependencies = [
+ "heather-k1",
+ "heather-k1-codegen",
+]
+
+[[package]]
 name = "heather-k1-store"
 version = "0.0.1"
 
