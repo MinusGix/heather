@@ -29,8 +29,8 @@ fn exercise() {
     let counts = [
         ("level", 44, 5),
         ("expr", 9, 0),
-        ("check", 70, 0),
-        ("decoder", 54, 2),
+        ("check", 72, 0),
+        ("decoder", 52, 2),
         ("examples", 31, 18),
     ];
     assert_eq!(sources.len(), counts.len());
@@ -81,6 +81,8 @@ fn exercise() {
         module: &module,
         verdicts: [0, 0],
     };
+    reader.signature_depth();
+    reader.budgets();
     reader.literals();
     // Frozen via wire::encode(&decls) at e2f3b3946, before adding tag 28
     // support. Also replay the current checker, including its new evaluator.
@@ -129,7 +131,7 @@ fn exercise() {
     reader.wire_sort();
     reader.extended();
     reader.files();
-    assert_eq!(reader.verdicts, [89, 61]); // rejected, accepted
+    assert_eq!(reader.verdicts, [92, 63]); // rejected, accepted
 }
 
 // Read the actual quoted inputs from the checked theorem statements.
@@ -283,7 +285,9 @@ impl Reader<'_> {
         let (lhs, rhs) = self.equation("wire_sort");
         let (fun, args) = spine(lhs);
         assert_eq!(fun, self.id("node"));
-        let mut list = args[1];
+        let (cursor, input) = spine(args[1]);
+        assert_eq!(cursor, self.id("Input"));
+        let mut list = input[0];
         let mut record = Vec::new();
         loop {
             let (id, fields) = spine(list);
@@ -369,6 +373,93 @@ impl Reader<'_> {
         };
         self.env.check_decl(&theorem, 100_000_000)
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+    }
+
+    fn budgets(&self) {
+        fn sorts(n: u16) -> Vec<u8> {
+            let mut bytes = wire::encode(&[]).unwrap();
+            bytes.truncate(4);
+            bytes.extend(17u32.to_le_bytes());
+            for _ in 0..17 {
+                bytes.push(2);
+                bytes.extend(0u64.to_le_bytes());
+                bytes.extend(u32::from(n).to_le_bytes());
+                for p in 0..n {
+                    bytes.extend(p.to_le_bytes());
+                    bytes.extend(0u64.to_le_bytes());
+                }
+            }
+            bytes.extend(0u32.to_le_bytes());
+            bytes
+        }
+        let defaults = wire::Limits::default();
+        let large = sorts(60_000);
+        assert!(matches!(wire::replay(&large, defaults), Err(Error::Wire)));
+        assert!(wire::replay(&large, wire::Limits { offsets: 1_020_000, ..defaults }).is_ok());
+
+        // Scale both evaluators' budgets down to avoid quoting ten million
+        // bytes. No declaration refers to any of these canonical Sorts.
+        let parity = |bytes: &[u8], elements, offsets, ok| {
+            let limits = wire::Limits { elements, offsets, ..defaults };
+            let native = wire::replay(bytes, limits).is_ok();
+            assert_eq!(native, ok, "{limits:?}");
+            assert_eq!(lazy::with_limits(self, bytes, Some(limits)).0, native, "{limits:?}");
+        };
+        let small = sorts(3);
+        parity(&small, 51, 51, true);
+        parity(&small, 51, 50, false);
+        parity(&small, 50, 51, false);
+
+        // An unused Const's level vector, the declaration, a member,
+        // a constructor and its field each spend one element.
+        use heather_k1::{CtorDecl, FieldDecl, IndBlock, IndDecl};
+        let mut bytes = wire::encode(&[Decl::IndBlock(IndBlock {
+            univ_params: 0, params: vec![],
+            members: vec![IndDecl {
+                indices: vec![], sort: L::zero(),
+                ctors: vec![CtorDecl {
+                    fields: vec![FieldDecl::Plain(Nat.expr())], result_indices: vec![],
+                }],
+            }],
+        })]).unwrap();
+        assert_eq!(bytes[8], 25);
+        bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
+        bytes.splice(9..9, [1, 0, 0, 0, 0, 1, 0, 0, 0].into_iter().chain([0; 12]));
+        parity(&bytes, 5, 0, true);
+        parity(&bytes, 4, 0, false);
+    }
+
+    fn signature_depth(&mut self) {
+        use heather_k1::{IndBlock, IndDecl};
+        // A closed parameter domain gains one level in the family and
+        // recursor signatures. Both inputs fit the wire depth limit.
+        for (depth, ok) in [(159, true), (160, false)] {
+            let domain = (1..depth).fold(Nat.expr(), |ty, _| Pi(Nat.expr(), ty).expr());
+            let block = Decl::IndBlock(IndBlock {
+                univ_params: 0, params: vec![domain],
+                members: vec![IndDecl {
+                    indices: vec![], sort: L::zero(), ctors: vec![],
+                }],
+            });
+            let bytes = wire::encode(&[block]).unwrap();
+            assert!(wire::decode(&bytes).is_ok());
+            self.corpus(&format!("closed signature depth {}", depth + 1), &bytes, 1, ok);
+        }
+        // The recursor reaches native Depth before the family itself
+        // exceeds 160 (160 binders followed by Sort).
+        for (n, ok) in [(39, true), (40, false), (160, false)] {
+            let block = Decl::IndBlock(IndBlock {
+                univ_params: 0, params: vec![],
+                members: vec![IndDecl {
+                    indices: vec![Nat.expr(); n], sort: L::zero(), ctors: vec![],
+                }],
+            });
+            let bytes = wire::encode(&[block]).unwrap();
+            if !ok {
+                assert!(matches!(wire::replay(&bytes, wire::Limits::default()), Err(Error::Depth)));
+            }
+            self.corpus(&format!("{n} Nat indices"), &bytes, 1, ok);
+        }
     }
 
     fn literals(&mut self) {
@@ -978,6 +1069,10 @@ mod lazy {
     }
 
     pub(super) fn replay(reader: &Reader<'_>, bytes: &[u8]) -> (bool, usize) {
+        with_limits(reader, bytes, None)
+    }
+
+    pub(super) fn with_limits(reader: &Reader<'_>, bytes: &[u8], limits: Option<wire::Limits>) -> (bool, usize) {
         let mut arithmetic = vec![None; reader.env.len()];
         for op in ["plus", "subtract", "larger", "same", "byte_eq", "le", "at_most"] {
             arithmetic[reader.id(op) as usize] = Some(op);
@@ -995,7 +1090,28 @@ mod lazy {
             Data(cons, vec![nat.clone(), Number(b.into()).value(), tail]).value()
         });
         let root = Code(Const(reader.id("decode_and_check"), vec![]).expr(), Rc::default()).value();
-        let result = machine.number(&Apply(root, input).value());
+        let call = if let Some(limits) = limits {
+            // Reuse the checked entry point's finish continuation. Change
+            // only the two initial counters in decode(finish, Input(...)).
+            let Kind::Def(body) = &reader.env.decl(reader.id("decode_and_check")).unwrap().kind
+                else { unreachable!() };
+            let Lam(_, body) = &**body else { unreachable!() };
+            let (decode, args) = spine(body);
+            assert_eq!(decode, reader.id("decode"));
+            let (cursor, fields) = spine(args[1]);
+            assert_eq!(cursor, reader.id("Input"));
+            let defaults = wire::Limits::default();
+            assert_eq!(reader.natural(fields[1]), u64::from(defaults.elements));
+            assert_eq!(reader.natural(fields[2]), u64::from(defaults.offsets));
+            let start = Code(Const(decode, vec![]).expr(), Rc::default()).value();
+            let finish = Code(args[0].clone(), Rc::default()).value();
+            let xs = Data(cursor, vec![input, Number(limits.elements.into()).value(),
+                Number(limits.offsets.into()).value()]).value();
+            Apply(Apply(start, finish).value(), xs)
+        } else {
+            Apply(root, input)
+        };
+        let result = machine.number(&call.value());
         assert!(result <= 1);
         (result == 1, machine.progress.get())
     }
