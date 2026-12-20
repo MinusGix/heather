@@ -152,7 +152,13 @@ theorem forbidden_result (h : Fields p ar s n bad rs ((.Rec j ts is,u) :: fs)) :
 
 theorem forbidden_index (ds : List Expr) : ¬ Fields p ar s n bad rs
     ((.Rec j ts is,u) :: (.Rec j ds [.Var ds.length],v) :: fs) := by
-  simp [Fields, advance, CheckField, Raw]
+  intro h
+  rw [Fields, Fields] at h
+  have r := h.2.2.2.1
+  rw [CheckField] at r
+  have w := r.2.2 _ List.mem_cons_self
+  rw [Raw] at w
+  exact w.2 (List.mem_map.mpr ⟨0,List.mem_cons_self,Nat.zero_add _⟩)
 
 theorem index_bound {ps ix : List Domain} {a : Domain} (h : Header p ps ix s)
     (ha : a ∈ ix) : a.2.isLeq s = true := (h.2.2.2.2 a ha).2
@@ -386,5 +392,40 @@ theorem struct_eta (x : Expr) (arity : ps.length = b.params.length)
       (d.rebuild σ ps x) :=
   ⟨arity,rfl,fun _ hi => contract _ _ _ _ (d.project_rebuild σ ps x arity hi)⟩
 
+/-- Extend a field comparison by the primitive contraction on its right.
+The result type is fixed by EqualAt before the field comparison runs. -/
+inductive Compare (d : StructDesc p b) (σ : Nat → Level) (ps : List Expr)
+    (cmp : Expr → Expr → Expr → Prop) (U : Expr) (v : Expr) : Expr → Prop where
+  | field : cmp U v w → Compare d σ ps cmp U v w
+  | proj : d.reduce (p.base + 1) args (.proj i) = some v →
+      Compare d σ ps cmp U v (project p (levels p σ) ps
+        (args.foldl Expr.App (.Const (p.base + 1) (levels p σ))) i)
+
+theorem eta_rebuild (x : Expr) (arity : ps.length = b.params.length) :
+    d.EqualAt σ ps (d.Compare σ ps eq) (ps.foldl Expr.App (.Const p.base (levels p σ))) x
+      (d.rebuild σ ps x) :=
+  d.struct_eta σ ps x arity (fun _ _ _ _ h => .proj h)
+
 end StructDesc
+
+/-- The second field depends on the first, so its projection returns
+the result of applying the previous projection to the same target. -/
+def dependentBlock : IndBlock :=
+  ⟨[],[⟨[],.constant 1,[⟨[(.Plain (.Sort .zero),.constant 1),
+    (.Plain (.Var 0),.zero)],[]⟩]⟩]⟩
+
+def dependentStruct : StructDesc p dependentBlock where
+  domains := [.Sort .zero, .Var 0]
+  positive := by
+    simp [Positive, dependentBlock, Header, Good, Tele, Small, Fields, advance,
+      CheckField, Raw, Level.Canonical, Level.zero, Level.constant, Level.isLeq]
+  shape := rfl
+
+theorem dependent_projection (p : Prefix) :
+    let ls := (List.range p.levels).map Level.param
+    (dependentStruct (p := p)).emit 1 =
+      some ⟨p.base+1,0,1,.Pi (.Const p.base ls) (.App (.Const (p.base+2) ls) (.Var 0))⟩ := by
+  simp [StructDesc.emit,dependentStruct,dependentBlock,StructDesc.vars,
+    Expr.replace,Expr.mapVars,Expr.shift_zero,List.range_succ]
+
 end K1.Nominal
