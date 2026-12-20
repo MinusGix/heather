@@ -1,5 +1,52 @@
 # Legacy Heather to K1 migration yield
 
+## FQ Part A round trips
+
+On the changes based on `0409cc03da20` (including FP `f6c22e28f`), all
+497 converted files passed every stage of the CLI sweep in a temporary
+directory. These results measure syntax and formatting only. Elaboration
+and kernel checking remain separate.
+
+| Library | Parse | Format | Reparse | `fmt --check` |
+|---|---:|---:|---:|---:|
+| `lib/std` | 423/423 | 423/423 | 423/423 | **423/423 (100.0%)** |
+| `lib/c0` | 74/74 | 74/74 | 74/74 | **74/74 (100.0%)** |
+
+The converter now keeps a qualified theorem's namespace open across
+`match` expressions in its goal. This fixed `x86_64_memory_contract`,
+`bitvec_signed`, `skew_list`, `round` and `cc_apart_sound`. In `tactic/cast`,
+it preserves both the `λ refl` binder and its use in the body. The converter
+self-test passed and **1,816/1,816** library files were byte-identical
+after a second conversion.
+
+The formatter keeps `:=` before calculation proofs and prints
+`generalizing` before the colon in equation matches. Instance parameters
+accept the contextual names allowed by `requires`, including `var` and
+`const`. The same four CLI stages passed on these regression examples.
+
+```bash
+set -eu
+cargo build -p heather-k1-cli
+k=target/debug/heather-k1
+d=$(mktemp -d)
+cat > "$d/fq.hthr" <<'EOF'
+theorem t: P := calc { a = b := p };
+instance C requires var: D { op := f }
+instance C requires const: D { op := f }
+fn f -> T { match h generalizing (x): y as P { _ => p } }
+EOF
+shopt -s globstar
+for f in "$d/fq.hthr" lib/{std,c0}/**/*.hthr; do
+    python3 scripts/k1-migrate.py --input "$f" --out "$d/input.hthr"
+    "$k" parse "$d/input.hthr"
+    "$k" fmt "$d/input.hthr" > "$d/formatted.hthr"
+    "$k" parse "$d/formatted.hthr"
+    "$k" fmt "$d/formatted.hthr" --check
+done
+```
+
+## Historical scanner results
+
 With the EQ omega guard on `39217443b`, **782 of 1,816 files (43.1%)** have no detected surface blocker. See [Wave 5](#wave-5-rewrite-continuations) for parse, format and check results from before this guard.
 
 ## Reproduce

@@ -136,9 +136,29 @@ def nested(code, header):
             stack.pop()
 
 
+def refl_bindings(code):
+    # A lambda can bind the name of the reflexivity proof. Keep uses in
+    # its body up to the enclosing argument, statement or group boundary.
+    for m in re.finditer(r"λ\s*(?:\w+\s+)*refl\b(?:\s+\w+)*\s*=>", code):
+        depth = 0
+        for tok in re.compile(r"[(){}\[\]⟨⟩,;]").finditer(code, m.end()):
+            if tok[0] in CLOSE:
+                depth += 1
+            elif not depth:
+                yield m.start(), tok.start()
+                break
+            elif tok[0] in CLOSE.values():
+                depth -= 1
+        else:
+            yield m.start(), len(code)
+
+
 def surface_edits(source, code, proofs):
     """Use masked offsets, removing only tokens and literal horizontal spaces."""
+    bound = list(refl_bindings(code))
     for m in re.finditer(r"(?<![\w.:'?])refl\b(?!['(])", code):
+        if any(start <= m.start() < end for start, end in bound):
+            continue
         if re.search(r"\b(?:fn|theorem|let|have|def)\s+$", code[max(0, m.start()-80):m.start()]):
             continue
         if not re.match(r"\s*:", code[m.end():m.end()+32]):
@@ -167,15 +187,23 @@ def surface_edits(source, code, proofs):
     # Walk balanced groups so implicit parameters and inner matches don't
     # terminate the declaration.
     header = r"(?m)^(fn|theorem)\s+(\w+)(::)(\w+)\b(?!::)"
+    tokens = re.compile(PUNCT.pattern + r"|(?<![.\w])(?<!::)match\b")
     for m in re.finditer(header, code):
         stack = []
-        for tok in PUNCT.finditer(code, m.end()):
+        matches = 0
+        for tok in tokens.finditer(code, m.end()):
             t = tok[0]
+            if not stack and t == "match":
+                matches += 1
             if t in CLOSE:
                 stack.append(CLOSE[t])
             elif t in CLOSE.values():
                 if not stack or stack.pop() != t:
                     break
+            # A match in the goal ends before the proof block.
+            if not stack and t == "}" and matches:
+                matches -= 1
+                continue
             if not stack and t in ("}", ";"):
                 yield m.start(1), m.end(1), "namespace"
                 yield m.start(3), m.end(3), " { " + m[1] + " "
@@ -555,6 +583,11 @@ def self_test():
         ('let s = "refl == λ"; // refl', 'let s := "refl == λ"; // refl'),
         ("λ (x: List<Nat>) => x", "|x: List<Nat>| x"),
         ("let x' = a; let y' = b;", "let x' := a; let y' := b;"),
+        ("theorem N::t(): match x { _ => a } = b { p }",
+         "namespace N { theorem t(): match x { _ => a } = b { p } }"),
+        ("theorem N::t(): a = match x { _ => b } { p }",
+         "namespace N { theorem t(): a = match x { _ => b } { p } }"),
+        ("f(λ refl => g(a, refl), refl)", "f(λ refl => g(a, refl), Refl())"),
         ("theorem N::t(): T = pf;", "namespace N { theorem t(): T { pf } }"),
         ("λ /*refl*/ (x: T) => x", "/*refl*/ |x: T| x"),
         ("fn id<A>(x: List<A>) → List<A> { x }", "fn id<A>(x: List<A>) → List<A> { x }"),

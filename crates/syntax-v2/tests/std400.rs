@@ -99,3 +99,23 @@ fn malformed_forms_do_not_escape_into_the_next_declaration() {
         assert_eq!(format_ast(&ast), "record Next {\n    x: T,\n}\n", "{bad}");
     }
 }
+
+#[test]
+fn calculation_proof_keeps_an_unambiguous_delimiter() {
+    let ast = round_trip("theorem t: P := calc { a = b := p };");
+    assert!(format_ast(&ast).contains("P := calc {"));
+}
+
+#[test]
+fn contextual_requirement_names_parse_as_instance_parameters() {
+    for name in ["var", "const", "inst"] {
+        let src = format!("instance C requires {name}: D {{ op := f }}");
+        assert!(format_ast(&round_trip(&src)).contains(&format!("(inst {name}: D)")));
+    }
+}
+
+#[test]
+fn generalizing_precedes_the_equation_scrutinee() {
+    let src = "fn f -> T { match h generalizing (x): y as P { _ => p } }";
+    assert!(format_ast(&round_trip(src)).contains("match h generalizing (x): y as P"));
+}

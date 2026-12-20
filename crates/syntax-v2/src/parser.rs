@@ -255,7 +255,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             let start = self.start();
             let braced = self.eat(LBrace);
             let mode = if braced || close == RBrace || self.eat(Implicit) { Mode::Implicit }
-                else if self.kind() == Inst && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Hole) {
+                else if self.kind() == Inst && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Inst | Var | Const | Hole) {
                     self.bump();
                     Mode::Inst
                 }

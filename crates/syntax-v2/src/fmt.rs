@@ -220,7 +220,12 @@ impl Printer<'_> {
                     && self.ascription(*proof).is_none()
                 {
                     self.text(" "); self.expr(*proof);
-                } else { self.text(" = "); self.expr(*proof); self.text(";"); }
+                } else {
+                    // A calculation's opening brace can look like the proof
+                    // block following an equality in the goal.
+                    self.text(if self.notes.calculations.contains(proof) { " := " } else { " = " });
+                    self.expr(*proof); self.text(";");
+                }
             }
             Axiom(h, ty) if matches!(form, Some(Surface::Generate(_))) => {
                 self.header("generate ", h); self.text("("); self.expr(*ty); self.text(");");
@@ -486,14 +491,13 @@ impl Printer<'_> {
                     } else { "match " });
                     if self.notes.bindings.contains(&id) { self.text("<- "); }
                     let equation = self.notes.equations.get(&id).copied();
-                    if let Some(n) = equation { self.name(n); self.text(": "); }
-                    self.expr(*x);
+                    if let Some(n) = equation { self.name(n); } else { self.expr(*x); }
                     if !names.is_empty() {
                         self.text(" generalizing (");
                         self.list(names, ", ", |p, &n| p.name(n)); self.text(")");
                     }
                     if let (Some(_), Some(m)) = (equation, motive) {
-                        self.text(" as "); self.expr(*m);
+                        self.text(": "); self.expr(*x); self.text(" as "); self.expr(*m);
                     } else { self.annotation(*motive); }
                     self.text(" ");
                     self.braces(|p| for a in arms {
