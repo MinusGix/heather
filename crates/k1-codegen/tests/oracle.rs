@@ -688,3 +688,61 @@ fn indexed_branching_stream() {
 }
 
 mod corpus;
+
+#[test]
+fn ds_dependent_refutation() {
+    use heather_elab_v2::Module;
+    use heather_syntax_v2::parse_file;
+    let mut m = Module::default();
+    let mut decls = vec![];
+    m.extend_with(&parse_file("theorem r(h: 1 <= 0): Empty { by omega }"), |d| decls.push(d)).unwrap();
+    let r = c(m.lookup("r").unwrap());
+    let ty = m.env().infer(0, &r, FUEL).unwrap();
+    let Pi(sealed, empty) = &*ty else { panic!() };
+    let sort = Sort(L::zero()).expr();
+    let d = ElimNat(fun(sort.clone()), sealed.clone(), fun(lam(sort, Nat.expr())), v(0)).expr();
+    let pair = Pair(Sigma(Nat.expr(), Nat.expr()).expr(), n(1), n(2)).expr();
+    let f = fun(lam(Pi(d, empty.clone()).expr(), pair.clone()));
+    let root = Snd(f.apps([n(0), r.clone()])).expr();
+    assert_eq!(kernel(m.env(), &root), "2");
+    assert_eq!(heather_k1_codegen::erase_decls(&decls, &root).unwrap_err(),
+               Error::Unsupported("dynamic type"));
+    // Control: known sealed refutations erase at both ends.
+    let safe = Snd(lam(ty, pair).app(r)).expr();
+    compiled(heather_k1_codegen::erase_decls(&decls, &safe).unwrap().c99(), 2, "2");
+}
+
+#[test]
+fn ds_suspended_elimination() {
+    let env = &Env::default();
+    let empty = Empty(L::zero()).expr();
+    let q = Squash(empty.clone()).expr();
+    let arrow = Pi(q.clone(), Nat.expr()).expr();
+    let impossible = lam(q, ElimEmpty(lam(empty, Nat.expr()), UnsquashEmpty(v(0)).expr()).expr());
+    let pair = |x| Pair(Sigma(arrow.clone(), Nat.expr()).expr(), x, n(7)).expr();
+    oracle(env, Snd(pair(impossible.clone())).expr(), "7");
+    oracle(env, lam(arrow.clone(), n(8)).app(impossible.clone()), "8");
+    let returned = fun(impossible).app(n(3));
+    assert!(matches!(erase(env, &returned).unwrap().run(FUEL).unwrap(),
+                     heather_k1_codegen::Value::Thunk(..)));
+    oracle(env, Snd(pair(returned)).expr(), "7");
+
+    // Force through a projected function, preserving its captured local.
+    let eq = Id(Nat.expr(), n(0), n(0)).expr();
+    let sigma = Sigma(Pi(eq.clone(), Nat.expr()).expr(), Nat.expr()).expr();
+    let closure = fun(Pair(sigma, lam(eq, v(1)), n(0)).expr()).app(n(42));
+    oracle(env, Fst(closure).expr().app(Refl(Nat.expr(), n(0)).expr()), "42");
+}
+
+#[test]
+fn ds_erased_recursive_telescope() {
+    let eq = Id(Nat.expr(), n(0), n(0)).expr();
+    let proof = Refl(Nat.expr(), n(0)).expr();
+    let env = block(vec![], vec![vec![], vec![Rec {
+        member: 0, tele: vec![eq.clone()], indices: vec![],
+    }]]);
+    let tree = c(2).app(lam(eq.clone(), c(1)));
+    let branch = lam(Pi(eq.clone(), c(0)).expr(),
+                     lam(Pi(eq, Nat.expr()).expr(), succ(v(0).app(proof))));
+    oracle(&env, rec(3).apps([lam(c(0), Nat.expr()), n(6), branch, tree]), "7");
+}

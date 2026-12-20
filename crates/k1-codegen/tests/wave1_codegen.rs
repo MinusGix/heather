@@ -128,6 +128,7 @@ fn logic() {
          }
          fn plain(n: Nat) -> Nat { eq_succ_fn(n) }
          fn keep(p: 3 == 3, q: Squash(Nat), n: Nat) -> Nat { eq_succ_fn(n) }
+         fn applied -> Nat -> Nat { keep(Refl(), proof) }
          fn checked -> Nat { keep(Refl(), proof, 7) }
          fn hidden(q: Squash(Empty)) -> Squash(Empty) { MkSquash(UnsquashEmpty(q)) }
          fn impossible(q: Squash(Empty)) -> Nat {
@@ -149,14 +150,18 @@ fn logic() {
     );
     let lower = |name| erase(m.env(), &root(&m, name));
     assert!(matches!(lower("proof").unwrap().ir(), Ir::Unit));
-    assert_eq!(lower("keep").unwrap().c99(), lower("plain").unwrap().c99());
-    assert!(matches!(lower("hidden").unwrap().ir(), Ir::Unit));
-    // Erasing the proof binder exposes a trap, mocking entry without evidence.
+    assert_eq!(lower("applied").unwrap().c99(), lower("plain").unwrap().c99());
+    assert!(matches!(lower("hidden").unwrap().ir(), Ir::Thunk(body) if **body == Ir::Unit));
+    // Only an explicit force (mocking entry without evidence) may trap.
     let impossible = lower("impossible").unwrap();
-    assert_eq!(impossible.ir(), &Ir::Trap);
-    assert_eq!(impossible.run(support::FUEL).unwrap_err(), Error::Trap);
+    assert!(matches!(impossible.ir(), Ir::Thunk(body) if **body == Ir::Trap));
+    assert!(matches!(impossible.run(support::FUEL).unwrap(), heather_k1_codegen::Value::Thunk(..)));
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    support::check_c("gcc", impossible.c99(), 8192, None);
+    {
+        let mut src = impossible.c99().replace("Value k1_run(", "static Value suspended(");
+        src.push_str("Value k1_run(Arena *a) { return k1_force(a, suspended(a), 128); }");
+        support::check_c("gcc", src, 8192, None);
+    }
     // Even the untaken refutation branch must pass the opaque dependency audit.
     assert_eq!(
         lower("recovered").unwrap_err(),
