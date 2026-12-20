@@ -156,3 +156,35 @@ fn simp_check(h: Host, sets: List<SimpSet>) -> Reply<Nat> {
 }
 theorem disabled_types(h: Host, todo: List<Nat>, seen: List<SimpType>):
     simp_types(h, 0, todo, seen) == seen = Refl();
+
+// In a resolved registry, handles may be renumbered arbitrarily. The
+// checker owns termination and joinability. These theorems specify its
+// exact input and show that the adapter preserves its verdict and proof.
+fn checkedHost(h: Host,handle: Nat → Nat) → Host {
+    MkHost(h.infer,h.view,h.openBody,h.arms,h.lookup,|i: Nat| Accepted(handle(i)),h.simplify,h.check)
+}
+fn checkReply(reply: Reply<Nat>,sets: List<Nat>) → Reply<Nat> {
+    match reply {
+        Accepted(p) => Accepted(p),
+        Refused(w,ns) => Refused(w,map(sets,|i: Nat| Tried(i,Named))),
+        Unresolved(s,k,w) => Unresolved(s,k,w),
+    }
+}
+theorem simp_nat_arith_checked(h: Host,handle: Nat → Nat):
+    simp_check(checkedHost(h,handle),[simp_nat_arith()]) ==
+    checkReply(h.check(map(count_from(10,7),handle)),[4]) { Refl() }
+theorem simp_list_shape_checked(h: Host,handle: Nat → Nat):
+    simp_check(checkedHost(h,handle),[simp_list_shape()]) ==
+    checkReply(h.check(map(count_from(17,9),handle)),[5]) { Refl() }
+theorem simp_core_defaults_checked(h: Host,handle: Nat → Nat):
+    simp_check(checkedHost(h,handle),[simp_nat_arith(),simp_list_shape()]) ==
+    checkReply(h.check(map(count_from(10,16),handle)),[4, 5]) { Refl() }
+theorem simp_list_windows_checked(h: Host,handle: Nat → Nat):
+    simp_check(checkedHost(h,handle),[simp_nat_arith(),simp_list_shape(),simp_list_windows()]) ==
+    checkReply(h.check(map(count_from(10,26),handle)),[4, 5, 6]) { Refl() }
+theorem simp_vector_entries_checked(h: Host,handle: Nat → Nat):
+    simp_check(checkedHost(h,handle),[simp_list_shape(),simp_list_windows(),simp_vector_entries()]) ==
+    checkReply(h.check(map(count_from(17,22),handle)),[5, 6, 7]) { Refl() }
+theorem simp_bitvec_nat_checked(h: Host,handle: Nat → Nat):
+    simp_check(checkedHost(h,handle),[simp_nat_arith(),simp_bitvec_nat()]) ==
+    checkReply(h.check(map(append(count_from(10,7),count_from(39,6)),handle)),[4, 8]) { Refl() }

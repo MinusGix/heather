@@ -1,10 +1,10 @@
 # Tactic engines in K1
 
-Wave 4 maps **582/717 declarations (81.2%)**, including **110 theorems**,
-against `16f389999`. That adds 138 mappings to the previous 444. Four
-files now have a counterpart for every declaration. The ten K1 modules
-export **1,356 globals** (+284). The fixtures run closed decisions and
-reject invalid candidates. Live tactic registration remains separate.
+Wave 5 maps **711/717 declarations (99.2%)**, including **238 theorems**,
+against `539031288`. This adds 129 mappings since Wave 4. Six files have
+a counterpart for every declaration. The ten K1 modules export **1,739
+globals**. The fixtures run closed decisions and reject invalid candidates.
+Live tactic registration remains separate.
 
 ## Coverage
 
@@ -23,15 +23,15 @@ two columns count legacy counterparts.
 | File | Legacy LOC | K1 LOC | K1 decls | K1 thms | Mapped thms | Mapped |
 |---|---:|---:|---:|---:|---:|---:|
 | hgrind_core | 2434 | 1987 | 231 | 38 | 37 | 191/191 |
-| cutsat_cert | 2705 | 802 | 142 | 51 | 46 | 127/230 |
+| cutsat_cert | 2705 | 2129 | 352 | 240 | 142 | 224/230 |
 | cutsat_solver | 2575 | 2499 | 158 | 1 | 0 | 140/140 |
 | cutsat_diag | 552 | 433 | 101 | 1 | 0 | 31/31 |
-| ring | 1072 | 598 | 78 | 34 | 27 | 66/92 |
+| ring | 1072 | 874 | 114 | 68 | 53 | 92/92 |
 | simp_laws | 104 | 73 | 9 | 1 | 0 | 8/8 |
-| simp | 239 | 158 | 28 | 1 | 0 | 19/25 |
-| **Total** | 9681 | 6550 | 747 | 127 | 110 | 582/717 |
+| simp | 239 | 190 | 36 | 7 | 6 | 25/25 |
+| **Total** | 9681 | 8185 | 1001 | 356 | 238 | 711/717 |
 
-`support`, `arithmetic` and `entry` add 506 lines and 112 declarations.
+`support`, `arithmetic` and `entry` add 815 lines and 166 declarations.
 The test rejects proof gaps and axioms, checks every global after wire
 replay and verifies the project with both kernels. The cache driver also
 reloads each registry delta.
@@ -47,11 +47,11 @@ Line references below are in `lib/std/tactic/` at the base commit.
   refusal notes are structured values. Traversal retains the 256-step
   budget and visits match bodies after the pending work. At simp lines
   184–225 the host must actually rewrite goals and check law termination
-  and joinability. An arena probe with `by simp_check([simp_nat_arith()])`
-  reported that the tactic was unknown. The six proofs at 229–239
-  remain absent. Counting resolved laws in the fixture does not prove
-  those properties. A live adapter must resolve the symbols in the goal's
-  world and submit the returned proof.
+  and joinability. The six theorems at 229–239 check the exact law lists
+  for any renumbering of resolved handles and preserve the host's proof,
+  refusal with attempted sets, or resolution error. They do not establish
+  that a live checker accepts the laws. A live adapter must resolve names
+  in the goal's world and submit the returned proof.
 - **cutsat_diag.** The snapshot adapter tags recognized globals (table in
   the file), collapsing ripple aliases. Text is a list of Unicode scalars.
   The port renders terms and models, classifies wrap hypotheses, drops
@@ -60,16 +60,19 @@ Line references below are in `lib/std/tactic/` at the base commit.
   solver. The wrap test supplies a candidate equality leaf for the relaxed
   constant row. No external solver ran.
 - **ring.** The evaluators and normalizer run over structural integers.
-  Relative proofs take an explicit ring dictionary. Wave 4 uses right
-  distributivity and inverse uniqueness to prove negation of casts, products,
-  sums and polynomial evaluations. Term evaluation and cancellation of a
-  zero difference also replay. Multiplication and addition of polynomials,
-  normalization soundness and the final certificates still need proofs.
+  Relative proofs take a ring dictionary with a cast-of-one law.
+  `arithmetic` proves the concrete integer laws using pairs of natural
+  numbers and equality of differences. The instantiated normalizer proves
+  evaluation of sums, products and negations, then soundness over integers
+  and naturals, including certificates with an auxiliary zero expression.
 - **cutsat_cert.** The checker handles all 16 steps and eight proof cases.
-  Database validity uses shadowing functions in place of a trie. This
-  wave proves equality, sign, squash and decidability lemmas. Integer
-  `same` and `eq_bit` share one structural Boolean comparison. A successful
-  Boolean check still needs step and tree soundness to derive refutation.
+  Database validity uses shadowing functions in place of a trie. Evaluation
+  proofs cover linear combinations, conversion of expressions to polynomials
+  and division of coefficients. The division proofs reconstruct signed
+  dividends and derive both GCD cuts. Unsigned words use natural values
+  with explicit range hypotheses where needed. The subtraction proof covers
+  both borrowing and exact cancellation. The mask and shifted OR bridges,
+  step and tree soundness, and both refutation theorems remain open.
 - **cutsat_solver.** The fallback driver recurses on search fuel. Its helpers
   take the smaller search as a callback and thread the split budget, rows
   and next identifier. It derives bounds, eliminates variables, reduces
@@ -91,22 +94,26 @@ Line references below are in `lib/std/tactic/` at the base commit.
 
 ## Missing declaration lines
 
-Each number starts one of the 135 unmapped declarations in `lib/std/tactic`
-at `16f389999`.
+All six gaps are in `lib/std/tactic/cutsat_cert.hthr` at `539031288`.
 
-| File | Lines |
-|---|---|
-| simp | 229, 231, 233, 235, 237, 239 |
-| ring | 210, 219, 228, 237, 311, 349, 367, 377, 392, 418, 440, 466, 502, 511, 524, 633, 637, 777, 820, 840, 866, 894, 922, 958, 1003, 1023 |
-| cutsat_cert | 153, 161, 171, 195, 207, 213, 249, 261, 272, 278, 297, 360, 369, 375, 424, 461, 758, 765, 790, 897, 906, 913, 1392, 1628, 1639, 1689, 1710, 1718, 1725, 1732, 1740, 1747, 1754, 1761, 1768, 1782, 1790, 1798, 1831, 1841, 1848, 1873, 1877, 1888, 1901, 1911, 1920, 1924, 1936, 1941, 1947, 1953, 1973, 1981, 1988, 2000, 2006, 2065, 2104, 2112, 2120, 2131, 2139, 2154, 2191, 2195, 2209, 2228, 2235, 2242, 2250, 2263, 2271, 2279, 2287, 2303, 2310, 2317, 2336, 2355, 2374, 2394, 2397, 2416, 2419, 2422, 2428, 2505, 2509, 2513, 2520, 2539, 2560, 2579, 2600, 2610, 2618, 2626, 2630, 2634, 2638, 2642, 2650 |
+| Line | Declaration |
+|---:|---|
+| 913 | `eval_step_sound` |
+| 1392 | `check_proof_sound` |
+| 1628 | `refute_tree` |
+| 1639 | `cutsat_refute` |
+| 1973 | `bv_toNat_band_mask_ofNat` |
+| 2600 | `bv_shl_bor_or_comm` |
 
 ## Verification and release measurements
 
 ```sh
 cargo test -p heather-k1-corpus --test full_c0 --test full_tactic_engines -- --test-threads=4
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
+cargo clippy --no-deps --all-targets -p heather-k1-corpus -p heather-k1-bench -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_tactic_engines -- --ignored --nocapture
 ```
+
+### Wave 4 measurements
 
 Linux x86-64, AMD EPYC 9V74, five visible CPUs, rustc 1.100.1. C0 checks
 ran concurrently. Medians of five runs after one warm-up. Each sample starts with an empty

@@ -15,6 +15,32 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/tactic_engines");
 // Registrations with a definition contribute one function each.
 fn port_name(name: &str) -> &str {
     match name {
+        "RingPoly::add_left_comm" => "add_left_comm",
+        "RingPoly::add_swap_middle" => "add_swap_middle",
+        "RingPoly::mul_left_comm" => "mul_left_comm",
+        "RingPoly::pow_add" => "pow_add",
+        "RingPoly::add_step_eval" => "add_step_eval",
+        "RingPoly::add_into_eval" => "add_into_eval",
+        "RingPoly::add_eval" => "add_eval",
+        "RingPoly::neg_eval" => "neg_eval",
+        "RingPoly::mono_mul" => "mono_mul",
+        "RingPoly::scale_eval" => "scale_eval",
+        "RingPoly::mul_eval" => "mul_eval",
+        "RingExpr::norm_eval" => "norm_eval",
+        "RingExpr::sound" => "sound",
+        "RingExpr::eq_of_sub_zero" => "eq_of_sub_zero",
+        "RingExpr::sound_with" => "sound_with",
+        "RingNat::sound" => "nat_sound",
+        "RingNat::sound_with" => "nat_sound_with",
+        "RingPoly::add_step_eval_rel" => "add_step_eval_rel",
+        "RingPoly::add_into_eval_rel" => "add_into_eval_rel",
+        "RingPoly::add_eval_rel" => "add_eval_rel",
+        "RingPoly::mono_mul_rel" => "mono_mul_rel",
+        "RingPoly::scale_eval_rel" => "scale_eval_rel",
+        "RingPoly::mul_eval_rel" => "mul_eval_rel",
+        "RingExpr::norm_eval_rel" => "norm_eval_rel",
+        "RingExpr::sound_rel" => "sound_rel",
+        "RingExpr::sound_with_rel" => "sound_with_rel",
         "RingExpr::of_int_neg" => "of_int_neg",
         "RingExpr::neg_mul_rel" => "neg_mul_rel",
         "RingExpr::inv_add_rel" => "inv_add_rel",
@@ -46,10 +72,14 @@ fn port_name(name: &str) -> &str {
         "RingNat::tail" => "nat_tail",
         "RingNat::atom" => "nat_atom",
         "RingNat::eval" => "nat_eval",
+        "CPoly::eval_add" => "eval_add",
+        "CPoly::eval_comb" => "eval_comb",
+        "CPoly::eval_scale" => "eval_scale",
         "CPoly::eval" => "linear_eval",
         "CPoly::neg" => "linear_neg",
         "CPoly::add" => "linear_add",
         "CPoly::scale" => "linear_scale",
+        "IExpr::eval_to_poly" => "eval_to_poly",
         "IExpr::eval" => "int_eval",
         "CCBuild::empty" => "empty_build",
         "CCGraph::cc_of_snap" => "cc_of_snap",
@@ -153,10 +183,10 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
         (mapped, total, mapped_proofs),
         match file.name.as_str() {
             "simp_laws" => (8, 8, 0),
-            "simp" => (19, 25, 0),
+            "simp" => (25, 25, 6),
             "cutsat_diag" => (31, 31, 0),
-            "ring" => (66, 92, 27),
-            "cutsat_cert" => (127, 230, 46),
+            "ring" => (92, 92, 53),
+            "cutsat_cert" => (224, 230, 142),
             "cutsat_solver" => (140, 140, 0),
             "hgrind_core" => (191, 191, 37),
             _ => panic!("unaccounted module {}", file.name),
@@ -201,12 +231,12 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(mapped, 582);
+    assert_eq!(mapped, 711);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1356);
+    assert_eq!(env.len(), 1739);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
