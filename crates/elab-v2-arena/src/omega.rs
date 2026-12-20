@@ -40,6 +40,11 @@ impl Module {
         requested(ast, span, false).0
     }
 
+    /// Order tactics temporarily override an installed omega signature.
+    pub fn uses_order(ast: &s::Ast<'_>, span: Span) -> bool {
+        requested(ast, span, false).2
+    }
+
     pub(super) fn operations(&self) -> Option<[u32; 4]> {
         let state = self.tactics.as_ref()?;
         if !state.use_order && let Some(l) = &state.omega {

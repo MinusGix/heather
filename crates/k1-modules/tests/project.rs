@@ -1024,3 +1024,27 @@ fn inline_arithmetic_and_specialized_universes_replay() {
         project.verify_project_k1(100_000_000).unwrap();
     }
 }
+
+#[test]
+fn transferred_prefix_matches_replay_from_disk() {
+    let cache = Cache::new();
+    let sources = [
+        ("a", "axiom small(T: Sort, x: T): x == x;
+               theorem specialized<T>(x: T): x == x = small(T, x);
+               theorem start(x: Nat): x == x = omega();
+               theorem bound(x: Nat): x <= x = omega();
+               theorem product(x,y: Nat): x * y == y * x = ring();"),
+        ("b", "import a; theorem useIt: 1 == 1 = specialized(1);
+               theorem useBound(x: Nat): x <= x = bound(x);"),
+    ];
+    let cold = build(&cache.0, &sources).unwrap();
+    checked(&cold, &["a", "b"]);
+    let path = cold.modules["b"].path();
+    let bytes = fs::read(path).unwrap();
+    fs::remove_file(path).unwrap();
+    let replayed = build(&cache.0, &sources).unwrap();
+    checked(&replayed, &["b"]);
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    replayed.verify_project_arena(FUEL).unwrap();
+    replayed.verify_project_k1(FUEL).unwrap();
+}
