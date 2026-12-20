@@ -51,32 +51,34 @@ fn imul(a, b: Int) -> Int {
 }
 
 // Euclidean division preserves a nonnegative remainder for either divisor sign.
-struct IntDivMod { quotient: Int, remainder: Int }
+inductive IntDivMod { MkIntDivMod(quotient: Int, remainder: Int) }
+fn iquot(s: IntDivMod) -> Int { match s { MkIntDivMod(q, r) => q } }
+fn irem(s: IntDivMod) -> Int { match s { MkIntDivMod(q, r) => r } }
 fn positive_parts(s: DivMod) -> IntDivMod { MkIntDivMod(OfNat(quot(s)), OfNat(rem(s))) }
 fn divmod_nonneg(n, p: Nat) -> IntDivMod { positive_parts(ldiv(n, Succ(p))) }
+// For n = q*d + r and d = p+1, -(n+1) = -(q+1)*d + (p-r).
+// This keeps the remainder nonnegative even at an exact multiple.
 fn negative_parts(s: DivMod, p: Nat) -> IntDivMod {
-    match rem(s) {
-        Zero => MkIntDivMod(negOfNat(quot(s)), OfNat(0)),
-        Succ(r) => MkIntDivMod(NegSucc(quot(s)), OfNat(sub(Succ(p), Succ(r)))),
-    }
+    MkIntDivMod(NegSucc(quot(s)), OfNat(sub(p, rem(s))))
 }
-fn divmod_negative(n, p: Nat) -> IntDivMod { negative_parts(ldiv(Succ(n), Succ(p)), p) }
+fn divmod_negative(n, p: Nat) -> IntDivMod { negative_parts(ldiv(n, Succ(p)), p) }
 fn divmod_positive(a: Int, p: Nat) -> IntDivMod {
     match a { OfNat(n) => divmod_nonneg(n, p), NegSucc(n) => divmod_negative(n, p) }
 }
-fn negate_divmod_quotient(s: IntDivMod) -> IntDivMod { MkIntDivMod(neg(s.quotient), s.remainder) }
-fn idivmod(a, b: Int) -> IntDivMod {
+fn negate_divmod_quotient(s: IntDivMod) -> IntDivMod { MkIntDivMod(neg(iquot(s)), irem(s)) }
+fn divisor_cases(a, b: Int, pos: Nat -> IntDivMod) -> IntDivMod {
     match b {
         OfNat(n) => match n {
             Zero => MkIntDivMod(OfNat(0), a),
-            Succ(p) => divmod_positive(a, p),
+            Succ(p) => pos(p),
         },
-        NegSucc(p) => negate_divmod_quotient(divmod_positive(a, p)),
+        NegSucc(p) => negate_divmod_quotient(pos(p)),
     }
 }
-fn idiv(a, b: Int) -> Int { idivmod(a, b).quotient }
-fn imod(a, b: Int) -> Int { idivmod(a, b).remainder }
-fn DivModEquation(a, b: Int, s: IntDivMod) -> Sort { iadd(imul(s.quotient, b), s.remainder) == a }
+fn idivmod(a, b: Int) -> IntDivMod { divisor_cases(a, b, divmod_positive(a)) }
+fn idiv(a, b: Int) -> Int { iquot(idivmod(a, b)) }
+fn imod(a, b: Int) -> Int { irem(idivmod(a, b)) }
+fn DivModEquation(a, b: Int, s: IntDivMod) -> Sort { match s { MkIntDivMod(q, r) => iadd(imul(q, b), r) == a } }
 fn iDivides(d, n: Int) -> Sort { imod(n, d) == OfNat(0) }
 fn ishr(a: Int, k: Nat) -> Int {
     match a { OfNat(n) => OfNat(shr(n, k)), NegSucc(n) => NegSucc(shr(n, k)) }
@@ -95,7 +97,7 @@ fn iLe(a, b: Int) -> Sort {
 }
 fn iLt(a, b: Int) -> Sort { iLe(isucc(a), b) }
 fn DivModBounds(b: Int, s: IntDivMod) -> Sort {
-    And::<iLe(OfNat(0), s.remainder), iLt(s.remainder, abs(b))>
+    match s { MkIntDivMod(q, r) => And::<iLe(OfNat(0), r), iLt(r, abs(b))> }
 }
 fn isame(a, b: Int) -> Bool {
     match a {
@@ -633,4 +635,298 @@ theorem cancel_den(x, y: Int, k: Nat): imul(x, OfNat(Succ(k))) == imul(y, OfNat(
                 cong_negsucc(m, n, succ_inj(m, n, cancel_magnitudes(NegSucc(m), NegSucc(n), k, h))),
         },
     }
+}
+
+// Cancellation and distribution over signed addition.
+theorem iadd_left_comm(a, b, c: Int): iadd(a, iadd(b, c)) == iadd(b, iadd(a, c)) =
+    chain(flip(iadd_assoc(a, b, c)), chain(under(|x: Int| iadd(x, c), iadd_comm(a, b)), iadd_assoc(b, a, c)));
+theorem iadd_shuffle(a, b, c, d: Int): iadd(iadd(a, b), iadd(c, d)) == iadd(iadd(a, c), iadd(b, d)) =
+    chain(iadd_assoc(a, b, iadd(c, d)), chain(under(iadd(a), iadd_left_comm(b, c, d)), flip(iadd_assoc(a, c, iadd(b, d)))));
+theorem neg_unique(x, y: Int, h: iadd(x, y) == OfNat(0)): y == neg(x) =
+    chain(flip(add_neg_cancel_r(y, x)), chain(under(|a: Int| iadd(a, neg(x)), chain(iadd_comm(y, x), h)), zero_add(neg(x))));
+theorem neg_add(a, b: Int): neg(iadd(a, b)) == iadd(neg(a), neg(b)) =
+    flip(neg_unique(iadd(a, b), iadd(neg(a), neg(b)),
+        chain(iadd_shuffle(a, b, neg(a), neg(b)), binary_cong(iadd, iadd(a, neg(a)), OfNat(0), iadd(b, neg(b)), OfNat(0),
+            add_neg(a), add_neg(b)))));
+theorem neg_add_left_of_add_eq(a, b, c: Int, h: iadd(b, c) == a): iadd(neg(a), b) == neg(c) =
+    neg_unique(c, iadd(neg(a), b), chain(iadd_comm(c, iadd(neg(a), b)), chain(iadd_assoc(neg(a), b, c),
+        chain(under(iadd(neg(a)), h), neg_add_self(a)))));
+theorem mul_ofnat_step(m, n: Nat): imul(OfNat(m), OfNat(Succ(n))) == iadd(imul(OfNat(m), OfNat(n)), OfNat(m)) =
+    cong_ofnat(mul(m, Succ(n)), mul(m, n) + m, nchain(mul_succ(m, n), add_comm(m, mul(m, n))));
+theorem mul_ofnat_succ(a: Int, n: Nat): imul(a, OfNat(Succ(n))) == iadd(imul(a, OfNat(n)), a) {
+    match a {
+        OfNat(m) => mul_ofnat_step(m, n),
+        NegSucc(m) => chain(under(neg, mul_ofnat_step(Succ(m), n)), neg_add(OfNat(mul(Succ(m), n)), OfNat(Succ(m)))),
+    }
+}
+theorem mul_isucc(a, x: Int): imul(a, isucc(x)) == iadd(imul(a, x), a) {
+    match x {
+        OfNat(n) => mul_ofnat_succ(a, n),
+        NegSucc(n) => chain(mul_neg_r(a, OfNat(n)), flip(chain(under(|v: Int| iadd(v, a),
+            chain(mul_neg_r(a, OfNat(Succ(n))), chain(under(neg, mul_ofnat_succ(a, n)), neg_add(imul(a, OfNat(n)), a)))),
+            add_neg_cancel_l(neg(imul(a, OfNat(n))), a)))),
+    }
+}
+theorem mul_ipred(a, x: Int): imul(a, ipred(x)) == iadd(imul(a, x), neg(a)) =
+    chain(flip(add_neg_cancel_r(imul(a, ipred(x)), a)),
+        under(|v: Int| iadd(v, neg(a)), chain(flip(mul_isucc(a, ipred(x))), under(imul(a), isucc_ipred(x)))));
+fn Distributes(a, b, c: Int) -> Sort { imul(a, iadd(b, c)) == iadd(imul(a, b), imul(a, c)) }
+theorem distribute_step(a, b, c: Int, h: Distributes(a, b, c), op: Int -> Int, v: Int,
+    plus: (y: Int) -> (z: Int) -> iadd(y, op(z)) == op(iadd(y, z)),
+    times: (z: Int) -> imul(a, op(z)) == iadd(imul(a, z), v)): Distributes(a, b, op(c)) =
+    chain(under(imul(a), plus(b, c)), chain(times(iadd(b, c)), chain(under(|w: Int| iadd(w, v), h),
+        chain(iadd_assoc(imul(a, b), imul(a, c), v), under(iadd(imul(a, b)), flip(times(c)))))));
+theorem distribute_base(a, b: Int): Distributes(a, b, OfNat(0)) =
+    chain(under(imul(a), add_zero(b)), flip(chain(under(iadd(imul(a, b)), imul_zero(a)), add_zero(imul(a, b)))));
+theorem imul_add_distr(a, b, c: Int): imul(a, iadd(b, c)) == iadd(imul(a, b), imul(a, c)) =
+    ind(Distributes(a, b), distribute_base(a, b),
+        |k: Nat, h: Distributes(a, b, OfNat(k))| distribute_step(a, b, OfNat(k), h, isucc, a, add_isucc, mul_isucc(a)),
+        distribute_step(a, b, OfNat(0), distribute_base(a, b), ipred, neg(a), add_ipred, mul_ipred(a)),
+        |k: Nat, h: Distributes(a, b, NegSucc(k))| distribute_step(a, b, NegSucc(k), h, ipred, neg(a), add_ipred, mul_ipred(a)), c);
+theorem iadd_mul_distr(a, b, c: Int): imul(iadd(a, b), c) == iadd(imul(a, c), imul(b, c)) =
+    chain(imul_comm(iadd(a, b), c), chain(imul_add_distr(c, a, b),
+        binary_cong(iadd, imul(c, a), imul(a, c), imul(c, b), imul(b, c), imul_comm(c, a), imul_comm(c, b))));
+
+theorem wlog_le(P: Int -> Int -> Sort, swap: (a: Int) -> (b: Int) -> P(a, b) -> P(b, a),
+    ordered: (a: Int) -> (b: Int) -> iLe(a, b) -> P(a, b), m, n: Int): P(m, n) {
+    match ile_total(m, n) { Inl(h) => ordered(m, n, h), Inr(h) => swap(n, m, ordered(n, m, h)) }
+}
+theorem le_ipred(a, b: Int, h: iLe(a, b)): iLe(ipred(a), ipred(b)) =
+    ile_of_not_lt(ipred(b), ipred(a), |e: iLt(ipred(b), ipred(a))| not_lt_of_ge(a, b, h,
+        lt_respects(isucc(ipred(b)), b, isucc(ipred(a)), a, isucc_ipred(b), isucc_ipred(a),
+            le_isucc(isucc(ipred(b)), ipred(a), e))));
+fn ShiftLe(a, b, c: Int) -> Sort { iLe(iadd(a, c), iadd(b, c)) }
+theorem shift_zero(a, b: Int, h: iLe(a, b)): ShiftLe(a, b, OfNat(0)) =
+    le_respects(a, iadd(a, OfNat(0)), b, iadd(b, OfNat(0)), flip(add_zero(a)), flip(add_zero(b)), h);
+theorem shift_down(a, b, c: Int, h: ShiftLe(a, b, c)): ShiftLe(a, b, ipred(c)) =
+    le_respects(ipred(iadd(a, c)), iadd(a, ipred(c)), ipred(iadd(b, c)), iadd(b, ipred(c)),
+        flip(add_ipred(a, c)), flip(add_ipred(b, c)), le_ipred(iadd(a, c), iadd(b, c), h));
+theorem shift_up(a, b, c: Int, h: ShiftLe(a, b, c)): ShiftLe(a, b, isucc(c)) =
+    le_respects(isucc(iadd(a, c)), iadd(a, isucc(c)), isucc(iadd(b, c)), iadd(b, isucc(c)),
+        flip(add_isucc(a, c)), flip(add_isucc(b, c)), le_isucc(iadd(a, c), iadd(b, c), h));
+theorem iadd_le_mono_r(a, b, c: Int, h: iLe(a, b)): iLe(iadd(a, c), iadd(b, c)) =
+    ind(ShiftLe(a, b), shift_zero(a, b, h), |k: Nat| shift_up(a, b, OfNat(k)),
+        shift_down(a, b, OfNat(0), shift_zero(a, b, h)), |k: Nat| shift_down(a, b, NegSucc(k)), c);
+theorem iadd_le_mono_l(a, b, c: Int, h: iLe(a, b)): iLe(iadd(c, a), iadd(c, b)) =
+    le_respects(iadd(a, c), iadd(c, a), iadd(b, c), iadd(c, b), iadd_comm(a, c), iadd_comm(b, c), iadd_le_mono_r(a, b, c, h));
+theorem iadd_le_mono(a, b, c, d: Int, h: iLe(a, b), g: iLe(c, d)): iLe(iadd(a, c), iadd(b, d)) =
+    ile_trans(iadd(a, c), iadd(b, c), iadd(b, d), iadd_le_mono_r(a, b, c, h), iadd_le_mono_l(c, d, b, g));
+theorem le_neg(a, b: Int, h: iLe(a, b)): iLe(neg(b), neg(a)) =
+    le_respects(iadd(iadd(a, neg(a)), neg(b)), neg(b), iadd(iadd(b, neg(a)), neg(b)), neg(a),
+        chain(under(|v: Int| iadd(v, neg(b)), add_neg(a)), zero_add(neg(b))),
+        chain(under(|v: Int| iadd(v, neg(b)), iadd_comm(b, neg(a))), add_neg_cancel_r(neg(a), b)),
+        iadd_le_mono_r(iadd(a, neg(a)), iadd(b, neg(a)), neg(b), iadd_le_mono_r(a, b, neg(a), h)));
+theorem wlog_nonneg(P: Int -> Sort, step: (a: Int) -> P(neg(a)) -> P(a),
+    nn: (a: Int) -> iLe(OfNat(0), a) -> P(a), x: Int): P(x) {
+    match ile_total(OfNat(0), x) { Inl(h) => nn(x, h), Inr(h) => step(x, nn(neg(x), le_neg(x, OfNat(0), h))) }
+}
+theorem times_nat_order(a, b: Int, n: Nat, h: iLe(a, b)): iLe(imul(a, OfNat(n)), imul(b, OfNat(n))) {
+    match n {
+        Zero => le_respects(OfNat(0), imul(a, OfNat(0)), OfNat(0), imul(b, OfNat(0)),
+            flip(imul_zero(a)), flip(imul_zero(b)), le_refl(0)),
+        Succ(k) with (ih) => le_respects(iadd(imul(a, OfNat(k)), a), imul(a, OfNat(Succ(k))),
+            iadd(imul(b, OfNat(k)), b), imul(b, OfNat(Succ(k))), flip(mul_ofnat_succ(a, k)), flip(mul_ofnat_succ(b, k)),
+            iadd_le_mono(imul(a, OfNat(k)), imul(b, OfNat(k)), a, b, ih, h)),
+    }
+}
+theorem imul_le_mono_r(a, b, k: Int, h: iLe(a, b), p: iLe(OfNat(0), k)): iLe(imul(a, k), imul(b, k)) =
+    J(|v: Int, e: abs(k) == v| iLe(imul(a, v), imul(b, v)), times_nat_order(a, b, natAbs(k), h), abs_of_nonneg(k, p));
+theorem imul_le_mono_l(a, b, k: Int, h: iLe(a, b), p: iLe(OfNat(0), k)): iLe(imul(k, a), imul(k, b)) =
+    le_respects(imul(a, k), imul(k, a), imul(b, k), imul(k, b), imul_comm(a, k), imul_comm(b, k), imul_le_mono_r(a, b, k, h, p));
+theorem imul_nonneg(a, b: Int, h: iLe(OfNat(0), a), p: iLe(OfNat(0), b)): iLe(OfNat(0), imul(a, b)) =
+    le_respects(imul(OfNat(0), b), OfNat(0), imul(a, b), imul(a, b), zero_mul(b), Refl(), imul_le_mono_r(OfNat(0), a, b, h, p));
+
+theorem imul_lt_mono_l(a, b, k: Int, h: iLt(a, b), p: iLt(OfNat(0), k)): iLt(imul(k, a), imul(k, b)) =
+    ile_trans(isucc(imul(k, a)), imul(k, isucc(a)), imul(k, b),
+        le_respects(iadd(imul(k, a), OfNat(1)), isucc(imul(k, a)), iadd(imul(k, a), k), imul(k, isucc(a)),
+            add_one(imul(k, a)), flip(mul_isucc(k, a)), iadd_le_mono_l(OfNat(1), k, imul(k, a), p)),
+        imul_le_mono_l(isucc(a), b, k, h, ile_of_lt(OfNat(0), k, p)));
+theorem imul_lt_mono_r(a, b, k: Int, h: iLt(a, b), p: iLt(OfNat(0), k)): iLt(imul(a, k), imul(b, k)) =
+    lt_respects(imul(k, a), imul(a, k), imul(k, b), imul(b, k), imul_comm(k, a), imul_comm(k, b), imul_lt_mono_l(a, b, k, h, p));
+theorem ilt_of_mul_lt_mul_l(a, b, k: Int, p: iLt(OfNat(0), k), h: iLt(imul(k, a), imul(k, b))): iLt(a, b) =
+    ilt_of_not_le(a, b, |g: iLe(b, a)| not_lt_of_ge(imul(k, b), imul(k, a),
+        imul_le_mono_l(b, a, k, g, ile_of_lt(OfNat(0), k, p)), h));
+theorem mul_le_cancel_pos_r(a, b, k: Int, p: iLt(OfNat(0), k), h: iLe(imul(a, k), imul(b, k))): iLe(a, b) =
+    ile_of_not_lt(b, a, |g: iLt(b, a)| not_lt_of_ge(imul(a, k), imul(b, k), h, imul_lt_mono_r(b, a, k, g, p)));
+theorem equal_le(a, b: Int, h: a == b): iLe(a, b) = le_respects(a, a, a, b, Refl(), h, ile_refl(a));
+theorem mul_cancel_pos_r(a, b, k: Int, p: iLt(OfNat(0), k), h: imul(a, k) == imul(b, k)): a == b =
+    ile_antisym(a, b, mul_le_cancel_pos_r(a, b, k, p, equal_le(imul(a, k), imul(b, k), h)),
+        mul_le_cancel_pos_r(b, a, k, p, equal_le(imul(b, k), imul(a, k), flip(h))));
+theorem mul_cancel_pos_l(k, a, b: Int, p: iLt(OfNat(0), k), h: imul(k, a) == imul(k, b)): a == b =
+    mul_cancel_pos_r(a, b, k, p, chain(imul_comm(a, k), chain(h, imul_comm(k, b))));
+theorem natAbs_pos_of_ne(a: Int): (a == OfNat(0) -> Empty) -> 0 < natAbs(a) {
+    match a {
+        OfNat(n) => |ne: OfNat(n) == OfNat(0) -> Empty| pos_of_ne_zero(n, |h: n == 0| ne(cong_ofnat(n, 0, h))),
+        NegSucc(k) => |ne: NegSucc(k) == OfNat(0) -> Empty| lift_le(0, k, nonneg(k)),
+    }
+}
+theorem imul_cancel_l(k, a, b: Int, ne: k == OfNat(0) -> Empty, h: imul(k, a) == imul(k, b)): a == b {
+    match abs_cases(k) {
+        Inl(p) => mul_cancel_pos_l(abs(k), a, b, natAbs_pos_of_ne(k, ne),
+            J(|v: Int, e: k == v| imul(v, a) == imul(v, b), h, flip(p.right))),
+        Inr(p) => mul_cancel_pos_l(abs(k), a, b, natAbs_pos_of_ne(k, ne),
+            J(|v: Int, e: neg(k) == v| imul(v, a) == imul(v, b),
+                chain(mul_neg_l(k, a), chain(under(neg, h), flip(mul_neg_l(k, b)))), flip(p.right))),
+    }
+}
+theorem imul_cancel_r(a, b, k: Int, ne: k == OfNat(0) -> Empty, h: imul(a, k) == imul(b, k)): a == b =
+    imul_cancel_l(k, a, b, ne, chain(imul_comm(k, a), chain(h, imul_comm(b, k))));
+theorem imul_pos(a, b: Int, h: iLt(OfNat(0), a), p: iLt(OfNat(0), b)): iLt(OfNat(0), imul(a, b)) =
+    lt_respects(imul(OfNat(0), b), OfNat(0), imul(a, b), imul(a, b), zero_mul(b), Refl(), imul_lt_mono_r(OfNat(0), a, b, h, p));
+theorem imul_neg(a, b: Int, h: iLt(a, OfNat(0)), p: iLt(OfNat(0), b)): iLt(imul(a, b), OfNat(0)) =
+    lt_respects(imul(a, b), imul(a, b), imul(OfNat(0), b), OfNat(0), Refl(), zero_mul(b), imul_lt_mono_r(a, OfNat(0), b, h, p));
+theorem pos_of_mul_pos(a, b: Int, p: iLt(OfNat(0), b), h: iLt(OfNat(0), imul(a, b))): iLt(OfNat(0), a) =
+    ilt_of_mul_lt_mul_l(OfNat(0), a, b, p,
+        lt_respects(OfNat(0), imul(b, OfNat(0)), imul(a, b), imul(b, a), flip(imul_zero(b)), imul_comm(a, b), h));
+theorem neg_of_mul_neg(a, b: Int, p: iLt(OfNat(0), b), h: iLt(imul(a, b), OfNat(0))): iLt(a, OfNat(0)) =
+    ilt_of_mul_lt_mul_l(a, OfNat(0), b, p,
+        lt_respects(imul(a, b), imul(b, a), OfNat(0), imul(b, OfNat(0)), imul_comm(a, b), flip(imul_zero(b)), h));
+theorem negOfNat_le_negsucc(x, n: Nat, h: Succ(n) <= x): iLe(negOfNat(x), NegSucc(n)) =
+    le_neg(OfNat(Succ(n)), OfNat(x), h);
+
+theorem imodeq_symm(m: Nat, a, b: Int, h: iModEq(m, a, b)): iModEq(m, b, a) =
+    MkCongruent(neg(h.factor), flip(chain(under(|v: Int| iadd(v, imul(neg(h.factor), OfNat(m))), h.equation),
+        chain(under(iadd(iadd(b, imul(h.factor, OfNat(m)))), mul_neg_l(h.factor, OfNat(m))),
+            add_neg_cancel_r(b, imul(h.factor, OfNat(m)))))));
+theorem imodeq_trans(m: Nat, a, b, c: Int, h: iModEq(m, a, b), g: iModEq(m, b, c)): iModEq(m, a, c) =
+    MkCongruent(iadd(g.factor, h.factor), chain(h.equation,
+        chain(under(|x: Int| iadd(x, imul(h.factor, OfNat(m))), g.equation),
+            chain(iadd_assoc(c, imul(g.factor, OfNat(m)), imul(h.factor, OfNat(m))),
+                under(iadd(c), flip(iadd_mul_distr(g.factor, h.factor, OfNat(m))))))));
+theorem imodeq_add(m: Nat, a, b, c, d: Int, h: iModEq(m, a, b), g: iModEq(m, c, d)): iModEq(m, iadd(a, c), iadd(b, d)) =
+    MkCongruent(iadd(h.factor, g.factor),
+        chain(binary_cong(iadd, a, iadd(b, imul(h.factor, OfNat(m))), c, iadd(d, imul(g.factor, OfNat(m))), h.equation, g.equation),
+            chain(iadd_shuffle(b, imul(h.factor, OfNat(m)), d, imul(g.factor, OfNat(m))),
+                under(iadd(iadd(b, d)), flip(iadd_mul_distr(h.factor, g.factor, OfNat(m)))))));
+theorem imodeq_mul_l(m: Nat, a, b, c: Int, h: iModEq(m, a, b)): iModEq(m, imul(c, a), imul(c, b)) =
+    MkCongruent(imul(c, h.factor), chain(under(imul(c), h.equation),
+        chain(imul_add_distr(c, b, imul(h.factor, OfNat(m))),
+            under(iadd(imul(c, b)), flip(imul_assoc(c, h.factor, OfNat(m)))))));
+theorem imodeq_mul_r(m: Nat, a, b, c: Int, h: iModEq(m, a, b)): iModEq(m, imul(a, c), imul(b, c)) =
+    MkCongruent(imodeq_mul_l(m, a, b, c, h).factor, chain(imul_comm(a, c), chain(imodeq_mul_l(m, a, b, c, h).equation,
+        under(|x: Int| iadd(x, imul(imodeq_mul_l(m, a, b, c, h).factor, OfNat(m))), imul_comm(c, b)))));
+theorem imodeq_mul(m: Nat, a, b, c, d: Int, h: iModEq(m, a, b), g: iModEq(m, c, d)): iModEq(m, imul(a, c), imul(b, d)) =
+    imodeq_trans(m, imul(a, c), imul(b, c), imul(b, d), imodeq_mul_r(m, a, b, c, h), imodeq_mul_l(m, c, d, b, g));
+
+theorem ofNat_sub_of_le(m, n: Nat, h: m <= n): isub(OfNat(m), OfNat(n)) == neg(OfNat(sub(n, m))) =
+    chain(iadd_comm(OfNat(m), neg(OfNat(n))), neg_add_left_of_add_eq(OfNat(n), OfNat(m), OfNat(sub(n, m)),
+        cong_ofnat(m + sub(n, m), n, le_add(m, n, h))));
+theorem ofNat_mul_add(m, n, r: Nat): iadd(imul(OfNat(m), OfNat(n)), OfNat(r)) == OfNat(mul(m, n) + r) = Refl();
+theorem complement_sum(c, a, d, t, r: Nat, h: t + r == a, g: c + r == d): c + a == d + t = by omega;
+theorem complement_reconstruct(q, d, r, a: Nat, h: mul(q, d) + r == a, g: r <= d):
+    sub(d, r) + a == mul(Succ(q), d) = complement_sum(sub(d, r), a, d, mul(q, d), r, h, sub_add_cancel(r, d, g));
+theorem divmod_nonneg_reconstruct(n, p: Nat): DivModEquation(OfNat(n), OfNat(Succ(p)), divmod_nonneg(n, p)) =
+    cong_ofnat(mul(quot(ldiv(n, Succ(p))), Succ(p)) + rem(ldiv(n, Succ(p))), n, ldiv_parts(n, Succ(p)));
+theorem negate_complement(q, d, r, a: Nat, e: mul(q, d) + r == a, h: r <= d):
+    iadd(imul(NegSucc(q), OfNat(d)), OfNat(sub(d, r))) == negOfNat(a) =
+    chain(under(|v: Int| iadd(v, OfNat(sub(d, r))), mul_neg_l(OfNat(Succ(q)), OfNat(d))),
+        neg_add_left_of_add_eq(OfNat(mul(Succ(q), d)), OfNat(sub(d, r)), OfNat(a),
+            cong_ofnat(sub(d, r) + a, mul(Succ(q), d), complement_reconstruct(q, d, r, a, e, h))));
+theorem succ_parts(t, r, n: Nat, e: t + r == n): t + Succ(r) == Succ(n) = by omega;
+theorem negative_spec(n, p: Nat, s: DivMod, h: Spec(n, Succ(p), s)):
+    DivModEquation(NegSucc(n), OfNat(Succ(p)), negative_parts(s, p)) =
+    negate_complement(quot(s), Succ(p), Succ(rem(s)), Succ(n),
+        succ_parts(mul(quot(s), Succ(p)), rem(s), n, h.left), spec_bound(n, Succ(p), s, h, lift_le(0, p, nonneg(p))));
+theorem divmod_negative_reconstruct(n, p: Nat): DivModEquation(NegSucc(n), OfNat(Succ(p)), divmod_negative(n, p)) =
+    negative_spec(n, p, ldiv(n, Succ(p)), ldiv_spec(n, Succ(p)));
+theorem divmod_positive_reconstruct(a: Int, p: Nat): DivModEquation(a, OfNat(Succ(p)), divmod_positive(a, p)) {
+    match a { OfNat(n) => divmod_nonneg_reconstruct(n, p), NegSucc(n) => divmod_negative_reconstruct(n, p) }
+}
+theorem both_neg_product(a, b: Int): imul(neg(a), neg(b)) == imul(a, b) =
+    chain(mul_neg_l(a, neg(b)), chain(under(neg, mul_neg_r(a, b)), neg_neg(imul(a, b))));
+theorem negate_divisor_reconstruct(a, b: Int, s: IntDivMod): DivModEquation(a, b, s) ->
+    DivModEquation(a, neg(b), negate_divmod_quotient(s)) {
+    match s { MkIntDivMod(q, r) => |h: iadd(imul(q, b), r) == a|
+        chain(under(|x: Int| iadd(x, r), both_neg_product(q, b)), h) }
+}
+theorem signed_equation(a, b: Int, pos: Nat -> IntDivMod,
+    h: (p: Nat) -> DivModEquation(a, OfNat(Succ(p)), pos(p))): DivModEquation(a, b, divisor_cases(a, b, pos)) {
+    match b {
+        OfNat(n) => match n { Zero => zero_add(a), Succ(p) => h(p) },
+        NegSucc(p) => negate_divisor_reconstruct(a, OfNat(Succ(p)), pos(p), h(p)),
+    }
+}
+theorem divmod_reconstruct(a, b: Int): DivModEquation(a, b, idivmod(a, b)) =
+    signed_equation(a, b, divmod_positive(a), divmod_positive_reconstruct(a));
+// State laws for the observed pair. Transport before exposing the
+// projections to avoid normalizing a symbolic division under multiplication.
+theorem idiv_mul_add_mod(a, b, q, r: Int, h: idivmod(a, b) == MkIntDivMod(q, r)): iadd(imul(q, b), r) == a =
+    J(|s: IntDivMod, e: idivmod(a, b) == s| DivModEquation(a, b, s), divmod_reconstruct(a, b), h);
+theorem divmod_nonneg_bounds(n, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_nonneg(n, p)) =
+    MkAnd(nonneg(rem(ldiv(n, Succ(p)))), ldiv_rem_lt(n, Succ(p), lift_le(0, p, nonneg(p))));
+theorem divmod_negative_bounds(n, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_negative(n, p)) =
+    MkAnd(nonneg(sub(p, rem(ldiv(n, Succ(p))))), lift_le(sub(p, rem(ldiv(n, Succ(p)))), p, sub_le(p, rem(ldiv(n, Succ(p))))));
+theorem divmod_positive_bounds(a: Int, p: Nat): DivModBounds(OfNat(Succ(p)), divmod_positive(a, p)) {
+    match a { OfNat(n) => divmod_nonneg_bounds(n, p), NegSucc(n) => divmod_negative_bounds(n, p) }
+}
+theorem negate_divmod_bounds(b: Int, s: IntDivMod): DivModBounds(b, s) -> DivModBounds(neg(b), negate_divmod_quotient(s)) {
+    match s { MkIntDivMod(q, r) => |h: DivModBounds(b, MkIntDivMod(q, r))|
+        MkAnd(h.left, lt_respects(r, r, abs(b), abs(neg(b)), Refl(), flip(abs_neg(b)), h.right)) }
+}
+theorem signed_bounds(a, b: Int, pos: Nat -> IntDivMod, h: (p: Nat) -> DivModBounds(OfNat(Succ(p)), pos(p))):
+    (b == OfNat(0) -> Empty) -> DivModBounds(b, divisor_cases(a, b, pos)) {
+    match b {
+        OfNat(n) => match n {
+            Zero => |ne: OfNat(0) == OfNat(0) -> Empty| ElimEmpty(|e: Empty| DivModBounds(OfNat(0), MkIntDivMod(OfNat(0), a)), ne(Refl())),
+            Succ(p) => |ne: OfNat(Succ(p)) == OfNat(0) -> Empty| h(p),
+        },
+        NegSucc(p) => |ne: NegSucc(p) == OfNat(0) -> Empty| negate_divmod_bounds(OfNat(Succ(p)), pos(p), h(p)),
+    }
+}
+theorem divmod_bounds(a, b: Int): (b == OfNat(0) -> Empty) -> DivModBounds(b, idivmod(a, b)) =
+    signed_bounds(a, b, divmod_positive(a), divmod_positive_bounds(a));
+theorem observed_bounds(a, b, q, r: Int, ne: b == OfNat(0) -> Empty, h: idivmod(a, b) == MkIntDivMod(q, r)):
+    And::<iLe(OfNat(0), r), iLt(r, abs(b))> =
+    J(|s: IntDivMod, e: idivmod(a, b) == s| DivModBounds(b, s), divmod_bounds(a, b, ne), h);
+theorem mod_nonneg(a, b, q, r: Int, ne: b == OfNat(0) -> Empty, h: idivmod(a, b) == MkIntDivMod(q, r)):
+    iLe(OfNat(0), r) = observed_bounds(a, b, q, r, ne, h).left;
+theorem mod_lt_abs(a, b, q, r: Int, ne: b == OfNat(0) -> Empty, h: idivmod(a, b) == MkIntDivMod(q, r)):
+    iLt(r, abs(b)) = observed_bounds(a, b, q, r, ne, h).right;
+
+theorem ishr_mul_le(a: Int, k: Nat): iLe(imul(ishr(a, k), OfNat(pow(2, k))), a) {
+    match a {
+        OfNat(n) => shr_mul_le(k, n),
+        NegSucc(n) => negOfNat_le_negsucc(mul(Succ(shr(n, k)), pow(2, k)), n, lt_succ_shr_mul(k, n)),
+    }
+}
+theorem int_link(m: Nat, a, r, q: Int, h: a == iadd(r, imul(q, OfNat(m)))): iModEq(m, a, r) =
+    MkCongruent(q, h);
+theorem natural_link(m, a, r, q: Nat, h: a == r + mul(q, m)): iModEq(m, OfNat(a), OfNat(r)) =
+    int_link(m, OfNat(a), OfNat(r), OfNat(q), cong_ofnat(a, r + mul(q, m), h));
+theorem int_remainder_link(m, a, r: Nat, h: mod(a, m) == r): iModEq(m, OfNat(a), OfNat(r)) =
+    natural_link(m, a, r, div(a, m),
+        nchain(nflip(div_mul_add_mod(a, m)), nchain(nunder(add(mul(div(a, m), m)), h), add_comm(mul(div(a, m), m), r))));
+theorem imodeq_ofNat(m, a, b: Nat, h: ModEq(m, a, b)): iModEq(m, OfNat(a), OfNat(b)) =
+    imodeq_trans(m, OfNat(a), OfNat(mod(b, m)), OfNat(b), int_remainder_link(m, a, mod(b, m), h),
+        imodeq_symm(m, OfNat(b), OfNat(mod(b, m)), int_remainder_link(m, b, mod(b, m), Refl())));
+fn sign_xor(a, b: Bool) -> Bool { select(a, select(b, False, True), b) }
+theorem negative_sum(q, d, r, a: Nat, h: mul(q, d) + r == a): negOfNat(a) == iadd(negOfNat(mul(q, d)), negOfNat(r)) =
+    chain(under(neg, flip(cong_ofnat(mul(q, d) + r, a, h))), neg_add(OfNat(mul(q, d)), OfNat(r)));
+theorem of_sign_mul_add(sa, sd: Bool, q, d, r, a: Nat, h: mul(q, d) + r == a):
+    of_sign(sa, a) == iadd(imul(of_sign(sign_xor(sa, sd), q), of_sign(sd, d)), of_sign(sa, r)) {
+    match sa {
+        False => match sd {
+            False => flip(cong_ofnat(mul(q, d) + r, a, h)),
+            True => chain(flip(cong_ofnat(mul(q, d) + r, a, h)),
+                under(|x: Int| iadd(x, OfNat(r)), flip(both_neg_product(OfNat(q), OfNat(d))))),
+        },
+        True => match sd {
+            False => chain(negative_sum(q, d, r, a, h), under(|x: Int| iadd(x, negOfNat(r)), flip(mul_neg_l(OfNat(q), OfNat(d))))),
+            True => chain(negative_sum(q, d, r, a, h), under(|x: Int| iadd(x, negOfNat(r)), flip(mul_neg_r(OfNat(q), OfNat(d))))),
+        },
+    }
+}
+
+// Specialization of the ordered semiring homomorphism to the natural embedding.
+struct NatEmbedding(f: Nat -> Int) {
+    respects: (x: Nat) -> (y: Nat) -> Same(x, y) -> iSame(f(x), f(y)),
+    zero: iSame(f(0), OfNat(0)),
+    one: iSame(f(1), OfNat(1)),
+    plus: (x: Nat) -> (y: Nat) -> iSame(f(x + y), iadd(f(x), f(y))),
+    times: (x: Nat) -> (y: Nat) -> iSame(f(mul(x, y)), imul(f(x), f(y))),
+    order: (x: Nat) -> (y: Nat) -> Iff::<x <= y, iLe(f(x), f(y))>,
+    strict: (x: Nat) -> (y: Nat) -> Iff::<x < y, iLt(f(x), f(y))>,
+}
+fn ofNat_hom() -> NatEmbedding(int) {
+    MkNatEmbedding(cong_ofnat, Refl(OfNat(0)), Refl(OfNat(1)), ofNat_add, ofNat_mul, ofNat_le_iff, ofNat_lt_iff)
 }

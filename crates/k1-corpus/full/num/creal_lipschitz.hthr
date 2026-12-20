@@ -31,3 +31,9 @@ fn bits(g: RatLip, x: CReal) -> Nat { width(abs_ceil(g.lip(bound_rat(x)))) }
 fn diagonal(g: RatLip, x: CReal, n: Nat) -> Rat {
     g.f(x.at(Succ(n) + bits(g, x))).at(Succ(n))
 }
+
+theorem cscaled(l: Rat, h: NonNeg(l), m, j: Nat, far: m + width(abs_ceil(l)) <= j):
+    rLe(rmul(l, inv_pow2(j)), inv_pow2(m)) =
+    le_of_same_of_le(rmul(l, inv_pow2(j)), rmul(rabs(l), inv_pow2(j)), inv_pow2(m),
+        mul_same_r(l, rabs(l), inv_pow2(j), same_sym(rabs(l), l, rabs_of_nonneg(l, h))),
+        scaled_small(l, inv_pow2(j), m, inv_pow2_nonneg(j), inv_pow2_antitone(m + width(abs_ceil(l)), j, far)));

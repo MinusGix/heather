@@ -1,0 +1,41 @@
+import list;
+
+theorem card_option<A>(d: Fintype<A>): card(finite_option(d)) == Succ(card(d)) {
+    next_eq(len_map(d.elems, |x: A| Some(x)))
+}
+theorem card_fin(n: Nat): card(finite_fin(n)) == n {
+    match n {
+        Zero => Refl(),
+        Succ(k) with (ih) => trans(card(finite_fin(Succ(k))), Succ(card(finite_fin(k))), Succ(k),
+            card_option(finite_fin(k)), next_eq(ih)),
+    }
+}
+theorem prepend_length<A, B>(xs: List<A>, f: A -> B, ys: List<B>):
+    len(prepend(xs, f, ys)) == len(xs) + len(ys) {
+    match xs { Nil => Refl(), Cons(x, t) with (ih) => next_eq(ih) }
+}
+theorem sum_lengths(a, b, c, d: Nat, p: a == b + c, q: c == d + 0): a == b + d { by omega }
+theorem card_or<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_or(d, e)) == card(d) + card(e) {
+    sum_lengths(card(finite_or(d, e)), card(d), len(rights<A, B>(e.elems)), card(e),
+        prepend_length(d.elems, left_tag<A, B>, rights<A, B>(e.elems)),
+        prepend_length(e.elems, right_tag<A, B>, Nil))
+}
+fn product_size(n, m: Nat) -> Nat { match n { Zero => 0, Succ(k) with (ih) => m + ih } }
+theorem product_length<A, B>(xs: List<A>, ys: List<B>): len(product(xs, ys)) == product_size(len(xs), len(ys)) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => trans(len(product(Cons(x, t), ys)), len(ys) + len(product(t, ys)),
+            product_size(Succ(len(t)), len(ys)), prepend_length(ys, pair_with<A, B>(x), product(t, ys)),
+            cong(|n: Nat| len(ys) + n, len(product(t, ys)), product_size(len(t), len(ys)), ih)),
+    }
+}
+theorem card_pair<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_pair(d, e)) == product_size(card(d), card(e)) {
+    product_length(d.elems, e.elems)
+}
+fn finite_collision<A, B>(a: Fintype<A>, d: DecEq<B>, f: A -> B) -> Option<Pair<A, A>> {
+    collision(a.elems, d, f)
+}
+theorem finite_collision_sound<A, B>(a: Fintype<A>, d: DecEq<B>, f: A -> B, q: Pair<A, A>,
+    e: finite_collision(a, d, f) == Some(q)): Collision(f, q) {
+    collision_sound(a.elems, d, f, q, a.nodup, e)
+}

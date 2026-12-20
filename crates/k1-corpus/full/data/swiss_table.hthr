@@ -1,0 +1,114 @@
+import ring_buffer;
+
+// Logical table view with a reserved empty lane. Keys and values are natural
+// codes. The physical SWAR probe and tombstone layout are outside this view.
+struct SwissEntry { key: Nat, val: Nat }
+fn lanes(m: Nat) -> Nat { match m { Zero => 8, Succ(k) with (ih) => ih + ih } }
+struct SwissTable {
+    log_groups: Nat,
+    view: Nat -> Option<Nat>,
+    size: Nat,
+    bound: size <= previous(lanes(log_groups)),
+}
+fn swiss_with_log_groups(m: Nat) -> SwissTable {
+    MkSwissTable(m, |k: Nat| None<Nat>, 0, le_base(previous(lanes(m))))
+}
+fn swiss_has(t: SwissTable, k: Nat) -> Bool { present(t.view(k)) }
+fn SwissHas(t: SwissTable, k: Nat) -> Sort { swiss_has(t, k) == True }
+fn swiss_len(t: SwissTable) -> Nat { t.size }
+fn swiss_cap(t: SwissTable) -> Nat { previous(lanes(t.log_groups)) }
+fn swiss_at(t: SwissTable, k: Nat, h: SwissHas(t, k)) -> Nat { lookup_option_payload(0, t.view(k)) }
+fn swiss_clear(t: SwissTable) -> SwissTable { swiss_with_log_groups(t.log_groups) }
+theorem swiss_len_le_cap(t: SwissTable): swiss_len(t) <= swiss_cap(t) { t.bound }
+theorem swiss_len_with_log_groups(m: Nat): swiss_len(swiss_with_log_groups(m)) == 0 { Refl() }
+theorem swiss_cap_with_log_groups(m: Nat): swiss_cap(swiss_with_log_groups(m)) == previous(lanes(m)) { Refl() }
+theorem swiss_view_with_log_groups(m, k: Nat): swiss_with_log_groups(m).view(k) == None<Nat> { Refl() }
+theorem swiss_not_has_with_log_groups(m, k: Nat, h: SwissHas(swiss_with_log_groups(m), k)): Empty { impossible(h) }
+theorem swiss_cap_clear(t: SwissTable): swiss_cap(swiss_clear(t)) == swiss_cap(t) { Refl() }
+theorem swiss_len_clear(t: SwissTable): swiss_len(swiss_clear(t)) == 0 { Refl() }
+theorem swiss_view_clear(t: SwissTable, k: Nat): swiss_clear(t).view(k) == None<Nat> { Refl() }
+theorem swiss_not_has_clear(t: SwissTable, k: Nat, h: SwissHas(swiss_clear(t), k)): Empty { impossible(h) }
+
+theorem view_hit(o: Option<Nat>): present(o) == True -> o == Some(lookup_option_payload(0, o)) {
+    match o { None => |e: False == True| impossible(e), Some(x) => |e: True == True| Refl() }
+}
+theorem view_miss(o: Option<Nat>): (present(o) == True -> Empty) -> o == None<Nat> {
+    match o { None => |e: False == True -> Empty| Refl(), Some(x) => |e: True == True -> Empty| false_elim(e(Refl())) }
+}
+theorem swiss_view_get_of_has(t: SwissTable, k: Nat, h: SwissHas(t, k)):
+    t.view(k) == Some(swiss_at(t, k, h)) { view_hit(t.view(k), h) }
+theorem swiss_view_get_of_not_has(t: SwissTable, k: Nat, h: SwissHas(t, k) -> Empty):
+    t.view(k) == None<Nat> { view_miss(t.view(k), h) }
+theorem swiss_has_of_view_get_some(t: SwissTable, k, v: Nat, e: t.view(k) == Some(v)): SwissHas(t, k) {
+    cong(present<Nat>, t.view(k), Some(v), e)
+}
+theorem swiss_not_has_of_view_get_none(t: SwissTable, k: Nat, e: t.view(k) == None<Nat>, h: SwissHas(t, k)): Empty {
+    conflict(swiss_has(t, k), cong(present<Nat>, t.view(k), None, e), h)
+}
+theorem swiss_at_val_of_view_get_some(t: SwissTable, k, v: Nat, e: t.view(k) == Some(v), h: SwissHas(t, k)):
+    swiss_at(t, k, h) == v { cong(lookup_option_payload(0), t.view(k), Some(v), e) }
+theorem swiss_has_iff_of_view_eq(s, t: SwissTable, k: Nat, e: s.view(k) == t.view(k)):
+    Pair<SwissHas(s, k) -> SwissHas(t, k), SwissHas(t, k) -> SwissHas(s, k)> {
+    MkPair(|h: SwissHas(s, k)| J(|o: Option<Nat>, p: s.view(k) == o| present(o) == True, h, e),
+        |h: SwissHas(t, k)| J(|o: Option<Nat>, p: t.view(k) == o| present(o) == True, h, sym(s.view(k), t.view(k), e)))
+}
+theorem swiss_at_val_of_view_eq(s, t: SwissTable, k: Nat, e: s.view(k) == t.view(k), h: SwissHas(s, k), g: SwissHas(t, k)):
+    swiss_at(s, k, h) == swiss_at(t, k, g) { cong(lookup_option_payload(0), s.view(k), t.view(k), e) }
+
+fn Room(t: SwissTable, k: Nat) -> Sort { Or<SwissHas(t, k), t.size < swiss_cap(t)> }
+fn new_size(n: Nat, b: Bool) -> Nat { choose(b, n, Succ(n)) }
+theorem room_bound(n, c: Nat, b: Bool, p: n <= c): Or<b == True, n < c> -> new_size(n, b) <= c {
+    match b {
+        True => |h: Or<True == True, n < c>| p,
+        False => |h: Or<False == True, n < c>| match h { Inl(e) => impossible(e), Inr(g) => g },
+    }
+}
+fn swiss_set(t: SwissTable, k, v: Nat, h: Room(t, k)) -> SwissTable {
+    MkSwissTable(t.log_groups, override(t.view, k, Some(v)), new_size(t.size, swiss_has(t, k)),
+        room_bound(t.size, swiss_cap(t), swiss_has(t, k), t.bound, h))
+}
+theorem shrink_bound(n, c: Nat, b: Bool, h: n <= c): choose(b, previous(n), n) <= c {
+    match b { True => pop_bound(n, c, h), False => h }
+}
+fn swiss_remove(t: SwissTable, k: Nat) -> SwissTable {
+    MkSwissTable(t.log_groups, override(t.view, k, None<Nat>), choose(swiss_has(t, k), previous(t.size), t.size),
+        shrink_bound(t.size, swiss_cap(t), swiss_has(t, k), t.bound))
+}
+theorem swiss_cap_set(t: SwissTable, k, v: Nat, h: Room(t, k)): swiss_cap(swiss_set(t, k, v, h)) == swiss_cap(t) { Refl() }
+theorem swiss_cap_remove(t: SwissTable, k: Nat): swiss_cap(swiss_remove(t, k)) == swiss_cap(t) { Refl() }
+theorem swiss_len_set_fresh(t: SwissTable, k, v: Nat, h: Room(t, k), g: SwissHas(t, k) -> Empty):
+    swiss_len(swiss_set(t, k, v, h)) == Succ(t.size) {
+    cong(new_size(t.size), swiss_has(t, k), False, force_false(swiss_has(t, k), g))
+}
+theorem swiss_len_set_upd(t: SwissTable, k, v: Nat, h: Room(t, k), g: SwissHas(t, k)):
+    swiss_len(swiss_set(t, k, v, h)) == t.size { cong(new_size(t.size), swiss_has(t, k), True, g) }
+theorem swiss_view_set(t: SwissTable, k, v: Nat, h: Room(t, k), j: Nat):
+    swiss_set(t, k, v, h).view(j) == choose(same(j, k), Some(v), t.view(j)) { Refl() }
+theorem swiss_view_remove(t: SwissTable, k, j: Nat):
+    swiss_remove(t, k).view(j) == choose(same(j, k), None<Nat>, t.view(j)) { Refl() }
+theorem swiss_has_set_same(t: SwissTable, k, v: Nat, h: Room(t, k)): SwissHas(swiss_set(t, k, v, h), k) {
+    swiss_has_of_view_get_some(swiss_set(t, k, v, h), k, v, override_same(t.view, k, Some(v)))
+}
+theorem swiss_get_set_same(t: SwissTable, k, v: Nat, h: Room(t, k), p: SwissHas(swiss_set(t, k, v, h), k)):
+    swiss_at(swiss_set(t, k, v, h), k, p) == v {
+    swiss_at_val_of_view_get_some(swiss_set(t, k, v, h), k, v, override_same(t.view, k, Some(v)), p)
+}
+theorem swiss_not_has_remove_same(t: SwissTable, k: Nat, h: SwissHas(swiss_remove(t, k), k)): Empty {
+    swiss_not_has_of_view_get_none(swiss_remove(t, k), k, override_same(t.view, k, None<Nat>), h)
+}
+theorem swiss_has_set_other(t: SwissTable, k, j, v: Nat, h: Room(t, k), ne: j == k -> Empty):
+    Pair<SwissHas(swiss_set(t, k, v, h), j) -> SwissHas(t, j), SwissHas(t, j) -> SwissHas(swiss_set(t, k, v, h), j)> {
+    swiss_has_iff_of_view_eq(swiss_set(t, k, v, h), t, j, override_other(t.view, k, Some(v), j, ne))
+}
+theorem swiss_get_set_other(t: SwissTable, k, j, v: Nat, h: Room(t, k), ne: j == k -> Empty,
+    p: SwissHas(swiss_set(t, k, v, h), j), q: SwissHas(t, j)): swiss_at(swiss_set(t, k, v, h), j, p) == swiss_at(t, j, q) {
+    swiss_at_val_of_view_eq(swiss_set(t, k, v, h), t, j, override_other(t.view, k, Some(v), j, ne), p, q)
+}
+theorem swiss_has_remove_other(t: SwissTable, k, j: Nat, ne: j == k -> Empty):
+    Pair<SwissHas(swiss_remove(t, k), j) -> SwissHas(t, j), SwissHas(t, j) -> SwissHas(swiss_remove(t, k), j)> {
+    swiss_has_iff_of_view_eq(swiss_remove(t, k), t, j, override_other(t.view, k, None<Nat>, j, ne))
+}
+theorem swiss_get_remove_other(t: SwissTable, k, j: Nat, ne: j == k -> Empty,
+    p: SwissHas(swiss_remove(t, k), j), q: SwissHas(t, j)): swiss_at(swiss_remove(t, k), j, p) == swiss_at(t, j, q) {
+    swiss_at_val_of_view_eq(swiss_remove(t, k), t, j, override_other(t.view, k, None<Nat>, j, ne), p, q)
+}

@@ -1,0 +1,133 @@
+import list;
+
+struct SlotKey { idx: Nat, generation: Nat }
+theorem slot_ext(a, b: SlotKey, h: a.idx == b.idx, g: a.generation == b.generation): a == b {
+    match a generalizing (h, g) {
+        MkSlotKey(i, j) => match b generalizing (h, g) {
+            MkSlotKey(k, l) => binary(|x, y: Nat| MkSlotKey(x, y), i, k, j, l, h, g),
+        },
+    }
+}
+inductive SlotEntry<A> { Vacant(g: Nat), Occupied(g: Nat, v: A) }
+fn slot_gen<A>(e: SlotEntry<A>) -> Nat { match e { Vacant(g) => g, Occupied(g, v) => g } }
+fn clear_entry<A>(e: SlotEntry<A>) -> SlotEntry<A> {
+    match e { Vacant(g) => Vacant(g), Occupied(g, v) => Vacant(Succ(g)) }
+}
+fn occupancy<A>(e: SlotEntry<A>) -> Nat { match e { Vacant(g) => 0, Occupied(g, v) => 1 } }
+fn count_occ<A>(xs: List<SlotEntry<A>>) -> Nat { sum_map(xs, occupancy<A>) }
+theorem count_occ_eq_sum_map<A>(xs: List<SlotEntry<A>>): count_occ(xs) == sum_map(xs, occupancy<A>) { Refl() }
+theorem clear_zero<A>(x: SlotEntry<A>, n: Nat): occupancy(clear_entry(x)) + n == n {
+    match x { Vacant(g) => Refl(), Occupied(g, v) => Refl() }
+}
+theorem count_occ_clear<A>(xs: List<SlotEntry<A>>): count_occ(map(xs, clear_entry<A>)) == 0 {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => trans(count_occ(map(Cons(x, t), clear_entry<A>)), count_occ(map(t, clear_entry<A>)), 0,
+            clear_zero(x, count_occ(map(t, clear_entry<A>))), ih),
+    }
+}
+theorem sum_increment(a, b, c: Nat, h: b == Succ(c)): a + b == Succ(a + c) { by omega }
+theorem no_index(a: Nat, h: Succ(a) <= 0): Empty { by omega }
+theorem drop_index(a, b: Nat, h: Succ(a) <= Succ(b)): a <= b { by omega }
+theorem generation_clash(a, b: Nat, h: a < b, e: a == b): Empty { by omega }
+theorem count_occ_snoc_occ<A>(xs: List<SlotEntry<A>>, g: Nat, v: A):
+    count_occ(append(xs, Cons(Occupied(g, v), Nil))) == Succ(count_occ(xs)) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => sum_increment(occupancy(x), count_occ(append(t, Cons(Occupied(g, v), Nil))), count_occ(t), ih),
+    }
+}
+theorem nth_snoc_here<A>(xs: List<A>, x: A): nth(append(xs, Cons(x, Nil)), len(xs)) == Some(x) {
+    match xs { Nil => Refl(), Cons(y, t) with (ih) => ih }
+}
+theorem nth_past_none<A>(xs: List<A>, i: Nat): len(xs) <= i -> nth(xs, i) == None<A> {
+    match xs generalizing (i) {
+        Nil => |p: 0 <= i| Refl(),
+        Cons(x, t) with (ih) => match i {
+            Zero => |p: Succ(len(t)) <= 0| false_elim(no_index(len(t), p)),
+            Succ(k) => |p: Succ(len(t)) <= Succ(k)| ih(k, drop_index(len(t), k, p)),
+        },
+    }
+}
+theorem slot_occ_inj_gen<A>(g, h: Nat, v, w: A, e: Occupied(g, v) == Occupied(h, w)): g == h {
+    cong(slot_gen<A>, Occupied(g, v), Occupied(h, w), e)
+}
+fn occupied_value<A>(d: A, e: SlotEntry<A>) -> A { match e { Vacant(g) => d, Occupied(g, v) => v } }
+theorem slot_occ_inj_val<A>(g, h: Nat, v, w: A, e: Occupied(g, v) == Occupied(h, w)): v == w {
+    cong(occupied_value(v), Occupied(g, v), Occupied(h, w), e)
+}
+
+// Occupancy is derived, so allocation cannot leave a cached count out of sync.
+// Search left to right for a vacancy and append if none exists.
+struct SlotMap<A> { entries: List<SlotEntry<A>> }
+fn slot_empty<A>() -> SlotMap<A> { MkSlotMap(Nil<SlotEntry<A>>) }
+fn slot_len<A>(s: SlotMap<A>) -> Nat { count_occ(s.entries) }
+fn slot_Has<A>(s: SlotMap<A>, k: SlotKey) -> Sort {
+    Exists<A>(|x: A| nth(s.entries, k.idx) == Some(Occupied(k.generation, x)))
+}
+fn slot_Stale<A>(s: SlotMap<A>, k: SlotKey) -> Sort {
+    Exists<SlotEntry<A>>(|x: SlotEntry<A>| Pair<nth(s.entries, k.idx) == Some(x), k.generation < slot_gen(x)>)
+}
+fn slot_at<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k)) -> A { h.witness }
+theorem slot_nth_of_at_val<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k)):
+    nth(s.entries, k.idx) == Some(Occupied(k.generation, slot_at(s, k, h))) { h.proof }
+theorem slot_at_val_of_nth<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k), v: A,
+    e: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))): slot_at(s, k, h) == v {
+    slot_occ_inj_val(k.generation, k.generation, h.witness, v,
+        lookup_some_injective(Occupied(k.generation, h.witness), Occupied(k.generation, v),
+            trans(Some(Occupied(k.generation, h.witness)), nth(s.entries, k.idx), Some(Occupied(k.generation, v)),
+                sym(nth(s.entries, k.idx), Some(Occupied(k.generation, h.witness)), h.proof), e)))
+}
+fn vacant_key<A>(xs: List<SlotEntry<A>>) -> SlotKey {
+    match xs {
+        Nil => MkSlotKey(0, 0),
+        Cons(e, t) with (ih) => match e { Vacant(g) => MkSlotKey(0, g), Occupied(g, x) => MkSlotKey(Succ(ih.idx), ih.generation) },
+    }
+}
+fn occupy<A>(xs: List<SlotEntry<A>>, v: A) -> List<SlotEntry<A>> {
+    match xs {
+        Nil => Cons(Occupied(0, v), Nil),
+        Cons(e, t) with (ih) => match e { Vacant(g) => Cons(Occupied(g, v), t), Occupied(g, x) => Cons(Occupied(g, x), ih) },
+    }
+}
+fn slot_alloc<A>(s: SlotMap<A>, v: A) -> Pair<SlotMap<A>, SlotKey> {
+    MkPair(MkSlotMap(occupy(s.entries, v)), vacant_key(s.entries))
+}
+theorem occupy_length<A>(xs: List<SlotEntry<A>>, v: A): count_occ(occupy(xs, v)) == Succ(count_occ(xs)) {
+    match xs { Nil => Refl(), Cons(e, t) with (ih) => match e { Vacant(g) => Refl(), Occupied(g, x) => next_eq(ih) } }
+}
+theorem slot_len_alloc<A>(s: SlotMap<A>, v: A): slot_len(slot_alloc(s, v).fst) == Succ(slot_len(s)) {
+    occupy_length(s.entries, v)
+}
+theorem occupy_fresh<A>(xs: List<SlotEntry<A>>, v: A):
+    nth(occupy(xs, v), vacant_key(xs).idx) == Some(Occupied(vacant_key(xs).generation, v)) {
+    match xs { Nil => Refl(), Cons(e, t) with (ih) => match e { Vacant(g) => Refl(), Occupied(g, x) => ih } }
+}
+theorem slot_alloc_nth_fresh<A>(s: SlotMap<A>, v: A):
+    nth(slot_alloc(s, v).fst.entries, slot_alloc(s, v).snd.idx) == Some(Occupied(slot_alloc(s, v).snd.generation, v)) {
+    occupy_fresh(s.entries, v)
+}
+theorem slot_has_alloc_fresh<A>(s: SlotMap<A>, v: A): slot_Has(slot_alloc(s, v).fst, slot_alloc(s, v).snd) {
+    MkExists(v, occupy_fresh(s.entries, v))
+}
+theorem slot_get_alloc_fresh<A>(s: SlotMap<A>, v: A, h: slot_Has(slot_alloc(s, v).fst, slot_alloc(s, v).snd)):
+    slot_at(slot_alloc(s, v).fst, slot_alloc(s, v).snd, h) == v {
+    slot_at_val_of_nth(slot_alloc(s, v).fst, slot_alloc(s, v).snd, h, v, occupy_fresh(s.entries, v))
+}
+fn retire<A>(k: SlotKey, e: SlotEntry<A>) -> SlotEntry<A> {
+    choose(same(slot_gen(e), k.generation), clear_entry(e), e)
+}
+fn slot_remove<A>(s: SlotMap<A>, k: SlotKey) -> SlotMap<A> { MkSlotMap(update(s.entries, k.idx, retire<A>(k))) }
+fn slot_clear<A>(s: SlotMap<A>) -> SlotMap<A> { MkSlotMap(map(s.entries, clear_entry<A>)) }
+theorem slot_len_empty<A>(): slot_len(slot_empty<A>()) == 0 { Refl() }
+theorem slot_not_has_empty<A>(k: SlotKey, h: slot_Has(slot_empty<A>(), k)): Empty {
+    lookup_none_ne_some(Occupied(k.generation, h.witness), h.proof)
+}
+theorem slot_len_clear<A>(s: SlotMap<A>): slot_len(slot_clear(s)) == 0 { count_occ_clear(s.entries) }
+theorem slot_stale_not_has<A>(s: SlotMap<A>, k: SlotKey, p: slot_Stale(s, k), h: slot_Has(s, k)): Empty {
+    generation_clash(k.generation, slot_gen(p.witness), p.proof.snd,
+        cong(slot_gen<A>, Occupied(k.generation, h.witness), p.witness,
+            lookup_some_injective(Occupied(k.generation, h.witness), p.witness,
+                trans(Some(Occupied(k.generation, h.witness)), nth(s.entries, k.idx), Some(p.witness),
+                    sym(nth(s.entries, k.idx), Some(Occupied(k.generation, h.witness)), h.proof), p.proof.fst))))
+}

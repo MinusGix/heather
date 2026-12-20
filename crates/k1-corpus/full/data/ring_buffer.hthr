@@ -1,0 +1,62 @@
+import bitset;
+
+// Logical indexing. Popping shifts the origin of the read function.
+struct RingBuffer<A> { read: Nat -> A, capacity: Nat, size: Nat, bound: size <= capacity }
+theorem zero_bound(c: Nat): 0 <= c { by omega }
+fn ring_new<A>(v: A, c: Nat) -> RingBuffer<A> { MkRingBuffer(|i: Nat| v, c, 0, zero_bound(c)) }
+fn ring_len<A>(r: RingBuffer<A>) -> Nat { r.size }
+fn ring_cap<A>(r: RingBuffer<A>) -> Nat { r.capacity }
+theorem ring_len_le_cap<A>(r: RingBuffer<A>): ring_len(r) <= ring_cap(r) { r.bound }
+fn ring_at<A>(r: RingBuffer<A>, i: Nat, p: i < r.size) -> A { r.read(i) }
+fn ring_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity) -> RingBuffer<A> {
+    MkRingBuffer(override(r.read, r.size, v), r.capacity, Succ(r.size), h)
+}
+fn previous(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => k } }
+theorem pop_le(k, c: Nat, h: Succ(k) <= c): k <= c { by omega }
+theorem pop_bound(n, c: Nat): n <= c -> previous(n) <= c {
+    match n { Zero => |h: 0 <= c| h, Succ(k) => |h: Succ(k) <= c| pop_le(k, c, h) }
+}
+fn ring_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size) -> RingBuffer<A> {
+    MkRingBuffer(|i: Nat| r.read(Succ(i)), r.capacity, previous(r.size), pop_bound(r.size, r.capacity, r.bound))
+}
+fn ring_put<A>(r: RingBuffer<A>, i: Nat, v: A, h: i < r.size) -> RingBuffer<A> {
+    MkRingBuffer(override(r.read, i, v), r.capacity, r.size, r.bound)
+}
+fn ring_clear<A>(r: RingBuffer<A>) -> RingBuffer<A> { MkRingBuffer(r.read, r.capacity, 0, zero_bound(r.capacity)) }
+fn ring_Mem<A>(r: RingBuffer<A>, v: A) -> Sort { Exists<Nat>(|i: Nat| Pair<i < r.size, r.read(i) == v>) }
+theorem ring_len_new<A>(v: A, c: Nat): ring_len(ring_new(v, c)) == 0 { Refl() }
+theorem ring_cap_new<A>(v: A, c: Nat): ring_cap(ring_new(v, c)) == c { Refl() }
+theorem ring_len_clear<A>(r: RingBuffer<A>): ring_len(ring_clear(r)) == 0 { Refl() }
+theorem ring_cap_clear<A>(r: RingBuffer<A>): ring_cap(ring_clear(r)) == r.capacity { Refl() }
+theorem ring_len_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity):
+    ring_len(ring_push_back(r, v, h)) == Succ(r.size) { Refl() }
+theorem ring_cap_push_back<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity):
+    ring_cap(ring_push_back(r, v, h)) == r.capacity { Refl() }
+theorem ring_at_push_back_last<A>(r: RingBuffer<A>, v: A, h: r.size < r.capacity):
+    ring_at(ring_push_back(r, v, h), r.size, last_index(r.size)) == v { override_same(r.read, r.size, v) }
+theorem below_ne(i, n: Nat, h: i < n, e: i == n): Empty { by omega }
+theorem ring_at_push_back_prior<A>(r: RingBuffer<A>, v: A, i: Nat, h: r.size < r.capacity, p: i < r.size):
+    ring_at(ring_push_back(r, v, h), i, smaller(i, r.size, p)) == ring_at(r, i, p) {
+    override_other(r.read, r.size, v, i, below_ne(i, r.size, p))
+}
+theorem ring_len_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size):
+    ring_len(ring_pop_front(r, h)) == previous(r.size) { Refl() }
+theorem ring_cap_pop_front<A>(r: RingBuffer<A>, h: 0 < r.size):
+    ring_cap(ring_pop_front(r, h)) == r.capacity { Refl() }
+theorem zero_bad(c: Nat, h: 0 < 0): 0 < c { by omega }
+theorem lt_bound(k, c: Nat, p: Succ(k) <= c): k < c { by omega }
+theorem strict_pop(n, c: Nat): 0 < n -> n <= c -> previous(n) < c {
+    match n { Zero => |h: 0 < 0, p: 0 <= c| zero_bad(c, h), Succ(k) => |h: 0 < Succ(k), p: Succ(k) <= c| lt_bound(k, c, p) }
+}
+theorem ring_len_pop_lt_cap<A>(r: RingBuffer<A>, h: 0 < r.size):
+    ring_len(ring_pop_front(r, h)) < r.capacity { strict_pop(r.size, r.capacity, h, r.bound) }
+theorem ring_at_pop_front<A>(r: RingBuffer<A>, i: Nat, h: 0 < r.size, p: i < previous(r.size), q: Succ(i) < r.size):
+    ring_at(ring_pop_front(r, h), i, p) == ring_at(r, Succ(i), q) { Refl() }
+theorem ring_len_put<A>(r: RingBuffer<A>, i: Nat, v: A, h: i < r.size):
+    ring_len(ring_put(r, i, v, h)) == r.size { Refl() }
+theorem ring_cap_put<A>(r: RingBuffer<A>, i: Nat, v: A, h: i < r.size):
+    ring_cap(ring_put(r, i, v, h)) == r.capacity { Refl() }
+theorem ring_at_put_same<A>(r: RingBuffer<A>, i: Nat, v: A, h: i < r.size):
+    ring_at(ring_put(r, i, v, h), i, h) == v { override_same(r.read, i, v) }
+theorem ring_at_put_other<A>(r: RingBuffer<A>, i, j: Nat, v: A, h: i < r.size, p: j < r.size, ne: (j == i) -> Empty):
+    ring_at(ring_put(r, i, v, h), j, p) == r.read(j) { override_other(r.read, i, v, j, ne) }
