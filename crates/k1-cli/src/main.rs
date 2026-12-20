@@ -1,42 +1,39 @@
 #![forbid(unsafe_code)]
 
+mod args;
 mod build;
-// Share discovery without changing the workspace dependency graph.
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+mod check;
+mod gc;
+use args::Args;
 use files::diagnostic;
-use heather_elab_v2_arena::{Checked, Module};
 use heather_k1::{Env, Error, Kind, wire};
-use heather_syntax_v2::{self as syntax, Ast, Item};
-use std::{env, fs, io::{self, Write}, path::Path, process::ExitCode, time::Instant};
+use heather_k1_modules::files;
+use heather_syntax_v2 as syntax;
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::Path,
+    process::ExitCode,
+    time::Instant,
+};
 
 const HELP: &str = "Usage:
-  heather-k1 build <file.hthr> --export <fn> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--root <dir>]
+  heather-k1 build <file.hthr> --export <fn>... --obj <out.o> [--opt <0|1|2|3|s>] [--target <triple>] [--header <out.h>] [--emit-c <out.c>] [--root <dir>]
   heather-k1 build --owned <kernel> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--cert <out.cert>]
   heather-k1 verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]
-  heather-k1 check [--root <dir>] <file.hthr> [--wire-out <out.k1>]
-  heather-k1 fmt <file.hthr> [--check|--write]
-  heather-k1 wire <file.hthr> -o <out.k1>
-  heather-k1 replay <file.k1w> [--arena] [--fuel <N>]
+  heather-k1 check <file|dir>... [--root <dir>] [--cache <dir>] [--deny-axioms] [--json] [--wire-out <out.k1>]
+  heather-k1 gc <cache-dir> [--dry-run]
+  heather-k1 fmt <file|dir>... [--check|--write] [--quiet]
+  heather-k1 wire <file.hthr> -o <out.k1> [--root <dir>]
+  heather-k1 replay <file.k1w> [--arena] [--fuel <N>] [--json]
   heather-k1 parse <file.hthr>
 
 Owned --cert writes a companion <cert>.k1w required by verify-cert.
 Imports resolve from --root (default: the entry directory). Use self:: or
 super:: for relative paths. Namespaces are explicit in the source.
+Directories select .hthr files recursively. Wire output requires one entry.
+Use gc only with exclusive access to a trusted, offline cache.
 Formatting discards comments. Replay fuel defaults to 100000000.";
-
-enum Command<'a> {
-    Check(Option<&'a str>, Option<&'a str>),
-    Format(FormatMode),
-    Replay(wire::Limits, bool),
-    Parse,
-}
-
-enum FormatMode {
-    Print,
-    Check,
-    Write,
-}
 
 fn main() -> ExitCode {
     let Ok(args) = env::args_os()
@@ -51,61 +48,91 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("{message}");
+            if !message.is_empty() {
+                eprintln!("{message}");
+            }
             ExitCode::FAILURE
         }
     }
 }
 
 fn run(args: &[&str]) -> Result<(), String> {
-    use Command::*;
-    let (path, command) = match *args {
-        ["--help" | "-h"] => {
+    let Some((&command, rest)) = args.split_first() else {
+        return Err(HELP.into());
+    };
+    match command {
+        "-h" | "--help" if rest.is_empty() => {
             println!("{HELP}");
-            return Ok(());
+            Ok(())
         }
-        ["build", "--owned", ref args @ ..] => return build::owned::build(args),
-        ["verify-cert", ref args @ ..] => return build::owned::verify(args),
-        ["build", file, ref flags @ ..] => return build::run(file, flags),
-        ["parse", file] => (file, Parse),
-        ["check", "--root", root, file] => (file, Check(Some(root), None)),
-        ["check", "--root", root, file, "--wire-out", out] => (file, Check(Some(root), Some(out))),
-        ["check", "--root"] => return Err(HELP.into()),
-        ["check", file] => (file, Check(None, None)),
-        ["check", file, "--wire-out", out] | ["wire", file, "-o", out] => (file, Check(None, Some(out))),
-        ["fmt", file] => (file, Format(FormatMode::Print)),
-        ["fmt", file, "--write"] => (file, Format(FormatMode::Write)),
-        ["fmt", file, "--check"] => (file, Format(FormatMode::Check)),
-        ["replay", ref args @ ..] => {
-            let (file, arena, fuel) = match args {
-                [file] => (*file, false, None),
-                [file, "--arena"] | ["--arena", file] => (*file, true, None),
-                [file, "--fuel", n] => (*file, false, Some(n)),
-                [file, "--arena", "--fuel", n]
-                | ["--arena", file, "--fuel", n]
-                | [file, "--fuel", n, "--arena"] => (*file, true, Some(n)),
-                _ => return Err(HELP.into()),
-            };
+        "build" if rest.first() == Some(&"--owned") => build::owned::build(&rest[1..]),
+        "verify-cert" => build::owned::verify(rest),
+        "build" => build::run(rest),
+        "wire" => {
+            let args = Args::parse(rest, &[], &["-o", "--root"])?;
+            check::run(&args, Some(args.get("-o").ok_or("missing -o")?))
+        }
+        "check" => {
+            let args = Args::parse(
+                rest,
+                &["--json", "--deny-axioms"],
+                &["--root", "--wire-out", "--cache"],
+            )?;
+            check::run(&args, args.get("--wire-out"))
+        }
+        "gc" => {
+            let args = Args::parse(rest, &["--dry-run"], &[])?;
+            gc::run(args.one()?, args.has("--dry-run"))
+        }
+        "parse" => {
+            let args = Args::parse(rest, &[], &[])?;
+            process_file(args.one()?, None)
+        }
+        "fmt" => {
+            let args = Args::parse(rest, &["--check", "--write", "--quiet"], &[])?;
+            if args.has("--check") && args.has("--write") {
+                return Err("--check and --write conflict".into());
+            }
+            let mut errors: Vec<_> = args
+                .files()?
+                .iter()
+                .filter_map(|file| process_file(file, Some(&args)).err())
+                .collect();
+            if errors.is_empty() {
+                Ok(())
+            } else {
+                errors.retain(|message| !message.is_empty());
+                Err(errors.join("\n"))
+            }
+        }
+        "replay" => {
+            let args = Args::parse(rest, &["--arena", "--json"], &["--fuel"])?;
             let mut limits = wire::Limits::default();
-            if let Some(n) = fuel {
+            if let Some(n) = args.get("--fuel") {
                 limits.fuel = n
                     .parse()
                     .map_err(|_| format!("invalid fuel: {n} (expected a nonnegative integer)"))?;
             }
-            (file, Replay(limits, arena))
+            replay(
+                args.one()?,
+                limits,
+                args.has("--arena"),
+                args.has("--json"),
+                Instant::now(),
+            )
         }
-        _ => return Err(HELP.into()),
-    };
-    let start = Instant::now();
-    if let Replay(limits, arena) = command {
-        return replay(path, limits, arena, start);
+        _ => Err(format!("unknown command {command}\n{HELP}")),
     }
+}
+
+fn process_file(path: &str, fmt: Option<&Args>) -> Result<(), String> {
+    let start = Instant::now();
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     if source.len() > u32::MAX as usize {
         return Err(format!("{path}: source exceeds 32-bit span limit"));
     }
     let ast = syntax::parse_file(&source);
-    if matches!(command, Parse) {
+    if fmt.is_none() {
         println!(
             "{path}: {} roots, {} errors, {} tokens, {} bytes ({:.2} ms)",
             ast.roots.len(),
@@ -119,38 +146,28 @@ fn run(args: &[&str]) -> Result<(), String> {
         let message = format!("expected {}, found {:?}", e.expected, e.found);
         return Err(diagnostic(path, &source, e.span, &message));
     }
-    match command {
-        Format(mode) => format_file(path, &source, &ast, mode),
-        Check(root, out) => {
-            if ast.roots.iter().any(|&id| matches!(ast[id].kind.item, Item::Import(_))) {
-                return check_project(path, root, source, out, start);
-            }
-            check(path, &source, &ast, out, start)
+    let Some(args) = fmt else { return Ok(()) };
+    let formatted = syntax::format_ast(&ast);
+    if args.has("--check") {
+        if formatted != source {
+            return Err(if args.has("--quiet") {
+                String::new()
+            } else {
+                format!("{path}: needs formatting")
+            });
         }
-        Parse => Ok(()),
-        Replay(..) => unreachable!(),
+    } else if args.has("--write") {
+        if formatted != source {
+            fs::write(path, formatted).map_err(|e| format!("{path}: {e}"))?
+        }
+    } else if !args.has("--quiet") {
+        print!("{formatted}")
     }
+    Ok(())
 }
 
 fn ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
-}
-
-fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
-    fs::write(path, bytes).map_err(|e| format!("{path}: {e}"))
-}
-
-fn format_file(path: &str, source: &str, ast: &Ast<'_>, mode: FormatMode) -> Result<(), String> {
-    let formatted = syntax::format_ast(ast);
-    match mode {
-        FormatMode::Print => print!("{formatted}"),
-        FormatMode::Check if formatted != source => {
-            return Err(format!("{path}: needs formatting"));
-        }
-        FormatMode::Write if formatted != source => write(path, formatted.as_bytes())?,
-        _ => {}
-    }
-    Ok(())
 }
 
 fn check_output<'a>(out: &str, sources: impl Iterator<Item = &'a Path>) -> Result<(), String> {
@@ -181,7 +198,9 @@ fn check_output<'a>(out: &str, sources: impl Iterator<Item = &'a Path>) -> Resul
 fn publish_wire(out: &Path, bytes: &[u8]) -> io::Result<()> {
     for attempt in 0..100 {
         let temp = out.with_file_name(format!(".k1-{}-{attempt}.tmp", std::process::id()));
-        if temp == out { continue }
+        if temp == out {
+            continue;
+        }
         let mut file = match fs::File::create_new(&temp) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -196,96 +215,19 @@ fn publish_wire(out: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         return result;
     }
-    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no available wire temporary file"))
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no available wire temporary file",
+    ))
 }
 
-fn write_wire(path: &str, out: &str, module: &Module, batch: &[Checked]) -> Result<(), String> {
-    // Both callers collect every callback from a fresh module, including imports.
-    let bytes = module.reference_batch(0, batch)
-        .and_then(|decls| wire::encode(&decls))
-        .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
-    publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
-    println!("wrote {out} ({} bytes)", bytes.len());
-    Ok(())
-}
-
-fn check_project(
+fn replay(
     path: &str,
-    root: Option<&str>,
-    source: String,
-    out: Option<&str>,
+    limits: wire::Limits,
+    arena: bool,
+    json: bool,
     start: Instant,
 ) -> Result<(), String> {
-    let files = files::discover(path.as_ref(), root.map(AsRef::as_ref), source)?;
-    if let Some(out) = out {
-        check_output(out, files.iter().map(|file| file.path.as_path()))?;
-    }
-    let mut module = Module::default();
-    let mut decls = Vec::new();
-    let mut axioms = Vec::new();
-    let mut count = 0;
-    for file in &files {
-        let mut ast = syntax::parse_file(&file.text);
-        ast.roots.drain(..file.imports.len());
-
-        for decl in &ast.decls {
-            if let Item::Axiom(h, _) = &decl.kind.item {
-                axioms.push(ast[h.name.kind]);
-            }
-        }
-        module.extend_with(&ast, |decl| {
-            count += 1;
-            if out.is_some() { decls.push(decl) }
-        }).map_err(|e| diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message))?;
-    }
-    if let Some(out) = out {
-        write_wire(path, out, &module, &decls)?;
-    }
-    println!("{path}: checked {count} declarations in {} files ({:.2} ms)", files.len(), ms(start));
-    if !axioms.is_empty() {
-        println!("axioms: {}", axioms.join(", "));
-    }
-    Ok(())
-}
-
-fn check(
-    path: &str,
-    source: &str,
-    ast: &Ast<'_>,
-    out: Option<&str>,
-    start: Instant,
-) -> Result<(), String> {
-    if let Some(out) = out {
-        check_output(out, std::iter::once(Path::new(path)))?;
-    }
-    let mut module = Module::default();
-    let mut decls = Vec::new();
-    module.extend_with(ast, |decl| {
-        if out.is_some() { decls.push(decl) }
-    }).map_err(|e| diagnostic(path, source, e.span, &e.message))?;
-    if let Some(out) = out {
-        write_wire(path, out, &module, &decls)?;
-    }
-    println!(
-        "{path}: checked {} declarations ({:.2} ms)",
-        ast.roots.len(),
-        ms(start)
-    );
-    let axioms: Vec<_> = ast
-        .roots
-        .iter()
-        .filter_map(|&id| match &ast[id].kind.item {
-            Item::Axiom(h, _) => Some(ast[h.name.kind]),
-            _ => None,
-        })
-        .collect();
-    if !axioms.is_empty() {
-        println!("axioms: {}", axioms.join(", "));
-    }
-    Ok(())
-}
-
-fn replay(path: &str, limits: wire::Limits, arena: bool, start: Instant) -> Result<(), String> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let (entries, axioms) = if arena {
         // Share intermediate terms during conversion too. Wave 4 otherwise exhausts default fuel.
@@ -301,6 +243,14 @@ fn replay(path: &str, limits: wire::Limits, arena: bool, start: Instant) -> Resu
         };
         format!("{path}: replay failed: {reason}")
     })?;
+    if json {
+        let mode = if arena { "arena" } else { "ref" };
+        println!(
+            r#"{{"entries":{entries},"axioms":{axioms},"elapsed_ms":{:.3},"mode":"{mode}"}}"#,
+            ms(start)
+        );
+        return Ok(());
+    }
     println!("{path}: replayed {} entries ({:.2} ms)", entries, ms(start));
     if axioms > 0 {
         println!("axioms: {axioms}");

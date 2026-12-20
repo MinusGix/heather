@@ -1,4 +1,37 @@
-# Building a C-callable object
+# heather-k1
+
+```sh
+heather-k1 check src --root src --cache .k1-cache --deny-axioms --json
+heather-k1 check src/main.hthr --root src --wire-out main.k1
+heather-k1 replay --arena main.k1 --json
+heather-k1 fmt --check src tests
+heather-k1 fmt src tests --write
+heather-k1 gc .k1-cache --dry-run
+```
+
+`check` and `fmt` accept files and directories together. Directories select
+`.hthr` files recursively in sorted order, skipping nested symlinks. Each
+entry resolves imports from its own directory unless you supply `--root`.
+A wire output requires one entry and includes its imports. With `--cache`,
+wire generation still elaborates the whole batch for encoding. A denied
+axiom anywhere in the import graph prevents publication.
+
+Check JSON reports numeric `checked_decls` (source declarations), `files`,
+`cache_hits`, `cache_misses`, `axioms` and `elapsed_ms`. Shared files count
+once. Both cache counts are zero when caching is disabled. Replay JSON
+reports `entries`, `axioms`, `elapsed_ms` and `mode` (`ref` or `arena`).
+Replay accepts `--fuel N` in either mode.
+
+Formatting prints by default and discards comments. `--check` exits 1
+if any file needs changes. `--quiet` suppresses formatted text and
+formatting differences while retaining errors. Commands exit 0 on
+success and 1 on failure.
+
+Use a trusted local cache. Stop all readers and builders before running
+`gc`. A dry run copies segment files to temporary storage. Omit
+`--dry-run` to delete orphaned registry sidecars.
+
+## Building a C-callable object
 
 Save the following module as `sum.hthr`.
 
@@ -27,7 +60,11 @@ int main(void) {
 }
 ```
 
-Export one closed function with a valid C name. The CLI maps Nat to
+Repeat `--export` for multiple closed functions with distinct valid C names.
+`--opt` accepts `0`, `1`, `2` (default), `3` or `s`. Use `--target <triple>`
+when the compiler supports `--target=<triple>`.
+
+The CLI maps Nat to
 `uint64_t`, two-constructor nullary enums to `bool` (first constructor false),
 and the list layout above specialized to Nat to a pointer and element count.
 Supply valid, aligned storage for the entire count. A null pointer requires
