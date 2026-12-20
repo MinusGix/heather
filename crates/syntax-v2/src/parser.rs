@@ -194,7 +194,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn name(&mut self) -> Parsed<Name> {
-        if self.kind() != Ident { return self.error("identifier"); }
+        if !matches!(self.kind(), Ident | Inst) { return self.error("identifier"); }
         Ok(self.symbol())
     }
 
@@ -221,8 +221,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         while !self.eat(close) {
             let start = self.start();
             let braced = self.eat(LBrace);
-            let mode = if braced || self.eat(Implicit) { Mode::Implicit }
-                else if self.eat(Inst) { Mode::Inst }
+            let mode = if braced || close == RBrace || self.eat(Implicit) { Mode::Implicit }
+                else if self.kind() == Inst && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | Hole) {
+                    self.bump();
+                    Mode::Inst
+                }
                 else if self.eat(Mut) { Mode::Mut }
                 else { Mode::Explicit };
             let binder = |p: &mut Self| {
@@ -249,7 +252,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             if braced { self.need(RBrace, "}")?; }
             for name in names {
-                params.push(self.node(start, Param { generic:false, braced, mode, name, ty }));
+                params.push(self.node(start, Param { generic:false, braced: braced || close == RBrace, mode, name, ty }));
             }
             if self.eat(close) { break; }
             self.need(Comma, "comma or closing delimiter")?;
@@ -459,6 +462,7 @@ enum Frame {
     Infix(ExprId, Binary, u8),
     Operator(ExprId, ExprId, u8),
     Parens(u32, Vec<ExprId>),
+    Constructor(ExprId, Vec<ExprId>),
     Call(ExprId, Vec<Node<Arg>>, Option<Name>),
     Angles(ExprId, Vec<Node<Arg>>, bool),
     Levels(ExprId, Vec<ExprId>),
@@ -542,6 +546,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     && matches!(rest[i-1].kind, Ident | RBracket | Inductive | By)
                     && let Some(end) = Self::angles(rest, i, &mut window) => through = end + 1,
                 Assign | Define if scoped > 0 => {}
+                // In an else-if chain the nested if replaces one pending block.
+                If if goal && i > 0 && rest[i-1].kind == Else => pending += 1,
                 If if goal => pending += 2,
                 Match | Corec if goal => pending += 1,
                 LBrace if goal && Self::record_fields(&rest[i..]) => braces = 1,
@@ -549,6 +555,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     pending -= 1;
                     braces = 1;
                 }
+                By if i > 0 && rest[i-1].kind == Dot => {}
                 By | If | Match | Corec => return false,
                 Assign if depth == 0 && goal => return true,
                 Define if depth == 0 => return true,
@@ -650,14 +657,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Keep λ usable as an ordinary identifier, including calls like λ(x).
     fn lambda_start(&self) -> bool {
         let next = self.ast[TokId(self.pos.0+1)].kind;
-        matches!(next, Ident | Hole | LParen)
+        matches!(next, Ident | Hole | LParen | LBrace)
             && &self.source[self.ast[self.pos].span] == "λ"
-            && (next != LParen || self.binder_start(2))
+            && (!matches!(next, LParen | LBrace) || self.binder_start(2))
     }
 
     fn lambda_binders(&mut self, params: &mut Vec<Node<Param>>) -> Parsed<()> {
-        while matches!(self.kind(), LParen | Ident | Hole) {
-            if self.eat(LParen) {
+        while matches!(self.kind(), LParen | LBrace | Ident | Hole) {
+            if self.eat(LBrace) {
+                if self.kind() == RBrace { return self.error("lambda parameter"); }
+                self.param_list(RBrace, false, params)?;
+            } else if self.eat(LParen) {
                 if self.kind() == RParen { return self.error("lambda parameter"); }
                 self.param_list(RParen, false, params)?;
             } else {
@@ -678,6 +688,16 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         'operand: loop {
             let start = self.start();
             let mut lhs = match self.kind() {
+                LAngle => {
+                    let span = self.bump().span;
+                    let f = self.head(span, "AnonCtor");
+                    if !self.eat(RAngle) {
+                        delimiters += 1;
+                        stack.push(Frame::Constructor(f, Vec::new()));
+                        continue;
+                    }
+                    self.call(start, f, &[])
+                }
                 Exists => {
                     let span = self.bump().span;
                     let name = self.name()?;
@@ -706,26 +726,38 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 LParen => {
                     let span = self.bump().span;
                     if self.binder_start(0) {
+                        // A single x : T is also an ascription before a
+                        // projection, infix operator or closing delimiter.
+                        let colon = self.ast[TokId(self.pos.0+1)].span;
                         let mut params = Vec::new();
                         self.param_list(RParen, false, &mut params)?;
-                        // Only a single group can introduce a Pi domain.
-                        let pi = if matches!(self.kind(), LParen | Ident | Hole | Turnstile) {
-                            self.lambda_binders(&mut params)?;
-                            self.need(Turnstile, "⊢ after proof binders")?;
-                            None
+                        if let [param] = params.as_slice()
+                            && (infix(self.kind()).is_some() && self.kind() != Arrow
+                                || matches!(self.kind(), Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
+                        {
+                            let name = param.kind.name;
+                            let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }
+                                else { Expr::Path(vec![name]) };
+                            let value = self.push_node(Node { span: name.span, kind });
+                            self.ascription(start, colon, value, param.kind.ty)
                         } else {
-                            self.need(Arrow, "-> after dependent binder")?;
-                            Some(self.head(span, "Pi"))
-                        };
-                        stack.push(Frame::Binder(start, params, pi));
-                        continue;
-                    }
-                    if !self.eat(RParen) {
+                            // Only a single group can introduce a Pi domain.
+                            let pi = if matches!(self.kind(), LParen | Ident | Hole | Turnstile) {
+                                self.lambda_binders(&mut params)?;
+                                self.need(Turnstile, "⊢ after proof binders")?;
+                                None
+                            } else {
+                                self.need(Arrow, "-> after dependent binder")?;
+                                Some(self.head(span, "Pi"))
+                            };
+                            stack.push(Frame::Binder(start, params, pi));
+                            continue;
+                        }
+                    } else if !self.eat(RParen) {
                         delimiters += 1;
                         stack.push(Frame::Parens(start, Vec::new()));
                         continue;
-                    }
-                    self.push(start, Expr::Tuple(Vec::new()))
+                    } else { self.push(start, Expr::Tuple(Vec::new())) }
                 }
                 Sort => {
                     self.bump();
@@ -769,7 +801,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let body = self.type_expr()?;
                     self.push(start, Expr::Lambda(params, body))
                 }
-                Ident => {
+                Ident | Inst => {
                     let path = self.path()?;
                     // Named arguments take priority inside calls.
                     if let (Some(Frame::Call(_, _, slot @ None)), [name]) =
@@ -844,7 +876,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             stack.push(Frame::Levels(lhs, Vec::new()));
                             continue 'operand;
                         }
-                        if !matches!(self.kind(), Ident | Nat | By) { return self.error("field"); }
+                        if !matches!(self.kind(), Ident | Nat | By | Inst) { return self.error("field"); }
                         let field = self.symbol();
                         lhs = self.push(start, Expr::Project(lhs, field));
                         continue;
@@ -917,6 +949,23 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         self.need(RParen, ")")?;
                         self.push(at, Expr::Sort(Some(lhs)))
                     }
+                    Some(Frame::Constructor(f, mut xs)) => {
+                        xs.push(lhs);
+                        if self.eat(Comma) && self.kind() != RAngle {
+                            stack.push(Frame::Constructor(f, xs));
+                            continue 'operand;
+                        }
+                        delimiters -= 1;
+                        self.need(RAngle, "⟩")?;
+                        self.call(self.ast[f].span.start, f, &xs)
+                    }
+                    Some(Frame::Parens(at, xs)) if xs.is_empty() && self.kind() == Colon => {
+                        let colon = self.bump().span;
+                        let ty = self.type_expr()?;
+                        self.need(RParen, ")")?;
+                        delimiters -= 1;
+                        self.ascription(at, colon, lhs, ty)
+                    }
                     Some(Frame::Parens(at, mut xs)) => {
                         let comma = self.eat(Comma);
                         xs.push(lhs);
@@ -965,6 +1014,18 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         }
     }
 
+    // (e : T) checks e at T via a scoped typed let. Bind the colon
+    // token itself, which cannot collide with a source identifier.
+    fn ascription(&mut self, start: u32, colon: Span, value: ExprId, ty: ExprId) -> ExprId {
+        let name = self.intern_name(colon, ":");
+        let id = StmtId(self.ast.stmts.len() as u32);
+        self.ast.stmts.push(self.node(start, Stmt::Bind {
+            binding: Binding::Let, name, ty: Some(ty), value,
+        }));
+        let result = self.push_node(Node { span: colon, kind: Expr::Path(vec![name]) });
+        self.push(start, Expr::Block(vec![id], Some(result)))
+    }
+
     fn atom(&mut self) -> Parsed<ExprId> {
         let start = self.start();
         let kind = match self.kind() {
@@ -974,12 +1035,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let ty = self.type_expr()?;
                 self.need(Squash, "closing ∥")?;
                 return Ok(self.call(start, f, &[ty]));
-            }
-            LAngle => {
-                let span = self.bump().span;
-                let f = self.head(span, "AnonCtor");
-                let args = self.list(RAngle, Self::expr)?;
-                return Ok(self.call(start, f, &args));
             }
             LBracket => {
                 let open = self.bump().span;
@@ -1027,7 +1082,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let capture = if self.kind() == Pipe { Some(self.capture()?) } else { None };
                 let yes = self.block()?;
                 self.need(Else, "else")?;
-                let no = self.block()?;
+                let no = if self.kind() == If { self.nested(Self::atom)? } else { self.block()? };
                 Expr::If { cond, capture, yes, no }
             }
             Match => {
@@ -1049,7 +1104,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let fields = self.fields(FatArrow)?;
                 Expr::Corec { target, init, fields }
             }
-            LBrace => return self.block(),
+            // The enclosing Pratt invocation already guards this block.
+            LBrace => return self.block_body(),
             By => {
                 self.bump();
                 if self.kind() == LBrace { Expr::By(self.block()?) }
@@ -1103,7 +1159,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             let kind = match p.kind() {
                 Hole => { p.bump(); Pattern::Wild }
                 Nat => Pattern::Nat(p.symbol().kind),
-                Ident => {
+                Ident | Inst => {
                     let path = p.path()?;
                     let args = if p.eat(LParen) { Some(p.list(RParen, Self::pattern)?) } else { None };
                     Pattern::Path(path, args)
@@ -1185,6 +1241,18 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         while !self.eat(RBrace) {
             let start = self.start();
             let kind = match self.kind() {
+                // A statement rewrite scopes over the remaining proof.
+                // Parenthesized rewrite(p, ..., body) is already a call.
+                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("rewrite") => {
+                    let f = self.head(self.ast[TokId(self.pos.0-1)].span, "rewrite");
+                    let mut args = vec![self.expr()?];
+                    while self.eat(Comma) { args.push(self.expr()?); }
+                    self.need(Semi, "; after rewrite")?;
+                    if self.kind() == RBrace { return self.error("proof after rewrite"); }
+                    args.push(self.nested(|p| p.statements(p.start()))?);
+                    tail = Some(self.call(start, f, &args));
+                    break;
+                }
                 k if matches!(k, Let | Const | Var) || (k == Ident
                     && &self.source[self.ast[self.pos].span] == "have"
                     && self.ast[TokId(self.pos.0+1)].kind == Ident) => {

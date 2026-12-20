@@ -274,6 +274,13 @@ impl Printer<'_> {
                         p.text(" => "); p.expr(a.kind.body); p.text(",");
                     });
                 }
+                // Restore the ascription from its scoped typed let.
+                Block(stmts, Some(_)) if let [stmt] = stmts.as_slice()
+                    && let Stmt::Bind { name, ty: Some(ty), value, .. } = self.ast[*stmt].kind
+                    && self.ast[name.kind] == ":" =>
+                {
+                    todo.extend([S("("), E(value), S(": "), E(ty), S(")")]);
+                }
                 Block(stmts, tail) => self.braces(|p| {
                     for &s in stmts { p.line(); p.stmt(s); }
                     if let Some(x) = tail { p.line(); p.expr(*x); }

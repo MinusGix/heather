@@ -45,6 +45,7 @@ fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
         "theorem t: T { let have: T = calc(); have }",
         "axiom f: Pi(|x: Nat| P(x));",
         "axiom p: a<b>c;",
+        "axiom a: (x + y: T);",
         "fn f -> a < b > { c } { d }",
     ] {
         parse_decl(src).unwrap();
@@ -53,7 +54,7 @@ fn hints_leave_legal_prefixes_and_unrelated_errors_alone() {
         ("theorem t: T = p", ";"),
         ("axiom a: x >;", "expression"),
         ("fn f -> T { other { x } }", "; or }"),
-        ("axiom a: (x + y: T);", ")"),
+        ("axiom a: (x + y: T: U);", ")"),
     ] {
         assert_eq!(parse_decl(src).unwrap_err().expected, expected);
     }
