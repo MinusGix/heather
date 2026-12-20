@@ -11,14 +11,6 @@ inductive Rule {
     Constructor(rec: Nat, fields: Nat, rhs: Expr),
 }
 inductive Table { Vacant, Entry(index: Nat, value: Expr, universes: Nat, rule: Rule, older: Table) }
-fn find(tab: Table, i: Nat) → Result<Expr, CheckErr> {
-    match tab {
-        Vacant => Err(Unknown),
-        Entry(j, v, _, _, _) with (previous) => match byte_eq(i, j) {
-            True => Ok(v), False => previous,
-        },
-    }
-}
 fn resolve(tab: Table, i: Nat, ls: Levels, u: Nat) → Result<Expr, CheckErr> {
     match tab {
         Vacant => Err(Unknown),
@@ -116,6 +108,10 @@ fn whnf(env: Table, fuel: Nat, e: Expr) → Expr {
             Snd(p) => match go(p) { Pair(_, _, y) => go(y), _ => e },
             ElimNat(m, b, s, n) => match go(n) {
                 EZero => go(b),
+                ENatLit(w) => match w {
+                    Done => go(b),
+                    Digit(_, _) => go(App(App(s, ENatLit(decrement(w))), ElimNat(m, b, s, ENatLit(decrement(w))))),
+                },
                 ESucc(i) => go(App(App(s, i), ElimNat(m, b, s, i))),
                 _ => e,
             },
@@ -139,6 +135,7 @@ fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
             Snd(p) => Snd(go(p)),
             EId(t, x, y) => EId(go(t), go(x), go(y)),
             ERefl(t, x) => ERefl(go(t), go(x)),
+            ENatLit(w) => ENatLit(w),
             ESucc(n) => ESucc(go(n)),
             ElimNat(m, b, s, n) => ElimNat(go(m), go(b), go(s), go(n)),
             Unresolved(t, w) => Unresolved(t, w),
@@ -149,9 +146,117 @@ fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
     }
 }
 
+// For computing closed Id endpoints, bind arguments as values. This
+// shares a recursive answer across all uses of a binder. Unknowns
+// (including exhausted fuel and free variables) never compare equal.
+inductive Value {
+    Stuck, EmptyV, PushV(x: Value, rest: Value), Closure(body: Expr, locals: Value),
+    Global(i: Nat, ls: Levels, args: Value, count: Nat), Number(w: Digits), Natural,
+}
+fn fetch(v: Value, i: Nat) → Value {
+    match v generalizing (i) {
+        PushV(x, _) with (_, rest) => match i { Zero => x, Succ(j) => rest(j) },
+        _ => Stuck,
+    }
+}
+fn drop_args(n: Nat, v: Value) → Value {
+    match n generalizing (v) {
+        Zero => v,
+        Succ(_) with (go) => match v { PushV(_, t) => go(t), _ => Stuck },
+    }
+}
+fn bind_fields(n: Nat, v, tail: Value) → Value {
+    match n generalizing (v) {
+        Zero => tail,
+        Succ(_) with (go) => match v { PushV(x, t) => PushV(x, go(t)), _ => Stuck },
+    }
+}
+fn apply_value(g: Table, f, x: Value, go: Expr → Value → Value) → Value {
+    match f {
+        Closure(b, locals) => go(b, PushV(x, locals)),
+        Global(i, ls, args, count) => match rule_of(g, i) {
+            Recursor(p, n) => match same(count, plus(p, n)) {
+                False => Global(i, ls, PushV(x, args), Succ(count)),
+                True => match x {
+                    Global(j, _, fields, _) => match rule_of(g, j) {
+                        Constructor(r, k, rhs) => match same(r, i) {
+                            True => go(instantiate(rhs, ls), bind_fields(k, fields, drop_args(n, args))),
+                            False => Stuck,
+                        },
+                        _ => Stuck,
+                    },
+                    _ => Stuck,
+                },
+            },
+            _ => Global(i, ls, PushV(x, args), Succ(count)),
+        },
+        _ => Stuck,
+    }
+}
+fn evaluate(g: Table, fuel: Nat, e: Expr, locals: Value) → Value {
+    match fuel generalizing (e, locals) {
+        Zero => Stuck,
+        Succ(_) with (go) => match e {
+            Var(i) => fetch(locals, i),
+            Lam(_, b) => Closure(b, locals),
+            App(f, x) => apply_value(g, go(f, locals), go(x, locals), go),
+            Const(i, ls) => match rule_of(g, i) {
+                Delta(body) => go(instantiate(body, ls), EmptyV),
+                _ => Global(i, ls, EmptyV, 0),
+            },
+            ENat => Natural, EZero => Number(Done), ENatLit(w) => Number(w),
+            ESucc(t) => match go(t, locals) { Number(w) => Number(increment(w)), _ => Stuck },
+            ElimNat(m, b, s, n) => match go(n, locals) {
+                Number(w) => match w {
+                    Done => go(b, locals),
+                    Digit(_, _) => apply_value(g,
+                        apply_value(g, go(s, locals), Number(decrement(w)), go),
+                        go(ElimNat(m, b, s, ENatLit(decrement(w))), locals), go),
+                },
+                _ => Stuck,
+            },
+            _ => Stuck,
+        },
+    }
+}
+fn value_eq(x, y: Value) → Bool {
+    match x generalizing (y) {
+        EmptyV => match y { EmptyV => True, _ => False },
+        Natural => match y { Natural => True, _ => False },
+        Number(w) => match y { Number(v) => literal_eq(ENatLit(v), w), _ => False },
+        PushV(_, _) with (f, g) => match y { PushV(a, b) => both(f(a), g(b)), _ => False },
+        Global(i, ls, _, _) with (f) => match y {
+            Global(j, rs, args, _) => both(byte_eq(i, j), both(levels_eq(ls, rs), f(args))),
+            _ => False,
+        },
+        _ => False,
+    }
+}
+fn endpoint(g: Table, x, y: Expr) → Bool {
+    match expr_eq(x, y) {
+        True => True,
+        False => value_eq(evaluate(g, 4096, x, EmptyV), evaluate(g, 4096, y, EmptyV)),
+    }
+}
+fn closed_id(g: Table, x, y: Expr) → Bool {
+    match x {
+        EId(t, a, b) => match y {
+            EId(u, c, d) => both(expr_eq(t, u), both(endpoint(g, a, c), endpoint(g, b, d))),
+            _ => False,
+        },
+        _ => False,
+    }
+}
+
 // De Bruijn indices account for alpha. No eta or proof irrelevance.
 fn conv(env: Table, fuel: Nat, x, y: Expr) → Bool {
-    expr_eq(normalize(env, fuel, x), normalize(env, fuel, y))
+    match expr_eq(x, y) {
+        True => True,
+        False => match closed_id(env, x, y) {
+            True => True,
+            False => expr_eq(normalize(env, fuel, x), normalize(env, fuel, y)),
+        },
+    }
 }
 
 fn lookup(c: Ctx, i: Nat) → Result<Expr, CheckErr> {
@@ -174,7 +279,7 @@ fn head(env: Table, r: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
 fn expect(env: Table, r: Result<Expr, CheckErr>, t: Expr, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
     match r {
         Err(e) => Err(e),
-        Ok(a) => match conv(env, 12, a, t) { True => out, False => Err(Mismatch) },
+        Ok(a) => match conv(env, 32, a, t) { True => out, False => Err(Mismatch) },
     }
 }
 fn sorted(env: Table, r: Result<Expr, CheckErr>, out: Result<Expr, CheckErr>) → Result<Expr, CheckErr> {
@@ -249,7 +354,7 @@ fn infer(env: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
         EId(t, x, y) with (f, g, h) => sorted(env, f(c), expect(env, g(c), t, expect(env, h(c), t, head(env, f(c))))),
         ERefl(t, x) with (f, g) => sorted(env, f(c), expect(env, g(c), t, Ok(EId(t, x, x)))),
         ENat => Ok(ESort(Lit(0))),
-        EZero => Ok(ENat),
+        EZero => Ok(ENat), ENatLit(_) => Ok(ENat),
         ESucc(n) with (f) => expect(env, f(c), ENat, Ok(ENat)),
         ElimNat(m, b, s, n) with (f, g, h, j) =>
             family(env, f(c), expect(env, g(c), App(m, EZero),
