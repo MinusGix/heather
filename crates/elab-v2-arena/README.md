@@ -44,31 +44,48 @@ of the seven unmodified files in `../k1-corpus/wave1` into a fresh module.
 All 99 declarations pass, counting each checked block once. Each test
 asserts the number of callbacks so skipped declarations fail the test.
 
-Run `cargo build --release -p heather-elab-v2-arena --examples` from
-the workspace. For example, run `target/release/examples/wave1 new logic 11`
-and repeat with `old` for elab-v2. The timer includes a fresh module,
-elaboration, checking and collecting checked declarations. It excludes
-parsing and destruction. Wall time is the median across iterations.
-Peak memory is Linux process VmHWM in KiB, including the source, AST,
-allocator and runtime. Run the two-engine comparison and declaration
-diffs from the workspace root after building the examples.
+## Arena benchmarks
+
+Run these commands from the workspace root on Linux. If you set
+`CARGO_TARGET_DIR`, substitute that directory for `target`.
 
 ```sh
-taskset -c 2 python3 crates/elab-v2-arena/examples/medians.py target/release/examples --parity
+cargo build --release -p heather-elab-v2-arena --examples
+python3 crates/elab-v2-arena/examples/medians.py target/release/examples --quick --parity
+python3 crates/elab-v2-arena/examples/medians.py target/release/examples
 target/release/examples/single verify 10000
 target/release/examples/single verify 100000
 ```
 
-For the historical three-engine comparison, first save the baseline
-`single` and `features` binaries from `ea7e1003d` with a `master-` prefix
-in the same directory. Run `examples/medians.py` as described below.
+The driver runs seven rounds of fresh arena processes. It measures single
+and rollback at 10k and 100k declarations, five feature workloads at 5k
+each and all seven Wave 1 files. `--quick` runs one round without 100k.
+`--parity` skips feature workloads, retaining the historical workload
+selection without comparing engines.
+
+Each row gives the workload, size or file, and engine followed by median
+milliseconds, declarations per second and (for single and Wave 1) peak
+Linux VmHWM in KiB. Rollback reports only nanoseconds per rejection
+(median of 11 attempts against a checked prefix). For example,
+`target/release/examples/wave1 new logic 11` times 11 iterations and
+reports the median. Each iteration includes a fresh module, elaboration,
+checking and collection. Parsing and destruction are outside the timer.
+
+`single verify` checks the exported `step0` definition against a hand-built
+K1 expression for `ident(Nat, x)`, compares batch and individual exports,
+and replays the wire stream through the independent K1 kernel. Both
+exports share the same conversion code. There is no second elaborator.
+
+See [the retirement record](../../docs/kernel/elab-v2-retirement.md)
+for pre-retirement comparisons and the baseline revision. The release
+tables below describe historical builds.
+
+## Blocks and corpus coverage
 
 Defaults are elaborated in the declaration's lexical scope with only
 the preceding parameters available. K1 checks even unused values before
 publication. Closed defaults survive across files and are applied to the
 actual prefix on a call. A bare reference keeps its explicit parameters.
-
-## Blocks and corpus coverage
 
 Assignments introduce a new immutable version of a local `var` or `mut`
 function parameter. A caller retains its original argument. Statement
@@ -81,7 +98,7 @@ diagnostic covers the complete statement.
 
 The corpus tests check all 74 files and 812 source declarations in
 Waves 1–5, five selfcheck files with 140 declarations, all 13 standalone
-corpus files and `../elab-v2/tests/data.hthr`. They also replay the
+corpus files and `tests/data.hthr`. They also replay the
 exported streams through K1. Save `Module::len()` before an
 extension and call `Module::reference_batch(start, &batch)` on the
 collected callbacks for wire export. This preserves the universe arity
@@ -325,13 +342,6 @@ casts. Feature setup and parsing are outside the timer. Stage 4 took
 0.47% longer than master at 100k and 9.24% longer at 10k. Mutual blocks
 were the slowest feature relative to elab-v2.
 
-To reproduce, build the master `single` and the new `features` harness
-against the master crate, saving the executables as `master-single` and
-`master-features` in the release examples directory. Build both examples
-on Stage 4 with `cargo build --release --examples -p heather-elab-v2-arena`.
-From this crate run `taskset -c 2 python3 examples/medians.py ../../target/release/examples`
-or pass the corresponding directory under CARGO_TARGET_DIR.
-
 ## Stage 3 release measurements
 
 Seven interleaved fresh processes per build, size and timing mode on the
@@ -395,24 +405,3 @@ The shared-head benchmark registers 10k instances of Leaf(0,i), then times
 Right(i), each requiring Leaf(0,i). Setup and parsing are excluded.
 Five-run medians were 34.543 ms (289,495 queries/s) and 145.442 ms
 (68,756 queries/s), respectively.
-
-Run from this crate. The lockfile override keeps the workspace lockfile
-unchanged while the new dependency is confined to this crate.
-
-```sh
-mkdir -p target
-cp ../../Cargo.lock target/Cargo.lock
-export CARGO_RESOLVER_LOCKFILE_PATH="$PWD/target/Cargo.lock"
-export CARGO_TARGET_DIR="$PWD/target"
-cargo test -p heather-elab-v2-arena
-cargo clippy -p heather-elab-v2-arena --all-targets -- -D warnings
-cargo build --release -p heather-elab-v2-arena --example single
-for n in 10000 100000; do
-  for mode in verify old new rollback old-rollback; do
-    target/release/examples/single "$mode" "$n"
-  done
-done
-for mode in shared diamond; do
-  target/release/examples/single "$mode" 10000
-done
-```

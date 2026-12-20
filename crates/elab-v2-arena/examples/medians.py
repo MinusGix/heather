@@ -1,50 +1,39 @@
-"""Run with taskset -c CPU python3 examples/medians.py RELEASE_EXAMPLES [--parity]."""
+"""Report arena benchmark medians from fresh example processes."""
+import argparse
 import statistics
 import subprocess
-import sys
 from collections import defaultdict
 from pathlib import Path
 
-binaries = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binaries", type=Path, help="directory containing the built examples")
+parser.add_argument("--parity", action="store_true",
+                    help="run only the historical parity workloads (arena only)")
+parser.add_argument("--quick", action="store_true",
+                    help="run one round and skip the 100k size")
+args = parser.parse_args()
+binaries = args.binaries.resolve()
 samples = defaultdict(list)
-parity = "--parity" in sys.argv[2:]
-engines = ["arena", "elab-v2"] if parity else ["master", "arena", "elab-v2"]
 
 
-def sample(engine, workload, n):
-    prefix = "master-" if engine == "master" else ""
-    mode = "old" if engine == "elab-v2" else "new"
-    if workload in ("single", "rollback"):
-        if workload == "rollback":
-            mode = "old-rollback" if mode == "old" else "rollback"
-        command = [binaries / (prefix + "single"), mode, str(n)]
-    elif workload == "wave1":
-        command = [binaries / "wave1", mode, n, "11"]
-    else:
-        command = [binaries / (prefix + "features"), mode, workload, str(n)]
+def sample(workload, size, binary, *arguments):
+    command = [binaries / binary, *map(str, arguments)]
     result = subprocess.check_output(command, text=True).split()
     values = result[3:4] if workload == "rollback" else result[2:5]
-    samples[workload, n, engine].append(list(map(float, values)))
+    samples[workload, size].append(list(map(float, values)))
 
 
-for round_id in range(7):
-    i = round_id % len(engines)
-    order = engines[i:] + engines[:i]
-    if not parity and round_id % 2:
-        order.reverse()
-    for n in (10000, 100000):
-        for workload in ("single", "rollback"):
-            for engine in order:
-                sample(engine, workload, n)
-    for workload in () if parity else ("nested", "match", "mutual", "observe", "coind"):
-        for engine in order:
-            sample(engine, workload, 5000)
+for round_id in range(1 if args.quick else 7):
+    for n in (10000,) if args.quick else (10000, 100000):
+        sample("single", n, "single", "new", n)
+        sample("rollback", n, "single", "rollback", n)
+    if not args.parity:
+        for workload in ("nested", "match", "mutual", "observe", "coind"):
+            sample(workload, 5000, "features", "new", workload, 5000)
     for module in ("pair", "erased", "location", "option_result",
                    "relation_function", "certified_lookup", "logic"):
-        for engine in order:
-            if engine != "master":
-                sample(engine, "wave1", module)
+        sample("wave1", module, "wave1", "new", module, 11)
     print("completed round", round_id + 1, flush=True)
 
 for key, runs in samples.items():
-    print(*key, *map(statistics.median, zip(*runs)))
+    print(*key, "arena", *map(statistics.median, zip(*runs)))

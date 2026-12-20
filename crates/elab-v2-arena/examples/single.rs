@@ -50,12 +50,22 @@ fn main() {
         return;
     }
     if mode == "verify" {
-        use heather_k1::wire;
+        use heather_k1::{wire, Decl, Node::{Const, Lam, Nat, Pi, Var}};
         let mut module = Module::default();
         let mut results = Vec::with_capacity(n);
         module.extend_with(&ast, |d| results.push(d)).unwrap();
         let decls = module.reference_batch(0, &results).unwrap();
         assert_eq!((decls.len(), module.len()), (n, n));
+        // source declares ident at slot 0 and step0 at slot 2. Check the
+        // elaborated step0 against the source, including the implicit Nat.
+        let ident_x = Const(0, vec![]).expr().apps([Nat.expr(), Var(0).expr()]);
+        assert_eq!(decls[2], Decl::Def {
+            univ_params: 0,
+            ty: Pi(Nat.expr(), Nat.expr()).expr(),
+            body: Lam(Nat.expr(), ident_x).expr(),
+            reducible: true,
+        }, "step0");
+        // Both exports use reference_input. This checks API consistency only.
         for (i, d) in results.into_iter().enumerate() {
             let heather_elab_v2_arena::Checked::Term(d) = d else { panic!() };
             assert_eq!(decls[i], module.reference(d), "declaration {i}");
@@ -63,7 +73,7 @@ fn main() {
         let bytes = wire::encode(&decls).unwrap();
         let limits = wire::Limits { nodes: 4_000_000, elements: 8_000_000, ..Default::default() };
         assert_eq!(wire::replay(&bytes, limits).unwrap().len(), n);
-        println!("matched {n}");
+        println!("verified step0, export consistency and K1 replay for {n} declarations");
         return;
     }
     assert_eq!(mode, "new", "expected new, verify, rollback, shared or diamond");
