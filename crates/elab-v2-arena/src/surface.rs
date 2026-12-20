@@ -115,7 +115,11 @@ impl Elab<'_, '_> {
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(header, args, types, named, d);
-                } else if let Some(mut id) = self.module.lookup(&name) {
+                } else if let Some(mut id) = self.module.lookup(&name).or_else(|| {
+                    let [owner, ctor] = p.as_slice() else { return None };
+                    let id = self.module.lookup(self.ast[owner.kind])?;
+                    self.module.families.get(&id)?.named_constructor(self.ast[ctor.kind])
+                }) {
                     if named
                         && let Some(f) = self.module.families.get(&id)
                         && args.iter().filter_map(|a| a.kind.name).any(|n| {
@@ -224,15 +228,15 @@ impl Elab<'_, '_> {
                 ensure(pos == i, "changed recursive parameter")?
             }
         }
-        ensure(inputs.next().is_none(), "extra recursive argument")?;
+
         let ih = self.children.iter().find(|c| Some(c.field) == child)
             .ok_or("expected recursive child")?.ih;
         let offset = (self.ctx.len() - ih) as u32;
         let mut term = self.a.put(Var(offset - 1))?;
         let mut ty = self.a.shift(self.ctx[ih].1, offset)?;
-        for arg in varied {
+        for arg in varied.into_iter().chain(inputs.map(|a| a.kind.value)) {
             let head = self.a.whnf(self.module,ty,d)?;
-            let Pi(dom,cod) = self.a.get(head) else { return Err("expected generalized IH".into()) };
+            let Pi(dom,cod) = self.a.get(head) else { return Err("expected function in recursive application".into()) };
             let x = self.check(arg,dom,d)?;
             term = self.a.put(App(term,x))?;
             ty = self.a.sub(cod,x)?;

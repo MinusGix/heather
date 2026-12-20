@@ -197,30 +197,39 @@ fn wave5_full() {
 #[test]
 fn selfcheck_full() {
     project("selfcheck", "examples.hthr", &[
-        ("level", 21),
+        ("level", 35),
         ("expr", 5),
-        ("check", 21),
-        ("decoder", 32),
+        ("check", 23),
+        ("decoder", 46),
         ("examples", 31),
     ]);
 }
 
-// Additional clients exercise constant-headed rules inferred through
-// symmetry, nested expose, finite cases and the complete nat_ring interface.
 #[test]
-fn standalone_tactic_clients() {
-    for (name, src) in [
-        ("nat_arith", source!("corpus", nat_arith)),
+fn standalone_corpus_and_data() {
+    let corpus: [(&str, &str); 13] = [
+        ("binary", source!("corpus", binary)),
+        ("c0_mini", source!("corpus", c0_mini)),
+        ("codata_itree", source!("corpus", codata_itree)),
+        ("control", source!("corpus", control)),
         ("deque", source!("corpus", deque)),
+        ("instances", source!("corpus", instances)),
         ("isort", source!("corpus", isort)),
+        ("list_option", source!("corpus", list_option)),
+        ("nat_arith", source!("corpus", nat_arith)),
+        ("registers", source!("corpus", registers)),
         ("ripple", source!("corpus", ripple)),
         ("rose", source!("corpus", rose)),
-    ] {
+        ("vec_indexed", source!("corpus", vec_indexed)),
+    ];
+    let data = include_str!("../../elab-v2/tests/data.hthr");
+    for (name, src) in corpus.into_iter().chain([("data", data)]) {
         let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{name} {:?}", ast.errors);
         let mut module = Module::default();
         let mut batch = vec![];
         module.extend_with(&ast, |d| batch.push(d))
-            .unwrap_or_else(|e| panic!("{name} at {:?}: {}", &src[e.span], e.message));
+            .unwrap_or_else(|e| panic!("{name} after {} at {:?}: {}", batch.len(), &src[e.span], e.message));
         replay(&module, &module.reference_batch(0, &batch).unwrap());
     }
 }

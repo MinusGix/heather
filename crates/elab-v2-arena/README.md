@@ -75,8 +75,9 @@ K1 checks discarded assignments and unused local proofs. A `while`
 diagnostic covers the complete statement.
 
 The corpus tests check all 74 files and 812 source declarations in
-Waves 1–5 plus five selfcheck files with 110 declarations. They also
-replay the exported streams through K1. Save `Module::len()` before an
+Waves 1–5, five selfcheck files with 140 declarations, all 13 standalone
+corpus files and `../elab-v2/tests/data.hthr`. They also replay the
+exported streams through K1. Save `Module::len()` before an
 extension and call `Module::reference_batch(start, &batch)` on the
 collected callbacks for wire export. This preserves the universe arity
 of each slot even if interning shares the same type between declarations.
@@ -125,14 +126,16 @@ proofs leave the checked prefix and callback stream untouched.
   assignment trail drives retries. Backtracking undoes watches, retired
   equations and both kinds of assignments.
 - Mutual inductives share a parameter telescope and support arrow
-  indices, explicit indexed results and direct recursive fields. Matches
+  indices, explicit indexed results and recursive fields under Pi. Matches
   accept explicit motives (a tuple for mutual blocks) or abstract variable
   indices and the scrutinee from the expected type. Each induction
   hypothesis uses its recursive field's member, indices and value. Supply
   IHs after the fields or with `with (...)`. Struct projections lower to
   checked recursors.
 - Bare field names bind unless they name a constructor of the field's
-  normalized type. Bare IH names always bind.
+  normalized type. Earlier tests refine dependent field types. If the
+  carrier stays stuck, an ambiguous constructor name is rejected. Bare
+  IH names always bind. Nat literal patterns split on Zero and Succ.
 - Nested patterns use first-match order. A row with no test in the chosen
   column follows every constructor. Each source arm must be selected at
   least once. With an inferred motive and a single Nat index on a single
@@ -159,10 +162,10 @@ proofs leave the checked prefix and callback stream untouched.
 
 General max constraints remain open. Checked matches support explicit
 generalization of multiple parameters and structural recursion on a
-non-final argument. Automatic generalization of changing accumulators,
-extra applications of recursive calls, higher-order recursive fields
-and numeric Nat patterns still have gaps. Index discrimination is limited to the outer Nat
-constructor. Non-variable scrutinees need explicit motives for dependency.
+non-final argument. Direct positional recursive calls generalize changing
+explicit accumulators and can apply the result to further arguments.
+Use an explicit IH for a recursive field under Pi. Index discrimination
+is limited to the outer Nat constructor. Non-variable scrutinees need explicit motives for dependency.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.
 Instance search has no module graph or shared subgoal cache.
