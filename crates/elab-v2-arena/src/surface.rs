@@ -114,7 +114,7 @@ impl Elab<'_, '_> {
                     && !self.children.is_empty()
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
-                    return self.recursive_call(header, args, types, named, d);
+                    return self.recursive_call(header, args, types, d);
                 } else if let Some(mut id) = self.module.lookup(&name).or_else(|| {
                     let [owner, ctor] = p.as_slice() else { return None };
                     let id = self.module.lookup(self.ast[owner.kind])?;
@@ -198,29 +198,59 @@ impl Elab<'_, '_> {
         self.arrange(id, (x, t), receiver, (types, args), defaults.map(Vec::as_slice), d)
     }
 
+    // Use the same parameter order for accumulator discovery and checking.
+    pub(super) fn recursive_inputs(
+        &self, header: &s::Header, args: &[s::Node<s::Arg>],
+    ) -> Result<(Vec<Option<Index>>, Vec<Index>)> {
+        let mut inputs = vec![None; header.params.len()];
+        for arg in args {
+            if let Some(name) = arg.kind.name {
+                let i = header.params.iter().position(|p| p.kind.name.kind == name.kind)
+                    .ok_or("unexpected named argument")?;
+                ensure(inputs[i].replace(arg.kind.value).is_none(), "duplicate argument")?;
+            }
+        }
+        let mut positional = args.iter().filter(|a| a.kind.name.is_none()).map(|a| a.kind.value);
+        for (slot, p) in inputs.iter_mut().zip(&header.params) {
+            if slot.is_none() && matches!(p.kind.mode, Mode::Explicit | Mode::Mut) {
+                *slot = positional.next();
+            }
+        }
+        Ok((inputs, positional.collect()))
+    }
+
     fn recursive_call(
         &mut self,
         header: &s::Header,
         args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>],
-        named: bool,
         d: usize,
     ) -> Result<(E, E)> {
-        ensure(!named && types.is_empty(), "expected positional recursive call")?;
-        let mut inputs = args.iter();
+        ensure(types.is_empty(), "unexpected recursive type arguments")?;
+        let (inputs, trailing) = self.recursive_inputs(header, args)?;
         let mut child = None;
-        let mut varied = vec![];
-        for (i, param) in header.params.iter().enumerate() {
-            if !matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
-                continue;
-            }
-            let input = inputs.next().ok_or("missing recursive argument")?;
+        let mut values = Vec::with_capacity(inputs.len());
+        for (i, (param, input)) in header.params.iter().zip(inputs).enumerate() {
+            // Fixed arguments disappear when we emit the IH, so their types
+            // must already agree with the instantiated recursive telescope.
+            let dom = self.a.instantiate_domain(self.ctx[i].1, &values)?;
+            let value = if let Some(arg) = input {
+                self.check(arg, dom, d)?
+            } else if matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
+                let &(_, default) = self.recursive_defaults.iter().find(|(j, _)| *j == i)
+                    .ok_or("missing recursive argument")?;
+                self.a.apply(default, &values)?
+            } else {
+                let offset = (self.ctx.len() - i) as u32;
+                let ty = self.a.shift(self.ctx[i].1, offset)?;
+                self.a.attempt(self.module, ty, dom, true)?;
+                self.a.put(Var(offset - 1))?
+            };
+            values.push(value);
             if self.children[0].varied & (1 << i) != 0 {
-                varied.push(input.kind.value);
                 continue;
             }
-            let (term, _) = self.infer(input.kind.value, d)?;
-            let Var(index) = self.a.get(term) else { return Err("expected structural argument".into()) };
+            let Var(index) = self.a.get(value) else { return Err("expected structural argument".into()) };
             let pos = self.ctx.len() - 1 - index as usize;
             if i == self.children[0].parameter {
                 child = Some(pos)
@@ -235,7 +265,15 @@ impl Elab<'_, '_> {
         let offset = (self.ctx.len() - ih) as u32;
         let mut term = self.a.put(Var(offset - 1))?;
         let mut ty = self.a.shift(self.ctx[ih].1, offset)?;
-        for arg in varied.into_iter().chain(inputs.map(|a| a.kind.value)) {
+        for (i, x) in values.into_iter().enumerate() {
+            if self.children[0].varied & (1 << i) != 0 {
+                let head = self.a.whnf(self.module, ty, d)?;
+                let Pi(_, cod) = self.a.get(head) else { return Err("expected recursive IH function".into()) };
+                term = self.a.put(App(term, x))?;
+                ty = self.a.sub(cod, x)?;
+            }
+        }
+        for arg in trailing {
             let head = self.a.whnf(self.module,ty,d)?;
             let Pi(dom,cod) = self.a.get(head) else { return Err("expected function in recursive application".into()) };
             let x = self.check(arg,dom,d)?;

@@ -341,6 +341,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            recursive_defaults: &[],
             recursive_parent: None,
             children,
             a: arena,
@@ -356,12 +357,17 @@ impl Module {
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
-            let tail = match &ast[body].kind {
-                X::Block(ss, Some(x)) if ss.is_empty() => *x,
-                _ => body,
-            };
+            let mut tail = body;
+            loop {
+                tail = match &ast[tail].kind {
+                    X::Group(x) => *x,
+                    X::Block(ss, Some(x)) if ss.is_empty() => *x,
+                    _ => break,
+                };
+            }
             if let X::Match(scrutinee, ..) = ast[tail].kind {
                 el.function = Some((h, scrutinee));
+                el.recursive_defaults = &defaults;
             }
         }
         let mut body = b.map(|i| el.check_body(i, ty, &h.params)).transpose()?;
@@ -466,6 +472,7 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    recursive_defaults: &'b [(usize, E)],
     recursive_parent: Option<u32>,
     children: &'b mut Vec<Child>,
     a: &'b mut Arena,

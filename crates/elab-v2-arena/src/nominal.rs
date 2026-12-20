@@ -291,6 +291,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            recursive_defaults: &[],
             recursive_parent: None,
             children: &mut vec![],
             a,
@@ -714,10 +715,11 @@ impl Elab<'_, '_> {
                 if let X::Call(f, args) = &node.kind
                     && self.name(*f) == Some(self.ast[h.name.kind])
                 {
-                    let params = h.params.iter().enumerate()
-                        .filter(|(_, p)| matches!(p.kind.mode, Mode::Explicit | Mode::Mut));
-                    for ((i, p), arg) in params.zip(args) {
-                        if i != parent && self.name(arg.kind.value) != Some(self.ast[p.kind.name.kind]) {
+                    let (inputs, _) = self.recursive_inputs(h, args)?;
+                    for (i, (p, input)) in h.params.iter().zip(inputs).enumerate() {
+                        if i != parent && matches!(p.kind.mode, Mode::Explicit | Mode::Mut)
+                            && input.and_then(|x| self.name(x)) != Some(self.ast[p.kind.name.kind])
+                        {
                             changed |= 1 << i;
                         }
                     }

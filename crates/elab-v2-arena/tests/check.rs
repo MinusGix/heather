@@ -877,3 +877,52 @@ fn interned_axioms_keep_their_own_universe_arity() {
     }).collect();
     assert_eq!(arities, [0, 1]);
 }
+
+#[test]
+fn recursive_domains_use_the_child() {
+    assert_eq!(run("fn bad(n: Nat, p: n == n) -> Nat {
+        match n { Zero => 0, Succ(k) => bad(k, p) }
+    }").unwrap_err(), "type mismatch");
+    check_nat_probes("
+        fn good(n: Nat, p: n == n) -> Nat {
+            match n { Zero => 0, Succ(k) => Succ(good(k, Refl())) }
+        }
+        fn result -> Nat { good(3, Refl()) }
+    ", &[("result", 3)]);
+}
+
+#[test]
+fn recursive_names_and_defaults() {
+    check_nat_probes("
+        fn f(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(f(n := k)) } }
+        fn g(n: Nat, x: Nat := Succ(n)) -> Nat {
+            match n { Zero => x, Succ(k) => g(k) }
+        }
+        fn h(n: Nat, x: Nat) -> Nat {
+            match n { Zero => x, Succ(k) => h(x := Succ(x), n := k) }
+        }
+        fn named -> Nat { f(2) }
+        fn omitted -> Nat { g(2, 7) }
+        fn reordered -> Nat { h(2, 7) }
+    ", &[("named", 2), ("omitted", 1), ("reordered", 9)]);
+    for (args, error) in [
+        ("unknown := k", "unexpected named argument"),
+        ("n := k, n := k", "duplicate argument"),
+        ("n := Nat", "type mismatch"),
+    ] {
+        let src = format!("fn f(n: Nat) -> Nat {{
+            match n {{ Zero => 0, Succ(k) => f({args}) }}
+        }}");
+        assert_eq!(run(&src).unwrap_err(), error);
+    }
+}
+
+#[test]
+fn recursive_match_under_groups_and_empty_blocks() {
+    check_nat_probes("
+        fn f(n: Nat) -> Nat { (match n { Zero => 0, Succ(k) => f(k) }) }
+        fn g(n: Nat) -> Nat { (({ ({ match n { Zero => 1, Succ(k) => g(k) } }) })) }
+        fn single -> Nat { f(2) }
+        fn nested -> Nat { g(2) }
+    ", &[("single", 0), ("nested", 1)]);
+}

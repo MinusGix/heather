@@ -40,7 +40,40 @@ struct Search<'a> {
 }
 
 fn same_literal(a: &Expr, b: &Expr) -> bool {
-    a == b || matches!((&**a, &**b), (Zero, NatLit(0)) | (NatLit(0), Zero))
+    // Compare shared subterms once, without recursing on the Rust stack.
+    let mut pending = vec![(a, b)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((a, b)) = pending.pop() {
+        let (a, b) = (&**a, &**b);
+        if std::ptr::eq(a, b) || matches!((a, b), (Zero, NatLit(0)) | (NatLit(0), Zero)) {
+            continue;
+        }
+        if std::mem::discriminant(a) != std::mem::discriminant(b) {
+            return false;
+        }
+        if !seen.insert((std::ptr::from_ref(a), std::ptr::from_ref(b))) {
+            continue;
+        }
+        match (a, b) {
+            (Fst(x), Fst(y)) | (Snd(x), Snd(y)) | (Succ(x), Succ(y))
+            | (Squash(x), Squash(y)) | (UnsquashEmpty(x), UnsquashEmpty(y)) =>
+                pending.push((x, y)),
+            (Pi(f, x), Pi(g, y)) | (Lam(f, x), Lam(g, y)) | (App(f, x), App(g, y))
+            | (Sigma(f, x), Sigma(g, y)) | (ElimEmpty(f, x), ElimEmpty(g, y))
+            | (ElimSEmpty(f, x), ElimSEmpty(g, y)) | (Refl(f, x), Refl(g, y))
+            | (SRefl(f, x), SRefl(g, y)) | (MkSquash(f, x), MkSquash(g, y)) =>
+                pending.extend([(f, g), (x, y)]),
+            (Pair(t, f, x), Pair(u, g, y)) | (Id(t, f, x), Id(u, g, y))
+            | (SEq(t, f, x), SEq(u, g, y)) | (J(t, f, x), J(u, g, y))
+            | (ElimSquash(t, f, x), ElimSquash(u, g, y)) =>
+                pending.extend([(t, u), (f, g), (x, y)]),
+            (ElimNat(m, z, f, x), ElimNat(n, w, g, y)) =>
+                pending.extend([(m, n), (z, w), (f, g), (x, y)]),
+            _ if a != b => return false,
+            _ => (),
+        }
+    }
+    true
 }
 
 // Only telescope variables are flexible. Variables from the caller's
@@ -326,4 +359,14 @@ fn repeated_variable_accepts_both_zero_spellings() {
     let goal = eq(fst(Zero.expr(), NatLit(0).expr()), Zero.expr());
     let step = RwStep { proof: Var(0).expr(), reverse: false, occ: None };
     Simp::in_context(&Env::default(), 0, &[rule]).rw(&goal, &[step]).unwrap();
+}
+
+#[test]
+fn repeated_pattern_variable_compares_nested_zero_literals() {
+    let ty = Sigma(Nat.expr(), Nat.expr()).expr();
+    let pair = |x, y| Pair(ty.clone(), x, y).expr();
+    let pattern = pair(Var(0).expr(), Var(0).expr());
+    let target = |n| pair(Succ(Zero.expr()).expr(), Succ(NatLit(n).expr()).expr());
+    assert!(matches(&pattern, &target(0), &mut [None]));
+    assert!(!matches(&pattern, &target(1), &mut [None]));
 }

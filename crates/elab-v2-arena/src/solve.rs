@@ -335,6 +335,10 @@ impl Arena {
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) => Var(i - 1),
+                Op::Prefix(args) => {
+                    let value = args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
+                    return self.shift(*value, cut);
+                }
                 Op::Invert(xs) => Var(cut + xs.lookup(i - cut).ok_or("scope escape")?),
                 Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
                     Some(j) => cut + j as u32,
@@ -425,6 +429,11 @@ impl Arena {
         }
         self.walk(x, 0, 0, Op::Shift(n))
     }
+    // Parameter domains are open over exactly the preceding telescope.
+    pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
+        self.walk(dom, 0, 0, Op::Prefix(args))
+    }
+
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
             Nat | Sort(_) | Lit(_) | Zero | Global(..) => Ok(x),
@@ -688,6 +697,7 @@ impl Inverse {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
+    Prefix(&'a [ExprId]),
     Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),
     Zonk,
