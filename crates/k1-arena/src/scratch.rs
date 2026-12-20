@@ -56,7 +56,7 @@ impl Arena {
         let mut checker = self.checker(params, std::mem::replace(fuel, Fuel::new(0)));
         let result = run(&mut checker);
         let used_nat = checker.nat_types.is_some();
-        *fuel = checker.f;
+        *fuel = checker.f.fuel;
         // Invalidate every judgment before scratch IDs can be reused,
         // including on error and the no-scratch fast return.
         self.context = checker.ctx;

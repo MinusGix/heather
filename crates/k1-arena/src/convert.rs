@@ -25,7 +25,7 @@ impl Arena {
         Ok(id)
     }
     // Retain canonical K1 levels so reconstruction takes one linear copy.
-    pub(super) fn level_ref(&self, id: u32, fuel: &mut Fuel) -> Result<&LevelExpr> {
+    pub(super) fn level_ref(&self, id: u32, fuel: &mut impl Charge) -> Result<&LevelExpr> {
         let l = &self.levels[id as usize];
         fuel.charge(l.offsets().len())?;
         Ok(l)

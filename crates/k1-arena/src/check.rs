@@ -32,7 +32,7 @@ impl Arena {
             ctx: std::mem::take(&mut self.context),
             db: self,
             params,
-            f: fuel,
+            f: Meter { fuel, spent: 0 },
         }
     }
     /// Publish only after checking both type and body. Only Def unfolds.
@@ -63,6 +63,26 @@ impl Arena {
             Ok(id)
         })
     }
+    /// Checked weak-head reduction. Export before releasing scratch nodes.
+    pub fn whnf(&mut self, params: u16, e: E, fuel: u64) -> Result<k1::Expr> {
+        self.whnf_in(params, &[], e, fuel)
+    }
+
+    /// As in k1, check each local domain in its outermost-first prefix.
+    pub fn whnf_in(&mut self, params: u16, ctx: &[E], e: E, fuel: u64) -> Result<k1::Expr> {
+        self.validate_ids(&[e])?;
+        self.transaction(params, fuel, |c| {
+            for &dom in ctx {
+                c.db.validate_ids(&[dom])?;
+                c.sort_id(dom)?;
+                c.ctx.push(dom);
+            }
+            c.infer(e)?;
+            let head = c.whnf(e)?;
+            c.db.export(head)
+        })
+    }
+
     /// Infer both terms before comparing at their common type.
     pub fn def_eq(&mut self, params: u16, a: E, b: E, fuel: u64) -> Result<bool> {
         self.validate_ids(&[a, b])?;
@@ -74,12 +94,30 @@ impl Arena {
     }
 }
 
+// Fuel intentionally has no public balance accessor. Count successful
+// charges so cache hits can pay exactly what a miss paid.
+struct Meter {
+    fuel: Fuel,
+    spent: u64,
+}
+impl Charge for Meter {
+    fn charge(&mut self, n: usize) -> Result<()> {
+        self.fuel.charge(n)?;
+        self.spent += n as u64;
+        Ok(())
+    }
+}
+impl Meter {
+    fn enter(&mut self) -> Result<()> { self.fuel.enter() }
+    fn leave(&mut self) { self.fuel.leave() }
+}
+
 struct Checker<'a> {
     base: usize,
     nat_types: Option<(E, E)>,
     db: &'a mut Arena,
     params: u16,
-    f: Fuel,
+    f: Meter,
     ctx: Vec<E>,
 }
 impl Checker<'_> {

@@ -16,7 +16,21 @@ pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
 pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Result<(usize, usize)> {
     let mut db = Arena::new(intern);
     db.skip_hashes = !intern;
-    let mut r = Reader::new(bytes, limits, &mut db, None)?;
+    let axioms = check_wire(bytes, limits, &mut db)?;
+    Ok((db.prefix.len(), axioms))
+}
+
+impl Arena {
+    /// Replay into a fresh arena, retaining the checked prefix for queries.
+    pub fn from_wire(bytes: &[u8], limits: Limits, intern: bool) -> Result<Self> {
+        let mut db = Self::new(intern);
+        check_wire(bytes, limits, &mut db)?;
+        Ok(db)
+    }
+}
+
+fn check_wire(bytes: &[u8], limits: Limits, db: &mut Arena) -> Result<usize> {
+    let mut r = Reader::new(bytes, limits, db, None)?;
     let mut fuel = Fuel::new(limits.fuel);
     let mut axioms = 0;
     for _ in 0..r.declarations()? {
@@ -34,7 +48,7 @@ pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Resu
         }
     }
     r.finish()?;
-    Ok((db.prefix.len(), axioms))
+    Ok(axioms)
 }
 
 impl Arena {

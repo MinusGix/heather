@@ -179,7 +179,7 @@ impl Checker<'_> {
         self.db.constant(id, &ls)
     }
     fn shift(&mut self, t: E, n: usize, cut: usize) -> Result<E> {
-        self.db.shift_metered(t, word(n)?, word(cut)?, &mut self.f)
+        self.db.shift_charged(t, word(n)?, word(cut)?, &mut self.f)
     }
     fn rebase(&mut self, t: E, depth: usize, insert: usize, at: usize, later: usize) -> Result<E> {
         let t = self.shift(t, insert, at + depth)?;

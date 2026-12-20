@@ -1,6 +1,7 @@
 //! Run with cargo run --release -p heather-k1-bench -- --full [--json].
 //! Quick adds a 10k project. Mathlib runs both project sizes in isolation.
 //! Use a quiet machine and compare like profiles. RSS is process-wide.
+mod eval;
 mod frontend;
 mod kernel;
 mod mathlib;
@@ -145,6 +146,9 @@ fn report(rows: &[Row], json: bool) {
 }
 
 fn main() {
+    if std::env::args().skip(1).eq(["--eval"]) {
+        return eval::run();
+    }
     if std::env::args().skip(1).eq(["--scale-audit"]) {
         let status = std::process::Command::new("bash")
             .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scale-audit.sh"))

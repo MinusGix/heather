@@ -2,8 +2,44 @@
 use super::*;
 
 const MAX_PENDING: usize = 4096;
+const MAX_MEMO: usize = 4096;
 
 impl Arena {
+    // Recognize the paired countdown used by Nat comparisons:
+    //   λ k ih m. ElimNat M z (λ j _. ih j) m
+    // Check the binder annotations too, since they determine rewrite fuel.
+    // No unfolding, conversion or inspection of the discarded base.
+    fn paired_step(&self, step: E) -> bool {
+        let parts = |e, tag| {
+            let n = self.node(e);
+            (n.tag == tag).then(|| n.operands.map(E))
+        };
+        let closed = |e| self.node(e).loose_bvars == 0;
+        let var = |e, i| {
+            let n = self.node(e);
+            n.tag == Var && n.operands[0] == i
+        };
+        let domain = |e| {
+            matches!(parts(e, App), Some([f, x, ..]) if closed(f) && var(x, 0))
+        };
+        if let Some([_, ih, ..]) = parts(step, Lam)
+            && let Some([ty, m, ..]) = parts(ih, Lam)
+            && domain(ty)
+            && let Some([dom, body, ..]) = parts(m, Lam)
+            && closed(dom)
+            && let Some([motive, base, next, arg]) = parts(body, ElimNat)
+            && closed(motive) && closed(base) && var(arg, 0)
+            && let Some([pred, inner, ..]) = parts(next, Lam)
+            && closed(pred)
+            && let Some([ty, result, ..]) = parts(inner, Lam)
+            && domain(ty)
+            && let Some([f, x, ..]) = parts(result, App)
+        {
+            return var(f, 3) && var(x, 1);
+        }
+        false
+    }
+
     pub(super) fn make_nat_types(&mut self) -> Result<(E, E)> {
         let zero = self.intern_level(&L::zero())?;
         Ok((self.make(Nat, &[])?, self.at_level(Sort, zero)?))
@@ -12,10 +48,10 @@ impl Arena {
 
 impl Checker<'_> {
     pub(super) fn lift(&mut self, x: E, n: u32) -> Result<E> {
-        self.db.shift_metered(x, n, 0, &mut self.f)
+        self.db.shift_charged(x, n, 0, &mut self.f)
     }
     pub(super) fn sub(&mut self, x: E, y: E) -> Result<E> {
-        self.db.subst_metered(x, y, &mut self.f)
+        self.db.subst_charged(x, y, &mut self.f)
     }
     // Reuse the two closed types across declarations even in flat mode.
     pub(super) fn nat_types(&mut self) -> Result<(E, E)> {
@@ -30,7 +66,7 @@ impl Checker<'_> {
         let i = self.db.intern_level(&l)?;
         self.db.at_level(Sort, i)
     }
-    pub(super) fn level<'a>(db: &'a Arena, params: u16, i: u32, fuel: &mut Fuel) -> Result<&'a L> {
+    pub(super) fn level<'a>(db: &'a Arena, params: u16, i: u32, fuel: &mut impl Charge) -> Result<&'a L> {
         fuel.tick()?;
         let l = db.level_ref(i, fuel)?;
         if l.offsets().iter().any(|&(p, _)| p >= params) {
@@ -77,10 +113,14 @@ impl Checker<'_> {
             }
         }
         for i in &mut ls {
-            let l = self
-                .db
-                .level_ref(*i, &mut self.f)?
-                .subst_metered(args, &mut self.f)?;
+            let level = self.db.level_ref(*i, &mut self.f)?;
+            let l = level.subst_metered(args, &mut self.f.fuel)?;
+            // k1::LevelExpr::subst_metered charges one per input offset,
+            // referenced argument offset and canonical output offset.
+            self.f.spent += (level.offsets().len() + l.offsets().len()) as u64;
+            for &(p, _) in level.offsets() {
+                self.f.spent += args[p as usize].offsets().len() as u64;
+            }
             *i = self.db.intern_level(&l)?.0;
         }
         if n.tag != Const
@@ -116,6 +156,11 @@ impl Checker<'_> {
         // costs a head tick and each frame resumes at most once. Bound heap
         // nesting separately from the 160 recursive Rust calls.
         let mut pending = Vec::new();
+        // Only complete, empty-spine demands share answers. IDs are exact
+        // within this call (fixed prefix and parameters, no scratch reset).
+        // A hit still resumes the original frame, even for stuck targets.
+        let mut memo = HashMap::<E, (E, usize, usize)>::new();
+        let mut peak = 0;
         'reduce: loop {
             self.f.tick()?;
             let n = self.db.node(e);
@@ -155,10 +200,22 @@ impl Checker<'_> {
                 if pending.len() >= MAX_PENDING {
                     return Err(Error::Depth);
                 }
-                pending.push((e, stack));
-                e = t;
-                stack = vec![];
-                continue;
+                if let Some(&(head, cost, depth)) = memo.get(&t)
+                    && pending.len() + depth <= MAX_PENDING
+                {
+                    self.f.charge(cost)?;
+                    peak = peak.max(depth);
+                    if let Some(next) = self.resume(n, &mut stack, head)? {
+                        e = next;
+                        continue;
+                    }
+                } else {
+                    pending.push((e, stack, t, self.f.spent, peak));
+                    peak = 0;
+                    e = t;
+                    stack = vec![];
+                    continue;
+                }
             }
             loop {
                 let scrut = stack
@@ -169,7 +226,16 @@ impl Checker<'_> {
                     self.f.leave();
                     return Ok(scrut);
                 };
-                (e, stack) = frame;
+                let (outer, args, t, start, previous) = frame;
+                (e, stack) = (outer, args);
+                let depth = peak + 1;
+                peak = previous.max(depth);
+                if let Ok(cost) = usize::try_from(self.f.spent - start)
+                    && cost > 1
+                    && memo.len() < MAX_MEMO
+                {
+                    memo.insert(t, (scrut, cost, depth));
+                }
                 if let Some(next) = self.resume(self.db.node(e), &mut stack, scrut)? {
                     e = next;
                     continue 'reduce;
@@ -202,6 +268,30 @@ impl Checker<'_> {
             (ElimNat, Zero) => b,
             (ElimNat, NatLit) if wide(lo, hi) == 0 => b,
             (ElimNat, Succ | NatLit) => {
+                // The outer successor has already been demanded. Only
+                // batch literal pairs, leaving the first zero to the normal
+                // rules. Each pair reduces to the same eliminator on the
+                // two predecessors. Closedness keeps both IH lifts free.
+                if s.tag == NatLit && n.loose_bvars == 0
+                    && let Some(last) = stack.last_mut()
+                    && self.db.paired_step(c)
+                    && let other = self.db.node(*last)
+                    && other.tag == NatLit
+                {
+                    let x = wide(lo, hi);
+                    let y = wide(other.operands[0], other.operands[1]);
+                    // Limit each batch to one representable fuel charge,
+                    // including on platforms where usize is narrower than u64.
+                    let pairs = x.min(y).min((usize::MAX / 26) as u64);
+                    if pairs > 0 {
+                        // Ten head ticks (two already paid), plus the five
+                        // beta rewrites visiting 3, 6, 2, 5 and 0 open nodes.
+                        self.f.charge(pairs as usize * 26 - 2)?;
+                        *last = self.db.literal(y - pairs)?;
+                        let rest = self.db.literal(x - pairs)?;
+                        return self.db.make(ElimNat, &[a, b, c, rest]).map(Some);
+                    }
+                }
                 let pred = if s.tag == Succ {
                     E(lo)
                 } else {
