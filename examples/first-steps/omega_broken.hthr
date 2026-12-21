@@ -1,0 +1,7 @@
+import std::num;
+
+// Does not check: nothing says that `lo <= hi`, so `omega` has no proof.
+// `omega_fixed.hthr` adds the missing hypothesis.
+theorem middle_is_inside(lo, hi, mid: Nat, h: 2 * mid <= lo + hi): mid <= hi {
+    by omega
+}

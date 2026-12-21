@@ -9,26 +9,29 @@ fn double(n: Nat) -> Nat {
     add(n, n)
 }
 
-theorem two_plus_two(): add(2, 2) = 4 {
-    refl
+theorem two_plus_two(): add(2, 2) == 4 {
+    Refl()
 }
 
-fn keep_length({n: Nat}, xs: [Nat; n]) -> [Nat; n] {
-    xs
+inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+
+fn length<A>(xs: List<A>) -> Nat {
+    match xs {
+        Nil => 0,
+        Cons(_, rest) => Succ(length(rest)),
+    }
 }
 
-fn inferred_length(xs: [Nat; 2]) -> [Nat; 2] {
-    keep_length(xs)
+theorem three_items(): length([5, 6, 7]) == 3 {
+    Refl()
 }
 
-fn explicit_length(xs: [Nat; 2]) -> [Nat; 2] {
-    @keep_length(2, xs)
-}
-
-record Point { x: Nat, y: Nat }
+struct Point { x: Nat, y: Nat }
 
 fn origin() -> Point {
     Point { y: 0, x: 0 }
 }
 
-theorem origin_x(): origin().x = 0 {}
+theorem origin_x(): origin().x == 0 {
+    Refl()
+}

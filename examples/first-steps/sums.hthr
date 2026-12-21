@@ -1,0 +1,31 @@
+import std::num;
+
+// 0 + 1 + … + n.
+fn triangle(n: Nat) -> Nat {
+    match n {
+        Zero => 0,
+        Succ(k) => triangle(k) + Succ(k),
+    }
+}
+
+theorem chain<A>({a, b, c: A}, p: a == b, q: b == c): a == c {
+    by rw(p, q)
+}
+
+// The algebra of one step, for any numbers `t` and `k`.
+theorem next(t, k: Nat, h: 2 * t == k * (k + 1)): 2 * (t + Succ(k)) == Succ(k) * (Succ(k) + 1) {
+    have spread: 2 * (t + Succ(k)) == 2 * t + 2 * Succ(k) = by ring;
+    have used: 2 * t + 2 * Succ(k) == k * (k + 1) + 2 * Succ(k) = by rw(h);
+    have folded: k * (k + 1) + 2 * Succ(k) == Succ(k) * (Succ(k) + 1) = by ring;
+    chain(spread, chain(used, folded))
+}
+
+theorem triangle_closed(n: Nat): 2 * triangle(n) == n * (n + 1) {
+    match n {
+        Zero => {
+            have base: 2 * 0 == 0 * (0 + 1) = by ring;
+            base
+        },
+        Succ(k) => next(triangle(k), k, triangle_closed(k)),
+    }
+}
