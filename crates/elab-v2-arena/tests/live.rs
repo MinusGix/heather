@@ -11,14 +11,14 @@ mod files;
 
 type Fixture<'a> = (Option<&'a str>, &'a [&'a str]);
 
-const BOOL: Fixture = (Some("std/tactic/bool_taut.hthr"), &[]);
+const BOOL: Fixture = (Some("std/tactic/sat/bool_taut.hthr"), &[]);
 const LRAT_INPUT: &str = "
     fn clauses -> List<List<Nat>> { Cons(Cons(0, Nil), Cons(Cons(1, Nil), Nil)) }
     fn broken -> List<Step> { Cons(MkStep(3, Nil, Cons(1, Nil)), Nil) }
     fn trace -> List<Step> { Cons(MkStep(3, Nil, Cons(1, Cons(2, Nil))), Nil) }
 ";
-const LRAT: Fixture = (Some("std/tactic/lrat.hthr"), &[LRAT_INPUT]);
-const CD: Fixture = (Some("std/tactic/cdcl_bool.hthr"), &[
+const LRAT: Fixture = (Some("std/tactic/sat/lrat.hthr"), &[LRAT_INPUT]);
+const CD: Fixture = (Some("std/tactic/sat/cdcl_bool.hthr"), &[
     LRAT_INPUT,
     "fn satcs -> List<List<Nat>> { [[0]] }
      fn valid -> Bool {
@@ -28,7 +28,7 @@ const CD: Fixture = (Some("std/tactic/cdcl_bool.hthr"), &[
         }
      }",
 ]);
-const CUT: Fixture = (Some("std/tactic_engines/cutsat_diag.hthr"), &[
+const CUT: Fixture = (Some("std/tactic/arith/cutsat/diag.hthr"), &[
     heather_k1_tactics::live::CUTSAT_CONSTANT_EQ,
     "fn database -> NatMap<CAtom> {
         let x := IAtom(0);
@@ -122,7 +122,7 @@ fn cutsat() {
     replay(&m, &batch);
 }
 
-const SEARCH: Fixture = (Some("std/tactic/proof_context.hthr"), &[
+const SEARCH: Fixture = (Some("std/tactic/core/proof_context.hthr"), &[
     "
     fn attempt(i: Nat) -> Tac<Bool> {
         Ask<Bool>(MatchConclusion(i, 0), |o: Option<TypedSlots>| match o {
@@ -410,7 +410,7 @@ fn latency() {
     }
 }
 
-const V2: Fixture = (Some("std/tactic/reflect_kit.hthr"), &[
+const V2: Fixture = (Some("std/tactic/core/reflect_kit.hthr"), &[
     heather_k1_tactics::live::REQUESTS_V2,
     "fn ident<T>(x: T) -> T { x }
      theorem sealed(x: Nat): x == x = Refl();",

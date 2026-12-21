@@ -12,10 +12,11 @@ use std::{fs, path::Path};
 
 fn check(package: &str, expected: (usize, usize, usize)) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let entry = root.join("std").join(package).join("entry.hthr");
+    let entry = root.join("std").join(format!("{package}.hthr"));
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
-    let prefix = format!("std::{}::", package.replace('/', "::"));
+    let exact = format!("std::{}", package.replace('/', "::"));
+    let prefix = format!("{exact}::");
     let mut module = Module::with_interning(true);
     let mut reference = Env::default();
     let mut counts = (0, 0);
@@ -23,7 +24,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
     let mut creal = (0, 0);
     // A matching count alone would allow a central law to be replaced by a helper.
     let mut required = match package {
-        "num/float" => vec![
+        "float" => vec![
             "nearest_even_same", "rounds_unique", "rounds_real_unique",
             "two_sum_in_range", "two_product_in_range",
             "p3109_encode_decode", "p3109_decode_encode", "series_enclose_auto_has",
@@ -44,7 +45,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
             ast.errors.first()
         );
         ast.roots.drain(..file.imports.len());
-        if file.name.starts_with(&prefix) {
+        if file.name == exact || file.name.starts_with(&prefix) {
             local_files += 1;
             library::count(&ast, &mut counts);
             for decl in &ast.decls {
@@ -103,15 +104,15 @@ fn run(package: &'static str, expected: (usize, usize, usize)) {
 
 #[test]
 fn float() {
-    run("num/float", (26, 1576, 980));
+    run("float", (26, 1576, 980));
 }
 
 #[test]
 fn analysis() {
-    run("analysis", (12, 264, 206));
+    run("analysis", (11, 264, 206));
 }
 
 #[test]
 fn locale() {
-    run("locale", (8, 160, 75));
+    run("topology/locale", (8, 160, 75));
 }

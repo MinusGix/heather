@@ -1,0 +1,42 @@
+// The loop rule applies to transitions at arbitrary sites, with an
+// invariant indexed by the remaining number of iterations.
+import std::core::relation::transition;
+
+fn LoopGoal<A>(run:A -> A -> Sort,s:A,goal:A -> Sort) -> Sort {
+    ∃ t: A, And<run(s,t),goal(t)>
+}
+fn RunFinishes<A>(run:A -> A -> Sort,at:Nat -> A -> Sort,from:Nat,pre,goal:A -> Sort) -> Sort {
+    (s:A) -> at(from,s) -> pre(s) -> LoopGoal(run,s,goal)
+}
+
+fn LoopPass<A>(run:A -> A -> Sort,at:Nat -> A -> Sort,head:Nat,pre,post:A -> Sort) -> Sort {
+    (s:A) -> at(head,s) -> pre(s) -> LoopGoal(run,s,|t:A| And<at(head,t),post(t)>)
+}
+
+theorem run_finishes_after<A>(run:A -> A -> Sort,at:Nat -> A -> Sort,
+    join:(s,t,u:A) -> run(s,t) -> run(t,u) -> run(s,u),
+    head:Nat,pre,between,goal:A -> Sort,
+    first:LoopPass(run,at,head,pre,between),rest:RunFinishes(run,at,head,between,goal)):
+    RunFinishes(run,at,head,pre,goal) {
+    λ s here holds => {
+        let a = first(s,here,holds);
+        let b = rest(a.witness,a.proof.right.left,a.proof.right.right);
+        MkExists(b.witness,MkAnd(join(s,a.witness,b.witness,a.proof.left,b.proof.left),b.proof.right))
+    }
+}
+
+
+theorem loop_countdown(P:Nat -> Sort,exit:P(0),step:(k:Nat) -> P(k) -> P(Succ(k)),n:Nat): P(n) {
+    match n { Zero => exit, Succ(k) with (ih) => step(k,ih) }
+}
+
+// The head state may carry location and residency proofs. One iteration
+// advances from its current state to the one indexed by the next count.
+theorem loop_runs_to_exit<A>(step:A -> A -> Sort,state:Nat -> A,
+    body:(k:Nat) -> Star<A>(step,state(Succ(k)),state(k)),n:Nat):
+    Star<A>(step,state(n),state(0)) {
+    match n {
+        Zero => Star_refl(step,state(0)),
+        Succ(k) with (ih) => Star_trans(step,state(Succ(k)),state(k),state(0),body(k),ih),
+    }
+}

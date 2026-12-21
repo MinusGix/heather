@@ -1,5 +1,5 @@
-import self::algebra_rel;
-import std::relation::relation_props;
+import self::rel;
+import std::core::relation::props;
 import std::core::option;
 
 // Identity-specialized dictionaries retain the operation as a parameter.

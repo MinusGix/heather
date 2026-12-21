@@ -1,0 +1,36 @@
+import self::nat;
+
+// C locale byte classes. Whitespace includes vertical tab.
+namespace BitVec {
+    fn in_range(b, lo, hi: BitVec(8)) -> Bool {
+        Bool_and(Bool_not(unsigned_lt_bit(b, lo)), Bool_not(unsigned_lt_bit(hi, b)))
+    }
+    fn is_newline(b: BitVec(8)) -> Bool { eq_bit(b, ofNat(10)) }
+    fn is_space(b: BitVec(8)) -> Bool { Bool_or(eq_bit(b, ofNat(32)), in_range(b, ofNat(9), ofNat(13))) }
+    fn is_blank(b: BitVec(8)) -> Bool { Bool_or(eq_bit(b, ofNat(32)), eq_bit(b, ofNat(9))) }
+    fn is_digit(b: BitVec(8)) -> Bool { in_range(b, ofNat(48), ofNat(57)) }
+    fn is_upper(b: BitVec(8)) -> Bool { in_range(b, ofNat(65), ofNat(90)) }
+    fn is_lower(b: BitVec(8)) -> Bool { in_range(b, ofNat(97), ofNat(122)) }
+    fn is_alpha(b: BitVec(8)) -> Bool { Bool_or(is_upper(b), is_lower(b)) }
+    fn is_alnum(b: BitVec(8)) -> Bool { Bool_or(is_digit(b), is_alpha(b)) }
+    fn is_xdigit(b: BitVec(8)) -> Bool {
+        Bool_or(is_digit(b), Bool_or(in_range(b, ofNat(97), ofNat(102)), in_range(b, ofNat(65), ofNat(70))))
+    }
+    fn is_print(b: BitVec(8)) -> Bool { in_range(b, ofNat(32), ofNat(126)) }
+    fn is_control(b: BitVec(8)) -> Bool { Bool_or(unsigned_lt_bit(b, ofNat(32)), eq_bit(b, ofNat(127))) }
+    fn is_ascii(b: BitVec(8)) -> Bool { unsigned_lt_bit(b, ofNat(128)) }
+
+    theorem byte_value(x: Nat, h: x < bv_limit(8)): toNat(ofNat(x, n := 8)) == x { toNat_ofNat(8, x, h) }
+    theorem byte_range_value(b, lo, hi: BitVec(8), x, l, u: Nat,
+        p: toNat(b) == x, q: toNat(lo) == l, r: toNat(hi) == u):
+        in_range(b, lo, hi) == Bool_and(Bool_not(leb(Succ(x), l)), Bool_not(leb(Succ(u), x))) {
+        Bool_and_cong(map_eq(Bool_not, unsigned_lt_bit(b, lo), leb(Succ(x), l),
+            cong_args(leb, nunder(|v: Nat| Succ(v), p), q)),
+            map_eq(Bool_not, unsigned_lt_bit(hi, b), leb(Succ(u), x), cong_args(leb, nunder(|v: Nat| Succ(v), r), p)))
+    }
+    theorem byte_range_ofNat(x, l, u: Nat, p: x < bv_limit(8), q: l < bv_limit(8), r: u < bv_limit(8)):
+        in_range(ofNat(x), ofNat(l), ofNat(u)) == Bool_and(Bool_not(leb(Succ(x), l)), Bool_not(leb(Succ(u), x))) {
+        byte_range_value(ofNat(x), ofNat(l), ofNat(u), x, l, u,
+            byte_value(x, p), byte_value(l, q), byte_value(u, r))
+    }
+}

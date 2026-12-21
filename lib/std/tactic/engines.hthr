@@ -1,0 +1,251 @@
+export import self::cc::hgrind_core;
+export import self::arith::cutsat::diag;
+export import self::arith::ring;
+export import self::cc::simp;
+
+// A goal with a list-typed child and a natural-typed child.
+fn goal_view(i: Nat) -> EngineHead {
+    match i {
+        Zero => HEq(1, 2),
+        Succ(k) => EngineHGlobal(i, k, Nil)
+    }
+}
+fn test_host() -> Host {
+    MkHost(|i: Nat| choose(same(i, 0), None, Some(i)), goal_view,
+        |i: Nat| None, |i: Nat| None, |i: Nat| None,
+        |law: Nat| EngineAccepted(law), |ls: List<Nat>, g: Nat| EngineAccepted(len(ls)),
+        |ls: List<Nat>| EngineAccepted(len(ls)))
+}
+fn defaults() -> List<SimpSet> {
+    [simp_nat_arith(), simp_list_shape(), simp_list_windows(), simp_vector_entries(), simp_bitvec_nat()]
+}
+fn default_selected() -> Bool {
+    match simp(test_host(), 0, [9], True, defaults()) {
+        EngineAccepted(n) => same(n, 27), EngineRefused(_, _) => False, Unresolved(_, _, _) => False
+    }
+}
+fn disabled() -> Bool {
+    match simp(test_host(), 0, Nil, False, defaults()) {
+        EngineAccepted(n) => same(n, 0), EngineRefused(_, _) => False, Unresolved(_, _, _) => False
+    }
+}
+fn vanishes(e: RingExpr) -> Bool {
+    match norm(e) { PZero => True, PTerm(_, _, _) => False }
+}
+fn ring_commutes() -> Bool {
+    let x := RAtom(0);
+    let y := RAtom(1);
+    vanishes(RSub(RMul(x, y), RMul(y, x)))
+}
+fn ring_differs() -> Bool { vanishes(RSub(RAtom(0), RAtom(1))) }
+
+// x <= 0 and -x + 1 <= 0. Omitting the second row leaves x unconstrained below.
+fn contradiction(k: Nat) -> Bool {
+    let x := IAtom(0);
+    let p := to_poly(x);
+    let q := to_poly(ISub(IConst(OfNat(1)), x));
+    let db := db_of_list([CLe(p), CLe(q)], 0, vacant());
+    check_proof(db, PStep(SCombLe(2, 1, 0, k, 1), PFalseLe(2)))
+}
+fn cert_valid() -> Bool { contradiction(1) }
+fn cert_bad_weight() -> Bool { contradiction(0) }
+fn split_check(n: Nat) -> Bool {
+    let p := MkCPoly(Nil, OfNat(1));
+    let q := MkCPoly(Nil, OfNat(n));
+    let db := db_set(vacant(), 0, COrLe(p, q));
+    check_proof(db, PSplitOr(0, 1, PFalseLe(1), 2, PFalseLe(2)))
+}
+fn split_valid() -> Bool { split_check(2) }
+fn split_invalid() -> Bool { split_check(0) }
+fn solver_clash() -> Bool {
+    let a := CDvd(2, MkCPoly(Nil, NegSucc(2)));
+    match find_const_clash([MkRow(0, a)]) {
+        Some(prf) => check_proof(db_set(vacant(), 0, a), prf),
+        None => False
+    }
+}
+
+fn width_check(n: Nat) -> Bool {
+    cs_model_fits_bv([MkAtomEntry(0, Some(0), None, 2)], 0, [MkPair(0, OfNat(n))])
+}
+fn engine_fits() -> Bool { width_check(3) }
+fn overflows() -> Bool { width_check(4) }
+fn relaxed() -> Bool {
+    let p := MkCPoly(Nil, OfNat(1));
+    let hs := [MkHypEntry(CDvd(4, p), [154], [0]), MkHypEntry(CLe(p), [81], [0])];
+    let rows := cs_relax_bv_hyps_go(hs, [0], [0], 0, Nil);
+    let db := db_of_list(map(rows, |r: Row| r.atom), 0, vacant());
+    both(same(len(rows), 1), check_proof(db, PFalseEq(0)))
+}
+
+fn decode_weight(k: Nat) -> Bool {
+    let x := IAtom(0);
+    let rows := [MkRow(0, CLe(to_poly(x))), MkRow(1, CLe(to_poly(ISub(IConst(OfNat(1)), x))))];
+    match cs_decode_proof(rows, 2, 1, 2, 0, [1, 2, 1, 0, k, 1]) {
+        None => False, Some(prf) => check_proof(cs_rows_to_db(rows), prf)
+    }
+}
+fn decoded() -> Bool { decode_weight(1) }
+fn bad_decode() -> Bool { decode_weight(0) }
+
+fn path_found() -> Bool {
+    let edges := parse_edges([0, 1, 1, 0, 0, 0, 2, 1, 1, 1, 0, 0], Nil);
+    match find_path(edges, 0, 2, [0], 2) {
+        None => False,
+        Some(path) => match nth(path, 1) {
+            None => False, Some(step) => both(same(len(path), 2), neg(step.fwd))
+        }
+    }
+}
+
+fn render_model() -> Bool {
+    let s := MkEngineSnapInfo([MkSnapLocal(0, [120])], |i: Nat| Local(i), |i: Nat| Nil);
+    let x := MkAtomEntry(0, None, Some(0), 0);
+    // "x = -2"
+    nat_list_eq(cs_format_model(s, [x], [MkPair(0, NegSucc(1))]), [120, 32, 61, 32, 45, 50])
+}
+
+// An untrusted native response is checked even on the direct path.
+fn native_test(n: Nat) -> Bool {
+    let rows := [MkRow(0, CLe(MkCPoly(Nil, OfNat(n))))];
+    let run := |v: Nat, words: List<Nat>| choose(same(len(words), 13), CSUnsat(1, 0, 0, Nil), CSFallback);
+    match cs_try_native(run, 0, rows, 1) { None => False, Some(p) => True }
+}
+fn native_valid() -> Bool { native_test(1) }
+fn native_forged() -> Bool { native_test(0) }
+
+fn engine_distribute() -> Bool {
+    let x := RAtom(0);
+    let y := RAtom(1);
+    let z := RAtom(2);
+    vanishes(RSub(RMul(x, RAdd(y, z)), RAdd(RMul(x, y), RMul(x, z))))
+}
+
+// The modular row 4 | 4 relaxes to the contradiction 4 = 0.
+// The response proposes an equality leaf which the checker validates.
+fn diagnose_wrap() -> Bool {
+    let hs := [MkHypEntry(CDvd(4, MkCPoly(Nil, OfNat(4))), [154], [0])];
+    let s := MkEngineSnapInfo(Nil, |i: Nat| EngineGlobal(2, Nil), |i: Nat| Nil);
+    let k := MkSolvers(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
+        |fuel: Nat, budget: Nat, rows: List<Row>, next: Nat| Unknown(Nil));
+    let result := cs_diagnose_sat(k, s, [MkAtomEntry(0, Some(0), None, 2)], hs, Nil);
+    match result.snd {
+        Nil => False,
+        Cons(note, rest) => both(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])),
+            member(note.detail, 59))
+    }
+}
+
+// Verify that failure retains the first unresolved law and its owning set.
+fn resolution_error() -> Bool {
+    let h := test_host();
+    let bad := MkHost(h.infer, h.view, h.openBody, h.arms, h.lookup,
+        |law: Nat| choose(same(law, 18), EngineRefused(1, Nil), EngineAccepted(law)), h.simplify, h.check);
+    match simp_check(bad, [simp_nat_arith(), simp_list_shape()]) {
+        Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
+        EngineRefused(_, _) => False, EngineAccepted(_) => False
+    }
+}
+
+// The two inequalities have no constant conflict before elimination.
+// Feed the produced combination back into the independent certificate checker.
+fn eliminate_clash() -> Bool {
+    let x = to_poly(IAtom(0));
+    let y = to_poly(ISub(IConst(OfNat(1)),IAtom(0)));
+    let rows = [MkRow(0,CLe(x)),MkRow(1,CLe(y))];
+    let part = partition_var(0,rows,MkVarPart(Nil,Nil,Nil,Nil));
+    let out = fm_eliminate(0,part.los,part.his,part.others,Nil,2,1);
+    let normed = normalize_rows(out.rows,Nil,out.steps_rev,out.next_id);
+    match normed.clash {
+        None => False,
+        Some(p) => check_proof(db_of_list([CLe(x),CLe(y)],0,vacant()),wrap_steps_rev(normed.steps_rev,p)),
+    }
+}
+
+// Prefer the variable in the divisibility constraint.
+fn unit_priority() -> Bool {
+    let a = CEq(to_poly(IAtom(0)));
+    let b = CEq(to_poly(IAtom(1)));
+    let d = CDvd(3,to_poly(IAtom(1)));
+    match find_unit_eq([MkRow(0,a),MkRow(1,b),MkRow(2,d)]) {
+        Some(u) => same(u.var,1),
+        None => False,
+    }
+}
+fn residue_in_range(hi: Nat) -> Bool {
+    let p = to_poly(ISub(IAtom(0),IConst(OfNat(2))));
+    let ds = [MkPair(MkRow(0,CDvd(3,p)),MkPair(3,p))];
+    match find_valid_val_in(1,0,OfNat(3),OfNat(hi),ds,Nil) {
+        Some(x) => izero(engine_iadd(x,NegSucc(4))),
+        None => False,
+    }
+}
+fn residue_found() -> Bool { residue_in_range(5) }
+fn residue_excluded() -> Bool { residue_in_range(4) }
+
+// Distinct handles with equal literal heads should share a node.
+fn merge_literals() -> Bool {
+    let start = MkMergeAcc(Nil,0,empty_build(),Nil,0);
+    let nodes = [MkEngineSNode(4,EngineSLit(7),Nil,Nil),MkEngineSNode(5,EngineSLit(7),Nil,Nil),MkEngineSNode(6,EngineSLit(8),Nil,Nil)];
+    let out = merge_snap_go(nodes,start);
+    both(same(out.s_len,2),nat_list_eq(out.rm_rev,[1,0,0]))
+}
+
+// Search must return a proof accepted against the original hypotheses.
+fn fallbackProof(fuel: Nat) → Bool {
+    let x = CLe(to_poly(IAtom(0)));
+    let y = CLe(to_poly(ISub(IConst(OfNat(1)), IAtom(0))));
+    match cutsat_solve(fuel, 0, [MkRow(0,x), MkRow(1,y)], 2) {
+        Unsat(prf) => check_proof(db_of_list([x,y],0,vacant()),prf),
+        _ => False,
+    }
+}
+fn fallbackClash() → Bool { fallbackProof(3) }
+fn exhaustedSearch() → Bool { fallbackProof(0) }
+
+fn sharedApplications() → Bool {
+    let host = MkHGHost(|x: Nat| HandleRef(x), |e: HGExpr| None);
+    let ns = [MkEngineSNode(10,EngineSLocal(2),[],[]), MkEngineSNode(11,EngineSGlobal(7,[]),[0],[]), MkEngineSNode(12,EngineSGlobal(7,[]),[0],[])];
+    let b = build_cc_nodes_go(host,ns,ns,0,empty_build());
+    both(same(b.count,3),nat_list_eq(b.snap_to_cc_rev,[2,2,0]))
+}
+
+fn proofArg(x: HGExpr,k: Nat) → Bool {
+    match x { HandleRef(i) => same(i,k), _ => False }
+}
+fn checkGiven(x: Option<HGExpr>) → Bool {
+    match x {
+        None => False,
+        Some(e) => match e {
+            EngineApp(l,q) => match l {
+                EngineApp(_,a) => match q { EngineApp(_,b) => both(proofArg(a,7),proofArg(b,8)), _ => False },
+                _ => False,
+            },
+            _ => False,
+        },
+    }
+}
+
+// No host elaboration is needed for a path consisting of given equalities.
+fn givenPath(depth: Nat) → Bool {
+    let r = hg_refs(|i: Nat| Some(i));
+    let h = MkReplayHost(|i: Nat| HandleRef(i), |x,y: HGExpr| False,
+        |x: HGExpr| None, |rs: HGRefs,t: Nat| None, |i: Nat| None,
+        |i: Nat,x: HGExpr| EngineBlank, |i: Nat| None, |i: Nat| None,
+        |p: HGExpr,i: Nat| None,None,|i: Nat| None,|i: Nat| None,
+        |i,j: Nat| None,|ws: List<Nat>| None);
+    let edges = [MkProofEdge(0,1,1,0,0,0),MkProofEdge(2,1,1,1,0,0)];
+    let g = MkCCGraph([],[],[MkHGEq(0,1,Some(7)),MkHGEq(2,1,Some(8))],[],[],[],[]);
+    checkGiven(replay_eq(h,r,[],g,edges,0,2,depth))
+}
+fn reversedEdge() → Bool { givenPath(1) }
+fn noReplayDepth() → Bool { givenPath(0) }
+
+fn scanSpines() → Bool {
+    let h = MkOpHost(|i: Nat| Some(MkSpineView(7,[i,2])),
+        |i: Nat| Some([MkPair([65],11)]),plus,same,|xs: List<Nat>,a,b: Nat| None);
+    let x = MkEngineSNode(4,EngineSOpaque,[],[]);
+    let y = MkEngineSNode(5,EngineSOpaque,[],[]);
+    let b = scan_opaque_apps_go(h,[x,x,y],0,MkScanOps([],[],[],[],[]));
+    both(nat_list_eq(b.args,[4,2,5,2]),both(nat_list_eq(b.unresolved,[2]),same(len(b.heads),1)))
+}

@@ -1,0 +1,2 @@
+// Point-free topology and locales.
+export import self::topology::locale;

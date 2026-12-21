@@ -1,0 +1,197 @@
+import self::lattice;
+import std::core::fintype_card;
+import std::core::option;
+
+fn Nat_iterate<A>(n: Nat, f: A -> A, x: A) -> A {
+    match n { Zero => x, Succ(m) with (ih) => f(ih) }
+}
+theorem iterate_cong<A>(f: A -> A, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
+theorem Nat_iterate_succ_inner<A>(n: Nat, f: A -> A, x: A): Nat_iterate(Succ(n), f, x) == Nat_iterate(n, f, f(x)) {
+    match n { Zero => Refl(), Succ(m) with (ih) => iterate_cong(f, Nat_iterate(Succ(m), f, x), Nat_iterate(m, f, f(x)), ih) }
+}
+theorem Nat_iterate_add<A>(n, k: Nat, f: A -> A, x: A):
+    Nat_iterate(n + k, f, x) == Nat_iterate(k, f, Nat_iterate(n, f, x)) {
+    match n {
+        Zero => Refl(),
+        Succ(m) with (ih) => trans(f(Nat_iterate(m + k, f, x)), f(Nat_iterate(k, f, Nat_iterate(m, f, x))),
+            Nat_iterate(k, f, f(Nat_iterate(m, f, x))),
+            iterate_cong(f, Nat_iterate(m + k, f, x), Nat_iterate(k, f, Nat_iterate(m, f, x)), ih),
+            Nat_iterate_succ_inner(k, f, Nat_iterate(m, f, x)))
+    }
+}
+fn PartialOrderRel_Monotone<A>(same, le: A -> A -> Sort, f: A -> A) -> Sort {
+    (a, b: A) -> le(a, b) -> le(f(a), f(b))
+}
+theorem PartialOrderRel_iterate_le_prefix<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), x, p: A, above: le(x, p), pre: le(f(p), p),
+    n: Nat): le(Nat_iterate(n, f, x), p) {
+    match n {
+        Zero => above,
+        Succ(m) with (ih) => d.le_preorder.rel_trans(f(Nat_iterate(m, f, x)), f(p), p,
+            mono(Nat_iterate(m, f, x), p, ih), pre)
+    }
+}
+theorem PartialOrderRel_iterate_ascends<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), x: A, rise: le(x, f(x)), n: Nat):
+    le(Nat_iterate(n, f, x), Nat_iterate(Succ(n), f, x)) {
+    match n {
+        Zero => rise,
+        Succ(m) with (ih) => mono(Nat_iterate(m, f, x), f(Nat_iterate(m, f, x)), ih)
+    }
+}
+theorem PartialOrderRel_iterate_le_later<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), x: A, rise: le(x, f(x)), n, k: Nat):
+    le(Nat_iterate(n, f, x), Nat_iterate(n + k, f, x)) {
+    match n {
+        Zero => match k {
+            Zero => d.le_preorder.rel_refl(x),
+            Succ(m) with (ih) => d.le_preorder.rel_trans(x, Nat_iterate(m, f, x), Nat_iterate(Succ(m), f, x),
+                ih, PartialOrderRel_iterate_ascends(same, le, d, f, mono, x, rise, m))
+        },
+        Succ(m) with (ih) => mono(Nat_iterate(m, f, x), Nat_iterate(m + k, f, x), ih)
+    }
+}
+theorem PartialOrderRel_stable_bounds<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), x: A, n: Nat,
+    stop: le(f(Nat_iterate(n, f, x)), Nat_iterate(n, f, x)), k: Nat):
+    le(Nat_iterate(n + k, f, x), Nat_iterate(n, f, x)) {
+    let y = Nat_iterate(n, f, x);
+    J(|z: A, e: Nat_iterate(k, f, y) == z| le(z, y),
+        PartialOrderRel_iterate_le_prefix(same, le, d, f, mono, y, y, d.le_preorder.rel_refl(y), stop, k),
+        sym(Nat_iterate(n + k, f, x), Nat_iterate(k, f, y), Nat_iterate_add(n, k, f, x)))
+}
+theorem PartialOrderRel_stable_least<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), x: A, n: Nat, p: A, above: le(x, p), pre: le(f(p), p)):
+    le(Nat_iterate(n, f, x), p) = PartialOrderRel_iterate_le_prefix(same, le, d, f, mono, x, p, above, pre, n);
+theorem PartialOrderRel_stable_fixed<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), x: A, rise: le(x, f(x)), n: Nat,
+    stop: le(f(Nat_iterate(n, f, x)), Nat_iterate(n, f, x))): same(f(Nat_iterate(n, f, x)), Nat_iterate(n, f, x)) {
+    d.le_antisymm(f(Nat_iterate(n, f, x)), Nat_iterate(n, f, x), stop,
+        PartialOrderRel_iterate_ascends(same, le, d, f, mono, x, rise, n))
+}
+
+fn Nat_orbit<A>(k: Nat, f: A -> A, x: A) -> List<A> {
+    match k generalizing (x) { Zero => Nil, Succ(m) with (ih) => Cons(x, ih(f(x))) }
+}
+theorem Nat_len_orbit<A>(k: Nat, f: A -> A, x: A): len(Nat_orbit(k, f, x)) == k {
+    match k generalizing (x) {
+        Zero => Refl(),
+        Succ(m) with (ih) => next_eq(ih(f(x)))
+    }
+}
+fn PartialOrderRel_Strict<A>(le: A -> A -> Sort, a, b: A) -> Sort { And<le(a, b), Not(le(b, a))> }
+theorem PartialOrderRel_strict_irrefl<A>(le: A -> A -> Sort, x: A): PartialOrderRel_Strict(le, x, x) -> Empty =
+    λ s => s.right(s.left);
+theorem PartialOrderRel_strict_trans<A>(le: A -> A -> Sort, p: Preorder<A>(le), x, y, z: A,
+    a: PartialOrderRel_Strict(le, x, y), b: PartialOrderRel_Strict(le, y, z)): PartialOrderRel_Strict(le, x, z) {
+    MkAnd::<le(x, z), le(z, x) -> Empty>(p.rel_trans(x, y, z, a.left, b.left),
+        λ back => b.right(p.rel_trans(z, x, y, back, a.left)))
+}
+
+// At each step either the chain has stabilized or it grows strictly.
+fn kleene_step<A, P>(test: Or<P, Not(P)>, x: A, next: Option<A>) -> Option<A> {
+    match test { Inl(_) => Some(x), Inr(_) => next }
+}
+fn PartialOrderRel_kleene<A>(le: A -> A -> Sort, dec: DecidableRel<A>(le), f: A -> A, fuel: Nat, x: A) -> Option<A> {
+    match fuel generalizing (x) {
+        Zero => None,
+        Succ(m) with (ih) => kleene_step(dec.rel_dec(f(x), x), x, ih(f(x)))
+    }
+}
+struct KleeneResult<A>(le: A -> A -> Sort, f: A -> A, x, y: A) {
+    stop: le(f(y), y),
+    reach: Exists<Nat>(|n: Nat| y == Nat_iterate(n, f, x))
+}
+theorem kleene_done<A>(le: A -> A -> Sort, f: A -> A, x, y: A, stop: le(f(x), x), h: Some(x) == Some(y)):
+    KleeneResult<A>(le, f, x, y) {
+    let e = Option_some_inj(x, y, h);
+    MkKleeneResult(J(|w: A, q: x == w| le(f(w), w), stop, e), MkExists(Zero, sym(x, y, e)))
+}
+theorem kleene_later<A>(le: A -> A -> Sort, f: A -> A, x, y: A,
+    result: KleeneResult<A>(le, f, f(x), y)): KleeneResult<A>(le, f, x, y) {
+    let n = result.reach.witness;
+    MkKleeneResult(result.stop, MkExists(Succ(n), trans(y, Nat_iterate(n, f, f(x)), Nat_iterate(Succ(n), f, x),
+        result.reach.proof, sym(Nat_iterate(Succ(n), f, x), Nat_iterate(n, f, f(x)), Nat_iterate_succ_inner(n, f, x)))))
+}
+theorem kleene_step_sound<A>(le: A -> A -> Sort, f: A -> A, x, y: A, test: Or<le(f(x), x), Not(le(f(x), x))>,
+    next: Option<A>, ih: next == Some(y) -> KleeneResult<A>(le, f, f(x), y)):
+    kleene_step(test, x, next) == Some(y) -> KleeneResult<A>(le, f, x, y) {
+    match test {
+        Inl(stop) => λ h => kleene_done(le, f, x, y, stop, h),
+        Inr(_) => λ h => kleene_later(le, f, x, y, ih(h))
+    }
+}
+theorem PartialOrderRel_kleene_sound<A>(le: A -> A -> Sort, dec: DecidableRel<A>(le), f: A -> A, fuel: Nat, x, y: A):
+    PartialOrderRel_kleene(le, dec, f, fuel, x) == Some(y) -> KleeneResult<A>(le, f, x, y) {
+    match fuel generalizing (x) {
+        Zero => λ h => Option_none_ne_some(y, h, KleeneResult<A>(le, f, x, y)),
+        Succ(m) with (ih) => kleene_step_sound(le, f, x, y, dec.rel_dec(f(x), x),
+            PartialOrderRel_kleene(le, dec, f, m, f(x)), ih(f(x)))
+    }
+}
+theorem PartialOrderRel_kleene_least<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    dec: DecidableRel<A>(le), f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), fuel: Nat, x, y: A,
+    h: PartialOrderRel_kleene(le, dec, f, fuel, x) == Some(y), p: A, above: le(x, p), pre: le(f(p), p)): le(y, p) {
+    let r = PartialOrderRel_kleene_sound(le, dec, f, fuel, x, y, h).reach;
+    let n = r.witness;
+    J(|z: A, e: Nat_iterate(n, f, x) == z| le(z, p),
+        PartialOrderRel_iterate_le_prefix(same, le, d, f, mono, x, p, above, pre, n),
+        sym(y, Nat_iterate(n, f, x), r.proof))
+}
+theorem PartialOrderRel_kleene_fixed<A>(same, le: A -> A -> Sort, d: PartialOrderRel<A>(same, le),
+    dec: DecidableRel<A>(le), f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), fuel: Nat, x, y: A,
+    rise: le(x, f(x)), h: PartialOrderRel_kleene(le, dec, f, fuel, x) == Some(y)): same(f(y), y) {
+    let r = PartialOrderRel_kleene_sound(le, dec, f, fuel, x, y, h);
+    let n = r.reach.witness;
+    d.le_antisymm(f(y), y, r.stop, J(|z: A, e: Nat_iterate(n, f, x) == z| le(z, f(z)),
+        PartialOrderRel_iterate_ascends(same, le, d, f, mono, x, rise, n),
+        sym(y, Nat_iterate(n, f, x), r.reach.proof)))
+}
+
+theorem kleene_adjacent<A>(le: A -> A -> Sort, f: A -> A, x: A, k: Nat, up: PartialOrderRel_Strict(le, x, f(x))):
+    Adjacent(x, Nat_orbit(k, f, f(x)), PartialOrderRel_Strict(le)) {
+    match k { Zero => Triv, Succ(m) => up }
+}
+theorem kleene_step_chain<A>(le: A -> A -> Sort, f: A -> A, x: A, k: Nat, rise: le(x, f(x)),
+    test: Or<le(f(x), x), Not(le(f(x), x))>, next: Option<A>,
+    ih: next == None -> Chain(Nat_orbit(k, f, f(x)), PartialOrderRel_Strict(le))):
+    kleene_step(test, x, next) == None -> Chain(Nat_orbit(Succ(k), f, x), PartialOrderRel_Strict(le)) {
+    match test {
+        Inl(stop) => λ h => Option_none_ne_some(x, sym(Some(x), None, h),
+            Chain(Nat_orbit(Succ(k), f, x), PartialOrderRel_Strict(le))),
+        Inr(up) => λ h => MkPair(kleene_adjacent(le, f, x, k, MkAnd(rise, up)), ih(h))
+    }
+}
+theorem PartialOrderRel_kleene_none_chain<A>(le: A -> A -> Sort, dec: DecidableRel<A>(le),
+    f: A -> A, mono: (a, b: A) -> le(a, b) -> le(f(a), f(b)), fuel: Nat, x: A):
+    le(x, f(x)) -> PartialOrderRel_kleene(le, dec, f, fuel, x) == None ->
+    Chain(Nat_orbit(fuel, f, x), PartialOrderRel_Strict(le)) {
+    match fuel generalizing (x) {
+        Zero => λ rise h => Triv,
+        Succ(k) with (ih) => λ rise => kleene_step_chain(le, f, x, k, rise, dec.rel_dec(f(x), x),
+            PartialOrderRel_kleene(le, dec, f, k, f(x)), ih(f(x), mono(x, f(x), rise)))
+    }
+}
+theorem kleene_not_none<A>(a: Fintype<A>, le: A -> A -> Sort, p: Preorder<A>(le), dec: DecidableRel<A>(le),
+    f: A -> A, mono: (u, v: A) -> le(u, v) -> le(f(u), f(v)), x: A, rise: le(x, f(x)),
+    h: PartialOrderRel_kleene(le, dec, f, Succ(card(a)), x) == None): Empty {
+    let k = Succ(card(a));
+    let xs = Nat_orbit(k, f, x);
+    let chain = PartialOrderRel_kleene_none_chain(le, dec, f, mono, k, x, rise, h);
+    let bound = chain_len_le(a, PartialOrderRel_Strict(le), PartialOrderRel_strict_irrefl(le),
+        PartialOrderRel_strict_trans(le, p), xs, chain);
+    lt_irrefl(card(a), J(|n: Nat, e: len(xs) == n| n <= card(a), bound, Nat_len_orbit(k, f, x)))
+}
+theorem kleene_witness<A>(o: Option<A>): (o == None -> Empty) -> Exists<A>(|x: A| o == Some(x)) {
+    match o {
+        None => λ h => false_elim(h(Refl())),
+        Some(y) => λ h => MkExists(y, Refl())
+    }
+}
+// A run without a result would visit more distinct elements than the carrier.
+theorem Fintype_kleene_total<A>(a: Fintype<A>, le: A -> A -> Sort, p: Preorder<A>(le), dec: DecidableRel<A>(le),
+    f: A -> A, mono: (u, v: A) -> le(u, v) -> le(f(u), f(v)), x: A, rise: le(x, f(x))):
+    Exists<A>(|y: A| PartialOrderRel_kleene(le, dec, f, Succ(card(a)), x) == Some(y)) {
+    kleene_witness(PartialOrderRel_kleene(le, dec, f, Succ(card(a)), x),
+        kleene_not_none(a, le, p, dec, f, mono, x, rise))
+}

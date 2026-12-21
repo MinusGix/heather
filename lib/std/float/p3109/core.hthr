@@ -1,0 +1,49 @@
+import std::float::float;
+
+// Binary{K,P,s,d}. The signed envelope of an unsigned format is restricted
+// to its nonnegative half by the encoding and projection operations.
+inductive Signedness { Signed, Unsigned }
+inductive Domain { FiniteDomain, ExtendedDomain }
+
+// Signed NaN occupies the negative zero code. Unsigned NaN uses the top
+// code, immediately above positive infinity in an extended domain.
+fn reserved(d: Domain, s: Signedness) -> Nat {
+    match s {
+        Signed => match d { FiniteDomain => 0, ExtendedDomain => 1 },
+        Unsigned => match d { FiniteDomain => 1, ExtendedDomain => 2 },
+    }
+}
+fn domain_specials(d: Domain) -> Specials { match d { FiniteDomain => NanOnly, ExtendedDomain => Ieee } }
+fn p3109_bias(K, P: Nat, s: Signedness) -> Nat {
+    match s { Signed => pow(2, pred(sub(K, P))), Unsigned => pow(2, sub(K, P)) }
+}
+fn p3109_codes(K: Nat, s: Signedness) -> Nat {
+    match s { Signed => pow(2, pred(K)), Unsigned => pow(2, K) }
+}
+fn p3109_top_code(K: Nat, s: Signedness, d: Domain) -> Nat {
+    sub(pred(p3109_codes(K, s)), reserved(d, s))
+}
+fn p3109_cut(h, n: Nat) -> Nat { sub(pred(h), mod(n, h)) }
+theorem p3109_cut_ok(P, n: Nat): Succ(p3109_cut(pow(2, pred(P)), n)) <= pow(2, pred(P)) {
+    let h = pow(2, pred(P));
+    let bound = nat_lift_le(p3109_cut(h, n), pred(h), sub_le(pred(h), mod(n, h)));
+    let eq = power_den(pred(P));
+    le_cast(Succ(p3109_cut(h, n)), Succ(p3109_cut(h, n)), Succ(pred(h)), h, Refl(), eq, bound)
+}
+
+// The quotient of the last finite code by 2^(P-1) is its biased
+// exponent. The remainder determines how much of the top binade is cut.
+fn p3109(K, P: Nat, s: Signedness, d: Domain) -> Format {
+    let h = pow(2, pred(P));
+    let n = p3109_top_code(K, s, d);
+    MkFormat(pred(P), isub(OfNat(1), OfNat(p3109_bias(K, P, s))), pred(div(n, h)), p3109_cut(h, n), domain_specials(d), p3109_cut_ok(P, n))
+}
+fn binary8p1se() -> Format { p3109(8, 1, Signed, ExtendedDomain) }
+fn binary8p2se() -> Format { p3109(8, 2, Signed, ExtendedDomain) }
+fn binary8p3se() -> Format { p3109(8, 3, Signed, ExtendedDomain) }
+fn binary8p4se() -> Format { p3109(8, 4, Signed, ExtendedDomain) }
+fn binary8p5se() -> Format { p3109(8, 5, Signed, ExtendedDomain) }
+fn binary8p3sf() -> Format { p3109(8, 3, Signed, FiniteDomain) }
+fn binary8p4sf() -> Format { p3109(8, 4, Signed, FiniteDomain) }
+fn binary8p1uf() -> Format { p3109(8, 1, Unsigned, FiniteDomain) }
+fn binary8p3ue() -> Format { p3109(8, 3, Unsigned, ExtendedDomain) }

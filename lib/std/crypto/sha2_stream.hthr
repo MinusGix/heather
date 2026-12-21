@@ -1,9 +1,9 @@
 // SHA-256 streaming specification. Pieces split a byte stream at exact
 // word and block boundaries. A partial tail is padded after the full blocks.
 import self::sha2;
-import std::data::list_window;
-import std::bitvec::bitvec_bytes;
-import std::bitvec::bitvec_concat;
+import std::data::list::window;
+import std::data::bitvec::bytes;
+import std::data::bitvec::concat;
 
 namespace Sha2 {
     theorem bound_by_sum(n, x, y: Nat, e: n == x + y): x <= n { by omega }

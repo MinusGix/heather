@@ -1,7 +1,7 @@
 // The alphabet partition of a checked derivative table. Each breakpoint
 // starts a new class. The representative is its least character code.
-import std::data::list;
-import std::text::regex::dfa;
+import std::data::list::list;
+import self::dfa;
 
 fn Regex_SameSide(bs: List<Nat>, c, d: Nat) → Sort {
     (b: Nat) → Mem(b, bs) → leb(b, c) == leb(b, d)

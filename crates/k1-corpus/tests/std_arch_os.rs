@@ -10,7 +10,7 @@ use std::{fs, path::Path, process::Command};
 
 fn verify(package: &str, expected: (usize, usize, usize)) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let entry = root.join(format!("std/{package}/entry.hthr"));
+    let entry = root.join(format!("std/{package}.hthr"));
     // The CLI checks each module in its own scope on k1-arena, including
     // transitive imports. Use a fresh cache for each graph so the test also
     // exercises replay of shared dependency interfaces.
@@ -60,10 +60,13 @@ fn verify(package: &str, expected: (usize, usize, usize)) {
         );
         ast.roots.drain(..file.imports.len());
         let owned = match package {
-            "arch/x86_64" => file.name.starts_with("std::arch::x86_64::"),
-            "os/linux" => {
-                file.name.starts_with("std::os::linux::linux_x86_64_")
-                    || file.name == "std::os::linux::entry"
+            "sys/arch/x86_64" => {
+                file.name == "std::sys::arch::x86_64"
+                    || file.name.starts_with("std::sys::arch::x86_64::")
+            }
+            "sys/os/linux" => {
+                file.name.starts_with("std::sys::os::linux::x86_64::")
+                    || file.name == "std::sys::os::linux"
             }
             _ => unreachable!(),
         };
@@ -90,7 +93,7 @@ fn verify(package: &str, expected: (usize, usize, usize)) {
         // Flattening for reference replay consumes more fuel than modular
         // checking. Pin the known boundary in the unchanged Linux base.
         if let Err(e) = arena.extend_with(&ast, |d| batch.push(d)) {
-            if file.name == "std::os::linux::linux_world_co"
+            if file.name == "std::sys::os::linux::world::co"
                 && e.message == "fuel"
                 && e.is_resource_error()
             {
@@ -119,7 +122,7 @@ fn verify(package: &str, expected: (usize, usize, usize)) {
                 match env.add(decl, heather_k1::wire::Limits::default().fuel) {
                     Ok(_) => {}
                     Err(Error::Depth)
-                        if file.name == "std::arch::x86_64::x86_64_block" && index + 1 == 34 =>
+                        if file.name == "std::sys::arch::x86_64::isa::block" && index + 1 == 34 =>
                     {
                         eprintln!(
                             "{package} reference depth exhausted at {} #{} after {} globals",
@@ -152,10 +155,10 @@ fn run(package: &'static str, expected: (usize, usize, usize)) {
 
 #[test]
 fn x86_64() {
-    run("arch/x86_64", (40, 1237, 323));
+    run("sys/arch/x86_64", (40, 1237, 323));
 }
 
 #[test]
 fn linux_x86_64() {
-    run("os/linux", (11, 233, 118));
+    run("sys/os/linux", (11, 233, 118));
 }

@@ -1,0 +1,247 @@
+import self::image;
+import self::byte_memory;
+import self::io;
+import std::sys::arch::x86_64::mem::byte_memory;
+import std::sys::arch::x86_64::isa::fetch;
+import std::data::list::list;
+import std::num::nat;
+import std::sys::arch::x86_64::isa::block;
+import std::sys::arch::x86_64::mem::store;
+
+// A touch may advance by at most one guard page.
+fn stack_stride(room: Nat) -> Nat { min(room, 4096) }
+
+fn stack_strides(fuel, room: Nat) -> List<Nat> {
+    match fuel generalizing (room) {
+        Zero => Nil,
+        Succ(_) with (ih) => match room {
+            Zero => Nil,
+            Succ(k) => Cons(stack_stride(Succ(k)), ih(sub(Succ(k), stack_stride(Succ(k))))),
+        },
+    }
+}
+
+fn stride_total(deltas: List<Nat>) -> Nat {
+    match deltas { Nil => 0, Cons(step, _) with (ih) => step + ih }
+}
+
+fn Strides(deltas: List<Nat>) -> Sort {
+    match deltas { Nil => Unit, Cons(step, _) with (ih) => And::<And::<0 < step, step <= 4096>, ih> }
+}
+
+theorem stride_moves(k: Nat): 0 < stack_stride(Succ(k)) {
+    le_min(Succ(k), 4096, 1, nat_lift_le(0, k, nonneg(k)), nat_lift_le(0, 4095, nonneg(4095)))
+}
+theorem stride_page(k: Nat): stack_stride(Succ(k)) <= 4096 { min_le_r(Succ(k), 4096) }
+
+theorem stack_strides_ok(fuel, room: Nat): Strides(stack_strides(fuel, room)) {
+    match fuel generalizing (room) {
+        Zero => Triv,
+        Succ(_) with (ih) => match room {
+            Zero => Triv,
+            Succ(k) => MkAnd(MkAnd(stride_moves(k), stride_page(k)), ih(sub(Succ(k), stack_stride(Succ(k))))),
+        },
+    }
+}
+
+theorem stride_bound(k, d, rest: Nat, enough: Succ(k) <= Succ(rest), moves: 0 < d):
+    Succ(k) <= rest + d { le_trans(Succ(k), Succ(rest), rest + d, enough, le_trans(Succ(rest), rest + 1, rest + d, lt_succ_self(rest), add_le_mono_l(rest, 1, d, moves))) }
+theorem stride_rest(k, rest: Nat, enough: Succ(k) <= Succ(rest)):
+    sub(Succ(k), stack_stride(Succ(k))) <= rest {
+    let moves = stride_moves(k);
+    sub_le_of_le_add(Succ(k), stack_stride(Succ(k)), rest, stride_bound(k, stack_stride(Succ(k)), rest, enough, moves))
+}
+
+theorem stride_join(k, n: Nat, left: n == sub(Succ(k), stack_stride(Succ(k)))):
+    stack_stride(Succ(k)) + n == Succ(k) {
+    let eq = le_add(stack_stride(Succ(k)), Succ(k), min_le_l(Succ(k), 4096));
+    trans(stack_stride(Succ(k)) + n, stack_stride(Succ(k)) + sub(Succ(k), stack_stride(Succ(k))), Succ(k),
+        map_eq(|j: Nat| stack_stride(Succ(k)) + j, n, sub(Succ(k), stack_stride(Succ(k))), left), eq)
+}
+
+theorem stride_zero(n: Nat, h: n <= 0): 0 == n { le_antisym(0, n, nonneg(n), h) }
+
+theorem stack_strides_total(fuel, room: Nat, enough: room <= fuel):
+    stride_total(stack_strides(fuel, room)) == room {
+    match fuel generalizing (room, enough) {
+        Zero => stride_zero(room, enough),
+        Succ(rest) with (ih) => match room generalizing (enough) {
+            Zero => Refl(),
+            Succ(k) => stride_join(k, stride_total(stack_strides(rest, sub(Succ(k), stack_stride(Succ(k))))),
+                ih(sub(Succ(k), stack_stride(Succ(k))), stride_rest(k, rest, enough))),
+        },
+    }
+}
+
+
+// Save RSP in RDI, reserve the room, then walk down from the old top.
+// Each iteration touches one byte before proceeding to the next page.
+fn stack_touch_enter(room: Nat) -> List<Instruction> {
+    [MovRR(Rdi, Rsp), MovRI(Rbx, BitVec::ofNat(room)), SubRR(Rsp, Rbx), MovRR(Rbx, Rdi)]
+}
+
+fn stack_touch_block(step: Nat) -> List<Instruction> {
+    [MovRI(Rcx, BitVec::ofNat(step)), SubRR(Rbx, Rcx)]
+}
+fn stack_touch_store() -> ByteStore { MkByteStore(Rbx, Rax) }
+fn stack_touch_bytes(step: Nat) -> List<BitVec(8)> {
+    append(canonical_block_bytes(stack_touch_block(step)), byte_store_bytes(stack_touch_store()))
+}
+fn stack_touch_leave() -> List<Instruction> { [MovRR(Rsp, Rdi)] }
+
+fn touches_with(emit: Nat -> List<BitVec(8)>, deltas: List<Nat>, tail: List<BitVec(8)>) -> List<BitVec(8)> {
+    match deltas { Nil => tail, Cons(step, _) with (ih) => append(emit(step), ih) }
+}
+theorem touches_with_append(emit: Nat -> List<BitVec(8)>, deltas: List<Nat>, tail, more: List<BitVec(8)>):
+    append(touches_with(emit, deltas, tail), more) == touches_with(emit, deltas, append(tail, more)) {
+    match deltas {
+        Nil => Refl(),
+        Cons(step, rest) with (ih) => {
+            let bs = emit(step);
+            let xs = touches_with(emit, rest, tail);
+            let ys = touches_with(emit, rest, append(tail, more));
+            trans(append(append(bs, xs), more), append(bs, append(xs, more)), append(bs, ys),
+                append_assoc(bs, xs, more), map_eq(|l: List<BitVec(8)>| append(bs, l), append(xs, more), ys, ih))
+        },
+    }
+}
+
+fn stack_touches_bytes(deltas: List<Nat>, tail: List<BitVec(8)>) -> List<BitVec(8)> {
+    touches_with(stack_touch_bytes, deltas, tail)
+}
+theorem stack_touches_bytes_append(deltas: List<Nat>, tail, more: List<BitVec(8)>):
+    append(stack_touches_bytes(deltas, tail), more) == stack_touches_bytes(deltas, append(tail, more)) {
+    touches_with_append(stack_touch_bytes, deltas, tail, more)
+}
+
+fn stack_touched_entry(room: Nat) -> List<BitVec(8)> {
+    append(canonical_block_bytes(stack_touch_enter(room)),
+        stack_touches_bytes(stack_strides(room, room), canonical_block_bytes(stack_touch_leave())))
+}
+
+// A successful fault handler extends the mapping without changing cells.
+// Permissions outside the affected pages must remain unchanged.
+struct StackGrown(x: X86Profile, top, depth: Nat, before, after: X86Memory(x)) {
+    cells: after.cells == before.cells,
+    data: DataAt(after.perms, io_stack_low(top, depth), depth),
+    kept: (a: BitVec(64)) -> Or::<BitVec::toNat(a) + depth + 4096 <= top, top <= BitVec::toNat(a)> ->
+        after.perms(a) == before.perms(a),
+}
+
+// A refused touch has no successor. The continuation must work for every
+// legal extension, at the same instruction and with unchanged registers.
+struct StackTouch(x: X86Profile, top, known, depth: Nat, store: MemoryStore,
+    at: MachineState<X86Memory(x)>, then: MachineState<X86Memory(x)> -> Sort) {
+    near: depth <= known + 4096,
+    inside: memory_store_width(store) <= depth,
+    reached: DataAt(at.memory.perms, io_stack_low(top, known), known),
+    fetched: X86FetchedFrom<X86Memory(x)>(X86Profile_fetch(x), at.memory, MkX86InstructionBytes(at.rip, memory_store_bytes(store))),
+    address: MemoryStore_address(store, at.gprs) == io_stack_low(top, depth),
+    above: BitVec::toNat(read_gpr(Rsp, at.gprs)) <= sub(top, depth),
+    grown: (m: X86Memory(x)) -> StackGrown(x, top, depth, at.memory, m) ->
+        then(MkMachineState(at.gprs, at.flags, at.rip, m)),
+}
+
+struct Alike(x, y: X86Profile, t: MachineState<X86Memory(x)>, u: MachineState<X86Memory(y)>) {
+    gprs: u.gprs == t.gprs,
+    flags: u.flags == t.flags,
+    rip: u.rip == t.rip,
+    cells: u.memory.cells == t.memory.cells,
+    perms: u.memory.perms == t.memory.perms,
+}
+
+struct BeforeTouch<M>(io: LinuxIo<M>, t: MachineState<M>, next: MachineState<M> -> Sort) {
+    at: MachineState<M>,
+    steps: LinuxSteps(io, t, at),
+    ready: next(at),
+}
+
+fn StackTouched(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<X86Memory(x)> -> Sort,
+    deltas: List<Nat>, known: Nat, t: MachineState<X86Memory(x)>) -> Sort {
+    match deltas generalizing (known, t) {
+        Nil => BeforeTouch<X86Memory(x)>(X86Profile_linux(x), t, then),
+        Cons(step, _) with (ih) => BeforeTouch<X86Memory(x)>(X86Profile_linux(x), t,
+            |at: MachineState<X86Memory(x)>| StackTouch(x, top, known, known + step, store, at, ih(known + step))),
+    }
+}
+
+theorem before_touch_back<M>(io: LinuxIo<M>, p, q: MachineState<M>, next: MachineState<M> -> Sort,
+    steps: LinuxSteps(io, p, q), touched: BeforeTouch<M>(io, q, next)): BeforeTouch<M>(io, p, next) {
+    MkBeforeTouch(touched.at, linux_steps_trans(io, p, q, touched.at, steps, touched.steps), touched.ready)
+}
+
+theorem stack_touched_back(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<X86Memory(x)> -> Sort,
+    deltas: List<Nat>, known: Nat, p, q: MachineState<X86Memory(x)>, steps: LinuxSteps(X86Profile_linux(x), p, q)):
+    StackTouched(x, top, store, then, deltas, known, q) -> StackTouched(x, top, store, then, deltas, known, p) {
+    match deltas {
+        Nil => before_touch_back(X86Profile_linux(x), p, q, then, steps),
+        Cons(step, rest) => before_touch_back(X86Profile_linux(x), p, q,
+            |at: MachineState<X86Memory(x)>| StackTouch(x, top, known, known + step, store, at,
+                StackTouched(x, top, store, then, rest, known + step)), steps),
+    }
+}
+
+theorem before_touch_mono<M>(io: LinuxIo<M>, t: MachineState<M>, next, wider: MachineState<M> -> Sort,
+    weaken: (s: MachineState<M>) -> next(s) -> wider(s), touched: BeforeTouch<M>(io, t, next)):
+    BeforeTouch<M>(io, t, wider) {
+    MkBeforeTouch(touched.at, touched.steps, weaken(touched.at, touched.ready))
+}
+
+theorem stack_touch_mono(x: X86Profile, top, known, depth: Nat, store: MemoryStore,
+    at: MachineState<X86Memory(x)>, then, wider: MachineState<X86Memory(x)> -> Sort,
+    weaken: (s: MachineState<X86Memory(x)>) -> then(s) -> wider(s),
+    touch: StackTouch(x, top, known, depth, store, at, then)):
+    StackTouch(x, top, known, depth, store, at, wider) {
+    match touch {
+        MkStackTouch(near, inside, reached, fetched, address, above, grown) =>
+            MkStackTouch(near, inside, reached, fetched, address, above,
+                |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)|
+                    weaken(MkMachineState(at.gprs, at.flags, at.rip, m), grown(m, growth))),
+    }
+}
+
+theorem stack_touched_mono(x: X86Profile, top: Nat, store: MemoryStore,
+    then, wider: MachineState<X86Memory(x)> -> Sort,
+    weaken: (s: MachineState<X86Memory(x)>) -> then(s) -> wider(s),
+    deltas: List<Nat>, known: Nat, t: MachineState<X86Memory(x)>):
+    StackTouched(x, top, store, then, deltas, known, t) -> StackTouched(x, top, store, wider, deltas, known, t) {
+    match deltas generalizing (known, t) {
+        Nil => before_touch_mono(X86Profile_linux(x), t, then, wider, weaken),
+        Cons(step, rest) with (ih) => {
+            let depth = known + step;
+            let next = StackTouched(x, top, store, then, rest, depth);
+            let more = StackTouched(x, top, store, wider, rest, depth);
+            before_touch_mono(X86Profile_linux(x), t,
+                |s: MachineState<X86Memory(x)>| StackTouch(x, top, known, depth, store, s, next),
+                |s: MachineState<X86Memory(x)>| StackTouch(x, top, known, depth, store, s, more),
+                |s: MachineState<X86Memory(x)>| stack_touch_mono(x, top, known, depth, store, s, next, more, ih(depth)))
+        },
+    }
+}
+
+// With a guard page between the mappings, growing the stack cannot
+// change any observation used to establish image residency.
+theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Nat,
+    before, after: X86Memory(x), file: List<BitVec(8)>,
+    loaded: X86Memory_LoadedFrom(start, x, base, size, before, file),
+    separated: io_data_end(base, size) + depth + 4096 <= top,
+    grown: StackGrown(x, top, depth, before, after)):
+    X86Memory_LoadedFrom(start, x, base, size, after, file) {
+    |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| {
+        let n = BitVec::toNat(a);
+        let end = io_data_end(base, size);
+        let d = add_le_mono_r(depth, n, end, le_of_lt(n, end, below));
+        let safe = le_trans(n + depth + 4096, end + depth + 4096, top,
+            add_le_mono_r(4096, n + depth, end + depth, d), separated);
+        let old = loaded(a, below);
+        MkAnd(chain(cong_fn(|cells: BitVec(64) -> BitVec(8)| cells(a), grown.cells), old.left),
+            chain(grown.kept(a, Inl(safe)), old.right))
+    }
+}
+
+theorem stack_grown_holds(r: DataRegion, top, depth: Nat, v: Nat -> BitVec(8),
+    before, after: X86Memory(r.profile), holds: DataRegion_Holds(r, v, before),
+    grown: StackGrown(r.profile, top, depth, before, after)): DataRegion_Holds(r, v, after) {
+    |p: Nat, inside: p < r.size| chain(
+        cong_fn(|cells: BitVec(64) -> BitVec(8)| cells(advance_rip(r.low, p)), grown.cells), holds(p, inside))
+}

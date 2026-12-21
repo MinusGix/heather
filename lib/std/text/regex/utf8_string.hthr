@@ -1,6 +1,6 @@
-import std::text::regex::utf8;
-import std::bitvec::bitvec_concat;
-import std::bitvec::bitvec_nat;
+import self::utf8;
+import std::data::bitvec::concat;
+import std::data::bitvec::nat;
 
 fn Regex_char_codes(cs: List<Char>) -> List<Nat> { map(cs, Char_toNat) }
 

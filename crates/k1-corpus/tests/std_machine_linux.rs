@@ -13,12 +13,11 @@ type Counts = (usize, usize, usize);
 
 fn check(package: &str, expected: Counts) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let name = if package == "machine" {
-        "entry"
+    let entry = if package == "sys/machine" {
+        root.join("std/sys/machine.hthr")
     } else {
-        "entry_base"
+        root.join("std/sys/os/linux/base.hthr")
     };
-    let entry = root.join(format!("std/{package}/{name}.hthr"));
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);
@@ -26,7 +25,8 @@ fn check(package: &str, expected: Counts) {
     let mut env = heather_k1::Env::default();
     let mut counts = (0, 0, 0);
 
-    let prefix = format!("std::{}::", package.replace('/', "::"));
+    let exact = format!("std::{}", package.replace('/', "::"));
+    let prefix = format!("{exact}::");
     for file in sources {
         let mut ast = parse_file(&file.text);
         assert!(
@@ -36,7 +36,7 @@ fn check(package: &str, expected: Counts) {
             ast.errors.first()
         );
         ast.roots.drain(..file.imports.len());
-        if file.name.starts_with(&prefix) {
+        if file.name == exact || file.name.starts_with(&prefix) {
             counts.0 += 1;
             for d in &ast.decls {
                 match &d.kind.item {
@@ -77,8 +77,8 @@ fn check(package: &str, expected: Counts) {
                     // Linux must replay to completion, as must the entire
                     // machine prefix before this imported division proof.
                     Err(Error::Fuel)
-                        if package == "machine"
-                            && file.name == "std::bitvec::bitvec_div"
+                        if package == "sys/machine"
+                            && file.name == "std::data::bitvec::div"
                             && index + 1 == 55 =>
                     {
                         eprintln!(
@@ -113,10 +113,10 @@ fn run(package: &'static str, expected: Counts) {
 
 #[test]
 fn machine() {
-    run("machine", (15, 717, 458));
+    run("sys/machine", (15, 717, 458));
 }
 
 #[test]
 fn linux_base() {
-    run("os/linux", (9, 222, 86));
+    run("sys/os/linux", (9, 222, 86));
 }

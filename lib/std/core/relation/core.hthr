@@ -1,0 +1,276 @@
+// Finitary relations and refinement. This module supplies the mathematical
+// vocabulary shared by deterministic evaluators, nondeterministic machine
+// steps, and later representation proofs; it does not choose an effects
+// surface or an executable set-valued representation.
+
+import std::core::logic;
+import std::data::list::list;
+import std::core::pair;
+
+// ---------------------------------------------------------------------------
+// Inclusion, equivalence, and the two refinement readings.
+
+theorem rel_self<A>(x: A): x == x { Refl() }
+theorem rel_symm<A>({x: A}, {y: A}, h: x == y): y == x { sym(x, y, h) }
+theorem rel_comp_eq<A>({x: A}, {y: A}, {z: A}, h: x == y, k: y == z): x == z { trans(x, y, z, h, k) }
+theorem rel_cong<A, B>(f: A → B, {x: A}, {y: A}, h: x == y): f(x) == f(y) { cong(f, x, y, h) }
+
+fn RelIncluded<A, B>(R, S: A → B → Sort) → Sort {
+    (a: A) → (b: B) → R(a, b) → S(a, b)
+}
+
+fn RelEquivalent<A, B>(R, S: A → B → Sort) → Sort {
+    And<RelIncluded<A, B>(R, S), RelIncluded<A, B>(S, R)>
+}
+
+// May refinement removes permitted behavior: every implementation behavior
+// is allowed by the specification. Must refinement adds guarantees: every
+// behavior required by the specification is supplied by the implementation.
+// Naming both directions prevents a bare `refines` from making callers guess.
+fn MayRefines<A, B>(implementation, specification: A → B → Sort) → Sort {
+    RelIncluded<A, B>(implementation, specification)
+}
+
+fn MustRefines<A, B>(implementation, specification: A → B → Sort) → Sort {
+    RelIncluded<A, B>(specification, implementation)
+}
+
+theorem included_refl<A, B>(R: A → B → Sort): RelIncluded<A, B>(R, R) {
+    λ a b h => h
+}
+
+theorem included_trans<A, B>(R, S, T: A → B → Sort,
+    rs: RelIncluded<A, B>(R, S), st: RelIncluded<A, B>(S, T)): RelIncluded<A, B>(R, T)
+{
+    λ a b h => st(a, b, rs(a, b, h))
+}
+
+theorem rel_equivalent_refl<A, B>(R: A → B → Sort): RelEquivalent<A, B>(R, R) {
+    MkAnd(included_refl<A, B>(R), included_refl<A, B>(R))
+}
+
+theorem rel_equivalent_sym<A, B>(R, S: A → B → Sort,
+    h: RelEquivalent<A, B>(R, S)): RelEquivalent<A, B>(S, R)
+{
+    MkAnd(h.right, h.left)
+}
+
+theorem rel_equivalent_trans<A, B>(R, S, T: A → B → Sort,
+    rs: RelEquivalent<A, B>(R, S), st: RelEquivalent<A, B>(S, T)): RelEquivalent<A, B>(R, T)
+{
+    MkAnd(included_trans<A, B>(R, S, T, rs.left, st.left),
+        included_trans<A, B>(T, S, R, st.right, rs.right))
+}
+
+theorem may_refines_refl<A, B>(R: A → B → Sort): MayRefines<A, B>(R, R) {
+    included_refl<A, B>(R)
+}
+
+theorem may_refines_trans<A, B>(R, S, T: A → B → Sort,
+    rs: MayRefines<A, B>(R, S), st: MayRefines<A, B>(S, T)): MayRefines<A, B>(R, T)
+{
+    included_trans<A, B>(R, S, T, rs, st)
+}
+
+theorem must_refines_refl<A, B>(R: A → B → Sort): MustRefines<A, B>(R, R) {
+    included_refl<A, B>(R)
+}
+
+theorem must_refines_trans<A, B>(R, S, T: A → B → Sort,
+    rs: MustRefines<A, B>(R, S), st: MustRefines<A, B>(S, T)): MustRefines<A, B>(R, T)
+{
+    included_trans<A, B>(T, S, R, st, rs)
+}
+
+// ---------------------------------------------------------------------------
+// Identity, converse, composition, and deterministic graphs.
+
+fn RelId<A>(a, b: A) → Sort { a = b }
+
+fn Converse<A, B>(R: A → B → Sort, b: B, a: A) → Sort { R(a, b) }
+
+fn Compose<A, B, C>(R: A → B → Sort, S: B → C → Sort) → A → C → Sort {
+    λ a c => ∃ b: B, And<R(a, b), S(b, c)>
+}
+
+fn RelGraph<A, B>(f: A → B) → A → B → Sort { λ a b => f(a) = b }
+theorem rel_equiv_intro<A, B>(R, S: A → B → Sort, l: RelIncluded<A, B>(R, S), r: RelIncluded<A, B>(S, R)): RelEquivalent<A, B>(R, S) { MkAnd(l, r) }
+
+theorem compose_assoc<A, B, C, D>(R: A → B → Sort, S: B → C → Sort,
+    T: C → D → Sort):
+    RelEquivalent<A, D>(
+        Compose<A, C, D>(Compose<A, B, C>(R, S), T),
+        Compose<A, B, D>(R, Compose<B, C, D>(S, T)))
+{
+    rel_equiv_intro<A, D>(Compose<A, C, D>(Compose<A, B, C>(R, S), T), Compose<A, B, D>(R, Compose<B, C, D>(S, T)),
+        λ a d h => MkExists(h.proof.left.witness, MkAnd(
+            h.proof.left.proof.left,
+            MkExists(h.witness, MkAnd(
+                h.proof.left.proof.right,
+                h.proof.right)))),
+        λ a d h => MkExists(h.proof.right.witness, MkAnd(
+            MkExists(h.witness, MkAnd(
+                h.proof.left,
+                h.proof.right.proof.left)),
+            h.proof.right.proof.right)),
+    )
+}
+
+theorem compose_left_id<A, B>(R: A → B → Sort):
+    RelEquivalent<A, B>(Compose<A, A, B>(λ a b => RelId(a, b), R), R)
+{
+    rel_equiv_intro<A, B>(Compose<A, A, B>(RelId<A>, R), R,
+        λ a b h => j(rel_symm(h.proof.left), λ x _ => R(x, b), h.proof.right),
+        λ a b h => MkExists(a, MkAnd(rel_self(a), h)),
+    )
+}
+
+theorem compose_right_id<A, B>(R: A → B → Sort):
+    RelEquivalent<A, B>(Compose<A, B, B>(R, λ a b => RelId(a, b)), R)
+{
+    rel_equiv_intro<A, B>(Compose<A, B, B>(R, RelId<B>), R,
+        λ a b h => j(h.proof.right, λ y _ => R(a, y), h.proof.left),
+        λ a b h => MkExists(b, MkAnd(h, rel_self(b))),
+    )
+}
+
+theorem compose_monotone<A, B, C>(R1, R2: A → B → Sort,
+    S1, S2: B → C → Sort, rr: RelIncluded<A, B>(R1, R2), ss: RelIncluded<B, C>(S1, S2)):
+    RelIncluded<A, C>(Compose<A, B, C>(R1, S1), Compose<A, B, C>(R2, S2))
+{
+    λ a c h => MkExists(h.witness, MkAnd(
+        rr(a, h.witness, h.proof.left),
+        ss(h.witness, c, h.proof.right)))
+}
+
+theorem graph_compose<A, B, C>(f: A → B, g: B → C):
+    RelEquivalent<A, C>(
+        Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)),
+        RelGraph<A, C>(|a: A| g(f(a))))
+{
+    rel_equiv_intro<A, C>(Compose<A, B, C>(RelGraph<A, B>(f), RelGraph<B, C>(g)), RelGraph<A, C>(|a: A| g(f(a))),
+        λ a c h => rel_comp_eq(rel_cong(g, h.proof.left), h.proof.right),
+        λ a c h => MkExists(f(a), MkAnd(rel_self(f(a)), h)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Products, framing, choice, and havoc.
+
+fn RelProduct<A, B, C, D>(R: A → B → Sort, S: C → D → Sort,
+    source: Pair<A, C>, target: Pair<B, D>) → Sort
+{
+    And<R(source.fst, target.fst), S(source.snd, target.snd)>
+}
+
+fn FrameFirst<A, B, C>(R: A → B → Sort,
+    source: Pair<A, C>, target: Pair<B, C>) → Sort
+{
+    And<R(source.fst, target.fst), (source.snd = target.snd)>
+}
+
+fn FrameSecond<A, B, C>(R: A → B → Sort,
+    source: Pair<C, A>, target: Pair<C, B>) → Sort
+{
+    And<(source.fst = target.fst), R(source.snd, target.snd)>
+}
+
+fn RelChoice<A, B>(R, S: A → B → Sort, a: A, b: B) → Sort {
+    Or<R(a, b), S(a, b)>
+}
+
+fn AnyOf<A, B>(relations: List<A → B → Sort>) → A → B → Sort {
+    match relations {
+        Nil => λ a b => Void,
+        Cons(R, rest) with (ih) => λ a b => Or<R(a, b), ih(a, b)>,
+    }
+}
+
+fn Havoc<A>(before, after: A) → Sort { Unit }
+
+theorem frame_first_preserves<A, B, C>(R: A → B → Sort,
+    source: Pair<A, C>, target: Pair<B, C>, h: FrameFirst<A, B, C>(R, source, target)):
+    (source.snd = target.snd)
+{
+    h.right
+}
+
+theorem localized_havoc_preserves_neighbor<A, C>(source, target: Pair<A, C>,
+    h: FrameFirst<A, A, C>(Havoc<A>, source, target)): (source.snd = target.snd)
+{
+    h.right
+}
+
+// ---------------------------------------------------------------------------
+// Semantic outcomes remain separate from model coverage. A supported fault is
+// modeled behavior; `Unsupported` says the model supplied no semantics.
+
+inductive SemanticOutcome<A, E> {
+    Returned(value: A),
+    Faulted(error: E),
+}
+
+inductive Coverage<A, E> {
+    Supported(outcome: SemanticOutcome<A, E>),
+    Unsupported,
+}
+
+// ---------------------------------------------------------------------------
+// Traces indexed by an explicit command list. Keeping the functional fold and
+// relational trace generic is important for large step semantics: clients can
+// prove the fold admissible before specializing `Step`, rather than placing a
+// complete machine relation in the dependent induction motive.
+
+fn execute_steps<I, S>(step: I → S → S, instructions: List<I>) → S → S {
+    match instructions {
+        Nil => λ before => before,
+        Cons(instruction, rest) with (ih) => λ before =>
+            ih(step(instruction, before)),
+    }
+}
+
+fn ExecuteSteps<I, S>(Step: I → S → S → Sort,
+    instructions: List<I>) → S → S → Sort
+{
+    match instructions {
+        Nil => λ before after => before = after,
+        Cons(instruction, rest) with (ih) => λ before after =>
+            ∃ middle: S,
+                And<Step(instruction, before, middle), ih(middle, after)>,
+    }
+}
+
+theorem execute_steps_are_allowed<I, S>(step: I → S → S,
+    Step: I → S → S → Sort,
+    step_allowed: (instruction: I) → (before: S) →
+        Step(instruction, before, step(instruction, before)),
+    instructions: List<I>):
+    (before: S) → ExecuteSteps<I, S>(Step, instructions, before,
+        execute_steps<I, S>(step, instructions, before))
+{
+    match instructions {
+        Nil => λ before => Refl(),
+        Cons(instruction, rest) with (ih) => λ before =>
+            MkExists(step(instruction, before), MkAnd(
+                step_allowed(instruction, before),
+                ih(step(instruction, before)))),
+    }
+}
+
+theorem execute_steps_nil<I, S>(Step: I → S → S → Sort, state: S):
+    ExecuteSteps<I, S>(Step, Nil, state, state)
+{
+    Refl()
+}
+
+theorem execute_steps_cons<I, S>(Step: I → S → S → Sort,
+    instruction: I, rest: List<I>, before, middle, after: S,
+    head: Step(instruction, before, middle),
+    tail: ExecuteSteps<I, S>(Step, rest, middle, after)):
+    ExecuteSteps<I, S>(Step, Cons(instruction, rest), before, after)
+{
+    MkExists(middle, MkAnd(head, tail))
+}
+
+// Runs of a step relation (its reflexive-transitive closure, counted and
+// not), invariants and simulation diagrams are transition.hthr's.

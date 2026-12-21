@@ -16,11 +16,12 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
-    let entry = root.join("std/num/entry.hthr");
+    let entry = root.join("std/num.hthr");
     let sources = files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
-    assert_eq!(sources.iter().filter(|s| s.name.starts_with("std::num::")).count(), 9);
+    let is_num = |name: &str| name == "std::num" || name.starts_with("std::num::");
+    assert_eq!(sources.iter().filter(|s| is_num(&s.name)).count(), 9);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -37,7 +38,7 @@ fn project(bench: bool) {
         if file.name == "std::num::numbers" {
             assert_eq!(file.imports, ["std::num::nat", "std::num::int", "std::num::rat"]);
         }
-        if file.name.starts_with("std::num::") {
+        if is_num(&file.name) {
             library::count(&ast, &mut counts);
         }
         module

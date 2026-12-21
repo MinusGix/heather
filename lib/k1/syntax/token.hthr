@@ -1,4 +1,4 @@
-import std::data::list;
+import std::data::list::list;
 
 // Source and identifier spellings use Unicode scalar codes. Invalid tokens
 // stay in the stream. The empty tail is the unique end-of-input marker.

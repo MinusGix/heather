@@ -1,5 +1,5 @@
-import std::data::list;
-import self::finite_set;
+import std::data::list::list;
+import self::finite;
 fn SameMembers<A>(xs, ys: List<A>) -> Sort {
     Pi(|a: A| Iff<Mem(a, xs), Mem(a, ys)>)
 }

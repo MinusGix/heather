@@ -1,0 +1,54 @@
+import std::data::hash::slot_map;
+
+// Reuse the existing generational slot allocator. A write must check the
+// generation even when the targeted slot is currently occupied.
+fn store_read_slot<A>(k: SlotKey, o: Option<SlotEntry<A>>) -> Option<A> {
+    match o {
+        None => None,
+        Some(e) => match e {
+            Vacant(g) => None,
+            Occupied(g, x) => choose(same(g, k.generation), Some(x), None),
+        },
+    }
+}
+fn store_get<A>(s: SlotMap<A>, k: SlotKey) -> Option<A> {
+    store_read_slot(k, nth(s.entries, k.idx))
+}
+fn store_replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) -> SlotEntry<A> {
+    match e {
+        Vacant(g) => Vacant(g),
+        Occupied(g, x) => Occupied(g, choose(same(g, k.generation), v, x)),
+    }
+}
+fn store_put<A>(s: SlotMap<A>, k: SlotKey, v: A) -> SlotMap<A> {
+    MkSlotMap(update(s.entries, k.idx, store_replace(k, v)))
+}
+theorem store_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))):
+    store_get(s, k) == Some(v) {
+    trans(store_get(s, k), store_read_slot(k, Some(Occupied(k.generation, v))), Some(v),
+        cong_fn(store_read_slot<A>(k), h),
+        cong_fn(|b: Bool| choose(b, Some(v), None<A>), same_self(k.generation)))
+}
+theorem store_alloc_reads<A>(s: SlotMap<A>, v: A): store_get(slot_alloc(s, v).fst, slot_alloc(s, v).snd) == Some(v) {
+    store_reads(slot_alloc(s, v).fst, slot_alloc(s, v).snd, v, slot_alloc_nth_fresh(s, v))
+}
+theorem store_put_valid<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)):
+    nth(store_put(s, k, v).entries, k.idx) == Some(Occupied(k.generation, v)) {
+    trans(nth(store_put(s, k, v).entries, k.idx), Some(store_replace(k, v, Occupied(k.generation, h.witness))),
+        Some(Occupied(k.generation, v)),
+        nth_update_here(s.entries, k.idx, store_replace(k, v), Occupied(k.generation, h.witness), h.proof),
+        cong_fn(|b: Bool| Some(Occupied(k.generation, choose(b, v, h.witness))), same_self(k.generation)))
+}
+theorem store_put_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k)):
+    store_get(store_put(s, k, v), k) == Some(v) {
+    store_reads(store_put(s, k, v), k, v, store_put_valid(s, k, v, h))
+}
+theorem store_put_other<A>(s: SlotMap<A>, k, j: SlotKey, v: A, ne: (j.idx == k.idx) -> Empty):
+    store_get(store_put(s, k, v), j) == store_get(s, j) {
+    cong_fn(store_read_slot<A>(j), nth_update_other(s.entries, k.idx, store_replace(k, v), j.idx, ne))
+}
+theorem store_stale_after_reuse<A>(s: SlotMap<A>, k: SlotKey, v: A, h: slot_Has(s, k),
+    hit: slot_Has(slot_alloc(slot_remove(s, k), v).fst, k)): Empty {
+    slot_stale_not_has(slot_alloc(slot_remove(s, k), v).fst, k,
+        slot_stale_preserved_alloc(slot_remove(s, k), v, k, slot_remove_makes_stale(s, k, h)), hit)
+}

@@ -10,7 +10,7 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 fn check_project() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let entry = root.join("std/data/entry_tier2.hthr");
+    let entry = root.join("std/data/tier2.hthr");
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let imports = &sources.last().unwrap().imports;
@@ -27,7 +27,7 @@ fn check_project() {
             ast.errors.first()
         );
         ast.roots.drain(..file.imports.len());
-        if imports.contains(&file.name) || file.name == "std::data::entry_tier2" {
+        if imports.contains(&file.name) || file.name == "std::data::tier2" {
             counts.0 += ast.roots.len();
             for d in &ast.decls {
                 if let Item::Theorem(header, ..) = &d.kind.item {

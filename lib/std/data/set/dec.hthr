@@ -1,0 +1,61 @@
+import std::data::list::list;
+class DecSet<S, A> {
+    has: S -> A -> Bool,
+    empty: S,
+    has_empty: Pi(|x: A| has(empty, x) == False),
+}
+class SetUnion<S, A>(has: S -> A -> Bool, op: S -> S -> S) {
+    has_union: Pi(|a: S| Pi(|b: S| Pi(|x: A| has(op(a, b), x) == either(has(a, x), has(b, x))))),
+}
+class SetInter<S, A>(has: S -> A -> Bool, op: S -> S -> S) {
+    has_inter: Pi(|a: S| Pi(|b: S| Pi(|x: A| has(op(a, b), x) == both(has(a, x), has(b, x))))),
+}
+class SetMinus<S, A>(has: S -> A -> Bool, op: S -> S -> S) {
+    has_minus: Pi(|a: S| Pi(|b: S| Pi(|x: A| has(op(a, b), x) == both(has(a, x), neg(has(b, x)))))),
+}
+class SetInsert<S, A>(has: S -> A -> Bool, op: A -> S -> S) {
+    has_here: Pi(|e: A| Pi(|s: S| has(op(e, s), e) == True)),
+    has_other: Pi(|x: A| Pi(|e: A| Pi(|s: S| Not(x == e) -> has(op(e, s), x) == has(s, x)))),
+}
+class SetFilter<S, A>(has: S -> A -> Bool, op: S -> (A -> Bool) -> S) {
+    has_filter: Pi(|s: S| Pi(|p: A -> Bool| Pi(|x: A| has(op(s, p), x) == both(has(s, x), p(x))))),
+}
+class SetReflects<S, A>(has: S -> A -> Bool, P: A -> S -> Sort) {
+    reflects: Pi(|s: S| Pi(|x: A| DataReflects<P(x, s)>(has(s, x)))),
+}
+theorem set_true_of<P>(b: Bool, r: DataReflects<P>(b), p: P): b == True {
+    data_reflected_true(b, r).mpr(p)
+}
+theorem set_false_of<P>(b: Bool, r: DataReflects<P>(b), np: Not(P)): b == False {
+    data_reflected_false(b, r).mpr(np)
+}
+theorem set_reflects_same<P>(a, b: Bool, rb: DataReflects<P>(b)): DataReflects<P>(a) -> a == b {
+    match a {
+        True => |r: DataReflects<P>(True)| sym(b, True, set_true_of(b, rb, r.yes(Refl()))),
+        False => |r: DataReflects<P>(False)| sym(b, False, set_false_of(b, rb, r.no(Refl()))),
+    }
+}
+fn list_has<A>(d: DataDecEq<A>, s: List<A>, x: A) -> Bool {
+    list_member(s, x, d)
+}
+fn list_dec_set<A>(d: DataDecEq<A>) -> DecSet<List<A>, A> {
+    MkDecSet(list_has(d), Nil, |x: A| Refl())
+}
+fn list_set_reflects<A>(d: DataDecEq<A>) -> SetReflects<List<A>, A>(list_has(d), Mem<A>) {
+    MkSetReflects(|s: List<A>, x: A| member_reflects(s, x, d))
+}
+theorem set_any_step<A>(x: A, b: Bool, u, v: Option<A>, z: Bool, h: present(u) == either(present(v), z)): present(choose(b, Some(x), u)) == either(present(choose(b, Some(x), v)), z) {
+    match b {
+        True => Refl(),
+        False => h,
+    }
+}
+theorem set_any_append<A>(xs, ys: List<A>, p: A -> Bool): list_any_bit(append(xs, ys), p) == either(list_any_bit(xs, p), list_any_bit(ys, p)) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => set_any_step(x, p(x), find(append(t, ys), p), find(t, p), list_any_bit(ys, p), ih),
+    }
+}
+fn list_set_union<A>(d: DataDecEq<A>) -> SetUnion<List<A>, A>(list_has(d), append<A>) {
+    MkSetUnion(|xs: List<A>, ys: List<A>, x: A| set_any_append(xs, ys, d.eq_bit(x)))
+}

@@ -1,0 +1,13 @@
+import self::copy_readable;
+theorem SpanCopy_append_snapshot<M>(data: ByteReadAccess<M>, spans: Spans, before, mid, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, mid, dst, src, n), bytes: List<BitVec(8)>, prefix: Pi(|i: Nat| i < n -> copy_read(data, spans, after, dst, i) == copy_read(data, spans, mid, dst, i)), stored: Pi(|i: Nat| n <= i -> i < n + len(bytes) -> copy_read(data, spans, after, dst, i) == nth(bytes, sub(i, n))), saved: Pi(|i: Nat| n <= i -> i < n + len(bytes) -> copy_read(data, spans, before, src, i) == nth(bytes, sub(i, n))), frame: Pi(|c, j: Nat| j < spans.size(c) -> CopyApart(dst, n + len(bytes), c, j) -> data.read(after, Spans_byte(spans, c, j)) == data.read(mid, Spans_byte(spans, c, j)))): SpanCopy<M>(data, spans, before, after, dst, src, n + len(bytes)) {
+    MkSpanCopy(|i: _, short: _| match lt_or_ge(i, n) {
+        Inl(here) => chain(prefix(i, here), copy.moved(i, here)),
+        Inr(later) => chain(stored(i, later, short), flip(saved(i, later, short))),
+    }, |c: _, j: _, short: _, away: _| chain(frame(c, j, short, away), copy.kept(c, j, short, match away {
+        Inl(other) => Inl(other),
+        Inr(side) => Inr(match side {
+            Inl(low) => Inl(low),
+            Inr(high) => Inr(le_trans(dst.offset + n, dst.offset + (n + len(bytes)), j, add_le_mono_l(dst.offset, n, n + len(bytes), le_add_l(n, len(bytes))), high)),
+        }),
+    })))
+}

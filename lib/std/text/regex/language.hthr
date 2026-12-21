@@ -1,7 +1,7 @@
 // The grammar semantics, independent of the derivative algorithm.
 // A concatenation supplies a split. A star supplies all of its pieces,
 // including any number of empty words.
-import std::text::regex;
+import self::core;
 
 fn Regex_concat(ws: List<List<Nat>>) -> List<Nat> {
     match ws { Nil => Nil, Cons(x, t) with (ih) => append(x, ih) }

@@ -1,0 +1,276 @@
+import std::core::fin;
+import std::data::vec::vector;
+import std::num::int;
+
+// Little-endian indexed words. The index rules out both extra and missing
+// digits, including at width zero.
+inductive BitVec: Nat → Sort {
+    BNil: BitVec(0),
+    BCons(n: Nat, bit: Bool, tail: BitVec(n)): BitVec(Succ(n)),
+}
+
+fn u(n: Nat) -> Sort { BitVec(n) }
+
+namespace BitVec {
+    fn nil() -> BitVec(0) { BNil }
+    fn cons_bit({n: Nat}, b: Bool, x: BitVec(n)) -> BitVec(Succ(n)) { BCons(n,b,x) }
+    fn head_bit({n: Nat}, x: BitVec(Succ(n))) -> Bool { match x { BCons(_,b,_) => b } }
+    fn tail_bits({n: Nat}, x: BitVec(Succ(n))) -> BitVec(n) { match x { BCons(_,_,t) => t } }
+    fn ofBool(b: Bool) -> BitVec(1) { BCons(0,b,BNil) }
+
+    // Count pairs of successors once, exposing both quotient and parity.
+    fn advance_digit(p: Pair<Nat,Bool>) -> Pair<Nat,Bool> {
+        select(p.snd,MkPair(Succ(p.fst),False),MkPair(p.fst,True))
+    }
+    fn digit(x: Nat) -> Pair<Nat,Bool> {
+        match x { Zero => MkPair(0,False), Succ(k) with (ih) => advance_digit(ih) }
+    }
+    fn odd_bit(x: Nat) -> Bool { digit(x).snd }
+    fn high_bits(x: Nat) -> Nat { digit(x).fst }
+    fn ofNat({n: Nat}, x: Nat) -> BitVec(n) {
+        match n generalizing (x) {
+            Zero => BNil,
+            Succ(k) with (ih) => BCons(k,odd_bit(x),ih(high_bits(x))),
+        }
+    }
+    fn toNat({n: Nat}, x: BitVec(n)) -> Nat {
+        match x {
+            BNil => 0,
+            BCons(_,b,_) with (ih) => (ih + ih) + of_bit(b),
+        }
+    }
+    fn get_or_zero({n: Nat}, x: BitVec(n), i: Nat) -> Bool {
+        match x generalizing (i) {
+            BNil => False,
+            BCons(_,b,_) with (ih) => match i { Zero => b, Succ(j) => ih(j) },
+        }
+    }
+    fn bit_at({n: Nat}, x: BitVec(n), k: Nat) -> Bool { get_or_zero(x,k) }
+    fn tabulate(n: Nat, f: Nat -> Bool) -> BitVec(n) {
+        match n generalizing (f) {
+            Zero => BNil,
+            Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))),
+        }
+    }
+    fn repeat_bit({n: Nat}, b: Bool) -> BitVec(n) {
+        match n { Zero => BNil, Succ(k) with (ih) => BCons(k,b,ih) }
+    }
+    fn zero({n: Nat}) -> BitVec(n) { repeat_bit(False) }
+    fn one({n: Nat}) -> BitVec(n) { ofNat(1) }
+    fn all_ones({n: Nat}) -> BitVec(n) { repeat_bit(True) }
+    fn zip_with({n: Nat}, f: Bool -> Bool -> Bool, x,y: BitVec(n)) -> BitVec(n) {
+        match x generalizing (y) {
+            BNil => BNil,
+            BCons(k,b,t) with (ih) => BCons(k,f(b,head_bit(y)),ih(tail_bits(y))),
+        }
+    }
+    fn bor({n: Nat}, x,y: BitVec(n)) -> BitVec(n) { zip_with(Bool_or,x,y) }
+    fn band({n: Nat}, x,y: BitVec(n)) -> BitVec(n) { zip_with(Bool_and,x,y) }
+    fn bxor({n: Nat}, x,y: BitVec(n)) -> BitVec(n) { zip_with(Bool_xor,x,y) }
+    fn complement({n: Nat}, x: BitVec(n)) -> BitVec(n) {
+        match x { BNil => BNil, BCons(k,b,t) with (ih) => BCons(k,Bool_not(b),ih) }
+    }
+    fn concat({n,m: Nat}, lo: BitVec(n), hi: BitVec(m)) -> BitVec(n+m) {
+        match lo { BNil => hi, BCons(k,b,t) with (ih) => BCons(k+m,b,ih) }
+    }
+    fn take_low(n,m: Nat, x: BitVec(n+m)) -> BitVec(n) {
+        match n generalizing (x) {
+            Zero => BNil,
+            Succ(k) with (ih) => BCons(k,head_bit(x),ih(tail_bits(x))),
+        }
+    }
+    fn drop_low(n,m: Nat, x: BitVec(n+m)) -> BitVec(m) {
+        match n generalizing (x) { Zero => x, Succ(k) with (ih) => ih(tail_bits(x)) }
+    }
+    fn widen_bits(w,n: Nat, x: BitVec(n), s: Bool) -> BitVec(w) {
+        tabulate(w, |i: Nat| select(leb(n,i),s,bit_at(x,i)))
+    }
+    fn sign_bit({n: Nat}, x: BitVec(n)) -> Bool { bit_at(x,pred(n)) }
+    fn sresize({n: Nat}, x: BitVec(n), w: Nat) -> BitVec(w) { widen_bits(w,n,x,sign_bit(x)) }
+    fn toInt({n: Nat}, x: BitVec(n)) -> Int {
+        select(sign_bit(x),subNatNat(toNat(x),pow(2,n)), OfNat(toNat(x)))
+    }
+    fn unsigned_le({n: Nat}, a,b: BitVec(n)) -> Sort { toNat(a) <= toNat(b) }
+    fn unsigned_lt({n: Nat}, a,b: BitVec(n)) -> Sort { toNat(a) < toNat(b) }
+    fn signed_le({n: Nat}, a,b: BitVec(n)) -> Sort { iLe(toInt(a),toInt(b)) }
+    fn signed_lt({n: Nat}, a,b: BitVec(n)) -> Sort { iLt(toInt(a),toInt(b)) }
+    fn unsigned_lt_bit({n: Nat}, a,b: BitVec(n)) -> Bool { leb(Succ(toNat(a)),toNat(b)) }
+    fn unsigned_le_bit({n: Nat}, a,b: BitVec(n)) -> Bool { leb(toNat(a),toNat(b)) }
+    fn signed_lt_bit({n: Nat}, a,b: BitVec(n)) -> Bool { ileb(isucc(toInt(a)),toInt(b)) }
+    fn eq_bit({n: Nat}, a,b: BitVec(n)) -> Bool { same(toNat(a),toNat(b)) }
+    fn umin({n: Nat}, a,b: BitVec(n)) -> BitVec(n) { select(unsigned_le_bit(a,b),a,b) }
+    fn shift_left_one({n: Nat}, x: BitVec(n)) -> BitVec(n) {
+        tabulate(n, |i: Nat| match i { Zero => False, Succ(k) => bit_at(x,k) })
+    }
+    fn shift_right_one({n: Nat}, x: BitVec(n)) -> BitVec(n) {
+        tabulate(n, |i: Nat| bit_at(x,Succ(i)))
+    }
+    fn arithmetic_shift_right_one({n: Nat}, x: BitVec(n)) -> BitVec(n) {
+        tabulate(n, |i: Nat| select(leb(n,Succ(i)),sign_bit(x),bit_at(x,Succ(i))))
+    }
+    fn shift_left({n: Nat}, x: BitVec(n), count: Nat) -> BitVec(n) {
+        match count { Zero => x, Succ(_) with (ih) => shift_left_one(ih) }
+    }
+    fn shift_right({n: Nat}, x: BitVec(n), count: Nat) -> BitVec(n) {
+        match count { Zero => x, Succ(_) with (ih) => shift_right_one(ih) }
+    }
+    fn arithmetic_shift_right({n: Nat}, x: BitVec(n), count: Nat) -> BitVec(n) {
+        match count { Zero => x, Succ(_) with (ih) => arithmetic_shift_right_one(ih) }
+    }
+    fn sum_bit(a,b,c: Bool) -> Bool { Bool_xor(a,Bool_xor(b,c)) }
+    fn carry_majority(a,b,c: Bool) -> Bool { Bool_or(Bool_and(a,b),Bool_and(Bool_or(a,b),c)) }
+    fn borrow_next(a,b,c: Bool) -> Bool { carry_majority(Bool_not(a),b,c) }
+    fn add_bits({n: Nat}, a,b: BitVec(n), c: Bool) -> BitVec(n) {
+        match a generalizing (b,c) {
+            BNil => BNil,
+            BCons(k,d,t) with (ih) => BCons(k,sum_bit(d,head_bit(b),c),ih(tail_bits(b),carry_majority(d,head_bit(b),c))),
+        }
+    }
+    fn ripple_add({n: Nat}, a,b: BitVec(n)) -> BitVec(n) { add_bits(a,b,False) }
+    fn add({n: Nat}, a,b: BitVec(n)) -> BitVec(n) { ripple_add(a,b) }
+    fn sub_bits({n: Nat}, a,b: BitVec(n), c: Bool) -> BitVec(n) {
+        match a generalizing (b,c) {
+            BNil => BNil,
+            BCons(k,d,t) with (ih) => BCons(k,sum_bit(d,head_bit(b),c),ih(tail_bits(b),borrow_next(d,head_bit(b),c))),
+        }
+    }
+    fn ripple_sub({n: Nat}, a,b: BitVec(n)) -> BitVec(n) { sub_bits(a,b,False) }
+    fn sub({n: Nat}, a,b: BitVec(n)) -> BitVec(n) { ripple_sub(a,b) }
+    fn ripple_neg({n: Nat}, a: BitVec(n)) -> BitVec(n) { sub(zero(n := n),a) }
+    fn neg({n: Nat}, a: BitVec(n)) -> BitVec(n) { ripple_neg(a) }
+    fn increment({n: Nat}, a: BitVec(n)) -> BitVec(n) { add(a,one()) }
+    fn decrement({n: Nat}, a: BitVec(n)) -> BitVec(n) { sub(a,one()) }
+    fn ofInt({n: Nat}, z: Int) -> BitVec(n) {
+        match z { OfNat(k) => ofNat(k), NegSucc(k) => neg(ofNat(Succ(k),n := n)) }
+    }
+    fn add_nat({n: Nat}, a: BitVec(n), offset: Nat) -> BitVec(n) { add(a,ofNat(offset)) }
+    fn mul({n: Nat}, a,b: BitVec(n)) -> BitVec(n) { ofNat(mul(toNat(a),toNat(b))) }
+    fn pow({n: Nat}, a: BitVec(n), k: Nat) -> BitVec(n) {
+        match k { Zero => one(), Succ(_) with (ih) => mul(ih,a) }
+    }
+}
+namespace BitVec {
+    fn rebuild({n: Nat},x: BitVec(n)) -> BitVec(n) {
+        match n generalizing (x) { Zero => BNil, Succ(k) => BCons(k,head_bit(x),tail_bits(x)) }
+    }
+    theorem rebuild_eq({n: Nat},x: BitVec(n)): rebuild(x) == x {
+        match x { BNil => Refl(), BCons(k,b,t) => Refl() }
+    }
+    theorem zero_width(x: BitVec(0)): x == BNil = sym(BNil,x,rebuild_eq(x));
+    theorem cons_head_tail({n: Nat}, x: BitVec(Succ(n))): BCons(n,head_bit(x),tail_bits(x)) == x = rebuild_eq(x);
+    theorem take_low_concat({n,m: Nat},lo: BitVec(n),hi: BitVec(m)): take_low(n,m,concat(lo,hi)) == lo {
+        match lo {
+            BNil => Refl(),
+            BCons(k,b,t) with (ih) => map_eq(BCons(k,b),take_low(k,m,concat(t,hi)),t,ih),
+        }
+    }
+    theorem drop_low_concat({n,m: Nat},lo: BitVec(n),hi: BitVec(m)): drop_low(n,m,concat(lo,hi)) == hi {
+        match lo { BNil => Refl(), BCons(k,b,t) with (ih) => ih }
+    }
+    theorem concat_take_drop(n,m: Nat,x: BitVec(n+m)): concat(take_low(n,m,x),drop_low(n,m,x)) == x {
+        match n generalizing (x) {
+            Zero => Refl(),
+            Succ(k) with (ih) => trans(
+                BCons(k+m,head_bit(x),concat(take_low(k,m,tail_bits(x)),drop_low(k,m,tail_bits(x)))),
+                BCons(k+m,head_bit(x),tail_bits(x)),x,
+                map_eq(BCons(k+m,head_bit(x)),concat(take_low(k,m,tail_bits(x)),drop_low(k,m,tail_bits(x))),tail_bits(x),ih(tail_bits(x))),
+                cons_head_tail(x)),
+        }
+    }
+    theorem bor_comm_rebuild({n: Nat},x,y: BitVec(n)): bor(x,y) == bor(rebuild(y),x) {
+        match x generalizing (y) {
+            BNil => Refl(),
+            BCons(k,b,t) with (ih) => cong_args(BCons(k),Bool_or_comm(b,head_bit(y)),
+                trans(bor(t,tail_bits(y)),bor(rebuild(tail_bits(y)),t),bor(tail_bits(y),t),ih(tail_bits(y)),
+                map_eq(|z: BitVec(k)| bor(z,t),rebuild(tail_bits(y)),tail_bits(y),rebuild_eq(tail_bits(y))))),
+        }
+    }
+    theorem bor_comm({n: Nat},x,y: BitVec(n)): bor(x,y) == bor(y,x) =
+        trans(bor(x,y),bor(rebuild(y),x),bor(y,x),bor_comm_rebuild(x,y),map_eq(|z: BitVec(n)| bor(z,x),rebuild(y),y,rebuild_eq(y)));
+}
+namespace BitVec {
+    fn split(n,m: Nat,x: BitVec(n+m)) -> Pair<BitVec(n),BitVec(m)> {
+        MkPair(take_low(n,m,x),drop_low(n,m,x))
+    }
+    fn slice(skip,width,rest: Nat,x: BitVec(skip+(width+rest))) -> BitVec(width) {
+        take_low(width,rest,drop_low(skip,width+rest,x))
+    }
+    fn truncate(n,extra: Nat,x: BitVec(n+extra)) -> BitVec(n) { take_low(n,extra,x) }
+    fn zero_extend({n: Nat},extra: Nat,x: BitVec(n)) -> BitVec(n+extra) { concat(x,zero(n := extra)) }
+    fn sign_extend_zero(extra: Nat,x: BitVec(0)) -> BitVec(extra) { zero() }
+    fn sign_extend({n: Nat},extra: Nat,x: BitVec(Succ(n))) -> BitVec(Succ(n)+extra) {
+        concat(x,repeat_bit(sign_bit(x),n := extra))
+    }
+    fn widen_8_16(x: BitVec(8)) -> BitVec(16) { zero_extend(8,x) }
+    fn widen_8_32(x: BitVec(8)) -> BitVec(32) { zero_extend(24,x) }
+    fn widen_8_64(x: BitVec(8)) -> BitVec(64) { zero_extend(56,x) }
+    fn widen_16_32(x: BitVec(16)) -> BitVec(32) { zero_extend(16,x) }
+    fn widen_16_64(x: BitVec(16)) -> BitVec(64) { zero_extend(48,x) }
+    fn widen_32_64(x: BitVec(32)) -> BitVec(64) { zero_extend(32,x) }
+    fn signed_overflow_add({n: Nat},a,b: BitVec(n)) -> Bool {
+        Bool_and(Bool_same(sign_bit(a),sign_bit(b)),Bool_xor(sign_bit(a), sign_bit(add(a,b))))
+    }
+    fn signed_overflow_sub({n: Nat},a,b: BitVec(n)) -> Bool {
+        Bool_and(Bool_xor(sign_bit(a),sign_bit(b)),Bool_xor(sign_bit(a), sign_bit(sub(a,b))))
+    }
+    theorem low_bits_example: ofNat(6,n := 2) == BCons(1,False,BCons(0,True,BNil)) = Refl();
+}
+
+
+namespace BitVec {
+    theorem bit_at_tabulate(n: Nat, f: Nat -> Bool, i: Nat): i < n -> bit_at(tabulate(n, f), i) == f(i) {
+        match n generalizing (f, i) {
+            Zero => λ h => false_elim(nat_succ_not_le_zero(i, h)),
+            Succ(k) with (ih) => match i {
+                Zero => λ h => Refl(),
+                Succ(j) => λ h => ih(|p: Nat| f(Succ(p)), j, nat_lower_le(Succ(j), k, h)),
+            },
+        }
+    }
+
+    fn from_bits({n: Nat}, bits: Vector<Bool>(n)) -> BitVec(n) {
+        tabulate(n, |j: Nat| vector_get(n, bits, j, False))
+    }
+    theorem nil_eq_from_bits(): BNil == from_bits(vnil<Bool>()) { Refl() }
+    fn last_index(n: Nat) -> DataFin(Succ(n)) {
+        match n { Zero => None, Succ(j) with (ih) => Some(ih) }
+    }
+    fn get({n: Nat}, x: BitVec(n), i: DataFin(n)) -> Bool { bit_at(x, fin_to_nat(n, i)) }
+    fn set_digit(x, y: Nat, b, old: Bool) -> Bool { match same(x, y) { True => b, False => old } }
+    fn set({n: Nat}, x: BitVec(n), i: DataFin(n), b: Bool) -> BitVec(n) {
+        tabulate(n, |j: Nat| set_digit(j, fin_to_nat(n, i), b, bit_at(x, j)))
+    }
+    theorem set_digit_self(k: Nat, b, old: Bool): set_digit(k, k, b, old) == b {
+        J(|v: Bool, e: True == v| (match v { True => b, False => old }) == b,
+            Refl(), sym(same(k, k), True, same_self(k)))
+    }
+    theorem get_set_same({n: Nat}, x: BitVec(n), i: DataFin(n), b: Bool): get(set(x, i, b), i) == b {
+        let k := fin_to_nat(n, i);
+        trans(get(set(x, i, b), i), set_digit(k, k, b, bit_at(x, k)), b,
+            bit_at_tabulate(n, |j: Nat| set_digit(j, k, b, bit_at(x, j)), k, fin_to_nat_lt(n, i)),
+            set_digit_self(k, b, bit_at(x, k)))
+    }
+    fn init({n: Nat}, x: BitVec(Succ(n))) -> BitVec(n) {
+        match n generalizing (x) { Zero => BNil, Succ(j) with (ih) => BCons(j, head_bit(x), ih(tail_bits(x))) }
+    }
+    fn snoc({n: Nat}, x: BitVec(n), b: Bool) -> BitVec(Succ(n)) {
+        match x { BNil => ofBool(b), BCons(j, d, t) with (ih) => BCons(Succ(j), d, ih) }
+    }
+    theorem init_snoc({n: Nat}, x: BitVec(n), b: Bool): init(snoc(x, b)) == x {
+        match x {
+            BNil => Refl(),
+            BCons(j, d, t) with (ih) => map_eq(BCons(j, d), init(snoc(t, b)), t, ih),
+        }
+    }
+}
+
+
+namespace BitVec {
+    fn bool_eq(a, b: Bool) -> Bool { Bool_same(a, b) }
+    theorem split_concat_low(n, m: Nat, lo: BitVec(n), hi: BitVec(m)):
+        split(n, m, concat(lo, hi)).fst == lo { take_low_concat(lo, hi) }
+    theorem split_concat_high(n, m: Nat, lo: BitVec(n), hi: BitVec(m)):
+        split(n, m, concat(lo, hi)).snd == hi { drop_low_concat(lo, hi) }
+    theorem concat_split(n, m: Nat, x: BitVec(n + m)):
+        concat(split(n, m, x).fst, split(n, m, x).snd) == x { concat_take_drop(n, m, x) }
+}

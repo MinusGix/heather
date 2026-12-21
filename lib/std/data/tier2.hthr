@@ -1,0 +1,87 @@
+export import self::uf::annotated;
+export import self::map::assoc;
+export import self::uf::backtrack;
+export import self::tree::bit_tree;
+export import self::list::bounded;
+export import self::map::byte_trie;
+export import self::store::collection_api;
+export import self::heap::deque;
+export import self::uf::diseq;
+export import self::egraph::core;
+export import self::egraph::analysis;
+export import self::egraph::diseq;
+export import self::egraph::extract;
+export import self::egraph::extract_equiv;
+export import self::egraph::extract_wave;
+export import self::egraph::extract_witness;
+export import self::egraph::history;
+export import self::egraph::incremental_extract;
+export import self::egraph::index;
+export import self::egraph::index_merge;
+export import self::egraph::optimal;
+export import self::egraph::rebuild;
+export import self::egraph::rewrite;
+export import self::egraph::search;
+export import self::egraph::session;
+export import self::egraph::session_sound;
+export import self::egraph::session_verified;
+export import self::tree::eytzinger;
+export import self::tree::fenwick;
+export import self::uf::cc::core;
+export import self::uf::cc::apart;
+export import self::uf::cc::complete;
+export import self::uf::cc::index;
+export import self::uf::cc::sound;
+export import self::heap::indexed_heap;
+export import self::tree::interval_tree;
+export import self::list::window;
+export import self::heap::min_heap;
+export import self::map::nat_map;
+export import self::map::patricia_bits;
+export import self::map::patricia;
+export import self::hash::robin_hood;
+export import self::tree::seg_tree;
+export import self::set::dec;
+export import self::set::finite;
+export import self::set::list_finite;
+export import self::set::list_setoid;
+export import self::set::ops;
+export import self::set::solve;
+export import self::set::span;
+export import self::set::tree_finite;
+export import self::set::transfer;
+export import self::list::skew;
+export import self::set::sparse;
+export import self::tree::static_btree;
+export import self::store::store;
+export import self::vec::trail_array;
+export import self::hash::triangular_probe;
+export import self::uf::union_find;
+export import self::vec::view;
+export import self::tree::wbtree;
+export import self::hash::xor_filter;
+
+// Closed computations exercise the shared representations across modules.
+fn tier2_values() -> List<Nat> { Cons(1, Cons(2, Cons(4, Nil))) }
+theorem tier2_range_sum():
+    seg_query(add, 0, seg_from_list(add, 0, tier2_values()), 0, 2) ==
+    fenwick_prefix_sum(fenwick_from_list(tier2_values()), 2) { Refl() }
+theorem tier2_nested_rollback():
+    trail_rollback(trail_commit(trail_push(trail_checkpoint(
+        trail_set(trail_checkpoint(trail_from_list(tier2_values())), 1, 9)), 5))) ==
+        trail_from_list(tier2_values()) { Refl() }
+theorem tier2_skew_window():
+    skew_lookup(skew_from_list(window(tier2_values(), 1, 3)), 1) == Some(4) { Refl() }
+theorem tier2_store_reuse():
+    store_get(store_put(slot_alloc(slot_remove(slot_alloc(slot_empty<Nat>(), 1).fst, MkSlotKey(0, 0)), 2).fst,
+        MkSlotKey(0, 0), 3), MkSlotKey(0, 1)) == Some(2) { Refl() }
+theorem tier2_union_chain():
+    uf_connected(uf_union(uf_union(uf_new(3), 0, 1), 1, 2), 0, 2) == True { Refl() }
+fn tier2_graph() -> EGraph<Nat, Nat> {
+    let a = eg_fresh(eg_empty<Nat, Nat>(), 1, Nil);
+    let b = eg_fresh(a.g, 2, Nil);
+    let fa = eg_fresh(b.g, 3, Cons(a.id, Nil));
+    let fb = eg_fresh(fa.g, 3, Cons(b.id, Nil));
+    eg_union(fb.g, a.id, b.id, 7)
+}
+theorem tier2_congruence(): eg_same_class(eg_close(tier2_graph(), same), 2, 3) == True { Refl() }

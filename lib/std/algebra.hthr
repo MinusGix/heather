@@ -1,0 +1,43 @@
+export import self::algebra::morphism;
+export import self::algebra::rel;
+export import self::algebra::algebra;
+export import self::order::order;
+export import self::order::lattice;
+export import self::algebra::semiring;
+export import self::algebra::ordered_field;
+export import self::algebra::ordered_sign;
+export import self::algebra::field_division;
+export import self::algebra::big_operator;
+export import self::algebra::difference;
+export import self::algebra::finite_fold;
+export import self::order::fixpoint;
+export import self::order::galois;
+export import self::algebra::hurwitz;
+export import self::algebra::pcm;
+export import self::algebra::pcm_share;
+import self::data::vec::sorting;
+import self::data::vec::vector;
+
+// The sum of the first four naturals and the second derivative of
+// the product of two exponential series both compute in the kernel.
+theorem sum_first_four(): rangeSum(natRingOps, 4, |i: Nat| i) == 6 { Refl() }
+
+theorem exponential_product():
+    hurwitz_mul(natRingOps, hurwitz_exp(natRingOps, 2), hurwitz_exp(natRingOps, 3)).coeff(2) == 25 {
+    Refl()
+}
+
+theorem finite_index_sum(n: Nat):
+    over(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring),
+        finite_fin(n), fin_to_nat(n)) == rangeSum(natRingOps, n, |i: Nat| i) {
+    over_fin(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring), n, |i: Nat| i)
+}
+
+// Sorting the entries of a fixed-length vector preserves a commutative fold,
+// including multiplicities when the comparison has ties.
+theorem sorted_vector_fold<A>(rel: A -> A -> Sort, op: A -> A -> A, c: CommMonoidRel<A>(rel, op),
+    order: A -> A -> Sort, d: DecidableRel<A>(order), n: Nat, v: Vector<A>(n)):
+    rel(MonoidRel_fold(rel, op, c.monoid, v.value),
+        MonoidRel_fold(rel, op, c.monoid, insertion_sort(order, d, v.value))) {
+    fold_perm(rel, op, c, v.value, insertion_sort(order, d, v.value), insertion_sort_perm(order, d, v.value))
+}

@@ -1,7 +1,7 @@
 // Load data before the larger numeric and tactic closures so the flat
 // checker can verify the Swiss table proofs in their original context.
-export import self::data::entry;
+export import self::data;
 export import self::core::when;
-export import self::num::entry;
-export import self::tactic::entry;
-export import self::tactic_engines::entry;
+export import self::num;
+export import self::tactic::base;
+export import self::tactic::engines;

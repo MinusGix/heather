@@ -1,0 +1,23 @@
+export import self::analysis::real::exp;
+export import self::analysis::real::complete;
+export import self::analysis::sequence;
+export import self::analysis::supremum;
+export import self::analysis::closed_interval;
+export import self::analysis::real::function;
+export import self::analysis::real::limit;
+export import self::analysis::real::atanh;
+export import self::analysis::real::log;
+export import self::analysis::real::log_law;
+
+// Exercise completeness and uniqueness on a constant sequence.
+theorem CReal_const_cauchy(x: CReal): CReal_CauchySeq(|i: Nat| x) {
+    |k: Nat| MkExists(0, |m, n: Nat, hm: 0 <= m, hn: 0 <= n|
+        self_near(x, inv_pow2(k), inv_pow2_nonneg(k)))
+}
+
+theorem CReal_const_limit(x: CReal):
+    RealSame(CReal_cauchy_complete(|i: Nat| x, CReal_const_cauchy(x)).witness, x) {
+    let a = CReal_cauchy_complete(|i: Nat| x, CReal_const_cauchy(x));
+    CReal_converges_unique(|i: Nat| x, a.witness, x, a.proof,
+        |k: Nat| MkExists(0, |n: Nat, hn: 0 <= n| self_near(x, inv_pow2(k), inv_pow2_nonneg(k))))
+}

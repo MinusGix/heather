@@ -1,0 +1,95 @@
+import std::sys::arch::x86_64::isa::fetch;
+import self::data_read;
+import std::data::bitvec::core;
+import std::data::bitvec::ring;
+import std::sys::arch::x86_64::isa::core;
+import self::store;
+import self::stack;
+import std::sys::arch::x86_64::asm::runs;
+import std::core::relation::transition;
+import std::core::loop;
+
+// State predicates may mention registers, flags and memory. Every move
+// reestablishes the code residency needed by the next move.
+// Isolate transitive closure from fetch, byte stores and stack
+// decoding. The same proof then applies at each program location.
+fn RunArrives<A>(run: A -> A -> Sort, at: Nat -> A -> Sort, s: A, to: Nat, post: A -> Sort) -> Sort {
+    ∃ t: A, And<run(s,t),And<at(to,t),post(t)>>
+}
+fn RunMoves<A>(run: A -> A -> Sort, at: Nat -> A -> Sort, from,to: Nat, pre,post: A -> Sort) -> Sort {
+    (s: A) -> at(from,s) -> pre(s) -> RunArrives(run,at,s,to,post)
+}
+theorem run_moves_refl<A>(run: A -> A -> Sort, at: Nat -> A -> Sort,
+    refl: (s: A) -> run(s,s), from: Nat, pre: A -> Sort): RunMoves(run,at,from,from,pre,pre) {
+    λ s here holds => MkExists(s,MkAnd(refl(s),MkAnd(here,holds)))
+}
+theorem run_moves_trans<A>(run: A -> A -> Sort, at: Nat -> A -> Sort,
+    join: (s,t,u: A) -> run(s,t) -> run(t,u) -> run(s,u),
+    from,middle,to: Nat, pre,between,post: A -> Sort,
+    first: RunMoves(run,at,from,middle,pre,between), second: RunMoves(run,at,middle,to,between,post)):
+    RunMoves(run,at,from,to,pre,post) {
+    λ s here holds => {
+        let a = first(s,here,holds);
+        let b = second(a.witness,a.proof.right.left,a.proof.right.right);
+        MkExists(b.witness,MkAnd(join(s,a.witness,b.witness,a.proof.left,b.proof.left),b.proof.right))
+    }
+}
+theorem run_moves_weaken<A>(run: A -> A -> Sort, at: Nat -> A -> Sort,
+    from,to: Nat, pre,post,entry,exit: A -> Sort, moves: RunMoves(run,at,from,to,pre,post),
+    into: (s: A) -> entry(s) -> pre(s), out: (t: A) -> post(t) -> exit(t)):
+    RunMoves(run,at,from,to,entry,exit) {
+    λ s here holds => {
+        let a = moves(s,here,into(s,holds));
+        MkExists(a.witness,MkAnd(a.proof.left,MkAnd(a.proof.right.left,out(a.witness,a.proof.right.right))))
+    }
+}
+fn Site_at<M>(site: Site<M>) -> Nat -> MachineState<M> -> Sort {
+    λ i s => And<(s.rip == advance_rip(site.origin,i)),Site_Resident(site,s.memory)>
+}
+fn Site_steps<M>(site: Site<M>,w: ByteWrites<M>) -> MachineState<M> -> MachineState<M> -> Sort {
+    λ s t => MachineSteps(site.fetch,site.data,w,s,t)
+}
+fn Site_Arrives<M>(site: Site<M>,w: ByteWrites<M>,s: MachineState<M>,to: Nat,post: MachineState<M> -> Sort) -> Sort {
+    RunArrives(Site_steps(site,w),Site_at(site),s,to,post)
+}
+fn Site_Moves<M>(site: Site<M>,w: ByteWrites<M>,from,to: Nat,pre,post: MachineState<M> -> Sort) -> Sort {
+    RunMoves(Site_steps(site,w),Site_at(site),from,to,pre,post)
+}
+
+// RIP and the pop operation advance by iterated increments. Relate that
+// representation to the modular arithmetic used by the push operation.
+theorem stack_advance_add({width: Nat},pc: BitVec(width),n: Nat):
+    BitVec::iterate_increment(pc,n) == BitVec::add(pc,BitVec::ofNat(n)) {
+    match n {
+        Zero => sym(BitVec::add(pc,BitVec::ofNat(0)),pc,BitVec::add_zero(pc)),
+        Succ(k) with (ih) => {
+            let one = BitVec::ofNat(1,n := width);
+            let delta = BitVec::ofNat(k,n := width);
+            let p = map_eq(|x: BitVec(width)| BitVec::add(x,one),BitVec::iterate_increment(pc,k),BitVec::add(pc,delta),ih);
+            let q = trans(BitVec::ofNat(Succ(k),n := width),BitVec::ofNat(k+1),BitVec::add(delta,one),
+                map_eq(|i: Nat| BitVec::ofNat(i,n := width),Succ(k),k+1,word_succ_eq(k)),BitVec::ofNat_add(width,k,1));
+            trans(BitVec::iterate_increment(pc,Succ(k)),BitVec::add(BitVec::add(pc,delta),one),BitVec::add(pc,BitVec::ofNat(Succ(k))),p,
+                trans(BitVec::add(BitVec::add(pc,delta),one),BitVec::add(pc,BitVec::add(delta,one)),BitVec::add(pc,BitVec::ofNat(Succ(k))),
+                    BitVec::add_assoc(pc,delta,one),map_eq(|x: BitVec(width)| BitVec::add(pc,x),BitVec::add(delta,one),BitVec::ofNat(Succ(k)),
+                        sym(BitVec::ofNat(Succ(k)),BitVec::add(delta,one),q))))
+        },
+    }
+}
+
+theorem stack_cancel_offset({width: Nat},x: BitVec(width),n: Nat):
+    BitVec::iterate_increment(BitVec::sub(x,BitVec::ofNat(n)),n) == x {
+    let y = BitVec::sub(x,BitVec::ofNat(n));
+    trans(BitVec::iterate_increment(y,n),BitVec::add(y,BitVec::ofNat(n)),x,
+        stack_advance_add(y,n),BitVec::sub_add_cancel(x,BitVec::ofNat(n)))
+}
+theorem stack_pop_push(g: Gprs): advance_rip(push_address(g),8) == g.rsp {
+    stack_cancel_offset(g.rsp,8)
+}
+
+// Recover machine steps directly from instruction fetch and word access.
+theorem stack_form_step<M>(f: X86FetchAccess<M>,d: ByteReadAccess<M>,w: ByteWrites<M>,
+    s,t: MachineState<M>,form: StackForm,
+    code: X86FetchedFrom<M>(f,s.memory,MkX86InstructionBytes(s.rip,StackForm_bytes(form))),
+    effect: StackForm_Executes(form,d,w,s,t)): MachineStep(f,d,w,s,t) {
+    stack_step_machine(f,d,w,s,t,MkExists(form,MkAnd(code,effect)))
+}

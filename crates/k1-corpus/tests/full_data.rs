@@ -16,11 +16,16 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
-    let entry = root.join("std/data/entry.hthr");
+    let entry = root.join("std/data.hthr");
     let sources = files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
-    assert_eq!(sources.iter().filter(|s| s.name.starts_with("std::data::")).count(), 20);
+    let is_owned = |name: &str| {
+        name == "std::data"
+            || name.starts_with("std::data::")
+            || matches!(name, "std::core::fin" | "std::core::fintype" | "std::core::fintype_card" | "std::core::perm")
+    };
+    assert_eq!(sources.iter().filter(|s| is_owned(&s.name)).count(), 19);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -34,7 +39,7 @@ fn project(bench: bool) {
             assert!(!file.text.contains(bad));
         }
         ast.roots.drain(..file.imports.len());
-        if file.name.starts_with("std::data::") {
+        if is_owned(&file.name) {
             library::count(&ast, &mut counts);
         }
         module

@@ -1,4 +1,4 @@
-import self::algebra_rel;
+import self::rel;
 import std::core::logic;
 
 // A total commutative operation with a downward-closed validity predicate.

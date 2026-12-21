@@ -1,8 +1,8 @@
-import std::bitvec::bitvec_nat;
-import std::text::string;
+import std::data::bitvec::nat;
+import self::string;
 import std::core::pair;
 import std::core::option;
-import std::data::list;
+import std::data::list::list;
 import std::num::nat;
 
 // The header occupies the high bits. Payloads are split six bits at a time,

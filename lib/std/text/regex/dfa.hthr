@@ -1,5 +1,5 @@
-import std::data::list;
-import std::text::regex::language;
+import std::data::list::list;
+import self::language;
 
 struct Dfa<S> { start: S, step: S → Nat → S, accept: S → Bool }
 

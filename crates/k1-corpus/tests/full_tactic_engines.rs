@@ -16,11 +16,16 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
-    let entry = root.join("std/tactic_engines/entry.hthr");
+    let entry = root.join("std/tactic/engines.hthr");
     let sources = files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
-    assert_eq!(sources.iter().filter(|s| s.name.starts_with("std::tactic_engines::")).count(), 10);
+    let is_engine = |name: &str| {
+        name == "std::tactic::engines"
+            || name.starts_with("std::tactic::arith::")
+            || matches!(name, "std::tactic::cc::simp" | "std::tactic::cc::simp_laws" | "std::tactic::cc::hgrind_core")
+    };
+    assert_eq!(sources.iter().filter(|s| is_engine(&s.name)).count(), 9);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -35,7 +40,7 @@ fn project(bench: bool) {
             assert!(!compact.contains(bad), "{}: {bad}", file.name);
         }
         ast.roots.drain(..file.imports.len());
-        if file.name.starts_with("std::tactic_engines::") {
+        if is_engine(&file.name) {
             library::count(&ast, &mut counts);
         }
         module
@@ -47,7 +52,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1281, 516));
+    assert_eq!(counts, (1244, 506));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

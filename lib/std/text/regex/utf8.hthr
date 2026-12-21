@@ -1,6 +1,6 @@
-import std::bitvec::bitvec_nat;
+import std::data::bitvec::nat;
 import std::text::utf8;
-import std::text::regex::language;
+import self::language;
 
 // Spelling is a parameter so the language-preservation proof works for any
 // variable-length encoding. The UTF-8 specialization uses the standard encoder.

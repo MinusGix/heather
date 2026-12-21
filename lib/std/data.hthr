@@ -1,0 +1,133 @@
+export import self::data::hash::swiss_table;
+export import self::data::hash::slot_map;
+export import self::data::store::copy;
+export import self::core::fintype;
+export import self::data::list::words;
+export import self::data::vec::array_dense;
+export import self::data::list::annotate;
+export import self::data::list::pointwise;
+export import self::data::tree::tree;
+export import self::data::map::certified_lookup;
+export import self::data::list::list;
+export import self::core::fintype_card;
+export import self::data::set::bitset;
+export import self::data::vec::ring_buffer;
+export import self::data::vec::sorted_vec;
+export import self::data::store::graph;
+
+// Closed observations force the requested position or the whole count.
+fn decide_by(x, y: Nat, b: Bool) -> (same(x, y) == b) -> Decision(x, y) {
+    match b {
+        True => |h: same(x, y) == True| Inl(same_sound(x, y, h)),
+        False => |h: same(x, y) == False| Inr(|p: x == y|
+            impossible(trans(False, same(x, y), True, sym(same(x, y), False, h),
+                J(|z: Nat, e: x == z| same(x, z) == True, same_self(x), p)))),
+    }
+}
+fn data_decide(x, y: Nat) -> Decision(x, y) { decide_by(x, y, same(x, y), Refl()) }
+fn IdentityRow(k, v: Nat) -> Sort { k == v }
+fn row(k: Nat) -> CertifiedEntry<Nat, Nat>(IdentityRow) { MkCertifiedEntry(k, k, Refl()) }
+fn rows() -> List<CertifiedEntry<Nat, Nat>(IdentityRow)> {
+    Cons(row(2), Cons(row(4), Cons(row(6), Cons(row(8), Nil))))
+}
+fn numbers() -> List<Nat> {
+    Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Cons(7, Cons(8, Nil))))))))
+}
+fn observed(o: Option<Nat>, n: Nat) -> Bool { match o { None => False, Some(i) => same(i, n) } }
+fn lookup_hit() -> Bool { observed(lookup(IdentityRow, data_decide, 8, rows()), 8) }
+fn insert_hit() -> Bool { observed(lookup(IdentityRow, data_decide, 9, Cons(row(9), rows())), 9) }
+fn update_hit() -> Bool { observed(nth(update(numbers(), 6, |x: Nat| Succ(x)), 6), 8) }
+fn membership() -> Bool { member(numbers(), 9) }
+fn count_matches() -> Bool { same(count(numbers(), |i: Nat| neg(same(i, 4))), 7) }
+fn sample_graph() -> Store<GraphNode> {
+    MkStore(|i: Nat| Some(2), |i: Nat| MkGraphNode(i, Cons(MkKey(3, 2), Nil)))
+}
+fn after_write(g: Nat) -> Bool {
+    match follow(bump_checked(sample_graph(), MkKey(3, g)), MkKey(1, 2), 0) {
+        None => False, Some(n) => same(n.value, 4),
+    }
+}
+fn shared_write() -> Bool { after_write(2) }
+fn stale_write() -> Bool { after_write(1) }
+fn mirror_size() -> Bool { same(tree_size(tree_mirror(Node(Leaf(0), Node(Leaf(1), Leaf(2))))), 5) }
+fn annotation() -> Bool {
+    match annotate(numbers(), |x: Nat| Some(Succ(x))) {
+        None => False, Some(ys) => same(len(ys), 8),
+    }
+}
+fn word_length() -> Bool { same(len_u64(numbers()), 8) }
+fn small_wrap() -> Bool { same(wrap(Succ(max_word(2)), 9), 1) }
+fn dense_read() -> Bool {
+    observed(nth(dense(MNode(Some(1), MNode(Some(2), MEmpty, MEmpty),
+        MNode(Some(3), MEmpty, MEmpty))), 2), 3)
+}
+fn cloned() -> Bool {
+    same(capacity(store_clone(key_clone()).clone(frees<Key>(4))), 4)
+}
+fn cardinality() -> Bool { same(card(finite_option(finite_option(finite_bool()))), 4) }
+fn finite_search() -> Bool { present(finite_find(finite_bool(), |b: Bool| b)) }
+fn finite_all() -> Bool { all(finite_bool(), |b: Bool| either(b, neg(b))) }
+fn combined_card() -> Bool {
+    same(card(finite_pair(finite_fin(3), finite_or(finite_bool(), finite_unit()))), 9)
+}
+theorem true_equal(a, b: Nat, e: same(a, b) == False, h: a == b): Empty {
+    conflict(same(a, b), e, J(|x: Nat, q: a == x| same(a, x) == True, same_self(a), h))
+}
+fn agreement() -> Bool {
+    agree(finite_bool(), MkDataDecEq(same, same_sound, true_equal),
+        |b: Bool| choose(b, 1, 0), |b: Bool| choose(neg(b), 0, 1))
+}
+
+fn list_reverse() -> Bool { same(head_or(rev_fast(Cons(1, Cons(2, Nil))), 0), 2) }
+fn duplicate_image() -> Bool {
+    present(finite_collision(finite_bool(), MkDataDecEq(same, same_sound, true_equal), |b: Bool| 1))
+}
+fn bit_count() -> Bool { same(count_lt(bit_remove(bit_insert(bit_insert(bit_empty(), 2), 4), 2), 6), 1) }
+fn vector_search() -> Bool { vec_has(vec_remove(vec_insert(vec_insert(vec_empty(), 4), 1), 1), 4) }
+fn ring_read() -> Bool { same(ring_push_back(ring_new(0, 2), 7, small_zero(1)).read(0), 7) }
+fn slot_reuse() -> Bool {
+    same(slot_alloc(slot_remove(slot_alloc(slot_empty<Nat>(), 5).fst, MkSlotKey(0, 0)), 6).snd.generation, 1)
+}
+fn table_sample() -> SwissTable {
+    swiss_set(swiss_with_log_groups(0), 2, 3,
+        Inr<SwissHas(swiss_with_log_groups(0), 2), 0 < 7>(small_zero(6)))
+}
+fn table_set() -> Bool { same(lookup_option_payload(0, table_sample().view(2)), 3) }
+fn table_delete() -> Bool { swiss_has(swiss_remove(table_sample(), 2), 2) }
+
+fn list_prefix_zip() -> Bool {
+    same(len(zip(take(numbers(), 3), drop(numbers(), 6))), 2)
+}
+fn list_equal_roundtrip() -> Bool {
+    let xs = Cons(1, Cons(2, Cons(3, Nil)));
+    list_eq_bit(MkDataDecEq(same, same_sound, true_equal), xs, append(take(xs, 1), drop(xs, 1)))
+}
+fn packed_boundary() -> Bool { same(position(64).block, 1) }
+fn table_scan_hit() -> Bool {
+    let s = Cons(MkSwissEntry(4, 1), Cons(MkSwissEntry(5, 2), Nil));
+    let w = owned_set_ctrl_byte(owned_set_ctrl_byte(empty_word(), 0, 2), 1, 2);
+    same(swiss_scan_group(s, 0, w, 2, 5, 8), 1)
+}
+fn table_scan_miss() -> Bool {
+    same(swiss_scan_group(Nil, 0, empty_word(), 2, 5, 8), 8)
+}
+
+fn table_walk() -> Bool { same(triangular_group(4, 3, 3), 1) }
+theorem single_group(g: Nat, h: g < 1): 0 == g { by omega }
+fn single_probe() -> Probe(0) {
+    MkProbe(|k: Nat| 2, |k, i: Nat| 0, |k, i: Nat| small_zero(0),
+        |k, g: Nat, h: g < 1| MkExists(0, MkPair(small_zero(0), single_group(g, h))))
+}
+theorem small_tag(): 2 < 128 { by omega }
+theorem single_laws(): ProbeLaws(0, single_probe()) {
+    MkProbeLaws(|k: Nat| small_tag(), |k, i, j: Nat, h: i < 1, q: j < 1, eq: 0 == 0|
+        data_chain(backward(single_group(i, h)), single_group(j, q)))
+}
+fn table_physical() -> Bool {
+    let c = Cons(empty_word(), Nil);
+    let s = replicate(8, MkSwissEntry(0, 0));
+    let p = single_probe();
+    let r = swiss_probe_insert(0, p, c, s, 4, Refl());
+    let w = swiss_commit_insert(0, p, c, s, r, 8, 4, 9);
+    both(same(w.code, 2), both(same(ctrl_byte_at(w.ctrl, 0, 0), 2), same(swiss_slot_at(w.slots, 0).val, 9)))
+}
