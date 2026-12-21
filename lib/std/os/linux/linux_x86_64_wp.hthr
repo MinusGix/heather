@@ -1,0 +1,119 @@
+// Backwards reasoning between interaction-tree observations. An ordinary
+// instruction has to take an actual fetched LinuxStep. At the boundary
+// SimNext checks the exit or call, including every valid resumption.
+import self::linux_x86_64_sim;
+import self::linux_x86_64_byte_memory;
+
+struct ViewSoundBelow<M, V>(limit: Nat, io: LinuxIo<M>, view: View<M, V>) {
+    word: (v: V) → (m: M) → (a: BitVec(64)) → (post: BitVec(64) → Sort) → view.Holds(v, m) →
+        view.Word(v, a, post) → Exists<BitVec(64)>(λ w => And<BitVec::toNat(a) + 8 <= limit,
+            And<read_word(io.data, m, a) == Some(w), post(w)>>),
+    byte: (v: V) → (m: M) → (a: BitVec(64)) → (post: BitVec(8) → Sort) → view.Holds(v, m) →
+        view.Byte(v, a, post) → Exists<BitVec(8)>(λ b => And<io.data.read(m, a) == Some(b),
+            And<BitVec::toNat(a) < limit, post(b)>>),
+    stores: (v: V) → (m: M) → (a: BitVec(64)) → (bytes: List<BitVec(8)>) → (post: V → Sort) →
+        view.Holds(v, m) → view.Stores(v, a, bytes, post) → And<io.writable(m, a, len(bytes)),
+            And<BitVec::toNat(a) + len(bytes) <= limit,
+            Exists<V>(λ w => And<view.Holds(w, io.store(m, a, bytes)), post(w)>)>>,
+    asks: (v: V) → (s: MachineState<M>) → (c: LinuxCmd<Nat>) → view.Holds(v, s.memory) →
+        view.Asks(v, s, c) → LinuxRequests<M>(io, s, c)
+}
+
+fn ViewSound<M: Sort, V: Sort>(io: LinuxIo<M>, view: View<M, V>) -> Sort(1) {
+    ViewSoundBelow<M, V>(pow(2, 47), io, view)
+}
+
+struct RegisterContract {
+    pre: Gprs → Sort,
+    post: Gprs → Gprs → Sort
+}
+fn Contract_Runs<M>(k: RegisterContract, fetch: X86FetchAccess<M>, data: ByteReadAccess<M>,
+    bytes: List<BitVec(8)>) → Sort {
+    (s: MachineState<M>) → CodeResident(fetch, s.memory, bytes, s.rip) → k.pre(s.gprs) →
+        Exists<MachineState<M>>(λ e => And<FetchedSteps(fetch, data, s, e),
+            And<e.rip == advance_rip(s.rip, len(bytes)), And<e.memory == s.memory, k.post(s.gprs, e.gprs)>>>)
+}
+
+fn wp_run<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat) → MachineState<M> → Sort {
+    match n {
+        Zero => post,
+        Succ(_) with (ih) => λ s => Exists<MachineState<M>>(λ u => And<LinuxStep<M>(io, s, u), ih(u)>)
+    }
+}
+
+fn Wp<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>) → Sort {
+    Exists<Nat>(λ n => wp_run(io, SimNext(io, ITree_next(Events_linux(), t)), n, s))
+}
+
+theorem wp_run_goes<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat):
+    (s: MachineState<M>) → wp_run(io, post, n, s) →
+    Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), post(u)>) {
+    match n {
+        Zero => λ s h => MkExists(s, MkAnd(Star_refl<MachineState<M>>(λ a b => LinuxStep<M>(io, a, b), s), h)),
+        Succ(_) with (ih) => λ s h => {
+            let more = ih(h.witness, h.proof.right);
+            MkExists(more.witness, MkAnd(linux_steps_cons(io, s, h.witness, more.witness, h.proof.left,
+                more.proof.left), more.proof.right))
+        }
+    }
+}
+
+theorem wp_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>,
+    wp: Wp(io, t, s)): Exists<MachineState<M>>(λ u =>
+        And<LinuxSteps(io, s, u), SimNext(io, ITree_next(Events_linux(), t), u)>) {
+    wp_run_goes(io, SimNext(io, ITree_next(Events_linux(), t)), wp.witness, s, wp.proof)
+}
+
+theorem wp_sound<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>,
+    wp: Wp(io, t, s)): Sim(io, t, s) {
+    let run = wp_runs(io, t, s, wp);
+    sim_back(io, t, s, run.witness, run.proof.left, sim_of_next(io, t, run.witness, run.proof.right))
+}
+
+theorem wp_leaf<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>,
+    leaf: SimNext(io, ITree_next(Events_linux(), t), s)): Wp(io, t, s) {
+    MkExists(0, leaf)
+}
+
+theorem wp_after<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s, u: MachineState<M>,
+    step: LinuxStep<M>(io, s, u), rest: Wp(io, t, u)): Wp(io, t, s) {
+    MkExists(Succ(rest.witness), MkExists(u, MkAnd(step, rest.proof)))
+}
+
+// A variant counts passes, not machine instructions. Each pass may
+// traverse an arbitrary finite segment before restoring the invariant.
+theorem loop_variant<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()),
+    inv: Nat → MachineState<M> → Sort,
+    exit: (s: MachineState<M>) → inv(0, s) → Wp(io, t, s),
+    pass: (k: Nat) → (s: MachineState<M>) → inv(Succ(k), s) →
+        Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), inv(k, u)>),
+    n: Nat): (s: MachineState<M>) → inv(n, s) → Sim(io, t, s) {
+    match n {
+        Zero => λ s h => wp_sound(io, t, s, exit(s, h)),
+        Succ(k) with (ih) => λ s h => {
+            let run = pass(k, s, h);
+            sim_back(io, t, s, run.witness, run.proof.left, ih(run.witness, run.proof.right))
+        }
+    }
+}
+
+// A view can include the program itself if every admitted store keeps it
+// resident. Read and syscall rules simply forget the extra invariant.
+theorem View_with_code_sound<M, V>(limit: Nat, io: LinuxIo<M>, view: View<M, V>, sound: ViewSoundBelow<M, V>(limit, io, view),
+    code: List<BitVec(8)>, at: BitVec(64),
+    kept: (v: V) -> (m: M) -> (a: BitVec(64)) -> (bytes: List<BitVec(8)>) -> (post: V -> Sort) ->
+        view.Holds(v, m) -> view.Stores(v, a, bytes, post) -> CodeResident(io.fetch, m, code, at) ->
+            CodeResident(io.fetch, io.store(m, a, bytes), code, at)):
+    ViewSoundBelow<M, V>(limit, io, View_with_code(view, io.fetch, code, at)) {
+    MkViewSoundBelow(
+        λ v m a post holds got => sound.word(v, m, a, post, holds.left, got),
+        λ v m a post holds got => sound.byte(v, m, a, post, holds.left, got),
+        λ v m a bytes post holds place => {
+            let done = sound.stores(v, m, a, bytes, post, holds.left, place);
+            let saved = kept(v, m, a, bytes, post, holds.left, place, holds.right);
+            let after = done.right.right;
+            MkAnd(done.left, MkAnd(done.right.left,
+                MkExists(after.witness, MkAnd(MkAnd(after.proof.left, saved), after.proof.right))))
+        },
+        λ v state c holds asked => sound.asks(v, state, c, holds.left, asked))
+}

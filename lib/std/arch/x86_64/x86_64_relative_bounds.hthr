@@ -1,0 +1,33 @@
+// The end of the encoded instruction is the origin of either displacement.
+import self::x86_64_layout;
+import std::bitvec::bitvec_signed;
+import std::core::bool;
+import std::num::nat;
+
+fn RelativeRange(end,to,half:Nat) -> Sort { And::<to < end + half,end <= to + half> }
+theorem forward_range(end,to,d,half:Nat,gap:end + d == to,small:d < half):
+    RelativeRange(end,to,half) { MkAnd::<to < end + half,end <= to + half>(by omega,by omega) }
+theorem backward_range(end,to,d,c,half,total:Nat,gap:end == to+c+1,large:half <= d,
+    sum:c+(d+1) == total,twice:total == half+half):
+    RelativeRange(end,to,half) { MkAnd::<to < end + half,end <= to + half>(by omega,by omega) }
+
+theorem relative_check_bounds(k,end,to:Nat,d:BitVec(Succ(k)),
+    ok:Bool_or(relative_forward(end,d,to),relative_back(end,d,to)) == True):
+    RelativeRange(end,to,bv_limit(k)) {
+    match Bool_or_true_split(relative_forward(end,d,to),relative_back(end,d,to),ok) {
+        Inl(ahead) => {
+            let both = Bool_and_true_split(Bool_not(BitVec::sign_bit(d)),asm_same(end+BitVec::toNat(d),to),ahead);
+            let gap = asm_same_eq(end+BitVec::toNat(d),to,both.right);
+            let small = BitVec::toNat_lt_half_of_sign_false(k,d,Bool_not_true_split(BitVec::sign_bit(d),both.left));
+            forward_range(end,to,BitVec::toNat(d),bv_limit(k),gap,small)
+        },
+        Inr(behind) => {
+            let c = BitVec::toNat(BitVec::complement(d));
+            let both = Bool_and_true_split(BitVec::sign_bit(d),asm_same(end,to+c+1),behind);
+            let gap = asm_same_eq(end,to+c+1,both.right);
+            let large = BitVec::half_le_toNat_of_sign_true(k,d,both.left);
+            backward_range(end,to,BitVec::toNat(d),c,bv_limit(k),bv_limit(Succ(k)),gap,large,
+                BitVec::complement_toNat_add(Succ(k),d),bv_limit_step(k))
+        },
+    }
+}

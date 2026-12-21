@@ -1,0 +1,14 @@
+import std::num::nat;
+
+fn GapBound(a,b,x,y:Nat) -> Sort {
+    (margin,bound:Nat) -> margin <= bound -> a+margin <= b+bound -> x+margin <= y+bound
+}
+fn Shrinks(a,b,x,y:Nat) -> Sort { And::<x <= y,y+a <= x+b> }
+
+theorem gap_before(a,b,x,y:Nat,s:Shrinks(a,b,x,y)): GapBound(a,b,x,y) {
+    λ m n le ok => add_le_mono(x,y,m,n,s.left,le)
+}
+theorem shrink_bound(a,b,x,y,m,n:Nat,s:y+a <= x+b,ok:b+m <= a+n): y+m <= x+n { by omega }
+theorem gap_after(a,b,x,y:Nat,s:Shrinks(a,b,x,y)): GapBound(b,a,y,x) {
+    λ m n le ok => shrink_bound(a,b,x,y,m,n,s.right,ok)
+}

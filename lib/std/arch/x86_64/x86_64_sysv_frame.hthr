@@ -1,0 +1,21 @@
+import self::x86_64_sysv;
+import self::x86_64;
+import std::data::list;
+import std::bitvec::bitvec;
+
+// ADD RSP,-8 and ADD RSP,8. RET consumes the public return address.
+fn sysv_open() -> List<BitVec(8)> { canonical_bytes(AddRI8(Rsp,BitVec::ofNat(248))) }
+fn sysv_close() -> List<BitVec(8)> { canonical_bytes(AddRI8(Rsp,BitVec::ofNat(8))) }
+fn sysv_back() -> List<BitVec(8)> { append(sysv_close(),[BitVec::ofNat(195)]) }
+fn SysvWidth_via_rax(w: SysvWidth) -> List<BitVec(8)> { canonical_bytes(match w {
+    ByteArg => ExtendLow(ZeroByte,Eax,Eax), WordArg => ExtendLow(ZeroWord,Eax,Eax), DwordArg => Alu32Low(Mov32,Eax,Eax),
+}) }
+fn sysv_stack_clear(width: Nat, raw: BitVec(64)) -> BitVec(64) {
+    Bool_select(same(width,8),raw,SysvWidth_clear(SysvNarrow_width(MkSysvNarrow(0,width)),raw))
+}
+fn sysv_stack_norm(width: Nat) -> List<BitVec(8)> {
+    Bool_select(same(width,8),Nil,SysvWidth_via_rax(SysvNarrow_width(MkSysvNarrow(0,width))))
+}
+theorem sysv_stack_full_word(raw: BitVec(64)): sysv_stack_clear(8,raw) == raw { Refl() }
+theorem sysv_stack_full_code(): sysv_stack_norm(8) == Nil<BitVec(8)> { Refl() }
+theorem sysv_back_size(): len(sysv_back()) == 5 { Refl() }

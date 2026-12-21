@@ -1,0 +1,79 @@
+import self::linux_x86_64_io;
+import std::arch::x86_64::x86_64_byte_memory;
+import std::machine::memory;
+import self::linux_calls;
+
+fn X86Profile_linux(x: X86Profile) -> LinuxIo<X86Memory(x)> {
+    MkLinuxIo(X86Profile_fetch(x), X86Profile_data(x), X86Profile_writes(x).writable, X86Profile_writes(x).store)
+}
+
+fn DataRegion_buffer(r: DataRegion, cells: Nat -> BitVec(8)) -> Memory<Nat, BitVec(8)> {
+    MkMemory(Nat::space(), cells, Perm::below(r.size))
+}
+
+fn DataRegion_Holds(r: DataRegion, v: Nat -> BitVec(8), m: X86Memory(r.profile)) -> Sort {
+    (p: Nat) -> p < r.size -> m.cells(advance_rip(r.low, p)) == v(p)
+}
+
+theorem DataRegion_holds_span(r: DataRegion, v: Nat -> BitVec(8), m: X86Memory(r.profile),
+    holds: DataRegion_Holds(r, v, m)):
+    Memory::get_span(X86Profile_at(r.profile, m), r.low, r.size) ==
+    Memory::get_span(DataRegion_buffer(r, v), 0, r.size) {
+    Memory::get_span_agree(X86Profile_at(r.profile, m), DataRegion_buffer(r, v), r.low, 0, r.size,
+        |p: Nat, inside: p < r.size| trans(m.cells(advance_rip(r.low, p)), v(p), v(0 + p),
+            holds(p, inside), map_eq(v, p, 0 + p, sym(0 + p, p, add_left_zero(p)))))
+}
+
+fn Memory_x86_word(v: Memory<Nat, BitVec(8)>, q: Nat) -> BitVec(64) {
+    load_le64(v.cells(q), v.cells(q + 1), v.cells(q + 2), v.cells(q + 3),
+        v.cells(q + 4), v.cells(q + 5), v.cells(q + 6), v.cells(q + 7))
+}
+
+// Each operation names an index in the buffer. A call must be justified
+// for every concrete memory compatible with the caller's knowledge.
+struct View<M, V> {
+    Holds: V -> M -> Sort,
+    Word: V -> BitVec(64) -> (BitVec(64) -> Sort) -> Sort,
+    Byte: V -> BitVec(64) -> (BitVec(8) -> Sort) -> Sort,
+    Stores: V -> BitVec(64) -> List<BitVec(8)> -> (V -> Sort) -> Sort,
+    Asks: V -> MachineState<M> -> LinuxCmd<Nat> -> Sort,
+}
+
+fn DataRegion_buffer_view(r: DataRegion) -> View<X86Memory(r.profile), Nat -> BitVec(8)> {
+    MkView(DataRegion_Holds(r),
+        |v: Nat -> BitVec(8), a: BitVec(64), then: BitVec(64) -> Sort|
+            Exists<Nat>(|q: Nat| And::<q + 8 <= r.size, And::<a == advance_rip(r.low, q), then(Memory_x86_word(DataRegion_buffer(r, v), q))>>),
+        |v: Nat -> BitVec(8), a: BitVec(64), then: BitVec(8) -> Sort|
+            Exists<Nat>(|q: Nat| And::<q < r.size, And::<a == advance_rip(r.low, q), then(v(q))>>),
+        |v: Nat -> BitVec(8), a: BitVec(64), bytes: List<BitVec(8)>, then: (Nat -> BitVec(8)) -> Sort|
+            Exists<Nat>(|q: Nat| And::<q + len(bytes) <= r.size, And::<a == advance_rip(r.low, q),
+                then(Memory::store(DataRegion_buffer(r, v), q, 0, bytes).cells)>>),
+        |v: Nat -> BitVec(8), state: MachineState<X86Memory(r.profile)>, c: LinuxCmd<Nat>|
+            (m: X86Memory(r.profile)) -> DataRegion_Holds(r, v, m) ->
+                LinuxRequests<X86Memory(r.profile)>(X86Profile_linux(r.profile), MkMachineState(state.gprs, state.flags, state.rip, m), c))
+}
+
+theorem X86Profile_linux_empty(x: X86Profile): ByteWrites_EmptyRange(linux_writes(X86Profile_linux(x))) {
+    X86Profile_writes_empty(x)
+}
+
+theorem DataRegion_buffer_read(r: DataRegion, v: Nat -> BitVec(8), m: X86Memory(r.profile),
+    holds: DataRegion_Holds(r, v, m), q: Nat, inside: q < r.size,
+    readable: X86Profile_perm(r.profile, m, advance_rip(r.low, q)).read == True):
+    X86Profile_read(r.profile, m, advance_rip(r.low, q)) == Some(v(q)) {
+    chain(X86Profile_read_at(r.profile, m, advance_rip(r.low, q), readable),
+        cong_fn(Some<BitVec(8)>, holds(q, inside)))
+}
+
+// Preserve the operation rules and strengthen the invariant at every
+// instruction boundary with the residency of the program's bytes.
+fn View_with_code<M, V>(view: View<M, V>, fetch: X86FetchAccess<M>, code: List<BitVec(8)>,
+    at: BitVec(64)) -> View<M, V> {
+    MkView(|v: V, m: M| And<view.Holds(v, m), CodeResident(fetch, m, code, at)>,
+        view.Word, view.Byte, view.Stores, view.Asks)
+}
+
+fn DataRegion_program_view(r: DataRegion, code: List<BitVec(8)>, at: BitVec(64)) ->
+    View<X86Memory(r.profile), Nat -> BitVec(8)> {
+    View_with_code(DataRegion_buffer_view(r), X86Profile_fetch(r.profile), code, at)
+}
