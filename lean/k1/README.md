@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,074 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,091 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -120,11 +120,13 @@ three computations in a fresh annotation and allows reconstruction
 through multiple binders without typed intermediate components.
 KJ rules out failed returns below any application frame and separates
 the source and target classes of a failed J test even for nonquiet
-targets. Reconstruction can still stop at a frontier.
+targets. KK classifies failed J tests at identity point types and
+checks the cost of a rebuilt beta spine after all applications and
+projections. Reconstruction can still stop at a frontier.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,074 public theorems are checked without admitted proofs or project axioms.
+All 1,091 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -132,11 +134,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 958 | 235 | 13 | 134 | 89 | 414 | 19 |
+| `propext`, `Quot.sound` | 975 | 235 | 13 | 134 | 89 | 431 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,074 | 296 | 26 | 135 | 90 | 419 | 23 |
+| Total | 1,091 | 296 | 26 | 135 | 90 | 436 | 23 |
 
-The KJ audit adds 17 public GpdRaw theorems, each using exactly
+The KK audit adds 17 public GpdRaw theorems, each using exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 11,054 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found zero unexpected or
+project axioms. None of the 980 public theorems or 7,760 declarations
+in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
+Only Sets and Model use choice.
+
+The 1,074-theorem KJ audit added 17 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 10,985 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
@@ -3351,6 +3361,52 @@ The JZ restrictions above continue to apply.
   fiber probe (`Frontier.noApplication`).
 
 Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
+
+**KK — Identity endpoints and beta expansion.** Both ordinary and
+frozen J descent now require `IdentityCrossing A x y` whenever A
+reduces to an identity. There are three remaining directions.
+
+| Source class | Possible target classes |
+| --- | --- |
+| Nonvariable neutral (sample) | Reflexivity or loop slot |
+| Reflexivity | Loop slot |
+| Loop slot | None |
+
+* `identityClasses` uses the open interpretation for arbitrary sound
+  indices. A variable head must come from raw slot 0 and the domain
+  must decode to the loop code. In particular, a distinct application
+  or second-projection index at an identity must be in the slot or
+  reflexivity class. For J, related endpoints and sample targets were
+  already excluded. A slot source and reflexive target make the path
+  itself a smaller root witness, even under projections
+  (`MinimalTest.identityPath`).
+* At **every** point type, `PathSeparation.sound` now rejects all
+  semantically sound paths from x to a target related to x. The sample
+  case uses quiet replacement, the slot case uses the tagged code and
+  the reflexive case transfers directly through the motive. The target
+  class of y still accepts every raw path. Soundness here means
+  `RawOpen.Sound`, which follows from typing.
+* `Rebuild.Expansion` permits growth at any number of nested
+  applications, including in both children and before further
+  projections. It requires the substituted arguments to check, and
+  proves typing and test transfer independently of size. For every
+  typed replacement z with a tested fiber, `UniformLoss.expand`
+  excludes an affordable final result, including at a common alternate
+  starting type. For trees built from the parameter, weakened terms,
+  projections and applications, `UniformLoss.copyBound` requires
+  `sizeOf C + sizeOf a + n + 2 ≤ n * sizeOf z` for n parameter uses
+  when z fits the original redex's Nat depth. With z = a and two uses,
+  this requires `sizeOf a ≥ sizeOf C + 4`.
+
+**Remaining KK obligations.** The premise of
+`no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` is still
+to rule out `ForcingGap f` under `Obstruction f T` and `Critical f`.
+Application and second projection can lose the sample. J still allows
+the crossings above and unrelated endpoints at other point types.
+Beta may lack a typed expansion or exceed the final budget. The KJ
+fresh-function step, mismatched annotation and reconstruction frontier
+cases remain. Unconditional `no_last_release`, `no_K` and `no_UIP`
+remain open.
 
 ### Remaining work on independence
 

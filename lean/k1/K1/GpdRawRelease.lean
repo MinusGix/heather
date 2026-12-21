@@ -2385,6 +2385,9 @@ inductive ReturnSite : Expr → Expr → Prop where
 inductive Selected : Expr → Expr → Prop where
   | independent : ReturnSite p T → LoopTrace i T → LoopMap i T V →
       HasType bare loops.raw q V → Selected p q
+  | expansion : HasType bare loops.raw (.Lam C b) (.Pi A B) →
+      HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
+      Rebuild.Expansion U z b q S → Selected (.App (.Lam C b) a) q
   | alternate : HasType bare loops.raw (.Lam C b) (.Pi A B) →
       HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
       Rebuild A z b q S → Selected (.App (.Lam C b) a) q
@@ -2547,6 +2550,10 @@ structure UniformLoss (f : Expr) (i : Probe) (C b A B E : Expr) : Prop where
   direct : MissingFiber f i E
   rebuild : ∀ z q S, HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
     Room f i q → ¬ Rebuild A z b q S
+  expand : ∀ z U q S, HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
+    (U = A ∨ (HasType bare loops.raw z U ∧
+      HasType bare (C :: loops.raw) (.Var 0) (U.shift 1 0))) →
+    Room f i q → ¬ Rebuild.Expansion U z b q S
 
 theorem UniformLoss.related {f i C b A B E a z} (h : UniformLoss f i C b A B E)
     (ft : HasType bare loops.raw (.Lam C b) (.Pi A B)) (t : FocusTest i (B.subst [a]))
@@ -2579,6 +2586,76 @@ theorem UniformLoss.noSlotRebuild {f i C b A B E a} (h : UniformLoss f i C b A B
   · simp only [natDepth] at d ⊢; omega
   · simp only [Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec,Expr.Var.sizeOf_spec,sizeOf_nat] at s ⊢
     omega
+
+/-- Expansion costs are charged only at the final result, including
+when the original argument is replaced by a different tested index. -/
+theorem UniformLoss.expansionBound {f i C b A B E a z q S} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (build : Rebuild.Expansion A z b q S)
+    (depth : natDepth q ≤ natDepth (.App (.Lam C b) a)) :
+    sizeOf (.App (.Lam C b) a : Expr) ≤ sizeOf q :=
+  Nat.le_of_not_gt fun lt => h.expand _ _ _ _ zt t (.inl rfl) (r.sub depth lt) build
+
+theorem UniformLoss.noFitExpansion {f i C b A B E a z} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (fit : FitsSlot z) :
+    ∀ q S, ¬ Rebuild.Expansion A z b q S := by
+  intro q S build
+  have d := fit.depth b 0
+  have s := fit.size b 0
+  rw [build.subst] at d s
+  have bound := h.expansionBound r zt t build (by simp only [natDepth]; omega)
+  simp only [Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec] at bound
+  omega
+
+/-- Count uses of the parameter in an application/projection tree.
+A weakened subtree is opaque and may contain arbitrary binders or Nat
+eliminations. No typing hypotheses are needed for this count. -/
+inductive Copies : Expr → Nat → Prop where
+  | param : Copies (.Var 0) 1
+  | fixed (x : Expr) : Copies (x.shift 1 0) 0
+  | fst : Copies b n → Copies (.Fst b) n
+  | snd : Copies b n → Copies (.Snd b) n
+  | app : Copies b n → Copies x k → Copies (.App b x) (n + k)
+
+theorem Copies.bounds {b n} (h : Copies b n) (z : Expr) :
+    natDepth (b.subst [z]) ≤ max (natDepth b) (natDepth z) ∧
+    sizeOf (b.subst [z]) + n ≤ sizeOf b + n * sizeOf z := by
+  induction h with
+  | param =>
+    have e : (Expr.Var 0).subst [z] = z := (Rebuild.param (A := .Nat)).subst
+    rw [e]
+    simp [natDepth,Nat.add_comm]
+  | fixed x =>
+    rw [cancelBinder,shiftDepth,Nat.zero_mul,Nat.add_zero,Nat.add_zero]
+    exact ⟨Nat.le_max_left _ _,shiftSize x 0⟩
+  | @fst b _ _ ih =>
+    change natDepth (.Fst (b.subst [z])) ≤ _ ∧ sizeOf (Expr.Fst (b.subst [z])) + _ ≤ _
+    simp only [natDepth,Expr.Fst.sizeOf_spec]
+    constructor <;> omega
+  | @snd b _ _ ih =>
+    change natDepth (.Snd (b.subst [z])) ≤ _ ∧ sizeOf (Expr.Snd (b.subst [z])) + _ ≤ _
+    simp only [natDepth,Expr.Snd.sizeOf_spec]
+    constructor <;> omega
+  | @app b _ x _ _ _ ih ik =>
+    change natDepth (.App (b.subst [z]) (x.subst [z])) ≤ _ ∧
+      sizeOf (Expr.App (b.subst [z]) (x.subst [z])) + _ ≤ _
+    simp only [natDepth,Expr.App.sizeOf_spec,Nat.add_mul]
+    constructor <;> omega
+
+/-- At any tested replacement, charge one unit for each erased variable.
+For two copies of the original argument this recovers the annotation
+size plus three bound, now at arbitrary depth in the tree. -/
+theorem UniformLoss.copyBound {f i C b A B E a z q S n} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (build : Rebuild.Expansion A z b q S)
+    (count : Copies b n) (le : natDepth z ≤ natDepth (.App (.Lam C b) a)) :
+    sizeOf C + sizeOf a + n + 2 ≤ n * sizeOf z := by
+  obtain ⟨d,s⟩ := count.bounds z
+  rw [build.subst] at d s
+  have bound := h.expansionBound r zt t build (by simp only [natDepth] at le ⊢; omega)
+  simp only [Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec] at bound
+  omega
 
 /-- Prefixes with no application frame, read from the outside in. -/
 inductive Projected (f : Expr) : Probe → Expr → Prop where
@@ -2631,13 +2708,16 @@ structure PathSeparation (i : Probe) (m A x y : Expr) : Prop where
   target : ∀ z, LoopRelated A y z → ∀ q, LoopTrace i (.App (.App m z) q)
   source : ∀ z, LoopRelated A x z → ∀ q, QuietIndex q → ¬ SuppliesLoop q →
     ¬ LoopTrace i (.App (.App m z) q)
+  sound : ∀ z, LoopRelated A x z → ∀ q, Sound loops.raw q (.Id A x z) →
+    ¬ LoopTrace i (.App (.App m z) q)
 
 theorem MotiveLoss.separation {i m A x y p H v} (h : MotiveLoss i m A x y p)
     (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
     (mt : HasType bare H (fresh (fresh m)) (.Sort v)) (n : LoopNeutral p)
     (t : FocusTest i (.App (.App m y) p)) : PathSeparation i m A x y :=
   ⟨fun _ r => r.allPaths pt j mt t n (h.nonVar pt j mt t),
-    fun _ r _ q no u => h.branch (r.branchTrace pt j mt u q no)⟩
+    fun _ r _ q no u => h.branch (r.branchTrace pt j mt u q no),
+    fun _ r _ s u => h.branch (r.soundBranch pt j mt u s)⟩
 
 theorem MissingMotive.noShorter {f i m b p A x y H v} (h : MissingMotive f i m)
     (r : Within f i (.J m b p)) (sep : PathSeparation i m A x y)
@@ -2737,6 +2817,18 @@ theorem Frontier.noApplication {f i w S} (h : Frontier f (.fiber i) w S)
   h.missing _ _ _ _ (.map l (.raw (.inl (.done (by intro _ s; cases s)))))
     (Joins.same.loopMap _) (.direct (.app pt at'))
 
+/-- The path itself fits the root budget even when J occurs under
+a nonempty probe. A slot-to-reflexivity crossing would be a smaller
+root witness, regardless of the motive or the branch. -/
+theorem MinimalTest.identityPath {f i m b p A x y} (small : MinimalTest f)
+    (r : Within f i (.J m b p)) (pt : HasType bare loops.raw p (.Id A x y))
+    (diff : ¬ LoopRelated A x y) (apart : DistinctSample A y) :
+    ∀ C l u, Whnf bare A (.Id C l u) → IdentityCrossing A x y := by
+  intro C l u w
+  apply identityCrossing pt w diff apart
+  exact fun t => small _ _ (r.sub (by simp only [natDepth]; omega)
+    (by simp only [Expr.J.sizeOf_spec]; omega) (q := p)).smaller pt t
+
 /-- Common outcomes of ordinary and frozen descent. The fresh and beta
 cases retain the actual binder context and the tested body type. -/
 inductive ForcingGap (f : Expr) : Prop where
@@ -2757,7 +2849,8 @@ inductive ForcingGap (f : Expr) : Prop where
       JScope loops.raw A x H → HasType bare H (fresh (fresh m)) (.Sort v) →
       FocusTest i (.App (.App m y) p) → LoopNeutral p → LoopNonVar p →
       MotiveLoss i m A x y p → PathSeparation i m A x y →
-      DistinctSample A y → MissingMotive f i m → ForcingGap f
+      DistinctSample A y → (∀ C l u, Whnf bare A (.Id C l u) → IdentityCrossing A x y) →
+      MissingMotive f i m → ForcingGap f
   | fresh : Within f i (K1.fresh p) →
       Projected f i (K1.fresh p) → loops.raw = A :: G →
       HasType bare G p (.Pi A B) → FocusTest i B →
@@ -2810,10 +2903,11 @@ theorem DemandGap.forcing {f g T} (d : DemandGap f g T) (small : MinimalTest f) 
     have t := directFocusTest c e.test
     have loss := motiveLoss t bt no (fun _ => rel)
     have n := (frozenNeutral r.frozen k).1
+    have apart := distinctTarget pt (fun s => sampleNoLoop (loss.target pt j mt n t s sampleQuiet).1)
     exact clear (.path e.within
       (projectedAt small clear e.within .motive t (.j pt j mt bt))
       pt bt j mt t n (loss.nonVar pt j mt t) loss (loss.separation pt j mt n t)
-      (distinctTarget pt (fun s => sampleNoLoop (loss.target pt j mt n t s sampleQuiet).1))
+      apart (small.identityPath e.within pt (loss.unrelated (loss.nonVar pt j mt t)) apart)
       (fun _ _ => missingAt small clear e.within .motive))
   | jBranch e _ _ _ gap =>
     obtain ⟨_,_,v,t⟩ := gap.below
@@ -2924,10 +3018,15 @@ private theorem betaReturn {f i C b a A B} (small : MinimalTest f) (clear : ¬ F
       (m.elim (fun l => l.focus te h) (fun l => l.focus tz h))
 
   · refine ⟨u,uniform,(fun _ => missingAt small clear r (.app ft)),
-      (fun _ => missingAt small clear r (.body u)),?_⟩
-    intro z q S zt tz room build
-    exact returnGap small clear r (.alternate ft zt tz build) room (build.typed zt)
-      (build.focus ft zt tz)
+      (fun _ => missingAt small clear r (.body u)),?_,?_⟩
+    · intro z q S zt tz room build
+      exact returnGap small clear r (.alternate ft zt tz build) room (build.typed zt)
+        (build.focus ft zt tz)
+    · intro z U q S zt tz start room build
+      have sel := Selected.expansion (a := a) ft zt tz build
+      rcases start with rfl|⟨ut,vt⟩
+      · exact returnGap small clear r sel room (build.typed zt) (build.focus ft zt tz)
+      · exact returnGap small clear r sel room (build.typed ut) (build.alternateFocus ft zt tz ut vt)
 
 /-- Follow the ordinary contraction down to its redex unless a test
 fails first. Pair and J redexes always return a smaller tested term.
@@ -3017,9 +3116,10 @@ theorem MinimalTest.ordinary {f p q} (small : MinimalTest f) (clear : ¬ Forcing
       rcases testedJ pt j mt (.inl rfl) d with test|⟨n,k⟩
       · exact no test
       have loss := motiveLoss d bt no (fun nv rel => no (k nv rel))
+      have apart := distinctTarget pt (fun s => sampleNoLoop (loss.target pt j mt n d s sampleQuiet).1)
       exact clear (.path r (projectedAt small clear r .motive d (.j pt j mt bt))
         pt bt j mt d n (loss.nonVar pt j mt d) loss (loss.separation pt j mt n d)
-        (distinctTarget pt (fun s => sampleNoLoop (loss.target pt j mt n d s sampleQuiet).1))
+        apart (small.identityPath r pt (loss.unrelated (loss.nonVar pt j mt d)) apart)
         (fun _ _ => missingAt small clear r .motive))
 
 theorem Obstruction.forcingGap {f T} (o : Obstruction f T) : ¬ ¬ ForcingGap f := by
