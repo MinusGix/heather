@@ -15,6 +15,18 @@ inductive STerm {
     SArm(pattern: STerm, body: STerm, rest: STerm),
     SField(n: List<Nat>, ty: STerm, rest: STerm),
     SEnd,
+    // Generics prefix the declaration's parameter or member spine.
+    SGeneric(n: List<Nat>, rest: STerm),
+    STypeArg(f: STerm, x: STerm),
+    SLet(n: List<Nat>, ty: STerm, value: STerm, body: STerm),
+    SProj(x: STerm, n: List<Nat>),
+    // SField spines without types carry names in source order.
+    SWith(p: STerm, names: STerm),
+    SGeneral(x: STerm, names: STerm),
+    SImplicit(n: List<Nat>, ty: STerm, rest: STerm),
+    SInstParam(n: List<Nat>, ty: STerm, rest: STerm),
+    SBy(tactic: STerm),
+    SNamed(n: List<Nat>, x: STerm),
 }
 
 // Field and arm spines terminate in SEnd, keeping the tree directly
@@ -27,4 +39,7 @@ inductive SDecl {
     SCodata(n: List<Nat>, fields: STerm),
     SImport(path: List<List<Nat>>),
     SNamespace(n: List<Nat>, decl: SDecl),
+    SSeq(a: SDecl, b: SDecl),
+    SInstance(d: SDecl),
+    SClass(n: List<Nat>, ty: STerm, fields: STerm),
 }
