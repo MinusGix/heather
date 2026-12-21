@@ -5,6 +5,8 @@ use registry::{RegistryRow, RegistryView, TacticEntry};
 #[derive(Default)]
 pub(super) struct Entries {
     pub tactics: HashMap<String, (TacticEntry, u32)>,
+    // Imported modules may register different tactics under one name.
+    pub ambiguous: std::collections::HashSet<String>,
     pub rules: Vec<RegistryRow>,
 }
 
@@ -13,8 +15,11 @@ impl Entries {
         if let Some((kind, target)) = row.tactic() {
             let name = target.rsplit("::").next().unwrap();
             let entry = (kind, row.decl_id);
-            ensure(self.tactics.get(name).is_none_or(|e| *e == entry), "ambiguous tactic")?;
-            self.tactics.insert(name.into(), entry);
+            if self.ambiguous.contains(name) { return Ok(()) }
+            if self.tactics.insert(name.into(), entry).is_some_and(|old| old != entry) {
+                self.tactics.remove(name);
+                self.ambiguous.insert(name.into());
+            }
         } else if row.grind_rule().is_some() {
             if !self.rules.contains(row) { self.rules.push(row.clone()); }
         } else {
@@ -31,7 +36,7 @@ impl Module {
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
             .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())) {
             let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma));
-            if target.and_then(|s| self.lookup(s)) != Some(row.decl_id) {
+            if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }
             entries.insert(row).map_err(|e| *e)?;
@@ -96,6 +101,14 @@ impl Module {
         };
         let payload_hash = sha::digest(head.as_bytes());
         let row = RegistryRow { table: table.into(), head, decl_id: id, priority: 0, payload_hash };
+        // A registration in this module replaces imported ones.
+        if let Some((_, target)) = row.tactic() {
+            let name = target.rsplit("::").next().unwrap();
+            self.registrations.ambiguous.remove(name);
+            if self.registrations.tactics.get(name).is_some_and(|e| !self.names.own(e.1)) {
+                self.registrations.tactics.remove(name);
+            }
+        }
         self.registrations.insert(&row)?;
         self.delta.entries.push(row);
         Ok(true)

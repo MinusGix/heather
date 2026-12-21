@@ -1,17 +1,19 @@
 # Getting started
 
-Heather source files use the `.hthr` extension. From the repository root,
-build the checker, then check a file with:
+Heather runs on x86-64 Linux. You need stable Rust, GCC and the mold linker.
+From the repository root, build the checker and check a file:
 
 ```console
-$ cargo build --release --bin heather
-$ target/release/heather check path/to/file.hthr
+$ cargo build --release -p heather-k1-cli
+$ target/release/heather check examples/first-steps/add.hthr
+examples/first-steps/add.hthr: checked 4 declarations in 1 files (1.93 ms)
 ```
 
-For repository development, follow `CLAUDE.md`: direct checker runs must be
-resource-capped, and the test suite is run through `scripts/test`.
+`heather --help` lists the commands, and `heather check --help` the options.
 
 ## A first file
+
+This is [`add.hthr`](../../examples/first-steps/add.hthr):
 
 ```heather
 fn add(m: Nat, n: Nat) -> Nat {
@@ -25,44 +27,123 @@ fn double(n: Nat) -> Nat {
     add(n, n)
 }
 
-theorem two_plus_two(): add(2, 2) = 4 {
-    refl
+// Both sides compute to 4.
+theorem two_plus_two(): add(2, 2) == 4 {
+    Refl()
+}
+
+// `n` is a variable, so this needs induction: the `Succ` case uses the
+// theorem on the smaller number, and `rw` rewrites with it.
+theorem add_zero(n: Nat): add(n, 0) == n {
+    match n {
+        Zero => Refl(),
+        Succ(k) => {
+            have step: Succ(add(k, 0)) == Succ(k) = by rw(add_zero(k));
+            step
+        },
+    }
 }
 ```
 
-Declarations are visible in source order. Adjacent mutually recursive
-declarations are the exception: Heather recognizes their recursive call graph
-as a group.
+`fn` declarations are transparent and may compute. `theorem` declarations are
+checked and then kept opaque. `Refl()` proves an equality when both sides
+compute to the same value. A declaration can use the ones above it and, in a
+`match` on its own argument, itself on a smaller value.
 
-`fn` declarations are transparent and may compute. `theorem` declarations
-are checked and then kept opaque. `refl` succeeds when both sides of an
-equality are definitionally equal, including equality discovered by reducing
-transparent functions.
+[`language_tour.hthr`](examples/language_tour.hthr) also shows lists, generic
+functions and structs.
 
-The complete [`language_tour.hthr`](examples/language_tour.hthr) example is
-checked as part of documentation verification.
+## Using the library
 
-## Imports
+`import std::num;` loads arithmetic on numbers. `--root lib` tells Heather
+where `std` is, and `--cache` keeps checked modules, so only the first run
+has to check the library. `omega` proves linear arithmetic from the
+hypotheses in scope. Here one is missing:
 
 ```heather
-import logic;
-import nat::{Le, le_refl};
+import std::num;
+
+// Does not check: nothing says that `lo <= hi`, so `omega` has no proof.
+// `omega_fixed.hthr` adds the missing hypothesis.
+theorem middle_is_inside(lo, hi, mid: Nat, h: 2 * mid <= lo + hi): mid <= hi {
+    by omega
+}
 ```
 
-Imports must precede declarations. A module is a `.hthr` file named by its
-file stem. The checker searches the importing file's directory and every
-`-L` directory; from the repository root it also uses `lib/std` by default.
+The error gives numbers that satisfy the hypotheses but not the goal:
 
-`import nat;` enables qualified and resolvable unqualified access to the
-module. `import nat::{Le};` additionally selects the listed name when several
-imports would otherwise make it ambiguous. It is not a restrictive import.
+```console
+$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/omega_broken.hthr
+examples/first-steps/omega_broken.hthr:6:5: error: omega: counterexample to mid <= hi [mid = 1, hi = 0, lo = 2]
+    by omega
+    ^^^^^^^^
+```
+
+With `ordered: lo <= hi` as a hypothesis, it checks:
+
+```console
+$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/omega_fixed.hthr
+```
+
+While writing a proof, put `?goal` where you are stuck. Heather prints what
+is left to prove and what you can use:
+
+```console
+$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/hole.hthr
+examples/first-steps/hole.hthr:5:5: error: unsolved hole `?goal`
+    ?goal
+    ^^^^^
+goal: a < b + 1
+context:
+  a: Nat
+  b: Nat
+  h: a < b
+```
+
+[`sums.hthr`](../../examples/first-steps/sums.hthr)
+is a longer proof. It shows that twice 0 + 1 + … + n is n(n + 1).
+
+```console
+$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/sums.hthr
+```
+
+## Imports and names
+
+Imports come before every declaration. A module is a `.hthr` file, named by
+its path below `--root`: `import std::num;` reads `lib/std/num.hthr`. Without
+`--root`, paths start from the directory of the file being checked.
+`self::helper` is a file next to the importing one, and `super::helper` is
+one directory up.
+
+An import makes the module's declarations available by name. If two imported
+modules declare the same name, using that name is an error that lists both.
+Write the full path, such as `std::num::bounded::fits`, or choose one with
+`import std::num::bounded::{fits};`. Your own declarations take precedence
+over imported ones.
+
+## Calling a function from C
+
+`heather build` compiles functions to an object file with a C header.
+`sum.hthr` declares a list and adds up its numbers:
+
+```console
+$ mkdir -p target/first-steps
+$ target/release/heather build examples/first-steps/sum.hthr --export sum --obj target/first-steps/sum.o --header target/first-steps/sum.h
+$ cc -Itarget/first-steps examples/first-steps/main.c target/first-steps/sum.o -o target/first-steps/sum
+$ target/first-steps/sum
+sum = 42
+```
+
+The [CLI guide](../../crates/k1-cli/README.md#building-a-c-callable-object)
+describes the types an exported function can use and what happens on overflow.
 
 ## Formatting and editor support
 
 ```console
-$ target/release/heather fmt file.hthr
-$ target/release/heather fmt --check file.hthr
+$ target/release/heather fmt examples/first-steps/add.hthr
+$ target/release/heather fmt --check lib/std/core.hthr
 ```
 
-The repository contains a Zed extension under `editors/zed`. Comments begin
-with `//` and continue to the end of the line.
+`fmt` prints the formatted file, and `fmt --write` replaces it. The repository
+contains a Zed extension under `editors/zed`. Comments begin with `//` and
+continue to the end of the line.

@@ -157,8 +157,8 @@ what you trust, and every one belongs in this table.
 5. The small kernel doesn't get it.
 
 **The cost of rule 5:** proofs that depend on big arithmetic are too slow for the
-small kernel, so they rest on the fast one alone. `heather replay` says which. The plan is then a second fast kernel, and in the
-end one written and proved in Heather.
+small kernel, so they rest on the fast one alone. `heather replay` says which. The
+plan is then a second fast kernel, and in the end one written and proved in Heather.
 
 ## Compiled programs
 

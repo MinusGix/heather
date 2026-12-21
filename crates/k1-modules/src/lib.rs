@@ -4,7 +4,7 @@
 //! Explicit exports narrow the forwarded names without changing those slots.
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
-use heather_elab_v2_arena::{Module, derive_wire};
+use heather_elab_v2_arena::{Access, Module, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
@@ -62,6 +62,43 @@ fn invalid(e: impl std::fmt::Debug) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}"))
 }
 
+/// A rejected source range. The module is the one being built, unless an
+/// import failed while it was replayed for that module.
+#[derive(Debug)]
+struct Refusal {
+    module: Option<String>,
+    span: s::Span,
+    message: String,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.message) }
+}
+impl std::error::Error for Refusal {}
+
+fn refuse(span: s::Span, message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { module: None, span, message: message.into() })
+}
+
+fn rejected(e: heather_elab_v2_arena::Error) -> io::Error { refuse(e.span, e.to_string()) }
+
+fn inside(module: &str, mut e: io::Error) -> io::Error {
+    if let Some(r) = e.get_mut().and_then(|e| e.downcast_mut::<Refusal>()) {
+        r.module.get_or_insert_with(|| module.to_owned());
+    }
+    e
+}
+
+// Callers print the result as is, with the location first when there is one.
+fn render(name: &str, e: io::Error, project: &Project<'_>) -> io::Error {
+    let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic(&unit.label, unit.source, r.span, &r.message);
+    let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
+        Some(r) => at(&project[r.module.as_deref().unwrap_or(name)], r),
+        None => format!("{}: error: cannot build module: {e}", project[name].label),
+    };
+    io::Error::new(e.kind(), message)
+}
+
 fn field(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend((bytes.len() as u64).to_le_bytes());
     out.extend(bytes);
@@ -104,6 +141,8 @@ struct Filter {
 }
 
 struct Unit<'a> {
+    label: String,
+    import_spans: Vec<s::Span>,
     filters: Vec<Filter>,
     private: BTreeSet<String>,
     source: &'a str,
@@ -159,7 +198,10 @@ impl<'a> Unit<'a> {
 
     fn parse_in(source: &'a str, slots: &[Symbol]) -> Result<Self> {
         let ast = scoped_ast(source);
-        if let Some(err) = ast.errors.first() { return Err(invalid(err)) }
+        if let Some(e) = ast.errors.first() {
+            return Err(refuse(e.span, e.describe(source)))
+        }
+        let mut import_spans = Vec::new();
         let mut imports = Vec::new();
         let mut filters = Vec::new();
         let mut private = BTreeSet::new();
@@ -177,7 +219,7 @@ impl<'a> Unit<'a> {
             let hidden = modifier == Some("priv");
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
-                    if !scope.is_empty() || !widths.is_empty() { return Err(invalid("expected leading import")) }
+                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, "imports must come before the first declaration")) }
                     let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
                         names.iter().map(|name| {
                             let prefix = ast.syntax.iter().find_map(|item| match item {
@@ -188,6 +230,7 @@ impl<'a> Unit<'a> {
                         }).collect()
                     });
                     filters.push(Filter { export: decl.kind.public, selection });
+                    import_spans.push(decl.span);
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
                     continue
                 }
@@ -195,7 +238,7 @@ impl<'a> Unit<'a> {
                     widths.push(0);
                     continue
                 }
-                Item::Axiom(..) if let Some(mut req) = derive_wire::request(&ast, id).map_err(invalid)? => {
+                Item::Axiom(..) if let Some(mut req) = derive_wire::request(&ast, id).map_err(|e| rejected(*e))? => {
                     // Generators publish under the resolved family, even
                     // when the request is nested inside a different scope.
                     let mut prefix = scope.as_str();
@@ -242,7 +285,7 @@ impl<'a> Unit<'a> {
                     }
                     continue
                 }
-                _ => return Err(invalid("unsupported module item")),
+                _ => return Err(refuse(decl.span, "unsupported declaration")),
             };
             let mut facts = vec![tag, decl.kind.public as u8, decl.kind.instance as u8, hidden as u8];
             // Defaults refer to universes by name, callers supply them by position.
@@ -294,7 +337,7 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { source, imports, filters, private, rows, widths, flat, tokens, derives })
+        Ok(Self { label: String::new(), import_spans, source, imports, filters, private, rows, widths, flat, tokens, derives })
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -351,7 +394,7 @@ fn elaborate(m: &mut Module, ast: &s::Ast<'_>, imported: bool) -> Result<Output>
     let start = m.len();
     let mut batch = Vec::new();
     let accept = |d| batch.push(d);
-    if imported { m.extend_import(ast, accept) } else { m.extend_with(ast, accept) }.map_err(invalid)?;
+    if imported { m.extend_import(ast, accept) } else { m.extend_with(ast, accept) }.map_err(rejected)?;
     exported(m, start, &batch)
 }
 
@@ -423,19 +466,35 @@ struct Compiled {
     reads: RegistryReads,
 }
 
+fn access(open: bool, private: bool) -> Access {
+    match (open, private) {
+        (true, _) => Access::Open,
+        (_, true) => Access::Private,
+        _ => Access::Unselected,
+    }
+}
+
+// Aligned with the slots of the import plan.
+fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
+    deps.iter().flat_map(|dep| dep.rows.iter()
+        .map(|&i| dep.segment.private.contains(&dep.segment.declarations()[i].name))).collect()
+}
+
 fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_proofs: bool, scoped: bool) -> Result<()> {
     // Resolve persistent symbols once per import plan, not by scanning
     // the full namespace for each constant in each declaration.
     let ids: HashMap<_, _> = slots.iter().enumerate().rev().map(|(i, s)| (s, i as u32)).collect();
+    let private = private_slots(deps);
     for dep in deps {
         let seg = dep.segment;
+        m.enter(&seg.name);
         if scoped {
             // Replay each source in its own scope, including its private locals.
             let visible: BTreeSet<_> = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
                 (i >= seg.import_count() || seg.scope.as_ref().is_none_or(|s| s.contains(sym)))
                     .then_some(sym)
             }).collect();
-            m.import_scope(|id| visible.contains(&slots[id as usize])).map_err(invalid)?;
+            m.import_scope(|id| access(visible.contains(&slots[id as usize]), private[id as usize]));
         }
         let link = |term: &Expr| remap(term, |id| {
             seg.symbol(id).and_then(|s| ids.get(s)).copied().ok_or(k::Error::Unknown(id))
@@ -456,7 +515,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
         }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
-        let rows = elaborate(m, &ast, true)?;
+        let rows = elaborate(m, &ast, true).map_err(|e| inside(&seg.name, e))?;
         if keep_proofs && dep.unit.rows.iter().any(|row| row.0 == "bool_taut") {
             m.register_bool_taut().map_err(invalid)?;
         }
@@ -490,19 +549,19 @@ fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
     Ok(())
 }
 
-fn compile(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
+fn compile(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
     view: &RegistryView, scope: Option<&BTreeSet<Symbol>>)
     -> Result<(Compiled, Module)>
 {
     if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty()
-        && let Ok(result) = lazy::Index::new(deps, slots, scope, view)?.compile(unit)
+        && let Ok(result) = lazy::Index::new(deps, slots, scope, view)?.compile(name, unit)
     {
         return Ok(result)
     }
-    compile_full(unit, deps, slots, prefix, view, scope)
+    compile_full(name, unit, deps, slots, prefix, view, scope)
 }
 
-fn compile_full(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
+fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
     view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<(Compiled, Module)>
 {
     let ast = unit.ast();
@@ -519,8 +578,10 @@ fn compile_full(unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: 
     };
     if m.len() != slots.len() { return Err(invalid("import width")) }
 
+    m.enter(name);
     if let Some(scope) = scope {
-        m.import_scope(|id| scope.contains(&slots[id as usize])).map_err(invalid)?;
+        let private = private_slots(deps);
+        m.import_scope(|id| access(scope.contains(&slots[id as usize]), private[id as usize]));
     }
     m.import_registrations(view).map_err(invalid)?;
     m.take_registry();
@@ -638,13 +699,21 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     -> Result<(Option<BTreeSet<Symbol>>, BTreeSet<Symbol>)>
 {
     let facade = unit.filters.iter().any(|f| f.export);
+    let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
+    let own: BTreeSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
+    // Importing a module gives each name the meaning it has there, so its
+    // own declaration also hides an import of that name from its importers.
+    let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
+    let mut names = BTreeSet::new();
     if !facade && unit.filters.iter().all(|f| f.selection.is_none())
         && unit.imports.iter().all(|dep| done[dep].hidden.is_empty() && done[dep].scope.is_none())
-    { return Ok((None, BTreeSet::new())) }
+        && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
+    { return Ok((None, shadowed().collect())) }
+    let mut chosen = BTreeSet::new();
     let mut scope = BTreeSet::new();
     let mut hidden: BTreeSet<_> = slots.iter().cloned().collect();
     let mut globs = BTreeSet::new();
-    for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
+    for ((dep, filter), &span) in unit.imports.iter().zip(&unit.filters).zip(&unit.import_spans) {
         let parent = &done[dep];
         let mut missing = filter.selection.clone().unwrap_or_default();
         let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
@@ -663,11 +732,21 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
             if filter.selection.as_ref().is_some_and(|s| !s.contains(&sym.name)) && !family.contains(sym) {
                 continue
             }
+            if filter.selection.is_some() { chosen.insert(sym); }
             scope.insert(sym.clone());
             if !facade || filter.export { hidden.remove(sym); }
         }
-        if let Some(name) = missing.first() { return Err(invalid(("private or unknown export/import", dep, name))) }
+        if let Some(name) = missing.first() {
+            return Err(refuse(span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")))
+        }
     }
+    // Selecting a name settles which module supplies it here.
+    let selected: BTreeSet<_> = chosen.iter().map(|s| s.name.as_str()).collect();
+    scope.retain(|s| {
+        let keep = !selected.contains(s.name.as_str()) || chosen.contains(s);
+        if !keep { hidden.insert(s.clone()); }
+        keep
+    });
     // A glob loses to an explicit name or another origin with that name.
     let mut taken: BTreeSet<_> = unit.rows.iter().map(|r| &r.0).chain(scope.iter().map(|s| &s.name)).collect();
     let mut clashes = BTreeSet::new();
@@ -680,6 +759,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
             scope.insert(sym.clone());
         }
     }
+    hidden.extend(shadowed());
     Ok((Some(scope), hidden))
 }
 
@@ -713,7 +793,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab4".to_vec();
+    let mut context = b"K1DB/modules10/elab5".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
@@ -751,6 +831,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let unit = if !unit.derives.is_empty() && !slots.is_empty() {
         resolved = Unit::parse_in(unit.source, &slots)?;
         resolved.imports.clone_from(&unit.imports);
+        resolved.label.clone_from(&unit.label);
         &resolved
     } else { unit };
     let mut registry = registry_cache::Imports::collect(&order, done, &slots, unit, &mut context)?;
@@ -777,10 +858,13 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     }
     // Resolve imported blocks in the generator's numbering. An instance
     // insertion may move a global inside a field without changing its name.
+    let (scope, mut hidden) = visibility(unit, done, &slots)?;
     let mut targets = BTreeMap::new();
     if !unit.derives.is_empty() { field(&mut context, b"k1-derive/v1"); }
     for req in &unit.derives {
-        if let Some(sym) = slots.iter().find(|s| s.name == req.target) {
+        if unit.rows.iter().any(|row| row.0 == req.target) { continue }
+        if let Some(sym) = slots.iter().find(|s| s.name == req.target
+            && scope.as_ref().is_none_or(|open| open.contains(s))) {
             let seg = &done[&sym.module];
             let local = seg.declarations().iter().position(|s| s.name == sym.name)
                 .ok_or_else(|| invalid("missing derivation target"))?;
@@ -797,20 +881,31 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     // directives with no slots. Siblings require fresh resolution.
     let prefix = prefix.filter(|_| !selective && matches!(unit.imports.as_slice(),
         [parent] if done[parent].slots == slots && !done[parent].rows_opaque()));
-    let (scope, mut hidden) = visibility(unit, done, &slots)?;
     let (mut seg, checked) = storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
-        |slots, view| compile(unit, &deps, slots, prefix, view, scope.as_ref()))?;
+        |slots, view| compile(name, unit, &deps, slots, prefix, view, scope.as_ref()))?;
     hidden.extend(unit.private.iter().map(|n| symbol(name, n)));
     seg.hidden = hidden;
     seg.scope = scope;
     Ok((seg, checked))
 }
 
+fn parse_unit<'a>(label: &str, source: &'a str) -> Result<Unit<'a>> {
+    let mut unit = Unit::parse(source).map_err(|e| {
+        let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
+            Some(r) => files::diagnostic(label, source, r.span, &r.message),
+            None => format!("{label}: error: {e}"),
+        };
+        io::Error::new(e.kind(), message)
+    })?;
+    unit.label = label.to_owned();
+    Ok(unit)
+}
+
 /// Build a complete source snapshot. Publish only after joining a batch.
 pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
     let mut project = Project::new();
     for &(name, src) in sources {
-        let unit = Unit::parse(src).map_err(|e| invalid((name, e)))?;
+        let unit = parse_unit(name, src)?;
         if project.insert(name.into(), unit).is_some() { return Err(invalid(("duplicate", name))) }
     }
     build_project(cache, &project)
@@ -821,9 +916,14 @@ pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
 pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Build> {
     let files = files::discover(entry, root, fs::read_to_string(entry)?)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    build_files(cache, &files)
+}
+
+/// Build a source snapshot that was already discovered.
+pub fn build_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
     let mut project = Project::new();
-    for file in &files {
-        let mut unit = Unit::parse(&file.text).map_err(|e| invalid((&file.path, e)))?;
+    for file in files {
+        let mut unit = parse_unit(&files::label(&file.path), &file.text)?;
         unit.imports.clone_from(&file.imports);
         if project.insert(file.name.clone(), unit).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
@@ -882,7 +982,7 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
             });
             for (name, job) in chunk.iter().zip(jobs) {
                 let (segment, checked) = job.map_err(|_| invalid((name, "worker panic")))?
-                    .map_err(|e| invalid((name, e)))?;
+                    .map_err(|e| render(name, e, project))?;
                 if let Some(module) = checked {
                     result.checked.insert(name.clone());
                     // Bound retained arenas even on very wide graphs.

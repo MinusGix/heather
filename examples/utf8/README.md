@@ -1,5 +1,8 @@
 # A proved UTF-8 validator
 
+> **Previous toolchain.** This example needs the tag `legacy-final-2026-12`. It does not
+> check or build with the current `heather`. See [examples](../README.md).
+
 `utf8_check.hthr` is a UTF-8 validator written in Heather, compiled to x86-64,
 and proved to answer exactly what a strict UTF-8 decoder answers. It comes as
 a command-line tool two ways: `utf8check.hthr` is a whole program in Heather,

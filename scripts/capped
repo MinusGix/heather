@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Run a command under the memory and CPU limits CLAUDE.md asks for.
+#
+#   scripts/capped target/release/heather check --root lib file.hthr
+#   MEMORY_GIB=16 CPU_SECONDS=600 scripts/capped target/release/heather ...
+#
+# A run stopped at the memory limit aborts, and one stopped at the CPU limit
+# is killed. Build first: mold reserves about 8 GiB of address space per link,
+# so linking fails under this limit.
+set -euo pipefail
+if (( $# == 0 )); then
+  sed -n '2,9s/^# \{0,1\}//p' "$0"
+  exit 2
+fi
+ulimit -c 0
+ulimit -v $(( ${MEMORY_GIB:-8} * 1024 * 1024 ))
+ulimit -t "${CPU_SECONDS:-120}"
+exec "$@"

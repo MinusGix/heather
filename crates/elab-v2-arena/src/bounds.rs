@@ -84,8 +84,8 @@ impl Module {
 impl Elab<'_, '_> {
     pub(super) fn bound_receiver(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
         let mut found = None;
-        let member = |_: u32, f: &nominal::Family| f.projections.iter().any(|p| p == field)
-            || self.module.names.get(&format!("{}::{field}", f.owner)).is_some();
+        let member = |id: u32, f: &nominal::Family| f.projections.iter().any(|p| p == field)
+            || self.module.method(Some(id), &format!("{}::{field}", f.owner)).is_some();
         for &i in &self.locals {
             let lift = (self.ctx.len() - i) as u32;
             let ty = self.a.shift(self.ctx[i].1, lift)?;

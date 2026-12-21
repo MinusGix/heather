@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use heather_elab_v2_arena::Module;
+use heather_elab_v2_arena::{Access, Module};
 use heather_syntax_v2::parse_file;
 
 #[test]
@@ -1056,11 +1056,11 @@ fn owner_and_import_scope() {
 
     let mut importer = Module::default();
     importer.extend_import(&defs, drop).unwrap();
-    importer.import_scope(|id| id != 0).unwrap();
+    importer.import_scope(|id| if id == 0 { Access::Private } else { Access::Open });
     assert_eq!(importer.lookup("hidden"), None);
     assert_eq!(importer.lookup("value"), Some(1));
     assert!(importer.extend(&parse_file("theorem bad: value == 0 = Refl();")).is_err());
     importer.extend(&parse_file("theorem ok: value == value = Refl();")).unwrap();
-    importer.import_scope(|_| true).unwrap();
+    importer.import_scope(|_| Access::Open);
     assert_eq!(importer.lookup("hidden"), Some(0));
 }

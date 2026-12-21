@@ -2,14 +2,35 @@
 
 ## K1 authoring
 
-Start with [num/entry.hthr](../lib/std/num/entry.hthr). With `import numbers;`
-in that root, a closed multiplication proof is
-`theorem check_product(): mul(2, 3) == 6 = Refl();`.
-Run `cargo run -p heather-k1-cli -- check --deny-axioms --root lib/std/num lib/std/num/entry.hthr`.
-Use separate import roots for `tactic` and `tactic_engines`, which each
-define their own support module. See the [CLI guide](../crates/k1-cli/README.md).
+Start with [Getting started](../book/src/getting-started.md) and the files in
+[examples/first-steps](../examples/first-steps). Put `import std::num;` in a
+file for arithmetic and check it from the repository root:
+
+```sh
+target/release/heather check --root lib --cache target/k1-cache --deny-axioms examples/first-steps/sums.hthr
+```
+
+- `Refl()` proves an equality whose sides compute to the same value. Nat `*`
+  does not compute this way. Use `by ring`.
+- `by omega` proves linear Nat arithmetic from the hypotheses in scope.
+- `by ring` proves polynomial identities. It takes no arguments and does not
+  accept function applications such as `f(n)` as unknowns. State the identity
+  for a variable and apply it, as `sums.hthr` does.
+- `by rw(h, k)` rewrites the goal with equations.
+- `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
+  bare `by ...`. Name it with `have` first.
+- `?goal` prints what is left to prove and the hypotheses in scope.
+- `match` on an argument is induction. Call the theorem on the smaller value.
+
+[num.hthr](../lib/std/num.hthr) has more small proofs. See the
+[CLI guide](../crates/k1-cli/README.md) for the commands and
+[Names](../crates/k1-modules/README.md#names) for imports that share names.
 
 ## Legacy reference (legacy-final-2026-12)
+
+Everything below describes the previous toolchain. Commands such as
+`heather axioms` and options such as `--limits` do not exist in K1, and many
+tactics and forms are missing or spelled differently.
 
 Concise reference of Heather's proof syntax and tactics. Assumes familiarity
 with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.

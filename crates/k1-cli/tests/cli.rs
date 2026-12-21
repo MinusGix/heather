@@ -134,7 +134,7 @@ fn type_error_uses_character_columns() {
         error.starts_with(&format!("{}:2:15: error:", file.0)),
         "{error}"
     );
-    assert!(error.ends_with("fn α -> Nat { Nat }\n              ^^^\n"));
+    assert!(error.ends_with("fn α -> Nat { Nat }\n              ^^^\nexpected: Nat\n   found: Sort\n"), "{error}");
 }
 
 #[test]

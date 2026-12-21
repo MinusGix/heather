@@ -12,6 +12,9 @@ struct Body {
 
 #[derive(Debug)]
 pub struct Segment {
+    pub(super) name: String,
+    /// Local names that importers cannot use, even by full module path.
+    pub(super) private: BTreeSet<String>,
     /// Number of imported slots in this build's elaboration arena on a miss.
     pub hydrated: usize,
     pub(super) source: String,
@@ -521,7 +524,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                     .is_some_and(|sym| sym.name == generated && sym.module == name))
             { return Err(invalid("stale derivation")) }
         }
-        Ok((Segment { hydrated: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
+        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
             imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
@@ -569,7 +572,15 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     Ok((segment, checked))
 }
 
+/// Checked declarations of a whole project in one slot numbering.
+#[derive(Debug, Default)]
+pub struct Linked {
+    pub decls: Vec<Decl>,
+    pub symbols: Vec<Symbol>,
+}
+
 struct ReplayRow<'a> {
+    module: &'a str,
     block: Option<&'a Decl>,
     rows: &'a [Signature],
     signature: &'a [u8],
@@ -582,6 +593,25 @@ impl ReplayRow<'_> {
     fn link(&self, ty: &Expr) -> Result<Expr> {
         if self.identity { return Ok(ty.clone()) }
         remap(ty, |id| self.slots.get(id as usize).copied().ok_or(k::Error::Unknown(id)))
+    }
+
+    // Local proofs were checked with module-local unfoldings available.
+    fn decl(&self) -> Result<Decl> {
+        if let Some(block) = self.block { return Ok(block.clone()) }
+        let sig = &self.rows[0];
+        let Decl::Axiom { univ_params, ty } = decode_one(self.signature)?
+            else { return Err(invalid("signature")) };
+        Ok(if let Some(bytes) = self.body {
+            let Decl::Def { univ_params: arity, ty: actual, body, reducible } = decode_one(bytes)?
+                else { return Err(invalid("body kind")) };
+            if arity != univ_params || ty != actual || reducible != sig.reducible() {
+                return Err(invalid("body signature"))
+            }
+            Decl::Def { univ_params, ty: self.link(&ty)?, body: self.link(&body)?,
+                reducible: reducible || sig.module_opaque }
+        } else {
+            Decl::Axiom { univ_params, ty: self.link(&ty)? }
+        })
     }
 
     fn check_generated(&self, ids: std::ops::Range<u32>,
@@ -683,33 +713,53 @@ impl Build {
                     Ok(entry.univ_params == arity && entry.ty == *ty)
                 })
             }
-            let sig = &row.rows[0];
-            let ReplayRow { signature, body, .. } = row;
-            let Decl::Axiom { univ_params, ty } = decode_one(signature)?
-                else { return Err(invalid("signature")) };
-            let decl = if let Some(bytes) = body {
-                let Decl::Def { univ_params: arity, ty: actual, body, reducible } = decode_one(bytes)?
-                    else { return Err(invalid("body kind")) };
-                if arity != univ_params || ty != actual || reducible != sig.reducible() {
-                    return Err(invalid("body signature"))
-                }
-                Decl::Def { univ_params, ty: row.link(&ty)?, body: row.link(&body)?, reducible: reducible || sig.module_opaque }
-            } else {
-                Decl::Axiom { univ_params, ty: row.link(&ty)? }
-            };
-            env.add(&decl, fuel).map_err(invalid)
+            env.add(&row.decl()?, fuel).map_err(invalid)
         })
     }
 
+    /// Join the checked modules, listed with dependencies first, into one
+    /// declaration sequence for wire output or code generation.
+    pub fn link<'a>(&self, order: impl IntoIterator<Item = &'a str>) -> Result<Linked> {
+        let mut out = Linked::default();
+        self.replay_in(order.into_iter().collect(), None, |row| {
+            let start = out.symbols.len() as u32;
+            out.decls.push(row.decl()?);
+            out.symbols.extend(row.rows.iter().map(|sig| symbol(row.module, &sig.name)));
+            Ok(start..out.symbols.len() as u32)
+        })?;
+        Ok(out)
+    }
+
+    /// The declaration that a name means at the end of a module.
+    pub fn resolve(&self, module: &str, name: &str) -> Result<Option<Symbol>> {
+        let seg = self.modules.get(module).ok_or_else(|| invalid(("missing", module)))?;
+        let (imports, own) = seg.slots.split_at(seg.import_count());
+        if let Some(sym) = own.iter().find(|s| s.name == name) { return Ok(Some(sym.clone())) }
+        let open: Vec<_> = imports.iter().filter(|s| s.name == name
+            && seg.scope.as_ref().is_none_or(|scope| scope.contains(s))).collect();
+        match open.as_slice() {
+            [a, b, ..] => Err(io::Error::new(io::ErrorKind::InvalidInput,
+                format!("`{name}` is ambiguous: declared by `{}` and `{}`", a.module, b.module))),
+            found => Ok(found.first().map(|s| (*s).clone())),
+        }
+    }
+
     fn replay(&self, target: Option<&str>,
-        mut add: impl FnMut(ReplayRow<'_>) -> Result<std::ops::Range<u32>>) -> Result<()>
+        add: impl FnMut(ReplayRow<'_>) -> Result<std::ops::Range<u32>>) -> Result<()>
     {
-        let segment = |name: &str| self.modules.get(name).ok_or_else(|| invalid(("missing", name)));
-        let order: Vec<_> = if let Some(name) = target {
-            segment(name)?.dependencies.iter().map(String::as_str).chain([name]).collect()
+        let order = if let Some(name) = target {
+            let seg = self.modules.get(name).ok_or_else(|| invalid(("missing", name)))?;
+            seg.dependencies.iter().map(String::as_str).chain([name]).collect()
         } else {
             self.batches.iter().flatten().map(String::as_str).collect()
         };
+        self.replay_in(order, target, add)
+    }
+
+    fn replay_in(&self, order: Vec<&str>, target: Option<&str>,
+        mut add: impl FnMut(ReplayRow<'_>) -> Result<std::ops::Range<u32>>) -> Result<()>
+    {
+        let segment = |name: &str| self.modules.get(name).ok_or_else(|| invalid(("missing", name)));
         // Sibling imports can interleave prefixes and share closed arithmetic
         // blocks. Resolve each pinned symbol to its actual replay ID.
         let mut seen = BTreeSet::new();
@@ -786,7 +836,7 @@ impl Build {
                 }
                 let signature = &owner.signatures[body.signature.clone()];
                 let rows = &owner.rows[i..i + width];
-                let id = add(ReplayRow { block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
+                let id = add(ReplayRow { module: name, block, rows, signature, body: bytes.as_deref(), slots: &slots, identity })
                     .map_err(|e| invalid((name, &sig.name, e)))?;
                 if id != (next..next + width as u32) { return Err(invalid("declaration order")) }
                 next = id.end;

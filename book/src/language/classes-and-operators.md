@@ -1,5 +1,9 @@
 # Classes, instances, and operators
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 ## Classes
 
 A class is a parameterized record registered for instance search:

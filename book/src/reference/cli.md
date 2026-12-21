@@ -1,5 +1,10 @@
 # Command-line reference
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. Run `heather --help`, or read the
+> [CLI guide](../../../crates/k1-cli/README.md), for the current commands.
+
 ## Check
 
 ```text

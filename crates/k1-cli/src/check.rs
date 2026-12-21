@@ -1,5 +1,4 @@
-use super::{Args, check_output, diagnostic, files, ms, publish_wire};
-use heather_elab_v2_arena::Module;
+use super::{Args, Workspace, check_output, files, ms, publish_wire};
 use heather_k1::wire;
 use heather_syntax_v2::{Item, parse_file};
 use std::{collections::HashSet, fs, path::Path, time::Instant};
@@ -12,6 +11,7 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
     }
     let root = args.get("--root").map(Path::new);
     let cache = args.get("--cache").map(Path::new);
+    let workspace = Workspace::new(cache)?;
     let mut seen = HashSet::new();
     let mut axioms = Vec::new();
     let (mut count, mut hits, mut misses) = (0, 0, 0);
@@ -22,18 +22,11 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
         if let Some(out) = out {
             check_output(out, files.iter().map(|f| f.path.as_path()))?
         }
-        let cached = cache
-            .map(|dir| heather_k1_modules::build_file(dir, path.as_ref(), root))
-            .transpose()
-            .map_err(|e| format!("{path}: {e}"))?;
-        // Wire encoding requires the complete ordered batch, including cache hits.
-        let mut module = Module::default();
-        let mut batch = Vec::new();
+        let build = workspace.build(&files)?;
         for file in &files {
-            let mut ast = parse_file(&file.text);
-            ast.roots.drain(..file.imports.len());
+            let ast = parse_file(&file.text);
             if seen.insert(file.path.clone()) {
-                if let Some(build) = &cached {
+                if cache.is_some() {
                     if build.checked.contains(&file.name) {
                         misses += 1
                     } else {
@@ -53,24 +46,14 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
                     count += 1;
                 }
             }
-            if cached.is_none() || out.is_some() {
-                module
-                    .extend_with(&ast, |d| {
-                        if out.is_some() {
-                            batch.push(d)
-                        }
-                    })
-                    .map_err(|e| {
-                        diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)
-                    })?;
-            }
         }
         if let Some(out) = out
             && (!args.has("--deny-axioms") || axioms.is_empty())
         {
-            let bytes = module
-                .reference_batch(0, &batch)
-                .and_then(|decls| wire::encode(&decls))
+            let linked = build
+                .link(files.iter().map(|f| f.name.as_str()))
+                .map_err(|e| format!("{path}: linking failed: {e}"))?;
+            let bytes = wire::encode(&linked.decls)
                 .map_err(|e| format!("{path}: wire encoding failed: {e:?}"))?;
             publish_wire(Path::new(out), &bytes).map_err(|e| format!("{out}: {e}"))?;
             if !json {

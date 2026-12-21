@@ -5,11 +5,11 @@ use heather_k1_tactics::RatIds;
 
 impl Elab<'_, '_> {
     pub(super) fn rat_goal(&self, goal: &E) -> bool {
-        constant(goal).is_some_and(|id| Some(id) == self.module.lookup("rSame"))
+        constant(goal).is_some_and(|id| Some(id) == self.module.known("rSame"))
     }
 
     pub(super) fn rat_ids(&self) -> Result<RatIds> {
-        let id = |name| self.module.lookup(name).ok_or_else(|| err(format!("missing Rat operation {name}")));
+        let id = |name| self.module.known(name).ok_or_else(|| err(format!("missing Rat operation {name}")));
         Ok(RatIds { same: id("rSame")?, mk_rat: id("MkRat")?, int: id("Int")?,
             of_nat: id("OfNat")?, neg_succ: id("NegSucc")?, neg_of_nat: id("negOfNat")? })
     }
@@ -35,10 +35,10 @@ impl Elab<'_, '_> {
             if name == "le_unique" { return Err(err("expected equality of two <= proofs")) }
         }
         if let Id(carrier, x, y) = &*goal
-            && constant(carrier).is_some_and(|id| Some(id) == self.module.lookup("Int"))
+            && constant(carrier).is_some_and(|id| Some(id) == self.module.known("Int"))
             && let (App(f, a), App(g, b)) = (&**x, &**y)
             && f == g && constant(f).is_some_and(|id|
-                ["OfNat", "NegSucc"].iter().any(|n| Some(id) == self.module.lookup(n))) {
+                ["OfNat", "NegSucc"].iter().any(|n| Some(id) == self.module.known(n))) {
             let inner = Id(Nat.expr(), a.clone(), b.clone()).expr();
             let target = self.a.proof(self.module, &inner, &mut Default::default(), d)?;
             let path = self.tactic(name, target, args, d)?;
@@ -48,20 +48,20 @@ impl Elab<'_, '_> {
         if self.rat_goal(&goal) {
             // Keep the cross-multiplication path for two explicit
             // fractions, including modules with no symbolic Rat laws.
-            let explicit = self.module.lookup("MkRat").is_some_and(|mk|
+            let explicit = self.module.known("MkRat").is_some_and(|mk|
                 goal.spine().1.iter().all(|x| constant(x) == Some(mk)));
             if !explicit {
                 let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
                 let simp = Simp::in_context(&self.state().env, levels, &ctx);
-                return simp.rat_algebra(&goal, name != "abel", |n| self.module.lookup(n))
+                return simp.rat_algebra(&goal, name != "abel", |n| self.module.known(n))
                     .map(Some).map_err(|e| err(format!("{name} failed on rSame: {e:?}")));
             }
             if !matches!(name, "ring" | "abel") {
                 return self.tactic("ring", expected, args, d).map(Some);
             }
         }
-        if let Some(le) = self.module.lookup("iLe") && constant(&goal) == Some(le)
-            && let Some(int) = self.module.lookup("Int") {
+        if let Some(le) = self.module.known("iLe") && constant(&goal) == Some(le)
+            && let Some(int) = self.module.known("Int") {
             let ctx = self.domains()?;
             let state = self.state();
             let laws = state.omega.as_ref().ok_or("missing Int arithmetic")?;

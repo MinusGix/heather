@@ -23,6 +23,9 @@ mod hydration;
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
+mod names;
+pub use names::Access;
+use names::Names;
 mod nominal;
 pub use nominal::parents;
 mod solve;
@@ -34,29 +37,39 @@ use instance::Trie;
 use k1_arena::check::{CoIndDecl, Decl, IndBlock};
 use nominal::Family;
 use solve::{Arena, ExprId as E, Node::*};
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 pub use s::Span;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Eq)]
 pub struct Error {
     pub span: Span,
     pub message: String,
     resource: bool,
+    /// Text for the reader in place of `message`, naming the terms involved.
+    shown: Option<Box<str>>,
+}
+// `message` is the stable reason. The shown text depends on local names.
+impl PartialEq for Error {
+    fn eq(&self, other: &Self) -> bool {
+        (self.span, &self.message, self.resource) == (other.span, &other.message, other.resource)
+    }
 }
 impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
-        // A limit says nothing about whether the declaration is right.
-        let message = match e {
-            k::Error::Fuel => "K1 ran out of fuel checking declaration",
-            k::Error::Depth => "K1 depth limit exceeded checking declaration",
-            k::Error::Overflow => "K1 size limit exceeded checking declaration",
-            _ => message,
-        };
-        Box::new(Self { resource, ..message.into() })
+        // A limit decides nothing, so do not call the declaration rejected.
+        let shown = (resource && message.starts_with("K1 ")).then(|| {
+            let (limit, advice) = match e {
+                k::Error::Fuel => ("ran out of steps", "Prove it in smaller steps, or avoid `Refl()` on a large computation"),
+                k::Error::Depth => ("reached its nesting limit", "Split it into smaller declarations"),
+                _ => ("reached a size limit", "Split it into smaller declarations"),
+            };
+            format!("the kernel {limit} before it could decide this declaration. It may still be correct. {advice}").into()
+        });
+        Box::new(Self { resource, shown, ..message.into() })
     }
 
     fn at(mut self: Box<Self>, span: Span) -> Box<Self> {
@@ -64,6 +77,17 @@ impl Error {
         self
     }
 }
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.shown.as_deref().unwrap_or(&self.message) {
+            "fuel" | "depth" | "arena overflow" | "meta overflow" | "level overflow"
+            | "expression overflow" | "index overflow" =>
+                write!(f, "elaboration exceeded its limit ({}). Split the declaration into smaller steps", self.message),
+            message => f.write_str(message),
+        }
+    }
+}
+impl std::error::Error for Error {}
 impl From<&'static str> for Error {
     fn from(message: &'static str) -> Self {
         Self {
@@ -71,6 +95,7 @@ impl From<&'static str> for Error {
             resource: matches!(message, "fuel" | "depth" | "arena overflow" | "meta overflow"
                 | "level overflow" | "expression overflow" | "index overflow"),
             message: message.into(),
+            shown: None,
         }
     }
 }
@@ -128,40 +153,6 @@ pub enum Checked {
     Block(IndBlock),
     Coind(Box<CoIndDecl>),
 }
-// Keep common global names inline to offset the cost of retaining Def
-// roots for conversion. The length byte distinguishes all byte strings.
-#[derive(Default)]
-struct Names {
-    missing: Option<std::cell::RefCell<std::collections::BTreeSet<String>>>,
-    short: HashMap<[u8; 12], u32>,
-    long: HashMap<Box<str>, u32>,
-}
-impl Names {
-    fn inline(name: &str) -> Option<[u8; 12]> {
-        let mut key = [0; 12];
-        if name.len() >= key.len() {
-            return None;
-        }
-        key[..name.len()].copy_from_slice(name.as_bytes());
-        key[11] = name.len() as u8;
-        Some(key)
-    }
-    fn get(&self, name: &str) -> Option<&u32> {
-        let found = match Self::inline(name) {
-            Some(key) => self.short.get(&key),
-            None => self.long.get(name),
-        };
-        if found.is_none() && let Some(set) = &self.missing { set.borrow_mut().insert(name.to_owned()); }
-        found
-    }
-    fn insert(&mut self, name: &str, id: u32) {
-        match Self::inline(name) {
-            Some(key) => self.short.insert(key, id),
-            None => self.long.insert(name.into(), id),
-        };
-    }
-}
-
 #[derive(Default)]
 struct Scratch {
     arena: Arena,
@@ -208,7 +199,6 @@ pub struct Module {
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
     names: Names,
-    hidden: Vec<(String, u32)>,
     importing: bool,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
@@ -226,6 +216,8 @@ pub struct Module {
     reads: std::cell::RefCell<RegistryReads>,
     head_names: std::cell::RefCell<HashMap<u32, String>>,
     links: HashMap<String, (u32, String)>,
+    // Compare types the kernel would otherwise compare, to locate a rejection.
+    explaining: bool,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -258,7 +250,6 @@ impl Module {
             arities: HashMap::new(),
             db,
             names: Names::default(),
-            hidden: Vec::new(),
             importing: false,
             scope: String::new(),
             defaults: HashMap::new(),
@@ -276,33 +267,11 @@ impl Module {
             reads: Default::default(),
             head_names: Default::default(),
             links: HashMap::new(),
+            explaining: false,
         }
     }
 }
 impl Module {
-    /// Switch source lookup between import scopes without moving kernel slots.
-    pub fn import_scope(&mut self, visible: impl Fn(u32) -> bool) -> std::result::Result<(), Error> {
-        self.names.short.retain(|key, id| {
-            if visible(*id) { return true }
-            self.hidden.push((String::from_utf8_lossy(&key[..key[11] as usize]).into_owned(), *id));
-            false
-        });
-        self.names.long.retain(|key, id| {
-            if visible(*id) { return true }
-            self.hidden.push((key.to_string(), *id));
-            false
-        });
-        for (name, id) in std::mem::take(&mut self.hidden) {
-            if visible(id) {
-                if self.names.get(&name).is_some() { return Err("duplicate global".into()) }
-                self.names.insert(&name, id);
-            } else {
-                self.hidden.push((name, id));
-            }
-        }
-        Ok(())
-    }
-
     pub fn modifier<'a>(ast: &'a s::Ast<'_>, id: s::DeclId) -> Option<&'a str> {
         ast.syntax.iter().find_map(|item| match item {
             s::Surface::Modifier(root, name) if *root == id => Some(ast[name.kind]),
@@ -404,10 +373,10 @@ impl Module {
         accept: &mut dyn FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
         if roots.len() > 1 {
-            self.names.short.reserve(roots.len());
+            self.names.reserve(roots.len());
         }
         let mut published = Vec::new();
-        let mut expanded = std::borrow::Cow::Borrowed(ast);
+        let mut expanded = Cow::Borrowed(ast);
         for &root in roots {
             // Child items of a namespace record their own publications.
             let nested = matches!(ast[root].kind.item, Item::Namespace(..));
@@ -423,12 +392,32 @@ impl Module {
             self.expand_bounds(&mut expanded, root);
             let ast = &expanded;
             let result = self.item(ast, root, &mut emit, scratch)
-                .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e));
+                .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
+                .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             self.scope.truncate(start);
             result.map_err(|e| e.at(ast[root].span))?;
             self.derivations.pending.append(&mut published);
         }
         Ok(())
+    }
+
+    /// The kernel rejects a whole declaration. Elaborate it again, comparing
+    /// every type here, to report the expression at fault.
+    #[cold]
+    fn explain(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
+    ) -> Result<()> {
+        if rejected.message != "K1 rejected declaration" || rejected.resource || self.demand.is_some() {
+            return Err(rejected);
+        }
+        self.explaining = true;
+        let again = self.item(ast, root, accept, scratch);
+        self.explaining = false;
+        again.map_err(|found| match found.shown {
+            Some(_) => Box::new(Error { message: rejected.message, ..*found }),
+            None => rejected,
+        })
     }
 
     fn item(
@@ -504,7 +493,7 @@ impl Module {
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
         let name = if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
-        ensure(self.names.get(&name).is_none(), "duplicate global").map_err(|e| e.at(h.name.span))?;
+        self.fresh(&name).map_err(|e| e.at(h.name.span))?;
         arena.levels.bind(ast, h)?;
         let mut el = Elab {
             ast,
@@ -593,7 +582,12 @@ impl Module {
         } else {
             self.db.add_checked(cp, univ_params, decl, GAS)
         }
-            .map_err(|e| Error::kernel(e, "K1 rejected declaration").at(b.map_or(ast[t].span, |i| ast[i].span)))?;
+            .map_err(|e| {
+                let msg = if e == k::Error::Depth {
+                    "K1 depth limit exceeded checking declaration"
+                } else { "K1 rejected declaration" };
+                Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
+            })?;
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }
@@ -729,6 +723,7 @@ impl<'a> Elab<'a, '_> {
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
+            X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
             X::Group(x) => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
@@ -755,9 +750,13 @@ impl<'a> Elab<'a, '_> {
                     self.resolve()?;
                     goal = self.a.whnf(self.module, t, d)?;
                 }
-                let Id(a, x, _) = self.a.get(goal) else {
+                let Id(a, x, y) = self.a.get(goal) else {
                     return Err("expected equality".into());
                 };
+                if self.module.explaining
+                    && self.a.attempt(self.module, x, y, true).is_err_and(|e| e.message == "type mismatch") {
+                    return Err(self.unequal(t, x, y, d));
+                }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
             }
@@ -811,7 +810,7 @@ impl<'a> Elab<'a, '_> {
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
-        if body && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
+        if body && !self.module.explaining && matches!(self.a.get(t), Id(..)) && matches!(self.a.get(u), Id(..))
             && self.a.finish().is_ok()
         {
             return Ok(x);
@@ -833,7 +832,7 @@ impl<'a> Elab<'a, '_> {
         {
             self.a.attempt(self.module, carrier, expected, true)?;
         } else {
-            comparison?;
+            comparison.map_err(|e| self.mismatch(e, t, u))?;
         }
         Ok(x)
     }
@@ -927,7 +926,7 @@ impl<'a> Elab<'a, '_> {
         let d = d + 1;
         let (x, t) = match &self.ast[i].kind {
             X::By(_) => return Err("tactic needs an expected type".into()),
-            X::Hole(_) => return Err("unsolved hole".into()),
+            X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),
             X::Group(x) => return self.infer(*x, d),
             X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),
             X::Match(x, n, motive, arms) if n.is_empty() => {

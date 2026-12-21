@@ -1,0 +1,6 @@
+import std::num;
+
+// Does not check yet. `?goal` asks what is left to prove.
+theorem still_below(a, b: Nat, h: a < b): a < b + 1 {
+    ?goal
+}

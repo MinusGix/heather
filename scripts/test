@@ -51,6 +51,13 @@ if (( $# == 0 )); then
   do
     "${check[@]}" --root lib "lib/std/$entry.hthr"
   done
+  # Any two areas can be imported together, even where they share names.
+  together="$CARGO_TARGET_DIR/std_together.hthr"
+  for module in lib/std/*.hthr; do
+    module=${module##*/}
+    echo "import std::${module%.hthr};"
+  done > "$together"
+  "${check[@]}" --root lib "$together"
   "${check[@]}" --root lib lib/k1/entry.hthr
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr

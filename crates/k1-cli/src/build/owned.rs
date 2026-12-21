@@ -1,4 +1,4 @@
-use super::{HELP, Stage, check_target, publish};
+use super::{Stage, check_target, help, publish};
 use heather_k1_owned::{ALL, CompileCert, Kernel};
 use std::{collections::HashSet, fs, io};
 
@@ -25,6 +25,7 @@ struct Options<'a> {
 }
 
 fn parse<'a>(mut args: &[&'a str], verifying: bool) -> Result<Options<'a>, String> {
+    let command = if verifying { "verify-cert" } else { "build" };
     let mut opts = Options::default();
     while let [flag, rest @ ..] = args {
         let slot = match *flag {
@@ -42,11 +43,13 @@ fn parse<'a>(mut args: &[&'a str], verifying: bool) -> Result<Options<'a>, Strin
                 args = rest;
                 continue;
             }
-            _ => return Err(format!("unexpected option {flag}\n{HELP}")),
+            _ => return Err(help::hint(command, &format!("unexpected option {flag}"))),
         };
-        let [value, tail @ ..] = rest else { return Err(HELP.into()) };
+        let [value, tail @ ..] = rest else {
+            return Err(help::hint(command, &format!("missing value for {flag}")));
+        };
         if value.is_empty() || value.starts_with("--") || slot.replace(*value).is_some() {
-            return Err(format!("missing value or duplicate option {flag}\n{HELP}"));
+            return Err(help::hint(command, &format!("missing value or duplicate option {flag}")));
         }
         args = tail;
     }
@@ -88,10 +91,12 @@ fn check_existing(path: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 pub fn build(args: &[&str]) -> Result<(), String> {
-    let [name, flags @ ..] = args else { return Err(HELP.into()) };
+    let [name, flags @ ..] = args else {
+        return Err(help::hint("build", "missing kernel name"));
+    };
     let k = kernel(name)?;
     let opts = parse(flags, false)?;
-    let Some(obj) = opts.obj else { return Err(HELP.into()) };
+    let Some(obj) = opts.obj else { return Err(help::hint("build", "missing --obj")) };
     // Kernel::compile checks the generated wire with the reference replay.
     let (module, cert) = k.compile()?;
     let record = manifest(&cert);
@@ -119,7 +124,7 @@ pub fn build(args: &[&str]) -> Result<(), String> {
 pub fn verify(args: &[&str]) -> Result<(), String> {
     let opts = parse(args, true)?;
     let (Some(path), Some(obj), Some(c)) = (opts.cert, opts.obj, opts.c) else {
-        return Err(HELP.into());
+        return Err(help::hint("verify-cert", "expected --cert, --obj and --emit-c"));
     };
     let record = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let name = record.lines().nth(1).and_then(|line| line.strip_prefix("kernel="))

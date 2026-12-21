@@ -14,20 +14,28 @@ kernel and includes the K1-to-K0 checker.
 ## Try Heather
 
 Use stable Rust with the 2024 edition, GCC and the mold linker on x86-64 Linux.
+From a checkout:
 
 ```sh
 cargo build --release -p heather-k1-cli
-target/release/heather check --cache target/k1-cache --deny-axioms \
-  --root lib/std/core lib/std/core/when.hthr
-scripts/test
+target/release/heather check examples/first-steps/add.hthr
+target/release/heather check --root lib --cache target/k1-cache --deny-axioms lib/std/num.hthr
 ```
 
-Both `heather` and `heather-k1` run the same [CLI](crates/k1-cli/README.md).
-Each library has its own import root. Use `when.hthr` for [core](lib/std/core)
-and `entry.hthr` for [num](lib/std/num), [data](lib/std/data),
-[tactic](lib/std/tactic), [tactic engines](lib/std/tactic_engines) and [c0](lib/c0).
-For example, [num/entry.hthr](lib/std/num/entry.hthr) includes closed arithmetic
-checks and a proof of `mul(2, 3) == 6`.
+The first check covers a small [program and its proofs](examples/first-steps/add.hthr).
+The second covers the [numeric library](lib/std/num.hthr). It takes longer the
+first time, and `--cache` keeps the result.
+
+Continue with [Getting started](book/src/getting-started.md), which writes a
+proof, finds a mistake with `omega` and calls a Heather function from C.
+[examples/first-steps](examples/first-steps) has the files. Most other
+[examples](examples/README.md) need the previous toolchain.
+
+The library is [`lib/std`](lib/std), imported with `--root lib`. Start with
+[core](lib/std/core.hthr), [num](lib/std/num.hthr), [data](lib/std/data.hthr)
+and [tactic](lib/std/tactic.hthr). `heather --help` describes the commands and
+the [CLI guide](crates/k1-cli/README.md) has more detail. `scripts/test` runs
+the whole test suite.
 
 ## Project status
 

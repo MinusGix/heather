@@ -89,10 +89,10 @@ impl Module {
     }
 
     pub(super) fn generate(&mut self, mut req: Request, accept: &mut impl FnMut(Checked)) -> Result<()> {
-        let target = self.lookup(&req.target).ok_or("unknown derivation target")?;
+        let target = self.resolve_global(&req.target, "unknown derivation target")?;
         req.target = self.families.get(&target).ok_or("expected inductive target")?.owner.clone();
         let name = req.name();
-        ensure(self.names.get(&name).is_none(), "duplicate generated name")?;
+        self.fresh(&name)?;
         self.derivations.index();
         let &index = self.derivations.blocks.get(&target).ok_or("expected single inductive family")?;
         let d = &self.derivations.pending[index];

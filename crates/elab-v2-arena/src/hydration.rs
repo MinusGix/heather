@@ -42,7 +42,7 @@ impl Module {
     pub fn import_flat(&mut self, name: &str, decl: &k::Decl, params: &[(Mode, String)],
         deferred: bool) -> std::result::Result<(), Error>
     {
-        if self.names.get(name).is_some() { return Err("duplicate global".into()) }
+        self.fresh(name).map_err(|e| *e)?;
         let cp = self.db.checkpoint();
         let arity = match decl {
             k::Decl::Axiom { univ_params, .. } | k::Decl::Def { univ_params, .. } => *univ_params,

@@ -1,5 +1,9 @@
 # Data, records, and patterns
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 ## Inductive types
 
 ```heather

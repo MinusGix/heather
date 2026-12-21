@@ -1,5 +1,9 @@
 # Syntax index
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 This page is a compact inventory, not a formal grammar. Ellipses indicate a
 repeated list; all forms shown are implemented.
 

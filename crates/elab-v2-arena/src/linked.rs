@@ -33,14 +33,6 @@ impl Module {
         (std::mem::take(&mut self.delta), self.reads.take())
     }
 
-    pub(super) fn global_name(&self, id: u32) -> String {
-        if let Some((key, _)) = self.names.short.iter().find(|(_, v)| **v == id) {
-            return std::str::from_utf8(&key[..key[11] as usize]).unwrap().to_owned();
-        }
-        self.names.long.iter().find(|(_, v)| **v == id)
-            .map_or_else(|| format!("#{id}"), |(name, _)| name.to_string())
-    }
-
     pub(super) fn head_name(&self, head: instance::Head) -> String {
         match head {
             instance::Head::Global(id) => self.head_names.borrow_mut().entry(id)
@@ -53,7 +45,7 @@ impl Module {
 
     pub(super) fn register_entry(&mut self, ast: &s::Ast<'_>, table: s::Name, path: &[s::Name]) -> Result<()> {
         let target = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
-        let id = self.lookup(&target).ok_or("unknown register target")?;
+        let id = self.resolve_global(&target, "unknown register target")?;
         self.db.decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);
         let table = ast[table.kind].to_owned();
@@ -69,7 +61,7 @@ impl Module {
         ensure(path.len() >= 2, "expected Class::method")?;
         let (method, owner) = path.split_last().unwrap();
         let name = owner.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
-        let class = self.lookup(&name).ok_or("unknown designation class")?;
+        let class = self.resolve_global(&name, "unknown designation class")?;
         let family = self.families.get(&class).ok_or("expected class dictionary")?;
         let method = ast[method.kind];
         ensure(family.projections.iter().any(|f| f == method), "unknown designation method")?;
@@ -129,15 +121,15 @@ impl Elab<'_, '_> {
         // Rat's canonical dictionary uses rSame. Keep its operation heads
         // visible to the setoid producers, without changing the meaning of ==.
         if let Global(id, _) = self.a.get(carrier)
-            && self.module.lookup("Rat") == Some(id)
-            && self.module.lookup("rationalCommRing").is_some()
+            && self.module.known("Rat") == Some(id)
+            && self.module.known("rationalCommRing").is_some()
         {
             let name = match field {
                 "le" => "rLe", "lt" => "rLt", "neg" => "rneg", "sub" => "rsub",
                 "add" => "radd", "mul" => "rmul", "one" => "rone", "zero" => "rzero",
                 _ => return Ok(None),
             };
-            if let Some(op) = self.module.lookup(name) {
+            if let Some(op) = self.module.known(name) {
                 return self.global(op, None).map(Some);
             }
         }

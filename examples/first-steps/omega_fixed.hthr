@@ -1,0 +1,7 @@
+import std::num;
+
+// `omega` reads the hypotheses in scope. `ordered` is the one that
+// `omega_broken.hthr` was missing.
+theorem middle_is_inside(lo, hi, mid: Nat, ordered: lo <= hi, h: 2 * mid <= lo + hi): mid <= hi {
+    by omega
+}

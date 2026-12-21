@@ -294,7 +294,7 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -
 }
 
 fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
-    Box::new(Error { span, message: message.into(), resource: false })
+    Box::new(Error { span, message: message.into(), resource: false, shown: None })
 }
 
 /// Clone `ast` and rewrite recursive self-calls `f(args...)` in `body` to
@@ -696,14 +696,15 @@ impl Module {
                 .map_err(|e| e.at(p.span))?;
         }
         let name = self.qualified(ast[h.name.kind]).into_owned();
-        ensure(self.names.get(&name).is_none(), "duplicate global")
-            .map_err(|e| e.at(h.name.span))?;
+        self.fresh(&name).map_err(|e| e.at(h.name.span))?;
         let eq_name = format!("{name}_eq");
-        ensure(self.names.get(&eq_name).is_none(), "duplicate decreases equation")
-            .map_err(|e| e.at(h.name.span))?;
+        self.fresh(&eq_name).map_err(|mut e| {
+            e.message = format!("`{name}` uses `decreases`, which generates the equation `{eq_name}`, \
+                but this module already declares that name");
+            e.at(h.name.span)
+        })?;
         let step_name = format!("{name}#step");
-        ensure(self.names.get(&step_name).is_none(), "duplicate global")
-            .map_err(|e| e.at(h.name.span))?;
+        self.fresh(&step_name).map_err(|e| e.at(h.name.span))?;
 
         let fn_str = ast[h.name.kind];
         let shadowed = h.params.iter().any(|p| p.kind.name.kind == h.name.kind);
@@ -876,7 +877,7 @@ impl Module {
             Box::new(Error {
                 span: if e.span.end == 0 { ast[measure_expr].span } else { e.span },
                 message: format!("decreases measure must have type Nat: {}", e.message),
-                resource: e.resource,
+                resource: e.resource, shown: None,
             })
         })?;
         el.resolve()?;
@@ -931,11 +932,7 @@ impl Module {
             reducible: true,
         };
         let fn_id = self.tactics.as_mut().unwrap().env.add(&fn_decl, GAS)
-            .map_err(|e| Box::new(Error {
-                span: ast[body_expr].span,
-                message: format!("K1 rejected decreases wrapper definition: {e:?}"),
-                resource: matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow),
-            }))?
+            .map_err(|e| Error::kernel(e, "K1 rejected decreases wrapper definition").at(ast[body_expr].span))?
             .start;
 
         let eq_decl = (|| -> Result<_> {

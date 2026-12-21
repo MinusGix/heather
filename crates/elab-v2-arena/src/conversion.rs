@@ -11,6 +11,19 @@ impl Arena {
         }
     }
 
+    /// Instantiate an applied motive without unfolding any definition.
+    pub(super) fn beta(&mut self, x: E) -> Result<E> {
+        let mut head = self.zonk(x)?;
+        let mut args = vec![];
+        loop {
+            match self.get(head) {
+                App(f, x) => { args.push(x); head = f }
+                Lam(_, body) if !args.is_empty() => head = self.sub(body, args.pop().unwrap())?,
+                _ => { args.reverse(); return self.apply(head, &args) }
+            }
+        }
+    }
+
     // Only a saturated projection can take a corecursor step. Recursive
     // observations return another suspended corecursor at the field's indices.
     fn observe(
@@ -161,10 +174,10 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     let ast = s::parse_file("coinductive S { head: Nat, tail: S }
         fn stream -> S { corec S 0 { head => |s: Nat| s, tail => |s: Nat| Succ(s) } }");
     module.extend_with(&ast, drop)?;
-    let id = module.names.get("S").copied().unwrap();
+    let id = module.names.get("S").unwrap();
     let mut a = Arena::default();
     a.reset();
-    let stream = a.put(Global(module.names.get("stream").copied().unwrap(), 0))?;
+    let stream = a.put(Global(module.names.get("stream").unwrap(), 0))?;
     let corec = a.whnf(&module, stream, 0)?;
     let Rec(rec, ls) = a.head_args(corec).0 else { panic!() };
     assert_eq!(rec, module.families[&id].rec);

@@ -36,6 +36,18 @@ pub struct Error {
     pub found: Kind,
 }
 
+impl Error {
+    /// Name the offending text as it appears in `source`.
+    pub fn describe(&self, source: &str) -> String {
+        let found = source.get(self.span.start as usize..self.span.end as usize).unwrap_or_default();
+        match (self.expected, found.lines().next().unwrap_or_default().trim()) {
+            ("declaration", "import") => "`import` must come before every declaration".into(),
+            (expected, "") => format!("expected {expected}, found the end of the file"),
+            (expected, found) => format!("expected {expected}, found `{found}`"),
+        }
+    }
+}
+
 /// Only roots are top-level. Mutual members have their own DeclIds.
 /// Symbols borrow the input except for desugared heads, whose spans point to the corresponding source syntax.
 #[derive(Clone, Debug, Default)]

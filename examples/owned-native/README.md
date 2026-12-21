@@ -1,5 +1,8 @@
 # `owned fn` kernels, compiled to native code
 
+> **Previous toolchain.** This directory needs the tag `legacy-final-2026-12`. It does not
+> check or build with the current `heather`. See [examples](../README.md).
+
 `kernels.hthr` holds small `owned fn` kernels: a lexer's identifier scan (its
 loop test under `&&`, and again leaving by `break`), a lower-case prefix and a
 checksum by `for x in xs` over a list, in-place word adds over `u64` and `u32`

@@ -1,6 +1,6 @@
 # Numeric library in K1
 
-Check this library with `heather check --root lib --deny-axioms lib/std/num/entry.hthr`.
+Check this library with `heather check --root lib --deny-axioms lib/std/num.hthr`.
 Import `std::num::numbers` for Nat, Int and Rat. The nine numeric files
 declare 1,429 items including 1,116 theorems. They share Bool, Option, Pair, And, Or and
 Iff with core. The numeric names `nat_choose`, `nat_twice`, `nat_cong` and
@@ -36,7 +36,7 @@ registrations, constructors and generated slots are excluded. The three
 exports in numbers are checked as imports. The DivMod types have distinct
 names here. Coverage measures source correspondence only.
 
-The extra entry.hthr has 29 lines, 14 declarations and four theorems.
+The entry module (now `lib/std/num.hthr`) had 29 lines, 14 declarations and four theorems.
 Before unification the nine modules exported 1,619 globals. Tests check for axioms in the source,
 export and replayed environment, scan for proof placeholders and verify
 cached builds in both kernels. All serialized artifacts are temporary.

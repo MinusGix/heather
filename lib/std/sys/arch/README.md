@@ -3,9 +3,9 @@
 Use `--root lib` for both entry points. Run these commands from the repository root.
 
 ```sh
-cargo build --release --bin heather
-target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/arch/x86_64/entry.hthr
-target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/os/linux/entry.hthr
+cargo build --release -p heather-k1-cli
+target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/arch/x86_64.hthr
+target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/os/linux.hthr
 cargo test -p heather-k1-corpus --test std_arch_os
 ```
 
