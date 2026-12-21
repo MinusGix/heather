@@ -1,0 +1,118 @@
+#![forbid(unsafe_code)]
+
+#[path = "../../k1-modules/src/files.rs"]
+mod files;
+
+use heather_elab_v2_arena::Module;
+use heather_k1::{Decl, Kind};
+use heather_syntax_v2::{Item, parse_file};
+use std::{fs, path::Path};
+
+// Source counts include classes and instances, and exclude imports and generated globals.
+type Counts = (usize, usize, usize);
+
+fn check(package: &str, expected: Counts) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let entry = root.join(format!("std/{package}/entry.hthr"));
+    let sources =
+        files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
+    let mut module = Module::with_interning(true);
+    let mut env = heather_k1::Env::default();
+    let mut counts = (0, 0, 0);
+    let mut data = (0, 0, 0);
+    let prefix = format!("std::{package}::");
+    for file in sources {
+        let mut ast = parse_file(&file.text);
+        assert!(
+            ast.errors.is_empty(),
+            "{}: {:?}",
+            file.name,
+            ast.errors.first()
+        );
+        ast.roots.drain(..file.imports.len());
+        let owned = if file.name.starts_with(&prefix) {
+            Some(&mut counts)
+        } else if package == "algebra"
+            && matches!(
+                file.name.as_str(),
+                "std::data::fin" | "std::data::perm" | "std::data::sorting" | "std::data::vector"
+            )
+        {
+            Some(&mut data)
+        } else {
+            None
+        };
+        if let Some(counts) = owned {
+            counts.0 += 1;
+            for d in &ast.decls {
+                match &d.kind.item {
+                    Item::Theorem(..) => counts.2 += 1,
+                    Item::Fn(..)
+                    | Item::Struct(..)
+                    | Item::Inductive(..)
+                    | Item::Coinductive(..) => {}
+                    Item::Axiom(..) => panic!("axiom in {}", file.name),
+                    _ => continue,
+                }
+                counts.1 += 1;
+            }
+        }
+        // Recheck every arena declaration with the independent reference kernel.
+        let start = module.len();
+        let mut batch = Vec::new();
+        module
+            .extend_with(&ast, |d| batch.push(d))
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{}",
+                    files::diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)
+                )
+            });
+        for (index, decl) in module
+            .reference_batch(start, &batch)
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            assert!(!matches!(decl, Decl::Axiom { .. }));
+            env.add(decl, heather_k1::wire::Limits::default().fuel)
+                .unwrap_or_else(|e| panic!("{} declaration {}: {e:?}", file.name, index + 1));
+        }
+        assert_eq!(module.len(), env.len());
+    }
+    eprintln!("{package} (files, declarations, theorems) = {counts:?}");
+    assert_eq!(counts, expected);
+    if package == "algebra" {
+        assert_eq!(data, (4, 207, 153));
+    }
+    if package == "itree" {
+        let tree = module.lookup("CoITree").expect("missing CoITree");
+        assert!(matches!(env.decl(tree).unwrap().kind, Kind::CoInd));
+    }
+
+    assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
+}
+
+fn run(package: &'static str, expected: Counts) {
+    std::thread::Builder::new()
+        .stack_size(128 << 20)
+        .spawn(move || check(package, expected))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn relation() {
+    run("relation", (6, 240, 156));
+}
+
+#[test]
+fn algebra() {
+    run("algebra", (18, 790, 541));
+}
+
+#[test]
+fn itree() {
+    run("itree", (12, 621, 395));
+}
