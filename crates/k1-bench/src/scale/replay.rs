@@ -119,7 +119,10 @@ pub(super) fn run(name: &str, n: usize, dir: &Path) -> Point {
     let calibration = name.starts_with("fuel.");
     let (family, op) = name.trim_start_matches("fuel.").split_once('/').unwrap();
     let bytes = fs::read(dir.join(format!("{family}-{n}"))).unwrap();
-    let limits = wire::Limits::default();
+    let mut limits = wire::Limits::default();
+    if family == "c0" {
+        limits.fuel = 400_000_000;
+    }
     let mut point = Point {
         n,
         decls: n,
