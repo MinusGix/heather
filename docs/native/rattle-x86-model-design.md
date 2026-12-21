@@ -1,0 +1,320 @@
+# Adopting Rattle's x86 model, and what K1 needs first
+
+Status: **proposal, 2026-12-21**. Minus's direction is recorded in §1. §9 lists
+what is still to decide. Nothing here is built.
+
+Rattle is [anthropics/rattle](https://github.com/anthropics/rattle), read at
+`3237c149` (2026-12-17). Heather was measured at `d8e1bcc00`.
+
+## 1. Direction
+
+- **Replace Heather's x86-64 model with Rattle's, whole.** Do not carve out a
+  simple subset. Restricting the model and widening it later is where mistakes
+  enter, and the value of their model is the testing behind it as it stands.
+- **Limits belong to our compiler, not to the model.** The compiler may support
+  only single-threaded programs at first. The machine it is proved against is
+  still the full one.
+- **Get back the old kernel's fast natural numbers**, either as kernel methods or
+  as an extended, fast kernel.
+- **Heather stays one language.** Rattle writes programs in a Rust dialect and
+  contracts and proofs in AnTT, a separate proof assistant. In Heather, a program,
+  its specification, its proof and the compiler's own proofs are all the same
+  language ([principle 1](../../PRINCIPLES.md)). The aim is to be an order of
+  magnitude better than that split, not to fill a gap beside it. We take the
+  model as a description of the hardware, not Rattle's language design.
+- **Steady the new kernel first.** K1 is faster, smaller and assumes less, but
+  the cutover left many problems. §7 orders the work so that each step also
+  repairs K1.
+
+### What this replaces
+
+On 2026-12-10 the plan was to prove the compiler against a model generated from
+Sequent's HOL4 theories
+([issue](../../issues/isa-model-platform-assumption.md)). This proposal puts
+Rattle's model in that place, because it also covers memory ordering, paging,
+interrupts and Linux processes. The rest of that plan carries over:
+
+- **One named assumption** about the processor, which every compiler theorem
+  visibly depends on.
+- **Translation by script.** That translator turned 445 of 446 definitions into
+  Heather, and the old kernel accepted them.
+- **The Sequent model stays as an independent check**, along with its 5,143
+  recorded hardware results. The generated model agreed with 5,139 of them. The
+  other four ran out of evaluation budget. Both the model and the replay were
+  written for the old library and do not load in K1 today.
+
+## 2. What the model gives us
+
+| | Heather today | Rattle |
+| --- | --- | --- |
+| Instructions | about 125 forms, no SSE or AVX | user instructions through AVX10.2, APX and AMX, plus x87 |
+| Memory | one thread | x86-TSO, store buffers, paging, TLBs |
+| System | some Linux calls | interrupts, VMX and SVM guests, Linux 6.18 processes |
+| Decoding | our own forms | tables derived from Intel XED, with an encoder proved against the decoder |
+| Exercised by | our own compiled programs | GCC, CPython, OpenJDK, nginx, Doom and a Linux boot, by their account |
+
+An instruction is a tree of requests (`Prog` over `Req`: load, store, fence,
+choice and so on). A machine answers them one at a time. That is what lets one
+instruction definition serve a simple single-threaded proof and the full
+multiprocessor. A toy version of this tree, with a load-and-add proof, checks in
+K1.
+
+There are two copies. **Lean** is the one their runner executes and the one the
+testing covers. **AnTT** mirrors it file by file in a predicative theory with no
+axioms, which is much closer to Heather. Nothing checks that the two agree.
+
+Size of the AnTT copy, in lines:
+
+| | Definitions | Executable interpreter | Proofs |
+| --- | --- | --- | --- |
+| `x86` (the machine) | 66,250 | 1,356 | 39,006 |
+| `x86-user` (Linux processes) | 22,344 | 957 | 7,103 |
+
+### Limits to keep in view
+
+- Agreement with real chips is **tested, not proved**, on server parts only, and
+  the newest extensions were left out. The chip tests are not published. Their
+  own `CLAIM.md` says the published checks "miss most wrong results of
+  instructions".
+- It is a research preview that is not taking contributions. We should expect to
+  own our copy, and to be able to take a new upstream version if one appears (§6).
+- It says nothing about timing, caches or other side channels.
+- Code that changes itself, device memory and a few extensions are "stuck": the
+  model makes no claim past that point.
+
+## 3. Numbers in the kernel
+
+This is the main blocker. The model computes with numbers everywhere, and K1
+cannot do the arithmetic for even one byte.
+
+| Closed fact, by `Refl()` | K1 today |
+| --- | --- |
+| `100000 + 100000`, `leb(100000, 100000)`, `mul(300, 300)` | checks |
+| `mod(15, 256) == 15` | checks |
+| `mod(31, 256) == 31` | **out of fuel** |
+| `div(1000, 2) == 500` | **out of fuel** |
+| `pow(2, 16)` / `pow(2, 20)` | checks / **out of fuel** |
+| 8-bit `toNat(ofNat(7))` / `toNat(ofNat(15))` | checks / **out of fuel** |
+| the literal `2^64` | **refused**, since a literal is a `u64` |
+
+The model uses `2 ^ 64` and `2 ^ 68`, 512-bit vectors and 16,384-bit control
+blocks.
+
+### 3.1 Three separate problems
+
+A scratch build with a higher fuel limit separated them:
+
+1. **Literals stop at 64 bits.**
+2. **Arithmetic is unary.** With 300 times the fuel, `div(1000, 2)` passes but
+   takes about 3 seconds.
+3. **Fuel counts shared work again each time.** The fast kernel remembers a
+   result within one reduction, but charges its full original cost on every reuse
+   ([reduce.rs](../../crates/k1-arena/src/reduce.rs)). `mod(63, 256)` exhausts a
+   limit of 10^18 while adding no visible time to the run. Reuse is
+   also incomplete: a 24-step doubling whose answer is 0 takes about 14 seconds.
+
+Fast numbers fix 1 and 2. Problem 3 needs its own fix, or evaluating the model
+will hit it as soon as the arithmetic is fast.
+
+### 3.2 What the old kernel did, and why not to copy it
+
+The archived kernel held a number as a compact run of successors, and a machine
+word as packed bits. It then **classified functions by evaluating their step on
+unknowns**: if a fold behaved like an addition or a bit-by-bit machine, the kernel
+ran the fast version. Any definition of the right behaviour got the speed.
+
+That generality was expensive. The run, probe and bit-machine code is about 5,600
+lines, more than the whole of `k1-arena` outside its tests (about 3,100). In
+November it also accepted a proof of `False`, when one probe ran inside another
+([issue](../../issues/fold-probe-nested-probe-variable-collision.md)).
+
+Most of it existed because a word was a list of bits. If a word is a bounded
+number (§4), only number operations are needed.
+
+### 3.3 Proposal: a short list of named operations, each one checked
+
+Give the fast kernel arbitrary-size literals and native versions of a fixed list:
+
+> `+` `-` `*` `/` `%` `^`, `min`, `max`, compare, and, or, xor, shift left, shift
+> right, `log2`
+
+This is AnTT's list, and AnTT's port of the model runs on it. AnTT **trusts**
+that each native operation matches its definition, and its documentation says a
+wrong one admits a proof of falsehood. We can do better, because the kernel can
+check the match when an operation is registered:
+
+- **Operations with simple recursion** (`+`, `-`, `*`, `^`, `min`, `max`,
+  compare). The kernel checks the defining equations on *variables*, such as
+  `add(m, 0) ≡ m` and `add(m, Succ(n)) ≡ Succ(add(m, n))`. Those equations fix
+  the answer at every literal. Agda checks its built-in naturals this way.
+- **The rest** (`/`, `%`, the bitwise operations, shifts, `log2`). Registration
+  takes a Heather theorem that pins down the result, for example
+  `n == q * d + r` with `r < d`. The definition must be closed and use no axioms.
+  It then computes to some numeral, and the theorem says which.
+
+What remains trusted is the Rust big-integer code, plus the claim that closed
+axiom-free numbers compute to numerals. That second claim is **argued here and
+not proved for K1**, so it belongs in the K1 metatheory work.
+
+An operation fires only on literals and otherwise falls back to ordinary
+reduction. It must keep the existing rule that `mul(expensive, 0)` never
+evaluates `expensive` ([contract](../kernel/k1-reduction-contract.md)).
+
+### 3.4 Where it lives
+
+| Option | For | Against |
+| --- | --- | --- |
+| **A. Extend `k1-arena`, leave `k1` plain** | the small kernel stays easy to audit; no switches | plain `k1` cannot check proofs that rest on big arithmetic |
+| B. Add the operations to both | two implementations check everything | the small kernel grows by a big-integer library |
+| C. A mode switch in one kernel | least code | you can't tell which kernel you ran; already rejected |
+| D. No kernel change, prove arithmetic in the library | no new trust | every closed step of the model becomes a proof term |
+
+**Recommendation: A now, then B as a separate third checker** once the list has
+settled. `k1` stays the plain reference and the fast kernel is compared with it
+wherever `k1` can finish. This matches the
+[redesign](../kernel/minimal-core-redesign.md), which already planned compact
+numbers for the fast kernel only. Until the third checker exists, proofs that need
+big arithmetic rest on one kernel, and the check output should say so.
+
+### 3.5 Also needed in the fast kernel
+
+- **Evaluate a shared argument once.** The redesign already plans an environment
+  machine. The model binds a result once and reads it many times, for example
+  when computing flags.
+- **Charge fuel for work actually done.** Keep the full charge only where parity
+  with `k1` is being tested.
+- **Report running out of fuel as that**, naming the declaration. Today it prints
+  "K1 rejected declaration", which reads as a wrong proof.
+
+## 4. Machine words
+
+Make a word a number with a bound, as Rattle does, instead of a list of bits:
+
+```
+struct Word(n: Nat) { val: Nat, lt: Squash(leb(Succ(val), pow(2, n)) == True) }
+```
+
+This checks in K1 today. Because the bound is squashed, two words with the same
+value are equal by `Refl()`, whatever their proofs. Every width then uses the same
+few number operations.
+
+This changes `std::data::bitvec`, which is a list of bits with many bit-by-bit
+proofs. Keep that type as the *bit view*, prove that the two agree, and move the
+laws across. `bv_decide` does not exist in K1 yet and should be rebuilt against
+the new type.
+
+## 5. Language and library
+
+| The model uses | K1 today | To do |
+| --- | --- | --- |
+| request trees with dependent answers | works | |
+| about 385 data types, 295 records | plain enums, records and `deriving (DecEq)` accepted | test at this scale |
+| record update, including nested | works | |
+| registers and memory as functions in a record | works | |
+| step relations as indexed types | works | |
+| `do` blocks throughout | `let x <- e` works with a user-defined `bind` | a clear convention for which `bind` applies |
+| arithmetic laws (`omega` on about 600 proof lines) | `omega`, `ring`, `grind` pass simple goals | word-level automation |
+| two tables equal when all entries are equal | **not available**: K1 has no function extensionality | see below |
+| types that recurse through `List` | **refused** | a text scan found none in the definitions |
+| importing number, word and system modules together | **name clashes** | in the repair session |
+
+**Function equality.** The model's definitions don't need it. A few proofs do:
+`Table.ext` appears on 7 lines. State those results entry by entry, instead of
+adding a rule to K1.
+
+**Path reasoning.** AnTT is a cubical theory, but the definitions make almost no
+use of that. The proofs do, so they need rewriting and not just translating.
+
+## 6. Porting it
+
+1. **Translate the definitions from AnTT, completely.** A translator script
+   handles the bulk, since the AnTT files are regular and already spell out their
+   instances. The output is checked in as ordinary, readable Heather. Keep
+   upstream's file layout and names.
+2. **No quiet edits.** Where Heather must differ, record it in one list with the
+   reason. An unsupported construct stops the translator. It never becomes a stub.
+3. **Test against the Lean version.** Run the same bytes and starting state
+   through both and compare registers, flags, memory and stuck states, for every
+   encoding the tables list. This covers both hops, Lean to AnTT and AnTT to
+   Heather. Heather's side can run through the existing C backend, which is
+   untrusted but fine for testing.
+4. **Test against hardware as well.** Rattle's chip tests are unpublished, but
+   Sequent's 5,143 hardware observations are public, and
+   [`scripts/hol-import`](../../scripts/hol-import/README.md) replayed them
+   on the old stack. Bring that replay to K1 and point it at the ported model. The
+   generated Sequent model is a second, independently written opinion on the
+   instructions both cover.
+5. **Port the 12 published theorems after the definitions.** The most useful are
+   that the interpreter matches the machine and that the encoder and decoder
+   agree. They don't affect what the model means, so they need not hold up the
+   compiler.
+6. **Write our own program logic.** Their theorems don't say what any particular
+   instruction does. Rattle's Lean demo has a small one (183 lines) to learn from.
+   Prove once that a single thread sees its own stores in order on the full
+   machine, so compiler proofs can use a simple memory.
+7. **Record the upstream commit**, so a new upstream release becomes a re-run of
+   the translator and a review of the difference.
+
+**Licences.** Rattle is Apache-2.0 and Heather is MIT or Apache-2.0. The ported
+files stay Apache-2.0, are listed as Sequent's are, and carry Rattle's notices for
+Intel XED, Lean and Cephes in `THIRD-PARTY-NOTICES.md`. Their notice also says some facts about chips came from
+GPL sources such as Linux and Xen. Read that part before publishing.
+[The reference note](x86-64-reference-materials.md) allows a translated model once
+it has had a licence review, and needs an entry for this one.
+
+## 7. Order of work
+
+Each step has a check that says it is finished.
+
+| | Step | Done when |
+| --- | --- | --- |
+| 1 | Repair the cutover (running now) | the README and Getting Started work, and the full test suite is green on master |
+| 2 | Fast numbers, sharing and honest fuel (§3) | every row in §3's table checks, and a wrong native operation is refused at registration |
+| 3 | Words as bounded numbers (§4) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
+| 4 | Translate the whole model (§6) | all definitions check, with an empty or explained list of differences |
+| 5 | Compare with Lean and hardware | no unexplained difference |
+| 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |
+| 7 | The compiler, retargeted | `sum`, `memchr` and CRC-32 compile from a user's file to an object whose proof names its exact bytes |
+| 8 | Retire `lib/std/sys`'s x86 model and the 16 GCC-matched kernels | nothing imports them |
+
+Steps 2 and 3 are useful whatever happens with the model. The translator for step
+4 can start while they are under way, since it only reads their source. **Try one
+instruction end to end early**, such as decoding and running an `add` in the
+kernel. That tests cost, not scope: it shows whether evaluating the real
+definitions is affordable before all 88,594 lines are in.
+
+Compiler work reuses the archived design (one IR, untrusted register search, a
+proved lowering) and not its roughly 264,000 lines.
+
+## 8. Main risks
+
+- **Evaluation cost.** Fast numbers are necessary and may not be enough. By
+  Rattle's account, about 1 KB of stores reaches AnTT's own limit. Plan to prove
+  a lemma per instruction and compose those, not to run whole programs in the
+  kernel.
+- **Checking time.** 88,594 lines of definitions is far larger than anything K1
+  has loaded in one piece. Measure at the first few thousand.
+- **A faithful copy of a mistake.** Comparing with Lean cannot find an error the
+  two share. Only the hardware comparison can.
+- **More kernel change while K1 is unsettled.** Step 2 changes the fast kernel
+  only, behind the comparison with `k1`.
+
+## 9. To decide
+
+1. Fast numbers in `k1-arena` only, with a third checker later (§3.4, option A)?
+2. Checked registration of operations (§3.3), instead of trusting them as AnTT
+   does?
+3. Words as bounded numbers across the standard library (§4), or only in the
+   model?
+4. Bring over virtual machines (`Virt`, 10,454 lines) and kernel-mode code in the
+   first pass? Recommended: yes, since leaving parts out means editing the rest.
+5. Rattle's model in place of Sequent's as the one processor assumption, with
+   Sequent's kept as a check (§1)?
+
+## 10. What this rests on
+
+Measured on 2026-12-21: the results in §3, §4 and §5, from small files checked
+one at a time. Line counts leave out `Proofs` and `Exec` where the table says so.
+The feature counts come from text searches, so treat them as approximate.
+Statements about what Rattle's model runs or was tested on come from its
+documentation. We have not built Rattle, run its model, or translated any of it.
