@@ -5,19 +5,17 @@ import self::inference;
 // identity at x as base. A compound left side can also
 // match either complete endpoint of the goal.
 // The kernel checks both the transport and the final reflexivity.
-fn rewrite_family(env: ElabEnv, target, x: Expr) -> Expr {
+fn rewrite_family(env: ElabEnv, target, x: Expr) → Expr {
     match x {
         Var(i) => abstract_local(target, Var(i)),
         _ => match whnf(env.globals, 12, target) {
-            EId(a, l, r) => EId(shift(a, 1, 0),
-                choose(expr_eq(x, l), Var(0), shift(l, 1, 0)),
-                choose(expr_eq(x, r), Var(0), shift(r, 1, 0))),
+            EId(a, l, r) => EId(shift(a, 1, 0), choose(expr_eq(x, l), Var(0), shift(l, 1, 0)), choose(expr_eq(x, r), Var(0), shift(r, 1, 0))),
             _ => shift(target, 1, 0),
         },
     }
 }
-fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>,
-    target: Expr, go: TermStep) -> Option<Expr> {
+
+fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>, target: Expr, go: TermStep) → Option<Expr> {
     match steps generalizing (target) {
         Nil => goal_refl(env, Some(target)),
         Cons(a, _) with (next) => match go(s, a, None) {
@@ -35,12 +33,12 @@ fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>,
         },
     }
 }
-fn elab_rewrite(env: ElabEnv, s: LocalScope, tac: STerm,
-    goal: Option<Expr>, go: TermStep) -> Option<Expr> {
+
+fn elab_rewrite(env: ElabEnv, s: LocalScope, tac: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
     match call_spine(tac, Nil) {
         CallOf(SName(n), args) => match both(textEq(n, [114, 119]), non_empty(args)) {
-            False => None,
-            True => match goal {
+            false => None,
+            true => match goal {
                 Some(t) => rewrite_steps(env, s, args, t, go),
                 None => None,
             },

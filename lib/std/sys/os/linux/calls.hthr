@@ -21,6 +21,7 @@ inductive ReadResult {
     ReadBytes(bytes: List<BitVec(8)>),
     ReadFailed(errno: Nat),
 }
+
 inductive WriteResult {
     Wrote(count: Nat),
     WriteFailed(errno: Nat),
@@ -33,20 +34,24 @@ inductive OpenResult {
     Opened(fd: Nat),
     OpenFailed(errno: Nat),
 }
+
 inductive CloseResult {
     Closed,
     CloseFailed(errno: Nat),
 }
+
 inductive StatResult {
     Stated(st: List<BitVec(8)>),
     StatFailed(errno: Nat),
 }
+
 inductive StatTarget {
     StatPath(path: List<BitVec(8)>),
     StatFd(fd: BitVec(64)),
 }
 
 fn Errno(errno: Nat) → Sort { And<1 <= errno, errno <= 4095> }
+
 fn stat_length() → Nat { 144 }
 
 // A call. A write names the bytes it asks to send; an open or a stat of a
@@ -75,23 +80,23 @@ fn LinuxCmd_Resp<Size>(c: LinuxCmd<Size>) → Sort {
 // descriptor below 2^31; a whole `struct stat`; or an errno.
 fn LinuxCmd_Answers(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → Sort {
     match c {
-        ReadCmd(_, max) => λ (r: ReadResult) => match r {
+        ReadCmd(_, max) => λ(r: ReadResult) => match r {
             ReadBytes(bytes) => len(bytes) <= max,
             ReadFailed(errno) => Errno(errno),
         },
-        WriteCmd(_, bytes) => λ (r: WriteResult) => match r {
+        WriteCmd(_, bytes) => λ(r: WriteResult) => match r {
             Wrote(count) => count <= len(bytes),
             WriteFailed(errno) => Errno(errno),
         },
-        OpenCmd(_) => λ (r: OpenResult) => match r {
+        OpenCmd(_) => λ(r: OpenResult) => match r {
             Opened(fd) => fd < pow(2, 31),
             OpenFailed(errno) => Errno(errno),
         },
-        CloseCmd(_) => λ (r: CloseResult) => match r {
+        CloseCmd(_) => λ(r: CloseResult) => match r {
             Closed => Unit,
             CloseFailed(errno) => Errno(errno),
         },
-        StatCmd(_) => λ (r: StatResult) => match r {
+        StatCmd(_) => λ(r: StatResult) => match r {
             Stated(st) => len(st) = stat_length(),
             StatFailed(errno) => Errno(errno),
         },
@@ -105,19 +110,28 @@ fn LinuxCmd_Answers(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → Sort {
 // Keep a symbolic descriptor folded until its first bit is available.
 fn descriptor(word: BitVec(64)) → BitVec(32) {
     let tail = BitVec::take_low(31, 32, BitVec::tail_bits(word));
-    match BitVec::head_bit(word) { True => BCons(31, True, tail), False => BCons(31, False, tail) }
+    match BitVec::head_bit(word) {
+        true => BCons(31, true, tail),
+        false => BCons(31, false, tail)
+    }
 }
 
 fn WriteResult_bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult) → List<BitVec(8)> {
     match BitVec::eq_dec(descriptor(to), descriptor(fd)) {
-        Inl(_) => match r { Wrote(count) => take(bytes, count), WriteFailed(_) => Nil },
+        Inl(_) => match r {
+            Wrote(count) => take(bytes, count),
+            WriteFailed(_) => Nil
+        },
         Inr(_) => Nil,
     }
 }
 
 fn ReadResult_bytes(from, fd: BitVec(64), r: ReadResult) → List<BitVec(8)> {
     match BitVec::eq_dec(descriptor(from), descriptor(fd)) {
-        Inl(_) => match r { ReadBytes(bytes) => bytes, ReadFailed(_) => Nil },
+        Inl(_) => match r {
+            ReadBytes(bytes) => bytes,
+            ReadFailed(_) => Nil
+        },
         Inr(_) => Nil,
     }
 }
@@ -134,6 +148,7 @@ fn LinuxCmd_sent<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd_Resp(c) �
         StatCmd(_) => λ _ => Nil,
     }
 }
+
 fn LinuxCmd_received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd_Resp(c) → List<BitVec(8)> {
     match c {
         ReadCmd(from, _) => λ r => ReadResult_bytes(from, fd, r),
@@ -162,6 +177,7 @@ fn sent_to(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
         },
     }
 }
+
 fn received_from(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
         Nil => Nil,

@@ -101,23 +101,23 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
         ),
         (
             "store_copy",
-            "can_copy(coded()) == True { Refl() }",
-            "can_copy(coded()) == True { sym(True, True, Refl()) }",
+            "can_copy(coded()) == true { Refl() }",
+            "can_copy(coded()) == true { sym(true, true, Refl()) }",
         ),
         (
             "store_graph",
-            "== True { valid }",
-            "== True { sym(True, check(s, k), sym(check(s, k), True, valid)) }",
+            "== true { valid }",
+            "== true { sym(true, check(s, k), sym(check(s, k), true, valid)) }",
         ),
         (
             "support",
             "Zero => Refl(), Succ(k) with (ih) => ih",
-            "Zero => sym(True, True, Refl()), Succ(k) with (ih) => ih",
+            "Zero => sym(true, true, Refl()), Succ(k) with (ih) => ih",
         ),
         (
             "entry",
             "conflict(same(a, b), e,",
-            "conflict(same(a, b), sym(False, same(a, b), sym(same(a, b), False, e)),",
+            "conflict(same(a, b), sym(false, same(a, b), sym(same(a, b), false, e)),",
         ),
         (
             "list",
@@ -136,8 +136,8 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
         ),
         (
             "ring_buffer",
-            "ring_len(ring_new(v, c)) == 0 { Refl() }",
-            "ring_len(ring_new(v, c)) == 0 { sym(0, 0, Refl()) }",
+            "len(new(v, c)) == 0 { Refl() }",
+            "len(new(v, c)) == 0 { sym(0, 0, Refl()) }",
         ),
         (
             "slot_map",
@@ -146,8 +146,8 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
         ),
         (
             "swiss_table",
-            "swiss_len(swiss_with_log_groups(m)) == 0 { Refl() }",
-            "swiss_len(swiss_with_log_groups(m)) == 0 { sym(0, 0, Refl()) }",
+            "len(with_log_groups(m)) == 0 { Refl() }",
+            "len(with_log_groups(m)) == 0 { sym(0, 0, Refl()) }",
         ),
         (
             "fintype_card",

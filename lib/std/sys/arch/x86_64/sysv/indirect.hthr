@@ -8,42 +8,51 @@ import std::data::list::list;
 
 // Compact adapters use RDI for the cursor. Beyond four results RDI
 // itself may contain a result, so the extended adapter saves RBX.
-inductive Scatter { Compact(four: Bool), Extended(tail: Nat) }
-fn scatter_plan(outputs: Nat) -> Scatter {
-    Bool_select(Bool_or(same(outputs,3),same(outputs,4)),Compact(same(outputs,4)),Extended(sub(outputs,1)))
+inductive Scatter {
+    Compact(four: Bool),
+    Extended(tail: Nat)
 }
-fn Scatter_registers(plan: Scatter) -> List<Gpr> {
+
+fn scatter_plan(outputs: Nat) → Scatter { Bool::select(Bool::or(same(outputs, 3), same(outputs, 4)), Compact(same(outputs, 4)), Extended(sub(outputs, 1))) }
+
+fn Scatter_registers(plan: Scatter) → List<Gpr> {
     match plan {
-        Compact(four) => Bool_select(four,[Rdx,Rcx,Rsi],[Rdx,Rcx]),
-        Extended(n) => take(answer_registers(),n),
+        Compact(four) => Bool::select(four, [Rdx, Rcx, Rsi], [Rdx, Rcx]),
+        Extended(n) => take(answer_registers(), n),
     }
 }
-fn Scatter_count(plan: Scatter) -> Nat { Succ(len(Scatter_registers(plan))) }
-fn Scatter_capacity(plan: Scatter) -> Nat { mul(8,Scatter_count(plan)) }
-fn Scatter_words(plan: Scatter,g: Gprs) -> List<BitVec(64)> {
-    Cons(g.rax,scalar_regs(Scatter_registers(plan),g))
-}
-fn Scatter_bytes(plan: Scatter) -> List<BitVec(8)> {
+
+fn Scatter_count(plan: Scatter) → Nat { Succ(len(Scatter_registers(plan))) }
+
+fn Scatter_capacity(plan: Scatter) → Nat { mul(8, Scatter_count(plan)) }
+
+fn Scatter_words(plan: Scatter, g: Gprs) → List<BitVec(64)> { Cons(g.rax, scalar_regs(Scatter_registers(plan), g)) }
+
+fn Scatter_bytes(plan: Scatter) → List<BitVec(8)> {
     match plan {
-        Compact(four) => append(sret_scatter_bytes(),wide_fourth(four)),
-        Extended(n) => scatter_bytes(take(answer_registers(),n)),
+        Compact(four) => append(sret_scatter_bytes(), wide_fourth(four)),
+        Extended(n) => scatter_bytes(take(answer_registers(), n)),
     }
 }
-theorem Scatter_len(plan: Scatter,g: Gprs): len(Scatter_words(plan,g)) == Scatter_count(plan) {
-    next_eq(scalar_len(Scatter_registers(plan),g))
-}
-theorem scatter_taken(rs: List<Gpr>): (n: Nat) -> len(take(rs,n)) <= len(rs) {
+
+theorem Scatter_len(plan: Scatter, g: Gprs): len(Scatter_words(plan, g)) == Scatter_count(plan) { next_eq(scalar_len(Scatter_registers(plan), g)) }
+
+theorem scatter_taken(rs: List<Gpr>): (n: Nat) → len(take(rs, n)) <= len(rs) {
     match rs {
         Nil => λ n => le_refl(0),
-        Cons(r,t) with (ih) => λ n => match n {
+        Cons(r, t) with (ih) => λ n => match n {
             Zero => nonneg(Succ(len(t))),
-            Succ(k) => nat_lift_le(len(take(t,k)),len(t),ih(k)),
+            Succ(k) => nat_lift_le(len(take(t, k)), len(t), ih(k)),
         },
     }
 }
+
 theorem Scatter_max(plan: Scatter): Scatter_count(plan) <= 9 {
     match plan {
-        Compact(four) => match four { False => nat_lift_le(2,8,nat_lift_le(1,7,nat_lift_le(0,6,nonneg(6)))), True => nat_lift_le(3,8,nat_lift_le(2,7,nat_lift_le(1,6,nat_lift_le(0,5,nonneg(5))))) },
-        Extended(n) => nat_lift_le(len(take(answer_registers(),n)),8,scatter_taken(answer_registers(),n)),
+        Compact(four) => match four {
+            false => nat_lift_le(2, 8, nat_lift_le(1, 7, nat_lift_le(0, 6, nonneg(6)))),
+            true => nat_lift_le(3, 8, nat_lift_le(2, 7, nat_lift_le(1, 6, nat_lift_le(0, 5, nonneg(5)))))
+        },
+        Extended(n) => nat_lift_le(len(take(answer_registers(), n)), 8, scatter_taken(answer_registers(), n)),
     }
 }

@@ -31,11 +31,11 @@ fn check() {
         "functor_preserves_inverse",
         "BZ2_loop_ne_refl",
         "path_assoc",
-        "yoneda_fully_faithful",
-        "yoneda_eta",
-        "yoneda_beta",
-        "yoneda_natural_obj",
-        "yoneda_natural_functor",
+        "Yoneda::fully_faithful",
+        "Yoneda::eta",
+        "Yoneda::beta",
+        "Yoneda::natural_obj",
+        "Yoneda::natural_functor",
         "curry_adjunction",
         "product_associativity",
         "pullback_pasting",
@@ -55,9 +55,9 @@ fn check() {
         if file.name == exact || file.name.starts_with(&prefix) {
             local_files += 1;
             library::count(&ast, &mut counts);
-            for decl in &ast.decls {
-                if let Item::Theorem(header, ..) = &decl.kind.item {
-                    required.retain(|name| *name != ast[header.name.kind]);
+            for (qualified, item) in library::named_items(&ast) {
+                if matches!(item, Item::Theorem(..)) {
+                    required.retain(|name| *name != qualified);
                 }
             }
         }

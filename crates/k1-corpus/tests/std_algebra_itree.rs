@@ -116,7 +116,7 @@ fn relation() {
 
 #[test]
 fn algebra() {
-    run("algebra", (18, 790, 541));
+    run("algebra", (19, 818, 549));
 }
 
 #[test]

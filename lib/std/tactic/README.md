@@ -104,7 +104,7 @@ measured calls. False is the expected answer for the three rejection cases.
 | XOR reassociation, 4 atoms | `parity` | true | 5.233038 |
 | AND versus OR | `non_equivalent` | false | 0.149791 |
 | Validate counterexample | `witness` | true | 0.335900 |
-| Reify x XOR x = False | `reified_xor` | true | 6.971268 |
+| Reify x XOR x = false | `reified_xor` | true | 6.971268 |
 | Repeated capture, same node | `captured_twice` | true | 0.288158 |
 | Repeated capture, distinct nodes | `different_captures` | false | 0.297363 |
 | Three-clause RUP chain | `forward_chain` | true | 0.459397 |

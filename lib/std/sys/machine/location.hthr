@@ -5,8 +5,8 @@
 // represented by this type: it composes with locations through an outcome or
 // relation supplied by the partial-access layer.
 struct Location<S, A> {
-    read: S -> A,
-    write: S -> A -> S,
+    read: S → A,
+    write: S → A → S,
 }
 
 // Laws are evidence about a location rather than constructor fields. This
@@ -18,26 +18,16 @@ struct LocationLaws<S, A>(location: Location<S, A>) {
     put_put: Pi(|state: S| Pi(|first: A| Pi(|second: A| location.write(location.write(state, first), second) == location.write(state, second)))),
 }
 
-fn read_at<S, A>(location: Location<S, A>, state: S) -> A {
-    location.read(state)
-}
+fn read_at<S, A>(location: Location<S, A>, state: S) → A { location.read(state) }
 
-fn write_at<S, A>(location: Location<S, A>, state: S, value: A) -> S {
-    location.write(state, value)
-}
+fn write_at<S, A>(location: Location<S, A>, state: S, value: A) → S { location.write(state, value) }
 
 // Locations compose from an outer field to a field inside it. Composition of
 // their law records is a follow-up proof surface; the data operation itself
 // neither assumes nor fabricates those laws.
-fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) -> Location<S, B> {
-    MkLocation<S, B>(|state: S| inner.read(outer.read(state)), |state: S| |value: B| outer.write(state, inner.write(outer.read(state), value)))
-}
+fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) → Location<S, B> { MkLocation<S, B>(|state: S| inner.read(outer.read(state)), |state: S| |value: B| outer.write(state, inner.write(outer.read(state), value))) }
 
-theorem lawful_get_put<S, A>(location: Location<S, A>,
-    laws: LocationLaws<S, A>(location), state: S):
-    location.write(state, location.read(state)) == state {
-    laws.get_put(state)
-}
+theorem lawful_get_put<S, A>(location: Location<S, A>, laws: LocationLaws<S, A>(location), state: S): location.write(state, location.read(state)) == state { laws.get_put(state) }
 
 // Two locations are disjoint when writes commute and either write preserves
 // what the other reads. Overlapping bit slices therefore cannot acquire this
@@ -49,14 +39,6 @@ struct Disjoint<S, A, B>(left: Location<S, A>, right: Location<S, B>) {
     writes_commute: Pi(|state: S| Pi(|a: A| Pi(|b: B| left.write(right.write(state, b), a) == right.write(left.write(state, a), b)))),
 }
 
-theorem disjoint_read_left<S, A, B>(left: Location<S, A>, right: Location<S, B>,
-    apart: Disjoint<S, A, B>(left, right), state: S, value: B):
-    left.read(right.write(state, value)) == left.read(state) {
-    apart.left_after_right(state, value)
-}
+theorem disjoint_read_left<S, A, B>(left: Location<S, A>, right: Location<S, B>, apart: Disjoint<S, A, B>(left, right), state: S, value: B): left.read(right.write(state, value)) == left.read(state) { apart.left_after_right(state, value) }
 
-theorem disjoint_read_right<S, A, B>(left: Location<S, A>, right: Location<S, B>,
-    apart: Disjoint<S, A, B>(left, right), state: S, value: A):
-    right.read(left.write(state, value)) == right.read(state) {
-    apart.right_after_left(state, value)
-}
+theorem disjoint_read_right<S, A, B>(left: Location<S, A>, right: Location<S, B>, apart: Disjoint<S, A, B>(left, right), state: S, value: A): right.read(left.write(state, value)) == right.read(state) { apart.right_after_left(state, value) }

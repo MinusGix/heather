@@ -6,21 +6,16 @@ import std::data::list::list;
 struct String {
     chars: List<Char>,
 }
-fn string_append(s, t: String) -> String {
-    MkString(append(s.chars, t.chars))
-}
-fn string_len(s: String) -> Nat {
-    len(s.chars)
-}
-fn string_nth(s: String, i: ListIndex(string_len(s))) -> Char {
-    at_fin(s.chars, i)
-}
-fn string_take(s: String, n: Nat) -> String {
-    MkString(take(s.chars, n))
-}
-fn string_drop(s: String, n: Nat) -> String {
-    MkString(drop(s.chars, n))
-}
+
+fn string_append(s, t: String) → String { MkString(append(s.chars, t.chars)) }
+
+fn string_len(s: String) → Nat { len(s.chars) }
+
+fn string_nth(s: String, i: ListIndex(string_len(s))) → Char { at_fin(s.chars, i) }
+
+fn string_take(s: String, n: Nat) → String { MkString(take(s.chars, n)) }
+
+fn string_drop(s: String, n: Nat) → String { MkString(drop(s.chars, n)) }
 
 theorem chars_injective(s, t: String, p: s.chars == t.chars): s == t {
     match s generalizing (t, p) {
@@ -29,40 +24,31 @@ theorem chars_injective(s, t: String, p: s.chars == t.chars): s == t {
         },
     }
 }
-theorem cong_chars(s, t: String, p: s == t): s.chars == t.chars {
-    by rw(p)
-}
-theorem string_take_drop(s: String, n: Nat): string_append(string_take(s, n), string_drop(s, n)) == s {
-    chars_injective(string_append(string_take(s, n), string_drop(s, n)), s, take_append_drop(s.chars, n))
-}
-theorem string_len_append(s, t: String): string_len(string_append(s, t)) == string_len(s) + string_len(t) {
-    len_append(s.chars, t.chars)
-}
-theorem string_len_nil: string_len(MkString(Nil)) == 0 {
-    Refl()
-}
+
+theorem cong_chars(s, t: String, p: s == t): s.chars == t.chars { by rw(p) }
+
+theorem string_take_drop(s: String, n: Nat): string_append(string_take(s, n), string_drop(s, n)) == s { chars_injective(string_append(string_take(s, n), string_drop(s, n)), s, take_append_drop(s.chars, n)) }
+
+theorem string_len_append(s, t: String): string_len(string_append(s, t)) == string_len(s) + string_len(t) { len_append(s.chars, t.chars) }
+
+theorem string_len_nil: string_len(MkString(Nil)) == 0 { Refl() }
 
 // Adapt the two directions of character reflection for the list library.
-fn char_data_dec_eq -> DataDecEq<Char> {
-    MkDataDecEq::<Char>(char_eq_bit, λ a b => char_eq_bit_reflects(a, b).left, λ a b => char_eq_bit_reflects(a, b).right)
-}
-fn string_eq_bit(s, t: String) -> Bool {
-    list_eq_bit(char_data_dec_eq(), s.chars, t.chars)
-}
+fn char_data_dec_eq → DataDecEq<Char> { MkDataDecEq::<Char>(char_eq_bit, λ a b => char_eq_bit_reflects(a, b).left, λ a b => char_eq_bit_reflects(a, b).right) }
+
+fn string_eq_bit(s, t: String) → Bool { list_eq_bit(char_data_dec_eq(), s.chars, t.chars) }
+
 theorem string_eq_bit_reflects(s, t: String): Reflects(s == t, string_eq_bit(s, t)) {
     let r = list_eq_bit_reflects(char_data_dec_eq(), s.chars, t.chars);
-    MkAnd::<(string_eq_bit(s, t) == True) -> s == t, (string_eq_bit(s, t) == False) -> Not(s == t)>(
-        λ e => chars_injective(s, t, r.yes(e)), λ e h => r.no(e, cong_chars(s, t, h)))
+    MkAnd::<(string_eq_bit(s, t) == true) → s == t, (string_eq_bit(s, t) == false) → ¬(s == t)>(λ e => chars_injective(s, t, r.yes(e)), λ e h => r.no(e, cong_chars(s, t, h)))
 }
-fn string_eq_dec(s, t: String) -> Or::<s == t, Not(s == t)> {
-    dec_of_reflects::<s == t>(string_eq_bit(s, t), string_eq_bit_reflects(s, t))
-}
-inst fn string_decide(implicit s: String, implicit t: String) -> Decide::<s == t> {
-    MkDecide(string_eq_dec(s, t), string_eq_bit(s, t), string_eq_bit_reflects(s, t))
-}
-inst fn string_dec_eq() -> DecEq<String> {
-    MkDecEq(string_eq_dec, string_eq_bit, string_eq_bit_reflects)
-}
+
+fn string_eq_dec(s, t: String) → Or::<s == t, ¬(s == t)> { dec_of_reflects::<s == t>(string_eq_bit(s, t), string_eq_bit_reflects(s, t)) }
+
+inst fn string_decide(implicit s: String, implicit t: String) → Decide::<s == t> { MkDecide(string_eq_dec(s, t), string_eq_bit(s, t), string_eq_bit_reflects(s, t)) }
+
+inst fn string_dec_eq() → DecEq<String> { MkDecEq(string_eq_dec, string_eq_bit, string_eq_bit_reflects) }
+
 class StringLiteral<A> {
-    ofString: String -> A,
+    ofString: String → A,
 }

@@ -1,63 +1,131 @@
 import self::simp_laws;
 
 // Snapshot handles, global IDs and interned names occupy separate host tables.
-struct SimpType { id: Nat, name: Nat }
-inductive EngineHead {
-    HEq(l: Nat, r: Nat), EngineHGlobal(g: Nat, name: Nat, args: List<Nat>),
-    HLocal(args: List<Nat>), HField(obj: Nat, args: List<Nat>),
-    HCtor(fields: List<Nat>), EngineHPi(dom: Nat), HLam, HMatch(scrut: Nat), EngineHOther
+struct SimpType {
+    id: Nat,
+    name: Nat
 }
-struct Arms { args: List<Nat>, bodies: List<Nat> }
-inductive Reason { Named, DefaultOf(name: Nat) }
-struct SimpChoice { set: SimpSet, why: Reason }
-inductive EngineNote { Tried(name: Nat, why: Reason), NoDefaults(enabled: Bool) }
+
+inductive EngineHead {
+    HEq(l: Nat, r: Nat),
+    EngineHGlobal(g: Nat, name: Nat, args: List<Nat>),
+    HLocal(args: List<Nat>),
+    HField(obj: Nat, args: List<Nat>),
+    HCtor(fields: List<Nat>),
+    EngineHPi(dom: Nat),
+    HLam,
+    HMatch(scrut: Nat),
+    EngineHOther
+}
+
+struct Arms {
+    args: List<Nat>,
+    bodies: List<Nat>
+}
+
+inductive Reason {
+    Named,
+    DefaultOf(name: Nat)
+}
+
+struct SimpChoice {
+    set: SimpSet,
+    why: Reason
+}
+
+inductive EngineNote {
+    Tried(name: Nat, why: Reason),
+    NoDefaults(enabled: Bool)
+}
+
 inductive EngineReply<A> {
-    EngineAccepted(value: A), EngineRefused(why: Nat, notes: List<EngineNote>),
+    EngineAccepted(value: A),
+    EngineRefused(why: Nat, notes: List<EngineNote>),
     Unresolved(setName: Nat, law: Nat, reason: Nat)
 }
+
 struct Host {
-    infer: Nat -> Option<Nat>, view: Nat -> EngineHead,
-    openBody: Nat -> Option<Nat>, arms: Nat -> Option<Arms>,
-    lookup: Nat -> Option<Nat>, resolve: Nat -> EngineReply<Nat>,
-    simplify: List<Nat> -> Nat -> EngineReply<Nat>, check: List<Nat> -> EngineReply<Nat>
+    infer: Nat → Option<Nat>,
+    view: Nat → EngineHead,
+    openBody: Nat → Option<Nat>,
+    arms: Nat → Option<Arms>,
+    lookup: Nat → Option<Nat>,
+    resolve: Nat → EngineReply<Nat>,
+    simplify: List<Nat> → Nat → EngineReply<Nat>,
+    check: List<Nat> → EngineReply<Nat>
 }
-fn simp_same_name(a, b: Nat) -> Bool { same(a, b) }
-fn simp_has(ts: List<SimpType>, t: SimpType) -> Bool {
+
+fn simp_same_name(a, b: Nat) → Bool { same(a, b) }
+
+fn simp_has(ts: List<SimpType>, t: SimpType) → Bool {
     match ts {
-        Nil => False,
+        Nil => false,
         Cons(u, rest) with (ih) => either(both(same(u.id, t.id), simp_same_name(u.name, t.name)), ih)
     }
 }
-fn simp_add(ts: List<SimpType>, t: Option<SimpType>) -> List<SimpType> {
-    match t { None => ts, Some(u) => choose(simp_has(ts, u), ts, Cons(u, ts)) }
+
+fn simp_add(ts: List<SimpType>, t: Option<SimpType>) → List<SimpType> {
+    match t {
+        None => ts,
+        Some(u) => choose(simp_has(ts, u), ts, Cons(u, ts))
+    }
 }
-fn simp_type_of(h: Host, i: Nat) -> Option<SimpType> {
+
+fn simp_type_of(h: Host, i: Nat) → Option<SimpType> {
     match h.infer(i) {
         None => None,
         Some(t) => match h.view(t) {
             EngineHGlobal(g, n, args) => Some(MkSimpType(g, n)),
-            HEq(_, _) => None, HLocal(_) => None, HField(_, _) => None,
-            HCtor(_) => None, EngineHPi(_) => None, HLam => None, HMatch(_) => None, EngineHOther => None
+            HEq(_, _) => None,
+            HLocal(_) => None,
+            HField(_, _) => None,
+            HCtor(_) => None,
+            EngineHPi(_) => None,
+            HLam => None,
+            HMatch(_) => None,
+            EngineHOther => None
         }
     }
 }
-fn simp_children(v: EngineHead) -> List<Nat> {
+
+fn simp_children(v: EngineHead) → List<Nat> {
     match v {
-        HEq(l, r) => [l, r], EngineHGlobal(_, _, args) => args, HLocal(args) => args,
-        HField(x, args) => Cons(x, args), HCtor(fs) => fs,
-        EngineHPi(_) => Nil, HLam => Nil, HMatch(_) => Nil, EngineHOther => Nil
+        HEq(l, r) => [l, r],
+        EngineHGlobal(_, _, args) => args,
+        HLocal(args) => args,
+        HField(x, args) => Cons(x, args),
+        HCtor(fs) => fs,
+        EngineHPi(_) => Nil,
+        HLam => Nil,
+        HMatch(_) => Nil,
+        EngineHOther => Nil
     }
 }
-fn simp_below(h: Host, i: Nat, v: EngineHead) -> List<Nat> {
+
+fn simp_below(h: Host, i: Nat, v: EngineHead) → List<Nat> {
     match v {
-        EngineHPi(d) => match h.openBody(i) { None => [d], Some(b) => [d, b] },
-        HLam => match h.openBody(i) { None => Nil, Some(b) => [b] },
-        HMatch(s) => match h.arms(i) { None => [s], Some(a) => Cons(s, engine_append(a.args, a.bodies)) },
-        HEq(_, _) => Nil, EngineHGlobal(_, _, _) => Nil, HLocal(_) => Nil, HField(_, _) => Nil,
-        HCtor(_) => Nil, EngineHOther => Nil
+        EngineHPi(d) => match h.openBody(i) {
+            None => [d],
+            Some(b) => [d, b]
+        },
+        HLam => match h.openBody(i) {
+            None => Nil,
+            Some(b) => [b]
+        },
+        HMatch(s) => match h.arms(i) {
+            None => [s],
+            Some(a) => Cons(s, engine_append(a.args, a.bodies))
+        },
+        HEq(_, _) => Nil,
+        EngineHGlobal(_, _, _) => Nil,
+        HLocal(_) => Nil,
+        HField(_, _) => Nil,
+        HCtor(_) => Nil,
+        EngineHOther => Nil
     }
 }
-fn simp_types(h: Host, fuel: Nat, todo: List<Nat>, seen: List<SimpType>) -> List<SimpType> {
+
+fn simp_types(h: Host, fuel: Nat, todo: List<Nat>, seen: List<SimpType>) → List<SimpType> {
     match fuel generalizing (todo, seen) {
         Zero => seen,
         Succ(f) with (ih) => match todo {
@@ -68,50 +136,65 @@ fn simp_types(h: Host, fuel: Nat, todo: List<Nat>, seen: List<SimpType>) -> List
                 let front := engine_append(simp_children(v), engine_append(below, rest));
                 let next := match v {
                     HMatch(_) => engine_append(rest, below),
-                    HEq(_, _) => front, EngineHGlobal(_, _, _) => front, HLocal(_) => front,
-                    HField(_, _) => front, HCtor(_) => front, EngineHPi(_) => front,
-                    HLam => front, EngineHOther => front
+                    HEq(_, _) => front,
+                    EngineHGlobal(_, _, _) => front,
+                    HLocal(_) => front,
+                    HField(_, _) => front,
+                    HCtor(_) => front,
+                    EngineHPi(_) => front,
+                    HLam => front,
+                    EngineHOther => front
                 };
                 ih(next, simp_add(seen, simp_type_of(h, i)))
             }
         }
     }
 }
-fn simp_met(key: Nat, g: Option<Nat>, types: List<SimpType>) -> Option<Nat> {
+
+fn simp_met(key: Nat, g: Option<Nat>, types: List<SimpType>) → Option<Nat> {
     match types {
         Nil => None,
         Cons(t, rest) with (ih) => {
-            let hit := match g { Some(r) => same(r, t.id), None => False };
+            let hit := match g {
+                Some(r) => same(r, t.id),
+                None => false
+            };
             choose(either(hit, simp_same_name(key, t.name)), Some(t.name), ih)
         }
     }
 }
-fn simp_default_at(h: Host, keys: List<Nat>, types: List<SimpType>) -> Option<Nat> {
+
+fn simp_default_at(h: Host, keys: List<Nat>, types: List<SimpType>) → Option<Nat> {
     match keys {
         Nil => None,
         Cons(k, rest) with (ih) => match simp_met(k, h.lookup(k), types) {
-            None => ih, Some(n) => Some(n)
+            None => ih,
+            Some(n) => Some(n)
         }
     }
 }
-fn simp_pick(h: Host, entries: List<SimpSet>, types: List<SimpType>) -> List<SimpChoice> {
+
+fn simp_pick(h: Host, entries: List<SimpSet>, types: List<SimpType>) → List<SimpChoice> {
     match entries {
         Nil => Nil,
         Cons(s, rest) with (ih) => match simp_default_at(h, s.default_for, types) {
-            None => ih, Some(n) => Cons(MkSimpChoice(s, DefaultOf(n)), ih)
+            None => ih,
+            Some(n) => Cons(MkSimpChoice(s, DefaultOf(n)), ih)
         }
     }
 }
-fn simp_named(sets: List<SimpSet>) -> List<SimpChoice> {
-    map(sets, |s: SimpSet| MkSimpChoice(s, Named))
-}
-fn prepend_laws(xs: List<Nat>, tailReply: EngineReply<List<Nat>>) -> EngineReply<List<Nat>> {
+
+fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { map(sets, |s: SimpSet| MkSimpChoice(s, Named)) }
+
+fn prepend_laws(xs: List<Nat>, tailReply: EngineReply<List<Nat>>) → EngineReply<List<Nat>> {
     match tailReply {
         EngineAccepted(ys) => EngineAccepted(engine_append(xs, ys)),
-        EngineRefused(w, ns) => EngineRefused(w, ns), Unresolved(s, l, w) => Unresolved(s, l, w)
+        EngineRefused(w, ns) => EngineRefused(w, ns),
+        Unresolved(s, l, w) => Unresolved(s, l, w)
     }
 }
-fn simp_resolve(h: Host, setName: Nat, laws: List<Nat>) -> EngineReply<List<Nat>> {
+
+fn simp_resolve(h: Host, setName: Nat, laws: List<Nat>) → EngineReply<List<Nat>> {
     match laws {
         Nil => EngineAccepted(Nil),
         Cons(l, rest) with (ih) => match h.resolve(l) {
@@ -121,70 +204,69 @@ fn simp_resolve(h: Host, setName: Nat, laws: List<Nat>) -> EngineReply<List<Nat>
         }
     }
 }
-fn simp_laws_of(h: Host, chosen: List<SimpChoice>) -> EngineReply<List<Nat>> {
+
+fn simp_laws_of(h: Host, chosen: List<SimpChoice>) → EngineReply<List<Nat>> {
     match chosen {
         Nil => EngineAccepted(Nil),
         Cons(c, rest) with (ih) => match simp_resolve(h, c.set.name, c.set.laws) {
             EngineAccepted(xs) => prepend_laws(xs, ih),
-            EngineRefused(w, ns) => EngineRefused(w, ns), Unresolved(s, l, w) => Unresolved(s, l, w)
-        }
-    }
-}
-fn simp_notes(chosen: List<SimpChoice>) -> List<EngineNote> {
-    map(chosen, |c: SimpChoice| Tried(c.set.name, c.why))
-}
-fn run_laws(h: Host, chosen: List<SimpChoice>, run: List<Nat> -> EngineReply<Nat>, notes: List<EngineNote>) -> EngineReply<Nat> {
-    match simp_laws_of(h, chosen) {
-        EngineRefused(w, ns) => EngineRefused(w, ns), Unresolved(s, l, w) => Unresolved(s, l, w),
-        EngineAccepted(ls) => match run(ls) {
-            EngineAccepted(p) => EngineAccepted(p), EngineRefused(w, ns) => EngineRefused(w, notes),
+            EngineRefused(w, ns) => EngineRefused(w, ns),
             Unresolved(s, l, w) => Unresolved(s, l, w)
         }
     }
 }
-fn simp_with(h: Host, target: Nat, sets: List<SimpSet>, extra: List<Nat>, defaults: Bool, entries: List<SimpSet>) -> EngineReply<Nat> {
+
+fn simp_notes(chosen: List<SimpChoice>) → List<EngineNote> { map(chosen, |c: SimpChoice| Tried(c.set.name, c.why)) }
+
+fn run_laws(h: Host, chosen: List<SimpChoice>, run: List<Nat> → EngineReply<Nat>, notes: List<EngineNote>) → EngineReply<Nat> {
+    match simp_laws_of(h, chosen) {
+        EngineRefused(w, ns) => EngineRefused(w, ns),
+        Unresolved(s, l, w) => Unresolved(s, l, w),
+        EngineAccepted(ls) => match run(ls) {
+            EngineAccepted(p) => EngineAccepted(p),
+            EngineRefused(w, ns) => EngineRefused(w, notes),
+            Unresolved(s, l, w) => Unresolved(s, l, w)
+        }
+    }
+}
+
+fn simp_with(h: Host, target: Nat, sets: List<SimpSet>, extra: List<Nat>, defaults: Bool, entries: List<SimpSet>) → EngineReply<Nat> {
     let picked := choose(defaults, simp_pick(h, entries, simp_types(h, 256, [target], Nil)), Nil);
     let chosen := engine_append(simp_named(sets), picked);
-    let notes := match chosen { Nil => [NoDefaults(defaults)], Cons(_, _) => simp_notes(chosen) };
+    let notes := match chosen {
+        Nil => [NoDefaults(defaults)],
+        Cons(_, _) => simp_notes(chosen)
+    };
     run_laws(h, chosen, |ls: List<Nat>| h.simplify(engine_append(extra, ls), target), notes)
 }
-fn simp(h: Host, target: Nat, extra: List<Nat>, defaults: Bool, entries: List<SimpSet>) -> EngineReply<Nat> {
-    simp_with(h, target, Nil, extra, defaults, entries)
-}
-fn simp_check(h: Host, sets: List<SimpSet>) -> EngineReply<Nat> {
-    run_laws(h, simp_named(sets), h.check, simp_notes(simp_named(sets)))
-}
-theorem disabled_types(h: Host, todo: List<Nat>, seen: List<SimpType>):
-    simp_types(h, 0, todo, seen) == seen = Refl();
+
+fn simp(h: Host, target: Nat, extra: List<Nat>, defaults: Bool, entries: List<SimpSet>) → EngineReply<Nat> { simp_with(h, target, Nil, extra, defaults, entries) }
+
+fn simp_check(h: Host, sets: List<SimpSet>) → EngineReply<Nat> { run_laws(h, simp_named(sets), h.check, simp_notes(simp_named(sets))) }
+
+theorem disabled_types(h: Host, todo: List<Nat>, seen: List<SimpType>): simp_types(h, 0, todo, seen) == seen = Refl();
 
 // In a resolved registry, handles may be renumbered arbitrarily. The
 // checker owns termination and joinability. These theorems specify its
 // exact input and show that the adapter preserves its verdict and proof.
-fn checkedHost(h: Host,handle: Nat → Nat) → Host {
-    MkHost(h.infer,h.view,h.openBody,h.arms,h.lookup,|i: Nat| EngineAccepted(handle(i)),h.simplify,h.check)
-}
-fn checkReply(reply: EngineReply<Nat>,sets: List<Nat>) → EngineReply<Nat> {
+fn checkedHost(h: Host, handle: Nat → Nat) → Host { MkHost(h.infer, h.view, h.openBody, h.arms, h.lookup, |i: Nat| EngineAccepted(handle(i)), h.simplify, h.check) }
+
+fn checkReply(reply: EngineReply<Nat>, sets: List<Nat>) → EngineReply<Nat> {
     match reply {
         EngineAccepted(p) => EngineAccepted(p),
-        EngineRefused(w,ns) => EngineRefused(w,map(sets,|i: Nat| Tried(i,Named))),
-        Unresolved(s,k,w) => Unresolved(s,k,w),
+        EngineRefused(w, ns) => EngineRefused(w, map(sets, |i: Nat| Tried(i, Named))),
+        Unresolved(s, k, w) => Unresolved(s, k, w),
     }
 }
-theorem simp_nat_arith_checked(h: Host,handle: Nat → Nat):
-    simp_check(checkedHost(h,handle),[simp_nat_arith()]) ==
-    checkReply(h.check(map(engine_count_from(10,7),handle)),[4]) { Refl() }
-theorem simp_list_shape_checked(h: Host,handle: Nat → Nat):
-    simp_check(checkedHost(h,handle),[simp_list_shape()]) ==
-    checkReply(h.check(map(engine_count_from(17,9),handle)),[5]) { Refl() }
-theorem simp_core_defaults_checked(h: Host,handle: Nat → Nat):
-    simp_check(checkedHost(h,handle),[simp_nat_arith(),simp_list_shape()]) ==
-    checkReply(h.check(map(engine_count_from(10,16),handle)),[4, 5]) { Refl() }
-theorem simp_list_windows_checked(h: Host,handle: Nat → Nat):
-    simp_check(checkedHost(h,handle),[simp_nat_arith(),simp_list_shape(),simp_list_windows()]) ==
-    checkReply(h.check(map(engine_count_from(10,26),handle)),[4, 5, 6]) { Refl() }
-theorem simp_vector_entries_checked(h: Host,handle: Nat → Nat):
-    simp_check(checkedHost(h,handle),[simp_list_shape(),simp_list_windows(),simp_vector_entries()]) ==
-    checkReply(h.check(map(engine_count_from(17,22),handle)),[5, 6, 7]) { Refl() }
-theorem simp_bitvec_nat_checked(h: Host,handle: Nat → Nat):
-    simp_check(checkedHost(h,handle),[simp_nat_arith(),simp_bitvec_nat()]) ==
-    checkReply(h.check(map(engine_append(engine_count_from(10,7),engine_count_from(39,6)),handle)),[4, 8]) { Refl() }
+
+theorem simp_nat_arith_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith()]) == checkReply(h.check(map(engine_count_from(10, 7), handle)), [4]) { Refl() }
+
+theorem simp_list_shape_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_list_shape()]) == checkReply(h.check(map(engine_count_from(17, 9), handle)), [5]) { Refl() }
+
+theorem simp_core_defaults_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape()]) == checkReply(h.check(map(engine_count_from(10, 16), handle)), [4, 5]) { Refl() }
+
+theorem simp_list_windows_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_list_shape(), simp_list_windows()]) == checkReply(h.check(map(engine_count_from(10, 26), handle)), [4, 5, 6]) { Refl() }
+
+theorem simp_vector_entries_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_list_shape(), simp_list_windows(), simp_vector_entries()]) == checkReply(h.check(map(engine_count_from(17, 22), handle)), [5, 6, 7]) { Refl() }
+
+theorem simp_bitvec_nat_checked(h: Host, handle: Nat → Nat): simp_check(checkedHost(h, handle), [simp_nat_arith(), simp_bitvec_nat()]) == checkReply(h.check(map(engine_append(engine_count_from(10, 7), engine_count_from(39, 6)), handle)), [4, 8]) { Refl() }

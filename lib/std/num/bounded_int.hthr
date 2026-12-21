@@ -1,97 +1,90 @@
 import self::int;
 import self::bounded;
 
-struct ToInt<C> { to_int: C -> Int }
-fn id_int(x: Int) -> Int { x }
-struct SubInt<C>(f: C -> Int, F: Int -> Sort) {
+struct ToInt<C> {
+    to_int: C → Int
+}
+
+fn id_int(x: Int) → Int { x }
+
+struct SubInt<C>(f: C → Int, F: Int → Sort) {
     repr: SubRepr<C, Int>(f, F),
     origin: F(OfNat(0)),
-    between: Pi(|a, x, b: Int| iLe(a, x) -> iLe(x, b) -> F(a) -> F(b) -> F(x)),
+    between: Pi(|a, x, b: Int| iLe(a, x) → iLe(x, b) → F(a) → F(b) → F(x)),
 }
-fn as_sub_repr_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)) -> SubRepr<C, Int>(f, F) { d.repr }
-fn fits_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F), x: Int) -> Sort { F(x) }
-fn from_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F), x: Int, ok: Squash(F(x))) -> C {
-    d.repr.of_model(x, ok)
-}
-fn zero_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)) -> C {
-    from_int(f, F, d, OfNat(0), MkSquash(d.origin))
-}
-theorem to_int_zero<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)): f(zero_int(f, F, d)) == OfNat(0) =
-    d.repr.section(OfNat(0), MkSquash(d.origin));
-theorem of_int_to_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F), x: C, ok: Squash(F(f(x)))):
-    from_int(f, F, d, f(x), ok) == x = of_model_to_model(f, F, d.repr, x, ok);
+
+fn as_sub_repr_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F)) → SubRepr<C, Int>(f, F) { d.repr }
+
+fn fits_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F), x: Int) → Sort { F(x) }
+
+fn from_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F), x: Int, ok: Squash(F(x))) → C { d.repr.of_model(x, ok) }
+
+fn zero_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F)) → C { from_int(f, F, d, OfNat(0), MkSquash(d.origin)) }
+
+theorem to_int_zero<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F)): f(zero_int(f, F, d)) == OfNat(0) = d.repr.section(OfNat(0), MkSquash(d.origin));
+
+theorem of_int_to_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F), x: C, ok: Squash(F(f(x)))): from_int(f, F, d, f(x), ok) == x = of_model_to_model(f, F, d.repr, x, ok);
 
 // Operations carry a proof of agreement with the model.
-struct IntArith<C>(f: C -> Int, F: Int -> Sort) {
+struct IntArith<C>(f: C → Int, F: Int → Sort) {
     base: SubInt<C>(f, F),
-    add_fit: Pi(|a, b: C| Squash(F(iadd(f(a), f(b)))) -> C),
+    add_fit: Pi(|a, b: C| Squash(F(iadd(f(a), f(b)))) → C),
     add_law: Pi(|a, b: C| Pi(|h: Squash(F(iadd(f(a), f(b))))| f(add_fit(a, b, h)) == iadd(f(a), f(b)))),
-    sub_fit: Pi(|a, b: C| Squash(F(isub(f(a), f(b)))) -> C),
+    sub_fit: Pi(|a, b: C| Squash(F(isub(f(a), f(b)))) → C),
     sub_law: Pi(|a, b: C| Pi(|h: Squash(F(isub(f(a), f(b))))| f(sub_fit(a, b, h)) == isub(f(a), f(b)))),
-    mul_fit: Pi(|a, b: C| Squash(F(imul(f(a), f(b)))) -> C),
+    mul_fit: Pi(|a, b: C| Squash(F(imul(f(a), f(b)))) → C),
     mul_law: Pi(|a, b: C| Pi(|h: Squash(F(imul(f(a), f(b))))| f(mul_fit(a, b, h)) == imul(f(a), f(b)))),
 }
-theorem eq_iff_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C):
-    Iff::<a == b, f(a) == f(b)> = eq_iff_model(f, F, d.base.repr, a, b);
+
+theorem eq_iff_int<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C): Iff::<a == b, f(a) == f(b)> = eq_iff_model(f, F, d.base.repr, a, b);
 
 // Order on the carrier is pulled back along the injection.
-fn carrier_le_int<C>(f: C -> Int, a, b: C) -> Sort { iLe(f(a), f(b)) }
-theorem le_iff_int_le<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C):
-    Iff::<carrier_le_int(f, a, b), iLe(f(a), f(b))> =
-    MkIff(|h: carrier_le_int(f, a, b)| h, |h: iLe(f(a), f(b))| h);
-fn lt_bit_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C) -> Bool { ileb(isucc(f(a)), f(b)) }
-fn add_checked_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C,
-    h: Squash(F(iadd(f(a), f(b))))) -> C { d.add_fit(a, b, h) }
-fn sub_checked_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C,
-    h: Squash(F(isub(f(a), f(b))))) -> C { d.sub_fit(a, b, h) }
-fn mul_checked_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C,
-    h: Squash(F(imul(f(a), f(b))))) -> C { d.mul_fit(a, b, h) }
+fn carrier_le_int<C>(f: C → Int, a, b: C) → Sort { iLe(f(a), f(b)) }
 
-fn all_int(x: Int) -> Sort { Unit }
-fn model_int() -> SubInt<Int>(id_int, all_int) {
-    MkSubInt(MkSubRepr(|x: Int| Triv, |x: Int, h: Squash(all_int(x))| x,
-        |x: Int, h: Squash(all_int(x))| Refl(x), |a, b: Int, e: a == b| e),
-        Triv, |a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p, q: Unit| Triv)
-}
-fn arithmetic_int() -> IntArith<Int>(id_int, all_int) {
-    MkIntArith(model_int(),
-        |a, b: Int, h: Squash(Unit)| iadd(a, b),
-        |a, b: Int, h: Squash(Unit)| Refl(iadd(a, b)),
-        |a, b: Int, h: Squash(Unit)| isub(a, b),
-        |a, b: Int, h: Squash(Unit)| Refl(isub(a, b)),
-        |a, b: Int, h: Squash(Unit)| imul(a, b),
-        |a, b: Int, h: Squash(Unit)| Refl(imul(a, b)))
-}
+theorem le_iff_int_le<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C): Iff::<carrier_le_int(f, a, b), iLe(f(a), f(b))> = MkIff(|h: carrier_le_int(f, a, b)| h, |h: iLe(f(a), f(b))| h);
 
-theorem to_int_from_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F),
-    z: Int, h: Squash(F(z))): f(from_int(f, F, d, z, h)) == z = d.repr.section(z, h);
-theorem fits_convex<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F),
-    a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p: F(a), q: F(b)): F(x) =
-    d.between(a, x, b, l, u, p, q);
+fn lt_bit_int<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C) → Bool { ileb(isucc(f(a)), f(b)) }
 
-struct SignedArith<C>(f: C -> Int, F: Int -> Sort) {
+fn add_checked_int<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C, h: Squash(F(iadd(f(a), f(b))))) → C { d.add_fit(a, b, h) }
+
+fn sub_checked_int<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C, h: Squash(F(isub(f(a), f(b))))) → C { d.sub_fit(a, b, h) }
+
+fn mul_checked_int<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C, h: Squash(F(imul(f(a), f(b))))) → C { d.mul_fit(a, b, h) }
+
+fn all_int(x: Int) → Sort { Unit }
+
+fn model_int() → SubInt<Int>(id_int, all_int) { MkSubInt(MkSubRepr(|x: Int| Triv, |x: Int, h: Squash(all_int(x))| x, |x: Int, h: Squash(all_int(x))| Refl(x), |a, b: Int, e: a == b| e), Triv, |a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p, q: Unit| Triv) }
+
+fn arithmetic_int() → IntArith<Int>(id_int, all_int) { MkIntArith(model_int(), |a, b: Int, h: Squash(Unit)| iadd(a, b), |a, b: Int, h: Squash(Unit)| Refl(iadd(a, b)), |a, b: Int, h: Squash(Unit)| isub(a, b), |a, b: Int, h: Squash(Unit)| Refl(isub(a, b)), |a, b: Int, h: Squash(Unit)| imul(a, b), |a, b: Int, h: Squash(Unit)| Refl(imul(a, b))) }
+
+theorem to_int_from_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F), z: Int, h: Squash(F(z))): f(from_int(f, F, d, z, h)) == z = d.repr.section(z, h);
+
+theorem fits_convex<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F), a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p: F(a), q: F(b)): F(x) = d.between(a, x, b, l, u, p, q);
+
+struct SignedArith<C>(f: C → Int, F: Int → Sort) {
     arith: IntArith<C>(f, F),
-    negate: Pi(|a: C| Squash(F(int_neg(f(a)))) -> C),
+    negate: Pi(|a: C| Squash(F(int_neg(f(a)))) → C),
     law: Pi(|a: C| Pi(|h: Squash(F(int_neg(f(a))))| f(negate(a, h)) == int_neg(f(a)))),
 }
-fn neg_checked<C>(f: C -> Int, F: Int -> Sort, d: SignedArith<C>(f, F),
-    x: C, h: Squash(F(int_neg(f(x))))) -> C { d.negate(x, h) }
 
-theorem lt_reflects_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C):
-    NatReflects::<iLt(f(a), f(b))>(lt_bit_int(f, F, d, a, b)) = ileb_reflects(isucc(f(a)), f(b));
+fn neg_checked<C>(f: C → Int, F: Int → Sort, d: SignedArith<C>(f, F), x: C, h: Squash(F(int_neg(f(x))))) → C { d.negate(x, h) }
+
+theorem lt_reflects_int<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), a, b: C): NatReflects::<iLt(f(a), f(b))>(lt_bit_int(f, F, d, a, b)) = ileb_reflects(isucc(f(a)), f(b));
 
 // Value representations. Width and cardinality remain explicit indices.
-fn bitvec_unsigned(w: Nat, x: Word(w)) -> Int { OfNat(x.value) }
-fn fin_val(n: Nat, x: Fin(n)) -> Int { OfNat(x.value) }
-theorem nat_toNat_lt(z: Int, b: Nat): iLe(OfNat(0), z) -> iLt(z, OfNat(b)) -> toNat(z) < b {
+fn bitvec_unsigned(w: Nat, x: Word(w)) → Int { OfNat(x.value) }
+
+fn fin_val(n: Nat, x: Fin(n)) → Int { OfNat(x.value) }
+
+theorem nat_toNat_lt(z: Int, b: Nat): iLe(OfNat(0), z) → iLt(z, OfNat(b)) → toNat(z) < b {
     match z {
         OfNat(n) => |h: 0 <= n, q: n < b| q,
         NegSucc(k) => |h: Empty, q: iLt(NegSucc(k), OfNat(b))| ElimEmpty(|e: Empty| 0 < b, h),
     }
 }
-fn DiffSpec(a, b: Nat, z: Int) -> Sort {
-    iLe(OfNat(0), z) -> And::<b <= a, OfNat(sub(a, b)) == z>
-}
+
+fn DiffSpec(a, b: Nat, z: Int) → Sort { iLe(OfNat(0), z) → And::<b <= a, OfNat(sub(a, b)) == z> }
+
 theorem difference(a, b: Nat): DiffSpec(a, b, subNatNat(a, b)) {
     match a generalizing (b) {
         Zero => match b {
@@ -100,36 +93,38 @@ theorem difference(a, b: Nat): DiffSpec(a, b, subNatNat(a, b)) {
         },
         Succ(m) with (ih) => match b {
             Zero => |h: 0 <= Succ(m)| MkAnd(nonneg(Succ(m)), Refl()),
-            Succ(k) => |h: iLe(OfNat(0), subNatNat(m, k))|
-                MkAnd(nat_lift_le(k, m, ih(k, h).left), ih(k, h).right),
+            Succ(k) => |h: iLe(OfNat(0), subNatNat(m, k))| MkAnd(nat_lift_le(k, m, ih(k, h).left), ih(k, h).right),
         },
     }
 }
+
 theorem subtraction(a, b: Nat): DiffSpec(a, b, isub(OfNat(a), OfNat(b))) {
     match b {
         Zero => |h: 0 <= a + 0| MkAnd(nonneg(a), sym(iadd(OfNat(a), OfNat(0)), OfNat(a), add_zero(OfNat(a)))),
         Succ(k) => difference(a, Succ(k)),
     }
 }
-theorem nat_le_of_sub_nonneg(a, b: Nat, h: iLe(OfNat(0), isub(OfNat(a), OfNat(b)))):
-    b <= a = subtraction(a, b, h).left;
-theorem ofNat_sub_of_nonneg(a, b: Nat, h: iLe(OfNat(0), isub(OfNat(a), OfNat(b)))):
-    OfNat(sub(a, b)) == isub(OfNat(a), OfNat(b)) = subtraction(a, b, h).right;
+
+theorem nat_le_of_sub_nonneg(a, b: Nat, h: iLe(OfNat(0), isub(OfNat(a), OfNat(b)))): b <= a = subtraction(a, b, h).left;
+
+theorem ofNat_sub_of_nonneg(a, b: Nat, h: iLe(OfNat(0), isub(OfNat(a), OfNat(b)))): OfNat(sub(a, b)) == isub(OfNat(a), OfNat(b)) = subtraction(a, b, h).right;
 
 // The same two comparisons select the value and certify the interval.
-fn clamp_cases<C>(f: C -> Int, x, lo, hi: C,
-    l: Or::<iLe(f(x), f(lo)), iLe(f(x), f(lo)) -> Empty>,
-    u: Or::<iLe(f(hi), f(x)), iLe(f(hi), f(x)) -> Empty>) -> C {
-    match l { Inl(_) => lo, Inr(_) => match u { Inl(_) => hi, Inr(_) => x } }
+fn clamp_cases<C>(f: C → Int, x, lo, hi: C, l: Or::<iLe(f(x), f(lo)), iLe(f(x), f(lo)) → Empty>, u: Or::<iLe(f(hi), f(x)), iLe(f(hi), f(x)) → Empty>) → C {
+    match l {
+        Inl(_) => lo,
+        Inr(_) => match u {
+            Inl(_) => hi,
+            Inr(_) => x
+        }
+    }
 }
-fn clamp<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), x, lo, hi: C) -> C {
-    clamp_cases(f, x, lo, hi, ile_dec(f(x), f(lo)), ile_dec(f(hi), f(x)))
-}
-fn Between<C>(f: C -> Int, lo, x, hi: C) -> Sort { NumAnd::<iLe(f(lo), f(x)), iLe(f(x), f(hi))>() }
-theorem clamp_cases_bound<C>(f: C -> Int, x, lo, hi: C, h: iLe(f(lo), f(hi)),
-    l: Or::<iLe(f(x), f(lo)), iLe(f(x), f(lo)) -> Empty>,
-    u: Or::<iLe(f(hi), f(x)), iLe(f(hi), f(x)) -> Empty>):
-    Between(f, lo, clamp_cases(f, x, lo, hi, l, u), hi) {
+
+fn clamp<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), x, lo, hi: C) → C { clamp_cases(f, x, lo, hi, ile_dec(f(x), f(lo)), ile_dec(f(hi), f(x))) }
+
+fn Between<C>(f: C → Int, lo, x, hi: C) → Sort { NumAnd::<iLe(f(lo), f(x)), iLe(f(x), f(hi))>() }
+
+theorem clamp_cases_bound<C>(f: C → Int, x, lo, hi: C, h: iLe(f(lo), f(hi)), l: Or::<iLe(f(x), f(lo)), iLe(f(x), f(lo)) → Empty>, u: Or::<iLe(f(hi), f(x)), iLe(f(hi), f(x)) → Empty>): Between(f, lo, clamp_cases(f, x, lo, hi, l, u), hi) {
     match l {
         Inl(_) => MkAnd(ile_refl(f(lo)), h),
         Inr(p) => match u {
@@ -138,32 +133,24 @@ theorem clamp_cases_bound<C>(f: C -> Int, x, lo, hi: C, h: iLe(f(lo), f(hi)),
         },
     }
 }
-theorem clamp_in_bounds<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F),
-    x, lo, hi: C, h: iLe(f(lo), f(hi))): Between(f, lo, clamp(f, F, d, x, lo, hi), hi) =
-    clamp_cases_bound(f, x, lo, hi, h, ile_dec(f(x), f(lo)), ile_dec(f(hi), f(x)));
+
+theorem clamp_in_bounds<C>(f: C → Int, F: Int → Sort, d: IntArith<C>(f, F), x, lo, hi: C, h: iLe(f(lo), f(hi))): Between(f, lo, clamp(f, F, d, x, lo, hi), hi) = clamp_cases_bound(f, x, lo, hi, h, ile_dec(f(x), f(lo)), ile_dec(f(hi), f(x)));
 
 // Derive checked operations from the retraction for every convex carrier.
-fn checked_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)) -> IntArith<C>(f, F) {
-    MkIntArith(d,
-        |a, b: C, h: Squash(F(iadd(f(a), f(b))))| d.repr.of_model(iadd(f(a), f(b)), h),
-        |a, b: C, h: Squash(F(iadd(f(a), f(b))))| d.repr.section(iadd(f(a), f(b)), h),
-        |a, b: C, h: Squash(F(isub(f(a), f(b))))| d.repr.of_model(isub(f(a), f(b)), h),
-        |a, b: C, h: Squash(F(isub(f(a), f(b))))| d.repr.section(isub(f(a), f(b)), h),
-        |a, b: C, h: Squash(F(imul(f(a), f(b))))| d.repr.of_model(imul(f(a), f(b)), h),
-        |a, b: C, h: Squash(F(imul(f(a), f(b))))| d.repr.section(imul(f(a), f(b)), h))
-}
-fn signed_ops<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)) -> SignedArith<C>(f, F) {
-    MkSignedArith(checked_int(f, F, d),
-        |x: C, h: Squash(F(int_neg(f(x))))| d.repr.of_model(int_neg(f(x)), h),
-        |x: C, h: Squash(F(int_neg(f(x))))| d.repr.section(int_neg(f(x)), h))
-}
+fn checked_int<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F)) → IntArith<C>(f, F) { MkIntArith(d, |a, b: C, h: Squash(F(iadd(f(a), f(b))))| d.repr.of_model(iadd(f(a), f(b)), h), |a, b: C, h: Squash(F(iadd(f(a), f(b))))| d.repr.section(iadd(f(a), f(b)), h), |a, b: C, h: Squash(F(isub(f(a), f(b))))| d.repr.of_model(isub(f(a), f(b)), h), |a, b: C, h: Squash(F(isub(f(a), f(b))))| d.repr.section(isub(f(a), f(b)), h), |a, b: C, h: Squash(F(imul(f(a), f(b))))| d.repr.of_model(imul(f(a), f(b)), h), |a, b: C, h: Squash(F(imul(f(a), f(b))))| d.repr.section(imul(f(a), f(b)), h)) }
+
+fn signed_ops<C>(f: C → Int, F: Int → Sort, d: SubInt<C>(f, F)) → SignedArith<C>(f, F) { MkSignedArith(checked_int(f, F, d), |x: C, h: Squash(F(int_neg(f(x))))| d.repr.of_model(int_neg(f(x)), h), |x: C, h: Squash(F(int_neg(f(x))))| d.repr.section(int_neg(f(x)), h)) }
 
 // The interval for a signed word with k magnitude bits is [-2^k, 2^k).
-fn lower(k: Nat) -> Int { negOfNat(pow(2, k)) }
-fn upper(k: Nat) -> Int { OfNat(pow(2, k)) }
-fn in_signed(k: Nat, z: Int) -> Sort { And::<iLe(lower(k), z), iLt(z, upper(k))> }
-fn SignedWord(k: Nat) -> Sort { Restricted<Int>(in_signed(k)) }
-fn decide_both<P, Q>(x: Or::<P, P -> Empty>, y: Or::<Q, Q -> Empty>) -> Or::<And<P, Q>, And<P, Q> -> Empty> {
+fn lower(k: Nat) → Int { negOfNat(pow(2, k)) }
+
+fn upper(k: Nat) → Int { OfNat(pow(2, k)) }
+
+fn in_signed(k: Nat, z: Int) → Sort { And::<iLe(lower(k), z), iLt(z, upper(k))> }
+
+fn SignedWord(k: Nat) → Sort { Restricted<Int>(in_signed(k)) }
+
+fn decide_both<P, Q>(x: Or::<P, P → Empty>, y: Or::<Q, Q → Empty>) → Or::<And<P, Q>, And<P, Q> → Empty> {
     match x {
         Inl(p) => match y {
             Inl(q) => Inl(MkAnd(p, q)),
@@ -172,39 +159,27 @@ fn decide_both<P, Q>(x: Or::<P, P -> Empty>, y: Or::<Q, Q -> Empty>) -> Or::<And
         Inr(no) => Inr(|h: And<P, Q>| no(h.left)),
     }
 }
-fn signed_dec(k: Nat, z: Int) -> Or::<in_signed(k, z), in_signed(k, z) -> Empty> {
-    decide_both(ile_dec(lower(k), z), ile_dec(isucc(z), upper(k)))
-}
-theorem signed_between(k: Nat, a, x, b: Int, p: iLe(a, x), q: iLe(x, b),
-    u: in_signed(k, a), v: in_signed(k, b)): in_signed(k, x) =
-    MkAnd(ile_trans(lower(k), a, x, u.left, p), lt_of_le_of_lt(x, b, upper(k), q, v.right));
-fn signed_model(k: Nat) -> SubInt<SignedWord(k)>(project(in_signed(k)), in_signed(k)) {
-    MkSubInt(range_repr(in_signed(k), signed_dec(k)),
-        MkAnd(neg_ofNat_le_zero(pow(2, k)), pow_two_pos(k)), signed_between(k))
-}
-fn signed_word_ops(k: Nat) -> SignedArith<SignedWord(k)>(project(in_signed(k)), in_signed(k)) {
-    signed_ops(project(in_signed(k)), in_signed(k), signed_model(k))
-}
+
+fn signed_dec(k: Nat, z: Int) → Or::<in_signed(k, z), in_signed(k, z) → Empty> { decide_both(ile_dec(lower(k), z), ile_dec(isucc(z), upper(k))) }
+
+theorem signed_between(k: Nat, a, x, b: Int, p: iLe(a, x), q: iLe(x, b), u: in_signed(k, a), v: in_signed(k, b)): in_signed(k, x) = MkAnd(ile_trans(lower(k), a, x, u.left, p), lt_of_le_of_lt(x, b, upper(k), q, v.right));
+
+fn signed_model(k: Nat) → SubInt<SignedWord(k)>(project(in_signed(k)), in_signed(k)) { MkSubInt(range_repr(in_signed(k), signed_dec(k)), MkAnd(neg_ofNat_le_zero(pow(2, k)), pow_two_pos(k)), signed_between(k)) }
+
+fn signed_word_ops(k: Nat) → SignedArith<SignedWord(k)>(project(in_signed(k)), in_signed(k)) { signed_ops(project(in_signed(k)), in_signed(k), signed_model(k)) }
 
 // Lift any unsigned range along the nonnegative inclusion.
-fn unsigned<C>(f: C -> Nat, x: C) -> Int { OfNat(f(x)) }
-fn nonnegative_fit(F: Nat -> Sort, z: Int) -> Sort { And::<iLe(OfNat(0), z), F(toNat(z))> }
-theorem unsigned_fit(F: Nat -> Sort, z: Int, h: Squash(nonnegative_fit(F, z))): Squash(F(toNat(z))) =
-    ElimSquash(|q: Squash(nonnegative_fit(F, z))| F(toNat(z)), |p: nonnegative_fit(F, z)| MkSquash(p.right), h);
-theorem unsigned_sign(F: Nat -> Sort, z: Int, h: Squash(nonnegative_fit(F, z))): iLe(OfNat(0), z) =
-    recover(ElimSquash(|q: Squash(nonnegative_fit(F, z))| iLe(OfNat(0), z),
-        |p: nonnegative_fit(F, z)| MkSquash(p.left), h), ile_dec(OfNat(0), z));
-fn unsigned_repr<C>(f: C -> Nat, F: Nat -> Sort, r: SubRepr<C, Nat>(f, F)) ->
-    SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) {
-    MkSubRepr(|x: C| MkAnd(nonneg(f(x)), r.self_fit(x)),
-        |z: Int, h: Squash(nonnegative_fit(F, z))| r.of_model(toNat(z), unsigned_fit(F, z, h)),
-        |z: Int, h: Squash(nonnegative_fit(F, z))|
-            trans(OfNat(f(r.of_model(toNat(z), unsigned_fit(F, z, h)))), OfNat(toNat(z)), z,
-                cong_ofnat(f(r.of_model(toNat(z), unsigned_fit(F, z, h))), toNat(z),
-                    r.section(toNat(z), unsigned_fit(F, z, h))), ofNat_toNat(z, unsigned_sign(F, z, h))),
-        |a, b: C, e: unsigned(f, a) == unsigned(f, b)| r.inj(a, b, ofnat_inj(f(a), f(b), e)))
-}
-theorem toNat_mono(x, b: Int): iLe(x, b) -> toNat(x) <= toNat(b) {
+fn unsigned<C>(f: C → Nat, x: C) → Int { OfNat(f(x)) }
+
+fn nonnegative_fit(F: Nat → Sort, z: Int) → Sort { And::<iLe(OfNat(0), z), F(toNat(z))> }
+
+theorem unsigned_fit(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))): Squash(F(toNat(z))) = ElimSquash(|q: Squash(nonnegative_fit(F, z))| F(toNat(z)), |p: nonnegative_fit(F, z)| MkSquash(p.right), h);
+
+theorem unsigned_sign(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))): iLe(OfNat(0), z) = recover(ElimSquash(|q: Squash(nonnegative_fit(F, z))| iLe(OfNat(0), z), |p: nonnegative_fit(F, z)| MkSquash(p.left), h), ile_dec(OfNat(0), z));
+
+fn unsigned_repr<C>(f: C → Nat, F: Nat → Sort, r: SubRepr<C, Nat>(f, F)) → SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) { MkSubRepr(|x: C| MkAnd(nonneg(f(x)), r.self_fit(x)), |z: Int, h: Squash(nonnegative_fit(F, z))| r.of_model(toNat(z), unsigned_fit(F, z, h)), |z: Int, h: Squash(nonnegative_fit(F, z))| trans(OfNat(f(r.of_model(toNat(z), unsigned_fit(F, z, h)))), OfNat(toNat(z)), z, cong_ofnat(f(r.of_model(toNat(z), unsigned_fit(F, z, h))), toNat(z), r.section(toNat(z), unsigned_fit(F, z, h))), ofNat_toNat(z, unsigned_sign(F, z, h))), |a, b: C, e: unsigned(f, a) == unsigned(f, b)| r.inj(a, b, ofnat_inj(f(a), f(b), e))) }
+
+theorem toNat_mono(x, b: Int): iLe(x, b) → toNat(x) <= toNat(b) {
     match x {
         OfNat(n) => match b {
             OfNat(m) => |h: n <= m| h,
@@ -213,9 +188,5 @@ theorem toNat_mono(x, b: Int): iLe(x, b) -> toNat(x) <= toNat(b) {
         NegSucc(k) => |h: iLe(NegSucc(k), b)| nonneg(toNat(b)),
     }
 }
-fn unsigned_model<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F)) ->
-    SubInt<C>(unsigned(f), nonnegative_fit(F)) {
-    MkSubInt(unsigned_repr(f, F, d.repr), MkAnd(le_refl(0), d.origin),
-        |a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p: nonnegative_fit(F, a), q: nonnegative_fit(F, b)|
-            MkAnd(ile_trans(OfNat(0), a, x, p.left, l), d.mono(toNat(x), toNat(b), toNat_mono(x, b, u), q.right)))
-}
+
+fn unsigned_model<C>(f: C → Nat, F: Nat → Sort, d: SubNat<C>(f, F)) → SubInt<C>(unsigned(f), nonnegative_fit(F)) { MkSubInt(unsigned_repr(f, F, d.repr), MkAnd(le_refl(0), d.origin), |a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p: nonnegative_fit(F, a), q: nonnegative_fit(F, b)| MkAnd(ile_trans(OfNat(0), a, x, p.left, l), d.mono(toNat(x), toNat(b), toNat_mono(x, b, u), q.right))) }

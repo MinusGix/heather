@@ -52,7 +52,7 @@ fn project(bench: bool) {
             });
     }
 
-    assert_eq!(counts, (1524, 952));
+    assert_eq!(counts, (1522, 951));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
@@ -113,7 +113,7 @@ fn workloads(module: &arena::Module, env: &heather_k1::Env, bench: bool) {
     let global = |name: &str| Const(module.lookup(name).unwrap(), vec![]).expr();
     for &(name, expected) in WORKLOADS {
         let call = global(name);
-        let answer = global(if expected { "True" } else { "False" });
+        let answer = global(if expected { "true" } else { "false" });
         let mut times = Vec::new();
         for round in 0..=if bench { 5 } else { 0 } {
             let start = std::time::Instant::now();

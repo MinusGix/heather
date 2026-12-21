@@ -1306,7 +1306,7 @@ fn std_client(cache: &Cache) -> Build {
             let xs = Cons(units(), Nil);
             Pair_swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
         }
-        theorem combined_ok(): combined().fst == Some(True) = Refl();")
+        theorem combined_ok(): combined().fst == Some(true) = Refl();")
 }
 
 
@@ -1324,7 +1324,7 @@ fn std_cache() {
     checked(&rebuild(), &[]);
     let path = cache.0.join("client.hthr");
     let before = fs::read_to_string(&path).unwrap();
-    fs::write(&path, "import std::std; fn tiny -> Bool { True }").unwrap();
+    fs::write(&path, "import std::std; fn tiny -> Bool { true }").unwrap();
     let tiny = rebuild();
     checked(&tiny, &["client"]);
     let client = &tiny.modules["client"];

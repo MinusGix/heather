@@ -3,84 +3,114 @@ import std::core::option;
 import std::core::pair;
 import std::num::nat;
 
-fn choose<A>(b: Bool, yes, no: A) -> A {
-    match b { True => yes, False => no }
+fn choose<A>(b: Bool, yes, no: A) → A {
+    match b {
+        true => yes,
+        false => no
+    }
 }
-fn neg(b: Bool) -> Bool { choose(b, False, True) }
-fn both(a, b: Bool) -> Bool { choose(a, b, False) }
-fn either(a, b: Bool) -> Bool { choose(a, True, b) }
 
-fn data_same(n, m: Nat) -> Bool { same(n, m) }
-fn len<A>(xs: List<A>) -> Nat {
-    match xs { Nil => 0, Cons(_, t) with (ih) => Succ(ih) }
+fn neg(b: Bool) → Bool { choose(b, false, true) }
+
+fn both(a, b: Bool) → Bool { choose(a, b, false) }
+
+fn either(a, b: Bool) → Bool { choose(a, true, b) }
+
+fn data_same(n, m: Nat) → Bool { same(n, m) }
+
+fn len<A>(xs: List<A>) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(_, t) with (ih) => Succ(ih)
+    }
 }
-fn map<A, B>(xs: List<A>, f: A -> B) -> List<B> {
-    match xs { Nil => Nil, Cons(x, t) with (ih) => Cons(f(x), ih) }
+
+fn map<A, B>(xs: List<A>, f: A → B) → List<B> {
+    match xs {
+        Nil => Nil,
+        Cons(x, t) with (ih) => Cons(f(x), ih)
+    }
 }
-fn filter<A>(xs: List<A>, p: A -> Bool) -> List<A> {
+
+fn filter<A>(xs: List<A>, p: A → Bool) → List<A> {
     match xs {
         Nil => Nil,
         Cons(x, t) with (ih) => choose(p(x), Cons(x, ih), ih),
     }
 }
-fn find<A>(xs: List<A>, p: A -> Bool) -> Option<A> {
+
+fn find<A>(xs: List<A>, p: A → Bool) → Option<A> {
     match xs {
         Nil => None,
         Cons(x, t) with (ih) => choose(p(x), Some(x), ih),
     }
 }
-fn member(xs: List<Nat>, k: Nat) -> Bool {
-    match xs { Nil => False, Cons(x, t) with (ih) => either(same(x, k), ih) }
-}
-theorem cong<A, B>(f: A -> B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
-theorem data_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
-theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
-    J(|u: A, p: y == u| x == u, h, g)
+
+fn member(xs: List<Nat>, k: Nat) → Bool {
+    match xs {
+        Nil => false,
+        Cons(x, t) with (ih) => either(same(x, k), ih)
+    }
 }
 
-theorem binary<A, B, C>(op: A -> B -> C, x, y: A, a, b: B, h: x == y, k: a == b):
-    op(x, a) == op(y, b) {
-    trans(op(x, a), op(y, a), op(y, b),
-        cong(|v: A| op(v, a), x, y, h), cong(op(y), a, b, k))
-}
-fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) -> List<List<A>> {
+theorem cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
+
+theorem data_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
+
+theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { J(|u: A, p: y == u| x == u, h, g) }
+
+theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) { trans(op(x, a), op(y, a), op(y, b), cong(|v: A| op(v, a), x, y, h), cong(op(y), a, b, k)) }
+
+fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
     choose(cut, Cons(Nil, pieces), match pieces {
         Nil => Cons(Cons(x, Nil), Nil),
         Cons(p, rest) => Cons(Cons(x, p), rest),
     })
 }
-fn DataOr<A, B> -> Sort { Or<A, B> }
+
+fn DataOr<A, B> → Sort { Or<A, B> }
+
 theorem data_false_elim<P>(h: Empty): P { ElimEmpty(|e: Empty| P, h) }
-fn nth<A>(xs: List<A>, i: Nat) -> Option<A> {
+
+fn nth<A>(xs: List<A>, i: Nat) → Option<A> {
     match xs generalizing (i) {
         Nil => None,
-        Cons(x, t) with (ih) => match i { Zero => Some(x), Succ(j) => ih(j) },
+        Cons(x, t) with (ih) => match i {
+            Zero => Some(x),
+            Succ(j) => ih(j)
+        },
     }
 }
-theorem data_same_self(n: Nat): same(n, n) == True {
-    match n { Zero => Refl(), Succ(k) with (ih) => ih }
+
+theorem data_same_self(n: Nat): same(n, n) == true {
+    match n {
+        Zero => Refl(),
+        Succ(k) with (ih) => ih
+    }
 }
-fn DataTruth(b: Bool) -> Sort { Truth(b) }
-theorem impossible<A>(h: False == True): A {
-    ElimEmpty(|e: Empty| A,
-        J(|b: Bool, p: False == b| Truth(b) -> Empty, |e: Empty| e, h)(Triv))
-}
-theorem force_false(b: Bool): (b == True -> Empty) -> b == False {
+
+fn DataTruth(b: Bool) → Sort { Truth(b) }
+
+theorem impossible<A>(h: false == true): A { ElimEmpty(|e: Empty| A, J(|b: Bool, p: false == b| Truth(b) → Empty, |e: Empty| e, h)(Triv)) }
+
+theorem force_false(b: Bool): (b == true → Empty) → b == false {
     match b {
-        False => |bad: False == True -> Empty| Refl(),
-        True => |bad: True == True -> Empty| ElimEmpty(|e: Empty| True == False, bad(Refl())),
+        false => |bad: false == true → Empty| Refl(),
+        true => |bad: true == true → Empty| ElimEmpty(|e: Empty| true == false, bad(Refl())),
     }
 }
-theorem data_same_sound(i, k: Nat): same(i, k) == True -> i == k {
+
+theorem data_same_sound(i, k: Nat): same(i, k) == true → i == k {
     match i generalizing (k) {
         Zero => match k {
-            Zero => |h: True == True| Refl(),
-            Succ(j) => |h: False == True| impossible(h),
+            Zero => |h: true == true| Refl(),
+            Succ(j) => |h: false == true| impossible(h),
         },
         Succ(n) with (ih) => match k {
-            Zero => |h: False == True| impossible(h),
-            Succ(j) => |h: same(n, j) == True| cong(|a: Nat| Succ(a), n, j, ih(j, h)),
+            Zero => |h: false == true| impossible(h),
+            Succ(j) => |h: same(n, j) == true| cong(|a: Nat| Succ(a), n, j, ih(j, h)),
         },
     }
 }
+
 theorem le_zero_eq(i: Nat, h: i <= 0): i == 0 { by omega }

@@ -1,21 +1,37 @@
-use heather_syntax_v2::{Ast, Item};
+use heather_syntax_v2::{Ast, DeclId, Item};
 use std::collections::BTreeSet;
 
 // Count the promoted declarations and theorems, including K1 helpers.
 pub fn count(ast: &Ast<'_>, counts: &mut (usize, usize)) {
     let mut names = BTreeSet::new();
-    for d in &ast.decls {
-        let header = match &d.kind.item {
-            Item::Import(..) | Item::Register(..) => continue,
-            Item::Theorem(h, ..) => {
-                counts.1 += 1;
-                h
-            }
-            Item::Fn(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => h,
-            Item::Axiom(..) => panic!("axiom in library"),
-            _ => panic!("unexpected declaration"),
-        };
-        assert!(names.insert(ast[header.name.kind]));
+    for (name, item) in named_items(ast) {
+        if matches!(item, Item::Theorem(..)) {
+            counts.1 += 1;
+        }
+        assert!(names.insert(name));
     }
     counts.0 += names.len();
+}
+
+// A reopened namespace shares its qualified names with earlier blocks.
+pub fn named_items<'a>(ast: &'a Ast<'_>) -> Vec<(String, &'a Item)> {
+    fn visit<'a>(ast: &'a Ast<'_>, ids: &[DeclId], prefix: &str, out: &mut Vec<(String, &'a Item)>) {
+        for &id in ids {
+            let item = &ast[id].kind.item;
+            let header = match item {
+                Item::Namespace(ns, members) => {
+                    visit(ast, members, &format!("{prefix}{}::", ast[ns.kind]), out);
+                    continue;
+                }
+                Item::Import(..) | Item::Register(..) => continue,
+                Item::Theorem(h, ..) | Item::Fn(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => h,
+                Item::Axiom(..) => panic!("axiom in library"),
+                _ => panic!("unexpected declaration"),
+            };
+            out.push((format!("{prefix}{}", ast[header.name.kind]), item));
+        }
+    }
+    let mut items = Vec::new();
+    visit(ast, &ast.roots, "", &mut items);
+    items
 }

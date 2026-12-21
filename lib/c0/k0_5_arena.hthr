@@ -2,16 +2,36 @@ import spines;
 
 // Syntax only. Immediate operands store the natural argument of ofNat.
 // Word truncation and machine execution belong to the backend.
-inductive ShiftOp { OpShl, OpShr, OpSar }
+inductive ShiftOp {
+    OpShl,
+    OpShr,
+    OpSar
+}
 
-inductive Slot { S0, S1, S2, S3, S4, S5, S6, S7 }
+inductive Slot {
+    S0,
+    S1,
+    S2,
+    S3,
+    S4,
+    S5,
+    S6,
+    S7
+}
 
 inductive Atom {
     Imm(value: Nat),
     Var(slot: Slot),
 }
 
-inductive BinOp { OpAdd, OpSub, OpAnd, BitOr, OpXor, OpMul }
+inductive BinOp {
+    OpAdd,
+    OpSub,
+    OpAnd,
+    BitOr,
+    OpXor,
+    OpMul
+}
 
 inductive Stmt {
     Nop,
@@ -77,47 +97,29 @@ inductive HCmd {
 }
 
 // Use transparent addition for address calculations under kernel WHNF.
-fn wordPlus(a,b: Nat) → Nat {
-    match a { Zero => b, Succ(i) with (ih) => Succ(ih) }
+fn wordPlus(a, b: Nat) → Nat {
+    match a {
+        Zero => b,
+        Succ(i) with (ih) => Succ(ih)
+    }
 }
+
 fn byteOffset(i: Nat) → Nat {
-    match i { Zero => 0, Succ(j) with (ih) => wordPlus(8,ih) }
+    match i {
+        Zero => 0,
+        Succ(j) with (ih) => wordPlus(8, ih)
+    }
 }
+
 fn h_imm(n: Nat) → HExpr { HConst(n) }
 
 fn imm64(v: Nat) → Atom { Imm(v) }
 
-fn compute_b0 → Stmt {
-    Seq(SelectEq(S6, Var(S3), imm64(25), imm64(1), imm64(0)),
-    Seq(SelectEq(S4, Var(S3), imm64(26), imm64(1), imm64(0)),
-    Seq(Bin(S6, BitOr, Var(S6), Var(S4)),
-    Seq(SelectLt(S4, imm64(31), Var(S3), imm64(1), imm64(0)),
-    Seq(SelectLt(S5, Var(S3), imm64(35), imm64(1), imm64(0)),
-    Seq(Bin(S4, OpAnd, Var(S4), Var(S5)),
-    Seq(Bin(S6, BitOr, Var(S6), Var(S4)),
-    Seq(SelectLt(S4, imm64(37), Var(S3), imm64(1), imm64(0)),
-    Seq(Bin(S6, BitOr, Var(S6), Var(S4)),
-        SelectEq(S6, Var(S3), imm64(31), imm64(2), Var(S6)))))))))))
-}
+fn compute_b0 → Stmt { Seq(SelectEq(S6, Var(S3), imm64(25), imm64(1), imm64(0)), Seq(SelectEq(S4, Var(S3), imm64(26), imm64(1), imm64(0)), Seq(Bin(S6, BitOr, Var(S6), Var(S4)), Seq(SelectLt(S4, imm64(31), Var(S3), imm64(1), imm64(0)), Seq(SelectLt(S5, Var(S3), imm64(35), imm64(1), imm64(0)), Seq(Bin(S4, OpAnd, Var(S4), Var(S5)), Seq(Bin(S6, BitOr, Var(S6), Var(S4)), Seq(SelectLt(S4, imm64(37), Var(S3), imm64(1), imm64(0)), Seq(Bin(S6, BitOr, Var(S6), Var(S4)), SelectEq(S6, Var(S3), imm64(31), imm64(2), Var(S6))))))))))) }
 
-fn compute_b1 → Stmt {
-    Seq(SelectLt(S4, imm64(19), Var(S3), imm64(1), imm64(0)),
-    Seq(SelectLt(S5, Var(S3), imm64(25), imm64(1), imm64(0)),
-    Seq(Bin(S6, OpAnd, Var(S4), Var(S5)),
-    Seq(SelectEq(S4, Var(S3), imm64(32), imm64(1), imm64(0)),
-    Seq(Bin(S6, BitOr, Var(S6), Var(S4)),
-    Seq(SelectLt(S4, imm64(34), Var(S3), imm64(1), imm64(0)),
-    Seq(SelectLt(S5, Var(S3), imm64(39), imm64(1), imm64(0)),
-    Seq(Bin(S4, OpAnd, Var(S4), Var(S5)),
-    Seq(Bin(S6, BitOr, Var(S6), Var(S4)),
-    Seq(SelectEq(S6, Var(S3), imm64(33), imm64(3), Var(S6)),
-        SelectEq(S6, Var(S3), imm64(34), imm64(3), Var(S6))))))))))))
-}
+fn compute_b1 → Stmt { Seq(SelectLt(S4, imm64(19), Var(S3), imm64(1), imm64(0)), Seq(SelectLt(S5, Var(S3), imm64(25), imm64(1), imm64(0)), Seq(Bin(S6, OpAnd, Var(S4), Var(S5)), Seq(SelectEq(S4, Var(S3), imm64(32), imm64(1), imm64(0)), Seq(Bin(S6, BitOr, Var(S6), Var(S4)), Seq(SelectLt(S4, imm64(34), Var(S3), imm64(1), imm64(0)), Seq(SelectLt(S5, Var(S3), imm64(39), imm64(1), imm64(0)), Seq(Bin(S4, OpAnd, Var(S4), Var(S5)), Seq(Bin(S6, BitOr, Var(S6), Var(S4)), Seq(SelectEq(S6, Var(S3), imm64(33), imm64(3), Var(S6)), SelectEq(S6, Var(S3), imm64(34), imm64(3), Var(S6)))))))))))) }
 
-fn compute_b2 → Stmt {
-    Seq(SelectEq(S6, Var(S3), imm64(38), imm64(1), imm64(0)),
-        SelectEq(S6, Var(S3), imm64(39), imm64(2), Var(S6)))
-}
+fn compute_b2 → Stmt { Seq(SelectEq(S6, Var(S3), imm64(38), imm64(1), imm64(0)), SelectEq(S6, Var(S3), imm64(39), imm64(2), Var(S6))) }
 
 // ---------------------------------------------------------------------------
 // 1. `c0_high` Local Variable Layout (`locals = 12`, `n_args = 3`, ret = `HVar(4)`)
@@ -125,8 +127,8 @@ fn compute_b2 → Stmt {
 //   0 = arena ptr    3 = i (node idx)     6 = acc_depth   9 = b_cnt
 //   1 = n (count)    4 = err (0/1/2/3)    7 = acc_loose  10 = cid / node_ptr / aux
 //   2 = max_depth    5 = cur_base (i<<3)  8 = tag        11 = tmp
-
 fn arena_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+
 fn arena_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
 
 // Check child at word offset `field_off` (`2..5`), with binder count in local `9`.
@@ -134,118 +136,67 @@ fn arena_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
 // preventing `u64` wrap on `child.depth + 1` even when `max_depth == u64::MAX`,
 // then updates `acc_depth` (`L6`) and `acc_loose` (`L7`).
 fn check_child_h(field_off: Nat) → HCmd {
-    HSeq(HSet(10, HIndexLoad(HVar(0), HBin(OpAdd, HVar(5), h_imm(field_off)))),
-    HIfNz(arena_lt(HVar(10), HVar(3)),
+    HSeq(HSet(10, HIndexLoad(HVar(0), HBin(OpAdd, HVar(5), h_imm(field_off)))), HIfNz(
+        arena_lt(HVar(10), HVar(3)),
         // Strictly acyclic (`cid < i`): load `child.depth` and `child.loose_bvars`
-        HSeq(HSet(10, HShiftImm(OpShl, HVar(10), 3)),
-        HSeq(HSet(11, HIndexLoad(HVar(0), HBin(OpAdd, HVar(10), h_imm(6)))),
-        HIfNz(arena_lt(HVar(11), HVar(2)),
-            HSeq(HSet(11, HBin(OpAdd, HVar(11), h_imm(1))),
-            HSeq(HSet(6, HSelectLt(HVar(6), HVar(11), HVar(11), HVar(6))),
-            HSeq(HSet(11, HIndexLoad(HVar(0), HBin(OpAdd, HVar(10), h_imm(7)))),
-            HSeq(HSet(11, HSelectLt(HVar(11), HVar(9), h_imm(0), HBin(OpSub, HVar(11), HVar(9)))),
-                 HSet(7, HSelectLt(HVar(7), HVar(11), HVar(11), HVar(7))))))),
-            HSet(4, h_imm(3))))),
-        HSet(4, h_imm(2))))
+        HSeq(HSet(10, HShiftImm(OpShl, HVar(10), 3)), HSeq(HSet(11, HIndexLoad(HVar(0), HBin(OpAdd, HVar(10), h_imm(6)))), HIfNz(arena_lt(HVar(11), HVar(2)), HSeq(HSet(11, HBin(OpAdd, HVar(11), h_imm(1))), HSeq(HSet(6, HSelectLt(HVar(6), HVar(11), HVar(11), HVar(6))), HSeq(HSet(11, HIndexLoad(HVar(0), HBin(OpAdd, HVar(10), h_imm(7)))), HSeq(HSet(11, HSelectLt(HVar(11), HVar(9), h_imm(0), HBin(OpSub, HVar(11), HVar(9)))), HSet(7, HSelectLt(HVar(7), HVar(11), HVar(11), HVar(7))))))), HSet(4, h_imm(3))))), HSet(4, h_imm(2))
+    ))
 }
 
 // Compute `b0` (binders under child 0) from `tag` (`L8`) into `b_cnt` (`L9`):
 //   b0 = 2 for tag == 31 (J)
 //   b0 = 1 for tag ∈ {25, 26, 32, 33, 34, 38, 39}
 //   b0 = 0 otherwise
-fn set_b0_h → HCmd {
-    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(25), h_imm(1), h_imm(0))),
-    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(26), h_imm(1), HVar(9))),
-    HSeq(HSet(9, HSelectLt(h_imm(31), HVar(8), HSelectLt(HVar(8), h_imm(35), h_imm(1), HVar(9)), HVar(9))),
-    HSeq(HSet(9, HSelectLt(h_imm(37), HVar(8), h_imm(1), HVar(9))),
-         HSet(9, HSelectEq(HVar(8), h_imm(31), h_imm(2), HVar(9)))))))
-}
+fn set_b0_h → HCmd { HSeq(HSet(9, HSelectEq(HVar(8), h_imm(25), h_imm(1), h_imm(0))), HSeq(HSet(9, HSelectEq(HVar(8), h_imm(26), h_imm(1), HVar(9))), HSeq(HSet(9, HSelectLt(h_imm(31), HVar(8), HSelectLt(HVar(8), h_imm(35), h_imm(1), HVar(9)), HVar(9))), HSeq(HSet(9, HSelectLt(h_imm(37), HVar(8), h_imm(1), HVar(9))), HSet(9, HSelectEq(HVar(8), h_imm(31), h_imm(2), HVar(9))))))) }
 
 // Compute `b1` (binders under child 1) from `tag` (`L8`) into `b_cnt` (`L9`):
 //   b1 = 3 for tag ∈ {33, 34} (ElimW, ElimWf)
 //   b1 = 1 for tag ∈ {20..24, 32, 35..38}
 //   b1 = 0 otherwise
-fn set_b1_h → HCmd {
-    HSeq(HSet(9, HSelectLt(h_imm(19), HVar(8), HSelectLt(HVar(8), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))),
-    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(32), h_imm(1), HVar(9))),
-    HSeq(HSet(9, HSelectLt(h_imm(34), HVar(8), HSelectLt(HVar(8), h_imm(39), h_imm(1), HVar(9)), HVar(9))),
-    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(33), h_imm(3), HVar(9))),
-         HSet(9, HSelectEq(HVar(8), h_imm(34), h_imm(3), HVar(9)))))))
-}
+fn set_b1_h → HCmd { HSeq(HSet(9, HSelectLt(h_imm(19), HVar(8), HSelectLt(HVar(8), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))), HSeq(HSet(9, HSelectEq(HVar(8), h_imm(32), h_imm(1), HVar(9))), HSeq(HSet(9, HSelectLt(h_imm(34), HVar(8), HSelectLt(HVar(8), h_imm(39), h_imm(1), HVar(9)), HVar(9))), HSeq(HSet(9, HSelectEq(HVar(8), h_imm(33), h_imm(3), HVar(9))), HSet(9, HSelectEq(HVar(8), h_imm(34), h_imm(3), HVar(9))))))) }
 
 // Compute `b2` (binders under child 2) from `tag` (`L8`) into `b_cnt` (`L9`):
 //   b2 = 1 for tag == 38 (Case)
 //   b2 = 2 for tag == 39 (ElimNat)
 //   b2 = 0 otherwise
-fn set_b2_h → HCmd {
-    HSeq(HSet(9, HSelectEq(HVar(8), h_imm(38), h_imm(1), h_imm(0))),
-         HSet(9, HSelectEq(HVar(8), h_imm(39), h_imm(2), HVar(9))))
-}
+fn set_b2_h → HCmd { HSeq(HSet(9, HSelectEq(HVar(8), h_imm(38), h_imm(1), h_imm(0))), HSet(9, HSelectEq(HVar(8), h_imm(39), h_imm(2), HVar(9)))) }
 
 // Guarded child check: runs `body` only if `err == 0` AND `min_tag_minus_1 < tag`.
-fn guard_child_h(min_tag_m1: Nat, body: HCmd) → HCmd {
-    HIfNz(HSelectEq(HVar(4), h_imm(0), arena_lt(h_imm(min_tag_m1), HVar(8)), h_imm(0)),
-        body, HNop)
-}
+fn guard_child_h(min_tag_m1: Nat, body: HCmd) → HCmd { HIfNz(HSelectEq(HVar(4), h_imm(0), arena_lt(h_imm(min_tag_m1), HVar(8)), h_imm(0)), body, HNop) }
 
 // Process children of a non-leaf node (`10 <= tag < 40`):
 fn process_internal_node_h → HCmd {
     // Child 0 (present for all `10 <= tag < 40`)
-    HSeq(set_b0_h,
-    HSeq(check_child_h(2),
-    // Child 1 (present if `15 <= tag`, i.e., `14 < tag`)
-    HSeq(guard_child_h(14, HSeq(set_b1_h, check_child_h(3))),
-    // Child 2 (present if `27 <= tag`, i.e., `26 < tag`)
-    HSeq(guard_child_h(26, HSeq(set_b2_h, check_child_h(4))),
-    // Child 3 (present if `35 <= tag`, i.e., `34 < tag`; always `b3 = 0`)
-         guard_child_h(34, HSeq(HSet(9, h_imm(0)), check_child_h(5)))))))
+    HSeq(set_b0_h, HSeq(
+        check_child_h(2),
+        // Child 1 (present if `15 <= tag`, i.e., `14 < tag`)
+        HSeq(
+            guard_child_h(14, HSeq(set_b1_h, check_child_h(3))),
+            // Child 2 (present if `27 <= tag`, i.e., `26 < tag`)
+            HSeq(
+                guard_child_h(26, HSeq(set_b2_h, check_child_h(4))),
+                // Child 3 (present if `35 <= tag`, i.e., `34 < tag`; always `b3 = 0`)
+                guard_child_h(34, HSeq(HSet(9, h_imm(0)), check_child_h(5)))
+            )
+        )
+    ))
 }
 
 // Leaf node (`tag < 10`): if `tag == 0` (`Var`), validate `aux + 1 != 0` (no `u64` wrap)
 // and set `acc_loose := aux + 1`.
-fn process_leaf_node_h → HCmd {
-    HIfNz(arena_eq(HVar(8), h_imm(0)),
-        HSeq(HSet(10, HIndexLoad(HVar(0), HBin(OpAdd, HVar(5), h_imm(1)))),
-        HSeq(HSet(11, HBin(OpAdd, HVar(10), h_imm(1))),
-             HIfNz(HVar(11), HSet(7, HVar(11)), HSet(4, h_imm(1))))),
-        HNop)
-}
+fn process_leaf_node_h → HCmd { HIfNz(arena_eq(HVar(8), h_imm(0)), HSeq(HSet(10, HIndexLoad(HVar(0), HBin(OpAdd, HVar(5), h_imm(1)))), HSeq(HSet(11, HBin(OpAdd, HVar(10), h_imm(1))), HIfNz(HVar(11), HSet(7, HVar(11)), HSet(4, h_imm(1))))), HNop) }
 
 // Store `(acc_depth, acc_loose)` into words 6 and 7 (`+48`, `+56`) of node `i`.
-fn store_node_meta_h → HCmd {
-    HSeq(HSet(10, HBin(OpAdd, HVar(0), HShiftImm(OpShl, HVar(5), 3))),
-    HSeq(HStore(HBin(OpAdd, HVar(10), h_imm(48)), HVar(6)),
-         HStore(HBin(OpAdd, HVar(10), h_imm(56)), HVar(7))))
-}
+fn store_node_meta_h → HCmd { HSeq(HSet(10, HBin(OpAdd, HVar(0), HShiftImm(OpShl, HVar(5), 3))), HSeq(HStore(HBin(OpAdd, HVar(10), h_imm(48)), HVar(6)), HStore(HBin(OpAdd, HVar(10), h_imm(56)), HVar(7)))) }
 
 // Body of one iteration (validates node `i` and writes `depth` & `loose_bvars`):
-fn validate_one_node_h → HCmd {
-    HSeq(HSet(5, HShiftImm(OpShl, HVar(3), 3)),
-    HSeq(HSet(6, h_imm(0)),
-    HSeq(HSet(7, h_imm(0)),
-    HSeq(HSet(8, HIndexLoad(HVar(0), HVar(5))),
-    HSeq(HIfNz(arena_lt(HVar(8), h_imm(40)),
-             HIfNz(arena_lt(HVar(8), h_imm(10)),
-                 process_leaf_node_h,
-                 process_internal_node_h),
-             HSet(4, h_imm(1))),
-    HSeq(HIfNz(arena_eq(HVar(4), h_imm(0)),
-             store_node_meta_h,
-             HNop),
-         HSet(3, HBin(OpAdd, HVar(3), h_imm(1)))))))))
-}
+fn validate_one_node_h → HCmd { HSeq(HSet(5, HShiftImm(OpShl, HVar(3), 3)), HSeq(HSet(6, h_imm(0)), HSeq(HSet(7, h_imm(0)), HSeq(HSet(8, HIndexLoad(HVar(0), HVar(5))), HSeq(HIfNz(arena_lt(HVar(8), h_imm(40)), HIfNz(arena_lt(HVar(8), h_imm(10)), process_leaf_node_h, process_internal_node_h), HSet(4, h_imm(1))), HSeq(HIfNz(arena_eq(HVar(4), h_imm(0)), store_node_meta_h, HNop), HSet(3, HBin(OpAdd, HVar(3), h_imm(1))))))))) }
 
 // Loop condition: `(err == 0) && (i < n)`.
-fn arena_loop_cond → HExpr {
-    HSelectEq(HVar(4), h_imm(0), arena_lt(HVar(3), HVar(1)), h_imm(0))
-}
+fn arena_loop_cond → HExpr { HSelectEq(HVar(4), h_imm(0), arena_lt(HVar(3), HVar(1)), h_imm(0)) }
 
 // Complete `c0_high` body for `k0_5_arena_validate(arena, n, max_depth)`:
-fn k0_5_arena_hbody → HCmd {
-    HSeq(HSet(3, h_imm(0)),
-    HSeq(HSet(4, h_imm(0)),
-         HWhileNz(arena_loop_cond, validate_one_node_h)))
-}
+fn k0_5_arena_hbody → HCmd { HSeq(HSet(3, h_imm(0)), HSeq(HSet(4, h_imm(0)), HWhileNz(arena_loop_cond, validate_one_node_h))) }
 
 fn hslot(r: Nat) → Slot {
     match r {
@@ -276,37 +227,13 @@ fn compile_hexpr(e: HExpr, dst: Nat) → FCmd {
     match e generalizing (dst) {
         HConst(v) => FBase(CStmt(Assign(hslot(dst), Imm(v)))),
         HVar(k) => FReload(hslot(dst), k),
-        HBin(op, l, r) with (ihl, ihr) =>
-            FSeq(ihl(dst),
-            FSeq(ihr(dst + 1),
-                 FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))))),
-        HShiftImm(op, a, amt) with (iha) =>
-            FSeq(iha(dst),
-                 FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt))),
-        HSelectEq(a, b, t, f) with (iha, ihb, iht, ihf) =>
-            FSeq(iha(dst),
-            FSeq(ihb(dst + 1),
-            FSeq(iht(dst + 2),
-            FSeq(ihf(dst + 3),
-                 FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
-                     Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
-        HSelectLt(a, b, t, f) with (iha, ihb, iht, ihf) =>
-            FSeq(iha(dst),
-            FSeq(ihb(dst + 1),
-            FSeq(iht(dst + 2),
-            FSeq(ihf(dst + 3),
-                 FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)),
-                     Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
-        HLoad(a) with (iha) =>
-            FSeq(iha(dst),
-                 FBase(CLoad(hslot(dst), hslot(dst)))),
-        HLoad8(a) with (iha) =>
-            FSeq(iha(dst),
-                 FBase(CLoadByte(hslot(dst), hslot(dst)))),
-        HIndexLoad(b, i) with (ihb, ihi) =>
-            FSeq(ihb(dst),
-            FSeq(ihi(dst + 1),
-                 FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))))),
+        HBin(op, l, r) with (ihl, ihr) => FSeq(ihl(dst), FSeq(ihr(dst + 1), FBase(CStmt(Bin(hslot(dst), op, Var(hslot(dst)), Var(hslot(dst + 1))))))),
+        HShiftImm(op, a, amt) with (iha) => FSeq(iha(dst), FBase(CShiftImm(hslot(dst), op, Var(hslot(dst)), amt))),
+        HSelectEq(a, b, t, f) with (iha, ihb, iht, ihf) => FSeq(iha(dst), FSeq(ihb(dst + 1), FSeq(iht(dst + 2), FSeq(ihf(dst + 3), FBase(CStmt(SelectEq(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
+        HSelectLt(a, b, t, f) with (iha, ihb, iht, ihf) => FSeq(iha(dst), FSeq(ihb(dst + 1), FSeq(iht(dst + 2), FSeq(ihf(dst + 3), FBase(CStmt(SelectLt(hslot(dst), Var(hslot(dst)), Var(hslot(dst + 1)), Var(hslot(dst + 2)), Var(hslot(dst + 3))))))))),
+        HLoad(a) with (iha) => FSeq(iha(dst), FBase(CLoad(hslot(dst), hslot(dst)))),
+        HLoad8(a) with (iha) => FSeq(iha(dst), FBase(CLoadByte(hslot(dst), hslot(dst)))),
+        HIndexLoad(b, i) with (ihb, ihi) => FSeq(ihb(dst), FSeq(ihi(dst + 1), FBase(CIndexedLoad(hslot(dst), hslot(dst), hslot(dst + 1))))),
     }
 }
 
@@ -314,46 +241,16 @@ fn compile_hcmd(c: HCmd) → FCmd {
     match c {
         HNop => FBase(CNop),
         HSet(k, e) => FSeq(compile_hexpr(e, 0), FSpill(S0, k)),
-        HStore(b, v) =>
-            FSeq(compile_hexpr(b, 0),
-            FSeq(compile_hexpr(v, 1),
-                 FBase(CStore(S0, S1)))),
-        HStore8(b, v) =>
-            FSeq(compile_hexpr(b, 0),
-            FSeq(compile_hexpr(v, 1),
-                 FBase(CStoreByte(S0, S1)))),
+        HStore(b, v) => FSeq(compile_hexpr(b, 0), FSeq(compile_hexpr(v, 1), FBase(CStore(S0, S1)))),
+        HStore8(b, v) => FSeq(compile_hexpr(b, 0), FSeq(compile_hexpr(v, 1), FBase(CStoreByte(S0, S1)))),
         HSeq(c1, c2) with (ihc1, ihc2) => FSeq(ihc1, ihc2),
-        HIfNz(cond, t, e) with (iht, ihe) =>
-            FSeq(compile_hexpr(cond, 0),
-                 FIfNz(S0, iht, ihe)),
-        HWhileNz(cond, body) with (ihbody) =>
-            FSeq(compile_hexpr(cond, 0),
-                 FWhileNz(S0, FSeq(ihbody, compile_hexpr(cond, 0)))),
-        HCall0(dst, tgt) =>
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst)),
-        HCall1(dst, tgt, a0) =>
-            FSeq(compile_hexpr(a0, 0),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst))),
-        HCall2(dst, tgt, a0, a1) =>
-            FSeq(compile_hexpr(a0, 0),
-            FSeq(compile_hexpr(a1, 1),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst)))),
-        HCall3(dst, tgt, a0, a1, a2) =>
-            FSeq(compile_hexpr(a0, 0),
-            FSeq(compile_hexpr(a1, 1),
-            FSeq(compile_hexpr(a2, 2),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst))))),
-        HCall4(dst, tgt, a0, a1, a2, a3) =>
-            FSeq(compile_hexpr(a0, 0),
-            FSeq(compile_hexpr(a1, 1),
-            FSeq(compile_hexpr(a2, 2),
-            FSeq(compile_hexpr(a3, 3),
-            FSeq(FCall(tgt),
-                 FSpill(S0, dst)))))),
+        HIfNz(cond, t, e) with (iht, ihe) => FSeq(compile_hexpr(cond, 0), FIfNz(S0, iht, ihe)),
+        HWhileNz(cond, body) with (ihbody) => FSeq(compile_hexpr(cond, 0), FWhileNz(S0, FSeq(ihbody, compile_hexpr(cond, 0)))),
+        HCall0(dst, tgt) => FSeq(FCall(tgt), FSpill(S0, dst)),
+        HCall1(dst, tgt, a0) => FSeq(compile_hexpr(a0, 0), FSeq(FCall(tgt), FSpill(S0, dst))),
+        HCall2(dst, tgt, a0, a1) => FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(FCall(tgt), FSpill(S0, dst)))),
+        HCall3(dst, tgt, a0, a1, a2) => FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(compile_hexpr(a2, 2), FSeq(FCall(tgt), FSpill(S0, dst))))),
+        HCall4(dst, tgt, a0, a1, a2, a3) => FSeq(compile_hexpr(a0, 0), FSeq(compile_hexpr(a1, 1), FSeq(compile_hexpr(a2, 2), FSeq(compile_hexpr(a3, 3), FSeq(FCall(tgt), FSpill(S0, dst)))))),
     }
 }
 
@@ -373,156 +270,202 @@ fn h_spill_args(n_args: Nat) → FCmd {
     }
 }
 
-fn compile_hfn_body(n_args: Nat, body: HCmd, ret_expr: HExpr) → FCmd {
-    FSeq(h_spill_args(n_args), FSeq(compile_hcmd(body), compile_hexpr(ret_expr, 0)))
-}
+fn compile_hfn_body(n_args: Nat, body: HCmd, ret_expr: HExpr) → FCmd { FSeq(h_spill_args(n_args), FSeq(compile_hcmd(body), compile_hexpr(ret_expr, 0))) }
 
-fn k0_5_arena_fcmd → FCmd {
-    compile_hfn_body(3, k0_5_arena_hbody, HVar(4))
-}
-theorem arenaReturn: compile_hexpr(HVar(4),0) == FReload(S0,4) { Refl() }
+fn k0_5_arena_fcmd → FCmd { compile_hfn_body(3, k0_5_arena_hbody, HVar(4)) }
+
+theorem arenaReturn: compile_hexpr(HVar(4), 0) == FReload(S0, 4) { Refl() }
 
 // Symbolic assembly before register selection and byte encoding. SysVEnter
 // and SysVLeave include the four callee saves and argument/result moves.
 inductive AsmOp {
-    Plain(cmd: Cmd), Spill(s: Slot,k: Nat), Reload(s: Slot,k: Nat),
-    CallLabel(target: Nat), BranchZero(test: Slot,target: Nat), JumpLabel(target: Nat),
-    Reserve(bytes: Nat), Mark, AllocFrame(bytes: Nat), FreeFrame(bytes: Nat),
-    SysVEnter(locals: Nat), SysVLeave(locals: Nat,result: Slot), Ret,
+    Plain(cmd: Cmd),
+    Spill(s: Slot, k: Nat),
+    Reload(s: Slot, k: Nat),
+    CallLabel(target: Nat),
+    BranchZero(test: Slot, target: Nat),
+    JumpLabel(target: Nat),
+    Reserve(bytes: Nat),
+    Mark,
+    AllocFrame(bytes: Nat),
+    FreeFrame(bytes: Nat),
+    SysVEnter(locals: Nat),
+    SysVLeave(locals: Nat, result: Slot),
+    Ret,
 }
-inductive Prog { Start, Emit(prev: Prog,label: Option<Nat>,op: AsmOp) }
-struct Compiled { prog: Prog,next_lbl: Nat }
+
+inductive Prog {
+    Start,
+    Emit(prev: Prog, label: Option<Nat>, op: AsmOp)
+}
+
+struct Compiled {
+    prog: Prog,
+    next_lbl: Nat
+}
+
 fn Lower → Sort { Prog → Nat → Compiled }
-fn emitOp(i: AsmOp,p: Prog,n: Nat) → Compiled { MkCompiled(Emit(p,None,i),n) }
-fn lowerSeq(a,b: Lower,p: Prog,n: Nat) → Compiled {
-    let q = a(p,n);
-    b(q.prog,q.next_lbl)
+
+fn emitOp(i: AsmOp, p: Prog, n: Nat) → Compiled { MkCompiled(Emit(p, None, i), n) }
+
+fn lowerSeq(a, b: Lower, p: Prog, n: Nat) → Compiled {
+    let q = a(p, n);
+    b(q.prog, q.next_lbl)
 }
-fn lowerIf(s: Slot,a,b: Lower,p: Prog,n: Nat) → Compiled {
-    let yes = a(Emit(p,None,BranchZero(s,n)),Succ(Succ(n)));
-    let jump = Emit(yes.prog,None,JumpLabel(Succ(n)));
-    let no = b(Emit(jump,Some(n),Mark),yes.next_lbl);
-    MkCompiled(Emit(no.prog,Some(Succ(n)),Mark),no.next_lbl)
+
+fn lowerIf(s: Slot, a, b: Lower, p: Prog, n: Nat) → Compiled {
+    let yes = a(Emit(p, None, BranchZero(s, n)), Succ(Succ(n)));
+    let jump = Emit(yes.prog, None, JumpLabel(Succ(n)));
+    let no = b(Emit(jump, Some(n), Mark), yes.next_lbl);
+    MkCompiled(Emit(no.prog, Some(Succ(n)), Mark), no.next_lbl)
 }
-fn lowerWhile(s: Slot,body: Lower,p: Prog,n: Nat) → Compiled {
-    let head = Emit(p,Some(n),Mark);
-    let loopBody = body(Emit(head,None,BranchZero(s,Succ(n))),Succ(Succ(n)));
-    let back = Emit(loopBody.prog,None,JumpLabel(n));
-    MkCompiled(Emit(back,Some(Succ(n)),Mark),loopBody.next_lbl)
+
+fn lowerWhile(s: Slot, body: Lower, p: Prog, n: Nat) → Compiled {
+    let head = Emit(p, Some(n), Mark);
+    let loopBody = body(Emit(head, None, BranchZero(s, Succ(n))), Succ(Succ(n)));
+    let back = Emit(loopBody.prog, None, JumpLabel(n));
+    MkCompiled(Emit(back, Some(Succ(n)), Mark), loopBody.next_lbl)
 }
+
 fn lowerCmd(c: Cmd) → Lower {
     match c {
-        CNop => |p: Prog,n: Nat| MkCompiled(p,n),
-        CSeq(a,b) with (l,r) => lowerSeq(l,r),
-        CIfNz(s,a,b) with (l,r) => lowerIf(s,l,r),
-        CWhileNz(s,a) with (body) => lowerWhile(s,body),
+        CNop => |p: Prog, n: Nat| MkCompiled(p, n),
+        CSeq(a, b) with (l, r) => lowerSeq(l, r),
+        CIfNz(s, a, b) with (l, r) => lowerIf(s, l, r),
+        CWhileNz(s, a) with (body) => lowerWhile(s, body),
         CStmt(x) => emitOp(Plain(CStmt(x))),
-        CShiftImm(d,o,x,i) => emitOp(Plain(CShiftImm(d,o,x,i))),
-        CShift(d,o,x,y) => emitOp(Plain(CShift(d,o,x,y))),
-        CLoad(d,b) => emitOp(Plain(CLoad(d,b))),
-        CLoadByte(d,b) => emitOp(Plain(CLoadByte(d,b))),
-        CIndexedLoad(d,b,i) => emitOp(Plain(CIndexedLoad(d,b,i))),
-        CStore(b,x) => emitOp(Plain(CStore(b,x))),
-        CStoreByte(b,x) => emitOp(Plain(CStoreByte(b,x))),
+        CShiftImm(d, o, x, i) => emitOp(Plain(CShiftImm(d, o, x, i))),
+        CShift(d, o, x, y) => emitOp(Plain(CShift(d, o, x, y))),
+        CLoad(d, b) => emitOp(Plain(CLoad(d, b))),
+        CLoadByte(d, b) => emitOp(Plain(CLoadByte(d, b))),
+        CIndexedLoad(d, b, i) => emitOp(Plain(CIndexedLoad(d, b, i))),
+        CStore(b, x) => emitOp(Plain(CStore(b, x))),
+        CStoreByte(b, x) => emitOp(Plain(CStoreByte(b, x))),
     }
 }
+
 fn lowerFrame(c: FCmd) → Lower {
     match c {
         FBase(b) => lowerCmd(b),
-        FSpill(s,k) => emitOp(Spill(s,k)),
-        FReload(s,k) => emitOp(Reload(s,k)),
+        FSpill(s, k) => emitOp(Spill(s, k)),
+        FReload(s, k) => emitOp(Reload(s, k)),
         FCall(t) => emitOp(CallLabel(t)),
-        FSeq(a,b) with (l,r) => lowerSeq(l,r),
-        FIfNz(s,a,b) with (l,r) => lowerIf(s,l,r),
-        FWhileNz(s,a) with (body) => lowerWhile(s,body),
+        FSeq(a, b) with (l, r) => lowerSeq(l, r),
+        FIfNz(s, a, b) with (l, r) => lowerIf(s, l, r),
+        FWhileNz(s, a) with (body) => lowerWhile(s, body),
     }
 }
-fn lowerFn(p: Prog,label,lo: Nat,enter,leave: AsmOp,body: FCmd) → Compiled {
-    let r = lowerFrame(body,Emit(p,Some(label),enter),lo);
-    MkCompiled(Emit(Emit(r.prog,None,leave),None,Ret),r.next_lbl)
-}
-fn compile_c0_fn(p: Prog,label,lo,locals: Nat,body: FCmd) → Compiled {
-    lowerFn(p,label,lo,AllocFrame(byteOffset(locals)),FreeFrame(byteOffset(locals)),body)
-}
-fn compile_sysv_fn(p: Prog,label,lo,locals: Nat,body: FCmd,ret: Slot) → Compiled {
-    lowerFn(p,label,lo,SysVEnter(locals),SysVLeave(locals,ret),body)
-}
-fn compile_k0_5_arena_elf(start: Prog,label,lo: Nat) → Compiled {
-    compile_sysv_fn(start,label,lo,12,k0_5_arena_fcmd,S0)
-}
-fn k0_5_arena_prog → Prog { compile_k0_5_arena_elf(Start,0,1).prog }
 
-theorem nestedLabels:
-    lowerFrame(FIfNz(S0,FWhileNz(S1,FCall(4)),FReload(S2,0)),Start,36).next_lbl == 40 { Refl() }
+fn lowerFn(p: Prog, label, lo: Nat, enter, leave: AsmOp, body: FCmd) → Compiled {
+    let r = lowerFrame(body, Emit(p, Some(label), enter), lo);
+    MkCompiled(Emit(Emit(r.prog, None, leave), None, Ret), r.next_lbl)
+}
+
+fn compile_c0_fn(p: Prog, label, lo, locals: Nat, body: FCmd) → Compiled { lowerFn(p, label, lo, AllocFrame(byteOffset(locals)), FreeFrame(byteOffset(locals)), body) }
+
+fn compile_sysv_fn(p: Prog, label, lo, locals: Nat, body: FCmd, ret: Slot) → Compiled { lowerFn(p, label, lo, SysVEnter(locals), SysVLeave(locals, ret), body) }
+
+fn compile_k0_5_arena_elf(start: Prog, label, lo: Nat) → Compiled { compile_sysv_fn(start, label, lo, 12, k0_5_arena_fcmd, S0) }
+
+fn k0_5_arena_prog → Prog { compile_k0_5_arena_elf(Start, 0, 1).prog }
+
+theorem nestedLabels: lowerFrame(FIfNz(S0, FWhileNz(S1, FCall(4)), FReload(S2, 0)), Start, 36).next_lbl == 40 { Refl() }
 
 // Canonical x86-64 instruction widths from c0_func.
-fn loadWidth(a: Atom) → Nat { match a { Imm(_) => 10, Var(_) => 3 } }
+fn loadWidth(a: Atom) → Nat {
+    match a {
+        Imm(_) => 10,
+        Var(_) => 3
+    }
+}
+
 fn stmt_len(s: Stmt) → Nat {
     match s {
         Nop => 0,
-        Assign(d,a) => loadWidth(a),
-        Bin(d,op,a,b) => loadWidth(a)+loadWidth(b)+match op { OpMul => 7, _ => 6 },
-        SelectEq(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
-        SelectLt(d,a,b,t,f) => loadWidth(a)+loadWidth(b)+loadWidth(t)+loadWidth(f)+7,
-        Seq(a,b) with (x,y) => x+y,
+        Assign(d, a) => loadWidth(a),
+        Bin(d, op, a, b) => loadWidth(a) + loadWidth(b) + match op {
+            OpMul => 7,
+            _ => 6
+        },
+        SelectEq(d, a, b, t, f) => loadWidth(a) + loadWidth(b) + loadWidth(t) + loadWidth(f) + 7,
+        SelectLt(d, a, b, t, f) => loadWidth(a) + loadWidth(b) + loadWidth(t) + loadWidth(f) + 7,
+        Seq(a, b) with (x, y) => x + y,
     }
 }
 
 // Bases R12 and R13 require a SIB and a displacement respectively.
-fn baseExtra(b: Slot) → Nat { match b { S4 => 1, S5 => 1, _ => 0 } }
+fn baseExtra(b: Slot) → Nat {
+    match b {
+        S4 => 1,
+        S5 => 1,
+        _ => 0
+    }
+}
+
 fn cmd_len(c: Cmd) → Nat {
     match c {
         CNop => 0,
         CStmt(s) => stmt_len(s),
-        CShiftImm(d,o,a,i) => loadWidth(a)+7,
-        CShift(d,o,a,b) => loadWidth(a)+loadWidth(b)+6,
-        CLoad(d,b) => 3+baseExtra(b),
-        CLoadByte(d,b) => 4+baseExtra(b),
-        CIndexedLoad(d,b,i) => 4,
-        CStore(b,x) => 3,
-        CStoreByte(b,x) => 3,
-        CSeq(a,b) with (x,y) => x+y,
-        CIfNz(s,a,b) with (x,y) => 14+x+y,
-        CWhileNz(s,a) with (x) => 14+x,
+        CShiftImm(d, o, a, i) => loadWidth(a) + 7,
+        CShift(d, o, a, b) => loadWidth(a) + loadWidth(b) + 6,
+        CLoad(d, b) => 3 + baseExtra(b),
+        CLoadByte(d, b) => 4 + baseExtra(b),
+        CIndexedLoad(d, b, i) => 4,
+        CStore(b, x) => 3,
+        CStoreByte(b, x) => 3,
+        CSeq(a, b) with (x, y) => x + y,
+        CIfNz(s, a, b) with (x, y) => 14 + x + y,
+        CWhileNz(s, a) with (x) => 14 + x,
     }
 }
-fn slotWidth(k: Nat) → Nat { match k0_nat_ltb(k,16) { True => 5, False => 8 } }
+
+fn slotWidth(k: Nat) → Nat {
+    match k0_nat_ltb(k, 16) {
+        True => 5,
+        False => 8
+    }
+}
+
 fn fcmd_len(c: FCmd) → Nat {
     match c {
         FBase(b) => cmd_len(b),
-        FSpill(s,k) => slotWidth(k),
-        FReload(s,k) => slotWidth(k),
+        FSpill(s, k) => slotWidth(k),
+        FReload(s, k) => slotWidth(k),
         FCall(t) => 5,
-        FSeq(a,b) with (x,y) => x+y,
-        FIfNz(s,a,b) with (x,y) => 14+x+y,
-        FWhileNz(s,a) with (x) => 14+x,
+        FSeq(a, b) with (x, y) => x + y,
+        FIfNz(s, a, b) with (x, y) => 14 + x + y,
+        FWhileNz(s, a) with (x) => 14 + x,
     }
 }
+
 theorem len_k0_5_arena_fcmd_le: (fcmd_len(k0_5_arena_fcmd)) + 2062 == 6000 { Refl() }
 
 // Frame instructions use the same spill encodings as explicit frame slots.
-fn savedWidth(n: Nat) → Nat {
-    slotWidth(n)+slotWidth(n+1)+slotWidth(n+2)+slotWidth(n+3)
-}
+fn savedWidth(n: Nat) → Nat { slotWidth(n) + slotWidth(n + 1) + slotWidth(n + 2) + slotWidth(n + 3) }
+
 fn asmWidth(op: AsmOp) → Nat {
     match op {
         Plain(c) => cmd_len(c),
-        Spill(s,k) => slotWidth(k),
-        Reload(s,k) => slotWidth(k),
+        Spill(s, k) => slotWidth(k),
+        Reload(s, k) => slotWidth(k),
         CallLabel(l) => 5,
-        BranchZero(s,l) => 9,
+        BranchZero(s, l) => 9,
         JumpLabel(l) => 5,
         Reserve(n) => n,
         Mark => 0,
         AllocFrame(n) => 13,
         FreeFrame(n) => 13,
-        SysVEnter(n) => 25+savedWidth(n),
-        SysVLeave(n,s) => 16+savedWidth(n),
+        SysVEnter(n) => 25 + savedWidth(n),
+        SysVLeave(n, s) => 16 + savedWidth(n),
         Ret => 1,
     }
 }
+
 fn prog_len(p: Prog) → Nat {
-    match p { Start => 0, Emit(q,l,o) with (n) => asmWidth(o)+n }
+    match p {
+        Start => 0,
+        Emit(q, l, o) with (n) => asmWidth(o) + n
+    }
 }
 
 // A reserve is the only operation that consumes a fill. Lowering ordinary
@@ -530,220 +473,244 @@ fn prog_len(p: Prog) → Nat {
 fn noFills(p: Prog) → Bool {
     match p {
         Start => True,
-        Emit(q,l,o) with (ih) => match o { Reserve(n) => False, _ => ih },
+        Emit(q, l, o) with (ih) => match o {
+            Reserve(n) => False,
+            _ => ih
+        },
     }
 }
-fn KeepsFills(f: Lower) → Sort {
-    Pi(|p: Prog,n: Nat| noFills(f(p,n).prog) == noFills(p))
-}
-theorem joinBool({a,b,c: Bool},h:a == b,k:b == c): a == c = by rw(h,k);
-theorem seqFills(a,b: Lower,x: KeepsFills(a),y: KeepsFills(b)): KeepsFills(lowerSeq(a,b)) {
-    |p: Prog,n: Nat| {
-        let r = a(p,n);
-        joinBool(y(r.prog,r.next_lbl),x(p,n))
+
+fn KeepsFills(f: Lower) → Sort { Pi(|p: Prog, n: Nat| noFills(f(p, n).prog) == noFills(p)) }
+
+theorem joinBool({ a, b, c: Bool }, h: a == b, k: b == c): a == c = by rw(h, k);
+
+theorem seqFills(a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): KeepsFills(lowerSeq(a, b)) {
+    |p: Prog, n: Nat| {
+        let r = a(p, n);
+        joinBool(y(r.prog, r.next_lbl), x(p, n))
     }
 }
-theorem ifFills(s: Slot,a,b: Lower,x: KeepsFills(a),y: KeepsFills(b)): KeepsFills(lowerIf(s,a,b)) {
-    |p: Prog,n: Nat| {
-        let q = Emit(p,None,BranchZero(s,n));
-        let r = a(q,Succ(Succ(n)));
-        let t = Emit(Emit(r.prog,None,JumpLabel(Succ(n))),Some(n),Mark);
-        joinBool(y(t,r.next_lbl),x(q,Succ(Succ(n))))
+
+theorem ifFills(s: Slot, a, b: Lower, x: KeepsFills(a), y: KeepsFills(b)): KeepsFills(lowerIf(s, a, b)) {
+    |p: Prog, n: Nat| {
+        let q = Emit(p, None, BranchZero(s, n));
+        let r = a(q, Succ(Succ(n)));
+        let t = Emit(Emit(r.prog, None, JumpLabel(Succ(n))), Some(n), Mark);
+        joinBool(y(t, r.next_lbl), x(q, Succ(Succ(n))))
     }
 }
-theorem loopFills(s: Slot,a: Lower,x: KeepsFills(a)): KeepsFills(lowerWhile(s,a)) {
-    |p: Prog,n: Nat| x(Emit(Emit(p,Some(n),Mark),None,BranchZero(s,Succ(n))),Succ(Succ(n)))
-}
+
+theorem loopFills(s: Slot, a: Lower, x: KeepsFills(a)): KeepsFills(lowerWhile(s, a)) { |p: Prog, n: Nat| x(Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n))), Succ(Succ(n))) }
+
 theorem lowerCmdFills(c: Cmd): KeepsFills(lowerCmd(c)) {
     match c {
-        CNop => |p: Prog,n: Nat| Refl(),
-        CSeq(a,b) with (l,r) => seqFills(lowerCmd(a),lowerCmd(b),l,r),
-        CIfNz(s,a,b) with (l,r) => ifFills(s,lowerCmd(a),lowerCmd(b),l,r),
-        CWhileNz(s,a) with (body) => loopFills(s,lowerCmd(a),body),
-        CStmt(x) => |p: Prog,n: Nat| Refl(),
-        CShiftImm(d,o,x,i) => |p: Prog,n: Nat| Refl(),
-        CShift(d,o,x,y) => |p: Prog,n: Nat| Refl(),
-        CLoad(d,b) => |p: Prog,n: Nat| Refl(),
-        CLoadByte(d,b) => |p: Prog,n: Nat| Refl(),
-        CIndexedLoad(d,b,i) => |p: Prog,n: Nat| Refl(),
-        CStore(b,x) => |p: Prog,n: Nat| Refl(),
-        CStoreByte(b,x) => |p: Prog,n: Nat| Refl(),
+        CNop => |p: Prog, n: Nat| Refl(),
+        CSeq(a, b) with (l, r) => seqFills(lowerCmd(a), lowerCmd(b), l, r),
+        CIfNz(s, a, b) with (l, r) => ifFills(s, lowerCmd(a), lowerCmd(b), l, r),
+        CWhileNz(s, a) with (body) => loopFills(s, lowerCmd(a), body),
+        CStmt(x) => |p: Prog, n: Nat| Refl(),
+        CShiftImm(d, o, x, i) => |p: Prog, n: Nat| Refl(),
+        CShift(d, o, x, y) => |p: Prog, n: Nat| Refl(),
+        CLoad(d, b) => |p: Prog, n: Nat| Refl(),
+        CLoadByte(d, b) => |p: Prog, n: Nat| Refl(),
+        CIndexedLoad(d, b, i) => |p: Prog, n: Nat| Refl(),
+        CStore(b, x) => |p: Prog, n: Nat| Refl(),
+        CStoreByte(b, x) => |p: Prog, n: Nat| Refl(),
     }
 }
+
 theorem lowerFrameFills(c: FCmd): KeepsFills(lowerFrame(c)) {
     match c {
         FBase(b) => lowerCmdFills(b),
-        FSpill(s,k) => |p: Prog,n: Nat| Refl(),
-        FReload(s,k) => |p: Prog,n: Nat| Refl(),
-        FCall(t) => |p: Prog,n: Nat| Refl(),
-        FSeq(a,b) with (l,r) => seqFills(lowerFrame(a),lowerFrame(b),l,r),
-        FIfNz(s,a,b) with (l,r) => ifFills(s,lowerFrame(a),lowerFrame(b),l,r),
-        FWhileNz(s,a) with (body) => loopFills(s,lowerFrame(a),body),
+        FSpill(s, k) => |p: Prog, n: Nat| Refl(),
+        FReload(s, k) => |p: Prog, n: Nat| Refl(),
+        FCall(t) => |p: Prog, n: Nat| Refl(),
+        FSeq(a, b) with (l, r) => seqFills(lowerFrame(a), lowerFrame(b), l, r),
+        FIfNz(s, a, b) with (l, r) => ifFills(s, lowerFrame(a), lowerFrame(b), l, r),
+        FWhileNz(s, a) with (body) => loopFills(s, lowerFrame(a), body),
     }
-}
-struct FitsProgram(p: Prog) { fits: noFills(p) == True }
-theorem compile_c0_fn_fits(p: Prog,l,n,k: Nat,b: FCmd,h:FitsProgram(p)):
-    FitsProgram(compile_c0_fn(p,l,n,k,b).prog) {
-    MkFitsProgram(joinBool(lowerFrameFills(b,Emit(p,Some(l),AllocFrame(byteOffset(k))),n),h.fits))
-}
-struct SysvFit(p: Prog,l,n,k: Nat,b: FCmd,s: Slot) {
-    ok: noFills(compile_sysv_fn(p,l,n,k,b,s).prog) == True
-}
-theorem sysvFits(p: Prog,l,n,k: Nat,b: FCmd,s: Slot,h:FitsProgram(p)):
-    SysvFit(p,l,n,k,b,s) {
-    MkSysvFit(joinBool(lowerFrameFills(b,Emit(p,Some(l),SysVEnter(k)),n),h.fits))
-}
-theorem compile_k0_5_arena_elf_fits(p: Prog,l,n: Nat,h:FitsProgram(p)):
-    SysvFit(p,l,n,12,k0_5_arena_fcmd,S0) {
-    sysvFits(p,l,n,12,k0_5_arena_fcmd,S0,h)
-}
-theorem k0_5_arena_fits: SysvFit(Start,0,1,12,k0_5_arena_fcmd,S0) {
-    compile_k0_5_arena_elf_fits(Start,0,1,MkFitsProgram(Refl()))
 }
 
+struct FitsProgram(p: Prog) {
+    fits: noFills(p) == True
+}
+
+theorem compile_c0_fn_fits(p: Prog, l, n, k: Nat, b: FCmd, h: FitsProgram(p)): FitsProgram(compile_c0_fn(p, l, n, k, b).prog) { MkFitsProgram(joinBool(lowerFrameFills(b, Emit(p, Some(l), AllocFrame(byteOffset(k))), n), h.fits)) }
+
+struct SysvFit(p: Prog, l, n, k: Nat, b: FCmd, s: Slot) {
+    ok: noFills(compile_sysv_fn(p, l, n, k, b, s).prog) == True
+}
+
+theorem sysvFits(p: Prog, l, n, k: Nat, b: FCmd, s: Slot, h: FitsProgram(p)): SysvFit(p, l, n, k, b, s) { MkSysvFit(joinBool(lowerFrameFills(b, Emit(p, Some(l), SysVEnter(k)), n), h.fits)) }
+
+theorem compile_k0_5_arena_elf_fits(p: Prog, l, n: Nat, h: FitsProgram(p)): SysvFit(p, l, n, 12, k0_5_arena_fcmd, S0) { sysvFits(p, l, n, 12, k0_5_arena_fcmd, S0, h) }
+
+theorem k0_5_arena_fits: SysvFit(Start, 0, 1, 12, k0_5_arena_fcmd, S0) { compile_k0_5_arena_elf_fits(Start, 0, 1, MkFitsProgram(Refl())) }
+
 // Count bytes without evaluating an entire generated instruction stream.
-fn AddsBytes(f: Lower,k: Nat) → Sort {
-    Pi(|p: Prog,n: Nat| prog_len(f(p,n).prog) == k+prog_len(p))
-}
-theorem spanSeq(x,y,p,q,t: Nat,h:q == x+p,g:t == y+q): t == (x+y)+p = omega();
-theorem spanIf(x,y,p,q,t: Nat,h:q == x+(9+p),g:t == y+(0+(5+q))):
-    0+t == (14+x+y)+p = omega();
-theorem spanLoop(x,p,q: Nat,h:q == x+(9+(0+p))): 0+(5+q) == (14+x)+p = omega();
-theorem seqBytes(a,b: Lower,x,y: Nat,l:AddsBytes(a,x),r:AddsBytes(b,y)):
-    AddsBytes(lowerSeq(a,b),x+y) {
-    |p: Prog,n: Nat| {
-        let q = a(p,n);
-        spanSeq(x,y,prog_len(p),prog_len(q.prog),prog_len(b(q.prog,q.next_lbl).prog),
-            l(p,n),r(q.prog,q.next_lbl))
+fn AddsBytes(f: Lower, k: Nat) → Sort { Pi(|p: Prog, n: Nat| prog_len(f(p, n).prog) == k + prog_len(p)) }
+
+theorem spanSeq(x, y, p, q, t: Nat, h: q == x + p, g: t == y + q): t == (x + y) + p = omega();
+
+theorem spanIf(x, y, p, q, t: Nat, h: q == x + (9 + p), g: t == y + (0 + (5 + q))): 0 + t == (14 + x + y) + p = omega();
+
+theorem spanLoop(x, p, q: Nat, h: q == x + (9 + (0 + p))): 0 + (5 + q) == (14 + x) + p = omega();
+
+theorem seqBytes(a, b: Lower, x, y: Nat, l: AddsBytes(a, x), r: AddsBytes(b, y)): AddsBytes(lowerSeq(a, b), x + y) {
+    |p: Prog, n: Nat| {
+        let q = a(p, n);
+        spanSeq(x, y, prog_len(p), prog_len(q.prog), prog_len(b(q.prog, q.next_lbl).prog), l(p, n), r(q.prog, q.next_lbl))
     }
 }
-theorem ifBytes(s: Slot,a,b: Lower,x,y: Nat,l:AddsBytes(a,x),r:AddsBytes(b,y)):
-    AddsBytes(lowerIf(s,a,b),14+x+y) {
-    |p: Prog,n: Nat| {
-        let q = Emit(p,None,BranchZero(s,n));
-        let u = a(q,Succ(Succ(n)));
-        let t = Emit(Emit(u.prog,None,JumpLabel(Succ(n))),Some(n),Mark);
-        spanIf(x,y,prog_len(p),prog_len(u.prog),prog_len(b(t,u.next_lbl).prog),
-            l(q,Succ(Succ(n))),r(t,u.next_lbl))
+
+theorem ifBytes(s: Slot, a, b: Lower, x, y: Nat, l: AddsBytes(a, x), r: AddsBytes(b, y)): AddsBytes(lowerIf(s, a, b), 14 + x + y) {
+    |p: Prog, n: Nat| {
+        let q = Emit(p, None, BranchZero(s, n));
+        let u = a(q, Succ(Succ(n)));
+        let t = Emit(Emit(u.prog, None, JumpLabel(Succ(n))), Some(n), Mark);
+        spanIf(x, y, prog_len(p), prog_len(u.prog), prog_len(b(t, u.next_lbl).prog), l(q, Succ(Succ(n))), r(t, u.next_lbl))
     }
 }
-theorem loopBytes(s: Slot,a: Lower,x: Nat,l:AddsBytes(a,x)): AddsBytes(lowerWhile(s,a),14+x) {
-    |p: Prog,n: Nat| {
-        let q = Emit(Emit(p,Some(n),Mark),None,BranchZero(s,Succ(n)));
-        spanLoop(x,prog_len(p),prog_len(a(q,Succ(Succ(n))).prog),l(q,Succ(Succ(n))))
+
+theorem loopBytes(s: Slot, a: Lower, x: Nat, l: AddsBytes(a, x)): AddsBytes(lowerWhile(s, a), 14 + x) {
+    |p: Prog, n: Nat| {
+        let q = Emit(Emit(p, Some(n), Mark), None, BranchZero(s, Succ(n)));
+        spanLoop(x, prog_len(p), prog_len(a(q, Succ(Succ(n))).prog), l(q, Succ(Succ(n))))
     }
 }
-theorem zeroBytes(n: Nat): n == 0+n = ring();
-theorem lowerCmdBytes(c: Cmd): AddsBytes(lowerCmd(c),cmd_len(c)) {
+
+theorem zeroBytes(n: Nat): n == 0 + n = ring();
+
+theorem lowerCmdBytes(c: Cmd): AddsBytes(lowerCmd(c), cmd_len(c)) {
     match c {
-        CNop => |p: Prog,n: Nat| zeroBytes(prog_len(p)),
-        CSeq(a,b) with (l,r) => seqBytes(lowerCmd(a),lowerCmd(b),cmd_len(a),cmd_len(b),l,r),
-        CIfNz(s,a,b) with (l,r) => ifBytes(s,lowerCmd(a),lowerCmd(b),cmd_len(a),cmd_len(b),l,r),
-        CWhileNz(s,a) with (body) => loopBytes(s,lowerCmd(a),cmd_len(a),body),
-        CStmt(x) => |p: Prog,n: Nat| Refl(),
-        CShiftImm(d,o,x,i) => |p: Prog,n: Nat| Refl(),
-        CShift(d,o,x,y) => |p: Prog,n: Nat| Refl(),
-        CLoad(d,b) => |p: Prog,n: Nat| Refl(),
-        CLoadByte(d,b) => |p: Prog,n: Nat| Refl(),
-        CIndexedLoad(d,b,i) => |p: Prog,n: Nat| Refl(),
-        CStore(b,x) => |p: Prog,n: Nat| Refl(),
-        CStoreByte(b,x) => |p: Prog,n: Nat| Refl(),
+        CNop => |p: Prog, n: Nat| zeroBytes(prog_len(p)),
+        CSeq(a, b) with (l, r) => seqBytes(lowerCmd(a), lowerCmd(b), cmd_len(a), cmd_len(b), l, r),
+        CIfNz(s, a, b) with (l, r) => ifBytes(s, lowerCmd(a), lowerCmd(b), cmd_len(a), cmd_len(b), l, r),
+        CWhileNz(s, a) with (body) => loopBytes(s, lowerCmd(a), cmd_len(a), body),
+        CStmt(x) => |p: Prog, n: Nat| Refl(),
+        CShiftImm(d, o, x, i) => |p: Prog, n: Nat| Refl(),
+        CShift(d, o, x, y) => |p: Prog, n: Nat| Refl(),
+        CLoad(d, b) => |p: Prog, n: Nat| Refl(),
+        CLoadByte(d, b) => |p: Prog, n: Nat| Refl(),
+        CIndexedLoad(d, b, i) => |p: Prog, n: Nat| Refl(),
+        CStore(b, x) => |p: Prog, n: Nat| Refl(),
+        CStoreByte(b, x) => |p: Prog, n: Nat| Refl(),
     }
 }
-theorem lowerFrameBytes(c: FCmd): AddsBytes(lowerFrame(c),fcmd_len(c)) {
+
+theorem lowerFrameBytes(c: FCmd): AddsBytes(lowerFrame(c), fcmd_len(c)) {
     match c {
         FBase(b) => lowerCmdBytes(b),
-        FSpill(s,k) => |p: Prog,n: Nat| Refl(),
-        FReload(s,k) => |p: Prog,n: Nat| Refl(),
-        FCall(t) => |p: Prog,n: Nat| Refl(),
-        FSeq(a,b) with (l,r) => seqBytes(lowerFrame(a),lowerFrame(b),fcmd_len(a),fcmd_len(b),l,r),
-        FIfNz(s,a,b) with (l,r) => ifBytes(s,lowerFrame(a),lowerFrame(b),fcmd_len(a),fcmd_len(b),l,r),
-        FWhileNz(s,a) with (body) => loopBytes(s,lowerFrame(a),fcmd_len(a),body),
+        FSpill(s, k) => |p: Prog, n: Nat| Refl(),
+        FReload(s, k) => |p: Prog, n: Nat| Refl(),
+        FCall(t) => |p: Prog, n: Nat| Refl(),
+        FSeq(a, b) with (l, r) => seqBytes(lowerFrame(a), lowerFrame(b), fcmd_len(a), fcmd_len(b), l, r),
+        FIfNz(s, a, b) with (l, r) => ifBytes(s, lowerFrame(a), lowerFrame(b), fcmd_len(a), fcmd_len(b), l, r),
+        FWhileNz(s, a) with (body) => loopBytes(s, lowerFrame(a), fcmd_len(a), body),
     }
 }
-theorem congBytes(f: Nat → Nat,{x,y: Nat},h:x == y): f(x) == f(y) = by rw(h);
-theorem frameBytes(p: Prog,l,n: Nat,a,b: AsmOp,c: FCmd):
-    prog_len(lowerFn(p,l,n,a,b,c).prog) == 1+(asmWidth(b)+(fcmd_len(c)+(asmWidth(a)+prog_len(p)))) {
-    let h = lowerFrameBytes(c,Emit(p,Some(l),a),n);
-    let f = |x: Nat| 1+(asmWidth(b)+x);
-    congBytes(f,h)
+
+theorem congBytes(f: Nat → Nat, { x, y: Nat }, h: x == y): f(x) == f(y) = by rw(h);
+
+theorem frameBytes(p: Prog, l, n: Nat, a, b: AsmOp, c: FCmd): prog_len(lowerFn(p, l, n, a, b, c).prog) == 1 + (asmWidth(b) + (fcmd_len(c) + (asmWidth(a) + prog_len(p)))) {
+    let h = lowerFrameBytes(c, Emit(p, Some(l), a), n);
+    let f = |x: Nat| 1 + (asmWidth(b) + x);
+    congBytes(f, h)
 }
-struct SysvSize(p: Prog,l,n: Nat,c: FCmd,z: Nat) {
-    size: prog_len(compile_sysv_fn(p,l,n,12,c,S0).prog) == z+(82+fcmd_len(c))
+
+struct SysvSize(p: Prog, l, n: Nat, c: FCmd, z: Nat) {
+    size: prog_len(compile_sysv_fn(p, l, n, 12, c, S0).prog) == z + (82 + fcmd_len(c))
 }
-theorem sysvSize(k,x,y,z: Nat,h:x == 1+(36+(k+(45+y))),g:y == z):
-    x == z+(82+k) = omega();
-theorem sysvBytes(p: Prog,l,n: Nat,c: FCmd,z: Nat,h:prog_len(p) == z):
-    SysvSize(p,l,n,c,z) {
-    MkSysvSize(sysvSize(fcmd_len(c),prog_len(compile_sysv_fn(p,l,n,12,c,S0).prog),prog_len(p),z,
-        frameBytes(p,l,n,SysVEnter(12),SysVLeave(12,S0),c),h))
-}
-theorem prog_len_compile_k0_5_arena_elf(p: Prog,l,n,z: Nat,h:prog_len(p) == z):
-    SysvSize(p,l,n,k0_5_arena_fcmd,z) {
-    sysvBytes(p,l,n,k0_5_arena_fcmd,z,h)
-}
-theorem prog_len_k0_5_arena: SysvSize(Start,0,1,k0_5_arena_fcmd,0) {
-    prog_len_compile_k0_5_arena_elf(Start,0,1,0,Refl())
-}
+
+theorem sysvSize(k, x, y, z: Nat, h: x == 1 + (36 + (k + (45 + y))), g: y == z): x == z + (82 + k) = omega();
+
+theorem sysvBytes(p: Prog, l, n: Nat, c: FCmd, z: Nat, h: prog_len(p) == z): SysvSize(p, l, n, c, z) { MkSysvSize(sysvSize(fcmd_len(c), prog_len(compile_sysv_fn(p, l, n, 12, c, S0).prog), prog_len(p), z, frameBytes(p, l, n, SysVEnter(12), SysVLeave(12, S0), c), h)) }
+
+theorem prog_len_compile_k0_5_arena_elf(p: Prog, l, n, z: Nat, h: prog_len(p) == z): SysvSize(p, l, n, k0_5_arena_fcmd, z) { sysvBytes(p, l, n, k0_5_arena_fcmd, z, h) }
+
+theorem prog_len_k0_5_arena: SysvSize(Start, 0, 1, k0_5_arena_fcmd, 0) { prog_len_compile_k0_5_arena_elf(Start, 0, 1, 0, Refl()) }
+
 // A gap to the largest signed displacement witnesses the strict bound.
 struct SysvBound(c: FCmd) {
     gap: Nat,
-    bound: prog_len(compile_sysv_fn(Start,0,1,12,c,S0).prog)+gap == 2147483647,
+    bound: prog_len(compile_sysv_fn(Start, 0, 1, 12, c, S0).prog) + gap == 2147483647,
 }
-theorem smallProgram(c: FCmd,h:SysvSize(Start,0,1,c,0),gap: Nat,
-    g:(0+(82+fcmd_len(c)))+gap == 2147483647): SysvBound(c) {
+
+theorem smallProgram(c: FCmd, h: SysvSize(Start, 0, 1, c, 0), gap: Nat, g: (0 + (82 + fcmd_len(c))) + gap == 2147483647): SysvBound(c) {
     let eq = h.size;
-    MkSysvBound(gap,by rw(eq,g))
+    MkSysvBound(gap, by rw(eq, g))
 }
-theorem k0_5_arena_prog_bound: SysvBound(k0_5_arena_fcmd) {
-    smallProgram(k0_5_arena_fcmd,prog_len_k0_5_arena,2147479627,Refl())
-}
+
+theorem k0_5_arena_prog_bound: SysvBound(k0_5_arena_fcmd) { smallProgram(k0_5_arena_fcmd, prog_len_k0_5_arena, 2147479627, Refl()) }
 
 // Shared DAG and arena encodings for statements with one-byte immediates.
 fn octets(k: Nat) → Nat { byteOffset(k) }
+
 fn dagReg(s: Slot) → Nat {
-    match s { S0 => 0, S1 => 1, S2 => 2, S3 => 3, S4 => 4, S5 => 5, S6 => 6, S7 => 7 }
+    match s {
+        S0 => 0,
+        S1 => 1,
+        S2 => 2,
+        S3 => 3,
+        S4 => 4,
+        S5 => 5,
+        S6 => 6,
+        S7 => 7
+    }
 }
-fn dagLoad(high: Bool,d: Nat,a: Atom,t: List<Nat>) → List<Nat> {
+
+fn dagLoad(high: Bool, d: Nat, a: Atom, t: List<Nat>) → List<Nat> {
     match a {
-        Imm(n) => Cons(match high { True => 73, False => 72 },Cons(wordPlus(184,d),
-            Cons(n,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,t)))))))))),
-        Var(s) => Cons(match high { True => 77, False => 76 },
-            Cons(137,Cons(wordPlus(192,wordPlus(octets(dagReg(s)),d)),t))),
+        Imm(n) => Cons(match high {
+            True => 73,
+            False => 72
+        }, Cons(wordPlus(184, d), Cons(n, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, t)))))))))),
+        Var(s) => Cons(match high {
+            True => 77,
+            False => 76
+        }, Cons(137, Cons(wordPlus(192, wordPlus(octets(dagReg(s)), d)), t))),
     }
 }
-fn dagSelect(cc: Nat,d: Slot,a,b,x,y: Atom,t: List<Nat>) → List<Nat> {
-    dagLoad(False,0,a,dagLoad(False,1,b,dagLoad(False,2,x,dagLoad(True,dagReg(d),y,
-        Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,Cons(cc,Cons(wordPlus(194,octets(dagReg(d))),t)))))))))))
-}
-fn dagBin(op: BinOp,t: List<Nat>) → List<Nat> {
+
+fn dagSelect(cc: Nat, d: Slot, a, b, x, y: Atom, t: List<Nat>) → List<Nat> { dagLoad(False, 0, a, dagLoad(False, 1, b, dagLoad(False, 2, x, dagLoad(True, dagReg(d), y, Cons(72, Cons(57, Cons(200, Cons(76, Cons(15, Cons(cc, Cons(wordPlus(194, octets(dagReg(d))), t))))))))))) }
+
+fn dagBin(op: BinOp, t: List<Nat>) → List<Nat> {
     match op {
-        OpMul => Cons(72,Cons(15,Cons(175,Cons(193,t)))),
-        _ => Cons(72,Cons(match op {
-            OpAdd => 1, OpSub => 41, OpAnd => 33, BitOr => 9, OpXor => 49, OpMul => 0,
-        },Cons(200,t))),
+        OpMul => Cons(72, Cons(15, Cons(175, Cons(193, t)))),
+        _ => Cons(72, Cons(match op {
+            OpAdd => 1,
+            OpSub => 41,
+            OpAnd => 33,
+            BitOr => 9,
+            OpXor => 49,
+            OpMul => 0,
+        }, Cons(200, t))),
     }
 }
-fn dagStmtBytes(s: Stmt,t: List<Nat>) → List<Nat> {
+
+fn dagStmtBytes(s: Stmt, t: List<Nat>) → List<Nat> {
     match s generalizing (t) {
         Nop => t,
-        Assign(d,a) => dagLoad(True,dagReg(d),a,t),
-        Bin(d,o,a,b) => dagLoad(False,0,a,dagLoad(False,1,b,
-            dagBin(o,Cons(73,Cons(137,Cons(wordPlus(192,dagReg(d)),t)))))),
-        SelectEq(d,a,b,x,y) => dagSelect(68,d,a,b,x,y,t),
-        SelectLt(d,a,b,x,y) => dagSelect(66,d,a,b,x,y,t),
-        Seq(a,b) with (l,r) => l(r(t)),
+        Assign(d, a) => dagLoad(True, dagReg(d), a, t),
+        Bin(d, o, a, b) => dagLoad(False, 0, a, dagLoad(False, 1, b, dagBin(o, Cons(73, Cons(137, Cons(wordPlus(192, dagReg(d)), t)))))),
+        SelectEq(d, a, b, x, y) => dagSelect(68, d, a, b, x, y, t),
+        SelectLt(d, a, b, x, y) => dagSelect(66, d, a, b, x, y, t),
+        Seq(a, b) with (l, r) => l(r(t)),
     }
 }
 
 // Count complete 256-byte blocks and the residual byte in one traversal.
-struct ByteSplit { high: Nat, low: Nat }
+struct ByteSplit {
+    high: Nat,
+    low: Nat
+}
+
 fn splitByte(n: Nat) → ByteSplit {
     match n {
-        Zero => MkByteSplit(0,0),
-        Succ(k) with (ih) => match k0_nat_eqb(ih.low,255) {
-            True => MkByteSplit(Succ(ih.high),0),
-            False => MkByteSplit(ih.high,Succ(ih.low)),
+        Zero => MkByteSplit(0, 0),
+        Succ(k) with (ih) => match k0_nat_eqb(ih.low, 255) {
+            True => MkByteSplit(Succ(ih.high), 0),
+            False => MkByteSplit(ih.high, Succ(ih.low)),
         },
     }
 }
@@ -751,236 +718,272 @@ fn splitByte(n: Nat) → ByteSplit {
 // Specialize the encoder to this validator. Its frame uses only disp8,
 // its constants fit one byte, and all relative jumps span < 2^16 bytes.
 // Encode a negative distance as the complement of its predecessor.
-fn arenaRel(pc,target: Nat,t: List<Nat>) → List<Nat> {
-    match k0_nat_ltb(target,pc) {
+fn arenaRel(pc, target: Nat, t: List<Nat>) → List<Nat> {
+    match k0_nat_ltb(target, pc) {
         True => {
-            let d = splitByte(pred(subN(pc,target)));
-            Cons(subN(255,d.low),Cons(subN(255,d.high),Cons(255,Cons(255,t))))
+            let d = splitByte(pred(subN(pc, target)));
+            Cons(subN(255, d.low), Cons(subN(255, d.high), Cons(255, Cons(255, t))))
         },
         False => {
-            let d = splitByte(subN(target,pc));
-            Cons(d.low,Cons(d.high,Cons(0,Cons(0,t))))
+            let d = splitByte(subN(target, pc));
+            Cons(d.low, Cons(d.high, Cons(0, Cons(0, t))))
         },
     }
 }
-fn arenaLabel(p: Prog,l: Nat) → Nat {
+
+fn arenaLabel(p: Prog, l: Nat) → Nat {
     match p {
         Start => 0,
-        Emit(q,label,op) with (ih) => match label {
+        Emit(q, label, op) with (ih) => match label {
             None => ih,
-            Some(k) => match k0_nat_eqb(k,l) { True => prog_len(q), False => ih },
+            Some(k) => match k0_nat_eqb(k, l) {
+                True => prog_len(q),
+                False => ih
+            },
         },
     }
 }
-fn arenaSlot(op: Nat,s: Slot,k: Nat,t: List<Nat>) → List<Nat> {
-    Cons(76,Cons(op,Cons(68+octets(dagReg(s)),Cons(36,Cons(octets(k),t)))))
+
+fn arenaSlot(op: Nat, s: Slot, k: Nat, t: List<Nat>) → List<Nat> { Cons(76, Cons(op, Cons(68 + octets(dagReg(s)), Cons(36, Cons(octets(k), t))))) }
+
+fn arenaSaved(op, k: Nat, t: List<Nat>) → List<Nat> { arenaSlot(op, S4, k, arenaSlot(op, S5, k + 1, arenaSlot(op, S6, k + 2, arenaSlot(op, S7, k + 3, t)))) }
+
+fn arenaEnter(k: Nat, t: List<Nat>) → List<Nat> {
+    let args = Cons(73, Cons(137, Cons(248, Cons(73, Cons(137, Cons(241, Cons(73, Cons(137, Cons(210, Cons(73, Cons(137, Cons(203, t))))))))))));
+    dagLoad(False, 0, Imm(octets(k + 4)), Cons(72, Cons(41, Cons(196, arenaSaved(137, k, args)))))
 }
-fn arenaSaved(op,k: Nat,t: List<Nat>) → List<Nat> {
-    arenaSlot(op,S4,k,arenaSlot(op,S5,k+1,arenaSlot(op,S6,k+2,arenaSlot(op,S7,k+3,t))))
+
+fn arenaLeave(k: Nat, s: Slot, t: List<Nat>) → List<Nat> {
+    let free = dagLoad(False, 1, Imm(octets(k + 4)), Cons(72, Cons(1, Cons(204, t))));
+    dagLoad(False, 0, Var(s), arenaSaved(139, k, free))
 }
-fn arenaEnter(k: Nat,t: List<Nat>) → List<Nat> {
-    let args = Cons(73,Cons(137,Cons(248,Cons(73,Cons(137,Cons(241,
-        Cons(73,Cons(137,Cons(210,Cons(73,Cons(137,Cons(203,t))))))))))));
-    dagLoad(False,0,Imm(octets(k+4)),Cons(72,Cons(41,Cons(196,arenaSaved(137,k,args)))))
-}
-fn arenaLeave(k: Nat,s: Slot,t: List<Nat>) → List<Nat> {
-    let free = dagLoad(False,1,Imm(octets(k+4)),Cons(72,Cons(1,Cons(204,t))));
-    dagLoad(False,0,Var(s),arenaSaved(139,k,free))
-}
+
 // Unsupported operations are outside the image of this body.
-fn arenaPlain(c: Cmd,t: List<Nat>) → List<Nat> {
+fn arenaPlain(c: Cmd, t: List<Nat>) → List<Nat> {
     match c {
-        CStmt(s) => dagStmtBytes(s,t),
-        CShiftImm(d,o,a,i) => dagLoad(False,0,a,Cons(72,Cons(193,
-            Cons(match o { OpShl => 224, OpShr => 232, OpSar => 248 },
-                Cons(i,Cons(73,Cons(137,Cons(192+dagReg(d),t)))))))),
-        CIndexedLoad(d,b,i) => Cons(79,Cons(139,Cons(4+octets(dagReg(d)),
-            Cons(192+octets(dagReg(i))+dagReg(b),t)))),
-        CStore(b,s) => Cons(77,Cons(137,Cons(octets(dagReg(s))+dagReg(b),t))),
+        CStmt(s) => dagStmtBytes(s, t),
+        CShiftImm(d, o, a, i) => dagLoad(False, 0, a, Cons(72, Cons(193, Cons(match o {
+            OpShl => 224,
+            OpShr => 232,
+            OpSar => 248
+        }, Cons(i, Cons(73, Cons(137, Cons(192 + dagReg(d), t)))))))),
+        CIndexedLoad(d, b, i) => Cons(79, Cons(139, Cons(4 + octets(dagReg(d)), Cons(192 + octets(dagReg(i)) + dagReg(b), t)))),
+        CStore(b, s) => Cons(77, Cons(137, Cons(octets(dagReg(s)) + dagReg(b), t))),
         _ => t,
     }
 }
-fn arenaItem(p: Prog,op: AsmOp) → List<Nat> {
+
+fn arenaItem(p: Prog, op: AsmOp) → List<Nat> {
     match op {
-        Plain(c) => arenaPlain(c,Nil),
-        Spill(s,k) => arenaSlot(137,s,k,Nil),
-        Reload(s,k) => arenaSlot(139,s,k,Nil),
-        BranchZero(s,l) => {
+        Plain(c) => arenaPlain(c, Nil),
+        Spill(s, k) => arenaSlot(137, s, k, Nil),
+        Reload(s, k) => arenaSlot(139, s, k, Nil),
+        BranchZero(s, l) => {
             let r = dagReg(s);
-            Cons(77,Cons(133,Cons(192+octets(r)+r,Cons(15,Cons(132,
-                arenaRel(prog_len(p)+9,arenaLabel(k0_5_arena_prog,l),Nil))))))
+            Cons(77, Cons(133, Cons(192 + octets(r) + r, Cons(15, Cons(132, arenaRel(prog_len(p) + 9, arenaLabel(k0_5_arena_prog, l), Nil))))))
         },
-        JumpLabel(l) => Cons(233,arenaRel(prog_len(p)+5,arenaLabel(k0_5_arena_prog,l),Nil)),
-        SysVEnter(k) => arenaEnter(k,Nil),
-        SysVLeave(k,s) => arenaLeave(k,s,Nil),
-        Ret => Cons(195,Nil),
+        JumpLabel(l) => Cons(233, arenaRel(prog_len(p) + 5, arenaLabel(k0_5_arena_prog, l), Nil)),
+        SysVEnter(k) => arenaEnter(k, Nil),
+        SysVLeave(k, s) => arenaLeave(k, s, Nil),
+        Ret => Cons(195, Nil),
         _ => Nil,
     }
 }
+
 fn arenaAssemble(p: Prog) → List<Nat> {
     match p {
         Start => Nil,
-        Emit(q,l,i) with (ih) => append(ih,arenaItem(q,i)),
+        Emit(q, l, i) with (ih) => append(ih, arenaItem(q, i)),
     }
 }
-fn arenaEmit(p: Prog,t: List<Nat>) → List<Nat> {
+
+fn arenaEmit(p: Prog, t: List<Nat>) → List<Nat> {
     match p generalizing (t) {
         Start => t,
-        Emit(q,l,i) with (ih) => ih(append(arenaItem(q,i),t)),
+        Emit(q, l, i) with (ih) => ih(append(arenaItem(q, i), t)),
     }
 }
-fn k0_5_arena_bytes → List<Nat> { arenaAssemble(k0_5_arena_prog) }
-fn k0_5_arena_fast_bytes → List<Nat> { arenaEmit(k0_5_arena_prog,Nil) }
 
-theorem arenaAppend(a,b,c: List<Nat>): append(a,append(b,c)) == append(append(a,b),c) {
+fn k0_5_arena_bytes → List<Nat> { arenaAssemble(k0_5_arena_prog) }
+
+fn k0_5_arena_fast_bytes → List<Nat> { arenaEmit(k0_5_arena_prog, Nil) }
+
+theorem arenaAppend(a, b, c: List<Nat>): append(a, append(b, c)) == append(append(a, b), c) {
     match a {
         Nil => Refl(),
-        Cons(x,xs) with (ih) => cong_fn<List<Nat>,List<Nat>>(|t: List<Nat>| Cons(x,t),ih),
+        Cons(x, xs) with (ih) => cong_fn<List<Nat>, List<Nat>>(|t: List<Nat>| Cons(x, t), ih),
     }
 }
-theorem arenaEmitSpec(p: Prog,t: List<Nat>): arenaEmit(p,t) == append(arenaAssemble(p),t) {
+
+theorem arenaEmitSpec(p: Prog, t: List<Nat>): arenaEmit(p, t) == append(arenaAssemble(p), t) {
     match p generalizing (t) {
         Start => Refl(),
-        Emit(q,l,i) with (ih) => trans(ih(append(arenaItem(q,i),t)),
-            arenaAppend(arenaAssemble(q),arenaItem(q,i),t)),
+        Emit(q, l, i) with (ih) => trans(ih(append(arenaItem(q, i), t)), arenaAppend(arenaAssemble(q), arenaItem(q, i), t)),
     }
 }
-theorem arenaAppendNil(a: List<Nat>): append(a,Nil) == a {
+
+theorem arenaAppendNil(a: List<Nat>): append(a, Nil) == a {
     match a {
         Nil => Refl(),
-        Cons(x,xs) with (ih) => cong_fn<List<Nat>,List<Nat>>(|t: List<Nat>| Cons(x,t),ih),
+        Cons(x, xs) with (ih) => cong_fn<List<Nat>, List<Nat>>(|t: List<Nat>| Cons(x, t), ih),
     }
 }
-theorem arenaEmitEqual(p: Prog): arenaEmit(p,Nil) == arenaAssemble(p) {
-    trans(arenaEmitSpec(p,Nil),arenaAppendNil(arenaAssemble(p)))
-}
+
+theorem arenaEmitEqual(p: Prog): arenaEmit(p, Nil) == arenaAssemble(p) { trans(arenaEmitSpec(p, Nil), arenaAppendNil(arenaAssemble(p))) }
 
 // SysV entry at label 0, twelve locals, four saved words and one
 // return address. The stack is separate from client memory. Rbx and
 // Rbp are outside the slot register file and pass through untouched.
-struct SysvSaved { r12: Nat,r13: Nat,r14: Nat,r15: Nat }
+struct SysvSaved {
+    r12: Nat,
+    r13: Nat,
+    r14: Nat,
+    r15: Nat
+}
+
 struct SysvCaller<M> {
-    rbx: Nat,rbp: Nat,saved: SysvSaved,
-    di: Nat,si: Nat,dx: Nat,cx: Nat,
-    rsp: Nat,ret: Nat,mem: M,
+    rbx: Nat,
+    rbp: Nat,
+    saved: SysvSaved,
+    di: Nat,
+    si: Nat,
+    dx: Nat,
+    cx: Nat,
+    rsp: Nat,
+    ret: Nat,
+    mem: M,
 }
+
 struct SysvBodyState<M> {
-    regs: Slot → Nat,sp: Nat,spill: SysvSaved,ret: Nat,mem: M,
+    regs: Slot → Nat,
+    sp: Nat,
+    spill: SysvSaved,
+    ret: Nat,
+    mem: M,
 }
-fn sysvInit<M>(s: SysvCaller<M>,r: Slot) → Nat {
+
+fn sysvInit<M>(s: SysvCaller<M>, r: Slot) → Nat {
     match r {
-        S0 => s.di, S1 => s.si, S2 => s.dx, S3 => s.cx,
-        S4 => s.saved.r12, S5 => s.saved.r13, S6 => s.saved.r14, S7 => s.saved.r15,
+        S0 => s.di,
+        S1 => s.si,
+        S2 => s.dx,
+        S3 => s.cx,
+        S4 => s.saved.r12,
+        S5 => s.saved.r13,
+        S6 => s.saved.r14,
+        S7 => s.saved.r15,
     }
 }
-fn sysvEnterState<M>(s: SysvCaller<M>) → SysvBodyState<M> {
-    MkSysvBodyState(sysvInit(s),subN(s.rsp,128),s.saved,s.ret,s.mem)
-}
+
+fn sysvEnterState<M>(s: SysvCaller<M>) → SysvBodyState<M> { MkSysvBodyState(sysvInit(s), subN(s.rsp, 128), s.saved, s.ret, s.mem) }
+
 struct SysvResult<M> {
-    rbx: Nat,rbp: Nat,saved: SysvSaved,rax: Nat,rsp: Nat,rip: Nat,mem: M,
+    rbx: Nat,
+    rbp: Nat,
+    saved: SysvSaved,
+    rax: Nat,
+    rsp: Nat,
+    rip: Nat,
+    mem: M,
 }
-fn sysvLeaveRet<M>(s: SysvCaller<M>,t: SysvBodyState<M>) → SysvResult<M> {
-    MkSysvResult(s.rbx,s.rbp,t.spill,t.regs(S0),t.sp+128+8,t.ret,t.mem)
-}
+
+fn sysvLeaveRet<M>(s: SysvCaller<M>, t: SysvBodyState<M>) → SysvResult<M> { MkSysvResult(s.rbx, s.rbp, t.spill, t.regs(S0), t.sp + 128 + 8, t.ret, t.mem) }
+
 // The body contract must preserve the saved slots and the return word.
 // The compiler interface concerns just the body between the two wrappers.
 struct SysvSemantics<M> {
     step: Nat → FCmd → SysvBodyState<M> → SysvBodyState<M> → Sort,
     run: Prog → Prog → SysvBodyState<M> → SysvBodyState<M> → Sort,
-    lower: Pi(|p: Prog,n,fuel: Nat,c: FCmd,a,b: SysvBodyState<M>|
-        step(fuel,c,a,b) → run(p,lowerFrame(c,p,n).prog,a,b)),
+    lower: Pi(|p: Prog, n, fuel: Nat, c: FCmd, a, b: SysvBodyState<M>| step(fuel, c, a, b) → run(p, lowerFrame(c, p, n).prog, a, b)),
 }
-struct SysvStackPost<M>(s: SysvCaller<M>,t: SysvBodyState<M>) {
+
+struct SysvStackPost<M>(s: SysvCaller<M>, t: SysvBodyState<M>) {
     room: 128 <= s.rsp,
-    balance: t.sp == subN(s.rsp,128),
+    balance: t.sp == subN(s.rsp, 128),
     saved: t.spill == s.saved,
     address: t.ret == s.ret,
 }
-fn sysvEntry → Prog { Emit(Start,Some(0),SysVEnter(12)) }
-struct SysvReturns<M>(sem: SysvSemantics<M>,c: FCmd,s: SysvCaller<M>,
-    post: (Slot → Nat) → M → Sort) {
-    fits: SysvFit(Start,0,1,12,c,S0),
+
+fn sysvEntry → Prog { Emit(Start, Some(0), SysVEnter(12)) }
+
+struct SysvReturns<M>(sem: SysvSemantics<M>, c: FCmd, s: SysvCaller<M>, post: (Slot → Nat) → M → Sort) {
+    fits: SysvFit(Start, 0, 1, 12, c, S0),
     bounded: SysvBound(c),
     body: Prog,
-    program: compile_sysv_fn(Start,0,1,12,c,S0).prog == Emit(Emit(body,None,SysVLeave(12,S0)),None,Ret),
+    program: compile_sysv_fn(Start, 0, 1, 12, c, S0).prog == Emit(Emit(body, None, SysVLeave(12, S0)), None, Ret),
     after: SysvBodyState<M>,
-    ran: sem.run(sysvEntry,body,sysvEnterState(s),after),
+    ran: sem.run(sysvEntry, body, sysvEnterState(s), after),
     out: SysvResult<M>,
-    returned: out == sysvLeaveRet(s,after),
+    returned: out == sysvLeaveRet(s, after),
     rbx: out.rbx == s.rbx,
     rbp: out.rbp == s.rbp,
     high: out.saved == s.saved,
-    stack: out.rsp == s.rsp+8,
+    stack: out.rsp == s.rsp + 8,
     pc: out.rip == s.ret,
     value: out.rax == after.regs(S0),
-    result: post(after.regs,out.mem),
+    result: post(after.regs, out.mem),
 }
-theorem sysvDrop(n,i,k: Nat,h:Succ(i)<=n,g:k+i == n): pred(k)+Succ(i) == n {
-    match k generalizing (g) { Zero => omega(), Succ(j) => omega() }
+
+theorem sysvDrop(n, i, k: Nat, h: Succ(i) <= n, g: k + i == n): pred(k) + Succ(i) == n {
+    match k generalizing (g) {
+        Zero => omega(),
+        Succ(j) => omega()
+    }
 }
-theorem sysvZero(n: Nat): n+0 == n = ring();
-theorem sysvSmaller(n,i: Nat,h:Succ(i)<=n): i<=n = omega();
-theorem sysvReclaim(n,k: Nat,h:k <= n): subN(n,k)+k == n {
-    match k generalizing (n,h) {
+
+theorem sysvZero(n: Nat): n + 0 == n = ring();
+
+theorem sysvSmaller(n, i: Nat, h: Succ(i) <= n): i <= n = omega();
+
+theorem sysvReclaim(n, k: Nat, h: k <= n): subN(n, k) + k == n {
+    match k generalizing (n, h) {
         Zero => sysvZero(n),
         Succ(i) with (ih) => {
-            let eq = ih(n,sysvSmaller(n,i,h));
-            sysvDrop(n,i,subN(n,i),h,eq)
+            let eq = ih(n, sysvSmaller(n, i, h));
+            sysvDrop(n, i, subN(n, i), h, eq)
         },
     }
 }
-theorem sysvStackEq(a,b,c: Nat,h:a == b,g:b+128 == c): a+128+8 == c+8 = omega();
-theorem sysvBodyReturns<M>(sem: SysvSemantics<M>,c: FCmd,s: SysvCaller<M>,
-    post: (Slot → Nat) → M → Sort,fuel: Nat,t: SysvBodyState<M>,
-    step: sem.step(fuel,c,sysvEnterState(s),t),safe: SysvStackPost::<M>(s,t),
-    ok: post(t.regs,t.mem),bound: SysvBound(c)):
-    SysvReturns::<M>(sem,c,s,post) {
+
+theorem sysvStackEq(a, b, c: Nat, h: a == b, g: b + 128 == c): a + 128 + 8 == c + 8 = omega();
+
+theorem sysvBodyReturns<M>(sem: SysvSemantics<M>, c: FCmd, s: SysvCaller<M>, post: (Slot → Nat) → M → Sort, fuel: Nat, t: SysvBodyState<M>, step: sem.step(fuel, c, sysvEnterState(s), t), safe: SysvStackPost::<M>(s, t), ok: post(t.regs, t.mem), bound: SysvBound(c)): SysvReturns::<M>(sem, c, s, post) {
     let balanced = safe.balance;
-    let room = sysvReclaim(s.rsp,128,safe.room);
-    let stack: t.sp+128+8 == s.rsp+8 = sysvStackEq(t.sp,subN(s.rsp,128),s.rsp,balanced,room);
-    MkSysvReturns(sysvFits(Start,0,1,12,c,S0,MkFitsProgram(Refl())),bound,
-        lowerFrame(c,sysvEntry,1).prog,Refl(),t,
-        sem.lower(sysvEntry,1,fuel,c,sysvEnterState(s),t,step),
-        sysvLeaveRet(s,t),Refl(),Refl(),Refl(),safe.saved,stack,safe.address,Refl(),ok)
+    let room = sysvReclaim(s.rsp, 128, safe.room);
+    let stack: t.sp + 128 + 8 == s.rsp + 8 = sysvStackEq(t.sp, subN(s.rsp, 128), s.rsp, balanced, room);
+    MkSysvReturns(sysvFits(Start, 0, 1, 12, c, S0, MkFitsProgram(Refl())), bound, lowerFrame(c, sysvEntry, 1).prog, Refl(), t, sem.lower(sysvEntry, 1, fuel, c, sysvEnterState(s), t, step), sysvLeaveRet(s, t), Refl(), Refl(), Refl(), safe.saved, stack, safe.address, Refl(), ok)
 }
+
 // Compile an arbitrary no-call high-level step with its return expression.
 // Its output value becomes S0, leaving the surrounding SysV proof separate.
 struct SysvHigh<M>(sem: SysvSemantics<M>) {
     step: Nat → Nat → HCmd → HExpr → SysvBodyState<M> → SysvBodyState<M> → Nat → Sort,
-    lower: Pi(|fuel,args: Nat,b: HCmd,r: HExpr,a,t: SysvBodyState<M>,v: Nat|
-        step(fuel,args,b,r,a,t,v) →
-        And::<sem.step(fuel,compile_hfn_body(args,b,r),a,t),v == t.regs(S0)>),
-}
-theorem sysvHighReturns<M>(b: HCmd,bound: SysvBound(compile_hfn_body(3,b,HVar(4))),sem: SysvSemantics<M>,high: SysvHigh::<M>(sem),
-    s: SysvCaller<M>,fuel: Nat,post: Nat → M → Sort,t: SysvBodyState<M>,v: Nat,
-    step: high.step(fuel,3,b,HVar(4),sysvEnterState(s),t,v),
-    safe: SysvStackPost::<M>(s,t),ok: post(v,t.mem)):
-    SysvReturns::<M>(sem,compile_hfn_body(3,b,HVar(4)),s,|r: Slot → Nat| post(r(S0))) {
-    let h = high.lower(fuel,3,b,HVar(4),sysvEnterState(s),t,v,step);
-    let eq = h.right;
-    let result: post(t.regs(S0),t.mem) = J(|x: Nat,p:v == x| post(x,t.mem),ok,eq);
-    sysvBodyReturns(sem,compile_hfn_body(3,b,HVar(4)),s,|r: Slot → Nat| post(r(S0)),
-        fuel,t,h.left,safe,result,bound)
+    lower: Pi(|fuel, args: Nat, b: HCmd, r: HExpr, a, t: SysvBodyState<M>, v: Nat| step(fuel, args, b, r, a, t, v) → And::<sem.step(fuel, compile_hfn_body(args, b, r), a, t), v == t.regs(S0)>),
 }
 
-theorem k0_5_arena_returns<M>(sem: SysvSemantics<M>,high: SysvHigh::<M>(sem),
-    s: SysvCaller<M>,fuel: Nat,post: Nat → M → Sort,t: SysvBodyState<M>,v: Nat,
-    step: high.step(fuel,3,k0_5_arena_hbody,HVar(4),sysvEnterState(s),t,v),
-    safe: SysvStackPost::<M>(s,t),ok: post(v,t.mem)):
-    SysvReturns::<M>(sem,compile_hfn_body(3,k0_5_arena_hbody,HVar(4)),s,|r: Slot → Nat| post(r(S0))) {
-    sysvHighReturns(k0_5_arena_hbody,k0_5_arena_prog_bound,sem,high,s,fuel,post,t,v,step,safe,ok)
+theorem sysvHighReturns<M>(b: HCmd, bound: SysvBound(compile_hfn_body(3, b, HVar(4))), sem: SysvSemantics<M>, high: SysvHigh::<M>(sem), s: SysvCaller<M>, fuel: Nat, post: Nat → M → Sort, t: SysvBodyState<M>, v: Nat, step: high.step(fuel, 3, b, HVar(4), sysvEnterState(s), t, v), safe: SysvStackPost::<M>(s, t), ok: post(v, t.mem)): SysvReturns::<M>(sem, compile_hfn_body(3, b, HVar(4)), s, |r: Slot → Nat| post(r(S0))) {
+    let h = high.lower(fuel, 3, b, HVar(4), sysvEnterState(s), t, v, step);
+    let eq = h.right;
+    let result: post(t.regs(S0), t.mem) = J(|x: Nat, p: v == x| post(x, t.mem), ok, eq);
+    sysvBodyReturns(sem, compile_hfn_body(3, b, HVar(4)), s, |r: Slot → Nat| post(r(S0)), fuel, t, h.left, safe, result, bound)
 }
+
+theorem k0_5_arena_returns<M>(sem: SysvSemantics<M>, high: SysvHigh::<M>(sem), s: SysvCaller<M>, fuel: Nat, post: Nat → M → Sort, t: SysvBodyState<M>, v: Nat, step: high.step(fuel, 3, k0_5_arena_hbody, HVar(4), sysvEnterState(s), t, v), safe: SysvStackPost::<M>(s, t), ok: post(v, t.mem)): SysvReturns::<M>(sem, compile_hfn_body(3, k0_5_arena_hbody, HVar(4)), s, |r: Slot → Nat| post(r(S0))) { sysvHighReturns(k0_5_arena_hbody, k0_5_arena_prog_bound, sem, high, s, fuel, post, t, v, step, safe, ok) }
 
 // Arithmetic used by the ELF linker and arena clients. Check the tactics
 // before importing the large compiled function bodies.
-theorem elfDouble(a,b,x: Nat,h:a <= x,g:b <= x): a+b <= x+x = omega();
+theorem elfDouble(a, b, x: Nat, h: a <= x, g: b <= x): a + b <= x + x = omega();
+
 theorem arenaCoreBudget: 81920 <= 131072 = omega();
-theorem elfGap(a,n,m,gap,limit: Nat,h:n == m,g:m+(a+Succ(gap)) == limit): n+a < limit = omega();
-theorem elfFrameSum(x,y,z,k: Nat,h:x == y+(0+(27+z)),g:z == k):
-    x == (27+k)+y = omega();
-theorem elfTextSum(x,y,k,n,w: Nat,h:x == 1+(48+(k+(57+y))),g:y == n,t:w == k):
-    x == (106+w)+n = omega();
-theorem arenaNext(i,stride: Nat): stride * (i+1) == stride*i + stride = ring();
-theorem arenaBound(i,n: Nat,p:i <= n): 8*i <= 8*n = linarith((8,p));
-theorem elfGroupSum(x,n,k,w,gap,limit,z: Nat,h:x == n+k,g:k+gap == limit,
-    eq:w+gap == limit,s:w+n == z): x == z = omega();
+
+theorem elfGap(a, n, m, gap, limit: Nat, h: n == m, g: m + (a + Succ(gap)) == limit): n + a < limit = omega();
+
+theorem elfFrameSum(x, y, z, k: Nat, h: x == y + (0 + (27 + z)), g: z == k): x == (27 + k) + y = omega();
+
+theorem elfTextSum(x, y, k, n, w: Nat, h: x == 1 + (48 + (k + (57 + y))), g: y == n, t: w == k): x == (106 + w) + n = omega();
+
+theorem arenaNext(i, stride: Nat): stride * (i + 1) == stride * i + stride = ring();
+
+theorem arenaBound(i, n: Nat, p: i <= n): 8 * i <= 8 * n = linarith((8, p));
+
+theorem elfGroupSum(x, n, k, w, gap, limit, z: Nat, h: x == n + k, g: k + gap == limit, eq: w + gap == limit, s: w + n == z): x == z = omega();

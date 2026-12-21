@@ -1,4 +1,5 @@
 import self::core;
+
 inductive WalkItem {
     WBlock(instructions: List<Instruction>),
     WMemory(form: Asm),
@@ -6,13 +7,15 @@ inductive WalkItem {
     WRet,
     WOther(item: Asm),
 }
-fn walk_find(p: Prog, offset: Nat) -> Option<Asm> {
+
+fn walk_find(p: Prog, offset: Nat) → Option<Asm> {
     match p {
         Start => None,
-        At(before, name, item) with (ih) => Bool_select(same(prog_len(before), offset), Some(item), ih),
+        At(before, name, item) with (ih) => Bool::select(same(prog_len(before), offset), Some(item), ih),
     }
 }
-fn walk_item_reduced(item: Asm, p: Prog) -> WalkItem {
+
+fn walk_item_reduced(item: Asm, p: Prog) → WalkItem {
     match item {
         Block(xs) => WBlock(xs),
         Load(_) => WMemory(item),
@@ -24,15 +27,11 @@ fn walk_item_reduced(item: Asm, p: Prog) -> WalkItem {
         _ => WOther(item),
     }
 }
-fn walk_item(p: Prog, offset: Nat) -> Option<WalkItem> {
-    Option_map(walk_find(p, offset), |item: Asm| walk_item_reduced(item, p))
-}
-theorem walk_at_start(name: Nat, item: Asm): walk_find(At(Start, name, item), 0) == Some(item) {
-    Refl()
-}
-theorem walk_ret: walk_item(Prog_then(Start, AsmRet), 0) == Some(WRet) {
-    Refl()
-}
-theorem walk_skip_other(p: Prog, name: Nat, item: Asm, offset: Nat, h: same(prog_len(p), offset) == False): walk_find(At(p, name, item), offset) == walk_find(p, offset) {
-    cong_fn(|b: Bool| Bool_select(b, Some(item), walk_find(p, offset)), h)
-}
+
+fn walk_item(p: Prog, offset: Nat) → Option<WalkItem> { Option_map(walk_find(p, offset), |item: Asm| walk_item_reduced(item, p)) }
+
+theorem walk_at_start(name: Nat, item: Asm): walk_find(At(Start, name, item), 0) == Some(item) { Refl() }
+
+theorem walk_ret: walk_item(Prog_then(Start, AsmRet), 0) == Some(WRet) { Refl() }
+
+theorem walk_skip_other(p: Prog, name: Nat, item: Asm, offset: Nat, h: same(prog_len(p), offset) == false): walk_find(At(p, name, item), offset) == walk_find(p, offset) { cong_fn(|b: Bool| Bool::select(b, Some(item), walk_find(p, offset)), h) }

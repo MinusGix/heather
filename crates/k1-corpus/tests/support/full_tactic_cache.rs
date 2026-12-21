@@ -62,8 +62,8 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
     for (name, before, after) in [
         (
             "lrat",
-            "reaches_true(): True == True = Refl()",
-            "reaches_true(): True == True = sym(True, True, Refl())",
+            "reaches_true(): true == true = Refl()",
+            "reaches_true(): true == true = sym(true, true, Refl())",
         ),
         (
             "cdcl_watch",

@@ -2,7 +2,10 @@ import self::core;
 
 // A lower bound on tokens consumed by this reply; any failure satisfies it vacuously.
 fn ParserBound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin)) → Sort {
-    match r { Err(_) => Unit, Ok(s) => begin.offset + amount <= s.end.offset }
+    match r {
+        Err(_) => Unit,
+        Ok(s) => begin.offset + amount <= s.end.offset
+    }
 }
 
 // Every success of p consumes at least amount tokens; failures impose no bound.
@@ -12,17 +15,14 @@ struct Consumes<T, A>(p: Parser<T, A>, amount: Nat) {
 }
 
 // Extract a concrete consumption bound once a reply is known to be Ok(s).
-theorem bound_on_success<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin),
-    bound: ParserBound(source, begin, amount, r), s: Success<T, A>(source, begin), shape: r == Ok(s)):
-    begin.offset + amount <= s.end.offset {
-    J(|answer: ParserReply<T, A>(source, begin), q: r == answer| ParserBound(source, begin, amount, answer), bound, shape)
-}
+theorem bound_on_success<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin), bound: ParserBound(source, begin, amount, r), s: Success<T, A>(source, begin), shape: r == Ok(s)): begin.offset + amount <= s.end.offset { J(|answer: ParserReply<T, A>(source, begin), q: r == answer| ParserBound(source, begin, amount, answer), bound, shape) }
 
 // A relation required of successful replies, with no condition on failures.
-fn Post<T, A>(source: List<T>, begin: Cursor<T>(source),
-    relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    r: ParserReply<T, A>(source, begin)) → Sort {
-    match r { Err(_) => Unit, Ok(s) => relation(source, begin, s.end, s.value) }
+fn Post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin)) → Sort {
+    match r {
+        Err(_) => Unit,
+        Ok(s) => relation(source, begin, s.end, s.value)
+    }
 }
 
 // Every success of p satisfies a relation on its source, span, and value.
@@ -33,89 +33,62 @@ struct Sound<T, A>(p: Parser<T, A>, relation: (source: List<T>) → Cursor<T>(so
 }
 
 // Extract the source-span relation from a sound reply known to be Ok(s).
-theorem post_on_success<T, A>(source: List<T>, begin: Cursor<T>(source),
-    relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    r: ParserReply<T, A>(source, begin), proof: Post(source, begin, relation, r), s: Success<T, A>(source, begin), shape: r == Ok(s)):
-    relation(source, begin, s.end, s.value) {
-    J(|answer: ParserReply<T, A>(source, begin), q: r == answer| Post(source, begin, relation, answer), proof, shape)
-}
+theorem post_on_success<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin), proof: Post(source, begin, relation, r), s: Success<T, A>(source, begin), shape: r == Ok(s)): relation(source, begin, s.end, s.value) { J(|answer: ParserReply<T, A>(source, begin), q: r == answer| Post(source, begin, relation, answer), proof, shape) }
 
 // Relax a reply's minimum consumption using an explicit small <= big proof.
-theorem weaken_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin), small, big: Nat, order: small <= big):
-    ParserBound(source, begin, big, r) → ParserBound(source, begin, small, r) {
+theorem weaken_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin), small, big: Nat, order: small <= big): ParserBound(source, begin, big, r) → ParserBound(source, begin, small, r) {
     match r {
-        Ok(s) => |h: begin.offset + big <= s.end.offset|
-            le_trans(begin.offset + small, begin.offset + big, s.end.offset,
-                add_le_mono_l(begin.offset, small, big, order), h),
+        Ok(s) => |h: begin.offset + big <= s.end.offset| le_trans(begin.offset + small, begin.offset + big, s.end.offset, add_le_mono_l(begin.offset, small, big, order), h),
         Err(_) => |h: Unit| Triv
     }
 }
 
 // Relax a parser's minimum consumption; e.g. a two-token bound implies a one-token bound.
-fn weaken_consumes<T, A>(p: Parser<T, A>, small, big: Nat, order: small <= big,
-    proof: Consumes<T, A>(p, big)) → Consumes<T, A>(p, small) {
-    MkConsumes(|source: List<T>, begin: Cursor<T>(source)|
-        weaken_bound(source, begin, p.run(source, begin), small, big, order, proof.bound(source, begin)))
-}
+fn weaken_consumes<T, A>(p: Parser<T, A>, small, big: Nat, order: small <= big, proof: Consumes<T, A>(p, big)) → Consumes<T, A>(p, small) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| weaken_bound(source, begin, p.run(source, begin), small, big, order, proof.bound(source, begin))) }
 
 // A successful value and cursor packaged with evidence of their source-span relation.
-struct Certified<T, A>(source: List<T>, begin: Cursor<T>(source),
-    relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort) {
+struct Certified<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort) {
     value: A,
     end: Cursor<T>(source),
     forward: begin.offset <= end.offset,
     evidence: relation(source, begin, end, value),
 }
 
-fn certify_reply<T, A>(source: List<T>, begin: Cursor<T>(source),
-    relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    r: ParserReply<T, A>(source, begin)) →
-    Post(source, begin, relation, r) → Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> {
+fn certify_reply<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin)) → Post(source, begin, relation, r) → Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> {
     match r {
-        Ok(s) => |evidence: relation(source, begin, s.end, s.value)|
-            Ok(MkCertified(s.value, s.end, s.forward, evidence)),
+        Ok(s) => |evidence: relation(source, begin, s.end, s.value)| Ok(MkCertified(s.value, s.end, s.forward, evidence)),
         Err(e) => |h: Unit| Err(e),
     }
 }
 
 // Run a parser and attach the evidence supplied by its Sound certificate.
-fn certify_at<T, A>(p: Parser<T, A>, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    proof: Sound<T, A>(p, relation), source: List<T>, begin: Cursor<T>(source)) →
-    Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> {
-    certify_reply(source, begin, relation, p.run(source, begin), proof.law(source, begin))
-}
+fn certify_at<T, A>(p: Parser<T, A>, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, proof: Sound<T, A>(p, relation), source: List<T>, begin: Cursor<T>(source)) → Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> { certify_reply(source, begin, relation, p.run(source, begin), proof.law(source, begin)) }
 
 theorem zero_consumption(a, b: Nat, h: a <= b): a + 0 <= b { by omega }
 
 // Every successful reply already carries the proof of zero minimum consumption.
-theorem Parser_zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)):
-    ParserBound(source, begin, 0, r) { match r { Err(_) => Triv, Ok(s) => zero_consumption(begin.offset, s.end.offset, s.forward) } }
+theorem Parser_zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, 0, r) {
+    match r {
+        Err(_) => Triv,
+        Ok(s) => zero_consumption(begin.offset, s.end.offset, s.forward)
+    }
+}
 
 // Give any parser its always-available zero-consumption certificate.
-fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) {
-    MkConsumes(|source: List<T>, begin: Cursor<T>(source)|
-        Parser_zero_bound(source, begin, p.run(source, begin)))
-}
+fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| Parser_zero_bound(source, begin, p.run(source, begin))) }
 
 // Proof-carrying replies let a recursive implementation establish its
 // postcondition as it parses. Forgetting evidence recovers an ordinary reply.
-fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source),
-    relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) {
-    Result_map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward))
-}
+fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result_map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward)) }
 
 // Projecting an ordinary reply still leaves its postcondition provable from the certificate.
-theorem forget_post<T, A>(source: List<T>, begin: Cursor<T>(source),
-    relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>):
-    Post(source, begin, relation, forget_at(source, begin, relation, r)) {
-    match r { Err(_) => Triv, Ok(c) => c.evidence }
+theorem forget_post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>): Post(source, begin, relation, forget_at(source, begin, relation, r)) {
+    match r {
+        Err(_) => Triv,
+        Ok(c) => c.evidence
+    }
 }
 
 // Require both the supplied relation and an empty remainder at the ending cursor.
 // This describes whole-input success; it is not a completeness claim about accepted inputs.
-fn CompleteSpec<T, A>(relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort,
-    source: List<T>, begin, end: Cursor<T>(source), value: A) → Sort {
-    And::<relation(source, begin, end, value), rest(source, end) == Nil<T>>
-}
+fn CompleteSpec<T, A>(relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, source: List<T>, begin, end: Cursor<T>(source), value: A) → Sort { And::<relation(source, begin, end, value), rest(source, end) == Nil<T>> }
