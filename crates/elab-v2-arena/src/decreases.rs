@@ -953,7 +953,7 @@ impl Module {
             h.params
                 .iter()
                 .map(|p| {
-                    let mode = match p.kind.mode { Mode::Mut => Mode::Explicit, m => m };
+                    let mode = p.kind.mode.calling();
                     let nm = ast[p.kind.name.kind];
                     Parameter {
                         mode,

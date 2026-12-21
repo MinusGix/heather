@@ -65,7 +65,7 @@ impl Module {
 
     pub(super) fn link(&mut self, ast: &s::Ast<'_>, op: s::Name, path: &[s::Name]) -> Result<()> {
         let op = ast[op.kind];
-        ensure(matches!(op, "+" | "-" | "*" | "<" | "<=" | "==" | "!" | "&&" | "||"), "unsupported designation")?;
+        ensure(matches!(op, "+" | "-" | "*" | "<" | "<=" | "==" | "!" | "&&" | "||" | "≫" | "∘"), "unsupported designation")?;
         ensure(path.len() >= 2, "expected Class::method")?;
         let (method, owner) = path.split_last().unwrap();
         let name = owner.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
@@ -84,6 +84,7 @@ impl Module {
 
     pub(super) fn designated(&self, op: &Binary) -> Option<(u32, &str)> {
         let symbol = match op {
+            Binary::Then => "≫", Binary::Compose => "∘",
             Binary::Add => "+", Binary::Sub => "-", Binary::Mul => "*",
             Binary::And => "&&", Binary::Or => "||",
             Binary::Lt => "<", Binary::Le => "<=", Binary::Eq => "==",

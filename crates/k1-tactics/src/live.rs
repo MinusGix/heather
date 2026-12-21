@@ -130,8 +130,16 @@ impl<H: Host> Run<'_, H> {
         Ok(Const(id, vec![LevelExpr::zero(); n.into()]).expr())
     }
 
+    fn bool_ctors(&self) -> Result<(Expr, Expr)> {
+        if self.host.global("true").is_some() && self.host.global("false").is_some() {
+            Ok((self.sym("true")?, self.sym("false")?))
+        } else {
+            Ok((self.sym("True")?, self.sym("False")?))
+        }
+    }
+
     fn decide(&mut self, check: Expr) -> Result<Expr> {
-        let yes = self.sym("True")?;
+        let yes = self.bool_ctors()?.0;
         if self.whnf(&check)? != yes {
             return Err("decision procedure returned false".into());
         }
@@ -166,7 +174,8 @@ impl<H: Host> Run<'_, H> {
                     return Ok(t);
                 }
             }
-            if *e == self.sym("True")? || *e == self.sym("False")? {
+            let (yes, no) = self.bool_ctors()?;
+            if *e == yes || *e == no {
                 return Ok(self.sym("BLit")?.app(e.clone()));
             }
         }

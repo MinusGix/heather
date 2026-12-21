@@ -177,6 +177,14 @@ fn setup_with(
     (entry, snippets): Fixture<'_>,
     edit: impl FnOnce(String) -> String,
 ) -> (Module, Vec<Checked>) {
+    setup_sources((entry, snippets), edit, std::convert::identity)
+}
+
+fn setup_sources(
+    (entry, snippets): Fixture<'_>,
+    edit: impl FnOnce(String) -> String,
+    transform: impl Fn(String) -> String,
+) -> (Module, Vec<Checked>) {
     let mut m = Module::default();
     let mut batch = vec![];
     let check = |src: &str| {
@@ -189,7 +197,7 @@ fn setup_with(
         for file in files::discover(&entry, Some(&root), src).unwrap() {
             check(&file.text);
             // Keep the producer name free.
-            let src = file.text.replace("fn bool_taut(", "fn imported_bool_taut(");
+            let src = transform(file.text.replace("fn bool_taut(", "fn imported_bool_taut("));
             let mut ast = parse_file(&src);
             assert!(ast.errors.is_empty(), "{}", file.name);
             ast.roots.drain(..file.imports.len());
@@ -696,4 +704,13 @@ fn scoped_axioms() {
         &format!("Global({hidden})"),
     );
     reject(&mut m, "theorem bad(): 1 == 2 = by script;", "axiom-free");
+}
+
+#[test]
+fn lowercase_bool_taut() {
+    let (mut m, mut batch) = setup_sources(BOOL, std::convert::identity, |src| {
+        src.replace("False", "false").replace("True", "true")
+    });
+    extend(&mut m, &mut batch, &format!("theorem lowercase{DIST}"));
+    replay(&m, &batch);
 }

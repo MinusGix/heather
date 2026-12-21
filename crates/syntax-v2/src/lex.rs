@@ -11,7 +11,7 @@ pub enum Kind {
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Dot, Comma, Semi, Colon, Scope, Question, At, Pipe,
     Assign, Define, FatArrow, Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge,
-    Concat, Approx, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash, Exists, LeftArrow,
+    Concat, Approx, Then, Compose, LAngle, RAngle, Plus, Minus, Star, Slash, Percent, Bang, Not, Turnstile, Squash, Exists, LeftArrow,
     Invalid, Eof,
 }
 
@@ -81,13 +81,16 @@ fn string(chars: &mut std::str::Chars<'_>) -> Kind {
 pub fn lex(source: &str) -> Vec<Token> {
     assert!(u32::try_from(source.len()).is_ok(), "source exceeds 4 GiB - 1");
     // Cap speculative allocation for long comments and literals.
-    const INITIAL_CAP: usize = 1 << 18;
-    let mut tokens = Vec::with_capacity((source.len() / 2).min(INITIAL_CAP) + 1);
+    const INITIAL_CAP: usize = 1 << 19;
+    let mut tokens = Vec::with_capacity((source.len() / 5 * 3).min(INITIAL_CAP) + 1);
     let mut chars = source.chars();
     let offset = |rest: &str| (source.len() - rest.len()) as u32;
     while let Some(c) = chars.next() {
         let start = offset(chars.as_str()) - c.len_utf8() as u32;
         let kind = match c {
+            ' ' | '\n' | '\t' | '\r' => continue,
+            '(' => LParen, ')' => RParen, '{' => LBrace, '}' => RBrace,
+            '[' => LBracket, ']' => RBracket, '.' => Dot, ',' => Comma,
             c if c.is_whitespace() => continue,
             '/' if chars.as_str().starts_with('/') => {
                 for ch in chars.by_ref() {
@@ -177,13 +180,11 @@ pub fn lex(source: &str) -> Vec<Token> {
             '|' if take(&mut chars, '|') => Or,
             '&' if take(&mut chars, '&') => And,
             '+' if take(&mut chars, '+') => Concat,
-            '≈' => Approx, '⟨' => LAngle, '⟩' => RAngle,
+            '≫' => Then, '∘' => Compose, '≈' => Approx, '⟨' => LAngle, '⟩' => RAngle,
             '←' => LeftArrow, '∃' => Exists, '¬' => Not, '⊢' => Turnstile, '∥' => Squash,
             '⊥' => Ident,
             '→' => Arrow, '↔' => Iff, '∨' => Or, '∧' => And,
             '≠' => Ne, '≤' => Le, '≥' => Ge,
-            '(' => LParen, ')' => RParen, '{' => LBrace, '}' => RBrace,
-            '[' => LBracket, ']' => RBracket, '.' => Dot, ',' => Comma,
             ';' => Semi, ':' => Colon, '?' => Question, '@' => At, '|' => Pipe,
             '=' => Assign, '<' => Lt, '>' => Gt, '+' => Plus, '-' => Minus,
             '*' => Star, '/' => Slash, '%' => Percent, '!' => Bang,

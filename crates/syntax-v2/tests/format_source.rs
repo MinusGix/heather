@@ -63,15 +63,19 @@ fn library_round_trip() {
         assert!(b.errors.is_empty(), "{path:?}: {:?}", b.errors.first());
         // Check the concrete stream as well as the span-independent AST
         // rendering. The latter distinguishes e.g. comparisons from generics.
-        assert_eq!(a.tokens.len(), b.tokens.len(), "{path:?}");
-        for (left, right) in a.tokens.iter().zip(&b.tokens) {
-            assert_eq!(left.kind, right.kind, "{path:?}");
-            let spelling = if left.kind == Kind::Arrow { "→" } else { &source.as_str()[left.span] };
-            assert_eq!(spelling, &formatted.as_str()[right.span], "{path:?}");
+        let sugar = |ast: &Ast<'_>| ast.tokens.iter().filter(|t| matches!(t.kind, Kind::Not | Kind::Exists)).count();
+        if sugar(&a) == sugar(&b) {
+            assert_eq!(a.tokens.len(), b.tokens.len(), "{path:?}");
+            for (left, right) in a.tokens.iter().zip(&b.tokens) {
+                assert_eq!(left.kind, right.kind, "{path:?}");
+                let spelling = if left.kind == Kind::Arrow { "→" } else { &source.as_str()[left.span] };
+                assert_eq!(spelling, &formatted.as_str()[right.span], "{path:?}");
+            }
+            assert_eq!(a.symbols, b.symbols, "{path:?}");
+            assert_eq!(format_ast(&a), format_ast(&b), "{path:?}");
         }
         assert_eq!(a.roots, b.roots, "{path:?}");
-        assert_eq!(a.symbols, b.symbols, "{path:?}");
-        assert_eq!(format_ast(&a), format_ast(&b), "{path:?}");
+        assert_eq!(normalized(&a), normalized(&b), "{path:?}");
         let original = comments(source, &a.tokens);
         count += original.len();
         assert_eq!(original, comments(&formatted, &b.tokens), "{path:?}");
@@ -163,4 +167,62 @@ fn gaps_and_literals() {
         assert_eq!(format_source(expected).unwrap(), expected);
     }
     assert!(format_source("// keep\nfn oops {").is_err());
+}
+
+#[path = "std400/shape.rs"]
+mod shape;
+
+// Parentheses become Group nodes. Compare their contents, including the
+// full operator tree, and visit both edges of a shared ∃ domain.
+fn normalized(ast: &Ast<'_>) -> Vec<String> {
+    let mut a = ast.clone();
+    for i in 0..a.exprs.len() {
+        if let Expr::Group(x) = a.exprs[i].kind {
+            a.exprs[i].kind = a[x].kind.clone();
+        }
+    }
+    shape::snapshot(&a)
+}
+
+#[test]
+fn logical_calls() {
+    for (input, output) in [
+        ("Not(Not(P))", "¬¬P"), ("Not(a == b)", "¬(a == b)"),
+        ("Not(P) == Q", "(¬P) == Q"), ("Not(P)(x)", "(¬P)(x)"),
+        ("Not(P → Q)", "¬(P → Q)"), ("N::Not(P)", "N::Not(P)"),
+        ("Exists<T>(|x: T| P(x))", "∃ x: T, P(x)"),
+        ("Exists(|x: T| P(x))", "∃ x: T, P(x)"),
+        ("Exists<U>(|x: T| P(x))", "Exists<U>(|x: T| P(x))"),
+        ("a≫b∘c", "a ≫ b ∘ c"),
+        ("Not(P) ≈ Q", "(¬P) ≈ Q"),
+        ("a == Not(b) == c", "a == (¬b) == c"),
+        ("Not(P) ∧ Not(Q) ∨ R", "¬P ∧ ¬Q ∨ R"),
+        ("Not(Exists<T>(|x: T| P(x))) → Q", "¬(∃ x: T, P(x)) → Q"),
+    ] {
+        let src = format!("fn f → Sort {{ {input} }}");
+        let printed = format_source(&src).unwrap();
+        assert_eq!(printed.trim(), format!("fn f → Sort {{ {output} }}"));
+        assert_eq!(format_source(&printed).unwrap(), printed);
+    }
+}
+
+#[test]
+fn requirements_and_comments() {
+    let input = r#"fn Not(P: Sort) → Sort { P → False }
+fn f<A: C + D> requires E<A, A>, d: F<A>(x: A) → Sort { Not( // outer
+    Exists<A>(|y: A| x == y)) }
+instance<A> C<A> requires D<A> { v := A.v }
+"#;
+    let out = format_source(input).unwrap();
+    assert!(out.contains("fn Not(P: Sort)"));
+    assert!(out.contains("<A: C + D> requires E<A, A>, d: F<A>(x: A)"));
+    assert!(out.contains("instance<A> C<A> requires D<A>"));
+    assert!(out.contains("// outer"));
+    assert!(out.contains("∃ y: A, x == y"));
+    assert_eq!(format_source(&out).unwrap(), out);
+    let ast = parse_file(input);
+    let printed = format_ast(&ast);
+    let b = parse_file(&printed);
+    assert!(b.errors.is_empty(), "{printed} {:?}", b.errors);
+    assert_eq!(shape::snapshot(&ast), shape::snapshot(&b));
 }

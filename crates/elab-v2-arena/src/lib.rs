@@ -10,6 +10,7 @@ pub mod tac_host;
 pub use hooks::TacticProducer;
 mod omega;
 mod defaults;
+mod bounds;
 mod surface;
 mod primitive;
 mod conversion;
@@ -399,6 +400,7 @@ impl Module {
             self.names.short.reserve(roots.len());
         }
         let mut published = Vec::new();
+        let mut expanded = std::borrow::Cow::Borrowed(ast);
         for &root in roots {
             // Child items of a namespace record their own publications.
             let nested = matches!(ast[root].kind.item, Item::Namespace(..));
@@ -411,6 +413,8 @@ impl Module {
                 self.scope.push_str(ast[n.kind]);
                 self.scope.push_str("::");
             }
+            self.expand_bounds(&mut expanded, root);
+            let ast = &expanded;
             let result = self.item(ast, root, &mut emit, scratch)
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e));
             self.scope.truncate(start);
@@ -602,7 +606,7 @@ impl Module {
         let modes: Vec<_> =
             if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                 h.params.iter().map(|p| {
-                    let mode = match p.kind.mode { Mode::Mut => Mode::Explicit, m => m };
+                    let mode = p.kind.mode.calling();
                     let name = ast[p.kind.name.kind];
                     Parameter { mode, name: Some(Names::inline(name).map_or_else(||Label::Long(name.into()), Label::Inline)) }
                 }).collect()
@@ -667,7 +671,7 @@ impl<'a> Elab<'a, '_> {
         for p in ps {
             let name = Some(p.kind.name.kind);
             ensure(
-                (matches!(p.kind.mode, Mode::Explicit | Mode::Implicit | Mode::Inst)
+                (matches!(p.kind.mode, Mode::Explicit | Mode::Implicit | Mode::Annotated | Mode::Inst)
                     || mutable && p.kind.mode == Mode::Mut)
                     && !self.ctx[start..].iter().any(|x| x.0 == name),
                 "bad parameter",

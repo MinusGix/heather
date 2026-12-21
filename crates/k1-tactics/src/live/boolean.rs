@@ -45,7 +45,7 @@ impl<H: Host> Run<'_, H> {
             } else if *head == self.sym("equal")? {
                 a == b
             } else {
-                *head == self.sym("True")?
+                *head == self.bool_ctors()?.0
             };
             let mut literals = vec![2 * i + usize::from(!out)];
             for (j, id) in ids.iter().enumerate() {
@@ -63,8 +63,7 @@ impl<H: Host> Run<'_, H> {
         let mut c = Circuit::default();
         let bad = self.sym("xor")?.apps([x.clone(), y.clone()]);
         let ty = self.sym("Bool")?;
-        let yes = self.sym("True")?;
-        let no = self.sym("False")?;
+        let (yes, no) = self.bool_ctors()?;
         let both = self.sym("both")?;
         // Push the required polarity through a top-level conjunction or
         // negated disjunction. Complementary units need no gate definitions.
