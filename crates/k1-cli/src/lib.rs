@@ -33,7 +33,7 @@ Imports resolve from --root (default: the entry directory). Use self:: or
 super:: for relative paths. Namespaces are explicit in the source.
 Directories select .hthr files recursively. Wire output requires one entry.
 Use gc only with exclusive access to a trusted, offline cache.
-Formatting discards comments. Replay fuel defaults to 100000000.";
+Formatting preserves // comments. Replay fuel defaults to 100000000.";
 
 pub fn entry() -> ExitCode {
     let Ok(args) = env::args_os()
@@ -131,8 +131,12 @@ fn process_file(path: &str, fmt: Option<&Args>) -> Result<(), String> {
     if source.len() > u32::MAX as usize {
         return Err(format!("{path}: source exceeds 32-bit span limit"));
     }
-    let ast = syntax::parse_file(&source);
-    if fmt.is_none() {
+    let report = |e: &syntax::Error| {
+        let message = format!("expected {}, found {:?}", e.expected, e.found);
+        diagnostic(path, &source, e.span, &message)
+    };
+    let Some(args) = fmt else {
+        let ast = syntax::parse_file(&source);
         println!(
             "{path}: {} roots, {} errors, {} tokens, {} bytes ({:.2} ms)",
             ast.roots.len(),
@@ -141,13 +145,9 @@ fn process_file(path: &str, fmt: Option<&Args>) -> Result<(), String> {
             source.len(),
             ms(start)
         );
-    }
-    if let Some(e) = ast.errors.first() {
-        let message = format!("expected {}, found {:?}", e.expected, e.found);
-        return Err(diagnostic(path, &source, e.span, &message));
-    }
-    let Some(args) = fmt else { return Ok(()) };
-    let formatted = syntax::format_ast(&ast);
+        return ast.errors.first().map_or(Ok(()), |e| Err(report(e)));
+    };
+    let formatted = syntax::format_source(&source).map_err(|e| report(&e))?;
     if args.has("--check") {
         if formatted != source {
             return Err(if args.has("--quiet") {

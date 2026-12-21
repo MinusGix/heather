@@ -691,3 +691,183 @@ fn operator(op: Binary) -> &'static str {
         Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
     }
 }
+
+/// Format a complete file. Unlike format_ast, retain the concrete tokens (including
+/// optional delimiters) so every comment has a stable pair of neighbours.
+pub fn format_source(source: &str) -> Result<String, Error> {
+    let ast = parse_file(source);
+    if let Some(error) = ast.errors.first() {
+        return Err(error.clone());
+    }
+    let layout = source_layout(source, &ast);
+    let mut out = String::with_capacity(source.len());
+    let mut indent = 0;
+    let mut end = 0;
+    for (i, (&token, style)) in ast.tokens.iter().zip(layout).enumerate() {
+        let gap = &source[end..token.span.start as usize];
+        let mut lines = style.lines;
+        // Only gaps can contain comments. In particular, never scan inside
+        // strings, byte strings or character literals.
+        for (n, line) in gap.split(['\r', '\n']).enumerate() {
+            let comment = line.trim();
+            if comment.is_empty() { continue; }
+            if n == 0 && i != 0 {
+                out.push(' ');
+            } else {
+                line_break(&mut out, lines.max(1), indent);
+                lines = 1;
+            }
+            out.push_str(comment);
+            lines = lines.max(1);
+        }
+        if token.kind == Kind::Eof { break; }
+        if style.dedent { indent -= 1; }
+        if lines > 0 {
+            line_break(&mut out, lines, indent);
+        } else if i > 0 && style.space.unwrap_or_else(|| space_between(source, ast.tokens[i-1], token)) {
+            out.push(' ');
+        }
+        out.push_str(if token.kind == Kind::Arrow { "→" } else { &source[token.span] });
+        if style.indent { indent += 1; }
+        end = token.span.end as usize;
+    }
+    out.push('\n');
+    Ok(out)
+}
+
+fn line_break(out: &mut String, lines: usize, indent: usize) {
+    if !out.is_empty() {
+        out.extend(std::iter::repeat_n('\n', lines));
+        out.extend(std::iter::repeat_n(' ', 4 * indent));
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Layout {
+    lines: usize,
+    space: Option<bool>,
+    indent: bool,
+    dedent: bool,
+}
+
+fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
+    use Kind::*;
+    let tokens = &ast.tokens;
+    let mut layout = vec![Layout::default(); tokens.len()];
+    let index = |start| tokens.partition_point(|t| t.span.start < start);
+    let mut mark = |span: Span, lines| {
+        layout[index(span.start)].lines = lines;
+    };
+    for ids in std::iter::once(&ast.roots).chain(ast.decls.iter().filter_map(|d| match &d.kind.item {
+        Item::Namespace(_, ids) | Item::Mutual(ids) => Some(ids),
+        _ => None,
+    })) {
+        let mut importing = false;
+        for (n, &id) in ids.iter().enumerate() {
+            let import = matches!(ast[id].kind.item, Item::Import(_));
+            mark(ast[id].span, if n == 0 || importing && import { 1 } else { 2 });
+            importing = import;
+        }
+    }
+    for decl in &ast.decls {
+        match &decl.kind.item {
+            Item::Struct(_, _, fields) | Item::Coinductive(_, _, fields) => {
+                for field in fields { mark(field.span, 1); }
+            }
+            Item::Inductive(_, _, variants) => {
+                for variant in variants { mark(variant.span, 1); }
+            }
+            _ => {}
+        }
+    }
+    for note in &ast.syntax {
+        if let Surface::Instance(id) = note
+            && let Item::Fn(_, _, body) = ast[*id].kind.item
+            && let Expr::Call(_, fields) = &ast[body].kind {
+            for field in fields { mark(field.span, 1); }
+        }
+    }
+    for stmt in &ast.stmts { mark(stmt.span, 1); }
+    for expr in &ast.exprs {
+        match &expr.kind {
+            // The parser also lowers if-let and destructuring into matches.
+            Expr::Match(_, _, _, arms) if tokens[index(expr.span.start)].kind == Match => {
+                for arm in arms { layout[index(arm.span.start)].lines = 1; }
+            }
+            Expr::Lambda(_, body) if tokens[index(expr.span.start)].kind == Pipe => {
+                let open = index(expr.span.start);
+                let body = index(ast[*body].span.start);
+                if body > open + 1 && tokens[body-1].kind == Pipe {
+                    layout[open+1].space = Some(false);
+                    layout[body-1].space = Some(false);
+                    layout[body].space = Some(true);
+                }
+            }
+            Expr::Binary(Binary::Lt | Binary::Gt | Binary::Sub, lhs, _) => {
+                let op = index(ast[*lhs].span.end);
+                if matches!(tokens[op].kind, Lt | Gt | Minus) {
+                    layout[op].space = Some(true);
+                    layout[op+1].space = Some(true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Propagate breaks outwards so a nested match or comment also opens
+    // the enclosing block. Semicolons in array types stay inline.
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    let mut multiline = false;
+    for (i, token) in tokens.iter().enumerate() {
+        if i > 0 {
+            let prev = tokens[i-1];
+            if prev.kind == Semi && stack.last().is_some_and(|&(open, _)| tokens[open].kind == LBrace) {
+                layout[i].lines = layout[i].lines.max(1);
+            }
+            if source[prev.span.end as usize..token.span.start as usize].contains('/') {
+                if let Some(&(open, _)) = stack.last() { layout[open].indent = true; }
+                multiline = true;
+            }
+            multiline |= layout[i].lines > 0;
+        }
+        match token.kind {
+            LBrace | LBracket | LParen => {
+                stack.push((i, multiline));
+                multiline = false;
+            }
+            RBrace | RBracket | RParen => {
+                let (open, outer) = stack.pop().unwrap();
+                if layout[open].indent || multiline && token.kind == RBrace {
+                    layout[open].indent = true;
+                    layout[open+1].lines = 1;
+                    layout[i].dedent = true;
+                    layout[i].lines = 1;
+                }
+                multiline |= outer;
+            }
+            _ => {}
+        }
+    }
+    layout
+}
+
+fn space_between(source: &str, a: Token, b: Token) -> bool {
+    use Kind::*;
+    let separated = a.span.end != b.span.start;
+    match (a.kind, b.kind) {
+        // Adjacency disambiguates generics, shifts, ranges and bind arrows.
+        (_, Lt) | (Lt, Minus) | (Gt, Gt) | (Dot, Dot) | (Pipe, Minus) => separated,
+        (Question, Ident) => false,
+        (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt),
+        (_, Comma | Semi | Colon | RParen | RBracket | RAngle | Scope)
+        | (LParen | LBracket | LAngle | Scope | At | Not, _) | (LBrace, RBrace) => false,
+        (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as") => true,
+        (Ident | RParen | RBracket | Gt | Sort, LParen) => false,
+        (Comma | Semi | Colon | Assign | Define | Arrow | FatArrow | LBrace, _) => true,
+        (_, Arrow | FatArrow | RBrace) | (Gt, LBrace) => true,
+        (Ident | RParen | RBracket, LBracket) => separated,
+        (Dot, _) | (_, Dot) => separated,
+        (Lt | Gt | Pipe | Squash | Invalid | Minus, _) | (_, Gt | Pipe | Squash | Invalid) => separated,
+        _ => true,
+    }
+}

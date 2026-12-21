@@ -7,6 +7,10 @@ offset for file diagnostics. Each parse owns independent IDs and borrows
 source spellings except for generated names described below. Use `roots` for source order since `decls` also
 contains mutual and namespace members.
 
+Use `format_source(&str)` for source files. It returns the first syntax error
+or a formatted string with `//` comments preserved and arrows written as `→`.
+It reads comments from gaps between tokens only during formatting.
+
 `format_ast(&ast)` prints the surviving roots with four-space indentation,
 omitting comments and empty parameter lists. It retains literal spellings,
 explicit groups, singleton tuple commas and empty argument lists. Reparse

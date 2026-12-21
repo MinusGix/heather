@@ -4,7 +4,7 @@
 mod fmt;
 mod lex;
 mod parser;
-pub use fmt::format_ast;
+pub use fmt::{format_ast, format_source};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file};
 
