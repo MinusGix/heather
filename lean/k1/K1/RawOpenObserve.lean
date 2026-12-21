@@ -268,7 +268,7 @@ theorem Observed.j (w : Sound G p (.Id A x y)) (j : JScope G A x H)
           ⟨fun v => st.trans (st.symm yz) v,fun v => st.trans yz v⟩
         funext trail
         cases trail with
-        | nil => simp only [ident,a1]
+        | nil => simp only [ident,a1,a2]
         | cons c => cases c <;> simp only [ident,a2]
       have out := motive (n := n) (y := inst ρ y) (z := z)
         (p := inst ρ p) (q := inst ρ p) j s h

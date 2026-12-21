@@ -11,7 +11,8 @@ total relation. This model tests conversion, not consistency.
 
 At identity types, reflexivity and neutral proofs are disjoint. Two
 neutral proofs must agree on every variable head. Slot zero is unrestricted.
-Positive variable indices witness unrelated endpoints. This lets a test
+Slot two records a loop at the unknown number, separated from zero.
+Other positive variable indices witness unrelated endpoints. This lets a test
 separate a fresh path from a loop even after changing the ambient type.
 Eliminating either one by J produces a neutral that cannot have a variable head, so the
 result is related at any decoded motive, including a universe. -/
@@ -176,7 +177,9 @@ even when the principal argument has been converted. -/
 def ident (D : Tree) (x y : Expr) : Tree
   | [] => fun p q => (D [] x y ∧ path p ∧ path q) ∨ (Neutral p ∧ Neutral q ∧
       (∀ i, Whnf bare p (.Var i) ↔ Whnf bare q (.Var i)) ∧
-      (∀ i, Whnf bare p (.Var (i+1)) → ¬ D [] x y))
+      (∀ i, Whnf bare p (.Var (i+1)) →
+        if i = 1 then D = leaf numbers ∧ D [] x (.Var 1) ∧ D [] y (.Var 1)
+        else ¬ D [] x y))
   | none :: t => fun p _ => ∃ a, p = .Refl .Nat a ∧
       (if t.isEmpty then D [] y a else D [] x a)
   | some _ :: t => D t
@@ -191,7 +194,7 @@ theorem Stable.identEq {D : Tree} {x y z w} (d : Stable (D [])) (l : D [] x z) (
     ⟨fun h => d.trans (d.symm l) h,fun h => d.trans l h⟩
   funext t
   cases t with
-  | nil => simp only [ident,e]
+  | nil => simp only [ident,e,f,g]
   | cons a t => cases a <;> simp only [ident,f,g]
 
 inductive Code (n : Nat) (lower : ∀ i, i < n → Rel) : Expr → Tree → Prop where

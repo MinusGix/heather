@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,003 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,036 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -112,10 +112,13 @@ reconstruction. The JQ refinement transfers tests along common reducts,
 handles simultaneous J releases and classifies the raw binders exposed
 at a reconstruction stop. JT tracks which variable the probe reads
 and transfers tests across changes to parts of the type it ignores.
+JY rules out a failed branch test for every variable-headed J path.
+It restricts computed neutral indices and lets reconstruction use
+independent witnesses at exposed binder components.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,003 public theorems are checked without admitted proofs or project axioms.
+All 1,036 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -123,11 +126,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 887 | 235 | 13 | 134 | 89 | 343 | 19 |
+| `propext`, `Quot.sound` | 920 | 235 | 13 | 134 | 89 | 376 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,003 | 296 | 26 | 135 | 90 | 348 | 23 |
+| Total | 1,036 | 296 | 26 | 135 | 90 | 381 | 23 |
 
-The 1,003-theorem audit adds 14 public GpdRaw theorems on probe
+The JY audit adds 33 public GpdRaw theorems. All 33 use exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 10,825 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found no unexpected or
+project axioms. In the 36 Gpd*, Raw* and Nominal modules, none of the
+925 public theorems or 7,531 declarations depends on `Classical.choice`.
+The only modules using choice are Sets and Model.
+
+The 1,003-theorem audit added 14 public GpdRaw theorems on probe
 transfer and reflection of the slot read by a probe. All 14 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
 zero warnings. All 10,703 declarations in 43 modules passed the check
@@ -2368,11 +2379,13 @@ covers the full mutual typing and conversion rules at `bare`.
 
 In this interpretation, an identity proof can reduce to reflexivity
 only if its endpoints are related. It can also reduce to a neutral.
-Related neutral proofs agree on every variable head. A proof headed
-by a positive variable index requires unrelated endpoints. Variable 0
-has no such restriction. This convention concerns values in the test
-environment, where the loop is assigned variable 0. It imposes no new
-rule on the syntax or on `HasType`. Applying J to
+Related neutral proofs agree on every variable head. Variable 0
+is unrestricted. Variable 2 requires the Nat tree and both endpoints
+related to the unknown number represented by variable 1. Every other
+positive variable requires unrelated endpoints. These indices refer
+to values in the test environment. The usual environment assigns
+variable 0 to the loop. JY also tests the loop at variable 2. These
+assignments leave the syntax and `HasType` unchanged. Applying J to
 a neutral yields a neutral with no variable head. Two such results
 are related at every decoded type. In particular a neutral type decodes
 to the total relation. Empty and the proof-irrelevant types also use
@@ -2488,8 +2501,8 @@ endpoint.
 * If it comes from the path argument, apply the typed motive at Zero
   with a fresh path represented by variable 1. The neutral source and
   Zero are unrelated in the Nat interpretation, so this is a valid
-  motive input. The resulting inner identity would have both a positive
-  variable proof and a reflexive proof. The former requires unrelated
+  motive input. The resulting inner identity would have both a proof
+  headed by variable 1 and a reflexive proof. The former requires unrelated
   endpoints and the latter requires related endpoints.
 * If it comes from the ambient loop, applying the motive at reflexivity
   preserves the two distinct heads. This gives `LoopTest` for the branch.
@@ -3146,30 +3159,84 @@ points if the corresponding outer endpoints join. These comparisons
 compose. `LoopMap.focus` uses the typing of the replacement to recover
 a semantic test from the transferred trace.
 
-The remaining obligations are to rule out the following cases at a
-minimal obstruction.
+**JY — Computed loop paths.** The variable-headed case of a failed J
+branch is closed. This includes a path that takes arbitrarily many
+ordinary steps to reach a variable. The proof does not require typing
+of any intermediate reduct.
+
+* In one environment, the point and the loose slots are Zero. The
+  type slot is Nat. Neither Zero nor Nat can be an identity proof.
+  Reflecting the variable head therefore leaves only raw slot 0
+  (`pathVariable`).
+* In a second environment the loop is variable 2. The revised
+  `RawOpen.ident` permits that head only at the Nat tree with both
+  endpoints in the unknown number class. The guard is stable under
+  changing either endpoint within its class. The full mutual
+  interpretation still applies to this environment.
+* A code for the Nat tree must compute to Nat. Reflecting that
+  computation and the neutral point computations back to the usual
+  loop environment recovers the loop's path type. The computed path
+  is related to variable 0 there. `computedSlotFocus` now transfers the
+  test to the typed branch by applying `slotTestAt`.
+
+**Which indices can lose a probe?** A `QuietIndex` cannot compute to a
+head that fires a forcing frame or supplies a constructor inspected by the
+probe. This includes every neutral, even one that takes steps.
+`QuietEnv.reflect` identifies the slot read by a successful probe. A step
+inside a quiet substitution can neither expose a constructor nor return
+a variable through a pending frame.
+
+Reading a generic argument or target rules out admitting variable 1
+in its domain. Otherwise the same probe would read variable 1 in a
+decoded type, where the reflexive endpoint requires related endpoints
+and variable 1 requires unrelated ones. Only an identity can reject
+that variable. The two environments above then give `FiberLoss.slot`
+and `MotiveLoss.slot`. In a loss, a quiet index must reduce to
+raw variable 0 and its domain must decode to the loop's path tree (`LoopCode`).
+
+**Returns and reconstruction.** `LoopRelated.beta` retests the demanded
+and direct fibers for every semantically related replacement argument,
+including untyped replacements. `FailedReturn` checks every affordable
+term joining the selected result at every type reachable by `LoopMap`
+from either test. Only the final term needs a typing. In particular,
+`SubstitutionLoss.fits` removes the size alternative when the argument
+joins a `FitsSlot` representative such as variable 0, Zero or Nat.
+`freshAnnotation` forces a mismatched annotation to compute to an
+identity with both endpoints in the unknown number class.
+
+`Replug.component` can switch to an independently typed term at the
+exposed domain, sample fiber or fiber at a typed argument. This works
+even with `BinderLoss`. The new term can use any type reached by
+`LoopMap` from the component. Each switch consumes one probe edge.
+The new selection and reconstruction rules allow additional routes
+to a frontier. Every such stop has to satisfy `Frontier.missing`.
+
+**Remaining obligations at a minimal obstruction.** The premise of
+`no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` still
+requires excluding all of the following.
 
 * An application or second projection loses its fiber test at a
-  `DistinctSample` index. No `LoopMap` reaches the sample fiber.
-  An inert index must supply zero and the generic probe must read the
-  argument. For a second projection the input is nonneutral.
-* A neutral J path loses the branch test. For a nonvariable path the
-  endpoints must be unrelated and the target must satisfy `DistinctSample`.
-  No `LoopMap` reaches the branch type. If both indices are inert, the
-  generic probe must read a target or path slot supplying zero.
-* An ordinary beta body has none of the returns above. Substitution
-  either exceeds the available bound or fails to give a typing at any
-  type reachable by `LoopMap` from either tested substituted type.
-* A fresh lambda has a mismatched annotation and its nonvariable body
-  lacks a typing reachable by `LoopMap` from either tested type in the
-  loop context. Alternatively, the original function steps and its reduct
-  cannot be reapplied by the binder rule at a fiber reachable by
-  `LoopMap` within the bound.
-* After a selection and typed reconstruction, the exposed binder has
-  a `BinderLoss`, or it is a matched Pi facing a domain probe or a
-  fiber probe without an affordable typed argument.
+  `DistinctSample` index. Quiet indices have the slot and code restrictions
+  above. No `LoopMap` reaches the sample fiber. For a second projection
+  the input must be nonneutral.
+* A J loses its branch test on a **nonvariable neutral** path with
+  unrelated endpoints and a `DistinctSample` target. A quiet target
+  must supply the loop and the source cannot supply it. A related
+  quiet replacement must also supply it (`MotiveLoss.target`). No
+  `LoopMap` reaches the branch type.
+* Ordinary beta has no rebuild or eta return and satisfies
+  `SubstitutionLoss` for every related argument. The direct body type
+  witnessing the loss may vary with that argument.
+* A fresh lambda has a mismatched `TailIdentity` annotation and a
+  nonvariable body with a failed return. Alternatively, the original
+  function steps and the fresh application of its reduct has a failed
+  return.
+* Reconstruction stops at a `BinderLoss` or a matched Pi. No affordable
+  independent component is available. A matched Pi at a domain probe
+  has no affordable typed argument even on its own. At a fiber probe
+  there is no affordable typed application.
 
-Thus unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
+Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
 ### Remaining work on independence
 
