@@ -1,6 +1,6 @@
 # Adopting Rattle's x86 model, and what K1 needs first
 
-Status: **proposal, 2026-12-21**. Minus's direction is recorded in §1. §9 lists
+Status: **proposal, 2026-12-21**, under discussion. Minus's direction is recorded in §1. §9 lists
 what is still to decide. Nothing here is built.
 
 Rattle is [anthropics/rattle](https://github.com/anthropics/rattle), read at
@@ -128,10 +128,10 @@ lines, more than the whole of `k1-arena` outside its tests (about 3,100). In
 November it also accepted a proof of `False`, when one probe ran inside another
 ([issue](../../issues/fold-probe-nested-probe-variable-collision.md)).
 
-Most of it existed because a word was a list of bits. If a word is a bounded
-number (§4), only number operations are needed.
+The fast representations were right. The guessing was the problem, and §3.3
+replaces only that.
 
-### 3.3 Proposal: a short list of named operations, each one checked
+### 3.3 Proposal: named operations, each one checked
 
 Give the fast kernel arbitrary-size literals and native versions of a fixed list:
 
@@ -188,20 +188,34 @@ big arithmetic rest on one kernel, and the check output should say so.
 
 ## 4. Machine words
 
-Make a word a number with a bound, as Rattle does, instead of a list of bits:
+**`BitVec(n)` stays the one word type, with its definition and proofs as they
+are.** How the kernel stores a word is a separate matter from what the word means.
+There is no second `Word` type.
+
+The kernel holds a closed `BitVec` as packed bits and opens it one bit at a time
+wherever a proof matches on `BCons`. Native operations are registered as in §3.3.
+Bits suit that check well, because the operations already recurse on them:
 
 ```
-struct Word(n: Nat) { val: Nat, lt: Squash(leb(Succ(val), pow(2, n)) == True) }
+add_bits(BCons(n, True, x), BCons(n, True, y), False)
+    == BCons(n, False, add_bits(x, y, True))
 ```
 
-This checks in K1 today. Because the bound is squashed, two words with the same
-value are equal by `Refl()`, whatever their proofs. Every width then uses the same
-few number operations.
+With `x` and `y` left as variables, a handful of such equations, one per
+combination of leading bits, fixes the operation at every width. Sample equations
+for `add_bits`, `sub_bits`, `bxor`, `band`, `toNat` and `ofNat` check by `Refl()`
+in K1 today, and a wrong one for `add_bits` is refused. Multiplication, comparison
+and equality are defined through `toNat`, so they get their speed from the number
+operations. Shifts recurse on the count and still need a rule.
 
-This changes `std::data::bitvec`, which is a list of bits with many bit-by-bit
-proofs. Keep that type as the *bit view*, prove that the two agree, and move the
-laws across. `bv_decide` does not exist in K1 yet and should be rebuilt against
-the new type.
+Rattle's model stores a word as a number below `2^n`. The port maps its word
+operations to `BitVec`'s and proves each of them has the same meaning.
+
+**Port `bv_decide`.** The archive has the whole design: a bit-blaster and an LRAT
+proof checker, both proved in Heather, over an untrusted solver. The three main
+files are about 5,400 lines, and `k1-corpus` already has a K1 version of the LRAT
+checker. The proofs are about bits, so keeping `BitVec` as it is keeps them
+usable. Checking a refutation is itself a large evaluation, so it depends on §3.5.
 
 ## 5. Language and library
 
@@ -270,7 +284,7 @@ Each step has a check that says it is finished.
 | --- | --- | --- |
 | 1 | Repair the cutover (running now) | the README and Getting Started work, and the full test suite is green on master |
 | 2 | Fast numbers, sharing and honest fuel (§3) | every row in §3's table checks, and a wrong native operation is refused at registration |
-| 3 | Words as bounded numbers (§4) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
+| 3 | Packed `BitVec` in the kernel, and `bv_decide` ported (§4) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
 | 4 | Translate the whole model (§6) | all definitions check, with an empty or explained list of differences |
 | 5 | Compare with Lean and hardware | no unexplained difference |
 | 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |
@@ -304,11 +318,9 @@ proved lowering) and not its roughly 264,000 lines.
 1. Fast numbers in `k1-arena` only, with a third checker later (§3.4, option A)?
 2. Checked registration of operations (§3.3), instead of trusting them as AnTT
    does?
-3. Words as bounded numbers across the standard library (§4), or only in the
-   model?
-4. Bring over virtual machines (`Virt`, 10,454 lines) and kernel-mode code in the
+3. Bring over virtual machines (`Virt`, 10,454 lines) and kernel-mode code in the
    first pass? Recommended: yes, since leaving parts out means editing the rest.
-5. Rattle's model in place of Sequent's as the one processor assumption, with
+4. Rattle's model in place of Sequent's as the one processor assumption, with
    Sequent's kept as a check (§1)?
 
 ## 10. What this rests on
