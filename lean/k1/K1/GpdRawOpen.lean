@@ -204,7 +204,7 @@ private theorem fixed {ρ : Env} {i} (e : ∀ j, j < i → ρ j = .Var j) (t : E
     rw [e _ (by omega)]
     simp [Expr.shift,Expr.mapVars,show j-d+d = j by omega]
 
-private theorem map_trace {t z} (w : Whnf bare t z) (ρ : Env)
+theorem map_trace {t z} (w : Whnf bare t z) (ρ : Env)
     (stop : ∀ a, ¬ Step bare (inst ρ z) a) :
     Whnf bare (inst ρ t) (inst ρ z) := by
   induction w with
@@ -542,7 +542,7 @@ private abbrev numTree := leaf numbers
 private abbrev numPath := ident numTree (.Var 1) (.Var 1)
 private theorem unknownSelf : numbers (.Var 1) (.Var 1) := ⟨_,.dark .var,.dark .var⟩
 
-private theorem natFits : Fits 1 loops.raw natLoop natLoop := by
+theorem natFits : Fits 1 loops.raw natLoop natLoop := by
   have u : At 1 (.Sort .zero) (.Sort .zero) .Nat .Nat :=
     ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩
   have x : At 1 .Nat .Nat (.Var 1) (.Var 1) := ⟨_,.nat,.nat,unknownSelf⟩
@@ -2115,7 +2115,7 @@ private theorem prefixTest {probe m p v}
   · exact .inl (.succ h)
   · exact .inr fun j => .succ (h j)
 
-private theorem applyNatStep {G m s a t}
+theorem applyNatStep {G m s a t}
     (st : HasType bare G s (natStep m)) (at' : HasType bare G a .Nat)
     (ht : HasType bare G t (.App m a)) :
     HasType bare G (.App (.App s a) t) (.App m (.Succ a)) := by
@@ -3028,6 +3028,13 @@ theorem GenericMotive.specialize {i m} (h : GenericMotive i m) (x p : Expr) :
     show ρ (j+1) = inst natLoop p from
       (if_neg (Nat.ne_of_gt (Nat.lt_succ_self j))).trans (if_pos rfl)] at t
   exact t
+
+theorem FocusTest.nontrivial {i T n R} (t : FocusTest i T) (d : Decodes n (inst natLoop T) R) :
+    R ≠ leaf (fun _ _ => True) := by
+  obtain ⟨_,_,e,m⟩ := t
+  cases unique e d
+  rintro rfl
+  exact missLeaf m
 
 theorem noFocusSquash {i A} (t : FocusTest i (.Squash A)) : False := by
   obtain ⟨_,_,d,m⟩ := t
