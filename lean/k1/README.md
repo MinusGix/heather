@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 950 explicitly named public theorems.
+use only Lean and Std. The audit lists all 973 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -106,11 +106,13 @@ beta steps, neutral spines and Nat iterations that retain the required
 observation. `Demand.reject` transfers tests through dependent projections
 under local coverage hypotheses. `exclude_of_demand_gaps` follows the
 test from the outer frame and allows a smaller branch to use a new
-typed spine.
+typed spine. `exclude_of_forcing_gaps` follows ordinary contractions
+as well and isolates failed computations and stopping points in
+reconstruction.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 950 public theorems are checked without admitted proofs or project axioms.
+All 973 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -118,11 +120,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 834 | 235 | 13 | 134 | 89 | 290 | 19 |
+| `propext`, `Quot.sound` | 857 | 235 | 13 | 134 | 89 | 313 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 950 | 296 | 26 | 135 | 90 | 295 | 23 |
+| Total | 973 | 296 | 26 | 135 | 90 | 318 | 23 |
 
-The 950-theorem audit adds 14 public GpdRaw theorems on tested demands,
+The 973-theorem audit adds 23 public GpdRaw theorems on probe traces,
+ordinary contractions and reconstruction through forcing frames.
+All 23 use exactly `propext` and `Quot.sound`. The clean Lean 4.19.0
+build emitted zero warnings. All 10,571 declarations in 43 modules
+passed the check for admitted proofs. The kernel-safe audit found
+zero project axioms. None of the 7,277 declarations in Gpd*, Raw*
+and Nominal depends on `Classical.choice`.
+
+The 950-theorem audit added 14 public GpdRaw theorems on tested demands,
 branch exits and reconstruction. All 14 use exactly `propext` and `Quot.sound`.
 The clean Lean 4.19.0 build emitted zero warnings. All 10,417
 declarations in 43 modules passed the check for admitted proofs.
@@ -2989,6 +2999,67 @@ has to exclude failed samples, the residual J path case, and tested
 J or Nat branches where neither guard repair nor a smaller return to
 the root test is known. The proof does not establish unconditional
 `no_last_release`, `no_K` or `no_UIP`.
+
+**JP — Ordinary contractions and frozen demands.** The new criterion
+`exclude_of_forcing_gaps` has one premise after the no-globals hypothesis.
+
+```lean
+∀ f T, Obstruction f T → Critical f → ¬ ForcingGap f
+```
+
+`Obstruction.forcingGap` proves double negation of a gap. The frozen
+case uses JO's `Obstruction.demandGap` and `DemandGap.forcing`. In the
+ordinary case, `MinimalTest.ordinary` follows the actual step through
+the tested frames. A first projection always descends. An application
+or second projection can descend when the fiber passes the neutral
+sample. A pair projection redex selects its component and a reflexive
+J selects its branch. Nat selects the base or a typed iteration, which
+can grow in size because it decreases Nat depth. Squash and unpack
+cannot pass any probe.
+
+**Which computations are lost?** `ProbeTrace` describes a sequence of
+weak-head computations. A domain or fiber probe must expose Pi or
+Sigma. Follow the domain or substitute the closed neutral sample in
+the fiber, respectively. At the root two nested identities must appear,
+with the left outer endpoint computing to slot zero and the right to
+reflexivity. `FocusTest.trace` and `LoopTrace.focus` give the two
+directions for an inhabited type in the loop context. The Pi and Sigma
+sampling lemmas use the decoding of the binder itself, so the neutral
+sample needs no typing derivation.
+
+`ProbeTrace.instantiate` preserves the computations under any substitution
+fixing slot zero. Thus a successful computation with a fresh argument
+suffices for a dependent fiber. A motive computing successfully on two
+fresh variables suffices even for unrelated J endpoints. Neither
+argument requires a semantic test at the fresh variables.
+
+**Where can reconstruction stop?** `Within` records the traversed frames.
+Its bounds reserve one unit of size per pending projection. After
+selecting a smaller term, `MinimalTest.frontier` tries to consume the
+probe with newly typed projections or applications. A projection
+always fits. An application must leave room for the remaining probes
+or stay strictly below the original Nat depth. The proof works by
+refuting every possible stopping point, without deciding conversion
+or searching for an inhabitant of a domain.
+
+The remaining cases of `ForcingGap` are as follows.
+
+* At a regular beta redex, no `Rebuild` is available and a substituted
+  body that fits lacks typing at its tested substituted direct type.
+  The separate binder application rule (`freshApp`) still needs descent
+  for a step of the weakened application.
+* An application or second projection loses the trace at both the
+  neutral sample and a fresh variable. A second projection also
+  requires a nonneutral input. A J loses the trace at its branch
+  and at the generic motive. Its path is neutral, and a nonvariable
+  path forces unrelated endpoints.
+* A selected term can reach a `Frontier` after a typed `Replug`.
+  It admits no `FocusExit`, no Sigma match and, at a fiber, no Pi
+  match with a typed argument that leaves room. This includes the
+  remaining tested J and Nat branches.
+
+These local obligations remain open. There is no unconditional
+`no_last_release`, `no_K` or `no_UIP` result.
 
 ### Remaining work on independence
 
