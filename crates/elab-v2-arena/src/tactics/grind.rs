@@ -129,6 +129,8 @@ impl Elab<'_, '_> {
                 proofs.push(var(i));
             } else if let Some(id) = self.module.lookup(&name) {
                 proofs.push(constant(id));
+            } else if let Some(e) = self.module.ambiguity(&name) {
+                return Err(e.at(arg.span));
             } else if args.len() == 1 {
                 group = Some(name);
             } else {

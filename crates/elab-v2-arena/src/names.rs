@@ -1,0 +1,305 @@
+//! Source names over globally numbered declarations.
+//!
+//! A declaration's identity is its slot. Each slot belongs to the module that
+//! declared it, so two modules can use the same name. A name resolves to the
+//! current module's own declaration, then to the only imported one. When
+//! several imported modules supply it, using it is an error and the full
+//! module path (`std::num::bounded::fits`) selects one.
+use super::*;
+
+/// How the importing module sees a slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Open,
+    /// Not selected or not forwarded. Only its full module path reaches it.
+    Unselected,
+    Private,
+    /// Open, but this module declares the same name.
+    Shadowed,
+}
+
+// Keep common global names inline to offset the cost of retaining Def
+// roots for conversion. The length byte distinguishes all byte strings.
+#[derive(Default)]
+pub(super) struct Names {
+    pub missing: Option<std::cell::RefCell<std::collections::BTreeSet<String>>>,
+    short: HashMap<[u8; 12], u32>,
+    long: HashMap<Box<str>, u32>,
+    // Open names with several imported origins, sorted by slot.
+    clashes: HashMap<Box<str>, Vec<u32>>,
+    hidden: HashMap<Box<str>, Vec<(u32, Access)>>,
+    // First slot of each run of declarations from one module.
+    origins: Vec<(u32, Box<str>)>,
+}
+
+impl Names {
+    pub fn inline(name: &str) -> Option<[u8; 12]> {
+        let mut key = [0; 12];
+        if name.len() >= key.len() {
+            return None;
+        }
+        key[..name.len()].copy_from_slice(name.as_bytes());
+        key[11] = name.len() as u8;
+        Some(key)
+    }
+
+    fn spelling(key: &[u8; 12]) -> &str {
+        std::str::from_utf8(&key[..key[11] as usize]).unwrap()
+    }
+
+    pub fn reserve(&mut self, n: usize) { self.short.reserve(n) }
+
+    fn peek(&self, name: &str) -> Option<u32> {
+        match Self::inline(name) {
+            Some(key) => self.short.get(&key),
+            None => self.long.get(name),
+        }.copied()
+    }
+
+    pub fn get(&self, name: &str) -> Option<u32> {
+        let found = self.peek(name);
+        if found.is_none() && let Some(set) = &self.missing { set.borrow_mut().insert(name.to_owned()); }
+        found
+    }
+
+    fn put(&mut self, name: &str, id: u32) -> Option<u32> {
+        match Self::inline(name) {
+            Some(key) => self.short.insert(key, id),
+            None => self.long.insert(name.into(), id),
+        }
+    }
+
+    fn clash(&self, name: &str) -> &[u32] {
+        if self.clashes.is_empty() { return &[] }
+        self.clashes.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    fn hide(&mut self, name: &str, id: u32, access: Access) {
+        self.hidden.entry(name.into()).or_default().push((id, access));
+    }
+
+    pub fn origin(&self, id: u32) -> Option<&str> {
+        let end = self.origins.partition_point(|&(first, _)| first <= id);
+        self.origins[..end].last().map(|(_, name)| &**name)
+    }
+
+    /// Without module boundaries every slot belongs to one flat module.
+    pub fn own(&self, id: u32) -> bool {
+        self.origins.last().is_none_or(|(_, current)| self.origin(id) == Some(current))
+    }
+
+    /// A local declaration takes precedence over any import of that name.
+    pub fn insert(&mut self, name: &str, id: u32) {
+        if let Some(old) = self.put(name, id) { self.hide(name, old, Access::Shadowed) }
+        if !self.clashes.is_empty() && let Some(ids) = self.clashes.remove(name) {
+            for old in ids { self.hide(name, old, Access::Shadowed) }
+        }
+    }
+
+    // Reopen one slot under the current module's precedence.
+    fn admit(&mut self, name: &str, id: u32) {
+        if self.clashes.contains_key(name) {
+            if self.own(id) { self.insert(name, id); return }
+            let ids = self.clashes.get_mut(name).unwrap();
+            ids.push(id);
+            ids.sort_unstable();
+            return
+        }
+        let Some(old) = self.peek(name) else { self.put(name, id); return };
+        match (self.own(old), self.own(id)) {
+            (true, false) => self.hide(name, id, Access::Shadowed),
+            (false, true) => { self.put(name, id); self.hide(name, old, Access::Shadowed) }
+            _ => {
+                match Self::inline(name) {
+                    Some(key) => self.short.remove(&key),
+                    None => self.long.remove(name),
+                };
+                self.clashes.insert(name.into(), vec![old.min(id), old.max(id)]);
+            }
+        }
+    }
+
+    fn rescope(&mut self, access: impl Fn(u32) -> Access) {
+        let mut moved = Vec::new();
+        self.short.retain(|key, id| {
+            let keep = access(*id) == Access::Open;
+            if !keep { moved.push((Self::spelling(key).into(), *id)) }
+            keep
+        });
+        self.long.retain(|key, id| {
+            let keep = access(*id) == Access::Open;
+            if !keep { moved.push((key.clone(), *id)) }
+            keep
+        });
+        for (name, ids) in std::mem::take(&mut self.clashes) {
+            moved.extend(ids.into_iter().map(|id| (name.clone(), id)));
+        }
+        for (name, ids) in std::mem::take(&mut self.hidden) {
+            moved.extend(ids.into_iter().map(|(id, _)| (name.clone(), id)));
+        }
+        for (name, id) in moved {
+            match access(id) {
+                Access::Open => self.admit(&name, id),
+                other => self.hide(&name, id, other),
+            }
+        }
+    }
+
+    // Every slot with this name that the module may mention in some form.
+    fn reachable(&self, name: &str) -> impl Iterator<Item = u32> {
+        self.peek(name).into_iter().chain(self.clash(name).iter().copied())
+            .chain(self.hidden.get(name).into_iter().flatten()
+                .filter(|h| h.1 != Access::Private).map(|h| h.0))
+    }
+
+    // `std::num::bounded::fits` names one module's declaration directly.
+    fn qualified(&self, path: &str) -> Option<u32> {
+        if !path.contains("::") { return None }
+        self.origins.iter().find_map(|(_, module)| {
+            let name = path.strip_prefix(&**module)?.strip_prefix("::")?;
+            self.reachable(name).find(|&id| self.origin(id) == Some(module))
+        })
+    }
+
+    pub fn name(&self, id: u32) -> Option<&str> {
+        self.short.iter().find(|(_, v)| **v == id).map(|(key, _)| Self::spelling(key))
+            .or_else(|| self.long.iter().find(|(_, v)| **v == id).map(|(name, _)| &**name))
+            .or_else(|| self.clashes.iter().find(|(_, v)| v.contains(&id)).map(|(name, _)| &**name))
+            .or_else(|| self.hidden.iter().find(|(_, v)| v.iter().any(|h| h.0 == id)).map(|(name, _)| &**name))
+    }
+}
+
+enum Found { One(u32), Many, Absent }
+
+impl Module {
+    /// Start (or resume) a module's declarations. Earlier slots from other
+    /// modules become imports, which this module's names may shadow.
+    pub fn enter(&mut self, module: &str) {
+        if self.names.origins.last().is_none_or(|(_, name)| **name != *module) {
+            self.names.origins.push((self.count as u32, module.into()));
+        }
+    }
+
+    /// The module that declared a slot.
+    pub fn origin(&self, id: u32) -> Option<&str> { self.names.origin(id) }
+
+    /// Switch source lookup between import scopes without moving kernel slots.
+    pub fn import_scope(&mut self, access: impl Fn(u32) -> Access) { self.names.rescope(access) }
+
+    // Only the current module's own names collide with a new declaration.
+    pub(super) fn declared(&self, name: &str) -> bool {
+        self.names.peek(name).is_some_and(|id| self.names.own(id))
+    }
+
+    pub(super) fn fresh(&self, name: &str) -> Result<()> {
+        if !self.declared(name) { return Ok(()) }
+        Err(tactics::err(format!("`{name}` is already declared in this module")))
+    }
+
+    fn find(&self, name: &str) -> Found {
+        match self.names.get(name) {
+            Some(id) => Found::One(id),
+            None if self.names.clash(name).is_empty() => Found::Absent,
+            None => Found::Many,
+        }
+    }
+
+    // Search enclosing namespaces from the inside out. An ambiguous inner
+    // name must not fall through to an unrelated outer declaration.
+    fn search(&self, name: &str) -> (Found, Cow<'_, str>) {
+        let mut scope = self.scope.as_str();
+        while let Some(parent) = scope.strip_suffix("::") {
+            let key = format!("{scope}{name}");
+            let found = self.find(&key);
+            if !matches!(found, Found::Absent) { return (found, key.into()) }
+            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+        }
+        (self.find(name), Cow::Owned(name.to_owned()))
+    }
+
+    pub(super) fn lookup_exact(&self, name: &str) -> Option<u32> {
+        match self.search(name).0 {
+            Found::One(id) => Some(id),
+            Found::Many => None,
+            Found::Absent => self.names.qualified(name),
+        }
+    }
+
+    /// Explain why a name with visible candidates did not resolve. An owner
+    /// can be ambiguous too, as in `Word::zero`.
+    pub(super) fn ambiguity(&self, path: &str) -> Option<Box<Error>> {
+        let mut name = path;
+        loop {
+            if let (Found::Many, key) = self.search(name) {
+                let homes: Vec<_> = self.names.clash(&key).iter()
+                    .map(|&id| self.origin(id).unwrap_or("?")).collect();
+                let list = homes.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(" and ");
+                let home = homes[0];
+                return Some(tactics::err(format!("`{name}` is ambiguous: declared by {list}. Write \
+                    `{home}::{key}`, or choose one with `import {home}::{{{key}}};`")));
+            }
+            name = &name[..name.rfind("::")?];
+        }
+    }
+
+    pub(super) fn resolve_global(&self, name: &str, missing: &'static str) -> Result<u32> {
+        self.lookup(name).ok_or_else(|| self.ambiguity(name).unwrap_or_else(|| missing.into()))
+    }
+
+    /// Tactics recognize the library's own carriers and lemmas. Prefer the
+    /// earliest declaration, so a client's `Int` or `add` cannot displace it.
+    pub(super) fn known(&self, name: &str) -> Option<u32> {
+        let found = self.lookup(name);
+        if self.names.clashes.is_empty() && self.names.hidden.is_empty() { return found }
+        self.names.clash(name).iter().copied()
+            .chain(self.names.hidden.get(name).into_iter().flatten()
+                .filter(|h| h.1 == Access::Shadowed).map(|h| h.0))
+            .chain(found).min()
+    }
+
+    /// Whether the source spelling can refer to this slot, given a type that
+    /// already determines which declaration is meant.
+    pub(super) fn denotes(&self, name: &str, id: u32) -> bool {
+        self.lookup(name) == Some(id) || self.names.clash(name).contains(&id)
+    }
+
+    pub(super) fn has_name(&self, name: &str, id: u32) -> bool {
+        self.names.peek(name) == Some(id) || self.names.clash(name).contains(&id)
+            || self.names.hidden.get(name).is_some_and(|v| v.iter().any(|h| h.0 == id))
+    }
+
+    // Methods are declared under the type's name. With several types of that
+    // name, use the ones declared beside this type.
+    pub(super) fn method(&self, owner: Option<u32>, key: &str) -> Option<u32> {
+        if let Some(home) = owner.and_then(|id| self.origin(id))
+            && (!self.names.clashes.is_empty() || !self.names.hidden.is_empty())
+            && let Some(id) = self.names.reachable(key).find(|&id| self.origin(id) == Some(home))
+            && self.names.peek(key) != Some(id)
+        {
+            return Some(id)
+        }
+        self.names.get(key).or_else(|| self.lookup(key))
+    }
+
+    pub(super) fn global_name(&self, id: u32) -> String {
+        self.names.name(id).map_or_else(|| format!("#{id}"), str::to_owned)
+    }
+
+    /// The shortest spelling that resolves to this slot here.
+    pub(super) fn display_name(&self, id: u32) -> Option<String> {
+        let name = self.names.name(id)?;
+        if self.names.peek(name) == Some(id) { return Some(name.to_owned()) }
+        Some(self.origin(id).map_or_else(|| name.to_owned(), |module| format!("{module}::{name}")))
+    }
+
+    /// Say which declarations a rejected name could have meant.
+    pub(super) fn withheld(&self, name: &str) -> Option<Box<Error>> {
+        let entries = self.names.hidden.get(name)?;
+        let mut message = format!("name `{name}` is private or not exported");
+        if let Some(&(id, _)) = entries.iter().find(|h| h.1 != Access::Private)
+            && let Some(module) = self.origin(id) {
+            message.push_str(&format!(" here. Its full path is `{module}::{name}`"));
+        }
+        Some(tactics::err(message))
+    }
+}

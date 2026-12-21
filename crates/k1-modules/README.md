@@ -11,10 +11,29 @@ for a sibling or `super::foo` for a file one directory up. Imports must
 stay under the root after symlink resolution.
 
 Discovery visits reachable files in source-order depth-first postorder.
-The CLI extends one elab-v2-arena module per project. A shared dependency is
-checked once and appears once in the output wire stream. All earlier
-declarations are visible, including those of earlier siblings. Declare
-`namespace Foo { ... }` to use `Foo::name`. Paths do not introduce namespaces.
+Each module is checked once in its own scope and published as a segment. The
+CLI always builds segments, in `--cache` or in a temporary directory, and
+links them for wire and object output.
+
+## Names
+
+A declaration belongs to the module that declares it, so two modules can use
+the same name. A name in a source file means, in order:
+
+1. a declaration of the module itself,
+2. a name chosen with `import a::b::{name};`,
+3. the only declaration of that name among the plain imports.
+
+If several plain imports supply the name, using it is an error that lists
+them. The full module path always selects one, as in `std::num::bounded::fits`.
+A module's own declaration also hides the imported one from its importers.
+Importing two modules that share a name is not an error by itself.
+Conflicting operator designations still are.
+
+Elaborated declarations refer to global slots. Names never reach the wire
+format or the kernels. `crates/elab-v2-arena/src/names.rs` holds the rules.
+Declare `namespace Foo { ... }` to use `Foo::name`. Paths do not introduce
+namespaces.
 
 A qualified header such as `fn A::B::f` opens the same scope for its
 signature and body as two nested namespaces. Both spellings publish the same
@@ -66,7 +85,7 @@ read validation. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab4` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab5` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
@@ -91,8 +110,7 @@ Nonempty registry deltas live in digest-named `.k1r` files published before
 the segment. Old deltas remain available to readers of previous slot layouts.
 Clear the cache when no builds or readers are active to reclaim them.
 
-Use a trusted local cache. The CLI checks from source on each invocation
-and supports the full elab-v2-arena declaration set.
+Use a trusted local cache.
 
 Run `cargo run --release -p heather-k1-modules --example multi_file` on Linux.
 Each diamond has a base, N−2 independent arms and one entry, with two

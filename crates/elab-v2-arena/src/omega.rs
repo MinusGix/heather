@@ -3,7 +3,7 @@ use super::*;
 use heather_k1_omega::NatArithLemmas;
 use heather_k1_tactics::NatOrder;
 
-pub(super) const MISSING_ARITHMETIC: &str = "Nat operation requires omega or calc arithmetic";
+pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithmetic library. Add `import std::num;`";
 
 #[derive(Default)]
 pub(super) struct State {
@@ -159,7 +159,10 @@ impl Module {
         let span = ast[root].span;
         let loops = ast.syntax.iter().any(|item| matches!(*item, s::Surface::LoopMeasure(id,_)
             if ast[id].span.start >= span.start && ast[id].span.end <= span.end));
-        let (by,omega) = (by || loops,omega || loops);
+        // Install arithmetic so an unfinished proof can still show its goal.
+        let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
+            && n.span.start >= span.start && n.span.end <= span.end);
+        let (by,omega) = (by || loops || hole,omega || loops || hole);
         if !by && original.message != hooks::SYNC { return Err(original) }
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();

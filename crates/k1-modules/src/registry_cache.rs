@@ -69,10 +69,6 @@ impl<'a> Imports<'a> {
         if !instances.is_empty() {
             let ast = unit.ast();
             let names: HashSet<_> = ast.symbols.iter().copied().collect();
-            let mut seen = HashSet::new();
-            for sym in slots.iter().filter(|s| !s.name.starts_with(['#', '$'])) {
-                if !seen.insert(&sym.name) { return Err(invalid(("duplicate global", &sym.name))) }
-            }
             for (key, rows) in view.all_instances() {
                 if rows.iter().any(|r| names.contains(instances[&r.decl_id].rsplit("::").next().unwrap())) {
                     context.extend(hashes[key]);
@@ -81,7 +77,10 @@ impl<'a> Imports<'a> {
         }
         context.extend((view.all_designations().len() as u64).to_le_bytes());
         for rows in view.all_designations().values() {
-            if rows.len() > 1 { return Err(invalid("conflicting designation")) }
+            if let [a, b, ..] = rows.as_slice() {
+                return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}` and `{}`",
+                    a.op, a.method_sym, b.method_sym)))
+            }
             for row in rows {
                 field(context, row.op.as_bytes());
                 field(context, row.method_sym.as_bytes());

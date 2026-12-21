@@ -23,7 +23,9 @@ pub(super) struct Index<'a> {
     helpers: Vec<usize>,
     sources: RefCell<HashMap<usize, Source<'a>>>,
     view: &'a RegistryView,
-    tactics: HashMap<&'a str, &'a RegistryRow>,
+    // Importers may use different tactics with one name. Keep every candidate
+    // so the elaborator can report the ambiguity where the name is used.
+    tactics: HashMap<&'a str, Vec<&'a RegistryRow>>,
     rules: HashMap<&'a str, Vec<&'a RegistryRow>>,
     rows: Vec<Row>,
     ids: HashMap<&'a Symbol, usize>,
@@ -59,37 +61,34 @@ impl<'a> Index<'a> {
         }
         let mut names = HashMap::<_, Vec<_>>::new();
         let mut ids = HashMap::new();
-        let mut visible = std::collections::HashSet::new();
         for (i, sym) in slots.iter().enumerate() {
             ids.insert(sym, i);
             if sym.name.starts_with('#') { continue }
-            if scope.is_none_or(|s| s.contains(sym)) && !sym.name.starts_with('$')
-                && !visible.insert(&sym.name) { return Err(invalid("duplicate global")) }
             names.entry(sym.name.as_str()).or_default().push(i);
         }
         // Validate the entire namespace, including unused registrations,
         // before projecting the checked subset into a smaller numbering.
-        let mut tactics = HashMap::new();
+        let mut tactics = HashMap::<_, Vec<_>>::new();
         let mut rules = HashMap::<_, Vec<_>>::new();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
             .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())) {
             let target = if let Some((_, name)) = row.tactic() {
-                let leaf = name.rsplit("::").next().unwrap();
-                if let Some(old) = tactics.insert(leaf, row) && old.tactic() != row.tactic() {
-                    return Err(invalid("ambiguous tactic"))
-                }
+                tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
             } else if let Some(rule) = row.grind_rule() {
                 rules.entry(rule.trigger).or_default().push(row);
                 rule.lemma
             } else { return Err(invalid("invalid registration")) };
-            if !slots.get(row.decl_id as usize).is_some_and(|s|
-                s.name == target && scope.is_none_or(|scope| scope.contains(s))) {
+            if slots.get(row.decl_id as usize).is_none_or(|s| s.name != target) {
                 return Err(invalid("invalid registered target"))
             }
         }
         let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.name.starts_with('#').then_some(i)).collect();
         Ok(Self { deps, slots, rows, ids, names, scope, helpers, tactics, rules, view, sources: RefCell::default() })
+    }
+
+    fn private(&self, i: usize) -> bool {
+        self.deps[self.rows[i].part].segment.private.contains(&self.slots[i].name)
     }
 
     fn global(&self, owner: &Segment, id: u32) -> k::Result<usize> {
@@ -131,13 +130,19 @@ impl<'a> Index<'a> {
         Ok(())
     }
 
-    pub(super) fn compile(&self, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+    // Slots for a source name, including a full module path to one of them.
+    fn named(&self, name: &str) -> Vec<usize> {
+        if let Some(ids) = self.names.get(name) { return ids.clone() }
+        name.match_indices("::").filter_map(|(i, _)| {
+            self.ids.get(&Symbol { module: name[..i].into(), name: name[i + 2..].into() }).copied()
+        }).collect()
+    }
+
+    pub(super) fn compile(&self, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
         let view = self.view;
         let ast = unit.ast();
         let mut selected = BTreeSet::new();
-        let mut seed = |name: &str| {
-            if let Some(ids) = self.names.get(name) { selected.extend(ids); }
-        };
+        let mut seed = |name: &str| selected.extend(self.named(name));
         for name in &ast.symbols { seed(name); }
         for (name, ..) in &unit.rows { seed(name); }
         for expr in &ast.exprs {
@@ -152,7 +157,7 @@ impl<'a> Index<'a> {
         let links: Vec<_> = tokens.iter().flat_map(|op| view.designations(op)).collect();
         for row in &links { seed(&row.class_sym); }
         let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
-        let live_rows: Vec<_> = ast.symbols.iter().filter_map(|name| self.tactics.get(name).copied()).collect();
+        let live_rows: Vec<_> = ast.symbols.iter().filter_map(|name| self.tactics.get(name)).flatten().copied().collect();
         let live = !live_rows.is_empty();
         selected.extend(live_rows.iter().map(|r| r.decl_id as usize));
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
@@ -191,12 +196,16 @@ impl<'a> Index<'a> {
                     if i != r.first { continue }
                     let dep = &self.deps[r.part];
                     let seg = dep.segment;
-                    if part != Some(r.part) && self.scope.is_some() {
-                        m.import_scope(|id| {
-                            let s = &slots[id as usize];
-                            s.module == self.slots[i].module || seg.scope.as_ref().map_or_else(
-                                || seg.dependencies.contains(&s.module), |scope| scope.contains(s))
-                        }).map_err(invalid)?;
+                    if part != Some(r.part) {
+                        m.enter(&seg.name);
+                        if self.scope.is_some() {
+                            m.import_scope(|id| {
+                                let s = &slots[id as usize];
+                                access(s.module == seg.name || seg.scope.as_ref().map_or_else(
+                                    || seg.dependencies.contains(&s.module), |scope| scope.contains(s)),
+                                    self.private(back[id as usize]))
+                            });
+                        }
                         part = Some(r.part);
                     }
                     let link = |term: &Expr| remap(term, |id| {
@@ -235,10 +244,10 @@ impl<'a> Index<'a> {
                             let mut ast = dep.unit.ast();
                             ast.roots = source.ast.roots.clone();
                             import_signature(&mut ast, 0, dep.phase, sig);
-                            let rows = elaborate(&mut m, &ast, true)?;
+                            let rows = elaborate(&mut m, &ast, true).map_err(|e| inside(&seg.name, e))?;
                             compare(seg, &[r.local], &slots, rows, link)?;
                         } else {
-                            let rows = elaborate(&mut m, &source.ast, true)?;
+                            let rows = elaborate(&mut m, &source.ast, true).map_err(|e| inside(&seg.name, e))?;
                             let locals: Vec<_> = (r.local..r.local+r.width).collect();
                             compare(seg, &locals, &slots, rows, link)?;
                         }
@@ -246,8 +255,9 @@ impl<'a> Index<'a> {
                 }
                 if m.len() != back.len() { return Err(invalid("compact width")) }
                 for row in &links { m.import_designation(row).map_err(invalid)?; }
+                m.enter(name);
                 if let Some(scope) = self.scope {
-                    m.import_scope(|id| scope.contains(&slots[id as usize])).map_err(invalid)?;
+                    m.import_scope(|id| access(scope.contains(&slots[id as usize]), self.private(back[id as usize])));
                 }
                 m.import_registrations(&RegistryView::merge(&[&delta])).map_err(invalid)?;
                 m.take_registry();
@@ -256,7 +266,7 @@ impl<'a> Index<'a> {
             let (requests, queries) = m.import_requests();
             let before = (selected.len(), unfold.len());
             for name in m.missing_imports() {
-                if let Some(ids) = self.names.get(name.as_str()) { selected.extend(ids); }
+                selected.extend(self.named(&name));
             }
             unfold.extend(requests.iter().map(|&id| back[id as usize]));
             for key in queries {
@@ -311,6 +321,7 @@ fn expand(compiled: &mut Compiled, back: &[usize], count: usize) -> Result<()> {
 /// A pinned dependency snapshot for repeated, non-publishing editor checks.
 /// Changing the import list or an export facade requires a new snapshot.
 pub struct Client<'a> {
+    name: String,
     index: Index<'a>,
     original: Unit<'a>,
 }
@@ -329,7 +340,7 @@ impl Build {
         let (slots, deps) = import_plan(&seg.dependencies, &project, &self.modules)?;
         if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { index, original })
+        run(&Client { name: name.to_owned(), index, original })
     }
 }
 
@@ -341,10 +352,10 @@ impl Client<'_> {
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let (out, m) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&unit) {
+        let (out, m) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&self.name, &unit) {
             result
         } else {
-            compile_full(&unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)?
+            compile_full(&self.name, &unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)?
         };
         Ok(m.len() - out.output.len())
     }
@@ -368,8 +379,8 @@ mod tests {
         build.with_client("client", |client| {
             let index = &client.index;
             let unit = &client.original;
-            let (small, m) = index.compile(unit)?;
-            let (all, full) = compile_full(unit, index.deps, index.slots, None, index.view, index.scope)?;
+            let (small, m) = index.compile("client", unit)?;
+            let (all, full) = compile_full("client", unit, index.deps, index.slots, None, index.view, index.scope)?;
             assert_eq!(m.len() + 2, full.len());
             assert_eq!(small.output, all.output);
             assert_eq!(small.layout, all.layout);

@@ -1,5 +1,32 @@
 use super::*;
 
+// Builtin names and their argument counts, for diagnostics only.
+const ARITIES: &[(&str, usize)] = &[
+    ("Type", 0), ("Unit", 0), ("Triv", 0), ("Empty", 0), ("False", 0), ("SEmpty", 0), ("Nat", 0), ("Zero", 0),
+    ("Succ", 1), ("Squash", 1), ("MkSquash", 1), ("UnsquashEmpty", 1), ("Pi", 1), ("Sigma", 1),
+    ("Add", 2), ("Mul", 2), ("Le", 2), ("Lt", 2), ("ElimEmpty", 2), ("ElimSEmpty", 2),
+    ("J", 3), ("j", 3), ("ElimSquash", 3), ("Id", 3), ("SEq", 3),
+];
+
+#[cold]
+fn unresolved(name: &str, got: usize) -> Box<Error> {
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    // Refl and SRefl also accept no argument when the goal is known.
+    if matches!(name, "Refl" | "SRefl") {
+        return tactics::err(if got == 0 { format!("`{name}()` needs a known equality goal") }
+            else { format!("`{name}` takes at most 1 argument, got {got}") })
+    }
+    if let Some(&(_, want)) = ARITIES.iter().find(|p| p.0 == name) {
+        return tactics::err(format!("`{name}` takes {want} argument{}, got {got}", plural(want)))
+    }
+    let mut message = format!("unknown name `{name}`");
+    if name.eq_ignore_ascii_case("refl") { message.push_str(". Write `Refl()` for a proof by computation"); }
+    else if let Some((known, _)) = ARITIES.iter().find(|p| p.0.len() > 1 && p.0.eq_ignore_ascii_case(name)) {
+        message.push_str(&format!(". Did you mean `{known}`?"));
+    }
+    tactics::err(message)
+}
+
 impl Elab<'_, '_> {
     #[inline(never)]
     pub(super) fn primitive(&mut self, name: &str, args: &[s::Node<s::Arg>], levels: Option<Vec<u32>>, d: usize) -> Result<(E, E)> {
@@ -140,7 +167,7 @@ impl Elab<'_, '_> {
                 let level = self.a.levels.max(l, r)?;
                 return Ok((t, self.a.put(Sort(level))?));
             }
-            _ => return Err("unknown primitive or wrong arity".into()),
+            _ => return Err(unresolved(name, args.len())),
         };
         Ok((self.a.put(x)?, self.a.put(t)?))
     }

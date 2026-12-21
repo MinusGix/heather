@@ -1463,3 +1463,63 @@ fn cached_live_tactic_reaudits_opaque_assumptions() {
     checked(&run("Refl()").unwrap(), &[]);
     assert!(run("assumed(x)").unwrap_err().to_string().contains("axiom-free"));
 }
+
+#[test]
+fn modules_may_declare_the_same_name() {
+    let c = Cache::new();
+    let run = |app: &str| build(&c.0, &[
+        ("a", "fn fits -> Nat { 1 } theorem a_law: fits == 1 = Refl();"),
+        ("b", "fn fits -> Nat { 2 } theorem b_law: fits == 2 = Refl();"),
+        ("both", "export import a; export import b;"),
+        ("own", "import a; fn fits -> Nat { 3 }"),
+        ("app", app),
+    ]);
+    let verify = |b: &Build| {
+        b.verify_project_arena(10_000_000).unwrap();
+        b.verify_project_k1(10_000_000).unwrap();
+    };
+    // Importing both is fine until the shared name is used.
+    for app in [
+        "import a; import b; theorem law: 1 == 1 = Refl();",
+        "import a; import b; theorem law: a::fits == 1 = a_law; theorem other: b::fits == 2 = b_law;",
+        "import a; import b::{fits}; theorem law: fits == 2 = Refl();",
+        "import a; import b; fn fits -> Nat { 4 } theorem law: fits == 4 = Refl(); theorem old: a::fits == 1 = Refl();",
+        // An importer of `own` sees its declaration and not the one it shadows.
+        "import own; theorem law: fits == 3 = Refl();",
+        // Several names for one declaration are not a conflict.
+        "import a; import a::{fits}; theorem law: fits == 1 = Refl();",
+    ] {
+        verify(&run(app).unwrap_or_else(|e| panic!("{app}: {e}")));
+        checked(&run(app).unwrap(), &[]);
+    }
+    for (app, expected) in [
+        ("import a; import b; fn use -> Nat { fits }", "`fits` is ambiguous: declared by `a` and `b`"),
+        ("import b; import a; fn use -> Nat { fits }", "`fits` is ambiguous"),
+        ("import a; import own; fn use -> Nat { fits }", "`fits` is ambiguous: declared by `a` and `own`"),
+        ("import a; fn x -> Nat { 0 } fn x -> Nat { 1 }", "`x` is already declared in this module"),
+    ] {
+        let err = run(app).err().unwrap_or_else(|| panic!("{app}")).to_string();
+        assert!(err.contains(expected), "{app}: {err}");
+    }
+}
+
+#[test]
+fn a_shared_name_never_captures_a_dependency() {
+    // `left` and `right` were checked against different `helper`s. Their
+    // meaning and cached segments must not depend on what the client imports.
+    let c = Cache::new();
+    let run = |app: &str| build(&c.0, &[
+        ("x", "fn helper -> Nat { 1 }"), ("y", "fn helper -> Nat { 2 }"),
+        ("left", "import x; fn left -> Nat { helper }"),
+        ("right", "import y; fn right -> Nat { helper }"),
+        ("app", app),
+    ]).unwrap();
+    let app = "import left; import right; fn helper -> Nat { 9 }
+        theorem l: left == 1 = Refl(); theorem r: right == 2 = Refl();";
+    let b = run(app);
+    b.verify_project_arena(10_000_000).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    let swapped = run(&app.replace("import left; import right;", "import right; import left;"));
+    checked(&swapped, &["app"]);
+    swapped.verify_project_k1(10_000_000).unwrap();
+}

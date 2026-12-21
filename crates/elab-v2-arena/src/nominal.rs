@@ -200,9 +200,8 @@ impl Module {
             for shape in &shapes {
                 ensure(co || seen.insert(shape.name.clone()), "duplicate constructor")?;
             }
-            ensure(self.names.get(&name).is_none() &&
-                   (co || shapes.iter().all(|c| self.names.get(&self.qualified(&c.name)).is_none())),
-                   "duplicate global")?;
+            self.fresh(&name).map_err(|e| e.at(h.name.span))?;
+            if !co { shapes.iter().try_for_each(|c| self.fresh(&self.qualified(&c.name)))?; }
             if co {
                 let block = Box::new(CoIndDecl {
                     univ_params, params, indices: decl.indices, sort: decl.sort,
@@ -976,7 +975,7 @@ impl Elab<'_, '_> {
                     && path.len() != 1 => {
                     let (head, _) = self.a.head_args(ty);
                     ensure(path.len() == 2 && matches!(head, Global(id, _)
-                        if self.module.lookup(self.ast[path[0].kind]) == Some(id)),
+                        if self.module.denotes(self.ast[path[0].kind], id)),
                         "unexpected qualified constructor")?;
                 }
                 _ => {}
@@ -1455,7 +1454,7 @@ impl Elab<'_, '_> {
         ensure(
             family.co
                 && path.len() == 1
-                && self.module.names.get(self.ast[path[0].kind]) == Some(&id)
+                && self.module.denotes(self.ast[path[0].kind], id)
                 && fields.len() == family.projections.len()
                 && args.len() >= family.indices,
             "wrong corecursor",

@@ -328,7 +328,7 @@ fn failed_while_and_equation_collision_are_atomic() {
     assert!(err.message.contains("while decrease proof failed"),"{err:?}");
     let dup = parse_file("fn keep(n: Nat) -> Nat decreases n { n }");
     let err = m.extend_with(&dup,|d| batch.push(d)).unwrap_err();
-    assert!(err.message.contains("duplicate decreases equation"));
+    assert!(err.message.contains("generates the equation `keep_eq`"),"{err:?}");
     assert!(batch.is_empty());
     assert_eq!(m.len(),before);
     assert!(m.lookup("keep#step").is_none());

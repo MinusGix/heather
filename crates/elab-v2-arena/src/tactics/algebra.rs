@@ -25,8 +25,8 @@ pub(super) struct Dictionary {
 
 impl Elab<'_, '_> {
     pub(crate) fn has_algebra(&self) -> bool {
-        self.module.lookup("Algebra::AddSemigroup").is_some()
-            || self.module.lookup("AddSemigroup").is_some()
+        self.module.known("Algebra::AddSemigroup").is_some()
+            || self.module.known("AddSemigroup").is_some()
     }
 
     // Also accept explicit dictionary parameters, which ordinary instance
@@ -44,8 +44,8 @@ impl Elab<'_, '_> {
             .iter()
             .filter_map(|name| {
                 self.module
-                    .lookup(&format!("Algebra::{name}"))
-                    .or_else(|| self.module.lookup(name))
+                    .known(&format!("Algebra::{name}"))
+                    .or_else(|| self.module.known(name))
             })
             .filter(|id| {
                 self.module

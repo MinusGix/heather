@@ -35,9 +35,9 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
         ));
     }
     let ast = syntax::parse_file(&text);
-    let label = path.to_string_lossy();
+    let label = label(&path);
     if let Some(e) = ast.errors.first() {
-        let message = format!("expected {}, found {:?}", e.expected, e.found);
+        let message = e.describe(&text);
         return Err(diagnostic(&label, &text, e.span, &message));
     }
     let mut pending = Vec::new();
@@ -77,9 +77,12 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
                 &text,
                 span,
                 &format!(
-                    "cannot import {} ({}): {reason}",
+                    "cannot import {} ({}): {reason}{}",
                     names.join("::"),
-                    target.display()
+                    target.display(),
+                    if names[0] == "std" {
+                        "\nPass `--root lib` to import Heather's library from a checkout"
+                    } else { "" }
                 ),
             )
         };
@@ -138,7 +141,7 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
                 chain.push(&name);
                 let file = &stack.last().unwrap().file;
                 return Err(diagnostic(
-                    &file.path.to_string_lossy(),
+                    &label(&file.path),
                     &file.text,
                     span,
                     &format!("import cycle: {}", chain.join(" -> ")),
@@ -147,7 +150,7 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
             None => {
                 let text = fs::read_to_string(&path).map_err(|e| {
                     diagnostic(
-                        &top.file.path.to_string_lossy(),
+                        &label(&top.file.path),
                         &top.file.text,
                         span,
                         &format!("cannot read {}: {e}", path.display()),
@@ -162,7 +165,23 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
     Ok(order)
 }
 
+/// Prefer a path relative to the working directory.
+pub fn label(path: &Path) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|dir| dir.canonicalize().ok())
+        .and_then(|dir| path.strip_prefix(dir).ok().map(Path::to_owned))
+        .unwrap_or_else(|| path.to_owned())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Further lines of the message, such as a goal and its context, follow the
+/// excerpt so that the location and its source stay together.
 pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
+    let (message, details) = message
+        .split_once('\n')
+        .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
     let start = source.floor_char_boundary(span.start as usize);
     let before = &source[..start];
     let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
@@ -182,7 +201,7 @@ pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String
         .count()
         .max(1);
     format!(
-        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}",
+        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}{details}",
         "^".repeat(width)
     )
 }

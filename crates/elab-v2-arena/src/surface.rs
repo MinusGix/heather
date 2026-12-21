@@ -1,7 +1,6 @@
 //! Resolve heads before arranging arguments. Constructor fields start after
 //! the entire uniform prefix, including ordinary value parameters.
 use super::*;
-use std::borrow::Cow;
 
 impl Module {
     pub(super) fn qualified<'a>(&self, name: &'a str) -> Cow<'a, str> {
@@ -28,17 +27,6 @@ impl Module {
             let boolean = self.families.get(&self.lookup("Bool")?)?;
             boolean.named_constructor(name).or_else(|| boolean.named_constructor(ctor))
         })
-    }
-
-    fn lookup_exact(&self, name: &str) -> Option<u32> {
-        let mut scope = self.scope.as_str();
-        while let Some(parent) = scope.strip_suffix("::") {
-            if let Some(id) = self.names.get(&format!("{scope}{name}")) {
-                return Some(*id);
-            }
-            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
-        }
-        self.names.get(name).copied()
     }
 
     pub fn lookup(&self, name: &str) -> Option<u32> {
@@ -154,7 +142,9 @@ impl Elab<'_, '_> {
                     };
                     return self.positional(pair.0, pair.1, args, types, d);
                 }
-                let owner = match self.a.head_args(ty).0 {
+                let head = self.a.head_args(ty).0;
+                let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
+                let owner = match head {
                     Global(id, _) => {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
@@ -176,7 +166,8 @@ impl Elab<'_, '_> {
                     _ => return Err("unknown observation or method".into()),
                 };
                 let key = format!("{owner}::{field}");
-                let id = self.module.names.get(&key).copied().or_else(|| self.module.lookup(&key)).ok_or("unknown observation or method")?;
+                let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
+                    .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
                 receiver = Some((v, ty));
                 global = Some(id);
                 self.global(id, levels)?
@@ -252,11 +243,8 @@ impl Elab<'_, '_> {
                     }
                     global = Some(id);
                     self.global(id, levels)?
-                } else if self.module.hidden.iter().any(|(key, _)| key == name.as_ref()) {
-                    return Err(Box::new(Error {
-                        message: format!("name `{name}` is private or not exported"),
-                        .."hidden name".into()
-                    }).at(head_span));
+                } else if let Some(e) = self.module.ambiguity(&name).or_else(|| self.module.withheld(&name)) {
+                    return Err(e.at(head_span));
                 } else if sequence {
                     if let Some(class) = self.module.lookup("Bind")
                         && let Some(family) = self.module.families.get(&class)

@@ -9,7 +9,7 @@ impl Elab<'_, '_> {
         let rat_order = constant(&goal).is_some_and(|id| {
             ["rLe", "rLt"]
                 .iter()
-                .any(|name| self.module.lookup(name) == Some(id))
+                .any(|name| self.module.known(name) == Some(id))
         });
         if !rat_order && !self.has_algebra() {
             return Ok(None);
@@ -19,7 +19,7 @@ impl Elab<'_, '_> {
         if rat_order {
             let simp = Simp::in_context(&self.state().env, levels, &ctx);
             return Ok(Some(
-                simp.rat_linarith(&goal, |name| self.module.lookup(name))?,
+                simp.rat_linarith(&goal, |name| self.module.known(name))?,
             ));
         }
         let carrier = match &*goal {
@@ -76,7 +76,7 @@ impl Elab<'_, '_> {
             // The native Int solver also handles constructor arithmetic.
             Err(_)
                 if constant(&laws.carrier)
-                    .is_some_and(|i| self.module.lookup("Int") == Some(i)) =>
+                    .is_some_and(|i| self.module.known("Int") == Some(i)) =>
             {
                 Ok(None)
             }
