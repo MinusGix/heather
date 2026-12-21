@@ -186,7 +186,7 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
             "simp" => (25, 25, 6),
             "cutsat_diag" => (31, 31, 0),
             "ring" => (92, 92, 53),
-            "cutsat_cert" => (224, 230, 142),
+            "cutsat_cert" => (230, 230, 148),
             "cutsat_solver" => (140, 140, 0),
             "hgrind_core" => (191, 191, 37),
             _ => panic!("unaccounted module {}", file.name),
@@ -231,12 +231,12 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(mapped, 711);
+    assert_eq!(mapped, 717);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1739);
+    assert_eq!(env.len(), 1857);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);

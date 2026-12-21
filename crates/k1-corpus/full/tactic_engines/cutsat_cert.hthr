@@ -137,8 +137,9 @@ inductive CProof {
     PSplitOr(i_or: Nat, out1: Nat, br1: CProof, out2: Nat, br2: CProof),
 }
 
-fn get_CLe(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> {
-    match db(i) {
+
+fn selectCLe(o: Option<CAtom>) -> Option<CPoly> {
+    match o {
         None => None,
         Some(a) => match a {
             CLe(p) => Some(p),
@@ -149,9 +150,10 @@ fn get_CLe(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> {
         }
     }
 }
+fn get_CLe(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> { selectCLe(db(i)) }
 
-fn get_CEq(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> {
-    match db(i) {
+fn selectCEq(o: Option<CAtom>) -> Option<CPoly> {
+    match o {
         None => None,
         Some(a) => match a {
             CLe(p) => None,
@@ -162,9 +164,10 @@ fn get_CEq(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> {
         }
     }
 }
+fn get_CEq(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> { selectCEq(db(i)) }
 
-fn get_CNe(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> {
-    match db(i) {
+fn selectCNe(o: Option<CAtom>) -> Option<CPoly> {
+    match o {
         None => None,
         Some(a) => match a {
             CLe(p) => None,
@@ -175,9 +178,10 @@ fn get_CNe(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> {
         }
     }
 }
+fn get_CNe(db: NatMap<CAtom>, i: Nat) -> Option<CPoly> { selectCNe(db(i)) }
 
-fn get_CDvd(db: NatMap<CAtom>, i: Nat) -> Option<Pair<Nat, CPoly>> {
-    match db(i) {
+fn selectCDvd(o: Option<CAtom>) -> Option<Pair<Nat,CPoly>> {
+    match o {
         None => None,
         Some(a) => match a {
             CLe(p) => None,
@@ -188,9 +192,10 @@ fn get_CDvd(db: NatMap<CAtom>, i: Nat) -> Option<Pair<Nat, CPoly>> {
         }
     }
 }
+fn get_CDvd(db: NatMap<CAtom>, i: Nat) -> Option<Pair<Nat,CPoly>> { selectCDvd(db(i)) }
 
-fn get_COrLe(db: NatMap<CAtom>, i: Nat) -> Option<Pair<CPoly, CPoly>> {
-    match db(i) {
+fn selectCOrLe(o: Option<CAtom>) -> Option<Pair<CPoly,CPoly>> {
+    match o {
         None => None,
         Some(a) => match a {
             CLe(p) => None,
@@ -201,6 +206,7 @@ fn get_COrLe(db: NatMap<CAtom>, i: Nat) -> Option<Pair<CPoly, CPoly>> {
         }
     }
 }
+fn get_COrLe(db: NatMap<CAtom>, i: Nat) -> Option<Pair<CPoly,CPoly>> { selectCOrLe(db(i)) }
 
 fn eval_step(db: NatMap<CAtom>, s: CStep) -> Option<Pair<Nat, CAtom>> {
     match s {
@@ -2126,4 +2132,917 @@ theorem catom_bv_neg_dvd(atoms: List<Int>,w,dm,a: Nat,er,ea: IExpr,
         Right(h) => dvdEvidence(dm,x,OfNat(1),trans(x,d,imul(d,OfNat(1)),
             trans(x,y,d,g,trans(y,iadd(d,OfNat(0)),d,h,intRightZero(d))),sym(imul(d,OfNat(1)),d,int_mul_one(d)))),
     }
+}
+
+// Little-endian words. Missing high bits are zero, so AND can stop at
+// the shorter input. The numeral 2^k - 1 is k consecutive set bits.
+fn bitN(b: Bool) → Nat { choose(b,1,0) }
+fn bitsN(a: List<Bool>) → Nat {
+    match a { Nil => 0, Cons(b,t) with (v) => bitN(b)+(v+v) }
+}
+fn maskBits(k: Nat) → List<Bool> {
+    match k { Zero => Nil, Succ(i) with (m) => Cons(True,m) }
+}
+fn bitAnd(a,b: List<Bool>) → List<Bool> {
+    match b generalizing (a) {
+        Nil => Nil,
+        Cons(y,ys) with (ih) => match a {
+            Nil => Nil,
+            Cons(x,xs) => Cons(both(y,x),ih(xs)),
+        },
+    }
+}
+theorem maskNumeral(k: Nat): bitsN(maskBits(k)) == wordOnes(k) {
+    match k {
+        Zero => Refl(),
+        Succ(i) with (ih) => cong(|v: Nat| Succ(v+v),bitsN(maskBits(i)),wordOnes(i),ih),
+    }
+}
+theorem remNext(r,q,d: Nat,b: Bool):
+    choose(b,MkPair(Succ(q),0),MkPair(q,Succ(r))).snd == choose(b,0,Succ(r)) {
+    match b { True => Refl(), False => Refl() }
+}
+fn nextRem(d,r: Nat) → Nat { choose(same(Succ(r),d),0,Succ(r)) }
+theorem remSucc(n,d: Nat): divmod(Succ(n),d).snd == nextRem(d,divmod(n,d).snd) {
+    let p = divmod(n,d);
+    remNext(p.snd,p.fst,d,same(Succ(p.snd),d))
+}
+theorem remPeriod(n,d: Nat): divmod(n+Succ(d),Succ(d)).snd == divmod(n,Succ(d)).snd {
+    let m = Succ(d);
+    match n {
+        Zero => trans(divmod(Succ(d),m).snd,nextRem(m,divmod(d,m).snd),0,remSucc(d,m),
+            trans(nextRem(m,divmod(d,m).snd),nextRem(m,d),0,
+                cong(nextRem(m),divmod(d,m).snd,d,modSmall(d,m,certRefl(m))),
+                cong(|b: Bool| choose(b,0,m),same(m,m),True,same_self(m)))),
+        Succ(i) with (ih) => trans(divmod(Succ(i+m),m).snd,nextRem(m,divmod(i+m,m).snd),divmod(Succ(i),m).snd,
+            remSucc(i+m,m),trans(nextRem(m,divmod(i+m,m).snd),nextRem(m,divmod(i,m).snd),divmod(Succ(i),m).snd,
+                cong(nextRem(m),divmod(i+m,m).snd,divmod(i,m).snd,ih),sym(divmod(Succ(i),m).snd,nextRem(m,divmod(i,m).snd),remSucc(i,m)))),
+    }
+}
+theorem remArrange(r,q,m: Nat): r+(m+q) == (r+q)+m = ring();
+theorem remMultiple(r,q,d: Nat,h:r < Succ(d)): divmod(r+times(q,Succ(d)),Succ(d)).snd == r {
+    let m = Succ(d);
+    match q {
+        Zero => trans(divmod(r+0,m).snd,divmod(r,m).snd,r,cong(|x: Nat| divmod(x,m).snd,r+0,r,naturalComm(r,0)),modSmall(r,m,h)),
+        Succ(i) with (ih) => {
+            let u = times(i,m);
+            let e = trans(r+plus(m,u),r+(m+u),(r+u)+m,cong(|v: Nat| r+v,plus(m,u),m+u,natSum(m,u)),remArrange(r,u,m));
+            trans(divmod(r+plus(m,u),m).snd,divmod((r+u)+m,m).snd,r,cong(|x: Nat| divmod(x,m).snd,r+plus(m,u),(r+u)+m,e),
+                trans(divmod((r+u)+m,m).snd,divmod(r+u,m).snd,r,remPeriod(r+u,d),ih))
+        },
+    }
+}
+theorem digitZero(r,m: Nat,h:r < m): r+r < m+m = omega();
+theorem digitOne(r,m: Nat,h:r < m): Succ(r+r) < m+m = omega();
+theorem digitBound(b: Bool,r,m: Nat,h:r < m): bitN(b)+(r+r) < m+m {
+    match b { True => digitOne(r,m,h), False => digitZero(r,m,h) }
+}
+theorem doubleArrange(b,r,t: Nat): b+((r+t)+(r+t)) == (b+(r+r))+(t+t) = ring();
+theorem doubleSwap(m,t: Nat): (m+t)+(m+t) == (m+m)+(t+t) = ring();
+theorem timesDouble(q,m: Nat): times(q,m)+times(q,m) == times(q,m+m) {
+    match q {
+        Zero => Refl(),
+        Succ(i) with (ih) => {
+            let t = times(i,m);
+            let u = times(i,m+m);
+            let a = plus(m,t);
+            trans(a+a,(m+t)+(m+t),plus(m+m,u),cong(|v: Nat| v+v,a,m+t,natSum(m,t)),
+                trans((m+t)+(m+t),(m+m)+(t+t),plus(m+m,u),doubleSwap(m,t),
+                    trans((m+m)+(t+t),(m+m)+u,plus(m+m,u),cong(|v: Nat| (m+m)+v,t+t,u,ih),
+                        sym(plus(m+m,u),(m+m)+u,natSum(m+m,u)))))
+        },
+    }
+}
+theorem doubleRem(b: Bool,n,d: Nat):
+    divmod(bitN(b)+(n+n),Succ(d)+Succ(d)).snd == bitN(b)+(divmod(n,Succ(d)).snd+divmod(n,Succ(d)).snd) {
+    let m = Succ(d);
+    let p = divmod(n,m);
+    let q = p.fst;
+    let r = p.snd;
+    let x = bitN(b);
+    let a = x+(r+r);
+    let u = times(q,m);
+    let v = times(q,m+m);
+    let t = trans(n,restoreDividend(p,m),r+u,sym(restoreDividend(p,m),n,restoreNat(n,m)),natSum(r,u));
+    let e = trans(x+(n+n),x+((r+u)+(r+u)),a+(u+u),cong(|z: Nat| x+(z+z),n,r+u,t),doubleArrange(x,r,u));
+    let f = trans(x+(n+n),a+(u+u),a+v,e,cong(|z: Nat| a+z,u+u,v,timesDouble(q,m)));
+    trans(divmod(x+(n+n),m+m).snd,divmod(a+v,m+m).snd,a,
+        cong(|z: Nat| divmod(z,m+m).snd,x+(n+n),a+v,f),remMultiple(a,q,d+m,digitBound(b,r,m,remainderLt(n,d))))
+}
+theorem modOne(n: Nat): divmod(n,1).snd == 0 {
+    match n { Zero => Refl(), Succ(i) with (ih) => trans(divmod(Succ(i),1).snd,nextRem(1,divmod(i,1).snd),0,
+        remSucc(i,1),cong(nextRem(1),divmod(i,1).snd,0,ih)) }
+}
+theorem modulusSucc(k: Nat): Succ(wordOnes(k)) == wordModulus(k) {
+    trans(Succ(wordOnes(k)),wordOnes(k)+1,wordModulus(k),naturalComm(1,wordOnes(k)),bv_all_ones_toNat_succ(k))
+}
+theorem digitRem(b: Bool,n,m: Nat): Succ(pred(m)) == m →
+    divmod(bitN(b)+(n+n),m+m).snd == bitN(b)+(divmod(n,m).snd+divmod(n,m).snd) {
+    match m {
+        Zero => |h:1 == 0| impossible(cong(|x: Nat| same(x,0),1,0,h)),
+        Succ(d) => |h:Succ(d) == Succ(d)| doubleRem(b,n,d),
+    }
+}
+theorem predMod(k: Nat): Succ(pred(wordModulus(k))) == wordModulus(k) {
+    trans(Succ(pred(wordModulus(k))),Succ(wordOnes(k)),wordModulus(k),
+        cong(|z: Nat| Succ(z),pred(wordModulus(k)),wordOnes(k),sym(wordOnes(k),pred(wordModulus(k)),bv_all_ones_toNat(k))),modulusSucc(k))
+}
+theorem bv_toNat_band_mask_ofNat(k: Nat,a: List<Bool>):
+    bitsN(bitAnd(a,maskBits(k))) == wordOfNat(k,bitsN(a)) {
+    match k generalizing (a) {
+        Zero => sym(wordOfNat(0,bitsN(a)),0,modOne(bitsN(a))),
+        Succ(i) with (ih) => match a {
+            Nil => Refl(),
+            Cons(b,t) => {
+                let n = bitsN(t);
+                let r = wordOfNat(i,n);
+                let x = bitsN(bitAnd(t,maskBits(i)));
+                let y = wordOfNat(Succ(i),bitN(b)+(n+n));
+                trans(bitN(b)+(x+x),bitN(b)+(r+r),y,cong(|v: Nat| bitN(b)+(v+v),x,r,ih(t)),
+                    sym(y,bitN(b)+(r+r),digitRem(b,n,wordModulus(i),predMod(i))))
+            },
+        },
+    }
+}
+
+// The high operand is the retained portion of the input after truncation.
+// The argument works for any length of that portion, including zero.
+fn shlBits(k: Nat,a: List<Bool>) → List<Bool> {
+    match k { Zero => a, Succ(i) with (ih) => Cons(False,ih) }
+}
+fn bitOr(b,a: List<Bool>) → List<Bool> {
+    match b generalizing (a) {
+        Nil => a,
+        Cons(y,ys) with (ih) => match a {
+            Nil => Cons(y,ys),
+            Cons(x,xs) => Cons(either(y,x),ih(xs)),
+        },
+    }
+}
+theorem noLowOne(n: Nat,h:Succ(n+n) < 1): Empty = omega();
+theorem zeroTail(n: Nat,h:0+(n+n) < 1): n < 1 = omega();
+theorem bitsTail(t: List<Bool>,h:bitsN(Cons(False,t)) < 1): bitsN(t) < 1 { zeroTail(bitsN(t),h) }
+theorem orFalseBit(y: Bool): either(y,False) == y { match y { True => Refl(), False => Refl() } }
+theorem orJoin(z,r,u: Nat): z+((r+u)+(r+u)) == (r+r)+(z+(u+u)) = ring();
+theorem orJoinShift(x,r,s: Nat): x+((r+s)+(r+s)) == (x+(r+r))+(s+s) = ring();
+theorem zeroOrCons(t,s: List<Bool>,x: Bool,ih:bitsN(t) < 1 → bitsN(bitOr(t,s)) == bitsN(t)+bitsN(s),
+    h:bitsN(Cons(False,t)) < 1): bitsN(bitOr(Cons(False,t),Cons(x,s))) == bitsN(Cons(False,t))+bitsN(Cons(x,s)) {
+    let e = ih(bitsTail(t,h));
+    let r = bitsN(t);
+    let u = bitsN(s);
+    let v = bitsN(bitOr(t,s));
+    let z = bitN(x);
+    let f = orJoin(z,r,u);
+    trans(z+(v+v),z+((r+u)+(r+u)),(r+r)+(z+(u+u)),cong(|i: Nat| z+(i+i),v,r+u,e),f)
+}
+
+theorem zeroOrStep(y: Bool,t,a: List<Bool>,ih:(s: List<Bool>) → bitsN(t) < 1 → bitsN(bitOr(t,s)) == bitsN(t)+bitsN(s)):
+    bitsN(Cons(y,t)) < 1 → bitsN(bitOr(Cons(y,t),a)) == bitsN(Cons(y,t))+bitsN(a) {
+    match y {
+        True => |h:Succ(bitsN(t)+bitsN(t)) < 1| ElimEmpty(|e: Empty| bitsN(bitOr(Cons(True,t),a)) == bitsN(Cons(True,t))+bitsN(a),noLowOne(bitsN(t),h)),
+        False => match a {
+            Nil => |h:bitsN(t)+bitsN(t) < 1| naturalComm(0,bitsN(t)+bitsN(t)),
+            Cons(x,s) => zeroOrCons(t,s,x,ih(s)),
+        },
+    }
+}
+theorem zeroOr(b,a: List<Bool>): bitsN(b) < 1 → bitsN(bitOr(b,a)) == bitsN(b)+bitsN(a) {
+    match b generalizing (a) {
+        Nil => |h:0 < 1| Refl(),
+        Cons(y,t) with (ih) => zeroOrStep(y,t,a,ih),
+    }
+}
+theorem tailBelow(x,r,m: Nat,h:x+(r+r) < m+m): r < m = omega();
+theorem shiftedSum(k: Nat,a,b: List<Bool>): bitsN(b) < wordModulus(k) →
+    bitsN(bitOr(b,shlBits(k,a))) == bitsN(b)+bitsN(shlBits(k,a)) {
+    match k generalizing (b) {
+        Zero => zeroOr(b,a),
+        Succ(i) with (ih) => match b {
+            Nil => |h:0 < wordModulus(Succ(i))| Refl(),
+            Cons(y,t) => |h:bitsN(Cons(y,t)) < wordModulus(Succ(i))| {
+                let x = bitN(y);
+                let r = bitsN(t);
+                let s = bitsN(shlBits(i,a));
+                let v = bitsN(bitOr(t,shlBits(i,a)));
+                let e = ih(t,tailBelow(x,r,wordModulus(i),h));
+                let f = orJoinShift(x,r,s);
+                let g = cong(|z: Bool| bitN(z)+(v+v),either(y,False),y,orFalseBit(y));
+                trans(bitN(either(y,False))+(v+v),x+(v+v),(x+(r+r))+(s+s),g,
+                    trans(x+(v+v),x+((r+s)+(r+s)),(x+(r+r))+(s+s),cong(|n: Nat| x+(n+n),v,r+s,e),f))
+            },
+        },
+    }
+}
+theorem bv_shl_bor_or_comm(k: Nat,a,b: List<Bool>):
+    Choice::<wordModulus(k) <= bitsN(b),bitsN(bitOr(b,shlBits(k,a))) == bitsN(b)+bitsN(shlBits(k,a))> {
+    let m = wordModulus(k);
+    let n = bitsN(b);
+    bool_split_goal::<Choice::<m <= n,bitsN(bitOr(b,shlBits(k,a))) == n+bitsN(shlBits(k,a))>>(leb(m,n),
+        |h:leb(m,n) == True| Left(nat_le_of_leb_true(m,n,h)),
+        |h:leb(m,n) == False| Right(shiftedSum(k,a,b,nat_lt_of_leb_false(m,n,h))))
+}
+
+// Arithmetic used by certificate steps.
+fn Below(x: Int) → Sort { ile(x,OfNat(0)) == True }
+theorem negTwice(x: Int): ineg(ineg(x)) == x {
+    int_neg_eq_of_add_zero(ineg(x),x,trans(iadd(ineg(x),x),iadd(x,ineg(x)),OfNat(0),
+        addCommInt(ineg(x),x),sub_self(x)))
+}
+theorem oppositeZero(x: Int): Below(x) → Below(ineg(x)) → x == OfNat(0) {
+    match x {
+        NegSucc(i) => |h:True == True,g:False == True| impossible(g),
+        OfNat(n) => match n {
+            Zero => |h:True == True,g:True == True| Refl(),
+            Succ(i) => |h:False == True| impossible(h),
+        },
+    }
+}
+theorem cancelPos(dm: Nat,x: Int): imul(OfNat(Succ(dm)),x) == OfNat(0) → x == OfNat(0) {
+    match x {
+        NegSucc(i) => |h:imul(OfNat(Succ(dm)),NegSucc(i)) == OfNat(0)| impossible(cong(izero,imul(OfNat(Succ(dm)),NegSucc(i)),OfNat(0),h)),
+        OfNat(n) => match n {
+            Zero => |h:imul(OfNat(Succ(dm)),OfNat(0)) == OfNat(0)| Refl(),
+            Succ(i) => |h:imul(OfNat(Succ(dm)),OfNat(Succ(i))) == OfNat(0)| impossible(cong(izero,imul(OfNat(Succ(dm)),OfNat(Succ(i))),OfNat(0),h)),
+        },
+    }
+}
+theorem distributeL(d,x,y: Int): imul(d,iadd(x,y)) == iadd(imul(d,x),imul(d,y)) {
+    let a = imul(x,d);
+    let b = imul(y,d);
+    let z = iadd(imul(d,x),imul(d,y));
+    trans(imul(d,iadd(x,y)),imul(iadd(x,y),d),z,mulCommInt(d,iadd(x,y)),
+        trans(imul(iadd(x,y),d),iadd(a,b),z,distribInt(x,y,d),
+            int_cong(iadd,a,b,imul(d,x),imul(d,y),mulCommInt(x,d),mulCommInt(y,d))))
+}
+theorem swapScale(k,d,x: Int): imul(k,imul(d,x)) == imul(d,imul(k,x)) {
+    let a = imul(imul(k,d),x);
+    let b = imul(imul(d,k),x);
+    trans(imul(k,imul(d,x)),a,imul(d,imul(k,x)),sym(a,imul(k,imul(d,x)),mulAssocInt(k,d,x)),
+        trans(a,b,imul(d,imul(k,x)),cong(|v: Int| imul(v,x),imul(k,d),imul(d,k),mulCommInt(k,d)),mulAssocInt(d,k,x)))
+}
+theorem scaledZero(p: CPoly,k: Int,e: Nat → Int,h:linear_eval(p,e) == OfNat(0)):
+    linear_eval(linear_scale(p,k),e) == OfNat(0) {
+    trans(linear_eval(linear_scale(p,k),e),imul(k,OfNat(0)),OfNat(0),scaleValue(k,p,e,OfNat(0),h),int_mul_zero(k))
+}
+theorem substValue(p,q: CPoly,k: Int,e: Nat → Int,h:linear_eval(q,e) == OfNat(0)):
+    linear_eval(linear_add(p,linear_scale(q,k)),e) == linear_eval(p,e) {
+    let x = linear_eval(p,e);
+    trans(linear_eval(linear_add(p,linear_scale(q,k)),e),iadd(x,OfNat(0)),x,
+        sumValue(p,linear_scale(q,k),e,x,OfNat(0),Refl(),scaledZero(q,k,e,h)),intRightZero(x))
+}
+theorem combineZero(p,q: CPoly,k,l: Int,e: Nat → Int,h:denote(CEq(p),e),g:denote(CEq(q),e)):
+    denote(CEq(comb(k,p,l,q)),e) {
+    sumValue(linear_scale(p,k),linear_scale(q,l),e,OfNat(0),OfNat(0),scaledZero(p,k,e,h),scaledZero(q,l,e,g))
+}
+theorem antiZero(p,q: CPoly,e: Nat → Int,h:NonPositive(p,e),g:NonPositive(q,e),t:is_zero(linear_add(p,q)) == True):
+    denote(CEq(p),e) {
+    let x = linear_eval(p,e);
+    let y = linear_eval(q,e);
+    let z = linear_eval(linear_add(p,q),e);
+    let s = trans(iadd(x,y),z,OfNat(0),sym(z,iadd(x,y),eval_add(p,q,e)),eval_is_zero(linear_add(p,q),e,t));
+    oppositeZero(x,h,transportLe(ineg(x),y,int_neg_eq_of_add_zero(x,y,s),g))
+}
+theorem tightenRow(dm: Nat,p: CPoly,qs: List<CTerm>,e: Nat → Int,h:NonPositive(p,e),t:terms_div_pos(dm,p.terms) == Some(qs)):
+    NonPositive(MkCPoly(qs,ceil_div_pos(p.const,dm)),e) {
+    let x = terms_eval(qs,e);
+    let y = imul(OfNat(Succ(dm)),x);
+    let z = terms_eval(p.terms,e);
+    gcd_cut_sound(dm,x,p.const,transportLe(iadd(y,p.const),linear_eval(p,e),
+        cong(|v: Int| iadd(v,p.const),y,z,sym(z,y,terms_div_pos_sound(dm,p.terms,qs,e,t))),h))
+}
+theorem divideRow(dm: Nat,p: CPoly,qs: List<CTerm>,e: Nat → Int,h:denote(CEq(p),e),
+    g:divides(dm,p.const) == True,t:terms_div_pos(dm,p.terms) == Some(qs)):
+    denote(CEq(MkCPoly(qs,quotient(p.const,dm))),e) {
+    let d = OfNat(Succ(dm));
+    let x = terms_eval(qs,e);
+    let y = quotient(p.const,dm);
+    let z = iadd(imul(d,x),imul(d,y));
+    let a = linear_eval(p,e);
+    let r = int_cong(iadd,terms_eval(p.terms,e),p.const,imul(d,x),imul(d,y),terms_div_pos_sound(dm,p.terms,qs,e,t),factorExact(p.const,dm,g));
+    cancelPos(dm,iadd(x,y),trans(imul(d,iadd(x,y)),z,OfNat(0),distributeL(d,x,y),trans(z,a,OfNat(0),sym(a,z,r),h)))
+}
+
+fn DvdRow(d: Nat,p: CPoly,e: Nat → Int) → Sort { denote(CDvd(d,p),e) }
+theorem castDvd(a,b: Nat,p: CPoly,e: Nat → Int,h:DvdRow(a,p,e),g:a == b): DvdRow(b,p,e) {
+    J(|n: Nat,t:a == n| DvdRow(n,p,e),h,g)
+}
+theorem scaledFactor(d: Nat,p: CPoly,k: Int,e: Nat → Int,h:DvdRow(d,p,e)):
+    linear_eval(linear_scale(p,k),e) == imul(OfNat(d),imul(k,h.snd.witness)) {
+    let x = h.snd.witness;
+    let a = OfNat(d);
+    trans(linear_eval(linear_scale(p,k),e),imul(k,imul(a,x)),imul(a,imul(k,x)),
+        scaleValue(k,p,e,imul(a,x),h.snd.proof),swapScale(k,a,x))
+}
+theorem combineDvd(dm: Nat,p,q: CPoly,k,l: Int,e: Nat → Int,h:DvdRow(Succ(dm),p,e),g:DvdRow(Succ(dm),q,e)):
+    DvdRow(Succ(dm),comb(k,p,l,q),e) {
+    let d = Succ(dm);
+    let a = OfNat(d);
+    let x = imul(k,h.snd.witness);
+    let y = imul(l,g.snd.witness);
+    let z = iadd(imul(a,x),imul(a,y));
+    dvdEvidence(dm,linear_eval(comb(k,p,l,q),e),iadd(x,y),
+        trans(linear_eval(comb(k,p,l,q),e),z,imul(a,iadd(x,y)),
+            sumValue(linear_scale(p,k),linear_scale(q,l),e,imul(a,x),imul(a,y),scaledFactor(d,p,k,e,h),scaledFactor(d,q,l,e,g)),
+            sym(imul(a,iadd(x,y)),z,distributeL(a,x,y))))
+}
+theorem packFactor(d: Nat,x,y: Int,h:leb(1,d) == True,g:x == imul(OfNat(d),y)):
+    Pair::<leb(1,d) == True,Multiple(d,x)> { MkPair(h,MkMultiple(y,g)) }
+theorem scaleDvd(mm,dm: Nat,p: CPoly,e: Nat → Int,h:DvdRow(Succ(dm),p,e)):
+    DvdRow(times(Succ(mm),Succ(dm)),linear_scale(p,OfNat(Succ(mm))),e) {
+    let a = OfNat(Succ(mm));
+    let d = OfNat(Succ(dm));
+    let x = h.snd.witness;
+    let y = linear_eval(linear_scale(p,a),e);
+    packFactor(times(Succ(mm),Succ(dm)),y,x,nat_mul_pos(mm,dm),trans(y,imul(a,imul(d,x)),imul(imul(a,d),x),
+        scaleValue(a,p,e,imul(d,x),h.snd.proof),sym(imul(imul(a,d),x),imul(a,imul(d,x)),mulAssocInt(a,d,x))))
+}
+theorem shrinkDvd(dm,q: Nat,p: CPoly,e: Nat → Int,h:DvdRow(times(Succ(dm),q),p,e)):
+    DvdRow(Succ(dm),p,e) {
+    let a = OfNat(Succ(dm));
+    let d = OfNat(q);
+    let x = h.snd.witness;
+    dvdEvidence(dm,linear_eval(p,e),imul(d,x),trans(linear_eval(p,e),imul(imul(a,d),x),imul(a,imul(d,x)),
+        h.snd.proof,mulAssocInt(a,d,x)))
+}
+theorem substDvd(d: Nat,p,q: CPoly,k: Int,e: Nat → Int,h:DvdRow(d,p,e),g:denote(CEq(q),e)):
+    DvdRow(d,linear_add(p,linear_scale(q,k)),e) {
+    packFactor(d,linear_eval(linear_add(p,linear_scale(q,k)),e),h.snd.witness,h.fst,trans(linear_eval(linear_add(p,linear_scale(q,k)),e),linear_eval(p,e),
+        imul(OfNat(d),h.snd.witness),substValue(p,q,k,e,g),h.snd.proof))
+}
+theorem constantRow(p: CPoly,e: Nat → Int,h:p.terms == Nil): linear_eval(p,e) == p.const {
+    trans(linear_eval(p,e),iadd(OfNat(0),p.const),p.const,
+        cong(|ts: List<CTerm>| iadd(terms_eval(ts,e),p.const),p.terms,Nil,h),int_zero_add(p.const))
+}
+theorem removeOffset(p,q: CPoly,x: Int,e: Nat → Int,h:linear_eval(p,e) == ineg(x),
+    g:NonPositive(q,e),t:linear_add(q,p).terms == Nil): Below(iadd(x,linear_add(q,p).const)) {
+    let a = linear_eval(q,e);
+    let r = linear_add(q,p);
+    let c = r.const;
+    let u = iadd(a,ineg(x));
+    let s = trans(c,linear_eval(r,e),u,sym(linear_eval(r,e),c,constantRow(r,e,t)),sumValue(q,p,e,a,ineg(x),Refl(),h));
+    transportLe(iadd(x,c),a,trans(iadd(x,c),iadd(x,u),a,cong(iadd(x),c,u,s),restoreDifference(x,a)),g)
+}
+theorem diffBound(dm: Nat,p,q: CPoly,e: Nat → Int,h:DvdRow(Succ(dm),p,e),g:NonPositive(q,e),
+    t:linear_add(q,linear_neg(p)).terms == Nil):
+    Below(iadd(imul(OfNat(Succ(dm)),h.snd.witness),linear_add(q,linear_neg(p)).const)) {
+    let x = imul(OfNat(Succ(dm)),h.snd.witness);
+    removeOffset(linear_neg(p),q,x,e,negValue(p,e,x,h.snd.proof),g,t)
+}
+theorem liftCut(dm: Nat,p: CPoly,e: Nat → Int,h:DvdRow(Succ(dm),p,e),k: Int,g:Below(iadd(h.snd.witness,k))):
+    NonPositive(MkCPoly(p.terms,iadd(p.const,imul(OfNat(Succ(dm)),k))),e) {
+    let d = OfNat(Succ(dm));
+    let x = h.snd.witness;
+    let a = linear_eval(p,e);
+    let b = imul(d,k);
+    let y = imul(d,iadd(x,k));
+    let z = iadd(imul(d,x),b);
+    let r = iadd(terms_eval(p.terms,e),iadd(p.const,b));
+    let f = trans(iadd(a,b),z,y,cong(|v: Int| iadd(v,b),a,imul(d,x),h.snd.proof),sym(y,z,distributeL(d,x,k)));
+    transportLe(r,y,trans(r,iadd(a,b),y,sym(iadd(a,b),r,addAssocInt(terms_eval(p.terms,e),p.const,b)),f),
+        nonposScale(Succ(dm),iadd(x,k),g))
+}
+theorem zeroCut(dm: Nat,x,c: Int,h:Below(iadd(imul(OfNat(Succ(dm)),x),c)),g:ile(iadd(NegSucc(dm),OfNat(1)),c) == True):
+    Below(x) {
+    let d = OfNat(Succ(dm));
+    let y = imul(d,NegSucc(0));
+    let f = trans(y,imul(NegSucc(0),d),NegSucc(dm),mulCommInt(d,NegSucc(0)),int_neg_one_mul(d));
+    let w = trans(ile(iadd(y,OfNat(1)),c),ile(iadd(NegSucc(dm),OfNat(1)),c),True,
+        cong(|v: Int| ile(iadd(v,OfNat(1)),c),y,NegSucc(dm),f),g);
+    transportLe(x,iadd(x,OfNat(0)),sym(iadd(x,OfNat(0)),x,intRightZero(x)),gcd_cut_witness_sound(dm,x,c,OfNat(0),h,w))
+}
+theorem eqDvd(dm: Nat,p,q,r: CPoly,e: Nat → Int,h:DvdRow(Succ(dm),p,e),g:NonPositive(q,e),j:NonPositive(r,e),
+    t:linear_add(q,linear_neg(p)).terms == Nil,u:ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,linear_neg(p)).const) == True,
+    v:linear_add(r,p).terms == Nil,w:ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,p).const) == True):
+    denote(CEq(p),e) {
+    let x = h.snd.witness;
+    let y = linear_eval(p,e);
+    let d = OfNat(Succ(dm));
+    let a = imul(d,x);
+    let b = imul(d,ineg(x));
+    let f = trans(b,imul(d,imul(NegSucc(0),x)),ineg(a),
+        cong(imul(d),ineg(x),imul(NegSucc(0),x),sym(imul(NegSucc(0),x),ineg(x),int_neg_one_mul(x))),
+        trans(imul(d,imul(NegSucc(0),x)),imul(NegSucc(0),a),ineg(a),swapScale(d,NegSucc(0),x),int_neg_one_mul(a)));
+    let z = trans(ineg(b),ineg(ineg(a)),a,cong(ineg,b,ineg(a),f),negTwice(a));
+    let s = removeOffset(p,r,b,e,trans(y,a,ineg(b),h.snd.proof,sym(ineg(b),a,z)),j,v);
+    let l = zeroCut(dm,x,linear_add(q,linear_neg(p)).const,diffBound(dm,p,q,e,h,g,t),u);
+    let m = zeroCut(dm,ineg(x),linear_add(r,p).const,s,w);
+    trans(y,a,OfNat(0),h.snd.proof,trans(a,imul(d,OfNat(0)),OfNat(0),
+        cong(imul(d),x,OfNat(0),oppositeZero(x,l,m)),int_mul_zero(d)))
+}
+
+fn OptHolds<A>(p: A → Sort,o: Option<A>) → Sort {
+    match o { None => Unit, Some(x) => p(x) }
+}
+theorem optCase<A,B>(p: A → Sort,r: B → Sort,o: Option<A>,z: B,f: A → B,
+    u:r(z),g:(x: A) → p(x) → r(f(x))):
+    OptHolds(p,o) → r(match o { None => z, Some(x) => f(x) }) {
+    match o { None => |h: Unit| u, Some(x) => g(x) }
+}
+theorem viaOpt<A,B>(p: A → Sort,r: B → Sort,o: Option<A>,z: B,f: A → B,
+    h:OptHolds(p,o),u:r(z),g:(x: A) → p(x) → r(f(x))):
+    r(match o { None => z, Some(x) => f(x) }) {
+    optCase(p,r,o,z,f,u,g,h)
+}
+
+fn holdsCLe(e: Nat → Int,x: CPoly) → Sort { denote(CLe(x),e) }
+theorem readCLe(e: Nat → Int,i: Nat,o: Option<CAtom>):
+    Valid(row_valid(e),i,o) → OptHolds(holdsCLe(e),selectCLe(o)) {
+    match o {
+        None => |h: Unit| Triv,
+        Some(a) => match a {
+            CLe(p) => |h:denote(CLe(p),e)| h,
+            CEq(p) => |h:denote(CEq(p),e)| Triv,
+            CNe(p) => |h:denote(CNe(p),e)| Triv,
+            CDvd(d,p) => |h:denote(CDvd(d,p),e)| Triv,
+            COrLe(p,q) => |h:denote(COrLe(p,q),e)| Triv,
+        },
+    }
+}
+
+fn holdsCEq(e: Nat → Int,x: CPoly) → Sort { denote(CEq(x),e) }
+theorem readCEq(e: Nat → Int,i: Nat,o: Option<CAtom>):
+    Valid(row_valid(e),i,o) → OptHolds(holdsCEq(e),selectCEq(o)) {
+    match o {
+        None => |h: Unit| Triv,
+        Some(a) => match a {
+            CLe(p) => |h:denote(CLe(p),e)| Triv,
+            CEq(p) => |h:denote(CEq(p),e)| h,
+            CNe(p) => |h:denote(CNe(p),e)| Triv,
+            CDvd(d,p) => |h:denote(CDvd(d,p),e)| Triv,
+            COrLe(p,q) => |h:denote(COrLe(p,q),e)| Triv,
+        },
+    }
+}
+
+fn holdsCNe(e: Nat → Int,x: CPoly) → Sort { denote(CNe(x),e) }
+theorem readCNe(e: Nat → Int,i: Nat,o: Option<CAtom>):
+    Valid(row_valid(e),i,o) → OptHolds(holdsCNe(e),selectCNe(o)) {
+    match o {
+        None => |h: Unit| Triv,
+        Some(a) => match a {
+            CLe(p) => |h:denote(CLe(p),e)| Triv,
+            CEq(p) => |h:denote(CEq(p),e)| Triv,
+            CNe(p) => |h:denote(CNe(p),e)| h,
+            CDvd(d,p) => |h:denote(CDvd(d,p),e)| Triv,
+            COrLe(p,q) => |h:denote(COrLe(p,q),e)| Triv,
+        },
+    }
+}
+
+fn holdsCDvd(e: Nat → Int,x: Pair<Nat,CPoly>) → Sort { denote(CDvd(x.fst,x.snd),e) }
+theorem readCDvd(e: Nat → Int,i: Nat,o: Option<CAtom>):
+    Valid(row_valid(e),i,o) → OptHolds(holdsCDvd(e),selectCDvd(o)) {
+    match o {
+        None => |h: Unit| Triv,
+        Some(a) => match a {
+            CLe(p) => |h:denote(CLe(p),e)| Triv,
+            CEq(p) => |h:denote(CEq(p),e)| Triv,
+            CNe(p) => |h:denote(CNe(p),e)| Triv,
+            CDvd(d,p) => |h:denote(CDvd(d,p),e)| h,
+            COrLe(p,q) => |h:denote(COrLe(p,q),e)| Triv,
+        },
+    }
+}
+
+fn holdsCOrLe(e: Nat → Int,x: Pair<CPoly,CPoly>) → Sort { denote(COrLe(x.fst,x.snd),e) }
+theorem readCOrLe(e: Nat → Int,i: Nat,o: Option<CAtom>):
+    Valid(row_valid(e),i,o) → OptHolds(holdsCOrLe(e),selectCOrLe(o)) {
+    match o {
+        None => |h: Unit| Triv,
+        Some(a) => match a {
+            CLe(p) => |h:denote(CLe(p),e)| Triv,
+            CEq(p) => |h:denote(CEq(p),e)| Triv,
+            CNe(p) => |h:denote(CNe(p),e)| Triv,
+            CDvd(d,p) => |h:denote(CDvd(d,p),e)| Triv,
+            COrLe(p,q) => |h:denote(COrLe(p,q),e)| h,
+        },
+    }
+}
+
+fn StepOK(e: Nat → Int,o: Option<Pair<Nat,CAtom>>) → Sort {
+    match o { None => Unit, Some(r) => denote(r.snd,e) }
+}
+theorem stepFrom<A>(p: A → Sort,e: Nat → Int,o: Option<A>,f: A → Option<Pair<Nat,CAtom>>,
+    h:OptHolds(p,o),g:(x: A) → p(x) → StepOK(e,f(x))):
+    StepOK(e,match o { None => None, Some(x) => f(x) }) {
+    viaOpt(p,StepOK(e),o,None,f,h,Triv,g)
+}
+theorem stepPositive(e: Nat → Int,d: Nat,f: Nat → Option<Pair<Nat,CAtom>>,
+    g:(i: Nat) → StepOK(e,f(i))): StepOK(e,match d { Zero => None, Succ(i) => f(i) }) {
+    match d { Zero => Triv, Succ(i) => g(i) }
+}
+theorem stepDivisor(e: Nat → Int,d: Nat,p: CPoly,f: Nat → Option<Pair<Nat,CAtom>>,
+    g:(i: Nat) → DvdRow(Succ(i),p,e) → StepOK(e,f(i))):
+    DvdRow(d,p,e) → StepOK(e,match d { Zero => None, Succ(i) => f(i) }) {
+    match d { Zero => |h:DvdRow(0,p,e)| Triv, Succ(i) => g(i) }
+}
+theorem stepGuard(e: Nat → Int,b: Bool,r: Option<Pair<Nat,CAtom>>):
+    (b == True → StepOK(e,r)) → StepOK(e,match b { True => r, False => None }) {
+    match b {
+        True => |g:True == True → StepOK(e,r)| g(Refl()),
+        False => |g:False == True → StepOK(e,r)| Triv,
+    }
+}
+theorem stepConst(e: Nat → Int,ts: List<CTerm>,r: Option<Pair<Nat,CAtom>>):
+    (ts == Nil → StepOK(e,r)) → StepOK(e,match ts { Nil => r, Cons(_,_) => None }) {
+    match ts {
+        Nil => |g:Nil::<CTerm> == Nil → StepOK(e,r)| g(Refl()),
+        Cons(t,s) => |g:Cons(t,s) == Nil → StepOK(e,r)| Triv,
+    }
+}
+theorem stepQuot(e: Nat → Int,o: Option<List<CTerm>>,f: List<CTerm> → Option<Pair<Nat,CAtom>>):
+    ((qs: List<CTerm>) → o == Some(qs) → StepOK(e,f(qs))) →
+    StepOK(e,match o { None => None, Some(qs) => f(qs) }) {
+    match o {
+        None => |g:(qs: List<CTerm>) → None::<List<CTerm>> == Some(qs) → StepOK(e,f(qs))| Triv,
+        Some(s) => |g:(qs: List<CTerm>) → Some(s) == Some(qs) → StepOK(e,f(qs))| g(s,Refl()),
+    }
+}
+theorem splitBoth(a,b: Bool): both(a,b) == True → Pair::<a == True,b == True> {
+    match a {
+        False => |h:False == True| impossible(h),
+        True => |h:b == True| MkPair(Refl(),h),
+    }
+}
+theorem signLe(e: Nat → Int,out: Nat,p: CPoly,b: Bool,h:denote(CEq(p),e)):
+    StepOK(e,match b { False => Some(MkPair(out,CLe(p))), True => Some(MkPair(out,CLe(linear_neg(p)))) }) {
+    match b {
+        False => transportLe(linear_eval(p,e),OfNat(0),h,Refl()),
+        True => transportLe(linear_eval(linear_neg(p),e),OfNat(0),negValue(p,e,OfNat(0),h),Refl()),
+    }
+}
+theorem stepValid(db: NatMap<CAtom>,e: Nat → Int,h:DBHolds(db,e),s: CStep): StepOK(e,eval_step(db,s)) {
+    match s {
+        SCombLe(out,k,i,l,j) =>
+            stepFrom(holdsCLe(e),e,get_CLe(db,i),|p: CPoly| match get_CLe(db,j) { None => None, Some(q) => Some(MkPair(out,
+                CLe(comb(OfNat(k),p,OfNat(l),q)))) },readCLe(e,i,db(i),h(i)),
+            |p: CPoly,hp:holdsCLe(e,p)| stepFrom(holdsCLe(e),e,get_CLe(db,j),|q: CPoly| Some(MkPair(out,CLe(comb(OfNat(k),p,
+                OfNat(l),q)))),readCLe(e,j,db(j),h(j)),
+                |q: CPoly,hq:holdsCLe(e,q)| transportLe(linear_eval(comb(OfNat(k),p,OfNat(l),q),e),iadd(imul(OfNat(k),
+                    linear_eval(p,e)),imul(OfNat(l),linear_eval(q,e))),eval_comb(OfNat(k),p,OfNat(l),q,e),
+                    int_le_zero_comb(k,l,linear_eval(p,e),linear_eval(q,e),hp,hq)))),
+        SSubstLe(out,i,k,j) =>
+            stepFrom(holdsCLe(e),e,get_CLe(db,i),|p: CPoly| match get_CEq(db,j) { None => None, Some(q) => Some(MkPair(out,
+                CLe(linear_add(p,linear_scale(q,k))))) },readCLe(e,i,db(i),h(i)),
+            |p: CPoly,hp:holdsCLe(e,p)| stepFrom(holdsCEq(e),e,get_CEq(db,j),|q: CPoly| Some(MkPair(out,CLe(linear_add(p,
+                linear_scale(q,k))))),readCEq(e,j,db(j),h(j)),
+                |q: CPoly,hq:holdsCEq(e,q)| transportLe(linear_eval(linear_add(p,linear_scale(q,k)),e),linear_eval(p,e),
+                    substValue(p,q,k,e,hq),hp))),
+        SCombEq(out,k,i,l,j) =>
+            stepFrom(holdsCEq(e),e,get_CEq(db,i),|p: CPoly| match get_CEq(db,j) { None => None, Some(q) => Some(MkPair(out,
+                CEq(comb(k,p,l,q)))) },readCEq(e,i,db(i),h(i)),
+            |p: CPoly,hp:holdsCEq(e,p)| stepFrom(holdsCEq(e),e,get_CEq(db,j),|q: CPoly| Some(MkPair(out,CEq(comb(k,p,l,
+                q)))),readCEq(e,j,db(j),h(j)),
+                |q: CPoly,hq:holdsCEq(e,q)| combineZero(p,q,k,l,e,hp,hq))),
+        STightenLe(out,d,i) =>
+            stepPositive(e,d,|dm: Nat| match get_CLe(db,i) { None => None, Some(p) => match terms_div_pos(dm,
+                p.terms) { None => None, Some(qs) => Some(MkPair(out,CLe(MkCPoly(qs,ceil_div_pos(p.const,dm))))) } },
+            |dm: Nat| stepFrom(holdsCLe(e),e,get_CLe(db,i),|p: CPoly| match terms_div_pos(dm,p.terms) { None => None,
+                Some(qs) => Some(MkPair(out,CLe(MkCPoly(qs,ceil_div_pos(p.const,dm))))) },readCLe(e,i,db(i),h(i)),
+                |p: CPoly,hp:holdsCLe(e,p)| stepQuot(e,terms_div_pos(dm,p.terms),|qs: List<CTerm>| Some(MkPair(out,
+                    CLe(MkCPoly(qs,ceil_div_pos(p.const,dm))))),
+                    |qs: List<CTerm>,hqs:terms_div_pos(dm,p.terms) == Some(qs)| tightenRow(dm,p,qs,e,hp,hqs)))),
+        SDivEq(out,d,i) =>
+            stepPositive(e,d,|dm: Nat| match get_CEq(db,i) { None => None, Some(p) => match divides(dm,p.const) { True =>
+                match terms_div_pos(dm,p.terms) { None => None, Some(qs) => Some(MkPair(out,CEq(MkCPoly(qs,quotient(p.const,
+                dm))))) }, False => None } },
+            |dm: Nat| stepFrom(holdsCEq(e),e,get_CEq(db,i),|p: CPoly| match divides(dm,p.const) { True =>
+                match terms_div_pos(dm,p.terms) { None => None, Some(qs) => Some(MkPair(out,CEq(MkCPoly(qs,quotient(p.const,
+                dm))))) }, False => None },readCEq(e,i,db(i),h(i)),
+                |p: CPoly,hp:holdsCEq(e,p)| stepGuard(e,divides(dm,p.const),match terms_div_pos(dm,p.terms) { None => None,
+                    Some(qs) => Some(MkPair(out,CEq(MkCPoly(qs,quotient(p.const,dm))))) },
+                    |g: divides(dm,p.const) == True| stepQuot(e,terms_div_pos(dm,p.terms),|qs: List<CTerm>| Some(MkPair(out,
+                        CEq(MkCPoly(qs,quotient(p.const,dm))))),
+                        |qs: List<CTerm>,hqs:terms_div_pos(dm,p.terms) == Some(qs)| divideRow(dm,p,qs,e,hp,g,hqs))))),
+        SAntiSym(out,i,j) =>
+            stepFrom(holdsCLe(e),e,get_CLe(db,i),|p: CPoly| match get_CLe(db,j) { None => None, Some(q) =>
+                match is_zero(linear_add(p,q)) { True => Some(MkPair(out,CEq(p))), False => None } },readCLe(e,i,db(i),h(i)),
+            |p: CPoly,hp:holdsCLe(e,p)| stepFrom(holdsCLe(e),e,get_CLe(db,j),|q: CPoly| match is_zero(linear_add(p,
+                q)) { True => Some(MkPair(out,CEq(p))), False => None },readCLe(e,j,db(j),h(j)),
+                |q: CPoly,hq:holdsCLe(e,q)| stepGuard(e,is_zero(linear_add(p,q)),Some(MkPair(out,CEq(p))),
+                    |g: is_zero(linear_add(p,q)) == True| antiZero(p,q,e,hp,hq,g)))),
+        SEqToLe(out,i,b) =>
+            stepFrom(holdsCEq(e),e,get_CEq(db,i),|p: CPoly| match b { False => Some(MkPair(out,CLe(p))), True =>
+                Some(MkPair(out,CLe(linear_neg(p)))) },readCEq(e,i,db(i),h(i)),
+            |p: CPoly,hp:holdsCEq(e,p)| signLe(e,out,p,b,hp)),
+        SCombDvd(out,d,k,i,l,j) =>
+            stepPositive(e,d,|dm: Nat| match get_CDvd(db,i) { None => None, Some(a) => match get_CDvd(db,j) { None => None,
+                Some(b) => match both(same(a.fst,Succ(dm)),same(b.fst,Succ(dm))) { True => Some(MkPair(out,CDvd(Succ(dm),
+                comb(k,a.snd,l,b.snd)))), False => None } } },
+            |dm: Nat| stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match get_CDvd(db,j) { None => None,
+                Some(b) => match both(same(a.fst,Succ(dm)),same(b.fst,Succ(dm))) { True => Some(MkPair(out,CDvd(Succ(dm),
+                comb(k,a.snd,l,b.snd)))), False => None } },readCDvd(e,i,db(i),h(i)),
+                |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepFrom(holdsCDvd(e),e,get_CDvd(db,j),|b: Pair<Nat,CPoly>|
+                    match both(same(a.fst,Succ(dm)),same(b.fst,Succ(dm))) { True => Some(MkPair(out,CDvd(Succ(dm),comb(k,
+                    a.snd,l,b.snd)))), False => None },readCDvd(e,j,db(j),h(j)),
+                    |b: Pair<Nat,CPoly>,hb:holdsCDvd(e,b)| stepGuard(e,both(same(a.fst,Succ(dm)),same(b.fst,Succ(dm))),
+                        Some(MkPair(out,CDvd(Succ(dm),comb(k,a.snd,l,b.snd)))),
+                        |g: both(same(a.fst,Succ(dm)),same(b.fst,Succ(dm))) == True| { let t = splitBoth(same(a.fst,
+                            Succ(dm)),same(b.fst,Succ(dm)),g); let u = castDvd(a.fst,Succ(dm),a.snd,e,ha,same_sound(a.fst,
+                            Succ(dm),t.fst)); let v = castDvd(b.fst,Succ(dm),b.snd,e,hb,same_sound(b.fst,Succ(dm),t.snd));
+                            combineDvd(dm,a.snd,b.snd,k,l,e,u,v) })))),
+        SDvdFromEq(out,d,i) =>
+            stepPositive(e,d,|dm: Nat| match get_CEq(db,i) { None => None, Some(p) => Some(MkPair(out,CDvd(Succ(dm),p))) },
+            |dm: Nat| stepFrom(holdsCEq(e),e,get_CEq(db,i),|p: CPoly| Some(MkPair(out,CDvd(Succ(dm),p))),readCEq(e,i,db(i),h(i)),
+                |p: CPoly,hp:holdsCEq(e,p)| dvdEvidence(dm,linear_eval(p,e),OfNat(0),trans(linear_eval(p,e),OfNat(0),
+                    imul(OfNat(Succ(dm)),OfNat(0)),hp,sym(imul(OfNat(Succ(dm)),OfNat(0)),OfNat(0),
+                    int_mul_zero(OfNat(Succ(dm)))))))),
+        SDvdTriv(out,d,p) =>
+            stepPositive(e,d,|dm: Nat| Some(MkPair(out,CDvd(Succ(dm),linear_scale(p,OfNat(Succ(dm)))))),
+            |dm: Nat| dvdEvidence(dm,linear_eval(linear_scale(p,OfNat(Succ(dm))),e),linear_eval(p,e),
+                eval_scale(OfNat(Succ(dm)),p,e))),
+        SDvdScale(out,m,i) =>
+            stepPositive(e,m,|mm: Nat| match get_CDvd(db,i) { None => None, Some(a) => match a.fst { Zero => None,
+                Succ(dm) => Some(MkPair(out,CDvd(times(Succ(mm),Succ(dm)),linear_scale(a.snd,OfNat(Succ(mm)))))) } },
+            |mm: Nat| stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match a.fst { Zero => None, Succ(dm) =>
+                Some(MkPair(out,CDvd(times(Succ(mm),Succ(dm)),linear_scale(a.snd,OfNat(Succ(mm)))))) },readCDvd(e,i,db(i),h(i)),
+                |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepDivisor(e,a.fst,a.snd,|dm: Nat| Some(MkPair(out,
+                    CDvd(times(Succ(mm),Succ(dm)),linear_scale(a.snd,OfNat(Succ(mm)))))),
+                    |dm: Nat,hd:DvdRow(Succ(dm),a.snd,e)| scaleDvd(mm,dm,a.snd,e,hd),ha))),
+        SDvdShrink(out,d,q,i) =>
+            stepPositive(e,d,|dm: Nat| match get_CDvd(db,i) { None => None, Some(a) => match same(times(Succ(dm),q),
+                a.fst) { True => Some(MkPair(out,CDvd(Succ(dm),a.snd))), False => None } },
+            |dm: Nat| stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match same(times(Succ(dm),q),
+                a.fst) { True => Some(MkPair(out,CDvd(Succ(dm),a.snd))), False => None },readCDvd(e,i,db(i),h(i)),
+                |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepGuard(e,same(times(Succ(dm),q),a.fst),Some(MkPair(out,
+                    CDvd(Succ(dm),a.snd))),
+                    |g: same(times(Succ(dm),q),a.fst) == True| { let n = times(Succ(dm),q); shrinkDvd(dm,q,a.snd,e,
+                        castDvd(a.fst,n,a.snd,e,ha,sym(n,a.fst,same_sound(n,a.fst,g)))) }))),
+        SDvdCut(out,i,j) =>
+            stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match a.fst { Zero => None, Succ(dm) =>
+                match get_CLe(db,j) { None => None, Some(q) => match linear_add(q,linear_neg(a.snd)).terms { Nil =>
+                Some(MkPair(out,CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,imul(OfNat(Succ(dm)),ceil_div_pos(linear_add(q,
+                linear_neg(a.snd)).const,dm))))))), Cons(_,_) => None } } },readCDvd(e,i,db(i),h(i)),
+            |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepDivisor(e,a.fst,a.snd,|dm: Nat| match get_CLe(db,j) { None => None,
+                Some(q) => match linear_add(q,linear_neg(a.snd)).terms { Nil => Some(MkPair(out,CLe(MkCPoly(a.snd.terms,
+                iadd(a.snd.const,imul(OfNat(Succ(dm)),ceil_div_pos(linear_add(q,linear_neg(a.snd)).const,dm))))))), Cons(_,
+                _) => None } },
+                |dm: Nat,hd:DvdRow(Succ(dm),a.snd,e)| stepFrom(holdsCLe(e),e,get_CLe(db,j),|q: CPoly| match linear_add(q,
+                    linear_neg(a.snd)).terms { Nil => Some(MkPair(out,CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,
+                    imul(OfNat(Succ(dm)),ceil_div_pos(linear_add(q,linear_neg(a.snd)).const,dm))))))), Cons(_,_) => None },
+                    readCLe(e,j,db(j),h(j)),
+                    |q: CPoly,hq:holdsCLe(e,q)| stepConst(e,linear_add(q,linear_neg(a.snd)).terms,Some(MkPair(out,
+                        CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,imul(OfNat(Succ(dm)),ceil_div_pos(linear_add(q,
+                        linear_neg(a.snd)).const,dm))))))),
+                        |t: linear_add(q,linear_neg(a.snd)).terms == Nil| { let u = diffBound(dm,a.snd,q,e,hd,hq,t);
+                            liftCut(dm,a.snd,e,hd,ceil_div_pos(linear_add(q,linear_neg(a.snd)).const,dm),gcd_cut_sound(dm,
+                            hd.snd.witness,linear_add(q,linear_neg(a.snd)).const,u)) })),ha)),
+        SDvdCutW(out,i,j,k) =>
+            stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match a.fst { Zero => None, Succ(dm) =>
+                match get_CLe(db,j) { None => None, Some(q) => match linear_add(q,linear_neg(a.snd)).terms { Nil =>
+                match ile(iadd(imul(OfNat(Succ(dm)),iadd(k,NegSucc(0))),OfNat(1)),linear_add(q,
+                linear_neg(a.snd)).const) { True => Some(MkPair(out,CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,
+                imul(OfNat(Succ(dm)),k)))))), False => None }, Cons(_,_) => None } } },readCDvd(e,i,db(i),h(i)),
+            |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepDivisor(e,a.fst,a.snd,|dm: Nat| match get_CLe(db,j) { None => None,
+                Some(q) => match linear_add(q,linear_neg(a.snd)).terms { Nil => match ile(iadd(imul(OfNat(Succ(dm)),iadd(k,
+                NegSucc(0))),OfNat(1)),linear_add(q,linear_neg(a.snd)).const) { True => Some(MkPair(out,
+                CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,imul(OfNat(Succ(dm)),k)))))), False => None }, Cons(_,_) => None } },
+                |dm: Nat,hd:DvdRow(Succ(dm),a.snd,e)| stepFrom(holdsCLe(e),e,get_CLe(db,j),|q: CPoly| match linear_add(q,
+                    linear_neg(a.snd)).terms { Nil => match ile(iadd(imul(OfNat(Succ(dm)),iadd(k,NegSucc(0))),OfNat(1)),
+                    linear_add(q,linear_neg(a.snd)).const) { True => Some(MkPair(out,CLe(MkCPoly(a.snd.terms,
+                    iadd(a.snd.const,imul(OfNat(Succ(dm)),k)))))), False => None }, Cons(_,_) => None },readCLe(e,j,db(j),h(j)),
+                    |q: CPoly,hq:holdsCLe(e,q)| stepConst(e,linear_add(q,linear_neg(a.snd)).terms,
+                        match ile(iadd(imul(OfNat(Succ(dm)),iadd(k,NegSucc(0))),OfNat(1)),linear_add(q,
+                        linear_neg(a.snd)).const) { True => Some(MkPair(out,CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,
+                        imul(OfNat(Succ(dm)),k)))))), False => None },
+                        |t: linear_add(q,linear_neg(a.snd)).terms == Nil| stepGuard(e,ile(iadd(imul(OfNat(Succ(dm)),iadd(k,
+                            NegSucc(0))),OfNat(1)),linear_add(q,linear_neg(a.snd)).const),Some(MkPair(out,
+                            CLe(MkCPoly(a.snd.terms,iadd(a.snd.const,imul(OfNat(Succ(dm)),k)))))),
+                            |g: ile(iadd(imul(OfNat(Succ(dm)),iadd(k,NegSucc(0))),OfNat(1)),linear_add(q,
+                                linear_neg(a.snd)).const) == True| { let u = diffBound(dm,a.snd,q,e,hd,hq,t); liftCut(dm,
+                                a.snd,e,hd,k,gcd_cut_witness_sound(dm,hd.snd.witness,linear_add(q,linear_neg(a.snd)).const,
+                                k,u,g)) }))),ha)),
+        SDvdEq0(out,i,j,l) =>
+            stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match a.fst { Zero => None, Succ(dm) =>
+                match get_CLe(db,j) { None => None, Some(q) => match get_CLe(db,l) { None => None, Some(r) =>
+                match linear_add(q,linear_neg(a.snd)).terms { Nil => match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,
+                linear_neg(a.snd)).const) { True => match linear_add(r,a.snd).terms { Nil => match ile(iadd(NegSucc(dm),
+                OfNat(1)),linear_add(r,a.snd).const) { True => Some(MkPair(out,CEq(a.snd))), False => None }, Cons(_,_) =>
+                None }, False => None }, Cons(_,_) => None } } } },readCDvd(e,i,db(i),h(i)),
+            |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepDivisor(e,a.fst,a.snd,|dm: Nat| match get_CLe(db,j) { None => None,
+                Some(q) => match get_CLe(db,l) { None => None, Some(r) => match linear_add(q,
+                linear_neg(a.snd)).terms { Nil => match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,
+                linear_neg(a.snd)).const) { True => match linear_add(r,a.snd).terms { Nil => match ile(iadd(NegSucc(dm),
+                OfNat(1)),linear_add(r,a.snd).const) { True => Some(MkPair(out,CEq(a.snd))), False => None }, Cons(_,_) =>
+                None }, False => None }, Cons(_,_) => None } } },
+                |dm: Nat,hd:DvdRow(Succ(dm),a.snd,e)| stepFrom(holdsCLe(e),e,get_CLe(db,j),|q: CPoly| match get_CLe(db,
+                    l) { None => None, Some(r) => match linear_add(q,linear_neg(a.snd)).terms { Nil =>
+                    match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,linear_neg(a.snd)).const) { True =>
+                    match linear_add(r,a.snd).terms { Nil => match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,
+                    a.snd).const) { True => Some(MkPair(out,CEq(a.snd))), False => None }, Cons(_,_) => None }, False =>
+                    None }, Cons(_,_) => None } },readCLe(e,j,db(j),h(j)),
+                    |q: CPoly,hq:holdsCLe(e,q)| stepFrom(holdsCLe(e),e,get_CLe(db,l),|r: CPoly| match linear_add(q,
+                        linear_neg(a.snd)).terms { Nil => match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,
+                        linear_neg(a.snd)).const) { True => match linear_add(r,a.snd).terms { Nil =>
+                        match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,a.snd).const) { True => Some(MkPair(out,
+                        CEq(a.snd))), False => None }, Cons(_,_) => None }, False => None }, Cons(_,_) => None },readCLe(e,
+                        l,db(l),h(l)),
+                        |r: CPoly,hr:holdsCLe(e,r)| stepConst(e,linear_add(q,linear_neg(a.snd)).terms,
+                            match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,linear_neg(a.snd)).const) { True =>
+                            match linear_add(r,a.snd).terms { Nil => match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,
+                            a.snd).const) { True => Some(MkPair(out,CEq(a.snd))), False => None }, Cons(_,_) => None },
+                            False => None },
+                            |t: linear_add(q,linear_neg(a.snd)).terms == Nil| stepGuard(e,ile(iadd(NegSucc(dm),OfNat(1)),
+                                linear_add(q,linear_neg(a.snd)).const),match linear_add(r,a.snd).terms { Nil =>
+                                match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,a.snd).const) { True => Some(MkPair(out,
+                                CEq(a.snd))), False => None }, Cons(_,_) => None },
+                                |u: ile(iadd(NegSucc(dm),OfNat(1)),linear_add(q,linear_neg(a.snd)).const) == True|
+                                    stepConst(e,linear_add(r,a.snd).terms,match ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,
+                                    a.snd).const) { True => Some(MkPair(out,CEq(a.snd))), False => None },
+                                    |v: linear_add(r,a.snd).terms == Nil| stepGuard(e,ile(iadd(NegSucc(dm),OfNat(1)),
+                                        linear_add(r,a.snd).const),Some(MkPair(out,CEq(a.snd))),
+                                        |w: ile(iadd(NegSucc(dm),OfNat(1)),linear_add(r,a.snd).const) == True| eqDvd(dm,
+                                            a.snd,q,r,e,hd,hq,hr,t,u,v,w))))))),ha)),
+        SSubstDvd(out,i,k,j) =>
+            stepFrom(holdsCDvd(e),e,get_CDvd(db,i),|a: Pair<Nat,CPoly>| match get_CEq(db,j) { None => None, Some(q) =>
+                Some(MkPair(out,CDvd(a.fst,linear_add(a.snd,linear_scale(q,k))))) },readCDvd(e,i,db(i),h(i)),
+            |a: Pair<Nat,CPoly>,ha:holdsCDvd(e,a)| stepFrom(holdsCEq(e),e,get_CEq(db,j),|q: CPoly| Some(MkPair(out,
+                CDvd(a.fst,linear_add(a.snd,linear_scale(q,k))))),readCEq(e,j,db(j),h(j)),
+                |q: CPoly,hq:holdsCEq(e,q)| substDvd(a.fst,a.snd,q,k,e,ha,hq))),
+    }
+}
+
+theorem eval_step_sound(db: NatMap<CAtom>,e: Nat → Int,h:DBHolds(db,e),s: CStep,out: Nat,a: CAtom,
+    hs:eval_step(db,s) == Some(MkPair(out,a))): denote(a,e) {
+    J(|o: Option<Pair<Nat,CAtom>>,g:eval_step(db,s) == o| StepOK(e,o),stepValid(db,e,h,s),hs)
+}
+
+fn Rejected(b: Bool) → Sort { b == True → Empty }
+theorem rejectFalse(h:False == True): Empty { impossible(h) }
+theorem rejectNeg(b: Bool,h:b == True): Rejected(neg(b)) {
+    |g:neg(b) == True| impossible(trans(False,neg(b),True,cong(neg,True,b,sym(b,True,h)),g))
+}
+theorem checkRow<A>(p: A → Sort,o: Option<A>,f: A → Bool,h:OptHolds(p,o),
+    k:(x: A) → p(x) → Rejected(f(x))): Rejected(match o { None => False, Some(x) => f(x) }) {
+    viaOpt(p,Rejected,o,False,f,h,rejectFalse,k)
+}
+theorem checkConstant(ts: List<CTerm>,b: Bool):
+    (ts == Nil → Rejected(b)) → Rejected(match ts { Nil => b, Cons(_,_) => False }) {
+    match ts {
+        Nil => |k:Nil::<CTerm> == Nil → Rejected(b)| k(Refl()),
+        Cons(t,s) => |k:Cons(t,s) == Nil → Rejected(b)| rejectFalse,
+    }
+}
+theorem rejectPositive(x: Int): Below(x) → Rejected(ile(OfNat(1),x)) {
+    match x {
+        NegSucc(i) => |h:True == True| rejectFalse,
+        OfNat(n) => match n {
+            Zero => |h:True == True| rejectFalse,
+            Succ(i) => |h:False == True| impossible(h),
+        },
+    }
+}
+fn badLe(p: CPoly) → Bool {
+    match p.terms { Nil => ile(OfNat(1),p.const), Cons(_,_) => False }
+}
+fn badEq(p: CPoly) → Bool {
+    match p.terms { Nil => neg(izero(p.const)), Cons(_,_) => False }
+}
+fn badDivisor(p: CPoly,d: Nat) → Bool {
+    match d {
+        Zero => False,
+        Succ(dm) => match p.terms { Nil => neg(divides(dm,p.const)), Cons(_,_) => False },
+    }
+}
+theorem checkLe(e: Nat → Int,p: CPoly,h:NonPositive(p,e)): Rejected(badLe(p)) {
+    checkConstant(p.terms,ile(OfNat(1),p.const),|t:p.terms == Nil| rejectPositive(p.const,
+        transportLe(p.const,linear_eval(p,e),sym(linear_eval(p,e),p.const,constantRow(p,e,t)),h)))
+}
+theorem checkEq(e: Nat → Int,p: CPoly,h:denote(CEq(p),e)): Rejected(badEq(p)) {
+    checkConstant(p.terms,neg(izero(p.const)),|t:p.terms == Nil| {
+        let x = linear_eval(p,e);
+        let u = trans(p.const,x,OfNat(0),sym(x,p.const,constantRow(p,e,t)),h);
+        rejectNeg(izero(p.const),cong(izero,p.const,OfNat(0),u))
+    })
+}
+theorem checkDivisor(e: Nat → Int,p: CPoly,d: Nat): DvdRow(d,p,e) → Rejected(badDivisor(p,d)) {
+    match d {
+        Zero => |h:DvdRow(0,p,e)| rejectFalse,
+        Succ(dm) => |h:DvdRow(Succ(dm),p,e)| checkConstant(p.terms,neg(divides(dm,p.const)),|t:p.terms == Nil| {
+            let x = linear_eval(p,e);
+            let y = imul(OfNat(Succ(dm)),h.snd.witness);
+            let u = trans(p.const,x,y,sym(x,p.const,constantRow(p,e,t)),h.snd.proof);
+            let r = trans(residue(p.const,dm),residue(y,dm),0,cong(|z: Int| residue(z,dm),p.const,y,u),
+                int_mod_mul_zero(dm,h.snd.witness));
+            rejectNeg(divides(dm,p.const),nat_same_true_of_eq(residue(p.const,dm),0,r))
+        }),
+    }
+}
+theorem rejectNe(e: Nat → Int,p,q: CPoly,h:denote(CNe(p),e),g:denote(CEq(q),e)):
+    Rejected(is_zero(linear_add(p,linear_neg(q)))) {
+    let r = linear_add(p,linear_neg(q));
+    let x = linear_eval(p,e);
+    let y = linear_eval(r,e);
+    |t:is_zero(r) == True| h(trans(x,y,OfNat(0),sym(y,x,substValue(p,q,NegSucc(0),e,g)),eval_is_zero(r,e,t)))
+}
+fn raised(p: CPoly) → CPoly { MkCPoly(p.terms,iadd(p.const,OfNat(1))) }
+theorem raiseLe(p: CPoly,e: Nat → Int,x: Int,g:linear_eval(p,e) == x,h:Below(iadd(x,OfNat(1)))):
+    NonPositive(raised(p),e) {
+    let a = linear_eval(p,e);
+    let b = linear_eval(raised(p),e);
+    let v = OfNat(1);
+    transportLe(b,iadd(x,v),trans(b,iadd(a,v),iadd(x,v),
+        sym(iadd(a,v),b,addAssocInt(terms_eval(p.terms,e),p.const,v)),
+        cong(|z: Int| iadd(z,v),a,x,g)),h)
+}
+theorem casesLe(x: Int): Disj::<Below(x),Below(iadd(ineg(x),OfNat(1)))> {
+    match x {
+        NegSucc(i) => First(nonposNeg(Succ(i))),
+        OfNat(n) => match n {
+            Zero => First(leSelf(OfNat(0))),
+            Succ(i) => Second(intStrict(NegSucc(i),OfNat(0),Refl())),
+        },
+    }
+}
+theorem casesNe(x: Int): CNeq(x,OfNat(0)) →
+    Disj::<Below(iadd(x,OfNat(1))),Below(iadd(ineg(x),OfNat(1)))> {
+    match x {
+        NegSucc(i) => |h:CNeq(NegSucc(i),OfNat(0))| First(intStrict(NegSucc(i),OfNat(0),Refl())),
+        OfNat(n) => match n {
+            Zero => |h:CNeq(OfNat(0),OfNat(0))| impossible(ElimEmpty(|z: Empty| False == True,h(Refl()))),
+            Succ(i) => |h:CNeq(OfNat(Succ(i)),OfNat(0))| Second(intStrict(NegSucc(i),OfNat(0),Refl())),
+        },
+    }
+}
+theorem branchReject<A,B>(a,b: Bool,h:Disj<A,B>,l:A → Rejected(a),r:B → Rejected(b)): Rejected(both(a,b)) {
+    |t:both(a,b) == True| match h {
+        First(u) => l(u,splitBoth(a,b,t).fst),
+        Second(v) => r(v,splitBoth(a,b,t).snd),
+    }
+}
+
+theorem splitLeCheck(e: Nat → Int,p: CPoly,a,b: Bool,l:NonPositive(p,e) → Rejected(a),
+    r:NonPositive(raised(linear_neg(p)),e) → Rejected(b)): Rejected(both(a,b)) {
+    let x = linear_eval(p,e);
+    branchReject(a,b,casesLe(x),l,|h:Below(iadd(ineg(x),OfNat(1)))|
+        r(raiseLe(linear_neg(p),e,ineg(x),negValue(p,e,x,Refl()),h)))
+}
+theorem splitNeCheck(e: Nat → Int,p: CPoly,a,b: Bool,h:denote(CNe(p),e),
+    l:NonPositive(raised(p),e) → Rejected(a),r:NonPositive(raised(linear_neg(p)),e) → Rejected(b)):
+    Rejected(both(a,b)) {
+    let x = linear_eval(p,e);
+    branchReject(a,b,casesNe(x,h),|g:Below(iadd(x,OfNat(1)))| l(raiseLe(p,e,x,Refl(),g)),
+        |g:Below(iadd(ineg(x),OfNat(1)))| r(raiseLe(linear_neg(p),e,ineg(x),negValue(p,e,x,Refl()),g)))
+}
+fn stepProp(e: Nat → Int,r: Pair<Nat,CAtom>) → Sort { denote(r.snd,e) }
+theorem validOption(e: Nat → Int,o: Option<Pair<Nat,CAtom>>): StepOK(e,o) → OptHolds(stepProp(e),o) {
+    match o { None => |u: Unit| u, Some(r) => |h:denote(r.snd,e)| h }
+}
+theorem checkAll(e: Nat → Int,pr: CProof,db: NatMap<CAtom>): DBHolds(db,e) → Rejected(check_proof(db,pr)) {
+    match pr generalizing (db) {
+        PStep(s,rest) with (ih) => |h:DBHolds(db,e)| checkRow(stepProp(e),eval_step(db,s),
+            |r: Pair<Nat,CAtom>| check_proof(db_set(db,r.fst,r.snd),rest),
+            validOption(e,eval_step(db,s),stepValid(db,e,h,s)),
+            |r: Pair<Nat,CAtom>,g:stepProp(e,r)| ih(db_set(db,r.fst,r.snd),db_holds_set(db,e,h,r.fst,r.snd,g))),
+        PFalseLe(i) => |h:DBHolds(db,e)| checkRow(holdsCLe(e),get_CLe(db,i),badLe,
+            readCLe(e,i,db(i),h(i)),checkLe(e)),
+        PFalseEq(i) => |h:DBHolds(db,e)| checkRow(holdsCEq(e),get_CEq(db,i),badEq,
+            readCEq(e,i,db(i),h(i)),checkEq(e)),
+        PFalseDvd(i) => |h:DBHolds(db,e)| checkRow(holdsCDvd(e),get_CDvd(db,i),
+            |r: Pair<Nat,CPoly>| badDivisor(r.snd,r.fst),readCDvd(e,i,db(i),h(i)),
+            |r: Pair<Nat,CPoly>| checkDivisor(e,r.snd,r.fst)),
+        PFalseNe(i,j) => |h:DBHolds(db,e)| checkRow(holdsCNe(e),get_CNe(db,i),
+            |p: CPoly| match get_CEq(db,j) { None => False, Some(q) => is_zero(linear_add(p,linear_neg(q))) },
+            readCNe(e,i,db(i),h(i)),|p: CPoly,hp:holdsCNe(e,p)| checkRow(holdsCEq(e),get_CEq(db,j),
+                |q: CPoly| is_zero(linear_add(p,linear_neg(q))),readCEq(e,j,db(j),h(j)),
+                |q: CPoly| rejectNe(e,p,q,hp))),
+        PSplitLe(p,i,a,j,b) with (l,r) => |h:DBHolds(db,e)| {
+            let x = CLe(p);
+            let y = CLe(raised(linear_neg(p)));
+            splitLeCheck(e,p,check_proof(db_set(db,i,x),a),check_proof(db_set(db,j,y),b),
+                |u:denote(x,e)| l(db_set(db,i,x),db_holds_set(db,e,h,i,x,u)),
+                |v:denote(y,e)| r(db_set(db,j,y),db_holds_set(db,e,h,j,y,v)))
+        },
+        PSplitNe(k,i,a,j,b) with (l,r) => |h:DBHolds(db,e)| checkRow(holdsCNe(e),get_CNe(db,k),
+            |p: CPoly| both(check_proof(db_set(db,i,CLe(raised(p))),a),
+                check_proof(db_set(db,j,CLe(raised(linear_neg(p)))),b)),readCNe(e,k,db(k),h(k)),
+            |p: CPoly,hp:holdsCNe(e,p)| {
+                let x = CLe(raised(p));
+                let y = CLe(raised(linear_neg(p)));
+                splitNeCheck(e,p,check_proof(db_set(db,i,x),a),check_proof(db_set(db,j,y),b),hp,
+                    |u:denote(x,e)| l(db_set(db,i,x),db_holds_set(db,e,h,i,x,u)),
+                    |v:denote(y,e)| r(db_set(db,j,y),db_holds_set(db,e,h,j,y,v)))
+            }),
+        PSplitOr(k,i,a,j,b) with (l,r) => |h:DBHolds(db,e)| checkRow(holdsCOrLe(e),get_COrLe(db,k),
+            |p: Pair<CPoly,CPoly>| both(check_proof(db_set(db,i,CLe(p.fst)),a),check_proof(db_set(db,j,CLe(p.snd)),b)),
+            readCOrLe(e,k,db(k),h(k)),|p: Pair<CPoly,CPoly>,hp:holdsCOrLe(e,p)| {
+                let x = CLe(p.fst);
+                let y = CLe(p.snd);
+                branchReject(check_proof(db_set(db,i,x),a),check_proof(db_set(db,j,y),b),hp,
+                    |u:denote(x,e)| l(db_set(db,i,x),db_holds_set(db,e,h,i,x,u)),
+                    |v:denote(y,e)| r(db_set(db,j,y),db_holds_set(db,e,h,j,y,v)))
+            }),
+    }
+}
+theorem check_proof_sound(db: NatMap<CAtom>,e: Nat → Int,h:DBHolds(db,e),pr: CProof,
+    ok:check_proof(db,pr) == True): Empty { checkAll(e,pr,db,h,ok) }
+theorem refute_tree(atoms: List<Int>,t: HypTree,pr: CProof,h:TreeHolds(t,atomEnv(atoms)),
+    ok:check_proof(db_of_tree(t,vacant()),pr) == True): Empty {
+    let e = atomEnv(atoms);
+    check_proof_sound(db_of_tree(t,vacant()),e,db_holds_of_tree(t,e,vacant(),db_holds_empty(e),h),pr,ok)
+}
+theorem cutsat_refute(atoms: List<Int>,xs: List<CAtom>,pr: CProof,h:AtomsHold(xs,atomEnv(atoms)),
+    ok:check_proof(db_of_list(xs,0,vacant()),pr) == True): Empty {
+    let e = atomEnv(atoms);
+    check_proof_sound(db_of_list(xs,0,vacant()),e,db_holds_of_list(xs,e,0,vacant(),db_holds_empty(e),h),pr,ok)
 }
