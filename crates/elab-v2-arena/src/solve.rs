@@ -31,6 +31,8 @@ macro_rules! nodes {
             Var(u32) = Tag::Var as u32,
             Global(u32, u32) = Tag::Const as u32,
             Lit(u64) = Tag::NatLit as u32,
+            /// A number of at least 2^64, as a row of the arena's table.
+            Big(u32) = Tag::NatBig as u32,
             $($atom = Tag::$atom as u32,)*
             $($level(u32) = Tag::$level as u32,)*
             $($tag($(nodes!(@id $x)),+) = Tag::$tag as u32,)*
@@ -48,6 +50,7 @@ macro_rules! nodes {
                 let t = match self.get(x) {
                     Var(i) => K::Var(i),
                     Lit(n) => K::NatLit(n),
+                    Big(i) => K::NatBig(self.big[i as usize].clone()),
                     Global(i, args) | Rec(i, args) => {
                         let mut ls = vec![];
                         for j in 0..self.levels.args(args).len() {
@@ -71,6 +74,7 @@ macro_rules! nodes {
                 let node = match &**t {
                     K::Var(i) => Var(*i),
                     K::NatLit(n) => Lit(*n),
+                    K::NatBig(n) => self.number(n.clone())?,
                     K::Const(i, ls) => {
                         let args = ls.iter().map(|l| self.levels.proof_level(l)).collect::<Result<_>>()?;
                         let args = self.levels.list(args)?;
@@ -92,7 +96,7 @@ macro_rules! nodes {
                     if seen.len() > 4096 { return false; }
                     match self.get(x) {
                         Meta(_) => return false,
-                        Var(_) | Lit(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
+                        Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
                         $($tag($($x),+) => { $(todo.push($x);)+ })*
                     }
                 }
@@ -123,6 +127,10 @@ macro_rules! nodes {
                         Meta(_) => return None,
                         Var(i) => out.push(i as u64),
                         Lit(n) => out.push(n),
+                        Big(i) => {
+                            out.push(self.big[i as usize].len() as u64);
+                            out.extend(&self.big[i as usize]);
+                        }
                         Global(i, args) | Rec(i, args) => {
                             out.push(i as u64);
                             let n = self.levels.args(args).len();
@@ -145,6 +153,7 @@ macro_rules! nodes {
                 Some(match self {
                     Meta(_) => return None,
                     Var(_) => Tag::Var, Global(..) | Rec(..) => Tag::Const, Lit(_) => Tag::NatLit,
+                    Big(_) => Tag::NatBig,
                     $($atom => Tag::$atom,)* $($level(_) => Tag::$level,)*
                     $($tag(..) => Tag::$tag,)*
                 })
@@ -152,7 +161,7 @@ macro_rules! nodes {
             #[inline]
             pub fn from_tag(tag: Tag, level: u32, mut next: impl FnMut() -> Result<ExprId>) -> Result<Self> {
                 Ok(match tag {
-                    Tag::Var | Tag::Const | Tag::NatLit => unreachable!("payload handled by bridge"),
+                    Tag::Var | Tag::Const | Tag::NatLit | Tag::NatBig => unreachable!("payload handled by bridge"),
                     $(Tag::$atom => $atom,)* $(Tag::$level => $level(level),)*
                     $(Tag::$tag => { $(let $x = next()?;)+ $tag($($x),+) },)*
                 })
@@ -210,6 +219,8 @@ struct Watch {
 #[derive(Default)]
 pub(super) struct Arena {
     nodes: Vec<Node>,
+    // Kept across declarations. Source and tactics mention few of these.
+    big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
@@ -304,6 +315,40 @@ impl Arena {
         self.nodes[x.0 as usize]
     }
     #[inline]
+    /// A literal of any size, from words without trailing zeros.
+    pub fn number(&mut self, n: Vec<u64>) -> Result<Node> {
+        Ok(match n[..] {
+            [] => Lit(0),
+            [n] => Lit(n),
+            _ => {
+                let i = self.big.iter().position(|m| *m == n).unwrap_or_else(|| {
+                    self.big.push(n);
+                    self.big.len() - 1
+                });
+                Big(u32::try_from(i).map_err(|_| "expression overflow")?)
+            }
+        })
+    }
+    pub fn words(&self, n: Node) -> Option<Vec<u64>> {
+        match n {
+            Zero | Lit(0) => Some(vec![]),
+            Lit(n) => Some(vec![n]),
+            Big(i) => Some(self.big[i as usize].clone()),
+            _ => None,
+        }
+    }
+    /// One less than a nonzero literal.
+    pub fn pred(&mut self, n: Node) -> Result<ExprId> {
+        let n = match n {
+            Lit(n) if n > 0 => Lit(n - 1),
+            Big(i) => {
+                let n = k1_arena::nat::sub(&self.big[i as usize], &[1]).ok_or("Nat literal")?;
+                self.number(n)?
+            }
+            _ => return Err("Nat literal".into()),
+        };
+        self.put(n)
+    }
     pub fn put(&mut self, node: Node) -> Result<ExprId> {
         match node {
             Nat => return Ok(ExprId::NAT),
@@ -488,7 +533,7 @@ impl Arena {
     }
 
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
-        if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Zero | Global(..)) {
+        if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Big(_) | Zero | Global(..)) {
             return Ok(x);
         }
         self.walk(x, 0, 0, Op::Shift(n))
@@ -500,13 +545,13 @@ impl Arena {
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
-            Nat | Sort(_) | Lit(_) | Zero | Global(..) => Ok(x),
+            Nat | Sort(_) | Lit(_) | Big(_) | Zero | Global(..) => Ok(x),
             Var(0) => Ok(a),
             _ => self.walk(x, 0, 0, Op::Sub(a)),
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(..) | Lit(_) | Zero) {
+        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(..) | Lit(_) | Big(_) | Zero) {
             return Ok(x);
         }
         self.walk(x, 0, 0, Op::Zonk)
@@ -555,7 +600,7 @@ impl Arena {
     fn occurs(&mut self, m: MetaId, x: ExprId) -> Result<()> {
         if matches!(
             self.get(x),
-            Nat | Sort(_) | Var(_) | Global(..) | Lit(_) | Zero
+            Nat | Sort(_) | Var(_) | Global(..) | Lit(_) | Big(_) | Zero
         ) {
             return Ok(());
         }
@@ -594,6 +639,33 @@ impl Arena {
             todo.extend(x.children().zip(y.children()));
         }
         Ok(true)
+    }
+    /// Whether two terms are written the same, seeing through solved
+    /// metavariables. Copies of a term needn't share an ID, and unfolding
+    /// both can cost millions of steps. Gives up on very large terms.
+    fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+        const VISITS: usize = 4096;
+        if self.get(a) == self.get(b) { return Ok(true); }
+        let mut todo = vec![(a, b)];
+        let mut seen = std::collections::HashSet::new();
+        while let Some((x, y)) = todo.pop() {
+            let (x, y) = (self.solved(x), self.solved(y));
+            let (l, r) = (self.get(x), self.get(y));
+            if l == r || !seen.insert((x, y)) { continue; }
+            self.tick(0)?;
+            if seen.len() > VISITS || l.children().len() == 0
+                || std::mem::discriminant(&l) != std::mem::discriminant(&r)
+            {
+                return Ok(false);
+            }
+            // The last child is usually what differs, so look there first.
+            todo.extend(l.children().zip(r.children()));
+        }
+        Ok(true)
+    }
+    fn solved(&self, mut x: ExprId) -> ExprId {
+        while let Meta(m) = self.get(x) && let Some(y) = self.slots[m.0 as usize].solution { x = y; }
+        x
     }
     fn flex(&self, mut e: ExprId) -> Option<MetaId> {
         while let App(f, _) = self.get(e) {
@@ -647,9 +719,7 @@ impl Arena {
     }
     fn compare(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
         self.tick(d)?;
-        if self.get(a) == self.get(b) {
-            return Ok(());
-        }
+        if self.alike(a, b)? { return Ok(()); }
         let original = (a,b);
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;
@@ -715,8 +785,8 @@ impl Arena {
                 let applied = self.put(App(f, arg))?;
                 self.compare(module, body, applied, d + 1, defer)
             }
-            (Succ(x), Lit(i)) | (Lit(i), Succ(x)) if i > 0 => {
-                let y = self.put(Lit(i - 1))?;
+            (Succ(x), n @ (Lit(_) | Big(_))) | (n @ (Lit(_) | Big(_)), Succ(x)) if n != Lit(0) => {
+                let y = self.pred(n)?;
                 self.compare(module, x, y, d + 1, defer)
             }
             (Global(i, l), Global(j, r)) | (Rec(i, l), Rec(j, r)) if i == j =>
@@ -1035,6 +1105,30 @@ mod scaling {
             previous = Some(z);
         }
         Ok((before - a.levels.fuel, a.nodes.len() + a.normal.len()))
+    }
+    #[test]
+    fn copies_are_equal_without_unfolding() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let copy = |a: &mut Arena, n| {
+            let nat = a.put(Nat)?;
+            let motive = a.put(Lam(nat, nat))?;
+            let zero = a.put(Zero)?;
+            let ih = a.put(Var(0))?;
+            let step = a.put(Lam(nat, ih))?;
+            let step = a.put(Lam(nat, step))?;
+            let n = a.put(Lit(n))?;
+            a.put(ElimNat(motive, zero, step, n))
+        };
+        // Evaluating either would take a million steps.
+        let (x, y) = (copy(&mut a, 1_000_000)?, copy(&mut a, 1_000_000)?);
+        assert_ne!(x, y);
+        a.levels.fuel = 100;
+        a.unify(x, y)?;
+        // Terms written differently are still evaluated.
+        let (x, y) = (copy(&mut a, 3)?, copy(&mut a, 4)?);
+        a.levels.fuel = 1000;
+        a.unify(x, y)
     }
     #[test]
     fn descending_shared_spines_are_linear() -> Result<()> {

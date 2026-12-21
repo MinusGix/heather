@@ -762,9 +762,15 @@ fn nat_literal_radices_and_overflow() {
          theorem bin: 0b1010_0101 == 165 = Refl();
          theorem oct: 0o7_77 == 511 = Refl();
          theorem maxNat: 0XFFFF_FFFF_FFFF_FFFF == 18_446_744_073_709_551_615 = Refl();").unwrap();
-    for n in ["0x1_0000_0000_0000_0000", "18_446_744_073_709_551_616"] {
-        assert_eq!(run(&format!("fn bad -> Nat {{ {n} }}")), Err("Nat literal overflow".into()));
-    }
+    run("theorem past: 0x1_0000_0000_0000_0000 == 18_446_744_073_709_551_616 = Refl();
+         theorem next: 0x1_0000_0000_0000_0000 == Succ(0xFFFF_FFFF_FFFF_FFFF) = Refl();").unwrap();
+    assert_eq!(run("theorem off: 0x1_0000_0000_0000_0000 == 0xFFFF_FFFF_FFFF_FFFF = Refl();"),
+        Err("K1 rejected declaration".into()));
+    let long = "9".repeat(20_001);
+    assert_eq!(run(&format!("fn bad -> Nat {{ {long} }}")), Err("Nat literal overflow".into()));
+    // Patterns still need a machine word.
+    assert_eq!(run("fn bad(n: Nat) -> Nat { match n { 18_446_744_073_709_551_616 => 1, _ => 0 } }"),
+        Err("Nat literal overflow".into()));
 }
 
 #[test]

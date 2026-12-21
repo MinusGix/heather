@@ -31,7 +31,7 @@ impl Data {
     fn take_children(&mut self, work: &mut Vec<Expr>) {
         match std::mem::replace(&mut self.node, Nat) {
             Var(_) | Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat
-            | Zero | NatLit(_) => {}
+            | Zero | NatLit(_) | NatBig(_) => {}
             Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => work.push(a),
             Pi(a, b)
             | Lam(a, b)
@@ -107,6 +107,8 @@ pub enum Node {
     Succ(Expr),
     NatLit(u64),
     ElimNat(Expr, Expr, Expr, Expr),
+    /// A number of at least 2^64, as little-endian words. The last isn't 0.
+    NatBig(Vec<u64>),
 }
 use Node::*;
 
@@ -150,16 +152,37 @@ impl Node {
             Nat => Nat,
             Zero => Zero,
             NatLit(n) => NatLit(*n),
+            NatBig(n) => NatBig(n.clone()),
             Succ(t) => plain!(Succ, t),
             ElimNat(m, b, s, t) => plain!(ElimNat, m, b, s, t),
         })
+    }
+    /// One less than a nonzero literal.
+    pub(crate) fn pred(&self) -> Option<Expr> {
+        Some(match self {
+            NatLit(n) if *n > 0 => NatLit(n - 1),
+            NatBig(words) => {
+                let mut words = words.clone();
+                for w in &mut words {
+                    *w = w.wrapping_sub(1);
+                    if *w != u64::MAX {
+                        break;
+                    }
+                }
+                if words.last() == Some(&0) {
+                    words.pop();
+                }
+                if let [n] = words[..] { NatLit(n) } else { NatBig(words) }
+            }
+            _ => return None,
+        }.expr())
     }
     pub fn expr(self) -> Expr {
         // Avoid rebuilding nodes or cloning universe vectors for metadata.
         let loose = match &self {
             Var(i) => u64::from(*i) + 1,
             Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat | Zero
-            | NatLit(_) => 0,
+            | NatLit(_) | NatBig(_) => 0,
             Pi(a, b) | Lam(a, b) | Sigma(a, b) => {
                 a.loose_bvars().max(b.loose_bvars().saturating_sub(1))
             }

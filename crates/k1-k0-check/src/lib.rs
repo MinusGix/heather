@@ -52,6 +52,7 @@ pub fn lower(term: &k1::Expr, instances: &[Vec<LevelExpr>]) -> Expr {
         Zero => K::Zero,
         Succ(n) => K::Succ(go(n)),
         NatLit(n) => K::NatLit(*n),
+        NatBig(_) => panic!("K0 literals are below 2^64"),
         ElimNat(m, b, s, n) => K::ElimNat(under_one(m), go(b), under_two(s), go(n)),
         SEq(t, a, b) => K::SEq(go(t), go(a), go(b)),
         SRefl(t, x) => K::SRefl(go(t), go(x)),

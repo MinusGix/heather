@@ -382,6 +382,7 @@ impl Lower<'_> {
             }
             Zero => Ir::Nat(0),
             NatLit(n) => Ir::Nat(*n),
+            NatBig(_) => return Err(Error::Unsupported("number of 2^64 or more")),
             Succ(x) => Ir::Succ(self.term(x)?),
             Triv(_) => Ir::Unit,
             ElimNat(m, b, s, t) => {

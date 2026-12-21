@@ -1,0 +1,219 @@
+//! Fast multiplication and division. A definition gets a shortcut only after
+//! the fixed equations below hold for it by ordinary conversion, on unknowns.
+//! Each shortcut then stands for a derivation that uses those equations once
+//! per step, by induction on a known number. It adds no rule.
+//!
+//! Nobody has to say which definition is which. One of the right shape is
+//! tried when it's added, and stays an ordinary definition if it doesn't fit.
+//! Addition, subtraction and comparisons need no equations: `value.rs` takes
+//! their steps together.
+use super::*;
+use value::{Frame, Num, State, T, V, Val, ZERO};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::arena) enum Op {
+    /// `mul a b` is the product.
+    Mul,
+    /// `divmod n d` packs the quotient and the remainder.
+    DivMod,
+    /// `digit n` packs half of `n`, rounded down, and whether `n` is odd.
+    Digit,
+}
+/// What trying a definition may cost. It isn't charged to the declaration.
+const BUDGET: u64 = 100_000;
+
+impl Op {
+    pub fn arity(self) -> usize {
+        if self == Op::Digit { 1 } else { 2 }
+    }
+    /// Take this operation's arguments, if they are all there.
+    pub(super) fn take(self, stack: &mut Vec<Frame>) -> Option<[T; 2]> {
+        let n = self.arity();
+        let mut xs = [None; 2];
+        for (x, frame) in xs.iter_mut().zip(stack.iter().rev().take(n)) {
+            if let &Frame::Arg(t) = frame { *x = Some(t); }
+        }
+        let first = xs[0]?;
+        let second = if n == 1 { first } else { xs[1]? };
+        stack.truncate(stack.len() - n);
+        Some([first, second])
+    }
+}
+
+impl Arena {
+    /// Whether this definition has a shortcut.
+    pub fn shortcut(&self, id: u32) -> bool { self.fast.contains_key(&id) }
+    /// The operation a definition could be: a recursion on its first number.
+    fn candidate(&self, id: u32) -> Option<Op> {
+        let entry = &self.prefix[id as usize];
+        let (mut e, mut ty, mut arity) = (entry.body?, entry.ty, 0);
+        if entry.params != 0 { return None; }
+        while let Node { tag: Lam, operands: [dom, body, ..], .. } = self.node(e) {
+            let Node { tag: Pi, operands: [_, cod, ..], .. } = self.node(ty) else { return None };
+            if self.node(E(dom)).tag != Nat { return None; }
+            (e, ty, arity) = (E(body), E(cod), arity + 1);
+        }
+        let Node { tag: ElimNat, operands: [.., target], .. } = self.node(e) else { return None };
+        let n = self.node(E(target));
+        if n.tag != Var || n.operands[0] + 1 != arity { return None; }
+        match arity {
+            1 => Some(Op::Digit),
+            2 if self.node(ty).tag == Nat => Some(Op::Mul),
+            2 => Some(Op::DivMod),
+            _ => None,
+        }
+    }
+    /// Call this once `id` is published. Published definitions are never taken
+    /// back, so an entry can't end up on a different one.
+    pub(super) fn recognize(&mut self, id: u32) {
+        if let Some(op) = self.candidate(id)
+            && self.transaction(0, BUDGET, |c| c.justify(id, op)).is_ok()
+        {
+            self.fast.insert(id, op);
+        }
+    }
+}
+
+impl Checker<'_> {
+    fn call(&mut self, f: E, xs: &[E]) -> Result<E> {
+        xs.iter().try_fold(f, |f, &x| self.db.make(App, &[f, x]))
+    }
+    /// Both sides have the same type and are equal by conversion.
+    fn agree(&mut self, a: E, b: E) -> Result<()> {
+        let ty = self.infer_value(a)?;
+        self.check_value(b, ty)?;
+        let (x, y) = (self.delay(a, self.vm.env())?, self.delay(b, self.vm.env())?);
+        if self.same_term(x, y, ty)? { Ok(()) } else { Err(Error::Mismatch) }
+    }
+    /// `e` with the current variables, outermost first, replaced by `xs`.
+    fn at(&mut self, e: E, xs: &[E]) -> Result<E> {
+        let mut env = self.vm.root(0);
+        for &x in xs {
+            let x = self.delay(x, self.vm.env())?;
+            env = self.vm.extend(env, x)?;
+        }
+        let e = self.delay(e, env)?;
+        self.quote_delayed(e)
+    }
+
+    /// The equations. `n`, `p`, `q`, `r` and `y` are unknown numbers. Terms
+    /// found by evaluating are only guesses, and the equations must confirm
+    /// every one. Two hold by the way their terms are found, and are checked
+    /// anyway: unfolding `f (Succ n)`, and splitting a step into `pick (full p r)`.
+    fn justify(&mut self, id: u32, op: Op) -> Result<()> {
+        let f = self.db.constant(id, &[])?;
+        let nat = self.db.make(Nat, &[])?;
+        let zero = self.db.make(Zero, &[])?;
+        let count = match op { Op::Mul | Op::Digit => 2, Op::DivMod => 4 };
+        for _ in 0..count { self.enter_local(nat)?; }
+        let v = (0..count).rev().map(|i| self.db.var(i)).collect::<Result<Vec<_>>>()?;
+        let next = v.iter().map(|&x| self.db.make(Succ, &[x])).collect::<Result<Vec<_>>>()?;
+        if op == Op::Mul {
+            // mul 0 y = 0, and mul (Succ n) y = y + mul n y.
+            let ([n, y], sn) = ([v[0], v[1]], next[0]);
+            let l = self.call(f, &[zero, y])?;
+            self.agree(l, zero)?;
+            let (l, r) = (self.call(f, &[sn, y])?, self.call(f, &[n, y])?);
+            let r = self.db.sum(y, r)?;
+            return self.agree(l, r);
+        }
+        let (pack, bits) = self.parts(id, op)?;
+        let pack = self.quote(pack)?;
+        if op == Op::Digit {
+            // digit 0 = (0, no), and digit (Succ n) = s (digit n), where
+            // s (q, no) = (q, yes) and s (q, yes) = (Succ q, no).
+            let ([n, q], [sn, sq]) = ([v[0], v[1]], [next[0], next[1]]);
+            let [no, yes] = [self.quote_delayed(bits[0])?, self.quote_delayed(bits[1])?];
+            let (l, r) = (self.call(f, &[zero])?, self.call(pack, &[zero, no])?);
+            self.agree(l, r)?;
+            let last = self.call(f, &[n])?;
+            let s = self.step_of(last, n)?;
+            let (l, r) = (self.call(f, &[sn])?, self.call(s, &[last])?);
+            self.agree(l, r)?;
+            let (even, odd) = (self.call(pack, &[q, no])?, self.call(pack, &[q, yes])?);
+            let l = self.call(s, &[even])?;
+            self.agree(l, odd)?;
+            let (l, r) = (self.call(s, &[odd])?, self.call(pack, &[sq, no])?);
+            return self.agree(l, r);
+        }
+        // divmod 0 d = (0, 0), and divmod (Succ n) 0 = (0, Succ n).
+        let ([n, p, q, r], [sn, sp, sq, sr]) = ([v[0], v[1], v[2], v[3]], [next[0], next[1], next[2], next[3]]);
+        let (l, e) = (self.call(f, &[zero, p])?, self.call(pack, &[zero, zero])?);
+        self.agree(l, e)?;
+        let (l, e) = (self.call(f, &[sn, zero])?, self.call(pack, &[zero, sn])?);
+        self.agree(l, e)?;
+        // divmod (Succ n) (Succ p) = s (divmod n (Succ p)).
+        let last = self.call(f, &[n, sp])?;
+        let s = self.step_of(last, n)?;
+        let (l, e) = (self.call(f, &[sn, sp])?, self.call(s, &[last])?);
+        self.agree(l, e)?;
+        // s (q, r) = pick (full p r), where `full` says whether p <= r:
+        let packed = self.call(pack, &[q, r])?;
+        let stepped = self.call(s, &[packed])?;
+        let t = self.delay(stepped, self.vm.env())?;
+        let t = self.force(t)?;
+        let Val::App { f: pick, x: full, .. } = self.vm.val(t) else { return Err(Error::Mismatch) };
+        let (pick, full) = (self.quote(pick)?, self.quote_delayed(full)?);
+        let e = self.call(pick, &[full])?;
+        self.agree(stepped, e)?;
+        // full 0 r = yes, full (Succ p) 0 = no, full (Succ p) (Succ r) = full p r.
+        let one = self.db.make(Succ, &[zero])?;
+        let (yes, no) = (self.at(full, &[zero; 4])?, self.at(full, &[zero, one, zero, zero])?);
+        let l = self.at(full, &[n, zero, q, r])?;
+        self.agree(l, yes)?;
+        let l = self.at(full, &[n, sp, q, zero])?;
+        self.agree(l, no)?;
+        let l = self.at(full, &[n, sp, q, sr])?;
+        self.agree(l, full)?;
+        // pick yes = (Succ q, 0), and pick no = (q, Succ r).
+        let (l, e) = (self.call(pick, &[yes])?, self.call(pack, &[sq, zero])?);
+        self.agree(l, e)?;
+        let (l, e) = (self.call(pick, &[no])?, self.call(pack, &[q, sr])?);
+        self.agree(l, e)
+    }
+    /// The step of a recursion stopped at the unknown `n`, applied to `n`.
+    fn step_of(&mut self, e: E, n: E) -> Result<E> {
+        let t = self.delay(e, self.vm.env())?;
+        let v = self.force(t)?;
+        let Val::Node(ElimNat, [_, _, step, _]) = self.vm.val(v) else { return Err(Error::Mismatch) };
+        let step = self.quote_delayed(step)?;
+        self.call(step, &[n])
+    }
+    /// What answers are packed with, and the two parities for `digit`: read
+    /// off the definition at 0 and 1, without the shortcut.
+    fn parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
+        if let Some(&parts) = self.vm.parts.get(&id) { return Ok(parts); }
+        let body = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
+        let mut found = vec![];
+        for n in 0..2 {
+            let n = self.vm.done(Val::Lit(Num::Small(n)))?;
+            let mut t = self.delay(body, self.vm.root(0))?;
+            for x in [n, n].into_iter().take(op.arity()) { t = self.vm.apply(t, x)?; }
+            let v = self.force(t)?;
+            let Val::App { f, x, .. } = self.vm.val(v) else { return Err(Error::Mismatch) };
+            let Val::App { f: pack, .. } = self.vm.val(f) else { return Err(Error::Mismatch) };
+            found.push((pack, x));
+        }
+        let parts = (found[0].0, [found[0].1, found[1].1]);
+        self.vm.parts.insert(id, parts);
+        Ok(parts)
+    }
+
+    /// The answer for known arguments that aren't 0. `digit` has only one.
+    pub(super) fn compute(&mut self, id: u32, op: Op, a: Num, b: Num, stack: &mut Vec<Frame>) -> Result<State> {
+        if op == Op::Mul {
+            let n = self.times(a, b)?;
+            return Ok(State::Return(self.vm.value(Val::Lit(n))?));
+        }
+        let (pack, bits) = self.parts(id, op)?;
+        let (q, r) = self.divide(a, if op == Op::Digit { Num::Small(2) } else { b })?;
+        let q = self.vm.done(Val::Lit(q))?;
+        let r = match op {
+            Op::Digit => bits[usize::from(r != ZERO)],
+            _ => self.vm.done(Val::Lit(r))?,
+        };
+        stack.push(Frame::Arg(r));
+        stack.push(Frame::Arg(q));
+        Ok(State::Return(pack))
+    }
+}

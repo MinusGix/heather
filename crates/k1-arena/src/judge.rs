@@ -1,7 +1,7 @@
 //! Typing and conversion on values. Terms come in as arena nodes and types
 //! are delayed values, so nothing is copied to substitute an argument.
 use super::*;
-use value::{N, T, V, Val};
+use value::{N, T, V, Val, ZERO};
 
 impl Checker<'_> {
     fn level_id(&mut self, l: &L) -> Result<T> {
@@ -225,7 +225,7 @@ impl Checker<'_> {
                 t
             }
             Nat => { let l = L::zero(); self.level_id(&l)? }
-            Zero | NatLit => self.nat()?,
+            Zero | NatLit | NatBig => self.nat()?,
             Succ => {
                 let t = self.nat()?;
                 self.check_value(a, t)?;
@@ -384,23 +384,23 @@ impl Checker<'_> {
         Ok(ok)
     }
     fn same_shapes(&mut self, mut l: V, mut r: V) -> Result<bool> {
-        // Meter computed successors one by one without nesting Rust calls.
+        // Cancel the successors both sides show, without nesting Rust calls.
         let (p, q) = loop {
             self.f.tick()?;
             if l == r || self.vm.converted.contains(&(l, r)) { return Ok(true); }
-            let (p, q) = (self.vm.val(l), self.vm.val(r));
-            let (x, y) = match (p, q) {
-                (Val::Node(Succ, x), Val::Node(Succ, y)) => (x[0], y[0]),
-                (Val::Node(Succ, x), Val::Lit(n)) if n > 0 => (x[0], self.vm.done(Val::Lit(n - 1))?),
-                (Val::Lit(n), Val::Node(Succ, y)) if n > 0 => (self.vm.done(Val::Lit(n - 1))?, y[0]),
-                _ => break (p, q),
+            let (Some((n, x)), Some((m, y))) = (self.vm.split(l), self.vm.split(r)) else {
+                break (self.vm.val(l), self.vm.val(r))
             };
+            let k = if self.compare(n, m)?.is_lt() { n } else { m };
+            // One side is exactly 0, and the other starts with a successor or is 0.
+            if k == ZERO { return Ok(n == m); }
+            let (n, m) = (self.minus(n, k)?, self.minus(m, k)?);
+            let (x, y) = (self.vm.joined(n, x)?, self.vm.joined(m, y)?);
             if self.alike(x, y)? { return Ok(true); }
             (l, r) = (self.force(x)?, self.force(y)?);
         };
         let ok = match (p, q) {
-            (Val::Atom(Zero, _), Val::Lit(n)) | (Val::Lit(n), Val::Atom(Zero, _)) => n == 0,
-            (Val::Atom(..), Val::Atom(..)) | (Val::Lit(_), Val::Lit(_)) => return Ok(p == q),
+            (Val::Atom(..), Val::Atom(..)) => return Ok(p == q),
             (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: b, env: e })
                 if tag == t && tag != Lam =>
             {

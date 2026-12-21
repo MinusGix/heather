@@ -13,7 +13,7 @@ mod files;
 use heather_k1::{Decl, Error, Expr, Node, Node::*, wire};
 use heather_syntax_v2::parse_file;
 use k1_arena::Arena;
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 const FUEL: u64 = 200_000;
@@ -67,7 +67,7 @@ fn damage(e: &Expr, spare: &Expr, rng: &mut Rng) -> Expr {
     }
 }
 
-fn compare(entry: &str, seed: u64, wanted: usize) {
+fn load(entry: &str) -> (arena::Module, Vec<Decl>) {
     let root = Path::new(ROOT);
     let entry = root.join(entry);
     let mut module = arena::Module::default();
@@ -77,6 +77,11 @@ fn compare(entry: &str, seed: u64, wanted: usize) {
         ast.roots.drain(..file.imports.len());
         module.extend_with(&ast, |d| decls.push(d)).unwrap_or_else(|e| panic!("{}: {}", file.name, e.message));
     }
+    (module, decls)
+}
+
+fn compare(entry: &str, seed: u64, wanted: usize) {
+    let (module, decls) = load(entry);
     let mut rng = Rng(seed);
     // Both hold the whole library, so a changed constant still exists.
     let small = module.env();
@@ -103,7 +108,7 @@ fn compare(entry: &str, seed: u64, wanted: usize) {
         assert_eq!(old.is_ok(), new.is_ok(), "small {old:?}, fast {new:?}, seed {seed}: {claim:?}");
         if old.is_ok() { accepted += 1 } else { refused += 1 }
     }
-    eprintln!("{}: both accept {accepted}, both refuse {refused}, limits {limits}", entry.display());
+    eprintln!("{entry}: both accept {accepted}, both refuse {refused}, limits {limits}");
     // The test means little if nearly everything is refused or cut short.
     assert!(accepted * 20 > wanted && refused * 4 > wanted && limits * 4 < wanted);
 }
@@ -114,3 +119,246 @@ fn run(entry: &'static str, seed: u64, wanted: usize) {
 fn numbers() { run("std/num/nat.hthr", 0x5eed_0001, 1500); }
 #[test]
 fn collections() { run("std/data.hthr", 0x5eed_0002, 800); }
+
+// The fast kernel gives a definition a shortcut once some equations hold.
+// Getting one for a definition that means something else would be a
+// soundness bug, so compare answers with the kernel that has no shortcuts.
+
+/// A closed result written out in full: numbers, or constructors on numbers.
+fn answer(e: &Expr, whnf: &mut impl FnMut(&Expr) -> Expr) -> String {
+    let mut e = whnf(e);
+    let mut n = 0;
+    while let Succ(x) = &*e {
+        n += 1;
+        e = whnf(x);
+    }
+    match &*e {
+        Zero => n.to_string(),
+        NatLit(m) => (n + m).to_string(),
+        Nat => "Nat".into(),
+        _ => {
+            let (head, args) = e.spine();
+            let Const(c, _) = &**head else { panic!("open result {e:?}") };
+            let args: Vec<_> = args.iter().map(|x| answer(x, whnf)).collect();
+            format!("{c}({})", args.join(","))
+        }
+    }
+}
+fn call(f: u32, xs: &[u64]) -> Expr {
+    Const(f, vec![]).expr().apps(xs.iter().map(|&n| NatLit(n).expr()))
+}
+fn relink(e: &Expr, ids: &HashMap<u32, u32>) -> Expr {
+    if let Const(c, ls) = &**e {
+        return Const(*ids.get(c).unwrap_or(c), ls.clone()).expr();
+    }
+    e.map(&mut (), |(), x, _| Ok(relink(x, ids)), |_, l| Ok(l.clone())).unwrap().expr()
+}
+
+struct Pair { small: heather_k1::Env, fast: Arena }
+impl Pair {
+    fn add(&mut self, params: u16, ty: &Expr, body: &Expr) -> Option<u32> {
+        let d = Decl::Def { univ_params: params, ty: ty.clone(), body: body.clone(), reducible: true };
+        let old = self.small.add(&d, FUEL);
+        let new = (|| {
+            let (t, b) = (self.fast.import(ty)?, self.fast.import(body)?);
+            self.fast.add(params, k1_arena::check::Decl::Def(t, b), FUEL)
+        })();
+        assert_eq!(old.is_ok(), new.is_ok(), "small {old:?}, fast {new:?}: {body:?}");
+        assert!(old.is_err() || old.as_ref().unwrap().start == new.unwrap());
+        old.ok().map(|ids| ids.start)
+    }
+    fn agree(&mut self, f: u32, arity: usize) {
+        for i in 0..if arity == 1 { 12 } else { 72 } {
+            let e = if arity == 1 { call(f, &[i]) } else { call(f, &[i / 8, i % 8]) };
+            let small = answer(&e, &mut |e| self.small.whnf(0, e, 1 << 24).unwrap());
+            let fast = answer(&e, &mut |e| {
+                let e = self.fast.import(e).unwrap();
+                self.fast.whnf(0, e, 1 << 24).unwrap()
+            });
+            assert_eq!(small, fast, "{e:?}");
+        }
+    }
+}
+
+fn damaged_shortcuts(seed: u64, wanted: usize) {
+    let (module, decls) = load("std/data/bitvec/core.hthr");
+    let bytes = wire::encode(&decls).unwrap();
+    let mut both = Pair {
+        small: wire::replay(&bytes, wire::Limits { fuel: u64::MAX, ..Default::default() }).unwrap(),
+        fast: Arena::from_wire(&bytes, wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap(),
+    };
+    for name in ["mul", "divmod", "BitVec::digit"] {
+        assert!(both.fast.shortcut(module.lookup(name).unwrap()), "`{name}` is slow");
+    }
+    let mut rng = Rng(seed);
+    let (mut kept, mut lost, mut refused) = (0, 0, 0);
+    let groups: [&[&str]; 3] = [&["mul"], &["leb", "quot", "rem", "divmod_step", "divmod"],
+        &["BitVec::advance_digit", "BitVec::digit"]];
+    for round in 0..wanted {
+        let group = groups[round % 3];
+        let victim = rng.below(group.len());
+        let mut ids = HashMap::new();
+        let ok = group.iter().enumerate().all(|(i, name)| {
+            let id = module.lookup(name).unwrap_or_else(|| panic!("no `{name}`"));
+            let entry = both.small.decl(id).unwrap();
+            let heather_k1::Kind::Def(body) = &entry.kind else { panic!("`{name}` isn't a definition") };
+            let (params, ty, mut body) = (entry.univ_params, relink(&entry.ty, &ids), relink(body, &ids));
+            if i == victim {
+                let spare = pick(body.clone(), &mut rng);
+                body = damage(&body, &spare, &mut rng);
+            }
+            both.add(params, &ty, &body).map(|new| ids.insert(id, new)).is_some()
+        });
+        if !ok { refused += 1; continue }
+        // Compare either way. Most damaged definitions lose the shortcut.
+        let last = both.small.len() as u32 - 1;
+        both.agree(last, if round % 3 == 2 { 1 } else { 2 });
+        if both.fast.shortcut(last) { kept += 1 } else { lost += 1 }
+    }
+    eprintln!("still fast {kept}, no longer fast {lost}, refused {refused}");
+    assert!(kept * 50 > wanted && lost * 30 > wanted);
+}
+#[test]
+fn shortcuts_survive_damage() {
+    std::thread::Builder::new().stack_size(128 << 20).spawn(|| damaged_shortcuts(0x5eed_0003, 900)).unwrap().join().unwrap();
+}
+
+#[test]
+fn near_misses_get_no_shortcut() {
+    let (mut module, mut decls) = load("std/data/bitvec/core.hthr");
+    let mut fast = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        module.extend_with(&ast, |d| decls.push(d)).unwrap_or_else(|e| panic!("{src}: {}", e.message));
+        let db = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap();
+        db.shortcut(module.env().len() as u32 - 1)
+    };
+    for (fits, src) in [
+        (true, "fn mul_again(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => b + ih } }"),
+        (false, "fn mul_plus_one(a, b: Nat) -> Nat { match a { Zero => 1, Succ(k) with (ih) => b + ih } }"),
+        (false, "fn mul_step_off(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Succ(b + ih) } }"),
+        // Right for every number anyone would try.
+        (false, "fn mul_until(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => select(leb(1000000, k), 0, b + ih) } }"),
+        (false, "fn mul_unless(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => select(same(b, 1000000), 0, b + ih) } }"),
+        (true, "fn divmod_again(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => divmod_step(p, ih) } } }"),
+        (false, "fn divmod_late(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => divmod_step(Succ(p), ih) } } }"),
+        (false, "fn divmod_by_zero(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(Succ(k), 0), Succ(p) => divmod_step(p, ih) } } }"),
+        (false, "fn divmod_swapped(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
+                select(leb(rem(ih), p), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_until(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => select(leb(1000000, k), ih, divmod_step(p, ih)) } } }"),
+        // Each breaks one of the equations for the comparison inside.
+        (false, "fn divmod_same(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
+                select(same(p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn early(p, r: Nat) -> Bool { match p generalizing (r) { Zero => true, Succ(k) with (ih) =>
+            match r { Zero => leb(1, k), Succ(j) => ih(j) } } }
+         fn divmod_early(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
+                select(early(p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
+                select(leb(p + p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn digit_up(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) =>
+            select(ih.snd, MkPair(ih.fst, false), MkPair(Succ(ih.fst), true)) } }"),
+        (false, "fn digit_stuck(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) => ih } }"),
+        (false, "fn digit_until(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) =>
+            select(leb(1000000, k), ih, BitVec::advance_digit(ih)) } }"),
+        // Says "even" for odd numbers, which is just another name for the bit.
+        (true, "fn digit_flipped(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, true), Succ(k) with (ih) =>
+            select(ih.snd, MkPair(ih.fst, false), MkPair(Succ(ih.fst), true)) } }"),
+    ] {
+        assert_eq!(fast(src), fits, "{src}");
+    }
+}
+
+/// Sums far past what single steps could reach, and claims that are off by one.
+#[test]
+fn large_numbers() {
+    let entry = Path::new(ROOT).join("std/data/bitvec/core.hthr");
+    let mut module = heather_elab_v2_arena::Module::default();
+    for file in files::discover(&entry, Some(Path::new(ROOT)), fs::read_to_string(&entry).unwrap()).unwrap() {
+        let mut ast = parse_file(&file.text);
+        ast.roots.drain(..file.imports.len());
+        module.extend(&ast).unwrap_or_else(|e| panic!("{}: {}", file.name, e.message));
+    }
+    let mut check = |claim: &str, i: usize| {
+        let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::ofNat(x) }} theorem claim{i}{claim} = Refl();")
+            .replace("word(", &format!("word{i}("));
+        let ast = parse_file(&src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        module.extend(&ast).map_err(|e| e.message)
+    };
+    for (i, claim) in [
+        "(): mul(18446744073709551616, 3) == 55340232221128654848",
+        "(): pow(2, 200) == 1606938044258990275541962092341162602522202993782792835301376",
+        "(): 0x1_0000_0000_0000_0000 == pow(2, 64)",
+        "(): div(pow(2, 200), pow(2, 64)) == pow(2, 136)",
+        "(): mod(123456789012345678901234567890, 1000000007) == 197434842",
+        "(): sub(pow(2, 101), pow(2, 100)) == pow(2, 100)",
+        "(): sub(pow(2, 100), pow(2, 101)) == 0",
+        "(): leb(pow(2, 101), pow(2, 100)) == false",
+        "(): same(pow(2, 101), pow(2, 100) + pow(2, 100)) == true",
+        // Dividing by 0 follows the definition.
+        "(): div(pow(2, 64), 0) == 0",
+        "(): mod(pow(2, 64), 0) == pow(2, 64)",
+        // Unknowns, with many successors or in arguments that aren't needed.
+        "(x: Nat): 18446744073709551616 + x == Succ(18446744073709551615 + x)",
+        "(x: Nat): 5000000 + x == 2500000 + (2500000 + x)",
+        "(x, y: Nat): leb(18446744073709551616 + x, 18446744073709551616 + y) == leb(x, y)",
+        "(x: Nat): sub(pow(2, 70) + x, pow(2, 70)) == sub(x, 0)",
+        "(x: Nat): mul(0, div(x, 7)) == 0",
+        "(x: Nat): mul(2, x) == x + (x + 0)",
+        "(): BitVec::toNat(BitVec::add(word(1234567890123456789), word(9999999999999999999))) == 11234567890123456788",
+        "(): BitVec::add(word(18446744073709551615), word(1)) == word(0)",
+        "(): BitVec::toNat(BitVec::shift_left(word(1234567890123456789), 13)) == mod(mul(1234567890123456789, 8192), pow(2, 64))",
+    ].into_iter().enumerate() {
+        check(claim, i).unwrap_or_else(|e| panic!("{claim}: {e}"));
+    }
+    for (i, claim) in [
+        "(): pow(2, 200) == 1606938044258990275541962092341162602522202993782792835301377",
+        "(): pow(2, 64) == 0",
+        "(): mul(18446744073709551616, 3) == 55340232221128654849",
+        "(): mod(123456789012345678901234567890, 1000000007) == 197434843",
+        "(): div(pow(2, 64), 0) == 1",
+        "(): leb(pow(2, 101), pow(2, 100)) == true",
+        "(x: Nat): 18446744073709551616 + x == 18446744073709551615 + x",
+        "(x: Nat): 18446744073709551616 + x == 18446744073709551616",
+        "(x, y: Nat): 5000000 + x == 5000000 + y",
+        "(x: Nat): mul(x, 0) == 0",
+        "(): BitVec::add(word(18446744073709551615), word(1)) == word(1)",
+    ].into_iter().enumerate() {
+        assert_eq!(check(claim, 100 + i), Err("K1 rejected declaration".into()), "{claim}");
+    }
+}
+
+/// Literals of at least 2^64 mean the same to both kernels.
+#[test]
+fn large_literals_agree() {
+    let nat = Nat.expr();
+    let refl = |a: &Expr| Refl(nat.clone(), a.clone()).expr();
+    let id = |a: &Expr, b: &Expr| Id(nat.clone(), a.clone(), b.clone()).expr();
+    let big = |n: &[u64]| NatBig(n.to_vec()).expr();
+    let mut both = Pair { small: heather_k1::Env::default(), fast: Arena::new(true) };
+    let two64 = big(&[0, 1]);
+    for (ok, a, b) in [
+        (true, two64.clone(), two64.clone()),
+        (true, two64.clone(), Succ(NatLit(u64::MAX).expr()).expr()),
+        (true, Succ(two64.clone()).expr(), big(&[1, 1])),
+        (true, big(&[0, 0, 1]), Succ(big(&[u64::MAX, u64::MAX])).expr()),
+        (false, two64.clone(), big(&[1, 1])),
+        (false, two64.clone(), NatLit(0).expr()),
+        (false, two64.clone(), Zero.expr()),
+        (false, big(&[0, 1]), big(&[0, 0, 1])),
+        // Only the shortest form is a number.
+        (false, big(&[5]), NatLit(5).expr()),
+        (false, big(&[0, 1, 0]), two64.clone()),
+        (false, big(&[]), Zero.expr()),
+    ] {
+        assert_eq!(both.add(0, &id(&a, &b), &refl(&a)).is_some(), ok, "{a:?} {b:?}");
+    }
+}

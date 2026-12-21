@@ -18,7 +18,7 @@ fn all_formers() {
         .expr();
         macro_rules! cases {
             ($($t:ident($($e:ident),+)),*)=>{vec![
-                Var(3),Const(0,vec![]),Nat,Zero,NatLit(u64::MAX-seed as u64),
+                Var(3),Const(0,vec![]),Nat,Zero,NatLit(u64::MAX-seed as u64),NatBig(vec![seed as u64,1,1<<(seed%64)]),
                 $($t($($e.clone()),+)),*
             ]}
         }

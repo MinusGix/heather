@@ -128,12 +128,8 @@ impl Arena {
                     let x = self.whnf(module, x, d + 1)?;
                     head = match self.get(x) {
                         Zero | Lit(0) => base,
-                        Succ(_) | Lit(_) => {
-                            let pred = match self.get(x) {
-                                Succ(p) => p,
-                                Lit(n) => self.put(Lit(n - 1))?,
-                                _ => unreachable!(),
-                            };
+                        n @ (Succ(_) | Lit(_) | Big(_)) => {
+                            let pred = if let Succ(p) = n { p } else { self.pred(n)? };
                             let ih = self.put(ElimNat(m, base, step, pred))?;
                             self.apply(step, &[pred, ih])?
                         }

@@ -24,6 +24,7 @@ impl Arena {
             T::Nat => Nat,
             T::Var => Var(i),
             T::NatLit => Lit(i as u64 | ((j as u64) << 32)),
+            T::NatBig => self.number(module.db.number_at(x).ok_or("invalid literal")?)?,
             T::Const if len == 0 => Global(i, 0),
             T::Const => {
                 // Argument slices and generated signature levels are private
@@ -80,6 +81,7 @@ impl Arena {
             }
             Nat => Ok(module.nat),
             Lit(i) => module.db.literal(i),
+            Big(_) => module.db.number(&self.words(node).unwrap()),
             Meta(_) => return Err("unresolved meta".into()),
             _ => {
                 let tag = node.tag().unwrap();
@@ -138,7 +140,7 @@ fn repeated_sorts_reimport_in_any_order() {
 
 #[test]
 fn all_kernel_tags_round_trip_with_ordered_children() -> Result<()> {
-    assert_eq!(T::ALL.len(), 30);
+    assert_eq!(T::ALL.len(), 31);
     let mut m = Module::default();
     let mut a = Arena::default();
     a.reset();
@@ -148,6 +150,7 @@ fn all_kernel_tags_round_trip_with_ordered_children() -> Result<()> {
             T::Const => m.db.constant(7, &[level, level]),
             T::Var => m.db.var(4),
             T::NatLit => m.db.literal(u64::MAX),
+            T::NatBig => m.db.number(&[0, 1]),
             t if solve::Node::at_level(t) => m.db.at_level(t, level),
             t => {
                 let arity = k1_arena::Node { tag, loose_bvars: 0, operands: [0; 4] }.children().count();

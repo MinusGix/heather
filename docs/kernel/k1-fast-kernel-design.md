@@ -1,8 +1,9 @@
 # The fast kernel: same rules, much faster
 
-Status: **approved 2026-12-21. Steps 1 to 3 of §11 are built.** Numbers, native
-operations, comparing before unfolding, packed words and the elaborator's part are not. "Today" below means
-`a1815456e`, before any of it.
+Status: **approved 2026-12-21. Steps 1 to 4 of §11 are built.** The elaborator's part,
+comparing before unfolding in the kernel, and packed words are not. "Today" below means
+`a1815456e`, before any of it. Step 4 differs from the approved plan:
+[what changed](#what-changed-while-building-it).
 
 ## 1. The design in brief
 
@@ -88,6 +89,27 @@ the kernel checks each answer by multiplying back (`q * d + r == n` and `r < d`)
 a bug in the division code can't cause a wrong result.
 
 ## 4. Fast operations
+
+### What changed while building it
+
+The rest of this section is the plan as approved. Two things turned out simpler:
+
+- **Nothing is registered.** There is no `#[kernel(mul)]` attribute, and proof files
+  record no roles. When a definition of the right shape is added, the kernel tries the
+  equations itself. If they fail, it stays an ordinary definition. A role in the file
+  would have needed the same check, plus a format change and slower caching for every
+  file that uses `num::nat`.
+- **Only three operations need equations:** `mul`, `divmod` and `BitVec::digit`.
+  Subtraction and comparisons became fast once the paired countdown could take many
+  steps at once. Power multiplies once per unit of the exponent, which is enough.
+
+**What you give up:** nothing tells you if a change to the library loses a shortcut.
+Sums would just get slow again. A test checks that all three library definitions still
+have theirs.
+
+This isn't the old kernel's probing. That one classified whatever a definition
+produced on special unknowns. Here the equations are fixed in advance, and terms read
+off the definition are only guesses that the equations must confirm.
 
 ### How one is justified
 
@@ -279,7 +301,7 @@ Each step lands separately, and the library must still check after each one.
 | 1. **Done.** Report limits honestly, and make `replay` continue and list what it couldn't check | an out-of-fuel proof no longer says "rejected" |
 | 2. **Done.** New evaluator, **beside** the old one | both agree on every declaration in the library |
 | 3. **Done.** Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
-| 4. Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
+| 4. **Done.** Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
 | 5. The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
 | 6. Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` passes without it, on the old kernel too, when `heather check` shares repeated terms |
 | 7. Packed words | 1,000 mixing rounds check in the real kernel |
@@ -306,7 +328,7 @@ Running them needs step 4, and long runs need step 7.
 | Native operations | equations checked by the kernel |
 | Opening and packing words | equations checked by the kernel, plus tests |
 
-The fast kernel was 3,064 lines before this and is 3,430 after step 3. I'd set a **ceiling of 5,000** and stop to
+The fast kernel was 3,064 lines before this was 3,430 after step 3, and is 4,030 after step 4. I'd set a **ceiling of 5,000** and stop to
 rethink if we pass it. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
@@ -353,13 +375,35 @@ That was the prototype. Results from building steps 1 to 3, the same day:
 | `heather check` from start to finish | 14% less time on `std`, 21% on `c0`, 25% on `sys` |
 | Library roots that check | all 28 |
 | Newly passing: `mod(255, 256)`, 8-bit round trip, 64-bit `1 + 1` | accepted |
-| Still out of fuel, waiting for step 4 | `pow(2, 20)`, 64-bit add and shift of large words |
+| Still out of fuel after step 3 | `pow(2, 20)`, 64-bit add and shift of large words |
 
 The last two rows of library results were measured after merging the module-by-module
 `heather check`. The old kernel also passes all 28 roots there. Several used to fail
 because plain `heather check` elaborated everything in one go, so the new kernel gets
 no credit for them. The sums are its own: each failed on the old kernel under the same
 command.
+
+Results from step 4:
+
+| | Result |
+| --- | --- |
+| Numbers column of §2 | passes, except the 100 mixing rounds |
+| Mixing rounds on 64 bits | about 20 ms and 1.07 million steps each, so 9 fit in one declaration's budget. More need step 7 |
+| 400 random sums up to 1,500 bits, many near a power of two | all match Python |
+| 28 of them made wrong by one | all refused |
+| Each equation switched off in turn | a test fails, except for two that hold by how their terms are found |
+| Library roots that check | all 28, and all of `std` imported together |
+| `heather check` on `std` | about a third less time, mostly from the elaborator fix below |
+
+**A fix in the elaborator.** It only noticed that two terms were the same when they
+shared a table entry. Otherwise it unfolded both. Whether they shared one came down to
+luck, and one proof in `swiss_table` passed with 0.4% of its budget left. Adding a kind
+of term changed the luck, and other proofs began to fail. It now
+compares terms as written before unfolding. That proof's file now needs about 2 million
+steps at most, down from almost 10 million.
+
+**Not done:** `omega` and `heather build` refuse literals of 2^64 or more, with a clear
+message. Matching on a very large number in a pattern still runs out of depth.
 
 Two things the design had missed:
 

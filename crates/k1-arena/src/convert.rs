@@ -51,6 +51,8 @@ macro_rules! conversions {
                             self.push(Const, [*i, 0, 0, 0], &args)
                         }
                         K::NatLit(n) => self.literal(*n),
+                        K::NatBig(n) if n.len() < 2 => Err(Error::Wire),
+                        K::NatBig(n) => self.number(n),
                         K::Zero => self.make(Zero, &[]),
                         K::Nat => self.make(Nat, &[]),
                         $(K::$simple(l) => {
@@ -84,6 +86,7 @@ macro_rules! conversions {
                         Var => K::Var(a),
                         Const => K::Const(a, self.arguments(n).iter().map(|&id| self.levels[id as usize].clone()).collect()),
                         NatLit => K::NatLit(wide(a, b)),
+                        NatBig => K::NatBig(self.words(n)),
                         Zero => K::Zero,
                         Nat => K::Nat,
                         $($simple => K::$simple(self.levels[a as usize].clone()),)*

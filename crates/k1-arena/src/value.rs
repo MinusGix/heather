@@ -15,6 +15,11 @@ pub(super) struct T(u32);
 /// An environment. Its newest entry stands for `Var(0)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct N(u32);
+/// A known number, or a row of `big` for those of at least 2^64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Num { Small(u64), Big(u32) }
+pub(super) const ZERO: Num = Num::Small(0);
+const ONE: Num = Num::Small(1);
 /// Universe arguments. Zero leaves the declaration's own parameters alone.
 pub(super) type Ls = u32;
 
@@ -29,7 +34,9 @@ pub(super) enum Val {
     Bind { tag: Tag, dom: T, body: E, env: N },
     /// Universe leaves, Nat and Zero.
     Atom(Tag, LevelId),
-    Lit(u64),
+    Lit(Num),
+    /// This many successors of a delayed number, at least one.
+    Plus(Num, T),
     /// Every other former, including eliminators stuck on their target.
     Node(Tag, [T; 4]),
 }
@@ -55,7 +62,8 @@ enum Key {
     Node(Tag, [u32; 4]),
     Atom(Tag, u32),
     Const(u32, Ls),
-    Lit(u64),
+    Lit(Num),
+    Plus(Num, u32),
     Bound(u32),
     Only(T),
 }
@@ -66,7 +74,7 @@ struct Env {
     ls: Ls,
 }
 #[derive(Clone, Copy)]
-enum Frame {
+pub(super) enum Frame {
     Update(T),
     Arg(T),
     /// An eliminator waiting for the target among its operands.
@@ -75,8 +83,13 @@ enum Frame {
     Rec(V),
     /// Discard the result and go on with another.
     Then(T),
+    /// Add up a sum to its end, on behalf of the first thunk. The number
+    /// found so far is in front of the second.
+    Total(T, Num, T),
+    /// A fast operation waiting for one of its arguments.
+    Fast(u32, Op, [T; 2], usize),
 }
-enum State {
+pub(super) enum State {
     Term(E, N),
     Force(T),
     Return(V),
@@ -88,6 +101,8 @@ const PAD: [T; 4] = [NONE; 4];
 /// Bound the memory of one declaration, counted in table rows.
 const MAX_CELLS: usize = 1 << 26;
 const MAX_FRAMES: usize = 1 << 22;
+/// The longest number, in 64-bit words.
+const MAX_WORDS: usize = 1 << 14;
 
 #[derive(Clone, Copy)]
 pub(super) struct Local {
@@ -111,6 +126,12 @@ pub(super) struct Values {
     level_memo: HashMap<(u32, Ls), u32>,
     /// Closed terms don't depend on the environment, so share their work.
     closed: HashMap<(E, Ls), T>,
+    /// Numbers of at least 2^64, each stored once.
+    big: Vec<Arc<[u64]>>,
+    big_ids: HashMap<Arc<[u64]>, u32>,
+    big_words: usize,
+    /// The parts a fast operation builds its answers from.
+    pub parts: HashMap<u32, (V, [T; 2])>,
     keys: HashMap<Key, u32>,
     spelled: HashMap<(E, Ls), u32>,
     /// Induction hypotheses and corecursive observations as terms over the
@@ -133,7 +154,7 @@ impl Values {
         v
     }
     fn room(&self) -> Result<()> {
-        if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() > MAX_CELLS {
+        if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.big_words > MAX_CELLS {
             return Err(Error::Overflow);
         }
         Ok(())
@@ -153,6 +174,45 @@ impl Values {
         self.room()?;
         let next = word(self.keys.len() + 1)?;
         Ok(*self.keys.entry(k).or_insert(next))
+    }
+    fn number(&mut self, n: Vec<u64>) -> Result<Num> {
+        match n[..] {
+            [] => return Ok(ZERO),
+            [n] => return Ok(Num::Small(n)),
+            _ => {}
+        }
+        if n.len() > MAX_WORDS { return Err(Error::Overflow); }
+        if let Some(&i) = self.big_ids.get(&n[..]) { return Ok(Num::Big(i)); }
+        self.big_words += n.len();
+        self.room()?;
+        let (i, n) = (word(self.big.len())?, Arc::<[u64]>::from(n));
+        self.big_ids.insert(n.clone(), i);
+        self.big.push(n);
+        Ok(Num::Big(i))
+    }
+    fn words(&self, n: Num) -> Vec<u64> {
+        match n {
+            ZERO => vec![],
+            Num::Small(n) => vec![n],
+            Num::Big(i) => self.big[i as usize].to_vec(),
+        }
+    }
+    /// A number value: its known successors, then what they are applied to.
+    pub fn split(&self, v: V) -> Option<(Num, Option<T>)> {
+        match self.val(v) {
+            Val::Atom(Zero, _) => Some((ZERO, None)),
+            Val::Lit(n) => Some((n, None)),
+            Val::Plus(n, x) => Some((n, Some(x))),
+            _ => None,
+        }
+    }
+    /// The inverse of `split`, as a delayed term.
+    pub fn joined(&mut self, n: Num, rest: Option<T>) -> Result<T> {
+        match rest {
+            Some(x) if n == ZERO => Ok(x),
+            Some(x) => self.done(Val::Plus(n, x)),
+            None => self.done(Val::Lit(n)),
+        }
     }
     pub fn done(&mut self, v: Val) -> Result<T> {
         let v = self.value(v)?;
@@ -214,38 +274,32 @@ impl Values {
 }
 
 impl Arena {
-    // Recognize the paired countdown used by Nat comparisons:
+    fn parts(&self, e: E, tag: Tag) -> Option<[E; 4]> {
+        let n = self.node(e);
+        (n.tag == tag).then(|| n.operands.map(E))
+    }
+    fn is_var(&self, e: E, i: u32) -> bool {
+        self.parts(e, Var).is_some_and(|[x, ..]| x.0 == i)
+    }
+    // Recognize the step of addition: λ _ ih. Succ ih.
+    fn succ_step(&self, step: E) -> bool {
+        self.parts(step, Lam)
+            .and_then(|[_, ih, ..]| self.parts(ih, Lam))
+            .and_then(|[_, body, ..]| self.parts(body, Succ))
+            .is_some_and(|[x, ..]| self.is_var(x, 0))
+    }
+    // Recognize a paired countdown, used by subtraction and comparisons:
     //   λ k ih m. ElimNat M z (λ j _. ih j) m
-    // No unfolding, conversion or inspection of the discarded base.
+    // While both numbers are positive only `ih j` survives, whatever the
+    // base z is. No unfolding or conversion.
     fn paired_step(&self, step: E) -> bool {
-        let parts = |e, tag| {
-            let n = self.node(e);
-            (n.tag == tag).then(|| n.operands.map(E))
-        };
-        let closed = |e| self.node(e).loose_bvars == 0;
-        let var = |e, i| {
-            let n = self.node(e);
-            n.tag == Var && n.operands[0] == i
-        };
-        let domain = |e| {
-            matches!(parts(e, App), Some([f, x, ..]) if closed(f) && var(x, 0))
-        };
-        if let Some([_, ih, ..]) = parts(step, Lam)
-            && let Some([ty, m, ..]) = parts(ih, Lam)
-            && domain(ty)
-            && let Some([dom, body, ..]) = parts(m, Lam)
-            && closed(dom)
-            && let Some([motive, base, next, arg]) = parts(body, ElimNat)
-            && closed(motive) && closed(base) && var(arg, 0)
-            && let Some([pred, inner, ..]) = parts(next, Lam)
-            && closed(pred)
-            && let Some([ty, result, ..]) = parts(inner, Lam)
-            && domain(ty)
-            && let Some([f, x, ..]) = parts(result, App)
-        {
-            return var(f, 3) && var(x, 1);
-        }
-        false
+        let lam = |e| self.parts(e, Lam).map(|[_, body, ..]| body);
+        lam(step).and_then(lam).and_then(lam)
+            .and_then(|body| self.parts(body, ElimNat))
+            .filter(|&[.., arg]| self.is_var(arg, 0))
+            .and_then(|[_, _, next, _]| lam(next).and_then(lam))
+            .and_then(|result| self.parts(result, App))
+            .is_some_and(|[f, x, ..]| self.is_var(f, 3) && self.is_var(x, 1))
     }
 }
 
@@ -339,6 +393,8 @@ impl Checker<'_> {
                     }
                     Some(Frame::Arg(x)) => self.apply_value(v, x, &mut stack)?,
                     Some(Frame::Then(t)) => Force(t),
+                    Some(Frame::Total(t, n, rest)) => self.add_up(t, n, rest, v, &mut stack)?,
+                    Some(Frame::Fast(id, op, xs, i)) => self.fire_fast(id, op, xs, i, v, &mut stack)?,
                     Some(Frame::Elim(tag, xs)) => self.fire(tag, xs, v, &mut stack)?,
                     Some(Frame::Rec(app)) => match self.iota_value(app, v, &mut stack)? {
                         Some(next) => next,
@@ -368,6 +424,12 @@ impl Checker<'_> {
                 let dom = self.delay(a, env)?;
                 Return(self.vm.value(Val::Bind { tag: n.tag, dom, body: b, env })?)
             }
+            Const if let Some(&op) = self.db.fast.get(&a.0)
+                && let Some(xs) = op.take(stack) =>
+            {
+                stack.push(Frame::Fast(a.0, op, xs, 0));
+                self.total(xs[0], stack)?
+            }
             Const => {
                 let entry = self.db.prefix.get(a.0 as usize).ok_or(Error::Unknown(a.0))?;
                 let (params, body) = (entry.params, entry.body);
@@ -384,7 +446,8 @@ impl Checker<'_> {
                 Return(self.vm.value(Val::Atom(n.tag, LevelId(l)))?)
             }
             Nat | Zero => Return(self.vm.value(Val::Atom(n.tag, LevelId(0)))?),
-            NatLit => Return(self.vm.value(Val::Lit(wide(a.0, b.0)))?),
+            NatLit => Return(self.vm.value(Val::Lit(Num::Small(wide(a.0, b.0))))?),
+            NatBig => Return(self.big_value(n)?),
             tag => {
                 let mut xs = PAD;
                 for (x, &i) in xs.iter_mut().zip(&n.operands[..tag.arity()]) {
@@ -401,6 +464,7 @@ impl Checker<'_> {
             Fst | Snd | UnsquashEmpty => xs[0],
             J | ElimSquash => xs[2],
             ElimNat => xs[3],
+            Succ => return Ok(Return(self.vm.value(Val::Plus(ONE, xs[0]))?)),
             _ => return Ok(Return(self.vm.value(Val::Node(tag, xs))?)),
         };
         stack.push(Frame::Elim(tag, xs));
@@ -417,31 +481,46 @@ impl Checker<'_> {
                 stack.push(Frame::Arg(p[1]));
                 return Ok(Force(xs[1]));
             }
-            (ElimNat, Val::Atom(Zero, _) | Val::Lit(0)) => return Ok(Force(xs[1])),
-            (ElimNat, Val::Lit(n)) => {
-                // Subtraction and comparison walk two numbers down together,
-                // calling `ih j` on the second. Skip to the end of the shorter.
-                if let Some(&Frame::Arg(y)) = stack.last()
-                    && let Src::Term(step, _) = self.vm.thunks[xs[2].0 as usize].src
-                    && self.db.paired_step(step)
-                {
-                    let Some(m) = self.vm.known(y) else {
-                        // The step demands it next in any case.
-                        stack.push(Frame::Elim(tag, xs));
-                        stack.push(Frame::Then(xs[3]));
-                        return Ok(Force(y));
-                    };
-                    if let Val::Lit(m) = self.vm.val(m) && m > 0 {
-                        let k = n.min(m);
-                        let rest = self.vm.done(Val::Lit(n - k))?;
-                        stack.pop();
-                        stack.push(Frame::Arg(self.vm.done(Val::Lit(m - k))?));
-                        return self.eliminate(tag, [xs[0], xs[1], xs[2], rest], stack);
+            (ElimNat, _) if let Some((n, rest)) = self.vm.split(v) => {
+                if n == ZERO { return Ok(Force(xs[1])); }
+                if let Src::Term(step, _) = self.vm.thunks[xs[2].0 as usize].src {
+                    // Each step only adds one, so take them all together.
+                    if self.db.succ_step(step) {
+                        // Add up the first number before going on. Otherwise
+                        // doubling a sum over and over walks it every time.
+                        if let Some(x) = rest
+                            && self.vm.known(x).is_none_or(|v| self.vm.split(v).is_some())
+                        {
+                            stack.push(Frame::Elim(tag, xs));
+                            return self.total(xs[3], stack);
+                        }
+                        let base = match rest {
+                            None => xs[1],
+                            Some(x) => self.vm.node(ElimNat, &[xs[0], xs[1], xs[2], x])?,
+                        };
+                        return Ok(Return(self.sum(n, base)?));
+                    }
+                    if let Some(&Frame::Arg(y)) = stack.last() && self.db.paired_step(step) {
+                        let Some(m) = self.vm.known(y) else {
+                            // The step demands it next in any case.
+                            stack.push(Frame::Elim(tag, xs));
+                            stack.push(Frame::Then(xs[3]));
+                            return Ok(Force(y));
+                        };
+                        // Skip to the end of the shorter.
+                        if let Some((m, other)) = self.vm.split(m) && m != ZERO {
+                            let k = if self.compare(n, m)?.is_lt() { n } else { m };
+                            let (n, m) = (self.minus(n, k)?, self.minus(m, k)?);
+                            let (x, y) = (self.vm.joined(n, rest)?, self.vm.joined(m, other)?);
+                            stack.pop();
+                            stack.push(Frame::Arg(y));
+                            return self.eliminate(tag, [xs[0], xs[1], xs[2], x], stack);
+                        }
                     }
                 }
-                self.vm.done(Val::Lit(n - 1))?
+                let n = self.minus(n, ONE)?;
+                self.vm.joined(n, rest)?
             }
-            (ElimNat, Val::Node(Succ, p)) => p[0],
             // Stuck. The target is remembered, so this costs nothing again.
             _ => return Ok(Return(self.vm.value(Val::Node(tag, xs))?)),
         };
@@ -449,6 +528,107 @@ impl Checker<'_> {
         stack.push(Frame::Arg(ih));
         stack.push(Frame::Arg(pred));
         Ok(Force(xs[2]))
+    }
+
+    /// Arithmetic on large numbers pays by size before computing.
+    fn big(&mut self, a: Num, b: Num, product: bool) -> Result<(Vec<u64>, Vec<u64>)> {
+        let (a, b) = (self.vm.words(a), self.vm.words(b));
+        if a.len() + b.len() > MAX_WORDS + 1 { return Err(Error::Overflow); }
+        self.f.charge(if product { a.len() * b.len() } else { a.len() + b.len() })?;
+        Ok((a, b))
+    }
+    fn big_value(&mut self, n: Node) -> Result<V> {
+        self.f.charge(self.db.arguments(n).len())?;
+        let n = self.vm.number(self.db.words(n))?;
+        self.vm.value(Val::Lit(n))
+    }
+    pub(super) fn compare(&mut self, a: Num, b: Num) -> Result<std::cmp::Ordering> {
+        if let (Num::Small(a), Num::Small(b)) = (a, b) { return Ok(a.cmp(&b)); }
+        let (a, b) = self.big(a, b, false)?;
+        Ok(crate::nat::cmp(&a, &b))
+    }
+    fn plus(&mut self, a: Num, b: Num) -> Result<Num> {
+        if let (Num::Small(a), Num::Small(b)) = (a, b) && let Some(n) = a.checked_add(b) {
+            return Ok(Num::Small(n));
+        }
+        let (a, b) = self.big(a, b, false)?;
+        self.vm.number(crate::nat::add(&a, &b))
+    }
+    /// `b` is at most `a`.
+    pub(super) fn minus(&mut self, a: Num, b: Num) -> Result<Num> {
+        if let (Num::Small(a), Num::Small(b)) = (a, b) {
+            return a.checked_sub(b).map(Num::Small).ok_or(Error::InvalidBlock);
+        }
+        let (a, b) = self.big(a, b, false)?;
+        self.vm.number(crate::nat::sub(&a, &b).ok_or(Error::InvalidBlock)?)
+    }
+    pub(super) fn times(&mut self, a: Num, b: Num) -> Result<Num> {
+        if let (Num::Small(a), Num::Small(b)) = (a, b) && let Some(n) = a.checked_mul(b) {
+            return Ok(Num::Small(n));
+        }
+        let (a, b) = self.big(a, b, true)?;
+        self.vm.number(crate::nat::mul(&a, &b))
+    }
+    /// `b` isn't 0.
+    pub(super) fn divide(&mut self, a: Num, b: Num) -> Result<(Num, Num)> {
+        if let (Num::Small(a), Num::Small(b)) = (a, b) && b != 0 {
+            return Ok((Num::Small(a / b), Num::Small(a % b)));
+        }
+        let (a, b) = self.big(a, b, true)?;
+        // Long division goes bit by bit, unless the divisor is one word.
+        if b.len() > 1 { self.f.charge(64 * a.len() * b.len())?; }
+        let (q, r) = crate::nat::divide(&a, &b).ok_or(Error::InvalidBlock)?;
+        Ok((self.vm.number(q)?, self.vm.number(r)?))
+    }
+    /// `n + x` without looking into `x`.
+    fn sum(&mut self, n: Num, x: T) -> Result<V> {
+        let v = match self.vm.known(x).and_then(|v| self.vm.split(v)) {
+            Some((m, None)) => Val::Lit(self.plus(n, m)?),
+            Some((m, Some(x))) => Val::Plus(self.plus(n, m)?, x),
+            None => Val::Plus(n, x),
+        };
+        self.vm.value(v)
+    }
+
+    /// Demand all of a number, not only its first successor.
+    fn total(&mut self, x: T, stack: &mut Vec<Frame>) -> Result<State> {
+        stack.push(Frame::Total(x, ZERO, x));
+        Ok(Force(x))
+    }
+    fn add_up(&mut self, x: T, n: Num, rest: T, v: V, stack: &mut Vec<Frame>) -> Result<State> {
+        let sum = match self.vm.split(v) {
+            Some((m, Some(rest))) => {
+                stack.push(Frame::Total(x, self.plus(n, m)?, rest));
+                return Ok(Force(rest));
+            }
+            _ if n == ZERO => return Ok(Return(v)),
+            Some((m, None)) => Val::Lit(self.plus(n, m)?),
+            None => Val::Plus(n, rest),
+        };
+        // Remember the answer, so that no sum is walked twice.
+        let v = self.vm.value(sum)?;
+        self.vm.thunks[x.0 as usize].val = Some(v);
+        Ok(Return(v))
+    }
+    fn fire_fast(&mut self, id: u32, op: Op, xs: [T; 2], i: usize, v: V, stack: &mut Vec<Frame>) -> Result<State> {
+        let known = |c: &Self, x: T| c.vm.known(x).and_then(|v| c.vm.split(v)).map(|p| p.0);
+        match self.vm.split(v) {
+            // The definition decides these at once. It may ignore the rest.
+            Some((ZERO, None)) => {}
+            Some((_, None)) if i + 1 < op.arity() => {
+                stack.push(Frame::Fast(id, op, xs, i + 1));
+                return self.total(xs[i + 1], stack);
+            }
+            Some((n, None)) => {
+                let first = known(self, xs[0]).ok_or(Error::InvalidBlock)?;
+                return self.compute(id, op, first, n, stack);
+            }
+            _ => {}
+        }
+        // Otherwise unfold the definition as usual.
+        stack.extend(xs[..op.arity()].iter().rev().map(|&x| Frame::Arg(x)));
+        let body = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
+        Ok(Term(body, self.vm.root(0)))
     }
 
     fn apply_value(&mut self, f: V, x: T, stack: &mut Vec<Frame>) -> Result<State> {
@@ -599,6 +779,7 @@ impl Checker<'_> {
                 Src::Node(tag, xs) => self.spell_node(tag, xs)?,
                 Src::Done => match val.map(|v| self.vm.val(v)) {
                     Some(Val::Lit(n)) => self.vm.key(Key::Lit(n))?,
+                    Some(Val::Plus(n, x)) => { let x = self.spell(x)?; self.vm.key(Key::Plus(n, x))? }
                     Some(Val::Atom(tag, l)) => self.vm.key(Key::Atom(tag, l.0))?,
                     Some(Val::Const(id, ls)) => self.vm.key(Key::Const(id, ls))?,
                     Some(Val::Node(tag, xs)) => self.spell_node(tag, xs)?,
@@ -639,7 +820,8 @@ impl Checker<'_> {
         }
         let key = match n.tag {
             Var => Key::Bound(a),
-            NatLit => Key::Lit(wide(a, b)),
+            NatLit => Key::Lit(Num::Small(wide(a, b))),
+            NatBig => Key::Lit(self.vm.number(self.db.words(n))?),
             Const => {
                 let args = self.db.arguments(n).to_vec();
                 Key::Const(a, if args.is_empty() { 0 } else { self.list_in(args, ls)? })
@@ -717,7 +899,17 @@ impl Checker<'_> {
                 self.db.make(tag, &[])
             }
             Val::Atom(tag, l) => self.db.at_level(tag, l),
-            Val::Lit(n) => self.db.literal(n),
+            Val::Lit(n) => self.db.number(&self.vm.words(n)),
+            // Show one successor, and keep the rest as a sum.
+            Val::Plus(n, x) => {
+                let x = self.quote_thunk(x, memo)?;
+                let n = self.minus(n, ONE)?;
+                let x = if n == ZERO { x } else {
+                    let n = self.db.number(&self.vm.words(n))?;
+                    self.db.sum(n, x)?
+                };
+                self.db.make(Succ, &[x])
+            }
             Val::Node(tag, xs) => self.quote_node(tag, xs, memo),
         }
     }

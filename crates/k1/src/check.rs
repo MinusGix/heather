@@ -8,6 +8,7 @@ fn same_atom(a: &Expr, b: &Expr) -> bool {
             (Nat, Nat) | (Zero, Zero) => true,
             (Var(i), Var(j)) => i == j,
             (NatLit(i), NatLit(j)) => i == j,
+            (NatBig(i), NatBig(j)) => i == j,
             (Const(i, l), Const(j, r)) => i == j && l.is_empty() && r.is_empty(),
             _ => false,
         }
@@ -194,6 +195,9 @@ impl Checker<'_> {
             }
             Nat => sort(L::zero()),
             Zero | NatLit(_) => nat(),
+            // Each number has one spelling.
+            NatBig(n) if n.len() > 1 && n.last() != Some(&0) => nat(),
+            NatBig(_) => return Err(Error::Expected("a number of at least 2^64")),
             Succ(x) => {
                 self.check(x, &nat())?;
                 nat()
@@ -328,9 +332,10 @@ impl Checker<'_> {
             let y = self.whnf(&right)?;
             (left, right) = match (&*x, &*y) {
                 (Succ(a), Succ(b)) => (a.clone(), b.clone()),
-                (Succ(a), NatLit(n)) | (NatLit(n), Succ(a)) if *n > 0 => {
-                    (a.clone(), NatLit(n - 1).expr())
-                }
+                (Succ(a), n) | (n, Succ(a)) => match n.pred() {
+                    Some(n) => (a.clone(), n),
+                    None => break (x, y),
+                },
                 _ => break (x, y),
             };
         };
@@ -384,6 +389,7 @@ impl Checker<'_> {
             }
             (Nat, Nat) | (Zero, Zero) | (Zero, NatLit(0)) | (NatLit(0), Zero) => true,
             (NatLit(i), NatLit(j)) => i == j,
+            (NatBig(i), NatBig(j)) => i == j,
             (ElimNat(m, b, s, t), ElimNat(n, c, r, u)) => {
                 self.same_family(m, n)?
                     && self.term(b, c)?

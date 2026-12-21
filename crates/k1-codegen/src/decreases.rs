@@ -157,6 +157,7 @@ impl Step {
         Ok(Box::new(match &**term {
             Zero => Ir::Nat(0),
             NatLit(n) => Ir::Nat(*n),
+            NatBig(_) => return Err(Error::Unsupported("number of 2^64 or more")),
             Succ(x) => Ir::Succ(self.lower(x, ctx, depth, smaller, &[], fuel)?),
             Var(_) if let Some(Data(i)) = binding(ctx, term) => Ir::Local(depth - 1 - i),
             App(..) if matches!(binding(ctx, head), Some(Callback)) && inputs.len() == self.arity + 1 => {

@@ -96,8 +96,10 @@ impl Checker<'_> {
             (ElimNat(m, b, s, _), t) => {
                 let pred = match t {
                     Succ(x) => x.clone(),
-                    NatLit(n) => NatLit(n - 1).expr(),
-                    _ => return Ok(None),
+                    _ => match t.pred() {
+                        Some(x) => x,
+                        None => return Ok(None),
+                    },
                 };
                 s.app(pred.clone())
                     .app(ElimNat(m.clone(), b.clone(), s.clone(), pred).expr())

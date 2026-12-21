@@ -145,7 +145,11 @@ impl Elab<'_, '_> {
             match self.a.get(t) {
                 S::Succ(x) => t = x,
                 S::Zero => return Some(n.to_string()),
-                S::Lit(k) => return Some((n + k).to_string()),
+                k @ (S::Lit(_) | S::Big(_)) => {
+                    use k1_arena::nat;
+                    let n = if n == 0 { vec![] } else { vec![n] };
+                    return Some(nat::decimal(&nat::add(&n, &self.a.words(k)?)));
+                }
                 _ if n > 0 => return None,
                 _ => {
                     let text = self.format_local(t, self.ctx.len());
@@ -373,7 +377,7 @@ impl Elab<'_, '_> {
                 }
                 S::Nat => "Nat".into(),
                 S::Zero => "0".into(),
-                S::Lit(n) => n.to_string(),
+                n @ (S::Lit(_) | S::Big(_)) => k1_arena::nat::decimal(&el.a.words(n).unwrap()),
                 S::Succ(x) => format!("Succ({})", render(el, x, base_ctx_len, binders, 0, budget)),
                 S::Sort(_) => "Sort".into(),
                 S::Unit(_) => "Unit".into(),

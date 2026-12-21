@@ -120,23 +120,25 @@ fn ensure(ok: bool, error: &'static str) -> Result<()> {
     if ok { Ok(()) } else { Err(error.into()) }
 }
 
-fn natural(text: &str) -> Result<u64> {
+/// A number written in decimal, or with a 0x, 0o or 0b prefix.
+fn literal(text: &str) -> Result<Vec<u64>> {
     let (base, digits) = match text.as_bytes() {
         [b'0', b'x' | b'X', ..] => (16, &text[2..]),
         [b'0', b'b' | b'B', ..] => (2, &text[2..]),
         [b'0', b'o' | b'O', ..] => (8, &text[2..]),
         _ => (10, text),
     };
-    let clean;
-    let digits = if digits.contains('_') {
-        ensure(!digits.split('_').any(str::is_empty), "bad natural")?;
-        clean = digits.replace('_', "");
-        clean.as_str()
-    } else { digits };
-    u64::from_str_radix(digits, base).map_err(|e| match e.kind() {
-        std::num::IntErrorKind::PosOverflow => "Nat literal overflow".into(),
-        _ => "bad natural".into(),
-    })
+    ensure(!digits.split('_').any(str::is_empty), "bad natural")?;
+    ensure(digits.len() <= 20_000, "Nat literal overflow")?;
+    k1_arena::nat::parse(&digits.replace('_', ""), base).ok_or_else(|| "bad natural".into())
+}
+/// The same, where only a machine word makes sense.
+fn natural(text: &str) -> Result<u64> {
+    match literal(text)?[..] {
+        [] => Ok(0),
+        [n] => Ok(n),
+        _ => Err("Nat literal overflow".into()),
+    }
 }
 
 const GAS: u64 = 10_000_000;
@@ -946,7 +948,7 @@ impl<'a> Elab<'a, '_> {
                 let t = self.a.put(Sigma(a, b))?;
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
-            X::Nat(n) => (Lit(natural(self.ast[*n])?), Nat),
+            X::Nat(n) => (self.a.number(literal(self.ast[*n])?)?, Nat),
             X::Unary(s::Unary::Not, a) if let Some((class, method)) = self.module.operator("!") => {
                 return self.linked_call(class, method, [*a], d);
             }

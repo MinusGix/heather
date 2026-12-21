@@ -142,7 +142,8 @@ impl Arena {
                     }
                     _ => vec![],
                 };
-                live.push((E(word(i)?), n, ls));
+                let words = if n.tag == NatBig { self.arguments(n).to_vec() } else { vec![] };
+                live.push((E(word(i)?), n, ls, words));
             }
         }
         Ok(live)
@@ -174,17 +175,16 @@ impl Arena {
         // Live is reverse topological. Only scratch IDs need remapping.
         let len = live.first().map_or(0, |(e, ..)| e.0 as usize - start + 1);
         let mut moved: Vec<Option<E>> = vec![None; len];
-        for (old, mut n, ls) in live.into_iter().rev() {
+        for (old, mut n, ls, words) in live.into_iter().rev() {
             for x in &mut n.operands[..n.tag.arity()] {
                 if *x as usize >= start {
                     *x = moved[*x as usize - start].ok_or(Error::InvalidBlock)?.0;
                 }
             }
-            let args: Vec<_> = ls
-                .iter()
-                .map(|l| Ok(self.intern_level(l)?.0))
-                .collect::<Result<_>>()?;
-            if n.tag != Const && !args.is_empty() {
+            let args: Vec<_> = if n.tag == NatBig { words } else {
+                ls.iter().map(|l| Ok(self.intern_level(l)?.0)).collect::<Result<_>>()?
+            };
+            if !n.tag.listed() && !args.is_empty() {
                 n.operands[0] = args[0];
             }
             moved[old.0 as usize - start] = Some(self.push(n.tag, n.operands, &args)?);
@@ -200,4 +200,4 @@ impl Arena {
         Ok(())
     }
 }
-type Live = (E, Node, Vec<L>);
+type Live = (E, Node, Vec<L>, Vec<u32>);

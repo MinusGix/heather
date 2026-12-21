@@ -108,6 +108,11 @@ impl<'a> Reader<'a> {
             let id = match tag {
                 Var => db.var(r.u32()?)?,
                 NatLit => db.literal(r.u64()?)?,
+                NatBig => {
+                    let words = r.list(Self::u64)?;
+                    if words.len() < 2 { return Err(Error::Wire); }
+                    db.number(&words)?
+                }
                 Const => {
                     let mut id = r.u32()?;
                     if let Some(map) = slots {

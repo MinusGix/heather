@@ -184,7 +184,8 @@ nodes! {
     12 => Empty(l), 13 => ElimEmpty(m,t), 14 => Id(t,a,b), 15 => Refl(t,x), 16 => J(m,b,p),
     17 => SEq(t,a,b), 18 => SRefl(t,x), 19 => SEmpty(l), 20 => ElimSEmpty(m,t),
     21 => Squash(t), 22 => MkSquash(t,x), 23 => ElimSquash(m,b,p), 24 => UnsquashEmpty(t),
-    25 => Nat,26 => Zero,27 => Succ(t), 28 => NatLit(n), 29 => ElimNat(m,b,s,t)
+    25 => Nat,26 => Zero,27 => Succ(t), 28 => NatLit(n), 29 => ElimNat(m,b,s,t),
+    30 => NatBig(n)
 }
 macro_rules! record {
     ($name:ident { $($field:ident),+ }) => {

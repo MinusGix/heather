@@ -1211,7 +1211,7 @@ impl Elab<'_, '_> {
         Ok(match self.a.get(x) {
             Zero | Lit(0) => Some(NatIndex::Zero),
             Succ(k) => Some(NatIndex::Succ(k)),
-            Lit(n) => Some(NatIndex::Succ(self.a.put(Lit(n - 1))?)),
+            n @ (Lit(_) | Big(_)) => Some(NatIndex::Succ(self.a.pred(n)?)),
             _ => None,
         })
     }

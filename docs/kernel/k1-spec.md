@@ -59,7 +59,7 @@ Russell-style, single sort, **no Tarski `El` split**, **no layers/modal operator
   - `SEmpty`, `ElimSEmpty`
   - `Squash`, `MkSquash`, `ElimSquash`, `UnsquashEmpty`
 - **Naturals (built-in for O(1) tags & `NatLit`):**
-  - `Nat`, `Zero`, `Succ(Box<Term>)`, `NatLit(u64)`, `ElimNat(Box<Term> /* motive */, Box<Term> /* base */, Box<Term> /* step */, Box<Term> /* target */)`.
+  - `Nat`, `Zero`, `Succ(Box<Term>)`, `NatLit(u64)`, `NatBig(Vec<u64>)` (at least 2^64, as 64-bit words from the lowest, the last not 0), `ElimNat(Box<Term> /* motive */, Box<Term> /* base */, Box<Term> /* step */, Box<Term> /* target */)`.
 - **Nominal mutual indexed inductives:**
   - `Ind(u32 /* block_id */, u16 /* member_idx */, Vec<LevelExpr>, Vec<Term> /* params+indices */)` — or just `Const(decl_id, levels)` applied via `App`! **Wait: prefer reusing `Const(id, levels)` + `App` spine for `Ind`, `Ctor`, `CoInd`, `Proj`**, so conversion/substitution/pattern-matching/discrimination-trees have **one uniform application head representation**!
   - Dedicated eliminator/intro nodes only where needed for unambiguous typing:

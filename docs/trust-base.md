@@ -46,7 +46,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests | 2,170 lines of Rust | 3,430 lines of Rust |
+| Size, without tests | 2,200 lines of Rust | 4,030 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
 
@@ -136,25 +136,50 @@ what you trust, and every one belongs in this table.
 
 | Shortcut | Stands for | Why we believe it | Status |
 | --- | --- | --- | --- |
-| Numbers stored as 64-bit values | that many successors of zero | also in the small kernel | in use |
-| Counting two numbers down together, for comparisons | the same steps, one at a time | code review and tests | in use |
+| Numbers stored as binary values, of any size | that many successors of zero | the small kernel stores them too, but only adds or takes away 1 | in use |
+| Holding `1000 + x` as "1000 successors, then `x`" | the same successors, one at a time | code review, and tests with unknown `x` | in use |
+| Adding a known number in one go | addition's own steps | the step is matched exactly: it adds one successor and does nothing else | in use |
+| Counting two numbers down together, for subtraction and comparisons | the same steps, one at a time | code review and tests | in use |
+| Fast multiplication, division with remainder, and halving | the Heather definition | [the kernel checks equations](#how-fast-arithmetic-is-checked) for each definition | in use |
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
-| Numbers of any size | that many successors of zero | | planned |
-| Fast arithmetic, such as `+` and `/` | the Heather definition | the kernel checks each against its definition | planned |
 | Words stored as packed bits | the same `BitVec` | the kernel checks each operation bit by bit | planned |
 
 **Rules for adding one:**
 
 1. It makes an existing rule faster. It never adds a new way to prove something.
 2. It is simple. Solvers and search stay outside the kernel and hand it proofs.
-3. It is checked against the definition it replaces. It never guesses what a
-   definition does. Our previous kernel guessed, and in November 2026 that let it
+3. It is checked against the definition it replaces, for every input. Trying a few
+   inputs isn't enough. Our previous kernel did that, and in November 2026 that let it
    accept a
    [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
 4. It goes in this table in the same change, with a test that tries to misuse it.
 5. The small kernel doesn't get it.
+
+### How fast arithmetic is checked
+
+When you define a function, the kernel looks at its shape. If it could be one of the
+three operations, the kernel tests fixed equations on **unknown** numbers, using its
+ordinary rules. For multiplication there are two:
+
+```
+f(0, n)        ==  0
+f(Succ(m), n)  ==  n + f(m, n)
+```
+
+If they hold, `f` is multiplication for every input, and the kernel may multiply
+directly. If not, `f` stays an ordinary function. The name plays no part, and nobody
+has to vouch for it.
+
+What you trust here is that these equations are the right ones, and that the
+[big-number code](../crates/k1-arena/src/nat.rs) is correct. Division multiplies its
+answer back to check it. The equations are in
+[`fast.rs`](../crates/k1-arena/src/fast.rs).
+
+[The tests](../crates/k1-corpus/tests/damage.rs) try definitions that are almost
+right, such as one that goes wrong only after a million. They also break the library's
+definitions at random and compare every answer with the small kernel.
 
 **The cost of rule 5:** proofs that depend on big arithmetic are too slow for the
 small kernel, so they rest on the fast one alone. `heather replay` says which. The

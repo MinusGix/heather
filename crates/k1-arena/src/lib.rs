@@ -4,5 +4,6 @@
 //! construction indexes are transient. Decode checks shape, not typing.
 mod arena;
 pub use arena::*;
+pub mod nat;
 #[cfg(test)]
 mod tests;

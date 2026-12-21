@@ -13,6 +13,9 @@ mod scratch;
 mod value;
 #[path = "judge.rs"]
 mod judge;
+#[path = "fast.rs"]
+mod fast;
+pub(super) use fast::Op;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {
@@ -52,7 +55,7 @@ impl Arena {
         if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
             self.validate_ids(&[b])?;
         }
-        self.transaction_metered(params, fuel, |c| {
+        let id = self.transaction_metered(params, fuel, |c| {
             c.sort_id(ty)?;
             let mut body = None;
             if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
@@ -63,7 +66,9 @@ impl Arena {
             }
             c.db.prefix.push(Entry { params, ty, body });
             Ok(id)
-        })
+        })?;
+        self.recognize(id);
+        Ok(id)
     }
     /// Checked weak-head reduction. Export before releasing scratch nodes.
     pub fn whnf(&mut self, params: u16, e: E, fuel: u64) -> Result<k1::Expr> {

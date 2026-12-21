@@ -96,9 +96,6 @@ impl Arena {
             return None;
         }
         let args: Vec<_> = (0..a).map(|_| row::<1>(&mut bytes)[0]).collect();
-        if args.iter().any(|&x| x >= l) {
-            return None;
-        }
         db.nodes.reserve_exact(n as usize);
         db.hashes.reserve_exact(n as usize);
         for i in 0..n {
@@ -111,11 +108,17 @@ impl Arena {
                 Var if x < u32::MAX => 1,
                 Const if y == db.args.len() as u32 => {
                     ls = args.get(y as usize..y.checked_add(z)? as usize)?;
+                    if ls.iter().any(|&x| x >= l) { return None; }
+                    3
+                }
+                NatBig if x == 0 && y == db.args.len() as u32 && z > 2 => {
+                    ls = args.get(y as usize..y.checked_add(z)? as usize)?;
+                    if ls.last() == Some(&0) { return None; }
                     3
                 }
                 Sort | Unit | Triv | Empty | SEmpty if x < l => 1,
                 NatLit => 2,
-                Var | Const | Sort | Unit | Triv | Empty | SEmpty => return None,
+                Var | Const | NatBig | Sort | Unit | Triv | Empty | SEmpty => return None,
                 _ => tag.arity(),
             };
             if data[used..].iter().any(|&v| v != 0) || data[..tag.arity()].iter().any(|&v| v >= i) {

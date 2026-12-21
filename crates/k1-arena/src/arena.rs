@@ -34,18 +34,23 @@ macro_rules! tags {
 #[rustfmt::skip]
 tags!(Var, Const, Sort, Pi, Lam, App, Sigma, Pair, Fst, Snd, Unit, Triv, Empty,
       ElimEmpty, Id, Refl, J, SEq, SRefl, SEmpty, ElimSEmpty, Squash, MkSquash,
-      ElimSquash, UnsquashEmpty, Nat, Zero, Succ, NatLit, ElimNat);
+      ElimSquash, UnsquashEmpty, Nat, Zero, Succ, NatLit, ElimNat, NatBig);
 use Tag::*;
 
 impl Tag {
     fn arity(self) -> usize {
         match self {
-            Var | Const | Sort | Unit | Triv | Empty | SEmpty | Nat | Zero | NatLit => 0,
+            Var | Const | Sort | Unit | Triv | Empty | SEmpty | Nat | Zero | NatLit | NatBig => 0,
             Fst | Snd | Squash | UnsquashEmpty | Succ => 1,
             Pi | Lam | App | Sigma | Refl | SRefl | MkSquash | ElimEmpty | ElimSEmpty => 2,
             Pair | Id | SEq | J | ElimSquash => 3,
             ElimNat => 4,
         }
+    }
+    /// Whether a slice of `args` belongs to the node: universe arguments, or
+    /// the 32-bit words of a number.
+    fn listed(self) -> bool {
+        matches!(self, Const | NatBig)
     }
     fn binds(self, i: usize) -> u32 {
         u32::from(i == 1 && matches!(self, Pi | Lam | Sigma))
@@ -117,6 +122,8 @@ pub struct Arena {
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
     kinds: HashMap<u32, check::Kind>,
+    // Definitions whose equations were checked. See `fast.rs`.
+    fast: HashMap<u32, check::Op>,
     // A fresh allocation identifies the sole outstanding checkpoint even
     // across arena moves, replacement and regrowth to identical lengths.
     checkpoint: Option<Arc<()>>,
@@ -174,6 +181,42 @@ impl Arena {
     pub fn literal(&mut self, n: u64) -> Result<ExprId> {
         self.push(NatLit, [n as u32, (n >> 32) as u32, 0, 0], &[])
     }
+    /// A literal of any size.
+    pub fn number(&mut self, n: &[u64]) -> Result<ExprId> {
+        match n {
+            [] => self.literal(0),
+            &[n] => self.literal(n),
+            _ if n.last() == Some(&0) => Err(Error::Wire),
+            _ => {
+                let mut words: Vec<_> = n.iter().flat_map(|&w| [w as u32, (w >> 32) as u32]).collect();
+                if words.last() == Some(&0) { words.pop(); }
+                self.push(NatBig, [0; 4], &words)
+            }
+        }
+    }
+    /// `a + b` as the library's addition unfolds.
+    fn sum(&mut self, a: ExprId, b: ExprId) -> Result<ExprId> {
+        let nat = self.make(Nat, &[])?;
+        let motive = self.make(Lam, &[nat, nat])?;
+        let ih = self.var(0)?;
+        let next = self.make(Succ, &[ih])?;
+        let step = self.make(Lam, &[nat, next])?;
+        let step = self.make(Lam, &[nat, step])?;
+        self.make(ElimNat, &[motive, b, step, a])
+    }
+    /// The value of a literal.
+    pub fn number_at(&self, id: ExprId) -> Option<Vec<u64>> {
+        let n = self.view(id)?;
+        match n.tag {
+            Zero => Some(vec![]),
+            NatLit => Some(match wide(n.operands[0], n.operands[1]) { 0 => vec![], n => vec![n] }),
+            NatBig => Some(self.words(n)),
+            _ => None,
+        }
+    }
+    fn words(&self, n: Node) -> Vec<u64> {
+        self.arguments(n).chunks(2).map(|w| wide(w[0], w.get(1).copied().unwrap_or(0))).collect()
+    }
     /// Construct a universe-indexed leaf using an arena-local level.
     pub fn at_level(&mut self, tag: Tag, l: LevelId) -> Result<ExprId> {
         assert!(matches!(tag, Sort | Unit | Triv | Empty | SEmpty));
@@ -221,7 +264,7 @@ impl Arena {
         } else {
             let mut h = DefaultHasher::new();
             tag.hash(&mut h);
-            if tag == Const {
+            if tag.listed() {
                 a[0].hash(&mut h);
                 args.hash(&mut h);
             } else if self.skip_hashes || children.is_empty() {
@@ -240,7 +283,7 @@ impl Arena {
             while let Some(&id) = index.get(&key) {
                 let n = self.node(id);
                 if n.tag == tag
-                    && if tag == Const {
+                    && if tag.listed() {
                         n.operands[0] == a[0] && self.arguments(n) == args
                     } else {
                         n.operands == a
@@ -252,7 +295,7 @@ impl Arena {
             }
         }
         let id = ExprId(growth(self.nodes.len(), 1)?);
-        if tag == Const {
+        if tag.listed() {
             a[1] = growth(self.args.len(), args.len())?;
             a[2] = word(args.len())?;
             self.args.extend_from_slice(args);
@@ -290,7 +333,7 @@ impl Arena {
             if l.tag != r.tag || self.structural_hash(x) != self.structural_hash(y) {
                 return false;
             }
-            if l.tag == Const {
+            if l.tag.listed() {
                 if l.operands[0] != r.operands[0] || self.arguments(l) != self.arguments(r) {
                     return false;
                 }
