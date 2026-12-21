@@ -1,0 +1,83 @@
+import std::order::order;
+import std::core::fintype;
+import std::category::adjunction;
+import std::category::nat_trans;
+
+// Cartesian products of setoids use componentwise comparison.
+fn setoid_pair(X,A: HSetoid) -> HSetoid {
+    MkHSetoid(Pair<X.carrier,A.carrier>,
+        λ p q => And<X.rel(p.fst,q.fst),A.rel(p.snd,q.snd)>,
+        λ p => MkAnd(X.sr(p.fst),A.sr(p.snd)),
+        λ p q h => MkAnd(X.ss(p.fst,q.fst,h.left),A.ss(p.snd,q.snd,h.right)),
+        λ p q r h k => MkAnd(X.st(p.fst,q.fst,r.fst,h.left,k.left),
+            A.st(p.snd,q.snd,r.snd,h.right,k.right)))
+}
+
+fn times_setoid(A: HSetoid) -> Functor(SetoidCat(),SetoidCat()) {
+    MkFunctor(λ X => setoid_pair(X,A),
+        λ X Y f => @MkSMap(setoid_pair(X,A),setoid_pair(Y,A),λ p => MkPair(f.run(p.fst),p.snd),
+            λ p q h => MkAnd(f.respect(p.fst,q.fst,h.left),h.right)),
+        λ X Y f g h p => MkAnd(h(p.fst),A.sr(p.snd)),
+        λ X p => MkAnd(X.sr(p.fst),A.sr(p.snd)),
+        λ X Y Z f g p => MkAnd(Z.sr(g.run(f.run(p.fst))),A.sr(p.snd)))
+}
+
+// Currying and evaluation respect both inputs separately.
+fn setoid_curry(A,X,Y: HSetoid, f: SMap(setoid_pair(X,A),Y)) ->
+    SMap(X,hom_setoid(SetoidCat(),A,Y)) {
+    MkSMap(λ x => @MkSMap(A,Y,λ a => f.run(MkPair(x,a)),
+        λ a b p => f.respect(MkPair(x,a),MkPair(x,b),MkAnd(X.sr(x),p))),
+        λ x y p a => f.respect(MkPair(x,a),MkPair(y,a),MkAnd(p,A.sr(a))))
+}
+
+fn setoid_uncurry(A,X,Y: HSetoid, g: SMap(X,hom_setoid(SetoidCat(),A,Y))) ->
+    SMap(setoid_pair(X,A),Y) {
+    MkSMap(λ p => g.run(p.fst).run(p.snd),
+        λ p q h => Y.st(g.run(p.fst).run(p.snd),g.run(q.fst).run(p.snd),g.run(q.fst).run(q.snd),
+            g.respect(p.fst,q.fst,h.left,p.snd),g.run(q.fst).respect(p.snd,q.snd,h.right)))
+}
+
+fn curry_hom(A: HSetoid) -> HomAdj(SetoidCat(),SetoidCat(),times_setoid(A),hom_from(SetoidCat(),A)) {
+    MkHomAdj(setoid_curry(A),setoid_uncurry(A),
+        λ X Y f g p x a => p(MkPair(x,a)),
+        λ X Y f g p q => p(q.fst,q.snd),
+        λ X Y f p => f.respect(MkPair(p.fst,p.snd),p,MkAnd(X.sr(p.fst),A.sr(p.snd))),
+        λ X Y f x a => Y.sr(f.run(x).run(a)),
+        λ X Z Y u f x a => Y.sr(f.run(MkPair(u.run(x),a))),
+        λ X Y Z f v x a => Z.sr(v.run(f.run(MkPair(x,a)))),
+        λ X Z Y u g p => Y.sr(g.run(u.run(p.fst)).run(p.snd)),
+        λ X Y Z g v p => Z.sr(v.run(g.run(p.fst).run(p.snd))))
+}
+
+theorem curry_adjunction(A: HSetoid):
+    Adjunction(SetoidCat(),SetoidCat(),times_setoid(A),hom_from(SetoidCat(),A)) {
+    hom_to_adj(SetoidCat(),SetoidCat(),times_setoid(A),hom_from(SetoidCat(),A),curry_hom(A))
+}
+
+fn order_category<A>(r: A -> A -> Sort, p: Preorder<A>(r)) -> Category.[0] {
+    preorder_cat(A,r,p.rel_refl,p.rel_trans)
+}
+
+fn nat_category() -> Category.[0] {
+    order_category(Le,nat_linear_order().partial.pre)
+}
+
+fn finite_discrete(n: Nat) -> Category.[0] { discrete(DataFin(n)) }
+
+fn nat_setoid() -> HSetoid {
+    MkHSetoid(Nat, λ x y => x == y, λ x => Refl(),sym<Nat>,trans<Nat>)
+}
+
+theorem nat_sum_resp(x,y,z,t: Nat, h: x == y, k: z == t): add(x,z) == add(y,t) {
+    J(|u: Nat, p: x == u| add(x,z) == add(u,t),
+        J(|v: Nat, q: z == v| add(x,z) == add(x,v),Refl(),k),h)
+}
+theorem nat_sum_right(x: Nat): add(x,0) == x {
+    trans(add(x,0),add(0,x),x,add_comm(x,0),add_left_zero(x))
+}
+
+fn nat_delooping() -> Category.[0] {
+    monoid_cat(nat_setoid(),0,add,nat_sum_resp,add_left_zero,nat_sum_right,add_assoc)
+}
+
+theorem nat_comp_example(): nat_delooping().comp(Triv,Triv,Triv,2,3) == 5 { Refl() }
