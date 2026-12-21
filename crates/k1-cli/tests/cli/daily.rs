@@ -110,15 +110,19 @@ fn offline_gc() {
 #[test]
 fn recursive_format_and_check() {
     let p = Project::new("recursive");
-    let a = p.put("a.hthr", "fn   a -> Nat {1}");
+    let a = p.put("a.hthr", "// first\nfn   a -> Nat {1} // one");
     let b = p.put("sub/b.hthr", "fn  b -> Nat {2}");
     let other = p.put("skip.txt", "bad syntax");
     let root = p.0.to_str().unwrap();
+    let expected = "// first\nfn a → Nat { 1 } // one\nfn b → Nat { 2 }\n";
+    assert_eq!(run(&["fmt", root], true), expected);
+    assert_eq!(run(&["fmt", root, "--quiet"], true), "");
     let errors = run(&["fmt", "--check", root], false);
     assert!(errors.contains(&a) && errors.contains(&b));
     assert_eq!(run(&["fmt", &a, "--quiet", "--check", &b], false), "");
     run(&["fmt", root, "--write"], true);
     run(&["fmt", "--check", root], true);
+    assert_eq!(fs::read_to_string(&a).unwrap() + &fs::read_to_string(&b).unwrap(), expected);
     assert_eq!(fs::read_to_string(other).unwrap(), "bad syntax");
     assert!(run(&["check", root], true).contains("2 declarations in 2 files"));
     assert!(run(&["check", &a, "--wire-out", &a, &b], false).contains("one input"));

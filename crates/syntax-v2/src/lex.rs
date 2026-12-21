@@ -179,6 +179,7 @@ pub fn lex(source: &str) -> Vec<Token> {
             '+' if take(&mut chars, '+') => Concat,
             '≈' => Approx, '⟨' => LAngle, '⟩' => RAngle,
             '←' => LeftArrow, '∃' => Exists, '¬' => Not, '⊢' => Turnstile, '∥' => Squash,
+            '⊥' => Ident,
             '→' => Arrow, '↔' => Iff, '∨' => Or, '∧' => And,
             '≠' => Ne, '≤' => Le, '≥' => Ge,
             '(' => LParen, ')' => RParen, '{' => LBrace, '}' => RBrace,

@@ -18,6 +18,8 @@ improvements. Before chasing more special cases, exercise a real caller
 and consider the shared rule. At handoff, record evidence, remaining
 limitations and the next useful step. Minus owns priority changes.
 
+For Heather source conventions and formatting, see the [style guide](docs/style-guide.md).
+
 For K1, start with the [CLI](crates/k1-cli/README.md) and
 [proof guide](docs/proof-guide.md). Run `scripts/test` for the workspace,
 including the promoted libraries. The tag `legacy-final-2026-12` preserves
