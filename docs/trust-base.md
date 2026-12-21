@@ -46,7 +46,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests | 2,240 lines of Rust | 4,220 lines of Rust |
+| Size, without tests | 2,240 lines of Rust | 4,915 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
 
@@ -145,7 +145,7 @@ what you trust, and every one belongs in this table.
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
 | Comparing the arguments of two calls before unfolding them | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function; a "no" decides nothing; tests where each argument or universe differs | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
-| Words stored as packed bits | the same `BitVec` | the kernel checks each operation bit by bit | planned |
+| Words stored as packed bits | the same `BitVec`, bit by bit | the kernel checks equations for each operation, as for arithmetic; code review and tests for packing and opening | in use |
 
 **Rules for adding one:**
 
@@ -161,7 +161,7 @@ what you trust, and every one belongs in this table.
 ### How fast arithmetic is checked
 
 When you define a function, the kernel looks at its shape. If it could be one of the
-three operations, the kernel tests fixed equations on **unknown** numbers, using its
+operations it knows, the kernel tests fixed equations on **unknown** numbers, using its
 ordinary rules. For multiplication there are two:
 
 ```
@@ -177,6 +177,20 @@ What you trust here is that these equations are the right ones, and that the
 [big-number code](../crates/k1-arena/src/nat.rs) is correct. Division multiplies its
 answer back to check it. The equations are in
 [`fast.rs`](../crates/k1-arena/src/fast.rs).
+
+**Machine words** work the same way. Each equation says what an operation does to the
+first bit, and that it does the same to the rest. For `xor`-like operations:
+
+```
+f(g, BCons(k, a, x), BCons(k, b, y))  ==  BCons(k, g(a, b), f(g, x, y))
+```
+
+There are eight kinds: to and from a number, reading a bit, combining two words bit by
+bit, changing each bit, adding with a carry, and moving up or down by one. Subtraction
+is adding with a different carry rule. The kernel reads the rule for one bit off the
+definition, has the equations confirm it, and loops over the bits. So what you trust is
+those loops and equations, in [`words.rs`](../crates/k1-arena/src/words.rs), and not
+separate code for each instruction.
 
 [The tests](../crates/k1-corpus/tests/damage.rs) try definitions that are almost
 right, such as one that goes wrong only after a million. They also break the library's

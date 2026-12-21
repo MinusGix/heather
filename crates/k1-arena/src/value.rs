@@ -5,6 +5,7 @@
 //! transaction and are dropped together. Only a head and
 //! the target of a saturated eliminator are ever demanded.
 use super::*;
+use words::{Want, Word, WordOp};
 
 /// A term whose outermost shape is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,6 +40,8 @@ pub(super) enum Val {
     Plus(Num, T),
     /// Every other former, including eliminators stuck on their target.
     Node(Tag, [T; 4]),
+    /// A machine word with every bit known.
+    Word(Word),
 }
 
 /// How to compute a thunk. Kept after evaluation for writing terms back.
@@ -71,6 +74,7 @@ enum Key {
     Const(u32, Ls),
     Lit(Num),
     Plus(Num, u32),
+    Word(Word),
     Bound(u32),
     Only(T),
 }
@@ -94,7 +98,10 @@ pub(super) enum Frame {
     /// found so far is in front of the second.
     Total(T, Num, T),
     /// A fast operation waiting for one of its arguments.
-    Fast(u32, Op, [T; 2], usize),
+    Fast(u32, Op, [T; 4], u8),
+    /// Working out all of `word`, having reached its tail `at`, or the lowest
+    /// bit of that.
+    Whole { family: u32, word: T, at: T, bit: bool },
 }
 pub(super) enum State {
     Term(E, N),
@@ -139,6 +146,9 @@ pub(super) struct Values {
     big_words: usize,
     /// The parts a fast operation builds its answers from.
     pub parts: HashMap<u32, (V, [T; 2])>,
+    /// Words with a bit that isn't known, and what gates give for each pair.
+    pub partial: HashSet<T>,
+    pub gates: HashMap<T, [T; 4]>,
     keys: HashMap<Key, u32>,
     spelled: HashMap<(E, Ls), u32>,
     /// Induction hypotheses and corecursive observations as terms over the
@@ -189,7 +199,7 @@ impl Values {
         let next = word(self.keys.len() + 1)?;
         Ok(*self.keys.entry(k).or_insert(next))
     }
-    fn number(&mut self, n: Vec<u64>) -> Result<Num> {
+    pub fn number(&mut self, n: Vec<u64>) -> Result<Num> {
         match n[..] {
             [] => return Ok(ZERO),
             [n] => return Ok(Num::Small(n)),
@@ -204,7 +214,7 @@ impl Values {
         self.big.push(n);
         Ok(Num::Big(i))
     }
-    fn words(&self, n: Num) -> Vec<u64> {
+    pub fn words(&self, n: Num) -> Vec<u64> {
         match n {
             ZERO => vec![],
             Num::Small(n) => vec![n],
@@ -230,8 +240,12 @@ impl Values {
     }
     pub fn done(&mut self, v: Val) -> Result<T> {
         let v = self.value(v)?;
-        self.thunk(Src::Done, Some(v))
+        self.settled(v)
     }
+    /// A value as a delayed term.
+    pub fn settled(&mut self, v: V) -> Result<T> { self.thunk(Src::Done, Some(v)) }
+    /// Swap in an equal value.
+    pub fn replace(&mut self, t: T, v: V) { self.thunks[t.0 as usize].val = Some(v); }
     pub fn known(&self, t: T) -> Option<V> { self.thunks[t.0 as usize].val }
     /// Record a value found through an unfolded copy.
     pub fn settle(&mut self, t: T, v: V) { self.thunks[t.0 as usize].val.get_or_insert(v); }
@@ -373,7 +387,7 @@ impl Checker<'_> {
     pub(super) fn force(&mut self, t: T) -> Result<V> {
         match self.vm.known(t) {
             Some(v) => Ok(v),
-            None => self.run(Force(t)),
+            None => self.run(Force(t), vec![]),
         }
     }
 
@@ -429,8 +443,7 @@ impl Checker<'_> {
         Ok(Some(u))
     }
 
-    fn run(&mut self, mut state: State) -> Result<V> {
-        let mut stack: Vec<Frame> = vec![];
+    pub(super) fn run(&mut self, mut state: State, mut stack: Vec<Frame>) -> Result<V> {
         loop {
             self.f.tick()?;
             if stack.len() > MAX_FRAMES { return Err(Error::Depth); }
@@ -463,6 +476,7 @@ impl Checker<'_> {
                     Some(Frame::Then(t)) => Force(t),
                     Some(Frame::Total(t, n, rest)) => self.add_up(t, n, rest, v, &mut stack)?,
                     Some(Frame::Fast(id, op, xs, i)) => self.fire_fast(id, op, xs, i, v, &mut stack)?,
+                    Some(frame @ Frame::Whole { .. }) => self.walk(frame, v, &mut stack)?,
                     Some(Frame::Elim(tag, xs)) => self.fire(tag, xs, v, &mut stack)?,
                     Some(Frame::Rec(app)) => match self.iota_value(app, v, &mut stack)? {
                         Some(next) => next,
@@ -495,8 +509,7 @@ impl Checker<'_> {
             Const if let Some(&op) = self.db.fast.get(&a.0)
                 && let Some(xs) = op.take(stack) =>
             {
-                stack.push(Frame::Fast(a.0, op, xs, 0));
-                self.total(xs[0], stack)?
+                self.fast_step(a.0, op, xs, 0, stack)?
             }
             Const => {
                 let entry = self.db.prefix.get(a.0 as usize).ok_or(Error::Unknown(a.0))?;
@@ -678,23 +691,56 @@ impl Checker<'_> {
         self.vm.thunks[x.0 as usize].val = Some(v);
         Ok(Return(v))
     }
-    fn fire_fast(&mut self, id: u32, op: Op, xs: [T; 2], i: usize, v: V, stack: &mut Vec<Frame>) -> Result<State> {
-        let known = |c: &Self, x: T| c.vm.known(x).and_then(|v| c.vm.split(v)).map(|p| p.0);
+    /// Work out the next argument of a fast operation, or finish.
+    fn fast_step(&mut self, id: u32, op: Op, xs: [T; 4], i: u8, stack: &mut Vec<Frame>) -> Result<State> {
+        let next = match (op.wants().get(usize::from(i)), op) {
+            (Some(&(at, Want::Number)), _) => { stack.push(Frame::Fast(id, op, xs, i)); return self.total(xs[at], stack) }
+            (Some(&(at, Want::Word)), Op::Word(family, _)) => {
+                stack.push(Frame::Fast(id, op, xs, i));
+                return Ok(self.whole(xs[at], family, stack));
+            }
+            (Some(&(at, _)), _) => Some(xs[at]),
+            (None, Op::Word(family, WordOp::Zip)) => self.next_case(family, xs)?,
+            (None, _) => None,
+        };
+        if let Some(t) = next {
+            stack.push(Frame::Fast(id, op, xs, i));
+            return Ok(Force(t));
+        }
+        self.finish_fast(id, op, xs, stack)
+    }
+    fn finish_fast(&mut self, id: u32, op: Op, xs: [T; 4], stack: &mut Vec<Frame>) -> Result<State> {
+        if let Op::Word(family, op) = op {
+            return Ok(match self.compute_word(family, op, xs)? {
+                Some(v) => Return(v),
+                None => self.unfold_fast(id, op.arity(), xs, stack)?,
+            });
+        }
+        let known = |x: T| self.vm.known(x).and_then(|v| self.vm.split(v)).map(|p| p.0).ok_or(Error::InvalidBlock);
+        let (a, b) = (known(xs[0])?, known(xs[op.arity() - 1])?);
+        self.compute(id, op, a, b, stack)
+    }
+    fn fire_fast(&mut self, id: u32, op: Op, xs: [T; 4], i: u8, v: V, stack: &mut Vec<Frame>) -> Result<State> {
+        let Some(&(_, want)) = op.wants().get(usize::from(i)) else {
+            // A case of a gate. `compute_word` checks that it's known.
+            return self.fast_step(id, op, xs, i, stack);
+        };
+        if let Op::Word(family, word) = op {
+            if !self.has(want, family, v) { return self.unfold_fast(id, op.arity(), xs, stack); }
+            // The definition ignores the rest when there are no bits.
+            if i == 0 && self.no_bits(v) { return self.finish_fast(id, Op::Word(family, word), xs, stack); }
+            return self.fast_step(id, op, xs, i + 1, stack);
+        }
         match self.vm.split(v) {
             // The definition decides these at once. It may ignore the rest.
-            Some((ZERO, None)) => {}
-            Some((_, None)) if i + 1 < op.arity() => {
-                stack.push(Frame::Fast(id, op, xs, i + 1));
-                return self.total(xs[i + 1], stack);
-            }
-            Some((n, None)) => {
-                let first = known(self, xs[0]).ok_or(Error::InvalidBlock)?;
-                return self.compute(id, op, first, n, stack);
-            }
-            _ => {}
+            Some((ZERO, None)) => self.unfold_fast(id, op.arity(), xs, stack),
+            Some((_, None)) => self.fast_step(id, op, xs, i + 1, stack),
+            _ => self.unfold_fast(id, op.arity(), xs, stack),
         }
-        // Otherwise unfold the definition as usual.
-        stack.extend(xs[..op.arity()].iter().rev().map(|&x| Frame::Arg(x)));
+    }
+    /// Unfold the definition as usual.
+    fn unfold_fast(&mut self, id: u32, arity: usize, xs: [T; 4], stack: &mut Vec<Frame>) -> Result<State> {
+        stack.extend(xs[..arity].iter().rev().map(|&x| Frame::Arg(x)));
         let body = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
         Ok(Term(body, self.vm.root(0)))
     }
@@ -719,6 +765,7 @@ impl Checker<'_> {
     }
 
     fn iota_value(&mut self, elim: V, target: V, stack: &mut Vec<Frame>) -> Result<Option<State>> {
+        let target = self.open(target)?;
         let head = match self.vm.val(target) {
             Val::App { head, .. } => head,
             _ => target,
@@ -848,6 +895,7 @@ impl Checker<'_> {
                 Src::Done => match val.map(|v| self.vm.val(v)) {
                     Some(Val::Lit(n)) => self.vm.key(Key::Lit(n))?,
                     Some(Val::Plus(n, x)) => { let x = self.spell(x)?; self.vm.key(Key::Plus(n, x))? }
+                    Some(Val::Word(w)) => self.vm.key(Key::Word(w))?,
                     Some(Val::Atom(tag, l)) => self.vm.key(Key::Atom(tag, l.0))?,
                     Some(Val::Const(id, ls)) => self.vm.key(Key::Const(id, ls))?,
                     Some(Val::Node(tag, xs)) => self.spell_node(tag, xs)?,
@@ -979,6 +1027,7 @@ impl Checker<'_> {
                 self.db.make(Succ, &[x])
             }
             Val::Node(tag, xs) => self.quote_node(tag, xs, memo),
+            Val::Word(w) => self.quote_word(w),
         }
     }
     /// Replace the variables of `e` at or above `cut` by their entries.

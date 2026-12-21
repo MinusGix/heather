@@ -1,8 +1,8 @@
 # The fast kernel: same rules, much faster
 
-Status: **approved 2026-12-21. Steps 1 to 6 of §11 are built.** Packed words are not. "Today" below means
-`a1815456e`, before any of it. Step 4 differs from the approved plan:
-[what changed](#what-changed-while-building-it).
+Status: **approved 2026-12-21. All seven steps of §11 are built.** "Today" below means
+`a1815456e`, before any of it. Steps 4 and 7 differ from the approved plan:
+[numbers](#what-changed-while-building-it), [words](#what-changed-for-words).
 
 ## 1. The design in brief
 
@@ -206,6 +206,25 @@ A word that is unknown is never opened, even if its width is known. The rules do
 allow it: `BCons(head(x), tail(x)) == x` is a theorem, not something that holds by
 computation.
 
+### What changed for words
+
+- **Nothing names an operation**, as for numbers. A type counts as a word type if it's a
+  chain of two-valued bits indexed by its length, whatever it's called.
+- **The kernel has no gates and no adder.** It reads a table off the definition: what
+  comes out for each combination of bits, and the next carry. Equations confirm the
+  table. Adding and subtracting are the same code with different tables.
+- **Shifts by one** are checked with two unknown words, one a bit longer than the other.
+  The rest of the shifted word is read off the definition and confirmed.
+- **When written down**, a word is its first bit and `ofNat` of the rest. A result has
+  to show its constructor.
+- **All bits of a word are worked out together.** This is the one place where the kernel
+  may do work the definition would skip: asking for one bit of `x + y` works out both
+  words. The answer can't change, but a proof could reach its limit if an unused bit is
+  very expensive. The rest of the rule holds. An empty word never looks at the other
+  arguments, and `f` in `zip_with(f, x, y)` runs only on pairs of bits that occur.
+- **Words over 16,384 bits** aren't packed, because opening one bit by bit copies it
+  each time.
+
 ## 6. The evaluator
 
 Today a function call copies the body with the argument written into it. The new
@@ -320,7 +339,7 @@ Each step lands separately, and the library must still check after each one.
 | 4. **Done.** Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
 | 5. **Done.** The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
 | 6. **Done.** Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` passes without it, on the old kernel too, when `heather check` shares repeated terms |
-| 7. Packed words | 1,000 mixing rounds check in the real kernel |
+| 7. **Done.** Packed words | 1,000 mixing rounds check in the real kernel |
 
 Steps 5 and 6 can run alongside 4. Porting Rattle's *definitions* can start any time.
 Running them needs step 4, and long runs need step 7.
@@ -344,8 +363,9 @@ Running them needs step 4, and long runs need step 7.
 | Native operations | equations checked by the kernel |
 | Opening and packing words | equations checked by the kernel, plus tests |
 
-The fast kernel was 3,064 lines before this and 3,430 after step 3. It is about 4,220 after step 6. I'd set a **ceiling of 5,000** and stop to
-rethink if we pass it. The old kernel's shortcuts alone were about 5,600.
+The fast kernel was 3,064 lines before this and 3,430 after step 3. It was about 4,220 after step 6 and is 4,915 after
+step 7. I'd set a **ceiling of 5,000** and stop to rethink if we pass it, so nothing
+more of any size fits without that conversation. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
 gives the native answer on every literal. The rules it uses are already in
@@ -448,6 +468,24 @@ Results from step 6, over all of `std`:
 `BitVec(mul(5000, n))` and `BitVec(mul(4000 + 1000, n))` are now the same type to the
 elaborator, which used to run out of depth. The proofs generated for `std` didn't change.
 When two such calls really do differ, the answer can still be "ran out", not "no".
+
+Results from step 7:
+
+| | Result |
+| --- | --- |
+| 1,000 mixing rounds on 64 bits | accepted, and refused with one bit of the answer wrong |
+| Steps for that proof | under 0.4 million, about what one third of a round cost before |
+| 20,000 rounds | accepted, in about 0.2 s more than 1,000 |
+| 1,000 rounds of xorshift, which also shifts right | accepted |
+| 100 rounds on 512 bits | accepted |
+| Every operation on every word up to 3 bits, against `k1` | same answers |
+| Words up to 512 bits, against separate code in the tests | same answers |
+| 1,500 broken definitions, against `k1` | same answers, including 138 that stay fast and compute something else |
+| Library roots, and the proofs generated for `std` | all 28 pass, and the proofs didn't change |
+| Time to check `std` | unchanged |
+
+Written out bit by bit, a word of about 160 bits is still too deeply nested to check.
+Write long words as numbers.
 
 Two things the design had missed:
 

@@ -17,7 +17,9 @@ mod judge;
 mod calls;
 #[path = "fast.rs"]
 mod fast;
-pub(super) use fast::Op;
+#[path = "words.rs"]
+mod words;
+pub(super) use {fast::Op, words::WordType};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {

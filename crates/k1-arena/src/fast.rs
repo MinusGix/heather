@@ -1,4 +1,4 @@
-//! Fast multiplication and division. A definition gets a shortcut only after
+//! Fast operations, here multiplication and division. A definition gets a shortcut only after
 //! the fixed equations below hold for it by ordinary conversion, on unknowns.
 //! Each shortcut then stands for a derivation that uses those equations once
 //! per step, by induction on a known number. It adds no rule.
@@ -9,6 +9,7 @@
 //! their steps together.
 use super::*;
 use value::{Frame, Num, State, T, V, Val, ZERO};
+use words::{Want, WordOp};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::arena) enum Op {
@@ -18,31 +19,47 @@ pub(in crate::arena) enum Op {
     DivMod,
     /// `digit n` packs half of `n`, rounded down, and whether `n` is odd.
     Digit,
+    /// An operation on this word type. See `words.rs`.
+    Word(u32, WordOp),
 }
 /// What trying a definition may cost. It isn't charged to the declaration.
 const BUDGET: u64 = 100_000;
 
 impl Op {
     pub fn arity(self) -> usize {
-        if self == Op::Digit { 1 } else { 2 }
+        match self {
+            Op::Digit => 1,
+            Op::Mul | Op::DivMod => 2,
+            Op::Word(_, op) => op.arity(),
+        }
+    }
+    /// The arguments to work out, in order.
+    pub(super) fn wants(self) -> &'static [(usize, Want)] {
+        match self {
+            Op::Digit => &[(0, Want::Number)],
+            Op::Mul | Op::DivMod => &[(0, Want::Number), (1, Want::Number)],
+            Op::Word(_, op) => op.wants(),
+        }
     }
     /// Take this operation's arguments, if they are all there.
-    pub(super) fn take(self, stack: &mut Vec<Frame>) -> Option<[T; 2]> {
+    pub(super) fn take(self, stack: &mut Vec<Frame>) -> Option<[T; 4]> {
         let n = self.arity();
-        let mut xs = [None; 2];
-        for (x, frame) in xs.iter_mut().zip(stack.iter().rev().take(n)) {
-            if let &Frame::Arg(t) = frame { *x = Some(t); }
+        let &Frame::Arg(first) = stack.last()? else { return None };
+        let mut xs = [first; 4];
+        for (i, x) in xs.iter_mut().enumerate().take(n).skip(1) {
+            let &Frame::Arg(t) = stack.get(stack.len().checked_sub(i + 1)?)? else { return None };
+            *x = t;
         }
-        let first = xs[0]?;
-        let second = if n == 1 { first } else { xs[1]? };
         stack.truncate(stack.len() - n);
-        Some([first, second])
+        Some(xs)
     }
 }
 
 impl Arena {
-    /// Whether this definition has a shortcut.
-    pub fn shortcut(&self, id: u32) -> bool { self.fast.contains_key(&id) }
+    /// Whether this definition has a shortcut on numbers.
+    pub fn shortcut(&self, id: u32) -> bool { self.fast.get(&id).is_some_and(|op| !matches!(op, Op::Word(..))) }
+    /// Whether this definition has a shortcut on machine words.
+    pub fn word_shortcut(&self, id: u32) -> bool { matches!(self.fast.get(&id), Some(Op::Word(..))) }
     /// The operation a definition could be: a recursion on its first number.
     fn candidate(&self, id: u32) -> Option<Op> {
         let entry = &self.prefix[id as usize];
@@ -70,16 +87,18 @@ impl Arena {
             && self.transaction(0, BUDGET, |c| c.justify(id, op)).is_ok()
         {
             self.fast.insert(id, op);
+            return;
         }
+        self.recognize_word(id, BUDGET);
     }
 }
 
 impl Checker<'_> {
-    fn call(&mut self, f: E, xs: &[E]) -> Result<E> {
+    pub(super) fn call(&mut self, f: E, xs: &[E]) -> Result<E> {
         xs.iter().try_fold(f, |f, &x| self.db.make(App, &[f, x]))
     }
     /// Both sides have the same type and are equal by conversion.
-    fn agree(&mut self, a: E, b: E) -> Result<()> {
+    pub(super) fn agree(&mut self, a: E, b: E) -> Result<()> {
         let ty = self.infer_value(a)?;
         self.check_value(b, ty)?;
         let (x, y) = (self.delay(a, self.vm.env())?, self.delay(b, self.vm.env())?);
@@ -104,7 +123,7 @@ impl Checker<'_> {
         let f = self.db.constant(id, &[])?;
         let nat = self.db.make(Nat, &[])?;
         let zero = self.db.make(Zero, &[])?;
-        let count = match op { Op::Mul | Op::Digit => 2, Op::DivMod => 4 };
+        let count = if op == Op::DivMod { 4 } else { 2 };
         for _ in 0..count { self.enter_local(nat)?; }
         let v = (0..count).rev().map(|i| self.db.var(i)).collect::<Result<Vec<_>>>()?;
         let next = v.iter().map(|&x| self.db.make(Succ, &[x])).collect::<Result<Vec<_>>>()?;
@@ -181,7 +200,7 @@ impl Checker<'_> {
     }
     /// What answers are packed with, and the two parities for `digit`: read
     /// off the definition at 0 and 1, without the shortcut.
-    fn parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
+    pub(super) fn parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
         if let Some(&parts) = self.vm.parts.get(&id) { return Ok(parts); }
         let body = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
         let mut found = vec![];

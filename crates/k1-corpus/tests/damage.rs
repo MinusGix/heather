@@ -486,3 +486,326 @@ fn large_literals_agree() {
         assert_eq!(both.add(0, &id(&a, &b), &refl(&a)).is_some(), ok, "{a:?} {b:?}");
     }
 }
+
+/// How to call one of the library's word operations.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shape { OfNat, ToNat, Get, Zip, One, Scan }
+/// Each operation, with the definitions it's built from.
+const WORD_OPS: [(Shape, &[&str]); 11] = [
+    (Shape::OfNat, &["odd_bit", "high_bits", "ofNat"]),
+    (Shape::ToNat, &["of_bit", "toNat"]),
+    (Shape::Get, &["get_or_zero"]),
+    (Shape::Get, &["get_or_zero", "bit_at"]),
+    (Shape::Zip, &["head_bit", "tail_bits", "zip_with"]),
+    (Shape::One, &["Bool::not", "complement"]),
+    (Shape::One, &["get_or_zero", "bit_at", "shift_left_one"]),
+    (Shape::One, &["get_or_zero", "bit_at", "shift_right_one"]),
+    (Shape::One, &["get_or_zero", "bit_at", "arithmetic_shift_right_one"]),
+    (Shape::Scan, &["sum_bit", "carry_majority", "add_bits"]),
+    (Shape::Scan, &["sum_bit", "borrow_next", "sub_bits"]),
+];
+struct Names { cons: u32, bit: u32, of_nat: u32, gates: Vec<u32> }
+impl Names {
+    fn new(m: &arena::Module) -> Self {
+        let id = |n: &str| m.lookup(n).unwrap_or_else(|| panic!("no `{n}`"));
+        Names { cons: id("BitVec") + 2, bit: id("Bool"), of_nat: id("BitVec::ofNat"),
+            gates: ["Bool::or", "Bool::and", "Bool::xor"].map(id).to_vec() }
+    }
+    fn bit(&self, b: bool) -> Expr { Const(self.bit + 1 + u32::from(b), vec![]).expr() }
+    /// A word written out bit by bit, or as a number if that nests too deeply.
+    fn word(&self, bits: &[bool]) -> Expr {
+        if bits.len() > 129 {
+            let mut n: Vec<u64> = bits.chunks(64).map(|c| c.iter().rev().fold(0, |n, &b| n << 1 | u64::from(b))).collect();
+            while n.last() == Some(&0) { n.pop(); }
+            let n = match n[..] { [] => NatLit(0), [n] => NatLit(n), _ => NatBig(n) };
+            return Const(self.of_nat, vec![]).expr().apps([NatLit(bits.len() as u64).expr(), n.expr()]);
+        }
+        let nil = Const(self.cons - 1, vec![]).expr();
+        bits.iter().rev().enumerate().fold(nil, |tail, (k, &b)| Const(self.cons, vec![]).expr()
+            .apps([NatLit(k as u64).expr(), self.bit(b), tail]))
+    }
+    /// Every call on words of `width` bits.
+    fn calls(&self, f: u32, shape: Shape, width: u64) -> Vec<Expr> {
+        let n = || NatLit(width).expr();
+        let words: Vec<_> = (0..1u64 << width).map(|x| self.word(&(0..width).map(|i| x >> i & 1 == 1).collect::<Vec<_>>())).collect();
+        let call = |xs: Vec<Expr>| Const(f, vec![]).expr().apps(xs);
+        let mut out = vec![];
+        if shape == Shape::OfNat { return (0..10).map(|x| call(vec![n(), NatLit(x).expr()])).collect(); }
+        for a in &words {
+            match shape {
+                Shape::ToNat | Shape::One => out.push(call(vec![n(), a.clone()])),
+                Shape::Get => out.extend((0..5).map(|i| call(vec![n(), a.clone(), NatLit(i).expr()]))),
+                _ => for b in &words {
+                    match shape {
+                        Shape::Zip => out.extend(self.gates.iter().map(|&g| call(vec![n(), Const(g, vec![]).expr(), a.clone(), b.clone()]))),
+                        _ => out.extend([false, true].map(|c| call(vec![n(), a.clone(), b.clone(), self.bit(c)]))),
+                    }
+                },
+            }
+        }
+        out
+    }
+}
+impl Pair {
+    /// Both kernels' answer, once they agree.
+    fn agree_on(&mut self, e: &Expr) -> String {
+        let small = answer(e, &mut |e| self.small.whnf(0, e, 1 << 24).unwrap());
+        let fast = answer(e, &mut |e| {
+            let e = self.fast.import(e).unwrap();
+            self.fast.whnf(0, e, 1 << 24).unwrap()
+        });
+        assert_eq!(small, fast, "{e:?}");
+        small
+    }
+}
+fn both_kernels() -> (arena::Module, Pair) {
+    let (module, decls) = load("std/data/bitvec/core.hthr");
+    let bytes = wire::encode(&decls).unwrap();
+    let limits = || wire::Limits { fuel: u64::MAX, ..Default::default() };
+    let pair = Pair { small: wire::replay(&bytes, limits()).unwrap(), fast: Arena::from_wire(&bytes, limits(), true).unwrap() };
+    (module, pair)
+}
+fn big_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().stack_size(128 << 20).spawn(f).unwrap().join().unwrap();
+}
+
+/// Every word operation gives what its definition gives, on every short word.
+#[test]
+fn word_operations_agree() {
+    big_stack(|| {
+        let (module, mut both) = both_kernels();
+        let names = Names::new(&module);
+        for (shape, group) in WORD_OPS {
+            let name = format!("BitVec::{}", group.last().unwrap());
+            let id = module.lookup(&name).unwrap();
+            assert!(both.fast.word_shortcut(id), "`{name}` is slow");
+            for width in 0..4 {
+                for e in names.calls(id, shape, width) { both.agree_on(&e); }
+            }
+        }
+    });
+}
+
+/// Swap one of the constants in `e` for the other of its pair.
+fn swap(e: &Expr, (a, b): (u32, u32), rng: &mut Rng) -> Option<Expr> {
+    fn walk(e: &Expr, pair: (u32, u32), left: &mut usize) -> Expr {
+        if let Const(c, ls) = &**e && (*c == pair.0 || *c == pair.1) {
+            *left = left.wrapping_sub(1);
+            return if *left == 0 { Const(pair.0 + pair.1 - c, ls.clone()).expr() } else { e.clone() };
+        }
+        e.map(left, |left, x, _| Ok(walk(x, pair, left)), |_, l| Ok(l.clone())).unwrap().expr()
+    }
+    let mut left = 0;
+    walk(e, (a, b), &mut left);
+    let count = 0usize.wrapping_sub(left);
+    (count > 0).then(|| walk(e, (a, b), &mut (rng.below(count) + 1)))
+}
+/// Break the definitions of word operations. One that still fits the
+/// equations, for another gate or carry, stays fast. Either way it must give
+/// what the broken definition gives.
+fn damaged_words(seed: u64, wanted: usize) {
+    let (module, mut both) = both_kernels();
+    let names = Names::new(&module);
+    let mut rng = Rng(seed);
+    let (mut same, mut changed, mut lost, mut refused) = (0, 0, 0, 0);
+    // What the unbroken definitions give.
+    let right: Vec<Vec<_>> = WORD_OPS.iter().map(|&(shape, group)| {
+        let id = module.lookup(&format!("BitVec::{}", group.last().unwrap())).unwrap();
+        (0..3).flat_map(|width| names.calls(id, shape, width)).map(|e| both.agree_on(&e)).collect()
+    }).collect();
+    for round in 0..wanted {
+        let (shape, group) = WORD_OPS[round % WORD_OPS.len()];
+        // Mostly break the operation itself.
+        let victim = if rng.below(2) == 0 { group.len() - 1 } else { rng.below(group.len()) };
+        let mut ids = HashMap::new();
+        let ok = group.iter().enumerate().all(|(i, name)| {
+            let id = module.lookup(&format!("BitVec::{name}")).or_else(|| module.lookup(name)).unwrap_or_else(|| panic!("no `{name}`"));
+            let entry = both.small.decl(id).unwrap();
+            let heather_k1::Kind::Def(body) = &entry.kind else { panic!("`{name}` isn't a definition") };
+            let (params, ty, mut body) = (entry.univ_params, relink(&entry.ty, &ids), relink(body, &ids));
+            if i == victim {
+                // Most random damage doesn't type-check here. Swapping bits does.
+                let swapped = (rng.below(4) != 0).then(|| swap(&body, (names.bit + 1, names.bit + 2), &mut rng)).flatten();
+                body = swapped.unwrap_or_else(|| {
+                    let spare = pick(body.clone(), &mut rng);
+                    damage(&body, &spare, &mut rng)
+                });
+            }
+            both.add(params, &ty, &body).map(|new| ids.insert(id, new)).is_some()
+        });
+        if !ok { refused += 1; continue }
+        let last = both.small.len() as u32 - 1;
+        let now: Vec<_> = (0..3).flat_map(|width| names.calls(last, shape, width)).map(|e| both.agree_on(&e)).collect();
+        match both.fast.word_shortcut(last) {
+            false => lost += 1,
+            true if now == right[round % WORD_OPS.len()] => same += 1,
+            true => changed += 1,
+        }
+    }
+    eprintln!("fast and right {same}, fast and different {changed}, no longer fast {lost}, refused {refused}");
+    assert!(same * 20 > wanted && changed * 20 > wanted && lost > 4);
+}
+#[test]
+fn word_shortcuts_survive_damage() { big_stack(|| damaged_words(0x5eed_0007, 1500)); }
+
+/// Long random words against arithmetic done here, bit by bit.
+#[test]
+fn long_words() {
+    big_stack(|| {
+        let (module, decls) = load("std/data/bitvec/core.hthr");
+        let names = Names::new(&module);
+        let mut db = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap();
+        let mut rng = Rng(0x5eed_0008);
+        let id = |n: &str| Const(module.lookup(&format!("BitVec::{n}")).unwrap(), vec![]).expr();
+        for width in [1usize, 2, 7, 63, 64, 65, 127, 128, 129, 512] {
+            for round in 0..6 {
+                let n = NatLit(width as u64).expr();
+                // Include all zeros and all ones, where carries go furthest.
+                let mut random = |kind: usize| -> Vec<bool> { (0..width).map(|_| match kind { 0 => false, 1 => true, _ => rng.below(2) == 0 }).collect() };
+                let (a, b) = (random(round), random((round + 1) % 6));
+                let (x, y) = (names.word(&a), names.word(&b));
+                let by = round * width / 5;
+                let count = NatLit(by as u64).expr();
+                let sum = |b: &[bool], mut c: bool| -> Vec<bool> {
+                    a.iter().zip(b).map(|(&a, &b)| { let n = u8::from(a) + u8::from(b) + u8::from(c); c = n > 1; n & 1 == 1 }).collect()
+                };
+                let not_b: Vec<_> = b.iter().map(|b| !b).collect();
+                let zip = |f: fn(bool, bool) -> bool| -> Vec<bool> { a.iter().zip(&b).map(|(&a, &b)| f(a, b)).collect() };
+                let at = |i: usize, past: bool| a.get(i).copied().unwrap_or(past);
+                let two = || vec![n.clone(), x.clone(), y.clone()];
+                let shift = || vec![n.clone(), x.clone(), count.clone()];
+                for (name, args, want) in [
+                    ("add", two(), sum(&b, false)),
+                    ("sub", two(), sum(&not_b, true)),
+                    ("bxor", two(), zip(|a, b| a ^ b)),
+                    ("band", two(), zip(|a, b| a & b)),
+                    ("bor", two(), zip(|a, b| a | b)),
+                    ("complement", vec![n.clone(), x.clone()], a.iter().map(|a| !a).collect()),
+                    ("shift_left", shift(), (0..width).map(|i| i >= by && at(i - by, false)).collect()),
+                    ("shift_right", shift(), (0..width).map(|i| at(i + by, false)).collect()),
+                    ("arithmetic_shift_right", shift(), (0..width).map(|i| at(i + by, a[width - 1])).collect()),
+                ] {
+                    let e = id(name).apps(args);
+                    let mut whnf = |e: &Expr| { let e = db.import(e).unwrap(); db.whnf(0, e, 1 << 24).unwrap() };
+                    assert_eq!(answer(&e, &mut whnf), answer(&names.word(&want), &mut whnf), "{name} {a:?} {b:?}");
+                    // Through a number and back.
+                    let e = Const(names.of_nat, vec![]).expr().apps([n.clone(), id("toNat").apps([n.clone(), e])]);
+                    assert_eq!(answer(&e, &mut whnf), answer(&names.word(&want), &mut whnf), "{name} as a number");
+                }
+            }
+        }
+    });
+}
+
+/// Word types and operations that look right and aren't.
+#[test]
+fn near_misses_get_no_word_shortcut() {
+    let (mut module, mut decls) = load("std/data/bitvec/core.hthr");
+    let mut fast = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        module.extend_with(&ast, |d| decls.push(d)).unwrap_or_else(|e| panic!("{src}: {}", e.message));
+        let db = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap();
+        db.word_shortcut(module.env().len() as u32 - 1)
+    };
+    let map = |name: &str, ty: &str, bit: &str| format!("fn {name}({{ n: Nat }}, w: {ty}(n)) -> {ty}(n) {{ match w {{
+        No{ty} => No{ty}, Add{ty}(k, b, _) with (ih) => Add{ty}(k, {bit}, ih) }} }}");
+    for (fits, src) in [
+        // Another library's words work too, whatever their bits are called.
+        (true, format!("inductive Coin {{ heads, tails }}
+            inductive Coins: Nat → Sort {{ NoCoins: Coins(0), AddCoins(n: Nat, b: Coin, rest: Coins(n)): Coins(Succ(n)) }}
+            {}", map("turn", "Coins", "match b { Coin::heads => Coin::tails, Coin::tails => Coin::heads }"))),
+        (false, format!("inductive Trit {{ low, mid, high }}
+            inductive Trits: Nat → Sort {{ NoTrits: Trits(0), AddTrits(n: Nat, b: Trit, rest: Trits(n)): Trits(Succ(n)) }}
+            {}", map("same_trits", "Trits", "b"))),
+        (false, format!("inductive Skips: Nat → Sort {{ NoSkips: Skips(0), AddSkips(n: Nat, b: Bool, rest: Skips(n)): Skips(Succ(Succ(n))) }}
+            {}", map("same_skips", "Skips", "b"))),
+        (false, format!("inductive Later: Nat → Sort {{ NoLater: Later(1), AddLater(n: Nat, b: Bool, rest: Later(n)): Later(Succ(n)) }}
+            {}", map("same_later", "Later", "b"))),
+        (true, "fn invert({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
+            BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, Bool::not(b), ih) } }".into()),
+        // Wrong only at one place in a long word.
+        (false, "fn invert_most({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
+            BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, select(same(k, 1000), b, Bool::not(b)), ih) } }".into()),
+        (false, "fn low_only({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
+            BNil => BNil, BCons(k, b, t) => BCons(k, Bool::not(b), t) } }".into()),
+        (false, "fn value_up_to({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(k, b, _) with (ih) => select(same(k, 1000), 0, (ih + ih) + of_bit(b)) } }".into()),
+        (true, "fn up_with_one({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, |i| match i { 0 => true, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
+        // Each fits all but the last equation for its shift.
+        (false, "fn up_in_place({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, |i| match i { 0 => false, Succ(k) => BitVec::bit_at(x, Succ(k)) }) }".into()),
+        (false, "fn up_twice({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::shift_left_one(BitVec::shift_left_one(x)) }".into()),
+        (false, "fn up_until({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::tabulate(n, |i| match i { 0 => false, Succ(k) => select(same(k, 1000), true, BitVec::bit_at(x, k)) }) }".into()),
+        (false, "fn down_twice({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::shift_right_one(BitVec::shift_right_one(x)) }".into()),
+        // Highest bit first.
+        (false, "fn value_reversed({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 0, BCons(k, b, _) with (ih) => ih + mul(of_bit(b), pow(2, k)) } }".into()),
+        (false, "fn value_from_one({ n: Nat }, x: BitVec(n)) -> Nat { match x {
+            BNil => 1, BCons(k, b, _) with (ih) => (ih + ih) + of_bit(b) } }".into()),
+        (false, "fn bit_until({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x {
+            BNil => false, BCons(_, b, t) => match i { 0 => b, Succ(j) => select(same(j, 1000), false, BitVec::bit_at(t, j)) } } }".into()),
+        (false, "fn gate_one_side({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(|a, b| f(a, a), x, y) }".into()),
+        (false, "fn gate_backwards({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(f, y, x) }".into()),
+        (false, "fn of_nat_reversed({ n: Nat }, x: Nat) -> BitVec(n) { match n {
+            0 => BNil, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(BitVec::high_bits(x)), ih) } }".into()),
+        (false, "fn add_no_carry({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(n) { match a generalizing (b, c) {
+            BNil => BNil, BCons(k, d, _) with (ih) => BCons(k, Bool::xor(d, BitVec::head_bit(b)), ih(BitVec::tail_bits(b), BitVec::get_or_zero(BitVec::tail_bits(b), 0))) } }".into()),
+    ] {
+        assert_eq!(fast(&src), fits, "{src}");
+    }
+}
+
+/// Runs of machine code far past what single steps could reach.
+#[test]
+fn word_claims() {
+    let mut module = words();
+    let mut check = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        module.extend(&ast).map_err(|e| e.message)
+    };
+    check("fn spin(n: Nat) -> Nat { match n { 0 => 0, Succ(k) with (ih) => ih } }
+        fn w(x: Nat) -> BitVec(64) { BitVec::ofNat(x) }
+        fn mix(x: BitVec(64)) -> BitVec(64) { BitVec::add(BitVec::bxor(x, BitVec::shift_left(x, 13)), w(0x9e3779b97f4a7c15)) }
+        fn run(k: Nat, x: BitVec(64)) -> BitVec(64) { match k generalizing (x) { 0 => x, Succ(_) with (ih) => ih(mix(x)) } }
+        fn is_empty({ n: Nat }, x: BitVec(n)) -> Bool { match x { BNil => true, BCons(_, _, _) => false } }").unwrap();
+    let mix = |x: u64| (x ^ x << 13).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let end = (0..1000).fold(1, |x, _| mix(x));
+    let right = [
+        format!("(): run(1000, w(1)) == w({end})"),
+        format!("(): BitVec::toNat(run(1000, w(1))) == {end}"),
+        // Unknown bits and words. The rest still works by definition.
+        "(b: Bool): BitVec::bxor(BCons(1, b, BCons(0, true, BNil)), BCons(1, false, BCons(0, true, BNil)))
+            == BCons(1, Bool::xor(b, false), BCons(0, false, BNil))".into(),
+        "(b: Bool): BitVec::tail_bits(BCons(8, b, BitVec::ofNat(200))) == BitVec::ofNat(200)".into(),
+        "(x: BitVec(64)): BitVec::toNat(BitVec::add(x, w(1))) == BitVec::toNat(BitVec::add_bits(x, w(1), false))".into(),
+        "(x: BitVec(8)): BitVec::zip_with(|a, b| b, BCons(8, true, x), BitVec::ofNat(3)) == BCons(8, true, BitVec::zip_with(|a, b| b, x, BitVec::ofNat(1)))".into(),
+        // A gate with an unknown inside, where it isn't used and where it is.
+        "(u: Bool): BitVec::zip_with(|a, b| match a { true => u, false => b }, w(0), w(5)) == w(5)".into(),
+        "(u: Bool): BitVec::head_bit(BitVec::zip_with(|a, b| match a { true => u, false => b }, w(1), w(5))) == u".into(),
+        // Arguments that are ignored and would never finish.
+        "(): BitVec::ofNat(spin(pow(2, 60)), n := 0) == BNil".into(),
+        "(): BitVec::toNat(BitVec::add(BitVec::ofNat(pow(2, 4095)), BitVec::ofNat(pow(2, 4095) + 5, n := 4096))) == 5".into(),
+        "(): is_empty(BitVec::add(BNil, BNil)) == true".into(),
+        "(): BitVec::get_or_zero(BNil, spin(pow(2, 60))) == false".into(),
+        "(): is_empty(w(77)) == false".into(),
+        "(): BitVec::toNat(BNil) == 0".into(),
+        "(): BitVec::zip_with(|a, b| match a { true => same(spin(pow(2, 60)), 0), false => b }, w(0), w(5)) == w(5)".into(),
+    ];
+    for (i, claim) in right.iter().enumerate() {
+        check(&format!("theorem right{i}{claim} = Refl();")).unwrap_or_else(|e| panic!("{claim}: {e}"));
+    }
+    let wrong = [
+        format!("(): run(1000, w(1)) == w({})", end ^ 1 << 40),
+        format!("(): run(999, w(1)) == w({end})"),
+        "(): w(18446744073709551615) == w(0)".into(),
+        "(u: Bool): BitVec::zip_with(|a, b| match a { true => u, false => b }, w(1), w(5)) == w(5)".into(),
+        "(b: Bool): BCons(8, b, BitVec::ofNat(200)) == BitVec::ofNat(400)".into(),
+        // True, but only by proof.
+        "(x: BitVec(1)): BCons(0, BitVec::head_bit(x), BNil) == x".into(),
+        "(x: BitVec(64)): BitVec::bxor(x, w(0)) == x".into(),
+    ];
+    for (i, claim) in wrong.iter().enumerate() {
+        assert!(check(&format!("theorem wrong{i}{claim} = Refl();")).is_err(), "{claim}");
+    }
+}

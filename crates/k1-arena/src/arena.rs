@@ -124,6 +124,8 @@ pub struct Arena {
     kinds: HashMap<u32, check::Kind>,
     // Definitions whose equations were checked. See `fast.rs`.
     fast: HashMap<u32, check::Op>,
+    // Data types that are chains of bits. See `words.rs`.
+    words: HashMap<u32, check::WordType>,
     // A fresh allocation identifies the sole outstanding checkpoint even
     // across arena moves, replacement and regrowth to identical lengths.
     checkpoint: Option<Arc<()>>,

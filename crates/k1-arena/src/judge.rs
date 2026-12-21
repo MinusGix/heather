@@ -407,6 +407,17 @@ impl Checker<'_> {
             let Some(next) = self.unlike_values(x, y)? else { return Ok(true) };
             (l, r) = next;
         };
+        let (l, r, p, q) = match (p, q) {
+            // Two words of the same type are equal when their bits are.
+            (Val::Word(_), Val::Word(_)) => return Ok(p == q),
+            (Val::Word(w), _) | (_, Val::Word(w)) => {
+                let (l, r) = (self.packed_like(l, w)?, self.packed_like(r, w)?);
+                if let (Val::Word(p), Val::Word(q)) = (self.vm.val(l), self.vm.val(r)) { return Ok(p == q); }
+                let (l, r) = (self.open(l)?, self.open(r)?);
+                (l, r, self.vm.val(l), self.vm.val(r))
+            }
+            _ => (l, r, p, q),
+        };
         let ok = match (p, q) {
             (Val::Atom(..), Val::Atom(..)) => return Ok(p == q),
             (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: b, env: e })
@@ -452,6 +463,7 @@ impl Checker<'_> {
         Ok(Some(match (self.vm.val(l), self.vm.val(r)) {
             (Val::Var(i), Val::Var(j)) if i == j => self.vm.var_ty(i),
             (Val::Const(i, a), Val::Const(j, b)) if (i, a) == (j, b) => self.const_ty(i, a)?,
+            (Val::Word(v), Val::Word(w)) if v == w => self.word_ty(v)?,
             (Val::App { n, .. }, Val::App { n: m, .. }) if n == m => {
                 let ((f, xs), (g, ys)) = (self.vm.spine(l), self.vm.spine(r));
                 self.f.charge(xs.len())?;
