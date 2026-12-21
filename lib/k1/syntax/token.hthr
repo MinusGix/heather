@@ -3,41 +3,100 @@ import std::data::list::list;
 // Source and identifier spellings use Unicode scalar codes. Invalid tokens
 // stay in the stream. The empty tail is the unique end-of-input marker.
 inductive Token {
-    Word(spelling: List<Nat>), NumberToken(value: Nat),
-    KFn, KTheorem, KInductive, KStruct, KCodata, KNamespace, KImport, KMatch,
-    LParen, RParen, LBrace, RBrace, LBracket, RBracket, Dot, Comma, Semi, Colon,
-    ScopeToken, Question, At, Pipe, Assign, Define, FatArrow, Arrow, EqEq,
-    LtToken, GtToken, PlusToken, MinusToken, StarToken, SlashToken, InvalidToken,
+    Word(spelling: List<Nat>),
+    NumberToken(value: Nat),
+    KFn,
+    KTheorem,
+    KInductive,
+    KStruct,
+    KCodata,
+    KNamespace,
+    KImport,
+    KMatch,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Dot,
+    Comma,
+    Semi,
+    Colon,
+    ScopeToken,
+    Question,
+    At,
+    Pipe,
+    Assign,
+    Define,
+    FatArrow,
+    Arrow,
+    EqEq,
+    LtToken,
+    GtToken,
+    PlusToken,
+    MinusToken,
+    StarToken,
+    SlashToken,
+    InvalidToken,
     // AdjacentLt records adjacency to the preceding identifier.
-    AdjacentLt, KLet, KIf, KElse, KWith, KGeneralizing, KLambda, KNot,
+    AdjacentLt,
+    KLet,
+    KIf,
+    KElse,
+    KWith,
+    KGeneralizing,
+    KLambda,
+    KNot,
 }
 
-fn textEq(a, b: List<Nat>) -> Bool {
+fn textEq(a, b: List<Nat>) → Bool {
     match a generalizing (b) {
-        Nil => match b { Nil => True, Cons(_, _) => False },
+        Nil => match b {
+            Nil => true,
+            Cons(_, _) => false
+        },
         Cons(c, tail) with (ih) => match b {
-            Nil => False,
-            Cons(d, rest) => match same(c, d) { False => False, True => ih(rest) },
+            Nil => false,
+            Cons(d, rest) => match same(c, d) {
+                false => false,
+                true => ih(rest)
+            },
         },
     }
 }
 
-
 // Share the reserved spellings with the printer.
-fn kwFn() -> List<Nat> { [102, 110] }
-fn kwTheorem() -> List<Nat> { [116, 104, 101, 111, 114, 101, 109] }
-fn kwInductive() -> List<Nat> { [105, 110, 100, 117, 99, 116, 105, 118, 101] }
-fn kwStruct() -> List<Nat> { [115, 116, 114, 117, 99, 116] }
-fn kwCodata() -> List<Nat> { [99, 111, 100, 97, 116, 97] }
-fn kwNamespace() -> List<Nat> { [110, 97, 109, 101, 115, 112, 97, 99, 101] }
-fn kwImport() -> List<Nat> { [105, 109, 112, 111, 114, 116] }
-fn kwMatch() -> List<Nat> { [109, 97, 116, 99, 104] }
-fn kwLet() -> List<Nat> { [108, 101, 116] }
-fn kwIf() -> List<Nat> { [105, 102] }
-fn kwElse() -> List<Nat> { [101, 108, 115, 101] }
-fn kwWith() -> List<Nat> { [119, 105, 116, 104] }
-fn kwGeneralizing() -> List<Nat> { [103, 101, 110, 101, 114, 97, 108, 105, 122, 105, 110, 103] }
-fn kwInst() -> List<Nat> { [105, 110, 115, 116] }
-fn kwClass() -> List<Nat> { [99, 108, 97, 115, 115] }
-fn kwBy() -> List<Nat> { [98, 121] }
-fn kwImplicit() -> List<Nat> { [105, 109, 112, 108, 105, 99, 105, 116] }
+fn kwFn() → List<Nat> { [102, 110] }
+
+fn kwTheorem() → List<Nat> { [116, 104, 101, 111, 114, 101, 109] }
+
+fn kwInductive() → List<Nat> { [105, 110, 100, 117, 99, 116, 105, 118, 101] }
+
+fn kwStruct() → List<Nat> { [115, 116, 114, 117, 99, 116] }
+
+fn kwCodata() → List<Nat> { [99, 111, 100, 97, 116, 97] }
+
+fn kwNamespace() → List<Nat> { [110, 97, 109, 101, 115, 112, 97, 99, 101] }
+
+fn kwImport() → List<Nat> { [105, 109, 112, 111, 114, 116] }
+
+fn kwMatch() → List<Nat> { [109, 97, 116, 99, 104] }
+
+fn kwLet() → List<Nat> { [108, 101, 116] }
+
+fn kwIf() → List<Nat> { [105, 102] }
+
+fn kwElse() → List<Nat> { [101, 108, 115, 101] }
+
+fn kwWith() → List<Nat> { [119, 105, 116, 104] }
+
+fn kwGeneralizing() → List<Nat> { [103, 101, 110, 101, 114, 97, 108, 105, 122, 105, 110, 103] }
+
+fn kwInst() → List<Nat> { [105, 110, 115, 116] }
+
+fn kwClass() → List<Nat> { [99, 108, 97, 115, 115] }
+
+fn kwBy() → List<Nat> { [98, 121] }
+
+fn kwImplicit() → List<Nat> { [105, 109, 112, 108, 105, 99, 105, 116] }

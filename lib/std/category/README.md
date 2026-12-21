@@ -60,7 +60,7 @@ the map's respect law.
 | iso | `inverse_unique`, `map_iso`, `iso_mono`, `iso_epi`, `NatIso`, `CatEquiv` |
 | groupoid | `path_groupoid`, `product_groupoid`, `op_groupoid`, `functor_preserves_inverse` |
 | adjunction | `adj_to_hom` and `hom_to_adj` with four componentwise recovery laws, `compose_adjunction`, `left_adjoint_unique`, `right_adjoint_unique` |
-| yoneda | `yoneda` is a setoid isomorphism. Evaluation at the identity and extension along arrows are natural in both variables. `yoneda_fully_faithful` uses the opposite category. `yoneda_reflect_iso` recovers an isomorphism from covariant representables. |
+| yoneda | `Yoneda::iso` is a setoid isomorphism. Evaluation at the identity and extension along arrows are natural in both variables. `Yoneda::fully_faithful` uses the opposite category. `Yoneda::reflect_iso` recovers an isomorphism from covariant representables. |
 | limits | Terminal and initial uniqueness, binary product and coproduct symmetry and associativity, preservation by adjoints, `equalizer_iso`, `pullback_pasting`, `pullback_cancel_right` |
 | monad | `adjunction_monad`, `Kleisli`, `EMAlgebra`, `free_algebra`, `extend_unit`, `extend_restrict`, `option_monad`, `list_monad` |
 

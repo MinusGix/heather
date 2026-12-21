@@ -2,15 +2,29 @@ import self::lrat;
 
 // Buckets contain clause ids. Only the bucket of the newly falsified
 // literal is detached on assignment, then each live row is reattached.
-fn cd_flip(l: Nat) -> Nat {
+fn cd_flip(l: Nat) → Nat {
     let x := lit_var(l);
     choose(lit_negative(l), x + x, Succ(x + x))
 }
-fn cd_false(l: Nat, a: NatMap<Bool>) -> Bool {
-    match lit_under(l, a) { None => False, Some(b) => neg(b) }
+
+fn cd_false(l: Nat, a: NatMap<Bool>) → Bool {
+    match lit_under(l, a) {
+        None => false,
+        Some(b) => neg(b)
+    }
 }
-struct CDRow { lits: List<Nat>, left: Nat, right: Nat }
-struct CDPending { id: Nat, unit: Option<Nat> }
+
+struct CDRow {
+    lits: List<Nat>,
+    left: Nat,
+    right: Nat
+}
+
+struct CDPending {
+    id: Nat,
+    unit: Option<Nat>
+}
+
 struct CDWatch {
     rows: NatMap<CDRow>,
     buckets: NatMap<List<Nat>>,
@@ -19,24 +33,22 @@ struct CDWatch {
     moves: Nat,
 }
 
-fn empty_watch() -> CDWatch {
-    MkCDWatch(vacant<CDRow>, vacant<List<Nat>>, Nil, 0, 0)
-}
-fn bucket(w: CDWatch, l: Nat) -> List<Nat> { unwrap(w.buckets(l), Nil) }
-fn tactic_attach(w: CDWatch, l, id: Nat) -> CDWatch {
+fn empty_watch() → CDWatch { MkCDWatch(vacant<CDRow>, vacant<List<Nat>>, Nil, 0, 0) }
+
+fn bucket(w: CDWatch, l: Nat) → List<Nat> { unwrap(w.buckets(l), Nil) }
+
+fn tactic_attach(w: CDWatch, l, id: Nat) → CDWatch {
     let bs := put(w.buckets, l, Cons(id, bucket(w, l)));
     MkCDWatch(w.rows, bs, w.pending, w.visits, w.moves)
 }
-fn with_pending(w: CDWatch, q: List<CDPending>) -> CDWatch {
-    MkCDWatch(w.rows, w.buckets, q, w.visits, w.moves)
-}
-fn queue(w: CDWatch, id: Nat, u: Option<Nat>) -> CDWatch {
-    with_pending(w, Cons(MkCDPending(id, u), w.pending))
-}
-fn write_row(w: CDWatch, id: Nat, r: CDRow, moves: Nat) -> CDWatch {
-    MkCDWatch(put(w.rows, id, r), w.buckets, w.pending, w.visits, moves)
-}
-fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) -> CDWatch {
+
+fn with_pending(w: CDWatch, q: List<CDPending>) → CDWatch { MkCDWatch(w.rows, w.buckets, q, w.visits, w.moves) }
+
+fn queue(w: CDWatch, id: Nat, u: Option<Nat>) → CDWatch { with_pending(w, Cons(MkCDPending(id, u), w.pending)) }
+
+fn write_row(w: CDWatch, id: Nat, r: CDRow, moves: Nat) → CDWatch { MkCDWatch(put(w.rows, id, r), w.buckets, w.pending, w.visits, moves) }
+
+fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) → CDWatch {
     match c {
         Nil => queue(write_row(w, id, MkCDRow(Nil, 0, 0), w.moves), id, None),
         Cons(x, t) => match t {
@@ -45,17 +57,17 @@ fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) -> CDWatch {
         },
     }
 }
-fn replacement(r: CDRow, other: Nat, a: NatMap<Bool>) -> Option<Nat> {
-    find(r.lits, |l: Nat| both(neg(same(l, other)), neg(cd_false(l, a))))
-}
-fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) -> CDWatch {
+
+fn replacement(r: CDRow, other: Nat, a: NatMap<Bool>) → Option<Nat> { find(r.lits, |l: Nat| both(neg(same(l, other)), neg(cd_false(l, a)))) }
+
+fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) → CDWatch {
     match w.rows(id) {
         None => w,
         Some(r) => {
             let other := choose(same(r.left, dead), r.right, r.left);
-            match unwrap(lit_under(other, a), False) {
-                True => tactic_attach(w, dead, id),
-                False => match replacement(r, other, a) {
+            match unwrap(lit_under(other, a), false) {
+                true => tactic_attach(w, dead, id),
+                false => match replacement(r, other, a) {
                     None => queue(tactic_attach(w, dead, id), id, Some(other)),
                     Some(l) => write_row(tactic_attach(w, l, id), id, MkCDRow(r.lits, other, l), Succ(w.moves)),
                 },
@@ -63,17 +75,18 @@ fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) -> CDWatch {
         },
     }
 }
-fn cd_visit_all(ids: List<Nat>, w: CDWatch, a: NatMap<Bool>, dead: Nat) -> CDWatch {
+
+fn cd_visit_all(ids: List<Nat>, w: CDWatch, a: NatMap<Bool>, dead: Nat) → CDWatch {
     match ids generalizing (w) {
         Nil => w,
         Cons(i, t) with (ih) => ih(visit(w, a, dead, i)),
     }
 }
-fn wake(w: CDWatch, a: NatMap<Bool>, assigned: Nat) -> CDWatch {
+
+fn wake(w: CDWatch, a: NatMap<Bool>, assigned: Nat) → CDWatch {
     let dead := cd_flip(assigned);
     let ids := bucket(w, dead);
-    let detached := MkCDWatch(w.rows, put(w.buckets, dead, Nil<Nat>), w.pending,
-        w.visits + len(ids), w.moves);
+    let detached := MkCDWatch(w.rows, put(w.buckets, dead, Nil<Nat>), w.pending, w.visits + len(ids), w.moves);
     cd_visit_all(ids, detached, a, dead)
 }
 
@@ -82,7 +95,8 @@ inductive CDNotice {
     CDPropagate(id: Nat, lit: Nat, rest: List<CDPending>),
     CDConflict(id: Nat),
 }
-fn cd_notice(q: List<CDPending>, a: NatMap<Bool>) -> CDNotice {
+
+fn cd_notice(q: List<CDPending>, a: NatMap<Bool>) → CDNotice {
     match q {
         Nil => CDQuiet,
         Cons(p, t) with (ih) => match p.unit {
@@ -94,19 +108,19 @@ fn cd_notice(q: List<CDPending>, a: NatMap<Bool>) -> CDNotice {
         },
     }
 }
-fn cd_unique(xs: List<Nat>, seen: NatMap<Bool>) -> List<Nat> {
+
+fn cd_unique(xs: List<Nat>, seen: NatMap<Bool>) → List<Nat> {
     match xs generalizing (seen) {
         Nil => Nil,
         Cons(x, t) with (ih) => match seen(x) {
             Some(_) => ih(seen),
-            None => Cons(x, ih(put(seen, x, True))),
+            None => Cons(x, ih(put(seen, x, true))),
         },
     }
 }
 
 theorem notice_empty(a: NatMap<Bool>): cd_notice(Nil, a) == CDQuiet = Refl();
-theorem empty_conflict(w: CDWatch, id: Nat, a: NatMap<Bool>):
-    cd_notice(watch_insert(w, id, Nil).pending, a) == CDConflict(id) = Refl();
-theorem initial_unit(w: CDWatch, id, l: Nat):
-    cd_notice(watch_insert(w, id, [l]).pending, vacant<Bool>) ==
-        CDPropagate(id, l, w.pending) = Refl();
+
+theorem empty_conflict(w: CDWatch, id: Nat, a: NatMap<Bool>): cd_notice(watch_insert(w, id, Nil).pending, a) == CDConflict(id) = Refl();
+
+theorem initial_unit(w: CDWatch, id, l: Nat): cd_notice(watch_insert(w, id, [l]).pending, vacant<Bool>) == CDPropagate(id, l, w.pending) = Refl();

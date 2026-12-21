@@ -5,8 +5,10 @@ import std::core::option;
 // f(a,b) and f(a)(b) have a common representation. SNullary preserves
 // explicit empty argument lists, e.g. Refl().
 inductive STerm {
-    SName(n: List<Nat>), SNum(n: Nat),
-    SCall(f: STerm, x: STerm), SNullary(f: STerm),
+    SName(n: List<Nat>),
+    SNum(n: Nat),
+    SCall(f: STerm, x: STerm),
+    SNullary(f: STerm),
     SLam(n: List<Nat>, a: STerm, b: STerm),
     SPi(n: List<Nat>, a: STerm, b: STerm),
     SEq(a: STerm, b: STerm),

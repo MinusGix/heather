@@ -14,37 +14,52 @@ import k0_5_elf;
 // A small executable client of the port. These helpers earn no coverage.
 namespace Arena {
     // Keys use the arena tags for Nat, Zero, Succ and App.
-    struct Key { tag: Nat, left: Nat, right: Nat }
-    struct Result { index: Nat, nodes: List<Key> }
-    fn same(x,y: Key) → Bool {
-        match k0_nat_eqb(x.tag,y.tag) {
+    struct Key {
+        tag: Nat,
+        left: Nat,
+        right: Nat
+    }
+
+    struct Result {
+        index: Nat,
+        nodes: List<Key>
+    }
+
+    fn same(x, y: Key) → Bool {
+        match k0_nat_eqb(x.tag, y.tag) {
             False => False,
-            True => match k0_nat_eqb(x.left,y.left) {
+            True => match k0_nat_eqb(x.left, y.left) {
                 False => False,
-                True => k0_nat_eqb(x.right,y.right),
+                True => k0_nat_eqb(x.right, y.right),
             },
         }
     }
-    fn intern(xs: List<Key>,k: Key) → Result {
+
+    fn intern(xs: List<Key>, k: Key) → Result {
         match xs {
-            Nil => MkResult(0,Cons(k,Nil)),
-            Cons(x,rest) with (ih) => match same(x,k) {
-                True => MkResult(0,Cons(x,rest)),
-                False => MkResult(Succ(ih.index),Cons(x,ih.nodes)),
+            Nil => MkResult(0, Cons(k, Nil)),
+            Cons(x, rest) with (ih) => match same(x, k) {
+                True => MkResult(0, Cons(x, rest)),
+                False => MkResult(Succ(ih.index), Cons(x, ih.nodes)),
             },
         }
     }
+
     fn size(xs: List<Key>) → Nat {
-        match xs { Nil => 0, Cons(x,rest) with (ih) => Succ(ih) }
+        match xs {
+            Nil => 0,
+            Cons(x, rest) with (ih) => Succ(ih)
+        }
     }
+
     fn reuse → Bool {
-        let z = intern(Nil,MkKey(7,0,0));
-        let s = intern(z.nodes,MkKey(12,z.index,0));
-        let p = intern(s.nodes,MkKey(15,s.index,z.index));
-        let q = intern(p.nodes,MkKey(15,z.index,s.index));
-        let r = intern(q.nodes,MkKey(15,s.index,z.index));
-        match k0_nat_eqb(size(r.nodes),4) {
-            True => k0_nat_eqb(r.index,2),
+        let z = intern(Nil, MkKey(7, 0, 0));
+        let s = intern(z.nodes, MkKey(12, z.index, 0));
+        let p = intern(s.nodes, MkKey(15, s.index, z.index));
+        let q = intern(p.nodes, MkKey(15, z.index, s.index));
+        let r = intern(q.nodes, MkKey(15, s.index, z.index));
+        match k0_nat_eqb(size(r.nodes), 4) {
+            True => k0_nat_eqb(r.index, 2),
             False => False,
         }
     }
@@ -52,112 +67,122 @@ namespace Arena {
 
 // Inference for the Nat-domain fragment. Unsupported forms fail closed.
 namespace Check {
-    fn asNat(t: K0Expr) → Option<K0Expr> {
-        if let K0Nat = t { Some(K0Nat) } else { None }
-    }
-    fn applyType(ft,xt: Option<K0Expr>,x: K0Expr) → Option<K0Expr> {
+    fn asNat(t: K0Expr) → Option<K0Expr> { if let K0Nat = t { Some(K0Nat) } else { None } }
+
+    fn applyType(ft, xt: Option<K0Expr>, x: K0Expr) → Option<K0Expr> {
         match <- ft {
-                K0Pi(dom,cod) => {
-                    let domain <- asNat(dom);
-                    let arg <- xt;
-                    let checked <- asNat(arg);
-                    Some(k0_subst(cod,x))
-                },
-                _ => None,
-            }
-    }
-    fn infer(e: K0Expr,ctx: List<K0Expr>) → Option<K0Expr> {
-        match e generalizing (ctx) {
-            K0Zero => Some(K0Nat),
-            K0NatLit(n) => Some(K0Nat),
-            K0Var(i) => k0_ctx_lookup(ctx,i),
-            K0Succ(n) with (ih) => { let t <- ih(ctx); asNat(t) },
-            K0Lam(dom,body) with (idom,ib) => {
-                let ty <- asNat(dom);
-                let cod <- ib(k0_ctx_push(ctx,ty));
-                Some(K0Pi(ty,cod))
+            K0Pi(dom, cod) => {
+                let domain <- asNat(dom);
+                let arg <- xt;
+                let checked <- asNat(arg);
+                Some(k0_subst(cod, x))
             },
-            K0App(f,x) with (fi,xi) => applyType(fi(ctx),xi(ctx),x),
             _ => None,
         }
     }
-    fn accepts(e: K0Expr) → Bool {
-        if let Some(t) = infer(e,Nil) { if let K0Nat = t { True } else { False } } else { False }
+
+    fn infer(e: K0Expr, ctx: List<K0Expr>) → Option<K0Expr> {
+        match e generalizing (ctx) {
+            K0Zero => Some(K0Nat),
+            K0NatLit(n) => Some(K0Nat),
+            K0Var(i) => k0_ctx_lookup(ctx, i),
+            K0Succ(n) with (ih) => {
+                let t <- ih(ctx);
+                asNat(t)
+            },
+            K0Lam(dom, body) with (idom, ib) => {
+                let ty <- asNat(dom);
+                let cod <- ib(k0_ctx_push(ctx, ty));
+                Some(K0Pi(ty, cod))
+            },
+            K0App(f, x) with (fi, xi) => applyType(fi(ctx), xi(ctx), x),
+            _ => None,
+        }
     }
+
+    fn accepts(e: K0Expr) → Bool { if let Some(t) = infer(e, Nil) { if let K0Nat = t { True } else { False } } else { False } }
 }
+
 fn benchDag → Bool { Arena::reuse }
-fn benchCheck → Bool {
-    Check::accepts(K0App(K0App(K0Lam(K0Nat,K0Lam(K0Nat,K0Succ(K0Var(1)))),K0Zero),K0NatLit(3)))
-}
-fn benchReject → Bool { Check::accepts(K0App(K0Lam(K0Nat,K0Var(0)),K0Lam(K0Nat,K0Var(0)))) }
-fn benchScope → Bool {
-    k0_nat_eqb(k0_loose_bvars(K0Lam(K0Nat,K0ElimNat(K0Nat,K0Var(0),K0App(K0Var(1),K0Var(2)),K0Zero))),0)
-}
-fn benchOpen → Bool { k0_nat_eqb(k0_loose_bvars(K0Lam(K0Nat,K0Var(1))),0) }
+
+fn benchCheck → Bool { Check::accepts(K0App(K0App(K0Lam(K0Nat, K0Lam(K0Nat, K0Succ(K0Var(1)))), K0Zero), K0NatLit(3))) }
+
+fn benchReject → Bool { Check::accepts(K0App(K0Lam(K0Nat, K0Var(0)), K0Lam(K0Nat, K0Var(0)))) }
+
+fn benchScope → Bool { k0_nat_eqb(k0_loose_bvars(K0Lam(K0Nat, K0ElimNat(K0Nat, K0Var(0), K0App(K0Var(1), K0Var(2)), K0Zero))), 0) }
+
+fn benchOpen → Bool { k0_nat_eqb(k0_loose_bvars(K0Lam(K0Nat, K0Var(1))), 0) }
+
 fn benchSubst → Bool {
-    let e = K0Lam(K0Nat,K0App(K0Var(1),K0Var(0)));
-    if let K0Lam(dom,b) = k0_subst(e,K0Var(2)) {
-        if let K0App(f,x) = b { k0_nat_eqb(k0_loose_bvars(f),4) } else { False }
-    } else { False }
+    let e = K0Lam(K0Nat, K0App(K0Var(1), K0Var(0)));
+    if let K0Lam(dom, b) = k0_subst(e, K0Var(2)) { if let K0App(f, x) = b { k0_nat_eqb(k0_loose_bvars(f), 4) } else { False } } else { False }
 }
 
 // Arena clients may require a proof before looking up a root.
-class Decode<C> { read: C → Option<K0Expr> }
+class Decode<C> {
+    read: C → Option<K0Expr>
+}
+
 class CheckedDecode<C> extends Decode<C> as decoder {
     valid: C → Sort,
 }
-fn decodeId → CheckedDecode<Nat> {
-    @MkCheckedDecode(Nat,MkDecode(k0_decode_arena_node(3,idNodes)),|root: Nat| root < 3)
-}
-fn readChecked<C>(d: CheckedDecode<C>,root: C,h: d.valid(root)) → Option<K0Expr> { d.read(root) }
+
+fn decodeId → CheckedDecode<Nat> { @MkCheckedDecode(Nat, MkDecode(k0_decode_arena_node(3, idNodes)), |root: Nat| root < 3) }
+
+fn readChecked<C>(d: CheckedDecode<C>, root: C, h: d.valid(root)) → Option<K0Expr> { d.read(root) }
+
 fn benchDecode → Bool {
     let bound: 2 < 3 = sameLe(3);
-    if let Some(f) = readChecked(decodeId,2,bound) { Check::accepts(K0App(f,K0Zero)) } else { False }
-}
-fn benchCycle → Bool {
-    let cyclic = Cons(MkK0ArenaNode(12,0,0,0,0,0),Nil);
-    if let Some(e) = k0_decode_arena_node(4,cyclic,0) { True } else { False }
-}
-fn benchBatch → Bool {
-    let args = Cons(K0Var(2),Cons(K0Zero,Nil));
-    let body = K0App(K0Var(0),K0Var(1));
-    if let K0App(x,y) = k0_subst_many(body,args,0) {
-        if let K0Zero = y { k0_nat_eqb(k0_loose_bvars(x),3) } else { False }
-    } else { False }
+    if let Some(f) = readChecked(decodeId, 2, bound) { Check::accepts(K0App(f, K0Zero)) } else { False }
 }
 
-theorem decodedIdentity: k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) {
-    k0_spec_arena_decode_id_nat
+fn benchCycle → Bool {
+    let cyclic = Cons(MkK0ArenaNode(12, 0, 0, 0, 0, 0), Nil);
+    if let Some(e) = k0_decode_arena_node(4, cyclic, 0) { True } else { False }
 }
+
+fn benchBatch → Bool {
+    let args = Cons(K0Var(2), Cons(K0Zero, Nil));
+    let body = K0App(K0Var(0), K0Var(1));
+    if let K0App(x, y) = k0_subst_many(body, args, 0) { if let K0Zero = y { k0_nat_eqb(k0_loose_bvars(x), 3) } else { False } } else { False }
+}
+
+theorem decodedIdentity: k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { k0_spec_arena_decode_id_nat }
 
 fn benchWeaken → Bool {
-    let ctx = Cons(K0Var(0),Cons(K0Nat,Nil));
-    let dst = k0_insert(K0Unit(0),1,ctx);
-    if let Some(t) = k0_ctx_lookup(dst,k0_shift_index(1,0)) {
-        if let K0Var(i) = t { k0_nat_eqb(i,2) } else { False }
-    } else { False }
+    let ctx = Cons(K0Var(0), Cons(K0Nat, Nil));
+    let dst = k0_insert(K0Unit(0), 1, ctx);
+    if let Some(t) = k0_ctx_lookup(dst, k0_shift_index(1, 0)) { if let K0Var(i) = t { k0_nat_eqb(i, 2) } else { False } } else { False }
 }
+
 fn benchInversion → Bool {
-    let t = k0_subst(K0Var(0),K0Pi(K0Nat,K0Nat));
+    let t = k0_subst(K0Var(0), K0Pi(K0Nat, K0Nat));
     needsSortTag(t)
 }
-fn benchWhnf → Bool { loopFlag(1,1,0) }
-fn benchWhnfError → Bool { loopFlag(0,1,2) }
-fn benchAcyclic → Bool {
-    dag_nodes_acyclic(0,True,Cons(MkDagNode(0,7,7),Cons(MkDagNode(1,0,7),Cons(MkDagNode(2,1,0),Nil))))
-}
-fn benchBackEdge → Bool {
-    dag_nodes_acyclic(0,True,Cons(MkDagNode(0,0,0),Cons(MkDagNode(2,0,1),Nil)))
-}
+
+fn benchWhnf → Bool { loopFlag(1, 1, 0) }
+
+fn benchWhnfError → Bool { loopFlag(0, 1, 2) }
+
+fn benchAcyclic → Bool { dag_nodes_acyclic(0, True, Cons(MkDagNode(0, 7, 7), Cons(MkDagNode(1, 0, 7), Cons(MkDagNode(2, 1, 0), Nil)))) }
+
+fn benchBackEdge → Bool { dag_nodes_acyclic(0, True, Cons(MkDagNode(0, 0, 0), Cons(MkDagNode(2, 0, 1), Nil))) }
+
 fn inferNode(i: Nat) → Option<Nat> {
-    let e <- k0_decode_arena_node(3,idNodes,i);
-    let t <- Check::infer(K0App(e,K0Zero),Nil);
+    let e <- k0_decode_arena_node(3, idNodes, i);
+    let t <- Check::infer(K0App(e, K0Zero), Nil);
     if let K0Nat = t { Some(6) } else { None }
 }
+
 fn checkNode(expected: Nat) → Bool {
-    if let Some(s) = checkResult(MkCheckCalls(inferNode,k0_nat_eqb),2,expected) {
-        match k0_nat_eqb(s.error,0) { False => False, True => k0_nat_eqb(s.local(3),1) }
+    if let Some(s) = checkResult(MkCheckCalls(inferNode, k0_nat_eqb), 2, expected) {
+        match k0_nat_eqb(s.error, 0) {
+            False => False,
+            True => k0_nat_eqb(s.local(3), 1)
+        }
     } else { False }
 }
+
 fn benchCheckBody → Bool { checkNode(6) }
+
 fn benchMismatch → Bool { checkNode(7) }

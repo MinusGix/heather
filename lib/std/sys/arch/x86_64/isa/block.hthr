@@ -9,19 +9,43 @@ fn syscall_bytes() → List<BitVec(8)> { [BitVec::ofNat(15), BitVec::ofNat(5)] }
 
 fn short_condition_opcode(cc: ConditionCode) → BitVec(8) {
     match cc {
-        O => BitVec::ofNat(112), NO => BitVec::ofNat(113), B => BitVec::ofNat(114), AE => BitVec::ofNat(115),
-        E => BitVec::ofNat(116), NE => BitVec::ofNat(117), BE => BitVec::ofNat(118), A => BitVec::ofNat(119),
-        S => BitVec::ofNat(120), NS => BitVec::ofNat(121), P => BitVec::ofNat(122), NP => BitVec::ofNat(123),
-        L => BitVec::ofNat(124), GE => BitVec::ofNat(125), LE => BitVec::ofNat(126), G => BitVec::ofNat(127),
+        O => BitVec::ofNat(112),
+        NO => BitVec::ofNat(113),
+        B => BitVec::ofNat(114),
+        AE => BitVec::ofNat(115),
+        E => BitVec::ofNat(116),
+        NE => BitVec::ofNat(117),
+        BE => BitVec::ofNat(118),
+        A => BitVec::ofNat(119),
+        S => BitVec::ofNat(120),
+        NS => BitVec::ofNat(121),
+        P => BitVec::ofNat(122),
+        NP => BitVec::ofNat(123),
+        L => BitVec::ofNat(124),
+        GE => BitVec::ofNat(125),
+        LE => BitVec::ofNat(126),
+        G => BitVec::ofNat(127),
     }
 }
 
 fn near_condition_opcode(cc: ConditionCode) → BitVec(8) {
     match cc {
-        O => BitVec::ofNat(128), NO => BitVec::ofNat(129), B => BitVec::ofNat(130), AE => BitVec::ofNat(131),
-        E => BitVec::ofNat(132), NE => BitVec::ofNat(133), BE => BitVec::ofNat(134), A => BitVec::ofNat(135),
-        S => BitVec::ofNat(136), NS => BitVec::ofNat(137), P => BitVec::ofNat(138), NP => BitVec::ofNat(139),
-        L => BitVec::ofNat(140), GE => BitVec::ofNat(141), LE => BitVec::ofNat(142), G => BitVec::ofNat(143),
+        O => BitVec::ofNat(128),
+        NO => BitVec::ofNat(129),
+        B => BitVec::ofNat(130),
+        AE => BitVec::ofNat(131),
+        E => BitVec::ofNat(132),
+        NE => BitVec::ofNat(133),
+        BE => BitVec::ofNat(134),
+        A => BitVec::ofNat(135),
+        S => BitVec::ofNat(136),
+        NS => BitVec::ofNat(137),
+        P => BitVec::ofNat(138),
+        NP => BitVec::ofNat(139),
+        L => BitVec::ofNat(140),
+        GE => BitVec::ofNat(141),
+        LE => BitVec::ofNat(142),
+        G => BitVec::ofNat(143),
     }
 }
 
@@ -46,46 +70,27 @@ fn short_control_bytes(control: ShortControl) → List<BitVec(8)> {
     }
 }
 
-fn short_branch_target(start: BitVec(64), displacement: BitVec(8)) →
-    BitVec(64)
-{
-    BitVec::add(advance_rip(start,2), BitVec::sign_extend(56,displacement))
-}
+fn short_branch_target(start: BitVec(64), displacement: BitVec(8)) → BitVec(64) { BitVec::add(advance_rip(start, 2), BitVec::sign_extend(56, displacement)) }
 
-fn with_rip<M>(state: MachineState<M>, rip: BitVec(64)) → MachineState<M> {
-    MkMachineState(state.gprs,state.flags,rip,state.memory)
-}
+fn with_rip<M>(state: MachineState<M>, rip: BitVec(64)) → MachineState<M> { MkMachineState(state.gprs, state.flags, rip, state.memory) }
 
-fn jump_zero_rip(selected: Bool, start: BitVec(64),
-    displacement: BitVec(8)) → BitVec(64)
-{
+fn jump_zero_rip(selected: Bool, start: BitVec(64), displacement: BitVec(8)) → BitVec(64) {
     match selected {
-        False => advance_rip(start, 2),
-        True => short_branch_target(start, displacement),
+        false => advance_rip(start, 2),
+        true => short_branch_target(start, displacement),
     }
 }
 
-fn short_control_rip<M>(control: ShortControl,
-    before: MachineState<M>) → BitVec(64)
-{
+fn short_control_rip<M>(control: ShortControl, before: MachineState<M>) → BitVec(64) {
     match control {
-        JumpIf(cc, displacement) => jump_zero_rip(condition_holds(cc, before.flags), before.rip,
-            displacement),
+        JumpIf(cc, displacement) => jump_zero_rip(condition_holds(cc, before.flags), before.rip, displacement),
         Jump(displacement) => short_branch_target(before.rip, displacement),
     }
 }
 
-fn execute_short_control<M>(control: ShortControl,
-    before: MachineState<M>) → MachineState<M>
-{
-    with_rip(before, short_control_rip(control, before))
-}
+fn execute_short_control<M>(control: ShortControl, before: MachineState<M>) → MachineState<M> { with_rip(before, short_control_rip(control, before)) }
 
-fn ExecuteShortControl<M>(control: ShortControl,
-    before, after: MachineState<M>) → Sort
-{
-    after = execute_short_control(control, before)
-}
+fn ExecuteShortControl<M>(control: ShortControl, before, after: MachineState<M>) → Sort { after = execute_short_control(control, before) }
 
 inductive NearControl {
     JumpIfNear(cc: ConditionCode, displacement: BitVec(32)),
@@ -94,56 +99,50 @@ inductive NearControl {
 
 // JZ rel32 and JS rel32, the forms the loops were written with.
 fn JumpZeroNear(displacement: BitVec(32)) → NearControl { JumpIfNear(E, displacement) }
+
 fn JumpSignNear(displacement: BitVec(32)) → NearControl { JumpIfNear(S, displacement) }
 
-fn rel16_bytes(value: BitVec(16)) → List<BitVec(8)> {
-    [BitVec::take_low(8, 8,value), BitVec::drop_low(8, 8,value)]
-}
-fn rel24_bytes(value: BitVec(24)) → List<BitVec(8)> {
-    Cons(BitVec::take_low(8, 16,value), rel16_bytes(BitVec::drop_low(8, 16,value)))
-}
-fn rel32_bytes(value: BitVec(32)) → List<BitVec(8)> {
-    Cons(BitVec::take_low(8, 24,value), rel24_bytes(BitVec::drop_low(8, 24,value)))
-}
-fn rel32_of_bytes(b0, b1, b2, b3: BitVec(8)) → BitVec(32) {
-    BitVec::concat(b0,BitVec::concat(b1,BitVec::concat(b2,b3)))
-}
+fn rel16_bytes(value: BitVec(16)) → List<BitVec(8)> { [BitVec::take_low(8, 8, value), BitVec::drop_low(8, 8, value)] }
+
+fn rel24_bytes(value: BitVec(24)) → List<BitVec(8)> { Cons(BitVec::take_low(8, 16, value), rel16_bytes(BitVec::drop_low(8, 16, value))) }
+
+fn rel32_bytes(value: BitVec(32)) → List<BitVec(8)> { Cons(BitVec::take_low(8, 24, value), rel24_bytes(BitVec::drop_low(8, 24, value))) }
+
+fn rel32_of_bytes(b0, b1, b2, b3: BitVec(8)) → BitVec(32) { BitVec::concat(b0, BitVec::concat(b1, BitVec::concat(b2, b3))) }
 
 fn near_control_bytes(control: NearControl) → List<BitVec(8)> {
     match control {
-        JumpIfNear(cc, displacement) =>
-            Cons(BitVec::ofNat(15), Cons(near_condition_opcode(cc), rel32_bytes(displacement))),
+        JumpIfNear(cc, displacement) => Cons(BitVec::ofNat(15), Cons(near_condition_opcode(cc), rel32_bytes(displacement))),
         JumpNear(displacement) => Cons(BitVec::ofNat(233), rel32_bytes(displacement)),
     }
 }
 
 // Reading the four bytes back is `rebuild_imm32` spelled over the pieces.
-fn near_branch_target(start: BitVec(64), length: Nat, displacement: BitVec(32)) → BitVec(64) {
-    BitVec::add(advance_rip(start,length), BitVec::sign_extend(32,displacement))
-}
+fn near_branch_target(start: BitVec(64), length: Nat, displacement: BitVec(32)) → BitVec(64) { BitVec::add(advance_rip(start, length), BitVec::sign_extend(32, displacement)) }
 
 fn near_control_rip<M>(control: NearControl, before: MachineState<M>) → BitVec(64) {
     match control {
         JumpIfNear(cc, displacement) => match condition_holds(cc, before.flags) {
-            False => advance_rip(before.rip, 6),
-            True => near_branch_target(before.rip, 6, displacement),
+            false => advance_rip(before.rip, 6),
+            true => near_branch_target(before.rip, 6, displacement),
         },
         JumpNear(displacement) => near_branch_target(before.rip, 5, displacement),
     }
 }
 
-fn execute_near_control<M>(control: NearControl, before: MachineState<M>) → MachineState<M> {
-    with_rip(before, near_control_rip(control, before))
+fn execute_near_control<M>(control: NearControl, before: MachineState<M>) → MachineState<M> { with_rip(before, near_control_rip(control, before)) }
+
+theorem short_control_bytes_length(c: ShortControl): len(short_control_bytes(c)) == 2 {
+    match c {
+        JumpIf(_, _) => Refl(),
+        Jump(_) => Refl()
+    }
 }
 
+theorem execute_short_control_preserves_gprs<M>(c: ShortControl, s: MachineState<M>): execute_short_control(c, s).gprs == s.gprs { Refl() }
 
-theorem short_control_bytes_length(c:ShortControl): len(short_control_bytes(c)) == 2 {
-    match c { JumpIf(_,_) => Refl(), Jump(_) => Refl() }
-}
-theorem execute_short_control_preserves_gprs<M>(c:ShortControl,s:MachineState<M>):
-    execute_short_control(c,s).gprs == s.gprs { Refl() }
-theorem execute_near_control_preserves_gprs<M>(c:NearControl,s:MachineState<M>):
-    execute_near_control(c,s).gprs == s.gprs { Refl() }
+theorem execute_near_control_preserves_gprs<M>(c: NearControl, s: MachineState<M>): execute_near_control(c, s).gprs == s.gprs { Refl() }
+
 fn canonical_block_bytes(instructions: List<Instruction>) → List<BitVec(8)> {
     match instructions {
         Nil => Nil,
@@ -151,49 +150,80 @@ fn canonical_block_bytes(instructions: List<Instruction>) → List<BitVec(8)> {
     }
 }
 
-fn execute_block_with<M>(step: Instruction -> M -> M, instructions: List<Instruction>, before:M) -> M {
+fn execute_block_with<M>(step: Instruction → M → M, instructions: List<Instruction>, before: M) → M {
     match instructions generalizing (before) {
         Nil => before,
-        Cons(i,rest) with (ih) => ih(step(i,before)),
+        Cons(i, rest) with (ih) => ih(step(i, before)),
     }
 }
 
-theorem execute_block_append<M>(step: Instruction -> M -> M, xs,ys:List<Instruction>,before:M):
-    execute_block_with(step,append(xs,ys),before) == execute_block_with(step,ys,execute_block_with(step,xs,before)) {
+theorem execute_block_append<M>(step: Instruction → M → M, xs, ys: List<Instruction>, before: M): execute_block_with(step, append(xs, ys), before) == execute_block_with(step, ys, execute_block_with(step, xs, before)) {
     match xs generalizing (before) {
         Nil => Refl(),
-        Cons(i,rest) with (ih) => ih(step(i,before)),
+        Cons(i, rest) with (ih) => ih(step(i, before)),
     }
 }
 
-fn execute_block_normal<M>(instructions:List<Instruction>,before:MachineState<M>) -> MachineState<M> {
-    execute_block_with(|i:Instruction,s:MachineState<M>| execute_normal(decoded_canonical(i),s),instructions,before)
-}
-fn ExecuteBlock<M>(instructions:List<Instruction>,before,after:MachineState<M>) -> Sort {
-    execute_block_normal(instructions,before) == after
-}
+fn execute_block_normal<M>(instructions: List<Instruction>, before: MachineState<M>) → MachineState<M> { execute_block_with(|i: Instruction, s: MachineState<M>| execute_normal(decoded_canonical(i), s), instructions, before) }
 
+fn ExecuteBlock<M>(instructions: List<Instruction>, before, after: MachineState<M>) → Sort { execute_block_normal(instructions, before) == after }
 
-theorem execute_block_nil<M>(before: MachineState<M>): ExecuteBlock(Nil,before,before) { Refl() }
+theorem execute_block_nil<M>(before: MachineState<M>): ExecuteBlock(Nil, before, before) { Refl() }
 
-theorem canonical_block_executes_normal<M>(instructions:List<Instruction>,before:MachineState<M>):
-    ExecuteBlock(instructions,before,execute_block_normal(instructions,before)) { Refl() }
+theorem canonical_block_executes_normal<M>(instructions: List<Instruction>, before: MachineState<M>): ExecuteBlock(instructions, before, execute_block_normal(instructions, before)) { Refl() }
+
 fn condition_defined(cc: ConditionCode, d: DefinedFlags) → Bool {
     match cc {
-        O => d.of, NO => d.of, B => d.cf, AE => d.cf, E => d.zf, NE => d.zf,
-        BE => Bool_and(d.cf,d.zf), A => Bool_and(d.cf,d.zf), S => d.sf, NS => d.sf, P => d.pf, NP => d.pf,
-        L => Bool_and(d.sf,d.of), GE => Bool_and(d.sf,d.of), LE => Bool_and(d.zf,Bool_and(d.sf,d.of)), G => Bool_and(d.zf,Bool_and(d.sf,d.of)),
+        O => d.of,
+        NO => d.of,
+        B => d.cf,
+        AE => d.cf,
+        E => d.zf,
+        NE => d.zf,
+        BE => Bool::and(d.cf, d.zf),
+        A => Bool::and(d.cf, d.zf),
+        S => d.sf,
+        NS => d.sf,
+        P => d.pf,
+        NP => d.pf,
+        L => Bool::and(d.sf, d.of),
+        GE => Bool::and(d.sf, d.of),
+        LE => Bool::and(d.zf, Bool::and(d.sf, d.of)),
+        G => Bool::and(d.zf, Bool::and(d.sf, d.of)),
     }
 }
-theorem condition_defined_all(cc: ConditionCode): condition_defined(cc, DefinedFlags_all()) = True {
+
+theorem condition_defined_all(cc: ConditionCode): condition_defined(cc, DefinedFlags_all()) = true {
     match cc {
-        O => Refl(), NO => Refl(), B => Refl(), AE => Refl(), E => Refl(), NE => Refl(), BE => Refl(), A => Refl(),
-        S => Refl(), NS => Refl(), P => Refl(), NP => Refl(), L => Refl(), GE => Refl(), LE => Refl(), G => Refl(),
+        O => Refl(),
+        NO => Refl(),
+        B => Refl(),
+        AE => Refl(),
+        E => Refl(),
+        NE => Refl(),
+        BE => Refl(),
+        A => Refl(),
+        S => Refl(),
+        NS => Refl(),
+        P => Refl(),
+        NP => Refl(),
+        L => Refl(),
+        GE => Refl(),
+        LE => Refl(),
+        G => Refl(),
     }
 }
+
 fn ShortControl_reads_defined(control: ShortControl, d: DefinedFlags) → Bool {
-    match control { JumpIf(cc, _) => condition_defined(cc, d), Jump(_) => True }
+    match control {
+        JumpIf(cc, _) => condition_defined(cc, d),
+        Jump(_) => true
+    }
 }
+
 fn NearControl_reads_defined(control: NearControl, d: DefinedFlags) → Bool {
-    match control { JumpIfNear(cc, _) => condition_defined(cc, d), JumpNear(_) => True }
+    match control {
+        JumpIfNear(cc, _) => condition_defined(cc, d),
+        JumpNear(_) => true
+    }
 }

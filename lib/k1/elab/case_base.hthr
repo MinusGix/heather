@@ -2,15 +2,14 @@ import self::terms;
 
 // Abstract a local without disturbing references to the outer telescope.
 // Non-variable scrutinees use a constant motive.
-fn abstract_local(t, x: Expr) -> Expr {
+fn abstract_local(t, x: Expr) → Expr {
     match x {
-        Var(k) => walk(t, |l: LevelExpr| l, |d: Nat, i: Nat|
-            choose(same(i, plus(k, d)), Var(d), shift_var(1, d, i)), 0),
+        Var(k) => walk(t, |l: LevelExpr| l, |d: Nat, i: Nat| choose(same(i, plus(k, d)), Var(d), shift_var(1, d, i)), 0),
         _ => shift(t, 1, 0),
     }
 }
 
-fn case_names(ns: STerm) -> Option<List<List<Nat>>> {
+fn case_names(ns: STerm) → Option<List<List<Nat>>> {
     match ns {
         SEnd => Some(Nil),
         SField(n, ty, _) with (_, rest) => match ty {
@@ -23,24 +22,28 @@ fn case_names(ns: STerm) -> Option<List<List<Nat>>> {
 
 // A later domain may depend on an earlier generalized local. Select
 // visible names in telescope order, regardless of the order requested.
-fn case_order(locals, requested, acc: List<List<Nat>>) -> List<List<Nat>> {
+fn case_order(locals, requested, acc: List<List<Nat>>) → List<List<Nat>> {
     match locals generalizing (acc) {
         Nil => acc,
         Cons(n, _) with (go) => match both(Option_is_some(name_index(requested, n)), Option_is_none(name_index(acc, n))) {
-            True => go(Cons(n, acc)),
-            False => go(acc),
+            true => go(Cons(n, acc)),
+            false => go(acc),
         },
     }
 }
-fn case_generalizing(s: LocalScope, x, ns: STerm) -> Option<List<List<Nat>>> {
+
+fn case_generalizing(s: LocalScope, x, ns: STerm) → Option<List<List<Nat>>> {
     match case_names(ns) {
         None => None,
         Some(requested) => {
             let ordered = case_order(s.locals, requested, Nil);
-            let valid = match x { SName(n) => Option_is_none(name_index(ordered, n)), _ => True };
+            let valid = match x {
+                SName(n) => Option_is_none(name_index(ordered, n)),
+                _ => true
+            };
             match both(valid, same(len(ordered), len(requested))) {
-                True => Some(ordered),
-                False => None,
+                true => Some(ordered),
+                false => None,
             }
         },
     }
@@ -48,21 +51,25 @@ fn case_generalizing(s: LocalScope, x, ns: STerm) -> Option<List<List<Nat>>> {
 
 // Close the generalized telescope from right to left. Its arguments
 // are retained for application after the major premise.
-struct CaseGoal { target: Expr, actuals: Ctx }
-fn generalize_goal(s: LocalScope, names: List<List<Nat>>, t: Expr) -> Option<CaseGoal> {
+struct CaseGoal {
+    target: Expr,
+    actuals: Ctx
+}
+
+fn generalize_goal(s: LocalScope, names: List<List<Nat>>, t: Expr) → Option<CaseGoal> {
     match names {
         Nil => Some(MkCaseGoal(t, Closed)),
         Cons(n, _) with (rest) => match name_index(s.locals, n) {
             None => None,
             Some(i) => match ctx_lookup(s.ctx, i) {
                 Err(_) => None,
-                Ok(a) => Option_map(rest, |g: CaseGoal|
-                    MkCaseGoal(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
+                Ok(a) => Option_map(rest, |g: CaseGoal| MkCaseGoal(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
             },
         },
     }
 }
-fn specialize_goal(g: CaseGoal, f: Expr) -> Expr {
+
+fn specialize_goal(g: CaseGoal, f: Expr) → Expr {
     let args = g.actuals;
     match args generalizing (f) {
         Closed => f,
@@ -70,33 +77,44 @@ fn specialize_goal(g: CaseGoal, f: Expr) -> Expr {
     }
 }
 
-struct CasePattern { head: List<Nat>, fields: List<List<Nat>> }
-fn case_pattern(p: STerm, acc: List<List<Nat>>) -> Option<CasePattern> {
+struct CasePattern {
+    head: List<Nat>,
+    fields: List<List<Nat>>
+}
+
+fn case_pattern(p: STerm, acc: List<List<Nat>>) → Option<CasePattern> {
     match p generalizing (acc) {
         SName(n) => Some(MkCasePattern(n, acc)),
         SNullary(_) with (go) => go(acc),
         SCall(_, x) with (go, _) => match x {
-            SName(n) => go(Cons(n, acc)), _ => None,
+            SName(n) => go(Cons(n, acc)),
+            _ => None,
         },
         _ => None,
     }
 }
 
-struct CaseArm { names: List<List<Nat>>, body: STerm, others: STerm }
-fn case_fields(p: CasePattern, ih: STerm, fields, count: Nat, nat_step: Bool) -> Option<List<List<Nat>>> {
+struct CaseArm {
+    names: List<List<Nat>>,
+    body: STerm,
+    others: STerm
+}
+
+fn case_fields(p: CasePattern, ih: STerm, fields, count: Nat, nat_step: Bool) → Option<List<List<Nat>>> {
     match case_names(ih) {
         None => None,
         Some(ns) => match same(len(p.fields), fields) {
-            True => match ns {
+            true => match ns {
                 Nil => Some(append(p.fields, replicate(subtract(count, fields), Nil<Nat>))),
                 Cons(_, _) => match same(plus(fields, len(ns)), count) {
-                    True => Some(append(p.fields, ns)),
-                    False => None,
+                    true => Some(append(p.fields, ns)),
+                    false => None,
                 },
             },
             // The primitive Succ pattern also permits Succ(k, ih).
-            False => match both(nat_step, both(same(len(p.fields), 2), is_nil(ns))) {
-                True => Some(p.fields), False => None,
+            false => match both(nat_step, both(same(len(p.fields), 2), is_nil(ns))) {
+                true => Some(p.fields),
+                false => None,
             },
         },
     }
@@ -104,23 +122,27 @@ fn case_fields(p: CasePattern, ih: STerm, fields, count: Nat, nat_step: Bool) ->
 
 // Consume one explicit arm per constructor, in signature order. A final
 // wildcard can supply several minors. Leftover explicit arms are errors.
-fn take_case(arms: STerm, accepts_name: List<Nat> -> Bool, fields, count: Nat,
-    nat_step: Bool) -> Option<CaseArm> {
+fn take_case(arms: STerm, accepts_name: List<Nat> → Bool, fields, count: Nat, nat_step: Bool) → Option<CaseArm> {
     match arms {
         SArm(p, body, rest) with (_, _, later) => {
-            let pat = match p { SWith(q, _) => q, _ => p };
-            let ih = match p { SWith(_, ns) => ns, _ => SEnd };
+            let pat = match p {
+                SWith(q, _) => q,
+                _ => p
+            };
+            let ih = match p {
+                SWith(_, ns) => ns,
+                _ => SEnd
+            };
             match case_pattern(pat, Nil) {
                 None => None,
                 Some(q) => match textEq(q.head, [95]) {
-                    True => match SArm(p, body, rest) {
+                    true => match SArm(p, body, rest) {
                         SArm(SName(_), _, SEnd) => Some(MkCaseArm(replicate(count, Nil<Nat>), body, SArm(p, body, rest))),
                         _ => None,
                     },
-                    False => match accepts_name(q.head) {
-                        True => Option_map(case_fields(q, ih, fields, count, nat_step),
-                            |names: List<List<Nat>>| MkCaseArm(names, body, rest)),
-                        False => Option_map(later, |a: CaseArm| MkCaseArm(a.names, a.body, SArm(p, body, a.others))),
+                    false => match accepts_name(q.head) {
+                        true => Option_map(case_fields(q, ih, fields, count, nat_step), |names: List<List<Nat>>| MkCaseArm(names, body, rest)),
+                        false => Option_map(later, |a: CaseArm| MkCaseArm(a.names, a.body, SArm(p, body, a.others))),
                     },
                 },
             }
@@ -128,17 +150,26 @@ fn take_case(arms: STerm, accepts_name: List<Nat> -> Bool, fields, count: Nat,
         _ => None,
     }
 }
-fn cases_done(arms: STerm) -> Bool {
-    match arms { SEnd => True, SArm(SName(n), _, SEnd) => textEq(n, [95]), _ => False }
+
+fn cases_done(arms: STerm) → Bool {
+    match arms {
+        SEnd => true,
+        SArm(SName(n), _, SEnd) => textEq(n, [95]),
+        _ => false
+    }
 }
 
 // The kernel supplies a minor telescope of fields then hypotheses,
 // ending in the motive applied to the constructor. Only contract the
 // motive redex, preserving aliases in the body and its generalized Pis.
-fn case_beta(t: Expr) -> Expr {
-    match t { App(Lam(_, b), x) => subst(b, x), _ => t }
+fn case_beta(t: Expr) → Expr {
+    match t {
+        App(Lam(_, b), x) => subst(b, x),
+        _ => t
+    }
 }
-fn case_body(s: LocalScope, names: List<List<Nat>>, t: Expr, body: STerm, go: TermStep) -> Option<Expr> {
+
+fn case_body(s: LocalScope, names: List<List<Nat>>, t: Expr, body: STerm, go: TermStep) → Option<Expr> {
     match names generalizing (s, t) {
         Nil => go(s, body, Some(case_beta(t))),
         Cons(n, _) with (next) => match case_beta(t) {
@@ -148,28 +179,30 @@ fn case_body(s: LocalScope, names: List<List<Nat>>, t: Expr, body: STerm, go: Te
     }
 }
 
-fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm,
-    gens: List<List<Nat>>, go: TermStep) -> Option<Expr> {
-    match take_case(arms, textEq(spellingZero()), 0, 0, False) {
+fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<Nat>>, go: TermStep) → Option<Expr> {
+    match take_case(arms, textEq(spellingZero()), 0, 0, false) {
         None => None,
-        Some(base) => match take_case(base.others, textEq(spellingSucc()), 1, 2, True) {
+        Some(base) => match take_case(base.others, textEq(spellingSucc()), 1, 2, true) {
             None => None,
             Some(step) => match cases_done(step.others) {
-                False => None,
-                True => match case_body(s, gens, App(motive, EZero), base.body, go) {
+                false => None,
+                true => match case_body(s, gens, App(motive, EZero), base.body, go) {
                     None => None,
-                    Some(b) => Option_map(case_body(s, append(step.names, gens), step_type(motive), step.body, go),
-                        |r: Expr| ElimNat(motive, b, r, major)),
+                    Some(b) => Option_map(case_body(s, append(step.names, gens), step_type(motive), step.body, go), |r: Expr| ElimNat(motive, b, r, major)),
                 },
             },
         },
     }
 }
 
-fn minor_size(t: Expr) -> Nat {
-    match t { Pi(_, _) with (_, rest) => Succ(rest), _ => 0 }
+fn minor_size(t: Expr) → Nat {
+    match t {
+        Pi(_, _) with (_, rest) => Succ(rest),
+        _ => 0
+    }
 }
-fn apply_prefix(t: Expr, args: Ctx) -> Option<Expr> {
+
+fn apply_prefix(t: Expr, args: Ctx) → Option<Expr> {
     match args {
         Closed => Some(t),
         CBind(x, _) with (prev) => match prev {
@@ -178,9 +211,10 @@ fn apply_prefix(t: Expr, args: Ctx) -> Option<Expr> {
         },
     }
 }
-fn constructor_name(env: ElabEnv, i: Nat, n: List<Nat>) -> Bool {
+
+fn constructor_name(env: ElabEnv, i: Nat, n: List<Nat>) → Bool {
     match resolve_name(env, empty_scope(), n) {
         Some(Const(j, _)) => same(i, j),
-        _ => False,
+        _ => false,
     }
 }

@@ -61,7 +61,7 @@ fn project() {
     assert_eq!(
         ports,
         [
-            ("std::core::bool", 149, 110),
+            ("std::core::bool", 150, 110),
             ("std::core::clone", 22, 6),
             ("std::core::common", 0, 0),
             ("std::core::erased", 2, 1),

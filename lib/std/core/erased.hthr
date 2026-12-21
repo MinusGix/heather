@@ -18,10 +18,14 @@
 //
 // Nothing makes `Erased<A>` opaque to proofs: `g.value` is an ordinary
 // field, and a theorem about a function that takes one reads it freely.
-struct Erased<A> { value: A }
+struct Erased<A> {
+    value: A
+}
 
 // The value a function threads unchanged, as erased state is: a method
 // that keeps its generation returns the one it was given.
 theorem Erased_eta<A>(g: Erased<A>): MkErased(g.value) = g {
-    match g { MkErased(_) => Refl() }
+    match g {
+        MkErased(_) => Refl()
+    }
 }

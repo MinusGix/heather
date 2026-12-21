@@ -3,8 +3,7 @@ import self::terms;
 // The receiver selects the family, including its enclosing namespace.
 // A qualified name alone is insufficient: require an actual projection
 // of that family's builder, then reuse the receiver's parameter spine.
-fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr,
-    field: List<Nat>) -> Option<Expr> {
+fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr, field: List<Nat>) → Option<Expr> {
     match nth(env.names, subtract(env.next, Succ(base))) {
         None => None,
         Some(owner) => match name_index(env.names, qualify_name(owner, field)) {
@@ -12,11 +11,10 @@ fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr,
             Some(offset) => {
                 let id = subtract(env.next, Succ(offset));
                 match rule_of(env.globals, id) {
-                    Projection(builder, arity, _) =>
-                        match both(same(builder, Succ(base)), same(arity, size(args))) {
-                            False => None,
-                            True => Some(App(apply_terms(Const(id, NoneL), args), receiver)),
-                        },
+                    Projection(builder, arity, _) => match both(same(builder, Succ(base)), same(arity, size(args))) {
+                        false => None,
+                        true => Some(App(apply_terms(Const(id, NoneL), args), receiver)),
+                    },
                     _ => None,
                 }
             },
@@ -24,7 +22,7 @@ fn project_field(env: ElabEnv, base: Nat, args: Ctx, receiver: Expr,
     }
 }
 
-fn elab_proj(env: ElabEnv, s: LocalScope, receiver: Expr, field: List<Nat>) -> Option<Expr> {
+fn elab_proj(env: ElabEnv, s: LocalScope, receiver: Expr, field: List<Nat>) → Option<Expr> {
     match term_type(env, s, receiver) {
         None => None,
         Some(t) => match spine(t) {

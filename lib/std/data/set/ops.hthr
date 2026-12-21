@@ -1,16 +1,19 @@
 import std::num::nat;
+
 struct SetBitEntry<Name> {
     op: Name,
     law: Name,
     negated: Bool,
     implicits: Nat,
 }
+
 struct SetRelEntry<Name> {
     op: Name,
     elim: Name,
     intro: Name,
     implicits: Nat,
 }
+
 struct SetEqEntry<Name> {
     op: Name,
     law: Name,

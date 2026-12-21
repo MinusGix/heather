@@ -21,7 +21,7 @@ import k1::entry;
 
 // fn id(x:Nat)->Nat{x}
 theorem accepts_id():
-    accepts([102, 110, 32, 105, 100, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 120, 125]) == True { Refl() }
+    accepts([102, 110, 32, 105, 100, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 120, 125]) == true { Refl() }
 ```
 
 `parse_file` returns an optional list of declarations. `pipeline` returns

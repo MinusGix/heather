@@ -5,47 +5,44 @@ import std::data::list::list;
 import std::data::bitvec::core;
 
 // ADD RSP,-8 and ADD RSP,8. RET consumes the public return address.
-fn sysv_open() -> List<BitVec(8)> { canonical_bytes(AddRI8(Rsp,BitVec::ofNat(248))) }
-fn sysv_close() -> List<BitVec(8)> { canonical_bytes(AddRI8(Rsp,BitVec::ofNat(8))) }
-fn sysv_back() -> List<BitVec(8)> { append(sysv_close(),[BitVec::ofNat(195)]) }
-fn SysvWidth_via_rax(w: SysvWidth) -> List<BitVec(8)> { canonical_bytes(match w {
-    ByteArg => ExtendLow(ZeroByte,Eax,Eax), WordArg => ExtendLow(ZeroWord,Eax,Eax), DwordArg => Alu32Low(Mov32,Eax,Eax),
-}) }
-fn sysv_stack_clear(width: Nat, raw: BitVec(64)) -> BitVec(64) {
-    Bool_select(same(width,8),raw,SysvWidth_clear(SysvNarrow_width(MkSysvNarrow(0,width)),raw))
-}
-fn sysv_stack_norm(width: Nat) -> List<BitVec(8)> {
-    Bool_select(same(width,8),Nil,SysvWidth_via_rax(SysvNarrow_width(MkSysvNarrow(0,width))))
-}
-theorem sysv_stack_full_word(raw: BitVec(64)): sysv_stack_clear(8,raw) == raw { Refl() }
-theorem sysv_stack_full_code(): sysv_stack_norm(8) == Nil<BitVec(8)> { Refl() }
-theorem sysv_back_size(): len(sysv_back()) == 5 { Refl() }
-theorem sysv_range_after(a,b: Nat): a + Succ(b) == Succ(a+b) { by omega }
-theorem sysv_rip_add(pc: BitVec(64),a,b: Nat):
-    advance_rip(advance_rip(pc,a),b) == advance_rip(pc,a+b) {
-    match b {
-        Zero => map_eq(|k: Nat| advance_rip(pc,k),a,a+0,fold_base(a)),
-        Succ(k) with (ih) => trans(advance_rip(advance_rip(pc,a),Succ(k)),advance_rip(pc,Succ(a+k)),
-            advance_rip(pc,a+Succ(k)),map_eq(|x: BitVec(64)| advance_rip(x,1),
-                advance_rip(advance_rip(pc,a),k),advance_rip(pc,a+k),ih),
-            map_eq(|i: Nat| advance_rip(pc,i),Succ(a+k),a+Succ(k),sym(a+Succ(k),Succ(a+k),sysv_range_after(a,k)))),
-    }
-}
-theorem sysv_rip_append(pc: BitVec(64),xs,ys: List<BitVec(8)>):
-    advance_rip(advance_rip(pc,len(xs)),len(ys)) == advance_rip(pc,len(append(xs,ys))) {
-    trans(advance_rip(advance_rip(pc,len(xs)),len(ys)),advance_rip(pc,len(xs)+len(ys)),advance_rip(pc,len(append(xs,ys))),
-        sysv_rip_add(pc,len(xs),len(ys)),map_eq(|n: Nat| advance_rip(pc,n),len(xs)+len(ys),len(append(xs,ys)),
-            sym(len(append(xs,ys)),len(xs)+len(ys),len_append(xs,ys))))
+fn sysv_open() → List<BitVec(8)> { canonical_bytes(AddRI8(Rsp, BitVec::ofNat(248))) }
+
+fn sysv_close() → List<BitVec(8)> { canonical_bytes(AddRI8(Rsp, BitVec::ofNat(8))) }
+
+fn sysv_back() → List<BitVec(8)> { append(sysv_close(), [BitVec::ofNat(195)]) }
+
+fn SysvWidth_via_rax(w: SysvWidth) → List<BitVec(8)> {
+    canonical_bytes(match w {
+        ByteArg => ExtendLow(ZeroByte, Eax, Eax),
+        WordArg => ExtendLow(ZeroWord, Eax, Eax),
+        DwordArg => Alu32Low(Mov32, Eax, Eax),
+    })
 }
 
-theorem sysv_cons_state<M>(e: RegisterEffect,n: Nat,bytes: List<BitVec(8)>,rest: List<SysvNarrow>,
-    s: MachineState<M>,g: Gprs,effect: e == MkRegisterEffect(g,s.flags),size: n == len(bytes)):
-    sysv_after(rest,sysv_prefix(rest),MkMachineState(e.gprs,e.flags,advance_rip(s.rip,n),s.memory)) ==
-        MkMachineState(sysv_normalize(rest,g),s.flags,
-            advance_rip(s.rip,len(append(bytes,sysv_prefix(rest)))),s.memory) {
-    let build = |x: RegisterEffect,pc: BitVec(64)| MkMachineState(sysv_normalize(rest,x.gprs),x.flags,pc,s.memory);
-    let pc = |k: Nat| advance_rip(advance_rip(s.rip,k),len(sysv_prefix(rest)));
-    let end = advance_rip(s.rip,len(append(bytes,sysv_prefix(rest))));
-    binary(build,e,MkRegisterEffect(g,s.flags),pc(n),end,effect,
-        trans(pc(n),pc(len(bytes)),end,map_eq(pc,n,len(bytes),size),sysv_rip_append(s.rip,bytes,sysv_prefix(rest))))
+fn sysv_stack_clear(width: Nat, raw: BitVec(64)) → BitVec(64) { Bool::select(same(width, 8), raw, SysvWidth_clear(SysvNarrow_width(MkSysvNarrow(0, width)), raw)) }
+
+fn sysv_stack_norm(width: Nat) → List<BitVec(8)> { Bool::select(same(width, 8), Nil, SysvWidth_via_rax(SysvNarrow_width(MkSysvNarrow(0, width)))) }
+
+theorem sysv_stack_full_word(raw: BitVec(64)): sysv_stack_clear(8, raw) == raw { Refl() }
+
+theorem sysv_stack_full_code(): sysv_stack_norm(8) == Nil<BitVec(8)> { Refl() }
+
+theorem sysv_back_size(): len(sysv_back()) == 5 { Refl() }
+
+theorem sysv_range_after(a, b: Nat): a + Succ(b) == Succ(a + b) { by omega }
+
+theorem sysv_rip_add(pc: BitVec(64), a, b: Nat): advance_rip(advance_rip(pc, a), b) == advance_rip(pc, a + b) {
+    match b {
+        Zero => map_eq(|k: Nat| advance_rip(pc, k), a, a + 0, fold_base(a)),
+        Succ(k) with (ih) => trans(advance_rip(advance_rip(pc, a), Succ(k)), advance_rip(pc, Succ(a + k)), advance_rip(pc, a + Succ(k)), map_eq(|x: BitVec(64)| advance_rip(x, 1), advance_rip(advance_rip(pc, a), k), advance_rip(pc, a + k), ih), map_eq(|i: Nat| advance_rip(pc, i), Succ(a + k), a + Succ(k), sym(a + Succ(k), Succ(a + k), sysv_range_after(a, k)))),
+    }
+}
+
+theorem sysv_rip_append(pc: BitVec(64), xs, ys: List<BitVec(8)>): advance_rip(advance_rip(pc, len(xs)), len(ys)) == advance_rip(pc, len(append(xs, ys))) { trans(advance_rip(advance_rip(pc, len(xs)), len(ys)), advance_rip(pc, len(xs) + len(ys)), advance_rip(pc, len(append(xs, ys))), sysv_rip_add(pc, len(xs), len(ys)), map_eq(|n: Nat| advance_rip(pc, n), len(xs) + len(ys), len(append(xs, ys)), sym(len(append(xs, ys)), len(xs) + len(ys), len_append(xs, ys)))) }
+
+theorem sysv_cons_state<M>(e: RegisterEffect, n: Nat, bytes: List<BitVec(8)>, rest: List<SysvNarrow>, s: MachineState<M>, g: Gprs, effect: e == MkRegisterEffect(g, s.flags), size: n == len(bytes)): sysv_after(rest, sysv_prefix(rest), MkMachineState(e.gprs, e.flags, advance_rip(s.rip, n), s.memory)) == MkMachineState(sysv_normalize(rest, g), s.flags, advance_rip(s.rip, len(append(bytes, sysv_prefix(rest)))), s.memory) {
+    let build = |x: RegisterEffect, pc: BitVec(64)| MkMachineState(sysv_normalize(rest, x.gprs), x.flags, pc, s.memory);
+    let pc = |k: Nat| advance_rip(advance_rip(s.rip, k), len(sysv_prefix(rest)));
+    let end = advance_rip(s.rip, len(append(bytes, sysv_prefix(rest))));
+    binary(build, e, MkRegisterEffect(g, s.flags), pc(n), end, effect, trans(pc(n), pc(len(bytes)), end, map_eq(pc, n, len(bytes), size), sysv_rip_append(s.rip, bytes, sysv_prefix(rest))))
 }
