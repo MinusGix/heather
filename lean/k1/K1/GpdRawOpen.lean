@@ -1122,8 +1122,8 @@ theorem testedDoublePath {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
 
 /-- Squash elimination and unpacking cannot occur anywhere on a tested
 frozen spine, since neither is a neutral head in the open model. -/
-theorem testedHead {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
-    (w : Frozen (erase oneLoop) f) : Head f := by
+theorem testedReductHead {T f g} (h : HasType bare loops.raw f T) (d : LoopTest T)
+    (v : Whnf bare f g) (w : Frozen (erase oneLoop) g) : Head g := by
   obtain ⟨_,_,dc,mark⟩ := d
   obtain ⟨_,t⟩ := fundamental h 1
   obtain ⟨_,e,_,z⟩ := t natFits
@@ -1135,9 +1135,14 @@ theorem testedHead {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
       · exact (Neutral.noPath ⟨_,u,.var⟩ a).elim
       · exact (l.2.1.noPath q).elim
     · exact l.1
-  obtain ⟨_,r,k⟩ := nf
+  have move {p q} (t : Whnf bare p q) :
+      Neutral (inst natLoop p) → Neutral (inst natLoop q) := by
+    induction t with
+    | done => exact id
+    | more s _ ih => exact fun n => ih ((Neutral.after (inst_step (fun _ => rfl) natLoop s)).mp n)
+  obtain ⟨_,r,k⟩ := move v nf
   rw [← whnf_unique (.done (natFrozen w).stuck) r] at k
-  suffices ∀ g, Frozen (erase oneLoop) g → Head (inst natLoop g) → Head g from this f w k
+  suffices ∀ g, Frozen (erase oneLoop) g → Head (inst natLoop g) → Head g from this g w k
   intro g fr
   induction fr with
   | slot => exact fun _ => .j .var
@@ -1147,6 +1152,10 @@ theorem testedHead {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
   | path _ ih => intro a; cases a; exact .j (ih ‹_›)
   | target _ ih => intro a; cases a; exact .nat (ih ‹_›)
   | packed | inner => intro a; cases a
+
+theorem testedHead {T f} (h : HasType bare loops.raw f T) (d : LoopTest T)
+    (w : Frozen (erase oneLoop) f) : Head f := by
+  exact testedReductHead h d (.done w.stuck) w
 
 private theorem matchAt {G ρ l S T n R} (fit : Fits l G ρ ρ) (c : TypeMatch bare G S T)
     (d : Decodes n (inst ρ S) R) : ∃ k, Decodes k (inst ρ T) R := by
@@ -2817,18 +2826,19 @@ theorem betaRoute {p C b a T} (h : HasType bare loops.raw (.App (.Lam C b) a) T)
     (d : FocusTest p T) : ¬ LoopRoute p (b.subst [aliasTag a]) :=
   fun r => noLoopRoute h d (.beta r)
 
+theorem freshCancel (b : Expr) : (b.shift 1 1).subst [.Var 0] = b := by
+  rw [← inst_openLoop (b.shift 1 1) 1, Raw.inst_shift, Raw.inst_body]
+  have env : Raw.push (.Var 0) (fun i => openLoop (i+1)) = openLoop := by
+    funext i
+    cases i <;> rfl
+  rw [env,inst_openLoop]
+
 theorem freshRoute {p C b T} (h : HasType bare loops.raw (fresh (.Lam C b)) T)
     (d : FocusTest p T) : ¬ LoopRoute p b := by
-  have eq : (b.shift 1 1).subst [.Var 0] = b := by
-    rw [← inst_openLoop (b.shift 1 1) 1, Raw.inst_shift, Raw.inst_body]
-    have env : Raw.push (.Var 0) (fun i => openLoop (i+1)) = openLoop := by
-      funext i
-      cases i <;> rfl
-    rw [env,inst_openLoop]
   change HasType bare loops.raw (.App (.Lam (C.shift 1 0) (b.shift 1 1)) (.Var 0)) T at h
   have no := betaRoute h d
   change ¬ LoopRoute p ((b.shift 1 1).subst [.Var 0]) at no
-  rwa [eq] at no
+  rwa [freshCancel] at no
 
 /-- Computations visible to a probe, with no semantic trees or typing
 premises. In particular the inner point type and both points may change. -/

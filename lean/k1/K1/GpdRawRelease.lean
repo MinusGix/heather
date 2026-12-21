@@ -2405,6 +2405,12 @@ inductive Selected : Expr → Expr → Prop where
       Joins (b.subst [z]) q → Selected (.App (.Lam C b) a) q
   | bodyJoin : Joins b q → Selected (fresh (.Lam C b)) q
   | stepJoin : Step bare p r → Joins (fresh r) q → Selected (fresh p) q
+  | appResult : Whnf bare p (.Lam C b) → Rebuild.BetaReplay C z b q S →
+      Selected (.App p a) q
+  | sndResult : Whnf bare p (.Pair P a b) → Selected (.Snd p) b
+  | endpoint : Whnf bare p (.Lam C b) → Selected (fresh p) b
+  | endpointReplay : Whnf bare p (.Lam C b) → Rebuild.TailReplay C G b q S →
+      Selected (fresh p) q
   | freshBody : Selected (fresh (.Lam C b)) b
   | outerVar : Selected (.App (.Lam C (.Var (k+1))) a) (.Var k)
   | eta : Selected (.App (.Lam C (fresh p)) a) (.App p a)
@@ -2970,6 +2976,353 @@ theorem MinimalTest.identityPath {f i m b p A x y} (small : MinimalTest f)
   exact fun t => small _ _ (r.sub (by simp only [natDepth]; omega)
     (by simp only [Expr.J.sizeOf_spec]; omega) (q := p)).smaller pt t
 
+/-- Follow exactly the projections still pending at a forcing site.
+Open evaluation can freeze early. Erased evaluation must consume every
+projection and end at a reflexivity whose argument is itself a path. -/
+inductive ProbeRun : Bool → Probe → Expr → Prop where
+  | step : Step bare p q → ProbeRun e i q → ProbeRun e i p
+  | first : ProbeRun e i a → ProbeRun e (.domain i) (.Pair P a b)
+  | second : ProbeRun e i b → ProbeRun e (.fiber i) (.Pair P a b)
+  | freeze : Frozen (erase oneLoop) p → Head p → ProbeRun false i p
+  | finish : Raw.path a → ProbeRun true .root (.Refl C a)
+
+namespace ProbeRun
+
+theorem before {e i p q} (w : Whnf bare p q) (r : ProbeRun e i q) : ProbeRun e i p := by
+  induction w with
+  | done => exact r
+  | more s _ ih => exact .step s (ih r)
+
+theorem after {e i p q} (r : ProbeRun e i p) (s : Step bare p q) : ProbeRun e i q := by
+  cases r with
+  | step t u => cases step_unique s t; exact u
+  | freeze h _ => exact (h.stuck _ s).elim
+  | _ => cases s
+
+theorem fst {e i p} (r : ProbeRun e i (.Fst p)) : ProbeRun e (.domain i) p := by
+  generalize eq : Expr.Fst p = z at r
+  induction r generalizing p with
+  | step s u ih =>
+    subst_vars
+    cases s with
+    | fst => exact .first u
+    | fstArg t => exact .step t (ih rfl)
+  | freeze h k =>
+    subst_vars
+    cases h with | fst f => cases k with | fst l => exact .freeze f l
+  | _ => contradiction
+
+theorem snd {e i p} (r : ProbeRun e i (.Snd p)) : ProbeRun e (.fiber i) p := by
+  generalize eq : Expr.Snd p = z at r
+  induction r generalizing p with
+  | step s u ih =>
+    subst_vars
+    cases s with
+    | snd => exact .second u
+    | sndArg t => exact .step t (ih rfl)
+  | freeze h k =>
+    subst_vars
+    cases h with | snd f => cases k with | snd l => exact .freeze f l
+  | _ => contradiction
+
+theorem app {i p a} (r : ProbeRun true i (.App p a)) :
+    ∃ C b, Whnf bare p (.Lam C b) ∧ ProbeRun true i (b.subst [a]) := by
+  generalize eq : Expr.App p a = z at r
+  generalize he : true = e at r
+  induction r generalizing p with
+  | step s u ih =>
+    subst_vars
+    cases s with
+    | beta => exact ⟨_,_,.done (by intro _ l; cases l),u⟩
+    | appFn t =>
+      obtain ⟨_,_,w,v⟩ := ih rfl rfl
+      exact ⟨_,_,.more t w,v⟩
+  | _ => contradiction
+
+theorem path {i m b p} (r : ProbeRun true i (.J m b p)) :
+    Raw.path p ∧ ProbeRun true i b := by
+  generalize eq : Expr.J m b p = z at r
+  generalize he : true = e at r
+  induction r generalizing p with
+  | step s u ih =>
+    subst_vars
+    cases s with
+    | j => exact ⟨⟨_,_,.done (by intro _ l; cases l)⟩,u⟩
+    | path t =>
+      obtain ⟨⟨_,_,w⟩,v⟩ := ih rfl rfl
+      exact ⟨⟨_,_,.more t w⟩,v⟩
+  | _ => contradiction
+
+theorem pair {i p} (r : ProbeRun true (.fiber i) p) :
+    ∃ P a b, Whnf bare p (.Pair P a b) ∧ ProbeRun true i b := by
+  generalize he : true = e at r
+  generalize hi : Probe.fiber i = j at r
+  induction r with
+  | step s _ ih =>
+    obtain ⟨_,_,_,w,v⟩ := ih he hi
+    exact ⟨_,_,_,.more s w,v⟩
+  | second u => cases hi; cases he; exact ⟨_,_,_,.done (by intro _ l; cases l),u⟩
+  | _ => contradiction
+
+end ProbeRun
+
+/-- Both runs use the very same pending projection stack. -/
+structure SplitRun (i : Probe) (p : Expr) : Prop where
+  live : ProbeRun false i p
+  erased : ProbeRun true i (inst (erase oneLoop) p)
+
+theorem SplitRun.after {i p q} (r : SplitRun i p) (s : Step bare p q) : SplitRun i q :=
+  ⟨r.live.after s,r.erased.after (inst_step (fun _ => rfl) _ s)⟩
+
+theorem Obstruction.splitRun {f T i p} (o : Obstruction f T) (r : Projected f i p) :
+    SplitRun i p := by
+  induction r with
+  | root =>
+    obtain ⟨_,_,w,h⟩ := testedDoublePath o.1 o.2.1
+    refine ⟨?_,.before w (.finish h)⟩
+    rcases divide w ⟨_,_,rfl,h⟩ f rfl with ⟨_,_,_,v,_⟩|⟨⟨_,v,z⟩,_⟩
+    · exact (testedChain (.finish ⟨_,_,v⟩) o.1 o.2.1).elim
+    exact .before v (.freeze z (testedReductHead o.1 o.2.1 v z))
+  | @fst i p _ ih =>
+    exact ⟨ih.live.fst,ProbeRun.fst (p := inst (erase oneLoop) p) ih.erased⟩
+  | @snd i p _ ih =>
+    exact ⟨ih.live.snd,ProbeRun.snd (p := inst (erase oneLoop) p) ih.erased⟩
+
+theorem freshContract (C b : Expr) : Step bare (fresh (.Lam C b)) b := by
+  have s : Step bare (fresh (.Lam C b)) ((b.shift 1 1).subst [.Var 0]) := .beta
+  rwa [freshCancel] at s
+
+private theorem liftStep {p q} (s : Step bare p q) :
+    Step bare (p.shift 1 0) (q.shift 1 0) := by
+  have eq (x : Expr) (d : Nat) : inst (fun i => .Var (i+1)) x d = x.shift 1 d := by
+    unfold inst Expr.shift
+    congr 1
+    funext c i
+    split
+    · rfl
+    · simp [Expr.mapVars, show i-c+1+c = i+1 by omega]
+  simpa only [eq] using inst_step (fun _ => rfl) (fun i => .Var (i+1)) s
+
+/-- A shifted function cannot freeze on the loop slot. Follow all its
+ordinary steps in the shorter context, even if typing is lost. -/
+theorem SplitRun.freshLambda {i p} (r : SplitRun i (fresh p)) :
+    ∃ C b, Whnf bare p (.Lam C b) ∧ SplitRun i b := by
+  obtain ⟨u,v⟩ := r
+  generalize eq : fresh p = z at u
+  generalize he : false = e at u
+  induction u generalizing p with
+  | step s u ih =>
+    subst_vars
+    have run : SplitRun _ (fresh p) := ⟨.step s u,v⟩
+    unfold fresh at s
+    generalize l : p.shift 1 0 = g at s
+    cases s with
+    | beta =>
+      cases p <;> try contradiction
+      exact ⟨_,_,.done (by intro _ t; cases t),run.after (freshContract _ _)⟩
+    | appFn t =>
+      subst g
+      obtain ⟨q,h⟩ := unshiftStep t
+      have a : Step bare (fresh p) (fresh q) := .appFn (liftStep h)
+      obtain ⟨_,_,w,k⟩ := ih (run.after a).erased (step_unique a (.appFn t)) rfl
+      exact ⟨_,_,.more h w,k⟩
+  | freeze h _ =>
+    subst_vars
+    cases h with
+    | app f =>
+      obtain ⟨_,l⟩ := f.release
+      exact (noShiftRelease l p rfl).elim
+  | _ => contradiction
+
+/-- Even under arbitrarily many projections, the selected computation
+must actually use the loop. This includes terms produced by substitution. -/
+theorem ProbeRun.noShift {i p} (u : ProbeRun false i p) (x : Expr) : p ≠ x.shift 1 0 := by
+  generalize he : false = e at u
+  induction u generalizing x with
+  | step s _ ih =>
+    intro eq
+    subst_vars
+    obtain ⟨q,t⟩ := unshiftStep s
+    exact ih q rfl (step_unique s (liftStep t))
+  | first _ ih | second _ ih =>
+    intro eq
+    cases x <;> try contradiction
+    injection eq
+    apply ih _ he
+    assumption
+  | freeze h _ =>
+    obtain ⟨_,r⟩ := h.release
+    exact noShiftRelease r x
+  | finish => contradiction
+
+theorem SplitRun.whnf {i p q} (r : SplitRun i p) (w : Whnf bare p q) : SplitRun i q := by
+  induction w with
+  | done => exact r
+  | more s _ ih => exact ih (r.after s)
+
+/-- An ordinary endpoint is either already frozen or a pair whose
+selected field still has both runs. No typing of the endpoint is needed. -/
+theorem SplitRun.head {i p q} (r : SplitRun i p) (w : Whnf bare p q) :
+    Frozen (erase oneLoop) q ∨
+    (∃ j P a b, i = .domain j ∧ q = .Pair P a b ∧ SplitRun j a) ∨
+    (∃ j P a b, i = .fiber j ∧ q = .Pair P a b ∧ SplitRun j b) := by
+  obtain ⟨u,v⟩ := r.whnf w
+  have stop : ∀ y, ¬ Step bare q y := by
+    clear u v r
+    induction w with
+    | done h => exact h
+    | more _ _ ih => exact ih
+  cases u with
+  | step s => exact (stop _ s).elim
+  | freeze h _ => exact .inl h
+  | @first _ j a P b h =>
+    change ProbeRun true _ (.Pair _ (inst (erase oneLoop) a) _) at v
+    cases v with
+    | step s => cases s
+    | first t => exact .inr (.inl ⟨_,_,_,_,rfl,rfl,h,t⟩)
+  | @second _ j b P a h =>
+    change ProbeRun true _ (.Pair _ _ (inst (erase oneLoop) b)) at v
+    cases v with
+    | step s => cases s
+    | second t => exact .inr (.inr ⟨_,_,_,_,rfl,rfl,h,t⟩)
+
+theorem SplitRun.beta {i C b a} (r : SplitRun i (.App (.Lam C b) a)) :
+    SplitRun i (b.subst [a]) := r.after .beta
+
+theorem SplitRun.annotation {i C b} (r : SplitRun i (fresh (.Lam C b))) :
+    SplitRun i b := r.after (freshContract C b)
+
+/-- At a fresh step, even a much larger final lambda can be used if
+just its body (or a replacement) fits the original budget. -/
+structure LambdaLoss (f : Expr) (i : Probe) (p A : Expr) (G : Ctx) : Prop where
+  matching : ∀ b B, Whnf bare p (.Lam A b) → HasType bare G (.Lam A b) (.Pi A B) →
+    FocusTest i B → ¬ Room f i b
+  replay : ∀ C b B, Whnf bare p (.Lam C b) → HasType bare G (.Lam C b) (.Pi A B) →
+    FocusTest i B → ∀ q S, Room f i q → ¬ Rebuild.TailReplay C G b q S
+
+theorem LambdaLoss.endpoint {f i p A G q} (h : LambdaLoss f i p A G)
+    (r : SplitRun i (fresh p)) (s : Step bare p q) :
+    ∃ C b, Whnf bare q (.Lam C b) ∧ SplitRun i b ∧
+      (∀ x : Expr, b ≠ x.shift 1 0) ∧
+      (∀ B, HasType bare G (.Lam C b) (.Pi A B) → FocusTest i B →
+        (C = A → ¬ Room f i b) ∧
+        ∀ w S, Room f i w → ¬ Rebuild.TailReplay C G b w S) := by
+  obtain ⟨C,b,w,u⟩ := (r.after (.appFn (liftStep s))).freshLambda
+  refine ⟨C,b,w,u,u.live.noShift,?_⟩
+  intro B ft t
+  exact ⟨by rintro rfl; exact h.matching b B (.more s w) ft t,
+    h.replay C b B (.more s w) ft t⟩
+
+theorem Frontier.notPair {f i w S} (h : Frontier f i w S) (P a b : Expr) :
+    w ≠ .Pair P a b := by
+  rintro rfl
+  cases h.typed with
+  | pair _ c => exact h.sigma _ _ (.inr ⟨_,c⟩)
+
+/-- Non-neutral second projections have an open pair endpoint.
+Only the selected field has to continue to the loop. -/
+theorem ProbeRun.openPair {i p} (r : ProbeRun false (.fiber i) p) :
+    LoopNeutral p ∨ ∃ P a b, Whnf bare p (.Pair P a b) := by
+  generalize he : false = e at r
+  generalize hi : Probe.fiber i = j at r
+  induction r with
+  | step s _ ih =>
+    rcases ih he hi with n|⟨_,_,_,w⟩
+    · exact .inl ((Neutral.after (inst_step (fun _ => rfl) natLoop s)).mpr n)
+    · exact .inr ⟨_,_,_,.more s w⟩
+  | second => exact .inr ⟨_,_,_,.done (by intro _ s; cases s)⟩
+  | freeze h k => exact .inl (frozenNeutral h k).1
+  | _ => contradiction
+
+theorem SplitRun.snd {i p} (r : SplitRun i (.Snd p)) (n : ¬ LoopNeutral p) :
+    ∃ P a b, Whnf bare p (.Pair P a b) ∧ SplitRun i b := by
+  obtain ⟨P,a,b,w⟩ := r.live.snd.openPair.resolve_left n
+  have u : SplitRun (.fiber i) p :=
+    ⟨r.live.snd,ProbeRun.snd (p := inst (erase oneLoop) p) r.erased⟩
+  rcases u.head w with h|⟨_,_,_,_,e,_⟩|⟨_,_,_,_,e,l,t⟩
+  · cases h
+  · contradiction
+  · cases e; cases l; exact ⟨_,_,_,w,t⟩
+
+/-- The analogous application dichotomy allows a frozen function. -/
+theorem SplitRun.app {i p a} (r : SplitRun i (.App p a)) :
+    LoopNeutral p ∨ ∃ C b, Whnf bare p (.Lam C b) ∧ SplitRun i (b.subst [a]) := by
+  obtain ⟨u,v⟩ := r
+  generalize eq : Expr.App p a = z at u
+  generalize he : false = e at u
+  induction u generalizing p with
+  | step s u ih =>
+    subst_vars
+    have run : SplitRun _ (.App p a) := ⟨.step s u,v⟩
+    cases s with
+    | beta => exact .inr ⟨_,_,.done (by intro _ t; cases t),run.beta⟩
+    | appFn t =>
+      have next := run.after (.appFn t)
+      rcases ih next.erased rfl rfl with n|⟨_,_,w,h⟩
+      · exact .inl ((Neutral.after (inst_step (fun _ => rfl) natLoop t)).mpr n)
+      · exact .inr ⟨_,_,.more t w,h⟩
+  | freeze h k =>
+    subst_vars
+    cases h with
+    | app f => cases k with | app l => exact .inl (frozenNeutral f l).1
+  | _ => contradiction
+
+/-- A failed J test forces a genuine release inside its path.
+After erasure the path must contract and the branch must finish
+every projection still pending at the J. -/
+theorem SplitRun.path {i m b p} (r : SplitRun i (.J m b p))
+    (n : LoopNeutral p) (nv : LoopNonVar p) :
+    (∃ z q, Whnf bare p z ∧ Release z q ∧ Head z) ∧
+    Raw.path (inst (erase oneLoop) p) ∧ ProbeRun true i (inst (erase oneLoop) b) := by
+  refine ⟨?_,ProbeRun.path (m := inst (erase oneLoop) m) r.erased⟩
+  have u := r.live
+  clear r
+  generalize eq : Expr.J m b p = z at u
+  generalize he : false = e at u
+  induction u generalizing p with
+  | step s _ ih =>
+    subst_vars
+    cases s with
+    | j => exact (n.noPath ⟨_,_,.done (by intro _ l; cases l)⟩).elim
+    | path t =>
+      have step := inst_step (fun _ => rfl) natLoop t
+      obtain ⟨_,_,w,h,k⟩ := ih ((Neutral.after step).mp n)
+        (fun j v => nv j (.more step v)) rfl rfl
+      exact ⟨_,_,.more t w,h,k⟩
+  | freeze h k =>
+    subst_vars
+    cases k with
+    | j l =>
+      obtain ⟨_,s⟩ := h.release
+      cases s with
+      | slot => exact (nv 0 (.done Head.var.stop)).elim
+      | path a => exact ⟨_,_,.done l.stop,a,l⟩
+  | _ => contradiction
+
+def PairLoss (f : Expr) (i : Probe) (p : Expr) :=
+  ∀ P a b A B, Whnf bare p (.Pair P a b) →
+    HasType bare loops.raw (.Pair P a b) (.Sigma A B) →
+    FocusTest i (B.subst [.Fst (.Pair P a b)]) → ¬ Room f i b
+
+theorem PairLoss.endpoint {f i p A B} (h : PairLoss f i p) (r : SplitRun i (.Snd p))
+    (n : ¬ LoopNeutral p) (pt : HasType bare loops.raw p (.Sigma A B))
+    (t : FocusTest i (B.subst [.Fst p])) :
+    ∃ P a b, Whnf bare p (.Pair P a b) ∧ SplitRun i b ∧
+      (Room f i b → ¬ HasType bare loops.raw (.Pair P a b) (.Sigma A B)) := by
+  obtain ⟨P,a,b,w,u⟩ := r.snd n
+  have frame {x y} (j : Joins x y) : Joins (.Fst x) (.Fst y) := by
+    induction j with
+    | same => exact .same
+    | left s _ ih => exact .left (.fstArg s) ih
+    | right s _ ih => exact .right (.fstArg s) ih
+  have rel := (frame (Joins.ofWhnf w (.done (by intro _ s; cases s)))).related (.direct (.fst pt))
+  exact ⟨_,_,_,w,u,fun room qt => h _ _ _ _ _ w qt (rel.fiber (.inr pt) t) room⟩
+
+def ApplicationLoss (f : Expr) (i : Probe) (p : Expr) :=
+  ∀ C b A B z q S, Whnf bare p (.Lam C b) →
+    HasType bare loops.raw (.Lam C b) (.Pi A B) → HasType bare loops.raw z A →
+    FocusTest i (B.subst [z]) → Room f i q → ¬ Rebuild.BetaReplay C z b q S
+
 /-- Common outcomes of ordinary and frozen descent. The fresh and beta
 cases retain the actual binder context and the tested body type. -/
 inductive ForcingGap (f : Expr) : Prop where
@@ -2979,11 +3332,11 @@ inductive ForcingGap (f : Expr) : Prop where
   | app : Within f i (.App p a) →
       Projected f i (.App p a) → HasType bare loops.raw p (.Pi A B) →
       HasType bare loops.raw a A → FiberLoss i B a → DistinctSample A a →
-      MissingFiber f i B → ForcingGap f
+      MissingFiber f i B → ApplicationLoss f i p → ForcingGap f
   | snd : Within f i (.Snd p) →
       Projected f i (.Snd p) → HasType bare loops.raw p (.Sigma A B) →
       (¬ LoopNeutral p) → FiberLoss i B (.Fst p) → DistinctSample A (.Fst p) →
-      MissingFiber f i B → ForcingGap f
+      MissingFiber f i B → PairLoss f i p → ForcingGap f
   | path : Within f i (.J m b p) →
       Projected f i (.J m b p) → HasType bare loops.raw p (.Id A x y) →
       HasType bare loops.raw b (.App (.App m x) (.Refl A x)) →
@@ -2995,7 +3348,8 @@ inductive ForcingGap (f : Expr) : Prop where
   | fresh : Within f i (K1.fresh p) →
       Projected f i (K1.fresh p) → loops.raw = A :: G →
       HasType bare G p (.Pi A B) → FocusTest i B →
-      Step bare p q → FailedReturn f i (K1.fresh q) B B → Missing f i B → ForcingGap f
+      Step bare p q → LambdaLoss f i p A G →
+      FailedReturn f i (K1.fresh q) B B → Missing f i B → ForcingGap f
   | annotation : Within f i (K1.fresh (.Lam C b)) →
       Projected f i (K1.fresh (.Lam C b)) → loops.raw = A :: G →
       HasType bare G (.Lam C b) (.Pi A B) → FocusTest i B →
@@ -3029,6 +3383,17 @@ private theorem projectedAt {f i p T} (small : MinimalTest f) (clear : ¬ Forcin
     (h : Direct bare loops.raw p T) : Projected f i p :=
   (missingAt small clear r site t.trace).projected r (.direct h)
 
+private theorem applicationLoss {f i p a} (small : MinimalTest f) (clear : ¬ ForcingGap f)
+    (r : Within f i (.App p a)) : ApplicationLoss f i p := by
+  intro C b A B z q S w ft at' test room replay
+  exact returnGap small clear r (.appResult w replay) room replay.typed (replay.beta ft at' test)
+
+private theorem pairLoss {f i p} (small : MinimalTest f) (clear : ¬ ForcingGap f)
+    (r : Within f i (.Snd p)) : PairLoss f i p := by
+  intro P a b A B w pt test room
+  obtain ⟨_,ht,t⟩ := (pairFocus pt).2 test
+  exact returnGap small clear r (.sndResult w) room ht t
+
 theorem DemandGap.forcing {f g T} (d : DemandGap f g T) (small : MinimalTest f) :
     ¬ ¬ ForcingGap f := by
   intro clear
@@ -3040,7 +3405,7 @@ theorem DemandGap.forcing {f g T} (d : DemandGap f g T) (small : MinimalTest f) 
       (distinctSample a (fun h => gap.2 (.ElimEmpty .Nat .Zero) Head.empty.neutral
         (by intro l w; cases whnf_unique (.done Head.empty.stop) w)
         (sampledFocus (.inl ft) h gap.1)))
-      (fun _ => missingAt small clear e.within (.app ft)))
+      (fun _ => missingAt small clear e.within (.app ft)) (applicationLoss small clear e.within))
   | path e pt r k j mt c bt no rel _ =>
     have t := directFocusTest c e.test
     have loss := motiveLoss t bt no (fun _ => rel)
@@ -3118,7 +3483,13 @@ private theorem freshReturn {f i p A G B q} (small : MinimalTest f) (clear : ¬ 
     obtain ⟨w,l⟩ := unshiftStep step
     apply clear
     refine .fresh r (projectedAt small clear r (.fresh ctx ft) d (ctx.symm ▸ Direct.freshApp ft))
-      ctx ft d l ?_ (missingAt small clear r (.fresh ctx ft) d.trace)
+      ctx ft d l ⟨?_,?_⟩ ?_ (missingAt small clear r (.fresh ctx ft) d.trace)
+    · intro b B w t test room
+      obtain ⟨_,v,u,_⟩ := freshBodyFocus ctx t test
+      exact returnGap small clear r (.endpoint w) room (ctx.symm ▸ HasType.direct v) u
+    · intro C b B w t test q S room replay
+      exact returnGap small clear r (.endpointReplay w replay) room replay.typed
+        (replay.tail ctx t test)
     intro q V j room rel h
     exact returnGap small clear r (.stepJoin l j) room h ((rel.elim id id).focus d h)
 
@@ -3236,7 +3607,7 @@ theorem MinimalTest.ordinary {f p q} (small : MinimalTest f) (clear : ¬ Forcing
         (fiberLoss d (fun h => no (h.sampleFiber ft))
         ⟨d,fun _ n v t => no (appFocus ft n v t)⟩)
         (distinctSample at' (fun h => no ((sampledFocus (.inl ft) h d).trace.sampleFiber ft)))
-        (fun _ => missingAt small clear r (.app ft)))
+        (fun _ => missingAt small clear r (.app ft)) (applicationLoss small clear r))
   | fstArg _ ih =>
     intro i T r h t
     obtain ⟨_,v,d⟩ := directFocus h t
@@ -3252,7 +3623,7 @@ theorem MinimalTest.ordinary {f p q} (small : MinimalTest f) (clear : ¬ Forcing
       exact clear (.snd r (projectedAt small clear r (.snd u) d (.snd u)) u (fun n => no (sndFocus u n d))
         (fiberLoss d (fun h => no (h.sndFiber u)) ⟨d,fun _ n v t => no (sigmaSampleFocus u n v t)⟩)
         (distinctSample (.direct (.fst u)) (fun h => no ((sampledFocus (.inr u) h d).trace.sndFiber u)))
-        (fun _ => missingAt small clear r (.snd u)))
+        (fun _ => missingAt small clear r (.snd u)) (pairLoss small clear r))
   | path =>
     intro i T r h t
     obtain ⟨_,v,d⟩ := directFocus h t
