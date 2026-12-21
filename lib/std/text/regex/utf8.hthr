@@ -1,0 +1,433 @@
+import std::bitvec::bitvec_nat;
+import std::text::utf8;
+import std::text::regex::language;
+
+// Spelling is a parameter so the language-preservation proof works for any
+// variable-length encoding. The UTF-8 specialization uses the standard encoder.
+fn Regex_Scalar(c: Nat) -> Sort { scalar(c) }
+
+fn Regex_AllScalar(cs: List<Nat>) -> Sort {
+    match cs { Nil => Unit, Cons(c, t) with (ih) => And<Regex_Scalar(c), ih> }
+}
+
+fn Regex_spell(f: Nat -> List<Nat>, cs: List<Nat>) -> List<Nat> {
+    match cs { Nil => Nil, Cons(c, t) with (ih) => append(f(c), ih) }
+}
+
+theorem Regex_spell_append(f: Nat -> List<Nat>, xs, ys: List<Nat>):
+    Regex_spell(f, append(xs, ys)) == append(Regex_spell(f, xs), Regex_spell(f, ys)) {
+    match xs {
+        Nil => Refl(),
+        Cons(c, t) with (ih) => trans(Regex_spell(f, append(Cons(c, t), ys)),
+            append(f(c), append(Regex_spell(f, t), Regex_spell(f, ys))),
+            append(Regex_spell(f, Cons(c, t)), Regex_spell(f, ys)),
+            cong_fn(append<Nat>(f(c)), ih),
+            sym(append(Regex_spell(f, Cons(c, t)), Regex_spell(f, ys)),
+                append(f(c), append(Regex_spell(f, t), Regex_spell(f, ys))),
+                append_assoc(f(c), Regex_spell(f, t), Regex_spell(f, ys)))),
+    }
+}
+
+theorem Regex_all_append(xs, ys: List<Nat>):
+    Regex_AllScalar(xs) -> Regex_AllScalar(ys) -> Regex_AllScalar(append(xs, ys)) {
+    match xs {
+        Nil => λ _ q => q,
+        Cons(c, t) with (ih) => λ p q => MkAnd(p.left, ih(p.right, q)),
+    }
+}
+theorem Regex_all_split(xs, ys: List<Nat>):
+    Regex_AllScalar(append(xs, ys)) -> And<Regex_AllScalar(xs), Regex_AllScalar(ys)> {
+    match xs {
+        Nil => λ p => MkAnd(Triv, p),
+        Cons(c, t) with (ih) => λ p => MkAnd(MkAnd(p.left, ih(p.right).left), ih(p.right).right),
+    }
+}
+
+struct Regex_Spelling(f: Nat -> List<Nat>, P: List<Nat> -> Sort, w: List<Nat>) {
+    codes: List<Nat>,
+    valid: Regex_AllScalar(codes),
+    bytes: w == Regex_spell(f, codes),
+    accepts: P(codes),
+}
+
+fn Regex_literal(bs: List<Nat>) -> Regex {
+    match bs { Nil => Eps, Cons(b, t) with (ih) => Seq(Range(b, b), ih) }
+}
+
+theorem Regex_singleton(b, c: Nat, e: Regex_in_range(b, b, c) == True): c == b {
+    let h = Bool_and_true_iff(leb(b, c), leb(c, b)).mp(e);
+    let p = le_of_leb(b, c, h.left);
+    let q = le_of_leb(c, b, h.right);
+    le_antisym(c, b, q, p)
+}
+
+theorem Regex_literal_denotes(bs, w: List<Nat>): Iff::<Regex_Denotes(Regex_literal(bs), w), w == bs> {
+    match bs generalizing (w) {
+        Nil => MkIff(λ h => h, λ h => h),
+        Cons(b, t) with (ih) => MkIff(λ s => {
+            let a = s.left;
+            let c = Regex_singleton(b, a.c, a.inside);
+            let v = ih(s.v).mp(s.right);
+            let u = trans(s.u, Cons(a.c, Nil), Cons(b, Nil), a.single, cong_fn(|j: Nat| Cons(j, Nil), c));
+            trans(w, append(s.u, s.v), Cons(b, t), s.joined,
+                binary(append<Nat>, s.u, Cons(b, Nil), s.v, t, u, v))
+        }, λ e => MkRegex_Split(Cons(b, Nil), t, e, MkRegex_Letter(b, Refl(),
+            Bool_and_true_iff(leb(b, b), leb(b, b)).mpr(MkAnd(leb_refl(b), leb_refl(b)))), ih(t).mpr(Refl()))),
+    }
+}
+
+fn Regex_allowed(lo, c: Nat) -> Bool { Bool_and(leb(lo, c), is_scalar(c)) }
+fn Regex_point(f: Nat -> List<Nat>, lo, c: Nat) -> Regex {
+    Bool_select(Regex_allowed(lo, c), Regex_literal(f(c)), NoMatch)
+}
+
+theorem Regex_guard_denotes(b: Bool, bs, w: List<Nat>):
+    Iff<Regex_Denotes(Bool_select(b, Regex_literal(bs), NoMatch), w), And::<b == True, w == bs>> {
+    match b {
+        True => MkIff(λ d => MkAnd(Refl(), Regex_literal_denotes(bs, w).mp(d)),
+            λ h => Regex_literal_denotes(bs, w).mpr(h.right)),
+        False => MkIff(λ d => false_elim(d), λ h => impossible_ft(h.left)),
+    }
+}
+fn Regex_PointOf(f: Nat -> List<Nat>, lo, c: Nat, w: List<Nat>) -> Sort {
+    And::<Regex_allowed(lo, c) == True, w == f(c)>
+}
+struct Regex_In(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>) {
+    c: Nat, upper: c <= hi, point: Regex_PointOf(f, lo, c, w),
+}
+
+theorem Regex_top(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f, lo, hi, w),
+    p: hi <= h.c): Regex_PointOf(f, lo, hi, w) {
+    J(|n: Nat, e: h.c == n| Regex_PointOf(f, lo, n, w), h.point, le_antisym(h.c, hi, h.upper, p))
+}
+theorem Regex_prior(c, n: Nat, p: Succ(n) <= c -> Empty): c <= n {
+    nat_lower_le(c, n, lt_of_not_le(c, Succ(n), p))
+}
+
+theorem Regex_lower(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f, lo, hi, w)):
+    lo <= h.c {
+    le_of_leb(lo, h.c, Bool_and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left).left)
+}
+
+fn Regex_advance(lo, k: Nat) -> Nat {
+    match k { Zero => lo, Succ(n) with (ih) => Succ(ih) }
+}
+theorem Regex_advance_step(lo, k: Nat): Succ(lo + k) == lo + Succ(k) { by omega }
+theorem Regex_advance_add(lo, k: Nat): Regex_advance(lo, k) == lo + k {
+    match k {
+        Zero => sym(lo + 0, lo, plus_zero_right(lo)),
+        Succ(n) with (ih) => trans(Succ(Regex_advance(lo, n)), Succ(lo + n), lo + Succ(n),
+            cong_fn(|x: Nat| Succ(x), ih), Regex_advance_step(lo, n)),
+    }
+}
+
+// A finite union over the closed interval. The bound decreases structurally.
+// Recurse on the width so a singleton compiles to just its spelling.
+fn Regex_span(f: Nat -> List<Nat>, lo, k: Nat) -> Regex {
+    match k {
+        Zero => Regex_point(f, lo, lo),
+        Succ(n) with (ih) => Alt(Regex_point(f, lo, Succ(Regex_advance(lo, n))), ih),
+    }
+}
+
+theorem Regex_span_denotes(f: Nat -> List<Nat>, lo, k: Nat, w: List<Nat>):
+    Iff<Regex_Denotes(Regex_span(f, lo, k), w), Regex_In(f, lo, Regex_advance(lo, k), w)> {
+    match k {
+        Zero => MkIff(λ d => MkRegex_In(lo, le_refl(lo),
+            Regex_guard_denotes(Regex_allowed(lo, lo), f(lo), w).mp(d)),
+            λ h => Regex_guard_denotes(Regex_allowed(lo, lo), f(lo), w).mpr(
+                Regex_top(f, lo, lo, w, h, Regex_lower(f, lo, lo, w, h)))),
+        Succ(n) with (ih) => {
+            let gd = Regex_guard_denotes(Regex_allowed(lo, Succ(Regex_advance(lo, n))), f(Succ(Regex_advance(lo, n))), w);
+            MkIff(λ d => match d {
+                Inl(a) => MkRegex_In(Succ(Regex_advance(lo, n)), le_refl(Succ(Regex_advance(lo, n))), gd.mp(a)),
+                Inr(a) => {
+                    let r = ih.mp(a);
+                    MkRegex_In(r.c, le_succ_r(r.c, Regex_advance(lo, n), r.upper), r.point)
+                },
+            }, λ h => match le_decb(Succ(Regex_advance(lo, n)), h.c) {
+                Inl(e) => Inl(gd.mpr(Regex_top(f, lo, Succ(Regex_advance(lo, n)), w, h, e))),
+                Inr(p) => Inr(ih.mpr(MkRegex_In(h.c, Regex_prior(h.c, Regex_advance(lo, n), p), h.point))),
+            })
+        },
+    }
+}
+
+fn Regex_compile_with(f: Nat -> List<Nat>, lo, hi: Nat, dec: Or::<lo <= hi, lo <= hi -> Empty>) -> Regex {
+    match dec {
+        Inl(p) => Regex_span(f, lo, sub(hi, lo)),
+        Inr(p) => NoMatch,
+    }
+}
+
+fn Regex_compile_range(f: Nat -> List<Nat>, lo, hi: Nat) -> Regex {
+    Regex_compile_with(f, lo, hi, le_decb(lo, hi))
+}
+
+theorem Regex_compile_dec(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>,
+    dec: Or::<lo <= hi, lo <= hi -> Empty>):
+    Iff<Regex_Denotes(Regex_compile_with(f, lo, hi, dec), w), Regex_In(f, lo, hi, w)> {
+    match dec {
+        Inl(p) => J(|n: Nat, e: Regex_advance(lo, sub(hi, lo)) == n|
+            Iff<Regex_Denotes(Regex_span(f, lo, sub(hi, lo)), w), Regex_In(f, lo, n, w)>,
+            Regex_span_denotes(f, lo, sub(hi, lo), w), trans(Regex_advance(lo, sub(hi, lo)), lo + sub(hi, lo), hi,
+                Regex_advance_add(lo, sub(hi, lo)), le_add(lo, hi, p))),
+        Inr(p) => MkIff(λ d => false_elim(d),
+            λ h => p(le_trans(lo, h.c, hi, Regex_lower(f, lo, hi, w, h), h.upper))),
+    }
+}
+
+theorem Regex_compile_range_denotes(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>):
+    Iff<Regex_Denotes(Regex_compile_range(f, lo, hi), w), Regex_In(f, lo, hi, w)> {
+    Regex_compile_dec(f, lo, hi, w, le_decb(lo, hi))
+}
+
+theorem Regex_range_sound(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f, lo, hi, w)):
+    Regex_Spelling(f, Regex_Letter(lo, hi), w) {
+    let p = Bool_and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left);
+    let u = leb_true(h.c, hi, h.upper);
+    let b = Bool_and_true_iff(leb(lo, h.c), leb(h.c, hi)).mpr(MkAnd(p.left, u));
+    MkRegex_Spelling(Cons(h.c, Nil), MkAnd(Bool_is_true_of_eq(is_scalar(h.c), p.right), Triv),
+        trans(w, f(h.c), append(f(h.c), Nil), h.point.right, sym(append(f(h.c), Nil), f(h.c), append_nil(f(h.c)))),
+        MkRegex_Letter(h.c, Refl(), b))
+}
+
+theorem Regex_range_complete(f: Nat -> List<Nat>, lo, hi: Nat, w: List<Nat>,
+    s: Regex_Spelling(f, Regex_Letter(lo, hi), w)): Regex_In(f, lo, hi, w) {
+    let h = s.accepts;
+    let p = Bool_and_true_iff(leb(lo, h.c), leb(h.c, hi)).mp(h.inside);
+    let v = Regex_move(Regex_AllScalar, s.codes, Cons(h.c, Nil), h.single, s.valid);
+    let b = Bool_and_true_iff(leb(lo, h.c), is_scalar(h.c)).mpr(MkAnd(p.left, eq_true_of_is_true(is_scalar(h.c), v.left)));
+    let e = trans(w, Regex_spell(f, s.codes), append(f(h.c), Nil), s.bytes, cong_fn(Regex_spell(f), h.single));
+    MkRegex_In(h.c, le_of_leb(h.c, hi, p.right), MkAnd(b, trans(w, append(f(h.c), Nil), f(h.c), e, append_nil(f(h.c)))))
+}
+
+
+// The spelling of a concatenation is the concatenation of the spellings.
+fn Regex_Translates(f: Nat -> List<Nat>, P, R: List<Nat> -> Sort) -> Sort {
+    (w: List<Nat>) -> Iff<R(w), Regex_Spelling(f, P, w)>
+}
+theorem Regex_join_bytes(f: Nat -> List<Nat>, u, v, a, b: List<Nat>,
+    ha: u == Regex_spell(f, a), hb: v == Regex_spell(f, b)):
+    append(u, v) == Regex_spell(f, append(a, b)) {
+    trans(append(u, v), append(Regex_spell(f, a), Regex_spell(f, b)), Regex_spell(f, append(a, b)),
+        binary(append<Nat>, u, Regex_spell(f, a), v, Regex_spell(f, b), ha, hb),
+        sym(Regex_spell(f, append(a, b)), append(Regex_spell(f, a), Regex_spell(f, b)),
+            Regex_spell_append(f, a, b)))
+}
+
+theorem Regex_translate_seq(f: Nat -> List<Nat>, P, Q, R, S: List<Nat> -> Sort,
+    x: Regex_Translates(f, P, R), y: Regex_Translates(f, Q, S), w: List<Nat>):
+    Iff<Regex_Split(R, S, w), Regex_Spelling(f, Regex_Split(P, Q), w)> {
+    MkIff(λ d => {
+        let a = x(d.u).mp(d.left);
+        let b = y(d.v).mp(d.right);
+        let e = Regex_join_bytes(f, d.u, d.v, a.codes, b.codes, a.bytes, b.bytes);
+        MkRegex_Spelling(append(a.codes, b.codes), Regex_all_append(a.codes, b.codes, a.valid, b.valid),
+            trans(w, append(d.u, d.v), Regex_spell(f, append(a.codes, b.codes)), d.joined, e),
+            MkRegex_Split(a.codes, b.codes, Refl(), a.accepts, b.accepts))
+    }, λ h => {
+        let s = h.accepts;
+        let ok = Regex_move(Regex_AllScalar, h.codes, append(s.u, s.v), s.joined, h.valid);
+        let p = Regex_all_split(s.u, s.v, ok);
+        let e = trans(w, Regex_spell(f, h.codes), Regex_spell(f, append(s.u, s.v)), h.bytes,
+            cong_fn(Regex_spell(f), s.joined));
+        MkRegex_Split(Regex_spell(f, s.u), Regex_spell(f, s.v),
+            trans(w, Regex_spell(f, append(s.u, s.v)), append(Regex_spell(f, s.u), Regex_spell(f, s.v)),
+                e, Regex_spell_append(f, s.u, s.v)),
+            x(Regex_spell(f, s.u)).mpr(MkRegex_Spelling(s.u, p.left, Refl(), s.left)),
+            y(Regex_spell(f, s.v)).mpr(MkRegex_Spelling(s.v, p.right, Refl(), s.right)))
+    })
+}
+
+theorem Regex_translate_alt(f: Nat -> List<Nat>, P, Q, R, S: List<Nat> -> Sort,
+    x: Regex_Translates(f, P, R), y: Regex_Translates(f, Q, S), w: List<Nat>):
+    Iff<Or<R(w), S(w)>, Regex_Spelling(f, |u: List<Nat>| Or<P(u), Q(u)>, w)> {
+    MkIff(λ d => match d {
+        Inl(l) => {
+            let a = x(w).mp(l);
+            MkRegex_Spelling(a.codes, a.valid, a.bytes, Inl(a.accepts))
+        },
+        Inr(r) => {
+            let b = y(w).mp(r);
+            MkRegex_Spelling(b.codes, b.valid, b.bytes, Inr(b.accepts))
+        },
+    }, λ h => match h.accepts {
+        Inl(l) => Inl(x(w).mpr(MkRegex_Spelling(h.codes, h.valid, h.bytes, l))),
+        Inr(r) => Inr(y(w).mpr(MkRegex_Spelling(h.codes, h.valid, h.bytes, r))),
+    })
+}
+
+// A star carries its own list of pieces. Rebuild the list in either
+// direction, retaining empty pieces and the order of concatenation.
+theorem Regex_star_sound(f: Nat -> List<Nat>, P, R: List<Nat> -> Sort, x: Regex_Translates(f, P, R),
+    ws: List<List<Nat>>): Regex_Each(R, ws) -> Regex_Spelling(f, Regex_Starred(P), Regex_concat(ws)) {
+    match ws {
+        Nil => λ _ => MkRegex_Spelling(Nil, Triv, Refl(), MkRegex_Starred(Nil, Refl(), Triv)),
+        Cons(u, t) with (ih) => λ p => {
+            let a = x(u).mp(p.left);
+            let b = ih(p.right);
+            let s = b.accepts;
+            MkRegex_Spelling(append(a.codes, b.codes), Regex_all_append(a.codes, b.codes, a.valid, b.valid),
+                Regex_join_bytes(f, u, Regex_concat(t), a.codes, b.codes, a.bytes, b.bytes),
+                MkRegex_Starred(Cons(a.codes, s.pieces), cong_fn(append<Nat>(a.codes), s.joined),
+                    MkAnd(a.accepts, s.each)))
+        },
+    }
+}
+theorem Regex_star_complete(f: Nat -> List<Nat>, P, R: List<Nat> -> Sort, x: Regex_Translates(f, P, R),
+    ws: List<List<Nat>>): Regex_Each(P, ws) -> Regex_AllScalar(Regex_concat(ws)) ->
+    Regex_Starred(R, Regex_spell(f, Regex_concat(ws))) {
+    match ws {
+        Nil => λ h v => MkRegex_Starred(Nil, Refl(), Triv),
+        Cons(u, t) with (ih) => λ p ok => {
+            let parts = Regex_all_split(u, Regex_concat(t), ok);
+            let a = x(Regex_spell(f, u)).mpr(MkRegex_Spelling(u, parts.left, Refl(), p.left));
+            let b = ih(p.right, parts.right);
+            MkRegex_Starred(Cons(Regex_spell(f, u), b.pieces),
+                trans(Regex_spell(f, Regex_concat(Cons(u, t))), append(Regex_spell(f, u), Regex_spell(f, Regex_concat(t))),
+                    append(Regex_spell(f, u), Regex_concat(b.pieces)), Regex_spell_append(f, u, Regex_concat(t)),
+                    cong_fn(append<Nat>(Regex_spell(f, u)), b.joined)), MkAnd(a, b.each))
+        },
+    }
+}
+
+theorem Regex_translate_star(f: Nat -> List<Nat>, P, R: List<Nat> -> Sort, x: Regex_Translates(f, P, R),
+    w: List<Nat>): Iff<Regex_Starred(R, w), Regex_Spelling(f, Regex_Starred(P), w)> {
+    MkIff(λ d => {
+        let a = Regex_star_sound(f, P, R, x, d.pieces, d.each);
+        MkRegex_Spelling(a.codes, a.valid, trans(w, Regex_concat(d.pieces), Regex_spell(f, a.codes),
+            d.joined, a.bytes), a.accepts)
+    }, λ h => {
+        let s = h.accepts;
+        let ok = Regex_move(Regex_AllScalar, h.codes, Regex_concat(s.pieces), s.joined, h.valid);
+        let b = Regex_star_complete(f, P, R, x, s.pieces, s.each, ok);
+        let e = trans(w, Regex_spell(f, h.codes), Regex_spell(f, Regex_concat(s.pieces)),
+            h.bytes, cong_fn(Regex_spell(f), s.joined));
+        MkRegex_Starred(b.pieces, trans(w, Regex_spell(f, Regex_concat(s.pieces)), Regex_concat(b.pieces),
+            e, b.joined), b.each)
+    })
+}
+
+
+fn Regex_compile(g: Nat -> Nat -> Regex, r: Regex) -> Regex {
+    match r {
+        NoMatch => NoMatch,
+        Eps => Eps,
+        Range(lo, hi) => g(lo, hi),
+        Seq(a, b) with (x, y) => Seq(x, y),
+        Alt(a, b) with (x, y) => Alt(x, y),
+        Star(a) with (x) => Star(x),
+    }
+}
+
+theorem Regex_compile_denotes(f: Nat -> List<Nat>, g: Nat -> Nat -> Regex,
+    ok: (lo, hi: Nat) -> (w: List<Nat>) -> Iff<Regex_Denotes(g(lo, hi), w), Regex_In(f, lo, hi, w)>,
+    r: Regex, w: List<Nat>):
+    Iff<Regex_Denotes(Regex_compile(g, r), w), Regex_Spelling(f, Regex_Denotes(r), w)> {
+    match r generalizing (w) {
+        NoMatch => MkIff(λ h => false_elim(h), λ s => s.accepts),
+        Eps => MkIff(λ h => MkRegex_Spelling(Nil, Triv, h, Refl()),
+            λ s => trans(w, Regex_spell(f, s.codes), Nil, s.bytes, cong_fn(Regex_spell(f), s.accepts))),
+        Range(lo, hi) => iff_trans(ok(lo, hi, w),
+            MkIff(Regex_range_sound(f, lo, hi, w), Regex_range_complete(f, lo, hi, w))),
+        Seq(a, b) with (x, y) => Regex_translate_seq(f, Regex_Denotes(a), Regex_Denotes(b),
+            Regex_Denotes(Regex_compile(g, a)), Regex_Denotes(Regex_compile(g, b)), x, y, w),
+        Alt(a, b) with (x, y) => Regex_translate_alt(f, Regex_Denotes(a), Regex_Denotes(b),
+            Regex_Denotes(Regex_compile(g, a)), Regex_Denotes(Regex_compile(g, b)), x, y, w),
+        Star(a) with (x) => Regex_translate_star(f, Regex_Denotes(a), Regex_Denotes(Regex_compile(g, a)), x, w),
+    }
+}
+
+// Each scalar is spelled with the exact headers and payload bits of the
+// standard encoder. Invalid numbers are excluded in Regex_point.
+fn Regex_byte_value(b: BitVec(8)) -> Nat { BitVec::toNat(b) }
+fn Regex_byte_values(bs: List<BitVec(8)>) -> List<Nat> { map(bs, Regex_byte_value) }
+fn Regex_utf8_bytes(c: Nat) -> List<Nat> { Regex_byte_values(encode_width(width_of(c), c)) }
+fn Regex_utf8_all(cs: List<Nat>) -> List<Nat> { Regex_spell(Regex_utf8_bytes, cs) }
+fn Regex_Utf8In(lo, hi: Nat, w: List<Nat>) -> Sort { Regex_In(Regex_utf8_bytes, lo, hi, w) }
+// An ASCII interval is already a byte interval. Preserve it as a single
+// range, avoiding the expansion into individual literals.
+theorem Regex_ascii_scalar(c: Nat, h: c < 128): scalar(c) {
+    let top = lt_of_lt_of_le(c, 128, 1114112, h, le_of_leb(128, 1114112, Refl()));
+    let low = lt_of_lt_of_le(c, 128, 55296, h, le_of_leb(128, 55296, Refl()));
+    Bool_is_true_and_intro(leb(Succ(c), 1114112), Bool_not(surrogate(c)),
+        Bool_is_true_of_eq(leb(Succ(c), 1114112), leb_true(Succ(c), 1114112, top)),
+        Bool_is_true_not_intro(surrogate(c), λ p => {
+            let b = Bool_is_true_and(leb(55296, c), leb(Succ(c), 57344), p).left;
+            let n = le_of_leb(55296, c, eq_true_of_is_true(leb(55296, c), b));
+            lt_irrefl(c, lt_of_lt_of_le(c, 55296, c, low, n))
+        }))
+}
+theorem Regex_zero_header(n: Nat, q: BitVec(n)):
+    BitVec::toNat(BitVec::concat(q, BCons(0, False, BNil))) == BitVec::toNat(q) {
+    match q {
+        BNil => Refl(),
+        BCons(k, b, t) with (ih) => nunder(|x: Nat| x + x + of_bit(b), ih),
+    }
+}
+theorem Regex_ascii_value(q: BitVec(7)): BitVec::toNat(ascii_byte(q)) == BitVec::toNat(q) {
+    Regex_zero_header(7, q)
+}
+theorem Regex_width_one(b: Bool, c: Nat):
+    b == True -> (match b { True => W1, False => width_ge_80(c) }) == W1 {
+    match b { True => λ h => Refl(), False => λ h => impossible_ft(h) }
+}
+theorem Regex_bytes_1(c: Nat, h: c < 128): Regex_utf8_bytes(c) == Cons(c, Nil) {
+    let w = Regex_width_one(leb(Succ(c), 128), c, leb_true(Succ(c), 128, h));
+    let b = BitVec::ofNat(c, n := 7);
+    let v = nchain(Regex_ascii_value(b), BitVec::toNat_ofNat(7, c, h));
+    trans(Regex_utf8_bytes(c), Regex_byte_values(encode_1(c)), Cons(c, Nil),
+        cong_fn(|u: Width| Regex_byte_values(encode_width(u, c)), w),
+        cong_fn(|j: Nat| Cons(j, Nil), v))
+}
+
+theorem Regex_ascii_bound(c, hi: Nat, h: c <= hi, p: hi < 128): c < 128 { by omega }
+theorem Regex_ascii_denotes(lo, hi: Nat, w: List<Nat>, h: hi < 128):
+    Iff<Regex_Letter(lo, hi, w), Regex_Utf8In(lo, hi, w)> {
+    MkIff(λ d => {
+        let p = Bool_and_true_iff(leb(lo, d.c), leb(d.c, hi)).mp(d.inside);
+        let le = le_of_leb(d.c, hi, p.right);
+        let sm = Regex_ascii_bound(d.c, hi, le, h);
+        let a = Bool_and_true_iff(leb(lo, d.c), is_scalar(d.c)).mpr(MkAnd(p.left,
+            eq_true_of_is_true(is_scalar(d.c), Regex_ascii_scalar(d.c, sm))));
+        MkRegex_In(d.c, le, MkAnd(a, trans(w, Cons(d.c, Nil), Regex_utf8_bytes(d.c), d.single,
+            sym(Regex_utf8_bytes(d.c), Cons(d.c, Nil), Regex_bytes_1(d.c, sm)))))
+    }, λ d => {
+        let b = Bool_and_true_iff(leb(lo, d.c), is_scalar(d.c)).mp(d.point.left);
+        let p = Bool_and_true_iff(leb(lo, d.c), leb(d.c, hi)).mpr(MkAnd(b.left, leb_true(d.c, hi, d.upper)));
+        MkRegex_Letter(d.c, trans(w, Regex_utf8_bytes(d.c), Cons(d.c, Nil), d.point.right,
+            Regex_bytes_1(d.c, Regex_ascii_bound(d.c, hi, d.upper, h))), p)
+    })
+}
+
+fn Regex_utf8_zone(lo, hi: Nat, dec: Or::<hi < 128, hi < 128 -> Empty>) -> Regex {
+    match dec {
+        Inl(p) => Range(lo, hi),
+        Inr(p) => Regex_compile_range(Regex_utf8_bytes, lo, hi),
+    }
+}
+theorem Regex_zone_denotes(lo, hi: Nat, w: List<Nat>, dec: Or::<hi < 128, hi < 128 -> Empty>):
+    Iff<Regex_Denotes(Regex_utf8_zone(lo, hi, dec), w), Regex_Utf8In(lo, hi, w)> {
+    match dec {
+        Inl(p) => Regex_ascii_denotes(lo, hi, w, p),
+        Inr(p) => Regex_compile_range_denotes(Regex_utf8_bytes, lo, hi, w),
+    }
+}
+
+fn Regex_utf8_range(lo, hi: Nat) -> Regex { Regex_utf8_zone(lo, hi, le_decb(Succ(hi), 128)) }
+fn Regex_utf8(r: Regex) -> Regex { Regex_compile(Regex_utf8_range, r) }
+fn Regex_Utf8Of(r: Regex, w: List<Nat>) -> Sort { Regex_Spelling(Regex_utf8_bytes, Regex_Denotes(r), w) }
+
+theorem Regex_utf8_all_append(xs, ys: List<Nat>):
+    Regex_utf8_all(append(xs, ys)) == append(Regex_utf8_all(xs), Regex_utf8_all(ys)) {
+    Regex_spell_append(Regex_utf8_bytes, xs, ys)
+}
+theorem Regex_utf8_range_denotes(lo, hi: Nat, w: List<Nat>):
+    Iff<Regex_Denotes(Regex_utf8_range(lo, hi), w), Regex_Utf8In(lo, hi, w)> {
+    Regex_zone_denotes(lo, hi, w, le_decb(Succ(hi), 128))
+}
+theorem Regex_utf8_denotes(r: Regex, w: List<Nat>):
+    Iff<Regex_Denotes(Regex_utf8(r), w), Regex_Utf8Of(r, w)> {
+    Regex_compile_denotes(Regex_utf8_bytes, Regex_utf8_range, Regex_utf8_range_denotes, r, w)
+}
