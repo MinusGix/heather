@@ -1,0 +1,139 @@
+import self::linux_x86_64_sim;
+// Two calls got the same answer: the same kind of call, answered alike.
+// Requests are not compared; they are what is proved equal.
+fn SameAnswer(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → (d: LinuxCmd<Nat>) → LinuxCmd_Resp(d) → Sort {
+    match c {
+        ReadCmd(_, _) => λ (result: ReadResult) d => match d {
+            ReadCmd(_, _) => λ (other: ReadResult) => result = other, _ => λ _ => Empty },
+        WriteCmd(_, _) => λ (result: WriteResult) d => match d {
+            WriteCmd(_, _) => λ (other: WriteResult) => result = other, _ => λ _ => Empty },
+        OpenCmd(_) => λ (result: OpenResult) d => match d {
+            OpenCmd(_) => λ (other: OpenResult) => result = other, _ => λ _ => Empty },
+        CloseCmd(_) => λ (result: CloseResult) d => match d {
+            CloseCmd(_) => λ (other: CloseResult) => result = other, _ => λ _ => Empty },
+        StatCmd(_) => λ (result: StatResult) d => match d {
+            StatCmd(_) => λ (other: StatResult) => result = other, _ => λ _ => Empty },
+    }
+}
+
+// Two event lists got the same answers: event by event, the same kind with
+// the same answer.
+fn SameResponse(claim, run: LinuxEvent) → Sort {
+    match claim {
+        CallEvent(c, a) => match run { CallEvent(d, b) => SameAnswer(c, a, d, b), ExitEvent(_) => Empty },
+        ExitEvent(_) => match run { ExitEvent(_) => Unit, CallEvent(_, _) => Empty },
+    }
+}
+fn SameResponses(claim: List<LinuxEvent>) → List<LinuxEvent> → Sort {
+    match claim {
+        Nil => λ run => run = Nil,
+        Cons(event, rest) => λ run => match run {
+            Nil => Empty,
+            Cons(other, more) => And<SameResponse(event, other), SameResponses(rest, more)>,
+        },
+    }
+}
+
+theorem same_answer_refl(c: LinuxCmd<Nat>): (a: LinuxCmd_Resp(c)) → SameAnswer(c, a, c, a) {
+    match c {
+        ReadCmd(_, _) => λ _ => Refl(), WriteCmd(_, _) => λ _ => Refl(), OpenCmd(_) => λ _ => Refl(),
+        CloseCmd(_) => λ _ => Refl(), StatCmd(_) => λ _ => Refl(),
+    }
+}
+theorem same_response_refl(event: LinuxEvent): SameResponse(event, event) {
+    match event { CallEvent(c, a) => same_answer_refl(c, a), ExitEvent(_) => Triv }
+}
+theorem same_responses_refl(events: List<LinuxEvent>): SameResponses(events, events) {
+    match events {
+        Nil => Refl(),
+        Cons(event, rest) => MkAnd(same_response_refl(event), same_responses_refl(rest)),
+    }
+}
+
+// A concrete run chooses one allowed resumption, unlike a claim, which
+// must work for all values of the destroyed registers and buffer.
+struct LinuxResumed<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>,
+    a: LinuxCmd_Resp(c), next: MachineState<M> → Sort) {
+    state: MachineState<M>,
+    resumed: LinuxResumedState<M>(io, at, c, a, state),
+    holds: next(state)
+}
+
+fn CallSystem_linux_runs<M>(io: LinuxIo<M>) → CallSystem<MachineState<M>, BitVec(64)>(Events_linux()) {
+    @MkCallSystem(MachineState<M>, BitVec(64), Events_linux(),
+        λ s t => LinuxStep<M>(io, s, t), λ at => LinuxSyscallAt(io, at),
+        λ at status => LinuxExits(at, status), λ at c => LinuxAsks(io, at, c),
+        λ at c a next => And<LinuxAsks(io, at, c), LinuxResumed<M>(io, at, c, a, next)>)
+}
+
+fn RunsAlong<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events_linux())) → MachineState<M> → Sort {
+    CallSystem_Holds(Events_linux(), CallSystem_linux_runs(io), tr)
+}
+
+// The architectural obligations are local to silent instructions and
+// stopped states. The trace theorem needs no bound on the number of calls.
+
+theorem runs_as_determined<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort,
+    meets: Meets<MachineState<M>, BitVec(64)>(Events_linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer), tr, other: Trace<BitVec(64)>(Events_linux()),
+    s, u: MachineState<M>, related: same_state(s, u), claim: RunsAs<M>(io, tr, s),
+    run: RunsAlong(io, other, u), agree: CallSystem_Agree(Events_linux(), SameAnswer, tr, other)):
+    tr = other {
+    CallSystem_determined(Events_linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io),
+        same_state, SameAnswer, meets, tr, other, s, u, related, claim.holds, run, agree)
+}
+
+theorem linux_steps_meet<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort,
+    meets: Meets<MachineState<M>, BitVec(64)>(Events_linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer), n, m: Nat, left, right, x, y: MachineState<M>,
+    related: same_state(left, right), first: LinuxStepsN(io, n, left, x), second: LinuxStepsN(io, m, right, y),
+    sx: LinuxSyscallAt(io, x), sy: LinuxSyscallAt(io, y)): same_state(x, y) {
+    Meets_meet(Events_linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state,
+        SameAnswer, meets, n, m, left, right, x, y, related, first, second, sx, sy)
+}
+
+// A complete trace produces exactly its Linux events. Pending calls and
+// prefixes cannot supply a completed run.
+theorem runs_as_linux_runs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events_linux())):
+    (s: MachineState<M>) → Trace_Returns(Events_linux(), tr) →
+    RunsAs<M>(io, tr, s) → LinuxRuns(io, Trace_linux_events(tr), s) {
+    match tr {
+        TEnd => λ s never h => false_elim(never),
+        TCall(_) => λ s never h => false_elim(never),
+        TRet(status) => λ s done h => match h.holds {
+            MkExists(at, p) => MkLinuxReached(at, p.left, p.right.left,
+                MkAnd(p.right.right, call_refl<List<LinuxEvent>>(Nil)))
+        },
+        TAns(c, a, rest) with (ih) => λ s done h => match h.holds {
+            MkExists(at, p) => {
+                let answer = p.right.right;
+                let next = linux_resumes_mono(io, at, c, a,
+                    CallSystem_Holds(Events_linux(), CallSystem_linux_claims(io), rest),
+                    LinuxRuns(io, Trace_linux_events(rest)), λ u run => ih(u, done, MkRunsAs(run)), answer.resumes);
+                MkLinuxReached(at, p.left, p.right.left, MkLinuxAnswered(answer.requests, answer.answer, next))
+            }
+        }
+    }
+}
+
+theorem sim_linux_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), state: MachineState<M>,
+    sim: Sim(io, t, state), tr: Trace<BitVec(64)>(Events_linux()), it: IsTrace(Events_linux(), t, tr),
+    valid: Trace_LinuxValid(tr), done: Trace_Returns(Events_linux(), tr)):
+    LinuxRuns(io, Trace_linux_events(tr), state) {
+    runs_as_linux_runs(io, tr, state, done, sim(tr, it, valid))
+}
+
+theorem linux_runs_runs_as<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events_linux())):
+    (s: MachineState<M>) → LinuxRuns(io, Trace_linux_events(tr), s) → RunsAs<M>(io, tr, s) {
+    match tr {
+        TEnd => λ s never => false_elim(never),
+        TCall(_) => λ s never => false_elim(never),
+        TRet(status) => λ s h => MkRunsAs(linux_call_ret(Events_linux(), CallSystem_linux_claims(io),
+            status, s, h.at, h.steps, h.syscall, h.tail.left)),
+        TAns(c, a, rest) with (ih) => λ s h => {
+            let next = linux_resumes_mono(io, h.at, c, a, LinuxRuns(io, Trace_linux_events(rest)),
+                CallSystem_Holds(Events_linux(), CallSystem_linux_claims(io), rest),
+                λ u run => ih(u, run).holds, h.tail.resumes);
+            MkRunsAs(call_answer(Events_linux(), CallSystem_linux_claims(io), c, a, rest,
+                s, h.at, h.steps, h.syscall, MkLinuxAnswered(h.tail.requests, h.tail.answer, next)))
+        }
+    }
+}

@@ -1,0 +1,74 @@
+import std::relation::relation;
+import self::x86_64_memory_contract;
+import std::os::linux::linux_world;
+import std::os::linux::linux_calls;
+import std::core::loop;
+import std::data::list;
+import std::bitvec::bitvec;
+
+inductive Value { Word(word: BitVec(64)), Ref(loc: Loc) }
+
+// A value as the machine holds it: a word as itself, a reference as its
+// target's address.
+fn Value_lower(value: Value, spans: Spans) → BitVec(64) { match value { Word(word) => word, Ref(loc) => Loc_address(loc,spans) } }
+
+fn lower_values(spans: Spans, values: List<Value>) → List<BitVec(64)> {
+    match values { Nil => Nil, Cons(v, rest) with (ih) => Cons(Value_lower(v,spans), ih) }
+}
+
+// What a call answers: its values, the heap and the world.
+struct Answer { words: List<Value>, heap: Heap, io: Io }
+
+// What a run comes to at some fuel: done with a value, exited with a status,
+// still going with the world so far, or stuck where it has no meaning, with
+// the world it got stuck in.
+inductive Ran<T> { CallDone(value: T), CallExited(status: BitVec(64), io: Io), CallGoing(io: Io), CallStuck(io: Io) }
+
+fn Ran_then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
+    match r { CallDone(v) => k(v), CallExited(status, io) => CallExited(status, io), CallGoing(io) => CallGoing(io), CallStuck(io) => CallStuck(io) }
+}
+
+// A partial step at the world `io`: stuck there where it has no meaning.
+fn Ran_of<T>(o: Option<T>, io: Io) → Ran<T> { match o { None => CallStuck(io), Some(v) => CallDone(v) } }
+
+// What a program's routines answer at one fuel: routine `f` on values, a
+// heap and the world.
+fn X86Calls() → Sort { Nat → List<Value> → Heap → Io → Ran<Answer> }
+
+// The world after one exchange.
+fn Io_exchanged(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd_Resp(cmd)) → Io { MkIo(io.world, Cons(MkExchange(cmd, answer), io.past)) }
+
+// The exchanges a run has made by where it is, stuck or not,
+fn Ran_past(r: Ran<Answer>) → List<Exchange> {
+    match r { CallDone(a) => a.io.past, CallExited(_, io) => io.past, CallGoing(io) => io.past, CallStuck(io) => io.past }
+}
+
+// those of a run that has a meaning there,
+fn history(r: Ran<Answer>) → Option<List<Exchange>> {
+    match r { CallDone(a) => Some(a.io.past), CallExited(_, io) => Some(io.past), CallGoing(io) => Some(io.past), CallStuck(_) => None }
+}
+
+// and those a run got stuck after.
+fn stuck_after(r: Ran<Answer>) → Option<List<Exchange>> {
+    match r { CallDone(_) => None, CallExited(_, _) => None, CallGoing(_) => None, CallStuck(io) => Some(io.past) }
+}
+
+// `later` is `earlier` with more exchanges after it (newest first).
+fn Extends(later, earlier: List<Exchange>) → Sort { ∃ extra: List<Exchange>, later == append(extra,earlier) }
+
+theorem extends_refl(h: List<Exchange>): Extends(h, h) { MkExists(Nil<Exchange>, rel_self(h)) }
+
+
+theorem extends_trans(a,b,c: List<Exchange>, ab: Extends(a,b), bc: Extends(b,c)): Extends(a,c) {
+    MkExists(append(ab.witness,bc.witness),chain(ab.proof,chain(
+        cong_fn(|l: List<Exchange>| append(ab.witness,l),bc.proof),
+        flip(append_assoc(ab.witness,bc.witness,c)))))
+}
+theorem exchanged_len(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd_Resp(cmd)):
+    len(Io_exchanged(io,cmd,answer).past) == Succ(len(io.past)) { Refl() }
+fn Io_Answerable(io: Io) -> Sort {
+    (past: List<Exchange>) -> (c: LinuxCmd<Nat>) -> LinuxCmd_Answers(c,io.world(past,c))
+}
+theorem lower_values_len(spans: Spans,vs: List<Value>): len(lower_values(spans,vs)) == len(vs) {
+    match vs { Nil => Refl(), Cons(v,t) with (ih) => next_eq(ih) }
+}

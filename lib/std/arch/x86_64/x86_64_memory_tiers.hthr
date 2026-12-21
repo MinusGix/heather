@@ -1,0 +1,55 @@
+import self::x86_64_stack;
+import self::x86_64_memory_contract;
+
+// A call without a writable loan may only store words below its entry.
+fn Stack_Wrote<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, a,b: M) -> Sort {
+    Stack_WroteIn(s,i,Spans_none(),a,b)
+}
+theorem Stack_wrote_refl<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, a: M): Stack_Wrote(s,i,a,a) {
+    Stack_wrote_in_refl(s,i,Spans_none(),a)
+}
+theorem Stack_wrote_trans<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, a,b,c: M,
+    ab: Stack_Wrote(s,i,a,b), bc: Stack_Wrote(s,i,b,c)): Stack_Wrote(s,i,a,c) {
+    Stack_wrote_in_trans(s,i,Spans_none(),a,b,c,ab,bc)
+}
+theorem Stack_wrote_store<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, m: M, k: Nat, fits: k+8 <= i, w: BitVec(64)):
+    Stack_Wrote(s,i,m,s.writes.store(m,advance_rip(s.low,k),word_bytes(w))) {
+    Stack_wrote_in_word(s,i,Spans_none(),m,k,fits,w)
+}
+
+fn Stack_Through<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, P: M -> Sort, m: M) -> Sort {
+    (after: M) -> Stack_Wrote(s,i,m,after) -> P(after)
+}
+theorem Stack_through_now<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, P: M -> Sort, m: M,
+    through: Stack_Through(s,i,P,m)): P(m) { through(m, Stack_wrote_refl(s,i,m)) }
+theorem Stack_through_after<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, P: M -> Sort, a,b: M,
+    through: Stack_Through(s,i,P,a), run: Stack_Wrote(s,i,a,b)): Stack_Through(s,i,P,b) {
+    λ c next => through(c,Stack_wrote_trans(s,i,a,b,c,run,next))
+}
+theorem Stack_stable_through<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), i: Nat, P: M -> Sort,
+    stable: TransitionInvariant<M>(Stack_Stores<M>(s,i,Spans_none()),P),
+    m: M, holds: P(m)): Stack_Through(s,i,P,m) {
+    λ b run => Stack_wrote_in_frame(s,i,Spans_none(),P,stable,m,b,holds,run)
+}
+
+fn Stack_Unchanged<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), start: Nat, a,b: M) -> Sort {
+    (k: Nat) -> start <= k -> k+8 <= s.size ->
+        read_word(data,b,advance_rip(s.low,k)) == read_word(data,a,advance_rip(s.low,k))
+}
+theorem Stack_unchanged_refl<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), start: Nat, m: M):
+    Stack_Unchanged(s,start,m,m) { λ k above fits => Refl() }
+theorem Stack_unchanged_trans<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), start: Nat, a,b,c: M,
+    ab: Stack_Unchanged(s,start,a,b), bc: Stack_Unchanged(s,start,b,c)):
+    Stack_Unchanged(s,start,a,c) {
+    λ k above fits => chain(bc(k,above,fits),ab(k,above,fits))
+}
+theorem Stack_unchanged_above<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data), start,higher: Nat,
+    le: start <= higher, a,b: M, kept: Stack_Unchanged(s,start,a,b)):
+    Stack_Unchanged(s,higher,a,b) {
+    λ k above fits => kept(k,le_trans(start,higher,k,le,above),fits)
+}
+
+struct Views { of: Nat -> Nat, start: Nat -> Nat, size: Nat -> Nat, written: Nat -> Bool }
+fn Views_spans(views: Views, spans: Spans) -> Spans {
+    MkSpans(|v: Nat| Spans_byte(spans,views.of(v),views.start(v)), views.size, views.written, None)
+}

@@ -1,0 +1,52 @@
+// Check labels against an external table in one backward pass.
+import self::x86_64_asm;
+import self::x86_64_asm_runs;
+import self::x86_64_layout;
+import std::num::nat;
+import std::core::bool;
+
+struct LabelTable { index_of: Nat → Nat, offset_of: Nat → Nat, name_at: Nat → Nat, depth: Nat }
+fn LabelTable_labels(t: LabelTable) → Nat → Nat { λ n => t.offset_of(n) }
+
+fn LabelTable_has(t: LabelTable, n: Nat) → Bool {
+    Bool_and(leb(Succ(t.index_of(n)),t.depth),asm_same(t.name_at(t.index_of(n)), n))
+}
+fn LabelTable_target_ok(t: LabelTable, target: Nat) → Bool {
+    match target { Zero => False, Succ(_) => LabelTable_has(t,target) }
+}
+fn LabelTable_targets_ok(t: LabelTable, item: Asm) → Bool {
+    match item {
+        Jcc(_, target) => LabelTable_target_ok(t,target),
+        Jmp(target) => LabelTable_target_ok(t,target),
+        JccShort(_, target) => LabelTable_target_ok(t,target),
+        JmpShort(target) => LabelTable_target_ok(t,target),
+        CallTo(target) => LabelTable_target_ok(t,target),
+        _ => True,
+    }
+}
+fn LabelTable_item_ok(t:LabelTable,i,here,name:Nat,item:Asm) -> Bool {
+    Bool_and(asm_same(t.name_at(i),name),
+        Bool_and(match name { Zero => True, Succ(_) => Bool_and(asm_same(t.index_of(name),i),asm_same(t.offset_of(name),here)) },
+            Bool_and(item_lands(LabelTable_labels(t),here,item),LabelTable_targets_ok(t,item))))
+}
+fn LabelTable_checked(t:LabelTable,p:Prog,depth,end:Nat) -> Bool {
+    match p generalizing (depth,end) {
+        Start => Bool_and(asm_same(depth,0),asm_same(end,0)),
+        At(q,name,item) with (ih) => match depth {
+            Zero => False,
+            Succ(i) => Bool_and(leb(asm_len(item),end),
+                Bool_and(LabelTable_item_ok(t,i,sub(end,asm_len(item)),name,item),ih(i,sub(end,asm_len(item))))),
+        },
+    }
+}
+
+theorem LabelTable_has_named(t:LabelTable,n:Nat,h:LabelTable_has(t,n) == True):
+    t.name_at(t.index_of(n)) == n {
+    asm_same_eq(t.name_at(t.index_of(n)),n,Bool_and_true_split(leb(Succ(t.index_of(n)),t.depth),
+        asm_same(t.name_at(t.index_of(n)),n),h).right)
+}
+theorem LabelTable_has_index(t:LabelTable,n:Nat,h:LabelTable_has(t,n) == True):
+    t.index_of(n) < t.depth {
+    le_of_leb(Succ(t.index_of(n)),t.depth,Bool_and_true_split(leb(Succ(t.index_of(n)),t.depth),
+        asm_same(t.name_at(t.index_of(n)),n),h).left)
+}

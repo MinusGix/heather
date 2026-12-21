@@ -1,0 +1,37 @@
+// The subtraction takes place at instruction width. Source and target
+// offsets themselves need not fit in that width.
+import self::x86_64_layout;
+import std::bitvec::bitvec_signed;
+import std::bitvec::bitvec_ring;
+import std::num::nat;
+import std::data::list;
+import std::core::loop;
+
+fn relative_word(k,end,to:Nat) -> BitVec(Succ(k)) {
+    BitVec::sub(BitVec::ofNat(to),BitVec::ofNat(end))
+}
+theorem relative_difference(k,end,d:Nat):
+    relative_word(k,end,d+end) == BitVec::ofNat(d,n := Succ(k)) {
+    chain(cong_fn(|x:BitVec(Succ(k))| BitVec::sub(x,BitVec::ofNat(end)),BitVec::ofNat_add(Succ(k),d,end)),
+        BitVec::add_sub_cancel(BitVec::ofNat(d),BitVec::ofNat(end)))
+}
+
+theorem relative_forward_fits(k,end,d:Nat,small:d < bv_limit(k),fits:d < bv_limit(Succ(k))):
+    relative_forward(end,relative_word(k,end,d+end),d+end) == True {
+    let word = relative_word(k,end,d+end);
+    let value = chain(cong_fn(|x:BitVec(Succ(k))| BitVec::toNat(x),relative_difference(k,end,d)),BitVec::toNat_ofNat(Succ(k),d,fits));
+    let lt = J(|n:Nat,e:d == n| n < bv_limit(k),small,flip(value));
+    let sign = BitVec::sign_bit_small(k,word,lt);
+    let gap = chain(cong_fn(|n:Nat| end+n,value),add_comm(end,d));
+    Bool_and_true_of(Bool_not(BitVec::sign_bit(word)),asm_same(end+BitVec::toNat(word),d+end),
+        Bool_not_true_iff(BitVec::sign_bit(word)).mpr(sign),
+        chain(cong_fn(|n:Nat| same(n,d+end),gap),same_self(d+end)))
+}
+
+theorem relative_wrap(n,to:Nat):
+    BitVec::ofNat(to+bv_limit(n),n := n) == BitVec::ofNat(to,n := n) {
+    chain(BitVec::ofNat_add(n,to,bv_limit(n)),
+        chain(cong_fn(|x:BitVec(n)| BitVec::add(BitVec::ofNat(to),x),BitVec::ofNat_pow_two(n)),
+            chain(cong_fn(|x:BitVec(n)| BitVec::add(BitVec::ofNat(to),x),flip(BitVec::ofNat_zero(n))),
+                BitVec::add_zero(BitVec::ofNat(to)))))
+}

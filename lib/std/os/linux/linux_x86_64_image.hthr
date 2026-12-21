@@ -1,0 +1,194 @@
+import self::elf64;
+import std::arch::x86_64::x86_64_byte_memory;
+import std::arch::x86_64::x86_64_store;
+import std::machine::memory;
+
+// The ELF file maps at 0x400000. Writable data starts one 64 KiB window later.
+fn io_base() -> Nat { bv_limit(22) }
+fn io_data_base() -> Nat { io_base() + bv_limit(16) }
+fn io_entry() -> BitVec(64) { BitVec::concat(BitVec::ofNat(288, n := 16), BitVec::ofNat(64, n := 48)) }
+fn io_data_low(base: Nat) -> BitVec(64) { BitVec::ofNat(base) }
+fn io_data_limit() -> Nat { bv_limit(30) }
+fn io_data_end(base, size: Nat) -> Nat { base + size }
+
+fn DataAt(perms: BitVec(64) -> MemPerm, low: BitVec(64), size: Nat) -> Sort {
+    (i: Nat) -> i < size -> perms(advance_rip(low, i)) == Perm::data()
+}
+
+fn X86Profile_io(base, size: Nat) -> X86Profile {
+    MkX86Profile(|perms: BitVec(64) -> MemPerm| DataAt(perms, io_data_low(base), size))
+}
+
+// The profile's ELF: `static_elf64_header` with its entry at 0x400120, past a
+// third and a fourth program header. The third is a PT_LOAD of the RW
+// segment: `size` zero-filled bytes at 0x410000 (p_offset 4096, nothing
+// from the file), readable and writable. The fourth is a PT_NOTE: `note_len`
+// bytes of the file from offset `note_at`, which the RX mapping already
+// holds (docs/native/system-contract-design.md §2.1: the file's contract,
+// for whoever reads the file). A loader maps nothing for it. `low` and
+// `high` are the file's size, the header included; the RX mapping is the
+// whole file at io_base(), as before. That Linux maps these headers as
+// `X86Memory_io_load` says is the environment's assumption, not a theorem.
+fn io_elf_header(low, high: BitVec(8), size, note_at, note_len: Nat) → List<BitVec(8)> {
+    let base = static_elf64_header(low, high);
+    let segment: List<BitVec(8)> = append([elf_byte(1), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(6), elf_byte(0), elf_byte(0), elf_byte(0)],
+        append(word_bytes(BitVec::ofNat(4096)), append(word_bytes(BitVec::ofNat(io_data_base())), append(word_bytes(BitVec::ofNat(io_data_base())),
+        append(word_bytes(BitVec::ofNat(0)), append(word_bytes(BitVec::ofNat(size)), word_bytes(BitVec::ofNat(4096))))))));
+    let note: List<BitVec(8)> = append([elf_byte(4), elf_byte(0), elf_byte(0), elf_byte(0), elf_byte(4), elf_byte(0), elf_byte(0), elf_byte(0)],
+        append(word_bytes(BitVec::ofNat(note_at)), append(word_bytes(BitVec::ofNat(io_base() + note_at)), append(word_bytes(BitVec::ofNat(io_base() + note_at)),
+        append(word_bytes(BitVec::ofNat(note_len)), append(word_bytes(BitVec::ofNat(note_len)), word_bytes(BitVec::ofNat(4))))))));
+    append(take(base, 24), append(word_bytes(io_entry()), append(take(drop(base, 32), 24),
+        append([elf_byte(4), elf_byte(0)], append(drop(base, 58), append(segment, note))))))
+}
+
+theorem io_elf_header_length(low, high: BitVec(8), size, note_at, note_len: Nat): len(io_elf_header(low, high, size, note_at, note_len)) == 288 { Refl() }
+
+
+fn io_elf_file(code, note: List<BitVec(8)>, size: Nat) -> List<BitVec(8)> {
+    let length = 288 + (len(code) + len(note));
+    append(io_elf_header(BitVec::ofNat(length), BitVec::ofNat(shr(length, 8)), size, 288 + len(code), len(note)), append(code, note))
+}
+
+fn io_perm_segment(base, size, n: Nat) -> MemPerm {
+    Bool_select(leb(Succ(n), io_data_end(base, size)), Perm::data(), Perm::none())
+}
+fn io_perm_file(start, length, n: Nat) -> MemPerm {
+    Bool_select(leb(start, n),
+        Bool_select(leb(Succ(n), start + length), Perm::code(), Perm::none()), Perm::none())
+}
+fn io_perm(start, base, size, length, n: Nat) -> MemPerm {
+    Bool_select(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n))
+}
+fn io_cell_file(start: Nat, file: List<BitVec(8)>, n: Nat) -> BitVec(8) {
+    Bool_select(leb(start, n), Option_unwrap_or(nth(file, sub(n, start)), BitVec::zero()), BitVec::zero())
+}
+fn io_cell(start, base: Nat, file: List<BitVec(8)>, n: Nat) -> BitVec(8) {
+    Bool_select(leb(base, n), BitVec::zero(), io_cell_file(start, file, n))
+}
+fn io_perms(start, base, size: Nat, file: List<BitVec(8)>) -> BitVec(64) -> MemPerm {
+    |a: BitVec(64)| io_perm(start, base, size, len(file), BitVec::toNat(a))
+}
+fn io_zero() -> Nat -> BitVec(8) { |i: Nat| BitVec::zero() }
+
+// Parameterize the data address while proving loader properties. This
+// keeps the page number symbolic during arithmetic normalization.
+namespace ImageBounds {
+    theorem inside(base, i, size: Nat, h: i < size): base + i < base + size { add_above(base, i, size, h) }
+
+}
+
+fn ImageFits(base, size: Nat) -> Sort { (i: Nat) -> i < size -> BitVec::toNat(advance_rip(io_data_low(base), i)) == base + i }
+
+theorem io_data_offset(base, size: Nat, within: ImageFits(base, size), i: Nat, inside: i < size):
+    BitVec::toNat(advance_rip(io_data_low(base), i)) == base + i {
+    within(i, inside)
+}
+
+theorem io_perm_in_segment(start, base, size, length, i: Nat, inside: i < size):
+    io_perm(start, base, size, length, base + i) == Perm::data() {
+    let n = base + i;
+    trans(io_perm(start, base, size, length, n), io_perm_segment(base, size, n), Perm::data(),
+        Bool_picked_true(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n),
+            leb_true(base, n, le_add_l(base, i))),
+        Bool_picked_true(leb(Succ(n), io_data_end(base, size)), Perm::data(), Perm::none(),
+            leb_true(Succ(n), io_data_end(base, size), ImageBounds::inside(base, i, size, inside))))
+}
+
+theorem io_cell_in_segment(start, base: Nat, file: List<BitVec(8)>, i: Nat):
+    io_cell(start, base, file, base + i) == BitVec::zero() {
+    let n = base + i;
+    Bool_picked_true(leb(base, n), BitVec::zero(), io_cell_file(start, file, n),
+        leb_true(base, n, le_add_l(base, i)))
+}
+
+theorem io_relies(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>):
+    X86Profile_io(base, size).relies(io_perms(start, base, size, file)) {
+    |i: Nat, inside: i < size| {
+        let n = BitVec::toNat(advance_rip(io_data_low(base), i));
+        let k = base + i;
+        trans(io_perm(start, base, size, len(file), n), io_perm(start, base, size, len(file), k), Perm::data(),
+            map_eq(io_perm(start, base, size, len(file)), n, k, io_data_offset(base, size, within, i, inside)),
+            io_perm_in_segment(start, base, size, len(file), i, inside))
+    }
+}
+
+fn X86Memory_io_load(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>) -> X86Memory(X86Profile_io(base, size)) {
+    MkX86Memory(|a: BitVec(64)| io_cell(start, base, file, BitVec::toNat(a)), io_perms(start, base, size, file), io_relies(start, base, size, within, file))
+}
+
+fn X86Memory_LoadedFrom(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x), file: List<BitVec(8)>) -> Sort {
+    (a: BitVec(64)) -> BitVec::toNat(a) < io_data_end(base, size) ->
+        And::<m.cells(a) == io_cell(start, base, file, BitVec::toNat(a)),
+            m.perms(a) == io_perm(start, base, size, len(file), BitVec::toNat(a))>
+}
+
+struct StackPlaced(base, size, top, depth: Nat) {
+    above: io_data_end(base, size) + depth <= top,
+    canonical: top <= bv_limit(47),
+}
+
+fn io_stack_low(top, depth: Nat) -> BitVec(64) { BitVec::ofNat(sub(top, depth)) }
+
+fn X86Profile_process(base, size, top, depth: Nat) -> X86Profile {
+    MkX86Profile(|perms: BitVec(64) -> MemPerm|
+        And<X86Profile_io(base, size).relies(perms), DataAt(perms, io_stack_low(top, depth), depth)>)
+}
+
+fn process_perm(start, base, size, length, top, depth, n: Nat) -> MemPerm {
+    Bool_select(leb(sub(top, depth), n), Bool_select(leb(Succ(n), top), Perm::data(), Perm::none()),
+        io_perm(start, base, size, length, n))
+}
+fn process_perms(start, base, size, top, depth: Nat, file: List<BitVec(8)>) -> BitVec(64) -> MemPerm {
+    |a: BitVec(64)| process_perm(start, base, size, len(file), top, depth, BitVec::toNat(a))
+}
+theorem process_perm_below(start, base, size, length, top, depth, n: Nat, below: n < sub(top, depth)):
+    process_perm(start, base, size, length, top, depth, n) == io_perm(start, base, size, length, n) {
+    Bool_picked_false(leb(sub(top, depth), n), Bool_select(leb(Succ(n), top), Perm::data(), Perm::none()),
+        io_perm(start, base, size, length, n), leb_false(sub(top, depth), n, below))
+}
+
+// The loader relation depends only on observations below the end of data.
+// In particular an additional stack mapping above this range is harmless.
+theorem loaded_from_observations(start: Nat, x: X86Profile, base, size: Nat,
+    m: X86Memory(x), file: List<BitVec(8)>,
+    cells: (a: BitVec(64)) -> m.cells(a) == io_cell(start, base, file, BitVec::toNat(a)),
+    perms: (a: BitVec(64)) -> BitVec::toNat(a) < io_data_end(base, size) ->
+        m.perms(a) == io_perm(start, base, size, len(file), BitVec::toNat(a))):
+    X86Memory_LoadedFrom(start, x, base, size, m, file) {
+    |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| MkAnd(cells(a), perms(a, below))
+}
+
+theorem trans_bound(a, b, c: Nat, h: a + b <= c): b + a <= c { le_cast(a + b, b + a, c, c, add_comm(a, b), Refl(), h) }
+
+theorem X86Memory_process_load_loaded(start: Nat, x: X86Profile, base, size, top, depth: Nat,
+    placed: StackPlaced(base, size, top, depth), file: List<BitVec(8)>, m: X86Memory(x),
+    cells: (a: BitVec(64)) -> m.cells(a) == io_cell(start, base, file, BitVec::toNat(a)),
+    perms: (a: BitVec(64)) -> m.perms(a) == process_perms(start, base, size, top, depth, file, a)):
+    X86Memory_LoadedFrom(start, x, base, size, m, file) {
+    let room = le_sub_of_add_le(io_data_end(base, size), depth, top,
+        trans_bound(io_data_end(base, size), depth, top, placed.above));
+    loaded_from_observations(start, x, base, size, m, file, cells,
+        |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| {
+            let n = BitVec::toNat(a);
+            let low = lt_of_lt_of_le(n, io_data_end(base, size), sub(top, depth), below, room);
+            trans(m.perms(a), process_perm(start, base, size, len(file), top, depth, n),
+                io_perm(start, base, size, len(file), n), perms(a),
+                process_perm_below(start, base, size, len(file), top, depth, n, low))
+        })
+}
+
+// A bound on the end of the data segment establishes non-wrapping
+// address arithmetic at every offset, for any machine word size.
+theorem image_offsets(width, base, size: Nat, bound: base + size <= bv_limit(width)):
+    (i: Nat) -> i < size ->
+    BitVec::toNat(BitVec::iterate_increment(BitVec::ofNat(base, n := width), i)) == base + i {
+    |i: Nat, inside: i < size| BitVec::ofNat_offset_toNat(width, base, i,
+        lt_of_lt_of_le(base + i, base + size, bv_limit(width), add_above(base, i, size, inside), bound))
+}
+
+theorem X86Memory_io_load_data(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>,
+    i: Nat, inside: i < size):
+    X86Memory_io_load(start, base, size, within, file).cells(advance_rip(io_data_low(base), i)) == io_zero()(i) {
+    chain(cong_fn(io_cell(start, base, file), io_data_offset(base, size, within, i, inside)),
+        io_cell_in_segment(start, base, file, i))
+}

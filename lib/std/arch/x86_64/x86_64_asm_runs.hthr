@@ -1,0 +1,66 @@
+import self::x86_64_asm;
+import self::x86_64_layout;
+import self::x86_64_fetch;
+import self::x86_64_fetched_code;
+import self::x86_64_data_read;
+import self::x86_64;
+import std::bitvec::bitvec;
+import std::data::list;
+import std::relation::transition;
+
+fn Prog_no_holes(p:Prog) -> Bool {
+    match p { Start => True, At(before,_,item) with (ih) => match item { Hole(_,_) => False, _ => ih } }
+}
+fn Prog_lacks(p:Prog,name:Nat) -> Bool {
+    match p { Start => True, At(_,m,_) with (ih) => Bool_and(Bool_not(same(name,m)),ih) }
+}
+fn Prog_names_unique(p:Prog) -> Bool {
+    match p { Start => True, At(q,n,_) with (ih) => match n { Zero => ih, Succ(_) => Bool_and(Prog_lacks(q,n),ih) } }
+}
+fn jcc_item(short:Bool,cc:ConditionCode,t:Nat) -> Asm { match short { True => JccShort(cc,t), False => Jcc(cc,t) } }
+fn jmp_item(short:Bool,t:Nat) -> Asm { match short { True => JmpShort(t), False => Jmp(t) } }
+
+fn near_lands_at(here,size,to:Nat) -> Bool {
+    let d = near_rel(here+size,to);
+    Bool_or(near_check_forward(here,size,d,to),near_check_back(here,size,d,to))
+}
+fn short_lands_at(here,to:Nat) -> Bool {
+    let d = short_rel(here+2,to);
+    Bool_or(short_check_forward(here,d,to),short_check_back(here,d,to))
+}
+fn item_lands(labels:Nat -> Nat,here:Nat,item:Asm) -> Bool {
+    match item {
+        Jcc(_,t) => near_lands_at(here,6,labels(t)),
+        Jmp(t) => near_lands_at(here,5,labels(t)),
+        CallTo(t) => near_lands_at(here,5,labels(t)),
+        JccShort(_,t) => short_lands_at(here,labels(t)),
+        JmpShort(t) => short_lands_at(here,labels(t)),
+        _ => True,
+    }
+}
+fn jumps_land_in(labels:Nat -> Nat,p:Prog) -> Bool {
+    match p { Start => True, At(q,_,i) with (ih) => Bool_and(item_lands(labels,prog_len(q),i),ih) }
+}
+fn Prog_jumps_land(p:Prog) -> Bool { jumps_land_in(asm_labels(p),p) }
+
+struct Site<M> {
+    fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, program: Prog,
+    last: List<BitVec(8)>, origin: BitVec(64),
+}
+fn Site_Resident<M>(site: Site<M>, memory: M) → Sort {
+    CodeResident(site.fetch, memory, assemble(no_fills(), site.program, site.last), advance_rip(site.origin, 0))
+}
+fn Site_Reaches<M>(site:Site<M>,s:MachineState<M>,to:Nat,post:Gprs -> Sort) -> Sort {
+    ∃ t:MachineState<M>, And::<FetchedSteps(site.fetch,site.data,s,t),
+        And::<t.rip == advance_rip(site.origin,to),And::<t.memory == s.memory,post(t.gprs)>>>
+}
+fn Site_Runs<M>(site:Site<M>,from,to:Nat,pre,post:Gprs -> Sort) -> Sort {
+    (s:MachineState<M>) -> s.rip == advance_rip(site.origin,from) -> Site_Resident(site,s.memory) ->
+        pre(s.gprs) -> Site_Reaches(site,s,to,post)
+}
+
+theorem Site_runs_weaken<M>(site:Site<M>,from,to:Nat,pre,entry,post:Gprs -> Sort,
+    run:Site_Runs(site,from,to,pre,post),into:(g:Gprs) -> entry(g) -> pre(g)):
+    Site_Runs(site,from,to,entry,post) {
+    λ s here resident ok => run(s,here,resident,into(s.gprs,ok))
+}

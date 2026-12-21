@@ -1,0 +1,32 @@
+import self::x86_64_block;
+import self::x86_64_store;
+import self::x86_64;
+import self::x86_64_stack;
+import self::x86_64_sysv;
+import self::x86_64_sysv_frame;
+import std::data::list;
+import std::bitvec::bitvec;
+
+// Hidden pointer in RDI. Shift the two slice words down, then publish
+// RAX, RDX and RCX in order and return the original pointer in RAX.
+fn sret_save() -> StackStore { MkStackStore(Rdi,stack_byte(0)) }
+fn sret_restore() -> StackLoad { MkStackLoad(Rdi,stack_byte(0)) }
+fn sret_shift() -> List<BitVec(8)> { canonical_block_bytes([MovRR(Rdi,Rsi),MovRR(Rsi,Rdx)]) }
+fn sret_first() -> List<BitVec(8)> { canonical_block_bytes([MovRR(Rax,Rdi),AddRI8(Rdi,stack_byte(8))]) }
+fn sret_next() -> List<BitVec(8)> { canonical_bytes(AddRI8(Rdi,stack_byte(8))) }
+fn sret_out(r: Gpr) -> List<BitVec(8)> {
+    word_store_bytes(MkWordStore(Rdi,r))
+}
+fn sret_scatter_bytes() -> List<BitVec(8)> {
+    append(StackLoad_bytes(sret_restore()),append(sret_out(Rax),append(sret_first(),
+        append(sret_out(Rdx),append(sret_next(),sret_out(Rcx))))))
+}
+fn sret_back() -> List<BitVec(8)> { append(sret_scatter_bytes(),sysv_back()) }
+fn sret_lead() -> List<BitVec(8)> { append(sysv_open(),append(StackStore_bytes(sret_save()),sret_shift())) }
+fn sysv_sret_bytes() -> List<BitVec(8)> {
+    append(sret_lead(),append(StackForm_bytes(CallNear(BitVec::ofNat(30))),sret_back()))
+}
+theorem sret_displacement(): len(sret_back()) == 30 { Refl() }
+theorem sret_call_site(): len(sret_lead()) == 15 { Refl() }
+theorem sret_hidden<M>(s: MachineState<M>, saved: BitVec(64)):
+    StackLoad_after(sret_restore(),saved,s).gprs.rdi == saved { Refl() }
