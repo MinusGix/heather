@@ -152,10 +152,10 @@ fn run(package: &'static str, expected: (usize, usize, usize)) {
 
 #[test]
 fn x86_64() {
-    run("arch/x86_64", (39, 1138, 233));
+    run("arch/x86_64", (40, 1237, 323));
 }
 
 #[test]
 fn linux_x86_64() {
-    run("os/linux", (11, 209, 95));
+    run("os/linux", (11, 233, 118));
 }

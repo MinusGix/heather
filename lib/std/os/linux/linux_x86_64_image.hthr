@@ -1,3 +1,4 @@
+import std::arch::x86_64::x86_64_fetched_code;
 import self::elf64;
 import std::arch::x86_64::x86_64_byte_memory;
 import std::arch::x86_64::x86_64_store;
@@ -42,7 +43,6 @@ fn io_elf_header(low, high: BitVec(8), size, note_at, note_len: Nat) → List<Bi
 }
 
 theorem io_elf_header_length(low, high: BitVec(8), size, note_at, note_len: Nat): len(io_elf_header(low, high, size, note_at, note_len)) == 288 { Refl() }
-
 
 fn io_elf_file(code, note: List<BitVec(8)>, size: Nat) -> List<BitVec(8)> {
     let length = 288 + (len(code) + len(note));
@@ -191,4 +191,109 @@ theorem X86Memory_io_load_data(start, base, size: Nat, within: ImageFits(base, s
     X86Memory_io_load(start, base, size, within, file).cells(advance_rip(io_data_low(base), i)) == io_zero()(i) {
     chain(cong_fn(io_cell(start, base, file), io_data_offset(base, size, within, i, inside)),
         io_cell_in_segment(start, base, file, i))
+}
+
+// The executable mapping ends at or before the first writable byte.
+theorem io_perm_in_file(start, base, size, length, i: Nat,
+    fits: start + length <= base, inside: i < length):
+    io_perm(start, base, size, length, start + i) == Perm::code() {
+    let n = start + i;
+    let hi = add_above(start, i, length, inside);
+    let low = lt_of_lt_of_le(n, start + length, base, hi, fits);
+    let choose = Bool_select(leb(Succ(n), start + length), Perm::code(), Perm::none());
+    chain(Bool_picked_false(leb(base, n), io_perm_segment(base, size, n),
+        io_perm_file(start, length, n), leb_false(base, n, low)),
+        chain(Bool_picked_true(leb(start, n), choose, Perm::none(), leb_true(start, n, le_add_l(start, i))),
+            Bool_picked_true(leb(Succ(n), start + length), Perm::code(), Perm::none(), leb_true(Succ(n), start + length, hi))))
+}
+
+theorem io_cell_in_file(start, base: Nat, file: List<BitVec(8)>, i: Nat, byte: BitVec(8),
+    fits: start + len(file) <= base, found: nth(file, i) == Some(byte)):
+    io_cell(start, base, file, start + i) == byte {
+    let n = start + i;
+    let hi = add_above(start, i, len(file), nth_some_below(file, i, byte, found));
+    let low = lt_of_lt_of_le(n, start + len(file), base, hi, fits);
+    let index = chain(cong_fn(|k: Nat| sub(k, start), add_comm(start, i)), add_sub_cancel(i, start));
+    let read = chain(cong_fn(nth(file), index), found);
+    let unwrap = |v: Option<BitVec(8)>| Option_unwrap_or(v, BitVec::zero());
+    chain(Bool_picked_false(leb(base, n), BitVec::zero(), io_cell_file(start, file, n), leb_false(base, n, low)),
+        chain(Bool_picked_true(leb(start, n), unwrap(nth(file, sub(n, start))), BitVec::zero(),
+            leb_true(start, n, le_add_l(start, i))), cong_fn(unwrap, read)))
+}
+
+theorem X86Memory_io_load_loaded(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>):
+    X86Memory_LoadedFrom(start, X86Profile_io(base, size), base, size,
+        X86Memory_io_load(start, base, size, within, file), file) {
+    loaded_from_observations(start, X86Profile_io(base, size), base, size,
+        X86Memory_io_load(start, base, size, within, file), file,
+        |a: BitVec(64)| Refl(), |a: BitVec(64), h: BitVec::toNat(a) < io_data_end(base, size)| Refl())
+}
+
+theorem X86Memory_loaded_data(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x),
+    file: List<BitVec(8)>, loaded: X86Memory_LoadedFrom(start, x, base, size, m, file),
+    within: ImageFits(base, size), i: Nat, inside: i < size):
+    m.cells(advance_rip(io_data_low(base), i)) == io_zero()(i) {
+    let a = advance_rip(io_data_low(base), i);
+    let offset = within(i, inside);
+    let below = le_cast(Succ(base + i), Succ(BitVec::toNat(a)), base + size, base + size,
+        cong_fn(|v: Nat| Succ(v), flip(offset)), Refl(), add_above(base, i, size, inside));
+    chain(loaded(a, below).left,
+        chain(cong_fn(io_cell(start, base, file), offset), io_cell_in_segment(start, base, file, i)))
+}
+
+theorem io_code_read(p: MemPerm, h: p == Perm::code()): p.read == True { cong_fn(Perm::reads, h) }
+
+theorem X86Memory_loaded_code_byte(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x),
+    file: List<BitVec(8)>, loaded: X86Memory_LoadedFrom(start, x, base, size, m, file),
+    fits: start + len(file) <= base,
+    i: Nat, byte: BitVec(8), found: nth(file, i) == Some(byte),
+    a: BitVec(64), offset: BitVec::toNat(a) == start + i, canonical: X86Profile_perm(x, m, a) == m.perms(a)):
+    And::<X86Profile_perm(x, m, a) == Perm::code(), X86Profile_read(x, m, a) == Some(byte)> {
+    let n = BitVec::toNat(a);
+    let inside = nth_some_below(file, i, byte, found);
+    let lo = lt_of_lt_of_le(start + i, start + len(file), base, add_above(start, i, len(file), inside), fits);
+    let below = le_cast(Succ(start + i), Succ(n), base, base, cong_fn(|v: Nat| Succ(v), flip(offset)), Refl(), lo);
+    let obs = loaded(a, lt_of_lt_of_le(n, base, base + size, below, le_add_l(base, size)));
+    let cell = chain(obs.left, chain(cong_fn(io_cell(start, base, file), offset),
+        io_cell_in_file(start, base, file, i, byte, fits, found)));
+    let perm = chain(obs.right, chain(cong_fn(io_perm(start, base, size, len(file)), offset),
+        io_perm_in_file(start, base, size, len(file), i, fits, inside)));
+    let code = chain(canonical, perm);
+    MkAnd(code, chain(X86Profile_read_at(x, m, a, io_code_read(X86Profile_perm(x, m, a), code)), cong_fn(Some<BitVec(8)>, cell)))
+}
+
+
+// Only address arithmetic is required from the platform. Byte contents,
+// executable permissions and successful reads follow from the file mapping.
+fn ImageWindow(start: Nat, x: X86Profile, m: X86Memory(x), bytes: List<BitVec(8)>,
+    a: BitVec(64), i: Nat) -> Sort {
+    match bytes generalizing (a, i) {
+        Nil => Unit,
+        Cons(_, _) with (ih) => And::<BitVec::toNat(a) == start + i,
+            And::<X86Profile_perm(x, m, a) == m.perms(a),
+            And::<BitVec::carry_add_bit(a, BitVec::ofNat(1)) == False, ih(advance_rip(a, 1), Succ(i))>>>,
+    }
+}
+
+theorem io_code_executable(p: MemPerm, h: p == Perm::code()): p.execute == True { cong_fn(Perm::executes, h) }
+
+theorem X86Memory_loaded_resident(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x),
+    file: List<BitVec(8)>, loaded: X86Memory_LoadedFrom(start, x, base, size, m, file),
+    fits: start + len(file) <= base, bytes: List<BitVec(8)>, a: BitVec(64), i: Nat):
+    ImageWindow(start, x, m, bytes, a, i) ->
+    ((j: Nat) -> (b: BitVec(8)) -> nth(bytes, j) == Some(b) -> nth(file, i + j) == Some(b)) ->
+    CodeResident(X86Profile_fetch(x), m, bytes, a) {
+    match bytes generalizing (a, i) {
+        Nil => λ window found => Triv,
+        Cons(b, rest) with (ih) => λ window found => {
+            let head = chain(cong_fn(nth(file), flip(plus_zero_right(i))), found(0, b, Refl()));
+            let obs = X86Memory_loaded_code_byte(start, x, base, size, m, file, loaded, fits,
+                i, b, head, a, window.left, window.right.left);
+            let tail = ih(advance_rip(a, 1), Succ(i), window.right.right.right,
+                |j: Nat, c: BitVec(8), h: nth(rest, j) == Some(c)|
+                    chain(cong_fn(nth(file), flip(keep_eq(i, j, i + j, Refl()))), found(Succ(j), c, h)));
+            MkAnd(io_code_executable(X86Profile_perm(x, m, a), obs.left),
+                MkAnd(obs.right, MkAnd(window.right.right.left, tail)))
+        },
+    }
 }

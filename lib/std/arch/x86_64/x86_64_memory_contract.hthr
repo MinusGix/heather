@@ -286,10 +286,13 @@ struct ArenaSpans(spans: Spans, a: Arena) {
     end_low: BitVec::toNat(a.end) < pow(2,47),
     below_end: (b: Nat) -> a.first <= b -> b < a.word -> BitVec::toNat(spans.at(b)) <= BitVec::toNat(a.end),
 }
+fn ArenaBump<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, memory: M) -> Sort {
+    (t: Nat) -> t < 8 -> data.read(memory,Spans_byte(spans,a.word,t)) == nth(word_bytes(spans.at(n)),t)
+}
 struct ArenaAt<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, memory: M) {
     from: a.first <= n,
     below: n < a.word,
-    bump: (t: Nat) -> t < 8 -> data.read(memory,Spans_byte(spans,a.word,t)) == nth(word_bytes(spans.at(n)),t),
+    bump: ArenaBump(data,spans,a,n,memory),
     zero: (b: Nat) -> n <= b -> b < a.word -> (k: Nat) -> k < spans.size(b) ->
         data.read(memory,Spans_byte(spans,b,k)) == Some(BitVec::zero()),
 }
@@ -338,4 +341,56 @@ theorem Spans_none_within(outer: Spans): Spans_Within(Spans_none(),outer) {
 theorem Spans_within_none(spans: Spans, none: (b: Nat) -> spans.written(b) == False):
     Spans_Within(spans,Spans_none()) {
     λ b k written inside n fits => impossible_ft(chain(flip(none(b)),written))
+}
+
+// Agreement is only needed inside the loan. In particular it includes the
+// reserved bump word and zero tail even when they are outside the heap.
+fn Spans_agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M) -> Sort {
+    (b,j: Nat) -> j < spans.size(b) ->
+        data.read(after,Spans_byte(spans,b,j)) == data.read(before,Spans_byte(spans,b,j))
+}
+
+theorem ArenaBump_kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, before, after: M,
+    same: Spans_agree(data,spans,before,after), size: 8 <= spans.size(a.word), held: ArenaBump(data,spans,a,n,before)):
+    ArenaBump(data,spans,a,n,after) {
+    λ t short => chain(same(a.word,t,lt_of_lt_of_le(t,8,spans.size(a.word),short,size)),held(t,short))
+}
+
+theorem ArenaAt_kept<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, before, after: M,
+    same: Spans_agree(data,spans,before,after), size: 8 <= spans.size(a.word), at: ArenaAt<M>(data,spans,a,n,before)):
+    ArenaAt<M>(data,spans,a,n,after) {
+    MkArenaAt(at.from,at.below,
+        ArenaBump_kept(data,spans,a,n,before,after,same,size,at.bump),
+        λ b lo hi k inside => chain(same(b,k,inside),at.zero(b,lo,hi,k,inside)))
+}
+
+theorem ArenaIn_kept<M>(data: ByteReadAccess<M>, spans: Spans, ar: Option<Arena>,
+    h: Heap, before, after: M, same: Spans_agree(data,spans,before,after)):
+    ArenaIn<M>(data,spans,ar,h,before) -> ArenaIn<M>(data,spans,ar,h,after) {
+    match ar {
+        None => λ held => Triv,
+        Some(a) => λ held => {
+            MkAnd(MkAnd(held.left.left,ArenaAt_kept(data,spans,a,len(h.blocks),before,after,
+                same,held.left.left.word_size,held.left.right)),held.right)
+        },
+    }
+}
+
+
+theorem span_offset_bound(k,t,n,size: Nat, short: t < n, fits: k+n <= size): k+t < size {
+    lt_of_lt_of_le(k+t,k+n,size,add_above(k,t,n,short),fits)
+}
+
+theorem span_word_cong(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p: Option<BitVec(8)>,
+    u: a == i,v: b == j,w: c == k,x: d == l,y: e == m,z: f == n,r: g == o,s: h == p):
+    word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,k,l,m,n,o,p) {
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,k,l,m,n,o,t),s,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,k,l,m,n,t,h),r,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,k,l,m,t,g,h),z,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,k,l,t,f,g,h),y,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,k,t,e,f,g,h),x,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,j,t,d,e,f,g,h),w,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(i,t,c,d,e,f,g,h),v,
+    eq_subst_r(|t: Option<BitVec(8)>| word_of_reads(a,b,c,d,e,f,g,h) == word_of_reads(t,b,c,d,e,f,g,h),u,
+    Refl()))))))))
 }

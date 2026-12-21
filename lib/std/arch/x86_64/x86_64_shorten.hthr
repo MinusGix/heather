@@ -81,3 +81,110 @@ fn Prog_ShortSafe(p:Prog,labels:Nat -> Nat,pick:Nat -> Bool) -> Sort {
         At(q,n,i) with (ih) => And::<ih,Asm_ShortSafe(i,labels,prog_len(q),pick)>,
     }
 }
+
+theorem Prog_shorten_unique(p:Prog,pick:Nat -> Bool):
+    Prog_names_unique(Prog_shorten(p,pick)) == Prog_names_unique(p) {
+    match p {
+        Start => Refl(),
+        At(q,n,i) with (ih) => match n {
+            Zero => ih,
+            Succ(m) => chain(cong_fn(|b:Bool| Bool_and(b,Prog_names_unique(Prog_shorten(q,pick))),
+                Prog_shorten_lacks(q,pick,Succ(m))),cong_fn(|b:Bool| Bool_and(Prog_lacks(q,Succ(m)),b),ih)),
+        },
+    }
+}
+
+// A label either starts at the current prefix or keeps its old definition.
+fn target_offset(hit:Bool,here,old:Nat) -> Nat {
+    match hit { True => here, False => old }
+}
+theorem target_span_step(hit:Bool,a,b,x,y:Nat,s:Shrinks(a,b,x,y)):
+    Shrinks(target_offset(hit,b,a),b,target_offset(hit,y,x),y) {
+    match hit { True => shrink_zero(b,y), False => s }
+}
+theorem Prog_target_span(p:Prog,pick:Nat -> Bool,t:Nat):
+    Shrinks(asm_target(p,t),prog_len(p),asm_target(Prog_shorten(p,pick),t),prog_len(Prog_shorten(p,pick))) {
+    match p {
+        Start => shrink_zero(0,0),
+        At(q,n,i) with (ih) => {
+            let r = Prog_shorten(q,pick);
+            let prev = target_span_step(same(n,t),asm_target(q,t),prog_len(q),asm_target(r,t),prog_len(r),ih);
+            shrink_step(asm_target(At(q,n,i),t),prog_len(q),asm_target(At(r,n,Asm_shorten(i,pick)),t),
+                prog_len(r),asm_len(i),asm_len(Asm_shorten(i,pick)),prev,Asm_shorten_le(i,pick))
+        },
+    }
+}
+theorem Prog_end_gaps(p:Prog,pick:Nat -> Bool,t:Nat): Prog_Gaps(p,pick,p,t) {
+    let s = Prog_target_span(p,pick,t);
+    let r = Prog_shorten(p,pick);
+    MkAnd(gap_before(asm_target(p,t),prog_len(p),asm_target(r,t),prog_len(r),s),
+          gap_after(asm_target(p,t),prog_len(p),asm_target(r,t),prog_len(r),s))
+}
+
+// Distances also shrink between any prefix and the end of the program.
+theorem Prog_prefix_span(p:Prog,pick:Nat -> Bool,k:Nat):
+    Shrinks(prog_len(asm_back(p,k)),prog_len(p),prog_len(Prog_shorten(asm_back(p,k),pick)),
+        prog_len(Prog_shorten(p,pick))) {
+    match p generalizing (k) {
+        Start => match k { Zero => shrink_zero(0,0), Succ(_) => shrink_zero(0,0) },
+        At(q,n,i) with (ih) => match k {
+            Zero => shrink_zero(prog_len(At(q,n,i)),prog_len(Prog_shorten(At(q,n,i),pick))),
+            Succ(j) => shrink_step(prog_len(asm_back(q,j)),prog_len(q),
+                prog_len(Prog_shorten(asm_back(q,j),pick)),prog_len(Prog_shorten(q,pick)),
+                asm_len(i),asm_len(Asm_shorten(i,pick)),ih(j),Asm_shorten_le(i,pick)),
+        },
+    }
+}
+
+theorem target_gap_step(hit:Bool,a,b,x,y,here,after:Nat,
+    span:Shrinks(here,b,after,y),prev:And::<GapBound(a,here,x,after),GapBound(here,a,after,x)>):
+    And::<GapBound(target_offset(hit,b,a),here,target_offset(hit,y,x),after),
+        GapBound(here,target_offset(hit,b,a),after,target_offset(hit,y,x))> {
+    match hit {
+        True => MkAnd(gap_after(here,b,after,y,span),gap_before(here,b,after,y,span)),
+        False => prev,
+    }
+}
+
+// For a jump anywhere in the program compare the new and old target
+// against both prefix boundaries. This includes jumps crossing other jumps.
+theorem Prog_back_gaps(p:Prog,pick:Nat -> Bool,t,k:Nat): Prog_Gaps(p,pick,asm_back(p,k),t) {
+    match p generalizing (k) {
+        Start => match k { Zero => Prog_end_gaps(Start,pick,t), Succ(_) => Prog_end_gaps(Start,pick,t) },
+        At(q,n,i) with (ih) => match k {
+            Zero => Prog_end_gaps(At(q,n,i),pick,t),
+            Succ(j) => {
+                let r = Prog_shorten(q,pick);
+                target_gap_step(same(n,t),asm_target(q,t),prog_len(q),asm_target(r,t),prog_len(r),
+                    prog_len(asm_back(q,j)),prog_len(Prog_shorten(asm_back(q,j),pick)),
+                    Prog_prefix_span(q,pick,j),ih(j))
+            },
+        },
+    }
+}
+theorem Prog_gaps(p:Prog,pick:Nat -> Bool,t,k:Nat,q:Prog,within:asm_back(p,k) == q):
+    Prog_Gaps(p,pick,q,t) {
+    J(|r:Prog,e:asm_back(p,k) == r| Prog_Gaps(p,pick,r,t),Prog_back_gaps(p,pick,t,k),within)
+}
+
+theorem asm_back_more(p:Prog,k:Nat): asm_back(p,Succ(k)) == asm_back(asm_back(p,k),1) {
+    match k generalizing (p) {
+        Zero => Refl(),
+        Succ(j) with (ih) => match p { Start => Refl(), At(q,n,i) => ih(q) },
+    }
+}
+
+// A selected jump only needs the original bounds. Distances in the new
+// program follow from the two surrounding prefix boundaries.
+theorem Prog_selected_gaps(p:Prog,pick:Nat -> Bool,q:Prog,n:Nat,i:Asm,t,k:Nat,
+    within:asm_back(p,k) == At(q,n,i),short:asm_len(Asm_shorten(i,pick)) == 2):
+    And::<GapBound(asm_target(p,t),prog_len(q)+asm_len(i),asm_target(Prog_shorten(p,pick),t),
+            prog_len(Prog_shorten(q,pick))+2),
+        GapBound(prog_len(q),asm_target(p,t),prog_len(Prog_shorten(q,pick)),asm_target(Prog_shorten(p,pick),t))> {
+    MkAnd(
+        J(|s:Nat,e:asm_len(Asm_shorten(i,pick)) == s| GapBound(asm_target(p,t),prog_len(q)+asm_len(i),
+            asm_target(Prog_shorten(p,pick),t),prog_len(Prog_shorten(q,pick))+s),
+            Prog_gaps(p,pick,t,k,At(q,n,i),within).left,short),
+        Prog_gaps(p,pick,t,Succ(k),q,
+            chain(asm_back_more(p,k),cong_fn(|r:Prog| asm_back(r,1),within))).right)
+}

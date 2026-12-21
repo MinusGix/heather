@@ -26,8 +26,11 @@ theorem layout_end_at(at:Nat,lens:List<Nat>): layout_at(at,lens,len(lens)) == la
     match lens generalizing (at) { Nil => Refl(), Cons(size,rest) with (ih) => ih(at+size) }
 }
 
-fn near_rel(end,to:Nat) -> BitVec(32) { BitVec::sub(BitVec::ofNat(to),BitVec::ofNat(end)) }
-fn short_rel(end,to:Nat) -> BitVec(8) { BitVec::sub(BitVec::ofNat(to),BitVec::ofNat(end)) }
+fn relative_word(k,end,to:Nat) -> BitVec(Succ(k)) {
+    BitVec::sub(BitVec::ofNat(to),BitVec::ofNat(end))
+}
+fn near_rel(end,to:Nat) -> BitVec(32) { relative_word(31,end,to) }
+fn short_rel(end,to:Nat) -> BitVec(8) { relative_word(7,end,to) }
 fn asm_same(a,b:Nat) -> Bool { same(a,b) }
 theorem asm_same_eq(a,b:Nat,h:asm_same(a,b) == True): a == b { same_sound(a,b,h) }
 
