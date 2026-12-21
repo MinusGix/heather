@@ -1,9 +1,8 @@
 # Data structures in K1
 
-Lane IS adds 412 mappings to the previous 351, reaching **763/772**
-across 16 named ports. Fourteen files are complete. The 19 modules,
-including support, the facade and entry, have 5,889 physical lines,
-1,458 declarations, 902 theorems and 1,823 replayed globals.
+Lane JF completes all 16 legacy files at **772/772 (100.00%)**, up
+from 763/772. The 20 K1 modules contain 6,367 physical lines, 1,527
+declarations and 952 theorems. The project replays 1,908 globals.
 
 ## Coverage
 
@@ -18,14 +17,14 @@ including support, the facade and entry, have 5,889 physical lines,
 | store_copy | 92 | 135 | 52 | 18 | 11/11 | 100% |
 | store_graph | 118 | 96 | 27 | 10 | 17/17 | 100% |
 | tree | 195 | 172 | 32 | 13 | 24/24 | 100% |
-| list | 2136 | 1261 | 298 | 216 | 230/231 | 99.57% |
+| list | 2136 | 1262 | 299 | 216 | 231/231 | 100% |
 | fintype_card | 109 | 173 | 42 | 32 | 14/14 | 100% |
 | bitset | 629 | 367 | 108 | 69 | 59/59 | 100% |
 | ring_buffer | 494 | 206 | 77 | 59 | 39/39 | 100% |
 | sorted_vec | 566 | 425 | 116 | 82 | 51/51 | 100% |
 | slot_map | 890 | 488 | 112 | 82 | 68/68 | 100% |
-| swiss_table | 2403 | 1361 | 310 | 182 | 175/183 | 95.63% |
-| **Named ports** | 8311 | 5683 | 1388 | 891 | 763/772 | 98.83% |
+| swiss_table | 2403 | 1817 | 373 | 229 | 183/183 | 100% |
+| **Named ports** | 8311 | 6140 | 1452 | 938 | 772/772 | 100.00% |
 | data | 36 | 12 | 0 | 0 | 0/0 | — |
 
 Lines include comments and blanks. The test reads column-zero legacy
@@ -33,8 +32,8 @@ headers, including `owned fn`, `spec fn`, `csimp theorem` and evidence theorems.
 and consumes a distinct parsed K1 declaration of the same category for
 each name. Classes and records count as data. Instances, registrations,
 imports, constructors and generated slots are excluded. Helpers add no
-matches. The extra modules are `support` (92 lines, 28 declarations, 10
-theorems) and `entry` (102 lines, 42 declarations, one theorem).
+matches. The extra modules are `support` (93 lines, 27 declarations, 10
+theorems) and `entry` (122 lines, 48 declarations, four theorems).
 
 The facade imports **6/19** legacy module names from `data.hthr:18–36`
 directly (list, fintype, bitset, sorted_vec, ring_buffer and tree).
@@ -44,8 +43,12 @@ and SwissTable examples separately.
 The exact mapping is executable in `tests/full_data.rs`. For the nine
 original files `port_name` lists every rename with identity as the default.
 For the seven new files `target` lists every accepted pair, including
-unchanged names. Only a declaration in the matching file can earn credit.
-The shared `support.List` therefore earns no match in `list`. The owned
+unchanged names. Each header has one owning module. The list row combines
+`list_core.hthr` (the single inductive `List` at legacy line 11) with
+`list.hthr` (the other 230 mappings). The split lets `support` use the
+constructors before the list laws import their prerequisites. The test
+checks the entire declaration set of `list_core` and excludes that header
+from the second pass. No declarations in `support` earn credit. The owned
 function `swiss_has` at 150 maps to `owned_swiss_has`. The public
 `SwissTable::has` at 1832 independently maps to `swiss_has`.
 
@@ -124,30 +127,30 @@ equivalence to the legacy compiler, runtime, or tactic registrations.
   public and physical representations have separate semantics. No
   end-to-end refinement between them is claimed.
 
-### Unmapped legacy declaration start lines
+### Physical SwissTable proofs
 
-The nine remaining starts in `lib/std/data` at `21e108a75` are asserted
-by `tests/full_data.rs`. All other named files have empty gap lists.
+The remaining eight SwissTable headers at `43cf31a07` now have checked
+theorems of the same names. The coverage test rejects any unmapped header.
 
-| File | Line | Declaration |
-|---|---:|---|
-| list.hthr | 11 | List |
-| swiss_table.hthr | 953 | probe_advance_next |
-| swiss_table.hthr | 988 | swiss_find_slot_run_spec |
-| swiss_table.hthr | 1213 | swiss_probe_insert_run_spec |
-| swiss_table.hthr | 1425 | swiss_update_valid |
-| swiss_table.hthr | 1437 | swiss_insert_fresh_valid |
-| swiss_table.hthr | 1545 | swiss_commit_insert_spec |
-| swiss_table.hthr | 1609 | swiss_remove_present_valid |
-| swiss_table.hthr | 1660 | swiss_remove_spec |
-
-The shared list type is defined below the list import graph. The first
-three Swiss gaps concern the concrete triangular probe and loop states.
-The remaining five require preservation of the full physical invariant
-and transport of all other bindings across writes. The insertion and
-removal result records specify those obligations. The next proof to
-tackle is the value-only update at 1425, where the key and control
-bytes stay fixed.
+* At 953, `probe_advance_next` proves that the word step increments without
+  overflow and the next group follows the triangular recurrence. The
+  initial hash is already reduced. For a power-of-two group count, the
+  model uses circular addition in place of a native bit mask. The proof
+  does not construct the permutation from a machine hash.
+* At 988 and 1213, the run specifications accept a certificate that
+  earlier groups missed. The key scan skips those reads. An insertion
+  keeps a certified vacancy if one was saved and otherwise searches the
+  traversal for a vacancy. An existing key takes priority in both cases.
+* At 1425, 1437 and 1545, the update, fresh insert and commit proofs
+  establish `SwissValid`, the new binding and both directions of the
+  mapping law for every other key. Fresh writes require `ProbeLaws`.
+  Tags must fit below 128, and two in-range steps visiting the same group
+  for a key must coincide. This lets the proof reuse the vacancy's
+  no-earlier-empty guarantee. The one-group example supplies both laws.
+* At 1609 and 1660, removal leaves a tombstone unless the group already
+  contains an empty lane. This preserves probe reachability. The proofs
+  cover the counters, absence of the removed key and preservation of
+  other bindings, including the unchanged table on a miss.
 
 ## Verification and release measurements
 
@@ -166,10 +169,33 @@ cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_data full_data_bench -- --ignored --exact --nocapture
 ```
 
-The ordinary suite checks 31 closed evaluations. New cases cover prefix
-zip, list equality after splitting and reassembly, position 64 in packed
-words, a tag collision followed by a key hit and a group miss. The wire
-image is 846,356 bytes. The ignored benchmark is separate.
+The ordinary suite checks 33 closed evaluations. The two new observations
+exercise triangular wraparound and a fresh physical insert into an empty
+group. The latter checks the return code, control tag and stored value.
+The wire image is 942,630 bytes. Replay uses the default fuel limit.
+`flat_maps` eliminates the lookup decision once so that the index and
+binding proofs reuse the same witness.
+
+### Lane JF measurements at 772 mappings
+
+One ordinary release test on the cloud worker took 690.35 s, including
+verification with both kernels after each of 18 opaque edits. The debug
+test ran concurrently and produced an identical wire image. The cache
+contained 2,462,264 bytes of module segments and zero registry bytes.
+Independent replay peaked at 12,160 KiB.
+
+| Operation | Single observation (ns) |
+|---|---:|
+| Cold build | 17,363,176,289 |
+| Warm build | 178,801,896 |
+| Opaque edit to `fintype.complete_of` | 318,276,920 |
+| Independent wire replay | 12,237,404,758 |
+
+Cold starts with an empty project cache. Warm reuses it unchanged.
+Build timers exclude verification. The separate five-sample benchmark
+was not run. Worker load and compiler versions can affect these timings.
+
+### Historical measurements at 763 mappings
 
 One release test run on the cloud worker measured a 3.26 s cold build,
 87.6 ms warm build, 194.7 ms edit to `fintype.complete_of` and 6.69 s
