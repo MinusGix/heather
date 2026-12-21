@@ -100,7 +100,7 @@ theorem sim_vis_trace<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd_Resp(c) �
         Prefix(e) => tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), @MkRunsAs(M, io, @TEnd(BitVec(64), Events_linux()), state, Triv)),
         TracePending(e) => tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), linux_pending(io, c, state, at, steps, syscall, requests)),
         Answered(a, rest, e, sub) => {
-            let moved: Trace_LinuxValid<BitVec(64)>(@TAns(BitVec(64), Events_linux(), c, a, rest)) = tree_subst(e, λ y _ => Trace_LinuxValid(y), valid);
+            let moved: And<LinuxCmd_Answers(c, a), Trace_LinuxValid(rest)> = tree_subst(e, λ y _ => Trace_LinuxValid(y), valid);
             tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), @MkRunsAs(M, io, @TAns(BitVec(64), Events_linux(), c, a, rest), state, call_answer(Events_linux(), CallSystem_linux_claims(io), c, a, rest, state, at, steps, syscall, MkLinuxAnswered(requests, moved.left,
                 linux_resumes_mono(io, at, c, a, Sim(io, k(a)), CallSystem_Holds(Events_linux(), CallSystem_linux_claims(io), rest),
                     λ resumed sim => sim(rest, sub, moved.right).holds, answers(a, moved.left))))))

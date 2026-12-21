@@ -25,6 +25,7 @@ import self::x86_64_layout;
 import self::x86_64_loop_runs;
 import self::x86_64_memory_contract;
 import self::x86_64_memory_operand;
+import self::x86_64_read_laws;
 import self::x86_64_memory_tiers;
 import self::x86_64_shorten;
 import self::x86_64_stack;

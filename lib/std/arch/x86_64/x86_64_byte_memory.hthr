@@ -92,7 +92,8 @@ theorem X86Profile_read_stored(x: X86Profile, m: X86Memory(x), a: BitVec(64),
     X86Profile_read(x,X86Profile_store(x,m,a,bytes),advance_rip(a,i)) == Some(c) {
     let stored := X86Profile_store(x,m,a,bytes);
     let target := advance_rip(a,i);
-    chain(X86Profile_read_at(x,stored,target,readable),
+    trans(X86Profile_read(x,stored,target), Some(stored.cells(target)), Some(c),
+        X86Profile_read_at(x,stored,target,readable),
         cong(Some<BitVec(8)>,stored.cells(target),c,X86Profile_store_readback(x,m,a,bytes,i,c,found,distinct)))
 }
 theorem X86Profile_read_outside(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>,

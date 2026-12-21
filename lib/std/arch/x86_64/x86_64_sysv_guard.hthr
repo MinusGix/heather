@@ -19,3 +19,11 @@ fn guard_head() -> List<BitVec(8)> { append(sysv_open(),StackStore_bytes(guard_s
 theorem guard_leave<M>(s: MachineState<M>, saved: BitVec(64)):
     StackLoad_after(guard_restore(),saved,s).gprs.rbp == saved { Refl() }
 theorem guard_head_size(): len(guard_head()) == 9 { Refl() }
+
+fn guard_moves(budget: Nat) -> List<Instruction> {
+    [MovRI(Rax,BitVec::ofNat(budget)),MovRR(Rbp,Rsp),SubRR(Rbp,Rax)]
+}
+theorem guard_moves_bytes(budget: Nat): canonical_block_bytes(guard_moves(budget)) == guard_floor(budget) { Refl() }
+theorem guard_floor_effect<M>(s: MachineState<M>,budget: Nat):
+    execute_block_normal(guard_moves(budget),s).gprs ==
+        write_gpr(Rbp,BitVec::sub(s.gprs.rsp,BitVec::ofNat(budget)),write_gpr(Rax,BitVec::ofNat(budget),s.gprs)) { Refl() }

@@ -53,3 +53,108 @@ struct Views { of: Nat -> Nat, start: Nat -> Nat, size: Nat -> Nat, written: Nat
 fn Views_spans(views: Views, spans: Spans) -> Spans {
     MkSpans(|v: Nat| Spans_byte(spans,views.of(v),views.start(v)), views.size, views.written, None)
 }
+
+theorem span_plus_succ(k,t: Nat): Succ(k+t) == k+Succ(t) {
+    chain(nat_cong(|i: Nat| Succ(i),k+t,t+k,add_comm(k,t)),add_comm(Succ(t),k))
+}
+theorem Spans_byte_offset(spans: Spans, b,k,t: Nat):
+    advance_rip(Spans_byte(spans,b,k),t) == Spans_byte(spans,b,k+t) {
+    match t {
+        Zero => cong(|j: Nat| Spans_byte(spans,b,j),k,k+0,flip(chain(add_comm(k,0),add_left_zero(k)))),
+        Succ(i) with (ih) => chain(
+            cong(|x: BitVec(64)| BitVec::increment(x),advance_rip(Spans_byte(spans,b,k),i),Spans_byte(spans,b,k+i),ih),
+            cong(|j: Nat| Spans_byte(spans,b,j),Succ(k+i),k+Succ(i),span_plus_succ(k,i))),
+    }
+}
+theorem span_word_reads<M>(data: ByteReadAccess<M>, before, after: M, a: BitVec(64),
+    at: (t: Nat) -> t < 8 -> data.read(after,advance_rip(a,t)) == data.read(before,advance_rip(a,t))):
+    read_word(data,after,a) == read_word(data,before,a) {
+    let h7 := le_refl(8);
+    let h6 := le_of_lt(7,8,h7);
+    let h5 := le_of_lt(6,8,h6);
+    let h4 := le_of_lt(5,8,h5);
+    let h3 := le_of_lt(4,8,h4);
+    let h2 := le_of_lt(3,8,h3);
+    let h1 := le_of_lt(2,8,h2);
+    let h0 := le_of_lt(1,8,h1);
+    span_word_cong(
+        data.read(after,advance_rip(a,0)),
+        data.read(after,advance_rip(a,1)),
+        data.read(after,advance_rip(a,2)),
+        data.read(after,advance_rip(a,3)),
+        data.read(after,advance_rip(a,4)),
+        data.read(after,advance_rip(a,5)),
+        data.read(after,advance_rip(a,6)),
+        data.read(after,advance_rip(a,7)),
+        data.read(before,advance_rip(a,0)),
+        data.read(before,advance_rip(a,1)),
+        data.read(before,advance_rip(a,2)),
+        data.read(before,advance_rip(a,3)),
+        data.read(before,advance_rip(a,4)),
+        data.read(before,advance_rip(a,5)),
+        data.read(before,advance_rip(a,6)),
+        data.read(before,advance_rip(a,7)),
+        at(0,h0),at(1,h1),at(2,h2),at(3,h3),at(4,h4),at(5,h5),at(6,h6),at(7,h7))
+}
+
+theorem span_word_agree<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M,
+    same: Spans_agree(data,spans,before,after), b,k: Nat, fits: k+8 <= spans.size(b)):
+    read_word(data,after,Spans_byte(spans,b,k)) == read_word(data,before,Spans_byte(spans,b,k)) {
+    span_word_reads(data,before,after,Spans_byte(spans,b,k),
+        λ t short => eq_subst_l(|x: BitVec(64)| data.read(after,x) == data.read(before,x),
+            Spans_byte_offset(spans,b,k,t),same(b,k+t,span_offset_bound(k,t,8,spans.size(b),short,fits))))
+}
+
+theorem Injected_kept<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, before, after: M,
+    inj: Injected<M>(data,spans,heap,before), same: Spans_agree(data,spans,before,after)):
+    Injected<M>(data,spans,heap,after) {
+    MkInjected(inj.sizes,
+        λ b k inside none defined =>
+            chain(same(b,k,lt_of_lt_of_le(k,len(Heap_bytes(heap,b)),spans.size(b),inside,inj.sizes(b))),
+                inj.bytes(b,k,inside,none,defined)),
+        λ e member => {
+            let held := inj.refs(e,member);
+            MkAnd(held.left,chain(span_word_agree(data,spans,before,after,same,e.block,e.at,held.left),held.right))
+        },
+        ArenaIn_kept(data,spans,spans.arena,heap,before,after,same,inj.arena))
+}
+
+theorem Loan_injected_own<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch,data)},
+    {top: Nat}, {spans: Spans}, loan: Loan<M>(fetch,data,stack,top,spans), heap: Heap, memory: M,
+    inj: Injected<M>(data,spans,heap,memory), k: Nat, below: k+8 <= top, word: BitVec(64)):
+    Injected<M>(data,spans,heap,stack.writes.store(memory,Stack_at(stack,k),word_bytes(word))) {
+    Injected_kept(data,spans,heap,memory,stack.writes.store(memory,Stack_at(stack,k),word_bytes(word)),
+        inj,loan.under(memory,k,below,word))
+}
+
+theorem Loan_stable_injected<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch,data)},
+    {top: Nat}, {spans: Spans}, loan: Loan<M>(fetch,data,stack,top,spans), i: Nat, low: i <= top, heap: Heap):
+    Stack_Stable(stack,i,|m: M| Injected<M>(data,spans,heap,m)) {
+    λ m k fits word inj => Loan_injected_own(loan,heap,m,inj,k,le_trans(k+8,i,top,fits,low),word)
+}
+
+theorem Stack_stable_target<M>(P: M -> Sort, target: Nat -> BitVec(64) -> M, b: M, i: Nat,
+    stable: (k: Nat) -> k+8 <= i -> (w: BitVec(64)) -> P(target(k,w)),
+    store: ∃ k: Nat, And<k+8 <= i, ∃ w: BitVec(64), b == target(k,w)>): P(b) {
+    eq_subst_l(P,store.proof.right.proof,stable(store.witness,store.proof.left,store.proof.right.witness))
+}
+
+// Without a writable loan, every step is an own stack store.
+theorem Stack_own_invariant<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, s: Stack<M>(fetch,data),
+    i: Nat, P: M -> Sort, stable: Stack_Stable(s,i,P)):
+    TransitionInvariant<M>(Stack_Stores<M>(s,i,Spans_none()),P) {
+    λ a b held step => match step {
+        Inl(own) => Stack_stable_target(P,
+            |k: Nat, w: BitVec(64)| s.writes.store(a,Stack_at(s,k),word_bytes(w)),b,i,
+            λ k fits w => stable(a,k,fits,w,held),own),
+        Inr(put) => impossible_ft(put.proof.proof.left.left),
+    }
+}
+
+theorem Loan_injected_through<M>({fetch: X86FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch,data)},
+    {top: Nat}, {spans: Spans}, loan: Loan<M>(fetch,data,stack,top,spans), i: Nat, low: i <= top, heap: Heap, m: M,
+    inj: Injected<M>(data,spans,heap,m)):
+    Stack_Through(stack,i,|mem: M| Injected<M>(data,spans,heap,mem),m) {
+    let P := |mem: M| Injected<M>(data,spans,heap,mem);
+    Stack_stable_through(stack,i,P,Stack_own_invariant(stack,i,P,Loan_stable_injected(loan,i,low,heap)),m,inj)
+}

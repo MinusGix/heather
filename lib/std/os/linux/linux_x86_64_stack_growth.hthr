@@ -192,9 +192,12 @@ theorem stack_touch_mono(x: X86Profile, top, known, depth: Nat, store: MemorySto
     weaken: (s: MachineState<X86Memory(x)>) -> then(s) -> wider(s),
     touch: StackTouch(x, top, known, depth, store, at, then)):
     StackTouch(x, top, known, depth, store, at, wider) {
-    MkStackTouch(touch.near, touch.inside, touch.reached, touch.fetched, touch.address, touch.above,
-        |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)|
-            weaken(MkMachineState(at.gprs, at.flags, at.rip, m), touch.grown(m, growth)))
+    match touch {
+        MkStackTouch(near, inside, reached, fetched, address, above, grown) =>
+            MkStackTouch(near, inside, reached, fetched, address, above,
+                |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)|
+                    weaken(MkMachineState(at.gprs, at.flags, at.rip, m), grown(m, growth))),
+    }
 }
 
 theorem stack_touched_mono(x: X86Profile, top: Nat, store: MemoryStore,
@@ -214,4 +217,31 @@ theorem stack_touched_mono(x: X86Profile, top: Nat, store: MemoryStore,
                 |s: MachineState<X86Memory(x)>| stack_touch_mono(x, top, known, depth, store, s, next, more, ih(depth)))
         },
     }
+}
+
+// With a guard page between the mappings, growing the stack cannot
+// change any observation used to establish image residency.
+theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Nat,
+    before, after: X86Memory(x), file: List<BitVec(8)>,
+    loaded: X86Memory_LoadedFrom(start, x, base, size, before, file),
+    separated: io_data_end(base, size) + depth + 4096 <= top,
+    grown: StackGrown(x, top, depth, before, after)):
+    X86Memory_LoadedFrom(start, x, base, size, after, file) {
+    |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| {
+        let n = BitVec::toNat(a);
+        let end = io_data_end(base, size);
+        let d = add_le_mono_r(depth, n, end, le_of_lt(n, end, below));
+        let safe = le_trans(n + depth + 4096, end + depth + 4096, top,
+            add_le_mono_r(4096, n + depth, end + depth, d), separated);
+        let old = loaded(a, below);
+        MkAnd(chain(cong_fn(|cells: BitVec(64) -> BitVec(8)| cells(a), grown.cells), old.left),
+            chain(grown.kept(a, Inl(safe)), old.right))
+    }
+}
+
+theorem stack_grown_holds(r: DataRegion, top, depth: Nat, v: Nat -> BitVec(8),
+    before, after: X86Memory(r.profile), holds: DataRegion_Holds(r, v, before),
+    grown: StackGrown(r.profile, top, depth, before, after)): DataRegion_Holds(r, v, after) {
+    |p: Nat, inside: p < r.size| chain(
+        cong_fn(|cells: BitVec(64) -> BitVec(8)| cells(advance_rip(r.low, p)), grown.cells), holds(p, inside))
 }
