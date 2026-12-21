@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,036 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,057 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -115,10 +115,13 @@ and transfers tests across changes to parts of the type it ignores.
 JY rules out a failed branch test for every variable-headed J path.
 It restricts computed neutral indices and lets reconstruction use
 independent witnesses at exposed binder components.
+JZ fixes one direct body type for all beta arguments, identifies the
+three computations in a fresh annotation and allows reconstruction
+through multiple binders without typed intermediate components.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,036 public theorems are checked without admitted proofs or project axioms.
+All 1,057 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -126,11 +129,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 920 | 235 | 13 | 134 | 89 | 376 | 19 |
+| `propext`, `Quot.sound` | 941 | 235 | 13 | 134 | 89 | 397 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,036 | 296 | 26 | 135 | 90 | 381 | 23 |
+| Total | 1,057 | 296 | 26 | 135 | 90 | 402 | 23 |
 
-The JY audit adds 33 public GpdRaw theorems. All 33 use exactly
+The JZ audit adds 21 public GpdRaw theorems, each using exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 10,922 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found zero unexpected or
+project axioms. None of the 946 public theorems or 7,628 declarations
+in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
+Only Sets and Model use choice.
+
+The 1,036-theorem JY audit added 33 public GpdRaw theorems. All 33 use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 10,825 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found no unexpected or
@@ -3211,30 +3222,70 @@ even with `BinderLoss`. The new term can use any type reached by
 The new selection and reconstruction rules allow additional routes
 to a frontier. Every such stop has to satisfy `Frontier.missing`.
 
-**Remaining obligations at a minimal obstruction.** The premise of
-`no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` still
-requires excluding all of the following.
+**JZ — Exact slot reads and independent returns.** The same conditional
+criterion applies to the strengthened `ForcingGap`. Both ordinary and
+frozen descent can now select an independently typed term at a
+`ReturnSite`. At a failed return, `Missing f i T` excludes every term
+that fits the remaining depth and size budget (`Room f i`) at every
+type reached from `T` by `LoopMap i`. The term need not join the
+contractum. A successful selection can still stop at a frontier.
 
-* An application or second projection loses its fiber test at a
-  `DistinctSample` index. Quiet indices have the slot and code restrictions
-  above. No `LoopMap` reaches the sample fiber. For a second projection
-  the input must be nonneutral.
-* A J loses its branch test on a **nonvariable neutral** path with
-  unrelated endpoints and a `DistinctSample` target. A quiet target
-  must supply the loop and the source cannot supply it. A related
-  quiet replacement must also supply it (`MotiveLoss.target`). No
-  `LoopMap` reaches the branch type.
-* Ordinary beta has no rebuild or eta return and satisfies
-  `SubstitutionLoss` for every related argument. The direct body type
-  witnessing the loss may vary with that argument.
-* A fresh lambda has a mismatched `TailIdentity` annotation and a
-  nonvariable body with a failed return. Alternatively, the original
-  function steps and the fresh application of its reduct has a failed
-  return.
+* `ProbeRead.specialization` gives both directions. Once a generic
+  computation reads slot k, the specialized probe succeeds exactly
+  when the replacement for k computes to variable 0. Determinism
+  identifies the same nested binders and endpoints even when the
+  substitution enables new steps. `ReadsArgument.exactly` and
+  `ReadsMotive.exactly` apply to arbitrary raw replacements. In the
+  latter theorem the path argument is unrestricted.
+* `uniformBeta` chooses a single direct body type E before the argument
+  or probe. For every semantically self-related argument, all probes
+  agree on the demanded and direct fibers. `UniformLoss.related`
+  therefore uses the same E throughout the original argument class.
+  `UniformLoss.fits` tests substitution by any self-related `FitsSlot`
+  with a successful demanded trace. No join to the original argument
+  is required.
+* `freshForm` computes the annotation to an identity, its point type
+  to variable 1 and each endpoint to variable 0. The Nat interpretation
+  restricts the point type. Interpreting the type slot as an identity
+  rules out literal Nat and distinguishes the point from loose slots.
+  `inert_progress_id` reflects computation in that environment. These
+  are separate weak-head computations. They do not establish conversion
+  of the annotation or transport typing between contexts.
+* `LoopTrace.allFibers` specializes a successful closed sample at any
+  raw argument. `Component.follow` can cross several Pi or Sigma
+  binders, with type changes along the way. Only the final replacement
+  needs typing. `Component.decreases` justifies induction on probe cost.
+
+**Remaining obligations at a minimal obstruction.** Both
+`no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` still
+require excluding the following cases under `Obstruction` and `Critical`.
+
+* Application or second projection loses the sample at a `DistinctSample`
+  index. `MissingFiber` holds at every raw argument whose fiber passes
+  the trace. A quiet index computes to slot 0 at a `LoopCode` domain.
+  For application, if slot 0 itself has that domain typing, the argument
+  must literally be slot 0 (`MissingFiber.canonical`). The decoded code
+  alone does not supply that typing. For second projection the input
+  must be nonneutral.
+* J loses the branch on a nonvariable neutral path with unrelated
+  endpoints and a `DistinctSample` target. `MissingMotive` covers every
+  target and path passing the trace. A quiet target computes to slot 0
+  at a `LoopCode` domain. In that case `MotiveLoss.source` rules out
+  every variable head for the source and puts it in either the sample
+  class or the reflexivity class. Nonquiet targets remain possible.
+* Beta has no original rebuild or eta return and satisfies `UniformLoss`.
+  Both families lack independent returns at every successful raw
+  instance. No typed replacement with a tested demanded fiber gives
+  an affordable rebuild. At a typed, tested slot 0 the size condition
+  is automatic (`UniformLoss.noSlotRebuild`).
+* A fresh lambda has a syntactically mismatched `TailForm` annotation,
+  a nonvariable body and missing returns at both tested types.
+  Alternatively the original function steps and the demanded fresh
+  type has no affordable return.
 * Reconstruction stops at a `BinderLoss` or a matched Pi. No affordable
-  independent component is available. A matched Pi at a domain probe
-  has no affordable typed argument even on its own. At a fiber probe
-  there is no affordable typed application.
+  independent component is available even after multiple probe edges.
+  At a matched Pi a domain probe lacks an affordable typed argument
+  and a fiber probe lacks an affordable typed application.
 
 Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
