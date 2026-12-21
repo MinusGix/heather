@@ -1441,4 +1441,247 @@ theorem exclude_of_slot_repair {D : Signature} (ng : ∀ i, D.arity i = none)
   obtain ⟨w,depth,lt,wt,pass⟩ := repair _ _ _ _ _ _ _ _ o cr frozen d t bt
   exact d.least w depth lt wt pass
 
+/-- The input has already been repaired at the very same type. Only
+these three frames can still change the direct result type. -/
+inductive DependentFrame : Expr → Expr → Expr → Expr → Expr → Prop where
+  | snd : HasType bare loops.raw p (.Sigma A B) → HasType bare loops.raw w (.Sigma A B) →
+      (B.subst [.Fst p] ≠ B.subst [.Fst w]) →
+      DependentFrame (.Snd p) (.Snd q) (.Snd w) (B.subst [.Fst p]) (B.subst [.Fst w])
+  | path : HasType bare loops.raw p (.Id A x y) → HasType bare loops.raw w (.Id A x y) →
+      DependentFrame (.J m b p) (.J m b q) (.J m b w)
+        (.App (.App m y) p) (.App (.App m y) w)
+  | target : HasType bare loops.raw p .Nat →
+      DependentFrame (.ElimNat m b s p) (.ElimNat m b s q) (.ElimNat m b s .Zero)
+        (.App m p) (.App m .Zero)
+
+/-- A local failure rules out *all* derivations for the replacement,
+including ones using a different typing of the input. -/
+structure FrameGap (f g U p q w S R T : Expr) (P : Expr → Prop) : Prop where
+  demand : Demand f g U p q T P
+  frame : DependentFrame p q w S R
+  old : Direct bare loops.raw p S
+  new : Direct bare loops.raw w R
+  matched : TypeMatch bare loops.raw S T
+  depth : natDepth w ≤ natDepth p
+  smaller : sizeOf w < sizeOf p
+  input : InputFailure p q T
+
+def NoFrameGap (f g U : Expr) :=
+  ∀ p q w S R T P, ¬ FrameGap f g U p q w S R T P
+
+namespace FrameGap
+variable {f g U p q w S R T : Expr} {P : Expr → Prop}
+
+theorem failed (h : FrameGap f g U p q w S R T P) : ¬ HasType bare loops.raw w T :=
+  fun t => h.input.least _ h.depth h.smaller t trivial
+
+theorem noMatch (h : FrameGap f g U p q w S R T P) {V}
+    (t : Direct bare loops.raw w V) : ¬ TypeMatch bare loops.raw V T :=
+  fun c => h.failed (retype t c)
+
+theorem changed (h : FrameGap f g U p q w S R T P) : S ≠ R := by
+  rintro rfl
+  exact h.noMatch h.new h.matched
+
+/-- A typed computation to the old result suffices when the old
+match is at the same universe or is literal equality. -/
+theorem noBridge (h : FrameGap f g U p q w S R T P) {u}
+    (bridge : Conv bare loops.raw (.Sort u) R S) :
+    ¬ (S = T ∨ Conv bare loops.raw (.Sort u) S T) := by
+  rintro (rfl | c)
+  · exact h.failed (.change h.new bridge)
+  · exact h.failed (.change h.new (bridge.trans c))
+
+theorem noCommon (h : FrameGap f g U p q w S R T P) {u V}
+    (r : Conv bare loops.raw (.Sort u) R V) (t : Conv bare loops.raw (.Sort u) T V) : False :=
+  h.failed (.change h.new (r.trans t.symm))
+
+end FrameGap
+
+/-- Propagate an arbitrary replacement. At each dependent frame we
+can restart from any typing of the rebuilt term. The induction proves
+a contradiction, so it needs no decision procedure for typing. -/
+theorem Demand.refute {f g U p q T P} (d : Demand f g U p q T P)
+    (clear : NoFrameGap f g U) (pt : HasType bare loops.raw p T) :
+    Release p q → Head p → LeastTyped p T := by
+  induction d with
+  | root h => exact fun _ _ => h.least
+  | app _ at' c ih =>
+    intro r k w depth lt wt _
+    exact ih (retype (.app pt at') c) (.app r) (.app k) _ (by simp only [natDepth]; omega)
+      (by simp only [Expr.App.sizeOf_spec]; omega) (retype (.app wt at') c) trivial
+  | fst _ c ih =>
+    intro r k w depth lt wt _
+    exact ih (retype (.fst pt) c) (.fst r) (.fst k) (.Fst w) depth (by simp only [Expr.Fst.sizeOf_spec]; omega)
+      (retype (.fst wt) c) trivial
+  | @snd p _ _ _ A B parent c ih =>
+    intro r k w depth lt wt _
+    have l : sizeOf (Expr.Snd w) < sizeOf (Expr.Snd p) := by simp only [Expr.Snd.sizeOf_spec]; omega
+    have least := ih (retype (.snd pt) c) (.snd r) (.snd k)
+    have ne : B.subst [.Fst p] ≠ B.subst [.Fst w] := by
+      intro e
+      rw [e] at c
+      exact least (.Snd w) depth l (retype (.snd wt) c) trivial
+    exact clear _ _ _ _ _ _ _ ⟨parent,.snd pt wt ne,.snd pt,.snd wt,c,depth,l,
+      inputFailure (.snd r) (.snd k) (retype (.snd pt) c) least⟩
+  | path parent c lift ih =>
+    intro r k w depth lt wt _
+    have old := retype (lift _ pt) c
+    have h := inputFailure (.path r) (.j k) old (ih old (.path r) (.j k))
+    exact clear _ _ _ _ _ _ _ ⟨parent,.path pt wt,lift _ pt,lift _ wt,c,
+      by simp only [natDepth]; omega,by simp only [Expr.J.sizeOf_spec]; omega,h⟩
+  | target parent c lift ih =>
+    intro r k _ _ _ _ _
+    have old := retype (lift _ pt) c
+    have h := inputFailure (.target r) (.nat k) old (ih old (.target r) (.nat k))
+    have lt := r.zeroSmaller
+    exact clear _ _ _ _ _ _ _ ⟨parent,.target pt,lift _ pt,lift _ (.direct .zero),c,
+      by simp only [natDepth]; omega,by simp only [Expr.ElimNat.sizeOf_spec]; omega,h⟩
+
+theorem Demand.failure {f g U p q T P} (d : Demand f g U p q T P)
+    (clear : NoFrameGap f g U) (pt : HasType bare loops.raw p T)
+    (r : Release p q) (k : Head p) : InputFailure p q T :=
+  inputFailure r k pt (d.refute clear pt r k)
+
+theorem InputFailure.slotFailure {f g U} (h : InputFailure f g U)
+    (clear : NoFrameGap f g U) :
+    ∃ m b S Q, Demand f g U (.J m b (.Var 0)) b S Q ∧
+      InputFailure (.J m b (.Var 0)) b S := by
+  obtain ⟨_,_,_,_,_,d,t,_⟩ := h.slot
+  exact ⟨_,_,_,_,d,d.failure clear t .slot (.j .var)⟩
+
+
+theorem MinimalTest.noAlternate {C b a A B U q S}
+    (small : MinimalTest (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a]))
+    (ut : HasType bare loops.raw a U)
+    (vt : HasType bare (C :: loops.raw) (.Var 0) (U.shift 1 0)) (r : Rebuild U a b q S) :
+    False :=
+  small q S r.smaller (r.typed ut) (r.alternateFocus ft at' t ut vt)
+
+theorem MinimalTest.noAnnotation {C b a A B q S}
+    (small : MinimalTest (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a]))
+    (r : Rebuild C a b q S) : ¬ HasType bare loops.raw a C :=
+  fun ct => small q S r.smaller (r.typed ct) (r.annotationFocus ft at' t ct)
+
+/-- Even when the argument was converted, its direct type cannot
+reach the annotation in any universe. -/
+theorem MinimalTest.annotationMismatch {C b a A B q S V}
+    (small : MinimalTest (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a]))
+    (r : Rebuild C a b q S) (v : Direct bare loops.raw a V) :
+    ¬ TypeMatch bare loops.raw V C :=
+  fun c => small.noAnnotation ft at' t r (retype v c)
+
+theorem MinimalTest.convertedDomain {C b a A B q S V u}
+    (small : MinimalTest (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : Direct bare loops.raw a V) (t : LoopTest (B.subst [a]))
+    (r : Rebuild C a b q S) (v : Conv bare loops.raw (.Sort u) V A)
+    (domain : Conv bare loops.raw (.Sort u) C A) : False :=
+  small.noAnnotation ft (.change at' v) t r (.change at' (v.trans domain.symm))
+
+/-- Contract the eta wrapper by transporting the original function
+itself. This does not need any typing of the argument at C. -/
+theorem MinimalTest.noEta {C f a A B V}
+    (small : MinimalTest (.App (.Lam C (fresh f)) a))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a]))
+    (v : Direct bare loops.raw f V) (c : TypeMatch bare loops.raw V (.Pi A B)) : False :=
+  small _ _ (freshBetaSmaller _ _ _) (.direct (.app (retype v c) at')) t
+
+theorem MinimalTest.noFreshEta {C f A B V G}
+    (small : MinimalTest (fresh (.Lam C (fresh f))))
+    (ctx : loops.raw = A :: G) (t : LoopTest B)
+    (v : Direct bare G f V) (c : TypeMatch bare G V (.Pi A B)) : False := by
+  have h : HasType bare G f (.Pi A B) := by
+    rcases c with rfl | ⟨_,conv⟩
+    · exact .direct v
+    · exact .change v conv
+  exact small _ _ (freshSmaller _ _) (ctx.symm ▸ HasType.direct (.freshApp h)) t
+
+
+theorem InputFailure.noZero {p q T} (h : InputFailure p q T) :
+    ¬ TypeMatch bare loops.raw .Nat T :=
+  fun c => h.least _ (Nat.zero_le _) h.release.zeroSmaller (retype .zero c) trivial
+
+theorem InputFailure.noVariable {m b T i} (h : InputFailure (.J m b (.Var 0)) b T)
+    (bound : i ≤ 2) : ¬ HasType bare loops.raw (.Var i) T := by
+  intro t
+  apply h.least _ (Nat.zero_le _) _ t trivial
+  simp only [Expr.J.sizeOf_spec,Expr.Var.sizeOf_spec,sizeOf_nat]
+  have pos (x : Expr) : 0 < sizeOf x := by cases x <;> simp <;> omega
+  have := pos m
+  have := pos b
+  omega
+
+/-- The argument can vary freely if the result ignores the binder.
+Both endpoints of the beta link must be typed at the same universe. -/
+theorem constantBeta {A V x : Expr} {u}
+    (t : HasType bare loops.raw (.App (.Lam A (V.shift 1 0)) x) (.Sort u))
+    (v : HasType bare loops.raw V (.Sort u)) :
+    Conv bare loops.raw (.Sort u) (.App (.Lam A (V.shift 1 0)) x) V := by
+  apply Conv.single t v
+  apply Edge.compute
+  have s := Step.beta (D := bare) (A := A) (b := V.shift 1 0) (x := x)
+  rwa [cancelBinder] at s
+
+theorem constantMotive {A C V x p : Expr} {u}
+    (t : HasType bare loops.raw
+      (.App (.App (.Lam A ((Expr.Lam C (V.shift 1 0)).shift 1 0)) x) p) (.Sort u))
+    (mid : HasType bare loops.raw (.App (.Lam C (V.shift 1 0)) p) (.Sort u))
+    (v : HasType bare loops.raw V (.Sort u)) :
+    Conv bare loops.raw (.Sort u)
+      (.App (.App (.Lam A ((Expr.Lam C (V.shift 1 0)).shift 1 0)) x) p) V := by
+  refine .link t (.compute (.appFn ?_)) (constantBeta mid v)
+  have s := Step.beta (D := bare) (A := A) (b := (Expr.Lam C (V.shift 1 0)).shift 1 0) (x := x)
+  rwa [cancelBinder] at s
+
+/-- The direct branch type and slot demand cannot compute to a
+common type by typed links in a single universe. -/
+theorem InputFailure.noCommon {m b T S V u} (h : InputFailure (.J m b (.Var 0)) b T)
+    (bt : Direct bare loops.raw b S) (s : Conv bare loops.raw (.Sort u) S V)
+    (t : Conv bare loops.raw (.Sort u) T V) : False :=
+  h.failed (.change bt (s.trans t.symm))
+
+theorem InputFailure.noConstantMotive {m b T A C V x y a : Expr} {u}
+    (h : InputFailure (.J m b (.Var 0)) b T)
+    (eq : m = .Lam A ((Expr.Lam C (V.shift 1 0)).shift 1 0))
+    (bt : Direct bare loops.raw b (.App (.App m x) a))
+    (branch : HasType bare loops.raw (.App (.App m x) a) (.Sort u))
+    (slot : HasType bare loops.raw (.App (.App m y) (.Var 0)) (.Sort u))
+    (left : HasType bare loops.raw (.App (.Lam C (V.shift 1 0)) a) (.Sort u))
+    (right : HasType bare loops.raw (.App (.Lam C (V.shift 1 0)) (.Var 0)) (.Sort u))
+    (v : HasType bare loops.raw V (.Sort u))
+    (c : Conv bare loops.raw (.Sort u) (.App (.App m y) (.Var 0)) T) : False := by
+  subst m
+  exact h.noCommon bt (constantMotive branch left v) (c.symm.trans (constantMotive slot right v))
+
+/-- Start below the outermost frame, whose result match has already
+been discharged by the semantic test. -/
+theorem FrozenFailure.input {f g} (h : FrozenFailure f g) :
+    ∃ p q U, sizeOf p < sizeOf f ∧ natDepth p ≤ natDepth f ∧ InputFailure p q U := by
+  cases h with
+  | app h _ _ | fst h _ | snd h _ | path h _ _ =>
+    refine ⟨_,_,_,?_,?_,h⟩ <;>
+      simp only [Expr.App.sizeOf_spec,Expr.Fst.sizeOf_spec,Expr.Snd.sizeOf_spec,
+        Expr.J.sizeOf_spec,natDepth] <;> omega
+
+theorem exclude_of_local_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+    (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
+    (frames : ∀ f T g p q U, Obstruction f T → Critical f → FrozenFailure f g →
+      sizeOf p < sizeOf f → natDepth p ≤ natDepth f → InputFailure p q U → NoFrameGap p q U)
+    (slot : ∀ f T g p q U m b S Q, Obstruction f T → Critical f → FrozenFailure f g →
+      sizeOf p < sizeOf f → natDepth p ≤ natDepth f → InputFailure p q U →
+      Demand p q U (.J m b (.Var 0)) b S Q → InputFailure (.J m b (.Var 0)) b S → False) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_no_input_failure ng ordinary
+  intro f T g o cr _ fr
+  obtain ⟨p,q,U,lt,depth,h⟩ := fr.input
+  obtain ⟨_,_,_,_,d,k⟩ := h.slotFailure (frames _ _ _ _ _ _ o cr fr lt depth h)
+  exact slot _ _ _ _ _ _ _ _ _ _ o cr fr lt depth h d k
+
 end K1.GpdRaw

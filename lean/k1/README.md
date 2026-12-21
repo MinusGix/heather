@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 888 explicitly named public theorems.
+use only Lean and Std. The audit lists all 915 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -104,7 +104,7 @@ immediate input must lose its required typing on release.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 888 public theorems are checked without admitted proofs or project axioms.
+All 915 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -112,11 +112,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 774 | 235 | 13 | 134 | 89 | 230 | 19 |
+| `propext`, `Quot.sound` | 801 | 235 | 13 | 134 | 89 | 257 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 888 | 296 | 26 | 135 | 90 | 233 | 23 |
+| Total | 915 | 296 | 26 | 135 | 90 | 260 | 23 |
 
-The 888-theorem audit adds 22 public GpdRaw theorems on beta
+The 915-theorem audit adds 27 public GpdRaw theorems on local
+frame failures, slot chains under converted annotations, and beta
+typing. All 27 use exactly `propext` and `Quot.sound`. The clean
+Lean 4.19.0 build emitted zero warnings. All 10,133 declarations
+in 43 modules passed the check for admitted proofs. The kernel-safe
+audit found zero project axioms. None of the 6,839 declarations in
+Gpd*, Raw* and Nominal depends on `Classical.choice`.
+
+The 888-theorem audit added 22 public GpdRaw theorems on beta
 substitution, repeated uses and guarded descent to the loop slot.
 The three examples of `FitsSlot` use only `propext`. The other 19 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
@@ -2744,6 +2752,54 @@ accumulated predicate holds for every replacement. In general, a branch
 typed at the slot demand must fail that predicate.
 `Obstruction.slot` keeps the outermost frame in the calculation.
 
+**JK — Local failures below dependent frames.** Start with the
+immediate input from `FrozenFailure.input`. The semantic test has
+already dealt with the outer frame. Inside this input, `Demand.refute`
+shows how to prove leastness at a hole without checking the conjunction
+of all the guards on a proposed replacement. The new premise
+`NoFrameGap` excludes a specific local failure at a dependent frame
+along the demand. The proof proceeds by induction from the root.
+Given leastness of the parent, try a smaller typed input. If rebuilding
+the parent gives *any* typing at the parent demand, leastness gives a
+contradiction. Otherwise the parent is itself an `InputFailure`, and
+the rebuilt term has a direct type but no typing at the demand.
+
+Applications and first projections preserve their direct result type.
+For a second projection the two substituted fibers must differ, which
+excludes weakened constant fibers by `cancelBinder`. A path frame
+keeps the same endpoints. At a Nat frame the proof always uses
+`Zero`, regardless of the proposed replacement. `FrameGap.noMatch`
+rules out a match from every direct typing of the rebuilt term.
+`FrameGap.noCommon` also rules out typed conversions of its result
+and the demand to a common type in one universe.
+
+Under `NoFrameGap`, `InputFailure.slotFailure` yields an actual
+`InputFailure` at slot zero. The proof does not decide typability or
+assume every replacement passes the guards. A slot failure excludes a
+match from Nat, a typing of any of the three context variables at the
+demand, and any common typed conversion of a direct branch type and
+the demand. `InputFailure.noConstantMotive` closes the constant
+two-lambda case given the direct branch typing, typed intermediate
+beta steps and final conversion at a common universe.
+
+**JK — Converted annotations.** `Rebuild.alternateFocus` allows the
+spine to start at any type `U` available on the argument whose weakening
+types the parameter inside the lambda. In particular, a rebuild at the
+annotation excludes any typing of the argument there, even if the
+demanded Pi domain differs. `MinimalTest.convertedDomain` handles
+conversions from the direct argument type and the annotation to the
+demanded domain in one universe. Both application rules also admit
+eta contraction when the original function's direct type matches
+the demanded Pi.
+
+For a lambda applied to slot zero, `betaSlotChain` and
+`freshSlotChain` exclude any body consisting of consecutive root
+slot releases ending in ordinary computation to reflexivity. The
+extended environment fixes slot zero and decodes every type assigned
+to it as the same loop. This lets the slot argument run inside the
+annotated context even when the annotation differs, without typing
+the substituted body.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2753,12 +2809,16 @@ typed at the slot demand must fail that predicate.
 ```
 
 `exclude_of_no_input_failure` separates this into ordinary steps and
-frozen frames with `FrozenFailure`. The new `exclude_of_slot_repair`
+frozen frames with `FrozenFailure`. The theorem `exclude_of_slot_repair`
 suffices if ordinary steps are excluded and each resulting frozen
 slot has a smaller replacement of no greater Nat depth at the demanded
 type satisfying all the accumulated matches. The replacement may be
 off the trace. Finding it, or independently contradicting the slot
-mismatch, remains open.
+mismatch, remains open. Alternatively, `exclude_of_local_gaps`
+reduces the frozen case to excluding local frame gaps and ruling out
+least typed slot failures below the outer frame. General dependent
+motives need not come with the typed intermediate comparisons used
+in the constant case.
 
 Ordinary beta still needs typing after substitution for general bodies,
 including converted lambda domains and missing intermediate matches.
