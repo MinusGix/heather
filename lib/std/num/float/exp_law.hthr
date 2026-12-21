@@ -179,3 +179,27 @@ theorem exp_rat_ge(a: Rat, h: NonNeg(a)): cLe(ofRat(radd(rone(), a)), exp_rat(a)
     cle_trans(ofRat(radd(rone(), a)), ofRat(series_sum(exp_series(a), 2)), exp_rat(a),
         ofRat_respects(series_sum(exp_series(a), 2), radd(rone(), a), exp_first_two(a)).right,
         series_sum_le_real(exp_series(a), exp_term_nonneg(a, h), 2));
+
+theorem exp_rat_bound(a, b: Rat, h: rLe(rabs(a), b)): cLe(cabs(exp_rat(a)), ofRat(exp_reach(b))) =
+    series_eventual_le(cabs(exp_rat(a)), ofRat(exp_reach(b)), exp_series(b).start,
+        |n: Nat, g: exp_series(b).start <= n| series_sample_dominated(exp_series(a), exp_series(b), exp_term_dominated(a, b, h), n, g));
+// Different convergence indices prevent a direct samplewise comparison.
+// Move both sums to a common index. Only the upper series needs a tail
+// allowance when the lower series has nonnegative terms.
+theorem series_order_sample(s, t: Series, g: Pi(|i: Nat| NonNeg(series_term(s, i))),
+    h: Pi(|i: Nat| rLe(series_term(s, i), series_term(t, i))), n: Nat):
+    rLe(series_sample(s, n), radd(series_sample(t, n), inv_pow2(n))) {
+    let i = series_index(s, n);
+    let j = series_index(t, n);
+    let k = i + j;
+    let u = series_sum(s, k);
+    let v = series_sum(t, k);
+    rle_trans(series_sample(s, n), v, radd(series_sample(t, n), inv_pow2(n)),
+        rle_trans(series_sample(s, n), u, v, series_sum_bound(s, g, i, k, le_add_l(i, j)), series_sum_mono(s, t, h, k)),
+        le_add_of_dist(v, series_sample(t, n), inv_pow2(n), series_after(t, n, k, le_add_r(i, j))))
+}
+theorem series_order(s, t: Series, g: Pi(|i: Nat| NonNeg(series_term(s, i))),
+    h: Pi(|i: Nat| rLe(series_term(s, i), series_term(t, i)))): cLe(series_real(s), series_real(t)) =
+    enclosure_order(series_real(s), series_real(t), series_order_sample(s, t, g, h));
+theorem exp_rat_le_nonneg(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)): cLe(exp_rat(a), exp_rat(b)) =
+    enclosure_order(exp_rat(a), exp_rat(b), |n: Nat| series_order_sample(exp_series(a), exp_series(b), exp_term_nonneg(a, ha), exp_term_mono(a, b, ha, h), n));

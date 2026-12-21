@@ -414,10 +414,11 @@ theorem quot_pick_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int, d
         quot_wide(F, dm), round_divmod_sign(F, mode, neg, isub(e, s), dm), round_quot_grid_sign(F, mode, neg, n, d, e));
 theorem round_quot_at_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int):
     SignIs(F, round_quot_at(F, mode, neg, n, d, e, s), neg) {
-    let dm = ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F));
-    choose_sign(F, round_quot_grid(F, mode, neg, n, d, e), quot_pick(F, mode, neg, n, d, e, s, dm), neg,
+    choose_sign(F, round_quot_grid(F, mode, neg, n, d, e), quot_pick(F, mode, neg, n, d, e, s,
+            ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))), neg,
         quot_over(F, n, d, s), round_quot_grid_sign(F, mode, neg, n, d, e),
-        quot_pick_sign(F, mode, neg, n, d, e, s, dm))
+        quot_pick_sign(F, mode, neg, n, d, e, s,
+            ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))))
 }
 theorem round_quot_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int):
     SignIs(F, round_quot(F, mode, neg, n, d, e), neg) =
@@ -509,4 +510,54 @@ theorem signed_quot_scaled(x: Rat, neg: Bool, n, d: Nat, e, g, s, c: Int, at: ia
         False => quot_scaled(x, n, d, e, g, s, c, at),
         True => quot_scaled(rneg(x), n, d, e, g, s, c, at),
     }
+}
+
+// The exponent chosen by round_mag aligns the dyadic and the two
+// adjacent half-ulp endpoints. Sticky inputs require an input grid
+// at least as fine as the destination grid.
+theorem round_mag_cell(F: Format, x: Rat, m: Nat, e: Int, st: Bool, h: Brackets(x, m, e, st),
+    fine: st == True -> pos_part(shift_of(F, m, e)) == 0):
+    GridCell(F, x, fbinade_of(F, m, e), count_of(F, m, e), Bool_or(st, lost_of(F, m, e))) {
+    let b = fbinade_of(F, m, e);
+    let g = iadd(isub(qmin(F), OfNat(1)), OfNat(b));
+    let u = pos_part(shift_of(F, m, e));
+    let d = neg_part(shift_of(F, m, e));
+    cell_of_brackets(F, x, b, m, u, d, isub(g, OfNat(d)), e, grid_align_exp(e, g), add_neg_cancel_l(g, OfNat(d)), st, h, fine)
+}
+theorem round_exact_cell(F: Format, m: Nat, e: Int):
+    GridCell(F, dnat_at(m, e), fbinade_of(F, m, e), count_of(F, m, e), lost_of(F, m, e)) =
+    round_mag_cell(F, dnat_at(m, e), m, e, False, same_refl(dnat_at(m, e)), |p: False == True| false_elim(clash(p)));
+
+theorem signed_quot_brackets(x: Rat, neg: Bool, n, d: Nat, c, g: Int, dp: 0 < d, dm: DivMod, sp: Spec(n, d, dm)):
+    SignedQuot(x, neg, n, d, c, g) -> SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))) {
+    let p = spec_parts(n, d, dm, sp);
+    let q = spec_bound(n, d, dm, sp, dp);
+    match neg {
+        False => |h: IsQuot(x, n, d, c, g)| quot_brackets(x, n, d, quot(dm), rem(dm), c, g, dp, h, p, q),
+        True => |h: IsQuot(rneg(x), n, d, c, g)| quot_brackets(rneg(x), n, d, quot(dm), rem(dm), c, g, dp, h, p, q),
+    }
+}
+theorem quot_grid_brackets(x: Rat, neg: Bool, n, d: Nat, e, g, c: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)):
+    SignedBrackets(x, neg, quot(ldiv(quot_num(n, isub(e, c)), quot_den(d, isub(e, c)))), c,
+        leb(1, rem(ldiv(quot_num(n, isub(e, c)), quot_den(d, isub(e, c)))))) {
+    let s = isub(e, c);
+    let a = quot_num(n, s);
+    let b = quot_den(d, s);
+    signed_quot_brackets(x, neg, a, b, c, isub(g, OfNat(neg_part(s))), quot_den_pos(d, s, dp),
+        ldiv(a, b), ldiv_spec(a, b), signed_quot_scaled(x, neg, n, d, e, g, s, c,
+            int_chain(iadd_comm(c, s), add_neg_cancel_l(e, c)), h))
+}
+theorem quot_fast_brackets(F: Format, x: Rat, neg: Bool, n, d: Nat, e, g, s: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g),
+    fits: quot_over(F, n, d, s) == False):
+    SignedBrackets(x, neg, quot(ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))), isub(e, s),
+        leb(1, rem(ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))))) {
+    let a = quot_num(n, s);
+    let b = quot_den(d, s);
+    let k = quot_bits(F);
+    let c = isub(e, s);
+    let hi = lt_of_not_le(a, mul(b, pow_sq(2, k)), not_le_of_leb(mul(b, pow_sq(2, k)), a, fits));
+    let bound = lt_cast(a, a, mul(b, pow_sq(2, k)), mul(b, pow(2, k)), Refl(), nflip(scale_pow(b, k)), hi);
+    signed_quot_brackets(x, neg, a, b, c, isub(g, OfNat(neg_part(s))), quot_den_pos(d, s, dp),
+        ldiv_fuel(a, b, k), ldiv_fuel_bounded(k, a, b, bound),
+        signed_quot_scaled(x, neg, n, d, e, g, s, c, add_neg_cancel_l(e, s), h))
 }

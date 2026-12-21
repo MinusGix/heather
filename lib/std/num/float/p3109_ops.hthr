@@ -184,3 +184,46 @@ theorem project_x_datum(F: Format, s: Signedness, hn: Truth(has_nan(F.specials))
         },
     }
 }
+
+// Relate the order predicate used by projection to the sign predicate
+// used by the interchange format. A negative sign is allowed only on zero.
+theorem code_unsigned_mant(neg: Bool, m: Nat): iLe(OfNat(0), of_sign(neg, m)) -> Or::<neg == False, m == 0> {
+    match neg {
+        False => |h: 0 <= m| Inl(code_sign_refl(False)),
+        True => match m {
+            Zero => |h: 0 <= 0| Inr(plus_zero_right(0)),
+            Succ(k) => |h: Empty| false_elim(h),
+        },
+    }
+}
+theorem code_unsigned_of_nonneg(F: Format, r: Float(F)): float_NonNeg(F, r) -> float_unsigned(F, r) {
+    match r {
+        FFin(f) => |h: NonNeg(fval(F, f))| {
+            let e = fq(F, f);
+            let z = MkDyadic(OfNat(0), e);
+            code_unsigned_mant(f.neg, f.mag, dmant_le_of_le(OfNat(0), fsigned(F, f), e,
+                dle_trans(z, dzero(), fdyadic(F, f), dle_of_same(z, dzero(), dzero_mant(e)), h)))
+        },
+        Inf(n, _) => |h: n == False| h,
+        NaN(_) => |h: Unit| h,
+    }
+}
+theorem code_datum_of(F: Format, s: Signedness, a: Float(F)): DatumOf(F, s, a) -> code_datum_at(F, s, a) {
+    match s { Signed => |h: Unit| h, Unsigned => code_unsigned_of_nonneg(F, a) }
+}
+theorem project_x_code_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal):
+    p3109_datum(F, L, project_x(F, L.s, L.hn, rnd, sat, a)) =
+    code_datum_of(F, L.s, project_x(F, L.s, L.hn, rnd, sat, a), project_x_datum(F, L.s, L.hn, rnd, sat, a));
+fn P3109RoundTrip(F: Format, L: P3109Layout(F), x: Float(F)) -> Sort {
+    SameDatum(F, p3109_decode(F, L, p3109_encode(F, L, x)), x)
+}
+theorem project_x_round_trip(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal):
+    P3109RoundTrip(F, L, project_x(F, L.s, L.hn, rnd, sat, a)) =
+    p3109_decode_encode(F, L, project_x(F, L.s, L.hn, rnd, sat, a), project_x_code_datum(F, L, rnd, sat, a));
+theorem op_add_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, G, H: Format, x: Float(G), y: Float(H)):
+    p3109_datum(F, L, op_add(F, L.s, L.hn, rnd, sat, G, x, H, y)) =
+    project_x_code_datum(F, L, rnd, sat, xreal_add(xval(G, x), xval(H, y)));
+theorem op_fma_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, G, H, K: Format,
+    x: Float(G), y: Float(H), z: Float(K)):
+    p3109_datum(F, L, op_fma(F, L.s, L.hn, rnd, sat, G, x, H, y, K, z)) =
+    project_x_code_datum(F, L, rnd, sat, xreal_fma(xval(G, x), xval(H, y), xval(K, z)));

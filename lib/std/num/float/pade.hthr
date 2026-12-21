@@ -150,3 +150,18 @@ theorem pade_dom(x: Rat, n, k: Nat):
         le_of_le_of_same(rabs(rmul(a, w)), rmul(b, rone()), b,
             product_bound(a, w, b, rone(), le_of_same(rabs(a), b, exp_term_abs(x, k)), h), rmul_one(b)))
 }
+
+// The first omitted term controls all later partial sums, uniformly
+// over the order of the approximant.
+theorem pade_sum_bound(x: Rat, n, k: Nat, h: abs_ceil(x) + abs_ceil(x) <= k):
+    rLe(rabs(series_sum(pade_rem_series(x, n), k)), pade_K(x)) {
+    let s = pade_rem_series(x, n);
+    let t = exp_series(rabs(x));
+    let j = abs_ceil(x) + abs_ceil(x);
+    rle_trans(rabs(series_sum(s, k)), series_sum(t, k), pade_K(x), series_sum_dominated(s, t, pade_dom(x, n), k),
+        le_add_of_dist(series_sum(t, k), series_sum(t, j), series_err(t, j),
+            series_sum_close(t, j, k, le_refl(j), h)))
+}
+theorem pade_rem_coarse(x: Rat, n: Nat): cLe(cabs(pade_rem(x, n)), ofRat(pade_K(x))) =
+    cle_of_terms(cabs(pade_rem(x, n)), ofRat(pade_K(x)),
+        |i: Nat| pade_sum_bound(x, n, series_index(pade_rem_series(x, n), i), series_index_start(pade_rem_series(x, n), i)));

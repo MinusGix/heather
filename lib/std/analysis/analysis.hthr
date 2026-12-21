@@ -1,4 +1,5 @@
 // Real analysis over the shared ordered fields and regular Cauchy reals.
+export import self::real::real_exp;
 export import self::real::real_complete;
 export import self::sequence;
 export import self::supremum;
@@ -6,6 +7,5 @@ export import self::closed_interval;
 export import self::real::real_fn;
 export import self::real::real_fn_limit;
 export import self::real::real_atanh;
-export import self::real::real_exp;
 export import self::real::real_log;
 export import self::real::real_log_law;

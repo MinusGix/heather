@@ -1,4 +1,4 @@
-import std::num::creal;
+import self::real_log;
 
 // The logarithm's positive lower cutoff is a rational maximum.
 // Retain its two bounds and universal property after the comparison.
@@ -76,4 +76,109 @@ theorem CReal_log_gap_tail(x: CReal, h: cPositive(x), n: Nat, hn: h.start <= n):
 theorem CReal_clamp_up_near(x: CReal, h: cPositive(x), n: Nat, hn: h.start <= n):
     rSame(Rat_clamp_up(x.at(n), CReal_log_lo(CReal_log_gap(x, h))), x.at(n)) {
     Rat_clamp_up_of_le(x.at(n), CReal_log_lo(h.k), CReal_log_gap_tail(x, h, n, hn))
+}
+
+// On the nonnegative rational image of exp, order reflection gives
+// uniqueness of the logarithm without deciding order on arbitrary reals.
+struct SeriesOrder(s, t: Series) {
+    le: cLe(series_real(s), series_real(t)),
+}
+
+theorem analysis_series_reflect(s, t: Series, a, b: Rat,
+    h: SeriesOrder(s, t), strict: rLt(b, a) -> SeriesStrict(t, s)): rLe(a, b) {
+    rle_of_not_lt(b, a, |p: rLt(b, a)| h.le(strict(p).lt))
+}
+
+theorem CReal_exp_rat_reflect(a, b: Rat, hb: NonNeg(b),
+    h: SeriesOrder(exp_series(a), exp_series(b))): rLe(a, b) {
+    analysis_series_reflect(exp_series(a), exp_series(b), a, b, h, CReal_exp_rat_strict_mono(b, a, hb))
+}
+
+theorem CReal_atanh_rat_reflect(a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)),
+    hb: NonNeg(b), h: SeriesOrder(atanh_series(a, u), atanh_series(b, v))): rLe(a, b) {
+    analysis_series_reflect(atanh_series(a, u), atanh_series(b, v), a, b, h, CReal_atanh_strict_mono(b, a, v, u, hb))
+}
+
+struct SeriesValue(s: Series, x: CReal) {
+    same: RealSame(series_real(s), x),
+}
+
+theorem analysis_series_order(s, t: Series, x, y: CReal, u: SeriesValue(s, x), v: SeriesValue(t, y),
+    h: cLe(x, y)): SeriesOrder(s, t) {
+    MkSeriesOrder(cle_trans(series_real(s), x, series_real(t), u.same.left,
+        cle_trans(x, y, series_real(t), h, v.same.right)))
+}
+
+theorem CReal_log_image_mono(x, y: CReal, a, b: Rat, hb: NonNeg(b),
+    u: SeriesValue(exp_series(a), x), v: SeriesValue(exp_series(b), y), h: cLe(x, y)): rLe(a, b) {
+    CReal_exp_rat_reflect(a, b, hb, analysis_series_order(exp_series(a), exp_series(b), x, y, u, v, h))
+}
+
+theorem CReal_log_image_unique(x: CReal, a, b: Rat, ha: NonNeg(a), hb: NonNeg(b),
+    u: SeriesValue(exp_series(a), x), v: SeriesValue(exp_series(b), x)): rSame(a, b) {
+    le_antisymm(a, b, CReal_log_image_mono(x, x, a, b, hb, u, v, cle_refl(x)),
+        CReal_log_image_mono(x, x, b, a, ha, v, u, cle_refl(x)))
+}
+
+theorem CReal_atanh_rat_inj(x: CReal, a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)),
+    ha: NonNeg(a), hb: NonNeg(b), p: SeriesValue(atanh_series(a, u), x), q: SeriesValue(atanh_series(b, v), x)):
+    rSame(a, b) {
+    let s = atanh_series(a, u);
+    let t = atanh_series(b, v);
+    le_antisymm(a, b,
+        CReal_atanh_rat_reflect(a, b, u, v, hb, analysis_series_order(s, t, x, x, p, q, cle_refl(x))),
+        CReal_atanh_rat_reflect(b, a, v, u, ha, analysis_series_order(t, s, x, x, q, p, cle_refl(x))))
+}
+
+theorem analysis_slope_mono(s, t: Series, a, b: Rat, slope: SeriesSlope(s, t, a, b),
+    h: rLe(a, b)): SeriesOrder(s, t) {
+    let x = series_real(s);
+    let y = series_real(t);
+    let p = cadd_le_mono_r(ofRat(a), ofRat(b), x, ofRat_le(a, b, h));
+    let g = cle_trans(cadd(ofRat(a), x), cadd(ofRat(b), x), cadd(ofRat(a), y), p, slope.bound);
+    MkSeriesOrder(|w: cLt(y, x)| g(cadd_lt_mono_l(y, x, ofRat(a), w)))
+}
+
+theorem CReal_exp_rat_mono(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)):
+    SeriesOrder(exp_series(a), exp_series(b)) {
+    analysis_slope_mono(exp_series(a), exp_series(b), a, b, CReal_exp_rat_slope(a, b, ha, h), h)
+}
+
+theorem CReal_atanh_rat_mono(a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)),
+    ha: NonNeg(a), h: rLe(a, b)): SeriesOrder(atanh_series(a, u), atanh_series(b, v)) {
+    analysis_slope_mono(atanh_series(a, u), atanh_series(b, v), a, b, CReal_atanh_rat_slope(a, b, u, v, ha, h), h)
+}
+
+theorem analysis_slope_inverse(s, t: Series, a, b, d: Rat, slope: SeriesSlope(s, t, a, b),
+    upper: cLe(series_real(t), cadd(ofRat(d), series_real(s)))): rLe(rsub(b, a), d) {
+    let x = series_real(s);
+    let y = series_real(t);
+    let u = ofRat(a);
+    let v = ofRat(d);
+    let z = ofRat(radd(a, d));
+    let g = csame_trans(cadd(z, x), cadd(cadd(u, v), x), cadd(u, cadd(v, x)),
+        cadd_respects(z, cadd(u, v), x, x, ofRat_add(a, d), csame_refl(x)), cadd_assoc(u, v, x));
+    let p = cle_trans(cadd(ofRat(b), x), cadd(u, y), cadd(z, x), slope.bound,
+        cle_trans(cadd(u, y), cadd(u, cadd(v, x)), cadd(z, x), cadd_le_mono_l(y, cadd(v, x), u, upper), g.right));
+    rsub_le_of_le_add(b, a, d, le_of_ofRat_le(b, radd(a, d),
+        |w: cLt(z, ofRat(b))| p(cadd_lt_mono_r(z, ofRat(b), x, w))))
+}
+
+theorem analysis_series_image_sub_le(s, t: Series, x, y: CReal, a, b, d: Rat,
+    u: SeriesValue(s, x), v: SeriesValue(t, y), slope: SeriesSlope(s, t, a, b),
+    upper: cLe(y, cadd(ofRat(d), x))): rLe(rsub(b, a), d) {
+    let q = cadd_respects(ofRat(d), ofRat(d), x, series_real(s), csame_refl(ofRat(d)),
+        csame_sym(series_real(s), x, u.same));
+    analysis_slope_inverse(s, t, a, b, d, slope,
+        cle_trans(series_real(t), y, cadd(ofRat(d), series_real(s)), v.same.left,
+            cle_trans(y, cadd(ofRat(d), x), cadd(ofRat(d), series_real(s)), upper, q.left)))
+}
+
+theorem CReal_log_image_sub_le(x, y: CReal, a, b, d: Rat, ha: NonNeg(a), hb: NonNeg(b),
+    u: SeriesValue(exp_series(a), x), v: SeriesValue(exp_series(b), y),
+    h: cLe(x, y), upper: cLe(y, cadd(ofRat(d), x))): rLe(rsub(b, a), d) {
+    let s = exp_series(a);
+    let t = exp_series(b);
+    let p = CReal_log_image_mono(x, y, a, b, hb, u, v, h);
+    analysis_series_image_sub_le(s, t, x, y, a, b, d, u, v, CReal_exp_rat_slope(a, b, ha, p), upper)
 }

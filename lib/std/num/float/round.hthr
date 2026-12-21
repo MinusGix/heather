@@ -358,3 +358,59 @@ theorem rounds_exact(F: Format, mode: Mode, f: Finite(F)): RoundsTo(F, mode, fva
         TowardZero => MkAnd(|p: NonNeg(fval(F, f))| below_self(F, f), |q: rLe(fval(F, f), rzero())| above_self(F, f)),
     }
 }
+
+// Align the exact input and two consecutive grid points at a common
+// exponent. The shift remainder determines whether both bounds are strict.
+theorem grid_align_exp(e, g: Int):
+    iadd(isub(g, OfNat(neg_part(isub(e, g)))), OfNat(pos_part(isub(e, g)))) == e {
+    let t = isub(e, g);
+    let p = OfNat(pos_part(t));
+    let n = OfNat(neg_part(t));
+    int_chain(dswap(g, int_neg(n), p), int_chain(iadd_assoc(g, p, int_neg(n)),
+        int_chain(under(iadd(g), int_flip(pos_sub_neg(t))), int_chain(iadd_comm(g, t), add_neg_cancel_l(e, g)))))
+}
+theorem grid_bracket(F: Format, x: Rat, h, a, b, c: Nat, e: Int,
+    l: rSame(drat(MkDyadic(OfNat(a), e)), fgrid(F, OfNat(h))),
+    v: rSame(drat(MkDyadic(OfNat(b), e)), x),
+    r: rSame(drat(MkDyadic(OfNat(c), e)), fgrid(F, OfNat(Succ(h)))),
+    lo: a <= b, hi: b < c, st: Bool): leb(Succ(a), b) == st -> fApprox(F, x, h, st) {
+    let u = drat(MkDyadic(OfNat(a), e));
+    let y = drat(MkDyadic(OfNat(b), e));
+    let z = drat(MkDyadic(OfNat(c), e));
+    match st {
+        False => |p: leb(Succ(a), b) == False| same_trans(x, y, fgrid(F, OfNat(h)), same_sym(y, x, v),
+            eq_subst_r(|j: Nat| rSame(drat(MkDyadic(OfNat(j), e)), fgrid(F, OfNat(h))),
+                le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
+        True => |p: leb(Succ(a), b) == True| MkAnd(
+            rlt_respects(u, fgrid(F, OfNat(h)), y, x, l, v, dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p))),
+            rlt_respects(y, x, z, fgrid(F, OfNat(Succ(h))), v, r, dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi))),
+    }
+}
+theorem dy_approx(F: Format, x: Rat, n: Nat, e: Int, value: rSame(drat(MkDyadic(OfNat(n), e)), x)):
+    fApprox(F, x, dy_h(F, n, e), dy_st(F, n, e)) {
+    let g = isub(qmin(F), OfNat(1));
+    let u = dy_up(F, e);
+    let d = dy_dn(F, e);
+    let k = isub(g, OfNat(d));
+    let m = mul(n, pow(2, u));
+    let h = dy_h(F, n, e);
+    let a = mul(h, pow(2, d));
+    let b = mul(Succ(h), pow(2, d));
+    let at = add_neg_cancel_l(g, OfNat(d));
+    grid_bracket(F, x, h, a, m, b, k, dalign_at(OfNat(h), k, d, g, at),
+        same_trans(drat(MkDyadic(OfNat(m), k)), drat(MkDyadic(OfNat(n), e)), x,
+            dalign_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value),
+        dalign_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
+}
+theorem dy_signed_parts(F: Format, m, e: Int): SignedApprox(F, drat(MkDyadic(m, e)), dsign_or(MkDyadic(m, e), False),
+    dy_h(F, natAbs(m), e), dy_st(F, natAbs(m), e)) {
+    match m {
+        OfNat(n) => match n {
+            Zero => dy_approx(F, drat(MkDyadic(OfNat(0), e)), 0, e, same_refl(drat(MkDyadic(OfNat(0), e)))),
+            Succ(j) => dy_approx(F, drat(MkDyadic(OfNat(Succ(j)), e)), Succ(j), e, same_refl(drat(MkDyadic(OfNat(Succ(j)), e)))),
+        },
+        NegSucc(j) => dy_approx(F, rneg(drat(MkDyadic(NegSucc(j), e))), Succ(j), e, drat_neg(MkDyadic(NegSucc(j), e))),
+    }
+}
+theorem dy_signed_approx(F: Format, d: Dyadic): SignedApprox(F, drat(d), dsign_or(d, False),
+    dy_h(F, natAbs(d.mant), d.exp), dy_st(F, natAbs(d.mant), d.exp)) = dy_signed_parts(F, d.mant, d.exp);
