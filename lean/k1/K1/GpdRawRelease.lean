@@ -4398,26 +4398,397 @@ theorem ShortestRun.fieldRepair {n i p A B P a b} (r : ShortestRun n i (.Snd p))
   exact fun zt => r.least (by omega) h zt
     ((j.related (.direct (.fst pt))).fiber (.inr pt) t)
 
+namespace Weakening
+
+variable {r : Nat}
+
+private def insertAt (r : Nat) (d : Nat) : Raw.Env :=
+  fun i => if i < d then .Var i else .Var (i+r)
+
+private theorem insertEq (e : Expr) (d k : Nat) :
+    inst (insertAt r d) e k = e.shift r (d+k) := by
+  unfold inst Expr.shift
+  induction e generalizing k <;> simp only [Expr.mapVars, Nat.add_assoc, *] <;> try rfl
+  case Var i =>
+    by_cases h : i < k
+    · simp [h,show i < d+k by omega]
+    by_cases l : i < d+k
+    · simp [h,l,insertAt,show i-k < d by omega,Expr.mapVars,show i-k+k=i by omega]
+    simp [h,l,insertAt,show ¬ i-k < d by omega,Expr.mapVars,show i-k+r+k=i+r by omega]
+
+theorem shiftSubst (b a : Expr) (d : Nat) :
+    (b.subst [a]).shift r d = (b.shift r (d+1)).subst [a.shift r d] := by
+  rw [← insertEq b d 1, ← Nat.add_zero d, ← insertEq, ← insertEq, Raw.inst_subst, Raw.inst_body]
+  rfl
+
+theorem shiftStep {p q} (s : Step bare p q) (d : Nat) :
+    Step bare (p.shift r d) (q.shift r d) := by
+  simpa only [insertEq,Nat.add_zero] using inst_step (fun _ => rfl) (insertAt r d) s
+
+private theorem commute (e : Expr) (n d k : Nat) :
+    (e.shift n k).shift r (d+(n+k)) = (e.shift r (d+k)).shift n k := by
+  simp only [Expr.shift]
+  induction e generalizing k <;> simp only [Expr.mapVars,Nat.add_assoc, *] <;> try rfl
+  case Var i =>
+    by_cases h : i < k
+    · simp [h,Expr.mapVars,show i < d+k by omega,show i < d+(n+k) by omega]
+    by_cases l : i < d+k
+    · simp [h,l,Expr.mapVars,show i+n < d+(n+k) by omega]
+    simp [h,l,Expr.mapVars,show ¬ i+n < d+(n+k) by omega,show ¬ i+r < k by omega,show i+n+r=i+r+n by omega]
+
+private theorem raise (e : Expr) (n k : Nat) :
+    (e.shift n k).shift r k = e.shift (n+r) k := by
+  simp only [Expr.shift]
+  induction e generalizing k <;> simp only [Expr.mapVars, *] <;> try rfl
+  case Var i =>
+    split
+    · simp [Expr.mapVars, *]
+    · simp [Expr.mapVars,show ¬ i+n < k by omega,Nat.add_assoc]
+
+theorem shiftFresh (f : Expr) (d : Nat) :
+    (fresh f).shift r (d+1) = fresh (f.shift r d) := by
+  have v : (Expr.Var 0).shift r (d+1) = .Var 0 := by simp [Expr.shift,Expr.mapVars]
+  unfold fresh
+  change Expr.App ((f.shift 1 0).shift r (d+1)) ((Expr.Var 0).shift r (d+1)) = _
+  rw [v,commute f 1 d 0]
+  rfl
+
+/-- Insert an arbitrary prefix below d binders and shift their stored domains. -/
+inductive Insert : Ctx → Ctx → Nat → Nat → Prop where
+  | here (L : Ctx) : Insert G (L ++ G) 0 L.length
+  | there : Insert G H d count → Insert (A :: G) (A.shift count d :: H) (d+1) count
+
+theorem Insert.slot {G H d i A} (w : Insert G H d r) (h : G[i]? = some A) :
+    Direct bare H ((Expr.Var i).shift r d) ((A.shift (i+1) 0).shift r d) := by
+  induction w generalizing i A with
+  | here L =>
+    rw [raise, show i+1+L.length = i+L.length+1 by omega]
+    apply Direct.var (i := i+L.length)
+    rw [List.getElem?_append_right (by omega),Nat.add_sub_cancel]
+    exact h
+  | @there G H d r B w ih =>
+    cases i with
+    | zero =>
+      simp at h
+      subst A
+      rw [commute B 1 d 0]
+      simpa [Expr.shift,Expr.mapVars] using
+        (Direct.var (D := bare) (G := B.shift r d :: H) (i := 0) (A := B.shift r d) rfl)
+    | succ i =>
+      have a := ih (i := i) h
+      rw [← raise (r := 1) A (i+1) 0, commute (A.shift (i+1) 0) 1 d 0]
+      have lift {j T} (u : Direct bare H (.Var j) T) :
+          Direct bare (B.shift r d :: H) (.Var (j+1)) (T.shift 1 0) := by
+        cases u with
+        | var l => rw [raise]; exact .var (i := j+1) l
+      by_cases l : i < d
+      · simp only [Expr.shift,Expr.mapVars,l,Nat.succ_lt_succ_iff,if_true] at a ⊢
+        exact lift a
+      simp only [Expr.shift,Expr.mapVars,l,Nat.succ_lt_succ_iff,if_false,
+        show i+1+r=i+r+1 by omega] at a ⊢
+      exact lift a
+
+private theorem shiftNatStep (m : Expr) (d : Nat) :
+    (natStep m).shift r d = natStep (m.shift r d) := by
+  change Expr.Pi .Nat (.Pi ((fresh m).shift r (d+1))
+    (.App ((m.shift 2 0).shift r (d+2)) ((Expr.Succ (.Var 1)).shift r (d+2)))) = _
+  rw [shiftFresh,commute m 2 d 0]
+  simp [natStep,Expr.shift,Expr.mapVars]
+
+private theorem shiftBranch (A m : Expr) (d : Nat) :
+    (squashBranch A m).shift r d = squashBranch (A.shift r d) (m.shift r d) := by
+  change Expr.Pi (A.shift r d) (.Squash (.App ((m.shift 1 0).shift r (d+1))
+    (.MkSquash ((A.shift 1 0).shift r (d+1)) ((Expr.Var 0).shift r (d+1))))) = _
+  rw [commute m 1 d 0,commute A 1 d 0]
+  simp [squashBranch,Expr.shift,Expr.mapVars]
+
+private theorem scope {G H L A x d} (w : Insert G H d r) (j : JScope G A x L) :
+    ∃ M, Insert L M (d+2) r ∧ JScope H (A.shift r d) (x.shift r d) M := by
+  cases j
+  refine ⟨_,.there (.there w),?_⟩
+  change JScope _ _ _ (.Id ((A.shift 1 0).shift r (d+1))
+    ((x.shift 1 0).shift r (d+1)) ((Expr.Var 0).shift r (d+1)) :: _)
+  rw [commute A 1 d 0,commute x 1 d 0,
+    show (Expr.Var 0).shift r (d+1) = .Var 0 by simp [Expr.shift,Expr.mapVars]]
+  exact .intro
+
+/- Weakening simultaneously preserves typing, direct typing, conversion and edges.
+The fresh rule at depth zero requires one additional slot in the prefix. -/
+set_option maxHeartbeats 2000000 in
+theorem typed {G p T} (h : HasType bare G p T) :
+    ∀ {H d r}, Insert G H d r → HasType bare H (p.shift r d) (T.shift r d) := by
+  intro H d r w
+  apply HasType.rec
+    (motive_1 := fun g a t _ => ∀ {H d r}, Insert g H d r → HasType bare H (a.shift r d) (t.shift r d))
+    (motive_2 := fun g a t _ => ∀ {H d r}, Insert g H d r → Direct bare H (a.shift r d) (t.shift r d))
+    (motive_3 := fun g t a b _ => ∀ {H d r}, Insert g H d r →
+      Conv bare H (t.shift r d) (a.shift r d) (b.shift r d))
+    (motive_4 := fun g t a b _ => ∀ {H d r}, Insert g H d r →
+      Edge bare H (t.shift r d) (a.shift r d) (b.shift r d)) (t := h)
+  all_goals try exact w
+  all_goals repeat intro
+  · rename_i a _ _ _ w
+    exact .direct (a w)
+  · rename_i a b _ _ _ w
+    exact .change (a w) (b w)
+  · rename_i l _ _ _ w; exact w.slot l
+  · rename_i l _ _ _ _; cases l.1
+  · exact .sort (by assumption)
+  · rename_i a b _ _ _ w
+    exact .pi (a w) (b (.there w))
+  · rename_i a b _ _ _ w
+    exact .sigma (a w) (b (.there w))
+  · rename_i a b _ _ _ w
+    exact .lam (a w) (b (.there w))
+  · rename_i G f A B ft ih H d r w
+    cases w with
+    | here L =>
+      have u := ih (.here (L ++ [A]))
+      simp only [List.append_assoc,List.singleton_append,List.length_append,List.length_singleton] at u
+      have a : HasType bare (L ++ A :: G) (.Var L.length) (A.shift (L.length+1) 0) :=
+        .direct (.var (by simp [List.getElem?_append_right]))
+      have eq : (B.shift (L.length+1) 1).subst [.Var L.length] = B.shift L.length 0 := by
+        rw [← insertEq (r := L.length+1) B 0 1,Raw.inst_body,← insertEq (r := L.length) B 0 0]
+        congr 1
+        funext j
+        cases j <;> simp [Raw.push,insertAt,Nat.add_assoc,Nat.add_comm,Nat.add_left_comm]
+      change Direct _ _ (.App ((f.shift 1 0).shift L.length 0) ((Expr.Var 0).shift L.length 0)) _
+      rw [raise,Nat.add_comm 1,← eq]
+      simpa only [Expr.shift,Expr.mapVars,Nat.zero_add,ite_false,Nat.not_lt_zero] using
+        (Direct.app (B := B.shift (L.length+1) 1) u a)
+    | there u =>
+      rw [shiftFresh]
+      exact .freshApp (ih u)
+  · rename_i a b _ _ _ w
+    rw [shiftSubst]
+    exact .app (a w) (b w)
+  · rename_i a b c d _ _ _ w
+    have t := d w
+    rw [shiftSubst] at t
+    exact .pair (a w) (b w) (c w) t
+  · rename_i a _ _ _ w
+    exact .fst (a w)
+  · rename_i a _ _ _ w
+    rw [shiftSubst]
+    exact .snd (a w)
+  · exact .unit (by assumption)
+  · exact .triv (by assumption)
+  · exact .empty (by assumption)
+  · rename_i a b _ _ _ w
+    have t := b (.there w)
+    rw [shiftFresh] at t
+    exact .elimEmpty (a w) t
+  · rename_i a b c _ _ _ w
+    exact .id (a w) (b w) (c w)
+  · rename_i a b _ _ _ w
+    exact .refl (a w) (b w)
+  · rename_i _ j _ _ a b c _ _ _ w
+    obtain ⟨_,u,v⟩ := scope w j
+    have t := b u
+    rw [shiftFresh,shiftFresh] at t
+    exact .j (a w) v t (c w)
+  · rename_i a b c _ _ _ w
+    exact .seq (a w) (b w) (c w)
+  · rename_i a b _ _ _ w
+    exact .srefl (a w) (b w)
+  · exact .sempty (by assumption)
+  · rename_i a b _ _ _ w
+    have t := b (.there w)
+    rw [shiftFresh] at t
+    exact .elimSEmpty (a w) t
+  · rename_i a _ _ _ w
+    exact .squash (a w)
+  · rename_i a b _ _ _ w
+    exact .mkSquash (a w) (b w)
+  · rename_i a b c _ _ _ w
+    have t := c w
+    have u := b (.there w)
+    rw [shiftFresh] at u
+    rw [shiftBranch] at t
+    exact .elimSquash (a w) u t
+  · rename_i a _ _ _ w
+    exact .unsquashEmpty (a w)
+  · exact .nat
+  · exact .zero
+  · rename_i a _ _ _ w
+    exact .succ (a w)
+  · exact .natLit
+  · rename_i a b c d _ _ _ w
+    have t := c w
+    rw [shiftNatStep] at t
+    have u := a (.there w)
+    rw [shiftFresh] at u
+    exact .elimNat u (b w) t (d w)
+  · rename_i a _ _ _ w
+    exact .nil (a w)
+  · rename_i a b c _ _ _ w
+    exact .back (a w) (b w) (c w)
+  · rename_i a b c _ _ _ w
+    exact .link (a w) (b w) (c w)
+  · rename_i s _ _ _ _; exact .compute (shiftStep s _)
+  · rename_i a b _ _ _ w
+    exact .change (a w) (b w)
+  · exact .unit
+  · exact .empty
+  · exact .sempty
+  · exact .seqProof
+  · exact .packed
+  · rename_i a _ _ _ w
+    have t := a (.there w)
+    rw [shiftFresh,shiftFresh] at t
+    exact .piEta t
+  · rename_i a b _ _ _ w
+    have t := b w
+    rw [shiftSubst] at t
+    exact .sigmaEta (a w) t
+  · exact .litZero
+  · exact .litSucc
+  · rename_i a b _ _ _ w
+    exact .pi (a w) (b (.there w))
+  · rename_i a b _ _ _ w
+    exact .sigma (a w) (b (.there w))
+  · rename_i a b c _ _ _ w
+    exact .id (a w) (b w) (c w)
+  · rename_i a b c _ _ _ w
+    exact .seq (a w) (b w) (c w)
+  · rename_i a _ _ _ w
+    exact .squash (a w)
+  · rename_i a _ _ _ w
+    exact .succ (a w)
+  · rename_i a _ _ _ w
+    exact .fst (a w)
+  · rename_i a _ _ _ w
+    rw [shiftSubst]
+    exact .snd (a w)
+  · rename_i a b _ _ _ w
+    rw [shiftSubst]
+    exact .app (a w) (b w)
+  · rename_i a b _ _ _ w
+    exact .refl (a w) (b w)
+  · rename_i a b _ _ _ w
+    exact .elimEmpty (a w) (b w)
+  · rename_i a b _ _ _ w
+    exact .elimSEmpty (a w) (b w)
+  · rename_i a b c _ _ _ w
+    exact .j (a w) (b w) (c w)
+  · rename_i a b c d _ _ _ w
+    have t := c w
+    rw [shiftNatStep] at t
+    exact .elimNat (a w) (b w) t (d w)
+end Weakening
+
+theorem weakenBare {G p T} (h : HasType bare G p T) (A : Expr) :
+    HasType bare (A :: G) (p.shift 1 0) (T.shift 1 0) :=
+  Weakening.typed h (.here [A])
+
+/-- The ordinary application rule gives the identical subject and result type. -/
+theorem freshOrdinary {G p A B} (h : HasType bare G p (.Pi A B)) :
+    HasType bare (A :: G) (p.shift 1 0) (.Pi (A.shift 1 0) (B.shift 1 1)) ∧
+    HasType bare (A :: G) (.Var 0) (A.shift 1 0) ∧
+    (B.shift 1 1).subst [.Var 0] = B :=
+  ⟨weakenBare h A,.direct (.var (i := 0) (A := A) rfl),freshCancel B⟩
+
+/-- The first erased head step pays for arbitrary subsequent precomputation.
+Its result need not be the erasure of a typed term. -/
+def StrictAhead (p z : Expr) :=
+  ∃ q, Step bare (inst (erase oneLoop) p) q ∧ Ahead q (inst (erase oneLoop) z)
+
+theorem StrictAhead.move {p q z} (s : ForcingMove p q) (a : ErasedAhead q z) :
+    StrictAhead p z :=
+  ⟨_,s.elim (inst_step (fun _ => rfl) (erase oneLoop)) Release.erase_step,a⟩
+
+theorem StrictAhead.release {p q z u} (w : Whnf bare p q) (s : Release q z)
+    (a : ErasedAhead z u) : StrictAhead p u := by
+  induction w with
+  | done => exact .move (.inr s) a
+  | more t _ ih =>
+    obtain ⟨_,l,h⟩ := ih s
+    exact .move (.inl t) (.skip l h)
+
+theorem ShortestRun.strict {n i p z T} (r : ShortestRun n i p) (a : StrictAhead p z)
+    (h : HasType bare loops.raw z T) : ¬ FocusTest i T := by
+  obtain ⟨_,s,u⟩ := a
+  obtain ⟨_,l,t⟩ := r.time.after s
+  obtain ⟨_,k,v⟩ := u.timed t
+  exact r.least (by omega) v h
+
+theorem ShortestRun.appRepair {n i p a A B} (r : ShortestRun n i (.App p a))
+    (ft : HasType bare loops.raw p (.Pi A B)) (t : FocusTest i (B.subst [a]))
+    {q z} (pre : StrictAhead p q) (arg : ErasedAhead a z) (rel : LoopRelated A a z)
+    (zt : HasType bare loops.raw z A) : ¬ HasType bare loops.raw q (.Pi A B) := by
+  obtain ⟨_,s,u⟩ := pre
+  intro qt
+  exact r.strict (z := .App q z) ⟨_,.appFn (a := inst (erase oneLoop) a) s,.app u arg⟩
+    (.direct (.app qt zt)) (rel.fiber (.inl ft) t)
+
+theorem ShortestRun.sigmaRepair {n i p A B} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p]))
+    {q} (pre : StrictAhead p q) (rel : LoopRelated A (.Fst p) (.Fst q)) :
+    ¬ HasType bare loops.raw q (.Sigma A B) := by
+  obtain ⟨_,s,u⟩ := pre
+  intro qt
+  exact r.strict (z := .Snd q) ⟨_,.sndArg s,.snd u⟩ (.direct (.snd qt))
+    (rel.fiber (.inr pt) t)
+
+theorem ShortestRun.pathRepair {n i m b p A x y H v} (r : ShortestRun n i (.J m b p))
+    (j : JScope loops.raw A x H) (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (bt : HasType bare loops.raw b (.App (.App m x) (.Refl A x)))
+    (sep : PathSeparation i m A x y) {q z} (pre : StrictAhead p q) (rel : LoopRelated A y z) :
+    ¬ HasType bare loops.raw q (.Id A x z) := by
+  obtain ⟨_,s,u⟩ := pre
+  intro qt
+  have h := HasType.direct (Direct.j qt j mt bt)
+  exact r.strict (z := .J m b q)
+    ⟨_,.path (m := inst (erase oneLoop) m) (b := inst (erase oneLoop) b) s,
+      .j (.same _) (.same _) u⟩ h ((sep.target z rel q).focus h)
+
+/-- An erased second projection either selects an open field or first
+needs a release in its operand. No live probe is assumed. -/
+theorem ErasedTime.secondInput {n i p} (r : ErasedTime n i (.Snd p)) :
+    (∃ z q, Whnf bare p z ∧ Release z q) ∨
+    ∃ P a b k, Whnf bare p (.Pair P a b) ∧ k < n ∧ ErasedTime k i b := by
+  induction n using Nat.strongRecOn generalizing p with
+  | ind n ih =>
+    rcases r.progress with (⟨_,s⟩|fr)|⟨_,_,_,e⟩|⟨_,_,_,e⟩
+    · obtain ⟨_,l,v⟩ := r.advance (.inl s)
+      cases s with
+      | snd => exact .inr ⟨_,_,_,_,.done (by intro _ t; cases t),l,v⟩
+      | sndArg t =>
+        rcases ih _ l v with ⟨_,_,w,h⟩|⟨_,_,_,_,w,u,h⟩
+        · exact .inl ⟨_,_,.more t w,h⟩
+        exact .inr ⟨_,_,_,_,.more t w,by omega,h⟩
+    · cases fr with
+      | snd h =>
+        obtain ⟨_,s⟩ := h.release
+        exact .inl ⟨_,_,.done h.stuck,s⟩
+    · contradiction
+    · contradiction
+
+theorem LoopNeutral.before {p z} (w : Whnf bare p z) : LoopNeutral z → LoopNeutral p := by
+  induction w with
+  | done => exact id
+  | more s _ ih => exact fun l => (Neutral.after (inst_step (fun _ => rfl) natLoop s)).mpr (ih l)
+
 /-- The alternatives at a shortest tested erased run. Each is local to
 the displayed subject. No reconstruction frontier is needed. -/
 inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
   | app : HasType bare loops.raw p (.Pi A B) → HasType bare loops.raw a A →
       FocusTest i (B.subst [a]) →
       (∀ q, ForcingMove p q → ¬ HasType bare loops.raw q (.Pi A B)) →
+      (∀ q z, StrictAhead p q → ErasedAhead a z → LoopRelated A a z →
+        HasType bare loops.raw z A → ¬ HasType bare loops.raw q (.Pi A B)) →
       ((∃ z q, Whnf bare p z ∧ Release z q) ∨
         ∃ C b k, Whnf bare p (.Lam C b) ∧ k < n ∧ ErasedTime k i (b.subst [a])) →
       (∀ C b, Whnf bare p (.Lam C b) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
         ∀ z q S, HasType bare loops.raw z A → LoopRelated A a z → ErasedAhead (b.subst [a]) q →
           ¬ Rebuild.BetaReplay C z b q S) →
       TimedGap n i (.App p a)
-  | fresh : loops.raw = A :: G → HasType bare G p (.Pi A B) → FocusTest i B →
-      Whnf bare p (.Lam C b) → k < n → ErasedTime k i b →
-      (∀ q, Step bare p q → ¬ HasType bare G q (.Pi A B)) →
-      (HasType bare G (.Lam C b) (.Pi A B) → C ≠ A ∧ TailForm C ∧
-        ∀ q S, ErasedAhead b q → ¬ Rebuild.TailReplay C G b q S) →
-      TimedGap n i (K1.fresh p)
   | snd : HasType bare loops.raw p (.Sigma A B) → FocusTest i (B.subst [.Fst p]) →
       FiberLoss i B (.Fst p) → DistinctSample A (.Fst p) → (¬ LoopNeutral p) →
+      ((∃ z q, Whnf bare p z ∧ Release z q ∧ ¬ Head z) ∨
+        ∃ P a b k, Whnf bare p (.Pair P a b) ∧ k < n ∧ ErasedTime k i b) →
+      (∀ q, StrictAhead p q → LoopRelated A (.Fst p) (.Fst q) →
+        ¬ HasType bare loops.raw q (.Sigma A B)) →
       (∀ P a b, Whnf bare p (.Pair P a b) → ¬ HasType bare loops.raw (.Pair P a b) (.Sigma A B)) →
       (∀ P a b z, Whnf bare p (.Pair P a b) → ErasedAhead b z →
         ¬ HasType bare loops.raw z (B.subst [a])) →
@@ -4428,7 +4799,16 @@ inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
       FocusTest i (.App (.App m y) p) → MotiveLoss i m A x y p → LoopNeutral p →
       LoopNonVar p → PathSeparation i m A x y → DistinctSample A y →
       (∃ z q, Whnf bare p z ∧ Release z q) → JMinimum n i m b p A x y →
+      (∀ q z, StrictAhead p q → LoopRelated A y z → ¬ HasType bare loops.raw q (.Id A x z)) →
       TimedGap n i (.J m b p)
+
+theorem ShortestRun.appGap {n i p a A B} (r : ShortestRun n i (.App p a))
+    (ft : HasType bare loops.raw p (.Pi A B)) (at' : HasType bare loops.raw a A)
+    (t : FocusTest i (B.subst [a])) : TimedGap n i (.App p a) :=
+  .app ft at' t (fun _ s qt =>
+    r.loss (s.imp Step.appFn Release.app) (.direct (.app qt at')) t)
+    (fun _ _ => r.appRepair ft t) r.time.application
+    (fun _ _ w ht _ _ _ zt => r.betaReplay w ht t zt)
 
 theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     (h : HasType bare loops.raw p T) (t : FocusTest i T) : TimedGap n i p := by
@@ -4439,21 +4819,21 @@ theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     case fst pt => exact (r.noFst pt u).elim
     case snd pt =>
       obtain ⟨a,b,c⟩ := r.sndLoss pt u
-      exact .snd pt u a b c (fun _ _ _ => r.pairEndpoint pt u)
+      refine .snd pt u a b c ?_ (fun _ => r.sigmaRepair pt u) (fun _ _ _ => r.pairEndpoint pt u)
         (fun _ _ _ _ w => r.fieldRepair pt u w)
-    case app ft at' =>
-      exact .app ft at' u (fun _ s qt =>
-        r.loss (s.imp Step.appFn Release.app) (.direct (.app qt at')) u) r.time.application
-        (fun _ _ w ht _ _ _ zt => r.betaReplay w ht u zt)
+      rcases r.time.secondInput with ⟨z,q,w,h⟩|pair
+      · refine .inl ⟨z,q,w,h,fun head => c ?_⟩
+        have ne := (frozenNeutral h.frozen head).1
+        exact LoopNeutral.before w ne
+      exact .inr pair
+    case app ft at' => exact r.appGap ft at' u
     case freshApp ft =>
-      obtain ⟨_,_,_,w,l,v⟩ := r.time.freshBody
-      exact .fresh ctx ft u w l v
-        (fun _ s qt => r.loss (.inl (.appFn (liftStep s))) (ctx.symm ▸ HasType.direct (.freshApp qt)) u)
-        (fun ht => ⟨(r.freshEndpoint ctx w _ ht u).1,freshForm ctx ht (freshAnnotation ctx ht u),
-          fun _ _ => r.tailReplay ctx w ht u⟩)
+      obtain ⟨f,a,e⟩ := freshOrdinary ft
+      exact r.appGap (ctx.symm ▸ f) (ctx.symm ▸ a) (e.symm ▸ u)
     case j mt pt j bt =>
       obtain ⟨a,b,c,d,e⟩ := r.pathLoss pt j mt bt u
       exact .path pt j mt bt u a b c d e (r.time.pathRelease b c) (r.jMinimum j mt d)
+        (fun _ _ => r.pathRepair j mt bt d)
     case elimNat mt bt st pt =>
       exact (r.noNat mt bt st pt u).elim
     case elimSquash => exact (noFocusSquash u).elim

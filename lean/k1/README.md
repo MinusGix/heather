@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,196 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,212 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -131,12 +131,13 @@ can still stop at a frontier.
 KW also descends by erased computation time. This removes the size
 bound on shorter runs and bypasses the frontier. KX eliminates Nat
 from the five KW cases by normalizing the erased target and proving
-that the replacement cannot increase the remaining time. Application,
-fresh application, second projection and J remain open.
+that the replacement cannot increase the remaining time. KY proves weakening for the bare signature and uses it
+to subsume fresh application under ordinary application. Application,
+second projection and J remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,196 public theorems are checked without admitted proofs or project axioms.
+All 1,212 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -144,11 +145,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,078 | 235 | 13 | 134 | 89 | 534 | 19 |
+| `propext`, `Quot.sound` | 1,094 | 235 | 13 | 134 | 89 | 550 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,196 | 296 | 26 | 135 | 90 | 541 | 23 |
+| Total | 1,212 | 296 | 26 | 135 | 90 | 557 | 23 |
 
-The KX audit adds 23 public GpdRaw theorems, each using exactly
+The KY audit adds 16 public GpdRaw theorems. Each uses exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 11,526 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found zero unexpected or
+project axioms. None of the 1,101 public theorems or 8,232 declarations
+in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
+Only Sets and Model use choice.
+
+The 1,196-theorem KX audit added 23 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 11,469 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
@@ -3578,17 +3587,36 @@ target step or release spends two ticks. Precomputing the rest of the
 number gives a strictly shorter typed, tested elimination, contradicting
 minimality. This argument needs no typing of the intermediate target.
 
-**Remaining KX obligations.** `no_last_release_of_timed_gaps` and
+**KY — Weakening and the three remaining cases.** `Weakening.typed`
+inserts a context prefix below any number of binders in the bare
+signature. The proof transports typing, direct typing, conversion and
+elementary edges together. In the delicate `freshApp` case, inserting
+a prefix of length r at the front moves the old variable to index r.
+Weaken the function by r + 1 slots, then use ordinary application at
+that index. Substitution gives exactly the shifted result type.
+
+Consequently `freshOrdinary` lets `ShortestRun.gap` apply
+`ShortestRun.appGap` to the identical term at the identical time and
+probe. This removes the separate fresh constructor. It does not rule
+out a shortest application whose argument is the newest variable.
+
+`StrictAhead p q` requires one erased head step followed by arbitrary
+precomputation to the erasure of q. The first step saves two ticks.
+`StrictAhead.release` includes an ordinary prefix followed by a release.
+The intermediate terms need no typing. `ShortestRun.strict` excludes any
+typed, tested replacement of this form. The three repair lemmas
+lift the saving through the outer elimination.
+
+**Remaining KY obligations.** `no_last_release_of_timed_gaps` and
 `exclude_of_timed_gaps` still require
 `∀ n i p, ShortestRun n i p → ¬ TimedGap n i p`.
-The four remaining constructors impose the following conditions.
+The three remaining constructors impose the following conditions.
 
 | Case | What still needs to be ruled out |
 | --- | --- |
-| Application | The function reaches a release or a lambda. Each immediate move loses the required Pi typing. At a lambda retaining that typing, even a related typed argument cannot give a beta replay whose erasure precomputes the original substituted result. |
-| Fresh application | The function reaches a lambda. Each immediate step loses the required Pi typing. If the endpoint has that typing, the annotation differs syntactically but satisfies `TailForm`, and no tail replay can precompute the erased body. |
-| Second projection | The input is non-neutral and loses the fiber sample. Only the erased run must reach a pair. At any open pair endpoint, the original Sigma typing is lost and even precomputing the second field cannot give it the required fiber type at the first field. |
-| J | The neutral nonvariable path reaches a release and separates the motive tests. The shorter branch fails its test. By `JMinimum`, replacing the path by a typed path to a related target and independently replacing the typed branch cannot reduce their combined time. |
+| Application | The function reaches a release or a lambda. `appRepair` excludes a strictly precomputed function with the required Pi typing, even with a precomputed, related typed argument. At a lambda retaining the Pi typing, no tested beta replay with a related typed argument can precompute the substituted result. |
+| Second projection | The non-neutral input loses its fiber sample. `ErasedTime.secondInput` forces an open pair with a shorter second-field run or a release at an endpoint that cannot satisfy `Head`. At a pair the Sigma typing and field repair fail. `sigmaRepair` excludes strictly precomputed Sigma inputs with related first projections. |
+| J | The neutral nonvariable path reaches a release and separates the motive tests. The branch fails its test. `pathRepair` excludes strictly precomputed paths to any related target. `JMinimum` also excludes any cheaper combination of a typed path to such a target and a typed branch. |
 
 `Timed.splitJ` gives the exact cost of J as the path time plus two ticks
 for contraction plus the branch time. `PathTime` ends at any reflexivity.
@@ -3597,7 +3625,7 @@ Only the final root probe requires its argument to be a path.
 `Obstruction.timedGap` starts this descent at any typed tested
 `Projected` site in KQ. It gives a double-negated witness bounded
 by that site's erased time. `exclude_of_joint_gaps` suffices if the
-KQ and KX gaps can be ruled out together. Their subjects may differ.
+KQ and KY gaps can be ruled out together. Their subjects may differ.
 KW does not discharge the seven original constructors individually.
 Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
