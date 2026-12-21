@@ -1,0 +1,105 @@
+//! Expand only resolved class bounds. The rest of elaboration (including
+//! recursive calls and publication) sees the ordinary dictionary telescope.
+use super::*;
+use std::borrow::Cow;
+
+fn header(item: &Item) -> Option<&s::Header> {
+    match item {
+        Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+        | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => Some(h),
+        _ => None,
+    }
+}
+
+fn push(ast: &mut s::Ast<'_>, span: Span, kind: X) -> Index {
+    let id = s::ExprId(ast.exprs.len() as u32);
+    ast.exprs.push(s::Node { span, kind });
+    id
+}
+
+impl Module {
+    fn bounds(&self, ast: &s::Ast<'_>, ty: Index) -> Option<Vec<Index>> {
+        let mut todo = vec![ty];
+        let mut bounds = Vec::new();
+        while let Some(i) = todo.pop() {
+            let (head, arity) = match &ast[i].kind {
+                X::Binary(Binary::Add, a, b) => { todo.extend([*b, *a]); continue }
+                X::Group(a) => { todo.push(*a); continue }
+                X::Generic(f, args, _) | X::Call(f, args) => (*f, args.len() + 1),
+                X::Path(_) => (i, 1),
+                _ => return None,
+            };
+            let X::Path(path) = &ast[head].kind else { return None };
+            let name = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
+            let id = self.call_head(&name, arity, 0)?;
+            if !self.families.get(&id)?.class { return None }
+            bounds.push(i);
+        }
+        Some(bounds)
+    }
+
+    pub(super) fn expand_bounds(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId) {
+        if let Item::Mutual(ids) = &ast[root].kind.item {
+            for id in ids.clone() { self.expand_bounds(ast, id); }
+            return;
+        }
+        let Some(h) = header(&ast[root].kind.item) else { return };
+        let n = h.params.partition_point(|p| p.kind.generic);
+        let resolved: Vec<_> = h.params[..n].iter().enumerate().filter_map(|(i, p)| {
+            if p.kind.mode != Mode::Annotated { return None }
+            Some((i, p.kind.name, self.bounds(ast, p.kind.ty)?))
+        }).collect();
+        if resolved.is_empty() { return }
+        let mut params = h.params.clone();
+        let ast = ast.to_mut();
+        let mut dictionaries = Vec::new();
+        for (i, name, bounds) in resolved {
+            params[i].kind.mode = Mode::Implicit;
+            params[i].kind.ty = push(ast, name.span, X::InferredSort);
+            let value = push(ast, name.span, X::Path(vec![name]));
+            for bound in bounds {
+                let span = ast[bound].span;
+                let (head, mut args) = match &ast[bound].kind {
+                    X::Generic(f, args, _) | X::Call(f, args) => (*f, args.clone()),
+                    _ => (bound, Vec::new()),
+                };
+                args.insert(0, s::Node { span: name.span, kind: s::Arg { name: None, value } });
+                let ty = push(ast, span, X::Generic(head, args, false));
+                let kind = SymId(ast.symbols.len() as u32);
+                ast.symbols.push("$bound");
+                dictionaries.push(s::Node { span, kind: s::Param {
+                    generic: false, braced: false, mode: Mode::Inst, name: s::Node { span, kind }, ty,
+                } });
+            }
+        }
+        params.splice(n..n, dictionaries);
+        match &mut ast.decls[root.0 as usize].kind.item {
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+            | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => h.params = params,
+            _ => unreachable!(),
+        }
+    }
+}
+
+impl Elab<'_, '_> {
+    pub(super) fn bound_receiver(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
+        let mut found = None;
+        let member = |_: u32, f: &nominal::Family| f.projections.iter().any(|p| p == field)
+            || self.module.names.get(&format!("{}::{field}", f.owner)).is_some();
+        for &i in &self.locals {
+            let lift = (self.ctx.len() - i) as u32;
+            let ty = self.a.shift(self.ctx[i].1, lift)?;
+            let (Global(id, _), args) = self.a.head_args(ty) else { continue };
+            let Some(f) = self.module.families.get(&id) else { continue };
+            if !f.class || !matches!(args.first(), Some(a) if self.a.get(*a) == self.a.get(carrier)) { continue }
+            let x = self.a.put(Var(lift - 1))?;
+            let pair = if member(id, f) { (x, ty) }
+                else if let Some(pair) = self.a.inherited(self.module, x, ty, member)? { pair }
+                else { continue };
+            if found.replace(pair).is_some() {
+                return Err(tactics::err(format!("ambiguous dictionary projection `{field}`")));
+            }
+        }
+        Ok(found)
+    }
+}

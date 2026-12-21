@@ -58,10 +58,36 @@ impl Module {
             self.definitions.push(Some(body));
         }
         if deferred && let Some(d) = &mut self.demand { d.deferred.insert(id); }
-        let modes = params.iter().map(|(mode, name)| Parameter {
-            mode: if *mode == Mode::Mut { Mode::Explicit } else { *mode },
+        let mut modes: Vec<_> = params.iter().map(|(mode, name)| Parameter {
+            mode: mode.calling(),
             name: Some(Names::inline(name).map_or_else(|| Label::Long(name.as_str().into()), Label::Inline)),
         }).collect();
+        // A flat row carries source parameter labels but its checked type
+        // already includes the dictionaries synthesized after the generics.
+        // Only restore extra class domains indexed by a prefix variable.
+        if params.iter().any(|p| p.0 == Mode::Annotated) {
+            let prefix = modes.iter().take_while(|p| p.mode == Mode::Implicit).count();
+            let mut ty = match decl {
+                k::Decl::Axiom { ty, .. } | k::Decl::Def { ty, .. } => ty,
+                _ => unreachable!(),
+            };
+            let mut domains = Vec::new();
+            while let k::Node::Pi(a, b) = &**ty {
+                domains.push(a);
+                ty = b;
+            }
+            let excess = domains.len().saturating_sub(params.len());
+            for (i, domain) in domains.iter().enumerate().skip(prefix).take(excess) {
+                let (head, args) = domain.spine();
+                let k::Node::Const(c, _) = **head else { break };
+                if !self.families.get(&c).is_some_and(|f| f.class) { break }
+                let Some(k::Node::Var(j)) = args.first().map(|a| &**a) else { break };
+                let Some(slot) = i.checked_sub(*j as usize + 1) else { break };
+                if slot >= prefix || params[slot].0 != Mode::Annotated
+                    || !matches!(**domains[slot], k::Node::Sort(_)) { break }
+                modes.insert(i, Parameter::unnamed(Mode::Inst));
+            }
+        }
         self.register(name, id, modes);
         Ok(())
     }

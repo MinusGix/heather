@@ -37,6 +37,7 @@ impl Family {
 }
 
 pub(super) struct Family {
+    pub(super) class: bool,
     pub(super) parents: Vec<u32>,
     pub(super) owner: String,
     pub(super) params: Vec<String>,
@@ -189,8 +190,11 @@ impl Module {
                    "different mutual universes")?;
             ctx.clear();
             let name = self.qualified(ast[h.name.kind]).into_owned();
+            let class = ast.syntax.iter().any(|note| matches!(note, s::Surface::Class(id, _)
+                if matches!(&ast[*id].kind.item, Item::Struct(c, ..) if c.name == h.name)));
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
-            let modes = vec![Parameter::unnamed(Mode::Explicit); h.params.len()];
+            let modes: Vec<_> = h.params.iter().map(|p| Parameter::unnamed(
+                if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit })).collect();
             let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             for shape in &shapes {
@@ -219,7 +223,7 @@ impl Module {
                     self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
                 }
                 self.families.insert(range.start, Family {
-                    parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
+                    class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
                 return Ok(checked);
@@ -233,7 +237,7 @@ impl Module {
                     "different mutual parameters")?;
             }
             block.members.push(decl);
-            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents));
+            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class));
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -247,16 +251,20 @@ impl Module {
         let end = if block.eta { range.end } else { range.end - members };
         self.record_params(range.start..end, block.univ_params);
         let mut ctor = range.start + members;
-        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents)) in metadata.into_iter().enumerate() {
+        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
+            let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
+            for (slot, param) in ctor_modes.iter_mut().zip(&modes) {
+                if param.mode == Mode::Inst { slot.mode = Mode::Inst; }
+            }
             self.register(&name, id, modes);
             if !defaults.is_empty() { self.defaults.insert(id, defaults); }
             if !field_defaults.is_empty() { self.defaults.insert(ctor, field_defaults); }
             let first_ctor = ctor;
             if !ctors.is_empty() { self.constructors.push((ctor, id)); }
             for shape in &ctors {
-                let mut modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
+                let mut modes = ctor_modes.clone();
                 modes.extend(parents.iter().map(|_| Parameter::unnamed(Mode::Inst)));
                 self.register(&self.qualified(&shape.name), ctor, modes);
                 ctor += 1;
@@ -279,7 +287,7 @@ impl Module {
                 self.recursors.insert(rec, id);
             }
             self.families.insert(id, Family {
-                parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
+                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
                 co, first: range.start, members, first_ctor,
             });
         }
@@ -1550,6 +1558,8 @@ impl Elab<'_, '_> {
             ("Option", "None", "Some", "expected Option with None and Some")
         } else if sequence {
             ("List", "Nil", "Cons", "expected List with Nil and Cons")
+        } else if f.named_constructor("false").is_some() {
+            ("Bool", "false", "true", "expected Bool with false and true")
         } else {
             ("Bool", "False", "True", "expected Bool with False and True")
         };

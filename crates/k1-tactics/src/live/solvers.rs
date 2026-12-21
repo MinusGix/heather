@@ -42,7 +42,7 @@ impl<H: Host> Run<'_, H> {
     // type is definitionally simpler.
     fn checked_decision(&mut self, check: Expr) -> Result<Expr> {
         let ok = self.decide(check.clone())?;
-        let ty = Id(self.sym("Bool")?, check, self.sym("True")?).expr();
+        let ty = Id(self.sym("Bool")?, check, self.bool_ctors()?.0).expr();
         Ok(Lam(ty, Var(0).expr()).expr().app(ok))
     }
 

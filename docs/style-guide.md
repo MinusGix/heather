@@ -35,7 +35,8 @@ line-width limit.
 
 ## Names and construction
 
-- Use `UpperCamelCase` for types, inductives, structs and classes.
+- Use `UpperCamelCase` for types, inductives, structs, classes and
+  namespaces, including construction clusters such as `Yoneda::eval`.
 - Use `snake_case` for functions, methods, values and locals.
 - Use lowercase `true` and `false` for `Bool`. Write `False` or `⊥` for
   propositional bottom. Avoid raw `Empty` as a proof target for falsehood.
@@ -45,12 +46,72 @@ line-width limit.
 - Construct structs with `Type { field: expr }` or `Type::mk`. Avoid
   `MkFoo` names. Spell out the first field's colon even for one field.
 
+## Class bounds and instances
+
+Use `<A: Default>` for a single class and `<A: Cmp + Default>` for several.
+The caller can omit the type and the compiler supplies each dictionary.
+Use the carrier to select a field or method, including inherited fields.
+A value parameter such as `<n: Nat>` still ranges over values of its type.
+
+```heather
+fn or_default<A: Default>(o: Option<A>) → A {
+    Option_unwrap_or(o, A.default)
+}
+
+fn below_default<A: Cmp + Default>(x: A) → Sort {
+    A.le(x, A.default)
+}
+```
+
+Use `requires Convert<A, B>` for a separate constraint. Write
+`requires d: Convert<A, B>` when you need the dictionary itself or when
+two bounds supply the same field. In that case, use `d.convert(x)`.
+A bound such as `<A: Convert<B>>` inserts `A` as the first argument.
+
+Prefer `instance` to `inst fn` for dictionary definitions. Put a separate
+`requires` clause after the instance target.
+
+```heather
+instance Default<Nat> {
+    default := 0
+}
+
+instance<A: Default> Default<Option<A>> {
+    default := Some(A.default)
+}
+```
+
+## Logic and composition
+
+Write `¬P`, `¬(a == b)`, `∃ x: T, P(x)` and `P → Q`. The formatter
+recognizes unqualified `Not(P)` and typed single-binder calls such as
+`Exists<T>(|x: T| P(x))`. Use `≈` for the library's `Same` relation.
+
+Write `f ≫ g` for forward composition and `g ∘ f` for function composition.
+Both associate to the left and bind more tightly than multiplication.
+Parenthesize mixed chains. The syntax operators are `Binary::Then` and
+`Binary::Compose`. Link each symbol to a dictionary field in its library.
+
+```heather
+designation ≫ := Comp::then;
+designation ∘ := Comp::compose;
+```
+
 ## Proofs and comments
 
 Try `by decide` for closed decidable goals and `by grind` for facts that
 follow from the local context. Use `by omega`, `by ring`, `by abel` or
 `by linarith` for the corresponding arithmetic or algebraic reasoning.
-Prefer these to repetitive `match` or `J` proofs. Give intermediate facts
+Keep routine steps inline with `by omega`, `by decide` or `by grind`.
+Avoid a one-use helper such as `Nat_atanh_split` when a single tactic
+closes the goal. Use the bounds directly on algebraic theorems.
+
+```heather
+theorem ring_sq<A: CommRing>(x, y: A):
+    (x + y) * (x - y) == x * x - y * y = by ring;
+```
+
+Prefer these tactics to repetitive `match` or `J` proofs. Give intermediate facts
 meaningful names and keep each proof block focused on one step.
 
 Use brief `//` comments above key types and public APIs. State invariants,

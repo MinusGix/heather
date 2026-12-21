@@ -1,0 +1,193 @@
+#![forbid(unsafe_code)]
+
+use heather_elab_v2_arena::Module;
+use heather_k1::{Decl, Env, Kind, wire};
+use heather_syntax_v2::parse_file;
+
+fn check(src: &str) {
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let mut module = Module::default();
+    let mut batch = vec![];
+    module
+        .extend_with(&ast, |d| batch.push(d))
+        .unwrap_or_else(|e| panic!("{e:?} at {}", &src[e.span]));
+    let mut env = Env::default();
+    for d in module.reference_batch(0, &batch).unwrap() {
+        assert!(!matches!(d, Decl::Axiom { .. }));
+        env.add(&d, wire::Limits::default().fuel).unwrap();
+    }
+    assert_eq!(module.len(), env.len());
+    assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
+}
+
+fn reject(src: &str, message: &str) {
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let e = Module::default().extend(&ast).unwrap_err();
+    assert!(e.message.contains(message), "{e:?}");
+}
+
+#[test]
+fn bounds_and_instances() {
+    check(r#"
+        class Default<A> { default: A }
+        class Cmp<A> { le: A → A → Sort }
+        class Both<A> extends Default<A> as base { other: A }
+        inductive Option<A> { None, Some(x: A) }
+        instance Default<Nat> { default := 0 }
+        instance Both<Nat> { other := 1 }
+        instance<A: Default> Default<Option<A>> { default := Some(A.default) }
+        fn fallback<A: Default>(x: A) → A { A.default }
+        fn Default::second<A>(d: Default<A>, x: A) → A { d.default }
+        fn method<A: Default>(x: A) → A { A.second(x) }
+        theorem second: method(1) == 0 = Refl();
+        fn inherited<A: Both>(x: A) → A { A.default }
+        instance Cmp<Nat> { le := |x, y: Nat| x == y }
+        fn compare<A: Cmp + Default, n: Nat>(x: A) → Sort { A.le(x, A.default) }
+        theorem compared: compare<Nat, 2>(0) = Refl();
+        theorem opt: fallback(Some(2)) == Some(0) = Refl();
+        theorem parent: inherited(2) == 0 = Refl();
+    "#);
+    reject("class C<A> { v: A } class D<A> { v: A } fn bad<A: C + D> → A { A.v }", "ambiguous");
+}
+
+#[test]
+fn requirements() {
+    check(r#"
+        class Convert<A, B> { convert: A → B }
+        class Default<A> { default: A }
+        instance Convert<Nat, Nat> { convert := |x: Nat| x }
+        instance Default<Nat> requires Convert<Nat, Nat> { default := 0 }
+        struct Box<A> requires Default<A> { val: A }
+        fn get<A> requires Default<A> → A { A.default }
+        fn wrap<A: Default>(x: A) → Box<A> { Box { val: x } }
+        theorem zero: get<Nat>() == 0 = Refl();
+        theorem box_val: wrap(1).val == 1 = Refl();
+        fn cast<A, B> requires Convert<A, B>(x: A) → B { A.convert(x) }
+        fn convert<A: Convert(A)>(x: A) → A { A.convert(x) }
+        fn other<A: Convert<A>>(x: A) → A { A.convert(x) }
+        fn use_default<A: Default>(x: A) → A { A.default }
+        theorem cast_id: cast<Nat, Nat>(3) == 3 = Refl();
+        theorem req: use_default(1) == 0 = Refl();
+    "#);
+}
+
+#[test]
+fn composition() {
+    check(r#"
+        class Comp<A> { then: A → A → A, compose: A → A → A }
+        designation ≫ := Comp::then;
+        designation ∘ := Comp::compose;
+        instance Comp<Nat> { then := |x, y: Nat| y, compose := |x, y: Nat| x }
+        theorem forward: 1 ≫ 2 == 2 = Refl();
+        theorem backward: 1 ∘ 2 == 1 = Refl();
+    "#);
+}
+
+#[test]
+fn lowercase() {
+    check(r#"
+        inductive Bool { false, true }
+        fn bit(b: Bool) → Nat { if b { 1 } else { 0 } }
+        theorem yes: bit(true) == 1 = Refl();
+        theorem no: bit(false) == 0 = Refl();
+        theorem bad(h: true == false): False = by decide;
+        theorem bad2(h: true == false): ⊥ = by decide;
+        theorem congr(b: Bool, h: b == true): bit(b) == bit(true) = by grind;
+        fn Not(P: Sort) → Sort { P → False }
+        fn neq() → Sort { ¬(true == false) }
+        struct Exists<A>(p: A → Sort) { witness: A, proof: p(witness) }
+        fn some() → Sort { ∃ x: Nat, x == 0 }
+    "#);
+}
+
+#[path = "../../k1-modules/src/files.rs"]
+mod files;
+
+use std::{fs, path::Path, time::Instant};
+
+fn replay(module: &mut Module, env: &mut Env, name: &str, text: &str, imports: usize) {
+    let mut ast = parse_file(text);
+    assert!(ast.errors.is_empty(), "{name}: {:?}", ast.errors.first());
+    ast.roots.drain(..imports);
+    let start = module.len();
+    let mut batch = Vec::new();
+    module
+        .extend_with(&ast, |decl| batch.push(decl))
+        .unwrap_or_else(|e| panic!("{}", files::diagnostic(name, text, e.span, &e.message)));
+    for decl in module.reference_batch(start, &batch).unwrap() {
+        assert!(!matches!(decl, Decl::Axiom { .. }), "{name}");
+        env.add(&decl, wire::Limits::default().fuel)
+            .unwrap_or_else(|e| panic!("{name} at declaration {}: {e:?}", env.len()));
+    }
+    assert_eq!(module.len(), env.len());
+}
+
+#[test]
+fn algebra_bounds() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let entry = root.join("std/algebra.hthr");
+    let sources =
+        files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
+    assert!(sources.iter().any(|f| f.name == "std::algebra::classes"));
+    let mut module = Module::with_interning(true);
+    let mut env = Env::default();
+    for f in sources {
+        replay(
+            &mut module,
+            &mut env,
+            &f.path.display().to_string(),
+            &f.text,
+            f.imports.len(),
+        );
+    }
+    let start = Instant::now();
+    replay(
+        &mut module,
+        &mut env,
+        "algebra examples",
+        r#"
+        theorem ring_sq<A: CommRing>(x, y: A):
+            (x + y) * (x - y) == x * x - y * y = by ring;
+        theorem commute<A: CommRing>(x, y: A): x + y == y + x = by abel;
+    "#, 0);
+    eprintln!("both kernels checked algebra in {:?}", start.elapsed());
+}
+
+#[test]
+fn lazy_bound_signature_and_registry() {
+    use heather_elab_v2_arena::RegistryDelta;
+    let base = "class Default<A> { default: A }";
+    let instance = "instance Default<Nat> { default := 0 }";
+    let function = "fn fallback<A: Default>(x: A) → A { A.default }";
+    let mut original = Module::default();
+    let mut batch = Vec::new();
+    original.extend_with(&parse_file(&format!("{base} {instance} {function}")), |d| batch.push(d)).unwrap();
+    let rows = original.reference_batch(0, &batch).unwrap();
+    let bytes = original.registry_delta().encode().unwrap();
+    let registry = RegistryDelta::decode(&bytes).unwrap();
+    assert_eq!(registry.instances.len(), 1);
+    assert_eq!(registry.instances[0].class_sym, "Default");
+
+    // Mirror K1DB's compact import path. Nominals and instance rows are
+    // replayed from source. Flat definitions use the original header labels.
+    let mut client = Module::default();
+    client.track_imports();
+    client.extend_import(&parse_file(&format!("{base} {instance}")), drop).unwrap();
+    let ast = parse_file(function);
+    let heather_syntax_v2::Item::Fn(h, ..) = &ast[ast.roots[0]].kind.item else { panic!() };
+    let params: Vec<_> = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].into())).collect();
+    client.import_flat("fallback", rows.last().unwrap(), &params, false).unwrap();
+    let theorem = "theorem imported: fallback(2) == 0 = Refl();";
+    let start = client.len();
+    let mut proof = vec![];
+    client.extend_with(&parse_file(theorem), |d| proof.push(d)).unwrap();
+    let mut env = Env::default();
+    for d in rows.into_iter().chain(client.reference_batch(start, &proof).unwrap()) {
+        assert!(!matches!(d, Decl::Axiom { .. }));
+        env.add(&d, wire::Limits::default().fuel).unwrap();
+    }
+    assert_eq!(env.len(), client.len());
+    assert!(client.import_requests().1.iter().any(|key| key[0] == "Default"));
+}

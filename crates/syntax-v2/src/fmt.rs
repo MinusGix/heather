@@ -143,7 +143,7 @@ impl Printer<'_> {
             if i == 0 || params[i-1].kind.ty != n.kind.ty {
                 self.text(match n.kind.mode {
                     Mode::Explicit => "", Mode::Implicit if n.kind.braced => "{",
-                    Mode::Implicit => "implicit ", Mode::Inst => "inst ", Mode::Mut => "mut ",
+                    Mode::Implicit | Mode::Annotated => "implicit ", Mode::Inst => "inst ", Mode::Mut => "mut ",
                 });
             }
             if self.notes.moves.contains(&n.kind.name.span.start) { self.text("move "); }
@@ -195,7 +195,22 @@ impl Printer<'_> {
             });
             self.text(">");
         }
-        self.params(&params[n..], false);
+        let rest = &params[n..];
+        let count = rest.iter().take_while(|p| p.kind.mode == Mode::Inst).count();
+        if rest[..count].iter().any(|p| self.ast[p.kind.name.kind] == "$inst") {
+            self.requirements(&rest[..count]);
+            self.params(&rest[count..], false);
+        } else {
+            self.params(rest, false);
+        }
+    }
+
+    fn requirements(&mut self, params: &[Node<Param>]) {
+        self.text(" requires ");
+        self.list(params, ", ", |p, a| {
+            if p.ast[a.kind.name.kind] != "$inst" { p.name(a.kind.name); p.text(": "); }
+            p.expr(a.kind.ty);
+        });
     }
 
     fn decl(&mut self, id: DeclId) {
@@ -234,8 +249,18 @@ impl Printer<'_> {
                 self.text(" := "); self.expr(args[2].kind.value); self.text(" }");
             }
             Fn(h, ty, body) if matches!(form, Some(Surface::Instance(_))) => {
-                self.text("instance"); self.parameters(&h.params);
-                self.text(" "); self.expr(*ty); self.text(" ");
+                self.text("instance");
+                let split = h.params.partition_point(|p| p.span.start < self.ast[*ty].span.start);
+                let (before, after) = h.params.split_at(split);
+                if after.iter().any(|p| self.ast[p.kind.name.kind] == "$inst") {
+                    self.parameters(before);
+                    self.text(" "); self.expr(*ty);
+                    self.requirements(after);
+                } else {
+                    self.parameters(&h.params);
+                    self.text(" "); self.expr(*ty);
+                }
+                self.text(" ");
                 let Expr::Call(_, args) = &self.ast[*body].kind else { unreachable!() };
                 self.braces(|p| for a in args {
                     p.line();
@@ -689,16 +714,114 @@ fn operator(op: Binary) -> &'static str {
         Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ",
         Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ",
         Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
+        Then => " ≫ ", Compose => " ∘ ",
     }
 }
 
-/// Format a complete file. Unlike format_ast, retain the concrete tokens (including
-/// optional delimiters) so every comment has a stable pair of neighbours.
+// Replace tokens, never gaps. Reparse the changed stream before laying it out
+// so comments and multiline blocks have the same anchors on the next pass.
+fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
+    use Kind::*;
+    if !ast.symbols.iter().any(|s| matches!(*s, "Exists" | "Not")) { return None }
+    let ts = &ast.tokens;
+    let index = |start| ts.partition_point(|t| t.span.start < start);
+    let range = |id: ExprId| index(ast[id].span.start)..index(ast[id].span.end);
+    let mut edits = HashMap::new();
+    let mut tight = HashSet::new();
+    let mut left = HashSet::new();
+    // Use the boundary, not just the direct child. In a == Not(b) == c
+    // the second comparison follows both the first comparison and Not(b).
+    for expr in &ast.exprs {
+        match &expr.kind {
+            Expr::Binary(op, l, _) => {
+                left.insert(ast[*l].span.end);
+                if !matches!(op, Binary::Arrow | Binary::Iff | Binary::And | Binary::Or) {
+                    tight.insert(ast[*l].span.end);
+                }
+            }
+            Expr::Call(f, args) if matches!(args.as_slice(), [a, _]
+                if ast[a.kind.value].span.end <= ast[*f].span.start) => {
+                // Operators such as ≈ and ++ are lowered to calls.
+                tight.insert(ast[args[0].kind.value].span.end);
+            }
+            Expr::Project(x, _) | Expr::Try(x) | Expr::Call(x, _) | Expr::Generic(x, ..)
+            | Expr::Universes(x, _) | Expr::Unary(_, x) => { tight.insert(ast[*x].span.end); }
+            _ => {}
+        }
+    }
+    for expr in &ast.exprs {
+        let Expr::Call(f, args) = &expr.kind else { continue };
+        let [arg] = args.as_slice() else { continue };
+        if arg.kind.name.is_some() { continue }
+        let (head, domain) = match &ast[*f].kind {
+            Expr::Generic(h, types, false) if types.len() == 1 && types[0].kind.name.is_none() =>
+                (*h, Some(types[0].kind.value)),
+            _ => (*f, None),
+        };
+        let Expr::Path(path) = &ast[head].kind else { continue };
+        let [name] = path.as_slice() else { continue };
+        let word = ast[name.kind];
+        if !matches!(word, "Not" | "Exists") || &source[name.span] != word { continue }
+        let start = index(expr.span.start);
+        let open = index(ast[*f].span.end);
+        let close = index(expr.span.end) - 1;
+        if ts[open].kind != LParen || ts[close].kind != RParen || ts[start].span != name.span { continue }
+        let x = arg.kind.value;
+        let wrap = tight.contains(&expr.span.end) || word == "Exists" && left.contains(&expr.span.end);
+        if word == "Not" && domain.is_none() {
+            // ¬ binds below arithmetic and comparisons, above conjunction.
+            let group = match ast[x].kind {
+                Expr::Binary(..) | Expr::Lambda(..) => true,
+                Expr::Call(h, _) => ast[h].span.start != ast[x].span.start
+                    || left.contains(&expr.span.end) && matches!(&source[ts[open+1].span], "Exists" | "∃"),
+                _ => false,
+            };
+            edits.insert(start, if wrap { "(¬" } else { "¬" });
+            edits.insert(open, if group { "(" } else { "" });
+            edits.insert(close, match (group, wrap) {
+                (true, true) => "))", (false, false) => "", _ => ")",
+            });
+        } else if word == "Exists" {
+            let Expr::Lambda(ps, body) = &ast[x].kind else { continue };
+            let [p] = ps.as_slice() else { continue };
+            if p.kind.mode != Mode::Explicit || ts[open+1].kind != Pipe
+                || ts[open+3].kind != Colon { continue }
+            let bar = index(ast[*body].span.start) - 1;
+            if ts[bar].kind != Pipe { continue }
+            // Dropping a different explicit type would change the program.
+            if let Some(t) = domain && !ts[range(t)].iter().map(|t| &source[t.span])
+                .eq(ts[range(p.kind.ty)].iter().map(|t| &source[t.span])) { continue }
+            edits.insert(start, if wrap { "(∃ " } else { "∃ " });
+            for j in start+1..=open+1 { edits.insert(j, ""); }
+            edits.insert(bar, ", ");
+            edits.insert(close, if wrap { ")" } else { "" });
+        } else { continue }
+        if ts[close-1].kind == Comma { edits.insert(close-1, ""); }
+    }
+    if edits.is_empty() { return None }
+    let mut out = String::with_capacity(source.len());
+    let mut end = 0;
+    for (i, t) in ts.iter().enumerate() {
+        if let Some(s) = edits.get(&i) {
+            out.push_str(&source[end..t.span.start as usize]);
+            out.push_str(s);
+            end = t.span.end as usize;
+        }
+    }
+    out.push_str(&source[end..]);
+    Some(out)
+}
+
+/// Format a complete file, retaining comments and optional delimiters.
 pub fn format_source(source: &str) -> Result<String, Error> {
     let ast = parse_file(source);
     if let Some(error) = ast.errors.first() {
         return Err(error.clone());
     }
+    let rewritten = logical_sugar(source, &ast);
+    let source = rewritten.as_deref().unwrap_or(source);
+    let ast = if rewritten.is_some() { parse_file(source) } else { ast };
+    if let Some(error) = ast.errors.first() { return Err(error.clone()) }
     let layout = source_layout(source, &ast);
     let mut out = String::with_capacity(source.len());
     let mut indent = 0;
@@ -856,6 +979,7 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
     let separated = a.span.end != b.span.start;
     match (a.kind, b.kind) {
         // Adjacency disambiguates generics, shifts, ranges and bind arrows.
+        (Then | Compose, _) | (_, Then | Compose) => true,
         (_, Lt) | (Lt, Minus) | (Gt, Gt) | (Dot, Dot) | (Pipe, Minus) => separated,
         (Question, Ident) => false,
         (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt),

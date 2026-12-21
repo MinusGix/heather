@@ -146,7 +146,7 @@ impl<H: Host> Run<'_, H> {
                     if self.is(ty, "Expr") {
                         return self.elaborate(&s, value, &mut vec![], 64);
                     }
-                    if !self.is(ty, "Bool") || self.whnf(value)? != self.sym("True")? {
+                    if !self.is(ty, "Bool") || self.whnf(value)? != self.bool_ctors()?.0 {
                         return Err("candidate search failed".into());
                     }
                     return s.state.goals[&0]
@@ -171,7 +171,7 @@ impl<H: Host> Run<'_, H> {
     }
 
     fn respond(&mut self, s: &mut Session, op: &Expr, fields: &[Expr]) -> Result<Expr> {
-        let yes = self.sym("True")?;
+        let yes = self.bool_ctors()?.0;
         match fields {
             [ty, target] if self.is(op, "MatchConclusion") => {
                 let ty = s.get(self.number(ty)?)?;
@@ -259,7 +259,7 @@ impl<H: Host> Run<'_, H> {
                         g.proof = Some(proof);
                         Ok(yes)
                     }
-                    Err(k1::Error::Mismatch) => self.sym("False"),
+                    Err(k1::Error::Mismatch) => Ok(self.bool_ctors()?.1),
                     Err(e) => Err(kernel(e)),
                 }
             }
@@ -269,7 +269,7 @@ impl<H: Host> Run<'_, H> {
                 let (env, levels, ctx) = self.host.context();
                 match env.def_eq(levels, &bind(ctx, a, true), &bind(ctx, b, true), self.fuel) {
                     Ok(true) => Ok(yes),
-                    Ok(false) | Err(k1::Error::Mismatch) => self.sym("False"),
+                    Ok(false) | Err(k1::Error::Mismatch) => Ok(self.bool_ctors()?.1),
                     Err(e) => Err(kernel(e)),
                 }
             }

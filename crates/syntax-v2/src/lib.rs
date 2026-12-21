@@ -38,7 +38,7 @@ pub struct Error {
 
 /// Only roots are top-level. Mutual members have their own DeclIds.
 /// Symbols borrow the input except for desugared heads, whose spans point to the corresponding source syntax.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Ast<'s> {
     pub roots: Vec<DeclId>,
     pub errors: Vec<Error>,
@@ -59,7 +59,7 @@ pub struct Ast<'s> {
 
 /// Source forms retained alongside the ordinary arena nodes. Consumers that
 /// elaborate only core syntax can check this table before processing a file.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Surface {
     Character(ExprId),
@@ -164,14 +164,14 @@ index!(DeclId, decls, Node<Decl>);
 pub type Name = Node<SymId>;
 pub type Path = Vec<Name>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decl {
     pub public: bool,
     pub instance: bool,
     pub item: Item,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Import(Path),
     Register(Name, Path),
@@ -186,30 +186,41 @@ pub enum Item {
     Mutual(Vec<DeclId>),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
     pub name: Name,
     pub universes: Vec<Name>,
     pub params: Vec<Node<Param>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ctor {
     pub name: Name,
     pub params: Vec<Node<Param>>,
     pub result: Option<ExprId>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: Name,
     pub value: ExprId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode { Explicit, Implicit, Inst, Mut }
+pub enum Mode {
+    Explicit, Implicit, Inst, Mut,
+    /// A generic with a possible class annotation. Flat imports retain the
+    /// source modes, so keep this distinct until the carrier sort is known.
+    Annotated,
+}
 
-#[derive(Debug, PartialEq, Eq)]
+impl Mode {
+    pub fn calling(self) -> Self {
+        match self { Self::Annotated => Self::Implicit, Self::Mut => Self::Explicit, m => m }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Param {
     pub generic: bool,
     pub braced: bool,
@@ -229,10 +240,10 @@ pub enum Unary { Neg, Not, Explicit }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binary {
-    Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem,
+    Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem, Then, Compose,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expr {
     Path(Path),
     Nat(SymId),
@@ -258,14 +269,14 @@ pub enum Expr {
     By(ExprId),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arm {
     pub pat: PatId,
     pub ih: Option<Vec<PatId>>,
     pub body: ExprId,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pattern {
     Wild,
     Nat(SymId),
@@ -276,7 +287,7 @@ pub enum Pattern {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binding { Let, Const, Var }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stmt {
     Bind { binding: Binding, name: Name, ty: Option<ExprId>, value: ExprId },
     Assign(ExprId, ExprId),

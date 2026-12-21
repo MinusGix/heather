@@ -10,7 +10,7 @@ impl Module {
 
     // Native equality dictionaries take just a carrier. Keep the existing
     // relation-indexed classes for calls with explicit operations and relation.
-    fn call_head(&self, name: &str, types: usize, args: usize) -> Option<u32> {
+    pub(super) fn call_head(&self, name: &str, types: usize, args: usize) -> Option<u32> {
         let ordinary = self.lookup(name);
         if types == 1 && args == 0
             && matches!(name, "AddSemigroup" | "AddMonoid" | "AddCommMonoid" | "AddGroup"
@@ -22,8 +22,11 @@ impl Module {
             return Some(id);
         }
         ordinary.or_else(|| {
+            // Compatibility is one-way. In particular, never capture the
+            // primitive proposition False in a lowercase Bool environment.
             let ctor = match name { "true" => "True", "false" => "False", _ => return None };
-            self.families.get(&self.lookup("Bool")?)?.named_constructor(ctor)
+            let boolean = self.families.get(&self.lookup("Bool")?)?;
+            boolean.named_constructor(name).or_else(|| boolean.named_constructor(ctor))
         })
     }
 
@@ -134,9 +137,13 @@ impl Elab<'_, '_> {
         let named = args.iter().any(|a| a.kind.name.is_some());
         let (mut x, mut t) = match &self.ast[h].kind {
             X::Project(obj, f) => {
-                let (v, ty) = self.infer(*obj, d)?;
-                let ty = self.a.whnf(self.module, ty, d)?;
+                let (mut v, ty) = self.infer(*obj, d)?;
+                let mut ty = self.a.whnf(self.module, ty, d)?;
                 let field = self.ast[f.kind];
+                if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
+                    && let Some(pair) = self.bound_receiver(v, field)? {
+                    (v, ty) = pair;
+                }
                 if let Sigma(a, b) = self.a.get(ty) {
                     ensure(!decorated, "expected global")?;
                     let fst = self.a.put(Fst(v))?;
