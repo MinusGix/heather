@@ -2715,13 +2715,15 @@ theorem freshRoute {p C b T} (h : HasType bare loops.raw (fresh (.Lam C b)) T)
 
 /-- Computations visible to a probe, with no semantic trees or typing
 premises. In particular the inner point type and both points may change. -/
-def ProbeTrace : Probe → Expr → Prop
+def ProbeRead (k : Nat) : Probe → Expr → Prop
   | .root, T => ∃ A x y B a b, Whnf bare T (.Id A x y) ∧ Whnf bare A (.Id B a b) ∧
-      Whnf bare x (.Var 0) ∧ path y
+      Whnf bare x (.Var k) ∧ path y
   | .domain i, T => ∃ A B, (Whnf bare T (.Pi A B) ∨ Whnf bare T (.Sigma A B)) ∧
-      ProbeTrace i A
+      ProbeRead k i A
   | .fiber i, T => ∃ A B, (Whnf bare T (.Pi A B) ∨ Whnf bare T (.Sigma A B)) ∧
-      ProbeTrace i (B.subst [.ElimEmpty .Nat .Zero])
+      ProbeRead k i (B.subst [.ElimEmpty .Nat .Zero])
+
+def ProbeTrace (i : Probe) (T : Expr) := ProbeRead 0 i T
 
 private theorem observedTrace {n T R i} (d : Decodes n T R) (t : Observed i R) :
     ProbeTrace i T := by
@@ -3119,5 +3121,245 @@ theorem distinctTarget {A x y p} (h : HasType bare loops.raw p (.Id A x y))
   | dark l => cases l
   | step l => cases l
   | id a => exact distinctCode a no
+
+theorem ProbeTrace.before {i T U} (s : Step bare T U) (h : ProbeTrace i U) :
+    ProbeTrace i T := by
+  cases i with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,r⟩ := h
+    exact ⟨_,_,_,_,_,_,.more s w,r⟩
+  | domain | fiber =>
+    obtain ⟨_,_,w|w,r⟩ := h
+    · exact ⟨_,_,.inl (.more s w),r⟩
+    · exact ⟨_,_,.inr (.more s w),r⟩
+
+theorem Joins.whnf {S T z} (r : Joins S T) (w : Whnf bare S z) : Whnf bare T z := by
+  induction r with
+  | same => exact w
+  | left s _ ih =>
+    cases w with
+    | done stop => exact (stop _ s).elim
+    | more l t => cases step_unique s l; exact ih t
+  | right s _ ih => exact .more s (ih w)
+
+theorem Joins.instantiate {S T} (r : Joins S T) (ρ : Env) : Joins (inst ρ S) (inst ρ T) := by
+  induction r with
+  | same => exact .same
+  | left s _ ih => exact .left (inst_step (fun _ => rfl) ρ s) ih
+  | right s _ ih => exact .right (inst_step (fun _ => rfl) ρ s) ih
+
+/-- Compare only the parts read by the probe. The two binders can even
+have different constructors. At the root the point types can differ. -/
+inductive ProbeMap : Probe → Expr → Expr → Prop where
+  | join : Joins S T → ProbeMap i S T
+  | specialize : (ρ : Env) → ρ 0 = .Var 0 → ProbeMap i S (inst ρ S)
+  | trans : ProbeMap i S T → ProbeMap i T U → ProbeMap i S U
+  | root : Joins x z → Joins y w →
+      ProbeMap .root (.Id (.Id A a b) x y) (.Id (.Id C c d) z w)
+  | domain : (S = Expr.Pi A B ∨ S = Expr.Sigma A B) →
+      (T = Expr.Pi C D ∨ T = Expr.Sigma C D) →
+      ProbeMap i A C → ProbeMap (.domain i) S T
+  | fiber : (S = Expr.Pi A B ∨ S = Expr.Sigma A B) →
+      (T = Expr.Pi C D ∨ T = Expr.Sigma C D) →
+      ProbeMap i (B.subst [.ElimEmpty .Nat .Zero]) (D.subst [.ElimEmpty .Nat .Zero]) →
+      ProbeMap (.fiber i) S T
+
+private theorem binderParts {S A B C D}
+    (h : S = Expr.Pi A B ∨ S = Expr.Sigma A B)
+    (w : Whnf bare S (.Pi C D) ∨ Whnf bare S (.Sigma C D)) : A = C ∧ B = D := by
+  rcases h with rfl|rfl <;> rcases w with w|w <;>
+    cases whnf_unique (.done (by intro _ l; cases l)) w <;> exact ⟨rfl,rfl⟩
+
+private theorem binderDone {S A B} (h : S = Expr.Pi A B ∨ S = Expr.Sigma A B) :
+    Whnf bare S (.Pi A B) ∨ Whnf bare S (.Sigma A B) := by
+  rcases h with rfl|rfl
+  · exact .inl (.done (by intro _ l; cases l))
+  · exact .inr (.done (by intro _ l; cases l))
+
+theorem ProbeMap.trace {i S T} (p : ProbeMap i S T) (t : ProbeTrace i S) : ProbeTrace i T := by
+  induction p with
+  | join r =>
+    induction r with
+    | same => exact t
+    | left s _ ih => exact ih (t.after s)
+    | right s _ ih => exact ProbeTrace.before s (ih t)
+  | specialize ρ fix => exact t.instantiate ρ fix
+  | trans _ _ l r => exact r (l t)
+  | root l r =>
+    obtain ⟨_,_,_,_,_,_,w,_,u,_,_,v⟩ := t
+    cases whnf_unique (.done (by intro _ s; cases s)) w
+    exact ⟨_,_,_,_,_,_,.done (by intro _ s; cases s),.done (by intro _ s; cases s),
+      l.whnf u,_,_,r.whnf v⟩
+  | domain a b _ ih | fiber a b _ ih =>
+    obtain ⟨_,_,w,h⟩ := t
+    obtain ⟨rfl,rfl⟩ := binderParts a w
+    exact ⟨_,_,binderDone b,ih h⟩
+
+/-- Compare after installing the loop, before requiring any typing
+of the replacement. -/
+def LoopMap (i : Probe) (S T : Expr) := ProbeMap i (inst natLoop S) (inst natLoop T)
+
+theorem Joins.loopMap {S T} (r : Joins S T) (i : Probe) : LoopMap i S T :=
+  .join (r.instantiate natLoop)
+
+theorem LoopMap.trace {i S T} (p : LoopMap i S T) (t : LoopTrace i S) : LoopTrace i T :=
+  ProbeMap.trace p t
+
+theorem LoopMap.focus {i S T f} (p : LoopMap i S T) (t : FocusTest i S)
+    (h : HasType bare loops.raw f T) : FocusTest i T :=
+  (p.trace t.trace).focus h
+
+theorem ProbeRead.unique {i T k j} (t : ProbeRead k i T) (u : ProbeRead j i T) :
+    k = j := by
+  induction i generalizing T with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,_,l,_⟩ := t
+    obtain ⟨_,_,_,_,_,_,v,_,r,_⟩ := u
+    cases whnf_unique w v
+    exact Expr.Var.inj (whnf_unique l r)
+  | domain i ih | fiber i ih =>
+    obtain ⟨_,_,w,h⟩ := t
+    obtain ⟨_,_,v,g⟩ := u
+    rcases w with w|w <;> rcases v with v|v <;> cases whnf_unique w v <;> exact ih h g
+
+/-- Only variables and Nat may fill the slots. Several slots may
+denote the loop, so reflection records which one was read. -/
+def ProbeEnv (ρ : Env) := ∀ i, ρ i = .Nat ∨ ∃ j, ρ i = .Var j
+
+theorem ProbeEnv.reflectSlot {ρ x} (e : ProbeEnv ρ)
+    (w : Whnf bare (inst ρ x) (.Var 0)) : ∃ k, ρ k = .Var 0 ∧ Whnf bare x (.Var k) := by
+  obtain ⟨z,t,q⟩ := reflectTrace e w x rfl
+  cases z <;> try contradiction
+  rw [Raw.inst_var] at q
+  exact ⟨_,q,t⟩
+
+theorem ProbeEnv.reflectPath {ρ y} (e : ProbeEnv ρ) (w : path (inst ρ y)) : path y := by
+  obtain ⟨_,_,r⟩ := w
+  obtain ⟨z,t,q⟩ := reflectTrace e r y rfl
+  cases z <;> try contradiction
+  · rw [Raw.inst_var] at q
+    rename_i k
+    rcases e k with l|⟨_,l⟩ <;> rw [l] at q <;> contradiction
+  · exact ⟨_,_,t⟩
+
+theorem ProbeEnv.reflectBinder {ρ T A B} (e : ProbeEnv ρ)
+    (w : Whnf bare (inst ρ T) (.Pi A B) ∨ Whnf bare (inst ρ T) (.Sigma A B)) :
+    ∃ C E, (Whnf bare T (.Pi C E) ∨ Whnf bare T (.Sigma C E)) ∧
+      inst ρ C = A ∧ inst ρ E 1 = B := by
+  rcases w with w|w
+  all_goals
+    obtain ⟨z,t,q⟩ := reflectTrace e w T rfl
+    cases z <;> try contradiction
+    · rw [Raw.inst_var] at q
+      rename_i k
+      rcases e k with l|⟨_,l⟩ <;> rw [l] at q <;> contradiction
+    · injection q with a b
+      first | exact ⟨_,_,.inl t,a,b⟩ | exact ⟨_,_,.inr t,a,b⟩
+
+theorem ProbeEnv.reflect {ρ i T} (e : ProbeEnv ρ) (t : ProbeTrace i (inst ρ T)) :
+    ∃ k, ρ k = .Var 0 ∧ ProbeRead k i T := by
+  induction i generalizing T with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,v,u,p⟩ := t
+    obtain ⟨_,_,_,l,rfl,rfl,rfl⟩ := reflectId e w rfl
+    obtain ⟨_,_,_,r,_,_,_⟩ := reflectId e v rfl
+    obtain ⟨k,q,s⟩ := e.reflectSlot u
+    exact ⟨k,q,_,_,_,_,_,_,l,r,s,e.reflectPath p⟩
+  | domain i ih =>
+    obtain ⟨_,_,w,h⟩ := t
+    obtain ⟨_,_,l,rfl,_⟩ := e.reflectBinder w
+    obtain ⟨k,q,s⟩ := ih h
+    exact ⟨k,q,_,_,l,s⟩
+  | fiber i ih =>
+    obtain ⟨_,_,w,h⟩ := t
+    obtain ⟨C,E,l,_,rfl⟩ := e.reflectBinder w
+    have r : ProbeTrace i (inst ρ (E.subst [.ElimEmpty .Nat .Zero])) := by
+      rw [Raw.inst_subst, ← Raw.inst_body]
+      exact h
+    obtain ⟨k,q,s⟩ := ih r
+    exact ⟨k,q,C,E,l,s⟩
+
+/-- A variable or Nat can contribute a slot but no new redex. -/
+def InertIndex (a : Expr) := inst natLoop a = .Nat ∨ ∃ k, inst natLoop a = .Var k
+
+def IsLoopSlot (a : Expr) := inst natLoop a = .Var 0
+
+def ReadsArgument (i : Probe) (B : Expr) :=
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  let j := M.looseBvars + 1
+  ProbeRead j i (.App M (.Var j))
+
+def ReadsMotive (i : Probe) (m : Expr) (pathSlot : Bool) :=
+  let M := inst natLoop m
+  let j := M.looseBvars + 1
+  ProbeRead (if pathSlot then j+1 else j) i (.App (.App M (.Var j)) (.Var (j+1)))
+
+theorem InertIndex.fiber {i B a} (h : InertIndex a)
+    (t : LoopTrace i (B.subst [a]))
+    (miss : ¬ GenericFiber i B) : IsLoopSlot a ∧ ReadsArgument i B := by
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then inst natLoop a else .Var k
+  have e : ProbeEnv ρ := by
+    intro k
+    unfold ρ
+    split
+    · exact h
+    · exact .inr ⟨_,rfl⟩
+  have fix : ∀ k, k < j → ρ k = .Var k := fun _ l => if_neg (Nat.ne_of_lt l)
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp
+    (by rw [Nat.zero_add]; exact Nat.le_succ _))
+  suffices t' : ProbeTrace i (inst ρ (.App M (.Var j))) by
+    obtain ⟨k,q,r⟩ := e.reflect t'
+    unfold ρ at q
+    split at q
+    · subst k
+      exact ⟨q,r⟩
+    · have hk := Expr.Var.inj q
+      subst k
+      exact (miss r).elim
+  change ProbeTrace i (.App (inst ρ M) (inst ρ (.Var j)))
+  rw [same,Raw.inst_var,show ρ j = inst natLoop a from if_pos rfl]
+  unfold LoopTrace at t
+  rw [Raw.inst_subst, ← Raw.inst_body] at t
+  exact ProbeTrace.before .beta t
+
+theorem InertIndex.motive {i m y p} (hy : InertIndex y) (hp : InertIndex p)
+    (t : LoopTrace i (.App (.App m y) p))
+    (miss : ¬ GenericMotive i m) :
+    (IsLoopSlot y ∧ ReadsMotive i m false) ∨ (IsLoopSlot p ∧ ReadsMotive i m true) := by
+  let M := inst natLoop m
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then inst natLoop y else
+    if k = j+1 then inst natLoop p else .Var k
+  have e : ProbeEnv ρ := by
+    intro k
+    unfold ρ
+    split
+    · exact hy
+    split
+    · exact hp
+    · exact .inr ⟨_,rfl⟩
+  have fix : ∀ k, k < j → ρ k = .Var k := fun _ l =>
+    (if_neg (Nat.ne_of_lt l)).trans (if_neg (Nat.ne_of_lt (Nat.lt_succ_of_lt l)))
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp
+    (by rw [Nat.zero_add]; exact Nat.le_succ _))
+  suffices t' : ProbeTrace i (inst ρ (.App (.App M (.Var j)) (.Var (j+1)))) by
+    obtain ⟨k,q,r⟩ := e.reflect t'
+    unfold ρ at q
+    split at q
+    · subst k
+      exact .inl ⟨q,r⟩
+    split at q
+    · subst k
+      exact .inr ⟨q,r⟩
+    · have hk := Expr.Var.inj q
+      subst k
+      exact (miss r).elim
+  change ProbeTrace i (.App (.App (inst ρ M) (inst ρ (.Var j))) (inst ρ (.Var (j+1))))
+  rw [same,Raw.inst_var,Raw.inst_var,show ρ j = inst natLoop y from if_pos rfl,
+    show ρ (j+1) = inst natLoop p from
+      (if_neg (Nat.ne_of_gt (Nat.lt_succ_self j))).trans (if_pos rfl)]
+  exact t
 
 end K1.GpdRaw

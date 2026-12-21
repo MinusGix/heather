@@ -2219,24 +2219,31 @@ structure FiberLoss (i : Probe) (B a : Expr) : Prop where
   sample : ¬ LoopTrace i (B.subst [.ElimEmpty .Nat .Zero])
   generic : ¬ GenericFiber i B
   gap : SampleGap i B a
+  active : InertIndex a → IsLoopSlot a ∧ ReadsArgument i B
+  separated : ¬ LoopMap i (B.subst [a]) (B.subst [.ElimEmpty .Nat .Zero])
 
 theorem fiberLoss {i B a} (t : FocusTest i (B.subst [a]))
     (miss : ¬ LoopTrace i (B.subst [.ElimEmpty .Nat .Zero]))
     (gap : SampleGap i B a) : FiberLoss i B a :=
-  ⟨t.trace,miss,fun h => miss (h.specialize _),gap⟩
+  ⟨t.trace,miss,fun h => miss (h.specialize _),gap,
+    fun h => h.fiber t.trace (fun g => miss (g.specialize _)),fun p => miss (p.trace t.trace)⟩
 
 structure MotiveLoss (i : Probe) (m A x y p : Expr) : Prop where
   actual : LoopTrace i (.App (.App m y) p)
   branch : ¬ LoopTrace i (.App (.App m x) (.Refl A x))
   generic : ¬ GenericMotive i m
   unrelated : LoopNonVar p → ¬ LoopRelated A x y
+  active : InertIndex p → InertIndex y →
+    (IsLoopSlot y ∧ ReadsMotive i m false) ∨ (IsLoopSlot p ∧ ReadsMotive i m true)
+  separated : ¬ LoopMap i (.App (.App m y) p) (.App (.App m x) (.Refl A x))
 
 theorem motiveLoss {i m A x y p b} (t : FocusTest i (.App (.App m y) p))
     (bt : HasType bare loops.raw b (.App (.App m x) (.Refl A x)))
     (no : ¬ FocusTest i (.App (.App m x) (.Refl A x)))
     (rel : LoopNonVar p → ¬ LoopRelated A x y) : MotiveLoss i m A x y p := by
   have miss := fun (h : LoopTrace i (.App (.App m x) (.Refl A x))) => no (h.focus bt)
-  exact ⟨t.trace,miss,fun h => miss (h.specialize _ _),rel⟩
+  exact ⟨t.trace,miss,fun h => miss (h.specialize _ _),rel,
+    fun hp hy => hy.motive hp t.trace (fun g => miss (g.specialize _ _)),fun r => miss (r.trace t.trace)⟩
 
 /-- The smaller term selected at the end of a forcing prefix. -/
 inductive Selected : Expr → Expr → Prop where
@@ -2325,12 +2332,12 @@ inductive ForcingGap (f : Expr) : Prop where
       (LoopNonVar p → DistinctSample A y) → ForcingGap f
   | fresh : Within f i (K1.fresh p) → loops.raw = A :: G →
       HasType bare G p (.Pi A B) → FocusTest i B →
-      Step bare p q → (Room f i (K1.fresh q) → ∀ V, Joins B V →
+      Step bare p q → (Room f i (K1.fresh q) → ∀ V, LoopMap i B V →
         ¬ HasType bare G q (.Pi A V)) → ForcingGap f
   | annotation : Within f i (K1.fresh (.Lam C b)) → loops.raw = A :: G →
       HasType bare G (.Lam C b) (.Pi A B) → FocusTest i B →
       Direct bare (C :: G) b E → FocusTest i E → C ≠ A → (∀ k, b ≠ .Var k) →
-      (∀ V, Joins E V ∨ Joins B V → ¬ HasType bare loops.raw b V) → ForcingGap f
+      (∀ V, LoopMap i E V ∨ LoopMap i B V → ¬ HasType bare loops.raw b V) → ForcingGap f
   | beta : Within f i (.App (.Lam C b) a) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
       HasType bare loops.raw a A → Direct bare (C :: loops.raw) b E →
       FocusTest i (B.subst [a]) → FocusTest i (E.subst [a]) →
@@ -2338,7 +2345,7 @@ inductive ForcingGap (f : Expr) : Prop where
       (∀ q S, ¬ Rebuild A a b q S) →
       (∀ U q S, HasType bare loops.raw a U →
         HasType bare (C :: loops.raw) (.Var 0) (U.shift 1 0) → ¬ Rebuild U a b q S) →
-      (Room f i (b.subst [a]) → ∀ V, Joins (E.subst [a]) V ∨ Joins (B.subst [a]) V →
+      (Room f i (b.subst [a]) → ∀ V, LoopMap i (E.subst [a]) V ∨ LoopMap i (B.subst [a]) V →
         ¬ HasType bare loops.raw (b.subst [a]) V) →
       ForcingGap f
 
@@ -2403,7 +2410,7 @@ private theorem freshReturn {f i p A G B q} (small : MinimalTest f) (clear : ¬ 
     have back {V} (h : HasType bare loops.raw b V) (test : FocusTest i V) :=
       returnGap small clear r .freshBody room h test
     apply clear
-    refine .annotation r ctx ft d u t ?_ ?_ (fun _ rel h => back h (rel.elim (fun l => l.focus t) (fun l => l.focus d)))
+    refine .annotation r ctx ft d u t ?_ ?_ (fun _ rel h => back h (rel.elim (fun l => l.focus t h) (fun l => l.focus d h)))
     · rintro rfl
       exact back (ctx.symm ▸ HasType.direct u) t
     · rintro k rfl
@@ -2424,8 +2431,11 @@ private theorem freshReturn {f i p A G B q} (small : MinimalTest f) (clear : ¬ 
   | appFn step =>
     subst z
     obtain ⟨w,l⟩ := unshiftStep step
-    exact clear (.fresh r ctx ft d l (fun room _ rel h =>
-      returnGap small clear r (.freshStep l) room (ctx.symm ▸ HasType.direct (.freshApp h)) (rel.focus d)))
+    apply clear
+    refine .fresh r ctx ft d l ?_
+    intro room V rel h
+    have typed : HasType bare loops.raw (K1.fresh w) V := ctx.symm ▸ HasType.direct (.freshApp h)
+    exact returnGap small clear r (.freshStep l) room typed (rel.focus d typed)
 
 private theorem betaReturn {f i C b a A B} (small : MinimalTest f) (clear : ¬ ForcingGap f)
     (r : Within f i (.App (.Lam C b) a)) (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
@@ -2438,7 +2448,7 @@ private theorem betaReturn {f i C b a A B} (small : MinimalTest f) (clear : ¬ F
   refine .beta r ft at' u t v ?_ ?_ (fun _ _ z => back z at' (z.focus ft at' t))
     (fun _ _ _ ut vt z => back z ut (z.alternateFocus ft at' t ut vt))
     (fun room _ rel h => returnGap small clear r .beta room h
-      (rel.elim (fun l => l.focus v) (fun l => l.focus t)))
+      (rel.elim (fun l => l.focus v h) (fun l => l.focus t h)))
   · rintro k rfl
     cases k with
     | zero => exact back .param at' (Rebuild.param.focus ft at' t)

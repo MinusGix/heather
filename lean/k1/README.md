@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 989 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,003 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -110,11 +110,12 @@ typed spine. `exclude_of_forcing_gaps` follows ordinary contractions
 as well and isolates failed computations and stopping points in
 reconstruction. The JQ refinement transfers tests along common reducts,
 handles simultaneous J releases and classifies the raw binders exposed
-at a reconstruction stop.
+at a reconstruction stop. JT tracks which variable the probe reads
+and transfers tests across changes to parts of the type it ignores.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 989 public theorems are checked without admitted proofs or project axioms.
+All 1,003 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -122,11 +123,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 873 | 235 | 13 | 134 | 89 | 329 | 19 |
+| `propext`, `Quot.sound` | 887 | 235 | 13 | 134 | 89 | 343 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 989 | 296 | 26 | 135 | 90 | 334 | 23 |
+| Total | 1,003 | 296 | 26 | 135 | 90 | 348 | 23 |
 
-The 989-theorem audit adds 16 public GpdRaw theorems on neutral sampling,
+The 1,003-theorem audit adds 14 public GpdRaw theorems on probe
+transfer and reflection of the slot read by a probe. All 14 use
+exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
+zero warnings. All 10,703 declarations in 43 modules passed the check
+for admitted proofs. The kernel-safe audit found zero project axioms.
+None of the 7,409 declarations in Gpd*, Raw* and Nominal depends on
+`Classical.choice`.
+
+The 989-theorem audit added 16 public GpdRaw theorems on neutral sampling,
 simultaneous release, binder descent and reconstruction. All 16 use
 exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
 zero warnings. All 10,657 declarations in 43 modules passed the check
@@ -3111,20 +3120,51 @@ type is typed, the proof rules out the absence of a first step that
 loses typing in that universe. `CheckedPrefix.conv` converts the prefix
 up to that step. The initial type need not have a known sort.
 
+**JT — Which slot supplied the loop?** `ProbeRead k i T` records the
+same computations as `ProbeTrace i T`, with the left endpoint reducing
+to variable `k`. The original trace takes `k = 0`. Weak-head determinism
+makes this index unique, even under nested domain and fiber probes.
+`ProbeEnv.reflect` lifts the trace through an environment of variables
+and Nat. It returns the source slot that mapped to zero, even if
+several slots had that image.
+
+For an `InertIndex`, the loop environment gives a variable or Nat.
+`InertIndex.fiber` replaces that index by a fresh variable and reflects
+the successful test. If the reflected probe still read zero, it would
+give the missing generic test. So it must read the fresh argument,
+and the actual index must supply slot zero. `InertIndex.motive` repeats
+this argument with separate fresh slots for the target and path of J.
+These conclusions apply to both ordinary and frozen descent.
+
+**Changing the type along a probe.** `LoopMap` compares types after
+installing the loop environment. `Joins.loopMap` covers the previous
+common-reduct case. `ProbeMap` also permits substitutions fixing zero
+and changes between Pi and Sigma. A domain probe ignores the fiber.
+A fiber probe compares only the fibers at the closed neutral sample.
+At the root, two nested Id types can have different point types and
+points if the corresponding outer endpoints join. These comparisons
+compose. `LoopMap.focus` uses the typing of the replacement to recover
+a semantic test from the transferred trace.
+
 The remaining obligations are to rule out the following cases at a
 minimal obstruction.
 
 * An application or second projection loses its fiber test at a
-  `DistinctSample` index. For a second projection the input is nonneutral.
+  `DistinctSample` index. No `LoopMap` reaches the sample fiber.
+  An inert index must supply zero and the generic probe must read the
+  argument. For a second projection the input is nonneutral.
 * A neutral J path loses the branch test. For a nonvariable path the
   endpoints must be unrelated and the target must satisfy `DistinctSample`.
+  No `LoopMap` reaches the branch type. If both indices are inert, the
+  generic probe must read a target or path slot supplying zero.
 * An ordinary beta body has none of the returns above. Substitution
   either exceeds the available bound or fails to give a typing at any
-  joining type within that bound.
+  type reachable by `LoopMap` from either tested substituted type.
 * A fresh lambda has a mismatched annotation and its nonvariable body
-  lacks a joining type in the loop context. Alternatively, the original
-  function steps and its reduct cannot be reapplied by the binder rule
-  at a joining fiber within the bound.
+  lacks a typing reachable by `LoopMap` from either tested type in the
+  loop context. Alternatively, the original function steps and its reduct
+  cannot be reapplied by the binder rule at a fiber reachable by
+  `LoopMap` within the bound.
 * After a selection and typed reconstruction, the exposed binder has
   a `BinderLoss`, or it is a matched Pi facing a domain probe or a
   fiber probe without an affordable typed argument.
