@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 915 explicitly named public theorems.
+use only Lean and Std. The audit lists all 925 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -101,10 +101,12 @@ the conditional exclusion to a minimal tested term satisfying `Critical`.
 It rules out every outer Nat elimination, both pair projection redexes
 and binder applications of matching lambdas. For a frozen term, the
 immediate input must lose its required typing on release.
+The theorem `noLoopRoute` excludes mixed sequences of slot releases,
+beta steps and projections that retain the required observation.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 915 public theorems are checked without admitted proofs or project axioms.
+All 925 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -112,11 +114,18 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 801 | 235 | 13 | 134 | 89 | 257 | 19 |
+| `propext`, `Quot.sound` | 811 | 235 | 13 | 134 | 89 | 267 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 915 | 296 | 26 | 135 | 90 | 260 | 23 |
+| Total | 925 | 296 | 26 | 135 | 90 | 270 | 23 |
 
-The 915-theorem audit adds 27 public GpdRaw theorems on local
+The 925-theorem audit adds 10 public GpdRaw theorems on routes
+through beta, J and projection frames. All 10 use exactly `propext`
+and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
+All 10,227 declarations in 43 modules passed the check for admitted
+proofs. The kernel-safe audit found zero project axioms. None of the
+6,933 declarations in Gpd*, Raw* and Nominal depends on `Classical.choice`.
+
+The 915-theorem audit added 27 public GpdRaw theorems on local
 frame failures, slot chains under converted annotations, and beta
 typing. All 27 use exactly `propext` and `Quot.sound`. The clean
 Lean 4.19.0 build emitted zero warnings. All 10,133 declarations
@@ -2800,6 +2809,49 @@ to it as the same loop. This lets the slot argument run inside the
 annotated context even when the annotation differs, without typing
 the substituted body.
 
+**JL — Following the loop through beta and projection.** The theorem
+`noLoopRoute` excludes a `LoopRoute p f` for every typed term `f` whose
+type passes `FocusTest p`. The route records the outstanding observation
+as it follows the syntax. It can finish at a computation to reflexivity
+for the root observation, or at the loop variable for any observation.
+It can pass through a J on the loop and a J whose path computes to
+reflexivity. These steps can alternate with beta and projection.
+
+For example, start at `Fst (J m b (Var 0))`. Inspecting the first
+projection puts a domain observation on the J. Releasing the slot
+transfers that observation to the branch. If the branch is an application
+of a lambda, continue into the body. If a pair is exposed there, follow
+its first component with the original observation. This requires no
+Sigma match on the branch and no typing of the released projection.
+`Obstruction.noFstRoute` also allows a whole sequence of J branches
+before this descent.
+
+**Beta.** The proof of `betaRoute` uses two environments. One supplies
+the semantic values used for decoding. The other replaces variables by
+variable tags. A zero tag identifies the loop, and `Tracks` ensures
+that its context entry decodes as the loop identity. On entering a
+lambda the semantic environment receives the actual argument value.
+The syntax receives tag zero if the argument is already tagged zero,
+and tag one otherwise. Tag one carries no information about the
+argument. The proof compares the two Pi fibers at the actual value
+and obtains a typing of the original body in its annotated context.
+For the binder application rule it first recovers the tail environment.
+`freshRoute` cancels the shift so that the test applies to the original
+body. Neither rule places a size bound on the argument or limits how
+often it occurs. Ordinary computations to reflexivity in the tagged
+syntax lift back through the variable renaming and then instantiate
+in the semantic environment.
+
+**Dependent frames.** A second projection of a pair follows its second
+component using stability of the fiber under the first projection step.
+A second projection of a slot J instead puts a fiber observation on the
+J. An application to a slot J puts the same observation on its function.
+A fiber observation can enter a pair's second component or a lambda
+body using the neutral sample. At the outer frame, `Obstruction.noSndRoute`
+allows any neutral input and `Obstruction.noAppRoute` allows any
+nonvariable neutral argument. In particular, a lambda reached through
+J branches need not accept the original argument at its annotation.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2820,18 +2872,15 @@ least typed slot failures below the outer frame. General dependent
 motives need not come with the typed intermediate comparisons used
 in the constant case.
 
-Ordinary beta still needs typing after substitution for general bodies,
-including converted lambda domains and missing intermediate matches.
-Large duplicated arguments may exceed the space freed by the redex.
-A proof must also handle steps inside forcing frames and the remaining
-binder applications with different annotations.
-
-For a remaining branch under `Fst` or `Snd`, a decoded binder need
-not have a syntactic Sigma match. Continue descending the observation
-or show that the branch supplies a usable match. For `App`, the fixed
-sample argument still needs a nonvariable neutral index and reapplication
-needs a typed argument at the new domain. For `J`, retaining one endpoint
-computation leaves the relation between the two endpoints open.
+The alternative criterion `exclude_of_routes` asks for a root route
+from every remaining ordinary or frozen obstruction. Coverage is open.
+For instance, when a nonvariable argument supplies a function used by
+the body, tag one forgets the lambda needed for the next contraction.
+A general treatment must retain enough of the argument's computation
+or obtain the missing typing after substitution. A slot demand below
+dependent frames can still lack both a usable observation and a typed
+replacement. The route rules also leave general forcing positions,
+Nat recursion inside a body and J frames with unrelated endpoints open.
 Neither `no_last_release` nor unconditional full-K1 exclusion follows yet.
 
 ### Remaining work on independence
