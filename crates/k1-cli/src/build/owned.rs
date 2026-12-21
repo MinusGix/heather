@@ -128,7 +128,7 @@ pub fn verify(args: &[&str]) -> Result<(), String> {
     // with both external artifacts. Never pass user-supplied paths to binutils.
     let (_, cert) = kernel(name)?.rebuild()?;
     check_artifacts(&cert, &record, path, obj, c, opts.oracle)?;
-    let coverage = if cert.kernel == Kernel::Sum { "rip-driven" } else { "decoded-loop-block" };
+    let coverage = "rip-driven";
     let theorem = cert.theorem.map_or_else(|| "null".to_owned(), |id| id.to_string());
     if opts.json {
         println!(

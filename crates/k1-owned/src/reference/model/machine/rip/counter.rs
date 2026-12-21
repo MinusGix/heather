@@ -36,7 +36,7 @@ pub(super) struct Counter {
     pub limit: usize,
     stride: u64,
     reversed: bool,
-    advance: Expr,
+    pub(super) advance: Expr,
     pub test: Expr,
     pub initial: Expr,
 }

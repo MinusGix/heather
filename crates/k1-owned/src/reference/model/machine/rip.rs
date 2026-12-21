@@ -90,7 +90,7 @@ fn reader() -> Expr {
 fn writer() -> Expr {
     pi(mem(), pi(Nat.expr(), pi(Nat.expr(), mem())))
 }
-fn abstract_memory(body: Expr) -> Expr {
+pub(super) fn abstract_memory(body: Expr) -> Expr {
     lam(reader(), lam(writer(), body))
 }
 fn stores(ins: &str) -> bool {
@@ -123,6 +123,7 @@ pub(super) fn prove(
     blocks: [&str; 3],
     read: Expr,
     write: Expr,
+    snapshot: Option<Snapshot>,
 ) -> Check<Expr> {
     let code = blocks
         .into_iter()
@@ -243,7 +244,7 @@ pub(super) fn prove(
             schemes: &schemes, edges: &edges, start, stop, end, k, read, write,
             advance: advance.clone(),
         };
-        checks.push(program.positive(book, step.clone(), fetch.clone())?);
+        checks.push(program.positive(book, step.clone(), fetch.clone(), snapshot)?);
     }
     checks.push(empty_call(book, k, step, end, &edges, advance, fetch)?);
     while checks.len() > 1 {
@@ -418,7 +419,7 @@ mod tests {
                 let prefix = chunk.iter().rev().fold(image, |xs, &x| cons(x, xs));
                 image = book.define(None, prefix).unwrap();
             }
-            let err = prove(&mut book, k, image, blocks, read, write).unwrap_err();
+            let err = prove(&mut book, k, image, blocks, read, write, None).unwrap_err();
             assert!(err.contains("loop:") && err.contains("Mismatch"), "{err}");
         }
     }

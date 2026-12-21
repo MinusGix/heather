@@ -242,10 +242,9 @@ pub(super) fn prove(k: Kernel, source: &[u8], text: &[u8]) -> Check<(Vec<u8>, Op
     .map_err(|e| format!("{}: unsupported .text encoding ({e})", k.name()))?;
     control(&mut book, text, entry, code)?;
     let (step, block) = machine::decode(&mut book, k, text, entry, code, exit)?;
-    // Dot and count already use the list induction inside the scalar proof.
-    if !matches!(k, Kernel::CountZero | Kernel::DotProduct) {
+    // These three bridges already consume their list inductions.
+    if !matches!(k, Kernel::CountZero | Kernel::DotProduct | Kernel::ReverseInplace) {
         match k {
-            Kernel::ReverseInplace => reverse::prove(&mut book, step)?,
             Kernel::Sum => reverse_sum(&mut book, step)?,
             Kernel::AxpyInplace | Kernel::MemcmpU64 | Kernel::FindZero => scan(&mut book, k, step)?,
             _ => maps(&mut book, k, step)?,

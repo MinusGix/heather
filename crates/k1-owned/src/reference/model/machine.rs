@@ -44,8 +44,10 @@ fn tuple(xs: &[Expr]) -> Expr {
     let (a, b) = xs.split_at(xs.len() / 2);
     Pair(tuple_type(xs.len()), tuple(a), tuple(b)).expr()
 }
-fn get(mut s: Expr, mut i: usize) -> Expr {
-    let mut n = N;
+fn get(s: Expr, i: usize) -> Expr {
+    component(s, i, N)
+}
+fn component(mut s: Expr, mut i: usize, mut n: usize) -> Expr {
     while n > 1 {
         if i < n / 2 {
             s = Fst(s).expr();
@@ -284,6 +286,13 @@ fn parse_block(
     Ok((Snd(program).expr(), after, suffix))
 }
 
+struct Snapshot {
+    run: Expr,
+    proof: Expr,
+    spec: Expr,
+    reverse: Option<swap::Reverse>,
+}
+
 pub(super) fn decode(
     book: &mut Book,
     k: Kernel,
@@ -309,6 +318,12 @@ pub(super) fn decode(
         if search { 3 } else { 0 },
     )?;
     let (setup, _, image) = parse_block(book, &text[..start], entry, tail, 0)?;
+    // Normalize the checked prologue once. This avoids reducing the
+    // prefix parser separately at every projection in the source proof.
+    let init = book.define(None, fused(entry)?)?;
+    let ty = pi(mem(), pi(tuple_type(N), tuple_type(N)));
+    book.define(Some(eq(ty.clone(), setup, init.clone())), Refl(ty, init.clone()).expr())?;
+    let setup = init;
     abi::prove(book, k, setup.clone(), returns)?;
     // Search enters at the data comparison. The advance and JE form a
     // separate block, executed only on a successful comparison.
@@ -349,7 +364,7 @@ pub(super) fn decode(
     let run = fast;
     let step = project(book, k, run.clone())?;
     let (read, write) = bytes::memory(book)?;
-    let trace = rip::prove(book, k, image, [entry, code, exit], read.clone(), write.clone())?;
+    let mut snapshot = None;
     let mut theorem = bytes::refine(
         book,
         k,
@@ -371,23 +386,27 @@ pub(super) fn decode(
             | FloorInplace
             | ClampInplace
     ) {
-        let full = maps::prove(book, k, run, setup, read, write)?;
-        theorem = book.both(theorem, full)?;
+        let full = maps::prove(book, k, run, setup, read.clone(), write.clone())?;
+        theorem = book.both(theorem, full.proof.clone())?;
+        snapshot = Some(full);
     } else if matches!(k, CountZero | DotProduct | FindZero | MemcmpU64) {
         let flat = match k {
             CountZero => Some(count(book, step.clone())?),
             DotProduct => Some(dot(book, step.clone())?),
             _ => None,
         };
-        let full = scalars::prove(book, k, run, setup, read, flat, advance)?;
-        theorem = book.both(theorem, full)?;
+        let full = scalars::prove(book, k, run, setup, read.clone(), flat, advance)?;
+        theorem = book.both(theorem, full.proof.clone())?;
+        snapshot = Some(full);
     } else if k == Sum {
-        let full = scalars::sum_loop(book, run, setup, read)?;
+        let full = scalars::sum_loop(book, run, setup, read.clone())?;
         theorem = book.both(theorem, full)?;
     } else {
-        let full = swap::prove(book, run, setup, read, write, step.clone())?;
-        theorem = book.both(theorem, full)?;
+        let full = swap::prove(book, run, setup, read.clone(), write.clone(), step.clone())?;
+        theorem = book.both(theorem, full.proof.clone())?;
+        snapshot = Some(full);
     }
+    let trace = rip::prove(book, k, image, [entry, code, exit], read, write, snapshot)?;
     let theorem = book.both(trace, theorem)?;
     Ok((step, book.both(conversion, theorem)?))
 }

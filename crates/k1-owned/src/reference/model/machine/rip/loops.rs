@@ -2,6 +2,7 @@
 //! line register and byte transactions. Only the proof uses instruction
 //! fetch, relative branches, and the predicate closed under CPU steps.
 use super::*;
+mod bridge;
 use counter::{Counter, transport};
 use std::ops::Range;
 
@@ -225,7 +226,7 @@ impl Program<'_> {
         Frame { r, m: v(4) }
     }
 
-    pub fn positive(&self, book: &mut Book, step: Expr, fetch: Expr) -> Check<Expr> {
+    pub fn positive(&self, book: &mut Book, step: Expr, fetch: Expr, snapshot: Option<Snapshot>) -> Check<Expr> {
         let counter = Counter::new(book, self.k)?;
         let fold = self.fold(book)?;
         let trace = Trace {
@@ -296,7 +297,10 @@ impl Program<'_> {
         let theorem = book
             .define(Some(ty), body)
             .map_err(|e| format!("{:?} entry and loop: {e}", self.k))?;
-        book.define(Some(target), theorem.apps(inputs))
+        let path = book.define(Some(target), theorem.apps(inputs))?;
+        let source = trace.bridge(book, &tail, path.clone(), snapshot.ok_or("missing snapshot")?)
+            .map_err(|e| format!("{:?} bridge: {e}", self.k))?;
+        book.both(path, source)
     }
 }
 
