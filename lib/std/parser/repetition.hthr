@@ -1,0 +1,48 @@
+import self::recursion;
+
+// Stop at a retryable failure and propagate a committed one.
+fn many_at<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1),
+    source: List<T>, begin: Cursor<T>(source)) -> ParserReply<T, List<A>>(source, begin) {
+    guarded<T, List<A>>(source, λ here recur =>
+        on_consuming<T, A, ParserReply<T, List<A>>(source, here)>(source, here, p.run(source, here),
+            λ e => match e.retry {
+                Retryable => pure_at<T, List<A>>(source, here, Nil),
+                Committed => Err(e),
+            },
+            λ s step => rebase(source, here, s.end, s.forward,
+                map_at<T, List<A>, List<A>>(source, s.end, recur(s.end, step),
+                    λ xs => Cons(s.value, xs))),
+            progress.bound(source, here)), begin)
+}
+
+fn many<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) -> Parser<T, List<A>> {
+    MkParser(λ source begin => many_at(p, progress, source, begin))
+}
+fn some<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) -> Parser<T, List<A>> {
+    Parser_bind(p, |a: A| Parser_map(many(p, progress), |xs: List<A>| Cons(a, xs)))
+}
+
+struct Counted<A>(count: Nat) { values: List<A>, length: len(values) == count }
+
+// A finite count permits parsers that succeed without consuming input.
+fn repeat_at<T, A>(count: Nat, p: Parser<T, A>, source: List<T>, begin: Cursor<T>(source)) ->
+    ParserReply<T, Counted<A>(count)>(source, begin) {
+    match count generalizing (begin) {
+        Zero => pure_at<T, Counted<A>(0)>(source, begin, MkCounted(Nil, Refl())),
+        Succ(n) with (ih) => bind_at<T, A, Counted<A>(Succ(n))>(source, begin, p.run(source, begin),
+            λ value middle forward =>
+                map_at<T, Counted<A>(n), Counted<A>(Succ(n))>(source, middle, ih(middle),
+                    λ tail => MkCounted(Cons(value, tail.values),
+                        nat_cong(|i: Nat| Succ(i), len(tail.values), n, tail.length)))),
+    }
+}
+
+fn repeatN<T, A>(count: Nat, p: Parser<T, A>) -> Parser<T, Counted<A>(count)> {
+    MkParser(λ source begin => repeat_at(count, p, source, begin))
+}
+
+theorem some_consumes<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)):
+    Consumes<T, List<A>>(some(p, progress), 1) {
+    bind_consumes(p, |a: A| Parser_map(many(p, progress), |xs: List<A>| Cons(a, xs)), 1, 0, progress,
+        |a: A| consumes_zero(Parser_map(many(p, progress), |xs: List<A>| Cons(a, xs))))
+}

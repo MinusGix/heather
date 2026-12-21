@@ -1,0 +1,220 @@
+// Brzozowski derivatives over scalar codes. Parsing and matching are total
+// functions, so a pattern and its meaning can be packaged together.
+import std::data::list;
+import std::num::nat;
+import self::string;
+
+inductive Regex {
+    NoMatch, Eps, Range(lo: Nat, hi: Nat),
+    Seq(a: Regex, b: Regex), Alt(a: Regex, b: Regex), Star(r: Regex),
+}
+
+fn Regex_nullable(r: Regex) -> Bool {
+    match r {
+        NoMatch => False,
+        Eps => True,
+        Range(_, _) => False,
+        Seq(a, b) with (x, y) => Bool_and(x, y),
+        Alt(a, b) with (x, y) => Bool_or(x, y),
+        Star(_) => True,
+    }
+}
+
+fn Regex_in_range(lo, hi, c: Nat) -> Bool { Bool_and(leb(lo, c), leb(c, hi)) }
+
+fn Regex_deriv(r: Regex, c: Nat) -> Regex {
+    match r {
+        NoMatch => NoMatch,
+        Eps => NoMatch,
+        Range(lo, hi) => Bool_select(Regex_in_range(lo, hi, c), Eps, NoMatch),
+        Seq(a, b) with (x, y) => Bool_select(Regex_nullable(a), Alt(Seq(x, b), y), Seq(x, b)),
+        Alt(a, b) with (x, y) => Alt(x, y),
+        Star(s) with (x) => Seq(x, Star(s)),
+    }
+}
+
+fn Regex_deriv_word(r: Regex, w: List<Nat>) -> Regex { foldl(w, Regex_deriv, r) }
+fn Regex_matches(r: Regex, w: List<Nat>) -> Bool { Regex_nullable(Regex_deriv_word(r, w)) }
+
+// The spelling: alternation `|`, juxtaposition, the postfix `*`, `+` and `?`,
+// parentheses, classes `[a-z_]` of single characters and ranges, and `\c`
+// for a character that would otherwise mean something. Every other
+// character stands for itself.
+
+struct RegexParsed { re: Regex, rest: List<Nat> }
+
+// `(`, `)`, `*`, `+`, `?`, `[`, `\`, `]`, `|`.
+fn regex_special(c: Nat) -> Bool {
+    let group = Bool_or(same(c, 40), same(c, 41));
+    let postfix = Bool_or(same(c, 42), Bool_or(same(c, 43), same(c, 63)));
+    let bracket = Bool_or(same(c, 91), same(c, 93));
+    Bool_or(Bool_or(group, postfix), Bool_or(bracket, Bool_or(same(c, 92), same(c, 124))))
+}
+
+fn regex_or(acc, r: Regex) -> Regex { match acc { NoMatch => r, _ => Alt(acc, r) } }
+fn regex_then(acc, r: Regex) -> Regex { match acc { Eps => r, _ => Seq(acc, r) } }
+
+// The rest of a class item after its first character `c`: `-e` makes it the
+// range `c ..= e`, unless `e` is the class's closing `]`.
+struct RegexClassEnd { hi: Nat, rest: List<Nat> }
+
+fn class_range_end(cs: List<Nat>) -> Option<RegexClassEnd> {
+    match cs {
+        Nil => None,
+        Cons(d, rest) => match same(d, 45) {
+            False => None,
+            True => match rest {
+                Nil => None,
+                Cons(e, rest2) => match same(e, 93) { True => None, False => Some(MkRegexClassEnd(e, rest2)) },
+            },
+        },
+    }
+}
+
+// A class's items up to its `]`, as one alternation.
+fn class_items(fuel: Nat, cs: List<Nat>, acc: Regex) -> Option<RegexParsed> {
+    match fuel generalizing (cs, acc) {
+        Zero => None,
+        Succ(f) with (ih) => match cs {
+            Nil => None,
+            Cons(c, rest) => match same(c, 93) {
+                True => Some(MkRegexParsed(acc, rest)),
+                False => match class_range_end(rest) {
+                    Some(e) => ih(e.rest, regex_or(acc, Range(c, e.hi))),
+                    None => ih(rest, regex_or(acc, Range(c, c))),
+                },
+            },
+        },
+    }
+}
+
+// One atom; `sub` parses the alternation inside a parenthesis.
+fn regex_atom(sub: List<Nat> -> Option<RegexParsed>, fuel: Nat, cs: List<Nat>) -> Option<RegexParsed> {
+    match cs {
+        Nil => None,
+        Cons(c, rest) => match same(c, 40) {
+            True => match sub(rest) {
+                None => None,
+                Some(p) => match p.rest {
+                    Nil => None,
+                    Cons(d, rest2) => match same(d, 41) { True => Some(MkRegexParsed(p.re, rest2)), False => None },
+                },
+            },
+            False => match same(c, 91) {
+                True => class_items(fuel, rest, NoMatch),
+                False => match same(c, 92) {
+                    True => match rest {
+                        Nil => None,
+                        Cons(d, rest2) => Some(MkRegexParsed(Range(d, d), rest2)),
+                    },
+                    False => match regex_special(c) {
+                        True => None,
+                        False => Some(MkRegexParsed(Range(c, c), rest)),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// The postfix operators after an atom.
+fn regex_postfix(fuel: Nat, p: RegexParsed) -> RegexParsed {
+    match fuel generalizing (p) {
+        Zero => p,
+        Succ(f) with (ih) => match p.rest {
+            Nil => p,
+            Cons(c, rest) => match same(c, 42) {
+                True => ih(MkRegexParsed(Star(p.re), rest)),
+                False => match same(c, 43) {
+                    True => ih(MkRegexParsed(Seq(p.re, Star(p.re)), rest)),
+                    False => match same(c, 63) {
+                        True => ih(MkRegexParsed(Alt(Eps, p.re), rest)),
+                        False => p,
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Does a sequence end here: at the end, a `|` or a `)`?
+fn regex_seq_ends(cs: List<Nat>) -> Bool {
+    match cs { Nil => True, Cons(c, _) => Bool_or(same(c, 124), same(c, 41)) }
+}
+
+// Atoms with their postfix operators, joined, up to the sequence's end.
+fn regex_seq(sub: List<Nat> -> Option<RegexParsed>, fuel: Nat, cs: List<Nat>, acc: Regex) -> Option<RegexParsed> {
+    match fuel generalizing (cs, acc) {
+        Zero => None,
+        Succ(f) with (ih) => match regex_seq_ends(cs) {
+            True => Some(MkRegexParsed(acc, cs)),
+            False => match regex_atom(sub, Succ(f), cs) {
+                None => None,
+                Some(a) => {
+                    let b = regex_postfix(Succ(f), a);
+                    ih(b.rest, regex_then(acc, b.re))
+                },
+            },
+        },
+    }
+}
+
+// The alternatives after the first, `| seq` at a time.
+fn regex_alts(sub: List<Nat> -> Option<RegexParsed>, fuel: Nat, p: RegexParsed) -> Option<RegexParsed> {
+    match fuel generalizing (p) {
+        Zero => None,
+        Succ(f) with (ih) => match p.rest {
+            Nil => Some(p),
+            Cons(c, rest) => match same(c, 124) {
+                True => match regex_seq(sub, Succ(f), rest, Eps) {
+                    None => None,
+                    Some(q) => ih(MkRegexParsed(Alt(p.re, q.re), q.rest)),
+                },
+                False => Some(p),
+            },
+        },
+    }
+}
+
+// An alternation, with `fuel` bounding the nesting of parentheses.
+fn regex_alt(fuel: Nat, cs: List<Nat>) -> Option<RegexParsed> {
+    match fuel generalizing (cs) {
+        Zero => None,
+        Succ(f) with (ih) => match regex_seq(ih, Succ(f), cs, Eps) {
+            None => None,
+            Some(p) => regex_alts(ih, Succ(f), p),
+        },
+    }
+}
+
+// A successful parse must consume the whole input.
+fn Regex_parse_codes(cs: List<Nat>) -> Option<Regex> {
+    match regex_alt(Succ(len(cs)), cs) {
+        None => None,
+        Some(p) => match p.rest { Nil => Some(p.re), Cons(_, _) => None },
+    }
+}
+
+fn Regex_codes(s: String) -> List<Nat> { map(s.chars, Char_toNat) }
+fn Regex_parse(s: String) -> Option<Regex> { Regex_parse_codes(Regex_codes(s)) }
+fn Regex_accepts(r: Regex, s: String) -> Bool { Regex_matches(r, Regex_codes(s)) }
+
+// K1 represents the named pattern as data. Its recognizer is definitionally
+// the meaning of the stored term, with no reflected declaration generation.
+struct RegexDefinition { name: String, term: Regex }
+
+fn regex(name, source: String) -> Option<RegexDefinition> {
+    match Regex_parse(source) {
+        None => None,
+        Some(r) => Some(MkRegexDefinition(name, r)),
+    }
+}
+
+fn RegexDefinition_apply(p: RegexDefinition, s: String) -> Bool { Regex_accepts(p.term, s) }
+
+// "[0-9]+" desugars to a digit followed by any number of digits.
+theorem Regex_parse_digits():
+    Regex_parse_codes(Cons(91, Cons(48, Cons(45, Cons(57, Cons(93, Cons(43, Nil))))))) ==
+        Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
+
+theorem Regex_parse_unclosed(): Regex_parse_codes(Cons(40, Nil)) == None<Regex> { Refl() }
