@@ -22,13 +22,13 @@ two columns count legacy counterparts.
 | File | Legacy LOC | K1 LOC | K1 decls | K1 thms | Mapped thms | Mapped |
 |---|---:|---:|---:|---:|---:|---:|
 | hgrind_core | 2434 | 1987 | 231 | 38 | 37 | 191/191 |
-| cutsat_cert | 2705 | 3048 | 470 | 331 | 148 | 230/230 |
+| cutsat_cert | 2705 | 3052 | 470 | 331 | 148 | 230/230 |
 | cutsat_solver | 2575 | 2499 | 158 | 1 | 0 | 140/140 |
 | cutsat_diag | 552 | 433 | 101 | 1 | 0 | 31/31 |
 | ring | 1072 | 874 | 114 | 68 | 53 | 92/92 |
 | simp_laws | 104 | 73 | 9 | 1 | 0 | 8/8 |
 | simp | 239 | 190 | 36 | 7 | 6 | 25/25 |
-| **Total** | 9681 | 9104 | 1119 | 447 | 244 | 717/717 |
+| **Total** | 9681 | 9108 | 1119 | 447 | 244 | 717/717 |
 
 `support`, `arithmetic` and `entry` add 815 lines and 166 declarations.
 The test rejects proof gaps and axioms, checks every global after wire
@@ -73,9 +73,9 @@ Line references below are in `lib/std/tactic/` at the base commit.
   both borrowing and exact cancellation. The bitwise bridges use
   little-endian Boolean lists. A mask of k set bits has value 2^k − 1.
   AND stops at the shorter operand, and its value is the remainder modulo
-  2^k. For shifted OR the input is the retained high operand after truncation.
-  Prepending k zero bits gives the shift. The theorem holds for every length
-  of that operand. Neither bridge requires a fixed-width primitive.
+  2^k. For shifted OR in an e+k bit word, the proof masks the input to
+  e bits before prepending k zero bits. The result holds for every e and k.
+  Neither bridge requires a fixed-width primitive.
   `stepValid` proves that every successful result of `eval_step` denotes
   a true atom. Induction over `CProof` rules out acceptance in a valid
   database, including all three split rules. Both list and tree refutations

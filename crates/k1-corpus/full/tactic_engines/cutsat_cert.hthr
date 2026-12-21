@@ -2333,8 +2333,12 @@ theorem shiftedSum(k: Nat,a,b: List<Bool>): bitsN(b) < wordModulus(k) →
         },
     }
 }
-theorem bv_shl_bor_or_comm(k: Nat,a,b: List<Bool>):
-    Choice::<wordModulus(k) <= bitsN(b),bitsN(bitOr(b,shlBits(k,a))) == bitsN(b)+bitsN(shlBits(k,a))> {
+// In an e+k bit word the top k input bits fall off during the shift.
+theorem bv_shl_bor_or_comm(k,e: Nat,input,b: List<Bool>):
+    Choice::<wordModulus(k) <= bitsN(b),
+        bitsN(bitOr(b,shlBits(k,bitAnd(input,maskBits(e))))) ==
+        bitsN(b)+bitsN(shlBits(k,bitAnd(input,maskBits(e))))> {
+    let a = bitAnd(input,maskBits(e));
     let m = wordModulus(k);
     let n = bitsN(b);
     bool_split_goal::<Choice::<m <= n,bitsN(bitOr(b,shlBits(k,a))) == n+bitsN(shlBits(k,a))>>(leb(m,n),
