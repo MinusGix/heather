@@ -1,26 +1,33 @@
 # Heather K1 scaling toward 20 million declarations
 
-**JN at `2618d7fda` · gate blocked.** The individual workers returned **294/296 points** across 74 attempted curves. **73/74 curves** have all four measurements. Two of those include checker limits, leaving **71 time fits**. The fits and resource checks flagged 30 TIME, 2 RSS and 4 BYTES curves.
+**74/74 curves, 296/296 timing points.** JR at `a76d51358` measured **4/4** `c0/k1` sizes with the 400M replay budget. The other 73 curves come from JN at `2618d7fda`. Two curves include checker limits, leaving **72 time fits**. The checks flagged 31 TIME, 2 RSS and 4 BYTES curves.
+
+The two previously blocked sizes completed in **9.040 s** at 780 declarations and **17.982 s** at 1,560. The four-point time slope was 2.041. Both arena modes flagged RSS growth. All four BYTES flags came from the same data wire prefixes (p = 1.281).
 
 ## 🔴 ALSO FAILING ON MASTER
 
-Both the terminal and JSON runs of `--scale-suite` exited 101 on unmodified master at `c0/k1`, N = 780. Reference replay exhausted the default 100,000,000 fuel budget at `src/scale/replay.rs:162`. The suite buffers all curves before printing, so neither run produced a results table. The [16-crate gate in §4](../../docs/kernel/k1-vs-legacy-perf-record.md#4-verification--trust-record) also records two corpus failures and six Clippy errors.
-
-A separate pass reproduced the fuel failure at **780 and 1,560** declarations. The 195 and 390 prefixes completed. The missing cells have no timings, fuel totals or extrapolation. The full C0 batch encoded in 97.612 ms, replayed in 12.409 s with the default arena and in 11.799 s with retention. Both arena modes flagged RSS growth. All four BYTES flags came from the same data wire prefixes (p = 1.281).
+Both `fuel.c0/k1` workers at 780 and 1,560 declarations failed with `Fuel` at `src/scale/replay.rs:107` on `a76d51358`. The calibration function `spent` still tests 100M as its upper bound. Each budget is above 100M and at most 400M. Dashes mark the two unknown totals and their dependent projections. The full `--scale-suite` invokes these workers after timing. JR verified the individual points only. See the [16-crate gate](../../docs/kernel/k1-vs-legacy-perf-record.md#4-verification--trust-record).
 
 The four checker limits returned timed rejections. Context passed at 80 binders in 12.074 ms and reached depth at 160. The open-domain control passed at 160. Ring passed at N = 1 and exhausted its budget at 2, 4 and 8. Calc and linarith both reached 64 steps. All four `live.cutsat` points completed, ending at 3.218 ms.
 
-## Measurement recovery
+## Measurement procedure
 
-The tables use one separate pass of the unmodified release binary. After all test and Clippy processes finished, run `target/release/heather-k1-bench --scale-point CASE N DIR` sequentially on the grids in `src/scale.rs` and `src/scale/cases.rs`. Use a shared scratch directory. For each replay family first call `prepare.FAMILY` with 4096 for dag and literal or 1 otherwise. Keep the returned declaration count D and use b, 2b, 4b, D where b = floor(D/8).
+JR used a cold release build on an AMD EPYC 9V74 with rustc 1.100.1. A separate legacy Clippy check overlapped the larger points. From the repository root, use an existing scratch directory `$DIR` for all workers.
 
-After all timing workers finished, four workers ran `fuel.FAMILY/OP` on the 82 successful replay points for k1, arena and retain. The report applies the suite’s log fits and thresholds only to complete grids. No Rust source or fuel limit changed.
+```sh
+cargo run --release -p heather-k1-bench -- --scale-point prepare.c0 1 "$DIR"
+for n in 195 390 780 1560; do
+    cargo run --release -p heather-k1-bench -- --scale-point c0/k1 "$n" "$DIR"
+done
+```
 
-## Before (IN) → After (JN @ `2618d7fda`)
+For calibration, replace `c0/k1` with `fuel.c0/k1` at the two largest sizes. JN supplied the other 82 fuel totals. JN ran timing workers sequentially after tests and Clippy, then used four calibration workers. The grids come from `src/scale.rs` and `src/scale/cases.rs`. For replay, run `prepare.FAMILY` with 4096 for dag and literal or 1 otherwise. Use b, 2b, 4b, D where D is the returned declaration count and b = floor(D/8).
 
-IN comes from `03a361a0a` on base `32d2b1270` (AMD EPYC 9V74). JN ran on an Intel Xeon Platinum 8370C. Ratios include machine differences and changes to the corpus. Values above 1× mean JN took less time. Source cases compare the largest shared size without a checker limit. Replay rows compare full batches. Each p uses its own four sizes.
+## Before (IN) → After (JN, with JR for c0/k1)
 
-| Curve | IN p | JN p | IN → JN N | IN ms | JN ms | IN / JN | JN endpoint if different |
+IN comes from `03a361a0a` on base `32d2b1270` (AMD EPYC 9V74). JN ran on an Intel Xeon Platinum 8370C. Ratios include machine differences and changes to the corpus. Values above 1× mean the later run took less time. Source cases compare the largest shared size without a checker limit. Replay rows compare full batches. Each p uses its own four sizes.
+
+| Curve | IN p | After p | IN → After N | IN ms | After ms | IN / After | After endpoint if different |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | live.bool | 3.015 | -0.339 | 8 | 1,060.522 | 0.720 | 1473.92× | — |
 | live.cutsat | -0.030 | 0.068 | 8 | 1.655 | 3.218 | 0.51× | — |
@@ -36,7 +43,7 @@ IN comes from `03a361a0a` on base `32d2b1270` (AMD EPYC 9V74). JN ran on an Inte
 | core/arena | 2.111 | 1.485 | 518 → 520 | 187.692 | 117.082 | 1.60× | — |
 | tactic/arena | 2.163 | 1.478 | 433 | 88.078 | 74.555 | 1.18× | — |
 | c0/encode | 1.242 | 1.046 | 933 → 1560 | 14.528 | 97.612 | 0.15× | — |
-| c0/k1 | 1.203 | — | 933 → 1560 | 1,221.771 | — | — | Fuel |
+| c0/k1 | 1.203 | 2.041 | 933 → 1560 | 1,221.771 | 17,981.579 | 0.07× | JR |
 | c0/arena | 1.066 | 1.642 | 933 → 1560 | 1,016.585 | 12,409.373 | 0.08× | — |
 | c0/retain | 0.942 | 1.697 | 933 → 1560 | 631.565 | 11,799.242 | 0.05× | — |
 | dag/arena | 1.065 | 0.940 | 4096 | 29.706 | 39.482 | 0.75× | — |
@@ -45,18 +52,18 @@ IN comes from `03a361a0a` on base `32d2b1270` (AMD EPYC 9V74). JN ran on an Inte
 
 Ranked by unrounded p. A dash means the case was outside the IN top ten.
 
-| Rank | Curve | IN rank | JN p | Last N | Last ms | Peak KiB |
+| Rank | Curve | IN rank | After p | Last N | Last ms | Peak KiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 1 | core/k1 | 7 | 2.238 | 520 | 663.325 | 4268 |
 | 2 | data/k1 | 5 | 2.146 | 1598 | 10,079.571 | 13460 |
 | 3 | tactic/k1 | 2 | 2.095 | 433 | 218.453 | 4392 |
-| 4 | num/k1 | 8 | 2.033 | 1489 | 5,821.694 | 8964 |
-| 5 | simp.local | — | 1.909 | 32 | 6.808 | 4292 |
-| 6 | rw.local | — | 1.872 | 32 | 13.469 | 4628 |
-| 7 | data/encode | — | 1.824 | 1598 | 60.061 | 18656 |
-| 8 | data/retain | — | 1.770 | 1598 | 1,856.771 | 17660 |
-| 9 | c0/retain | — | 1.697 | 1560 | 11,799.242 | 176896 |
-| 10 | context.fit | — | 1.694 | 48 | 4.585 | 4724 |
+| 4 | c0/k1 | — | 2.041 | 1560 | 17,981.579 | 18100 |
+| 5 | num/k1 | 8 | 2.033 | 1489 | 5,821.694 | 8964 |
+| 6 | simp.local | — | 1.909 | 32 | 6.808 | 4292 |
+| 7 | rw.local | — | 1.872 | 32 | 13.469 | 4628 |
+| 8 | data/encode | — | 1.824 | 1598 | 60.061 | 18656 |
+| 9 | data/retain | — | 1.770 | 1598 | 1,856.771 | 17660 |
+| 10 | c0/retain | — | 1.697 | 1560 | 11,799.242 | 176896 |
 
 ## mathlib4 × 100 · 20 million declarations
 
@@ -74,7 +81,7 @@ The linear scenario repeats the final arena batch at its measured rate. The powe
 
 ## What ran
 
-Run `cargo run --release -p heather-k1-bench -- --scale-suite` from the repository root, then repeat with `--json`. The Cloud VM had a four-CPU quota, 16 GiB of memory, Linux 6.18.64, GCC 14.2.0 and rustc 1.100.1.
+At JN, both terminal and JSON runs of `--scale-suite` stopped at 780 declarations, so the tables use individual workers. The JN Cloud VM had a four-CPU quota, 16 GiB of memory, Linux 6.18.64, GCC 14.2.0 and rustc 1.100.1.
 
 Each point has its own process. Wall time excludes generation and parsing for source cases, includes module parsing and filesystem work for project builds, and includes checking and dropping replay results. After one warmup the median uses five samples, or three for warmups of at least 50 ms. Worker VmHWM includes setup, allocator retention and all repetitions. Wire preparation and fuel checks run in separate processes. Fuel is the minimum accepting shared replay budget. Binary search treats only Fuel as exhaustion. Expensive corpus points first test a previous boundary and its predecessor, falling back to search on any change. Checker fuel units differ.
 
@@ -88,7 +95,7 @@ Fit p by least squares on all four pairs of natural logs using actual N. TIME fl
 
 ## Four-point measurements
 
-Each cell gives **N / median ns / peak KiB**. An exclamation mark marks a checker limit. PARTIAL marks a worker panic. No slope uses fewer than four points. A dash denotes an unavailable metric.
+Each cell gives **N / median ns / peak KiB**. An exclamation mark marks a checker limit. No slope uses fewer than four points. A dash denotes an unavailable metric.
 
 | Case | 1 | 2 | 3 | 4 | p | RSS p | Bytes p | Flags |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -147,7 +154,7 @@ Each cell gives **N / median ns / peak KiB**. An exclamation mark marks a checke
 | literal/retain | 512 / 335477 / 2736 | 1024 / 714066 / 2892 | 2048 / 6149419 / 2940 | 4096 / 5843269 / 3760 | 1.547 | 0.140 | 1.000 | TIME |
 | literal/store | 512 / 46568 / 2880 | 1024 / 112687 / 3192 | 2048 / 186161 / 3704 | 4096 / 382332 / 5168 | 0.984 | 0.275 | 1.000 | — |
 | c0/encode | 195 / 12741076 / 5740 | 390 / 21644867 / 9072 | 780 / 67574872 / 18080 | 1560 / 97611814 / 27868 | 1.046 | 0.783 | 0.961 | — |
-| c0/k1 | 195 / 865745338 / 4888 | 390 / 1662229629 / 6868 | 780 / — / — | 1560 / — / — | — | — | — | PARTIAL |
+| c0/k1 | 195 / 362865471 / 4852 | 390 / 789859246 / 6704 | 780 / 9039825451 / 12648 | 1560 / 17981578505 / 18100 | 2.041 | 0.661 | 0.961 | TIME |
 | c0/arena | 195 / 416740660 / 7484 | 390 / 729884975 / 9940 | 780 / 2420338447 / 17372 | 1560 / 12409373173 / 141696 | 1.642 | 1.353 | 0.961 | TIME+RSS |
 | c0/retain | 195 / 347457572 / 7436 | 390 / 735217796 / 10372 | 780 / 2407665902 / 17992 | 1560 / 11799242251 / 176896 | 1.697 | 1.451 | 0.961 | TIME+RSS |
 | num/encode | 186 / 1650459 / 3252 | 372 / 6736622 / 5528 | 744 / 18572005 / 8648 | 1489 / 42268175 / 14196 | 1.549 | 0.702 | 1.036 | TIME |
@@ -236,7 +243,7 @@ For each largest replay-family batch of D declarations the constant-rate scenari
 | literal/retain | 1426.579 | 43.003 | 940.000 | 14.000 | 28.531587 | 860063477 | 18800000000 | 280000000 | 2981.444108 |
 | literal/store | 93.343 | 112.006 | 1292.000 | — | 1.866855 | 2240117188 | 25840000000 | — | 1.624770 |
 | c0/encode | 62571.676 | 853.722 | 18292.841 | — | 1251.433513 | 17074448718 | 365856820513 | — | 1924.803684 |
-| c0/k1 | — | — | — | — | — | — | — | — | — |
+| c0/k1 | 11526652.888 | 853.722 | 11881.026 | — | 230533.057756 | 17074448718 | 237620512821 | — | 4353485165.114117 |
 | c0/arena | 7954726.393 | 853.722 | 93010.708 | 32599.149 | 159094.527859 | 17074448718 | 1860214153846 | 651982974359 | 68874521.339222 |
 | c0/retain | 7563616.828 | 853.722 | 116116.349 | 31851.703 | 151272.336551 | 17074448718 | 2322326974359 | 637034064103 | 110246975.784059 |
 | num/encode | 28386.954 | 383.846 | 9762.729 | — | 567.739087 | 7676924110 | 195254586971 | — | 105236.028953 |
