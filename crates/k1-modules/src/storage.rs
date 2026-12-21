@@ -12,6 +12,9 @@ struct Body {
 
 #[derive(Debug)]
 pub struct Segment {
+    /// Number of imported slots in this build's elaboration arena on a miss.
+    pub hydrated: usize,
+    pub(super) source: String,
     path: PathBuf,
     registry_hash: Hash,
     /// Only declarations and directives published by this unit.
@@ -87,6 +90,16 @@ impl Segment {
         let bytes = b.read(&mut *file)?;
         let decl = self.check_body(i, &bytes)?;
         Ok(Some(b.decoded.get_or_init(|| decl)))
+    }
+
+    // Use a short-lived decode during compilation. Do not retain a second
+    // copy of the unfolding after the elaboration arena has been discarded.
+    pub(super) fn import_body(&self, i: usize) -> Result<Expr> {
+        let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
+        let bytes = self.bodies[i].read(&mut *file)?;
+        let Decl::Def { body, .. } = self.check_body(i, &bytes)?
+            else { return Err(invalid("expected body")) };
+        Ok(body)
     }
 
     fn check_body(&self, i: usize, bytes: &[u8]) -> Result<Decl> {
@@ -391,7 +404,7 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
         let sym = seg.symbol(*id).ok_or_else(|| invalid("registry slot"))?;
         *id = slots.iter().position(|s| s == sym).ok_or_else(|| invalid("removed slot"))? as u32;
     }
-    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone() })
+    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None })
 }
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
@@ -419,11 +432,21 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         let (actual, mut data) = module_header(&db)?;
         if actual != key { return Err(invalid("module header")) }
         let (delta, registry_reads, original, registry_hash) = read_registry(&mut data, &path, &imports, &slots)?;
+        if let Some((_, rows)) = &imports.flat {
+            for _ in 0..number(&mut data)? {
+                let i = number(&mut data)? as usize;
+                let row = rows.get(i).ok_or_else(|| invalid("flat read slot"))?;
+                if hash(&mut data)? != row.interface || hash(&mut data)? != row.unfolding.unwrap_or_default() {
+                    return Err(invalid("imported declaration changed"))
+                }
+            }
+        }
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
         let mut exported = Sha256::new();
         exported.update(&context);
+        if let Some((forwarded, _)) = &imports.flat { exported.update(forwarded); }
         exported.update(&imports.stamp(&registry_reads));
         let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
         let mut rows = Vec::with_capacity(schema.len());
@@ -498,7 +521,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                     .is_some_and(|sym| sym.name == generated && sym.module == name))
             { return Err(invalid("stale derivation")) }
         }
-        Ok((Segment { path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
+        Ok((Segment { hydrated: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
             imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
@@ -524,6 +547,15 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     let mut header = key.to_vec();
     let (registry_hash, delta) = encode_delta(&compiled.delta)?;
     registry_header(&mut header, &imports, &slots, registry_hash, &compiled.reads);
+    if let Some((_, rows)) = &imports.flat {
+        let reads = compiled.touched.unwrap_or_else(|| (0..rows.len()).collect());
+        header.extend((reads.len() as u32).to_le_bytes());
+        for i in reads {
+            header.extend((i as u32).to_le_bytes());
+            header.extend(rows[i].interface);
+            header.extend(rows[i].unfolding.unwrap_or_default());
+        }
+    }
     header.extend(compiled.layout);
     let bytes = encode(&header, compiled.output, &all, &schema)?;
     // Publish the dependency first. Validate our own inode even if another
@@ -533,6 +565,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     drop(bytes);
     let mut segment = open(file)?.0;
     segment.registry_view = imports.view;
+    if let Some(m) = &checked { segment.hydrated = m.len() - segment.rows.len(); }
     Ok((segment, checked))
 }
 

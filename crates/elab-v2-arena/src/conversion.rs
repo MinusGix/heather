@@ -72,6 +72,7 @@ impl Arena {
                     continue;
                 }
                 Global(id, ls) => {
+                    module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         head = self.import(module, body, ls, 0)?;
                     } else if let Some(&observation) = module.observations.get(&id) {

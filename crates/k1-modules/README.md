@@ -42,10 +42,31 @@ For flat functions, theorems, axioms, inductives (including mutual blocks),
 structs and coinductive records, call
 `heather_k1_modules::build_file(cache, entry, root)`. It uses the same
 discovery and resolves relative names before the K1DB batch build.
-`Build::checked` lists segment misses. The builder replays dependency
-signatures and transparent definitions into each missing module's context.
-Opaque proof changes with unchanged interfaces leave consumer segments valid.
-The `K1DB/modules9/elab3` cache key covers the linked slot order and spacing that affects
+`Build::checked` lists segment misses. For a cached dependency, the builder
+indexes its symbols and registry entries. The client checks in a dense arena.
+`Segment::hydrated` counts the imported slots in the successful arena on a
+miss. A cache hit reports zero. Nominal families include their generated
+slots. The exported segment still uses complete project slot numbering.
+
+The initial selection comes from the client's symbols and operators. The
+loader follows constants in signatures and whole nominal blocks. When
+conversion requests a deferred body or instance search probes a dictionary,
+the driver discards the provisional result and retries with the requested
+rows. Kernel conversion can also require the selected transparent closure.
+Imported tactics audit original proofs for assumptions. Other checks keep
+proofs and module-local unfoldings opaque. The arena checks all published
+rows. Full project verification still replays the closed graph.
+
+The loader reconstructs source metadata for selected nominal blocks,
+instances, defaults and measured functions. Generated derivations and
+compact checks that cannot reconstruct a valid prefix use full replay.
+An already checked root arena can transfer to one child. Independent
+flat dependencies and their empty forwarding facades support per-slot
+read validation. Other graphs retain aggregate interface dependencies
+and registry read stamps. A live tactic client with imported axioms also
+pins opaque proof hashes to prevent stale assumption audits.
+
+The `K1DB/modules10/elab4` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
@@ -61,8 +82,8 @@ slots, seven Acc support slots and 12 NatOrder slots. The Acc family,
 constructor and recursor share a nominal block. Each measured function owns
 its step, definition and opaque equation. The reserved module `#tactics`
 gives siblings stable names such as `#omega/0` and `#order/0` for linking.
-On a miss, the builder replays imported arithmetic tactics to restore the
-elaborator state. It stages sibling prefixes so structural addition, NatOrder
+On demand, the builder regenerates checked arithmetic support and compares
+it with the pinned segment. It stages sibling prefixes so structural addition, NatOrder
 and omega retain their original meanings. Both verifiers share one copy of
 each block and check duplicate rows against it.
 
@@ -83,3 +104,47 @@ cache, warm retains it, and edit changes only the base theorem proof.
 Set `K1_NOMINAL=1` on the same release command to add a parameterized list
 and stream to every arm and use full arena replay. In this mode throughput
 counts published constant slots, including generated ones.
+
+## Repeated client edits
+
+For a non-exporting client, `build.with_client(name, |client| ...)` prepares
+one index over the build's pinned dependencies. `client.check(source)` checks
+an edit and returns its imported slot count. It does not write a segment.
+Use a fresh build for import changes, dependency edits or publication.
+Ordinary `build` and `build_file` calls include source discovery, parsing,
+signature validation and complete slot planning on each invocation.
+
+Run the release benchmark from the workspace root.
+
+```sh
+for n in 1000 10000 50000 std; do
+    cargo run --release -p heather-k1-modules --example hydration -- "$n"
+done
+```
+
+Each case starts with a fresh temporary cache. The benchmark measures
+31 checks against one pinned index and three distinct edits that each
+reopen the warm cache and publish a client segment. Linux RSS is sampled
+from `/proc/self/status` after the operations and includes the snapshot
+and retained allocator memory. The samples measure current process RSS.
+
+### Release measurements
+
+Paired runs on the same four-CPU cloud workspace compared `9580a3c5c`
+with the indexed loader. Other test processes were active. Times and RSS
+for publishing are medians of three client edits. The indexed column is
+the median of 31 non-publishing checks after preparing the index. Each
+synthetic client returns one imported Nat. The std client returns True.
+
+| Imports | Arena slots before → after | Publish before → after (ms) | RSS before → after (KiB) | Indexed check (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 | 1,000 → 1 | 11.02 → 5.97 | 5,216 → 5,060 | 9.04 |
+| 10,000 | 10,000 → 1 | 74.10 → 57.85 | 31,780 → 17,336 | 9.53 |
+| 50,000 | 50,000 → 1 | 365.17 → 289.05 | 117,652 → 100,808 | 9.20 |
+| std::std | 6,424 → 4 | 2,856.42 → 296.53 | 109,984 → 106,424 | 27.59 |
+
+The CLI counts 5,123 declarations in 65 std files. The client import
+prefix has 6,424 slots after nominal expansion and helper deduplication.
+The baseline used the complete prefix. The four selected slots are the
+Bool family, its two constructors and its recursor. Index construction
+and storage remain linear in the import namespace.

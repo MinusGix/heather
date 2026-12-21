@@ -159,6 +159,7 @@ impl Goal {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
         let key = a.key(module, ty)?;
+        module.request_instances(&key);
         module.reads.borrow_mut().record_class(module.head_name(key[0]));
         // Check local dictionary hypotheses before consulting negative memoization.
         for &i in self.locals.iter().rev() {
