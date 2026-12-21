@@ -5357,6 +5357,592 @@ theorem ShortestRun.noPathBeta {n i m b p A x y H v} (r : ShortestRun n i (.J m 
   obtain ⟨_,u,_,v⟩ := h.result
   exact r.pathRepair j mt bt sep u rel v
 
+namespace Recovery
+
+/-- Ordinary evaluation. Counting contractions lets us recurse both on
+the forced input and on the continuation after the head contraction. -/
+private inductive Steps : Nat → Expr → Expr → Prop where
+  | done : Steps 0 p p
+  | more : Step bare p q → Steps n q z → Steps (n+1) p z
+
+variable {n : Nat} {p q z : Expr}
+
+private theorem counted (w : Whnf bare p z) : ∃ n, Steps n p z := by
+  induction w with
+  | done => exact ⟨_,.done⟩
+  | more s _ ih => obtain ⟨_,u⟩ := ih; exact ⟨_,.more s u⟩
+
+private theorem Steps.finish (w : Steps n p z) (h : ∀ q, ¬ Step bare z q) :
+    Whnf bare p z := by
+  induction w with
+  | done => exact .done h
+  | more s _ ih => exact .more s (ih h)
+
+private theorem Steps.split (w : Steps n p z) (F : Expr → Expr)
+    (decomp : ∀ x y, Step bare (F x) y →
+      (∀ a, ¬ Step bare x a) ∨ ∃ a, Step bare x a ∧ y = F a) :
+    ∀ u, p = F u → (∃ y, Steps n u y ∧ F y = z) ∨ ∃ k l x y, k < n ∧ l < n ∧ Steps k u x ∧
+      (∀ a, ¬ Step bare x a) ∧ Step bare (F x) y ∧ Steps l y z := by
+  induction w with
+  | done => exact fun u h => .inl ⟨_,.done,h.symm⟩
+  | more s rest ih =>
+    rintro u rfl
+    rcases decomp _ _ s with stop|⟨a,t,e⟩
+    · exact .inr ⟨0,_,_,_,by omega,Nat.lt_succ_self _,.done,stop,s,rest⟩
+    rcases ih a e with ⟨_,r,b⟩|⟨_,_,_,_,i,j,b,c,d,f⟩
+    · exact .inl ⟨_,.more t r,b⟩
+    exact .inr ⟨_,_,_,_,Nat.succ_lt_succ i,Nat.lt.step j,.more t b,c,d,f⟩
+
+/-- Descend only into positions forced by ordinary evaluation. -/
+inductive Visit : Expr → Expr → Prop where
+  | here : Visit input input
+  | step : Step bare input next → Visit next site → Visit input site
+  | app : Visit input site → Visit (.App input a) site
+  | fst : Visit input site → Visit (.Fst input) site
+  | snd : Visit input site → Visit (.Snd input) site
+  | path : Visit input site → Visit (.J m b input) site
+  | target : Visit input site → Visit (.ElimNat m b s input) site
+
+private theorem Steps.resume {F : Expr → Expr} {a b}
+    (w : Steps n p q) (lift : ∀ {u v}, Step bare u v → Step bare (F u) (F v))
+    (s : Step bare (F q) b) (v : Visit b a) : Visit (F p) a := by
+  induction w with
+  | done => exact .step s v
+  | more t _ ih => exact .step (lift t) (ih s)
+
+/-- Exclude the constant true tree, in particular the interpretations
+of Empty and Squash. A domain or an inhabited fiber can witness this. -/
+def Live (R : Tree) := R ≠ leaf (fun _ _ => True)
+
+def Checked (p : Expr) (R : Tree) :=
+  ∃ T k, HasType bare loops.raw p T ∧ Decodes k (inst natLoop T) R
+
+/-- The function has actually reached a typed lambda with the same
+interpretation as the caller's Pi. The argument fails direct checking
+at that lambda's annotation, and no typing of the return has the
+requested fiber tree. -/
+def BetaFault (p : Expr) :=
+  ∃ f a A B C b R k, Visit p (.App f a) ∧
+    HasType bare loops.raw f (.Pi A B) ∧ HasType bare loops.raw a A ∧
+    Whnf bare f (.Lam C b) ∧ Decodes k (inst natLoop (.Pi A B)) R ∧
+    Checked (.Lam C b) R ∧ (¬ Direct bare loops.raw a C) ∧
+    ∃ j S, Decodes j (inst natLoop (B.subst [a])) S ∧ Live S ∧ ¬ Checked (b.subst [a]) S
+
+private theorem BetaFault.lift (h : BetaFault q)
+    (f : ∀ {a}, Visit q a → Visit p a) : BetaFault p := by
+  obtain ⟨_,_,_,_,_,_,_,_,v,t⟩ := h
+  exact ⟨_,_,_,_,_,_,_,_,f v,t⟩
+
+/-- A typed J actually visited by evaluation, with a computed loop
+slot and a result whose decoded type is not indiscrete everywhere. -/
+def SlotSite (p : Expr) :=
+  ∃ m b a T k R, Visit p (.J m b a) ∧ Direct bare loops.raw (.J m b a) T ∧
+    Whnf bare a (.Var 0) ∧ Decodes k (inst natLoop T) R ∧ Live R ∧
+    ∀ i, FocusTest i T → ∃ U, HasType bare loops.raw b U ∧ FocusTest i U
+
+variable {M : Prop}
+
+/-- Enable slot sites only when looking for a release. In particular,
+ordinary computations to a pair or lambda cannot stop at a slot site. -/
+private def Fault (M : Prop) (p : Expr) := BetaFault p ∨ (M ∧ SlotSite p)
+
+private theorem Fault.lift (h : Fault M q)
+    (f : ∀ {a}, Visit q a → Visit p a) : Fault M p := by
+  rcases h with b|⟨m,_,_,_,_,_,_,v,t⟩
+  · exact .inl (b.lift f)
+  exact .inr ⟨m,_,_,_,_,_,_,f v,t⟩
+
+private theorem typed {T} (h : HasType bare loops.raw p T) :
+    ∃ k R, Decodes k (inst natLoop T) R ∧ R [] (inst natLoop p) (inst natLoop p) := by
+  obtain ⟨_,f⟩ := fundamental h 1
+  obtain ⟨_,d,_,u⟩ := f natFits
+  exact ⟨_,_,d,u⟩
+
+private theorem Checked.direct {R} (h : Checked p R) :
+    ∃ T k, Direct bare loops.raw p T ∧ Decodes k (inst natLoop T) R := by
+  obtain ⟨_,_,t,d⟩ := h
+  cases t with
+  | direct a => exact ⟨_,_,a,d⟩
+  | change a c =>
+    obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
+    cases unique r d
+    exact ⟨_,_,a,l⟩
+
+private theorem Live.dom {r D F} (l : Live D) : Live (node r D F) := by
+  intro e
+  exact l (funext fun t => congrFun e (none :: t))
+
+private theorem Live.cod {r D F x} (l : Live (F x)) : Live (node r D F) := by
+  intro e
+  apply l
+  funext t a b
+  apply propext
+  exact ⟨fun _ => trivial,fun _ => (show D [] x x ∧ F x t a b by
+    change node r D F (some x :: t) a b
+    rw [e]
+    trivial).2⟩
+
+private theorem subCode {B a k R} (d : Decodes k ((inst natLoop B 1).subst [inst natLoop a]) R) :
+    Decodes k (inst natLoop (B.subst [a])) R := by
+  rwa [Raw.inst_subst,← Raw.inst_body]
+
+private theorem fields {P a b D F}
+    (h : Checked (.Pair P a b) (pairTree D F)) :
+    Checked a D ∧ Checked b (F (inst natLoop a)) := by
+  obtain ⟨_,_,u,c⟩ := h.direct
+  cases u with
+  | pair _ conv ha hb =>
+    obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv conv).agree natFits)
+    cases unique l c
+    change Decodes _ (.Sigma _ _) _ at r
+    generalize eq : pairTree D F = R at r
+    cases r with
+    | dark t => cases t
+    | step s => cases s
+    | sigma x i =>
+      cases domain eq
+      obtain ⟨_,_,e,aa⟩ := typed ha
+      cases unique x e
+      rw [fiber eq aa]
+      exact ⟨⟨_,_,ha,x⟩,_,_,hb,subCode (i _ aa)⟩
+
+private theorem body {C b a D F} (h : Checked (.Lam C b) (fnTree D F))
+    (ha : Direct bare loops.raw a C) : Checked (b.subst [a]) (F (inst natLoop a)) := by
+  obtain ⟨_,_,u,c⟩ := h.direct
+  cases u with
+  | @lam _ _ _ _ U _ bt =>
+    change Decodes _ (.Pi _ _) _ at c
+    generalize eq : fnTree D F = R at c
+    cases c with
+    | dark t => cases t
+    | step s => cases s
+    | pi x i =>
+      cases domain eq
+      obtain ⟨_,_,e,aa⟩ := typed (.direct ha)
+      cases unique x e
+      rw [fiber eq aa]
+      have fit := Fits.cons (A := C) (a := inst natLoop a) (b := inst natLoop a)
+        (natFits.lift (Nat.le_max_left 1 _))
+        (At.lift ⟨_,x,x,aa⟩ (Nat.le_max_right 1 _))
+      have r := subCode (B := U) (a := a) (i _ aa)
+      rw [Raw.inst_subst] at r
+      obtain ⟨E,v,m⟩ := bt.invert
+      have ht := HasType.direct (Substitution.single v ha)
+      rcases m with rfl|⟨_,cv⟩
+      · rw [← Raw.inst_subst] at r; exact ⟨_,_,ht,r⟩
+      obtain ⟨_,l,t⟩ := universe_iff.mp ((fundamentalConv cv).agree fit)
+      cases unique t r
+      rw [← Raw.inst_subst] at l
+      exact ⟨_,_,ht,l⟩
+
+private inductive Value : Expr → Prop where
+  | pair : Value (.Pair P a b)
+  | lam : Value (.Lam C b)
+  | succ : Value (.Succ a)
+
+private def EndAt (M : Prop) (z : Expr) := Value z ∨ M ∧ ∃ q, Release z q
+
+private theorem released {R} (s : Release z q) : ¬ (Value z ∧ Checked z R) := by
+  rintro ⟨v,_⟩
+  cases v <;> cases s
+
+private theorem idLive {A x y R j} (d : Decodes j (inst natLoop (.Id A x y)) R) :
+    Live R := by
+  change Decodes _ (.Id _ _ _) _ at d
+  cases d with
+  | dark t => cases t
+  | step t => cases t
+  | id =>
+    intro e
+    have h := congrFun (congrFun (congrFun e [none]) .Nat) .Nat
+    obtain ⟨_,bad,_⟩ := h.mpr trivial
+    cases bad
+
+private def Subruns (M : Prop) (n : Nat) (p : Expr) :=
+  ∀ {u v R q}, sizeOf u < sizeOf p → Steps n u v → M → Release v q →
+    Checked u R → Live R → (¬ Fault M u) → False
+
+private def SmallerRuns (M : Prop) (n : Nat) :=
+  ∀ {k u v R}, k < n → Steps k u v → EndAt M v → Checked u R → Live R →
+    (¬ Fault M u) → ¬ ¬ (Value v ∧ Checked v R)
+
+private theorem appRun {f a A B R j} (ih : SmallerRuns M n)
+    (sub : Subruns M n (.App f a)) (w : Steps n (.App f a) z)
+    (out : EndAt M z) (ft : HasType bare loops.raw f (.Pi A B))
+    (at' : HasType bare loops.raw a A) (d : Decodes j (inst natLoop (B.subst [a])) R)
+    (live : Live R) (safe : ¬ Fault M (.App f a)) : ¬ ¬ (Value z ∧ Checked z R) := by
+  rcases w.split (fun x => .App x a)
+    (by
+      intro x y t
+      cases t with
+      | beta => exact .inl (by intro _ r; cases r)
+      | appFn r => exact .inr ⟨_,r,rfl⟩) f rfl with ⟨_,a0,rfl⟩|⟨_,_,_,_,l,k,u,stop,s,v⟩
+  · rcases out with bad|⟨mode,_,rel⟩
+    · cases bad
+    cases rel with
+    | app r =>
+      obtain ⟨_,_,c,_⟩ := typed ft
+      change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at c
+      cases c with
+      | dark h => cases h
+      | step h => cases h
+      | pi x i e =>
+        obtain ⟨_,_,y,aa⟩ := typed at'
+        cases unique x y
+        cases unique (subCode (B := B) (a := a) (i _ aa)) d
+        exact (sub (by simp; omega) a0 mode r ⟨_,_,ft,.pi x i e⟩ (Live.cod live)
+          (fun h => safe (h.lift Visit.app))).elim
+  cases s with
+  | appFn r => exact (stop _ r).elim
+  | beta =>
+    obtain ⟨j',S,c,_⟩ := typed ft
+    change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at c
+    cases c with
+    | dark h => cases h
+    | step h => cases h
+    | pi x i e =>
+      obtain ⟨_,_,y,aa⟩ := typed at'
+      cases unique x y
+      cases unique (subCode (B := B) (a := a) (i _ aa)) d
+      intro miss
+      apply ih l u (.inl .lam) ⟨_,_,ft,.pi x i e⟩ (Live.cod live)
+        (fun h => safe (h.lift Visit.app))
+      rintro ⟨_,lam⟩
+      have no := fun ht => ih k v out ht live
+        (fun h => safe (h.lift (u.resume (F := fun x => .App x a) Step.appFn .beta))) miss
+      exact safe (.inl ⟨_,_,_,_,_,_,_,_,.here,ft,at',u.finish stop,.pi x i e,lam,
+        fun aC => no (body lam aC),_,_,d,live,no⟩)
+
+private theorem pairCode {A B} (pt : HasType bare loops.raw p (.Sigma A B)) :
+    ∃ j D F, Decodes j (inst natLoop (.Sigma A B)) (pairTree D F) ∧
+      Decodes j (inst natLoop A) D ∧
+      Decodes j (inst natLoop (B.subst [.Fst p])) (F (inst natLoop (.Fst p))) ∧
+      ∀ a, Joins (.Fst p) a → F (inst natLoop (.Fst p)) = F (inst natLoop a) := by
+  obtain ⟨_,_,c,r⟩ := typed pt
+  change Decodes _ (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at c
+  cases c with
+  | dark h => cases h
+  | step h => cases h
+  | sigma x i e =>
+    exact ⟨_,_,_,.sigma x i e,x,subCode (i _ r.1),
+      fun _ h => e _ _ ((h.instantiate natLoop).move (stable x) r.1)⟩
+
+private theorem Steps.first {P a b} (w : Steps n p (.Pair P a b)) : Joins (.Fst p) a := by
+  generalize h : Expr.Pair P a b = y at w
+  induction w with
+  | done => cases h; exact .left .fst .same
+  | more t _ ih => exact .left (.fstArg t) (ih h)
+
+private theorem fstRun {A B R j} (ih : SmallerRuns M n)
+    (sub : Subruns M n (.Fst p)) (w : Steps n (.Fst p) z)
+    (out : EndAt M z) (pt : HasType bare loops.raw p (.Sigma A B))
+    (d : Decodes j (inst natLoop A) R)
+    (live : Live R) (safe : ¬ Fault M (.Fst p)) : ¬ ¬ (Value z ∧ Checked z R) := by
+  rcases w.split Expr.Fst
+    (by
+      intro x y t
+      cases t with
+      | fst => exact .inl (by intro _ r; cases r)
+      | fstArg r => exact .inr ⟨_,r,rfl⟩) p rfl with ⟨_,a0,rfl⟩|⟨_,_,_,_,l,k,u,stop,s,v⟩
+  · rcases out with bad|⟨mode,_,rel⟩
+    · cases bad
+    cases rel with
+    | fst r =>
+      obtain ⟨_,_,_,c,x,_⟩ := pairCode pt
+      cases unique x d
+      exact (sub (by simp) a0 mode r ⟨_,_,pt,c⟩ (Live.dom live)
+        (fun h => safe (h.lift Visit.fst))).elim
+  cases s with
+  | fstArg r => exact (stop _ r).elim
+  | fst =>
+    obtain ⟨_,_,_,c,x,_⟩ := pairCode pt
+    cases unique x d
+    intro miss
+    apply ih l u (.inl .pair) ⟨_,_,pt,c⟩ (Live.dom live) (fun h => safe (h.lift Visit.fst))
+    rintro ⟨_,pair⟩
+    exact ih k v out (fields pair).1 live
+      (fun h => safe (h.lift (u.resume (F := Expr.Fst) Step.fstArg .fst))) miss
+
+private theorem sndRun {A B R j} (ih : SmallerRuns M n)
+    (sub : Subruns M n (.Snd p)) (w : Steps n (.Snd p) z)
+    (out : EndAt M z) (pt : HasType bare loops.raw p (.Sigma A B))
+    (d : Decodes j (inst natLoop (B.subst [.Fst p])) R)
+    (live : Live R) (safe : ¬ Fault M (.Snd p)) : ¬ ¬ (Value z ∧ Checked z R) := by
+  rcases w.split Expr.Snd
+    (by
+      intro x y t
+      cases t with
+      | snd => exact .inl (by intro _ r; cases r)
+      | sndArg r => exact .inr ⟨_,r,rfl⟩) p rfl with ⟨_,a0,rfl⟩|⟨_,_,_,_,l,k,u,stop,s,v⟩
+  · rcases out with bad|⟨mode,_,rel⟩
+    · cases bad
+    cases rel with
+    | snd r =>
+      obtain ⟨_,_,_,c,_,x,_⟩ := pairCode pt
+      cases unique x d
+      exact (sub (by simp) a0 mode r ⟨_,_,pt,c⟩ (Live.cod live)
+        (fun h => safe (h.lift Visit.snd))).elim
+  cases s with
+  | sndArg r => exact (stop _ r).elim
+  | snd =>
+    obtain ⟨_,_,_,c,_,x,e⟩ := pairCode pt
+    cases unique x d
+    intro miss
+    apply ih l u (.inl .pair) ⟨_,_,pt,c⟩ (Live.cod live) (fun h => safe (h.lift Visit.snd))
+    rintro ⟨_,pair⟩
+    have b := (fields pair).2
+    rw [← e _ u.first] at b
+    exact ih k v out b live
+      (fun h => safe (h.lift (u.resume (F := Expr.Snd) Step.sndArg .snd))) miss
+
+private theorem jRun {m b A x y H v R j} (ih : SmallerRuns M n)
+    (sub : Subruns M n (.J m b p)) (w : Steps n (.J m b p) z)
+    (out : EndAt M z) (pt : HasType bare loops.raw p (.Id A x y)) (scope : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (bt : HasType bare loops.raw b (.App (.App m x) (.Refl A x)))
+    (d : Decodes j (inst natLoop (.App (.App m y) p)) R)
+    (live : Live R) (safe : ¬ Fault M (.J m b p)) : ¬ ¬ (Value z ∧ Checked z R) := by
+  rcases w.split (Expr.J m b)
+    (by
+      intro x y t
+      cases t with
+      | j => exact .inl (by intro _ r; cases r)
+      | path r => exact .inr ⟨_,r,rfl⟩) p rfl with ⟨_,a0,rfl⟩|⟨_,_,_,_,_,k,u,stop,s,t⟩
+  · rcases out with bad|⟨mode,_,rel⟩
+    · cases bad
+    cases rel with
+    | slot => exact (safe (.inr ⟨mode,_,_,_,_,_,_,.here,.j pt scope mt bt,
+        a0.finish Head.var.stop,d,live,fun _ test => ⟨_,bt,
+          computedSlotFocus pt scope mt test
+            (map_trace (a0.finish Head.var.stop) natLoop Head.var.stop)⟩⟩)).elim
+    | path r =>
+      obtain ⟨_,_,c,_⟩ := typed pt
+      exact (sub (by simp; omega) a0 mode r ⟨_,_,pt,c⟩ (idLive c)
+        (fun h => safe (h.lift Visit.path))).elim
+  cases s with
+  | path r => exact (stop _ r).elim
+  | j =>
+    obtain ⟨_,a⟩ := fundamental pt 1
+    obtain ⟨_,l,r⟩ := universe_iff.mp (motiveJ (p := p) (y := y) scope (fundamental mt)
+      natFits (a natFits) ⟨_,_,map_trace (u.finish stop) natLoop (by intro _ h; cases h)⟩)
+    cases unique r d
+    exact ih k t out ⟨_,_,bt,l⟩ live
+      (fun h => safe (h.lift (u.resume (F := Expr.J m b) Step.path .j)))
+
+private theorem Steps.join (w : Steps n p q) : Joins p q := by
+  induction w with
+  | done => exact .same
+  | more s _ ih => exact .left s ih
+
+private theorem natCode {m v R j}
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (pt : HasType bare loops.raw p .Nat) (u : Steps n p q)
+    (d : Decodes j (inst natLoop (.App m p)) R)
+    {a} (rel : numbers (inst natLoop q) (inst natLoop a)) :
+    Decodes (rank v) (inst natLoop (.App m a)) R := by
+  obtain ⟨_,_,e,r⟩ := typed pt
+  have c : Decodes 0 (inst natLoop .Nat) (leaf numbers) := .nat
+  cases unique c e
+  have pa := (stable c).trans ((u.join.instantiate natLoop).move (stable c) r) rel
+  have eq := (fundamental mt).type (Fits.cons (A := .Nat)
+    (a := inst natLoop p) (b := inst natLoop a) natFits ⟨_,.nat,.nat,pa⟩)
+  rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+  obtain ⟨_,l,t⟩ := universe_iff.mp eq
+  cases unique d l
+  exact t
+
+private theorem natLive : Live (leaf numbers) := by
+  intro e
+  have h : leaf numbers [] .Nat .Nat := by rw [e]; trivial
+  obtain ⟨_,a,_⟩ := h
+  cases a with
+  | dark h => cases h
+  | step h => cases h
+
+private theorem natRun {m b s v R j} (ih : SmallerRuns M n)
+    (sub : Subruns M n (.ElimNat m b s p))
+    (w : Steps n (.ElimNat m b s p) z) (out : EndAt M z)
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (bt : HasType bare loops.raw b (.App m .Zero))
+    (st : HasType bare loops.raw s (natStep m)) (pt : HasType bare loops.raw p .Nat)
+    (d : Decodes j (inst natLoop (.App m p)) R)
+    (live : Live R) (safe : ¬ Fault M (.ElimNat m b s p)) : ¬ ¬ (Value z ∧ Checked z R) := by
+  rcases w.split (Expr.ElimNat m b s)
+    (by
+      intro x y r
+      cases r with
+      | target a => exact .inr ⟨_,a,rfl⟩
+      | _ => exact .inl (by intro _ a; cases a)) p rfl with ⟨_,a0,rfl⟩|⟨_,_,_,_,l,k,u,stop,h,t⟩
+  · rcases out with bad|⟨mode,_,rel⟩
+    · cases bad
+    cases rel with
+    | target r =>
+      exact (sub (by simp; omega) a0 mode r ⟨_,0,pt,.nat⟩ natLive
+        (fun h => safe (h.lift Visit.target))).elim
+  have go := ih (R := R) k t out
+  have next := fun a => safe (Fault.lift a
+    (u.resume (F := Expr.ElimNat m b s) Step.target h))
+  cases h with
+  | target r => exact (stop _ r).elim
+  | zero => exact go ⟨_,_,bt,natCode mt pt u d ⟨_,.zero,.zero⟩⟩ live next
+  | litZero => exact go ⟨_,_,bt,natCode mt pt u d ⟨_,.lit,.zero⟩⟩ live next
+  | litSucc =>
+    rename_i i
+    have a : HasType bare loops.raw (.NatLit i) .Nat := .direct .natLit
+    exact go ⟨_,_,applyNatStep st a (.direct (.elimNat mt bt st a)),
+      natCode mt pt u d ⟨_,.lit,.succ .lit⟩⟩ live next
+  | succ =>
+    intro miss
+    apply ih l u (.inl .succ) ⟨_,0,pt,.nat⟩ natLive (fun a => safe (a.lift Visit.target))
+    rintro ⟨_,r⟩
+    obtain ⟨_,_,a,_⟩ := r.direct
+    cases a with
+    | succ a =>
+      obtain ⟨_,_,e,x⟩ := typed a
+      cases unique (show Decodes 0 (inst natLoop .Nat) (leaf numbers) from .nat) e
+      obtain ⟨_,x,y⟩ := x
+      exact go ⟨_,_,applyNatStep st a (.direct (.elimNat mt bt st a)),
+        natCode mt pt u d ⟨_,.succ x,.succ y⟩⟩ live next miss
+
+/-- A head contraction shortens the run. If the frame stays frozen,
+the forced operand has the same run length and smaller syntax. -/
+private theorem recover {R} (w : Steps n p z) (out : EndAt M z)
+    (h : Checked p R) (live : Live R) (safe : ¬ Fault M p) :
+    ¬ ¬ (Value z ∧ Checked z R) := by
+  induction n using Nat.strongRecOn generalizing p z R with
+  | ind n ih =>
+    have recs : SmallerRuns M n := fun l => ih _ l
+    generalize eqp : sizeOf p = d
+    induction d using Nat.strongRecOn generalizing p z R with
+    | ind d inner =>
+      have sub : Subruns M n p := by
+        intro u v T q lt a m s t l f
+        exact inner (sizeOf u) (by omega) a (.inr ⟨m,_,s⟩) t l f rfl (released s)
+      obtain ⟨_,_,a,d⟩ := h.direct
+      generalize eq : loops.raw = G at a
+      cases a <;> try subst G
+      case app f x => exact appRun recs sub w out f x d live safe
+      case freshApp f =>
+        obtain ⟨g,x,e⟩ := freshOrdinary f
+        rw [← e] at d
+        exact appRun recs sub w out (eq.symm ▸ g) (eq.symm ▸ x) d live safe
+      case fst t => exact fstRun recs sub w out t d live safe
+      case snd t => exact sndRun recs sub w out t d live safe
+      case j m t j b => exact jRun recs sub w out t j m b d live safe
+      case elimNat m b s t => exact natRun recs sub w out m b s t d live safe
+      case elimSquash =>
+        change Decodes _ (.Squash _) _ at d
+        cases d with
+        | dark x => cases x
+        | step x => cases x
+        | squash => exact (live rfl).elim
+      case unsquashEmpty =>
+        change Decodes _ (.Empty _) _ at d
+        cases d with
+        | dark x => cases x
+        | step x => cases x
+        | empty => exact (live rfl).elim
+      case const l => cases l.1
+      all_goals
+        cases w with
+        | more s => cases s
+        | done =>
+          rcases out with yes|⟨_,_,s⟩
+          · exact fun miss => miss ⟨yes,h⟩
+          · cases s
+
+/-- A computed pair can lose its syntactic Sigma typing. Recovery only
+needs the decoded tree, at the actual first field. -/
+theorem second {P a b A B i} (pt : HasType bare loops.raw p (.Sigma A B))
+    (test : FocusTest i (B.subst [.Fst p])) (w : Whnf bare p (.Pair P a b))
+    (safe : ¬ BetaFault p) :
+    ¬ ¬ ∃ T, HasType bare loops.raw b T ∧ FocusTest i T := by
+  obtain ⟨_,u⟩ := counted w
+  obtain ⟨_,_,_,c,_,x,e⟩ := pairCode pt
+  intro miss
+  apply recover (M := False) u (.inl .pair) ⟨_,_,pt,c⟩ (Live.cod (test.nontrivial x))
+    (fun f => safe (f.resolve_right (fun a => a.1)))
+  rintro ⟨_,h⟩
+  obtain ⟨_,_,bt,d⟩ := (fields h).2
+  rw [← e _ u.first] at d
+  obtain ⟨_,_,y,m⟩ := test
+  cases unique x y
+  exact miss ⟨_,bt,_,_,d,m⟩
+
+/-- A frozen computation at a nontrivial decoded type reaches either a
+beta failure or a typed J whose path computes to the loop variable. -/
+theorem frozen {T k R} (pt : HasType bare loops.raw p T)
+    (d : Decodes k (inst natLoop T) R) (l : Live R)
+    (w : Whnf bare p z) (s : Release z q) : ¬ ¬ (BetaFault p ∨ SlotSite p) := by
+  obtain ⟨_,u⟩ := counted w
+  intro no
+  exact recover (M := True) u (.inr ⟨trivial,_,s⟩) ⟨_,_,pt,d⟩ l
+    (fun h => no (h.imp_right And.right)) (released s)
+
+theorem path {A x y} (pt : HasType bare loops.raw p (.Id A x y))
+    (w : Whnf bare p z) (s : Release z q) : ¬ ¬ (BetaFault p ∨ SlotSite p) := by
+  obtain ⟨_,_,d,_⟩ := typed pt
+  exact frozen pt d (idLive d) w s
+
+theorem function {A B a i} (ft : HasType bare loops.raw p (.Pi A B))
+    (at' : HasType bare loops.raw a A) (test : FocusTest i (B.subst [a]))
+    (w : Whnf bare p z) (s : Release z q) : ¬ ¬ (BetaFault p ∨ SlotSite p) := by
+  obtain ⟨_,_,c,_⟩ := typed ft
+  change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at c
+  cases c with
+  | dark h => cases h
+  | step h => cases h
+  | pi x i e =>
+    obtain ⟨_,_,y,aa⟩ := typed at'
+    cases unique x y
+    exact frozen ft (.pi x i e) (Live.cod (test.nontrivial (subCode (i _ aa)))) w s
+
+theorem application {A B a i C b} (ft : HasType bare loops.raw p (.Pi A B))
+    (at' : HasType bare loops.raw a A) (test : FocusTest i (B.subst [a]))
+    (w : Whnf bare p (.Lam C b)) (safe : ¬ BetaFault (.App p a)) :
+    ¬ ¬ ∃ T, HasType bare loops.raw (b.subst [a]) T ∧ FocusTest i T := by
+  obtain ⟨_,_,c,_⟩ := typed ft
+  change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at c
+  cases c with
+  | dark h => cases h
+  | step h => cases h
+  | pi x i e =>
+    rename_i _ F _
+    obtain ⟨_,_,y,aa⟩ := typed at'
+    cases unique x y
+    have d := subCode (B := B) (a := a) (i _ aa)
+    have live := test.nontrivial d
+    obtain ⟨_,u⟩ := counted w
+    intro miss
+    apply recover (M := False) u (.inl .lam) ⟨_,_,ft,.pi x i e⟩ (Live.cod live)
+      (fun f => safe ((f.resolve_right (fun t => t.1)).lift Visit.app))
+    rintro ⟨_,lam⟩
+    have no : ¬ Checked (b.subst [a]) (F (inst natLoop a)) := by
+      rintro ⟨_,_,ht,r⟩
+      obtain ⟨_,_,j,m⟩ := test
+      cases unique d j
+      exact miss ⟨_,ht,_,_,r,m⟩
+    exact safe ⟨_,_,_,_,_,_,_,_,.here,ft,at',w,.pi x i e,lam,
+      fun aC => no (body lam aC),_,_,d,live,no⟩
+
+end Recovery
+
+theorem ShortestRun.secondFault {n i p A B} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p])) :
+    ¬ ¬ Recovery.BetaFault p := by
+  obtain ⟨_,_,_,_,_,s,w,l,v⟩ := r.secondPair pt t
+  intro safe
+  exact Recovery.second pt t (.more s w) safe fun ⟨_,h,d⟩ => r.least l v h d
+
+theorem ShortestRun.applicationFault {n i p a A B C b} (r : ShortestRun n i (.App p a))
+    (ft : HasType bare loops.raw p (.Pi A B)) (at' : HasType bare loops.raw a A)
+    (t : FocusTest i (B.subst [a])) (w : Whnf bare p (.Lam C b)) :
+    ¬ ¬ Recovery.BetaFault (.App p a) := by
+  obtain ⟨_,l,u⟩ := r.time.frame (F := fun x => .App x a) Step.appFn w
+  obtain ⟨_,k,v⟩ := u.advance (.inl .beta)
+  intro safe
+  exact Recovery.application ft at' t w safe fun ⟨_,h,d⟩ => r.least (by omega) v h d
+
 /-- The alternatives at a shortest tested erased run. Each is local to
 the displayed subject. No reconstruction frontier is needed. -/
 inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
@@ -5377,6 +5963,8 @@ inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
           ∀ z q S, LoopRelated A a z → ErasedAhead (b.subst [a]) q → HasType bare loops.raw q S →
             ¬ (LoopMap i (E.subst [z]) S ∨ LoopMap i (B.subst [z]) S)) →
       (¬ BetaPrefix (.Pi A B) p) →
+      (∀ C b, Whnf bare p (.Lam C b) → ¬ ¬ Recovery.BetaFault (.App p a)) →
+      (∀ z q, Whnf bare p z → Release z q → ¬ ¬ (Recovery.BetaFault p ∨ Recovery.SlotSite p)) →
       TimedGap n i (.App p a)
   | snd : HasType bare loops.raw p (.Sigma A B) → FocusTest i (B.subst [.Fst p]) →
       FiberLoss i B (.Fst p) → DistinctSample A (.Fst p) → (¬ LoopNeutral p) →
@@ -5389,6 +5977,7 @@ inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
       (∀ P a b z q S, Whnf bare p (.Pair P a b) → LoopRelated A (.Fst p) z →
         ErasedAhead b q → HasType bare loops.raw q S → ¬ LoopMap i (B.subst [z]) S) →
       (¬ BetaPrefix (.Sigma A B) p) →
+      (¬ ¬ Recovery.BetaFault p) →
       TimedGap n i (.Snd p)
   | path : HasType bare loops.raw p (.Id A x y) → JScope loops.raw A x H →
       HasType bare H (K1.fresh (K1.fresh m)) (.Sort v) →
@@ -5401,6 +5990,7 @@ inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
       (∀ q T, ErasedAhead p q → HasType bare loops.raw q T → ¬ LoopTest T) →
       (∀ C l u, Whnf bare A (.Id C l u) → IdentityCrossing A x y) →
       (∀ z, LoopRelated A y z → ¬ BetaPrefix (.Id A x z) p) →
+      (¬ ¬ (Recovery.BetaFault p ∨ Recovery.SlotSite p)) →
       TimedGap n i (.J m b p)
 
 theorem ShortestRun.appGap {n i p a A B} (r : ShortestRun n i (.App p a))
@@ -5418,6 +6008,7 @@ theorem ShortestRun.appGap {n i p a A B} (r : ShortestRun n i (.App p a))
         exact r.noVarBody ht at' t
       · rintro f rfl h
         exact r.noEtaBody h at' t) (r.noPiBeta ft at' t)
+    (fun _ _ => r.applicationFault ft at' t) (fun _ _ => Recovery.function ft at' t)
 
 theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     (h : HasType bare loops.raw p T) (t : FocusTest i T) : TimedGap n i p := by
@@ -5430,7 +6021,7 @@ theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
       obtain ⟨a,b,c⟩ := r.sndLoss pt u
       exact .snd pt u a b c (r.secondPair pt u) (fun _ => r.sigmaRepair pt u)
         (fun _ _ _ => r.pairEndpoint pt u) (fun _ _ _ _ w => r.fieldRepair pt u w)
-        (fun _ _ _ _ _ _ w => r.fieldMap pt u w) (r.noSigmaBeta pt u)
+        (fun _ _ _ _ _ _ w => r.fieldMap pt u w) (r.noSigmaBeta pt u) (r.secondFault pt u)
     case app ft at' => exact r.appGap ft at' u
     case freshApp ft =>
       obtain ⟨f,a,e⟩ := freshOrdinary ft
@@ -5441,7 +6032,7 @@ theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
       exact .path pt j mt bt u a b c d e ⟨_,_,w,s,b.releaseHead w s⟩ (r.jMinimum j mt d) r.pathBudget
         (fun _ _ => r.pathRepair j mt bt d) (fun _ _ => r.pathRoot)
         (fun _ _ _ => r.identityPath pt (a.unrelated c) e)
-        (fun _ => r.noPathBeta j mt bt d)
+        (fun _ => r.noPathBeta j mt bt d) (Recovery.path pt w s)
     case elimNat mt bt st pt =>
       exact (r.noNat mt bt st pt u).elim
     case elimSquash => exact (noFocusSquash u).elim

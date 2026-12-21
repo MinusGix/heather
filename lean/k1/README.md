@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,237 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,248 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -136,11 +136,14 @@ to subsume fresh application under ordinary application. LB rules out
 release of the second projection's input at a shortest run. LC proves
 substitution for directly typed arguments, excludes beta reductions
 that recover the required input type, and tests the J path on its own
-clock. Application, second projection of a computed pair and J remain open.
+clock. Wave 12 follows the decoded type through ordinary evaluation.
+At a shortest tested run, a computed pair or lambda requires a
+specific failure of beta substitution. Frozen functions and J paths also admit a typed inner
+J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,237 public theorems are checked without admitted proofs or project axioms.
+All 1,248 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -148,11 +151,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 45 | 37 | 6 | 0 | 0 | 4 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,117 | 235 | 13 | 134 | 89 | 573 | 19 |
+| `propext`, `Quot.sound` | 1,128 | 235 | 13 | 134 | 89 | 584 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,237 | 296 | 26 | 135 | 90 | 582 | 23 |
+| Total | 1,248 | 296 | 26 | 135 | 90 | 593 | 23 |
 
-The LC audit adds 12 public GpdRaw theorems, each using exactly
+Wave 12 adds 11 public GpdRaw theorems, including three previously
+private helpers. All 11 use exactly `propext` and `Quot.sound`. The
+Lean 4.19.0 build emitted zero warnings and zero errors. All 11,688
+declarations in 43 modules passed the `sorryAx` check. The kernel-safe
+audit found zero unexpected or project axioms. None of the 1,137 public
+theorems or 8,394 declarations in the 36 Gpd*, Raw* and Nominal modules
+depends on `Classical.choice`. Only Sets and Model use choice.
+
+The 1,237-theorem LC audit added 12 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 11,599 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
@@ -3684,16 +3695,37 @@ excludes the slot-to-reflexivity direction. The remaining endpoint
 classes are sample to slot, sample to reflexivity, and reflexivity
 to slot.
 
-**Remaining LC obligations.** `no_last_release_of_timed_gaps` and
+**Wave 12 — Recovery through ordinary evaluation.** `Recovery.Checked p R`
+means that some typing of p decodes to R in `natLoop`. Recovery follows
+the actual first field of a pair and the actual argument of a function.
+It descends by ordinary step count, then by term size when a forcing
+frame stays frozen. It handles nested projections, ordinary and fresh
+applications, J on a computed reflexivity and Nat recursion.
+
+`Recovery.Visit` follows head steps and forced operands. A `BetaFault`
+is a visited typed application whose function computes to a typed
+lambda with the caller's Pi tree. The argument lacks direct typing at
+the annotation, and **no typing of the substituted body** has the
+requested fiber tree. A `SlotSite` is a visited directly typed J whose
+path computes to variable zero. Every focus test on its direct type
+transfers to its branch. Both sites require a result tree different
+from the constant true tree.
+
+The new witnesses are double-negated. A contradiction from each
+alternative suffices constructively. A slot site alone can occur in
+well-typed terms. The open question is how to exclude it together
+with the outer test and shortest-run constraints.
+
+**Remaining Wave 12 obligations.** `no_last_release_of_timed_gaps` and
 `exclude_of_timed_gaps` still require
 `∀ n i p, ShortestRun n i p → ¬ TimedGap n i p`.
 All three constructors remain.
 
 | Case | What still needs to be ruled out |
 | --- | --- |
-| Application | The function reaches a release or a lambda. No strict precomputation restores the Pi typing. At direct beta no precomputed related argument has direct typing at the annotation. The body is neither a variable nor `fresh f` for an `f` with that Pi typing. Both a beta replay with a related typed argument and a return via `betaMap` fail. |
-| Second projection | A non-neutral input loses its fiber sample and computes to a pair in one or more steps. The second field has a shorter run. The pair loses the Sigma typing, `sigmaRepair` cannot restore it with related first projections, and no precomputed second field has a type reachable by `LoopMap` from a related fiber. |
-| J | The neutral nonvariable path reaches a release at a neutral head and evades every precomputed root test. The target and source classes separate the motive tests, and the branch fails its test. No strict precomputation gives a path to a related target. `JMinimum` excludes cheaper combinations at related targets. `PathBudget` excludes a tested J with a strictly precomputed path and no increase in branch time. |
+| Application | If the function reaches a lambda, `ShortestRun.applicationFault` requires a `BetaFault` in the application. If it reaches a release, `Recovery.function` requires a `BetaFault` or `SlotSite` in the function. The LC restrictions on Pi repair and beta replay still apply. |
+| Second projection | `ShortestRun.secondFault` requires a `BetaFault` inside the computed pair input. Otherwise `Recovery.second` recovers a tested typing of the second field on its shorter run, even if the pair lost its original Sigma typing. |
+| J | `Recovery.path` requires a `BetaFault` or `SlotSite` inside the neutral nonvariable path. The outer motive separates the endpoint classes, the branch fails its test, and the LC path clock and repair exclusions still apply. |
 
 `Timed.splitJ` gives the exact cost of J as the path time plus two ticks
 for contraction plus the branch time. `PathTime` ends at any reflexivity.
