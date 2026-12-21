@@ -94,7 +94,7 @@ fn generated(n: usize, dag: bool) -> Vec<Decl> {
 }
 // Replay has a single total fuel budget and returns no counter. Only Fuel
 // failures can bound the search. Any other rejection is a broken benchmark.
-fn spent(hint: Option<u64>, mut check: impl FnMut(u64) -> heather_k1::Result<()>) -> u64 {
+fn spent(hint: Option<u64>, limit: u64, mut check: impl FnMut(u64) -> heather_k1::Result<()>) -> u64 {
     // For costly stable inputs, verify BOTH sides of the old boundary.
     // A stale hint never determines the answer. Recalibrate on any change.
     if let Some(f) = hint
@@ -103,7 +103,7 @@ fn spent(hint: Option<u64>, mut check: impl FnMut(u64) -> heather_k1::Result<()>
     {
         return f;
     }
-    let (mut lo, mut hi) = (0, wire::Limits::default().fuel);
+    let (mut lo, mut hi) = (0, limit);
     check(hi).unwrap();
     while lo < hi {
         let mid = (lo + hi) / 2;
@@ -168,7 +168,7 @@ pub(super) fn run(name: &str, n: usize, dir: &Path) -> Point {
         .ns;
         return point;
     }
-    point.fuel = spent(fuel_hint(family, op, n), check);
+    point.fuel = spent(fuel_hint(family, op, n), limits.fuel, check);
     point
 }
 #[test]
@@ -184,7 +184,7 @@ fn replay_budget() {
 fn stale_hints_are_recalibrated() {
     for guess in [None, Some(50), Some(51), Some(52)] {
         assert_eq!(
-            spent(guess, |x| if x >= 51 { Ok(()) } else { Err(Error::Fuel) }),
+            spent(guess, wire::Limits::default().fuel, |x| if x >= 51 { Ok(()) } else { Err(Error::Fuel) }),
             51
         );
     }
