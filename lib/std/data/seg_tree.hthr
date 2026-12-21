@@ -1,0 +1,116 @@
+import self::list;
+inductive SegTree<A> {
+    SEmpty,
+    SLeaf(val: A),
+    SBranch(size: Nat, agg: A, left: SegTree<A>, right: SegTree<A>),
+}
+fn seg_len<A>(t: SegTree<A>) -> Nat {
+    match t {
+        SEmpty => 0,
+        SLeaf(x) => 1,
+        SBranch(n, v, l, r) => n,
+    }
+}
+fn seg_query_all<A>(t: SegTree<A>, z: A) -> A {
+    match t {
+        SEmpty => z,
+        SLeaf(x) => x,
+        SBranch(n, v, l, r) => v,
+    }
+}
+fn seg_join<A>(op: A -> A -> A, z: A, l, r: SegTree<A>) -> SegTree<A> {
+    SBranch(seg_len(l) + seg_len(r), op(seg_query_all(l, z), seg_query_all(r, z)), l, r)
+}
+fn seg_build<A>(op: A -> A -> A, z: A, xs: List<A>, fuel: Nat) -> SegTree<A> {
+    match fuel generalizing (xs) {
+        Zero => SEmpty,
+        Succ(k) with (ih) => match xs {
+            Nil => SEmpty,
+            Cons(x, t) => match t {
+                Nil => SLeaf(x),
+                Cons(y, u) => seg_join(op, z, ih(take(xs, half(len(xs)))), ih(drop(xs, half(len(xs))))),
+            },
+        },
+    }
+}
+fn seg_from_list<A>(op: A -> A -> A, z: A, xs: List<A>) -> SegTree<A> {
+    seg_build(op, z, xs, len(xs))
+}
+fn seg_to_list<A>(t: SegTree<A>) -> List<A> {
+    match t {
+        SEmpty => Nil,
+        SLeaf(x) => Cons(x, Nil),
+        SBranch(n, v, l, r) with (il, ir) => append(il, ir),
+    }
+}
+fn seg_lookup<A>(t: SegTree<A>, i: Nat) -> Option<A> {
+    match t generalizing (i) {
+        SEmpty => None,
+        SLeaf(x) => choose(same(i, 0), Some(x), None),
+        SBranch(n, v, l, r) with (il, ir) => choose(leb(seg_len(l), i), ir(sub(i, seg_len(l))), il(i)),
+    }
+}
+fn seg_modify<A>(op: A -> A -> A, z: A, t: SegTree<A>, i: Nat, f: A -> A) -> SegTree<A> {
+    match t generalizing (i) {
+        SEmpty => SEmpty,
+        SLeaf(x) => SLeaf(choose(same(i, 0), f(x), x)),
+        SBranch(n, v, l, r) with (il, ir) => choose(leb(seg_len(l), i), seg_join(op, z, l, ir(sub(i, seg_len(l)))), seg_join(op, z, il(i), r)),
+    }
+}
+fn seg_update<A>(op: A -> A -> A, z: A, t: SegTree<A>, i: Nat, x: A) -> SegTree<A> {
+    seg_modify(op, z, t, i, |a: A| x)
+}
+fn seg_query<A>(op: A -> A -> A, z: A, t: SegTree<A>, lo, hi: Nat) -> A {
+    match t generalizing (lo, hi) {
+        SEmpty => z,
+        SLeaf(x) => choose(both(same(lo, 0), leb(1, hi)), x, z),
+        SBranch(n, v, l, r) with (il, ir) => choose(either(leb(hi, lo), leb(n, lo)), z, choose(both(same(lo, 0), leb(n, hi)), v, op(il(lo, hi), ir(sub(lo, seg_len(l)), sub(hi, seg_len(l)))))),
+    }
+}
+theorem seg_join_len<A>(op: A -> A -> A, z: A, l, r: SegTree<A>): seg_len(seg_join(op, z, l, r)) == seg_len(l) + seg_len(r) {
+    Refl()
+}
+theorem seg_join_query_all<A>(op: A -> A -> A, z: A, l, r: SegTree<A>): seg_query_all(seg_join(op, z, l, r), z) == op(seg_query_all(l, z), seg_query_all(r, z)) {
+    Refl()
+}
+theorem seg_query_empty<A>(op: A -> A -> A, z: A, lo, hi: Nat): seg_query(op, z, SEmpty, lo, hi) == z {
+    Refl()
+}
+theorem seg_query_pair<A>(op: A -> A -> A, z, x, y: A): seg_query(op, z, seg_from_list(op, z, Cons(x, Cons(y, Nil))), 0, 2) == op(x, y) {
+    Refl()
+}
+theorem seg_update_pair<A>(op: A -> A -> A, z, x, y, a: A): seg_query_all(seg_update(op, z, seg_from_list(op, z, Cons(x, Cons(y, Nil))), 1, a), z) == op(x, a) {
+    Refl()
+}
+theorem seg_range_example: seg_query(add, 0, seg_update(add, 0, seg_from_list(add, 0, Cons(1, Cons(2, Cons(3, Cons(4, Nil))))), 2, 5), 1, 3) == 7 {
+    Refl()
+}
+fn SegSizeOk<A>(t: SegTree<A>) -> Sort {
+    match t {
+        SEmpty => Unit,
+        SLeaf(x) => Unit,
+        SBranch(n, v, l, r) with (il, ir) => Pair<n == seg_len(l) + seg_len(r), Pair<il, ir>>,
+    }
+}
+theorem seg_join_size_ok<A>(op: A -> A -> A, z: A, l, r: SegTree<A>, h: SegSizeOk(l), g: SegSizeOk(r)): SegSizeOk(seg_join(op, z, l, r)) {
+    MkPair(seg_join_len(op, z, l, r), MkPair(h, g))
+}
+theorem seg_len_to_list<A>(t: SegTree<A>): SegSizeOk(t) -> len(seg_to_list(t)) == seg_len(t) {
+    match t {
+        SEmpty => |h: Unit| Refl(),
+        SLeaf(x) => |h: Unit| Refl(),
+        SBranch(n, v, l, r) with (il, ir) => |h: SegSizeOk(SBranch(n, v, l, r))| trans(len(append(seg_to_list(l), seg_to_list(r))), len(seg_to_list(l)) + len(seg_to_list(r)), n, len_append(seg_to_list(l), seg_to_list(r)), trans(len(seg_to_list(l)) + len(seg_to_list(r)), seg_len(l) + seg_len(r), n, binary(add, len(seg_to_list(l)), seg_len(l), len(seg_to_list(r)), seg_len(r), il(h.snd.fst), ir(h.snd.snd)), sym(n, seg_len(l) + seg_len(r), h.fst))),
+    }
+}
+theorem seg_build_ok<A>(op: A -> A -> A, z: A, xs: List<A>, fuel: Nat): SegSizeOk(seg_build(op, z, xs, fuel)) {
+    match fuel generalizing (xs) {
+        Zero => Triv,
+        Succ(k) with (ih) => match xs {
+            Nil => Triv,
+            Cons(x, t) => match t {
+                Nil => Triv,
+                Cons(y, u) => seg_join_size_ok(op, z, seg_build(op, z, take(Cons(x, Cons(y, u)), half(len(Cons(x, Cons(y, u))))), k), seg_build(op, z, drop(Cons(x, Cons(y, u)), half(len(Cons(x, Cons(y, u))))), k), ih(take(Cons(x, Cons(y, u)), half(len(Cons(x, Cons(y, u)))))), ih(drop(Cons(x, Cons(y, u)), half(len(Cons(x, Cons(y, u))))))),
+            },
+        },
+    }
+}

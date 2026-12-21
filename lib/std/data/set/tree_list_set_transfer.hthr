@@ -1,0 +1,25 @@
+import self::tree_finite_set;
+fn tree_of_list<A>(xs: List<A>) -> SetTree<A> {
+    match xs {
+        Nil => SetVacant,
+        Cons(x, t) with (ih) => SetJoin(SetItem(x), ih),
+    }
+}
+theorem enumerate_tree_of_list<A>(xs: List<A>): enumerate_tree(tree_of_list(xs)) == xs {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => cong_cons(x, x, enumerate_tree(tree_of_list(t)), t, Refl(), ih),
+    }
+}
+theorem tree_of_list_members<A>(xs: List<A>, a: A): Iff<tree_member(a, tree_of_list(xs)), Mem(a, xs)> {
+    same_members_of_eq(enumerate_tree(tree_of_list(xs)), xs, enumerate_tree_of_list(xs), a)
+}
+theorem tree_round_trip<A>(xs: SetTree<A>): TreeSame(tree_of_list(enumerate_tree(xs)), xs) {
+    tree_of_list_members(enumerate_tree(xs))
+}
+theorem list_round_trip<A>(xs: List<A>): SameMembers(enumerate_tree(tree_of_list(xs)), xs) {
+    tree_of_list_members(xs)
+}
+fn enumerate_selected<A>(xs: SetTree<A>, selected: SetElement<SetTree<A>, A>(tree_member<A>, xs)) -> SetElement<List<A>, A>(Mem<A>, enumerate_tree(xs)) {
+    MkSetElement(selected.value, selected.belongs)
+}

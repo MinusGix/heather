@@ -1,0 +1,84 @@
+import self::collection_api;
+
+// Pure Briggs–Torczon model. The dense and sparse arrays are functions
+// on Nat. Only the active prefix and its inverse entries are constrained.
+struct SparseSet { cap: Nat, n: Nat, dense: Nat -> Nat, sparse: Nat -> Nat }
+struct SparseValid(s: SparseSet) {
+    fits: s.n <= s.cap,
+    bounded: (i: Nat) -> i < s.n -> s.dense(i) < s.cap,
+    inverse: (i: Nat) -> i < s.n -> s.sparse(s.dense(i)) == i,
+}
+fn sparse_from_uninit(cap: Nat, dense, sparse: Nat -> Nat) -> SparseSet {
+    MkSparseSet(cap, 0, dense, sparse)
+}
+fn sparse_init(cap: Nat) -> SparseSet { sparse_from_uninit(cap, |i: Nat| 0, |i: Nat| 0) }
+fn sparse_has(s: SparseSet, x: Nat) -> Bool {
+    both(leb(Succ(x), s.cap), both(leb(Succ(s.sparse(x)), s.n), same(s.dense(s.sparse(x)), x)))
+}
+fn sparse_clear(s: SparseSet) -> SparseSet { sparse_from_uninit(s.cap, s.dense, s.sparse) }
+fn sparse_write(a: Nat -> Nat, i, v, j: Nat) -> Nat { choose(same(i, j), v, a(j)) }
+fn sparse_add(s: SparseSet, x: Nat) -> SparseSet {
+    MkSparseSet(s.cap, Succ(s.n), sparse_write(s.dense, s.n, x), sparse_write(s.sparse, x, s.n))
+}
+fn sparse_insert(s: SparseSet, x: Nat) -> SparseSet {
+    choose(both(leb(Succ(x), s.cap), both(leb(Succ(s.n), s.cap), neg(sparse_has(s, x)))), sparse_add(s, x), s)
+}
+fn sparse_remove(s: SparseSet, x: Nat) -> SparseSet {
+    let i = s.sparse(x);
+    let y = s.dense(pred(s.n));
+    choose(sparse_has(s, x), MkSparseSet(s.cap, pred(s.n), sparse_write(s.dense, i, y), sparse_write(s.sparse, y, i)), s)
+}
+fn sparse_size() -> CollectionLen<SparseSet> { MkCollectionLen(|s: SparseSet| s.n) }
+fn sparse_read() -> SeqRead<SparseSet, Nat>(sparse_size()) {
+    MkSeqRead(|s: SparseSet, i: Nat, h: i < s.n| s.dense(i))
+}
+theorem sparse_both_false(b: Bool): both(b, False) == False { match b { True => Refl(), False => Refl() } }
+theorem sparse_clear_absent(s: SparseSet, x: Nat): sparse_has(sparse_clear(s), x) == False {
+    sparse_both_false(leb(Succ(x), s.cap))
+}
+theorem sparse_write_hit(a: Nat -> Nat, i, v: Nat): sparse_write(a, i, v, i) == v {
+    cong_fn(|b: Bool| choose(b, v, a(i)), same_self(i))
+}
+theorem sparse_write_miss(a: Nat -> Nat, i, v, j: Nat, ne: (i == j) -> Empty): sparse_write(a, i, v, j) == a(j) {
+    cong_fn(|b: Bool| choose(b, v, a(j)), force_false(same(i, j), |p: same(i, j) == True| ne(same_sound(i, j, p))))
+}
+theorem sparse_add_hit(s: SparseSet, x: Nat, h: x < s.cap): sparse_has(sparse_add(s, x), x) == True {
+    let d = sparse_write(s.dense, s.n, x);
+    trans(sparse_has(sparse_add(s, x), x), both(leb(Succ(x), s.cap), both(leb(Succ(s.n), Succ(s.n)), same(d(s.n), x))), True,
+        cong_fn(|i: Nat| both(leb(Succ(x), s.cap), both(leb(Succ(i), Succ(s.n)), same(d(i), x))),
+            sparse_write_hit(s.sparse, x, s.n)),
+        binary(both, leb(Succ(x), s.cap), True, both(leb(Succ(s.n), Succ(s.n)), same(d(s.n), x)), True,
+            leb_true(Succ(x), s.cap, h),
+            binary(both, leb(Succ(s.n), Succ(s.n)), True, same(d(s.n), x), True,
+                leb_refl(Succ(s.n)), trans(same(d(s.n), x), same(x, x), True,
+                    cong_fn(|y: Nat| same(y, x), sparse_write_hit(s.dense, s.n, x)), same_self(x)))))
+}
+theorem sparse_swap_example():
+    sparse_has(sparse_remove(sparse_insert(sparse_insert(sparse_init(4), 3), 1), 3), 1) == True { Refl() }
+theorem sparse_stale_example():
+    sparse_has(sparse_remove(sparse_insert(sparse_insert(sparse_init(4), 3), 1), 3), 3) == False { Refl() }
+
+theorem sparse_zero_bound(n: Nat): 0 <= n { by omega }
+theorem sparse_uninit_valid(cap: Nat, d, p: Nat -> Nat): SparseValid(sparse_from_uninit(cap, d, p)) {
+    MkSparseValid(sparse_zero_bound(cap),
+        |i: Nat, e: i < 0| false_elim(nat_succ_not_le_zero(i, e)),
+        |i: Nat, e: i < 0| false_elim(nat_succ_not_le_zero(i, e)))
+}
+theorem sparse_dense_member(s: SparseSet, v: SparseValid(s), i: Nat, h: i < s.n):
+    sparse_has(s, s.dense(i)) == True {
+    let x = s.dense(i);
+    trans(sparse_has(s, x), both(leb(Succ(x), s.cap), both(leb(Succ(i), s.n), same(x, x))), True,
+        cong_fn(|j: Nat| both(leb(Succ(x), s.cap), both(leb(Succ(j), s.n), same(s.dense(j), x))), v.inverse(i, h)),
+        binary(both, leb(Succ(x), s.cap), True, both(leb(Succ(i), s.n), same(x, x)), True,
+            leb_true(Succ(x), s.cap, v.bounded(i, h)),
+            binary(both, leb(Succ(i), s.n), True, same(x, x), True, leb_true(Succ(i), s.n, h), same_self(x))))
+}
+theorem sparse_duplicate(s: SparseSet, x: Nat, h: sparse_has(s, x) == True): sparse_insert(s, x) == s {
+    let a = leb(Succ(x), s.cap);
+    let b = leb(Succ(s.n), s.cap);
+    let off = trans(both(a, both(b, False)), both(a, False), False,
+        cong_fn(both(a), sparse_both_false(b)), sparse_both_false(a));
+    cong_fn(|q: Bool| choose(q, sparse_add(s, x), s),
+        trans(both(a, both(b, neg(sparse_has(s, x)))), both(a, both(b, False)), False,
+            cong_fn(|u: Bool| both(a, both(b, neg(u))), h), off))
+}

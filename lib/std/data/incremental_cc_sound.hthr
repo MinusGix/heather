@@ -1,0 +1,23 @@
+import self::incremental_cc;
+theorem cc_both(a, b: Bool): both(a, b) == True -> Pair<a == True, b == True> {
+    match a {
+        False => |h: False == True| impossible(h),
+        True => |h: b == True| MkPair(Refl(), h),
+    }
+}
+theorem uf_connected_sound(f: UnionFind, a, b: Nat, h: uf_connected(f, a, b) == True): uf_find(f, a) == uf_find(f, b) {
+    data_same_sound(uf_find(f, a), uf_find(f, b), cc_both(both(uf_inside(f, a), uf_inside(f, b)), same(uf_find(f, a), uf_find(f, b)), h).snd)
+}
+fn CCRespects<A>(f: UnionFind, den: Nat -> A) -> Sort {
+    Pi(|a: Nat| Pi(|b: Nat| uf_connected(f, a, b) == True -> den(a) == den(b)))
+}
+fn cc_eval<A>(op: A -> A -> A, den: Nat -> A, x: CCApp) -> A {
+    op(den(x.fn_id), den(x.arg))
+}
+theorem cc_match_sound<A>(f: UnionFind, x, y: CCApp, h: cc_matches(f, x, y) == True, den: Nat -> A, ok: CCRespects<A>(f, den), op: A -> A -> A): cc_eval(op, den, x) == cc_eval(op, den, y) {
+    let p := cc_both(uf_connected(f, x.fn_id, y.fn_id), uf_connected(f, x.arg, y.arg), h);
+    binary(op, den(x.fn_id), den(y.fn_id), den(x.arg), den(y.arg), ok(x.fn_id, y.fn_id, p.fst), ok(x.arg, y.arg, p.snd))
+}
+theorem cc_congruence_sound<A>(f: UnionFind, c: CCCong, h: cc_matches(f, c.lhs, c.rhs) == True, den: Nat -> A, ok: CCRespects<A>(f, den), op: A -> A -> A, l: den(c.a) == cc_eval(op, den, c.lhs), r: den(c.b) == cc_eval(op, den, c.rhs)): den(c.a) == den(c.b) {
+    trans(den(c.a), cc_eval(op, den, c.lhs), den(c.b), l, trans(cc_eval(op, den, c.lhs), cc_eval(op, den, c.rhs), den(c.b), cc_match_sound(f, c.lhs, c.rhs, h, den, ok, op), data_sym(den(c.b), cc_eval(op, den, c.rhs), r)))
+}

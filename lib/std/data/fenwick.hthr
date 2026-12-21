@@ -1,0 +1,80 @@
+import self::list;
+struct FenwickTree {
+    tree: List<Nat>,
+    vals: List<Nat>,
+}
+fn fenwick_len(t: FenwickTree) -> Nat {
+    len(t.vals)
+}
+fn fenwick_lookup(t: FenwickTree, i: Nat) -> Option<Nat> {
+    nth(t.vals, i)
+}
+fn fenwick_lowbit_fuel(i, fuel: Nat) -> Nat {
+    match fuel generalizing (i) {
+        Zero => 0,
+        Succ(k) with (ih) => choose(same(low_bit(i), 1), 1, nat_twice(ih(half(i)))),
+    }
+}
+fn fenwick_lowbit(i: Nat) -> Nat {
+    fenwick_lowbit_fuel(i, i)
+}
+fn fenwick_parent(i: Nat) -> Nat {
+    sub(i, fenwick_lowbit(i))
+}
+fn fenwick_slot(xs: List<Nat>, j: Nat) -> Nat {
+    list_sum_map(drop(take(xs, j), fenwick_parent(j)), |x: Nat| x)
+}
+fn fenwick_from_list(xs: List<Nat>) -> FenwickTree {
+    MkFenwickTree(map(range(Succ(len(xs))), fenwick_slot(xs)), xs)
+}
+fn fenwick_empty -> FenwickTree {
+    fenwick_from_list(Nil)
+}
+fn fenwick_replicate(n, x: Nat) -> FenwickTree {
+    fenwick_from_list(replicate(n, x))
+}
+fn fenwick_prefix_go(tree: List<Nat>, j, fuel: Nat) -> Nat {
+    match fuel generalizing (j) {
+        Zero => 0,
+        Succ(k) with (ih) => choose(same(j, 0), 0, or_pad(nth(tree, j), 0) + ih(fenwick_parent(j))),
+    }
+}
+fn fenwick_prefix_sum(t: FenwickTree, n: Nat) -> Nat {
+    fenwick_prefix_go(t.tree, min(n, fenwick_len(t)), n)
+}
+fn fenwick_range_sum(t: FenwickTree, lo, hi: Nat) -> Nat {
+    sub(fenwick_prefix_sum(t, hi), fenwick_prefix_sum(t, lo))
+}
+fn fenwick_add_go(tree: List<Nat>, j, d, fuel: Nat) -> List<Nat> {
+    match fuel generalizing (tree, j) {
+        Zero => tree,
+        Succ(k) with (ih) => choose(leb(len(tree), j), tree, ih(update(tree, j, add(d)), j + fenwick_lowbit(j))),
+    }
+}
+fn fenwick_add(t: FenwickTree, i, d: Nat) -> FenwickTree {
+    MkFenwickTree(fenwick_add_go(t.tree, Succ(i), d, fenwick_len(t)), update(t.vals, i, add(d)))
+}
+theorem fenwick_num_slots(xs: List<Nat>): len(fenwick_from_list(xs).tree) == Succ(len(xs)) {
+    trans(len(fenwick_from_list(xs).tree), len(range(Succ(len(xs)))), Succ(len(xs)), len_map(range(Succ(len(xs))), fenwick_slot(xs)), len_range(Succ(len(xs))))
+}
+theorem fenwick_len_from_list(xs: List<Nat>): fenwick_len(fenwick_from_list(xs)) == len(xs) {
+    Refl()
+}
+theorem fenwick_len_add(t: FenwickTree, i, d: Nat): fenwick_len(fenwick_add(t, i, d)) == fenwick_len(t) {
+    len_update(t.vals, i, add(d))
+}
+theorem fenwick_lookup_add(t: FenwickTree, i, d, x: Nat, h: fenwick_lookup(t, i) == Some(x)): fenwick_lookup(fenwick_add(t, i, d), i) == Some(d + x) {
+    nth_update_here(t.vals, i, add(d), x, h)
+}
+theorem fenwick_lookup_add_other(t: FenwickTree, i, d, j: Nat, h: (j == i) -> Empty): fenwick_lookup(fenwick_add(t, i, d), j) == fenwick_lookup(t, j) {
+    nth_update_other(t.vals, i, add(d), j, h)
+}
+theorem fenwick_prefix_zero(t: FenwickTree): fenwick_prefix_sum(t, 0) == 0 {
+    Refl()
+}
+theorem fenwick_slots_example: fenwick_from_list(Cons(1, Cons(2, Cons(3, Cons(4, Nil))))).tree == Cons(0, Cons(1, Cons(3, Cons(3, Cons(10, Nil))))) {
+    Refl()
+}
+theorem fenwick_add_example: fenwick_range_sum(fenwick_add(fenwick_from_list(Cons(1, Cons(2, Cons(3, Cons(4, Nil))))), 1, 2), 1, 4) == 11 {
+    Refl()
+}

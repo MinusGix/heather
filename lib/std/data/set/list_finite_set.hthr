@@ -1,0 +1,29 @@
+import self::list_setoid;
+fn ImageWitness<A, B>(xs: List<A>, f: A -> B, b: B) -> Sort {
+    Exists<A>(|a: A| Pair<Mem(a, xs), f(a) == b>)
+}
+theorem mem_image_source<A, B>(xs: List<A>, f: A -> B, b: B): Iff<Mem(b, map(xs, f)), ImageWitness(xs, f, b)> {
+    MkIff(mem_map_inv(xs, f, b), |w: ImageWitness(xs, f, b)| mem_move(f(w.witness), b, map(xs, f), w.proof.snd, mem_map(w.witness, xs, f, w.proof.fst)))
+}
+theorem mem_image_transport<A, B>(xs, ys: List<A>, f: A -> B, h: SameMembers(xs, ys), b: B, m: Mem(b, map(xs, f))): Mem(b, map(ys, f)) {
+    let w := mem_map_inv(xs, f, b, m);
+    mem_move(f(w.witness), b, map(ys, f), w.proof.snd, mem_map(w.witness, ys, f, h(w.witness).mp(w.proof.fst)))
+}
+theorem image_same_members<A, B>(xs, ys: List<A>, h: SameMembers(xs, ys), f: A -> B): SameMembers(map(xs, f), map(ys, f)) {
+    |b: B| MkIff(mem_image_transport(xs, ys, f, h, b), mem_image_transport(ys, xs, f, same_members_sym(xs, ys, h), b))
+}
+fn set_image<A>(f: A -> A, xs: List<A>) -> List<A> {
+    map(xs, f)
+}
+fn list_operations<A> -> SetOperations<List<A>, A> {
+    MkSetOperations(Nil, set_image<A>, Mem<A>, |x: A| Cons(x, Nil))
+}
+theorem set_singleton_iff<A>(a, b: A): Iff<Mem(a, Cons(b, Nil)), a == b> {
+    MkIff(|h: Or<a == b, Empty>| match h {
+        Inl(e) => e,
+        Inr(m) => false_elim(m),
+    }, |e: a == b| Inl(e))
+}
+fn list_finite_sets<A> -> FiniteSets<List<A>, A>(append<A>, list_operations<A>()) {
+    MkFiniteSets(|a: A, h: Empty| h, |a: A, x: List<A>, y: List<A>| mem_append_iff(x, y, a), set_singleton_iff<A>, |f: A -> A, x: List<A>, b: A| mem_image_source(x, f, b))
+}

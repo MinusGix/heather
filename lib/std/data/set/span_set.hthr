@@ -1,0 +1,121 @@
+import self::dec_set;
+struct Span {
+    base: Nat,
+    len: Nat,
+}
+fn span_end(s: Span) -> Nat {
+    s.base + s.len
+}
+fn span_covers(base, len, x: Nat) -> Bool {
+    both(leb(base, x), leb(Succ(x), base + len))
+}
+fn span_has(s: Span, x: Nat) -> Bool {
+    span_covers(s.base, s.len, x)
+}
+fn SpanWithin(s, t: Span) -> Sort {
+    Pi(|x: Nat| span_has(s, x) == True -> span_has(t, x) == True)
+}
+fn SpanDisjoint(s, t: Span) -> Sort {
+    Pi(|x: Nat| span_has(s, x) == True -> span_has(t, x) == True -> Empty)
+}
+fn span_within(s, t: Span) -> Bool {
+    either(leb(s.len, 0), both(leb(t.base, s.base), leb(span_end(s), span_end(t))))
+}
+fn span_apart(s, t: Span) -> Bool {
+    either(either(leb(s.len, 0), leb(t.len, 0)), either(leb(span_end(s), t.base), leb(span_end(t), s.base)))
+}
+theorem span_within_refl(s: Span): SpanWithin(s, s) {
+    |x: Nat, h: span_has(s, x) == True| h
+}
+theorem span_within_trans(s, t, u: Span, st: SpanWithin(s, t), tu: SpanWithin(t, u)): SpanWithin(s, u) {
+    |x: Nat, h: span_has(s, x) == True| tu(x, st(x, h))
+}
+theorem span_disjoint_symm(s, t: Span, d: SpanDisjoint(s, t)): SpanDisjoint(t, s) {
+    |x: Nat, ht: span_has(t, x) == True, hs: span_has(s, x) == True| d(x, hs, ht)
+}
+theorem span_disjoint_within(s, t, s2, t2: Span, d: SpanDisjoint(s, t), ss: SpanWithin(s2, s), tt: SpanWithin(t2, t)): SpanDisjoint(s2, t2) {
+    |x: Nat, h: span_has(s2, x) == True, k: span_has(t2, x) == True| d(x, ss(x, h), tt(x, k))
+}
+fn span_take(s: Span, k: Nat) -> Span {
+    MkSpan(s.base, min(s.len, k))
+}
+fn span_drop(s: Span, k: Nat) -> Span {
+    MkSpan(s.base + min(s.len, k), sub(s.len, k))
+}
+fn span_meet(s, t: Span) -> Span {
+    let lo := max(s.base, t.base);
+    MkSpan(lo, sub(min(span_end(s), span_end(t)), lo))
+}
+fn span_cut(s, t: Span) -> List<Span> {
+    let hi := max(s.base, span_end(t));
+    Cons(MkSpan(s.base, sub(min(span_end(s), t.base), s.base)), Cons(MkSpan(hi, sub(span_end(s), hi)), Nil))
+}
+struct SpanSet {
+    spans: List<Span>,
+}
+fn span_set_has(a: SpanSet, x: Nat) -> Bool {
+    list_any_bit(a.spans, |s: Span| span_has(s, x))
+}
+fn span_set_empty -> SpanSet {
+    MkSpanSet(Nil)
+}
+fn span_set_of(s: Span) -> SpanSet {
+    MkSpanSet(Cons(s, Nil))
+}
+fn span_set_union(a, b: SpanSet) -> SpanSet {
+    MkSpanSet(append(a.spans, b.spans))
+}
+fn span_inter_spans(ss, ts: List<Span>) -> List<Span> {
+    match ss {
+        Nil => Nil,
+        Cons(s, t) with (ih) => append(map(ts, span_meet(s)), ih),
+    }
+}
+fn span_set_inter(a, b: SpanSet) -> SpanSet {
+    MkSpanSet(span_inter_spans(a.spans, b.spans))
+}
+fn span_cut_all(ss: List<Span>, t: Span) -> List<Span> {
+    match ss {
+        Nil => Nil,
+        Cons(s, r) with (ih) => append(span_cut(s, t), ih),
+    }
+}
+fn span_minus_spans(ss, ts: List<Span>) -> List<Span> {
+    match ts generalizing (ss) {
+        Nil => ss,
+        Cons(t, r) with (ih) => ih(span_cut_all(ss, t)),
+    }
+}
+fn span_set_minus(a, b: SpanSet) -> SpanSet {
+    MkSpanSet(span_minus_spans(a.spans, b.spans))
+}
+fn span_set_is_empty(a: SpanSet) -> Bool {
+    list_all_bit(a.spans, |s: Span| leb(s.len, 0))
+}
+fn span_set_within(a, b: SpanSet) -> Bool {
+    span_set_is_empty(span_set_minus(a, b))
+}
+fn span_set_disjoint(a, b: SpanSet) -> Bool {
+    span_set_is_empty(span_set_inter(a, b))
+}
+fn span_dec_set -> DecSet<SpanSet, Nat> {
+    MkDecSet(span_set_has, span_set_empty(), |x: Nat| Refl())
+}
+theorem span_union_has(a, b: SpanSet, x: Nat): span_set_has(span_set_union(a, b), x) == either(span_set_has(a, x), span_set_has(b, x)) {
+    set_any_append(a.spans, b.spans, |s: Span| span_has(s, x))
+}
+fn span_union_law -> SetUnion<SpanSet, Nat>(span_set_has, span_set_union) {
+    MkSetUnion(span_union_has)
+}
+theorem span_cut_middle: span_set_minus(span_set_of(MkSpan(1, 5)), span_set_of(MkSpan(2, 2))) == MkSpanSet(Cons(MkSpan(1, 1), Cons(MkSpan(4, 2), Nil))) {
+    Refl()
+}
+theorem span_adjacent: span_set_disjoint(span_set_of(MkSpan(2, 3)), span_set_of(MkSpan(5, 1))) == True {
+    Refl()
+}
+theorem span_overlap: span_set_disjoint(span_set_of(MkSpan(2, 3)), span_set_of(MkSpan(4, 2))) == False {
+    Refl()
+}
+theorem span_union_covers: span_set_within(span_set_of(MkSpan(1, 4)), span_set_union(span_set_of(MkSpan(1, 2)), span_set_of(MkSpan(3, 2)))) == True {
+    Refl()
+}
