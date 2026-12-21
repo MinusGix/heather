@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 936 explicitly named public theorems.
+use only Lean and Std. The audit lists all 950 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -104,11 +104,13 @@ immediate input must lose its required typing on release.
 The theorem `noLoopRoute` excludes mixed sequences of slot releases,
 beta steps, neutral spines and Nat iterations that retain the required
 observation. `Demand.reject` transfers tests through dependent projections
-under local coverage hypotheses.
+under local coverage hypotheses. `exclude_of_demand_gaps` follows the
+test from the outer frame and allows a smaller branch to use a new
+typed spine.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 936 public theorems are checked without admitted proofs or project axioms.
+All 950 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -116,11 +118,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 820 | 235 | 13 | 134 | 89 | 276 | 19 |
+| `propext`, `Quot.sound` | 834 | 235 | 13 | 134 | 89 | 290 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 936 | 296 | 26 | 135 | 90 | 281 | 23 |
+| Total | 950 | 296 | 26 | 135 | 90 | 295 | 23 |
 
-The 936-theorem audit adds 11 public GpdRaw theorems on neutral
+The 950-theorem audit adds 14 public GpdRaw theorems on tested demands,
+branch exits and reconstruction. All 14 use exactly `propext` and `Quot.sound`.
+The clean Lean 4.19.0 build emitted zero warnings. All 10,417
+declarations in 43 modules passed the check for admitted proofs.
+The kernel-safe audit found zero project axioms. None of the
+7,123 declarations in Gpd*, Raw* and Nominal depends on
+`Classical.choice`.
+
+The 936-theorem audit added 11 public GpdRaw theorems on neutral
 spines, Nat iteration and dependent demands. `RouteHead.head` and
 `Release.routeHead` use no axioms. The other nine use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
@@ -2931,6 +2941,54 @@ is open. In particular, a forgotten tag can hide the head needed for
 a Nat count, and the accumulated dependent guards alone do not supply
 the required branch routes. Neither unconditional `no_last_release` nor
 the full raw `no_K` and `no_UIP` has been proved.
+
+**JO — Following a test from the outer frame.** The theorem
+`exclude_of_demand_gaps` gives another sufficient criterion. Its two
+premises are
+
+```lean
+∀ f T g, Obstruction f T → Critical f → Step bare f g → False
+∀ f T g, Obstruction f T → FrozenFailure f g → ¬ DemandGap f g T
+```
+
+`TestedDemand` starts at the whole obstruction with the root test.
+It records each projection and application, the current probe, and
+the dependent matches required of any replacement. Thus the same
+argument handles the outer frame and frames inside its input.
+`Obstruction.demandGap` proves double negation of a gap for any
+release. The proof uses a proposed refutation of all gaps to continue
+descent, without deciding semantic tests.
+
+* At an application, a test on the Pi fiber suffices to continue.
+  Any nonvariable neutral sample that passes the codomain test supplies
+  it, even if the actual argument is canonical. A surviving `SampleGap`
+  rules out every such sample. In particular, the codomain cannot be
+  a weakening, and no sampled instance can match the actual instance
+  in the direction of `SampleGap.noMatch`.
+* At J, a tested branch suffices even without related endpoints.
+  A path gap requires unrelated endpoints, a failed test on the
+  branch type and failure of the root test on the input identity.
+* At a slot, a J with a tested branch, or a Nat frame with frozen
+  target, the selected branch must have a `BranchGap`. For Nat this
+  is the zero case. The branch is smaller, has the current observation,
+  and cannot satisfy both the demanded typing and the accumulated guards.
+
+`FocusExit` lets a smaller term stop at the root test, even if it
+has no known `LoopRoute`. It also permits descent through pairs,
+projections, rebuilt beta bodies, J branches and Nat iterations.
+`Replug.transfer` consumes any prefix of the probe with newly typed
+frames. A fiber may use either a second projection or an application
+to any argument of the new domain. If the resulting term stays below
+the original bound, `MinimalTest.noReplug` excludes every such exit.
+For example, with one pending domain or fiber probe, a projection
+always fits. `BranchGap.noSigma` therefore supplies a tested direct
+type of the branch that cannot match any Sigma.
+
+The ordinary step premise remains open. In the frozen case one still
+has to exclude failed samples, the residual J path case, and tested
+J or Nat branches where neither guard repair nor a smaller return to
+the root test is known. The proof does not establish unconditional
+`no_last_release`, `no_K` or `no_UIP`.
 
 ### Remaining work on independence
 

@@ -1842,4 +1842,284 @@ theorem exclude_of_routes {D : Signature} (ng : ∀ i, D.arity i = none)
   · intro f T g o c b h
     exact noLoopRoute o.1 o.2.1 (frozen f T g o c b h)
 
+/-- Any sampled fiber suffices, even if the actual argument is canonical.
+The sample need not itself be typable in the loop context. -/
+def SampleGap (probe : Probe) (B a : Expr) :=
+  FocusTest probe (B.subst [a]) ∧
+  ∀ z, LoopNeutral z → LoopNonVar z → ¬ FocusTest probe (B.subst [z])
+
+theorem SampleGap.noMatch {probe B a} (h : SampleGap probe B a) {z}
+    (n : LoopNeutral z) (v : LoopNonVar z) :
+    ¬ TypeMatch bare loops.raw (B.subst [z]) (B.subst [a]) :=
+  fun c => h.2 z n v (directFocusTest c h.1)
+
+theorem SampleGap.dependent {probe B a} (h : SampleGap probe B a) (C : Expr) :
+    B ≠ C.shift 1 0 := by
+  rintro rfl
+  have t := h.1
+  rw [cancelBinder] at t
+  apply h.2 (.ElimEmpty .Nat .Zero) Head.empty.neutral
+  · intro i w
+    cases whnf_unique (.done Head.empty.stop) w
+  · rwa [cancelBinder]
+
+/-- A branch can return to the root test without a complete route.
+Nat recursion may choose its iteration after the typing is inspected. -/
+inductive FocusExit : Probe → Expr → Prop where
+  | root : FocusExit .root q
+  | route : LoopRoute p q → FocusExit p q
+  | branch : JBranches q r → FocusExit p r → FocusExit p q
+  | fst : FocusExit (.domain p) q → FocusExit p (.Fst q)
+  | snd : LoopNeutral q → FocusExit (.fiber p) q → FocusExit p (.Snd q)
+  | sndPair : FocusExit p b → FocusExit p (.Snd (.Pair P a b))
+  | app : LoopNeutral a → LoopNonVar a → FocusExit (.fiber p) q → FocusExit p (.App q a)
+  | first : FocusExit p a → FocusExit (.domain p) (.Pair P a b)
+  | second : FocusExit p b → FocusExit (.fiber p) (.Pair P a b)
+  | beta : a ≠ .Var 0 →
+      (∀ A B, HasType bare loops.raw (.Lam C b) (.Pi A B) → HasType bare loops.raw a A →
+        ∃ S, Rebuild A a b q S) → FocusExit p q → FocusExit p (.App (.Lam C b) a)
+  | nat : (∀ n, FocusExit p (iterateNat s b n)) → FocusExit p (.ElimNat m b s q)
+  | path : LoopNonVar q →
+      (∀ A x y, HasType bare loops.raw q (.Id A x y) → LoopRelated A x y) →
+      FocusExit p b → FocusExit p (.J m b q)
+
+theorem FocusedBelow.noExit {p f q} (h : FocusedBelow p f q) (small : MinimalTest f) :
+    ¬ FocusExit p q := by
+  intro e
+  induction e with
+  | root =>
+    obtain ⟨s,_,t,d⟩ := h
+    exact small _ _ s (.direct t) d
+  | route r => exact h.noRoute r
+  | branch j _ ih => exact ih (h.branch j)
+  | fst _ ih => exact ih h.fst
+  | snd n _ ih => exact ih (h.snd n)
+  | sndPair _ ih => exact ih h.sndRedex
+  | app n v _ ih => exact ih (h.app n v)
+  | first _ ih => exact ih h.first
+  | second _ ih => exact ih h.second
+  | beta ne build _ ih =>
+    obtain ⟨_,_,ft,at',next⟩ := h.beta ne
+    obtain ⟨S,r⟩ := build _ _ ft at'
+    exact ih (next _ S r)
+  | nat _ ih =>
+    obtain ⟨n,t⟩ := h.nat
+    exact ih n t
+  | path nv rel _ ih =>
+    rcases h.pathCases with t|⟨_,_,_,u,_,k⟩
+    · exact ih t
+    · exact ih (k nv (rel _ _ _ u))
+
+theorem Demand.bounds {f g U p q T P} (d : Demand f g U p q T P) :
+    natDepth p ≤ natDepth f ∧ sizeOf p ≤ sizeOf f := by
+  induction d with
+  | root => exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  | app | fst | snd | path | target =>
+    simp only [natDepth, Expr.App.sizeOf_spec, Expr.Fst.sizeOf_spec, Expr.Snd.sizeOf_spec,
+      Expr.J.sizeOf_spec, Expr.ElimNat.sizeOf_spec] at *
+    constructor <;> omega
+
+/-- Consume any prefix of the probe using new typed frames. A fiber can
+be realized by either a second projection or an application. -/
+inductive Replug : Probe → Expr → Expr → Probe → Expr → Expr → Prop where
+  | done : Replug i b S i b S
+  | fst : TypeMatch bare loops.raw S (.Sigma A B) → Replug i (.Fst b) A j w V →
+      Replug (.domain i) b S j w V
+  | snd : TypeMatch bare loops.raw S (.Sigma A B) →
+      Replug i (.Snd b) (B.subst [.Fst b]) j w V → Replug (.fiber i) b S j w V
+  | app : TypeMatch bare loops.raw S (.Pi A B) → HasType bare loops.raw a A →
+      Replug i (.App b a) (B.subst [a]) j w V → Replug (.fiber i) b S j w V
+
+theorem Replug.transfer {i b S j w V} (r : Replug i b S j w V)
+    (h : Direct bare loops.raw b S) (t : FocusTest i S) :
+    Direct bare loops.raw w V ∧ FocusTest j V := by
+  induction r with
+  | done => exact ⟨h,t⟩
+  | fst c _ ih => exact ih (.fst (retype h c)) (t.sigmaDomain c)
+  | snd c _ ih =>
+    have u := retype h c
+    exact ih (.snd u) (t.sigmaFiber c (.direct (.fst u)))
+  | app c a _ ih => exact ih (.app (retype h c) a) (t.piFiber c a)
+
+theorem MinimalTest.noReplug {f i b S j w V} (small : MinimalTest f)
+    (h : Direct bare loops.raw b S) (t : FocusTest i S)
+    (r : Replug i b S j w V) (s : Smaller w f) : ¬ FocusExit j w := by
+  obtain ⟨v,d⟩ := r.transfer h t
+  exact FocusedBelow.noExit ⟨s,_,v,d⟩ small
+
+/-- A tested branch has to escape both the accumulated typing guards
+and every return to the root test below the original bound. -/
+structure BranchGap (f b T : Expr) (P : Expr → Prop) (probe : Probe) : Prop where
+  below : FocusedBelow probe f b
+  room : sizeOf b + 1 < sizeOf f
+  mismatch : HasType bare loops.raw b T → ¬ P b
+  stuck : ∀ {S j w V}, Direct bare loops.raw b S → FocusTest probe S →
+    Replug probe b S j w V → Smaller w f → ¬ FocusExit j w
+
+theorem BranchGap.blocked {f b T P probe} (gap : BranchGap f b T P probe) :
+    ¬ FocusExit probe b := by
+  obtain ⟨s,_,v,d⟩ := gap.below
+  exact gap.stuck v d .done s
+
+/-- A single pending projection always fits, even at equal Nat depth. -/
+theorem BranchGap.noSigma {f b T P i} (gap : BranchGap f b T P i)
+    (one : i = .domain .root ∨ i = .fiber .root) :
+    ∃ S, Direct bare loops.raw b S ∧ FocusTest i S ∧
+      ∀ A B, ¬ TypeMatch bare loops.raw S (.Sigma A B) := by
+  obtain ⟨s,_,v,d⟩ := gap.below
+  refine ⟨_,v,d,?_⟩
+  intro A B c
+  have le : natDepth b ≤ natDepth f := by
+    rcases s with l|⟨l,_⟩
+    · exact Nat.le_of_lt l
+    · exact l
+  have room := gap.room
+  rcases one with rfl|rfl
+  · exact gap.stuck v d (.fst c .done)
+      (.inr ⟨le,by simp only [Expr.Fst.sizeOf_spec]; omega⟩) .root
+  · exact gap.stuck v d (.snd c .done)
+      (.inr ⟨le,by simp only [Expr.Snd.sizeOf_spec]; omega⟩) .root
+
+theorem Demand.branchGap {f g U p q T P probe b V} (d : Demand f g U p q T P)
+    (small : MinimalTest f) (le : natDepth b ≤ natDepth p) (lt : sizeOf b + 1 < sizeOf p)
+    (h : HasType bare loops.raw b V) (t : FocusTest probe V) : BranchGap f b T P probe := by
+  have strict := Nat.lt_trans (Nat.lt_succ_self _) lt
+  have below : FocusedBelow probe f b :=
+    ⟨.inr ⟨Nat.le_trans le d.bounds.1,Nat.lt_of_lt_of_le strict d.bounds.2⟩,directFocus h t⟩
+  exact ⟨below,Nat.lt_of_lt_of_le lt d.bounds.2,
+    d.least b le strict,fun h t r s => small.noReplug h t r s⟩
+
+/-- Only projections and sampled applications precede the first branch
+or failed sample. Record exactly which probe arrived at that frame. -/
+inductive TestedDemand (f g U : Expr) : Expr → Expr → Expr → (Expr → Prop) → Probe → Prop where
+  | root : InputFailure f g U → LoopTest U → TestedDemand f g U f g U (fun _ => True) .root
+  | app : TestedDemand f g U (.App p a) (.App q a) T P i →
+      HasType bare loops.raw a A → TypeMatch bare loops.raw (B.subst [a]) T →
+      FocusTest (.fiber i) (.Pi A B) →
+      TestedDemand f g U p q (.Pi A B) (fun w => P (.App w a)) (.fiber i)
+  | fst : TestedDemand f g U (.Fst p) (.Fst q) T P i → TypeMatch bare loops.raw A T →
+      FocusTest (.domain i) (.Sigma A B) →
+      TestedDemand f g U p q (.Sigma A B) (fun w => P (.Fst w)) (.domain i)
+  | snd : TestedDemand f g U (.Snd p) (.Snd q) T P i →
+      TypeMatch bare loops.raw (B.subst [.Fst p]) T → FocusTest (.fiber i) (.Sigma A B) →
+      TestedDemand f g U p q (.Sigma A B)
+        (fun w => TypeMatch bare loops.raw (B.subst [.Fst w]) T ∧ P (.Snd w)) (.fiber i)
+
+theorem TestedDemand.demand {f g U p q T P i} (d : TestedDemand f g U p q T P i) :
+    Demand f g U p q T P := by
+  induction d with
+  | root h _ => exact .root h
+  | app _ a c _ ih => exact .app ih a c
+  | fst _ c _ ih => exact .fst ih c
+  | snd _ c _ ih => exact .snd ih c
+
+theorem TestedDemand.test {f g U p q T P i} (d : TestedDemand f g U p q T P i) :
+    FocusTest i T := by
+  cases d <;> assumption
+
+/-- The outer frame and all inner frames use the same demand. The
+application and path cases record failure of the *next* test. -/
+inductive DemandGap (f g U : Expr) : Prop where
+  | app : TestedDemand f g U (.App p a) (.App q a) T P i →
+      HasType bare loops.raw p (.Pi A B) → Release p q → Head p →
+      HasType bare loops.raw a A → TypeMatch bare loops.raw (B.subst [a]) T →
+      SampleGap i B a →
+      (¬ FocusTest (.fiber i) (.Pi A B)) → DemandGap f g U
+  | path : TestedDemand f g U (.J m b p) (.J m b q) T P i →
+      HasType bare loops.raw p (.Id A x y) → Release p q → Head p →
+      TypeMatch bare loops.raw (.App (.App m y) p) T →
+      HasType bare loops.raw b (.App (.App m x) (.Refl A x)) →
+      (¬ FocusTest i (.App (.App m x) (.Refl A x))) →
+      (¬ LoopRelated A x y) → (¬ LoopTest (.Id A x y)) → DemandGap f g U
+  | jBranch : TestedDemand f g U (.J m b p) r T P i →
+      HasType bare loops.raw (.J m b p) T → Release (.J m b p) r → Head p →
+      BranchGap f b T P i → DemandGap f g U
+  | base : TestedDemand f g U (.ElimNat m b s p) (.ElimNat m b s q) T P i →
+      HasType bare loops.raw (.ElimNat m b s p) T → Release p q → Head p →
+      BranchGap f b T P i → DemandGap f g U
+
+/-- Descent uses a continuation so that a failed test never has to be
+decided. In particular the path case first tries the branch itself. -/
+theorem Demand.rejectGap {f g U p q} (small : MinimalTest f) (clear : ¬ DemandGap f g U)
+    (r : Release p q) (k : Head p) :
+    ∀ {T P probe}, HasType bare loops.raw p T → TestedDemand f g U p q T P probe → False := by
+  induction r with
+  | slot =>
+    intro T P probe h d
+    have t := d.test
+    obtain ⟨_,bt,v⟩ := slotFocus h t
+    exact clear (.jBranch d h .slot .var (d.demand.branchGap small (by simp only [natDepth]; omega)
+      (by simp only [Expr.J.sizeOf_spec, Expr.Var.sizeOf_spec]; omega) bt v))
+  | app r ih =>
+    intro T P probe h d
+    have t := d.test
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | app k =>
+      cases u with
+      | freshApp => exact (noShiftRelease r _ rfl).elim
+      | app ft at' =>
+        have no := fun v => ih k ft (.app d at' c v)
+        exact clear (.app d ft r k at' c
+          ⟨directFocusTest c t,fun _ n v test => no (appFocus ft n v test)⟩ no)
+  | fst _ ih =>
+    intro T P probe h d
+    have t := d.test
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | fst k =>
+      cases u with | fst pt => exact ih k pt (.fst d c (fstFocus pt (directFocusTest c t)))
+  | snd r ih =>
+    intro T P probe h d
+    have t := d.test
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | snd k =>
+      cases u with
+      | snd pt =>
+        exact ih k pt (.snd d c (sndFocus pt (frozenNeutral r.frozen k).1 (directFocusTest c t)))
+  | path r _ =>
+    intro T P probe h d
+    have t := d.test
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | j k =>
+      cases u with
+      | j pt j mt bt =>
+        have no := fun v => clear (.jBranch d h (.path r) k (d.demand.branchGap small
+          (by simp only [natDepth]; omega) (by have lt := r.smaller; simp only [Expr.J.sizeOf_spec]; omega) bt v))
+        rcases testedJ pt j mt c t with v|⟨_,v⟩
+        · exact no v
+        have sub := (Demand.path d.demand c (fun _ wt => .j wt j mt bt)).bounds
+        exact clear (.path d pt r k c bt no (fun rel => no (v (frozenNeutral r.frozen k).2 rel))
+          (small _ _ (.inr ⟨sub.1, Nat.lt_of_lt_of_le
+            (by simp only [Expr.J.sizeOf_spec]; omega) d.demand.bounds.2⟩) pt))
+  | target r _ =>
+    intro T P probe h d
+    have t := d.test
+    cases k with | nat k =>
+      rcases testedNatFocus h t with ⟨_,l⟩|⟨bt,v⟩
+      · cases Number.unique (Neutral.number (frozenNeutral r.frozen k).1) l
+      exact clear (.base d h r k (d.demand.branchGap small (by simp only [natDepth]; omega)
+        (by have lt := r.smaller; simp only [Expr.ElimNat.sizeOf_spec]; omega) bt v))
+  | packed | inner => cases k
+
+theorem Obstruction.demandGap {f T g} (o : Obstruction f T) (r : Release f g) :
+    ¬ ¬ DemandGap f g T := by
+  intro clear
+  have small := o.2.2.2.1
+  have k := testedHead o.1 o.2.1 r.frozen
+  have h := inputFailure r k o.1
+    (fun _ depth lt wt _ => small _ _ (.inr ⟨depth,lt⟩) wt o.2.1)
+  exact Demand.rejectGap small clear r k o.1 (.root h o.2.1)
+
+theorem exclude_of_demand_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+    (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
+    (gaps : ∀ f T g, Obstruction f T → FrozenFailure f g → ¬ DemandGap f g T) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_no_input_failure ng ordinary
+  intro f T g o _ _ fr
+  apply o.demandGap _ (gaps f T g o fr)
+  cases fr with
+  | fst h _ => exact .fst h.release
+  | snd h _ => exact .snd h.release
+  | app h _ _ => exact .app h.release
+  | path h _ _ => exact .path h.release
+
 end K1.GpdRaw
