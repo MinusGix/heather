@@ -1,0 +1,80 @@
+import std::bitvec::bitvec_nat;
+import std::bitvec::bitvec;
+import std::num::nat;
+
+// Doubling n times moves a digit string past n low bits.
+fn doubled(x, n: Nat) -> Nat { mul(bv_limit(n), x) }
+theorem doubled_succ(x, k: Nat): doubled(x, Succ(k)) == doubled(x, k) + doubled(x, k) {
+    nchain(nunder(|v: Nat| mul(v, x), pow_two_succ_add(k)), add_mul_distr(bv_limit(k), bv_limit(k), x))
+}
+// Stage the doublings so the reference kernel need not unfold the
+// full multiplication tree of 2^8 while checking a single conversion.
+theorem factor_step(k, v, j, w: Nat, h: bv_limit(k) == v, next: Succ(k) == j, dbl: v + v == w):
+    bv_limit(j) == w {
+    nchain(nflip(nunder(bv_limit, next)),
+        nchain(pow_two_succ_add(k), nchain(nunder(|t: Nat| t + t, h), dbl)))
+}
+theorem byte_double(): 128 + 128 == 256 { by omega }
+theorem nibble_factor(): bv_limit(4) == 16 {
+    let a = factor_step(1, 2, 2, 4, pow_one(2), Refl(), Refl());
+    let b = factor_step(2, 4, 3, 8, a, Refl(), Refl());
+    factor_step(3, 8, 4, 16, b, Refl(), Refl())
+}
+theorem seven_bit_factor(): bv_limit(7) == 128 {
+    let d = factor_step(4, 16, 5, 32, nibble_factor(), Refl(), Refl());
+    let e = factor_step(5, 32, 6, 64, d, Refl(), Refl());
+    factor_step(6, 64, 7, 128, e, Refl(), Refl())
+}
+theorem byte_factor(): bv_limit(8) == 256 {
+    factor_step(7, 128, 8, 256, seven_bit_factor(), Refl(), byte_double())
+}
+theorem doubled_factor(n, v, x: Nat, h: bv_limit(n) == v): doubled(x, n) == mul(v, x) {
+    nat_cong(|u: Nat| mul(u, x), bv_limit(n), v, h)
+}
+theorem concat_step(a, b, c, d: Nat, h: a == b + c):
+    (a + a) + d == ((b + b) + d) + (c + c) { by omega }
+
+namespace BitVec {
+    theorem toNat_concat(n, m: Nat, lo: BitVec(n), hi: BitVec(m)):
+        toNat(concat(lo, hi)) == toNat(lo) + doubled(toNat(hi), n)
+    {
+        match lo {
+            BNil => nflip(mul_left_one(toNat(hi))),
+            BCons(k, b, t) with (ih) => nchain(
+                concat_step(toNat(concat(t, hi)), toNat(t), doubled(toNat(hi), k), of_bit(b), ih),
+                nunder(|v: Nat| toNat(BCons(k, b, t)) + v, nflip(doubled_succ(toNat(hi), k)))),
+        }
+    }
+    theorem toNat_concat_byte(m: Nat, lo: BitVec(8), hi: BitVec(m)):
+        toNat(concat(lo, hi)) == toNat(lo) + doubled(toNat(hi), 8)
+    {
+        toNat_concat(8, m, lo, hi)
+    }
+    fn discard_digits(k, x: Nat) -> Nat {
+        match k { Zero => x, Succ(j) with (ih) => high_bits(ih) }
+    }
+    theorem discard_digits_step(k, v: Nat): discard_digits(k, high_bits(v)) == high_bits(discard_digits(k, v)) {
+        match k { Zero => Refl(), Succ(j) with (ih) => nunder(high_bits, ih) }
+    }
+    theorem drop_low_ofNat(k, m, v: Nat):
+        drop_low(k, m, ofNat(v, n := k + m)) == ofNat(discard_digits(k, v), n := m) {
+        match k generalizing (v) {
+            Zero => Refl(),
+            Succ(j) with (ih) => trans(drop_low(j, m, ofNat(high_bits(v), n := j + m)),
+                ofNat(discard_digits(j, high_bits(v)), n := m), ofNat(discard_digits(Succ(j), v), n := m),
+                ih(high_bits(v)), map_eq(|x: Nat| ofNat(x, n := m), discard_digits(j, high_bits(v)),
+                    high_bits(discard_digits(j, v)), discard_digits_step(j, v))),
+        }
+    }
+    theorem discard_digits_shr(k, v: Nat): discard_digits(k, v) == shr(v, k) {
+        match k {
+            Zero => Refl(),
+            Succ(j) with (ih) => nchain(high_bits_eq_half(discard_digits(j, v)), nunder(half, ih)),
+        }
+    }
+    theorem drop_low_byte_ofNat(m, v: Nat):
+        drop_low(8, m, ofNat(v, n := 8 + m)) == ofNat(shr(v, 8), n := m) {
+        trans(drop_low(8, m, ofNat(v, n := 8 + m)), ofNat(discard_digits(8, v), n := m), ofNat(shr(v, 8), n := m),
+            drop_low_ofNat(8, m, v), map_eq(|x: Nat| ofNat(x, n := m), discard_digits(8, v), shr(v, 8), discard_digits_shr(8, v)))
+    }
+}

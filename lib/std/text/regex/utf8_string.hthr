@@ -1,0 +1,101 @@
+import std::text::regex::utf8;
+import std::bitvec::bitvec_nat;
+
+fn Regex_char_codes(cs: List<Char>) -> List<Nat> { map(cs, Char_toNat) }
+
+theorem Regex_all_scalar_chars(cs: List<Char>): Regex_AllScalar(Regex_char_codes(cs)) {
+    match cs {
+        Nil => Triv,
+        Cons(c, t) with (ih) => MkAnd(c.valid, ih),
+    }
+}
+
+fn Regex_chars_of(cs: List<Nat>) -> Regex_AllScalar(cs) -> List<Char> {
+    match cs {
+        Nil => λ p => Nil,
+        Cons(c, t) with (ih) => λ p => Cons(MkChar(c, p.left), ih(p.right)),
+    }
+}
+theorem Regex_codes_of(cs: List<Nat>):
+    (p: Regex_AllScalar(cs)) -> Regex_char_codes(Regex_chars_of(cs, p)) == cs {
+    match cs {
+        Nil => λ p => Refl(),
+        Cons(c, t) with (ih) => λ p => cong_fn(Cons<Nat>(c), ih(p.right)),
+    }
+}
+
+// Mapping a list of bytes to natural numbers retains every byte.
+theorem Regex_map_injective<A>(f: A -> Nat, inj: (x, y: A) -> f(x) == f(y) -> x == y,
+    xs, ys: List<A>): map(xs, f) == map(ys, f) -> xs == ys {
+    match xs generalizing (ys) {
+        Nil => match ys {
+            Nil => λ h => Refl(),
+            Cons(y, u) => λ h => false_elim(nil_ne_cons(f(y), map(u, f), h)),
+        },
+        Cons(x, t) with (ih) => match ys {
+            Nil => λ h => false_elim(cons_ne_nil(f(x), map(t, f), h)),
+            Cons(y, u) => λ h => {
+                let parts = cons_inj(f(x), f(y), map(t, f), map(u, f), h);
+                cong_cons(x, y, t, u, inj(x, y, parts.fst), ih(u, parts.snd))
+            },
+        },
+    }
+}
+
+theorem Regex_encode_char_bytes(c: Char): Regex_byte_values(encode_char(c)) == Regex_utf8_bytes(c.code) {
+    Refl()
+}
+theorem Regex_encode_chars_bytes(cs: List<Char>):
+    Regex_byte_values(encode_chars(cs)) == Regex_utf8_all(Regex_char_codes(cs)) {
+    match cs {
+        Nil => Refl(),
+        Cons(c, t) with (ih) => trans(Regex_byte_values(encode_chars(Cons(c, t))),
+            append(Regex_utf8_bytes(c.code), Regex_byte_values(encode_chars(t))),
+            Regex_utf8_all(Regex_char_codes(Cons(c, t))),
+            map_append(encode_char(c), encode_chars(t), Regex_byte_value),
+            cong_fn(append<Nat>(Regex_utf8_bytes(c.code)), ih)),
+    }
+}
+
+theorem Regex_byte_values_inj(
+    xs, ys: List<BitVec(8)>, h: Regex_byte_values(xs) == Regex_byte_values(ys)): xs == ys {
+    Regex_map_injective(Regex_byte_value, |x: BitVec(8), y: BitVec(8)| BitVec::toNat_inj(x, y), xs, ys, h)
+}
+
+theorem Regex_spelled_codes(
+    s: String, cs: List<Nat>, p: Regex_AllScalar(cs),
+    h: Regex_byte_values(encode(s)) == Regex_utf8_all(cs)): cs == Regex_codes(s) {
+    let t = MkString(Regex_chars_of(cs, p));
+    let codes = Regex_codes_of(cs, p);
+    let mine = trans(Regex_byte_values(encode(t)), Regex_utf8_all(Regex_codes(t)), Regex_utf8_all(cs),
+        Regex_encode_chars_bytes(t.chars), cong_fn(Regex_utf8_all, codes));
+    let e = trans(Regex_byte_values(encode(s)), Regex_utf8_all(cs), Regex_byte_values(encode(t)), h,
+        sym(Regex_byte_values(encode(t)), Regex_utf8_all(cs), mine));
+    let st = encode_injective(s, t, Regex_byte_values_inj(encode(s), encode(t), e));
+    trans(cs, Regex_codes(t), Regex_codes(s), sym(Regex_codes(t), cs, codes),
+        cong_fn(Regex_codes, sym(s, t, st)))
+}
+
+theorem Regex_utf8_of_string(
+    r: Regex, s: String):
+    Iff<Regex_Utf8Of(r, Regex_byte_values(encode(s))), Regex_Denotes(r, Regex_codes(s))> {
+    MkIff(λ h => Regex_move(Regex_Denotes(r), h.codes, Regex_codes(s),
+        Regex_spelled_codes(s, h.codes, h.valid, h.bytes), h.accepts),
+        λ d => MkRegex_Spelling(Regex_codes(s), Regex_all_scalar_chars(s.chars),
+            Regex_encode_chars_bytes(s.chars), d))
+}
+
+theorem Regex_utf8_string(
+    r: Regex, s: String):
+    Iff<Regex_Denotes(Regex_utf8(r), Regex_byte_values(encode(s))), Regex_Denotes(r, Regex_codes(s))> {
+    iff_trans(Regex_utf8_denotes(r, Regex_byte_values(encode(s))), Regex_utf8_of_string(r, s))
+}
+
+fn Regex_native_accepts(x: BitVec(64)) -> Sort { x == BitVec::ofNat(1, n := 64) }
+
+theorem Regex_native_string(
+    r: Regex, run: List<BitVec(8)> -> BitVec(64),
+    native: (bs: List<BitVec(8)>) -> Iff::<Regex_native_accepts(run(bs)), Regex_Utf8Of(r, Regex_byte_values(bs))>,
+    s: String): Iff::<Regex_native_accepts(run(encode(s))), Regex_Denotes(r, Regex_codes(s))> {
+    iff_trans(native(encode(s)), Regex_utf8_of_string(r, s))
+}

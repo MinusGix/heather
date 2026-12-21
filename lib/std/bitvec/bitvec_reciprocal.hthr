@@ -1,0 +1,70 @@
+import self::bitvec_div;
+import self::bitvec_ring;
+import std::num::nat;
+
+// Division by invariant integers using multiplication (Granlund and Montgomery).
+// A positive factor can be cancelled from both quotient bounds.
+theorem reciprocal_contradiction(a,b: Nat, h: a <= b, g: b < a): Empty = by omega;
+theorem le_of_mul_le_mul_r(a,b,c: Nat, positive: 0 < c, h: mul(a,c) <= mul(b,c)): a <= b {
+    match nat_le_dec(a,b) {
+        Inl(p) => p,
+        Inr(q) => false_elim(reciprocal_contradiction(mul(a,c),mul(b,c),h,
+            strict_product(b,a,c,lt_of_not_le(b,a,q),positive))),
+    }
+}
+theorem reciprocal_parts(x,d,m,k,e: Nat, whole: e + k == mul(m,d)):
+    mul(mul(x,m),d) == mul(e,x) + mul(x,k) =
+    nchain(mul_assoc(x,m,d), nchain(nunder(mul(x), nflip(whole)),
+        nchain(mul_add_distr(x,e,k), nunder(|v: Nat| v + mul(x,k),mul_comm(x,e)))));
+
+theorem reciprocal_lo(a,b,c,e: Nat, h: a <= b, p: c == e + b): a <= c = by omega;
+theorem reciprocal_hi(a,b,c,e,k: Nat, h: k + b <= a, p: c == e + b, q: e < k): c < a = by omega;
+theorem reciprocal_positive(e,k: Nat, h: e < k): 0 < k = by omega;
+theorem reciprocal_lower(x,d,k,t,q,e: Nat, pos: 0 < d, h: mul(q,d) <= x,
+    p: mul(t,d) == e + mul(x,k)): mul(k,q) <= t =
+    le_of_mul_le_mul_r(mul(k,q),t,d,pos,
+        J(|z: Nat, a: mul(mul(q,d),k) == z| z <= mul(t,d),
+          reciprocal_lo(mul(mul(q,d),k),mul(x,k),mul(t,d),e,mul_le_mono_r(k,mul(q,d),x,h),p),
+          nchain(mul_swap(q,d,k), nunder(|v: Nat| mul(v,d), mul_comm(q,k)))));
+theorem reciprocal_upper(x,d,k,t,q,e: Nat, h: x < mul(q,d), p: mul(t,d) == e + mul(x,k), close: e < k):
+    t < mul(k,q) =
+    lt_of_mul_lt_mul_r(t,mul(k,q),d,
+        J(|z: Nat, a: mul(mul(q,d),k) == z| mul(t,d) < z,
+          reciprocal_hi(mul(mul(q,d),k),mul(x,k),mul(t,d),e,k,mul_le_mono_r(k,Succ(x),mul(q,d),h),p,close),
+          nchain(mul_swap(q,d,k), nunder(|v: Nat| mul(v,d), mul_comm(q,k)))));
+
+// The error term e*x is strictly less than k. Thus x*m belongs to the
+// interval [k*q, k*(q+1)) for q = x/d.
+theorem reciprocal_interval(x,d,k,t,e: Nat, pos: 0 < d, p: mul(t,d) == e + mul(x,k), close: e < k):
+    div(t,k) == div(x,d) =
+    le_antisym(div(t,k),div(x,d),
+        nat_lower_le(div(t,k),div(x,d), div_lt_of_lt_mul(t,k,Succ(div(x,d)),
+            reciprocal_upper(x,d,k,t,Succ(div(x,d)),e,block_lt(x,d,pos),p,close))),
+        le_div_of_mul_le(t,k,div(x,d),reciprocal_positive(e,k,close),
+            reciprocal_lower(x,d,k,t,div(x,d),e,pos,block_le(x,d),p)));
+
+theorem div_by_reciprocal(x,d,m,k: Nat, positive: 0 < d, low: k <= mul(m,d), close: mul(sub(mul(m,d),k),x) < k):
+    div(mul(x,m),k) == div(x,d) =
+    reciprocal_interval(x,d,k,mul(x,m),mul(sub(mul(m,d),k),x),positive,
+        reciprocal_parts(x,d,m,k,sub(mul(m,d),k),sub_add_cancel(k,mul(m,d),low)),close);
+
+// The reconstruction equation is valid even for a zero divisor. Read it
+// through the modular ring, then cancel the product from both sides.
+theorem word_quotient_parts({n: Nat},a,d,q,r: BitVec(n),
+    h: mul(BitVec::toNat(q),BitVec::toNat(d)) + BitVec::toNat(r) == BitVec::toNat(a)):
+    BitVec::add(r,BitVec::mul(d,q)) == a {
+    let x = BitVec::toNat(q);
+    let y = BitVec::toNat(d);
+    let z = BitVec::toNat(r);
+    word_rep_equal(word_rep_add(word_rep(r),word_rep_mul(word_rep(d),word_rep(q))),word_rep(a),
+        nchain(add_comm(z,mul(y,x)),nchain(nunder(|v: Nat| v+z,mul_comm(y,x)),h)))
+}
+namespace BitVec {
+    theorem urem_eq_sub_mul_udiv({n: Nat},a,d: BitVec(n)): urem(a,d) == sub(a,mul(d,udiv(a,d))) {
+        let q = udiv(a,d);
+        let r = urem(a,d);
+        let t = mul(d,q);
+        trans(r,sub(add(r,t),t),sub(a,t),sym(sub(add(r,t),t),r,add_sub_cancel(r,t)),
+            map_eq(|x: BitVec(n)| sub(x,t),add(r,t),a,word_quotient_parts(a,d,q,r,udivrem_spec(a,d).left)))
+    }
+}
