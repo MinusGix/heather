@@ -1642,6 +1642,19 @@ inductive Rebuild (A a : Expr) : Expr → Expr → Expr → Prop where
 
 namespace Rebuild
 
+/-- Keep the parameter at the head but allow arbitrary growth anywhere
+in the spine. In particular an inner application can duplicate the
+parameter before further projections or applications. -/
+inductive Expansion (A a : Expr) : Expr → Expr → Expr → Prop where
+  | base : Rebuild A a b q S → Expansion A a b q S
+  | change : Expansion A a b q S → TypeMatch bare loops.raw S T →
+      HasType bare loops.raw q T → Expansion A a b q T
+  | fst : Expansion A a b q (.Sigma U V) → Expansion A a (.Fst b) (.Fst q) U
+  | snd : Expansion A a b q (.Sigma U V) →
+      Expansion A a (.Snd b) (.Snd q) (V.subst [.Fst q])
+  | app : Expansion A a b q (.Pi U V) → HasType bare loops.raw (x.subst [a]) U →
+      Expansion A a (.App b x) (.App q (x.subst [a])) (V.subst [x.subst [a]])
+
 variable {A a b q S : Expr}
 
 theorem typed (r : Rebuild A a b q S) (h : HasType bare loops.raw a A) :
@@ -1787,7 +1800,71 @@ private theorem agree {k C} (r : Rebuild A a b q S) (at' : HasType bare loops.ra
       subst y
       exact (application (ih t) xt (Raw.inst_shift (push (inst natLoop a) natLoop) x 1 0)).right fit c
 
-theorem focus {C B probe} (r : Rebuild A a b q S)
+namespace Expansion
+
+theorem typed (r : Expansion A a b q S) (h : HasType bare loops.raw a A) :
+    HasType bare loops.raw q S := by
+  induction r with
+  | base r => exact r.typed h
+  | change _ _ t => exact t
+  | fst _ ih => exact .direct (.fst ih)
+  | snd _ ih => exact .direct (.snd ih)
+  | app _ x ih => exact .direct (.app ih x)
+
+theorem subst (r : Expansion A a b q S) : b.subst [a] = q := by
+  induction r with
+  | base r => exact r.subst
+  | change _ _ _ ih => exact ih
+  | fst _ ih => exact congrArg Expr.Fst ih
+  | snd _ ih => exact congrArg Expr.Snd ih
+  | @app _ _ _ _ x _ _ ih => exact congrArg (fun f => Expr.App f (x.subst [a])) ih
+
+theorem unshiftable (r : Expansion A a b q S) : ∀ x : Expr, b ≠ x.shift 1 0 := by
+  induction r with
+  | base r => exact r.unshiftable
+  | change _ _ _ ih => exact ih
+  | fst _ ih | snd _ ih | app _ _ ih =>
+    intro x e
+    cases x <;> try contradiction
+    injection e
+    apply ih
+    assumption
+
+theorem both {U V x y} (f : Expansion A a b q (.Pi U V))
+    (r : Expansion A a x y U) (at' : HasType bare loops.raw a A) :
+    Expansion A a (.App b x) (.App q y) (V.subst [y]) := by
+  rw [← r.subst]
+  exact .app f (r.subst.symm ▸ r.typed at')
+
+private theorem agree {k C} (r : Expansion A a b q S) (at' : HasType bare loops.raw a A)
+    (fit : Fits k (C :: loops.raw) (push (inst natLoop a) natLoop) (push (inst natLoop a) natLoop))
+    (get : ∀ T, HasType bare (C :: loops.raw) (.Var 0) T →
+      Agree (push (inst natLoop a) natLoop) A T) :
+    ∀ {T}, HasType bare (C :: loops.raw) b T → Agree (push (inst natLoop a) natLoop) S T := by
+  induction r with
+  | base r => exact r.agree at' fit get
+  | change _ c _ ih =>
+    intro T h
+    obtain ⟨_,_,d,e⟩ := ih h
+    obtain ⟨_,w⟩ := matchCode c d
+    exact ⟨_,_,w,e⟩
+  | fst r ih | snd r ih =>
+    intro T h
+    obtain ⟨_,v,c⟩ := h.invert
+    have eqb := (Raw.inst_subst natLoop _ a).symm.trans (congrArg (fun x => inst natLoop x) r.subst)
+    cases v
+    first
+    | exact (projections (ih ‹_›) (r.typed at') eqb).1.right fit c
+    | exact (projections (ih ‹_›) (r.typed at') eqb).2.right fit c
+  | @app _ _ _ _ x r xt ih =>
+    intro T h
+    obtain ⟨_,v,c⟩ := h.invert
+    cases v with
+    | freshApp => exact (r.unshiftable _ rfl).elim
+    | app t _ =>
+      exact (application (ih t) xt (Raw.inst_subst natLoop x a).symm).right fit c
+
+theorem focus {C B probe} (r : Expansion A a b q S)
     (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
     (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a])) :
     FocusTest probe S := by
@@ -1801,7 +1878,7 @@ theorem focus {C B probe} (r : Rebuild A a b q S)
 
 /-- The rebuild can start at any type available on both sides of the
 binder. The demanded domain need not be the one used by the spine. -/
-theorem alternateFocus {C B U probe} (r : Rebuild U a b q S)
+theorem alternateFocus {C B U probe} (r : Expansion U a b q S)
     (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
     (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a]))
     (ut : HasType bare loops.raw a U)
@@ -1822,6 +1899,24 @@ theorem alternateFocus {C B U probe} (r : Rebuild U a b q S)
   obtain ⟨_,_,w,_,z⟩ := r.agree ut fit start (.direct u)
   cases unique z l
   exact ⟨_,_,w,m⟩
+
+end Expansion
+
+theorem focus {C B probe} (r : Rebuild A a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a])) :
+    FocusTest probe S :=
+  (Expansion.base r).focus ft at' t
+
+/-- The rebuild can start at any type available on both sides of the
+binder. The demanded domain need not be the one used by the spine. -/
+theorem alternateFocus {C B U probe} (r : Rebuild U a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a]))
+    (ut : HasType bare loops.raw a U)
+    (vt : HasType bare (C :: loops.raw) (.Var 0) (U.shift 1 0)) :
+    FocusTest probe S :=
+  (Expansion.base r).alternateFocus ft at' t ut vt
 
 theorem annotationFocus {C B probe} (r : Rebuild C a b q S)
     (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
@@ -4625,14 +4720,11 @@ theorem LoopRelated.allPaths {i m p A x y H v z} (r : LoopRelated A y z)
     (q : Expr) : LoopTrace i (.App (.App m z) q) :=
   (r.retarget pt j mt t).trace.replacePath n.quiet (nv 0) q
 
-/-- On the source class, success on any quiet non-slot path forces
-success on the actual branch. This does not require a typing of z. -/
-theorem LoopRelated.branchTrace {i m A x y p H v z q} (r : LoopRelated A x z)
+theorem LoopRelated.branchRefl {i m A x y p H v z q} (r : LoopRelated A x z)
     (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
     (mt : HasType bare H (fresh (fresh m)) (.Sort v))
-    (t : LoopTrace i (.App (.App m z) q)) (quiet : QuietIndex q) (no : ¬ SuppliesLoop q) :
+    (t : LoopTrace i (.App (.App m z) q)) (refl : path (inst natLoop q)) :
     LoopTrace i (.App (.App m x) (.Refl A x)) := by
-  have u := t.replacePath quiet no (.Refl A x)
   obtain ⟨n,f⟩ := fundamental pt 1
   obtain ⟨_,d,_⟩ := f natFits
   change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at d
@@ -4645,9 +4737,120 @@ theorem LoopRelated.branchTrace {i m A x y p H v z q} (r : LoopRelated A x z)
     have st := stable a
     have rp : path (inst natLoop (.Refl A x)) := ⟨_,_,.done (by intro _ s; cases s)⟩
     obtain ⟨_,l,b⟩ := universe_iff.mp (motive (n := n) (y := inst natLoop x) (z := inst natLoop z)
-      (p := inst natLoop (.Refl A x)) (q := inst natLoop (.Refl A x)) j (fundamental mt) natFits
+      (p := inst natLoop (.Refl A x)) (q := inst natLoop q) j (fundamental mt) natFits
       ⟨_,.id a xx xx,by rw [st.identEq xx xz]; exact .id a xx (st.leftSelf (st.symm xz)),
-        .inl ⟨xx,rp,rp⟩⟩)
-    exact observedTrace l (traceObserved b u)
+        .inl ⟨xx,rp,refl⟩⟩)
+    exact observedTrace l (traceObserved b t)
+
+/-- On the source class, success on any quiet non-slot path forces
+success on the actual branch. This does not require a typing of z. -/
+theorem LoopRelated.branchTrace {i m A x y p H v z q} (r : LoopRelated A x z)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (t : LoopTrace i (.App (.App m z) q)) (quiet : QuietIndex q) (no : ¬ SuppliesLoop q) :
+    LoopTrace i (.App (.App m x) (.Refl A x)) := by
+  have u := t.replacePath quiet no (.Refl A x)
+  exact r.branchRefl pt j mt u ⟨_,_,.done (by intro _ h; cases h)⟩
+
+/-- The two nonsample classes of a sound index at a computed identity.
+In the variable case the tagged interpretation recovers the raw slot. -/
+def ReflexiveIndex (z : Expr) := path (inst natLoop z)
+
+def SlotIndex (A z : Expr) :=
+  Whnf bare z (.Var 0) ∧ SuppliesLoop z ∧ LoopCode A ∧ LoopRelated A z (.Var 0)
+
+theorem identityClasses {A z C l r} (w : Whnf bare A (.Id C l r))
+    (s : Sound loops.raw z A) :
+    Sampled A z ∨ SlotIndex A z ∨
+      (ReflexiveIndex z ∧ LoopRelated A z (.Refl .Nat .Zero)) := by
+  obtain ⟨_,u⟩ := s 1
+  obtain ⟨_,d,_,v⟩ := u natFits
+  have e := trace_code (map_trace w natLoop (by intro _ h; cases h)) d
+  change Decodes _ (.Id (inst natLoop C) (inst natLoop l) (inst natLoop r)) _ at e
+  cases e with
+  | dark h => cases h
+  | step h => cases h
+  | id a ll rr =>
+    rcases v with ⟨rel,p,_⟩|⟨n,_⟩
+    · exact .inr (.inr ⟨p,_,_,d,.inl ⟨rel,p,_,_,.done (by intro _ h; cases h)⟩⟩)
+    have split : (∃ k, Whnf bare (inst natLoop z) (.Var k)) ∨ LoopNonVar z := by
+      obtain ⟨_,h,t⟩ := n
+      cases t with
+      | var => exact .inl ⟨_,h⟩
+      | _ => exact .inr (fun _ g => by cases whnf_unique h g)
+    rcases split with ⟨_,h⟩|nv
+    · have raw := pathVariableAt (soundId s w) h
+      have slot : SuppliesLoop z := mapRead raw (.done Head.var.stop)
+      obtain ⟨_,f⟩ := soundId s w 1
+      obtain ⟨_,b,_,g⟩ := f taggedFits
+      have code := taggedCode b g raw
+      have eq := unique (.id a ll rr) code
+      refine .inr (.inl ⟨raw,slot,⟨_,eq ▸ d⟩,_,_,d,.inr ⟨n,Head.var.neutral,?_,?_⟩⟩)
+      · intro k
+        constructor
+        · intro t; cases whnf_unique slot t; exact .done Head.var.stop
+        · intro t; cases whnf_unique (.done Head.var.stop) t; exact slot
+      · intro k t; cases whnf_unique slot t
+    · exact .inl ⟨_,_,d,neutral d n Head.empty.neutral nv testNV⟩
+
+theorem DistinctSample.identity {A z C l r} (h : DistinctSample A z)
+    (t : HasType bare loops.raw z A) (w : Whnf bare A (.Id C l r)) :
+    SlotIndex A z ∨ (ReflexiveIndex z ∧ LoopRelated A z (.Refl .Nat .Zero)) :=
+  (identityClasses w (fundamental t)).resolve_left h.apart
+
+theorem LoopRelated.common {A x y z} (l : LoopRelated A x z) (r : LoopRelated A y z) :
+    LoopRelated A x y := by
+  obtain ⟨_,_,d,u⟩ := l
+  obtain ⟨_,_,e,v⟩ := r
+  cases unique d e
+  exact ⟨_,_,d,(stable d).trans u ((stable d).symm v)⟩
+
+/-- A failed J with an identity point type can only move from the
+sample to either other class, or from reflexivity to the slot. -/
+def IdentityCrossing (A x y : Expr) :=
+  (Sampled A x ∧ (SlotIndex A y ∨ ReflexiveIndex y)) ∨
+  (ReflexiveIndex x ∧ SlotIndex A y)
+
+theorem identityCrossing {A x y p C l r} (pt : HasType bare loops.raw p (.Id A x y))
+    (w : Whnf bare A (.Id C l r)) (diff : ¬ LoopRelated A x y)
+    (apart : DistinctSample A y) (no : ¬ LoopTest (.Id A x y)) :
+    IdentityCrossing A x y := by
+  have ys : Sound loops.raw y A := by
+    intro k
+    obtain ⟨n,f⟩ := fundamental pt k
+    exact ⟨n,fun fit => targetAt (f fit)⟩
+  have tar := (identityClasses w ys).resolve_left apart.apart
+  rcases identityClasses w (sourceSound pt) with s|slot|⟨p',rel⟩
+  · exact .inl ⟨s,tar.imp_right And.left⟩
+  · rcases tar with t|⟨t,_⟩
+    · exact (diff (slot.2.2.2.common t.2.2.2)).elim
+    apply False.elim
+    apply no
+    apply LoopTrace.focus _ pt
+    exact ⟨_,_,_,_,_,_,.done (by intro _ h; cases h),
+      map_trace w natLoop (by intro _ h; cases h),slot.2.1,t⟩
+  · rcases tar with t|⟨_,u⟩
+    · exact .inr ⟨p',t⟩
+    · exact (diff (rel.common u)).elim
+
+/-- A related target admits no successful sound path unless the
+branch succeeds. A slot representative uses the tagged code, while a
+sample representative permits arbitrary path replacement. -/
+theorem LoopRelated.soundBranch {i m A x y p H v z q} (r : LoopRelated A x z)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (t : LoopTrace i (.App (.App m z) q)) (s : Sound loops.raw q (.Id A x z)) :
+    LoopTrace i (.App (.App m x) (.Refl A x)) := by
+  have transfer {u} (rel : LoopRelated (.Id A x z) q u) :
+      FocusTest i (.App (.App m z) u) := by
+    obtain ⟨n,_,d,h⟩ := rel
+    obtain ⟨_,l,b⟩ := universe_iff.mp (motive (n := n) (y := inst natLoop z) (z := inst natLoop z)
+      (p := inst natLoop q) (q := inst natLoop u) j (fundamental mt) natFits ⟨_,d,d,h⟩)
+    exact ⟨_,_,b,traceObserved l t⟩
+  rcases identityClasses (.done (by intro _ h; cases h)) s with sample|slot|⟨refl,_⟩
+  · exact r.branchTrace pt j mt (transfer sample).trace sampleQuiet sampleNoLoop
+  · exact FocusTest.trace (slotTestAt (dom := i) (z := .Var 0) natFits rfl slot.2.2.1
+      j mt (transfer slot.2.2.2))
+  · exact r.branchRefl pt j mt t refl
 
 end K1.GpdRaw
