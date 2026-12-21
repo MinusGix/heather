@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 925 explicitly named public theorems.
+use only Lean and Std. The audit lists all 936 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -102,23 +102,34 @@ It rules out every outer Nat elimination, both pair projection redexes
 and binder applications of matching lambdas. For a frozen term, the
 immediate input must lose its required typing on release.
 The theorem `noLoopRoute` excludes mixed sequences of slot releases,
-beta steps and projections that retain the required observation.
+beta steps, neutral spines and Nat iterations that retain the required
+observation. `Demand.reject` transfers tests through dependent projections
+under local coverage hypotheses.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 925 public theorems are checked without admitted proofs or project axioms.
+All 936 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
+| None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 811 | 235 | 13 | 134 | 89 | 267 | 19 |
+| `propext`, `Quot.sound` | 820 | 235 | 13 | 134 | 89 | 276 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 925 | 296 | 26 | 135 | 90 | 270 | 23 |
+| Total | 936 | 296 | 26 | 135 | 90 | 281 | 23 |
 
-The 925-theorem audit adds 10 public GpdRaw theorems on routes
+The 936-theorem audit adds 11 public GpdRaw theorems on neutral
+spines, Nat iteration and dependent demands. `RouteHead.head` and
+`Release.routeHead` use no axioms. The other nine use exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings. All 10,305 declarations in 43 modules passed the check for
+admitted proofs. The kernel-safe audit found zero project axioms.
+None of the 7,011 declarations in Gpd*, Raw* and Nominal depends on
+`Classical.choice`.
+
+The 925-theorem audit added 10 public GpdRaw theorems on routes
 through beta, J and projection frames. All 10 use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings.
 All 10,227 declarations in 43 modules passed the check for admitted
@@ -2852,6 +2863,41 @@ allows any neutral input and `Obstruction.noAppRoute` allows any
 nonvariable neutral argument. In particular, a lambda reached through
 J branches need not accept the original argument at its annotation.
 
+**JM — Neutral spines and Nat inside a route.** A `RouteHead` can
+start at the loop and pass through applications, either projection, J
+and Nat elimination. Empty and strict Empty eliminations are also
+heads. Tag one alone cannot justify neutrality. A `RouteNeutral` term
+can take ordinary weak-head steps before reaching such a head.
+`LoopRoute.sndNeutral` follows the fiber through any such input.
+`LoopRoute.appNeutral` does the same for an argument that also passes
+`NoVar`. Reflecting the trace through the tags and replaying it in the
+semantic environment preserves both required conditions.
+
+For example, a second projection can now inspect a first projection
+of a slot J inside a beta body. The outer projection requests the
+fiber, the inner projection requests its domain, and the slot passes
+both requests to the branch. Arguments of a neutral spine may contain
+forgotten tags, since only its head must survive instantiation.
+
+`RouteCount q n` counts successors through ordinary steps, literals and
+explicit constructors. A stable neutral tail counts as zero. The
+`nat` route continues at exactly `iterateNat s b n` for the tagged
+branches. This works inside a beta body because the proof builds the
+typed iterate in the source context and commutes tagging with iteration.
+For an unknown tail it tests the motive at a fresh variable and then
+maps that variable to zero. This does not assert that a stuck Nat
+computes to zero.
+
+**Dependent demands.** `Demand.reject` follows a typed neutral release
+with its current probe and all accumulated guards. First and second
+projections transfer the probe without any new hypothesis. In the
+second case the release itself supplies neutrality. `DemandCover`
+asks for a route on the branch at a slot, a usable neutral sample at
+an application, related endpoints and a branch route at a J frame,
+and a route on the base branch at a Nat frame. The last case uses
+`Release.routeHead` and the zero count. None of these steps requires
+the released term to satisfy the original dependent result matches.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2877,11 +2923,14 @@ from every remaining ordinary or frozen obstruction. Coverage is open.
 For instance, when a nonvariable argument supplies a function used by
 the body, tag one forgets the lambda needed for the next contraction.
 A general treatment must retain enough of the argument's computation
-or obtain the missing typing after substitution. A slot demand below
-dependent frames can still lack both a usable observation and a typed
-replacement. The route rules also leave general forcing positions,
-Nat recursion inside a body and J frames with unrelated endpoints open.
-Neither `no_last_release` nor unconditional full-K1 exclusion follows yet.
+or obtain the missing typing after substitution. The criterion
+`exclude_of_demand_cover` separates ordinary steps, coverage of tested
+inputs in the frozen case, outer applications lacking a usable neutral
+sample, and outer J frames with unrelated endpoints. General coverage
+is open. In particular, a forgotten tag can hide the head needed for
+a Nat count, and the accumulated dependent guards alone do not supply
+the required branch routes. Neither unconditional `no_last_release` nor
+the full raw `no_K` and `no_UIP` has been proved.
 
 ### Remaining work on independence
 

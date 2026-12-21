@@ -1932,28 +1932,28 @@ private theorem prefixNumber (i : Num) :
     · exact ⟨n+1,.inl (.succ h)⟩
     · exact ⟨n+1,.inr fun j => .succ (h j)⟩
 
-private theorem prefixTest {probe m p v}
-    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
-    (u : LoopSuccessor p) (test : FocusTest probe (.App m p)) :
-    ∃ n, FocusTest probe (.App m (.Succ (prefixNat n .Zero))) := by
-  obtain ⟨i,l⟩ := u
+private def PrefixAt (i : Num) (n : Nat) :=
+  Number (prefixNat n .Zero) i ∨ ∀ j, Number (prefixNat n (.Var j)) i
+
+private theorem prefixAtTest {G k τ probe m p v i n} (fit : Fits k G τ τ)
+    (mt : HasType bare (.Nat :: G) (fresh m) (.Sort v))
+    (l : Number (inst τ p) i) (h : PrefixAt i n) (test : Sees τ probe (.App m p)) :
+    Sees τ probe (.App m (prefixNat n .Zero)) := by
   obtain ⟨_,_,dc,mark⟩ := test
-  let M := inst natLoop m
+  let M := inst τ m
   have fam {x y} (r : numbers x y) : universeRel (rank v) (.App M x) (.App M y) := by
-    have eq := (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
+    have eq := (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) fit
       ⟨_,.nat,.nat,r⟩)
     rwa [Raw.inst_fresh,Raw.inst_fresh] at eq
-  obtain ⟨n,h⟩ := prefixNumber i
-  refine ⟨n,?_⟩
-  unfold FocusTest
-  change ∃ k R, Decodes k (.App M (.Succ (inst natLoop (prefixNat n .Zero)))) R ∧ Observed probe R
+  unfold Sees
+  change ∃ k R, Decodes k (.App M (inst τ (prefixNat n .Zero))) R ∧ Observed probe R
   rw [prefixInst]
   rcases h with h|h
-  · obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,.succ h⟩)
+  · obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,h⟩)
     cases unique dc dl
     exact ⟨_,_,dr,mark⟩
   let j := M.looseBvars + 1
-  obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,.succ (h j)⟩)
+  obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,h j⟩)
   cases unique dc dl
   let ρ : Env := fun k => if k = j then .Zero else .Var k
   have fix : ∀ k, k < j → ρ k = .Var k := fun k h => if_neg (Nat.ne_of_lt h)
@@ -1962,19 +1962,30 @@ private theorem prefixTest {probe m p v}
     induction k with
     | zero => exact .zero
     | succ _ ih => exact .succ ih
-  obtain ⟨_,db,_⟩ := universe_iff.mp (fam ⟨_,.succ (num n),.succ (num n)⟩)
+  obtain ⟨_,db,_⟩ := universe_iff.mp (fam ⟨_,num n,num n⟩)
   refine ⟨_,_,db,mapObserved (k := rank v) ρ (fix 0 (by unfold j; omega)) dr mark ?_⟩
-  change Decodes _ (.App (inst ρ M) (.Succ (inst ρ (prefixNat n (.Var j))))) _
+  change Decodes _ (.App (inst ρ M) (inst ρ (prefixNat n (.Var j)))) _
   rw [fm,prefixInst,Raw.inst_var,show ρ j = .Zero by simp [ρ]]
   exact db
 
-private theorem applyNatStep {m s a t}
-    (st : HasType bare loops.raw s (natStep m)) (at' : HasType bare loops.raw a .Nat)
-    (ht : HasType bare loops.raw t (.App m a)) :
-    HasType bare loops.raw (.App (.App s a) t) (.App m (.Succ a)) := by
+private theorem prefixTest {probe m p v}
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (u : LoopSuccessor p) (test : FocusTest probe (.App m p)) :
+    ∃ n, FocusTest probe (.App m (.Succ (prefixNat n .Zero))) := by
+  obtain ⟨i,l⟩ := u
+  obtain ⟨n,h⟩ := prefixNumber i
+  refine ⟨n,prefixAtTest natFits mt l (n := n+1) ?_ test⟩
+  rcases h with h|h
+  · exact .inl (.succ h)
+  · exact .inr fun j => .succ (h j)
+
+private theorem applyNatStep {G m s a t}
+    (st : HasType bare G s (natStep m)) (at' : HasType bare G a .Nat)
+    (ht : HasType bare G t (.App m a)) :
+    HasType bare G (.App (.App s a) t) (.App m (.Succ a)) := by
   let Q := Expr.App (m.shift 2 0) (.Succ (.Var 1))
   let P := Expr.Pi (fresh m) Q
-  have w : HasType bare loops.raw (.App s a) (P.subst [a]) := .direct (.app st at')
+  have w : HasType bare G (.App s a) (P.subst [a]) := .direct (.app st at')
   rw [← inst_openLoop P 1, Raw.inst_body] at w
   have e : inst (push a openLoop) P = .Pi (.App m a) (inst (push a openLoop) Q 1) := by
     change Expr.Pi (inst _ (fresh m)) _ = _
@@ -1993,6 +2004,16 @@ def iterateNat (s b : Expr) : Nat → Expr
   | 0 => b
   | n+1 => .App (.App s (prefixNat n .Zero)) (iterateNat s b n)
 
+private theorem iterateTyped {G m b s} (bt : HasType bare G b (.App m .Zero))
+    (st : HasType bare G s (natStep m)) (k : Nat) :
+    HasType bare G (iterateNat s b k) (.App m (prefixNat k .Zero)) := by
+  have go (k) : HasType bare G (prefixNat k .Zero) .Nat ∧
+      HasType bare G (iterateNat s b k) (.App m (prefixNat k .Zero)) := by
+    induction k with
+    | zero => exact ⟨.direct .zero,bt⟩
+    | succ k ih => exact ⟨.direct (.succ ih.1),applyNatStep st ih.1 ih.2⟩
+  exact (go k).2
+
 /-- Unroll the observed successor prefix. An unknown tail is replaced
 by zero through a fresh variable, without reducing the original target. -/
 theorem unrollFocus {probe m b s p T}
@@ -2004,12 +2025,8 @@ theorem unrollFocus {probe m b s p T}
   cases t with
   | elimNat mt bt st _ =>
     obtain ⟨n,test⟩ := prefixTest mt u (directFocusTest c d)
-    have go (k) : HasType bare loops.raw (prefixNat k .Zero) .Nat ∧
-        HasType bare loops.raw (iterateNat s b k) (.App m (prefixNat k .Zero)) := by
-      induction k with
-      | zero => exact ⟨.direct .zero,bt⟩
-      | succ k ih => exact ⟨.direct (.succ ih.1),applyNatStep st ih.1 ih.2⟩
-    exact ⟨n,(go (n+1)).2,test⟩
+    exact ⟨n,iterateTyped bt st (n+1),test⟩
+
 
 theorem unrollSuccessor {m b s p T}
     (h : HasType bare loops.raw (.ElimNat m b s p) T) (d : LoopTest T)
@@ -2025,6 +2042,39 @@ def aliasTag : Expr → Expr
   | .Var 0 => .Var 0
   | _ => .Var 1
 
+/-- A neutral spine whose only possible variable head is the loop.
+Arguments and motives may contain arbitrary forgotten tags. -/
+inductive RouteHead : Expr → Prop where
+  | loop : RouteHead (.Var 0)
+  | app : RouteHead f → RouteHead (.App f a)
+  | fst : RouteHead q → RouteHead (.Fst q)
+  | snd : RouteHead q → RouteHead (.Snd q)
+  | j : RouteHead q → RouteHead (.J m b q)
+  | nat : RouteHead q → RouteHead (.ElimNat m b s q)
+  | empty : RouteHead (.ElimEmpty m q)
+  | sempty : RouteHead (.ElimSEmpty m q)
+
+def RouteNeutral (q : Expr) := ∃ z, Whnf bare q z ∧ RouteHead z
+
+theorem RouteHead.head {q} (h : RouteHead q) : Head q := by
+  induction h <;> constructor <;> assumption
+
+theorem RouteHead.neutral {q} (h : RouteHead q) : RouteNeutral q :=
+  ⟨_,.done h.head.stop,h⟩
+
+theorem RouteNeutral.step {q r} (s : Step bare q r) (h : RouteNeutral r) :
+    RouteNeutral q := by
+  obtain ⟨_,t,u⟩ := h
+  exact ⟨_,.more s t,u⟩
+
+/-- Count the visible successors. A stable neutral tail contributes zero. -/
+inductive RouteCount : Expr → Nat → Prop where
+  | zero : RouteCount .Zero 0
+  | lit : RouteCount (.NatLit n) n
+  | succ : RouteCount q n → RouteCount (.Succ q) (n+1)
+  | stuck : RouteHead q → RouteCount q 0
+  | step : Step bare q r → RouteCount r n → RouteCount q n
+
 /-- A route carries the outstanding observation through the term. The domain
 and fiber instructions inspect the decoded binder even after a slot
 release has changed the direct type of the branch. -/
@@ -2036,6 +2086,9 @@ inductive LoopRoute : Probe → Expr → Prop where
   | beta : LoopRoute p (b.subst [aliasTag a]) → LoopRoute p (.App (.Lam C b) a)
   | fst : LoopRoute (.domain p) q → LoopRoute p (.Fst q)
   | first : LoopRoute p a → LoopRoute (.domain p) (.Pair P a b)
+  | nat : RouteCount q n → LoopRoute p (iterateNat s b n) → LoopRoute p (.ElimNat m b s q)
+  | sndNeutral : RouteNeutral q → LoopRoute (.fiber p) q → LoopRoute p (.Snd q)
+  | appNeutral : RouteNeutral a → NoVar a → LoopRoute (.fiber p) f → LoopRoute p (.App f a)
   | snd : LoopRoute (.fiber p) (.J m b (.Var 0)) → LoopRoute p (.Snd (.J m b (.Var 0)))
   | app : LoopRoute (.fiber p) f → LoopRoute p (.App f (.J m b (.Var 0)))
   | sndPair : LoopRoute p b → LoopRoute p (.Snd (.Pair P a b))
@@ -2306,27 +2359,119 @@ private theorem Witness.first {p P a b} (w : Witness (.domain p) (.Pair P a b)) 
     | sigma z => exact ⟨_,_,_,_,_,_,fit,s,ea,at',_,_,z,m.2⟩
   | _ => contradiction
 
-private theorem Tracks.neutralSlot {G ρ σ q m b} (s : Tracks G ρ σ)
-    (e : inst σ q = .J m b (.Var 0)) :
-    Neutral (inst ρ q) ∧ NoVar (inst ρ q) := by
-  cases q <;> try contradiction
-  case Var i =>
-    obtain ⟨_,r⟩ := s.vars i
-    rw [Raw.inst_var,r] at e
-    contradiction
-  case J m' b' z =>
-    change Expr.J (inst σ m') (inst σ b') (inst σ z) = _ at e
-    injection e with _ _ eq
-    obtain ⟨i,rfl,v⟩ := asVar eq
-    change Neutral (.J (inst ρ m') (inst ρ b') (inst ρ (.Var i))) ∧
-      NoVar (.J (inst ρ m') (inst ρ b') (inst ρ (.Var i)))
+private theorem Tracks.head {G ρ σ f z} (s : Tracks G ρ σ)
+    (e : inst σ f = z) (h : RouteHead z) : Head (inst ρ f) := by
+  induction h generalizing f with
+  | loop =>
+    obtain ⟨i,rfl,v⟩ := asVar e
     rw [Raw.inst_var,s.fix i v]
-    refine ⟨(Head.j .var).neutral,?_⟩
-    intro j h
-    cases whnf_unique (.done (Head.j .var).stop) h
+    exact .var
+  | _ =>
+    cases f <;> try contradiction
+    case Var i =>
+      obtain ⟨_,r⟩ := s.vars i
+      rw [Raw.inst_var,r] at e
+      contradiction
+    all_goals
+      cases e
+      constructor
+      try apply_assumption; rfl
 
-private theorem Witness.snd {p m b} (w : Witness p (.Snd (.J m b (.Var 0)))) :
-    Witness (.fiber p) (.J m b (.Var 0)) := by
+private theorem Tracks.count {G ρ σ f q n} (s : Tracks G ρ σ)
+    (e : inst σ f = q) (c : RouteCount q n) :
+    ∃ i, Number (inst ρ f) i ∧ PrefixAt i n := by
+  induction c generalizing f with
+  | stuck h => exact ⟨_,.dark (s.head e h),.inr fun _ => .dark .var⟩
+  | step r _ ih =>
+    rcases inert_progress (ρ := σ) (fun i => .inr (.inr (s.vars i))) r e with ⟨g,k⟩|b
+    · have p := inst_step (fun _ => rfl) σ k
+      rw [e] at p
+      obtain ⟨i,u,v⟩ := ih (step_unique p r)
+      exact ⟨i,.step (inst_step (fun _ => rfl) ρ k) u,v⟩
+    · suffices ∀ a, Frozen σ a → False from (this _ b).elim
+      intro a h
+      induction h with
+      | @slot i _ _ _ _ r => obtain ⟨_,t⟩ := s.vars i; rw [t] at r; contradiction
+      | _ => assumption
+  | zero =>
+    cases f <;> try contradiction
+    case Var i =>
+      obtain ⟨_,r⟩ := s.vars i
+      rw [Raw.inst_var,r] at e
+      contradiction
+    exact ⟨_,.zero,.inl .zero⟩
+  | @lit k =>
+    cases f <;> try contradiction
+    case Var i =>
+      obtain ⟨_,r⟩ := s.vars i
+      rw [Raw.inst_var,r] at e
+      contradiction
+    case NatLit l =>
+      change Expr.NatLit l = Expr.NatLit k at e
+      cases e
+      have num (j) : Number (prefixNat j .Zero) (numeral j) := by
+        induction j with
+        | zero => exact .zero
+        | succ _ ih => exact .succ ih
+      exact ⟨_,.lit,.inl (num k)⟩
+  | succ _ ih =>
+    cases f <;> try contradiction
+    case Var i =>
+      obtain ⟨_,r⟩ := s.vars i
+      rw [Raw.inst_var,r] at e
+      contradiction
+    case Succ x =>
+      change Expr.Succ (inst σ x) = _ at e
+      injection e with eq
+      obtain ⟨_,u,h|h⟩ := ih eq
+      · exact ⟨_,.succ u,.inl (.succ h)⟩
+      · exact ⟨_,.succ u,.inr fun j => .succ (h j)⟩
+
+private theorem instIterate (σ : Env) (s b : Expr) (n : Nat) :
+    inst σ (iterateNat s b n) = iterateNat (inst σ s) (inst σ b) n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    change Expr.App (.App (inst σ s) (inst σ (prefixNat n .Zero))) (inst σ (iterateNat s b n)) = _
+    rw [prefixInst,ih]
+    rfl
+
+private theorem Witness.nat {p m b a q n} (w : Witness p (.ElimNat m b a q))
+    (c : RouteCount q n) : Witness p (iterateNat a b n) := by
+  obtain ⟨_,ρ,σ,k,_,_,fit,s,e,h,d⟩ := w
+  obtain ⟨_,u,t⟩ := seeDirect fit h d
+  cases u with
+  | @var _ i _ _ =>
+    rw [Raw.inst_var] at e
+    obtain ⟨_,r⟩ := s.vars i
+    rw [r] at e
+    contradiction
+  | elimNat mt bt st _ =>
+    change Expr.ElimNat (inst σ _) (inst σ _) (inst σ _) (inst σ _) = _ at e
+    injection e with _ eb ea eq
+    obtain ⟨_,l,r⟩ := s.count eq c
+    refine ⟨_,_,_,_,_,_,fit,s,?_,iterateTyped bt st n,prefixAtTest fit mt l r t⟩
+    rw [instIterate,eb,ea]
+  | _ => contradiction
+
+private theorem Tracks.neutral {G ρ σ f q} (s : Tracks G ρ σ)
+    (e : inst σ f = q) (n : RouteNeutral q) :
+    Neutral (inst ρ f) ∧ (NoVar q → NoVar (inst ρ f)) := by
+  obtain ⟨z,w,h⟩ := n
+  obtain ⟨g,u,v⟩ := reflectTrace (fun i => .inr (s.vars i)) w f e
+  have head := s.head v h
+  have trace := map_trace u ρ head.stop
+  refine ⟨⟨_,trace,head⟩,?_⟩
+  intro nv i r
+  have eq := whnf_unique trace r
+  cases g <;> try contradiction
+  rename_i j
+  obtain ⟨k,t⟩ := s.vars j
+  rw [Raw.inst_var,t] at v
+  exact nv k (v.symm ▸ w)
+
+private theorem Witness.snd {p a} (w : Witness p (.Snd a)) (n : RouteNeutral a) :
+    Witness (.fiber p) a := by
   obtain ⟨_,ρ,σ,k,_,_,fit,s,e,h,d⟩ := w
   obtain ⟨_,u,t⟩ := seeDirect fit h d
   cases u with
@@ -2338,7 +2483,7 @@ private theorem Witness.snd {p m b} (w : Witness p (.Snd (.J m b (.Var 0)))) :
   | @snd _ q _ _ pt =>
     change Expr.Snd (inst σ _) = _ at e
     injection e with eq
-    have np := (s.neutralSlot eq).1
+    have np := (s.neutral eq n).1
     obtain ⟨_,a⟩ := fundamental pt k
     obtain ⟨_,dc,_,_⟩ := a fit
     refine ⟨_,_,_,_,_,_,fit,s,eq,pt,_,_,dc,?_⟩
@@ -2352,7 +2497,8 @@ private theorem Witness.snd {p m b} (w : Witness p (.Snd (.J m b (.Var 0)))) :
         (np.noVarFrame (F := Expr.Fst) .fstArg .fst (by intros; intro eq; cases eq)) t)
   | _ => contradiction
 
-private theorem Witness.app {p f m b} (w : Witness p (.App f (.J m b (.Var 0)))) :
+private theorem Witness.app {p f a} (w : Witness p (.App f a))
+    (n : RouteNeutral a) (nv : NoVar a) :
     Witness (.fiber p) f := by
   obtain ⟨_,ρ,σ,k,_,_,fit,s,e,h,d⟩ := w
   obtain ⟨_,u,t⟩ := seeDirect fit h d
@@ -2366,11 +2512,13 @@ private theorem Witness.app {p f m b} (w : Witness p (.App f (.J m b (.Var 0))))
     change Expr.App _ (inst σ (.Var 0)) = _ at e
     obtain ⟨_,r⟩ := s.vars 0
     rw [Raw.inst_var,r] at e
-    cases e
+    injection e with _ ea
+    subst a
+    exact (nv _ (.done Head.var.stop)).elim
   | app ft _ =>
     change Expr.App (inst σ _) (inst σ _) = _ at e
     injection e with ef eq
-    obtain ⟨np,nv⟩ := s.neutralSlot eq
+    obtain ⟨np,get⟩ := s.neutral eq n
     obtain ⟨_,a⟩ := fundamental ft k
     obtain ⟨_,dc,_,_⟩ := a fit
     refine ⟨_,_,_,_,_,_,fit,s,ef,ft,_,_,dc,?_⟩
@@ -2378,7 +2526,7 @@ private theorem Witness.app {p f m b} (w : Witness p (.App f (.J m b (.Var 0))))
     cases dc with
     | dark r => cases r
     | step r => cases r
-    | pi r i c => exact (fiberObs r _ _ _).mpr (sampledAt r i c np nv t)
+    | pi r i c => exact (fiberObs r _ _ _).mpr (sampledAt r i c np (get nv) t)
   | _ => contradiction
 
 private theorem Witness.sndPair {p P a b} (w : Witness p (.Snd (.Pair P a b))) :
@@ -2498,8 +2646,13 @@ private theorem LoopRoute.reject {p f} (r : LoopRoute p f) : Witness p f → Fal
   | beta _ ih => exact fun w => ih w.beta
   | fst _ ih => exact fun w => ih w.fst
   | first _ ih => exact fun w => ih w.first
-  | snd _ ih => exact fun w => ih w.snd
-  | app _ ih => exact fun w => ih w.app
+  | nat c _ ih => exact fun w => ih (w.nat c)
+  | sndNeutral n _ ih => exact fun w => ih (w.snd n)
+  | appNeutral n v _ ih => exact fun w => ih (w.app n v)
+  | snd _ ih => exact fun w => ih (w.snd ⟨_,.done (Head.j .var).stop,.j .loop⟩)
+  | app _ ih =>
+    exact fun w => ih (w.app ⟨_,.done (Head.j .var).stop,.j .loop⟩
+      (fun _ h => by cases whnf_unique (.done (Head.j .var).stop) h))
   | sndPair _ ih => exact fun w => ih w.sndPair
   | second _ ih => exact fun w => ih w.second
   | lam _ ih => exact fun w => ih w.lam
@@ -2524,6 +2677,12 @@ theorem noLoopRoute {p f T} (h : HasType bare loops.raw f T) (t : FocusTest p T)
 
 theorem loop_no_route {f} (h : HasType bare loops.raw f kGoal) :
     ¬ LoopRoute .root f := noLoopRoute h loopTest_goal
+
+/-- The count fixes the exact iterate, even when the successor prefix
+ends in a stuck slot. The residual term needs no separate typing proof. -/
+theorem natRoute {p m b s q T n} (h : HasType bare loops.raw (.ElimNat m b s q) T)
+    (d : FocusTest p T) (c : RouteCount q n) : ¬ LoopRoute p (iterateNat s b n) :=
+  fun r => noLoopRoute h d (.nat c r)
 
 /-- At a lambda redex the only substitution needed by this test is
 of a variable tag, even when the argument is large or duplicated. -/
