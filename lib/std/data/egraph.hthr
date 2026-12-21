@@ -111,3 +111,184 @@ theorem eg_fresh_node<Op, R>(g: EGraph<Op, R>, op: Op, kids: List<Nat>): eg_node
 theorem eg_merge_self<Op, R>(g: EGraph<Op, R>, i: Nat, w: EWhy<R>): eg_merge(g, i, i, w) == g {
     by rw(eg_same_self(g, i))
 }
+
+// Each representative denotes its original member. The fallback in eg_find
+// makes this true even off the end of a partially constructed class table.
+fn eg_classes_agree<Op, R, A>(g: EGraph<Op, R>, den: Nat -> A) -> Sort {
+    (k: Nat) -> den(eg_find(g, k)) == den(k)
+}
+theorem eg_same_class_sound<Op, R, A>(g: EGraph<Op, R>, den: Nat -> A,
+    valid: eg_classes_agree<Op, R, A>(g, den), i, j: Nat, h: eg_same_class(g, i, j) == True): den(i) == den(j) {
+    trans<A>(den(i), den(eg_find(g, i)), den(j), data_sym<A>(den(eg_find(g, i)), den(i), valid(i)),
+        trans<A>(den(eg_find(g, i)), den(eg_find(g, j)), den(j),
+            cong<Nat, A>(den, eg_find(g, i), eg_find(g, j), same_sound(eg_find(g, i), eg_find(g, j), h)), valid(j)))
+}
+theorem eg_pick_agrees<A>(den: Nat -> A, u, v, c: Nat, h: den(u) == den(v), b: Bool):
+    (b == True -> c == v) -> den(choose(b, u, c)) == den(c) {
+    match b {
+        False => |p: False == True -> c == v| Refl(),
+        True => |p: True == True -> c == v| trans(den(u), den(v), den(c), h,
+            cong(den, v, c, data_sym(c, v, p(Refl())))),
+    }
+}
+theorem eg_relabel_agrees<A>(den: Nat -> A, u, v, i: Nat, h: den(u) == den(v), o: Option<Nat>):
+    den(or_pad(map_option(eg_relabel(u, v), o), i)) == den(or_pad(o, i)) {
+    match o {
+        None => Refl(),
+        Some(c) => eg_pick_agrees(den, u, v, c, h, same(c, v), data_same_sound(c, v)),
+    }
+}
+theorem eg_relabelled_agrees<A>(den: Nat -> A, u, v, i: Nat, h: den(u) == den(v), xs: List<Nat>):
+    den(or_pad(nth(map(xs, eg_relabel(u, v)), i), i)) == den(or_pad(nth(xs, i), i)) {
+    trans(den(or_pad(nth(map(xs, eg_relabel(u, v)), i), i)), den(or_pad(map_option(eg_relabel(u, v), nth(xs, i)), i)),
+        den(or_pad(nth(xs, i), i)), cong(|o: Option<Nat>| den(or_pad(o, i)),
+            nth(map(xs, eg_relabel(u, v)), i), map_option(eg_relabel(u, v), nth(xs, i)), nth_map(xs, eg_relabel(u, v), i)),
+        eg_relabel_agrees(den, u, v, i, h, nth(xs, i)))
+}
+theorem eg_choose_agrees<Op, R, A>(g, b: EGraph<Op, R>, den: Nat -> A, c: Bool,
+    pg: eg_classes_agree<Op, R, A>(g, den), pb: eg_classes_agree(b, den)): eg_classes_agree(choose(c, g, b), den) {
+    match c { False => pb, True => pg }
+}
+theorem eg_merge_agrees<Op, R, A>(g: EGraph<Op, R>, den: Nat -> A, u, v: Nat, w: EWhy<R>,
+    valid: eg_classes_agree<Op, R, A>(g, den), h: den(u) == den(v)): eg_classes_agree(eg_merge(g, u, v, w), den) {
+    let cu := eg_find(g, u);
+    let cv := eg_find(g, v);
+    let sound := trans(den(cu), den(u), den(cv), valid(u),
+        trans(den(u), den(v), den(cv), h, data_sym(den(cv), den(v), valid(v))));
+    let b := MkEGraph(g.nodes, map(g.cls, eg_relabel(cu, cv)), append(g.edges, Cons(MkEEdge(u, v, w), Nil)));
+    eg_choose_agrees(g, b, den, eg_same_class(g, u, v), valid,
+        |i: Nat| trans(den(eg_find(b, i)), den(eg_find(g, i)), den(i),
+            eg_relabelled_agrees(den, cu, cv, i, sound, g.cls), valid(i)))
+}
+theorem eg_union_agrees<Op, R, A>(g: EGraph<Op, R>, den: Nat -> A, u, v: Nat, r: R,
+    valid: eg_classes_agree<Op, R, A>(g, den), h: den(u) == den(v)): eg_classes_agree(eg_union(g, u, v, r), den) {
+    eg_merge_agrees(g, den, u, v, EGiven(r), valid, h)
+}
+theorem eg_both(a, b: Bool): both(a, b) == True -> Pair<a == True, b == True> {
+    match a {
+        False => |h: False == True| impossible(h),
+        True => |h: b == True| MkPair(Refl(), h),
+    }
+}
+theorem eg_nats_same_sound(xs, ys: List<Nat>): eg_nats_same(xs, ys) == True -> xs == ys {
+    match xs generalizing (ys) {
+        Nil => match ys {
+            Nil => |h: True == True| Refl(),
+            Cons(y, yr) => |h: False == True| impossible(h),
+        },
+        Cons(x, xr) with (ih) => match ys {
+            Nil => |h: False == True| impossible(h),
+            Cons(y, yr) => |h: both(same(x, y), eg_nats_same(xr, yr)) == True| {
+                let p := eg_both(same(x, y), eg_nats_same(xr, yr), h);
+                cong_cons(x, y, xr, yr, same_sound(x, y, p.fst), ih(yr, p.snd))
+            },
+        },
+    }
+}
+
+// Node semantics depend on operator and child values, never on class IDs.
+// This relational formulation also permits non-injective interpretations.
+fn eg_node_law<Op, A>(eq: Op -> Op -> Bool, den: Nat -> A, u, v: Nat,
+    x, y: Option<ENode<Op>>) -> Sort {
+    match x {
+        None => Unit,
+        Some(a) => match y {
+            None => Unit,
+            Some(b) => eq(a.op, b.op) == True -> map(a.kids, den) == map(b.kids, den) -> den(u) == den(v),
+        },
+    }
+}
+fn eg_nodes_agree<Op, A>(ns: List<ENode<Op>>, eq: Op -> Op -> Bool, den: Nat -> A) -> Sort {
+    (u: Nat) -> (v: Nat) -> eg_node_law<Op, A>(eq, den, u, v, nth(ns, u), nth(ns, v))
+}
+theorem eg_kids_agree<Op, R, A>(g: EGraph<Op, R>, den: Nat -> A,
+    valid: eg_classes_agree<Op, R, A>(g, den), xs: List<Nat>):
+    map(eg_finds(g, xs), den) == map(xs, den) {
+    match xs {
+        Nil => Refl(),
+        Cons(i, rest) with (ih) => cong_cons(den(eg_find(g, i)), den(i),
+            map(eg_finds(g, rest), den), map(rest, den), valid(i), ih),
+    }
+}
+fn eg_congruent_opt<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, x, y: Option<ENode<Op>>) -> Bool {
+    match x {
+        None => False,
+        Some(a) => match y {
+            None => False,
+            Some(b) => both(eq(a.op, b.op), eg_nats_same(eg_finds(g, a.kids), eg_finds(g, b.kids))),
+        },
+    }
+}
+theorem eg_congruent_opt_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A,
+    valid: eg_classes_agree<Op, R, A>(g, den), u, v: Nat, x, y: Option<ENode<Op>>):
+    eg_node_law<Op, A>(eq, den, u, v, x, y) -> eg_congruent_opt(g, eq, x, y) == True -> den(u) == den(v) {
+    match x {
+        None => |law: Unit, p: False == True| impossible(p),
+        Some(a) => match y {
+            None => |law: Unit, p: False == True| impossible(p),
+            Some(b) => |law: eg_node_law<Op, A>(eq, den, u, v, Some(a), Some(b)),
+                p: eg_congruent_opt(g, eq, Some(a), Some(b)) == True| {
+                let xs := eg_finds(g, a.kids);
+                let ys := eg_finds(g, b.kids);
+                let bits := eg_both(eq(a.op, b.op), eg_nats_same(xs, ys), p);
+                law(bits.fst, trans(map(a.kids, den), map(xs, den), map(b.kids, den),
+                    data_sym(map(xs, den), map(a.kids, den), eg_kids_agree<Op, R, A>(g, den, valid, a.kids)),
+                    trans(map(xs, den), map(ys, den), map(b.kids, den),
+                        cong(|ks: List<Nat>| map(ks, den), xs, ys, eg_nats_same_sound(xs, ys, bits.snd)),
+                        eg_kids_agree<Op, R, A>(g, den, valid, b.kids))))
+            },
+        },
+    }
+}
+theorem eg_pending_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A,
+    valid: eg_classes_agree<Op, R, A>(g, den), nodes: eg_nodes_agree<Op, A>(g.nodes, eq, den),
+    p: Pair<Nat, Nat>, h: eg_pending(g, eq) == Some(p)): den(p.fst) == den(p.snd) {
+    let hit := list_find_sound(list_product(eg_node_ids(g), eg_node_ids(g)),
+        |q: Pair<Nat, Nat>| both(neg(eg_same_class(g, q.fst, q.snd)), eg_congruent(g, eq, q.fst, q.snd)), p, h);
+    eg_congruent_opt_agrees<Op, R, A>(g, eq, den, valid, p.fst, p.snd, eg_node(g, p.fst), eg_node(g, p.snd), nodes(p.fst, p.snd),
+        eg_both(neg(eg_same_class(g, p.fst, p.snd)), eg_congruent(g, eq, p.fst, p.snd), hit.snd).snd)
+}
+
+theorem eg_choose_nodes_agree<Op, R, A>(x, y: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A, c: Bool,
+    a: eg_nodes_agree<Op, A>(x.nodes, eq, den), b: eg_nodes_agree<Op, A>(y.nodes, eq, den)):
+    eg_nodes_agree<Op, A>(choose(c, x, y).nodes, eq, den) {
+    match c { True => a, False => b }
+}
+theorem eg_merge_nodes_agree<Op, R, A>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A,
+    u, v: Nat, w: EWhy<R>, nodes: eg_nodes_agree<Op, A>(g.nodes, eq, den)):
+    eg_nodes_agree<Op, A>(eg_merge(g, u, v, w).nodes, eq, den) {
+    eg_choose_nodes_agree<Op, R, A>(g, MkEGraph(g.nodes, map(g.cls, eg_relabel(eg_find(g, u), eg_find(g, v))),
+        append(g.edges, Cons(MkEEdge(u, v, w), Nil))), eq, den, eg_same_class(g, u, v), nodes, nodes)
+}
+fn eg_continue<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, k: Nat, o: Option<Pair<Nat, Nat>>) -> EGraph<Op, R> {
+    match o {
+        None => g,
+        Some(p) => eg_settle_some(eg_merge(g, p.fst, p.snd, ECong<R>), eq, k),
+    }
+}
+theorem eg_continue_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A,
+    valid: eg_classes_agree<Op, R, A>(g, den), nodes: eg_nodes_agree<Op, A>(g.nodes, eq, den),
+    k: Nat, ih: (b: EGraph<Op, R>) -> eg_classes_agree<Op, R, A>(b, den) ->
+        eg_nodes_agree<Op, A>(b.nodes, eq, den) -> eg_classes_agree<Op, R, A>(eg_settle_some(b, eq, k), den),
+    o: Option<Pair<Nat, Nat>>): eg_pending(g, eq) == o -> eg_classes_agree<Op, R, A>(eg_continue(g, eq, k, o), den) {
+    match o {
+        None => |h: eg_pending(g, eq) == None<Pair<Nat, Nat>>| valid,
+        Some(p) => |h: eg_pending(g, eq) == Some(p)| ih(eg_merge(g, p.fst, p.snd, ECong<R>),
+            eg_merge_agrees<Op, R, A>(g, den, p.fst, p.snd, ECong<R>, valid,
+                eg_pending_agrees<Op, R, A>(g, eq, den, valid, nodes, p, h)),
+            eg_merge_nodes_agree<Op, R, A>(g, eq, den, p.fst, p.snd, ECong<R>, nodes)),
+    }
+}
+theorem eg_settle_some_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A,
+    fuel: Nat, valid: eg_classes_agree<Op, R, A>(g, den), nodes: eg_nodes_agree<Op, A>(g.nodes, eq, den)):
+    eg_classes_agree<Op, R, A>(eg_settle_some(g, eq, fuel), den) {
+    match fuel generalizing (g, valid, nodes) {
+        Zero => valid,
+        Succ(k) with (ih) => eg_continue_agrees<Op, R, A>(g, eq, den, valid, nodes, k, ih, eg_pending(g, eq), Refl()),
+    }
+}
+theorem eg_close_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, den: Nat -> A,
+    valid: eg_classes_agree<Op, R, A>(g, den), nodes: eg_nodes_agree<Op, A>(g.nodes, eq, den)):
+    eg_classes_agree<Op, R, A>(eg_close(g, eq), den) {
+    eg_settle_some_agrees<Op, R, A>(g, eq, den, eg_size(g), valid, nodes)
+}

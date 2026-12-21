@@ -79,18 +79,34 @@ fn cc_move_index(w: CCApart, loser, winner: Nat) -> CCApart {
 fn cc_moved(t: CCTables, loser, winner: Nat) -> CCTables {
     MkCCTables(t.apps, cc_move_rows(t.uses, loser, winner), t.signatures, append(cc_row(t.uses, loser), t.pending), cc_move_index(t.apart, loser, winner))
 }
-fn cc_union<R>(s: IncrementalCC<R>, a, b: Nat, reason: R) -> IncrementalCC<R> {
+// A successful union redirects the losing representative's use lists.
+fn cc_after_union<R>(s: IncrementalCC<R>, a, b: Nat, g: BacktrackUnionFind<R>) -> IncrementalCC<R> {
     let f := s.forest.current.forest;
-    match both(both(uf_inside(f, a), uf_inside(f, b)), neg(uf_connected(f, a, b))) {
+    let winner := uf_find(g.current.forest, a);
+    let left := uf_find(f, a);
+    let loser := choose(same(winner, left), uf_find(f, b), left);
+    MkIncrementalCC(g, cc_moved(s.tables, loser, winner), s.saved)
+}
+// The caller has already checked the link guard used by buf_union.
+// Build its proof tree once, together with the two redirected use lists.
+fn cc_join<R>(s: IncrementalCC<R>, a, b: Nat, reason: R) -> IncrementalCC<R> {
+    let v := s.forest.current;
+    let g := uf_union(v.forest, a, b);
+    let tree := UfBridge(buf_proof(v, a), MkUfEdge(a, b, reason), buf_proof(v, b));
+    let trees := update(v.trees, uf_find(g, a), |old: ProofTree<R>| tree);
+    cc_after_union(s, a, b, MkBacktrackUnionFind(MkUfImage(g, trees), s.forest.saved))
+}
+fn cc_union_if<R>(s: IncrementalCC<R>, a, b: Nat, reason: R, link: Bool) -> IncrementalCC<R> {
+    match link {
+        True => cc_join(s, a, b, reason),
         False => s,
-        True => {
-            let g := buf_union(s.forest, a, b, reason);
-            let winner := uf_find(g.current.forest, a);
-            let left := uf_find(f, a);
-            let loser := choose(same(winner, left), uf_find(f, b), left);
-            MkIncrementalCC(g, cc_moved(s.tables, loser, winner), s.saved)
-        },
     }
+}
+fn cc_link_needed(f: UnionFind, a, b: Nat) -> Bool {
+    both(both(uf_inside(f, a), uf_inside(f, b)), neg(uf_connected(f, a, b)))
+}
+fn cc_union<R>(s: IncrementalCC<R>, a, b: Nat, reason: R) -> IncrementalCC<R> {
+    cc_union_if(s, a, b, reason, cc_link_needed(s.forest.current.forest, a, b))
 }
 fn cc_matches(f: UnionFind, x, y: CCApp) -> Bool {
     both(uf_connected(f, x.fn_id, y.fn_id), uf_connected(f, x.arg, y.arg))
@@ -129,31 +145,88 @@ fn cc_visit<R>(s: IncrementalCC<R>, derive: CCCong -> R, id: Nat) -> Incremental
         },
     }
 }
-fn cc_batch<R>(ids: List<Nat>, derive: CCCong -> R, s: IncrementalCC<R>) -> IncrementalCC<R> {
+// The worklist driver is independent of the per-node visit. Its semantic
+// and rollback guarantees therefore compose for any verified visitor.
+fn cc_batch_by<R>(ids: List<Nat>, step: IncrementalCC<R> -> Nat -> IncrementalCC<R>, s: IncrementalCC<R>) -> IncrementalCC<R> {
     match ids generalizing (s) {
         Nil => s,
-        Cons(i, rest) with (ih) => ih(cc_visit(s, derive, i)),
+        Cons(i, rest) with (ih) => ih(step(s, i)),
     }
 }
-fn cc_round<R>(s: IncrementalCC<R>, derive: CCCong -> R) -> IncrementalCC<R> {
+fn cc_round_by<R>(s: IncrementalCC<R>, step: IncrementalCC<R> -> Nat -> IncrementalCC<R>) -> IncrementalCC<R> {
     let t := s.tables;
     let fresh := MkCCTables(t.apps, t.uses, t.signatures, Nil, t.apart);
-    cc_batch(t.pending, derive, MkIncrementalCC(s.forest, fresh, s.saved))
+    cc_batch_by(t.pending, step, MkIncrementalCC(s.forest, fresh, s.saved))
 }
-fn cc_rounds<R>(fuel: Nat, derive: CCCong -> R, s: IncrementalCC<R>) -> IncrementalCC<R> {
+fn cc_rounds_by<R>(fuel: Nat, step: IncrementalCC<R> -> Nat -> IncrementalCC<R>, s: IncrementalCC<R>) -> IncrementalCC<R> {
     match fuel generalizing (s) {
         Zero => s,
         Succ(i) with (ih) => match s.tables.pending {
             Nil => s,
-            Cons(x, xs) => ih(cc_round(s, derive)),
+            Cons(x, xs) => ih(cc_round_by(s, step)),
         },
     }
 }
+fn cc_close_by<R>(s: IncrementalCC<R>, step: IncrementalCC<R> -> Nat -> IncrementalCC<R>) -> IncrementalCC<R> {
+    cc_rounds_by(Succ(s.forest.current.forest.n), step, s)
+}
+fn cc_step<R>(derive: CCCong -> R, s: IncrementalCC<R>, id: Nat) -> IncrementalCC<R> {
+    cc_visit(s, derive, id)
+}
+fn cc_batch<R>(ids: List<Nat>, derive: CCCong -> R, s: IncrementalCC<R>) -> IncrementalCC<R> {
+    cc_batch_by(ids, cc_step<R>(derive), s)
+}
+fn cc_round<R>(s: IncrementalCC<R>, derive: CCCong -> R) -> IncrementalCC<R> {
+    cc_round_by(s, cc_step<R>(derive))
+}
+fn cc_rounds<R>(fuel: Nat, derive: CCCong -> R, s: IncrementalCC<R>) -> IncrementalCC<R> {
+    cc_rounds_by(fuel, cc_step<R>(derive), s)
+}
 fn cc_close<R>(s: IncrementalCC<R>, derive: CCCong -> R) -> IncrementalCC<R> {
-    cc_rounds(Succ(s.forest.current.forest.n), derive, s)
+    cc_close_by(s, cc_step<R>(derive))
 }
 theorem cc_restore_atom<R>(s: IncrementalCC<R>): cc_rollback(cc_push_atom(cc_checkpoint(s)).fst) == s {
     match s {
         MkIncrementalCC(f, t, saved) => cong(|g: BacktrackUnionFind<R>| MkIncrementalCC(g, t, saved), buf_rollback(buf_push(buf_checkpoint(f))), f, buf_restore_push(f)),
     }
+}
+
+// Saving only the two immutable stacks suffices to restore both stores.
+fn cc_history<R>(s: IncrementalCC<R>) -> Pair<List<UfImage<R>>, List<CCTables>> {
+    MkPair(s.forest.saved, s.saved)
+}
+fn CCUndo<R>(s, t: IncrementalCC<R>) -> Sort {
+    cc_history(t) == cc_history(s)
+}
+theorem cc_undo_compose<R>(s, t, u: IncrementalCC<R>, p: CCUndo(s, t), q: CCUndo(t, u)):
+    CCUndo(s, u) {
+    trans(cc_history(u), cc_history(t), cc_history(s), q, p)
+}
+theorem cc_atom_undo<R>(s: IncrementalCC<R>): CCUndo(s, cc_push_atom(s).fst) = Refl();
+theorem cc_checkpoint_rollback<R>(s: IncrementalCC<R>): cc_rollback(cc_checkpoint(s)) == s {
+    match s {
+        MkIncrementalCC(f, t, saved) =>
+            cong(|g: BacktrackUnionFind<R>| MkIncrementalCC(g, t, saved),
+                buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
+    }
+}
+fn cc_restack<R>(s: IncrementalCC<R>, h: Pair<List<UfImage<R>>, List<CCTables>>) -> IncrementalCC<R> {
+    MkIncrementalCC(MkBacktrackUnionFind(s.forest.current, h.fst), s.tables, h.snd)
+}
+theorem cc_restack_self<R>(s: IncrementalCC<R>): cc_restack(s, cc_history(s)) == s {
+    match s {
+        MkIncrementalCC(f, t, saved) => match f {
+            MkBacktrackUnionFind(v, vs) => Refl(),
+        },
+    }
+}
+theorem cc_undo_restore<R>(s, t: IncrementalCC<R>, p: CCUndo(cc_checkpoint(s), t)):
+    cc_rollback(t) == s {
+    trans(cc_rollback(t), cc_rollback(cc_restack(t, cc_history(t))), s,
+        cong(cc_rollback<R>, t, cc_restack(t, cc_history(t)),
+            data_sym(cc_restack(t, cc_history(t)), t, cc_restack_self(t))),
+        trans(cc_rollback(cc_restack(t, cc_history(t))), cc_rollback(cc_checkpoint(s)), s,
+            cong(|h: Pair<List<UfImage<R>>, List<CCTables>>| cc_rollback(cc_restack(t, h)),
+                cc_history(t), cc_history(cc_checkpoint(s)), p),
+            cc_checkpoint_rollback(s)))
 }

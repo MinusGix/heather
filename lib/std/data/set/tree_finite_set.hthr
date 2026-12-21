@@ -67,3 +67,34 @@ fn tree_operations<A> -> SetOperations<SetTree<A>, A> {
 fn tree_finite_sets<A> -> FiniteSets<SetTree<A>, A>(tree_union<A>, tree_operations<A>()) {
     MkFiniteSets(|a: A, h: Empty| h, |a: A, x: SetTree<A>, y: SetTree<A>| mem_append_iff(enumerate_tree(x), enumerate_tree(y), a), set_singleton_iff<A>, |f: A -> A, x: SetTree<A>, b: A| tree_image_source(x, f, b))
 }
+
+theorem tree_image_member<A, B>(xs: SetTree<A>, f: A -> B, a: A, h: tree_member(a, xs)):
+    tree_member(f(a), tree_image(f, xs)) {
+    enumerate_image(xs, f, f(a)).mpr(mem_map(a, enumerate_tree(xs), f, h))
+}
+theorem tree_image_witness<A, B>(xs: SetTree<A>, f: A -> B, b: B, source: ImageWitness(enumerate_tree(xs), f, b)):
+    tree_member(b, tree_image(f, xs)) {
+    tree_image_source(xs, f, b).mpr(source)
+}
+theorem tree_image_transport<A, B>(xs, ys: SetTree<A>, h: TreeSame(xs, ys), f: A -> B,
+    b: B, m: tree_member(b, tree_image(f, xs))): tree_member(b, tree_image(f, ys)) {
+    let w := tree_image_source(xs, f, b).mp(m);
+    tree_image_witness(ys, f, b, MkExists(w.witness, MkPair(h(w.witness).mp(w.proof.fst), w.proof.snd)))
+}
+theorem tree_image_respects<A, B>(f: A -> B, xs, ys: SetTree<A>, h: TreeSame(xs, ys)):
+    TreeSame(tree_image(f, xs), tree_image(f, ys)) {
+    |b: B| MkIff(tree_image_transport(xs, ys, h, f, b),
+        tree_image_transport(ys, xs, tree_same_sym(xs, ys, h), f, b))
+}
+theorem tree_image_identity<A>(xs: SetTree<A>): TreeSame(tree_image(|a: A| a, xs), xs) {
+    finite_image_identity(tree_union<A>, tree_operations<A>(), tree_finite_sets<A>(), xs)
+}
+theorem tree_image_composition<A, B, C>(f: A -> B, g: B -> C, xs: SetTree<A>):
+    TreeSame(tree_image(g, tree_image(f, xs)), tree_image(|a: A| g(f(a)), xs)) {
+    let l := enumerate_tree(xs);
+    let gf := |a: A| g(f(a));
+    |c: C| iff_trans(enumerate_image(tree_image(f, xs), g, c),
+        iff_trans(image_same_members(enumerate_tree(tree_image(f, xs)), map(l, f), enumerate_image(xs, f), g, c),
+        iff_trans(same_members_of_eq(map(map(l, f), g), map(l, gf), map_map(l, f, g), c),
+            iff_sym(enumerate_image(xs, gf, c)))))
+}

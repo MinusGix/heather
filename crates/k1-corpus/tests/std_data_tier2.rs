@@ -6,7 +6,7 @@ mod files;
 use heather_elab_v2_arena::Module;
 use heather_k1::Decl;
 use heather_syntax_v2::{Item, parse_file};
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 fn check_project() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
@@ -17,6 +17,7 @@ fn check_project() {
     // Share repeated terms during kernel conversion, as in heather check.
     let mut module = Module::with_interning(true);
     let mut counts = (0, 0);
+    let mut proofs = BTreeSet::new();
     for file in &sources {
         let mut ast = parse_file(&file.text);
         assert!(
@@ -28,11 +29,12 @@ fn check_project() {
         ast.roots.drain(..file.imports.len());
         if imports.contains(&file.name) || file.name == "std::data::entry_tier2" {
             counts.0 += ast.roots.len();
-            counts.1 += ast
-                .decls
-                .iter()
-                .filter(|d| matches!(d.kind.item, Item::Theorem(..)))
-                .count();
+            for d in &ast.decls {
+                if let Item::Theorem(header, ..) = &d.kind.item {
+                    counts.1 += 1;
+                    proofs.insert(ast[header.name.kind]);
+                }
+            }
         }
         let start = module.len();
         let mut batch = Vec::new();
@@ -54,7 +56,31 @@ fn check_project() {
     // Direct imports cover the ports. Count the entry's examples too,
     // while allowing the shared core, number and data libraries to grow.
     assert_eq!(imports.len(), 62);
-    assert_eq!(counts, (942, 340));
+    // An unrelated helper must not silently replace a correctness theorem.
+    for name in [
+        "uf_find_is_root",
+        "uf_find_compress_valid",
+        "uf_union_parents",
+        "eg_close_agrees",
+        "eg_preview_spec",
+        "eg_winner_minimum",
+        "eg_advance_exact",
+        "cc_undo_restore",
+        "cc_close_connected_sound",
+        "cc_rollback_close",
+        "fenwick_range_sum_spec",
+        "seg_lookup_modify_other",
+        "seg_query_modify",
+        "wb_insert_spec",
+        "rh_lookup_some_iff",
+        "finite_image_union",
+        "tree_image_composition",
+        "tree_of_list_image",
+        "span_minus_has",
+    ] {
+        assert!(proofs.contains(name), "missing Tier-2 theorem {name}");
+    }
+    assert_eq!(counts, (1337, 670));
 }
 
 #[test]
