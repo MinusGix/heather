@@ -1322,6 +1322,15 @@ fn std_cache() {
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)
     ).unwrap();
     checked(&rebuild(), &[]);
+    let path = cache.0.join("client.hthr");
+    let before = fs::read_to_string(&path).unwrap();
+    fs::write(&path, "import std::std; fn tiny -> Bool { True }").unwrap();
+    let tiny = rebuild();
+    checked(&tiny, &["client"]);
+    let client = &tiny.modules["client"];
+    assert!(client.id("client", "tiny").unwrap() > 5000);
+    assert!(client.hydrated < 100);
+    fs::write(path, before).unwrap();
     let mut edits = std::collections::BTreeSet::new();
     for (name, segment) in &cold.modules {
         assert_eq!(segment.load_registry().unwrap(), segment.registry_delta);
@@ -1352,4 +1361,105 @@ fn std_cache() {
 fn std_facade_opaque_edits() {
     std::thread::Builder::new().stack_size(128 << 20)
         .spawn(std_cache).unwrap().join().unwrap();
+}
+
+#[test]
+fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
+    let cache = Cache::new();
+    let mut src: String = (0..5100).map(|i| format!("fn spare{i} -> Nat {{ 0 }}\n")).collect();
+    src.push_str("fn used -> Nat { spare89 } theorem sealed: used == 0 = Refl();");
+    let run = |src: &str, client: &str| build(&cache.0, &[("large", src),
+        ("api", "export import large;"), ("client", client)]).unwrap();
+    run(&src, "import api; fn cold -> Nat { 1 }");
+    let client = "import api; theorem check: used == 0 = Refl();";
+    let edited = run(&src, client);
+    checked(&edited, &["client"]);
+    let seg = &edited.modules["client"];
+    assert_eq!(seg.id("client", "check"), Some(5102));
+    assert_eq!(seg.hydrated, 2);
+    edited.with_client("client", |session| {
+        assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 1);
+        assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 2);
+        assert!(session.check("import api; theorem bad: used == 1 = Refl();").is_err());
+        Ok(())
+    }).unwrap();
+    edited.verify_project_arena(FUEL).unwrap();
+    edited.verify_project_k1(FUEL).unwrap();
+    let unused = src.replacen("{ 0 }", "{ 1 }", 1);
+    let unchanged = run(&unused, client);
+    assert!(!unchanged.checked.contains("client"));
+    assert_eq!(unchanged.modules["client"].hydrated, 0);
+    let changed = unused.replace("spare89 }", "spare90 }");
+    assert!(run(&changed, client).checked.contains("client"));
+}
+
+#[test]
+fn compact_registry_and_nominal_imports() {
+    let cache = Cache::new();
+    let padding: String = (0..150).map(|i| format!("fn extra{i} -> Nat {{ 0 }}\n")).collect();
+    let base = format!("{padding}
+        class Pick(A: Sort) {{ pick: A -> A -> A }}
+        inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+        designation + := Pick::pick;
+        class ToNat<C> {{ toNat: C -> Nat }}
+        class X<C> extends ToNat<C> {{ y: C }}
+        fn read<C>(inst d: ToNat<C>, c: C) -> Nat {{ d.toNat(c) }}
+        coinductive Stream(A: Sort) {{ head: A, tail: Stream(A) }}
+        fn f(x: Nat) -> Nat {{ x }}
+        theorem reduce(x: Nat): f(x) == x = Refl();
+        register tactic reduce;
+        register grind_arith reduce;");
+    let run = |app: &str| build(&cache.0, &[("base", &base), ("app", app)]).unwrap();
+    run("import base;");
+    for (src, table) in [
+        ("fn choose -> Nat { 1 + 2 }", ""),
+        ("fn inherited<C>(inst d: X<C>, c: C) -> Nat { read(c) }", ""),
+        ("fn first(s: Stream(Nat)) -> Nat { s.head }", ""),
+        ("theorem t(x: Nat): f(x) == x { by reduce(x) }", "tactic"),
+        ("theorem t(x: Nat): f(x) == x { by grind(arith) }", "GrindRule"),
+    ] {
+        let b = run(&format!("import base; {src}"));
+        let app = &b.modules["app"];
+        assert!(app.hydrated < 20, "{src} hydrated {}", app.hydrated);
+        if !table.is_empty() { assert!(app.registry_reads.tables.contains(table)); }
+        if src.contains('+') { assert!(app.registry_reads.classes.contains("Pick")); }
+        b.verify_project_arena(FUEL).unwrap();
+        b.verify_project_k1(FUEL).unwrap();
+    }
+}
+
+#[test]
+fn compact_sealed_and_measured_imports() {
+    let cache = Cache::new();
+    let padding: String = (0..150).map(|i| format!("fn extra{i} -> Nat {{ 0 }}\n")).collect();
+    let owner = format!("{padding}
+        priv fn hidden -> Nat {{ 0 }}
+        interface fn value -> Nat {{ hidden }}
+        theorem spec: value == 0 = Refl();
+        fn f(n: Nat) -> Nat decreases n {{ match n {{ Zero => 0, Succ(k) => f(k) }} }}");
+    let run = |app: &str| build(&cache.0, &[("base", &owner),
+        ("api", "export base::{value, spec, f, f_eq};"), ("app", app)]);
+    run("import api;").unwrap();
+    let b = run("import api; theorem law: value == 0 = spec;
+        theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));").unwrap();
+    assert!(b.modules["app"].hydrated < 100);
+    b.verify_project_arena(FUEL).unwrap();
+    b.verify_project_k1(FUEL).unwrap();
+    assert!(run("import api; theorem bad: value == 0 = Refl();").is_err());
+    assert!(run("import api; fn leak -> Nat { hidden }").is_err());
+}
+
+#[test]
+fn cached_live_tactic_reaudits_opaque_assumptions() {
+    let cache = Cache::new();
+    let run = |proof: &str| build(&cache.0, &[
+        ("base", &format!("axiom assumed(x: Nat): x == x;
+            theorem leaf(x: Nat): x == x = {proof};
+            theorem close(x: Nat): x == x = leaf(x);
+            register tactic close;")),
+        ("app", "import base; theorem t(x: Nat): x == x { by close(x) }"),
+    ]);
+    run("Refl()").unwrap();
+    checked(&run("Refl()").unwrap(), &[]);
+    assert!(run("assumed(x)").unwrap_err().to_string().contains("axiom-free"));
 }

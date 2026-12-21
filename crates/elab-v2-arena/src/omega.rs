@@ -68,6 +68,67 @@ impl Module {
         })
     }
 
+    fn stage(state: &mut State, new_omega: bool, new_acc: bool, new_order: bool) -> Result<()> {
+        if new_omega {
+            let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
+            state.pending.extend(block);
+            state.omega = Some(laws);
+        }
+        if new_acc {
+            let laws = state.omega.clone().unwrap();
+            state.decreases = Some(decreases::install_support(state,&laws)?);
+        }
+        if new_order {
+            let start = state.env.len() as u32;
+            let (laws, block) = NatOrder::install_with_decls(&mut state.env)?;
+            let z = k::Node::Zero.expr();
+            let [add, mul, le, lt] = [laws.add(z.clone(),z.clone()), laws.mul(z.clone(),z.clone()),
+                laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
+                .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
+            state.pending.extend(block);
+            state.order = Some(Order { start, laws, ring: Default::default(), ops: [add?,mul?,le?,lt?] });
+        }
+        Ok(())
+    }
+
+    /// Reconstruct one deterministic generated installation at the compact
+    /// offset. The segment loader checks this batch against the pinned rows.
+    pub fn import_support(&mut self, name: &str) -> std::result::Result<Vec<Checked>, Error> {
+        self.load_support(name).map_err(|e| *e)
+    }
+
+    fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
+        let mut state = self.tactics.take().unwrap_or_default();
+        self.sync_tactics_env(&mut state)?;
+        match name {
+            "#omega/0" if state.omega.is_none() => Self::stage(&mut state, true, false, false)?,
+            "#order/0" if state.order.is_none() => Self::stage(&mut state, false, false, true)?,
+            "#acc/0" if state.decreases.is_none() && state.omega.is_some() =>
+                Self::stage(&mut state, false, true, false)?,
+            _ => return Err("unexpected installation".into()),
+        }
+        let mut batch = Vec::new();
+        for d in state.pending.drain(..) {
+            if let k::Decl::IndBlock(b) = d {
+                let block = decreases::import_ind_block(&mut self.db, &b)?;
+                self.count = self.db.add_ind(&block, GAS)?.end as usize;
+                batch.push(Checked::Block(block));
+            } else {
+                let decl = term(&mut self.db, &d)?;
+                let id = self.db.add(0, decl, GAS)?;
+                self.count = id as usize + 1;
+                if let Decl::Def(_, body) = decl {
+                    self.definitions.resize(id as usize, None);
+                    self.definitions.push(Some(body));
+                }
+                batch.push(Checked::Term(CheckedTerm { decl, univ_params: 0 }));
+            }
+        }
+        self.derivations.pending.extend(batch.iter().cloned());
+        self.tactics = Some(state);
+        Ok(batch)
+    }
+
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
         while state.env.len() < self.count {
             let id = state.env.len() as u32;
@@ -108,25 +169,7 @@ impl Module {
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
             self.sync_tactics_env(&mut state)?;
-            if new_omega {
-                let (laws, block) = NatArithLemmas::install_with_decls(&mut state.env)?;
-                state.pending.extend(block);
-                state.omega = Some(laws);
-            }
-            if new_acc {
-                let laws = state.omega.clone().unwrap();
-                state.decreases = Some(decreases::install_support(&mut state,&laws)?);
-            }
-            if new_order {
-                let start = state.env.len() as u32;
-                let (laws, block) = NatOrder::install_with_decls(&mut state.env)?;
-                let z = k::Node::Zero.expr();
-                let [add, mul, le, lt] = [laws.add(z.clone(),z.clone()), laws.mul(z.clone(),z.clone()),
-                    laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
-                    .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
-                state.pending.extend(block);
-                state.order = Some(Order { start, laws, ring: Default::default(), ops: [add?,mul?,le?,lt?] });
-            }
+            Self::stage(&mut state, new_omega, new_acc, new_order)?;
             Ok(())
         })();
         self.tactics = Some(state);

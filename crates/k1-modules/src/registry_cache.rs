@@ -5,15 +5,16 @@ use std::{collections::{BTreeMap, HashMap, HashSet}, io::Result};
 
 type Hashes = BTreeMap<String, Hash>;
 
-pub(super) struct Imports {
+pub(super) struct Imports<'a> {
+    pub flat: Option<(Vec<u8>, Vec<&'a super::Signature>)>,
     pub view: RegistryView,
     pub instances: BTreeMap<u32, String>,
     classes: Hashes,
     tables: Hashes,
 }
 
-impl Imports {
-    pub fn collect(order: &[String], done: &Modules, slots: &[Symbol], unit: &Unit<'_>,
+impl<'a> Imports<'a> {
+    pub fn collect(order: &[String], done: &'a Modules, slots: &[Symbol], unit: &Unit<'_>,
         context: &mut Vec<u8>) -> Result<Self>
     {
         let mut deltas = Vec::new();
@@ -86,7 +87,7 @@ impl Imports {
                 field(context, row.method_sym.as_bytes());
             }
         }
-        Ok(Self { tables: view.table_hashes(), view, instances, classes: hashes })
+        Ok(Self { flat: None, tables: view.table_hashes(), view, instances, classes: hashes })
     }
 
     pub fn stamp(&self, reads: &RegistryReads) -> Vec<u8> {

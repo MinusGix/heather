@@ -18,6 +18,7 @@ pub mod registry;
 pub mod sha;
 mod linked;
 mod registrations;
+mod hydration;
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
@@ -123,6 +124,7 @@ pub enum Checked {
 // roots for conversion. The length byte distinguishes all byte strings.
 #[derive(Default)]
 struct Names {
+    missing: Option<std::cell::RefCell<std::collections::BTreeSet<String>>>,
     short: HashMap<[u8; 12], u32>,
     long: HashMap<Box<str>, u32>,
 }
@@ -137,10 +139,12 @@ impl Names {
         Some(key)
     }
     fn get(&self, name: &str) -> Option<&u32> {
-        match Self::inline(name) {
+        let found = match Self::inline(name) {
             Some(key) => self.short.get(&key),
             None => self.long.get(name),
-        }
+        };
+        if found.is_none() && let Some(set) = &self.missing { set.borrow_mut().insert(name.to_owned()); }
+        found
     }
     fn insert(&mut self, name: &str, id: u32) {
         match Self::inline(name) {
@@ -182,6 +186,7 @@ impl Parameter {
 }
 
 pub struct Module {
+    demand: Option<Box<hydration::Demand>>,
     registrations: registrations::Entries,
     producers: hooks::Producers,
     derivations: derive_wire::Prefix,
@@ -229,6 +234,7 @@ impl Module {
             db.intern_level(&k::LevelExpr::constant(i)).unwrap();
         }
         Self {
+            demand: None,
             scratch: None,
             registrations: Default::default(),
             producers: Default::default(),
