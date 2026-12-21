@@ -1717,6 +1717,118 @@ theorem Obstruction.noAppRoute {f a q T} (o : Obstruction (.App f a) T)
   obtain ⟨_,v,t,_⟩ := o.appBranch n nv j
   exact noLoopRoute (.direct v) t
 
+/-- A neutral release spine is rooted at the loop. -/
+theorem Release.routeHead {f g} (r : Release f g) (h : Head f) : RouteHead f := by
+  induction r with
+  | slot => exact .j .loop
+  | app _ ih => cases h with | app k => exact .app (ih k)
+  | fst _ ih => cases h with | fst k => exact .fst (ih k)
+  | snd _ ih => cases h with | snd k => exact .snd (ih k)
+  | path _ ih => cases h with | j k => exact .j (ih k)
+  | target _ ih => cases h with | nat k => exact .nat (ih k)
+  | packed | inner => cases h
+
+/-- Local obligations along a tested input. Each clause can use the
+accumulated guards P. Projections have no clause, even for a dependent
+second projection. At a Nat frame only the zero branch is needed. -/
+structure DemandCover (f g U : Expr) : Prop where
+  slot : ∀ {m b T P probe}, Demand f g U (.J m b (.Var 0)) b T P →
+    FocusTest probe T → LoopRoute probe b
+  app : ∀ {p q a T P probe}, Demand f g U (.App p a) (.App q a) T P →
+    FocusTest probe T → LoopNeutral a ∧ LoopNonVar a
+  path : ∀ {m b p q A x y T P probe}, Demand f g U (.J m b p) (.J m b q) T P →
+    HasType bare loops.raw p (.Id A x y) → TypeMatch bare loops.raw (.App (.App m y) p) T →
+    FocusTest probe T → LoopRelated A x y ∧ LoopRoute probe b
+  target : ∀ {m b s p q T P probe},
+    Demand f g U (.ElimNat m b s p) (.ElimNat m b s q) T P →
+    FocusTest probe T → LoopRoute probe b
+
+theorem Demand.reject {f g U p q} (cover : DemandCover f g U)
+    (r : Release p q) (k : Head p) :
+    ∀ {T P probe}, HasType bare loops.raw p T → Demand f g U p q T P →
+      FocusTest probe T → False := by
+  induction r with
+  | slot =>
+    intro T P probe h d t
+    exact noLoopRoute h t (.slot (cover.slot d t))
+  | app r ih =>
+    intro T P probe h d t
+    obtain ⟨n,v⟩ := cover.app d t
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | app k =>
+      cases u with
+      | freshApp => exact (noShiftRelease r _ rfl).elim
+      | app ft at' =>
+        exact ih k ft (.app d at' c) (appFocus ft n v (directFocusTest c t))
+  | fst _ ih =>
+    intro T P probe h d t
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | fst k =>
+      cases u with | fst pt => exact ih k pt (.fst d c) (fstFocus pt (directFocusTest c t))
+  | snd r ih =>
+    intro T P probe h d t
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | snd k =>
+      cases u with
+      | snd pt =>
+        have n := (frozenNeutral r.frozen k).1
+        exact ih k pt (.snd d c) (sndFocus pt n (directFocusTest c t))
+  | path r _ =>
+    intro T P probe h d t
+    obtain ⟨_,u,c⟩ := h.invert
+    cases k with | j k =>
+      cases u with
+      | j pt j mt bt =>
+        obtain ⟨rel,route⟩ := cover.path d pt c t
+        rcases testedJ pt j mt c t with v|⟨_,v⟩
+        · exact noLoopRoute bt v route
+        · exact noLoopRoute bt (v (frozenNeutral r.frozen k).2 rel) route
+  | target r _ =>
+    intro T P probe h d t
+    cases k with | nat k =>
+      exact natRoute h t (.stuck (r.routeHead k)) (cover.target d t)
+  | packed | inner => cases k
+
+theorem InputFailure.noCover {f g U probe} (h : InputFailure f g U)
+    (t : FocusTest probe U) : ¬ DemandCover f g U :=
+  fun c => Demand.reject c h.release h.head h.typed (.root h) t
+
+theorem InputFailure.noFstCover {f g A B} (h : InputFailure f g (.Sigma A B))
+    (t : LoopTest A) : ¬ DemandCover f g (.Sigma A B) :=
+  h.noCover (fstFocus h.typed t)
+
+theorem InputFailure.noSndCover {f g A B} (h : InputFailure f g (.Sigma A B))
+    (t : LoopTest (B.subst [.Fst f])) : ¬ DemandCover f g (.Sigma A B) :=
+  h.noCover (sndFocus h.typed (frozenNeutral h.release.frozen h.head).1 t)
+
+theorem InputFailure.noAppCover {f g A B a} (h : InputFailure f g (.Pi A B))
+    (t : LoopTest (B.subst [a])) (n : LoopNeutral a) (v : LoopNonVar a) :
+    ¬ DemandCover f g (.Pi A B) :=
+  h.noCover (appFocus h.typed n v t)
+
+/-- After covering tested demands, only ordinary steps, applications
+without a usable sample and unrelated outer J endpoints remain. -/
+theorem exclude_of_demand_cover {D : Signature} (ng : ∀ i, D.arity i = none)
+    (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
+    (cover : ∀ f T g p q U probe, Obstruction f T → FrozenFailure f g →
+      InputFailure p q U → FocusTest probe U → DemandCover p q U)
+    (app : ∀ p q a T A B, Obstruction (.App p a) T → InputFailure p q (.Pi A B) →
+      HasType bare loops.raw a A → LoopTest (B.subst [a]) →
+      (LoopNeutral a → LoopNonVar a → False) → False)
+    (path : ∀ m b p q T A x y, Obstruction (.J m b p) T → InputFailure p q (.Id A x y) →
+      (¬ LoopRelated A x y) → (¬ LoopTest (.Id A x y)) → False) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_no_input_failure ng ordinary
+  intro f T g o _ _ fr
+  have reject {p q U probe} (h : InputFailure p q U) (t : FocusTest probe U) : False :=
+    h.noCover t (cover _ _ _ _ _ _ _ o fr h t)
+  cases fr with
+  | fst h t => exact reject h (fstFocus h.typed t)
+  | snd h t => exact reject h (sndFocus h.typed (frozenNeutral h.release.frozen h.head).1 t)
+  | app h a t =>
+    exact app _ _ _ _ _ _ o h a t fun n v => reject h (appFocus h.typed n v t)
+  | path h u v => exact path _ _ _ _ _ _ _ _ o h u v
+
 /-- It suffices to cover the remaining ordinary and frozen cases by
 routes. Neither premise requires preservation of typing by reduction. -/
 theorem exclude_of_routes {D : Signature} (ng : ∀ i, D.arity i = none)
