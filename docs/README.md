@@ -8,7 +8,8 @@ sits where the code it describes lives, not where its round was filed.
 CLAUDE.md says when each one applies.
 
 - `../PRINCIPLES.md`: Heather's core architectural commitments (one language to machine bytes, proof-carrying optimization, minimal kernel, honest binary auditing, independent trust roots).
-- `how-heather-earns-trust.md`: user-facing account of Heather's trust model (untrusted search vs. checked proofs, `K0` + Lean 4 + `K0.5`, ISA grounding, and candid open TCB gaps).
+- [The trust base](trust-base.md): what you trust when Heather says "proved", in plain language. Update it whenever the kernels, their shortcuts or the build path change.
+- `how-heather-earns-trust.md`: the same account for the archived toolchain.
 - [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - `roadmap.md`: the areas, their priority, the milestones.
 - `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).

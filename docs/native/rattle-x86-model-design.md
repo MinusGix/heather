@@ -1,7 +1,7 @@
 # Adopting Rattle's x86 model, and what K1 needs first
 
-Status: **proposal, 2026-12-21**, under discussion. Minus's direction is recorded in §1. §9 lists
-what is still to decide. Nothing here is built.
+Status: **direction agreed, 2026-12-21**. §1 and §9 record what is settled. Nothing
+here is built.
 
 Rattle is [anthropics/rattle](https://github.com/anthropics/rattle), read at
 `3237c149` (2026-12-17). Heather was measured at `d8e1bcc00`.
@@ -258,6 +258,8 @@ use of that. The proofs do, so they need rewriting and not just translating.
    on the old stack. Bring that replay to K1 and point it at the ported model. The
    generated Sequent model is a second, independently written opinion on the
    instructions both cover.
+   Then build our own test rig that runs random instructions on real chips and
+   compares, since Rattle's is not published.
 5. **Port the 12 published theorems after the definitions.** The most useful are
    that the interpreter matches the machine and that the encoder and decoder
    agree. They don't affect what the model means, so they need not hold up the
@@ -313,15 +315,24 @@ proved lowering) and not its roughly 264,000 lines.
 - **More kernel change while K1 is unsettled.** Step 2 changes the fast kernel
   only, behind the comparison with `k1`.
 
-## 9. To decide
+## 9. Settled with Minus (2026-12-21)
 
-1. Fast numbers in `k1-arena` only, with a third checker later (§3.4, option A)?
-2. Checked registration of operations (§3.3), instead of trusting them as AnTT
-   does?
-3. Bring over virtual machines (`Virt`, 10,454 lines) and kernel-mode code in the
-   first pass? Recommended: yes, since leaving parts out means editing the rest.
-4. Rattle's model in place of Sequent's as the one processor assumption, with
-   Sequent's kept as a check (§1)?
+- **The targets.** (1) A fast kernel above the small one. (2) A strong tactic for
+  each kind of machine-code problem: words, memory overlap, stepping through an
+  instruction, and a layer that combines them. (3) All of Rattle's model, including
+  its theorems, plus our own hardware tests. (4) A compiler whose optimizations are
+  ordinary Heather theorems.
+- **The fast kernel has the same rules as the small one, only faster** (§3.4,
+  option A). No solvers go in the kernel. It needs to be fast enough to formalize
+  the model and the compiler. After that comes a kernel written and proved in
+  Heather, and made as fast as possible.
+- **Each native operation is checked against its definition** (§3.3).
+- **`BitVec` stays the one word type, and `bv_decide` is ported** (§4).
+- **Every shortcut is listed in [the trust base](../trust-base.md)**, in the change
+  that adds it.
+
+Still open: the exact interfaces, meaning the evaluation rules, the `BitVec`
+operations and the program logic. They should be agreed before work fans out.
 
 ## 10. What this rests on
 

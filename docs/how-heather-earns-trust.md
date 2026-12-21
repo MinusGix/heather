@@ -1,5 +1,9 @@
 # How Heather Earns Your Trust
 
+> **This describes the archived toolchain** (tag `legacy-final-2026-12`): the old
+> kernel, `K0.5` and the proved native compiler. For what you trust today, read
+> [the trust base](trust-base.md).
+
 A compiler that claims its output is mathematically proved makes a far stronger promise than a test suite. A test suite checks the inputs you thought of; a proof claims that *every* valid input behaves as specified—down to the machine bytes that execute. If the proof checker can be fooled, or if the compiler silently drops an assumption between source and assembly, a green build is worse than no proof at all.
 
 Large parts of Heather—library proofs, tactics, optimizer searchers, and compiler infrastructure—are built with heavy automation and AI assistance. That makes the trust question sharp and concrete: **what do you actually have to trust when Heather says a program is proved, and why should you believe it?**

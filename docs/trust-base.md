@@ -1,0 +1,218 @@
+# What you trust when Heather says "proved"
+
+When Heather accepts a theorem, what could still be wrong? This page answers
+that. It lists everything a result rests on, what has been done to check each part,
+and what hasn't.
+
+It describes the K1 toolchain at `d8e1bcc00` (2026-12-21). If the code and this
+page disagree, the page is wrong and needs fixing.
+
+## The short version
+
+**For a theorem, you trust three things:**
+
+1. **The rules.** The logic itself doesn't allow a proof of something false.
+2. **One kernel.** The program that checks proofs against those rules has no bug
+   that lets a false one through.
+3. **The statement.** The theorem says what you think it says.
+
+You don't have to trust the tactics, the solvers, the library or whoever wrote the
+proof, human or AI. They only produce proofs, and the kernel checks every one.
+
+**For a compiled program, you trust much more today.** Ordinary builds go through
+an unproved C generator and your C compiler. See
+[Compiled programs](#compiled-programs).
+
+## From source to verdict
+
+```
+ source text
+     |   parser and elaborator      turn text into precise terms
+     |   tactics and solvers        look for proofs
+     v
+ precise statement + proof
+     |
+     |   kernel                     checks the proof against the rules
+     v
+ accepted or refused
+```
+
+A mistake above the kernel can make a proof fail. It can't make a bad proof pass.
+But the parser and elaborator also decide what your *statement* means, so they
+matter for point 3.
+
+## The two kernels
+
+| | `k1` | `k1-arena` |
+| --- | --- | --- |
+| Purpose | small and easy to audit | fast |
+| Size, without tests | 2,170 lines of Rust | 3,064 lines of Rust |
+| Used by | `heather replay` | `heather check`, `heather replay --arena` |
+| Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
+
+Neither uses `unsafe` Rust or any outside library.
+
+`heather check` uses only the fast kernel. You can have the small one check the same
+result, without relying on the fast one:
+
+```sh
+heather check lib/std/std.hthr --root lib --wire-out std.k1
+heather replay --fuel 1000000000000 std.k1
+```
+
+On 2026-12-21 the small kernel accepted **all 6,424 entries of the standard
+library, with no axioms,** in 8 seconds. It needs the raised fuel limit. With the
+default it stops and says so.
+
+**They are not fully independent.** The fast kernel borrows the small one's code for
+universe levels, so a bug there would affect both. The same project wrote both, so
+they may also share a misunderstanding.
+
+## Each thing you trust
+
+### 1. The rules
+
+K1 is a small type theory with functions, pairs, equality, natural numbers,
+user-defined data types and universes ([specification](kernel/k1-spec.md)). It has no
+classical axioms, no function extensionality and no assumption that all proofs of an
+equality are equal.
+
+Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
+
+| Shown in Lean | Not covered |
+| --- | --- |
+| The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
+| The same for all universes, when there are no earlier definitions | the two combined |
+| A checker written in Lean follows the core rules | the two Rust kernels |
+| Some facts about data type declarations | **that data types keep the logic consistent** |
+
+The last row matters most: nearly all of the library uses data types. Their rules
+are standard, but we haven't proved that ours are safe.
+
+### 2. The kernel program
+
+No proof says either Rust kernel follows the rules. The evidence is that they are
+small, agree with each other on the whole standard library, and pass tests that feed
+them bad proofs.
+
+You also trust the Rust compiler, the operating system and the hardware.
+
+### 3. The statement
+
+The kernel checks the statement it is given. It can't tell whether that's the one
+you meant. Two things can go wrong:
+
+- **You wrote the wrong thing.** For example, an assumption that can never hold
+  makes a theorem true and useless. Read the statement and every definition it uses.
+- **Heather misread it.** The parser and elaborator turn your text into the precise
+  statement. They're much larger than the kernel, and `heather` has no
+  command that prints the kernel's version back for you to compare.
+
+### 4. Axioms
+
+An axiom is accepted without proof. The standard library has none.
+
+- `heather check` lists any axioms in the files it read, and `--deny-axioms` refuses
+  them. It finds them by **reading the source**, not by asking the kernel.
+- `heather replay` counts axioms **in the kernel**, so it is the stronger check.
+
+### 5. The cache
+
+`heather check --cache` skips files that passed before. It notices accidental damage,
+but not a file someone changed on purpose. For a result that matters, leave
+`--cache` out.
+
+## Shortcuts in the fast kernel
+
+A shortcut gives the same answer as the rules, sooner. If it's right, it lets you
+prove nothing new. If it's wrong, it is a false rule. So every shortcut is part of
+what you trust, and every one belongs in this table.
+
+| Shortcut | Stands for | Why we believe it | Status |
+| --- | --- | --- | --- |
+| Numbers stored as 64-bit values | that many successors of zero | also in the small kernel | in use |
+| Counting two numbers down together, for comparisons | the same steps, one at a time | code review and tests | in use |
+| Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
+| Numbers of any size | that many successors of zero | | planned |
+| Fast arithmetic, such as `+` and `/` | the Heather definition | the kernel checks each against its definition | planned |
+| Words stored as packed bits | the same `BitVec` | the kernel checks each operation bit by bit | planned |
+
+**Rules for adding one:**
+
+1. It makes an existing rule faster. It never adds a new way to prove something.
+2. It is simple. Solvers and search stay outside the kernel and hand it proofs.
+3. It is checked against the definition it replaces. It never guesses what a
+   definition does. Our previous kernel guessed, and in November 2026 that let it
+   accept a
+   [proof of `False`](../issues/fold-probe-nested-probe-variable-collision.md).
+4. It goes in this table in the same change, with a test that tries to misuse it.
+5. The small kernel doesn't get it.
+
+**The cost of rule 5:** proofs that depend on big arithmetic will be too slow for the
+small kernel, so they'll rest on the fast one alone. When that starts, the output
+must say which results it affects. The plan is then a second fast kernel, and in the
+end one written and proved in Heather.
+
+## Compiled programs
+
+A proof about a Heather function is about the function. Whether the machine code does
+the same thing depends on how you built it.
+
+| Build | What connects the proof to the machine code |
+| --- | --- |
+| `heather build` | **Nothing proved.** You trust Heather's C generator, your C compiler and the linker. |
+| `heather build --owned` | A kernel-checked proof about the exact bytes, for 16 built-in functions only. |
+
+The `--owned` proofs still rest on these:
+
+- The meaning of each instruction, which was written by hand and needs review
+  against Intel's manual. Nothing proves it matches real chips.
+- The Rust code that chooses the theorem and matches it to the object file.
+- What the caller promises, such as valid pointers and memory that doesn't overlap.
+
+Its [README](../crates/k1-owned/README.md#what-still-needs-trust) has the full list.
+It needs GCC 14.2.0, and refuses output it doesn't recognise.
+
+The previous toolchain had a proved optimizing compiler. It's archived under the tag
+`legacy-final-2026-12` and doesn't run on K1. The
+[plan to rebuild it](native/rattle-x86-model-design.md) would leave one named
+assumption about the hardware: that the processor behaves as the model says.
+
+## What Heather doesn't promise
+
+- That a program is fast, or finishes within a time or memory limit.
+- That a program is safe from timing or other side-channel attacks.
+- That a refusal means the claim is false. The kernel may have run out of its
+  limits, and today it sometimes reports that as "rejected".
+
+## Known gaps, most important first
+
+1. Ordinary compiled programs have no proof connecting them to their source.
+2. Data types aren't covered by the consistency proof.
+3. Neither Rust kernel is proved to follow the rules.
+4. Nothing shows you the exact statement the kernel checked.
+5. `--deny-axioms` reads the source instead of asking the kernel.
+6. The tests run the small kernel on parts of the library, but nothing automatic
+   runs it on all of `std`. The run above was done by hand.
+7. The two kernels share their universe-level code.
+
+## Check it yourself
+
+1. Read the statement, and the definitions it uses.
+2. Run `heather check` with `--deny-axioms`, without `--cache`.
+3. Add `--wire-out`, then run `heather replay` on that file. Look for no `axioms:`
+   line.
+4. If you want to go further, read `crates/k1/src`. It's meant to be read.
+
+## How this page was checked
+
+On 2026-12-21, by reading the code and running it:
+
+- Both kernels accepted the whole standard library, with no axioms.
+- 14 small files were each refused: axioms in several disguises, missing proofs,
+  holes, endless recursion and a false arithmetic claim. Several were refused as
+  syntax or name errors, so they show there was no loophole there and not that the
+  kernel caught them.
+- A cache file with one flipped bit was noticed and rebuilt.
+
+The Lean results are taken from that folder's README. The Lean proofs were not re-run.

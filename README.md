@@ -31,6 +31,7 @@ checks and a proof of `mul(2, 3) == 6`.
 
 ## Project status
 
+Read [what you trust](docs/trust-base.md) when Heather says something is proved.
 See the [capability map](docs/research-tree-map.md), [cutover plan](docs/kernel/k1-cutover-plan.md)
 and [work queue](work/README.md). The tag `legacy-final-2026-12` preserves the
 previous compiler, libraries, examples and their original instructions.
