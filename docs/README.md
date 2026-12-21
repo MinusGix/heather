@@ -17,7 +17,7 @@ CLAUDE.md says when each one applies.
 - [Kernel reduction model](kernel/kernel-model-design.md) explains the probe, run-fold and partial-evaluator proofs with an example and links to their tests.
 - [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.
-- [The fast kernel](kernel/k1-fast-kernel-design.md): design for lazy evaluation, real numbers and packed words in `k1-arena`, with the same rules as `k1`.
+- [The fast kernel](kernel/k1-fast-kernel-design.md): design for lazy evaluation, real numbers and packed words in `k1-arena`, with the same rules as `k1`. The lazy evaluator is built.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) proposes the machine model the compiler is proved against, and the kernel number support it needs first.
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
 - `native/architecture.md`: one-page current state of the native compiler pipelines (`owned fn`, `bytes_level`, `crates/linked`, `lift-obj`).

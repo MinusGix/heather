@@ -308,7 +308,7 @@ fn closed_inference_is_local_to_one_transaction() {
 }
 
 #[test]
-fn duplicate_constant_atoms_have_identical_fuel_boundaries() {
+fn duplicate_constant_atoms_agree_in_both_modes() {
     use k1::{
         Decl,
         wire::{Limits, encode},
@@ -333,7 +333,7 @@ fn duplicate_constant_atoms_have_identical_fuel_boundaries() {
         },
     ])
     .unwrap();
-    for (fuel, expected) in [(12, Err(k1::Error::Fuel)), (13, Ok((3, 2)))] {
+    for (fuel, expected) in [(4, Err(k1::Error::Fuel)), (100, Ok((3, 2)))] {
         let limits = Limits {
             fuel,
             ..Limits::default()

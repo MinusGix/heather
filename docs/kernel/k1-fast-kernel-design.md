@@ -1,7 +1,8 @@
 # The fast kernel: same rules, much faster
 
-Status: **design for review, 2026-12-21**. Nothing here is built. It describes changes
-to `crates/k1-arena` at `a1815456e`.
+Status: **approved 2026-12-21. Steps 1 to 3 of §11 are built.** Numbers, native
+operations, comparing before unfolding, packed words and the elaborator's part are not. "Today" below means
+`a1815456e`, before any of it.
 
 ## 1. The design in brief
 
@@ -275,12 +276,12 @@ Each step lands separately, and the library must still check after each one.
 
 | Step | Done when |
 | --- | --- |
-| 1. Report limits honestly, and make `replay` continue and list what it couldn't check | an out-of-fuel proof no longer says "rejected" |
-| 2. New evaluator, **beside** the old one | both agree on every declaration in the library |
-| 3. Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
+| 1. **Done.** Report limits honestly, and make `replay` continue and list what it couldn't check | an out-of-fuel proof no longer says "rejected" |
+| 2. **Done.** New evaluator, **beside** the old one | both agree on every declaration in the library |
+| 3. **Done.** Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
 | 4. Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
 | 5. The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
-| 6. Compare arguments before unfolding | `mul(200, x) == mul(100 + 100, x)` passes |
+| 6. Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` now passes without it, because sharing made unfolding cheap |
 | 7. Packed words | 1,000 mixing rounds check in the real kernel |
 
 Steps 5 and 6 can run alongside 4. Porting Rattle's *definitions* can start any time.
@@ -305,7 +306,7 @@ Running them needs step 4, and long runs need step 7.
 | Native operations | equations checked by the kernel |
 | Opening and packing words | equations checked by the kernel, plus tests |
 
-The fast kernel is 3,064 lines today. I'd set a **ceiling of 5,000** and stop to
+The fast kernel was 3,064 lines before this and is 3,430 after step 3. I'd set a **ceiling of 5,000** and stop to
 rethink if we pass it. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
@@ -316,7 +317,9 @@ would settle the design.
 When steps 3, 4 and 7 land, each updates the table in
 [the trust base](../trust-base.md).
 
-## 13. To decide
+## 13. Decided
+
+All three were agreed on 2026-12-21.
 
 1. **Give up identical fuel counts between the two kernels?** I recommend yes. It
    can't be kept while also counting real work.
@@ -339,5 +342,26 @@ When steps 3, 4 and 7 land, each updates the table in
 - The rules used in §4 are all in the Lean version of K1. I read them there, and did
   not write the proof.
 
-Not tested: the new evaluator on terms with unknowns, comparison, type checking,
-memory use, and the effect on `std` checking time. Step 2 exists to find that out.
+That was the prototype. Results from building steps 1 to 3, the same day:
+
+| | Result |
+| --- | --- |
+| Old and new checker on 17 library roots | same verdict on every declaration |
+| The same on library proofs broken at random, several rounds | no disagreement |
+| New checker and `k1` on 2,300 broken proofs | no disagreement, 20 at a limit |
+| Kernel time | about 3 to 8 times less |
+| `heather check` on `std` | 6 seconds, was 13 |
+| Library roots that check | 25 of 28; at least 8 of these ran out of a limit before |
+| Newly passing: `mod(255, 256)`, 8-bit round trip, 64-bit `1 + 1` | accepted |
+| Still out of fuel, waiting for step 4 | `pow(2, 20)`, 64-bit add and shift of large words |
+
+The three roots that still fail contain the x86 model, and stop in the elaborator's
+own evaluator (§8).
+
+Two things the design had missed:
+
+- **Spelling.** The old kernel stored each term once, so it saw at a glance that two
+  copies of `2^64 - 1` were the same. Delayed terms lose that, and the checker began
+  counting. Each delayed term now gets a number for its spelling when first compared.
+- **Depth.** Each level of a nested term must count once against the depth limit.
+  Counting the checker's internal calls refused proofs the old kernel accepted.

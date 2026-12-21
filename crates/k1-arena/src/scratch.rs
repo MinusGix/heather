@@ -55,20 +55,11 @@ impl Arena {
         self.undo = Some(Vec::new());
         let mut checker = self.checker(params, std::mem::replace(fuel, Fuel::new(0)));
         let result = run(&mut checker);
-        let used_nat = checker.nat_types.is_some();
-        *fuel = checker.f.fuel;
+        *fuel = checker.f;
         // Invalidate every judgment before scratch IDs can be reused,
         // including on error and the no-scratch fast return.
         self.context = checker.ctx;
         reset(&mut self.context, 0);
-        self.inferred.clear();
-        self.converted.clear();
-        if self.inferred.capacity() > 256 {
-            self.inferred = HashMap::new();
-        }
-        if self.converted.capacity() > 256 {
-            self.converted = HashSet::new();
-        }
         let result = result.and_then(|value| {
             for entry in &self.prefix[base..] {
                 if entry.ty.0 as usize >= self.nodes.len()
@@ -96,17 +87,10 @@ impl Arena {
         rollback(self);
         let result = result.and_then(|value| {
             let live = live?;
-            if !live.is_empty()
-                || (used_nat && self.nat_types.is_none() && self.prefix.len() > base)
-            {
+            if !live.is_empty() {
                 // Promotion can fail too. Keep its probes separate from scratch.
                 self.undo = Some(vec![]);
-                let promoted = self.promote(base, start, live).and_then(|()| {
-                    if used_nat && self.nat_types.is_none() {
-                        self.nat_types = Some(self.make_nat_types()?);
-                    }
-                    Ok(())
-                });
+                let promoted = self.promote(base, start, live);
                 if let Err(e) = promoted {
                     rollback(self);
                     return Err(e);

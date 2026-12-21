@@ -25,9 +25,8 @@ fn same(db: &Arena, clean: &Arena, root: ExprId) {
     assert_eq!(db.hashes, clean.hashes);
     assert_eq!(db.level_ids, clean.level_ids);
     assert_eq!(db.intern, clean.intern);
-    assert_eq!(db.nat_types, clean.nat_types);
     assert_eq!(db.prefix.len(), clean.prefix.len());
-    assert!(db.inferred.is_empty() && db.converted.is_empty() && db.context.is_empty());
+    assert!(db.context.is_empty());
     assert!(db.undo.is_none() && db.checkpoint.is_none());
     for i in 0..db.prefix.len() as u32 {
         assert_eq!(db.decl_type(i), clean.decl_type(i));

@@ -2,8 +2,8 @@
 //! arguments, and each delayed argument is evaluated at most once.
 //!
 //! Terms stay in the arena. Values, thunks and environments belong to one
-//! transaction and are dropped together. The rules are those of `reduce.rs`:
-//! only a head and the target of a saturated eliminator are ever demanded.
+//! transaction and are dropped together. Only a head and
+//! the target of a saturated eliminator are ever demanded.
 use super::*;
 
 /// A term whose outermost shape is known.
@@ -213,6 +213,42 @@ impl Values {
     }
 }
 
+impl Arena {
+    // Recognize the paired countdown used by Nat comparisons:
+    //   λ k ih m. ElimNat M z (λ j _. ih j) m
+    // No unfolding, conversion or inspection of the discarded base.
+    fn paired_step(&self, step: E) -> bool {
+        let parts = |e, tag| {
+            let n = self.node(e);
+            (n.tag == tag).then(|| n.operands.map(E))
+        };
+        let closed = |e| self.node(e).loose_bvars == 0;
+        let var = |e, i| {
+            let n = self.node(e);
+            n.tag == Var && n.operands[0] == i
+        };
+        let domain = |e| {
+            matches!(parts(e, App), Some([f, x, ..]) if closed(f) && var(x, 0))
+        };
+        if let Some([_, ih, ..]) = parts(step, Lam)
+            && let Some([ty, m, ..]) = parts(ih, Lam)
+            && domain(ty)
+            && let Some([dom, body, ..]) = parts(m, Lam)
+            && closed(dom)
+            && let Some([motive, base, next, arg]) = parts(body, ElimNat)
+            && closed(motive) && closed(base) && var(arg, 0)
+            && let Some([pred, inner, ..]) = parts(next, Lam)
+            && closed(pred)
+            && let Some([ty, result, ..]) = parts(inner, Lam)
+            && domain(ty)
+            && let Some([f, x, ..]) = parts(result, App)
+        {
+            return var(f, 3) && var(x, 1);
+        }
+        false
+    }
+}
+
 impl Checker<'_> {
     /// A distant entry costs more than a near one.
     fn entry(&mut self, n: N, i: u32) -> Result<T> {
@@ -228,7 +264,7 @@ impl Checker<'_> {
         for &i in &self.vm.lists[ls as usize] {
             args.push(self.db.level_ref(i, &mut self.f)?.clone());
         }
-        let r = self.db.level_ref(l, &mut self.f)?.subst_metered(&args, &mut self.f.fuel)?;
+        let r = self.db.level_ref(l, &mut self.f)?.subst_metered(&args, &mut self.f)?;
         let r = self.db.intern_level(&r)?.0;
         self.vm.level_memo.insert((l, ls), r);
         Ok(r)
@@ -700,7 +736,7 @@ impl Checker<'_> {
             Var => {
                 let t = self.entry(env, n.operands[0] - cut)?;
                 let x = self.quote_thunk(t, memo)?;
-                self.lift(x, cut)?
+                self.db.shift_metered(x, cut, 0, &mut self.f)?
             }
             Const => {
                 let args = self.db.arguments(n).to_vec();

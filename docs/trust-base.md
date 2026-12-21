@@ -4,7 +4,7 @@ When Heather accepts a theorem, what could still be wrong? This page answers
 that. It lists everything a result rests on, what has been done to check each part,
 and what hasn't.
 
-It describes the K1 toolchain at `d8e1bcc00` (2026-12-21). If the code and this
+It describes the K1 toolchain on 2026-12-21, with the lazy fast kernel. If the code and this
 page disagree, the page is wrong and needs fixing.
 
 ## The short version
@@ -46,7 +46,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests | 2,170 lines of Rust | 3,064 lines of Rust |
+| Size, without tests | 2,170 lines of Rust | 3,430 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
 
@@ -57,12 +57,17 @@ result, without relying on the fast one:
 
 ```sh
 heather check lib/std/std.hthr --root lib --wire-out std.k1
-heather replay --fuel 1000000000000 std.k1
+heather replay std.k1
 ```
 
-On 2026-12-21 the small kernel accepted **all 6,424 entries of the standard
-library, with no axioms,** in 8 seconds. It needs the raised fuel limit. With the
-default it stops and says so.
+On 2026-12-21 the small kernel accepted **all 6,424 entries of `std`, with no
+axioms,** in 8 seconds.
+
+Some libraries outside `std` have proofs that are too slow for it. `heather replay`
+lists each proof it couldn't finish, and everything that rests on one, then fails.
+`--partial` accepts that result. Of seven such libraries, holding 27,385 entries, the
+small kernel refused nothing and couldn't finish 121. Those 121 rest on the fast
+kernel alone.
 
 **They are not fully independent.** The fast kernel borrows the small one's code for
 universe levels, so a bug there would affect both. The same project wrote both, so
@@ -92,8 +97,9 @@ are standard, but we haven't proved that ours are safe.
 ### 2. The kernel program
 
 No proof says either Rust kernel follows the rules. The evidence is that they are
-small, agree with each other on the whole standard library, and pass tests that feed
-them bad proofs.
+small, have never disagreed on a library proof that both could finish, and pass tests
+that feed them bad proofs. One test breaks library proofs at random and compares the
+two kernels' answers.
 
 You also trust the Rust compiler, the operating system and the hardware.
 
@@ -132,6 +138,8 @@ what you trust, and every one belongs in this table.
 | --- | --- | --- | --- |
 | Numbers stored as 64-bit values | that many successors of zero | also in the small kernel | in use |
 | Counting two numbers down together, for comparisons | the same steps, one at a time | code review and tests | in use |
+| Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
+| Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
 | Numbers of any size | that many successors of zero | | planned |
 | Fast arithmetic, such as `+` and `/` | the Heather definition | the kernel checks each against its definition | planned |
@@ -148,9 +156,8 @@ what you trust, and every one belongs in this table.
 4. It goes in this table in the same change, with a test that tries to misuse it.
 5. The small kernel doesn't get it.
 
-**The cost of rule 5:** proofs that depend on big arithmetic will be too slow for the
-small kernel, so they'll rest on the fast one alone. When that starts, the output
-must say which results it affects. The plan is then a second fast kernel, and in the
+**The cost of rule 5:** proofs that depend on big arithmetic are too slow for the
+small kernel, so they rest on the fast one alone. `heather replay` says which. The plan is then a second fast kernel, and in the
 end one written and proved in Heather.
 
 ## Compiled programs
@@ -182,8 +189,8 @@ assumption about the hardware: that the processor behaves as the model says.
 
 - That a program is fast, or finishes within a time or memory limit.
 - That a program is safe from timing or other side-channel attacks.
-- That a refusal means the claim is false. The kernel may have run out of its
-  limits, and today it sometimes reports that as "rejected".
+- That a refusal means the claim is false. The proof may just be wrong. If the kernel
+  ran out of a limit, the message says so.
 
 ## Known gaps, most important first
 

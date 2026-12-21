@@ -12,7 +12,7 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
-pub use replay::{Compared, compare, compare_damaged, replay, replay_with_interning};
+pub use replay::{replay, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -116,9 +116,6 @@ pub struct Arena {
     prefix: Vec<check::Entry>,
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
-    inferred: HashMap<ExprId, ExprId>,
-    converted: HashSet<(ExprId, ExprId)>,
-    nat_types: Option<(ExprId, ExprId)>,
     kinds: HashMap<u32, check::Kind>,
     // A fresh allocation identifies the sole outstanding checkpoint even
     // across arena moves, replacement and regrowth to identical lengths.
@@ -134,13 +131,6 @@ pub struct Arena {
     args: Vec<u32>,
     level_ids: HashMap<u64, LevelId>,
     intern: Option<HashMap<u64, ExprId>>,
-    // Use the lazy evaluator. Temporary, until it replaces reduce.rs.
-    lazy: bool,
-}
-/// Temporary: HEATHER_K1_LAZY=1 runs every test under the lazy evaluator.
-fn lazy_by_default() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("HEATHER_K1_LAZY").is_some_and(|v| v == "1"))
 }
 fn word(n: usize) -> Result<u32> {
     n.try_into().map_err(|_| Error::Overflow)
@@ -154,26 +144,13 @@ fn wide(lo: u32, hi: u32) -> u64 {
     lo as u64 | ((hi as u64) << 32)
 }
 
-// Rewrites and level reads share the caller's fuel, including when
-// the checker is measuring the cost of a suspended reduction.
-trait Charge {
-    fn charge(&mut self, n: usize) -> Result<()>;
-    fn tick(&mut self) -> Result<()> { self.charge(1) }
-}
-impl Charge for Fuel {
-    fn charge(&mut self, n: usize) -> Result<()> { Fuel::charge(self, n) }
-}
-
 impl Arena {
     pub fn new(intern: bool) -> Self {
         Self {
             intern: intern.then(HashMap::new),
-            lazy: lazy_by_default(),
             ..Self::default()
         }
     }
-    /// Temporary: select the lazy evaluator for every later check.
-    pub fn set_lazy(&mut self, on: bool) { self.lazy = on; }
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
@@ -334,9 +311,6 @@ impl Arena {
         cut: u32,
         fuel: &mut Fuel,
     ) -> Result<ExprId> {
-        self.shift_charged(id, by, cut, fuel)
-    }
-    fn shift_charged(&mut self, id: ExprId, by: u32, cut: u32, fuel: &mut impl Charge) -> Result<ExprId> {
         self.validate_ids(&[id])?;
         if by == 0 || self.node(id).loose_bvars <= cut {
             return Ok(id);
@@ -352,9 +326,6 @@ impl Arena {
         self.subst_metered(id, arg, &mut Fuel::new(u64::MAX))
     }
     pub fn subst_metered(&mut self, id: ExprId, arg: ExprId, fuel: &mut Fuel) -> Result<ExprId> {
-        self.subst_charged(id, arg, fuel)
-    }
-    fn subst_charged(&mut self, id: ExprId, arg: ExprId, fuel: &mut impl Charge) -> Result<ExprId> {
         self.validate_ids(&[id, arg])?;
         let n = self.node(id);
         if n.loose_bvars == 0 {
@@ -374,7 +345,7 @@ impl Arena {
         cut: u32,
         shift: Option<u32>,
         args: &[ExprId],
-        fuel: &mut impl Charge,
+        fuel: &mut Fuel,
     ) -> Result<ExprId> {
         let root = (id, cut, shift);
         let mut done = RewriteMemo {

@@ -84,6 +84,21 @@ fn insert(db: &mut Arena, d: &Decl, gas: u64) -> Result<Range<u32>> {
         _ => unreachable!(),
     }
 }
+/// The two kernels may stop at different limits, but a verdict that both
+/// reach must be the same. Given plenty of fuel, only the reference
+/// kernel's depth limit is an excuse.
+#[track_caller]
+fn agree<T: PartialEq + std::fmt::Debug>(small: &Result<T>, fast: Result<T>, gas: u64) {
+    let limit = |r: &Result<T>| matches!(r, Err(Error::Fuel | Error::Depth));
+    if gas < GAS && (limit(small) || limit(&fast)) || *small == Err(Error::Depth) { return; }
+    assert_eq!(fast, *small, "fuel {gas}");
+}
+fn head(c: &mut super::Checker<'_>, e: crate::arena::ExprId) -> Result<crate::arena::ExprId> {
+    c.sync()?;
+    let t = c.delay(e, c.vm.env())?;
+    let v = c.force(t)?;
+    c.quote(v)
+}
 struct Env(Reference, [Arena; 2]);
 impl Default for Env {
     fn default() -> Self {
@@ -95,7 +110,7 @@ impl Env {
     fn add(&mut self, d: &Decl, gas: u64) -> Result<Range<u32>> {
         let expected = self.0.add(d, gas);
         for db in &mut self.1 {
-            assert_eq!(insert(db, d, gas), expected);
+            agree(&expected, insert(db, d, gas), gas);
             assert_eq!(db.prefix.len(), self.0.len());
             if let Ok(ids) = &expected {
                 for id in ids.clone() {
@@ -111,13 +126,12 @@ impl Env {
         let expected = self.0.infer(u, x, gas);
         for db in &mut self.1 {
             let x = db.import(x).unwrap();
-            assert_eq!(
-                db.transaction(u, gas, |c| {
-                    let ty = c.infer(x)?;
-                    c.db.export(ty)
-                }),
-                expected
-            );
+            let ty = db.transaction(u, gas, |c| {
+                let ty = c.infer_value(x)?;
+                let ty = c.quote_delayed(ty)?;
+                c.db.export(ty)
+            });
+            agree(&expected, ty, gas);
         }
         expected
     }
@@ -125,7 +139,7 @@ impl Env {
         let expected = self.0.whnf(u, x, gas);
         for db in &mut self.1 {
             let x = db.import(x).unwrap();
-            assert_eq!(db.whnf(u, x, gas), expected, "fuel {gas}");
+            agree(&expected, db.whnf(u, x, gas), gas);
         }
         expected
     }
@@ -135,7 +149,7 @@ impl Env {
             let a = db.import(x).unwrap();
             let b = db.import(y).unwrap();
             let snapshot = db.encode(a).unwrap();
-            assert_eq!(db.def_eq(u, a, b, gas), expected);
+            agree(&expected, db.def_eq(u, a, b, gas), gas);
             assert_eq!(db.encode(a).unwrap(), snapshot);
         }
         expected
@@ -752,13 +766,13 @@ fn declaration_cannot_capture_scratch_unit() {
         .import(&lam(Unit(z()).expr(), ty()).app(Triv(z()).expr()))
         .unwrap();
     let before = db.encode(ty).unwrap();
-    // Checking the lambda allocates two sorts and a Pi. Inferring Triv
-    // then allocates a Unit which would check against the reduced Sort.
-    let guessed = crate::arena::ExprId(db.nodes.len() as u32 + 3);
-    db.transaction(0, GAS, |c| {
+    // A node made during a check is gone afterwards, even though it had
+    // this type then and its number may be used again.
+    let guessed = db.transaction(0, GAS, |c| {
         c.sort(ty)?;
-        assert_eq!(c.db.export(guessed).unwrap(), Unit(z()).expr());
-        c.check(guessed, ty)
+        let unit = c.db.import(&Unit(z()).expr())?;
+        c.check(unit, ty)?;
+        Ok(unit)
     })
     .unwrap();
     for d in [
@@ -826,7 +840,7 @@ fn undersaturated_targets_are_stuck_in_whnf() {
             insert(&mut db, &d, GAS).unwrap();
             let root = db.import(&term).unwrap();
             let result = db.transaction(0, GAS, |c| {
-                let out = c.whnf(root)?;
+                let out = head(c, root)?;
                 c.db.export(out)
             });
             assert_eq!(result, Ok(term));
@@ -873,15 +887,15 @@ fn large_canonical_level_is_metered_and_round_trips() {
 
 #[test]
 fn beta_exhaustion_rolls_back() {
-    let body = (0..80).fold(var(0), |e, _| succ(e));
-    let term = lam(nat(), body).app(zero());
+    let step = lam(nat(), lam(nat(), var(0)));
+    let term = ElimNat(lam(nat(), nat()), zero(), step, lit(1000)).expr();
     assert_eq!(Reference::default().whnf(0, &term, 40), Err(Error::Fuel));
     for intern in [false, true] {
         let mut db = Arena::new(intern);
         let root = db.import(&term).unwrap();
         let before = db.encode(root).unwrap();
         assert_eq!(
-            db.transaction(0, 40, |c| c.whnf(root).map(|_| ())),
+            db.transaction(0, 40, |c| head(c, root).map(|_| ())),
             Err(Error::Fuel)
         );
         assert_eq!(db.encode(root).unwrap(), before);
@@ -894,19 +908,23 @@ fn neutral_spine_collection_costs_fuel() {
     let spine = |head: Expr| head.apps(vec![zero(); 64]);
     let x = db.import(&spine(nat())).unwrap();
     let y = db.import(&spine(zero())).unwrap();
-    // Both heads normalize in 130 steps. Distinct heads skip argument comparison.
-    assert_eq!(db.transaction(0, 150, |c| c.rigid(x, y)), Err(Error::Fuel));
-    assert_eq!(db.transaction(0, GAS, |c| c.rigid(x, y)), Ok(false));
+    // Distinct heads skip argument comparison, but building the spines counts.
+    let mut same = |gas| db.transaction(0, gas, |c| {
+        let (x, y) = (c.delay(x, c.vm.env())?, c.delay(y, c.vm.env())?);
+        c.same_type(x, y)
+    });
+    assert_eq!(same(150), Err(Error::Fuel));
+    assert_eq!(same(GAS), Ok(false));
 }
 
 #[test]
 fn repeated_iota_pays_for_retained_arguments() {
     let mut db = Arena::default();
     insert(&mut db, &block(vec![member(vec![ctor(vec![])])]), GAS).unwrap();
-    let head = (0..16).fold(zero(), |minor, _| poly(2).apps([nat(), minor, con(1)]));
-    let root = db.import(&head.apps(vec![zero(); 64])).unwrap();
-    assert_eq!(db.transaction(0, 400, |c| c.whnf(root)), Err(Error::Fuel));
-    db.transaction(0, GAS, |c| c.whnf(root).map(|_| ()))
+    let f = (0..16).fold(zero(), |minor, _| poly(2).apps([nat(), minor, con(1)]));
+    let root = db.import(&f.apps(vec![zero(); 64])).unwrap();
+    assert_eq!(db.transaction(0, 400, |c| head(c, root)), Err(Error::Fuel));
+    db.transaction(0, GAS, |c| head(c, root).map(|_| ()))
         .unwrap();
 }
 
@@ -925,7 +943,10 @@ fn empty_eliminators_skip_proof_inference() {
         let b = db.import(&elim(m, con(0)).expr()).unwrap();
         let n = db.import(&nat()).unwrap();
         assert_eq!(db.def_eq(0, a, b, GAS), Ok(true));
-        assert_eq!(db.transaction(0, 100, |c| c.equal(a, b, n)), Ok(true));
+        assert_eq!(db.transaction(0, 400, |c| {
+            let [a, b, n] = [a, b, n].map(|e| c.delay(e, c.vm.env()));
+            c.same_term(a?, b?, n?)
+        }), Ok(true));
     }
 }
 
@@ -979,39 +1000,29 @@ fn demanded_heads_and_discarded_operands_at_the_fuel_boundary() {
 }
 
 #[test]
-fn cached_beta_pays_the_full_reduction_charge() {
-    let shared = lam(nat(), var(0)).app(lit(0));
-    let elim = |base| ElimNat(lam(nat(), nat()), base,
-        lam(nat(), lam(nat(), var(0))), shared.clone()).expr();
-    let repeated = elim(elim(lit(3)));
-    let mut env = Env::default();
-    assert_eq!(env.whnf(0, &repeated, GAS), Ok(lit(3)));
-    // A checked definition costs one inference tick and one delta
-    // tick before both kernels reach the same eleven-tick reduction.
-    add(&mut env, def(nat(), repeated));
-    for gas in 0..=13 {
-        let expected = if gas < 13 { Err(Error::Fuel) } else { Ok(lit(3)) };
-        assert_eq!(env.whnf(0, &con(0), gas), expected);
+fn a_shared_argument_is_evaluated_once() {
+    // λ x. (λ _. x) x, sixty deep. Copying the argument would double the
+    // work at each level.
+    let add = |a, b| ElimNat(lam(nat(), nat()), b, lam(nat(), lam(nat(), var(0))), a).expr();
+    let term = (0..60).fold(lit(1), |x, _| lam(nat(), add(var(0), var(0))).app(x));
+    for intern in [false, true] {
+        let mut db = Arena::new(intern);
+        let e = db.import(&term).unwrap();
+        assert_eq!(db.whnf(0, e, 100_000), Ok(lit(1)));
     }
 }
 
 #[test]
-fn cached_target_cannot_skip_the_pending_depth_limit() {
+fn deep_reductions_use_the_heap() {
     use crate::Tag;
     for mut db in [Arena::default(), Arena::new(true)] {
-        // Isolate the iterative reducer from the shallower type checker.
+        // Isolate the reducer from the shallower type checker.
         let z = db.literal(0).unwrap();
-        let inner = db.make(Tag::Pair, &[z, z, z]).unwrap();
-        let pair = db.make(Tag::Pair, &[z, inner, z]).unwrap();
-        let fst = db.make(Tag::Fst, &[pair]).unwrap();
-        let shared = db.make(Tag::Fst, &[fst]).unwrap();
-        let mut deep = shared;
-        for _ in 0..4095 {
-            deep = db.make(Tag::Fst, &[deep]).unwrap();
-        }
-        // Force shared first, then demand it again under 4095 projections.
-        let e = db.make(Tag::ElimNat, &[z, deep, z, shared]).unwrap();
-        assert_eq!(db.transaction(0, GAS, |c| c.whnf(e).map(|_| ())), Err(Error::Depth));
+        let mut deep = z;
+        for _ in 0..100_000 { deep = db.make(Tag::Pair, &[z, deep, z]).unwrap(); }
+        for _ in 0..100_000 { deep = db.make(Tag::Fst, &[deep]).unwrap(); }
+        assert_eq!(db.transaction(0, GAS, |c| { let e = head(c, deep)?; c.db.export(e) }), Ok(lit(0)));
+        assert_eq!(db.transaction(0, 1000, |c| head(c, deep)), Err(Error::Fuel));
     }
 }
 
@@ -1034,16 +1045,6 @@ fn paired_countdown_matches_unbatched_successors() {
         let slow = compare(lit(x), unary, ih.clone());
         assert_eq!(env.whnf(0, &call, GAS), Ok(lit(answer)));
         assert!(env.whnf(0, &slow, GAS).is_ok());
-        // Checker-specific inference costs differ. Compare the arena's
-        // reduction budget at every tick against its own unbatched path.
-        for db in &mut env.1 {
-            let fast = db.import(&call).unwrap();
-            let ordinary = db.import(&slow).unwrap();
-            for gas in 0..=120 {
-                let mut run = |e| db.transaction(0, gas, |c| c.whnf(e).map(|_| ()));
-                assert_eq!(run(fast), run(ordinary), "{x}, {y}, fuel {gas}");
-            }
-        }
     }
     let different = compare(lit(3), lit(3), var(1));
     assert_eq!(env.whnf(0, &different, GAS), Ok(lit(2)));
@@ -1051,6 +1052,11 @@ fn paired_countdown_matches_unbatched_successors() {
     env.open_head(nat(), open);
     let huge = compare(lit(u64::MAX), lit(u64::MAX), ih);
     assert_eq!(env.whnf(0, &huge, 100), Err(Error::Fuel));
+    // The fast kernel walks both down in one step.
+    for db in &mut env.1 {
+        let e = db.import(&huge).unwrap();
+        assert_eq!(db.whnf(0, e, 1000), Ok(lit(0)));
+    }
 }
 
 #[test]
@@ -1080,4 +1086,31 @@ fn projection_demands_only_the_target_and_selected_field() {
     }
     let stuck = con(1).app(var(0));
     assert_eq!(env.open_head(con(0), stuck.clone()), stuck);
+}
+
+#[test]
+fn only_irrelevant_types_equate_different_variables() {
+    // Two variables of each type, compared by both kernels.
+    let refl = Id(nat(), zero(), zero()).expr();
+    let pair = |a: Expr, b: Expr| Sigma(a, b).expr();
+    for (t, same) in [
+        (Unit(z()).expr(), true),
+        (Empty(z()).expr(), true),
+        (SEmpty(z()).expr(), true),
+        (SEq(nat(), zero(), zero()).expr(), true),
+        (Squash(nat()).expr(), true),
+        (pi(nat(), Unit(z()).expr()), true),
+        (pair(Unit(z()).expr(), Unit(z()).expr()), true),
+        (nat(), false),
+        (refl.clone(), false),
+        (pi(nat(), refl.clone()), false),
+        (pair(Unit(z()).expr(), refl), false),
+        (ty(), false),
+    ] {
+        let mut env = Env::default();
+        add(&mut env, axiom(t.clone()));
+        add(&mut env, axiom(t.clone()));
+        assert_eq!(env.def_eq(0, &con(0), &con(1), GAS), Ok(same), "{t:?}");
+        assert_eq!(env.def_eq(0, &con(0), &con(0), GAS), Ok(true), "{t:?}");
+    }
 }

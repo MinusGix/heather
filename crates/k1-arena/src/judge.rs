@@ -12,7 +12,7 @@ impl Checker<'_> {
         let nat = self.db.make(Nat, &[])?;
         self.delay(nat, self.vm.root(0))
     }
-    fn sort_of(&mut self, e: E) -> Result<LevelId> {
+    pub(super) fn sort_of(&mut self, e: E) -> Result<LevelId> {
         let t = self.infer_value(e)?;
         self.expect_sort(t)
     }
@@ -47,11 +47,7 @@ impl Checker<'_> {
     }
     fn value_node(&mut self, tag: Tag, xs: &[T]) -> Result<T> { self.vm.node(tag, xs) }
 
-    pub(super) fn sort_value(&mut self, e: E) -> Result<LevelId> {
-        self.sync()?;
-        self.sort_of(e)
-    }
-    pub(super) fn check_term(&mut self, e: E, t: E) -> Result<()> {
+    pub(super) fn check(&mut self, e: E, t: E) -> Result<()> {
         self.sync()?;
         let t = self.delay(t, self.vm.env())?;
         self.check_value(e, t)
