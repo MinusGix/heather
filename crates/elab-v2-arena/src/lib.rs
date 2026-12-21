@@ -186,6 +186,7 @@ impl Parameter {
 }
 
 pub struct Module {
+    grind: tactics::grind::Index,
     demand: Option<Box<hydration::Demand>>,
     registrations: registrations::Entries,
     producers: hooks::Producers,
@@ -234,6 +235,7 @@ impl Module {
             db.intern_level(&k::LevelExpr::constant(i)).unwrap();
         }
         Self {
+            grind: Default::default(),
             demand: None,
             scratch: None,
             registrations: Default::default(),
@@ -344,6 +346,7 @@ impl Module {
         }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
+        self.grind.begin(ast, self.count);
         let mut scratch = self.scratch.take().unwrap_or_default();
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
@@ -354,6 +357,7 @@ impl Module {
         {
             let mut candidate = Self::with_interning(true);
             candidate.importing = self.importing;
+            candidate.grind.begin(ast, 0);
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
             let result = candidate.items(ast, &ast.roots, &mut |d| staged.push(d), &mut scratch);
@@ -588,6 +592,9 @@ impl Module {
             self.arities.insert(id, univ_params);
         }
         self.count = id as usize + 1;
+        if matches!(item, Item::Theorem(..)) {
+            self.grind.publish(&self.db, id, ty);
+        }
         if let Decl::Def(_, body) = decl {
             self.definitions.resize(id as usize, None);
             self.definitions.push(Some(body));
@@ -951,10 +958,7 @@ impl<'a> Elab<'a, '_> {
                 return self.algebra_binary(*op, *a, *b, d);
             }
             X::Binary(Binary::Ne, a, b) => {
-                let x = self.check(*a, E::NAT, d)?;
-                let y = self.check(*b, E::NAT, d)?;
-                let eq = self.a.put(Id(E::NAT, x, y))?;
-                let sort = self.a.put(Sort(0))?;
+                let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;
                 return Ok((self.a.put(Pi(eq, empty))?, sort));
             }

@@ -8,6 +8,17 @@ pub(super) struct DefaultArg {
 }
 
 impl Elab<'_, '_> {
+    // Force K1 to check even conversions deferred by Refl().
+    pub(super) fn close_default(&mut self, ty: E, value: E) -> Result<E> {
+        let var = self.a.put(Var(0))?;
+        let id = self.a.put(Lam(ty, var))?;
+        let mut closed = self.a.put(App(id, value))?;
+        for &(_, dom) in self.ctx.iter().rev() {
+            closed = self.a.put(Lam(dom, closed))?;
+        }
+        Ok(closed)
+    }
+
     pub(super) fn header(&mut self, h: &s::Header, mutable: bool) -> Result<Vec<(usize, E)>> {
         if !mutable && let Some(p) = h.params.iter().find(|p| p.kind.mode == Mode::Mut) {
             return Err(Box::<Error>::from("mut parameters are only supported on fn declarations").at(p.kind.name.span));
@@ -22,15 +33,7 @@ impl Elab<'_, '_> {
             if let Ok(j) = self.ast.defaults.binary_search_by_key(&p.kind.ty.0, |x| x.0.0) {
                 let ty = self.ty(p.kind.ty, 1)?.0;
                 let value = self.check(self.ast.defaults[j].1, ty, 1)?;
-                // The identity application forces K1 to verify the annotation,
-                // including conversions deliberately deferred by Refl().
-                let var = self.a.put(Var(0))?;
-                let id = self.a.put(Lam(ty, var))?;
-                let mut closed = self.a.put(App(id, value))?;
-                for &(_, dom) in self.ctx.iter().rev() {
-                    closed = self.a.put(Lam(dom, closed))?;
-                }
-                values.push((i, closed));
+                values.push((i, self.close_default(ty, value)?));
                 ensure(i < 63 && matches!(p.kind.mode, Mode::Explicit | Mode::Mut), "bad default")?;
                 self.ctx.push((Some(p.kind.name.kind), ty));
             } else {

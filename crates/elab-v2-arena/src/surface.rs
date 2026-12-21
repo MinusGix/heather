@@ -21,10 +21,13 @@ impl Module {
         {
             return Some(id);
         }
-        ordinary
+        ordinary.or_else(|| {
+            let ctor = match name { "true" => "True", "false" => "False", _ => return None };
+            self.families.get(&self.lookup("Bool")?)?.named_constructor(ctor)
+        })
     }
 
-    pub fn lookup(&self, name: &str) -> Option<u32> {
+    fn lookup_exact(&self, name: &str) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(parent) = scope.strip_suffix("::") {
             if let Some(id) = self.names.get(&format!("{scope}{name}")) {
@@ -33,6 +36,15 @@ impl Module {
             scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
         }
         self.names.get(name).copied()
+    }
+
+    pub fn lookup(&self, name: &str) -> Option<u32> {
+        self.lookup_exact(name).or_else(|| {
+            // A real declaration always wins over the synthetic alias.
+            let owner = name.strip_suffix("::mk")?;
+            let family = self.families.get(&self.lookup_exact(owner)?)?;
+            if family.eta { family.constructor().ok() } else { None }
+        })
     }
 }
 
@@ -61,6 +73,37 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Global(id, ls))?, self.a.import(self.module, ty, ls, 0)?))
     }
 
+    fn update_record(&mut self, args: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
+        let (base, fields) = args.split_first().ok_or("expected record")?;
+        let (v, ty) = self.infer(base.kind.value, d)?;
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let (Global(id, ls), params) = self.a.head_args(ty) else { return Err("expected record".into()) };
+        let f = self.module.families.get(&id).filter(|f| f.eta).ok_or("expected record")?;
+        let ctor = f.constructor()?;
+        let mut values = vec![None; f.projections.len()];
+        for arg in fields {
+            let key = self.ast[arg.kind.name.ok_or("expected update field")?.kind];
+            let i = f.projections.iter().position(|s| s == key).ok_or("unknown update field")?;
+            ensure(values[i].replace(arg.kind.value).is_none(), "duplicate update field")?;
+        }
+        let head = self.a.put(Global(ctor, ls))?;
+        let mut x = self.a.apply(head, &params)?;
+        let mut t = self.a.fields(self.module, ctor, ls, &params)?;
+        for (field, value) in f.projections.iter().zip(values) {
+            let Pi(dom, cod) = self.a.get(t) else { return Err("expected field".into()) };
+            let arg = if let Some(i) = value {
+                self.check(i, dom, d)?
+            } else {
+                let (old, actual) = self.project(v, ty, field)?;
+                self.a.attempt(self.module, actual, dom, true)?;
+                old
+            };
+            x = self.a.put(App(x, arg))?;
+            t = self.a.sub(cod, arg)?;
+        }
+        Ok((x, t))
+    }
+
     pub(super) fn call(
         &mut self,
         h: Index,
@@ -68,6 +111,10 @@ impl Elab<'_, '_> {
         call: bool,
         d: usize,
     ) -> Result<(E, E)> {
+        if call && self.unbound(h, "RecordUpdate") {
+            return self.update_record(args, d);
+        }
+        let end = self.ast[h].span.end;
         let (h, types) = match &self.ast[h].kind {
             X::Generic(f, types, _) => (*f, types.as_slice()),
             _ => (h, &[][..]),
@@ -122,7 +169,7 @@ impl Elab<'_, '_> {
                     _ => return Err("unknown observation or method".into()),
                 };
                 let key = format!("{owner}::{field}");
-                let id = self.module.names.get(&key).copied().ok_or("unknown observation or method")?;
+                let id = self.module.names.get(&key).copied().or_else(|| self.module.lookup(&key)).ok_or("unknown observation or method")?;
                 receiver = Some((v, ty));
                 global = Some(id);
                 self.global(id, levels)?
@@ -164,14 +211,37 @@ impl Elab<'_, '_> {
                     let id = self.module.lookup(self.ast[owner.kind])?;
                     self.module.families.get(&id)?.named_constructor(self.ast[ctor.kind])
                 }) {
+                    let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
+                        .is_some_and(|t| t.kind == s::Kind::LBrace);
                     if named
                         && let Some(f) = self.module.families.get(&id)
+                        && f.eta
                         && args.iter().filter_map(|a| a.kind.name).any(|n| {
                             let key = self.ast[n.kind];
                             f.selects_field(key, types.len())
+                                || (literal && !f.params.iter().skip(types.len()).any(|s| s == key))
                         })
                     {
                         id = f.constructor()?;
+                        let mut seen = std::collections::HashSet::new();
+                        for n in args.iter().filter_map(|a| a.kind.name) {
+                            let key = self.ast[n.kind];
+                            if f.argument(id, key).is_none() || (literal && !f.projections.iter().any(|p| p == key)) {
+                                return Err(tactics::err(format!("unknown field `{key}`")).at(n.span));
+                            }
+                            if !seen.insert(key) {
+                                return Err(tactics::err(format!("duplicate field `{key}`")).at(n.span));
+                            }
+                        }
+                        if args.iter().all(|a| a.kind.name.is_some()) {
+                            for (i, field) in f.projections.iter().enumerate().skip(f.parents.len()) {
+                                if !seen.contains(field.as_str()) && !self.module.defaults.get(&id)
+                                    .and_then(|ps| ps.get(f.params.len() + i)).is_some_and(|p| p.value.is_some())
+                                {
+                                    return Err(tactics::err(format!("missing required field `{field}`")).at(head_span));
+                                }
+                            }
+                        }
                     }
                     global = Some(id);
                     self.global(id, levels)?

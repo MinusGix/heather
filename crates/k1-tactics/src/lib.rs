@@ -23,6 +23,8 @@ use std::collections::HashMap;
 mod abel;
 pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas};
 mod calc;
+mod decide;
+mod grind;
 mod expose;
 mod order;
 mod producers;

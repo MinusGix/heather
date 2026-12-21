@@ -12,7 +12,7 @@ impl Elab<'_, '_> {
             ("Type", []) => (Sort(0), Sort(1)),
             ("Unit", []) => (Unit(l), Sort(l)),
             ("Triv", []) => (Triv(l), Unit(l)),
-            ("Empty", []) => (Empty(l), Sort(l)),
+            ("Empty" | "⊥" | "False", []) => (Empty(l), Sort(l)),
             ("SEmpty", []) => (SEmpty(l), Sort(l)),
             ("Squash", [a]) => {
                 let (ty, level) = self.ty(a.kind.value, d)?;

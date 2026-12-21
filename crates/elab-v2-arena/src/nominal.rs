@@ -122,6 +122,7 @@ struct Lowered {
     parents: Vec<Vec<instance::Head>>,
     univ_params: u16,
     defaults: Vec<defaults::DefaultArg>,
+    field_defaults: Vec<defaults::DefaultArg>,
     params: Vec<k1_arena::ExprId>,
     decl: IndDecl,
     shapes: Vec<Shape>,
@@ -190,7 +191,7 @@ impl Module {
             let name = self.qualified(ast[h.name.kind]).into_owned();
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes = vec![Parameter::unnamed(Mode::Explicit); h.params.len()];
-            let Lowered { parents, univ_params, defaults, params, mut decl, shapes, projections } =
+            let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             for shape in &shapes {
                 ensure(co || seen.insert(shape.name.clone()), "duplicate constructor")?;
@@ -232,7 +233,7 @@ impl Module {
                     "different mutual parameters")?;
             }
             block.members.push(decl);
-            metadata.push((name, labels, defaults, modes, shapes, projections, parents));
+            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents));
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -246,11 +247,12 @@ impl Module {
         let end = if block.eta { range.end } else { range.end - members };
         self.record_params(range.start..end, block.univ_params);
         let mut ctor = range.start + members;
-        for (i, (name, labels, defaults, modes, ctors, projections, parents)) in metadata.into_iter().enumerate() {
+        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             self.register(&name, id, modes);
             if !defaults.is_empty() { self.defaults.insert(id, defaults); }
+            if !field_defaults.is_empty() { self.defaults.insert(ctor, field_defaults); }
             let first_ctor = ctor;
             if !ctors.is_empty() { self.constructors.push((ctor, id)); }
             for shape in &ctors {
@@ -340,6 +342,7 @@ impl Module {
             inferred: vec![],
         };
         let defaults = el.header(h, false)?;
+        let mut values = vec![];
         let mut sort = sort.map(|i| el.level(i, 0)).transpose()?.unwrap_or(0);
         if matches!(item, Item::Inductive(_, None, _) | Item::Struct(_, None, _) | Item::Coinductive(_, None, _)) {
             for (p, &(_, t)) in h.params.iter().zip(el.ctx.iter()) {
@@ -438,6 +441,12 @@ impl Module {
                     if matches!(item, Item::Struct(_, None, _)) {
                         sort = el.a.levels.max(sort, level)?;
                     }
+                    if matches!(item, Item::Struct(..))
+                        && let Ok(j) = ast.defaults.binary_search_by_key(&i.0, |x| x.0.0)
+                    {
+                        let value = el.check(ast.defaults[j].1, t, 1)?;
+                        values.push((el.ctx.len(), el.close_default(t, value)?));
+                    }
                     if !co {
                         el.ctx.push((Some(sym), t))
                     }
@@ -469,6 +478,15 @@ impl Module {
             let x = a.zonk(x)?;
             a.export(self, x, &mut memo, 0)
         };
+        let mut field_defaults = vec![];
+        if !values.is_empty() {
+            field_defaults.extend(h.params.iter().map(|p| ast[p.kind.name.kind])
+                .chain(projections.iter().map(String::as_str))
+                .map(|name| defaults::DefaultArg { name: name.into(), value: None }));
+            for (i, term) in values {
+                field_defaults[i].value = Some(export(term)?);
+            }
+        }
         let params = ctx.iter().map(|&(_, t)| export(t)).collect::<Result<_>>()?;
         let indices = indices
             .into_iter()
@@ -492,7 +510,12 @@ impl Module {
                 result_indices: result.into_iter().map(&mut export).collect::<Result<_>>()?,
             });
         }
+        for value in field_defaults.iter().filter_map(|p| p.value) {
+            ensure(self.db.def_eq(univ_params, value, value, GAS)
+                .map_err(|e| Error::kernel(e, "K1 rejected field default"))?, "invalid field default")?;
+        }
         Ok(Lowered {
+            field_defaults,
             parents: parent_keys,
             univ_params, defaults, params, shapes, projections,
             decl: IndDecl { indices, sort: a.levels.closed(sort)?, ctors: out },
