@@ -4769,6 +4769,185 @@ theorem LoopNeutral.before {p z} (w : Whnf bare p z) : LoopNeutral z → LoopNeu
   | done => exact id
   | more s _ ih => exact fun l => (Neutral.after (inst_step (fun _ => rfl) natLoop s)).mpr (ih l)
 
+/-- A release is still stuck under the open loop assignment, including
+when its spine passes through squash elimination. -/
+theorem Release.openLoop {p q} (s : Release p q) :
+    Release (inst natLoop p) (inst natLoop q) := by
+  induction s with
+  | slot => exact .slot
+  | app _ ih => exact .app ih
+  | fst _ ih => exact .fst ih
+  | snd _ ih => exact .snd ih
+  | path _ ih => exact .path ih
+  | packed _ ih => exact .packed ih
+  | inner _ ih => exact .inner ih
+  | target _ ih => exact .target ih
+
+theorem Release.head {p q} (s : Release p q) (h : Head (inst natLoop p)) : Head p := by
+  induction s with
+  | slot => exact .j .var
+  | app _ ih => cases h; exact .app (ih ‹_›)
+  | fst _ ih => cases h; exact .fst (ih ‹_›)
+  | snd _ ih => cases h; exact .snd (ih ‹_›)
+  | path _ ih => cases h; exact .j (ih ‹_›)
+  | target _ ih => cases h; exact .nat (ih ‹_›)
+  | packed | inner => cases h
+
+theorem LoopNeutral.releaseHead {p z q} (h : LoopNeutral p) (w : Whnf bare p z)
+    (s : Release z q) : Head z := by
+  induction w with
+  | done =>
+    obtain ⟨_,v,k⟩ := h
+    rw [← whnf_unique (.done s.openLoop.frozen.stuck) v] at k
+    exact s.head k
+  | more t _ ih => exact ih ((Neutral.after (inst_step (fun _ => rfl) natLoop t)).mp h) s
+
+/-- A frozen first projection is quiet even without a neutral head.
+Consequently a lost fiber would force the stuck projection to be a variable. -/
+theorem FiberLoss.noRelease {i B p A z q} (loss : FiberLoss i B (.Fst p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (w : Whnf bare p z)
+    (s : Release z q) : False := by
+  have quiet : QuietIndex (.Fst p) := by
+    intro y v h
+    have u : Whnf bare (inst natLoop (.Fst p)) (inst natLoop (.Fst z)) := by
+      clear loss pt v h
+      induction w with
+      | done => exact .done (Release.fst s).openLoop.frozen.stuck
+      | more t _ ih => exact .more (inst_step (fun _ => rfl) natLoop (.fstArg t)) (ih s)
+    cases whnf_unique u v
+    cases h
+  obtain ⟨v,_⟩ := loss.slot (.inr pt) (.direct (.fst pt)) quiet
+  have u : Whnf bare (.Fst p) (.Fst z) := by
+    clear loss pt quiet v
+    induction w with
+    | done => exact .done (Release.fst s).frozen.stuck
+    | more t _ ih => exact .more (.fstArg t) (ih s)
+  cases whnf_unique u v
+
+/-- The input must take an ordinary step, and even its eventual pair
+cannot be retyped at the original Sigma. -/
+theorem ShortestRun.secondPair {n i p A B} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p])) :
+    ∃ q P a b k, Step bare p q ∧ Whnf bare q (.Pair P a b) ∧ k < n ∧ ErasedTime k i b := by
+  rcases r.time.secondInput with ⟨_,_,w,s⟩|⟨_,_,_,_,w,l,u⟩
+  · exact ((r.sndLoss pt t).1.noRelease pt w s).elim
+  cases w with
+  | done stop => exact (r.pairEndpoint pt t (.done stop) pt).elim
+  | more s w => exact ⟨_,_,_,_,_,s,w,l,u⟩
+
+/-- Precomputing the second field can change its type too. Only a map
+of the observed trace from a related fiber is needed. -/
+theorem ShortestRun.fieldMap {n i p A B P a b} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p]))
+    (w : Whnf bare p (.Pair P a b)) {z q S} (rel : LoopRelated A (.Fst p) z)
+    (pre : ErasedAhead b q) (h : HasType bare loops.raw q S) :
+    ¬ LoopMap i (B.subst [z]) S := by
+  obtain ⟨_,l,v⟩ := r.time.frame (F := Expr.Snd) Step.sndArg w
+  obtain ⟨_,k,u⟩ := v.advance (.inl .snd)
+  obtain ⟨_,d,y⟩ := pre.timed u
+  exact fun m => r.least (by omega) y h (m.focus (rel.fiber (.inr pt) t) h)
+
+/-- At a direct beta redex, the body cannot be any variable, even
+when conversion changed the lambda's domain. -/
+theorem ShortestRun.noVarBody {n i C a A B k} (r : ShortestRun n i (.App (.Lam C (.Var k)) a))
+    (ft : HasType bare loops.raw (.Lam C (.Var k)) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest i (B.subst [a])) : False := by
+  have s := Step.beta (D := bare) (A := C) (b := .Var k) (x := a)
+  cases k with
+  | zero =>
+    simp [Expr.subst,Expr.replace,Expr.mapVars,Expr.shift_zero] at s
+    exact r.loss (.inl s) at' (Rebuild.param.focus ft at' t)
+  | succ k =>
+    obtain ⟨_,u,v⟩ := uniformBeta ft
+    have d := (v a i (Joins.same.related at')).2 t.trace
+    cases u with
+    | var h =>
+      simp [Expr.subst,Expr.replace,Expr.mapVars] at s
+      exact r.loss (.inl s) (.direct (.var h)) (dropVarFocus d)
+
+theorem ShortestRun.noEtaBody {n i C a A B f} (r : ShortestRun n i (.App (.Lam C (fresh f)) a))
+    (ft : HasType bare loops.raw f (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest i (B.subst [a])) : False := by
+  have s := Step.beta (D := bare) (A := C) (b := fresh f) (x := a)
+  change Step _ _ (.App ((f.shift 1 0).subst [a]) ((Expr.Var 0).subst [a])) at s
+  rw [cancelBinder] at s
+  simp [Expr.subst,Expr.replace,Expr.mapVars,Expr.shift_zero] at s
+  exact r.loss (.inl s) (.direct (.app ft at')) t
+
+/-- A beta return may be typed at any type reached by a probe map,
+using either the body or the requested fiber at a related argument.
+There is no typing requirement on that argument. -/
+theorem ShortestRun.betaMap {n i C b a A B} (r : ShortestRun n i (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B)) (t : FocusTest i (B.subst [a])) :
+    ∃ E, Direct bare (C :: loops.raw) b E ∧
+      ∀ z q S, LoopRelated A a z → ErasedAhead (b.subst [a]) q → HasType bare loops.raw q S →
+        ¬ (LoopMap i (E.subst [z]) S ∨ LoopMap i (B.subst [z]) S) := by
+  obtain ⟨E,d,u⟩ := uniformBeta ft
+  refine ⟨E,d,?_⟩
+  intro z q S rel pre ht m
+  have tz := rel.fiber (.inl ft) t
+  have te := (u z i rel.selfRight).2 tz.trace
+  exact r.strict (.move (.inl .beta) pre) ht
+    (m.elim (fun l => l.focus te ht) (fun l => l.focus tz ht))
+
+/-- A computed lambda that retains the Pi typing was already present
+at the start. Its body therefore faces all the direct beta tests. -/
+theorem ShortestRun.lambdaStart {n i p C b a A B} (r : ShortestRun n i (.App p a))
+    (at' : HasType bare loops.raw a A) (t : FocusTest i (B.subst [a]))
+    (w : Whnf bare p (.Lam C b)) (ft : HasType bare loops.raw (.Lam C b) (.Pi A B)) :
+    p = .Lam C b := by
+  cases w with
+  | done => rfl
+  | more s v =>
+    obtain ⟨_,l,u⟩ := r.time.advance (.inl (.appFn s))
+    obtain ⟨_,k,h⟩ := u.frame (F := fun g => .App g a) Step.appFn v
+    exact (r.least (by omega) h (.direct (.app ft at')) t).elim
+
+/-- Precomputation does not increase the time to the first reflexivity.
+No condition is imposed on its argument. -/
+theorem Ahead.pathTime {k p q} (h : Ahead p q) (r : PathTime k p) :
+    ∃ l, l ≤ k ∧ PathTime l q := by
+  induction r generalizing q with
+  | refl =>
+    cases h with
+    | skip s => cases s
+    | refl => exact ⟨0,by omega,.refl⟩
+  | step s _ ih =>
+    rcases Ahead.step s h with v|⟨_,t,v⟩
+    · obtain ⟨_,l,u⟩ := ih v
+      exact ⟨_,by omega,u⟩
+    obtain ⟨_,l,u⟩ := ih v
+    exact ⟨_,by omega,.step t u⟩
+
+theorem StrictAhead.pathTime {k p q} (h : StrictAhead p q)
+    (r : PathTime k (inst (erase oneLoop) p)) :
+    ∃ l, l < k ∧ PathTime l (inst (erase oneLoop) q) := by
+  obtain ⟨_,s,u⟩ := h
+  generalize e : inst (erase oneLoop) p = z at s r
+  cases r with
+  | refl => cases s
+  | step t v =>
+    cases step_unique s t
+    obtain ⟨_,l,w⟩ := u.pathTime v
+    exact ⟨_,by omega,w⟩
+
+/-- Changing the motive, the entire identity type and even the probe
+is allowed. The replacement branch need only fit the original branch's
+budget, independently of its syntax or its relationship to the old one. -/
+def PathBudget (n : Nat) (i : Probe) (b p : Expr) :=
+  ∃ k l, n = l+2+k ∧ PathTime k (inst (erase oneLoop) p) ∧ ErasedTime l i b ∧
+    ∀ q m c j S v, StrictAhead p q → v ≤ l → ErasedTime v j c →
+      HasType bare loops.raw (.J m c q) S → ¬ FocusTest j S
+
+theorem ShortestRun.pathBudget {n i m b p} (r : ShortestRun n i (.J m b p)) :
+    PathBudget n i b p := by
+  obtain ⟨_,_,e,h,t⟩ := Timed.splitJ (m := inst (erase oneLoop) m)
+    (p := inst (erase oneLoop) p) (b := inst (erase oneLoop) b) r.time
+  refine ⟨_,_,e,h,t,?_⟩
+  intro q M c j S v pre le u ht
+  obtain ⟨_,l,w⟩ := pre.pathTime h
+  exact r.least (by omega) (w.plug u (inst (erase oneLoop) M)) ht
+
 /-- The alternatives at a shortest tested erased run. Each is local to
 the displayed subject. No reconstruction frontier is needed. -/
 inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
@@ -4782,23 +4961,30 @@ inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
       (∀ C b, Whnf bare p (.Lam C b) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
         ∀ z q S, HasType bare loops.raw z A → LoopRelated A a z → ErasedAhead (b.subst [a]) q →
           ¬ Rebuild.BetaReplay C z b q S) →
+      (∀ C b, Whnf bare p (.Lam C b) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
+        p = .Lam C b ∧ (∀ k, b ≠ .Var k) ∧ (∀ f, b = fresh f → ¬ HasType bare loops.raw f (.Pi A B)) ∧
+        ∃ E, Direct bare (C :: loops.raw) b E ∧
+          ∀ z q S, LoopRelated A a z → ErasedAhead (b.subst [a]) q → HasType bare loops.raw q S →
+            ¬ (LoopMap i (E.subst [z]) S ∨ LoopMap i (B.subst [z]) S)) →
       TimedGap n i (.App p a)
   | snd : HasType bare loops.raw p (.Sigma A B) → FocusTest i (B.subst [.Fst p]) →
       FiberLoss i B (.Fst p) → DistinctSample A (.Fst p) → (¬ LoopNeutral p) →
-      ((∃ z q, Whnf bare p z ∧ Release z q ∧ ¬ Head z) ∨
-        ∃ P a b k, Whnf bare p (.Pair P a b) ∧ k < n ∧ ErasedTime k i b) →
+      (∃ q P a b k, Step bare p q ∧ Whnf bare q (.Pair P a b) ∧ k < n ∧ ErasedTime k i b) →
       (∀ q, StrictAhead p q → LoopRelated A (.Fst p) (.Fst q) →
         ¬ HasType bare loops.raw q (.Sigma A B)) →
       (∀ P a b, Whnf bare p (.Pair P a b) → ¬ HasType bare loops.raw (.Pair P a b) (.Sigma A B)) →
       (∀ P a b z, Whnf bare p (.Pair P a b) → ErasedAhead b z →
         ¬ HasType bare loops.raw z (B.subst [a])) →
+      (∀ P a b z q S, Whnf bare p (.Pair P a b) → LoopRelated A (.Fst p) z →
+        ErasedAhead b q → HasType bare loops.raw q S → ¬ LoopMap i (B.subst [z]) S) →
       TimedGap n i (.Snd p)
   | path : HasType bare loops.raw p (.Id A x y) → JScope loops.raw A x H →
       HasType bare H (K1.fresh (K1.fresh m)) (.Sort v) →
       HasType bare loops.raw b (.App (.App m x) (.Refl A x)) →
       FocusTest i (.App (.App m y) p) → MotiveLoss i m A x y p → LoopNeutral p →
       LoopNonVar p → PathSeparation i m A x y → DistinctSample A y →
-      (∃ z q, Whnf bare p z ∧ Release z q) → JMinimum n i m b p A x y →
+      (∃ z q, Whnf bare p z ∧ Release z q ∧ Head z) →
+      JMinimum n i m b p A x y → PathBudget n i b p →
       (∀ q z, StrictAhead p q → LoopRelated A y z → ¬ HasType bare loops.raw q (.Id A x z)) →
       TimedGap n i (.J m b p)
 
@@ -4808,7 +4994,15 @@ theorem ShortestRun.appGap {n i p a A B} (r : ShortestRun n i (.App p a))
   .app ft at' t (fun _ s qt =>
     r.loss (s.imp Step.appFn Release.app) (.direct (.app qt at')) t)
     (fun _ _ => r.appRepair ft t) r.time.application
-    (fun _ _ w ht _ _ _ zt => r.betaReplay w ht t zt)
+    (fun _ _ w ht _ _ _ zt => r.betaReplay w ht t zt) (by
+      intro C b w ht
+      have e := r.lambdaStart at' t w ht
+      subst p
+      refine ⟨rfl,?_,?_,r.betaMap ht t⟩
+      · rintro k rfl
+        exact r.noVarBody ht at' t
+      · rintro f rfl h
+        exact r.noEtaBody h at' t)
 
 theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     (h : HasType bare loops.raw p T) (t : FocusTest i T) : TimedGap n i p := by
@@ -4819,20 +5013,17 @@ theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     case fst pt => exact (r.noFst pt u).elim
     case snd pt =>
       obtain ⟨a,b,c⟩ := r.sndLoss pt u
-      refine .snd pt u a b c ?_ (fun _ => r.sigmaRepair pt u) (fun _ _ _ => r.pairEndpoint pt u)
-        (fun _ _ _ _ w => r.fieldRepair pt u w)
-      rcases r.time.secondInput with ⟨z,q,w,h⟩|pair
-      · refine .inl ⟨z,q,w,h,fun head => c ?_⟩
-        have ne := (frozenNeutral h.frozen head).1
-        exact LoopNeutral.before w ne
-      exact .inr pair
+      exact .snd pt u a b c (r.secondPair pt u) (fun _ => r.sigmaRepair pt u)
+        (fun _ _ _ => r.pairEndpoint pt u) (fun _ _ _ _ w => r.fieldRepair pt u w)
+        (fun _ _ _ _ _ _ w => r.fieldMap pt u w)
     case app ft at' => exact r.appGap ft at' u
     case freshApp ft =>
       obtain ⟨f,a,e⟩ := freshOrdinary ft
       exact r.appGap (ctx.symm ▸ f) (ctx.symm ▸ a) (e.symm ▸ u)
     case j mt pt j bt =>
       obtain ⟨a,b,c,d,e⟩ := r.pathLoss pt j mt bt u
-      exact .path pt j mt bt u a b c d e (r.time.pathRelease b c) (r.jMinimum j mt d)
+      obtain ⟨_,_,w,s⟩ := r.time.pathRelease b c
+      exact .path pt j mt bt u a b c d e ⟨_,_,w,s,b.releaseHead w s⟩ (r.jMinimum j mt d) r.pathBudget
         (fun _ _ => r.pathRepair j mt bt d)
     case elimNat mt bt st pt =>
       exact (r.noNat mt bt st pt u).elim
