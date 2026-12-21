@@ -3969,6 +3969,435 @@ theorem ShortestRun.natLoss {n i m b s p v} (r : ShortestRun n i (.ElimNat m b s
   · contradiction
   · contradiction
 
+/-- A term may precompute weak-head steps at any depth. In particular,
+the substitution lemma must allow an argument to be copied or dropped. -/
+inductive Ahead : Expr → Expr → Prop where
+  | var : Ahead (.Var i) (.Var i)
+  | const : Ahead (.Const i l) (.Const i l)
+  | sort : Ahead (.Sort u) (.Sort u)
+  | pi : Ahead A A' → Ahead B B' → Ahead (.Pi A B) (.Pi A' B')
+  | lam : Ahead A A' → Ahead b b' → Ahead (.Lam A b) (.Lam A' b')
+  | app : Ahead f f' → Ahead a a' → Ahead (.App f a) (.App f' a')
+  | sigma : Ahead A A' → Ahead B B' → Ahead (.Sigma A B) (.Sigma A' B')
+  | pair : Ahead P P' → Ahead a a' → Ahead b b' → Ahead (.Pair P a b) (.Pair P' a' b')
+  | fst : Ahead p p' → Ahead (.Fst p) (.Fst p')
+  | snd : Ahead p p' → Ahead (.Snd p) (.Snd p')
+  | unit : Ahead (.Unit u) (.Unit u)
+  | triv : Ahead (.Triv u) (.Triv u)
+  | empty : Ahead (.Empty u) (.Empty u)
+  | elimEmpty : Ahead m m' → Ahead p p' → Ahead (.ElimEmpty m p) (.ElimEmpty m' p')
+  | id : Ahead A A' → Ahead x x' → Ahead y y' → Ahead (.Id A x y) (.Id A' x' y')
+  | refl : Ahead A A' → Ahead x x' → Ahead (.Refl A x) (.Refl A' x')
+  | j : Ahead m m' → Ahead b b' → Ahead p p' → Ahead (.J m b p) (.J m' b' p')
+  | sEq : Ahead A A' → Ahead x x' → Ahead y y' → Ahead (.SEq A x y) (.SEq A' x' y')
+  | sRefl : Ahead A A' → Ahead x x' → Ahead (.SRefl A x) (.SRefl A' x')
+  | sEmpty : Ahead (.SEmpty u) (.SEmpty u)
+  | elimSEmpty : Ahead m m' → Ahead p p' → Ahead (.ElimSEmpty m p) (.ElimSEmpty m' p')
+  | squash : Ahead A A' → Ahead (.Squash A) (.Squash A')
+  | mkSquash : Ahead A A' → Ahead x x' → Ahead (.MkSquash A x) (.MkSquash A' x')
+  | elimSquash : Ahead m m' → Ahead b b' → Ahead p p' → Ahead (.ElimSquash m b p) (.ElimSquash m' b' p')
+  | unsquashEmpty : Ahead p p' → Ahead (.UnsquashEmpty p) (.UnsquashEmpty p')
+  | nat : Ahead (.Nat) (.Nat)
+  | zero : Ahead (.Zero) (.Zero)
+  | succ : Ahead p p' → Ahead (.Succ p) (.Succ p')
+  | natLit : Ahead (.NatLit i) (.NatLit i)
+  | elimNat : Ahead m m' → Ahead b b' → Ahead s s' → Ahead p p' → Ahead (.ElimNat m b s p) (.ElimNat m' b' s' p')
+  | skip : Step bare p q → Ahead q z → Ahead p z
+
+namespace Ahead
+
+theorem same (p : Expr) : Ahead p p := by
+  induction p <;> constructor <;> assumption
+
+private theorem addShift (p : Expr) (a b d : Nat) :
+    (p.shift a d).shift b d = p.shift (a+b) d := by
+  simp only [Expr.shift]
+  induction p generalizing d <;> simp only [Expr.mapVars, *] <;> try rfl
+  rename_i i
+  split
+  · simp [Expr.mapVars, *]
+  · simp [Expr.mapVars,show ¬ i + a < d by omega,Nat.add_assoc]
+
+private theorem under (ρ : Raw.Env) (d : Nat) (p : Expr) (k : Nat) :
+    inst (fun i => if i < d then .Var i else (ρ (i-d)).shift d 0) p k =
+      inst ρ p (d+k) := by
+  unfold inst
+  induction p generalizing k <;> simp only [Expr.mapVars,Nat.add_assoc, *] <;> try rfl
+  case Var i =>
+    by_cases h : i < k
+    · simp [h,show i < d+k by omega]
+    by_cases l : i < d+k
+    · simp [h,l,show i-k < d by omega,Expr.shift,Expr.mapVars,show i-k+k=i by omega]
+    simp [h,l,show ¬ i-k < d by omega,addShift,show i-k-d=i-(d+k) by omega]
+
+private theorem underStep {p q} (s : Step bare p q) (ρ : Raw.Env) (d : Nat) :
+    Step bare (inst ρ p d) (inst ρ q d) := by
+  simpa only [under,Nat.add_zero] using inst_step (fun _ => rfl)
+    (fun i => if i < d then .Var i else (ρ (i-d)).shift d 0) s
+
+theorem shift {p q} (h : Ahead p q) (n d : Nat) :
+    Ahead (p.shift n d) (q.shift n d) := by
+  have eq (x : Expr) (k : Nat) : inst (fun i => .Var (i+n)) x k = x.shift n k := by
+    unfold inst Expr.shift
+    congr 1
+    funext c i
+    split
+    · rfl
+    · simp [Expr.mapVars, show i-c+n+c = i+n by omega]
+  induction h generalizing d with
+  | skip s _ ih =>
+    apply skip _ (ih d)
+    simpa only [eq] using underStep s (fun i => .Var (i+n)) d
+  | var => exact same _
+  | _ => constructor <;> apply_assumption
+
+theorem instantiate {p q} (h : Ahead p q) {ρ σ : Raw.Env}
+    (e : ∀ i, Ahead (ρ i) (σ i)) (d : Nat) : Ahead (inst ρ p d) (inst σ q d) := by
+  induction h generalizing d with
+  | skip s _ ih => exact .skip (underStep s ρ d) (ih d)
+  | var =>
+    simp only [inst,Expr.mapVars]
+    split
+    · exact .var
+    · exact (e _).shift _ _
+  | _ => constructor <;> apply_assumption
+
+theorem beta {b c x y : Expr} (h : Ahead b c) (a : Ahead x y) :
+    Ahead (b.subst [x]) (c.subst [y]) := by
+  have id (p : Expr) (d : Nat) : inst Expr.Var p d = p := by
+    unfold inst
+    induction p generalizing d <;> simp only [Expr.mapVars, *] <;> try rfl
+    rename_i i
+    split
+    · rfl
+    · simp [Expr.shift,Expr.mapVars, Nat.sub_add_cancel (by omega : d ≤ i)]
+  rw [← id b 1,← id c 1,Raw.inst_body,Raw.inst_body]
+  apply h.instantiate
+  intro i
+  cases i
+  · exact a
+  · exact .var
+
+
+/-- Each source contraction is matched by zero or one contractions. -/
+theorem step {p q z} (s : Step bare p q) (h : Ahead p z) :
+    Ahead q z ∨ ∃ w, Step bare z w ∧ Ahead q w := by
+  induction s generalizing z with
+  | delta _ e => contradiction
+  | beta =>
+    cases h with
+    | skip t h => cases step_unique Step.beta t; exact .inl h
+    | app f a =>
+      cases f with
+      | skip t => cases t
+      | lam _ b => exact .inr ⟨_,.beta,b.beta a⟩
+  | fst =>
+    cases h with
+    | skip t h => cases step_unique Step.fst t; exact .inl h
+    | fst p =>
+      cases p with
+      | skip t => cases t
+      | pair _ a _ => exact .inr ⟨_,.fst,a⟩
+  | snd =>
+    cases h with
+    | skip t h => cases step_unique Step.snd t; exact .inl h
+    | snd p =>
+      cases p with
+      | skip t => cases t
+      | pair _ _ b => exact .inr ⟨_,.snd,b⟩
+  | j =>
+    cases h with
+    | skip t h => cases step_unique Step.j t; exact .inl h
+    | j _ b p =>
+      cases p with
+      | skip t => cases t
+      | refl => exact .inr ⟨_,.j,b⟩
+  | squash =>
+    cases h with
+    | skip t h => cases step_unique Step.squash t; exact .inl h
+    | elimSquash _ b p =>
+      cases p with
+      | skip t => cases t
+      | mkSquash _ a => exact .inr ⟨_,.squash,.app b a⟩
+  | unpack =>
+    cases h with
+    | skip t h => cases step_unique Step.unpack t; exact .inl h
+    | unsquashEmpty p =>
+      cases p with
+      | skip t => cases t
+      | mkSquash _ a => exact .inr ⟨_,.unpack,a⟩
+  | zero =>
+    cases h with
+    | skip t h => cases step_unique Step.zero t; exact .inl h
+    | elimNat _ b _ p =>
+      cases p with
+      | skip t => cases t
+      | zero => exact .inr ⟨_,.zero,b⟩
+  | litZero =>
+    cases h with
+    | skip t h => cases step_unique Step.litZero t; exact .inl h
+    | elimNat _ b _ p =>
+      cases p with
+      | skip t => cases t
+      | natLit => exact .inr ⟨_,.litZero,b⟩
+  | succ =>
+    cases h with
+    | skip t h => cases step_unique Step.succ t; exact .inl h
+    | elimNat m b s p =>
+      cases p with
+      | skip t => cases t
+      | succ a => exact .inr ⟨_,.succ,.app (.app s a) (.elimNat m b s a)⟩
+  | litSucc =>
+    cases h with
+    | skip t h => cases step_unique Step.litSucc t; exact .inl h
+    | elimNat m b s p =>
+      cases p with
+      | skip t => cases t
+      | natLit => exact .inr ⟨_,.litSucc,.app (.app s .natLit) (.elimNat m b s .natLit)⟩
+  | appFn u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.appFn u) t; exact .inl h
+    | app p a =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.app v a)
+      · exact .inr ⟨_,.appFn t,.app v a⟩
+  | fstArg u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.fstArg u) t; exact .inl h
+    | fst p =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.fst v)
+      · exact .inr ⟨_,.fstArg t,.fst v⟩
+  | sndArg u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.sndArg u) t; exact .inl h
+    | snd p =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.snd v)
+      · exact .inr ⟨_,.sndArg t,.snd v⟩
+  | path u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.path u) t; exact .inl h
+    | j m b p =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.j m b v)
+      · exact .inr ⟨_,.path t,.j m b v⟩
+  | packed u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.packed u) t; exact .inl h
+    | elimSquash m b p =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.elimSquash m b v)
+      · exact .inr ⟨_,.packed t,.elimSquash m b v⟩
+  | inner u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.inner u) t; exact .inl h
+    | unsquashEmpty p =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.unsquashEmpty v)
+      · exact .inr ⟨_,.inner t,.unsquashEmpty v⟩
+  | target u ih =>
+    cases h with
+    | skip t h => cases step_unique (Step.target u) t; exact .inl h
+    | elimNat m b s p =>
+      rcases ih p with v|⟨_,t,v⟩
+      · exact .inl (.elimNat m b s v)
+      · exact .inr ⟨_,.target t,.elimNat m b s v⟩
+
+theorem path {p q} (h : Ahead p q) (a : Raw.path p) : Raw.path q := by
+  obtain ⟨C,x,w⟩ := a
+  generalize e : Expr.Refl C x = z at w
+  induction w generalizing q with
+  | done =>
+    subst_vars
+    cases h with
+    | skip t => cases t
+    | refl => exact ⟨_,_,.done (by intro _ s; cases s)⟩
+  | more s _ ih =>
+    rcases step s h with v|⟨_,t,v⟩
+    · exact ih v e
+    obtain ⟨_,_,u⟩ := ih v e
+    exact ⟨_,_,.more t u⟩
+
+theorem timed {n i p q} (h : Ahead p q) (r : Timed n i p) :
+    ∃ k, k ≤ n ∧ Timed k i q := by
+  induction r generalizing q with
+  | step s _ ih =>
+    rcases step s h with v|⟨_,t,v⟩
+    · obtain ⟨_,l,u⟩ := ih v
+      exact ⟨_,by omega,u⟩
+    obtain ⟨_,l,u⟩ := ih v
+    exact ⟨_,by omega,.step t u⟩
+  | first _ ih =>
+    cases h with
+    | skip t => cases t
+    | pair _ a _ =>
+      obtain ⟨_,l,u⟩ := ih a
+      exact ⟨_,by omega,.first u⟩
+  | second _ ih =>
+    cases h with
+    | skip t => cases t
+    | pair _ _ b =>
+      obtain ⟨_,l,u⟩ := ih b
+      exact ⟨_,by omega,.second u⟩
+  | finish a =>
+    cases h with
+    | skip t => cases t
+    | refl _ b => exact ⟨_,Nat.le_refl _,.finish (b.path a)⟩
+
+end Ahead
+
+theorem NumEval.ahead {p q} (h : NumEval p q) : Ahead p q := by
+  induction h with
+  | zero => exact .zero
+  | lit => exact .natLit
+  | succ _ ih => exact .succ ih
+  | step s _ ih => exact .skip s ih
+
+/-- A typed tested replacement may precompute anywhere inside the
+remaining erased term, including under lambdas and inside arguments. -/
+theorem ShortestRun.precomputed {n i p q z T} (r : ShortestRun n i p)
+    (s : ForcingMove p q) (a : Ahead (inst (erase oneLoop) q) (inst (erase oneLoop) z))
+    (h : HasType bare loops.raw z T) : ¬ FocusTest i T := by
+  obtain ⟨_,l,u⟩ := r.time.advance s
+  obtain ⟨_,k,v⟩ := a.timed u
+  exact r.least (by omega) v h
+
+/-- Normalize the erased target after spending the first two ticks.
+The resulting literal/constructor spine is typable in the open context,
+even if the immediate reduct was not. -/
+theorem ShortestRun.noNat {n i m b s p v} (r : ShortestRun n i (.ElimNat m b s p))
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (bt : HasType bare loops.raw b (.App m .Zero))
+    (st : HasType bare loops.raw s (natStep m)) (pt : HasType bare loops.raw p .Nat)
+    (t : FocusTest i (.App m p)) : False := by
+  obtain ⟨q,u,_⟩ := r.natLoss mt bt st pt t
+  obtain ⟨z,h⟩ := NumEval.exists_of_typed pt
+  have a := (h.after (u.elim (inst_step (fun _ => rfl) (erase oneLoop)) Release.erase_step)).ahead
+  apply r.precomputed (u.imp Step.target Release.target) _
+    (.direct (.elimNat mt bt st h.typed)) (h.focus mt pt t)
+  rw [← h.fixedBy (erase oneLoop)] at a
+  exact .elimNat (.same _) (.same _) (.same _) a
+
+
+/-- Charge the path separately from the branch. The argument of the
+final reflexivity is unrestricted, unlike a completed root probe. -/
+inductive PathTime : Nat → Expr → Prop where
+  | refl : PathTime 0 (.Refl C x)
+  | step : Step bare p q → PathTime k q → PathTime (k+2) p
+
+theorem PathTime.plug {p b k l i} (h : PathTime k p) (t : Timed l i b) (m : Expr) :
+    Timed (l+2+k) i (.J m b p) := by
+  induction h with
+  | refl => exact .step .j t
+  | step s _ ih => rw [← Nat.add_assoc]; exact .step (.path s) ih
+
+theorem Timed.splitJ {n i m b p} (r : Timed n i (.J m b p)) :
+    ∃ k l, n = l+2+k ∧ PathTime k p ∧ Timed l i b := by
+  generalize e : Expr.J m b p = z at r
+  induction r generalizing p with
+  | step s t ih =>
+    subst_vars
+    cases s with
+    | j => exact ⟨_,_,rfl,.refl,t⟩
+    | path s =>
+      obtain ⟨_,_,eq,h,v⟩ := ih rfl
+      exact ⟨_,_,by omega,.step s h,v⟩
+  | _ => contradiction
+
+/-- Even changing the endpoint within its semantic class and replacing
+the branch independently cannot save any time in total. -/
+def JMinimum (n : Nat) (i : Probe) (m b p A x y : Expr) :=
+  ∃ k l, n = l+2+k ∧ PathTime k (inst (erase oneLoop) p) ∧ ErasedTime l i b ∧
+    ∀ z q c u v, LoopRelated A y z → HasType bare loops.raw q (.Id A x z) →
+      HasType bare loops.raw c (.App (.App m x) (.Refl A x)) →
+      PathTime u (inst (erase oneLoop) q) → ErasedTime v i c → l+k ≤ v+u
+
+theorem ShortestRun.jMinimum {n i m b p A x y H v} (r : ShortestRun n i (.J m b p))
+    (j : JScope loops.raw A x H) (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (sep : PathSeparation i m A x y) : JMinimum n i m b p A x y := by
+  obtain ⟨_,_,e,h,t⟩ := Timed.splitJ (m := inst (erase oneLoop) m)
+    (p := inst (erase oneLoop) p) (b := inst (erase oneLoop) b) r.time
+  refine ⟨_,_,e,h,t,?_⟩
+  intro z q c u w rel qt ct a d
+  have ht := HasType.direct (Direct.j qt j mt ct)
+  exact Nat.le_of_not_gt fun lt => r.least (by omega : w+2+u < n)
+    (a.plug d (inst (erase oneLoop) m)) ht ((sep.target z rel q).focus ht)
+
+/-- In a failed test, the path itself must first reach a release.
+The outer J cannot simply read the loop variable. -/
+theorem ErasedTime.pathRelease {n i m b p} (r : ErasedTime n i (.J m b p))
+    (h : LoopNeutral p) (nv : LoopNonVar p) :
+    ∃ z q, Whnf bare p z ∧ Release z q := by
+  induction n using Nat.strongRecOn generalizing p with
+  | ind n ih =>
+    rcases r.progress with (⟨_,s⟩|fr)|⟨_,_,_,e⟩|⟨_,_,_,e⟩
+    · obtain ⟨_,l,u⟩ := r.advance (.inl s)
+      cases s with
+      | j => exact (h.noPath ⟨_,_,.done (by intro _ t; cases t)⟩).elim
+      | path t =>
+        have a := inst_step (fun _ => rfl) natLoop t
+        obtain ⟨_,_,w,v⟩ := ih _ l u ((Neutral.after a).mp h) (fun j x => nv j (.more a x))
+        exact ⟨_,_,.more t w,v⟩
+    · obtain ⟨_,u⟩ := fr.release
+      cases u with
+      | slot => exact (nv 0 (.done Head.var.stop)).elim
+      | path t => exact ⟨_,_,.done t.frozen.stuck,t⟩
+    · contradiction
+    · contradiction
+
+abbrev ErasedAhead (p q : Expr) := Ahead (inst (erase oneLoop) p) (inst (erase oneLoop) q)
+
+/-- A replay may replace the argument by a related typed term and
+precompute inside the substituted result. -/
+theorem ShortestRun.betaReplay {n i p a A B C b} (r : ShortestRun n i (.App p a))
+    (w : Whnf bare p (.Lam C b)) (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (t : FocusTest i (B.subst [a])) {z q S} (zt : HasType bare loops.raw z A)
+    (rel : LoopRelated A a z) (pre : ErasedAhead (b.subst [a]) q) :
+    ¬ Rebuild.BetaReplay C z b q S := by
+  intro replay
+  obtain ⟨_,l,v⟩ := r.time.frame (F := fun f => .App f a) Step.appFn w
+  obtain ⟨_,k,u⟩ := v.advance (.inl .beta)
+  obtain ⟨_,j,h⟩ := pre.timed u
+  exact r.least (by omega) h replay.typed (replay.beta ft zt (rel.fiber (.inl ft) t))
+
+theorem ShortestRun.tailReplay {n i p A G B C b} (r : ShortestRun n i (fresh p))
+    (ctx : loops.raw = A :: G) (w : Whnf bare p (.Lam C b))
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (t : FocusTest i B)
+    {q S} (pre : ErasedAhead b q) : ¬ Rebuild.TailReplay C G b q S := by
+  intro replay
+  obtain ⟨_,l,v⟩ := r.time.frame (F := fresh) (fun s => .appFn (liftStep s)) w
+  obtain ⟨_,k,u⟩ := v.advance (.inl (freshContract _ _))
+  obtain ⟨_,j,h⟩ := pre.timed u
+  exact r.least (by omega) h replay.typed (replay.tail ctx ft t)
+
+/-- A repaired Sigma input need only agree on the first field in the
+open model. Its erased computation can also precompute either field. -/
+theorem ShortestRun.sndRepair {n i p A B} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p]))
+    {q z} (u : ForcingMove p q) (pre : ErasedAhead q z)
+    (rel : LoopRelated A (.Fst p) (.Fst z)) : ¬ HasType bare loops.raw z (.Sigma A B) :=
+  fun zt => r.precomputed (z := .Snd z) (u.imp Step.sndArg Release.snd) (.snd pre)
+    (.direct (.snd zt)) (rel.fiber (.inr pt) t)
+
+/-- The first projection need not be typable at the endpoint. Its
+ordinary computation still transports the test to the selected fiber. -/
+theorem ShortestRun.fieldRepair {n i p A B P a b} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p]))
+    (w : Whnf bare p (.Pair P a b)) {z} (pre : ErasedAhead b z) :
+    ¬ HasType bare loops.raw z (B.subst [a]) := by
+  have j : Joins (.Fst p) a := by
+    clear r pt t
+    generalize e : Expr.Pair P a b = q at w
+    induction w with
+    | done => subst_vars; exact .left .fst .same
+    | more s _ ih => exact .left (.fstArg s) (ih e)
+  obtain ⟨_,l,v⟩ := r.time.frame (F := Expr.Snd) Step.sndArg w
+  obtain ⟨_,k,u⟩ := v.advance (.inl .snd)
+  obtain ⟨_,d,h⟩ := pre.timed u
+  exact fun zt => r.least (by omega) h zt
+    ((j.related (.direct (.fst pt))).fiber (.inr pt) t)
+
 /-- The alternatives at a shortest tested erased run. Each is local to
 the displayed subject. No reconstruction frontier is needed. -/
 inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
@@ -3977,26 +4406,29 @@ inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
       (∀ q, ForcingMove p q → ¬ HasType bare loops.raw q (.Pi A B)) →
       ((∃ z q, Whnf bare p z ∧ Release z q) ∨
         ∃ C b k, Whnf bare p (.Lam C b) ∧ k < n ∧ ErasedTime k i (b.subst [a])) →
+      (∀ C b, Whnf bare p (.Lam C b) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
+        ∀ z q S, HasType bare loops.raw z A → LoopRelated A a z → ErasedAhead (b.subst [a]) q →
+          ¬ Rebuild.BetaReplay C z b q S) →
       TimedGap n i (.App p a)
   | fresh : loops.raw = A :: G → HasType bare G p (.Pi A B) → FocusTest i B →
       Whnf bare p (.Lam C b) → k < n → ErasedTime k i b →
       (∀ q, Step bare p q → ¬ HasType bare G q (.Pi A B)) →
-      (HasType bare G (.Lam C b) (.Pi A B) → C ≠ A) →
+      (HasType bare G (.Lam C b) (.Pi A B) → C ≠ A ∧ TailForm C ∧
+        ∀ q S, ErasedAhead b q → ¬ Rebuild.TailReplay C G b q S) →
       TimedGap n i (K1.fresh p)
   | snd : HasType bare loops.raw p (.Sigma A B) → FocusTest i (B.subst [.Fst p]) →
       FiberLoss i B (.Fst p) → DistinctSample A (.Fst p) → (¬ LoopNeutral p) →
       (∀ P a b, Whnf bare p (.Pair P a b) → ¬ HasType bare loops.raw (.Pair P a b) (.Sigma A B)) →
+      (∀ P a b z, Whnf bare p (.Pair P a b) → ErasedAhead b z →
+        ¬ HasType bare loops.raw z (B.subst [a])) →
       TimedGap n i (.Snd p)
   | path : HasType bare loops.raw p (.Id A x y) → JScope loops.raw A x H →
       HasType bare H (K1.fresh (K1.fresh m)) (.Sort v) →
       HasType bare loops.raw b (.App (.App m x) (.Refl A x)) →
       FocusTest i (.App (.App m y) p) → MotiveLoss i m A x y p → LoopNeutral p →
       LoopNonVar p → PathSeparation i m A x y → DistinctSample A y →
+      (∃ z q, Whnf bare p z ∧ Release z q) → JMinimum n i m b p A x y →
       TimedGap n i (.J m b p)
-  | nat : HasType bare (.Nat :: loops.raw) (K1.fresh m) (.Sort v) →
-      HasType bare loops.raw b (.App m .Zero) → HasType bare loops.raw s (natStep m) →
-      HasType bare loops.raw p .Nat → FocusTest i (.App m p) →
-      ForcingMove p q → (¬ HasType bare loops.raw q .Nat) → TimedGap n i (.ElimNat m b s p)
 
 theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     (h : HasType bare loops.raw p T) (t : FocusTest i T) : TimedGap n i p := by
@@ -4008,20 +4440,22 @@ theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
     case snd pt =>
       obtain ⟨a,b,c⟩ := r.sndLoss pt u
       exact .snd pt u a b c (fun _ _ _ => r.pairEndpoint pt u)
+        (fun _ _ _ _ w => r.fieldRepair pt u w)
     case app ft at' =>
       exact .app ft at' u (fun _ s qt =>
         r.loss (s.imp Step.appFn Release.app) (.direct (.app qt at')) u) r.time.application
+        (fun _ _ w ht _ _ _ zt => r.betaReplay w ht u zt)
     case freshApp ft =>
       obtain ⟨_,_,_,w,l,v⟩ := r.time.freshBody
       exact .fresh ctx ft u w l v
         (fun _ s qt => r.loss (.inl (.appFn (liftStep s))) (ctx.symm ▸ HasType.direct (.freshApp qt)) u)
-        (fun ht => (r.freshEndpoint ctx w _ ht u).1)
+        (fun ht => ⟨(r.freshEndpoint ctx w _ ht u).1,freshForm ctx ht (freshAnnotation ctx ht u),
+          fun _ _ => r.tailReplay ctx w ht u⟩)
     case j mt pt j bt =>
       obtain ⟨a,b,c,d,e⟩ := r.pathLoss pt j mt bt u
-      exact .path pt j mt bt u a b c d e
+      exact .path pt j mt bt u a b c d e (r.time.pathRelease b c) (r.jMinimum j mt d)
     case elimNat mt bt st pt =>
-      obtain ⟨_,s,no⟩ := r.natLoss mt bt st pt u
-      exact .nat mt bt st pt u s no
+      exact (r.noNat mt bt st pt u).elim
     case elimSquash => exact (noFocusSquash u).elim
     case unsquashEmpty => exact (noFocusEmpty u).elim
     all_goals rcases pr with ⟨_,s⟩|fr <;> first | cases fr | cases s

@@ -5143,4 +5143,131 @@ theorem natContractFocus {i m b s p q v}
       lit t (y := .Succ (.NatLit k)) (.succ .lit)⟩
   | target s => exact (stop _ s).elim
 
+
+/-- Normalize the entire numeric spine, preserving the distinction
+between literals and constructors. -/
+inductive NumEval : Expr → Expr → Prop where
+  | zero : NumEval .Zero .Zero
+  | lit : NumEval (.NatLit n) (.NatLit n)
+  | succ : NumEval p q → NumEval (.Succ p) (.Succ q)
+  | step : Step bare p r → NumEval r q → NumEval p q
+
+namespace NumEval
+
+theorem after {p r q} (h : NumEval p q) (s : Step bare p r) : NumEval r q := by
+  cases h with
+  | step t a => cases step_unique s t; exact a
+  | _ => cases s
+
+theorem typed {p q} (h : NumEval p q) : HasType bare loops.raw q .Nat := by
+  induction h with
+  | zero => exact .direct .zero
+  | lit => exact .direct .natLit
+  | succ _ ih => exact .direct (.succ ih)
+  | step _ _ ih => exact ih
+
+theorem fixedBy {p q} (h : NumEval p q) (ρ : Env) : inst ρ q = q := by
+  induction h with
+  | succ _ ih => exact congrArg Expr.Succ ih
+  | step _ _ ih => exact ih
+  | _ => rfl
+
+theorem exists_of_typed {p} (pt : HasType bare loops.raw p .Nat) :
+    ∃ q, NumEval (inst (erase oneLoop) p) q := by
+  obtain ⟨k,fit⟩ := assignedOne.fits
+  obtain ⟨_,t⟩ := Raw.fundamental pt k
+  obtain ⟨_,a,_,z⟩ := t fit
+  cases Raw.unique a (show Raw.Decodes 0 (inst (erase oneLoop) .Nat) _ from .nat)
+  obtain ⟨_,l,right⟩ := z
+  clear right
+  generalize inst (erase oneLoop) p = x at l ⊢
+  induction l with
+  | zero => exact ⟨_,.zero⟩
+  | lit => exact ⟨_,.lit⟩
+  | succ _ ih => obtain ⟨_,u⟩ := ih; exact ⟨_,.succ u⟩
+  | step s _ ih => obtain ⟨_,u⟩ := ih; exact ⟨_,.step s u⟩
+
+/-- The open observation agrees up to its first unknown tail. At that
+point a single fresh variable can stand for the entire erased suffix. -/
+private theorem sample {x i} (l : Number x i) (j : Nat) :
+    ∀ {p q}, inst natLoop p = x → NumEval (inst (erase oneLoop) p) q →
+      ∃ z a, Number z i ∧ inst (fun k => if k = j then a else .Var k) z = q := by
+  induction l with
+  | dark =>
+    intro p q _ _
+    exact ⟨.Var j,q,.dark .var,by rw [Raw.inst_var]; simp⟩
+  | step s _ ih =>
+    intro p q e h
+    rcases inert_progress (ρ := natLoop) (fun k => .inr (natEnv k)) s e with ⟨r,t⟩|fr
+    · have u := inst_step (fun _ => rfl) natLoop t
+      rw [e] at u
+      exact ih (step_unique u s) (h.after (inst_step (fun _ => rfl) (erase oneLoop) t))
+    · suffices ∀ y, Frozen natLoop y → False from (this _ fr).elim
+      intro y f
+      induction f with
+      | @slot k _ _ _ _ r => rcases natEnv k with a|⟨_,a⟩ <;> rw [a] at r <;> contradiction
+      | _ => assumption
+  | zero =>
+    intro p q e h
+    cases p <;> try contradiction
+    case Var k => rw [Raw.inst_var] at e; rcases natEnv k with a|⟨_,a⟩ <;> rw [a] at e <;> contradiction
+    change NumEval .Zero q at h
+    cases h with
+    | zero => exact ⟨.Zero,.Zero,.zero,rfl⟩
+    | step t => cases t
+  | @lit n =>
+    intro p q e h
+    cases p <;> try contradiction
+    case Var k => rw [Raw.inst_var] at e; rcases natEnv k with a|⟨_,a⟩ <;> rw [a] at e <;> contradiction
+    case NatLit k =>
+      change Expr.NatLit k = Expr.NatLit n at e
+      cases e
+      change NumEval (.NatLit n) q at h
+      cases h with
+      | lit => exact ⟨.NatLit n,.Zero,.lit,rfl⟩
+      | step t => cases t
+  | succ _ ih =>
+    intro p q e h
+    cases p <;> try contradiction
+    case Var k => rw [Raw.inst_var] at e; rcases natEnv k with a|⟨_,a⟩ <;> rw [a] at e <;> contradiction
+    case Succ p =>
+      change NumEval (.Succ (inst (erase oneLoop) p)) q at h
+      cases h with
+      | step t => cases t
+      | succ v =>
+        obtain ⟨z,a,u,w⟩ := ih (p := p) (Expr.Succ.inj e) v
+        exact ⟨.Succ z,a,.succ u,congrArg Expr.Succ w⟩
+
+theorem focus {p q m v i} (h : NumEval (inst (erase oneLoop) p) q)
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (pt : HasType bare loops.raw p .Nat) (test : FocusTest i (.App m p)) :
+    FocusTest i (.App m q) := by
+  let M := inst natLoop m
+  let j := M.looseBvars + 1
+  have num {x} (t : HasType bare loops.raw x .Nat) : ∃ k, Number (inst natLoop x) k := by
+    obtain ⟨_,u⟩ := fundamental t 1
+    obtain ⟨_,d,_,l⟩ := u natFits
+    cases unique d (show Decodes 0 (inst natLoop .Nat) numTree from .nat)
+    obtain ⟨_,w,_⟩ := l
+    exact ⟨_,w⟩
+  have fam {x y} (r : numbers x y) : universeRel (rank v) (.App M x) (.App M y) := by
+    have eq := (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
+      ⟨_,.nat,.nat,r⟩)
+    rwa [Raw.inst_fresh,Raw.inst_fresh] at eq
+  obtain ⟨_,l⟩ := num pt
+  obtain ⟨z,a,u,e⟩ := sample l j rfl h
+  obtain ⟨_,w⟩ := num h.typed
+  obtain ⟨_,_,dc,mark⟩ := test
+  obtain ⟨_,dl,dr⟩ := universe_iff.mp (fam ⟨_,l,u⟩)
+  cases unique dc dl
+  obtain ⟨_,db,_⟩ := universe_iff.mp (fam ⟨_,w,w⟩)
+  let ρ : Env := fun k => if k = j then a else .Var k
+  have fix : ∀ k, k < j → ρ k = .Var k := fun k lt => if_neg (Nat.ne_of_lt lt)
+  have fm : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  refine ⟨_,_,db,mapObserved (k := rank v) ρ (fix 0 (by unfold j; omega)) dr mark ?_⟩
+  change Decodes _ (.App (inst ρ M) (inst ρ z)) _
+  rw [fm,show inst ρ z = q from e]
+  rwa [h.fixedBy] at db
+
+end NumEval
 end K1.GpdRaw
