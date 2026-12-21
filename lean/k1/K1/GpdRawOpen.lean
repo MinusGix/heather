@@ -567,17 +567,19 @@ def LoopTest := FocusTest .root
 /-- Observe the domain of a decoded Pi or Sigma, even through conversion. -/
 def DomainTest := FocusTest (.domain .root)
 
-private theorem slotCodes {A x y H m v}
-    (t : HasType bare loops.raw (.Var 0) (.Id A x y))
-    (j : JScope loops.raw A x H)
+private theorem slotCodesAt {A x y H m v}
+    {G ρ k} (fit : Fits k G ρ ρ)
+    (fix : inst ρ (.Var 0) = .Var 0)
+    (code : ∃ n, Decodes n (inst ρ (.Id A x y)) numPath)
+    (j : JScope G A x H)
     (mt : HasType bare H (fresh (fresh m)) (.Sort v))
-    : ∃ f R S, Decodes (rank v) (inst natLoop (.App (.App m y) (.Var 0))) R ∧
+    : ∃ f R S, Decodes (rank v) (inst ρ (.App (.App m y) (.Var 0))) R ∧
       Decodes (rank v) (inst merge f) R ∧
       (∃ U, Decodes (rank v) (inst (args .Zero (.Var 1)) f) U) ∧
       Decodes (rank v) (inst (args (.Var 1) (.Refl .Nat (.Var 1))) f) S ∧
-      Decodes (rank v) (inst natLoop (.App (.App m x) (.Refl A x))) S := by
-  obtain ⟨n,d⟩ := slotCode t
-  change Decodes n (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) numPath at d
+      Decodes (rank v) (inst ρ (.App (.App m x) (.Refl A x))) S := by
+  obtain ⟨n,d⟩ := code
+  change Decodes n (.Id (inst ρ A) (inst ρ x) (inst ρ y)) numPath at d
   generalize eq : numPath = E at d
   cases d with
   | step s => cases s
@@ -588,16 +590,16 @@ private theorem slotCodes {A x y H m v}
     subst D
     obtain ⟨xl,yl⟩ := identEndpoints eq.symm unknownSelf unknownSelf
     have st := stable a
-    have useM {l r p q} (w : At n (.Id (inst natLoop A) (inst natLoop x) l)
-        (.Id (inst natLoop A) (inst natLoop x) r) p q) :=
-      motive (y := l) (z := r) j (fundamental mt) natFits w
-    obtain ⟨_,dl,dr⟩ := universe_iff.mp (useM (l := inst natLoop y) (r := .Var 1)
+    have useM {l r p q} (w : At n (.Id (inst ρ A) (inst ρ x) l)
+        (.Id (inst ρ A) (inst ρ x) r) p q) :=
+      motive (y := l) (z := r) j (fundamental mt) fit w
+    obtain ⟨L,dl,dr⟩ := universe_iff.mp (useM (l := inst ρ y) (r := .Var 1)
       (p := .Var 0) (q := .Var 0)
       ⟨_,.id a xx yy,by rw [st.identEq xx yl]; exact .id a xx unknownSelf,slotZero⟩)
-    have specialize (z p : Expr) {k S} (d : Decodes k (.App (.App (inst natLoop m) z) p) S) :
-        Decodes k (inst (args z p) (fresh (fresh (inst natLoop m)))) S := by
+    have specialize (z p : Expr) {k S} (d : Decodes k (.App (.App (inst ρ m) z) p) S) :
+        Decodes k (inst (args z p) (fresh (fresh (inst ρ m)))) S := by
       rwa [applyArgs]
-    have diff : ¬ numbers (inst natLoop x) .Zero := by
+    have diff : ¬ numbers (inst ρ x) .Zero := by
       intro e
       obtain ⟨_,l,z⟩ := st.trans (st.symm xl) e
       cases Number.unique l (.dark .var)
@@ -607,20 +609,26 @@ private theorem slotCodes {A x y H m v}
       (p := .Var 1) (q := .Var 1)
       ⟨_,.id a xx zz,.id a xx zz,.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,
         fun _ _ => diff⟩⟩)
-    obtain ⟨_,db,de⟩ := universe_iff.mp (useM (l := inst natLoop x) (r := .Var 1)
-      (p := inst natLoop (.Refl A x)) (q := .Refl .Nat (.Var 1))
+    obtain ⟨_,db,de⟩ := universe_iff.mp (useM (l := inst ρ x) (r := .Var 1)
+      (p := inst ρ (.Refl A x)) (q := .Refl .Nat (.Var 1))
       ⟨_,.id a xx xx,by rw [st.identEq xx xl]; exact .id a xx unknownSelf,
         .inl ⟨xx,⟨_,_,.done (by intro _ l; cases l)⟩,⟨_,_,.done (by intro _ l; cases l)⟩⟩⟩)
-    exact ⟨_,_,_,dl,specialize _ _ dr,⟨_,specialize _ _ dz⟩,specialize _ _ de,db⟩
+    have left : Decodes (rank v) (inst ρ (.App (.App m y) (.Var 0))) L := by
+      change Decodes _ (.App (.App (inst ρ m) (inst ρ y)) (inst ρ (.Var 0))) _
+      rw [fix]
+      exact dl
+    exact ⟨_,_,_,left,specialize _ _ dr,⟨_,specialize _ _ dz⟩,specialize _ _ de,db⟩
 
-private theorem slotTest {dom A x y H m v}
-    (t : HasType bare loops.raw (.Var 0) (.Id A x y))
-    (j : JScope loops.raw A x H)
+private theorem slotTestAt {dom A x y H m v}
+    {G ρ k} (fit : Fits k G ρ ρ)
+    (fix : inst ρ (.Var 0) = .Var 0)
+    (code : ∃ n, Decodes n (inst ρ (.Id A x y)) numPath)
+    (j : JScope G A x H)
     (mt : HasType bare H (fresh (fresh m)) (.Sort v))
-    (c : FocusTest dom (.App (.App m y) (.Var 0))) :
-    FocusTest dom (.App (.App m x) (.Refl A x)) := by
+    (c : ∃ n R, Decodes n (inst ρ (.App (.App m y) (.Var 0))) R ∧ Observed dom R) :
+    ∃ n R, Decodes n (inst ρ (.App (.App m x) (.Refl A x))) R ∧ Observed dom R := by
   obtain ⟨_,_,dc,mark⟩ := c
-  obtain ⟨_,_,_,dl,merged,⟨_,dz⟩,de,db⟩ := slotCodes t j mt
+  obtain ⟨_,_,_,dl,merged,⟨_,dz⟩,de,db⟩ := slotCodesAt fit fix code j mt
   cases unique dc dl
   obtain ⟨_,get⟩ := focusTerm mergeVar merged mark
   obtain ⟨_,md,me⟩ := get merge _ _ merged
@@ -636,13 +644,13 @@ theorem slotFocus {dom T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
   cases h with
   | direct t =>
     cases t with
-    | j p j mt bt => exact ⟨_,bt,slotTest p j mt d⟩
+    | j p j mt bt => exact ⟨_,bt,slotTestAt (dom := dom) natFits rfl (slotCode p) j mt d⟩
   | change t c =>
     obtain ⟨_,_,dc,mark⟩ := d
     obtain ⟨_,dl,dr⟩ := universe_iff.mp ((fundamentalConv c).agree natFits)
     cases unique dc dr
     cases t with
-    | j p j mt bt => exact ⟨_,bt,slotTest (dom := dom) p j mt ⟨_,_,dl,mark⟩⟩
+    | j p j mt bt => exact ⟨_,bt,slotTestAt (dom := dom) natFits rfl (slotCode p) j mt ⟨_,_,dl,mark⟩⟩
 
 theorem slotBranch {T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
     (d : LoopTest T) : ∃ S, HasType bare loops.raw b S ∧ LoopTest S :=
@@ -722,7 +730,7 @@ theorem slotEndpoint {m b T right} (h : HasType bare loops.raw (.J m b (.Var 0))
   obtain ⟨_,u,_,_,dc,mark⟩ := directEnd h t
   cases u with
   | j pt j mt bt =>
-    obtain ⟨_,_,_,dl,merged,_,de,db⟩ := slotCodes pt j mt
+    obtain ⟨_,_,_,dl,merged,_,de,db⟩ := slotCodesAt natFits rfl (slotCode pt) j mt
     cases unique dc dl
     exact ⟨_,bt,_,_,db,transferEnd merged mark de⟩
 
@@ -790,18 +798,29 @@ inductive SlotChain : Expr → Prop where
   | finish : path b → SlotChain b
   | slot : SlotChain b → SlotChain (.J m b (.Var 0))
 
-theorem testedChain {f} (chain : SlotChain f) :
-    ∀ {T}, HasType bare loops.raw f T → LoopTest T → False := by
+private theorem testedChainAt {G ρ k f} (fit : Fits k G ρ ρ)
+    (fix : inst ρ (.Var 0) = .Var 0)
+    (code : ∀ T, HasType bare G (.Var 0) T → ∃ n, Decodes n (inst ρ T) numPath) (chain : SlotChain f) :
+    ∀ {T}, HasType bare G f T → (∃ n R, Decodes n (inst ρ T) R ∧ Marked R) → False := by
   induction chain with
   | slot _ ih =>
     intro T h d
-    obtain ⟨_,bt,z⟩ := slotBranch h d
-    exact ih bt z
+    obtain ⟨_,u,c⟩ := h.invert
+    cases u with
+    | j pt j mt bt =>
+      apply ih bt
+      apply slotTestAt (dom := .root) fit fix (code _ pt) j mt
+      rcases c with rfl | ⟨_,conv⟩
+      · exact d
+      obtain ⟨_,_,dc,mark⟩ := d
+      obtain ⟨_,l,r⟩ := universe_iff.mp ((fundamentalConv conv).agree fit)
+      cases unique dc r
+      exact ⟨_,_,l,mark⟩
   | finish p =>
     intro T h d
     obtain ⟨_,_,dc,mark⟩ := d
-    obtain ⟨_,w⟩ := fundamental h 1
-    obtain ⟨_,e,_,z⟩ := w natFits
+    obtain ⟨_,w⟩ := fundamental h k
+    obtain ⟨_,e,_,z⟩ := w fit
     cases unique dc e
     obtain ⟨_,_,_,_,_,rfl,t,q,_⟩ := mark
     obtain ⟨_,_,v⟩ := p
@@ -809,7 +828,11 @@ theorem testedChain {f} (chain : SlotChain f) :
     · rcases l with ⟨_,a,_⟩|l
       · exact Neutral.noPath ⟨_,t,.var⟩ a
       · exact l.2.1.noPath q
-    · exact l.1.noPath ⟨_,_,map_trace v natLoop (by intro _ s; cases s)⟩
+    · exact l.1.noPath ⟨_,_,map_trace v ρ (by intro _ s; cases s)⟩
+
+theorem testedChain {f} (chain : SlotChain f) :
+    ∀ {T}, HasType bare loops.raw f T → LoopTest T → False :=
+  fun h t => testedChainAt natFits rfl (fun _ => slotCode) chain h t
 
 theorem loopTest_goal : LoopTest kGoal := by
   have code : Decodes 0 (inst natLoop kGoal)
@@ -1507,6 +1530,46 @@ private theorem lamFiber {G C b A B ρ a k n R}
           cases unique d w
           exact ⟨_,e⟩
 
+private theorem lamChain {G C b A B ρ k n R}
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (env : Fits k G ρ ρ)
+    (arg : At n (inst ρ A) (inst ρ A) (.Var 0) (.Var 0))
+    (da : Decodes n (inst ρ A) numPath)
+    (test : ∃ l, Decodes l (inst (push (.Var 0) ρ) B) R)
+    (mark : Marked R) (chain : SlotChain b) : False := by
+  obtain ⟨_,u,⟨_,l⟩,_,⟨_,fit⟩,get⟩ := lamFiber ft env arg test
+  refine testedChainAt fit rfl ?_ chain (.direct u) ⟨_,_,l,mark⟩
+  intro T t
+  obtain ⟨_,_,e,z⟩ := get T t
+  cases unique da e
+  exact z
+
+/-- Even when the annotation has changed, the slot argument supplies
+the loop code throughout a chain of J eliminations in the body. -/
+theorem betaSlotChain {C b A B}
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw (.Var 0) A) (t : LoopTest (B.subst [.Var 0])) :
+    ¬ SlotChain b := by
+  obtain ⟨_,d⟩ := slotCode at'
+  obtain ⟨_,_,e,m⟩ := t
+  rw [Raw.inst_subst] at e
+  exact lamChain ft natFits ⟨_,d,d,slotZero⟩ d ⟨_,e⟩ m
+
+theorem freshSlotChain {C b A B G} (ctx : loops.raw = A :: G)
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (t : LoopTest B) :
+    ¬ SlotChain b := by
+  let ρ := push (.Var 1) (push .Nat openLoop)
+  change Expr.Id (.Var 1) (.Var 0) (.Var 0) :: points.raw = A :: G at ctx
+  injection ctx with ha hg
+  subst G
+  subst A
+  have tail : Fits 1 points.raw ρ ρ := .cons (.cons .nil
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+    ⟨_,.nat,.nat,unknownSelf⟩
+  have d : Decodes 1 (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0))) numPath :=
+    .id .nat unknownSelf unknownSelf
+  obtain ⟨_,_,e,m⟩ := t
+  exact lamChain ft tail ⟨_,d,d,slotZero⟩ d ⟨_,e⟩ m
+
 /-- Maximum nesting of Nat eliminators. Repeating a step branch in
 an application tree does not increase its depth. -/
 def natDepth : Expr → Nat
@@ -1694,6 +1757,36 @@ theorem focus {C B probe} (r : Rebuild A a b q S)
   cases unique z l
   exact ⟨_,_,w,m⟩
 
+/-- The rebuild can start at any type available on both sides of the
+binder. The demanded domain need not be the one used by the spine. -/
+theorem alternateFocus {C B U probe} (r : Rebuild U a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a]))
+    (ut : HasType bare loops.raw a U)
+    (vt : HasType bare (C :: loops.raw) (.Var 0) (U.shift 1 0)) :
+    FocusTest probe S := by
+  obtain ⟨_,s⟩ := fundamental at' 1
+  obtain ⟨_,_,d,m⟩ := t
+  rw [Raw.inst_subst] at d
+  obtain ⟨_,u,⟨_,l⟩,_,⟨_,fit⟩,get⟩ := lamFiber ft natFits (s natFits) ⟨_,d⟩
+  obtain ⟨_,_,da,_,du⟩ := get _ vt
+  rw [Raw.inst_shift] at du
+  have start : ∀ T, HasType bare (C :: loops.raw) (.Var 0) T →
+      Agree (push (inst natLoop a) natLoop) U T := by
+    intro T ht
+    obtain ⟨_,_,e,z⟩ := get _ ht
+    cases unique da e
+    exact ⟨_,_,du,z⟩
+  obtain ⟨_,_,w,_,z⟩ := r.agree ut fit start (.direct u)
+  cases unique z l
+  exact ⟨_,_,w,m⟩
+
+theorem annotationFocus {C B probe} (r : Rebuild C a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a]))
+    (ct : HasType bare loops.raw a C) : FocusTest probe S :=
+  r.alternateFocus ft at' t ct (.direct (.var (i := 0) rfl))
+
 /-- Compare the application even if substitution duplicates a large
 argument. No size or depth hypothesis is needed for the comparison. -/
 theorem applyFocus {C B probe U V x} (r : Rebuild A a b q (.Pi U V))
@@ -1776,6 +1869,10 @@ theorem freshLamTest {A G b B} (ctx : loops.raw = A :: G)
     ∃ E, HasType bare loops.raw b E ∧ LoopTest E := by
   obtain ⟨_,u,t,_⟩ := freshBodyTest ctx ft test
   exact ⟨_,ctx.symm ▸ HasType.direct u,t⟩
+
+theorem cancelBinder (x a : Expr) : (x.shift 1 0).subst [a] = x := by
+  rw [← inst_openLoop ((x.shift 1 0).subst [a]), Raw.inst_subst, Raw.inst_shift]
+  exact inst_openLoop x
 
 theorem dropVarTest {A a : Expr} {i : Nat} (t : LoopTest ((A.shift (i+1+1) 0).subst [a])) :
     LoopTest (A.shift (i+1) 0) := by
