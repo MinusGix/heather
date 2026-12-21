@@ -345,10 +345,11 @@ fn elfOutput → ElfProg {
     v8
 }
 
+fn exitBlock(p: ElfProg) → ElfProg { ElfThen(ElfThen(p,MoveReg(DI,AX)),MovImm(AX,60)) }
 fn k0_5_start_prog → ElfProg {
     let v8 = elfOutput;
     let er1 = ElfThen(ElfThen(v8, ElfLabel(5)), MovImm(AX, 10));
-    let er2 = ElfThen(ElfThen(ElfThen(er1, ElfLabel(3)), MoveReg(DI,AX)), MovImm(AX,60));
+    let er2 = exitBlock(ElfThen(er1, ElfLabel(3)));
     ElfThen(er2, Syscall)
 }
 
@@ -381,3 +382,253 @@ theorem k0_5_arena_len_le: 82+fcmd_len(k0_5_arena_fcmd)+2124 == 6144 { Refl() }
 // Compare in eight-byte units to keep unary arithmetic within kernel fuel.
 theorem k0_5_elf_const_fits_19:
     29+(512+(768+(10240+(16384+(16384+(512+(512+(2048+18147)))))))) == 65536 { Refl() }
+
+// The two instructions just before the exit syscall only change AX and DI.
+// Keep all other registers and the memory frame in the polymorphic payload.
+struct ExitState<A> { ax: Nat,di: Nat,frame: A }
+fn exitOp<A>(op: ElfOp,s: ExitState<A>) → Option<ExitState<A>> {
+    match op {
+        MoveReg(dst,src) => match dst {
+            DI => match src { AX => Some(MkExitState(s.ax,s.ax,s.frame)), _ => None },
+            _ => None,
+        },
+        MovImm(dst,n) => match dst {
+            AX => Some(MkExitState(n,s.di,s.frame)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+fn runExit<A>(p: ElfProg,s: ExitState<A>) → Option<ExitState<A>> {
+    match p {
+        ElfStart => Some(s),
+        ElfThen(prev,op) with (ih) => { let t <- ih; exitOp(op,t) },
+    }
+}
+fn linuxExitRequest<A>(t: ExitState<A>,code: Nat) → Sort {
+    And::<t.ax == 60,t.di == code>
+}
+theorem exitRegs<A>(s: ExitState<A>): And::<60 == 60,s.ax == s.ax> {
+    MkAnd(Refl(),Refl())
+}
+theorem k0_5_elf_exit_contract<A>(s: ExitState<A>):
+    And::<runExit(exitBlock(ElfStart),s) == Some(MkExitState(60,s.ax,s.frame)),
+        linuxExitRequest(MkExitState(60,s.ax,s.frame),s.ax)> {
+    MkAnd(Refl(),exitRegs(s))
+}
+
+// The ELF bound only needs the text entry body. The two parser helpers
+// are separate calls and contribute their call instructions here.
+fn LBL_PARSE_U64 → Nat { 102 }
+fn LBL_MATCH_TAG → Nat { 103 }
+fn h_u64_max → HExpr { HConst(k0_max_level) }
+fn h_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+fn h_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+fn h_is_hspace(i: Nat) → HExpr {
+    HBin(BitOr, h_eq(HVar(i), h_imm(32)), h_eq(HVar(i), h_imm(9)))
+}
+fn h_is_ws(i: Nat) → HExpr {
+    HBin(BitOr, h_is_hspace(i), HBin(BitOr, h_eq(HVar(i), h_imm(10)), h_eq(HVar(i), h_imm(13))))
+}
+
+fn skip_hspace → HCmd {
+    HSeq(HSet(25, h_imm(1)),
+    HWhileNz(HVar(25),
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(h_is_hspace(12), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(25, h_imm(0)))),
+            HSet(25, h_imm(0)))))
+}
+
+fn skip_to_eol → HCmd {
+    HSeq(HSet(25, h_imm(1)),
+    HWhileNz(HVar(25),
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+            HIfNz(h_eq(HVar(12), h_imm(10)), HSet(25, h_imm(0)), HNop))),
+            HSet(25, h_imm(0)))))
+}
+
+fn finish_line(err_code: Nat) → HCmd {
+    HSeq(skip_hspace,
+    HSeq(HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(h_eq(HVar(12), h_imm(13)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HNop)),
+            HNop),
+    HIfNz(h_lt(HVar(4), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_eq(HVar(12), h_imm(10)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(5, h_imm(err_code)))),
+        HNop)))
+}
+
+fn parse_u64_into(dst_local: Nat) → HCmd {
+    HIfNz(h_eq(HVar(5), h_imm(0)),
+        HSeq(HCall4(25, LBL_PARSE_U64, HVar(0), HVar(1), HVar(4), HVar(11)),
+        HIfNz(h_eq(HVar(25), h_u64_max),
+            HSet(5, h_imm(4)),
+            HSeq(HSet(4, HVar(25)),
+            HSet(dst_local, HLoad(HVar(11)))))),
+        HNop)
+}
+
+fn scan_token → HCmd {
+    HSeq(skip_hspace,
+    HSeq(HSet(13, HVar(4)),
+    HSeq(HSet(25, h_imm(1)),
+    HSeq(HWhileNz(HVar(25),
+            HIfNz(h_lt(HVar(4), HVar(1)),
+                HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                HIfNz(h_is_ws(12), HSet(25, h_imm(0)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))))),
+                HSet(25, h_imm(0)))),
+    HSet(14, HBin(OpSub, HVar(4), HVar(13)))))))
+}
+
+fn check_header → HCmd {
+    HSeq(skip_hspace,
+    HIfNz(h_lt(HBin(OpAdd, HVar(4), h_imm(1)), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_eq(HVar(12), h_imm(107)),
+            HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(h_eq(HVar(12), h_imm(48)),
+                HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                HIfNz(h_lt(HVar(4), HVar(1)),
+                    HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                    HIfNz(h_is_hspace(12),
+                        HSeq(skip_hspace,
+                        HIfNz(h_lt(HVar(4), HVar(1)),
+                            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                            HIfNz(h_eq(HVar(12), h_imm(49)),
+                                HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                                finish_line(1)),
+                                HSet(5, h_imm(1)))),
+                            HSet(5, h_imm(1)))),
+                        HSet(5, h_imm(1)))),
+                    HSet(5, h_imm(1)))),
+                HSet(5, h_imm(1))))),
+            HSet(5, h_imm(1)))),
+        HSet(5, h_imm(1))))
+}
+
+fn parse_node_line → HCmd {
+    HSeq(scan_token,
+    HSeq(HCall3(15, LBL_MATCH_TAG, HVar(0), HVar(13), HVar(14)),
+    HIfNz(h_eq(HVar(15), h_u64_max),
+        HSet(5, h_imm(3)),
+        HIfNz(h_lt(HVar(6), HVar(8)),
+            HSeq(HSet(16, HBin(OpAnd, HVar(15), h_imm(255))),
+            HSeq(HSet(17, HBin(OpAnd, HShiftImm(OpShr, HVar(15), 8), h_imm(255))),
+            HSeq(HSet(18, HBin(OpAnd, HShiftImm(OpShr, HVar(15), 16), h_imm(255))),
+            HSeq(HSet(19, h_imm(0)),
+            HSeq(HSet(20, h_imm(0)),
+            HSeq(HSet(21, h_imm(0)),
+            HSeq(HSet(22, h_imm(0)),
+            HSeq(HSet(23, h_imm(0)),
+            HSeq(HIfNz(HVar(17), parse_u64_into(19), HNop),
+            HSeq(HIfNz(h_lt(h_imm(0), HVar(18)), parse_u64_into(20), HNop),
+            HSeq(HIfNz(h_lt(h_imm(1), HVar(18)), parse_u64_into(21), HNop),
+            HSeq(HIfNz(h_lt(h_imm(2), HVar(18)), parse_u64_into(22), HNop),
+            HSeq(HIfNz(h_lt(h_imm(3), HVar(18)), parse_u64_into(23), HNop),
+            HSeq(HIfNz(h_eq(HVar(5), h_imm(0)), finish_line(4), HNop),
+            HIfNz(h_eq(HVar(5), h_imm(0)),
+                HSeq(HSet(24, HBin(OpAdd, HVar(2), HShiftImm(OpShl, HVar(6), 6))),
+                HSeq(HStore(HVar(24), HVar(16)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(8)), HVar(19)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(16)), HVar(20)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(24)), HVar(21)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(32)), HVar(22)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(40)), HVar(23)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(48)), h_imm(0)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(56)), h_imm(0)),
+                HSet(6, HBin(OpAdd, HVar(6), h_imm(1)))))))))))),
+                HNop))))))))))))))),
+            HSet(5, h_imm(5))))))
+}
+
+fn parse_decl_line → HCmd {
+    HIfNz(h_lt(HVar(7), HVar(10)),
+        HSeq(scan_token,
+        HIfNz(h_eq(HVar(14), h_imm(0)),
+            HSet(5, h_imm(4)),
+            HSeq(parse_u64_into(20),
+            HSeq(HIfNz(h_eq(HVar(5), h_imm(0)),
+                    HSeq(skip_hspace,
+                    HIfNz(h_lt(HVar(4), HVar(1)),
+                        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                        HIfNz(h_eq(HVar(12), h_imm(45)),
+                            HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                            HSet(21, h_u64_max)),
+                            parse_u64_into(21))),
+                        HSet(5, h_imm(4)))),
+                    HNop),
+            HSeq(HIfNz(h_eq(HVar(5), h_imm(0)), finish_line(4), HNop),
+            HIfNz(h_eq(HVar(5), h_imm(0)),
+                HSeq(HSet(24,
+                        HBin(OpAdd, HVar(9), HBin(OpAdd, HShiftImm(OpShl, HVar(7), 4), HShiftImm(OpShl, HVar(7), 3)))),
+                HSeq(HStore(HVar(24), HVar(20)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(8)), HVar(21)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(16)), h_imm(0)),
+                HSet(7, HBin(OpAdd, HVar(7), h_imm(1))))))),
+                HNop)))))),
+        HSet(5, h_imm(5)))
+}
+
+fn parse_n_branch → HCmd {
+    HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+    HIfNz(h_lt(HVar(4), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_is_hspace(12), parse_node_line, HSet(5, h_imm(2)))),
+        HSet(5, h_imm(2))))
+}
+
+fn parse_d_branch → HCmd {
+    HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+    HIfNz(h_lt(HVar(4), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_is_hspace(12), parse_decl_line, HSet(5, h_imm(2)))),
+        HSet(5, h_imm(2))))
+}
+
+fn parse_line_dispatch → HCmd {
+    HIfNz(h_eq(HVar(12), h_imm(110)),
+        parse_n_branch,
+        HIfNz(h_eq(HVar(12), h_imm(100)), parse_d_branch, HSet(5, h_imm(2))))
+}
+
+fn parse_main_loop → HCmd {
+    HWhileNz(HBin(OpAnd, h_eq(HVar(5), h_imm(0)), h_lt(HVar(4), HVar(1))),
+        HSeq(skip_hspace,
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(HBin(BitOr, h_eq(HVar(12), h_imm(10)), h_eq(HVar(12), h_imm(13))),
+                HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                HIfNz(h_eq(HVar(12), h_imm(35)), skip_to_eol, parse_line_dispatch))),
+            HNop)))
+}
+
+fn parse_init_cmds → HCmd {
+    HSeq(HSet(4, h_imm(0)),
+    HSeq(HSet(5, h_imm(0)),
+    HSeq(HSet(6, h_imm(0)),
+    HSeq(HSet(7, h_imm(0)),
+    HSeq(HSet(8, HLoad(HVar(3))),
+    HSeq(HSet(9, HLoad(HBin(OpAdd, HVar(3), h_imm(8)))),
+    HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(3), h_imm(16)))),
+    HSet(11, HBin(OpAdd, HVar(3), h_imm(40))))))))))
+}
+
+fn parse_out_cmds → HCmd {
+    HSeq(HStore(HBin(OpAdd, HVar(3), h_imm(24)), HVar(6)),
+    HStore(HBin(OpAdd, HVar(3), h_imm(32)), HVar(7)))
+}
+
+fn k0_5_parse_body → HCmd {
+    HSeq(parse_init_cmds, HSeq(check_header, HSeq(parse_main_loop, parse_out_cmds)))
+}
+
+fn k0_5_parse_fcmd → FCmd { compile_hfn_body(4, k0_5_parse_body, HVar(5)) }
+theorem k0_5_parse_text_len_le:
+    asmWidth(SysVEnter(26)) + fcmd_len(k0_5_parse_fcmd) + asmWidth(SysVLeave(26,S0)) + 1 + 4691 == 16384 {
+    Refl()
+}

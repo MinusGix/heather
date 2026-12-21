@@ -371,10 +371,14 @@ fn DECongElimEmptyTy(d: K0CongEmptyData) → K0Expr {
 fn DECongAppTy(d: K0CongAppData) → K0Expr {
     k0_subst(d.cod, d.a1)
 }
-fn DEIotaWfRhs(d: K0WfData) → K0Expr {
-    k0_subst3(d.st, d.x, d.cs, K0Lam(k0_mk_fin(k0_subst(d.arity, d.x)),
-            K0ElimWf(k0_lift(d.m, 1, 1), k0_lift(d.st, 1, 3),
-                k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 1, 0), k0_lift(k0_subst(d.arity, d.x), 1, 0), k0_lift(d.cs, 1, 0), K0Var(0)))))
+fn wfChildren(l: Nat,t,n,x: K0Expr) → K0Expr {
+    k0_mk_nth(l,k0_lift(t,1,0),k0_lift(n,1,0),k0_lift(x,1,0),K0Var(0))
+}
+fn wfBranch(l: Nat,t,n,x,m,st: K0Expr) → K0Expr {
+    K0Lam(k0_mk_fin(n),K0ElimWf(k0_lift(m,1,1),k0_lift(st,1,3),wfChildren(l,t,n,x)))
+}
+fn wfRecBody(d: K0WfData) → K0Expr {
+    wfBranch(d.l,K0Wf(d.l,d.shape,d.arity),k0_subst(d.arity,d.x),d.cs,d.m,d.st)
 }
 fn DEIotaWfTy(d: K0WfData) → K0Expr {
     k0_subst(d.m, K0Supf(d.l, d.shape, d.arity, d.x, d.cs))
@@ -673,7 +677,7 @@ inductive DefEqIotaStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge �
         lt_max: d.l < k0_max_level,
         eq_ty: ty == DEIotaWfTy(d),
         eq_a: a == K0ElimWf(d.m, d.st, K0Supf(d.l, d.shape, d.arity, d.x, d.cs)),
-        eq_b: b == DEIotaWfRhs(d),
+        eq_b: b == k0_subst3(d.st,d.x,d.cs,wfRecBody(d)),
         h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)),
         h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WfPremise12(d)),
         h5: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JHasType(d.m, K0Sort(d.lm))),

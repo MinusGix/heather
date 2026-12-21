@@ -91,29 +91,19 @@ fn check_r2(start: Prog, lo_chk: Nat) → Compiled { let r = check_r1(start, lo_
 fn check_r3(start: Prog, lo_chk: Nat) → Compiled { let r = check_r2(start, lo_chk); compile_c0_fn(r.prog, LBL_INFER_HI, r.next_lbl, 15, infer_hi_fcmd) }
 fn check_r4(start: Prog, lo_chk: Nat) → Compiled { let r = check_r3(start, lo_chk); compile_c0_fn(r.prog, LBL_CHECK_DEPS, r.next_lbl, 9, check_deps_fcmd) }
 
-// Only labelled instructions can shadow an earlier entry point.
-fn asm_back(p: Prog,k: Nat) → Prog {
-    match k generalizing (p) {
-        Zero => p,
-        Succ(j) with (ih) => match p { Start => Start, Emit(q,l,o) => ih(q) },
-    }
-}
-fn Outside(k: Nat,p: Prog,lo,hi: Nat) → Sort {
-    match k generalizing (p) {
-        Zero => 0 == 0,
-        Succ(j) with (ih) => match p {
-            Start => 0 == 0,
-            Emit(q,l,o) => match l {
-                None => ih(q),
-                Some(m) => And::<Or::<m < lo,hi <= m>,ih(q)>,
-            },
-        },
-    }
-}
 struct ProgAfterCheck(full,start: Prog,lo: Nat) {
     k_after: Nat,
     at_chk: asm_back(full,k_after) == compile_k0_5_check(start,lo).prog,
     lo_ge36: 36 <= lo,
     out_lbls: Outside(k_after,full,30,36),
     out_int: Outside(k_after,full,lo,compile_k0_5_check(start,lo).next_lbl),
+}
+
+struct CheckAllLocs(full, start: Prog, lo_chk: Nat) {
+    loc30: CoreFnLoc(full, start, LBL_INFER_SORT, lo_chk, 4, 2, infer_sort_hbody, HVar(2)),
+    loc31: CoreFnLoc(full, check_r0(start, lo_chk).prog, LBL_CHECK, check_r0(start, lo_chk).next_lbl, 5, 3, check_hbody, HVar(3)),
+    loc32: CoreFnLoc(full, check_r1(start, lo_chk).prog, LBL_INFER, check_r1(start, lo_chk).next_lbl, 12, 2, infer_hbody, HVar(3)),
+    loc33: CoreFnLoc(full, check_r2(start, lo_chk).prog, LBL_INFER_HI, check_r2(start, lo_chk).next_lbl, 15, 3, infer_hi_hbody, HVar(3)),
+    loc34: CoreFnLoc(full, check_r3(start, lo_chk).prog, LBL_CHECK_DEPS, check_r3(start, lo_chk).next_lbl, 9, 3, check_deps_hbody, HVar(6)),
+    loc35: CoreFnLoc(full, check_r4(start, lo_chk).prog, LBL_CHECK_ENV, check_r4(start, lo_chk).next_lbl, 12, 3, check_env_hbody, HVar(11)),
 }
