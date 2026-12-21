@@ -2,6 +2,8 @@
 //! The two PCs immediately beyond the image denote RET and the cold section.
 use super::*;
 mod sum;
+mod counter;
+mod loops;
 
 fn payload() -> Expr {
     Sigma(tuple_type(N), mem()).expr()
@@ -82,22 +84,35 @@ fn successor(ins: &str, end: usize, pc: Expr, offset: Option<usize>) -> Check<Ex
     })
 }
 
-fn instruction(book: &mut Book, ins: &str, read: &Expr, write: &Expr) -> Check<Expr> {
+fn reader() -> Expr {
+    pi(mem(), mem())
+}
+fn writer() -> Expr {
+    pi(mem(), pi(Nat.expr(), pi(Nat.expr(), mem())))
+}
+fn abstract_memory(body: Expr) -> Expr {
+    lam(reader(), lam(writer(), body))
+}
+fn stores(ins: &str) -> bool {
+    matches!(ins,
+        "488917" | "48c70700000000" | "48890cc7" | "48894ff8" | "488957f8" | "4c8947f8"
+        | "48894a08" | "480117" | "480134d1")
+}
+fn instruction(book: &mut Book, ins: &str) -> Check<Expr> {
+    let (read, write) = (v(4), v(3));
     // next_pc regs memory
     let next = match branch(ins) {
         Some((0xeb | 0xe9, _)) => v(1), // direct JMP preserves the file
         _ => book.define(None, fused(ins)?)?.apps([read.app(v(0)), v(1)]),
     };
-    let out = match ins {
-        "488917" | "48c70700000000" | "48890cc7" | "48894ff8" | "488957f8" | "4c8947f8"
-        | "48894a08" | "480117" | "480134d1" => {
-            write.apps([v(0), get(next.clone(), ADDR), get(next.clone(), DATA)])
-        }
-        _ => v(0),
+    let out = if stores(ins) {
+        write.apps([v(0), get(next.clone(), ADDR), get(next.clone(), DATA)])
+    } else {
+        v(0)
     };
     book.define(
         None,
-        fun(lam(tuple_type(N), lam(mem(), state(v(2), next, out)))),
+        abstract_memory(fun(lam(tuple_type(N), lam(mem(), state(v(2), next, out))))),
     )
 }
 
@@ -136,7 +151,7 @@ pub(super) fn prove(
     forms.dedup();
     let mut ops = std::collections::BTreeMap::new();
     for &ins in &forms {
-        ops.insert(ins, instruction(book, ins, &read, &write)?);
+        ops.insert(ins, instruction(book, ins)?);
     }
     // Fetch is indexed by bytes. The same high/low-nibble stream used
     // by the checked prefix parser is the sole source of instruction bits.
@@ -147,7 +162,7 @@ pub(super) fn prove(
         let pc = successor(ins, end, v(2), None)?;
         Ok(lam(
             tuple_type(N),
-            lam(mem(), ops[ins].apps([pc, v(1), v(0)])),
+            lam(mem(), ops[ins].apps([read.clone(), write.clone(), pc, v(1), v(0)])),
         ))
     })?;
     let decode = book.define(None, lam(list(), fun(tree)))?;
@@ -180,22 +195,30 @@ pub(super) fn prove(
     )?;
     let mut checks = Vec::new();
     let mut edges = Vec::new();
+    let mut schemes = Vec::new();
     for (ins, offset) in code.into_iter().zip(starts) {
         let expected = successor(ins, end, lit(0), Some(offset))?;
         let rhs = lam(
             tuple_type(N),
-            lam(mem(), ops[ins].apps([expected, v(1), v(0)])),
+            lam(mem(), ops[ins].apps([v(3), v(2), expected, v(1), v(0)])),
         );
-        let rhs = book.define(None, rhs)?;
-        let lhs = fetch.app(lit(offset as u64));
-        checks.push(
-            book.define(
-                Some(eq(handler(), lhs, rhs.clone())),
-                Refl(handler(), rhs.clone()).expr(),
-            )
-            .map_err(|e| format!("fetch {offset} ({ins}): {e}"))?,
-        );
-        edges.push((offset, rhs.clone(), checks.last().unwrap().clone(), ins));
+        let scheme = book.define(None, abstract_memory(rhs))?;
+        let rhs = book.define(None, scheme.apps([read.clone(), write.clone()]))?;
+        schemes.push(scheme);
+        // The counted theorem takes every boundary equality as an
+        // argument. Checking Refl against those premises specializes
+        // the entire path in one pass, including unreachable padding.
+        let refl = Refl(handler(), rhs.clone()).expr();
+        let proof = if k == Sum {
+            let lhs = fetch.app(lit(offset as u64));
+            let p = book.define(Some(eq(handler(), lhs, rhs.clone())), refl)
+                .map_err(|e| format!("fetch {offset} ({ins}): {e}"))?;
+            checks.push(p.clone());
+            p
+        } else {
+            refl
+        };
+        edges.push((offset, rhs, proof, ins));
     }
     let halt = state(lit(end as u64), v(1), v(0));
     let goal = eq(cpu(), run.apps([lit(1), halt.clone()]), halt.clone());
@@ -211,8 +234,16 @@ pub(super) fn prove(
             step.clone(),
             fetch.clone(),
             advance.clone(),
-            read,
+            read.clone(),
         )?);
+    } else {
+        let start = blocks[0].split_whitespace().count();
+        let stop = start + blocks[1].split_whitespace().count();
+        let program = loops::Program {
+            schemes: &schemes, edges: &edges, start, stop, end, k, read, write,
+            advance: advance.clone(),
+        };
+        checks.push(program.positive(book, step.clone(), fetch.clone())?);
     }
     checks.push(empty_call(book, k, step, end, &edges, advance, fetch)?);
     while checks.len() > 1 {
@@ -311,7 +342,7 @@ fn empty_call(
             _ => 0,
         };
     let path = edges[..prefix].iter().chain(&edges[last - suffix..last]);
-    let mut inputs = vec![fetch];
+    let mut inputs = vec![fetch.clone()];
     let mut premises = Vec::new();
     for (i, (pc, h, p, ins)) in path.enumerate() {
         inputs.push(p.clone());
@@ -336,7 +367,7 @@ fn empty_call(
     let target = state(lit(end as u64), regs.clone(), v(4));
     let claim = v(2).apps([fuel, up(&target, 3)]);
     let body = lam(pred.clone(), lam(base.clone(), lam(closed.clone(), proof)));
-    let ty = pi(pred, pi(base, pi(closed, claim)));
+    let ty = pi(pred, pi(base.clone(), pi(closed, claim.clone())));
     let mut ty = pi(mem(), (0..4).fold(ty, |t, _| pi(Nat.expr(), t)));
     let mut body = bind(body);
     for t in premises.into_iter().rev() {
@@ -345,10 +376,13 @@ fn empty_call(
     }
     let f = pi(Nat.expr(), handler());
     let generic = book.define(Some(pi(f.clone(), ty)), lam(f, body))?;
-    let mut path = generic;
-    for chunk in inputs.chunks(4) {
-        path = book.define(None, path.apps(chunk.iter().cloned()))?;
-    }
+    let closed = pi(Nat.expr(), pi(cpu(), pi(
+        v(3).apps([v(1), v(0)]),
+        v(4).apps([Succ(v(2)).expr(), step.apps([fetch, v(1)])]),
+    )));
+    let target = pi(pi(Nat.expr(), predicate()), pi(base, pi(closed, claim)));
+    let target = pi(mem(), (0..4).fold(target, |t, _| pi(Nat.expr(), t)));
+    let path = book.define(Some(target), generic.apps(inputs))?;
     let expected = if k == Sum { v(1) } else { lit(0) };
     let goal = equal(get(regs, AX), expected.clone());
     let ax = book.define(
@@ -361,6 +395,33 @@ fn empty_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn induction_rejects_wrong_stride_and_valid_but_wrong_back_edge() {
+        // Bypass the image pin. Both the decoder and the proposed fetch
+        // equalities receive the altered program. The second JNE lands
+        // exactly on the CMP, skipping the load on the next iteration.
+        for (k, from, to) in [
+            (FillU64, "4883c708", "4883c001"),
+            (CapInplace, "75e9", "75ec"),
+        ] {
+            let (env, _, prefix) = source(k);
+            let mut book = Book { env, decls: wire::decode(&prefix).unwrap() };
+            let (read, write) = bytes::memory(&mut book).unwrap();
+            let (entry, body, exit) = encoding(k);
+            let body = body.replace(from, to);
+            let blocks = [entry, &body, exit];
+            let raw = blocks.into_iter().flat_map(str::split_whitespace)
+                .flat_map(digits).collect::<Vec<_>>();
+            let mut image = nil();
+            for chunk in raw.rchunks(16) {
+                let prefix = chunk.iter().rev().fold(image, |xs, &x| cons(x, xs));
+                image = book.define(None, prefix).unwrap();
+            }
+            let err = prove(&mut book, k, image, blocks, read, write).unwrap_err();
+            assert!(err.contains("loop:") && err.contains("Mismatch"), "{err}");
+        }
+    }
 
     #[test]
     fn control_mutations_change_the_k1_successor() {
@@ -383,7 +444,7 @@ mod tests {
         ];
         let (read, write) = bytes::memory(&mut book).unwrap();
         let tree = decision(&mut book, &forms, &handler(), &|book, ins| {
-            let op = instruction(book, ins, &read, &write)?;
+            let op = instruction(book, ins)?.apps([read.clone(),write.clone()]);
             let pc = successor(ins, 61, v(2), None)?;
             Ok(lam(tuple_type(N), lam(mem(), op.apps([pc, v(1), v(0)]))))
         })

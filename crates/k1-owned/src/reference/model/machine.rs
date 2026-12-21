@@ -82,9 +82,12 @@ fn cmp(r: &mut File, a: Expr, b: Expr) {
 
 // Only live flags are modeled. A store appends to the transaction log.
 // No instruction in the grammar reads memory after a store in its block.
-fn transition(ins: &str, mut r: File) -> Check<File> {
+fn transition(ins: &str, r: File) -> Check<File> {
+    execute(ins, r, |addr| v(1).app(addr))
+}
+
+fn execute(ins: &str, mut r: File, load: impl Fn(Expr) -> Expr) -> Check<File> {
     let [ax, cx, dx, si, di, r8, r9, r10, nc, zf, ..] = r.clone();
-    let load = |addr| v(1).app(addr);
     match ins {
         "488b0f" => r[CX] = load(di),
         "488b17" => r[DX] = load(di),

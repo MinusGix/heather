@@ -63,13 +63,13 @@ relocations, cold trap and symbol table too. Replaying a wire alone checks
 its declarations. It cannot authenticate an object or choose the intended
 theorem. The certificate carries no signature or assertion of provenance.
 
-## IH proof boundary
+## RIP proof boundary
 
-All 16 exports have an axiom-free K1 proof of fetch at every instruction
-boundary and of the empty-input call from RIP 0 to RET. **Only `sum` has
-an end-to-end RIP proof for arbitrary lengths.** The CLI reports
-`coverage=rip-driven` there and `coverage=decoded-loop-block` on the other
-15. Rebuild older certificates in a fresh location.
+All 16 exports have axiom-free K1 proofs of fetch at every instruction
+boundary and exact reachability from RIP 0 through RET for arbitrary
+lengths. The CLI at `efb766540` labels only sum as `rip-driven` and
+still prints `decoded-loop-block` for the other 15. Rebuild old
+certificates in a fresh location.
 
 ### RIP execution
 
@@ -111,6 +111,26 @@ decrements RSI, adds the corresponding little-endian word, passes the
 assumed no-carry guard, tests RSI and takes JNE back to 48 or falls
 through to RET at 67. The final state after 13 + 5n steps has unchanged
 byte memory and RAX equal to root 4 applied to the collected list and seed.
+
+For the other 15 kernels, `machine/rip/loops.rs` proves an exact final
+CPU and elapsed step count against a fold of straight-line data effects.
+The fold has no instruction fetch or PC input. Its base case includes
+the final trip and the return instructions. Each induction step executes
+one trip, including its branch, then applies the induction hypothesis.
+The invariant generalizes over all registers, the current byte memory
+and elapsed time. The proof checks the read and write operations as
+parameters before instantiating them with the little-endian definitions.
+The final application supplies a checked equality for every fetch offset,
+including the offsets skipped by the successful path.
+
+`machine/rip/counter.rs` proves that advancing the cursor by the stride
+reduces the remaining distance by one trip. It derives the comparison
+flag for both operand orders. Byte pointers advance by eight and element
+indices by one. In the searches, the first instruction of the loop is
+the data test or load. A case split on the resulting ZF either returns
+immediately or advances and tests for exhaustion. Reverse splits on
+the actual shifted length, so the singleton takes its own RET and each
+swap commits both stores in machine order.
 
 ### Decoded blocks and scheduled inductions retained from IB
 
@@ -194,11 +214,12 @@ byte memory and RAX equal to root 4 applied to the collected list and seed.
   is outside hot `.text`. Relocated conditional guards assume successful
   fallthrough. SHR by 60, SETB/MOVZX and carry after address addition
   use successful extent and no-wrap assumptions.
-* For nonempty inputs other than sum, the block inductions still use a
-  structural driver. Local RIP equalities do not yet prove iteration
-  counts, search exit behavior, the singleton reverse path or agreement
-  between the RIP execution and those inductions. A full System V hardware
-  or relocation theorem is outside even the sum result.
+* Sum directly identifies the RIP result with root 4. The other 15
+  RIP theorems identify the final registers and evolving memory with
+  the machine transaction fold. The existing root 4 and snapshot
+  theorems remain separate. Connecting the two specifications still
+  requires a proof of agreement, including preservation of future
+  reads across disjoint stores.
 * The caller supplies valid 64-bit scalar values, bytes in 0 through
   255, equal paired lengths and aligned accessible spans. A nonempty
   span needs a non-null base, `len <= PTRDIFF_MAX / 8`, and a
@@ -219,11 +240,53 @@ byte memory and RAX equal to root 4 applied to the collected list and seed.
   as the ISA's little-endian words. Sum requires seed plus total to fit
   u64. The suffix-bound proof justifies the mathematical bound while
   the model assumes the corresponding carry trap is untaken.
-* Next, connect nonempty search and map loop invariants to the step-count
-  predicate and prove the snapshot property for disjoint accesses on
-  the evolving heap.
 
-## IH measurements
+## JX measurements
+
+From the workspace root, run
+
+```sh
+cargo build --release -p heather-k1-cli --bin heather
+cargo run --release -p heather-k1-owned --example replay -- target/release/heather
+```
+
+Each row measures one fresh release CLI process per engine with default
+fuel, including process startup and file I/O. Construction is excluded.
+The owned and CLI tests ran concurrently. The sizes cover the full wire,
+including the source and existing block proofs. All 32 replays reported
+zero axioms. For positive length n, i is the first zero or mismatch
+index, starting at zero. The second search formula applies on exhaustion.
+The counts expand the checked recurrences and include RET.
+
+| Kernel | Steps for n > 0 | Nodes | Bytes | K1 ms | Arena ms |
+|---|---|---:|---:|---:|---:|
+| sum | 13 + 5n | 3364 | 35244 | 869.729361 | 126.576613 |
+| count_zero | 16 + 5n | 4128 | 42608 | 740.340236 | 190.183700 |
+| find_zero | 17 + 5i or 14 + 5n | 4772 | 48704 | 817.652835 | 281.554846 |
+| fill_u64 | 12 + 4n | 3580 | 36588 | 593.083922 | 166.271526 |
+| add_inplace | 12 + 4n | 3613 | 36993 | 731.537399 | 262.356320 |
+| copy_slice | 28 + 5n | 5545 | 56869 | 2816.617123 | 836.796589 |
+| reverse_inplace | 17 + 8⌊n/2⌋ | 5344 | 56384 | 2048.233628 | 390.284181 |
+| axpy_inplace | 29 + 6n | 5881 | 60513 | 2842.534366 | 986.320674 |
+| clamp_inplace | 13 + 9n | 4575 | 47159 | 1791.545949 | 377.996179 |
+| scale_inplace | 13 + 6n | 4074 | 41958 | 883.427435 | 239.645955 |
+| square_inplace | 13 + 6n | 4054 | 41750 | 1238.689012 | 301.041886 |
+| zero_u64 | 13 + 4n | 3680 | 37644 | 625.023929 | 171.152070 |
+| cap_inplace | 13 + 7n | 4250 | 43834 | 1367.535389 | 316.522540 |
+| floor_inplace | 13 + 7n | 4250 | 43834 | 1224.528549 | 300.786189 |
+| dot_product | 31 + 6n | 6110 | 63106 | 3010.607357 | 895.739418 |
+| memcmp_u64 | 28 + 6i or 25 + 6n | 6305 | 64677 | 2394.890703 | 935.579532 |
+| Total | | 73525 | 757865 | 23995.977193 | 6778.808218 |
+
+All 1,618 bytes matched the hot sections of the independent hand-written
+C in `examples/bench.rs` with GCC 14.2.0 and the pinned flags. Every
+object had empty `nm -u`. The image equality rejected a one-bit flip
+at every byte position. Two induction tests bypass the pin and change
+the increment register or retarget a JNE to another valid boundary.
+Both fail in K1 even when the proposed fetch equalities use the altered
+program.
+
+## Historical IH measurements
 
 AMD EPYC 9V74, Debian GCC 14.2.0-19 and rustc 1.100.1 on a shared
 host with tests and native benchmarks running concurrently. These are

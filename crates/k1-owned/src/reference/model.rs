@@ -613,6 +613,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_hot_byte_is_pinned_including_loop_operands_and_displacements() {
+        let mut rejected = 0;
+        for k in crate::ALL {
+            let (_, _, prefix) = source(k);
+            let (entry, body, exit) = encoding(k);
+            let mut bytes = [entry, body, exit].into_iter()
+                .flat_map(str::split_whitespace)
+                .flat_map(|s| (0..s.len()).step_by(2)
+                    .map(move |i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()))
+                .collect::<Vec<_>>();
+            for i in 0..bytes.len() {
+                bytes[i] ^= 1;
+                let err = prove(k, &prefix, &bytes).unwrap_err();
+                assert!(err.contains("unsupported .text"), "{k:?} byte {i}: {err}");
+                bytes[i] ^= 1;
+                rejected += 1;
+            }
+        }
+        eprintln!("rejected {rejected} single-byte mutations");
+    }
+
+    #[test]
     fn encoding_rule_rejects_modified_opcodes_and_control_flow() {
         let (_, _, source) = source(Kernel::FillU64);
         let (_, cert) = Kernel::FillU64.compile().unwrap();
