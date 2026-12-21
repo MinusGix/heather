@@ -59,7 +59,7 @@ pub(super) fn run(name: &str, n: usize) -> Point {
             "cdcl",
             "cdcl_bool",
         ],
-        "live.cutsat" => &["support", "arithmetic", "cutsat_cert", "cutsat_solver"],
+        "live.cutsat" => &["support", "arithmetic", "ring", "cutsat_cert", "cutsat_solver"],
         "live.search" => &["support", "reflect_kit", "requests", "proof_context"],
         "live.snapshot" => &[],
         _ => unreachable!(),
