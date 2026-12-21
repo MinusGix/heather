@@ -50,7 +50,7 @@ macro_rules! engine {
     };
 }
 const CUT: &[&str] = &[
-    engine!("support"), engine!("arithmetic"), engine!("cutsat_cert"),
+    engine!("support"), engine!("arithmetic"), engine!("ring"), engine!("cutsat_cert"),
     engine!("cutsat_solver"), engine!("cutsat_diag"),
     heather_k1_tactics::live::CUTSAT_CONSTANT_EQ,
     "fn database -> NatMap<CAtom> {
