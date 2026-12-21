@@ -143,22 +143,21 @@ that each native operation matches its definition, and its documentation says a
 wrong one admits a proof of falsehood. We can do better, because the kernel can
 check the match when an operation is registered:
 
-- **Operations with simple recursion** (`+`, `-`, `*`, `^`, `min`, `max`,
-  compare). The kernel checks the defining equations on *variables*, such as
-  `add(m, 0) ≡ m` and `add(m, Succ(n)) ≡ Succ(add(m, n))`. Those equations fix
-  the answer at every literal. Agda checks its built-in naturals this way.
-- **The rest** (`/`, `%`, the bitwise operations, shifts, `log2`). Registration
-  takes a Heather theorem that pins down the result, for example
-  `n == q * d + r` with `r < d`. The definition must be closed and use no axioms.
-  It then computes to some numeral, and the theorem says which.
+- **The kernel checks each operation's defining equations on *variables***, such as
+  `mul(0, n) ≡ 0` and `mul(Succ(m), n) ≡ n + mul(m, n)`. Those equations fix the
+  answer at every literal, using only rules K1 already has. Agda checks its built-in
+  naturals this way.
+- **Division, halving and the word operations work the same way.** An earlier draft
+  of this section needed a theorem for them, plus an unproved claim that closed
+  numbers compute to literals. Neither is needed.
 
-What remains trusted is the Rust big-integer code, plus the claim that closed
-axiom-free numbers compute to numerals. That second claim is **argued here and
-not proved for K1**, so it belongs in the K1 metatheory work.
+What remains trusted is the Rust code for the evaluator and the arithmetic. The
+[fast kernel design](../kernel/k1-fast-kernel-design.md) has the full list, the
+evaluator, measurements and the order of work. It replaces the details in §3.5.
 
 An operation fires only on literals and otherwise falls back to ordinary
-reduction. It must keep the existing rule that `mul(expensive, 0)` never
-evaluates `expensive` ([contract](../kernel/k1-reduction-contract.md)).
+reduction. It must keep the existing rule that an argument the definition
+ignores is never evaluated, as in `mul(0, expensive)` ([contract](../kernel/k1-reduction-contract.md)).
 
 ### 3.4 Where it lives
 
@@ -206,7 +205,7 @@ combination of leading bits, fixes the operation at every width. Sample equation
 for `add_bits`, `sub_bits`, `bxor`, `band`, `toNat` and `ofNat` check by `Refl()`
 in K1 today, and a wrong one for `add_bits` is refused. Multiplication, comparison
 and equality are defined through `toNat`, so they get their speed from the number
-operations. Shifts recurse on the count and still need a rule.
+operations. Shifts recurse on the count, and their equations check too.
 
 Rattle's model stores a word as a number below `2^n`. The port maps its word
 operations to `BitVec`'s and proves each of them has the same meaning.

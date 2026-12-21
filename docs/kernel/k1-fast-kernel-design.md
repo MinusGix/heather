@@ -1,0 +1,343 @@
+# The fast kernel: same rules, much faster
+
+Status: **design for review, 2026-12-21**. Nothing here is built. It describes changes
+to `crates/k1-arena` at `a1815456e`.
+
+## 1. The design in brief
+
+The fast kernel should be able to run Rattle's x86 model and check a compiler. Today
+it can't work out `31 mod 256`, or add 1 and 1 as 64-bit words. Four changes fix
+that. **They add no rules.** Built correctly, they let you prove nothing new:
+
+1. **Evaluate lazily and share results.** Work out each argument at most once, and
+   only if it's needed.
+2. **Real numbers.** Store numbers of any size directly, and do arithmetic on them
+   directly.
+3. **Packed words.** Hold a known `BitVec` as bits while computing. `BitVec` itself
+   doesn't change.
+4. **Compare before unfolding.** For `f(a) == f(b)`, try `a == b` first.
+
+There are no solvers in the kernel, and it never guesses what a definition does. Each
+fast operation is tied to a Heather definition by equations that the kernel checks
+with its ordinary rules (§4).
+
+The elaborator needs the same speed. It has its own evaluator, which fails on the
+same sums before the kernel sees them (§8).
+
+## 2. What I measured
+
+I wrote a throwaway evaluator (140 dense lines, outside the repository) that runs
+sums with no unknowns, using the library's own definitions as the checker exports
+them. It adds the changes one at a time.
+
+| Computation | Kernel today | + lazy sharing | + numbers | + packed words |
+| --- | --- | --- | --- | --- |
+| `mod(31, 256)` | out of fuel | 0.6 ms | 0.01 ms | 0.01 ms |
+| `mod(255, 256)` | out of fuel | 25 ms | 0.01 ms | 0.01 ms |
+| `pow(2, 20)` | out of fuel | 1.4 s | under 0.01 ms | under 0.01 ms |
+| `pow(2, 64)` | the literal is refused | gave up | under 0.01 ms | under 0.01 ms |
+| 24 doublings of 0 | about 14 s with extra fuel | 0.02 ms | 0.03 ms | 0.02 ms |
+| 8-bit 200 to word and back | fails | 1.5 ms | 0.05 ms | under 0.01 ms |
+| 64-bit add | depth limit | crashed | 0.8 ms | under 0.01 ms |
+| 64-bit shift left by 13 | depth limit | crashed | 35 ms | under 0.01 ms |
+| 100 rounds of shift, xor, add on 64 bits | not tried | crashed | 1.6 s | 0.4 ms |
+| 1,000 rounds of the same | not tried | crashed | gave up | 4.8 ms |
+
+What this says:
+
+- **All three evaluation changes matter.** Laziness fixes repeated work, numbers fix
+  arithmetic, and packed words make long runs of machine code practical.
+- **Finished numbers must be written back** into the shared result. Without that,
+  turning a 64-bit number into a word and back never finished, even with fast
+  arithmetic.
+- **Deep evaluation needs its own stack on the heap.** The crashes above are my
+  prototype running out of the Rust stack.
+
+The prototype checks no types, has no real fuel accounting and stops at 128 bits.
+Treat its times as evidence about the approach, not as a forecast. The 64-bit
+arithmetic, both mixing runs and a large remainder matched answers computed
+separately in Python.
+
+## 3. Numbers
+
+**In terms.** A literal can have any size. Values below 2^64 stay inside the 24-byte
+node as now. Larger ones go in a side table. Each number has exactly one spelling, so
+comparing literals stays a direct comparison.
+
+**While evaluating.** A number is a pair: *how many successors*, and *what's left*.
+
+| Term | Held as |
+| --- | --- |
+| `5` | 5, nothing left |
+| `Succ(Succ(x))` | 2, then `x` |
+| `4096 + x` | 4096, then `x` |
+
+This replaces wrapped successors. Comparing `4096 + x` with `Succ(4095 + x)` becomes
+one subtraction instead of 4,096 steps. It also works when `x` is unknown, and it
+doesn't look at `x`.
+
+`+` needs no registration. Library addition unfolds to a recursion whose step only
+adds a successor. The evaluator recognizes that exact step, as it already recognizes
+the paired countdown in
+[`reduce.rs`](../../crates/k1-arena/src/reduce.rs), and takes all the steps at once.
+
+**The big-number code.** Heather's kernels use no outside libraries, and I'd keep it
+that way. We need add, subtract, multiply, divide, compare and shift. For division,
+the kernel checks each answer by multiplying back (`q * d + r == n` and `r < d`), so
+a bug in the division code can't cause a wrong result.
+
+## 4. Fast operations
+
+### How one is justified
+
+Take `mul`. The library defines it by recursion. The kernel has native
+multiplication, and is told "this constant is `mul`". Before accepting that, it checks
+these equations with its ordinary rules, where `m` and `n` are **unknowns**:
+
+```
+mul(0, n)        ==  0
+mul(Succ(m), n)  ==  n + mul(m, n)
+```
+
+If both hold, then `mul(300, 300) == 90000` already follows from the rules. Use the
+second equation 300 times, then the first. The native version skips those steps.
+
+This needs no new assumption about the logic. An equation on unknowns is an equality
+between two functions, and applying equal functions to equal arguments is already a
+rule. So the shortcut stands for a derivation that exists, just a very long one.
+
+**This is stronger than my earlier plan.** That plan had division justified by a
+theorem, plus an unproved claim that closed numbers always compute to literals.
+Division can use equations too, so the claim is no longer needed.
+
+### The first list
+
+| Operation | Equations | Library definition |
+| --- | --- | --- |
+| multiply | 2 | `mul` |
+| subtract (stops at 0) | 3 | `sub` |
+| less or equal | 3 | `leb` |
+| equal | 4 | `same` |
+| power | 2 | `pow` |
+| divide with remainder | 3, and one for its step | `divmod` |
+| halve with remainder | 2, and two for its step | `BitVec::digit` |
+
+`div`, `mod`, `min`, `max` and `half` are defined from these, so they become fast
+without entries of their own. Bitwise operations on plain numbers aren't listed,
+because the port maps Rattle's word operations to `BitVec`.
+
+### Rules for the kernel
+
+- **The list is fixed in the kernel.** A library picks which constant plays each role.
+  It can't add a new role.
+- **Each entry is checked using only entries accepted before it.** An operation never
+  helps to justify itself.
+- **It fires only on known numbers.** Otherwise ordinary reduction continues.
+  Subtract and the two comparisons can also cancel successors that both sides share.
+- **It never evaluates an argument the definition would ignore.** `mul(0, slow)` is 0
+  without touching `slow`, as the
+  [reduction contract](k1-reduction-contract.md) requires.
+- **Registered constants take no universe parameters.**
+
+In the library, an attribute marks the definition:
+
+```heather
+#[kernel(mul)]
+fn mul(a, b: Nat) -> Nat { ... }
+```
+
+The proof file records which constant has which role. Whoever wrote the file isn't
+trusted: replaying it checks the equations again.
+
+### Why this isn't the old kernel's mistake
+
+The old kernel ran a definition on special unknowns and classified whatever came out.
+Two of those probes collided, and it accepted a proof of `False`. Here the kernel is
+told which operation is meant, and it checks fixed equations through the same path as
+any theorem. There is no probing code.
+
+## 5. Machine words
+
+`BitVec(n)` and all its proofs stay as they are. **Packing exists only while
+evaluating:**
+
+- A word whose bits are all known is held as a width and a number.
+- If something matches on it, it opens one bit at a time as `BCons`.
+- When the kernel has to write one down as a term, it writes `BitVec::ofNat(value)`.
+  Files and the small kernel never see a packed word.
+
+Operations are checked as in §4, using equations on the first bit:
+
+| Operation | Checked on |
+| --- | --- |
+| `ofNat`, `toNat` | one bit and the rest |
+| `add_bits`, `sub_bits` | one bit, the carry or borrow, and the rest |
+| and, or, xor, not | one bit and the rest |
+| shift by one | "the low `k` bits of `x`", itself checked bit by bit |
+| shift by a count | repeated shift by one |
+
+Multiplication and comparison already go through `toNat`, so they need no entries.
+Shifts were the open question in the
+[Rattle document](../native/rattle-x86-model-design.md). They work.
+
+A word that is unknown is never opened, even if its width is known. The rules don't
+allow it: `BCons(head(x), tail(x)) == x` is a theorem, not something that holds by
+computation.
+
+## 6. The evaluator
+
+Today a function call copies the body with the argument written into it. The new
+evaluator keeps the body as it is and carries a list of what each variable stands for.
+
+| Part | What it does |
+| --- | --- |
+| **Value** | A result whose outermost shape is known: function, constructor, pair, number, word, type, or something stuck on an unknown |
+| **Delayed argument** | A term and its variable list. Evaluated on first use, then replaced by its value |
+| **Stack** | Kept on the heap, with a limit, so deep evaluation gives an error instead of a crash |
+| **Writing back** | Turns a value into a term, only when a term is needed |
+
+Terms stay in the arena exactly as now. Values belong to checking one declaration and
+are dropped afterwards.
+
+The type checker then works on values too. Types become values, and going under a
+binder adds an unknown. When two stuck terms are compared, the type of each argument
+comes from the type of the head, so the kernel no longer infers it again.
+
+## 7. Comparing terms
+
+Order of attempts for two terms of a known type:
+
+1. Same term: equal.
+2. Proof-like types (`Unit`, `Empty`, `SEq`, `SEmpty`, `Squash`): equal, with no
+   evaluation. As now.
+3. Functions, pairs and structures: compare by applying or projecting. As now.
+4. **New:** the same definition on both sides: compare the arguments. If they match,
+   stop. If not, unfold both and continue.
+5. Otherwise, compare the outermost shapes.
+
+Step 4 only adds a quick way to say yes. A "no" there never rejects anything.
+
+It matters for proofs about programs, where both sides mention the same large
+function. Today `mul(200, x) == mul(100 + 100, x)` fails with a depth error, because
+the kernel unfolds both sides 200 times.
+
+The risk is wasted work: failing on the arguments and then unfolding, at every level.
+The kernel will remember failed comparisons within a declaration and count the work
+as fuel.
+
+## 8. The elaborator
+
+`elab-v2-arena` has its own evaluator in
+[`conversion.rs`](../../crates/elab-v2-arena/src/conversion.rs), written the same way
+as the kernel's old one. A function returning `BitVec(mod(31, 256))` fails there with
+"fuel", and one returning `BitVec(mod(255, 256))` with "depth". So a faster kernel
+alone wouldn't be enough.
+
+1. **First,** when the elaborator meets a finished term (no holes and no unknowns)
+   headed by a registered operation, it asks the kernel's evaluator for the answer.
+2. **Later,** it runs on the same evaluator, treating holes as unknowns, and its own
+   copy is deleted.
+
+The elaborator isn't trusted, so neither step affects what you have to believe.
+
+## 9. Fuel, memory and errors
+
+- **Fuel counts work actually done.** Reusing a result costs 1. Today it costs as much
+  as the first time, which is why `mod(63, 256)` can use up 10^18 fuel in almost no
+  time.
+- **Big numbers pay by size, before computing.** `pow(2, 2^40)` is refused up front
+  rather than filling memory. There is a fixed maximum size as well.
+- **Delayed arguments count towards a memory limit.**
+- **Running out is reported as running out,** with the declaration's name and which
+  limit it hit. It never says "rejected".
+
+**This drops a guarantee.** Some tests require both kernels to run out of fuel at
+exactly the same point. They'd be replaced by tests that both give the same *answer*
+whenever both finish.
+
+## 10. Checking with the small kernel
+
+`k1` gets no fast arithmetic. It needs one change: reading numbers above 2^64 and
+taking 1 away from them. Otherwise it couldn't even open a file that mentions 2^64.
+
+Some proofs will then be too slow for it. `heather replay` should handle that openly:
+
+- If a declaration runs out of fuel, record it as **not independently checked** and
+  carry on, instead of stopping.
+- End with the full list, including everything that depends on those declarations.
+- Exit with a failure unless the caller asked for a partial check.
+
+So you always know which results rest on the fast kernel alone.
+
+## 11. Order of work
+
+Each step lands separately, and the library must still check after each one.
+
+| Step | Done when |
+| --- | --- |
+| 1. Report limits honestly, and make `replay` continue and list what it couldn't check | an out-of-fuel proof no longer says "rejected" |
+| 2. New evaluator, **beside** the old one | both agree on every declaration in the library |
+| 3. Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
+| 4. Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
+| 5. The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
+| 6. Compare arguments before unfolding | `mul(200, x) == mul(100 + 100, x)` passes |
+| 7. Packed words | 1,000 mixing rounds check in the real kernel |
+
+Steps 5 and 6 can run alongside 4. Porting Rattle's *definitions* can start any time.
+Running them needs step 4, and long runs need step 7.
+
+**Tests that must exist before a step lands:**
+
+- Each fast operation compared with ordinary reduction on small inputs, and with a
+  separate big-number library on random large ones, especially around 2^64.
+- Attempts to register the wrong thing, all refused: `add` as `mul`, swapped `True`
+  and `False`, a definition wrong at only one number, an operation justified by itself.
+- False claims about big numbers, all refused.
+- Ignored arguments that would never finish, still ignored.
+- The full library through both kernels.
+
+## 12. What this adds to what you trust
+
+| Part | Why you'd believe it |
+| --- | --- |
+| New evaluator | compared with the old one on the whole library, then with `k1` |
+| Big-number code | small, tested against another library; division checks itself |
+| Native operations | equations checked by the kernel |
+| Opening and packing words | equations checked by the kernel, plus tests |
+
+The fast kernel is 3,064 lines today. I'd set a **ceiling of 5,000** and stop to
+rethink if we pass it. The old kernel's shortcuts alone were about 5,600.
+
+The argument in §4 can be proved in Lean: any function that satisfies the equations
+gives the native answer on every literal. The rules it uses are already in
+[`lean/k1`](../../lean/k1/README.md). That proof wouldn't cover the Rust code, but it
+would settle the design.
+
+When steps 3, 4 and 7 land, each updates the table in
+[the trust base](../trust-base.md).
+
+## 13. To decide
+
+1. **Give up identical fuel counts between the two kernels?** I recommend yes. It
+   can't be kept while also counting real work.
+2. **Let `k1` read numbers above 2^64, without arithmetic?** I recommend yes. The
+   alternative is that it can't open those files at all.
+3. **Replace the evaluator rather than keep both?** I recommend yes. The old one stays
+   only until the comparison in step 2 passes. Two for good would mean two things to
+   trust.
+
+## 14. What I checked
+
+- 45 defining equations for the numbers and words above, by `Refl()`: all accepted by
+  today's kernel. They cover every operation in §4 and §5, including division, halving
+  and shifts.
+- 9 equations that shouldn't hold by computation: all refused. Some are false, and
+  some are true theorems that need a proof.
+- One equation written as an equality of functions, the form used in §4: accepted, and
+  a wrong version refused (one of the 9).
+- The failures quoted in §7 and §8: run on today's build.
+- The rules used in §4 are all in the Lean version of K1. I read them there, and did
+  not write the proof.
+
+Not tested: the new evaluator on terms with unknowns, comparison, type checking,
+memory use, and the effect on `std` checking time. Step 2 exists to find that out.
