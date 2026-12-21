@@ -16,6 +16,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/data");
 fn target<'a>(file: &str, name: &'a str) -> Option<&'a str> {
     match file {
         "list" => match name {
+            "List" => Some("List"),
             "ListElim" => Some("ListElim"),
             "List::list_elim" => Some("list_elim"),
             "List::list_elim_nil" => Some("list_elim_nil"),
@@ -574,6 +575,8 @@ fn target<'a>(file: &str, name: &'a str) -> Option<&'a str> {
             "probe_scan_spec" => Some("probe_scan_spec"),
             "absent_of_empty_stop" => Some("absent_of_empty_stop"),
             "absent_of_full_probe" => Some("absent_of_full_probe"),
+            "probe_advance_next" => Some("probe_advance_next"),
+            "swiss_find_slot_run_spec" => Some("swiss_find_slot_run_spec"),
             "swiss_find_slot_spec" => Some("swiss_find_slot_spec"),
             "swiss_has_spec" => Some("swiss_has_spec"),
             "swiss_get_or_hit" => Some("swiss_get_or_hit"),
@@ -583,6 +586,7 @@ fn target<'a>(file: &str, name: &'a str) -> Option<&'a str> {
             "pick_next_res" => Some("pick_next_res"),
             "next_res_valid" => Some("next_res_valid"),
             "full_probe_has_empty" => Some("full_probe_has_empty"),
+            "swiss_probe_insert_run_spec" => Some("swiss_probe_insert_run_spec"),
             "swiss_probe_insert_spec" => Some("swiss_probe_insert_spec"),
             "swiss_has_iff_of_maps_iff" => Some("swiss_has_iff_of_maps_iff"),
             "InsertResultSpec" => Some("InsertResultSpec"),
@@ -602,14 +606,19 @@ fn target<'a>(file: &str, name: &'a str) -> Option<&'a str> {
             "group_empty_before_write" => Some("group_empty_before_write"),
             "commit_next_len" => Some("commit_next_len"),
             "commit_next_emp" => Some("commit_next_emp"),
+            "swiss_update_valid" => Some("swiss_update_valid"),
+            "swiss_insert_fresh_valid" => Some("swiss_insert_fresh_valid"),
             "CommitInsertSpec" => Some("CommitInsertSpec"),
             "FreshCommit" => Some("FreshCommit"),
             "FreshCommit::remaining" => Some("remaining"),
             "fresh_commit" => Some("fresh_commit"),
+            "swiss_commit_insert_spec" => Some("swiss_commit_insert_spec"),
             "remove_next_len" => Some("remove_next_len"),
             "remove_next_emp" => Some("remove_next_emp"),
             "RemoveResultSpec" => Some("RemoveResultSpec"),
             "RemoveResultSpec::has_other" => Some("remove_has_other"),
+            "swiss_remove_present_valid" => Some("swiss_remove_present_valid"),
+            "swiss_remove_spec" => Some("swiss_remove_spec"),
             "AllEmptyCtrl" => Some("AllEmptyCtrl"),
             "all_empty_counts" => Some("all_empty_counts"),
             "swiss_all_empty_valid" => Some("swiss_all_empty_valid"),
@@ -788,13 +797,20 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
     let proofs = declarations.values().filter(|&&k| k == "theorem").count();
     let loc = file.text.lines().count();
     let count = declarations.len();
+    // The shared inductive must precede support, which uses its constructors.
+    // Partition list's legacy headers between the two modules exactly once.
+    let core = file.name == "list_core";
+    if core {
+        assert_eq!(declarations, BTreeMap::from([("List", "data")]));
+    }
+    let owner = if core { "list" } else { file.name.as_str() };
     if matches!(file.name.as_str(), "support" | "entry") {
         eprintln!("{} {loc} LOC {count} decls {proofs} thms", file.name);
         return 0;
     }
     let path = Path::new(ROOT)
         .join("../../../../lib/std/data")
-        .join(format!("{}.hthr", file.name));
+        .join(format!("{owner}.hthr"));
     let legacy = fs::read_to_string(path).unwrap();
     if file.name == "data" {
         // The facade contains only selective exports. Count matching module
@@ -850,7 +866,10 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
             .next()
             .unwrap()
             .trim_end_matches(':');
-        let Some(port) = target(&file.name, name) else {
+        if owner == "list" && core != (name == "List") {
+            continue;
+        }
+        let Some(port) = target(owner, name) else {
             gaps.push(i + 1);
             continue;
         };
@@ -862,12 +881,7 @@ fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
         );
         mapped += 1;
     }
-    let expected: &[usize] = match file.name.as_str() {
-        "list" => &[11],
-        "swiss_table" => &[953, 988, 1213, 1425, 1437, 1545, 1609, 1660],
-        _ => &[],
-    };
-    assert_eq!(gaps, expected, "unmapped headers in {}", file.name);
+    assert!(gaps.is_empty(), "unmapped headers in {}: {gaps:?}", file.name);
     eprintln!(
         "{} {} -> {loc} LOC {count} decls {proofs} thms {mapped} mapped",
         file.name,
@@ -891,7 +905,7 @@ fn project(bench: bool) {
             file.name,
             ast.errors.first()
         );
-        for bad in ["sorry", "defer"] {
+        for bad in ["sorry", "defer", "unsafe"] {
             assert!(!file.text.contains(bad));
         }
         ast.roots.drain(..file.imports.len());
@@ -905,7 +919,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(mapped, 763);
+    assert_eq!(mapped, 772);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
@@ -969,6 +983,8 @@ const WORKLOADS: &[(&str, bool)] = &[
     ("packed_boundary", true),
     ("table_scan_hit", true),
     ("table_scan_miss", true),
+    ("table_walk", true),
+    ("table_physical", true),
 ];
 
 fn workloads(module: &arena::Module, env: &heather_k1::Env, bench: bool) {

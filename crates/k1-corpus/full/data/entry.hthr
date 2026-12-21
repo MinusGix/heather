@@ -100,3 +100,23 @@ fn table_scan_hit() -> Bool {
 fn table_scan_miss() -> Bool {
     same(swiss_scan_group(Nil, 0, empty_word(), 2, 5, 8), 8)
 }
+
+fn table_walk() -> Bool { same(triangular_group(4, 3, 3), 1) }
+theorem single_group(g: Nat, h: g < 1): 0 == g { by omega }
+fn single_probe() -> Probe(0) {
+    MkProbe(|k: Nat| 2, |k, i: Nat| 0, |k, i: Nat| small_zero(0),
+        |k, g: Nat, h: g < 1| MkExists(0, MkPair(small_zero(0), single_group(g, h))))
+}
+theorem small_tag(): 2 < 128 { by omega }
+theorem single_laws(): ProbeLaws(0, single_probe()) {
+    MkProbeLaws(|k: Nat| small_tag(), |k, i, j: Nat, h: i < 1, q: j < 1, eq: 0 == 0|
+        chain(backward(single_group(i, h)), single_group(j, q)))
+}
+fn table_physical() -> Bool {
+    let c = Cons(empty_word(), Nil);
+    let s = replicate(8, MkSwissEntry(0, 0));
+    let p = single_probe();
+    let r = swiss_probe_insert(0, p, c, s, 4, Refl());
+    let w = swiss_commit_insert(0, p, c, s, r, 8, 4, 9);
+    both(same(w.code, 2), both(same(ctrl_byte_at(w.ctrl, 0, 0), 2), same(swiss_slot_at(w.slots, 0).val, 9)))
+}
