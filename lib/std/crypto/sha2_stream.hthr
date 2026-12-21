@@ -348,14 +348,16 @@ namespace Sha2 {
     fn spelling(k: Nat, w: BitVec(byte_width(k))) -> List<BitVec(8)> {
         vector_entries(k, BitVec::bytes_be(k, w))
     }
-    theorem byte_step(x, y, a, b, c: Nat, e: x == y, h: a == b):
-        mul(x, b) + c == c + mul(a, y) {
-        nchain(add_comm(mul(x, b), c), nunder(add(c), nchain(mul_comm(x, b), cong_args(mul, nflip(h), e))))
+    // Keep doubled folded at the call site. Converting mul(bv_limit(8), y)
+    // there can unfold 256 additions in the uncached checker.
+    theorem byte_step(x, y, width, radix, c: Nat, e: x == y, h: bv_limit(width) == radix):
+        mul(x, radix) + c == c + doubled(y, width) {
+        nchain(add_comm(mul(x, radix), c), nunder(add(c), nchain(mul_comm(x, radix), cong_args(mul, nflip(h), e))))
     }
     theorem be_step(xs: List<BitVec(8)>, b: BitVec(8), y: Nat, h: be_value(xs) == y):
         be_value(append(xs, [b])) == BitVec::toNat(b) + doubled(y, 8) {
         nchain(foldl_append(xs, [b], |acc: Nat, d: BitVec(8)| mul(acc, 256) + BitVec::toNat(d), 0),
-            byte_step(be_value(xs), y, bv_limit(8), 256, BitVec::toNat(b), h, byte_factor()))
+            byte_step(be_value(xs), y, 8, 256, BitVec::toNat(b), h, byte_factor()))
     }
     theorem split_value(n: Nat, lo: BitVec(8), hi: BitVec(n), w: BitVec(8 + n), h: BitVec::concat(lo, hi) == w):
         BitVec::toNat(lo) + doubled(BitVec::toNat(hi), 8) == BitVec::toNat(w) {
