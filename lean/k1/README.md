@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,115 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,140 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -124,11 +124,14 @@ targets. KK classifies failed J tests at identity point types and
 checks the cost of a rebuilt beta spine after all applications and
 projections. KO permits typed replacements through J and ordinary
 applications, including for mismatched annotations, and counts uses
-through all binders. Reconstruction can still stop at a frontier.
+through all binders. KQ follows open and erased computations through
+the remaining projections. A failed second projection must expose a
+pair, and a fresh function step must lead to a lambda. Reconstruction
+can still stop at a frontier.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,115 public theorems are checked without admitted proofs or project axioms.
+All 1,140 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -136,11 +139,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 997 | 235 | 13 | 134 | 89 | 453 | 19 |
+| `propext`, `Quot.sound` | 1,022 | 235 | 13 | 134 | 89 | 478 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,115 | 296 | 26 | 135 | 90 | 460 | 23 |
+| Total | 1,140 | 296 | 26 | 135 | 90 | 485 | 23 |
 
-The KO audit adds 24 public GpdRaw theorems. `LiftCost.var` and
+The KQ audit adds 25 public GpdRaw theorems, each using exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 11,238 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found zero unexpected or
+project axioms. None of the 1,029 public theorems or 7,944 declarations
+in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
+Only Sets and Model use choice.
+
+The 1,115-theorem KO audit added 24 public GpdRaw theorems. `LiftCost.var` and
 `natDepth_shift` use only `propext`. The other 22 use exactly `propext`
 and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings and
 zero errors. All 11,166 declarations in 43 modules passed the `sorryAx`
@@ -3445,19 +3456,59 @@ can be unrelated to the body.
   typing the substitution at any type reached by `LoopMap` from either
   fiber, for arbitrary body syntax.
 
-**Remaining KO obligations.** Both `no_last_release_of_forcing_gaps`
+**KQ — Open and erased computations under projections.** For an
+`Obstruction f T`, `Obstruction.splitRun` follows any `Projected f i p`.
+This covers the six non-frontier cases. The two computations in
+`SplitRun i p` use the same stack of first and second projections.
+
+* Open computation must freeze on the loop, possibly before exhausting
+  the stack. `testedReductHead` gives a neutral head at that stop without
+  assuming a typing for the reduct. At a pair the computation continues
+  in the selected field. Erasure must consume the whole stack and reach
+  reflexivity with a path argument.
+* `SplitRun.after` preserves both requirements through ordinary steps.
+  In particular they apply to the actual beta substitution and the
+  mismatched fresh body, regardless of size or typing. `ProbeRun.noShift`
+  excludes every weakening from the shorter context, including after
+  further reduction. `SplitRun.head` rules out every ordinary endpoint
+  except a frozen term or a pair with the required continuation.
+* `SplitRun.snd` forces the non-neutral input to compute to a pair.
+  `PairLoss.endpoint` shows that if the second field fits, the pair
+  cannot retain the original Sigma typing in this gap. The proof moves
+  the fiber test along the two first projections. Only the second field
+  is charged against the budget.
+* `SplitRun.freshLambda` rules out a stuck function in the shorter
+  context. `LambdaLoss.endpoint` follows a fresh step all the way to
+  a lambda. At any typing with the required domain and a tested
+  codomain, a matching annotation forces the body over budget. For
+  either annotation, every affordable tail replay is excluded.
+* `SplitRun.app` allows an open neutral function or a lambda whose
+  instantiated body continues both computations. `ApplicationLoss`
+  excludes affordable beta replays at any typed lambda endpoint and
+  tested argument. `SplitRun.path` forces a release inside the J path
+  and an erased computation through the branch.
+
+The new endpoint exclusions are local to their gap constructors.
+A successful return can lead to the separate reconstruction frontier.
+For example, proving that a computed pair keeps its Sigma typing and
+that its second field fits would remove the second-projection case
+from the remaining premise.
+
+**Remaining KQ obligations.** Both `no_last_release_of_forcing_gaps`
 and `exclude_of_forcing_gaps` still require
 `∀ f T, Obstruction f T → Critical f → ¬ ForcingGap f`.
-The table groups the seven constructors by obligation.
+All seven cases remain open under KO's restrictions and the additional
+conditions below.
 
 | Case | What still needs to be ruled out |
 | --- | --- |
-| Application and second projection | Loss of the neutral sample with a distinct index and no affordable typed return from a tested fiber |
-| J | A separated motive with no affordable return, including KK's three identity crossings and unrelated endpoints at other point types |
-| Fresh function step | A step in the shorter context with a failed return and no affordable witness at the demanded type |
-| Mismatched annotation | A nonvariable body with no affordable tail replay or return at either tested type |
-| Beta | Failure to reconstruct within budget, including loss of typing or excessive growth under substitution |
-| Frontier | A blocked binder match or a matched Pi without an affordable domain witness or application at the required probe |
+| Application | A lost sample with a neutral function or a computed lambda without an affordable replay. The erased function must reach a lambda. |
+| Second projection | A lost sample with a computed pair whose second field is too large or whose original Sigma typing is lost |
+| J | A separated motive with a releasing path and a successful erased branch, including KK's identity crossings |
+| Fresh function step | A computed lambda lacking a suitable typing or affordable return, including mismatched annotations |
+| Mismatched annotation | A body that uses the slot and continues both computations without an affordable tail replay or return |
+| Beta | A substitution that uses the slot and continues both computations despite failed reconstruction or excessive growth |
+| Frontier | A blocked binder match or a matched Pi without an affordable domain witness or application. `Frontier.notPair` excludes a syntactic pair at the stop. |
 
 Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
