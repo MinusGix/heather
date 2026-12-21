@@ -2,6 +2,8 @@
 
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
+#[path = "support/library.rs"]
+mod library;
 
 use heather_elab_v2_arena::Module;
 use heather_k1::Decl;
@@ -28,11 +30,10 @@ fn check_project() {
         );
         ast.roots.drain(..file.imports.len());
         if imports.contains(&file.name) || file.name == "std::data::tier2" {
-            counts.0 += ast.roots.len();
-            for d in &ast.decls {
-                if let Item::Theorem(header, ..) = &d.kind.item {
-                    counts.1 += 1;
-                    proofs.insert(ast[header.name.kind]);
+            library::count(&ast, &mut counts);
+            for (name, item) in library::named_items(&ast) {
+                if matches!(item, Item::Theorem(..)) {
+                    proofs.insert(name);
                 }
             }
         }
@@ -58,6 +59,7 @@ fn check_project() {
     assert_eq!(imports.len(), 62);
     // An unrelated helper must not silently replace a correctness theorem.
     for name in [
+        "XorFilter::no_false_negatives",
         "uf_find_is_root",
         "uf_find_compress_valid",
         "uf_union_parents",
