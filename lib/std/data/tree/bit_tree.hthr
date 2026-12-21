@@ -1,0 +1,84 @@
+import std::data::set::bitset;
+struct BitTree {
+    summary: BitWord(64),
+    leaves: List<BitWord(64)>,
+}
+fn bt_pack(ws: List<BitWord(64)>) -> BitTree {
+    MkBitTree(MkBitWord<64>(|i: Nat| list_any_bit(range(64), bit_at(64, word_at(ws, i)))), ws)
+}
+fn bt_empty -> BitTree {
+    bt_pack(Nil)
+}
+fn bt_contains(t: BitTree, x: Nat) -> Bool {
+    both(in_word(position(x).block, 64), bit_at(64, word_at(t.leaves, position(x).block), position(x).offset))
+}
+fn bt_insert(t: BitTree, x: Nat) -> BitTree {
+    let p := position(x);
+    choose(in_word(p.block, 64), bt_pack(words_or_at(t.leaves, p.block, single_bit(64, p.offset))), t)
+}
+fn bt_remove(t: BitTree, x: Nat) -> BitTree {
+    let p := position(x);
+    bt_pack(words_clear_at(t.leaves, p.block, single_bit(64, p.offset)))
+}
+fn bt_union(s, t: BitTree) -> BitTree {
+    bt_pack(words_union(s.leaves, t.leaves))
+}
+fn bt_inter(s, t: BitTree) -> BitTree {
+    bt_pack(words_inter(s.leaves, t.leaves))
+}
+fn bt_diff(s, t: BitTree) -> BitTree {
+    bt_pack(words_minus(s.leaves, t.leaves))
+}
+fn bt_from_list(xs: List<Nat>) -> BitTree {
+    foldl(xs, bt_insert, bt_empty())
+}
+fn bt_block(t: BitTree, i: Nat) -> List<Nat> {
+    choose(bit_at(64, t.summary, i), map(filter(range(64), bit_at(64, word_at(t.leaves, i))), add(block_start(i))), Nil)
+}
+fn bt_to_list(t: BitTree) -> List<Nat> {
+    foldr(range(64), |i: Nat, xs: List<Nat>| append(bt_block(t, i), xs), Nil<Nat>)
+}
+fn bt_min(t: BitTree) -> Option<Nat> {
+    head(bt_to_list(t))
+}
+fn bt_max(t: BitTree) -> Option<Nat> {
+    last(bt_to_list(t))
+}
+fn bt_count(t: BitTree) -> Nat {
+    len(bt_to_list(t))
+}
+fn bt_next_ge(t: BitTree, x: Nat) -> Option<Nat> {
+    find(bt_to_list(t), leb(x))
+}
+fn bt_prev_le(t: BitTree, x: Nat) -> Option<Nat> {
+    find(rev(bt_to_list(t)), |k: Nat| leb(k, x))
+}
+theorem bt_contains_empty(x: Nat): bt_contains(bt_empty(), x) == False {
+    sym(False, bt_contains(bt_empty(), x), both_false(in_word(position(x).block, 64)))
+}
+theorem bt_at_insert(ws: List<BitWord(64)>, i, j: Nat, h: j < 64): bit_at(64, word_at(words_or_at(ws, i, single_bit(64, j)), i), j) == True {
+    let b := bit_at(64, word_at(ws, i), j);
+    trans(bit_at(64, word_at(words_or_at(ws, i, single_bit(64, j)), i), j), either(b, bit_at(64, single_bit(64, j), j)), True, word_at_or_at_same_bit(ws, i, single_bit(64, j), j), trans(either(b, bit_at(64, single_bit(64, j), j)), either(b, True), True, cong(either(b), bit_at(64, single_bit(64, j), j), True, bit_at_single_bit_same(64, j, h)), bool_or_true_r(b)))
+}
+theorem bt_insert_selected(t, u: BitTree, b: Bool, i, j: Nat, h: b == True, e: bit_at(64, word_at(u.leaves, i), j) == True): both(b, bit_at(64, word_at(choose(b, u, t).leaves, i), j)) == True {
+    trans(both(b, bit_at(64, word_at(choose(b, u, t).leaves, i), j)), bit_at(64, word_at(u.leaves, i), j), True, cong(|c: Bool| both(c, bit_at(64, word_at(choose(c, u, t).leaves, i), j)), b, True, h), e)
+}
+theorem bt_contains_insert(t: BitTree, x: Nat, h: position(x).block < 64): bt_contains(bt_insert(t, x), x) == True {
+    bt_insert_selected(t, bt_pack(words_or_at(t.leaves, position(x).block, single_bit(64, position(x).offset))), in_word(position(x).block, 64), position(x).block, position(x).offset, inside_word(position(x).block, 64, h), bt_at_insert(t.leaves, position(x).block, position(x).offset, position(x).fits))
+}
+theorem bt_distribute(a, b, c: Bool): both(c, either(a, b)) == either(both(c, a), both(c, b)) {
+    match c {
+        True => Refl(),
+        False => Refl(),
+    }
+}
+theorem bt_union_at(s, t: List<BitWord(64)>, i, j: Nat, c: Bool): both(c, bit_at(64, word_at(words_union(s, t), i), j)) == either(both(c, bit_at(64, word_at(s, i), j)), both(c, bit_at(64, word_at(t, i), j))) {
+    let a := bit_at(64, word_at(s, i), j);
+    let b := bit_at(64, word_at(t, i), j);
+    trans(both(c, bit_at(64, word_at(words_union(s, t), i), j)), both(c, either(a, b)), either(both(c, a), both(c, b)), cong(both(c), bit_at(64, word_at(words_union(s, t), i), j), either(a, b), word_at_union_bit(s, t, i, j)), bt_distribute(a, b, c))
+}
+theorem bt_contains_union(s, t: BitTree, x: Nat): bt_contains(bt_union(s, t), x) == either(bt_contains(s, x), bt_contains(t, x)) {
+    let i := position(x).block;
+    let j := position(x).offset;
+    bt_union_at(s.leaves, t.leaves, i, j, in_word(i, 64))
+}

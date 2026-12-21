@@ -1,4 +1,4 @@
-import std::tactic_engines::ring;
+import std::tactic::arith::ring;
 
 // Use the operation record from the ring interpreter. At semiring strength
 // no law mentions the inverse or the interpretation of negative literals.

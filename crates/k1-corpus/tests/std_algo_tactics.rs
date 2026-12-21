@@ -14,9 +14,11 @@ fn check(entry: &str, expected: &[&str], totals: (usize, usize)) {
     let files = files::discover(&path, Some(&root), fs::read_to_string(&path).unwrap()).unwrap();
     let root_file = files.last().unwrap();
     let imports = &root_file.imports;
-    assert_eq!(imports.len(), expected.len());
-    for name in expected {
-        assert!(imports.iter().any(|s| s == name), "missing import {name}");
+    if !expected.is_empty() {
+        assert_eq!(imports.len(), expected.len());
+        for name in expected {
+            assert!(imports.iter().any(|s| s == name), "missing import {name}");
+        }
     }
 
     let mut module = Module::with_interning(true);
@@ -30,7 +32,12 @@ fn check(entry: &str, expected: &[&str], totals: (usize, usize)) {
             ast.errors.first()
         );
         ast.roots.drain(..file.imports.len());
-        if imports.contains(&file.name) || file.name == root_file.name {
+        let owned = if expected.is_empty() {
+            file.name == root_file.name
+        } else {
+            imports.contains(&file.name) || file.name == root_file.name
+        };
+        if owned {
             let theorems = ast
                 .decls
                 .iter()
@@ -79,33 +86,33 @@ fn run(entry: &'static str, expected: &'static [&'static str], totals: (usize, u
 #[test]
 fn algorithms() {
     run(
-        "std/algo/entry.hthr",
+        "std/data/graph.hthr",
         &[
-            "std::algo::dijkstra",
-            "std::algo::kruskal",
-            "std::algo::kruskal_paths",
-            "std::algo::regalloc",
+            "std::data::graph::dijkstra",
+            "std::data::graph::kruskal",
+            "std::data::graph::kruskal_paths",
         ],
-        (293, 156),
+        (198, 116),
     );
+    run("std/sys/regalloc.hthr", &[], (95, 40));
 }
 
 #[test]
 fn extended_tactics() {
     run(
-        "std/tactic/entry_ext.hthr",
+        "std/tactic/ext.hthr",
         &[
-            "std::tactic::mono",
-            "std::tactic::mono_laws",
-            "std::tactic::wlog",
-            "std::tactic::norm_num",
-            "std::tactic::forest_cc",
-            "std::tactic::forest_cc_sound",
-            "std::tactic::set_tactic",
-            "std::tactic::incremental_grind",
-            "std::tactic::incremental_grind_complete",
-            "std::tactic::dag_grind",
-            "std::tactic::egraph_conflict",
+            "std::tactic::core::mono",
+            "std::tactic::core::mono_laws",
+            "std::tactic::core::wlog",
+            "std::tactic::arith::norm_num",
+            "std::tactic::cc::forest_cc",
+            "std::tactic::cc::forest_cc_sound",
+            "std::tactic::cc::set_tactic",
+            "std::tactic::cc::incremental_grind",
+            "std::tactic::cc::incremental_grind_complete",
+            "std::tactic::cc::dag_grind",
+            "std::tactic::cc::egraph_conflict",
         ],
         (315, 71),
     );

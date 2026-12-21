@@ -13,12 +13,7 @@ type Counts = (usize, usize, usize);
 
 fn check(package: &str, expected: Counts) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let name = if package == "text" {
-        "entry_utf8"
-    } else {
-        "entry"
-    };
-    let entry = root.join(format!("std/{package}/{name}.hthr"));
+    let entry = root.join(format!("std/{package}.hthr"));
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);
@@ -26,7 +21,8 @@ fn check(package: &str, expected: Counts) {
     let mut env = heather_k1::Env::default();
     let mut counts = (0, 0, 0);
 
-    let prefix = format!("std::{package}::");
+    let exact = format!("std::{}", package.replace('/', "::"));
+    let prefix = format!("{exact}::");
     for file in sources {
         let mut ast = parse_file(&file.text);
         assert!(
@@ -39,14 +35,14 @@ fn check(package: &str, expected: Counts) {
         let owned = if package == "text" {
             matches!(
                 file.name.as_str(),
-                "std::text::entry_utf8"
+                "std::text"
                     | "std::text::decimal"
                     | "std::text::utf8"
                     | "std::text::regex::utf8"
                     | "std::text::regex::utf8_string"
             )
         } else {
-            file.name.starts_with(&prefix)
+            file.name == exact || file.name.starts_with(&prefix)
         };
         if owned {
             counts.0 += 1;
@@ -90,7 +86,7 @@ fn check(package: &str, expected: Counts) {
                             (file.name.as_str(), index + 1, &e),
                             ("std::text::char", 28, &Error::Depth)
                                 | ("std::crypto::sha2_stream", 28, &Error::Depth)
-                                | ("std::bitvec::bitvec_div", 55, &Error::Fuel)
+                                | ("std::data::bitvec::div", 55, &Error::Fuel)
                         ) =>
                     {
                         eprintln!(
@@ -125,7 +121,7 @@ fn run(package: &'static str, expected: Counts) {
 
 #[test]
 fn bitvec() {
-    run("bitvec", (23, 936, 630));
+    run("data/bitvec", (23, 936, 630));
 }
 
 #[test]
@@ -135,5 +131,5 @@ fn crypto() {
 
 #[test]
 fn text_utf8() {
-    run("text", (5, 346, 220));
+    run("text", (5, 348, 222));
 }

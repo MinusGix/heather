@@ -1,0 +1,13 @@
+export import self::bitvec::words;
+export import self::bitvec::bits;
+export import self::bitvec::count;
+export import self::bitvec::div_resize;
+export import self::bitvec::zero_mask;
+
+// A carry out of a two-bit register wraps to zero.
+theorem word_carry_example():
+    BitVec::add(BCons(1, True, BCons(0, True, BNil)), BitVec::one()) == BitVec::zero() { Refl() }
+theorem word_signed_shift_example():
+    BitVec::arithmetic_shift_right(BCons(1, False, BCons(0, True, BNil)), 1) == BitVec::all_ones() { Refl() }
+theorem word_rotate_example():
+    BitVec::rotl(BCons(1, True, BCons(0, False, BNil)), 1) == BCons(1, False, BCons(0, True, BNil)) { Refl() }

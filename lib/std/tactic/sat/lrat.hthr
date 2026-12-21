@@ -1,0 +1,594 @@
+import std::tactic::core::support;
+
+// Literal 2i names i and 2i+1 its negation. Carry the low bit across
+// successors so that both projections use the same structural recursion.
+fn decode_lit(l: Nat) -> Pair<Nat, Bool> {
+    match l {
+        Zero => MkPair(0, False),
+        Succ(k) with (ih) => MkPair(choose(ih.snd, Succ(ih.fst), ih.fst), neg(ih.snd)),
+    }
+}
+fn lit_var(l: Nat) -> Nat { decode_lit(l).fst }
+fn lit_negative(l: Nat) -> Bool { decode_lit(l).snd }
+fn lit_value(l: Nat, o: Option<Bool>) -> Option<Bool> {
+    match o {
+        None => None,
+        Some(b) => Some(xor(b, lit_negative(l))),
+    }
+}
+fn lit_under(l: Nat, a: NatMap<Bool>) -> Option<Bool> { lit_value(l, a(lit_var(l))) }
+fn make_true(l: Nat, a: NatMap<Bool>) -> NatMap<Bool> {
+    put(a, lit_var(l), neg(lit_negative(l)))
+}
+fn make_false(l: Nat, a: NatMap<Bool>) -> NatMap<Bool> {
+    put(a, lit_var(l), lit_negative(l))
+}
+fn falsify(c: List<Nat>, a: NatMap<Bool>) -> NatMap<Bool> {
+    match c generalizing (a) {
+        Nil => a,
+        Cons(l, t) with (ih) => ih(make_false(l, a)),
+    }
+}
+
+// A right fold classifies the suffix. HWrong covers both satisfied
+// clauses and clauses with at least two unset occurrences.
+inductive Hinted { HConflict, HUnit(l: Nat), HWrong }
+fn add_unset(l: Nat, h: Hinted) -> Hinted {
+    match h {
+        HConflict => HUnit(l),
+        HUnit(_) => HWrong,
+        HWrong => HWrong,
+    }
+}
+fn hint_head(l: Nat, value: Option<Bool>, tail: Hinted) -> Hinted {
+    match value {
+        None => add_unset(l, tail),
+        Some(b) => choose(b, HWrong, tail),
+    }
+}
+fn classify(d: List<Nat>, a: NatMap<Bool>) -> Hinted {
+    match d {
+        Nil => HConflict,
+        Cons(l, t) with (ih) => hint_head(l, lit_under(l, a), ih),
+    }
+}
+fn hinted(d: List<Nat>, a: NatMap<Bool>, found: Option<Nat>) -> Hinted {
+    match found {
+        None => classify(d, a),
+        Some(l) => add_unset(l, classify(d, a)),
+    }
+}
+fn propagate(h: Hinted, a: NatMap<Bool>, next: NatMap<Bool> -> Bool) -> Bool {
+    match h {
+        HWrong => False,
+        HConflict => True,
+        HUnit(l) => next(make_true(l, a)),
+    }
+}
+fn read_hint(row: Option<List<Nat>>, a: NatMap<Bool>, next: NatMap<Bool> -> Bool) -> Bool {
+    match row {
+        None => False,
+        Some(d) => propagate(classify(d, a), a, next),
+    }
+}
+fn rup(f: NatMap<List<Nat>>, a: NatMap<Bool>, hints: List<Nat>) -> Bool {
+    match hints generalizing (a) {
+        Nil => False,
+        Cons(i, t) with (ih) => read_hint(f(i), a, ih),
+    }
+}
+
+struct Step { id: Nat, clause: List<Nat>, hints: List<Nat> }
+fn formula_from(cs: List<List<Nat>>, k: Nat, f: NatMap<List<Nat>>) -> NatMap<List<Nat>> {
+    match cs generalizing (k, f) {
+        Nil => f,
+        Cons(c, t) with (ih) => ih(Succ(k), put(f, k, c)),
+    }
+}
+fn formula_of(cs: List<List<Nat>>) -> NatMap<List<Nat>> {
+    formula_from(cs, 1, vacant<List<Nat>>)
+}
+fn justified(f: NatMap<List<Nat>>, s: Step) -> Bool {
+    rup(f, falsify(s.clause, vacant<Bool>), s.hints)
+}
+fn extend_db(f: NatMap<List<Nat>>, s: Step) -> NatMap<List<Nat>> {
+    put(f, s.id, s.clause)
+}
+fn finish_clause(c: List<Nat>, more: Bool) -> Bool {
+    match c { Nil => True, Cons(_, _) => more }
+}
+fn check(f: NatMap<List<Nat>>, steps: List<Step>) -> Bool {
+    match steps generalizing (f) {
+        Nil => False,
+        Cons(s, t) with (ih) =>
+            both(justified(f, s), finish_clause(s.clause, ih(extend_db(f, s)))),
+    }
+}
+fn lit_true(l: Nat, v: Nat -> Bool) -> Bool { xor(v(lit_var(l)), lit_negative(l)) }
+fn clause_true(c: List<Nat>, v: Nat -> Bool) -> Bool {
+    match c {
+        Nil => False,
+        Cons(l, t) with (ih) => either(lit_true(l, v), ih),
+    }
+}
+fn all_true(cs: List<List<Nat>>, v: Nat -> Bool) -> Bool {
+    match cs {
+        Nil => True,
+        Cons(c, t) with (ih) => both(clause_true(c, v), ih),
+    }
+}
+
+// A model of the database satisfies every defined row. Agreement is
+// the analogous invariant for the partial assignment used during RUP.
+fn row_ok(v: Nat -> Bool, i: Nat, c: List<Nat>) -> Sort { clause_true(c, v) == True }
+fn bit_ok(v: Nat -> Bool, i: Nat, b: Bool) -> Sort { v(i) == b }
+fn Holds(f: NatMap<List<Nat>>, v: Nat -> Bool) -> Sort { Invariant(row_ok(v), f) }
+fn Agrees(a: NatMap<Bool>, v: Nat -> Bool) -> Sort { Invariant(bit_ok(v), a) }
+
+theorem agrees_empty(v: Nat -> Bool): Agrees(vacant<Bool>, v) { |i: Nat| Triv }
+theorem holds_empty(v: Nat -> Bool): Holds(vacant<List<Nat>>, v) { |i: Nat| Triv }
+theorem holds_set(f: NatMap<List<Nat>>, v: Nat -> Bool, hf: Holds(f, v),
+    i: Nat, c: List<Nat>, ok: clause_true(c, v) == True): Holds(put(f, i, c), v) {
+    put_ok(row_ok(v), f, i, c, hf, ok)
+}
+theorem agrees_set(a: NatMap<Bool>, v: Nat -> Bool, ag: Agrees(a, v),
+    i: Nat, b: Bool, ok: v(i) == b): Agrees(put(a, i, b), v) {
+    put_ok(bit_ok(v), a, i, b, ag, ok)
+}
+
+theorem xor_yes(x, y: Bool): xor(x, y) == True -> x == neg(y) {
+    match x {
+        False => |h: y == True| cong(neg, True, y, sym(y, True, h)),
+        True => |h: neg(y) == True| sym(neg(y), True, h),
+    }
+}
+theorem xor_no(x, y: Bool): xor(x, y) == False -> x == y {
+    match x {
+        False => |h: y == False| sym(y, False, h),
+        True => match y {
+            False => |h: True == False| h,
+            True => |h: False == False| Refl(),
+        },
+    }
+}
+theorem make_true_agrees(l: Nat, a: NatMap<Bool>, v: Nat -> Bool,
+    ag: Agrees(a, v), yes: lit_true(l, v) == True): Agrees(make_true(l, a), v) {
+    agrees_set(a, v, ag, lit_var(l), neg(lit_negative(l)),
+        xor_yes(v(lit_var(l)), lit_negative(l), yes))
+}
+theorem make_false_agrees(l: Nat, a: NatMap<Bool>, v: Nat -> Bool,
+    ag: Agrees(a, v), no: lit_true(l, v) == False): Agrees(make_false(l, a), v) {
+    agrees_set(a, v, ag, lit_var(l), lit_negative(l),
+        xor_no(v(lit_var(l)), lit_negative(l), no))
+}
+theorem falsify_agrees(c: List<Nat>, a: NatMap<Bool>, v: Nat -> Bool):
+    Agrees(a, v) -> clause_true(c, v) == False -> Agrees(falsify(c, a), v) {
+    match c generalizing (a) {
+        Nil => |ag: Agrees(a, v), no: False == False| ag,
+        Cons(l, t) with (ih) => |ag: Agrees(a, v), no: clause_true(Cons(l, t), v) == False|
+            ih(make_false(l, a),
+                make_false_agrees(l, a, v, ag, either_left(lit_true(l, v), clause_true(t, v), no)),
+                either_right(lit_true(l, v), clause_true(t, v), no)),
+    }
+}
+
+// If the row holds, a classified conflict is impossible and the unique
+// remaining literal of a unit row must be true. No claim for HWrong.
+fn explains(h: Hinted, v: Nat -> Bool) -> Bool {
+    match h {
+        HConflict => False,
+        HUnit(l) => lit_true(l, v),
+        HWrong => True,
+    }
+}
+theorem unset_sound(l: Nat, h: Hinted, v: Nat -> Bool, b: Bool,
+    tail: b == True -> explains(h, v) == True):
+    either(lit_true(l, v), b) == True -> explains(add_unset(l, h), v) == True {
+    match h generalizing (tail) {
+        HUnit(k) => |ok: either(lit_true(l, v), b) == True| Refl(),
+        HWrong => |ok: either(lit_true(l, v), b) == True| Refl(),
+        HConflict => |ok: either(lit_true(l, v), b) == True|
+            tactic_force_true(lit_true(l, v), |no: lit_true(l, v) == False|
+                impossible(tail(J(|x: Bool, e: lit_true(l, v) == x| either(x, b) == True, ok, no)))),
+    }
+}
+theorem assigned_sound(x, b: Bool, h: Hinted, v: Nat -> Bool,
+    tail: b == True -> explains(h, v) == True):
+    either(x, b) == True -> explains(choose(x, HWrong, h), v) == True {
+    match x {
+        True => |ok: True == True| Refl(),
+        False => tail,
+    }
+}
+theorem hint_head_sound(l: Nat, o: Option<Bool>, h: Hinted, v: Nat -> Bool,
+    b: Bool, tail: b == True -> explains(h, v) == True):
+    Valid(bit_ok(v), lit_var(l), o) -> either(lit_true(l, v), b) == True ->
+    explains(hint_head(l, lit_value(l, o), h), v) == True {
+    match o {
+        None => |ag: Unit| unset_sound(l, h, v, b, tail),
+        Some(x) => |ag: v(lit_var(l)) == x|
+            J(|y: Bool, e: v(lit_var(l)) == y|
+                either(lit_true(l, v), b) == True ->
+                explains(choose(xor(y, lit_negative(l)), HWrong, h), v) == True,
+                assigned_sound(lit_true(l, v), b, h, v, tail), ag),
+    }
+}
+theorem classify_sound(c: List<Nat>, a: NatMap<Bool>, v: Nat -> Bool, ag: Agrees(a, v)):
+    clause_true(c, v) == True -> explains(classify(c, a), v) == True {
+    match c {
+        Nil => |bad: False == True| bad,
+        Cons(l, t) with (ih) =>
+            hint_head_sound(l, a(lit_var(l)), classify(t, a), v, clause_true(t, v), ih, ag(lit_var(l))),
+    }
+}
+
+fn Rejects(next: NatMap<Bool> -> Bool, v: Nat -> Bool) -> Sort {
+    (a: NatMap<Bool>) -> Agrees(a, v) -> next(a) == True -> Empty
+}
+theorem propagate_sound(h: Hinted, a: NatMap<Bool>, v: Nat -> Bool,
+    ag: Agrees(a, v), next: NatMap<Bool> -> Bool, ih: Rejects(next, v)):
+    explains(h, v) == True -> propagate(h, a, next) == True -> Empty {
+    match h {
+        HWrong => |e: True == True, bad: False == True| impossible(bad),
+        HConflict => |bad: False == True, ok: True == True| impossible(bad),
+        HUnit(l) => |yes: lit_true(l, v) == True|
+            ih(make_true(l, a), make_true_agrees(l, a, v, ag, yes)),
+    }
+}
+theorem read_hint_sound(i: Nat, o: Option<List<Nat>>, a: NatMap<Bool>, v: Nat -> Bool,
+    ag: Agrees(a, v), next: NatMap<Bool> -> Bool, ih: Rejects(next, v)):
+    Valid(row_ok(v), i, o) -> read_hint(o, a, next) == True -> Empty {
+    match o {
+        None => |u: Unit, bad: False == True| impossible(bad),
+        Some(c) => |yes: clause_true(c, v) == True|
+            propagate_sound(classify(c, a), a, v, ag, next, ih, classify_sound(c, a, v, ag, yes)),
+    }
+}
+theorem rup_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, hf: Holds(f, v),
+    hints: List<Nat>, a: NatMap<Bool>):
+    Agrees(a, v) -> rup(f, a, hints) == True -> Empty {
+    match hints generalizing (a) {
+        Nil => |ag: Agrees(a, v), bad: False == True| impossible(bad),
+        Cons(i, t) with (ih) => |ag: Agrees(a, v)|
+            read_hint_sound(i, f(i), a, v, ag, |b: NatMap<Bool>| rup(f, b, t), ih, hf(i)),
+    }
+}
+theorem justified_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, hf: Holds(f, v),
+    s: Step, ok: justified(f, s) == True): clause_true(s.clause, v) == True {
+    tactic_force_true(clause_true(s.clause, v), |no: clause_true(s.clause, v) == False|
+        rup_sound(f, v, hf, s.hints, falsify(s.clause, vacant<Bool>),
+            falsify_agrees(s.clause, vacant<Bool>, v, agrees_empty(v), no), ok))
+}
+theorem finish_sound(c: List<Nat>, v: Nat -> Bool, b: Bool):
+    clause_true(c, v) == True -> finish_clause(c, b) == True -> b == True {
+    match c {
+        Nil => |bad: False == True, ok: True == True| impossible(bad),
+        Cons(l, t) => |yes: clause_true(Cons(l, t), v) == True, ok: b == True| ok,
+    }
+}
+theorem check_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, steps: List<Step>):
+    Holds(f, v) -> check(f, steps) == True -> Empty {
+    match steps generalizing (f) {
+        Nil => |hf: Holds(f, v), bad: False == True| impossible(bad),
+        Cons(s, t) with (ih) => |hf: Holds(f, v), ok: check(f, Cons(s, t)) == True| {
+            let more := check(extend_db(f, s), t);
+            let done := finish_clause(s.clause, more);
+            let yes := justified_sound(f, v, hf, s, both_left(justified(f, s), done, ok));
+            ih(extend_db(f, s), holds_set(f, v, hf, s.id, s.clause, yes),
+                finish_sound(s.clause, v, more, yes, both_right(justified(f, s), done, ok)))
+        },
+    }
+}
+theorem holds_formula_from(cs: List<List<Nat>>, v: Nat -> Bool, k: Nat, f: NatMap<List<Nat>>):
+    Holds(f, v) -> all_true(cs, v) == True -> Holds(formula_from(cs, k, f), v) {
+    match cs generalizing (k, f) {
+        Nil => |hf: Holds(f, v), ok: True == True| hf,
+        Cons(c, t) with (ih) => |hf: Holds(f, v), ok: all_true(Cons(c, t), v) == True|
+            ih(Succ(k), put(f, k, c),
+                holds_set(f, v, hf, k, c, both_left(clause_true(c, v), all_true(t, v), ok)),
+                both_right(clause_true(c, v), all_true(t, v), ok)),
+    }
+}
+theorem refuted(cs: List<List<Nat>>, steps: List<Step>, ok: check(formula_of(cs), steps) == True):
+    (v: Nat -> Bool) -> all_true(cs, v) == False {
+    |v: Nat -> Bool| force_false(all_true(cs, v), |yes: all_true(cs, v) == True|
+        check_sound(formula_of(cs), v, steps,
+            holds_formula_from(cs, v, 1, vacant<List<Nat>>, holds_empty(v), yes), ok))
+}
+
+// Staged replay checks every addition in a prefix, including those after
+// an empty clause. Only the final check needs to end in a contradiction.
+fn adds(f: NatMap<List<Nat>>, steps: List<Step>) -> Bool {
+    match steps generalizing (f) {
+        Nil => True,
+        Cons(s, t) with (ih) => both(justified(f, s), ih(extend_db(f, s))),
+    }
+}
+fn add_all(f: NatMap<List<Nat>>, steps: List<Step>) -> NatMap<List<Nat>> {
+    match steps generalizing (f) {
+        Nil => f,
+        Cons(s, t) with (ih) => ih(extend_db(f, s)),
+    }
+}
+theorem adds_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, steps: List<Step>):
+    Holds(f, v) -> adds(f, steps) == True -> Holds(add_all(f, steps), v) {
+    match steps generalizing (f) {
+        Nil => |hf: Holds(f, v), ok: True == True| hf,
+        Cons(s, t) with (ih) => |hf: Holds(f, v), ok: adds(f, Cons(s, t)) == True| {
+            let more := adds(extend_db(f, s), t);
+            let yes := justified_sound(f, v, hf, s, both_left(justified(f, s), more, ok));
+            ih(extend_db(f, s), holds_set(f, v, hf, s.id, s.clause, yes),
+                both_right(justified(f, s), more, ok))
+        },
+    }
+}
+
+fn cert_append(cs, ds: List<List<Nat>>) -> List<List<Nat>> { tactic_append(cs, ds) }
+fn Reaches(f: NatMap<List<Nat>>, cs: List<List<Nat>>) -> Sort {
+    (v: Nat -> Bool) -> Holds(f, v) -> all_true(cs, v) == True -> Empty
+}
+theorem both_assoc(a, b, c: Bool): both(a, both(b, c)) == both(both(a, b), c) {
+    match a { True => Refl(), False => Refl() }
+}
+theorem all_true_append(cs, ds: List<List<Nat>>, v: Nat -> Bool):
+    all_true(cert_append(cs, ds), v) == both(all_true(cs, v), all_true(ds, v)) {
+    match cs {
+        Nil => Refl(),
+        Cons(c, t) with (ih) => {
+            let a := clause_true(c, v);
+            let b := all_true(t, v);
+            let d := all_true(ds, v);
+            trans(both(a, all_true(cert_append(t, ds), v)), both(a, both(b, d)), both(both(a, b), d),
+                cong(both(a), all_true(cert_append(t, ds), v), both(b, d), ih), both_assoc(a, b, d))
+        },
+    }
+}
+theorem reaches_done(f: NatMap<List<Nat>>, steps: List<Step>, ok: check(f, steps) == True):
+    Reaches(f, Nil) {
+    |v: Nat -> Bool, hf: Holds(f, v), u: True == True| check_sound(f, v, steps, hf, ok)
+}
+theorem reaches_build(k: Nat, f: NatMap<List<Nat>>, chunk: List<List<Nat>>,
+    g: NatMap<List<Nat>>, rest: List<List<Nat>>, built: formula_from(chunk, k, f) == g,
+    r: Reaches(g, rest)): Reaches(f, cert_append(chunk, rest)) {
+    |v: Nat -> Bool, hf: Holds(f, v), all: all_true(cert_append(chunk, rest), v) == True| {
+        let x := all_true(chunk, v);
+        let y := all_true(rest, v);
+        let z := all_true(cert_append(chunk, rest), v);
+        let ok := trans(both(x, y), z, True, sym(z, both(x, y), all_true_append(chunk, rest, v)), all);
+        r(v, J(|m: NatMap<List<Nat>>, e: formula_from(chunk, k, f) == m| Holds(m, v),
+            holds_formula_from(chunk, v, k, f, hf, both_left(x, y, ok)), built), both_right(x, y, ok))
+    }
+}
+
+fn cert_join(chunks: List<List<List<Nat>>>, rest: List<List<Nat>>) -> List<List<Nat>> {
+    match chunks {
+        Nil => rest,
+        Cons(c, t) with (ih) => cert_append(c, ih),
+    }
+}
+theorem tactic_append_assoc<A>(xs, ys, zs: List<A>):
+    tactic_append(xs, tactic_append(ys, zs)) == tactic_append(tactic_append(xs, ys), zs) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => cong(|l: List<A>| Cons(x, l),
+            tactic_append(t, tactic_append(ys, zs)), tactic_append(tactic_append(t, ys), zs), ih),
+    }
+}
+theorem cert_join_append(chunks: List<List<List<Nat>>>, rest: List<List<Nat>>):
+    cert_join(chunks, rest) == cert_append(cert_join(chunks, Nil), rest) {
+    match chunks {
+        Nil => Refl(),
+        Cons(c, t) with (ih) => {
+            let a := cert_join(t, rest);
+            let b := cert_join(t, Nil);
+            trans(cert_append(c, a), cert_append(c, cert_append(b, rest)),
+                cert_append(cert_append(c, b), rest),
+                cong(cert_append(c), a, cert_append(b, rest), ih), tactic_append_assoc(c, b, rest))
+        },
+    }
+}
+fn tactic_take<A>(xs: List<A>, n: Nat) -> List<A> {
+    match xs generalizing (n) {
+        Nil => Nil,
+        Cons(x, t) with (ih) => match n {
+            Zero => Nil,
+            Succ(j) => Cons(x, ih(j)),
+        },
+    }
+}
+theorem take_drop<A>(xs: List<A>, n: Nat): tactic_append(tactic_take(xs, n), tactic_drop(xs, n)) == xs {
+    match xs generalizing (n) {
+        Nil => Refl(),
+        Cons(x, t) with (ih) => match n {
+            Zero => Refl(),
+            Succ(j) => cong(|l: List<A>| Cons(x, l), tactic_append(tactic_take(t, j), tactic_drop(t, j)), t, ih(j)),
+        },
+    }
+}
+theorem reaches_piece(f: NatMap<List<Nat>>, cs: List<List<Nat>>, n: Nat,
+    chunks: List<List<List<Nat>>>, took: tactic_take(cs, n) == cert_join(chunks, Nil),
+    r: Reaches(f, cert_join(chunks, tactic_drop(cs, n)))): Reaches(f, cs) {
+    let d := tactic_drop(cs, n);
+    let a := cert_join(chunks, d);
+    let b := cert_join(chunks, Nil);
+    let c := cert_append(tactic_take(cs, n), d);
+    let split := cong(|l: List<List<Nat>>| cert_append(l, d), tactic_take(cs, n), b, took);
+    let whole := trans(a, cert_append(b, d), cs, cert_join_append(chunks, d),
+        trans(cert_append(b, d), c, cs, sym(c, cert_append(b, d), split), take_drop(cs, n)));
+    J(|l: List<List<Nat>>, e: a == l| Reaches(f, l), r, whole)
+}
+theorem reaches_drop(f: NatMap<List<Nat>>, chunk, rest: List<List<Nat>>, r: Reaches(f, rest)):
+    Reaches(f, cert_append(chunk, rest)) {
+    |v: Nat -> Bool, hf: Holds(f, v), all: all_true(cert_append(chunk, rest), v) == True| {
+        let x := all_true(chunk, v);
+        let y := all_true(rest, v);
+        let z := all_true(cert_append(chunk, rest), v);
+        r(v, hf, both_right(x, y, trans(both(x, y), z, True, sym(z, both(x, y), all_true_append(chunk, rest, v)), all)))
+    }
+}
+theorem reaches_add(f: NatMap<List<Nat>>, steps: List<Step>, cs: List<List<Nat>>,
+    ok: adds(f, steps) == True, r: Reaches(add_all(f, steps), cs)): Reaches(f, cs) {
+    |v: Nat -> Bool, hf: Holds(f, v), all: all_true(cs, v) == True|
+        r(v, adds_sound(f, v, steps, hf, ok), all)
+}
+theorem reaches_add_at(f: NatMap<List<Nat>>, steps: List<Step>, g: NatMap<List<Nat>>,
+    cs: List<List<Nat>>, ok: adds(f, steps) == True, eq: add_all(f, steps) == g,
+    r: Reaches(g, cs)): Reaches(f, cs) {
+    reaches_add(f, steps, cs, ok, J(|m: NatMap<List<Nat>>, e: g == m| Reaches(m, cs),
+        r, sym(add_all(f, steps), g, eq)))
+}
+
+fn keep_one(o: Option<List<Nat>>, k: Nat, acc: NatMap<List<Nat>>) -> NatMap<List<Nat>> {
+    match o { None => acc, Some(c) => put(acc, k, c) }
+}
+fn keep(f: NatMap<List<Nat>>, keys: List<Nat>, acc: NatMap<List<Nat>>) -> NatMap<List<Nat>> {
+    match keys generalizing (acc) {
+        Nil => acc,
+        Cons(k, t) with (ih) => ih(keep_one(f(k), k, acc)),
+    }
+}
+theorem holds_keep_one(v: Nat -> Bool, k: Nat, acc: NatMap<List<Nat>>, ha: Holds(acc, v),
+    o: Option<List<Nat>>): Valid(row_ok(v), k, o) -> Holds(keep_one(o, k, acc), v) {
+    match o {
+        None => |u: Unit| ha,
+        Some(c) => |yes: clause_true(c, v) == True| holds_set(acc, v, ha, k, c, yes),
+    }
+}
+theorem holds_keep(f: NatMap<List<Nat>>, v: Nat -> Bool, hf: Holds(f, v),
+    keys: List<Nat>, acc: NatMap<List<Nat>>): Holds(acc, v) -> Holds(keep(f, keys, acc), v) {
+    match keys generalizing (acc) {
+        Nil => |ha: Holds(acc, v)| ha,
+        Cons(k, t) with (ih) => |ha: Holds(acc, v)|
+            ih(keep_one(f(k), k, acc), holds_keep_one(v, k, acc, ha, f(k), hf(k))),
+    }
+}
+theorem reaches_trim(f: NatMap<List<Nat>>, keys: List<Nat>, g: NatMap<List<Nat>>,
+    cs: List<List<Nat>>, eq: keep(f, keys, vacant<List<Nat>>) == g,
+    r: Reaches(g, cs)): Reaches(f, cs) {
+    |v: Nat -> Bool, hf: Holds(f, v), all: all_true(cs, v) == True|
+        r(v, J(|m: NatMap<List<Nat>>, e: keep(f, keys, vacant<List<Nat>>) == m| Holds(m, v),
+            holds_keep(f, v, hf, keys, vacant<List<Nat>>, holds_empty(v)), eq), all)
+}
+theorem reaches_keep(f: NatMap<List<Nat>>, steps: List<Step>, keys: List<Nat>,
+    g: NatMap<List<Nat>>, cs: List<List<Nat>>, ok: adds(f, steps) == True,
+    eq: keep(add_all(f, steps), keys, vacant<List<Nat>>) == g,
+    r: Reaches(g, cs)): Reaches(f, cs) {
+    reaches_add(f, steps, cs, ok, reaches_trim(add_all(f, steps), keys, g, cs, eq, r))
+}
+theorem reaches_refutes(cs: List<List<Nat>>, r: Reaches(vacant<List<Nat>>, cs)):
+    (v: Nat -> Bool) -> all_true(cs, v) == False {
+    |v: Nat -> Bool| force_false(all_true(cs, v), r(v, holds_empty(v)))
+}
+theorem reaches_true(): True == True = Refl();
+theorem reaches_same(g: NatMap<List<Nat>>): g == g = Refl();
+theorem reaches_same_clauses(cs: List<List<Nat>>): cs == cs = Refl();
+
+// First-order builders used by staged certificate producers.
+fn cert_nat_nil() -> List<Nat> { Nil }
+fn cert_nat_cons(x: Nat, rest: List<Nat>) -> List<Nat> { Cons(x, rest) }
+fn cert_clause_nil() -> List<List<Nat>> { Nil }
+fn cert_clause_cons(c: List<Nat>, rest: List<List<Nat>>) -> List<List<Nat>> { Cons(c, rest) }
+fn cert_chunks_nil() -> List<List<List<Nat>>> { Nil }
+fn cert_chunks_cons(c: List<List<Nat>>, rest: List<List<List<Nat>>>) -> List<List<List<Nat>>> {
+    Cons(c, rest)
+}
+fn cert_step(id: Nat, c, hints: List<Nat>) -> Step { MkStep(id, c, hints) }
+fn cert_step_nil() -> List<Step> { Nil }
+fn cert_step_cons(s: Step, rest: List<Step>) -> List<Step> { Cons(s, rest) }
+fn cert_map_empty() -> NatMap<List<Nat>> { vacant<List<Nat>> }
+fn cert_none() -> Option<List<Nat>> { None }
+fn cert_some(c: List<Nat>) -> Option<List<Nat>> { Some(c) }
+fn cert_map_node(here: Option<List<Nat>>, even, odd: NatMap<List<Nat>>, k: Nat) -> Option<List<Nat>> {
+    match k {
+        Zero => here,
+        Succ(j) => choose(lit_negative(j), odd(lit_var(j)), even(lit_var(j))),
+    }
+}
+
+// The classifier above folds from the right. Recover the accumulator
+// interface as well, including callers that already found a literal.
+fn unit_lit(h: Hinted, otherwise: Nat) -> Nat {
+    match h { HUnit(l) => l, HConflict => otherwise, HWrong => otherwise }
+}
+fn found_true(found: Option<Nat>, v: Nat -> Bool) -> Bool {
+    match found { None => False, Some(k) => lit_true(k, v) }
+}
+theorem under_valid(l: Nat, v: Nat -> Bool, o: Option<Bool>):
+    Valid(bit_ok(v), lit_var(l), o) -> Valid(|i: Nat, b: Bool| lit_true(l, v) == b, 0, lit_value(l, o)) {
+    match o {
+        None => |u: Unit| Triv,
+        Some(x) => |e: v(lit_var(l)) == x|
+            cong(|b: Bool| xor(b, lit_negative(l)), v(lit_var(l)), x, e),
+    }
+}
+theorem under_agrees(l: Nat, a: NatMap<Bool>, v: Nat -> Bool, ag: Agrees(a, v),
+    t: Bool, got: lit_under(l, a) == Some(t)): lit_true(l, v) == t {
+    J(|o: Option<Bool>, e: lit_under(l, a) == o|
+        Valid(|i: Nat, b: Bool| lit_true(l, v) == b, 0, o),
+        under_valid(l, v, a(lit_var(l)), ag(lit_var(l))), got)
+}
+theorem or_drop_false_head(x, y, z: Bool, hx: x == False):
+    either(either(x, y), z) == True -> either(y, z) == True {
+    |t: either(either(x, y), z) == True|
+        J(|u: Bool, e: x == u| either(either(u, y), z) == True, t, hx)
+}
+theorem or_rotate(x, y: Bool): either(either(x, y), False) == True -> either(y, x) == True {
+    match x {
+        False => match y {
+            False => |h: False == True| h,
+            True => |h: True == True| Refl(),
+        },
+        True => match y {
+            False => |h: True == True| Refl(),
+            True => |h: True == True| Refl(),
+        },
+    }
+}
+fn conflict_bit(h: Hinted) -> Bool {
+    match h { HConflict => True, HUnit(_) => False, HWrong => False }
+}
+theorem unset_no_conflict(k: Nat, h: Hinted): conflict_bit(add_unset(k, h)) == False {
+    match h { HConflict => Refl(), HUnit(_) => Refl(), HWrong => Refl() }
+}
+theorem hinted_found_not_conflict(d: List<Nat>, a: NatMap<Bool>, k: Nat):
+    hinted(d, a, Some(k)) == HConflict -> Empty {
+    |bad: hinted(d, a, Some(k)) == HConflict|
+        impossible(trans(False, conflict_bit(hinted(d, a, Some(k))), True,
+            sym(conflict_bit(hinted(d, a, Some(k))), False, unset_no_conflict(k, classify(d, a))),
+            cong(conflict_bit, hinted(d, a, Some(k)), HConflict, bad)))
+}
+theorem hinted_conflict_sound(d: List<Nat>, a: NatMap<Bool>, v: Nat -> Bool, ag: Agrees(a, v)):
+    hinted(d, a, None) == HConflict -> clause_true(d, v) == False {
+    |eq: hinted(d, a, None) == HConflict|
+        force_false(clause_true(d, v), |yes: clause_true(d, v) == True|
+            impossible(J(|h: Hinted, e: classify(d, a) == h| explains(h, v) == True,
+                classify_sound(d, a, v, ag, yes), eq)))
+}
+theorem extend_explains(k: Nat, h: Hinted, v: Nat -> Bool, b: Bool,
+    tail: b == True -> explains(h, v) == True):
+    either(b, lit_true(k, v)) == True -> explains(add_unset(k, h), v) == True {
+    match b generalizing (tail) {
+        False => |t: lit_true(k, v) == True|
+            unset_sound(k, h, v, False, tail,
+                J(|x: Bool, e: True == x| either(x, False) == True, Refl(), sym(lit_true(k, v), True, t))),
+        True => |t: True == True| unset_sound(k, h, v, True, tail, or_rotate(True, lit_true(k, v), Refl())),
+    }
+}
+theorem hinted_explains(d: List<Nat>, a: NatMap<Bool>, v: Nat -> Bool,
+    ag: Agrees(a, v), found: Option<Nat>):
+    either(clause_true(d, v), found_true(found, v)) == True -> explains(hinted(d, a, found), v) == True {
+    match found {
+        None => |ok: either(clause_true(d, v), False) == True|
+            classify_sound(d, a, v, ag, tactic_force_true(clause_true(d, v), |no: clause_true(d, v) == False|
+                impossible(J(|b: Bool, e: clause_true(d, v) == b| either(b, False) == True, ok, no)))),
+        Some(k) => extend_explains(k, classify(d, a), v, clause_true(d, v), classify_sound(d, a, v, ag)),
+    }
+}
+theorem hinted_unit_sound(d: List<Nat>, a: NatMap<Bool>, v: Nat -> Bool, ag: Agrees(a, v),
+    found: Option<Nat>, l: Nat):
+    hinted(d, a, found) == HUnit(l) ->
+    either(clause_true(d, v), found_true(found, v)) == True -> lit_true(l, v) == True {
+    |eq: hinted(d, a, found) == HUnit(l), ok: either(clause_true(d, v), found_true(found, v)) == True|
+        J(|h: Hinted, e: hinted(d, a, found) == h| explains(h, v) == True,
+            hinted_explains(d, a, v, ag, found, ok), eq)
+}

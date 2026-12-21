@@ -1,0 +1,58 @@
+// Score each candidate independently against a single base snapshot.
+import self::incremental_extract;
+import self::rewrite;
+
+struct EEntry<Op, R, D> { rule: ERewrite<Op, R>, decision: EDecision<Op, R, D> }
+struct ESearch<Op, R, D> { base: EGraph<Op, R>, entries: List<EEntry<Op, R, D>> }
+struct EWinner<Op, R> {
+    rule: ERewrite<Op, R>,
+    branch: EGraph<Op, R>,
+    before: EChoice<Op>,
+    after: EChoice<Op>,
+}
+fn eg_score<Op, R, D>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, guards: List<UfEdge<D>>, root: Nat,
+    prices: EPrices<Op, R>, r: ERewrite<Op, R>) -> EEntry<Op, R, D> {
+    MkEEntry(r, eg_preview(g, eq, r, guards, root, prices))
+}
+fn eg_search<Op, R, D>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, rules: List<ERewrite<Op, R>>,
+    guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>) -> ESearch<Op, R, D> {
+    MkESearch(g, map(rules, eg_score(g, eq, guards, root, prices)))
+}
+fn eg_trial<Op, R, D>(s: ESearch<Op, R, D>, i: Nat) -> Option<ETrial<Op, R, D>> {
+    map_option(|e: EEntry<Op, R, D>| MkETrial(s.base, e.decision), nth(s.entries, i))
+}
+fn eg_offers<Op, R, D>(xs: List<EEntry<Op, R, D>>) -> List<EWinner<Op, R>> {
+    match xs {
+        Nil => Nil,
+        Cons(e, rest) with (ih) => match e.decision {
+            EStopped(cause) => ih,
+            EUnhelpful(x, y) => ih,
+            EBlocked(b, h) => ih,
+            EImproved(b, x, y) => Cons(MkEWinner(e.rule, b, x, y), ih),
+        },
+    }
+}
+fn eg_best_offer<Op, R>(xs: List<EWinner<Op, R>>) -> Option<EWinner<Op, R>> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) with (ih) => match ih {
+            None => Some(x),
+            Some(y) => choose(leb(x.after.cost, y.after.cost), Some(x), Some(y)),
+        },
+    }
+}
+fn eg_winner<Op, R, D>(s: ESearch<Op, R, D>) -> Option<EWinner<Op, R>> { eg_best_offer(eg_offers(s.entries)) }
+fn eg_search_finish<Op, R, D>(s: ESearch<Op, R, D>) -> EGraph<Op, R> {
+    match eg_winner(s) { None => s.base, Some(x) => x.branch }
+}
+
+theorem eg_search_len<Op, R, D>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, rules: List<ERewrite<Op, R>>,
+    guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>):
+    len(eg_search(g, eq, rules, guards, root, prices).entries) == len(rules) {
+    len_map(rules, eg_score(g, eq, guards, root, prices))
+}
+theorem eg_first_best<Op, R>(x, y: EWinner<Op, R>, h: x.after.cost <= y.after.cost):
+    eg_best_offer(Cons(x, Cons(y, Nil))) == Some(x) {
+    cong(|b: Bool| choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), True,
+        leb_true(x.after.cost, y.after.cost, h))
+}

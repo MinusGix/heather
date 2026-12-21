@@ -1,4 +1,4 @@
-import std::data::list;
+import std::data::list::list;
 import std::core::option;
 
 // Names retain source code points. Calls and binders are unary, so

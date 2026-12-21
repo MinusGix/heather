@@ -1,8 +1,0 @@
-// Public parser interface.
-export import self::core;
-export import self::contracts;
-export import self::diagnostics;
-export import self::combinators;
-export import self::primitives;
-export import self::recursion;
-export import self::repetition;

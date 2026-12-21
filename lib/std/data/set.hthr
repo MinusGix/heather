@@ -1,0 +1,12 @@
+// Decidable, finite, bitset, sparse and span sets.
+export import self::set::dec;
+export import self::set::finite;
+export import self::set::list_finite;
+export import self::set::tree_finite;
+export import self::set::list_setoid;
+export import self::set::ops;
+export import self::set::solve;
+export import self::set::span;
+export import self::set::transfer;
+export import self::set::bitset;
+export import self::set::sparse;

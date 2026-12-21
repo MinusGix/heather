@@ -1,5 +1,5 @@
 import self::char;
-import std::data::list;
+import std::data::list::list;
 
 // A string is a sequence of Unicode scalar values. Positions and lengths
 // count characters, independently of the encoding used to store the string.

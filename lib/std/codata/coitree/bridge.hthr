@@ -1,0 +1,725 @@
+// A Cut runs silently forever. Every other constructor contributes one
+// observable layer of the embedding.
+import self::eutt;
+
+fn CoTree_of_tree<R>(E: Events, t: ITree<R>(E)) → CoTree<R>(E) {
+    CoTree_unfold(E, |s: ITree<R>(E)| match s {
+        Ret(r) => ORet(r),
+        Tau(u) => OTau(u),
+        Vis(c, k) => OVis(c, k),
+        Cut => OTau(Cut)
+    }, t)
+}
+
+theorem CoTree_converges_nil<R>(E: Events, u: CoTree<R>(E), tr: Trace<R>(E), e: tr = TEnd):
+    Program_Produces(E, CoTree_program(E, u), tr) {
+    @MkConverges(R, E, CoTree_program(E, u).at, tr, 0, @Ended(R, E, tr, e))
+}
+
+// A finite tree as a program: itself at every fuel.
+fn Program_tree<R>(E: Events, t: ITree<R>(E)) → Program<R>(E) {
+    MkProgram(λ n => t, λ n => ITree_below_refl(E, t))
+}
+
+// `spin`'s approximations have no trace a `Cut` lacks.
+theorem CoTree_spin_cut<R>(E: Events, n: Nat, tr: Trace<R>(E)):
+    IsTrace(E, CoTree_approx(E, n, CoTree_spin<R>(E)), tr) → IsTrace<R>(E, Cut, tr)
+{
+    match n {
+        Zero => λ it => it,
+        Succ(m) => λ it => CoTree_spin_cut(E, m, tr, it),
+    }
+}
+
+// Every trace of an approximation of the embedding is one of the tree.
+theorem CoTree_of_tree_traces<R>(E: Events, n: Nat, t: ITree<R>(E), tr: Trace<R>(E)):
+    IsTrace(E, CoTree_approx(E, n, CoTree_of_tree(E, t)), tr) → IsTrace(E, t, tr)
+{
+    match n generalizing (t, tr) {
+        Zero => λ (it: CutTrace<R>(E, tr)) =>
+            tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace_ended(E, tr, it)), λ y q => IsTrace(E, t, y), IsTrace_nil(E, t)),
+        Succ(m) with (ih) => match t {
+            Ret(_) => λ it => it,
+            Tau(s) => λ it => ih(s, tr, it),
+            Vis(c, k) => λ it => VisTrace_map(E, c, tr,
+                λ a rest => IsTrace(E, CoTree_approx(E, m, CoTree_of_tree(E, k(a))), rest),
+                λ a rest => IsTrace(E, k(a), rest),
+                λ a rest sub => ih(k(a), rest, sub), it),
+            Cut => λ it => ih(Cut, tr, it),
+        },
+    }
+}
+
+// …and every trace of the tree is one of some approximation.
+theorem CoTree_of_tree_converges<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E)):
+    IsTrace(E, t, tr) → Converges<R>(E, λ n => CoTree_approx(E, n, CoTree_of_tree(E, t)), tr)
+{
+    match t generalizing (tr) {
+        Ret(_) => λ it => MkConverges(1, it),
+        Tau(s) with (ih) => λ it => {
+            let c: Converges<R>(E, λ n => CoTree_approx(E, n, CoTree_of_tree(E, s)), tr) = ih(tr, it);
+            MkConverges(Succ(c.n), c.h)
+        },
+        Vis(c, k) with (ih) => λ (it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest))) => match it {
+            Prefix(at) => CoTree_converges_nil(E, CoTree_of_tree(E, Vis(c, k)), tr, at),
+            TracePending(at) => MkConverges(1, @TracePending(R, E, c, tr, λ a rest => IsTrace(E, CoTree_approx(E, 0, CoTree_of_tree(E, k(a))), rest), at)),
+            Answered(a, rest, at, sub) => {
+                let c1: Converges<R>(E, λ n => CoTree_approx(E, n, CoTree_of_tree(E, k(a))), rest) =
+                    ih(a, rest, sub);
+                MkConverges(Succ(c1.n), @Answered(R, E, c, tr, λ b tail => IsTrace(E, CoTree_approx(E, c1.n, CoTree_of_tree(E, k(b))), tail), a, rest, at, c1.h))
+            },
+        },
+        Cut => λ (it: CutTrace<R>(E, tr)) => CoTree_converges_nil(E, CoTree_of_tree<R>(E, Cut), tr, CutTrace_ended(E, tr, it)),
+    }
+}
+
+// The embedding and the tree are programs that refine each other.
+theorem CoTree_of_tree_refines<R>(E: Events, t: ITree<R>(E)):
+    Program_Refines(E, CoTree_program(E, CoTree_of_tree(E, t)), Program_tree(E, t))
+{
+    λ tr (c: Converges<R>(E, λ n => CoTree_approx(E, n, CoTree_of_tree(E, t)), tr)) =>
+        MkConverges(c.n, CoTree_of_tree_traces(E, c.n, t, tr, c.h))
+}
+
+theorem CoTree_of_tree_refined<R>(E: Events, t: ITree<R>(E)):
+    Program_Refines(E, Program_tree(E, t), CoTree_program(E, CoTree_of_tree(E, t)))
+{
+    λ tr (c: Converges<R>(E, λ n => t, tr)) => CoTree_of_tree_converges(E, t, tr, c.h)
+}
+
+theorem ITree_below_trans<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), v: ITree<R>(E),
+    h1: ITree_Below(E, t, u), h2: ITree_Below(E, u, v)): ITree_Below(E, t, v)
+{
+    match t generalizing (u, v, h1, h2) {
+        Ret(_) => tree_subst(h1, λ y q => ITree_Below(E, y, v), h2),
+        Tau(s) with (rec) => {
+            let f: SameTau<R>(E, u, λ w => ITree_Below(E, s, w)) = h1;
+            let g: SameTau<R>(E, v, λ w => ITree_Below(E, f.t, w)) =
+                tree_subst(f.at, λ y q => ITree_Below(E, y, v), h2);
+            MkSameTau(g.t, g.at, rec(f.t, g.t, f.sub, g.sub))
+        },
+        Vis(c, k) with (rec) => {
+            let f: SameVis<R>(E, c, u, λ a w => ITree_Below(E, k(a), w)) = h1;
+            let g: SameVis<R>(E, c, v, λ a w => ITree_Below(E, f.k(a), w)) =
+                tree_subst(f.at, λ y q => ITree_Below(E, y, v), h2);
+            MkSameVis(g.k, g.at, λ a => rec(a, f.k(a), g.k(a), f.sub(a), g.sub(a)))
+        },
+        Cut => Triv
+    }
+}
+
+// A bind with one depth budget is bounded by the ordinary finite bind
+// where each side gets that much depth independently.
+theorem ITree_bind_depth_below<A, B>(E: Events, t: ITree<A>(E), h: A → CoTree<B>(E), n: Nat):
+    ITree_Below(E, ITree_bind_depth(E, t, CoTree_layers(E, h), n),
+        ITree_bind(E, t, λ r => CoTree_approx(E, n, h(r)))) {
+    match t generalizing (n) {
+        Ret(r) => ITree_below_refl(E, CoTree_approx(E, n, h(r))),
+        Tau(s) with (ih) => match n {
+            Zero => Triv,
+            Succ(m) => MkSameTau(ITree_bind(E, s, λ r => CoTree_approx(E, Succ(m), h(r))), Refl(),
+                ITree_below_trans(E, ITree_bind_depth(E, s, CoTree_layers(E, h), m),
+                    ITree_bind(E, s, λ r => CoTree_approx(E, m, h(r))),
+                    ITree_bind(E, s, λ r => CoTree_approx(E, Succ(m), h(r))), ih(m),
+                    ITree_below_bind(E, s, s, λ r => CoTree_approx(E, m, h(r)),
+                        λ r => CoTree_approx(E, Succ(m), h(r)), ITree_below_refl(E, s), λ r => CoTree_approx_grows(E, h(r), m))))
+        },
+        Vis(c, k) with (ih) => match n {
+            Zero => Triv,
+            Succ(m) => MkSameVis(λ a => ITree_bind(E, k(a), λ r => CoTree_approx(E, Succ(m), h(r))), Refl(),
+                λ a => ITree_below_trans(E, ITree_bind_depth(E, k(a), CoTree_layers(E, h), m),
+                    ITree_bind(E, k(a), λ r => CoTree_approx(E, m, h(r))),
+                    ITree_bind(E, k(a), λ r => CoTree_approx(E, Succ(m), h(r))), ih(a, m),
+                    ITree_below_bind(E, k(a), k(a), λ r => CoTree_approx(E, m, h(r)),
+                        λ r => CoTree_approx(E, Succ(m), h(r)), ITree_below_refl(E, k(a)), λ r => CoTree_approx_grows(E, h(r), m))))
+        },
+        Cut => Triv
+    }
+}
+
+theorem CoTree_bind_traces<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: Nat, tr: Trace<B>(E)):
+    IsTrace(E, CoTree_approx(E, n, CoTree_bind(E, t, h)), tr) →
+    IsTrace(E, ITree_bind(E, CoTree_approx(E, n, t), λ r => CoTree_approx(E, n, h(r))), tr) {
+    λ it => {
+        let s = CoTree_approx(E, n, t);
+        let a = CoTree_approx(E, n, CoTree_bind(E, t, h));
+        let b = ITree_bind_depth(E, s, CoTree_layers(E, h), n);
+        let c = ITree_bind(E, s, λ r => CoTree_approx(E, n, h(r)));
+        IsTrace_of_below(E, b, c, tr, ITree_bind_depth_below(E, s, h, n),
+            IsTrace_of_same(E, a, b, tr, CoTree_bind_depth(E, t, h, n), it))
+    }
+}
+
+theorem CoTree_approx_up<R>(E: Events, t: CoTree<R>(E), n, d: Nat):
+    ITree_Below(E, CoTree_approx(E, n, t), CoTree_approx(E, d + n, t)) {
+    match d {
+        Zero => ITree_below_refl(E, CoTree_approx(E, n, t)),
+        Succ(m) with (ih) => ITree_below_trans(E, CoTree_approx(E, n, t),
+            CoTree_approx(E, m + n, t), CoTree_approx(E, Succ(m + n), t), ih, CoTree_approx_grows(E, t, m + n))
+    }
+}
+
+// Conversely the sum of the two budgets suffices.
+theorem CoTree_bind_depth_up_step<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, m: Nat,
+    ih: (v: CoTree<A>(E)) → ITree_Below(E, ITree_bind(E, CoTree_approx(E, m, v), λ r => CoTree_approx(E, k, h(r))),
+        ITree_bind_depth(E, CoTree_approx(E, m + k, v), CoTree_layers(E, h), m + k)), o: Obs<t.State, A>(E)):
+    ITree_Below(E, ITree_bind(E, Obs_fold(E, o, λ s => CoTree_approx(E, m, CoTree_resume(E, t, s))),
+        λ r => CoTree_approx(E, k, h(r))),
+        ITree_bind_depth(E, Obs_fold(E, o, λ s => CoTree_approx(E, m + k, CoTree_resume(E, t, s))),
+            CoTree_layers(E, h), Succ(m + k))) {
+    match o {
+            ORet(r) => CoTree_approx_up(E, h(r), k, Succ(m)),
+            OTau(s) => MkSameTau(ITree_bind_depth(E, CoTree_approx(E, m + k, CoTree_resume(E, t, s)),
+                CoTree_layers(E, h), m + k), Refl(), ih(CoTree_resume(E, t, s))),
+            OVis(c, f) => MkSameVis(λ x => ITree_bind_depth(E, CoTree_approx(E, m + k, CoTree_resume(E, t, f(x))),
+                CoTree_layers(E, h), m + k), Refl(), λ x => ih(CoTree_resume(E, t, f(x))))
+    }
+}
+theorem CoTree_bind_depth_up<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, n: Nat):
+    ITree_Below(E, ITree_bind(E, CoTree_approx(E, n, t), λ r => CoTree_approx(E, k, h(r))),
+        ITree_bind_depth(E, CoTree_approx(E, n + k, t), CoTree_layers(E, h), n + k)) {
+    match n generalizing (t) {
+        Zero => Triv,
+        Succ(m) with (ih) => CoTree_bind_depth_up_step(E, t, h, k, m, ih, CoTree_obs(E, t))
+    }
+}
+theorem CoTree_bind_converges<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, n: Nat, tr: Trace<B>(E)):
+    IsTrace(E, ITree_bind(E, CoTree_approx(E, n, t), λ r => CoTree_approx(E, k, h(r))), tr) →
+    IsTrace(E, CoTree_approx(E, n + k, CoTree_bind(E, t, h)), tr) {
+    λ it => {
+        let a = ITree_bind(E, CoTree_approx(E, n, t), λ r => CoTree_approx(E, k, h(r)));
+        let b = ITree_bind_depth(E, CoTree_approx(E, n + k, t), CoTree_layers(E, h), n + k);
+        let c = CoTree_approx(E, n + k, CoTree_bind(E, t, h));
+        IsTrace_of_same(E, b, c, tr, ITree_same_sym(E, c, b, CoTree_bind_depth(E, t, h, n + k)),
+            IsTrace_of_below(E, a, b, tr, CoTree_bind_depth_up(E, t, h, k, n), it))
+    }
+}
+theorem CoTree_bind_refines<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E)):
+    Program_Refines(E, CoTree_program(E, CoTree_bind(E, t, h)),
+        Program_bind(E, CoTree_program(E, t), λ r => CoTree_program(E, h(r)))) {
+    Program_refines_of_families(E, CoTree_program(E, CoTree_bind(E, t, h)),
+        Program_bind(E, CoTree_program(E, t), λ r => CoTree_program(E, h(r))),
+        λ n tr it => MkConverges(n, CoTree_bind_traces(E, t, h, n, tr, it)))
+}
+theorem CoTree_bind_refined<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E)):
+    Program_Refines(E, Program_bind(E, CoTree_program(E, t), λ r => CoTree_program(E, h(r))),
+        CoTree_program(E, CoTree_bind(E, t, h))) {
+    Program_refines_of_families(E, Program_bind(E, CoTree_program(E, t), λ r => CoTree_program(E, h(r))),
+        CoTree_program(E, CoTree_bind(E, t, h)),
+        λ n tr it => MkConverges(n + n, CoTree_bind_converges(E, t, h, n, n, tr, it)))
+}
+
+// A finite tree inside a coinductive one, trace by trace
+//
+// `ITree_Into(t, c)`: every trace of the finite tree `t` is one of `c` at
+// some depth. A denotation given twice, once at a fuel and once with none,
+// is related this way at every fuel, construct by construct: the
+// constructors, `bind` (through `IsTrace_split_bind`), and a loop over
+// bodies so related (`ITree_into_iter`), with the fuelled loop's fuel and
+// its body's free to differ.
+
+fn ITree_Into<R>(E: Events, t: ITree<R>(E), c: CoTree<R>(E)) → Sort {
+    (tr: Trace<R>(E)) → IsTrace(E, t, tr) → Converges<R>(E, λ k => CoTree_approx(E, k, c), tr)
+}
+
+theorem ITree_into_ret<R>(E: Events, r: R): ITree_Into<R>(E, Ret(r), CRet(E, r)) {
+    λ tr it => MkConverges(1, it)
+}
+
+theorem ITree_into_tau<R>(E: Events, t: ITree<R>(E), c: CoTree<R>(E), h: ITree_Into(E, t, c)):
+    ITree_Into(E, Tau(t), CTau(E, c))
+{
+    λ tr it => {
+        let d: Converges<R>(E, λ k => CoTree_approx(E, k, c), tr) = h(tr, it);
+        MkConverges(Succ(d.n), CoTree_tau_converges(E, d.n, c, tr, d.h))
+    }
+}
+
+theorem ITree_into_cut<R>(E: Events, c: CoTree<R>(E)): ITree_Into(E, Cut, c) {
+    λ tr (it: CutTrace<R>(E, tr)) => CoTree_converges_nil(E, c, tr, CutTrace_ended(E, tr, it))
+}
+
+// Into a tree equivalent up to taus.
+theorem ITree_into_eutt<R>(E: Events, t: ITree<R>(E), c: CoTree<R>(E), u: CoTree<R>(E), h: ITree_Into(E, t, c),
+    e: Eutt<R>(E, c, u)): ITree_Into(E, t, u)
+{
+    λ tr it => Eutt_refines(E, c, u, e, tr, h(tr, it))
+}
+
+theorem ITree_into_bisim<R>(E: Events, t: ITree<R>(E), c: CoTree<R>(E), u: CoTree<R>(E), h: ITree_Into(E, t, c),
+    b: Bisim<R>(E, c, u)): ITree_Into(E, t, u)
+{
+    λ tr it => Bisim_refines(E, c, u, b, tr, h(tr, it))
+}
+
+// Sequencing: split the trace of the bind, find each part at a depth, and
+// bind the approximations at those depths (`CoTree_bind_converges`).
+theorem ITree_into_bind<A, B>(E: Events, t: ITree<A>(E), c: CoTree<A>(E), h: A → ITree<B>(E), d: A → CoTree<B>(E),
+    ht: ITree_Into(E, t, c), hh: (r: A) → ITree_Into(E, h(r), d(r))):
+    ITree_Into(E, ITree_bind(E, t, h), CoTree_bind(E, c, d))
+{
+    λ tr it => {
+        let sp: BindSplit<A, B>(E, t, h, tr) = IsTrace_split_bind(E, t, h, tr, it);
+        match sp {
+            BindInside(first, i, u, at) => {
+                let c1: Converges<A>(E, λ k => CoTree_approx(E, k, c), first) = ht(first, i);
+                let inner: IsTrace(E, ITree_bind(E, CoTree_approx(E, c1.n, c), λ r => CoTree_approx(E, Zero, d(r))),
+                        Trace_seq(E, first, λ _ => TEnd)) =
+                    IsTrace_bind_at(E, CoTree_approx(E, c1.n, c), λ r => CoTree_approx(E, Zero, d(r)), first, λ _ => TEnd, c1.h,
+                        λ r ret => false_elim(u(Trace_returns_of_with(E, first, r, ret))));
+                tree_subst(tree_flip(at), λ y q => Converges<B>(E, λ k => CoTree_approx(E, k, CoTree_bind(E, c, d)), y),
+                    MkConverges(c1.n + Zero, CoTree_bind_converges(E, c, d, Zero, c1.n, Trace_seq(E, first, λ _ => TEnd), inner)))
+            },
+            Past(first, r, i, ret, rest, sub, at) => {
+                let c1: Converges<A>(E, λ k => CoTree_approx(E, k, c), first) = ht(first, i);
+                let c2: Converges<B>(E, λ k => CoTree_approx(E, k, d(r)), rest) = hh(r, rest, sub);
+                let inner: IsTrace(E, ITree_bind(E, CoTree_approx(E, c1.n, c), λ r2 => CoTree_approx(E, c2.n, d(r2))),
+                        Trace_seq(E, first, λ _ => rest)) =
+                    IsTrace_bind_at(E, CoTree_approx(E, c1.n, c), λ r2 => CoTree_approx(E, c2.n, d(r2)), first, λ _ => rest, c1.h,
+                        λ r2 ret2 => tree_subst(Trace_returns_with_unique(E, first, r, r2, ret, ret2),
+                            λ y q => IsTrace(E, CoTree_approx(E, c2.n, d(y)), rest), c2.h));
+                tree_subst(tree_flip(at), λ y q => Converges<B>(E, λ k => CoTree_approx(E, k, CoTree_bind(E, c, d)), y),
+                    MkConverges(c1.n + c2.n, CoTree_bind_converges(E, c, d, c2.n, c1.n, Trace_seq(E, first, λ _ => rest), inner)))
+            },
+        }
+    }
+}
+
+theorem ITree_into_map<A, B>(E: Events, t: ITree<A>(E), c: CoTree<A>(E), f: A → B, h: ITree_Into(E, t, c)):
+    ITree_Into(E, ITree_map(E, t, f), CoTree_map(E, c, f))
+{
+    ITree_into_bind(E, t, c, λ r => Ret(f(r)), λ r => CRet(E, f(r)), h, λ r => ITree_into_ret(E, f(r)))
+}
+
+// Transfer a trace of the bind by splitting it at the first return.
+// Each part has its own depth witness.
+theorem CoTree_bind_mono<A, B>(E: Events, t, u: CoTree<A>(E), h, k: A → CoTree<B>(E),
+    st: Program_Refines(E, CoTree_program(E, t), CoTree_program(E, u)),
+    sh: (a: A) → Program_Refines(E, CoTree_program(E, h(a)), CoTree_program(E, k(a)))):
+    Program_Refines(E, CoTree_program(E, CoTree_bind(E, t, h)), CoTree_program(E, CoTree_bind(E, u, k))) {
+    λ tr (c: Converges<B>(E, CoTree_program(E, CoTree_bind(E, t, h)).at, tr)) =>
+        ITree_into_bind(E, CoTree_approx(E, c.n, t), u, λ r => CoTree_approx(E, c.n, h(r)), k,
+            λ w i => st(w, MkConverges(c.n, i)), λ a w i => sh(a, w, MkConverges(c.n, i)),
+            tr, CoTree_bind_traces(E, t, h, c.n, tr, c.h))
+}
+theorem Eutt_bind_cong<A, B>(E: Events, t, u: CoTree<A>(E), h, k: A → CoTree<B>(E),
+    st: Eutt<A>(E, t, u), sh: (a: A) → Eutt<B>(E, h(a), k(a))):
+    Eutt<B>(E, CoTree_bind(E, t, h), CoTree_bind(E, u, k)) {
+    MkEutt(CoTree_bind_mono(E, t, u, h, k, st.forward, λ a => sh(a).forward),
+        CoTree_bind_mono(E, u, t, k, h, st.backward, λ a => sh(a).backward))
+}
+theorem Eutt_bind_assoc<A, B, C>(E: Events, t: CoTree<A>(E), f: A → CoTree<B>(E), g: B → CoTree<C>(E)):
+    Eutt<C>(E, CoTree_bind(E, CoTree_bind(E, t, f), g), CoTree_bind(E, t, λ a => CoTree_bind(E, f(a), g))) {
+    @Eutt_of_bisim(C, E, CoTree_bind(E, CoTree_bind(E, t, f), g), CoTree_bind(E, t, λ a => CoTree_bind(E, f(a), g)),
+        @CoTree_bind_assoc(A, B, C, E, t, f, g))
+}
+
+theorem CoTree_vis_converges<R>(E: Events, n: Nat, c: E.Cmd, k: E.Resp(c) → CoTree<R>(E), tr: Trace<R>(E),
+    it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, CoTree_approx(E, n, k(a)), rest))):
+    Program_Produces(E, CoTree_program(E, CVis(E, c, k)), tr) {
+    let t = CoTree_approx(E, Succ(n), CVis(E, c, k));
+    let u = @Vis(R, E, c, λ a => CoTree_approx(E, n, k(a)));
+    @MkConverges(R, E, CoTree_program(E, CVis(E, c, k)).at, tr, Succ(n),
+        IsTrace_of_same(E, u, t, tr, ITree_same_sym(E, t, u, CoTree_approx_vis(E, n, c, k)), it))
+}
+theorem ITree_into_vis<R>(E: Events, c: E.Cmd, k: E.Resp(c) → ITree<R>(E), kc: E.Resp(c) → CoTree<R>(E),
+    h: (a: E.Resp(c)) → ITree_Into(E, k(a), kc(a))): ITree_Into(E, Vis(c, k), CVis(E, c, kc)) {
+    λ tr (it: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest))) => match it {
+        Prefix(at) => CoTree_converges_nil(E, CVis(E, c, kc), tr, at),
+        TracePending(at) => CoTree_vis_converges(E, 0, c, kc, tr, TracePending(at)),
+        Answered(a, rest, at, sub) => {
+            let d: Converges<R>(E, CoTree_program(E, kc(a)).at, rest) = h(a, rest, sub);
+            CoTree_vis_converges(E, d.n, c, kc, tr, Answered(a, rest, at, d.h))
+        }
+    }
+}
+theorem CoTree_vis_mono<R>(E: Events, c: E.Cmd, k, g: E.Resp(c) → CoTree<R>(E),
+    h: (a: E.Resp(c)) → Program_Refines(E, CoTree_program(E, k(a)), CoTree_program(E, g(a)))):
+    Program_Refines(E, CoTree_program(E, CVis(E, c, k)), CoTree_program(E, CVis(E, c, g))) {
+    Program_refines_of_families(E, CoTree_program(E, CVis(E, c, k)), CoTree_program(E, CVis(E, c, g)),
+        λ n => match n {
+            Zero => ITree_into_cut(E, CVis(E, c, g)),
+            Succ(m) => λ tr it => ITree_into_vis(E, c, λ a => CoTree_approx(E, m, k(a)), g,
+                λ a w i => h(a, w, MkConverges(m, i)), tr,
+                IsTrace_of_same(E, CoTree_approx(E, Succ(m), CVis(E, c, k)), Vis(c, λ a => CoTree_approx(E, m, k(a))),
+                    tr, CoTree_approx_vis(E, m, c, k), it))
+        })
+}
+theorem Eutt_vis_cong<R>(E: Events, c: E.Cmd, k, g: E.Resp(c) → CoTree<R>(E),
+    e: (a: E.Resp(c)) → Eutt<R>(E, k(a), g(a))): Eutt<R>(E, CVis(E, c, k), CVis(E, c, g)) {
+    MkEutt(CoTree_vis_mono(E, c, k, g, λ a => e(a).forward), CoTree_vis_mono(E, c, g, k, λ a => e(a).backward))
+}
+theorem Eutt_bind_cong_l<A, B>(E: Events, t, u: CoTree<A>(E), h: A → CoTree<B>(E), st: Eutt<A>(E, t, u)):
+    Eutt<B>(E, CoTree_bind(E, t, h), CoTree_bind(E, u, h)) {
+    Eutt_bind_cong(E, t, u, h, h, st, λ a => Eutt_refl(E, h(a)))
+}
+theorem Eutt_bind_cong_r<A, B>(E: Events, t: CoTree<A>(E), h, k: A → CoTree<B>(E),
+    sh: (a: A) → Eutt<B>(E, h(a), k(a))): Eutt<B>(E, CoTree_bind(E, t, h), CoTree_bind(E, t, k)) {
+    Eutt_bind_cong(E, t, t, h, k, Eutt_refl(E, t), sh)
+}
+
+// The extra Tau introduced by Continue pays for one more pass.
+// Running the remainder of a pass binds the current body to the next
+// iteration. Only the finite interpreter consumes a loop counter.
+fn ITree_iter_rest<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E),
+    t: ITree<ITreeStep<A, B>>(E)) → ITree<B>(E) {
+    ITree_bind(E, t, ITree_iter_next(E, n, body))
+}
+fn CoTree_iter_rest<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E),
+    t: ITree<ITreeStep<A, B>>(E)) → CoTree<B>(E) {
+    CoTree_bind(E, CoTree_of_tree(E, t), CoTree_iter_next(E, λ a => CoTree_of_tree(E, body(a))))
+}
+fn CoTree_IterFrom<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), n: Nat) → Sort {
+    (a: A) → ITree_Into(E, ITree_iter(E, n, body, a), CoTree_iter(E, λ x => CoTree_of_tree(E, body(x)), a))
+}
+theorem CoTree_iter_pass_converges<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E),
+    cbody: A → CoTree<ITreeStep<A, B>>(E), n: Nat,
+    next: (a: A) → ITree_Into(E, ITree_iter(E, n, body, a), CoTree_iter(E, cbody, a)),
+    t: ITree<ITreeStep<A, B>>(E), u: CoTree<ITreeStep<A, B>>(E), h: ITree_Into(E, t, u)):
+    ITree_Into(E, ITree_bind(E, t, ITree_iter_next(E, n, body)),
+        CoTree_bind(E, u, CoTree_iter_next(E, cbody))) {
+    ITree_into_bind(E, t, u, ITree_iter_next(E, n, body), CoTree_iter_next(E, cbody), h,
+        λ x => match x {
+            Continue(a) => ITree_into_tau(E, ITree_iter(E, n, body, a), CoTree_iter(E, cbody, a), next(a)),
+            TreeBreak(b) => ITree_into_ret(E, b),
+        })
+}
+
+theorem ITree_into_iter<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E),
+    cbody: A → CoTree<ITreeStep<A, B>>(E), hb: (a: A) → ITree_Into(E, body(a), cbody(a)), n: Nat):
+    (a: A) → ITree_Into(E, ITree_iter(E, n, body, a), CoTree_iter(E, cbody, a)) {
+    match n {
+        Zero => λ a => ITree_into_cut(E, CoTree_iter(E, cbody, a)),
+        Succ(m) with (ih) => λ a => {
+            let left = CoTree_iter(E, cbody, a);
+            let right = CoTree_bind(E, cbody(a), CoTree_iter_next(E, cbody));
+            ITree_into_bisim(E, ITree_iter(E, Succ(m), body, a), right, left,
+                CoTree_iter_pass_converges(E, body, cbody, m, ih, body(a), cbody(a), hb(a)),
+                Bisim_sym(E, left, right, CoTree_iter_unfold(E, cbody, a)))
+        }
+    }
+}
+theorem CoTree_iter_refined<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), a: A):
+    Program_Refines(E, Program_iter(E, body, a), CoTree_program(E, CoTree_iter(E, λ x => CoTree_of_tree(E, body(x)), a))) {
+    λ tr (c: Converges<B>(E, Program_iter(E, body, a).at, tr)) =>
+        ITree_into_iter(E, body, λ x => CoTree_of_tree(E, body(x)), λ x => CoTree_of_tree_converges(E, body(x)),
+            c.n, a, tr, c.h)
+}
+theorem CoTree_iter_pass<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), n: Nat, a: A, tr: Trace<B>(E),
+    it: IsTrace(E, CoTree_approx(E, n, CoTree_iter(E, body, a)), tr)):
+    IsTrace(E, ITree_bind(E, CoTree_approx(E, n, body(a)), λ x => CoTree_approx(E, n, CoTree_iter_next(E, body, x))), tr) {
+    CoTree_bind_traces(E, body(a), CoTree_iter_next(E, body), n, tr,
+        IsTrace_of_same(E, CoTree_approx(E, n, CoTree_iter(E, body, a)),
+            CoTree_approx(E, n, CoTree_bind(E, body(a), CoTree_iter_next(E, body))),
+            tr, CoTree_iter_unfold(E, body, a, n), it))
+}
+
+theorem ITree_into_approx_iter<A, B>(E: Events, f, g: A → CoTree<ITreeStep<A, B>>(E),
+    n: Nat, h: (k: Nat) → k <= n → (a: A) → ITree_Into(E, CoTree_approx(E, k, f(a)), g(a))):
+    (a: A) → ITree_Into(E, CoTree_approx(E, n, CoTree_iter(E, f, a)), CoTree_iter(E, g, a)) {
+    match n generalizing (h) {
+        Zero => λ a => ITree_into_cut(E, CoTree_iter(E, g, a)),
+        Succ(m) with (ih) => λ a => {
+            let prev = ih(λ k le => h(k, le_succ_r(k, m, le)));
+            let next: (x: ITreeStep<A, B>) → ITree_Into(E, CoTree_approx(E, Succ(m), CoTree_iter_next(E, f, x)),
+                CoTree_iter_next(E, g, x)) = λ x => match x {
+                    Continue(b) => λ tr it => Eutt_tau_r(E, CoTree_iter(E, g, b)).forward(tr,
+                        prev(b, tr, CoTree_tau_traces(E, m, CoTree_iter(E, f, b), tr, it))),
+                    TreeBreak(b) => ITree_into_ret(E, b)
+                };
+            let left = CoTree_iter(E, g, a);
+            let right = CoTree_bind(E, g(a), CoTree_iter_next(E, g));
+            let step = ITree_into_bind(E, CoTree_approx(E, Succ(m), f(a)), g(a),
+                λ x => CoTree_approx(E, Succ(m), CoTree_iter_next(E, f, x)), CoTree_iter_next(E, g),
+                h(Succ(m), le_refl(Succ(m)), a), next);
+            λ tr it => Bisim_refines(E, right, left, Bisim_sym(E, left, right, CoTree_iter_unfold(E, g, a)),
+                tr, step(tr, CoTree_iter_pass(E, f, Succ(m), a, tr, it)))
+        }
+    }
+}
+theorem CoTree_iter_mono<A, B>(E: Events, f, g: A → CoTree<ITreeStep<A, B>>(E),
+    h: (a: A) → Program_Refines(E, CoTree_program(E, f(a)), CoTree_program(E, g(a))), a: A):
+    Program_Refines(E, CoTree_program(E, CoTree_iter(E, f, a)), CoTree_program(E, CoTree_iter(E, g, a))) {
+    λ tr (c: Converges<B>(E, CoTree_program(E, CoTree_iter(E, f, a)).at, tr)) =>
+        ITree_into_approx_iter(E, f, g, c.n, λ m _ x w i => h(x, w, MkConverges(m, i)), a, tr, c.h)
+}
+theorem Eutt_iter_cong<A, B>(E: Events, f, g: A → CoTree<ITreeStep<A, B>>(E),
+    h: (a: A) → Eutt<ITreeStep<A, B>>(E, f(a), g(a)), a: A):
+    Eutt<B>(E, CoTree_iter(E, f, a), CoTree_iter(E, g, a)) {
+    MkEutt(CoTree_iter_mono(E, f, g, λ x => h(x).forward, a), CoTree_iter_mono(E, g, f, λ x => h(x).backward, a))
+}
+fn CoTree_iter_again<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>) → CoTree<B>(E) {
+    match x { Continue(a) => CoTree_iter(E, body, a), TreeBreak(b) => CRet(E, b) }
+}
+theorem Eutt_iter_next_again<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>):
+    Eutt<B>(E, CoTree_iter_next(E, body, x), CoTree_iter_again(E, body, x)) {
+    match x { Continue(a) => Eutt_tau_l(E, CoTree_iter(E, body, a)), TreeBreak(b) => Eutt_refl(E, CRet(E, b)) }
+}
+theorem Eutt_iter_unfold<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A):
+    Eutt<B>(E, CoTree_iter(E, body, a), CoTree_bind(E, body(a), CoTree_iter_again(E, body))) {
+    let t = CoTree_iter(E, body, a);
+    let u = CoTree_bind(E, body(a), CoTree_iter_next(E, body));
+    Eutt_trans(E, t, u, CoTree_bind(E, body(a), CoTree_iter_again(E, body)),
+        Eutt_of_bisim(E, t, u, CoTree_iter_unfold(E, body, a)),
+        Eutt_bind_cong_r(E, body(a), CoTree_iter_next(E, body), CoTree_iter_again(E, body), Eutt_iter_next_again(E, body)))
+}
+
+// Trace inclusion for finite programs is preserved by sequencing.
+fn ITree_Included<R>(E: Events, t, u: ITree<R>(E)) → Sort {
+    (tr: Trace<R>(E)) → IsTrace(E, t, tr) → IsTrace(E, u, tr)
+}
+theorem ITree_included_bind<A, B>(E: Events, t, u: ITree<A>(E), h, k: A → ITree<B>(E),
+    left: ITree_Included(E, t, u), right: (a: A) → ITree_Included(E, h(a), k(a))):
+    ITree_Included(E, ITree_bind(E, t, h), ITree_bind(E, u, k)) {
+    λ tr it => {
+        let sp: BindSplit<A, B>(E, t, h, tr) = IsTrace_split_bind(E, t, h, tr, it);
+        match sp {
+            BindInside(first, i, stop, at) =>
+                tree_subst(tree_flip(at), λ y _ => IsTrace(E, ITree_bind(E, u, k), y),
+                    IsTrace_bind_at(E, u, k, first, λ _ => TEnd, left(first, i),
+                        λ r ret => false_elim(stop(Trace_returns_of_with(E, first, r, ret))))),
+            Past(first, r, i, ret, rest, sub, at) =>
+                tree_subst(tree_flip(at), λ y _ => IsTrace(E, ITree_bind(E, u, k), y),
+                    IsTrace_bind_at(E, u, k, first, λ _ => rest, left(first, i),
+                        λ r2 ret2 => tree_subst(Trace_returns_with_unique(E, first, r, r2, ret, ret2),
+                            λ y _ => IsTrace(E, k(y), rest), right(r, rest, sub))))
+        }
+    }
+}
+theorem CoTree_iter_traces<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), n: Nat):
+    (a: A) → ITree_Included(E,
+        CoTree_approx(E, n, CoTree_iter(E, λ x => CoTree_of_tree(E, body(x)), a)), ITree_iter(E, n, body, a)) {
+    match n {
+        Zero => λ a tr it => it,
+        Succ(m) with (ih) => λ a => {
+            let f: A → CoTree<ITreeStep<A, B>>(E) = λ x => CoTree_of_tree(E, body(x));
+            let next: (x: ITreeStep<A, B>) → ITree_Included(E, CoTree_approx(E, Succ(m), CoTree_iter_next(E, f, x)),
+                ITree_iter_next(E, m, body, x)) = λ x => match x {
+                    Continue(b) => λ tr it => ih(b, tr, CoTree_tau_traces(E, m, CoTree_iter(E, f, b), tr, it)),
+                    TreeBreak(b) => λ tr it => it
+                };
+            let sub = ITree_included_bind(E, CoTree_approx(E, Succ(m), f(a)), body(a),
+                λ x => CoTree_approx(E, Succ(m), CoTree_iter_next(E, f, x)), ITree_iter_next(E, m, body),
+                CoTree_of_tree_traces(E, Succ(m), body(a)), next);
+            λ tr it => sub(tr, CoTree_iter_pass(E, f, Succ(m), a, tr, it))
+        }
+    }
+}
+theorem CoTree_iter_refines<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), a: A):
+    Program_Refines(E, CoTree_program(E, CoTree_iter(E, λ x => CoTree_of_tree(E, body(x)), a)), Program_iter(E, body, a)) {
+    let f: A → CoTree<ITreeStep<A, B>>(E) = λ x => CoTree_of_tree(E, body(x));
+    λ tr (c: Converges<B>(E, CoTree_program(E, CoTree_iter(E, f, a)).at, tr)) =>
+        MkConverges(c.n, CoTree_iter_traces(E, body, c.n, a, tr, c.h))
+}
+
+// A coinductive tree inside a family of finite ones, trace by trace
+//
+// The other way: `CoTree_Onto(c, p)` says every trace of `c` at some depth
+// is one of the family `p` at some fuel. A family is a fuelled
+// denotation, which grows with its fuel, so the fuels each part of a trace
+// needs are raised to their sum (`IsTrace_fuel_monotone`). The loop case
+// is `CoTree_iter_refines` for a body that is itself a family in the fuel:
+// induction on the depth, one pass at a time.
+
+fn CoTree_Onto<R>(E: Events, c: CoTree<R>(E), p: Nat → ITree<R>(E)) → Sort {
+    (k: Nat) → (tr: Trace<R>(E)) → IsTrace(E, CoTree_approx(E, k, c), tr) → Converges<R>(E, p, tr)
+}
+
+theorem CoTree_onto_ret<R>(E: Events, r: R): CoTree_Onto<R>(E, CRet(E, r), λ n => Ret(r)) {
+    λ k => match k {
+        Zero => λ tr (it: CutTrace<R>(E, tr)) => tree_subst(tree_flip(CutTrace_ended(E, tr, it)), λ y q => Converges<R>(E, λ n => Ret(r), y),
+            @MkConverges(R, E, λ n => Ret(r), TEnd, Zero, IsTrace_nil(E, Ret(r)))),
+        Succ(_) => λ tr it => @MkConverges(R, E, λ n => Ret(r), tr, Zero, it),
+    }
+}
+
+theorem CoTree_onto_tau<R>(E: Events, c: CoTree<R>(E), p: Nat → ITree<R>(E), h: CoTree_Onto(E, c, p)):
+    CoTree_Onto<R>(E, CTau(E, c), λ n => Tau(p(n)))
+{
+    λ k => match k {
+        Zero => λ tr (it: CutTrace<R>(E, tr)) => tree_subst(tree_flip(CutTrace_ended(E, tr, it)), λ y q => Converges<R>(E, λ n => Tau(p(n)), y),
+            @MkConverges(R, E, λ n => Tau(p(n)), TEnd, Zero, IsTrace_nil(E, Tau(p(Zero))))),
+        Succ(m) => λ tr it => {
+            let d: Converges<R>(E, p, tr) = h(m, tr, CoTree_tau_traces(E, m, c, tr, it));
+            MkConverges(d.n, d.h)
+        },
+    }
+}
+
+// `spin` claims nothing more than a `Cut` does.
+theorem CoTree_onto_spin<R>(E: Events): CoTree_Onto<R>(E, CoTree_spin(E), λ n => Cut) {
+    λ k tr it => MkConverges(Zero, CoTree_spin_cut(E, k, tr, it))
+}
+
+theorem CoTree_onto_vis<R>(E: Events, c: E.Cmd, kc: E.Resp(c) → CoTree<R>(E), p: E.Resp(c) → Nat → ITree<R>(E),
+    h: (a: E.Resp(c)) → CoTree_Onto(E, kc(a), p(a))): CoTree_Onto<R>(E, CVis(E, c, kc), λ n => Vis(c, λ a => p(a, n)))
+{
+    λ k => match k {
+        Zero => λ tr it =>
+            MkConverges(0, @Prefix(R, E, c, tr, λ a rest => IsTrace(E, p(a, 0), rest), CutTrace_ended(E, tr, it))),
+        Succ(m) => λ tr it => {
+            let w: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, CoTree_approx(E, m, kc(a)), rest)) =
+                IsTrace_of_same(E, CoTree_approx(E, Succ(m), CVis(E, c, kc)),
+                    Vis(c, λ a => CoTree_approx(E, m, kc(a))), tr, CoTree_approx_vis(E, m, c, kc), it);
+            match w {
+                Prefix(at) => MkConverges(0, @Prefix(R, E, c, tr, λ a rest => IsTrace(E, p(a, 0), rest), at)),
+                TracePending(at) => MkConverges(0, @TracePending(R, E, c, tr, λ a rest => IsTrace(E, p(a, 0), rest), at)),
+                Answered(a, rest, at, sub) => {
+                    let d: Converges<R>(E, p(a), rest) = h(a, m, rest, sub);
+                    MkConverges(d.n, @Answered(R, E, c, tr, λ x tail => IsTrace(E, p(x, d.n), tail), a, rest, at, d.h))
+                }
+            }
+        }
+    }
+}
+
+// From a bisimilar tree: the approximations are the same.
+theorem CoTree_onto_bisim<R>(E: Events, c: CoTree<R>(E), u: CoTree<R>(E), p: Nat → ITree<R>(E), b: Bisim<R>(E, c, u),
+    h: CoTree_Onto(E, u, p)): CoTree_Onto(E, c, p)
+{
+    λ k tr it => h(k, tr, IsTrace_of_same(E, CoTree_approx(E, k, c), CoTree_approx(E, k, u), tr, Bisim_approx(E, k, c, u, b), it))
+}
+
+// Sequencing: split the trace of the bound approximations
+// (`CoTree_bind_traces`, `IsTrace_split_bind`), find each part at a fuel,
+// and raise both to their sum.
+theorem CoTree_onto_bind<A, B>(E: Events, c: CoTree<A>(E), p: Nat → ITree<A>(E), gp: ITree_Grows(E, p),
+    d: A → CoTree<B>(E), q: A → Nat → ITree<B>(E), gq: (r: A) → ITree_Grows(E, q(r)),
+    hc: CoTree_Onto(E, c, p), hd: (r: A) → CoTree_Onto(E, d(r), q(r))):
+    CoTree_Onto<B>(E, CoTree_bind(E, c, d), λ n => ITree_bind(E, p(n), λ r => q(r, n)))
+{
+    λ k tr it => {
+        let sp: BindSplit<A, B>(E, CoTree_approx(E, k, c), λ r => CoTree_approx(E, k, d(r)), tr) =
+            IsTrace_split_bind(E, CoTree_approx(E, k, c), λ r => CoTree_approx(E, k, d(r)), tr, CoTree_bind_traces(E, c, d, k, tr, it));
+        match sp {
+            BindInside(first, i, u, at) => {
+                let c1: Converges<A>(E, p, first) = hc(k, first, i);
+                let inner: IsTrace(E, ITree_bind(E, p(c1.n), λ r => q(r, c1.n)), Trace_seq(E, first, λ _ => TEnd)) =
+                    IsTrace_bind_at(E, p(c1.n), λ r => q(r, c1.n), first, λ _ => TEnd, c1.h,
+                        λ r ret => false_elim(u(Trace_returns_of_with(E, first, r, ret))));
+                tree_subst(tree_flip(at), λ y q2 => Converges<B>(E, λ n => ITree_bind(E, p(n), λ r => q(r, n)), y), MkConverges(c1.n, inner))
+            },
+            Past(first, r, i, ret, rest, sub, at) => {
+                let c1: Converges<A>(E, p, first) = hc(k, first, i);
+                let c2: Converges<B>(E, q(r), rest) = hd(r, k, rest, sub);
+                let lifted: IsTrace(E, q(r, c1.n + c2.n), rest) =
+                    IsTrace_fuel_monotone(E, q(r), gq(r), c2.n, c1.n + c2.n, le_add_r(c1.n, c2.n), rest, c2.h);
+                let inner: IsTrace(E, ITree_bind(E, p(c1.n + c2.n), λ r2 => q(r2, c1.n + c2.n)), Trace_seq(E, first, λ _ => rest)) =
+                    IsTrace_bind_at(E, p(c1.n + c2.n), λ r2 => q(r2, c1.n + c2.n), first, λ _ => rest,
+                        IsTrace_fuel_monotone(E, p, gp, c1.n, c1.n + c2.n, le_add_l(c1.n, c2.n), first, c1.h),
+                        λ r2 ret2 => tree_subst(Trace_returns_with_unique(E, first, r, r2, ret, ret2),
+                            λ y q2 => IsTrace(E, q(y, c1.n + c2.n), rest), lifted));
+                tree_subst(tree_flip(at), λ y q2 => Converges<B>(E, λ n => ITree_bind(E, p(n), λ r2 => q(r2, n)), y), MkConverges(c1.n + c2.n, inner))
+            },
+        }
+    }
+}
+
+theorem CoTree_onto_map<A, B>(E: Events, c: CoTree<A>(E), p: Nat → ITree<A>(E), gp: ITree_Grows(E, p), f: A → B,
+    h: CoTree_Onto(E, c, p)): CoTree_Onto<B>(E, CoTree_map(E, c, f), λ n => ITree_map(E, p(n), f))
+{
+    CoTree_onto_bind(E, c, p, gp, λ r => CRet(E, f(r)), λ r n => Ret(f(r)), λ r n => Refl(), h, λ r => CoTree_onto_ret(E, f(r)))
+}
+
+// What is left of the fuelled loop after a pass returned `x`, at every fuel
+// from some on: the depth's induction carries it.
+struct IterRestAt<A, B>(E: Events, body: Nat → A → ITree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>, rest: Trace<B>(E)) {
+    n: Nat,
+    at: (m: Nat) → n <= m → IsTrace(E, ITree_iter_next(E, m, body(Succ(m)), x), rest),
+}
+
+// A loop: the fuel-free loop over bodies each inside a family of fuelled
+// bodies is inside the fuelled loop whose body is that family at the same
+// fuel. By induction on the depth.
+theorem CoTree_onto_iter<A, B>(E: Events, body: Nat → A → ITree<ITreeStep<A, B>>(E),
+    grows: (n: Nat) → (a: A) → ITree_Below(E, body(n, a), body(Succ(n), a)),
+    cbody: A → CoTree<ITreeStep<A, B>>(E), hb: (a: A) → CoTree_Onto(E, cbody(a), λ n => body(n, a)), k: Nat):
+    (a: A) → (tr: Trace<B>(E)) → IsTrace(E, CoTree_approx(E, k, CoTree_iter(E, cbody, a)), tr) →
+    Converges<B>(E, λ n => ITree_iter(E, n, body(n), a), tr)
+{
+    match k {
+        Zero => λ a tr it => MkConverges(Zero, it),
+        Succ(m) with (ih) => λ a tr it => {
+            let sp: BindSplit<ITreeStep<A, B>, B>(E, CoTree_approx(E, Succ(m), cbody(a)),
+                λ x => CoTree_approx(E, Succ(m), CoTree_iter_next(E, cbody, x)), tr) =
+                IsTrace_split_bind(E, CoTree_approx(E, Succ(m), cbody(a)),
+                    λ x => CoTree_approx(E, Succ(m), CoTree_iter_next(E, cbody, x)), tr,
+                    CoTree_iter_pass(E, cbody, Succ(m), a, tr, it));
+            let gb: (a2: A) → ITree_Grows(E, λ n => body(n, a2)) = λ a2 n => grows(n, a2);
+            let next: (x: ITreeStep<A, B>) → (rest: Trace<B>(E)) → IsTrace(E, CoTree_approx(E, Succ(m), CoTree_iter_next(E, cbody, x)), rest) →
+                    IterRestAt<A, B>(E, body, x, rest) =
+                λ x => match x {
+                    Continue(a2) => λ rest sub => match ih(a2, rest,
+                        CoTree_tau_traces(E, m, CoTree_iter(E, cbody, a2), rest, sub)) {
+                        MkConverges(n2, h2) => MkIterRestAt(n2, λ m2 le =>
+                            IsTrace_of_below(E, ITree_iter(E, m2, body(m2), a2), ITree_iter(E, m2, body(Succ(m2)), a2), rest,
+                                ITree_iter_body_below(E, m2, body(m2), body(Succ(m2)), λ a3 => grows(m2, a3), a2),
+                                IsTrace_fuel_monotone(E, λ n => ITree_iter(E, n, body(n), a2),
+                                    λ n => ITree_iter_below(E, n, body(n), body(Succ(n)), λ a3 => grows(n, a3), a2),
+                                    n2, m2, le, rest, h2))),
+                    },
+                    TreeBreak(b) => λ rest sub => MkIterRestAt(Zero, λ m2 le => sub),
+                };
+            match sp {
+                BindInside(first, i, u, at) => match hb(a, Succ(m), first, i) {
+                    MkConverges(n1, h1) => {
+                        let inner: IsTrace(E, ITree_bind(E, body(Succ(n1), a), λ x => ITree_iter_next(E, n1, body(Succ(n1)), x)),
+                                Trace_seq(E, first, λ _ => TEnd)) =
+                            IsTrace_bind_at(E, body(Succ(n1), a), λ x => ITree_iter_next(E, n1, body(Succ(n1)), x), first, λ _ => TEnd,
+                                IsTrace_of_below(E, body(n1, a), body(Succ(n1), a), first, grows(n1, a), h1),
+                                λ r ret => false_elim(u(Trace_returns_of_with(E, first, r, ret))));
+                        tree_subst(tree_flip(at), λ y q => Converges<B>(E, λ n => ITree_iter(E, n, body(n), a), y), MkConverges(Succ(n1), inner))
+                    },
+                },
+                Past(first, x, i, ret, rest, sub, at) => match hb(a, Succ(m), first, i) {
+                    MkConverges(n1, h1) => match next(x, rest, sub) {
+                        MkIterRestAt(n2, h2) => {
+                            let inner: IsTrace(E, ITree_bind(E, body(Succ(n1 + n2), a), λ y => ITree_iter_next(E, n1 + n2, body(Succ(n1 + n2)), y)),
+                                    Trace_seq(E, first, λ _ => rest)) =
+                                IsTrace_bind_at(E, body(Succ(n1 + n2), a), λ y => ITree_iter_next(E, n1 + n2, body(Succ(n1 + n2)), y), first, λ _ => rest,
+                                    IsTrace_fuel_monotone(E, λ n => body(n, a), gb(a), n1, Succ(n1 + n2),
+                                        le_succ_r(n1, n1 + n2, le_add_l(n1, n2)), first, h1),
+                                    λ r2 ret2 => tree_subst(Trace_returns_with_unique(E, first, x, r2, ret, ret2),
+                                        λ y q => IsTrace(E, ITree_iter_next(E, n1 + n2, body(Succ(n1 + n2)), y), rest),
+                                        h2(n1 + n2, le_add_r(n1, n2))));
+                            tree_subst(tree_flip(at), λ y q => Converges<B>(E, λ n => ITree_iter(E, n, body(n), a), y), MkConverges(Succ(n1 + n2), inner))
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A coinductive tree cut at a depth, inside another
+//
+// `ITree_Into(approx(n, c), u)`: every trace `c` produces cut at depth `n`
+// is one of `u`'s. Construct by construct as `Into` is, at the one depth:
+// a bind's cut is the bind of the cuts (`CoTree_bind_traces`), and a loop
+// cut at `n` goes round at most `n` times, each pass cut at `n` or less.
+
+// A tree's cut is inside it.
+theorem ITree_into_approx<R>(E: Events, n: Nat, c: CoTree<R>(E)): ITree_Into(E, CoTree_approx(E, n, c), c) {
+    λ tr it => MkConverges(n, it)
+}
+
+// A shallower cut is inside whatever a deeper one is.
+theorem ITree_into_approx_le<R>(E: Events, k: Nat, n: Nat, le: k <= n, c: CoTree<R>(E), u: CoTree<R>(E),
+    h: ITree_Into(E, CoTree_approx(E, n, c), u)): ITree_Into(E, CoTree_approx(E, k, c), u)
+{
+    λ tr it => h(tr, IsTrace_fuel_monotone(E, λ m => CoTree_approx(E, m, c), CoTree_approx_grows(E, c), k, n, le, tr, it))
+}
+
+theorem ITree_into_approx_bind<A, B>(E: Events, c1: CoTree<A>(E), c2: CoTree<A>(E), h1: A → CoTree<B>(E), h2: A → CoTree<B>(E), n: Nat,
+    hc: ITree_Into(E, CoTree_approx(E, n, c1), c2), hh: (r: A) → ITree_Into(E, CoTree_approx(E, n, h1(r)), h2(r))):
+    ITree_Into(E, CoTree_approx(E, n, CoTree_bind(E, c1, h1)), CoTree_bind(E, c2, h2))
+{
+    λ tr it => ITree_into_bind(E, CoTree_approx(E, n, c1), c2, λ r => CoTree_approx(E, n, h1(r)), h2, hc, hh, tr,
+        CoTree_bind_traces(E, c1, h1, n, tr, it))
+}
+
+theorem CoTree_iter_converges<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), n: Nat):
+    CoTree_IterFrom(E, body, n) {
+    ITree_into_iter(E, body, λ x => CoTree_of_tree(E, body(x)), λ x => CoTree_of_tree_converges(E, body(x)), n)
+}

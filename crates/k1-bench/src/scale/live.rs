@@ -49,11 +49,11 @@ pub(super) fn run(name: &str, n: usize) -> Point {
     let nodes = Arc::new(AtomicUsize::new(0));
     let noise = join(n, |i| format!("z{i}: Nat"));
     let entry = match name {
-        "live.bool" | "live.prefix" => Some("std/tactic/bool_taut.hthr"),
-        "live.lrat" => Some("std/tactic/lrat.hthr"),
-        "live.cdcl" => Some("std/tactic/cdcl_bool.hthr"),
-        "live.cutsat" => Some("std/tactic_engines/cutsat_solver.hthr"),
-        "live.search" => Some("std/tactic/proof_context.hthr"),
+        "live.bool" | "live.prefix" => Some("std/tactic/sat/bool_taut.hthr"),
+        "live.lrat" => Some("std/tactic/sat/lrat.hthr"),
+        "live.cdcl" => Some("std/tactic/sat/cdcl_bool.hthr"),
+        "live.cutsat" => Some("std/tactic/arith/cutsat/solver.hthr"),
+        "live.search" => Some("std/tactic/core/proof_context.hthr"),
         "live.snapshot" => None,
         _ => unreachable!(),
     };

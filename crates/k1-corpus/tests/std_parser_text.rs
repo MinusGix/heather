@@ -12,10 +12,11 @@ use std::{fs, path::Path};
 
 fn check_package(package: &str, expected_files: usize, expected_counts: (usize, usize)) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let entry = root.join("std").join(package).join("entry.hthr");
+    let entry = root.join("std").join(format!("{package}.hthr"));
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
-    let prefix = format!("std::{package}::");
+    let exact = format!("std::{package}");
+    let prefix = format!("{exact}::");
     let mut module = Module::with_interning(true);
     let mut counts = (0, 0);
     let mut local_files = 0;
@@ -28,7 +29,7 @@ fn check_package(package: &str, expected_files: usize, expected_counts: (usize, 
             ast.errors.first()
         );
         ast.roots.drain(..file.imports.len());
-        if file.name.starts_with(&prefix) {
+        if file.name == exact || file.name.starts_with(&prefix) {
             local_files += 1;
             library::count(&ast, &mut counts);
         }
@@ -66,8 +67,8 @@ fn std_parser_text() {
     std::thread::Builder::new()
         .stack_size(128 << 20)
         .spawn(|| {
-            check_package("parser", 9, (168, 63));
-            check_package("text", 8, (276, 147));
+            check_package("parse", 8, (168, 63));
+            check_package("text", 12, (622, 367));
         })
         .unwrap()
         .join()

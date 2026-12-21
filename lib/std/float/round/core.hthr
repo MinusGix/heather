@@ -1,0 +1,416 @@
+import std::float::float;
+
+inductive Mode { NearestEven, NearestAway, TowardPos, TowardNeg, TowardZero }
+fn mode_conj(m: Mode) -> Mode {
+    match m { NearestEven => NearestEven, NearestAway => NearestAway, TowardPos => TowardNeg, TowardNeg => TowardPos, TowardZero => TowardZero }
+}
+theorem mode_conj_involutive(m: Mode): mode_conj(mode_conj(m)) == m {
+    match m { NearestEven => Refl(), NearestAway => Refl(), TowardPos => Refl(), TowardNeg => Refl(), TowardZero => Refl() }
+}
+
+// Half of the least quantum is the common unit of all midpoint comparisons.
+fn fgrid(F: Format, m: Int) -> Rat { drat(MkDyadic(m, isub(qmin(F), OfNat(1)))) }
+fn finite_units(F: Format, x: Finite(F)) -> Nat { mul(x.mag, pow(2, x.bexp)) }
+fn fH(F: Format, x: Finite(F)) -> Int { of_sign(x.neg, mul(finite_units(F, x), 2)) }
+fn fApprox(F: Format, x: Rat, h: Nat, st: Bool) -> Sort {
+    match st {
+        False => rSame(x, fgrid(F, OfNat(h))),
+        True => And::<rLt(fgrid(F, OfNat(h)), x), rLt(x, fgrid(F, OfNat(Succ(h))))>,
+    }
+}
+fn SignedApprox(F: Format, x: Rat, neg: Bool, h: Nat, st: Bool) -> Sort {
+    match neg { False => fApprox(F, x, h, st), True => fApprox(F, rneg(x), h, st) }
+}
+fn fBelow(F: Format, x: Rat, f: Finite(F)) -> Sort {
+    And::<rLe(fval(F, f), x), Pi(|g: Finite(F)| rLe(fval(F, g), x) -> fLe(F, g, f))>
+}
+fn fAbove(F: Format, x: Rat, f: Finite(F)) -> Sort {
+    And::<rLe(x, fval(F, f)), Pi(|g: Finite(F)| rLe(x, fval(F, g)) -> fLe(F, f, g))>
+}
+fn fdist(F: Format, f: Finite(F), x: Rat) -> Rat { rabs(rsub(fval(F, f), x)) }
+fn fNearest(F: Format, x: Rat, f: Finite(F)) -> Sort { Pi(|g: Finite(F)| rLe(fdist(F, f, x), fdist(F, g, x))) }
+fn fNearestEven(F: Format, x: Rat, f: Finite(F)) -> Sort {
+    And::<fNearest(F, x, f), Pi(|g: Finite(F)| fNearest(F, x, g) -> Or::<fSame(F, g, f), fEven(F, f)>)>
+}
+fn fNearestAway(F: Format, x: Rat, f: Finite(F)) -> Sort {
+    And::<fNearest(F, x, f), Pi(|g: Finite(F)| fNearest(F, x, g) -> rLe(rabs(fval(F, g)), rabs(fval(F, f))))>
+}
+fn Exceeds(F: Format, x: Rat) -> Sort { Pi(|g: Finite(F)| rLt(fval(F, g), x)) }
+fn Undercuts(F: Format, x: Rat) -> Sort { Pi(|g: Finite(F)| rLt(x, fval(F, g))) }
+fn ovf_h(F: Format) -> Nat { mul(Succ(max_mag(F) + max_mag(F)), pow(2, F.span)) }
+fn ovf(F: Format) -> Rat { fgrid(F, OfNat(ovf_h(F))) }
+fn TieStays(F: Format, even: Bool) -> Sort { And::<Truth(even), MaxEven(F)> }
+fn fFits(F: Format, even: Bool, x: Rat) -> Sort {
+    Truth(has_inf(F.specials)) -> Or::<rLt(rabs(x), ovf(F)), And::<TieStays(F, even), rSame(rabs(x), ovf(F))>>
+}
+fn Over(F: Format, even: Bool, x: Rat) -> Sort { And::<rLe(ovf(F), x), TieStays(F, even) -> rLt(ovf(F), x)> }
+fn FloatUnder(F: Format, even: Bool, x: Rat) -> Sort { And::<rLe(x, rneg(ovf(F))), TieStays(F, even) -> rLt(x, rneg(ovf(F)))> }
+fn RoundsTo(F: Format, mode: Mode, x: Rat, r: Float(F)) -> Sort {
+    match r {
+        FFin(f) => match mode {
+            NearestEven => And::<fNearestEven(F, x, f), fFits(F, True, x)>,
+            NearestAway => And::<fNearestAway(F, x, f), fFits(F, False, x)>,
+            TowardPos => Or::<fAbove(F, x, f), And::<Truth(has_inf(F.specials)) -> Empty, And::<fBelow(F, x, f), Exceeds(F, x)>>>,
+            TowardNeg => Or::<fBelow(F, x, f), And::<Truth(has_inf(F.specials)) -> Empty, And::<fAbove(F, x, f), Undercuts(F, x)>>>,
+            TowardZero => And::<NonNeg(x) -> fBelow(F, x, f), rLe(x, rzero()) -> fAbove(F, x, f)>,
+        },
+        Inf(neg, _) => match mode {
+            NearestEven => match neg { False => Over(F, True, x), True => FloatUnder(F, True, x) },
+            NearestAway => match neg { False => Over(F, False, x), True => FloatUnder(F, False, x) },
+            TowardPos => match neg { False => Exceeds(F, x), True => Empty },
+            TowardNeg => match neg { False => Empty, True => Undercuts(F, x) },
+            TowardZero => Empty,
+        },
+        NaN(_) => Empty,
+    }
+}
+fn SignIs(F: Format, x: Float(F), s: Bool) -> Sort {
+    match x { FFin(f) => f.neg == s, Inf(n, _) => n == s, NaN(_) => Empty }
+}
+fn float_Same(F: Format, a, b: Float(F)) -> Sort {
+    match a {
+        FFin(f) => match b { FFin(g) => fSame(F, f, g), Inf(_, _) => Empty, NaN(_) => Empty },
+        Inf(n, _) => match b { FFin(_) => Empty, Inf(m, _) => n == m, NaN(_) => Empty },
+        NaN(_) => Empty,
+    }
+}
+fn float_Le(F: Format, a, b: Float(F)) -> Sort {
+    match a {
+        FFin(f) => match b { FFin(g) => fLe(F, f, g), Inf(m, _) => m == False, NaN(_) => Empty },
+        Inf(n, _) => match b { FFin(_) => n == True, Inf(m, _) => Or::<n == True, m == False>, NaN(_) => Empty },
+        NaN(_) => Empty,
+    }
+}
+
+// Scan binades by halving the grid count until the significand fits.
+fn fpick(t, fuel: Nat) -> Nat -> Nat -> Nat {
+    match fuel {
+        Zero => |s, b: Nat| b,
+        Succ(k) with (ih) => |s, b: Nat| match leb(Succ(s), t) { True => b, False => ih(half(s), Succ(b)) },
+    }
+}
+fn e_of(F: Format, h: Nat) -> Nat { fpick(ftop(F), F.span, half(h), 0) }
+fn m_of(F: Format, h: Nat) -> Nat { shr(h, Succ(e_of(F, h))) }
+fn limit_h(F: Format) -> Nat { mul(Succ(max_mag(F)), pow(2, Succ(F.span))) }
+fn down(F: Format, h: Nat) -> Finite(F) {
+    Option_unwrap_or(finite_checked(F, False, m_of(F, h), e_of(F, h)), max_finite(F))
+}
+fn float_after(F: Format, k, b: Nat) -> Option<Finite(F)> {
+    match same(Succ(k), ftop(F)) {
+        True => finite_checked(F, False, fhalf(F), Succ(b)),
+        False => finite_checked(F, False, Succ(k), b),
+    }
+}
+fn up(F: Format, h: Nat) -> Option<Finite(F)> { float_after(F, m_of(F, h), e_of(F, h)) }
+fn overflow_up(F: Format, d: Finite(F)) -> Float(F) {
+    match ftruth_dec(has_inf(F.specials)) { Inl(has) => Inf(False, has), Inr(_) => FFin(d) }
+}
+fn step_up(F: Format, d: Finite(F), o: Option<Finite(F)>) -> Float(F) {
+    match o { Some(u) => FFin(u), None => overflow_up(F, d) }
+}
+fn tie_cell(F: Format, d: Finite(F), o: Option<Finite(F)>, even: Bool) -> Float(F) {
+    match Bool_and(even, same(low_bit(lsb(F, d.mag, d.bexp)), 0)) { True => FFin(d), False => step_up(F, d, o) }
+}
+fn mid_h(F: Format, d: Finite(F), o: Option<Finite(F)>, delta, midpoint: Nat, st, even: Bool) -> Float(F) {
+    match leb(Succ(delta), midpoint) {
+        True => FFin(d),
+        False => match Bool_or(st, leb(Succ(midpoint), delta)) {
+            True => step_up(F, d, o),
+            False => tie_cell(F, d, o, even),
+        },
+    }
+}
+fn nearest_h(F: Format, h: Nat, st, even: Bool) -> Float(F) {
+    mid_h(F, down(F, h), up(F, h), sub(h, mul(finite_units(F, down(F, h)), 2)), pow(2, e_of(F, h)), st, even)
+}
+fn round_h(F: Format, mode: Mode, h: Nat, st: Bool) -> Float(F) {
+    match mode {
+        NearestEven => nearest_h(F, h, st, True),
+        NearestAway => nearest_h(F, h, st, False),
+        TowardPos => match Bool_or(st, leb(Succ(mul(finite_units(F, down(F, h)), 2)), h)) {
+            True => step_up(F, down(F, h), up(F, h)),
+            False => FFin(down(F, h)),
+        },
+        TowardNeg => FFin(down(F, h)),
+        TowardZero => FFin(down(F, h)),
+    }
+}
+fn round_signed(F: Format, mode: Mode, neg: Bool, h: Nat, st: Bool) -> Float(F) {
+    match neg { False => round_h(F, mode, h, st), True => float_neg(F, round_h(F, mode_conj(mode), h, st)) }
+}
+fn dy_up(F: Format, e: Int) -> Nat { pos_part(isub(e, isub(qmin(F), OfNat(1)))) }
+fn dy_dn(F: Format, e: Int) -> Nat { neg_part(isub(e, isub(qmin(F), OfNat(1)))) }
+fn dy_h(F: Format, n: Nat, e: Int) -> Nat { shr(mul(n, pow(2, dy_up(F, e))), dy_dn(F, e)) }
+fn dy_st(F: Format, n: Nat, e: Int) -> Bool {
+    leb(Succ(mul(dy_h(F, n, e), pow(2, dy_dn(F, e)))), mul(n, pow(2, dy_up(F, e))))
+}
+fn round_dyadic(F: Format, mode: Mode, d: Dyadic) -> Float(F) {
+    round_signed(F, mode, dsign_or(d, False), dy_h(F, natAbs(d.mant), d.exp), dy_st(F, natAbs(d.mant), d.exp))
+}
+fn rat_p(F: Format) -> Nat { pow(2, pos_part(isub(qmin(F), OfNat(1)))) }
+fn rat_q(F: Format) -> Nat { pow(2, neg_part(isub(qmin(F), OfNat(1)))) }
+fn rat_grid_div(F: Format, x: Rat) -> DivMod { ldiv(mul(natAbs(x.num), rat_q(F)), mul(den(x), rat_p(F))) }
+fn rat_h(F: Format, x: Rat) -> Nat { quot(rat_grid_div(F, x)) }
+fn rat_st(F: Format, x: Rat) -> Bool { leb(1, rem(rat_grid_div(F, x))) }
+fn next_up_neg(F: Format, u: Nat) -> Option<Finite(F)> {
+    match u { Zero => up(F, 0), Succ(k) => Some(fneg(F, down(F, Succ(mul(k, 2))))) }
+}
+fn next_up(F: Format, f: Finite(F)) -> Option<Finite(F)> {
+    match f.neg { False => up(F, mul(finite_units(F, f), 2)), True => next_up_neg(F, finite_units(F, f)) }
+}
+fn next_down(F: Format, f: Finite(F)) -> Option<Finite(F)> { Option_map(next_up(F, fneg(F, f)), fneg(F)) }
+fn IsNextUp(F: Format, f: Finite(F), o: Option<Finite(F)>) -> Sort {
+    match o {
+        Some(s) => And::<fLt(F, f, s), Pi(|g: Finite(F)| fLt(F, f, g) -> fLe(F, s, g))>,
+        None => Pi(|g: Finite(F)| fLe(F, g, f)),
+    }
+}
+fn IsNextDown(F: Format, f: Finite(F), o: Option<Finite(F)>) -> Sort {
+    match o {
+        Some(s) => And::<fLt(F, s, f), Pi(|g: Finite(F)| fLt(F, g, f) -> fLe(F, g, s))>,
+        None => Pi(|g: Finite(F)| fLe(F, f, g)),
+    }
+}
+
+// Moving the significand to the common half-unit grid is exact.
+theorem eft_signed_scale(s: Bool, m, b: Nat):
+        dscale(of_sign(s, m), Succ(b)) == of_sign(s, mul(mul(m, pow(2, b)), 2)) {
+    let v = mul(m, pow(2, Succ(b)));
+    let w = mul(mul(m, pow(2, b)), 2);
+    let h = nflip(mul_assoc(m, pow(2, b), 2));
+    match s {
+        False => cong_of(OfNat, v, w, h),
+        True => int_chain(mul_neg_l(OfNat(m), dpow(Succ(b))), cong_of(negOfNat, v, w, h)),
+    }
+}
+theorem eft_succ(b: Nat): Succ(b) == 1 + b = by omega;
+theorem grid_exponent(q: Int, b: Nat):
+        iadd(isub(q, OfNat(1)), OfNat(Succ(b))) == iadd(q, OfNat(b)) {
+    let e = isub(q, OfNat(1));
+    int_chain(under(iadd(e), cong_of(OfNat, Succ(b), 1 + b, eft_succ(b))),
+        int_chain(int_flip(iadd_assoc(e, OfNat(1), OfNat(b))),
+            under(|z: Int| iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1)))))
+}
+theorem val_of_H(F: Format, f: Finite(F), D: Int, e: fH(F, f) == D):
+        rSame(fval(F, f), fgrid(F, D)) {
+    let a = isub(qmin(F), OfNat(1));
+    let m = fsigned(F, f);
+    let b = f.bexp;
+    let h = int_chain(eft_signed_scale(f.neg, f.mag, b), e);
+    let p = dalign_at(m, a, Succ(b), fq(F, f), grid_exponent(qmin(F), b));
+    J(λ z q => rSame(fval(F, f), fgrid(F, z)), same_sym(fgrid(F, dscale(m, Succ(b))), fval(F, f), p), h)
+}
+theorem eft_val_grid(F: Format, f: Finite(F)): rSame(fval(F, f), fgrid(F, fH(F, f))) =
+    val_of_H(F, f, fH(F, f), Refl());
+
+// Order and addition can be checked on the half-unit coordinates.
+theorem fgrid_le(F: Format, a, b: Int, h: iLe(a, b)): rLe(fgrid(F, a), fgrid(F, b)) =
+    dle_of_mant_le(a, b, isub(qmin(F), OfNat(1)), h);
+theorem fgrid_lt(F: Format, a, b: Int, h: iLt(a, b)): rLt(fgrid(F, a), fgrid(F, b)) =
+    dlt_of_mant_lt(a, b, isub(qmin(F), OfNat(1)), h);
+theorem le_of_grid_le(F: Format, a, b: Int, h: rLe(fgrid(F, a), fgrid(F, b))): iLe(a, b) =
+    dmant_le_of_le(a, b, isub(qmin(F), OfNat(1)), h);
+theorem lt_of_grid_lt(F: Format, a, b: Int, h: rLt(fgrid(F, a), fgrid(F, b))): iLt(a, b) =
+    dmant_lt_of_lt(a, b, isub(qmin(F), OfNat(1)), h);
+theorem fgrid_add(F: Format, a, b: Int): rSame(fgrid(F, iadd(a, b)), radd(fgrid(F, a), fgrid(F, b))) =
+    drat_add_exp(a, b, isub(qmin(F), OfNat(1)));
+theorem fgrid_zero(F: Format): rSame(fgrid(F, OfNat(0)), rzero()) = dzero_mant(isub(qmin(F), OfNat(1)));
+theorem fzero_val(F: Format, n: Bool): rSame(fval(F, fzero(F, n)), rzero()) = fzero_dyadic(F, n);
+
+// A finite nearest result is necessarily one of the two enclosing
+// representable values. This property also covers the saturation cases.
+theorem dist_below(F: Format, x: Rat, f: Finite(F), le: rLe(fval(F, f), x)):
+    rSame(fdist(F, f, x), rsub(x, fval(F, f))) = left_distance(x, fval(F, f), le);
+theorem dist_above(F: Format, x: Rat, f: Finite(F), ge: rLe(x, fval(F, f))):
+    rSame(fdist(F, f, x), rsub(fval(F, f), x)) = right_distance(x, fval(F, f), ge);
+theorem dist_respects(F: Format, x: Rat, f, g: Finite(F), h: fSame(F, f, g)): rSame(fdist(F, f, x), fdist(F, g, x)) =
+    abs_respects(rsub(fval(F, f), x), rsub(fval(F, g), x), rsub_respects(fval(F, f), fval(F, g), x, x, h, same_refl(x)));
+theorem below_of_nearest(F: Format, x: Rat, f: Finite(F), n: fNearest(F, x, f), le: rLe(fval(F, f), x)): fBelow(F, x, f) =
+    MkAnd(le, |g: Finite(F), gle: rLe(fval(F, g), x)| le_of_sub_le_sub_l(x, fval(F, g), fval(F, f),
+        rle_respects(fdist(F, f, x), rsub(x, fval(F, f)), fdist(F, g, x), rsub(x, fval(F, g)),
+            dist_below(F, x, f, le), dist_below(F, x, g, gle), n(g))));
+theorem above_of_nearest(F: Format, x: Rat, f: Finite(F), n: fNearest(F, x, f), ge: rLe(x, fval(F, f))): fAbove(F, x, f) =
+    MkAnd(ge, |g: Finite(F), gge: rLe(x, fval(F, g))| le_of_sub_le_sub_r(x, fval(F, f), fval(F, g),
+        rle_respects(fdist(F, f, x), rsub(fval(F, f), x), fdist(F, g, x), rsub(fval(F, g), x),
+            dist_above(F, x, f, ge), dist_above(F, x, g, gge), n(g))));
+theorem nearest_faithful(F: Format, x: Rat, f: Finite(F), n: fNearest(F, x, f)): Or::<fBelow(F, x, f), fAbove(F, x, f)> {
+    match rle_total(fval(F, f), x) {
+        Inl(le) => Inl(below_of_nearest(F, x, f, n, le)),
+        Inr(ge) => Inr(above_of_nearest(F, x, f, n, ge)),
+    }
+}
+theorem rounds_faithful(F: Format, mode: Mode, x: Rat, f: Finite(F)):
+    RoundsTo(F, mode, x, FFin(f)) -> Or::<fBelow(F, x, f), fAbove(F, x, f)> {
+    match mode {
+        NearestEven => |h: RoundsTo(F, NearestEven, x, FFin(f))| nearest_faithful(F, x, f, h.left.left),
+        NearestAway => |h: RoundsTo(F, NearestAway, x, FFin(f))| nearest_faithful(F, x, f, h.left.left),
+        TowardPos => |h: RoundsTo(F, TowardPos, x, FFin(f))| match h { Inl(a) => Inr(a), Inr(b) => Inl(b.right.left) },
+        TowardNeg => |h: RoundsTo(F, TowardNeg, x, FFin(f))| match h { Inl(b) => Inl(b), Inr(a) => Inr(a.right.left) },
+        TowardZero => |h: RoundsTo(F, TowardZero, x, FFin(f))| match rle_total(rzero(), x) {
+            Inl(p) => Inl(h.left(p)), Inr(q) => Inr(h.right(q)),
+        },
+    }
+}
+theorem below_unique(F: Format, x: Rat, f, g: Finite(F), a: fBelow(F, x, f), b: fBelow(F, x, g)): fSame(F, f, g) =
+    le_antisymm(fval(F, f), fval(F, g), b.right(f, a.left), a.right(g, b.left));
+theorem above_unique(F: Format, x: Rat, f, g: Finite(F), a: fAbove(F, x, f), b: fAbove(F, x, g)): fSame(F, f, g) =
+    le_antisymm(fval(F, f), fval(F, g), a.right(g, b.left), b.right(f, a.left));
+theorem above_not_exceeds(F: Format, x: Rat, f: Finite(F), a: fAbove(F, x, f), e: Exceeds(F, x)): Empty =
+    not_le_of_lt(fval(F, f), x, e(f), a.left);
+theorem below_not_undercuts(F: Format, x: Rat, f: Finite(F), b: fBelow(F, x, f), u: Undercuts(F, x)): Empty =
+    not_le_of_lt(x, fval(F, f), u(f), b.left);
+theorem below_self(F: Format, f: Finite(F)): fBelow(F, fval(F, f), f) = MkAnd(fle_refl(F, f), |g: Finite(F), h: fLe(F, g, f)| h);
+theorem above_self(F: Format, f: Finite(F)): fAbove(F, fval(F, f), f) = MkAnd(fle_refl(F, f), |g: Finite(F), h: fLe(F, f, g)| h);
+theorem nearest_self(F: Format, f: Finite(F)): fNearest(F, fval(F, f), f) =
+    |g: Finite(F)| le_of_same_of_le(fdist(F, f, fval(F, f)), rzero(), fdist(F, g, fval(F, f)),
+        abs_sub_self(fval(F, f)), rabs_nonneg(rsub(fval(F, g), fval(F, f))));
+theorem nearest_self_same(F: Format, f, g: Finite(F), n: fNearest(F, fval(F, f), g)): fSame(F, g, f) {
+    match nearest_faithful(F, fval(F, f), g, n) {
+        Inl(b) => below_unique(F, fval(F, f), g, f, b, below_self(F, f)),
+        Inr(a) => above_unique(F, fval(F, f), g, f, a, above_self(F, f)),
+    }
+}
+theorem nearest_even_self(F: Format, f: Finite(F)): fNearestEven(F, fval(F, f), f) =
+    MkAnd(nearest_self(F, f), |g: Finite(F), n: fNearest(F, fval(F, f), g)| Inl(nearest_self_same(F, f, g, n)));
+theorem nearest_away_self(F: Format, f: Finite(F)): fNearestAway(F, fval(F, f), f) =
+    MkAnd(nearest_self(F, f), |g: Finite(F), n: fNearest(F, fval(F, f), g)| le_of_same(rabs(fval(F, g)), rabs(fval(F, f)),
+        abs_respects(fval(F, g), fval(F, f), nearest_self_same(F, f, g, n))));
+
+theorem le_of_H_le(F: Format, f, g: Finite(F), h: iLe(fH(F, f), fH(F, g))): fLe(F, f, g) =
+    le_of_same_of_le(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), eft_val_grid(F, f),
+        le_of_same_r(fgrid(F, fH(F, f)), fgrid(F, fH(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_le(F, fH(F, f), fH(F, g), h)));
+theorem H_le_of_le(F: Format, f, g: Finite(F), h: fLe(F, f, g)): iLe(fH(F, f), fH(F, g)) =
+    le_of_grid_le(F, fH(F, f), fH(F, g), rle_respects(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), fgrid(F, fH(F, g)),
+        eft_val_grid(F, f), eft_val_grid(F, g), h));
+theorem lt_of_H_lt(F: Format, f, g: Finite(F), h: iLt(fH(F, f), fH(F, g))): fLt(F, f, g) =
+    lt_of_same_l(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), eft_val_grid(F, f),
+        lt_of_same_r(fgrid(F, fH(F, f)), fgrid(F, fH(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_lt(F, fH(F, f), fH(F, g), h)));
+theorem H_lt_of_lt(F: Format, f, g: Finite(F), h: fLt(F, f, g)): iLt(fH(F, f), fH(F, g)) =
+    lt_of_grid_lt(F, fH(F, f), fH(F, g), rlt_respects(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), fgrid(F, fH(F, g)),
+        eft_val_grid(F, f), eft_val_grid(F, g), h));
+theorem same_of_H_eq(F: Format, f, g: Finite(F), h: fH(F, f) == fH(F, g)): fSame(F, f, g) =
+    same_trans(fval(F, f), fgrid(F, fH(F, g)), fval(F, g), val_of_H(F, f, fH(F, g), h),
+        same_sym(fval(F, g), fgrid(F, fH(F, g)), eft_val_grid(F, g)));
+
+// At a lower exponent the entire binade fits below the leading
+// significand of the next binade. At the top use the cut bound.
+theorem fbinade_top(k, b: Nat): mul(pow(2, Succ(k)), pow(2, b)) == mul(pow(2, k), pow(2, Succ(b))) =
+    nchain(mul_swap(pow(2, k), 2, pow(2, b)), mul_assoc(pow(2, k), pow(2, b), 2));
+theorem funits_inner(F: Format, m, b: Nat, p: Succ(m) <= ftop(F), h: Succ(b) <= F.span):
+    mul(m, pow(2, b)) <= mul(max_mag(F), pow(2, F.span)) {
+    let a = mul_le_mono_r(pow(2, b), m, ftop(F), le_of_lt(m, ftop(F), p));
+    let q = le_cast(mul(m, pow(2, b)), mul(m, pow(2, b)), mul(ftop(F), pow(2, b)), mul(fhalf(F), pow(2, Succ(b))),
+        Refl(), fbinade_top(F.frac, b), a);
+    le_trans(mul(m, pow(2, b)), mul(fhalf(F), pow(2, Succ(b))), mul(max_mag(F), pow(2, F.span)), q,
+        mul_le_mono(fhalf(F), max_mag(F), pow(2, Succ(b)), pow(2, F.span), max_mag_bounds(F).left,
+            pow_le_pow_r(2, Succ(b), F.span, two_positive(), h)))
+}
+theorem flast_bound(m, k, t, r: Nat, h: Succ(m + k) <= t, e: r + Succ(k) == t): m <= r = by omega;
+theorem units_le_max(F: Format, f: Finite(F)): finite_units(F, f) <= finite_units(F, max_finite(F)) {
+    let ok = canonical_elim(F, f.mag, f.bexp, f.ok);
+    match nat_le_dec(F.span, f.bexp) {
+        Inl(p) => mul_le_mono(f.mag, max_mag(F), pow(2, f.bexp), pow(2, F.span),
+            flast_bound(f.mag, F.cut, ftop(F), max_mag(F), ok.right.right.right(p),
+                sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok))),
+            pow_le_pow_r(2, f.bexp, F.span, two_positive(), ok.right.left)),
+        Inr(n) => funits_inner(F, f.mag, f.bexp, ok.left, lt_of_not_le(f.bexp, F.span, n)),
+    }
+}
+theorem fsigned_le(s: Bool, n: Nat): iLe(of_sign(s, n), OfNat(n)) {
+    match s {
+        False => ile_refl(OfNat(n)),
+        True => ile_trans(negOfNat(n), OfNat(0), OfNat(n), neg_ofNat_le_zero(n), zero_le_ofNat(n)),
+    }
+}
+theorem H_le_max(F: Format, f: Finite(F)): iLe(fH(F, f), fH(F, max_finite(F))) =
+    ile_trans(fH(F, f), OfNat(mul(finite_units(F, f), 2)), fH(F, max_finite(F)), fsigned_le(f.neg, mul(finite_units(F, f), 2)),
+        mul_le_mono_r(2, finite_units(F, f), finite_units(F, max_finite(F)), units_le_max(F, f)));
+theorem fval_le_max(F: Format, f: Finite(F)): fLe(F, f, max_finite(F)) = le_of_H_le(F, f, max_finite(F), H_le_max(F, f));
+theorem fmax_ovf(m, k: Nat, hk: 0 < k): mul(mul(m, k), 2) < mul(Succ(m + m), k) =
+    lt_cast(mul(k, m + m), mul(mul(m, k), 2), mul(k, Succ(m + m)), mul(Succ(m + m), k),
+        nchain(mul_comm(k, m + m), nchain(nunder(|v: Nat| mul(v, k), nflip(mul_two(m))), mul_swap(m, 2, k))),
+        mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))));
+theorem max_H_lt_ovf(F: Format): iLt(fH(F, max_finite(F)), OfNat(ovf_h(F))) =
+    fmax_ovf(max_mag(F), pow(2, F.span), pow_two_pos(F.span));
+theorem lt_ovf(F: Format, f: Finite(F)): rLt(fval(F, f), ovf(F)) =
+    lt_of_same_l(fval(F, f), fgrid(F, fH(F, f)), ovf(F), eft_val_grid(F, f),
+        fgrid_lt(F, fH(F, f), OfNat(ovf_h(F)), lt_of_le_of_lt(fH(F, f), fH(F, max_finite(F)), OfNat(ovf_h(F)),
+            H_le_max(F, f), max_H_lt_ovf(F))));
+theorem ovf_pos(F: Format): Positive(ovf(F)) =
+    lt_of_same_l(rzero(), fval(F, fzero(F, False)), ovf(F),
+        same_sym(fval(F, fzero(F, False)), rzero(), fzero_val(F, False)), lt_ovf(F, fzero(F, False)));
+theorem abs_lt_ovf(F: Format, f: Finite(F)): rLt(rabs(fval(F, f)), ovf(F)) {
+    match rabs_cases(fval(F, f)) {
+        Inl(c) => lt_of_same_l(rabs(fval(F, f)), fval(F, f), ovf(F), c.right, lt_ovf(F, f)),
+        Inr(c) => lt_of_same_l(rabs(fval(F, f)), fval(F, fneg(F, f)), ovf(F),
+            same_trans(rabs(fval(F, f)), rneg(fval(F, f)), fval(F, fneg(F, f)), c.right,
+                same_sym(fval(F, fneg(F, f)), rneg(fval(F, f)), fval_neg(F, f))), lt_ovf(F, fneg(F, f))),
+    }
+}
+theorem fits_val(F: Format, f: Finite(F), even: Bool): fFits(F, even, fval(F, f)) =
+    |has: Truth(has_inf(F.specials))| Inl(abs_lt_ovf(F, f));
+theorem rounds_exact(F: Format, mode: Mode, f: Finite(F)): RoundsTo(F, mode, fval(F, f), FFin(f)) {
+    match mode {
+        NearestEven => MkAnd(nearest_even_self(F, f), fits_val(F, f, True)),
+        NearestAway => MkAnd(nearest_away_self(F, f), fits_val(F, f, False)),
+        TowardPos => Inl(above_self(F, f)),
+        TowardNeg => Inl(below_self(F, f)),
+        TowardZero => MkAnd(|p: NonNeg(fval(F, f))| below_self(F, f), |q: rLe(fval(F, f), rzero())| above_self(F, f)),
+    }
+}
+
+// Align the exact input and two consecutive grid points at a common
+// exponent. The shift remainder determines whether both bounds are strict.
+theorem grid_align_exp(e, g: Int):
+    iadd(isub(g, OfNat(neg_part(isub(e, g)))), OfNat(pos_part(isub(e, g)))) == e {
+    let t = isub(e, g);
+    let p = OfNat(pos_part(t));
+    let n = OfNat(neg_part(t));
+    int_chain(dswap(g, int_neg(n), p), int_chain(iadd_assoc(g, p, int_neg(n)),
+        int_chain(under(iadd(g), int_flip(pos_sub_neg(t))), int_chain(iadd_comm(g, t), add_neg_cancel_l(e, g)))))
+}
+theorem grid_bracket(F: Format, x: Rat, h, a, b, c: Nat, e: Int,
+    l: rSame(drat(MkDyadic(OfNat(a), e)), fgrid(F, OfNat(h))),
+    v: rSame(drat(MkDyadic(OfNat(b), e)), x),
+    r: rSame(drat(MkDyadic(OfNat(c), e)), fgrid(F, OfNat(Succ(h)))),
+    lo: a <= b, hi: b < c, st: Bool): leb(Succ(a), b) == st -> fApprox(F, x, h, st) {
+    let u = drat(MkDyadic(OfNat(a), e));
+    let y = drat(MkDyadic(OfNat(b), e));
+    let z = drat(MkDyadic(OfNat(c), e));
+    match st {
+        False => |p: leb(Succ(a), b) == False| same_trans(x, y, fgrid(F, OfNat(h)), same_sym(y, x, v),
+            eq_subst_r(|j: Nat| rSame(drat(MkDyadic(OfNat(j), e)), fgrid(F, OfNat(h))),
+                le_antisym(a, b, lo, le_of_not_lt(a, b, not_le_of_leb(Succ(a), b, p))), l)),
+        True => |p: leb(Succ(a), b) == True| MkAnd(
+            rlt_respects(u, fgrid(F, OfNat(h)), y, x, l, v, dlt_of_mant_lt(OfNat(a), OfNat(b), e, le_of_leb(Succ(a), b, p))),
+            rlt_respects(y, x, z, fgrid(F, OfNat(Succ(h))), v, r, dlt_of_mant_lt(OfNat(b), OfNat(c), e, hi))),
+    }
+}
+theorem dy_approx(F: Format, x: Rat, n: Nat, e: Int, value: rSame(drat(MkDyadic(OfNat(n), e)), x)):
+    fApprox(F, x, dy_h(F, n, e), dy_st(F, n, e)) {
+    let g = isub(qmin(F), OfNat(1));
+    let u = dy_up(F, e);
+    let d = dy_dn(F, e);
+    let k = isub(g, OfNat(d));
+    let m = mul(n, pow(2, u));
+    let h = dy_h(F, n, e);
+    let a = mul(h, pow(2, d));
+    let b = mul(Succ(h), pow(2, d));
+    let at = add_neg_cancel_l(g, OfNat(d));
+    grid_bracket(F, x, h, a, m, b, k, dalign_at(OfNat(h), k, d, g, at),
+        same_trans(drat(MkDyadic(OfNat(m), k)), drat(MkDyadic(OfNat(n), e)), x,
+            dalign_at(OfNat(n), k, u, e, grid_align_exp(e, g)), value),
+        dalign_at(OfNat(Succ(h)), k, d, g, at), shr_mul_le(d, m), lt_succ_shr_mul(d, m), dy_st(F, n, e), Refl())
+}
+theorem dy_signed_parts(F: Format, m, e: Int): SignedApprox(F, drat(MkDyadic(m, e)), dsign_or(MkDyadic(m, e), False),
+    dy_h(F, natAbs(m), e), dy_st(F, natAbs(m), e)) {
+    match m {
+        OfNat(n) => match n {
+            Zero => dy_approx(F, drat(MkDyadic(OfNat(0), e)), 0, e, same_refl(drat(MkDyadic(OfNat(0), e)))),
+            Succ(j) => dy_approx(F, drat(MkDyadic(OfNat(Succ(j)), e)), Succ(j), e, same_refl(drat(MkDyadic(OfNat(Succ(j)), e)))),
+        },
+        NegSucc(j) => dy_approx(F, rneg(drat(MkDyadic(NegSucc(j), e))), Succ(j), e, drat_neg(MkDyadic(NegSucc(j), e))),
+    }
+}
+theorem dy_signed_approx(F: Format, d: Dyadic): SignedApprox(F, drat(d), dsign_or(d, False),
+    dy_h(F, natAbs(d.mant), d.exp), dy_st(F, natAbs(d.mant), d.exp)) = dy_signed_parts(F, d.mant, d.exp);

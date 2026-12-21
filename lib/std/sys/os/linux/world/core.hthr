@@ -1,0 +1,158 @@
+// Linux as a capability: effectful code as pure code over a world
+// (docs/language/effects-capabilities-design.md; issues/effects-uniqueness-surface.md;
+// docs/language/sequencing-surface-design.md §8).
+//
+// Each Linux operation takes an Io and returns the updated capability
+// together with its answer. For example, Io_read(io, fd, n) produces a
+// Mutated<Io, ReadResult>. Its after field carries the next world and
+// its value field holds the answer.
+//
+// An `Io` is a **world**, the environment's strategy, and the **exchanges
+// so far**. The world answers a call from the history, so it is every
+// deterministic environment there is (a terminal that echoes, a file that
+// grows, a disk that fails on the third write): a function of the history
+// is the most general strategy, and nothing about Linux is assumed. The
+// history is what the program did, newest first, and is how a theorem
+// states it (`Io_sent`: the bytes it wrote to a descriptor).
+//
+// The tree reading. A tree over Linux's calls (a spec) is
+// read against a world: each command is put to the world and answered, as
+// the compiled program's calls are by Linux. `Io_against` reads a finite
+// (fuelled) tree to an `Option`; `Io_against_co` (`linux_world_co`) reads a coinductive one
+// to a computation in `Partial`, so a loop that never ends reads as one
+// that never returns. A capability program `f` agrees with a tree `t` when
+// the reading is `f` up to silent steps at every world (`Io_Reads(t, f)`,
+// `docs/language/effects-capabilities-design.md` §4). That is how a compiled
+// program's tree and the function it was compiled from are tied: the tree's
+// reading at every world is the function, so the tree is what the function
+// does. `Io_reads_bind` is sequencing's case and `Io_reads_iter` the
+// loop's, each proved once.
+import std::num::nat;
+import std::data::list::list;
+import std::core::option;
+import std::core::loop;
+import std::data::bitvec::nat;
+import std::codata::itree::core;
+import std::sys::os::linux::calls;
+
+
+// ---------------------------------------------------------------------------
+// Worlds and capabilities
+
+// One call and its answer.
+struct Exchange { cmd: LinuxCmd<Nat>, answer: LinuxCmd_Resp(cmd) }
+
+// The environment: how it answers a call, given every exchange before it
+// (newest first).
+fn World() → Sort { List<Exchange> → (c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) }
+
+// The capability: a world and the exchanges so far, newest first.
+struct Io { world: World(), past: List<Exchange> }
+
+// A world before any call.
+fn Io_of(world: World()) → Io { MkIo(world, Nil) }
+
+// Put a call to the world: its answer, and the world after it.
+fn Io_call(io: Io, c: LinuxCmd<Nat>) → Mutated<Io, LinuxCmd_Resp(c)> {
+    let a = io.world(io.past, c);
+    MkMutated(MkIo(io.world, Cons(MkExchange(c, a), io.past)), a)
+}
+
+fn Io_stdin() → BitVec(64) { BitVec::ofNat(0) }
+fn Io_stdout() → BitVec(64) { BitVec::ofNat(1) }
+fn Io_stderr() → BitVec(64) { BitVec::ofNat(2) }
+
+// Linux's calls (`linux_calls`), each one call of the world.
+fn Io_read(io: Io, fd: BitVec(64), max: Nat) → Mutated<Io, ReadResult> { Io_call(io, ReadCmd(fd, max)) }
+fn Io_write(io: Io, fd: BitVec(64), bytes: List<BitVec(8)>) → Mutated<Io, WriteResult> { Io_call(io, WriteCmd(fd, bytes)) }
+fn Io_open(io: Io, path: List<BitVec(8)>) → Mutated<Io, OpenResult> { Io_call(io, OpenCmd(path)) }
+fn Io_close(io: Io, fd: BitVec(64)) → Mutated<Io, CloseResult> { Io_call(io, CloseCmd(fd)) }
+fn Io_stat(io: Io, target: StatTarget) → Mutated<Io, StatResult> { Io_call(io, StatCmd(target)) }
+
+// `Io_write_all`, which goes round until every byte is sent, is in
+// `linux_world_co`: a loop with no bound means a computation in `Partial`.
+
+// ---------------------------------------------------------------------------
+// What a program did: its history, oldest first
+
+fn Exchange_sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd_sent(e.cmd, fd, e.answer) }
+fn Exchange_received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd_received(e.cmd, fd, e.answer) }
+
+// The bytes the program has written to `fd`, and read from it, in order.
+fn Io_sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> {
+    foldl(io.past, λ acc e => append(Exchange_sent(e, fd), acc), Nil)
+}
+fn Io_received(io: Io, fd: BitVec(64)) → List<BitVec(8)> {
+    foldl(io.past, λ acc e => append(Exchange_received(e, fd), acc), Nil)
+}
+
+// ---------------------------------------------------------------------------
+// Scripted worlds
+
+// How many reads the history holds.
+fn Exchange_reads(past: List<Exchange>) → Nat {
+    match past {
+        Nil => 0,
+        Cons(e, rest) => match e.cmd {
+            ReadCmd(_, _) => Exchange_reads(rest) + 1,
+            WriteCmd(_, _) => Exchange_reads(rest),
+            OpenCmd(_) => Exchange_reads(rest),
+            CloseCmd(_) => Exchange_reads(rest),
+            StatCmd(_) => Exchange_reads(rest),
+        },
+    }
+}
+
+// A world whose input is `chunks`: the k-th read answers the k-th chunk, cut
+// to the size asked for, and every read past the last answers the end of
+// the input. Every write goes whole, opens and stats fail with ENOENT, and
+// closes succeed. A test's environment: a pipe into the program and a
+// terminal that takes everything.
+fn World_piped(chunks: List<List<BitVec(8)>>) → World() {
+    λ past c => match c {
+        ReadCmd(_, max) => ReadBytes(take(Option_unwrap_or(nth(chunks, Exchange_reads(past)), Nil), max)),
+        WriteCmd(_, bytes) => Wrote(len(bytes)),
+        OpenCmd(_) => OpenFailed(2),
+        CloseCmd(_) => Closed,
+        StatCmd(_) => StatFailed(2),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The tree reading
+
+// A tree read against a world: its commands put to it in order, and the
+// value it returns with the world after them; `None` where it is cut.
+fn Io_against<R>(t: ITree<R>(Events_linux()), io: Io) → Option<Mutated<Io, R>> {
+    match t generalizing (io) {
+        Ret(r) => Some(MkMutated(io, r)),
+        Tau(u) with (rec) => rec(io),
+        Vis(c, k) with (rec) => rec(Io_call(io, c).value)(Io_call(io, c).after),
+        Cut => None,
+    }
+}
+
+theorem Io_against_ret<R>(r: R, io: Io): Io_against<R>(Ret(r), io) = Some(MkMutated(io, r)) { Refl() }
+
+// A call issued is the call put to the world.
+theorem Io_against_trigger(c: LinuxCmd<Nat>, io: Io):
+    Io_against(ITree_trigger(Events_linux(), c), io) = Some(Io_call(io, c)) { Refl() }
+
+// Sequencing is reading one tree after the other, from the world the first
+// leaves.
+theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Events_linux())):
+    (io: Io) → Io_against(ITree_bind(Events_linux(), t, h), io)
+        = Option_and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after))
+{
+    match t {
+        Ret(_) => λ io => Refl(),
+        Tau(u) with (rec) => rec,
+        Vis(c, k) with (rec) => λ io => rec(Io_call(io, c).value)(Io_call(io, c).after),
+        Cut => λ io => Refl(),
+    }
+}
+
+// The coinductive reading, `Io_Reads` up to taus and the loop lemma are in
+// `linux_world_co` (docs/language/effects-capabilities-design.md §4), so the modules
+// that only run programs against a world do not load the coinductive
+// library.

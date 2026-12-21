@@ -1,4 +1,0 @@
-import self::dijkstra;
-import self::kruskal;
-import self::kruskal_paths;
-import self::regalloc;

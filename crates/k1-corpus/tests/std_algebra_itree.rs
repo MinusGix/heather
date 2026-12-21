@@ -13,14 +13,15 @@ type Counts = (usize, usize, usize);
 
 fn check(package: &str, expected: Counts) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let entry = root.join(format!("std/{package}/entry.hthr"));
+    let entry = root.join(format!("std/{package}.hthr"));
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);
     let mut env = heather_k1::Env::default();
     let mut counts = (0, 0, 0);
     let mut data = (0, 0, 0);
-    let prefix = format!("std::{package}::");
+    let exact = format!("std::{}", package.replace('/', "::"));
+    let prefix = format!("{exact}::");
     for file in sources {
         let mut ast = parse_file(&file.text);
         assert!(
@@ -30,12 +31,18 @@ fn check(package: &str, expected: Counts) {
             ast.errors.first()
         );
         ast.roots.drain(..file.imports.len());
-        let owned = if file.name.starts_with(&prefix) {
+        let owned = if file.name == exact
+            || file.name.starts_with(&prefix)
+            || (package == "algebra" && file.name.starts_with("std::order::"))
+        {
             Some(&mut counts)
         } else if package == "algebra"
             && matches!(
                 file.name.as_str(),
-                "std::data::fin" | "std::data::perm" | "std::data::sorting" | "std::data::vector"
+                "std::core::fin"
+                    | "std::core::perm"
+                    | "std::data::vec::sorting"
+                    | "std::data::vec::vector"
             )
         {
             Some(&mut data)
@@ -85,7 +92,7 @@ fn check(package: &str, expected: Counts) {
     if package == "algebra" {
         assert_eq!(data, (4, 207, 153));
     }
-    if package == "itree" {
+    if package == "codata" {
         let tree = module.lookup("CoITree").expect("missing CoITree");
         assert!(matches!(env.decl(tree).unwrap().kind, Kind::CoInd));
     }
@@ -104,7 +111,7 @@ fn run(package: &'static str, expected: Counts) {
 
 #[test]
 fn relation() {
-    run("relation", (6, 240, 156));
+    run("core/relation", (6, 240, 156));
 }
 
 #[test]
@@ -114,5 +121,5 @@ fn algebra() {
 
 #[test]
 fn itree() {
-    run("itree", (12, 621, 395));
+    run("codata", (12, 621, 395));
 }

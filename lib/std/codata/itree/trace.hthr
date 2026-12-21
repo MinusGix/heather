@@ -1,0 +1,952 @@
+// Traces of interaction trees, and refinement between programs
+// (docs/itrees/itree-refinement-round.md; issues/interaction-trees-container-model.md
+// Q2 and Q3, milestone `it-refinement`).
+//
+// A trace is a finite record of one interaction: the commands issued, the
+// answers they got, and how the record ends: it may stop anywhere (`TEnd`, a
+// prefix), at a command still unanswered (`TCall`), or at the return value
+// (`TRet`). `IsTrace(E, t, tr)` says `t` can produce `tr`: Xia et al.'s
+// Fig. 20, inductive already, here read off the tree. A `Cut` produces only
+// the empty prefix, so a tree cut at fuel claims nothing past the cut.
+//
+// A program is a family of trees, one per amount of fuel (`iter`, `mrec`).
+// Its traces are those of any member; `Refines(p, q)` is inclusion of those
+// sets, which for deterministic trees loses nothing weak bisimilarity would
+// see (the paper's §7). The family's members are ordered by `Below`, a tree
+// being another with some subtrees cut sooner; a family going up in that
+// order has `fuel_monotone`, and `Converges` is a trace reached at some
+// fuel, the shape `simulate`'s interface has (docs/archive/ir-simulate-design.md §6).
+
+import std::core::logic;
+import std::num::nat;
+import self::core;
+
+theorem tree_trans<A>({x, y, z: A}, p: x = y, q: y = z): x = z { J(|a: A, e: y = a| x = a, p, q) }
+
+// ---------------------------------------------------------------------------
+// Traces
+
+inductive Trace<R>(E: Events) {
+    TEnd,
+    TRet(r: R),
+    TCall(c: E.Cmd),
+    TAns(c: E.Cmd, a: E.Resp(c), rest: Trace(R, E)),
+}
+
+// A trace that ends at the return: a whole interaction, not a prefix of one.
+fn Trace_Returns<R>(E: Events, tr: Trace<R>(E)) → Sort {
+    match tr { TEnd => Empty, TRet(_) => Unit, TCall(_) => Empty, TAns(_, _, rest) => Trace_Returns(E, rest) }
+}
+
+// …and one that returns `r`.
+fn Trace_ReturnsWith<R>(E: Events, tr: Trace<R>(E), r: R) → Sort {
+    match tr { TEnd => Empty, TRet(x) => x = r, TCall(_) => Empty, TAns(_, _, rest) => Trace_ReturnsWith(E, rest, r) }
+}
+
+theorem Trace_returns_of_with<R>(E: Events, tr: Trace<R>(E), r: R): Trace_ReturnsWith(E, tr, r) → Trace_Returns(E, tr) {
+    match tr {
+        TEnd => λ never => never,
+        TRet(_) => λ _ => Triv,
+        TCall(_) => λ never => never,
+        TAns(_, _, rest) => λ returns => Trace_returns_of_with(E, rest, r, returns),
+    }
+}
+
+// What a `Vis(c, k)` produces: the empty prefix, the call still pending, or
+// an answer to `c` and a trace of the continuation at it. The command is the
+// tree's own, so no answer is transported between response types.
+inductive VisTrace<R>(E: Events, c: E.Cmd, tr: Trace<R>(E), S: E.Resp(c) → Trace<R>(E) → Sort) {
+    Prefix(at: tr = TEnd),
+    TracePending(at: tr = TCall(c)),
+    Answered(a: E.Resp(c), rest: Trace<R>(E), at: tr = TAns(c, a, rest), sub: S(a, rest)),
+}
+
+// What a `Ret(r)` produces: the empty prefix, or the return.
+inductive RetTrace<R>(E: Events, r: R, tr: Trace<R>(E)) {
+    Stopped(at: tr = TEnd),
+    TraceReturned(at: tr = TRet(r)),
+}
+
+// What a `Cut` produces: only the empty prefix.
+inductive CutTrace<R>(E: Events, tr: Trace<R>(E)) { Ended(at: tr = TEnd) }
+
+// A pending-or-answered trace of `Vis(c, k)` moves to `Vis(c, k2)` when every
+// trace of `k(a)` is one of `k2(a)`.
+theorem VisTrace_map<R>(E: Events, c: E.Cmd, tr: Trace<R>(E), S: E.Resp(c) → Trace<R>(E) → Sort,
+    S2: E.Resp(c) → Trace<R>(E) → Sort, f: (a: E.Resp(c)) → (rest: Trace<R>(E)) → S(a, rest) → S2(a, rest),
+    w: VisTrace<R>(E, c, tr, S)): VisTrace<R>(E, c, tr, S2)
+{
+    match w {
+        Prefix(e) => Prefix(e),
+        TracePending(e) => TracePending(e),
+        Answered(a, rest, e, sub) => Answered(a, rest, e, f(a, rest, sub)),
+    }
+}
+
+theorem CutTrace_ended<R>(E: Events, tr: Trace<R>(E), w: CutTrace<R>(E, tr)): tr = TEnd {
+    match w { Ended(e) => e }
+}
+
+fn IsTrace<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E)) → Sort {
+    match t generalizing (tr) {
+        Ret(r) => RetTrace<R>(E, r, tr),
+        Tau(s) with (rec) => rec(tr),
+        Vis(c, k) with (rec) => VisTrace<R>(E, c, tr, λ a rest => rec(a)(rest)),
+        Cut => CutTrace<R>(E, tr),
+    }
+}
+
+// A trace that ends where the tree is cut: every call on the way answered,
+// and the tree at a `Cut`, not a prefix stopped early. A fuelled tree meets
+// it where its fuel ran out; it is a trace (`IsTrace_of_cut`).
+struct AnsweredTrace<R>(E: Events, c: E.Cmd, tr: Trace<R>(E), S: E.Resp(c) → Trace<R>(E) → Sort) {
+    a: E.Resp(c),
+    rest: Trace<R>(E),
+    at: tr = TAns(c, a, rest),
+    sub: S(a, rest),
+}
+
+fn IsCutTrace<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E)) → Sort {
+    match t generalizing (tr) {
+        Ret(_) => Empty,
+        Tau(s) with (rec) => rec(tr),
+        Vis(c, k) with (rec) => AnsweredTrace<R>(E, c, tr, λ a rest => rec(a)(rest)),
+        Cut => tr = TEnd,
+    }
+}
+
+theorem IsTrace_of_cut<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E)): IsCutTrace(E, t, tr) → IsTrace(E, t, tr) {
+    match t generalizing (tr) {
+        Ret(_) => λ never => false_elim(never),
+        Tau(s) with (rec) => λ cut => rec(tr, cut),
+        Vis(c, k) with (rec) => λ (cut: AnsweredTrace<R>(E, c, tr, λ a rest => IsCutTrace(E, k(a), rest))) =>
+            Answered(cut.a, cut.rest, cut.at, rec(cut.a)(cut.rest, cut.sub)),
+        Cut => λ at => Ended(at),
+    }
+}
+
+// A trace's length: how many answers it records. A program logic measures
+// a loop by it (linux_x86_64_wp's `loop_at`).
+fn Trace_len<R>(E: Events, tr: Trace<R>(E)) → Nat {
+    match tr { TEnd => 0, TRet(_) => 0, TCall(_) => 0, TAns(_, _, rest) => Succ(Trace_len(E, rest)) }
+}
+
+// A tree's traces, read off its next move: what a logic that evaluates
+// `ITree_next` meets.
+fn NextTrace<R>(E: Events, n: TreeNext<R>(E), tr: Trace<R>(E)) → Sort {
+    match n {
+        Exits(r) => RetTrace<R>(E, r, tr),
+        Calls(c, k) => VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest)),
+        Stops => CutTrace<R>(E, tr),
+    }
+}
+
+theorem IsTrace_next<R>(E: Events, t: ITree<R>(E), tr: Trace<R>(E)): IsTrace(E, t, tr) → NextTrace(E, ITree_next(E, t), tr) {
+    match t generalizing (tr) {
+        Ret(_) => λ it => it,
+        Tau(s) with (rec) => λ it => rec(tr, it),
+        Vis(_, _) => λ it => it,
+        Cut => λ it => it,
+    }
+}
+
+// Every tree has the empty trace.
+theorem IsTrace_nil<R>(E: Events, t: ITree<R>(E)): IsTrace(E, t, TEnd) {
+    match t {
+        Ret(_) => Stopped(Refl()),
+        Tau(s) with (rec) => rec,
+        Vis(_, _) => Prefix(Refl()),
+        Cut => Ended(Refl()),
+    }
+}
+
+// `Same` trees have the same traces.
+theorem IsTrace_of_same<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), tr: Trace<R>(E),
+    h: ITree_Same(E, t, u), it: IsTrace(E, t, tr)): IsTrace(E, u, tr)
+{
+    match t generalizing (u, tr, h, it) {
+        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), h), λ y q => IsTrace(E, y, tr), it),
+        Tau(s) with (rec) => {
+            let g: SameTau<R>(E, u, λ v => ITree_Same(E, s, v)) = h;
+            let ih: IsTrace(E, g.t, tr) = rec(g.t, tr, g.sub, it);
+            tree_subst(tree_flip(g.at), λ y q => IsTrace(E, y, tr), ih)
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<R>(E, c, u, λ a v => ITree_Same(E, k(a), v)) = h;
+            let ih: (a: E.Resp(c)) → (rest: Trace<R>(E)) → IsTrace(E, k(a), rest) → IsTrace(E, g.k(a), rest) =
+                λ a rest sub => rec(a, g.k(a), rest, g.sub(a), sub);
+            tree_subst(tree_flip(g.at), λ y q => IsTrace(E, y, tr),
+                VisTrace_map(E, c, tr, λ a rest => IsTrace(E, k(a), rest), λ a rest => IsTrace(E, g.k(a), rest), ih, it))
+        },
+        Cut => tree_subst(tree_sym<ITree<R>(E)>(u, Cut, h), λ y q => IsTrace(E, y, tr), it),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The approximation order
+//
+// `Below(E, t, u)`: `u` is `t` with some of its cuts grown into subtrees.
+// Read off `t`, as `Same` is, with one more freedom: a `Cut` is below
+// anything.
+
+fn ITree_Below<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E)) → Sort {
+    match t generalizing (u) {
+        Ret(r) => u = Ret(r),
+        Tau(s) with (rec) => SameTau<R>(E, u, λ v => rec(v)),
+        Vis(c, k) with (rec) => SameVis<R>(E, c, u, λ a v => rec(a)(v)),
+        Cut => Unit,
+    }
+}
+
+theorem ITree_below_refl<R>(E: Events, t: ITree<R>(E)): ITree_Below(E, t, t) {
+    match t {
+        Ret(_) => Refl(),
+        Tau(s) with (rec) => MkSameTau(s, Refl(), rec),
+        Vis(_, k) with (rec) => MkSameVis(k, Refl(), λ a => rec(a)),
+        Cut => Triv,
+    }
+}
+
+// Growing a tree keeps every trace it had.
+theorem IsTrace_of_below<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), tr: Trace<R>(E),
+    h: ITree_Below(E, t, u), it: IsTrace(E, t, tr)): IsTrace(E, u, tr)
+{
+    match t generalizing (u, tr, h, it) {
+        Ret(r) => tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), h), λ y q => IsTrace(E, y, tr), it),
+        Tau(s) with (rec) => {
+            let g: SameTau<R>(E, u, λ v => ITree_Below(E, s, v)) = h;
+            let ih: IsTrace(E, g.t, tr) = rec(g.t, tr, g.sub, it);
+            tree_subst(tree_flip(g.at), λ y q => IsTrace(E, y, tr), ih)
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<R>(E, c, u, λ a v => ITree_Below(E, k(a), v)) = h;
+            let ih: (a: E.Resp(c)) → (rest: Trace<R>(E)) → IsTrace(E, k(a), rest) → IsTrace(E, g.k(a), rest) =
+                λ a rest sub => rec(a, g.k(a), rest, g.sub(a), sub);
+            tree_subst(tree_flip(g.at), λ y q => IsTrace(E, y, tr),
+                VisTrace_map(E, c, tr, λ a rest => IsTrace(E, k(a), rest), λ a rest => IsTrace(E, g.k(a), rest), ih, it))
+        },
+        Cut => tree_subst(tree_sym<Trace<R>(E)>(tr, TEnd, CutTrace_ended(E, tr, it)), λ y q => IsTrace(E, u, y), IsTrace_nil(E, u)),
+    }
+}
+
+// `bind` grows when either side grows.
+theorem ITree_below_bind<A, B>(E: Events, t: ITree<A>(E), t2: ITree<A>(E), h: A → ITree<B>(E), h2: A → ITree<B>(E),
+    bt: ITree_Below(E, t, t2), bh: (a: A) → ITree_Below(E, h(a), h2(a))):
+    ITree_Below(E, ITree_bind(E, t, h), ITree_bind(E, t2, h2))
+{
+    match t generalizing (t2, bt) {
+        Ret(r) => tree_subst(tree_sym<ITree<A>(E)>(t2, Ret(r), bt), λ y q => ITree_Below(E, h(r), ITree_bind(E, y, h2)), bh(r)),
+        Tau(s) with (rec) => {
+            let g: SameTau<A>(E, t2, λ v => ITree_Below(E, s, v)) = bt;
+            let ih: ITree_Below(E, ITree_bind(E, s, h), ITree_bind(E, g.t, h2)) = rec(g.t, g.sub);
+            MkSameTau(ITree_bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree_bind(E, y, h2), t2, Tau(g.t), g.at), ih)
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<A>(E, c, t2, λ a v => ITree_Below(E, k(a), v)) = bt;
+            let ih: (a: E.Resp(c)) → ITree_Below(E, ITree_bind(E, k(a), h), ITree_bind(E, g.k(a), h2)) =
+                λ a => rec(a, g.k(a), g.sub(a));
+            MkSameVis(λ a => ITree_bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree_bind(E, y, h2), t2, Vis(c, g.k), g.at), ih)
+        },
+        Cut => Triv,
+    }
+}
+
+// What `iter` does with one pass's outcome, at `n` more passes.
+fn ITree_iter_next<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>) → ITree<B>(E) {
+    match x {
+        Continue(a2) => Tau(ITree_iter(E, n, body, a2)),
+        TreeBreak(b) => Ret(b),
+    }
+}
+
+// What is left of a pass, `t`, followed by the loop grows with one more unit
+// of fuel, when the loop does from every state.
+theorem ITree_iter_pass_grows<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E),
+    ih: (a2: A) → ITree_Below(E, ITree_iter(E, n, body, a2), ITree_iter(E, Succ(n), body, a2)),
+    t: ITree<ITreeStep<A, B>>(E)):
+    ITree_Below<B>(E, ITree_bind<ITreeStep<A, B>, B>(E, t, λ x => ITree_iter_next(E, n, body, x)),
+        ITree_bind<ITreeStep<A, B>, B>(E, t, λ x => ITree_iter_next(E, Succ(n), body, x)))
+{
+    let step: (x: ITreeStep<A, B>) → ITree_Below(E, ITree_iter_next(E, n, body, x), ITree_iter_next(E, Succ(n), body, x)) =
+        λ x => match x {
+            Continue(a2) => MkSameTau(ITree_iter(E, Succ(n), body, a2), Refl(), ih(a2)),
+            TreeBreak(_) => Refl(),
+        };
+    ITree_below_bind(E, t, t, λ x => ITree_iter_next(E, n, body, x),
+        λ x => ITree_iter_next(E, Succ(n), body, x), ITree_below_refl(E, t), step)
+}
+
+// One more unit of fuel grows a loop.
+theorem ITree_iter_grows<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E), a: A):
+    ITree_Below(E, ITree_iter(E, n, body, a), ITree_iter(E, Succ(n), body, a))
+{
+    match n {
+        Zero => Triv,
+        Succ(m) => ITree_iter_pass_grows(E, m, body, λ a2 => ITree_iter_grows(E, m, body, a2), body(a)),
+    }
+}
+
+// One more unit of fuel, and a body that grows at every state, grow a loop.
+theorem ITree_iter_below<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E), body2: A → ITree<ITreeStep<A, B>>(E),
+    grows: (a: A) → ITree_Below(E, body(a), body2(a))): (a: A) →
+    ITree_Below(E, ITree_iter(E, n, body, a), ITree_iter(E, Succ(n), body2, a))
+{
+    match n {
+        Zero => λ a => Triv,
+        Succ(m) => λ a => {
+            let step: (x: ITreeStep<A, B>) → ITree_Below(E, ITree_iter_next(E, m, body, x), ITree_iter_next(E, Succ(m), body2, x)) =
+                λ x => match x {
+                    Continue(a2) => MkSameTau(ITree_iter(E, Succ(m), body2, a2), Refl(), ITree_iter_below(E, m, body, body2, grows, a2)),
+                    TreeBreak(_) => Refl(),
+                };
+            ITree_below_bind(E, body(a), body2(a), λ x => ITree_iter_next(E, m, body, x),
+                λ x => ITree_iter_next(E, Succ(m), body2, x), grows(a), step)
+        },
+    }
+}
+
+// A body that grows at every state grows a loop at the same fuel.
+theorem ITree_iter_body_below<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E), body2: A → ITree<ITreeStep<A, B>>(E),
+    grows: (a: A) → ITree_Below(E, body(a), body2(a))): (a: A) →
+    ITree_Below(E, ITree_iter(E, n, body, a), ITree_iter(E, n, body2, a))
+{
+    match n {
+        Zero => λ a => Triv,
+        Succ(m) => λ a => {
+            let step: (x: ITreeStep<A, B>) → ITree_Below(E, ITree_iter_next(E, m, body, x), ITree_iter_next(E, m, body2, x)) =
+                λ x => match x {
+                    Continue(a2) => MkSameTau(ITree_iter(E, m, body2, a2), Refl(), ITree_iter_body_below(E, m, body, body2, grows, a2)),
+                    TreeBreak(_) => Refl(),
+                };
+            ITree_below_bind(E, body(a), body2(a), λ x => ITree_iter_next(E, m, body, x),
+                λ x => ITree_iter_next(E, m, body2, x), grows(a), step)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Refusal
+//
+// `Refuses(E, stop, t, u)`: `t` is `u` with some subtrees ended early at a
+// return `stop` holds of (where `t` returns such a value, `u` may be
+// anything), and with some of `u`'s subtrees not yet grown (a `Cut` of `t`
+// is below anything, as in `Below`). A compiled program that may refuse to
+// go on, a call past its stack, is its source's tree with the refused
+// subtrees ended at the refusal.
+
+fn ITree_Refuses<R>(E: Events, stop: R → Sort, t: ITree<R>(E), u: ITree<R>(E)) → Sort {
+    match t generalizing (u) {
+        Ret(r) => Or<stop(r), u = Ret(r)>,
+        Tau(s) with (rec) => SameTau<R>(E, u, λ v => rec(v)),
+        Vis(c, k) with (rec) => SameVis<R>(E, c, u, λ a v => rec(a, v)),
+        Cut => Unit,
+    }
+}
+
+// Growing is refusing nothing.
+theorem ITree_refuses_of_below<R>(E: Events, stop: R → Sort, t: ITree<R>(E), u: ITree<R>(E), h: ITree_Below(E, t, u)):
+    ITree_Refuses(E, stop, t, u)
+{
+    match t generalizing (u, h) {
+        Ret(_) => Inr(h),
+        Tau(s) with (rec) => {
+            let g: SameTau<R>(E, u, λ v => ITree_Below(E, s, v)) = h;
+            MkSameTau(g.t, g.at, rec(g.t, g.sub))
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<R>(E, c, u, λ a v => ITree_Below(E, k(a), v)) = h;
+            MkSameVis(g.k, g.at, λ a => rec(a, g.k(a), g.sub(a)))
+        },
+        Cut => Triv,
+    }
+}
+
+// …and refusing where nothing stops is growing.
+theorem ITree_below_of_refuses<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), h: ITree_Refuses(E, λ (_: R) => Empty, t, u)):
+    ITree_Below(E, t, u)
+{
+    match t generalizing (u, h) {
+        Ret(_) => match h { Inl(never) => false_elim(never), Inr(e) => e },
+        Tau(s) with (rec) => {
+            let g: SameTau<R>(E, u, λ v => ITree_Refuses(E, λ (_: R) => Empty, s, v)) = h;
+            MkSameTau(g.t, g.at, rec(g.t, g.sub))
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<R>(E, c, u, λ a v => ITree_Refuses(E, λ (_: R) => Empty, k(a), v)) = h;
+            MkSameVis(g.k, g.at, λ a => rec(a, g.k(a), g.sub(a)))
+        },
+        Cut => Triv,
+    }
+}
+
+// …and so is refusing at stops that never hold.
+theorem ITree_below_of_refuses_never<R>(E: Events, stop: R → Sort, never: (r: R) → stop(r) → Empty, t: ITree<R>(E), u: ITree<R>(E),
+    h: ITree_Refuses(E, stop, t, u)): ITree_Below(E, t, u)
+{
+    match t generalizing (u, h) {
+        Ret(r) => match h { Inl(s) => false_elim(never(r, s)), Inr(e) => e },
+        Tau(s) with (rec) => {
+            let g: SameTau<R>(E, u, λ v => ITree_Refuses(E, stop, s, v)) = h;
+            MkSameTau(g.t, g.at, rec(g.t, g.sub))
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<R>(E, c, u, λ a v => ITree_Refuses(E, stop, k(a), v)) = h;
+            MkSameVis(g.k, g.at, λ a => rec(a, g.k(a), g.sub(a)))
+        },
+        Cut => Triv,
+    }
+}
+
+// `bind` refuses where either side does, a stop going on to a stop.
+theorem ITree_refuses_bind<A, B>(E: Events, stop: A → Sort, stop2: B → Sort, t: ITree<A>(E), t2: ITree<A>(E), h: A → ITree<B>(E),
+    h2: A → ITree<B>(E), bt: ITree_Refuses(E, stop, t, t2), bh: (a: A) → ITree_Refuses(E, stop2, h(a), h2(a)),
+    stopped: (a: A) → stop(a) → (v: ITree<B>(E)) → ITree_Refuses(E, stop2, h(a), v)):
+    ITree_Refuses(E, stop2, ITree_bind(E, t, h), ITree_bind(E, t2, h2))
+{
+    match t generalizing (t2, bt) {
+        Ret(r) => match bt {
+            Inl(stops) => stopped(r, stops, ITree_bind(E, t2, h2)),
+            Inr(e) => tree_subst(tree_sym<ITree<A>(E)>(t2, Ret(r), e), λ y q => ITree_Refuses(E, stop2, h(r), ITree_bind(E, y, h2)), bh(r)),
+        },
+        Tau(s) with (rec) => {
+            let g: SameTau<A>(E, t2, λ v => ITree_Refuses(E, stop, s, v)) = bt;
+            MkSameTau(ITree_bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree_bind(E, y, h2), t2, Tau(g.t), g.at),
+                rec(g.t, g.sub))
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<A>(E, c, t2, λ a v => ITree_Refuses(E, stop, k(a), v)) = bt;
+            MkSameVis(λ a => ITree_bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree_bind(E, y, h2), t2, Vis(c, g.k), g.at),
+                λ a => rec(a, g.k(a), g.sub(a)))
+        },
+        Cut => Triv,
+    }
+}
+
+// `map` refuses where its tree does, when `f` takes a stop to a stop.
+theorem ITree_refuses_map<A, B>(E: Events, stop: A → Sort, stop2: B → Sort, t: ITree<A>(E), t2: ITree<A>(E), f: A → B,
+    bt: ITree_Refuses(E, stop, t, t2), stops: (a: A) → stop(a) → stop2(f(a))):
+    ITree_Refuses(E, stop2, ITree_map(E, t, f), ITree_map(E, t2, f))
+{
+    ITree_refuses_bind<A, B>(E, stop, stop2, t, t2, λ r => Ret(f(r)), λ r => Ret(f(r)), bt, λ a => Inr<stop2(f(a)), (Ret(f(a)) : ITree<B>(E)) = Ret(f(a))>(Refl()), λ a s v => Inl(stops(a, s)))
+}
+
+// What stops a loop's pass: leaving it at a stop.
+fn Step_stops<A, B>(stop: B → Sort) → ITreeStep<A, B> → Sort {
+    λ x => match x { Continue(_) => Empty, TreeBreak(b) => stop(b) }
+}
+
+// A loop with at least as much fuel, whose body refuses where its pass
+// leaves at a stop, refuses where it does.
+theorem ITree_iter_refuses<A, B>(E: Events, stop: B → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A → ITree<ITreeStep<A, B>>(E),
+    each: (a: A) → ITree_Refuses(E, Step_stops<A, B>(stop), body(a), body2(a)), n, m: Nat, le: n <= m): (a: A) →
+    ITree_Refuses(E, stop, ITree_iter(E, n, body, a), ITree_iter(E, m, body2, a))
+{
+    match n generalizing (m, le) {
+        Zero => λ a => Triv,
+        Succ(k) with (ih) => match m generalizing (le) {
+            Zero => false_elim(nat_succ_not_le_zero(k, le)),
+            Succ(l) => λ a => {
+                let step: (x: ITreeStep<A, B>) → ITree_Refuses(E, stop, ITree_iter_next(E, k, body, x), ITree_iter_next(E, l, body2, x)) =
+                    λ x => match x {
+                        Continue(a2) => MkSameTau(ITree_iter(E, l, body2, a2), Refl(), ih(l, nat_lower_le(k, l, le), a2)),
+                        TreeBreak(b) => Inr<stop(b), (Ret(b) : ITree<B>(E)) = Ret(b)>(Refl()),
+                    };
+                let stopped: (x: ITreeStep<A, B>) → Step_stops<A, B>(stop)(x) → (v: ITree<B>(E)) → ITree_Refuses(E, stop, ITree_iter_next(E, k, body, x), v) =
+                    λ x => match x {
+                        Continue(_) => λ never v => false_elim(never),
+                        TreeBreak(b) => λ stops v => Inl(stops),
+                    };
+                ITree_refuses_bind(E, Step_stops<A, B>(stop), stop, body(a), body2(a), λ x => ITree_iter_next(E, k, body, x),
+                    λ x => ITree_iter_next(E, l, body2, x), each(a), step, stopped)
+            },
+        },
+    }
+}
+
+// Whether a trace ends in a return `stop` holds of.
+fn Trace_Stops<R>(E: Events, tr: Trace<R>(E), stop: R → Sort) → Sort {
+    match tr { TEnd => Empty, TRet(r) => stop(r), TCall(_) => Empty, TAns(_, _, rest) => Trace_Stops(E, rest, stop) }
+}
+
+// The trace with its return taken off: the prefix that came before it.
+fn Trace_opened<R>(E: Events, tr: Trace<R>(E)) → Trace<R>(E) {
+    match tr { TEnd => TEnd, TRet(_) => TEnd, TCall(c) => TCall(c), TAns(c, a, rest) => TAns(c, a, Trace_opened(E, rest)) }
+}
+
+// Every trace of a refusing tree is the full tree's, or ends at a stop
+// after a prefix the full tree produces: a refusal ends a run, and what
+// came before it is the full tree's own.
+theorem IsTrace_of_refuses<R>(E: Events, stop: R → Sort, t: ITree<R>(E), u: ITree<R>(E), tr: Trace<R>(E),
+    h: ITree_Refuses(E, stop, t, u), it: IsTrace(E, t, tr)):
+    Or<IsTrace(E, u, tr), And<Trace_Stops(E, tr, stop), IsTrace(E, u, Trace_opened(E, tr))>>
+{
+    match t generalizing (u, tr, h, it) {
+        Ret(r) => match h {
+            Inl(stops) => match it {
+                Stopped(e) => Inl(tree_subst(tree_flip(e), λ y _ => IsTrace(E, u, y), IsTrace_nil(E, u))),
+                TraceReturned(e) => Inr(tree_subst(tree_flip(e), λ y _ => And<Trace_Stops(E, y, stop), IsTrace(E, u, Trace_opened(E, y))>, MkAnd(stops, IsTrace_nil(E, u)))),
+            },
+            Inr(e) => Inl(tree_subst(tree_sym<ITree<R>(E)>(u, Ret(r), e), λ y q => IsTrace(E, y, tr), it)),
+        },
+        Tau(s) with (rec) => {
+            let g: SameTau<R>(E, u, λ v => ITree_Refuses(E, stop, s, v)) = h;
+            tree_subst(tree_flip(g.at), λ y _ => Or<IsTrace(E, y, tr), And<Trace_Stops(E, tr, stop), IsTrace(E, y, Trace_opened(E, tr))>>,
+                rec(g.t, tr, g.sub, it))
+        },
+        Vis(c, k) with (rec) => {
+            let g: SameVis<R>(E, c, u, λ a v => ITree_Refuses(E, stop, k(a), v)) = h;
+            let w: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest)) = it;
+            tree_subst(tree_flip(g.at), λ y _ => Or<IsTrace(E, y, tr), And<Trace_Stops(E, tr, stop), IsTrace(E, y, Trace_opened(E, tr))>>, match w {
+                Prefix(e) => Inl(Prefix(e)),
+                TracePending(e) => Inl(TracePending(e)),
+                Answered(a, rest, e, sub) => match rec(a, g.k(a), rest, g.sub(a), sub) {
+                    Inl(full) => Inl(Answered(a, rest, e, full)),
+                    Inr(both) => Inr(tree_subst(tree_flip(e), λ y _ => And<Trace_Stops(E, y, stop), IsTrace(E, Vis(c, g.k), Trace_opened(E, y))>,
+                        MkAnd(both.left, Answered(a, Trace_opened(E, rest), Refl(), both.right)))),
+                },
+            })
+        },
+        Cut => Inl(tree_subst(tree_flip(CutTrace_ended(E, tr, it)), λ y _ => IsTrace(E, u, y), IsTrace_nil(E, u))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Programs: families of trees indexed by fuel
+
+// A family that only grows with fuel: what `iter` and `mrec` produce.
+fn ITree_Grows<R>(E: Events, p: Nat → ITree<R>(E)) → Sort {
+    (n: Nat) → ITree_Below(E, p(n), p(Succ(n)))
+}
+
+theorem ITree_iter_family_grows<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), a: A):
+    ITree_Grows<B>(E, λ n => ITree_iter(E, n, body, a))
+{
+    λ n => ITree_iter_grows(E, n, body, a)
+}
+
+// One `mrec` layer grows when the calls it hands out grow. The split on a
+// sum command returns a function, as `mrec_vis` does, so each arm sees its
+// continuation at the refined answer type.
+theorem ITree_mrec_vis_below<R>(D: Events, E: Events,
+    call1: (d: D.Cmd) → (D.Resp(d) → ITree<R>(Events_sum(D, E))) → ITree<R>(E),
+    call2: (d: D.Cmd) → (D.Resp(d) → ITree<R>(Events_sum(D, E))) → ITree<R>(E),
+    hc: (d: D.Cmd) → (k: D.Resp(d) → ITree<R>(Events_sum(D, E))) → ITree_Below(E, call1(d, k), call2(d, k)),
+    c: Or<D.Cmd, E.Cmd>):
+    (k: Events_sum(D, E).Resp(c) → ITree<R>(Events_sum(D, E)))
+    → (kr1: Events_sum(D, E).Resp(c) → ITree<R>(E))
+    → (kr2: Events_sum(D, E).Resp(c) → ITree<R>(E))
+    → ((a: Events_sum(D, E).Resp(c)) → ITree_Below(E, kr1(a), kr2(a)))
+    → ITree_Below(E, ITree_mrec_vis(D, E, call1, c, k, kr1), ITree_mrec_vis(D, E, call2, c, k, kr2))
+{
+    match c {
+        Inl(d) => λ k kr1 kr2 h => hc(d, k),
+        Inr(_) => λ k kr1 kr2 h => MkSameVis(kr2, Refl(), h),
+    }
+}
+
+theorem ITree_mrec_layer_below<R>(D: Events, E: Events,
+    call1: (d: D.Cmd) → (D.Resp(d) → ITree<R>(Events_sum(D, E))) → ITree<R>(E),
+    call2: (d: D.Cmd) → (D.Resp(d) → ITree<R>(Events_sum(D, E))) → ITree<R>(E),
+    hc: (d: D.Cmd) → (k: D.Resp(d) → ITree<R>(Events_sum(D, E))) → ITree_Below(E, call1(d, k), call2(d, k)),
+    t: ITree<R>(Events_sum(D, E))):
+    ITree_Below(E, ITree_mrec_layer(D, E, call1, t), ITree_mrec_layer(D, E, call2, t))
+{
+    match t {
+        Ret(_) => Refl(),
+        Tau(s) with (rec) => MkSameTau(ITree_mrec_layer(D, E, call2, s), Refl(), rec),
+        Vis(c, k) with (rec) => {
+            let ih: (a: Events_sum(D, E).Resp(c)) →
+                ITree_Below(E, ITree_mrec_layer(D, E, call1, k(a)), ITree_mrec_layer(D, E, call2, k(a))) =
+                λ a => rec(a);
+            ITree_mrec_vis_below<R>(D, E, call1, call2, hc, c, k,
+                λ a => ITree_mrec_layer(D, E, call1, k(a)), λ a => ITree_mrec_layer(D, E, call2, k(a)), ih)
+        },
+        Cut => Triv,
+    }
+}
+
+// One more unit of fuel grows a recursion: each call is unrolled once more.
+theorem ITree_mrec_grows<R>(D: Events, E: Events, body: (d: D.Cmd) → ITree<D.Resp(d)>(Events_sum(D, E)),
+    n: Nat, t: ITree<R>(Events_sum(D, E))):
+    ITree_Below(E, ITree_mrec(D, E, body, n, t), ITree_mrec(D, E, body, Succ(n), t))
+{
+    match n {
+        Zero => Triv,
+        Succ(m) => {
+            let ih: (d: D.Cmd) → (k: D.Resp(d) → ITree<R>(Events_sum(D, E))) →
+                ITree_Below<R>(E, Tau(ITree_mrec(D, E, body, m, ITree_bind<D.Resp(d), R>(Events_sum(D, E), body(d), k))),
+                    Tau(ITree_mrec(D, E, body, Succ(m), ITree_bind<D.Resp(d), R>(Events_sum(D, E), body(d), k)))) =
+                λ d k => MkSameTau(ITree_mrec(D, E, body, Succ(m), ITree_bind<D.Resp(d), R>(Events_sum(D, E), body(d), k)), Refl(),
+                    ITree_mrec_grows(D, E, body, m, ITree_bind<D.Resp(d), R>(Events_sum(D, E), body(d), k)));
+            ITree_mrec_layer_below(D, E,
+                λ d k => Tau(ITree_mrec(D, E, body, m, ITree_bind<D.Resp(d), R>(Events_sum(D, E), body(d), k))),
+                λ d k => Tau(ITree_mrec(D, E, body, Succ(m), ITree_bind<D.Resp(d), R>(Events_sum(D, E), body(d), k))), ih, t)
+        },
+    }
+}
+
+theorem ITree_rec_family_grows(D: Events, E: Events, body: (d: D.Cmd) → ITree<D.Resp(d)>(Events_sum(D, E)),
+    d: D.Cmd): ITree_Grows<D.Resp(d)>(E, λ n => ITree_rec(D, E, body, n, d))
+{
+    λ n => ITree_mrec_grows(D, E, body, n, body(d))
+}
+
+theorem IsTrace_up<R>(E: Events, p: Nat → ITree<R>(E), g: ITree_Grows(E, p), n: Nat, d: Nat, tr: Trace<R>(E),
+    it: IsTrace(E, p(n), tr)): IsTrace(E, p(d + n), tr)
+{
+    match d {
+        Zero => it,
+        Succ(d2) => IsTrace_of_below(E, p(d2 + n), p(Succ(d2 + n)), tr, g(d2 + n), IsTrace_up(E, p, g, n, d2, tr, it)),
+    }
+}
+
+// A trace seen at some fuel is seen at every larger fuel.
+theorem IsTrace_fuel_monotone<R>(E: Events, p: Nat → ITree<R>(E), g: ITree_Grows(E, p), n: Nat, m: Nat,
+    le: n <= m, tr: Trace<R>(E), it: IsTrace(E, p(n), tr)): IsTrace(E, p(m), tr)
+{
+    let e = sub_add_cancel(n, m, le);
+    tree_subst(e, λ y q => IsTrace(E, p(y), tr), IsTrace_up(E, p, g, n, sub(m, n), tr, it))
+}
+
+// A trace the program produces at some fuel: the `converges` of
+// docs/archive/ir-simulate-design.md §6, with the bound hidden.
+struct Converges<R>(E: Events, p: Nat → ITree<R>(E), tr: Trace<R>(E)) {
+    n: Nat,
+    h: IsTrace(E, p(n), tr),
+}
+
+// …and the bound may always be raised.
+theorem Converges_at<R>(E: Events, p: Nat → ITree<R>(E), g: ITree_Grows(E, p), tr: Trace<R>(E),
+    c: Converges<R>(E, p, tr), m: Nat, le: c.n <= m): IsTrace(E, p(m), tr)
+{
+    IsTrace_fuel_monotone(E, p, g, c.n, m, le, tr, c.h)
+}
+
+// A return trace of a `Ret` names its value; a `Vis` has none.
+fn Trace_is_ret<R>(E: Events, tr: Trace<R>(E)) → Sort {
+    match tr { TRet(_) => Unit, TEnd => Empty, TCall(_) => Empty, TAns(_, _, _) => Empty }
+}
+fn Trace_or<R>(E: Events, tr: Trace<R>(E), d: R) → R {
+    match tr { TRet(x) => x, TEnd => d, TCall(_) => d, TAns(_, _, _) => d }
+}
+theorem RetTrace_returns<R>(E: Events, x: R, r: R, w: RetTrace<R>(E, x, TRet(r))): x = r {
+    match w { Stopped(e) => false_elim(tree_subst(e, λ tr _ => Trace_is_ret(E, tr), Triv)), TraceReturned(e) => tree_subst(e, λ tr _ => Trace_or(E, tr, r) = r, Refl()) }
+}
+
+theorem VisTrace_never_returns<R>(E: Events, c: E.Cmd, r: R, S: E.Resp(c) → Trace<R>(E) → Sort,
+    w: VisTrace<R>(E, c, TRet(r), S)): Empty
+{
+    match w { Prefix(e) => false_elim(tree_subst(e, λ tr _ => Trace_is_ret(E, tr), Triv)), TracePending(e) => false_elim(tree_subst(e, λ tr _ => Trace_is_ret(E, tr), Triv)), Answered(_, _, e, _) => false_elim(tree_subst(e, λ tr _ => Trace_is_ret(E, tr), Triv)) }
+}
+
+// A tree returns at most one value.
+theorem IsTrace_ret_unique<R>(E: Events, t: ITree<R>(E), r: R, s: R):
+    IsTrace(E, t, TRet(r)) → IsTrace(E, t, TRet(s)) → r = s
+{
+    match t {
+        Ret(x) => λ a b => tree_trans(tree_flip(RetTrace_returns(E, x, r, a)), RetTrace_returns(E, x, s, b)),
+        Tau(u) with (rec) => λ h1 h2 => rec(h1, h2),
+        Vis(c, k) => λ a h2 => false_elim(VisTrace_never_returns(E, c, r, λ x rest => IsTrace(E, k(x), rest), a)),
+        Cut => λ (w: CutTrace<R>(E, TRet(r))) h2 => match w { Ended(e) => false_elim(tree_subst(e, λ tr _ => Trace_is_ret(E, tr), Triv)) },
+    }
+}
+
+// A growing program returns at most one value, whatever fuel each return
+// was seen at.
+theorem trace_le_left(n, m: Nat): n <= n + m { le_add_l(n, m) }
+theorem trace_le_right(n, m: Nat): m <= n + m { le_add_r(n, m) }
+theorem Converges_ret_unique<R>(E: Events, p: Nat → ITree<R>(E), g: ITree_Grows(E, p), r: R, s: R,
+    c1: Converges<R>(E, p, TRet(r)), c2: Converges<R>(E, p, TRet(s))): r = s
+{
+    let m = c1.n + c2.n;
+    IsTrace_ret_unique(E, p(m), r, s,
+        Converges_at(E, p, g, TRet(r), c1, m, trace_le_left(c1.n, c2.n)),
+        Converges_at(E, p, g, TRet(s), c2, m, trace_le_right(c1.n, c2.n)))
+}
+
+// ---------------------------------------------------------------------------
+// Refinement
+
+// Every trace `p` produces, `q` produces too (at some fuel of its own).
+fn ITree_Refines<R>(E: Events, p: Nat → ITree<R>(E), q: Nat → ITree<R>(E)) → Sort {
+    (n: Nat) → (tr: Trace<R>(E)) → IsTrace(E, p(n), tr) → Converges<R>(E, q, tr)
+}
+
+theorem ITree_refines_refl<R>(E: Events, p: Nat → ITree<R>(E)): ITree_Refines(E, p, p) {
+    λ n tr it => MkConverges(n, it)
+}
+
+theorem ITree_refines_trans<R>(E: Events, p: Nat → ITree<R>(E), q: Nat → ITree<R>(E), v: Nat → ITree<R>(E),
+    pq: ITree_Refines(E, p, q), qv: ITree_Refines(E, q, v)): ITree_Refines(E, p, v)
+{
+    λ n tr it => {
+        let c: Converges<R>(E, q, tr) = pq(n, tr, it);
+        qv(c.n, tr, c.h)
+    }
+}
+
+// Trees that are the `Same` at every fuel refine each other.
+theorem ITree_refines_of_same<R>(E: Events, p: Nat → ITree<R>(E), q: Nat → ITree<R>(E),
+    h: (n: Nat) → ITree_Same(E, p(n), q(n))): ITree_Refines(E, p, q)
+{
+    λ n tr it => MkConverges(n, IsTrace_of_same(E, p(n), q(n), tr, h(n), it))
+}
+
+// A family refines its own later fuel, and the other way round when it
+// grows: fuel is not observable.
+theorem ITree_refines_shift<R>(E: Events, p: Nat → ITree<R>(E), g: ITree_Grows(E, p), d: Nat):
+    ITree_Refines(E, p, λ n => p(d + n))
+{
+    λ n tr it => MkConverges(n, IsTrace_up(E, p, g, n, d, tr, it))
+}
+
+// ---------------------------------------------------------------------------
+// Traces of a sequence
+
+// Continue a trace past its return: a trace of `t` that returns `r` goes on
+// as `k(r)`.
+fn Trace_seq<A, B>(E: Events, tr: Trace<A>(E), k: A → Trace<B>(E)) → Trace<B>(E) {
+    match tr {
+        TEnd => TEnd,
+        TRet(r) => k(r),
+        TCall(c) => TCall(c),
+        TAns(c, a, rest) => TAns(c, a, Trace_seq(E, rest, k)),
+    }
+}
+
+// A trace of `Vis(c, k)`, continued past its return.
+theorem VisTrace_seq<A, B>(E: Events, c: E.Cmd, tr: Trace<A>(E), k: A → Trace<B>(E),
+    S: E.Resp(c) → Trace<A>(E) → Sort, S2: E.Resp(c) → Trace<B>(E) → Sort,
+    f: (a: E.Resp(c)) → (rest: Trace<A>(E)) → S(a, rest) → S2(a, Trace_seq(E, rest, k)),
+    w: VisTrace<A>(E, c, tr, S)): VisTrace<B>(E, c, Trace_seq(E, tr, k), S2)
+{
+    match w {
+        Prefix(e) => Prefix(tree_subst(tree_flip(e), λ y q => Trace_seq(E, y, k) = TEnd, Refl())),
+        TracePending(e) => TracePending(tree_subst(tree_flip(e), λ y q => Trace_seq(E, y, k) = TCall(c), Refl())),
+        Answered(a, rest, e, sub) => Answered(a, Trace_seq(E, rest, k),
+            tree_subst(tree_flip(e), λ y q => Trace_seq(E, y, k) = TAns(c, a, Trace_seq(E, rest, k)), Refl()), f(a, rest, sub)),
+    }
+}
+
+// A trace of `t`, continued by traces of `h` at each return value, is a trace
+// of `bind(t, h)`.
+theorem IsTrace_bind<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E), tr: Trace<A>(E), k: A → Trace<B>(E),
+    it: IsTrace(E, t, tr), ik: (r: A) → IsTrace(E, h(r), k(r))): IsTrace(E, ITree_bind(E, t, h), Trace_seq(E, tr, k))
+{
+    match t generalizing (tr, it) {
+        Ret(x) => {
+            let w: RetTrace<A>(E, x, tr) = it;
+            match w {
+                Stopped(e) => tree_subst(tree_flip(e), λ y q => IsTrace(E, h(x), Trace_seq(E, y, k)), IsTrace_nil(E, h(x))),
+                TraceReturned(e) => tree_subst(tree_flip(e), λ y q => IsTrace(E, h(x), Trace_seq(E, y, k)), ik(x)),
+            }
+        },
+        Tau(s) with (rec) => rec(tr, it),
+        Vis(c, k0) with (rec) => {
+            let ih: (a: E.Resp(c)) → (rest: Trace<A>(E)) → IsTrace(E, k0(a), rest)
+                → IsTrace(E, ITree_bind(E, k0(a), h), Trace_seq(E, rest, k)) =
+                λ a rest sub => rec(a, rest, sub);
+            VisTrace_seq(E, c, tr, k, λ a rest => IsTrace(E, k0(a), rest),
+                λ a rest => IsTrace(E, ITree_bind(E, k0(a), h), rest), ih, it)
+        },
+        Cut => {
+            let out: CutTrace<B>(E, Trace_seq(E, tr, k)) =
+                Ended(tree_subst(tree_flip(CutTrace_ended(E, tr, it)), λ y q => Trace_seq(E, y, k) = TEnd, Refl()));
+            out
+        },
+    }
+}
+
+// A trace returns at most one value.
+theorem Trace_returns_with_unique<R>(E: Events, tr: Trace<R>(E), r: R, s: R):
+    Trace_ReturnsWith(E, tr, r) → Trace_ReturnsWith(E, tr, s) → r = s
+{
+    match tr {
+        TEnd => λ never _ => false_elim(never),
+        TRet(_) => λ a b => tree_trans(tree_flip(a), b),
+        TCall(_) => λ never _ => false_elim(never),
+        TAns(_, _, rest) => λ a b => Trace_returns_with_unique(E, rest, r, s, a, b),
+    }
+}
+
+// `IsTrace_bind`, asking for the continuation's trace only at the value the
+// trace of `t` returns.
+theorem IsTrace_bind_at<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E), tr: Trace<A>(E), k: A → Trace<B>(E),
+    it: IsTrace(E, t, tr), ik: (r: A) → Trace_ReturnsWith(E, tr, r) → IsTrace(E, h(r), k(r))):
+    IsTrace(E, ITree_bind(E, t, h), Trace_seq(E, tr, k))
+{
+    match t generalizing (tr, it, ik) {
+        Ret(x) => {
+            let w: RetTrace<A>(E, x, tr) = it;
+            match w {
+                Stopped(e) => tree_subst(tree_flip(e), λ y q => IsTrace(E, h(x), Trace_seq(E, y, k)), IsTrace_nil(E, h(x))),
+                TraceReturned(e) => tree_subst(tree_flip(e), λ y q => IsTrace(E, h(x), Trace_seq(E, y, k)),
+                    ik(x, tree_subst(tree_flip(e), λ y q => Trace_ReturnsWith(E, y, x), Refl()))),
+            }
+        },
+        Tau(s) with (rec) => rec(tr, it, ik),
+        Vis(c, k0) with (rec) => {
+            let w: VisTrace<A>(E, c, tr, λ a rest => IsTrace(E, k0(a), rest)) = it;
+            let out: VisTrace<B>(E, c, Trace_seq(E, tr, k), λ a rest => IsTrace(E, ITree_bind(E, k0(a), h), rest)) = match w {
+                Prefix(e) => Prefix(tree_subst(tree_flip(e), λ y q => Trace_seq(E, y, k) = TEnd, Refl())),
+                TracePending(e) => TracePending(tree_subst(tree_flip(e), λ y q => Trace_seq(E, y, k) = TCall(c), Refl())),
+                Answered(a, rest, e, sub) => Answered(a, Trace_seq(E, rest, k),
+                    tree_subst(tree_flip(e), λ y q => Trace_seq(E, y, k) = TAns(c, a, Trace_seq(E, rest, k)), Refl()),
+                    rec(a, rest, sub, λ r ret => ik(r, tree_subst(tree_flip(e), λ y q => Trace_ReturnsWith(E, y, r), ret)))),
+            };
+            out
+        },
+        Cut => {
+            let out: CutTrace<B>(E, Trace_seq(E, tr, k)) =
+                Ended(tree_subst(tree_flip(CutTrace_ended(E, tr, it)), λ y q => Trace_seq(E, y, k) = TEnd, Refl()));
+            out
+        },
+    }
+}
+
+// How a trace of `bind(t, h)` comes about: a trace of `t` that has not
+// returned, or one that returned `r` followed by a trace of `h(r)`.
+inductive BindSplit<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E), tr: Trace<B>(E)) {
+    BindInside(first: Trace<A>(E), it: IsTrace(E, t, first), unreturned: Trace_Returns(E, first) → Empty,
+        at: tr = Trace_seq(E, first, λ _ => TEnd)),
+    Past(first: Trace<A>(E), r: A, it: IsTrace(E, t, first), ret: Trace_ReturnsWith(E, first, r), rest: Trace<B>(E),
+        sub: IsTrace(E, h(r), rest), at: tr = Trace_seq(E, first, λ _ => rest)),
+}
+
+// Every trace of a bind splits so: the converse of `IsTrace_bind`.
+theorem IsTrace_split_bind<A, B>(E: Events, t: ITree<A>(E), h: A → ITree<B>(E), tr: Trace<B>(E)):
+    IsTrace(E, ITree_bind(E, t, h), tr) → BindSplit<A, B>(E, t, h, tr)
+{
+    match t generalizing (tr) {
+        Ret(x) => λ it => (@Past(A, B, E, Ret(x), h, tr, TRet(x), x, TraceReturned(Refl()), Refl(), tr, it, Refl()) : BindSplit<A, B>(E, Ret(x), h, tr)),
+        Tau(s) with (rec) => λ it => {
+            let sp: BindSplit<A, B>(E, s, h, tr) = rec(tr, it);
+            let out: BindSplit<A, B>(E, Tau(s), h, tr) = match sp {
+                BindInside(first, i, u, at) => @BindInside(A, B, E, Tau(s), h, tr, first, i, u, at),
+                Past(first, r, i, ret, rest, sub, at) => @Past(A, B, E, Tau(s), h, tr, first, r, i, ret, rest, sub, at),
+            };
+            out
+        },
+        Vis(c, k0) with (rec) => λ (it: VisTrace<B>(E, c, tr, λ a rest => IsTrace(E, ITree_bind(E, k0(a), h), rest))) => match it {
+            Prefix(e) => @BindInside(A, B, E, Vis(c, k0), h, tr, TEnd, Prefix(Refl()), λ n => n, e),
+            TracePending(e) => @BindInside(A, B, E, Vis(c, k0), h, tr, TCall(c), TracePending(Refl()), λ n => n, e),
+            Answered(a, rest, e, sub) => {
+                let sp: BindSplit<A, B>(E, k0(a), h, rest) = rec(a, rest, sub);
+                let out: BindSplit<A, B>(E, Vis(c, k0), h, tr) = match sp {
+                    BindInside(first, i, u, at) => @BindInside(A, B, E, Vis(c, k0), h, tr, TAns(c, a, first), Answered(a, first, Refl(), i), u,
+                        tree_trans(e, tree_subst(at, λ y q => TAns(c, a, rest) = TAns(c, a, y), Refl()))),
+                    Past(first, r, i, ret, rest2, sub2, at) => @Past(A, B, E, Vis(c, k0), h, tr, TAns(c, a, first), r, Answered(a, first, Refl(), i), ret, rest2, sub2,
+                        tree_trans(e, tree_subst(at, λ y q => TAns(c, a, rest) = TAns(c, a, y), Refl()))),
+                };
+                out
+            },
+        },
+        Cut => λ (it: CutTrace<B>(E, tr)) => @BindInside(A, B, E, Cut, h, tr, TEnd, Ended(Refl()), λ n => n, CutTrace_ended(E, tr, it)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Programs: a family that carries its growth
+//
+// A program is its family of unrollings together with the proof that it only
+// grows with fuel, so a family that uses its fuel any other way cannot be
+// called a program. Everything stated about programs is about the traces they
+// produce at *some* fuel: no statement names an amount.
+
+struct Program<R>(E: Events) {
+    at: Nat → ITree<R>(E),
+    grows: ITree_Grows(E, at),
+}
+
+// A program that returns at once, at every fuel.
+fn Program_pure<R>(E: Events, r: R) → Program<R>(E) {
+    MkProgram(λ n => Ret(r), λ n => Refl())
+}
+
+fn Program_iter<A, B>(E: Events, body: A → ITree<ITreeStep<A, B>>(E), a: A) → Program<B>(E) {
+    MkProgram(λ n => ITree_iter(E, n, body, a), ITree_iter_family_grows(E, body, a))
+}
+
+fn Program_rec(D: Events, E: Events, body: (d: D.Cmd) → ITree<D.Resp(d)>(Events_sum(D, E)), d: D.Cmd)
+    → Program<D.Resp(d)>(E)
+{
+    MkProgram(λ n => ITree_rec(D, E, body, n, d), ITree_rec_family_grows(D, E, body, d))
+}
+
+// Sequencing, one fuel shared by both sides.
+fn Program_bind<A, B>(E: Events, p: Program<A>(E), q: A → Program<B>(E)) → Program<B>(E) {
+    MkProgram(λ n => ITree_bind(E, p.at(n), λ r => q(r).at(n)),
+        λ n => ITree_below_bind(E, p.at(n), p.at(Succ(n)), λ r => q(r).at(n), λ r => q(r).at(Succ(n)),
+            p.grows(n), λ r => q(r).grows(n)))
+}
+
+// The traces of a program: those of any member of its family.
+fn Program_Produces<R>(E: Events, p: Program<R>(E), tr: Trace<R>(E)) → Sort { Converges<R>(E, p.at, tr) }
+
+// Refinement with the fuel gone from the statement: every trace `p` produces,
+// `q` produces.
+fn Program_Refines<R>(E: Events, p: Program<R>(E), q: Program<R>(E)) → Sort {
+    (tr: Trace<R>(E)) → Program_Produces(E, p, tr) → Program_Produces(E, q, tr)
+}
+
+theorem Program_refines_refl<R>(E: Events, p: Program<R>(E)): Program_Refines(E, p, p) { λ tr c => c }
+
+theorem Program_refines_trans<R>(E: Events, p: Program<R>(E), q: Program<R>(E), v: Program<R>(E),
+    pq: Program_Refines(E, p, q), qv: Program_Refines(E, q, v)): Program_Refines(E, p, v)
+{
+    λ tr c => qv(tr, pq(tr, c))
+}
+
+// The fuel-indexed refinement of the families is the same thing.
+theorem Program_refines_of_families<R>(E: Events, p: Program<R>(E), q: Program<R>(E),
+    h: ITree_Refines(E, p.at, q.at)): Program_Refines(E, p, q)
+{
+    λ tr (c: Converges<R>(E, p.at, tr)) => h(c.n, tr, c.h)
+}
+
+theorem Program_families_of_refines<R>(E: Events, p: Program<R>(E), q: Program<R>(E),
+    h: Program_Refines(E, p, q)): ITree_Refines(E, p.at, q.at)
+{
+    λ n tr it => h(tr, MkConverges(n, it))
+}
+
+// A program returns at most one value.
+theorem Program_ret_unique<R>(E: Events, p: Program<R>(E), r: R, s: R,
+    c1: Program_Produces(E, p, TRet(r)), c2: Program_Produces(E, p, TRet(s))): r = s
+{
+    Converges_ret_unique(E, p.at, p.grows, r, s, c1, c2)
+}
+
+// A program diverges when it returns at no fuel at all. It may still interact
+// forever (its traces need not be short), but none of them returns. For a
+// program built from `iter` and `rec`, fuel is the only source of `Cut`, so
+// this is divergence and not missing fuel; a `Cut` written by hand claims
+// nothing and so returns nothing either.
+fn Program_Diverges<R>(E: Events, p: Program<R>(E)) → Sort {
+    (r: R) → Program_Produces(E, p, TRet(r)) → Empty
+}
+
+// The loop that only goes round, and the proof it never returns, by
+// induction on the fuel: each pass is one `Tau`, and the last is a `Cut`.
+fn ITree_spin_step(E: Events, u: Unit) → ITree<ITreeStep<Unit, Unit>>(E) { Ret(Continue(u)) }
+
+theorem ITree_spin_never_returns(E: Events, n: Nat, r: Unit):
+    IsTrace(E, ITree_iter<Unit, Unit>(E, n, λ u => ITree_spin_step(E, u), Triv), TRet(r)) → Empty
+{
+    match n {
+        Zero => λ w => tree_subst(CutTrace_ended<Unit>(E, TRet(r), w), λ tr _ => Trace_is_ret(E, tr), Triv),
+        Succ(m) => λ h => ITree_spin_never_returns(E, m, r, h),
+    }
+}
+
+fn Program_spin(E: Events) → Program<Unit>(E) { Program_iter<Unit, Unit>(E, λ u => ITree_spin_step(E, u), Triv) }
+
+theorem Program_spin_diverges(E: Events): Program_Diverges(E, Program_spin(E)) {
+    λ r (c: Converges<Unit>(E, λ n => ITree_iter<Unit, Unit>(E, n, λ u => ITree_spin_step(E, u), Triv), TRet(r))) =>
+        ITree_spin_never_returns(E, c.n, r, c.h)
+}
+
+// …and a program that returns does not diverge.
+theorem Program_pure_not_diverges<R>(E: Events, r: R, d: Program_Diverges(E, Program_pure(E, r))): Empty {
+    d(r, @MkConverges(R, E, λ _ => Ret(r), TRet(r), 0, TraceReturned(Refl())))
+}

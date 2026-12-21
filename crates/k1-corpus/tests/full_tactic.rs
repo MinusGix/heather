@@ -16,7 +16,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
-    let entry = root.join("std/tactic/entry.hthr");
+    let entry = root.join("std/tactic/base.hthr");
     let sources = files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
@@ -46,7 +46,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (429, 116));
+    assert_eq!(counts, (466, 126));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

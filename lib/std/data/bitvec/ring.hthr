@@ -1,0 +1,255 @@
+import self::resize;
+import self::signed;
+import std::algebra::algebra;
+import std::algebra::semiring;
+
+// A representative need not be reduced. This lets us apply Nat equalities
+// under a whole word expression with only one reduction at the boundary.
+fn WordRep({n: Nat},a: BitVec(n),k: Nat) -> Sort { BitVec::toNat(a) == mod(k,pow(2,n)) }
+theorem word_rep({n: Nat},a: BitVec(n)): WordRep(a,BitVec::toNat(a)) {
+    nflip(mod_of_lt(BitVec::toNat(a),pow(2,n),BitVec::toNat_lt_pow(a)))
+}
+theorem word_rep_equal({n: Nat},{a,b: BitVec(n)},{x,y: Nat},p: WordRep(a,x),q: WordRep(b,y),h: x == y): a == b {
+    BitVec::toNat_inj(a,b,nchain(p,nchain(nunder(|v: Nat| mod(v,pow(2,n)),h),nflip(q))))
+}
+theorem word_rep_mul({n: Nat},{a,b: BitVec(n)},{x,y: Nat},p: WordRep(a,x),q: WordRep(b,y)):
+    WordRep(BitVec::mul(a,b),mul(x,y)) {
+    nchain(BitVec::toNat_ofNat_mod(n,mul(BitVec::toNat(a),BitVec::toNat(b))),
+        nchain(nunder(|v: Nat| mod(v,pow(2,n)),semiring_cong(mul,BitVec::toNat(a),mod(x,pow(2,n)),
+            BitVec::toNat(b),mod(y,pow(2,n)),p,q)),nflip(mul_mod(x,y,pow(2,n),pow_two_pos(n)))))
+}
+theorem word_rep_const(n,x: Nat): WordRep(BitVec::ofNat(x,n := n),x) {
+    BitVec::toNat_ofNat_mod(n,x)
+}
+namespace BitVec {
+    theorem mul_assoc({n: Nat},a,b,c: BitVec(n)): mul(mul(a,b),c) == mul(a,mul(b,c)) {
+        word_rep_equal(word_rep_mul(word_rep_mul(word_rep(a),word_rep(b)),word_rep(c)),
+            word_rep_mul(word_rep(a),word_rep_mul(word_rep(b),word_rep(c))),mul_assoc(toNat(a),toNat(b),toNat(c)))
+    }
+    theorem mul_comm({n: Nat},a,b: BitVec(n)): mul(a,b) == mul(b,a) {
+        word_rep_equal(word_rep_mul(word_rep(a),word_rep(b)),word_rep_mul(word_rep(b),word_rep(a)),mul_comm(toNat(a),toNat(b)))
+    }
+    theorem one_mul({n: Nat},a: BitVec(n)): mul(ofNat(1),a) == a {
+        word_rep_equal(word_rep_mul(word_rep_const(n,1),word_rep(a),n := n,a := ofNat(1,n := n),b := a,x := 1,y := toNat(a)),word_rep(a),mul_left_one(toNat(a)))
+    }
+    theorem mul_one({n: Nat},a: BitVec(n)): mul(a,ofNat(1)) == a {
+        trans(mul(a,ofNat(1)),mul(ofNat(1),a),a,mul_comm(a,ofNat(1)),one_mul(a))
+    }
+    theorem zero_mul({n: Nat},a: BitVec(n)): mul(ofNat(0),a) == ofNat(0) {
+        word_rep_equal(word_rep_mul(word_rep_const(n,0),word_rep(a),n := n,a := ofNat(0,n := n),b := a,x := 0,y := toNat(a)),word_rep_const(n,0),mul_left_zero(toNat(a)),n := n,a := mul(ofNat(0),a),b := ofNat(0,n := n),x := 0,y := 0)
+    }
+    theorem mul_zero({n: Nat},a: BitVec(n)): mul(a,ofNat(0)) == ofNat(0) {
+        trans(mul(a,ofNat(0)),mul(ofNat(0),a),ofNat(0),mul_comm(a,ofNat(0)),zero_mul(a))
+    }
+    fn word_mul(n: Nat,a,b: BitVec(n)) -> BitVec(n) { mul(a,b) }
+    inst fn mul_monoid(implicit n: Nat) -> CommMonoid<BitVec(n)>(word_mul(n)) {
+        identity_comm_monoid(word_mul(n),ofNat(1),λ a b c => mul_assoc(a,b,c),λ a => one_mul(a),λ a b => mul_comm(a,b))
+    }
+}
+
+theorem word_rep_add({n: Nat},{a,b: BitVec(n)},{x,y: Nat},p: WordRep(a,x),q: WordRep(b,y)):
+    WordRep(BitVec::add(a,b),x+y) {
+    nchain(BitVec::toNat_add_mod(a,b),
+        nchain(nunder(|v: Nat| mod(v,pow(2,n)),semiring_cong(add,BitVec::toNat(a),mod(x,pow(2,n)),
+            BitVec::toNat(b),mod(y,pow(2,n)),p,q)),nflip(add_mod(x,y,pow(2,n),pow_two_pos(n)))))
+}
+theorem word_sub_add(a,b,p: Nat,pos: 0 < p,h: b < p,l: a < p): mod(mod(bv_diff(a,p,b),p)+b,p) == a {
+    nchain(mod_add_mod(bv_diff(a,p,b),b,p,pos),
+        nchain(nunder(|v: Nat| mod(v,p),sub_add_cancel(b,a+p,le_trans(b,p,a+p,le_of_lt(b,p,h),le_add_r(a,p)))),
+            nchain(bv_reduce_one(a,p,pos),mod_of_lt(a,p,l))))
+}
+namespace BitVec {
+    theorem add_assoc({n: Nat},a,b,c: BitVec(n)): add(add(a,b),c) == add(a,add(b,c)) {
+        word_rep_equal(word_rep_add(word_rep_add(word_rep(a),word_rep(b)),word_rep(c)),
+            word_rep_add(word_rep(a),word_rep_add(word_rep(b),word_rep(c))),add_assoc(toNat(a),toNat(b),toNat(c)))
+    }
+    theorem add_comm({n: Nat},a,b: BitVec(n)): add(a,b) == add(b,a) {
+        word_rep_equal(word_rep_add(word_rep(a),word_rep(b)),word_rep_add(word_rep(b),word_rep(a)),add_comm(toNat(a),toNat(b)))
+    }
+    theorem zero_add({n: Nat},a: BitVec(n)): add(ofNat(0),a) == a {
+        word_rep_equal(word_rep_add(word_rep_const(n,0),word_rep(a),n := n,a := ofNat(0,n := n),b := a,x := 0,y := toNat(a)),
+            word_rep(a),add_left_zero(toNat(a)))
+    }
+    theorem add_zero({n: Nat},a: BitVec(n)): add(a,ofNat(0)) == a {
+        trans(add(a,ofNat(0)),add(ofNat(0),a),a,add_comm(a,ofNat(0)),zero_add(a))
+    }
+    theorem sub_add_cancel({n: Nat},a,b: BitVec(n)): add(sub(a,b),b) == a {
+        toNat_inj(add(sub(a,b),b),a,nchain(toNat_add_mod(sub(a,b),b),
+            nchain(nunder(|v: Nat| mod(v+toNat(b),bv_limit(n)),toNat_sub_mod(a,b)),
+                word_sub_add(toNat(a),toNat(b),bv_limit(n),pow_two_pos(n),toNat_lt_pow(b),toNat_lt_pow(a)))))
+    }
+    theorem neg_add({n: Nat},a: BitVec(n)): add(neg(a),a) == ofNat(0) {
+        trans(add(neg(a),a),zero(),ofNat(0),sub_add_cancel(zero(),a),sym(ofNat(0,n := n),zero(),ofNat_zero(n)))
+    }
+    theorem add_neg({n: Nat},a: BitVec(n)): add(a,neg(a)) == ofNat(0) {
+        trans(add(a,neg(a)),add(neg(a),a),ofNat(0),add_comm(a,neg(a)),neg_add(a))
+    }
+    theorem add_add_neg({n: Nat},a,b: BitVec(n)): add(add(a,b),neg(b)) == a {
+        trans(add(add(a,b),neg(b)),add(a,add(b,neg(b))),a,add_assoc(a,b,neg(b)),
+            trans(add(a,add(b,neg(b))),add(a,ofNat(0)),a,map_eq(|x: BitVec(n)| add(a,x),add(b,neg(b)),ofNat(0),add_neg(b)),add_zero(a)))
+    }
+    theorem sub_eq_add_neg({n: Nat},a,b: BitVec(n)): sub(a,b) == add(a,neg(b)) {
+        trans(sub(a,b),add(add(sub(a,b),b),neg(b)),add(a,neg(b)),
+            sym(add(add(sub(a,b),b),neg(b)),sub(a,b),add_add_neg(sub(a,b),b)),
+            map_eq(|x: BitVec(n)| add(x,neg(b)),add(sub(a,b),b),a,sub_add_cancel(a,b)))
+    }
+    theorem add_sub_cancel({n: Nat},a,b: BitVec(n)): sub(add(a,b),b) == a {
+        trans(sub(add(a,b),b),add(add(a,b),neg(b)),a,sub_eq_add_neg(add(a,b),b),add_add_neg(a,b))
+    }
+    theorem mul_add_distr({n: Nat},a,b,c: BitVec(n)): mul(a,add(b,c)) == add(mul(a,b),mul(a,c)) {
+        word_rep_equal(word_rep_mul(word_rep(a),word_rep_add(word_rep(b),word_rep(c))),
+            word_rep_add(word_rep_mul(word_rep(a),word_rep(b)),word_rep_mul(word_rep(a),word_rep(c))),
+            mul_add_distr(toNat(a),toNat(b),toNat(c)))
+    }
+    theorem add_mul_distr({n: Nat},a,b,c: BitVec(n)): mul(add(a,b),c) == add(mul(a,c),mul(b,c)) {
+        word_rep_equal(word_rep_mul(word_rep_add(word_rep(a),word_rep(b)),word_rep(c)),
+            word_rep_add(word_rep_mul(word_rep(a),word_rep(c)),word_rep_mul(word_rep(b),word_rep(c))),
+            add_mul_distr(toNat(a),toNat(b),toNat(c)))
+    }
+    fn word_add(n: Nat,a,b: BitVec(n)) -> BitVec(n) { add(a,b) }
+    inst fn add_monoid(implicit n: Nat) -> CommMonoid<BitVec(n)>(word_add(n)) {
+        identity_comm_monoid(word_add(n),ofNat(0),λ a b c => add_assoc(a,b,c),λ a => zero_add(a),λ a b => add_comm(a,b))
+    }
+}
+
+namespace BitVec {
+    fn word_ops(n: Nat) -> RingOps<BitVec(n)> {
+        MkRingOps(ofNat(0),ofNat(1),|z: Int| ofInt(z),|x: BitVec(n)| neg(x),word_add(n),word_mul(n))
+    }
+    inst fn word_semiring(implicit n: Nat) -> Semiring<BitVec(n)>(word_ops(n),RelId<BitVec(n)>) {
+        MkSemiring(MkEquiv(λ x => Refl(),sym<BitVec(n)>,trans<BitVec(n)>),
+            MkMonoidLaws(semiring_cong(word_add(n)),λ a b c => add_assoc(a,b,c),λ a b => add_comm(a,b),
+                λ a => zero_add(a),λ a => add_zero(a)),
+            semiring_cong(word_mul(n)),λ a b c => mul_assoc(a,b,c),λ a => one_mul(a),λ a => mul_one(a),
+            λ a => zero_mul(a),λ a => mul_zero(a),MkSemiringDistributes(λ a b c => mul_add_distr(a,b,c),
+                λ a b c => add_mul_distr(a,b,c)))
+    }
+    inst fn word_ring(implicit n: Nat) -> CommRing<BitVec(n)>(word_ops(n),RelId<BitVec(n)>) {
+        MkCommRing(MkRing(word_semiring(n := n),λ a => add_neg(a)),λ a b => mul_comm(a,b))
+    }
+    inst fn add_group(implicit n: Nat) -> Group<BitVec(n)>(word_add(n)) {
+        let m = identity_monoid(word_add(n),ofNat(0),λ a b c => add_assoc(a,b,c),λ a => zero_add(a),λ a => add_zero(a));
+        MkGroup(MkGroupRel(m.laws,λ a => neg(a),λ a => neg_add(a),λ a => add_neg(a),
+            λ a b h => map_eq(|x: BitVec(n)| neg(x),a,b,h)))
+    }
+}
+
+fn bv_cast_product(a,b: Nat) -> Nat { mul(a,b) }
+theorem word_succ_eq(k: Nat): Succ(k) == k+1 = by omega;
+namespace BitVec {
+    theorem eq_neg_of_add({n: Nat},x,y: BitVec(n),h: add(x,y) == ofNat(0)): x == neg(y) =
+        op_inv_unique(word_add(n),add_group(n := n),y,x,trans(add(y,x),add(x,y),ofNat(0),add_comm(y,x),h));
+    theorem neg_neg({n: Nat},x: BitVec(n)): neg(neg(x)) == x =
+        sym(x,neg(neg(x)),eq_neg_of_add(x,neg(x),add_neg(x)));
+    theorem sub_zero({n: Nat},x: BitVec(n)): sub(x,zero()) == x {
+        let y = sub(x,zero());
+        trans(y,add(y,ofNat(0)),x,sym(add(y,ofNat(0)),y,add_zero(y)),
+            trans(add(y,ofNat(0)),add(y,zero()),x,
+                map_eq(word_add(n,y),ofNat(0),zero(),ofNat_zero(n)),sub_add_cancel(x,zero())))
+    }
+    theorem ofNat_add(n,a,b: Nat): ofNat(a+b,n := n) == add(ofNat(a),ofNat(b)) =
+        word_rep_equal(word_rep_const(n,a+b),word_rep_add(word_rep_const(n,a),word_rep_const(n,b),
+            n := n,a := ofNat(a,n := n),b := ofNat(b,n := n),x := a,y := b),Refl(),
+            n := n,a := ofNat(a+b,n := n),b := add(ofNat(a,n := n),ofNat(b)),x := a+b,y := a+b);
+    theorem ofNat_mul(n,a,b: Nat): ofNat(bv_cast_product(a,b),n := n) == mul(ofNat(a),ofNat(b)) =
+        word_rep_equal(word_rep_const(n,bv_cast_product(a,b)),word_rep_mul(word_rep_const(n,a),word_rep_const(n,b),
+            n := n,a := ofNat(a,n := n),b := ofNat(b,n := n),x := a,y := b),Refl(),
+            n := n,a := ofNat(bv_cast_product(a,b),n := n),b := mul(ofNat(a,n := n),ofNat(b)),x := bv_cast_product(a,b),y := bv_cast_product(a,b));
+    theorem complement_eq_neg({n: Nat},x: BitVec(n)): complement(x) == neg(add(x,ofNat(1))) {
+        let y = add(x,ofNat(1));
+        let p = word_rep_add(word_rep(x),word_rep_const(n,1),n := n,a := x,b := ofNat(1,n := n),x := toNat(x),y := 1);
+        let q = word_rep_add(word_rep(complement(x)),p,n := n,a := complement(x),b := y,
+            x := toNat(complement(x)),y := toNat(x)+1);
+        let r = nchain(q,nchain(nunder(|a: Nat| mod(a,bv_limit(n)),complement_toNat_add(n,x)),
+            mod_self(bv_limit(n),pow_two_pos(n))));
+        eq_neg_of_add(complement(x),y,toNat_inj(add(complement(x),y),ofNat(0),
+            nchain(r,nflip(toNat_ofNat(n,0,pow_two_pos(n))))))
+    }
+    theorem ofInt_negSucc(n,k: Nat): ofInt(NegSucc(k),n := n) == complement(ofNat(k)) {
+        let x = ofNat(k,n := n);
+        let y = add(x,ofNat(1));
+        let h = trans(ofNat(Succ(k),n := n),ofNat(k+1),y,
+            map_eq(|j: Nat| ofNat(j,n := n),Succ(k),k+1,word_succ_eq(k)),ofNat_add(n,k,1));
+        trans(neg(ofNat(Succ(k),n := n)),neg(y),complement(x),
+            map_eq(|w: BitVec(n)| neg(w),ofNat(Succ(k)),y,h),sym(complement(x),neg(y),complement_eq_neg(x)))
+    }
+}
+
+// The canonical cast by repeated addition agrees with binary encoding.
+namespace BitVec {
+    theorem nat_cast_eq(n,k: Nat): Ring_nat_cast(word_ops(n),k) == ofNat(k,n := n) {
+        match k {
+            Zero => Refl(),
+            Succ(j) with (ih) => {
+                let x = Ring_nat_cast(word_ops(n),j);
+                let y = ofNat(j,n := n);
+                trans(add(x,one()),add(y,one()),ofNat(Succ(j)),
+                    map_eq(|a: BitVec(n)| add(a,one()),x,y,ih),
+                    trans(add(y,one()),ofNat(j+1),ofNat(Succ(j)),
+                        sym(ofNat(j+1,n := n),add(y,one()),ofNat_add(n,j,1)),
+                        map_eq(|i: Nat| ofNat(i,n := n),j+1,Succ(j),nflip(word_succ_eq(j)))))
+            },
+        }
+    }
+    theorem int_cast_ofInt(n: Nat,z: Int): Ring_int_cast(word_ops(n),z) == ofInt(z,n := n) {
+        match z {
+            OfNat(k) => nat_cast_eq(n,k),
+            NegSucc(k) => map_eq(|w: BitVec(n)| neg(w),Ring_nat_cast(word_ops(n),Succ(k)),
+                ofNat(Succ(k)),nat_cast_eq(n,Succ(k))),
+        }
+    }
+    theorem ofInt_add(n: Nat,a,b: Int): ofInt(iadd(a,b),n := n) == add(ofInt(a),ofInt(b)) {
+        let r = word_ops(n);
+        let f = Ring_int_cast(r);
+        let z = iadd(a,b);
+        let w = add(ofInt(a,n := n),ofInt(b));
+        trans(ofInt(z),f(z),w,sym(f(z),ofInt(z),int_cast_ofInt(n,z)),
+            trans(f(z),add(f(a),f(b)),w,Ring_int_cast_add(r,RelId<BitVec(n)>,word_ring(n := n).ring,a,b),
+                semiring_cong(word_add(n),f(a),ofInt(a),f(b),ofInt(b),int_cast_ofInt(n,a),int_cast_ofInt(n,b))))
+    }
+    theorem ofInt_mul(n: Nat,a,b: Int): ofInt(imul(a,b),n := n) == mul(ofInt(a),ofInt(b)) {
+        let r = word_ops(n);
+        let f = Ring_int_cast(r);
+        let z = imul(a,b);
+        let w = mul(ofInt(a,n := n),ofInt(b));
+        trans(ofInt(z),f(z),w,sym(f(z),ofInt(z),int_cast_ofInt(n,z)),
+            trans(f(z),mul(f(a),f(b)),w,Ring_int_cast_mul(r,RelId<BitVec(n)>,word_ring(n := n).ring,a,b),
+                semiring_cong(word_mul(n),f(a),ofInt(a),f(b),ofInt(b),int_cast_ofInt(n,a),int_cast_ofInt(n,b))))
+    }
+    theorem ofInt_neg(n: Nat,a: Int): ofInt(int_neg(a),n := n) == neg(ofInt(a)) {
+        let x = ofInt(int_neg(a),n := n);
+        let y = ofInt(a,n := n);
+        let z = iadd(int_neg(a),a);
+        eq_neg_of_add(x,y,trans(add(x,y),ofInt(z),ofNat(0),
+            sym(ofInt(z,n := n),add(x,y),ofInt_add(n,int_neg(a),a)),
+            map_eq(|v: Int| ofInt(v,n := n),z,OfNat(0),neg_add_self(a))))
+    }
+    theorem ofInt_sub(n: Nat,a,b: Int): ofInt(isub(a,b),n := n) == sub(ofInt(a),ofInt(b)) {
+        let x = ofInt(a,n := n);
+        let y = ofInt(b,n := n);
+        trans(ofInt(isub(a,b)),add(x,ofInt(int_neg(b))),sub(x,y),ofInt_add(n,a,int_neg(b)),
+            trans(add(x,ofInt(int_neg(b))),add(x,neg(y)),sub(x,y),
+                map_eq(word_add(n,x),ofInt(int_neg(b)),neg(y),ofInt_neg(n,b)),
+                sym(sub(x,y),add(x,neg(y)),sub_eq_add_neg(x,y))))
+    }
+    inst fn word_ring_laws(implicit n: Nat) -> RingLaws<BitVec(n)>(word_ops(n),RelId<BitVec(n)>) {
+        let l = CommRing_with_ints(word_ops(n),RelId<BitVec(n)>,word_ring(n := n));
+        MkRingLaws(l.distrib,l.eqv,l.sum,l.product,l.invRight,l.zeroLeft,l.zeroRight,Refl(),Refl(),
+            ofInt_add(n),ofInt_mul(n))
+    }
+}
+
+namespace BitVec {
+    theorem truncate_zero(n,extra: Nat): truncate(n,extra,zero()) == zero() {
+        match n {
+            Zero => Refl(),
+            Succ(k) with (ih) => map_eq(|v: BitVec(k)| BCons(k,False,v),truncate(k,extra,zero()),zero(),ih),
+        }
+    }
+    theorem truncate_neg(n,extra: Nat,x: BitVec(n+extra)): truncate(n,extra,neg(x)) == neg(truncate(n,extra,x)) {
+        let y = truncate(n,extra,x);
+        let z = truncate(n,extra,zero());
+        trans(truncate(n,extra,neg(x)),sub(z,y),neg(y),truncate_sub(n,extra,zero(),x),
+            map_eq(|w: BitVec(n)| sub(w,y),z,zero(),truncate_zero(n,extra)))
+    }
+}

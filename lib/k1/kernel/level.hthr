@@ -1,5 +1,5 @@
-import std::bitvec::bitvec;
-import std::data::support;
+import std::data::bitvec::core;
+import std::data::store::support;
 
 // The strict backend evaluates a match on m for every predecessor of m.
 // Keep the recursive call outside that match when comparing indices.

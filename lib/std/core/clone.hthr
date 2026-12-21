@@ -1,7 +1,7 @@
 import self::option;
 import self::pair;
 import self::erased;
-import std::data::list_core;
+import std::data::list::core;
 
 class Clone<A> { clone: A → A }
 class CloneRel<A>(same: A → A → Sort) {

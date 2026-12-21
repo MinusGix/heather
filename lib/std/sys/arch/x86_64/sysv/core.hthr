@@ -1,0 +1,113 @@
+import std::sys::arch::x86_64::isa::block;
+import std::core::loop;
+import std::data::bitvec::core;
+import std::sys::arch::x86_64::isa::core;
+import std::data::list::list;
+
+// Flattened System V words. Argument 6 and beyond live on the stack.
+struct SysvNarrow { index: Nat, bytes: Nat }
+inductive SysvReg { Arg0, Arg1, Arg2, Arg3, Arg4, Arg5 }
+inductive SysvWidth { ByteArg, WordArg, DwordArg }
+
+fn SysvNarrow_reg(n: SysvNarrow) -> SysvReg {
+    Bool_select(same(n.index,0),Arg0,Bool_select(same(n.index,1),Arg1,
+        Bool_select(same(n.index,2),Arg2,Bool_select(same(n.index,3),Arg3,
+        Bool_select(same(n.index,4),Arg4,Arg5)))))
+}
+fn SysvNarrow_width(n: SysvNarrow) -> SysvWidth {
+    Bool_select(same(n.bytes,1),ByteArg,Bool_select(same(n.bytes,2),WordArg,DwordArg))
+}
+fn sysv_ordered(ns: List<SysvNarrow>, start: Nat) -> Bool {
+    match ns generalizing (start) {
+        Nil => True,
+        Cons(n,rest) with (ih) => Bool_and(leb(start,n.index),Bool_and(leb(n.index,5),
+            Bool_and(Bool_or(same(n.bytes,1),Bool_or(same(n.bytes,2),same(n.bytes,4))),ih(Succ(n.index))))),
+    }
+}
+fn SysvReg_arg(r: SysvReg) -> Gpr {
+    match r { Arg0 => Rdi, Arg1 => Rsi, Arg2 => Rdx, Arg3 => Rcx, Arg4 => R8, Arg5 => R9 }
+}
+fn SysvWidth_clear(w: SysvWidth, v: BitVec(64)) -> BitVec(64) {
+    match w {
+        ByteArg => BitVec::zero_extend(56,BitVec::take_low(8,56,v)),
+        WordArg => BitVec::zero_extend(48,BitVec::take_low(16,48,v)),
+        DwordArg => BitVec::zero_extend(32,BitVec::take_low(32,32,v)),
+    }
+}
+fn sysv_clear_arg(r: SysvReg, w: SysvWidth, g: Gprs) -> Gprs {
+    write_gpr(SysvReg_arg(r),SysvWidth_clear(w,read_gpr(SysvReg_arg(r),g)),g)
+}
+fn sysv_normalize(ns: List<SysvNarrow>, g: Gprs) -> Gprs {
+    match ns generalizing (g) {
+        Nil => g,
+        Cons(n,rest) with (ih) => ih(sysv_clear_arg(SysvNarrow_reg(n),SysvNarrow_width(n),g)),
+    }
+}
+theorem sysv_clear_rsp(r: SysvReg,w: SysvWidth,g: Gprs):
+    sysv_clear_arg(r,w,g).rsp == g.rsp {
+    match r {
+        Arg0 => Refl(), Arg1 => Refl(), Arg2 => Refl(), Arg3 => Refl(), Arg4 => Refl(), Arg5 => Refl(),
+    }
+}
+theorem sysv_normalize_rsp(ns: List<SysvNarrow>,g: Gprs):
+    sysv_normalize(ns,g).rsp == g.rsp {
+    match ns generalizing (g) {
+        Nil => Refl(),
+        Cons(n,rest) with (ih) => trans(sysv_normalize(rest,sysv_clear_arg(SysvNarrow_reg(n),SysvNarrow_width(n),g)).rsp,sysv_clear_arg(SysvNarrow_reg(n),SysvNarrow_width(n),g).rsp,g.rsp,ih(sysv_clear_arg(SysvNarrow_reg(n),SysvNarrow_width(n),g)),
+            sysv_clear_rsp(SysvNarrow_reg(n),SysvNarrow_width(n),g)),
+    }
+}
+
+// The 8-bit DIL and SIL operands need REX (otherwise BH and DH).
+// For EDI, ESI, EDX and ECX the 32-bit self move needs no prefix.
+fn SysvReg_instruction(r: SysvReg, w: SysvWidth) → Instruction {
+    match r {
+        Arg0 => match w { ByteArg => ExtendRex(ZeroByte, False, Rdi, Rdi), WordArg => ExtendLow(ZeroWord, Edi, Edi), DwordArg => Alu32Low(Mov32, Edi, Edi) },
+        Arg1 => match w { ByteArg => ExtendRex(ZeroByte, False, Rsi, Rsi), WordArg => ExtendLow(ZeroWord, Esi, Esi), DwordArg => Alu32Low(Mov32, Esi, Esi) },
+        Arg2 => match w { ByteArg => ExtendLow(ZeroByte, Edx, Edx), WordArg => ExtendLow(ZeroWord, Edx, Edx), DwordArg => Alu32Low(Mov32, Edx, Edx) },
+        Arg3 => match w { ByteArg => ExtendLow(ZeroByte, Ecx, Ecx), WordArg => ExtendLow(ZeroWord, Ecx, Ecx), DwordArg => Alu32Low(Mov32, Ecx, Ecx) },
+        Arg4 => match w { ByteArg => ExtendRex(ZeroByte, False, R8, R8), WordArg => ExtendRex(ZeroWord, False, R8, R8), DwordArg => MovSelf32(R8) },
+        Arg5 => match w { ByteArg => ExtendRex(ZeroByte, False, R9, R9), WordArg => ExtendRex(ZeroWord, False, R9, R9), DwordArg => MovSelf32(R9) },
+    }
+}
+
+fn sysv_instructions(ns: List<SysvNarrow>) -> List<Instruction> {
+    match ns {
+        Nil => Nil,
+        Cons(n,rest) with (ih) => Cons(SysvReg_instruction(SysvNarrow_reg(n),SysvNarrow_width(n)),ih),
+    }
+}
+fn sysv_prefix(ns: List<SysvNarrow>) -> List<BitVec(8)> { canonical_block_bytes(sysv_instructions(ns)) }
+
+// Separate register-width proofs keep each evaluation within the
+// default kernel reduction budget, including DIL and SIL with REX.
+fn SysvReg_Effect(r: SysvReg,w: SysvWidth,g: Gprs,flags: Flags) -> Sort {
+    execute_register(SysvReg_instruction(r,w),g,flags) ==
+        MkRegisterEffect(sysv_clear_arg(r,w,g),flags)
+}
+theorem sysv_arg0_ByteArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg0,ByteArg,g,flags) { Refl() }
+theorem sysv_arg0_WordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg0,WordArg,g,flags) { Refl() }
+theorem sysv_arg0_DwordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg0,DwordArg,g,flags) { Refl() }
+theorem sysv_arg1_ByteArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg1,ByteArg,g,flags) { Refl() }
+theorem sysv_arg1_WordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg1,WordArg,g,flags) { Refl() }
+theorem sysv_arg1_DwordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg1,DwordArg,g,flags) { Refl() }
+theorem sysv_arg2_ByteArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg2,ByteArg,g,flags) { Refl() }
+theorem sysv_arg2_WordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg2,WordArg,g,flags) { Refl() }
+theorem sysv_arg2_DwordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg2,DwordArg,g,flags) { Refl() }
+theorem sysv_arg3_ByteArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg3,ByteArg,g,flags) { Refl() }
+theorem sysv_arg3_WordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg3,WordArg,g,flags) { Refl() }
+theorem sysv_arg3_DwordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg3,DwordArg,g,flags) { Refl() }
+theorem sysv_arg4_ByteArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg4,ByteArg,g,flags) { Refl() }
+theorem sysv_arg4_WordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg4,WordArg,g,flags) { Refl() }
+theorem sysv_arg4_DwordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg4,DwordArg,g,flags) { Refl() }
+theorem sysv_arg5_ByteArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg5,ByteArg,g,flags) { Refl() }
+theorem sysv_arg5_WordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg5,WordArg,g,flags) { Refl() }
+theorem sysv_arg5_DwordArg(g: Gprs,flags: Flags): SysvReg_Effect(Arg5,DwordArg,g,flags) { Refl() }
+fn sysv_after<M>(ns: List<SysvNarrow>, bytes: List<BitVec(8)>, s: MachineState<M>) -> MachineState<M> {
+    MkMachineState(sysv_normalize(ns,s.gprs),s.flags,advance_rip(s.rip,len(bytes)),s.memory)
+}
+theorem sysv_effect<M>(ns: List<SysvNarrow>,s: MachineState<M>):
+    And<(sysv_after(ns,sysv_prefix(ns),s).gprs.rsp == s.gprs.rsp),
+        And<(sysv_after(ns,sysv_prefix(ns),s).flags == s.flags),(sysv_after(ns,sysv_prefix(ns),s).memory == s.memory)>> {
+    MkAnd(sysv_normalize_rsp(ns,s.gprs),MkAnd(Refl(),Refl()))
+}

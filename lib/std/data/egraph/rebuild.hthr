@@ -1,0 +1,32 @@
+// The rewrite may intern an RHS. Congruence closure preserves all nodes.
+import self::index_merge;
+import self::rewrite;
+fn eg_settle_next<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, k: Nat, pair: Option<Pair<Nat, Nat>>) -> EGraph<Op, R> {
+    match pair {
+        None => g,
+        Some(p) => eg_settle_some(eg_merge(g, p.fst, p.snd, ECong<R>), eq, k),
+    }
+}
+theorem eg_next_nodes<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, k: Nat, pair: Option<Pair<Nat, Nat>>, ih: Pi(|b: EGraph<Op, R>| eg_settle_some(b, eq, k).nodes == b.nodes)): eg_settle_next(g, eq, k, pair).nodes == g.nodes {
+    match pair {
+        None => Refl(),
+        Some(p) => {
+            let b := eg_merge(g, p.fst, p.snd, ECong<R>);
+            trans(eg_settle_some(b, eq, k).nodes, b.nodes, g.nodes, ih(b), eg_merge_nodes(g, p.fst, p.snd, ECong<R>))
+        },
+    }
+}
+theorem eg_settle_nodes<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, fuel: Nat): eg_settle_some(g, eq, fuel).nodes == g.nodes {
+    match fuel generalizing (g) {
+        Zero => Refl(),
+        Succ(k) with (ih) => eg_next_nodes(g, eq, k, eg_pending(g, eq), ih),
+    }
+}
+theorem eg_close_nodes<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool): eg_close(g, eq).nodes == g.nodes {
+    eg_settle_nodes(g, eq, eg_size(g))
+}
+theorem eg_rebuild_nodes<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, rule: ERewrite<Op, R>): eg_rebuild_with(g, eq, rule).nodes == eg_intern(rule.rhs, g, eq).g.nodes {
+    let rhs := eg_intern(rule.rhs, g, eq);
+    let b := eg_union(rhs.g, rule.lhs, rhs.id, rule.reason);
+    trans(eg_close(b, eq).nodes, b.nodes, rhs.g.nodes, eg_close_nodes(b, eq), eg_merge_nodes(rhs.g, rule.lhs, rhs.id, EGiven(rule.reason)))
+}

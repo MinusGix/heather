@@ -21,9 +21,9 @@ fn median(answer: &Expr, mut eval: impl FnMut() -> Expr) -> u128 {
     times[2]
 }
 
-fn project(dir: &str, names: &[&str]) {
+fn project(entry_rel: &str, names: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let entry = root.join("std").join(dir).join("entry.hthr");
+    let entry = root.join("std").join(format!("{entry_rel}.hthr"));
     let sources = files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);
     let mut decls = Vec::new();
@@ -53,7 +53,7 @@ fn project(dir: &str, names: &[&str]) {
 }
 
 pub fn run() {
-    project("tactic", &["learn_and_jump"]);
+    project("tactic/base", &["learn_and_jump"]);
     project("num", &["nat_root", "int_remainder"]);
-    project("tactic_engines", &["diagnose_wrap"]);
+    project("tactic/engines", &["diagnose_wrap"]);
 }

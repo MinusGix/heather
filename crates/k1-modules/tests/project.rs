@@ -1122,7 +1122,7 @@ fn inherited_dictionary_import() {
 #[test]
 fn import_bool_taut() {
     let cache = Cache::new();
-    let run = |proof| std_project(&cache, "use_it", &format!("import std::tactic::bool_taut; {proof}"));
+    let run = |proof| std_project(&cache, "use_it", &format!("import std::tactic::sat::bool_taut; {proof}"));
     let theorem = "theorem commute(a,b: Bool): both(a,b) == both(b,a) { by bool_taut() }";
     let b = run(theorem);
     assert_eq!(b.modules["use_it"].registry_view.table("tactic").len(), 1);
@@ -1316,7 +1316,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 66);
+    assert_eq!(cold.modules.len(), 64);
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
     let rebuild = || heather_k1_modules::build_file(
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)

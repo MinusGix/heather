@@ -1,7 +1,7 @@
-import std::bitvec::bitvec_concat;
-import std::bitvec::bitvec_nat;
+import std::data::bitvec::concat;
+import std::data::bitvec::nat;
 import std::num::nat;
-import std::data::list;
+import std::data::list::list;
 
 // Decimal digits, most significant first. One unit of fuel buys one division.
 fn digit(d: Nat) -> BitVec(8) { BitVec::ofNat(d + 48, n := 8) }

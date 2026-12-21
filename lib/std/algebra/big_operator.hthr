@@ -1,4 +1,4 @@
-import self::algebra_rel;
+import self::rel;
 import self::semiring;
 import self::ordered_field;
 

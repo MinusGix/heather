@@ -73,7 +73,7 @@ fn project() {
             ("std::core::result", 10, 2),
             ("std::core::when", 34, 22),
             ("std::core::world", 60, 13),
-            ("std::data::list_core", 1, 0)
+            ("std::data::list::core", 1, 0)
         ]
     );
     eprintln!("{entry}: {loc} lines, {declarations} source declarations, {theorems} theorems");

@@ -1,6 +1,6 @@
 import self::big_operator;
-import std::data::fin;
-import std::data::perm;
+import std::core::fin;
+import std::core::perm;
 
 // Enumeration order matters only for noncommutative operations.
 fn over<A, I>(rel: A -> A -> Sort, op: A -> A -> A, m: MonoidRel<A>(rel, op), d: Fintype<I>, f: I -> A) -> A {

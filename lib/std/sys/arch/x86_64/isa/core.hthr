@@ -1,0 +1,2322 @@
+import std::core::relation::core;
+import std::data::bitvec::bits;
+import std::data::bitvec::rotate;
+import std::data::bitvec::nat;
+import std::data::bitvec::count;
+import std::core::option;
+import std::data::list::list;
+
+inductive Gpr {
+    Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi,
+    R8, R9, R10, R11, R12, R13, R14, R15,
+}
+
+fn Gpr_index(register: Gpr) → Nat {
+    match register {
+        Rax => 0, Rcx => 1, Rdx => 2, Rbx => 3,
+        Rsp => 4, Rbp => 5, Rsi => 6, Rdi => 7,
+        R8 => 8, R9 => 9, R10 => 10, R11 => 11,
+        R12 => 12, R13 => 13, R14 => 14, R15 => 15,
+    }
+}
+
+// The same register, by index: what a register write branches on.
+fn Gpr_same(left, right: Gpr) → Bool { same(Gpr_index(left), Gpr_index(right)) }
+// The register file: a word per register. It is data, so a register file is
+// its sixteen words whatever writes built it: two writes of one register are
+// the one write, and writes of two registers in either order are the same
+// file, by conversion (issues/native-gprs-writes-not-canonical.md).
+struct Gprs {
+    rax: BitVec(64), rcx: BitVec(64), rdx: BitVec(64), rbx: BitVec(64),
+    rsp: BitVec(64), rbp: BitVec(64), rsi: BitVec(64), rdi: BitVec(64),
+    r8: BitVec(64), r9: BitVec(64), r10: BitVec(64), r11: BitVec(64),
+    r12: BitVec(64), r13: BitVec(64), r14: BitVec(64), r15: BitVec(64),
+}
+
+fn Gprs_all(value: BitVec(64)) → Gprs {
+    MkGprs(value, value, value, value, value, value, value, value, value, value, value, value, value, value, value, value)
+}
+
+fn zero_gprs() → Gprs { Gprs_all(BitVec::zero()) }
+
+fn read_gpr(register: Gpr, registers: Gprs) → BitVec(64) {
+    match register {
+        Rax => registers.rax, Rcx => registers.rcx, Rdx => registers.rdx, Rbx => registers.rbx,
+        Rsp => registers.rsp, Rbp => registers.rbp, Rsi => registers.rsi, Rdi => registers.rdi,
+        R8 => registers.r8, R9 => registers.r9, R10 => registers.r10, R11 => registers.r11,
+        R12 => registers.r12, R13 => registers.r13, R14 => registers.r14, R15 => registers.r15,
+    }
+}
+
+// The word a register holds once `register` is written: the value at that
+// register, what it held at every other.
+fn Gpr_written(register: Gpr, at: Gpr, value, held: BitVec(64)) → BitVec(64) {
+    match Gpr_same(register, at) { False => held, True => value }
+}
+
+fn write_gpr(register: Gpr, value: BitVec(64), registers: Gprs) → Gprs {
+    MkGprs(
+        Gpr_written(register, Rax, value, registers.rax), Gpr_written(register, Rcx, value, registers.rcx),
+        Gpr_written(register, Rdx, value, registers.rdx), Gpr_written(register, Rbx, value, registers.rbx),
+        Gpr_written(register, Rsp, value, registers.rsp), Gpr_written(register, Rbp, value, registers.rbp),
+        Gpr_written(register, Rsi, value, registers.rsi), Gpr_written(register, Rdi, value, registers.rdi),
+        Gpr_written(register, R8, value, registers.r8), Gpr_written(register, R9, value, registers.r9),
+        Gpr_written(register, R10, value, registers.r10), Gpr_written(register, R11, value, registers.r11),
+        Gpr_written(register, R12, value, registers.r12), Gpr_written(register, R13, value, registers.r13),
+        Gpr_written(register, R14, value, registers.r14), Gpr_written(register, R15, value, registers.r15),
+    )
+}
+
+// A register read after a write: the value written at the register written,
+// what the file held at every other.
+theorem read_gpr_write(register, query: Gpr, value: BitVec(64), registers: Gprs):
+    read_gpr(query, write_gpr(register, value, registers)) = Gpr_written(register, query, value, read_gpr(query, registers))
+{
+    match query {
+        Rax => Refl(), Rcx => Refl(), Rdx => Refl(), Rbx => Refl(),
+        Rsp => Refl(), Rbp => Refl(), Rsi => Refl(), Rdi => Refl(),
+        R8 => Refl(), R9 => Refl(), R10 => Refl(), R11 => Refl(),
+        R12 => Refl(), R13 => Refl(), R14 => Refl(), R15 => Refl(),
+    }
+}
+// Which of the six arithmetic flags hold a value the manual defines
+// (issues/x86-undefined-flags.md). An instruction that leaves a flag
+// undefined clears its bit here, and whatever value the flag then holds is
+// one `Execute` chose among all of them; `SameDefinedState` erases it, and an
+// instruction that reads it has no `Execute` at all.
+struct DefinedFlags {
+    cf: Bool, pf: Bool, af: Bool, zf: Bool, sf: Bool, of: Bool,
+}
+
+fn DefinedFlags_all() → DefinedFlags {
+    MkDefinedFlags(True, True, True, True, True, True)
+}
+
+fn DefinedFlags_none() → DefinedFlags {
+    MkDefinedFlags(False, False, False, False, False, False)
+}
+
+// What TEST, AND, OR, XOR and a shift by one leave: everything but AF.
+// After a shift by a nonzero immediate: OF and AF undefined.
+fn DefinedFlags_shifted() → DefinedFlags {
+    MkDefinedFlags(True, True, False, True, True, False)
+}
+
+fn DefinedFlags_but_af() → DefinedFlags {
+    MkDefinedFlags(True, True, False, True, True, True)
+}
+
+struct Flags {
+    cf: Bool, pf: Bool, af: Bool, zf: Bool, sf: Bool, of: Bool,
+    defined: DefinedFlags,
+}
+
+fn clear_flags() → Flags {
+    MkFlags(False, False, False,
+        False, False, False, DefinedFlags_all())
+}
+
+struct MachineState<M> {
+    gprs: Gprs,
+    flags: Flags,
+    rip: BitVec(64),
+    memory: M,
+}
+
+theorem read_gpr_self(register: Gpr, value: BitVec(64), g: Gprs): read_gpr(register, write_gpr(register, value, g)) = value {
+    match register {
+        Rax => Refl(), Rcx => Refl(), Rdx => Refl(), Rbx => Refl(),
+        Rsp => Refl(), Rbp => Refl(), Rsi => Refl(), Rdi => Refl(),
+        R8 => Refl(), R9 => Refl(), R10 => Refl(), R11 => Refl(),
+        R12 => Refl(), R13 => Refl(), R14 => Refl(), R15 => Refl(),
+
+    }
+}
+
+// The low byte registers a SETcc writes. AL, CL, DL and BL are the legacy
+// encodings, with no REX prefix. BPL, SIL and DIL take an empty REX (40),
+// without which their codes would name CH, DH and BH; R8B–R15B take REX.B
+// (41). SPL is never a destination.
+inductive LowByteGpr { Al, Cl, Dl, Bl, Bpl, Sil, Dil, R8b, R9b, R10b, R11b, R12b, R13b, R14b, R15b }
+
+inductive ShiftOp { OpShl, OpShr, OpSar }
+
+inductive ConditionCode { O, NO, B, AE, E, NE, BE, A, S, NS, P, NP, L, GE, LE, G }
+
+inductive Gpr32Low { Eax, Ecx, Edx, Ebx, Esp, Ebp, Esi, Edi }
+
+inductive Scale { Times1, Times2, Times4, Times8 }
+
+inductive SibBase { BRax, BRcx, BRdx, BRbx, BRsp, BRsi, BRdi, BR8, BR9, BR10, BR11, BR12, BR14, BR15 }
+
+inductive RmBase { MRax, MRcx, MRdx, MRbx, MRbp, MRsi, MRdi, MR8, MR9, MR10, MR11, MR13, MR14, MR15 }
+
+inductive LeaAddress {
+    // mod 00, r/m 100: [base + index*scale].
+    SibPlain(base: SibBase, index: Gpr, scale: Scale),
+    // mod 01, r/m 100: [base + index*scale + disp8].
+    SibDisp8(base: Gpr, index: Gpr, scale: Scale, displacement: BitVec(8)),
+    // mod 10, r/m 100: [base + index*scale + disp32].
+    SibDisp32(base: Gpr, index: Gpr, scale: Scale, displacement: BitVec(32)),
+    // mod 01 and mod 10 with a base in r/m: [base + disp8], [base + disp32].
+    BaseDisp8(base: RmBase, displacement: BitVec(8)),
+    BaseDisp32(base: RmBase, displacement: BitVec(32)),
+}
+
+inductive Op32 { Mov32, Add32, Sub32, And32, Or32, Xor32, Cmp32, Test32 }
+
+inductive ExtendKind { ZeroByte, ZeroWord, SignByte, SignWord }
+
+inductive NopForm { Nop1, Nop2, Nop3, Nop4, Nop5, Nop6, Nop7, Nop8, Nop9, Nop10, Nop11 }
+
+inductive Reg32 { R32Low(register: Gpr32Low), R32Rex(register: Gpr) }
+
+inductive Regs32 { R32LowPair(rm: Gpr32Low, reg: Gpr32Low), R32RexPair(rm: Gpr, reg: Gpr) }
+
+inductive ImmOp { ImmAdd, ImmOr, ImmAnd, ImmSub, ImmXor, ImmCmp }
+
+inductive Rot32Op { Rol32, Shl32, Shr32, Sar32 }
+
+inductive Count32 { ByImm(immediate: BitVec(8)), ByOne, ByCl }
+
+inductive Unary32Op { Not32, Neg32 }
+
+inductive Byte8Op { Cmp8, Test8 }
+
+inductive CountOp { CountTrailing, CountLeading, CountOnes }
+
+inductive LogicOp { LogicAnd, LogicOr, LogicXor }
+
+inductive Instruction {
+    MovRR(destination: Gpr, source: Gpr),
+    MovRI(destination: Gpr, immediate: BitVec(64)),
+    AddRR(destination: Gpr, source: Gpr),
+    SubRR(destination: Gpr, source: Gpr),
+    AdcRR(destination: Gpr, source: Gpr),
+    SbbRR(destination: Gpr, source: Gpr),
+    AndRR(destination: Gpr, source: Gpr),
+    OrRR(destination: Gpr, source: Gpr),
+    XorRR(destination: Gpr, source: Gpr),
+    CmpRR(left: Gpr, right: Gpr),
+    SetBelow(destination: LowByteGpr),
+    SetLess(destination: LowByteGpr),
+    SetEqual(destination: LowByteGpr),
+    TestRR(left: Gpr, right: Gpr),
+    Not64(destination: Gpr),
+    LogicRI8(op: LogicOp, destination: Gpr, immediate: BitVec(8)),
+    LogicRI32(op: LogicOp, destination: Gpr, immediate: BitVec(32)),
+    // ADD of an immediate the processor sign-extends to 64 bits
+    // (docs/archive/structured-lowering-code-size-design.md §4).
+    AddRI8(destination: Gpr, immediate: BitVec(8)),
+    AddRI32(destination: Gpr, immediate: BitVec(32)),
+    // ADC of a sign-extended imm8 (REX.W 83 /2 ib), adding CF.
+    AdcRI8(destination: Gpr, immediate: BitVec(8)),
+    // SHL, SHR or SAR by one: every flag but AF defined
+    // (docs/native/runtime-fn-setups-design.md §16.13, round 3).
+    ShiftOne(op: ShiftOp, destination: Gpr),
+    // SHL, SHR or SAR by an immediate the processor masks to six bits: OF
+    // and AF undefined, every flag kept at a masked count of zero
+    // (`shift_imm_flags`).
+    ShiftImm(op: ShiftOp, destination: Gpr, immediate: BitVec(8)),
+    // BSWAP r32 (0F C8+rd): the low four bytes reversed, the upper half
+    // cleared as every 32-bit destination's is, and no flag changed.
+    Bswap32(destination: Gpr),
+    // CMP of a register with an immediate the processor sign-extends to 64
+    // bits (REX.W 83 /7 ib, REX.W 81 /7 id): the flags of the subtraction,
+    // no register written.
+    CmpRI8(left: Gpr, immediate: BitVec(8)),
+    CmpRI32(left: Gpr, immediate: BitVec(32)),
+    // MOV r32, imm32 (REX B8+rd id): the immediate zero-extended into the
+    // whole register, as every 32-bit destination's upper half is cleared;
+    // no flag changed.
+    MovRI32(destination: Gpr, immediate: BitVec(32)),
+    // MOV r32, r32 (89 /r) of a register onto itself: the low half kept and
+    // the upper half cleared, as every 32-bit destination's is, and no flag
+    // changed. The settle of a 32-bit value in one instruction.
+    MovSelf32(destination: Gpr),
+    // ROR r/m32, imm8 (C1 /1 ib): the low half rotated right by the count
+    // masked to five bits, the upper half cleared; CF the result's bit 31
+    // and OF undefined at a nonzero count, the other flags kept.
+    RorRI32(destination: Gpr, immediate: BitVec(8)),
+    // IMUL r64, r/m64 (REX.W 0F AF /r): the low 64 bits of the product in
+    // the destination, signed and unsigned alike. The manual defines CF and
+    // OF (whether the signed product fit) and leaves SF, ZF, AF and PF
+    // undefined; the model leaves all six undefined, which admits every run
+    // the processor makes, and compiled code reads none after a multiply.
+    ImulRR(destination: Gpr, source: Gpr),
+    // MUL r/m64 (REX.W F7 /4): RDX:RAX ← RAX × source, unsigned, the high
+    // half in RDX. Its flags are left undefined as IMUL's are.
+    MulR(source: Gpr),
+    // DIV r/m64 (REX.W F7 /6): RDX:RAX divided by source, unsigned, the
+    // quotient to RAX and the remainder to RDX. It faults (#DE) when the
+    // divisor is zero or the quotient does not fit a word, which is when
+    // RDX is not below the divisor (`div_faults`). Its flags are left
+    // undefined.
+    DivR(source: Gpr),
+    // SHL, SHR or SAR r/m64, CL (REX.W D3 /digit): the count is CL masked to
+    // six bits. The processor keeps the flags at a masked count of zero and
+    // otherwise sets them as the immediate form does; the model leaves all
+    // six undefined, which admits both, so the count need not be known.
+    ShiftCl(op: ShiftOp, destination: Gpr),
+    // TZCNT, LZCNT and POPCNT r64, r/m64 (F3 REX.W 0F BC /r, 0F BD /r,
+    // 0F B8 /r): the trailing zeros, the leading zeros or the set bits of
+    // the source, total at zero (64, 64, 0: `BitVec::ctz`, `clz`,
+    // `popcount`), unlike BSF and BSR. The processor defines CF and ZF
+    // (POPCNT: ZF, the others cleared); the model leaves all six undefined,
+    // as IMUL's, which admits every run it makes.
+    BitCount(op: CountOp, destination: Gpr, source: Gpr),
+    // ENDBR64 (F3 0F 1E FA): a CET landing pad, and no effect on the
+    // registers or flags (Intel SDM Vol. 2A, ENDBR64, outside CET's
+    // indirect-branch tracking, which this model does not run).
+    Endbr64,
+    // LEA r64, m (REX.W 8D /r): the address, no memory read, no flag.
+    Lea(destination: Gpr, address: LeaAddress),
+    // CMOVcc r64, r/m64 (REX.W 0F 40+cc /r): the source where the condition
+    // holds, else the destination unchanged; flags kept.
+    Cmov(cc: ConditionCode, destination: Gpr, source: Gpr),
+    // A 32-bit two-register operation without REX: its result zero-extended
+    // into the destination (MOV, ADD, SUB, AND, OR, XOR), or only its flags
+    // (CMP, TEST).
+    Alu32Low(op: Op32, destination: Gpr32Low, source: Gpr32Low),
+    // MOV r32, imm32 without REX (B8+rd id): the immediate zero-extended.
+    MovRI32Low(destination: Gpr32Low, immediate: BitVec(32)),
+    // TEST r/m64, imm32 (REX.W F7 /0 id; REX.W A9 id for RAX): the AND of
+    // the register with the sign-extended immediate, flags only.
+    TestRI32(left: Gpr, immediate: BitVec(32)),
+    // TEST r/m32, imm32 (F7 /0 id with REX only above RDI; A9 id for EAX).
+    Test32RI(left: Gpr, immediate: BitVec(32)),
+    // TEST r/m8, imm8 (F6 /0 ib after the REX the byte register needs; A8
+    // ib for AL).
+    TestRI8(left: LowByteGpr, immediate: BitVec(8)),
+    // MOVZX/MOVSX r, r/m8 or r/m16 under a REX (REX.W for a 64-bit
+    // destination): the source's low byte or word extended.
+    ExtendRex(kind: ExtendKind, wide: Bool, destination: Gpr, source: Gpr),
+    // The same without REX into a 32-bit destination. A byte source of code
+    // 100 to 111 is AH, CH, DH or BH, bits 8 to 15 of the first four.
+    ExtendLow(kind: ExtendKind, destination: Gpr32Low, source: Gpr32Low),
+    // MOVSXD r64, r/m32 (REX.W 63 /r): the low half sign-extended.
+    Movsxd(destination: Gpr, source: Gpr),
+    // A 32-bit two-register operation under a REX without W (0100 0R0B),
+    // which is how R8D–R15D are named: as `Alu32Low`, its result
+    // zero-extended. The REX is always written. MOV of a register onto
+    // itself is `MovSelf32`'s bytes, so this form writes it as 8B /r, which
+    // no assembler picks and which leaves each constructor one encoding
+    // (`alu32_rex_bytes`).
+    Alu32Rex(op: Op32, destination: Gpr, source: Gpr),
+    // NOP in the GNU assembler's encodings of one to eleven bytes (90,
+    // 66 90, 0F 1F /0 with its memory operand never read): no effect on
+    // the registers or flags. Compilers pad loop heads with them.
+    Nop(form: NopForm),
+    // The GCC -O2 register forms of stage D2c, by the census's count
+    // (docs/native/verified-drop-in-equivalence-design.md §6.1).
+    // OP r/m32, imm8 (83 /digit ib): the imm8 sign-extended to 32 bits, the
+    // result zero-extended into the destination, or (CMP) the flags only.
+    Alu32RI8(op: ImmOp, destination: Reg32, immediate: BitVec(8)),
+    // OP r/m32, imm32 (81 /digit id; EAX in the accumulator form the GNU
+    // assembler writes, 05, 0D, 25, 2D, 35 or 3D id).
+    Alu32RI32(op: ImmOp, destination: Reg32, immediate: BitVec(32)),
+    // ROL, SHL, SHR or SAR r/m32 by an imm8 (C1), one (D1) or CL (D3): the
+    // low half shifted by the count masked to five bits, zero-extended
+    // (written at a masked count of zero too, as `RorRI32`'s). The model
+    // leaves all six flags undefined, as `ShiftCl`'s: the processor keeps
+    // them at a masked count of zero and otherwise defines some, so this
+    // admits every run it makes.
+    Shift32(op: Rot32Op, destination: Reg32, count: Count32),
+    // NOT r/m32 (F7 /2), the flags kept; NEG r/m32 (F7 /3), the flags of
+    // 0 - x (CF set exactly when x is not zero).
+    Unary32(op: Unary32Op, destination: Reg32),
+    // CMP r/m8, r8 (38 /r) and TEST r/m8, r8 (84 /r): the flags only.
+    Byte8RR(op: Byte8Op, operands: Regs32),
+    // CMP r/m8, imm8 (80 /7 ib; AL by 3C ib): the flags only.
+    CmpR8I(left: Reg32, immediate: BitVec(8)),
+    // IMUL r32, r/m32, imm32 (69 /r id): ModRM.reg the destination and r/m
+    // the source, the low 32 bits of the product zero-extended; the flags
+    // undefined, as `ImulRR`'s.
+    Imul32RI(operands: Regs32, immediate: BitVec(32)),
+}
+
+fn condition_holds(cc: ConditionCode, f: Flags) → Bool {
+    match cc {
+        O => f.of, NO => Bool_not(f.of),
+        B => f.cf, AE => Bool_not(f.cf),
+        E => f.zf, NE => Bool_not(f.zf),
+        BE => Bool_or(f.cf, f.zf), A => Bool_not(Bool_or(f.cf, f.zf)),
+        S => f.sf, NS => Bool_not(f.sf),
+        P => f.pf, NP => Bool_not(f.pf),
+        L => Bool_xor(f.sf, f.of), GE => Bool_not(Bool_xor(f.sf, f.of)),
+        LE => Bool_or(f.zf, Bool_xor(f.sf, f.of)), G => Bool_not(Bool_or(f.zf, Bool_xor(f.sf, f.of))),
+    }
+}
+
+fn low_byte_gpr(register: LowByteGpr) → Gpr {
+    match register {
+        Al => Rax, Cl => Rcx, Dl => Rdx, Bl => Rbx, Bpl => Rbp, Sil => Rsi, Dil => Rdi,
+        R8b => R8, R9b => R9, R10b => R10, R11b => R11, R12b => R12, R13b => R13, R14b => R14, R15b => R15,
+    }
+}
+
+fn low_byte_code(register: LowByteGpr) → Nat {
+    match register {
+        Al => 0, Cl => 1, Dl => 2, Bl => 3, Bpl => 5, Sil => 6, Dil => 7,
+        R8b => 0, R9b => 1, R10b => 2, R11b => 3, R12b => 4, R13b => 5, R14b => 6, R15b => 7,
+    }
+}
+
+fn low_byte_rex(register: LowByteGpr) → Option<BitVec(8)> {
+    match register {
+        Al => None, Cl => None, Dl => None, Bl => None,
+        Bpl => Some(BitVec::ofNat(0x40)), Sil => Some(BitVec::ofNat(0x40)), Dil => Some(BitVec::ofNat(0x40)),
+        R8b => Some(BitVec::ofNat(0x41)), R9b => Some(BitVec::ofNat(0x41)), R10b => Some(BitVec::ofNat(0x41)),
+        R11b => Some(BitVec::ofNat(0x41)), R12b => Some(BitVec::ofNat(0x41)), R13b => Some(BitVec::ofNat(0x41)),
+        R14b => Some(BitVec::ofNat(0x41)), R15b => Some(BitVec::ofNat(0x41)),
+    }
+}
+
+fn Gpr32Low_gpr(register: Gpr32Low) → Gpr {
+    match register { Eax => Rax, Ecx => Rcx, Edx => Rdx, Ebx => Rbx, Esp => Rsp, Ebp => Rbp, Esi => Rsi, Edi => Rdi }
+}
+
+fn Scale_shift(scale: Scale) → Nat { match scale { Times1 => 0, Times2 => 1, Times4 => 2, Times8 => 3 } }
+
+fn Scale_bit6(scale: Scale) → Bool { match scale { Times1 => False, Times2 => True, Times4 => False, Times8 => True } }
+
+fn Scale_bit7(scale: Scale) → Bool { match scale { Times1 => False, Times2 => False, Times4 => True, Times8 => True } }
+
+fn SibBase_gpr(base: SibBase) → Gpr {
+    match base {
+        BRax => Rax, BRcx => Rcx, BRdx => Rdx, BRbx => Rbx, BRsp => Rsp, BRsi => Rsi, BRdi => Rdi,
+        BR8 => R8, BR9 => R9, BR10 => R10, BR11 => R11, BR12 => R12, BR14 => R14, BR15 => R15,
+    }
+}
+
+fn Gpr_sib_base(register: Gpr) → Option<SibBase> {
+    match register {
+        Rax => Some(BRax), Rcx => Some(BRcx), Rdx => Some(BRdx), Rbx => Some(BRbx), Rsp => Some(BRsp), Rbp => None,
+        Rsi => Some(BRsi), Rdi => Some(BRdi), R8 => Some(BR8), R9 => Some(BR9), R10 => Some(BR10), R11 => Some(BR11),
+        R12 => Some(BR12), R13 => None, R14 => Some(BR14), R15 => Some(BR15),
+    }
+}
+
+fn RmBase_gpr(base: RmBase) → Gpr {
+    match base {
+        MRax => Rax, MRcx => Rcx, MRdx => Rdx, MRbx => Rbx, MRbp => Rbp, MRsi => Rsi, MRdi => Rdi,
+        MR8 => R8, MR9 => R9, MR10 => R10, MR11 => R11, MR13 => R13, MR14 => R14, MR15 => R15,
+    }
+}
+
+fn Gpr_rm_base(register: Gpr) → Option<RmBase> {
+    match register {
+        Rax => Some(MRax), Rcx => Some(MRcx), Rdx => Some(MRdx), Rbx => Some(MRbx), Rsp => None, Rbp => Some(MRbp),
+        Rsi => Some(MRsi), Rdi => Some(MRdi), R8 => Some(MR8), R9 => Some(MR9), R10 => Some(MR10), R11 => Some(MR11),
+        R12 => None, R13 => Some(MR13), R14 => Some(MR14), R15 => Some(MR15),
+    }
+}
+
+fn Op32_opcode(op: Op32) → BitVec(8) {
+    match op {
+        Mov32 => BitVec::ofNat(0x89), Add32 => BitVec::ofNat(0x01), Sub32 => BitVec::ofNat(0x29), And32 => BitVec::ofNat(0x21),
+        Or32 => BitVec::ofNat(0x09), Xor32 => BitVec::ofNat(0x31), Cmp32 => BitVec::ofNat(0x39), Test32 => BitVec::ofNat(0x85),
+    }
+}
+
+fn ExtendKind_opcode(kind: ExtendKind) → BitVec(8) {
+    match kind { ZeroByte => BitVec::ofNat(0xb6), ZeroWord => BitVec::ofNat(0xb7), SignByte => BitVec::ofNat(0xbe), SignWord => BitVec::ofNat(0xbf) }
+}
+
+fn CountOp_opcode(op: CountOp) → BitVec(8) {
+    match op { CountTrailing => BitVec::ofNat(0xbc), CountLeading => BitVec::ofNat(0xbd), CountOnes => BitVec::ofNat(0xb8) }
+}
+
+fn CountOp_value(op: CountOp, x: BitVec(64)) → BitVec(64) {
+    match op { CountTrailing => BitVec::ctz(x), CountLeading => BitVec::clz(x), CountOnes => BitVec::popcount(x) }
+}
+
+fn LogicOp_digit(op: LogicOp) → Gpr { match op { LogicAnd => Rsp, LogicOr => Rcx, LogicXor => Rsi } }
+
+fn logic_digit(r: Gpr) → Option<LogicOp> { match r { Rsp => Some(LogicAnd), Rcx => Some(LogicOr), Rsi => Some(LogicXor), _ => None } }
+
+fn LogicOp_apply(op: LogicOp, a, b: BitVec(64)) → BitVec(64) {
+    match op { LogicAnd => a.band(b), LogicOr => a.bor(b), LogicXor => a.bxor(b) }
+}
+
+fn gpr_low3(register: Gpr) → Nat {
+    match register {
+        Rax => 0, Rcx => 1, Rdx => 2, Rbx => 3,
+        Rsp => 4, Rbp => 5, Rsi => 6, Rdi => 7,
+        R8 => 0, R9 => 1, R10 => 2, R11 => 3,
+        R12 => 4, R13 => 5, R14 => 6, R15 => 7,
+    }
+}
+
+fn gpr_extended(register: Gpr) → Bool {
+    match register {
+        Rax => False, Rcx => False, Rdx => False, Rbx => False,
+        Rsp => False, Rbp => False, Rsi => False, Rdi => False,
+        R8 => True, R9 => True, R10 => True, R11 => True,
+        R12 => True, R13 => True, R14 => True, R15 => True,
+    }
+}
+
+fn gpr_bit0(register: Gpr) → Bool {
+    match register {
+        Rax => False, Rcx => True, Rdx => False, Rbx => True,
+        Rsp => False, Rbp => True, Rsi => False, Rdi => True,
+        R8 => False, R9 => True, R10 => False, R11 => True,
+        R12 => False, R13 => True, R14 => False, R15 => True,
+    }
+}
+
+fn gpr_bit1(register: Gpr) → Bool {
+    match register {
+        Rax => False, Rcx => False, Rdx => True, Rbx => True,
+        Rsp => False, Rbp => False, Rsi => True, Rdi => True,
+        R8 => False, R9 => False, R10 => True, R11 => True,
+        R12 => False, R13 => False, R14 => True, R15 => True,
+    }
+}
+
+fn gpr_bit2(register: Gpr) → Bool {
+    match register {
+        Rax => False, Rcx => False, Rdx => False, Rbx => False,
+        Rsp => True, Rbp => True, Rsi => True, Rdi => True,
+        R8 => False, R9 => False, R10 => False, R11 => False,
+        R12 => True, R13 => True, R14 => True, R15 => True,
+    }
+}
+
+fn gpr_from_fields(bit0, bit1, bit2, extended: Bool) → Gpr {
+    match extended {
+        False => match bit2 {
+            False => match bit1 {
+                False => match bit0 { False => Rax, True => Rcx },
+                True => match bit0 { False => Rdx, True => Rbx },
+            },
+            True => match bit1 {
+                False => match bit0 { False => Rsp, True => Rbp },
+                True => match bit0 { False => Rsi, True => Rdi },
+            },
+        },
+        True => match bit2 {
+            False => match bit1 {
+                False => match bit0 { False => R8, True => R9 },
+                True => match bit0 { False => R10, True => R11 },
+            },
+            True => match bit1 {
+                False => match bit0 { False => R12, True => R13 },
+                True => match bit0 { False => R14, True => R15 },
+            },
+        },
+    }
+}
+
+fn byte_bit0(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 0) }
+
+fn byte_bit1(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 1) }
+
+fn byte_bit2(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 2) }
+
+fn byte_bit3(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 3) }
+
+fn byte_bit4(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 4) }
+
+fn byte_bit5(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 5) }
+
+fn byte_bit6(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 6) }
+
+fn byte_bit7(byte: BitVec(8)) → Bool { BitVec::get_or_zero(byte, 7) }
+
+fn byte_from_fields(bit0, bit1, bit2, bit3, bit4, bit5, bit6, bit7: Bool) →
+    BitVec(8)
+{
+    BCons(7, bit0, BCons(6, bit1, BCons(5, bit2, BCons(4, bit3, BCons(3, bit4, BCons(2, bit5, BCons(1, bit6, BCons(0, bit7, BNil))))))))
+}
+
+fn rex_from_extensions(rm_extended, reg_extended: Bool) → BitVec(8) {
+    byte_from_fields(rm_extended, False, reg_extended, True,
+        False, False, True, False)
+}
+
+fn rex_w_rr(rm, reg: Gpr) → BitVec(8) {
+    rex_from_extensions(gpr_extended(rm), gpr_extended(reg))
+}
+
+fn modrm_reg_base(register: Gpr) → Nat {
+    match register {
+        Rax => 0xc0, Rcx => 0xc8, Rdx => 0xd0, Rbx => 0xd8,
+        Rsp => 0xe0, Rbp => 0xe8, Rsi => 0xf0, Rdi => 0xf8,
+        R8 => 0xc0, R9 => 0xc8, R10 => 0xd0, R11 => 0xd8,
+        R12 => 0xe0, R13 => 0xe8, R14 => 0xf0, R15 => 0xf8,
+    }
+}
+
+fn modrm_rr(rm, reg: Gpr) → BitVec(8) {
+    byte_from_fields(gpr_bit0(rm), gpr_bit1(rm), gpr_bit2(rm),
+        gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), True, True)
+}
+
+fn rr_bytes(opcode: Nat, rm, reg: Gpr) → List<BitVec(8)> {
+    Cons(rex_w_rr(rm, reg), Cons(BitVec::ofNat(opcode),
+        Cons(modrm_rr(rm, reg), Nil)))
+}
+
+fn rex_plain_rr(rm, reg: Gpr) → BitVec(8) {
+    byte_from_fields(gpr_extended(rm), False, gpr_extended(reg), False, False, False, True, False)
+}
+
+fn rex_w_ri(destination: Gpr) → BitVec(8) {
+    rex_from_extensions(gpr_extended(destination), False)
+}
+
+fn mov_ri_opcode(destination: Gpr) → BitVec(8) {
+    byte_from_fields(gpr_bit0(destination), gpr_bit1(destination),
+        gpr_bit2(destination), True, True, True, False, True)
+}
+
+fn imm_byte0(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 56, immediate)
+}
+
+fn imm_rest0(immediate: BitVec(64)) → BitVec(56) {
+    BitVec::drop_low(8, 56, immediate)
+}
+
+fn imm_byte1(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 48, imm_rest0(immediate))
+}
+
+fn imm_rest1(immediate: BitVec(64)) → BitVec(48) {
+    BitVec::drop_low(8, 48, imm_rest0(immediate))
+}
+
+fn imm_byte2(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 40, imm_rest1(immediate))
+}
+
+fn imm_rest2(immediate: BitVec(64)) → BitVec(40) {
+    BitVec::drop_low(8, 40, imm_rest1(immediate))
+}
+
+fn imm_byte3(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 32, imm_rest2(immediate))
+}
+
+fn imm_rest3(immediate: BitVec(64)) → BitVec(32) {
+    BitVec::drop_low(8, 32, imm_rest2(immediate))
+}
+
+fn imm_byte4(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 24, imm_rest3(immediate))
+}
+
+fn imm_rest4(immediate: BitVec(64)) → BitVec(24) {
+    BitVec::drop_low(8, 24, imm_rest3(immediate))
+}
+
+fn imm_byte5(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 16, imm_rest4(immediate))
+}
+
+fn imm_rest5(immediate: BitVec(64)) → BitVec(16) {
+    BitVec::drop_low(8, 16, imm_rest4(immediate))
+}
+
+fn imm_byte6(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::take_low(8, 8, imm_rest5(immediate))
+}
+
+fn imm_byte7(immediate: BitVec(64)) → BitVec(8) {
+    BitVec::drop_low(8, 8, imm_rest5(immediate))
+}
+
+fn immediate_from_bytes(b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8)) →
+    BitVec(64)
+{
+    BitVec::concat(b0,
+    BitVec::concat(b1,
+    BitVec::concat(b2,
+    BitVec::concat(b3,
+    BitVec::concat(b4,
+    BitVec::concat(b5,
+    BitVec::concat(b6, b7)))))))
+}
+
+fn mov_ri_bytes(destination: Gpr, immediate: BitVec(64)) →
+    List<BitVec(8)>
+{
+    [rex_w_ri(destination), mov_ri_opcode(destination),
+        imm_byte0(immediate), imm_byte1(immediate), imm_byte2(immediate),
+        imm_byte3(immediate), imm_byte4(immediate), imm_byte5(immediate),
+        imm_byte6(immediate), imm_byte7(immediate)]
+}
+
+fn setcc_modrm(destination: LowByteGpr) → BitVec(8) {
+    BitVec::ofNat(0xc0 + low_byte_code(destination))
+}
+
+fn setcc_with_rex(opcode: Nat, destination: LowByteGpr, prefix: Option<BitVec(8)>) → List<BitVec(8)> {
+    match prefix {
+        None => [BitVec::ofNat(15), BitVec::ofNat(opcode), setcc_modrm(destination)],
+        Some(rex) => [rex, BitVec::ofNat(15), BitVec::ofNat(opcode), setcc_modrm(destination)],
+    }
+}
+
+fn setcc_bytes(opcode: Nat, destination: LowByteGpr) -> List<BitVec(8)> {
+    setcc_with_rex(opcode, destination, low_byte_rex(destination))
+}
+
+fn setcc_prefix_length(prefix: Option<BitVec(8)>) -> Nat {
+    match prefix { None => 3, Some(_) => 4 }
+}
+
+fn setcc_length(destination: LowByteGpr) -> Nat { setcc_prefix_length(low_byte_rex(destination)) }
+
+fn imm32_byte0(immediate: BitVec(32)) → BitVec(8) { BitVec::take_low(8, 24, immediate) }
+
+fn imm32_byte1(immediate: BitVec(32)) → BitVec(8) { BitVec::take_low(8, 16, BitVec::drop_low(8, 24, immediate)) }
+
+fn imm32_byte2(immediate: BitVec(32)) → BitVec(8) { BitVec::take_low(8, 8, BitVec::drop_low(8, 16, BitVec::drop_low(8, 24, immediate))) }
+
+fn imm32_byte3(immediate: BitVec(32)) → BitVec(8) { BitVec::drop_low(8, 8, BitVec::drop_low(8, 16, BitVec::drop_low(8, 24, immediate))) }
+
+fn imm32_from_bytes(b0, b1, b2, b3: BitVec(8)) → BitVec(32) { BitVec::concat(b0, BitVec::concat(b1, BitVec::concat(b2, b3))) }
+
+fn not64_bytes(d: Gpr) → List<BitVec(8)> { rr_bytes(0xf7, d, Rdx) }
+
+fn logic_ri8_bytes(op: LogicOp, d: Gpr, v: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(d, LogicOp_digit(op)), BitVec::ofNat(0x83), modrm_rr(d, LogicOp_digit(op)), v]
+}
+
+fn logic_ri32_bytes(op: LogicOp, d: Gpr, v: BitVec(32)) → List<BitVec(8)> {
+    [rex_w_rr(d, LogicOp_digit(op)), BitVec::ofNat(0x81), modrm_rr(d, LogicOp_digit(op)), imm32_byte0(v), imm32_byte1(v), imm32_byte2(v), imm32_byte3(v)]
+}
+
+fn add_ri8_bytes(destination: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(destination, Rax), BitVec::ofNat(0x83), modrm_rr(destination, Rax), immediate]
+}
+
+fn add_ri32_bytes(destination: Gpr, immediate: BitVec(32)) → List<BitVec(8)> {
+    [rex_w_rr(destination, Rax), BitVec::ofNat(0x81), modrm_rr(destination, Rax),
+        imm32_byte0(immediate), imm32_byte1(immediate), imm32_byte2(immediate), imm32_byte3(immediate)]
+}
+
+fn adc_ri8_bytes(destination: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(destination, Rdx), BitVec::ofNat(0x83), modrm_rr(destination, Rdx), immediate]
+}
+
+fn cmp_ri8_bytes(left: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(left, Rdi), BitVec::ofNat(0x83), modrm_rr(left, Rdi), immediate]
+}
+
+fn cmp_ri32_bytes(left: Gpr, immediate: BitVec(32)) → List<BitVec(8)> {
+    [rex_w_rr(left, Rdi), BitVec::ofNat(0x81), modrm_rr(left, Rdi),
+        imm32_byte0(immediate), imm32_byte1(immediate), imm32_byte2(immediate), imm32_byte3(immediate)]
+}
+
+fn mov_ri32_bytes(destination: Gpr, immediate: BitVec(32)) → List<BitVec(8)> {
+    [rex_plain_rr(destination, Rax), mov_ri_opcode(destination),
+        imm32_byte0(immediate), imm32_byte1(immediate), imm32_byte2(immediate), imm32_byte3(immediate)]
+}
+
+fn ShiftOp_extension(op: ShiftOp) → Gpr {
+    match op { OpShl => Rsp, OpShr => Rbp, OpSar => Rdi }
+}
+
+fn shift_one_bytes(op: ShiftOp, destination: Gpr) → List<BitVec(8)> {
+    rr_bytes(0xd1, destination, ShiftOp_extension(op))
+}
+
+fn shift_imm_bytes(op: ShiftOp, destination: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    [rex_w_rr(destination, ShiftOp_extension(op)), BitVec::ofNat(0xc1),
+        modrm_rr(destination, ShiftOp_extension(op)), immediate]
+}
+
+fn bswap32_bytes(destination: Gpr) → List<BitVec(8)> {
+    [rex_plain_rr(destination, Rax), BitVec::ofNat(0x0f),
+        byte_from_fields(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination), True, False, False, True, True)]
+}
+
+fn mov_self32_bytes(destination: Gpr) → List<BitVec(8)> {
+    [rex_plain_rr(destination, destination), BitVec::ofNat(0x89), modrm_rr(destination, destination)]
+}
+
+fn ror32_bytes(destination: Gpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    [rex_plain_rr(destination, Rcx), BitVec::ofNat(0xc1), modrm_rr(destination, Rcx), immediate]
+}
+
+fn imul_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    [rex_w_rr(source, destination), BitVec::ofNat(0x0f), BitVec::ofNat(0xaf), modrm_rr(source, destination)]
+}
+
+fn mul_bytes(source: Gpr) → List<BitVec(8)> { rr_bytes(0xf7, source, Rsp) }
+
+fn div_bytes(source: Gpr) → List<BitVec(8)> { rr_bytes(0xf7, source, Rsi) }
+
+fn shift_cl_bytes(op: ShiftOp, destination: Gpr) → List<BitVec(8)> {
+    rr_bytes(0xd3, destination, ShiftOp_extension(op))
+}
+
+fn bit_count_bytes(op: CountOp, destination, source: Gpr) → List<BitVec(8)> {
+    [BitVec::ofNat(0xf3), rex_w_rr(source, destination), BitVec::ofNat(0x0f), CountOp_opcode(op), modrm_rr(source, destination)]
+}
+
+fn endbr64_bytes() → List<BitVec(8)> { [BitVec::ofNat(0xf3), BitVec::ofNat(0x0f), BitVec::ofNat(0x1e), BitVec::ofNat(0xfa)] }
+
+fn rex_w_bxr(base, index, reg: Gpr) → BitVec(8) {
+    byte_from_fields(gpr_extended(base), gpr_extended(index), gpr_extended(reg), True, False, False, True, False)
+}
+
+fn modrm_sib(reg: Gpr, m6, m7: Bool) → BitVec(8) {
+    byte_from_fields(False, False, True, gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), m6, m7)
+}
+
+fn modrm_base(base, reg: Gpr, m6, m7: Bool) → BitVec(8) {
+    byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), m6, m7)
+}
+
+fn sib_byte(base, index: Gpr, scale: Scale) → BitVec(8) {
+    byte_from_fields(gpr_bit0(base), gpr_bit1(base), gpr_bit2(base), gpr_bit0(index), gpr_bit1(index), gpr_bit2(index),
+        Scale_bit6(scale), Scale_bit7(scale))
+}
+
+fn imm32_list(immediate: BitVec(32)) → List<BitVec(8)> {
+    [imm32_byte0(immediate), imm32_byte1(immediate), imm32_byte2(immediate), imm32_byte3(immediate)]
+}
+
+fn lea_bytes(destination: Gpr, address: LeaAddress) → List<BitVec(8)> {
+    match address {
+        SibPlain(base, index, scale) =>
+            [rex_w_bxr(SibBase_gpr(base), index, destination), BitVec::ofNat(0x8d), modrm_sib(destination, False, False),
+                sib_byte(SibBase_gpr(base), index, scale)],
+        SibDisp8(base, index, scale, displacement) =>
+            [rex_w_bxr(base, index, destination), BitVec::ofNat(0x8d), modrm_sib(destination, True, False),
+                sib_byte(base, index, scale), displacement],
+        SibDisp32(base, index, scale, displacement) =>
+            Cons(rex_w_bxr(base, index, destination), Cons(BitVec::ofNat(0x8d), Cons(modrm_sib(destination, False, True),
+                Cons(sib_byte(base, index, scale), imm32_list(displacement))))),
+        BaseDisp8(base, displacement) =>
+            [rex_w_rr(RmBase_gpr(base), destination), BitVec::ofNat(0x8d), modrm_base(RmBase_gpr(base), destination, True, False), displacement],
+        BaseDisp32(base, displacement) =>
+            Cons(rex_w_rr(RmBase_gpr(base), destination), Cons(BitVec::ofNat(0x8d),
+                Cons(modrm_base(RmBase_gpr(base), destination, False, True), imm32_list(displacement)))),
+    }
+}
+
+fn lea_length(address: LeaAddress) → Nat {
+    match address { SibPlain(_, _, _) => 4, SibDisp8(_, _, _, _) => 5, SibDisp32(_, _, _, _) => 8, BaseDisp8(_, _) => 4, BaseDisp32(_, _) => 7 }
+}
+
+fn cmov_opcode(cc: ConditionCode) → BitVec(8) {
+    match cc {
+        O => BitVec::ofNat(0x40), NO => BitVec::ofNat(0x41), B => BitVec::ofNat(0x42), AE => BitVec::ofNat(0x43),
+        E => BitVec::ofNat(0x44), NE => BitVec::ofNat(0x45), BE => BitVec::ofNat(0x46), A => BitVec::ofNat(0x47),
+        S => BitVec::ofNat(0x48), NS => BitVec::ofNat(0x49), P => BitVec::ofNat(0x4a), NP => BitVec::ofNat(0x4b),
+        L => BitVec::ofNat(0x4c), GE => BitVec::ofNat(0x4d), LE => BitVec::ofNat(0x4e), G => BitVec::ofNat(0x4f),
+    }
+}
+
+fn cmov_bytes(cc: ConditionCode, destination, source: Gpr) → List<BitVec(8)> {
+    [rex_w_rr(source, destination), BitVec::ofNat(0x0f), cmov_opcode(cc), modrm_rr(source, destination)]
+}
+
+fn alu32_low_bytes(op: Op32, destination, source: Gpr32Low) → List<BitVec(8)> {
+    [Op32_opcode(op), modrm_rr(Gpr32Low_gpr(destination), Gpr32Low_gpr(source))]
+}
+
+fn mov_ri32_low_bytes(destination: Gpr32Low, immediate: BitVec(32)) → List<BitVec(8)> {
+    Cons(mov_ri_opcode(Gpr32Low_gpr(destination)), imm32_list(immediate))
+}
+
+fn test_ri32_bytes(left: Gpr, immediate: BitVec(32)) → List<BitVec(8)> {
+    match left {
+        Rax => Cons(BitVec::ofNat(0x48), Cons(BitVec::ofNat(0xa9), imm32_list(immediate))),
+        _ => Cons(rex_w_rr(left, Rax), Cons(BitVec::ofNat(0xf7), Cons(modrm_rr(left, Rax), imm32_list(immediate)))),
+    }
+}
+
+fn test_ri32_length(left: Gpr) → Nat { match left { Rax => 6, _ => 7 } }
+
+fn test32_ri_bytes(left: Gpr, immediate: BitVec(32)) → List<BitVec(8)> {
+    match left {
+        Rax => Cons(BitVec::ofNat(0xa9), imm32_list(immediate)),
+        _ => match gpr_extended(left) {
+            False => Cons(BitVec::ofNat(0xf7), Cons(modrm_rr(left, Rax), imm32_list(immediate))),
+            True => Cons(rex_plain_rr(left, Rax), Cons(BitVec::ofNat(0xf7), Cons(modrm_rr(left, Rax), imm32_list(immediate)))),
+        },
+    }
+}
+
+fn test32_ri_length(left: Gpr) → Nat {
+    match left { Rax => 5, _ => match gpr_extended(left) { False => 6, True => 7 } }
+}
+
+fn test_ri8_bytes(left: LowByteGpr, immediate: BitVec(8)) → List<BitVec(8)> {
+    match left {
+        Al => [BitVec::ofNat(0xa8), immediate],
+        _ => match low_byte_rex(left) {
+            None => [BitVec::ofNat(0xf6), setcc_modrm(left), immediate],
+            Some(rex) => [rex, BitVec::ofNat(0xf6), setcc_modrm(left), immediate],
+        },
+    }
+}
+
+fn test_ri8_length(left: LowByteGpr) → Nat {
+    match left { Al => 2, _ => match low_byte_rex(left) { None => 3, Some(_) => 4 } }
+}
+
+fn extend_rex_bytes(kind: ExtendKind, wide: Bool, destination, source: Gpr) → List<BitVec(8)> {
+    [byte_from_fields(gpr_extended(source), False, gpr_extended(destination), wide, False, False, True, False),
+        BitVec::ofNat(0x0f), ExtendKind_opcode(kind), modrm_rr(source, destination)]
+}
+
+fn extend_low_bytes(kind: ExtendKind, destination, source: Gpr32Low) → List<BitVec(8)> {
+    [BitVec::ofNat(0x0f), ExtendKind_opcode(kind), modrm_rr(Gpr32Low_gpr(source), Gpr32Low_gpr(destination))]
+}
+
+fn movsxd_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    [rex_w_rr(source, destination), BitVec::ofNat(0x63), modrm_rr(source, destination)]
+}
+
+fn alu32_rex_opcode(op: Op32, destination, source: Gpr) → BitVec(8) {
+    match op {
+        Mov32 => match Gpr_same(destination, source) { True => BitVec::ofNat(0x8b), False => BitVec::ofNat(0x89) },
+        _ => Op32_opcode(op),
+    }
+}
+
+fn alu32_rex_bytes(op: Op32, destination, source: Gpr) → List<BitVec(8)> {
+    [rex_plain_rr(destination, source), alu32_rex_opcode(op, destination, source), modrm_rr(destination, source)]
+}
+
+fn nop_bytes(form: NopForm) → List<BitVec(8)> {
+    let z: BitVec(8) = BitVec::ofNat(0);
+    let long: List<BitVec(8)> = [BitVec::ofNat(0x0f), BitVec::ofNat(0x1f), BitVec::ofNat(0x84), z, z, z, z, z];
+    match form {
+        Nop1 => [BitVec::ofNat(0x90)],
+        Nop2 => [BitVec::ofNat(0x66), BitVec::ofNat(0x90)],
+        Nop3 => [BitVec::ofNat(0x0f), BitVec::ofNat(0x1f), z],
+        Nop4 => [BitVec::ofNat(0x0f), BitVec::ofNat(0x1f), BitVec::ofNat(0x40), z],
+        Nop5 => [BitVec::ofNat(0x0f), BitVec::ofNat(0x1f), BitVec::ofNat(0x44), z, z],
+        Nop6 => [BitVec::ofNat(0x66), BitVec::ofNat(0x0f), BitVec::ofNat(0x1f), BitVec::ofNat(0x44), z, z],
+        Nop7 => [BitVec::ofNat(0x0f), BitVec::ofNat(0x1f), BitVec::ofNat(0x80), z, z, z, z],
+        Nop8 => long,
+        Nop9 => Cons(BitVec::ofNat(0x66), long),
+        Nop10 => Cons(BitVec::ofNat(0x66), Cons(BitVec::ofNat(0x2e), long)),
+        Nop11 => Cons(BitVec::ofNat(0x66), Cons(BitVec::ofNat(0x66), Cons(BitVec::ofNat(0x2e), long))),
+    }
+}
+
+fn nop_length(form: NopForm) → Nat {
+    match form {
+        Nop1 => 1, Nop2 => 2, Nop3 => 3, Nop4 => 4, Nop5 => 5, Nop6 => 6, Nop7 => 7, Nop8 => 8, Nop9 => 9, Nop10 => 10, Nop11 => 11,
+    }
+}
+
+fn ImmOp_digit(op: ImmOp) → Gpr {
+    match op { ImmAdd => Rax, ImmOr => Rcx, ImmAnd => Rsp, ImmSub => Rbp, ImmXor => Rsi, ImmCmp => Rdi }
+}
+
+fn ImmOp_accumulator(op: ImmOp) → BitVec(8) {
+    match op {
+        ImmAdd => BitVec::ofNat(0x05), ImmOr => BitVec::ofNat(0x0d), ImmAnd => BitVec::ofNat(0x25),
+        ImmSub => BitVec::ofNat(0x2d), ImmXor => BitVec::ofNat(0x35), ImmCmp => BitVec::ofNat(0x3d),
+    }
+}
+
+fn Rot32Op_digit(op: Rot32Op) → Gpr { match op { Rol32 => Rax, Shl32 => Rsp, Shr32 => Rbp, Sar32 => Rdi } }
+
+fn Unary32Op_digit(op: Unary32Op) → Gpr { match op { Not32 => Rdx, Neg32 => Rbx } }
+
+fn Byte8Op_opcode(op: Byte8Op) → BitVec(8) { match op { Cmp8 => BitVec::ofNat(0x38), Test8 => BitVec::ofNat(0x84) } }
+
+fn Count32_opcode(count: Count32) → BitVec(8) {
+    match count { ByImm(_) => BitVec::ofNat(0xc1), ByOne => BitVec::ofNat(0xd1), ByCl => BitVec::ofNat(0xd3) }
+}
+
+fn Count32_tail(count: Count32) → List<BitVec(8)> { match count { ByImm(immediate) => [immediate], ByOne => Nil, ByCl => Nil } }
+
+fn Reg32_gpr(register: Reg32) → Gpr { match register { R32Low(r) => Gpr32Low_gpr(r), R32Rex(r) => r } }
+
+fn Regs32_rm(operands: Regs32) → Reg32 { match operands { R32LowPair(rm, _) => R32Low(rm), R32RexPair(rm, _) => R32Rex(rm) } }
+
+fn Regs32_reg(operands: Regs32) → Reg32 { match operands { R32LowPair(_, reg) => R32Low(reg), R32RexPair(_, reg) => R32Rex(reg) } }
+
+fn reg32_bytes(register: Reg32, opcode: BitVec(8), digit: Gpr, tail: List<BitVec(8)>) → List<BitVec(8)> {
+    match register {
+        R32Low(r) => Cons(opcode, Cons(modrm_rr(Gpr32Low_gpr(r), digit), tail)),
+        R32Rex(r) => Cons(rex_plain_rr(r, Rax), Cons(opcode, Cons(modrm_rr(r, digit), tail))),
+    }
+}
+
+fn regs32_bytes(operands: Regs32, opcode: BitVec(8), tail: List<BitVec(8)>) → List<BitVec(8)> {
+    match operands {
+        R32LowPair(rm, reg) => Cons(opcode, Cons(modrm_rr(Gpr32Low_gpr(rm), Gpr32Low_gpr(reg)), tail)),
+        R32RexPair(rm, reg) => Cons(rex_plain_rr(rm, reg), Cons(opcode, Cons(modrm_rr(rm, reg), tail))),
+    }
+}
+
+fn rex_plus(register: Reg32, n: Nat) → Nat { match register { R32Low(_) => n, R32Rex(_) => n + 1 } }
+
+fn rexes_plus(operands: Regs32, n: Nat) → Nat { match operands { R32LowPair(_, _) => n, R32RexPair(_, _) => n + 1 } }
+
+fn alu32_ri8_bytes(op: ImmOp, destination: Reg32, immediate: BitVec(8)) → List<BitVec(8)> {
+    reg32_bytes(destination, BitVec::ofNat(0x83), ImmOp_digit(op), [immediate])
+}
+
+fn alu32_ri32_bytes(op: ImmOp, destination: Reg32, immediate: BitVec(32)) → List<BitVec(8)> {
+    match destination {
+        R32Low(r) => match r {
+            Eax => Cons(ImmOp_accumulator(op), imm32_list(immediate)),
+            _ => reg32_bytes(destination, BitVec::ofNat(0x81), ImmOp_digit(op), imm32_list(immediate)),
+        },
+        R32Rex(_) => reg32_bytes(destination, BitVec::ofNat(0x81), ImmOp_digit(op), imm32_list(immediate)),
+    }
+}
+
+fn alu32_ri32_length(destination: Reg32) → Nat {
+    match destination { R32Low(r) => match r { Eax => 5, _ => 6 }, R32Rex(_) => 7 }
+}
+
+fn shift32_bytes(op: Rot32Op, destination: Reg32, count: Count32) → List<BitVec(8)> {
+    reg32_bytes(destination, Count32_opcode(count), Rot32Op_digit(op), Count32_tail(count))
+}
+
+fn shift32_length(destination: Reg32, count: Count32) → Nat {
+    rex_plus(destination, match count { ByImm(_) => 3, ByOne => 2, ByCl => 2 })
+}
+
+fn unary32_bytes(op: Unary32Op, destination: Reg32) → List<BitVec(8)> { reg32_bytes(destination, BitVec::ofNat(0xf7), Unary32Op_digit(op), Nil) }
+
+fn byte8_rr_bytes(op: Byte8Op, operands: Regs32) → List<BitVec(8)> { regs32_bytes(operands, Byte8Op_opcode(op), Nil) }
+
+fn cmp_r8i_bytes(left: Reg32, immediate: BitVec(8)) → List<BitVec(8)> {
+    match left {
+        R32Low(r) => match r { Eax => [BitVec::ofNat(0x3c), immediate], _ => reg32_bytes(left, BitVec::ofNat(0x80), Rdi, [immediate]) },
+        R32Rex(_) => reg32_bytes(left, BitVec::ofNat(0x80), Rdi, [immediate]),
+    }
+}
+
+fn cmp_r8i_length(left: Reg32) → Nat { match left { R32Low(r) => match r { Eax => 2, _ => 3 }, R32Rex(_) => 4 } }
+
+fn imul32_ri_bytes(operands: Regs32, immediate: BitVec(32)) → List<BitVec(8)> { regs32_bytes(operands, BitVec::ofNat(0x69), imm32_list(immediate)) }
+
+fn canonical_bytes(instruction: Instruction) → List<BitVec(8)> {
+    match instruction {
+        // 89 /r: MOV r64 into r/m64.
+        MovRR(destination, source) =>
+            rr_bytes(0x89, destination, source),
+        // REX.W + B8+rd + io: MOV a little-endian imm64 into r64.
+        MovRI(destination, immediate) => mov_ri_bytes(destination, immediate),
+        // 01 /r: ADD r64 into r/m64.
+        AddRR(destination, source) =>
+            rr_bytes(0x01, destination, source),
+        // 29 /r: SUB r64 from r/m64.
+        SubRR(destination, source) =>
+            rr_bytes(0x29, destination, source),
+        // 11 /r: ADC r64 into r/m64.
+        AdcRR(destination, source) =>
+            rr_bytes(0x11, destination, source),
+        // 19 /r: SBB r64 from r/m64.
+        SbbRR(destination, source) =>
+            rr_bytes(0x19, destination, source),
+        // 21 /r: AND r64 into r/m64.
+        AndRR(destination, source) =>
+            rr_bytes(0x21, destination, source),
+        // 09 /r: OR r64 into r/m64.
+        OrRR(destination, source) =>
+            rr_bytes(0x09, destination, source),
+        // 31 /r: XOR r64 into r/m64.
+        XorRR(destination, source) =>
+            rr_bytes(0x31, destination, source),
+        // 39 /r: CMP r64 with r/m64.
+        CmpRR(left, right) =>
+            rr_bytes(0x39, left, right),
+        // 0F 92 /0, 0F 9C /0 and 0F 94 /0: materialize CF, SF xor OF and ZF,
+        // after REX for the registers that need one.
+        SetBelow(destination) => setcc_bytes(0x92, destination),
+        SetLess(destination) => setcc_bytes(0x9c, destination),
+        SetEqual(destination) => setcc_bytes(0x94, destination),
+        // 85 /r: TEST r64 against r/m64.
+        TestRR(left, right) =>
+            rr_bytes(0x85, left, right),
+        Not64(d) => not64_bytes(d),
+        LogicRI8(op, d, v) => logic_ri8_bytes(op, d, v),
+        LogicRI32(op, d, v) => logic_ri32_bytes(op, d, v),
+        AddRI8(destination, immediate) => add_ri8_bytes(destination, immediate),
+        AddRI32(destination, immediate) => add_ri32_bytes(destination, immediate),
+        AdcRI8(destination, immediate) => adc_ri8_bytes(destination, immediate),
+        ShiftOne(op, destination) => shift_one_bytes(op, destination),
+        ShiftImm(op, destination, immediate) => shift_imm_bytes(op, destination, immediate),
+        Bswap32(destination) => bswap32_bytes(destination),
+        CmpRI8(left, immediate) => cmp_ri8_bytes(left, immediate),
+        CmpRI32(left, immediate) => cmp_ri32_bytes(left, immediate),
+        MovRI32(destination, immediate) => mov_ri32_bytes(destination, immediate),
+        MovSelf32(destination) => mov_self32_bytes(destination),
+        RorRI32(destination, immediate) => ror32_bytes(destination, immediate),
+        ImulRR(destination, source) => imul_bytes(destination, source),
+        MulR(source) => mul_bytes(source),
+        DivR(source) => div_bytes(source),
+        ShiftCl(op, destination) => shift_cl_bytes(op, destination),
+        BitCount(op, destination, source) => bit_count_bytes(op, destination, source),
+        Endbr64 => endbr64_bytes(),
+        Lea(destination, address) => lea_bytes(destination, address),
+        Cmov(cc, destination, source) => cmov_bytes(cc, destination, source),
+        Alu32Low(op, destination, source) => alu32_low_bytes(op, destination, source),
+        MovRI32Low(destination, immediate) => mov_ri32_low_bytes(destination, immediate),
+        TestRI32(left, immediate) => test_ri32_bytes(left, immediate),
+        Test32RI(left, immediate) => test32_ri_bytes(left, immediate),
+        TestRI8(left, immediate) => test_ri8_bytes(left, immediate),
+        ExtendRex(kind, wide, destination, source) => extend_rex_bytes(kind, wide, destination, source),
+        ExtendLow(kind, destination, source) => extend_low_bytes(kind, destination, source),
+        Movsxd(destination, source) => movsxd_bytes(destination, source),
+        Alu32Rex(op, destination, source) => alu32_rex_bytes(op, destination, source),
+        Nop(form) => nop_bytes(form),
+        Alu32RI8(op, destination, immediate) => alu32_ri8_bytes(op, destination, immediate),
+        Alu32RI32(op, destination, immediate) => alu32_ri32_bytes(op, destination, immediate),
+        Shift32(op, destination, count) => shift32_bytes(op, destination, count),
+        Unary32(op, destination) => unary32_bytes(op, destination),
+        Byte8RR(op, operands) => byte8_rr_bytes(op, operands),
+        CmpR8I(left, immediate) => cmp_r8i_bytes(left, immediate),
+        Imul32RI(operands, immediate) => imul32_ri_bytes(operands, immediate),
+    }
+}
+
+fn alternate_mov_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 8B /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(0x8b, source, destination)
+}
+
+fn alternate_add_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 03 /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(3, source, destination)
+}
+
+fn alternate_sub_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 2B /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(0x2b, source, destination)
+}
+
+fn alternate_adc_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 13 /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(0x13, source, destination)
+}
+
+fn alternate_sbb_bytes(destination, source: Gpr) → List<BitVec(8)> {
+    // 1B /r names the destination in ModRM.reg and source in ModRM.r/m.
+    rr_bytes(0x1b, source, destination)
+}
+
+fn alternate_cmp_bytes(left, right: Gpr) → List<BitVec(8)> {
+    // 3B /r reverses the two comparison operand roles in ModRM.
+    rr_bytes(0x3b, right, left)
+}
+
+fn canonical_length(instruction: Instruction) → Nat {
+    match instruction {
+        Not64(_) => 3, LogicRI8(_, _, _) => 4, LogicRI32(_, _, _) => 7,
+        MovRI(_, _) => 10, AddRI8(_, _) => 4, AddRI32(_, _) => 7, AdcRI8(_, _) => 4, ShiftImm(_, _, _) => 4, RorRI32(_, _) => 4,
+        CmpRI8(_, _) => 4, CmpRI32(_, _) => 7, MovRI32(_, _) => 6, ImulRR(_, _) => 4, BitCount(_, _, _) => 5,
+        SetBelow(destination) => setcc_length(destination), SetLess(destination) => setcc_length(destination),
+        SetEqual(destination) => setcc_length(destination),
+        Endbr64 => 4, Lea(_, address) => lea_length(address), Cmov(_, _, _) => 4, Alu32Low(_, _, _) => 2,
+        MovRI32Low(_, _) => 5, TestRI32(left, _) => test_ri32_length(left), Test32RI(left, _) => test32_ri_length(left),
+        TestRI8(left, _) => test_ri8_length(left), ExtendRex(_, _, _, _) => 4,
+        Nop(form) => nop_length(form),
+        Alu32RI8(_, destination, _) => rex_plus(destination, 3), Alu32RI32(_, destination, _) => alu32_ri32_length(destination),
+        Shift32(_, destination, count) => shift32_length(destination, count), Unary32(_, destination) => rex_plus(destination, 2),
+        Byte8RR(_, operands) => rexes_plus(operands, 2), CmpR8I(left, _) => cmp_r8i_length(left),
+        Imul32RI(operands, _) => rexes_plus(operands, 6),
+        _ => 3,
+    }
+}
+
+struct DecodedInstruction {
+    instruction: Instruction,
+    length: Nat,
+    valid_length: Squash(And::<leb(1, length) == True, leb(length, 15) == True>),
+}
+fn setcc_length_valid(destination: LowByteGpr) → And::<leb(1, setcc_length(destination)) == True, leb(setcc_length(destination), 15) == True> {
+    match destination {
+        Al => MkAnd(Refl(), Refl()), Cl => MkAnd(Refl(), Refl()), Dl => MkAnd(Refl(), Refl()), Bl => MkAnd(Refl(), Refl()),
+        Bpl => MkAnd(Refl(), Refl()), Sil => MkAnd(Refl(), Refl()), Dil => MkAnd(Refl(), Refl()),
+        R8b => MkAnd(Refl(), Refl()), R9b => MkAnd(Refl(), Refl()), R10b => MkAnd(Refl(), Refl()), R11b => MkAnd(Refl(), Refl()),
+        R12b => MkAnd(Refl(), Refl()), R13b => MkAnd(Refl(), Refl()), R14b => MkAnd(Refl(), Refl()), R15b => MkAnd(Refl(), Refl()),
+    }
+}
+
+fn canonical_length_valid(instruction: Instruction) →
+    And::<leb(1, canonical_length(instruction)) == True, leb(canonical_length(instruction), 15) == True>
+{
+    match instruction {
+        MovRR(_, _) => MkAnd(Refl(), Refl()),
+        MovRI(_, _) => MkAnd(Refl(), Refl()),
+        AddRR(_, _) => MkAnd(Refl(), Refl()),
+        SubRR(_, _) => MkAnd(Refl(), Refl()),
+        AdcRR(_, _) => MkAnd(Refl(), Refl()),
+        SbbRR(_, _) => MkAnd(Refl(), Refl()),
+        AndRR(_, _) => MkAnd(Refl(), Refl()),
+        OrRR(_, _) => MkAnd(Refl(), Refl()),
+        XorRR(_, _) => MkAnd(Refl(), Refl()),
+        CmpRR(_, _) => MkAnd(Refl(), Refl()),
+        SetBelow(destination) => setcc_length_valid(destination),
+        SetLess(destination) => setcc_length_valid(destination),
+        SetEqual(destination) => setcc_length_valid(destination),
+        TestRR(_, _) => MkAnd(Refl(), Refl()),
+        Not64(_) => MkAnd(Refl(), Refl()), LogicRI8(_, _, _) => MkAnd(Refl(), Refl()), LogicRI32(_, _, _) => MkAnd(Refl(), Refl()),
+        AddRI8(_, _) => MkAnd(Refl(), Refl()),
+        AddRI32(_, _) => MkAnd(Refl(), Refl()),
+        AdcRI8(_, _) => MkAnd(Refl(), Refl()),
+        ShiftOne(_, _) => MkAnd(Refl(), Refl()),
+        ShiftImm(_, _, _) => MkAnd(Refl(), Refl()),
+        Bswap32(_) => MkAnd(Refl(), Refl()),
+        CmpRI8(_, _) => MkAnd(Refl(), Refl()),
+        CmpRI32(_, _) => MkAnd(Refl(), Refl()),
+        MovRI32(_, _) => MkAnd(Refl(), Refl()),
+        MovSelf32(_) => MkAnd(Refl(), Refl()),
+        RorRI32(_, _) => MkAnd(Refl(), Refl()),
+        ImulRR(_, _) => MkAnd(Refl(), Refl()),
+        MulR(_) => MkAnd(Refl(), Refl()),
+        DivR(_) => MkAnd(Refl(), Refl()),
+        ShiftCl(_, _) => MkAnd(Refl(), Refl()),
+        BitCount(_, _, _) => MkAnd(Refl(), Refl()),
+        Endbr64 => MkAnd(Refl(), Refl()),
+        Lea(_, address) => match address {
+            SibPlain(_, _, _) => MkAnd(Refl(), Refl()), SibDisp8(_, _, _, _) => MkAnd(Refl(), Refl()),
+            SibDisp32(_, _, _, _) => MkAnd(Refl(), Refl()), BaseDisp8(_, _) => MkAnd(Refl(), Refl()),
+            BaseDisp32(_, _) => MkAnd(Refl(), Refl()),
+        },
+        Cmov(_, _, _) => MkAnd(Refl(), Refl()),
+        Alu32Low(_, _, _) => MkAnd(Refl(), Refl()),
+        MovRI32Low(_, _) => MkAnd(Refl(), Refl()),
+        TestRI32(left, _) => match left { _ => MkAnd(Refl(), Refl()) },
+        Test32RI(left, _) => match left { _ => MkAnd(Refl(), Refl()) },
+        TestRI8(left, _) => match left { _ => MkAnd(Refl(), Refl()) },
+        ExtendRex(_, _, _, _) => MkAnd(Refl(), Refl()),
+        ExtendLow(_, _, _) => MkAnd(Refl(), Refl()),
+        Movsxd(_, _) => MkAnd(Refl(), Refl()),
+        Alu32Rex(_, _, _) => MkAnd(Refl(), Refl()),
+        Nop(form) => match form { _ => MkAnd(Refl(), Refl()) },
+        Alu32RI8(_, destination, _) => match destination { R32Low(_) => MkAnd(Refl(), Refl()), R32Rex(_) => MkAnd(Refl(), Refl()) },
+        Alu32RI32(_, destination, _) => match destination {
+            R32Low(r) => match r { Eax => MkAnd(Refl(), Refl()), _ => MkAnd(Refl(), Refl()) },
+            R32Rex(_) => MkAnd(Refl(), Refl()),
+        },
+        Shift32(_, destination, count) => match destination {
+            R32Low(_) => match count { ByImm(_) => MkAnd(Refl(), Refl()), ByOne => MkAnd(Refl(), Refl()), ByCl => MkAnd(Refl(), Refl()) },
+            R32Rex(_) => match count { ByImm(_) => MkAnd(Refl(), Refl()), ByOne => MkAnd(Refl(), Refl()), ByCl => MkAnd(Refl(), Refl()) },
+        },
+        Unary32(_, destination) => match destination { R32Low(_) => MkAnd(Refl(), Refl()), R32Rex(_) => MkAnd(Refl(), Refl()) },
+        Byte8RR(_, operands) => match operands { R32LowPair(_, _) => MkAnd(Refl(), Refl()), R32RexPair(_, _) => MkAnd(Refl(), Refl()) },
+        CmpR8I(left, _) => match left {
+            R32Low(r) => match r { Eax => MkAnd(Refl(), Refl()), _ => MkAnd(Refl(), Refl()) },
+            R32Rex(_) => MkAnd(Refl(), Refl()),
+        },
+        Imul32RI(operands, _) => match operands { R32LowPair(_, _) => MkAnd(Refl(), Refl()), R32RexPair(_, _) => MkAnd(Refl(), Refl()) },
+    }
+}
+
+fn decoded_canonical(instruction: Instruction) → DecodedInstruction {
+    MkDecodedInstruction(instruction,
+        canonical_length(instruction),
+        MkSquash(canonical_length_valid(instruction)))
+}
+
+fn advance_rip(current: BitVec(64), length: Nat) -> BitVec(64) {
+    BitVec::iterate_increment(current, length)
+}
+
+struct RegisterEffect { gprs: Gprs, flags: Flags }
+inductive CmpRight { RightRegister(register: Gpr), RightImm8(immediate: BitVec(8)), RightImm32(immediate: BitVec(32)) }
+
+fn xor_bits(n: Nat, x: BitVec(n)) -> Bool {
+    match x { BNil => False, BCons(_, b, _) with (ih) => Bool_xor(b, ih) }
+}
+fn is_zero_bits(n: Nat, x: BitVec(n)) -> Bool {
+    match x { BNil => True, BCons(_, b, _) with (ih) => Bool_and(Bool_not(b), ih) }
+}
+
+fn bswap32_value(value: BitVec(64)) → BitVec(64) {
+    immediate_from_bytes(imm_byte3(value), imm_byte2(value), imm_byte1(value), imm_byte0(value),
+        BitVec::zero(), BitVec::zero(), BitVec::zero(), BitVec::zero())
+}
+
+fn mov_self32_value(value: BitVec(64)) → BitVec(64) {
+    BitVec::zero_extend(32, BitVec::truncate(32, 32, value))
+}
+
+fn ror32_count(immediate: BitVec(8)) → Nat { mod(BitVec::toNat(immediate), 32) }
+
+fn ror32_value(value: BitVec(64), count: Nat) → BitVec(64) {
+    BitVec::zero_extend(32, BitVec::rotr(BitVec::truncate(32, 32, value), count))
+}
+
+fn ror32_defines(count: Nat, defined: DefinedFlags) → DefinedFlags {
+    match count {
+        Zero => defined,
+        Succ(_) => MkDefinedFlags(True, defined.pf, defined.af, defined.zf,
+            defined.sf, False),
+    }
+}
+
+fn ror32_flags(result: BitVec(64), count: Nat, flags: Flags) → Flags {
+    match count {
+        Zero => flags,
+        Succ(_) => MkFlags(
+            BitVec::sign_bit(BitVec::truncate(32, 32, result)),
+            flags.pf, flags.af, flags.zf, flags.sf,
+            False,
+            ror32_defines(count, flags.defined),
+        ),
+    }
+}
+
+fn undefined_flags() → Flags {
+    MkFlags(False, False, False, False, False, False,
+        DefinedFlags_none())
+}
+
+fn mul_low(a, b: BitVec(64)) → BitVec(64) { BitVec::mul(a, b) }
+
+fn mul_high(a, b: BitVec(64)) → BitVec(64) { BitVec::drop_low(64, 64, BitVec::ofNat(mul(BitVec::toNat(a), BitVec::toNat(b)), n := 128)) }
+
+fn div_dividend(high, low: BitVec(64)) → Nat { mul(BitVec::toNat(high), pow(2, 64)) + BitVec::toNat(low) }
+
+fn div_quotient(high, low, divisor: BitVec(64)) → BitVec(64) {
+    BitVec::ofNat(quot(ldiv(div_dividend(high, low), BitVec::toNat(divisor))))
+}
+
+fn div_remainder(high, low, divisor: BitVec(64)) → BitVec(64) {
+    BitVec::ofNat(rem(ldiv(div_dividend(high, low), BitVec::toNat(divisor))))
+}
+
+fn div_faults(high, divisor: BitVec(64)) → Bool { leb(BitVec::toNat(divisor), BitVec::toNat(high)) }
+
+fn cl_count(gprs: Gprs) → Nat { mod(BitVec::toNat(read_gpr(Rcx, gprs)), 64) }
+
+fn add_flags(left, right: BitVec(64)) → Flags {
+    let result := BitVec::add(left, right);
+    let low_left := BitVec::take_low(4, 60, left);
+    let low_right := BitVec::take_low(4, 60, right);
+    MkFlags(
+        BitVec::carry_add_bit(left, right),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        BitVec::carry_add_bit(low_left, low_right),
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        BitVec::signed_overflow_add(left, right),
+        DefinedFlags_all(),
+    )
+}
+
+fn sub_flags(left, right: BitVec(64)) → Flags {
+    let result := BitVec::sub(left, right);
+    let low_left := BitVec::take_low(4, 60, left);
+    let low_right := BitVec::take_low(4, 60, right);
+    MkFlags(
+        BitVec::borrow_sub_bit(left, right),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        BitVec::borrow_sub_bit(low_left, low_right),
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        BitVec::signed_overflow_sub(left, right),
+        DefinedFlags_all(),
+    )
+}
+
+fn adc_flags(left, right: BitVec(64), cin: Bool) → Flags {
+    let result := BitVec::add_bits(left, right, cin);
+    let low_left := BitVec::take_low(4, 60, left);
+    let low_right := BitVec::take_low(4, 60, right);
+    MkFlags(
+        BitVec::carry_bits(left, right, cin),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        BitVec::carry_bits(low_left, low_right, cin),
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        Bool_and(BitVec::bool_eq(BitVec::sign_bit(left), BitVec::sign_bit(right)), Bool_not(BitVec::bool_eq(BitVec::sign_bit(result), BitVec::sign_bit(left)))),
+        DefinedFlags_all(),
+    )
+}
+
+fn sbb_flags(left, right: BitVec(64), bin: Bool) → Flags {
+    let result := BitVec::sub_bits(left, right, bin);
+    let low_left := BitVec::take_low(4, 60, left);
+    let low_right := BitVec::take_low(4, 60, right);
+    MkFlags(
+        BitVec::borrow_bits(left, right, bin),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        BitVec::borrow_bits(low_left, low_right, bin),
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        Bool_and(Bool_not(BitVec::bool_eq(BitVec::sign_bit(left), BitVec::sign_bit(right))), Bool_not(BitVec::bool_eq(BitVec::sign_bit(result), BitVec::sign_bit(left)))),
+        DefinedFlags_all(),
+    )
+}
+
+fn test_flags(left, right: BitVec(64), af: Bool) → Flags {
+    let result := BitVec::band(left, right);
+    MkFlags(
+        False,
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        af,
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        False,
+        DefinedFlags_but_af(),
+    )
+}
+
+fn ShiftOp_apply(op: ShiftOp, x: BitVec(64)) → BitVec(64) {
+    match op {
+        OpShl => BitVec::shift_left_one(x),
+        OpShr => BitVec::shift_right_one(x),
+        OpSar => BitVec::arithmetic_shift_right_one(x),
+    }
+}
+
+fn ShiftOp_by(op: ShiftOp, x: BitVec(64), count: Nat) → BitVec(64) {
+    match op {
+        OpShl => BitVec::shift_left(x, count),
+        OpShr => BitVec::shift_right(x, count),
+        OpSar => BitVec::arithmetic_shift_right(x, count),
+    }
+}
+
+fn ShiftOp_carry(op: ShiftOp, x: BitVec(64)) → Bool {
+    match op { OpShl => BitVec::sign_bit(x), OpShr => BitVec::head_bit(x), OpSar => BitVec::head_bit(x) }
+}
+
+fn ShiftOp_overflow(op: ShiftOp, x: BitVec(64)) → Bool {
+    match op {
+        OpShl => Bool_xor(BitVec::sign_bit(BitVec::shift_left_one(x)), BitVec::sign_bit(x)),
+        OpShr => BitVec::sign_bit(x),
+        OpSar => False,
+    }
+}
+
+fn shift_flags(op: ShiftOp, x: BitVec(64), af: Bool) → Flags {
+    let result := ShiftOp_apply(op, x);
+    MkFlags(
+        ShiftOp_carry(op, x),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        af,
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        ShiftOp_overflow(op, x),
+        DefinedFlags_but_af(),
+    )
+}
+
+fn shift_count(immediate: BitVec(8)) → Nat { mod(BitVec::toNat(immediate), 64) }
+
+fn shift_imm_flags(op: ShiftOp, x: BitVec(64), count: Nat, flags: Flags) → Flags {
+    match count {
+        Zero => flags,
+        Succ(k) => {
+            let last := ShiftOp_by(op, x, k);
+            let result := ShiftOp_apply(op, last);
+            MkFlags(
+                ShiftOp_carry(op, last),
+                Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+                False,
+                is_zero_bits(64, result),
+                BitVec::sign_bit(result),
+                False,
+                DefinedFlags_shifted(),
+            )
+        },
+    }
+}
+
+fn shift_imm_defines(count: Nat, defined: DefinedFlags) → DefinedFlags {
+    match count { Zero => defined, Succ(_) => DefinedFlags_shifted() }
+}
+
+fn execute_shift_imm(op: ShiftOp, destination: Gpr, immediate: BitVec(8), before: Gprs,
+    flags: Flags) → RegisterEffect
+{
+    let x := read_gpr(destination, before);
+    MkRegisterEffect(
+        write_gpr(destination, ShiftOp_by(op, x, shift_count(immediate)), before),
+        shift_imm_flags(op, x, shift_count(immediate), flags),
+    )
+}
+
+fn execute_ror32(destination: Gpr, immediate: BitVec(8), before: Gprs, flags: Flags) → RegisterEffect {
+    let result := ror32_value(read_gpr(destination, before), ror32_count(immediate));
+    MkRegisterEffect(
+        write_gpr(destination, result, before),
+        ror32_flags(result, ror32_count(immediate), flags),
+    )
+}
+
+fn execute_shift_one(op: ShiftOp, destination: Gpr, before: Gprs, af: Bool) → RegisterEffect {
+    let x := read_gpr(destination, before);
+    MkRegisterEffect(
+        write_gpr(destination, ShiftOp_apply(op, x), before),
+        shift_flags(op, x, af),
+    )
+}
+
+fn execute_add(destination, source: Gpr, before: Gprs) → RegisterEffect
+{
+    let left := read_gpr(destination, before);
+    let right := read_gpr(source, before);
+    MkRegisterEffect(
+        write_gpr(destination, BitVec::add(left, right), before),
+        add_flags(left, right),
+    )
+}
+
+fn execute_sub(destination, source: Gpr, before: Gprs) → RegisterEffect
+{
+    let left := read_gpr(destination, before);
+    let right := read_gpr(source, before);
+    MkRegisterEffect(
+        write_gpr(destination, BitVec::sub(left, right), before),
+        sub_flags(left, right),
+    )
+}
+
+fn execute_adc(destination, source: Gpr, before: Gprs, cin: Bool) → RegisterEffect
+{
+    let left := read_gpr(destination, before);
+    let right := read_gpr(source, before);
+    MkRegisterEffect(
+        write_gpr(destination, BitVec::add_bits(left, right, cin), before),
+        adc_flags(left, right, cin),
+    )
+}
+
+fn execute_sbb(destination, source: Gpr, before: Gprs, bin: Bool) → RegisterEffect
+{
+    let left := read_gpr(destination, before);
+    let right := read_gpr(source, before);
+    MkRegisterEffect(
+        write_gpr(destination, BitVec::sub_bits(left, right, bin), before),
+        sbb_flags(left, right, bin),
+    )
+}
+
+fn logic_flags(result: BitVec(64)) → Flags {
+    MkFlags(
+        False,
+        Bool_not(xor_bits(8, BitVec::take_low(8, 56, result))),
+        False,
+        is_zero_bits(64, result),
+        BitVec::sign_bit(result),
+        False,
+        DefinedFlags_but_af(),
+    )
+}
+
+fn execute_and(destination, source: Gpr, before: Gprs) → RegisterEffect {
+    let result =
+        BitVec::band(read_gpr(destination, before), read_gpr(source, before));
+    MkRegisterEffect(
+        write_gpr(destination, result, before),
+        logic_flags(result))
+}
+
+fn execute_or(destination, source: Gpr, before: Gprs) → RegisterEffect {
+    let result =
+        BitVec::bor(read_gpr(destination, before), read_gpr(source, before));
+    MkRegisterEffect(
+        write_gpr(destination, result, before),
+        logic_flags(result))
+}
+
+fn execute_xor(destination, source: Gpr, before: Gprs) → RegisterEffect {
+    let result =
+        BitVec::bxor(read_gpr(destination, before), read_gpr(source, before));
+    MkRegisterEffect(
+        write_gpr(destination, result, before),
+        logic_flags(result))
+}
+
+fn execute_cmp(left, right: Gpr, before: Gprs) → RegisterEffect
+{
+    MkRegisterEffect(
+        before,
+        sub_flags(read_gpr(left, before), read_gpr(right, before)),
+    )
+}
+
+fn execute_cmp_immediate(left: Gpr, immediate: BitVec(64), before: Gprs) → RegisterEffect
+{
+    MkRegisterEffect(
+        before,
+        sub_flags(read_gpr(left, before), immediate),
+    )
+}
+
+fn CmpRight_compare(right: CmpRight, left: Gpr) → Instruction {
+    match right {
+        RightRegister(register) => CmpRR(left, register),
+        RightImm8(immediate) => CmpRI8(left, immediate),
+        RightImm32(immediate) => CmpRI32(left, immediate),
+    }
+}
+
+fn CmpRight_read(right: CmpRight, gprs: Gprs) → BitVec(64) {
+    match right {
+        RightRegister(register) => read_gpr(register, gprs),
+        RightImm8(immediate) => BitVec::sign_extend(56, immediate),
+        RightImm32(immediate) => BitVec::sign_extend(32, immediate),
+    }
+}
+
+fn condition_byte(condition: Bool) → BitVec(8) {
+    BitVec::zero_extend(7, BitVec::ofBool(condition))
+}
+
+fn write_low_byte(destination: LowByteGpr, condition: Bool,
+    before: Gprs) → Gprs
+{
+    let register := low_byte_gpr(destination);
+    write_gpr(register,
+        BitVec::concat(condition_byte(condition),
+            BitVec::drop_low(8, 56, read_gpr(register, before))), before)
+}
+
+fn execute_set_below(destination: LowByteGpr, before: Gprs,
+    flags: Flags) → RegisterEffect
+{
+    MkRegisterEffect(write_low_byte(destination, flags.cf, before),
+        flags)
+}
+
+fn execute_set_less(destination: LowByteGpr, before: Gprs,
+    flags: Flags) → RegisterEffect
+{
+    MkRegisterEffect(write_low_byte(destination,
+        Bool_xor(flags.sf, flags.of), before), flags)
+}
+
+fn execute_set_equal(destination: LowByteGpr, before: Gprs,
+    flags: Flags) → RegisterEffect
+{
+    MkRegisterEffect(write_low_byte(destination, flags.zf, before),
+        flags)
+}
+
+fn execute_add_immediate(destination: Gpr, immediate: BitVec(64), before: Gprs) → RegisterEffect
+{
+    let left := read_gpr(destination, before);
+    MkRegisterEffect(
+        write_gpr(destination, BitVec::add(left, immediate), before),
+        add_flags(left, immediate),
+    )
+}
+
+fn execute_adc_immediate(destination: Gpr, immediate: BitVec(64), before: Gprs, cin: Bool) → RegisterEffect
+{
+    let left := read_gpr(destination, before);
+    MkRegisterEffect(
+        write_gpr(destination, BitVec::add_bits(left, immediate, cin), before),
+        adc_flags(left, immediate, cin),
+    )
+}
+
+fn low32(value: BitVec(64)) → BitVec(32) { BitVec::take_low(32, 32, value) }
+
+fn low16(value: BitVec(64)) → BitVec(16) { BitVec::take_low(16, 48, value) }
+
+fn low8(value: BitVec(64)) → BitVec(8) { BitVec::take_low(8, 56, value) }
+
+fn high8(value: BitVec(64)) → BitVec(8) { BitVec::take_low(8, 48, BitVec::drop_low(8, 56, value)) }
+
+fn widen32(value: BitVec(32)) → BitVec(64) { BitVec::zero_extend(32, value) }
+
+fn lea_index(index: Gpr, scale: Scale, gprs: Gprs) → BitVec(64) {
+    match index { Rsp => BitVec::zero(), _ => BitVec::shift_left(read_gpr(index, gprs), Scale_shift(scale)) }
+}
+
+fn lea_value(address: LeaAddress, gprs: Gprs) → BitVec(64) {
+    match address {
+        SibPlain(base, index, scale) => BitVec::add(read_gpr(SibBase_gpr(base), gprs), lea_index(index, scale, gprs)),
+        SibDisp8(base, index, scale, displacement) =>
+            BitVec::add(BitVec::add(read_gpr(base, gprs), lea_index(index, scale, gprs)), BitVec::sign_extend(56, displacement)),
+        SibDisp32(base, index, scale, displacement) =>
+            BitVec::add(BitVec::add(read_gpr(base, gprs), lea_index(index, scale, gprs)), BitVec::sign_extend(32, displacement)),
+        BaseDisp8(base, displacement) => BitVec::add(read_gpr(RmBase_gpr(base), gprs), BitVec::sign_extend(56, displacement)),
+        BaseDisp32(base, displacement) => BitVec::add(read_gpr(RmBase_gpr(base), gprs), BitVec::sign_extend(32, displacement)),
+    }
+}
+
+fn cmov_value(condition: Bool, source, destination: BitVec(64)) → BitVec(64) {
+    match condition { True => source, False => destination }
+}
+
+fn add_flags32(left, right: BitVec(32)) → Flags {
+    let result := BitVec::add(left, right);
+    MkFlags(
+        BitVec::carry_add_bit(left, right),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 24, result))),
+        BitVec::carry_add_bit(BitVec::take_low(4, 28, left), BitVec::take_low(4, 28, right)),
+        is_zero_bits(32, result),
+        BitVec::sign_bit(result),
+        BitVec::signed_overflow_add(left, right),
+        DefinedFlags_all(),
+    )
+}
+
+fn sub_flags32(left, right: BitVec(32)) → Flags {
+    let result := BitVec::sub(left, right);
+    MkFlags(
+        BitVec::borrow_sub_bit(left, right),
+        Bool_not(xor_bits(8, BitVec::take_low(8, 24, result))),
+        BitVec::borrow_sub_bit(BitVec::take_low(4, 28, left), BitVec::take_low(4, 28, right)),
+        is_zero_bits(32, result),
+        BitVec::sign_bit(result),
+        BitVec::signed_overflow_sub(left, right),
+        DefinedFlags_all(),
+    )
+}
+
+fn logic_flags32(result: BitVec(32)) → Flags {
+    MkFlags(False, Bool_not(xor_bits(8, BitVec::take_low(8, 24, result))), False,
+        is_zero_bits(32, result), BitVec::sign_bit(result), False, DefinedFlags_but_af())
+}
+
+fn logic_flags8(result: BitVec(8)) → Flags {
+    MkFlags(False, Bool_not(xor_bits(8, result)), False,
+        is_zero_bits(8, result), BitVec::sign_bit(result), False, DefinedFlags_but_af())
+}
+
+fn execute_alu32(op: Op32, destination, source: Gpr, before: Gprs, flags: Flags) → RegisterEffect {
+    let left := low32(read_gpr(destination, before));
+    let right := low32(read_gpr(source, before));
+    match op {
+        Mov32 => MkRegisterEffect(write_gpr(destination, widen32(right), before), flags),
+        Add32 => MkRegisterEffect(write_gpr(destination, widen32(BitVec::add(left, right)), before), add_flags32(left, right)),
+        Sub32 => MkRegisterEffect(write_gpr(destination, widen32(BitVec::sub(left, right)), before), sub_flags32(left, right)),
+        And32 => MkRegisterEffect(write_gpr(destination, widen32(BitVec::band(left, right)), before), logic_flags32(BitVec::band(left, right))),
+        Or32 => MkRegisterEffect(write_gpr(destination, widen32(BitVec::bor(left, right)), before), logic_flags32(BitVec::bor(left, right))),
+        Xor32 => MkRegisterEffect(write_gpr(destination, widen32(BitVec::bxor(left, right)), before), logic_flags32(BitVec::bxor(left, right))),
+        Cmp32 => MkRegisterEffect(before, sub_flags32(left, right)),
+        Test32 => MkRegisterEffect(before, logic_flags32(BitVec::band(left, right))),
+    }
+}
+
+fn extend_value(kind: ExtendKind, wide: Bool, source: BitVec(64)) → BitVec(64) {
+    match kind {
+        ZeroByte => BitVec::zero_extend(56, low8(source)),
+        ZeroWord => BitVec::zero_extend(48, low16(source)),
+        SignByte => match wide { True => BitVec::sign_extend(56, low8(source)), False => widen32(BitVec::sign_extend(24, low8(source))) },
+        SignWord => match wide { True => BitVec::sign_extend(48, low16(source)), False => widen32(BitVec::sign_extend(16, low16(source))) },
+    }
+}
+
+fn legacy_source(kind: ExtendKind, source: Gpr32Low, gprs: Gprs) → BitVec(64) {
+    let byte_high := |r: Gpr| BitVec::zero_extend(56, high8(read_gpr(r, gprs)));
+    let high := match source {
+        Esp => byte_high(Rax), Ebp => byte_high(Rcx), Esi => byte_high(Rdx), Edi => byte_high(Rbx),
+        _ => read_gpr(Gpr32Low_gpr(source), gprs),
+    };
+    match kind { ZeroByte => high, SignByte => high, ZeroWord => read_gpr(Gpr32Low_gpr(source), gprs), SignWord => read_gpr(Gpr32Low_gpr(source), gprs) }
+}
+
+fn sub_flags8(left, right: BitVec(8)) → Flags {
+    let result := BitVec::sub(left, right);
+    MkFlags(
+        BitVec::borrow_sub_bit(left, right),
+        Bool_not(xor_bits(8, result)),
+        BitVec::borrow_sub_bit(BitVec::take_low(4, 4, left), BitVec::take_low(4, 4, right)),
+        is_zero_bits(8, result),
+        BitVec::sign_bit(result),
+        BitVec::signed_overflow_sub(left, right),
+        DefinedFlags_all(),
+    )
+}
+
+fn Reg32_byte(register: Reg32, gprs: Gprs) → BitVec(8) {
+    match register {
+        R32Low(r) => match r {
+            Esp => high8(read_gpr(Rax, gprs)), Ebp => high8(read_gpr(Rcx, gprs)), Esi => high8(read_gpr(Rdx, gprs)),
+            Edi => high8(read_gpr(Rbx, gprs)), _ => low8(read_gpr(Gpr32Low_gpr(r), gprs)),
+        },
+        R32Rex(r) => low8(read_gpr(r, gprs)),
+    }
+}
+
+fn ImmOp_value(op: ImmOp, left, right: BitVec(32)) → BitVec(32) {
+    match op {
+        ImmAdd => BitVec::add(left, right), ImmOr => BitVec::bor(left, right), ImmAnd => BitVec::band(left, right),
+        ImmSub => BitVec::sub(left, right), ImmXor => BitVec::bxor(left, right), ImmCmp => BitVec::sub(left, right),
+    }
+}
+
+fn ImmOp_flags(op: ImmOp, left, right: BitVec(32)) → Flags {
+    match op {
+        ImmAdd => add_flags32(left, right), ImmOr => logic_flags32(BitVec::bor(left, right)), ImmAnd => logic_flags32(BitVec::band(left, right)),
+        ImmSub => sub_flags32(left, right), ImmXor => logic_flags32(BitVec::bxor(left, right)), ImmCmp => sub_flags32(left, right),
+    }
+}
+
+fn execute_imm32(op: ImmOp, destination: Gpr, right: BitVec(32), before: Gprs) → RegisterEffect {
+    let left := low32(read_gpr(destination, before));
+    match op {
+        ImmCmp => MkRegisterEffect(before, sub_flags32(left, right)),
+        _ => MkRegisterEffect(write_gpr(destination, widen32(ImmOp_value(op, left, right)), before), ImmOp_flags(op, left, right)),
+    }
+}
+
+fn Count32_of(count: Count32, gprs: Gprs) → Nat {
+    match count { ByImm(immediate) => mod(BitVec::toNat(immediate), 32), ByOne => 1, ByCl => mod(BitVec::toNat(read_gpr(Rcx, gprs)), 32) }
+}
+
+fn Rot32Op_by(op: Rot32Op, x: BitVec(32), count: Nat) → BitVec(32) {
+    match op { Rol32 => BitVec::rotl(x, count), Shl32 => BitVec::shift_left(x, count), Shr32 => BitVec::shift_right(x, count), Sar32 => BitVec::arithmetic_shift_right(x, count) }
+}
+
+fn Unary32Op_value(op: Unary32Op, x: BitVec(32)) → BitVec(32) { match op { Not32 => BitVec::complement(x), Neg32 => BitVec::sub(BitVec::zero(), x) } }
+
+fn Unary32Op_flags(op: Unary32Op, x: BitVec(32), flags: Flags) → Flags { match op { Not32 => flags, Neg32 => sub_flags32(BitVec::zero(), x) } }
+
+fn Byte8Op_flags(op: Byte8Op, left, right: BitVec(8)) → Flags {
+    match op { Cmp8 => sub_flags8(left, right), Test8 => logic_flags8(BitVec::band(left, right)) }
+}
+
+fn execute_logic(op: LogicOp, d: Gpr, v: BitVec(64), before: Gprs) → RegisterEffect {
+    let result := LogicOp_apply(op, read_gpr(d, before), v);
+    MkRegisterEffect(write_gpr(d, result, before), logic_flags(result))
+}
+
+fn execute_register(instruction: Instruction, before: Gprs, flags: Flags) →
+    RegisterEffect
+{
+    match instruction {
+        MovRR(destination, source) => MkRegisterEffect(
+            write_gpr(destination, read_gpr(source, before), before),
+            flags,
+        ),
+        MovRI(destination, immediate) => MkRegisterEffect(
+            write_gpr(destination, immediate, before),
+            flags,
+        ),
+        AddRR(destination, source) => execute_add(destination, source, before),
+        SubRR(destination, source) => execute_sub(destination, source, before),
+        AdcRR(destination, source) => execute_adc(destination, source, before, flags.cf),
+        SbbRR(destination, source) => execute_sbb(destination, source, before, flags.cf),
+        AndRR(destination, source) => execute_and(destination, source, before),
+        OrRR(destination, source) => execute_or(destination, source, before),
+        XorRR(destination, source) => execute_xor(destination, source, before),
+        CmpRR(left, right) => execute_cmp(left, right, before),
+        SetBelow(destination) => execute_set_below(destination, before, flags),
+        SetLess(destination) => execute_set_less(destination, before, flags),
+        SetEqual(destination) => execute_set_equal(destination, before, flags),
+        // Canonical representative for functional clients. `Execute` below
+        // is authoritative and admits both values of undefined AF.
+        TestRR(left, right) => MkRegisterEffect(
+            before,
+            test_flags(read_gpr(left, before), read_gpr(right, before), False),
+        ),
+        Not64(d) => MkRegisterEffect(write_gpr(d, BitVec::complement(read_gpr(d, before)), before), flags),
+        LogicRI8(op, d, v) => execute_logic(op, d, BitVec::sign_extend(56, v), before),
+        LogicRI32(op, d, v) => execute_logic(op, d, BitVec::sign_extend(32, v), before),
+        AddRI8(destination, immediate) =>
+            execute_add_immediate(destination, BitVec::sign_extend(56, immediate), before),
+        AddRI32(destination, immediate) =>
+            execute_add_immediate(destination, BitVec::sign_extend(32, immediate), before),
+        AdcRI8(destination, immediate) =>
+            execute_adc_immediate(destination, BitVec::sign_extend(56, immediate), before, flags.cf),
+        // Canonical representative; `Execute` admits both values of AF.
+        ShiftOne(op, destination) => execute_shift_one(op, destination, before, False),
+        ShiftImm(op, destination, immediate) =>
+            execute_shift_imm(op, destination, immediate, before, flags),
+        Bswap32(destination) => MkRegisterEffect(
+            write_gpr(destination, bswap32_value(read_gpr(destination, before)), before),
+            flags,
+        ),
+        CmpRI8(left, immediate) => execute_cmp_immediate(left, BitVec::sign_extend(56, immediate), before),
+        CmpRI32(left, immediate) => execute_cmp_immediate(left, BitVec::sign_extend(32, immediate), before),
+        MovRI32(destination, immediate) => MkRegisterEffect(
+            write_gpr(destination, BitVec::zero_extend(32, immediate), before),
+            flags,
+        ),
+        MovSelf32(destination) => MkRegisterEffect(
+            write_gpr(destination, mov_self32_value(read_gpr(destination, before)), before),
+            flags,
+        ),
+        RorRI32(destination, immediate) => execute_ror32(destination, immediate, before, flags),
+        ImulRR(destination, source) => MkRegisterEffect(
+            write_gpr(destination, BitVec::mul(read_gpr(destination, before), read_gpr(source, before)), before),
+            undefined_flags(),
+        ),
+        MulR(source) => MkRegisterEffect(
+            write_gpr(Rdx, mul_high(read_gpr(Rax, before), read_gpr(source, before)),
+                write_gpr(Rax, mul_low(read_gpr(Rax, before), read_gpr(source, before)), before)),
+            undefined_flags(),
+        ),
+        DivR(source) => MkRegisterEffect(
+            write_gpr(Rdx, div_remainder(read_gpr(Rdx, before), read_gpr(Rax, before), read_gpr(source, before)),
+                write_gpr(Rax, div_quotient(read_gpr(Rdx, before), read_gpr(Rax, before), read_gpr(source, before)), before)),
+            undefined_flags(),
+        ),
+        ShiftCl(op, destination) => MkRegisterEffect(
+            write_gpr(destination, ShiftOp_by(op, read_gpr(destination, before), cl_count(before)), before),
+            undefined_flags(),
+        ),
+        BitCount(op, destination, source) => MkRegisterEffect(
+            write_gpr(destination, CountOp_value(op, read_gpr(source, before)), before),
+            undefined_flags(),
+        ),
+        Endbr64 => MkRegisterEffect(before, flags),
+        Lea(destination, address) => MkRegisterEffect(write_gpr(destination, lea_value(address, before), before), flags),
+        Cmov(cc, destination, source) => MkRegisterEffect(
+            write_gpr(destination, cmov_value(condition_holds(cc, flags), read_gpr(source, before), read_gpr(destination, before)), before),
+            flags,
+        ),
+        Alu32Low(op, destination, source) => execute_alu32(op, Gpr32Low_gpr(destination), Gpr32Low_gpr(source), before, flags),
+        MovRI32Low(destination, immediate) => MkRegisterEffect(write_gpr(Gpr32Low_gpr(destination), widen32(immediate), before), flags),
+        // Canonical representatives, AF clear; `Execute` admits both values.
+        TestRI32(left, immediate) => MkRegisterEffect(before,
+            test_flags(read_gpr(left, before), BitVec::sign_extend(32, immediate), False)),
+        Test32RI(left, immediate) => MkRegisterEffect(before, logic_flags32(BitVec::band(low32(read_gpr(left, before)), immediate))),
+        TestRI8(left, immediate) => MkRegisterEffect(before,
+            logic_flags8(BitVec::band(low8(read_gpr(low_byte_gpr(left), before)), immediate))),
+        ExtendRex(kind, wide, destination, source) => MkRegisterEffect(
+            write_gpr(destination, extend_value(kind, wide, read_gpr(source, before)), before), flags),
+        ExtendLow(kind, destination, source) => MkRegisterEffect(
+            write_gpr(Gpr32Low_gpr(destination), extend_value(kind, False, legacy_source(kind, source, before)), before), flags),
+        Movsxd(destination, source) => MkRegisterEffect(
+            write_gpr(destination, BitVec::sign_extend(32, low32(read_gpr(source, before))), before), flags),
+        Alu32Rex(op, destination, source) => execute_alu32(op, destination, source, before, flags),
+        Nop(_) => MkRegisterEffect(before, flags),
+        Alu32RI8(op, destination, immediate) => execute_imm32(op, Reg32_gpr(destination), BitVec::sign_extend(24, immediate), before),
+        Alu32RI32(op, destination, immediate) => execute_imm32(op, Reg32_gpr(destination), immediate, before),
+        Shift32(op, destination, count) => MkRegisterEffect(
+            write_gpr(Reg32_gpr(destination), widen32(Rot32Op_by(op, low32(read_gpr(Reg32_gpr(destination), before)), Count32_of(count, before))), before),
+            undefined_flags()),
+        Unary32(op, destination) => MkRegisterEffect(
+            write_gpr(Reg32_gpr(destination), widen32(Unary32Op_value(op, low32(read_gpr(Reg32_gpr(destination), before)))), before),
+            Unary32Op_flags(op, low32(read_gpr(Reg32_gpr(destination), before)), flags)),
+        Byte8RR(op, operands) => MkRegisterEffect(before, Byte8Op_flags(op, Reg32_byte(Regs32_rm(operands), before), Reg32_byte(Regs32_reg(operands), before))),
+        CmpR8I(left, immediate) => MkRegisterEffect(before, sub_flags8(Reg32_byte(left, before), immediate)),
+        Imul32RI(operands, immediate) => MkRegisterEffect(
+            write_gpr(Reg32_gpr(Regs32_reg(operands)), widen32(BitVec::mul(low32(read_gpr(Reg32_gpr(Regs32_rm(operands)), before)), immediate)), before),
+            undefined_flags()),
+    }
+}
+
+fn execute_normal<M>(decoded: DecodedInstruction, before: MachineState<M>) →
+    MachineState<M>
+{
+    let effect := execute_register(decoded.instruction, before.gprs, before.flags);
+    MkMachineState(
+        effect.gprs,
+        effect.flags,
+        advance_rip(before.rip, decoded.length),
+        before.memory,
+    )
+}
+
+struct X86InstructionBytes { start: BitVec(64), bytes: List<BitVec(8)> }
+
+fn RexWRR(byte: BitVec(8), rm, reg: Gpr) → Sort {
+    byte = rex_w_rr(rm, reg)
+}
+
+fn OpcodeByte(byte: BitVec(8), opcode: Nat) → Sort {
+    byte = BitVec::ofNat(opcode)
+}
+
+fn ModRMRR(byte: BitVec(8), rm, reg: Gpr) → Sort {
+    byte = modrm_rr(rm, reg)
+}
+
+// Matching the list structurally makes exact consumption part of decoding:
+// truncation and trailing bytes reduce to `Empty`. ModRMRR only constructs
+// bytes with ModRM.mod = 11, so memory forms are outside decoding coverage.
+fn RrEncoding(bytes: List<BitVec(8)>, opcode: Nat, rm, reg: Gpr) → Sort {
+    match bytes {
+        Nil => Empty,
+        Cons(rex, tail1) => match tail1 {
+            Nil => Empty,
+            Cons(op, tail2) => match tail2 {
+                Nil => Empty,
+                Cons(modrm, tail3) => match tail3 {
+                    Nil => And<RexWRR(rex, rm, reg), And<OpcodeByte(op, opcode), ModRMRR(modrm, rm, reg)>>,
+                    Cons(_, _) => Empty,
+                },
+            },
+        },
+    }
+}
+
+fn MovRiEncoding(bytes: List<BitVec(8)>, destination: Gpr,
+    immediate: BitVec(64)) → Sort
+{
+    bytes = mov_ri_bytes(destination, immediate)
+}
+
+fn SetccEncoding(bytes: List<BitVec(8)>, opcode: Nat,
+    destination: LowByteGpr) → Sort
+{
+    bytes = setcc_bytes(opcode, destination)
+}
+
+// Direction-opcode alternatives normalize into one semantic instruction.
+// Operand roles are reversed in the 8B/03/2B/3B forms because ModRM.reg,
+// rather than ModRM.r/m, names the destination or left operand there.
+fn AlternateEncoding(bytes: List<BitVec(8)>, instruction: Instruction) -> Sort {
+    match instruction {
+        MovRR(a, b) => bytes == alternate_mov_bytes(a, b),
+        AddRR(a, b) => bytes == alternate_add_bytes(a, b),
+        SubRR(a, b) => bytes == alternate_sub_bytes(a, b),
+        AdcRR(a, b) => bytes == alternate_adc_bytes(a, b),
+        SbbRR(a, b) => bytes == alternate_sbb_bytes(a, b),
+        CmpRR(a, b) => bytes == alternate_cmp_bytes(a, b),
+        _ => Empty,
+    }
+}
+fn DecodesInstruction(bytes: List<BitVec(8)>, instruction: Instruction) -> Sort {
+    Or::<bytes == canonical_bytes(instruction), AlternateEncoding(bytes, instruction)>
+}
+theorem rr_length(): 3 == 3 { Refl() }
+fn decoded_rr(instruction: Instruction) -> DecodedInstruction {
+    MkDecodedInstruction(instruction, 3, MkSquash(canonical_length_valid(MovRR(Rax, Rax))))
+}
+
+fn DecodedAt(span: X86InstructionBytes, decoded: DecodedInstruction) -> Sort {
+    And::<DecodesInstruction(span.bytes, decoded.instruction),
+        decoded.length == canonical_length(decoded.instruction)>
+}
+
+fn encoded_at(start: BitVec(64), instruction: Instruction) -> X86InstructionBytes {
+    MkX86InstructionBytes(start, canonical_bytes(instruction))
+}
+
+theorem decoded_canonical_length(instruction: Instruction):
+    decoded_canonical(instruction).length == canonical_length(instruction) { Refl() }
+theorem encoding_self(bytes: List<BitVec(8)>): bytes == bytes { Refl() }
+
+theorem canonical_encoding_decodes(start: BitVec(64), instruction: Instruction):
+    DecodedAt(encoded_at(start, instruction), decoded_canonical(instruction)) {
+    MkAnd(Inl(encoding_self(canonical_bytes(instruction))), decoded_canonical_length(instruction))
+}
+
+theorem external_bytes_decode(span: X86InstructionBytes,
+    decoded: DecodedInstruction,
+    bytes_decode: DecodesInstruction(span.bytes, decoded.instruction),
+    length: decoded.length = canonical_length(decoded.instruction)):
+    DecodedAt(span, decoded)
+{
+    MkAnd(bytes_decode, length)
+}
+theorem alternate_mov_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        MkX86InstructionBytes(start,
+            alternate_mov_bytes(destination, source)),
+        decoded_rr(MovRR(destination, source)))
+{
+    MkAnd(Inr(encoding_self(alternate_mov_bytes(destination, source))), rr_length())
+}
+
+theorem alternate_add_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        MkX86InstructionBytes(start,
+            alternate_add_bytes(destination, source)),
+        decoded_rr(AddRR(destination, source)))
+{
+    MkAnd(Inr(encoding_self(alternate_add_bytes(destination, source))), rr_length())
+}
+
+theorem alternate_sub_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        MkX86InstructionBytes(start,
+            alternate_sub_bytes(destination, source)),
+        decoded_rr(SubRR(destination, source)))
+{
+    MkAnd(Inr(encoding_self(alternate_sub_bytes(destination, source))), rr_length())
+}
+
+theorem alternate_adc_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        MkX86InstructionBytes(start,
+            alternate_adc_bytes(destination, source)),
+        decoded_rr(AdcRR(destination, source)))
+{
+    MkAnd(Inr(encoding_self(alternate_adc_bytes(destination, source))), rr_length())
+}
+
+theorem alternate_sbb_encoding_decodes(start: BitVec(64),
+    destination, source: Gpr):
+    DecodedAt(
+        MkX86InstructionBytes(start,
+            alternate_sbb_bytes(destination, source)),
+        decoded_rr(SbbRR(destination, source)))
+{
+    MkAnd(Inr(encoding_self(alternate_sbb_bytes(destination, source))), rr_length())
+}
+
+theorem alternate_cmp_encoding_decodes(start: BitVec(64), left, right: Gpr):
+    DecodedAt(
+        MkX86InstructionBytes(start,
+            alternate_cmp_bytes(left, right)),
+        decoded_rr(CmpRR(left, right)))
+{
+    MkAnd(Inr(encoding_self(alternate_cmp_bytes(left, right))), rr_length())
+}
+
+// x86 raises #DE when a division's quotient does not fit or its divisor is
+// zero.
+inductive Exception { DivideError }
+
+// ---------------------------------------------------------------------------
+// Undefined flags (issues/x86-undefined-flags.md)
+
+// A flag's value where it is defined, `other` where it is not.
+fn keep_defined(defined, value, other: Bool) → Bool { match defined { True => value, False => other } }
+
+theorem keep_defined_twice(defined, value, first, second: Bool):
+    keep_defined(defined, keep_defined(defined, value, first), second) = keep_defined(defined, value, second) {
+    match defined { True => Refl(), False => Refl() }
+}
+
+theorem keep_defined_self(defined, value: Bool): keep_defined(defined, value, value) = value {
+    match defined { True => Refl(), False => Refl() }
+}
+
+fn Flags_fill(flags, other: Flags) → Flags {
+    MkFlags(
+        keep_defined(flags.defined.cf, flags.cf, other.cf),
+        keep_defined(flags.defined.pf, flags.pf, other.pf),
+        keep_defined(flags.defined.af, flags.af, other.af),
+        keep_defined(flags.defined.zf, flags.zf, other.zf),
+        keep_defined(flags.defined.sf, flags.sf, other.sf),
+        keep_defined(flags.defined.of, flags.of, other.of),
+        flags.defined)
+}
+fn Flags_erase(flags: Flags) -> Flags { Flags_fill(flags, clear_flags()) }
+
+fn MachineState_with_flags<M>(state: MachineState<M>, flags: Flags) -> MachineState<M> {
+    MkMachineState(state.gprs, flags, state.rip, state.memory)
+}
+fn erase_undefined<M>(state: MachineState<M>) -> MachineState<M> {
+    MachineState_with_flags(state, Flags_erase(state.flags))
+}
+fn fill_undefined<M>(state: MachineState<M>, other: Flags) -> MachineState<M> {
+    MachineState_with_flags(state, Flags_fill(state.flags, other))
+}
+fn SameDefinedState<M>(left, right: MachineState<M>) -> Sort {
+    erase_undefined(left) == erase_undefined(right)
+}
+fn cc_reads(cc: ConditionCode, d: DefinedFlags) → Bool {
+    match cc {
+        O => d.of, NO => d.of, B => d.cf, AE => d.cf, E => d.zf, NE => d.zf, BE => Bool_and(d.cf, d.zf), A => Bool_and(d.cf, d.zf),
+        S => d.sf, NS => d.sf, P => d.pf, NP => d.pf, L => Bool_and(d.sf, d.of), GE => Bool_and(d.sf, d.of),
+        LE => Bool_and(d.zf, Bool_and(d.sf, d.of)), G => Bool_and(d.zf, Bool_and(d.sf, d.of)),
+    }
+}
+fn Instruction_reads_defined(instruction: Instruction, defined: DefinedFlags) → Bool {
+    match instruction {
+        AdcRR(_, _) => defined.cf,
+        SbbRR(_, _) => defined.cf,
+        AdcRI8(_, _) => defined.cf,
+        SetBelow(_) => defined.cf,
+        SetLess(_) => Bool_and(defined.sf, defined.of),
+        SetEqual(_) => defined.zf,
+        Cmov(cc, _, _) => cc_reads(cc, defined),
+        _ => True,
+    }
+}
+
+// Whether the instruction faults from these registers. Only a division
+// can.
+fn Instruction_faults(instruction: Instruction, gprs: Gprs) → Bool {
+    match instruction { DivR(source) => div_faults(read_gpr(Rdx, gprs), read_gpr(source, gprs)), _ => False }
+}
+
+// Whether the instruction can fault from some registers.
+fn Instruction_may_fault(instruction: Instruction) → Bool { match instruction { DivR(_) => True, _ => False } }
+
+fn ExecuteOutcome<M>(fault: Bool, normal: MachineState<M>, outcome: SemanticOutcome<MachineState<M>, Exception>) -> Sort {
+    match fault {
+        True => outcome == Faulted(DivideError),
+        False => Exists<Flags>(|other: Flags| outcome == Returned(fill_undefined(normal, other))),
+    }
+}
+
+struct Execute<M>(decoded: DecodedInstruction, before: MachineState<M>,
+    outcome: SemanticOutcome<MachineState<M>, Exception>) {
+    left: Instruction_reads_defined(decoded.instruction, before.flags.defined) == True,
+    right: ExecuteOutcome(Instruction_faults(decoded.instruction, before.gprs), execute_normal(decoded, before), outcome),
+}
+
+fn ExecuteAt<M>(span: X86InstructionBytes, decoded: DecodedInstruction,
+    before: MachineState<M>, outcome: SemanticOutcome<MachineState<M>, Exception>) -> Sort {
+    And::<span.start == before.rip, And<DecodedAt(span, decoded), Execute<M>(decoded, before, outcome)>>
+}
+inductive CoverageStatus { SemanticsDefined, SemanticsMissing }
+
+fn coverage(instruction: Instruction) → CoverageStatus { SemanticsDefined }
+
+theorem mov_preserves_flags<M>(destination, source: Gpr, length: Nat,
+    valid: Squash(And::<leb(1, length) == True, leb(length, 15) == True>), before: MachineState<M>):
+    execute_normal(
+        MkDecodedInstruction(MovRR(destination, source),
+            length, valid), before).flags = before.flags
+{ Refl() }
+
+theorem mov_preserves_memory<M>(destination, source: Gpr, length: Nat,
+    valid: Squash(And::<leb(1, length) == True, leb(length, 15) == True>), before: MachineState<M>):
+    execute_normal(
+        MkDecodedInstruction(MovRR(destination, source),
+            length, valid), before).memory = before.memory
+{ Refl() }
+
+theorem mov_ri_writes_immediate<M>(destination: Gpr, immediate: BitVec(64),
+    before: MachineState<M>):
+    read_gpr(destination,
+        execute_normal(decoded_canonical(MovRI(destination, immediate)),
+            before).gprs) = immediate
+{
+    read_gpr_self(destination, immediate, before.gprs)
+}
+
+theorem mov_ri_preserves_flags<M>(destination: Gpr, immediate: BitVec(64),
+    before: MachineState<M>):
+    execute_normal(decoded_canonical(MovRI(destination, immediate)),
+        before).flags = before.flags
+{ Refl() }
+
+theorem mov_ri_preserves_memory<M>(destination: Gpr, immediate: BitVec(64),
+    before: MachineState<M>):
+    execute_normal(decoded_canonical(MovRI(destination, immediate)),
+        before).memory = before.memory
+{ Refl() }
+
+theorem execute_normal_advances_rip<M>(decoded: DecodedInstruction, before: MachineState<M>):
+    execute_normal(decoded, before).rip == advance_rip(before.rip, decoded.length) { Refl() }
+
+theorem execute_normal_preserves_memory<M>(decoded: DecodedInstruction, before: MachineState<M>):
+    execute_normal(decoded, before).memory == before.memory { Refl() }
+
+theorem Flags_fields_eq(d: DefinedFlags, a, b, c, e, f, g, h, i, j, k, l, m: Bool,
+    ah: a == h, bi: b == i, cj: c == j, ek: e == k, fl: f == l, gm: g == m):
+    MkFlags(a, b, c, e, f, g, d) == MkFlags(h, i, j, k, l, m, d) = by rw(ah, bi, cj, ek, fl, gm);
+
+theorem Flags_fill_self(flags: Flags): Flags_fill(flags, flags) == flags {
+    match flags {
+        MkFlags(a, b, c, e, f, g, d) => Flags_fields_eq(d,
+            keep_defined(d.cf, a, a), keep_defined(d.pf, b, b), keep_defined(d.af, c, c),
+            keep_defined(d.zf, e, e), keep_defined(d.sf, f, f), keep_defined(d.of, g, g), a, b, c, e, f, g,
+            keep_defined_self(d.cf, a), keep_defined_self(d.pf, b), keep_defined_self(d.af, c),
+            keep_defined_self(d.zf, e), keep_defined_self(d.sf, f), keep_defined_self(d.of, g)),
+    }
+}
+
+theorem fill_undefined_self<M>(state: MachineState<M>): fill_undefined(state, state.flags) == state {
+    match state {
+        MkMachineState(g, f, r, m) => cong_fn(|x: Flags| MkMachineState(g, x, r, m), Flags_fill_self(f)),
+    }
+}
+
+theorem execute_safe_outcome<M>(fault: Bool, normal: MachineState<M>, safe: fault == False):
+    ExecuteOutcome(fault, normal, Returned(normal)) {
+    let e := sym(fill_undefined(normal, normal.flags), normal, fill_undefined_self(normal));
+    let r := cong_fn(|x: MachineState<M>| Returned<MachineState<M>, Exception>(x), e);
+    J(|x: Bool, q: False == x| ExecuteOutcome(x, normal, Returned(normal)),
+        MkExists(normal.flags, r), sym(fault, False, safe))
+}
+
+fn is_rex(byte: BitVec(8)) → Bool {
+    match byte_bit7(byte) {
+        True => False,
+        False => match byte_bit6(byte) {
+            False => False,
+            True => match byte_bit5(byte) { True => False, False => Bool_not(byte_bit4(byte)) },
+        },
+    }
+}
+
+fn modrm_rm(rex, modrm: BitVec(8)) → Gpr { gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex)) }
+
+fn modrm_reg(rex, modrm: BitVec(8)) → Gpr { gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex)) }
+
+fn gpr32_low_from_fields(bit0, bit1, bit2: Bool) → Gpr32Low {
+    match bit2 {
+        False => match bit1 { False => match bit0 { False => Eax, True => Ecx }, True => match bit0 { False => Edx, True => Ebx } },
+        True => match bit1 { False => match bit0 { False => Esp, True => Ebp }, True => match bit0 { False => Esi, True => Edi } },
+    }
+}
+
+fn modrm_rm_low(modrm: BitVec(8)) → Gpr32Low { gpr32_low_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm)) }
+
+fn modrm_reg_low(modrm: BitVec(8)) → Gpr32Low { gpr32_low_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm)) }
+
+fn scale_from_fields(bit6, bit7: Bool) → Scale {
+    match bit7 { False => match bit6 { False => Times1, True => Times2 }, True => match bit6 { False => Times4, True => Times8 } }
+}
+
+fn modrm_has_sib(modrm: BitVec(8)) → Bool {
+    match byte_bit2(modrm) { False => False, True => match byte_bit1(modrm) { True => False, False => Bool_not(byte_bit0(modrm)) } }
+}
+
+// Split the low byte, reconstruct the high bytes and concatenate.
+fn rebuild_imm16(value: BitVec(16)) -> BitVec(16) {
+    BitVec::concat(BitVec::take_low(8, 8, value), BitVec::drop_low(8, 8, value))
+}
+theorem rebuild_imm16_identity(value: BitVec(16)): rebuild_imm16(value) == value {
+    BitVec::concat_take_drop(8, 8, value)
+}
+
+theorem rebuild_imm_step(n: Nat, value: BitVec(8+n), high: BitVec(n),
+    ok: high == BitVec::drop_low(8, n, value)):
+    BitVec::concat(BitVec::take_low(8, n, value), high) == value {
+    let lo := BitVec::take_low(8, n, value);
+    trans(BitVec::concat(lo, high), BitVec::concat(lo, BitVec::drop_low(8, n, value)), value,
+        cong_fn(|x: BitVec(n)| BitVec::concat(lo, x), ok), BitVec::concat_take_drop(8, n, value))
+}
+
+fn rebuild_imm24(value: BitVec(24)) -> BitVec(24) {
+    BitVec::concat(BitVec::take_low(8, 16, value), rebuild_imm16(BitVec::drop_low(8, 16, value)))
+}
+theorem rebuild_imm24_identity(value: BitVec(24)): rebuild_imm24(value) == value {
+    let high := BitVec::drop_low(8, 16, value);
+    rebuild_imm_step(16, value, rebuild_imm16(high), rebuild_imm16_identity(high))
+}
+
+fn rebuild_imm32(value: BitVec(32)) -> BitVec(32) {
+    BitVec::concat(BitVec::take_low(8, 24, value), rebuild_imm24(BitVec::drop_low(8, 24, value)))
+}
+theorem rebuild_imm32_identity(value: BitVec(32)): rebuild_imm32(value) == value {
+    let high := BitVec::drop_low(8, 24, value);
+    rebuild_imm_step(24, value, rebuild_imm24(high), rebuild_imm24_identity(high))
+}
+
+theorem imm32_bytes_roundtrip(immediate: BitVec(32)):
+    imm32_from_bytes(imm32_byte0(immediate), imm32_byte1(immediate),
+        imm32_byte2(immediate), imm32_byte3(immediate)) = immediate
+{
+    rebuild_imm32_identity(immediate)
+}
+
+theorem Flags_fill_erase(flags, other: Flags):
+    Flags_erase(Flags_fill(flags, other)) == Flags_erase(flags) {
+    let d := flags.defined;
+    let f := Flags_fill(flags, other);
+    Flags_fields_eq(d,
+        keep_defined(d.cf, f.cf, False), keep_defined(d.pf, f.pf, False), keep_defined(d.af, f.af, False), keep_defined(d.zf, f.zf, False), keep_defined(d.sf, f.sf, False), keep_defined(d.of, f.of, False),
+        keep_defined(d.cf, flags.cf, False), keep_defined(d.pf, flags.pf, False), keep_defined(d.af, flags.af, False), keep_defined(d.zf, flags.zf, False), keep_defined(d.sf, flags.sf, False), keep_defined(d.of, flags.of, False),
+        keep_defined_twice(d.cf, flags.cf, other.cf, False),
+        keep_defined_twice(d.pf, flags.pf, other.pf, False),
+        keep_defined_twice(d.af, flags.af, other.af, False),
+        keep_defined_twice(d.zf, flags.zf, other.zf, False),
+        keep_defined_twice(d.sf, flags.sf, other.sf, False),
+        keep_defined_twice(d.of, flags.of, other.of, False))
+}
+
+theorem erase_fill<M>(state: MachineState<M>, other: Flags):
+    erase_undefined(fill_undefined(state, other)) == erase_undefined(state) {
+    cong_fn(|flags: Flags| MachineState_with_flags(state, flags), Flags_fill_erase(state.flags, other))
+}
+
+theorem Flags_erase_twice(flags: Flags): Flags_erase(Flags_erase(flags)) == Flags_erase(flags) {
+    Flags_fill_erase(flags, clear_flags())
+}

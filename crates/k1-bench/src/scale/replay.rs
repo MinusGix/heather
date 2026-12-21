@@ -22,8 +22,11 @@ pub(super) fn prepare(family: &str, count: usize, dir: &Path) -> usize {
         let entry = root.join("entry.hthr");
         (root, entry)
     } else {
-        let file = if family == "core" { "when.hthr" } else { "entry.hthr" };
-        let entry = lib.join("std").join(family).join(file);
+        let entry = match family {
+            "core" => lib.join("std/core/when.hthr"),
+            "tactic" => lib.join("std/tactic/base.hthr"),
+            _ => lib.join("std").join(format!("{family}.hthr")),
+        };
         (lib, entry)
     };
     let files =

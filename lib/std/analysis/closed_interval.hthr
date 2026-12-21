@@ -1,5 +1,5 @@
 import self::supremum;
-import self::real::real_fn;
+import self::real::function;
 
 fn ImageOn<A>(eq: A -> A -> Sort, d: A -> Sort, f: A -> A, y: A) -> Sort {
     Exists<A>(|x: A| And::<d(x), eq(f(x), y)>)

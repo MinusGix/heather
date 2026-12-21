@@ -1,6 +1,6 @@
-import std::data::list;
-import std::text::regex::dfa;
-import std::text::regex::table;
+import std::data::list::list;
+import self::dfa;
+import self::table;
 
 // Longest-match tokenising. Zero means no prefix was accepted. Succ(k)
 // names an accepted prefix of length k, including the empty prefix.
