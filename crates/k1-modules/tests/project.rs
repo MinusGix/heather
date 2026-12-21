@@ -1504,6 +1504,20 @@ fn modules_may_declare_the_same_name() {
 }
 
 #[test]
+fn modules_may_register_the_same_tactic() {
+    let c = Cache::new();
+    let run = |app: &str| build(&c.0, &[
+        ("a", "theorem step(n: Nat): n + 0 == n + 0 = Refl(); register tactic step;"),
+        ("b", "theorem step(n: Nat): n + 1 == n + 1 = Refl(); register tactic step;"),
+        ("app", app),
+    ]);
+    run("import a; theorem use(n: Nat): n + 0 == n + 0 = by step(n);").unwrap();
+    run("import a; import b; theorem other: 1 == 1 = Refl();").unwrap();
+    let err = run("import a; import b; theorem use(n: Nat): n + 0 == n + 0 = by step(n);").unwrap_err();
+    assert!(err.to_string().contains("tactic `step` is ambiguous"), "{err}");
+}
+
+#[test]
 fn a_shared_name_never_captures_a_dependency() {
     // `left` and `right` were checked against different `helper`s. Their
     // meaning and cached segments must not depend on what the client imports.

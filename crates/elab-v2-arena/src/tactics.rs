@@ -597,6 +597,8 @@ impl Elab<'_, '_> {
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
             "ext_pi"|"ext_sigma"|"omega"|"ring"|"abel"|"rw"|"rw_then"|"rewrite"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
+            _ if self.module.registrations.ambiguous.contains(name) => return Err(err(format!(
+                "tactic `{name}` is ambiguous: imported modules register it for different declarations"))),
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
         let mut options = Vec::new();
