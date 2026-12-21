@@ -1,0 +1,440 @@
+// Linear scan over closed intervals. Expire strictly before the next start
+// and evict the latest end only for a shorter live range.
+import std::data::sorting;
+import std::data::bit_tree;
+import std::data::interval_tree;
+struct LiveRange {
+    vreg: Nat,
+    iv: Interval,
+}
+inductive RegLoc {
+    Reg(r: Nat),
+    Spill(slot: Nat),
+}
+struct AllocEntry {
+    range: LiveRange,
+    loc: RegLoc,
+}
+fn entry_range(e: AllocEntry) -> LiveRange {
+    e.range
+}
+fn DistinctVRegs(xs: List<LiveRange>) -> Sort {
+    NoDup(map(xs, |x: LiveRange| x.vreg))
+}
+fn LeStart(a, b: LiveRange) -> Sort {
+    a.iv.lo <= b.iv.lo
+}
+fn start_dec -> DecidableRel<LiveRange>(LeStart) {
+    MkDecidableRel(|a: LiveRange, b: LiveRange| le_decb(a.iv.lo, b.iv.lo))
+}
+fn sort_live_ranges(xs: List<LiveRange>) -> List<LiveRange> {
+    insertion_sort(LeStart, start_dec(), xs)
+}
+theorem sort_live_ranges_sorted(xs: List<LiveRange>): Sorted(sort_live_ranges(xs), LeStart) {
+    insertion_sort_sorted(LeStart, start_dec(), MkTotal(|a: LiveRange, b: LiveRange| le_total(a.iv.lo, b.iv.lo)), xs)
+}
+theorem sort_live_ranges_perm(xs: List<LiveRange>): Perm(LiveRange, xs, sort_live_ranges(xs)) {
+    insertion_sort_perm(LeStart, start_dec(), xs)
+}
+fn init_free_regs(k: Nat) -> BitTree {
+    bt_from_list(range(k))
+}
+fn Active -> Sort {
+    Pair<LiveRange, Nat>
+}
+fn pair_range(a: Active()) -> LiveRange {
+    a.fst
+}
+struct ScanState {
+    free_regs: BitTree,
+    active: List<Active()>,
+    done: List<AllocEntry>,
+    next_spill: Nat,
+}
+fn keep_live(p: Active(), s: ScanState) -> ScanState {
+    MkScanState(s.free_regs, Cons(p, s.active), s.done, s.next_spill)
+}
+fn retire(p: Active(), s: ScanState) -> ScanState {
+    MkScanState(bt_insert(s.free_regs, p.snd), s.active, Cons(MkAllocEntry(p.fst, Reg(p.snd)), s.done), s.next_spill)
+}
+fn expire_loop(lo: Nat, xs: List<Active()>, s: ScanState) -> ScanState {
+    match xs generalizing (s) {
+        Nil => s,
+        Cons(x, t) with (ih) => ih(choose(leb(lo, x.fst.iv.hi), keep_live(x, s), retire(x, s))),
+    }
+}
+fn expire_old(lo: Nat, s: ScanState) -> ScanState {
+    expire_loop(lo, s.active, MkScanState(s.free_regs, Nil, s.done, s.next_spill))
+}
+fn picked_cons(x: Active(), p: Pair<Active(), List<Active()>>) -> Pair<Active(), List<Active()>> {
+    MkPair(p.fst, Cons(x, p.snd))
+}
+fn extract_max_hi(xs: List<Active()>, best: Active()) -> Pair<Active(), List<Active()>> {
+    match xs generalizing (best) {
+        Nil => MkPair(best, Nil),
+        Cons(x, t) with (ih) => choose(leb(x.fst.iv.hi, best.fst.iv.hi), picked_cons(x, ih(best)), picked_cons(best, ih(x))),
+    }
+}
+fn spill_entry(x: LiveRange, s: ScanState) -> ScanState {
+    MkScanState(s.free_regs, s.active, Cons(MkAllocEntry(x, Spill(s.next_spill)), s.done), Succ(s.next_spill))
+}
+fn evict(x: LiveRange, s: ScanState, p: Pair<Active(), List<Active()>>) -> ScanState {
+    spill_entry(p.fst.fst, MkScanState(s.free_regs, Cons(MkPair(x, p.fst.snd), p.snd), s.done, s.next_spill))
+}
+fn scan_full(x: LiveRange, s: ScanState, xs: List<Active()>) -> ScanState {
+    match xs {
+        Nil => spill_entry(x, s),
+        Cons(h, t) => {
+            let p := extract_max_hi(t, h);
+            choose(leb(p.fst.fst.iv.hi, x.iv.hi), spill_entry(x, s), evict(x, s, p))
+        },
+    }
+}
+fn scan_available(x: LiveRange, s: ScanState, r: Option<Nat>) -> ScanState {
+    match r {
+        Some(i) => MkScanState(bt_remove(s.free_regs, i), Cons(MkPair(x, i), s.active), s.done, s.next_spill),
+        None => scan_full(x, s, s.active),
+    }
+}
+fn state_ranges(s: ScanState) -> List<LiveRange> {
+    append(map(s.active, pair_range), map(s.done, entry_range))
+}
+fn StepPerm(x: LiveRange, s, t: ScanState) -> Sort {
+    Perm(LiveRange, Cons(x, state_ranges(s)), state_ranges(t))
+}
+struct ScanKernel {
+    step: LiveRange -> ScanState -> ScanState,
+    preserves: Pi(|x: LiveRange| Pi(|s: ScanState| StepPerm(x, s, step(x, s)))),
+}
+fn scan_loop(kernel: ScanKernel, xs: List<LiveRange>, s: ScanState) -> ScanState {
+    match xs generalizing (s) {
+        Nil => s,
+        Cons(x, t) with (ih) => ih(kernel.step(x, s)),
+    }
+}
+fn finalize(xs: List<Active()>, ys: List<AllocEntry>) -> List<AllocEntry> {
+    match xs generalizing (ys) {
+        Nil => ys,
+        Cons(p, t) with (ih) => ih(Cons(MkAllocEntry(p.fst, Reg(p.snd)), ys)),
+    }
+}
+fn regalloc_scan_with(kernel: ScanKernel, k: Nat, xs: List<LiveRange>) -> List<AllocEntry> {
+    let s := scan_loop(kernel, sort_live_ranges(xs), MkScanState(init_free_regs(k), Nil, Nil, 0));
+    finalize(s.active, s.done)
+}
+fn verify_reg_go(xs: List<AllocEntry>, r: Nat, t: IntervalTree<Nat>) -> Bool {
+    match xs generalizing (t) {
+        Nil => True,
+        Cons(x, u) with (ih) => match x.loc {
+            Spill(_) => ih(t),
+            Reg(i) => choose(same(i, r), choose(interval_has_overlap(t, x.range.iv), False, ih(interval_insert(t, x.range.iv, x.range.vreg))), ih(t)),
+        },
+    }
+}
+fn verify_reg_with_interval_tree(xs: List<AllocEntry>, r: Nat) -> Bool {
+    verify_reg_go(xs, r, interval_empty<Nat>())
+}
+theorem step_choose(x: LiveRange, s, t, u: ScanState, b: Bool, p: StepPerm(x, s, t), q: StepPerm(x, s, u)): StepPerm(x, s, choose(b, t, u)) {
+    match b {
+        True => p,
+        False => q,
+    }
+}
+theorem expire_loop_perm(lo: Nat, xs: List<Active()>, s: ScanState): Perm(LiveRange, append(map(xs, pair_range), state_ranges(s)), state_ranges(expire_loop(lo, xs, s))) {
+    match xs generalizing (s) {
+        Nil => perm_refl(state_ranges(s)),
+        Cons(x, t) with (ih) => {
+            let u := choose(leb(lo, x.fst.iv.hi), keep_live(x, s), retire(x, s));
+            let p := step_choose(x.fst, s, keep_live(x, s), retire(x, s), leb(lo, x.fst.iv.hi), perm_refl(Cons(x.fst, state_ranges(s))), perm_middle(x.fst, map(s.active, pair_range), map(s.done, entry_range)));
+            let ys := map(t, pair_range);
+            PTrans(Cons(x.fst, append(ys, state_ranges(s))), append(ys, Cons(x.fst, state_ranges(s))), state_ranges(expire_loop(lo, t, u)), perm_middle(x.fst, ys, state_ranges(s)), PTrans(append(ys, Cons(x.fst, state_ranges(s))), append(ys, state_ranges(u)), state_ranges(expire_loop(lo, t, u)), perm_append_r(ys, Cons(x.fst, state_ranges(s)), state_ranges(u), p), ih(u)))
+        },
+    }
+}
+fn picked_list(p: Pair<Active(), List<Active()>>) -> List<Active()> {
+    Cons(p.fst, p.snd)
+}
+theorem picked_perm(x: Active(), ys: List<Active()>, p: Pair<Active(), List<Active()>>, h: Perm(Active(), ys, picked_list(p))): Perm(Active(), Cons(x, ys), picked_list(picked_cons(x, p))) {
+    PTrans(Cons(x, ys), Cons(x, picked_list(p)), picked_list(picked_cons(x, p)), PCons(x, ys, picked_list(p), h), PSwap(x, p.fst, p.snd))
+}
+theorem picked_choose(xs: List<Active()>, p, q: Pair<Active(), List<Active()>>, b: Bool, h: Perm(Active(), xs, picked_list(p)), g: Perm(Active(), xs, picked_list(q))): Perm(Active(), xs, picked_list(choose(b, p, q))) {
+    match b {
+        True => h,
+        False => g,
+    }
+}
+theorem extract_max_hi_perm(xs: List<Active()>, best: Active()): Perm(Active(), Cons(best, xs), picked_list(extract_max_hi(xs, best))) {
+    match xs generalizing (best) {
+        Nil => perm_refl(Cons(best, Nil)),
+        Cons(x, t) with (ih) => {
+            let p := extract_max_hi(t, best);
+            let q := extract_max_hi(t, x);
+            picked_choose(Cons(best, Cons(x, t)), picked_cons(x, p), picked_cons(best, q), leb(x.fst.iv.hi, best.fst.iv.hi), PTrans(Cons(best, Cons(x, t)), Cons(x, Cons(best, t)), picked_list(picked_cons(x, p)), PSwap(best, x, t), picked_perm(x, Cons(best, t), p, ih(best))), picked_perm(best, Cons(x, t), q, ih(x)))
+        },
+    }
+}
+theorem spill_perm(x: LiveRange, s: ScanState): StepPerm(x, s, spill_entry(x, s)) {
+    perm_middle(x, map(s.active, pair_range), map(s.done, entry_range))
+}
+theorem evict_perm(x: LiveRange, s: ScanState, p: Pair<Active(), List<Active()>>, h: Perm(Active(), s.active, picked_list(p))): StepPerm(x, s, evict(x, s, p)) {
+    let a := map(s.active, pair_range);
+    let b := map(picked_list(p), pair_range);
+    let d := map(s.done, entry_range);
+    PCons(x, state_ranges(s), append(map(p.snd, pair_range), Cons(p.fst.fst, d)), PTrans(state_ranges(s), append(b, d), append(map(p.snd, pair_range), Cons(p.fst.fst, d)), perm_append_l(a, b, d, perm_map(s.active, pair_range, picked_list(p), h)), perm_middle(p.fst.fst, map(p.snd, pair_range), d)))
+}
+theorem scan_full_perm(x: LiveRange, s: ScanState, xs: List<Active()>, h: Perm(Active(), s.active, xs)): StepPerm(x, s, scan_full(x, s, xs)) {
+    match xs generalizing (h) {
+        Nil => spill_perm(x, s),
+        Cons(a, t) => {
+            let p := extract_max_hi(t, a);
+            step_choose(x, s, spill_entry(x, s), evict(x, s, p), leb(p.fst.fst.iv.hi, x.iv.hi), spill_perm(x, s), evict_perm(x, s, p, PTrans(s.active, Cons(a, t), picked_list(p), h, extract_max_hi_perm(t, a))))
+        },
+    }
+}
+theorem scan_available_perm(x: LiveRange, s: ScanState, r: Option<Nat>): StepPerm(x, s, scan_available(x, s, r)) {
+    match r {
+        Some(i) => perm_refl(Cons(x, state_ranges(s))),
+        None => scan_full_perm(x, s, s.active, perm_refl(s.active)),
+    }
+}
+theorem scan_step_comp(x: LiveRange, s, t: ScanState, r: Option<Nat>, p: Perm(LiveRange, state_ranges(s), state_ranges(t))): StepPerm(x, s, scan_available(x, t, r)) {
+    PTrans(Cons(x, state_ranges(s)), Cons(x, state_ranges(t)), state_ranges(scan_available(x, t, r)), PCons(x, state_ranges(s), state_ranges(t), p), scan_available_perm(x, t, r))
+}
+theorem expire_old_perm(lo: Nat, s: ScanState): Perm(LiveRange, state_ranges(s), state_ranges(expire_old(lo, s))) {
+    expire_loop_perm(lo, s.active, MkScanState(s.free_regs, Nil, s.done, s.next_spill))
+}
+fn scan_kernel(expire: Nat -> ScanState -> ScanState, h: Pi(|n: Nat| Pi(|s: ScanState| Perm(LiveRange, state_ranges(s), state_ranges(expire(n, s))))), pick: BitTree -> Option<Nat>, alloc: LiveRange -> ScanState -> Option<Nat> -> ScanState, comp: Pi(|x: LiveRange| Pi(|s, t: ScanState| Pi(|r: Option<Nat>| Perm(LiveRange, state_ranges(s), state_ranges(t)) -> StepPerm(x, s, alloc(x, t, r)))))) -> ScanKernel {
+    MkScanKernel(|x: _, s: _| alloc(x, expire(x.iv.lo, s), pick(expire(x.iv.lo, s).free_regs)), |x: _, s: _| comp(x, s, expire(x.iv.lo, s), pick(expire(x.iv.lo, s).free_regs), h(x.iv.lo, s)))
+}
+fn linear_scan -> ScanKernel {
+    scan_kernel(expire_old, expire_old_perm, bt_min, scan_available, scan_step_comp)
+}
+theorem scan_loop_perm(kernel: ScanKernel, xs: List<LiveRange>, s: ScanState): Perm(LiveRange, append(xs, state_ranges(s)), state_ranges(scan_loop(kernel, xs, s))) {
+    match xs generalizing (s) {
+        Nil => perm_refl(state_ranges(s)),
+        Cons(x, t) with (ih) => {
+            let u := kernel.step(x, s);
+            let d := state_ranges(s);
+            let z := state_ranges(scan_loop(kernel, t, u));
+            PTrans(Cons(x, append(t, d)), append(t, Cons(x, d)), z, perm_middle(x, t, d), PTrans(append(t, Cons(x, d)), append(t, state_ranges(u)), z, perm_append_r(t, Cons(x, d), state_ranges(u), kernel.preserves(x, s)), ih(u)))
+        },
+    }
+}
+theorem finalize_perm(xs: List<Active()>, ys: List<AllocEntry>): Perm(LiveRange, append(map(xs, pair_range), map(ys, entry_range)), map(finalize(xs, ys), entry_range)) {
+    match xs generalizing (ys) {
+        Nil => perm_refl(map(ys, entry_range)),
+        Cons(x, t) with (ih) => {
+            let a := map(t, pair_range);
+            let d := map(ys, entry_range);
+            let u := Cons(MkAllocEntry(x.fst, Reg(x.snd)), ys);
+            PTrans(Cons(x.fst, append(a, d)), append(a, Cons(x.fst, d)), map(finalize(t, u), entry_range), perm_middle(x.fst, a, d), ih(u))
+        },
+    }
+}
+theorem regalloc_scan_perm(kernel: ScanKernel, k: Nat, xs: List<LiveRange>): Perm(LiveRange, xs, map(regalloc_scan_with(kernel, k, xs), entry_range)) {
+    let ys := sort_live_ranges(xs);
+    let init := MkScanState(init_free_regs(k), Nil, Nil, 0);
+    let s := scan_loop(kernel, ys, init);
+    let zs := map(regalloc_scan_with(kernel, k, xs), entry_range);
+    PTrans(xs, ys, zs, sort_live_ranges_perm(xs), PTrans(ys, append(ys, Nil), zs, perm_sym(append(ys, Nil), ys, perm_eq(append(ys, Nil), ys, append_nil(ys))), PTrans(append(ys, Nil), state_ranges(s), zs, scan_loop_perm(kernel, ys, init), finalize_perm(s.active, s.done))))
+}
+fn loc_bound(k, n: Nat, l: RegLoc) -> Sort {
+    match l {
+        Reg(r) => r < k,
+        Spill(i) => i < n,
+    }
+}
+fn Bounds(k, n: Nat, xs: List<AllocEntry>) -> Sort {
+    Pi(|e: AllocEntry| Mem(e, xs) -> loc_bound(k, n, e.loc))
+}
+fn check_reg(x: LiveRange, r: Nat, y: LiveRange, l: RegLoc) -> Bool {
+    match l {
+        Spill(_) => True,
+        Reg(i) => choose(same(r, i), neg(interval_intersects(x.iv, y.iv)), True),
+    }
+}
+fn check_entry(x: LiveRange, r: Nat, e: AllocEntry) -> Bool {
+    check_reg(x, r, e.range, e.loc)
+}
+fn SpillOlder(i: Nat, m: RegLoc) -> Sort {
+    match m {
+        Reg(_) => Unit,
+        Spill(j) => j < i,
+    }
+}
+fn AllocApart(x: LiveRange, l: RegLoc, y: LiveRange, m: RegLoc) -> Sort {
+    match l {
+        Reg(r) => check_reg(x, r, y, m) == True,
+        Spill(i) => SpillOlder(i, m),
+    }
+}
+fn EntryApart(a, b: AllocEntry) -> Sort {
+    AllocApart(a.range, a.loc, b.range, b.loc)
+}
+struct CheckedAlloc(k: Nat, xs: List<AllocEntry>) {
+    out: List<AllocEntry>,
+    slots: Nat,
+    same_ranges: map(out, entry_range) == map(xs, entry_range),
+    bounded: Bounds(k, slots, out),
+    apart: Pairwise(out, EntryApart),
+}
+theorem bound_cons(k, n: Nat, x: AllocEntry, t: List<AllocEntry>, h: loc_bound(k, n, x.loc), b: Bounds(k, n, t)): Bounds(k, n, Cons(x, t)) {
+    |e: _, m: _| match m {
+        Inl(p) => J(|a: AllocEntry, q: x == a| loc_bound(k, n, a.loc), h, sym(e, x, p)),
+        Inr(u) => b(e, u),
+    }
+}
+theorem bound_next(k, n: Nat, l: RegLoc): loc_bound(k, n, l) -> loc_bound(k, Succ(n), l) {
+    match l {
+        Reg(r) => |h: _| h,
+        Spill(i) => |h: _| le_succ_r(Succ(i), n, h),
+    }
+}
+theorem spill_older(k, n: Nat, l: RegLoc): loc_bound(k, n, l) -> SpillOlder(n, l) {
+    match l {
+        Reg(r) => |h: _| Triv,
+        Spill(i) => |h: _| h,
+    }
+}
+fn emit_spill(k: Nat, x: AllocEntry, t: List<AllocEntry>, u: CheckedAlloc(k, t)) -> CheckedAlloc(k, Cons(x, t)) {
+    let a := MkAllocEntry(x.range, Spill(u.slots));
+    MkCheckedAlloc(Cons(a, u.out), Succ(u.slots), cong_cons(x.range, x.range, map(u.out, entry_range), map(t, entry_range), Refl(), u.same_ranges), bound_cons(k, Succ(u.slots), a, u.out, le_refl(Succ(u.slots)), |e: _, m: _| bound_next(k, u.slots, e.loc, u.bounded(e, m))), pairwise_cons(EntryApart, a, u.out, |e: _, m: _| spill_older(k, u.slots, e.loc, u.bounded(e, m)), u.apart))
+}
+fn emit_reg(k: Nat, x: AllocEntry, t: List<AllocEntry>, u: CheckedAlloc(k, t), r: Nat, h: r < k, ok: list_all_bit(u.out, check_entry(x.range, r)) == True) -> CheckedAlloc(k, Cons(x, t)) {
+    let a := MkAllocEntry(x.range, Reg(r));
+    MkCheckedAlloc(Cons(a, u.out), u.slots, cong_cons(x.range, x.range, map(u.out, entry_range), map(t, entry_range), Refl(), u.same_ranges), bound_cons(k, u.slots, a, u.out, h, u.bounded), pairwise_cons(EntryApart, a, u.out, all_bit_sound(u.out, check_entry(x.range, r), ok), u.apart))
+}
+fn emit_entry(k: Nat, x: AllocEntry, t: List<AllocEntry>, u: CheckedAlloc(k, t)) -> CheckedAlloc(k, Cons(x, t)) {
+    match x.loc {
+        Spill(_) => emit_spill(k, x, t, u),
+        Reg(r) => match le_decb(Succ(r), k) {
+            Inr(_) => emit_spill(k, x, t, u),
+            Inl(h) => match data_decide_true(list_all_bit(u.out, check_entry(x.range, r))) {
+                Inr(_) => emit_spill(k, x, t, u),
+                Inl(ok) => emit_reg(k, x, t, u, r, h, ok),
+            },
+        },
+    }
+}
+// Independently validate register bounds and interference against the
+// checked suffix. A rejected proposal gets a fresh spill slot. This scan
+// costs quadratic time in the worst case.
+fn check_alloc(k: Nat, xs: List<AllocEntry>) -> CheckedAlloc(k, xs) {
+    match xs {
+        Nil => MkCheckedAlloc(Nil, 0, Refl(), |e: _, m: _| false_elim(m), Triv),
+        Cons(x, t) with (ih) => emit_entry(k, x, t, ih),
+    }
+}
+struct VerifiedAllocator {
+    propose: Nat -> List<LiveRange> -> List<AllocEntry>,
+    preserves_ranges: Pi(|k: Nat| Pi(|xs: List<LiveRange>| Perm(LiveRange, xs, map(propose(k, xs), entry_range)))),
+}
+fn linear_allocator(kernel: ScanKernel) -> VerifiedAllocator {
+    MkVerifiedAllocator(regalloc_scan_with(kernel), regalloc_scan_perm(kernel))
+}
+fn scan_proposals(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>) -> List<AllocEntry> {
+    algo.propose(k, xs)
+}
+fn certified_scan(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>) -> CheckedAlloc(k, scan_proposals(algo, k, xs)) {
+    check_alloc(k, scan_proposals(algo, k, xs))
+}
+fn regalloc_with(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>) -> List<AllocEntry> {
+    certified_scan(algo, k, xs).out
+}
+theorem checked_perm(k: Nat, xs: List<LiveRange>, ys: List<AllocEntry>, u: CheckedAlloc(k, ys), h: Perm(LiveRange, xs, map(ys, entry_range))): Perm(LiveRange, map(u.out, entry_range), xs) {
+    PTrans(map(u.out, entry_range), map(ys, entry_range), xs, perm_eq(map(u.out, entry_range), map(ys, entry_range), u.same_ranges), perm_sym(xs, map(ys, entry_range), h))
+}
+theorem regalloc_perm_ranges(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>): Perm(LiveRange, map(regalloc_with(algo, k, xs), entry_range), xs) {
+    let ys := scan_proposals(algo, k, xs);
+    checked_perm(k, xs, ys, certified_scan(algo, k, xs), algo.preserves_ranges(k, xs))
+}
+theorem regalloc_distinct_vregs(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, h: DistinctVRegs(xs)): DistinctVRegs(map(regalloc_with(algo, k, xs), entry_range)) {
+    let ys := map(regalloc_with(algo, k, xs), entry_range);
+    let f := |x: LiveRange| x.vreg;
+    perm_nodup(map(xs, f), map(ys, f), perm_map(xs, f, ys, perm_sym(ys, xs, regalloc_perm_ranges(algo, k, xs))), h)
+}
+theorem checked_bound(k: Nat, ys: List<AllocEntry>, u: CheckedAlloc(k, ys), e: AllocEntry, r: Nat, m: Mem(e, u.out), h: e.loc == Reg(r)): r < k {
+    eq_subst_r(loc_bound(k, u.slots), h, u.bounded(e, m))
+}
+theorem regalloc_reg_lt_k(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, e: AllocEntry, r: Nat): Mem(e, regalloc_with(algo, k, xs)) -> e.loc == Reg(r) -> r < k {
+    checked_bound(k, scan_proposals(algo, k, xs), certified_scan(algo, k, xs), e, r)
+}
+theorem regalloc_final_inv(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>): Pairwise(regalloc_with(algo, k, xs), EntryApart) {
+    certified_scan(algo, k, xs).apart
+}
+fn ApartEither(a, b: AllocEntry) -> Sort {
+    Or<EntryApart(a, b), EntryApart(b, a)>
+}
+theorem apart_at(xs: List<AllocEntry>, p: Pairwise(xs, EntryApart), i, j: Nat, a, b: AllocEntry, ne: (i == j) -> Empty, hi: nth(xs, i) == Some(a), hj: nth(xs, j) == Some(b)): ApartEither(a, b) {
+    match lt_or_ge(i, j) {
+        Inl(h) => Inl(pairwise_nth(xs, EntryApart, i, j, a, b, p, h, hi, hj)),
+        Inr(h) => Inr(pairwise_nth(xs, EntryApart, j, i, b, a, p, lt_of_le_of_ne(j, i, h, |e: _| ne(sym(j, i, e))), hj, hi)),
+    }
+}
+theorem apart_vreg(xs: List<AllocEntry>, p: Pairwise(xs, EntryApart), a, b: AllocEntry, ma: Mem(a, xs), mb: Mem(b, xs), ne: (a.range.vreg == b.range.vreg) -> Empty): ApartEither(a, b) {
+    pairwise_mem_ne(xs, EntryApart, a, b, |h: _| ne(cong(|x: AllocEntry| x.range.vreg, a, b, h)), p, ma, mb)
+}
+theorem apart_locations(a, b: AllocEntry, l, m: RegLoc, p: EntryApart(a, b), h: a.loc == l, g: b.loc == m): AllocApart(a.range, l, b.range, m) {
+    eq_subst_r(AllocApart(a.range, l, b.range), g, eq_subst_r(|u: RegLoc| AllocApart(a.range, u, b.range, b.loc), h, p))
+}
+theorem reg_disjoint(a, b: AllocEntry, r: Nat, p: EntryApart(a, b), h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == False {
+    let v := neg(interval_intersects(a.range.iv, b.range.iv));
+    data_flip_yes(interval_intersects(a.range.iv, b.range.iv), trans(v, choose(same(r, r), v, True), True, cong(|c: Bool| choose(c, v, True), True, same(r, r), sym(same(r, r), True, same_self(r))), apart_locations(a, b, Reg(r), Reg(r), p, h, g)))
+}
+theorem reg_both_swap(a, b: Bool): both(a, b) == both(b, a) {
+    match a {
+        True => both_true(b),
+        False => both_false(b),
+    }
+}
+theorem reg_disjoint_either(a, b: AllocEntry, r: Nat, p: ApartEither(a, b), h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == False {
+    match p {
+        Inl(u) => reg_disjoint(a, b, r, u, h, g),
+        Inr(u) => trans(interval_intersects(a.range.iv, b.range.iv), interval_intersects(b.range.iv, a.range.iv), False, reg_both_swap(leb(a.range.iv.lo, b.range.iv.hi), leb(b.range.iv.lo, a.range.iv.hi)), reg_disjoint(b, a, r, u, g, h)),
+    }
+}
+theorem spill_disjoint_either(a, b: AllocEntry, i, j: Nat, p: ApartEither(a, b), h: a.loc == Spill(i), g: b.loc == Spill(j)): (i == j) -> Empty {
+    match p {
+        Inl(u) => |e: _| ne_of_lt(j, i, apart_locations(a, b, Spill(i), Spill(j), u, h, g), sym(i, j, e)),
+        Inr(u) => ne_of_lt(i, j, apart_locations(b, a, Spill(j), Spill(i), u, g, h)),
+    }
+}
+theorem regalloc_no_interference(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, i, j: Nat, a, b: AllocEntry, r: Nat, ne: (i == j) -> Empty, hi: nth(regalloc_with(algo, k, xs), i) == Some(a), hj: nth(regalloc_with(algo, k, xs), j) == Some(b), h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == False {
+    reg_disjoint_either(a, b, r, apart_at(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), i, j, a, b, ne, hi, hj), h, g)
+}
+theorem regalloc_no_interference_vreg(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, a, b: AllocEntry, r: Nat, ma: Mem(a, regalloc_with(algo, k, xs)), mb: Mem(b, regalloc_with(algo, k, xs)), ne: (a.range.vreg == b.range.vreg) -> Empty, h: a.loc == Reg(r), g: b.loc == Reg(r)): interval_intersects(a.range.iv, b.range.iv) == False {
+    reg_disjoint_either(a, b, r, apart_vreg(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), a, b, ma, mb, ne), h, g)
+}
+theorem regalloc_distinct_spills(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, i, j: Nat, a, b: AllocEntry, u, v: Nat, ne: (i == j) -> Empty, hi: nth(regalloc_with(algo, k, xs), i) == Some(a), hj: nth(regalloc_with(algo, k, xs), j) == Some(b), h: a.loc == Spill(u), g: b.loc == Spill(v)): (u == v) -> Empty {
+    spill_disjoint_either(a, b, u, v, apart_at(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), i, j, a, b, ne, hi, hj), h, g)
+}
+theorem regalloc_distinct_spills_vreg(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>, a, b: AllocEntry, u, v: Nat, ma: Mem(a, regalloc_with(algo, k, xs)), mb: Mem(b, regalloc_with(algo, k, xs)), ne: (a.range.vreg == b.range.vreg) -> Empty, h: a.loc == Spill(u), g: b.loc == Spill(v)): (u == v) -> Empty {
+    spill_disjoint_either(a, b, u, v, apart_vreg(regalloc_with(algo, k, xs), regalloc_final_inv(algo, k, xs), a, b, ma, mb, ne), h, g)
+}
+struct AllocationResult(k: Nat, xs: List<LiveRange>) {
+    entries: List<AllocEntry>,
+    ranges: Perm(LiveRange, map(entries, entry_range), xs),
+    in_bounds: Pi(|e: AllocEntry| Pi(|r: Nat| Mem(e, entries) -> e.loc == Reg(r) -> r < k)),
+    independent: Pairwise(entries, EntryApart),
+}
+fn allocation_result(algo: VerifiedAllocator, k: Nat, xs: List<LiveRange>) -> AllocationResult(k, xs) {
+    MkAllocationResult(regalloc_with(algo, k, xs), regalloc_perm_ranges(algo, k, xs), regalloc_reg_lt_k(algo, k, xs), regalloc_final_inv(algo, k, xs))
+}
+fn linear_scan_result(k: Nat, xs: List<LiveRange>) -> AllocationResult(k, xs) {
+    allocation_result(linear_allocator(linear_scan()), k, xs)
+}
+fn regalloc(k: Nat, xs: List<LiveRange>) -> List<AllocEntry> {
+    linear_scan_result(k, xs).entries
+}
+theorem regalloc_empty(k: Nat): regalloc(k, Nil) == Nil<AllocEntry> {
+    Refl()
+}
+theorem regalloc_touch_example: verify_reg_with_interval_tree(Cons(MkAllocEntry(MkLiveRange(1, MkInterval(1, 3)), Reg(0)), Cons(MkAllocEntry(MkLiveRange(2, MkInterval(3, 4)), Reg(0)), Nil)), 0) == False {
+    Refl()
+}
+theorem regalloc_singleton: regalloc(1, Cons(MkLiveRange(0, MkInterval(1, 3)), Nil)) == Cons(MkAllocEntry(MkLiveRange(0, MkInterval(1, 3)), Reg(0)), Nil) {
+    Refl()
+}
+theorem regalloc_evict_example: scan_full(MkLiveRange(1, MkInterval(2, 4)), MkScanState(bt_empty(), Cons(MkPair(MkLiveRange(0, MkInterval(0, 5)), 0), Nil), Nil, 0), Cons(MkPair(MkLiveRange(0, MkInterval(0, 5)), 0), Nil)).done == Cons(MkAllocEntry(MkLiveRange(0, MkInterval(0, 5)), Spill(0)), Nil) {
+    Refl()
+}

@@ -1,0 +1,199 @@
+import self::forest_cc;
+import std::data::incremental_cc_sound;
+
+// Interpret the forest through the actual connectivity predicate. This
+// interface also works with models whose equality is not decidable.
+fn ForestSound<A>(f: BacktrackUnionFind<ProofEdge>, den: Nat -> A) -> Sort {
+    CCRespects<A>(f.current.forest, den)
+}
+theorem forest_connected_sound<A>(f: BacktrackUnionFind<ProofEdge>, den: Nat -> A, ok: ForestSound<A>(f, den), a, b: Nat, h: uf_connected(f.current.forest, a, b) == True): den(a) == den(b) {
+    ok(a, b, h)
+}
+theorem forest_direction_sound<A>(forward: Bool, e: ProofEdge, den: Nat -> A, a, b: Nat, eq: den(a) == den(b)): forest_direction(e, a, b, forward) == True -> den(e.u) == den(e.v) {
+    match forward {
+        True => |h: both(same(e.u, a), same(e.v, b)) == True| {
+            let p := cc_both(same(e.u, a), same(e.v, b), h);
+            trans(den(e.u), den(a), den(e.v), cong(den, e.u, a, same_sound(e.u, a, p.fst)), trans(den(a), den(b), den(e.v), eq, sym(den(e.v), den(b), cong(den, e.v, b, same_sound(e.v, b, p.snd)))))
+        },
+        False => |h: both(same(e.dir, 1), both(same(e.u, b), same(e.v, a))) == True| {
+            let p := cc_both(same(e.u, b), same(e.v, a), cc_both(same(e.dir, 1), both(same(e.u, b), same(e.v, a)), h).snd);
+            trans(den(e.u), den(b), den(e.v), cong(den, e.u, b, same_sound(e.u, b, p.fst)), trans(den(b), den(a), den(e.v), sym(den(a), den(b), eq), sym(den(e.v), den(a), cong(den, e.v, a, same_sound(e.v, a, p.snd)))))
+        },
+    }
+}
+theorem forest_oriented_sound<A>(e: ProofEdge, den: Nat -> A, a, b: Nat, eq: den(a) == den(b)): forest_oriented(e, a, b) == True -> den(e.u) == den(e.v) {
+    forest_direction_sound<A>(same(e.dir, 0), e, den, a, b, eq)
+}
+fn ForestAnswer<A>(den: Nat -> A, a, b: Nat, out: Option<List<UfStep<ProofEdge>>>) -> Sort {
+    match out {
+        None => True == True,
+        Some(_) => den(a) == den(b),
+    }
+}
+theorem forest_cases<P>(b: Bool, q: Bool -> Sort, no: q(False), yes: P -> q(True), ok: b == True -> P): q(b) {
+    match b generalizing (ok) {
+        False => no,
+        True => yes(ok(Refl())),
+    }
+}
+theorem forest_explain_sound<A>(f: BacktrackUnionFind<ProofEdge>, den: Nat -> A, ok: ForestSound<A>(f, den), a, b: Nat): ForestAnswer<A>(den, a, b, buf_explain(f, a, b)) {
+    forest_cases<den(a) == den(b)>(uf_connected(f.current.forest, a, b), |x: Bool| ForestAnswer<A>(den, a, b, match x {
+        False => None,
+        True => Some(uf_path(buf_proof(f.current, a), a, b, Nil)),
+    }), Refl(), |p: den(a) == den(b)| p, ok(a, b))
+}
+fn ForestRefutation<A>(den: Nat -> A, out: Option<UfConflict<ProofEdge, HGNeq>>) -> Sort {
+    match out {
+        None => True == True,
+        Some(c) => (den(c.apart.reason.lhs) == den(c.apart.reason.rhs) -> Empty) -> Empty,
+    }
+}
+theorem forest_conflict_refutes<A>(f: BacktrackUnionFind<ProofEdge>, den: Nat -> A, ok: ForestSound<A>(f, den), d: HGNeq): ForestRefutation<A>(den, forest_conflict(f, d)) {
+    let a := d.lhs;
+    let b := d.rhs;
+    forest_cases<den(a) == den(b)>(uf_connected(f.current.forest, a, b), |x: Bool| ForestRefutation<A>(den, match (match x {
+        False => None,
+        True => Some(uf_path(buf_proof(f.current, a), a, b, Nil)),
+    }) {
+        None => None,
+        Some(ss) => Some(MkUfConflict(MkUfEdge(a, b, d), ss)),
+    }), Refl(), |p: den(a) == den(b)| |ne: den(a) == den(b) -> Empty| ne(p), ok(a, b))
+}
+
+// The graph supplies only asserted equations, application congruence
+// and constructor injectivity. Child equalities come from the prefix.
+struct ForestModel<A>(g: CCGraph, den: Nat -> A) {
+    given: Pi(|i: Nat| Pi(|h: HGEq| nth(g.eqs, i) == Some(h) -> den(h.lhs) == den(h.rhs))),
+    congr: Pi(|x: Nat| Pi(|y: Nat| Pi(|a: HGNode| Pi(|b: HGNode| node_at(g, x) == Some(a) -> node_at(g, y) == Some(b) -> both(same(a.kind, 1), same(b.kind, 1)) == True -> den(a.left) == den(b.left) -> den(a.right) == den(b.right) -> den(x) == den(y))))),
+    inject: Pi(|x: Nat| Pi(|y: Nat| Pi(|i: Nat| Pi(|q: Pair<Nat, Nat>| forest_projection(g, x, y, i) == Some(q) -> den(x) == den(y) -> den(q.fst) == den(q.snd))))),
+}
+theorem forest_choice<P>(k, a, b: Bool, l: a == True -> P, r: b == True -> P): choose(k, a, b) == True -> P {
+    match k {
+        True => l,
+        False => r,
+    }
+}
+theorem forest_given_sound<A>(g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den), e: ProofEdge, h: Option_is_some_and(nth(g.eqs, e.arg_a), forest_given(e)) == True): den(e.u) == den(e.v) {
+    let p := Option_is_some_and_sound(nth(g.eqs, e.arg_a), forest_given(e), h);
+    let d := p.witness;
+    forest_oriented_sound<A>(e, den, d.lhs, d.rhs, m.given(e.arg_a, d, p.proof.left), cc_both(same(e.arg_b, 0), forest_oriented(e, d.lhs, d.rhs), p.proof.right).snd)
+}
+theorem forest_apps_sound<A>(g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den), f: BacktrackUnionFind<ProofEdge>, ok: ForestSound<A>(f, den), e: ProofEdge, h: Option_is_some_and(node_at(g, e.arg_a), forest_check_apps(g, f.current.forest, e)) == True): den(e.u) == den(e.v) {
+    let u := f.current.forest;
+    let p := Option_is_some_and_sound(node_at(g, e.arg_a), forest_check_apps(g, u, e), h);
+    let a := p.witness;
+    let q := Option_is_some_and_sound(node_at(g, e.arg_b), forest_apps(u, e, a), p.proof.right);
+    let b := q.witness;
+    let k := both(same(a.kind, 1), same(b.kind, 1));
+    let l := uf_connected(u, a.left, b.left);
+    let r := uf_connected(u, a.right, b.right);
+    let t := cc_both(forest_oriented(e, e.arg_a, e.arg_b), both(k, both(l, r)), q.proof.right);
+    let args := cc_both(k, both(l, r), t.snd);
+    let eqs := cc_both(l, r, args.snd);
+    forest_oriented_sound<A>(e, den, e.arg_a, e.arg_b, m.congr(e.arg_a, e.arg_b, a, b, p.proof.left, q.proof.left, args.fst, ok(a.left, b.left, eqs.fst), ok(a.right, b.right, eqs.snd)), t.fst)
+}
+theorem forest_inject_sound<A>(g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den), f: BacktrackUnionFind<ProofEdge>, ok: ForestSound<A>(f, den), e: ProofEdge, h: both(same(e.kind, 3), forest_check_inject(g, f.current.forest, e)) == True): den(e.u) == den(e.v) {
+    let u := f.current.forest;
+    let p := engine_divmod(e.arg_b, 65536);
+    let w := Option_is_some_and_sound(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst), cc_both(same(e.kind, 3), forest_check_inject(g, u, e), h).snd);
+    let q := w.witness;
+    let t := cc_both(uf_connected(u, e.arg_a, p.fst), forest_oriented(e, q.fst, q.snd), w.proof.right);
+    forest_oriented_sound<A>(e, den, q.fst, q.snd, m.inject(e.arg_a, p.fst, p.snd, q, w.proof.left, ok(e.arg_a, p.fst, t.fst)), t.snd)
+}
+theorem forest_ready_sound<A>(g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den), f: BacktrackUnionFind<ProofEdge>, ok: ForestSound<A>(f, den), e: ProofEdge): forest_ready(g, f, e) == True -> den(e.u) == den(e.v) {
+    let u := f.current.forest;
+    let app := Option_is_some_and(node_at(g, e.arg_a), forest_check_apps(g, u, e));
+    let inj := both(same(e.kind, 3), forest_check_inject(g, u, e));
+    forest_choice<den(e.u) == den(e.v)>(same(e.kind, 1), Option_is_some_and(nth(g.eqs, e.arg_a), forest_given(e)), choose(same(e.kind, 2), app, inj), forest_given_sound<A>(g, den, m, e), forest_choice<den(e.u) == den(e.v)>(same(e.kind, 2), app, inj, forest_apps_sound<A>(g, den, m, f, ok, e), forest_inject_sound<A>(g, den, m, f, ok, e)))
+}
+
+// Isolate the two data-structure obligations from the graph proof.
+// Valid may include structural invariants in addition to semantic equality.
+struct ForestLaws<A>(join: ForestJoin, den: Nat -> A) {
+    valid: BacktrackUnionFind<ProofEdge> -> Sort,
+    initial: (n: Nat) -> valid(buf_new<ProofEdge>(n)),
+    respects: (f: BacktrackUnionFind<ProofEdge>) -> valid(f) -> ForestSound<A>(f, den),
+    link: (f: BacktrackUnionFind<ProofEdge>) -> (e: ProofEdge) -> valid(f) ->
+        den(e.u) == den(e.v) -> valid(join(f, e)),
+}
+fn ForestResult<T>(p: T -> Sort, out: Option<T>) -> Sort {
+    match out { None => Unit, Some(x) => p(x) }
+}
+theorem forest_guard<T>(p: T -> Sort, b: Bool, out: Option<T>, ok: ForestResult<T>(p, out)):
+    ForestResult<T>(p, match b { False => None, True => out }) {
+    match b { False => Triv, True => ok }
+}
+fn ForestPassSound<A>(join: ForestJoin, den: Nat -> A, laws: ForestLaws<A>(join, den), p: ForestPass) -> Sort {
+    laws.valid(p.index)
+}
+theorem forest_advance<A>(join: ForestJoin, den: Nat -> A, laws: ForestLaws<A>(join, den), e: ProofEdge, p: ForestPass,
+    test, ready: Bool, ok: laws.valid(p.index), hit: ready == True -> den(e.u) == den(e.v),
+    next: ForestPass -> Option<ForestPass>,
+    ih: (q: ForestPass) -> laws.valid(q.index) -> ForestResult<ForestPass>(ForestPassSound<A>(join, den, laws), next(q))):
+    ForestResult<ForestPass>(ForestPassSound<A>(join, den, laws), match test {
+        False => None, True => match ready {
+            True => next(MkForestPass(join(p.index, e), p.pending, True)),
+            False => next(MkForestPass(p.index, Cons(e, p.pending), p.progress)),
+        },
+    }) {
+    match test {
+        False => Triv,
+        True => match ready generalizing (hit) {
+            False => ih(MkForestPass(p.index, Cons(e, p.pending), p.progress), ok),
+            True => ih(MkForestPass(join(p.index, e), p.pending, True),
+                laws.link(p.index, e, ok, hit(Refl()))),
+        },
+    }
+}
+theorem forest_pass_sound<A>(join: ForestJoin, g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den), laws: ForestLaws<A>(join, den),
+    es: List<ProofEdge>): (p: ForestPass) -> laws.valid(p.index) ->
+    ForestResult<ForestPass>(ForestPassSound<A>(join, den, laws), forest_pass_with(join, g, es, p)) {
+    match es {
+        Nil => λ p ok => ok,
+        Cons(e, t) with (ih) => λ p ok => {
+            let u := p.index.current.forest;
+            let test := both(both(uf_inside(u, e.u), uf_inside(u, e.v)), neg(uf_connected(u, e.u, e.v)));
+            let ready := forest_ready(g, p.index, e);
+            forest_advance<A>(join, den, laws, e, p, test, ready, ok,
+                forest_ready_sound<A>(g, den, m, p.index, laws.respects(p.index, ok), e),
+                forest_pass_with(join, g, t), ih)
+        },
+    }
+}
+theorem forest_retry<A>(join: ForestJoin, g: CCGraph, den: Nat -> A, laws: ForestLaws<A>(join, den), k: Nat,
+    ih: (es: List<ProofEdge>) -> (f: BacktrackUnionFind<ProofEdge>) -> laws.valid(f) ->
+        ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, forest_schedule_with(join, k, g, es, f)),
+    out: Option<ForestPass>): ForestResult<ForestPass>(ForestPassSound<A>(join, den, laws), out) ->
+    ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, match out {
+        None => None, Some(p) => match p.progress { False => None, True => forest_schedule_with(join, k, g, p.pending, p.index) },
+    }) {
+    match out {
+        None => λ ok => Triv,
+        Some(p) => λ ok => forest_guard<BacktrackUnionFind<ProofEdge>>(laws.valid, p.progress,
+            forest_schedule_with(join, k, g, p.pending, p.index), ih(p.pending, p.index, ok)),
+    }
+}
+theorem forest_schedule_sound<A>(join: ForestJoin, g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den), laws: ForestLaws<A>(join, den),
+    fuel: Nat): (es: List<ProofEdge>) -> (f: BacktrackUnionFind<ProofEdge>) -> laws.valid(f) ->
+    ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, forest_schedule_with(join, fuel, g, es, f)) {
+    match fuel {
+        Zero => λ es => match es { Nil => λ f ok => ok, Cons(e, t) => λ f ok => Triv },
+        Succ(k) with (ih) => λ es => match es {
+            Nil => λ f ok => ok,
+            Cons(e, t) => λ f ok => {
+                let p := MkForestPass(f, Nil, False);
+                forest_retry<A>(join, g, den, laws, k, ih, forest_pass_with(join, g, Cons(e, t), p),
+                    forest_pass_sound<A>(join, g, den, m, laws, Cons(e, t), p, ok))
+            },
+        },
+    }
+}
+theorem forest_index_sound<A>(join: ForestJoin, g: CCGraph, den: Nat -> A, m: ForestModel<A>(g, den),
+    laws: ForestLaws<A>(join, den), words: List<Nat>):
+    ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, forest_index_with(join, g, words)) {
+    let es := parse_edges(words, Nil);
+    let f := buf_new<ProofEdge>(len(g.nodes));
+    forest_guard<BacktrackUnionFind<ProofEdge>>(laws.valid, same(mul(len(es), 6), len(words)),
+        forest_schedule_with(join, len(es), g, es, f),
+        forest_schedule_sound<A>(join, g, den, m, laws, len(es), es, f, laws.initial(len(g.nodes))))
+}

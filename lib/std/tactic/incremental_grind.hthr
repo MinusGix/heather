@@ -1,0 +1,80 @@
+import self::forest_cc;
+import std::data::incremental_cc;
+fn inc_cong(c: CCCong) -> ProofEdge {
+    MkProofEdge(c.a, c.b, 2, c.a, c.b, 0)
+}
+
+// Applications may refer only to previously interned children.
+fn inc_nodes(ns: List<HGNode>, u: IncrementalCC<ProofEdge>) -> Option<IncrementalCC<ProofEdge>> {
+    match ns generalizing (u) {
+        Nil => Some(u),
+        Cons(n, rest) with (ih) => match same(n.kind, 0) {
+            True => ih(cc_push_atom(u).fst),
+            False => match same(n.kind, 1) {
+                False => None,
+                True => match cc_push_app(u, n.left, n.right) {
+                    None => None,
+                    Some(p) => ih(p.fst),
+                },
+            },
+        },
+    }
+}
+fn inc_given(u: IncrementalCC<ProofEdge>, h: HGEq, i: Nat) -> Option<IncrementalCC<ProofEdge>> {
+    let f := u.forest.current.forest;
+    match both(uf_inside(f, h.lhs), uf_inside(f, h.rhs)) {
+        False => None,
+        True => Some(cc_union(u, h.lhs, h.rhs, MkProofEdge(h.lhs, h.rhs, 1, i, 0, 0))),
+    }
+}
+fn inc_facts(eqs: List<HGEq>, i: Nat, u: IncrementalCC<ProofEdge>) -> Option<IncrementalCC<ProofEdge>> {
+    match eqs generalizing (i, u) {
+        Nil => Some(cc_close(u, inc_cong)),
+        Cons(h, rest) with (ih) => match inc_given(u, h, i) {
+            None => None,
+            Some(v) => ih(Succ(i), v),
+        },
+    }
+}
+fn incremental(g: CCGraph) -> Option<IncrementalCC<ProofEdge>> {
+    match inc_nodes(g.nodes, cc_new<ProofEdge>(0)) {
+        None => None,
+        Some(u) => inc_facts(g.eqs, 0, u),
+    }
+}
+fn inc_violated(f: UnionFind, d: HGNeq) -> Bool {
+    uf_connected(f, d.lhs, d.rhs)
+}
+fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) -> Option<UfConflict<ProofEdge, HGNeq>> {
+    Option_map(find(neqs, inc_violated(f.current.forest)), |d: HGNeq| MkUfConflict(MkUfEdge(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil)))
+}
+
+// The caller supplies the handle of the temporary assumption. Keep the
+// existing proof indices stable when extending the snapshot for replay.
+fn inc_assume(g: CCGraph, u: IncrementalCC<ProofEdge>, e: HGEq) -> Option<Pair<CCGraph, IncrementalCC<ProofEdge>>> {
+    match inc_given(cc_checkpoint(u), e, len(g.eqs)) {
+        None => None,
+        Some(v) => Some(MkPair(MkCCGraph(g.nodes, g.snap_to_cc, append(g.eqs, Cons(e, Nil)), g.neqs, g.heads, g.apps, g.ctor_tys), cc_close(v, inc_cong))),
+    }
+}
+fn inc_refute(r: HGRefs, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, goal: HGExpr, step: ReplayStep) -> Option<HGExpr> {
+    match inc_clash(g.neqs, f) {
+        None => None,
+        Some(c) => match step(c.apart.a, c.apart.b) {
+            None => None,
+            Some(p) => Some(mk_hg_false_elim(r, goal, EngineApp(graphExpr(c.apart.reason.proof), p))),
+        },
+    }
+}
+fn inc_goal_with(r: HGRefs, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, goal: HGExpr, a, b: Nat, step: ReplayStep) -> Option<HGExpr> {
+    match step(a, b) {
+        Some(p) => Some(p),
+        None => inc_refute(r, g, f, goal, step),
+    }
+}
+fn incremental_cc(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, goal: HGExpr, a, b: Nat) -> Option<HGExpr> {
+    match incremental(g) {
+        None => None,
+        Some(u) => inc_goal_with(r, g, u.forest, goal, a, b, |x: Nat, y: Nat| forest_replay(h, r, s, g, u.forest, x, y, Succ(len(g.nodes)))),
+    }
+}
