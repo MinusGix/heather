@@ -59,7 +59,7 @@ constructors before the list laws import their prerequisites. The test
 checks the entire declaration set of `list_core` and excludes that header
 from the second pass. No declarations in `support` earn credit. The owned
 function `swiss_has` at 150 maps to `owned_swiss_has`. The public
-`SwissTable::has` at 1832 independently maps to `swiss_has`.
+`SwissTable::has` at 1832 independently maps to `SwissTable::has`.
 
 ## Representations and limits
 

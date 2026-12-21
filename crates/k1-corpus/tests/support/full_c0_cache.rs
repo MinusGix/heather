@@ -136,13 +136,13 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
     let edits = [
         (
             "k0_5_arena",
-            "FReload(S0,4) { Refl() }",
-            "FReload(S0,4) { sym<FCmd>(Refl()) }",
+            "FReload(S0, 4) { Refl() }",
+            "FReload(S0, 4) { sym<FCmd>(Refl()) }",
         ),
         (
             "k0_5_check",
-            "FReload(S0,3) { Refl() }",
-            "FReload(S0,3) { sym<FCmd>(Refl()) }",
+            "FReload(S0, 3) { Refl() }",
+            "FReload(S0, 3) { sym<FCmd>(Refl()) }",
         ),
         (
             "k0_5_whnf",
@@ -156,13 +156,13 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
         ),
         (
             "k0_5_dag",
-            ")+5 = ring();",
-            ")+5 { let h: (x+5)+10 == (((x+5)+2)+3)+5 = ring(); sym<Nat>(sym<Nat>(h)) }",
+            ") + 5 = ring();",
+            ") + 5 { let h: (x + 5) + 10 == (((x + 5) + 2) + 3) + 5 = ring(); sym<Nat>(sym<Nat>(h)) }",
         ),
         (
             "k0_5_conv_sound",
-            "subBottom(b,d,h)",
-            "below(b,d,d,subBottom(b,d,h),sameLe(d))",
+            "subBottom(b, d, h)",
+            "below(b, d, d, subBottom(b, d, h), sameLe(d))",
         ),
         (
             "k0_5_check_sound",
@@ -171,50 +171,50 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
         ),
         (
             "k0_weaken",
-            "under(|z: K0Expr| k0_lift(z,1,cut),eq)",
-            "under(|z: K0Expr| k0_lift(z,1,cut),flip(flip(eq)))",
+            "under(|z: K0Expr| k0_lift(z, 1, cut), eq)",
+            "under(|z: K0Expr| k0_lift(z, 1, cut), flip(flip(eq)))",
         ),
         (
             "k0_substitution",
             "Zero => sameLe(extra)",
-            "Zero => below(extra,extra,extra,sameLe(extra),sameLe(extra))",
+            "Zero => below(extra, extra, extra, sameLe(extra), sameLe(extra))",
         ),
         (
             "k0_subst_cong",
-            "boundR(maxN(a,b), c) }",
-            "below(c,k0_v_max3(a,b,c),k0_v_max3(a,b,c),boundR(maxN(a,b),c),sameLe(k0_v_max3(a,b,c))) }",
+            "boundR(maxN(a, b), c) }",
+            "below(c, k0_v_max3(a, b, c), k0_v_max3(a, b, c), boundR(maxN(a, b), c), sameLe(k0_v_max3(a, b, c))) }",
         ),
         (
             "k0_inversion",
             "h.witness, e, ty, h.proof)",
-            "h.witness, e, ty, k0_valid_mono(env,h.witness,h.witness,sameLe(h.witness),ctx,JHasType(e,ty),h.proof))",
+            "h.witness, e, ty, k0_valid_mono(env, h.witness, h.witness, sameLe(h.witness), ctx, JHasType(e, ty), h.proof))",
         ),
         (
             "k0_fund_main",
             "boundL(hwf.witness, hok.witness)",
-            "below(hwf.witness,n,n,boundL(hwf.witness,hok.witness),sameLe(n))",
+            "below(hwf.witness, n, n, boundL(hwf.witness, hok.witness), sameLe(n))",
         ),
-        ("k0_uniqueness", "hIs,eq)", "hIs,flip(flip(eq)))"),
-        ("entry", "    k0_spec_arena_decode_id_nat", "    Refl()"),
+        ("k0_uniqueness", "hIs, eq)", "hIs, flip(flip(eq)))"),
+        ("entry", "k0_spec_arena_decode_id_nat", "Refl()"),
         (
             "k0_scope",
-            "onlyZero(k0_loose_bvars(e),k0_has_type_loose_bvars(env,Nil,e,t,h))",
-            "onlyZero(k0_loose_bvars(e),below(k0_loose_bvars(e),0,0,k0_has_type_loose_bvars(env,Nil,e,t,h),sameLe(0)))",
+            "onlyZero(k0_loose_bvars(e), k0_has_type_loose_bvars(env, Nil, e, t, h))",
+            "onlyZero(k0_loose_bvars(e), below(k0_loose_bvars(e), 0, 0, k0_has_type_loose_bvars(env, Nil, e, t, h), sameLe(0)))",
         ),
         (
             "rules",
-            "k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) { Refl() }",
-            "k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) { let p: K0Nat == K0Nat = Refl(); cong_fn<K0Expr,Option<K0Expr>>(|x: K0Expr| Some(K0Lam(x,K0Var(0))),p) }",
+            "k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { Refl() }",
+            "k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { let p: K0Nat == K0Nat = Refl(); cong_fn<K0Expr, Option<K0Expr>>(|x: K0Expr| Some(K0Lam(x, K0Var(0))), p) }",
         ),
         (
             "environment",
             "sameLe(len(env))",
-            "below(len(env),len(env),len(env),sameLe(len(env)),sameLe(len(env)))",
+            "below(len(env), len(env), len(env), sameLe(len(env)), sameLe(len(env)))",
         ),
         (
             "spines",
-            "k0_sa_cancel(e,v,0)",
-            "flip(flip(k0_sa_cancel(e,v,0)))",
+            "k0_sa_cancel(e, v, 0)",
+            "flip(flip(k0_sa_cancel(e, v, 0)))",
         ),
         (
             "k0_lift",
@@ -228,24 +228,24 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
         ),
         (
             "k0_spec",
-            "below(a,maxN(a,b),d,boundL(a,b),h)",
-            "below(a,d,d,below(a,maxN(a,b),d,boundL(a,b),h),sameLe(d))",
+            "below(a, maxN(a, b), d, boundL(a, b), h)",
+            "below(a, d, d, below(a, maxN(a, b), d, boundL(a, b), h), sameLe(d))",
         ),
         (
             "k0_batch",
             "cong_fn<K0Expr, K0Expr>(k, h)",
-            "sym<K0Expr>(sym<K0Expr>(cong_fn<K0Expr, K0Expr>(k,h)))",
+            "sym<K0Expr>(sym<K0Expr>(cong_fn<K0Expr, K0Expr>(k, h)))",
         ),
         (
             "k0_exec",
             "MkK0Reduces(1, RedRefl(Refl()))",
-            "let h:e == e = Refl(); MkK0Reduces(1, RedRefl(flip(h)))",
+            "let h: e == e = Refl(); MkK0Reduces(1, RedRefl(flip(h)))",
         ),
-        ("judgments", "MkDerivation(1,cw)", "MkDerivation(1+0,cw)"),
+        ("judgments", "MkDerivation(1, cw)", "MkDerivation(1 + 0, cw)"),
         (
             "k0_primitive_levels",
             "let bound = sameLe(l);",
-            "let bound = below(l,l,l,sameLe(l),sameLe(l));",
+            "let bound = below(l, l, l, sameLe(l), sameLe(l));",
         ),
     ];
     assert_eq!(edits.len(), count as usize);

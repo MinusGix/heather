@@ -2,276 +2,197 @@ import self::difference;
 
 // Coefficients are derivatives at zero, so differentiation is a shift.
 // Equality is pointwise in the coefficient relation.
-struct Hurwitz<A> { coeff: Nat -> A }
-
-fn HurwitzSame<A>(rel: A -> A -> Sort, f, g: Hurwitz<A>) -> Sort {
-    (n: Nat) -> rel(f.coeff(n), g.coeff(n))
+struct Hurwitz<A> {
+    coeff: Nat → A
 }
 
-theorem hurwitz_same_refl<A>(rel: A -> A -> Sort, e: Equiv<A>(rel), f: Hurwitz<A>): HurwitzSame(rel, f, f) {
-    |n: Nat| e.selfRel(f.coeff(n))
-}
-theorem hurwitz_same_sym<A>(rel: A -> A -> Sort, e: Equiv<A>(rel), f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g)):
-    HurwitzSame(rel, g, f) { |n: Nat| e.swap(f.coeff(n), g.coeff(n), h(n)) }
-theorem hurwitz_same_trans<A>(rel: A -> A -> Sort, e: Equiv<A>(rel), f, g, k: Hurwitz<A>,
-    a: HurwitzSame(rel, f, g), b: HurwitzSame(rel, g, k)): HurwitzSame(rel, f, k) {
-    |n: Nat| e.join(f.coeff(n), g.coeff(n), k.coeff(n), a(n), b(n))
+fn HurwitzSame<A>(rel: A → A → Sort, f, g: Hurwitz<A>) → Sort { (n: Nat) → rel(f.coeff(n), g.coeff(n)) }
+
+theorem hurwitz_same_refl<A>(rel: A → A → Sort, e: Equiv<A>(rel), f: Hurwitz<A>): HurwitzSame(rel, f, f) { |n: Nat| e.selfRel(f.coeff(n)) }
+
+theorem hurwitz_same_sym<A>(rel: A → A → Sort, e: Equiv<A>(rel), f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g)): HurwitzSame(rel, g, f) { |n: Nat| e.swap(f.coeff(n), g.coeff(n), h(n)) }
+
+theorem hurwitz_same_trans<A>(rel: A → A → Sort, e: Equiv<A>(rel), f, g, k: Hurwitz<A>, a: HurwitzSame(rel, f, g), b: HurwitzSame(rel, g, k)): HurwitzSame(rel, f, k) { |n: Nat| e.join(f.coeff(n), g.coeff(n), k.coeff(n), a(n), b(n)) }
+
+fn hurwitz_d<A>(f: Hurwitz<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| f.coeff(Succ(n))) }
+
+fn hurwitz_cons<A>(c: A, f: Hurwitz<A>) → Hurwitz<A> {
+    MkHurwitz(|n: Nat| match n {
+        Zero => c,
+        Succ(k) => f.coeff(k)
+    })
 }
 
-fn hurwitz_d<A>(f: Hurwitz<A>) -> Hurwitz<A> { MkHurwitz(|n: Nat| f.coeff(Succ(n))) }
-fn hurwitz_cons<A>(c: A, f: Hurwitz<A>) -> Hurwitz<A> {
-    MkHurwitz(|n: Nat| match n { Zero => c, Succ(k) => f.coeff(k) })
-}
-fn hurwitz_zero<A>(r: RingOps<A>) -> Hurwitz<A> { MkHurwitz(|n: Nat| r.zero) }
-fn hurwitz_constant<A>(r: RingOps<A>, c: A) -> Hurwitz<A> { hurwitz_cons(c, hurwitz_zero(r)) }
-fn hurwitz_one<A>(r: RingOps<A>) -> Hurwitz<A> { hurwitz_constant(r, r.one) }
-fn hurwitz_add<A>(r: RingOps<A>, f, g: Hurwitz<A>) -> Hurwitz<A> {
-    MkHurwitz(|n: Nat| r.add(f.coeff(n), g.coeff(n)))
-}
-fn hurwitz_neg<A>(r: RingOps<A>, f: Hurwitz<A>) -> Hurwitz<A> { MkHurwitz(|n: Nat| r.inv(f.coeff(n))) }
-fn hurwitz_scale<A>(r: RingOps<A>, c: A, f: Hurwitz<A>) -> Hurwitz<A> {
-    MkHurwitz(|n: Nat| r.mul(c, f.coeff(n)))
-}
-fn hurwitz_term<A>(r: RingOps<A>, f, g: Hurwitz<A>, n, i: Nat) -> A {
-    r.mul(semiringOfNat(r, nat_choose(n, i)), r.mul(f.coeff(i), g.coeff(sub(n, i))))
-}
-fn hurwitz_mul<A>(r: RingOps<A>, f, g: Hurwitz<A>) -> Hurwitz<A> {
-    MkHurwitz(|n: Nat| rangeSum(r, Succ(n), hurwitz_term(r, f, g, n)))
-}
+fn hurwitz_zero<A>(r: RingOps<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| r.zero) }
 
-theorem hurwitz_d_cons<A>(rel: A -> A -> Sort, e: Equiv<A>(rel), c: A, f: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_d(hurwitz_cons(c, f)), f) { hurwitz_same_refl(rel, e, f) }
+fn hurwitz_constant<A>(r: RingOps<A>, c: A) → Hurwitz<A> { hurwitz_cons(c, hurwitz_zero(r)) }
 
-theorem hurwitz_cons_d<A>(rel: A -> A -> Sort, e: Equiv<A>(rel), f: Hurwitz<A>, n: Nat):
-    rel(hurwitz_cons(f.coeff(0), hurwitz_d(f)).coeff(n), f.coeff(n)) {
-    match n { Zero => e.selfRel(f.coeff(0)), Succ(k) => e.selfRel(f.coeff(Succ(k))) }
+fn hurwitz_one<A>(r: RingOps<A>) → Hurwitz<A> { hurwitz_constant(r, r.one) }
+
+fn hurwitz_add<A>(r: RingOps<A>, f, g: Hurwitz<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| r.add(f.coeff(n), g.coeff(n))) }
+
+fn hurwitz_neg<A>(r: RingOps<A>, f: Hurwitz<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| r.inv(f.coeff(n))) }
+
+fn hurwitz_scale<A>(r: RingOps<A>, c: A, f: Hurwitz<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| r.mul(c, f.coeff(n))) }
+
+fn hurwitz_term<A>(r: RingOps<A>, f, g: Hurwitz<A>, n, i: Nat) → A { r.mul(semiringOfNat(r, nat_choose(n, i)), r.mul(f.coeff(i), g.coeff(sub(n, i)))) }
+
+fn hurwitz_mul<A>(r: RingOps<A>, f, g: Hurwitz<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| rangeSum(r, Succ(n), hurwitz_term(r, f, g, n))) }
+
+theorem hurwitz_d_cons<A>(rel: A → A → Sort, e: Equiv<A>(rel), c: A, f: Hurwitz<A>): HurwitzSame(rel, hurwitz_d(hurwitz_cons(c, f)), f) { hurwitz_same_refl(rel, e, f) }
+
+theorem hurwitz_cons_d<A>(rel: A → A → Sort, e: Equiv<A>(rel), f: Hurwitz<A>, n: Nat): rel(hurwitz_cons(f.coeff(0), hurwitz_d(f)).coeff(n), f.coeff(n)) {
+    match n {
+        Zero => e.selfRel(f.coeff(0)),
+        Succ(k) => e.selfRel(f.coeff(Succ(k)))
+    }
 }
 
 // Advance both observations together. The invariant can quantify over any pair.
-theorem hurwitz_coind<A>(rel: A -> A -> Sort, R: Hurwitz<A> -> Hurwitz<A> -> Sort,
-    head: (f, g: Hurwitz<A>) -> R(f, g) -> rel(f.coeff(0), g.coeff(0)),
-    step: (f, g: Hurwitz<A>) -> R(f, g) -> R(hurwitz_d(f), hurwitz_d(g)),
-    n: Nat): (f, g: Hurwitz<A>) -> R(f, g) -> rel(f.coeff(n), g.coeff(n)) {
+theorem hurwitz_coind<A>(rel: A → A → Sort, R: Hurwitz<A> → Hurwitz<A> → Sort, head: (f, g: Hurwitz<A>) → R(f, g) → rel(f.coeff(0), g.coeff(0)), step: (f, g: Hurwitz<A>) → R(f, g) → R(hurwitz_d(f), hurwitz_d(g)), n: Nat): (f, g: Hurwitz<A>) → R(f, g) → rel(f.coeff(n), g.coeff(n)) {
     match n {
         Zero => head,
         Succ(k) with (ih) => |f, g: Hurwitz<A>, p: R(f, g)| ih(hurwitz_d(f), hurwitz_d(g), step(f, g, p)),
     }
 }
 
-theorem hurwitz_ext<A>(rel: A -> A -> Sort, f, g: Hurwitz<A>, h: rel(f.coeff(0), g.coeff(0)),
-    hd: HurwitzSame(rel, hurwitz_d(f), hurwitz_d(g)), n: Nat): rel(f.coeff(n), g.coeff(n)) {
-    match n { Zero => h, Succ(k) => hd(k) }
-}
-theorem hurwitz_constant_of_d<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>,
-    hd: HurwitzSame(rel, hurwitz_d(f), hurwitz_zero(r))):
-    HurwitzSame(rel, f, hurwitz_constant(r, f.coeff(0))) {
-    hurwitz_ext(rel, f, hurwitz_constant(r, f.coeff(0)), l.eqv.selfRel(f.coeff(0)), hd)
+theorem hurwitz_ext<A>(rel: A → A → Sort, f, g: Hurwitz<A>, h: rel(f.coeff(0), g.coeff(0)), hd: HurwitzSame(rel, hurwitz_d(f), hurwitz_d(g)), n: Nat): rel(f.coeff(n), g.coeff(n)) {
+    match n {
+        Zero => h,
+        Succ(k) => hd(k)
+    }
 }
 
-theorem hurwitz_linear_unique_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), c: A, f, g: Hurwitz<A>,
-    hf: HurwitzSame(rel, hurwitz_d(f), hurwitz_scale(r, c, f)),
-    hg: HurwitzSame(rel, hurwitz_d(g), hurwitz_scale(r, c, g)),
-    h: rel(f.coeff(0), g.coeff(0)), n: Nat): rel(f.coeff(n), g.coeff(n)) {
+theorem hurwitz_constant_of_d<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>, hd: HurwitzSame(rel, hurwitz_d(f), hurwitz_zero(r))): HurwitzSame(rel, f, hurwitz_constant(r, f.coeff(0))) { hurwitz_ext(rel, f, hurwitz_constant(r, f.coeff(0)), l.eqv.selfRel(f.coeff(0)), hd) }
+
+theorem hurwitz_linear_unique_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c: A, f, g: Hurwitz<A>, hf: HurwitzSame(rel, hurwitz_d(f), hurwitz_scale(r, c, f)), hg: HurwitzSame(rel, hurwitz_d(g), hurwitz_scale(r, c, g)), h: rel(f.coeff(0), g.coeff(0)), n: Nat): rel(f.coeff(n), g.coeff(n)) {
     match n {
         Zero => h,
         Succ(k) with (ih) => {
             let x = r.mul(c, f.coeff(k));
             let y = r.mul(c, g.coeff(k));
             let z = g.coeff(Succ(k));
-            l.eqv.join(f.coeff(Succ(k)), x, z, hf(k),
-                l.eqv.join(x, y, z, l.product.respect(c, c, f.coeff(k), g.coeff(k), l.eqv.selfRel(c), ih),
-                    l.eqv.swap(z, y, hg(k))))
+            l.eqv.join(f.coeff(Succ(k)), x, z, hf(k), l.eqv.join(x, y, z, l.product.respect(c, c, f.coeff(k), g.coeff(k), l.eqv.selfRel(c), ih), l.eqv.swap(z, y, hg(k))))
         },
     }
 }
 
-theorem hurwitz_linear_unique<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), c: A, f, g: Hurwitz<A>,
-    hf: HurwitzSame(rel, hurwitz_d(f), hurwitz_scale(r, c, f)),
-    hg: HurwitzSame(rel, hurwitz_d(g), hurwitz_scale(r, c, g)),
-    h: rel(f.coeff(0), g.coeff(0))): HurwitzSame(rel, f, g) {
-    hurwitz_linear_unique_at(r, rel, l, c, f, g, hf, hg, h)
-}
+theorem hurwitz_linear_unique<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c: A, f, g: Hurwitz<A>, hf: HurwitzSame(rel, hurwitz_d(f), hurwitz_scale(r, c, f)), hg: HurwitzSame(rel, hurwitz_d(g), hurwitz_scale(r, c, g)), h: rel(f.coeff(0), g.coeff(0))): HurwitzSame(rel, f, g) { hurwitz_linear_unique_at(r, rel, l, c, f, g, hf, hg, h) }
 
-theorem hurwitz_mul_head<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>):
-    rel(hurwitz_mul(r, f, g).coeff(0), r.mul(f.coeff(0), g.coeff(0))) {
+theorem hurwitz_mul_head<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): rel(hurwitz_mul(r, f, g).coeff(0), r.mul(f.coeff(0), g.coeff(0))) {
     let x = r.mul(f.coeff(0), g.coeff(0));
     let y = hurwitz_term(r, f, g, 0, 0);
     l.eqv.join(r.add(r.zero, y), y, x, l.sum.leftUnit(y), of_nat_one_mul(r, rel, semiringOfLaws(r, rel, l), x))
 }
 
-theorem hurwitz_add_assoc<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_add(r, hurwitz_add(r, f, g), k), hurwitz_add(r, f, hurwitz_add(r, g, k))) {
-    |n: Nat| l.sum.assoc(f.coeff(n), g.coeff(n), k.coeff(n))
-}
-theorem hurwitz_add_comm<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_add(r, f, g), hurwitz_add(r, g, f)) {
-    |n: Nat| l.sum.comm(f.coeff(n), g.coeff(n))
-}
-theorem hurwitz_zero_add<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_add(r, hurwitz_zero(r), f), f) {
-    |n: Nat| l.sum.leftUnit(f.coeff(n))
-}
-theorem hurwitz_add_zero<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_add(r, f, hurwitz_zero(r)), f) {
-    |n: Nat| l.sum.rightUnit(f.coeff(n))
-}
-theorem hurwitz_add_neg<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_add(r, f, hurwitz_neg(r, f)), hurwitz_zero(r)) {
-    |n: Nat| l.invRight(f.coeff(n))
-}
-theorem hurwitz_neg_add<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_add(r, hurwitz_neg(r, f), f), hurwitz_zero(r)) {
-    |n: Nat| l.eqv.join(r.add(r.inv(f.coeff(n)), f.coeff(n)), r.add(f.coeff(n), r.inv(f.coeff(n))), r.zero, l.sum.comm(r.inv(f.coeff(n)), f.coeff(n)), l.invRight(f.coeff(n)))
+theorem hurwitz_add_assoc<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>): HurwitzSame(rel, hurwitz_add(r, hurwitz_add(r, f, g), k), hurwitz_add(r, f, hurwitz_add(r, g, k))) { |n: Nat| l.sum.assoc(f.coeff(n), g.coeff(n), k.coeff(n)) }
+
+theorem hurwitz_add_comm<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): HurwitzSame(rel, hurwitz_add(r, f, g), hurwitz_add(r, g, f)) { |n: Nat| l.sum.comm(f.coeff(n), g.coeff(n)) }
+
+theorem hurwitz_zero_add<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_add(r, hurwitz_zero(r), f), f) { |n: Nat| l.sum.leftUnit(f.coeff(n)) }
+
+theorem hurwitz_add_zero<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_add(r, f, hurwitz_zero(r)), f) { |n: Nat| l.sum.rightUnit(f.coeff(n)) }
+
+theorem hurwitz_add_neg<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_add(r, f, hurwitz_neg(r, f)), hurwitz_zero(r)) { |n: Nat| l.invRight(f.coeff(n)) }
+
+theorem hurwitz_neg_add<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_add(r, hurwitz_neg(r, f), f), hurwitz_zero(r)) { |n: Nat| l.eqv.join(r.add(r.inv(f.coeff(n)), f.coeff(n)), r.add(f.coeff(n), r.inv(f.coeff(n))), r.zero, l.sum.comm(r.inv(f.coeff(n)), f.coeff(n)), l.invRight(f.coeff(n))) }
+
+theorem hurwitz_neg_respects<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g)): HurwitzSame(rel, hurwitz_neg(r, f), hurwitz_neg(r, g)) { |n: Nat| invRespect(r, rel, l, f.coeff(n), g.coeff(n), h(n)) }
+
+fn HurwitzSameUpTo<A>(rel: A → A → Sort, k: Nat, f, g: Hurwitz<A>) → Sort { (n: Nat) → n <= k → rel(f.coeff(n), g.coeff(n)) }
+
+theorem hurwitz_up_to_of_same<A>(rel: A → A → Sort, k: Nat, f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g)): HurwitzSameUpTo(rel, k, f, g) { |n: Nat, p: n <= k| h(n) }
+
+theorem hurwitz_add_up_to<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), k: Nat, f, u, g, v: Hurwitz<A>, hf: HurwitzSameUpTo(rel, k, f, u), hg: HurwitzSameUpTo(rel, k, g, v)): HurwitzSameUpTo(rel, k, hurwitz_add(r, f, g), hurwitz_add(r, u, v)) { |n: Nat, p: n <= k| l.sum.respect(f.coeff(n), u.coeff(n), g.coeff(n), v.coeff(n), hf(n, p), hg(n, p)) }
+
+theorem hurwitz_add_respects<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, u, g, v: Hurwitz<A>, hf: HurwitzSame(rel, f, u), hg: HurwitzSame(rel, g, v)): HurwitzSame(rel, hurwitz_add(r, f, g), hurwitz_add(r, u, v)) { |n: Nat| hurwitz_add_up_to(r, rel, l, n, f, u, g, v, hurwitz_up_to_of_same(rel, n, f, u, hf), hurwitz_up_to_of_same(rel, n, g, v, hg), n, le_refl(n)) }
+
+theorem hurwitz_mul_up_to<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), k: Nat, f, u, g, v: Hurwitz<A>, hf: HurwitzSameUpTo(rel, k, f, u), hg: HurwitzSameUpTo(rel, k, g, v)): HurwitzSameUpTo(rel, k, hurwitz_mul(r, f, g), hurwitz_mul(r, u, v)) {
+    |n: Nat, p: n <= k| range_cong(rel, r.add, sumMonoid(r, rel, semiringOfLaws(r, rel, l)), Succ(n), hurwitz_term(r, f, g, n), hurwitz_term(r, u, v, n), |i: Nat, q: i < Succ(n)| {
+        let c = semiringOfNat(r, nat_choose(n, i));
+        let j = sub(n, i);
+        l.product.respect(c, c, r.mul(f.coeff(i), g.coeff(j)), r.mul(u.coeff(i), v.coeff(j)), l.eqv.selfRel(c), l.product.respect(f.coeff(i), u.coeff(i), g.coeff(j), v.coeff(j), hf(i, le_trans(i, n, k, nat_lower_le(i, n, q), p)), hg(j, le_trans(j, n, k, sub_le(n, i), p))))
+    })
 }
 
-theorem hurwitz_neg_respects<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g)):
-    HurwitzSame(rel, hurwitz_neg(r, f), hurwitz_neg(r, g)) {
-    |n: Nat| invRespect(r, rel, l, f.coeff(n), g.coeff(n), h(n))
+theorem hurwitz_mul_respects_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, u, g, v: Hurwitz<A>, hf: HurwitzSame(rel, f, u), hg: HurwitzSame(rel, g, v), n: Nat): rel(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, u, v).coeff(n)) { hurwitz_mul_up_to(r, rel, l, n, f, u, g, v, hurwitz_up_to_of_same(rel, n, f, u, hf), hurwitz_up_to_of_same(rel, n, g, v, hg), n, le_refl(n)) }
+
+theorem hurwitz_mul_respects<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, u, g, v: Hurwitz<A>, hf: HurwitzSame(rel, f, u), hg: HurwitzSame(rel, g, v)): HurwitzSame(rel, hurwitz_mul(r, f, g), hurwitz_mul(r, u, v)) { hurwitz_mul_respects_at(r, rel, l, f, u, g, v, hf, hg) }
+
+fn hurwitz_exp<A>(r: RingOps<A>, a: A) → Hurwitz<A> { MkHurwitz(|n: Nat| rangeFold(r.mul, r.one, n, |k: Nat| a)) }
+
+theorem hurwitz_d_exp<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a: A): HurwitzSame(rel, hurwitz_d(hurwitz_exp(r, a)), hurwitz_scale(r, a, hurwitz_exp(r, a))) { |n: Nat| l.product.comm(hurwitz_exp(r, a).coeff(n), a) }
+
+fn sin_cos_at<A>(r: RingOps<A>, n: Nat) → Pair<A, A> {
+    match n {
+        Zero => MkPair(r.zero, r.one),
+        Succ(k) with (ih) => MkPair(ih.snd, r.inv(ih.fst))
+    }
 }
 
-fn HurwitzSameUpTo<A>(rel: A -> A -> Sort, k: Nat, f, g: Hurwitz<A>) -> Sort {
-    (n: Nat) -> n <= k -> rel(f.coeff(n), g.coeff(n))
-}
-theorem hurwitz_up_to_of_same<A>(rel: A -> A -> Sort, k: Nat, f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g)):
-    HurwitzSameUpTo(rel, k, f, g) { |n: Nat, p: n <= k| h(n) }
+fn hurwitz_sin<A>(r: RingOps<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| sin_cos_at(r, n).fst) }
 
-theorem hurwitz_add_up_to<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), k: Nat, f, u, g, v: Hurwitz<A>,
-    hf: HurwitzSameUpTo(rel, k, f, u), hg: HurwitzSameUpTo(rel, k, g, v)):
-    HurwitzSameUpTo(rel, k, hurwitz_add(r, f, g), hurwitz_add(r, u, v)) {
-    |n: Nat, p: n <= k| l.sum.respect(f.coeff(n), u.coeff(n), g.coeff(n), v.coeff(n), hf(n, p), hg(n, p))
-}
-theorem hurwitz_add_respects<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, u, g, v: Hurwitz<A>,
-    hf: HurwitzSame(rel, f, u), hg: HurwitzSame(rel, g, v)):
-    HurwitzSame(rel, hurwitz_add(r, f, g), hurwitz_add(r, u, v)) {
-    |n: Nat| hurwitz_add_up_to(r, rel, l, n, f, u, g, v,
-        hurwitz_up_to_of_same(rel, n, f, u, hf), hurwitz_up_to_of_same(rel, n, g, v, hg), n, le_refl(n))
-}
+fn hurwitz_cos<A>(r: RingOps<A>) → Hurwitz<A> { MkHurwitz(|n: Nat| sin_cos_at(r, n).snd) }
 
-theorem hurwitz_mul_up_to<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), k: Nat, f, u, g, v: Hurwitz<A>,
-    hf: HurwitzSameUpTo(rel, k, f, u), hg: HurwitzSameUpTo(rel, k, g, v)):
-    HurwitzSameUpTo(rel, k, hurwitz_mul(r, f, g), hurwitz_mul(r, u, v)) {
-    |n: Nat, p: n <= k| range_cong(rel, r.add, sumMonoid(r, rel, semiringOfLaws(r, rel, l)),
-        Succ(n), hurwitz_term(r, f, g, n), hurwitz_term(r, u, v, n), |i: Nat, q: i < Succ(n)| {
-            let c = semiringOfNat(r, nat_choose(n, i));
-            let j = sub(n, i);
-            l.product.respect(c, c, r.mul(f.coeff(i), g.coeff(j)), r.mul(u.coeff(i), v.coeff(j)), l.eqv.selfRel(c),
-                l.product.respect(f.coeff(i), u.coeff(i), g.coeff(j), v.coeff(j),
-                    hf(i, le_trans(i, n, k, nat_lower_le(i, n, q), p)), hg(j, le_trans(j, n, k, sub_le(n, i), p))))
-        })
-}
-theorem hurwitz_mul_respects_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, u, g, v: Hurwitz<A>,
-    hf: HurwitzSame(rel, f, u), hg: HurwitzSame(rel, g, v), n: Nat):
-    rel(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, u, v).coeff(n)) {
-    hurwitz_mul_up_to(r, rel, l, n, f, u, g, v,
-        hurwitz_up_to_of_same(rel, n, f, u, hf), hurwitz_up_to_of_same(rel, n, g, v, hg), n, le_refl(n))
-}
+theorem hurwitz_d_sin<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel)): HurwitzSame(rel, hurwitz_d(hurwitz_sin(r)), hurwitz_cos(r)) { hurwitz_same_refl(rel, l.eqv, hurwitz_cos(r)) }
 
-theorem hurwitz_mul_respects<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, u, g, v: Hurwitz<A>,
-    hf: HurwitzSame(rel, f, u), hg: HurwitzSame(rel, g, v)):
-    HurwitzSame(rel, hurwitz_mul(r, f, g), hurwitz_mul(r, u, v)) {
-    hurwitz_mul_respects_at(r, rel, l, f, u, g, v, hf, hg)
-}
+theorem hurwitz_d_cos<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel)): HurwitzSame(rel, hurwitz_d(hurwitz_cos(r)), hurwitz_neg(r, hurwitz_sin(r))) { hurwitz_same_refl(rel, l.eqv, hurwitz_neg(r, hurwitz_sin(r))) }
 
-fn hurwitz_exp<A>(r: RingOps<A>, a: A) -> Hurwitz<A> {
-    MkHurwitz(|n: Nat| rangeFold(r.mul, r.one, n, |k: Nat| a))
-}
-theorem hurwitz_d_exp<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), a: A):
-    HurwitzSame(rel, hurwitz_d(hurwitz_exp(r, a)), hurwitz_scale(r, a, hurwitz_exp(r, a))) {
-    |n: Nat| l.product.comm(hurwitz_exp(r, a).coeff(n), a)
-}
+theorem hurwitz_shift_index(n, i, a, b: Nat, h: i + a == n, p: i + b == Succ(n)): b == Succ(a) { by omega }
 
-fn sin_cos_at<A>(r: RingOps<A>, n: Nat) -> Pair<A, A> {
-    match n { Zero => MkPair(r.zero, r.one), Succ(k) with (ih) => MkPair(ih.snd, r.inv(ih.fst)) }
-}
-fn hurwitz_sin<A>(r: RingOps<A>) -> Hurwitz<A> { MkHurwitz(|n: Nat| sin_cos_at(r, n).fst) }
-fn hurwitz_cos<A>(r: RingOps<A>) -> Hurwitz<A> { MkHurwitz(|n: Nat| sin_cos_at(r, n).snd) }
-theorem hurwitz_d_sin<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel)): HurwitzSame(rel, hurwitz_d(hurwitz_sin(r)), hurwitz_cos(r)) {
-    hurwitz_same_refl(rel, l.eqv, hurwitz_cos(r))
-}
-theorem hurwitz_d_cos<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel)):
-    HurwitzSame(rel, hurwitz_d(hurwitz_cos(r)), hurwitz_neg(r, hurwitz_sin(r))) {
-    hurwitz_same_refl(rel, l.eqv, hurwitz_neg(r, hurwitz_sin(r)))
-}
-
-theorem hurwitz_shift_index(n, i, a, b: Nat, h: i + a == n, p: i + b == Succ(n)):
-    b == Succ(a) { by omega }
-
-theorem hurwitz_leibniz_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>, n: Nat):
-    rel(hurwitz_mul(r, f, g).coeff(Succ(n)),
-        r.add(hurwitz_mul(r, hurwitz_d(f), g).coeff(n), hurwitz_mul(r, f, hurwitz_d(g)).coeff(n))) {
+theorem hurwitz_leibniz_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>, n: Nat): rel(hurwitz_mul(r, f, g).coeff(Succ(n)), r.add(hurwitz_mul(r, hurwitz_d(f), g).coeff(n), hurwitz_mul(r, f, hurwitz_d(g)).coeff(n))) {
     let h = |i: Nat| r.mul(f.coeff(i), g.coeff(sub(Succ(n), i)));
     let s = semiringOfLaws(r, rel, l);
     let x = hurwitz_mul(r, hurwitz_d(f), g).coeff(n);
     let y = rangeSum(r, Succ(n), binomialTerm(r, n, h));
     let z = hurwitz_mul(r, f, hurwitz_d(g)).coeff(n);
-    let q = range_cong(rel, r.add, sumMonoid(r, rel, s), Succ(n), binomialTerm(r, n, h),
-        hurwitz_term(r, f, hurwitz_d(g), n), |i: Nat, p: i < Succ(n)| {
-            let a = sub(n, i);
-            let b = sub(Succ(n), i);
-            let t = |j: Nat| r.mul(semiringOfNat(r, nat_choose(n, i)), r.mul(f.coeff(i), g.coeff(j)));
-            let u = nat_lower_le(i, n, p);
-            J(|j: Nat, e: b == j| rel(t(b), t(j)), l.eqv.selfRel(t(b)),
-                hurwitz_shift_index(n, i, a, b, le_add(i, n, u), le_add(i, Succ(n), le_succ_r(i, n, u))))
-        });
-    l.eqv.join(hurwitz_mul(r, f, g).coeff(Succ(n)), r.add(x, y), r.add(x, z),
-        pascal_step(r, rel, s, n, h), l.sum.respect(x, x, y, z, l.eqv.selfRel(x), q))
+    let q = range_cong(rel, r.add, sumMonoid(r, rel, s), Succ(n), binomialTerm(r, n, h), hurwitz_term(r, f, hurwitz_d(g), n), |i: Nat, p: i < Succ(n)| {
+        let a = sub(n, i);
+        let b = sub(Succ(n), i);
+        let t = |j: Nat| r.mul(semiringOfNat(r, nat_choose(n, i)), r.mul(f.coeff(i), g.coeff(j)));
+        let u = nat_lower_le(i, n, p);
+        J(|j: Nat, e: b == j| rel(t(b), t(j)), l.eqv.selfRel(t(b)), hurwitz_shift_index(n, i, a, b, le_add(i, n, u), le_add(i, Succ(n), le_succ_r(i, n, u))))
+    });
+    l.eqv.join(hurwitz_mul(r, f, g).coeff(Succ(n)), r.add(x, y), r.add(x, z), pascal_step(r, rel, s, n, h), l.sum.respect(x, x, y, z, l.eqv.selfRel(x), q))
 }
 
-theorem hurwitz_leibniz<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_d(hurwitz_mul(r, f, g)),
-        hurwitz_add(r, hurwitz_mul(r, hurwitz_d(f), g), hurwitz_mul(r, f, hurwitz_d(g)))) {
-    hurwitz_leibniz_at(r, rel, l, f, g)
-}
+theorem hurwitz_leibniz<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): HurwitzSame(rel, hurwitz_d(hurwitz_mul(r, f, g)), hurwitz_add(r, hurwitz_mul(r, hurwitz_d(f), g), hurwitz_mul(r, f, hurwitz_d(g)))) { hurwitz_leibniz_at(r, rel, l, f, g) }
 
-fn HurwitzVanishes<A>(r: RingOps<A>, rel: A -> A -> Sort, m: Nat, f: Hurwitz<A>) -> Sort {
-    (n: Nat) -> n < m -> rel(f.coeff(n), r.zero)
-}
+fn HurwitzVanishes<A>(r: RingOps<A>, rel: A → A → Sort, m: Nat, f: Hurwitz<A>) → Sort { (n: Nat) → n < m → rel(f.coeff(n), r.zero) }
 
-theorem hurwitz_vanishes_respects<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), m: Nat, f, g: Hurwitz<A>,
-    h: HurwitzSame(rel, f, g), v: HurwitzVanishes(r, rel, m, f)): HurwitzVanishes(r, rel, m, g) {
-    |n: Nat, p: n < m| l.eqv.join(g.coeff(n), f.coeff(n), r.zero,
-        l.eqv.swap(f.coeff(n), g.coeff(n), h(n)), v(n, p))
-}
+theorem hurwitz_vanishes_respects<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), m: Nat, f, g: Hurwitz<A>, h: HurwitzSame(rel, f, g), v: HurwitzVanishes(r, rel, m, f)): HurwitzVanishes(r, rel, m, g) { |n: Nat, p: n < m| l.eqv.join(g.coeff(n), f.coeff(n), r.zero, l.eqv.swap(f.coeff(n), g.coeff(n), h(n)), v(n, p)) }
 
 theorem hurwitz_small_right(a, b, n, i, j: Nat, p: n < a + b, q: a <= i, e: i + j == n): j < b { by omega }
 
-theorem hurwitz_mul_vanishes<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), a, b: Nat, f, g: Hurwitz<A>,
-    hf: HurwitzVanishes(r, rel, a, f), hg: HurwitzVanishes(r, rel, b, g)):
-    HurwitzVanishes(r, rel, a + b, hurwitz_mul(r, f, g)) {
+theorem hurwitz_mul_vanishes<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b: Nat, f, g: Hurwitz<A>, hf: HurwitzVanishes(r, rel, a, f), hg: HurwitzVanishes(r, rel, b, g)): HurwitzVanishes(r, rel, a + b, hurwitz_mul(r, f, g)) {
     let e = l.eqv;
-    |n: Nat, p: n < a + b| range_unit(rel, r.add, sumMonoid(r, rel, semiringOfLaws(r, rel, l)),
-        Succ(n), hurwitz_term(r, f, g, n), |i: Nat, q: i < Succ(n)| {
-            let j = sub(n, i);
-            let x = f.coeff(i);
-            let y = g.coeff(j);
-            let c = semiringOfNat(r, nat_choose(n, i));
-            let z = r.zero;
-            let h: rel(r.mul(x, y), z) = match lt_or_ge(i, a) {
-                Inl(t) => e.join(r.mul(x, y), r.mul(z, y), z,
-                    l.product.respect(x, z, y, y, hf(i, t), e.selfRel(y)), l.zeroLeft(y)),
-                Inr(t) => e.join(r.mul(x, y), r.mul(x, z), z,
-                    l.product.respect(x, x, y, z, e.selfRel(x),
-                        hg(j, hurwitz_small_right(a, b, n, i, j, p, t, le_add(i, n, nat_lower_le(i, n, q))))), l.zeroRight(x)),
-            };
-            e.join(r.mul(c, r.mul(x, y)), r.mul(c, z), z,
-                l.product.respect(c, c, r.mul(x, y), z, e.selfRel(c), h), l.zeroRight(c))
-        })
+    |n: Nat, p: n < a + b| range_unit(rel, r.add, sumMonoid(r, rel, semiringOfLaws(r, rel, l)), Succ(n), hurwitz_term(r, f, g, n), |i: Nat, q: i < Succ(n)| {
+        let j = sub(n, i);
+        let x = f.coeff(i);
+        let y = g.coeff(j);
+        let c = semiringOfNat(r, nat_choose(n, i));
+        let z = r.zero;
+        let h: rel(r.mul(x, y), z) = match lt_or_ge(i, a) {
+            Inl(t) => e.join(r.mul(x, y), r.mul(z, y), z, l.product.respect(x, z, y, y, hf(i, t), e.selfRel(y)), l.zeroLeft(y)),
+            Inr(t) => e.join(r.mul(x, y), r.mul(x, z), z, l.product.respect(x, x, y, z, e.selfRel(x), hg(j, hurwitz_small_right(a, b, n, i, j, p, t, le_add(i, n, nat_lower_le(i, n, q))))), l.zeroRight(x)),
+        };
+        e.join(r.mul(c, r.mul(x, y)), r.mul(c, z), z, l.product.respect(c, c, r.mul(x, y), z, e.selfRel(c), h), l.zeroRight(c))
+    })
 }
 
-fn hurwitz_inv_error<A>(r: RingOps<A>, f, g: Hurwitz<A>) -> Hurwitz<A> {
-    hurwitz_add(r, hurwitz_one(r), hurwitz_neg(r, hurwitz_mul(r, f, g)))
-}
-fn hurwitz_newton_inv<A>(r: RingOps<A>, f, g: Hurwitz<A>) -> Hurwitz<A> {
-    hurwitz_add(r, g, hurwitz_mul(r, g, hurwitz_inv_error(r, f, g)))
-}
-fn hurwitz_newton_inv_iter<A>(r: RingOps<A>, k: Nat, f, g: Hurwitz<A>) -> Hurwitz<A> {
-    match k { Zero => g, Succ(j) with (ih) => hurwitz_newton_inv(r, f, ih) }
+fn hurwitz_inv_error<A>(r: RingOps<A>, f, g: Hurwitz<A>) → Hurwitz<A> { hurwitz_add(r, hurwitz_one(r), hurwitz_neg(r, hurwitz_mul(r, f, g))) }
+
+fn hurwitz_newton_inv<A>(r: RingOps<A>, f, g: Hurwitz<A>) → Hurwitz<A> { hurwitz_add(r, g, hurwitz_mul(r, g, hurwitz_inv_error(r, f, g))) }
+
+fn hurwitz_newton_inv_iter<A>(r: RingOps<A>, k: Nat, f, g: Hurwitz<A>) → Hurwitz<A> {
+    match k {
+        Zero => g,
+        Succ(j) with (ih) => hurwitz_newton_inv(r, f, ih)
+    }
 }
 
 // Coefficientwise distributivity and scaling use the finite sum laws.
-theorem hurwitz_mul_add_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>, n: Nat):
-    rel(hurwitz_mul(r, hurwitz_add(r, f, g), k).coeff(n),
-        r.add(hurwitz_mul(r, f, k).coeff(n), hurwitz_mul(r, g, k).coeff(n))) {
+theorem hurwitz_mul_add_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>, n: Nat): rel(hurwitz_mul(r, hurwitz_add(r, f, g), k).coeff(n), r.add(hurwitz_mul(r, f, k).coeff(n), hurwitz_mul(r, g, k).coeff(n))) {
     let s = semiringOfLaws(r, rel, l);
     let m = commMonoidOfLaws(rel, r.add, r.zero, l.eqv, l.sum);
     let u = hurwitz_term(r, f, k, n);
@@ -279,53 +200,42 @@ theorem hurwitz_mul_add_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>
     let w = hurwitz_term(r, hurwitz_add(r, f, g), k, n);
     let t = |i: Nat| r.add(u(i), v(i));
     let sum = rangeSum(r, Succ(n));
-    l.eqv.join(sum(w), sum(t), r.add(sum(u), sum(v)),
-        range_cong(rel, r.add, m.monoid, Succ(n), w, t, |i: Nat, p: i < Succ(n)| {
-            let a = f.coeff(i);
-            let b = g.coeff(i);
-            let d = k.coeff(sub(n, i));
-            let c = semiringOfNat(r, nat_choose(n, i));
-            let z = r.add(r.mul(a, d), r.mul(b, d));
-            l.eqv.join(w(i), r.mul(c, z), t(i),
-                l.product.respect(c, c, r.mul(r.add(a, b), d), z, l.eqv.selfRel(c), l.distrib(a, b, d)),
-                s.dist.distrib_l(c, r.mul(a, d), r.mul(b, d)))
-        }), range_op(rel, r.add, m, Succ(n), u, v))
+    l.eqv.join(sum(w), sum(t), r.add(sum(u), sum(v)), range_cong(rel, r.add, m.monoid, Succ(n), w, t, |i: Nat, p: i < Succ(n)| {
+        let a = f.coeff(i);
+        let b = g.coeff(i);
+        let d = k.coeff(sub(n, i));
+        let c = semiringOfNat(r, nat_choose(n, i));
+        let z = r.add(r.mul(a, d), r.mul(b, d));
+        l.eqv.join(w(i), r.mul(c, z), t(i), l.product.respect(c, c, r.mul(r.add(a, b), d), z, l.eqv.selfRel(c), l.distrib(a, b, d)), s.dist.distrib_l(c, r.mul(a, d), r.mul(b, d)))
+    }), range_op(rel, r.add, m, Succ(n), u, v))
 }
 
-theorem hurwitz_mul_scale_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), a: A, f, g: Hurwitz<A>, n: Nat):
-    rel(hurwitz_mul(r, hurwitz_scale(r, a, f), g).coeff(n), r.mul(a, hurwitz_mul(r, f, g).coeff(n))) {
+theorem hurwitz_mul_scale_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a: A, f, g: Hurwitz<A>, n: Nat): rel(hurwitz_mul(r, hurwitz_scale(r, a, f), g).coeff(n), r.mul(a, hurwitz_mul(r, f, g).coeff(n))) {
     let s = semiringOfLaws(r, rel, l);
     let u = hurwitz_term(r, f, g, n);
     let w = hurwitz_term(r, hurwitz_scale(r, a, f), g, n);
     let t = |i: Nat| r.mul(a, u(i));
     let sum = rangeSum(r, Succ(n));
-    l.eqv.join(sum(w), sum(t), r.mul(a, sum(u)),
-        range_cong(rel, r.add, sumMonoid(r, rel, s), Succ(n), w, t, |i: Nat, p: i < Succ(n)| {
-            let x = f.coeff(i);
-            let y = g.coeff(sub(n, i));
-            let c = semiringOfNat(r, nat_choose(n, i));
-            let z = r.mul(a, r.mul(x, y));
-            l.eqv.join(w(i), r.mul(c, z), t(i),
-                l.product.respect(c, c, r.mul(r.mul(a, x), y), z, l.eqv.selfRel(c), l.product.assoc(a, x, y)),
-                mul_left_comm_rel(r, rel, l, c, a, r.mul(x, y)))
-        }), l.eqv.swap(r.mul(a, sum(u)), sum(t), mul_range_l(r, rel, s, a, Succ(n), u)))
+    l.eqv.join(sum(w), sum(t), r.mul(a, sum(u)), range_cong(rel, r.add, sumMonoid(r, rel, s), Succ(n), w, t, |i: Nat, p: i < Succ(n)| {
+        let x = f.coeff(i);
+        let y = g.coeff(sub(n, i));
+        let c = semiringOfNat(r, nat_choose(n, i));
+        let z = r.mul(a, r.mul(x, y));
+        l.eqv.join(w(i), r.mul(c, z), t(i), l.product.respect(c, c, r.mul(r.mul(a, x), y), z, l.eqv.selfRel(c), l.product.assoc(a, x, y)), mul_left_comm_rel(r, rel, l, c, a, r.mul(x, y)))
+    }), l.eqv.swap(r.mul(a, sum(u)), sum(t), mul_range_l(r, rel, s, a, Succ(n), u)))
 }
 
-theorem hurwitz_zero_mul<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), g: Hurwitz<A>, n: Nat):
-    rel(hurwitz_mul(r, hurwitz_zero(r), g).coeff(n), r.zero) {
+theorem hurwitz_zero_mul<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), g: Hurwitz<A>, n: Nat): rel(hurwitz_mul(r, hurwitz_zero(r), g).coeff(n), r.zero) {
     let w = hurwitz_term(r, hurwitz_zero(r), g, n);
-    range_unit(rel, r.add, sumMonoid(r, rel, semiringOfLaws(r, rel, l)), Succ(n), w,
-        |i: Nat, p: i < Succ(n)| {
-            let c = semiringOfNat(r, nat_choose(n, i));
-            let y = g.coeff(sub(n, i));
-            l.eqv.join(w(i), r.mul(c, r.zero), r.zero,
-                l.product.respect(c, c, r.mul(r.zero, y), r.zero, l.eqv.selfRel(c), l.zeroLeft(y)), l.zeroRight(c))
-        })
+    range_unit(rel, r.add, sumMonoid(r, rel, semiringOfLaws(r, rel, l)), Succ(n), w, |i: Nat, p: i < Succ(n)| {
+        let c = semiringOfNat(r, nat_choose(n, i));
+        let y = g.coeff(sub(n, i));
+        l.eqv.join(w(i), r.mul(c, r.zero), r.zero, l.product.respect(c, c, r.mul(r.zero, y), r.zero, l.eqv.selfRel(c), l.zeroLeft(y)), l.zeroRight(c))
+    })
 }
 
 // Each successor case uses Leibniz to reduce the law to lower coefficients.
-theorem hurwitz_mul_comm_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), n: Nat):
-    (f, g: Hurwitz<A>) -> rel(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, g, f).coeff(n)) {
+theorem hurwitz_mul_comm_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), n: Nat): (f, g: Hurwitz<A>) → rel(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, g, f).coeff(n)) {
     let e = l.eqv;
     let prod = hurwitz_mul(r);
     match n {
@@ -333,9 +243,7 @@ theorem hurwitz_mul_comm_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A
             let a = f.coeff(0);
             let b = g.coeff(0);
             let z = prod(g, f).coeff(0);
-            e.join(prod(f, g).coeff(0), r.mul(a, b), z, hurwitz_mul_head(r, rel, l, f, g),
-                e.join(r.mul(a, b), r.mul(b, a), z, l.product.comm(a, b),
-                    e.swap(z, r.mul(b, a), hurwitz_mul_head(r, rel, l, g, f))))
+            e.join(prod(f, g).coeff(0), r.mul(a, b), z, hurwitz_mul_head(r, rel, l, f, g), e.join(r.mul(a, b), r.mul(b, a), z, l.product.comm(a, b), e.swap(z, r.mul(b, a), hurwitz_mul_head(r, rel, l, g, f))))
         },
         Succ(k) with (ih) => |f, g: Hurwitz<A>| {
             let u = hurwitz_d(f);
@@ -345,67 +253,48 @@ theorem hurwitz_mul_comm_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A
             let c = prod(v, f).coeff(k);
             let d = prod(g, u).coeff(k);
             let z = prod(g, f).coeff(Succ(k));
-            e.join(prod(f, g).coeff(Succ(k)), r.add(a, b), z, hurwitz_leibniz_at(r, rel, l, f, g, k),
-                e.join(r.add(a, b), r.add(b, a), z, l.sum.comm(a, b),
-                    e.join(r.add(b, a), r.add(c, d), z, l.sum.respect(b, c, a, d, ih(f, v), ih(u, g)),
-                        e.swap(z, r.add(c, d), hurwitz_leibniz_at(r, rel, l, g, f, k)))))
+            e.join(prod(f, g).coeff(Succ(k)), r.add(a, b), z, hurwitz_leibniz_at(r, rel, l, f, g, k), e.join(r.add(a, b), r.add(b, a), z, l.sum.comm(a, b), e.join(r.add(b, a), r.add(c, d), z, l.sum.respect(b, c, a, d, ih(f, v), ih(u, g)), e.swap(z, r.add(c, d), hurwitz_leibniz_at(r, rel, l, g, f, k)))))
         },
     }
 }
-theorem hurwitz_mul_comm<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_mul(r, f, g), hurwitz_mul(r, g, f)) {
-    |n: Nat| hurwitz_mul_comm_at(r, rel, l, n, f, g)
-}
 
-theorem hurwitz_mul_zero<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>, n: Nat):
-    rel(hurwitz_mul(r, f, hurwitz_zero(r)).coeff(n), r.zero) {
+theorem hurwitz_mul_comm<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, f, g), hurwitz_mul(r, g, f)) { |n: Nat| hurwitz_mul_comm_at(r, rel, l, n, f, g) }
+
+theorem hurwitz_mul_zero<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>, n: Nat): rel(hurwitz_mul(r, f, hurwitz_zero(r)).coeff(n), r.zero) {
     let z = hurwitz_zero(r);
-    l.eqv.join(hurwitz_mul(r, f, z).coeff(n), hurwitz_mul(r, z, f).coeff(n), r.zero,
-        hurwitz_mul_comm(r, rel, l, f, z, n), hurwitz_zero_mul(r, rel, l, f, n))
+    l.eqv.join(hurwitz_mul(r, f, z).coeff(n), hurwitz_mul(r, z, f).coeff(n), r.zero, hurwitz_mul_comm(r, rel, l, f, z, n), hurwitz_zero_mul(r, rel, l, f, n))
 }
 
-theorem hurwitz_one_mul_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), n: Nat):
-    (f: Hurwitz<A>) -> rel(hurwitz_mul(r, hurwitz_one(r), f).coeff(n), f.coeff(n)) {
+theorem hurwitz_one_mul_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), n: Nat): (f: Hurwitz<A>) → rel(hurwitz_mul(r, hurwitz_one(r), f).coeff(n), f.coeff(n)) {
     let e = l.eqv;
     let one = hurwitz_one(r);
     match n {
-        Zero => |f: Hurwitz<A>| e.join(hurwitz_mul(r, one, f).coeff(0), r.mul(r.one, f.coeff(0)), f.coeff(0),
-            hurwitz_mul_head(r, rel, l, one, f), l.product.leftUnit(f.coeff(0))),
+        Zero => |f: Hurwitz<A>| e.join(hurwitz_mul(r, one, f).coeff(0), r.mul(r.one, f.coeff(0)), f.coeff(0), hurwitz_mul_head(r, rel, l, one, f), l.product.leftUnit(f.coeff(0))),
         Succ(k) with (ih) => |f: Hurwitz<A>| {
             let x = hurwitz_mul(r, hurwitz_zero(r), f).coeff(k);
             let y = hurwitz_mul(r, one, hurwitz_d(f)).coeff(k);
             let z = f.coeff(Succ(k));
-            e.join(hurwitz_mul(r, one, f).coeff(Succ(k)), r.add(x, y), z, hurwitz_leibniz_at(r, rel, l, one, f, k),
-                e.join(r.add(x, y), r.add(r.zero, z), z,
-                    l.sum.respect(x, r.zero, y, z, hurwitz_zero_mul(r, rel, l, f, k), ih(hurwitz_d(f))),
-                    l.sum.leftUnit(z)))
+            e.join(hurwitz_mul(r, one, f).coeff(Succ(k)), r.add(x, y), z, hurwitz_leibniz_at(r, rel, l, one, f, k), e.join(r.add(x, y), r.add(r.zero, z), z, l.sum.respect(x, r.zero, y, z, hurwitz_zero_mul(r, rel, l, f, k), ih(hurwitz_d(f))), l.sum.leftUnit(z)))
         },
     }
 }
-theorem hurwitz_one_mul<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, hurwitz_one(r), f), f) {
-    |n: Nat| hurwitz_one_mul_at(r, rel, l, n, f)
-}
-theorem hurwitz_mul_one<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, f, hurwitz_one(r)), f) {
+
+theorem hurwitz_one_mul<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, hurwitz_one(r), f), f) { |n: Nat| hurwitz_one_mul_at(r, rel, l, n, f) }
+
+theorem hurwitz_mul_one<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, f, hurwitz_one(r)), f) {
     let u = hurwitz_one(r);
-    hurwitz_same_trans(rel, l.eqv, hurwitz_mul(r, f, u), hurwitz_mul(r, u, f), f,
-        hurwitz_mul_comm(r, rel, l, f, u), hurwitz_one_mul(r, rel, l, f))
+    hurwitz_same_trans(rel, l.eqv, hurwitz_mul(r, f, u), hurwitz_mul(r, u, f), f, hurwitz_mul_comm(r, rel, l, f, u), hurwitz_one_mul(r, rel, l, f))
 }
 
-theorem hurwitz_mul_add_r_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>, n: Nat):
-    rel(hurwitz_mul(r, f, hurwitz_add(r, g, k)).coeff(n),
-        r.add(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, f, k).coeff(n))) {
+theorem hurwitz_mul_add_r_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>, n: Nat): rel(hurwitz_mul(r, f, hurwitz_add(r, g, k)).coeff(n), r.add(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, f, k).coeff(n))) {
     let p = |x, y: Hurwitz<A>| hurwitz_mul(r, x, y).coeff(n);
     let c = hurwitz_add(r, g, k);
     let z = r.add(p(f, g), p(f, k));
     let comm = hurwitz_mul_comm_at(r, rel, l, n);
-    l.eqv.join(p(f, c), p(c, f), z, comm(f, c),
-        l.eqv.join(p(c, f), r.add(p(g, f), p(k, f)), z, hurwitz_mul_add_at(r, rel, l, g, k, f, n),
-            l.sum.respect(p(g, f), p(f, g), p(k, f), p(f, k), comm(g, f), comm(k, f))))
+    l.eqv.join(p(f, c), p(c, f), z, comm(f, c), l.eqv.join(p(c, f), r.add(p(g, f), p(k, f)), z, hurwitz_mul_add_at(r, rel, l, g, k, f, n), l.sum.respect(p(g, f), p(f, g), p(k, f), p(f, k), comm(g, f), comm(k, f))))
 }
 
-theorem hurwitz_mul_assoc_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), n: Nat):
-    (f, g, k: Hurwitz<A>) -> rel(hurwitz_mul(r, hurwitz_mul(r, f, g), k).coeff(n),
-        hurwitz_mul(r, f, hurwitz_mul(r, g, k)).coeff(n)) {
+theorem hurwitz_mul_assoc_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), n: Nat): (f, g, k: Hurwitz<A>) → rel(hurwitz_mul(r, hurwitz_mul(r, f, g), k).coeff(n), hurwitz_mul(r, f, hurwitz_mul(r, g, k)).coeff(n)) {
     let e = l.eqv;
     let prod = hurwitz_mul(r);
     let head = hurwitz_mul_head(r, rel, l);
@@ -417,12 +306,7 @@ theorem hurwitz_mul_assoc_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<
             let x = prod(f, g).coeff(0);
             let y = prod(g, k).coeff(0);
             let z = prod(f, prod(g, k)).coeff(0);
-            e.join(prod(prod(f, g), k).coeff(0), r.mul(x, c), z, head(prod(f, g), k),
-                e.join(r.mul(x, c), r.mul(r.mul(a, b), c), z,
-                    l.product.respect(x, r.mul(a, b), c, c, head(f, g), e.selfRel(c)),
-                    e.join(r.mul(r.mul(a, b), c), r.mul(a, r.mul(b, c)), z, l.product.assoc(a, b, c),
-                        e.swap(z, r.mul(a, r.mul(b, c)), e.join(z, r.mul(a, y), r.mul(a, r.mul(b, c)),
-                            head(f, prod(g, k)), l.product.respect(a, a, y, r.mul(b, c), e.selfRel(a), head(g, k)))))))
+            e.join(prod(prod(f, g), k).coeff(0), r.mul(x, c), z, head(prod(f, g), k), e.join(r.mul(x, c), r.mul(r.mul(a, b), c), z, l.product.respect(x, r.mul(a, b), c, c, head(f, g), e.selfRel(c)), e.join(r.mul(r.mul(a, b), c), r.mul(a, r.mul(b, c)), z, l.product.assoc(a, b, c), e.swap(z, r.mul(a, r.mul(b, c)), e.join(z, r.mul(a, y), r.mul(a, r.mul(b, c)), head(f, prod(g, k)), l.product.respect(a, a, y, r.mul(b, c), e.selfRel(a), head(g, k)))))))
         },
         Succ(j) with (ih) => |f, g, k: Hurwitz<A>| {
             let p = |x, y: Hurwitz<A>| prod(x, y).coeff(j);
@@ -444,68 +328,46 @@ theorem hurwitz_mul_assoc_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<
             let leib = hurwitz_leibniz(r, rel, l);
             let refl = hurwitz_same_refl(rel, e);
             let cong = hurwitz_mul_respects(r, rel, l);
-            let lhs = e.join(p(df, k), p(sf, k), r.add(a, b), cong(df, sf, k, k, leib(f, g), refl(k), j),
-                hurwitz_mul_add_at(r, rel, l, prod(u, g), prod(f, v), k, j));
-            let rhs = e.join(p(f, dg), p(f, sg), r.add(y, z), cong(f, f, dg, sg, refl(f), leib(g, k), j),
-                hurwitz_mul_add_r_at(r, rel, l, f, prod(v, k), prod(g, w), j));
+            let lhs = e.join(p(df, k), p(sf, k), r.add(a, b), cong(df, sf, k, k, leib(f, g), refl(k), j), hurwitz_mul_add_at(r, rel, l, prod(u, g), prod(f, v), k, j));
+            let rhs = e.join(p(f, dg), p(f, sg), r.add(y, z), cong(f, f, dg, sg, refl(f), leib(g, k), j), hurwitz_mul_add_r_at(r, rel, l, f, prod(v, k), prod(g, w), j));
             let t = r.add(r.add(a, b), c);
             let s = r.add(x, r.add(y, z));
-            let h = e.join(left, r.add(p(df, k), c), t, leib(prod(f, g), k, j),
-                l.sum.respect(p(df, k), r.add(a, b), c, c, lhs, e.selfRel(c)));
-            let q = e.join(right, r.add(x, p(f, dg)), s, leib(f, prod(g, k), j),
-                l.sum.respect(x, x, p(f, dg), r.add(y, z), e.selfRel(x), rhs));
-            let middle = e.join(t, r.add(a, r.add(b, c)), s, l.sum.assoc(a, b, c),
-                l.sum.respect(a, x, r.add(b, c), r.add(y, z), ih(u, g, k),
-                    l.sum.respect(b, y, c, z, ih(f, v, k), ih(f, g, w))));
+            let h = e.join(left, r.add(p(df, k), c), t, leib(prod(f, g), k, j), l.sum.respect(p(df, k), r.add(a, b), c, c, lhs, e.selfRel(c)));
+            let q = e.join(right, r.add(x, p(f, dg)), s, leib(f, prod(g, k), j), l.sum.respect(x, x, p(f, dg), r.add(y, z), e.selfRel(x), rhs));
+            let middle = e.join(t, r.add(a, r.add(b, c)), s, l.sum.assoc(a, b, c), l.sum.respect(a, x, r.add(b, c), r.add(y, z), ih(u, g, k), l.sum.respect(b, y, c, z, ih(f, v, k), ih(f, g, w))));
             e.join(left, t, right, h, e.join(t, s, right, middle, e.swap(right, s, q)))
         },
     }
 }
 
-theorem hurwitz_mul_assoc<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g, h: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_mul(r, hurwitz_mul(r, f, g), h), hurwitz_mul(r, f, hurwitz_mul(r, g, h))) {
-    |n: Nat| hurwitz_mul_assoc_at(r, rel, l, n, f, g, h)
-}
+theorem hurwitz_mul_assoc<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g, h: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, hurwitz_mul(r, f, g), h), hurwitz_mul(r, f, hurwitz_mul(r, g, h))) { |n: Nat| hurwitz_mul_assoc_at(r, rel, l, n, f, g, h) }
 
-fn hurwitzOps<A>(r: RingOps<A>) -> RingOps<Hurwitz<A>> {
-    MkRingOps(hurwitz_zero(r), hurwitz_one(r), |z: Int| hurwitz_constant(r, r.ofInt(z)),
-        hurwitz_neg(r), hurwitz_add(r), hurwitz_mul(r))
-}
+fn hurwitzOps<A>(r: RingOps<A>) → RingOps<Hurwitz<A>> { MkRingOps(hurwitz_zero(r), hurwitz_one(r), |z: Int| hurwitz_constant(r, r.ofInt(z)), hurwitz_neg(r), hurwitz_add(r), hurwitz_mul(r)) }
 
-fn hurwitzRing<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel)) -> CommRing<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) {
-    let e: Equiv<Hurwitz<A>>(HurwitzSame(rel)) = MkEquiv(hurwitz_same_refl(rel, l.eqv),
-        hurwitz_same_sym(rel, l.eqv), hurwitz_same_trans(rel, l.eqv));
-    let m: MonoidLaws<Hurwitz<A>>(HurwitzSame(rel), hurwitz_add(r), hurwitz_zero(r)) =
-        MkMonoidLaws(hurwitz_add_respects(r, rel, l), hurwitz_add_assoc(r, rel, l), hurwitz_add_comm(r, rel, l),
-            hurwitz_zero_add(r, rel, l), hurwitz_add_zero(r, rel, l));
-    let d: SemiringDistributes<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) =
-        MkSemiringDistributes(hurwitz_mul_add_r_at(r, rel, l), hurwitz_mul_add_at(r, rel, l));
-    let s: Semiring<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) =
-        MkSemiring(e, m, hurwitz_mul_respects(r, rel, l), hurwitz_mul_assoc(r, rel, l), hurwitz_one_mul(r, rel, l),
-            hurwitz_mul_one(r, rel, l), hurwitz_zero_mul(r, rel, l), hurwitz_mul_zero(r, rel, l), d);
+fn hurwitzRing<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel)) → CommRing<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) {
+    let e: Equiv<Hurwitz<A>>(HurwitzSame(rel)) = MkEquiv(hurwitz_same_refl(rel, l.eqv), hurwitz_same_sym(rel, l.eqv), hurwitz_same_trans(rel, l.eqv));
+    let m: MonoidLaws<Hurwitz<A>>(HurwitzSame(rel), hurwitz_add(r), hurwitz_zero(r)) = MkMonoidLaws(hurwitz_add_respects(r, rel, l), hurwitz_add_assoc(r, rel, l), hurwitz_add_comm(r, rel, l), hurwitz_zero_add(r, rel, l), hurwitz_add_zero(r, rel, l));
+    let d: SemiringDistributes<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) = MkSemiringDistributes(hurwitz_mul_add_r_at(r, rel, l), hurwitz_mul_add_at(r, rel, l));
+    let s: Semiring<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) = MkSemiring(e, m, hurwitz_mul_respects(r, rel, l), hurwitz_mul_assoc(r, rel, l), hurwitz_one_mul(r, rel, l), hurwitz_mul_one(r, rel, l), hurwitz_zero_mul(r, rel, l), hurwitz_mul_zero(r, rel, l), d);
     MkCommRing(MkRing(s, hurwitz_add_neg(r, rel, l)), hurwitz_mul_comm(r, rel, l))
 }
 
-theorem hurwitz_mul_first<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>):
-    rel(hurwitz_mul(r, f, g).coeff(1), r.add(r.mul(f.coeff(1), g.coeff(0)), r.mul(f.coeff(0), g.coeff(1)))) {
+theorem hurwitz_mul_first<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): rel(hurwitz_mul(r, f, g).coeff(1), r.add(r.mul(f.coeff(1), g.coeff(0)), r.mul(f.coeff(0), g.coeff(1)))) {
     let a = hurwitz_mul(r, hurwitz_d(f), g).coeff(0);
     let b = hurwitz_mul(r, f, hurwitz_d(g)).coeff(0);
     let x = r.mul(f.coeff(1), g.coeff(0));
     let y = r.mul(f.coeff(0), g.coeff(1));
-    l.eqv.join(hurwitz_mul(r, f, g).coeff(1), r.add(a, b), r.add(x, y), hurwitz_leibniz_at(r, rel, l, f, g, 0),
-        l.sum.respect(a, x, b, y, hurwitz_mul_head(r, rel, l, hurwitz_d(f), g), hurwitz_mul_head(r, rel, l, f, hurwitz_d(g))))
+    l.eqv.join(hurwitz_mul(r, f, g).coeff(1), r.add(a, b), r.add(x, y), hurwitz_leibniz_at(r, rel, l, f, g, 0), l.sum.respect(a, x, b, y, hurwitz_mul_head(r, rel, l, hurwitz_d(f), g), hurwitz_mul_head(r, rel, l, f, hurwitz_d(g))))
 }
 
-theorem hurwitz_constant_add<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), x, y: A, n: Nat):
-    rel(hurwitz_constant(r, r.add(x, y)).coeff(n), hurwitz_add(r, hurwitz_constant(r, x), hurwitz_constant(r, y)).coeff(n)) {
+theorem hurwitz_constant_add<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y: A, n: Nat): rel(hurwitz_constant(r, r.add(x, y)).coeff(n), hurwitz_add(r, hurwitz_constant(r, x), hurwitz_constant(r, y)).coeff(n)) {
     match n {
         Zero => l.eqv.selfRel(r.add(x, y)),
         Succ(k) => l.eqv.swap(r.add(r.zero, r.zero), r.zero, l.sum.leftUnit(r.zero)),
     }
 }
 
-theorem hurwitz_constant_mul<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), x, y: A, n: Nat):
-    rel(hurwitz_constant(r, r.mul(x, y)).coeff(n), hurwitz_mul(r, hurwitz_constant(r, x), hurwitz_constant(r, y)).coeff(n)) {
+theorem hurwitz_constant_mul<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y: A, n: Nat): rel(hurwitz_constant(r, r.mul(x, y)).coeff(n), hurwitz_mul(r, hurwitz_constant(r, x), hurwitz_constant(r, y)).coeff(n)) {
     let f = hurwitz_constant(r, x);
     let g = hurwitz_constant(r, y);
     let p = hurwitz_mul(r, f, g);
@@ -517,37 +379,25 @@ theorem hurwitz_constant_mul<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<
             let b = hurwitz_mul(r, f, z).coeff(k);
             let t = p.coeff(Succ(k));
             let v = r.add(r.zero, r.zero);
-            l.eqv.swap(t, r.zero, l.eqv.join(t, r.add(a, b), r.zero, hurwitz_leibniz_at(r, rel, l, f, g, k),
-                l.eqv.join(r.add(a, b), v, r.zero, l.sum.respect(a, r.zero, b, r.zero,
-                    hurwitz_zero_mul(r, rel, l, g, k), hurwitz_mul_zero(r, rel, l, f, k)), l.sum.leftUnit(r.zero))))
+            l.eqv.swap(t, r.zero, l.eqv.join(t, r.add(a, b), r.zero, hurwitz_leibniz_at(r, rel, l, f, g, k), l.eqv.join(r.add(a, b), v, r.zero, l.sum.respect(a, r.zero, b, r.zero, hurwitz_zero_mul(r, rel, l, g, k), hurwitz_mul_zero(r, rel, l, f, k)), l.sum.leftUnit(r.zero))))
         },
     }
 }
 
 // Lift the coefficient ring and its integer embedding without assuming
 // function extensionality for coefficient sequences.
-fn hurwitzLaws<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel)) -> RingLaws<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) {
+fn hurwitzLaws<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel)) → RingLaws<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) {
     let c = hurwitzRing(r, rel, l);
     let s = c.ring.semiring;
     let p = hurwitzOps(r);
     let k = hurwitz_constant(r);
     let lift = |x, y: A, h: rel(x, y)| hurwitz_ext(rel, k(x), k(y), h, hurwitz_same_refl(rel, l.eqv, hurwitz_zero(r)));
     let zero = hurwitz_ext(rel, p.ofInt(OfNat(0)), p.zero, l.castZero, hurwitz_same_refl(rel, l.eqv, p.zero));
-    MkRingLaws(s.dist.distrib_r, s.eqv,
-        s.sum, MkMonoidLaws(s.productRespect, s.productAssoc, c.comm, s.one_mul, s.mul_one),
-        c.ring.invRight, s.zero_mul, s.mul_zero, zero, lift(r.ofInt(OfNat(1)), r.one, l.castOne),
-        |x, y: Int| s.eqv.join(p.ofInt(engine_iadd(x, y)), k(r.add(r.ofInt(x), r.ofInt(y))), p.add(p.ofInt(x), p.ofInt(y)),
-            lift(r.ofInt(engine_iadd(x, y)), r.add(r.ofInt(x), r.ofInt(y)), l.castAdd(x, y)),
-            hurwitz_constant_add(r, rel, l, r.ofInt(x), r.ofInt(y))),
-        |x, y: Int| s.eqv.join(p.ofInt(engine_imul(x, y)), k(r.mul(r.ofInt(x), r.ofInt(y))), p.mul(p.ofInt(x), p.ofInt(y)),
-            lift(r.ofInt(engine_imul(x, y)), r.mul(r.ofInt(x), r.ofInt(y)), l.castMul(x, y)),
-            hurwitz_constant_mul(r, rel, l, r.ofInt(x), r.ofInt(y))))
+    MkRingLaws(s.dist.distrib_r, s.eqv, s.sum, MkMonoidLaws(s.productRespect, s.productAssoc, c.comm, s.one_mul, s.mul_one), c.ring.invRight, s.zero_mul, s.mul_zero, zero, lift(r.ofInt(OfNat(1)), r.one, l.castOne), |x, y: Int| s.eqv.join(p.ofInt(engine_iadd(x, y)), k(r.add(r.ofInt(x), r.ofInt(y))), p.add(p.ofInt(x), p.ofInt(y)), lift(r.ofInt(engine_iadd(x, y)), r.add(r.ofInt(x), r.ofInt(y)), l.castAdd(x, y)), hurwitz_constant_add(r, rel, l, r.ofInt(x), r.ofInt(y))), |x, y: Int| s.eqv.join(p.ofInt(engine_imul(x, y)), k(r.mul(r.ofInt(x), r.ofInt(y))), p.mul(p.ofInt(x), p.ofInt(y)), lift(r.ofInt(engine_imul(x, y)), r.mul(r.ofInt(x), r.ofInt(y)), l.castMul(x, y)), hurwitz_constant_mul(r, rel, l, r.ofInt(x), r.ofInt(y))))
 }
 
 // For e = 1 - fg, the error of g + ge is e - (fg)e = e².
-theorem newton_algebra<A>(r: RingOps<A>, rel: A -> A -> Sort, g: Ring<A>(r, rel), x, y: A):
-    rel(Ring_sub(r, r.one, r.mul(x, r.add(y, r.mul(y, Ring_sub(r, r.one, r.mul(x, y)))))),
-        r.mul(Ring_sub(r, r.one, r.mul(x, y)), Ring_sub(r, r.one, r.mul(x, y)))) {
+theorem newton_algebra<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(Ring_sub(r, r.one, r.mul(x, r.add(y, r.mul(y, Ring_sub(r, r.one, r.mul(x, y)))))), r.mul(Ring_sub(r, r.one, r.mul(x, y)), Ring_sub(r, r.one, r.mul(x, y)))) {
     let s = g.semiring;
     let e = s.eqv;
     let m = s.sum;
@@ -557,69 +407,47 @@ theorem newton_algebra<A>(r: RingOps<A>, rel: A -> A -> Sort, g: Ring<A>(r, rel)
     let d = r.mul(x, r.mul(y, b));
     let t = r.mul(x, r.add(y, r.mul(y, b)));
     let v = Ring_sub(r, b, c);
-    let h = e.join(t, r.add(a, d), r.add(a, c), s.dist.distrib_l(x, y, r.mul(y, b)),
-        m.respect(a, a, d, c, e.selfRel(a), e.swap(c, d, s.productAssoc(x, y, b))));
+    let h = e.join(t, r.add(a, d), r.add(a, c), s.dist.distrib_l(x, y, r.mul(y, b)), m.respect(a, a, d, c, e.selfRel(a), e.swap(c, d, s.productAssoc(x, y, b))));
     let u = r.add(r.inv(a), r.inv(c));
-    let q = e.join(r.inv(t), r.inv(r.add(a, c)), u, Ring_inv_respects(r, rel, g, t, r.add(a, c), h),
-        Ring_inv_add(r, rel, g, a, c));
-    let lhs = e.join(Ring_sub(r, r.one, t), r.add(r.one, u), v,
-        m.respect(r.one, r.one, r.inv(t), u, e.selfRel(r.one), q),
-        e.swap(v, r.add(r.one, u), m.assoc(r.one, r.inv(a), r.inv(c))));
-    let rhs = e.join(r.mul(b, b), r.add(r.mul(r.one, b), r.mul(r.inv(a), b)), v,
-        s.dist.distrib_r(r.one, r.inv(a), b), m.respect(r.mul(r.one, b), b, r.mul(r.inv(a), b), r.inv(c),
-            s.one_mul(b), Ring_neg_mul(r, rel, g, a, b)));
+    let q = e.join(r.inv(t), r.inv(r.add(a, c)), u, Ring_inv_respects(r, rel, g, t, r.add(a, c), h), Ring_inv_add(r, rel, g, a, c));
+    let lhs = e.join(Ring_sub(r, r.one, t), r.add(r.one, u), v, m.respect(r.one, r.one, r.inv(t), u, e.selfRel(r.one), q), e.swap(v, r.add(r.one, u), m.assoc(r.one, r.inv(a), r.inv(c))));
+    let rhs = e.join(r.mul(b, b), r.add(r.mul(r.one, b), r.mul(r.inv(a), b)), v, s.dist.distrib_r(r.one, r.inv(a), b), m.respect(r.mul(r.one, b), b, r.mul(r.inv(a), b), r.inv(c), s.one_mul(b), Ring_neg_mul(r, rel, g, a, b)));
     e.join(Ring_sub(r, r.one, t), v, r.mul(b, b), lhs, e.swap(r.mul(b, b), v, rhs))
 }
 
-theorem hurwitz_newton_inv_error<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, g)),
-        hurwitz_mul(r, hurwitz_inv_error(r, f, g), hurwitz_inv_error(r, f, g))) {
-    newton_algebra(hurwitzOps(r), HurwitzSame(rel), hurwitzRing(r, rel, l).ring, f, g)
-}
+theorem hurwitz_newton_inv_error<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): HurwitzSame(rel, hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, g)), hurwitz_mul(r, hurwitz_inv_error(r, f, g), hurwitz_inv_error(r, f, g))) { newton_algebra(hurwitzOps(r), HurwitzSame(rel), hurwitzRing(r, rel, l).ring, f, g) }
 
-theorem hurwitz_newton_inv_doubles<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), m: Nat, f, g: Hurwitz<A>,
-    h: HurwitzVanishes(r, rel, m, hurwitz_inv_error(r, f, g))):
-    HurwitzVanishes(r, rel, m + m, hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, g))) {
+theorem hurwitz_newton_inv_doubles<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), m: Nat, f, g: Hurwitz<A>, h: HurwitzVanishes(r, rel, m, hurwitz_inv_error(r, f, g))): HurwitzVanishes(r, rel, m + m, hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, g))) {
     let a = hurwitz_inv_error(r, f, g);
     let b = hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, g));
     let c = hurwitz_mul(r, a, a);
-    hurwitz_vanishes_respects(r, rel, l, m + m, c, b,
-        hurwitz_same_sym(rel, l.eqv, b, c, hurwitz_newton_inv_error(r, rel, l, f, g)),
-        hurwitz_mul_vanishes(r, rel, l, m, m, a, a, h, h))
+    hurwitz_vanishes_respects(r, rel, l, m + m, c, b, hurwitz_same_sym(rel, l.eqv, b, c, hurwitz_newton_inv_error(r, rel, l, f, g)), hurwitz_mul_vanishes(r, rel, l, m, m, a, a, h, h))
 }
 
 theorem hurwitz_below_one(n: Nat, h: n < 1): n == 0 { by omega }
 
-theorem hurwitz_newton_inv_lifts<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), k: Nat, f: Hurwitz<A>, u: A,
-    hu: rel(r.mul(u, f.coeff(0)), r.one)):
-    HurwitzVanishes(r, rel, pow(2, k), hurwitz_inv_error(r, f, hurwitz_newton_inv_iter(r, k, f, hurwitz_constant(r, u)))) {
+theorem hurwitz_newton_inv_lifts<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), k: Nat, f: Hurwitz<A>, u: A, hu: rel(r.mul(u, f.coeff(0)), r.one)): HurwitzVanishes(r, rel, pow(2, k), hurwitz_inv_error(r, f, hurwitz_newton_inv_iter(r, k, f, hurwitz_constant(r, u)))) {
     let g = hurwitz_constant(r, u);
     match k {
         Zero => |n: Nat, hn: n < 1| {
             let x = hurwitz_mul(r, f, g).coeff(0);
             let a = f.coeff(0);
             let y = hurwitz_inv_error(r, f, g);
-            let q = l.eqv.join(x, r.mul(a, u), r.one, hurwitz_mul_head(r, rel, l, f, g),
-                l.eqv.join(r.mul(a, u), r.mul(u, a), r.one, l.product.comm(a, u), hu));
-            let t = l.eqv.join(y.coeff(0), r.add(r.one, r.inv(r.one)), r.zero,
-                l.sum.respect(r.one, r.one, r.inv(x), r.inv(r.one), l.eqv.selfRel(r.one), invRespect(r, rel, l, x, r.one, q)),
-                l.invRight(r.one));
-            let move = J(|i: Nat, p: n == i| rel(y.coeff(i), r.zero) -> rel(y.coeff(n), r.zero),
-                |v: rel(y.coeff(n), r.zero)| v, hurwitz_below_one(n, hn));
+            let q = l.eqv.join(x, r.mul(a, u), r.one, hurwitz_mul_head(r, rel, l, f, g), l.eqv.join(r.mul(a, u), r.mul(u, a), r.one, l.product.comm(a, u), hu));
+            let t = l.eqv.join(y.coeff(0), r.add(r.one, r.inv(r.one)), r.zero, l.sum.respect(r.one, r.one, r.inv(x), r.inv(r.one), l.eqv.selfRel(r.one), invRespect(r, rel, l, x, r.one, q)), l.invRight(r.one));
+            let move = J(|i: Nat, p: n == i| rel(y.coeff(i), r.zero) → rel(y.coeff(n), r.zero), |v: rel(y.coeff(n), r.zero)| v, hurwitz_below_one(n, hn));
             move(t)
         },
         Succ(j) with (ih) => {
             let b = hurwitz_newton_inv_iter(r, j, f, g);
             let t = hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, b));
-            let move = J(|i: Nat, p: pow(2, Succ(j)) == i| HurwitzVanishes(r, rel, i, t) -> HurwitzVanishes(r, rel, pow(2, Succ(j)), t),
-                |v: HurwitzVanishes(r, rel, pow(2, Succ(j)), t)| v, pow_two_succ_add(j));
+            let move = J(|i: Nat, p: pow(2, Succ(j)) == i| HurwitzVanishes(r, rel, i, t) → HurwitzVanishes(r, rel, pow(2, Succ(j)), t), |v: HurwitzVanishes(r, rel, pow(2, Succ(j)), t)| v, pow_two_succ_add(j));
             move(hurwitz_newton_inv_doubles(r, rel, l, pow(2, j), f, b, ih))
         },
     }
 }
 
-theorem hurwitz_exp_add<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), a, b: A):
-    HurwitzSame(rel, hurwitz_mul(r, hurwitz_exp(r, a), hurwitz_exp(r, b)), hurwitz_exp(r, r.add(a, b))) {
+theorem hurwitz_exp_add<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b: A): HurwitzSame(rel, hurwitz_mul(r, hurwitz_exp(r, a), hurwitz_exp(r, b)), hurwitz_exp(r, r.add(a, b))) {
     let f = hurwitz_exp(r, a);
     let g = hurwitz_exp(r, b);
     let h = hurwitz_mul(r, f, g);
@@ -628,37 +456,25 @@ theorem hurwitz_exp_add<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r,
     let v = hurwitz_scale(r, b, g);
     let same = hurwitz_same_refl(rel, e);
     let respect = hurwitz_mul_respects(r, rel, l);
-    let head = e.join(h.coeff(0), r.mul(r.one, r.one), r.one,
-        hurwitz_mul_head(r, rel, l, f, g), l.product.leftUnit(r.one));
+    let head = e.join(h.coeff(0), r.mul(r.one, r.one), r.one, hurwitz_mul_head(r, rel, l, f, g), l.product.leftUnit(r.one));
     let step = |n: Nat| {
         let p = |x, y: Hurwitz<A>| hurwitz_mul(r, x, y).coeff(n);
         let comm = hurwitz_mul_comm_at(r, rel, l, n);
         let z = p(f, g);
         let x = p(hurwitz_d(f), g);
         let y = p(f, hurwitz_d(g));
-        let left = e.join(x, p(u, g), r.mul(a, z),
-            respect(hurwitz_d(f), u, g, g, hurwitz_d_exp(r, rel, l, a), same(g), n),
-            hurwitz_mul_scale_at(r, rel, l, a, f, g, n));
-        let scale = e.join(p(v, f), r.mul(b, p(g, f)), r.mul(b, z),
-            hurwitz_mul_scale_at(r, rel, l, b, g, f, n),
-            l.product.respect(b, b, p(g, f), z, e.selfRel(b), comm(g, f)));
-        let right = e.join(y, p(f, v), r.mul(b, z),
-            respect(f, f, hurwitz_d(g), v, same(f), hurwitz_d_exp(r, rel, l, b), n),
-            e.join(p(f, v), p(v, f), r.mul(b, z), comm(f, v), scale));
+        let left = e.join(x, p(u, g), r.mul(a, z), respect(hurwitz_d(f), u, g, g, hurwitz_d_exp(r, rel, l, a), same(g), n), hurwitz_mul_scale_at(r, rel, l, a, f, g, n));
+        let scale = e.join(p(v, f), r.mul(b, p(g, f)), r.mul(b, z), hurwitz_mul_scale_at(r, rel, l, b, g, f, n), l.product.respect(b, b, p(g, f), z, e.selfRel(b), comm(g, f)));
+        let right = e.join(y, p(f, v), r.mul(b, z), respect(f, f, hurwitz_d(g), v, same(f), hurwitz_d_exp(r, rel, l, b), n), e.join(p(f, v), p(v, f), r.mul(b, z), comm(f, v), scale));
         let t = r.mul(r.add(a, b), z);
         let w = r.add(r.mul(a, z), r.mul(b, z));
-        e.join(h.coeff(Succ(n)), r.add(x, y), t, hurwitz_leibniz_at(r, rel, l, f, g, n),
-            e.join(r.add(x, y), w, t, l.sum.respect(x, r.mul(a, z), y, r.mul(b, z), left, right),
-                e.swap(t, w, l.distrib(a, b, z))))
+        e.join(h.coeff(Succ(n)), r.add(x, y), t, hurwitz_leibniz_at(r, rel, l, f, g, n), e.join(r.add(x, y), w, t, l.sum.respect(x, r.mul(a, z), y, r.mul(b, z), left, right), e.swap(t, w, l.distrib(a, b, z))))
     };
-    hurwitz_linear_unique(r, rel, l, r.add(a, b), h, hurwitz_exp(r, r.add(a, b)), step,
-        hurwitz_d_exp(r, rel, l, r.add(a, b)), head)
+    hurwitz_linear_unique(r, rel, l, r.add(a, b), h, hurwitz_exp(r, r.add(a, b)), step, hurwitz_d_exp(r, rel, l, r.add(a, b)), head)
 }
 
 // Pair each cross term with its inverse after applying the product rule.
-theorem hurwitz_sin_sq_add_cos_sq<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel)):
-    HurwitzSame(rel, hurwitz_add(r, hurwitz_mul(r, hurwitz_sin(r), hurwitz_sin(r)),
-        hurwitz_mul(r, hurwitz_cos(r), hurwitz_cos(r))), hurwitz_one(r)) {
+theorem hurwitz_sin_sq_add_cos_sq<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel)): HurwitzSame(rel, hurwitz_add(r, hurwitz_mul(r, hurwitz_sin(r), hurwitz_sin(r)), hurwitz_mul(r, hurwitz_cos(r), hurwitz_cos(r))), hurwitz_one(r)) {
     let s = hurwitz_sin(r);
     let c = hurwitz_cos(r);
     let p = hurwitz_mul(r);
@@ -669,8 +485,7 @@ theorem hurwitz_sin_sq_add_cos_sq<A>(r: RingOps<A>, rel: A -> A -> Sort, l: Ring
     let u = r.one;
     let x = e.join(a.coeff(0), r.mul(z, z), z, hurwitz_mul_head(r, rel, l, s, s), l.zeroLeft(z));
     let y = e.join(b.coeff(0), r.mul(u, u), u, hurwitz_mul_head(r, rel, l, c, c), l.product.leftUnit(u));
-    let head = e.join(r.add(a.coeff(0), b.coeff(0)), r.add(z, u), u,
-        l.sum.respect(a.coeff(0), z, b.coeff(0), u, x, y), l.sum.leftUnit(u));
+    let head = e.join(r.add(a.coeff(0), b.coeff(0)), r.add(z, u), u, l.sum.respect(a.coeff(0), z, b.coeff(0), u, x, y), l.sum.leftUnit(u));
     let g = hurwitzRing(r, rel, l).ring;
     let ns = hurwitz_neg(r, s);
     let m = commMonoidOfLaws(rel, r.add, z, e, l.sum);
@@ -684,41 +499,23 @@ theorem hurwitz_sin_sq_add_cos_sq<A>(r: RingOps<A>, rel: A -> A -> Sort, l: Ring
         let h = r.add(r.add(d, f), r.add(w, v));
         let neg = Ring_neg_mul(hurwitzOps(r), HurwitzSame(rel), g, s, c, n);
         let neg2 = Ring_mul_neg(hurwitzOps(r), HurwitzSame(rel), g, c, s, n);
-        let cancel = |i, j: A, h: rel(j, r.inv(i))| e.join(r.add(i, j), r.add(i, r.inv(i)), z,
-            l.sum.respect(i, i, j, r.inv(i), e.selfRel(i), h), l.invRight(i));
-        let flat = e.join(q, r.add(z, z), z, l.sum.respect(r.add(d, w), z, r.add(f, v), z,
-            cancel(d, w, neg2), cancel(f, v, neg)), l.sum.leftUnit(z));
-        let swap = l.sum.respect(r.add(d, f), r.add(d, f), r.add(v, w), r.add(w, v),
-            e.selfRel(r.add(d, f)), l.sum.comm(v, w));
-        e.join(r.add(a.coeff(Succ(n)), b.coeff(Succ(n))), t, z,
-            l.sum.respect(a.coeff(Succ(n)), r.add(d, f), b.coeff(Succ(n)), r.add(v, w),
-                hurwitz_leibniz_at(r, rel, l, s, s, n), hurwitz_leibniz_at(r, rel, l, c, c, n)),
-            e.join(t, h, z, swap, e.join(h, q, z, CommMonoidRel_interchange(rel, r.add, m, d, f, w, v), flat)))
+        let cancel = |i, j: A, h: rel(j, r.inv(i))| e.join(r.add(i, j), r.add(i, r.inv(i)), z, l.sum.respect(i, i, j, r.inv(i), e.selfRel(i), h), l.invRight(i));
+        let flat = e.join(q, r.add(z, z), z, l.sum.respect(r.add(d, w), z, r.add(f, v), z, cancel(d, w, neg2), cancel(f, v, neg)), l.sum.leftUnit(z));
+        let swap = l.sum.respect(r.add(d, f), r.add(d, f), r.add(v, w), r.add(w, v), e.selfRel(r.add(d, f)), l.sum.comm(v, w));
+        e.join(r.add(a.coeff(Succ(n)), b.coeff(Succ(n))), t, z, l.sum.respect(a.coeff(Succ(n)), r.add(d, f), b.coeff(Succ(n)), r.add(v, w), hurwitz_leibniz_at(r, rel, l, s, s, n), hurwitz_leibniz_at(r, rel, l, c, c, n)), e.join(t, h, z, swap, e.join(h, q, z, CommMonoidRel_interchange(rel, r.add, m, d, f, w, v), flat)))
     };
     hurwitz_ext(rel, hurwitz_add(r, a, b), hurwitz_one(r), head, step)
 }
 
-theorem hurwitz_mul_zero_l_at<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>,
-    h: HurwitzSame(rel, f, hurwitz_zero(r)), n: Nat): rel(hurwitz_mul(r, f, g).coeff(n), r.zero) {
+theorem hurwitz_mul_zero_l_at<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>, h: HurwitzSame(rel, f, hurwitz_zero(r)), n: Nat): rel(hurwitz_mul(r, f, g).coeff(n), r.zero) {
     let z = hurwitz_zero(r);
-    l.eqv.join(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, z, g).coeff(n), r.zero,
-        hurwitz_mul_respects(r, rel, l, f, z, g, g, h, hurwitz_same_refl(rel, l.eqv, g), n),
-        hurwitz_zero_mul(r, rel, l, g, n))
+    l.eqv.join(hurwitz_mul(r, f, g).coeff(n), hurwitz_mul(r, z, g).coeff(n), r.zero, hurwitz_mul_respects(r, rel, l, f, z, g, g, h, hurwitz_same_refl(rel, l.eqv, g), n), hurwitz_zero_mul(r, rel, l, g, n))
 }
 
-theorem hurwitz_distrib_l<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_mul(r, f, hurwitz_add(r, g, k)),
-        hurwitz_add(r, hurwitz_mul(r, f, g), hurwitz_mul(r, f, k))) {
-    hurwitz_mul_add_r_at(r, rel, l, f, g, k)
-}
-theorem hurwitz_distrib_r<A>(r: RingOps<A>, rel: A -> A -> Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>):
-    HurwitzSame(rel, hurwitz_mul(r, hurwitz_add(r, f, g), k),
-        hurwitz_add(r, hurwitz_mul(r, f, k), hurwitz_mul(r, g, k))) {
-    hurwitz_mul_add_at(r, rel, l, f, g, k)
-}
+theorem hurwitz_distrib_l<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, f, hurwitz_add(r, g, k)), hurwitz_add(r, hurwitz_mul(r, f, g), hurwitz_mul(r, f, k))) { hurwitz_mul_add_r_at(r, rel, l, f, g, k) }
 
-inst fn hurwitz_comm_ring<A>(implicit r: RingOps<A>, implicit rel: A -> A -> Sort, inst l: RingLaws<A>(r, rel))
-    -> CommRing<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) { hurwitzRing(r, rel, l) }
+theorem hurwitz_distrib_r<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g, k: Hurwitz<A>): HurwitzSame(rel, hurwitz_mul(r, hurwitz_add(r, f, g), k), hurwitz_add(r, hurwitz_mul(r, f, k), hurwitz_mul(r, g, k))) { hurwitz_mul_add_at(r, rel, l, f, g, k) }
 
-inst fn hurwitz_comm_ring_of_int<A>(implicit r: RingOps<A>, implicit rel: A -> A -> Sort, inst l: RingLaws<A>(r, rel))
-    -> RingLaws<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) { hurwitzLaws(r, rel, l) }
+inst fn hurwitz_comm_ring<A>(implicit r: RingOps<A>, implicit rel: A → A → Sort, inst l: RingLaws<A>(r, rel)) → CommRing<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) { hurwitzRing(r, rel, l) }
+
+inst fn hurwitz_comm_ring_of_int<A>(implicit r: RingOps<A>, implicit rel: A → A → Sort, inst l: RingLaws<A>(r, rel)) → RingLaws<Hurwitz<A>>(hurwitzOps(r), HurwitzSame(rel)) { hurwitzLaws(r, rel, l) }

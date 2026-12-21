@@ -6,209 +6,169 @@ import std::data::list::window;
 // Reads from a short buffer receive just the bytes that are present.
 struct Stored<A> {
     layout: Layout,
-    read: List<BitVec(8)> -> A,
-    write: A -> List<BitVec(8)>,
-    sized: (a: A) -> len(write(a)) == layout.size,
-    round: (a: A) -> read(write(a)) == a,
+    read: List<BitVec(8)> → A,
+    write: A → List<BitVec(8)>,
+    sized: (a: A) → len(write(a)) == layout.size,
+    round: (a: A) → read(write(a)) == a,
 }
 
 namespace Stored {
-    fn get<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat) -> A { s.read(take(drop(bytes, at), s.layout.size)) }
-    fn put<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat, a: A) -> List<BitVec(8)> { put_window(bytes, at, s.write(a)) }
+    fn get<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat) → A { s.read(take(drop(bytes, at), s.layout.size)) }
 
-    theorem get_put<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat, a: A, inside: at <= len(bytes)):
-        get(s, put(s, bytes, at, a), at) == a {
+    fn put<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat, a: A) → List<BitVec(8)> { put_window(bytes, at, s.write(a)) }
+
+    theorem get_put<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat, a: A, inside: at <= len(bytes)): get(s, put(s, bytes, at, a), at) == a {
         let ys := s.write(a);
         let buf := put(s, bytes, at, a);
         let width := trans(index_sub(at + len(ys), at), len(ys), s.layout.size, window_width(at, len(ys)), s.sized(a));
-        let restored := J(|n: Nat, e: index_sub(at + len(ys), at) == n| take(drop(buf, at), n) == ys,
-            window_put_window(bytes, at, ys, inside), width);
+        let restored := J(|n: Nat, e: index_sub(at + len(ys), at) == n| take(drop(buf, at), n) == ys, window_put_window(bytes, at, ys, inside), width);
         trans(get(s, buf, at), s.read(ys), a, cong(s.read, take(drop(buf, at), s.layout.size), ys, restored), s.round(a))
     }
 
-    fn byte() -> Stored<BitVec(8)> {
-        MkStored(Layout::bytes(1), BitVec::byte_head, |b: BitVec(8)| Cons(b, Nil), |b: BitVec(8)| Refl(), |b: BitVec(8)| Refl())
-    }
-    fn aligned<A>(s: Stored<A>, log: Nat) -> Stored<A> {
-        MkStored(MkLayout(s.layout.size, log), s.read, s.write, s.sized, s.round)
-    }
-    fn be_bytes(k: Nat) -> Stored<BitVec(byte_width(k))> {
-        MkStored(Layout::bytes(k),
-            |bs: List<BitVec(8)>| BitVec::of_bytes_be(vector_of(bs, k, BitVec::zero())),
-            |w: BitVec(byte_width(k))| BitVec::bytes_be(k, w).value,
-            |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_be(k, w)),
-            |w: BitVec(byte_width(k))| {
-                let v := BitVec::bytes_be(k, w);
-                let r := vector_of(v.value, k, BitVec::zero());
-                trans(BitVec::of_bytes_be(r), BitVec::of_bytes_be(v), w,
-                    cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(u), r, v, vector_of_entries_exact(k, BitVec::zero(), v)),
-                    BitVec::of_bytes_be_bytes_be(k, w))
-            })
-    }
-    fn u16_be() -> Stored<BitVec(16)> { aligned(be_bytes(2), 1) }
-    fn u32_be() -> Stored<BitVec(32)> { aligned(be_bytes(4), 2) }
-    fn u64_be() -> Stored<BitVec(64)> { aligned(be_bytes(8), 3) }
-    fn le_bytes(k: Nat) -> Stored<BitVec(byte_width(k))> {
-        MkStored(Layout::bytes(k),
-            |bs: List<BitVec(8)>| BitVec::of_bytes_le(vector_of(bs, k, BitVec::zero())),
-            |w: BitVec(byte_width(k))| BitVec::bytes_le(k, w).value,
-            |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_le(k, w)),
-            |w: BitVec(byte_width(k))| {
-                let v := BitVec::bytes_le(k, w);
-                let r := vector_of(v.value, k, BitVec::zero());
-                trans(BitVec::of_bytes_le(r), BitVec::of_bytes_le(v), w,
-                    cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(u), r, v, vector_of_entries_exact(k, BitVec::zero(), v)),
-                    BitVec::of_bytes_le_bytes_le(k, w))
-            })
-    }
-    fn u16_le() -> Stored<BitVec(16)> { aligned(le_bytes(2), 1) }
-    fn u32_le() -> Stored<BitVec(32)> { aligned(le_bytes(4), 2) }
-    fn u64_le() -> Stored<BitVec(64)> { aligned(le_bytes(8), 3) }
+    fn byte() → Stored<BitVec(8)> { MkStored(Layout::bytes(1), BitVec::byte_head, |b: BitVec(8)| Cons(b, Nil), |b: BitVec(8)| Refl(), |b: BitVec(8)| Refl()) }
 
-    fn map<A, B>(s: Stored<A>, to: A -> B, from: B -> A, back: (b: B) -> to(from(b)) == b) -> Stored<B> {
-        MkStored(s.layout, |bs: List<BitVec(8)>| to(s.read(bs)), |b: B| s.write(from(b)), |b: B| s.sized(from(b)),
-            |b: B| trans(to(s.read(s.write(from(b)))), to(from(b)), b,
-                cong(to, s.read(s.write(from(b))), from(b), s.round(from(b))), back(b)))
+    fn aligned<A>(s: Stored<A>, log: Nat) → Stored<A> { MkStored(MkLayout(s.layout.size, log), s.read, s.write, s.sized, s.round) }
+
+    fn be_bytes(k: Nat) → Stored<BitVec(byte_width(k))> {
+        MkStored(Layout::bytes(k), |bs: List<BitVec(8)>| BitVec::of_bytes_be(vector_of(bs, k, BitVec::zero())), |w: BitVec(byte_width(k))| BitVec::bytes_be(k, w).value, |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_be(k, w)), |w: BitVec(byte_width(k))| {
+            let v := BitVec::bytes_be(k, w);
+            let r := vector_of(v.value, k, BitVec::zero());
+            trans(BitVec::of_bytes_be(r), BitVec::of_bytes_be(v), w, cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(u), r, v, vector_of_entries_exact(k, BitVec::zero(), v)), BitVec::of_bytes_be_bytes_be(k, w))
+        })
     }
+
+    fn u16_be() → Stored<BitVec(16)> { aligned(be_bytes(2), 1) }
+
+    fn u32_be() → Stored<BitVec(32)> { aligned(be_bytes(4), 2) }
+
+    fn u64_be() → Stored<BitVec(64)> { aligned(be_bytes(8), 3) }
+
+    fn le_bytes(k: Nat) → Stored<BitVec(byte_width(k))> {
+        MkStored(Layout::bytes(k), |bs: List<BitVec(8)>| BitVec::of_bytes_le(vector_of(bs, k, BitVec::zero())), |w: BitVec(byte_width(k))| BitVec::bytes_le(k, w).value, |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_le(k, w)), |w: BitVec(byte_width(k))| {
+            let v := BitVec::bytes_le(k, w);
+            let r := vector_of(v.value, k, BitVec::zero());
+            trans(BitVec::of_bytes_le(r), BitVec::of_bytes_le(v), w, cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(u), r, v, vector_of_entries_exact(k, BitVec::zero(), v)), BitVec::of_bytes_le_bytes_le(k, w))
+        })
+    }
+
+    fn u16_le() → Stored<BitVec(16)> { aligned(le_bytes(2), 1) }
+
+    fn u32_le() → Stored<BitVec(32)> { aligned(le_bytes(4), 2) }
+
+    fn u64_le() → Stored<BitVec(64)> { aligned(le_bytes(8), 3) }
+
+    fn map<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → Stored<B> { MkStored(s.layout, |bs: List<BitVec(8)>| to(s.read(bs)), |b: B| s.write(from(b)), |b: B| s.sized(from(b)), |b: B| trans(to(s.read(s.write(from(b)))), to(from(b)), b, cong(to, s.read(s.write(from(b))), from(b), s.round(from(b))), back(b))) }
+
     // Zero fill up to an enclosing field offset or array stride.
-    fn write_to<A>(s: Stored<A>, a: A, end: Nat) -> List<BitVec(8)> {
-        append(s.write(a), replicate(sub(end, s.layout.size), BitVec::zero()))
-    }
-    theorem len_write_to<A>(s: Stored<A>, a: A, end: Nat, past: s.layout.size <= end):
-        len(write_to(s, a, end)) == end {
+    fn write_to<A>(s: Stored<A>, a: A, end: Nat) → List<BitVec(8)> { append(s.write(a), replicate(sub(end, s.layout.size), BitVec::zero())) }
+
+    theorem len_write_to<A>(s: Stored<A>, a: A, end: Nat, past: s.layout.size <= end): len(write_to(s, a, end)) == end {
         let d := sub(end, s.layout.size);
         let pad := replicate(d, BitVec::zero(n := 8));
-        trans(len(write_to(s, a, end)), len(s.write(a)) + len(pad), end, len_append(s.write(a), pad),
-            trans(len(s.write(a)) + len(pad), s.layout.size + d, end,
-                binary(|i, j: Nat| i + j, len(s.write(a)), s.layout.size, len(pad), d, s.sized(a), len_replicate(d, BitVec::zero(n := 8))),
-                le_add(s.layout.size, end, past)))
+        trans(len(write_to(s, a, end)), len(s.write(a)) + len(pad), end, len_append(s.write(a), pad), trans(len(s.write(a)) + len(pad), s.layout.size + d, end, binary(|i, j: Nat| i + j, len(s.write(a)), s.layout.size, len(pad), d, s.sized(a), len_replicate(d, BitVec::zero(n := 8))), le_add(s.layout.size, end, past)))
     }
-    theorem take_write<A>(s: Stored<A>, a: A, rest: List<BitVec(8)>):
-        take(append(s.write(a), rest), s.layout.size) == s.write(a) =
-        J(|n: Nat, e: len(s.write(a)) == n| take(append(s.write(a), rest), n) == s.write(a),
-            take_append_len(s.write(a), rest), s.sized(a));
-    theorem take_write_to<A>(s: Stored<A>, a: A, end: Nat, rest: List<BitVec(8)>):
-        take(append(write_to(s, a, end), rest), s.layout.size) == s.write(a) {
+
+    theorem take_write<A>(s: Stored<A>, a: A, rest: List<BitVec(8)>): take(append(s.write(a), rest), s.layout.size) == s.write(a) = J(|n: Nat, e: len(s.write(a)) == n| take(append(s.write(a), rest), n) == s.write(a), take_append_len(s.write(a), rest), s.sized(a));
+
+    theorem take_write_to<A>(s: Stored<A>, a: A, end: Nat, rest: List<BitVec(8)>): take(append(write_to(s, a, end), rest), s.layout.size) == s.write(a) {
         let pad := replicate(sub(end, s.layout.size), BitVec::zero(n := 8));
         let left := append(write_to(s, a, end), rest);
         let right := append(s.write(a), append(pad, rest));
-        trans(take(left, s.layout.size), take(right, s.layout.size), s.write(a),
-            cong(|bs: List<BitVec(8)>| take(bs, s.layout.size), left, right, append_assoc(s.write(a), pad, rest)),
-            take_write(s, a, append(pad, rest)))
+        trans(take(left, s.layout.size), take(right, s.layout.size), s.write(a), cong(|bs: List<BitVec(8)>| take(bs, s.layout.size), left, right, append_assoc(s.write(a), pad, rest)), take_write(s, a, append(pad, rest)))
     }
-    theorem drop_write_to<A>(s: Stored<A>, a: A, end: Nat, rest: List<BitVec(8)>, past: s.layout.size <= end):
-        drop(append(write_to(s, a, end), rest), end) == rest =
-        J(|n: Nat, e: len(write_to(s, a, end)) == n| drop(append(write_to(s, a, end), rest), n) == rest,
-            window_drop_prefix(write_to(s, a, end), rest), len_write_to(s, a, end, past));
-    theorem read_prefix<A>(s: Stored<A>, a: A, bs: List<BitVec(8)>, h: take(bs, s.layout.size) == s.write(a)):
-        s.read(take(bs, s.layout.size)) == a =
-        trans(s.read(take(bs, s.layout.size)), s.read(s.write(a)), a,
-            cong(s.read, take(bs, s.layout.size), s.write(a), h), s.round(a));
-    fn padded<A>(s: Stored<A>) -> Stored<A> {
+
+    theorem drop_write_to<A>(s: Stored<A>, a: A, end: Nat, rest: List<BitVec(8)>, past: s.layout.size <= end): drop(append(write_to(s, a, end), rest), end) == rest = J(|n: Nat, e: len(write_to(s, a, end)) == n| drop(append(write_to(s, a, end), rest), n) == rest, window_drop_prefix(write_to(s, a, end), rest), len_write_to(s, a, end, past));
+
+    theorem read_prefix<A>(s: Stored<A>, a: A, bs: List<BitVec(8)>, h: take(bs, s.layout.size) == s.write(a)): s.read(take(bs, s.layout.size)) == a = trans(s.read(take(bs, s.layout.size)), s.read(s.write(a)), a, cong(s.read, take(bs, s.layout.size), s.write(a), h), s.round(a));
+
+    fn padded<A>(s: Stored<A>) → Stored<A> {
         let k := Layout::stride(s.layout);
-        MkStored(Layout::pad_to_align(s.layout), |bs: List<BitVec(8)>| s.read(take(bs, s.layout.size)),
-            |a: A| write_to(s, a, k), |a: A| len_write_to(s, a, k, Layout::stride_ge(s.layout)),
-            |a: A| read_prefix(s, a, write_to(s, a, k), take_write(s, a, replicate(sub(k, s.layout.size), BitVec::zero()))))
+        MkStored(Layout::pad_to_align(s.layout), |bs: List<BitVec(8)>| s.read(take(bs, s.layout.size)), |a: A| write_to(s, a, k), |a: A| len_write_to(s, a, k, Layout::stride_ge(s.layout)), |a: A| read_prefix(s, a, write_to(s, a, k), take_write(s, a, replicate(sub(k, s.layout.size), BitVec::zero()))))
     }
-    fn record<F, R>(fields: Stored<F>, to: F -> R, from: R -> F, back: (r: R) -> to(from(r)) == r) -> Stored<R> {
-        map(padded(fields), to, from, back)
+
+    fn record<F, R>(fields: Stored<F>, to: F → R, from: R → F, back: (r: R) → to(from(r)) == r) → Stored<R> { map(padded(fields), to, from, back) }
+
+    theorem len_join(xs, ys: List<BitVec(8)>, n, m: Nat, h: len(xs) == n, g: len(ys) == m): len(append(xs, ys)) == n + m = trans(len(append(xs, ys)), len(xs) + len(ys), n + m, len_append(xs, ys), binary(|i, j: Nat| i + j, len(xs), n, len(ys), m, h, g));
+
+    theorem pair_back<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p {
+        match p {
+            MkPair(a, b) => Refl()
+        }
     }
-    theorem len_join(xs, ys: List<BitVec(8)>, n, m: Nat, h: len(xs) == n, g: len(ys) == m):
-        len(append(xs, ys)) == n + m =
-        trans(len(append(xs, ys)), len(xs) + len(ys), n + m, len_append(xs, ys),
-            binary(|i, j: Nat| i + j, len(xs), n, len(ys), m, h, g));
-    theorem pair_back<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p { match p { MkPair(a, b) => Refl() } }
-    fn then<A, B>(s: Stored<A>, t: Stored<B>) -> Stored<Pair<A, B>> {
+
+    fn then<A, B>(s: Stored<A>, t: Stored<B>) → Stored<Pair<A, B>> {
         let k := Layout::offset_of(s.layout, t.layout);
         let bound := Layout::offset_of_ge(s.layout, t.layout);
-        MkStored(Layout::extend(s.layout, t.layout),
-            |bs: List<BitVec(8)>| MkPair(s.read(take(bs, s.layout.size)), t.read(take(drop(bs, k), t.layout.size))),
-            |p: Pair<A, B>| append(write_to(s, p.fst, k), t.write(p.snd)),
-            |p: Pair<A, B>| len_join(write_to(s, p.fst, k), t.write(p.snd), k, t.layout.size,
-                len_write_to(s, p.fst, k, bound), t.sized(p.snd)),
-            |p: Pair<A, B>| {
-                let bs := append(write_to(s, p.fst, k), t.write(p.snd));
-                let first := s.read(take(bs, s.layout.size));
-                let last := t.read(take(drop(bs, k), t.layout.size));
-                let tail := trans(take(drop(bs, k), t.layout.size), take(t.write(p.snd), t.layout.size), t.write(p.snd),
-                    cong(|ys: List<BitVec(8)>| take(ys, t.layout.size), drop(bs, k), t.write(p.snd),
-                        drop_write_to(s, p.fst, k, t.write(p.snd), bound)),
-                    J(|n: Nat, e: len(t.write(p.snd)) == n| take(t.write(p.snd), n) == t.write(p.snd),
-                        take_len(t.write(p.snd)), t.sized(p.snd)));
-                trans(MkPair(first, last), MkPair(p.fst, p.snd), p,
-                    binary(|a: A, b: B| MkPair(a, b), first, p.fst, last, p.snd,
-                        read_prefix(s, p.fst, bs, take_write_to(s, p.fst, k, t.write(p.snd))),
-                        read_prefix(t, p.snd, drop(bs, k), tail)),
-                    pair_back(p))
-            })
+        MkStored(Layout::extend(s.layout, t.layout), |bs: List<BitVec(8)>| MkPair(s.read(take(bs, s.layout.size)), t.read(take(drop(bs, k), t.layout.size))), |p: Pair<A, B>| append(write_to(s, p.fst, k), t.write(p.snd)), |p: Pair<A, B>| len_join(write_to(s, p.fst, k), t.write(p.snd), k, t.layout.size, len_write_to(s, p.fst, k, bound), t.sized(p.snd)), |p: Pair<A, B>| {
+            let bs := append(write_to(s, p.fst, k), t.write(p.snd));
+            let first := s.read(take(bs, s.layout.size));
+            let last := t.read(take(drop(bs, k), t.layout.size));
+            let tail := trans(take(drop(bs, k), t.layout.size), take(t.write(p.snd), t.layout.size), t.write(p.snd), cong(|ys: List<BitVec(8)>| take(ys, t.layout.size), drop(bs, k), t.write(p.snd), drop_write_to(s, p.fst, k, t.write(p.snd), bound)), J(|n: Nat, e: len(t.write(p.snd)) == n| take(t.write(p.snd), n) == t.write(p.snd), take_len(t.write(p.snd)), t.sized(p.snd)));
+            trans(MkPair(first, last), MkPair(p.fst, p.snd), p, binary(|a: A, b: B| MkPair(a, b), first, p.fst, last, p.snd, read_prefix(s, p.fst, bs, take_write_to(s, p.fst, k, t.write(p.snd))), read_prefix(t, p.snd, drop(bs, k), tail)), pair_back(p))
+        })
     }
+
     theorem get_padded<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat): get(padded(s), bytes, at) == get(s, bytes, at) {
         let bs := drop(bytes, at);
         let k := Layout::stride(s.layout);
         cong(s.read, take(take(bs, k), s.layout.size), take(bs, s.layout.size), take_take(bs, k, s.layout.size, Layout::stride_ge(s.layout)))
     }
-    theorem get_map<A, B>(s: Stored<A>, to: A -> B, from: B -> A, back: (b: B) -> to(from(b)) == b, bytes: List<BitVec(8)>, at: Nat):
-        get(map(s, to, from, back), bytes, at) == to(get(s, bytes, at)) = Refl();
-    theorem get_then_fst<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat):
-        get(then(s, t), bytes, at).fst == get(s, bytes, at) {
+
+    theorem get_map<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b, bytes: List<BitVec(8)>, at: Nat): get(map(s, to, from, back), bytes, at) == to(get(s, bytes, at)) = Refl();
+
+    theorem get_then_fst<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat): get(then(s, t), bytes, at).fst == get(s, bytes, at) {
         let bs := drop(bytes, at);
         let k := Layout::extend(s.layout, t.layout).size;
         cong(s.read, take(take(bs, k), s.layout.size), take(bs, s.layout.size), take_take(bs, k, s.layout.size, Layout::extend_first_inside(s.layout, t.layout)))
     }
-    theorem cut_span<A>(xs: List<A>, i, n: Nat): drop(take(xs, i + n), i) == take(drop(xs, i), n) =
-        trans(drop(take(xs, i + n), i), take(drop(xs, i), index_sub(i + n, i)), take(drop(xs, i), n),
-            drop_take(xs, i + n, i), cong(take(drop(xs, i)), index_sub(i + n, i), n, window_width(i, n)));
-    theorem subspan(bytes: List<BitVec(8)>, at, k, n: Nat):
-        drop(take(drop(bytes, at), k + n), k) == take(drop(bytes, at + k), n) {
+
+    theorem cut_span<A>(xs: List<A>, i, n: Nat): drop(take(xs, i + n), i) == take(drop(xs, i), n) = trans(drop(take(xs, i + n), i), take(drop(xs, i), index_sub(i + n, i)), take(drop(xs, i), n), drop_take(xs, i + n, i), cong(take(drop(xs, i)), index_sub(i + n, i), n, window_width(i, n)));
+
+    theorem subspan(bytes: List<BitVec(8)>, at, k, n: Nat): drop(take(drop(bytes, at), k + n), k) == take(drop(bytes, at + k), n) {
         let bs := drop(bytes, at);
-        trans(drop(take(bs, k + n), k), take(drop(bs, k), index_sub(k + n, k)), take(drop(bytes, at + k), n),
-            drop_take(bs, k + n, k),
-            binary(take<BitVec(8)>, drop(bs, k), drop(bytes, at + k), index_sub(k + n, k), n,
-                drop_drop(bytes, at, k), window_width(k, n)))
+        trans(drop(take(bs, k + n), k), take(drop(bs, k), index_sub(k + n, k)), take(drop(bytes, at + k), n), drop_take(bs, k + n, k), binary(take<BitVec(8)>, drop(bs, k), drop(bytes, at + k), index_sub(k + n, k), n, drop_drop(bytes, at, k), window_width(k, n)))
     }
-    theorem get_then_snd<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat):
-        get(then(s, t), bytes, at).snd == get(t, bytes, at + Layout::offset_of(s.layout, t.layout)) {
+
+    theorem get_then_snd<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat): get(then(s, t), bytes, at).snd == get(t, bytes, at + Layout::offset_of(s.layout, t.layout)) {
         let k := Layout::offset_of(s.layout, t.layout);
         let n := t.layout.size;
         let tail := drop(take(drop(bytes, at), k + n), k);
         let right := drop(bytes, at + k);
-        cong(t.read, take(tail, n), take(right, n),
-            trans(take(tail, n), take(take(right, n), n), take(right, n),
-                cong(|bs: List<BitVec(8)>| take(bs, n), tail, take(right, n), subspan(bytes, at, k, n)),
-                take_take(right, n, n, le_refl(n))))
+        cong(t.read, take(tail, n), take(right, n), trans(take(tail, n), take(take(right, n), n), take(right, n), cong(|bs: List<BitVec(8)>| take(bs, n), tail, take(right, n), subspan(bytes, at, k, n)), take_take(right, n, n, le_refl(n))))
     }
-    theorem get_then<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat):
-        get(then(s, t), bytes, at) == MkPair(get(s, bytes, at), get(t, bytes, at + Layout::offset_of(s.layout, t.layout))) {
+
+    theorem get_then<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat): get(then(s, t), bytes, at) == MkPair(get(s, bytes, at), get(t, bytes, at + Layout::offset_of(s.layout, t.layout))) {
         let p := get(then(s, t), bytes, at);
-        binary(|a: A, b: B| MkPair(a, b), p.fst, get(s, bytes, at), p.snd, get(t, bytes, at + Layout::offset_of(s.layout, t.layout)),
-            get_then_fst(s, t, bytes, at), get_then_snd(s, t, bytes, at))
+        binary(|a: A, b: B| MkPair(a, b), p.fst, get(s, bytes, at), p.snd, get(t, bytes, at + Layout::offset_of(s.layout, t.layout)), get_then_fst(s, t, bytes, at), get_then_snd(s, t, bytes, at))
     }
 
     // Each array element occupies a full stride, including the last.
-    fn write_list<A>(s: Stored<A>, xs: List<A>) -> List<BitVec(8)> {
-        match xs { Nil => Nil, Cons(a, rest) with (ih) => append(padded(s).write(a), ih) }
+    fn write_list<A>(s: Stored<A>, xs: List<A>) → List<BitVec(8)> {
+        match xs {
+            Nil => Nil,
+            Cons(a, rest) with (ih) => append(padded(s).write(a), ih)
+        }
     }
-    fn write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)) -> List<BitVec(8)> { write_list(s, xs.value) }
-    fn read_all<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>) -> Vector<A>(n) {
+
+    fn write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)) → List<BitVec(8)> { write_list(s, xs.value) }
+
+    fn read_all<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>) → Vector<A>(n) {
         match n generalizing (bytes) {
             Zero => vnil<A>(),
             Succ(k) with (ih) => vcons(k, padded(s).read(bytes), ih(drop(bytes, Layout::stride(s.layout)))),
         }
     }
-    theorem len_write_list<A>(s: Stored<A>, xs: List<A>):
-        len(write_list(s, xs)) == mul(len(xs), Layout::stride(s.layout)) {
+
+    theorem len_write_list<A>(s: Stored<A>, xs: List<A>): len(write_list(s, xs)) == mul(len(xs), Layout::stride(s.layout)) {
         match xs {
             Nil => Refl(),
-            Cons(a, rest) with (ih) => len_join(padded(s).write(a), write_list(s, rest), Layout::stride(s.layout),
-                mul(len(rest), Layout::stride(s.layout)), padded(s).sized(a), ih),
+            Cons(a, rest) with (ih) => len_join(padded(s).write(a), write_list(s, rest), Layout::stride(s.layout), mul(len(rest), Layout::stride(s.layout)), padded(s).sized(a), ih),
         }
     }
-    theorem len_write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)):
-        len(write_all(s, n, xs)) == mul(n, Layout::stride(s.layout)) =
-        J(|k: Nat, e: len(xs.value) == k| len(write_list(s, xs.value)) == mul(k, Layout::stride(s.layout)),
-            len_write_list(s, xs.value), vector_entries_len(n, xs));
-    theorem read_list<A>(s: Stored<A>, xs: List<A>):
-        vector_entries(len(xs), read_all(s, len(xs), write_list(s, xs))) == xs {
+
+    theorem len_write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)): len(write_all(s, n, xs)) == mul(n, Layout::stride(s.layout)) = J(|k: Nat, e: len(xs.value) == k| len(write_list(s, xs.value)) == mul(k, Layout::stride(s.layout)), len_write_list(s, xs.value), vector_entries_len(n, xs));
+
+    theorem read_list<A>(s: Stored<A>, xs: List<A>): vector_entries(len(xs), read_all(s, len(xs), write_list(s, xs))) == xs {
         match xs {
             Nil => Refl(),
             Cons(a, rest) with (ih) => {
@@ -216,42 +176,32 @@ namespace Stored {
                 let k := Layout::stride(s.layout);
                 let whole := append(write_to(s, a, k), bs);
                 let read := |buf: List<BitVec(8)>| vector_entries(len(rest), read_all(s, len(rest), buf));
-                cong_cons(padded(s).read(whole), a, read(drop(whole, k)), rest,
-                    read_prefix(s, a, whole, take_write_to(s, a, k, bs)),
-                    trans(read(drop(whole, k)), read(bs), rest,
-                        cong(read, drop(whole, k), bs, drop_write_to(s, a, k, bs, Layout::stride_ge(s.layout))), ih))
+                cong_cons(padded(s).read(whole), a, read(drop(whole, k)), rest, read_prefix(s, a, whole, take_write_to(s, a, k, bs)), trans(read(drop(whole, k)), read(bs), rest, cong(read, drop(whole, k), bs, drop_write_to(s, a, k, bs, Layout::stride_ge(s.layout))), ih))
             },
         }
     }
-    theorem read_all_write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)): read_all(s, n, write_all(s, n, xs)) == xs =
-        vector_entries_inj(n, read_all(s, n, write_all(s, n, xs)), xs,
-            J(|k: Nat, e: len(xs.value) == k| vector_entries(k, read_all(s, k, write_list(s, xs.value))) == xs.value,
-                read_list(s, xs.value), vector_entries_len(n, xs)));
-    fn array<A>(s: Stored<A>, n: Nat) -> Stored<Vector<A>(n)> {
-        MkStored(Layout::array(s.layout, n), read_all(s, n), write_all(s, n), len_write_all(s, n), read_all_write_all(s, n))
-    }
+
+    theorem read_all_write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)): read_all(s, n, write_all(s, n, xs)) == xs = vector_entries_inj(n, read_all(s, n, write_all(s, n, xs)), xs, J(|k: Nat, e: len(xs.value) == k| vector_entries(k, read_all(s, k, write_list(s, xs.value))) == xs.value, read_list(s, xs.value), vector_entries_len(n, xs)));
+
+    fn array<A>(s: Stored<A>, n: Nat) → Stored<Vector<A>(n)> { MkStored(Layout::array(s.layout, n), read_all(s, n), write_all(s, n), len_write_all(s, n), read_all_write_all(s, n)) }
+
     theorem lower_index(i, n: Nat, h: Succ(i) < Succ(n)): i < n = by omega;
-    theorem read_all_nth<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>, i: Nat): i < n ->
-        nth(vector_entries(n, read_all(s, n, bytes)), i) == Some(get(s, bytes, mul(i, Layout::stride(s.layout)))) {
+
+    theorem read_all_nth<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>, i: Nat): i < n → nth(vector_entries(n, read_all(s, n, bytes)), i) == Some(get(s, bytes, mul(i, Layout::stride(s.layout)))) {
         match n generalizing (bytes, i) {
             Zero => |h: i < 0| false_elim(nat_succ_not_le_zero(i, h)),
             Succ(k) with (ih) => match i {
-                Zero => |h: 0 < Succ(k)| cong(|bs: List<BitVec(8)>| Some(padded(s).read(bs)), bytes, drop(bytes, 0),
-                    sym(drop(bytes, 0), bytes, drop_zero(bytes))),
+                Zero => |h: 0 < Succ(k)| cong(|bs: List<BitVec(8)>| Some(padded(s).read(bs)), bytes, drop(bytes, 0), sym(drop(bytes, 0), bytes, drop_zero(bytes))),
                 Succ(j) => |h: Succ(j) < Succ(k)| {
                     let d := Layout::stride(s.layout);
                     let off := mul(j, d);
-                    trans(nth(vector_entries(k, read_all(s, k, drop(bytes, d))), j),
-                        Some(get(s, drop(bytes, d), off)), Some(get(s, bytes, d + off)),
-                        ih(drop(bytes, d), j, lower_index(j, k, h)),
-                        cong(|bs: List<BitVec(8)>| Some(padded(s).read(bs)), drop(drop(bytes, d), off), drop(bytes, d + off),
-                            drop_drop(bytes, d, off)))
+                    trans(nth(vector_entries(k, read_all(s, k, drop(bytes, d))), j), Some(get(s, drop(bytes, d), off)), Some(get(s, bytes, d + off)), ih(drop(bytes, d), j, lower_index(j, k, h)), cong(|bs: List<BitVec(8)>| Some(padded(s).read(bs)), drop(drop(bytes, d), off), drop(bytes, d + off), drop_drop(bytes, d, off)))
                 },
             },
         }
     }
-    theorem get_array_nth<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>, at, i: Nat, inside: i < n):
-        nth(get(array(s, n), bytes, at).value, i) == Some(get(s, bytes, at + mul(i, Layout::stride(s.layout)))) {
+
+    theorem get_array_nth<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>, at, i: Nat, inside: i < n): nth(get(array(s, n), bytes, at).value, i) == Some(get(s, bytes, at + mul(i, Layout::stride(s.layout)))) {
         let d := Layout::stride(s.layout);
         let off := mul(i, d);
         let end := off + s.layout.size;
@@ -259,25 +209,19 @@ namespace Stored {
         let whole := take(bs, mul(n, d));
         let part := drop(take(bs, end), off);
         let trim := take_take(bs, mul(n, d), end, Layout::array_element_inside(s.layout, n, i, inside));
-        let slice := trans(drop(take(whole, end), off), part, take(drop(bytes, at + off), s.layout.size),
-            cong(|b: List<BitVec(8)>| drop(b, off), take(whole, end), take(bs, end), trim), subspan(bytes, at, off, s.layout.size));
+        let slice := trans(drop(take(whole, end), off), part, take(drop(bytes, at + off), s.layout.size), cong(|b: List<BitVec(8)>| drop(b, off), take(whole, end), take(bs, end), trim), subspan(bytes, at, off, s.layout.size));
         let local := cut_span(whole, off, s.layout.size);
-        trans(nth(get(array(s, n), bytes, at).value, i), Some(get(s, whole, off)), Some(get(s, bytes, at + off)),
-            read_all_nth(s, n, whole, i, inside),
-            cong(|b: List<BitVec(8)>| Some(s.read(b)), take(drop(whole, off), s.layout.size), take(drop(bytes, at + off), s.layout.size),
-                trans(take(drop(whole, off), s.layout.size), drop(take(whole, end), off), take(drop(bytes, at + off), s.layout.size),
-                    sym(drop(take(whole, end), off), take(drop(whole, off), s.layout.size), local), slice)))
+        trans(nth(get(array(s, n), bytes, at).value, i), Some(get(s, whole, off)), Some(get(s, bytes, at + off)), read_all_nth(s, n, whole, i, inside), cong(|b: List<BitVec(8)>| Some(s.read(b)), take(drop(whole, off), s.layout.size), take(drop(bytes, at + off), s.layout.size), trans(take(drop(whole, off), s.layout.size), drop(take(whole, end), off), take(drop(bytes, at + off), s.layout.size), sym(drop(take(whole, end), off), take(drop(whole, off), s.layout.size), local), slice)))
     }
-    theorem get_array_index<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>, at, i: Nat, inside: i < n):
-        vector_index(n, get(array(s, n), bytes, at), i, inside) == get(s, bytes, at + mul(i, Layout::stride(s.layout))) {
+
+    theorem get_array_index<A>(s: Stored<A>, n: Nat, bytes: List<BitVec(8)>, at, i: Nat, inside: i < n): vector_index(n, get(array(s, n), bytes, at), i, inside) == get(s, bytes, at + mul(i, Layout::stride(s.layout))) {
         let v := get(array(s, n), bytes, at);
         let a := vector_index(n, v, i, inside);
         let b := get(s, bytes, at + mul(i, Layout::stride(s.layout)));
-        Option_some_inj(a, b, trans(Some(a), nth(v.value, i), Some(b),
-            sym(nth(v.value, i), Some(a), vector_entries_nth(n, v, i, inside)), get_array_nth(s, n, bytes, at, i, inside)))
+        Option_some_inj(a, b, trans(Some(a), nth(v.value, i), Some(b), sym(nth(v.value, i), Some(a), vector_entries_nth(n, v, i, inside)), get_array_nth(s, n, bytes, at, i, inside)))
     }
 
-    theorem drop_room<A>(xs: List<A>, k, n: Nat): k + n <= len(xs) -> n <= len(drop(xs, k)) {
+    theorem drop_room<A>(xs: List<A>, k, n: Nat): k + n <= len(xs) → n <= len(drop(xs, k)) {
         match xs generalizing (k) {
             Nil => |h: k + n <= 0| le_trans(n, k + n, 0, le_add_r(k, n), h),
             Cons(x, rest) with (ih) => match k {
@@ -286,119 +230,93 @@ namespace Stored {
             },
         }
     }
-    theorem len_put<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat, a: A, fits: at + s.layout.size <= len(bytes)):
-        len(put(s, bytes, at, a)) == len(bytes) =
-        len_put_window(bytes, at, s.write(a), J(|m: Nat, e: s.layout.size == m| m <= len(drop(bytes, at)),
-            drop_room(bytes, at, s.layout.size, fits), sym(len(s.write(a)), s.layout.size, s.sized(a))));
-    fn Exact<A>(s: Stored<A>) -> Sort { (bytes: List<BitVec(8)>) -> len(bytes) == s.layout.size -> s.write(s.read(bytes)) == bytes }
+
+    theorem len_put<A>(s: Stored<A>, bytes: List<BitVec(8)>, at: Nat, a: A, fits: at + s.layout.size <= len(bytes)): len(put(s, bytes, at, a)) == len(bytes) = len_put_window(bytes, at, s.write(a), J(|m: Nat, e: s.layout.size == m| m <= len(drop(bytes, at)), drop_room(bytes, at, s.layout.size, fits), sym(len(s.write(a)), s.layout.size, s.sized(a))));
+
+    fn Exact<A>(s: Stored<A>) → Sort { (bytes: List<BitVec(8)>) → len(bytes) == s.layout.size → s.write(s.read(bytes)) == bytes }
+
     theorem exact_aligned<A>(s: Stored<A>, log: Nat, exact: Exact(s)): Exact(aligned(s, log)) = exact;
-    theorem window_get<A>(s: Stored<A>, exact: Exact(s), bytes: List<BitVec(8)>, at: Nat, fits: at + s.layout.size <= len(bytes)):
-        take(drop(bytes, at), s.layout.size) == s.write(get(s, bytes, at)) {
+
+    theorem window_get<A>(s: Stored<A>, exact: Exact(s), bytes: List<BitVec(8)>, at: Nat, fits: at + s.layout.size <= len(bytes)): take(drop(bytes, at), s.layout.size) == s.write(get(s, bytes, at)) {
         let bs := take(drop(bytes, at), s.layout.size);
         sym(s.write(get(s, bytes, at)), bs, exact(bs, len_take(drop(bytes, at), s.layout.size, drop_room(bytes, at, s.layout.size, fits))))
     }
+
     theorem exact_be_bytes(k: Nat): Exact(be_bytes(k)) {
         |bs: List<BitVec(8)>, h: len(bs) == k| {
             let v := vector_of(bs, k, BitVec::zero(n := 8));
             let u := BitVec::bytes_be(k, BitVec::of_bytes_be(v));
-            trans(u.value, v.value, bs, cong(vector_entries<BitVec(8)>(k), u, v, BitVec::bytes_be_of_bytes_be(k, v)),
-                entries_vector_of(k, BitVec::zero(), bs, h))
+            trans(u.value, v.value, bs, cong(vector_entries<BitVec(8)>(k), u, v, BitVec::bytes_be_of_bytes_be(k, v)), entries_vector_of(k, BitVec::zero(), bs, h))
         }
     }
-    theorem get_be_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat):
-        get(be_bytes(k), bytes, at) == BitVec::of_bytes_be(vector_at(bytes, at, k, BitVec::zero())) {
+
+    theorem get_be_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat): get(be_bytes(k), bytes, at) == BitVec::of_bytes_be(vector_at(bytes, at, k, BitVec::zero())) {
         let z := BitVec::zero(n := 8);
-        cong(|v: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(v), vector_of(take(drop(bytes, at), k), k, z),
-            vector_at(bytes, at, k, z), vector_of_take(k, z, drop(bytes, at)))
+        cong(|v: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(v), vector_of(take(drop(bytes, at), k), k, z), vector_at(bytes, at, k, z), vector_of_take(k, z, drop(bytes, at)))
     }
+
     theorem exact_le_bytes(k: Nat): Exact(le_bytes(k)) {
         |bs: List<BitVec(8)>, h: len(bs) == k| {
             let v := vector_of(bs, k, BitVec::zero(n := 8));
             let u := BitVec::bytes_le(k, BitVec::of_bytes_le(v));
-            trans(u.value, v.value, bs, cong(vector_entries<BitVec(8)>(k), u, v, BitVec::bytes_le_of_bytes_le(k, v)),
-                entries_vector_of(k, BitVec::zero(), bs, h))
+            trans(u.value, v.value, bs, cong(vector_entries<BitVec(8)>(k), u, v, BitVec::bytes_le_of_bytes_le(k, v)), entries_vector_of(k, BitVec::zero(), bs, h))
         }
     }
-    theorem get_le_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat):
-        get(le_bytes(k), bytes, at) == BitVec::of_bytes_le(vector_at(bytes, at, k, BitVec::zero())) {
+
+    theorem get_le_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat): get(le_bytes(k), bytes, at) == BitVec::of_bytes_le(vector_at(bytes, at, k, BitVec::zero())) {
         let z := BitVec::zero(n := 8);
-        cong(|v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v), vector_of(take(drop(bytes, at), k), k, z),
-            vector_at(bytes, at, k, z), vector_of_take(k, z, drop(bytes, at)))
+        cong(|v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v), vector_of(take(drop(bytes, at), k), k, z), vector_at(bytes, at, k, z), vector_of_take(k, z, drop(bytes, at)))
     }
-    theorem prefix<A>(xs, ys: List<A>, k: Nat, h: k <= len(xs)):
-        take(put_window(xs, k, ys), k) == take(xs, k) {
+
+    theorem prefix<A>(xs, ys: List<A>, k: Nat, h: k <= len(xs)): take(put_window(xs, k, ys), k) == take(xs, k) {
         let front := take(xs, k);
         let back := append(ys, drop(drop(xs, k), len(ys)));
         J(|m: Nat, e: len(front) == m| take(append(front, back), m) == front, take_append_len(front, back), len_take(xs, k, h))
     }
-    theorem suffix<A>(xs, ys: List<A>, k: Nat, h: k <= len(xs)):
-        drop(put_window(xs, k, ys), k + len(ys)) == drop(xs, k + len(ys)) {
+
+    theorem suffix<A>(xs, ys: List<A>, k: Nat, h: k <= len(xs)): drop(put_window(xs, k, ys), k + len(ys)) == drop(xs, k + len(ys)) {
         let front := take(xs, k);
         let end := drop(drop(xs, k), len(ys));
         let back := append(ys, end);
         let buf := put_window(xs, k, ys);
         let cut := J(|m: Nat, e: len(front) == m| drop(buf, m) == back, window_drop_prefix(front, back), len_take(xs, k, h));
-        trans(drop(buf, k + len(ys)), drop(drop(buf, k), len(ys)), drop(xs, k + len(ys)),
-            sym(drop(drop(buf, k), len(ys)), drop(buf, k + len(ys)), drop_drop(buf, k, len(ys))),
-            trans(drop(drop(buf, k), len(ys)), drop(back, len(ys)), drop(xs, k + len(ys)),
-                cong(|bs: List<A>| drop(bs, len(ys)), drop(buf, k), back, cut),
-                trans(drop(back, len(ys)), end, drop(xs, k + len(ys)), window_drop_prefix(ys, end), drop_drop(xs, k, len(ys)))))
+        trans(drop(buf, k + len(ys)), drop(drop(buf, k), len(ys)), drop(xs, k + len(ys)), sym(drop(drop(buf, k), len(ys)), drop(buf, k + len(ys)), drop_drop(buf, k, len(ys))), trans(drop(drop(buf, k), len(ys)), drop(back, len(ys)), drop(xs, k + len(ys)), cong(|bs: List<A>| drop(bs, len(ys)), drop(buf, k), back, cut), trans(drop(back, len(ys)), end, drop(xs, k + len(ys)), window_drop_prefix(ys, end), drop_drop(xs, k, len(ys)))))
     }
-    theorem prefix_mono<A>(xs, ys: List<A>, i, k: Nat, h: i <= k, eq: take(xs, k) == take(ys, k)): take(xs, i) == take(ys, i) =
-        trans(take(xs, i), take(take(xs, k), i), take(ys, i),
-            sym(take(take(xs, k), i), take(xs, i), take_take(xs, k, i, h)),
-            trans(take(take(xs, k), i), take(take(ys, k), i), take(ys, i),
-                cong(|bs: List<A>| take(bs, i), take(xs, k), take(ys, k), eq), take_take(ys, k, i, h)));
+
+    theorem prefix_mono<A>(xs, ys: List<A>, i, k: Nat, h: i <= k, eq: take(xs, k) == take(ys, k)): take(xs, i) == take(ys, i) = trans(take(xs, i), take(take(xs, k), i), take(ys, i), sym(take(take(xs, k), i), take(xs, i), take_take(xs, k, i, h)), trans(take(take(xs, k), i), take(take(ys, k), i), take(ys, i), cong(|bs: List<A>| take(bs, i), take(xs, k), take(ys, k), eq), take_take(ys, k, i, h)));
+
     theorem suffix_mono<A>(xs, ys: List<A>, i, k: Nat, h: k <= i, eq: drop(xs, k) == drop(ys, k)): drop(xs, i) == drop(ys, i) {
         let j := sub(i, k);
-        J(|m: Nat, e: k + j == m| drop(xs, m) == drop(ys, m),
-            trans(drop(xs, k + j), drop(drop(xs, k), j), drop(ys, k + j),
-                sym(drop(drop(xs, k), j), drop(xs, k + j), drop_drop(xs, k, j)),
-                trans(drop(drop(xs, k), j), drop(drop(ys, k), j), drop(ys, k + j),
-                    cong(|bs: List<A>| drop(bs, j), drop(xs, k), drop(ys, k), eq), drop_drop(ys, k, j))),
-            le_add(k, i, h))
+        J(|m: Nat, e: k + j == m| drop(xs, m) == drop(ys, m), trans(drop(xs, k + j), drop(drop(xs, k), j), drop(ys, k + j), sym(drop(drop(xs, k), j), drop(xs, k + j), drop_drop(xs, k, j)), trans(drop(drop(xs, k), j), drop(drop(ys, k), j), drop(ys, k + j), cong(|bs: List<A>| drop(bs, j), drop(xs, k), drop(ys, k), eq), drop_drop(ys, k, j))), le_add(k, i, h))
     }
-    theorem get_put_apart<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at, other: Nat, a: A,
-        apart: Or::<other + t.layout.size <= at, at + s.layout.size <= other>, inside: at <= len(bytes)):
-        get(t, put(s, bytes, at, a), other) == get(t, bytes, other) {
+
+    theorem get_put_apart<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at, other: Nat, a: A, apart: Or::<other + t.layout.size <= at, at + s.layout.size <= other>, inside: at <= len(bytes)): get(t, put(s, bytes, at, a), other) == get(t, bytes, other) {
         let buf := put(s, bytes, at, a);
         let n := t.layout.size;
         cong(t.read, take(drop(buf, other), n), take(drop(bytes, other), n), match apart {
             Inl(before) => {
                 let i := other + n;
-                trans(take(drop(buf, other), n), drop(take(buf, i), other), take(drop(bytes, other), n),
-                    sym(drop(take(buf, i), other), take(drop(buf, other), n), cut_span(buf, other, n)),
-                    trans(drop(take(buf, i), other), drop(take(bytes, i), other), take(drop(bytes, other), n),
-                        cong(|bs: List<BitVec(8)>| drop(bs, other), take(buf, i), take(bytes, i),
-                            prefix_mono(buf, bytes, i, at, before, prefix(bytes, s.write(a), at, inside))), cut_span(bytes, other, n)))
+                trans(take(drop(buf, other), n), drop(take(buf, i), other), take(drop(bytes, other), n), sym(drop(take(buf, i), other), take(drop(buf, other), n), cut_span(buf, other, n)), trans(drop(take(buf, i), other), drop(take(bytes, i), other), take(drop(bytes, other), n), cong(|bs: List<BitVec(8)>| drop(bs, other), take(buf, i), take(bytes, i), prefix_mono(buf, bytes, i, at, before, prefix(bytes, s.write(a), at, inside))), cut_span(bytes, other, n)))
             },
-            Inr(after) => cong(|bs: List<BitVec(8)>| take(bs, n), drop(buf, other), drop(bytes, other),
-                suffix_mono(buf, bytes, other, at + s.layout.size, after,
-                    J(|m: Nat, e: len(s.write(a)) == m| drop(buf, at + m) == drop(bytes, at + m),
-                        suffix(bytes, s.write(a), at, inside), s.sized(a)))),
+            Inr(after) => cong(|bs: List<BitVec(8)>| take(bs, n), drop(buf, other), drop(bytes, other), suffix_mono(buf, bytes, other, at + s.layout.size, after, J(|m: Nat, e: len(s.write(a)) == m| drop(buf, at + m) == drop(bytes, at + m), suffix(bytes, s.write(a), at, inside), s.sized(a)))),
         })
     }
-    theorem get_put_fields<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at, other: Nat, a: A,
-        apart: Field::Apart(MkField(other, t.layout), MkField(at, s.layout)), inside: at <= len(bytes)):
-        get(t, put(s, bytes, at, a), other) == get(t, bytes, other) =
-        get_put_apart(s, t, bytes, at, other, a, apart, inside);
+
+    theorem get_put_fields<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at, other: Nat, a: A, apart: Field::Apart(MkField(other, t.layout), MkField(at, s.layout)), inside: at <= len(bytes)): get(t, put(s, bytes, at, a), other) == get(t, bytes, other) = get_put_apart(s, t, bytes, at, other, a, apart, inside);
 
     // Tight, exact element codecs preserve every byte of an array.
-    theorem write_to_tight<A>(s: Stored<A>, a: A, tight: Layout::stride(s.layout) == s.layout.size):
-        write_to(s, a, Layout::stride(s.layout)) == s.write(a) {
+    theorem write_to_tight<A>(s: Stored<A>, a: A, tight: Layout::stride(s.layout) == s.layout.size): write_to(s, a, Layout::stride(s.layout)) == s.write(a) {
         let d := Layout::stride(s.layout);
         let n := s.layout.size;
         let none := trans(sub(d, n), sub(n, n), 0, cong(|i: Nat| sub(i, n), d, n, tight), sub_self(n));
-        trans(write_to(s, a, d), append(s.write(a), Nil), s.write(a),
-            cong(|i: Nat| append(s.write(a), replicate(i, BitVec::zero())), sub(d, n), 0, none), append_nil(s.write(a)))
+        trans(write_to(s, a, d), append(s.write(a), Nil), s.write(a), cong(|i: Nat| append(s.write(a), replicate(i, BitVec::zero())), sub(d, n), 0, none), append_nil(s.write(a)))
     }
-    theorem rest_size<A>(xs: List<A>, n, m: Nat, h: len(xs) == n + m): len(drop(xs, n)) == m =
-        trans(len(drop(xs, n)), index_sub(len(xs), n), m, len_drop(xs, n),
-            trans(index_sub(len(xs), n), index_sub(n + m, n), m,
-                cong(|i: Nat| index_sub(i, n), len(xs), n + m, h), window_width(n, m)));
+
+    theorem rest_size<A>(xs: List<A>, n, m: Nat, h: len(xs) == n + m): len(drop(xs, n)) == m = trans(len(drop(xs, n)), index_sub(len(xs), n), m, len_drop(xs, n), trans(index_sub(len(xs), n), index_sub(n + m, n), m, cong(|i: Nat| index_sub(i, n), len(xs), n + m, h), window_width(n, m)));
+
     theorem first_size(n, d, m, l: Nat, h: d == n, e: l == d + m): n <= l = by omega;
-    theorem exact_all<A>(s: Stored<A>, tight: Layout::stride(s.layout) == s.layout.size, exact: Exact(s), n: Nat):
-        (bs: List<BitVec(8)>) -> len(bs) == mul(n, Layout::stride(s.layout)) -> write_all(s, n, read_all(s, n, bs)) == bs {
+
+    theorem exact_all<A>(s: Stored<A>, tight: Layout::stride(s.layout) == s.layout.size, exact: Exact(s), n: Nat): (bs: List<BitVec(8)>) → len(bs) == mul(n, Layout::stride(s.layout)) → write_all(s, n, read_all(s, n, bs)) == bs {
         match n {
             Zero => |bs: List<BitVec(8)>, h: len(bs) == 0| BitVec::byte_list_nil(bs, h),
             Succ(k) with (ih) => |bs: List<BitVec(8)>, h: len(bs) == Layout::stride(s.layout) + mul(k, Layout::stride(s.layout))| {
@@ -407,37 +325,34 @@ namespace Stored {
                 let front := take(bs, m);
                 let tail := drop(bs, d);
                 let a := s.read(front);
-                let first := trans(write_to(s, a, d), s.write(a), take(bs, d), write_to_tight(s, a, tight),
-                    trans(s.write(a), front, take(bs, d),
-                        exact(front, len_take(bs, m, first_size(m, d, mul(k, d), len(bs), tight, h))),
-                        cong(take(bs), m, d, sym(d, m, tight))));
+                let first := trans(write_to(s, a, d), s.write(a), take(bs, d), write_to_tight(s, a, tight), trans(s.write(a), front, take(bs, d), exact(front, len_take(bs, m, first_size(m, d, mul(k, d), len(bs), tight, h))), cong(take(bs), m, d, sym(d, m, tight))));
                 let rest := ih(tail, rest_size(bs, d, mul(k, d), h));
-                trans(write_all(s, Succ(k), read_all(s, Succ(k), bs)), append(take(bs, d), tail), bs,
-                    binary(append<BitVec(8)>, write_to(s, a, d), take(bs, d), write_all(s, k, read_all(s, k, tail)), tail, first, rest),
-                    take_append_drop(bs, d))
+                trans(write_all(s, Succ(k), read_all(s, Succ(k), bs)), append(take(bs, d), tail), bs, binary(append<BitVec(8)>, write_to(s, a, d), take(bs, d), write_all(s, k, read_all(s, k, tail)), tail, first, rest), take_append_drop(bs, d))
             },
         }
     }
-    theorem exact_array<A>(s: Stored<A>, n: Nat, tight: Layout::stride(s.layout) == s.layout.size, exact: Exact(s)):
-        Exact(array(s, n)) = exact_all(s, tight, exact, n);
+
+    theorem exact_array<A>(s: Stored<A>, n: Nat, tight: Layout::stride(s.layout) == s.layout.size, exact: Exact(s)): Exact(array(s, n)) = exact_all(s, tight, exact, n);
 
     // Sequential writes stop at the end. A fitting write is a window replacement.
-    fn update_from<A>(xs: List<A>, at: Nat, ys: List<A>) -> List<A> {
+    fn update_from<A>(xs: List<A>, at: Nat, ys: List<A>) → List<A> {
         match xs generalizing (at, ys) {
             Nil => Nil,
             Cons(x, rest) with (ih) => match at {
-                Zero => match ys { Nil => Cons(x, rest), Cons(y, more) => Cons(y, ih(0, more)) },
+                Zero => match ys {
+                    Nil => Cons(x, rest),
+                    Cons(y, more) => Cons(y, ih(0, more))
+                },
                 Succ(i) => Cons(x, ih(i, ys)),
             },
         }
     }
-    theorem put_from<A>(xs: List<A>, at: Nat, ys: List<A>): at + len(ys) <= len(xs) ->
-        put_window(xs, at, ys) == update_from(xs, at, ys) {
+
+    theorem put_from<A>(xs: List<A>, at: Nat, ys: List<A>): at + len(ys) <= len(xs) → put_window(xs, at, ys) == update_from(xs, at, ys) {
         match xs generalizing (at, ys) {
             Nil => match ys {
                 Nil => |h: at + 0 <= 0| Refl(),
-                Cons(y, more) => |h: at + Succ(len(more)) <= 0| false_elim(nat_succ_not_le_zero(len(more),
-                    le_trans(Succ(len(more)), at + Succ(len(more)), 0, le_add_r(at, Succ(len(more))), h))),
+                Cons(y, more) => |h: at + Succ(len(more)) <= 0| false_elim(nat_succ_not_le_zero(len(more), le_trans(Succ(len(more)), at + Succ(len(more)), 0, le_add_r(at, Succ(len(more))), h))),
             },
             Cons(x, rest) with (ih) => match at {
                 Zero => match ys {
@@ -446,66 +361,54 @@ namespace Stored {
                         let end := drop(rest, len(more));
                         let raw := put_window(rest, 0, more);
                         let right := update_from(rest, 0, more);
-                        let clean := binary(append<A>, take(rest, 0), Nil<A>, append(more, drop(drop(rest, 0), len(more))),
-                            append(more, end), take_zero(rest), cong(|bs: List<A>| append(more, drop(bs, len(more))), drop(rest, 0), rest, drop_zero(rest)));
-                        cong_cons(y, y, append(more, end), right, Refl(), trans(append(more, end), raw, right,
-                            sym(raw, append(more, end), clean), ih(0, more, list_le_pred(len(more), len(rest), h))))
+                        let clean := binary(append<A>, take(rest, 0), Nil<A>, append(more, drop(drop(rest, 0), len(more))), append(more, end), take_zero(rest), cong(|bs: List<A>| append(more, drop(bs, len(more))), drop(rest, 0), rest, drop_zero(rest)));
+                        cong_cons(y, y, append(more, end), right, Refl(), trans(append(more, end), raw, right, sym(raw, append(more, end), clean), ih(0, more, list_le_pred(len(more), len(rest), h))))
                     },
                 },
-                Succ(i) => |h: Succ(i + len(ys)) <= Succ(len(rest))|
-                    cong_cons(x, x, put_window(rest, i, ys), update_from(rest, i, ys), Refl(), ih(i, ys, list_le_pred(i + len(ys), len(rest), h))),
+                Succ(i) => |h: Succ(i + len(ys)) <= Succ(len(rest))| cong_cons(x, x, put_window(rest, i, ys), update_from(rest, i, ys), Refl(), ih(i, ys, list_le_pred(i + len(ys), len(rest), h))),
             },
         }
     }
-    theorem put_be_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat, w: BitVec(byte_width(k)), fits: at + k <= len(bytes)):
-        put(be_bytes(k), bytes, at, w) == update_from(bytes, at, BitVec::bytes_be(k, w).value) {
+
+    theorem put_be_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat, w: BitVec(byte_width(k)), fits: at + k <= len(bytes)): put(be_bytes(k), bytes, at, w) == update_from(bytes, at, BitVec::bytes_be(k, w).value) {
         let v := BitVec::bytes_be(k, w);
         put_from(bytes, at, v.value, J(|n: Nat, e: k == n| at + n <= len(bytes), fits, sym(len(v.value), k, vector_entries_len(k, v))))
     }
-    theorem put_le_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat, w: BitVec(byte_width(k)), fits: at + k <= len(bytes)):
-        put(le_bytes(k), bytes, at, w) == update_from(bytes, at, BitVec::bytes_le(k, w).value) {
+
+    theorem put_le_bytes(k: Nat, bytes: List<BitVec(8)>, at: Nat, w: BitVec(byte_width(k)), fits: at + k <= len(bytes)): put(le_bytes(k), bytes, at, w) == update_from(bytes, at, BitVec::bytes_le(k, w).value) {
         let v := BitVec::bytes_le(k, w);
         put_from(bytes, at, v.value, J(|n: Nat, e: k == n| at + n <= len(bytes), fits, sym(len(v.value), k, vector_entries_len(k, v))))
     }
 
-    theorem update_front<A>(xs, ys: List<A>, i: Nat, f: A -> A): i < len(xs) ->
-        append(update(xs, i, f), ys) == update(append(xs, ys), i, f) {
+    theorem update_front<A>(xs, ys: List<A>, i: Nat, f: A → A): i < len(xs) → append(update(xs, i, f), ys) == update(append(xs, ys), i, f) {
         match xs generalizing (i) {
             Nil => |h: i < 0| false_elim(nat_succ_not_le_zero(i, h)),
             Cons(x, rest) with (ih) => match i {
                 Zero => |h: 0 < Succ(len(rest))| Refl(),
-                Succ(j) => |h: Succ(j) < Succ(len(rest))| cong_cons(x, x, append(update(rest, j, f), ys),
-                    update(append(rest, ys), j, f), Refl(), ih(j, lower_index(j, len(rest), h))),
+                Succ(j) => |h: Succ(j) < Succ(len(rest))| cong_cons(x, x, append(update(rest, j, f), ys), update(append(rest, ys), j, f), Refl(), ih(j, lower_index(j, len(rest), h))),
             },
         }
     }
-    theorem update_tail<A>(xs, ys: List<A>, i: Nat, f: A -> A):
-        append(xs, update(ys, i, f)) == update(append(xs, ys), len(xs) + i, f) {
+
+    theorem update_tail<A>(xs, ys: List<A>, i: Nat, f: A → A): append(xs, update(ys, i, f)) == update(append(xs, ys), len(xs) + i, f) {
         match xs {
             Nil => Refl(),
-            Cons(x, rest) with (ih) => cong_cons(x, x, append(rest, update(ys, i, f)),
-                update(append(rest, ys), len(rest) + i, f), Refl(), ih),
+            Cons(x, rest) with (ih) => cong_cons(x, x, append(rest, update(ys, i, f)), update(append(rest, ys), len(rest) + i, f), Refl(), ih),
         }
     }
-    theorem put_changed<A>(xs: List<A>, at: Nat, ys: List<A>, i: Nat, f: A -> A, h: i < len(ys), room: at <= len(xs)):
-        put_window(xs, at, update(ys, i, f)) == update(put_window(xs, at, ys), at + i, f) {
+
+    theorem put_changed<A>(xs: List<A>, at: Nat, ys: List<A>, i: Nat, f: A → A, h: i < len(ys), room: at <= len(xs)): put_window(xs, at, update(ys, i, f)) == update(put_window(xs, at, ys), at + i, f) {
         let front := take(xs, at);
         let new := update(ys, i, f);
         let end := drop(drop(xs, at), len(ys));
         let back := append(ys, end);
         let cut := cong(|n: Nat| append(new, drop(drop(xs, at), n)), len(new), len(ys), len_update(ys, i, f));
-        trans(put_window(xs, at, new), append(front, update(back, i, f)), update(append(front, back), at + i, f),
-            cong_append_r(front, append(new, drop(drop(xs, at), len(new))), update(back, i, f),
-                trans(append(new, drop(drop(xs, at), len(new))), append(new, end), update(back, i, f), cut, update_front(ys, end, i, f, h))),
-            J(|k: Nat, e: len(front) == k| append(front, update(back, i, f)) == update(append(front, back), k + i, f),
-                update_tail(front, back, i, f), len_take(xs, at, room)))
+        trans(put_window(xs, at, new), append(front, update(back, i, f)), update(append(front, back), at + i, f), cong_append_r(front, append(new, drop(drop(xs, at), len(new))), update(back, i, f), trans(append(new, drop(drop(xs, at), len(new))), append(new, end), update(back, i, f), cut, update_front(ys, end, i, f, h))), J(|k: Nat, e: len(front) == k| append(front, update(back, i, f)) == update(append(front, back), k + i, f), update_tail(front, back, i, f), len_take(xs, at, room)))
     }
 
     // Writing a word with one byte changed at an in-bounds location
     // updates just that byte. This works for every big-endian width.
-    theorem be_put_with_byte(k: Nat, bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < k, fits: at + k <= len(bytes)):
-        put(be_bytes(k), bytes, at, BitVec::with_byte_be(k, get(be_bytes(k), bytes, at), r, b)) ==
-            update(bytes, at + r, |x: BitVec(8)| b) {
+    theorem be_put_with_byte(k: Nat, bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < k, fits: at + k <= len(bytes)): put(be_bytes(k), bytes, at, BitVec::with_byte_be(k, get(be_bytes(k), bytes, at), r, b)) == update(bytes, at + r, |x: BitVec(8)| b) {
         let s := be_bytes(k);
         let v := BitVec::bytes_be(k, get(s, bytes, at));
         let w := vector_update(k, v, r, b);
@@ -514,33 +417,22 @@ namespace Stored {
         let room := le_trans(at, at + k, len(bytes), le_add_l(at, k), fits);
         let ok := J(|n: Nat, e: k == n| r < n, below, sym(len(v.value), k, vector_entries_len(k, v)));
         let size := len_take(drop(bytes, at), k, drop_room(bytes, at, k, fits));
-        let restore := trans(put_window(bytes, at, v.value), put_window(bytes, at, take(drop(bytes, at), k)), bytes,
-            cong(put_window(bytes, at), v.value, take(drop(bytes, at), k), exact_be_bytes(k, take(drop(bytes, at), k), size)),
-            trans(put_window(bytes, at, take(drop(bytes, at), k)), put_window(bytes, at, window(bytes, at, at + k)), bytes,
-                cong(|n: Nat| put_window(bytes, at, take(drop(bytes, at), n)), k, index_sub(at + k, at),
-                    sym(index_sub(at + k, at), k, window_width(at, k))), put_window_window(bytes, at, at + k)));
-        trans(put_window(bytes, at, changed.value), put_window(bytes, at, w.value), update(bytes, at + r, f),
-            cong(|u: Vector<BitVec(8)>(k)| put_window(bytes, at, u.value), changed, w, BitVec::bytes_be_of_bytes_be(k, w)),
-            trans(put_window(bytes, at, w.value), update(put_window(bytes, at, v.value), at + r, f), update(bytes, at + r, f),
-                put_changed(bytes, at, v.value, r, f, ok, room),
-                cong(|bs: List<BitVec(8)>| update(bs, at + r, f), put_window(bytes, at, v.value), bytes, restore)))
+        let restore := trans(put_window(bytes, at, v.value), put_window(bytes, at, take(drop(bytes, at), k)), bytes, cong(put_window(bytes, at), v.value, take(drop(bytes, at), k), exact_be_bytes(k, take(drop(bytes, at), k), size)), trans(put_window(bytes, at, take(drop(bytes, at), k)), put_window(bytes, at, window(bytes, at, at + k)), bytes, cong(|n: Nat| put_window(bytes, at, take(drop(bytes, at), n)), k, index_sub(at + k, at), sym(index_sub(at + k, at), k, window_width(at, k))), put_window_window(bytes, at, at + k)));
+        trans(put_window(bytes, at, changed.value), put_window(bytes, at, w.value), update(bytes, at + r, f), cong(|u: Vector<BitVec(8)>(k)| put_window(bytes, at, u.value), changed, w, BitVec::bytes_be_of_bytes_be(k, w)), trans(put_window(bytes, at, w.value), update(put_window(bytes, at, v.value), at + r, f), update(bytes, at + r, f), put_changed(bytes, at, v.value, r, f, ok, room), cong(|bs: List<BitVec(8)>| update(bs, at + r, f), put_window(bytes, at, v.value), bytes, restore)))
     }
+
     // Specialize the law at the type level so checking its signature
     // does not evaluate a 32-bit read from a symbolic buffer.
-    fn replace_be_byte(k: Nat, bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8)) -> List<BitVec(8)> {
-        put(be_bytes(k), bytes, at, BitVec::with_byte_be(k, get(be_bytes(k), bytes, at), r, b))
-    }
-    theorem replace_be_byte_eq(k: Nat, bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < k, fits: at + k <= len(bytes)):
-        replace_be_byte(k, bytes, at, r, b) == update(bytes, at + r, |x: BitVec(8)| b) {
-        be_put_with_byte(k, bytes, at, r, b, below, fits)
-    }
-    theorem u32_be_put_with_byte(bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < 4, fits: at + 4 <= len(bytes)):
-        replace_be_byte(4, bytes, at, r, b) == update(bytes, at + r, |x: BitVec(8)| b) {
-        replace_be_byte_eq(4, bytes, at, r, b, below, fits)
-    }
+    fn replace_be_byte(k: Nat, bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8)) → List<BitVec(8)> { put(be_bytes(k), bytes, at, BitVec::with_byte_be(k, get(be_bytes(k), bytes, at), r, b)) }
+
+    theorem replace_be_byte_eq(k: Nat, bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < k, fits: at + k <= len(bytes)): replace_be_byte(k, bytes, at, r, b) == update(bytes, at + r, |x: BitVec(8)| b) { be_put_with_byte(k, bytes, at, r, b, below, fits) }
+
+    theorem u32_be_put_with_byte(bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < 4, fits: at + 4 <= len(bytes)): replace_be_byte(4, bytes, at, r, b) == update(bytes, at + r, |x: BitVec(8)| b) { replace_be_byte_eq(4, bytes, at, r, b, below, fits) }
 }
 
 // K1 registers individual rewrite laws.
 register simp Stored::get_put;
+
 register simp Stored::get_put_apart;
+
 register simp Stored::len_put;

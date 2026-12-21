@@ -2,63 +2,96 @@ import std::data::store::support;
 
 // Leftist meld. The outer recursion shortens a's right spine. The inner
 // recursion shortens b's right spine while a remains fixed.
-inductive MinHeap { HeapEmpty, HeapNode(rank: Nat, key: Nat, left: MinHeap, right: MinHeap) }
-fn heap_rank(h: MinHeap) -> Nat { match h { HeapEmpty => 0, HeapNode(r, x, a, b) => r } }
-fn heap_len(h: MinHeap) -> Nat {
-    match h { HeapEmpty => 0, HeapNode(r, x, a, b) with (l, u) => Succ(l + u) }
+inductive MinHeap {
+    HeapEmpty,
+    HeapNode(rank: Nat, key: Nat, left: MinHeap, right: MinHeap)
 }
-fn heap_node(x: Nat, a, b: MinHeap) -> MinHeap {
-    choose(leb(heap_rank(b), heap_rank(a)), HeapNode(Succ(heap_rank(b)), x, a, b), HeapNode(Succ(heap_rank(a)), x, b, a))
+
+fn heap_rank(h: MinHeap) → Nat {
+    match h {
+        HeapEmpty => 0,
+        HeapNode(r, x, a, b) => r
+    }
 }
-fn heap_merge(a, b: MinHeap) -> MinHeap {
+
+fn heap_len(h: MinHeap) → Nat {
+    match h {
+        HeapEmpty => 0,
+        HeapNode(r, x, a, b) with (l, u) => Succ(l + u)
+    }
+}
+
+fn heap_node(x: Nat, a, b: MinHeap) → MinHeap { choose(leb(heap_rank(b), heap_rank(a)), HeapNode(Succ(heap_rank(b)), x, a, b), HeapNode(Succ(heap_rank(a)), x, b, a)) }
+
+fn heap_merge(a, b: MinHeap) → MinHeap {
     match a generalizing (b) {
         HeapEmpty => b,
         HeapNode(r, x, l, t) with (il, it) => match b {
             HeapEmpty => HeapNode(r, x, l, t),
-            HeapNode(s, y, m, u) with (im, iu) => choose(leb(x, y),
-                heap_node(x, l, it(HeapNode(s, y, m, u))), heap_node(y, m, iu)),
+            HeapNode(s, y, m, u) with (im, iu) => choose(leb(x, y), heap_node(x, l, it(HeapNode(s, y, m, u))), heap_node(y, m, iu)),
         },
     }
 }
-fn heap_singleton(x: Nat) -> MinHeap { HeapNode(1, x, HeapEmpty, HeapEmpty) }
-fn heap_push(h: MinHeap, x: Nat) -> MinHeap { heap_merge(heap_singleton(x), h) }
-fn heap_peek_min(h: MinHeap) -> Option<Nat> { match h { HeapEmpty => None, HeapNode(r, x, a, b) => Some(x) } }
-fn heap_pop_min(h: MinHeap) -> MinHeap { match h { HeapEmpty => HeapEmpty, HeapNode(r, x, a, b) => heap_merge(a, b) } }
-theorem heap_len_node_case(x: Nat, a, b: MinHeap, c: Bool):
-    heap_len(choose(c, HeapNode(Succ(heap_rank(b)), x, a, b), HeapNode(Succ(heap_rank(a)), x, b, a))) == Succ(heap_len(a) + heap_len(b)) {
-    match c { True => Refl(), False => cong(|n: Nat| Succ(n), heap_len(b) + heap_len(a), heap_len(a) + heap_len(b), add_comm(heap_len(b), heap_len(a))) }
+
+fn heap_singleton(x: Nat) → MinHeap { HeapNode(1, x, HeapEmpty, HeapEmpty) }
+
+fn heap_push(h: MinHeap, x: Nat) → MinHeap { heap_merge(heap_singleton(x), h) }
+
+fn heap_peek_min(h: MinHeap) → Option<Nat> {
+    match h {
+        HeapEmpty => None,
+        HeapNode(r, x, a, b) => Some(x)
+    }
 }
-theorem heap_len_node(x: Nat, a, b: MinHeap): heap_len(heap_node(x, a, b)) == Succ(heap_len(a) + heap_len(b)) {
-    heap_len_node_case(x, a, b, leb(heap_rank(b), heap_rank(a)))
+
+fn heap_pop_min(h: MinHeap) → MinHeap {
+    match h {
+        HeapEmpty => HeapEmpty,
+        HeapNode(r, x, a, b) => heap_merge(a, b)
+    }
 }
-theorem heap_size_pick(c: Bool, a, b: MinHeap, n: Nat, p: heap_len(a) == n, q: heap_len(b) == n):
-    heap_len(choose(c, a, b)) == n { match c { True => p, False => q } }
+
+theorem heap_len_node_case(x: Nat, a, b: MinHeap, c: Bool): heap_len(choose(c, HeapNode(Succ(heap_rank(b)), x, a, b), HeapNode(Succ(heap_rank(a)), x, b, a))) == Succ(heap_len(a) + heap_len(b)) {
+    match c {
+        true => Refl(),
+        false => cong(|n: Nat| Succ(n), heap_len(b) + heap_len(a), heap_len(a) + heap_len(b), add_comm(heap_len(b), heap_len(a)))
+    }
+}
+
+theorem heap_len_node(x: Nat, a, b: MinHeap): heap_len(heap_node(x, a, b)) == Succ(heap_len(a) + heap_len(b)) { heap_len_node_case(x, a, b, leb(heap_rank(b), heap_rank(a))) }
+
+theorem heap_size_pick(c: Bool, a, b: MinHeap, n: Nat, p: heap_len(a) == n, q: heap_len(b) == n): heap_len(choose(c, a, b)) == n {
+    match c {
+        true => p,
+        false => q
+    }
+}
+
 theorem heap_size_law_l(a, b, c, n, m: Nat, p: b == n + m, q: c == Succ(a + b)): c == Succ(a + n) + m { by omega }
+
 theorem heap_size_law_r(a, b, c, n, m: Nat, p: b == n + m, q: c == Succ(a + b)): c == n + Succ(a + m) { by omega }
-theorem heap_left_size(x: Nat, l, t: MinHeap, n, m: Nat, p: heap_len(t) == n + m):
-    heap_len(heap_node(x, l, t)) == Succ(heap_len(l) + n) + m {
-    heap_size_law_l(heap_len(l), heap_len(t), heap_len(heap_node(x, l, t)), n, m, p, heap_len_node(x, l, t))
-}
-theorem heap_right_size(x: Nat, l, t: MinHeap, n, m: Nat, p: heap_len(t) == n + m):
-    heap_len(heap_node(x, l, t)) == n + Succ(heap_len(l) + m) {
-    heap_size_law_r(heap_len(l), heap_len(t), heap_len(heap_node(x, l, t)), n, m, p, heap_len_node(x, l, t))
-}
+
+theorem heap_left_size(x: Nat, l, t: MinHeap, n, m: Nat, p: heap_len(t) == n + m): heap_len(heap_node(x, l, t)) == Succ(heap_len(l) + n) + m { heap_size_law_l(heap_len(l), heap_len(t), heap_len(heap_node(x, l, t)), n, m, p, heap_len_node(x, l, t)) }
+
+theorem heap_right_size(x: Nat, l, t: MinHeap, n, m: Nat, p: heap_len(t) == n + m): heap_len(heap_node(x, l, t)) == n + Succ(heap_len(l) + m) { heap_size_law_r(heap_len(l), heap_len(t), heap_len(heap_node(x, l, t)), n, m, p, heap_len_node(x, l, t)) }
+
 theorem heap_len_merge(a, b: MinHeap): heap_len(heap_merge(a, b)) == heap_len(a) + heap_len(b) {
     match a generalizing (b) {
         HeapEmpty => Refl(),
         HeapNode(r, x, l, t) with (il, it) => match b {
             HeapEmpty => add_comm(0, heap_len(HeapNode(r, x, l, t))),
-            HeapNode(s, y, m, u) with (im, iu) =>
-                heap_size_pick(leb(x, y), heap_node(x, l, heap_merge(t, HeapNode(s, y, m, u))),
-                    heap_node(y, m, heap_merge(HeapNode(r, x, l, t), u)),
-                    heap_len(HeapNode(r, x, l, t)) + heap_len(HeapNode(s, y, m, u)),
-                    heap_left_size(x, l, heap_merge(t, HeapNode(s, y, m, u)), heap_len(t), heap_len(HeapNode(s, y, m, u)), it(HeapNode(s, y, m, u))),
-                    heap_right_size(y, m, heap_merge(HeapNode(r, x, l, t), u), heap_len(HeapNode(r, x, l, t)), heap_len(u), iu)),
+            HeapNode(s, y, m, u) with (im, iu) => heap_size_pick(leb(x, y), heap_node(x, l, heap_merge(t, HeapNode(s, y, m, u))), heap_node(y, m, heap_merge(HeapNode(r, x, l, t), u)), heap_len(HeapNode(r, x, l, t)) + heap_len(HeapNode(s, y, m, u)), heap_left_size(x, l, heap_merge(t, HeapNode(s, y, m, u)), heap_len(t), heap_len(HeapNode(s, y, m, u)), it(HeapNode(s, y, m, u))), heap_right_size(y, m, heap_merge(HeapNode(r, x, l, t), u), heap_len(HeapNode(r, x, l, t)), heap_len(u), iu)),
         },
     }
 }
+
 theorem heap_len_push(h: MinHeap, x: Nat): heap_len(heap_push(h, x)) == Succ(heap_len(h)) { heap_len_merge(heap_singleton(x), h) }
-theorem heap_len_pop(h: MinHeap): heap_len(heap_pop_min(h)) == pred(heap_len(h)) {
-    match h { HeapEmpty => Refl(), HeapNode(r, x, a, b) => heap_len_merge(a, b) }
+
+theorem heap_len_pop(h: MinHeap): heap_len(heap_pop_min(h)) == Nat::pred(heap_len(h)) {
+    match h {
+        HeapEmpty => Refl(),
+        HeapNode(r, x, a, b) => heap_len_merge(a, b)
+    }
 }
+
 theorem heap_order_example(): heap_peek_min(heap_pop_min(heap_push(heap_push(heap_singleton(5), 1), 3))) == Some(3) { Refl() }

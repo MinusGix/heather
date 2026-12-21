@@ -1,13 +1,7 @@
 export import self::locale::core;
 
 // The open unit interval cannot be covered by the empty family.
-theorem unit_interval_nontrivial():
-        RealLine_Cov(SupLattice_bot(Opens_sup<QInterval>), MkQInterval(rzero(), rone())) -> Empty {
-    RealLine_nontrivial(MkQInterval(rzero(), rone()), zero_lt_one())
-}
+theorem unit_interval_nontrivial(): RealLine_Cov(SupLattice_bot(Opens_sup<QInterval>), MkQInterval(rzero(), rone())) → Empty { RealLine_nontrivial(MkQInterval(rzero(), rone()), zero_lt_one()) }
 
 // The zero and one points are distinguished by a rational basic open.
-theorem zero_one_separated():
-        Exists<QInterval>(λ a => And<CReal_In(czero(), a), CReal_In(cone(), a) -> Empty>) {
-    CReal_point_separates(czero(), cone(), czero_lt_one())
-}
+theorem zero_one_separated(): Exists<QInterval>(λ a => And<CReal_In(czero(), a), CReal_In(cone(), a) → Empty>) { CReal_point_separates(czero(), cone(), czero_lt_one()) }

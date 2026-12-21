@@ -1,266 +1,433 @@
 import self::dyadic;
 
-inductive Specials { Ieee, NanOnly, FiniteOnly }
-fn has_inf(s: Specials) -> Bool { match s { Ieee => True, NanOnly => False, FiniteOnly => False } }
-fn has_nan(s: Specials) -> Bool { match s { Ieee => True, NanOnly => True, FiniteOnly => False } }
-theorem nan_of_inf(s: Specials): Truth(has_inf(s)) -> Truth(has_nan(s)) {
-    match s { Ieee => |h: Unit| h, NanOnly => |h: Empty| Triv, FiniteOnly => |h: Empty| h }
+inductive Specials {
+    Ieee,
+    NanOnly,
+    FiniteOnly
+}
+
+fn has_inf(s: Specials) → Bool {
+    match s {
+        Ieee => true,
+        NanOnly => false,
+        FiniteOnly => false
+    }
+}
+
+fn has_nan(s: Specials) → Bool {
+    match s {
+        Ieee => true,
+        NanOnly => true,
+        FiniteOnly => false
+    }
+}
+
+theorem nan_of_inf(s: Specials): Truth(has_inf(s)) → Truth(has_nan(s)) {
+    match s {
+        Ieee => |h: Unit| h,
+        NanOnly => |h: Empty| Triv,
+        FiniteOnly => |h: Empty| h
+    }
 }
 
 // cut counts reserved codes in the highest binade.
-struct Format { frac: Nat, emin: Int, span: Nat, cut: Nat, specials: Specials, cut_ok: Succ(cut) <= pow(2, frac) }
-theorem cut_clip(k, n: Nat, pos: 0 < n): Succ(min(k, pred(n))) <= n =
-    le_cast(Succ(min(k, pred(n))), Succ(min(k, pred(n))), Succ(pred(n)), n,
-        Refl(), pred_recover(n, pos), nat_lift_le(min(k, pred(n)), pred(n), min_le_r(k, pred(n))));
-fn mk_format(frac: Nat, emin: Int, span, cut: Nat, specials: Specials) -> Format {
-    MkFormat(frac, emin, span, min(cut, pred(pow(2, frac))), specials, cut_clip(cut, pow(2, frac), pow_two_pos(frac)))
+struct Format {
+    frac: Nat,
+    emin: Int,
+    span: Nat,
+    cut: Nat,
+    specials: Specials,
+    cut_ok: Succ(cut) <= pow(2, frac)
 }
-fn fprec(F: Format) -> Nat { Succ(F.frac) }
-fn emax(F: Format) -> Int { iadd(F.emin, OfNat(F.span)) }
-fn qmin(F: Format) -> Int { isub(F.emin, OfNat(F.frac)) }
-fn qmax(F: Format) -> Int { iadd(qmin(F), OfNat(F.span)) }
-fn fhalf(F: Format) -> Nat { pow(2, F.frac) }
-fn ftop(F: Format) -> Nat { pow(2, fprec(F)) }
-theorem top_double(F: Format): ftop(F) == fhalf(F) + fhalf(F) = pow_two_succ_add(F.frac);
-theorem fhalf_pos(F: Format): 0 < fhalf(F) = pow_two_pos(F.frac);
-theorem ftop_pos(F: Format): 0 < ftop(F) = pow_two_pos(fprec(F));
-fn full_format(k: Nat, e: Int, span: Nat, s: Specials) -> Format { MkFormat(k, e, span, 0, s, pow_two_pos(k)) }
-fn binary16() -> Format { full_format(10, NegSucc(13), 29, Ieee) }
-fn binary32() -> Format { full_format(23, NegSucc(125), 253, Ieee) }
-fn binary64() -> Format { full_format(52, NegSucc(1021), 2045, Ieee) }
-fn bfloat16() -> Format { full_format(7, NegSucc(125), 253, Ieee) }
-fn e5m2() -> Format { full_format(2, NegSucc(13), 29, Ieee) }
-theorem two_four(): 2 <= 4 = by omega;
-fn e4m3() -> Format { MkFormat(3, NegSucc(5), 14, 1, NanOnly, le_trans(2, 4, pow(2, 3), two_four(), lt_two_pow(3))) }
-fn e3m2() -> Format { full_format(2, NegSucc(1), 6, FiniteOnly) }
-fn e2m3() -> Format { full_format(3, OfNat(0), 2, FiniteOnly) }
-fn e2m1() -> Format { full_format(1, OfNat(0), 2, FiniteOnly) }
 
-fn max_mag(F: Format) -> Nat { sub(ftop(F), Succ(F.cut)) }
-fn canonical(F: Format, mag, bexp: Nat) -> Bool {
-    Bool_and(leb(Succ(mag), ftop(F)), Bool_and(leb(bexp, F.span),
-        Bool_and(Bool_or(same(bexp, 0), leb(fhalf(F), mag)),
-            Bool_or(leb(mag, max_mag(F)), leb(Succ(bexp), F.span)))))
+theorem cut_clip(k, n: Nat, pos: 0 < n): Succ(min(k, Nat::pred(n))) <= n = le_cast(Succ(min(k, Nat::pred(n))), Succ(min(k, Nat::pred(n))), Succ(Nat::pred(n)), n, Refl(), pred_recover(n, pos), nat_lift_le(min(k, Nat::pred(n)), Nat::pred(n), min_le_r(k, Nat::pred(n))));
+
+fn mk_format(frac: Nat, emin: Int, span, cut: Nat, specials: Specials) → Format { MkFormat(frac, emin, span, min(cut, Nat::pred(pow(2, frac))), specials, cut_clip(cut, pow(2, frac), pow_two_pos(frac))) }
+
+fn fprec(F: Format) → Nat { Succ(F.frac) }
+
+fn emax(F: Format) → Int { iadd(F.emin, OfNat(F.span)) }
+
+fn qmin(F: Format) → Int { isub(F.emin, OfNat(F.frac)) }
+
+fn qmax(F: Format) → Int { iadd(qmin(F), OfNat(F.span)) }
+
+fn fhalf(F: Format) → Nat { pow(2, F.frac) }
+
+fn ftop(F: Format) → Nat { pow(2, fprec(F)) }
+
+theorem top_double(F: Format): ftop(F) == fhalf(F) + fhalf(F) = pow_two_succ_add(F.frac);
+
+theorem fhalf_pos(F: Format): 0 < fhalf(F) = pow_two_pos(F.frac);
+
+theorem ftop_pos(F: Format): 0 < ftop(F) = pow_two_pos(fprec(F));
+
+fn full_format(k: Nat, e: Int, span: Nat, s: Specials) → Format { MkFormat(k, e, span, 0, s, pow_two_pos(k)) }
+
+fn binary16() → Format { full_format(10, NegSucc(13), 29, Ieee) }
+
+fn binary32() → Format { full_format(23, NegSucc(125), 253, Ieee) }
+
+fn binary64() → Format { full_format(52, NegSucc(1021), 2045, Ieee) }
+
+fn bfloat16() → Format { full_format(7, NegSucc(125), 253, Ieee) }
+
+fn e5m2() → Format { full_format(2, NegSucc(13), 29, Ieee) }
+
+theorem two_four(): 2 <= 4 = by omega;
+
+fn e4m3() → Format { MkFormat(3, NegSucc(5), 14, 1, NanOnly, le_trans(2, 4, pow(2, 3), two_four(), lt_two_pow(3))) }
+
+fn e3m2() → Format { full_format(2, NegSucc(1), 6, FiniteOnly) }
+
+fn e2m3() → Format { full_format(3, OfNat(0), 2, FiniteOnly) }
+
+fn e2m1() → Format { full_format(1, OfNat(0), 2, FiniteOnly) }
+
+fn max_mag(F: Format) → Nat { sub(ftop(F), Succ(F.cut)) }
+
+fn canonical(F: Format, mag, bexp: Nat) → Bool { Bool::and(leb(Succ(mag), ftop(F)), Bool::and(leb(bexp, F.span), Bool::and(Bool::or(same(bexp, 0), leb(fhalf(F), mag)), Bool::or(leb(mag, max_mag(F)), leb(Succ(bexp), F.span))))) }
+
+struct Finite(F: Format) {
+    neg: Bool,
+    mag: Nat,
+    bexp: Nat,
+    ok: Truth(canonical(F, mag, bexp))
 }
-struct Finite(F: Format) { neg: Bool, mag: Nat, bexp: Nat, ok: Truth(canonical(F, mag, bexp)) }
-fn fq(F: Format, f: Finite(F)) -> Int { iadd(qmin(F), OfNat(f.bexp)) }
-fn fsigned(F: Format, f: Finite(F)) -> Int { of_sign(f.neg, f.mag) }
-fn fdyadic(F: Format, f: Finite(F)) -> Dyadic { MkDyadic(fsigned(F, f), fq(F, f)) }
-fn fval(F: Format, f: Finite(F)) -> Rat { drat(fdyadic(F, f)) }
-fn fSame(F: Format, x, y: Finite(F)) -> Sort { rSame(fval(F, x), fval(F, y)) }
-fn fLe(F: Format, x, y: Finite(F)) -> Sort { rLe(fval(F, x), fval(F, y)) }
-fn fLt(F: Format, x, y: Finite(F)) -> Sort { rLt(fval(F, x), fval(F, y)) }
-fn fle_dec(F: Format, x, y: Finite(F)) -> Or::<fLe(F, x, y), fLe(F, x, y) -> Empty> { rle_dec(fval(F, x), fval(F, y)) }
-fn fneg(F: Format, x: Finite(F)) -> Finite(F) { MkFinite(Bool_not(x.neg), x.mag, x.bexp, x.ok) }
+
+fn fq(F: Format, f: Finite(F)) → Int { iadd(qmin(F), OfNat(f.bexp)) }
+
+fn fsigned(F: Format, f: Finite(F)) → Int { of_sign(f.neg, f.mag) }
+
+fn fdyadic(F: Format, f: Finite(F)) → Dyadic { MkDyadic(fsigned(F, f), fq(F, f)) }
+
+fn fval(F: Format, f: Finite(F)) → Rat { drat(fdyadic(F, f)) }
+
+fn fSame(F: Format, x, y: Finite(F)) → Sort { rSame(fval(F, x), fval(F, y)) }
+
+fn fLe(F: Format, x, y: Finite(F)) → Sort { rLe(fval(F, x), fval(F, y)) }
+
+fn fLt(F: Format, x, y: Finite(F)) → Sort { rLt(fval(F, x), fval(F, y)) }
+
+fn fle_dec(F: Format, x, y: Finite(F)) → Or::<fLe(F, x, y), fLe(F, x, y) → Empty> { rle_dec(fval(F, x), fval(F, y)) }
+
+fn fneg(F: Format, x: Finite(F)) → Finite(F) { MkFinite(Bool::not(x.neg), x.mag, x.bexp, x.ok) }
+
 inductive Float(F: Format) {
     FFin(x: Finite(F)),
     Inf(neg: Bool, has: Truth(has_inf(F.specials))),
     NaN(has: Truth(has_nan(F.specials))),
 }
-fn is_finite(F: Format, x: Float(F)) -> Bool { match x { FFin(_) => True, Inf(_, _) => False, NaN(_) => False } }
-fn is_nan(F: Format, x: Float(F)) -> Bool { match x { FFin(_) => False, Inf(_, _) => False, NaN(_) => True } }
-fn is_inf(F: Format, x: Float(F)) -> Bool { match x { FFin(_) => False, Inf(_, _) => True, NaN(_) => False } }
-fn finite(F: Format, x: Float(F)) -> Option<Finite(F)> { match x { FFin(f) => Some(f), Inf(_, _) => None, NaN(_) => None } }
-fn float_neg(F: Format, x: Float(F)) -> Float(F) {
-    match x { FFin(f) => FFin(fneg(F, f)), Inf(n, has) => Inf(Bool_not(n), has), NaN(has) => NaN(has) }
-}
-fn lsb_at(frac, mag, bexp: Nat) -> Nat { match frac { Zero => mul(mag, Succ(bexp)), Succ(_) => mag } }
-fn lsb(F: Format, mag, bexp: Nat) -> Nat { lsb_at(F.frac, mag, bexp) }
-fn fEven(F: Format, f: Finite(F)) -> Sort { Even(lsb(F, f.mag, f.bexp)) }
-fn MaxEven(F: Format) -> Sort { Even(lsb(F, max_mag(F), F.span)) }
-fn ulp(F: Format, f: Finite(F)) -> Dyadic { MkDyadic(OfNat(1), fq(F, f)) }
 
-theorem fmax_bounds(m, h, t, k: Nat, e: t == h + h, p: Succ(k) <= h, q: m + Succ(k) == t):
-    And::<h <= m, Succ(m) <= t> = MkAnd(by omega, by omega);
+fn is_finite(F: Format, x: Float(F)) → Bool {
+    match x {
+        FFin(_) => true,
+        Inf(_, _) => false,
+        NaN(_) => false
+    }
+}
+
+fn is_nan(F: Format, x: Float(F)) → Bool {
+    match x {
+        FFin(_) => false,
+        Inf(_, _) => false,
+        NaN(_) => true
+    }
+}
+
+fn is_inf(F: Format, x: Float(F)) → Bool {
+    match x {
+        FFin(_) => false,
+        Inf(_, _) => true,
+        NaN(_) => false
+    }
+}
+
+fn finite(F: Format, x: Float(F)) → Option<Finite(F)> {
+    match x {
+        FFin(f) => Some(f),
+        Inf(_, _) => None,
+        NaN(_) => None
+    }
+}
+
+fn float_neg(F: Format, x: Float(F)) → Float(F) {
+    match x {
+        FFin(f) => FFin(fneg(F, f)),
+        Inf(n, has) => Inf(Bool::not(n), has),
+        NaN(has) => NaN(has)
+    }
+}
+
+fn lsb_at(frac, mag, bexp: Nat) → Nat {
+    match frac {
+        Zero => mul(mag, Succ(bexp)),
+        Succ(_) => mag
+    }
+}
+
+fn lsb(F: Format, mag, bexp: Nat) → Nat { lsb_at(F.frac, mag, bexp) }
+
+fn fEven(F: Format, f: Finite(F)) → Sort { Even(lsb(F, f.mag, f.bexp)) }
+
+fn MaxEven(F: Format) → Sort { Even(lsb(F, max_mag(F), F.span)) }
+
+fn ulp(F: Format, f: Finite(F)) → Dyadic { MkDyadic(OfNat(1), fq(F, f)) }
+
+theorem fmax_bounds(m, h, t, k: Nat, e: t == h + h, p: Succ(k) <= h, q: m + Succ(k) == t): And::<h <= m, Succ(m) <= t> = MkAnd(by omega, by omega);
+
 theorem fcut_bound(h, t, k: Nat, e: t == h + h, p: Succ(k) <= h): Succ(k) <= t = by omega;
-theorem max_mag_bounds(F: Format): And::<fhalf(F) <= max_mag(F), Succ(max_mag(F)) <= ftop(F)> =
-    fmax_bounds(max_mag(F), fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok,
-        sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok)));
-theorem fand(a, b: Bool): Truth(a) -> Truth(b) -> Truth(Bool_and(a, b)) {
-    match a { False => |x: Empty, y: Truth(b)| x, True => |x: Unit, y: Truth(b)| y }
+
+theorem max_mag_bounds(F: Format): And::<fhalf(F) <= max_mag(F), Succ(max_mag(F)) <= ftop(F)> = fmax_bounds(max_mag(F), fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok, sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok)));
+
+theorem fand(a, b: Bool): Truth(a) → Truth(b) → Truth(Bool::and(a, b)) {
+    match a {
+        false => |x: Empty, y: Truth(b)| x,
+        true => |x: Unit, y: Truth(b)| y
+    }
 }
-theorem for_l(a, b: Bool): Truth(a) -> Truth(Bool_or(a, b)) {
-    match a { False => |x: Empty| false_elim(x), True => |x: Unit| x }
+
+theorem for_l(a, b: Bool): Truth(a) → Truth(Bool::or(a, b)) {
+    match a {
+        false => |x: Empty| false_elim(x),
+        true => |x: Unit| x
+    }
 }
-theorem for_r(a, b: Bool): Truth(b) -> Truth(Bool_or(a, b)) {
-    match a { False => |x: Truth(b)| x, True => |x: Truth(b)| Triv }
+
+theorem for_r(a, b: Bool): Truth(b) → Truth(Bool::or(a, b)) {
+    match a {
+        false => |x: Truth(b)| x,
+        true => |x: Truth(b)| Triv
+    }
 }
-theorem canonical_intro(F: Format, m, b: Nat, mt: Succ(m) <= ftop(F), bs: b <= F.span,
-    lo: Truth(Bool_or(same(b, 0), leb(fhalf(F), m))), hi: m <= max_mag(F)): Truth(canonical(F, m, b)) =
-    fand(leb(Succ(m), ftop(F)), Bool_and(leb(b, F.span), Bool_and(Bool_or(same(b, 0), leb(fhalf(F), m)),
-        Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span)))), leb_complete(Succ(m), ftop(F), mt),
-        fand(leb(b, F.span), Bool_and(Bool_or(same(b, 0), leb(fhalf(F), m)),
-            Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span))), leb_complete(b, F.span, bs),
-            fand(Bool_or(same(b, 0), leb(fhalf(F), m)), Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span)), lo,
-                for_l(leb(m, max_mag(F)), leb(Succ(b), F.span), leb_complete(m, max_mag(F), hi)))));
+
+theorem canonical_intro(F: Format, m, b: Nat, mt: Succ(m) <= ftop(F), bs: b <= F.span, lo: Truth(Bool::or(same(b, 0), leb(fhalf(F), m))), hi: m <= max_mag(F)): Truth(canonical(F, m, b)) = fand(leb(Succ(m), ftop(F)), Bool::and(leb(b, F.span), Bool::and(Bool::or(same(b, 0), leb(fhalf(F), m)), Bool::or(leb(m, max_mag(F)), leb(Succ(b), F.span)))), leb_complete(Succ(m), ftop(F), mt), fand(leb(b, F.span), Bool::and(Bool::or(same(b, 0), leb(fhalf(F), m)), Bool::or(leb(m, max_mag(F)), leb(Succ(b), F.span))), leb_complete(b, F.span, bs), fand(Bool::or(same(b, 0), leb(fhalf(F), m)), Bool::or(leb(m, max_mag(F)), leb(Succ(b), F.span)), lo, for_l(leb(m, max_mag(F)), leb(Succ(b), F.span), leb_complete(m, max_mag(F), hi)))));
+
 theorem flow_lt(m, h, t: Nat, a: m <= h, p: 0 < h, q: t == h + h): Succ(m) <= t = by omega;
+
 theorem fzero_le(a: Nat): 0 <= a = by omega;
-theorem canonical_low(F: Format, m: Nat, h: m <= fhalf(F)): Truth(canonical(F, m, 0)) =
-    canonical_intro(F, m, 0, flow_lt(m, fhalf(F), ftop(F), h, fhalf_pos(F), top_double(F)), fzero_le(F.span), Triv,
-        le_trans(m, fhalf(F), max_mag(F), h, max_mag_bounds(F).left));
-fn fzero(F: Format, neg: Bool) -> Finite(F) { MkFinite(neg, 0, 0, canonical_low(F, 0, fzero_le(fhalf(F)))) }
-fn min_subnormal(F: Format) -> Finite(F) { MkFinite(False, 1, 0, canonical_low(F, 1, fhalf_pos(F))) }
-fn min_normal(F: Format) -> Finite(F) { MkFinite(False, fhalf(F), 0, canonical_low(F, fhalf(F), le_refl(fhalf(F)))) }
-fn max_finite(F: Format) -> Finite(F) {
-    MkFinite(False, max_mag(F), F.span, canonical_intro(F, max_mag(F), F.span, max_mag_bounds(F).right,
-        le_refl(F.span), for_r(same(F.span, 0), leb(fhalf(F), max_mag(F)),
-            leb_complete(fhalf(F), max_mag(F), max_mag_bounds(F).left)), le_refl(max_mag(F))))
+
+theorem canonical_low(F: Format, m: Nat, h: m <= fhalf(F)): Truth(canonical(F, m, 0)) = canonical_intro(F, m, 0, flow_lt(m, fhalf(F), ftop(F), h, fhalf_pos(F), top_double(F)), fzero_le(F.span), Triv, le_trans(m, fhalf(F), max_mag(F), h, max_mag_bounds(F).left));
+
+fn fzero(F: Format, neg: Bool) → Finite(F) { MkFinite(neg, 0, 0, canonical_low(F, 0, fzero_le(fhalf(F)))) }
+
+fn min_subnormal(F: Format) → Finite(F) { MkFinite(false, 1, 0, canonical_low(F, 1, fhalf_pos(F))) }
+
+fn min_normal(F: Format) → Finite(F) { MkFinite(false, fhalf(F), 0, canonical_low(F, fhalf(F), le_refl(fhalf(F)))) }
+
+fn max_finite(F: Format) → Finite(F) { MkFinite(false, max_mag(F), F.span, canonical_intro(F, max_mag(F), F.span, max_mag_bounds(F).right, le_refl(F.span), for_r(same(F.span, 0), leb(fhalf(F), max_mag(F)), leb_complete(fhalf(F), max_mag(F), max_mag_bounds(F).left)), le_refl(max_mag(F)))) }
+
+fn ftruth_dec(b: Bool) → Or::<Truth(b), Truth(b) → Empty> {
+    match b {
+        false => Inr(|x: Empty| x),
+        true => Inl(Triv)
+    }
 }
-fn ftruth_dec(b: Bool) -> Or::<Truth(b), Truth(b) -> Empty> {
-    match b { False => Inr(|x: Empty| x), True => Inl(Triv) }
-}
-fn finite_checked(F: Format, neg: Bool, m, b: Nat) -> Option<Finite(F)> {
-    match ftruth_dec(canonical(F, m, b)) { Inl(ok) => Some(MkFinite(neg, m, b, ok)), Inr(_) => None }
+
+fn finite_checked(F: Format, neg: Bool, m, b: Nat) → Option<Finite(F)> {
+    match ftruth_dec(canonical(F, m, b)) {
+        Inl(ok) => Some(MkFinite(neg, m, b, ok)),
+        Inr(_) => None
+    }
 }
 
 theorem fsame_refl(F: Format, x: Finite(F)): fSame(F, x, x) = same_refl(fval(F, x));
+
 theorem fsame_sym(F: Format, x, y: Finite(F), h: fSame(F, x, y)): fSame(F, y, x) = same_sym(fval(F, x), fval(F, y), h);
-theorem fsame_trans(F: Format, x, y, z: Finite(F), p: fSame(F, x, y), q: fSame(F, y, z)): fSame(F, x, z) =
-    same_trans(fval(F, x), fval(F, y), fval(F, z), p, q);
-theorem flt_irrefl(F: Format, x: Finite(F)): fLt(F, x, x) -> Empty = rlt_irrefl(fval(F, x));
-theorem flt_trans(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) =
-    rlt_trans(fval(F, x), fval(F, y), fval(F, z), p, q);
-theorem flt_respects(F: Format, x, a, y, b: Finite(F), p: fSame(F, x, a), q: fSame(F, y, b), h: fLt(F, x, y)): fLt(F, a, b) =
-    rlt_respects(fval(F, x), fval(F, a), fval(F, y), fval(F, b), p, q, h);
-theorem fsame_of_not_lt(F: Format, x, y: Finite(F), p: fLt(F, x, y) -> Empty, q: fLt(F, y, x) -> Empty): fSame(F, x, y) =
-    same_of_not_lt(fval(F, x), fval(F, y), p, q);
-theorem fle_of_not_lt(F: Format, x, y: Finite(F), h: fLt(F, x, y) -> Empty): fLe(F, y, x) =
-    rle_of_not_lt(fval(F, x), fval(F, y), h);
-theorem fnot_lt_of_le(F: Format, x, y: Finite(F), p: fLe(F, x, y)): fLt(F, y, x) -> Empty = not_lt_of_le(fval(F, x), fval(F, y), p);
-theorem flt_cotrans(F: Format, x, y, z: Finite(F), h: fLt(F, x, y)): Or::<fLt(F, x, z), fLt(F, z, y)> =
-    lt_cotrans(fval(F, x), fval(F, y), fval(F, z), h);
+
+theorem fsame_trans(F: Format, x, y, z: Finite(F), p: fSame(F, x, y), q: fSame(F, y, z)): fSame(F, x, z) = same_trans(fval(F, x), fval(F, y), fval(F, z), p, q);
+
+theorem flt_irrefl(F: Format, x: Finite(F)): fLt(F, x, x) → Empty = rlt_irrefl(fval(F, x));
+
+theorem flt_trans(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) = rlt_trans(fval(F, x), fval(F, y), fval(F, z), p, q);
+
+theorem flt_respects(F: Format, x, a, y, b: Finite(F), p: fSame(F, x, a), q: fSame(F, y, b), h: fLt(F, x, y)): fLt(F, a, b) = rlt_respects(fval(F, x), fval(F, a), fval(F, y), fval(F, b), p, q, h);
+
+theorem fsame_of_not_lt(F: Format, x, y: Finite(F), p: fLt(F, x, y) → Empty, q: fLt(F, y, x) → Empty): fSame(F, x, y) = same_of_not_lt(fval(F, x), fval(F, y), p, q);
+
+theorem fle_of_not_lt(F: Format, x, y: Finite(F), h: fLt(F, x, y) → Empty): fLe(F, y, x) = rle_of_not_lt(fval(F, x), fval(F, y), h);
+
+theorem fnot_lt_of_le(F: Format, x, y: Finite(F), p: fLe(F, x, y)): fLt(F, y, x) → Empty = not_lt_of_le(fval(F, x), fval(F, y), p);
+
+theorem flt_cotrans(F: Format, x, y, z: Finite(F), h: fLt(F, x, y)): Or::<fLt(F, x, z), fLt(F, z, y)> = lt_cotrans(fval(F, x), fval(F, y), fval(F, z), h);
+
 theorem fle_refl(F: Format, x: Finite(F)): fLe(F, x, x) = rle_refl(fval(F, x));
+
 theorem fle_of_same(F: Format, x, y: Finite(F), h: fSame(F, x, y)): fLe(F, x, y) = le_of_same(fval(F, x), fval(F, y), h);
+
 theorem fle_of_lt(F: Format, x, y: Finite(F), h: fLt(F, x, y)): fLe(F, x, y) = rle_of_lt(fval(F, x), fval(F, y), h);
-theorem fle_trans(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLe(F, y, z)): fLe(F, x, z) =
-    rle_trans(fval(F, x), fval(F, y), fval(F, z), p, q);
+
+theorem fle_trans(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLe(F, y, z)): fLe(F, x, z) = rle_trans(fval(F, x), fval(F, y), fval(F, z), p, q);
+
 theorem fle_total(F: Format, x, y: Finite(F)): Or::<fLe(F, x, y), fLe(F, y, x)> = rle_total(fval(F, x), fval(F, y));
-theorem flt_of_lt_of_le(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLe(F, y, z)): fLt(F, x, z) =
-    rlt_of_lt_of_le(fval(F, x), fval(F, y), fval(F, z), p, q);
-theorem flt_of_le_of_lt(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) =
-    rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q);
 
-theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x =
-    J(|s: Bool, e: x.neg == s| MkFinite(s, x.mag, x.bexp, x.ok) == x, Refl(),
-        sym(Bool_not(Bool_not(x.neg)), x.neg, Bool_not_not(x.neg)));
-theorem fsigned_neg(n: Bool, m: Nat): of_sign(Bool_not(n), m) == int_neg(of_sign(n, m)) {
-    match n { False => Refl(), True => int_flip(neg_negOfNat(m)) }
+theorem flt_of_lt_of_le(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLe(F, y, z)): fLt(F, x, z) = rlt_of_lt_of_le(fval(F, x), fval(F, y), fval(F, z), p, q);
+
+theorem flt_of_le_of_lt(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) = rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q);
+
+theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| MkFinite(s, x.mag, x.bexp, x.ok) == x, Refl(), sym(Bool::not(Bool::not(x.neg)), x.neg, Bool_not_not(x.neg)));
+
+theorem fsigned_neg(n: Bool, m: Nat): of_sign(Bool::not(n), m) == int_neg(of_sign(n, m)) {
+    match n {
+        false => Refl(),
+        true => int_flip(neg_negOfNat(m))
+    }
 }
-theorem fdyadic_neg(F: Format, x: Finite(F)): dSame(fdyadic(F, fneg(F, x)), dneg(fdyadic(F, x))) =
-    J(|v: Int, h: fsigned(F, fneg(F, x)) == v| dSame(fdyadic(F, fneg(F, x)), MkDyadic(v, fq(F, x))),
-        dsame_refl(fdyadic(F, fneg(F, x))), fsigned_neg(x.neg, x.mag));
-theorem fval_neg(F: Format, x: Finite(F)): rSame(fval(F, fneg(F, x)), rneg(fval(F, x))) =
-    same_trans(fval(F, fneg(F, x)), drat(dneg(fdyadic(F, x))), rneg(fval(F, x)), fdyadic_neg(F, x), drat_neg(fdyadic(F, x)));
+
+theorem fdyadic_neg(F: Format, x: Finite(F)): dSame(fdyadic(F, fneg(F, x)), dneg(fdyadic(F, x))) = J(|v: Int, h: fsigned(F, fneg(F, x)) == v| dSame(fdyadic(F, fneg(F, x)), MkDyadic(v, fq(F, x))), dsame_refl(fdyadic(F, fneg(F, x))), fsigned_neg(x.neg, x.mag));
+
+theorem fval_neg(F: Format, x: Finite(F)): rSame(fval(F, fneg(F, x)), rneg(fval(F, x))) = same_trans(fval(F, fneg(F, x)), drat(dneg(fdyadic(F, x))), rneg(fval(F, x)), fdyadic_neg(F, x), drat_neg(fdyadic(F, x)));
+
 theorem fzero_dyadic(F: Format, neg: Bool): dSame(fdyadic(F, fzero(F, neg)), dzero()) {
-    match neg { False => dzero_mant(fq(F, fzero(F, False))), True => dzero_mant(fq(F, fzero(F, True))) }
-}
-theorem fzeros_differ(F: Format, e: fzero(F, False) == fzero(F, True)): Empty =
-    J(|f: Finite(F), h: fzero(F, False) == f| Truth(f.neg) -> Empty, |x: Empty| x, e)(Triv);
-theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) == False): is_inf(F, x) == False {
-    match x { FFin(_) => Refl(), Inf(_, h) => trans(True, has_inf(F.specials), False, sym(has_inf(F.specials), True, truth_bit(has_inf(F.specials), h)), none), NaN(_) => Refl() }
-}
-theorem not_nan(F: Format, x: Float(F), none: has_nan(F.specials) == False): is_nan(F, x) == False {
-    match x { FFin(_) => Refl(), Inf(_, _) => Refl(), NaN(h) => trans(True, has_nan(F.specials), False, sym(has_nan(F.specials), True, truth_bit(has_nan(F.specials), h)), none) }
+    match neg {
+        false => dzero_mant(fq(F, fzero(F, false))),
+        true => dzero_mant(fq(F, fzero(F, true)))
+    }
 }
 
-theorem ftruth_unique(b: Bool): (p, q: Truth(b)) -> p == q {
-    match b { False => |p, q: Empty| false_elim(p), True => |p, q: Unit| Refl() }
-}
-theorem feta_parts(F: Format, x: Finite(F), n: Bool, m, b: Nat, hn: x.neg == n, hm: x.mag == m, hb: x.bexp == b):
-    (v: Truth(canonical(F, m, b))) -> x == MkFinite(n, m, b, v) =
-    J(|s: Bool, ps: x.neg == s| (v: Truth(canonical(F, m, b))) -> x == MkFinite(s, m, b, v),
-        J(|a: Nat, pa: x.mag == a| (v: Truth(canonical(F, a, b))) -> x == MkFinite(x.neg, a, b, v),
-            J(|j: Nat, pj: x.bexp == j| (v: Truth(canonical(F, x.mag, j))) -> x == MkFinite(x.neg, x.mag, j, v),
-                |v: Truth(canonical(F, x.mag, x.bexp))| J(|w: Truth(canonical(F, x.mag, x.bexp)), h: x.ok == w|
-                    x == MkFinite(x.neg, x.mag, x.bexp, w), Refl(), ftruth_unique(canonical(F, x.mag, x.bexp), x.ok, v)), hb), hm), hn);
-theorem finite_ext(F: Format, x, y: Finite(F), hn: x.neg == y.neg, hm: x.mag == y.mag, hb: x.bexp == y.bexp): x == y =
-    feta_parts(F, x, y.neg, y.mag, y.bexp, hn, hm, hb, y.ok);
+theorem fzeros_differ(F: Format, e: fzero(F, false) == fzero(F, true)): Empty = J(|f: Finite(F), h: fzero(F, false) == f| Truth(f.neg) → Empty, |x: Empty| x, e)(Triv);
 
-theorem fand_elim(a, b: Bool): Truth(Bool_and(a, b)) -> And::<Truth(a), Truth(b)> {
-    match a { False => |x: Empty| false_elim(x), True => |x: Truth(b)| MkAnd(Triv, x) }
+theorem not_inf(F: Format, x: Float(F), none: has_inf(F.specials) == false): is_inf(F, x) == false {
+    match x {
+        FFin(_) => Refl(),
+        Inf(_, h) => trans(true, has_inf(F.specials), false, sym(has_inf(F.specials), true, truth_bit(has_inf(F.specials), h)), none),
+        NaN(_) => Refl()
+    }
 }
-theorem for_elim(a, b: Bool): Truth(Bool_or(a, b)) -> Or::<Truth(a), Truth(b)> {
-    match a { False => |x: Truth(b)| Inr(x), True => |x: Unit| Inl(x) }
+
+theorem not_nan(F: Format, x: Float(F), none: has_nan(F.specials) == false): is_nan(F, x) == false {
+    match x {
+        FFin(_) => Refl(),
+        Inf(_, _) => Refl(),
+        NaN(h) => trans(true, has_nan(F.specials), false, sym(has_nan(F.specials), true, truth_bit(has_nan(F.specials), h)), none)
+    }
 }
+
+theorem ftruth_unique(b: Bool): (p, q: Truth(b)) → p == q {
+    match b {
+        false => |p, q: Empty| false_elim(p),
+        true => |p, q: Unit| Refl()
+    }
+}
+
+theorem feta_parts(F: Format, x: Finite(F), n: Bool, m, b: Nat, hn: x.neg == n, hm: x.mag == m, hb: x.bexp == b): (v: Truth(canonical(F, m, b))) → x == MkFinite(n, m, b, v) = J(|s: Bool, ps: x.neg == s| (v: Truth(canonical(F, m, b))) → x == MkFinite(s, m, b, v), J(|a: Nat, pa: x.mag == a| (v: Truth(canonical(F, a, b))) → x == MkFinite(x.neg, a, b, v), J(|j: Nat, pj: x.bexp == j| (v: Truth(canonical(F, x.mag, j))) → x == MkFinite(x.neg, x.mag, j, v), |v: Truth(canonical(F, x.mag, x.bexp))| J(|w: Truth(canonical(F, x.mag, x.bexp)), h: x.ok == w| x == MkFinite(x.neg, x.mag, x.bexp, w), Refl(), ftruth_unique(canonical(F, x.mag, x.bexp), x.ok, v)), hb), hm), hn);
+
+theorem finite_ext(F: Format, x, y: Finite(F), hn: x.neg == y.neg, hm: x.mag == y.mag, hb: x.bexp == y.bexp): x == y = feta_parts(F, x, y.neg, y.mag, y.bexp, hn, hm, hb, y.ok);
+
+theorem fand_elim(a, b: Bool): Truth(Bool::and(a, b)) → And::<Truth(a), Truth(b)> {
+    match a {
+        false => |x: Empty| false_elim(x),
+        true => |x: Truth(b)| MkAnd(Triv, x)
+    }
+}
+
+theorem for_elim(a, b: Bool): Truth(Bool::or(a, b)) → Or::<Truth(a), Truth(b)> {
+    match a {
+        false => |x: Truth(b)| Inr(x),
+        true => |x: Unit| Inl(x)
+    }
+}
+
 theorem fnorm_bounds(b, h, m: Nat, p: Or::<Truth(same(b, 0)), Truth(leb(h, m))>): Or::<b == 0, h <= m> {
-    match p { Inl(q) => Inl(same_sound(b, 0, truth_bit(same(b, 0), q))), Inr(q) => Inr(leb_sound(h, m, q)) }
+    match p {
+        Inl(q) => Inl(same_sound(b, 0, truth_bit(same(b, 0), q))),
+        Inr(q) => Inr(leb_sound(h, m, q))
+    }
 }
+
 theorem ftop_room_at(m, k, t, r: Nat, h: m <= r, e: r + Succ(k) == t): Succ(m + k) <= t = by omega;
+
 theorem ftop_impossible(b, s: Nat, p: s <= b, q: Succ(b) <= s): Empty = by omega;
-theorem ftop_room(m, b, t, k, s: Nat, h: Or::<Truth(leb(m, sub(t, Succ(k)))), Truth(leb(Succ(b), s))>,
-    recov: sub(t, Succ(k)) + Succ(k) == t, sb: s <= b): Succ(m + k) <= t {
+
+theorem ftop_room(m, b, t, k, s: Nat, h: Or::<Truth(leb(m, sub(t, Succ(k)))), Truth(leb(Succ(b), s))>, recov: sub(t, Succ(k)) + Succ(k) == t, sb: s <= b): Succ(m + k) <= t {
     match h {
         Inl(a) => ftop_room_at(m, k, t, sub(t, Succ(k)), leb_sound(m, sub(t, Succ(k)), a), recov),
         Inr(a) => false_elim(ftop_impossible(b, s, sb, leb_sound(Succ(b), s, a))),
     }
 }
-theorem canonical_elim(F: Format, m, b: Nat, ok: Truth(canonical(F, m, b))):
-    And::<Succ(m) <= ftop(F), And::<b <= F.span, And::<Or::<b == 0, fhalf(F) <= m>, F.span <= b -> Succ(m + F.cut) <= ftop(F)>>> {
-    let lo = Bool_or(same(b, 0), leb(fhalf(F), m));
-    let hi = Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span));
-    let a = fand_elim(leb(Succ(m), ftop(F)), Bool_and(leb(b, F.span), Bool_and(lo, hi)), ok);
-    let p = fand_elim(leb(b, F.span), Bool_and(lo, hi), a.right);
+
+theorem canonical_elim(F: Format, m, b: Nat, ok: Truth(canonical(F, m, b))): And::<Succ(m) <= ftop(F), And::<b <= F.span, And::<Or::<b == 0, fhalf(F) <= m>, F.span <= b → Succ(m + F.cut) <= ftop(F)>>> {
+    let lo = Bool::or(same(b, 0), leb(fhalf(F), m));
+    let hi = Bool::or(leb(m, max_mag(F)), leb(Succ(b), F.span));
+    let a = fand_elim(leb(Succ(m), ftop(F)), Bool::and(leb(b, F.span), Bool::and(lo, hi)), ok);
+    let p = fand_elim(leb(b, F.span), Bool::and(lo, hi), a.right);
     let q = fand_elim(lo, hi, p.right);
-    MkAnd(leb_sound(Succ(m), ftop(F), a.left), MkAnd(leb_sound(b, F.span, p.left),
-        MkAnd(fnorm_bounds(b, fhalf(F), m, for_elim(same(b, 0), leb(fhalf(F), m), q.left)),
-            ftop_room(m, b, ftop(F), F.cut, F.span, for_elim(leb(m, max_mag(F)), leb(Succ(b), F.span), q.right),
-                sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok))))))
+    MkAnd(leb_sound(Succ(m), ftop(F), a.left), MkAnd(leb_sound(b, F.span, p.left), MkAnd(fnorm_bounds(b, fhalf(F), m, for_elim(same(b, 0), leb(fhalf(F), m), q.left)), ftop_room(m, b, ftop(F), F.cut, F.span, for_elim(leb(m, max_mag(F)), leb(Succ(b), F.span), q.right), sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(fhalf(F), ftop(F), F.cut, top_double(F), F.cut_ok))))))
 }
-theorem fmin_normal_dyadic(F: Format): dSame(fdyadic(F, min_normal(F)), MkDyadic(OfNat(1), F.emin)) =
-    eq_subst_r(|v: Int| dSame(MkDyadic(v, fq(F, min_normal(F))), MkDyadic(OfNat(1), F.emin)),
-        one_mul(OfNat(fhalf(F))), dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin,
-            int_chain(under(|u: Int| iadd(u, OfNat(F.frac)), add_zero(qmin(F))), add_neg_cancel_l(F.emin, OfNat(F.frac)))));
+
+theorem fmin_normal_dyadic(F: Format): dSame(fdyadic(F, min_normal(F)), MkDyadic(OfNat(1), F.emin)) = eq_subst_r(|v: Int| dSame(MkDyadic(v, fq(F, min_normal(F))), MkDyadic(OfNat(1), F.emin)), one_mul(OfNat(fhalf(F))), dalign_at(OfNat(1), fq(F, min_normal(F)), F.frac, F.emin, int_chain(under(|u: Int| iadd(u, OfNat(F.frac)), add_zero(qmin(F))), add_neg_cancel_l(F.emin, OfNat(F.frac)))));
 
 theorem one_le_half(F: Format): 1 <= fhalf(F) = fhalf_pos(F);
+
 theorem fdouble_two(h, t: Nat, p: 1 <= h, eq: t == h + h): 2 <= t = by omega;
+
 theorem two_le_top(F: Format): 2 <= ftop(F) = fdouble_two(fhalf(F), ftop(F), one_le_half(F), top_double(F));
+
 theorem cut_room(F: Format): Succ(F.cut) <= fhalf(F) = F.cut_ok;
+
 theorem two_le_half(F: Format, p: 1 <= F.frac): 2 <= fhalf(F) = le_pow_self(2, F.frac, two_positive(), p);
-theorem lsb_cases(k, m, e: Nat):
-    Or::<And::<k == 0, And::<pow(2, k) == 1, lsb_at(k, m, e) == mul(m, Succ(e))>>, And::<1 <= k, lsb_at(k, m, e) == m>> {
-    match k { Zero => Inl(MkAnd(Refl(0), MkAnd(Refl(1), Refl(mul(m, Succ(e)))))), Succ(j) => Inr(MkAnd(nat_lift_le(0, j, fzero_le(j)), Refl(m))) }
+
+theorem lsb_cases(k, m, e: Nat): Or::<And::<k == 0, And::<pow(2, k) == 1, lsb_at(k, m, e) == mul(m, Succ(e))>>, And::<1 <= k, lsb_at(k, m, e) == m>> {
+    match k {
+        Zero => Inl(MkAnd(Refl(0), MkAnd(Refl(1), Refl(mul(m, Succ(e)))))),
+        Succ(j) => Inr(MkAnd(nat_lift_le(0, j, fzero_le(j)), Refl(m)))
+    }
 }
-fn OppParity(a, b: Nat) -> Sort { And::<(Even(a) -> Empty) -> Even(b), Even(a) -> Even(b) -> Empty> }
-theorem parity_step(a, b: Nat, st: b == Succ(a)): OppParity(a, b) =
-    J(|v: Nat, h: Succ(a) == v| OppParity(a, v),
-        MkAnd(even_succ_of_not_even(a), not_even_succ_of_even(a)), nflip(st));
+
+fn OppParity(a, b: Nat) → Sort { And::<(Even(a) → Empty) → Even(b), Even(a) → Even(b) → Empty> }
+
+theorem parity_step(a, b: Nat, st: b == Succ(a)): OppParity(a, b) = J(|v: Nat, h: Succ(a) == v| OppParity(a, v), MkAnd(even_succ_of_not_even(a), not_even_succ_of_even(a)), nflip(st));
+
 theorem flsb_no_room(m: Nat, h: m + 2 <= 2, p: 1 <= m): Empty = by omega;
+
 theorem flsb_subnormal(m, e: Nat, h: m + 2 <= 2, p: Or::<e == 0, 1 <= m>): e == 0 {
-    match p { Inl(q) => q, Inr(r) => false_elim(flsb_no_room(m, h, r)) }
+    match p {
+        Inl(q) => q,
+        Inr(r) => false_elim(flsb_no_room(m, h, r))
+    }
 }
-theorem flsb_zero_step(m, e: Nat, eq: e == 0): mul(Succ(m), Succ(e)) == Succ(mul(m, Succ(e))) =
-    J(|k: Nat, p: 0 == k| mul(Succ(m), Succ(k)) == Succ(mul(m, Succ(k))),
-        nchain(times_one(Succ(m)), nflip(nunder(|a: Nat| Succ(a), times_one(m)))), nflip(eq));
-theorem lsb_step(k, m, e: Nat): m + 2 <= pow(2, Succ(k)) -> Or::<e == 0, pow(2, k) <= m> ->
-    lsb_at(k, Succ(m), e) == Succ(lsb_at(k, m, e)) {
+
+theorem flsb_zero_step(m, e: Nat, eq: e == 0): mul(Succ(m), Succ(e)) == Succ(mul(m, Succ(e))) = J(|k: Nat, p: 0 == k| mul(Succ(m), Succ(k)) == Succ(mul(m, Succ(k))), nchain(times_one(Succ(m)), nflip(nunder(|a: Nat| Succ(a), times_one(m)))), nflip(eq));
+
+theorem lsb_step(k, m, e: Nat): m + 2 <= pow(2, Succ(k)) → Or::<e == 0, pow(2, k) <= m> → lsb_at(k, Succ(m), e) == Succ(lsb_at(k, m, e)) {
     match k {
         Zero => |h: m + 2 <= 2, p: Or::<e == 0, 1 <= m>| flsb_zero_step(m, e, flsb_subnormal(m, e, h, p)),
         Succ(j) => |h: m + 2 <= pow(2, Succ(Succ(j))), p: Or::<e == 0, pow(2, Succ(j)) <= m>| Refl(),
     }
 }
-theorem flsb_carry_one(m, e: Nat, h: Succ(m) == 2): mul(1, Succ(Succ(e))) == Succ(mul(m, Succ(e))) =
-    nchain(mul_left_one(Succ(Succ(e))), nflip(nunder(|a: Nat| Succ(a),
-        nchain(nunder(|a: Nat| mul(a, Succ(e)), succ_inj(m, 1, h)), mul_left_one(Succ(e))))));
-theorem flsb_last_odd(k, m: Nat, h: Succ(m) == pow(2, Succ(k)), p: Even(m)): Empty =
-    not_even_succ_of_even(m, p, J(|v: Nat, e: pow(2, Succ(k)) == v| Even(v), even_pow_two(k), nflip(h)));
-theorem lsb_carry(k, m, e: Nat): Succ(m) == pow(2, Succ(k)) ->
-    OppParity(lsb_at(k, m, e), lsb_at(k, pow(2, k), Succ(e))) {
+
+theorem flsb_carry_one(m, e: Nat, h: Succ(m) == 2): mul(1, Succ(Succ(e))) == Succ(mul(m, Succ(e))) = nchain(mul_left_one(Succ(Succ(e))), nflip(nunder(|a: Nat| Succ(a), nchain(nunder(|a: Nat| mul(a, Succ(e)), succ_inj(m, 1, h)), mul_left_one(Succ(e))))));
+
+theorem flsb_last_odd(k, m: Nat, h: Succ(m) == pow(2, Succ(k)), p: Even(m)): Empty = not_even_succ_of_even(m, p, J(|v: Nat, e: pow(2, Succ(k)) == v| Even(v), even_pow_two(k), nflip(h)));
+
+theorem lsb_carry(k, m, e: Nat): Succ(m) == pow(2, Succ(k)) → OppParity(lsb_at(k, m, e), lsb_at(k, pow(2, k), Succ(e))) {
     match k {
         Zero => |h: Succ(m) == 2| parity_step(mul(m, Succ(e)), mul(1, Succ(Succ(e))), flsb_carry_one(m, e, h)),
-        Succ(j) => |h: Succ(m) == pow(2, Succ(Succ(j)))|
-            MkAnd(|odd: Even(m) -> Empty| even_pow_two(j), |ev: Even(m), p: Even(pow(2, Succ(j)))| flsb_last_odd(Succ(j), m, h, ev)),
+        Succ(j) => |h: Succ(m) == pow(2, Succ(Succ(j)))| MkAnd(|odd: Even(m) → Empty| even_pow_two(j), |ev: Even(m), p: Even(pow(2, Succ(j)))| flsb_last_odd(Succ(j), m, h, ev)),
     }
 }
+
 theorem flsb_even_mul(m, j: Nat, p: Even(j)): Even(mul(m, j)) {
-    match m { Zero => Refl(), Succ(k) with (ih) => even_add_even(mul(k, j), j, ih).left(p) }
+    match m {
+        Zero => Refl(),
+        Succ(k) with (ih) => even_add_even(mul(k, j), j, ih).left(p)
+    }
 }
+
 theorem flsb_succ_add(a, b: Nat): Succ(a + b) == Succ(a) + b = by omega;
-theorem flsb_shift_eq(m, b, j: Nat, p: Even(j)): low_bit(mul(m, Succ(b + j))) == low_bit(mul(m, Succ(b))) =
-    nchain(nunder(low_bit, nchain(nunder(mul(m), flsb_succ_add(b, j)), mul_add_distr(m, Succ(b), j))),
-        even_shift(mul(m, Succ(b)), mul(m, j), flsb_even_mul(m, j, p)));
+
+theorem flsb_shift_eq(m, b, j: Nat, p: Even(j)): low_bit(mul(m, Succ(b + j))) == low_bit(mul(m, Succ(b))) = nchain(nunder(low_bit, nchain(nunder(mul(m), flsb_succ_add(b, j)), mul_add_distr(m, Succ(b), j))), even_shift(mul(m, Succ(b)), mul(m, j), flsb_even_mul(m, j, p)));
+
 theorem flsb_shift_zero(m, b, j: Nat, p: Or::<1 <= 0, Even(j)>): low_bit(mul(m, Succ(b + j))) == low_bit(mul(m, Succ(b))) {
-    match p { Inl(h) => false_elim(nat_succ_not_le_zero(0, h)), Inr(h) => flsb_shift_eq(m, b, j, h) }
+    match p {
+        Inl(h) => false_elim(nat_succ_not_le_zero(0, h)),
+        Inr(h) => flsb_shift_eq(m, b, j, h)
+    }
 }
-theorem lsb_shift(k, m, b, j: Nat): Or::<1 <= k, Even(j)> -> low_bit(lsb_at(k, m, b + j)) == low_bit(lsb_at(k, m, b)) {
-    match k { Zero => flsb_shift_zero(m, b, j), Succ(i) => |p: Or::<1 <= Succ(i), Even(j)>| Refl() }
+
+theorem lsb_shift(k, m, b, j: Nat): Or::<1 <= k, Even(j)> → low_bit(lsb_at(k, m, b + j)) == low_bit(lsb_at(k, m, b)) {
+    match k {
+        Zero => flsb_shift_zero(m, b, j),
+        Succ(i) => |p: Or::<1 <= Succ(i), Even(j)>| Refl()
+    }
 }

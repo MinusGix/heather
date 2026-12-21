@@ -62,26 +62,24 @@ export import self::tree::wbtree;
 export import self::hash::xor_filter;
 
 // Closed computations exercise the shared representations across modules.
-fn tier2_values() -> List<Nat> { Cons(1, Cons(2, Cons(4, Nil))) }
-theorem tier2_range_sum():
-    seg_query(add, 0, seg_from_list(add, 0, tier2_values()), 0, 2) ==
-    fenwick_prefix_sum(fenwick_from_list(tier2_values()), 2) { Refl() }
-theorem tier2_nested_rollback():
-    trail_rollback(trail_commit(trail_push(trail_checkpoint(
-        trail_set(trail_checkpoint(trail_from_list(tier2_values())), 1, 9)), 5))) ==
-        trail_from_list(tier2_values()) { Refl() }
-theorem tier2_skew_window():
-    skew_lookup(skew_from_list(window(tier2_values(), 1, 3)), 1) == Some(4) { Refl() }
-theorem tier2_store_reuse():
-    store_get(store_put(slot_alloc(slot_remove(slot_alloc(slot_empty<Nat>(), 1).fst, MkSlotKey(0, 0)), 2).fst,
-        MkSlotKey(0, 0), 3), MkSlotKey(0, 1)) == Some(2) { Refl() }
-theorem tier2_union_chain():
-    uf_connected(uf_union(uf_union(uf_new(3), 0, 1), 1, 2), 0, 2) == True { Refl() }
-fn tier2_graph() -> EGraph<Nat, Nat> {
+fn tier2_values() → List<Nat> { Cons(1, Cons(2, Cons(4, Nil))) }
+
+theorem tier2_range_sum(): seg_query(add, 0, seg_from_list(add, 0, tier2_values()), 0, 2) == fenwick_prefix_sum(fenwick_from_list(tier2_values()), 2) { Refl() }
+
+theorem tier2_nested_rollback(): trail_rollback(trail_commit(trail_push(trail_checkpoint(trail_set(trail_checkpoint(trail_from_list(tier2_values())), 1, 9)), 5))) == trail_from_list(tier2_values()) { Refl() }
+
+theorem tier2_skew_window(): skew_lookup(skew_from_list(window(tier2_values(), 1, 3)), 1) == Some(4) { Refl() }
+
+theorem tier2_store_reuse(): store_get(store_put(slot_alloc(slot_remove(slot_alloc(slot_empty<Nat>(), 1).fst, MkSlotKey(0, 0)), 2).fst, MkSlotKey(0, 0), 3), MkSlotKey(0, 1)) == Some(2) { Refl() }
+
+theorem tier2_union_chain(): uf_connected(uf_union(uf_union(uf_new(3), 0, 1), 1, 2), 0, 2) == true { Refl() }
+
+fn tier2_graph() → EGraph<Nat, Nat> {
     let a = eg_fresh(eg_empty<Nat, Nat>(), 1, Nil);
     let b = eg_fresh(a.g, 2, Nil);
     let fa = eg_fresh(b.g, 3, Cons(a.id, Nil));
     let fb = eg_fresh(fa.g, 3, Cons(b.id, Nil));
     eg_union(fb.g, a.id, b.id, 7)
 }
-theorem tier2_congruence(): eg_same_class(eg_close(tier2_graph(), same), 2, 3) == True { Refl() }
+
+theorem tier2_congruence(): eg_same_class(eg_close(tier2_graph(), same), 2, 3) == true { Refl() }

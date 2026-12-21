@@ -11,9 +11,7 @@ fn elf_byte(n: Nat) → BitVec(8) { BitVec::ofNat(n) }
 
 // Multiply on the bounded (256) side: Nat multiplication recurses on its
 // first argument. No unary conversion of a full machine address is needed.
-fn elf_size16(low, high: BitVec(8)) → Nat {
-    BitVec::toNat(low) + mul(256, BitVec::toNat(high))
-}
+fn elf_size16(low, high: BitVec(8)) → Nat { BitVec::toNat(low) + mul(256, BitVec::toNat(high)) }
 
 fn static_elf64_header(low, high: BitVec(8)) → List<BitVec(8)> {
     append([
@@ -66,9 +64,7 @@ fn static_elf64_header(low, high: BitVec(8)) → List<BitVec(8)> {
     ], Nil)))
 }
 
-theorem static_elf64_header_length(low, high: BitVec(8)):
-    len(static_elf64_header(low, high)) == 176
-{ Refl() }
+theorem static_elf64_header_length(low, high: BitVec(8)): len(static_elf64_header(low, high)) == 176 { Refl() }
 
 // A code image carries the size equation needed for both p_filesz and
 // p_memsz. Header construction fixes all remaining fields of this profile.
@@ -79,19 +75,15 @@ struct StaticElf64Image(code: List<BitVec(8)>) {
     file_size_correct: 176 + len(code) == elf_size16(size_low, size_high),
 }
 
-fn static_elf64_bytes({code: List<BitVec(8)>}, image: StaticElf64Image(code)) →
-    List<BitVec(8)>
-{
-    append(static_elf64_header(image.size_low, image.size_high), code)
-}
+fn static_elf64_bytes({ code: List<BitVec(8)> }, image: StaticElf64Image(code)) → List<BitVec(8)> { append(static_elf64_header(image.size_low, image.size_high), code) }
 
 theorem elf_drop_zero<A>(xs: List<A>): drop(xs, 0) == xs {
-    match xs { Nil => Refl(), Cons(_, _) => Refl() }
+    match xs {
+        Nil => Refl(),
+        Cons(_, _) => Refl()
+    }
 }
 
 // File offset 176 is also entry minus mapping base in this fixed profile.
 // This theorem is about serialized bytes; OS mapping remains a premise.
-theorem static_elf64_entry_bytes({code: List<BitVec(8)>},
-    image: StaticElf64Image(code)):
-    drop(static_elf64_bytes(image), 176) == code
-{ window_drop_prefix(static_elf64_header(image.size_low, image.size_high), code) }
+theorem static_elf64_entry_bytes({ code: List<BitVec(8)> }, image: StaticElf64Image(code)): drop(static_elf64_bytes(image), 176) == code { window_drop_prefix(static_elf64_header(image.size_low, image.size_high), code) }

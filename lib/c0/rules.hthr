@@ -1,168 +1,79 @@
 import k0_scope;
 
-theorem k0_ctx_wf_cons(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a: K0Expr, l: Nat,
-    hwf: K0CtxWF(env, ctx), hty: K0HasType(env, ctx, a, K0Sort(l))):
-    Derivation(env,k0_ctx_push(ctx,a),JCtxWF) {
-    let n = maxN(hwf.witness,hty.witness);
-    MkDerivation(Succ(n), CWCons(ctx, a, l, Refl(),
-        k0_valid_mono(env, hwf.witness, n, boundL(hwf.witness,hty.witness), ctx, JCtxWF, hwf.proof),
-        k0_valid_mono(env, hty.witness, n, boundR(hwf.witness,hty.witness), ctx, JHasType(a, K0Sort(l)), hty.proof)))
+theorem k0_ctx_wf_cons(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a: K0Expr, l: Nat, hwf: K0CtxWF(env, ctx), hty: K0HasType(env, ctx, a, K0Sort(l))): Derivation(env, k0_ctx_push(ctx, a), JCtxWF) {
+    let n = maxN(hwf.witness, hty.witness);
+    MkDerivation(Succ(n), CWCons(ctx, a, l, Refl(), k0_valid_mono(env, hwf.witness, n, boundL(hwf.witness, hty.witness), ctx, JCtxWF, hwf.proof), k0_valid_mono(env, hty.witness, n, boundR(hwf.witness, hty.witness), ctx, JHasType(a, K0Sort(l)), hty.proof)))
 }
 
-theorem k0_has_type_var(env: List<Option<K0Decl>>, ctx: List<K0Expr>, i: Nat, ty: K0Expr,
-    hwf: K0CtxWF(env, ctx), hlk: k0_ctx_lookup(ctx, i) == Some(ty)):
-    Derivation(env,ctx,JHasType(K0Var(i), ty)) {
-    MkDerivation(Succ(hwf.witness), HTBase(HTVar(i, Refl(), hwf.proof, hlk)))
+theorem k0_has_type_var(env: List<Option<K0Decl>>, ctx: List<K0Expr>, i: Nat, ty: K0Expr, hwf: K0CtxWF(env, ctx), hlk: k0_ctx_lookup(ctx, i) == Some(ty)): Derivation(env, ctx, JHasType(K0Var(i), ty)) { MkDerivation(Succ(hwf.witness), HTBase(HTVar(i, Refl(), hwf.proof, hlk))) }
+
+theorem k0_has_type_const(env: List<Option<K0Decl>>, ctx: List<K0Expr>, id: Nat, d: K0Decl, hwf: K0CtxWF(env, ctx), hget: k0_env_get(env, id) == Some(d)): Derivation(env, ctx, JHasType(K0Const(id), d.ty)) { MkDerivation(Succ(hwf.witness), HTBase(HTConst(id, d, Refl(), Refl(), hwf.proof, hget))) }
+
+theorem k0_has_type_sort(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, hwf: K0CtxWF(env, ctx), hlt: l < k0_max_level): Derivation(env, ctx, JHasType(K0Sort(l), K0Sort(l + 1))) { MkDerivation(Succ(hwf.witness), HTBase(HTSort(l, Refl(), Refl(), hwf.proof, hlt))) }
+
+theorem k0_has_type_pi(env: List<Option<K0Decl>>, ctx: List<K0Expr>, dom, cod: K0Expr, l1, l2: Nat, h1: K0HasType(env, ctx, dom, K0Sort(l1)), h2: K0HasType(env, k0_ctx_push(ctx, dom), cod, K0Sort(l2))): Derivation(env, ctx, JHasType(K0Pi(dom, cod), K0Sort(maxN(l1, l2)))) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), HTBase(HTPi(dom, cod, l1, l2, Refl(), Refl(), k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JHasType(dom, K0Sort(l1)), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), k0_ctx_push(ctx, dom), JHasType(cod, K0Sort(l2)), h2.proof))))
 }
 
-theorem k0_has_type_const(env: List<Option<K0Decl>>, ctx: List<K0Expr>, id: Nat, d: K0Decl,
-    hwf: K0CtxWF(env, ctx), hget: k0_env_get(env, id) == Some(d)):
-    Derivation(env,ctx,JHasType(K0Const(id), d.ty)) {
-    MkDerivation(Succ(hwf.witness), HTBase(HTConst(id, d, Refl(), Refl(), hwf.proof, hget)))
+theorem k0_has_type_lam(env: List<Option<K0Decl>>, ctx: List<K0Expr>, dom, body, cod: K0Expr, l1: Nat, h1: K0HasType(env, ctx, dom, K0Sort(l1)), h2: K0HasType(env, k0_ctx_push(ctx, dom), body, cod)): Derivation(env, ctx, JHasType(K0Lam(dom, body), K0Pi(dom, cod))) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), HTBase(HTLam(dom, body, cod, l1, Refl(), Refl(), k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JHasType(dom, K0Sort(l1)), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), k0_ctx_push(ctx, dom), JHasType(body, cod), h2.proof))))
 }
 
-theorem k0_has_type_sort(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat,
-    hwf: K0CtxWF(env, ctx), hlt: l < k0_max_level):
-    Derivation(env,ctx,JHasType(K0Sort(l), K0Sort(l + 1))) {
-    MkDerivation(Succ(hwf.witness), HTBase(HTSort(l, Refl(), Refl(), hwf.proof, hlt)))
+theorem k0_has_type_app(env: List<Option<K0Decl>>, ctx: List<K0Expr>, fun_, arg, dom, cod: K0Expr, h1: K0HasType(env, ctx, fun_, K0Pi(dom, cod)), h2: K0HasType(env, ctx, arg, dom)): Derivation(env, ctx, JHasType(K0App(fun_, arg), k0_subst(cod, arg))) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), HTBase(HTApp(fun_, arg, dom, cod, Refl(), Refl(), k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JHasType(fun_, K0Pi(dom, cod)), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), ctx, JHasType(arg, dom), h2.proof))))
 }
 
-theorem k0_has_type_pi(env: List<Option<K0Decl>>, ctx: List<K0Expr>, dom, cod: K0Expr, l1, l2: Nat,
-    h1: K0HasType(env, ctx, dom, K0Sort(l1)), h2: K0HasType(env, k0_ctx_push(ctx, dom), cod, K0Sort(l2))):
-    Derivation(env,ctx,JHasType(K0Pi(dom, cod), K0Sort(maxN(l1,l2)))) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), HTBase(HTPi(dom, cod, l1, l2, Refl(), Refl(),
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JHasType(dom, K0Sort(l1)), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), k0_ctx_push(ctx, dom), JHasType(cod, K0Sort(l2)), h2.proof))))
+theorem k0_has_type_nat(env: List<Option<K0Decl>>, ctx: List<K0Expr>, hwf: K0CtxWF(env, ctx)): Derivation(env, ctx, JHasType(K0Nat, K0Sort(0))) { MkDerivation(Succ(hwf.witness), HTNatId(HTNat(Refl(), Refl(), hwf.proof))) }
+
+theorem k0_has_type_zero(env: List<Option<K0Decl>>, ctx: List<K0Expr>, hwf: K0CtxWF(env, ctx)): Derivation(env, ctx, JHasType(K0Zero, K0Nat)) { MkDerivation(Succ(hwf.witness), HTNatId(HTZero(Refl(), Refl(), hwf.proof))) }
+
+theorem k0_has_type_succ(env: List<Option<K0Decl>>, ctx: List<K0Expr>, n: K0Expr, h1: K0HasType(env, ctx, n, K0Nat)): Derivation(env, ctx, JHasType(K0Succ(n), K0Nat)) { MkDerivation(Succ(h1.witness), HTNatId(HTSucc(n, Refl(), Refl(), h1.proof))) }
+
+theorem k0_has_type_conv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, t1, t2: K0Expr, h1: K0HasType(env, ctx, e, t1), h2: K0DefEqTy(env, ctx, t1, t2)): Derivation(env, ctx, JHasType(e, t2)) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), HTConv(t1, k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JHasType(e, t1), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), ctx, JDefEqTy(t1, t2), h2.proof)))
 }
 
-theorem k0_has_type_lam(env: List<Option<K0Decl>>, ctx: List<K0Expr>, dom, body, cod: K0Expr, l1: Nat,
-    h1: K0HasType(env, ctx, dom, K0Sort(l1)), h2: K0HasType(env, k0_ctx_push(ctx, dom), body, cod)):
-    Derivation(env,ctx,JHasType(K0Lam(dom, body), K0Pi(dom, cod))) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), HTBase(HTLam(dom, body, cod, l1, Refl(), Refl(),
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JHasType(dom, K0Sort(l1)), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), k0_ctx_push(ctx, dom), JHasType(body, cod), h2.proof))))
+theorem k0_def_eq_refl(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, ty: K0Expr, h1: K0HasType(env, ctx, a, ty)): Derivation(env, ctx, JDefEq(ty, a, a)) { MkDerivation(Succ(h1.witness), DERule(DEEquiv(DERefl(Refl(), h1.proof)))) }
+
+theorem k0_def_eq_symm(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr, h1: K0DefEq(env, ctx, ty, a, b)): Derivation(env, ctx, JDefEq(ty, b, a)) { MkDerivation(Succ(h1.witness), DERule(DEEquiv(DESymm(h1.proof)))) }
+
+theorem k0_def_eq_trans(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, mid, b: K0Expr, h1: K0DefEq(env, ctx, ty, a, mid), h2: K0DefEq(env, ctx, ty, mid, b)): Derivation(env, ctx, JDefEq(ty, a, b)) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), DERule(DEEquiv(DETrans(mid, k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JDefEq(ty, a, mid), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), ctx, JDefEq(ty, mid, b), h2.proof)))))
 }
 
-theorem k0_has_type_app(env: List<Option<K0Decl>>, ctx: List<K0Expr>, fun_, arg, dom, cod: K0Expr,
-    h1: K0HasType(env, ctx, fun_, K0Pi(dom, cod)), h2: K0HasType(env, ctx, arg, dom)):
-    Derivation(env,ctx,JHasType(K0App(fun_, arg), k0_subst(cod, arg))) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), HTBase(HTApp(fun_, arg, dom, cod, Refl(), Refl(),
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JHasType(fun_, K0Pi(dom, cod)), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), ctx, JHasType(arg, dom), h2.proof))))
+theorem k0_def_eq_conv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t1, t2, a, b: K0Expr, h1: K0DefEq(env, ctx, t1, a, b), h2: K0DefEqTy(env, ctx, t1, t2)): Derivation(env, ctx, JDefEq(t2, a, b)) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), DERule(DEEquiv(DEConv(t1, k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JDefEq(t1, a, b), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), ctx, JDefEqTy(t1, t2), h2.proof)))))
 }
 
-theorem k0_has_type_nat(env: List<Option<K0Decl>>, ctx: List<K0Expr>, hwf: K0CtxWF(env, ctx)):
-    Derivation(env,ctx,JHasType(K0Nat, K0Sort(0))) {
-    MkDerivation(Succ(hwf.witness), HTNatId(HTNat(Refl(), Refl(), hwf.proof)))
+theorem k0_def_eq_beta_app(env: List<Option<K0Decl>>, ctx: List<K0Expr>, dom, body, arg, cod: K0Expr, l1: Nat, h1: K0HasType(env, ctx, dom, K0Sort(l1)), h2: K0HasType(env, k0_ctx_push(ctx, dom), body, cod), h3: K0HasType(env, ctx, arg, dom)): Derivation(env, ctx, JDefEq(k0_subst(cod, arg), K0App(K0Lam(dom, body), arg), k0_subst(body, arg))) {
+    let n12 = maxN(h1.witness, h2.witness);
+    let n = maxN(n12, h3.witness);
+    let h1_le: (h1.witness <= n) = below(h1.witness, n12, n, boundL(h1.witness, h2.witness), boundL(n12, h3.witness));
+    let h2_le: (h2.witness <= n) = below(h2.witness, n12, n, boundR(h1.witness, h2.witness), boundL(n12, h3.witness));
+    let h3_le: (h3.witness <= n) = boundR(n12, h3.witness);
+    MkDerivation(Succ(n), DERule(DEEquiv(DEBetaApp(MkK0BetaAppData(dom, body, arg, cod, l1), Refl(), Refl(), Refl(), k0_valid_mono(env, h1.witness, n, h1_le, ctx, JHasType(dom, K0Sort(l1)), h1.proof), k0_valid_mono(env, h2.witness, n, h2_le, k0_ctx_push(ctx, dom), JHasType(body, cod), h2.proof), k0_valid_mono(env, h3.witness, n, h3_le, ctx, JHasType(arg, dom), h3.proof)))))
 }
 
-theorem k0_has_type_zero(env: List<Option<K0Decl>>, ctx: List<K0Expr>, hwf: K0CtxWF(env, ctx)):
-    Derivation(env,ctx,JHasType(K0Zero, K0Nat)) {
-    MkDerivation(Succ(hwf.witness), HTNatId(HTZero(Refl(), Refl(), hwf.proof)))
+theorem k0_def_eq_ty_of_sort(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, a, b: K0Expr, h1: K0DefEq(env, ctx, K0Sort(l), a, b)): Derivation(env, ctx, JDefEqTy(a, b)) { MkDerivation(Succ(h1.witness), DETyOfSort(l, h1.proof)) }
+
+theorem k0_def_eq_ty_symm(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr, h1: K0DefEqTy(env, ctx, a, b)): Derivation(env, ctx, JDefEqTy(b, a)) { MkDerivation(Succ(h1.witness), DETySymm(h1.proof)) }
+
+theorem k0_def_eq_ty_trans(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, mid, b: K0Expr, h1: K0DefEqTy(env, ctx, a, mid), h2: K0DefEqTy(env, ctx, mid, b)): Derivation(env, ctx, JDefEqTy(a, b)) {
+    let n = maxN(h1.witness, h2.witness);
+    MkDerivation(Succ(n), DETyTrans(mid, k0_valid_mono(env, h1.witness, n, boundL(h1.witness, h2.witness), ctx, JDefEqTy(a, mid), h1.proof), k0_valid_mono(env, h2.witness, n, boundR(h1.witness, h2.witness), ctx, JDefEqTy(mid, b), h2.proof)))
 }
 
-theorem k0_has_type_succ(env: List<Option<K0Decl>>, ctx: List<K0Expr>, n: K0Expr,
-    h1: K0HasType(env, ctx, n, K0Nat)):
-    Derivation(env,ctx,JHasType(K0Succ(n), K0Nat)) {
-    MkDerivation(Succ(h1.witness), HTNatId(HTSucc(n, Refl(), Refl(), h1.proof)))
-}
+theorem k0_is_type_of_has_type(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a: K0Expr, l: Nat, h1: K0HasType(env, ctx, a, K0Sort(l))): K0IsType(env, ctx, a) { k0_def_eq_ty_of_sort(env, ctx, l, a, a, k0_def_eq_refl(env, ctx, a, K0Sort(l), h1)) }
 
-theorem k0_has_type_conv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, t1, t2: K0Expr,
-    h1: K0HasType(env, ctx, e, t1), h2: K0DefEqTy(env, ctx, t1, t2)):
-    Derivation(env,ctx,JHasType(e, t2)) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), HTConv(t1,
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JHasType(e, t1), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), ctx, JDefEqTy(t1, t2), h2.proof)))
-}
+theorem k0_is_type_left(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr, h1: K0DefEqTy(env, ctx, a, b)): K0IsType(env, ctx, a) { k0_def_eq_ty_trans(env, ctx, a, b, a, h1, k0_def_eq_ty_symm(env, ctx, a, b, h1)) }
 
-theorem k0_def_eq_refl(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, ty: K0Expr,
-    h1: K0HasType(env, ctx, a, ty)):
-    Derivation(env,ctx,JDefEq(ty, a, a)) {
-    MkDerivation(Succ(h1.witness), DERule(DEEquiv(DERefl(Refl(), h1.proof))))
-}
-
-theorem k0_def_eq_symm(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, b: K0Expr,
-    h1: K0DefEq(env, ctx, ty, a, b)):
-    Derivation(env,ctx,JDefEq(ty, b, a)) {
-    MkDerivation(Succ(h1.witness), DERule(DEEquiv(DESymm(h1.proof))))
-}
-
-theorem k0_def_eq_trans(env: List<Option<K0Decl>>, ctx: List<K0Expr>, ty, a, mid, b: K0Expr,
-    h1: K0DefEq(env, ctx, ty, a, mid), h2: K0DefEq(env, ctx, ty, mid, b)):
-    Derivation(env,ctx,JDefEq(ty, a, b)) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), DERule(DEEquiv(DETrans(mid,
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JDefEq(ty, a, mid), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), ctx, JDefEq(ty, mid, b), h2.proof)))))
-}
-
-theorem k0_def_eq_conv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, t1, t2, a, b: K0Expr,
-    h1: K0DefEq(env, ctx, t1, a, b), h2: K0DefEqTy(env, ctx, t1, t2)):
-    Derivation(env,ctx,JDefEq(t2, a, b)) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), DERule(DEEquiv(DEConv(t1,
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JDefEq(t1, a, b), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), ctx, JDefEqTy(t1, t2), h2.proof)))))
-}
-
-theorem k0_def_eq_beta_app(env: List<Option<K0Decl>>, ctx: List<K0Expr>, dom, body, arg, cod: K0Expr, l1: Nat,
-    h1: K0HasType(env, ctx, dom, K0Sort(l1)),
-    h2: K0HasType(env, k0_ctx_push(ctx, dom), body, cod),
-    h3: K0HasType(env, ctx, arg, dom)):
-    Derivation(env,ctx,JDefEq(k0_subst(cod, arg), K0App(K0Lam(dom, body), arg), k0_subst(body, arg))) {
-    let n12 = maxN(h1.witness,h2.witness);
-    let n = maxN(n12,h3.witness);
-    let h1_le: (h1.witness <= n) = below(h1.witness,n12, n, boundL(h1.witness,h2.witness), boundL(n12,h3.witness));
-    let h2_le: (h2.witness <= n) = below(h2.witness,n12, n, boundR(h1.witness,h2.witness), boundL(n12,h3.witness));
-    let h3_le: (h3.witness <= n) = boundR(n12,h3.witness);
-    MkDerivation(Succ(n), DERule(DEEquiv(DEBetaApp(MkK0BetaAppData(dom, body, arg, cod, l1), Refl(), Refl(), Refl(),
-        k0_valid_mono(env, h1.witness, n, h1_le, ctx, JHasType(dom, K0Sort(l1)), h1.proof),
-        k0_valid_mono(env, h2.witness, n, h2_le, k0_ctx_push(ctx, dom), JHasType(body, cod), h2.proof),
-        k0_valid_mono(env, h3.witness, n, h3_le, ctx, JHasType(arg, dom), h3.proof)))))
-}
-
-theorem k0_def_eq_ty_of_sort(env: List<Option<K0Decl>>, ctx: List<K0Expr>, l: Nat, a, b: K0Expr,
-    h1: K0DefEq(env, ctx, K0Sort(l), a, b)):
-    Derivation(env,ctx,JDefEqTy(a, b)) {
-    MkDerivation(Succ(h1.witness), DETyOfSort(l, h1.proof))
-}
-
-theorem k0_def_eq_ty_symm(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr,
-    h1: K0DefEqTy(env, ctx, a, b)):
-    Derivation(env,ctx,JDefEqTy(b, a)) {
-    MkDerivation(Succ(h1.witness), DETySymm(h1.proof))
-}
-
-theorem k0_def_eq_ty_trans(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, mid, b: K0Expr,
-    h1: K0DefEqTy(env, ctx, a, mid), h2: K0DefEqTy(env, ctx, mid, b)):
-    Derivation(env,ctx,JDefEqTy(a, b)) {
-    let n = maxN(h1.witness,h2.witness);
-    MkDerivation(Succ(n), DETyTrans(mid,
-        k0_valid_mono(env, h1.witness, n, boundL(h1.witness,h2.witness), ctx, JDefEqTy(a, mid), h1.proof),
-        k0_valid_mono(env, h2.witness, n, boundR(h1.witness,h2.witness), ctx, JDefEqTy(mid, b), h2.proof)))
-}
-
-theorem k0_is_type_of_has_type(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a: K0Expr, l: Nat,
-    h1: K0HasType(env, ctx, a, K0Sort(l))):
-    K0IsType(env, ctx, a) {
-    k0_def_eq_ty_of_sort(env, ctx, l, a, a, k0_def_eq_refl(env, ctx, a, K0Sort(l), h1))
-}
-
-theorem k0_is_type_left(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr,
-    h1: K0DefEqTy(env, ctx, a, b)):
-    K0IsType(env, ctx, a) {
-    k0_def_eq_ty_trans(env, ctx, a, b, a, h1, k0_def_eq_ty_symm(env, ctx, a, b, h1))
-}
-
-theorem k0_is_type_right(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr,
-    h1: K0DefEqTy(env, ctx, a, b)):
-    K0IsType(env, ctx, b) {
-    k0_def_eq_ty_trans(env, ctx, b, a, b, k0_def_eq_ty_symm(env, ctx, a, b, h1), h1)
-}
+theorem k0_is_type_right(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr, h1: K0DefEqTy(env, ctx, a, b)): K0IsType(env, ctx, b) { k0_def_eq_ty_trans(env, ctx, b, a, b, k0_def_eq_ty_symm(env, ctx, a, b, h1), h1) }
 
 // Logical view of one 64-byte K0.5 arena node (`[tag, aux, c0, c1, c2, c3, depth, loose]`).
 struct K0ArenaNode {
@@ -180,29 +91,32 @@ struct K0ArenaDecl {
     body_id: Option<Nat>,
 }
 
-
 fn k0_opt_map1(o0: Option<K0Expr>, f: K0Expr → K0Expr) → Option<K0Expr> {
     let x0 <- o0;
     Some(f(x0))
 }
+
 fn k0_opt_map2(o0, o1: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr) → Option<K0Expr> {
     let x0 <- o0;
     let x1 <- o1;
-    Some(f(x0,x1))
+    Some(f(x0, x1))
 }
+
 fn k0_opt_map3(o0, o1, o2: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr → K0Expr) → Option<K0Expr> {
     let x0 <- o0;
     let x1 <- o1;
     let x2 <- o2;
-    Some(f(x0,x1,x2))
+    Some(f(x0, x1, x2))
 }
+
 fn k0_opt_map4(o0, o1, o2, o3: Option<K0Expr>, f: K0Expr → K0Expr → K0Expr → K0Expr → K0Expr) → Option<K0Expr> {
     let x0 <- o0;
     let x1 <- o1;
     let x2 <- o2;
     let x3 <- o3;
-    Some(f(x0,x1,x2,x3))
+    Some(f(x0, x1, x2, x3))
 }
+
 // Factored 4x10 structural tag decoders (non-recursive in `k0_decode_arena_node`,
 // O(10) per bucket in K0 with zero `Nat::leb` overhead).
 fn k0_decode_b0(t, x: Nat, rest: Nat → Option<K0Expr>) → Option<K0Expr> {
@@ -341,51 +255,46 @@ fn k0_decode_b3(r, x: Nat, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> {
     }
 }
 
-fn k0_decode_node_step(nd: K0ArenaNode, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> {
-    k0_decode_b0(nd.tag, nd.aux, |r1: Nat|
-        k0_decode_b1(r1, d0, d1, |r2: Nat|
-            k0_decode_b2(r2, nd.aux, d0, d1, d2, |r3: Nat|
-                k0_decode_b3(r3, nd.aux, d0, d1, d2, d3))))
-}
-
+fn k0_decode_node_step(nd: K0ArenaNode, d0, d1, d2, d3: Option<K0Expr>) → Option<K0Expr> { k0_decode_b0(nd.tag, nd.aux, |r1: Nat| k0_decode_b1(r1, d0, d1, |r2: Nat| k0_decode_b2(r2, nd.aux, d0, d1, d2, |r3: Nat| k0_decode_b3(r3, nd.aux, d0, d1, d2, d3)))) }
 
 // Recursion decreases on decoder fuel, even for a cyclic input.
-fn k0_decode_arena_node(fuel: Nat,nodes: List<K0ArenaNode>,idx: Nat) → Option<K0Expr> {
+fn k0_decode_arena_node(fuel: Nat, nodes: List<K0ArenaNode>, idx: Nat) → Option<K0Expr> {
     match fuel generalizing (idx) {
         Zero => None,
         Succ(f) with (ih) => {
-            let nd <- nth(nodes,idx);
-            k0_decode_node_step(nd,ih(nd.c0),ih(nd.c1),ih(nd.c2),ih(nd.c3))
+            let nd <- nth(nodes, idx);
+            k0_decode_node_step(nd, ih(nd.c0), ih(nd.c1), ih(nd.c2), ih(nd.c3))
         },
     }
 }
-fn k0_decode_arena_decl(fuel: Nat,nodes: List<K0ArenaNode>,d: K0ArenaDecl) → Option<K0Decl> {
-    let ty <- k0_decode_arena_node(fuel,nodes,d.ty_id);
+
+fn k0_decode_arena_decl(fuel: Nat, nodes: List<K0ArenaNode>, d: K0ArenaDecl) → Option<K0Decl> {
+    let ty <- k0_decode_arena_node(fuel, nodes, d.ty_id);
     match d.body_id {
-        None => Some(MkK0Decl(ty,None)),
+        None => Some(MkK0Decl(ty, None)),
         Some(idx) => {
-            let b <- k0_decode_arena_node(fuel,nodes,idx);
-            Some(MkK0Decl(ty,Some(b)))
+            let b <- k0_decode_arena_node(fuel, nodes, idx);
+            Some(MkK0Decl(ty, Some(b)))
         },
     }
 }
-fn k0_decode_arena_env(fuel: Nat,nodes: List<K0ArenaNode>,decls: List<K0ArenaDecl>) → Option<List<Option<K0Decl>>> {
+
+fn k0_decode_arena_env(fuel: Nat, nodes: List<K0ArenaNode>, decls: List<K0ArenaDecl>) → Option<List<Option<K0Decl>>> {
     match decls {
         Nil => Some(Nil),
-        Cons(d,rest) with (ih) => {
-            let kd <- k0_decode_arena_decl(fuel,nodes,d);
+        Cons(d, rest) with (ih) => {
+            let kd <- k0_decode_arena_decl(fuel, nodes, d);
             let env <- ih;
-            Some(Cons(Some(kd),env))
+            Some(Cons(Some(kd), env))
         },
     }
 }
-fn idNodes → List<K0ArenaNode> {
-    Cons(MkK0ArenaNode(6,0,0,0,0,0),Cons(MkK0ArenaNode(0,0,0,0,0,0),Cons(MkK0ArenaNode(21,0,0,1,0,0),Nil)))
-}
-theorem k0_spec_arena_decode_id_nat:
-    k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) { Refl() }
-theorem k0_spec_id_nat_typed():
-    K0HasType(Nil, Nil, K0Lam(K0Nat, K0Var(0)), K0Pi(K0Nat, K0Nat)) {
+
+fn idNodes → List<K0ArenaNode> { Cons(MkK0ArenaNode(6, 0, 0, 0, 0, 0), Cons(MkK0ArenaNode(0, 0, 0, 0, 0, 0), Cons(MkK0ArenaNode(21, 0, 0, 1, 0, 0), Nil))) }
+
+theorem k0_spec_arena_decode_id_nat: k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { Refl() }
+
+theorem k0_spec_id_nat_typed(): K0HasType(Nil, Nil, K0Lam(K0Nat, K0Var(0)), K0Pi(K0Nat, K0Nat)) {
     let wf0 = k0_ctx_wf_nil(Nil);
     let hnat = k0_has_type_nat(Nil, Nil, wf0);
     let wf1 = k0_ctx_wf_cons(Nil, Nil, K0Nat, 0, wf0, hnat);
@@ -394,8 +303,7 @@ theorem k0_spec_id_nat_typed():
 }
 
 // End-to-end declarative beta smoke test: `[]; [] |- (\x:Nat. x) 0 == 0 : Nat`
-theorem k0_spec_id_nat_beta():
-    K0DefEq(Nil, Nil, K0Nat, K0App(K0Lam(K0Nat, K0Var(0)), K0Zero), K0Zero) {
+theorem k0_spec_id_nat_beta(): K0DefEq(Nil, Nil, K0Nat, K0App(K0Lam(K0Nat, K0Var(0)), K0Zero), K0Zero) {
     let wf0 = k0_ctx_wf_nil(Nil);
     let hnat = k0_has_type_nat(Nil, Nil, wf0);
     let wf1 = k0_ctx_wf_cons(Nil, Nil, K0Nat, 0, wf0, hnat);

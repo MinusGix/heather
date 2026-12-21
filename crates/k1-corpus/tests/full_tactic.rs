@@ -88,7 +88,7 @@ fn decisions(module: &arena::Module, env: &heather_k1::Env, bench: bool) {
     let global = |name: &str| Const(module.lookup(name).unwrap(), vec![]).expr();
     for &(name, expected) in PROBLEMS {
         let call = global(name);
-        let answer = global(if expected { "True" } else { "False" });
+        let answer = global(if expected { "true" } else { "false" });
         let mut times = Vec::new();
         for round in 0..=if bench { 5 } else { 0 } {
             let start = std::time::Instant::now();

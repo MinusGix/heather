@@ -4,95 +4,106 @@ import std::data::list::list;
 
 // Rational open intervals, ordered by inclusion of the endpoints.
 // Invalid intervals are retained. They cover every family by shrinking.
-struct QInterval { lo: Rat, hi: Rat }
-fn QInterval_Le(a, b: QInterval) -> Sort { And<rLe(b.lo, a.lo), rLe(a.hi, b.hi)> }
-theorem QInterval_le_refl(a: QInterval): QInterval_Le(a, a) { MkAnd(rle_refl(a.lo), rle_refl(a.hi)) }
-theorem QInterval_le_trans(a, b, c: QInterval, h: QInterval_Le(a, b), g: QInterval_Le(b, c)): QInterval_Le(a, c) {
-    MkAnd(rle_trans(c.lo, b.lo, a.lo, g.left, h.left), rle_trans(a.hi, b.hi, c.hi, h.right, g.right))
+struct QInterval {
+    lo: Rat,
+    hi: Rat
 }
-inst fn interval_preorder() -> Preorder<QInterval>(QInterval_Le) {
-    MkPreorder(QInterval_le_refl, QInterval_le_trans)
-}
-fn QInterval_Holds(a: QInterval, x: Rat) -> Sort { And<rLt(a.lo, x), rLt(x, a.hi)> }
 
-inductive RealAxiom { Shrink, Split(r: Rat, s: Rat, h: rLt(r, s)) }
-fn RealAxiom_open(a: QInterval, k: RealAxiom) -> Opens<QInterval> {
+fn QInterval_Le(a, b: QInterval) → Sort { And<rLe(b.lo, a.lo), rLe(a.hi, b.hi)> }
+
+theorem QInterval_le_refl(a: QInterval): QInterval_Le(a, a) { MkAnd(rle_refl(a.lo), rle_refl(a.hi)) }
+
+theorem QInterval_le_trans(a, b, c: QInterval, h: QInterval_Le(a, b), g: QInterval_Le(b, c)): QInterval_Le(a, c) { MkAnd(rle_trans(c.lo, b.lo, a.lo, g.left, h.left), rle_trans(a.hi, b.hi, c.hi, h.right, g.right)) }
+
+inst fn interval_preorder() → Preorder<QInterval>(QInterval_Le) { MkPreorder(QInterval_le_refl, QInterval_le_trans) }
+
+fn QInterval_Holds(a: QInterval, x: Rat) → Sort { And<rLt(a.lo, x), rLt(x, a.hi)> }
+
+inductive RealAxiom {
+    Shrink,
+    Split(r: Rat, s: Rat, h: rLt(r, s))
+}
+
+fn RealAxiom_open(a: QInterval, k: RealAxiom) → Opens<QInterval> {
     match k {
         Shrink => MkOpens(λ c => And<And<rLt(a.lo, c.lo), rLt(c.lo, c.hi)>, rLt(c.hi, a.hi)>),
         Split(r, s, _) => MkOpens(λ c => And<QInterval_Le(c, a), Or<rLe(c.hi, s), rLe(r, c.lo)>>),
     }
 }
-fn RealLine_axioms(a: QInterval) -> Sort { RealAxiom }
+
+fn RealLine_axioms(a: QInterval) → Sort { RealAxiom }
+
 theorem RealAxiom_localised(): Cover_Localised(QInterval_Le, RealLine_axioms, RealAxiom_open) {
     λ a b k hba => match k {
-        Shrink => MkExists(Shrink, λ x hx => MkAnd(
-            MkAnd(rle_of_lt(b.lo, x.lo, hx.left.left), rle_of_lt(x.hi, b.hi, hx.right)),
-            MkExists(x, MkAnd(
-                MkAnd(MkAnd(rlt_of_le_of_lt(a.lo, b.lo, x.lo, hba.left, hx.left.left), hx.left.right),
-                    rlt_of_lt_of_le(x.hi, b.hi, a.hi, hx.right, hba.right)),
-                QInterval_le_refl(x))))),
-        Split(r, s, h) => MkExists(Split(r, s, h), λ x hx => MkAnd(hx.left,
-            MkExists(x, MkAnd(MkAnd(QInterval_le_trans(x, b, a, hx.left, hba), hx.right), QInterval_le_refl(x))))),
+        Shrink => MkExists(Shrink, λ x hx => MkAnd(MkAnd(rle_of_lt(b.lo, x.lo, hx.left.left), rle_of_lt(x.hi, b.hi, hx.right)), MkExists(x, MkAnd(MkAnd(MkAnd(rlt_of_le_of_lt(a.lo, b.lo, x.lo, hba.left, hx.left.left), hx.left.right), rlt_of_lt_of_le(x.hi, b.hi, a.hi, hx.right, hba.right)), QInterval_le_refl(x))))),
+        Split(r, s, h) => MkExists(Split(r, s, h), λ x hx => MkAnd(hx.left, MkExists(x, MkAnd(MkAnd(QInterval_le_trans(x, b, a, hx.left, hba), hx.right), QInterval_le_refl(x))))),
     }
 }
 
-fn RealLine() -> Sort(1) { Opens<QInterval> }
-fn RealLine_Cov(u: Opens<QInterval>, a: QInterval) -> Sort {
-    Cover(QInterval, QInterval_Le, RealLine_axioms, RealAxiom_open, u, a)
-}
-fn RealLine_Le(u, v: Opens<QInterval>) -> Sort { FormalTopology_Le<QInterval>(λ a w => RealLine_Cov(w, a), u, v) }
-fn RealLine_meet(u, v: Opens<QInterval>) -> Opens<QInterval> { Opens_down_meet(QInterval_Le, u, v) }
-fn RealLine_topology() -> FormalTopology(QInterval, QInterval_Le, λ a u => RealLine_Cov(u, a)) {
-    FormalTopology_inductive(QInterval_Le, interval_preorder(), RealLine_axioms, RealAxiom_open, RealAxiom_localised())
-}
-fn RealLine_frame() -> LocaleFrame<Opens<QInterval>>(RealLine_Le, RealLine_meet, Opens_sup<QInterval>) {
-    FormalTopology_inductive_frame(QInterval_Le, interval_preorder(), RealLine_axioms, RealAxiom_open, RealAxiom_localised())
-}
+fn RealLine() → Sort(1) { Opens<QInterval> }
 
-theorem RealLine_cov_trans(u, v: Opens<QInterval>, a: QInterval, c: RealLine_Cov(u, a),
-        h: (b: QInterval) -> u.has(b) -> RealLine_Cov(v, b)): RealLine_Cov(v, a) {
-    Cover_trans(QInterval_Le, RealLine_axioms, RealAxiom_open, u, v, a, c, h)
-}
-fn RealLine_axiom(u: Opens<QInterval>, a: QInterval, k: RealAxiom,
-        f: (e: Exists<QInterval>(RealAxiom_open(a, k).has)) -> RealLine_Cov(u, e.witness)) ->
-        Cover(QInterval, QInterval_Le, RealLine_axioms, RealAxiom_open, u, a) {
-    Axiom(a, k, f)
-}
+fn RealLine_Cov(u: Opens<QInterval>, a: QInterval) → Sort { Cover(QInterval, QInterval_Le, RealLine_axioms, RealAxiom_open, u, a) }
 
-theorem RealLine_empty(u: Opens<QInterval>, a: QInterval, h: rLe(a.hi, a.lo)): RealLine_Cov(u, a) {
-    RealLine_axiom(u, a, Shrink, λ e => false_elim(not_lt_of_le(a.hi, a.lo, h,
-        rlt_trans(a.lo, e.witness.hi, a.hi,
-            rlt_trans(a.lo, e.witness.lo, e.witness.hi, e.proof.left.left, e.proof.left.right), e.proof.right))))
-}
-theorem RealLine_glue(u: Opens<QInterval>, p, r, s, q: Rat, h: rLt(r, s),
-        left: RealLine_Cov(u, MkQInterval(p, s)), right: RealLine_Cov(u, MkQInterval(r, q))): RealLine_Cov(u, MkQInterval(p, q)) {
+fn RealLine_Le(u, v: Opens<QInterval>) → Sort { FormalTopology_Le<QInterval>(λ a w => RealLine_Cov(w, a), u, v) }
+
+fn RealLine_meet(u, v: Opens<QInterval>) → Opens<QInterval> { Opens_down_meet(QInterval_Le, u, v) }
+
+fn RealLine_topology() → FormalTopology(QInterval, QInterval_Le, λ a u => RealLine_Cov(u, a)) { FormalTopology_inductive(QInterval_Le, interval_preorder(), RealLine_axioms, RealAxiom_open, RealAxiom_localised()) }
+
+fn RealLine_frame() → LocaleFrame<Opens<QInterval>>(RealLine_Le, RealLine_meet, Opens_sup<QInterval>) { FormalTopology_inductive_frame(QInterval_Le, interval_preorder(), RealLine_axioms, RealAxiom_open, RealAxiom_localised()) }
+
+theorem RealLine_cov_trans(u, v: Opens<QInterval>, a: QInterval, c: RealLine_Cov(u, a), h: (b: QInterval) → u.has(b) → RealLine_Cov(v, b)): RealLine_Cov(v, a) { Cover_trans(QInterval_Le, RealLine_axioms, RealAxiom_open, u, v, a, c, h) }
+
+fn RealLine_axiom(u: Opens<QInterval>, a: QInterval, k: RealAxiom, f: (e: Exists<QInterval>(RealAxiom_open(a, k).has)) → RealLine_Cov(u, e.witness)) → Cover(QInterval, QInterval_Le, RealLine_axioms, RealAxiom_open, u, a) { Axiom(a, k, f) }
+
+theorem RealLine_empty(u: Opens<QInterval>, a: QInterval, h: rLe(a.hi, a.lo)): RealLine_Cov(u, a) { RealLine_axiom(u, a, Shrink, λ e => false_elim(not_lt_of_le(a.hi, a.lo, h, rlt_trans(a.lo, e.witness.hi, a.hi, rlt_trans(a.lo, e.witness.lo, e.witness.hi, e.proof.left.left, e.proof.left.right), e.proof.right)))) }
+
+theorem RealLine_glue(u: Opens<QInterval>, p, r, s, q: Rat, h: rLt(r, s), left: RealLine_Cov(u, MkQInterval(p, s)), right: RealLine_Cov(u, MkQInterval(r, q))): RealLine_Cov(u, MkQInterval(p, q)) {
     RealLine_axiom(u, MkQInterval(p, q), Split(r, s, h), λ e => match e.proof.right {
         Inl(below) => Down(e.witness, MkQInterval(p, s), MkAnd(e.proof.left.left, below), left),
         Inr(above) => Down(e.witness, MkQInterval(r, q), MkAnd(above, e.proof.left.right), right),
     })
 }
 
-fn RealLine_AllIn(l: List<QInterval>, u: Opens<QInterval>) -> Sort {
-    match l { Nil => Unit, Cons(c, t) with (ih) => And<u.has(c), ih> }
-}
-fn RealLine_Has(l: List<QInterval>, x: Rat) -> Sort {
-    match l { Nil => Empty, Cons(c, t) with (ih) => Or<QInterval_Holds(c, x), ih> }
-}
-theorem RealLine_all_append(l, m: List<QInterval>, u: Opens<QInterval>):
-        RealLine_AllIn(l, u) -> RealLine_AllIn(m, u) -> RealLine_AllIn(append(l, m), u) {
-    match l { Nil => λ hl hm => hm, Cons(c, t) with (ih) => λ hl hm => MkAnd(hl.left, ih(hl.right, hm)) }
-}
-theorem RealLine_has_append_l(l, m: List<QInterval>, x: Rat): RealLine_Has(l, x) -> RealLine_Has(append(l, m), x) {
+fn RealLine_AllIn(l: List<QInterval>, u: Opens<QInterval>) → Sort {
     match l {
-        Nil => λ h => false_elim(h),
-        Cons(c, t) with (ih) => λ h => match h { Inl(here) => Inl(here), Inr(there) => Inr(ih(there)) },
+        Nil => Unit,
+        Cons(c, t) with (ih) => And<u.has(c), ih>
     }
 }
-theorem RealLine_has_append_r(l, m: List<QInterval>, x: Rat): RealLine_Has(m, x) -> RealLine_Has(append(l, m), x) {
-    match l { Nil => λ h => h, Cons(c, t) with (ih) => λ h => Inr(ih(h)) }
+
+fn RealLine_Has(l: List<QInterval>, x: Rat) → Sort {
+    match l {
+        Nil => Empty,
+        Cons(c, t) with (ih) => Or<QInterval_Holds(c, x), ih>
+    }
 }
-theorem RealLine_has_member(l: List<QInterval>, u: Opens<QInterval>, x: Rat):
-        RealLine_AllIn(l, u) -> RealLine_Has(l, x) -> Exists<QInterval>(λ b => And<u.has(b), QInterval_Holds(b, x)>) {
+
+theorem RealLine_all_append(l, m: List<QInterval>, u: Opens<QInterval>): RealLine_AllIn(l, u) → RealLine_AllIn(m, u) → RealLine_AllIn(append(l, m), u) {
+    match l {
+        Nil => λ hl hm => hm,
+        Cons(c, t) with (ih) => λ hl hm => MkAnd(hl.left, ih(hl.right, hm))
+    }
+}
+
+theorem RealLine_has_append_l(l, m: List<QInterval>, x: Rat): RealLine_Has(l, x) → RealLine_Has(append(l, m), x) {
+    match l {
+        Nil => λ h => false_elim(h),
+        Cons(c, t) with (ih) => λ h => match h {
+            Inl(here) => Inl(here),
+            Inr(there) => Inr(ih(there))
+        },
+    }
+}
+
+theorem RealLine_has_append_r(l, m: List<QInterval>, x: Rat): RealLine_Has(m, x) → RealLine_Has(append(l, m), x) {
+    match l {
+        Nil => λ h => h,
+        Cons(c, t) with (ih) => λ h => Inr(ih(h))
+    }
+}
+
+theorem RealLine_has_member(l: List<QInterval>, u: Opens<QInterval>, x: Rat): RealLine_AllIn(l, u) → RealLine_Has(l, x) → Exists<QInterval>(λ b => And<u.has(b), QInterval_Holds(b, x)>) {
     match l {
         Nil => λ all h => false_elim(h),
         Cons(c, t) with (ih) => λ all h => match h {
@@ -101,39 +112,27 @@ theorem RealLine_has_member(l: List<QInterval>, u: Opens<QInterval>, x: Rat):
         },
     }
 }
-fn RealLine_FinSub(u: Opens<QInterval>, lo, hi: Rat) -> Sort {
-    Exists<List<QInterval>>(λ l => And<RealLine_AllIn(l, u), (x: Rat) -> rLt(lo, x) -> rLt(x, hi) -> RealLine_Has(l, x)>)
-}
-fn finite_subcover(u: Opens<QInterval>, lo, hi: Rat, l: List<QInterval>, all: RealLine_AllIn(l, u),
-        h: (x: Rat) -> rLt(lo, x) -> rLt(x, hi) -> RealLine_Has(l, x)) ->
-        Exists<List<QInterval>>(λ m => And<RealLine_AllIn(m, u), (x: Rat) -> rLt(lo, x) -> rLt(x, hi) -> RealLine_Has(m, x)>) {
-    MkExists(l, MkAnd(all, h))
-}
-theorem RealLine_fin_glue(u: Opens<QInterval>, lo, t0, t1, hi: Rat, h: rLt(t0, t1),
-        left: RealLine_FinSub(u, lo, t1), right: RealLine_FinSub(u, t0, hi)): RealLine_FinSub(u, lo, hi) {
-    finite_subcover(u, lo, hi, append(left.witness, right.witness),
-        RealLine_all_append(left.witness, right.witness, u, left.proof.left, right.proof.left),
-        λ x hl hh => match lt_cotrans(t0, t1, x, h) {
-            Inl(above) => RealLine_has_append_r(left.witness, right.witness, x, right.proof.right(x, above, hh)),
-            Inr(below) => RealLine_has_append_l(left.witness, right.witness, x, left.proof.right(x, hl, below)),
-        })
+
+fn RealLine_FinSub(u: Opens<QInterval>, lo, hi: Rat) → Sort { Exists<List<QInterval>>(λ l => And<RealLine_AllIn(l, u), (x: Rat) → rLt(lo, x) → rLt(x, hi) → RealLine_Has(l, x)>) }
+
+fn finite_subcover(u: Opens<QInterval>, lo, hi: Rat, l: List<QInterval>, all: RealLine_AllIn(l, u), h: (x: Rat) → rLt(lo, x) → rLt(x, hi) → RealLine_Has(l, x)) → Exists<List<QInterval>>(λ m => And<RealLine_AllIn(m, u), (x: Rat) → rLt(lo, x) → rLt(x, hi) → RealLine_Has(m, x)>) { MkExists(l, MkAnd(all, h)) }
+
+theorem RealLine_fin_glue(u: Opens<QInterval>, lo, t0, t1, hi: Rat, h: rLt(t0, t1), left: RealLine_FinSub(u, lo, t1), right: RealLine_FinSub(u, t0, hi)): RealLine_FinSub(u, lo, hi) {
+    finite_subcover(u, lo, hi, append(left.witness, right.witness), RealLine_all_append(left.witness, right.witness, u, left.proof.left, right.proof.left), λ x hl hh => match lt_cotrans(t0, t1, x, h) {
+        Inl(above) => RealLine_has_append_r(left.witness, right.witness, x, right.proof.right(x, above, hh)),
+        Inr(below) => RealLine_has_append_l(left.witness, right.witness, x, left.proof.right(x, hl, below)),
+    })
 }
 
 // A strictly interior interval is covered by finitely many members of u.
-theorem RealLine_compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom):
-        ((e: Exists<QInterval>(RealAxiom_open(a, k).has)) -> (lo, hi: Rat) ->
-            rLt(e.witness.lo, lo) -> rLt(hi, e.witness.hi) -> RealLine_FinSub(u, lo, hi)) ->
-        (lo, hi: Rat) -> rLt(a.lo, lo) -> rLt(hi, a.hi) -> RealLine_FinSub(u, lo, hi) {
+theorem RealLine_compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom): ((e: Exists<QInterval>(RealAxiom_open(a, k).has)) → (lo, hi: Rat) → rLt(e.witness.lo, lo) → rLt(hi, e.witness.hi) → RealLine_FinSub(u, lo, hi)) → (lo, hi: Rat) → rLt(a.lo, lo) → rLt(hi, a.hi) → RealLine_FinSub(u, lo, hi) {
     match k {
         Shrink => λ ih lo hi hl hh => match rle_dec(hi, lo) {
             Inl(none) => finite_subcover(u, lo, hi, Nil, Triv, λ x xl xh => not_lt_of_le(hi, lo, none, rlt_trans(lo, x, hi, xl, xh))),
             Inr(some) => {
                 let p = mid(a.lo, lo);
                 let q = mid(hi, a.hi);
-                let inside: (RealAxiom_open(a, Shrink).has(MkQInterval(p, q))) = MkAnd(
-                    MkAnd(lt_mid(a.lo, lo, hl), rlt_trans(p, lo, q, mid_lt(a.lo, lo, hl),
-                        rlt_trans(lo, hi, q, rlt_of_not_le(lo, hi, some), lt_mid(hi, a.hi, hh)))),
-                    mid_lt(hi, a.hi, hh));
+                let inside: (RealAxiom_open(a, Shrink).has(MkQInterval(p, q))) = MkAnd(MkAnd(lt_mid(a.lo, lo, hl), rlt_trans(p, lo, q, mid_lt(a.lo, lo, hl), rlt_trans(lo, hi, q, rlt_of_not_le(lo, hi, some), lt_mid(hi, a.hi, hh)))), mid_lt(hi, a.hi, hh));
                 ih(MkExists(MkQInterval(p, q), inside), lo, hi, mid_lt(a.lo, lo, hl), lt_mid(hi, a.hi, hh))
             },
         },
@@ -144,12 +143,8 @@ theorem RealLine_compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom):
                 Inr(nhigh) => {
                     let t1 = mid(r, s);
                     let t0 = mid(r, t1);
-                    let left = ih(MkExists(MkQInterval(a.lo, s),
-                        MkAnd(MkAnd(rle_refl(a.lo), rle_of_lt(s, a.hi, rlt_of_not_le(s, a.hi, nlow))), Inl(rle_refl(s)))),
-                        lo, t1, hl, mid_lt(r, s, rs));
-                    let right = ih(MkExists(MkQInterval(r, a.hi),
-                        MkAnd(MkAnd(rle_of_lt(a.lo, r, rlt_of_not_le(a.lo, r, nhigh)), rle_refl(a.hi)), Inr(rle_refl(r)))),
-                        t0, hi, lt_mid(r, t1, lt_mid(r, s, rs)), hh);
+                    let left = ih(MkExists(MkQInterval(a.lo, s), MkAnd(MkAnd(rle_refl(a.lo), rle_of_lt(s, a.hi, rlt_of_not_le(s, a.hi, nlow))), Inl(rle_refl(s)))), lo, t1, hl, mid_lt(r, s, rs));
+                    let right = ih(MkExists(MkQInterval(r, a.hi), MkAnd(MkAnd(rle_of_lt(a.lo, r, rlt_of_not_le(a.lo, r, nhigh)), rle_refl(a.hi)), Inr(rle_refl(r)))), t0, hi, lt_mid(r, t1, lt_mid(r, s, rs)), hh);
                     RealLine_fin_glue(u, lo, t0, t1, hi, mid_lt(r, t1, lt_mid(r, s, rs)), left, right)
                 },
             },
@@ -157,69 +152,48 @@ theorem RealLine_compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom):
     }
 }
 
-theorem RealLine_compact(u: Opens<QInterval>, a: QInterval, c: Cover(QInterval, QInterval_Le, RealLine_axioms, RealAxiom_open, u, a)):
-        (lo, hi: Rat) -> rLt(a.lo, lo) -> rLt(hi, a.hi) -> RealLine_FinSub(u, lo, hi) {
+theorem RealLine_compact(u: Opens<QInterval>, a: QInterval, c: Cover(QInterval, QInterval_Le, RealLine_axioms, RealAxiom_open, u, a)): (lo, hi: Rat) → rLt(a.lo, lo) → rLt(hi, a.hi) → RealLine_FinSub(u, lo, hi) {
     match c {
-        Here(b, h) => λ lo hi hl hh => finite_subcover(u, lo, hi, Cons(b, Nil), MkAnd(h, Triv),
-            λ x xl xh => Inl(MkAnd(rlt_trans(b.lo, lo, x, hl, xl), rlt_trans(x, hi, b.hi, xh, hh)))),
-        Down(d, b, h, c1) with (ih) => λ lo hi hl hh => ih(lo, hi,
-            rlt_of_le_of_lt(b.lo, d.lo, lo, h.left, hl), rlt_of_lt_of_le(hi, d.hi, b.hi, hh, h.right)),
+        Here(b, h) => λ lo hi hl hh => finite_subcover(u, lo, hi, Cons(b, Nil), MkAnd(h, Triv), λ x xl xh => Inl(MkAnd(rlt_trans(b.lo, lo, x, hl, xl), rlt_trans(x, hi, b.hi, xh, hh)))),
+        Down(d, b, h, c1) with (ih) => λ lo hi hl hh => ih(lo, hi, rlt_of_le_of_lt(b.lo, d.lo, lo, h.left, hl), rlt_of_lt_of_le(hi, d.hi, b.hi, hh, h.right)),
         Axiom(b, k, f) with (ih) => RealLine_compact_step(u, b, k, ih),
     }
 }
 
-theorem RealLine_cover_holds(u: Opens<QInterval>, a: QInterval, c: RealLine_Cov(u, a), x: Rat, h: QInterval_Holds(a, x)):
-        Exists<QInterval>(λ b => And<u.has(b), QInterval_Holds(b, x)>) {
+theorem RealLine_cover_holds(u: Opens<QInterval>, a: QInterval, c: RealLine_Cov(u, a), x: Rat, h: QInterval_Holds(a, x)): Exists<QInterval>(λ b => And<u.has(b), QInterval_Holds(b, x)>) {
     let fin = RealLine_compact(u, a, c, mid(a.lo, x), mid(x, a.hi), lt_mid(a.lo, x, h.left), mid_lt(x, a.hi, h.right));
     RealLine_has_member(fin.witness, u, x, fin.proof.left, fin.proof.right(x, mid_lt(a.lo, x, h.left), lt_mid(x, a.hi, h.right)))
 }
-theorem RealLine_nontrivial(a: QInterval, h: rLt(a.lo, a.hi)):
-        RealLine_Cov(SupLattice_bot(Opens_sup<QInterval>), a) -> Empty {
-    λ c => RealLine_cover_holds(SupLattice_bot(Opens_sup<QInterval>), a, c, mid(a.lo, a.hi),
-        MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h))).proof.left.witness
-}
 
-theorem RealLine_basic_holds(a, b: QInterval, c: RealLine_Cov(FormalTopology_basic(QInterval_Le, b), a), x: Rat, h: QInterval_Holds(a, x)):
-        QInterval_Holds(b, x) {
+theorem RealLine_nontrivial(a: QInterval, h: rLt(a.lo, a.hi)): RealLine_Cov(SupLattice_bot(Opens_sup<QInterval>), a) → Empty { λ c => RealLine_cover_holds(SupLattice_bot(Opens_sup<QInterval>), a, c, mid(a.lo, a.hi), MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h))).proof.left.witness }
+
+theorem RealLine_basic_holds(a, b: QInterval, c: RealLine_Cov(FormalTopology_basic(QInterval_Le, b), a), x: Rat, h: QInterval_Holds(a, x)): QInterval_Holds(b, x) {
     let m = RealLine_cover_holds(FormalTopology_basic(QInterval_Le, b), a, c, x, h);
-    MkAnd(rlt_of_le_of_lt(b.lo, m.witness.lo, x, m.proof.left.left, m.proof.right.left),
-        rlt_of_lt_of_le(x, m.witness.hi, b.hi, m.proof.right.right, m.proof.left.right))
+    MkAnd(rlt_of_le_of_lt(b.lo, m.witness.lo, x, m.proof.left.left, m.proof.right.left), rlt_of_lt_of_le(x, m.witness.hi, b.hi, m.proof.right.right, m.proof.left.right))
 }
 
-theorem RealLine_lower_witness(a, b: QInterval, h: rLt(a.lo, a.hi), gap: rLt(a.lo, b.lo)):
-        Exists<Rat>(λ x => And<QInterval_Holds(a, x), rLe(x, b.lo)>) {
+theorem RealLine_lower_witness(a, b: QInterval, h: rLt(a.lo, a.hi), gap: rLt(a.lo, b.lo)): Exists<Rat>(λ x => And<QInterval_Holds(a, x), rLe(x, b.lo)>) {
     match rle_dec(b.lo, a.hi) {
-        Inl(inside) => MkExists(mid(a.lo, b.lo), MkAnd(MkAnd(lt_mid(a.lo, b.lo, gap),
-            rlt_of_lt_of_le(mid(a.lo, b.lo), b.lo, a.hi, mid_lt(a.lo, b.lo, gap), inside)),
-            rle_of_lt(mid(a.lo, b.lo), b.lo, mid_lt(a.lo, b.lo, gap)))),
-        Inr(outside) => MkExists(mid(a.lo, a.hi), MkAnd(MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)),
-            rle_of_lt(mid(a.lo, a.hi), b.lo, rlt_trans(mid(a.lo, a.hi), a.hi, b.lo, mid_lt(a.lo, a.hi, h),
-                rlt_of_not_le(a.hi, b.lo, outside))))),
+        Inl(inside) => MkExists(mid(a.lo, b.lo), MkAnd(MkAnd(lt_mid(a.lo, b.lo, gap), rlt_of_lt_of_le(mid(a.lo, b.lo), b.lo, a.hi, mid_lt(a.lo, b.lo, gap), inside)), rle_of_lt(mid(a.lo, b.lo), b.lo, mid_lt(a.lo, b.lo, gap)))),
+        Inr(outside) => MkExists(mid(a.lo, a.hi), MkAnd(MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)), rle_of_lt(mid(a.lo, a.hi), b.lo, rlt_trans(mid(a.lo, a.hi), a.hi, b.lo, mid_lt(a.lo, a.hi, h), rlt_of_not_le(a.hi, b.lo, outside))))),
     }
 }
 
-theorem RealLine_upper_witness(a, b: QInterval, h: rLt(a.lo, a.hi), gap: rLt(b.hi, a.hi)):
-        Exists<Rat>(λ x => And<QInterval_Holds(a, x), rLe(b.hi, x)>) {
+theorem RealLine_upper_witness(a, b: QInterval, h: rLt(a.lo, a.hi), gap: rLt(b.hi, a.hi)): Exists<Rat>(λ x => And<QInterval_Holds(a, x), rLe(b.hi, x)>) {
     match rle_dec(a.lo, b.hi) {
-        Inl(inside) => MkExists(mid(b.hi, a.hi), MkAnd(MkAnd(
-            rlt_of_le_of_lt(a.lo, b.hi, mid(b.hi, a.hi), inside, lt_mid(b.hi, a.hi, gap)), mid_lt(b.hi, a.hi, gap)),
-            rle_of_lt(b.hi, mid(b.hi, a.hi), lt_mid(b.hi, a.hi, gap)))),
-        Inr(outside) => MkExists(mid(a.lo, a.hi), MkAnd(MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)),
-            rle_of_lt(b.hi, mid(a.lo, a.hi), rlt_trans(b.hi, a.lo, mid(a.lo, a.hi),
-                rlt_of_not_le(b.hi, a.lo, outside), lt_mid(a.lo, a.hi, h))))),
+        Inl(inside) => MkExists(mid(b.hi, a.hi), MkAnd(MkAnd(rlt_of_le_of_lt(a.lo, b.hi, mid(b.hi, a.hi), inside, lt_mid(b.hi, a.hi, gap)), mid_lt(b.hi, a.hi, gap)), rle_of_lt(b.hi, mid(b.hi, a.hi), lt_mid(b.hi, a.hi, gap)))),
+        Inr(outside) => MkExists(mid(a.lo, a.hi), MkAnd(MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h)), rle_of_lt(b.hi, mid(a.lo, a.hi), rlt_trans(b.hi, a.lo, mid(a.lo, a.hi), rlt_of_not_le(b.hi, a.lo, outside), lt_mid(a.lo, a.hi, h))))),
     }
 }
 
-theorem RealLine_basic_reflects(a, b: QInterval, h: rLt(a.lo, a.hi), c: RealLine_Cov(FormalTopology_basic(QInterval_Le, b), a)):
-        QInterval_Le(a, b) {
+theorem RealLine_basic_reflects(a, b: QInterval, h: rLt(a.lo, a.hi), c: RealLine_Cov(FormalTopology_basic(QInterval_Le, b), a)): QInterval_Le(a, b) {
     let lo: (rLe(b.lo, a.lo)) = match rle_dec(b.lo, a.lo) {
         Inl(ok) => ok,
         Inr(no) => {
             let gap = rlt_of_not_le(a.lo, b.lo, no);
             let x = RealLine_lower_witness(a, b, h, gap);
             let m = RealLine_basic_holds(a, b, c, x.witness, x.proof.left);
-            false_elim(not_lt_of_le(x.witness, b.lo, x.proof.right,
-                m.left))
+            false_elim(not_lt_of_le(x.witness, b.lo, x.proof.right, m.left))
         },
     };
     let hi: (rLe(a.hi, b.hi)) = match rle_dec(a.hi, b.hi) {
@@ -228,74 +202,44 @@ theorem RealLine_basic_reflects(a, b: QInterval, h: rLt(a.lo, a.hi), c: RealLine
             let gap = rlt_of_not_le(b.hi, a.hi, no);
             let x = RealLine_upper_witness(a, b, h, gap);
             let m = RealLine_basic_holds(a, b, c, x.witness, x.proof.left);
-            false_elim(not_lt_of_le(b.hi, x.witness, x.proof.right,
-                m.right))
+            false_elim(not_lt_of_le(b.hi, x.witness, x.proof.right, m.right))
         },
     };
     MkAnd(lo, hi)
 }
 
-fn QInterval_neg(a: QInterval) -> QInterval { MkQInterval(rneg(a.hi), rneg(a.lo)) }
-theorem QInterval_neg_mono(a, b: QInterval, h: QInterval_Le(a, b)): QInterval_Le(QInterval_neg(a), QInterval_neg(b)) {
-    MkAnd(neg_le(a.hi, b.hi, h.right), neg_le(b.lo, a.lo, h.left))
-}
-theorem QInterval_neg_neg_le(a: QInterval): QInterval_Le(QInterval_neg(QInterval_neg(a)), a) {
-    MkAnd(le_of_same(a.lo, rneg(rneg(a.lo)), same_sym(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo))),
-        le_of_same(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi)))
-}
-theorem QInterval_le_neg_neg(a: QInterval): QInterval_Le(a, QInterval_neg(QInterval_neg(a))) {
-    MkAnd(le_of_same(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo)),
-        le_of_same(a.hi, rneg(rneg(a.hi)), same_sym(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi))))
-}
-theorem QInterval_neg_le_of_le_neg(c, a: QInterval, h: QInterval_Le(c, QInterval_neg(a))): QInterval_Le(QInterval_neg(c), a) {
-    QInterval_le_trans(QInterval_neg(c), QInterval_neg(QInterval_neg(a)), a, QInterval_neg_mono(c, QInterval_neg(a), h), QInterval_neg_neg_le(a))
-}
-fn RealLine_neg_basic(a: QInterval) -> Opens<QInterval> { FormalTopology_basic(QInterval_Le, QInterval_neg(a)) }
+fn QInterval_neg(a: QInterval) → QInterval { MkQInterval(rneg(a.hi), rneg(a.lo)) }
 
-theorem RealLine_neg_models(a: QInterval, k: RealAxiom):
-        (c: QInterval) -> QInterval_Le(c, QInterval_neg(a)) ->
-        RealLine_Cov(Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, k)), c) {
+theorem QInterval_neg_mono(a, b: QInterval, h: QInterval_Le(a, b)): QInterval_Le(QInterval_neg(a), QInterval_neg(b)) { MkAnd(neg_le(a.hi, b.hi, h.right), neg_le(b.lo, a.lo, h.left)) }
+
+theorem QInterval_neg_neg_le(a: QInterval): QInterval_Le(QInterval_neg(QInterval_neg(a)), a) { MkAnd(le_of_same(a.lo, rneg(rneg(a.lo)), same_sym(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo))), le_of_same(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi))) }
+
+theorem QInterval_le_neg_neg(a: QInterval): QInterval_Le(a, QInterval_neg(QInterval_neg(a))) { MkAnd(le_of_same(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo)), le_of_same(a.hi, rneg(rneg(a.hi)), same_sym(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi)))) }
+
+theorem QInterval_neg_le_of_le_neg(c, a: QInterval, h: QInterval_Le(c, QInterval_neg(a))): QInterval_Le(QInterval_neg(c), a) { QInterval_le_trans(QInterval_neg(c), QInterval_neg(QInterval_neg(a)), a, QInterval_neg_mono(c, QInterval_neg(a), h), QInterval_neg_neg_le(a)) }
+
+fn RealLine_neg_basic(a: QInterval) → Opens<QInterval> { FormalTopology_basic(QInterval_Le, QInterval_neg(a)) }
+
+theorem RealLine_neg_models(a: QInterval, k: RealAxiom): (c: QInterval) → QInterval_Le(c, QInterval_neg(a)) → RealLine_Cov(Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, k)), c) {
     match k {
         Shrink => λ c hc => RealLine_axiom(Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Shrink)), c, Shrink, λ e => {
             let d = e.witness;
-            let p1 = lt_of_same_l(a.lo, rneg(rneg(a.lo)), rneg(d.hi),
-                same_sym(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo)),
-                neg_lt(d.hi, rneg(a.lo), rlt_of_lt_of_le(d.hi, c.hi, rneg(a.lo), e.proof.right, hc.right)));
+            let p1 = lt_of_same_l(a.lo, rneg(rneg(a.lo)), rneg(d.hi), same_sym(rneg(rneg(a.lo)), a.lo, rneg_neg(a.lo)), neg_lt(d.hi, rneg(a.lo), rlt_of_lt_of_le(d.hi, c.hi, rneg(a.lo), e.proof.right, hc.right)));
             let p2 = neg_lt(d.lo, d.hi, e.proof.left.right);
-            let p3 = lt_of_same_r(rneg(d.lo), rneg(rneg(a.hi)), a.hi,
-                same_sym(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi)),
-                neg_lt(rneg(a.hi), d.lo, rlt_of_le_of_lt(rneg(a.hi), c.lo, d.lo, hc.left, e.proof.left.left)));
-            cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Shrink)), d,
-                MkExists(MkExists(QInterval_neg(d), MkAnd(MkAnd(p1, p2), p3)), QInterval_le_neg_neg(d)))
+            let p3 = lt_of_same_r(rneg(d.lo), rneg(rneg(a.hi)), a.hi, same_sym(rneg(rneg(a.hi)), a.hi, rneg_neg(a.hi)), neg_lt(rneg(a.hi), d.lo, rlt_of_le_of_lt(rneg(a.hi), c.lo, d.lo, hc.left, e.proof.left.left)));
+            cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Shrink)), d, MkExists(MkExists(QInterval_neg(d), MkAnd(MkAnd(p1, p2), p3)), QInterval_le_neg_neg(d)))
         }),
-        Split(r, s, rs) => λ c hc => RealLine_axiom(Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Split(r, s, rs))),
-            c, Split(rneg(s), rneg(r), neg_lt(r, s, rs)), λ e => {
+        Split(r, s, rs) => λ c hc => RealLine_axiom(Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Split(r, s, rs))), c, Split(rneg(s), rneg(r), neg_lt(r, s, rs)), λ e => {
             let d = e.witness;
             let inside = QInterval_neg_le_of_le_neg(d, a, QInterval_le_trans(d, c, QInterval_neg(a), e.proof.left, hc));
             let side: (Or<rLe(rneg(d.lo), s), rLe(r, rneg(d.hi))>) = match e.proof.right {
-                Inl(h) => Inr(le_of_same_of_le(r, rneg(rneg(r)), rneg(d.hi),
-                    same_sym(rneg(rneg(r)), r, rneg_neg(r)), neg_le(d.hi, rneg(r), h))),
+                Inl(h) => Inr(le_of_same_of_le(r, rneg(rneg(r)), rneg(d.hi), same_sym(rneg(rneg(r)), r, rneg_neg(r)), neg_le(d.hi, rneg(r), h))),
                 Inr(h) => Inl(le_of_le_of_same(rneg(d.lo), rneg(rneg(s)), s, neg_le(rneg(s), d.lo, h), rneg_neg(s))),
             };
-            cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Split(r, s, rs))), d,
-                MkExists(MkExists(QInterval_neg(d), MkAnd(inside, side)), QInterval_le_neg_neg(d)))
+            cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, RealAxiom_open(a, Split(r, s, rs))), d, MkExists(MkExists(QInterval_neg(d), MkAnd(inside, side)), QInterval_le_neg_neg(d)))
         }),
     }
 }
 
 // Negation reverses the endpoints and exchanges the two sides of a split.
-fn RealLine_negation() -> LocaleMap<Opens<QInterval>, Opens<QInterval>>(
-        RealLine_Le, RealLine_meet, Opens_top<QInterval>(), Opens_sup<QInterval>,
-        RealLine_Le, RealLine_meet, Opens_top<QInterval>(), Opens_sup<QInterval>) {
-    MkLocaleMap(λ u => Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, u),
-        Cover_hom(QInterval_Le, RealLine_axioms, RealAxiom_open, RealLine_Le, RealLine_meet, Opens_sup<QInterval>, RealLine_frame(), RealLine_neg_basic,
-            λ a b h c hc => cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, RealLine_neg_basic(b), c, QInterval_le_trans(c, QInterval_neg(a), QInterval_neg(b), hc, QInterval_neg_mono(a, b, h))),
-            RealLine_neg_models,
-            λ a b x hx => cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open,
-                Opens_sup<QInterval>(Exists<QInterval>(λ z => And<QInterval_Le(z, a), QInterval_Le(z, b)>), λ e => RealLine_neg_basic(e.witness)), x, MkExists(
-                MkExists(QInterval_neg(x), MkAnd(
-                    QInterval_neg_le_of_le_neg(x, a, QInterval_le_trans(x, hx.left.witness, QInterval_neg(a), hx.left.proof.right, hx.left.proof.left)),
-                    QInterval_neg_le_of_le_neg(x, b, QInterval_le_trans(x, hx.right.witness, QInterval_neg(b), hx.right.proof.right, hx.right.proof.left)))),
-                QInterval_le_neg_neg(x))),
-            λ x h => cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Opens_sup<QInterval>(QInterval, RealLine_neg_basic), x, MkExists(QInterval_neg(x), QInterval_le_neg_neg(x)))))
-}
+fn RealLine_negation() → LocaleMap<Opens<QInterval>, Opens<QInterval>>(RealLine_Le, RealLine_meet, Opens_top<QInterval>(), Opens_sup<QInterval>, RealLine_Le, RealLine_meet, Opens_top<QInterval>(), Opens_sup<QInterval>) { MkLocaleMap(λ u => Cover_extend(Opens_sup<QInterval>, RealLine_neg_basic, u), Cover_hom(QInterval_Le, RealLine_axioms, RealAxiom_open, RealLine_Le, RealLine_meet, Opens_sup<QInterval>, RealLine_frame(), RealLine_neg_basic, λ a b h c hc => cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, RealLine_neg_basic(b), c, QInterval_le_trans(c, QInterval_neg(a), QInterval_neg(b), hc, QInterval_neg_mono(a, b, h))), RealLine_neg_models, λ a b x hx => cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Opens_sup<QInterval>(Exists<QInterval>(λ z => And<QInterval_Le(z, a), QInterval_Le(z, b)>), λ e => RealLine_neg_basic(e.witness)), x, MkExists(MkExists(QInterval_neg(x), MkAnd(QInterval_neg_le_of_le_neg(x, a, QInterval_le_trans(x, hx.left.witness, QInterval_neg(a), hx.left.proof.right, hx.left.proof.left)), QInterval_neg_le_of_le_neg(x, b, QInterval_le_trans(x, hx.right.witness, QInterval_neg(b), hx.right.proof.right, hx.right.proof.left)))), QInterval_le_neg_neg(x))), λ x h => cover_here(QInterval_Le, RealLine_axioms, RealAxiom_open, Opens_sup<QInterval>(QInterval, RealLine_neg_basic), x, MkExists(QInterval_neg(x), QInterval_le_neg_neg(x))))) }

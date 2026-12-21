@@ -1,167 +1,108 @@
 import self::sequence;
 
-fn UpperBound<A>(le: A -> A -> Sort, s: A -> Sort, b: A) -> Sort {
-    Pi(|x: A| s(x) -> le(x, b))
-}
+fn UpperBound<A>(le: A → A → Sort, s: A → Sort, b: A) → Sort { Pi(|x: A| s(x) → le(x, b)) }
 
 // Positive approximation from below supplies witnesses, even if the
 // carrier lacks decidable comparisons.
-fn IsSup<A>(o: RingOps<A>, lt, le: A -> A -> Sort, s: A -> Sort, u: A) -> Sort {
-    And::<UpperBound(le, s, u), Pi(|e: A| lt(o.zero, e) ->
-        Exists<A>(|x: A| And::<s(x), lt(o.add(u, o.inv(e)), x)>))>
-}
+fn IsSup<A>(o: RingOps<A>, lt, le: A → A → Sort, s: A → Sort, u: A) → Sort { And::<UpperBound(le, s, u), Pi(|e: A| lt(o.zero, e) → ∃ x: A, And::<s(x), lt(o.add(u, o.inv(e)), x)>)> }
 
-fn UpperLocated<A>(lt, le: A -> A -> Sort, s: A -> Sort) -> Sort {
-    Pi(|a, b: A| lt(a, b) -> Or::<UpperBound(le, s, b), Exists<A>(|x: A| And::<s(x), lt(a, x)>)>)
-}
+fn UpperLocated<A>(lt, le: A → A → Sort, s: A → Sort) → Sort { Pi(|a, b: A| lt(a, b) → Or::<UpperBound(le, s, b), ∃ x: A, And::<s(x), lt(a, x)>>) }
 
-theorem IsSup_le_upper<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, u, b: A, h: IsSup(o, lt, le, s, u), hb: UpperBound(le, s, b)):
-    le(u, b) {
+theorem IsSup_le_upper<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, u, b: A, h: IsSup(o, lt, le, s, u), hb: UpperBound(le, s, b)): le(u, b) {
     let g = analysis_group(o, eq, lt, le, k);
     let q = g.group.add.strict.eqv;
     g.group.add.strict.le_of_not_lt(u, b, |p: lt(b, u)| {
         let e = o.add(u, o.inv(b));
         let a = h.right(e, OrderedAddGroup_sub_pos(o, eq, lt, le, g.group, b, u, p));
         let v = o.add(b, o.inv(u));
-        let r = q.join(o.add(u, o.inv(e)), o.add(u, v), b,
-            g.group.add.sum.respect(u, u, o.inv(e), v, q.selfRel(u),
-                OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, u, b)),
-            q.join(o.add(u, v), o.add(v, u), b, g.group.add.sum.comm(u, v),
-                OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g.group, b, u)));
-        g.group.add.strict.not_lt_of_le(a.witness, b, hb(a.witness, a.proof.left),
-            StrictOrder_lt_respects_l(eq, lt, le, k.ring.sem.located.add.strict, o.add(u, o.inv(e)), b, a.witness, r, a.proof.right))
+        let r = q.join(o.add(u, o.inv(e)), o.add(u, v), b, g.group.add.sum.respect(u, u, o.inv(e), v, q.selfRel(u), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, u, b)), q.join(o.add(u, v), o.add(v, u), b, g.group.add.sum.comm(u, v), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g.group, b, u)));
+        g.group.add.strict.not_lt_of_le(a.witness, b, hb(a.witness, a.proof.left), StrictOrder_lt_respects_l(eq, lt, le, k.ring.sem.located.add.strict, o.add(u, o.inv(e)), b, a.witness, r, a.proof.right))
     })
 }
 
-theorem IsSup_unique<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, u, v: A, h: IsSup(o, lt, le, s, u), j: IsSup(o, lt, le, s, v)): eq(u, v) {
-    StrictOrder_le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, u, v, IsSup_le_upper(o, eq, lt, le, k, s, u, v, h, j.left),
-        IsSup_le_upper(o, eq, lt, le, k, s, v, u, j, h.left))
-}
+theorem IsSup_unique<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, u, v: A, h: IsSup(o, lt, le, s, u), j: IsSup(o, lt, le, s, v)): eq(u, v) { StrictOrder_le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, u, v, IsSup_le_upper(o, eq, lt, le, k, s, u, v, h, j.left), IsSup_le_upper(o, eq, lt, le, k, s, v, u, j, h.left)) }
 
-fn Bisection<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, s: A -> Sort, c, w: A, n: Nat, a, b: A) -> Sort {
-    And::<UpperBound(le, s, b), And::<Exists<A>(|x: A| And::<s(x), lt(a, x)>),
-        eq(o.add(b, o.inv(a)), o.mul(OrderedField_npow(o, c, n), w))>>
-}
+fn Bisection<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, s: A → Sort, c, w: A, n: Nat, a, b: A) → Sort { And::<UpperBound(le, s, b), And::<∃ x: A, And::<s(x), lt(a, x)>, eq(o.add(b, o.inv(a)), o.mul(OrderedField_npow(o, c, n), w))>> }
 
-theorem Bisection_stage_lt<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, c, w: A, n, m: Nat, a, b, x, y: A,
-    h: Bisection(o, eq, lt, le, s, c, w, n, a, b), j: Bisection(o, eq, lt, le, s, c, w, m, x, y)): lt(a, y) {
+theorem Bisection_stage_lt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, c, w: A, n, m: Nat, a, b, x, y: A, h: Bisection(o, eq, lt, le, s, c, w, n, a, b), j: Bisection(o, eq, lt, le, s, c, w, m, x, y)): lt(a, y) {
     let v = h.right.left;
     PseudoOrder_lt_of_lt_of_le(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), a, v.witness, y, v.proof.right, j.left(v.witness, v.proof.left))
 }
 
-class OrderComplete<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort) {
+class OrderComplete<A>(o: RingOps<A>, eq, lt, le: A → A → Sort) {
     field: OrderedField<A>(o, eq, lt, le),
-    located_sup: Pi(|s: A -> Sort| Exists<A>(s) -> Exists<A>(UpperBound(le, s)) ->
-        UpperLocated(lt, le, s) -> Exists<A>(IsSup(o, lt, le, s))),
+    located_sup: Pi(|s: A → Sort| Exists<A>(s) → Exists<A>(UpperBound(le, s)) → UpperLocated(lt, le, s) → Exists<A>(IsSup(o, lt, le, s))),
 }
 
-fn OrderComplete_sup<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, c: OrderComplete<A>(o, eq, lt, le),
-    s: A -> Sort, inh: Exists<A>(s), bdd: Exists<A>(UpperBound(le, s)), loc: UpperLocated(lt, le, s)) -> A {
-    c.located_sup(s, inh, bdd, loc).witness
-}
+fn OrderComplete_sup<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le), s: A → Sort, inh: Exists<A>(s), bdd: Exists<A>(UpperBound(le, s)), loc: UpperLocated(lt, le, s)) → A { c.located_sup(s, inh, bdd, loc).witness }
 
-theorem OrderComplete_is_sup<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, c: OrderComplete<A>(o, eq, lt, le),
-    s: A -> Sort, inh: Exists<A>(s), bdd: Exists<A>(UpperBound(le, s)), loc: UpperLocated(lt, le, s)):
-    IsSup(o, lt, le, s, OrderComplete_sup(o, eq, lt, le, c, s, inh, bdd, loc)) {
-    c.located_sup(s, inh, bdd, loc).proof
-}
+theorem OrderComplete_is_sup<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le), s: A → Sort, inh: Exists<A>(s), bdd: Exists<A>(UpperBound(le, s)), loc: UpperLocated(lt, le, s)): IsSup(o, lt, le, s, OrderComplete_sup(o, eq, lt, le, c, s, inh, bdd, loc)) { c.located_sup(s, inh, bdd, loc).proof }
 
-fn OrderComplete_EventuallyBelow<A>(le: A -> A -> Sort, xs: Nat -> A, y: A) -> Sort {
-    Exists<Nat>(|j: Nat| Pi(|n: Nat| j <= n -> le(y, xs(n))))
-}
+fn OrderComplete_EventuallyBelow<A>(le: A → A → Sort, xs: Nat → A, y: A) → Sort { ∃ j: Nat, Pi(|n: Nat| j <= n → le(y, xs(n))) }
 
-theorem analysis_sub_lt<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: lt(o.add(x, z), y)):
-    lt(x, Ring_sub(o, y, z)) {
+theorem analysis_sub_lt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: lt(o.add(x, z), y)): lt(x, Ring_sub(o, y, z)) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    StrictOrder_lt_respects_l(eq, lt, le, g.add.strict, Ring_sub(o, o.add(x, z), z), x, Ring_sub(o, y, z),
-        OrderedAddGroup_add_neg_cancel_r(o, eq, lt, le, g, x, z), g.add.add_lt_mono_r(o.add(x, z), y, o.inv(z), h))
+    StrictOrder_lt_respects_l(eq, lt, le, g.add.strict, Ring_sub(o, o.add(x, z), z), x, Ring_sub(o, y, z), OrderedAddGroup_add_neg_cancel_r(o, eq, lt, le, g, x, z), g.add.add_lt_mono_r(o.add(x, z), y, o.inv(z), h))
 }
 
-theorem analysis_add_lt<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: lt(x, Ring_sub(o, y, z))):
-    lt(o.add(x, z), y) {
+theorem analysis_add_lt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: lt(x, Ring_sub(o, y, z))): lt(o.add(x, z), y) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    StrictOrder_lt_respects_r(eq, lt, le, g.add.strict, o.add(x, z), o.add(Ring_sub(o, y, z), z), y,
-        OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, y, z), g.add.add_lt_mono_r(x, Ring_sub(o, y, z), z, h))
+    StrictOrder_lt_respects_r(eq, lt, le, g.add.strict, o.add(x, z), o.add(Ring_sub(o, y, z), z), y, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, y, z), g.add.add_lt_mono_r(x, Ring_sub(o, y, z), z, h))
 }
 
-theorem IsSup_respects<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, u, v: A, h: IsSup(o, lt, le, s, u), hu: eq(u, v)):
-    IsSup(o, lt, le, s, v) {
+theorem IsSup_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, u, v: A, h: IsSup(o, lt, le, s, u), hu: eq(u, v)): IsSup(o, lt, le, s, v) {
     let g = k.ring.sem.located.add;
     let q = g.strict.eqv;
-    MkAnd(|x: A, hx: s(x)| StrictOrder_le_respects(eq, lt, le, g.strict, x, x, u, v, q.selfRel(x), hu, h.left(x, hx)),
-        |e: A, pe: lt(o.zero, e)| {
-            let w = h.right(e, pe);
-            MkExists(w.witness, MkAnd(w.proof.left,
-                StrictOrder_lt_respects_l(eq, lt, le, g.strict, Ring_sub(o, u, e), Ring_sub(o, v, e), w.witness,
-                    g.sum.respect(u, v, o.inv(e), o.inv(e), hu, q.selfRel(o.inv(e))), w.proof.right)))
-        })
+    MkAnd(|x: A, hx: s(x)| StrictOrder_le_respects(eq, lt, le, g.strict, x, x, u, v, q.selfRel(x), hu, h.left(x, hx)), |e: A, pe: lt(o.zero, e)| {
+        let w = h.right(e, pe);
+        MkExists(w.witness, MkAnd(w.proof.left, StrictOrder_lt_respects_l(eq, lt, le, g.strict, Ring_sub(o, u, e), Ring_sub(o, v, e), w.witness, g.sum.respect(u, v, o.inv(e), o.inv(e), hu, q.selfRel(o.inv(e))), w.proof.right)))
+    })
 }
 
-theorem IsSup_located<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, u: A, h: IsSup(o, lt, le, s, u)):
-    UpperLocated(lt, le, s) {
+theorem IsSup_located<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, u: A, h: IsSup(o, lt, le, s, u)): UpperLocated(lt, le, s) {
     let g = analysis_group(o, eq, lt, le, k).group;
     let p = MkPseudoOrder(g.add.strict, k.ring.sem.located.cotrans);
     |a, b: A, ab: lt(a, b)| {
-        let result: Or::<UpperBound(le, s, b), Exists<A>(|x: A| And::<s(x), lt(a, x)>)> =
-            or_elim::<lt(a, u), lt(u, b), Or::<UpperBound(le, s, b), Exists<A>(|x: A| And::<s(x), lt(a, x)>)>>(p.cotrans.rel_cotrans(a, b, u, ab), |au: lt(a, u)| {
-                let d = Ring_sub(o, u, a);
-                let w = h.right(d, OrderedAddGroup_sub_pos(o, eq, lt, le, g, a, u, au));
-                let r = g.add.strict.eqv.join(o.add(a, d), o.add(d, a), u,
-                    g.add.sum.comm(a, d), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, u, a));
-                let l = g.add.add_lt_mono_r(Ring_sub(o, u, d), w.witness, d, w.proof.right);
-                let m = StrictOrder_lt_respects_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, u, d), d), u,
-                    o.add(w.witness, d), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, u, d), l);
-                Inr(MkExists(w.witness, MkAnd(w.proof.left, g.add.add_lt_reflect_r(a, w.witness, d,
-                    StrictOrder_lt_of_same_l(eq, lt, le, g.add.strict, o.add(a, d), u, o.add(w.witness, d), r, m)))))
-            }, |ub: lt(u, b)| Inl(|x: A, hx: s(x)| PseudoOrder_le_trans(eq, lt, le, p, x, u, b,
-                h.left(x, hx), StrictOrder_le_of_lt(eq, lt, le, g.add.strict, u, b, ub))));
+        let result: Or::<UpperBound(le, s, b), ∃ x: A, And::<s(x), lt(a, x)>> = or_elim::<lt(a, u), lt(u, b), Or::<UpperBound(le, s, b), ∃ x: A, And::<s(x), lt(a, x)>>>(p.cotrans.rel_cotrans(a, b, u, ab), |au: lt(a, u)| {
+            let d = Ring_sub(o, u, a);
+            let w = h.right(d, OrderedAddGroup_sub_pos(o, eq, lt, le, g, a, u, au));
+            let r = g.add.strict.eqv.join(o.add(a, d), o.add(d, a), u, g.add.sum.comm(a, d), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, u, a));
+            let l = g.add.add_lt_mono_r(Ring_sub(o, u, d), w.witness, d, w.proof.right);
+            let m = StrictOrder_lt_respects_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, u, d), d), u, o.add(w.witness, d), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, u, d), l);
+            Inr(MkExists(w.witness, MkAnd(w.proof.left, g.add.add_lt_reflect_r(a, w.witness, d, StrictOrder_lt_of_same_l(eq, lt, le, g.add.strict, o.add(a, d), u, o.add(w.witness, d), r, m)))))
+        }, |ub: lt(u, b)| Inl(|x: A, hx: s(x)| PseudoOrder_le_trans(eq, lt, le, p, x, u, b, h.left(x, hx), StrictOrder_le_of_lt(eq, lt, le, g.add.strict, u, b, ub))));
         result
     }
 }
 
-theorem analysis_sub_le<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: le(Ring_sub(o, x, z), y)):
-    le(x, o.add(y, z)) {
+theorem analysis_sub_le<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: le(Ring_sub(o, x, z), y)): le(x, o.add(y, z)) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    StrictOrder_le_respects(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), o.add(y, z),
-        OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, x, z), g.add.strict.eqv.selfRel(o.add(y, z)),
-        OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, h))
+    StrictOrder_le_respects(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), o.add(y, z), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, x, z), g.add.strict.eqv.selfRel(o.add(y, z)), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, h))
 }
 
-theorem analysis_le_sub<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: le(x, o.add(y, z))):
-    le(Ring_sub(o, x, z), y) {
+theorem analysis_le_sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: le(x, o.add(y, z))): le(Ring_sub(o, x, z), y) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z,
-        StrictOrder_le_of_same_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z),
-            OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, x, z), h))
+    OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, StrictOrder_le_of_same_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, x, z), h))
 }
 
-theorem OrderComplete_below_at<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i -> n <= j -> AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d))):
-    OrderComplete_EventuallyBelow(le, xs, Ring_sub(o, xs(m), d)) {
+theorem OrderComplete_below_at<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i → n <= j → AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d))): OrderComplete_EventuallyBelow(le, xs, Ring_sub(o, xs(m), d)) {
     let g = k.ring.sem.located.add;
-    MkExists(n, |i: Nat, hi: n <= i| analysis_le_sub(o, eq, lt, le, k, xs(m), xs(i), d,
-        StrictOrder_le_of_same_r(eq, lt, le, g.strict, xs(m), o.add(d, xs(i)), o.add(xs(i), d),
-            g.sum.comm(xs(i), d), analysis_sub_le(o, eq, lt, le, k, xs(m), d, xs(i), h(m, i, hm, hi).right))))
+    MkExists(n, |i: Nat, hi: n <= i| analysis_le_sub(o, eq, lt, le, k, xs(m), xs(i), d, StrictOrder_le_of_same_r(eq, lt, le, g.strict, xs(m), o.add(d, xs(i)), o.add(xs(i), d), g.sum.comm(xs(i), d), analysis_sub_le(o, eq, lt, le, k, xs(m), d, xs(i), h(m, i, hm, hi).right))))
 }
 
-theorem OrderComplete_bound_tail<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i -> n <= j -> AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d)), y: A, i: Nat, hi: n <= i, hy: le(y, xs(i))):
-    le(y, o.add(xs(m), d)) {
+theorem OrderComplete_bound_tail<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i → n <= j → AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d)), y: A, i: Nat, hi: n <= i, hy: le(y, xs(i))): le(y, o.add(xs(m), d)) {
     let g = k.ring.sem.located.add;
     let u = analysis_sub_le(o, eq, lt, le, k, xs(i), d, xs(m), h(i, m, hi, hm).right);
-    PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(g.strict, k.ring.sem.located.cotrans), y, xs(i), o.add(xs(m), d),
-        hy,
-        StrictOrder_le_of_same_r(eq, lt, le, g.strict, xs(i), o.add(d, xs(m)), o.add(xs(m), d), g.sum.comm(xs(m), d), u))
+    PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(g.strict, k.ring.sem.located.cotrans), y, xs(i), o.add(xs(m), d), hy, StrictOrder_le_of_same_r(eq, lt, le, g.strict, xs(i), o.add(d, xs(m)), o.add(xs(m), d), g.sum.comm(xs(m), d), u))
 }
 
-theorem OrderComplete_bound_at<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i -> n <= j -> AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d)), y: A, hy: OrderComplete_EventuallyBelow(le, xs, y)):
-    le(y, o.add(xs(m), d)) {
+theorem OrderComplete_bound_at<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i → n <= j → AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d)), y: A, hy: OrderComplete_EventuallyBelow(le, xs, y)): le(y, o.add(xs(m), d)) {
     let i: Nat = add(n, hy.witness);
-    OrderComplete_bound_tail(o, eq, lt, le, k, xs, d, n, m, hm, h, y, i, le_add_l(n, hy.witness),
-        hy.proof(i, le_add_r(n, hy.witness)))
+    OrderComplete_bound_tail(o, eq, lt, le, k, xs, d, n, m, hm, h, y, i, le_add_l(n, hy.witness), hy.proof(i, le_add_r(n, hy.witness)))
 }
 
 // Spend a quarter of the gap on each side of one tail sample.
-theorem OrderComplete_below_located<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, h: CauchySeq(o, lt, le, xs)):
-    UpperLocated(lt, le, OrderComplete_EventuallyBelow(le, xs)) {
+theorem OrderComplete_below_located<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, h: CauchySeq(o, lt, le, xs)): UpperLocated(lt, le, OrderComplete_EventuallyBelow(le, xs)) {
     let g = analysis_group(o, eq, lt, le, k).group;
     let p = MkPseudoOrder(g.add.strict, k.ring.sem.located.cotrans);
     |a, b: A, ab: lt(a, b)| {
@@ -175,61 +116,36 @@ theorem OrderComplete_below_located<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort
         let x = xs(n);
         let l = o.add(a, d);
         let r = Ring_sub(o, b, d);
-        let small = StrictOrder_lt_of_same_l(eq, lt, le, g.add.strict, o.add(d, d), t, gap,
-            OrderedField_half_add(o, eq, lt, le, k, t), OrderedField_half_lt(o, eq, lt, le, k, gap, pg));
+        let small = StrictOrder_lt_of_same_l(eq, lt, le, g.add.strict, o.add(d, d), t, gap, OrderedField_half_add(o, eq, lt, le, k, t), OrderedField_half_lt(o, eq, lt, le, k, gap, pg));
         let m = analysis_add_lt(o, eq, lt, le, k, o.add(d, d), b, a, small);
-        let v = g.add.strict.eqv.join(o.add(l, d), o.add(a, o.add(d, d)), o.add(o.add(d, d), a),
-            g.add.sum.assoc(a, d, d), g.add.sum.comm(a, o.add(d, d)));
-        let lr = analysis_sub_lt(o, eq, lt, le, k, l, b, d, StrictOrder_lt_of_same_l(eq, lt, le, g.add.strict,
-            o.add(l, d), o.add(o.add(d, d), a), b, v, m));
+        let v = g.add.strict.eqv.join(o.add(l, d), o.add(a, o.add(d, d)), o.add(o.add(d, d), a), g.add.sum.assoc(a, d, d), g.add.sum.comm(a, o.add(d, d)));
+        let lr = analysis_sub_lt(o, eq, lt, le, k, l, b, d, StrictOrder_lt_of_same_l(eq, lt, le, g.add.strict, o.add(l, d), o.add(o.add(d, d), a), b, v, m));
         let s = OrderComplete_EventuallyBelow(le, xs);
-        or_elim::<lt(l, x), lt(x, r), Or::<UpperBound(le, s, b), Exists<A>(|y: A| And::<s(y), lt(a, y)>)>>(
-            p.cotrans.rel_cotrans(l, r, x, lr),
-            |lo: lt(l, x)| Inr(MkExists(Ring_sub(o, x, d), MkAnd(
-                OrderComplete_below_at(o, eq, lt, le, k, xs, d, n, n, le_refl(n), w.proof), analysis_sub_lt(o, eq, lt, le, k, a, x, d, lo)))),
-            |hi: lt(x, r)| Inl(|y: A, hy: s(y)| PseudoOrder_le_trans(eq, lt, le, p, y, o.add(x, d), b,
-                OrderComplete_bound_at(o, eq, lt, le, k, xs, d, n, n, le_refl(n), w.proof, y, hy),
-                StrictOrder_le_of_lt(eq, lt, le, g.add.strict, o.add(x, d), b, analysis_add_lt(o, eq, lt, le, k, x, b, d, hi)))))
+        or_elim::<lt(l, x), lt(x, r), Or::<UpperBound(le, s, b), ∃ y: A, And::<s(y), lt(a, y)>>>(p.cotrans.rel_cotrans(l, r, x, lr), |lo: lt(l, x)| Inr(MkExists(Ring_sub(o, x, d), MkAnd(OrderComplete_below_at(o, eq, lt, le, k, xs, d, n, n, le_refl(n), w.proof), analysis_sub_lt(o, eq, lt, le, k, a, x, d, lo)))), |hi: lt(x, r)| Inl(|y: A, hy: s(y)| PseudoOrder_le_trans(eq, lt, le, p, y, o.add(x, d), b, OrderComplete_bound_at(o, eq, lt, le, k, xs, d, n, n, le_refl(n), w.proof, y, hy), StrictOrder_le_of_lt(eq, lt, le, g.add.strict, o.add(x, d), b, analysis_add_lt(o, eq, lt, le, k, x, b, d, hi)))))
     }
 }
 
-theorem analysis_abs_sub<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, d: A, h: le(Ring_sub(o, x, d), y), j: le(y, o.add(x, d))):
-    AbsLe(o, le, Ring_sub(o, x, y), d) {
+theorem analysis_abs_sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, d: A, h: le(Ring_sub(o, x, d), y), j: le(y, o.add(x, d))): AbsLe(o, le, Ring_sub(o, x, y), d) {
     let g = analysis_group(o, eq, lt, le, k);
     let a = g.group.add;
-    let u = analysis_le_sub(o, eq, lt, le, k, y, d, x, StrictOrder_le_of_same_r(eq, lt, le, a.strict,
-        y, o.add(x, d), o.add(d, x), a.sum.comm(d, x), j));
-    MkAnd(StrictOrder_le_respects(eq, lt, le, a.strict, o.inv(d), o.inv(d), o.inv(Ring_sub(o, y, x)), Ring_sub(o, x, y),
-        a.strict.eqv.selfRel(o.inv(d)), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, x),
-        LocatedAddGroup_neg_le(o, eq, lt, le, g, Ring_sub(o, y, x), d, u)),
-        analysis_le_sub(o, eq, lt, le, k, x, d, y, StrictOrder_le_of_same_r(eq, lt, le, a.strict, x, o.add(y, d), o.add(d, y),
-            a.sum.comm(d, y), analysis_sub_le(o, eq, lt, le, k, x, y, d, h))))
+    let u = analysis_le_sub(o, eq, lt, le, k, y, d, x, StrictOrder_le_of_same_r(eq, lt, le, a.strict, y, o.add(x, d), o.add(d, x), a.sum.comm(d, x), j));
+    MkAnd(StrictOrder_le_respects(eq, lt, le, a.strict, o.inv(d), o.inv(d), o.inv(Ring_sub(o, y, x)), Ring_sub(o, x, y), a.strict.eqv.selfRel(o.inv(d)), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, x), LocatedAddGroup_neg_le(o, eq, lt, le, g, Ring_sub(o, y, x), d, u)), analysis_le_sub(o, eq, lt, le, k, x, d, y, StrictOrder_le_of_same_r(eq, lt, le, a.strict, x, o.add(y, d), o.add(d, y), a.sum.comm(d, y), analysis_sub_le(o, eq, lt, le, k, x, y, d, h))))
 }
 
 // Every sample in the tail brackets the supremum, so no second
 // approximation or monotonicity of the Cauchy modulus is needed.
-theorem OrderComplete_cauchy_limit<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort,
-    c: OrderComplete<A>(o, eq, lt, le), xs: Nat -> A, h: CauchySeq(o, lt, le, xs)):
-    Exists<A>(|x: A| SeqConverges(o, lt, le, xs, x)) {
+theorem OrderComplete_cauchy_limit<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le), xs: Nat → A, h: CauchySeq(o, lt, le, xs)): ∃ x: A, SeqConverges(o, lt, le, xs, x) {
     let k = c.field;
     let s = OrderComplete_EventuallyBelow(le, xs);
     let p = h(o.one, k.ring.sem.zero_lt_one);
     let i = p.witness;
-    let sup = c.located_sup(s, MkExists(Ring_sub(o, xs(i), o.one), OrderComplete_below_at(o, eq, lt, le, k, xs, o.one, i, i, le_refl(i), p.proof)),
-        MkExists(o.add(xs(i), o.one), |y: A, hy: s(y)| OrderComplete_bound_at(o, eq, lt, le, k, xs, o.one, i, i, le_refl(i), p.proof, y, hy)),
-        OrderComplete_below_located(o, eq, lt, le, k, xs, h));
+    let sup = c.located_sup(s, MkExists(Ring_sub(o, xs(i), o.one), OrderComplete_below_at(o, eq, lt, le, k, xs, o.one, i, i, le_refl(i), p.proof)), MkExists(o.add(xs(i), o.one), |y: A, hy: s(y)| OrderComplete_bound_at(o, eq, lt, le, k, xs, o.one, i, i, le_refl(i), p.proof, y, hy)), OrderComplete_below_located(o, eq, lt, le, k, xs, h));
     let z = sup.witness;
     MkExists(z, |d: A, pd: lt(o.zero, d)| {
         let w = h(d, pd);
         let n = w.witness;
-        MkExists(n, |m: Nat, hm: n <= m| analysis_abs_sub(o, eq, lt, le, k, xs(m), z, d,
-            sup.proof.left(Ring_sub(o, xs(m), d), OrderComplete_below_at(o, eq, lt, le, k, xs, d, n, m, hm, w.proof)),
-            IsSup_le_upper(o, eq, lt, le, k, s, z, o.add(xs(m), d), sup.proof,
-                |y: A, hy: s(y)| OrderComplete_bound_at(o, eq, lt, le, k, xs, d, n, m, hm, w.proof, y, hy))))
+        MkExists(n, |m: Nat, hm: n <= m| analysis_abs_sub(o, eq, lt, le, k, xs(m), z, d, sup.proof.left(Ring_sub(o, xs(m), d), OrderComplete_below_at(o, eq, lt, le, k, xs, d, n, m, hm, w.proof)), IsSup_le_upper(o, eq, lt, le, k, s, z, o.add(xs(m), d), sup.proof, |y: A, hy: s(y)| OrderComplete_bound_at(o, eq, lt, le, k, xs, d, n, m, hm, w.proof, y, hy))))
     })
 }
 
-fn OrderComplete_cauchy_complete<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort,
-    c: OrderComplete<A>(o, eq, lt, le)) -> CauchyComplete<A>(o, eq, lt, le) {
-    MkCauchyComplete(c.field, |xs: Nat -> A, h: CauchySeq(o, lt, le, xs)| OrderComplete_cauchy_limit(o, eq, lt, le, c, xs, h))
-}
+fn OrderComplete_cauchy_complete<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le)) → CauchyComplete<A>(o, eq, lt, le) { MkCauchyComplete(c.field, |xs: Nat → A, h: CauchySeq(o, lt, le, xs)| OrderComplete_cauchy_limit(o, eq, lt, le, c, xs, h)) }

@@ -1,24 +1,29 @@
 import self::index;
-fn cc_set_apart<R>(s: IncrementalCC<R>, w: CCApart) -> IncrementalCC<R> {
+
+fn cc_set_apart<R>(s: IncrementalCC<R>, w: CCApart) → IncrementalCC<R> {
     let t := s.tables;
     MkIncrementalCC(s.forest, MkCCTables(t.apps, t.uses, t.signatures, t.pending, w), s.saved)
 }
-fn cc_watch_pair<R>(s: IncrementalCC<R>, a, b, id: Nat) -> IncrementalCC<R> {
+
+fn cc_watch_pair<R>(s: IncrementalCC<R>, a, b, id: Nat) → IncrementalCC<R> {
     let w := s.tables.apart;
     let f := s.forest.current.forest;
     let rows := cc_watch(w.rows, uf_find(f, a), uf_find(f, b), id);
     cc_set_apart(s, MkCCApart(rows, Cons(id, w.pending)))
 }
-fn cc_drain_pairs<R>(s: IncrementalCC<R>) -> IncrementalCC<R> {
-    cc_set_apart(s, MkCCApart(s.tables.apart.rows, Nil))
-}
+
+fn cc_drain_pairs<R>(s: IncrementalCC<R>) → IncrementalCC<R> { cc_set_apart(s, MkCCApart(s.tables.apart.rows, Nil)) }
+
 theorem cc_drain_row<R>(s: IncrementalCC<R>, k: Nat): cc_row(cc_drain_pairs(s).tables.apart.rows, k) == cc_row(s.tables.apart.rows, k) = Refl();
+
 theorem cc_watch_pending<R>(s: IncrementalCC<R>, a, b, id: Nat): cc_watch_pair(s, a, b, id).tables.apart.pending == Cons(id, s.tables.apart.pending) = Refl();
+
 theorem cc_watch_rollback<R>(s: IncrementalCC<R>, a, b, id: Nat): cc_rollback(cc_watch_pair(cc_checkpoint(s), a, b, id)) == s {
     match s {
         MkIncrementalCC(f, t, saved) => cong(|g: BacktrackUnionFind<R>| MkIncrementalCC(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),
     }
 }
+
 theorem cc_drain_rollback<R>(s: IncrementalCC<R>): cc_rollback(cc_drain_pairs(cc_checkpoint(s))) == s {
     match s {
         MkIncrementalCC(f, t, saved) => cong(|g: BacktrackUnionFind<R>| MkIncrementalCC(g, t, saved), buf_rollback(buf_checkpoint(f)), f, buf_restore(f)),

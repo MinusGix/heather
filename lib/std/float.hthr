@@ -26,18 +26,22 @@ export import self::float::window;
 
 // The E2M1 subnormal step is 1/2. The first two midpoints exercise
 // opposite ties-to-even decisions, including the carry to a normal.
-fn e2m1_value(x: Float(e2m1()), q: Rat) -> Bool {
-    match x { FFin(f) => same_bool(fval(e2m1(), f), q), Inf(_, _) => False, NaN(_) => False }
+fn e2m1_value(x: Float(e2m1()), q: Rat) → Bool {
+    match x {
+        FFin(f) => same_bool(fval(e2m1(), f), q),
+        Inf(_, _) => false,
+        NaN(_) => false
+    }
 }
-theorem e2m1_half_step_even():
-    e2m1_value(round_h(e2m1(), NearestEven, 1, False), rzero()) == True = Refl();
-theorem e2m1_half_step_away():
-    e2m1_value(round_h(e2m1(), NearestAway, 1, False), inv_succ(1)) == True = Refl();
-theorem e2m1_normal_tie():
-    e2m1_value(round_h(e2m1(), NearestEven, 3, False), rone()) == True = Refl();
-theorem e2m1_negative_zero():
-    float_neg(e2m1(), round_exact(e2m1(), NearestEven, dzero(), True)) == FFin(fzero(e2m1(), False)) = Refl();
-theorem e2m1_sum():
-    e2m1_value(fadd(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), rone()) == True = Refl();
-theorem dyadic_negative_floor():
-    same_bool(drat(dfloor_rat(MkRat(NegSucc(0), 2), 2)), MkRat(NegSucc(0), 1)) == True = Refl();
+
+theorem e2m1_half_step_even(): e2m1_value(round_h(e2m1(), NearestEven, 1, false), rzero()) == true = Refl();
+
+theorem e2m1_half_step_away(): e2m1_value(round_h(e2m1(), NearestAway, 1, false), inv_succ(1)) == true = Refl();
+
+theorem e2m1_normal_tie(): e2m1_value(round_h(e2m1(), NearestEven, 3, false), rone()) == true = Refl();
+
+theorem e2m1_negative_zero(): float_neg(e2m1(), round_exact(e2m1(), NearestEven, dzero(), true)) == FFin(fzero(e2m1(), false)) = Refl();
+
+theorem e2m1_sum(): e2m1_value(fadd(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), rone()) == true = Refl();
+
+theorem dyadic_negative_floor(): same_bool(drat(dfloor_rat(MkRat(NegSucc(0), 2), 2)), MkRat(NegSucc(0), 1)) == true = Refl();

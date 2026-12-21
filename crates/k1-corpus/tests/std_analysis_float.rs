@@ -116,7 +116,7 @@ fn float() {
 
 #[test]
 fn analysis() {
-    run("analysis", (17, 440, 347));
+    run("analysis", (17, 437, 344));
 }
 
 #[test]

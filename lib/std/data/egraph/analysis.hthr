@@ -2,22 +2,22 @@
 // with the policy conflict. Invalid endpoints are separate errors.
 import self::core;
 import std::data::uf::annotated;
+
 inductive EAnalysisFailure<R, V, E> {
     EInvalidEdge(edge: EEdge<R>),
     ERejected(prefix: AnnotatedUnionFind<EWhy<R>, V>, edge: EEdge<R>, conflict: E),
 }
-fn eg_assertion<R>(e: EEdge<R>) -> UfEdge<EWhy<R>> {
-    MkUfEdge(e.u, e.v, e.why)
-}
-fn eg_edge_inside<R>(f: UnionFind, e: EEdge<R>) -> Bool {
-    both(uf_inside(f, e.u), uf_inside(f, e.v))
-}
-fn eg_replay_classes<R, V, E>(es: List<EEdge<R>>, u: AnnotatedUnionFind<EWhy<R>, V>, policy: V -> V -> Result<V, E>) -> Result<AnnotatedUnionFind<EWhy<R>, V>, EAnalysisFailure<R, V, E>> {
+
+fn eg_assertion<R>(e: EEdge<R>) → UfEdge<EWhy<R>> { MkUfEdge(e.u, e.v, e.why) }
+
+fn eg_edge_inside<R>(f: UnionFind, e: EEdge<R>) → Bool { both(uf_inside(f, e.u), uf_inside(f, e.v)) }
+
+fn eg_replay_classes<R, V, E>(es: List<EEdge<R>>, u: AnnotatedUnionFind<EWhy<R>, V>, policy: V → V → Result<V, E>) → Result<AnnotatedUnionFind<EWhy<R>, V>, EAnalysisFailure<R, V, E>> {
     match es generalizing (u) {
         Nil => Ok(u),
         Cons(e, rest) with (ih) => match eg_edge_inside(u.forest.current.forest, e) {
-            False => Err(EInvalidEdge<R, V, E>(e)),
-            True => {
+            false => Err(EInvalidEdge<R, V, E>(e)),
+            true => {
                 let step := auf_try_union(u, eg_assertion(e), policy);
                 match step.changed {
                     Err(c) => Err(ERejected(step.state, e, c)),
@@ -27,30 +27,34 @@ fn eg_replay_classes<R, V, E>(es: List<EEdge<R>>, u: AnnotatedUnionFind<EWhy<R>,
         },
     }
 }
-fn eg_class_seeds<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat -> ENode<Op> -> V) -> List<V> {
+
+fn eg_class_seeds<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> → V) → List<V> {
     match ns generalizing (i) {
         Nil => Nil,
         Cons(n, rest) with (ih) => Cons(seed(i, n), ih(Succ(i))),
     }
 }
-fn eg_analyze<Op, R, V, E>(g: EGraph<Op, R>, seed: Nat -> ENode<Op> -> V, policy: V -> V -> Result<V, E>) -> Result<AnnotatedUnionFind<EWhy<R>, V>, EAnalysisFailure<R, V, E>> {
-    eg_replay_classes(g.edges, auf_from_list<EWhy<R>, V>(eg_class_seeds(g.nodes, 0, seed)), policy)
-}
-theorem eg_seeds_len<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat -> ENode<Op> -> V): len(eg_class_seeds(ns, i, seed)) == len(ns) {
+
+fn eg_analyze<Op, R, V, E>(g: EGraph<Op, R>, seed: Nat → ENode<Op> → V, policy: V → V → Result<V, E>) → Result<AnnotatedUnionFind<EWhy<R>, V>, EAnalysisFailure<R, V, E>> { eg_replay_classes(g.edges, auf_from_list<EWhy<R>, V>(eg_class_seeds(g.nodes, 0, seed)), policy) }
+
+theorem eg_seeds_len<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> → V): len(eg_class_seeds(ns, i, seed)) == len(ns) {
     match ns generalizing (i) {
         Nil => Refl(),
         Cons(n, rest) with (ih) => cong(|k: Nat| Succ(k), len(eg_class_seeds(rest, Succ(i), seed)), len(rest), ih(Succ(i))),
     }
 }
+
 struct ETagWitness {
     node: Nat,
     tag: Nat,
 }
+
 struct ETagClash {
     left: ETagWitness,
     right: ETagWitness,
 }
-fn eg_combine_tags(a, b: Option<ETagWitness>) -> Result<Option<ETagWitness>, ETagClash> {
+
+fn eg_combine_tags(a, b: Option<ETagWitness>) → Result<Option<ETagWitness>, ETagClash> {
     match a {
         None => Ok(b),
         Some(x) => match b {
@@ -59,6 +63,5 @@ fn eg_combine_tags(a, b: Option<ETagWitness>) -> Result<Option<ETagWitness>, ETa
         },
     }
 }
-theorem eg_tags_agree(x, y: ETagWitness, h: x.tag == y.tag): eg_combine_tags(Some(x), Some(y)) == Ok<Option<ETagWitness>, ETagClash>(Some(x)) {
-    cong(|b: Bool| choose(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(MkETagClash(x, y))), same(x.tag, y.tag), True, trans(same(x.tag, y.tag), same(y.tag, y.tag), True, cong(|n: Nat| same(n, y.tag), x.tag, y.tag, h), same_self(y.tag)))
-}
+
+theorem eg_tags_agree(x, y: ETagWitness, h: x.tag == y.tag): eg_combine_tags(Some(x), Some(y)) == Ok<Option<ETagWitness>, ETagClash>(Some(x)) { cong(|b: Bool| choose(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(MkETagClash(x, y))), same(x.tag, y.tag), true, trans(same(x.tag, y.tag), same(y.tag, y.tag), true, cong(|n: Nat| same(n, y.tag), x.tag, y.tag, h), same_self(y.tag))) }

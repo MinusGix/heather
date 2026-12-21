@@ -7,8 +7,8 @@ use std::{env, fs, path::Path, process::Command, time::Instant};
 const EDITS: &[(&str, &str, &str)] = &[
     (
         "cutsat_cert",
-        "== False = Refl()",
-        "== False = sym(False, False, Refl())",
+        "== false = Refl()",
+        "== false = sym(false, false, Refl())",
     ),
     (
         "simp_laws",
@@ -22,8 +22,8 @@ const EDITS: &[(&str, &str, &str)] = &[
     ),
     (
         "cutsat_diag",
-        "== True = Refl()",
-        "== True = sym(True, True, Refl())",
+        "== true = Refl()",
+        "== true = sym(true, true, Refl())",
     ),
     (
         "ring",
@@ -68,7 +68,7 @@ fn verify_edits(dir: &Path) {
                 (
                     name,
                     after,
-                    "== False = trans(False, False, False, Refl(), Refl())",
+                    "== false = trans(false, false, false, Refl(), Refl())",
                 )
             } else {
                 (name, before, after)

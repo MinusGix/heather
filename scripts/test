@@ -41,11 +41,12 @@ export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
 if (( $# == 0 )); then
   python3 scripts/test-master-status.py
   cargo build --release -p heather-k1-cli --bin heather
+  "$CARGO_TARGET_DIR/release/heather" fmt --check lib
   check=("$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
   # Keep the core facade small and check each promoted import graph separately.
   for entry in \
     std core num float data data/tier2 data/bitvec data/set data/egraph data/graph \
-    order algebra analysis topology codata text parse crypto tactic \
+    order algebra category analysis topology codata text parse crypto tactic \
     sys/machine sys/regalloc sys/os/linux/base sys/arch/x86_64 sys/os/linux sys
   do
     "${check[@]}" --root lib "lib/std/$entry.hthr"

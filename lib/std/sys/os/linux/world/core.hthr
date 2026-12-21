@@ -35,19 +35,23 @@ import std::data::bitvec::nat;
 import std::codata::itree::core;
 import std::sys::os::linux::calls;
 
-
 // ---------------------------------------------------------------------------
 // Worlds and capabilities
-
 // One call and its answer.
-struct Exchange { cmd: LinuxCmd<Nat>, answer: LinuxCmd_Resp(cmd) }
+struct Exchange {
+    cmd: LinuxCmd<Nat>,
+    answer: LinuxCmd_Resp(cmd)
+}
 
 // The environment: how it answers a call, given every exchange before it
 // (newest first).
 fn World() → Sort { List<Exchange> → (c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) }
 
 // The capability: a world and the exchanges so far, newest first.
-struct Io { world: World(), past: List<Exchange> }
+struct Io {
+    world: World(),
+    past: List<Exchange>
+}
 
 // A world before any call.
 fn Io_of(world: World()) → Io { MkIo(world, Nil) }
@@ -59,36 +63,37 @@ fn Io_call(io: Io, c: LinuxCmd<Nat>) → Mutated<Io, LinuxCmd_Resp(c)> {
 }
 
 fn Io_stdin() → BitVec(64) { BitVec::ofNat(0) }
+
 fn Io_stdout() → BitVec(64) { BitVec::ofNat(1) }
+
 fn Io_stderr() → BitVec(64) { BitVec::ofNat(2) }
 
 // Linux's calls (`linux_calls`), each one call of the world.
 fn Io_read(io: Io, fd: BitVec(64), max: Nat) → Mutated<Io, ReadResult> { Io_call(io, ReadCmd(fd, max)) }
+
 fn Io_write(io: Io, fd: BitVec(64), bytes: List<BitVec(8)>) → Mutated<Io, WriteResult> { Io_call(io, WriteCmd(fd, bytes)) }
+
 fn Io_open(io: Io, path: List<BitVec(8)>) → Mutated<Io, OpenResult> { Io_call(io, OpenCmd(path)) }
+
 fn Io_close(io: Io, fd: BitVec(64)) → Mutated<Io, CloseResult> { Io_call(io, CloseCmd(fd)) }
+
 fn Io_stat(io: Io, target: StatTarget) → Mutated<Io, StatResult> { Io_call(io, StatCmd(target)) }
 
 // `Io_write_all`, which goes round until every byte is sent, is in
 // `linux_world_co`: a loop with no bound means a computation in `Partial`.
-
 // ---------------------------------------------------------------------------
 // What a program did: its history, oldest first
-
 fn Exchange_sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd_sent(e.cmd, fd, e.answer) }
+
 fn Exchange_received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd_received(e.cmd, fd, e.answer) }
 
 // The bytes the program has written to `fd`, and read from it, in order.
-fn Io_sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> {
-    foldl(io.past, λ acc e => append(Exchange_sent(e, fd), acc), Nil)
-}
-fn Io_received(io: Io, fd: BitVec(64)) → List<BitVec(8)> {
-    foldl(io.past, λ acc e => append(Exchange_received(e, fd), acc), Nil)
-}
+fn Io_sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange_sent(e, fd), acc), Nil) }
+
+fn Io_received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange_received(e, fd), acc), Nil) }
 
 // ---------------------------------------------------------------------------
 // Scripted worlds
-
 // How many reads the history holds.
 fn Exchange_reads(past: List<Exchange>) → Nat {
     match past {
@@ -120,7 +125,6 @@ fn World_piped(chunks: List<List<BitVec(8)>>) → World() {
 
 // ---------------------------------------------------------------------------
 // The tree reading
-
 // A tree read against a world: its commands put to it in order, and the
 // value it returns with the world after them; `None` where it is cut.
 fn Io_against<R>(t: ITree<R>(Events_linux()), io: Io) → Option<Mutated<Io, R>> {
@@ -135,15 +139,11 @@ fn Io_against<R>(t: ITree<R>(Events_linux()), io: Io) → Option<Mutated<Io, R>>
 theorem Io_against_ret<R>(r: R, io: Io): Io_against<R>(Ret(r), io) = Some(MkMutated(io, r)) { Refl() }
 
 // A call issued is the call put to the world.
-theorem Io_against_trigger(c: LinuxCmd<Nat>, io: Io):
-    Io_against(ITree_trigger(Events_linux(), c), io) = Some(Io_call(io, c)) { Refl() }
+theorem Io_against_trigger(c: LinuxCmd<Nat>, io: Io): Io_against(ITree_trigger(Events_linux(), c), io) = Some(Io_call(io, c)) { Refl() }
 
 // Sequencing is reading one tree after the other, from the world the first
 // leaves.
-theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Events_linux())):
-    (io: Io) → Io_against(ITree_bind(Events_linux(), t, h), io)
-        = Option_and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after))
-{
+theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Events_linux())): (io: Io) → Io_against(ITree_bind(Events_linux(), t, h), io) = Option_and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after)) {
     match t {
         Ret(_) => λ io => Refl(),
         Tau(u) with (rec) => rec,
@@ -151,7 +151,6 @@ theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Eve
         Cut => λ io => Refl(),
     }
 }
-
 // The coinductive reading, `Io_Reads` up to taus and the loop lemma are in
 // `linux_world_co` (docs/language/effects-capabilities-design.md §4), so the modules
 // that only run programs against a world do not load the coinductive

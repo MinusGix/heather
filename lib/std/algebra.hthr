@@ -23,22 +23,10 @@ import self::data::vec::vector;
 // the product of two exponential series both compute in the kernel.
 theorem sum_first_four(): rangeSum(natRingOps, 4, |i: Nat| i) == 6 { Refl() }
 
-theorem exponential_product():
-    hurwitz_mul(natRingOps, hurwitz_exp(natRingOps, 2), hurwitz_exp(natRingOps, 3)).coeff(2) == 25 {
-    Refl()
-}
+theorem exponential_product(): hurwitz_mul(natRingOps, hurwitz_exp(natRingOps, 2), hurwitz_exp(natRingOps, 3)).coeff(2) == 25 { Refl() }
 
-theorem finite_index_sum(n: Nat):
-    over(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring),
-        finite_fin(n), fin_to_nat(n)) == rangeSum(natRingOps, n, |i: Nat| i) {
-    over_fin(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring), n, |i: Nat| i)
-}
+theorem finite_index_sum(n: Nat): over(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring), finite_fin(n), fin_to_nat(n)) == rangeSum(natRingOps, n, |i: Nat| i) { over_fin(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring), n, |i: Nat| i) }
 
 // Sorting the entries of a fixed-length vector preserves a commutative fold,
 // including multiplicities when the comparison has ties.
-theorem sorted_vector_fold<A>(rel: A -> A -> Sort, op: A -> A -> A, c: CommMonoidRel<A>(rel, op),
-    order: A -> A -> Sort, d: DecidableRel<A>(order), n: Nat, v: Vector<A>(n)):
-    rel(MonoidRel_fold(rel, op, c.monoid, v.value),
-        MonoidRel_fold(rel, op, c.monoid, insertion_sort(order, d, v.value))) {
-    fold_perm(rel, op, c, v.value, insertion_sort(order, d, v.value), insertion_sort_perm(order, d, v.value))
-}
+theorem sorted_vector_fold<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), order: A → A → Sort, d: DecidableRel<A>(order), n: Nat, v: Vector<A>(n)): rel(MonoidRel_fold(rel, op, c.monoid, v.value), MonoidRel_fold(rel, op, c.monoid, insertion_sort(order, d, v.value))) { fold_perm(rel, op, c, v.value, insertion_sort(order, d, v.value), insertion_sort_perm(order, d, v.value)) }

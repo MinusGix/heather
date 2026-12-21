@@ -21,6 +21,7 @@ inductive EmittedInstruction {
     // A byte memory operand of foreign code (x86_64_memory_operand).
     EmitMemory(form: MemoryForm),
 }
+
 fn emitted_bytes(emitted: EmittedInstruction) → List<BitVec(8)> {
     match emitted {
         EmitOrdinary(instruction) => canonical_bytes(instruction),
@@ -35,49 +36,35 @@ fn emitted_bytes(emitted: EmittedInstruction) → List<BitVec(8)> {
         EmitMemory(form) => MemoryForm_bytes(form),
     }
 }
-fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction,
-    before, after: MachineState<M>) → Sort {
+
+fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction, before, after: MachineState<M>) → Sort {
     match emitted {
-        EmitOrdinary(instruction) => after == execute_normal(decoded_canonical(instruction),before),
+        EmitOrdinary(instruction) => after == execute_normal(decoded_canonical(instruction), before),
         EmitLoad(load) => Exists<BitVec(8)>(λ byte => ByteLoadStep<M>(data, load, byte, before, after)),
         EmitWordLoad(load) => Exists<BitVec(64)>(λ word => WordLoadStep<M>(data, load, word, before, after)),
         EmitIndexedWordLoad(load) => Exists<BitVec(64)>(λ word => IndexedWordLoadStep<M>(data, load, word, before, after)),
         EmitIndexedByteLoad(load) => Exists<BitVec(8)>(λ byte => IndexedByteLoadStep<M>(data, load, byte, before, after)),
         EmitHalfLoad(load) => Exists<BitVec(16)>(λ half => HalfLoadStep<M>(data, load, half, before, after)),
         EmitDwordLoad(load) => Exists<BitVec(32)>(λ dword => DwordLoadStep<M>(data, load, dword, before, after)),
-        EmitShort(control) => And::<ShortControl_reads_defined(control,before.flags.defined) == True, after == execute_short_control(control, before)>,
-        EmitNear(control) => And::<NearControl_reads_defined(control,before.flags.defined) == True, after == execute_near_control(control, before)>,
+        EmitShort(control) => And::<ShortControl_reads_defined(control, before.flags.defined) == true, after == execute_short_control(control, before)>,
+        EmitNear(control) => And::<NearControl_reads_defined(control, before.flags.defined) == true, after == execute_near_control(control, before)>,
         EmitMemory(form) => Exists<BitVec(8)>(λ byte => MemoryStep<M>(data, form, byte, before, after)),
     }
 }
 
-fn FetchedStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort {
-    Exists<EmittedInstruction>(λ emitted =>
-        And::<X86FetchedFrom<M>(fetch, before.memory, MkX86InstructionBytes(before.rip, emitted_bytes(emitted))), EmittedExecutes(data, emitted, before, after)>)
-}
+fn FetchedStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { Exists<EmittedInstruction>(λ emitted => And::<X86FetchedFrom<M>(fetch, before.memory, MkX86InstructionBytes(before.rip, emitted_bytes(emitted))), EmittedExecutes(data, emitted, before, after)>) }
 
-fn FetchedRuns<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, n: Nat) →
-    MachineState<M> → MachineState<M> → Sort {
-    StarN(|before,after:MachineState<M>| FetchedStep(fetch, data, before, after), n)
-}
-fn FetchedSteps<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort {
-    Star(|s,t:MachineState<M>| FetchedStep(fetch, data, s, t), before, after)
-}
+fn FetchedRuns<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, n: Nat) → MachineState<M> → MachineState<M> → Sort { StarN(|before, after: MachineState<M>| FetchedStep(fetch, data, before, after), n) }
 
-theorem fetched_steps_refl<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, state: MachineState<M>):
-    FetchedSteps(fetch, data, state, state) { Star_refl(|s,t:MachineState<M>| FetchedStep(fetch, data, s, t), state) }
+fn FetchedSteps<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { Star(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), before, after) }
 
-theorem fetched_steps_cons<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, middle, after: MachineState<M>,
-    step: FetchedStep(fetch, data, before, middle), rest: FetchedSteps(fetch, data, middle, after)):
-    FetchedSteps(fetch, data, before, after) {
-    Star_cons(|s,t:MachineState<M>| FetchedStep(fetch, data, s, t), before, middle, after, step, rest)
-}
+theorem fetched_steps_refl<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, state: MachineState<M>): FetchedSteps(fetch, data, state, state) { Star_refl(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), state) }
 
-fn CodeResident<M>(fetch:X86FetchAccess<M>,memory:M,bytes:List<BitVec(8)>,start:BitVec(64)) -> Sort {
+theorem fetched_steps_cons<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, middle, after: MachineState<M>, step: FetchedStep(fetch, data, before, middle), rest: FetchedSteps(fetch, data, middle, after)): FetchedSteps(fetch, data, before, after) { Star_cons(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), before, middle, after, step, rest) }
+
+fn CodeResident<M>(fetch: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>, start: BitVec(64)) → Sort {
     match bytes generalizing (start) {
         Nil => Unit,
-        Cons(b,rest) with (ih) => And::<fetch.executable(memory,start) == True,
-            And::<fetch.read_byte(memory,start) == Some(b),
-            And::<BitVec::carry_add_bit(start,BitVec::ofNat(1)) == False,ih(advance_rip(start,1))>>>,
+        Cons(b, rest) with (ih) => And::<fetch.executable(memory, start) == true, And::<fetch.read_byte(memory, start) == Some(b), And::<BitVec::carry_add_bit(start, BitVec::ofNat(1)) == false, ih(advance_rip(start, 1))>>>,
     }
 }

@@ -3,95 +3,90 @@ import std::num::int;
 import std::core::pair;
 
 // Totality does not require an executable comparison.
-class Preorder<A>(r: A -> A -> Sort) {
-    rel_refl: (x: A) -> r(x, x),
-    rel_trans: (x, y, z: A) -> r(x, y) -> r(y, z) -> r(x, z)
+class Preorder<A>(r: A → A → Sort) {
+    rel_refl: (x: A) → r(x, x),
+    rel_trans: (x, y, z: A) → r(x, y) → r(y, z) → r(x, z)
 }
-class PartialOrder<A>(r: A -> A -> Sort) {
+
+class PartialOrder<A>(r: A → A → Sort) {
     pre: Preorder<A>(r),
-    rel_antisym: (x, y: A) -> r(x, y) -> r(y, x) -> x == y
+    rel_antisym: (x, y: A) → r(x, y) → r(y, x) → x == y
 }
-class LinearOrder<A>(r: A -> A -> Sort) {
+
+class LinearOrder<A>(r: A → A → Sort) {
     partial: PartialOrder<A>(r),
-    total: (x, y: A) -> Or<r(x, y), r(y, x)>
+    total: (x, y: A) → Or<r(x, y), r(y, x)>
 }
-class TotalPreorder<A>(r: A -> A -> Sort) {
+
+class TotalPreorder<A>(r: A → A → Sort) {
     pre: Preorder<A>(r),
-    total: (x, y: A) -> Or<r(x, y), r(y, x)>
+    total: (x, y: A) → Or<r(x, y), r(y, x)>
 }
-inst fn nat_linear_order() -> LinearOrder<Nat>(Le) {
-    MkLinearOrder(MkPartialOrder(MkPreorder(le_refl, le_trans), le_antisym), le_total)
-}
-inst fn int_linear_order() -> LinearOrder<Int>(iLe) {
-    MkLinearOrder(MkPartialOrder(MkPreorder(ile_refl, ile_trans), ile_antisym), ile_total)
-}
-inst fn nat_le_decidable() -> DecidableRel<Nat>(Le) { MkDecidableRel(le_decb) }
-inst fn int_le_decidable() -> DecidableRel<Int>(iLe) { MkDecidableRel(ile_dec) }
-inst fn nat_lt_transitive() -> RelTransitive<Nat>(Lt) { MkRelTransitive(lt_trans) }
-inst fn int_lt_transitive() -> RelTransitive<Int>(iLt) { MkRelTransitive(ilt_trans) }
-inst fn nat_lt_le() -> Trans<Nat>(Lt, Le, Lt) { MkTrans(lt_of_lt_of_le) }
-inst fn int_lt_le() -> Trans<Int>(iLt, iLe, iLt) { MkTrans(ilt_of_lt_of_le) }
-inst fn int_le_lt() -> Trans<Int>(iLe, iLt, iLt) { MkTrans(lt_of_le_of_lt) }
+
+inst fn nat_linear_order() → LinearOrder<Nat>(Le) { MkLinearOrder(MkPartialOrder(MkPreorder(le_refl, le_trans), le_antisym), le_total) }
+
+inst fn int_linear_order() → LinearOrder<Int>(iLe) { MkLinearOrder(MkPartialOrder(MkPreorder(ile_refl, ile_trans), ile_antisym), ile_total) }
+
+inst fn nat_le_decidable() → DecidableRel<Nat>(Le) { MkDecidableRel(le_decb) }
+
+inst fn int_le_decidable() → DecidableRel<Int>(iLe) { MkDecidableRel(ile_dec) }
+
+inst fn nat_lt_transitive() → RelTransitive<Nat>(Lt) { MkRelTransitive(lt_trans) }
+
+inst fn int_lt_transitive() → RelTransitive<Int>(iLt) { MkRelTransitive(ilt_trans) }
+
+inst fn nat_lt_le() → Trans<Nat>(Lt, Le, Lt) { MkTrans(lt_of_lt_of_le) }
+
+inst fn int_lt_le() → Trans<Int>(iLt, iLe, iLt) { MkTrans(ilt_of_lt_of_le) }
+
+inst fn int_le_lt() → Trans<Int>(iLe, iLt, iLt) { MkTrans(lt_of_le_of_lt) }
+
 theorem nat_le_lt_trans(x, y, z: Nat, h: x <= y, p: y < z): x < z = by omega;
-inst fn nat_le_lt() -> Trans<Nat>(Le, Lt, Lt) { MkTrans(nat_le_lt_trans) }
-fn eq_then_rel<A>(r: A -> A -> Sort) -> Trans<A>(RelId<A>, r, r) {
-    MkTrans(λ x y z h p => J(|a: A, e: y == a| r(a, z), p, sym(x, y, h)))
-}
-fn rel_then_eq<A>(r: A -> A -> Sort) -> Trans<A>(r, RelId<A>, r) {
-    MkTrans(λ x y z h p => J(|a: A, e: y == a| r(x, a), h, p))
-}
-fn ProductOrder<A, B>(ra: A -> A -> Sort, rb: B -> B -> Sort, x, y: Pair<A, B>) -> Sort {
-    And<ra(x.fst, y.fst), rb(x.snd, y.snd)>
-}
-fn product_preorder<A, B>(ra: A -> A -> Sort, rb: B -> B -> Sort, a: Preorder<A>(ra), b: Preorder<B>(rb))
-    -> Preorder<Pair<A, B>>(ProductOrder(ra, rb)) {
-    MkPreorder(λ x => MkAnd(a.rel_refl(x.fst), b.rel_refl(x.snd)),
-        λ x y z h k => MkAnd(a.rel_trans(x.fst, y.fst, z.fst, h.left, k.left),
-            b.rel_trans(x.snd, y.snd, z.snd, h.right, k.right)))
-}
-fn product_partial_order<A, B>(ra: A -> A -> Sort, rb: B -> B -> Sort, a: PartialOrder<A>(ra), b: PartialOrder<B>(rb))
-    -> PartialOrder<Pair<A, B>>(ProductOrder(ra, rb)) {
-    MkPartialOrder(product_preorder(ra, rb, a.pre, b.pre),
-        λ x y h k => Pair_ext(x, y, a.rel_antisym(x.fst, y.fst, h.left, k.left),
-            b.rel_antisym(x.snd, y.snd, h.right, k.right)))
-}
-fn pullback_preorder<A, B>(f: A -> B, r: B -> B -> Sort, b: Preorder<B>(r)) -> Preorder<A>(Pullback(f, r)) {
-    MkPreorder(λ x => b.rel_refl(f(x)), λ x y z h k => b.rel_trans(f(x), f(y), f(z), h, k))
-}
-fn pullback_partial_order<A, B>(f: A -> B, r: B -> B -> Sort, b: PartialOrder<B>(r),
-    inj: (x, y: A) -> f(x) == f(y) -> x == y) -> PartialOrder<A>(Pullback(f, r)) {
-    MkPartialOrder(pullback_preorder(f, r, b.pre), λ x y h k => inj(x, y, b.rel_antisym(f(x), f(y), h, k)))
-}
+
+inst fn nat_le_lt() → Trans<Nat>(Le, Lt, Lt) { MkTrans(nat_le_lt_trans) }
+
+fn eq_then_rel<A>(r: A → A → Sort) → Trans<A>(RelId<A>, r, r) { MkTrans(λ x y z h p => J(|a: A, e: y == a| r(a, z), p, sym(x, y, h))) }
+
+fn rel_then_eq<A>(r: A → A → Sort) → Trans<A>(r, RelId<A>, r) { MkTrans(λ x y z h p => J(|a: A, e: y == a| r(x, a), h, p)) }
+
+fn ProductOrder<A, B>(ra: A → A → Sort, rb: B → B → Sort, x, y: Pair<A, B>) → Sort { And<ra(x.fst, y.fst), rb(x.snd, y.snd)> }
+
+fn product_preorder<A, B>(ra: A → A → Sort, rb: B → B → Sort, a: Preorder<A>(ra), b: Preorder<B>(rb)) → Preorder<Pair<A, B>>(ProductOrder(ra, rb)) { MkPreorder(λ x => MkAnd(a.rel_refl(x.fst), b.rel_refl(x.snd)), λ x y z h k => MkAnd(a.rel_trans(x.fst, y.fst, z.fst, h.left, k.left), b.rel_trans(x.snd, y.snd, z.snd, h.right, k.right))) }
+
+fn product_partial_order<A, B>(ra: A → A → Sort, rb: B → B → Sort, a: PartialOrder<A>(ra), b: PartialOrder<B>(rb)) → PartialOrder<Pair<A, B>>(ProductOrder(ra, rb)) { MkPartialOrder(product_preorder(ra, rb, a.pre, b.pre), λ x y h k => Pair_ext(x, y, a.rel_antisym(x.fst, y.fst, h.left, k.left), b.rel_antisym(x.snd, y.snd, h.right, k.right))) }
+
+fn pullback_preorder<A, B>(f: A → B, r: B → B → Sort, b: Preorder<B>(r)) → Preorder<A>(Pullback(f, r)) { MkPreorder(λ x => b.rel_refl(f(x)), λ x y z h k => b.rel_trans(f(x), f(y), f(z), h, k)) }
+
+fn pullback_partial_order<A, B>(f: A → B, r: B → B → Sort, b: PartialOrder<B>(r), inj: (x, y: A) → f(x) == f(y) → x == y) → PartialOrder<A>(Pullback(f, r)) { MkPartialOrder(pullback_preorder(f, r, b.pre), λ x y h k => inj(x, y, b.rel_antisym(f(x), f(y), h, k))) }
 
 // Concrete mixed chains are available to instance search without requiring
 // a choice of canonical order for an abstract carrier.
-inst fn nat_eq_lt() -> Trans<Nat>(RelId<Nat>, Lt, Lt) { eq_then_rel(Lt) }
-inst fn nat_lt_eq() -> Trans<Nat>(Lt, RelId<Nat>, Lt) { rel_then_eq(Lt) }
-inst fn nat_eq_le() -> Trans<Nat>(RelId<Nat>, Le, Le) { eq_then_rel(Le) }
-inst fn nat_le_eq() -> Trans<Nat>(Le, RelId<Nat>, Le) { rel_then_eq(Le) }
-inst fn int_eq_lt() -> Trans<Int>(RelId<Int>, iLt, iLt) { eq_then_rel(iLt) }
-inst fn int_lt_eq() -> Trans<Int>(iLt, RelId<Int>, iLt) { rel_then_eq(iLt) }
-inst fn int_eq_le() -> Trans<Int>(RelId<Int>, iLe, iLe) { eq_then_rel(iLe) }
-inst fn int_le_eq() -> Trans<Int>(iLe, RelId<Int>, iLe) { rel_then_eq(iLe) }
+inst fn nat_eq_lt() → Trans<Nat>(RelId<Nat>, Lt, Lt) { eq_then_rel(Lt) }
 
-inst fn linear_as_partial<A>(implicit r: A -> A -> Sort, inst d: LinearOrder<A>(r)) -> PartialOrder<A>(r) {
-    d.partial
-}
-inst fn linear_as_total_preorder<A>(implicit r: A -> A -> Sort, inst d: LinearOrder<A>(r)) -> TotalPreorder<A>(r) {
-    MkTotalPreorder(d.partial.pre, d.total)
-}
-inst fn partial_as_preorder<A>(implicit r: A -> A -> Sort, inst d: PartialOrder<A>(r)) -> Preorder<A>(r) {
-    d.pre
-}
-inst fn preorder_as_reflexive<A>(implicit r: A -> A -> Sort, inst d: Preorder<A>(r)) -> Reflexive<A>(r) {
-    MkReflexive(d.rel_refl)
-}
-inst fn preorder_as_transitive<A>(implicit r: A -> A -> Sort, inst d: Preorder<A>(r)) -> RelTransitive<A>(r) {
-    MkRelTransitive(d.rel_trans)
-}
-inst fn partial_as_antisymmetric<A>(implicit r: A -> A -> Sort, inst d: PartialOrder<A>(r)) -> Antisymmetric<A>(r) {
-    MkAntisymmetric(d.rel_antisym)
-}
-inst fn total_preorder_as_total<A>(implicit r: A -> A -> Sort, inst d: TotalPreorder<A>(r)) -> Total<A>(r) {
-    MkTotal(d.total)
-}
+inst fn nat_lt_eq() → Trans<Nat>(Lt, RelId<Nat>, Lt) { rel_then_eq(Lt) }
+
+inst fn nat_eq_le() → Trans<Nat>(RelId<Nat>, Le, Le) { eq_then_rel(Le) }
+
+inst fn nat_le_eq() → Trans<Nat>(Le, RelId<Nat>, Le) { rel_then_eq(Le) }
+
+inst fn int_eq_lt() → Trans<Int>(RelId<Int>, iLt, iLt) { eq_then_rel(iLt) }
+
+inst fn int_lt_eq() → Trans<Int>(iLt, RelId<Int>, iLt) { rel_then_eq(iLt) }
+
+inst fn int_eq_le() → Trans<Int>(RelId<Int>, iLe, iLe) { eq_then_rel(iLe) }
+
+inst fn int_le_eq() → Trans<Int>(iLe, RelId<Int>, iLe) { rel_then_eq(iLe) }
+
+inst fn linear_as_partial<A>(implicit r: A → A → Sort, inst d: LinearOrder<A>(r)) → PartialOrder<A>(r) { d.partial }
+
+inst fn linear_as_total_preorder<A>(implicit r: A → A → Sort, inst d: LinearOrder<A>(r)) → TotalPreorder<A>(r) { MkTotalPreorder(d.partial.pre, d.total) }
+
+inst fn partial_as_preorder<A>(implicit r: A → A → Sort, inst d: PartialOrder<A>(r)) → Preorder<A>(r) { d.pre }
+
+inst fn preorder_as_reflexive<A>(implicit r: A → A → Sort, inst d: Preorder<A>(r)) → Reflexive<A>(r) { MkReflexive(d.rel_refl) }
+
+inst fn preorder_as_transitive<A>(implicit r: A → A → Sort, inst d: Preorder<A>(r)) → RelTransitive<A>(r) { MkRelTransitive(d.rel_trans) }
+
+inst fn partial_as_antisymmetric<A>(implicit r: A → A → Sort, inst d: PartialOrder<A>(r)) → Antisymmetric<A>(r) { MkAntisymmetric(d.rel_antisym) }
+
+inst fn total_preorder_as_total<A>(implicit r: A → A → Sort, inst d: TotalPreorder<A>(r)) → Total<A>(r) { MkTotal(d.total) }

@@ -3,23 +3,21 @@ import std::core::logic;
 
 // Symmetric reductions for total orders, signs and comparisons up to
 // a tolerance. Each takes the corresponding split from the carrier.
-theorem tactic_wlog_le<A>(le: A -> A -> Sort, total: Pi(|x: A| Pi(|y: A| Or<le(x, y), le(y, x)>)), p: A -> A -> Sort, swap: Pi(|x: A| Pi(|y: A| p(x, y) -> p(y, x))), ordered: Pi(|x: A| Pi(|y: A| le(x, y) -> p(x, y))), a, b: A): p(a, b) {
+theorem tactic_wlog_le<A>(le: A → A → Sort, total: Pi(|x: A| Pi(|y: A| Or<le(x, y), le(y, x)>)), p: A → A → Sort, swap: Pi(|x: A| Pi(|y: A| p(x, y) → p(y, x))), ordered: Pi(|x: A| Pi(|y: A| le(x, y) → p(x, y))), a, b: A): p(a, b) {
     match total(a, b) {
         Inl(h) => ordered(a, b, h),
         Inr(h) => swap(b, a, ordered(b, a, h)),
     }
 }
 
-theorem tactic_wlog_nonneg<A>(nn: A -> Sort, opposite: A -> A, split: Pi(|x: A| Or<nn(x), nn(opposite(x))>), p: A -> Sort, flip: Pi(|x: A| p(opposite(x)) -> p(x)), positive: Pi(|x: A| nn(x) -> p(x)), a: A): p(a) {
+theorem tactic_wlog_nonneg<A>(nn: A → Sort, opposite: A → A, split: Pi(|x: A| Or<nn(x), nn(opposite(x))>), p: A → Sort, flip: Pi(|x: A| p(opposite(x)) → p(x)), positive: Pi(|x: A| nn(x) → p(x)), a: A): p(a) {
     match split(a) {
         Inl(h) => positive(a, h),
         Inr(h) => flip(a, positive(opposite(a), h)),
     }
 }
 
-theorem wlog_near<A>(near: A -> A -> A -> Sort, positive: A -> Sort, split: Pi(|e: A| positive(e) -> Pi(|x: A| Pi(|y: A| Or<near(e, x, y), near(e, y, x)>))), p: A -> A -> Sort, swap: Pi(|x: A| Pi(|y: A| p(x, y) -> p(y, x))), e: A, he: positive(e), small: Pi(|x: A| Pi(|y: A| near(e, x, y) -> p(x, y))), a, b: A): p(a, b) {
-    tactic_wlog_le<A>(near(e), split(e, he), p, swap, small, a, b)
-}
+theorem wlog_near<A>(near: A → A → A → Sort, positive: A → Sort, split: Pi(|e: A| positive(e) → Pi(|x: A| Pi(|y: A| Or<near(e, x, y), near(e, y, x)>))), p: A → A → Sort, swap: Pi(|x: A| Pi(|y: A| p(x, y) → p(y, x))), e: A, he: positive(e), small: Pi(|x: A| Pi(|y: A| near(e, x, y) → p(x, y))), a, b: A): p(a, b) { tactic_wlog_le<A>(near(e), split(e, he), p, swap, small, a, b) }
 
 // The host resolves a carrier-specific lemma from the first point's
 // type and interns binders. Refusal propagates as None.
@@ -30,13 +28,13 @@ inductive WlogShape {
 }
 
 struct WlogHost {
-    lemma: Expr -> WlogShape -> Option<Nat>,
-    revert: Nat -> Expr -> Option<Nat>,
-    abstract_point: Nat -> Expr -> Option<Nat>,
+    lemma: Expr → WlogShape → Option<Nat>,
+    revert: Nat → Expr → Option<Nat>,
+    abstract_point: Nat → Expr → Option<Nat>,
 }
 
 // Bind the last item first so earlier dependencies are still in scope.
-fn wlog_binders(step: Nat -> Expr -> Option<Nat>, t: Nat, xs: List<Expr>) -> Option<Nat> {
+fn wlog_binders(step: Nat → Expr → Option<Nat>, t: Nat, xs: List<Expr>) → Option<Nat> {
     match xs {
         Nil => Some(t),
         Cons(x, rest) with (ih) => match ih {
@@ -46,22 +44,18 @@ fn wlog_binders(step: Nat -> Expr -> Option<Nat>, t: Nat, xs: List<Expr>) -> Opt
     }
 }
 
-fn wlog_reverted(host: WlogHost, t: Nat, over: List<Expr>) -> Option<Nat> {
-    wlog_binders(host.revert, t, over)
-}
+fn wlog_reverted(host: WlogHost, t: Nat, over: List<Expr>) → Option<Nat> { wlog_binders(host.revert, t, over) }
 
-fn wlog_abstracted(host: WlogHost, t: Nat, points: List<Expr>) -> Option<Nat> {
-    wlog_binders(host.abstract_point, t, points)
-}
+fn wlog_abstracted(host: WlogHost, t: Nat, points: List<Expr>) → Option<Nat> { wlog_binders(host.abstract_point, t, points) }
 
-fn wlog_applied(f: Expr, args: List<Expr>) -> Expr {
+fn wlog_applied(f: Expr, args: List<Expr>) → Expr {
     match args generalizing (f) {
         Nil => f,
         Cons(a, rest) with (ih) => ih(App(f, a)),
     }
 }
 
-fn wlog_by(host: WlogHost, g: GoalInfo, shape: WlogShape, points, cases, over: List<Expr>) -> Option<Expr> {
+fn wlog_by(host: WlogHost, g: GoalInfo, shape: WlogShape, points, cases, over: List<Expr>) → Option<Expr> {
     match points {
         Nil => None,
         Cons(first, rest) => match wlog_reverted(host, g.target, over) {
@@ -77,14 +71,8 @@ fn wlog_by(host: WlogHost, g: GoalInfo, shape: WlogShape, points, cases, over: L
     }
 }
 
-fn wlog(host: WlogHost, g: GoalInfo, m, n, swap, ordered: Expr, over: List<Expr>) -> Option<Expr> {
-    wlog_by(host, g, ByOrder, Cons(m, Cons(n, Nil)), Cons(swap, Cons(ordered, Nil)), over)
-}
+fn wlog(host: WlogHost, g: GoalInfo, m, n, swap, ordered: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, ByOrder, Cons(m, Cons(n, Nil)), Cons(swap, Cons(ordered, Nil)), over) }
 
-fn wlog_sign(host: WlogHost, g: GoalInfo, x, flip, nn: Expr, over: List<Expr>) -> Option<Expr> {
-    wlog_by(host, g, BySign, Cons(x, Nil), Cons(flip, Cons(nn, Nil)), over)
-}
+fn wlog_sign(host: WlogHost, g: GoalInfo, x, flip, nn: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, BySign, Cons(x, Nil), Cons(flip, Cons(nn, Nil)), over) }
 
-fn wlog_within(host: WlogHost, g: GoalInfo, m, n, e, he, swap, near: Expr, over: List<Expr>) -> Option<Expr> {
-    wlog_by(host, g, ByTolerance, Cons(m, Cons(n, Nil)), Cons(swap, Cons(e, Cons(he, Cons(near, Nil)))), over)
-}
+fn wlog_within(host: WlogHost, g: GoalInfo, m, n, e, he, swap, near: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, ByTolerance, Cons(m, Cons(n, Nil)), Cons(swap, Cons(e, Cons(he, Cons(near, Nil)))), over) }

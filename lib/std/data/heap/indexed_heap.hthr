@@ -3,83 +3,112 @@ import std::data::vec::sorted_vec;
 
 // Only slots [0,size) participate. A handle is present when following
 // its position back to the active heap returns that same handle.
-struct HeapArrays { key: Nat -> Nat, pos: Nat -> Nat }
-struct IndexedMinHeap { capacity: Nat, size: Nat, slots: HeapArrays, priority: Nat -> Nat }
-fn iheap_new(c: Nat) -> IndexedMinHeap {
-    MkIndexedMinHeap(c, 0, MkHeapArrays(|i: Nat| 0, |k: Nat| 0), |k: Nat| 0)
+struct HeapArrays {
+    key: Nat → Nat,
+    pos: Nat → Nat
 }
-fn iheap_clear(h: IndexedMinHeap) -> IndexedMinHeap { MkIndexedMinHeap(h.capacity, 0, h.slots, h.priority) }
-fn iheap_has(h: IndexedMinHeap, k: Nat) -> Bool {
-    both(leb(Succ(h.slots.pos(k)), h.size), same(h.slots.key(h.slots.pos(k)), k))
+
+struct IndexedMinHeap {
+    capacity: Nat,
+    size: Nat,
+    slots: HeapArrays,
+    priority: Nat → Nat
 }
-fn iheap_lookup(h: IndexedMinHeap, k: Nat) -> Option<Nat> {
-    choose(iheap_has(h, k), Some(h.priority(k)), None)
+
+fn iheap_new(c: Nat) → IndexedMinHeap { MkIndexedMinHeap(c, 0, MkHeapArrays(|i: Nat| 0, |k: Nat| 0), |k: Nat| 0) }
+
+fn iheap_clear(h: IndexedMinHeap) → IndexedMinHeap { MkIndexedMinHeap(h.capacity, 0, h.slots, h.priority) }
+
+fn iheap_has(h: IndexedMinHeap, k: Nat) → Bool { both(leb(Succ(h.slots.pos(k)), h.size), same(h.slots.key(h.slots.pos(k)), k)) }
+
+fn iheap_lookup(h: IndexedMinHeap, k: Nat) → Option<Nat> { choose(iheap_has(h, k), Some(h.priority(k)), None) }
+
+fn iheap_peek_min(h: IndexedMinHeap) → Option<Pair<Nat, Nat>> {
+    match h.size {
+        Zero => None,
+        Succ(n) => Some(MkPair(h.slots.key(0), h.priority(h.slots.key(0))))
+    }
 }
-fn iheap_peek_min(h: IndexedMinHeap) -> Option<Pair<Nat, Nat>> {
-    match h.size { Zero => None, Succ(n) => Some(MkPair(h.slots.key(0), h.priority(h.slots.key(0)))) }
-}
-fn iheap_assign(a: HeapArrays, i, k: Nat) -> HeapArrays { MkHeapArrays(override(a.key, i, k), override(a.pos, k, i)) }
-fn iheap_swap(a: HeapArrays, i, j: Nat) -> HeapArrays { iheap_assign(iheap_assign(a, i, a.key(j)), j, a.key(i)) }
-fn iheap_lt(p: Nat -> Nat, a: HeapArrays, i, j: Nat) -> Bool { leb(Succ(p(a.key(i))), p(a.key(j))) }
-fn iheap_parent(i: Nat) -> Nat { half2(pred(i)) }
-fn iheap_sift_up(p: Nat -> Nat, a: HeapArrays, i, fuel: Nat) -> HeapArrays {
+
+fn iheap_assign(a: HeapArrays, i, k: Nat) → HeapArrays { MkHeapArrays(override(a.key, i, k), override(a.pos, k, i)) }
+
+fn iheap_swap(a: HeapArrays, i, j: Nat) → HeapArrays { iheap_assign(iheap_assign(a, i, a.key(j)), j, a.key(i)) }
+
+fn iheap_lt(p: Nat → Nat, a: HeapArrays, i, j: Nat) → Bool { leb(Succ(p(a.key(i))), p(a.key(j))) }
+
+fn iheap_parent(i: Nat) → Nat { half2(Nat::pred(i)) }
+
+fn iheap_sift_up(p: Nat → Nat, a: HeapArrays, i, fuel: Nat) → HeapArrays {
     match fuel generalizing (a, i) {
         Zero => a,
         Succ(n) with (ih) => match iheap_lt(p, a, i, iheap_parent(i)) {
-            True => ih(iheap_swap(a, i, iheap_parent(i)), iheap_parent(i)), False => a,
+            true => ih(iheap_swap(a, i, iheap_parent(i)), iheap_parent(i)),
+            false => a,
         },
     }
 }
-fn iheap_better(p: Nat -> Nat, a: HeapArrays, size, i, j: Nat) -> Nat {
-    choose(both(leb(Succ(j), size), iheap_lt(p, a, j, i)), j, i)
-}
-fn iheap_best(p: Nat -> Nat, a: HeapArrays, size, i: Nat) -> Nat {
-    iheap_better(p, a, size, iheap_better(p, a, size, i, Succ(i + i)), Succ(Succ(i + i)))
-}
-fn iheap_sift_down(p: Nat -> Nat, size: Nat, a: HeapArrays, i, fuel: Nat) -> HeapArrays {
+
+fn iheap_better(p: Nat → Nat, a: HeapArrays, size, i, j: Nat) → Nat { choose(both(leb(Succ(j), size), iheap_lt(p, a, j, i)), j, i) }
+
+fn iheap_best(p: Nat → Nat, a: HeapArrays, size, i: Nat) → Nat { iheap_better(p, a, size, iheap_better(p, a, size, i, Succ(i + i)), Succ(Succ(i + i))) }
+
+fn iheap_sift_down(p: Nat → Nat, size: Nat, a: HeapArrays, i, fuel: Nat) → HeapArrays {
     match fuel generalizing (a, i) {
         Zero => a,
         Succ(n) with (ih) => match same(i, iheap_best(p, a, size, i)) {
-            True => a,
-            False => ih(iheap_swap(a, i, iheap_best(p, a, size, i)), iheap_best(p, a, size, i)),
+            true => a,
+            false => ih(iheap_swap(a, i, iheap_best(p, a, size, i)), iheap_best(p, a, size, i)),
         },
     }
 }
-fn iheap_repair(p: Nat -> Nat, size: Nat, a: HeapArrays, i: Nat) -> HeapArrays {
+
+fn iheap_repair(p: Nat → Nat, size: Nat, a: HeapArrays, i: Nat) → HeapArrays {
     match iheap_lt(p, a, i, iheap_parent(i)) {
-        True => iheap_sift_up(p, a, i, size),
-        False => iheap_sift_down(p, size, a, i, size),
+        true => iheap_sift_up(p, a, i, size),
+        false => iheap_sift_down(p, size, a, i, size),
     }
 }
-fn iheap_place(h: IndexedMinHeap, k, v: Nat, active: Bool) -> IndexedMinHeap {
+
+fn iheap_place(h: IndexedMinHeap, k, v: Nat, active: Bool) → IndexedMinHeap {
     match active {
-        True => MkIndexedMinHeap(h.capacity, h.size,
-            iheap_repair(override(h.priority, k, v), h.size, h.slots, h.slots.pos(k)), override(h.priority, k, v)),
-        False => MkIndexedMinHeap(h.capacity, Succ(h.size),
-            iheap_sift_up(override(h.priority, k, v), iheap_assign(h.slots, h.size, k), h.size, h.size), override(h.priority, k, v)),
+        true => MkIndexedMinHeap(h.capacity, h.size, iheap_repair(override(h.priority, k, v), h.size, h.slots, h.slots.pos(k)), override(h.priority, k, v)),
+        false => MkIndexedMinHeap(h.capacity, Succ(h.size), iheap_sift_up(override(h.priority, k, v), iheap_assign(h.slots, h.size, k), h.size, h.size), override(h.priority, k, v)),
     }
 }
-fn iheap_put(h: IndexedMinHeap, k, v: Nat) -> IndexedMinHeap {
-    choose(leb(Succ(k), h.capacity), iheap_place(h, k, v, iheap_has(h, k)), h)
+
+fn iheap_put(h: IndexedMinHeap, k, v: Nat) → IndexedMinHeap { choose(leb(Succ(k), h.capacity), iheap_place(h, k, v, iheap_has(h, k)), h) }
+
+fn iheap_remove_at(h: IndexedMinHeap, i: Nat) → IndexedMinHeap { MkIndexedMinHeap(h.capacity, Nat::pred(h.size), choose(same(i, Nat::pred(h.size)), h.slots, iheap_repair(h.priority, Nat::pred(h.size), iheap_swap(h.slots, i, Nat::pred(h.size)), i)), h.priority) }
+
+fn iheap_remove(h: IndexedMinHeap, k: Nat) → IndexedMinHeap { choose(iheap_has(h, k), iheap_remove_at(h, h.slots.pos(k)), h) }
+
+fn iheap_pop_min(h: IndexedMinHeap) → IndexedMinHeap {
+    match h.size {
+        Zero => h,
+        Succ(n) => iheap_remove_at(h, 0)
+    }
 }
-fn iheap_remove_at(h: IndexedMinHeap, i: Nat) -> IndexedMinHeap {
-    MkIndexedMinHeap(h.capacity, pred(h.size), choose(same(i, pred(h.size)), h.slots,
-        iheap_repair(h.priority, pred(h.size), iheap_swap(h.slots, i, pred(h.size)), i)), h.priority)
-}
-fn iheap_remove(h: IndexedMinHeap, k: Nat) -> IndexedMinHeap {
-    choose(iheap_has(h, k), iheap_remove_at(h, h.slots.pos(k)), h)
-}
-fn iheap_pop_min(h: IndexedMinHeap) -> IndexedMinHeap {
-    match h.size { Zero => h, Succ(n) => iheap_remove_at(h, 0) }
-}
+
 theorem iheap_key_assign(a: HeapArrays, i, k: Nat): iheap_assign(a, i, k).key(i) == k { override_same(a.key, i, k) }
+
 theorem iheap_pos_assign(a: HeapArrays, i, k: Nat): iheap_assign(a, i, k).pos(k) == i { override_same(a.pos, k, i) }
+
 theorem iheap_lookup_clear(h: IndexedMinHeap, k: Nat): iheap_lookup(iheap_clear(h), k) == None<Nat> { Refl() }
+
 theorem iheap_place_priority(h: IndexedMinHeap, k, v: Nat, b: Bool): iheap_place(h, k, v, b).priority(k) == v {
-    match b { True => override_same(h.priority, k, v), False => override_same(h.priority, k, v) }
+    match b {
+        true => override_same(h.priority, k, v),
+        false => override_same(h.priority, k, v)
+    }
 }
+
 theorem iheap_place_size(h: IndexedMinHeap, k, v: Nat, b: Bool): iheap_place(h, k, v, b).size == choose(b, h.size, Succ(h.size)) {
-    match b { True => Refl(), False => Refl() }
+    match b {
+        true => Refl(),
+        false => Refl()
+    }
 }
+
 theorem iheap_update_example(): iheap_peek_min(iheap_put(iheap_put(iheap_put(iheap_new(3), 2, 3), 1, 1), 1, 4)) == Some(MkPair(2, 3)) { Refl() }
+
 theorem iheap_remove_example(): iheap_lookup(iheap_pop_min(iheap_put(iheap_put(iheap_new(3), 2, 3), 1, 1)), 2) == Some(3) { Refl() }

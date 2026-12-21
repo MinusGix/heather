@@ -1,33 +1,33 @@
 import std::data::list::list;
-fn eytz_positions(n, k, fuel: Nat) -> List<Nat> {
+
+fn eytz_positions(n, k, fuel: Nat) → List<Nat> {
     match fuel generalizing (k) {
         Zero => Nil,
         Succ(f) with (ih) => choose(leb(k, n), append(ih(k + k), Cons(k, ih(Succ(k + k)))), Nil),
     }
 }
-fn eytz_subtree_size(n, k: Nat) -> Nat {
-    len(eytz_positions(n, k, n))
-}
-fn layout_rank(xs: List<Nat>, pos: Nat) -> Nat {
+
+fn eytz_subtree_size(n, k: Nat) → Nat { len(eytz_positions(n, k, n)) }
+
+fn layout_rank(xs: List<Nat>, pos: Nat) → Nat {
     match xs {
         Nil => 0,
         Cons(x, t) with (ih) => choose(same(x, pos), 0, Succ(ih)),
     }
 }
-fn eytz_to_rank(n, k: Nat) -> Nat {
-    layout_rank(eytz_positions(n, 1, n), k)
-}
-fn rank_to_eytz(n, r: Nat) -> Nat {
-    or_pad(nth(eytz_positions(n, 1, n), r), 0)
-}
-fn eytz_build(xs: List<Nat>) -> List<Nat> {
-    Cons(0, map(range_from(1, len(xs)), |k: Nat| or_pad(nth(xs, eytz_to_rank(len(xs), k)), 0)))
-}
-fn eytz_elem(a: List<Nat>, r: Nat) -> Option<Nat> {
-    let i := rank_to_eytz(pred(len(a)), r);
+
+fn eytz_to_rank(n, k: Nat) → Nat { layout_rank(eytz_positions(n, 1, n), k) }
+
+fn rank_to_eytz(n, r: Nat) → Nat { or_pad(nth(eytz_positions(n, 1, n), r), 0) }
+
+fn eytz_build(xs: List<Nat>) → List<Nat> { Cons(0, map(range_from(1, len(xs)), |k: Nat| or_pad(nth(xs, eytz_to_rank(len(xs), k)), 0))) }
+
+fn eytz_elem(a: List<Nat>, r: Nat) → Option<Nat> {
+    let i := rank_to_eytz(Nat::pred(len(a)), r);
     choose(same(i, 0), None, nth(a, i))
 }
-fn eytz_search(a: List<Nat>, x, k, best, fuel: Nat) -> Nat {
+
+fn eytz_search(a: List<Nat>, x, k, best, fuel: Nat) → Nat {
     match fuel generalizing (k, best) {
         Zero => best,
         Succ(f) with (ih) => match nth(a, k) {
@@ -36,21 +36,15 @@ fn eytz_search(a: List<Nat>, x, k, best, fuel: Nat) -> Nat {
         },
     }
 }
-fn eytz_lower_bound_pos(a: List<Nat>, x: Nat) -> Nat {
-    eytz_search(a, x, 1, 0, len(a))
-}
-fn eytz_lower_bound(a: List<Nat>, x: Nat) -> Nat {
-    eytz_to_rank(pred(len(a)), eytz_lower_bound_pos(a, x))
-}
-theorem layout_rank_first(x: Nat, t: List<Nat>): layout_rank(Cons(x, t), x) == 0 {
-    cong(|b: Bool| choose(b, 0, Succ(layout_rank(t, x))), same(x, x), True, same_self(x))
-}
-theorem eytz_build_len(xs: List<Nat>): len(eytz_build(xs)) == Succ(len(xs)) {
-    next_eq(trans(pred(len(eytz_build(xs))), len(range_from(1, len(xs))), len(xs), len_map(range_from(1, len(xs)), |k: Nat| or_pad(nth(xs, eytz_to_rank(len(xs), k)), 0)), len_range_from(1, len(xs))))
-}
-theorem eytz_layout_four(a, b, c, d: Nat): eytz_build(Cons(a, Cons(b, Cons(c, Cons(d, Nil))))) == Cons(0, Cons(c, Cons(b, Cons(d, Cons(a, Nil))))) {
-    Refl()
-}
-theorem eytz_search_example: eytz_lower_bound(eytz_build(Cons(2, Cons(4, Cons(6, Cons(8, Nil))))), 5) == 2 {
-    Refl()
-}
+
+fn eytz_lower_bound_pos(a: List<Nat>, x: Nat) → Nat { eytz_search(a, x, 1, 0, len(a)) }
+
+fn eytz_lower_bound(a: List<Nat>, x: Nat) → Nat { eytz_to_rank(Nat::pred(len(a)), eytz_lower_bound_pos(a, x)) }
+
+theorem layout_rank_first(x: Nat, t: List<Nat>): layout_rank(Cons(x, t), x) == 0 { cong(|b: Bool| choose(b, 0, Succ(layout_rank(t, x))), same(x, x), true, same_self(x)) }
+
+theorem eytz_build_len(xs: List<Nat>): len(eytz_build(xs)) == Succ(len(xs)) { next_eq(trans(Nat::pred(len(eytz_build(xs))), len(range_from(1, len(xs))), len(xs), len_map(range_from(1, len(xs)), |k: Nat| or_pad(nth(xs, eytz_to_rank(len(xs), k)), 0)), len_range_from(1, len(xs)))) }
+
+theorem eytz_layout_four(a, b, c, d: Nat): eytz_build(Cons(a, Cons(b, Cons(c, Cons(d, Nil))))) == Cons(0, Cons(c, Cons(b, Cons(d, Cons(a, Nil))))) { Refl() }
+
+theorem eytz_search_example: eytz_lower_bound(eytz_build(Cons(2, Cons(4, Cons(6, Cons(8, Nil))))), 5) == 2 { Refl() }

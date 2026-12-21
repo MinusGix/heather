@@ -505,6 +505,7 @@ fn select(path: &str, names: &[&str]) -> String {
     names.iter().map(|n| {
         let d = ast.roots.iter().map(|&r| &ast[r]).find(|d| match &d.kind.item {
             Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => ast[h.name.kind] == *n,
+            Item::Namespace(name, _) => format!("namespace {}", ast[name.kind]) == *n,
             _ => false,
         }).unwrap_or_else(|| panic!("missing {n} in {path}"));
         &src.as_str()[d.span]
@@ -531,7 +532,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
         "And", "and_swap", "and_curry", "and_uncurry", "Or", "or_swap", "or_elim", "or_resolve",
     ]));
     run("bool", &core("bool", &[
-        "Bool", "Bool_not", "Bool_and", "Bool_or", "Bool_xor", "Bool_select",
+        "Bool", "namespace Bool",
         "Bool_and_assoc", "Bool_and_true_l", "Bool_and_true_r", "Bool_and_comm",
     ]));
     run("option", &core("option", &[
@@ -557,12 +558,12 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
     exact("level", &level);
     exact("expr", &format!("{}\n{}", level, select("k1/kernel/expr.hthr", &["Expr", "walk"])));
     run("inference", "
-        inductive Bool { False, True }
+        inductive Bool { false, true }
         inductive Option<A> { None, Some(v: A) }
         inductive List<A> { Nil, Cons(x: A, t: List<A>) }
         struct Pair<A, B> { fst: A, snd: B }
         fn demo -> List<Nat> {
-            let p = MkPair(True, 0);
+            let p = MkPair(true, 0);
             let o = Some(5);
             let xs = Cons(1, Nil);
             if let Some(x) = o { if p.fst { [x, p.snd] } else { xs } } else { Nil }
@@ -639,20 +640,31 @@ fn check_core() {
             let out = vm.apply(vm.call(&m, "elaborate", env), d);
             assert_eq!(out.head().0, id("Some"), "{name}: rejected {text}");
             env = out.head().1[1].clone();
-            let history = &env.head().1[4];
-            assert_eq!(history.head().0, id("Cons"));
-            let record = history.head().1[1].clone();
-            let ty = Value::Nat(0); // erased List parameter
-            let nil = Value::Head(id("Nil"), vec![ty.clone()]);
-            let singleton = Value::Head(id("Cons"), vec![ty, record, nil]);
-            let output = vm.call(&m, "encode", singleton);
-            let bytes: Vec<u8> = list(&m, &output).into_iter()
-                .map(|b| u8::try_from(b).unwrap()).collect();
-            let decoded = wire::decode(&bytes).unwrap();
-            assert_eq!(decoded.len(), 1);
-            assert!(!matches!(decoded[0], Decl::Axiom { .. }));
-            assert_eq!(bytes, wire::encode(&decoded).unwrap(), "{name}: {text}");
-            records.extend(decoded);
+            // A namespace appends one record per member, newest first.
+            let added = match &ast[root].kind.item {
+                Item::Namespace(_, members) => members.len(),
+                _ => 1,
+            };
+            let mut history = &env.head().1[4];
+            let mut batch = Vec::new();
+            for _ in 0..added {
+                assert_eq!(history.head().0, id("Cons"));
+                batch.push(history.head().1[1].clone());
+                history = &history.head().1[2];
+            }
+            for record in batch.into_iter().rev() {
+                let ty = Value::Nat(0); // erased List parameter
+                let nil = Value::Head(id("Nil"), vec![ty.clone()]);
+                let singleton = Value::Head(id("Cons"), vec![ty, record, nil]);
+                let output = vm.call(&m, "encode", singleton);
+                let bytes: Vec<u8> = list(&m, &output).into_iter()
+                    .map(|b| u8::try_from(b).unwrap()).collect();
+                let decoded = wire::decode(&bytes).unwrap();
+                assert_eq!(decoded.len(), 1);
+                assert!(!matches!(decoded[0], Decl::Axiom { .. }));
+                assert_eq!(bytes, wire::encode(&decoded).unwrap(), "{name}: {text}");
+                records.extend(decoded);
+            }
         }
         assert_eq!(records.len() - start, count);
         ast.roots = definitions;

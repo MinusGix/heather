@@ -2,22 +2,35 @@ import self::level;
 
 // E prefixes keep the object language separate from Heather primitives.
 inductive Expr {
-    Var(i: Nat), ESort(l: LevelExpr),
+    Var(i: Nat),
+    ESort(l: LevelExpr),
     // A wire index beyond every possible context or signature. Keep the
     // full u32 in unused DAG nodes without materialising a huge Nat.
     Unresolved(tag: Nat, index: Digits),
-    Pi(a: Expr, b: Expr), Lam(a: Expr, b: Expr), App(f: Expr, x: Expr),
-    Sigma(a: Expr, b: Expr), EPair(t: Expr, x: Expr, y: Expr),
-    Fst(p: Expr), Snd(p: Expr),
-    EId(t: Expr, x: Expr, y: Expr), ERefl(t: Expr, x: Expr),
+    Pi(a: Expr, b: Expr),
+    Lam(a: Expr, b: Expr),
+    App(f: Expr, x: Expr),
+    Sigma(a: Expr, b: Expr),
+    EPair(t: Expr, x: Expr, y: Expr),
+    Fst(p: Expr),
+    Snd(p: Expr),
+    EId(t: Expr, x: Expr, y: Expr),
+    ERefl(t: Expr, x: Expr),
     EJ(m: Expr, b: Expr, p: Expr),
     ESquash(t: Expr),
     EMkSquash(t: Expr, x: Expr),
     EElimEmpty(m: Expr, p: Expr),
     EElimSquash(m: Expr, b: Expr, p: Expr),
     EUnsquashEmpty(p: Expr),
-    ENat, EZero, ESucc(n: Expr), ENatLit(value: Digits), ElimNat(m: Expr, b: Expr, s: Expr, n: Expr),
-    EEmpty(l: LevelExpr), EUnit(l: LevelExpr), ETriv(l: LevelExpr), Const(i: Nat, ls: Levels),
+    ENat,
+    EZero,
+    ESucc(n: Expr),
+    ENatLit(value: Digits),
+    ElimNat(m: Expr, b: Expr, s: Expr, n: Expr),
+    EEmpty(l: LevelExpr),
+    EUnit(l: LevelExpr),
+    ETriv(l: LevelExpr),
+    Const(i: Nat, ls: Levels),
 }
 
 // Only binder bodies increase the cutoff.
@@ -43,29 +56,34 @@ fn walk(e: Expr, levels: LevelExpr → LevelExpr, action: Nat → Nat → Expr, 
         ENatLit(w) => ENatLit(w),
         ESucc(n) with (f) => ESucc(f(d)),
         ElimNat(m, b, s, n) with (f, g, h, j) => ElimNat(f(d), g(d), h(d), j(d)),
-        ESort(l) => ESort(levels(l)), ENat => ENat, EZero => EZero,
-        EEmpty(l) => EEmpty(levels(l)), EUnit(l) => EUnit(levels(l)), ETriv(l) => ETriv(levels(l)),
+        ESort(l) => ESort(levels(l)),
+        ENat => ENat,
+        EZero => EZero,
+        EEmpty(l) => EEmpty(levels(l)),
+        EUnit(l) => EUnit(levels(l)),
+        ETriv(l) => ETriv(levels(l)),
         Const(i, ls) => Const(i, map_levels(ls, levels)),
     }
 }
-fn shift_var(amount, d, i: Nat) → Expr {
-    choose(le(d, i), Var(plus(i, amount)), Var(i))
-}
-fn shift(e: Expr, amount, cutoff: Nat) → Expr {
-    walk(e, |l: LevelExpr| l, shift_var(amount), cutoff)
-}
+
+fn shift_var(amount, d, i: Nat) → Expr { choose(le(d, i), Var(plus(i, amount)), Var(i)) }
+
+fn shift(e: Expr, amount, cutoff: Nat) → Expr { walk(e, |l: LevelExpr| l, shift_var(amount), cutoff) }
+
 fn subst_var(arg: Expr, d, i: Nat) → Expr {
     match same(d, i) {
-        True => shift(arg, d, 0),
-        False => match le(i, d) {
-            True => Var(i),
-            False => match i { Zero => Var(0), Succ(j) => Var(j) },
+        true => shift(arg, d, 0),
+        false => match le(i, d) {
+            true => Var(i),
+            false => match i {
+                Zero => Var(0),
+                Succ(j) => Var(j)
+            },
         },
     }
 }
-fn subst(body, arg: Expr) → Expr {
-    walk(body, |l: LevelExpr| l, subst_var(arg), 0)
-}
+
+fn subst(body, arg: Expr) → Expr { walk(body, |l: LevelExpr| l, subst_var(arg), 0) }
 
 // Borrow through zero bytes and trim a high byte that becomes zero.
 // Callers split off Done before requesting a predecessor.
@@ -73,56 +91,143 @@ fn decrement(w: Digits) → Digits {
     match w {
         Done => Done,
         Digit(b, h) with (borrow) => match b {
-            Zero => Digit(255, borrow), Succ(k) => wire_digit(k, h),
+            Zero => Digit(255, borrow),
+            Succ(k) => wire_digit(k, h),
         },
     }
 }
+
 fn literal_eq(e: Expr, w: Digits) → Bool {
     match e generalizing (w) {
-        EZero => match w { Done => True, _ => False },
-        ENatLit(v) => both(compare_digits(v, w, True), compare_digits(w, v, True)),
-        ESucc(_) with (go) => match w { Done => False, _ => go(decrement(w)) },
-        _ => False,
+        EZero => match w {
+            Done => true,
+            _ => false
+        },
+        ENatLit(v) => both(compare_digits(v, w, true), compare_digits(w, v, true)),
+        ESucc(_) with (go) => match w {
+            Done => false,
+            _ => go(decrement(w))
+        },
+        _ => false,
     }
 }
 
 // Native equal compares checked endpoints at their common type.
 // Conversion retries after normalization when the carrier is reducible.
 fn irrelevant(t: Expr) → Bool {
-    match t { ESquash(_) => True, EUnit(_) => True, EEmpty(_) => True, _ => False }
+    match t {
+        ESquash(_) => true,
+        EUnit(_) => true,
+        EEmpty(_) => true,
+        _ => false
+    }
 }
+
 fn expr_eq(x, y: Expr) → Bool {
     match x generalizing (y) {
         Unresolved(t, w) => match y {
-            Unresolved(u, v) => both(same(t, u), both(compare_digits(w, v, True), compare_digits(v, w, True))),
-            _ => False,
+            Unresolved(u, v) => both(same(t, u), both(compare_digits(w, v, true), compare_digits(v, w, true))),
+            _ => false,
         },
-        Var(i) => match y { Var(j) => same(i, j), _ => False },
-        ESort(l) => match y { ESort(j) => level_eq(l, j), _ => False },
-        Pi(a, b) with (f, g) => match y { Pi(p, q) => both(f(p), g(q)), _ => False },
-        Lam(a, b) with (f, g) => match y { Lam(p, q) => both(f(p), g(q)), _ => False },
-        App(a, b) with (f, g) => match y { App(p, q) => both(f(p), g(q)), _ => False },
-        Sigma(a, b) with (f, g) => match y { Sigma(p, q) => both(f(p), g(q)), _ => False },
-        EPair(a, b, c) with (f, g, h) => match y { EPair(p, q, r) => both(f(p), both(g(q), h(r))), _ => False },
-        Fst(a) with (f) => match y { Fst(p) => f(p), _ => False },
-        Snd(a) with (f) => match y { Snd(p) => f(p), _ => False },
-        EId(a, b, c) with (f, g, h) => match y { EId(p, q, r) => both(f(p), either(irrelevant(a), both(g(q), h(r)))), _ => False },
-        ERefl(a, b) with (f, g) => match y { ERefl(p, q) => both(f(p), either(irrelevant(a), g(q))), _ => False },
-        EJ(_, _, _) with (f, g, h) => match y { EJ(q, r, s) => both(f(q), both(g(r), h(s))), _ => False },
-        ESquash(_) with (f) => match y { ESquash(q) => f(q), _ => False },
-        EMkSquash(_, _) with (f, g) => match y { EMkSquash(q, r) => both(f(q), g(r)), _ => False },
-        EElimEmpty(_, _) with (f, g) => match y { EElimEmpty(q, r) => both(f(q), g(r)), _ => False },
-        EElimSquash(_, _, _) with (f, g, h) => match y { EElimSquash(q, r, s) => both(f(q), both(g(r), h(s))), _ => False },
-        EUnsquashEmpty(_) with (f) => match y { EUnsquashEmpty(q) => f(q), _ => False },
-        ENat => match y { ENat => True, _ => False },
+        Var(i) => match y {
+            Var(j) => same(i, j),
+            _ => false
+        },
+        ESort(l) => match y {
+            ESort(j) => level_eq(l, j),
+            _ => false
+        },
+        Pi(a, b) with (f, g) => match y {
+            Pi(p, q) => both(f(p), g(q)),
+            _ => false
+        },
+        Lam(a, b) with (f, g) => match y {
+            Lam(p, q) => both(f(p), g(q)),
+            _ => false
+        },
+        App(a, b) with (f, g) => match y {
+            App(p, q) => both(f(p), g(q)),
+            _ => false
+        },
+        Sigma(a, b) with (f, g) => match y {
+            Sigma(p, q) => both(f(p), g(q)),
+            _ => false
+        },
+        EPair(a, b, c) with (f, g, h) => match y {
+            EPair(p, q, r) => both(f(p), both(g(q), h(r))),
+            _ => false
+        },
+        Fst(a) with (f) => match y {
+            Fst(p) => f(p),
+            _ => false
+        },
+        Snd(a) with (f) => match y {
+            Snd(p) => f(p),
+            _ => false
+        },
+        EId(a, b, c) with (f, g, h) => match y {
+            EId(p, q, r) => both(f(p), either(irrelevant(a), both(g(q), h(r)))),
+            _ => false
+        },
+        ERefl(a, b) with (f, g) => match y {
+            ERefl(p, q) => both(f(p), either(irrelevant(a), g(q))),
+            _ => false
+        },
+        EJ(_, _, _) with (f, g, h) => match y {
+            EJ(q, r, s) => both(f(q), both(g(r), h(s))),
+            _ => false
+        },
+        ESquash(_) with (f) => match y {
+            ESquash(q) => f(q),
+            _ => false
+        },
+        EMkSquash(_, _) with (f, g) => match y {
+            EMkSquash(q, r) => both(f(q), g(r)),
+            _ => false
+        },
+        EElimEmpty(_, _) with (f, g) => match y {
+            EElimEmpty(q, r) => both(f(q), g(r)),
+            _ => false
+        },
+        EElimSquash(_, _, _) with (f, g, h) => match y {
+            EElimSquash(q, r, s) => both(f(q), both(g(r), h(s))),
+            _ => false
+        },
+        EUnsquashEmpty(_) with (f) => match y {
+            EUnsquashEmpty(q) => f(q),
+            _ => false
+        },
+        ENat => match y {
+            ENat => true,
+            _ => false
+        },
         ENatLit(w) => literal_eq(y, w),
         EZero => literal_eq(y, Done),
-        ESucc(a) with (f) => match y { ESucc(p) => f(p), ENatLit(w) => literal_eq(ESucc(a), w), _ => False },
-        ElimNat(a, b, c, d) with (f, g, h, i) => match y { ElimNat(p, q, r, s) => both(f(p), both(g(q), both(h(r), i(s)))), _ => False },
-        EEmpty(l) => match y { EEmpty(j) => level_eq(l, j), _ => False },
-        EUnit(l) => match y { EUnit(j) => level_eq(l, j), _ => False },
-        ETriv(l) => match y { ETriv(j) => level_eq(l, j), _ => False },
-        Const(i, ls) => match y { Const(j, rs) => both(byte_eq(i, j), levels_eq(ls, rs)), _ => False },
+        ESucc(a) with (f) => match y {
+            ESucc(p) => f(p),
+            ENatLit(w) => literal_eq(ESucc(a), w),
+            _ => false
+        },
+        ElimNat(a, b, c, d) with (f, g, h, i) => match y {
+            ElimNat(p, q, r, s) => both(f(p), both(g(q), both(h(r), i(s)))),
+            _ => false
+        },
+        EEmpty(l) => match y {
+            EEmpty(j) => level_eq(l, j),
+            _ => false
+        },
+        EUnit(l) => match y {
+            EUnit(j) => level_eq(l, j),
+            _ => false
+        },
+        ETriv(l) => match y {
+            ETriv(j) => level_eq(l, j),
+            _ => false
+        },
+        Const(i, ls) => match y {
+            Const(j, rs) => both(byte_eq(i, j), levels_eq(ls, rs)),
+            _ => false
+        },
     }
 }
 
@@ -132,17 +237,22 @@ fn instantiate(t: Expr, ls: Levels) → Expr {
         MoreL(_, _) => walk(t, |l: LevelExpr| specialize(l, ls), |d: Nat, i: Nat| Var(i), 0),
     }
 }
+
 fn scoped(t: Expr, u: Nat, permitted: Nat → Bool) → Bool {
     match t {
-        Unresolved(_, _) => False, Const(i, ls) => both(permitted(i), levels_ok(ls, u)),
-        ESort(l) => level_valid(l, u), EUnit(l) => level_valid(l, u),
-        EEmpty(l) => level_valid(l, u), ETriv(l) => level_valid(l, u),
+        Unresolved(_, _) => false,
+        Const(i, ls) => both(permitted(i), levels_ok(ls, u)),
+        ESort(l) => level_valid(l, u),
+        EUnit(l) => level_valid(l, u),
+        EEmpty(l) => level_valid(l, u),
+        ETriv(l) => level_valid(l, u),
         Pi(_, _) with (a, b) => both(a, b),
         Lam(_, _) with (a, b) => both(a, b),
         App(_, _) with (a, b) => both(a, b),
         Sigma(_, _) with (a, b) => both(a, b),
         EPair(_, _, _) with (a, b, c) => both(a, both(b, c)),
-        Fst(_) with (a) => a, Snd(_) with (a) => a,
+        Fst(_) with (a) => a,
+        Snd(_) with (a) => a,
         EId(_, _, _) with (a, b, c) => both(a, both(b, c)),
         ERefl(_, _) with (a, b) => both(a, b),
         EJ(_, _, _) with (f, g, h) => both(f, both(g, h)),
@@ -153,6 +263,6 @@ fn scoped(t: Expr, u: Nat, permitted: Nat → Bool) → Bool {
         EUnsquashEmpty(_) with (f) => f,
         ESucc(_) with (a) => a,
         ElimNat(_, _, _, _) with (a, b, c, d) => both(both(a, b), both(c, d)),
-        _ => True,
+        _ => true,
     }
 }

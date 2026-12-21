@@ -3,37 +3,38 @@ import std::tactic::sat::bool_taut;
 
 // Membership at a fixed element. Lower the carrier's shared SetExpr to
 // the Boolean reflection engine, leaving the meaning of each atom explicit.
-fn sets_conn(c: SetConn, a, b: BExpr) -> BExpr {
+fn sets_conn(c: SetConn, a, b: BExpr) → BExpr {
     match c {
         COr => BOr(a, b),
         CAnd => BAnd(a, b),
         CDiff => BAnd(a, BNot(b)),
     }
 }
-fn sets_quote<S>(atom: S -> BExpr, e: SetExpr<S>) -> BExpr {
+
+fn sets_quote<S>(atom: S → BExpr, e: SetExpr<S>) → BExpr {
     match e {
-        SetExprEmpty => BLit(False),
+        SetExprEmpty => BLit(false),
         SAtom(s) => atom(s),
         SBin(c, a, b) with (l, r) => sets_conn(c, l, r),
     }
 }
-theorem sets_conn_agrees(c: SetConn, a, b: BExpr, v: Nat -> Bool):
-    set_conn_bit(c, eval(a, v), eval(b, v)) == eval(sets_conn(c, a, b), v) {
-    match c { COr => Refl(), CAnd => Refl(), CDiff => Refl() }
+
+theorem sets_conn_agrees(c: SetConn, a, b: BExpr, v: Nat → Bool): set_conn_bit(c, eval(a, v), eval(b, v)) == eval(sets_conn(c, a, b), v) {
+    match c {
+        COr => Refl(),
+        CAnd => Refl(),
+        CDiff => Refl()
+    }
 }
-theorem sets_quote_agrees<S, A>(d: DecSet<S, A>, x: A, atom: S -> BExpr, v: Nat -> Bool,
-    agrees: (s: S) -> d.has(s, x) == eval(atom(s), v), e: SetExpr<S>):
-    set_eval(d, x, e) == eval(sets_quote(atom, e), v) {
+
+theorem sets_quote_agrees<S, A>(d: DecSet<S, A>, x: A, atom: S → BExpr, v: Nat → Bool, agrees: (s: S) → d.has(s, x) == eval(atom(s), v), e: SetExpr<S>): set_eval(d, x, e) == eval(sets_quote(atom, e), v) {
     match e {
         SetExprEmpty => Refl(),
         SAtom(s) => agrees(s),
         SBin(c, a, b) with (l, r) => {
             let p := sets_quote(atom, a);
             let q := sets_quote(atom, b);
-            trans(set_eval(d, x, SBin(c, a, b)), set_conn_bit(c, eval(p, v), eval(q, v)),
-                eval(sets_conn(c, p, q), v),
-                cong_binary(set_conn_bit(c), set_eval(d, x, a), set_eval(d, x, b),
-                    eval(p, v), eval(q, v), l, r), sets_conn_agrees(c, p, q, v))
+            trans(set_eval(d, x, SBin(c, a, b)), set_conn_bit(c, eval(p, v), eval(q, v)), eval(sets_conn(c, p, q), v), cong_binary(set_conn_bit(c), set_eval(d, x, a), set_eval(d, x, b), eval(p, v), eval(q, v), l, r), sets_conn_agrees(c, p, q, v))
         },
     }
 }
@@ -47,56 +48,45 @@ inductive SetClaim {
     SetSame(a: BExpr, b: BExpr),
     SetContradiction,
 }
-fn sets_signed(e: BExpr, holds: Bool) -> BExpr {
-    choose(holds, e, BNot(e))
-}
-fn sets_quote_goal(g: SetClaim) -> BExpr {
+
+fn sets_signed(e: BExpr, holds: Bool) → BExpr { choose(holds, e, BNot(e)) }
+
+fn sets_quote_goal(g: SetClaim) → BExpr {
     match g {
         SetLiteral(e, b) => sets_signed(e, b),
         SetImplication(a, b, h) => BOr(BNot(a), sets_signed(b, h)),
         SetSame(a, b) => BSame(a, b),
-        SetContradiction => BLit(False),
+        SetContradiction => BLit(false),
     }
 }
-fn sets_quote_facts(fs: List<SetClaim>) -> BExpr {
+
+fn sets_quote_facts(fs: List<SetClaim>) → BExpr {
     match fs {
-        Nil => BLit(True),
+        Nil => BLit(true),
         Cons(f, t) with (ih) => BAnd(sets_quote_goal(f), ih),
     }
 }
-fn sets_obligation(fs: List<SetClaim>, g: SetClaim) -> BExpr {
-    BOr(BNot(sets_quote_facts(fs)), sets_quote_goal(g))
-}
-fn sets_check(n: Nat, v: Nat -> Bool, fs: List<SetClaim>, g: SetClaim) -> Bool {
-    bool_check(n, v, sets_obligation(fs, g), BLit(True))
-}
-theorem sets_mp(a, b: Bool, h: a == True, step: either(neg(a), b) == True): b == True {
-    trans(b, either(neg(a), b), True, sym(either(neg(a), b), b,
-        cong(|z: Bool| either(neg(z), b), a, True, h)), step)
-}
-theorem sets_prove(n: Nat, v: Nat -> Bool, fs: List<SetClaim>, g: SetClaim,
-    facts: eval(sets_quote_facts(fs), v) == True, ok: sets_check(n, v, fs, g) == True):
-    eval(sets_quote_goal(g), v) == True {
-    sets_mp(eval(sets_quote_facts(fs), v), eval(sets_quote_goal(g), v), facts,
-        bool_check_sound(n, v, sets_obligation(fs, g), BLit(True), ok))
-}
-theorem sets_unsigned(e: BExpr, v: Nat -> Bool, b: Bool): eval(sets_signed(e, b), v) == True -> eval(e, v) == b {
+
+fn sets_obligation(fs: List<SetClaim>, g: SetClaim) → BExpr { BOr(BNot(sets_quote_facts(fs)), sets_quote_goal(g)) }
+
+fn sets_check(n: Nat, v: Nat → Bool, fs: List<SetClaim>, g: SetClaim) → Bool { bool_check(n, v, sets_obligation(fs, g), BLit(true)) }
+
+theorem sets_mp(a, b: Bool, h: a == true, step: either(neg(a), b) == true): b == true { trans(b, either(neg(a), b), true, sym(either(neg(a), b), b, cong(|z: Bool| either(neg(z), b), a, true, h)), step) }
+
+theorem sets_prove(n: Nat, v: Nat → Bool, fs: List<SetClaim>, g: SetClaim, facts: eval(sets_quote_facts(fs), v) == true, ok: sets_check(n, v, fs, g) == true): eval(sets_quote_goal(g), v) == true { sets_mp(eval(sets_quote_facts(fs), v), eval(sets_quote_goal(g), v), facts, bool_check_sound(n, v, sets_obligation(fs, g), BLit(true), ok)) }
+
+theorem sets_unsigned(e: BExpr, v: Nat → Bool, b: Bool): eval(sets_signed(e, b), v) == true → eval(e, v) == b {
     let a := eval(e, v);
     match b {
-        True => |h: a == True| h,
-        False => |h: neg(a) == True| sym(False, a, equal_sound(False, a, h)),
+        true => |h: a == true| h,
+        false => |h: neg(a) == true| sym(false, a, equal_sound(false, a, h)),
     }
 }
-theorem sets_prove_at<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A,
-    atom: S -> BExpr, v: Nat -> Bool, agrees: (s: S) -> d.has(s, x) == eval(atom(s), v),
-    e: SetExpr<S>, b: Bool, n: Nat, fs: List<SetClaim>, facts: eval(sets_quote_facts(fs), v) == True,
-    ok: sets_check(n, v, fs, SetLiteral(sets_quote(atom, e), b)) == True):
-    d.has(set_denote(d, env, e), x) == b {
+
+theorem sets_prove_at<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, atom: S → BExpr, v: Nat → Bool, agrees: (s: S) → d.has(s, x) == eval(atom(s), v), e: SetExpr<S>, b: Bool, n: Nat, fs: List<SetClaim>, facts: eval(sets_quote_facts(fs), v) == true, ok: sets_check(n, v, fs, SetLiteral(sets_quote(atom, e), b)) == true): d.has(set_denote(d, env, e), x) == b {
     let q := sets_quote(atom, e);
     let verdict := sets_prove(n, v, fs, SetLiteral(q, b), facts, ok);
-    trans(d.has(set_denote(d, env, e), x), set_eval(d, x, e), b,
-        set_expr_agrees(d, env, x, e), trans(set_eval(d, x, e), eval(q, v), b,
-            sets_quote_agrees(d, x, atom, v, agrees, e), sets_unsigned(q, v, b, verdict)))
+    trans(d.has(set_denote(d, env, e), x), set_eval(d, x, e), b, set_expr_agrees(d, env, x, e), trans(set_eval(d, x, e), eval(q, v), b, sets_quote_agrees(d, x, atom, v, agrees, e), sets_unsigned(q, v, b, verdict)))
 }
 
 // K1's snapshot interface does not run the old live lookup and Synth
@@ -110,6 +100,7 @@ inductive SetOpKind {
     SetsFilter,
     SetsOpaque,
 }
+
 inductive SetWant {
     WMem(s: Nat, holds: Bool),
     WIs(y: Nat, holds: Bool),
@@ -117,45 +108,70 @@ inductive SetWant {
     WImp(a: Nat, b: Nat, holds: Bool),
     WFalse,
 }
+
 struct SetHeads {
     x: Nat,
-    op: SHead -> SetOpKind,
+    op: SHead → SetOpKind,
     shape: NatMap<SetWant>,
 }
 
 // Intern (kind, node) jointly. Even if the same node occurs in two roles,
 // membership, equality to x, and predicate application are independent.
-inductive SetRole { MembershipLeaf, ElementLeaf, PredicateLeaf }
-struct SetLeaf { role: SetRole, node_id: Nat, handle: Nat }
-fn sets_role_id(k: SetRole) -> Nat {
-    match k { MembershipLeaf => 0, ElementLeaf => 1, PredicateLeaf => 2 }
+inductive SetRole {
+    MembershipLeaf,
+    ElementLeaf,
+    PredicateLeaf
 }
-fn sets_find(ls: List<SetLeaf>, k: SetRole, i: Nat) -> Option<Nat> {
+
+struct SetLeaf {
+    role: SetRole,
+    node_id: Nat,
+    handle: Nat
+}
+
+fn sets_role_id(k: SetRole) → Nat {
+    match k {
+        MembershipLeaf => 0,
+        ElementLeaf => 1,
+        PredicateLeaf => 2
+    }
+}
+
+fn sets_find(ls: List<SetLeaf>, k: SetRole, i: Nat) → Option<Nat> {
     match ls {
         Nil => None,
         Cons(l, t) with (ih) => match both(same(sets_role_id(l.role), sets_role_id(k)), same(i, l.node_id)) {
-            True => Some(0),
-            False => match ih { None => None, Some(j) => Some(Succ(j)) },
+            true => Some(0),
+            false => match ih {
+                None => None,
+                Some(j) => Some(Succ(j))
+            },
         },
     }
 }
-struct SetRead { leaves: List<SetLeaf>, e: BExpr }
-fn sets_atom(s: SnapInfo, ls: List<SetLeaf>, k: SetRole, i: Nat) -> SetRead {
+
+struct SetRead {
+    leaves: List<SetLeaf>,
+    e: BExpr
+}
+
+fn sets_atom(s: SnapInfo, ls: List<SetLeaf>, k: SetRole, i: Nat) → SetRead {
     match sets_find(ls, k, i) {
         Some(j) => MkSetRead(ls, BAtom(j)),
         None => MkSetRead(append(ls, [MkSetLeaf(k, i, handle_of(s, i))]), BAtom(len(ls))),
     }
 }
-fn sets_element(s: SnapInfo, ls: List<SetLeaf>, x, y: Nat) -> SetRead {
+
+fn sets_element(s: SnapInfo, ls: List<SetLeaf>, x, y: Nat) → SetRead {
     match same(x, y) {
-        True => MkSetRead(ls, BLit(True)),
-        False => sets_atom(s, ls, ElementLeaf, y),
+        true => MkSetRead(ls, BLit(true)),
+        false => sets_atom(s, ls, ElementLeaf, y),
     }
 }
-fn sets_read_kind(s: SnapInfo, h: SetHeads, k: SetOpKind, i, a, b: Nat, ls: List<SetLeaf>,
-    read: Nat -> List<SetLeaf> -> SetRead) -> SetRead {
+
+fn sets_read_kind(s: SnapInfo, h: SetHeads, k: SetOpKind, i, a, b: Nat, ls: List<SetLeaf>, read: Nat → List<SetLeaf> → SetRead) → SetRead {
     match k {
-        SetsEmpty => MkSetRead(ls, BLit(False)),
+        SetsEmpty => MkSetRead(ls, BLit(false)),
         SetsOpaque => sets_atom(s, ls, MembershipLeaf, i),
         SetsBin(c) => {
             let l := read(a, ls);
@@ -174,7 +190,8 @@ fn sets_read_kind(s: SnapInfo, h: SetHeads, k: SetOpKind, i, a, b: Nat, ls: List
         },
     }
 }
-fn sets_read(s: SnapInfo, h: SetHeads, fuel, i: Nat, ls: List<SetLeaf>) -> SetRead {
+
+fn sets_read(s: SnapInfo, h: SetHeads, fuel, i: Nat, ls: List<SetLeaf>) → SetRead {
     match fuel generalizing (i, ls) {
         Zero => sets_atom(s, ls, MembershipLeaf, i),
         Succ(f) with (ih) => {
@@ -182,7 +199,7 @@ fn sets_read(s: SnapInfo, h: SetHeads, fuel, i: Nat, ls: List<SetLeaf>) -> SetRe
             match two_args(args_of(s, i)) {
                 Some(ab) => sets_read_kind(s, h, k, i, ab.fst, ab.snd, ls, ih),
                 None => match k {
-                    SetsEmpty => MkSetRead(ls, BLit(False)),
+                    SetsEmpty => MkSetRead(ls, BLit(false)),
                     SetsBin(_) => sets_atom(s, ls, MembershipLeaf, i),
                     SetsOpaque => sets_atom(s, ls, MembershipLeaf, i),
                     SetsInsert => sets_atom(s, ls, MembershipLeaf, i),
@@ -192,8 +209,13 @@ fn sets_read(s: SnapInfo, h: SetHeads, fuel, i: Nat, ls: List<SetLeaf>) -> SetRe
         },
     }
 }
-struct SetShaped { leaves: List<SetLeaf>, claim: SetClaim }
-fn sets_read_want(s: SnapInfo, h: SetHeads, ls: List<SetLeaf>, w: SetWant) -> SetShaped {
+
+struct SetShaped {
+    leaves: List<SetLeaf>,
+    claim: SetClaim
+}
+
+fn sets_read_want(s: SnapInfo, h: SetHeads, ls: List<SetLeaf>, w: SetWant) → SetShaped {
     let read := sets_read(s, h, len(s.nodes));
     match w {
         WFalse => MkSetShaped(ls, SetContradiction),
@@ -217,8 +239,13 @@ fn sets_read_want(s: SnapInfo, h: SetHeads, ls: List<SetLeaf>, w: SetWant) -> Se
         },
     }
 }
-struct SetFacts { leaves: List<SetLeaf>, facts: List<SetClaim> }
-fn sets_facts(s: SnapInfo, h: SetHeads, types: List<Nat>) -> SetFacts {
+
+struct SetFacts {
+    leaves: List<SetLeaf>,
+    facts: List<SetClaim>
+}
+
+fn sets_facts(s: SnapInfo, h: SetHeads, types: List<Nat>) → SetFacts {
     match types {
         Nil => MkSetFacts(Nil, Nil),
         Cons(i, t) with (ih) => match h.shape(i) {
@@ -230,16 +257,21 @@ fn sets_facts(s: SnapInfo, h: SetHeads, types: List<Nat>) -> SetFacts {
         },
     }
 }
-struct SetNote { leaf: SetLeaf, value: Bool }
-fn sets_notes(ls: List<SetLeaf>, i: Nat, v: Nat -> Bool) -> List<SetNote> {
+
+struct SetNote {
+    leaf: SetLeaf,
+    value: Bool
+}
+
+fn sets_notes(ls: List<SetLeaf>, i: Nat, v: Nat → Bool) → List<SetNote> {
     match ls generalizing (i) {
         Nil => Nil,
         Cons(l, t) with (ih) => Cons(MkSetNote(l, v(i)), ih(Succ(i))),
     }
 }
-fn sets_counter(n: Nat, fs: List<SetClaim>, g: SetClaim) -> Option<Nat -> Bool> {
-    refute(n, bool_env(Nil), sets_obligation(fs, g), BLit(True))
-}
+
+fn sets_counter(n: Nat, fs: List<SetClaim>, g: SetClaim) → Option<Nat → Bool> { refute(n, bool_env(Nil), sets_obligation(fs, g), BLit(true)) }
+
 // A proposal carries the inputs to sets_prove. Only the checked theorem
 // discharges the goal, with proofs of the facts and the table verdict.
 inductive SetResult {
@@ -248,7 +280,8 @@ inductive SetResult {
     SetAtomLimit,
     SetUnsupported,
 }
-fn sets(s: SnapInfo, h: SetHeads) -> SetResult {
+
+fn sets(s: SnapInfo, h: SetHeads) → SetResult {
     match h.shape(s.target) {
         None => SetUnsupported,
         Some(w) => {
@@ -256,8 +289,8 @@ fn sets(s: SnapInfo, h: SetHeads) -> SetResult {
             let r := sets_read_want(s, h, fs.leaves, w);
             let n := len(r.leaves);
             match leb(n, bool_taut_atoms()) {
-                False => SetAtomLimit,
-                True => match sets_counter(n, fs.facts, r.claim) {
+                false => SetAtomLimit,
+                true => match sets_counter(n, fs.facts, r.claim) {
                     Some(v) => SetCounterexample(sets_notes(r.leaves, 0, v)),
                     None => SetProposal(r.leaves, fs.facts, r.claim),
                 },
@@ -267,35 +300,34 @@ fn sets(s: SnapInfo, h: SetHeads) -> SetResult {
 }
 
 // A hypothesis x in a and a disjointness premise force x outside b.
-theorem sets_apart(a, b: Bool, ha: a == True, hd: either(neg(a), neg(b)) == True):
-    b == False {
+theorem sets_apart(a, b: Bool, ha: a == true, hd: either(neg(a), neg(b)) == true): b == false {
     let v := bool_env([a, b]);
-    let fs := [SetLiteral(BAtom(0), True), SetImplication(BAtom(0), BAtom(1), False)];
-    let right := cong(|z: Bool| both(z, True), either(neg(a), neg(b)), True, hd);
-    let facts := cong_binary(both, a, both(either(neg(a), neg(b)), True), True, True, ha, right);
-    let step := sets_prove(2, v, fs, SetLiteral(BAtom(1), False), facts, Refl());
-    sets_unsigned(BAtom(1), v, False, step)
+    let fs := [SetLiteral(BAtom(0), true), SetImplication(BAtom(0), BAtom(1), false)];
+    let right := cong(|z: Bool| both(z, true), either(neg(a), neg(b)), true, hd);
+    let facts := cong_binary(both, a, both(either(neg(a), neg(b)), true), true, true, ha, right);
+    let step := sets_prove(2, v, fs, SetLiteral(BAtom(1), false), facts, Refl());
+    sets_unsigned(BAtom(1), v, false, step)
 }
 
 // Read a membership fact and a union goal from the same snapshot. Swapping
 // the target to the other summand alone gives a concrete counterexample.
-fn sets_sample(target: Nat) -> SetResult {
-    let nodes := [MkSNode(SLocal(0), Nil, 10), MkSNode(SLocal(1), Nil, 11),
-        MkSNode(SGlobal(2), [0, 1], 12)];
+fn sets_sample(target: Nat) → SetResult {
+    let nodes := [MkSNode(SLocal(0), Nil, 10), MkSNode(SLocal(1), Nil, 11), MkSNode(SGlobal(2), [0, 1], 12)];
     let snap := MkSnapInfo(nodes, [MkLocalInfo(7, 0)], target);
-    let h := MkSetHeads(3, |head: SHead| choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque),
-        |i: Nat| Some(WMem(i, True)));
+    let h := MkSetHeads(3, |head: SHead| choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), |i: Nat| Some(WMem(i, true)));
     sets(snap, h)
 }
-fn sets_accepted(r: SetResult) -> Bool {
+
+fn sets_accepted(r: SetResult) → Bool {
     match r {
-        SetProposal(_, _, _) => True,
-        SetCounterexample(_) => False,
-        SetAtomLimit => False,
-        SetUnsupported => False,
+        SetProposal(_, _, _) => true,
+        SetCounterexample(_) => false,
+        SetAtomLimit => false,
+        SetUnsupported => false,
     }
 }
-fn sets_witness(r: SetResult) -> List<SetNote> {
+
+fn sets_witness(r: SetResult) → List<SetNote> {
     match r {
         SetProposal(_, _, _) => Nil,
         SetCounterexample(ns) => ns,
@@ -303,6 +335,7 @@ fn sets_witness(r: SetResult) -> List<SetNote> {
         SetUnsupported => Nil,
     }
 }
-theorem sets_union_sample(): sets_accepted(sets_sample(2)) == True = Refl();
-theorem sets_counter_sample(): sets_witness(sets_sample(1)) ==
-    [MkSetNote(MkSetLeaf(MembershipLeaf, 0, 10), True), MkSetNote(MkSetLeaf(MembershipLeaf, 1, 11), False)] = Refl();
+
+theorem sets_union_sample(): sets_accepted(sets_sample(2)) == true = Refl();
+
+theorem sets_counter_sample(): sets_witness(sets_sample(1)) == [MkSetNote(MkSetLeaf(MembershipLeaf, 0, 10), true), MkSetNote(MkSetLeaf(MembershipLeaf, 1, 11), false)] = Refl();

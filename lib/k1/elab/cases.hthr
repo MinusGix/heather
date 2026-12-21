@@ -1,12 +1,14 @@
 import self::struct_cases;
 
-fn lower_minors(env: ElabEnv, s: LocalScope, gens: List<List<Nat>>, go: TermStep,
-    count, i: Nat, arms: STerm, f, ty: Expr) -> Option<Expr> {
+fn lower_minors(env: ElabEnv, s: LocalScope, gens: List<List<Nat>>, go: TermStep, count, i: Nat, arms: STerm, f, ty: Expr) → Option<Expr> {
     match count generalizing (i, arms, f, ty) {
-        Zero => match cases_done(arms) { True => Some(f), False => None },
+        Zero => match cases_done(arms) {
+            true => Some(f),
+            false => None
+        },
         Succ(_) with (next) => match ty {
             Pi(t, rest) => match rule_of(env.globals, i) {
-                Constructor(_, k, _) => match take_case(arms, constructor_name(env, i), k, minor_size(t), False) {
+                Constructor(_, k, _) => match take_case(arms, constructor_name(env, i), k, minor_size(t), false) {
                     None => None,
                     Some(a) => match case_body(s, append(a.names, gens), t, a.body, go) {
                         None => None,
@@ -20,8 +22,7 @@ fn lower_minors(env: ElabEnv, s: LocalScope, gens: List<List<Nat>>, go: TermStep
     }
 }
 
-fn family_cases(env: ElabEnv, s: LocalScope, major, motive, target: Expr, arms: STerm,
-    gens: List<List<Nat>>, go: TermStep, first: Nat, params: Ctx) -> Option<Expr> {
+fn family_cases(env: ElabEnv, s: LocalScope, major, motive, target: Expr, arms: STerm, gens: List<List<Nat>>, go: TermStep, first: Nat, params: Ctx) → Option<Expr> {
     match rule_of(env.globals, first) {
         Constructor(rec, _, _) => match term_type(env, s, target) {
             Some(ESort(l)) => {
@@ -31,8 +32,7 @@ fn family_cases(env: ElabEnv, s: LocalScope, major, motive, target: Expr, arms: 
                     Err(_) => None,
                     Ok(sig) => match apply_prefix(sig, prefix) {
                         None => None,
-                        Some(t) => Option_map(lower_minors(env, s, gens, go, subtract(rec, first),
-                            first, arms, apply_terms(Const(rec, levels), prefix), t), |f: Expr| App(f, major)),
+                        Some(t) => Option_map(lower_minors(env, s, gens, go, subtract(rec, first), first, arms, apply_terms(Const(rec, levels), prefix), t), |f: Expr| App(f, major)),
                     },
                 }
             },
@@ -42,8 +42,7 @@ fn family_cases(env: ElabEnv, s: LocalScope, major, motive, target: Expr, arms: 
     }
 }
 
-fn lower_cases(env: ElabEnv, s: LocalScope, x, arms: STerm, g: CaseGoal,
-    gens: List<List<Nat>>, go: TermStep) -> Option<Expr> {
+fn lower_cases(env: ElabEnv, s: LocalScope, x, arms: STerm, g: CaseGoal, gens: List<List<Nat>>, go: TermStep) → Option<Expr> {
     match go(s, x, None) {
         None => None,
         Some(e) => match term_type(env, s, e) {
@@ -65,7 +64,8 @@ fn lower_cases(env: ElabEnv, s: LocalScope, x, arms: STerm, g: CaseGoal,
         },
     }
 }
-fn elab_match(env: ElabEnv, s: LocalScope, x, arms: STerm, goal: Option<Expr>, go: TermStep) -> Option<Expr> {
+
+fn elab_match(env: ElabEnv, s: LocalScope, x, arms: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
     match goal {
         None => None,
         Some(t) => match x {
@@ -82,9 +82,7 @@ fn elab_match(env: ElabEnv, s: LocalScope, x, arms: STerm, goal: Option<Expr>, g
 }
 
 // Under an intervening binder only the chosen endpoint is rebound.
-theorem motive_binder(): abstract_local(Pi(ENat, EId(ENat, Var(2), Var(1))), Var(1)) ==
-    Pi(ENat, EId(ENat, Var(1), Var(2))) { Refl() }
+theorem motive_binder(): abstract_local(Pi(ENat, EId(ENat, Var(2), Var(1))), Var(1)) == Pi(ENat, EId(ENat, Var(1), Var(2))) { Refl() }
 
 // Generalized arguments are reapplied in telescope order.
-theorem specialize_two(f, x, y: Expr): specialize_goal(
-    MkCaseGoal(ENat, CBind(x, CBind(y, Closed))), f) == App(App(f, x), y) { Refl() }
+theorem specialize_two(f, x, y: Expr): specialize_goal(MkCaseGoal(ENat, CBind(x, CBind(y, Closed))), f) == App(App(f, x), y) { Refl() }
