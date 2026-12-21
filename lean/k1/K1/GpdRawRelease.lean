@@ -2385,6 +2385,11 @@ inductive ReturnSite : Expr → Expr → Prop where
 inductive Selected : Expr → Expr → Prop where
   | independent : ReturnSite p T → LoopTrace i T → LoopMap i T V →
       HasType bare loops.raw q V → Selected p q
+  | replay : HasType bare loops.raw (.Lam C b) (.Pi A B) →
+      HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
+      Rebuild.BetaReplay C z b q S → Selected (.App (.Lam C b) a) q
+  | tail : loops.raw = A :: G → HasType bare G (.Lam C b) (.Pi A B) →
+      Rebuild.TailReplay C G b q S → Selected (fresh (.Lam C b)) q
   | expansion : HasType bare loops.raw (.Lam C b) (.Pi A B) →
       HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
       Rebuild.Expansion U z b q S → Selected (.App (.Lam C b) a) q
@@ -2550,6 +2555,8 @@ structure UniformLoss (f : Expr) (i : Probe) (C b A B E : Expr) : Prop where
   direct : MissingFiber f i E
   rebuild : ∀ z q S, HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
     Room f i q → ¬ Rebuild A z b q S
+  replay : ∀ z q S, HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
+    Room f i q → ¬ Rebuild.BetaReplay C z b q S
   expand : ∀ z U q S, HasType bare loops.raw z A → FocusTest i (B.subst [z]) →
     (U = A ∨ (HasType bare loops.raw z U ∧
       HasType bare (C :: loops.raw) (.Var 0) (U.shift 1 0))) →
@@ -2606,6 +2613,140 @@ theorem UniformLoss.noFitExpansion {f i C b A B E a z} (h : UniformLoss f i C b 
   rw [build.subst] at d s
   have bound := h.expansionBound r zt t build (by simp only [natDepth]; omega)
   simp only [Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec] at bound
+  omega
+
+/-- Number of uses of the eliminated variable, including annotations
+and the bodies of nested binders. -/
+def usesAt (d : Nat) : Expr → Nat
+  | .Var k => if k = d then 1 else 0
+  | .Pi a b | .Lam a b | .Sigma a b => usesAt d a + usesAt (d+1) b
+  | .App a b | .ElimEmpty a b | .ElimSEmpty a b | .Refl a b | .SRefl a b
+  | .MkSquash a b => usesAt d a + usesAt d b
+  | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c =>
+    usesAt d a + usesAt d b + usesAt d c
+  | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => usesAt d a
+  | .ElimNat m b s p => usesAt d m + usesAt d b + usesAt d s + usesAt d p
+  | _ => 0
+
+/-- A uniform upper bound on the extra size at one use, accounting
+for de Bruijn shifts under binders. -/
+def LiftCost (z : Expr) (k : Nat) :=
+  ∀ d, sizeOf (z.shift d 0) ≤ sizeOf (Expr.Var d) + k
+
+theorem LiftCost.var (i : Nat) : LiftCost (.Var i) i := by
+  intro d
+  simp [Expr.shift,Expr.mapVars,Nat.add_comm,Nat.add_left_comm,Nat.add_assoc]
+
+theorem LiftCost.closed {z : Expr} (h : z.looseBvars ≤ 0) : LiftCost z (sizeOf z - 1) := by
+  intro d
+  rw [Expr.shift_closed _ _ _ h]
+  simp
+  omega
+
+theorem LiftCost.size {z k} (h : LiftCost z k) (b : Expr) (d : Nat) :
+    sizeOf (b.subst [z] d) ≤ sizeOf b + usesAt d b * k := by
+  unfold Expr.subst Expr.replace
+  induction b generalizing d <;> simp [Expr.mapVars,usesAt,Nat.add_mul] at *
+  case Var i =>
+    split
+    · simp
+    split
+    · have e : i = d := by omega
+      subst i
+      simpa using h d
+    · simp; omega
+  all_goals
+    first
+    | (rename_i x y; have u := x d; have v := y (d+1); omega)
+    | (rename_i x y; have u := x d; have v := y d; omega)
+    | (rename_i x y w; have u := x d; have v := y d; have t := w d; omega)
+    | (rename_i x y w l; have u := x d; have v := y d; have t := w d; have r := l d; omega)
+    | (rename_i x; have u := x d; omega)
+
+theorem natDepth_shift (z : Expr) (n d : Nat) : natDepth (z.shift n d) = natDepth z := by
+  unfold Expr.shift
+  induction z generalizing d <;> simp [Expr.mapVars,natDepth, *]
+  split <;> rfl
+
+theorem natDepth_subst (b z : Expr) (d : Nat) :
+    natDepth (b.subst [z] d) ≤ natDepth b + natDepth z := by
+  unfold Expr.subst Expr.replace
+  induction b generalizing d <;> simp [Expr.mapVars,natDepth] at *
+  case Var =>
+    split
+    · simp [natDepth]
+    split <;> simp [natDepth,natDepth_shift]
+  all_goals
+    first
+    | (rename_i x y; have u := x d; have v := y (d+1); omega)
+    | (rename_i x y; have u := x d; have v := y d; omega)
+    | (rename_i x y w; have u := x d; have v := y d; have t := w d; omega)
+    | (rename_i x y w l; have u := x d; have v := y d; have t := w d; have r := l d; omega)
+    | apply_assumption
+
+/-- Even a replacement unrelated to the substituted body must exhaust
+the budget if its type can be compared throughout the spine. -/
+theorem UniformLoss.replayBound {f i C b A B E a z q S} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (p : Rebuild.BetaReplay C z b q S)
+    (depth : natDepth q ≤ natDepth (.App (.Lam C b) a)) :
+    sizeOf (.App (.Lam C b) a : Expr) ≤ sizeOf q :=
+  Nat.le_of_not_gt fun lt => h.replay _ _ _ zt t (r.sub depth lt) p
+
+theorem LiftCost.bound {z k} (h : LiftCost z k) {a b C : Expr}
+    (l : sizeOf (.App (.Lam C b) a : Expr) ≤ sizeOf (b.subst [z])) :
+    sizeOf C + sizeOf a + 2 ≤ usesAt 0 b * k := by
+  have s := h.size b 0
+  simp only [Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec] at l
+  omega
+
+/-- The same count applies when the candidate is cheaper than literal
+substitution, including after contracting duplicated arguments. -/
+theorem UniformLoss.replayUses {f i C b A B E a z q S k} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (p : Rebuild.BetaReplay C z b q S)
+    (cost : LiftCost z k) (depth : natDepth q ≤ natDepth (.App (.Lam C b) a))
+    (s : sizeOf q ≤ sizeOf (b.subst [z])) :
+    sizeOf C + sizeOf a + 2 ≤ usesAt 0 b * k :=
+  cost.bound (Nat.le_trans (h.replayBound r zt t p depth) s)
+
+/-- For arbitrary bodies a cheap literal substitution must lose typing
+at every type reached from the direct or demanded fiber. -/
+theorem UniformLoss.typingLoss {f i C b A B E a z k} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : LoopTrace i (B.subst [z])) (cost : LiftCost z k)
+    (d : natDepth b + natDepth z ≤ natDepth (.App (.Lam C b) a))
+    (s : usesAt 0 b * k < sizeOf C + sizeOf a + 2)
+    {V} (map : LoopMap i (E.subst [z]) V ∨ LoopMap i (B.subst [z]) V) :
+    ¬ HasType bare loops.raw (b.subst [z]) V := by
+  have room := r.sub (Nat.le_trans (natDepth_subst b z 0) d)
+    (Nat.lt_of_not_ge fun l => Nat.not_le_of_gt s (cost.bound l))
+  rcases map with l|l
+  · exact h.direct z ((h.uniform z i (Joins.same.related zt)).1.mp t) _ _ room l
+  · exact h.demanded z t _ _ room l
+
+theorem UniformLoss.uses {f i C b A B E a z q S k} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (build : Rebuild.Expansion A z b q S)
+    (cost : LiftCost z k) (d : natDepth b + natDepth z ≤ natDepth (.App (.Lam C b) a)) :
+    sizeOf C + sizeOf a + 2 ≤ usesAt 0 b * k := by
+  apply cost.bound
+  have le := Nat.le_trans (natDepth_subst b z 0) d
+  rw [build.subst] at le ⊢
+  exact h.expansionBound r zt t build le
+
+/-- A single use cannot pay for the erased lambda and application when
+the replacement is closed, has no Nat eliminator and fits the argument. -/
+theorem UniformLoss.duplicate {f i C b A B E a z q S} (h : UniformLoss f i C b A B E)
+    (r : Within f i (.App (.Lam C b) a)) (zt : HasType bare loops.raw z A)
+    (t : FocusTest i (B.subst [z])) (build : Rebuild.Expansion A z b q S)
+    (closed : z.looseBvars ≤ 0) (d : natDepth z = 0) (s : sizeOf z ≤ sizeOf a) :
+    2 ≤ usesAt 0 b := by
+  have l := h.uses r zt t build (LiftCost.closed closed) (by simp only [natDepth,d]; omega)
+  apply Nat.le_of_not_gt
+  intro lt
+  have le := Nat.mul_le_mul_right (sizeOf z - 1) (show usesAt 0 b ≤ 1 by omega)
+  rw [Nat.one_mul] at le
   omega
 
 /-- Count uses of the parameter in an application/projection tree.
@@ -2859,6 +3000,7 @@ inductive ForcingGap (f : Expr) : Prop where
       Projected f i (K1.fresh (.Lam C b)) → loops.raw = A :: G →
       HasType bare G (.Lam C b) (.Pi A B) → FocusTest i B →
       Direct bare (C :: G) b E → FocusTest i E → TailIdentity C → TailForm C → C ≠ A → (∀ k, b ≠ .Var k) →
+      (∀ q S, Room f i q → ¬ Rebuild.TailReplay C G b q S) →
       FailedReturn f i b E B → Missing f i B → Missing f i E → ForcingGap f
   | beta : Within f i (.App (.Lam C b) a) →
       Projected f i (.App (.Lam C b) a) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
@@ -2946,7 +3088,7 @@ private theorem freshReturn {f i p A G B q} (small : MinimalTest f) (clear : ¬ 
     apply clear
     have tail := freshAnnotation ctx ft d
     refine .annotation r (projectedAt small clear r (.fresh ctx ft) d (ctx.symm ▸ Direct.freshApp ft))
-      ctx ft d u t tail (freshForm ctx ft tail) ?_ ?_ ?_
+      ctx ft d u t tail (freshForm ctx ft tail) ?_ ?_ ?_ ?_
       (missingAt small clear r (.fresh ctx ft) d.trace)
       (missingAt small clear r (.annotation ctx u) t.trace)
     · rintro rfl
@@ -2960,6 +3102,8 @@ private theorem freshReturn {f i p A G B q} (small : MinimalTest f) (clear : ¬ 
         | var h =>
           have eq : A :: G = loops.raw := ctx.symm
           exact back (eq ▸ HasType.direct (.var (G := A :: G) (i := k+1) h)) t
+    · intro q S room replay
+      exact returnGap small clear r (.tail ctx ft replay) room replay.typed (replay.tail ctx ft d)
     · intro q V j room rel h
       exact returnGap small clear r (.bodyJoin j) room h
         (rel.elim (fun l => l.focus t h) (fun l => l.focus d h))
@@ -3018,10 +3162,13 @@ private theorem betaReturn {f i C b a A B} (small : MinimalTest f) (clear : ¬ F
       (m.elim (fun l => l.focus te h) (fun l => l.focus tz h))
 
   · refine ⟨u,uniform,(fun _ => missingAt small clear r (.app ft)),
-      (fun _ => missingAt small clear r (.body u)),?_,?_⟩
+      (fun _ => missingAt small clear r (.body u)),?_,?_,?_⟩
     · intro z q S zt tz room build
       exact returnGap small clear r (.alternate ft zt tz build) room (build.typed zt)
         (build.focus ft zt tz)
+    · intro z q S zt tz room replay
+      exact returnGap small clear r (.replay ft zt tz replay) room replay.typed
+        (replay.beta ft zt tz)
     · intro z U q S zt tz start room build
       have sel := Selected.expansion (a := a) ft zt tz build
       rcases start with rfl|⟨ut,vt⟩

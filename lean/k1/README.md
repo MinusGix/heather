@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,091 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,115 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -122,23 +122,34 @@ KJ rules out failed returns below any application frame and separates
 the source and target classes of a failed J test even for nonquiet
 targets. KK classifies failed J tests at identity point types and
 checks the cost of a rebuilt beta spine after all applications and
-projections. Reconstruction can still stop at a frontier.
+projections. KO permits typed replacements through J and ordinary
+applications, including for mismatched annotations, and counts uses
+through all binders. Reconstruction can still stop at a frontier.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,091 public theorems are checked without admitted proofs or project axioms.
+All 1,115 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 975 | 235 | 13 | 134 | 89 | 431 | 19 |
+| `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
+| `propext`, `Quot.sound` | 997 | 235 | 13 | 134 | 89 | 453 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,091 | 296 | 26 | 135 | 90 | 436 | 23 |
+| Total | 1,115 | 296 | 26 | 135 | 90 | 460 | 23 |
 
-The KK audit adds 17 public GpdRaw theorems, each using exactly
+The KO audit adds 24 public GpdRaw theorems. `LiftCost.var` and
+`natDepth_shift` use only `propext`. The other 22 use exactly `propext`
+and `Quot.sound`. The clean Lean 4.19.0 build emitted zero warnings and
+zero errors. All 11,166 declarations in 43 modules passed the `sorryAx`
+check. The kernel-safe audit found zero unexpected or project axioms.
+None of the 1,004 public theorems or 7,872 declarations in the 36 Gpd*,
+Raw* and Nominal modules depends on `Classical.choice`. Only Sets and
+Model use choice.
+
+The 1,091-theorem KK audit added 17 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 11,054 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
@@ -3398,15 +3409,57 @@ reduces to an identity. There are three remaining directions.
   when z fits the original redex's Nat depth. With z = a and two uses,
   this requires `sizeOf a ≥ sizeOf C + 4`.
 
-**Remaining KK obligations.** The premise of
-`no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` is still
-to rule out `ForcingGap f` under `Obstruction f T` and `Critical f`.
-Application and second projection can lose the sample. J still allows
-the crossings above and unrelated endpoints at other point types.
-Beta may lack a typed expansion or exceed the final budget. The KJ
-fresh-function step, mismatched annotation and reconstruction frontier
-cases remain. Unconditional `no_last_release`, `no_K` and `no_UIP`
-remain open.
+**KO — Replacement terms and beta costs.** Ordinary descent
+now uses `Rebuild.Replay` for beta and for a fresh lambda with a
+mismatched annotation. A replay supplies a typed replacement and proves
+that its type has the same open interpretation as every typing of the
+original body in the specified environment. The replacement term itself
+can be unrelated to the body.
+
+* `Replay.direct` checks a common reduct of the interpreted types for
+  every direct typing. Variables, annotated pairs and Nat eliminators
+  give starting cases. A first projection needs only the pair type
+  comparison. A second projection also requires equal interpreted
+  subjects. For ordinary applications outside the fresh syntax, the
+  function can change and the arguments need only join after
+  interpretation. Only the replacement argument has to check at the
+  replacement domain.
+* `Replay.path` transfers through J when the interpreted motives agree
+  and the interpreted paths join. The identity codes relate the
+  targets. A new branch just has to check at the new base case.
+  This is a reconstruction rule, and leaves KK's failed J tests open.
+* `UniformLoss.replay` excludes every affordable replay at every typed
+  replacement index with a tested fiber. The annotation case excludes
+  every affordable tail replay. Both conclusions are local to those
+  gap constructors. A successful replacement can still lead to the
+  separate reconstruction frontier.
+* `usesAt` counts all occurrences, including under binders and in
+  annotations. If lifting z costs at most k extra units per occurrence
+  and `natDepth b + natDepth z` fits the redex depth, a typed expansion
+  at a tested z requires
+  `sizeOf C + sizeOf a + 2 ≤ usesAt 0 b * k`.
+  This also holds for a replay no larger than the substitution when
+  the replay itself fits the depth bound. For a closed z with no Nat
+  eliminator and `sizeOf z ≤ sizeOf a`, an expansion needs at least
+  two uses. Below the size threshold, `UniformLoss.typingLoss` excludes
+  typing the substitution at any type reached by `LoopMap` from either
+  fiber, for arbitrary body syntax.
+
+**Remaining KO obligations.** Both `no_last_release_of_forcing_gaps`
+and `exclude_of_forcing_gaps` still require
+`∀ f T, Obstruction f T → Critical f → ¬ ForcingGap f`.
+The table groups the seven constructors by obligation.
+
+| Case | What still needs to be ruled out |
+| --- | --- |
+| Application and second projection | Loss of the neutral sample with a distinct index and no affordable typed return from a tested fiber |
+| J | A separated motive with no affordable return, including KK's three identity crossings and unrelated endpoints at other point types |
+| Fresh function step | A step in the shorter context with a failed return and no affordable witness at the demanded type |
+| Mismatched annotation | A nonvariable body with no affordable tail replay or return at either tested type |
+| Beta | Failure to reconstruct within budget, including loss of typing or excessive growth under substitution |
+| Frontier | A blocked binder match or a matched Pi without an affordable domain witness or application at the required probe |
+
+Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
 ### Remaining work on independence
 

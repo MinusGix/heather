@@ -537,7 +537,7 @@ private theorem checkOrigin {m A x y B a b i n R z p j}
             exact (no ab).elim
       · exact (bad.1.noPath q).elim
 
-private def natLoop := push (.Var 0) (push (.Var 1) (push .Nat openLoop))
+def natLoop := push (.Var 0) (push (.Var 1) (push .Nat openLoop))
 private abbrev numTree := leaf numbers
 private abbrev numPath := ident numTree (.Var 1) (.Var 1)
 private theorem unknownSelf : numbers (.Var 1) (.Var 1) := ⟨_,.dark .var,.dark .var⟩
@@ -1738,16 +1738,17 @@ private theorem projections {ρ U V W E}
       rw [← fiber eq xx] at jj
       exact ⟨_,_,i _ xx,_,jj⟩
 
-private theorem application {ρ U V W E x y}
+private theorem applicationRelated {ρ U V W E x y}
     (h : Agree ρ (.Pi U V) (.Pi W E)) (t : HasType bare loops.raw x U)
-    (eqx : inst ρ y = inst natLoop x) : Agree ρ (V.subst [x]) (E.subst [y]) := by
+    (rel : ∀ n D, Decodes n (inst natLoop U) D → D [] (inst natLoop x) (inst natLoop x) →
+      D [] (inst natLoop x) (inst ρ y)) : Agree ρ (V.subst [x]) (E.subst [y]) := by
   obtain ⟨_,_,da,_,db⟩ := h
   change Decodes _ (.Pi (inst natLoop U) (inst natLoop V 1)) _ at da
   change Decodes _ (.Pi (inst ρ W) (inst ρ E 1)) _ at db
   cases da with
   | step h => cases h
   | dark h => cases h
-  | pi u i =>
+  | pi u i e =>
     generalize eq : fnTree _ _ = R at db
     cases db with
     | step h => cases h
@@ -1758,10 +1759,19 @@ private theorem application {ρ U V W E x y}
       obtain ⟨_,z,_,xx⟩ := s natFits
       cases unique u z
       unfold Agree
-      rw [Raw.inst_subst, ← Raw.inst_body, Raw.inst_subst, ← Raw.inst_body, eqx]
-      have jj := j _ xx
-      rw [← fiber eq xx] at jj
+      rw [Raw.inst_subst, ← Raw.inst_body, Raw.inst_subst, ← Raw.inst_body]
+      have xy := rel _ _ u xx
+      have yy := (stable u).leftSelf ((stable u).symm xy)
+      have jj := j _ yy
+      rw [← fiber eq yy, ← e _ _ xy] at jj
       exact ⟨_,_,i _ xx,_,jj⟩
+
+private theorem application {ρ U V W E x y}
+    (h : Agree ρ (.Pi U V) (.Pi W E)) (t : HasType bare loops.raw x U)
+    (eqx : inst ρ y = inst natLoop x) : Agree ρ (V.subst [x]) (E.subst [y]) := by
+  apply applicationRelated h t
+  intro n D _ xx
+  rwa [eqx]
 
 private theorem agree {k C} (r : Rebuild A a b q S) (at' : HasType bare loops.raw a A)
     (fit : Fits k (C :: loops.raw) (push (inst natLoop a) natLoop) (push (inst natLoop a) natLoop))
@@ -4386,23 +4396,24 @@ theorem computedSlotFocus {i m p A x y H v k}
   exact slotTestAt (dom := i) (z := .Var 0) natFits rfl ⟨_,code⟩ j mt ⟨_,_,dr,g⟩
 
 /-- A common reduct suffices for semantic argument replacement. -/
+theorem Joins.move {x y} (j : Joins x y) :
+    ∀ {R : Rel}, Stable R → R x x → R x y := by
+  induction j with
+  | same => intros; assumption
+  | left l _ ih =>
+      intro R st v
+      exact (st.step l).mpr (ih st ((st.right l).mp ((st.step l).mp v)))
+  | right l _ ih =>
+      intro R st v
+      exact (st.right l).mpr (ih st v)
+
 theorem Joins.related {a z A} (h : Joins a z) (t : HasType bare loops.raw a A) :
     LoopRelated A a z := by
   obtain ⟨_,u⟩ := fundamental t 1
   obtain ⟨_,d,_,r⟩ := u natFits
   have s := stable d
   refine ⟨_,_,d,?_⟩
-  have move {x y} (j : Joins x y) :
-      ∀ {R : Rel}, Stable R → R x x → R x y := by
-    induction j with
-    | same => intros; assumption
-    | left l _ ih =>
-      intro R st v
-      exact (st.step l).mpr (ih st ((st.right l).mp ((st.step l).mp v)))
-    | right l _ ih =>
-      intro R st v
-      exact (st.right l).mpr (ih st v)
-  exact move (h.instantiate natLoop) s r
+  exact Joins.move (h.instantiate natLoop) s r
 
 /-- A generic read determines the entire success set of the specialized
 probe, even if the substituted expression creates new redexes. -/
@@ -4852,5 +4863,198 @@ theorem LoopRelated.soundBranch {i m A x y p H v z q} (r : LoopRelated A x z)
   · exact FocusTest.trace (slotTestAt (dom := i) (z := .Var 0) natFits rfl slot.2.2.1
       j mt (transfer slot.2.2.2))
   · exact r.branchRefl pt j mt t refl
+
+namespace Rebuild
+
+/-- Compare a replacement with every typing of the original term in a
+fitted environment. Only their types have to agree. In particular the
+replacement need not compute to the original term. -/
+structure Replay (G : Ctx) (ρ : Env) (b q S : Expr) : Prop where
+  typed : HasType bare loops.raw q S
+  compare : ∀ {k T}, Fits k G ρ ρ → HasType bare G b T → Agree ρ S T
+
+namespace Replay
+
+variable {G : Ctx} {ρ : Env} {U V x y : Expr}
+
+theorem replace (r : Replay G ρ b q S) (h : HasType bare loops.raw x S) :
+    Replay G ρ b x S := ⟨h,r.compare⟩
+
+theorem change (r : Replay G ρ b q S) (c : TypeMatch bare loops.raw S U)
+    (h : HasType bare loops.raw x U) : Replay G ρ b x U := by
+  refine ⟨h,?_⟩
+  intro k T fit t
+  obtain ⟨_,_,d,e⟩ := r.compare fit t
+  obtain ⟨_,w⟩ := matchCode c d
+  exact ⟨_,_,w,e⟩
+
+/-- A common reduct of the interpreted types suffices, even when the
+original term and replacement have different outer constructors. -/
+theorem direct (h : HasType bare loops.raw q S)
+    (same : ∀ T, Direct bare G b T → Joins (inst natLoop S) (inst ρ T)) :
+    Replay G ρ b q S := by
+  refine ⟨h,?_⟩
+  intro k T fit t
+  obtain ⟨_,u,c⟩ := t.invert
+  obtain ⟨_,f⟩ := fundamental h 1
+  obtain ⟨_,d,-⟩ := f natFits
+  apply Agree.right _ fit c
+  refine ⟨_,_,d,?_⟩
+  suffices ∀ {X Y}, Joins X Y → ∀ {n R}, Decodes n X R → ∃ j, Decodes j Y R from
+    this (same _ u) d
+  intro X Y j
+  induction j with
+  | same => exact fun d => ⟨_,d⟩
+  | left s _ ih => exact fun d => ih ((Code.after s).mp d)
+  | right s _ ih =>
+    intro n R d
+    obtain ⟨_,l⟩ := ih d
+    exact ⟨_,.step s l⟩
+
+theorem var {i D} (v : G[i]? = some D) (h : HasType bare loops.raw q S)
+    (j : Joins (inst natLoop S) (inst ρ (D.shift (i+1) 0))) :
+    Replay G ρ (.Var i) q S := by
+  apply direct h
+  intro T t
+  cases t with
+  | var l => rw [v] at l; cases l; exact j
+
+theorem pair {D l r} (h : HasType bare loops.raw q S)
+    (j : Joins (inst natLoop S) (inst ρ D)) : Replay G ρ (.Pair D l r) q S :=
+  direct h (by intro T t; cases t; exact j)
+
+theorem natRec {m l s p} (h : HasType bare loops.raw q S)
+    (j : Joins (inst natLoop S) (inst ρ (.App m p))) :
+    Replay G ρ (.ElimNat m l s p) q S :=
+  direct h (by intro T t; cases t; exact j)
+
+/-- The first projection ignores both the original pair and its fiber. -/
+theorem fst (r : Replay G ρ b q (.Sigma U V)) :
+    Replay G ρ (.Fst b) (.Fst q) U := by
+  refine ⟨.direct (.fst r.typed),?_⟩
+  intro k T fit t
+  obtain ⟨_,u,c⟩ := t.invert
+  cases u with
+  | fst p =>
+    apply Agree.right _ fit c
+    obtain ⟨_,_,da,_,db⟩ := r.compare fit p
+    change Decodes _ (.Sigma (inst natLoop U) (inst natLoop V 1)) _ at da
+    change Decodes _ (.Sigma (inst ρ _) (inst ρ _ 1)) _ at db
+    cases da with
+    | step h => cases h
+    | dark h => cases h
+    | sigma x =>
+      generalize eq : pairTree _ _ = R at db
+      cases db with
+      | step h => cases h
+      | dark h => cases h
+      | sigma y =>
+        cases domain eq
+        exact ⟨_,_,x,_,y⟩
+
+theorem snd (r : Replay G ρ b q (.Sigma U V)) (e : inst ρ b = inst natLoop q) :
+    Replay G ρ (.Snd b) (.Snd q) (V.subst [.Fst q]) := by
+  refine ⟨.direct (.snd r.typed),?_⟩
+  intro k T fit t
+  obtain ⟨_,u,c⟩ := t.invert
+  cases u with
+  | snd p => exact (projections (r.compare fit p) r.typed e).2.right fit c
+
+/-- The function can be replaced freely. The argument may be contracted
+or expanded, with typing required only at its replacement. -/
+theorem app (r : Replay G ρ b q (.Pi U V)) (xt : HasType bare loops.raw x U)
+    (j : Joins (inst natLoop x) (inst ρ y)) (ordinary : ∀ p, Expr.App b y ≠ fresh p) :
+    Replay G ρ (.App b y) (.App q x) (V.subst [x]) := by
+  refine ⟨.direct (.app r.typed xt),?_⟩
+  intro k T fit t
+  obtain ⟨_,u,c⟩ := t.invert
+  cases u with
+  | freshApp => exact (ordinary _ rfl).elim
+  | app p _ =>
+    apply Agree.right _ fit c
+    apply applicationRelated (r.compare fit p) xt
+    intro n D d xx
+    exact j.move (stable d) xx
+
+/-- Replay J through the path typing. Equality of identity codes
+relates the targets even if they are different raw terms. The new
+branch need only check at the new base case. -/
+theorem path {A m m' l c H v} (r : Replay G ρ b q (.Id A x y))
+    (j : JScope loops.raw A x H) (mt : HasType bare H (fresh (fresh m')) (.Sort v))
+    (ct : HasType bare loops.raw c (.App (.App m' x) (.Refl A x)))
+    (em : inst ρ m = inst natLoop m') (pq : Joins (inst natLoop q) (inst ρ b)) :
+    Replay G ρ (.J m l b) (.J m' c q) (.App (.App m' y) q) := by
+  refine ⟨.direct (.j r.typed j mt ct),?_⟩
+  intro k T fit t
+  obtain ⟨_,u,conv⟩ := t.invert
+  cases u with
+  | j p _ _ _ =>
+    rename_i D w z _ _ _ _ _
+    apply Agree.right _ fit conv
+    obtain ⟨n,_,d,_,e⟩ := r.compare fit p
+    change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at d
+    change Decodes _ (.Id (inst ρ D) (inst ρ w) (inst ρ z)) _ at e
+    cases d with
+    | dark h => cases h
+    | step h => cases h
+    | id a xx yy =>
+      generalize eq : ident _ _ _ = R at e
+      cases e with
+      | dark h => cases h
+      | step h => cases h
+      | id _ _ _ =>
+        have st := stable a
+        have yz := st.symm (identEndpoints eq.symm xx yy).2
+        obtain ⟨_,f⟩ := fundamental r.typed 1
+        obtain ⟨_,w,_,qq⟩ := f natFits
+        cases unique (.id a xx yy) w
+        have qp := pq.move (stable (.id a xx yy)) qq
+        obtain ⟨_,left,right⟩ := universe_iff.mp (motive (n := n) (y := inst natLoop y) (z := inst ρ z)
+          (p := inst natLoop q) (q := inst ρ b) j (fundamental mt) natFits
+          ⟨_,.id a xx yy,by rw [st.identEq xx yz]; exact .id a xx (st.leftSelf (st.symm yz)),qp⟩)
+        rw [← em] at right
+        exact ⟨_,_,left,_,right⟩
+
+end Replay
+
+abbrev BetaReplay (C a b q S : Expr) :=
+  Replay (C :: loops.raw) (push (inst natLoop a) natLoop) b q S
+
+abbrev TailReplay (C : Expr) (G : Ctx) (b q S : Expr) :=
+  Replay (C :: G) natLoop b q S
+
+theorem Replay.beta {C B probe} (r : BetaReplay C a b q S)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest probe (B.subst [a])) :
+    FocusTest probe S := by
+  obtain ⟨_,s⟩ := fundamental at' 1
+  obtain ⟨_,_,d,m⟩ := t
+  rw [Raw.inst_subst] at d
+  obtain ⟨_,u,⟨_,l⟩,_,⟨_,fit⟩,_⟩ := lamFiber ft natFits (s natFits) ⟨_,d⟩
+  obtain ⟨_,_,w,_,z⟩ := r.compare fit (.direct u)
+  cases unique z l
+  exact ⟨_,_,w,m⟩
+
+theorem Replay.tail {C G B probe} (r : TailReplay C G b q S) (ctx : loops.raw = A :: G)
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (t : FocusTest probe B) :
+    FocusTest probe S := by
+  let ρ := push (.Var 1) (push .Nat openLoop)
+  change Expr.Id (.Var 1) (.Var 0) (.Var 0) :: points.raw = A :: G at ctx
+  injection ctx with ha hg
+  subst G
+  subst A
+  have env : Fits 1 points.raw ρ ρ := .cons (.cons .nil
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+    ⟨_,.nat,.nat,unknownSelf⟩
+  have arg : At 1 (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0)))
+      (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0))) (.Var 0) (.Var 0) :=
+    ⟨_,.id .nat unknownSelf unknownSelf,.id .nat unknownSelf unknownSelf,slotZero⟩
+  obtain ⟨_,_,d,m⟩ := t
+  obtain ⟨_,u,⟨_,l⟩,_,⟨_,fit⟩,_⟩ := lamFiber ft env arg ⟨_,d⟩
+  obtain ⟨_,_,w,_,z⟩ := r.compare fit (.direct u)
+  cases unique z l
+  exact ⟨_,_,w,m⟩
+
+end Rebuild
 
 end K1.GpdRaw
