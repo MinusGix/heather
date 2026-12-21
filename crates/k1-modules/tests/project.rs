@@ -1154,3 +1154,133 @@ fn rule_group_selection_and_removal() {
     assert!(load("", "arith").is_err());
     load("register grind reduce;", "").unwrap();
 }
+
+#[test]
+fn private_and_interface_diamond() {
+    let c = Cache::new();
+    let owner = "priv fn hidden -> Nat { 0 }
+        priv theorem secret: hidden == 0 = Refl();
+        interface fn value -> Nat { hidden }
+        theorem spec: value == 0 = Refl();";
+    let run = |src: &str, app: &str| build(&c.0, &[
+        ("base", src), ("left", "export base::{value, spec};"),
+        ("right", "import base; fn copy -> Nat { value }"),
+        ("app", app),
+    ]);
+    let app = "import left; import right; theorem law: value == 0 = spec;";
+    let first = run(owner, app).unwrap();
+    let seg = &first.modules["app"];
+    assert_eq!(seg.id("base", "hidden"), Some(0));
+    assert_eq!(seg.id("base", "value"), Some(2));
+    assert_eq!(seg.id("right", "copy"), Some(4));
+    let base = &first.modules["base"];
+    assert!(!base.declarations()[2].reducible());
+    assert!(matches!(base.body(2).unwrap(), Some(Decl::Def { reducible: false, .. })));
+    for src in [
+        owner.replace("{ 0 }", "{ Zero }").replace("= Refl();", "= Refl(0);"),
+        owner.replace("{ hidden }", "{ 0 }"),
+        owner.replace("{ 0 }", "{ (|n: Nat| n)(0) }"),
+    ] {
+        let b = run(&src, app).unwrap();
+        checked(&b, &["base"]);
+        assert_eq!(seg.path(), b.modules["app"].path());
+        b.verify_project_k1(10_000_000).unwrap();
+        b.verify_project_arena(10_000_000).unwrap();
+        for name in ["base", "app"] {
+            b.verify_segment(name, 10_000_000).unwrap();
+            b.verify_segment_arena(name, 10_000_000).unwrap();
+        }
+    }
+    for bad in ["fn leak -> Nat { hidden }", "theorem leak: value == 0 = secret;"] {
+        let err = run(owner, &format!("import left; import right; {bad}")).unwrap_err();
+        assert!(err.to_string().contains("private"), "{err}");
+    }
+    let bad = "import base; theorem bad: value == 0 = Refl();";
+    for src in [owner, &owner.replace("{ hidden }", "{ Zero }")] {
+        assert!(build(&c.0, &[("base", src), ("bad", bad)]).is_err());
+    }
+}
+
+#[test]
+fn selective_facade_and_direct_path() {
+    let c = Cache::new();
+    let run = |facade: &str, app: &str| build(&c.0, &[
+        ("base", "fn a -> Nat { 1 } namespace N { fn b -> Nat { 2 } } priv fn c -> Nat { 3 }"),
+        ("other", "fn d -> Nat { 4 }"), ("api", facade), ("app", app),
+    ]);
+    let one = "import other; export base::{a};";
+    let two = "import other; export base::{a, N::b};";
+    let app = "import api; fn read -> Nat { a }";
+    let first = run(one, app).unwrap();
+    assert!(first.modules["api"].declarations().is_empty());
+    checked(&run(one, app).unwrap(), &[]);
+    checked(&run(two, app).unwrap(), &["api", "app"]);
+    let read_b = "import api; fn read -> Nat { N::b }";
+    run(two, read_b).unwrap();
+    for name in ["N::b", "d", "c"] {
+        let err = run(one, &format!("import api; fn read -> Nat {{ {name} }}")).unwrap_err();
+        assert!(err.to_string().contains("not exported"), "{err}");
+    }
+    assert!(run("export base::{c};", app).is_err());
+    run("export import base;", read_b).unwrap();
+    let both = run(one, "import api; import base; fn read -> Nat { N::b }").unwrap();
+    assert_eq!(both.modules["app"].id("app", "read"), Some(4));
+    both.verify_project_k1(10_000_000).unwrap();
+    both.verify_project_arena(10_000_000).unwrap();
+}
+
+#[test]
+fn interface_decreases_keeps_equation_local() {
+    let c = Cache::new();
+    let owner = "interface fn f(n: Nat) -> Nat decreases n {
+        match n { Zero => 0, Succ(k) => f(k) }
+    }
+    theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));";
+    let run = |proof: &str| build(&c.0, &[("base", owner), ("app", &format!(
+        "import base; theorem law(k: Nat): f(Succ(k)) == f(k) = {proof};"))]);
+    let b = run("step(k)").unwrap();
+    b.verify_project_arena(100_000_000).unwrap();
+    b.verify_project_k1(100_000_000).unwrap();
+    assert!(run("f_eq(Succ(k))").unwrap_err().to_string().contains("private"));
+}
+
+#[test]
+fn facade_excludes_colliding_lemmas() {
+    let c = Cache::new();
+    let sources = [
+        ("nat", "fn helper -> Nat { 1 } fn a -> Nat { helper }"),
+        ("int", "fn helper -> Nat { 2 } fn b -> Nat { helper }"),
+        ("common", "export nat::{a}; export int::{b};"),
+        ("app", "import common; theorem law: b == 2 = Refl();"),
+    ];
+    let b = build(&c.0, &sources).unwrap();
+    let app = &b.modules["app"];
+    assert_eq!(app.id("nat", "helper"), Some(0));
+    assert_eq!(app.id("int", "helper"), Some(2));
+    b.verify_project_arena(10_000_000).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    let mut edited = sources;
+    edited[3].1 = "import common; theorem law: a == 1 = Refl();";
+    checked(&build(&c.0, &edited).unwrap(), &["app"]);
+}
+
+#[test]
+fn type_selection_and_whole_module_facades() {
+    let c = Cache::new();
+    let run = |app: &str| build(&c.0, &[
+        ("list", "inductive Items { Empty } fn size -> Nat { 0 }"),
+        ("data", "export list::{Items};"),
+        ("nat", "fn common -> Nat { 1 } fn n -> Nat { common }"),
+        ("int", "fn common -> Nat { 2 } fn i -> Nat { common }"),
+        ("numbers", "export import nat; export import int;"),
+        ("app", app),
+    ]);
+    let b = run("import data; import numbers; fn xs -> Items { Empty }
+        theorem one: n == 1 = Refl(); theorem two: i == 2 = Refl();").unwrap();
+    b.verify_project_arena(10_000_000).unwrap();
+    b.verify_project_k1(10_000_000).unwrap();
+    for name in ["common", "size"] {
+        assert!(run(&format!("import data; import numbers; fn bad -> Nat {{ {name} }}"))
+            .unwrap_err().to_string().contains("not exported"));
+    }
+}

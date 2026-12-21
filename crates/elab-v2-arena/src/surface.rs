@@ -159,6 +159,11 @@ impl Elab<'_, '_> {
                     }
                     global = Some(id);
                     self.global(id, levels)?
+                } else if self.module.hidden.iter().any(|(key, _)| key == name.as_ref()) {
+                    return Err(Box::new(Error {
+                        message: format!("name `{name}` is private or not exported"),
+                        .."hidden name".into()
+                    }).at(head_span));
                 } else if sequence {
                     if let Some(class) = self.module.lookup("Bind")
                         && let Some(family) = self.module.families.get(&class)
