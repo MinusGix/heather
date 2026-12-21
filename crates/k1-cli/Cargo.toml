@@ -20,7 +20,7 @@ workspace = true
 
 [[bin]]
 name = "heather-k1"
-path = "src/main.rs"
+path = "src/bin/heather-k1.rs"
 
 [[bin]]
 name = "heather"

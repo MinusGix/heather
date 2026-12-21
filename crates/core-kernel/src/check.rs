@@ -1375,12 +1375,17 @@ pub fn check_wire_parallel(
                 let mut local_res: Vec<WorkerItem> = Vec::new();
 
                 loop {
-                    let prev = next_idx
-                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                            cur.checked_sub(1)
-                        });
-                    let Ok(rem) = prev else { break };
-                    let idx = rem - 1;
+                    let mut cur = next_idx.load(Ordering::Acquire);
+                    let idx = loop {
+                        let Some(idx) = cur.checked_sub(1) else { break None };
+                        match next_idx.compare_exchange_weak(
+                            cur, idx, Ordering::AcqRel, Ordering::Acquire,
+                        ) {
+                            Ok(_) => break Some(idx),
+                            Err(actual) => cur = actual,
+                        }
+                    };
+                    let Some(idx) = idx else { break };
                     let decl = &local_decls[idx];
                     if progress {
                         let mut st = progress_state.lock().unwrap();
