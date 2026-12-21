@@ -1,4 +1,4 @@
-import std::num::float::elementary;
+import std::num::float::exp_law;
 
 // When |x| <= 1 the exponential series already contracts after two
 // terms. This sharper starting index bounds the first-order remainder.
@@ -88,4 +88,97 @@ theorem CReal_exp_rat_sub_lin(x: Rat, h: rLe(rabs(x), rone())):
     ExpApprox(exp_series(x), radd(rone(), x), rmul(x, x)) {
     exp_series_sub_lin(exp_series(x), radd(rone(), x), rmul(x, x), |n: Nat, hn: 2 <= n| exp_partial_sub_lin(x, h, n, hn),
         exp_start_two_bound(x))
+}
+
+// Keep the gap between two partial sums when the rest of their terms
+// are ordered. The shift records a quantitative lower slope bound.
+theorem analysis_series_gap_step(s, t: Series, a, b: Rat, k: Nat,
+    base: rLe(radd(b, series_sum(s, k)), radd(a, series_sum(t, k))),
+    terms: Pi(|n: Nat| rLe(series_term(s, n), series_term(t, n))), j: Nat):
+    rLe(radd(b, series_sum(s, j + k)), radd(a, series_sum(t, j + k))) {
+    match j {
+        Zero => base,
+        Succ(i) with (ih) => {
+            let n = i + k;
+            let x = series_sum(s, n);
+            let y = series_sum(t, n);
+            let u = series_term(s, n);
+            let v = series_term(t, n);
+            rle_respects(radd(radd(b, x), u), radd(b, radd(x, u)), radd(radd(a, y), v), radd(a, radd(y, v)),
+                radd_assoc(b, x, u), radd_assoc(a, y, v), radd_le_mono(radd(b, x), radd(a, y), u, v, ih, terms(n)))
+        },
+    }
+}
+
+theorem analysis_series_gap(s, t: Series, a, b: Rat, k: Nat,
+    base: rLe(radd(b, series_sum(s, k)), radd(a, series_sum(t, k))),
+    terms: Pi(|n: Nat| rLe(series_term(s, n), series_term(t, n))),
+    pos: Pi(|n: Nat| NonNeg(series_term(t, n))), n: Nat, hn: k <= n):
+    rLe(radd(b, series_sample(s, n)), radd(a, series_sample(t, series_index(s, n)))) {
+    let i = series_index(s, n);
+    let j = series_index(t, i);
+    let g = J(|m: Nat, e: sub(i, k) + k == m| rLe(radd(b, series_sum(s, m)), radd(a, series_sum(t, m))),
+        analysis_series_gap_step(s, t, a, b, k, base, terms, sub(i, k)), sub_add_cancel(k, i, series_index_le(s, k, n, hn)));
+    rle_trans(radd(b, series_sum(s, i)), radd(a, series_sum(t, i)), radd(a, series_sum(t, j)), g,
+        radd_le_mono_l(series_sum(t, i), series_sum(t, j), a, series_sum_bound(t, pos, i, j, series_index_le(t, i, i, le_refl(i)))))
+}
+
+// The sample indices depend on the input. Resample the right series
+// past each index on the left before comparing the two limits.
+struct SeriesSlope(s, t: Series, a, b: Rat) {
+    bound: cLe(cadd(ofRat(b), series_real(s)), cadd(ofRat(a), series_real(t))),
+}
+
+theorem analysis_series_slope(s, t: Series, a, b: Rat, k: Nat,
+    base: rLe(radd(b, series_sum(s, k)), radd(a, series_sum(t, k))),
+    terms: Pi(|n: Nat| rLe(series_term(s, n), series_term(t, n))),
+    pos: Pi(|n: Nat| NonNeg(series_term(t, n)))):
+    SeriesSlope(s, t, a, b) {
+    let x = cadd(ofRat(b), series_real(s));
+    let y = series_real(t);
+    let f = series_index(s);
+    let p = |n: Nat| series_index_le(s, n, n, le_refl(n));
+    let z = cresample(y, f, p);
+    MkSeriesSlope(cle_trans(x, cadd(ofRat(a), z), cadd(ofRat(a), y),
+        series_eventual_le(x, cadd(ofRat(a), z), k, |n: Nat, hn: k <= n|
+            analysis_series_gap(s, t, a, b, k, base, terms, pos, Succ(n), le_trans(k, n, Succ(n), hn, cnext(n)))),
+        cadd_le_mono_l(z, y, ofRat(a), cresample_same(y, f, p).left)))
+}
+
+struct SeriesStrict(s, t: Series) {
+    lt: cLt(series_real(s), series_real(t)),
+}
+
+theorem analysis_slope_strict(s, t: Series, a, b: Rat, slope: SeriesSlope(s, t, a, b), h: rLt(a, b)):
+    SeriesStrict(s, t) {
+    let x = series_real(s);
+    let y = series_real(t);
+    MkSeriesStrict(cadd_lt_cancel_l(x, y, ofRat(a), point_lt_le(cadd(ofRat(a), x), cadd(ofRat(b), x), cadd(ofRat(a), y),
+        cadd_lt_mono_r(ofRat(a), ofRat(b), x, ofRat_lt(a, b, h)), slope.bound)))
+}
+
+theorem exp_gap_base(a, b: Rat):
+    rLe(radd(b, series_sum(exp_series(a), 2)), radd(a, series_sum(exp_series(b), 2))) {
+    let s = exp_series(a);
+    let t = exp_series(b);
+    let e = same_trans(radd(b, series_sum(s, 2)), radd(b, radd(rone(), a)), radd(b, radd(a, rone())),
+        radd_respects(b, b, series_sum(s, 2), radd(rone(), a), same_refl(b), exp_first_two(a)),
+        radd_respects(b, b, radd(rone(), a), radd(a, rone()), same_refl(b), radd_comm(rone(), a)));
+    let g = same_trans(radd(a, radd(b, rone())), radd(a, radd(rone(), b)), radd(a, series_sum(t, 2)),
+        radd_respects(a, a, radd(b, rone()), radd(rone(), b), same_refl(a), radd_comm(b, rone())),
+        radd_respects(a, a, radd(rone(), b), series_sum(t, 2), same_refl(a),
+            same_sym(series_sum(t, 2), radd(rone(), b), exp_first_two(b))));
+    rle_respects(radd(b, radd(a, rone())), radd(b, series_sum(s, 2)), radd(a, radd(b, rone())), radd(a, series_sum(t, 2)),
+            same_sym(radd(b, series_sum(s, 2)), radd(b, radd(a, rone())), e), g,
+            le_of_same(radd(b, radd(a, rone())), radd(a, radd(b, rone())), radd_left_comm(b, a, rone())))
+}
+
+theorem CReal_exp_rat_slope(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)):
+    SeriesSlope(exp_series(a), exp_series(b), a, b) {
+    analysis_series_slope(exp_series(a), exp_series(b), a, b, 2, exp_gap_base(a, b),
+        exp_term_mono(a, b, ha, h), exp_term_nonneg(b, rle_trans(rzero(), a, b, ha, h)))
+}
+
+theorem CReal_exp_rat_strict_mono(a, b: Rat, ha: NonNeg(a), h: rLt(a, b)): SeriesStrict(exp_series(a), exp_series(b)) {
+    analysis_slope_strict(exp_series(a), exp_series(b), a, b, CReal_exp_rat_slope(a, b, ha, rle_of_lt(a, b, h)), h)
 }

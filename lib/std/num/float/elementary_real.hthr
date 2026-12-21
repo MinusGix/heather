@@ -75,3 +75,15 @@ theorem interval_pad_has(I: DyadicInterval, w: Dyadic, x, y: CReal, h: cLe(csub(
                 shifted_upper(b, w, x, p.right))),
     }
 }
+
+// Keep the interval multiplier abstract while certifying the enclosure.
+// The executable boxes use interval_mul, whose law is checked_mul().
+fn exp_rat_enclosed(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, law: MulEnclosure(op), q: Rat) -> Enclosed {
+    series_enclosed(op, law, exp_series(q))
+}
+fn sin_rat_enclosed(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, law: MulEnclosure(op), q: Rat) -> Enclosed {
+    series_enclosed(op, law, sin_series(q))
+}
+fn cos_rat_enclosed(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, law: MulEnclosure(op), q: Rat) -> Enclosed {
+    series_enclosed(op, law, cos_series(q))
+}

@@ -1,5 +1,5 @@
-export import self::arith;
 export import self::creal_interval;
+export import self::arith;
 export import self::dyadic;
 export import self::eft;
 export import self::elementary;

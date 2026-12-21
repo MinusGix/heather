@@ -1,4 +1,4 @@
-import std::num::float::series;
+import self::real_exp;
 
 // Successive odd terms in the atanh expansion have ratio
 // t^2 (2k+1)/(2k+3). On [-1/2,1/2] the geometric tail bound
@@ -70,4 +70,61 @@ theorem analysis_series_near(s: Series, k, n: Nat, hn: n <= series_index(s, k), 
 theorem CReal_atanh_near(t: Rat, h: rLe(rabs(t), inv_succ(1)), k, n: Nat,
     hn: n <= series_index(atanh_series(t, h), k)): SeriesNear(atanh_series(t, h), k, n) {
     analysis_series_near(atanh_series(t, h), k, n, hn, nonneg(n))
+}
+
+theorem CReal_atanh_ratio_nonneg(t: Rat, n: Nat): NonNeg(atanh_rat_ratio(t, n)) {
+    rmul_nonneg(rmul(t, t), atanh_factor(n), rsq_nonneg(t), atanh_factor_nonneg(n))
+}
+
+theorem CReal_atanh_term_nonneg(t: Rat, ht: rLe(rabs(t), inv_succ(1)), p: NonNeg(t), n: Nat):
+    NonNeg(series_term(atanh_series(t, ht), n)) {
+    match n {
+        Zero => p,
+        Succ(i) with (ih) => rmul_nonneg(series_term(atanh_series(t, ht), i), atanh_rat_ratio(t, i),
+            ih, CReal_atanh_ratio_nonneg(t, i)),
+    }
+}
+
+theorem CReal_atanh_term_mono(a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)),
+    ha: NonNeg(a), h: rLe(a, b), n: Nat):
+    rLe(series_term(atanh_series(a, u), n), series_term(atanh_series(b, v), n)) {
+    match n {
+        Zero => h,
+        Succ(i) with (ih) => {
+            let g = rmul_le_mono_r(rmul(a, a), rmul(b, b), atanh_factor(i), mul_le_mul(a, b, a, b, h, h, ha, ha),
+                atanh_factor_nonneg(i));
+            mul_le_mul(series_term(atanh_series(a, u), i), series_term(atanh_series(b, v), i),
+                atanh_rat_ratio(a, i), atanh_rat_ratio(b, i), ih, g,
+                CReal_atanh_term_nonneg(a, u, ha, i), CReal_atanh_ratio_nonneg(a, i))
+        },
+    }
+}
+
+theorem CReal_atanh_rat_slope(a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)),
+    ha: NonNeg(a), h: rLe(a, b)):
+    SeriesSlope(atanh_series(a, u), atanh_series(b, v), a, b) {
+    analysis_series_slope(atanh_series(a, u), atanh_series(b, v), a, b, 1,
+        rle_respects(radd(b, a), radd(b, radd(rzero(), a)), radd(a, b), radd(a, radd(rzero(), b)),
+            radd_respects(b, b, a, radd(rzero(), a), same_refl(b), same_sym(radd(rzero(), a), a, rzero_add(a))),
+            radd_respects(a, a, b, radd(rzero(), b), same_refl(a), same_sym(radd(rzero(), b), b, rzero_add(b))),
+            le_of_same(radd(b, a), radd(a, b), radd_comm(b, a))),
+        CReal_atanh_term_mono(a, b, u, v, ha, h), CReal_atanh_term_nonneg(b, v, rle_trans(rzero(), a, b, ha, h)))
+}
+
+theorem CReal_atanh_strict_mono(a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)),
+    ha: NonNeg(a), h: rLt(a, b)): SeriesStrict(atanh_series(a, u), atanh_series(b, v)) {
+    analysis_slope_strict(atanh_series(a, u), atanh_series(b, v), a, b,
+        CReal_atanh_rat_slope(a, b, u, v, ha, rle_of_lt(a, b, h)), h)
+}
+
+theorem CReal_atanh_zero(u: rLe(rabs(rzero()), inv_succ(1))): RealSame(atanh_rat(rzero(), u), czero()) {
+    series_same_of_exact(atanh_series(rzero(), u), 0, le_refl(0), same_refl(rzero()))
+}
+
+theorem CReal_atanh_ge(t: Rat, u: rLe(rabs(t), inv_succ(1)), ht: NonNeg(t)):
+    cLe(ofRat(t), series_real(atanh_series(t, u))) {
+    let s = atanh_series(t, u);
+    cle_trans(ofRat(t), ofRat(series_sum(s, 1)), series_real(s),
+        ofRat_respects(radd(rzero(), t), t, rzero_add(t)).right,
+        series_sum_le_real(s, CReal_atanh_term_nonneg(t, u, ht), 1))
 }

@@ -18,8 +18,11 @@ fn log_box(q: Rat, p: Nat) -> DyadicInterval { log_frac_box(natAbs(q.num), den(q
 fn round_function(F: Format, m: Mode, at: Nat -> DyadicInterval, tries: Nat) -> Option<Float(F)> {
     round_search(F, round_box(F, m), |n, p: Nat| at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)
 }
+fn exp_fin_by(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, F: Format, m: Mode, f: Finite(F), tries: Nat) -> Option<Float(F)> {
+    round_function(F, m, series_auto_by(interval_of_rat_by(op), exp_series(fval(F, f))), tries)
+}
 fn exp_fin(F: Format, m: Mode, f: Finite(F), tries: Nat) -> Option<Float(F)> {
-    round_function(F, m, exp_box(fval(F, f)), tries)
+    exp_fin_by(interval_mul, F, m, f, tries)
 }
 fn log_fin(F: Format, m: Mode, f: Finite(F), tries: Nat) -> Option<Float(F)> {
     round_function(F, m, log_box(fval(F, f)), tries)
@@ -60,3 +63,20 @@ theorem float_log_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: Nat, 
     float_log(F, Inf(True, h), tries, m, nan) == Some(NaN(nan)) = Refl();
 theorem float_log_nan(F: Format, h: Truth(has_nan(F.specials)), tries: Nat, m: Mode, nan: Truth(has_nan(F.specials))):
     float_log(F, NaN(h), tries, m, nan) == Some(NaN(h)) = Refl();
+
+// A successful attempt returns the lower endpoint's rounding, and
+// the upper endpoint rounds to the same numerical value.
+theorem round_function_box(F: Format, m: Mode, at: Nat -> DyadicInterval, x: CReal,
+    law: Pi(|p: Nat| interval_has_real(at(p), x)), tries: Nat, r: Float(F), h: round_function(F, m, at, tries) == Some(r)):
+    RoundedBox(F, m, x, r) =
+    round_real_box(F, m, MkEnclosed(x, |n, p: Nat| at(p), |n, p: Nat| law(p)), tries, r, h);
+theorem round_series_box(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, law: MulEnclosure(op),
+    F: Format, m: Mode, s: Series, tries: Nat, r: Float(F),
+    h: round_function(F, m, series_auto_by(interval_of_rat_by(op), s), tries) == Some(r)):
+    RoundedBox(F, m, series_real(s), r) =
+    round_function_box(F, m, series_auto_by(interval_of_rat_by(op), s), series_real(s),
+        series_enclose_auto_has(op, law, s), tries, r, h);
+theorem exp_fin_box(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, law: MulEnclosure(op),
+    F: Format, m: Mode, f: Finite(F), tries: Nat, r: Float(F), h: exp_fin_by(op, F, m, f, tries) == Some(r)):
+    RoundedBox(F, m, exp_rat(fval(F, f)), r) =
+    round_series_box(op, law, F, m, exp_series(fval(F, f)), tries, r, h);

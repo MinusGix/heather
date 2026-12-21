@@ -143,3 +143,35 @@ theorem BoundedOn_pow<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedFi
 fn OrderedField_npow_deriv<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x: A, n: Nat) -> A {
     match n { Zero => o.zero, Succ(i) => o.mul(k.of_nat(Succ(i)), OrderedField_npow(o, x, i)) }
 }
+
+theorem OrderedField_npow_mono<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le),
+    x, y: A, hx: le(o.zero, x), h: le(x, y), n: Nat): le(OrderedField_npow(o, x, n), OrderedField_npow(o, y, n)) {
+    match n {
+        Zero => StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, o.one),
+        Succ(m) with (ih) => OrderedSemiring_mul_le_mul(o, eq, lt, le, k.ring.sem,
+            OrderedField_npow(o, x, m), OrderedField_npow(o, y, m), x, y, ih, h,
+            OrderedField_npow_nonneg(o, eq, lt, le, k, x, hx, m), hx),
+    }
+}
+
+theorem OrderedField_atanh_poly_mono<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le),
+    c: Nat -> A, hc: Pi(|i: Nat| le(o.zero, c(i))), x, y: A, hx: le(o.zero, x), h: le(x, y), n: Nat):
+    le(OrderedField_atanh_poly(o, c, n, x), OrderedField_atanh_poly(o, c, n, y)) {
+    let l = k.ring.sem.located;
+    match n {
+        Zero => StrictOrder_le_refl(eq, lt, le, l.add.strict, o.zero),
+        Succ(m) with (ih) => {
+            let i = m + m + 1;
+            let a = OrderedField_npow(o, x, i);
+            let b = OrderedField_npow(o, y, i);
+            let u = OrderedField_atanh_poly(o, c, m, x);
+            let v = OrderedField_atanh_poly(o, c, m, y);
+            let g = OrderedSemiring_mul_le_mono_l(o, eq, lt, le, k.ring.sem, a, b, c(m),
+                OrderedField_npow_mono(o, eq, lt, le, k, x, y, hx, h, i), hc(m));
+            PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(l.add.strict, l.cotrans),
+                o.add(u, o.mul(c(m), a)), o.add(v, o.mul(c(m), a)), o.add(v, o.mul(c(m), b)),
+                OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, l.add, u, v, o.mul(c(m), a), ih),
+                OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, l.add, o.mul(c(m), a), o.mul(c(m), b), v, g))
+        },
+    }
+}
