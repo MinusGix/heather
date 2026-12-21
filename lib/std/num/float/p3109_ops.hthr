@@ -77,10 +77,13 @@ fn low_mode(rnd: Rnd) -> Mode {
         RStochB(_, _) => NearestEven, RStochC(_, _) => NearestEven,
     }
 }
+fn sat_inf_pick(F: Format, d: Or::<Truth(has_inf(F.specials)), Truth(has_inf(F.specials)) -> Empty>) -> Float(F) {
+    match d { Inl(h) => Inf(False, h), Inr(_) => FFin(max_finite(F)) }
+}
 fn sat_inf_up(F: Format, sat: Saturation) -> Float(F) {
     match sat {
         SatFinite => FFin(max_finite(F)),
-        SatPropagate => match ftruth_dec(has_inf(F.specials)) { Inl(h) => Inf(False, h), Inr(_) => FFin(max_finite(F)) },
+        SatPropagate => sat_inf_pick(F, ftruth_dec(has_inf(F.specials))),
         SatNone => sat_up(F, SatNone),
     }
 }
@@ -141,3 +144,43 @@ theorem op_fma_finite(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: S
     a: Finite(G), b: Finite(H), c: Finite(K)):
     op_fma(F, Signed, hn, RMode(m), sat, G, FFin(a), H, FFin(b), K, FFin(c)) ==
     fproject(F, m, sat, radd(rmul(fval(G, a), fval(H, b)), fval(K, c))) = Refl();
+
+// Unsigned projection must also handle overflow and both infinite inputs.
+fn DatumOf(F: Format, s: Signedness, a: Float(F)) -> Sort {
+    match s { Signed => Unit, Unsigned => float_NonNeg(F, a) }
+}
+theorem max_finite_nonneg(F: Format): NonNeg(fval(F, max_finite(F))) =
+    rle_of_lt(rzero(), fval(F, max_finite(F)),
+        dpos_of_mant(max_mag(F), fq(F, max_finite(F)),
+            le_trans(1, fhalf(F), max_mag(F), fhalf_pos(F), max_mag_bounds(F).left)));
+theorem sat_inf_pick_unsigned(F: Format, d: Or::<Truth(has_inf(F.specials)), Truth(has_inf(F.specials)) -> Empty>):
+    float_NonNeg(F, sat_inf_pick(F, d)) {
+    match d { Inl(_) => Refl(), Inr(_) => max_finite_nonneg(F) }
+}
+theorem sat_none_unsigned(F: Format, di: Or::<Truth(has_inf(F.specials)), Truth(has_inf(F.specials)) -> Empty>,
+    dn: Or::<Truth(has_nan(F.specials)), Truth(has_nan(F.specials)) -> Empty>):
+    float_NonNeg(F, sat_none_at(F, di, dn)) {
+    match di {
+        Inl(_) => Refl(),
+        Inr(_) => match dn { Inl(_) => Triv, Inr(_) => max_finite_nonneg(F) },
+    }
+}
+theorem sat_inf_up_unsigned(F: Format, sat: Saturation): float_NonNeg(F, sat_inf_up(F, sat)) {
+    match sat {
+        SatNone => sat_none_unsigned(F, ftruth_dec(has_inf(F.specials)), ftruth_dec(has_nan(F.specials))),
+        SatFinite => max_finite_nonneg(F),
+        SatPropagate => sat_inf_pick_unsigned(F, ftruth_dec(has_inf(F.specials))),
+    }
+}
+theorem project_x_datum(F: Format, s: Signedness, hn: Truth(has_nan(F.specials)), rnd: Rnd, sat: Saturation, a: XReal):
+    DatumOf(F, s, project_x(F, s, hn, rnd, sat, a)) {
+    match s {
+        Signed => Triv,
+        Unsigned => match a {
+            XNaN => Triv,
+            XFin(x) => unsigned_of_nonneg(F, low_mode(rnd), sat, project_rnd(F, rnd, sat, x)),
+            XPosInf => sat_inf_up_unsigned(F, sat),
+            XNegInf => match sat { SatNone => Triv, SatFinite => fzero_nonneg(F), SatPropagate => fzero_nonneg(F) },
+        },
+    }
+}

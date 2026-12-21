@@ -698,3 +698,234 @@ theorem cmul_assoc(x, y, z: CReal, p: CProductData(x, y), q: CProductData(y, z),
         cresample_same(p.value, cjump(q.shift), cjump_later(q.shift)), cresample_same(z, f, h),
         cresample_same(x, f, h), cresample_same(q.value, cjump(p.shift), cjump_later(p.shift)), cassoc_terms(x, y, z, p, q))
 }
+
+// The two dyadic endpoints of a square-root enclosure represent the
+// same real. The upper endpoint adds one unit of the working precision.
+theorem cunit_dist(m, n: Nat): rLe(rabs(rsub(inv_pow2(m), inv_pow2(n))), errsum(m, n)) =
+    dist_le_of_le_add(inv_pow2(m), inv_pow2(n), errsum(m, n),
+        rle_trans(inv_pow2(m), errsum(m, n), radd(inv_pow2(n), errsum(m, n)),
+            le_add_nonneg(inv_pow2(m), inv_pow2(n), inv_pow2_nonneg(n)),
+            le_of_le_of_same(errsum(m, n), radd(errsum(m, n), inv_pow2(n)), radd(inv_pow2(n), errsum(m, n)),
+                le_add_nonneg(errsum(m, n), inv_pow2(n), inv_pow2_nonneg(n)), radd_comm(errsum(m, n), inv_pow2(n)))),
+        rle_trans(inv_pow2(n), errsum(m, n), radd(inv_pow2(m), errsum(m, n)),
+            le_of_le_of_same(inv_pow2(n), errsum(n, m), errsum(m, n),
+                le_add_nonneg(inv_pow2(n), inv_pow2(m), inv_pow2_nonneg(m)), radd_comm(inv_pow2(n), inv_pow2(m))),
+            le_of_le_of_same(errsum(m, n), radd(errsum(m, n), inv_pow2(m)), radd(inv_pow2(m), errsum(m, n)),
+                le_add_nonneg(errsum(m, n), inv_pow2(m), inv_pow2_nonneg(m)), radd_comm(errsum(m, n), inv_pow2(m)))));
+fn cunit_seq() -> CReal { MkCReal(inv_pow2, cunit_dist) }
+theorem cunit_zero(): RealSame(cunit_seq(), czero()) =
+    csame_of_bishop(cunit_seq(), czero(), |m, n: Nat|
+        le_of_same_of_le(rabs(rsub(inv_pow2(m), rzero())), inv_pow2(m), errsum(m, n),
+            same_trans(rabs(rsub(inv_pow2(m), rzero())), rabs(inv_pow2(m)), inv_pow2(m),
+                abs_respects(rsub(inv_pow2(m), rzero()), inv_pow2(m), radd_zero(inv_pow2(m))),
+                rabs_of_nonneg(inv_pow2(m), inv_pow2_nonneg(m))),
+            le_add_nonneg(inv_pow2(m), inv_pow2(n), inv_pow2_nonneg(n))));
+theorem cunit_add_same(x: CReal): RealSame(cadd(x, cunit_seq()), x) =
+    csame_trans(cadd(x, cunit_seq()), cadd(x, czero()), x,
+        cadd_respects(x, x, cunit_seq(), czero(), csame_refl(x), cunit_zero()), cadd_zero(x));
+
+theorem csquare_bounds_aux(x, y: CReal, q: CProductData(cadd(x, cstep(cunit_seq())), cadd(x, cstep(cunit_seq()))), p: CProductData(x, x), f: Nat -> Nat, h: cLater(f),
+    bounds: Pi(|n: Nat| RootBounds(x.at(n), y.at(f(n)), inv_pow2(Succ(n))))): RealSame(p.value, y) {
+    let u = cadd(x, cstep(cunit_seq()));
+    let a = |n: Nat| f(cjump(p.shift, n));
+    let b = |n: Nat| f(Succ(cjump(q.shift, n)));
+    let ha = |n: Nat| le_trans(n, cjump(p.shift, n), a(n), cjump_later(p.shift, n), h(cjump(p.shift, n)));
+    let hb = |n: Nat| le_trans(n, cjump(q.shift, n), b(n), cjump_later(q.shift, n),
+        le_trans(cjump(q.shift, n), Succ(cjump(q.shift, n)), b(n), cnext(cjump(q.shift, n)), h(Succ(cjump(q.shift, n)))));
+    let l = cresample(y, a, ha);
+    let r = cresample(y, b, hb);
+    let e = csame_trans(u, cadd(x, cunit_seq()), x,
+        cadd_respects(x, x, cstep(cunit_seq()), cunit_seq(), csame_refl(x), cstep_same(cunit_seq())), cunit_add_same(x));
+    let lo = cle_of_terms(p.value, l, |n: Nat| le_of_same_of_le(p.value.at(n), square(x.at(cjump(p.shift, n))),
+        l.at(n), p.law(n), bounds(cjump(p.shift, n)).left));
+    let hi = cle_of_terms(r, q.value, |n: Nat| le_of_same_r(r.at(n), square(u.at(cjump(q.shift, n))), q.value.at(n),
+        q.law(n), rle_of_lt(r.at(n), square(u.at(cjump(q.shift, n))), bounds(Succ(cjump(q.shift, n))).right)));
+    cle_antisymm(p.value, y, cle_trans(p.value, l, y, lo, cresample_same(y, a, ha).left),
+        cle_respects(r, y, q.value, p.value, cresample_same(y, b, hb), cproduct_respects(u, x, u, x, q, p, e, e), hi))
+}
+theorem csquare_bounds(x, y: CReal, p: CProductData(x, x), f: Nat -> Nat, h: cLater(f),
+    bounds: Pi(|n: Nat| RootBounds(x.at(n), y.at(f(n)), inv_pow2(Succ(n))))): RealSame(p.value, y) {
+    let u = cadd(x, cstep(cunit_seq()));
+    csquare_bounds_aux(x, y, cmul_data(u, u), p, f, h, bounds)
+}
+theorem csqrt_later(n: Nat): n <= Succ(n) + Succ(n) { by omega }
+theorem csqrt_sq(x: CReal, p: CProductData(csqrt(x), csqrt(x))): RealSame(p.value, cabs(x)) =
+    csquare_bounds(csqrt(x), cabs(x), p, csqrt_index, csqrt_later,
+        |n: Nat| root_floor_spec(x.at(csqrt_index(n)), Succ(n)));
+theorem csqrt_rat_sq(x: Rat, p: CProductData(csqrt_rat(x), csqrt_rat(x))): RealSame(p.value, ofRat(rabs(x))) =
+    csquare_bounds(csqrt_rat(x), ofRat(rabs(x)), p, |n: Nat| n, le_refl, |n: Nat| root_floor_spec(x, Succ(n)));
+
+// Sample both summands at the same precision, independently of their
+// original product bounds.
+theorem cdistr_index(a, b, n: Nat): Succ(Succ(Succ(n)) + a) + b == Succ(Succ(Succ(n) + a) + b) { by omega }
+theorem cdistr_swap(a, b, n: Nat): Succ(Succ(Succ(n)) + a) + b == Succ(Succ(Succ(n) + b) + a) { by omega }
+theorem cdistr_terms(x, y, z: CReal, p: CProductData(x, y), q: CProductData(x, z), n: Nat):
+    rSame(rmul(x.at(Succ(cjump(p.shift, cjump(q.shift, n)))), cadd(y, z).at(cjump(p.shift, cjump(q.shift, n)))),
+        radd(p.value.at(cjump(q.shift, Succ(n))), q.value.at(cjump(p.shift, Succ(n))))) {
+    let i = cjump(q.shift, Succ(n));
+    let j = cjump(p.shift, Succ(n));
+    let k = Succ(cjump(p.shift, cjump(q.shift, n)));
+    let a = x.at(k);
+    let b = y.at(k);
+    let c = z.at(k);
+    let h = J(|l: Nat, e: cjump(p.shift, i) == l| rSame(p.value.at(i), rmul(x.at(l), y.at(l))),
+        p.law(i), cdistr_index(q.shift, p.shift, n));
+    let g = J(|l: Nat, e: cjump(q.shift, j) == l| rSame(q.value.at(j), rmul(x.at(l), z.at(l))),
+        q.law(j), cdistr_swap(p.shift, q.shift, n));
+    same_trans(rmul(a, radd(b, c)), radd(rmul(a, b), rmul(a, c)), radd(p.value.at(i), q.value.at(j)),
+        rmul_add_distr(a, b, c), same_sym(radd(p.value.at(i), q.value.at(j)), radd(rmul(a, b), rmul(a, c)),
+            radd_respects(p.value.at(i), rmul(a, b), q.value.at(j), rmul(a, c), h, g)))
+}
+theorem cproduct_sum(x, y, a, b, u, v, l, r: CReal, p: CProductData(x, y), q: CProductData(u, v),
+    e: RealSame(u, x), g: RealSame(v, y), ha: RealSame(l, a), hb: RealSame(r, b),
+    h: Pi(|n: Nat| rSame(rmul(u.at(n), v.at(n)), cadd(l, r).at(n)))): RealSame(p.value, cadd(a, b)) =
+    csame_trans(p.value, q.value, cadd(a, b),
+        csame_sym(q.value, p.value, cproduct_respects(u, x, v, y, q, p, e, g)),
+        csame_trans(q.value, cadd(l, r), cadd(a, b), cproduct_id(u, v, cadd(l, r), q, h),
+            cadd_respects(l, a, r, b, ha, hb)));
+theorem cmul_add_distr(x, y, z: CReal, p: CProductData(x, y), q: CProductData(x, z),
+    r: CProductData(x, cadd(y, z))): RealSame(r.value, cadd(p.value, q.value)) {
+    let f = |n: Nat| cjump(p.shift, cjump(q.shift, n));
+    let h = cjump_twice(p.shift, q.shift);
+    let u = cresample(cstep(x), f, h);
+    let v = cresample(cadd(y, z), f, h);
+    let t = cmul_data(u, v);
+    let a = cresample(p.value, cjump(q.shift), cjump_later(q.shift));
+    let b = cresample(q.value, cjump(p.shift), cjump_later(p.shift));
+    let e = csame_trans(u, cstep(x), x, cresample_same(cstep(x), f, h), cstep_same(x));
+    cproduct_sum(x, cadd(y, z), p.value, q.value, u, v, a, b, r, t, e, cresample_same(cadd(y, z), f, h),
+        cresample_same(p.value, cjump(q.shift), cjump_later(q.shift)),
+        cresample_same(q.value, cjump(p.shift), cjump_later(p.shift)), cdistr_terms(x, y, z, p, q))
+}
+
+theorem cabs_of_nonneg(x: CReal, h: cNonNeg(x)): RealSame(cabs(x), x) {
+    let l = cle_trans(real_neg(x), czero(), x, cneg_le(czero(), x, h), h);
+    cle_antisymm(cabs(x), x, |p: cLt(x, cabs(x))| {
+        let g = point_le_lt(real_neg(x), x, cabs(x), l, p);
+        let i = p.start + g.start;
+        let a = x.at(i);
+        let b = rabs(a);
+        let s = clt_sample(x, cabs(x), p, i, le_add_l(p.start, g.start));
+        let t = clt_sample(real_neg(x), cabs(x), g, i, le_add_r(p.start, g.start));
+        match rabs_cases(a) {
+            Inl(u) => not_le_of_lt(a, b, s, le_of_same(b, a, u.right)),
+            Inr(u) => not_le_of_lt(real_neg(x).at(i), b, t,
+                le_of_same_r(b, rneg(a), real_neg(x).at(i), cneg_at(x, i), le_of_same(b, rneg(a), u.right))),
+        }
+    }, cle_abs(x))
+}
+theorem cmul_nonneg_abs(x, y: CReal, p: CProductData(cabs(x), cabs(y))): cNonNeg(p.value) =
+    cle_of_terms(czero(), p.value, |n: Nat| le_of_same_r(rzero(),
+        rmul(cabs(x).at(cjump(p.shift, n)), cabs(y).at(cjump(p.shift, n))), p.value.at(n), p.law(n),
+        rmul_nonneg(cabs(x).at(cjump(p.shift, n)), cabs(y).at(cjump(p.shift, n)),
+            rabs_nonneg(x.at(cjump(p.shift, n))), rabs_nonneg(y.at(cjump(p.shift, n))))));
+theorem cmul_nonneg(x, y: CReal, p: CProductData(x, y), h: cNonNeg(x), g: cNonNeg(y)): cNonNeg(p.value) {
+    let q = cmul_data(cabs(x), cabs(y));
+    cle_trans(czero(), q.value, p.value, cmul_nonneg_abs(x, y, q),
+        cproduct_respects(cabs(x), x, cabs(y), y, q, p, cabs_of_nonneg(x, h), cabs_of_nonneg(y, g)).left)
+}
+
+theorem cpositive_sample(x: CReal, h: cPositive(x), i: Nat, e: h.start <= i): rLe(inv_succ(h.k), x.at(i)) =
+    le_of_same_of_le(inv_succ(h.k), radd(rzero(), inv_succ(h.k)), x.at(i),
+        same_sym(radd(rzero(), inv_succ(h.k)), inv_succ(h.k), rzero_add(inv_succ(h.k))), h.persists(i, e));
+theorem cmul_pos(x, y: CReal, p: CProductData(x, y), h: cPositive(x), g: cPositive(y)): cPositive(p.value) {
+    let a = inv_succ(h.k);
+    let b = inv_succ(g.k);
+    let t = rmul(a, b);
+    let d = inv_succ(den(t));
+    let s = h.start + g.start;
+    let u = rle_of_lt(d, t, small_step(t, rmul_pos(a, b, inv_succ_pos(h.k), inv_succ_pos(g.k))));
+    cgap(czero(), p.value, den(t), s, |n: Nat, e: s <= n| {
+        let i = cjump(p.shift, n);
+        let v = le_trans(s, n, i, e, cjump_later(p.shift, n));
+        let l = cpositive_sample(x, h, i, le_trans(h.start, s, i, le_add_l(h.start, g.start), v));
+        let r = cpositive_sample(y, g, i, le_trans(g.start, s, i, le_add_r(h.start, g.start), v));
+        le_of_same_of_le(radd(rzero(), d), d, p.value.at(n), rzero_add(d),
+            rle_trans(d, t, p.value.at(n), u,
+                le_of_same_r(t, rmul(x.at(i), y.at(i)), p.value.at(n), p.law(n),
+                    mul_le_mul(a, x.at(i), b, y.at(i), l, r, rle_of_lt(rzero(), a, inv_succ_pos(h.k)),
+                        rle_of_lt(rzero(), b, inv_succ_pos(g.k))))))
+    })
+}
+
+// Express the difference of the products as a product with the difference.
+theorem cmul_difference(x, y, z: CReal, p: CProductData(z, x), q: CProductData(z, y),
+    r: CProductData(z, csub(y, x))): RealSame(cadd(r.value, p.value), q.value) {
+    let a = csub(y, x);
+    let b = cadd(a, x);
+    let t = cmul_data(z, b);
+    csame_trans(cadd(r.value, p.value), t.value, q.value,
+        csame_sym(t.value, cadd(r.value, p.value), cmul_add_distr(z, a, x, r, p, t)),
+        cproduct_respects(z, z, b, y, t, q, csame_refl(z), csub_add_cancel(y, x)))
+}
+theorem cmul_le_mono_l_diff(x, y, z: CReal, p: CProductData(z, x), q: CProductData(z, y),
+    r: CProductData(z, csub(y, x)), h: cLe(x, y), g: cNonNeg(z)): cLe(p.value, q.value) {
+    let a = csub(y, x);
+    cle_respects(cadd(czero(), p.value), p.value, cadd(r.value, p.value), q.value, czero_add(p.value),
+        cmul_difference(x, y, z, p, q, r), cadd_le_mono_r(czero(), r.value, p.value,
+            cmul_nonneg(z, a, r, g, csub_nonneg(y, x, h))))
+}
+theorem cmul_le_mono_l(x, y, z: CReal, p: CProductData(z, x), q: CProductData(z, y),
+    h: cLe(x, y), g: cNonNeg(z)): cLe(p.value, q.value) {
+    cmul_le_mono_l_diff(x, y, z, p, q, cmul_data(z, csub(y, x)), h, g)
+}
+theorem cmul_lt_mono_l_diff(x, y, z: CReal, p: CProductData(z, x), q: CProductData(z, y),
+    r: CProductData(z, csub(y, x)), h: cLt(x, y), g: cPositive(z)): cLt(p.value, q.value) {
+    let a = csub(y, x);
+    clt_respects(cadd(czero(), p.value), p.value, cadd(r.value, p.value), q.value, czero_add(p.value),
+        cmul_difference(x, y, z, p, q, r), cadd_lt_mono_r(czero(), r.value, p.value,
+            cmul_pos(z, a, r, g, csub_pos(y, x, h))))
+}
+theorem cmul_lt_mono_l(x, y, z: CReal, p: CProductData(z, x), q: CProductData(z, y),
+    h: cLt(x, y), g: cPositive(z)): cLt(p.value, q.value) {
+    cmul_lt_mono_l_diff(x, y, z, p, q, cmul_data(z, csub(y, x)), h, g)
+}
+theorem cmul_le_mono_r(x, y, z: CReal, p: CProductData(x, z), q: CProductData(y, z),
+    h: cLe(x, y), g: cNonNeg(z)): cLe(p.value, q.value) {
+    let a = cmul_data(z, x);
+    let b = cmul_data(z, y);
+    cle_respects(a.value, p.value, b.value, q.value, cmul_comm(z, x, a, p), cmul_comm(z, y, b, q),
+        cmul_le_mono_l(x, y, z, a, b, h, g))
+}
+theorem cmul_lt_mono_r(x, y, z: CReal, p: CProductData(x, z), q: CProductData(y, z),
+    h: cLt(x, y), g: cPositive(z)): cLt(p.value, q.value) {
+    let a = cmul_data(z, x);
+    let b = cmul_data(z, y);
+    clt_respects(a.value, p.value, b.value, q.value, cmul_comm(z, x, a, p), cmul_comm(z, y, b, q),
+        cmul_lt_mono_l(x, y, z, a, b, h, g))
+}
+theorem csquare_strict(x, y: CReal, p: CProductData(x, x), q: CProductData(y, y),
+    h: cNonNeg(x), g: cLt(x, y)): cLt(p.value, q.value) {
+    let a = cmul_data(x, y);
+    point_le_lt(p.value, a.value, q.value, cmul_le_mono_l(x, y, x, p, a, cle_of_lt(x, y, g), h),
+        cmul_lt_mono_r(x, y, y, a, q, g, point_le_lt(czero(), x, y, h, g)))
+}
+theorem croot_unique(x, y: CReal, p: CProductData(x, x), q: CProductData(y, y),
+    h: cNonNeg(x), g: cNonNeg(y), e: RealSame(p.value, q.value)): RealSame(x, y) =
+    cle_antisymm(x, y, |u: cLt(y, x)| e.left(csquare_strict(y, x, q, p, g, u)),
+        |u: cLt(x, y)| e.right(csquare_strict(x, y, p, q, h, u)));
+theorem csqrt_unique(x, y: CReal, p: CProductData(y, y), h: cNonNeg(y), e: RealSame(p.value, cabs(x))):
+    RealSame(y, csqrt(x)) {
+    let q = cmul_data(csqrt(x), csqrt(x));
+    croot_unique(y, csqrt(x), p, q, h, csqrt_nonneg(x),
+        csame_trans(p.value, cabs(x), q.value, e, csame_sym(q.value, cabs(x), csqrt_sq(x, q))))
+}
+
+theorem cadd_mul_distr(x, y, z: CReal, p: CProductData(x, z), q: CProductData(y, z),
+    r: CProductData(cadd(x, y), z)): RealSame(r.value, cadd(p.value, q.value)) {
+    let a = cmul_data(z, x);
+    let b = cmul_data(z, y);
+    let c = cmul_data(z, cadd(x, y));
+    csame_trans(r.value, c.value, cadd(p.value, q.value), cmul_comm(cadd(x, y), z, r, c),
+        csame_trans(c.value, cadd(a.value, b.value), cadd(p.value, q.value), cmul_add_distr(z, x, y, a, b, c),
+            cadd_respects(a.value, p.value, b.value, q.value, cmul_comm(z, x, a, p), cmul_comm(z, y, b, q))))
+}
+
+// Cancellation only needs the product of the two factors to be one.
+theorem cproduct_cancel_pair(x, y, z: CReal, p: CProductData(x, y), q: CProductData(y, z),
+    r: CProductData(p.value, z), h: RealSame(q.value, cone())): RealSame(r.value, x) {
+    let a = cmul_data(x, q.value);
+    let b = cmul_data(x, cone());
+    csame_trans(r.value, a.value, x, cmul_assoc(x, y, z, p, q, r, a),
+        csame_trans(a.value, b.value, x, cproduct_respects(x, x, q.value, cone(), a, b, csame_refl(x), h), cmul_one(x, b)))
+}

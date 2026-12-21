@@ -174,3 +174,8 @@ theorem exp_first_two(a: Rat): rSame(series_sum(exp_series(a), 2), radd(rone(), 
     radd_respects(radd(rzero(), rone()), rone(), rmul(rone(), exp_ratio(a, 0)), a,
         rzero_add(rone()), same_trans(rmul(rone(), exp_ratio(a, 0)), exp_ratio(a, 0), a,
             rone_mul(exp_ratio(a, 0)), rmul_one(a)));
+
+theorem exp_rat_ge(a: Rat, h: NonNeg(a)): cLe(ofRat(radd(rone(), a)), exp_rat(a)) =
+    cle_trans(ofRat(radd(rone(), a)), ofRat(series_sum(exp_series(a), 2)), exp_rat(a),
+        ofRat_respects(series_sum(exp_series(a), 2), radd(rone(), a), exp_first_two(a)).right,
+        series_sum_le_real(exp_series(a), exp_term_nonneg(a, h), 2));

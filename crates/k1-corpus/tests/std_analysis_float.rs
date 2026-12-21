@@ -68,7 +68,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
     eprintln!(
         "{package} {local_files} files, {counts:?} declarations and theorems, creal {creal:?}"
     );
-    assert_eq!(creal, (187, 138), "shared CReal declarations and theorems");
+    assert_eq!(creal, (218, 168), "shared CReal declarations and theorems");
     assert_eq!((local_files, counts.0, counts.1), expected);
 }
 
@@ -83,12 +83,12 @@ fn run(package: &'static str, expected: (usize, usize, usize)) {
 
 #[test]
 fn float() {
-    run("num/float", (26, 1263, 706));
+    run("num/float", (26, 1354, 785));
 }
 
 #[test]
 fn analysis() {
-    run("analysis", (12, 141, 94));
+    run("analysis", (12, 180, 131));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 import self::creal_interval;
-import self::round;
+import self::eft;
 
 // Round only if both ends of the enclosure agree. Signed zeros agree
 // numerically, and NaN never certifies a real result.
@@ -206,3 +206,23 @@ theorem around_meet(x: CReal, P, Q: Rat -> Sort, h: Around(x, P), g: Around(x, Q
 theorem rounds_real_respects(F: Format, m: Mode, x, y: CReal, e: RealSame(x, y), r: Float(F),
     h: RoundsToReal(F, m, x, r)): RoundsToReal(F, m, y, r) =
     around_respects(x, y, e, |q: Rat| RoundsTo(F, m, q, r), h);
+
+// The lower endpoint of the first enclosure precedes the upper
+// endpoint of the second, even if the enclosures overlap.
+theorem rounds_real_mono(F: Format, m: Mode, x, y: CReal, xy: cLe(x, y), lt: m == NearestEven -> cLt(x, y),
+    r, s: Float(F), a: RoundsToReal(F, m, x, r), b: RoundsToReal(F, m, y, s)): float_Le(F, r, s) {
+    let l = ofRat(a.lo);
+    let u = ofRat(b.hi);
+    let le = le_of_ofRat_le(a.lo, b.hi, cle_trans(l, x, u, a.lower, cle_trans(x, y, u, xy, b.upper)));
+    rounds_mono(F, m, a.lo, b.hi, le, |e: m == NearestEven| rlt_of_not_le(a.lo, b.hi, |h: rLe(b.hi, a.lo)|
+        cle_trans(y, u, x, b.upper, cle_trans(u, l, x, ofRat_le(b.hi, a.lo, h), a.lower), lt(e))), r, s,
+        around_ends(x, |q: Rat| RoundsTo(F, m, q, r), a).left, around_ends(y, |q: Rat| RoundsTo(F, m, q, s), b).right)
+}
+theorem rounds_real_mono_lt(F: Format, m: Mode, x, y: CReal, xy: cLt(x, y), r, s: Float(F),
+    a: RoundsToReal(F, m, x, r), b: RoundsToReal(F, m, y, s)): float_Le(F, r, s) =
+    rounds_real_mono(F, m, x, y, cle_of_lt(x, y, xy), |e: m == NearestEven| xy, r, s, a, b);
+theorem rounds_real_unique_non_even(F: Format, m: Mode, no: m == NearestEven -> Empty, x: CReal, r, s: Float(F),
+    a: RoundsToReal(F, m, x, r), b: RoundsToReal(F, m, x, s)): float_Same(F, r, s) {
+    let w = around_meet(x, |q: Rat| RoundsTo(F, m, q, r), |q: Rat| RoundsTo(F, m, q, s), a, b);
+    rounds_unique_non_even(F, m, no, w.value, r, s, w.proof.left, w.proof.right)
+}

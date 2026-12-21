@@ -64,3 +64,52 @@ theorem RootStage_start<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: Ordered
         MkAnd(MkAnd(lo, hi), MkAnd(h, StrictOrder_le_of_same_r(eq, lt, le, k.ring.sem.located.add.strict, w, w, o.mul(o.one, w),
             k.ring.sem.sr.semiring.one_mul(w), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, w)))))
 }
+
+theorem Converges_le<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs, ys: Nat -> A, x, y: A,
+    hx: SeqConverges(o, lt, le, xs, x), hy: SeqConverges(o, lt, le, ys, y),
+    h: Pi(|n: Nat| le(xs(n), ys(n)))): le(x, y) {
+    let g = analysis_group(o, eq, lt, le, k).group;
+    let a = g.add;
+    let d = Ring_sub(o, x, y);
+    a.strict.le_of_not_lt(x, y, |yx: lt(y, x)| {
+        let pd = OrderedAddGroup_sub_pos(o, eq, lt, le, g, y, x, yx);
+        let t = fieldHalf(o, eq, lt, le, k, d);
+        let w = Converges_sub(o, eq, lt, le, k, xs, ys, x, y, hx, hy)(t, OrderedField_half_pos(o, eq, lt, le, k, d, pd));
+        let n = w.witness;
+        let z = Ring_sub(o, xs(n), ys(n));
+        let u = analysis_reverse(o, eq, lt, le, k, z, d, t, w.proof(n, le_refl(n)));
+        let v = analysis_sub_le(o, eq, lt, le, k, d, t, z, u.right);
+        let lo = StrictOrder_le_respects(eq, lt, le, a.strict, z, z, Ring_sub(o, ys(n), ys(n)), o.zero,
+            a.strict.eqv.selfRel(z), k.ring.inv_r(ys(n)),
+            OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, a, xs(n), ys(n), o.inv(ys(n)), h(n)));
+        let hi = StrictOrder_le_respects(eq, lt, le, a.strict, o.add(t, z), o.add(t, z), o.add(t, o.zero), t,
+            a.strict.eqv.selfRel(o.add(t, z)), a.sum.rightUnit(t),
+            OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, a, z, o.zero, t, lo));
+        a.strict.not_lt_of_le(d, t, PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(a.strict, k.ring.sem.located.cotrans),
+            d, o.add(t, z), t, v, hi), OrderedField_half_lt(o, eq, lt, le, k, d, pd))
+    })
+}
+
+theorem RootStage_limit_within<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, xs: Nat -> A, x: A,
+    h: Pi(|n: Nat| Within(le, a, xs(n), b)), hx: SeqConverges(o, lt, le, xs, x)):
+    Within(le, a, x, b) {
+    MkAnd(Converges_le(o, eq, lt, le, k, |n: Nat| a, xs, a, x, Converges_const(o, eq, lt, le, k, a), hx, |n: Nat| h(n).left),
+        Converges_le(o, eq, lt, le, k, xs, |n: Nat| b, x, b, hx, Converges_const(o, eq, lt, le, k, b), |n: Nat| h(n).right))
+}
+
+// A common limit of sign-changing brackets is a root. The argument
+// works for any such sequences and does not depend on the cut ratio.
+theorem RootStage_limit_root<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f: A -> A, c, w: A,
+    hf: UnifContOn(o, lt, le, |z: A| Within(le, a, z, b), f), l, r: Nat -> A, x: A,
+    h: Pi(|n: Nat| RootStage(o, lt, le, a, b, f, c, w, n, l(n), r(n))),
+    hl: SeqConverges(o, lt, le, l, x), hr: SeqConverges(o, lt, le, r, x)):
+    And::<Within(le, a, x, b), eq(f(x), o.zero)> {
+    let d = |z: A| Within(le, a, z, b);
+    let dx = RootStage_limit_within(o, eq, lt, le, k, a, b, l, x, |n: Nat| h(n).left.left, hl);
+    let u = UnifContOn_converges(o, lt, le, d, f, l, x, hf, dx, |n: Nat| h(n).left.left, hl);
+    let v = UnifContOn_converges(o, lt, le, d, f, r, x, hf, dx, |n: Nat| h(n).left.right, hr);
+    let z = Converges_const(o, eq, lt, le, k, o.zero);
+    MkAnd(dx, StrictOrder_le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, f(x), o.zero,
+        Converges_le(o, eq, lt, le, k, |n: Nat| f(l(n)), |n: Nat| o.zero, f(x), o.zero, u, z, |n: Nat| h(n).right.left.left),
+        Converges_le(o, eq, lt, le, k, |n: Nat| o.zero, |n: Nat| f(r(n)), o.zero, f(x), z, v, |n: Nat| h(n).right.left.right)))
+}
