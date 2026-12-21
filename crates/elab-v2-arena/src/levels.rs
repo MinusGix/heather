@@ -89,6 +89,19 @@ impl Levels {
         for i in 0..n { self.unify(self.args(a)[i], self.args(b)[i])?; }
         Ok(())
     }
+    /// Like `unify_args`, but without filling any hole.
+    pub fn agree(&mut self, a: u32, b: u32) -> Result<()> {
+        let n = self.args(a).len();
+        ensure(n == self.args(b).len(), "universe arity mismatch")?;
+        for i in 0..n {
+            let (x, y) = (self.args(a)[i], self.args(b)[i]);
+            self.agree_one(x, y)?;
+        }
+        Ok(())
+    }
+    pub fn agree_one(&mut self, a: u32, b: u32) -> Result<()> {
+        ensure(a == b || self.resolve(a)? == self.resolve(b)?, super::calls::UNDECIDED)
+    }
     pub fn instantiate(&mut self, l: &L, args: u32) -> Result<u32> {
         if let &[(p, 0)] = l.offsets() && l.floor() == 0 {
             return self.args(args).get(p as usize).copied().ok_or_else(|| "missing universe".into());

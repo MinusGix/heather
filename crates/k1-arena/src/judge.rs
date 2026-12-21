@@ -309,10 +309,18 @@ impl Checker<'_> {
     pub(super) fn same_term(&mut self, x: T, y: T, ty: T) -> Result<bool> {
         self.f.tick()?;
         if self.alike(x, y)? { return Ok(true); }
+        let keys = (self.spell(x)?, self.spell(y)?);
+        if let Some(&ok) = self.vm.decided.get(&keys) { return Ok(ok); }
+        let ok = self.same_inner(x, y, ty)?;
+        self.vm.decided.insert(keys, ok);
+        Ok(ok)
+    }
+    fn same_inner(&mut self, x: T, y: T, ty: T) -> Result<bool> {
         let t = self.force(ty)?;
         match self.vm.val(t) {
             Val::Atom(Unit | Empty | SEmpty, _) | Val::Node(SEq | Squash, _) => return Ok(true),
             Val::Bind { tag: tag @ (Pi | Sigma), dom, body, env } => {
+                let Some((x, y)) = self.unlike(x, y)? else { return Ok(true) };
                 self.f.enter()?;
                 let ok = self.same_eta(x, y, tag, (dom, body, env))?;
                 self.f.leave();
@@ -324,6 +332,7 @@ impl Checker<'_> {
                     && let Some(&Kind::Struct { params, fields }) = self.db.kinds.get(&id)
                 {
                     if params != args.len() { return Err(Error::Mismatch); }
+                    let Some((x, y)) = self.unlike(x, y)? else { return Ok(true) };
                     self.f.enter()?;
                     let ok = self.same_struct(x, y, (id, ls), &args, fields)?;
                     self.f.leave();
@@ -332,7 +341,7 @@ impl Checker<'_> {
             }
             _ => {}
         }
-        let (l, r) = (self.force(x)?, self.force(y)?);
+        let Some((l, r)) = self.unlike_values(x, y)? else { return Ok(true) };
         self.same_values(l, r)
     }
     /// Compare functions at a fresh argument, and pairs by projection.
@@ -371,8 +380,7 @@ impl Checker<'_> {
 
     /// Compare two types.
     pub(super) fn same_type(&mut self, x: T, y: T) -> Result<bool> {
-        if self.alike(x, y)? { return Ok(true); }
-        let (l, r) = (self.force(x)?, self.force(y)?);
+        let Some((l, r)) = self.unlike_values(x, y)? else { return Ok(true) };
         self.same_values(l, r)
     }
 
@@ -396,8 +404,8 @@ impl Checker<'_> {
             if k == ZERO { return Ok(n == m); }
             let (n, m) = (self.minus(n, k)?, self.minus(m, k)?);
             let (x, y) = (self.vm.joined(n, x)?, self.vm.joined(m, y)?);
-            if self.alike(x, y)? { return Ok(true); }
-            (l, r) = (self.force(x)?, self.force(y)?);
+            let Some(next) = self.unlike_values(x, y)? else { return Ok(true) };
+            (l, r) = next;
         };
         let ok = match (p, q) {
             (Val::Atom(..), Val::Atom(..)) => return Ok(p == q),
@@ -433,7 +441,11 @@ impl Checker<'_> {
         Ok(t)
     }
     fn same_target(&mut self, x: T, y: T) -> Result<Option<T>> {
-        let (l, r) = (self.force(x)?, self.force(y)?);
+        let Some((l, r)) = self.unlike_values(x, y)? else {
+            // Equal, so only the type is wanted.
+            let v = self.force(x)?;
+            return self.same_stuck(v, v);
+        };
         self.same_stuck(l, r)
     }
     fn same_stuck_inner(&mut self, l: V, r: V) -> Result<Option<T>> {
@@ -443,7 +455,7 @@ impl Checker<'_> {
             (Val::App { n, .. }, Val::App { n: m, .. }) if n == m => {
                 let ((f, xs), (g, ys)) = (self.vm.spine(l), self.vm.spine(r));
                 self.f.charge(xs.len())?;
-                let Some(mut ty) = self.same_stuck(f, g)? else { return Ok(None) };
+                let Some(ty) = self.same_stuck(f, g)? else { return Ok(None) };
                 // As for Fst and Snd, compare a stuck target without eta.
                 let target = match self.vm.val(f) {
                     Val::Const(id, _) => match self.db.kinds.get(&id) {
@@ -452,18 +464,23 @@ impl Checker<'_> {
                     },
                     _ => None,
                 };
-                for (i, (&x, &y)) in xs.iter().zip(&ys).enumerate() {
-                    let (dom, cod, env) = self.expect_bind(ty, Pi)?;
-                    if !(if target == Some(i) { self.same_type(x, y)? } else { self.same_term(x, y, dom)? }) {
-                        return Ok(None);
-                    }
-                    ty = self.close(cod, env, x)?;
-                }
-                ty
+                return self.same_arguments(ty, &xs, &ys, target);
             }
             (Val::Node(s, xs), Val::Node(t, ys)) if s == t => return self.same_eliminators(s, xs, ys),
             _ => return Ok(None),
         }))
+    }
+    /// Compare the arguments of two functions of type `ty`, each at the type
+    /// the ones before it give, and return the type of the result.
+    pub(super) fn same_arguments(&mut self, mut ty: T, xs: &[T], ys: &[T], target: Option<usize>) -> Result<Option<T>> {
+        for (i, (&x, &y)) in xs.iter().zip(ys).enumerate() {
+            let (dom, cod, env) = self.expect_bind(ty, Pi)?;
+            if !(if target == Some(i) { self.same_type(x, y)? } else { self.same_term(x, y, dom)? }) {
+                return Ok(None);
+            }
+            ty = self.close(cod, env, x)?;
+        }
+        Ok(Some(ty))
     }
     /// The domain of a function value.
     fn domain(&mut self, f: T) -> Result<T> {

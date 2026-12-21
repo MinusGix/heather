@@ -1,7 +1,6 @@
 # The fast kernel: same rules, much faster
 
-Status: **approved 2026-12-21. Steps 1 to 5 of §11 are built.** Comparing before unfolding
-in the kernel, and packed words, are not. "Today" below means
+Status: **approved 2026-12-21. Steps 1 to 6 of §11 are built.** Packed words are not. "Today" below means
 `a1815456e`, before any of it. Step 4 differs from the approved plan:
 [what changed](#what-changed-while-building-it).
 
@@ -245,8 +244,22 @@ function. Today `mul(200, x) == mul(100 + 100, x)` fails with a depth error, bec
 the kernel unfolds both sides 200 times.
 
 The risk is wasted work: failing on the arguments and then unfolding, at every level.
-The kernel will remember failed comparisons within a declaration and count the work
-as fuel.
+The kernel remembers its answers within a declaration and counts the work as fuel.
+
+**Built,** in [`calls.rs`](../../crates/k1-arena/src/calls.rs), with three additions:
+
+- **Definitions unfold one at a time, the newest first.** The two sides often start with
+  different functions, where one unfolds to a call of the other. An older definition
+  can't mention a newer one, so this order can't step past the call they share.
+- **An attempt has a limit:** an eighth of the remaining fuel, and at most about a
+  million steps. A function may ignore an argument that would never finish.
+- **"Equal" answers are remembered too.** Otherwise, when a function ignores the one
+  argument that differs, the rest are compared again after unfolding. Nested calls
+  doubled the work at every level.
+
+The elaborator does the same in its own
+[`calls.rs`](../../crates/elab-v2-arena/src/calls.rs). An attempt there never fills in a
+hole: `f(?a)` can equal `f(b)` without `?a` being `b`.
 
 ## 8. The elaborator
 
@@ -306,7 +319,7 @@ Each step lands separately, and the library must still check after each one.
 | 3. **Done.** Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
 | 4. **Done.** Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
 | 5. **Done.** The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
-| 6. Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` passes without it, on the old kernel too, when `heather check` shares repeated terms |
+| 6. **Done.** Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` passes without it, on the old kernel too, when `heather check` shares repeated terms |
 | 7. Packed words | 1,000 mixing rounds check in the real kernel |
 
 Steps 5 and 6 can run alongside 4. Porting Rattle's *definitions* can start any time.
@@ -331,7 +344,7 @@ Running them needs step 4, and long runs need step 7.
 | Native operations | equations checked by the kernel |
 | Opening and packing words | equations checked by the kernel, plus tests |
 
-The fast kernel was 3,064 lines before this and 3,430 after step 3. It is about 4,040 after step 5. I'd set a **ceiling of 5,000** and stop to
+The fast kernel was 3,064 lines before this and 3,430 after step 3. It is about 4,220 after step 6. I'd set a **ceiling of 5,000** and stop to
 rethink if we pass it. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
@@ -422,9 +435,19 @@ seed per run. No result depended on the seed before, and a test keeps it that wa
 elaborator's table of shared terms is now exact and starts empty for each declaration,
 so a proof's cost doesn't depend on hash collisions or on what was checked before it.
 
-**Still close to the limit:** `eg_preview_spec` in `std::data::egraph` uses 95% of its
-budget. It compares two calls that differ in one argument by unfolding both, which is
-the case step 6 is about.
+Results from step 6, over all of `std`:
+
+| | Before | After |
+| --- | --- | --- |
+| Elaborator steps | 559 million | 354 million |
+| Kernel steps | 49 million | 45 million |
+| The most expensive proof, of 10 million steps allowed | 9.4 million | 4.5 million |
+| `eg_preview_spec` in `std::data::egraph`, which was the most expensive | 9.4 million | 0.13 million |
+| Time to check | 20 to 22 s | 18.4 s |
+
+`BitVec(mul(5000, n))` and `BitVec(mul(4000 + 1000, n))` are now the same type to the
+elaborator, which used to run out of depth. The proofs generated for `std` didn't change.
+When two such calls really do differ, the answer can still be "ran out", not "no".
 
 Two things the design had missed:
 

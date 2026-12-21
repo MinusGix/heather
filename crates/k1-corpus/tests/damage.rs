@@ -335,6 +335,46 @@ fn sums_in_types() {
     }
 }
 
+/// The elaborator compares the arguments of two calls before unfolding them,
+/// and never takes that comparison as more than a hint.
+#[test]
+fn calls_in_types() {
+    let mut module = words();
+    let mut check = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        module.extend(&ast).map_err(|e| e.message)
+    };
+    check("fn pick(b: Bool, n: Nat) -> Nat { match b { true => 7, false => n } }
+        fn spin(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => spin(k) } }
+        fn keep(a, b: Nat) -> Nat { a }
+        fn wide(n: Nat) -> Nat { mul(5000, n) }").unwrap();
+    for (i, (from, to)) in [
+        ("mul(5000, n)", "mul(4000 + 1000, n)"),
+        ("mul(5000, n)", "mul(5000, 0 + n)"),
+        // Only one side needs unfolding, down to the call they share.
+        ("wide(wide(n))", "mul(4999 + 1, wide(0 + n))"),
+        ("mul(4999 + 1, wide(0 + n))", "wide(wide(n))"),
+        // The arguments differ, but the definition ignores them.
+        ("pick(true, n)", "pick(true, Succ(n))"),
+        ("keep(n, spin(pow(2, 60)))", "keep(0 + n, spin(pow(2, 61)))"),
+    ].into_iter().enumerate() {
+        check(&format!("fn cast_call{i}(n: Nat, x: BitVec({from})) -> BitVec({to}) {{ x }}"))
+            .unwrap_or_else(|e| panic!("{from} and {to}: {e}"));
+    }
+    for (i, (from, to)) in [
+        ("pick(false, n)", "pick(false, Succ(n))"),
+        ("pick(true, n)", "pick(false, n)"),
+        ("keep(n, 1)", "keep(Succ(n), 1)"),
+    ].into_iter().enumerate() {
+        let src = format!("fn bad_call{i}(n: Nat, x: BitVec({from})) -> BitVec({to}) {{ x }}");
+        assert_eq!(check(&src), Err("type mismatch".into()), "{src}");
+    }
+    // The first argument allows any `n`, so it must not settle on 3.
+    check("fn later_five({ n: Nat }, h: BitVec(pick(true, n)), x: BitVec(n)) -> Nat { n }
+        fn found_five(h: BitVec(pick(true, 3)), x: BitVec(5)) -> Nat { later_five(h, x) }").unwrap();
+}
+
 /// The same source gives the same proofs, down to the byte.
 #[test]
 fn output_is_repeatable() {

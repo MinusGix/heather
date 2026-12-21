@@ -55,6 +55,13 @@ struct Thunk {
     /// The number of its spelling, or zero before it is needed.
     key: u32,
 }
+/// A definition applied to delayed arguments.
+#[derive(Clone)]
+pub(super) struct Call {
+    pub id: u32,
+    pub ls: Ls,
+    pub args: Arc<[T]>,
+}
 /// One layer of a term, over the numbers of its parts. Free variables are
 /// unique, so a number means the same under any binder.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -143,6 +150,13 @@ pub(super) struct Values {
     /// Closed functions, with the spelling of a type each was checked at.
     pub checked: HashSet<(E, u32)>,
     pub converted: HashSet<(V, V)>,
+    /// Answers so far, by spelling. Without them, terms compared in a failed
+    /// attempt would be compared again after unfolding, at every level.
+    pub decided: HashMap<(u32, u32), bool>,
+    /// Calls whose arguments took too long to compare.
+    pub abandoned: HashSet<(u32, u32)>,
+    calls: HashMap<T, Option<Call>>,
+    unfolded: HashMap<T, T>,
 }
 
 impl Values {
@@ -219,6 +233,8 @@ impl Values {
         self.thunk(Src::Done, Some(v))
     }
     pub fn known(&self, t: T) -> Option<V> { self.thunks[t.0 as usize].val }
+    /// Record a value found through an unfolded copy.
+    pub fn settle(&mut self, t: T, v: V) { self.thunks[t.0 as usize].val.get_or_insert(v); }
     /// Delay a former whose operands are already delayed.
     pub fn node(&mut self, tag: Tag, xs: &[T]) -> Result<T> {
         let mut row = PAD;
@@ -359,6 +375,58 @@ impl Checker<'_> {
             Some(v) => Ok(v),
             None => self.run(Force(t)),
         }
+    }
+
+    /// Read a delayed term as a call of a definition that can unfold. This
+    /// applies functions written out in place, and evaluates nothing.
+    pub(super) fn as_call(&mut self, t: T) -> Result<Option<Call>> {
+        if let Some(c) = self.vm.calls.get(&t) { return Ok(c.clone()); }
+        // The next argument is last.
+        let (mut at, mut args) = (t, vec![]);
+        let call = 'found: loop {
+            self.f.tick()?;
+            let (mut e, mut env) = match self.vm.thunks[at.0 as usize].src {
+                Src::Term(e, env) => (e, env),
+                Src::Node(App, [f, x, ..]) => { args.push(x); at = f; continue }
+                _ => break None,
+            };
+            loop {
+                self.f.tick()?;
+                let n = self.db.node(e);
+                let [a, b, ..] = n.operands.map(E);
+                match n.tag {
+                    Var => { at = self.entry(env, a.0)?; continue 'found }
+                    App => { args.push(self.delay(b, env)?); e = a }
+                    Lam => {
+                        let Some(x) = args.pop() else { break 'found None };
+                        env = self.vm.extend(env, x)?;
+                        e = b;
+                    }
+                    Const if self.db.prefix.get(a.0 as usize).is_some_and(|c| c.body.is_some()) => {
+                        let levels = self.db.arguments(n).to_vec();
+                        let ls = if levels.is_empty() { 0 } else { self.list_in(levels, self.vm.envs[env.0 as usize].ls)? };
+                        args.reverse();
+                        break 'found Some(Call { id: a.0, ls, args: args.into() });
+                    }
+                    _ => break 'found None,
+                }
+            }
+        };
+        self.vm.calls.insert(t, call.clone());
+        Ok(call)
+    }
+    /// The body of a definition applied to the arguments of this call.
+    pub(super) fn unfold(&mut self, t: T, call: &Call) -> Result<Option<T>> {
+        if self.db.fast.contains_key(&call.id) { return Ok(None); }
+        if let Some(&u) = self.vm.unfolded.get(&t) { return Ok(Some(u)); }
+        self.f.charge(call.args.len() + 1)?;
+        let entry = &self.db.prefix[call.id as usize];
+        let (params, body) = (entry.params, entry.body.ok_or(Error::InvalidBlock)?);
+        if self.vm.lists[call.ls as usize].len() != usize::from(params) { return Err(Error::Level); }
+        let mut u = self.delay(body, self.vm.root(call.ls))?;
+        for &x in &*call.args { u = self.vm.apply(u, x)?; }
+        self.vm.unfolded.insert(t, u);
+        Ok(Some(u))
     }
 
     fn run(&mut self, mut state: State) -> Result<V> {

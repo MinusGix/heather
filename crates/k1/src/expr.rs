@@ -255,6 +255,8 @@ impl Fuel {
         }
     }
     pub fn remaining(&self) -> u64 { self.remaining }
+    /// At most this much of the fuel, at the same depth.
+    pub fn portion(&self, limit: u64) -> Self { Self { remaining: self.remaining.min(limit), ..*self } }
     pub fn enter(&mut self) -> Result<()> {
         if self.depth >= MAX_DEPTH {
             return Err(Error::Depth);

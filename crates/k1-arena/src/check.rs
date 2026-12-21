@@ -13,6 +13,8 @@ mod scratch;
 mod value;
 #[path = "judge.rs"]
 mod judge;
+#[path = "calls.rs"]
+mod calls;
 #[path = "fast.rs"]
 mod fast;
 pub(super) use fast::Op;
@@ -37,6 +39,7 @@ impl Arena {
             db: self,
             params,
             f: fuel,
+            trying: false,
             vm: value::Values::new(),
         }
     }
@@ -112,6 +115,8 @@ struct Checker<'a> {
     base: usize,
     params: u16,
     f: Fuel,
+    /// Inside an attempt to compare calls by their arguments.
+    trying: bool,
     /// The telescope as terms. `vm` holds the same context as values.
     ctx: Vec<E>,
     vm: value::Values,

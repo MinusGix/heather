@@ -1,4 +1,4 @@
-use heather_k1::hash::HashMap;
+use heather_k1::hash::{HashMap, HashSet};
 use super::{Module, Result, ensure};
 use Node::*;
 
@@ -90,7 +90,7 @@ macro_rules! nodes {
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
                 let mut todo = vec![root];
-                let mut seen = heather_k1::hash::HashSet::default();
+                let mut seen = HashSet::default();
                 while let Some(x) = todo.pop() {
                     if !seen.insert(x) { continue; }
                     if seen.len() > 4096 { return false; }
@@ -226,6 +226,13 @@ pub(super) struct Arena {
     hasher: std::hash::BuildHasherDefault<heather_k1::hash::Fixed>,
     // Don't look for finished terms again until this few steps are left.
     pub(super) next_ask: usize,
+    /// Inside an attempt to compare calls by their arguments.
+    pub(super) trying: bool,
+    /// Answers found in attempts. Without them, terms compared in a failed
+    /// one would be compared again after unfolding, at every level.
+    decided: HashMap<(ExprId, ExprId), bool>,
+    /// Calls whose arguments couldn't be compared.
+    pub(super) abandoned: HashSet<(ExprId, ExprId)>,
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
@@ -272,6 +279,9 @@ impl Arena {
         self.slots.truncate(s);
         self.nodes.truncate(n);
         self.normal.clear();
+        // These name nodes and depend on solutions.
+        self.decided.clear();
+        self.abandoned.clear();
     }
     #[inline]
     pub(super) fn sharing(&self) -> bool {
@@ -654,11 +664,11 @@ impl Arena {
     /// Whether two terms are written the same, seeing through solved
     /// metavariables. Copies of a term needn't share an ID, and unfolding
     /// both can cost millions of steps. Gives up on very large terms.
-    fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+    pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         const VISITS: usize = 4096;
         if self.get(a) == self.get(b) { return Ok(true); }
         let mut todo = vec![(a, b)];
-        let mut seen = heather_k1::hash::HashSet::default();
+        let mut seen = HashSet::default();
         while let Some((x, y)) = todo.pop() {
             let (x, y) = (self.solved(x), self.solved(y));
             let (l, r) = (self.get(x), self.get(y));
@@ -728,17 +738,25 @@ impl Arena {
         }
         result
     }
-    fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+    pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
         loop {
             if self.alike(a, b)? { return Ok(()); }
+            if let Some(&same) = self.decided.get(&(a, b)) { return ensure(same, "type mismatch"); }
             match self.compare_heads(module, a, b, d, defer) {
-                Ok(None) => return Ok(()),
+                Ok(None) => {
+                    if self.trying { self.decided.insert((a, b), true); }
+                    return Ok(());
+                }
                 Ok(Some(next)) => (a, b) = next,
                 Err(e) if e.message == "depth" => {
                     let same = self.ask_same(module, a, b)?.ok_or(e)?;
                     return ensure(same, "type mismatch");
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    // Attempts fill nothing in, so answers hold until a rollback.
+                    if self.trying && e.message == "type mismatch" { self.decided.insert((a, b), false); }
+                    return Err(e);
+                }
             }
         }
     }
@@ -748,6 +766,7 @@ impl Arena {
         self.tick(d)?;
         let original = (a,b);
         let start = self.levels.fuel;
+        let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;
         // Parts of an expensive value are often expensive too.
@@ -765,7 +784,7 @@ impl Arena {
             if self.same(a, b)? {
                 return Ok(None);
             }
-        } else if left.is_some() || right.is_some() {
+        } else if !self.trying && (left.is_some() || right.is_some()) {
             // A rule inferred through symmetry must keep the original
             // constant-headed endpoints for syntactic simp matching.
             let preserve = module.tactics.as_ref().is_some_and(|s| s.dispatching);
@@ -779,6 +798,7 @@ impl Arena {
             }
         }
         if left.or(right).is_some() {
+            ensure(!self.trying, super::calls::UNDECIDED)?;
             ensure(defer, "non-pattern")?;
             let equation = self.waiting.len();
             self.waiting.push(Equation {
@@ -822,9 +842,12 @@ impl Arena {
             }
             (Succ(x), Succ(y)) => Ok(Some((x, y))),
             (Global(i, l), Global(j, r)) | (Rec(i, l), Rec(j, r)) if i == j =>
-                self.levels.unify_args(l, r).map(|()| None),
+                if self.trying { self.levels.agree(l, r) } else { self.levels.unify_args(l, r) }.map(|()| None),
             (x, y) if x.tag() == y.tag() && x.level().is_some() =>
-                self.levels.unify(x.level().unwrap(), y.level().unwrap()).map(|()| None),
+{
+                let (x, y) = (x.level().unwrap(), y.level().unwrap());
+                if self.trying { self.levels.agree_one(x, y) } else { self.levels.unify(x, y) }.map(|()| None)
+            }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { eq(a, b)?; }
                 Ok(None)

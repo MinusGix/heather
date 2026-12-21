@@ -46,7 +46,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests | 2,230 lines of Rust | 4,040 lines of Rust |
+| Size, without tests | 2,240 lines of Rust | 4,220 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
 
@@ -143,6 +143,7 @@ what you trust, and every one belongs in this table.
 | Fast multiplication, division with remainder, and halving | the Heather definition | [the kernel checks equations](#how-fast-arithmetic-is-checked) for each definition | in use |
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
+| Comparing the arguments of two calls before unfolding them | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function; a "no" decides nothing; tests where each argument or universe differs | in use |
 | Remembering results while checking one declaration | doing the same work again | code review and tests | in use |
 | Words stored as packed bits | the same `BitVec` | the kernel checks each operation bit by bit | planned |
 

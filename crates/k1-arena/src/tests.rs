@@ -1,5 +1,5 @@
 use super::*;
-use k1::{Fuel, LevelExpr, Node::*};
+use k1::{Expr, Fuel, LevelExpr, Node::*};
 
 #[test]
 fn all_formers() {
@@ -358,4 +358,74 @@ fn elim_nat_ignores_expanding_step_at_zero() {
     let e = ElimNat(lam(Nat.expr()), NatLit(7).expr(), step, NatLit(0).expr()).expr();
     let z = db.import(&e).unwrap();
     assert_eq!(db.def_eq(0, z, y, 2000), Ok(true));
+}
+
+/// Calls are equal when their arguments are, found without unfolding them.
+/// Anything short of that has to give the answer unfolding would.
+#[test]
+fn calls_compare_by_their_arguments() {
+    let nat = Nat.expr();
+    let global = |i: u32| Const(i, vec![]).expr();
+    let lam = |body: Expr| Lam(Nat.expr(), body).expr();
+    let var = |i| Var(i).expr();
+    let binary = Pi(nat.clone(), Pi(nat.clone(), nat.clone()).expr()).expr();
+    let unary = Pi(nat.clone(), nat.clone()).expr();
+    let two = |f: u32, x: &Expr, y: &Expr| global(f).app(x.clone()).app(y.clone());
+    let mut db = Arena::default();
+    let mut add = |params, ty: &Expr, body: Option<Expr>| {
+        let ty = db.import(ty).unwrap();
+        let decl = match body {
+            Some(b) => check::Decl::Def(ty, db.import(&b).unwrap()),
+            None => check::Decl::Axiom(ty),
+        };
+        db.add(params, decl, 100_000).unwrap()
+    };
+    let a = global(add(0, &nat, None));
+    let b = global(add(0, &nat, None));
+    let f = add(0, &binary, None);
+    let both = add(0, &binary, Some(lam(lam(two(f, &var(1), &var(0))))));
+    let skip = add(0, &binary, Some(lam(lam(two(f, &var(1), &var(1))))));
+    // One step for each successor, so a large number never finishes.
+    let count = ElimNat(lam(Nat.expr()), Zero.expr(), lam(lam(var(0))), var(0)).expr();
+    let spin = add(0, &unary, Some(lam(count)));
+    let outer = add(0, &unary, Some(lam(two(both, &global(spin).app(var(0)), &a))));
+    let rename = add(0, &unary, Some(lam(global(spin).app(var(0)))));
+    let level = add(1, &nat, None);
+    let at = Const(level, vec![LevelExpr::param(0)]).expr();
+    let level = add(1, &unary, Some(lam(two(f, &at, &var(0)))));
+
+    let copy = |x: &Expr| lam(var(0)).app(x.clone());
+    let endless = |n: u64| global(spin).app(NatLit(n).expr());
+    let at_level = |n| Const(level, vec![LevelExpr::constant(n)]).expr().app(a.clone());
+    let nest = |leaf: Expr, last: &Expr| (0..60).fold(leaf, |x, _| two(skip, &x, last));
+    let (m, n) = (1 << 60, 1 << 61);
+    let endless_copy = global(spin).app(copy(&NatLit(m).expr()));
+    for (name, x, y, same) in [
+        ("copies", two(both, &a, &b), two(both, &copy(&a), &copy(&b)), true),
+        ("swapped", two(both, &a, &b), two(both, &b, &a), false),
+        ("first differs", two(both, &a, &a), two(both, &b, &a), false),
+        ("last differs", two(both, &a, &a), two(both, &a, &b), false),
+        ("ignored", two(skip, &a, &a), two(skip, &a, &b), true),
+        ("only the ignored agree", two(skip, &a, &a), two(skip, &b, &a), false),
+        ("endless and ignored", two(skip, &a, &endless(m)), two(skip, &copy(&a), &endless(n)), true),
+        ("endless but copied", two(both, &endless(m), &a), two(both, &copy(&endless(m)), &a), true),
+        ("one unfolds to the other", global(outer).app(NatLit(m).expr()), two(both, &endless(m), &copy(&a)), true),
+        ("and on the right", two(both, &endless(m), &copy(&a)), global(outer).app(NatLit(m).expr()), true),
+        // Unfolding the older one here would lose the call, and never finish.
+        ("endless, newer first", global(rename).app(NatLit(m).expr()), endless_copy.clone(), true),
+        ("endless, newer second", endless_copy, global(rename).app(NatLit(m).expr()), true),
+        ("and then differs", global(outer).app(Zero.expr()), two(both, &endless(0), &b), false),
+        ("same universe", at_level(1), copy(&at_level(1)), true),
+        ("other universe", at_level(0), at_level(1), false),
+        // Each level fails on the last argument, and then compares the first again.
+        ("nested", nest(a.clone(), &a), nest(copy(&a), &b), true),
+        ("nested, other leaf", nest(a.clone(), &a), nest(b.clone(), &b), false),
+    ] {
+        let (x, y) = (db.import(&x).unwrap(), db.import(&y).unwrap());
+        assert_eq!(db.def_eq(0, x, y, 10_000_000), Ok(same), "{name}");
+        if !name.contains("endless") { assert_eq!(db.def_eq(0, x, y, 100_000), Ok(same), "{name}, with less fuel"); }
+    }
+    // Running out is never an answer.
+    let (x, y) = (db.import(&endless(m)).unwrap(), db.import(&endless(n)).unwrap());
+    assert_eq!(db.def_eq(0, x, y, 1_000_000), Err(k1::Error::Fuel));
 }
