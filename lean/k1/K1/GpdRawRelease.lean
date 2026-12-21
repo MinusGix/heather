@@ -1684,4 +1684,50 @@ theorem exclude_of_local_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
   obtain ⟨_,_,_,_,d,k⟩ := h.slotFailure (frames _ _ _ _ _ _ o cr fr lt depth h)
   exact slot _ _ _ _ _ _ _ _ _ _ o cr fr lt depth h d k
 
+
+/-- Branch descent can precede any route, including a nested beta
+descent under a projection. -/
+theorem JBranches.route {f g p} (j : JBranches f g) (r : LoopRoute p g) :
+    LoopRoute p f := by
+  induction j with
+  | slot => exact .slot r
+  | refl h => exact .path h r
+  | trans _ _ left right => exact left (right r)
+
+theorem FocusedBelow.noRoute {p f q} (h : FocusedBelow p f q) :
+    ¬ LoopRoute p q := by
+  obtain ⟨_,_,u,t⟩ := h
+  exact noLoopRoute (.direct u) t
+
+/-- Neither a syntactic Sigma match on the branch nor a typing
+of the released projection is needed. -/
+theorem Obstruction.noFstRoute {p q T} (o : Obstruction (.Fst p) T)
+    (j : JBranches p q) : ¬ LoopRoute (.domain .root) q :=
+  (o.fstBelow j).noRoute
+
+theorem Obstruction.noSndRoute {p q T} (o : Obstruction (.Snd p) T)
+    (n : LoopNeutral p) (j : JBranches p q) : ¬ LoopRoute (.fiber .root) q :=
+  (o.sndBelow n j).noRoute
+
+/-- Sampling a neutral argument also dispenses with retyping that
+argument at the domain of a lambda reached after the release. -/
+theorem Obstruction.noAppRoute {f a q T} (o : Obstruction (.App f a) T)
+    (n : LoopNeutral a) (nv : LoopNonVar a) (j : JBranches f q) :
+    ¬ LoopRoute (.fiber .root) q := by
+  obtain ⟨_,v,t,_⟩ := o.appBranch n nv j
+  exact noLoopRoute (.direct v) t
+
+/-- It suffices to cover the remaining ordinary and frozen cases by
+routes. Neither premise requires preservation of typing by reduction. -/
+theorem exclude_of_routes {D : Signature} (ng : ∀ i, D.arity i = none)
+    (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → LoopRoute .root f)
+    (frozen : ∀ f T g, Obstruction f T → Critical f → ReleaseBoundary f g T →
+      FrozenFailure f g → LoopRoute .root f) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_no_input_failure ng
+  · intro f T g o c s
+    exact noLoopRoute o.1 o.2.1 (ordinary f T g o c s)
+  · intro f T g o c b h
+    exact noLoopRoute o.1 o.2.1 (frozen f T g o c b h)
+
 end K1.GpdRaw
