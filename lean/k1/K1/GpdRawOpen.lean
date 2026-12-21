@@ -498,7 +498,8 @@ private theorem checkOrigin {m A x y B a b i n R z p j}
     (h : Whnf bare m (.Id A x y))
     (k : Whnf bare A (.Id B a b)) (u : Whnf bare x (.Var i)) (r : path y)
     (e : args z p i = .Var j) (d : Decodes n (inst (args z p) m) R) :
-    j = 0 ∧ Marked R := by
+    j ≠ 2 → j = 0 ∧ Marked R := by
+  intro ne
   let ρ := args z p
   have w := map_trace h ρ (by intro _ s; cases s)
   have v := map_trace k ρ (by intro _ s; cases s)
@@ -526,7 +527,9 @@ private theorem checkOrigin {m A x y B a b i n R z p j}
         | succ i =>
           rcases xx with ⟨_,l,_⟩|l
           · exact (nx.noPath l).elim
-          · exact (l.2.2.2 i t ab).elim
+          · have no := l.2.2.2 i t
+            rw [if_neg (show i ≠ 1 by omega)] at no
+            exact (no ab).elim
       · exact (bad.1.noPath q).elim
 
 private def natLoop := push (.Var 0) (push (.Var 1) (push .Nat openLoop))
@@ -611,7 +614,11 @@ private theorem slotCodesAt {A x y H m v}
     obtain ⟨_,dz,_⟩ := universe_iff.mp (useM (l := .Zero) (r := .Zero)
       (p := .Var 1) (q := .Var 1)
       ⟨_,.id a xx zz,.id a xx zz,.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,
-        fun _ _ => diff⟩⟩)
+        by
+          intro i w
+          have hi := Expr.Var.inj (whnf_unique (.done Head.var.stop) w)
+          rw [if_neg (show i ≠ 1 by omega)]
+          exact diff⟩⟩)
     obtain ⟨_,db,de⟩ := universe_iff.mp (useM (l := inst ρ x) (r := .Var 1)
       (p := inst ρ (.Refl A x)) (q := .Refl .Nat (.Var 1))
       ⟨_,.id a xx xx,by rw [st.identEq xx xl]; exact .id a xx unknownSelf,
@@ -638,9 +645,9 @@ private theorem slotTestAt {dom A x y H m v}
   obtain ⟨_,_,_,_,_,_,i,h,k,s,r,o⟩ := origins (me.mp mark) md
   rcases o with rfl|rfl
   · obtain ⟨_,z,_⟩ := get _ _ _ dz
-    cases (checkOrigin h k s r (j := 1) rfl z).1
+    cases (checkOrigin h k s r (j := 1) rfl z (by decide)).1
   · obtain ⟨_,z,eqz⟩ := get _ _ _ de
-    exact ⟨_,_,db,eqz.mpr (checkOrigin h k s r (j := 0) rfl z).2⟩
+    exact ⟨_,_,db,eqz.mpr (checkOrigin h k s r (j := 0) rfl z (by decide)).2⟩
 
 theorem slotFocus {dom T m b} (h : HasType bare loops.raw (.J m b (.Var 0)) T)
     (d : FocusTest dom T) : ∃ S, HasType bare loops.raw b S ∧ FocusTest dom S := by
@@ -2827,15 +2834,19 @@ theorem ProbeTrace.after {i T U} (h : ProbeTrace i T) (s : Step bare T U) :
     · exact ⟨_,_,.inl (drop w),r⟩
     · exact ⟨_,_,.inr (drop w),r⟩
 
-/-- A successful computation survives any substitution fixing the loop
-slot. No decoding of the generic expression is required. -/
-theorem ProbeTrace.instantiate {i T} (t : ProbeTrace i T) (ρ : Env)
-    (fix : ρ 0 = .Var 0) : ProbeTrace i (inst ρ T) := by
+private theorem mapRead {t k ρ j} (w : Whnf bare t (.Var k))
+    (h : Whnf bare ((ρ : Env) k) (.Var j)) : Whnf bare (inst ρ t) (.Var j) := by
+  generalize eq : Expr.Var k = z at w
+  induction w with
+  | done => rw [← eq,Raw.inst_var]; exact h
+  | more s _ ih => exact .more (inst_step (fun _ => rfl) ρ s) (ih eq)
+
+theorem ProbeRead.instantiate {i T k j} (t : ProbeRead k i T) (ρ : Env)
+    (fix : Whnf bare (ρ k) (.Var j)) : ProbeRead j i (inst ρ T) := by
   induction i generalizing T with
   | root =>
     obtain ⟨_,_,_,_,_,_,w,v,u,_,_,p⟩ := t
-    have l := map_trace u ρ (by rw [Raw.inst_var,fix]; exact Head.var.stop)
-    rw [Raw.inst_var,fix] at l
+    have l := mapRead u fix
     exact ⟨_,_,_,_,_,_,map_trace w ρ (by intro _ s; cases s),
       map_trace v ρ (by intro _ s; cases s),l,_,_,map_trace p ρ (by intro _ s; cases s)⟩
   | domain i ih =>
@@ -2849,6 +2860,12 @@ theorem ProbeTrace.instantiate {i T} (t : ProbeTrace i T) (ρ : Env)
       rw [Raw.inst_subst, ← Raw.inst_body] at r
     · exact ⟨_,_,.inl (map_trace w ρ (by intro _ s; cases s)),r⟩
     · exact ⟨_,_,.inr (map_trace w ρ (by intro _ s; cases s)),r⟩
+
+/-- A successful computation survives any substitution fixing the loop
+slot. No decoding of the generic expression is required. -/
+theorem ProbeTrace.instantiate {i T} (t : ProbeTrace i T) (ρ : Env)
+    (fix : ρ 0 = .Var 0) : ProbeTrace i (inst ρ T) :=
+  ProbeRead.instantiate t ρ (by rw [fix]; exact .done Head.var.stop)
 
 /-- Generic arguments are fresh even for motives with loose variables. -/
 def GenericFiber (i : Probe) (B : Expr) :=
@@ -3361,5 +3378,917 @@ theorem InertIndex.motive {i m y p} (hy : InertIndex y) (hp : InertIndex p)
     show ρ (j+1) = inst natLoop p from
       (if_neg (Nat.ne_of_gt (Nat.lt_succ_self j))).trans (if_pos rfl)]
   exact t
+
+
+/-- Heads which can either fire a forcing frame or supply a constructor
+examined by a probe. A variable can supply a slot but none of these. -/
+inductive ProbeHead : Expr → Prop where
+  | lam : ProbeHead (.Lam A b)
+  | pair : ProbeHead (.Pair T a b)
+  | refl : ProbeHead (.Refl A x)
+  | pack : ProbeHead (.MkSquash A x)
+  | zero : ProbeHead .Zero
+  | lit : ProbeHead (.NatLit n)
+  | succ : ProbeHead (.Succ n)
+  | pi : ProbeHead (.Pi A B)
+  | sigma : ProbeHead (.Sigma A B)
+  | id : ProbeHead (.Id A x y)
+
+def Quiet (t : Expr) := ∀ z, Whnf bare t z → ¬ ProbeHead z
+
+theorem Quiet.neutral {t} (h : Neutral t) : Quiet t := by
+  obtain ⟨_,w,k⟩ := h
+  intro z u q
+  cases whnf_unique w u
+  cases q <;> cases k
+
+private inductive QuietFrame : Expr → Expr → Prop where
+  | app : QuietFrame t (.App t a)
+  | fst : QuietFrame t (.Fst t)
+  | snd : QuietFrame t (.Snd t)
+  | path : QuietFrame t (.J m b t)
+  | packed : QuietFrame t (.ElimSquash m b t)
+  | inner : QuietFrame t (.UnsquashEmpty t)
+  | target : QuietFrame t (.ElimNat m b s t)
+
+private theorem QuietFrame.next {t u v} (f : QuietFrame t u) (q : Quiet t) (s : Step bare u v) :
+    ∃ r, QuietFrame r v ∧ Quiet r := by
+  have step {r} (l : Step bare t r) : Quiet r := fun _ w => q _ (.more l w)
+  cases f <;> cases s <;>
+    first | exact False.elim (q _ (.done (by intro _ c; cases c)) (by constructor))
+          | exact ⟨_,by constructor,step (by assumption)⟩
+
+private theorem QuietFrame.stop {t u z} (f : QuietFrame t u) (q : Quiet t) (w : Whnf bare u z) :
+    ¬ ProbeHead z ∧ ∀ k, z ≠ .Var k := by
+  induction w generalizing t with
+  | done => cases f <;> exact ⟨(by intro h; cases h),by intro k h; contradiction⟩
+  | more s _ ih =>
+    obtain ⟨_,g,r⟩ := f.next q s
+    exact ih g r
+
+private def Back (ρ : Env) (f : Expr) :=
+  (∃ g, Step bare f g) ∨ Quiet (inst ρ f) ∧ ((∃ k, f = .Var k) ∨ NoVar (inst ρ f))
+
+private theorem Back.lift {ρ f g} (h : Back ρ f) (fr : QuietFrame (inst ρ f) (inst ρ g))
+    (step : ∀ {a}, Step bare f a → ∃ b, Step bare g b) : Back ρ g := by
+  rcases h with ⟨_,s⟩|⟨q,_⟩
+  · exact .inl (step s)
+  exact .inr ⟨fun _ w => (fr.stop q w).1,.inr (fun k w => (fr.stop q w).2 k rfl)⟩
+
+def QuietEnv (ρ : Env) := ∀ i, Quiet (ρ i)
+
+private theorem quietStep {ρ f t g} (e : QuietEnv ρ) (s : Step bare t g)
+    (eq : inst ρ f = t) : Back ρ f := by
+  have orig := s
+  induction s generalizing f <;> cases f <;>
+    first | exact .inr ⟨by rw [Raw.inst_var]; apply e,.inl ⟨_,rfl⟩⟩
+          | injection eq
+  case delta.Const => rename_i h _ _ _ _ _; cases h.1
+  case appFn.App =>
+    rename_i st ih x a ex ea
+    exact (ih (f := x) ex st).lift .app (fun l => ⟨_,.appFn l⟩)
+  case fstArg.Fst =>
+    rename_i st ih x ex
+    exact (ih (f := x) ex st).lift .fst (fun l => ⟨_,.fstArg l⟩)
+  case sndArg.Snd =>
+    rename_i st ih x ex
+    exact (ih (f := x) ex st).lift .snd (fun l => ⟨_,.sndArg l⟩)
+  case path.J =>
+    rename_i st ih b s x eb es ex
+    exact (ih (f := x) ex st).lift .path (fun l => ⟨_,.path l⟩)
+  case packed.ElimSquash =>
+    rename_i st ih b s x eb es ex
+    exact (ih (f := x) ex st).lift .packed (fun l => ⟨_,.packed l⟩)
+  case inner.UnsquashEmpty =>
+    rename_i st ih x ex
+    exact (ih (f := x) ex st).lift .inner (fun l => ⟨_,.inner l⟩)
+  case target.ElimNat =>
+    rename_i st ih m b s x em eb es ex
+    exact (ih (f := x) ex st).lift .target (fun l => ⟨_,.target l⟩)
+  case beta.App =>
+    rename_i x _ h _
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.beta⟩
+  case fst.Fst =>
+    rename_i x h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.fst⟩
+  case snd.Snd =>
+    rename_i x h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.snd⟩
+  case j.J =>
+    rename_i x _ _ h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.j⟩
+  case squash.ElimSquash =>
+    rename_i x _ _ h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.squash⟩
+  case unpack.UnsquashEmpty =>
+    rename_i x h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.unpack⟩
+  case zero.ElimNat =>
+    rename_i x _ _ _ h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.zero⟩
+  case litZero.ElimNat =>
+    rename_i x _ _ _ h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    injection h with r; cases r
+    exact .inl ⟨_,.litZero⟩
+  case succ.ElimNat =>
+    rename_i x _ _ _ h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    exact .inl ⟨_,.succ⟩
+  case litSucc.ElimNat =>
+    rename_i x _ _ _ h
+    cases x <;> try solve | contradiction
+    case Var i =>
+      change inst ρ (.Var i) = _ at h
+      rw [Raw.inst_var] at h
+      have q := e i
+      rw [h] at q
+      exact (q _ (.done (by intro _ c; cases c)) (by constructor)).elim
+    injection h with r; cases r
+    exact .inl ⟨_,.litSucc⟩
+
+private theorem QuietEnv.back {ρ t z} (e : QuietEnv ρ) (w : Whnf bare t z)
+    (vis : ProbeHead z ∨ z = .Var 0) :
+    ∀ f, inst ρ f = t → ∃ g, Whnf bare f g ∧ Whnf bare (inst ρ g) z := by
+  induction w with
+  | done h =>
+    intro f eq
+    exact ⟨_,.done (fun _ s => h _ (eq ▸ inst_step (fun _ => rfl) ρ s)),eq.symm ▸ Whnf.done h⟩
+  | more s w ih =>
+    intro f eq
+    rcases quietStep e s eq with ⟨g,k⟩|⟨q,b⟩
+    · have p := inst_step (fun _ => rfl) ρ k
+      rw [eq] at p
+      obtain ⟨_,u,r⟩ := ih vis g (step_unique p s)
+      exact ⟨_,.more k u,r⟩
+    · rcases b with ⟨_,rfl⟩|nv
+      · exact ⟨_,.done Head.var.stop,by rw [eq]; exact .more s w⟩
+      rw [eq] at q nv
+      rcases vis with h|rfl
+      · exact (q _ (.more s w) h).elim
+      · exact (nv _ (.more s w)).elim
+
+private theorem traceStop {t z} (w : Whnf bare t z) : ∀ r, ¬ Step bare z r := by
+  induction w with
+  | done h => exact h
+  | more _ _ ih => exact ih
+
+private theorem QuietEnv.head {ρ f z} (e : QuietEnv ρ) (w : Whnf bare (inst ρ f) z)
+    (h : ProbeHead z) : ∃ g, Whnf bare f g ∧ inst ρ g = z ∧ (∀ k, g ≠ .Var k) := by
+  obtain ⟨g,u,v⟩ := e.back w (.inl h) f rfl
+  have nv : ∀ k, g ≠ .Var k := by
+    rintro k rfl
+    rw [Raw.inst_var] at v
+    exact e k _ v h
+  refine ⟨_,u,?_,nv⟩
+  cases v with
+  | done => rfl
+  | more s w =>
+    rcases quietStep e s rfl with ⟨_,l⟩|⟨q,_⟩
+    · exact (traceStop u _ l).elim
+    exact (q _ (.more s w) h).elim
+
+theorem QuietEnv.reflectSlot {ρ x} (e : QuietEnv ρ)
+    (w : Whnf bare (inst ρ x) (.Var 0)) :
+    ∃ k, Whnf bare (ρ k) (.Var 0) ∧ Whnf bare x (.Var k) := by
+  obtain ⟨g,u,v⟩ := e.back w (.inr rfl) x rfl
+  suffices ∃ k, g = .Var k by
+    obtain ⟨k,rfl⟩ := this
+    rw [Raw.inst_var] at v
+    exact ⟨_,v,u⟩
+  generalize eq : inst ρ g = a at v
+  cases v with
+  | done => cases g <;> first | exact ⟨_,rfl⟩ | contradiction
+  | more s w =>
+    rcases quietStep e s eq with ⟨_,l⟩|⟨_,b|nv⟩
+    · exact (traceStop u _ l).elim
+    · exact b
+    rw [eq] at nv
+    exact (nv _ (.more s w)).elim
+
+private theorem QuietEnv.reflectId {ρ t A x y} (e : QuietEnv ρ)
+    (w : Whnf bare (inst ρ t) (.Id A x y)) :
+    ∃ B l r, Whnf bare t (.Id B l r) ∧ inst ρ B = A ∧ inst ρ l = x ∧ inst ρ r = y := by
+  obtain ⟨g,u,q,nv⟩ := e.head w .id
+  cases g <;> try contradiction
+  · exact (nv _ rfl).elim
+  · injection q with a b c
+    exact ⟨_,_,_,u,a,b,c⟩
+
+theorem QuietEnv.reflectPath {ρ y} (e : QuietEnv ρ) (w : path (inst ρ y)) : path y := by
+  obtain ⟨_,_,r⟩ := w
+  obtain ⟨z,t,q,nv⟩ := e.head r .refl
+  cases z <;> try contradiction
+  · exact (nv _ rfl).elim
+  · exact ⟨_,_,t⟩
+
+theorem QuietEnv.reflectBinder {ρ T A B} (e : QuietEnv ρ)
+    (w : Whnf bare (inst ρ T) (.Pi A B) ∨ Whnf bare (inst ρ T) (.Sigma A B)) :
+    ∃ C E, (Whnf bare T (.Pi C E) ∨ Whnf bare T (.Sigma C E)) ∧
+      inst ρ C = A ∧ inst ρ E 1 = B := by
+  rcases w with w|w
+  all_goals
+    obtain ⟨z,t,q,nv⟩ := e.head w (by constructor)
+    cases z <;> try contradiction
+    · exact (nv _ rfl).elim
+    · injection q with a b
+      first | exact ⟨_,_,.inl t,a,b⟩ | exact ⟨_,_,.inr t,a,b⟩
+
+theorem QuietEnv.reflect {ρ i T} (e : QuietEnv ρ) (t : ProbeTrace i (inst ρ T)) :
+    ∃ k, Whnf bare (ρ k) (.Var 0) ∧ ProbeRead k i T := by
+  induction i generalizing T with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,v,u,p⟩ := t
+    obtain ⟨_,_,_,l,rfl,rfl,rfl⟩ := e.reflectId w
+    obtain ⟨_,_,_,r,_,_,_⟩ := e.reflectId v
+    obtain ⟨k,q,s⟩ := e.reflectSlot u
+    exact ⟨k,q,_,_,_,_,_,_,l,r,s,e.reflectPath p⟩
+  | domain i ih =>
+    obtain ⟨_,_,w,h⟩ := t
+    obtain ⟨_,_,l,rfl,_⟩ := e.reflectBinder w
+    obtain ⟨k,q,s⟩ := ih h
+    exact ⟨k,q,_,_,l,s⟩
+  | fiber i ih =>
+    obtain ⟨_,_,w,h⟩ := t
+    obtain ⟨C,E,l,_,rfl⟩ := e.reflectBinder w
+    have r : ProbeTrace i (inst ρ (E.subst [.ElimEmpty .Nat .Zero])) := by
+      rw [Raw.inst_subst, ← Raw.inst_body]
+      exact h
+    obtain ⟨k,q,s⟩ := ih r
+    exact ⟨k,q,C,E,l,s⟩
+
+def QuietIndex (a : Expr) := Quiet (inst natLoop a)
+
+def SuppliesLoop (a : Expr) := Whnf bare (inst natLoop a) (.Var 0)
+
+theorem LoopNeutral.quiet {a} (n : LoopNeutral a) : QuietIndex a := Quiet.neutral n
+
+theorem QuietIndex.fiber {i B a} (h : QuietIndex a)
+    (t : LoopTrace i (B.subst [a]))
+    (miss : ¬ GenericFiber i B) : SuppliesLoop a ∧ ReadsArgument i B := by
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then inst natLoop a else .Var k
+  have e : QuietEnv ρ := by
+    intro k
+    unfold ρ
+    split
+    · exact h
+    · exact Quiet.neutral Head.var.neutral
+  have fix : ∀ k, k < j → ρ k = .Var k := fun _ l => if_neg (Nat.ne_of_lt l)
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp
+    (by rw [Nat.zero_add]; exact Nat.le_succ _))
+  suffices t' : ProbeTrace i (inst ρ (.App M (.Var j))) by
+    obtain ⟨k,q,r⟩ := e.reflect t'
+    unfold ρ at q
+    split at q
+    · subst k
+      exact ⟨q,r⟩
+    · have hk := Expr.Var.inj (whnf_unique (.done Head.var.stop) q)
+      subst k
+      exact (miss r).elim
+  change ProbeTrace i (.App (inst ρ M) (inst ρ (.Var j)))
+  rw [same,Raw.inst_var,show ρ j = inst natLoop a from if_pos rfl]
+  unfold LoopTrace at t
+  rw [Raw.inst_subst, ← Raw.inst_body] at t
+  exact ProbeTrace.before .beta t
+
+theorem QuietIndex.motive {i m y p} (hy : QuietIndex y) (hp : QuietIndex p)
+    (t : LoopTrace i (.App (.App m y) p))
+    (miss : ¬ GenericMotive i m) :
+    (SuppliesLoop y ∧ ReadsMotive i m false) ∨ (SuppliesLoop p ∧ ReadsMotive i m true) := by
+  let M := inst natLoop m
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then inst natLoop y else
+    if k = j+1 then inst natLoop p else .Var k
+  have e : QuietEnv ρ := by
+    intro k
+    unfold ρ
+    split
+    · exact hy
+    split
+    · exact hp
+    · exact Quiet.neutral Head.var.neutral
+  have fix : ∀ k, k < j → ρ k = .Var k := fun _ l =>
+    (if_neg (Nat.ne_of_lt l)).trans (if_neg (Nat.ne_of_lt (Nat.lt_succ_of_lt l)))
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp
+    (by rw [Nat.zero_add]; exact Nat.le_succ _))
+  suffices t' : ProbeTrace i (inst ρ (.App (.App M (.Var j)) (.Var (j+1)))) by
+    obtain ⟨k,q,r⟩ := e.reflect t'
+    unfold ρ at q
+    split at q
+    · subst k
+      exact .inl ⟨q,r⟩
+    split at q
+    · subst k
+      exact .inr ⟨q,r⟩
+    · have hk := Expr.Var.inj (whnf_unique (.done Head.var.stop) q)
+      subst k
+      exact (miss r).elim
+  change ProbeTrace i (.App (.App (inst ρ M) (inst ρ (.Var j))) (inst ρ (.Var (j+1))))
+  rw [same,Raw.inst_var,Raw.inst_var,show ρ j = inst natLoop y from if_pos rfl,
+    show ρ (j+1) = inst natLoop p from
+      (if_neg (Nat.ne_of_gt (Nat.lt_succ_self j))).trans (if_pos rfl)]
+  exact t
+
+/-- Apart from slot two, positive variables require unrelated endpoints. The right
+endpoint of a probe witnesses their relatedness. -/
+theorem ProbeRead.zero {i k T n R} (t : ProbeRead k i T) (d : Decodes n T R) (ne : k ≠ 2) : k = 0 := by
+  induction i generalizing T R with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,v,u,p⟩ := t
+    cases trace_code w d with
+    | dark l => cases l
+    | step l => cases l
+    | id a xx yy =>
+      cases trace_code v a with
+      | dark l => cases l
+      | step l => cases l
+      | id =>
+        rcases yy with ⟨ab,_⟩|bad
+        · cases k with
+          | zero => rfl
+          | succ k =>
+            rcases xx with ⟨_,l,_⟩|l
+            · exact ((show Neutral _ from ⟨_,u,.var⟩).noPath l).elim
+            · have no := l.2.2.2 k u
+              rw [if_neg (show k ≠ 1 by omega)] at no
+              exact (no ab).elim
+        · exact (bad.1.noPath p).elim
+  | domain i ih =>
+    obtain ⟨A,B,w|w,h⟩ := t
+    all_goals
+      cases trace_code w d
+      case dark l => cases l
+      case step l _ => cases l
+      rename_i eq a e
+      exact ih h a
+  | fiber i ih =>
+    obtain ⟨A,B,w|w,h⟩ := t
+    all_goals
+      cases trace_code w d
+      case dark l => cases l
+      case step l _ => cases l
+      rename_i eq a e
+      exact ih h (e test (sample a))
+
+/-- The only decoded domain that rejects variable one is an
+identity type whose endpoints cannot be separated. -/
+def LoopIdentity (A : Expr) :=
+  ∃ C x y, Whnf bare A (.Id C x y) ∧ ¬ ¬ LoopRelated C x y
+
+private theorem rejectsVar {T n R} (d : Decodes n T R)
+    (no : ¬ R [] (.Var 1) (.Var 1)) :
+    ∃ C x y D, Whnf bare T (.Id C x y) ∧ Decodes n C D ∧ ¬ ¬ D [] x y := by
+  induction d with
+  | step s _ ih =>
+    obtain ⟨_,_,_,_,w,h,r⟩ := ih no
+    exact ⟨_,_,_,_,.more s w,h,r⟩
+  | id a => exact ⟨_,_,_,_,.done (by intro _ s; cases s),a,fun u => no
+      (.inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,by
+        intro i w
+        have hi := Expr.Var.inj (whnf_unique (.done Head.var.stop) w)
+        rw [if_neg (show i ≠ 1 by omega)]
+        exact u⟩)⟩
+  | sort => exact (no (universe_iff.mpr ⟨_,.dark .var,.dark .var⟩)).elim
+  | nat => exact (no ⟨_,.dark .var,.dark .var⟩).elim
+  | pi a b =>
+    apply False.elim (no _)
+    intro x y r
+    exact neutral (b x ((stable a).leftSelf r)) (Head.app .var).neutral (Head.app .var).neutral
+      (by intro _ w; cases whnf_unique (.done (Head.app .var).stop) w)
+      (by intro _ w; cases whnf_unique (.done (Head.app .var).stop) w)
+  | sigma a b =>
+    apply False.elim (no _)
+    constructor
+    · exact neutral a (Head.fst .var).neutral (Head.fst .var).neutral
+        (by intro _ w; cases whnf_unique (.done (Head.fst .var).stop) w)
+        (by intro _ w; cases whnf_unique (.done (Head.fst .var).stop) w)
+    · exact neutral (b _ (neutral a (Head.fst .var).neutral (Head.fst .var).neutral
+        (by intro _ w; cases whnf_unique (.done (Head.fst .var).stop) w)
+        (by intro _ w; cases whnf_unique (.done (Head.fst .var).stop) w)))
+        (Head.snd .var).neutral (Head.snd .var).neutral
+        (by intro _ w; cases whnf_unique (.done (Head.snd .var).stop) w)
+        (by intro _ w; cases whnf_unique (.done (Head.snd .var).stop) w)
+  | _ => exact (no trivial).elim
+
+private theorem loopIdentity {A n R} (d : Decodes n (inst natLoop A) R)
+    (no : ¬ R [] (.Var 1) (.Var 1)) : LoopIdentity A := by
+  obtain ⟨_,_,_,_,w,h,r⟩ := rejectsVar d no
+  obtain ⟨_,_,_,t,rfl,rfl,rfl⟩ := reflectId natEnv w rfl
+  exact ⟨_,_,_,t,fun u => r (fun l => u ⟨_,_,h,l⟩)⟩
+
+theorem ReadsArgument.identity {i B f A} (r : ReadsArgument i B)
+    (h : HasType bare loops.raw f (.Pi A B) ∨ HasType bare loops.raw f (.Sigma A B)) :
+    LoopIdentity A := by
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  let k := M.looseBvars
+  change ProbeRead (k+1) i (.App M (.Var (k+1))) at r
+  let ρ : Env := fun i => if i = k+1 then .Var 1 else .Var i
+  have fix : ∀ i, i < k+1 → ρ i = .Var i := fun i l => if_neg (Nat.ne_of_lt l)
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp
+    (by rw [Nat.zero_add]; exact Nat.le_succ _))
+  have rp := r.instantiate ρ (j := 1) (by rw [show ρ (k+1) = .Var 1 from if_pos rfl]; exact .done Head.var.stop)
+  change ProbeRead 1 i (.App (inst ρ M) (inst ρ (.Var (k+1)))) at rp
+  rw [same,Raw.inst_var,show ρ (k+1) = .Var 1 from if_pos rfl] at rp
+  rcases h with h|h
+  all_goals
+    obtain ⟨_,u⟩ := fundamental h 1
+    obtain ⟨_,d,-⟩ := u natFits
+    first
+    | change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at d
+    | change Decodes _ (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at d
+    cases d
+    case dark l => cases l
+    case step l _ => cases l
+    rename_i eq a b
+    exact loopIdentity a (fun l => Nat.succ_ne_zero _ (rp.zero (.step .beta (b _ l)) (by decide)))
+
+theorem ReadsMotive.specialize {i m side y p k} (h : ReadsMotive i m side)
+    (eq : Whnf bare (if side then p else y) (.Var k)) :
+    ProbeRead k i (.App (.App (inst natLoop m) y) p) := by
+  let M := inst natLoop m
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then y else
+    if k = j+1 then p else .Var k
+  have fix : ∀ k, k < j → ρ k = .Var k := by
+    intro k l
+    exact (if_neg (Nat.ne_of_lt l)).trans (if_neg (Nat.ne_of_lt (Nat.lt_succ_of_lt l)))
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  have a : ρ j = y := if_pos rfl
+  have b : ρ (j+1) = p :=
+    (if_neg (Nat.ne_of_gt (Nat.lt_succ_self j))).trans (if_pos rfl)
+  change ProbeRead (if side then j+1 else j) i (.App (.App M (.Var j)) (.Var (j+1))) at h
+  have fixRead : Whnf bare (ρ (if side then j+1 else j)) (.Var k) := by
+    cases side <;> simp only [Bool.false_eq_true, if_false, if_true, a, b] at eq ⊢ <;> exact eq
+  have t := h.instantiate ρ fixRead
+  change ProbeRead k i (.App (.App (inst ρ M) (inst ρ (.Var j))) (inst ρ (.Var (j+1)))) at t
+  rw [same,Raw.inst_var,Raw.inst_var,a,b] at t
+  exact t
+
+private theorem ReadsMotive.reject {i m side y p n R} (h : ReadsMotive i m side)
+    (eq : (if side then p else y) = Expr.Var 1)
+    (d : Decodes n (.App (.App (inst natLoop m) y) p) R) : False := by
+  exact Nat.succ_ne_zero _ ((h.specialize (y := y) (p := p) (k := 1)
+    (by rw [eq]; exact .done Head.var.stop)).zero d (by decide))
+
+theorem ReadsMotive.identity {i m p A x y H v} (h : ReadsMotive i m false)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v)) : LoopIdentity A := by
+  obtain ⟨n,u⟩ := fundamental pt 1
+  obtain ⟨_,d,-⟩ := u natFits
+  change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | id a xx =>
+    apply loopIdentity a
+    intro r
+    obtain ⟨_,l,_⟩ := universe_iff.mp (motive (n := n) (y := .Var 1) (z := .Var 1)
+      (p := .Var 0) (q := .Var 0) j (fundamental mt) natFits
+      ⟨_,.id a xx r,.id a xx r,slotZero⟩)
+    exact h.reject rfl l
+
+/-- No point of the decoded domain can be separated from the source. -/
+def IndiscreteAt (A x : Expr) :=
+  ∀ n D, Decodes n (inst natLoop A) D → ∀ z, D [] z z → ¬ ¬ D [] (inst natLoop x) z
+
+theorem ReadsMotive.indiscrete {i m p A x y H v} (h : ReadsMotive i m true)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v)) : IndiscreteAt A x := by
+  obtain ⟨n,u⟩ := fundamental pt 1
+  obtain ⟨_,d,-⟩ := u natFits
+  change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | id a xx =>
+    intro k D e z r no
+    cases unique a e
+    obtain ⟨_,l,_⟩ := universe_iff.mp (motive (n := n) (y := z) (z := z)
+      (p := .Var 1) (q := .Var 1) j (fundamental mt) natFits
+      ⟨_,.id a xx r,.id a xx r,.inr ⟨Head.var.neutral,Head.var.neutral,
+        fun _ => Iff.rfl,by
+          intro i w
+          have hi := Expr.Var.inj (whnf_unique (.done Head.var.stop) w)
+          rw [if_neg (show i ≠ 1 by omega)]
+          exact no⟩⟩)
+    exact h.reject rfl l
+
+theorem FocusTest.piDomain {probe S A B} (t : FocusTest (.domain probe) S)
+    (c : TypeMatch bare loops.raw S (.Pi A B)) : FocusTest probe A := by
+  obtain ⟨_,_,d,m⟩ := t
+  obtain ⟨_,e⟩ := matchCode c d
+  change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at e
+  cases e with
+  | dark l => cases l
+  | step l => cases l
+  | pi a => exact ⟨_,_,a,m.2⟩
+
+/-- The replacement need not be typable. The semantic argument alone
+suffices to retest both the demanded and direct fibers. -/
+theorem LoopRelated.beta {A a z i C b B} (rel : LoopRelated A a z)
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (t : FocusTest i (B.subst [a])) :
+    FocusTest i (B.subst [z]) ∧
+    ∃ E, Direct bare (C :: loops.raw) b E ∧ FocusTest i (E.subst [z]) := by
+  obtain ⟨n,D,d,r⟩ := rel
+  obtain ⟨_,u⟩ := fundamental ft 1
+  obtain ⟨_,g,-⟩ := u natFits
+  change Decodes _ (.Pi (inst natLoop A) (inst natLoop B 1)) _ at g
+  cases g with
+  | step s => cases s
+  | dark l => cases l
+  | pi e h eq =>
+    cases unique e d
+    obtain ⟨_,_,v,m⟩ := t
+    rw [Raw.inst_subst, ← Raw.inst_body] at v
+    cases unique (h _ ((stable d).leftSelf r)) v
+    have out := h _ ((stable d).leftSelf ((stable d).symm r))
+    rw [Raw.inst_body,← eq _ _ r] at out
+    obtain ⟨_,w,⟨_,l⟩,_⟩ := lamFiber ft natFits
+      (n := n) ⟨_,d,d,(stable d).leftSelf ((stable d).symm r)⟩ ⟨_,out⟩
+    exact ⟨⟨_,_,by rw [Raw.inst_subst]; exact out,m⟩,_,w,_,_,
+      by rw [Raw.inst_subst]; exact l,m⟩
+
+/-- A mismatched annotation in the two-slot tail must itself compute
+to an identity. Its endpoints denote the same unknown number. -/
+def TailIdentity (C : Expr) :=
+  let ρ := push (.Var 1) (push .Nat openLoop)
+  ∃ U x y, Whnf bare C (.Id U x y) ∧ numbers (inst ρ x) (.Var 1) ∧
+    numbers (inst ρ y) (.Var 1)
+
+theorem freshAnnotation {i A C G b B} (ctx : loops.raw = A :: G)
+    (ft : HasType bare G (.Lam C b) (.Pi A B)) (test : FocusTest i B) :
+    TailIdentity C := by
+  let ρ := push (.Var 1) (push .Nat openLoop)
+  change Expr.Id (.Var 1) (.Var 0) (.Var 0) :: points.raw = A :: G at ctx
+  injection ctx with ha hg
+  subst G
+  subst A
+  have tail : Fits 1 points.raw ρ ρ := .cons (.cons .nil
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+    ⟨_,.nat,.nat,unknownSelf⟩
+  have arg : At 1 (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0)))
+      (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0))) (.Var 0) (.Var 0) :=
+    ⟨_,.id .nat unknownSelf unknownSelf,.id .nat unknownSelf unknownSelf,slotZero⟩
+  obtain ⟨_,_,d,_⟩ := test
+  obtain ⟨_,_,_,_,_,get⟩ := lamFiber ft tail arg ⟨_,d⟩
+  obtain ⟨_,_,da,_,dc⟩ := get _ (.direct (.var (i := 0) rfl))
+  rw [Raw.inst_shift] at dc
+  have a : Decodes 1 (inst ρ (.Id (.Var 1) (.Var 0) (.Var 0))) numPath :=
+    .id .nat unknownSelf unknownSelf
+  cases unique a da
+  obtain ⟨_,_,_,_,w,eq,_⟩ := idHead dc (by rintro ⟨_,h,_⟩; contradiction)
+  obtain ⟨_,_,_,u,_,rfl,rfl⟩ := reflectId (ρ := ρ) (fun i => natEnv (i+1)) w rfl
+  exact ⟨_,_,_,u,identEndpoints eq.symm unknownSelf unknownSelf⟩
+
+/-- Vary the target within its interpreted class, keeping the path fixed. -/
+theorem LoopRelated.retarget {i m p A x y H v z} (r : LoopRelated A y z)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (t : FocusTest i (.App (.App m y) p)) : FocusTest i (.App (.App m z) p) := by
+  obtain ⟨n,u⟩ := fundamental pt 1
+  obtain ⟨_,d,_,pp⟩ := u natFits
+  change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | id a xx yy =>
+    obtain ⟨_,_,e,yz⟩ := r
+    cases unique a e
+    have st := stable a
+    obtain ⟨_,l,b⟩ := universe_iff.mp (motive (n := n) (y := inst natLoop y) (z := inst natLoop z)
+      (p := inst natLoop p) (q := inst natLoop p) j (fundamental mt) natFits
+      ⟨_,.id a xx yy,by rw [st.identEq xx yz]; exact .id a xx (st.leftSelf (st.symm yz)),pp⟩)
+    obtain ⟨_,_,dc,g⟩ := t
+    cases unique l dc
+    exact ⟨_,_,b,g⟩
+
+theorem sampleQuiet : QuietIndex (.ElimEmpty .Nat .Zero) :=
+  Quiet.neutral Head.empty.neutral
+
+theorem sampleNoLoop : ¬ SuppliesLoop (.ElimEmpty .Nat .Zero) := testNV 0
+
+theorem ReadsMotive.branch {i m x A} (r : ReadsMotive i m false) (s : SuppliesLoop x) :
+    LoopTrace i (.App (.App m x) (.Refl A x)) :=
+  r.specialize (y := inst natLoop x) (p := inst natLoop (.Refl A x)) s
+
+/-- A second environment with the same point and universe. Slot two
+admits only paths at the unknown number. -/
+private def tagged := push (.Var 2) (push (.Var 1) (push .Nat openLoop))
+
+private theorem taggedFits : Fits 1 loops.raw tagged tagged := by
+  have p : numPath [] (.Var 2) (.Var 2) := by
+    refine .inr ⟨Head.var.neutral,Head.var.neutral,fun _ => Iff.rfl,?_⟩
+    intro i w
+    have hi := Expr.Var.inj (whnf_unique (.done Head.var.stop) w)
+    rw [if_pos (show i = 1 by omega)]
+    exact ⟨rfl,unknownSelf,unknownSelf⟩
+  exact .cons (.cons (.cons .nil
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+    ⟨_,.nat,.nat,unknownSelf⟩) ⟨_,.id .nat unknownSelf unknownSelf,
+      .id .nat unknownSelf unknownSelf,p⟩
+
+private theorem taggedEnv : ProbeEnv tagged := by
+  intro i
+  cases i with
+  | zero => exact .inr ⟨_,rfl⟩
+  | succ i => exact natEnv (i+1)
+
+private theorem numHead {T n R} (d : Decodes n T R) (e : R = numTree) :
+    Whnf bare T .Nat := by
+  have bad : ¬ numbers .Nat .Nat := by
+    rintro ⟨_,v,_⟩
+    cases v with
+    | dark l => cases l
+    | step l => cases l
+  have zz : numbers .Zero .Zero := ⟨_,.zero,.zero⟩
+  induction d with
+  | step s _ ih => exact .more s (ih e)
+  | nat => exact .done (by intro _ s; cases s)
+  | id =>
+    have r : numTree [none] .Zero .Zero := zz
+    rw [← e] at r
+    obtain ⟨_,h,_⟩ := r
+    contradiction
+  | sort =>
+    have r : numTree [] .Zero .Zero := zz
+    rw [← e] at r
+    obtain ⟨_,w,_⟩ := universe_iff.mp r
+    cases w with
+    | dark l => cases l
+    | step l => cases l
+  | pi | sigma =>
+    have r : numTree [some .Nat] .Zero .Zero := zz
+    rw [← e] at r
+    apply False.elim (bad _)
+    change numTree [none] .Nat .Nat
+    rw [← e]
+    exact r.1
+  | _ =>
+    apply False.elim (bad _)
+    change numTree [] .Nat .Nat
+    rw [← e]
+    trivial
+
+private theorem untagNat {A} (w : Whnf bare (inst tagged A) .Nat) :
+    Whnf bare (inst natLoop A) .Nat := by
+  obtain ⟨g,u,e⟩ := reflectTrace taggedEnv w A rfl
+  have same : inst natLoop g = .Nat := by
+    cases g <;> try contradiction
+    · rw [Raw.inst_var] at e ⊢
+      rename_i i
+      cases i with
+      | zero => contradiction
+      | succ => exact e
+    · rfl
+  rw [← same]
+  exact map_trace u _ (by rw [same]; intro _ l; cases l)
+
+private theorem untagHead {t z} (e : inst tagged t = z) (h : Head z) :
+    Head (inst natLoop t) := by
+  induction h generalizing t with
+  | var =>
+    cases t <;> try contradiction
+    rw [Raw.inst_var] at e ⊢
+    rename_i k
+    cases k with
+    | zero => exact .var
+    | succ k =>
+      change Head (tagged (k+1))
+      rw [e]
+      exact .var
+  | _ =>
+    cases t <;> try contradiction
+    case Var i =>
+      rw [Raw.inst_var] at e
+      rcases taggedEnv i with r|⟨_,r⟩ <;> rw [r] at e <;> contradiction
+    all_goals
+      cases e
+      constructor
+      try apply_assumption; rfl
+
+private theorem untagPoint {x} (r : numbers (inst tagged x) (.Var 1)) :
+    numbers (inst natLoop x) (.Var 1) := by
+  obtain ⟨_,u,v⟩ := r
+  cases v.unique (.dark .var)
+  have nv {z} (h : Number z .unknown) : Neutral z := by
+    generalize e : Num.unknown = j at h
+    induction h with
+    | zero | succ => cases e
+    | @lit n => cases n <;> cases e
+    | dark a => exact a.neutral
+    | step s _ ih => exact (Neutral.after s).mpr (ih e)
+  obtain ⟨_,w,h⟩ := nv u
+  obtain ⟨_,l,e⟩ := reflectTrace taggedEnv w x rfl
+  have a := untagHead e h
+  exact ⟨_,(show Neutral _ from ⟨_,map_trace l _ a.stop,a⟩).number,.dark .var⟩
+
+private def zeroEnv := push (.Var 0) (push .Zero (push .Nat (fun _ => .Zero)))
+
+private theorem zeroFits : Fits 1 loops.raw zeroEnv zeroEnv := by
+  have z : numbers .Zero .Zero := ⟨_,.zero,.zero⟩
+  exact .cons (.cons (.cons .nil
+    ⟨_,.sort (by decide),.sort (by decide),universe_iff.mpr ⟨_,.nat,.nat⟩⟩)
+    ⟨_,.nat,.nat,z⟩) ⟨_,.id .nat z z,.id .nat z z,slotZero⟩
+
+/-- A variable-headed path can only have come from the actual loop.
+The point and every loose slot can be sent to zero instead. -/
+private theorem pathVariableAt {A x y p k} (pt : Sound loops.raw p (.Id A x y))
+    (w : Whnf bare (inst natLoop p) (.Var k)) : Whnf bare p (.Var 0) := by
+  obtain ⟨g,u,e⟩ := reflectTrace natEnv w p rfl
+  cases g <;> try contradiction
+  rename_i i
+  cases i with
+  | zero => exact u
+  | succ i =>
+    obtain ⟨_,h⟩ := pt 1
+    obtain ⟨_,d,_,v⟩ := h zeroFits
+    have bad {z} (r : Whnf bare (inst zeroEnv p) z) (a : ¬ Head z)
+        (b : ∀ U t, z ≠ .Refl U t) : False := by
+      change Decodes _ (.Id _ _ _) _ at d
+      cases d with
+      | step s => cases s
+      | dark l => cases l
+      | id =>
+        rcases v with ⟨_,⟨_,_,l⟩,_⟩|⟨⟨_,l,q⟩,_⟩
+        · exact b _ _ (whnf_unique r l)
+        · exact a ((whnf_unique r l).symm ▸ q)
+    exfalso
+    match i with
+    | 0 | 1 | _+2 =>
+      exact bad (map_trace u zeroEnv (by intro _ s; cases s))
+        (by intro l; cases l) (by intro _ _ l; cases l)
+
+private theorem taggedCode {n A x y p R} (d : Decodes n (inst tagged (.Id A x y)) R)
+    (v : R [] (inst tagged p) (inst tagged p)) (w : Whnf bare p (.Var 0)) :
+    Decodes 1 (inst natLoop (.Id A x y)) numPath := by
+  change Decodes _ (.Id (inst tagged A) (inst tagged x) (inst tagged y)) _ at d
+  have r : Whnf bare (inst tagged p) (.Var 2) := mapRead w (.done Head.var.stop)
+  cases d with
+  | step s => cases s
+  | dark l => cases l
+  | id a =>
+    rcases v with ⟨_,l,_⟩|v
+    · exact ((show Neutral _ from ⟨_,r,.var⟩).noPath l).elim
+    have h := v.2.2.2 1 r
+    rw [if_pos rfl] at h
+    obtain ⟨eq,l,b⟩ := h
+    cases eq
+    have left := untagPoint l
+    have right := untagPoint b
+    have t : Decodes 1 (inst natLoop A) numTree := by
+      have tr := untagNat (numHead a rfl)
+      generalize inst natLoop A = src at tr ⊢
+      generalize e : Expr.Nat = z at tr
+      induction tr with
+      | done => cases e; exact .nat
+      | more s _ ih => exact .step s (ih e)
+    change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _
+    unfold numPath
+    rw [← (stable t).identEq left right]
+    exact .id t ((stable t).leftSelf left) ((stable t).leftSelf right)
+
+theorem pathVariable {A x y p k} (pt : HasType bare loops.raw p (.Id A x y))
+    (w : Whnf bare (inst natLoop p) (.Var k)) : Whnf bare p (.Var 0) :=
+  pathVariableAt (fundamental pt) w
+
+/-- In addition to being an identity, the domain must decode to the
+particular path tree of the loop. -/
+def LoopCode (A : Expr) := ∃ n, Decodes n (inst natLoop A) numPath
+
+theorem LoopIdentity.slot {A z} (h : LoopIdentity A) (v : Sound loops.raw z A)
+    (w : SuppliesLoop z) : Whnf bare z (.Var 0) ∧ LoopCode A := by
+  obtain ⟨C,x,y,l,_⟩ := h
+  have s : Sound loops.raw z (.Id C x y) := by
+    intro k
+    obtain ⟨n,f⟩ := v k
+    refine ⟨n,?_⟩
+    intro ρ σ fit
+    obtain ⟨_,a,b,r⟩ := f fit
+    exact ⟨_,trace_code (map_trace l ρ (by intro _ u; cases u)) a,
+      trace_code (map_trace l σ (by intro _ u; cases u)) b,r⟩
+  have u := pathVariableAt s w
+  obtain ⟨_,f⟩ := s 1
+  obtain ⟨_,a,_,r⟩ := f taggedFits
+  have code := taggedCode a r u
+  obtain ⟨_,g⟩ := v 1
+  obtain ⟨_,d,-⟩ := g natFits
+  cases unique code (trace_code (map_trace l natLoop (by intro _ c; cases c)) d)
+  exact ⟨u,_,d⟩
+
+theorem LoopIdentity.target {A x y p} (h : LoopIdentity A)
+    (pt : HasType bare loops.raw p (.Id A x y)) (w : SuppliesLoop y) :
+    Whnf bare y (.Var 0) ∧ LoopCode A := by
+  apply h.slot _ w
+  intro k
+  obtain ⟨n,f⟩ := fundamental pt k
+  exact ⟨n,fun fit => targetAt (f fit)⟩
+
+/-- Recover the actual code of a computed variable without assuming
+that a single step of the path preserves typing. -/
+theorem computedSlotFocus {i m p A x y H v k}
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (t : FocusTest i (.App (.App m y) p)) (w : Whnf bare (inst natLoop p) (.Var k)) :
+    FocusTest i (.App (.App m x) (.Refl A x)) := by
+  have u := pathVariable pt w
+  obtain ⟨_,h⟩ := fundamental pt 1
+  obtain ⟨_,d,_,q⟩ := h taggedFits
+  have code := taggedCode d q u
+  have l : Whnf bare (inst natLoop p) (.Var 0) := mapRead u (.done Head.var.stop)
+  have rel : numPath [] (inst natLoop p) (.Var 0) := by
+    refine .inr ⟨⟨_,l,.var⟩,Head.var.neutral,?_,fun _ a => by cases whnf_unique l a⟩
+    intro z
+    constructor
+    · intro a; cases whnf_unique l a; exact .done Head.var.stop
+    · intro a; cases whnf_unique (.done Head.var.stop) a; exact l
+  obtain ⟨_,dl,dr⟩ := universe_iff.mp (motive (n := 1) (y := inst natLoop y)
+    (z := inst natLoop y) (p := inst natLoop p) (q := .Var 0) j (fundamental mt)
+    natFits ⟨_,code,code,rel⟩)
+  obtain ⟨_,_,dc,g⟩ := t
+  cases unique dl dc
+  exact slotTestAt (dom := i) (z := .Var 0) natFits rfl ⟨_,code⟩ j mt ⟨_,_,dr,g⟩
+
+/-- A common reduct suffices for semantic argument replacement. -/
+theorem Joins.related {a z A} (h : Joins a z) (t : HasType bare loops.raw a A) :
+    LoopRelated A a z := by
+  obtain ⟨_,u⟩ := fundamental t 1
+  obtain ⟨_,d,_,r⟩ := u natFits
+  have s := stable d
+  refine ⟨_,_,d,?_⟩
+  have move {x y} (j : Joins x y) :
+      ∀ {R : Rel}, Stable R → R x x → R x y := by
+    induction j with
+    | same => intros; assumption
+    | left l _ ih =>
+      intro R st v
+      exact (st.step l).mpr (ih st ((st.right l).mp ((st.step l).mp v)))
+    | right l _ ih =>
+      intro R st v
+      exact (st.right l).mpr (ih st v)
+  exact move (h.instantiate natLoop) s r
 
 end K1.GpdRaw
