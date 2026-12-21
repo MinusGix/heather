@@ -6,6 +6,7 @@ use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::OmegaError;
 mod algebra;
+pub(super) mod grind;
 mod carrier;
 mod linear;
 
@@ -22,7 +23,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
@@ -513,24 +514,15 @@ impl Elab<'_, '_> {
             && let Some(proof) = self.generic_algebra(name, expected)? {
             return Ok(proof);
         }
-        if name == "grind" {
-            let group = match args {
-                [] => None,
-                [a] => Some(self.name(a.kind.value).ok_or("expected rule group")?.to_owned()),
-                _ => return Err(err("expected grind() or grind(group)")),
-            };
-            self.module.reads.borrow_mut().record_table("GrindRule");
-            self.module.reads.borrow_mut().record_table("grind");
+        if name == "decide" {
+            if !args.is_empty() { return Err(err("decide takes no arguments")) }
             let goal = self.kernel_term(expected)?;
-            let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
-            let mut simp = Simp::in_context(&self.state().env, levels, &ctx);
-            for row in &self.module.registrations.rules {
-                let rule = row.grind_rule().unwrap();
-                if group.as_deref().is_some_and(|g| g != rule.group) { continue }
-                let levels = vec![L::zero(); self.module.arity(row.decl_id).into()];
-                simp.insert_proof(Const(row.decl_id, levels).expr())?;
-            }
-            return Ok(simp.simp_eq(&goal, 64)?);
+            let ctx = self.domains()?;
+            let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
+            return simp.decide(&goal).map_err(|e| err(format!("decide failed: false or unsupported goal ({e:?})")));
+        }
+        if name == "grind" {
+            return self.grind(expected, args);
         }
         if matches!(name,"calc"|"linarith_chain"|"linarith") {
             return self.calculation(name,expected,args,d)
