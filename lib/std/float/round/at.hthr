@@ -8,65 +8,11 @@ fn GridCell(F: Format, x: Rat, b, n: Nat, st: Bool) -> Sort {
         True => And::<rLt(fgrid(F, OfNat(mul(n, pow(2, b)))), x), rLt(x, fgrid(F, OfNat(mul(Succ(n), pow(2, b)))))>,
     }
 }
-fn float_at(F: Format, k, b: Nat) -> Option<Finite(F)> { finite_checked(F, False, k, b) }
-fn near_cell(F: Format, d: Finite(F), o: Option<Finite(F)>, bit: Nat, st, even: Bool) -> Float(F) {
-    match bit {
-        Zero => FFin(d),
-        Succ(_) => match st { True => step_up(F, d, o), False => tie_cell(F, d, o, even) },
-    }
-}
-fn up_cell(F: Format, d: Finite(F), o: Option<Finite(F)>, bit: Nat, st: Bool) -> Float(F) {
-    match bit {
-        Zero => match st { False => FFin(d), True => step_up(F, d, o) },
-        Succ(_) => step_up(F, d, o),
-    }
-}
-fn in_cell(F: Format, mode: Mode, d: Finite(F), o: Option<Finite(F)>, bit: Nat, st: Bool) -> Float(F) {
-    match mode {
-        NearestEven => near_cell(F, d, o, bit, st, True),
-        NearestAway => near_cell(F, d, o, bit, st, False),
-        TowardPos => up_cell(F, d, o, bit, st),
-        TowardNeg => FFin(d),
-        TowardZero => FFin(d),
-    }
-}
-fn past_cell(F: Format, mode: Mode) -> Float(F) {
-    match mode {
-        NearestEven => overflow_up(F, max_finite(F)),
-        NearestAway => overflow_up(F, max_finite(F)),
-        TowardPos => overflow_up(F, max_finite(F)),
-        TowardNeg => FFin(max_finite(F)),
-        TowardZero => FFin(max_finite(F)),
-    }
-}
-fn round_cell(F: Format, mode: Mode, b, n: Nat, st: Bool) -> Float(F) {
-    match float_at(F, half(n), b) {
-        Some(d) => in_cell(F, mode, d, float_after(F, half(n), b), low_bit(n), st),
-        None => past_cell(F, mode),
-    }
-}
-fn scale2(m, u, dn: Nat) -> Nat { shr(mul(m, pow_sq(2, u)), dn) }
-fn scale2_lost_at(m, u, dn, n: Nat) -> Bool {
-    match n { Zero => leb(1, m), Succ(j) => Bool_not(leb(mul(m, pow_sq(2, u)), mul(Succ(j), pow_sq(2, dn)))) }
-}
-fn scale2_lost(m, u, dn: Nat) -> Bool { scale2_lost_at(m, u, dn, scale2(m, u, dn)) }
 fn Brackets(x: Rat, m: Nat, e: Int, sticky: Bool) -> Sort {
     match sticky {
         False => rSame(x, drat(MkDyadic(OfNat(m), e))),
         True => And::<rLt(drat(MkDyadic(OfNat(m), e)), x), rLt(x, drat(MkDyadic(OfNat(Succ(m)), e)))>,
     }
-}
-fn fbinade_of(F: Format, m: Nat, e: Int) -> Nat {
-    match m { Zero => 0, Succ(_) => pos_part(isub(isub(iadd(e, OfNat(width(m))), OfNat(fprec(F))), qmin(F))) }
-}
-fn shift_of(F: Format, m: Nat, e: Int) -> Int { isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(fbinade_of(F, m, e)))) }
-fn count_of(F: Format, m: Nat, e: Int) -> Nat { scale2(m, pos_part(shift_of(F, m, e)), neg_part(shift_of(F, m, e))) }
-fn lost_of(F: Format, m: Nat, e: Int) -> Bool { scale2_lost(m, pos_part(shift_of(F, m, e)), neg_part(shift_of(F, m, e))) }
-fn round_mag(F: Format, mode: Mode, m: Nat, e: Int, sticky: Bool) -> Float(F) {
-    round_cell(F, mode, fbinade_of(F, m, e), count_of(F, m, e), Bool_or(sticky, lost_of(F, m, e)))
-}
-fn round_at(F: Format, mode: Mode, neg: Bool, m: Nat, e: Int, sticky: Bool) -> Float(F) {
-    match neg { False => round_mag(F, mode, m, e, sticky), True => float_neg(F, round_mag(F, mode_conj(mode), m, e, sticky)) }
 }
 fn SignedBrackets(x: Rat, neg: Bool, m: Nat, e: Int, sticky: Bool) -> Sort {
     match neg { False => Brackets(x, m, e, sticky), True => Brackets(rneg(x), m, e, sticky) }
@@ -412,14 +358,20 @@ theorem quot_pick_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int, d
     SignIs(F, quot_pick(F, mode, neg, n, d, e, s, dm), neg) =
     choose_sign(F, round_divmod(F, mode, neg, isub(e, s), dm), round_quot_grid(F, mode, neg, n, d, e), neg,
         quot_wide(F, dm), round_divmod_sign(F, mode, neg, isub(e, s), dm), round_quot_grid_sign(F, mode, neg, n, d, e));
-theorem round_quot_at_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int):
-    SignIs(F, round_quot_at(F, mode, neg, n, d, e, s), neg) {
-    choose_sign(F, round_quot_grid(F, mode, neg, n, d, e), quot_pick(F, mode, neg, n, d, e, s,
-            ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))), neg,
+theorem round_choose_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int, dm: DivMod):
+    SignIs(F, choose_round(F, quot_over(F, n, d, s), round_quot_grid(F, mode, neg, n, d, e),
+        quot_pick(F, mode, neg, n, d, e, s, dm)), neg) =
+    choose_sign(F, round_quot_grid(F, mode, neg, n, d, e), quot_pick(F, mode, neg, n, d, e, s, dm), neg,
         quot_over(F, n, d, s), round_quot_grid_sign(F, mode, neg, n, d, e),
-        quot_pick_sign(F, mode, neg, n, d, e, s,
-            ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))))
-}
+        quot_pick_sign(F, mode, neg, n, d, e, s, dm));
+theorem round_quot_at_defeq(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int):
+    round_quot_at(F, mode, neg, n, d, e, s) == choose_round(F, quot_over(F, n, d, s),
+        round_quot_grid(F, mode, neg, n, d, e), quot_pick(F, mode, neg, n, d, e, s,
+            ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F)))) = Refl();
+theorem round_quot_at_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int):
+    SignIs(F, round_quot_at(F, mode, neg, n, d, e, s), neg) =
+    by rw_then(round_quot_at_defeq(F, mode, neg, n, d, e, s),
+        round_choose_sign(F, mode, neg, n, d, e, s, ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))));
 theorem round_quot_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int):
     SignIs(F, round_quot(F, mode, neg, n, d, e), neg) =
     round_quot_at_sign(F, mode, neg, n, d, e, quot_shift(F, n, d));
@@ -560,4 +512,189 @@ theorem quot_fast_brackets(F: Format, x: Rat, neg: Bool, n, d: Nat, e, g, s: Int
     signed_quot_brackets(x, neg, a, b, c, isub(g, OfNat(neg_part(s))), quot_den_pos(d, s, dp),
         ldiv_fuel(a, b, k), ldiv_fuel_bounded(k, a, b, bound),
         signed_quot_scaled(x, neg, n, d, e, g, s, c, add_neg_cancel_l(e, s), h))
+}
+
+fn RoundAtCorrect(F: Format) -> Sort {
+    Pi(|mode: Mode, x: Rat, neg: Bool, m: Nat, e: Int, st: Bool|
+        SignedBrackets(x, neg, m, e, st) -> (st == True -> pos_part(shift_of(F, m, e)) == 0) ->
+        RoundsTo(F, mode, x, round_at(F, mode, neg, m, e, st)))
+}
+
+// A nonzero binade must start with a normal significand. This is the
+// condition that rules out a gap caused by a noncanonical low encoding.
+theorem cell_shift_width(e, q: Int, w, p, b: Nat,
+    h: OfNat(b) == isub(isub(iadd(e, OfNat(w)), OfNat(p)), q)):
+    iadd(isub(e, iadd(isub(q, OfNat(1)), OfNat(b))), OfNat(w)) == OfNat(Succ(p)) {
+    let t = iadd(e, OfNat(w));
+    let r = isub(q, OfNat(1));
+    let c = iadd(r, OfNat(b));
+    let a = int_chain(under(|z: Int| iadd(z, q), h), add_neg_cancel_l(isub(t, OfNat(p)), q));
+    let y = int_chain(dswap(r, OfNat(b), OfNat(1)),
+        int_chain(under(|z: Int| iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1))), iadd_comm(q, OfNat(b))));
+    let u = int_chain(under(|z: Int| iadd(z, OfNat(p)), int_chain(y, a)), add_neg_cancel_l(t, OfNat(p)));
+    let v = int_chain(iadd_comm(OfNat(Succ(p)), c), int_chain(int_flip(iadd_assoc(c, OfNat(1), OfNat(p))), u));
+    int_chain(dswap(e, int_neg(c), OfNat(w)), int_chain(under(|z: Int| isub(z, c), int_flip(v)),
+        add_neg_cancel_r(OfNat(Succ(p)), c)))
+}
+theorem cell_split_width(s: Int, w, p: Nat, h: iadd(s, OfNat(w)) == OfNat(p)):
+    w + pos_part(s) == p + neg_part(s) {
+    let d = OfNat(neg_part(s));
+    let u = OfNat(pos_part(s));
+    let a = OfNat(w);
+    ofnat_inj(w + pos_part(s), p + neg_part(s), int_chain(iadd_comm(a, u),
+        int_chain(under(|z: Int| iadd(z, a), int_flip(dparts(s))),
+            int_chain(dswap(s, d, a), under(|z: Int| iadd(z, d), h)))))
+}
+theorem cell_half_low(n, h, t, k: Nat, dbl: t == h + h, lo: t <= n, hi: n <= k + k + 1):
+    h <= k = by omega;
+theorem cell_binade(F: Format, m: Nat, e: Int, pos: 0 < m, b: Nat,
+    a: Or::<And::<OfNat(b) == isub(isub(iadd(e, OfNat(width(m))), OfNat(fprec(F))), qmin(F)),
+        iLe(OfNat(0), isub(isub(iadd(e, OfNat(width(m))), OfNat(fprec(F))), qmin(F)))>,
+        And::<b == 0, iLe(isub(isub(iadd(e, OfNat(width(m))), OfNat(fprec(F))), qmin(F)), OfNat(0))>>):
+    Or::<b == 0, fhalf(F) <= half(scale2(m,
+        pos_part(isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(b)))),
+        neg_part(isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(b))))))> {
+    let s = isub(e, iadd(isub(qmin(F), OfNat(1)), OfNat(b)));
+    let n = scale2(m, pos_part(s), neg_part(s));
+    match a {
+        Inr(z) => Inl(z.left),
+        Inl(v) => Inr(cell_half_low(n, fhalf(F), ftop(F), half(n), top_double(F),
+            scale2_normal(m, pos_part(s), neg_part(s), fprec(F), pos,
+                cell_split_width(s, width(m), Succ(fprec(F)), cell_shift_width(e, qmin(F), width(m), fprec(F), b, v.left))),
+            le_succ_half_add(n))),
+    }
+}
+theorem round_mag_binade(F: Format, m: Nat, e: Int):
+    Or::<fbinade_of(F, m, e) == 0, fhalf(F) <= half(count_of(F, m, e))> {
+    match m {
+        Zero => Inl(Refl(0)),
+        Succ(j) => cell_binade(F, Succ(j), e, nat_lift_le(0, j, nonneg(j)), fbinade_of(F, Succ(j), e),
+            pos_part_spec(isub(isub(iadd(e, OfNat(width(Succ(j)))), OfNat(fprec(F))), qmin(F)))),
+    }
+}
+
+theorem cell_width_bound(e, q: Int, w, p, b: Nat,
+    h: iLe(isub(isub(iadd(e, OfNat(w)), OfNat(p)), q), OfNat(b))):
+    iLe(iadd(isub(e, iadd(isub(q, OfNat(1)), OfNat(b))), OfNat(w)), OfNat(Succ(p))) {
+    let t = iadd(e, OfNat(w));
+    let u = isub(t, OfNat(p));
+    let r = isub(q, OfNat(1));
+    let c = iadd(r, OfNat(b));
+    let y = int_chain(dswap(r, OfNat(b), OfNat(1)),
+        int_chain(under(|z: Int| iadd(z, OfNat(b)), add_neg_cancel_l(q, OfNat(1))), iadd_comm(q, OfNat(b))));
+    let a = le_respects(iadd(isub(u, q), q), u, iadd(OfNat(b), q), iadd(c, OfNat(1)),
+        add_neg_cancel_l(u, q), int_flip(y), iadd_le_mono_r(isub(u, q), OfNat(b), q, h));
+    let v = OfNat(Succ(p));
+    let l = le_respects(iadd(u, OfNat(p)), t, iadd(iadd(c, OfNat(1)), OfNat(p)), iadd(v, c),
+        add_neg_cancel_l(t, OfNat(p)), int_chain(iadd_assoc(c, OfNat(1), OfNat(p)), iadd_comm(c, v)),
+        iadd_le_mono_r(u, iadd(c, OfNat(1)), OfNat(p), a));
+    le_respects(isub(t, c), iadd(isub(e, c), OfNat(w)), isub(iadd(v, c), c), v,
+        int_flip(dswap(e, int_neg(c), OfNat(w))), add_neg_cancel_r(v, c), iadd_le_mono_r(t, iadd(v, c), int_neg(c), l))
+}
+theorem cell_width_room(s: Int, w, p: Nat, h: iLe(iadd(s, OfNat(w)), OfNat(p))):
+    w + pos_part(s) <= p + neg_part(s) {
+    let d = OfNat(neg_part(s));
+    let u = OfNat(pos_part(s));
+    let a = OfNat(w);
+    le_respects(iadd(iadd(s, a), d), iadd(a, u), iadd(OfNat(p), d), iadd(OfNat(p), d),
+        int_chain(dswap(s, a, d), int_chain(under(|z: Int| iadd(z, a), dparts(s)), iadd_comm(u, a))),
+        Refl(), iadd_le_mono_r(iadd(s, a), OfNat(p), d, h))
+}
+theorem cell_pos_le(s: Int): iLe(s, OfNat(pos_part(s))) {
+    match s { OfNat(j) => le_refl(j), NegSucc(j) => Triv }
+}
+theorem cell_zero_scale(u, d, p: Nat): scale2(0, u, d) < pow(2, p) =
+    lt_of_mul_lt_mul_r(scale2(0, u, d), pow(2, p), pow(2, d),
+        le_trans(Succ(mul(scale2(0, u, d), pow(2, d))), 1, mul(pow(2, p), pow(2, d)),
+            nat_lift_le(mul(scale2(0, u, d), pow(2, d)), 0, scale2_spec(0, u, d).left),
+            mul_pos(pow(2, p), pow(2, d), pow_two_pos(p), pow_two_pos(d))));
+theorem round_count_fits(F: Format, m: Nat, e: Int): count_of(F, m, e) < pow(2, Succ(fprec(F))) {
+    match m {
+        Zero => cell_zero_scale(pos_part(shift_of(F, 0, e)), neg_part(shift_of(F, 0, e)), Succ(fprec(F))),
+        Succ(j) => {
+            let s = shift_of(F, Succ(j), e);
+            let w = width(Succ(j));
+            let p = fprec(F);
+            scale2_fits(Succ(j), pos_part(s), neg_part(s), Succ(p), cell_width_room(s, w, Succ(p),
+                cell_width_bound(e, qmin(F), w, p, fbinade_of(F, Succ(j), e),
+                    cell_pos_le(isub(isub(iadd(e, OfNat(w)), OfNat(p)), qmin(F))))))
+        },
+    }
+}
+theorem round_half_fits(F: Format, m: Nat, e: Int): half(count_of(F, m, e)) < ftop(F) {
+    let n = count_of(F, m, e);
+    half_lt_of_lt_double(n, ftop(F), lt_cast(n, n, pow(2, Succ(fprec(F))), ftop(F) + ftop(F),
+        Refl(), pow_two_succ_add(fprec(F)), round_count_fits(F, m, e)))
+}
+
+fn RoundCellCorrect(F: Format) -> Sort {
+    Pi(|m: Mode, x: Rat, b, n: Nat, st: Bool| Or::<b == 0, fhalf(F) <= half(n)> -> half(n) < ftop(F) ->
+        GridCell(F, x, b, n, st) -> RoundsTo(F, m, x, round_cell(F, m, b, n, st)))
+}
+theorem round_mag_of_cell(F: Format, ok: RoundCellCorrect(F), m: Mode, x: Rat, k: Nat, e: Int, st: Bool,
+    h: Brackets(x, k, e, st), fine: st == True -> pos_part(shift_of(F, k, e)) == 0):
+    RoundsTo(F, m, x, round_mag(F, m, k, e, st)) =
+    ok(m, x, fbinade_of(F, k, e), count_of(F, k, e), Bool_or(st, lost_of(F, k, e)),
+        round_mag_binade(F, k, e), round_half_fits(F, k, e), round_mag_cell(F, x, k, e, st, h, fine));
+theorem round_at_of_cell(F: Format, ok: RoundCellCorrect(F), m: Mode, x: Rat, neg: Bool, k: Nat, e: Int, st: Bool):
+    SignedBrackets(x, neg, k, e, st) -> (st == True -> pos_part(shift_of(F, k, e)) == 0) ->
+    RoundsTo(F, m, x, round_at(F, m, neg, k, e, st)) {
+    match neg {
+        False => round_mag_of_cell(F, ok, m, x, k, e, st),
+        True => |h: Brackets(rneg(x), k, e, st), fine: st == True -> pos_part(shift_of(F, k, e)) == 0|
+            rounds_neg(F, m, x, round_mag(F, mode_conj(m), k, e, st), round_mag_of_cell(F, ok, mode_conj(m), rneg(x), k, e, st, h, fine)),
+    }
+}
+
+theorem round_grid_shift(q: Int, b: Nat): pos_part(isub(q, iadd(q, OfNat(b)))) == 0 {
+    let h = int_chain(under(iadd(q), neg_add(q, OfNat(b))), int_chain(int_flip(iadd_assoc(q, int_neg(q), int_neg(OfNat(b)))),
+        int_chain(under(|z: Int| iadd(z, int_neg(OfNat(b))), add_neg(q)), zero_add(int_neg(OfNat(b))))));
+    match pos_part_spec(isub(q, iadd(q, OfNat(b)))) {
+        Inr(a) => a.left,
+        Inl(a) => ofnat_inj(pos_part(isub(q, iadd(q, OfNat(b)))), 0,
+            int_chain(a.left, int_chain(h, ile_antisym(int_neg(OfNat(b)), OfNat(0), neg_ofNat_le_zero(b),
+                eq_subst_r(iLe(OfNat(0)), h, a.right))))),
+    }
+}
+theorem grid_signed_bracket(F: Format, x: Rat, n: Bool, h: Nat, st: Bool):
+    SignedApprox(F, x, n, h, st) -> SignedBrackets(x, n, h, isub(qmin(F), OfNat(1)), st) {
+    match n {
+        False => |a: fApprox(F, x, h, st)| a,
+        True => |a: fApprox(F, rneg(x), h, st)| a,
+    }
+}
+
+// Keep the executable inside the field type. Specialization at concrete
+// shifts then leaves the binade search folded until .valid is used.
+struct RoundAtEvidence(F: Format, m: Mode, x: Rat, n: Bool, h: Nat, e: Int, st: Bool) {
+    valid: RoundsTo(F, m, x, round_at(F, m, n, h, e, st)),
+}
+theorem round_at_evidence(F: Format, ok: RoundAtCorrect(F), m: Mode, x: Rat, n: Bool, h: Nat, e: Int, st: Bool,
+    a: SignedBrackets(x, n, h, e, st), fine: st == True -> pos_part(shift_of(F, h, e)) == 0):
+    RoundAtEvidence(F, m, x, n, h, e, st) =
+    MkRoundAtEvidence(ok(m, x, n, h, e, st, a, fine));
+theorem round_signed_fine(F: Format, h: Nat, st: Bool, p: st == True):
+    pos_part(shift_of(F, h, isub(qmin(F), OfNat(1)))) == 0 =
+    round_grid_shift(isub(qmin(F), OfNat(1)), fbinade_of(F, h, isub(qmin(F), OfNat(1))));
+theorem round_signed_of_at(F: Format, ok: RoundAtCorrect(F), m: Mode, x: Rat, n: Bool, h: Nat, st: Bool,
+    a: SignedApprox(F, x, n, h, st)): RoundAtEvidence(F, m, x, n, h, isub(qmin(F), OfNat(1)), st) =
+    round_at_evidence(F, ok, m, x, n, h, isub(qmin(F), OfNat(1)), st, grid_signed_bracket(F, x, n, h, st, a), round_signed_fine(F, h, st));
+theorem dy_exact_brackets(v, e: Int):
+    SignedBrackets(drat(MkDyadic(v, e)), dsign_or(MkDyadic(v, e), False), natAbs(v), e, False) {
+    match v {
+        OfNat(k) => match k {
+            Zero => same_refl(dnat_at(0, e)),
+            Succ(j) => same_refl(dnat_at(Succ(j), e)),
+        },
+        NegSucc(j) => same_sym(dnat_at(Succ(j), e), rneg(drat(MkDyadic(NegSucc(j), e))), drat_neg(MkDyadic(NegSucc(j), e))),
+    }
+}
+theorem dy_exact_fine(F: Format, h: Nat, e: Int, p: False == True):
+    pos_part(shift_of(F, h, e)) == 0 = false_elim(clash(p));
+theorem round_dyadic_of_at(F: Format, ok: RoundAtCorrect(F), m: Mode, d: Dyadic):
+    RoundAtEvidence(F, m, drat(d), dsign_or(d, False), natAbs(d.mant), d.exp, False) {
+    match d {
+        MkDyadic(v, e) => round_at_evidence(F, ok, m, drat(MkDyadic(v, e)), dsign_or(MkDyadic(v, e), False), natAbs(v), e, False,
+            dy_exact_brackets(v, e), dy_exact_fine(F, natAbs(v), e)),
+    }
 }

@@ -8,6 +8,7 @@ export import self::analysis::real::limit;
 export import self::analysis::real::atanh;
 export import self::analysis::real::log;
 export import self::analysis::real::log_law;
+export import self::analysis::calculus;
 
 // Exercise completeness and uniqueness on a constant sequence.
 theorem CReal_const_cauchy(x: CReal): CReal_CauchySeq(|i: Nat| x) {
