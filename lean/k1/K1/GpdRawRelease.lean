@@ -1385,6 +1385,15 @@ theorem exclude_of_no_critical {D : Signature} (ng : ∀ i, D.arity i = none)
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_of_no_obstruction ng fun f T o => exclude f T o o.critical fun _ => o.boundary
 
+theorem TypedSpine.frozen {p A} (spine : TypedSpine p A) : Frozen (erase oneLoop) p := by
+  induction spine with
+  | slot => exact .slot rfl
+  | app _ _ _ ih => exact .app ih
+  | fst _ _ ih => exact .fst ih
+  | snd _ _ ih => exact .snd ih
+  | path _ _ ih => exact .path ih
+  | target _ _ ih => exact .target ih
+
 /-- Separate the remaining ordinary contractions from failures at the
 immediate input of a frozen frame. -/
 theorem exclude_of_no_input_failure {D : Signature} (ng : ∀ i, D.arity i = none)
@@ -1396,16 +1405,7 @@ theorem exclude_of_no_input_failure {D : Signature} (ng : ∀ i, D.arity i = non
   intro f T o cr boundary
   rcases o.2.2.2.2 with ⟨g,s⟩|⟨sp,_⟩
   · exact ordinary f T g o cr s
-  have fr : ∀ {p A}, TypedSpine p A → Frozen (erase oneLoop) p := by
-    intro p A spine
-    induction spine with
-    | slot => exact .slot rfl
-    | app _ _ _ ih => exact .app ih
-    | fst _ _ ih => exact .fst ih
-    | snd _ _ ih => exact .snd ih
-    | path _ _ ih => exact .path ih
-    | target _ _ ih => exact .target ih
-  obtain ⟨g,r⟩ := (fr sp).release
+  obtain ⟨g,r⟩ := sp.frozen.release
   exact frozen f T g o cr (boundary g r) (o.frozenFailure r)
 
 /-- Use the whole tested term as the bound. This retains the guards
@@ -2121,5 +2121,299 @@ theorem exclude_of_demand_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
   | snd h _ => exact .snd h.release
   | app h _ _ => exact .app h.release
   | path h _ _ => exact .path h.release
+
+/-- One unit of size per remaining projection. Applications can spend
+additional space, or use the strict decrease in Nat depth. -/
+def Probe.cost : Probe → Nat
+  | .root => 0
+  | .domain i | .fiber i => i.cost + 1
+
+/-- The actual prefix from the obstruction, including the typing of
+each argument and the test that licenses each descent. -/
+inductive Within (f : Expr) : Probe → Expr → Prop where
+  | root : Within f .root f
+  | app : Within f i (.App p a) → HasType bare loops.raw a A →
+      FocusTest (.fiber i) (.Pi A B) → Within f (.fiber i) p
+  | fst : Within f i (.Fst p) → FocusTest (.domain i) (.Sigma A B) → Within f (.domain i) p
+  | snd : Within f i (.Snd p) → FocusTest (.fiber i) (.Sigma A B) → Within f (.fiber i) p
+
+theorem Within.bounds {f i p} (r : Within f i p) :
+    natDepth p ≤ natDepth f ∧ sizeOf p + i.cost ≤ sizeOf f := by
+  induction r with
+  | root => exact ⟨Nat.le_refl _,Nat.le_refl _⟩
+  | app _ _ _ ih | fst _ _ ih | snd _ _ ih =>
+    obtain ⟨l,s⟩ := ih
+    simp only [natDepth,Expr.App.sizeOf_spec,Expr.Fst.sizeOf_spec,Expr.Snd.sizeOf_spec] at l s
+    rw [Probe.cost]
+    constructor <;> omega
+
+def Room (f : Expr) (i : Probe) (b : Expr) :=
+  natDepth b < natDepth f ∨ (natDepth b ≤ natDepth f ∧ sizeOf b + i.cost < sizeOf f)
+
+theorem Within.sub {f i p q} (h : Within f i p) (le : natDepth q ≤ natDepth p)
+    (lt : sizeOf q < sizeOf p) : Room f i q :=
+  .inr ⟨Nat.le_trans le h.bounds.1,Nat.lt_of_lt_of_le (Nat.add_lt_add_right lt _) h.bounds.2⟩
+
+theorem TestedDemand.within {f g T p q S P i} (d : TestedDemand f g T p q S P i) :
+    Within f i p := by
+  induction d with
+  | root => exact .root
+  | app _ a _ t ih => exact .app ih a t
+  | fst _ _ t ih => exact .fst ih t
+  | snd _ _ t ih => exact .snd ih t
+
+/-- Even after changing the projections and arguments, the next
+projection is impossible, and a fiber cannot afford any typed argument. -/
+structure Frontier (f : Expr) (i : Probe) (w S : Expr) : Prop where
+  room : Room f i w
+  typed : Direct bare loops.raw w S
+  tested : FocusTest i S
+  blocked : ¬ FocusExit i w
+  sigma : ∀ A B, ¬ TypeMatch bare loops.raw S (.Sigma A B)
+  pi : ∀ j A B a, i = .fiber j → TypeMatch bare loops.raw S (.Pi A B) →
+    HasType bare loops.raw a A → ¬ Room f j (.App w a)
+
+theorem Room.smaller {f i b} (r : Room f i b) : Smaller b f := by
+  rcases r with l|⟨l,s⟩
+  · exact .inl l
+  · exact .inr ⟨l,by omega⟩
+
+theorem MinimalTest.frontier {f i b S} (small : MinimalTest f) (r : Room f i b)
+    (v : Direct bare loops.raw b S) (t : FocusTest i S)
+    (clear : ∀ j w V, Replug i b S j w V → Frontier f j w V → False) : False := by
+  induction i generalizing b S with
+  | root => exact small _ _ r.smaller (.direct v) t
+  | domain i ih =>
+    apply clear _ _ _ .done
+    refine ⟨r,v,t,small.noReplug v t .done r.smaller,?_,by intros; contradiction⟩
+    intro A B c
+    have room : Room f i (.Fst b) := by
+      rcases r with l|⟨l,s⟩
+      · exact .inl l
+      · rw [Probe.cost] at s
+        exact .inr ⟨l,by simp only [Expr.Fst.sizeOf_spec]; omega⟩
+    exact ih room (.fst (retype v c)) (t.sigmaDomain c)
+      (fun _ _ _ u => clear _ _ _ (.fst c u))
+  | fiber i ih =>
+    apply clear _ _ _ .done
+    refine ⟨r,v,t,small.noReplug v t .done r.smaller,?_,?_⟩
+    · intro A B c
+      have room : Room f i (.Snd b) := by
+        rcases r with l|⟨l,s⟩
+        · exact .inl l
+        · rw [Probe.cost] at s
+          exact .inr ⟨l,by simp only [Expr.Snd.sizeOf_spec]; omega⟩
+      have h := retype v c
+      exact ih room (.snd h) (t.sigmaFiber c (.direct (.fst h)))
+        (fun _ _ _ u => clear _ _ _ (.snd c u))
+    · rintro j A B a e c at' room
+      cases e
+      exact ih room (.app (retype v c) at') (t.piFiber c at')
+        (fun _ _ _ u => clear _ _ _ (.app c at' u))
+
+/-- The tested term computes the required heads, but replacing the
+argument by a neutral, or by a generic variable, loses a computation. -/
+structure FiberLoss (i : Probe) (B a : Expr) : Prop where
+  actual : LoopTrace i (B.subst [a])
+  sample : ¬ LoopTrace i (B.subst [.ElimEmpty .Nat .Zero])
+  generic : ¬ GenericFiber i B
+  gap : SampleGap i B a
+
+theorem fiberLoss {i B a} (t : FocusTest i (B.subst [a]))
+    (miss : ¬ LoopTrace i (B.subst [.ElimEmpty .Nat .Zero]))
+    (gap : SampleGap i B a) : FiberLoss i B a :=
+  ⟨t.trace,miss,fun h => miss (h.specialize _),gap⟩
+
+structure MotiveLoss (i : Probe) (m A x y p : Expr) : Prop where
+  actual : LoopTrace i (.App (.App m y) p)
+  branch : ¬ LoopTrace i (.App (.App m x) (.Refl A x))
+  generic : ¬ GenericMotive i m
+  unrelated : LoopNonVar p → ¬ LoopRelated A x y
+
+theorem motiveLoss {i m A x y p b} (t : FocusTest i (.App (.App m y) p))
+    (bt : HasType bare loops.raw b (.App (.App m x) (.Refl A x)))
+    (no : ¬ FocusTest i (.App (.App m x) (.Refl A x)))
+    (rel : LoopNonVar p → ¬ LoopRelated A x y) : MotiveLoss i m A x y p := by
+  have miss := fun (h : LoopTrace i (.App (.App m x) (.Refl A x))) => no (h.focus bt)
+  exact ⟨t.trace,miss,fun h => miss (h.specialize _ _),rel⟩
+
+/-- The smaller term selected at the end of a forcing prefix. -/
+inductive Selected : Expr → Expr → Prop where
+  | path : Selected (.J m b p) b
+  | nat : Selected (.ElimNat m b s p) (iterateNat s b n)
+  | fst : Selected (.Fst (.Pair P a b)) a
+  | snd : Selected (.Snd (.Pair P a b)) b
+  | beta : Selected (.App (.Lam C b) a) (b.subst [a])
+  | rebuild : Rebuild A a b q S → Selected (.App (.Lam C b) a) q
+
+/-- Common outcomes of ordinary and frozen descent. The fresh and beta
+cases retain the actual binder context and the tested body type. -/
+inductive ForcingGap (f : Expr) : Prop where
+  | frontier : Within f i p → Selected p b → Room f i b →
+      Direct bare loops.raw b S → FocusTest i S →
+      Replug i b S j w V → Frontier f j w V → ForcingGap f
+  | app : Within f i (.App p a) → HasType bare loops.raw p (.Pi A B) →
+      HasType bare loops.raw a A → FiberLoss i B a → ForcingGap f
+  | snd : Within f i (.Snd p) → HasType bare loops.raw p (.Sigma A B) →
+      (¬ LoopNeutral p) → FiberLoss i B (.Fst p) → ForcingGap f
+  | path : Within f i (.J m b p) → HasType bare loops.raw p (.Id A x y) →
+      HasType bare loops.raw b (.App (.App m x) (.Refl A x)) →
+      LoopNeutral p → MotiveLoss i m A x y p → ForcingGap f
+  | fresh : Within f i (K1.fresh p) → loops.raw = A :: G →
+      HasType bare G p (.Pi A B) → FocusTest i B →
+      Step bare (K1.fresh p) q → ForcingGap f
+  | beta : Within f i (.App (.Lam C b) a) → HasType bare loops.raw (.Lam C b) (.Pi A B) →
+      HasType bare loops.raw a A → Direct bare (C :: loops.raw) b E →
+      FocusTest i (E.subst [a]) → (∀ q S, ¬ Rebuild A a b q S) →
+      (Room f i (b.subst [a]) → ¬ HasType bare loops.raw (b.subst [a]) (E.subst [a])) →
+      ForcingGap f
+
+private theorem returnGap {f i p b S} (small : MinimalTest f) (clear : ¬ ForcingGap f)
+    (prefixFrame : Within f i p) (select : Selected p b) (r : Room f i b) (h : HasType bare loops.raw b S) (t : FocusTest i S) : False := by
+  obtain ⟨_,v,d⟩ := directFocus h t
+  exact small.frontier r v d (fun _ _ _ u gap => clear (.frontier prefixFrame select r v d u gap))
+
+theorem DemandGap.forcing {f g T} (d : DemandGap f g T) (small : MinimalTest f) :
+    ¬ ¬ ForcingGap f := by
+  intro clear
+  cases d with
+  | app e ft _ _ a _ gap no =>
+    exact clear (.app e.within ft a (fiberLoss gap.1 (fun h => no (h.sampleFiber ft)) gap))
+  | path e pt r k c bt no rel _ =>
+    exact clear (.path e.within pt bt (frozenNeutral r.frozen k).1
+      (motiveLoss (directFocusTest c e.test) bt no (fun _ => rel)))
+  | jBranch e _ _ _ gap =>
+    obtain ⟨_,_,v,t⟩ := gap.below
+    exact returnGap small clear e.within .path (e.within.sub (by simp only [natDepth]; omega)
+      (by simp only [Expr.J.sizeOf_spec]; omega)) (.direct v) t
+  | base e _ _ _ gap =>
+    obtain ⟨_,_,v,t⟩ := gap.below
+    exact returnGap small clear e.within (.nat (n := 0)) (e.within.sub
+      (by simp only [iterateNat,natDepth]; omega)
+      (by simp only [iterateNat,Expr.ElimNat.sizeOf_spec]; omega)) (.direct v) t
+
+private theorem natReturn {f i m b s p T} (small : MinimalTest f) (clear : ¬ ForcingGap f)
+    (r : Within f i (.ElimNat m b s p)) (h : HasType bare loops.raw (.ElimNat m b s p) T)
+    (t : FocusTest i T) : False := by
+  rcases testedNatFocus h t with u|⟨bt,v⟩
+  · obtain ⟨n,ht,v⟩ := unrollFocus h t u
+    apply returnGap small clear r (.nat (n := n+1)) _ ht v
+    left
+    have le := iterateDepth s b (n+1)
+    have depth := r.bounds.1
+    rw [natDepth] at depth
+    omega
+  · exact returnGap small clear r (.nat (n := 0)) (r.sub (by simp only [iterateNat,natDepth]; omega)
+      (by simp only [iterateNat,Expr.ElimNat.sizeOf_spec]; omega)) bt v
+
+private theorem betaReturn {f i C b a A B} (small : MinimalTest f) (clear : ¬ ForcingGap f)
+    (r : Within f i (.App (.Lam C b) a)) (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : FocusTest i (B.subst [a])) : False := by
+  obtain ⟨_,u,v,_⟩ := betaBodyFocus ft at' t
+  apply clear
+  refine .beta r ft at' u v ?_ (fun room h => returnGap small clear r .beta room h v)
+  intro q S build
+  apply returnGap small clear r (.rebuild build) _ (build.typed at') (build.focus ft at' t)
+  obtain ⟨d,s⟩ := build.bounds
+  apply r.sub
+  · simp only [natDepth]; omega
+  · simp only [Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec]; omega
+
+/-- Follow the ordinary contraction down to its redex unless a test
+fails first. Pair and J redexes always return a smaller tested term.
+For Nat the returned iteration need only decrease Nat depth. -/
+theorem MinimalTest.ordinary {f p q} (small : MinimalTest f) (clear : ¬ ForcingGap f)
+    (step : Step bare p q) :
+    ∀ {i T}, Within f i p → HasType bare loops.raw p T → FocusTest i T → False := by
+  induction step with
+  | delta _ e => contradiction
+  | @beta C b a =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    have s : Step bare (.App (.Lam C b) a) (b.subst [a]) := .beta
+    generalize eq : Expr.Lam C b = g at v r s
+    cases v with
+    | freshApp ft => exact clear (.fresh r rfl ft d s)
+    | app ft at' =>
+      subst g
+      exact betaReturn small clear r ft at' d
+  | fst =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with
+    | fst u =>
+      obtain ⟨_,w,test⟩ := (pairFocus u).1 d
+      exact returnGap small clear r .fst (r.sub (by simp only [natDepth]; omega)
+        (by simp only [Expr.Fst.sizeOf_spec,Expr.Pair.sizeOf_spec]; omega)) w test
+  | snd =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with
+    | snd u =>
+      obtain ⟨_,w,test⟩ := (pairFocus u).2 d
+      exact returnGap small clear r .snd (r.sub (by simp only [natDepth]; omega)
+        (by simp only [Expr.Snd.sizeOf_spec,Expr.Pair.sizeOf_spec]; omega)) w test
+  | j =>
+    intro i T r h t
+    obtain ⟨_,bt,v⟩ := pathFocus h t ⟨_,_,.done (by intro _ s; cases s)⟩
+    exact returnGap small clear r .path (r.sub (by simp only [natDepth]; omega)
+      (by simp only [Expr.J.sizeOf_spec]; omega)) bt v
+  | zero | litZero | succ | litSucc | target =>
+    intro i T r h t
+    exact natReturn small clear r h t
+  | squash | packed =>
+    intro i T _ h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with | elimSquash => exact noFocusSquash d
+  | unpack | inner =>
+    intro i T _ h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with | unsquashEmpty => exact noFocusEmpty d
+  | appFn s ih =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with
+    | freshApp ft => exact clear (.fresh r rfl ft d (.appFn s))
+    | app ft at' =>
+      have no := fun test => ih (.app r at' test) ft test
+      exact clear (.app r ft at' (fiberLoss d (fun h => no (h.sampleFiber ft))
+        ⟨d,fun _ n v t => no (appFocus ft n v t)⟩))
+  | fstArg _ ih =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with
+    | fst u =>
+      exact ih (.fst r (fstFocus u d)) u (fstFocus u d)
+  | sndArg _ ih =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with
+    | snd u =>
+      have no := fun test => ih (.snd r test) u test
+      exact clear (.snd r u (fun n => no (sndFocus u n d))
+        (fiberLoss d (fun h => no (h.sndFiber u)) ⟨d,fun _ n v t => no (sigmaSampleFocus u n v t)⟩))
+  | path =>
+    intro i T r h t
+    obtain ⟨_,v,d⟩ := directFocus h t
+    cases v with
+    | j pt j mt bt =>
+      have no := fun test => returnGap small clear r .path (r.sub (by simp only [natDepth]; omega)
+        (by simp only [Expr.J.sizeOf_spec]; omega)) bt test
+      rcases testedJ pt j mt (.inl rfl) d with test|⟨n,k⟩
+      · exact no test
+      exact clear (.path r pt bt n (motiveLoss d bt no (fun nv rel => no (k nv rel))))
+
+theorem Obstruction.forcingGap {f T} (o : Obstruction f T) : ¬ ¬ ForcingGap f := by
+  intro clear
+  have small := o.2.2.2.1
+  rcases o.2.2.2.2 with ⟨_,s⟩|⟨spine,_⟩
+  · exact small.ordinary clear s .root o.1 o.2.1
+  obtain ⟨_,r⟩ := spine.frozen.release
+  exact o.demandGap r (fun gap => gap.forcing small clear)
+
+theorem exclude_of_forcing_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+    (clear : ∀ f T, Obstruction f T → Critical f → ¬ ForcingGap f) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  exclude_of_no_obstruction ng (fun f T o => o.forcingGap (clear f T o o.critical))
 
 end K1.GpdRaw

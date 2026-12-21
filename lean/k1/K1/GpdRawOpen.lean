@@ -2703,4 +2703,209 @@ theorem freshRoute {p C b T} (h : HasType bare loops.raw (fresh (.Lam C b)) T)
   change ¬ LoopRoute p ((b.shift 1 1).subst [.Var 0]) at no
   rwa [eq] at no
 
+/-- Computations visible to a probe, with no semantic trees or typing
+premises. In particular the inner point type and both points may change. -/
+def ProbeTrace : Probe → Expr → Prop
+  | .root, T => ∃ A x y B a b, Whnf bare T (.Id A x y) ∧ Whnf bare A (.Id B a b) ∧
+      Whnf bare x (.Var 0) ∧ path y
+  | .domain i, T => ∃ A B, (Whnf bare T (.Pi A B) ∨ Whnf bare T (.Sigma A B)) ∧
+      ProbeTrace i A
+  | .fiber i, T => ∃ A B, (Whnf bare T (.Pi A B) ∨ Whnf bare T (.Sigma A B)) ∧
+      ProbeTrace i (B.subst [.ElimEmpty .Nat .Zero])
+
+private theorem observedTrace {n T R i} (d : Decodes n T R) (t : Observed i R) :
+    ProbeTrace i T := by
+  induction i generalizing T R with
+  | root => exact heads t d
+  | domain i ih =>
+    obtain ⟨A,B,w⟩ := binderHead (p := i) d (.inl t)
+    refine ⟨A,B,w,?_⟩
+    rcases w with w|w
+    all_goals
+      cases trace_code w d
+      case dark l => cases l
+      case step l _ => cases l
+      rename_i eq a e
+      exact ih a ((domainObs a _ _ _).mp t)
+  | fiber i ih =>
+    obtain ⟨A,B,w⟩ := binderHead (p := i) d (.inr t)
+    refine ⟨A,B,w,?_⟩
+    rcases w with w|w
+    all_goals
+      cases trace_code w d
+      case dark l => cases l
+      case step l _ => cases l
+      rename_i eq a h
+      exact ih (h test (sample a)) ((fiberObs a _ _ _).mp t)
+
+private theorem traceObserved {n T R i} (d : Decodes n T R) (t : ProbeTrace i T) :
+    Observed i R := by
+  induction i generalizing T R with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,v,u,p⟩ := t
+    cases trace_code w d with
+    | dark l => cases l
+    | step l => cases l
+    | id a _ yy =>
+      cases trace_code v a with
+      | dark l => cases l
+      | step l => cases l
+      | id =>
+        rcases yy with ⟨ab,_⟩|bad
+        · exact ⟨_,_,_,_,_,rfl,u,p,ab⟩
+        · exact (bad.1.noPath p).elim
+  | domain i ih =>
+    obtain ⟨A,B,w|w,h⟩ := t
+    all_goals
+      cases trace_code w d
+      case dark l => cases l
+      case step l _ => cases l
+      rename_i eq a e
+      exact (domainObs a _ _ _).mpr (ih a h)
+  | fiber i ih =>
+    obtain ⟨A,B,w|w,h⟩ := t
+    all_goals
+      cases trace_code w d
+      case dark l => cases l
+      case step l _ => cases l
+      rename_i eq a e
+      exact (fiberObs a _ _ _).mpr (ih (e test (sample a)) h)
+
+/-- Run the probe in the same environment as the loop test. -/
+def LoopTrace (i : Probe) (T : Expr) := ProbeTrace i (inst natLoop T)
+
+theorem FocusTest.trace {i T} (t : FocusTest i T) : LoopTrace i T := by
+  obtain ⟨_,_,d,m⟩ := t
+  exact observedTrace d m
+
+theorem LoopTrace.focus {i f T} (t : LoopTrace i T) (h : HasType bare loops.raw f T) :
+    FocusTest i T := by
+  obtain ⟨_,u⟩ := fundamental h 1
+  obtain ⟨_,d,_⟩ := u natFits
+  exact ⟨_,_,d,traceObserved d t⟩
+
+theorem LoopTrace.sampleFiber {i f A B} (h : HasType bare loops.raw f (.Pi A B))
+    (t : LoopTrace i (B.subst [.ElimEmpty .Nat .Zero])) :
+    FocusTest (.fiber i) (.Pi A B) := by
+  apply LoopTrace.focus _ h
+  unfold LoopTrace at t ⊢
+  rw [Raw.inst_subst, ← Raw.inst_body] at t
+  exact ⟨_,_,.inl (.done (by intro _ s; cases s)),t⟩
+
+theorem LoopTrace.sndFiber {i f A B} (h : HasType bare loops.raw f (.Sigma A B))
+    (t : LoopTrace i (B.subst [.ElimEmpty .Nat .Zero])) :
+    FocusTest (.fiber i) (.Sigma A B) := by
+  apply LoopTrace.focus _ h
+  unfold LoopTrace at t ⊢
+  rw [Raw.inst_subst, ← Raw.inst_body] at t
+  exact ⟨_,_,.inr (.done (by intro _ s; cases s)),t⟩
+
+theorem ProbeTrace.after {i T U} (h : ProbeTrace i T) (s : Step bare T U) :
+    ProbeTrace i U := by
+  have drop {z} (w : Whnf bare T z) : Whnf bare U z := by
+    cases w with
+    | done d => exact (d _ s).elim
+    | more t w => cases step_unique s t; exact w
+  cases i with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,r⟩ := h
+    exact ⟨_,_,_,_,_,_,drop w,r⟩
+  | domain | fiber =>
+    obtain ⟨_,_,w|w,r⟩ := h
+    · exact ⟨_,_,.inl (drop w),r⟩
+    · exact ⟨_,_,.inr (drop w),r⟩
+
+/-- A successful computation survives any substitution fixing the loop
+slot. No decoding of the generic expression is required. -/
+theorem ProbeTrace.instantiate {i T} (t : ProbeTrace i T) (ρ : Env)
+    (fix : ρ 0 = .Var 0) : ProbeTrace i (inst ρ T) := by
+  induction i generalizing T with
+  | root =>
+    obtain ⟨_,_,_,_,_,_,w,v,u,_,_,p⟩ := t
+    have l := map_trace u ρ (by rw [Raw.inst_var,fix]; exact Head.var.stop)
+    rw [Raw.inst_var,fix] at l
+    exact ⟨_,_,_,_,_,_,map_trace w ρ (by intro _ s; cases s),
+      map_trace v ρ (by intro _ s; cases s),l,_,_,map_trace p ρ (by intro _ s; cases s)⟩
+  | domain i ih =>
+    obtain ⟨A,B,w|w,h⟩ := t
+    · exact ⟨_,_,.inl (map_trace w ρ (by intro _ s; cases s)),ih h⟩
+    · exact ⟨_,_,.inr (map_trace w ρ (by intro _ s; cases s)),ih h⟩
+  | fiber i ih =>
+    obtain ⟨A,B,w|w,h⟩ := t
+    all_goals
+      have r := ih h
+      rw [Raw.inst_subst, ← Raw.inst_body] at r
+    · exact ⟨_,_,.inl (map_trace w ρ (by intro _ s; cases s)),r⟩
+    · exact ⟨_,_,.inr (map_trace w ρ (by intro _ s; cases s)),r⟩
+
+/-- Generic arguments are fresh even for motives with loose variables. -/
+def GenericFiber (i : Probe) (B : Expr) :=
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  ProbeTrace i (.App M (.Var (M.looseBvars + 1)))
+
+def GenericMotive (i : Probe) (m : Expr) :=
+  let M := inst natLoop m
+  ProbeTrace i (.App (.App M (.Var (M.looseBvars + 1))) (.Var (M.looseBvars + 2)))
+
+theorem GenericFiber.specialize {i B} (h : GenericFiber i B) (a : Expr) :
+    LoopTrace i (B.subst [a]) := by
+  let M := Expr.Lam .Nat (inst natLoop B 1)
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then inst natLoop a else .Var k
+  have fix : ∀ k, k < j → ρ k = .Var k := fun k l => if_neg (Nat.ne_of_lt l)
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  change ProbeTrace i (.App M (.Var j)) at h
+  have t := h.instantiate ρ (fix 0 (by unfold j; omega))
+  change ProbeTrace i (.App (inst ρ M) (inst ρ (.Var j))) at t
+  rw [same,Raw.inst_var,show ρ j = inst natLoop a by simp [ρ]] at t
+  unfold LoopTrace
+  rw [Raw.inst_subst, ← Raw.inst_body]
+  exact t.after .beta
+
+theorem GenericMotive.specialize {i m} (h : GenericMotive i m) (x p : Expr) :
+    LoopTrace i (.App (.App m x) p) := by
+  let M := inst natLoop m
+  let j := M.looseBvars + 1
+  let ρ : Env := fun k => if k = j then inst natLoop x else
+    if k = j+1 then inst natLoop p else .Var k
+  have fix : ∀ k, k < j → ρ k = .Var k := by
+    intro k l
+    exact (if_neg (Nat.ne_of_lt l)).trans (if_neg (Nat.ne_of_lt (Nat.lt_succ_of_lt l)))
+  have same : inst ρ M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp (by unfold j; omega))
+  change ProbeTrace i (.App (.App M (.Var j)) (.Var (j+1))) at h
+  have t := h.instantiate ρ (fix 0 (by unfold j; omega))
+  change ProbeTrace i (.App (.App (inst ρ M) (inst ρ (.Var j))) (inst ρ (.Var (j+1)))) at t
+  rw [same,Raw.inst_var,Raw.inst_var,show ρ j = inst natLoop x from if_pos rfl,
+    show ρ (j+1) = inst natLoop p from
+      (if_neg (Nat.ne_of_gt (Nat.lt_succ_self j))).trans (if_pos rfl)] at t
+  exact t
+
+theorem noFocusSquash {i A} (t : FocusTest i (.Squash A)) : False := by
+  obtain ⟨_,_,d,m⟩ := t
+  change Decodes _ (.Squash _) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | squash => exact missLeaf m
+
+theorem noFocusEmpty {i u} (t : FocusTest i (.Empty u)) : False := by
+  obtain ⟨_,_,d,m⟩ := t
+  change Decodes _ (.Empty _) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | empty => exact missLeaf m
+
+theorem sigmaSampleFocus {f A B p i} (ft : HasType bare loops.raw f (.Sigma A B))
+    (np : LoopNeutral p) (nv : LoopNonVar p) (t : FocusTest i (B.subst [p])) :
+    FocusTest (.fiber i) (.Sigma A B) := by
+  obtain ⟨_,w⟩ := fundamental ft 1
+  obtain ⟨_,d,_⟩ := w natFits
+  refine ⟨_,_,d,?_⟩
+  change Decodes _ (.Sigma (inst natLoop A) (inst natLoop B 1)) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | sigma a h e => exact (fiberObs a _ _ _).mpr (sampledFiber a h e np nv t)
+
 end K1.GpdRaw
