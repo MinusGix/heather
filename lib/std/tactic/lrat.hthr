@@ -1,4 +1,4 @@
-import support;
+import self::support;
 
 // Literal 2i names i and 2i+1 its negation. Carry the low bit across
 // successors so that both projections use the same structural recursion.
@@ -188,7 +188,7 @@ theorem unset_sound(l: Nat, h: Hinted, v: Nat -> Bool, b: Bool,
         HUnit(k) => |ok: either(lit_true(l, v), b) == True| Refl(),
         HWrong => |ok: either(lit_true(l, v), b) == True| Refl(),
         HConflict => |ok: either(lit_true(l, v), b) == True|
-            force_true(lit_true(l, v), |no: lit_true(l, v) == False|
+            tactic_force_true(lit_true(l, v), |no: lit_true(l, v) == False|
                 impossible(tail(J(|x: Bool, e: lit_true(l, v) == x| either(x, b) == True, ok, no)))),
     }
 }
@@ -255,7 +255,7 @@ theorem rup_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, hf: Holds(f, v),
 }
 theorem justified_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, hf: Holds(f, v),
     s: Step, ok: justified(f, s) == True): clause_true(s.clause, v) == True {
-    force_true(clause_true(s.clause, v), |no: clause_true(s.clause, v) == False|
+    tactic_force_true(clause_true(s.clause, v), |no: clause_true(s.clause, v) == False|
         rup_sound(f, v, hf, s.hints, falsify(s.clause, vacant<Bool>),
             falsify_agrees(s.clause, vacant<Bool>, v, agrees_empty(v), no), ok))
 }
@@ -323,7 +323,7 @@ theorem adds_sound(f: NatMap<List<Nat>>, v: Nat -> Bool, steps: List<Step>):
     }
 }
 
-fn cert_append(cs, ds: List<List<Nat>>) -> List<List<Nat>> { append(cs, ds) }
+fn cert_append(cs, ds: List<List<Nat>>) -> List<List<Nat>> { tactic_append(cs, ds) }
 fn Reaches(f: NatMap<List<Nat>>, cs: List<List<Nat>>) -> Sort {
     (v: Nat -> Bool) -> Holds(f, v) -> all_true(cs, v) == True -> Empty
 }
@@ -366,12 +366,12 @@ fn cert_join(chunks: List<List<List<Nat>>>, rest: List<List<Nat>>) -> List<List<
         Cons(c, t) with (ih) => cert_append(c, ih),
     }
 }
-theorem append_assoc<A>(xs, ys, zs: List<A>):
-    append(xs, append(ys, zs)) == append(append(xs, ys), zs) {
+theorem tactic_append_assoc<A>(xs, ys, zs: List<A>):
+    tactic_append(xs, tactic_append(ys, zs)) == tactic_append(tactic_append(xs, ys), zs) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => cong(|l: List<A>| Cons(x, l),
-            append(t, append(ys, zs)), append(append(t, ys), zs), ih),
+            tactic_append(t, tactic_append(ys, zs)), tactic_append(tactic_append(t, ys), zs), ih),
     }
 }
 theorem cert_join_append(chunks: List<List<List<Nat>>>, rest: List<List<Nat>>):
@@ -383,11 +383,11 @@ theorem cert_join_append(chunks: List<List<List<Nat>>>, rest: List<List<Nat>>):
             let b := cert_join(t, Nil);
             trans(cert_append(c, a), cert_append(c, cert_append(b, rest)),
                 cert_append(cert_append(c, b), rest),
-                cong(cert_append(c), a, cert_append(b, rest), ih), append_assoc(c, b, rest))
+                cong(cert_append(c), a, cert_append(b, rest), ih), tactic_append_assoc(c, b, rest))
         },
     }
 }
-fn take<A>(xs: List<A>, n: Nat) -> List<A> {
+fn tactic_take<A>(xs: List<A>, n: Nat) -> List<A> {
     match xs generalizing (n) {
         Nil => Nil,
         Cons(x, t) with (ih) => match n {
@@ -396,23 +396,23 @@ fn take<A>(xs: List<A>, n: Nat) -> List<A> {
         },
     }
 }
-theorem take_drop<A>(xs: List<A>, n: Nat): append(take(xs, n), drop(xs, n)) == xs {
+theorem take_drop<A>(xs: List<A>, n: Nat): tactic_append(tactic_take(xs, n), tactic_drop(xs, n)) == xs {
     match xs generalizing (n) {
         Nil => Refl(),
         Cons(x, t) with (ih) => match n {
             Zero => Refl(),
-            Succ(j) => cong(|l: List<A>| Cons(x, l), append(take(t, j), drop(t, j)), t, ih(j)),
+            Succ(j) => cong(|l: List<A>| Cons(x, l), tactic_append(tactic_take(t, j), tactic_drop(t, j)), t, ih(j)),
         },
     }
 }
 theorem reaches_piece(f: NatMap<List<Nat>>, cs: List<List<Nat>>, n: Nat,
-    chunks: List<List<List<Nat>>>, took: take(cs, n) == cert_join(chunks, Nil),
-    r: Reaches(f, cert_join(chunks, drop(cs, n)))): Reaches(f, cs) {
-    let d := drop(cs, n);
+    chunks: List<List<List<Nat>>>, took: tactic_take(cs, n) == cert_join(chunks, Nil),
+    r: Reaches(f, cert_join(chunks, tactic_drop(cs, n)))): Reaches(f, cs) {
+    let d := tactic_drop(cs, n);
     let a := cert_join(chunks, d);
     let b := cert_join(chunks, Nil);
-    let c := cert_append(take(cs, n), d);
-    let split := cong(|l: List<List<Nat>>| cert_append(l, d), take(cs, n), b, took);
+    let c := cert_append(tactic_take(cs, n), d);
+    let split := cong(|l: List<List<Nat>>| cert_append(l, d), tactic_take(cs, n), b, took);
     let whole := trans(a, cert_append(b, d), cs, cert_join_append(chunks, d),
         trans(cert_append(b, d), c, cs, sym(c, cert_append(b, d), split), take_drop(cs, n)));
     J(|l: List<List<Nat>>, e: a == l| Reaches(f, l), r, whole)
@@ -579,7 +579,7 @@ theorem hinted_explains(d: List<Nat>, a: NatMap<Bool>, v: Nat -> Bool,
     either(clause_true(d, v), found_true(found, v)) == True -> explains(hinted(d, a, found), v) == True {
     match found {
         None => |ok: either(clause_true(d, v), False) == True|
-            classify_sound(d, a, v, ag, force_true(clause_true(d, v), |no: clause_true(d, v) == False|
+            classify_sound(d, a, v, ag, tactic_force_true(clause_true(d, v), |no: clause_true(d, v) == False|
                 impossible(J(|b: Bool, e: clause_true(d, v) == b| either(b, False) == True, ok, no)))),
         Some(k) => extend_explains(k, classify(d, a), v, clause_true(d, v), classify_sound(d, a, v, ag)),
     }

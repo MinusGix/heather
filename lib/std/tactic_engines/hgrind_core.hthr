@@ -1,6 +1,6 @@
-import arithmetic;
+import self::arithmetic;
 
-// Expressions in the graph are interned handles. None represents Blank.
+// Expressions in the graph are interned handles. None represents EngineBlank.
 theorem hg_and_intro<P, Q>(p: P, q: Q): Pair<P, Q> { MkPair(p, q) }
 theorem hg_refl<A>(x: A): x == x = Refl();
 theorem hg_sym<A>(x, y: A, h: x == y): y == x { sym(x, y, h) }
@@ -136,7 +136,7 @@ fn head_key_eq(a, b: HeadKey) -> Bool {
 
 // A node in our binary-curried CC graph (with E-matching generation `gen`).
 struct HGNode {
-    kind: Nat,        // 0 = atom, 1 = App(left, right)
+    kind: Nat,        // 0 = atom, 1 = EngineApp(left, right)
     left: Nat,
     right: Nat,
     ctor_ty: Nat,     // 0 = non-ctor, else ty_idx + 1
@@ -170,7 +170,7 @@ struct AppEntry { left: Nat, right: Nat, cc_id: Nat }
 struct CCBuild {
     nodes_rev: List<HGNode>,
     count: Nat,
-    snap_to_cc_rev: List<Nat>, // entry `i` (after rev) is CC id of SnapInfo node `i`
+    snap_to_cc_rev: List<Nat>, // entry `i` (after rev) is CC id of EngineSnapInfo node `i`
     heads: List<HeadEntry>,
     apps: List<AppEntry>,
     ctor_tys: List<Nat>,       // interned GlobalRef.id -> 0-based index
@@ -213,7 +213,7 @@ fn intern_ctor_ty(b: CCBuild, ty_gid: Nat) -> Pair<Nat, CCBuild> {
         Some(idx) => MkPair(Succ(idx), b),
         None => {
             let idx := len(b.ctor_tys);
-            MkPair(Succ(idx), MkCCBuild(b.nodes_rev, b.count, b.snap_to_cc_rev, b.heads, b.apps, append(b.ctor_tys, [ty_gid])))
+            MkPair(Succ(idx), MkCCBuild(b.nodes_rev, b.count, b.snap_to_cc_rev, b.heads, b.apps, engine_append(b.ctor_tys, [ty_gid])))
         },
     }
 }
@@ -443,7 +443,7 @@ theorem hg_nat_eq_dec(a,b: Nat): Choice<a == b,a == b -> Empty> {
 }
 
 // Unelaborated terms. Global and local references use interned IDs.
-inductive HGExpr { HGGlobal(id: Nat), Blank, App(f: HGExpr,arg: HGExpr), HandleRef(id: Nat) }
+inductive HGExpr { HGGlobal(id: Nat), EngineBlank, EngineApp(f: HGExpr,arg: HGExpr), HandleRef(id: Nat) }
 struct HGLogicRefs {
     true_ty: Option<Nat>,
     and_ty: Option<Nat>,
@@ -531,97 +531,97 @@ fn branch_under(fallback: Option<Nat>, ls: List<Nat>) → Option<Nat> {
 }
 
 fn href(g: Option<Nat>) → HGExpr {
-    match g { Some(r) => HGGlobal(r), None => Blank }
+    match g { Some(r) => HGGlobal(r), None => EngineBlank }
 }
 
 fn mk_hg_refl(r: HGRefs, x: HGExpr) → HGExpr {
-    App(App(href(r.hg_refl), Blank), x)
+    EngineApp(EngineApp(href(r.hg_refl), EngineBlank), x)
 }
 
 fn mk_hg_sym(r: HGRefs, h: HGExpr) → HGExpr {
-    App(App(App(App(href(r.hg_sym), Blank), Blank), Blank), h)
+    EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_sym), EngineBlank), EngineBlank), EngineBlank), h)
 }
 
 fn mk_hg_trans(r: HGRefs, h1, h2: HGExpr) → HGExpr {
-    App(App(App(App(App(App(href(r.hg_trans), Blank), Blank), Blank), Blank), h1), h2)
+    EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_trans), EngineBlank), EngineBlank), EngineBlank), EngineBlank), h1), h2)
 }
 
 fn mk_hg_congr(r: HGRefs, hf, ha: HGExpr) → HGExpr {
-    App(App(App(App(App(App(App(App(href(r.hg_congr), Blank), Blank), Blank), Blank), Blank), Blank), hf), ha)
+    EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr), EngineBlank), EngineBlank), EngineBlank), EngineBlank), EngineBlank), EngineBlank), hf), ha)
 }
 
 fn mk_hg_congr_arg(r: HGRefs, f, ha: HGExpr) → HGExpr {
-    App(App(App(App(App(App(href(r.hg_congr_arg), Blank), Blank), f), Blank), Blank), ha)
+    EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr_arg), EngineBlank), EngineBlank), f), EngineBlank), EngineBlank), ha)
 }
 
 fn mk_hg_congr_fun(r: HGRefs, a_e, hf: HGExpr) → HGExpr {
-    App(App(App(App(App(App(href(r.hg_congr_fun), Blank), Blank), Blank), Blank), a_e), hf)
+    EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr_fun), EngineBlank), EngineBlank), EngineBlank), EngineBlank), a_e), hf)
 }
 
 fn mk_hg_congr_irrel(r: HGRefs, q_lam, irrel_lam, f, a_e, b_e, pa, pb, ha: HGExpr) → HGExpr {
-    App(App(App(App(App(App(App(App(App(App(href(r.hg_congr_irrel), Blank), Blank), q_lam), irrel_lam), f), a_e), b_e), pa), pb), ha)
+    EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(EngineApp(href(r.hg_congr_irrel), EngineBlank), EngineBlank), q_lam), irrel_lam), f), a_e), b_e), pa), pb), ha)
 }
 
 fn mk_hg_false_elim(r: HGRefs, goal_e, h: HGExpr) → HGExpr {
-    App(App(href(r.hg_false_elim), goal_e), h)
+    EngineApp(EngineApp(href(r.hg_false_elim), goal_e), h)
 }
 
 fn mk_hg_squash_intro_expr(r: HGRefs, inner_ty, pf: HGExpr) → HGExpr {
 
     match r.lg.world_squash_exit {
         Some(_) => match r.lg.pointed_ret {
-            Some(pr) => App(App(App(App(HGGlobal(pr), Blank), Blank), pf), Blank),
-            None => App(App(href(r.lg.hg_squash_intro), Blank), pf),
+            Some(pr) => EngineApp(EngineApp(EngineApp(EngineApp(HGGlobal(pr), EngineBlank), EngineBlank), pf), EngineBlank),
+            None => EngineApp(EngineApp(href(r.lg.hg_squash_intro), EngineBlank), pf),
         },
-        None => App(App(href(r.lg.hg_squash_intro), Blank), pf),
+        None => EngineApp(EngineApp(href(r.lg.hg_squash_intro), EngineBlank), pf),
     }
 }
 
 fn mk_hg_unsquash_false_expr(r: HGRefs, a_ty, q_e, k_lam: HGExpr) → HGExpr {
     match r.lg.world_squash_exit {
-        Some(we) => App(App(App(HGGlobal(we), Blank),
-            App(App(App(App(href(r.lg.squash_map), a_ty), Blank), q_e), k_lam)), Blank),
-        None => App(App(App(href(r.lg.hg_unsquash_false), a_ty), q_e), k_lam),
+        Some(we) => EngineApp(EngineApp(EngineApp(HGGlobal(we), EngineBlank),
+            EngineApp(EngineApp(EngineApp(EngineApp(href(r.lg.squash_map), a_ty), EngineBlank), q_e), k_lam)), EngineBlank),
+        None => EngineApp(EngineApp(EngineApp(href(r.lg.hg_unsquash_false), a_ty), q_e), k_lam),
     }
 }
-inductive SHead {
-    SGlobal(g: Nat, name: List<Nat>),
-    SLocal(x: Nat),
+inductive EngineSHead {
+    EngineSGlobal(g: Nat, name: List<Nat>),
+    EngineSLocal(x: Nat),
     // A field read, by the field's name; the struct is `args`' first.
     SField(name: List<Nat>),
-    SCtor(ty: Nat, ctor: Nat, name: List<Nat>),
-    SLit(n: Nat),
-    SEq,
+    EngineSCtor(ty: Nat, ctor: Nat, name: List<Nat>),
+    EngineSLit(n: Nat),
+    EngineSEq,
     SPi,
     SLam,
     SMatch,
     SHole,
     // A form `View` does not present (`HOther`).
-    SOpaque,
+    EngineSOpaque,
     // Not read: past the snapshot's depth or node budget.
-    SCut,
+    EngineSCut,
 }
 
-struct SNode { handle: Nat, head: SHead, args: List<Nat>, hidden: List<Nat> }
-fn snap_has_opaque(nodes: List<SNode>) → Bool {
+struct EngineSNode { handle: Nat, head: EngineSHead, args: List<Nat>, hidden: List<Nat> }
+fn snap_has_opaque(nodes: List<EngineSNode>) → Bool {
     match nodes {
         Nil => False,
         Cons(sn, rest) with (ih) => match sn.head {
-            SOpaque => True,
+            EngineSOpaque => True,
             _ => ih,
         },
     }
 }
 
-fn norm_hidden_elem(hd: SHead) → Nat {
+fn norm_hidden_elem(hd: EngineSHead) → Nat {
     match hd {
-        SLit(n) => Succ(plus(n,n)),
-        SLocal(x) => Succ(Succ(plus(x,x))),
+        EngineSLit(n) => Succ(plus(n,n)),
+        EngineSLocal(x) => Succ(Succ(plus(x,x))),
         _ => 0,
     }
 }
 
-fn norm_hidden_snap(s: Nat -> SHead, has_args: Bool, hid: List<Nat>) → List<Nat> {
+fn norm_hidden_snap(s: Nat -> EngineSHead, has_args: Bool, hid: List<Nat>) → List<Nat> {
     match has_args {
         False => hid,
         True => match hid {
@@ -631,14 +631,14 @@ fn norm_hidden_snap(s: Nat -> SHead, has_args: Bool, hid: List<Nat>) → List<Na
     }
 }
 
-fn norm_hidden_rev_elem(nodes_rev: List<SNode>, total_len, idx: Nat) → Nat {
+fn norm_hidden_rev_elem(nodes_rev: List<EngineSNode>, total_len, idx: Nat) → Nat {
     match nth(nodes_rev,minus(minus(total_len,1),idx)) {
         Some(sn) => norm_hidden_elem(sn.head),
         None => 0,
     }
 }
 
-fn norm_hidden_rev(nodes_rev: List<SNode>, total_len: Nat, has_args: Bool, hid: List<Nat>) → List<Nat> {
+fn norm_hidden_rev(nodes_rev: List<EngineSNode>, total_len: Nat, has_args: Bool, hid: List<Nat>) → List<Nat> {
     match has_args {
         False => hid,
         True => match hid {
@@ -648,7 +648,7 @@ fn norm_hidden_rev(nodes_rev: List<SNode>, total_len: Nat, has_args: Bool, hid: 
     }
 }
 
-fn find_snap_by_hid(nodes: List<SNode>, hid, idx: Nat) → Option<Nat> {
+fn find_snap_by_hid(nodes: List<EngineSNode>, hid, idx: Nat) → Option<Nat> {
     match nodes generalizing (idx) {
         Nil => None,
         Cons(sn, rest) with (ih) => match same(sn.handle,hid) {
@@ -673,14 +673,14 @@ fn remap_nat_list(xs: List<Nat>, rm_rev: List<Nat>, len_rm: Nat) → List<Nat> {
 }
 
 struct MergeAcc {
-    s_nodes_rev: List<SNode>,
+    s_nodes_rev: List<EngineSNode>,
     s_len: Nat,
     b: CCBuild,
     rm_rev: List<Nat>,
     rm_len: Nat,
 }
 
-fn find_snap_by_hid_rev(nodes_rev: List<SNode>, hid, rev_idx: Nat) → Option<Nat> {
+fn find_snap_by_hid_rev(nodes_rev: List<EngineSNode>, hid, rev_idx: Nat) → Option<Nat> {
     match nodes_rev generalizing (rev_idx) {
         Nil => None,
         Cons(sn, rest) with (ih) => match same(sn.handle,hid) {
@@ -690,23 +690,23 @@ fn find_snap_by_hid_rev(nodes_rev: List<SNode>, hid, rev_idx: Nat) → Option<Na
     }
 }
 
-fn shead_struct_eq(h1, h2: SHead) → Bool {
+fn shead_struct_eq(h1, h2: EngineSHead) → Bool {
     match h1 {
-        SGlobal(g1, _) => match h2 { SGlobal(g2, _) => same(g1,g2), _ => False },
-        SLocal(l1) => match h2 { SLocal(l2) => same(l1,l2), _ => False },
-        SCtor(t1, tag1, _) => match h2 { SCtor(t2, tag2, _) => both(same(t1,t2),same(tag1,tag2)), _ => False },
+        EngineSGlobal(g1, _) => match h2 { EngineSGlobal(g2, _) => same(g1,g2), _ => False },
+        EngineSLocal(l1) => match h2 { EngineSLocal(l2) => same(l1,l2), _ => False },
+        EngineSCtor(t1, tag1, _) => match h2 { EngineSCtor(t2, tag2, _) => both(same(t1,t2),same(tag1,tag2)), _ => False },
         SField(f1) => match h2 { SField(f2) => str_eq(f1, f2), _ => False },
-        SLit(n1) => match h2 { SLit(n2) => same(n1,n2), _ => False },
-        SEq => match h2 { SEq => True, _ => False },
+        EngineSLit(n1) => match h2 { EngineSLit(n2) => same(n1,n2), _ => False },
+        EngineSEq => match h2 { EngineSEq => True, _ => False },
         _ => False,
     }
 }
 
 fn find_snap_structural_scan(
-    all_rev: List<SNode>,
+    all_rev: List<EngineSNode>,
     total_len: Nat,
-    scan: List<SNode>,
-    hd: SHead,
+    scan: List<EngineSNode>,
+    hd: EngineSHead,
     args, hid, norm_hid: List<Nat>,
     has_args: Bool,
     rev_idx: Nat,
@@ -726,14 +726,14 @@ fn find_snap_structural_scan(
     }
 }
 
-fn find_snap_structural_rev(nodes_rev: List<SNode>, total_len: Nat, hd: SHead, args, hid: List<Nat>, rev_idx: Nat) → Option<Nat> {
+fn find_snap_structural_rev(nodes_rev: List<EngineSNode>, total_len: Nat, hd: EngineSHead, args, hid: List<Nat>, rev_idx: Nat) → Option<Nat> {
     let has_args = match args { Nil => False, Cons(_, _) => True };
     hg_shared(norm_hidden_rev(nodes_rev, total_len, has_args, hid), |nhid: List<Nat>|
         find_snap_structural_scan(nodes_rev, total_len, nodes_rev, hd, args, hid, nhid, has_args, rev_idx))
 }
 
 
-fn merge_snap_go(new_nodes: List<SNode>,acc: MergeAcc) -> MergeAcc {
+fn merge_snap_go(new_nodes: List<EngineSNode>,acc: MergeAcc) -> MergeAcc {
     match new_nodes generalizing (acc) {
         Nil => acc,
         Cons(sn,rest) with (ih) => {
@@ -749,7 +749,7 @@ fn merge_snap_go(new_nodes: List<SNode>,acc: MergeAcc) -> MergeAcc {
             match old {
                 Some(i) => ih(MkMergeAcc(acc.s_nodes_rev,acc.s_len,acc.b,Cons(i,acc.rm_rev),Succ(acc.rm_len))),
                 None => {
-                    let node = MkSNode(sn.handle,sn.head,args,hidden);
+                    let node = MkEngineSNode(sn.handle,sn.head,args,hidden);
                     let nodes = match acc.s_len { Zero => Cons(node,Nil), Succ(_) => Cons(node,acc.s_nodes_rev) };
                     ih(MkMergeAcc(nodes,Succ(acc.s_len),acc.b,Cons(acc.s_len,acc.rm_rev),Succ(acc.rm_len)))
                 },
@@ -757,7 +757,7 @@ fn merge_snap_go(new_nodes: List<SNode>,acc: MergeAcc) -> MergeAcc {
         },
     }
 }
-fn drop_snode_prefix(n: Nat,xs: List<SNode>) -> List<SNode> { drop(xs,n) }
+fn drop_snode_prefix(n: Nat,xs: List<EngineSNode>) -> List<EngineSNode> { engine_drop(xs,n) }
 
 // Squash elimination is restricted to contradiction.
 theorem hg_unsquash_false<A>(q: Squash(A), k: A → Empty): Empty {
@@ -778,8 +778,8 @@ fn hg_op_name_digits(fuel,n: Nat,acc: List<Nat>) → List<Nat> {
     match fuel generalizing (n,acc) {
         Zero => acc,
         Succ(f) with (ih) => {
-            let qr = divmod(n,10);
-            let next = append(hg_op_digit_str(qr.snd),acc);
+            let qr = engine_divmod(n,10);
+            let next = engine_append(hg_op_digit_str(qr.snd),acc);
             match qr.fst { Zero => next, Succ(_) => ih(qr.fst,next) }
         },
     }
@@ -787,7 +787,7 @@ fn hg_op_name_digits(fuel,n: Nat,acc: List<Nat>) → List<Nat> {
 fn hg_op_field_name(n: Nat) → List<Nat> { Cons(64,hg_op_name_digits(12,n,[])) }
 struct OpAppItem { orig_sn: Nat, orig_h: Nat, op_name: List<Nat>, arg_hs: List<Nat> }
 struct OpExpandRes {
-    s: List<SNode>, g: CCGraph, op_heads: List<Pair<List<Nat>,Nat>>, seen_op_hids: List<Nat>,
+    s: List<EngineSNode>, g: CCGraph, op_heads: List<Pair<List<Nat>,Nat>>, seen_op_hids: List<Nat>,
 }
 fn find_op_head_name(eq: Nat → Nat → Bool, heads: List<Pair<List<Nat>,Nat>>, h: Nat) → Option<List<Nat>> {
     match heads {
@@ -819,20 +819,20 @@ fn split_n_nats(n: Nat,xs,acc: List<Nat>) → Option<Pair<List<Nat>,List<Nat>>> 
         Succ(k) with (ih) => match xs { Nil => None, Cons(x,t) => ih(t,Cons(x,acc)) },
     }
 }
-fn find_cc_by_handle_go(nodes: List<SNode>, ids: List<Nat>, h,idx: Nat) → Option<Nat> {
+fn find_cc_by_handle_go(nodes: List<EngineSNode>, ids: List<Nat>, h,idx: Nat) → Option<Nat> {
     match nodes generalizing (idx) {
         Nil => None,
         Cons(sn,t) with (ih) => choose(same(sn.handle,h),nth(ids,idx),ih(Succ(idx))),
     }
 }
-fn find_cc_by_handle(nodes: List<SNode>, g: CCGraph, h: Nat) → Option<Nat> {
+fn find_cc_by_handle(nodes: List<EngineSNode>, g: CCGraph, h: Nat) → Option<Nat> {
     find_cc_by_handle_go(nodes,g.snap_to_cc,h,0)
 }
-fn find_local_cc_in_nodes(nodes: List<SNode>, ids: List<Nat>, loc,idx: Nat) → Option<Nat> {
+fn find_local_cc_in_nodes(nodes: List<EngineSNode>, ids: List<Nat>, loc,idx: Nat) → Option<Nat> {
     match nodes generalizing (idx) {
         Nil => None,
         Cons(sn,t) with (ih) => match sn.head {
-            SLocal(x) => match sn.args {
+            EngineSLocal(x) => match sn.args {
                 Nil => choose(same(x,loc),nth(ids,idx),ih(Succ(idx))),
                 _ => ih(Succ(idx)),
             },
@@ -840,7 +840,7 @@ fn find_local_cc_in_nodes(nodes: List<SNode>, ids: List<Nat>, loc,idx: Nat) → 
         },
     }
 }
-fn find_local_cc_in_snap(nodes: List<SNode>, ids: List<Nat>, loc: Nat) → Option<Nat> {
+fn find_local_cc_in_snap(nodes: List<EngineSNode>, ids: List<Nat>, loc: Nat) → Option<Nat> {
     find_local_cc_in_nodes(nodes,ids,loc,0)
 }
 fn find_local_cc(local: Nat → Option<Nat>,nodes: List<HGNode>,loc,idx: Nat) → Option<Nat> {
@@ -862,13 +862,13 @@ struct HGHost {
     local: Nat → HGExpr,
     intern: HGExpr → Option<Nat>,
 }
-fn snapTerm(s: List<SNode>,i: Nat) → HGExpr {
-    match nth(s,i) { None => Blank, Some(n) => HandleRef(n.handle) }
+fn snapTerm(s: List<EngineSNode>,i: Nat) → HGExpr {
+    match nth(s,i) { None => EngineBlank, Some(n) => HandleRef(n.handle) }
 }
-fn apply_hidden_handles(s: List<SNode>,base: HGExpr,hidden: List<Nat>) → HGExpr {
+fn apply_hidden_handles(s: List<EngineSNode>,base: HGExpr,hidden: List<Nat>) → HGExpr {
     match hidden generalizing (base) {
         Nil => base,
-        Cons(h,t) with (ih) => ih(App(base,snapTerm(s,h))),
+        Cons(h,t) with (ih) => ih(EngineApp(base,snapTerm(s,h))),
     }
 }
 struct HeadInfo {
@@ -894,7 +894,7 @@ fn intern_app_node(b: CCBuild,l,r,ty,tag,arity: Nat,snap,e: Option<Nat>,h: HeadI
 fn add_plain_atom(b: CCBuild,i,x,ty,tag,gen: Nat) → Pair<Nat,CCBuild> {
     pushHG(b,MkHGNode(0,0,0,ty,tag,0,Some(i),Some(x),False,[],False,False,[],gen),b.heads,b.apps)
 }
-fn curry_args(host: HGHost,s: List<SNode>,b: CCBuild,i,cur: Nat,args: List<Nat>,ty,tag,arity: Nat,h: HeadInfo) → Pair<Nat,CCBuild> {
+fn curry_args(host: HGHost,s: List<EngineSNode>,b: CCBuild,i,cur: Nat,args: List<Nat>,ty,tag,arity: Nat,h: HeadInfo) → Pair<Nat,CCBuild> {
     match args generalizing (b,cur) {
         Nil => MkPair(cur,b),
         Cons(a,t) with (ih) => {
@@ -905,18 +905,18 @@ fn curry_args(host: HGHost,s: List<SNode>,b: CCBuild,i,cur: Nat,args: List<Nat>,
                     Some(n) => intern_app_node(b,cur,r,ty,tag,arity,Some(i),Some(n.handle),h),
                 },
                 Cons(_,_) => {
-                    let f = match cc_node_expr_rev(b.nodes_rev,b.count,cur) { None => Blank, Some(x) => HandleRef(x) };
-                    let next = intern_app_node(b,cur,r,0,0,0,None,host.intern(App(f,snapTerm(s,a))),h);
+                    let f = match cc_node_expr_rev(b.nodes_rev,b.count,cur) { None => EngineBlank, Some(x) => HandleRef(x) };
+                    let next = intern_app_node(b,cur,r,0,0,0,None,host.intern(EngineApp(f,snapTerm(s,a))),h);
                     ih(next.snd,next.fst)
                 },
             }
         },
     }
 }
-fn snapHead(s: List<SNode>,i: Nat) → SHead {
-    match nth(s,i) { None => SCut, Some(n) => n.head }
+fn snapHead(s: List<EngineSNode>,i: Nat) → EngineSHead {
+    match nth(s,i) { None => EngineSCut, Some(n) => n.head }
 }
-fn hgBuildHead(host: HGHost,s: List<SNode>,b: CCBuild,i: Nat,n: SNode,key: HeadKey,
+fn hgBuildHead(host: HGHost,s: List<EngineSNode>,b: CCBuild,i: Nat,n: EngineSNode,key: HeadKey,
     e: HGExpr,ty,tag: Nat,h: HeadInfo) → Pair<Nat,CCBuild> {
     match n.args {
         Nil => intern_head_atom(b,key,Some(n.handle),Some(i),ty,tag,h),
@@ -926,13 +926,13 @@ fn hgBuildHead(host: HGHost,s: List<SNode>,b: CCBuild,i: Nat,n: SNode,key: HeadK
         },
     }
 }
-fn build_one_snap_node_gen(host: HGHost,s: List<SNode>,b: CCBuild,i: Nat,n: SNode,gen: Nat) → CCBuild {
+fn build_one_snap_node_gen(host: HGHost,s: List<EngineSNode>,b: CCBuild,i: Nat,n: EngineSNode,gen: Nat) → CCBuild {
     let hid = match n.hidden { Nil => False, Cons(_,_) => True };
     let args = match n.args { Nil => False, Cons(_,_) => True };
     let keys = norm_hidden_snap(snapHead(s),args,n.hidden);
     let plain = MkHeadInfo(False,[],hid,False,[],gen);
     let res = match n.head {
-        SGlobal(g,name) => {
+        EngineSGlobal(g,name) => {
             let e = apply_hidden_handles(s,HGGlobal(g),n.hidden);
             match both(args,str_eq(name,[83,117,99,99])) {
                 True => {
@@ -942,19 +942,19 @@ fn build_one_snap_node_gen(host: HGHost,s: List<SNode>,b: CCBuild,i: Nat,n: SNod
                 False => hgBuildHead(host,s,b,i,n,HKGlobal(g,keys),e,0,0,plain),
             }
         },
-        SLocal(x) => hgBuildHead(host,s,b,i,n,HKLocal(x,keys),apply_hidden_handles(s,host.local(x),n.hidden),0,0,plain),
+        EngineSLocal(x) => hgBuildHead(host,s,b,i,n,HKLocal(x,keys),apply_hidden_handles(s,host.local(x),n.hidden),0,0,plain),
         SField(name) => match n.args {
             Nil => add_plain_atom(b,i,n.handle,0,0,gen),
             Cons(_,rest) => {
                 let single = match rest { Nil => True, Cons(_,_) => False };
                 let field = both(single,neg(hg_is_op_field(name)));
-                hgBuildHead(host,s,b,i,n,HKField(name,[]),Blank,0,0,
+                hgBuildHead(host,s,b,i,n,HKField(name,[]),EngineBlank,0,0,
                     MkHeadInfo(field,choose(single,name,[]),either(neg(field),hid),False,[],gen))
             },
         },
-        SCtor(t,tag,name) => {
+        EngineSCtor(t,tag,name) => {
             let ty = intern_ctor_ty(b,t);
-            hgBuildHead(host,s,ty.snd,i,n,HKCtor(t,tag,keys),Blank,ty.fst,tag,
+            hgBuildHead(host,s,ty.snd,i,n,HKCtor(t,tag,keys),EngineBlank,ty.fst,tag,
                 MkHeadInfo(False,[],either(args,hid),True,name,gen))
         },
         _ => add_plain_atom(b,i,n.handle,0,0,gen),
@@ -962,20 +962,20 @@ fn build_one_snap_node_gen(host: HGHost,s: List<SNode>,b: CCBuild,i: Nat,n: SNod
     let q = res.snd;
     MkCCBuild(q.nodes_rev,q.count,Cons(res.fst,q.snap_to_cc_rev),q.heads,q.apps,q.ctor_tys)
 }
-fn build_one_snap_node(host: HGHost,s: List<SNode>,b: CCBuild,i: Nat,n: SNode) → CCBuild {
+fn build_one_snap_node(host: HGHost,s: List<EngineSNode>,b: CCBuild,i: Nat,n: EngineSNode) → CCBuild {
     build_one_snap_node_gen(host,s,b,i,n,0)
 }
-fn build_appended_cc_nodes(host: HGHost,s,added: List<SNode>,i,gen: Nat,b: CCBuild) → CCBuild {
+fn build_appended_cc_nodes(host: HGHost,s,added: List<EngineSNode>,i,gen: Nat,b: CCBuild) → CCBuild {
     match added generalizing (i,b) {
         Nil => b,
         Cons(n,t) with (ih) => ih(Succ(i),build_one_snap_node_gen(host,s,b,i,n,gen)),
     }
 }
-fn build_cc_nodes_go(host: HGHost,s,nodes: List<SNode>,i: Nat,b: CCBuild) → CCBuild {
+fn build_cc_nodes_go(host: HGHost,s,nodes: List<EngineSNode>,i: Nat,b: CCBuild) → CCBuild {
     build_appended_cc_nodes(host,s,nodes,i,0,b)
 }
-struct MergeRes { s: List<SNode>, g: CCGraph, idx_map: List<Nat> }
-fn merge_snapshot_into(host: HGHost,s: List<SNode>,g: CCGraph,fresh: List<SNode>,gen: Nat) → MergeRes {
+struct MergeRes { s: List<EngineSNode>, g: CCGraph, idx_map: List<Nat> }
+fn merge_snapshot_into(host: HGHost,s: List<EngineSNode>,g: CCGraph,fresh: List<EngineSNode>,gen: Nat) → MergeRes {
     let acc = merge_snap_go(fresh,MkMergeAcc(hg_rev(s),len(s),empty_build(),[],0));
     let all = hg_rev(acc.s_nodes_rev);
     let b = MkCCBuild(hg_rev(g.nodes),len(g.nodes),hg_rev(g.snap_to_cc),g.heads,g.apps,g.ctor_tys);
@@ -1079,12 +1079,12 @@ fn hg_assume(r: HGRefs,ty: HGExpr,name: List<Nat>,
     assume(ty,name,r.under)
 }
 fn hg_as_type(e: HGExpr,asType: HGExpr → Option<Nat>) → Option<Nat> { asType(e) }
-fn snap_needs_bool_refs(nodes: List<SNode>) → Bool {
+fn snap_needs_bool_refs(nodes: List<EngineSNode>) → Bool {
     match nodes {
         Nil => False,
         Cons(n,t) with (ih) => match n.head {
             SMatch => True,
-            SGlobal(g,name) => either(str_in_list([
+            EngineSGlobal(g,name) => either(str_in_list([
                 [110,111,116], // not
                 [97,110,100], // and
                 [111,114], // or
@@ -1095,17 +1095,17 @@ fn snap_needs_bool_refs(nodes: List<SNode>) → Bool {
                 [117,110,115,105,103,110,101,100,95,108,116,95,98,105,116], // unsigned_lt_bit
                 [117,110,115,105,103,110,101,100,95,108,101,95,98,105,116], // unsigned_le_bit
             ],name),ih),
-            SCtor(tid,tag,name) => either(str_in_list([[84,114,117,101],[70,97,108,115,101]],name),ih),
+            EngineSCtor(tid,tag,name) => either(str_in_list([[84,114,117,101],[70,97,108,115,101]],name),ih),
             _ => ih,
         },
     }
 }
-fn ensure_hg_for_snap(r: HGRefs,s: List<SNode>,bools,squash: Nat → Option<Nat>) → HGRefs {
+fn ensure_hg_for_snap(r: HGRefs,s: List<EngineSNode>,bools,squash: Nat → Option<Nat>) → HGRefs {
     let q = match snap_needs_bool_refs(s) { True => ensure_hg_bool_refs(bools,r), False => r };
     match snap_has_opaque(s) { True => ensure_hg_squash_refs(squash,q), False => q }
 }
 fn hgParts(ref: Option<Nat>,a,b,p: HGExpr,fields: HGExpr → Option<List<Nat>>) → Option<Pair<HGExpr,HGExpr>> {
-    match fields(App(App(App(href(ref),a),b),p)) {
+    match fields(EngineApp(EngineApp(EngineApp(href(ref),a),b),p)) {
         Some(Cons(x,Cons(y,_))) => Some(MkPair(HandleRef(x),HandleRef(y))),
         _ => None,
     }
@@ -1117,12 +1117,12 @@ fn mk_hg_or_parts_tac(r: HGRefs,a,b,p: HGExpr,fields: HGExpr → Option<List<Nat
     hgParts(r.ba.bool_or_false_parts,a,b,p,fields)
 }
 fn mk_hg_same_true_tac(r: HGRefs,a,b,p: HGExpr) → Option<HGExpr> {
-    Some(mk_hg_trans(r,mk_hg_congr_arg(r,App(href(r.bn.nat_same),a),mk_hg_sym(r,p)),
-        App(href(r.ba.nat_same_self),a)))
+    Some(mk_hg_trans(r,mk_hg_congr_arg(r,EngineApp(href(r.bn.nat_same),a),mk_hg_sym(r,p)),
+        EngineApp(href(r.ba.nat_same_self),a)))
 }
-fn hg_is_order_prop_head(ids: List<Nat>,h: SHead) → Bool {
+fn hg_is_order_prop_head(ids: List<Nat>,h: EngineSHead) → Bool {
     match h {
-        SGlobal(g,name) => either(member(ids,g),str_in_list([
+        EngineSGlobal(g,name) => either(member(ids,g),str_in_list([
             [76,101], // Le
             [76,116], // Lt
             [78,97,116,58,58,76,101], // Nat::Le
@@ -1136,13 +1136,13 @@ fn hg_is_order_prop_head(ids: List<Nat>,h: SHead) → Bool {
         _ => False,
     }
 }
-fn hg_whnf_non_order(ids: List<Nat>,n: SNode,whnf,spelling: Nat → Option<Nat>,
+fn hg_whnf_non_order(ids: List<Nat>,n: EngineSNode,whnf,spelling: Nat → Option<Nat>,
     known: List<Nat> → Bool,asType: HGExpr → Option<Nat>) → Nat {
     let h = n.handle;
     match hg_is_order_prop_head(ids,n.head) {
         True => h,
         False => match n.head {
-            SGlobal(g,name) => {
+            EngineSGlobal(g,name) => {
                 let sn = hg_short_suffix(name);
                 match str_in_list([[78,111,116],[78,101,113]],sn) {
                     True => unwrap(whnf(h),h),
@@ -1159,13 +1159,13 @@ fn hg_whnf_non_order(ids: List<Nat>,n: SNode,whnf,spelling: Nat → Option<Nat>,
         },
     }
 }
-fn collect_lam_snaps(ns: List<SNode>,i: Nat,acc: List<Nat>) → List<Nat> {
+fn collect_lam_snaps(ns: List<EngineSNode>,i: Nat,acc: List<Nat>) → List<Nat> {
     match ns generalizing (i,acc) {
         Nil => hg_rev(acc),
         Cons(n,t) with (ih) => ih(Succ(i),match n.head { SLam => Cons(i,acc), _ => acc }),
     }
 }
-fn merge_lam_pair_go(r: HGRefs,s: List<SNode>,g: CCGraph,i: Nat,js: List<Nat>,acc: List<HGEq>,
+fn merge_lam_pair_go(r: HGRefs,s: List<EngineSNode>,g: CCGraph,i: Nat,js: List<Nat>,acc: List<HGEq>,
     eq: HGExpr → HGExpr → Bool,intern: HGExpr → Option<Nat>) → List<HGEq> {
     match js generalizing (acc) {
         Nil => acc,
@@ -1183,14 +1183,14 @@ fn merge_lam_pair_go(r: HGRefs,s: List<SNode>,g: CCGraph,i: Nat,js: List<Nat>,ac
         },
     }
 }
-fn merge_lam_all_go(r: HGRefs,s: List<SNode>,g: CCGraph,ls: List<Nat>,acc: List<HGEq>,
+fn merge_lam_all_go(r: HGRefs,s: List<EngineSNode>,g: CCGraph,ls: List<Nat>,acc: List<HGEq>,
     eq: HGExpr → HGExpr → Bool,intern: HGExpr → Option<Nat>) → List<HGEq> {
     match ls generalizing (acc) {
         Nil => acc,
         Cons(i,t) with (ih) => ih(merge_lam_pair_go(r,s,g,i,t,acc,eq,intern)),
     }
 }
-fn merge_defeq_lams(r: HGRefs,s: List<SNode>,g: CCGraph,
+fn merge_defeq_lams(r: HGRefs,s: List<EngineSNode>,g: CCGraph,
     eq: HGExpr → HGExpr → Bool,intern: HGExpr → Option<Nat>) → CCGraph {
     let edges = merge_lam_all_go(r,s,g,collect_lam_snaps(s,0,[]),g.eqs,eq,intern);
     MkCCGraph(g.nodes,g.snap_to_cc,edges,g.neqs,g.heads,g.apps,g.ctor_tys)
@@ -1217,7 +1217,7 @@ struct ProbeHost {
     piDomain: Nat → Option<Nat>,
 }
 fn probeDomain(h: ProbeHost,r: HGRefs,l: Nat) → Option<Nat> {
-    match h.infer(App(App(href(r.lg.hg_squash_probe),Blank),h.local(l))) {
+    match h.infer(EngineApp(EngineApp(href(r.lg.hg_squash_probe),EngineBlank),h.local(l))) {
         None => None, Some(t) => h.piDomain(t),
     }
 }
@@ -1239,9 +1239,9 @@ fn match_squash_local(h: ProbeHost,r: HGRefs,l,ty: Nat) → Option<Nat> {
         True => probeDomain(h,ensure_hg_squash_refs(h.refs,r),l),
     }
 }
-fn eqArgs(head: SHead,args: List<Nat>) → Option<Pair<Nat,Nat>> {
+fn eqArgs(head: EngineSHead,args: List<Nat>) → Option<Pair<Nat,Nat>> {
     match head {
-        SEq => match args {
+        EngineSEq => match args {
             Nil => None,
             Cons(x,xs) => match xs {
                 Nil => None,
@@ -1251,11 +1251,11 @@ fn eqArgs(head: SHead,args: List<Nat>) → Option<Pair<Nat,Nat>> {
         _ => None,
     }
 }
-fn match_neq_node(r: HGRefs,s: List<SNode>,i: Nat) → Option<Pair<Nat,Nat>> {
+fn match_neq_node(r: HGRefs,s: List<EngineSNode>,i: Nat) → Option<Pair<Nat,Nat>> {
     match nth(s,i) {
         None => None,
         Some(n) => match n.head {
-            SGlobal(g,name) => match r.not_fn {
+            EngineSGlobal(g,name) => match r.not_fn {
                 None => None,
                 Some(k) => match n.args {
                     Nil => None,
@@ -1279,7 +1279,7 @@ struct CutCtx<K> {
 fn empty_mode<K>(load: RefCache → Bool → K,mode: Bool) → CutCtx<K> {
     MkCutCtx([],load([],False),False,mode,[])
 }
-fn cut_empty<K>(load: RefCache → Bool → K) → CutCtx<K> { empty_mode(load,False) }
+fn engine_cut_empty<K>(load: RefCache → Bool → K) → CutCtx<K> { empty_mode(load,False) }
 fn with_omega_facts<K>(ctx: CutCtx<K>,fs: List<HGExpr>) → CutCtx<K> {
     MkCutCtx(ctx.cache,ctx.k,ctx.has_arith,ctx.omega_cert,fs)
 }
@@ -1287,36 +1287,36 @@ struct CutNeeds {
     cache: RefCache, eqBit: Bool, ltBit: Bool, leBit: Bool,
     bvTy: Bool, unsignedTy: Bool, toNat: Bool,
 }
-fn ensure_cut_ctx<K>(ctx: CutCtx<K>,s: List<SNode>,
-    resolve: RefCache → List<SNode> → Option<CutNeeds>,
+fn ensure_cut_ctx<K>(ctx: CutCtx<K>,s: List<EngineSNode>,
+    resolve: RefCache → List<EngineSNode> → Option<CutNeeds>,
     lookup: RefCache → List<Nat> → RefCache, load: RefCache → Bool → K) → CutCtx<K> {
     match resolve(ctx.cache,s) {
         None => ctx,
         Some(n) => {
             let a = choose(n.eqBit,[176,177,180,181],[]);
-            let b = choose(n.ltBit,append([178,179],a),a);
-            let c = choose(n.leBit,append([158,159],b),b);
-            let cache = lookup(n.cache,append([6,7,11,12,18,75,82,135],c));
+            let b = choose(n.ltBit,engine_append([178,179],a),a);
+            let c = choose(n.leBit,engine_append([158,159],b),b);
+            let cache = lookup(n.cache,engine_append([6,7,11,12,18,75,82,135],c));
             let bv = either(n.bvTy,either(n.unsignedTy,n.toNat));
             MkCutCtx(cache,load(cache,bv),True,ctx.omega_cert,ctx.omega_facts)
         },
     }
 }
 
-fn collect_global_app_snaps(nodes: List<SNode>,i: Nat,acc: List<Nat>) → List<Nat> {
+fn collect_global_app_snaps(nodes: List<EngineSNode>,i: Nat,acc: List<Nat>) → List<Nat> {
     match nodes generalizing (i,acc) {
         Nil => hg_rev(acc),
         Cons(n,t) with (ih) => {
             let useNode = match n.head {
-                SLocal(_) => True,
-                SGlobal(_,_) => match n.args { Nil => False, _ => True },
+                EngineSLocal(_) => True,
+                EngineSGlobal(_,_) => match n.args { Nil => False, _ => True },
                 _ => False,
             };
             ih(Succ(i),choose(useNode,Cons(i,acc),acc))
         },
     }
 }
-fn merge_opaque_one_go(host: HGHost,r: HGRefs,s: List<SNode>,g: CCGraph,i: Nat,globs: List<Nat>,
+fn merge_opaque_one_go(host: HGHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,i: Nat,globs: List<Nat>,
     eq: HGExpr → HGExpr → Bool) → Option<HGEq> {
     match globs {
         Nil => None,
@@ -1334,7 +1334,7 @@ fn merge_opaque_one_go(host: HGHost,r: HGRefs,s: List<SNode>,g: CCGraph,i: Nat,g
         },
     }
 }
-fn merge_opaque_all_go(host: HGHost,r: HGRefs,s: List<SNode>,g: CCGraph,ops,globs: List<Nat>,
+fn merge_opaque_all_go(host: HGHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,ops,globs: List<Nat>,
     acc: List<HGEq>,eq: HGExpr → HGExpr → Bool) → List<HGEq> {
     match ops generalizing (acc) {
         Nil => acc,
@@ -1344,15 +1344,15 @@ fn merge_opaque_all_go(host: HGHost,r: HGRefs,s: List<SNode>,g: CCGraph,ops,glob
     }
 }
 fn append_op_nodes_go(host: HGHost,r: HGRefs,items: List<OpAppItem>,roots: List<Nat>,
-    s: List<SNode>,g: CCGraph,gen: Nat) → Pair<List<SNode>,CCGraph> {
+    s: List<EngineSNode>,g: CCGraph,gen: Nat) → Pair<List<EngineSNode>,CCGraph> {
     match items generalizing (roots,s,g) {
         Nil => MkPair(s,g),
         Cons(it,t) with (ih) => match split_n_nats(len(it.arg_hs),roots,[]) {
             None => MkPair(s,g),
             Some(p) => {
                 let i = len(s);
-                let n = MkSNode(it.orig_h,SField(it.op_name),p.fst,[]);
-                let all = append(s,[n]);
+                let n = MkEngineSNode(it.orig_h,SField(it.op_name),p.fst,[]);
+                let all = engine_append(s,[n]);
                 let start = MkCCBuild(hg_rev(g.nodes),len(g.nodes),hg_rev(g.snap_to_cc),g.heads,g.apps,g.ctor_tys);
                 let b = build_one_snap_node_gen(host,all,start,i,n,gen);
                 let q = MkCCGraph(hg_rev(b.nodes_rev),hg_rev(b.snap_to_cc_rev),g.eqs,g.neqs,b.heads,b.apps,b.ctor_tys);
@@ -1399,7 +1399,7 @@ theorem plusNext(i,j: Nat): plus(i,Succ(j)) == Succ(plus(i,j)) {
 theorem hg_sub_add_cancel_of_nle_succ(s,b: Nat):
     (leb(Succ(s),b) == True → Empty) → plus(minus(s,b),b) == s {
     match b generalizing (s) {
-        Zero => |h: False == True → Empty| plus_zero(s),
+        Zero => |h: False == True → Empty| engine_plus_zero(s),
         Succ(j) with (ih) => match s {
             Zero => |h: True == True → Empty| hg_false_elim(h(Refl())),
             Succ(i) => |h: leb(Succ(i),j) == True → Empty| {
@@ -1421,7 +1421,7 @@ theorem hg_le_dec_match_inr<A>(a,b: Nat,t,e: A,h: leb(Succ(b),a) == True): choos
 }
 
 // Locals are pairs of local reference and snapshot type index.
-fn collect_defeq_locals_pair(host: HGHost,r: HGRefs,s: List<SNode>,ids: List<Nat>,
+fn collect_defeq_locals_pair(host: HGHost,r: HGRefs,s: List<EngineSNode>,ids: List<Nat>,
     l: Pair<Nat,Nat>,c: Nat,rest: List<Pair<Nat,Nat>>,acc: List<HGEq>,
     eq: HGExpr → HGExpr → Bool) → List<HGEq> {
     match rest generalizing (acc) {
@@ -1441,7 +1441,7 @@ fn collect_defeq_locals_pair(host: HGHost,r: HGRefs,s: List<SNode>,ids: List<Nat
         },
     }
 }
-fn collect_defeq_locals(host: HGHost,r: HGRefs,s: List<SNode>,ids: List<Nat>,
+fn collect_defeq_locals(host: HGHost,r: HGRefs,s: List<EngineSNode>,ids: List<Nat>,
     ls: List<Pair<Nat,Nat>>,acc: List<HGEq>,eq: HGExpr → HGExpr → Bool) → List<HGEq> {
     match ls generalizing (acc) {
         Nil => acc,
@@ -1452,14 +1452,14 @@ fn collect_defeq_locals(host: HGHost,r: HGRefs,s: List<SNode>,ids: List<Nat>,
     }
 }
 
-fn find_cc_by_defeq_in_args(s: List<SNode>,g: CCGraph,args: List<Nat>,h: Nat,
+fn find_cc_by_defeq_in_args(s: List<EngineSNode>,g: CCGraph,args: List<Nat>,h: Nat,
     eq: HGExpr → HGExpr → Bool) → Option<Nat> {
     match args {
         Nil => None,
         Cons(i,t) with (ih) => choose(eq(snapTerm(s,i),HandleRef(h)),Some(cc_of_snap(g,i)),ih),
     }
 }
-fn find_cc_for_spine_arg(s: List<SNode>,g: CCGraph,args: List<Nat>,h: Nat,
+fn find_cc_for_spine_arg(s: List<EngineSNode>,g: CCGraph,args: List<Nat>,h: Nat,
     eq: HGExpr → HGExpr → Bool) → Option<Nat> {
     match find_cc_by_handle(s,g,h) {
         Some(c) => Some(c),
@@ -1490,21 +1490,21 @@ fn extendArg(r: HGRefs,x: HGExpr,p: Option<HGExpr>) → Option<HGExpr> {
 fn extendCong(r: HGRefs,f: HGExpr,p: Option<HGExpr>,q: HGExpr) → Option<HGExpr> {
     match p { None => Some(mk_hg_congr_arg(r,f,q)), Some(h) => Some(mk_hg_congr(r,h,q)) }
 }
-fn replay_cong_spine_args(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,
+fn replay_cong_spine_args(r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,
     xs,ys,us,vs: List<Nat>,f: HGExpr,p: Option<HGExpr>,eq: HGExpr → HGExpr → Bool) → Option<HGExpr> {
     match us generalizing (vs,f,p) {
         Nil => Some(unwrap(p,mk_hg_refl(r,f))),
         Cons(a,t) with (ih) => match vs {
             Nil => None,
             Cons(b,w) => match eq(HandleRef(a),HandleRef(b)) {
-                True => ih(w,App(f,HandleRef(a)),extendArg(r,HandleRef(a),p)),
+                True => ih(w,EngineApp(f,HandleRef(a)),extendArg(r,HandleRef(a),p)),
                 False => match find_cc_for_spine_arg(s,g,xs,a,eq) {
                     None => None,
                     Some(i) => match find_cc_for_spine_arg(s,g,ys,b,eq) {
                         None => None,
                         Some(j) => match step(i,j) {
                             None => None,
-                            Some(q) => ih(w,App(f,HandleRef(b)),extendCong(r,f,p,q)),
+                            Some(q) => ih(w,EngineApp(f,HandleRef(b)),extendCong(r,f,p,q)),
                         },
                     },
                 },
@@ -1512,7 +1512,7 @@ fn replay_cong_spine_args(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,
         },
     }
 }
-fn replay_ctor_args(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,
+fn replay_ctor_args(r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,
     xs,ys: List<Nat>,f: HGExpr,p: Option<HGExpr>) → Option<HGExpr> {
     match xs generalizing (ys,f,p) {
         Nil => Some(unwrap(p,mk_hg_refl(r,f))),
@@ -1522,17 +1522,17 @@ fn replay_ctor_args(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,
                 let i = cc_of_snap(g,a);
                 let j = cc_of_snap(g,b);
                 match same(i,j) {
-                    True => ih(w,App(f,snapTerm(s,a)),extendArg(r,snapTerm(s,a),p)),
+                    True => ih(w,EngineApp(f,snapTerm(s,a)),extendArg(r,snapTerm(s,a),p)),
                     False => match step(i,j) {
                         None => None,
-                        Some(q) => ih(w,App(f,snapTerm(s,b)),extendCong(r,f,p,q)),
+                        Some(q) => ih(w,EngineApp(f,snapTerm(s,b)),extendCong(r,f,p,q)),
                     },
                 }
             },
         },
     }
 }
-fn replay_ctor_cong(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,tag,i,j: Nat,
+fn replay_ctor_cong(r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,tag,i,j: Nat,
     infer: HGExpr → Option<Nat>,ctors: Nat → Option<List<Option<Nat>>>) → Option<HGExpr> {
     match nth(s,i) {
         None => None,
@@ -1560,7 +1560,7 @@ struct OpHost {
     fields: Nat → Option<List<Pair<List<Nat>,Nat>>>,
     apply: Nat → Nat → Nat,
     eq: Nat → Nat → Bool,
-    snapshot: List<Nat> → Nat → Nat → Option<Pair<List<SNode>,List<Nat>>>,
+    snapshot: List<Nat> → Nat → Nat → Option<Pair<List<EngineSNode>,List<Nat>>>,
 }
 fn identify_applied_field(h: OpHost,sp: SpineView) → Option<List<Nat>> {
     match sp.args {
@@ -1578,7 +1578,7 @@ struct ScanOps {
     seen: List<Nat>, heads: List<Pair<List<Nat>,Nat>>, items: List<OpAppItem>,
     args: List<Nat>, unresolved: List<Nat>,
 }
-fn scanOneOp(h: OpHost,n: SNode,i: Nat,b: ScanOps) → ScanOps {
+fn scanOneOp(h: OpHost,n: EngineSNode,i: Nat,b: ScanOps) → ScanOps {
     let seen = Cons(n.handle,b.seen);
     let pending = Cons(i,b.unresolved);
     let skip = MkScanOps(seen,b.heads,b.items,b.args,pending);
@@ -1587,7 +1587,7 @@ fn scanOneOp(h: OpHost,n: SNode,i: Nat,b: ScanOps) → ScanOps {
         Some(sp) => match sp.args {
             Nil => skip,
             Cons(_,_) => {
-                let args = append(hg_rev(sp.args),b.args);
+                let args = engine_append(hg_rev(sp.args),b.args);
                 match identify_applied_field(h,sp) {
                     Some(name) => MkScanOps(seen,b.heads,Cons(MkOpAppItem(i,n.handle,name,sp.args),b.items),args,b.unresolved),
                     None => {
@@ -1599,18 +1599,18 @@ fn scanOneOp(h: OpHost,n: SNode,i: Nat,b: ScanOps) → ScanOps {
         },
     }
 }
-fn scan_opaque_apps_go(h: OpHost,nodes: List<SNode>,i: Nat,b: ScanOps) → ScanOps {
+fn scan_opaque_apps_go(h: OpHost,nodes: List<EngineSNode>,i: Nat,b: ScanOps) → ScanOps {
     match nodes generalizing (i,b) {
         Nil => MkScanOps(b.seen,b.heads,hg_rev(b.items),hg_rev(b.args),hg_rev(b.unresolved)),
         Cons(n,t) with (ih) => match n.head {
-            SOpaque => match hg_nat_in(b.seen,n.handle) {
+            EngineSOpaque => match hg_nat_in(b.seen,n.handle) {
                 True => ih(Succ(i),b), False => ih(Succ(i),scanOneOp(h,n,i,b)),
             },
             _ => ih(Succ(i),b),
         },
     }
 }
-fn mergeUnexpanded(host: HGHost,r: HGRefs,s: List<SNode>,g: CCGraph,ops: List<Nat>,
+fn mergeUnexpanded(host: HGHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,ops: List<Nat>,
     eq: HGExpr → HGExpr → Bool) → CCGraph {
     match ops {
         Nil => g,
@@ -1622,7 +1622,7 @@ fn mergeUnexpanded(host: HGHost,r: HGRefs,s: List<SNode>,g: CCGraph,ops: List<Na
                     False => g,
                     True => {
                         let es = merge_opaque_all_go(host,r,s,g,ops,gs,[],eq);
-                        MkCCGraph(g.nodes,g.snap_to_cc,append(es,g.eqs),g.neqs,g.heads,g.apps,g.ctor_tys)
+                        MkCCGraph(g.nodes,g.snap_to_cc,engine_append(es,g.eqs),g.neqs,g.heads,g.apps,g.ctor_tys)
                     },
                 }
             },
@@ -1635,7 +1635,7 @@ fn expand_opaque_spines(h: OpHost,host: HGHost,r: HGRefs,fuel: Nat,
         Zero => state,
         Succ(k) with (ih) => {
             let b = scan_opaque_apps_go(h,state.s,0,MkScanOps(state.seen_op_hids,state.op_heads,[],[],[]));
-            let finish = |s: List<SNode>,g: CCGraph| MkOpExpandRes(s,mergeUnexpanded(host,r,s,g,b.unresolved,eq),b.heads,b.seen);
+            let finish = |s: List<EngineSNode>,g: CCGraph| MkOpExpandRes(s,mergeUnexpanded(host,r,s,g,b.unresolved,eq),b.heads,b.seen);
             match b.items {
                 Nil => finish(state.s,state.g),
                 Cons(_,_) => match h.snapshot(b.args,16,256) {
@@ -1661,7 +1661,7 @@ fn mk_hg_same_false_tac(host: HGHost,r: HGRefs,a,b,p: HGExpr,zero: Option<Nat>,
     match zero {
         None => None,
         Some(k) => {
-            let sc = App(App(href(r.bn.nat_same),a),b);
+            let sc = EngineApp(EngineApp(href(r.bn.nat_same),a),b);
             match assumeEq(r,sc,HandleRef(k)) {
                 None => None,
                 Some(ty) => match cases(sc,ty) {
@@ -1673,8 +1673,8 @@ fn mk_hg_same_false_tac(host: HGHost,r: HGRefs,a,b,p: HGExpr,zero: Option<Nat>,
                             Some(br) => match br.locals {
                                 Nil => None,
                                 Cons(l,_) => {
-                                    let eq = App(App(App(href(r.bn.nat_same_sound),a),b),host.local(l));
-                                    let pf = mk_hg_false_elim(r,HandleRef(br.goal),App(p,eq));
+                                    let eq = EngineApp(EngineApp(EngineApp(href(r.bn.nat_same_sound),a),b),host.local(l));
+                                    let pf = mk_hg_false_elim(r,HandleRef(br.goal),EngineApp(p,eq));
                                     match close(sp.fst,[mk_hg_refl(r,HandleRef(k)),pf]) {
                                         None => None, Some(x) => Some(HandleRef(x)),
                                     }
@@ -1690,7 +1690,7 @@ fn mk_hg_same_false_tac(host: HGHost,r: HGRefs,a,b,p: HGExpr,zero: Option<Nat>,
 fn sameGlobal(x,y: Option<Nat>) → Bool {
     match x { None => False, Some(i) => match y { None => False, Some(j) => same(i,j) } }
 }
-fn piNeq(r: HGRefs,s: List<SNode>,n: SNode,openBodyGlobal: Nat → Option<Nat>) → Option<Pair<Nat,Nat>> {
+fn piNeq(r: HGRefs,s: List<EngineSNode>,n: EngineSNode,openBodyGlobal: Nat → Option<Nat>) → Option<Pair<Nat,Nat>> {
     match n.args {
         Nil => None,
         Cons(i,t) => match t {
@@ -1706,7 +1706,7 @@ fn piNeq(r: HGRefs,s: List<SNode>,n: SNode,openBodyGlobal: Nat → Option<Nat>) 
     }
 }
 struct LocalFacts { eqs: List<HGEq>, neqs: List<HGNeq>, contradiction: Option<HGExpr> }
-fn collect_local_facts(host: HGHost,r: HGRefs,s: List<SNode>,ids: List<Nat>,
+fn collect_local_facts(host: HGHost,r: HGRefs,s: List<EngineSNode>,ids: List<Nat>,
     ls: List<Pair<Nat,Nat>>,b: LocalFacts,openBodyGlobal: Nat → Option<Nat>) → LocalFacts {
     match ls generalizing (b) {
         Nil => MkLocalFacts(hg_rev(b.eqs),hg_rev(b.neqs),b.contradiction),
@@ -1715,7 +1715,7 @@ fn collect_local_facts(host: HGHost,r: HGRefs,s: List<SNode>,ids: List<Nat>,
             Some(n) => {
                 let x = host.local(l.fst);
                 let cc = |i: Nat| unwrap(nth(ids,i),0);
-                let contradiction = match n.head { SGlobal(j,_) => sameGlobal(Some(j),r.false_ty), _ => False };
+                let contradiction = match n.head { EngineSGlobal(j,_) => sameGlobal(Some(j),r.false_ty), _ => False };
                 match contradiction {
                     True => ih(MkLocalFacts(b.eqs,b.neqs,Some(x))),
                     False => match eqArgs(n.head,n.args) {
@@ -1752,18 +1752,18 @@ struct ReplayHost {
     under: Nat → Nat → Option<Nat>,
     solve: List<Nat> → Option<List<Nat>>,
 }
-fn graphExpr(x: Option<Nat>) → HGExpr { match x { None => Blank, Some(k) => HandleRef(k) } }
+fn graphExpr(x: Option<Nat>) → HGExpr { match x { None => EngineBlank, Some(k) => HandleRef(k) } }
 fn replayProjection(h: ReplayHost,r: HGRefs,x: HGExpr,name: List<Nat>,pf: HGExpr) → Option<HGExpr> {
     replay_field_cong(r,x,name,pf,h.infer,h.assume,h.fields,h.lam)
 }
 fn ordinaryApp(n: HGNode) → Bool { neg(either(n.is_field,either(n.is_ctor,n.has_hidden))) }
-fn successorHead(s: List<SNode>,n: HGNode) → Bool {
+fn successorHead(s: List<EngineSNode>,n: HGNode) → Bool {
     match n.snap {
         None => False,
-        Some(i) => match snapHead(s,i) { SGlobal(_,name) => str_eq(name,[83,117,99,99]), _ => False },
+        Some(i) => match snapHead(s,i) { EngineSGlobal(_,name) => str_eq(name,[83,117,99,99]), _ => False },
     }
 }
-fn replayOrdinary(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,a,b: HGNode) → Option<HGExpr> {
+fn replayOrdinary(r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,a,b: HGNode) → Option<HGExpr> {
     match same(a.left,b.left) {
         True => match same(a.right,b.right) {
             True => Some(mk_hg_refl(r,graphExpr(a.expr))),
@@ -1788,8 +1788,8 @@ fn replayOrdinary(r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,a,b: HGNo
         },
     }
 }
-fn replaySpines(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,
-    a,b: SNode,u,v: SpineView) → Option<HGExpr> {
+fn replaySpines(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,
+    a,b: EngineSNode,u,v: SpineView) → Option<HGExpr> {
     let run = |xs,ys: List<Nat>,p: Option<HGExpr>| replay_cong_spine_args(r,s,g,step,xs,ys,u.args,v.args,HandleRef(u.head),p,h.eq);
     match a.head {
         SField(name) => match a.args {
@@ -1817,7 +1817,7 @@ fn replaySpines(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplaySt
         _ => run(a.args,b.args,None),
     }
 }
-fn replaySpecial(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,a,b: HGNode) → Option<HGExpr> {
+fn replaySpecial(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,a,b: HGNode) → Option<HGExpr> {
     match both(both(a.is_field,b.is_field),str_eq(a.field_name,b.field_name)) {
         True => match node_at(g,a.right) {
             None => None,
@@ -1848,7 +1848,7 @@ fn replaySpecial(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayS
         },
     }
 }
-fn replay_cong(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,i,j: Nat) → Option<HGExpr> {
+fn replay_cong(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,i,j: Nat) → Option<HGExpr> {
     match node_at(g,i) {
         None => None,
         Some(a) => match node_at(g,j) {
@@ -1857,7 +1857,7 @@ fn replay_cong(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplaySte
                 let x = graphExpr(a.expr);
                 let y = graphExpr(b.expr);
                 match h.eq(x,y) {
-                    True => Some(App(App(App(App(href(r.ba.hg_defeq_eq),Blank),x),y),mk_hg_refl(r,x))),
+                    True => Some(EngineApp(EngineApp(EngineApp(EngineApp(href(r.ba.hg_defeq_eq),EngineBlank),x),y),mk_hg_refl(r,x))),
                     False => match both(ordinaryApp(a),ordinaryApp(b)) {
                         True => replayOrdinary(r,s,g,step,a,b),
                         False => replaySpecial(h,r,s,g,step,a,b),
@@ -1868,16 +1868,16 @@ fn replay_cong(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplaySte
     }
 }
 fn replayInjection(h: ReplayHost,step: ReplayStep,e: ProofEdge) → Option<HGExpr> {
-    let parts = divmod(e.arg_b,65536);
+    let parts = engine_divmod(e.arg_b,65536);
     match step(e.arg_a,parts.fst) {
         None => None,
         Some(p) => match h.inject(p,parts.snd) {
             Some(q) => Some(q),
-            None => match h.succInj { None => None, Some(k) => Some(App(App(App(HGGlobal(k),Blank),Blank),p)) },
+            None => match h.succInj { None => None, Some(k) => Some(EngineApp(EngineApp(EngineApp(HGGlobal(k),EngineBlank),EngineBlank),p)) },
         },
     }
 }
-fn replay_edge_forward(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,e: ProofEdge) → Option<HGExpr> {
+fn replay_edge_forward(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,e: ProofEdge) → Option<HGExpr> {
     let result = match same(e.kind,1) {
         True => match nth(g.eqs,e.arg_a) { None => None, Some(q) => Some(graphExpr(q.proof)) },
         False => match same(e.kind,2) {
@@ -1890,7 +1890,7 @@ fn replay_edge_forward(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: R
         Some(p) => Some(choose(same(e.dir,0),p,mk_hg_sym(r,p))),
     }
 }
-fn replay_path(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplayStep,steps: List<PathStep>) → Option<HGExpr> {
+fn replay_path(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,step: ReplayStep,steps: List<PathStep>) → Option<HGExpr> {
     match steps {
         Nil => None,
         Cons(st,t) with (ih) => match replay_edge_forward(h,r,s,g,step,st.edge) {
@@ -1908,7 +1908,7 @@ fn replay_path(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,step: ReplaySte
 fn replaySelf(r: HGRefs,g: CCGraph,i: Nat) → Option<HGExpr> {
     match node_at(g,i) { None => None, Some(n) => Some(mk_hg_refl(r,graphExpr(n.expr))) }
 }
-fn replay_eq(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,edges: List<ProofEdge>,src,dst,depth: Nat) → Option<HGExpr> {
+fn replay_eq(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,edges: List<ProofEdge>,src,dst,depth: Nat) → Option<HGExpr> {
     match depth generalizing (src,dst) {
         Zero => choose(same(src,dst),replaySelf(r,g,src),None),
         Succ(d) with (ih) => match same(src,dst) {
@@ -1919,10 +1919,10 @@ fn replay_eq(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,edges: List<Proof
         },
     }
 }
-fn commonHead(h: ReplayHost,x,y: SHead) → Option<HGExpr> {
+fn commonHead(h: ReplayHost,x,y: EngineSHead) → Option<HGExpr> {
     match x {
-        SLocal(a) => match y { SLocal(b) => choose(same(a,b),Some(h.local(a)),None), _ => None },
-        SGlobal(a,_) => match y { SGlobal(b,_) => choose(same(a,b),Some(HGGlobal(a)),None), _ => None },
+        EngineSLocal(a) => match y { EngineSLocal(b) => choose(same(a,b),Some(h.local(a)),None), _ => None },
+        EngineSGlobal(a,_) => match y { EngineSGlobal(b,_) => choose(same(a,b),Some(HGGlobal(a)),None), _ => None },
         _ => None,
     }
 }
@@ -1947,14 +1947,14 @@ fn irrelevanceLams(h: ReplayHost,r: HGRefs,f: HGExpr) → Option<Pair<HGExpr,HGE
         },
     }
 }
-fn try_squash_target(h: ReplayHost,r: HGRefs,s: List<SNode>,g: CCGraph,reps: List<Nat>,i,j: Nat) → Option<HGExpr> {
+fn try_squash_target(h: ReplayHost,r: HGRefs,s: List<EngineSNode>,g: CCGraph,reps: List<Nat>,i,j: Nat) → Option<HGExpr> {
     match nth(s,i) {
         None => None,
         Some(x) => match nth(s,j) {
             None => None,
-            Some(y) => match eqArgs(SEq,x.args) {
+            Some(y) => match eqArgs(EngineSEq,x.args) {
                 None => None,
-                Some(a) => match eqArgs(SEq,y.args) {
+                Some(a) => match eqArgs(EngineSEq,y.args) {
                     None => None,
                     Some(b) => {
                         let u = cc_of_snap(g,a.fst);

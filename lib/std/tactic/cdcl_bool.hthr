@@ -1,4 +1,4 @@
-import cdcl;
+import self::cdcl;
 
 fn cd_boolean() -> CDTheory<Bool, Bool> {
     MkCDTheory<Bool, Bool>(|b: Bool, l: Nat| Some(b), |b: Bool| CDConsistent<Bool>)
@@ -19,7 +19,7 @@ fn cd_validate_model(cs: List<List<Nat>>, r: CDResult<Bool, Bool>) -> CDResult<B
 }
 fn cd_search(cs: List<List<Nat>>, vars, fuel: Nat) -> CDResult<Bool, Bool> {
     cd_validate_model(cs, cd_run(fuel, cd_start<Bool, Bool>(cs, False),
-        cd_boolean(), count_from(0, vars)))
+        cd_boolean(), tactic_count_from(0, vars)))
 }
 
 // Reverse the learned log into checker order. A theory entry cannot be

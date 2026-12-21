@@ -1,4 +1,4 @@
-import bool;
+import self::bool;
 
 struct Dne<P> { run: Not(Not(P)) }
 fn Dne_pure<P>(p: P) → Dne<P> { MkDne<P>(λ k => k(p)) }

@@ -1,5 +1,5 @@
-import list_pointwise;
-import certified_lookup;
+import self::list_pointwise;
+import self::certified_lookup;
 
 // The natural value of a wrapping counter, specialized below to 64 bits.
 theorem below_prev(i, n: Nat, h: Succ(i) < n): i < n { by omega }

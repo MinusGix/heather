@@ -1,4 +1,4 @@
-import reflect_kit;
+import self::reflect_kit;
 
 // Atoms represent arbitrary Boolean terms, including local variables.
 // Operators have distinct constructors so the reifier never guesses arity.
@@ -142,7 +142,7 @@ struct BoolRefs {
     sound_ref: Option<Nat>,
 }
 fn bool_refs(lookup: NatMap<Nat>) -> BoolRefs {
-    let rs := lookup_refs(lookup, count_from(0, 14));
+    let rs := lookup_refs(lookup, tactic_count_from(0, 14));
     MkBoolRefs(ref_at(rs, 0), ref_at(rs, 1), ref_at(rs, 2), ref_at(rs, 3), ref_at(rs, 4),
         ref_at(rs, 5), ref_at(rs, 6), ref_at(rs, 7), ref_at(rs, 8), ref_at(rs, 9), ref_at(rs, 10),
         ref_at(rs, 11), ref_at(rs, 12), ref_at(rs, 13))

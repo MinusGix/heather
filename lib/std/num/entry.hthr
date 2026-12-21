@@ -1,7 +1,7 @@
-import numbers;
-import bounded;
-import bounded_int;
-import creal_lipschitz;
+import self::numbers;
+import self::bounded;
+import self::bounded_int;
+import self::creal_lipschitz;
 
 // Force complete numeral comparisons, including the sign and remainder.
 fn nat_product() -> Bool { same(mul(7, 6), 42) }

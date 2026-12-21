@@ -1,4 +1,4 @@
-import cdcl_watch;
+import self::cdcl_watch;
 
 struct CDPoint { lit: Nat, reason: Nat }
 struct CDCut { lits: List<Nat>, hints: List<Nat> }
@@ -44,7 +44,7 @@ fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) -> Option<CDCut> {
                 True => {
                     let left := filter(q.lits, |l: Nat| neg(same(l, pivot)));
                     let right := filter(r.lits, |l: Nat| neg(same(l, point.lit)));
-                    Some(MkCDCut(cd_unique(append(left, right), vacant<Bool>),
+                    Some(MkCDCut(cd_unique(tactic_append(left, right), vacant<Bool>),
                         Cons(point.reason, q.hints)))
                 },
             },

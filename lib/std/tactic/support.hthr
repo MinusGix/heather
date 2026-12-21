@@ -1,75 +1,40 @@
-inductive Bool { False, True }
-inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
-inductive Option<A> { None, Some(value: A) }
-struct Pair<A, B> { fst: A, snd: B }
+import std::data::support;
 
-fn choose<A>(b: Bool, yes, no: A) -> A {
-    match b { True => yes, False => no }
-}
-fn neg(b: Bool) -> Bool { choose(b, False, True) }
-fn both(a, b: Bool) -> Bool { choose(a, b, False) }
-fn either(a, b: Bool) -> Bool { choose(a, True, b) }
+// The tactic API uses the same bits, comparisons and lists as data and num.
+fn tactic_choose<A>(b: Bool, yes, no: A) -> A { choose(b, yes, no) }
+fn tactic_neg(b: Bool) -> Bool { neg(b) }
+fn tactic_both(a, b: Bool) -> Bool { both(a, b) }
+fn tactic_either(a, b: Bool) -> Bool { either(a, b) }
 fn xor(a, b: Bool) -> Bool { choose(a, neg(b), b) }
 fn equal(a, b: Bool) -> Bool { choose(a, b, neg(b)) }
 
-fn same(n, m: Nat) -> Bool {
-    match n generalizing (m) {
-        Zero => match m { Zero => True, Succ(_) => False },
-        Succ(k) with (ih) => match m { Zero => False, Succ(j) => ih(j) },
-    }
-}
-fn leb(n, m: Nat) -> Bool {
-    match n generalizing (m) {
-        Zero => True,
-        Succ(k) with (ih) => match m { Zero => False, Succ(j) => ih(j) },
-    }
-}
+fn tactic_same(n, m: Nat) -> Bool { same(n, m) }
+fn tactic_leb(n, m: Nat) -> Bool { leb(n, m) }
 fn unwrap<A>(o: Option<A>, fallback: A) -> A {
     match o { None => fallback, Some(x) => x }
 }
-fn len<A>(xs: List<A>) -> Nat {
-    match xs { Nil => 0, Cons(_, t) with (ih) => Succ(ih) }
-}
-fn append<A>(xs, ys: List<A>) -> List<A> {
+fn tactic_len<A>(xs: List<A>) -> Nat { len(xs) }
+fn tactic_append<A>(xs, ys: List<A>) -> List<A> {
     match xs { Nil => ys, Cons(h, t) with (ih) => Cons(h, ih) }
 }
-fn nth<A>(xs: List<A>, i: Nat) -> Option<A> {
-    match xs generalizing (i) {
-        Nil => None,
-        Cons(x, t) with (ih) => match i { Zero => Some(x), Succ(j) => ih(j) },
-    }
-}
-fn drop<A>(xs: List<A>, i: Nat) -> List<A> {
+fn tactic_nth<A>(xs: List<A>, i: Nat) -> Option<A> { nth(xs, i) }
+fn tactic_drop<A>(xs: List<A>, i: Nat) -> List<A> {
     match xs generalizing (i) {
         Nil => Nil,
         Cons(x, t) with (ih) => match i { Zero => Cons(x, t), Succ(j) => ih(j) },
     }
 }
-fn last<A>(xs: List<A>) -> Option<A> {
+fn tactic_last<A>(xs: List<A>) -> Option<A> {
     match xs {
         Nil => None,
         Cons(x, t) with (ih) => Some(unwrap(ih, x)),
     }
 }
-fn map<A, B>(xs: List<A>, f: A -> B) -> List<B> {
-    match xs { Nil => Nil, Cons(x, t) with (ih) => Cons(f(x), ih) }
-}
-fn filter<A>(xs: List<A>, p: A -> Bool) -> List<A> {
-    match xs {
-        Nil => Nil,
-        Cons(x, t) with (ih) => choose(p(x), Cons(x, ih), ih),
-    }
-}
-fn find<A>(xs: List<A>, p: A -> Bool) -> Option<A> {
-    match xs {
-        Nil => None,
-        Cons(x, t) with (ih) => choose(p(x), Some(x), ih),
-    }
-}
-fn member(xs: List<Nat>, k: Nat) -> Bool {
-    match xs { Nil => False, Cons(x, t) with (ih) => either(same(x, k), ih) }
-}
-fn count_from(i, n: Nat) -> List<Nat> {
+fn tactic_map<A, B>(xs: List<A>, f: A -> B) -> List<B> { map(xs, f) }
+fn tactic_filter<A>(xs: List<A>, p: A -> Bool) -> List<A> { filter(xs, p) }
+fn tactic_find<A>(xs: List<A>, p: A -> Bool) -> Option<A> { find(xs, p) }
+fn tactic_member(xs: List<Nat>, k: Nat) -> Bool { member(xs, k) }
+fn tactic_count_from(i, n: Nat) -> List<Nat> {
     match n generalizing (i) {
         Zero => Nil,
         Succ(k) with (ih) => Cons(i, ih(Succ(i))),
@@ -83,12 +48,12 @@ fn vacant<A>(i: Nat) -> Option<A> { None }
 fn put<A>(m: NatMap<A>, k: Nat, x: A, i: Nat) -> Option<A> {
     choose(same(i, k), Some(x), m(i))
 }
-theorem same_self(n: Nat): same(n, n) == True {
+theorem tactic_same_self(n: Nat): same(n, n) == True {
     match n { Zero => Refl(), Succ(k) with (ih) => ih }
 }
-theorem cong<A, B>(f: A -> B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
-theorem sym<A>(x, y: A, h: x == y): y == x = by rw(h);
-theorem trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
+theorem tactic_cong<A, B>(f: A -> B, x, y: A, h: x == y): f(x) == f(y) = map_eq(f, x, y, h);
+theorem tactic_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
+theorem tactic_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
     J(|u: A, p: y == u| x == u, h, g)
 }
 fn minus(n, m: Nat) -> Nat {
@@ -99,20 +64,18 @@ fn minus(n, m: Nat) -> Nat {
 }
 
 // Eliminate incompatible Boolean constructors by transporting Unit.
-fn Truth(b: Bool) -> Sort {
-    match b { False => Empty, True => Unit }
-}
-theorem impossible<A>(h: False == True): A {
+fn TacTruth(b: Bool) -> Sort { Truth(b) }
+theorem tactic_impossible<A>(h: False == True): A {
     ElimEmpty(|e: Empty| A,
         J(|b: Bool, p: False == b| Truth(b) -> Empty, |e: Empty| e, h)(Triv))
 }
-theorem force_true(b: Bool): (b == False -> Empty) -> b == True {
+theorem tactic_force_true(b: Bool): (b == False -> Empty) -> b == True {
     match b {
         False => |bad: False == False -> Empty| ElimEmpty(|e: Empty| False == True, bad(Refl())),
         True => |bad: True == False -> Empty| Refl(),
     }
 }
-theorem force_false(b: Bool): (b == True -> Empty) -> b == False {
+theorem tactic_force_false(b: Bool): (b == True -> Empty) -> b == False {
     match b {
         False => |bad: False == True -> Empty| Refl(),
         True => |bad: True == True -> Empty| ElimEmpty(|e: Empty| True == False, bad(Refl())),
@@ -142,7 +105,7 @@ theorem either_right(a, b: Bool): either(a, b) == False -> b == False {
         True => |h: True == False| impossible(sym(True, False, h)),
     }
 }
-theorem same_sound(i, k: Nat): same(i, k) == True -> i == k {
+theorem tactic_same_sound(i, k: Nat): same(i, k) == True -> i == k {
     match i generalizing (k) {
         Zero => match k {
             Zero => |h: True == True| Refl(),
@@ -184,4 +147,4 @@ theorem put_ok<A>(p: Nat -> A -> Sort, m: NatMap<A>, k: Nat, x: A,
     old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) {
     |i: Nat| put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
 }
-register simp same_self;
+register simp tactic_same_self;

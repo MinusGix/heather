@@ -1,4 +1,4 @@
-import support;
+import self::support;
 
 // Names are interned. The host supplies the corresponding resolution table.
 struct SimpSet { name: Nat, default_for: List<Nat>, laws: List<Nat> }

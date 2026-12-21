@@ -1,6 +1,10 @@
-struct Iff<P, Q> { mp: P -> Q, mpr: Q -> P }
-struct And<P, Q> { left: P, right: Q }
-inductive Or<P, Q> { Inl(p: P), Inr(q: Q) }
+import std::core::logic;
+
+// Numeric aliases share the core constructors and projections.
+fn NumIff<P, Q>() -> Sort { Iff<P, Q> }
+fn NumAnd<P, Q>() -> Sort { And<P, Q> }
+fn NumOr<P, Q>() -> Sort { Or<P, Q> }
+
 theorem sym<A>(x, y: A, h: x == y): y == x = by rw(h);
 theorem map_eq<A, B>(f: A -> B, a, b: A, h: a == b): f(a) == f(b) = by rw(h);
 
@@ -17,7 +21,7 @@ theorem of_model_to_model<C, M>(f: C -> M, fits: M -> Sort,
     r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok));
 
 theorem eq_iff_model<C, M>(f: C -> M, fits: M -> Sort,
-    r: SubRepr<C, M>(f, fits), a, b: C): Iff::<a == b, f(a) == f(b)> =
+    r: SubRepr<C, M>(f, fits), a, b: C): NumIff::<a == b, f(a) == f(b)>() =
     MkIff(map_eq(f, a, b), r.inj(a, b));
 theorem trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
     J(|u: A, p: y == u| x == u, h, g)
@@ -41,7 +45,7 @@ theorem project_inj<M>(F: M -> Sort, x, y: Restricted<M>(F)): x.value == y.value
         },
     }
 }
-fn recover<P>(h: Squash(P), c: Or::<P, P -> Empty>) -> P {
+fn recover<P>(h: Squash(P), c: NumOr::<P, P -> Empty>()) -> P {
     match c {
         Inl(p) => p,
         Inr(no) => ElimEmpty(|e: Empty| P,

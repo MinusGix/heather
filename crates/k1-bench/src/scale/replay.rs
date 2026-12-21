@@ -16,14 +16,16 @@ pub(super) fn prepare(family: &str, count: usize, dir: &Path) -> usize {
         }
         return count;
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(if family == "c0" { "../../lib" } else { "../../lib/std" })
-        .join(family);
-    let entry = root.join(if family == "core" {
-        "when.hthr"
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let (root, entry) = if family == "c0" {
+        let root = lib.join("c0");
+        let entry = root.join("entry.hthr");
+        (root, entry)
     } else {
-        "entry.hthr"
-    });
+        let file = if family == "core" { "when.hthr" } else { "entry.hthr" };
+        let entry = lib.join("std").join(family).join(file);
+        (lib, entry)
+    };
     let files =
         modules::files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);

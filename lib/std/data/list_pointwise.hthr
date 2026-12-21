@@ -1,4 +1,4 @@
-import support;
+import self::support;
 
 theorem map_ext<A, B>(xs: List<A>, f, g: A -> B, h: (x: A) -> f(x) == g(x)):
     map(xs, f) == map(xs, g) {

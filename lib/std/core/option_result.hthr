@@ -1,5 +1,5 @@
-import option;
-import result;
+import self::option;
+import self::result;
 // Between `Option` and `Result`: a module of its own, so that neither of
 // the two imports the other.
 

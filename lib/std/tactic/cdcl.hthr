@@ -1,4 +1,4 @@
-import cdcl_uip;
+import self::cdcl_uip;
 
 // Theory callbacks can reject an assignment or emit a conflict clause
 // with evidence E. Boolean search is one instantiation of this interface.
@@ -94,7 +94,7 @@ fn cd_advance<T, E>(next: Option<CDState<T, E>>) -> CDResult<T, E> {
 fn cd_restore<T, E>(s: CDState<T, E>, level: Nat) -> Option<CDState<T, E>> {
     match leb(Succ(level), s.depth) {
         False => None,
-        True => match drop(s.saved, minus(s.depth, Succ(level))) {
+        True => match tactic_drop(s.saved, minus(s.depth, Succ(level))) {
             Nil => None,
             Cons(m, t) => Some(MkCDState(m.before, t, level, with_pending(s.watch, Nil),
                 s.next, s.log, Succ(s.jumps))),
@@ -136,7 +136,7 @@ fn cd_jump<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, u: CDUip, source: Nat) ->
     }
 }
 fn cd_analyze<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, id: Nat) -> CDResult<T, E> {
-    let root: List<CDPoint> := match last(s.saved) {
+    let root: List<CDPoint> := match tactic_last(s.saved) {
         None => Nil,
         Some(m) => m.before.trail,
     };

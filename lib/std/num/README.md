@@ -1,5 +1,11 @@
 # Numeric library in K1
 
+Check this library with `heather check --root lib --deny-axioms lib/std/num/entry.hthr`.
+Import `std::num::numbers` for Nat, Int and Rat. The nine numeric files
+declare 1,429 items including 1,116 theorems. They share Bool, Option, Pair, And, Or and
+Iff with core. The numeric names `nat_choose`, `nat_twice`, `nat_cong` and
+`int_neg` distinguish arithmetic operations from other library helpers.
+
 > The port coverage below records the pre-cutover audit. See
 > `legacy-final-2026-12:crates/k1-corpus/tests/full_num.rs` for the
 > original mappings. Current tests check the promoted sources directly.
@@ -31,7 +37,7 @@ exports in numbers are checked as imports. The DivMod types have distinct
 names here. Coverage measures source correspondence only.
 
 The extra entry.hthr has 29 lines, 14 declarations and four theorems.
-The nine modules export 1,619 globals. Tests check for axioms in the source,
+Before unification the nine modules exported 1,619 globals. Tests check for axioms in the source,
 export and replayed environment, scan for proof placeholders and verify
 cached builds in both kernels. All serialized artifacts are temporary.
 
@@ -107,9 +113,10 @@ cargo test --release -p heather-k1-corpus --test full_num full_num_bench -- --ig
 ```
 
 The ordinary test checks ten closed evaluations, including the midpoint
-of zero and one and the total reciprocal of zero. It checks cold and warm
-caches, eight isolated proof edits and independent wire replay. This
-revision exports 571,547 wire bytes. The ignored benchmark is separate.
+of zero and one and the total reciprocal of zero. It also checks wire replay.
+The shared `std_facade_opaque_edits` project test checks cold and warm
+caches and proof edits across the full library. The pre-cutover
+revision exported 571,547 wire bytes. The ignored benchmark is separate.
 
 ### Historical measurements at 906 mappings
 

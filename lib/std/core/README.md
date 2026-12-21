@@ -1,5 +1,12 @@
 # K1 full core
 
+Use `import std::core::common;` for the core prelude or `import std::std;`
+for the whole library. Both use `--root lib`. The 12 core files contribute
+460 declarations, including 272 theorems. Cloning imports the list type
+from `std::data::list_core`. The loop control type is `LoopStep`, with
+constructors `LoopNext` and `LoopStop`, to distinguish it from LRAT steps
+and list iteration.
+
 > The port coverage below records the pre-cutover audit. See
 > `legacy-final-2026-12:crates/k1-corpus/tests/full_core.rs` for the
 > original mappings. Current tests check the promoted sources directly.
@@ -36,15 +43,19 @@ The archived name audit checked 359 named declarations against the base sources,
 - **Proof search.** `when_val_rules`, `when_present_rules`, `when_option_rules` and `when_and_then_rules` are rewrite groups. `when_holds_rules` is a forward group. These five `register def` declarations depend on the legacy `solver_laws` values `GrindRule`, `grind_rule` and `name_of`. K1's registry accepts individual theorem paths. All eleven referenced lemmas are proved and registered, without the grouping, trigger or direction semantics. `Eventually_at_least_ev` is an ordinary checked theorem. The legacy `evidence` search and defaults such as `known` and `infer` are not reproduced.
 - **Execution.** The port checks the carrier operations, with no claim about lowering binding statements, mutation, runtime erasure or native code. `Loop_passes` computes the 64-bit all-ones bound by recursion. The test never expands that entire Nat. `Loop_run_unfold` uses the definitionally equivalent `Solution` predicate. Separating the one-step equation and computing successor by cases keeps conversion of open loop terms within the module checker budget.
 
-## Verification and release measurement
+## Verification
 
 ```sh
 cargo test -p heather-k1-corpus --test full_core -- --test-threads=4
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test full_core -- --nocapture --test-threads=4
+cargo test -p heather-k1-modules --test project std_facade_opaque_edits
 ```
 
-Both test profiles run the cache and replay checks. The shell helper links the workspace release libraries with rustc because the corpus manifest has no direct modules dependency. The test elaborates the import graph with the arena, checks the reference declarations, rejects axioms before encoding and after replay, and writes a 403,084-byte wire stream (518 roots, 586 globals). The release helper builds an isolated copy three times. Each build is verified in K1 and the arena and its persisted registry is checked. Only the body of `logic.eq_rfl` changes in the copy. The proof hash must change and the interface must stay identical.
+The corpus test elaborates and replays core with its shared list dependency.
+The project test builds a downstream client of the full facade, verifies
+both kernels and checks that opaque proof edits preserve module interfaces.
+
+## Release measurements before unification
 
 One release sample on Linux x86-64, Intel Xeon Platinum 8573C, rustc 1.100.1. A fresh module cache was used with prebuilt release libraries. The reported run followed the debug and release checks and ran separately. The measurements do not include Cargo compilation. Build times cover `build_file` only, excluding subsequent verification and registry checks. Replay time covers `k1::wire::replay` only in a new process, after reading the stream. Peak RSS is the process high-water mark from Linux `VmHWM` including input bytes.
 

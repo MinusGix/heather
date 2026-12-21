@@ -1,7 +1,7 @@
 // Re-export the core prelude for clients such as when.
-export import option_result;
-export import pair;
-export import erased;
-export import clone;
-export import loop;
-export import world;
+export import self::option_result;
+export import self::pair;
+export import self::erased;
+export import self::clone;
+export import self::loop;
+export import self::world;

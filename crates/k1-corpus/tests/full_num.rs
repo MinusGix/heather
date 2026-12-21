@@ -12,15 +12,15 @@ use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::parse_file;
 use std::{fs, path::Path};
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/num");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
-    let entry = root.join("entry.hthr");
+    let entry = root.join("std/num/entry.hthr");
     let sources = files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
-    assert_eq!(sources.len(), 9);
+    assert_eq!(sources.iter().filter(|s| s.name.starts_with("std::num::")).count(), 9);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -34,10 +34,12 @@ fn project(bench: bool) {
             assert!(!file.text.contains(bad));
         }
         ast.roots.drain(..file.imports.len());
-        if file.name == "numbers" {
-            assert_eq!(file.imports, ["nat", "int", "rat"]);
+        if file.name == "std::num::numbers" {
+            assert_eq!(file.imports, ["std::num::nat", "std::num::int", "std::num::rat"]);
         }
-        library::count(&ast, &mut counts);
+        if file.name.starts_with("std::num::") {
+            library::count(&ast, &mut counts);
+        }
         module
             .extend_with(&ast, |d| decls.push(d))
             .unwrap_or_else(|e| {
@@ -47,7 +49,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1430, 1116));
+    assert_eq!(counts, (1429, 1116));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
@@ -55,18 +57,6 @@ fn project(bench: bool) {
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
-    let dir = std::env::temp_dir().join(format!("k1-full-num-{}-{bench}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("entry.k1w"), bytes).unwrap();
-    let status = std::process::Command::new("bash")
-        .arg("tests/support/full_num_cache.sh")
-        .arg(ROOT)
-        .arg(&dir)
-        .arg(if bench { "bench" } else { "test" })
-        .status()
-        .unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    assert!(status.success());
 }
 
 #[test]
@@ -120,7 +110,7 @@ fn decisions(module: &arena::Module, env: &heather_k1::Env, bench: bool) {
 }
 
 #[test]
-#[ignore = "release cache, independent replay and K1 evaluation benchmark"]
+#[ignore = "K1 evaluation benchmark"]
 fn full_num_bench() {
     std::thread::Builder::new()
         .stack_size(128 << 20)

@@ -1,4 +1,4 @@
-import support;
+import self::support;
 
 // Parameterize the decider by its denotation. The soundness field ties
 // that predicate to the executable test in the first projection.
@@ -129,8 +129,8 @@ fn atom_index_of(xs: List<Nat>, x: Nat) -> Option<Nat> {
 fn intern_at(t: AtomTable, s: SnapInfo, i: Nat, index: Option<Nat>) -> Interned {
     match index {
         Some(k) => MkInterned(t, k),
-        None => MkInterned(MkAtomTable(append(t.nodes, [i]),
-            append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
+        None => MkInterned(MkAtomTable(tactic_append(t.nodes, [i]),
+            tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
     }
 }
 fn intern(t: AtomTable, s: SnapInfo, i: Nat) -> Interned {

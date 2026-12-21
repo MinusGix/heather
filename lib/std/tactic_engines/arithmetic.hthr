@@ -1,8 +1,9 @@
-import support;
+import self::support;
+import std::num::int;
 
 fn plus(a, b: Nat) -> Nat { match a { Zero => b, Succ(k) with (ih) => Succ(ih) } }
 fn times(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => plus(b, ih) } }
-fn divmod(n, d: Nat) -> Pair<Nat, Nat> {
+fn engine_divmod(n, d: Nat) -> Pair<Nat, Nat> {
     match n {
         Zero => MkPair(0, 0),
         Succ(k) with (ih) => {
@@ -11,25 +12,25 @@ fn divmod(n, d: Nat) -> Pair<Nat, Nat> {
         }
     }
 }
-inductive Int { OfNat(n: Nat), NegSucc(n: Nat) }
-fn negative(n: Nat) -> Int { match n { Zero => OfNat(0), Succ(k) => NegSucc(k) } }
-fn ineg(a: Int) -> Int { match a { OfNat(n) => negative(n), NegSucc(k) => OfNat(Succ(k)) } }
+fn EngineInt -> Sort { Int }
+fn engine_negative(n: Nat) -> Int { match n { Zero => OfNat(0), Succ(k) => NegSucc(k) } }
+fn ineg(a: Int) -> Int { match a { OfNat(n) => engine_negative(n), NegSucc(k) => OfNat(Succ(k)) } }
 fn diff(a, b: Nat) -> Int {
     match a generalizing (b) {
-        Zero => negative(b),
+        Zero => engine_negative(b),
         Succ(i) with (ih) => match b { Zero => OfNat(Succ(i)), Succ(j) => ih(j) }
     }
 }
-fn iadd(a, b: Int) -> Int {
+fn engine_iadd(a, b: Int) -> Int {
     match a {
         OfNat(n) => match b { OfNat(m) => OfNat(plus(n, m)), NegSucc(k) => diff(n, Succ(k)) },
         NegSucc(i) => match b { OfNat(m) => diff(m, Succ(i)), NegSucc(k) => NegSucc(Succ(plus(i, k))) }
     }
 }
-fn imul(a, b: Int) -> Int {
+fn engine_imul(a, b: Int) -> Int {
     match a {
-        OfNat(n) => match b { OfNat(m) => OfNat(times(n, m)), NegSucc(k) => negative(times(n, Succ(k))) },
-        NegSucc(i) => match b { OfNat(m) => negative(times(Succ(i), m)), NegSucc(k) => OfNat(times(Succ(i), Succ(k))) }
+        OfNat(n) => match b { OfNat(m) => OfNat(times(n, m)), NegSucc(k) => engine_negative(times(n, Succ(k))) },
+        NegSucc(i) => match b { OfNat(m) => engine_negative(times(Succ(i), m)), NegSucc(k) => OfNat(times(Succ(i), Succ(k))) }
     }
 }
 fn izero(a: Int) -> Bool { match a { OfNat(n) => same(n, 0), NegSucc(_) => False } }
@@ -42,25 +43,25 @@ fn ile(a, b: Int) -> Bool {
 // Positive divisor represented by its predecessor.
 fn quotient(a: Int, dm: Nat) -> Int {
     match a {
-        OfNat(n) => OfNat(divmod(n, Succ(dm)).fst),
-        NegSucc(i) => NegSucc(divmod(i, Succ(dm)).fst)
+        OfNat(n) => OfNat(engine_divmod(n, Succ(dm)).fst),
+        NegSucc(i) => NegSucc(engine_divmod(i, Succ(dm)).fst)
     }
 }
 fn residue(a: Int, dm: Nat) -> Nat {
     match a {
-        OfNat(n) => divmod(n, Succ(dm)).snd,
-        NegSucc(i) => minus(dm, divmod(i, Succ(dm)).snd)
+        OfNat(n) => engine_divmod(n, Succ(dm)).snd,
+        NegSucc(i) => minus(dm, engine_divmod(i, Succ(dm)).snd)
     }
 }
 fn divides(dm: Nat, a: Int) -> Bool { same(residue(a, dm), 0) }
-fn reverse<A>(xs: List<A>) -> List<A> {
-    match xs { Nil => Nil, Cons(x, rest) with (ih) => append(ih, [x]) }
+fn engine_reverse<A>(xs: List<A>) -> List<A> {
+    match xs { Nil => Nil, Cons(x, rest) with (ih) => engine_append(ih, [x]) }
 }
 
-theorem plus_zero(n: Nat): plus(n, 0) == n {
+theorem engine_plus_zero(n: Nat): plus(n, 0) == n {
     match n { Zero => Refl(), Succ(i) with (ih) => cong(|k: Nat| Succ(k), plus(i, 0), i, ih) }
 }
-theorem times_one(n: Nat): times(n, 1) == n {
+theorem engine_times_one(n: Nat): times(n, 1) == n {
     match n { Zero => Refl(), Succ(i) with (ih) => cong(|k: Nat| Succ(k), times(i, 1), i, ih) }
 }
 theorem times_zero(n: Nat): times(n, 0) == 0 {
@@ -69,31 +70,31 @@ theorem times_zero(n: Nat): times(n, 0) == 0 {
 theorem diff_self(n: Nat): diff(n, n) == OfNat(0) {
     match n { Zero => Refl(), Succ(i) with (ih) => ih }
 }
-theorem int_zero_add(x: Int): iadd(OfNat(0), x) == x {
+theorem int_zero_add(x: Int): engine_iadd(OfNat(0), x) == x {
     match x { OfNat(n) => Refl(), NegSucc(n) => Refl() }
 }
-theorem int_zero_mul(x: Int): imul(OfNat(0), x) == OfNat(0) {
+theorem int_zero_mul(x: Int): engine_imul(OfNat(0), x) == OfNat(0) {
     match x { OfNat(n) => Refl(), NegSucc(n) => Refl() }
 }
-theorem int_mul_zero(x: Int): imul(x, OfNat(0)) == OfNat(0) {
+theorem int_mul_zero(x: Int): engine_imul(x, OfNat(0)) == OfNat(0) {
     match x {
         OfNat(n) => cong(|k: Nat| OfNat(k), times(n, 0), 0, times_zero(n)),
-        NegSucc(n) => cong(negative, times(Succ(n), 0), 0, times_zero(Succ(n)))
+        NegSucc(n) => cong(engine_negative, times(Succ(n), 0), 0, times_zero(Succ(n)))
     }
 }
-theorem int_mul_one(x: Int): imul(x, OfNat(1)) == x {
+theorem int_mul_one(x: Int): engine_imul(x, OfNat(1)) == x {
     match x {
-        OfNat(n) => cong(|k: Nat| OfNat(k), times(n, 1), n, times_one(n)),
-        NegSucc(n) => cong(negative, times(Succ(n), 1), Succ(n), times_one(Succ(n)))
+        OfNat(n) => cong(|k: Nat| OfNat(k), times(n, 1), n, engine_times_one(n)),
+        NegSucc(n) => cong(engine_negative, times(Succ(n), 1), Succ(n), engine_times_one(Succ(n)))
     }
 }
-theorem int_one_mul(x: Int): imul(OfNat(1), x) == x {
+theorem int_one_mul(x: Int): engine_imul(OfNat(1), x) == x {
     match x {
-        OfNat(n) => cong(|k: Nat| OfNat(k), plus(n, 0), n, plus_zero(n)),
-        NegSucc(n) => cong(negative, plus(Succ(n), 0), Succ(n), plus_zero(Succ(n)))
+        OfNat(n) => cong(|k: Nat| OfNat(k), plus(n, 0), n, engine_plus_zero(n)),
+        NegSucc(n) => cong(engine_negative, plus(Succ(n), 0), Succ(n), engine_plus_zero(Succ(n)))
     }
 }
-theorem sub_self(x: Int): iadd(x, ineg(x)) == OfNat(0) {
+theorem engine_sub_self(x: Int): engine_iadd(x, ineg(x)) == OfNat(0) {
     match x {
         OfNat(n) => match n { Zero => Refl(), Succ(j) => diff_self(j) },
         NegSucc(n) => diff_self(n)
@@ -114,9 +115,11 @@ theorem natSum(i,j: Nat): plus(i,j) == i+j {
 theorem productStep(k,j,x: Nat,h:x == k*j): plus(j,x) == Succ(k)*j {
     let a = natSum(j,x);
     let b:j+(k*j) == Succ(k)*j = ring();
-    by rw(a,h,b)
+    trans(plus(j,x), j+x, Succ(k)*j, a, trans(j+x, j+(k*j), Succ(k)*j, cong(|y: Nat| j+y, x, k*j, h), b))
 }
-theorem natProduct(i,j: Nat): times(i,j) == i*j {
+// Outside ring proofs, use num's transparent mul so induction can
+// reduce products even when omega's opaque multiplication is installed.
+theorem natProduct(i,j: Nat): times(i,j) == mul(i,j) {
     match i {
         Zero => Refl(),
         Succ(k) with (ih) => productStep(k,j,times(k,j),ih),
@@ -147,7 +150,7 @@ theorem addNN(i,j: Nat): Succ(Succ(plus(i,j)))+0 == Succ(i)+Succ(j) {
     trans(Succ(Succ(plus(i,j)))+0,Succ(Succ(i+j))+0,Succ(i)+Succ(j),
         cong(|n: Nat| Succ(Succ(n))+0,plus(i,j),i+j,natSum(i,j)),nnNext(i,j))
 }
-theorem repSum(x,y: Int): Represents(iadd(x,y),positivePart(x)+positivePart(y),negativePart(x)+negativePart(y)) {
+theorem repSum(x,y: Int): Represents(engine_iadd(x,y),positivePart(x)+positivePart(y),negativePart(x)+negativePart(y)) {
     match x {
         OfNat(i) => match y {
             OfNat(j) => trans(plus(i,j)+0,plus(i,j),i+j,natRightZero(plus(i,j)),natSum(i,j)),
@@ -175,11 +178,11 @@ theorem balanceChain(p,n,a,b,u,v: Nat,h:p+b == n+a,g:a+v == b+u): p+v == n+u {
     natCancel(b,p+v,n+u,t)
 }
 theorem positiveRep(i: Nat): Represents(OfNat(i),i,0) { natRightZero(i) }
-theorem negativeRep(i: Nat): Represents(negative(i),0,i) {
+theorem negativeRep(i: Nat): Represents(engine_negative(i),0,i) {
     match i { Zero => Refl(), Succ(k) => sym(Succ(k)+0,Succ(k),natRightZero(Succ(k))) }
 }
-fn mulPos(p,n,u,v: Nat) → Nat { (p*u)+(n*v) }
-fn mulNeg(p,n,u,v: Nat) → Nat { (p*v)+(n*u) }
+fn mulPos(p,n,u,v: Nat) → Nat { mul(p,u)+mul(n,v) }
+fn mulNeg(p,n,u,v: Nat) → Nat { mul(p,v)+mul(n,u) }
 theorem productP00(a,b,k: Nat,h:k == a*b): (a*b)+(0*0) == k {
     let t:(a*b)+(0*0) == a*b = ring();
     trans((a*b)+(0*0),a*b,k,t,sym(k,a*b,h))
@@ -212,7 +215,7 @@ theorem productN11(a,b,k: Nat,h:k == Succ(a)*Succ(b)): (0*Succ(b))+(Succ(a)*0) =
     let t:(0*Succ(b))+(Succ(a)*0) == 0 = ring();
     t
 }
-theorem repProduct(x,y: Int): Represents(imul(x,y),
+theorem repProduct(x,y: Int): Represents(engine_imul(x,y),
     mulPos(positivePart(x),negativePart(x),positivePart(y),negativePart(y)),
     mulNeg(positivePart(x),negativePart(x),positivePart(y),negativePart(y))) {
     match x {
@@ -229,7 +232,7 @@ theorem repProduct(x,y: Int): Represents(imul(x,y),
                 let h = natProduct(a,Succ(b));
                 let ep:mulPos(a,0,0,Succ(b)) == 0 = productP01(a,b,k,h);
                 let en:mulNeg(a,0,0,Succ(b)) == k = productN01(a,b,k,h);
-                adjustRep(negative(k),0,k,mulPos(a,0,0,Succ(b)),mulNeg(a,0,0,Succ(b)),negativeRep(k),ep,en)
+                adjustRep(engine_negative(k),0,k,mulPos(a,0,0,Succ(b)),mulNeg(a,0,0,Succ(b)),negativeRep(k),ep,en)
             },
         },
         NegSucc(a) => match y {
@@ -238,7 +241,7 @@ theorem repProduct(x,y: Int): Represents(imul(x,y),
                 let h = natProduct(Succ(a),b);
                 let ep:mulPos(0,Succ(a),b,0) == 0 = productP10(a,b,k,h);
                 let en:mulNeg(0,Succ(a),b,0) == k = productN10(a,b,k,h);
-                adjustRep(negative(k),0,k,mulPos(0,Succ(a),b,0),mulNeg(0,Succ(a),b,0),negativeRep(k),ep,en)
+                adjustRep(engine_negative(k),0,k,mulPos(0,Succ(a),b,0),mulNeg(0,Succ(a),b,0),negativeRep(k),ep,en)
             },
             NegSucc(b) => {
                 let k = times(Succ(a),Succ(b));
@@ -265,16 +268,17 @@ theorem sameDiff(p,n,u,v: Nat,h:p+v == n+u): diff(p,n) == diff(u,v) {
     let b:v+n == n+v = ring();
     let l = sym(diff(v+p,v+n),diff(p,n),diffPrefix(v,p,n));
     let r = diffPrefix(n,u,v);
-    let t:diff(v+p,v+n) == diff(u,v) = by rw(a,h,b,r);
+    let step:diff(v+p,v+n) == diff(n+u,n+v) = by rw(a,h,b);
+    let t = trans(diff(v+p,v+n),diff(n+u,n+v),diff(u,v),step,r);
     trans(diff(p,n),diff(v+p,v+n),diff(u,v),l,t)
 }
-theorem recover(x: Int,p,n: Nat,h:Represents(x,p,n)): x == diff(p,n) {
+theorem engine_recover(x: Int,p,n: Nat,h:Represents(x,p,n)): x == diff(p,n) {
     let d = diff(positivePart(x),negativePart(x));
     trans(x,d,diff(p,n),sym(d,x,diffCanonical(x)),sameDiff(positivePart(x),negativePart(x),p,n,h))
 }
 theorem equalRep(x,y: Int,p,n,u,v: Nat,h:Represents(x,p,n),g:Represents(y,u,v),k:p+v == n+u): x == y {
-    trans(x,diff(p,n),y,recover(x,p,n,h),
-        trans(diff(p,n),diff(u,v),y,sameDiff(p,n,u,v,k),sym(y,diff(u,v),recover(y,u,v,g))))
+    trans(x,diff(p,n),y,engine_recover(x,p,n,h),
+        trans(diff(p,n),diff(u,v),y,sameDiff(p,n,u,v,k),sym(y,diff(u,v),engine_recover(y,u,v,g))))
 }
 theorem sumBalance(p,n,a,b,u,v,c,d: Nat,h:p+b == n+a,g:u+d == v+c):
     (p+u)+(b+d) == (n+v)+(a+c) {
@@ -299,23 +303,23 @@ theorem productRight(p,n,a,b,u,v: Nat,h:p+b == n+a):
     by rw(l,k,r)
 }
 theorem sumRep(x,y: Int,a,b,c,d: Nat,h:Represents(x,a,b),g:Represents(y,c,d)):
-    Represents(iadd(x,y),a+c,b+d) {
+    Represents(engine_iadd(x,y),a+c,b+d) {
     let p = positivePart(x);
     let n = negativePart(x);
     let u = positivePart(y);
     let v = negativePart(y);
-    balanceChain(positivePart(iadd(x,y)),negativePart(iadd(x,y)),p+u,n+v,a+c,b+d,
+    balanceChain(positivePart(engine_iadd(x,y)),negativePart(engine_iadd(x,y)),p+u,n+v,a+c,b+d,
         repSum(x,y),sumBalance(p,n,a,b,u,v,c,d,h,g))
 }
 theorem productRep(x,y: Int,a,b,c,d: Nat,h:Represents(x,a,b),g:Represents(y,c,d)):
-    Represents(imul(x,y),a*c+b*d,a*d+b*c) {
+    Represents(engine_imul(x,y),mul(a,c)+mul(b,d),mul(a,d)+mul(b,c)) {
     let p = positivePart(x);
     let n = negativePart(x);
     let u = positivePart(y);
     let v = negativePart(y);
-    let k = balanceChain(p*u+n*v,p*v+n*u,a*u+b*v,a*v+b*u,a*c+b*d,a*d+b*c,
+    let k = balanceChain(mul(p,u)+mul(n,v),mul(p,v)+mul(n,u),mul(a,u)+mul(b,v),mul(a,v)+mul(b,u),mul(a,c)+mul(b,d),mul(a,d)+mul(b,c),
         productBalance(p,n,a,b,u,v,h),productRight(u,v,c,d,a,b,g));
-    balanceChain(positivePart(imul(x,y)),negativePart(imul(x,y)),p*u+n*v,p*v+n*u,a*c+b*d,a*d+b*c,
+    balanceChain(positivePart(engine_imul(x,y)),negativePart(engine_imul(x,y)),mul(p,u)+mul(n,v),mul(p,v)+mul(n,u),mul(a,c)+mul(b,d),mul(a,d)+mul(b,c),
         repProduct(x,y),k)
 }
 theorem naturalComm(a,b: Nat): a+b == b+a = ring();
@@ -324,12 +328,12 @@ theorem canonicalRep(x: Int): Represents(x,positivePart(x),negativePart(x)) {
 }
 theorem addCommIntBalance(xp,xn,yp,yn: Nat):
     (xp+yp)+(yn+xn) == (xn+yn)+(yp+xp) = ring();
-theorem addCommInt(x,y: Int): iadd(x,y) == iadd(y,x) {
+theorem addCommInt(x,y: Int): engine_iadd(x,y) == engine_iadd(y,x) {
     let xp = positivePart(x);
     let xn = negativePart(x);
     let yp = positivePart(y);
     let yn = negativePart(y);
-    equalRep(iadd(x,y),iadd(y,x),
+    equalRep(engine_iadd(x,y),engine_iadd(y,x),
         (xp+yp),(xn+yn),(yp+xp),(yn+xn),
         sumRep(x,y,positivePart(x),negativePart(x),positivePart(y),negativePart(y),canonicalRep(x),canonicalRep(y)),
         sumRep(y,x,positivePart(y),negativePart(y),positivePart(x),negativePart(x),canonicalRep(y),canonicalRep(x)),
@@ -337,28 +341,28 @@ theorem addCommInt(x,y: Int): iadd(x,y) == iadd(y,x) {
 }
 theorem addAssocIntBalance(xp,xn,yp,yn,zp,zn: Nat):
     ((xp+yp)+zp)+(xn+(yn+zn)) == ((xn+yn)+zn)+(xp+(yp+zp)) = ring();
-theorem addAssocInt(x,y,z: Int): iadd(iadd(x,y),z) == iadd(x,iadd(y,z)) {
+theorem addAssocInt(x,y,z: Int): engine_iadd(engine_iadd(x,y),z) == engine_iadd(x,engine_iadd(y,z)) {
     let xp = positivePart(x);
     let xn = negativePart(x);
     let yp = positivePart(y);
     let yn = negativePart(y);
     let zp = positivePart(z);
     let zn = negativePart(z);
-    equalRep(iadd(iadd(x,y),z),iadd(x,iadd(y,z)),
+    equalRep(engine_iadd(engine_iadd(x,y),z),engine_iadd(x,engine_iadd(y,z)),
         ((xp+yp)+zp),((xn+yn)+zn),(xp+(yp+zp)),(xn+(yn+zn)),
-        sumRep(iadd(x,y),z,(positivePart(x)+positivePart(y)),(negativePart(x)+negativePart(y)),positivePart(z),negativePart(z),sumRep(x,y,positivePart(x),negativePart(x),positivePart(y),negativePart(y),canonicalRep(x),canonicalRep(y)),canonicalRep(z)),
-        sumRep(x,iadd(y,z),positivePart(x),negativePart(x),(positivePart(y)+positivePart(z)),(negativePart(y)+negativePart(z)),canonicalRep(x),sumRep(y,z,positivePart(y),negativePart(y),positivePart(z),negativePart(z),canonicalRep(y),canonicalRep(z))),
+        sumRep(engine_iadd(x,y),z,(positivePart(x)+positivePart(y)),(negativePart(x)+negativePart(y)),positivePart(z),negativePart(z),sumRep(x,y,positivePart(x),negativePart(x),positivePart(y),negativePart(y),canonicalRep(x),canonicalRep(y)),canonicalRep(z)),
+        sumRep(x,engine_iadd(y,z),positivePart(x),negativePart(x),(positivePart(y)+positivePart(z)),(negativePart(y)+negativePart(z)),canonicalRep(x),sumRep(y,z,positivePart(y),negativePart(y),positivePart(z),negativePart(z),canonicalRep(y),canonicalRep(z))),
         addAssocIntBalance(xp,xn,yp,yn,zp,zn))
 }
 theorem mulCommIntBalance(xp,xn,yp,yn: Nat):
     (xp*yp+xn*yn)+(yp*xn+yn*xp) == (xp*yn+xn*yp)+(yp*xp+yn*xn) = ring();
-theorem mulCommInt(x,y: Int): imul(x,y) == imul(y,x) {
+theorem mulCommInt(x,y: Int): engine_imul(x,y) == engine_imul(y,x) {
     let xp = positivePart(x);
     let xn = negativePart(x);
     let yp = positivePart(y);
     let yn = negativePart(y);
-    equalRep(imul(x,y),imul(y,x),
-        (xp*yp+xn*yn),(xp*yn+xn*yp),(yp*xp+yn*xn),(yp*xn+yn*xp),
+    equalRep(engine_imul(x,y),engine_imul(y,x),
+        (mul(xp,yp)+mul(xn,yn)),(mul(xp,yn)+mul(xn,yp)),(mul(yp,xp)+mul(yn,xn)),(mul(yp,xn)+mul(yn,xp)),
         productRep(x,y,positivePart(x),negativePart(x),positivePart(y),negativePart(y),canonicalRep(x),canonicalRep(y)),
         productRep(y,x,positivePart(y),negativePart(y),positivePart(x),negativePart(x),canonicalRep(y),canonicalRep(x)),
         mulCommIntBalance(xp,xn,yp,yn))
@@ -366,7 +370,8 @@ theorem mulCommInt(x,y: Int): imul(x,y) == imul(y,x) {
 theorem swapComponents(x,y,z,w: Nat,h:x == w,g:z == y): x+y == z+w {
     let t = naturalComm(w,y);
     let k = sym(z,y,g);
-    by rw(h,t,k)
+    trans(x+y,w+y,z+w,cong(|i: Nat| i+y,x,w,h),
+        trans(w+y,y+w,z+w,t,cong(|i: Nat| i+w,y,z,k)))
 }
 theorem mulAssocIntBalance(xp,xn,yp,yn,zp,zn: Nat):
     ((xp*yp+xn*yn)*zp+(xp*yn+xn*yp)*zn)+(xp*(yp*zn+yn*zp)+xn*(yp*zp+yn*zn)) == ((xp*yp+xn*yn)*zn+(xp*yn+xn*yp)*zp)+(xp*(yp*zp+yn*zn)+xn*(yp*zn+yn*zp)) {
@@ -375,17 +380,24 @@ theorem mulAssocIntBalance(xp,xn,yp,yn,zp,zn: Nat):
     swapComponents(((xp*yp+xn*yn)*zp+(xp*yn+xn*yp)*zn),(xp*(yp*zn+yn*zp)+xn*(yp*zp+yn*zn)),
         ((xp*yp+xn*yn)*zn+(xp*yn+xn*yp)*zp),(xp*(yp*zp+yn*zn)+xn*(yp*zn+yn*zp)),h,g)
 }
-theorem mulAssocInt(x,y,z: Int): imul(imul(x,y),z) == imul(x,imul(y,z)) {
+theorem mulAssocInt(x,y,z: Int): engine_imul(engine_imul(x,y),z) == engine_imul(x,engine_imul(y,z)) {
     let xp = positivePart(x);
     let xn = negativePart(x);
     let yp = positivePart(y);
     let yn = negativePart(y);
     let zp = positivePart(z);
     let zn = negativePart(z);
-    equalRep(imul(imul(x,y),z),imul(x,imul(y,z)),
-        ((xp*yp+xn*yn)*zp+(xp*yn+xn*yp)*zn),((xp*yp+xn*yn)*zn+(xp*yn+xn*yp)*zp),(xp*(yp*zp+yn*zn)+xn*(yp*zn+yn*zp)),(xp*(yp*zn+yn*zp)+xn*(yp*zp+yn*zn)),
-        productRep(imul(x,y),z,(positivePart(x)*positivePart(y)+negativePart(x)*negativePart(y)),(positivePart(x)*negativePart(y)+negativePart(x)*positivePart(y)),positivePart(z),negativePart(z),productRep(x,y,positivePart(x),negativePart(x),positivePart(y),negativePart(y),canonicalRep(x),canonicalRep(y)),canonicalRep(z)),
-        productRep(x,imul(y,z),positivePart(x),negativePart(x),(positivePart(y)*positivePart(z)+negativePart(y)*negativePart(z)),(positivePart(y)*negativePart(z)+negativePart(y)*positivePart(z)),canonicalRep(x),productRep(y,z,positivePart(y),negativePart(y),positivePart(z),negativePart(z),canonicalRep(y),canonicalRep(z))),
+    let xyp = mulPos(xp,xn,yp,yn);
+    let xyn = mulNeg(xp,xn,yp,yn);
+    let yzp = mulPos(yp,yn,zp,zn);
+    let yzn = mulNeg(yp,yn,zp,zn);
+    equalRep(engine_imul(engine_imul(x,y),z),engine_imul(x,engine_imul(y,z)),
+        mulPos(xyp,xyn,zp,zn),mulNeg(xyp,xyn,zp,zn),
+        mulPos(xp,xn,yzp,yzn),mulNeg(xp,xn,yzp,yzn),
+        productRep(engine_imul(x,y),z,xyp,xyn,zp,zn,
+            productRep(x,y,xp,xn,yp,yn,canonicalRep(x),canonicalRep(y)),canonicalRep(z)),
+        productRep(x,engine_imul(y,z),xp,xn,yzp,yzn,canonicalRep(x),
+            productRep(y,z,yp,yn,zp,zn,canonicalRep(y),canonicalRep(z))),
         mulAssocIntBalance(xp,xn,yp,yn,zp,zn))
 }
 theorem distribIntBalance(xp,xn,yp,yn,zp,zn: Nat):
@@ -395,16 +407,23 @@ theorem distribIntBalance(xp,xn,yp,yn,zp,zn: Nat):
     swapComponents(((xp+yp)*zp+(xn+yn)*zn),((xp*zn+xn*zp)+(yp*zn+yn*zp)),
         ((xp+yp)*zn+(xn+yn)*zp),((xp*zp+xn*zn)+(yp*zp+yn*zn)),h,g)
 }
-theorem distribInt(x,y,z: Int): imul(iadd(x,y),z) == iadd(imul(x,z),imul(y,z)) {
+theorem distribInt(x,y,z: Int): engine_imul(engine_iadd(x,y),z) == engine_iadd(engine_imul(x,z),engine_imul(y,z)) {
     let xp = positivePart(x);
     let xn = negativePart(x);
     let yp = positivePart(y);
     let yn = negativePart(y);
     let zp = positivePart(z);
     let zn = negativePart(z);
-    equalRep(imul(iadd(x,y),z),iadd(imul(x,z),imul(y,z)),
-        ((xp+yp)*zp+(xn+yn)*zn),((xp+yp)*zn+(xn+yn)*zp),((xp*zp+xn*zn)+(yp*zp+yn*zn)),((xp*zn+xn*zp)+(yp*zn+yn*zp)),
-        productRep(iadd(x,y),z,(positivePart(x)+positivePart(y)),(negativePart(x)+negativePart(y)),positivePart(z),negativePart(z),sumRep(x,y,positivePart(x),negativePart(x),positivePart(y),negativePart(y),canonicalRep(x),canonicalRep(y)),canonicalRep(z)),
-        sumRep(imul(x,z),imul(y,z),(positivePart(x)*positivePart(z)+negativePart(x)*negativePart(z)),(positivePart(x)*negativePart(z)+negativePart(x)*positivePart(z)),(positivePart(y)*positivePart(z)+negativePart(y)*negativePart(z)),(positivePart(y)*negativePart(z)+negativePart(y)*positivePart(z)),productRep(x,z,positivePart(x),negativePart(x),positivePart(z),negativePart(z),canonicalRep(x),canonicalRep(z)),productRep(y,z,positivePart(y),negativePart(y),positivePart(z),negativePart(z),canonicalRep(y),canonicalRep(z))),
+    let xzp = mulPos(xp,xn,zp,zn);
+    let xzn = mulNeg(xp,xn,zp,zn);
+    let yzp = mulPos(yp,yn,zp,zn);
+    let yzn = mulNeg(yp,yn,zp,zn);
+    equalRep(engine_imul(engine_iadd(x,y),z),engine_iadd(engine_imul(x,z),engine_imul(y,z)),
+        mulPos(xp+yp,xn+yn,zp,zn),mulNeg(xp+yp,xn+yn,zp,zn),xzp+yzp,xzn+yzn,
+        productRep(engine_iadd(x,y),z,xp+yp,xn+yn,zp,zn,
+            sumRep(x,y,xp,xn,yp,yn,canonicalRep(x),canonicalRep(y)),canonicalRep(z)),
+        sumRep(engine_imul(x,z),engine_imul(y,z),xzp,xzn,yzp,yzn,
+            productRep(x,z,xp,xn,zp,zn,canonicalRep(x),canonicalRep(z)),
+            productRep(y,z,yp,yn,zp,zn,canonicalRep(y),canonicalRep(z))),
         distribIntBalance(xp,xn,yp,yn,zp,zn))
 }

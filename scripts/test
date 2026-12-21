@@ -41,12 +41,10 @@ export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
 if (( $# == 0 )); then
   python3 scripts/test-master-status.py
   cargo build --release -p heather-k1-cli --bin heather
-  for root in lib/std/{core,num,data,tactic,tactic_engines} lib/c0; do
-    entry=entry.hthr
-    if [[ $root == lib/std/core ]]; then entry=when.hthr; fi
-    "$CARGO_TARGET_DIR/release/heather" check --deny-axioms \
-      --cache "$CARGO_TARGET_DIR/k1-cache" --root "$root" "$root/$entry"
-  done
+  "$CARGO_TARGET_DIR/release/heather" check --deny-axioms \
+    --cache "$CARGO_TARGET_DIR/k1-cache" --root lib lib/std/std.hthr
+  "$CARGO_TARGET_DIR/release/heather" check --deny-axioms \
+    --cache "$CARGO_TARGET_DIR/k1-cache" --root lib/c0 lib/c0/entry.hthr
   set -- --workspace
 fi
 

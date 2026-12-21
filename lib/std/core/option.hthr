@@ -1,4 +1,4 @@
-import bool;
+import self::bool;
 
 inductive Option<A> { None, Some(v: A) }
 

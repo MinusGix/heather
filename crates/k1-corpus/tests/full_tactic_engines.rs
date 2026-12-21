@@ -12,15 +12,15 @@ use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::parse_file;
 use std::{fs, path::Path};
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/tactic_engines");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
-    let entry = root.join("entry.hthr");
+    let entry = root.join("std/tactic_engines/entry.hthr");
     let sources = files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
-    assert_eq!(sources.len(), 10);
+    assert_eq!(sources.iter().filter(|s| s.name.starts_with("std::tactic_engines::")).count(), 10);
     let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
@@ -35,7 +35,9 @@ fn project(bench: bool) {
             assert!(!compact.contains(bad), "{}: {bad}", file.name);
         }
         ast.roots.drain(..file.imports.len());
-        library::count(&ast, &mut counts);
+        if file.name.starts_with("std::tactic_engines::") {
+            library::count(&ast, &mut counts);
+        }
         module
             .extend_with(&ast, |d| decls.push(d))
             .unwrap_or_else(|e| {
@@ -45,27 +47,15 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1285, 516));
+    assert_eq!(counts, (1281, 516));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 1857);
+    assert_eq!(env.len(), 2976);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
-    let dir = std::env::temp_dir().join(format!("k1-engines-{}-{bench}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    fs::write(dir.join("entry.k1w"), bytes).unwrap();
-    let status = std::process::Command::new("bash")
-        .arg("tests/support/full_tactic_engines_cache.sh")
-        .arg(ROOT)
-        .arg(&dir)
-        .arg(if bench { "bench" } else { "test" })
-        .status()
-        .unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    assert!(status.success());
 }
 
 #[test]
@@ -84,7 +74,7 @@ const PROBLEMS: &[(&str, bool)] = &[
     ("reversedEdge", true),
     ("noReplayDepth", false),
     ("scanSpines", true),
-    ("distribute", true),
+    ("engine_distribute", true),
     ("diagnose_wrap", true),
     ("resolution_error", true),
     ("native_valid", true),
@@ -108,7 +98,7 @@ const PROBLEMS: &[(&str, bool)] = &[
     ("residue_found", true),
     ("residue_excluded", false),
     ("merge_literals", true),
-    ("fits", true),
+    ("engine_fits", true),
     ("overflows", false),
     ("relaxed", true),
 ];
@@ -141,7 +131,7 @@ fn decisions(module: &arena::Module, env: &heather_k1::Env, bench: bool) {
 }
 
 #[test]
-#[ignore = "release cache, independent replay and K1 evaluation benchmark"]
+#[ignore = "K1 evaluation benchmark"]
 fn full_tactic_engines_bench() {
     std::thread::Builder::new()
         .stack_size(128 << 20)

@@ -939,17 +939,45 @@ fn termination_helpers_across_siblings() {
     }
 }
 
+// Stage just the reachable sources so that test callers and proof edits use
+// the same filesystem resolver as --root lib without writing into the checkout.
+fn std_project(cache: &Cache, name: &str, source: &str) -> Build {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib").canonicalize().unwrap();
+    let entry = cache.0.join(format!("{name}.hthr"));
+    fs::write(&entry, source).unwrap();
+    let entry = entry.canonicalize().unwrap();
+    let files = heather_k1_modules::files::discover(&entry, Some(&root), source.into()).unwrap();
+    for file in files {
+        if file.path != entry {
+            let dest = cache.0.join(file.path.strip_prefix(&root).unwrap());
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, file.text).unwrap();
+        }
+    }
+    heather_k1_modules::build_file(&cache.0, &entry, Some(&cache.0)).unwrap()
+}
+
+// Change a theorem body without depending on its spelling or binder names.
+fn edit_proof(source: &str) -> Option<String> {
+    use heather_syntax_v2::{Item, parse_file};
+    let ast = parse_file(source);
+    let span = ast.decls.iter().find_map(|d| match d.kind.item {
+        Item::Theorem(_, _, body) => Some(ast[body].span),
+        _ => None,
+    })?;
+    let mut edited = source.to_owned();
+    edited.replace_range(span.start as usize..span.end as usize,
+        &format!("{{ let cacheProbe = 0; {} }}", &source[span]));
+    Some(edited)
+}
+
 #[test]
 fn aggregate_imports_when() {
     let c = Cache::new();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/core");
-    let files: Vec<_> = fs::read_dir(root).unwrap().map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "hthr"))
-        .map(|p| (p.file_stem().unwrap().to_str().unwrap().to_owned(), fs::read_to_string(p).unwrap()))
-        .collect();
-    let mut sources: Vec<_> = files.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
-    sources.push(("aggregate", "import when;"));
-    assert_eq!(build(&c.0, &sources).unwrap().modules.len(), 13);
+    let b = std_project(&c, "aggregate", "import std::core::when;");
+    assert_eq!(b.modules.len(), 14);
+    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 38);
+    assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 11);
 }
 
 #[test]
@@ -1094,38 +1122,24 @@ fn inherited_dictionary_import() {
 #[test]
 fn import_bool_taut() {
     let cache = Cache::new();
-    let src = [
-        ("support", include_str!("../../../lib/std/tactic/support.hthr")),
-        ("reflect_kit", include_str!("../../../lib/std/tactic/reflect_kit.hthr")),
-        ("bool_taut", include_str!("../../../lib/std/tactic/bool_taut.hthr")),
-        ("use_it", "import bool_taut;
-            theorem commute(a,b: Bool): both(a,b) == both(b,a) { by bool_taut() }"),
-    ];
-    let b = build(&cache.0, &src).unwrap();
+    let run = |proof| std_project(&cache, "use_it", &format!("import std::tactic::bool_taut; {proof}"));
+    let theorem = "theorem commute(a,b: Bool): both(a,b) == both(b,a) { by bool_taut() }";
+    let b = run(theorem);
     assert_eq!(b.modules["use_it"].registry_view.table("tactic").len(), 1);
     b.verify_project_k1(10_000_000).unwrap();
-    checked(&build(&cache.0, &src).unwrap(), &[]);
-    let mut edited = src;
-    edited[3].1 = "import bool_taut; theorem idem(a: Bool): both(a,a) == a { by bool_taut() }";
-    checked(&build(&cache.0, &edited).unwrap(), &["use_it"]);
+    checked(&run(theorem), &[]);
+    checked(&run("theorem idem(a: Bool): both(a,a) == a { by bool_taut() }"), &["use_it"]);
 }
 
 #[test]
 fn imported_numeric_carriers() {
     let cache = Cache::new();
-    let src = [
-        ("sub_repr", include_str!("../../../lib/std/num/sub_repr.hthr")),
-        ("nat", include_str!("../../../lib/std/num/nat.hthr")),
-        ("int", include_str!("../../../lib/std/num/int.hthr")),
-        ("rat", include_str!("../../../lib/std/num/rat.hthr")),
-        ("proof", "import rat;
-            theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
-            theorem linear(x: Int): iLe(x,x) { by linarith() }
-            theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }"),
-    ];
-    let b = build(&cache.0, &src).unwrap();
-    b.verify_project_k1(10_000_000).unwrap();
-    checked(&build(&cache.0, &src).unwrap(), &[]);
+    let run = || std_project(&cache, "proof", "import std::num::rat;
+        theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
+        theorem linear(x: Int): iLe(x,x) { by linarith() }
+        theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }");
+    run().verify_project_k1(10_000_000).unwrap();
+    checked(&run(), &[]);
 }
 
 #[test]
@@ -1283,4 +1297,59 @@ fn type_selection_and_whole_module_facades() {
         assert!(run(&format!("import data; import numbers; fn bad -> Nat {{ {name} }}"))
             .unwrap_err().to_string().contains("not exported"));
     }
+}
+
+// A client of the facade passes values across all five library areas.
+fn std_client(cache: &Cache) -> Build {
+    std_project(cache, "client", "import std::std;
+        fn combined() -> Pair<Option<Bool>, Bool> {
+            let xs = Cons(units(), Nil);
+            Pair_swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
+        }
+        theorem combined_ok(): combined().fst == Some(True) = Refl();")
+}
+
+
+// Exercise the actual shared graph instead of the former per-directory
+// cache fixtures. Edit one proof in each theorem-bearing source and require
+// all other modules (including the downstream caller) to remain warm.
+fn std_cache() {
+    let cache = Cache::new();
+    let cold = std_client(&cache);
+    assert_eq!(cold.modules.len(), 66);
+    assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
+    let rebuild = || heather_k1_modules::build_file(
+        &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)
+    ).unwrap();
+    checked(&rebuild(), &[]);
+    let mut edits = std::collections::BTreeSet::new();
+    for (name, segment) in &cold.modules {
+        assert_eq!(segment.load_registry().unwrap(), segment.registry_delta);
+        if !name.starts_with("std::") { continue }
+        let path = cache.0.join(name.replace("::", "/")).with_extension("hthr");
+        if let Some(edited) = edit_proof(&fs::read_to_string(&path).unwrap()) {
+            fs::write(path, edited).unwrap();
+            edits.insert(name.clone());
+        }
+    }
+    assert!(!edits.is_empty());
+    let changed = rebuild();
+    assert_eq!(changed.checked, edits);
+    for name in edits {
+        let old = &cold.modules[&name];
+        let new = &changed.modules[&name];
+        assert_eq!(old.interface(), new.interface(), "{name}");
+        assert!(old.declarations().iter().zip(new.declarations())
+            .any(|(a, b)| a.proof != b.proof), "{name}");
+    }
+    for build in [&cold, &changed] {
+        build.verify_project_k1(100_000_000).unwrap();
+        build.verify_project_arena(100_000_000).unwrap();
+    }
+}
+
+#[test]
+fn std_facade_opaque_edits() {
+    std::thread::Builder::new().stack_size(128 << 20)
+        .spawn(std_cache).unwrap().join().unwrap();
 }

@@ -1,4 +1,4 @@
-import list;
+import self::list;
 
 theorem card_option<A>(d: Fintype<A>): card(finite_option(d)) == Succ(card(d)) {
     next_eq(len_map(d.elems, |x: A| Some(x)))
@@ -32,10 +32,10 @@ theorem product_length<A, B>(xs: List<A>, ys: List<B>): len(product(xs, ys)) == 
 theorem card_pair<A, B>(d: Fintype<A>, e: Fintype<B>): card(finite_pair(d, e)) == product_size(card(d), card(e)) {
     product_length(d.elems, e.elems)
 }
-fn finite_collision<A, B>(a: Fintype<A>, d: DecEq<B>, f: A -> B) -> Option<Pair<A, A>> {
+fn finite_collision<A, B>(a: Fintype<A>, d: DataDecEq<B>, f: A -> B) -> Option<Pair<A, A>> {
     collision(a.elems, d, f)
 }
-theorem finite_collision_sound<A, B>(a: Fintype<A>, d: DecEq<B>, f: A -> B, q: Pair<A, A>,
+theorem finite_collision_sound<A, B>(a: Fintype<A>, d: DataDecEq<B>, f: A -> B, q: Pair<A, A>,
     e: finite_collision(a, d, f) == Some(q)): Collision(f, q) {
     collision_sound(a.elems, d, f, q, a.nodup, e)
 }
@@ -135,7 +135,7 @@ theorem card_eq_of_bijective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A -> B, inj:
     equal_size(card(a), card(b), card_le_of_injective(a, b, f, inj), card_le_of_surjective(a, b, f, sur))
 }
 theorem size_conflict(a, b: Nat, h: b < a, g: a <= b): Empty { by omega }
-theorem pigeonhole<A, B>(a: Fintype<A>, b: Fintype<B>, d: DecEq<B>, f: A -> B, small: card(b) < card(a)):
+theorem pigeonhole<A, B>(a: Fintype<A>, b: Fintype<B>, d: DataDecEq<B>, f: A -> B, small: card(b) < card(a)):
     Exists<Pair<A, A>>(Collision<A, B>(f)) {
     match nodup_dec(d, map(a.elems, f)) {
         Inl(p) => false_elim(size_conflict(card(a), card(b), small, image_bound(a, b, f, p))),

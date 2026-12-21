@@ -1,32 +1,32 @@
-import hgrind_core;
-import cutsat_diag;
-import ring;
-import simp;
+import self::hgrind_core;
+import self::cutsat_diag;
+import self::ring;
+import self::simp;
 
 // A goal with a list-typed child and a natural-typed child.
-fn goal_view(i: Nat) -> Head {
+fn goal_view(i: Nat) -> EngineHead {
     match i {
         Zero => HEq(1, 2),
-        Succ(k) => HGlobal(i, k, Nil)
+        Succ(k) => EngineHGlobal(i, k, Nil)
     }
 }
 fn test_host() -> Host {
     MkHost(|i: Nat| choose(same(i, 0), None, Some(i)), goal_view,
         |i: Nat| None, |i: Nat| None, |i: Nat| None,
-        |law: Nat| Accepted(law), |ls: List<Nat>, g: Nat| Accepted(len(ls)),
-        |ls: List<Nat>| Accepted(len(ls)))
+        |law: Nat| EngineAccepted(law), |ls: List<Nat>, g: Nat| EngineAccepted(len(ls)),
+        |ls: List<Nat>| EngineAccepted(len(ls)))
 }
 fn defaults() -> List<SimpSet> {
     [simp_nat_arith(), simp_list_shape(), simp_list_windows(), simp_vector_entries(), simp_bitvec_nat()]
 }
 fn default_selected() -> Bool {
     match simp(test_host(), 0, [9], True, defaults()) {
-        Accepted(n) => same(n, 27), Refused(_, _) => False, Unresolved(_, _, _) => False
+        EngineAccepted(n) => same(n, 27), EngineRefused(_, _) => False, Unresolved(_, _, _) => False
     }
 }
 fn disabled() -> Bool {
     match simp(test_host(), 0, Nil, False, defaults()) {
-        Accepted(n) => same(n, 0), Refused(_, _) => False, Unresolved(_, _, _) => False
+        EngineAccepted(n) => same(n, 0), EngineRefused(_, _) => False, Unresolved(_, _, _) => False
     }
 }
 fn vanishes(e: RingExpr) -> Bool {
@@ -68,7 +68,7 @@ fn solver_clash() -> Bool {
 fn width_check(n: Nat) -> Bool {
     cs_model_fits_bv([MkAtomEntry(0, Some(0), None, 2)], 0, [MkPair(0, OfNat(n))])
 }
-fn fits() -> Bool { width_check(3) }
+fn engine_fits() -> Bool { width_check(3) }
 fn overflows() -> Bool { width_check(4) }
 fn relaxed() -> Bool {
     let p := MkCPoly(Nil, OfNat(1));
@@ -99,7 +99,7 @@ fn path_found() -> Bool {
 }
 
 fn render_model() -> Bool {
-    let s := MkSnapInfo([MkSnapLocal(0, [120])], |i: Nat| Local(i), |i: Nat| Nil);
+    let s := MkEngineSnapInfo([MkSnapLocal(0, [120])], |i: Nat| Local(i), |i: Nat| Nil);
     let x := MkAtomEntry(0, None, Some(0), 0);
     // "x = -2"
     nat_list_eq(cs_format_model(s, [x], [MkPair(0, NegSucc(1))]), [120, 32, 61, 32, 45, 50])
@@ -114,7 +114,7 @@ fn native_test(n: Nat) -> Bool {
 fn native_valid() -> Bool { native_test(1) }
 fn native_forged() -> Bool { native_test(0) }
 
-fn distribute() -> Bool {
+fn engine_distribute() -> Bool {
     let x := RAtom(0);
     let y := RAtom(1);
     let z := RAtom(2);
@@ -125,7 +125,7 @@ fn distribute() -> Bool {
 // The response proposes an equality leaf which the checker validates.
 fn diagnose_wrap() -> Bool {
     let hs := [MkHypEntry(CDvd(4, MkCPoly(Nil, OfNat(4))), [154], [0])];
-    let s := MkSnapInfo(Nil, |i: Nat| Global(2, Nil), |i: Nat| Nil);
+    let s := MkEngineSnapInfo(Nil, |i: Nat| EngineGlobal(2, Nil), |i: Nat| Nil);
     let k := MkSolvers(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
         |fuel: Nat, budget: Nat, rows: List<Row>, next: Nat| Unknown(Nil));
     let result := cs_diagnose_sat(k, s, [MkAtomEntry(0, Some(0), None, 2)], hs, Nil);
@@ -140,10 +140,10 @@ fn diagnose_wrap() -> Bool {
 fn resolution_error() -> Bool {
     let h := test_host();
     let bad := MkHost(h.infer, h.view, h.openBody, h.arms, h.lookup,
-        |law: Nat| choose(same(law, 18), Refused(1, Nil), Accepted(law)), h.simplify, h.check);
+        |law: Nat| choose(same(law, 18), EngineRefused(1, Nil), EngineAccepted(law)), h.simplify, h.check);
     match simp_check(bad, [simp_nat_arith(), simp_list_shape()]) {
         Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
-        Refused(_, _) => False, Accepted(_) => False
+        EngineRefused(_, _) => False, EngineAccepted(_) => False
     }
 }
 
@@ -176,7 +176,7 @@ fn residue_in_range(hi: Nat) -> Bool {
     let p = to_poly(ISub(IAtom(0),IConst(OfNat(2))));
     let ds = [MkPair(MkRow(0,CDvd(3,p)),MkPair(3,p))];
     match find_valid_val_in(1,0,OfNat(3),OfNat(hi),ds,Nil) {
-        Some(x) => izero(iadd(x,NegSucc(4))),
+        Some(x) => izero(engine_iadd(x,NegSucc(4))),
         None => False,
     }
 }
@@ -186,7 +186,7 @@ fn residue_excluded() -> Bool { residue_in_range(4) }
 // Distinct handles with equal literal heads should share a node.
 fn merge_literals() -> Bool {
     let start = MkMergeAcc(Nil,0,empty_build(),Nil,0);
-    let nodes = [MkSNode(4,SLit(7),Nil,Nil),MkSNode(5,SLit(7),Nil,Nil),MkSNode(6,SLit(8),Nil,Nil)];
+    let nodes = [MkEngineSNode(4,EngineSLit(7),Nil,Nil),MkEngineSNode(5,EngineSLit(7),Nil,Nil),MkEngineSNode(6,EngineSLit(8),Nil,Nil)];
     let out = merge_snap_go(nodes,start);
     both(same(out.s_len,2),nat_list_eq(out.rm_rev,[1,0,0]))
 }
@@ -205,7 +205,7 @@ fn exhaustedSearch() → Bool { fallbackProof(0) }
 
 fn sharedApplications() → Bool {
     let host = MkHGHost(|x: Nat| HandleRef(x), |e: HGExpr| None);
-    let ns = [MkSNode(10,SLocal(2),[],[]), MkSNode(11,SGlobal(7,[]),[0],[]), MkSNode(12,SGlobal(7,[]),[0],[])];
+    let ns = [MkEngineSNode(10,EngineSLocal(2),[],[]), MkEngineSNode(11,EngineSGlobal(7,[]),[0],[]), MkEngineSNode(12,EngineSGlobal(7,[]),[0],[])];
     let b = build_cc_nodes_go(host,ns,ns,0,empty_build());
     both(same(b.count,3),nat_list_eq(b.snap_to_cc_rev,[2,2,0]))
 }
@@ -217,8 +217,8 @@ fn checkGiven(x: Option<HGExpr>) → Bool {
     match x {
         None => False,
         Some(e) => match e {
-            App(l,q) => match l {
-                App(_,a) => match q { App(_,b) => both(proofArg(a,7),proofArg(b,8)), _ => False },
+            EngineApp(l,q) => match l {
+                EngineApp(_,a) => match q { EngineApp(_,b) => both(proofArg(a,7),proofArg(b,8)), _ => False },
                 _ => False,
             },
             _ => False,
@@ -231,7 +231,7 @@ fn givenPath(depth: Nat) → Bool {
     let r = hg_refs(|i: Nat| Some(i));
     let h = MkReplayHost(|i: Nat| HandleRef(i), |x,y: HGExpr| False,
         |x: HGExpr| None, |rs: HGRefs,t: Nat| None, |i: Nat| None,
-        |i: Nat,x: HGExpr| Blank, |i: Nat| None, |i: Nat| None,
+        |i: Nat,x: HGExpr| EngineBlank, |i: Nat| None, |i: Nat| None,
         |p: HGExpr,i: Nat| None,None,|i: Nat| None,|i: Nat| None,
         |i,j: Nat| None,|ws: List<Nat>| None);
     let edges = [MkProofEdge(0,1,1,0,0,0),MkProofEdge(2,1,1,1,0,0)];
@@ -244,8 +244,8 @@ fn noReplayDepth() → Bool { givenPath(0) }
 fn scanSpines() → Bool {
     let h = MkOpHost(|i: Nat| Some(MkSpineView(7,[i,2])),
         |i: Nat| Some([MkPair([65],11)]),plus,same,|xs: List<Nat>,a,b: Nat| None);
-    let x = MkSNode(4,SOpaque,[],[]);
-    let y = MkSNode(5,SOpaque,[],[]);
+    let x = MkEngineSNode(4,EngineSOpaque,[],[]);
+    let y = MkEngineSNode(5,EngineSOpaque,[],[]);
     let b = scan_opaque_apps_go(h,[x,x,y],0,MkScanOps([],[],[],[],[]));
     both(nat_list_eq(b.args,[4,2,5,2]),both(nat_list_eq(b.unresolved,[2]),same(len(b.heads),1)))
 }
