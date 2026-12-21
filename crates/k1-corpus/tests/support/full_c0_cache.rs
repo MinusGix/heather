@@ -71,7 +71,15 @@ fn build(dir: &Path, phase: &str) {
 fn replay(path: &Path) {
     let bytes = fs::read(path).unwrap();
     let start = Instant::now();
-    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    // Wire replay shares one budget across all 25 modules.
+    let env = wire::replay(
+        &bytes,
+        wire::Limits {
+            fuel: 400_000_000,
+            ..wire::Limits::default()
+        },
+    )
+    .unwrap();
     println!(
         "{} {} {} {}",
         start.elapsed().as_nanos(),
@@ -98,6 +106,19 @@ fn phase(dir: &Path, name: &str) -> Vec<u128> {
         .map(|s| s.parse().unwrap())
         .collect()
 }
+fn copy_tree(src: &Path, dst: &Path) {
+    fs::create_dir(dst).unwrap();
+    for item in fs::read_dir(src).unwrap() {
+        let item = item.unwrap();
+        let target = dst.join(item.file_name());
+        if item.file_type().unwrap().is_dir() {
+            copy_tree(&item.path(), &target);
+        } else {
+            fs::copy(item.path(), target).unwrap();
+        }
+    }
+}
+
 fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
     fs::create_dir(dir).unwrap();
     let mut count = 0;
@@ -112,9 +133,7 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
     assert_eq!(cold[5], count);
     let warm = phase(dir, "warm");
     assert_eq!(cold[2..], warm[2..]);
-    let mut edit = None;
-    let mut tested = 0;
-    for (name, before, after) in [
+    let edits = [
         (
             "k0_5_arena",
             "FReload(S0,4) { Refl() }",
@@ -228,10 +247,9 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
             "let bound = sameLe(l);",
             "let bound = below(l,l,l,sameLe(l),sameLe(l));",
         ),
-    ] {
-        if !all && name != "k0_lift" {
-            continue;
-        }
+    ];
+    assert_eq!(edits.len(), count as usize);
+    let run_edit = |dir: &Path, (name, before, after): (&str, &str, &str)| {
         let path = dir.join(format!("{name}.hthr"));
         let src = fs::read_to_string(&path).unwrap();
         assert_eq!(src.matches(before).count(), 1);
@@ -239,18 +257,43 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
 
         let row = phase(dir, name);
         assert_eq!(row[4..], cold[4..]);
-        if name == "k0_lift" {
-            edit = Some(row);
-        }
-        tested += 1;
         if all {
             eprintln!("verified opaque edit in {name}");
         }
-    }
-    assert_eq!(tested, if all { count } else { 1 });
+        row
+    };
+    let edit = if all {
+        // Each worker starts with its own warm cache and proof snapshots.
+        // Within a worker each change is compared to the preceding build.
+        std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for (i, group) in edits.chunks(edits.len().div_ceil(4)).enumerate() {
+                let copy = dir.with_file_name(format!("edits-{i}"));
+                copy_tree(dir, &copy);
+                let run = &run_edit;
+                workers.push(scope.spawn(move || {
+                    let mut lift = None;
+                    for &change in group {
+                        let row = run(&copy, change);
+                        if change.0 == "k0_lift" {
+                            lift = Some(row);
+                        }
+                    }
+                    lift
+                }));
+            }
+            workers
+                .into_iter()
+                .filter_map(|w| w.join().unwrap())
+                .collect::<Vec<_>>()
+                .pop()
+                .unwrap()
+        })
+    } else {
+        run_edit(dir, edits.into_iter().find(|e| e.0 == "k0_lift").unwrap())
+    };
     let replay = phase(&dir.parent().unwrap().join("entry.k1w"), "replay");
     assert_eq!(cold[4], replay[3]);
-    let edit = edit.unwrap();
     let mut row = [0; 15];
     for (i, stats) in [&cold, &warm, &edit].into_iter().enumerate() {
         row[4 * i..4 * i + 4].copy_from_slice(&stats[..4]);

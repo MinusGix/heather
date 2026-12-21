@@ -1,18 +1,18 @@
 # K0 and checked arenas on K1
 
-Wave 5 maps **608/761 declarations (79.9%)**, including **271 theorems**,
-in 21 legacy files at `539031288`. The nine complete files contribute 357
-declarations and the twelve partial files contribute 251. The project
-exports **2,073 globals** in 25 modules. This adds 31 mappings and 116
-globals since Wave 4. Other files in `lib/c0` fall outside this denominator.
+Wave 6 maps **681/761 declarations (89.5%)**, including **334 theorems**,
+in 21 legacy files at `cb8ce340a`. The 13 complete files contribute 461
+declarations and the 8 partial files contribute 220. The project
+exports **2,429 globals** in 25 modules. This adds 73 mappings
+since Wave 5. Other files in `lib/c0` fall outside this denominator.
 
 `tests/full_c0.rs` checks owner, name and kind, in legacy order for partial
 files. Records become structs and the existential `K0Reduces` becomes a
-dependent struct. Each target is consumed once. The 558 remaining helper
+dependent struct. Each target is consumed once. The 808 remaining helper
 and client items earn no coverage. The theorem column counts only legacy
 counterparts. The symbolic programs below have no machine execution guarantee.
 
-| Legacy file | Wave 5 | Theorems | Legacy lines |
+| Legacy file | Wave 6 | Theorems | Legacy lines |
 |---|---:|---:|---:|
 | k0_spec | 158/158 | 47 | 2356 |
 | k0_batch | 34/34 | 27 | 803 |
@@ -21,20 +21,20 @@ counterparts. The symbolic programs below have no machine execution guarantee.
 | k0_subst | 13/13 | 13 | 239 |
 | k0_scope | 15/15 | 12 | 250 |
 | k0_primitive_levels | 9/9 | 8 | 139 |
-| k0_transport | 1/6 | 1 | 79 |
-| k0_weaken | 15/33 | 10 | 997 |
-| k0_substitution | 15/39 | 8 | 1116 |
-| k0_subst_cong | 13/26 | 8 | 379 |
+| k0_transport | 6/6 | 6 | 79 |
+| k0_weaken | 33/33 | 28 | 997 |
+| k0_substitution | 39/39 | 32 | 1116 |
+| k0_subst_cong | 26/26 | 21 | 379 |
 | k0_inversion | 17/17 | 13 | 402 |
-| k0_fund_main | 3/25 | 3 | 442 |
+| k0_fund_main | 4/25 | 4 | 442 |
 | k0_uniqueness | 20/42 | 15 | 1234 |
 | k0_5_arena | 26/29 | 6 | 307 |
 | k0_5_dag | 39/42 | 14 | 679 |
 | k0_5_whnf | 76/77 | 18 | 1022 |
 | k0_5_check | 52/52 | 9 | 1248 |
-| k0_5_conv_sound | 1/22 | 1 | 671 |
-| k0_5_elf | 36/42 | 9 | 658 |
-| k0_5_check_sound | 6/21 | 0 | 576 |
+| k0_5_conv_sound | 10/22 | 1 | 671 |
+| k0_5_elf | 38/42 | 11 | 658 |
+| k0_5_check_sound | 7/21 | 0 | 576 |
 
 ## Reading the port
 
@@ -105,9 +105,17 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   and squash formation. Raw inversion strips conversion steps and preserves
   the final typing rule with its depth bound. Validity and uniqueness
   predicates have definitions, but the general proofs remain open.
-* Weakening and substitution cover pair and unit typing. Substitution also
-  transports type equality and pads the step budget. The congruence proof
-  moves a suffix. In `k0_fund_main`, context formation uses regularity and
+* Weakening and substitution transport all judgments by induction on the
+  derivation budget. Substitution carries a lookup proof for each well-formed
+  context. The well-founded eliminator factors the recursive branch and its
+  three-binder context into separate equality proofs. Context conversion
+  inserts a binder and substitutes variable zero. The transport lemmas
+  are split across the weakening and substitution modules.
+* Congruence moves typing across a suffix, extends paired substitutions
+  under a binder and proves type congruence for one and two substitutions.
+  The legacy sort validity and regularity hypotheses remain explicit.
+  In `k0_fund_main`, `consEnv_bot_eq` proves pointwise equality for any
+  domain and bottom element. Context formation uses regularity and
   shares the induction from `k0_subst_cong`. The unindexed wrapper has a
   `fund_` prefix to disambiguate the two legacy declarations.
 * `benchDecode` supplies a parent dictionary to `@MkCheckedDecode` and
@@ -127,7 +135,7 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   expand to right-associated HSeq. Imported helper definitions from
   `c0_high`, `k0_5_core` and `k0_5_conv` receive no coverage.
 * `DagNode`, `node_ok0`, `node_ok1` and `dag_nodes_acyclic` were already
-  present as client helpers. This wave counts them alongside the new
+  present as client helpers. They count alongside the
   `dag_nodes_at` specification. The model uses natural indices below word
   overflow and Boolean flags for 0 and 1. The memory predicate checks a
   24-byte span below 2^47 and three reads per node. The caller supplies a
@@ -149,7 +157,9 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   to fresh labels. Straight-line commands and SysV entry and exit sequences
   remain symbolic. `check_r0` through `check_r4` expose the five intermediate
   checker prefixes. `ProgAfterCheck` records the compiled prefix and excludes
-  shadowing labels in the suffix. There is no callee correctness claim.
+  shadowing labels in the suffix. The eight conversion bodies lower through
+  the same compiler. `conv_r0` through `conv_r6` track intermediate prefixes.
+  `ConvAllLocs` and `CheckAllLocs` collect the required location witnesses. There is no callee correctness claim.
 * The ELF port encodes the 232-byte header and BSS descriptor using naturals
   for bytes. Direct byte arguments are intended to be in 0–255.
   Header length and recovery of arbitrary appended code are proved.
@@ -161,8 +171,10 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   bytes directly. The symbolic startup program reads input, selects a
   format, invokes the checking or WHNF path and writes a result. Its instruction
   widths sum to 2,223 bytes. The fixed budget fits in 2^19 bytes by an
-  equality in eight-byte units. Linking the full image, bounding its size and
-  proving the exit contract remain open.
+  equality in eight-byte units. The text parser compiles to 11,587 bytes,
+  plus 106 bytes of SysV overhead for 26 locals. Its two helper calls
+  target separate functions. The exit contract executes the final two
+  symbolic instructions. Linking and bounding the full image remain open.
 * `benchWeaken` looks up a shifted type after insertion below one binder.
   `benchInversion` substitutes a Pi into a variable and runs the head
   discriminator used by `K0NeedsSort`. It does not evaluate opaque proofs.
@@ -183,7 +195,7 @@ Run from the repository root.
 
 ```sh
 cargo test -p heather-k1-corpus --test full_c0 --test full_tactic_engines -- --test-threads=4
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -p heather-k1-bench -- -D warnings
+cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_c0 full_c0_bench -- --ignored --exact --nocapture
 ```
 
@@ -192,8 +204,12 @@ encodes the reference declarations, calls `heather_k1::wire::replay` and checks
 the closed Bool answers with `Env::whnf`. The cache harness links the workspace
 module builder outside the timers. It copies sources to a temporary tree and
 changes an opaque theorem in each module in turn. Each build must report
-exactly that owner, one changed proof hash and unchanged interfaces. Both
+exactly that owner, one changed proof hash and unchanged interfaces.
+Four workers use independent copies of the warm cache. Both
 kernels verify every build and registry deltas are reloaded from disk.
+
+Wire replay shares 400 million fuel units across the project. Module
+verification retains the per-declaration budget of 100 million.
 
 The release benchmark warms up once and reports column medians over five
 samples. Cold means an empty module cache. Warm uses the same source and cache.
@@ -239,23 +255,19 @@ verified all 25 opaque edits. Timed samples change only `k0_lift_subst`.
 
 ## Missing declaration lines
 
-Each number starts one of the 153 unmapped declarations in `lib/c0`
-at `539031288`.
+Each number starts one of the 80 unmapped declarations in `lib/c0`
+at `cb8ce340a`.
 
 | File | Lines |
 |---|---|
-| k0_transport | 13, 19, 25, 35, 66 |
-| k0_weaken | 203, 239, 287, 329, 414, 447, 515, 645, 675, 721, 768, 817, 910, 925, 947, 960, 982, 991 |
-| k0_substitution | 126, 155, 198, 272, 308, 356, 398, 483, 516, 584, 714, 744, 790, 837, 886, 979, 994, 1021, 1042, 1064, 1072, 1083, 1093, 1105 |
-| k0_subst_cong | 53, 105, 127, 149, 164, 202, 208, 221, 229, 263, 277, 339, 354 |
-| k0_fund_main | 42, 59, 68, 77, 101, 117, 133, 191, 208, 215, 245, 271, 283, 294, 311, 329, 347, 363, 385, 398, 416, 435 |
+| k0_fund_main | 42, 59, 68, 77, 101, 117, 133, 191, 215, 245, 271, 283, 294, 311, 329, 347, 363, 385, 398, 416, 435 |
 | k0_uniqueness | 460, 495, 530, 593, 658, 677, 691, 753, 822, 919, 1027, 1047, 1062, 1150, 1155, 1161, 1170, 1182, 1194, 1204, 1214, 1226 |
 | k0_5_arena | 242, 246, 291 |
 | k0_5_dag | 279, 348, 504 |
 | k0_5_whnf | 1008 |
-| k0_5_conv_sound | 45, 88, 132, 140, 141, 142, 143, 144, 145, 146, 148, 159, 235, 281, 326, 380, 429, 479, 523, 569, 617 |
-| k0_5_elf | 439, 450, 462, 486, 598, 654 |
-| k0_5_check_sound | 60, 69, 120, 167, 210, 259, 313, 323, 346, 370, 397, 432, 464, 495, 537 |
+| k0_5_conv_sound | 45, 88, 159, 235, 281, 326, 380, 429, 479, 523, 569, 617 |
+| k0_5_elf | 439, 450, 462, 598 |
+| k0_5_check_sound | 69, 120, 167, 210, 259, 313, 323, 346, 370, 397, 432, 464, 495, 537 |
 
 ## Remaining source files
 
@@ -263,11 +275,6 @@ Line numbers below refer to the legacy files, with the `.hthr` suffix omitted.
 Each row identifies one concrete dependency or proof obligation still needed
 for a complete port. These are source-level gaps. No compiler failure is
 implied for unattempted files.
-
-Transport still maps only `k0_eta_cancel_under` at L55. L13, L19 and L25
-require general weakening at `k0_weaken` L960. The Nat step at L35 needs
-substitution and context conversion at L49–52. The J binder at L66 needs
-variable conversion, weakening and substitution at L72–76.
 
 | File | Legacy use or obligation | Missing dependency or proof |
 |---|---:|---|
@@ -286,20 +293,19 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_5_check_helpers_sound` | 398–408 | The error postcondition requires HRunCtx and HStepWrap. |
 | `k0_5_check_hi_a_sound` | 292 | `InferPost` from `k0_5_check_helpers_sound` (L379) |
 | `k0_5_check_hi_sound` | 104 | `conv_out_of_lctx_push_pop` from `k0_5_check_hi_a_sound` (L929) |
-| `k0_5_check_sound` | 60–576 | Program locations, HStep contracts and dispatch proofs. |
-| `k0_5_conv` | 241, 595 | The full same-leaf and type equality bodies are needed beyond the imported call builders. |
+| `k0_5_check_sound` | 69–576 | Location proofs, HStep contracts and dispatch proofs. |
 | `k0_5_conv_eq_tm_sound` | 389 | `cc_alloc_node_seq` from `k0_5_conv_helpers_sound` (L4512) |
 | `k0_5_conv_helpers_sound` | 131 | `k0_elim_scrut_word` from `k0_5_conv_spec` (L253) |
 | `k0_5_conv_neut_hi_sound` | 130 | `cc_if_ok_seq` from `k0_5_conv_neut_sound` (L70) |
 | `k0_5_conv_neut_sound` | 401 | `k0_arena_dec_alloc0` from `k0_5_conv_eq_tm_sound` (L517) |
-| `k0_5_conv_sound` | 45–224, 235–671 | Compiled locations and lifted callee contracts, including neutral equality at L654. |
+| `k0_5_conv_sound` | 45, 88, 159–671 | Location proofs and lifted callee contracts, including neutral equality at L654. |
 | `k0_5_conv_spec` | 43, 2875 | HStep weakening and the machine error path require site and stack semantics. |
 | `k0_5_core` | 1434 | `hcmd_len_if_le` from `c0_high_state` (L1117) |
 | `k0_5_core_sound` | 1617 | The label dispatch requires CoreSpecLoadArena and the other machine contracts. |
 | `k0_5_dag` | 279, 348, 504 | Call memory, the loop invariant and execution. |
-| `k0_5_elf` | 439, 450, 462, 486, 598, 654 | Link the image and prove fills, size bounds and the exit contract. |
+| `k0_5_elf` | 439, 450, 462, 598 | Link the image and prove fills and size bounds. |
 | `k0_5_elf_sound` | 639 | `SpanDisjoint` from `c0_high_hoare` (L1303) |
-| `k0_5_parse` | 74 | `HExpr` from `c0_high` (L483) |
+| `k0_5_parse` | 118–290 | The number and tag helper bodies and their compilation proofs remain open. |
 | `k0_5_parse_helpers_sound` | 405 | `k0_add10` from `k0_5_sound` (L41) |
 | `k0_5_parse_sound` | 1694 | `MemArenaMatch` from `k0_5_sound` (L977) |
 | `k0_5_sound` | 977–980, 1003 | The memory relation requires byte reads, 64-bit pointers and the word layout proof. |
@@ -322,7 +328,7 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_fund_main` | 42–89, 101–442 | Prefix induction needs fund_de_step at L53. Domain semantics and logical relations block the remaining injectivity proofs. |
 | `k0_fund_w` | 166 | `add_one_eq_succ` from `k0_fund_aux` (L69) |
 | `k0_fund_wf` | 179 | `k0_lift_comm_general` from `k0_fund_w` (L717) |
-| `k0_lr_inv` | 1060 | `k0_weaken_has_type` from `k0_weaken` (L982) |
+| `k0_lr_inv` | 1060 | Lifting logical relations needs the domain model. |
 | `k0_lr_inv_step` | 118 | `k0_pi_has_type_inv` from `k0_w_step` (L720) |
 | `k0_lr_inv_step2` | 731 | `k0_def_eq_cong_wf` from `k0_w_step` (L357) |
 | `k0_lr_rel` | 534 | `ExtCtx` from `k0_lr_subst` (L727) |
@@ -330,9 +336,5 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_red_sound` | 224 | `k0_validity_of_env_wf` from `k0_uniqueness` (L677) |
 | `k0_regularity` | 1324 | `K0EmptyBound` from `k0_sort_valid` (L1080) |
 | `k0_sort_valid` | 1061–1078 | The level bound for both typing endpoints must supply the sort validity proof. |
-| `k0_subst_cong` | 53–74, 105–192, 202–216, 221–258, 263–321, 339–379 | Substituting equal values hit elaboration depth at the application congruence premise. Pair extension and final congruence remain. |
-| `k0_substitution` | 126–192, 198–1116 | Lookup under a binder, context and rule transport, induction at L1042 and context conversion. |
-| `k0_transport` | 49 | `k0_subst_def_eq_ty` from `k0_substitution` (L1072) |
 | `k0_uniqueness` | 460–1234 | Validity and uniqueness require regularity and injectivity. |
-| `k0_w_step` | 431–432 | Two successive uses of `k0_weaken_has_type` from `k0_weaken` L982. |
-| `k0_weaken` | 203–391, 414–997 | Remaining typing and term equality rules, their assembly and induction at L960. |
+| `k0_w_step` | 431–432 | The W-type proof still needs assembly with the weakening lemmas. |

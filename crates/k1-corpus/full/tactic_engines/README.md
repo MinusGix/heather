@@ -1,9 +1,8 @@
 # Tactic engines in K1
 
-Wave 5 maps **711/717 declarations (99.2%)**, including **238 theorems**,
-against `539031288`. This adds 129 mappings since Wave 4. Six files have
-a counterpart for every declaration. The ten K1 modules export **1,739
-globals**. The fixtures run closed decisions and reject invalid candidates.
+Wave 6 maps **717/717 declarations (100.00%)**, including **244 theorems**,
+against `cb8ce340a`. All seven files have a counterpart for every
+declaration. The ten K1 modules export **1,857 globals**. The fixtures run closed decisions and reject invalid candidates.
 Live tactic registration remains separate.
 
 ## Coverage
@@ -23,13 +22,13 @@ two columns count legacy counterparts.
 | File | Legacy LOC | K1 LOC | K1 decls | K1 thms | Mapped thms | Mapped |
 |---|---:|---:|---:|---:|---:|---:|
 | hgrind_core | 2434 | 1987 | 231 | 38 | 37 | 191/191 |
-| cutsat_cert | 2705 | 2129 | 352 | 240 | 142 | 224/230 |
+| cutsat_cert | 2705 | 3052 | 470 | 331 | 148 | 230/230 |
 | cutsat_solver | 2575 | 2499 | 158 | 1 | 0 | 140/140 |
 | cutsat_diag | 552 | 433 | 101 | 1 | 0 | 31/31 |
 | ring | 1072 | 874 | 114 | 68 | 53 | 92/92 |
 | simp_laws | 104 | 73 | 9 | 1 | 0 | 8/8 |
 | simp | 239 | 190 | 36 | 7 | 6 | 25/25 |
-| **Total** | 9681 | 8185 | 1001 | 356 | 238 | 711/717 |
+| **Total** | 9681 | 9108 | 1119 | 447 | 244 | 717/717 |
 
 `support`, `arithmetic` and `entry` add 815 lines and 166 declarations.
 The test rejects proof gaps and axioms, checks every global after wire
@@ -71,8 +70,16 @@ Line references below are in `lib/std/tactic/` at the base commit.
   and division of coefficients. The division proofs reconstruct signed
   dividends and derive both GCD cuts. Unsigned words use natural values
   with explicit range hypotheses where needed. The subtraction proof covers
-  both borrowing and exact cancellation. The mask and shifted OR bridges,
-  step and tree soundness, and both refutation theorems remain open.
+  both borrowing and exact cancellation. The bitwise bridges use
+  little-endian Boolean lists. A mask of k set bits has value 2^k − 1.
+  AND stops at the shorter operand, and its value is the remainder modulo
+  2^k. For shifted OR in an e+k bit word, the proof masks the input to
+  e bits before prepending k zero bits. The result holds for every e and k.
+  Neither bridge requires a fixed-width primitive.
+  `stepValid` proves that every successful result of `eval_step` denotes
+  a true atom. Induction over `CProof` rules out acceptance in a valid
+  database, including all three split rules. Both list and tree refutations
+  instantiate this induction with the corresponding database builders.
 - **cutsat_solver.** The fallback driver recurses on search fuel. Its helpers
   take the smaller search as a callback and thread the split budget, rows
   and next identifier. It derives bounds, eliminates variables, reduces
@@ -94,22 +101,14 @@ Line references below are in `lib/std/tactic/` at the base commit.
 
 ## Missing declaration lines
 
-All six gaps are in `lib/std/tactic/cutsat_cert.hthr` at `539031288`.
-
-| Line | Declaration |
-|---:|---|
-| 913 | `eval_step_sound` |
-| 1392 | `check_proof_sound` |
-| 1628 | `refute_tree` |
-| 1639 | `cutsat_refute` |
-| 1973 | `bv_toNat_band_mask_ofNat` |
-| 2600 | `bv_shl_bor_or_comm` |
+None. Wave 6 closes lines 913, 1392, 1628, 1639, 1973 and 2600 of
+`lib/std/tactic/cutsat_cert.hthr`.
 
 ## Verification and release measurements
 
 ```sh
 cargo test -p heather-k1-corpus --test full_c0 --test full_tactic_engines -- --test-threads=4
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -p heather-k1-bench -- -D warnings
+cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_tactic_engines -- --ignored --nocapture
 ```
 

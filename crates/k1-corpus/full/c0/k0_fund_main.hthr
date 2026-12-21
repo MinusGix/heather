@@ -22,3 +22,14 @@ theorem fund_ctx_wf_of_def_eq_ty(env: K0Env,reg: K0DefEqRegular(env),ctx: K0Ctx,
     h:K0DefEqTy(env,ctx,a,b)): K0CtxWF(env,ctx) {
     k0_ctx_wf_of_def_eq_ty_at(env,reg,ctx,h.witness,a,b,h.proof)
 }
+
+// The identity holds pointwise for any semantic domain, before passing
+// to the reflexive domain equivalence used in the fundamental lemma.
+fn botEnv<A>(bottom: A) → Nat → A { |i: Nat| bottom }
+fn consEnv<A>(v: A, r: Nat → A) → Nat → A {
+    |i: Nat| match i { Zero => v, Succ(j) => r(j) }
+}
+theorem consEnv_bot_eq<A>(bottom: A, i: Nat):
+    consEnv(bottom,botEnv(bottom),i) == botEnv(bottom,i) {
+    match i { Zero => Refl(), Succ(j) => Refl() }
+}

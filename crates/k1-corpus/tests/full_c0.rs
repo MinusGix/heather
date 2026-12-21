@@ -197,6 +197,8 @@ fn owner<'a>(file: &'a str, name: &str) -> &'a str {
             | "k0_reduces_beta_many",
         ) => "spines",
         ("k0_transport", "k0_eta_cancel_under") => "spines",
+        ("k0_transport", "k0_weaken_eq" | "k0_weaken_eq_ty" | "k0_weaken_eq_under") => "k0_weaken",
+        ("k0_transport", "k0_ctx_conv_under" | "k0_elim_nat_step_conv") => "k0_substitution",
         ("k0_subst_cong", "k0_eta_cancel_at") => "spines",
         ("k0_substitution", "k0_lookup_tail") => "k0_weaken",
         _ => file,
@@ -206,58 +208,9 @@ fn owner<'a>(file: &'a str, name: &str) -> &'a str {
 // Only these declarations are claimed for partial modules. Keep source order.
 fn partial(file: &str) -> Option<&'static [&'static str]> {
     Some(match file {
-        "k0_transport" => &["k0_eta_cancel_under"],
-        "k0_weaken" => &[
-            "k0_insert",
-            "K0InsertOk",
-            "k0_shift_index",
-            "k0_lift_index",
-            "k0_shift_succ",
-            "k0_lookup_succ",
-            "k0_lookup_insert",
-            "k0_shift_judge",
-            "K0WeakPremise",
-            "k0_weak_context",
-            "k0_lift_eq",
-            "k0_lift_closed",
-            "k0_weak_has_type_base",
-            "k0_weak_has_type_pair_unit",
-            "k0_weak_def_eq_ty",
-        ],
-        "k0_substitution" => &[
-            "k0_drop_binder",
-            "K0CanSubst",
-            "k0_subst_judge",
-            "k0_sub_bound",
-            "k0_sub_bound_ge",
-            "k0_sub_bound_extra",
-            "K0SubLookup",
-            "K0SubResult",
-            "K0SubPremise",
-            "k0_lookup_tail",
-            "k0_sub_lookup_zero",
-            "k0_sa_eq_of_eq",
-            "k0_sub_has_type_pair_unit",
-            "k0_sub_def_eq_ty",
-            "k0_sub_pad",
-        ],
-        "k0_subst_cong" => &[
-            "k0_v_max3",
-            "k0_le3_1",
-            "k0_le3_2",
-            "k0_le3_3",
-            "k0_app_cong",
-            "k0_ctx_domain_at",
-            "k0_eta_cancel_at",
-            "K0MoveTyping",
-            "k0_move_suffix",
-            "K0SubPair",
-            "K0SortValidity",
-            "K0VariedType",
-            "k0_ctx_wf_of_def_eq_ty",
-        ],
         "k0_fund_main" => &[
             "k0_def_eq_delta_intro",
+            "consEnv_bot_eq",
             "k0_ctx_wf_of_def_eq_ty_at",
             "k0_ctx_wf_of_def_eq_ty",
         ],
@@ -431,7 +384,18 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_whnf_prog_bound",
         ],
 
-        "k0_5_conv_sound" => &["d_sub_ge_conv"],
+        "k0_5_conv_sound" => &[
+            "ProgAfterConv",
+            "conv_r0",
+            "conv_r1",
+            "conv_r2",
+            "conv_r3",
+            "conv_r4",
+            "conv_r5",
+            "conv_r6",
+            "ConvAllLocs",
+            "d_sub_ge_conv",
+        ],
         "k0_5_check_sound" => &[
             "ProgAfterCheck",
             "check_r0",
@@ -439,6 +403,7 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "check_r2",
             "check_r3",
             "check_r4",
+            "CheckAllLocs",
         ],
         "k0_5_elf" => &[
             "k0_5_bss_phdr",
@@ -472,11 +437,13 @@ fn partial(file: &str) -> Option<&'static [&'static str]> {
             "k0_5_start_prog",
             "k0_5_start_prog_len_le",
             "k0_5_arena_len_le",
+            "k0_5_parse_text_len_le",
             "k0_5_pow2_14_eq",
             "k0_5_nat_le_pow2_14",
             "k0_5_pow2_add_le",
             "k0_5_nat_le_pow2_17_81920",
             "k0_5_elf_const_fits_19",
+            "k0_5_elf_exit_contract",
         ],
         _ => return None,
     })
@@ -492,20 +459,20 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         ("k0_subst", 13, 13),
         ("k0_scope", 15, 15),
         ("k0_primitive_levels", 9, 9),
-        ("k0_transport", 6, 1),
-        ("k0_weaken", 33, 15),
-        ("k0_substitution", 39, 15),
-        ("k0_subst_cong", 26, 13),
+        ("k0_transport", 6, 6),
+        ("k0_weaken", 33, 33),
+        ("k0_substitution", 39, 39),
+        ("k0_subst_cong", 26, 26),
         ("k0_inversion", 17, 17),
-        ("k0_fund_main", 25, 3),
+        ("k0_fund_main", 25, 4),
         ("k0_uniqueness", 42, 20),
         ("k0_5_arena", 29, 26),
         ("k0_5_dag", 42, 39),
         ("k0_5_whnf", 77, 76),
         ("k0_5_check", 52, 52),
-        ("k0_5_conv_sound", 22, 1),
-        ("k0_5_elf", 42, 36),
-        ("k0_5_check_sound", 21, 6),
+        ("k0_5_conv_sound", 22, 10),
+        ("k0_5_elf", 42, 38),
+        ("k0_5_check_sound", 21, 7),
     ] {
         let legacy = fs::read_to_string(
             Path::new(ROOT)
@@ -549,7 +516,7 @@ fn coverage(mut actual: BTreeMap<(String, String), &str>) {
         eprintln!("{file} {found}/{count}");
         mapped += found;
     }
-    assert_eq!(mapped, 608);
+    assert_eq!(mapped, 681);
     eprintln!(
         "mapped {mapped}, {} helpers and client declarations excluded",
         actual.len()
@@ -606,9 +573,17 @@ fn project(bench: bool) {
     coverage(actual);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
-    let env = wire::replay(&bytes, wire::Limits::default()).unwrap();
+    // Wire replay shares one budget across all 25 modules.
+    let env = wire::replay(
+        &bytes,
+        wire::Limits {
+            fuel: 400_000_000,
+            ..wire::Limits::default()
+        },
+    )
+    .unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 2073);
+    assert_eq!(env.len(), 2429);
     assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
