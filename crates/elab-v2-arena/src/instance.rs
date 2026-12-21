@@ -111,6 +111,13 @@ pub(super) struct Goal {
     locals: Vec<usize>,
 }
 impl Elab<'_, '_> {
+    // Tactic and operator lookup is immediate. Keep unrelated implicit
+    // arguments in the pending queue until ordinary elaboration resolves them.
+    pub(super) fn algebra_instance(&mut self, ty: E) -> Result<E> {
+        let goal = Search { ctx: self.ctx, locals: &self.locals };
+        goal.search(self.module, self.a, ty, &mut vec![], &mut HashSet::new(), &mut false)
+    }
+
     pub fn defer(&mut self, ty: E) -> Result<E> {
         let hole = self.a.fresh(self.ctx, ty)?;
         self.pending.push(Goal {
@@ -132,7 +139,8 @@ impl Elab<'_, '_> {
         for goal in self.pending.drain(..) {
             let mut failed: HashSet<Vec<u64>> = HashSet::new();
             let mut hit_cycle = false;
-            let value = goal.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
+            let search = Search { ctx: &goal.ctx, locals: &goal.locals };
+            let value = search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
             self.a.attempt(self.module, goal.hole, value, false)?;
         }
         // Type holes can be solved after leaving the binder that created
@@ -146,7 +154,11 @@ impl Elab<'_, '_> {
         Ok(())
     }
 }
-impl Goal {
+struct Search<'a> {
+    ctx: &'a [(Option<SymId>, E)],
+    locals: &'a [usize],
+}
+impl Search<'_> {
     fn search(
         &self,
         module: &Module,
@@ -215,7 +227,7 @@ impl Goal {
                     let Pi(dom, cod) = a.get(t) else {
                         return Err("instance arity".into());
                     };
-                    let arg = a.fresh(&self.ctx, dom)?;
+                    let arg = a.fresh(self.ctx, dom)?;
                     if *mode == Mode::Inst {
                         subgoals.push((arg, dom))
                     }

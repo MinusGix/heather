@@ -1139,3 +1139,44 @@ fn rw_expansion_limit_and_id_carrier() {
 
 #[path = "tactics/rat.rs"]
 mod rat;
+
+#[test]
+fn generic_semiring_on_nat() {
+    let mut env = arithmetic();
+    let l = semiring(&mut env);
+    let laws = AlgebraLemmas {
+        add: c(l.add),
+        zero: z(),
+        add_assoc: l.add_assoc,
+        add_comm: l.add_comm,
+        add_zero: l.add_zero,
+        group: None,
+        product: Some(ProductLemmas {
+            mul: c(l.mul),
+            one: s(z()),
+            mul_assoc: l.mul_assoc,
+            mul_comm: l.mul_comm,
+            mul_zero: l.mul_zero,
+            mul_one: l.zero_add,
+            left_distrib: l.left_distrib,
+            mul_neg: None,
+        }),
+    };
+    let ctx = [n(), n()];
+    let simp = Simp::in_context(&env, 0, &ctx);
+    let sum = eq(add(v(0), add(z(), v(1))), add(v(1), v(0)));
+    simp.abel(&sum, &laws).unwrap();
+    let goal = eq(
+        mul(add(v(0), s(z())), v(1)),
+        add(v(1), mul(v(1), v(0))),
+    );
+    assert_eq!(simp.abel(&goal, &laws), Err(Error::Mismatch));
+    simp.ring(&goal, &laws).unwrap();
+    let mut huge = v(0);
+    for _ in 0..6 {
+        huge = mul(huge, add(v(0), v(1)));
+    }
+    assert_eq!(simp.ring(&eq(huge, v(0)), &laws), Err(Error::Fuel));
+    let bad = AlgebraLemmas { add_comm: refl(n(), z()), ..laws };
+    assert!(simp.abel(&sum, &bad).is_err());
+}

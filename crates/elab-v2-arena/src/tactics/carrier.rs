@@ -45,8 +45,20 @@ impl Elab<'_, '_> {
             return Ok(Some(heather_k1_tactics::cong(Nat.expr(), carrier.clone(), f.clone(),
                 a.clone(), b.clone(), path)?))
         }
-        if self.rat_goal(&goal) && name != "ring" {
-            return self.tactic("ring", expected, args, d).map(Some)
+        if self.rat_goal(&goal) {
+            // Keep the cross-multiplication path for two explicit
+            // fractions, including modules with no symbolic Rat laws.
+            let explicit = self.module.lookup("MkRat").is_some_and(|mk|
+                goal.spine().1.iter().all(|x| constant(x) == Some(mk)));
+            if !explicit {
+                let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
+                let simp = Simp::in_context(&self.state().env, levels, &ctx);
+                return simp.rat_algebra(&goal, name != "abel", |n| self.module.lookup(n))
+                    .map(Some).map_err(|e| err(format!("{name} failed on rSame: {e:?}")));
+            }
+            if !matches!(name, "ring" | "abel") {
+                return self.tactic("ring", expected, args, d).map(Some);
+            }
         }
         if let Some(le) = self.module.lookup("iLe") && constant(&goal) == Some(le)
             && let Some(int) = self.module.lookup("Int") {

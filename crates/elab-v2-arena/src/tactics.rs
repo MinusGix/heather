@@ -5,7 +5,9 @@ use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::OmegaError;
+mod algebra;
 mod carrier;
+mod linear;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -20,7 +22,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "grind" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
@@ -495,8 +497,20 @@ impl Elab<'_, '_> {
         if !surface_calc && let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
-        if matches!(name, "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
+        if name == "abel" && !args.is_empty() {
+            return Err(err("abel takes no arguments").at(args[0].span));
+        }
+        if name == "linarith" && args.is_empty() && let Some(proof) = self.generic_linarith(expected)? {
+            return Ok(proof);
+        }
+        // Preserve the existing constructor and setoid views before
+        // attempting normalization with an identity-based dictionary.
+        if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
             && let Some(proof) = self.carrier_proof(name, expected, args, d)? {
+            return Ok(proof);
+        }
+        if args.is_empty() && matches!(name, "abel" | "ring")
+            && let Some(proof) = self.generic_algebra(name, expected)? {
             return Ok(proof);
         }
         if name == "grind" {
@@ -543,7 +557,7 @@ impl Elab<'_, '_> {
             }
             "ext_pi"|"omega"|"ring" if !args.is_empty() =>
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
-            "ext_pi"|"ext_sigma"|"omega"|"ring"|"rw"|"rw_then"|"rewrite"|
+            "ext_pi"|"ext_sigma"|"omega"|"ring"|"abel"|"rw"|"rw_then"|"rewrite"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
@@ -582,7 +596,7 @@ impl Elab<'_, '_> {
                 types.push(ty);
             }
             proofs
-        } else if name=="ring" {
+        } else if matches!(name, "ring" | "abel") {
             let order = self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?;
             if let Some(laws) = order.ring.get() { laws.clone() } else {
                 let laws = ring_laws(order.ops)?;
@@ -655,6 +669,21 @@ impl Elab<'_, '_> {
                 steps = &args[1..];
                 simp.congr_args(&goal,paths)
             }
+            "abel" => {
+                let [add, _, add_zero, _, _, add_assoc, add_comm, ..] = proofs.as_slice() else {
+                    unreachable!()
+                };
+                let laws = heather_k1_tactics::AlgebraLemmas {
+                    add: add.clone(),
+                    zero: Zero.expr(),
+                    add_assoc: add_assoc.clone(),
+                    add_comm: add_comm.clone(),
+                    add_zero: add_zero.clone(),
+                    group: None,
+                    product: None,
+                };
+                simp.abel(&goal, &laws).map_err(ProofError::from)
+            }
             "nat_ring"|"ring" => {
                 let [add,mul,add_zero,zero_add,add_succ,add_assoc,add_comm,
                     mul_zero,mul_succ,mul_assoc,mul_comm,left_distrib] = proofs.as_slice() else {
@@ -719,7 +748,7 @@ impl Elab<'_, '_> {
         };
         result.map_err(|e| {
             let mut error = self.tactic_error(name,steps,&proofs,&goal,e);
-            if matches!(name,"simp"|"expose"|"nat_ring"|"ring") && let Id(_,x,y) = &*goal {
+            if matches!(name,"simp"|"expose"|"nat_ring"|"ring"|"abel") && let Id(_,x,y) = &*goal {
                 let (a,b) = simp.residual().map_or((x,y),|(a,b)|(a,b));
                 error.message.push_str(&format!(" ({} == {})",self.tactic_term(a),self.tactic_term(b)));
             }

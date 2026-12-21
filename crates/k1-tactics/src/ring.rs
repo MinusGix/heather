@@ -350,3 +350,58 @@ impl Simp<'_> {
         Ok(a.then(b.reverse()?)?.proof)
     }
 }
+
+// Generic semiring and ring normalization shares the sorted signed-sum
+// representation and equality-path operations of the additive solver.
+use super::abel::{Normalizer, apply, parts};
+
+impl Simp<'_> {
+    /// Prove an identity using the supplied commutative semiring or ring.
+    /// Coefficients are repeated summands, with a limit of 48 expanded factors.
+    pub fn ring(&self, goal: &Expr, laws: &AlgebraLemmas) -> Result<Expr> {
+        let product = laws.product.as_ref().ok_or(Error::Expected("multiplication laws"))?;
+        self.algebra(goal, laws, Some(product))
+    }
+}
+
+impl Normalizer<'_> {
+    pub(super) fn product_path(&mut self, p: &ProductLemmas, x: &Expr, y: &Expr) -> Result<Exact> {
+        self.fuel.tick()?;
+        let l = self.laws;
+        let lhs = apply(&p.mul, x, y);
+        if y == &l.zero || y == &p.one {
+            let (rhs, law) = if y == &l.zero {
+                (&l.zero, &p.mul_zero)
+            } else {
+                (x, &p.mul_one)
+            };
+            return Ok(Exact { lhs, rhs: rhs.clone(), proof: law.app(x.clone()) });
+        }
+        if let Some((a, b)) = parts(&l.add, y) {
+            let u = self.product_path(p, x, a)?;
+            let v = self.product_path(p, x, b)?;
+            let step = Exact {
+                lhs,
+                rhs: apply(&l.add, &u.lhs, &v.lhs),
+                proof: p.left_distrib.apps([x.clone(), a.clone(), b.clone()]),
+            };
+            let end = self.sum(&u.rhs, &v.rhs)?;
+            let mid = self.binary(&l.add, u, v)?;
+            return self.chain(self.chain(step, mid)?, end);
+        }
+        if let Some(g) = &l.group && let Some(a) = l.negative(y) {
+            let mul_neg = p.mul_neg.as_ref().ok_or(Error::Expected("mul_neg"))?;
+            let u = self.product_path(p, x, a)?;
+            let step = Exact {
+                lhs, rhs: g.neg.app(u.lhs.clone()), proof: apply(mul_neg, x, a),
+            };
+            let end = self.negate_path(u, g)?;
+            return self.chain(step, end);
+        }
+        if x == &l.zero || x == &p.one || parts(&l.add, x).is_some() || l.negative(x).is_some() {
+            let end = self.product_path(p, y, x)?;
+            return self.chain(self.swap(&p.mul, &p.mul_comm, x, y), end);
+        }
+        self.merge(Some(p), x, y)
+    }
+}

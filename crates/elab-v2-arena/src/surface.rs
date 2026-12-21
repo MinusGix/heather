@@ -8,6 +8,22 @@ impl Module {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
 
+    // Native equality dictionaries take just a carrier. Keep the existing
+    // relation-indexed classes for calls with explicit operations and relation.
+    fn call_head(&self, name: &str, types: usize, args: usize) -> Option<u32> {
+        let ordinary = self.lookup(name);
+        if types == 1 && args == 0
+            && matches!(name, "AddSemigroup" | "AddMonoid" | "AddCommMonoid" | "AddGroup"
+                | "AddCommGroup" | "Semiring" | "CommSemiring" | "Ring" | "CommRing"
+                | "OrderedAddCommGroup" | "OrderedCommRing")
+            && ordinary.is_none_or(|id| self.families.get(&id).is_some_and(|f| f.params.len() > 1))
+            && let Some(id) = self.lookup(&format!("Algebra::{name}"))
+        {
+            return Some(id);
+        }
+        ordinary
+    }
+
     pub fn lookup(&self, name: &str) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(parent) = scope.strip_suffix("::") {
@@ -143,7 +159,7 @@ impl Elab<'_, '_> {
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(header, args, types, d);
-                } else if let Some(mut id) = self.module.lookup(&name).or_else(|| {
+                } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| {
                     let [owner, ctor] = p.as_slice() else { return None };
                     let id = self.module.lookup(self.ast[owner.kind])?;
                     self.module.families.get(&id)?.named_constructor(self.ast[ctor.kind])

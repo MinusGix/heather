@@ -10,6 +10,8 @@
 //! combines weighted Nat bounds using [NatOrder].
 //! [Simp::chain_eq] composes calculations, [Simp::congr_args] changes arguments,
 //! and [Simp::nat_ring] proves small polynomial identities using [NatLemmas].
+//! [Simp::abel] and [Simp::ring] prove identities over an arbitrary carrier
+//! using [AlgebraLemmas]. [Simp::linarith] combines local bounds using [OrderLemmas].
 //! [Simp::rw] selects occurrences across both endpoints. [Simp::rw_then]
 //! transports a continuation through rewrites of a goal. [Simp::unfold_eq]
 //! expands named heads. [Simp::ext_sigma] and [Simp::ext_pi] prove pair
@@ -18,6 +20,8 @@
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
 use std::collections::HashMap;
 
+mod abel;
+pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas};
 mod calc;
 mod expose;
 mod order;
@@ -28,7 +32,7 @@ mod rat;
 pub use rat::RatIds;
 mod rw;
 pub use calc::{CalcRel, CalcStep};
-pub use order::NatOrder;
+pub use order::{NatOrder, OrderLemmas};
 pub use producers::ProofError;
 pub use ring::NatLemmas;
 pub use rw::RwStep;
