@@ -1,6 +1,6 @@
 # Data structures in K1
 
-Check the data entry with `heather check --root lib --deny-axioms lib/std/data/entry.hthr`.
+Check the data entry with `heather check --root lib --deny-axioms lib/std/data.hthr`.
 The 20 data files contribute 1,524 declarations, including 952 theorems.
 `std::data::list_core` defines the shared list type. Data operations use
 core's `Bool`, `Option` and `Pair` and numeric comparisons from `std::num::nat`.

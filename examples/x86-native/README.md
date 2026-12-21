@@ -1,5 +1,8 @@
 # A Heather function in a native executable
 
+> **Previous toolchain.** This directory needs the tag `legacy-final-2026-12`. It does not
+> check or build with the current `heather`. See [examples](../README.md).
+
 From the repository root on x86_64 Linux with a C compiler/linker:
 
 ```sh

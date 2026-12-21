@@ -1,5 +1,9 @@
 # Proofs and goals
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 Proofs are ordinary expressions checked against proposition types. A theorem
 body has the theorem statement as its expected type, so checking-only forms
 such as `refl`, holes, anonymous constructors, and some tactics work there.

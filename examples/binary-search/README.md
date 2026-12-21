@@ -1,5 +1,8 @@
 # A proved binary search
 
+> **Previous toolchain.** This example needs the tag `legacy-final-2026-12`. It does not
+> check or build with the current `heather`. See [examples](../README.md).
+
 `search.hthr` is a binary search written in Heather, compiled to x86-64, and
 proved to find where a byte belongs in a sorted span. It also proves that the
 textbook midpoint `(lo + hi) / 2` is wrong for 64-bit words. `main.c` wraps the

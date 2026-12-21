@@ -12,30 +12,25 @@ fn add(m: Nat, n: Nat) -> Nat {
     }
 }
 
-theorem add_zero(n: Nat): add(n, 0) = n {
+theorem add_zero(n: Nat): add(n, 0) == n {
     match n {
-        Zero => refl,
-        Succ(k) => cong_succ(add_zero(k)),
+        Zero => Refl(),
+        Succ(k) => {
+            have step: Succ(add(k, 0)) == Succ(k) = by rw(add_zero(k));
+            step
+        },
     }
 }
 ```
 
 The trusted kernel checks the elaborated result. Surface conveniences and
 tactics may construct proof terms, but none of them add a trusted proof rule.
-Compilation follows the same principle: executable code is accompanied by a
-certificate relating it to its specification.
-
-This book is the user-facing guide to the implemented language. The parser and
-surface AST in `crates/syntax`, together with elaborator tests, are its source
-of truth. Files under `docs/` record design decisions and implementation
-history; they are useful deeper reading, but many are not tutorials.
 
 ## How to read this book
 
-Read [Getting started](getting-started.md), then the language chapters in
-order if Heather is new to you. For a quick lookup, use the
-[tactic reference](proofs/tactics.md) or [syntax index](reference/syntax-index.md).
-
-Some features require a standard-library import. The reference calls this out
-where it matters. Most words that look like keywords are contextual: they are
-recognized only in the grammatical position where the form makes sense.
+[Getting started](getting-started.md) describes the current checker, and a
+test runs its commands. The other chapters were written for the toolchain
+before the K1 cutover and have not been revised. Each one says so at the
+top. They explain ideas that still apply, but expect their examples to need
+changes. The [syntax reference](../../crates/syntax-v2/README.md#grammar)
+lists what the current parser accepts.

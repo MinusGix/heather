@@ -1,5 +1,9 @@
 # Case analysis and calculation
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 ## `match` as elimination and induction
 
 `match` eliminates an inductive value. For recursive types, a recursive

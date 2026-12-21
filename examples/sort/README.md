@@ -1,5 +1,8 @@
 # A proved in-place sort
 
+> **Previous toolchain.** This example needs the tag `legacy-final-2026-12`. It does not
+> check or build with the current `heather`. See [examples](../README.md).
+
 `sort.hthr` is an insertion sort written in Heather, compiled to x86-64, and
 proved to sort the bytes of a span in place. The proof ends in one line: the
 compiled sort computes the library's `List::insertion_sort`, which is already

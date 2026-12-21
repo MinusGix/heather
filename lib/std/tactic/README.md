@@ -12,7 +12,7 @@ The Boolean path enumerates valuations, returns a falsifying witness on
 failure, and proves the equation for the supplied atom environment on success.
 
 Check this entrypoint from the repository root with
-`heather check --root lib --deny-axioms lib/std/tactic/entry.hthr`.
+`heather check --root lib --deny-axioms lib/std/tactic.hthr`.
 The import of `std::data::support` supplies core Boolean, option and pair
 types, numeric comparisons and the canonical data list.
 
@@ -42,7 +42,7 @@ It does not establish equivalence to the legacy host or tactic syntax.
 | **Ports** | **2,073** | **2,107** | **348** | **90** | **254/254** | **100%** |
 
 The project also includes `support.hthr` (150 lines, 41 declarations, 15
-theorems), `requests.hthr` (63, 12, 0) and `entry.hthr` (162, 28, 11).
+theorems), `requests.hthr` (63, 12, 0) and the entry module, now `lib/std/tactic.hthr`, (162, 28, 11).
 Together the 13 local files have 2,482 lines, 429 declarations and 116
 theorems, excluding shared imports. The tests reject axioms at source, export and replay
 and scan for proof placeholders.

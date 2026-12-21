@@ -1,5 +1,9 @@
 # Tactic reference
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 Heather does not have a separate tactic language. The forms below are proof
 expressions recognized in checking position; their result is an ordinary term
 checked by the kernel. Names are contextual and normally yield to a local or

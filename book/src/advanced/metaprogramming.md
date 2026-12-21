@@ -1,5 +1,9 @@
 # Metaprogramming and representations
 
+> **Previous toolchain.** This page describes Heather before the K1 cutover
+> (tag `legacy-final-2026-12`). Many forms, tactics and commands here do not
+> work in the current checker. [Getting started](../getting-started.md) is current.
+
 These features are implemented but specialized. Read the design documents
 linked from the source when extending them; this chapter records their public
 surface so they are not mistaken for missing syntax.

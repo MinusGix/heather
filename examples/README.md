@@ -1,0 +1,42 @@
+# Examples
+
+## Working with the current checker
+
+[`first-steps`](first-steps) checks with the `heather` in this repository, and
+`scripts/test` keeps it that way. [Getting started](../book/src/getting-started.md)
+walks through it. Run from the repository root:
+
+```sh
+target/release/heather check --root lib --cache target/k1-cache examples/first-steps/sums.hthr
+```
+
+| File | Shows |
+|---|---|
+| [`add.hthr`](first-steps/add.hthr) | Functions, proof by computation, proof by induction |
+| [`omega_broken.hthr`](first-steps/omega_broken.hthr) | A false claim, refused with a counterexample |
+| [`omega_fixed.hthr`](first-steps/omega_fixed.hthr) | The same claim with the missing hypothesis |
+| [`hole.hthr`](first-steps/hole.hthr) | An unfinished proof, refused with its goal |
+| [`sums.hthr`](first-steps/sums.hthr) | 0 + 1 + … + n, with `ring` and rewriting |
+| [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
+
+[`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
+[propositions world](../web/worlds/propositions.hthr) also check.
+
+## Needing the previous toolchain
+
+These need the tag `legacy-final-2026-12`. None of them checks or builds with
+the current `heather`. They are kept as the record of what compiled code
+looked like, until native compilation is designed for K1.
+
+| Directory | Files | Depends on |
+|---|---:|---|
+| [`x86-native`](x86-native) | 40 | `runtime fn` and `compile-x86` |
+| [`owned-native`](owned-native) | 32 | `owned fn` and `compile-owned`, or proofs about their output. Some use `bv_decide` and `bv_omega` |
+| [`utf8`](utf8) | 2 | `runtime fn`, `bv_decide`, `bv_omega` |
+| [`sort`](sort) | 1 | `runtime fn`, `bv_omega` |
+| [`binary-search`](binary-search) | 1 | `runtime fn`, `bv_omega` |
+| [`function-ir`](function-ir) | 1 | The old `function_ir` library |
+| [`readme`](readme) | 3 | `lines` and `words`: `runtime fn`, `bv_omega`. `sums` is ported as [`first-steps/sums.hthr`](first-steps/sums.hthr) |
+
+Four of the five [web worlds](../web/worlds) use the old proof syntax, and the
+page itself needs the removed `crates/web`.
