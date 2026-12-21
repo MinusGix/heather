@@ -1,19 +1,18 @@
 # K0 and checked arenas on K1
 
-Wave 4 maps **577/761 declarations (75.8%)**, including **245 theorems**,
-in 21 legacy files at `16f389999`. The eight complete files contribute 305
-declarations and the thirteen partial files contribute 272. The project
-exports **1,957 globals** in 25 modules. That adds 45 mappings and 121
-globals to the previous 532 and 1,836. Other files in `lib/c0` fall outside
-this denominator.
+Wave 5 maps **608/761 declarations (79.9%)**, including **271 theorems**,
+in 21 legacy files at `539031288`. The nine complete files contribute 357
+declarations and the twelve partial files contribute 251. The project
+exports **2,073 globals** in 25 modules. This adds 31 mappings and 116
+globals since Wave 4. Other files in `lib/c0` fall outside this denominator.
 
 `tests/full_c0.rs` checks owner, name and kind, in legacy order for partial
 files. Records become structs and the existential `K0Reduces` becomes a
-dependent struct. Each target is consumed once. The 507 remaining helper
+dependent struct. Each target is consumed once. The 558 remaining helper
 and client items earn no coverage. The theorem column counts only legacy
 counterparts. The symbolic programs below have no machine execution guarantee.
 
-| Legacy file | Wave 4 | Theorems | Legacy lines |
+| Legacy file | Wave 5 | Theorems | Legacy lines |
 |---|---:|---:|---:|
 | k0_spec | 158/158 | 47 | 2356 |
 | k0_batch | 34/34 | 27 | 803 |
@@ -23,19 +22,19 @@ counterparts. The symbolic programs below have no machine execution guarantee.
 | k0_scope | 15/15 | 12 | 250 |
 | k0_primitive_levels | 9/9 | 8 | 139 |
 | k0_transport | 1/6 | 1 | 79 |
-| k0_weaken | 14/33 | 9 | 997 |
-| k0_substitution | 12/39 | 5 | 1116 |
-| k0_subst_cong | 12/26 | 7 | 379 |
+| k0_weaken | 15/33 | 10 | 997 |
+| k0_substitution | 15/39 | 8 | 1116 |
+| k0_subst_cong | 13/26 | 8 | 379 |
 | k0_inversion | 17/17 | 13 | 402 |
-| k0_fund_main | 1/25 | 1 | 442 |
-| k0_uniqueness | 7/42 | 6 | 1234 |
-| k0_5_arena | 21/29 | 1 | 307 |
-| k0_5_dag | 38/42 | 13 | 679 |
-| k0_5_whnf | 75/77 | 17 | 1022 |
-| k0_5_check | 50/52 | 7 | 1248 |
+| k0_fund_main | 3/25 | 3 | 442 |
+| k0_uniqueness | 20/42 | 15 | 1234 |
+| k0_5_arena | 26/29 | 6 | 307 |
+| k0_5_dag | 39/42 | 14 | 679 |
+| k0_5_whnf | 76/77 | 18 | 1022 |
+| k0_5_check | 52/52 | 9 | 1248 |
 | k0_5_conv_sound | 1/22 | 1 | 671 |
-| k0_5_elf | 35/42 | 8 | 658 |
-| k0_5_check_sound | 5/21 | 0 | 576 |
+| k0_5_elf | 36/42 | 9 | 658 |
+| k0_5_check_sound | 6/21 | 0 | 576 |
 
 ## Reading the port
 
@@ -103,7 +102,16 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   is written `d+0`. This credits one existing helper, once, for the
   corresponding source theorem. The new delta rule uses a closed body.
   The uniqueness fragment covers optional conversions, strict equality
-  and squash formation.
+  and squash formation. Raw inversion strips conversion steps and preserves
+  the final typing rule with its depth bound. Validity and uniqueness
+  predicates have definitions, but the general proofs remain open.
+* Weakening and substitution cover pair and unit typing. Substitution also
+  transports type equality and pads the step budget. The congruence proof
+  moves a suffix. In `k0_fund_main`, context formation uses regularity and
+  shares the induction from `k0_subst_cong`. The unindexed wrapper has a
+  `fund_` prefix to disambiguate the two legacy declarations.
+* `benchDecode` supplies a parent dictionary to `@MkCheckedDecode` and
+  calls the inherited `read` method through the generated projection.
 
 ### Executable boundary
 
@@ -133,12 +141,15 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   The arena frame body measures 3,938 bytes and the WHNF body measures
   23,648. The six checker functions total 64,740 bytes with their frame
   overhead. Closed upper bounds use equalities with explicit slack.
-  These proofs concern source instruction sizes. Relating the totals to
-  compiled programs and verifying their fills remain open.
+  The lowering proofs preserve the absence of reserved fills and track
+  byte counts through both command trees. The SysV wrapper adds 82 bytes
+  and each of the six checker functions adds 27 bytes of frame overhead.
+  The resulting bounds apply to symbolic instructions.
 * The arena, WHNF and six checker functions lower conditionals and loops
   to fresh labels. Straight-line commands and SysV entry and exit sequences
   remain symbolic. `check_r0` through `check_r4` expose the five intermediate
-  checker prefixes. There is no callee correctness claim.
+  checker prefixes. `ProgAfterCheck` records the compiled prefix and excludes
+  shadowing labels in the suffix. There is no callee correctness claim.
 * The ELF port encodes the 232-byte header and BSS descriptor using naturals
   for bytes. Direct byte arguments are intended to be in 0–255.
   Header length and recovery of arbitrary appended code are proved.
@@ -149,7 +160,8 @@ definitions. The exact cross-file map lives in `tests/full_c0.rs`.
   at file sizes 232, 255, 256, 65535, 65536 and 1048575, supplying the size
   bytes directly. The symbolic startup program reads input, selects a
   format, invokes the checking or WHNF path and writes a result. Its instruction
-  widths sum to 2,223 bytes. Linking the full image, bounding its size and
+  widths sum to 2,223 bytes. The fixed budget fits in 2^19 bytes by an
+  equality in eight-byte units. Linking the full image, bounding its size and
   proving the exit contract remain open.
 * `benchWeaken` looks up a shifted type after insertion below one binder.
   `benchInversion` substitutes a Pi into a variable and runs the head
@@ -171,7 +183,7 @@ Run from the repository root.
 
 ```sh
 cargo test -p heather-k1-corpus --test full_c0 --test full_tactic_engines -- --test-threads=4
-cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
+cargo clippy --no-deps --all-targets -p heather-k1-corpus -p heather-k1-bench -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_c0 full_c0_bench -- --ignored --exact --nocapture
 ```
 
@@ -227,24 +239,23 @@ verified all 25 opaque edits. Timed samples change only `k0_lift_subst`.
 
 ## Missing declaration lines
 
-Each number starts one of the 184 unmapped declarations in `lib/c0`
-at `16f389999`.
+Each number starts one of the 153 unmapped declarations in `lib/c0`
+at `539031288`.
 
 | File | Lines |
 |---|---|
 | k0_transport | 13, 19, 25, 35, 66 |
-| k0_weaken | 166, 203, 239, 287, 329, 414, 447, 515, 645, 675, 721, 768, 817, 910, 925, 947, 960, 982, 991 |
-| k0_substitution | 126, 155, 198, 235, 272, 308, 356, 398, 461, 483, 516, 584, 714, 744, 790, 837, 886, 979, 994, 1014, 1021, 1042, 1064, 1072, 1083, 1093, 1105 |
-| k0_subst_cong | 53, 88, 105, 127, 149, 164, 202, 208, 221, 229, 263, 277, 339, 354 |
-| k0_fund_main | 42, 59, 68, 77, 101, 117, 133, 191, 208, 215, 245, 251, 266, 271, 283, 294, 311, 329, 347, 363, 385, 398, 416, 435 |
-| k0_uniqueness | 91, 254, 259, 283, 315, 335, 364, 396, 425, 447, 456, 460, 495, 530, 593, 658, 677, 686, 691, 753, 822, 919, 1027, 1047, 1056, 1062, 1150, 1155, 1161, 1170, 1182, 1194, 1204, 1214, 1226 |
-| k0_5_arena | 242, 246, 251, 256, 265, 269, 275, 291 |
-| k0_5_dag | 107, 279, 348, 504 |
-| k0_5_whnf | 999, 1008 |
-| k0_5_check | 1196, 1211 |
+| k0_weaken | 203, 239, 287, 329, 414, 447, 515, 645, 675, 721, 768, 817, 910, 925, 947, 960, 982, 991 |
+| k0_substitution | 126, 155, 198, 272, 308, 356, 398, 483, 516, 584, 714, 744, 790, 837, 886, 979, 994, 1021, 1042, 1064, 1072, 1083, 1093, 1105 |
+| k0_subst_cong | 53, 105, 127, 149, 164, 202, 208, 221, 229, 263, 277, 339, 354 |
+| k0_fund_main | 42, 59, 68, 77, 101, 117, 133, 191, 208, 215, 245, 271, 283, 294, 311, 329, 347, 363, 385, 398, 416, 435 |
+| k0_uniqueness | 460, 495, 530, 593, 658, 677, 691, 753, 822, 919, 1027, 1047, 1062, 1150, 1155, 1161, 1170, 1182, 1194, 1204, 1214, 1226 |
+| k0_5_arena | 242, 246, 291 |
+| k0_5_dag | 279, 348, 504 |
+| k0_5_whnf | 1008 |
 | k0_5_conv_sound | 45, 88, 132, 140, 141, 142, 143, 144, 145, 146, 148, 159, 235, 281, 326, 380, 429, 479, 523, 569, 617 |
-| k0_5_elf | 439, 450, 462, 486, 517, 598, 654 |
-| k0_5_check_sound | 46, 60, 69, 120, 167, 210, 259, 313, 323, 346, 370, 397, 432, 464, 495, 537 |
+| k0_5_elf | 439, 450, 462, 486, 598, 654 |
+| k0_5_check_sound | 60, 69, 120, 167, 210, 259, 313, 323, 346, 370, 397, 432, 464, 495, 537 |
 
 ## Remaining source files
 
@@ -269,14 +280,13 @@ variable conversion, weakening and substitution at L72–76.
 | `c0_high_state` | 43 | `bv64_toNat_ofNat` from `c0_high_hoare` (L48) |
 | `c0_ir` | 145 | `near_rel_forward` from `c0_call` (L46) |
 | `c0_mem` | 42 | `site_runs_c0_stmt` from `c0_asm` (L48) |
-| `k0_5_arena` | 242, 246, 251, 256, 265–307 | Byte generation, fills, compiled lengths and the SysV return contract. |
+| `k0_5_arena` | 242, 246, 291 | Byte generation and the SysV return contract. |
 | `k0_5_arena_sound` | 42, 202 | Word equality and the HStep proof for the binder computation need bit vectors and the machine state. |
-| `k0_5_check` | 1196, 1211 | Preservation of fills and the compiled size equation. |
-| `k0_5_check_env_sound` | 6087 | `ProgAfterCheck` from `k0_5_check_sound` (L46) |
+| `k0_5_check_env_sound` | 6087 | Deriving the callee contract requires the checker locations and machine semantics. |
 | `k0_5_check_helpers_sound` | 398–408 | The error postcondition requires HRunCtx and HStepWrap. |
 | `k0_5_check_hi_a_sound` | 292 | `InferPost` from `k0_5_check_helpers_sound` (L379) |
 | `k0_5_check_hi_sound` | 104 | `conv_out_of_lctx_push_pop` from `k0_5_check_hi_a_sound` (L929) |
-| `k0_5_check_sound` | 46, 60–576 | Program locations, HStep contracts and dispatch proofs. |
+| `k0_5_check_sound` | 60–576 | Program locations, HStep contracts and dispatch proofs. |
 | `k0_5_conv` | 241, 595 | The full same-leaf and type equality bodies are needed beyond the imported call builders. |
 | `k0_5_conv_eq_tm_sound` | 389 | `cc_alloc_node_seq` from `k0_5_conv_helpers_sound` (L4512) |
 | `k0_5_conv_helpers_sound` | 131 | `k0_elim_scrut_word` from `k0_5_conv_spec` (L253) |
@@ -286,8 +296,8 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_5_conv_spec` | 43, 2875 | HStep weakening and the machine error path require site and stack semantics. |
 | `k0_5_core` | 1434 | `hcmd_len_if_le` from `c0_high_state` (L1117) |
 | `k0_5_core_sound` | 1617 | The label dispatch requires CoreSpecLoadArena and the other machine contracts. |
-| `k0_5_dag` | 107, 279, 348, 504 | General near jumps, call memory, the loop invariant and execution. |
-| `k0_5_elf` | 439, 450, 462, 486, 517, 598, 654 | Link the image and prove fills, size bounds and the exit contract. |
+| `k0_5_dag` | 279, 348, 504 | Call memory, the loop invariant and execution. |
+| `k0_5_elf` | 439, 450, 462, 486, 598, 654 | Link the image and prove fills, size bounds and the exit contract. |
 | `k0_5_elf_sound` | 639 | `SpanDisjoint` from `c0_high_hoare` (L1303) |
 | `k0_5_parse` | 74 | `HExpr` from `c0_high` (L483) |
 | `k0_5_parse_helpers_sound` | 405 | `k0_add10` from `k0_5_sound` (L41) |
@@ -296,7 +306,7 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_5_start_elf_stages` | 796 | `FlatHeap` from `c0_high_hoare` (L1329) |
 | `k0_5_start_helpers` | 831 | `WordBufAddr` from `c0_high_state` (L857) |
 | `k0_5_start_sound` | 515 | `bv64_ofNat_ne0_of_pos` from `c0_high_state` (L39) |
-| `k0_5_whnf` | 999, 1008 | Compiled program bound and SysV return. |
+| `k0_5_whnf` | 1008 | SysV return. |
 | `k0_alg` | 3673 | `k0_soundness_meta_of_env_wf` from `k0_red_sound` (L1199) |
 | `k0_domain_eval` | 59 | `de_triple_of_eq_l` from `k0_domain_eval_de` (L105) |
 | `k0_domain_eval_base` | 290 | `pD` from `k0_domain_proj` (L132) |
@@ -320,9 +330,9 @@ variable conversion, weakening and substitution at L72–76.
 | `k0_red_sound` | 224 | `k0_validity_of_env_wf` from `k0_uniqueness` (L677) |
 | `k0_regularity` | 1324 | `K0EmptyBound` from `k0_sort_valid` (L1080) |
 | `k0_sort_valid` | 1061–1078 | The level bound for both typing endpoints must supply the sort validity proof. |
-| `k0_subst_cong` | 53–74, 88–192, 202–216, 221–258, 263–321, 339–379 | Substituting equal values hit elaboration depth at the application congruence premise. Suffix movement, pair extension and final congruence remain. |
+| `k0_subst_cong` | 53–74, 105–192, 202–216, 221–258, 263–321, 339–379 | Substituting equal values hit elaboration depth at the application congruence premise. Pair extension and final congruence remain. |
 | `k0_substitution` | 126–192, 198–1116 | Lookup under a binder, context and rule transport, induction at L1042 and context conversion. |
 | `k0_transport` | 49 | `k0_subst_def_eq_ty` from `k0_substitution` (L1072) |
-| `k0_uniqueness` | 91–1234 | Raw inversion, validity and uniqueness require regularity and injectivity. |
+| `k0_uniqueness` | 460–1234 | Validity and uniqueness require regularity and injectivity. |
 | `k0_w_step` | 431–432 | Two successive uses of `k0_weaken_has_type` from `k0_weaken` L982. |
-| `k0_weaken` | 166–391, 414–997 | Remaining typing and term equality rules, their assembly and induction at L960. |
+| `k0_weaken` | 203–391, 414–997 | Remaining typing and term equality rules, their assembly and induction at L960. |

@@ -52,3 +52,106 @@ theorem k0_id_up_subst(aT, lhs, rhs: K0Expr):
     k0_cong3(K0Id, k0_subst(k0_lift(aT, 1, 0), rhs), aT, k0_subst(k0_lift(lhs, 1, 0), rhs), lhs, k0_lift(rhs,0,0), rhs,
         k0_subst_lift_cancel(aT, rhs), k0_subst_lift_cancel(lhs, rhs), k0_lift_zero(rhs,0))
 }
+
+// Retain the last syntax-directed rule with all its premises at one
+// height. Conversion chains are collapsed into the separate comparison.
+// Unlike HasTypeStep this family cannot carry another HTConv.
+inductive RawRule(env: K0Env,k: Nat,ctx: K0Ctx,e: K0Expr,raw: K0Expr) {
+    RawBase(step: HasTypeBaseStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawPairUnit(step: HasTypePairUnitStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawSum(step: HasTypeSumStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawNatId(step: HasTypeNatIdStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawIrr(step: HasTypeIrrStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawTree(step: HasTypeTreeStep(env,K0Valid(k,env),ctx,e,raw)),
+}
+struct RawTyping(env: K0Env,ctx: K0Ctx,e: K0Expr,ty: K0Expr) {
+    raw: K0Expr,
+    height: Nat,
+    rule: RawRule(env,height,ctx,e,raw),
+    comparison: K0ConvOpt(env,ctx,raw,ty),
+}
+fn K0RawInv(env: K0Env,ctx: K0Ctx,e,ty: K0Expr) → Sort { RawTyping(env,ctx,e,ty) }
+
+theorem k0_raw_inv_cast(env: K0Env,ctx: K0Ctx,e,head,ty: K0Expr,
+    he:e == head,h:K0RawInv(env,ctx,head,ty)): K0RawInv(env,ctx,e,ty) {
+    J(|x: K0Expr,p:head == x| K0RawInv(env,ctx,x,ty),h,flip(he))
+}
+theorem k0_raw_inv_base(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeBaseStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawBase(step),conv)
+}
+theorem k0_raw_inv_pair_unit(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypePairUnitStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawPairUnit(step),conv)
+}
+theorem k0_raw_inv_sum(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeSumStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawSum(step),conv)
+}
+theorem k0_raw_inv_nat_id(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeNatIdStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawNatId(step),conv)
+}
+theorem k0_raw_inv_irr(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeIrrStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawIrr(step),conv)
+}
+theorem k0_raw_inv_tree(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeTreeStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawTree(step),conv)
+}
+theorem rawConversion(env: K0Env,ctx: K0Ctx,t,raw,ty: K0Expr,
+    h:K0DefEqTy(env,ctx,t,raw),conv:K0ConvOpt(env,ctx,raw,ty)): K0ConvOpt(env,ctx,t,ty) {
+    match conv {
+        Inl(eq) => Inr(J(|x: K0Expr,p:raw == x| K0DefEqTy(env,ctx,t,x),h,eq)),
+        Inr(g) => Inr(k0_def_eq_ty_trans(env,ctx,t,raw,ty,h,g)),
+    }
+}
+theorem k0_has_type_raw_inv_at(env: K0Env,ctx: K0Ctx,e,ty: K0Expr,n: Nat):
+    (raw: K0Expr) → K0Valid(n,env,ctx,JHasType(e,raw)) → K0ConvOpt(env,ctx,raw,ty) →
+    K0RawInv(env,ctx,e,ty) {
+    match n {
+        Zero => |raw: K0Expr,h: Empty,c: K0ConvOpt(env,ctx,raw,ty)|
+            ElimEmpty(|z: Empty| K0RawInv(env,ctx,e,ty),h),
+        Succ(k) with (ih) => |raw: K0Expr,step: HasTypeStep(env,K0Valid(k,env),ctx,e,raw),
+            c: K0ConvOpt(env,ctx,raw,ty)| match step {
+            HTBase(s) => k0_raw_inv_base(env,k,ctx,e,raw,ty,s,c),
+            HTPairUnit(s) => k0_raw_inv_pair_unit(env,k,ctx,e,raw,ty,s,c),
+            HTSumGroup(s) => k0_raw_inv_sum(env,k,ctx,e,raw,ty,s,c),
+            HTNatId(s) => k0_raw_inv_nat_id(env,k,ctx,e,raw,ty,s,c),
+            HTIrr(s) => k0_raw_inv_irr(env,k,ctx,e,raw,ty,s,c),
+            HTTree(s) => k0_raw_inv_tree(env,k,ctx,e,raw,ty,s,c),
+            HTConv(t,h,g) => ih(t,h,rawConversion(env,ctx,t,raw,ty,MkDerivation(k,g),c)),
+        },
+    }
+}
+theorem k0_has_type_raw_inv(env: K0Env,ctx: K0Ctx,e,ty: K0Expr,h:K0HasType(env,ctx,e,ty)):
+    K0RawInv(env,ctx,e,ty) {
+    let eq:ty == ty = Refl();
+    let c:Or::<ty == ty,K0DefEqTy(env,ctx,ty,ty)> = Inl(eq);
+    k0_has_type_raw_inv_at(env,ctx,e,ty,h.witness,ty,h.proof,c)
+}
+
+fn K0ValidityAt(env: K0Env,n: Nat) → Sort {
+    (ctx: K0Ctx) → (e: K0Expr) → (ty: K0Expr) →
+    K0Valid(n,env,ctx,JHasType(e,ty)) → K0IsType(env,ctx,ty)
+}
+fn K0UniqAt(env: K0Env,n: Nat) → Sort {
+    (ctx: K0Ctx) → (e: K0Expr) → (a: K0Expr) → (b: K0Expr) →
+    K0Valid(n,env,ctx,JHasType(e,a)) → K0HasType(env,ctx,e,b) → K0DefEqTy(env,ctx,a,b)
+}
+struct SmallTyping(env: K0Env,ctx: K0Ctx,e: K0Expr) {
+    level: Nat,
+    typing: K0HasType(env,ctx,e,K0Sort(level)),
+}
+fn K0SmallTyEquiv(env: K0Env,ctx: K0Ctx,a,b: K0Expr) → Sort {
+    And::<And::<SmallTyping(env,ctx,a) → SmallTyping(env,ctx,b),
+        SmallTyping(env,ctx,b) → SmallTyping(env,ctx,a)>,
+        (l: Nat) → K0HasType(env,ctx,a,K0Sort(l)) → K0DefEq(env,ctx,K0Sort(l),a,b)>
+}
