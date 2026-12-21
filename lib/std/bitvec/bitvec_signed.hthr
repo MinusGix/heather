@@ -170,3 +170,16 @@ namespace BitVec {
         }
     }
 }
+
+// Reversing the strict comparison gives a decision procedure for <=.
+theorem word_not_lt(a,b: Int,t: Bool): NatReflects::<iLt(b,a)>(t) -> NatReflects::<iLe(a,b)>(Bool_not(t)) {
+    match t {
+        True => |r: NatReflects::<iLt(b,a)>(True)| negative::<iLe(a,b)>(
+            |p: iLe(a,b)| not_lt_of_ge(a,b,p,r.yes(Refl()))),
+        False => |r: NatReflects::<iLt(b,a)>(False)| positive::<iLe(a,b)>(ile_of_not_lt(b,a,r.no(Refl()))),
+    }
+}
+namespace BitVec {
+    theorem reflects_signed_le({n: Nat},a,b: BitVec(n)): NatReflects::<signed_le(a,b)>(Bool_not(signed_lt_bit(b,a))) =
+        word_not_lt(toInt(a),toInt(b),signed_lt_bit(b,a),reflects_signed_lt(b,a));
+}

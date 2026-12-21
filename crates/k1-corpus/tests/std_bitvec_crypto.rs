@@ -125,15 +125,15 @@ fn run(package: &'static str, expected: Counts) {
 
 #[test]
 fn bitvec() {
-    run("bitvec", (23, 778, 485));
+    run("bitvec", (23, 936, 630));
 }
 
 #[test]
 fn crypto() {
-    run("crypto", (3, 172, 100));
+    run("crypto", (3, 202, 127));
 }
 
 #[test]
 fn text_utf8() {
-    run("text", (5, 255, 145));
+    run("text", (5, 346, 220));
 }

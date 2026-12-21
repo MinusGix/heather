@@ -176,3 +176,87 @@ theorem bit_length_in_zero(fuel: Nat): bit_length_in(fuel, 0) == 0 {
 theorem count_ones_in_zero(fuel: Nat): count_ones_in(fuel, 0) == 0 {
     match fuel { Zero => Refl(), Succ(k) with (ih) => ih }
 }
+
+// The first set bit is at the trailing count, unless the word is zero.
+theorem trailing_full(b: Bool, t, k: Nat):
+    trailing_step(b, t) == Succ(k) -> b == False {
+    match b { True => λ h => false_elim(succ_ne_zero(k, nflip(h))), False => λ h => Refl() }
+}
+theorem length_empty(t: Nat, b: Bool): length_step(b, t) == 0 -> t == 0 {
+    match t { Zero => λ h => Refl(), Succ(k) => λ h => false_elim(succ_ne_zero(Succ(k), h)) }
+}
+theorem digit_empty(b: Bool): of_bit(b) == 0 -> b == False {
+    match b { True => λ h => false_elim(succ_ne_zero(0, h)), False => λ h => Refl() }
+}
+theorem leading_full(n, len: Nat, bound: len <= n, h: sub(n, len) == n): len == 0 {
+    nchain(nflip(sub_sub_self(n, len, bound)), nchain(nunder(sub(n), h), sub_self(n)))
+}
+theorem ones_empty(a, b: Nat, h: a + b == 0): a == 0 { by omega }
+
+namespace BitVec {
+    theorem eq_zero_of_trailing_zeros(n: Nat, x: BitVec(n)):
+        trailing_zeros(x) == n -> x == zero(n := n) {
+        match x {
+            BNil => λ h => Refl(),
+            BCons(k, b, t) with (ih) => λ h => {
+                let p = trailing_full(b, trailing_zeros(t), k, h);
+                let q = nchain(nflip(map_eq(|v: Bool| trailing_step(v, trailing_zeros(t)), b, False, p)), h);
+                cong_args(BCons(k), p, ih(succ_inj(trailing_zeros(t), k, q)))
+            },
+        }
+    }
+    theorem eq_zero_of_bit_length(n: Nat, x: BitVec(n)):
+        bit_length(x) == 0 -> x == zero(n := n) {
+        match x {
+            BNil => λ h => Refl(),
+            BCons(k, b, t) with (ih) => λ h => {
+                let p = length_empty(bit_length(t), b, h);
+                cong_args(BCons(k), digit_empty(b, nchain(nflip(bit_length_low(k, t, b, p)), h)), ih(p))
+            },
+        }
+    }
+    theorem eq_zero_of_leading_zeros({n: Nat}, x: BitVec(n), h: leading_zeros(x) == n):
+        x == zero(n := n) {
+        eq_zero_of_bit_length(n, x, leading_full(n, bit_length(x), bit_length_le(n, x), h))
+    }
+    theorem eq_zero_of_count_ones_zero(n: Nat, x: BitVec(n)):
+        count_ones(x) == 0 -> x == zero(n := n) {
+        match x {
+            BNil => λ h => Refl(),
+            BCons(k, b, t) with (ih) => λ h =>
+                cong_args(BCons(k), digit_empty(b, ones_empty(of_bit(b), count_ones(t), h)),
+                    ih(ones_empty(count_ones(t), of_bit(b), nchain(add_comm(count_ones(t), of_bit(b)), h)))),
+        }
+    }
+    theorem trailing_zeros_lt_of_ne_zero(n: Nat, x: BitVec(n), nz: x == zero(n := n) -> Empty):
+        trailing_zeros(x) < n {
+        lt_of_le_of_ne(trailing_zeros(x), n, trailing_zeros_le(n, x), λ h => nz(eq_zero_of_trailing_zeros(n, x, h)))
+    }
+    theorem bit_length_pos_of_ne_zero(n: Nat, x: BitVec(n), nz: x == zero(n := n) -> Empty):
+        0 < bit_length(x) {
+        lt_of_le_of_ne(0, bit_length(x), nonneg(bit_length(x)), λ h => nz(eq_zero_of_bit_length(n, x, nflip(h))))
+    }
+    theorem bit_at_trailing_zeros(n: Nat, x: BitVec(n)):
+        trailing_zeros(x) < n -> bit_at(x, trailing_zeros(x)) == True {
+        match x {
+            BNil => λ h => false_elim(nat_succ_not_le_zero(0, h)),
+            BCons(k, b, t) with (ih) => match b {
+                True => λ h => Refl(),
+                False => λ h => ih(nat_lower_le(Succ(trailing_zeros(t)), k, h)),
+            },
+        }
+    }
+    theorem bit_at_under_trailing_zeros(n: Nat, x: BitVec(n), i: Nat):
+        i < trailing_zeros(x) -> bit_at(x, i) == False {
+        match x generalizing (i) {
+            BNil => λ h => Refl(),
+            BCons(k, b, t) with (ih) => match b {
+                True => λ h => false_elim(nat_succ_not_le_zero(i, h)),
+                False => match i {
+                    Zero => λ h => Refl(),
+                    Succ(j) => λ h => ih(j, nat_lower_le(Succ(j), trailing_zeros(t), h)),
+                },
+            },
+        }
+    }
+}

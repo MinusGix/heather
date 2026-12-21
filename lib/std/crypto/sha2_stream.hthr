@@ -548,3 +548,127 @@ namespace Sha2 {
             pad_256_shape(m)))
     }
 }
+
+// A reachable feed carries exactly 64 bytes per complete block. The
+// space left in its tail includes the byte which triggers a flush.
+namespace Sha2Feed {
+    fn empty() -> Sha2Feed { MkSha2Feed(Nil, Nil, 63) }
+    fn Valid(f: Sha2Feed) -> Sort {
+        Pair<Sha2::Blocks(f.full), len(f.tail) + f.room == 63>
+    }
+    theorem valid_empty(): Valid(empty()) { MkPair(Triv, plus_zero_right(63)) }
+    theorem flush_size(n: Nat, e: n + 0 == 63): n + 1 == 64 { by omega }
+    theorem more_space(n, r: Nat, e: n + Succ(r) == 63): n + 1 + r == 63 { by omega }
+    theorem valid_fed(full: List<List<BitVec(8)>>, tail: List<BitVec(8)>, room: Nat, b: BitVec(8),
+        each: Sha2::Blocks(full), space: len(tail) + room == 63): Valid(fed(full, tail, room, b)) {
+        match room generalizing (space) {
+            Zero => {
+                let last := nchain(len_append(tail, [b]), flush_size(len(tail), space));
+                MkPair(Sha2::blocks_snoc(full, append(tail, [b]), last, each), plus_zero_right(63))
+            },
+            Succ(k) => MkPair(each, nchain(nunder(|n: Nat| n + k, len_append(tail, [b])),
+                more_space(len(tail), k, space))),
+        }
+    }
+    theorem valid_byte(f: Sha2Feed, b: BitVec(8), ok: Valid(f)): Valid(byte(f, b)) {
+        valid_fed(f.full, f.tail, f.room, b, ok.fst, ok.snd)
+    }
+    theorem valid_bytes(bs: List<BitVec(8)>, f: Sha2Feed, ok: Valid(f)): Valid(bytes(f, bs)) {
+        match bs generalizing (f, ok) {
+            Nil => ok,
+            Cons(b, t) with (ih) => ih(byte(f, b), valid_byte(f, b, ok)),
+        }
+    }
+    theorem bytes_append(f: Sha2Feed, xs, ys: List<BitVec(8)>):
+        bytes(f, append(xs, ys)) == bytes(bytes(f, xs), ys) {
+        foldl_append(xs, ys, byte, f)
+    }
+    theorem message_empty(bs: List<BitVec(8)>): message(bytes(empty(), bs)) == bs {
+        message_bytes(bs, empty())
+    }
+    theorem below(n, r: Nat, e: n + r == 63): n < 64 { by omega }
+    theorem tail_lt(f: Sha2Feed, ok: Valid(f)): len(f.tail) < 64 {
+        below(len(f.tail), f.room, ok.snd)
+    }
+    theorem length(f: Sha2Feed, ok: Valid(f)):
+        len(message(f)) == mul(64, len(f.full)) + len(f.tail) {
+        Sha2::stream_length(f.full, f.tail, ok.fst)
+    }
+}
+
+namespace Sha2 {
+    theorem absorbed_append<A, B, S>(f: A -> B, step_fn: S -> B -> S, h: S, xs, ys: List<A>):
+        foldl(map(append(xs, ys), f), step_fn, h) ==
+            foldl(map(ys, f), step_fn, foldl(map(xs, f), step_fn, h)) {
+        chain(cong_fn(|ws: List<B>| foldl(ws, step_fn, h), map_append(xs, ys, f)),
+            foldl_append(map(xs, f), map(ys, f), step_fn, h))
+    }
+}
+
+namespace Sha2 {
+    theorem pad_size(n, z, footer: Nat): n + Succ(z + footer) == n + 1 + footer + z { by omega }
+    theorem len_pad(p: Sha2, m: List<BitVec(8)>):
+        len(pad(p, m)) == round_up(len(m) + 1 + length_bytes(p), block_bytes(p)) {
+        let n := len(m);
+        let z := zeros(p, n);
+        let f := length_bytes(p);
+        let tail := be_bytes(mul(8, n), f);
+        let h := chain(len_append(zero_bytes(z), tail),
+            binary(add, len(zero_bytes(z)), z, len(tail), f, len_zero_bytes(z), len_be_bytes(f, mul(8, n))));
+        chain(len_append(m, Cons(BitVec::ofNat(128, n := 8), append(zero_bytes(z), tail))),
+            chain(cong_fn(add(n), next_eq(h)), pad_size(n, z, f)))
+    }
+    theorem pad_aligned(p: Sha2, m: List<BitVec(8)>, pos: 0 < block_bytes(p)):
+        Divides(block_bytes(p), len(pad(p, m))) {
+        chain(cong_fn(|n: Nat| mod(n, block_bytes(p)), len_pad(p, m)),
+            round_up_dvd(len(m) + 1 + length_bytes(p), block_bytes(p), pos))
+    }
+    theorem len_blocks(p: Sha2, m: List<BitVec(8)>):
+        len(blocks(p, m)) == div(round_up(len(m) + 1 + length_bytes(p), block_bytes(p)), block_bytes(p)) {
+        chain(len_pieces(16, div(len(pad(p, m)), block_bytes(p)), words(p, pad(p, m))),
+            cong_fn(|n: Nat| div(n, block_bytes(p)), len_pad(p, m)))
+    }
+}
+
+// Finish a feed by hashing the message it represents. Updating with any
+// partition of the input preserves both the feed and its final digest.
+// Pass Sha2::digest(p) to the chunk laws to keep compression opaque.
+namespace Sha2Feed {
+    fn finish(digest: List<BitVec(8)> -> List<BitVec(8)>, f: Sha2Feed) -> List<BitVec(8)> {
+        digest(message(f))
+    }
+    theorem finish_bytes(digest: List<BitVec(8)> -> List<BitVec(8)>, f: Sha2Feed, xs: List<BitVec(8)>):
+        finish(digest, bytes(f, xs)) == digest(append(message(f), xs)) {
+        cong_fn(digest, message_bytes(xs, f))
+    }
+    theorem message_append(f: Sha2Feed, xs, ys: List<BitVec(8)>):
+        message(bytes(bytes(f, xs), ys)) == append(message(f), append(xs, ys)) {
+        Sha2::chain(cong_fn(message, Sha2::backwards(bytes_append(f, xs, ys))), message_bytes(append(xs, ys), f))
+    }
+    theorem finish_append(digest: List<BitVec(8)> -> List<BitVec(8)>, f: Sha2Feed, xs, ys: List<BitVec(8)>):
+        finish(digest, bytes(bytes(f, xs), ys)) == digest(append(message(f), append(xs, ys))) {
+        map_eq(digest, message(bytes(bytes(f, xs), ys)), append(message(f), append(xs, ys)),
+            message_append(f, xs, ys))
+    }
+    theorem digest_bytes(digest: List<BitVec(8)> -> List<BitVec(8)>, xs: List<BitVec(8)>):
+        finish(digest, bytes(empty(), xs)) == digest(xs) {
+        map_eq(digest, message(bytes(empty(), xs)), xs,
+            message_empty(xs))
+    }
+    theorem bytes_joined(chunks: List<List<BitVec(8)>>, f: Sha2Feed):
+        bytes(f, Sha2::joined(chunks)) == foldl(chunks, bytes, f) {
+        match chunks generalizing (f) {
+            Nil => Refl(),
+            Cons(x, t) with (ih) => Sha2::chain(bytes_append(f, x, Sha2::joined(t)), ih(bytes(f, x))),
+        }
+    }
+    theorem message_chunks(chunks: List<List<BitVec(8)>>):
+        message(foldl(chunks, bytes, empty())) == Sha2::joined(chunks) {
+        Sha2::chain(cong_fn(message, Sha2::backwards(bytes_joined(chunks, empty()))), message_empty(Sha2::joined(chunks)))
+    }
+    theorem digest_chunks(digest: List<BitVec(8)> -> List<BitVec(8)>, chunks: List<List<BitVec(8)>>):
+        finish(digest, foldl(chunks, bytes, empty())) == digest(Sha2::joined(chunks)) {
+        map_eq(digest, message(foldl(chunks, bytes, empty())), Sha2::joined(chunks),
+            message_chunks(chunks))
+    }
+}

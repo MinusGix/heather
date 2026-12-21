@@ -355,3 +355,54 @@ namespace BitVec {
         }
     }
 }
+
+// Known divisors expose linear bounds without reducing the division algorithm.
+theorem word_remainder_upper(x,q,r,c: Nat,h: x == q+r,p: r < c): x < q+c = by omega;
+namespace BitVec {
+    theorem toNat_pos({n: Nat},x: BitVec(n),nz: x == zero() -> Empty): 0 < toNat(x) {
+        pos_of_ne_zero(toNat(x),|e: toNat(x) == 0| nz(toNat_inj(x,zero(),nchain(e,nflip(toNat_zero(n))))))
+    }
+    theorem large_positive(k: Nat,x: BitVec(Succ(k)),h: bv_limit(k) <= toNat(x)): 0 < toNat(x) {
+        le_trans(1,bv_limit(k),toNat(x),pow_two_pos(k),h)
+    }
+    theorem complement_positive({n: Nat},x: BitVec(n)): 0 < bv_magnitude(toNat(x),bv_limit(n)) {
+        bv_difference_pos(toNat(x),bv_limit(n),toNat_lt_pow(x))
+    }
+    theorem long_division_by_zero({n: Nat},a,d: BitVec(n),h: toNat(d) == 0):
+        long_division(a,d) == MkDivMod(ones(n),toNat(a)) {
+        map_eq(word_division(n,toNat(a)),toNat(d),0,h)
+    }
+    theorem udiv_urem_value({n: Nat},a,d: BitVec(n),c: Nat,value: toNat(d) == c):
+        toNat(a) == word_product(toNat(udiv(a,d)),c) + toNat(urem(a,d)) {
+        nchain(udiv_urem_toNat(a,d),nunder(|v: Nat| word_product(toNat(udiv(a,d)),v)+toNat(urem(a,d)),value))
+    }
+    theorem toNat_urem_lt_value({n: Nat},a,d: BitVec(n),c: Nat,value: toNat(d) == c,pos: 0 < c):
+        toNat(urem(a,d)) < c {
+        lt_cast(toNat(urem(a,d)),toNat(urem(a,d)),toNat(d),c,Refl(),value,
+            urem_lt(a,d,lt_cast(0,0,c,toNat(d),Refl(),nflip(value),pos)))
+    }
+    theorem toNat_udiv_mul_le_value({n: Nat},a,d: BitVec(n),c: Nat,value: toNat(d) == c):
+        word_product(toNat(udiv(a,d)),c) <= toNat(a) {
+        let t = word_product(toNat(udiv(a,d)),c);
+        let r = toNat(urem(a,d));
+        le_cast(t,t,t+r,toNat(a),Refl(),nflip(udiv_urem_value(a,d,c,value)),le_add_l(t,r))
+    }
+    theorem toNat_udiv_lt_value({n: Nat},a,d: BitVec(n),c: Nat,value: toNat(d) == c,pos: 0 < c):
+        toNat(a) < word_product(toNat(udiv(a,d)),c) + c {
+        word_remainder_upper(toNat(a),word_product(toNat(udiv(a,d)),c),toNat(urem(a,d)),c,
+            udiv_urem_value(a,d,c,value),toNat_urem_lt_value(a,d,c,value,pos))
+    }
+    theorem snoc_false_toNat({n: Nat},x: BitVec(n)): toNat(snoc(x,False)) == toNat(x) {
+        match x {
+            BNil => Refl(),
+            BCons(k,b,t) with (ih) => nunder(|v: Nat| v+v+of_bit(b),ih),
+        }
+    }
+    theorem init_toNat(n: Nat,x: BitVec(Succ(n)),h: toNat(x) < bv_limit(n)): toNat(init(x)) == toNat(x) {
+        let y = ofNat(toNat(x),n := n);
+        let e = toNat_ofNat(n,toNat(x),h);
+        let p = toNat_inj(x,snoc(y,False),nflip(nchain(snoc_false_toNat(y),e)));
+        nchain(map_eq(|v: BitVec(Succ(n))| toNat(init(v)),x,snoc(y,False),p),
+            nchain(map_eq(|v: BitVec(n)| toNat(v),init(snoc(y,False)),y,init_snoc(y,False)),e))
+    }
+}

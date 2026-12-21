@@ -68,3 +68,29 @@ namespace BitVec {
             map_eq(|x: BitVec(n)| sub(x,t),add(r,t),a,word_quotient_parts(a,d,q,r,udivrem_spec(a,d).left)))
     }
 }
+
+// Use the full product before shifting. Truncating it to n bits first would
+// discard the high digits that encode the quotient.
+fn reciprocal_shift(x,m,k: Nat) -> Nat { shr(mul(x,m),k) }
+fn reciprocal_close(x,d,m,k: Nat) -> Sort {
+    mul(sub(mul(m,d),pow(2,k)),x) < pow(2,k)
+}
+namespace BitVec {
+    theorem udiv_by_reciprocal({n: Nat},a,d: BitVec(n),m,k: Nat,pos: 0 < toNat(d),
+        low: bv_limit(k) <= word_product(m,toNat(d)),close: reciprocal_close(toNat(a),toNat(d),m,k)):
+        udiv(a,d) == ofNat(reciprocal_shift(toNat(a),m,k)) {
+        let q = udiv(a,d);
+        let t = reciprocal_shift(toNat(a),m,k);
+        let e = nchain(shr_eq_div(word_product(toNat(a),m),k),
+            div_by_reciprocal(toNat(a),toNat(d),m,bv_limit(k),pos,low,close));
+        trans(q,ofNat(toNat(q)),ofNat(t),sym(ofNat(toNat(q)),q,ofNat_toNat(q)),
+            map_eq(|v: Nat| ofNat(v,n := n),toNat(q),t,nchain(toNat_udiv(a,d,pos),nflip(e))))
+    }
+    theorem urem_by_reciprocal({n: Nat},a,d: BitVec(n),m,k: Nat,pos: 0 < toNat(d),
+        low: bv_limit(k) <= word_product(m,toNat(d)),close: reciprocal_close(toNat(a),toNat(d),m,k)):
+        urem(a,d) == sub(a,mul(d,ofNat(reciprocal_shift(toNat(a),m,k)))) {
+        let q = ofNat(reciprocal_shift(toNat(a),m,k),n := n);
+        trans(urem(a,d),sub(a,mul(d,udiv(a,d))),sub(a,mul(d,q)),urem_eq_sub_mul_udiv(a,d),
+            map_eq(|v: BitVec(n)| sub(a,mul(d,v)),udiv(a,d),q,udiv_by_reciprocal(a,d,m,k,pos,low,close)))
+    }
+}

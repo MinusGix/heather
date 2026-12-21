@@ -56,6 +56,7 @@ fn WordBelowMax(n: Nat, x: BitVec(n)) -> Sort { BitVec::toNat(x) <= ones(n) }
 theorem word_below_limit(n: Nat,x: BitVec(n)): WordBelowLimit(n,x) = BitVec::toNat_lt_pow(x);
 theorem word_below_max(n: Nat,x: BitVec(n)): WordBelowMax(n,x) = word_to_max(x);
 
+
 fn U8_MOD -> Nat { bv_limit(8) }
 fn U8_MAX -> Nat { ones(8) }
 fn I8_HALF -> Nat { bv_limit(7) }
@@ -134,4 +135,90 @@ theorem U64_MOD_square(): mul(bv_limit(32),bv_limit(32)) == bv_limit(32+32) = wo
 namespace BitVec {
     theorem u64_max_value_toNat(): toNat(max_value(n := 64)) == U64_MAX =
         word_max_nat(64);
+}
+
+// At the sign threshold the unsigned magnitude is the half modulus.
+// Above it, subtracting the full modulus leaves a magnitude at most half.
+theorem word_diff_eq(a,m: Nat,h: a < m): bv_magnitude(a,m)+a == m = sub_add_cancel(a,m,le_of_lt(a,m,h));
+theorem word_negative_size(d,x,p,m: Nat,h: p <= x,e: d+x == m,t: m == p+p): d <= p = by omega;
+theorem word_half_fits(p,m: Nat,h: 0 < p,t: m == p+p): p < m = by omega;
+theorem word_half_diff(d,p,m: Nat,e: d+p == m,t: m == p+p): d == p = by omega;
+theorem word_upper(z: Int,k: Nat,h: iLt(z,OfNat(bv_limit(k)))): iLe(z,OfNat(ones(k))) {
+    match z generalizing (h) {
+        OfNat(x) => word_max_le(x,ones(k),bv_limit(k),h,word_max_power(k)),
+        NegSucc(x) => Triv,
+    }
+}
+namespace BitVec {
+    theorem toInt_fits(k: Nat,x: BitVec(Succ(k))): fits_signed(toInt(x),k) {
+        let a = toNat(x);
+        let p = bv_limit(k);
+        let m = bv_limit(Succ(k));
+        match nat_le_dec(p,a) {
+            Inl(h) => {
+                let d = bv_magnitude(a,m);
+                let e = word_negative_size(d,a,p,m,h,word_diff_eq(a,m,toNat_lt_pow(x)),bv_limit_step(k));
+                let q = trans(toInt(x),subNatNat(a,m),negOfNat(d),
+                    toInt_eq_of_sign_true(Succ(k),x,sign_bit_large(k,x,h)),bv_sub_negative(a,m,toNat_lt_pow(x)));
+                eq_subst_l(|z: Int| fits_signed(z,k),q,
+                    MkAnd(le_neg(OfNat(d),OfNat(p),e),
+                        lt_of_le_of_lt(negOfNat(d),OfNat(0),OfNat(p),neg_ofNat_le_zero(d),pow_two_pos(k))))
+            },
+            Inr(no) => {
+                let h = lt_of_not_le(a,p,no);
+                let q = toInt_eq_of_sign_false(Succ(k),x,sign_bit_small(k,x,h));
+                eq_subst_l(|z: Int| fits_signed(z,k),q,
+                    MkAnd(ile_trans(negOfNat(p),OfNat(0),OfNat(a),neg_ofNat_le_zero(p),nonneg(a)),h))
+            },
+        }
+    }
+    theorem toInt_ge(k: Nat,x: BitVec(Succ(k))): iLe(int_neg(OfNat(bv_limit(k))),toInt(x)) = toInt_fits(k,x).left;
+    theorem toInt_lt(k: Nat,x: BitVec(Succ(k))): iLt(toInt(x),OfNat(bv_limit(k))) = toInt_fits(k,x).right;
+}
+namespace SInt {
+    theorem toInt_ge(k: Nat,x: SInt(Succ(k))): iLe(int_neg(OfNat(bv_limit(k))),toInt(x)) = BitVec::toInt_ge(k,x.bits);
+    theorem toInt_lt(k: Nat,x: SInt(Succ(k))): iLt(toInt(x),OfNat(bv_limit(k))) = BitVec::toInt_lt(k,x.bits);
+    fn WithinBounds(k: Nat,x: SInt(Succ(k))) -> Sort {
+        And<iLe(int_neg(OfNat(bv_limit(k))),toInt(x)),iLe(toInt(x),OfNat(ones(k)))>
+    }
+    theorem toInt_bounds(k: Nat,x: SInt(Succ(k))): WithinBounds(k,x) =
+        MkAnd(toInt_ge(k,x),word_upper(toInt(x),k,toInt_lt(k,x)));
+    theorem min_value_toInt(k: Nat): toInt(min_value(n := Succ(k))) == int_neg(OfNat(bv_limit(k))) {
+        let p = bv_limit(k);
+        let m = bv_limit(Succ(k));
+        let x = BitVec::ofNat(p,n := Succ(k));
+        let h = word_half_fits(p,m,pow_two_pos(k),bv_limit_step(k));
+        let e = BitVec::toNat_ofNat(Succ(k),p,h);
+        let s = BitVec::sign_bit_large(k,x,le_cast(p,p,p,BitVec::toNat(x),Refl(),nflip(e),le_refl(p)));
+        let d = bv_magnitude(p,m);
+        let r = word_half_diff(d,p,m,word_diff_eq(p,m,h),bv_limit_step(k));
+        trans(BitVec::toInt(x),subNatNat(BitVec::toNat(x),m),negOfNat(p),
+            BitVec::toInt_eq_of_sign_true(Succ(k),x,s),
+            trans(subNatNat(BitVec::toNat(x),m),subNatNat(p,m),negOfNat(p),
+                map_eq(|v: Nat| subNatNat(v,m),BitVec::toNat(x),p,e),
+                trans(subNatNat(p,m),negOfNat(d),negOfNat(p),bv_sub_negative(p,m,h),map_eq(negOfNat,d,p,r))))
+    }
+    theorem max_value_toInt(k: Nat): toInt(max_value(n := Succ(k))) == OfNat(ones(k)) {
+        let a = ones(k);
+        let p = bv_limit(k);
+        let m = bv_limit(Succ(k));
+        let x = BitVec::ofNat(a,n := Succ(k));
+        let h = le_cast(Succ(a),Succ(a),Succ(a),p,Refl(),ones_succ_pow(k),le_refl(Succ(a)));
+        let e = BitVec::toNat_ofNat(Succ(k),a,lt_trans(a,p,m,h,word_half_fits(p,m,pow_two_pos(k),bv_limit_step(k))));
+        let s = BitVec::sign_bit_small(k,x,eq_subst_l(|v: Nat| v < p,e,h));
+        trans(BitVec::toInt(x),OfNat(BitVec::toNat(x)),OfNat(a),
+            BitVec::toInt_eq_of_sign_false(Succ(k),x,s),cong_ofnat(BitVec::toNat(x),a,e))
+    }
+}
+
+namespace SInt {
+    theorem i8_min_value_toInt(): toInt(min_value(n := Succ(7))) == int_neg(OfNat(bv_limit(7))) = min_value_toInt(7);
+    theorem i8_max_value_toInt(): toInt(max_value(n := Succ(7))) == OfNat(ones(7)) = max_value_toInt(7);
+    theorem i16_min_value_toInt(): toInt(min_value(n := Succ(15))) == int_neg(OfNat(bv_limit(15))) = min_value_toInt(15);
+    theorem i16_max_value_toInt(): toInt(max_value(n := Succ(15))) == OfNat(ones(15)) = max_value_toInt(15);
+    theorem i32_min_value_toInt(): toInt(min_value(n := Succ(31))) == int_neg(OfNat(bv_limit(31))) = min_value_toInt(31);
+    theorem i32_max_value_toInt(): toInt(max_value(n := Succ(31))) == OfNat(ones(31)) = max_value_toInt(31);
+    theorem i64_min_value_toInt(): toInt(min_value(n := Succ(63))) == int_neg(OfNat(bv_limit(63))) = min_value_toInt(63);
+    theorem i64_max_value_toInt(): toInt(max_value(n := Succ(63))) == OfNat(ones(63)) = max_value_toInt(63);
+    theorem i8_toInt_bounds(x: SInt(Succ(7))): WithinBounds(7,x) = toInt_bounds(7,x);
 }

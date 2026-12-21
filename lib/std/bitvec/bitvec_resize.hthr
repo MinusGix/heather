@@ -220,3 +220,70 @@ namespace BitVec {
         resize(bor(x,y),n) == bor(resize(x,n),resize(y,n)) =
         sym(bor(resize(x,n),resize(y,n)),resize(bor(x,y),n),resize_binary(m,n,Bool_or,Refl(),x,y));
 }
+
+// Shift counts compose before or after a single step.
+namespace BitVec {
+    theorem shift_left_one_first(n: Nat,x: BitVec(n),count: Nat):
+        shift_left(shift_left_one(x),count) == shift_left_one(shift_left(x,count)) {
+        match count {
+            Zero => Refl(),
+            Succ(k) with (ih) => map_eq(|v: BitVec(n)| shift_left_one(v),
+                shift_left(shift_left_one(x),k),shift_left_one(shift_left(x,k)),ih),
+        }
+    }
+    theorem shift_right_one_first(n: Nat,x: BitVec(n),count: Nat):
+        shift_right(shift_right_one(x),count) == shift_right_one(shift_right(x,count)) {
+        match count {
+            Zero => Refl(),
+            Succ(k) with (ih) => map_eq(|v: BitVec(n)| shift_right_one(v),
+                shift_right(shift_right_one(x),k),shift_right_one(shift_right(x,k)),ih),
+        }
+    }
+    theorem shift_right_add({n: Nat},x: BitVec(n),a,b: Nat):
+        shift_right(x,a+b) == shift_right(shift_right(x,a),b) {
+        match a {
+            Zero => Refl(),
+            Succ(k) with (ih) => {
+                let y = shift_right(x,k);
+                trans(shift_right(x,Succ(k)+b),shift_right_one(shift_right(y,b)),shift_right(shift_right_one(y),b),
+                    map_eq(|v: BitVec(n)| shift_right_one(v),shift_right(x,k+b),shift_right(y,b),ih),
+                    sym(shift_right(shift_right_one(y),b),shift_right_one(shift_right(y,b)),shift_right_one_first(n,y,b)))
+            },
+        }
+    }
+    theorem shift_left_add({n: Nat},x: BitVec(n),a,b: Nat):
+        shift_left(x,a+b) == shift_left(shift_left(x,a),b) {
+        match a {
+            Zero => Refl(),
+            Succ(k) with (ih) => {
+                let y = shift_left(x,k);
+                trans(shift_left(x,Succ(k)+b),shift_left_one(shift_left(y,b)),shift_left(shift_left_one(y),b),
+                    map_eq(|v: BitVec(n)| shift_left_one(v),shift_left(x,k+b),shift_left(y,b),ih),
+                    sym(shift_left(shift_left_one(y),b),shift_left_one(shift_left(y,b)),shift_left_one_first(n,y,b)))
+            },
+        }
+    }
+    theorem low_bits_bor(n,extra: Nat,x,y: BitVec(n+extra)):
+        low_bits(n,extra,bor(x,y)) == bor(low_bits(n,extra,x),low_bits(n,extra,y)) {
+        let a = resize(x,n);
+        let b = resize(y,n);
+        let z = bor(x,y);
+        let u = low_bits(n,extra,x);
+        let v = low_bits(n,extra,y);
+        trans(low_bits(n,extra,z),resize(z,n),bor(u,v),
+            sym(resize(z,n),low_bits(n,extra,z),resize_low_bits(n,extra,z)),
+            trans(resize(z,n),bor(a,b),bor(u,v),resize_bor_narrow(n,n+extra,le_add_l(n,extra),x,y),
+                cong_args(|s,t: BitVec(n)| bor(s,t),resize_low_bits(n,extra,x),resize_low_bits(n,extra,y))))
+    }
+    theorem low_bits_shift_left(n: Nat,a: BitVec(n),count,extra: Nat):
+        low_bits(n,extra,shift_left(zeros_over(n,extra,a),count)) == shift_left(a,count) {
+        let m = n+extra;
+        let f = |v: BitVec(m)| resize(shift_left(v,count),n);
+        let x = zeros_over(n,extra,a);
+        let y = shift_left(x,count);
+        trans(low_bits(n,extra,y),f(x),shift_left(a,count),
+            sym(f(x),low_bits(n,extra,y),resize_low_bits(n,extra,y)),
+            trans(f(x),f(resize(a,m)),shift_left(a,count),map_eq(f,x,resize(a,m),zeros_over_resize(n,extra,a)),
+                resize_shift_left(n,m,le_add_l(n,extra),a,count)))
+    }
+}

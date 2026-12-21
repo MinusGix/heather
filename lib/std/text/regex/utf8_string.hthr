@@ -1,4 +1,5 @@
 import std::text::regex::utf8;
+import std::bitvec::bitvec_concat;
 import std::bitvec::bitvec_nat;
 
 fn Regex_char_codes(cs: List<Char>) -> List<Nat> { map(cs, Char_toNat) }
@@ -98,4 +99,105 @@ theorem Regex_native_string(
     native: (bs: List<BitVec(8)>) -> Iff::<Regex_native_accepts(run(bs)), Regex_Utf8Of(r, Regex_byte_values(bs))>,
     s: String): Iff::<Regex_native_accepts(run(encode(s))), Regex_Denotes(r, Regex_codes(s))> {
     iff_trans(native(encode(s)), Regex_utf8_of_string(r, s))
+}
+
+// The byte matcher can be used directly on untrusted input. A successful
+// match supplies a decoded string, including proof of its scalar-language match.
+struct Regex_Decoded(r: Regex, bs: List<BitVec(8)>) {
+    value: String,
+    decoded: decode(bs) == Some(value),
+    matches: Regex_Denotes(r, Regex_codes(value)),
+}
+theorem Regex_decode_spelling(r: Regex, bs: List<BitVec(8)>, h: Regex_Utf8Of(r, Regex_byte_values(bs))):
+    Regex_Decoded(r, bs) {
+    let s = MkString(Regex_chars_of(h.codes, h.valid));
+    let codes = Regex_codes_of(h.codes, h.valid);
+    let bytes = trans(Regex_byte_values(encode(s)), Regex_utf8_all(Regex_codes(s)), Regex_utf8_all(h.codes),
+        Regex_encode_chars_bytes(s.chars), cong_fn(Regex_utf8_all, codes));
+    let e = Regex_byte_values_inj(bs, encode(s), trans(Regex_byte_values(bs), Regex_utf8_all(h.codes),
+        Regex_byte_values(encode(s)), h.bytes, sym(Regex_byte_values(encode(s)), Regex_utf8_all(h.codes), bytes)));
+    MkRegex_Decoded(s, trans(decode(bs), decode(encode(s)), Some(s), cong_fn(decode, e), decode_encode(s)),
+        Regex_move(Regex_Denotes(r), h.codes, Regex_codes(s), sym(Regex_codes(s), h.codes, codes), h.accepts))
+}
+theorem Regex_utf8_decoded(r: Regex, bs: List<BitVec(8)>):
+    Iff<Regex_Denotes(Regex_utf8(r), Regex_byte_values(bs)), Regex_Decoded(r, bs)> {
+    MkIff(λ h => Regex_decode_spelling(r, bs, Regex_utf8_denotes(r, Regex_byte_values(bs)).mp(h)),
+        λ d => Regex_move(Regex_Denotes(Regex_utf8(r)),
+            Regex_byte_values(encode(d.value)), Regex_byte_values(bs),
+            cong_fn(Regex_byte_values, encode_decode(bs, d.value, d.decoded)),
+            Regex_utf8_string(r, d.value).mpr(d.matches)))
+}
+theorem Regex_utf8_reject_invalid(r: Regex, bs: List<BitVec(8)>, bad: decode(bs) == None,
+    h: Regex_Denotes(Regex_utf8(r), Regex_byte_values(bs))): Empty {
+    let d = Regex_utf8_decoded(r, bs).mp(h);
+    Option_none_ne_some(d.value, trans(None, decode(bs), Some(d.value), sym(decode(bs), None, bad), d.decoded), Empty)
+}
+
+// Numeric UTF-8 headers and the base-64 split used by the encoder.
+theorem Regex_split6(m: Nat, p: BitVec(6 + m)):
+    p.toNat() == BitVec::take_low(6, m, p).toNat() + mul(64, BitVec::drop_low(6, m, p).toNat()) {
+    let lo = BitVec::take_low(6, m, p);
+    let hi = BitVec::drop_low(6, m, p);
+    nchain(nflip(cong_fn(|x: BitVec(6 + m)| x.toNat(), BitVec::concat_take_drop(6, m, p))),
+        nchain(BitVec::toNat_concat(6, m, lo, hi),
+            nunder(|x: Nat| lo.toNat() + x, doubled_factor(6, 64, hi.toNat(), Refl()))))
+}
+theorem Regex_low6(m: Nat, p: BitVec(6 + m)):
+    And::<div(p.toNat(), 64) == BitVec::drop_low(6, m, p).toNat(),
+          mod(p.toNat(), 64) == BitVec::take_low(6, m, p).toNat()> {
+    let a = BitVec::take_low(6, m, p);
+    let b = BitVec::drop_low(6, m, p);
+    div_mod_unique(p.toNat(), 64, b.toNat(), a.toNat(),
+        nchain(nunder(|x: Nat| x + a.toNat(), mul_comm(b.toNat(), 64)),
+            nchain(add_comm(mul(64, b.toNat()), a.toNat()), nflip(Regex_split6(m, p)))),
+        BitVec::toNat_lt_pow(a))
+}
+theorem Regex_header_step(x, k, j, v, w: Nat, next: Succ(k) == j, e: doubled(x, k) == v, h: v + v == w):
+    doubled(x, j) == w {
+    nchain(nflip(nunder(doubled(x), next)),
+        nchain(doubled_succ(x, k), nchain(nunder(|y: Nat| y + y, e), h)))
+}
+theorem Regex_header_value(n, m: Nat, q: BitVec(n), head: BitVec(m), v, base: Nat,
+    h: head.toNat() == v, e: doubled(v, n) == base):
+    BitVec::concat(q, head).toNat() == q.toNat() + base {
+    let offset = nchain(nunder(|x: Nat| doubled(x, n), h), e);
+    nchain(BitVec::toNat_concat(n, m, q, head),
+        nunder(|x: Nat| q.toNat() + x, offset))
+}
+theorem Regex_lead2_value(q: BitVec(5)): lead2_byte(q).toNat() == q.toNat() + 192 {
+    let h0 = mul_left_one(6);
+    let h1 = Regex_header_step(6, 0, 1, 6, 12, Refl(), h0, Refl());
+    let h2 = Regex_header_step(6, 1, 2, 12, 24, Refl(), h1, Refl());
+    let h3 = Regex_header_step(6, 2, 3, 24, 48, Refl(), h2, Refl());
+    let h4 = Regex_header_step(6, 3, 4, 48, 96, Refl(), h3, Refl());
+    let h5 = Regex_header_step(6, 4, 5, 96, 192, Refl(), h4, Refl());
+    Regex_header_value(5, 3, q, BCons(2, False, BCons(1, True, BCons(0, True, BNil))),
+        6, 192, Refl(), h5)
+}
+theorem Regex_lead3_value(q: BitVec(4)): lead3_byte(q).toNat() == q.toNat() + 224 {
+    let h0 = mul_left_one(14);
+    let h1 = Regex_header_step(14, 0, 1, 14, 28, Refl(), h0, Refl());
+    let h2 = Regex_header_step(14, 1, 2, 28, 56, Refl(), h1, Refl());
+    let h3 = Regex_header_step(14, 2, 3, 56, 112, Refl(), h2, Refl());
+    let h4 = Regex_header_step(14, 3, 4, 112, 224, Refl(), h3, Refl());
+    Regex_header_value(4, 4, q, BCons(3, False, BCons(2, True, BCons(1, True, BCons(0, True, BNil)))),
+        14, 224, Refl(), h4)
+}
+theorem Regex_lead4_value(q: BitVec(3)): lead4_byte(q).toNat() == q.toNat() + (120 + 120) {
+    let h0 = mul_left_one(30);
+    let h1 = Regex_header_step(30, 0, 1, 30, 60, Refl(), h0, Refl());
+    let h2 = Regex_header_step(30, 1, 2, 60, 120, Refl(), h1, Refl());
+    Regex_header_value(3, 5, q, BCons(4, False, BCons(3, True, BCons(2, True, BCons(1, True, BCons(0, True, BNil))))),
+        30, 120 + 120, Refl(), Regex_header_step(30, 2, 3, 120, 120 + 120, Refl(), h2, Refl()))
+}
+theorem Regex_cont_value(q: BitVec(6)): cont_byte(q).toNat() == q.toNat() + 128 {
+    let h0 = mul_left_one(2);
+    let h1 = Regex_header_step(2, 0, 1, 2, 4, Refl(), h0, Refl());
+    let h2 = Regex_header_step(2, 1, 2, 4, 8, Refl(), h1, Refl());
+    let h3 = Regex_header_step(2, 2, 3, 8, 16, Refl(), h2, Refl());
+    let h4 = Regex_header_step(2, 3, 4, 16, 32, Refl(), h3, Refl());
+    let h5 = Regex_header_step(2, 4, 5, 32, 64, Refl(), h4, Refl());
+    let h6 = Regex_header_step(2, 5, 6, 64, 128, Refl(), h5, Refl());
+    Regex_header_value(6, 2, q, BCons(1, False, BCons(0, True, BNil)),
+        2, 128, Refl(), h6)
 }

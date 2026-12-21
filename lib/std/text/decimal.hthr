@@ -1,4 +1,5 @@
-import std::bitvec::bitvec;
+import std::bitvec::bitvec_concat;
+import std::bitvec::bitvec_nat;
 import std::num::nat;
 import std::data::list;
 
@@ -163,4 +164,79 @@ fn three_fields_line(a, b, c: Nat) -> List<BitVec(8)> {
     let sp := BitVec::ofNat(32, n := 8);
     append(pad_left(7, sp, decimal(a)), Cons(sp, append(pad_left(7, sp, decimal(b)),
         Cons(sp, append(pad_left(7, sp, decimal(c)), [BitVec::ofNat(10, n := 8)])))))
+}
+
+// Read the ASCII digits produced by decimal, most significant first.
+fn decimal_unshift(x, base: Nat) -> Nat { sub(x, base) }
+fn decimal_accumulate(a: Nat, b: BitVec(8)) -> Nat { mul(a, 10) + decimal_unshift(BitVec::toNat(b), 48) }
+fn decimal_value(bs: List<BitVec(8)>) -> Nat { foldl(bs, decimal_accumulate, 0) }
+
+theorem digit_value_bound(d: Nat, small: d < 10): d + 48 < 256 { by omega }
+theorem digit_value(d: Nat, small: d < 10): BitVec::toNat(digit(d)) == d + 48 {
+    BitVec::toNat_ofNat(8, d + 48, J(|x: Nat, p: 256 == x| d + 48 < x, digit_value_bound(d, small), nflip(byte_factor())))
+}
+theorem decimal_accumulate_value(a, d, base: Nat, b: BitVec(8), h: BitVec::toNat(b) == d + base):
+    mul(a, 10) + decimal_unshift(BitVec::toNat(b), base) == mul(a, 10) + d {
+    nunder(|x: Nat| mul(a, 10) + x, nchain(nunder(|x: Nat| decimal_unshift(x, base), h), add_sub_cancel(d, base)))
+}
+theorem decimal_accumulate_digit(a, d: Nat, small: d < 10):
+    decimal_accumulate(a, digit(d)) == mul(a, 10) + d {
+    decimal_accumulate_value(a, d, 48, digit(d), digit_value(d, small))
+}
+fn DecimalStep(f: Nat -> BitVec(8) -> Nat) -> Sort {
+    (a, d: Nat) -> d < 10 -> f(a, digit(d)) == mul(a, 10) + d
+}
+theorem decimal_value_one(f: Nat -> BitVec(8) -> Nat, step: DecimalStep(f), fuel, m: Nat, small: m < 10):
+    foldl(decimal_digits(fuel, m), f, 0) == m {
+    nchain(cong_fn(|bs: List<BitVec(8)>| foldl(bs, f, 0), decimal_one(fuel, m, nat_lower_le(m, 9, small))),
+        nchain(step(0, m, small), add_left_zero(m)))
+}
+theorem decimal_value_more(f: Nat -> BitVec(8) -> Nat, step: DecimalStep(f), bs: List<BitVec(8)>,
+    m: Nat, h: foldl(bs, f, 0) == div(m, 10)):
+    foldl(append(bs, [digit(mod(m, 10))]), f, 0) == m {
+    let d = mod(m, 10);
+    nchain(foldl_append(bs, [digit(d)], f, 0),
+        nchain(step(foldl(bs, f, 0), d, mod_lt(m, 10, nat_lift_le(0, 9, nonneg(9)))),
+            nchain(nunder(|x: Nat| mul(x, 10) + d, h), div_mul_add_mod(m, 10))))
+}
+theorem decimal_decrease(m: Nat, big: 10 <= m): div(m, 10) < m {
+    lt_of_not_le(div(m, 10), m, λ h => {
+        let pos: 0 < div(m, 10) := le_trans(1, m, div(m, 10), le_trans(1, 10, m, nat_lift_le(0, 9, nonneg(9)), big), h);
+        let absurd = divisor_le_one(m, 10, div(m, 10), mod(m, 10), divmod_spec(m, 10), h, pos);
+        nat_succ_not_le_zero(8, nat_lower_le(9, 0, absurd))
+    })
+}
+theorem decimal_value_digits(f: Nat -> BitVec(8) -> Nat, step: DecimalStep(f), fuel, m: Nat, room: m <= fuel): foldl(decimal_digits(fuel, m), f, 0) == m {
+    match fuel generalizing (m, room) {
+        Zero => decimal_value_one(f, step, 0, m, nat_lift_le(m, 9, le_trans(m, 0, 9, room, nonneg(9)))),
+        Succ(rest) with (ih) => match lt_or_ge(m, 10) {
+            Inl(small) => decimal_value_one(f, step, Succ(rest), m, small),
+            Inr(big) => {
+                let next = nat_lower_le(div(m, 10), rest,
+                    le_trans(Succ(div(m, 10)), m, Succ(rest), decimal_decrease(m, big), room));
+                nchain(cong_fn(|bs: List<BitVec(8)>| foldl(bs, f, 0), decimal_more(rest, m, big)),
+                    decimal_value_more(f, step, decimal_digits(rest, div(m, 10)), m, ih(div(m, 10), next)))
+            },
+        },
+    }
+}
+theorem decimal_roundtrip(n: Nat): decimal_value(decimal(n)) == n {
+    decimal_value_digits(decimal_accumulate, decimal_accumulate_digit, n, n, le_refl(n))
+}
+theorem decimal_injective(n, m: Nat, h: decimal(n) == decimal(m)): n == m {
+    nchain(nflip(decimal_roundtrip(n)), nchain(cong_fn(decimal_value, h), decimal_roundtrip(m)))
+}
+theorem places_step(j: Nat): j + 1 == Succ(j) { by omega }
+theorem places_length(k, n: Nat): len(places(k, n)) == k {
+    match k generalizing (n) {
+        Zero => Refl(),
+        Succ(j) with (ih) => nchain(len_append(places(j, div(n, 10)), [digit(mod(n, 10))]),
+            nchain(nunder(|x: Nat| x + 1, ih(div(n, 10))), places_step(j))),
+    }
+}
+theorem pad_left_length(width: Nat, fill: BitVec(8), bs: List<BitVec(8)>, fits: len(bs) <= width):
+    len(pad_left(width, fill, bs)) == width {
+    let k = sub(width, len(bs));
+    nchain(len_append(replicate(k, fill), bs),
+        nchain(nunder(|x: Nat| x + len(bs), len_replicate(k, fill)), sub_add_cancel(len(bs), width, fits)))
 }

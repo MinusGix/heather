@@ -1,3 +1,4 @@
+import std::algebra::order;
 import self::bitvec_div;
 import self::bitvec_ring;
 import self::bitvec_signed;
@@ -159,4 +160,130 @@ namespace SInt {
         iLe(toInt(rem(a, d)), OfNat(0)) {
         BitVec::srem_nonpos(k, a.bits, d.bits, h)
     }
+}
+
+namespace SInt {
+    theorem reflects_le({n: Nat},a,b: SInt(n)): NatReflects::<Le(a,b)>(le_bit(a,b)) =
+        BitVec::reflects_signed_le(a.bits,b.bits);
+    fn word_le(n: Nat,x,y: SInt(n)) -> Sort { Le(x,y) }
+    inst fn linear_order(implicit n: Nat) -> LinearOrder<SInt(n)>(word_le(n)) {
+        MkLinearOrder(MkPartialOrder(
+            MkPreorder(λ x => ile_refl(toInt(x)),
+                λ x y z h k => ile_trans(toInt(x),toInt(y),toInt(z),h,k)),
+            λ x y h k => toInt_inj(n,x,y,ile_antisym(toInt(x),toInt(y),h,k))),
+            λ x y => ile_total(toInt(x),toInt(y)))
+    }
+    inst fn decidable_order(implicit n: Nat) -> DecidableRel<SInt(n)>(word_le(n)) {
+        MkDecidableRel(λ x y => ile_dec(toInt(x),toInt(y)))
+    }
+}
+
+// Positive values must be strictly below the sign bit. Negative magnitudes
+// may reach it, including the most negative representable integer.
+theorem bv_half_bound(a,p,q: Nat,h: a <= p,pos: 0 < p,e: q == p+p): a < q = by omega;
+theorem bv_negative_bound(p,m: Nat,h: iLe(int_neg(OfNat(p)),NegSucc(m))): Succ(m) <= p =
+    le_respects(int_neg(NegSucc(m)),OfNat(Succ(m)),int_neg(int_neg(OfNat(p))),OfNat(p),
+        Refl(),neg_neg(OfNat(p)),le_neg(int_neg(OfNat(p)),NegSucc(m),h));
+namespace BitVec {
+    theorem toInt_ofNat_small(k,m: Nat,h: m < bv_limit(k)): toInt(ofNat(m,n := Succ(k))) == OfNat(m) {
+        let x = ofNat(m,n := Succ(k));
+        let p = bv_limit(k);
+        let e = toNat_ofNat(Succ(k),m,bv_half_bound(m,p,bv_limit(Succ(k)),le_of_lt(m,p,h),pow_two_pos(k),bv_limit_step(k)));
+        int_chain(toInt_small(k,x,lt_cast(m,toNat(x),p,p,nflip(e),Refl(),h)),cong_ofnat(toNat(x),m,e))
+    }
+    theorem toInt_neg_ofNat_le(k,m: Nat,h: m <= bv_limit(k)): toInt(neg(ofNat(m,n := Succ(k)))) == negOfNat(m) {
+        let x = ofNat(m,n := Succ(k));
+        let p = bv_limit(k);
+        let e = toNat_ofNat(Succ(k),m,bv_half_bound(m,p,bv_limit(Succ(k)),h,pow_two_pos(k),bv_limit_step(k)));
+        int_chain(toInt_neg_le(k,x,le_cast(m,toNat(x),p,p,nflip(e),Refl(),h)),cong_of(negOfNat,toNat(x),m,e))
+    }
+    fn signed_range(k: Nat,z: Int) -> Sort {
+        And<iLe(int_neg(OfNat(bv_limit(k))),z),iLt(z,OfNat(bv_limit(k)))>
+    }
+    theorem toInt_ofInt_of_fits(k: Nat,z: Int): signed_range(k,z) -> toInt(ofInt(z,n := Succ(k))) == z {
+        match z {
+            OfNat(m) => |h: signed_range(k,OfNat(m))| toInt_ofNat_small(k,m,h.right),
+            NegSucc(m) => |h: signed_range(k,NegSucc(m))| toInt_neg_ofNat_le(k,Succ(m),bv_negative_bound(bv_limit(k),m,h.left)),
+        }
+    }
+}
+
+namespace BitVec {
+    theorem toInt_of_rep(k: Nat,x: BitVec(Succ(k)),z: Int,h: signed_range(k,z),e: ofInt(z,n := Succ(k)) == x):
+        toInt(x) == z {
+        let y = ofInt(z,n := Succ(k));
+        int_chain(map_eq(|w: BitVec(Succ(k))| toInt(w),x,y,sym(y,x,e)),toInt_ofInt_of_fits(k,z,h))
+    }
+    theorem toInt_neg_of_fits(k: Nat,x: BitVec(Succ(k)),h: signed_range(k,int_neg(toInt(x)))):
+        toInt(neg(x)) == int_neg(toInt(x)) {
+        let z = int_neg(toInt(x));
+        let y = ofInt(toInt(x),n := Succ(k));
+        toInt_of_rep(k,neg(x),z,h,trans(ofInt(z),neg(y),neg(x),ofInt_neg(Succ(k),toInt(x)),
+            map_eq(|w: BitVec(Succ(k))| neg(w),y,x,ofInt_toInt(k,x))))
+    }
+    theorem toInt_add_of_fits(k: Nat,x,y: BitVec(Succ(k)),h: signed_range(k,iadd(toInt(x),toInt(y)))):
+        toInt(add(x,y)) == iadd(toInt(x),toInt(y)) {
+        let z = iadd(toInt(x),toInt(y));
+        let a = ofInt(toInt(x),n := Succ(k));
+        let b = ofInt(toInt(y),n := Succ(k));
+        toInt_of_rep(k,add(x,y),z,h,trans(ofInt(z),add(a,b),add(x,y),ofInt_add(Succ(k),toInt(x),toInt(y)),
+            semiring_cong(|u,v: BitVec(Succ(k))| add(u,v),a,x,b,y,ofInt_toInt(k,x),ofInt_toInt(k,y))))
+    }
+    theorem toInt_sub_of_fits(k: Nat,x,y: BitVec(Succ(k)),h: signed_range(k,isub(toInt(x),toInt(y)))):
+        toInt(sub(x,y)) == isub(toInt(x),toInt(y)) {
+        let z = isub(toInt(x),toInt(y));
+        let a = ofInt(toInt(x),n := Succ(k));
+        let b = ofInt(toInt(y),n := Succ(k));
+        toInt_of_rep(k,sub(x,y),z,h,trans(ofInt(z),sub(a,b),sub(x,y),ofInt_sub(Succ(k),toInt(x),toInt(y)),
+            semiring_cong(|u,v: BitVec(Succ(k))| sub(u,v),a,x,b,y,ofInt_toInt(k,x),ofInt_toInt(k,y))))
+    }
+    theorem toInt_mul_of_fits(k: Nat,x,y: BitVec(Succ(k)),h: signed_range(k,imul(toInt(x),toInt(y)))):
+        toInt(mul(x,y)) == imul(toInt(x),toInt(y)) {
+        let z = imul(toInt(x),toInt(y));
+        let a = ofInt(toInt(x),n := Succ(k));
+        let b = ofInt(toInt(y),n := Succ(k));
+        toInt_of_rep(k,mul(x,y),z,h,trans(ofInt(z),mul(a,b),mul(x,y),ofInt_mul(Succ(k),toInt(x),toInt(y)),
+            semiring_cong(|u,v: BitVec(Succ(k))| mul(u,v),a,x,b,y,ofInt_toInt(k,x),ofInt_toInt(k,y))))
+    }
+}
+
+namespace BitVec {
+    theorem ofNat_sign_clear(k,m: Nat,h: m < bv_limit(k)): sign_bit(ofNat(m,n := Succ(k))) == False {
+        let x = ofNat(m,n := Succ(k));
+        let p = bv_limit(k);
+        let e = toNat_ofNat(Succ(k),m,bv_half_bound(m,p,bv_limit(Succ(k)),le_of_lt(m,p,h),pow_two_pos(k),bv_limit_step(k)));
+        sign_bit_small(k,x,lt_cast(m,toNat(x),p,p,nflip(e),Refl(),h))
+    }
+    theorem neg_ofNat_sign_set(k,m: Nat,pos: 0 < m,h: m <= bv_limit(k)): sign_bit(neg(ofNat(m,n := Succ(k)))) == True {
+        let x = ofNat(m,n := Succ(k));
+        let p = bv_limit(k);
+        let q = bv_limit(Succ(k));
+        let hi = bv_half_bound(m,p,q,h,pow_two_pos(k),bv_limit_step(k));
+        let e = toNat_ofNat(Succ(k),m,hi);
+        let d = neg_toNat(x,lt_cast(0,0,m,toNat(x),Refl(),nflip(e),pos));
+        let l = sign_lower_value(toNat(x),q,p,bv_limit_step(k),le_cast(m,toNat(x),p,p,nflip(e),Refl(),h),toNat_lt_pow(x));
+        sign_bit_large(k,neg(x),le_cast(p,p,bv_magnitude(toNat(x),q),toNat(neg(x)),Refl(),nflip(d),l))
+    }
+}
+
+theorem bv_negative_test(z: Int,x,p: Nat,h: z == OfNat(0),hi: x < p,b: Bool):
+    ileb(isucc(select(b,subNatNat(x,p),OfNat(x))),z) == b {
+    let f = |i: Int| ileb(isucc(i),z);
+    match b {
+        True => {
+            let d = bv_magnitude(x,p);
+            let e = map_eq(f,subNatNat(x,p),negOfNat(d),bv_sub_negative(x,p,hi));
+            let r = ileb_reflects(isucc(negOfNat(d)),OfNat(0));
+            trans(f(subNatNat(x,p)),f(negOfNat(d)),True,e,
+                trans(f(negOfNat(d)),ileb(isucc(negOfNat(d)),OfNat(0)),True,
+                    map_eq(ileb(isucc(negOfNat(d))),z,OfNat(0),h),
+                    reflected_true(ileb(isucc(negOfNat(d)),OfNat(0)),r,neg_ofNat_lt_zero(d,bv_difference_pos(x,p,hi)))))
+        },
+        False => map_eq(ileb(isucc(OfNat(x))),z,OfNat(0),h),
+    }
+}
+namespace BitVec {
+    theorem signed_lt_zero(k: Nat,x: BitVec(Succ(k))): signed_lt_bit(x,ofNat(0)) == sign_bit(x) =
+        bv_negative_test(toInt(ofNat(0,n := Succ(k))),toNat(x),bv_limit(Succ(k)),
+            toInt_ofNat_small(k,0,pow_two_pos(k)),toNat_lt_pow(x),sign_bit(x));
 }
