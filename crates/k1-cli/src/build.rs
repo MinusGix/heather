@@ -1,7 +1,6 @@
 pub mod owned;
 
-use super::{Args, HELP, check_output, diagnostic, files};
-use heather_elab_v2_arena::Module;
+use super::{Args, Workspace, check_output, files, help};
 use heather_k1::{Env, Node, wire};
 use heather_k1_codegen::{ExportSpec, emit_c99_module, infer_c_abi};
 use std::{
@@ -18,7 +17,8 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         &[
             "--export", "--obj", "--header", "--emit-c", "--root", "--opt", "--target",
         ],
-    )?;
+    )
+    .map_err(|e| help::hint("build", &e))?;
     let path = args.one()?;
     let obj = args.get("--obj").ok_or("missing --obj")?;
     let header = args.get("--header");
@@ -39,28 +39,24 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         check_target(out, &mut targets)?;
     }
 
-    let mut module = Module::with_interning(true);
-    let mut batch = Vec::new();
-    for file in &files {
-        let mut ast = heather_syntax_v2::parse_file(&file.text);
-        ast.roots.drain(..file.imports.len());
-        module.extend_with(&ast, |d| batch.push(d)).map_err(|e| {
-            diagnostic(&file.path.to_string_lossy(), &file.text, e.span, &e.message)
-        })?;
-    }
+    let checked = Workspace::new(None)?.build(&files)?;
+    let linked = checked
+        .link(files.iter().map(|f| f.name.as_str()))
+        .map_err(|e| format!("{path}: linking failed: {e}"))?;
     let mut env = Env::default();
-    for decl in module
-        .reference_batch(0, &batch)
-        .map_err(|e| format!("conversion failed: {e:?}"))?
-    {
-        env.add(&decl, wire::Limits::default().fuel)
-            .map_err(|e| format!("replay failed: {e:?}"))?;
+    for decl in &linked.decls {
+        env.add(decl, wire::Limits::default().fuel)
+            .map_err(|e| format!("{path}: replay failed: {e:?}"))?;
     }
+    // Discovery lists the entry after all of its imports.
+    let entry_module = &files.last().ok_or("expected entry file")?.name;
     let mut entries = Vec::new();
     for &name in &args.exports {
-        let id = module
-            .lookup(name)
-            .ok_or_else(|| format!("{path}: unknown export {name}"))?;
+        let id = checked
+            .resolve(entry_module, name)
+            .map_err(|e| format!("{path}: cannot export {name}: {e}"))?
+            .and_then(|sym| linked.symbols.iter().position(|s| *s == sym))
+            .ok_or_else(|| format!("{path}: unknown export {name}"))? as u32;
         let entry = Node::Const(id, vec![]).expr();
         let (params, result) = infer_c_abi(&env, &entry)
             .map_err(|e| format!("{path}: cannot export {name}: {e:?}"))?;
@@ -126,20 +122,43 @@ pub(super) struct Stage<'a> {
     pub(super) dir: PathBuf,
 }
 
+/// Create an unused directory beside a path, readable only by this user.
+fn private_dir(beside: &Path) -> io::Result<PathBuf> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    for i in 0..100 {
+        let dir = beside.with_file_name(format!(".k1-{}-{i}", std::process::id()));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("no available staging directory"))
+}
+
+/// A temporary directory removed with everything in it.
+pub(super) struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub(super) fn new() -> Result<Self, String> {
+        let base = std::env::temp_dir();
+        let dir = private_dir(&base.join("scratch"));
+        dir.map(Self).map_err(|e| format!("{}: {e}", base.display()))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 impl<'a> Stage<'a> {
     pub(super) fn new(out: &'a str) -> Result<Self, String> {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        for i in 0..100 {
-            let dir = Path::new(out).with_file_name(format!(".k1-{}-{i}", std::process::id()));
-            match builder.create(&dir) {
-                Ok(()) => return Ok(Self { out, dir }),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("{out}: {e}")),
-            }
-        }
-        Err(format!("{out}: no available staging directory"))
+        let dir = private_dir(Path::new(out)).map_err(|e| format!("{out}: {e}"))?;
+        Ok(Self { out, dir })
     }
 
     fn write(out: &'a str, bytes: &[u8]) -> Result<Self, String> {

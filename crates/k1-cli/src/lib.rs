@@ -4,6 +4,7 @@ mod args;
 mod build;
 mod check;
 mod gc;
+mod help;
 use args::Args;
 use files::diagnostic;
 use heather_k1::{Env, Error, Kind, wire};
@@ -12,28 +13,32 @@ use heather_syntax_v2 as syntax;
 use std::{
     env, fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::Instant,
 };
 
-const HELP: &str = "Usage:
-  heather-k1 build <file.hthr> --export <fn>... --obj <out.o> [--opt <0|1|2|3|s>] [--target <triple>] [--header <out.h>] [--emit-c <out.c>] [--root <dir>]
-  heather-k1 build --owned <kernel> --obj <out.o> [--header <out.h>] [--emit-c <out.c>] [--cert <out.cert>]
-  heather-k1 verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]
-  heather-k1 check <file|dir>... [--root <dir>] [--cache <dir>] [--deny-axioms] [--json] [--wire-out <out.k1>]
-  heather-k1 gc <cache-dir> [--dry-run]
-  heather-k1 fmt <file|dir>... [--check|--write] [--quiet]
-  heather-k1 wire <file.hthr> -o <out.k1> [--root <dir>]
-  heather-k1 replay <file.k1w> [--arena] [--fuel <N>] [--json]
-  heather-k1 parse <file.hthr>
+/// Every command elaborates through the module builder. Without a cache the
+/// checked modules live in a private directory for the length of the run.
+struct Workspace {
+    dir: PathBuf,
+    _scratch: Option<build::Scratch>,
+}
 
-Owned --cert writes a companion <cert>.k1w required by verify-cert.
-Imports resolve from --root (default: the entry directory). Use self:: or
-super:: for relative paths. Namespaces are explicit in the source.
-Directories select .hthr files recursively. Wire output requires one entry.
-Use gc only with exclusive access to a trusted, offline cache.
-Formatting preserves // comments. Replay fuel defaults to 100000000.";
+impl Workspace {
+    fn new(cache: Option<&Path>) -> Result<Self, String> {
+        let scratch = cache.is_none().then(build::Scratch::new).transpose()?;
+        let dir = cache.or(scratch.as_ref().map(|s| s.0.as_path())).unwrap();
+        Ok(Self {
+            dir: dir.to_owned(),
+            _scratch: scratch,
+        })
+    }
+
+    fn build(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
+        heather_k1_modules::build_files(&self.dir, files).map_err(|e| e.to_string())
+    }
+}
 
 pub fn entry() -> ExitCode {
     let Ok(args) = env::args_os()
@@ -58,18 +63,36 @@ pub fn entry() -> ExitCode {
 
 fn run(args: &[&str]) -> Result<(), String> {
     let Some((&command, rest)) = args.split_first() else {
-        return Err(HELP.into());
+        return Err(help::overview());
     };
-    match command {
-        "-h" | "--help" if rest.is_empty() => {
-            println!("{HELP}");
-            Ok(())
+    // Help wins over other arguments, except after `--`.
+    let asks = |a: &&&str| matches!(**a, "-h" | "--help");
+    let topic = match command {
+        "-h" | "--help" | "help" => rest.first().copied(),
+        "-V" | "--version" if rest.is_empty() => {
+            println!("heather {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
         }
+        _ if rest.iter().take_while(|a| **a != "--").any(|a| asks(&a)) => Some(command),
+        _ => return dispatch(command, rest),
+    };
+    let text = match topic {
+        Some(name) => help::page(name)
+            .ok_or_else(|| format!("unknown command {name}\n\n{}", help::overview()))?,
+        None => help::overview(),
+    };
+    println!("{text}");
+    Ok(())
+}
+
+fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
+    let usage = |message: String| help::hint(command, &message);
+    match command {
         "build" if rest.first() == Some(&"--owned") => build::owned::build(&rest[1..]),
         "verify-cert" => build::owned::verify(rest),
         "build" => build::run(rest),
         "wire" => {
-            let args = Args::parse(rest, &[], &["-o", "--root"])?;
+            let args = Args::parse(rest, &[], &["-o", "--root"]).map_err(usage)?;
             check::run(&args, Some(args.get("-o").ok_or("missing -o")?))
         }
         "check" => {
@@ -77,19 +100,20 @@ fn run(args: &[&str]) -> Result<(), String> {
                 rest,
                 &["--json", "--deny-axioms"],
                 &["--root", "--wire-out", "--cache"],
-            )?;
+            )
+            .map_err(usage)?;
             check::run(&args, args.get("--wire-out"))
         }
         "gc" => {
-            let args = Args::parse(rest, &["--dry-run"], &[])?;
+            let args = Args::parse(rest, &["--dry-run"], &[]).map_err(usage)?;
             gc::run(args.one()?, args.has("--dry-run"))
         }
         "parse" => {
-            let args = Args::parse(rest, &[], &[])?;
+            let args = Args::parse(rest, &[], &[]).map_err(usage)?;
             process_file(args.one()?, None)
         }
         "fmt" => {
-            let args = Args::parse(rest, &["--check", "--write", "--quiet"], &[])?;
+            let args = Args::parse(rest, &["--check", "--write", "--quiet"], &[]).map_err(usage)?;
             if args.has("--check") && args.has("--write") {
                 return Err("--check and --write conflict".into());
             }
@@ -106,7 +130,7 @@ fn run(args: &[&str]) -> Result<(), String> {
             }
         }
         "replay" => {
-            let args = Args::parse(rest, &["--arena", "--json"], &["--fuel"])?;
+            let args = Args::parse(rest, &["--arena", "--json"], &["--fuel"]).map_err(usage)?;
             let mut limits = wire::Limits::default();
             if let Some(n) = args.get("--fuel") {
                 limits.fuel = n
@@ -121,7 +145,7 @@ fn run(args: &[&str]) -> Result<(), String> {
                 Instant::now(),
             )
         }
-        _ => Err(format!("unknown command {command}\n{HELP}")),
+        _ => Err(format!("unknown command {command}\n\n{}", help::overview())),
     }
 }
 
@@ -132,7 +156,7 @@ fn process_file(path: &str, fmt: Option<&Args>) -> Result<(), String> {
         return Err(format!("{path}: source exceeds 32-bit span limit"));
     }
     let report = |e: &syntax::Error| {
-        let message = format!("expected {}, found {:?}", e.expected, e.found);
+        let message = e.describe(&source);
         diagnostic(path, &source, e.span, &message)
     };
     let Some(args) = fmt else {

@@ -12,9 +12,13 @@ heather-k1 gc .k1-cache --dry-run
 `check` and `fmt` accept files and directories together. Directories select
 `.hthr` files recursively in sorted order, skipping nested symlinks. Each
 entry resolves imports from its own directory unless you supply `--root`.
-A wire output requires one entry and includes its imports. With `--cache`,
-wire generation still elaborates the whole batch for encoding. A denied
-axiom anywhere in the import graph prevents publication.
+A wire output requires one entry and includes its imports. A denied
+axiom anywhere in the import graph prevents publication. Without `--cache`,
+each module is still checked in its own scope, in a temporary directory.
+
+Errors print as `path:line:column: error: message` with the source line.
+`heather --help` lists the commands and `heather <command> --help` the
+options of one. The binaries `heather` and `heather-k1` are the same.
 
 Check JSON reports numeric `checked_decls` (source declarations), `files`,
 `cache_hits`, `cache_misses`, `axioms` and `elapsed_ms`. Shared files count

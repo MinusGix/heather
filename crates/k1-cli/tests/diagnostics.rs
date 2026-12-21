@@ -1,0 +1,131 @@
+//! What a user sees when a file does not check, with library imports in scope.
+use std::{fs, path::PathBuf, process::Command};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+fn binary() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
+}
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("heather-diagnostics-{}-{name}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn write(&self, name: &str, source: &str) { fs::write(self.0.join(name), source).unwrap() }
+
+    /// Output of a check run from this directory, and whether it passed.
+    fn check(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(binary()).current_dir(&self.0).arg("check").args(args).output().unwrap();
+        (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+    }
+
+    fn refused(&self, source: &str) -> String {
+        self.write("main.hthr", source);
+        let (ok, text) = self.check(&["main.hthr", "--cache", "cache"]);
+        assert!(!ok, "{source}: {text}");
+        text
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}
+
+#[test]
+fn errors_point_into_the_file_with_and_without_imports() {
+    let dir = Dir::new("plain");
+    dir.write("lib.hthr", "fn one -> Nat { 1 }");
+    let mismatch = "fn f(b: Bool) -> Nat { b }";
+    let expected = "error: type mismatch\nfn f(b: Bool) -> Nat { b }\n                       ^\nexpected: Nat\n   found: Bool\n";
+    let bools = "inductive Bool { True, False }\n";
+    assert_eq!(dir.refused(&format!("{bools}{mismatch}")), format!("main.hthr:2:24: {expected}"));
+    let imported = dir.refused(&format!("import lib;\n{bools}{mismatch}"));
+    assert_eq!(imported, format!("main.hthr:3:24: {expected}"));
+
+    // The file at fault can be an imported one.
+    dir.write("broken.hthr", "fn two -> Nat {\n    missing\n}\n");
+    let text = dir.refused("import broken;\nfn f -> Nat { two }");
+    assert_eq!(text, "broken.hthr:2:5: error: unknown name `missing`\n    missing\n    ^^^^^^^\n");
+    let text = dir.refused("import lib;\nimport absent;");
+    assert!(text.starts_with("main.hthr:2:1: error: cannot import absent ("), "{text}");
+    let text = dir.refused("import std::num;");
+    assert!(text.ends_with("Pass `--root lib` to import Heather's library from a checkout\n"), "{text}");
+}
+
+#[test]
+fn syntax_errors_quote_the_source() {
+    let dir = Dir::new("syntax");
+    dir.write("lib.hthr", "");
+    for (source, expected) in [
+        ("fn f -> Nat { let x = }", "main.hthr:1:23: error: expected expression, found `}`"),
+        ("fn f -> Nat { 0", "found the end of the file"),
+        ("fn f -> Nat { 0 }\nimport lib;", "main.hthr:2:1: error: `import` must come before every declaration"),
+    ] {
+        let text = dir.refused(source);
+        assert!(text.contains(expected), "{text}");
+    }
+}
+
+#[test]
+fn rejected_proofs_say_which_expression_and_why() {
+    let dir = Dir::new("proofs");
+    for (source, expected) in [
+        ("theorem t: 2 == 3 = Refl();",
+            "main.hthr:1:21: error: `Refl()` proves an equality only when both sides compute to the same value\n\
+             theorem t: 2 == 3 = Refl();\n                    ^^^^^^\n goal: 2 == 3\n left: 2\nright: 3\n"),
+        // The kernel rejects the whole theorem. The report names the arm.
+        ("theorem t(n: Nat): n == n {\n    match n {\n        Zero => Refl(),\n        Succ(k) => t(k),\n    }\n}",
+            "main.hthr:4:20: error: type mismatch\n        Succ(k) => t(k),\n                   ^^^^\nexpected: Succ(k) == Succ(k)\n   found: k == k\n"),
+        ("theorem t(n: Nat, h: n == 2): 2 == n = h;",
+            "main.hthr:1:40: error: type mismatch\ntheorem t(n: Nat, h: n == 2): 2 == n = h;\n                                       ^\nexpected: 2 == n\n   found: n == 2\n"),
+        ("theorem t: 1 == 1 { refl }",
+            "main.hthr:1:21: error: unknown name `refl`. Write `Refl()` for a proof by computation\ntheorem t: 1 == 1 { refl }\n                    ^^^^\n"),
+    ] {
+        assert_eq!(dir.refused(source), expected);
+    }
+}
+
+#[test]
+fn omega_and_holes_use_source_names() {
+    let dir = Dir::new("omega");
+    let cache = dir.0.join("cache");
+    let root = format!("{ROOT}/lib");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+        assert!(!ok);
+        assert!(!text.contains('#'), "{text}");
+        text
+    };
+    let text = run("import std::num;\ntheorem t(low, high: Nat, h: low <= high): high <= low = by omega;");
+    assert!(text.starts_with("main.hthr:2:58: error: omega: counterexample to high <= low ["), "{text}");
+    let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 = ?goal;");
+    assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
+    let text = run("import std::num;\ntheorem t: 2 * 3 == 6 = Refl();");
+    assert!(text.contains("goal: 2 * 3 == 6\nNat `*` does not compute here. Use `by ring`"), "{text}");
+}
+
+#[test]
+fn help_covers_every_command() {
+    let run = |args: &[&str]| {
+        let out = Command::new(binary()).args(args).output().unwrap();
+        (out.status.code(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+    };
+    let (code, overview) = run(&["--help"]);
+    assert_eq!(code, Some(0));
+    assert_eq!(run(&["help"]), (code, overview.clone()));
+    let commands: Vec<_> = overview.lines().skip_while(|l| *l != "Commands:").skip(1)
+        .take_while(|l| !l.is_empty()).map(|l| l.split_whitespace().next().unwrap()).collect();
+    assert!(commands.contains(&"check") && commands.contains(&"build"), "{overview}");
+    for command in commands {
+        let page = run(&[command, "--help"]);
+        assert!(page.0 == Some(0) && page.1.contains(&format!("Usage: heather {command}")), "{page:?}");
+        assert_eq!(run(&["help", command]), page);
+    }
+    let (code, text) = run(&["check", "--frobnicate", "x.hthr"]);
+    assert!(code != Some(0) && text.contains("--frobnicate") && text.contains("heather check --help"), "{text}");
+}
