@@ -1,0 +1,323 @@
+import self::env;
+import k1::syntax::ast;
+
+// The object language cannot reference a primitive when its spelling has
+// been shadowed. Name resolution always consults the telescope first.
+fn spellingNat() -> List<Nat> { [78, 97, 116] }
+fn spellingZero() -> List<Nat> { [90, 101, 114, 111] }
+fn spellingSucc() -> List<Nat> { [83, 117, 99, 99] }
+fn spellingSort() -> List<Nat> { [83, 111, 114, 116] }
+fn spellingUnit() -> List<Nat> { [85, 110, 105, 116] }
+fn spellingTriv() -> List<Nat> { [84, 114, 105, 118] }
+fn spellingEmpty() -> List<Nat> { [69, 109, 112, 116, 121] }
+fn spellingRefl() -> List<Nat> { [82, 101, 102, 108] }
+fn spellingJ() -> List<Nat> { [74] }
+fn spellingSigma() -> List<Nat> { [83, 105, 103, 109, 97] }
+fn spellingPi() -> List<Nat> { [80, 105] }
+
+fn primitive_atom(n: List<Nat>) -> Option<Expr> {
+    match textEq(n, spellingNat()) {
+        True => Some(ENat),
+        False => match textEq(n, spellingZero()) {
+            True => Some(EZero),
+            False => match textEq(n, spellingSort()) {
+                True => Some(ESort(Lit(0))),
+                False => match textEq(n, spellingUnit()) {
+                    True => Some(EUnit(Lit(0))),
+                    False => match textEq(n, spellingTriv()) {
+                        True => Some(ETriv(Lit(0))),
+                        False => match textEq(n, spellingEmpty()) {
+                            True => Some(EEmpty(Lit(0))),
+                            False => None,
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+fn elab_name(env: ElabEnv, s: LocalScope, n: List<Nat>) -> Option<Expr> {
+    match resolve_name(env, s, n) {
+        Some(x) => Some(x),
+        None => primitive_atom(n),
+    }
+}
+fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<Nat>) -> Bool {
+    both(textEq(n, spelling), Option_is_none(resolve_name(env, s, n)))
+}
+fn term_type(env: ElabEnv, s: LocalScope, e: Expr) -> Option<Expr> {
+    match term_head(env.globals, infer(env.globals, 0, e, s.ctx)) {
+        Ok(t) => Some(t),
+        Err(_) => None,
+    }
+}
+fn goal_refl(env: ElabEnv, goal: Option<Expr>) -> Option<Expr> {
+    match goal {
+        Some(t) => match whnf(env.globals, 12, t) {
+            EId(a, x, _) => Some(ERefl(a, x)),
+            _ => None,
+        },
+        None => None,
+    }
+}
+fn TermStep -> Sort { LocalScope -> STerm -> Option<Expr> -> Option<Expr> }
+fn elab_j(env: ElabEnv, s: LocalScope, m, b, p: STerm, go: TermStep) -> Option<Expr> {
+    match go(s, p, None) {
+        Some(q) => match term_type(env, s, q) {
+            Some(EId(t, x, _)) => match go(s, m, None) {
+                Some(f) => match go(s, b, Some(App(App(f, x), ERefl(t, x)))) {
+                    Some(y) => Some(EJ(f, y, q)),
+                    None => None,
+                },
+                None => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+fn elab_apply(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) -> Option<Expr> {
+    match go(s, f, None) {
+        Some(g) => match term_type(env, s, g) {
+            Some(Pi(t, _)) => match go(s, a, Some(t)) {
+                Some(x) => Some(App(g, x)),
+                None => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+fn elab_unary(env: ElabEnv, s: LocalScope, n: List<Nat>, x: STerm, go: TermStep) -> Option<Expr> {
+    match is_primitive(env, s, n, spellingSucc()) {
+        True => Option_map(go(s, x, Some(ENat)), |a: Expr| ESucc(a)),
+        False => match is_primitive(env, s, n, spellingRefl()) {
+            True => match go(s, x, None) {
+                Some(a) => Option_map(term_type(env, s, a), |t: Expr| ERefl(t, a)),
+                None => None,
+            },
+            False => match either(is_primitive(env, s, n, spellingPi()), is_primitive(env, s, n, spellingSigma())) {
+                True => match go(s, x, None) {
+                    Some(Lam(a, b)) => Some(choose(textEq(n, spellingPi()), Pi(a, b), Sigma(a, b))),
+                    _ => None,
+                },
+                False => elab_apply(env, s, SName(n), x, go),
+            },
+        },
+    }
+}
+fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) -> Option<Expr> {
+    match f {
+        SName(n) => elab_unary(env, s, n, a, go),
+        SCall(SCall(SName(n), m), b) => match is_primitive(env, s, n, spellingJ()) {
+            True => elab_j(env, s, m, b, a, go),
+            False => elab_apply(env, s, f, a, go),
+        },
+        _ => elab_apply(env, s, f, a, go),
+    }
+}
+fn elab_binder(s: LocalScope, n: List<Nat>, a, b: STerm, goal: Option<Expr>, lam: Bool, go: TermStep) -> Option<Expr> {
+    match go(s, a, None) {
+        Some(t) => match go(extend_scope(s, n, t), b, match goal { Some(Pi(_, u)) => Some(u), _ => None }) {
+            Some(e) => Some(choose(lam, Lam(t, e), Pi(t, e))),
+            None => None,
+        },
+        None => None,
+    }
+}
+fn elab_eq(env: ElabEnv, s: LocalScope, a, b: STerm, go: TermStep) -> Option<Expr> {
+    match go(s, a, None) {
+        Some(x) => match term_type(env, s, x) {
+            Some(t) => Option_map(go(s, b, Some(t)), |y: Expr| EId(t, x, y)),
+            None => None,
+        },
+        None => None,
+    }
+}
+
+// The eliminator's second binder is the induction hypothesis. For a
+// one-variable Succ pattern we retain that binder under an empty name.
+fn elab_nat_cases(s: LocalScope, major, target: Expr, base, step: STerm,
+    k, ih: List<Nat>, go: TermStep) -> Option<Expr> {
+    let under_k = shift(target, 1, 0);
+    let body_scope = extend_scope(extend_scope(s, k, ENat), ih, under_k);
+    match go(s, base, Some(target)) {
+        Some(b) => match go(body_scope, step, Some(shift(under_k, 1, 0))) {
+            Some(r) => Some(ElimNat(Lam(ENat, under_k), b, Lam(ENat, Lam(under_k, r)), major)),
+            None => None,
+        },
+        None => None,
+    }
+}
+fn elab_succ_arm(s: LocalScope, e, t: Expr, b, p, r: STerm, go: TermStep) -> Option<Expr> {
+    match p {
+        SCall(SName(c), SName(k)) => match textEq(c, spellingSucc()) {
+            True => elab_nat_cases(s, e, t, b, r, k, Nil, go),
+            False => None,
+        },
+        SCall(SCall(SName(c), SName(k)), SName(ih)) => match textEq(c, spellingSucc()) {
+            True => elab_nat_cases(s, e, t, b, r, k, ih, go),
+            False => None,
+        },
+        _ => None,
+    }
+}
+// The first constructor identifies the recursor for a monomorphic
+// enumeration. Check every pattern against its slot and the final count
+// against the recursor slot before supplying the major premise.
+fn enum_minors(env: ElabEnv, s: LocalScope, arms: STerm, go: TermStep, t: Expr,
+    rec: Nat, i: Nat, acc: Expr) -> Option<Expr> {
+    match arms generalizing (i, acc) {
+        SEnd => match same(i, rec) { True => Some(acc), False => None },
+        SArm(p, body, _) with (_, _, next) => match p {
+            SName(n) => match resolve_name(env, empty_scope(), n) {
+                Some(Const(j, _)) => match same(i, j) {
+                    True => match go(s, body, Some(t)) {
+                        Some(x) => next(Succ(i), App(acc, x)),
+                        None => None,
+                    },
+                    False => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+fn elab_enum(env: ElabEnv, s: LocalScope, arms: STerm, go: TermStep, major, t: Expr,
+    family_slot: Nat) -> Option<Expr> {
+    match rule_of(env.globals, Succ(family_slot)) {
+        Constructor(rec, _, _) => {
+            let motive = Lam(Const(family_slot, NoneL), shift(t, 1, 0));
+            let start = App(Const(rec, MoreL(Lit(0), NoneL)), motive);
+            match enum_minors(env, s, arms, go, t, rec, Succ(family_slot), start) {
+                None => None,
+                Some(f) => Some(App(f, major)),
+            }
+        },
+        _ => None,
+    }
+}
+fn elab_nat_match(s: LocalScope, e, t: Expr, arms: STerm, go: TermStep) -> Option<Expr> {
+    match arms {
+        SArm(SName(z), b, SArm(p, r, SEnd)) => match textEq(z, spellingZero()) {
+            False => None,
+            True => elab_succ_arm(s, e, t, b, p, r, go),
+        },
+        _ => None,
+    }
+}
+
+fn elab_match(env: ElabEnv, s: LocalScope, x, arms: STerm, goal: Option<Expr>, go: TermStep) -> Option<Expr> {
+    match goal {
+        None => None,
+        Some(t) => match go(s, x, None) {
+            None => None,
+            Some(e) => match term_type(env, s, e) {
+                Some(ENat) => elab_nat_match(s, e, t, arms, go),
+                Some(Const(i, NoneL)) => elab_enum(env, s, arms, go, e, t, i),
+                _ => None,
+            },
+        },
+    }
+}
+
+// The height budget decreases on every descent, including nested
+// patterns and primitive calls. Exhaustion rejects the declaration.
+fn elab_at(env: ElabEnv, fuel: Nat, s: LocalScope, e: STerm, goal: Option<Expr>) -> Option<Expr> {
+    match fuel generalizing (s, e, goal) {
+        Zero => None,
+        Succ(_) with (go) => match e {
+            SName(n) => elab_name(env, s, n),
+            SNum(n) => Some(ENatLit(digits(n))),
+            SCall(f, a) => elab_call(env, s, f, a, go),
+            SNullary(SName(n)) => match is_primitive(env, s, n, spellingRefl()) {
+                True => goal_refl(env, goal),
+                False => elab_name(env, s, n),
+            },
+            SLam(n, a, b) => elab_binder(s, n, a, b, goal, True, go),
+            SPi(n, a, b) => elab_binder(s, n, a, b, None, False, go),
+            SEq(a, b) => elab_eq(env, s, a, b, go),
+            SMatch(x, arms) => elab_match(env, s, x, arms, goal, go),
+            _ => None,
+        },
+    }
+}
+fn elab_term(env: ElabEnv, s: LocalScope, e: STerm, goal: Option<Expr>) -> Option<Expr> {
+    elab_at(env, 128, s, e, goal)
+}
+
+fn elab_telescope(env: ElabEnv, p: STerm, s: LocalScope) -> Option<LocalScope> {
+    match p generalizing (s) {
+        SEnd => Some(s),
+        SField(n, t, _) with (_, go) => match elab_term(env, s, t, None) {
+            Some(a) => go(extend_scope(s, n, a)),
+            None => None,
+        },
+        _ => None,
+    }
+}
+fn elab_params(env: ElabEnv, p: STerm) -> Option<LocalScope> {
+    elab_telescope(env, p, empty_scope())
+}
+fn lower_definition(env: ElabEnv, params, ty, body: STerm, flag: Nat) -> Option<Decl> {
+    match elab_params(env, params) {
+        None => None,
+        Some(s) => match elab_term(env, s, ty, None) {
+            None => None,
+            Some(t) => match elab_term(env, s, body, Some(t)) {
+                None => None,
+                Some(v) => Some(DefDecl(close_pi(s.ctx, t), close_lam(s.ctx, v), flag)),
+            },
+        },
+    }
+}
+fn publish_definition(env: ElabEnv, n: List<Nat>, d: Option<Decl>) -> Option<ElabEnv> {
+    match name_index(env.names, n) {
+        Some(_) => None,
+        None => match d {
+            None => None,
+            Some(decl) => match check_decl(env.globals, env.next, 0, decl) {
+                Denied => None,
+                Admitted(i, g) => Some(MkElabEnv(g, i, Cons(n, env.names))),
+            },
+        },
+    }
+}
+fn elab_decl(env: ElabEnv, d: SDecl) -> Option<ElabEnv> {
+    match d {
+        SFn(n, p, ty, b) => publish_definition(env, n, lower_definition(env, p, ty, b, 1)),
+        STheorem(n, p, ty, b) => publish_definition(env, n, lower_definition(env, p, ty, b, 0)),
+        _ => None,
+    }
+}
+
+// Compile a primitive recursive Nat fold. The predecessor and the
+// induction hypothesis occupy different slots under the step lambda.
+fn fold_example() -> SDecl {
+    let n = SName(spellingNat());
+    let x = SName([120]);
+    let k = SName([107]);
+    let ih = SName([105]);
+    let succ = SName(spellingSucc());
+    let arms = SArm(SName(spellingZero()), SNum(0),
+        SArm(SCall(SCall(succ, k), ih), SCall(succ, ih), SEnd));
+    SFn([102], SField([120], n, SEnd), n, SMatch(x, arms))
+}
+theorem fold_checked(): Option_is_some(elab_decl(empty_env(), fold_example())) == True { Refl() }
+
+// J(|z:Nat,q:x==z| x==z, Refl(), p) in x:Nat, y:Nat, p:x==y.
+fn path_example() -> SDecl {
+    let n = SName(spellingNat());
+    let x = SName([120]);
+    let y = SName([121]);
+    let z = SName([122]);
+    let p = SName([112]);
+    let params = SField([120], n, SField([121], n, SField([112], SEq(x, y), SEnd)));
+    let family_term = SLam([122], n, SLam([113], SEq(x, z), SEq(x, z)));
+    let j = SCall(SName(spellingJ()), family_term);
+    STheorem([116], params, SEq(x, y), SCall(SCall(j, SNullary(SName(spellingRefl()))), p))
+}
+theorem path_checked(): Option_is_some(elab_decl(empty_env(), path_example())) == True { Refl() }

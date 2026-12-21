@@ -1,0 +1,185 @@
+import self::elab;
+import k1::syntax::parser;
+
+// Constructor fields are stored newest first, like the checker's Ctx.
+// A bare reference to the family is a direct recursive field. The
+// family is deliberately absent from the environment for plain fields.
+fn lower_fields(env: ElabEnv, family_name: List<Nat>, fields: STerm,
+    s: LocalScope, acc: Fields) -> Option<Fields> {
+    match fields generalizing (s, acc) {
+        SEnd => Some(acc),
+        SField(n, ty, _) with (_, go) => match name_index(s.locals, n) {
+            Some(_) => None,
+            None => match (match ty { SName(x) => textEq(x, family_name), _ => False }) {
+                True => go(extend_scope(s, n, Const(env.next, NoneL)), Recursive(0, Closed, Closed, acc)),
+                False => match elab_term(env, s, ty, None) {
+                    None => None,
+                    Some(t) => go(extend_scope(s, n, t), Plain(t, acc)),
+                },
+            },
+        },
+        _ => None,
+    }
+}
+
+fn lower_ctors(env: ElabEnv, n: List<Nat>, cs: STerm) -> Option<Ctors> {
+    match cs {
+        SEnd => Some(NoCtors),
+        SField(_, fields, _) with (_, tail) => match lower_fields(env, n, fields, empty_scope(), NoFields) {
+            None => None,
+            Some(fs) => match tail {
+                None => None,
+                Some(rest) => Some(Ctor(fs, Closed, rest)),
+            },
+        },
+        _ => None,
+    }
+}
+
+// Publish names in lockstep with signature slots. The anonymous slot
+// after an inductive's constructors is reserved for its recursor.
+fn publish_names(xs: STerm, names: List<List<Nat>>) -> Option<List<List<Nat>>> {
+    match xs generalizing (names) {
+        SEnd => Some(names),
+        SField(n, _, _) with (_, go) => match name_index(names, n) {
+            None => go(Cons(n, names)),
+            Some(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn publish_block(env: ElabEnv, names: List<List<Nat>>, cs: Ctors, eta: Nat) -> Option<ElabEnv> {
+    let ms = Member(Closed, Lit(0), cs, NoMembers);
+    match check_decl(env.globals, env.next, 0, BlockDecl(Closed, ms, eta)) {
+        Denied => None,
+        Admitted(i, g) => Some(MkElabEnv(g, i, names)),
+    }
+}
+
+fn lower_inductive(env: ElabEnv, n: List<Nat>, cs: STerm) -> Option<ElabEnv> {
+    match name_index(env.names, n) {
+        Some(_) => None,
+        None => match publish_names(cs, Cons(n, env.names)) {
+            None => None,
+            Some(names) => match lower_ctors(env, n, cs) {
+                None => None,
+                Some(ctors) => publish_block(env, Cons(Nil, names), ctors, 0),
+            },
+        },
+    }
+}
+
+fn lower_struct(env: ElabEnv, n: List<Nat>, fields: STerm) -> Option<ElabEnv> {
+    let builder = Cons(77, Cons(107, n));
+    match name_index(env.names, n) {
+        Some(_) => None,
+        None => match name_index(env.names, builder) {
+            Some(_) => None,
+            None => match publish_names(fields, Cons(builder, Cons(n, env.names))) {
+                None => None,
+                Some(names) => match lower_fields(env, n, fields, empty_scope(), NoFields) {
+                    None => None,
+                    Some(fs) => publish_block(env, names, Ctor(fs, Closed, NoCtors), 1),
+                },
+            },
+        },
+    }
+}
+
+fn elaborate(env: ElabEnv, d: SDecl) -> Option<ElabEnv> {
+    match d {
+        SInductive(n, cs) => lower_inductive(env, n, cs),
+        SStruct(n, fields) => lower_struct(env, n, fields),
+        _ => elab_decl(env, d),
+    }
+}
+
+fn elab_program(ds: List<SDecl>, env: ElabEnv) -> Option<ElabEnv> {
+    match ds generalizing (env) {
+        Nil => Some(env),
+        Cons(d, _) with (go) => match elaborate(env, d) {
+            None => None,
+            Some(next) => go(next),
+        },
+    }
+}
+
+fn check_parsed(p: Option<List<SDecl>>) -> Option<ElabEnv> {
+    match p {
+        None => None,
+        Some(ds) => elab_program(ds, empty_env()),
+    }
+}
+fn pipeline(src: List<Nat>) -> Option<ElabEnv> { check_parsed(parse_file(src)) }
+fn accepts(src: List<Nat>) -> Bool {
+    match pipeline(src) { None => False, Some(_) => True }
+}
+theorem pipeline_parsed(p: Option<List<SDecl>>, ds: List<SDecl>, h: p == Some(ds)):
+    check_parsed(p) == elab_program(ds, empty_env()) {
+    cong(check_parsed, p, Some(ds), h)
+}
+
+// fn id(x:Nat)->Nat{x}
+theorem pipeline_identity():
+    accepts([102, 110, 32, 105, 100, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 120, 125]) == True { Refl() }
+
+// theorem t(x:Nat):x == x{Refl()}
+theorem pipeline_dependent():
+    accepts([116, 104, 101, 111, 114, 101, 109, 32, 116, 40, 120, 58, 78, 97, 116, 41, 58, 120, 32, 61, 61, 32, 120, 123, 82, 101, 102, 108, 40, 41, 125]) == True { Refl() }
+
+// inductive I { A, B(x:Nat) }
+theorem pipeline_inductive():
+    accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 32, 123, 32, 65, 44, 32, 66, 40, 120, 58, 78, 97, 116, 41, 32, 125]) == True { Refl() }
+
+// struct Box { val:Nat }
+theorem pipeline_record():
+    accepts([115, 116, 114, 117, 99, 116, 32, 66, 111, 120, 32, 123, 32, 118, 97, 108, 58, 78, 97, 116, 32, 125]) == True { Refl() }
+
+// fn f()->Nat{Nat}
+theorem pipeline_bad_body():
+    accepts([102, 110, 32, 102, 40, 41, 45, 62, 78, 97, 116, 123, 78, 97, 116, 125]) == False { Refl() }
+
+// theorem t():0 == 1{Refl()}
+theorem pipeline_bad_proof():
+    accepts([116, 104, 101, 111, 114, 101, 109, 32, 116, 40, 41, 58, 48, 32, 61, 61, 32, 49, 123, 82, 101, 102, 108, 40, 41, 125]) == False { Refl() }
+
+// inductive I{A}fn f()->I{A}
+theorem pipeline_linked():
+    accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 123, 65, 125, 102, 110, 32, 102, 40, 41, 45, 62, 73, 123, 65, 125]) == True { Refl() }
+
+// fn f()->(x:Nat)->Nat{|x:Nat|x}
+theorem pipeline_lambda():
+    accepts([102, 110, 32, 102, 40, 41, 45, 62, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 124, 120, 58, 78, 97, 116, 124, 120, 125]) == True { Refl() }
+
+// fn d()->Sort{Sigma(|x:Nat|x==x)}
+theorem pipeline_sigma():
+    accepts([102, 110, 32, 100, 40, 41, 45, 62, 83, 111, 114, 116, 123, 83, 105, 103, 109, 97, 40, 124, 120, 58, 78, 97, 116, 124, 120, 61, 61, 120, 41, 125]) == True { Refl() }
+
+// inductive I{A,B(i:I)}
+theorem pipeline_recursive():
+    accepts([105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 73, 123, 65, 44, 66, 40, 105, 58, 73, 41, 125]) == True { Refl() }
+
+// struct B{n:Nat}fn f()->B{MkB(0)}
+theorem pipeline_builder():
+    accepts([115, 116, 114, 117, 99, 116, 32, 66, 123, 110, 58, 78, 97, 116, 125, 102, 110, 32, 102, 40, 41, 45, 62, 66, 123, 77, 107, 66, 40, 48, 41, 125]) == True { Refl() }
+
+// fn i(A:Sort,x:A)->A{x}
+theorem pipeline_polymorphic():
+    accepts([102, 110, 32, 105, 40, 65, 58, 83, 111, 114, 116, 44, 120, 58, 65, 41, 45, 62, 65, 123, 120, 125]) == True { Refl() }
+
+// fn m->Nat{match 0{Zero=>1,Succ(k)=>k}}
+// Check both sides of the token boundary separately to bound proof reduction.
+fn matchProgram() -> List<Nat> {
+    [102, 110, 32, 109, 45, 62, 78, 97, 116, 123, 109, 97, 116, 99, 104, 32, 48, 123, 90, 101, 114, 111, 61, 62, 49, 44, 83, 117, 99, 99, 40, 107, 41, 61, 62, 107, 125, 125]
+}
+fn matchTokens() -> List<Token> {
+    [KFn, Word([109]), Arrow, Word(spellingNat()), LBrace, KMatch, NumberToken(0), LBrace,
+        Word(spellingZero()), FatArrow, NumberToken(1), Comma, Word(spellingSucc()), LParen,
+        Word([107]), RParen, FatArrow, Word([107]), RBrace, RBrace]
+}
+theorem matchLexed(): lex(matchProgram()) == matchTokens() { Refl() }
+fn acceptTokens(ts: List<Token>) -> Bool {
+    match check_parsed(parseItems(Succ(len(ts)), ts)) { None => False, Some(_) => True }
+}
+theorem matchElaborated(): acceptTokens(matchTokens()) == True { Refl() }

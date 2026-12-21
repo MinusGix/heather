@@ -1,0 +1,12 @@
+export import std::text::string;
+export import self::kernel::decoder;
+export import self::kernel::laws;
+export import self::syntax::fmt;
+export import self::elab::pipeline;
+
+// Bridge the scalar stream to the validated std text representation.
+fn sourceCodes(s: String) -> List<Nat> {
+    map(s.chars, |c: Char| c.code)
+}
+fn lexString(s: String) -> List<Token> { lex(sourceCodes(s)) }
+fn checkString(s: String) -> Bool { accepts(sourceCodes(s)) }

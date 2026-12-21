@@ -1,0 +1,406 @@
+import self::decoder;
+
+namespace Kernel {
+    // Relate the checker comparison to the arithmetic library. The checker
+    // uses pred outside the recursive call to keep strict evaluation bounded.
+    theorem kernel_le_leb(a, b: Nat): le(a, b) == leb(a, b) {
+        match a generalizing (b) {
+            Zero => Refl(),
+            Succ(i) with (ih) => match b { Zero => Refl(), Succ(j) => ih(j) },
+        }
+    }
+
+    theorem kernel_le_true(a, b: Nat, h: a <= b): le(a, b) == True {
+        by rw(kernel_le_leb(a, b), leb_true(a, b, h))
+    }
+
+    theorem larger_max(a, b: Nat): larger(a, b) == max(a, b) {
+        cong(|x: Bool| select(x, b, a), le(a, b), leb(a, b), kernel_le_leb(a, b))
+    }
+
+    // The semantic preorder is pointwise in an arbitrary universe assignment,
+    // independently of width limits and canonical encodings on the wire.
+    fn LevelLe(a, b: LevelExpr, v: Nat → Nat) → Sort {
+        Le(level_eval(a, v), level_eval(b, v))
+    }
+
+    theorem level_refl(a: LevelExpr, v: Nat → Nat): LevelLe(a, a, v) {
+        le_refl(level_eval(a, v))
+    }
+
+    theorem level_trans(a, b, c: LevelExpr, v: Nat → Nat, ab: LevelLe(a, b, v), bc: LevelLe(b, c, v)): LevelLe(a, c, v) {
+        le_trans(level_eval(a, v), level_eval(b, v), level_eval(c, v), ab, bc)
+    }
+
+    theorem level_max_left(a, b: LevelExpr, v: Nat → Nat): LevelLe(a, Max(a, b), v) {
+        eq_subst_l(|n: Nat| level_eval(a, v) <= n,
+            larger_max(level_eval(a, v), level_eval(b, v)), le_max_l(level_eval(a, v), level_eval(b, v)))
+    }
+
+    theorem level_max_right(a, b: LevelExpr, v: Nat → Nat): LevelLe(b, Max(a, b), v) {
+        eq_subst_l(|n: Nat| level_eval(b, v) <= n,
+            larger_max(level_eval(a, v), level_eval(b, v)), le_max_r(level_eval(a, v), level_eval(b, v)))
+    }
+
+    theorem level_max_le(a, b, c: LevelExpr, v: Nat → Nat, ac: LevelLe(a, c, v), bc: LevelLe(b, c, v)): LevelLe(Max(a, b), c, v) {
+        eq_subst_l(|n: Nat| n <= level_eval(c, v),
+            larger_max(level_eval(a, v), level_eval(b, v)),
+            max_le(level_eval(a, v), level_eval(b, v), level_eval(c, v), ac, bc))
+    }
+
+    theorem specialize_max(a, b: LevelExpr, ls: Levels):
+        specialize(Max(a, b), ls) == Max(specialize(a, ls), specialize(b, ls)) { Refl() }
+
+    theorem specialize_atom(p: Nat, k: Digits, ls: Levels):
+        specialize(Atom(p, k), ls) == offset(argument(ls, p), k) { Refl() }
+
+    theorem specialize_arity(ls, args: Levels):
+        arity(map_levels(ls, |a: LevelExpr| specialize(a, args))) == arity(ls) {
+        match ls {
+            NoneL => Refl(),
+            MoreL(_, rest) with (ih) => nat_cong(|n: Nat| Succ(n),
+                arity(map_levels(rest, |a: LevelExpr| specialize(a, args))), arity(rest), ih),
+        }
+    }
+
+    theorem specialize_argument(ls, args: Levels, i: Nat):
+        argument(map_levels(ls, |x: LevelExpr| specialize(x, args)), i) == specialize(argument(ls, i), args) {
+        match ls generalizing (i) {
+            NoneL => Refl(),
+            MoreL(_, _) with (ih) => match i { Zero => Refl(), Succ(j) => ih(j) },
+        }
+    }
+
+    // Reflexivity of the executable comparison, including sparse maxima
+    // and the arbitrary byte spines retained by the decoder.
+    theorem subtract_succ(a, b: Nat): subtract(Succ(a), Succ(b)) == subtract(a, b) {
+        match b {
+            Zero => Refl(),
+            Succ(j) with (ih) => nat_cong(pred, subtract(Succ(a), Succ(j)), subtract(a, j), ih),
+        }
+    }
+
+    theorem subtract_self(a: Nat): subtract(a, a) == 0 {
+        match a {
+            Zero => Refl(),
+            Succ(i) with (ih) => trans(subtract(Succ(i), Succ(i)), subtract(i, i), 0, subtract_succ(i, i), ih),
+        }
+    }
+
+    theorem at_most_self(a: Nat): at_most(a, a) == True { by rw(subtract_self(a)) }
+
+    theorem digits_refl(x: Digits): compare_digits(x, x, True) == True {
+        match x {
+            Done => Refl(),
+            Digit(b, h) with (ih) => eq_subst_l(|z: Bool| compare_digits(h, h, z) == True, at_most_self(b), ih),
+        }
+    }
+
+    theorem both_true(a, b: Bool, ha: a == True, hb: b == True): both(a, b) == True { by rw(ha, hb) }
+
+    theorem either_from(a, b: Bool, side: Bool, h: choose(side, a, b) == True):
+        either(a, b) == True {
+        match side generalizing (h) {
+            True => eq_subst_l(|z: Bool| either(z, b) == True, h, Refl()),
+            False => match a { False => h, True => Refl() },
+        }
+    }
+
+    theorem level_weaken(x, a, b: LevelExpr, side: Bool,
+        h: level_le(x, choose(side, a, b)) == True): level_le(x, Max(a, b)) == True {
+        match x generalizing (h) {
+            Lit(n) => match side generalizing (h) {
+                True => either_from(literal_le(n, a), literal_le(n, b), True, h),
+                False => either_from(literal_le(n, a), literal_le(n, b), False, h),
+            },
+            Wide(k) => match side generalizing (h) {
+                True => either_from(wide_le(k, a), wide_le(k, b), True, h),
+                False => either_from(wide_le(k, a), wide_le(k, b), False, h),
+            },
+            Atom(p, k) => match side generalizing (h) {
+                True => either_from(covers(a, p, k), covers(b, p, k), True, h),
+                False => either_from(covers(a, p, k), covers(b, p, k), False, h),
+            },
+            Max(l, r) with (f, g) => both_true(level_le(l, Max(a, b)), level_le(r, Max(a, b)),
+                f(Bool_and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).left),
+                g(Bool_and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).right)),
+        }
+    }
+
+    theorem level_le_refl(x: LevelExpr): level_le(x, x) == True {
+        match x {
+            Lit(n) => literal_le_refl(n),
+            Wide(k) => digits_refl(k),
+            Atom(p, k) => both_true(byte_eq(p, p), compare_digits(k, k, True),
+                both_true(at_most(p, p), at_most(p, p), at_most_self(p), at_most_self(p)), digits_refl(k)),
+            Max(a, b) with (f, g) => both_true(level_le(a, Max(a, b)), level_le(b, Max(a, b)),
+                level_weaken(a, a, b, True, f), level_weaken(b, a, b, False, g)),
+        }
+    }
+
+    // The traversal maps universe arguments even when the action is pure lifting.
+    theorem levels_id(ls: Levels): map_levels(ls, |l: LevelExpr| l) == ls {
+        match ls {
+            NoneL => Refl(),
+            MoreL(l, r) with (ih) => cong(|s: Levels| MoreL(l, s), map_levels(r, |x: LevelExpr| x), r, ih),
+        }
+    }
+
+    theorem const_id(i: Nat, ls: Levels): Const(i, map_levels(ls, |l: LevelExpr| l)) == Const(i, ls) {
+        by rw(levels_id(ls))
+    }
+
+    theorem congr1(k: Expr → Expr, {a, a1: Expr},
+        ha: a == a1):
+        k(a) == k(a1) { by rw(ha) }
+    theorem congr2(k: Expr → Expr → Expr, {a, b, a1, b1: Expr},
+        ha: a == a1, hb: b == b1):
+        k(a, b) == k(a1, b1) { by rw(ha, hb) }
+    theorem congr3(k: Expr → Expr → Expr → Expr, {a, b, c, a1, b1, c1: Expr},
+        ha: a == a1, hb: b == b1, hc: c == c1):
+        k(a, b, c) == k(a1, b1, c1) { by rw(ha, hb, hc) }
+    theorem congr4(k: Expr → Expr → Expr → Expr → Expr, {a, b, c, d, a1, b1, c1, d1: Expr},
+        ha: a == a1, hb: b == b1, hc: c == c1, hd: d == d1):
+        k(a, b, c, d) == k(a1, b1, c1, d1) { by rw(ha, hb, hc, hd) }
+
+    theorem choose_var(b: Bool, i: Nat): choose(b, Var(i), Var(i)) == Var(i) {
+        match b { True => Refl(), False => Refl() }
+    }
+
+    theorem shift_zero(e: Expr, d: Nat): shift(e, 0, d) == e {
+        match e generalizing (d) {
+            Var(i) => choose_var(le(d, i), i),
+            Pi(_, _) with (f, g) => congr2(Pi, f(d), g(Succ(d))),
+            Lam(_, _) with (f, g) => congr2(Lam, f(d), g(Succ(d))),
+            Sigma(_, _) with (f, g) => congr2(Sigma, f(d), g(Succ(d))),
+            App(_, _) with (f, g) => congr2(App, f(d), g(d)),
+            EPair(_, _, _) with (f, g, h) => congr3(EPair, f(d), g(d), h(d)),
+            Fst(_) with (f) => congr1(Fst, f(d)),
+            Snd(_) with (f) => congr1(Snd, f(d)),
+            EId(_, _, _) with (f, g, h) => congr3(EId, f(d), g(d), h(d)),
+            ERefl(_, _) with (f, g) => congr2(ERefl, f(d), g(d)),
+            EJ(_, _, _) with (f, g, h) => congr3(EJ, f(d), g(d), h(d)),
+            ESquash(_) with (f) => congr1(ESquash, f(d)),
+            EMkSquash(_, _) with (f, g) => congr2(EMkSquash, f(d), g(d)),
+            EElimSquash(_, _, _) with (f, g, h) => congr3(EElimSquash, f(d), g(d), h(d)),
+            EUnsquashEmpty(_) with (f) => congr1(EUnsquashEmpty, f(d)),
+            ESucc(_) with (f) => congr1(ESucc, f(d)),
+            ElimNat(_, _, _, _) with (f, g, h, j) => congr4(ElimNat, f(d), g(d), h(d), j(d)),
+            Const(i, ls) => const_id(i, ls),
+            _ => Refl(),
+        }
+    }
+
+    theorem kernel_plus_assoc(i, a, b: Nat): plus(plus(i, a), b) == plus(i, plus(a, b)) {
+        match b {
+            Zero => Refl(),
+            Succ(k) with (ih) => nat_cong(|n: Nat| Succ(n), plus(plus(i, a), k), plus(i, plus(a, k)), ih),
+        }
+    }
+
+    theorem kernel_plus_le(i, a: Nat): i <= plus(i, a) {
+        match a { Zero => le_refl(i), Succ(k) with (ih) => le_succ_r(i, plus(i, k), ih) }
+    }
+
+    theorem shift_above(d, i, a: Nat, h: le(d, i) == True):
+        shift_var(a, d, i) == Var(plus(i, a)) {
+        cong(|b: Bool| choose(b, Var(plus(i, a)), Var(i)), le(d, i), True, h)
+    }
+
+    theorem shift_below(d, i, a: Nat, h: le(d, i) == False):
+        shift_var(a, d, i) == Var(i) {
+        cong(|b: Bool| choose(b, Var(plus(i, a)), Var(i)), le(d, i), False, h)
+    }
+
+    theorem shift_above_add(d, i, a, b: Nat, h: d <= i):
+        shift(Var(plus(i, a)), b, d) == Var(plus(i, plus(a, b))) {
+        trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))),
+            shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a),
+                le_trans(d, i, plus(i, a), h, kernel_plus_le(i, a)))),
+            cong(Var, plus(plus(i, a), b), plus(i, plus(a, b)), kernel_plus_assoc(i, a, b)))
+    }
+
+    theorem kernel_le_false(d, i: Nat, h: d <= i → Empty): le(d, i) == False {
+        by rw(kernel_le_leb(d, i), reflected_false(leb(d, i), leb_reflects(d, i), h))
+    }
+
+    theorem shift_var_below(d, i, a: Nat, h: le(d, i) == False):
+        shift(Var(i), a, d) == Var(i) { shift_below(d, i, a, h) }
+
+    theorem shift_var_add(d, i, a, b: Nat):
+        shift(shift_var(a, d, i), b, d) == shift_var(plus(a, b), d, i) {
+        match le_decb(d, i) {
+            Inl(p) => by rw(shift_above(d, i, a, kernel_le_true(d, i, p)),
+                shift_above(d, i, plus(a, b), kernel_le_true(d, i, p)),
+                shift_above_add(d, i, a, b, p)),
+            Inr(p) => by rw(shift_below(d, i, a, kernel_le_false(d, i, p)),
+                shift_below(d, i, plus(a, b), kernel_le_false(d, i, p)),
+                shift_var_below(d, i, b, kernel_le_false(d, i, p))),
+        }
+    }
+
+    theorem shift_add(e: Expr, a, b, d: Nat):
+        shift(shift(e, a, d), b, d) == shift(e, plus(a, b), d) {
+        match e generalizing (d) {
+            Var(i) => shift_var_add(d, i, a, b),
+            Pi(_, _) with (f, g) => congr2(Pi, f(d), g(Succ(d))),
+            Lam(_, _) with (f, g) => congr2(Lam, f(d), g(Succ(d))),
+            Sigma(_, _) with (f, g) => congr2(Sigma, f(d), g(Succ(d))),
+            App(_, _) with (f, g) => congr2(App, f(d), g(d)),
+            EPair(_, _, _) with (f, g, h) => congr3(EPair, f(d), g(d), h(d)),
+            Fst(_) with (f) => congr1(Fst, f(d)),
+            Snd(_) with (f) => congr1(Snd, f(d)),
+            EId(_, _, _) with (f, g, h) => congr3(EId, f(d), g(d), h(d)),
+            ERefl(_, _) with (f, g) => congr2(ERefl, f(d), g(d)),
+            EJ(_, _, _) with (f, g, h) => congr3(EJ, f(d), g(d), h(d)),
+            ESquash(_) with (f) => congr1(ESquash, f(d)),
+            EMkSquash(_, _) with (f, g) => congr2(EMkSquash, f(d), g(d)),
+            EElimSquash(_, _, _) with (f, g, h) => congr3(EElimSquash, f(d), g(d), h(d)),
+            EUnsquashEmpty(_) with (f) => congr1(EUnsquashEmpty, f(d)),
+            ESucc(_) with (f) => congr1(ESucc, f(d)),
+            ElimNat(_, _, _, _) with (f, g, h, j) => congr4(ElimNat, f(d), g(d), h(d), j(d)),
+            Const(i, ls) => const_id(i, map_levels(ls, |l: LevelExpr| l)),
+            _ => Refl(),
+        }
+    }
+
+    // A variable is in scope precisely when its index is below the current
+    // binder depth. The other constructors require closure of every child.
+    fn ClosedAt(e: Expr, d: Nat) → Sort {
+        match e generalizing (d) {
+            Var(i) => i < d,
+            Pi(_, _) with (f, g) => And<f(d), g(Succ(d))>,
+            Lam(_, _) with (f, g) => And<f(d), g(Succ(d))>,
+            Sigma(_, _) with (f, g) => And<f(d), g(Succ(d))>,
+            App(_, _) with (f, g) => And<f(d), g(d)>,
+            EPair(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            Fst(_) with (f) => f(d),
+            Snd(_) with (f) => f(d),
+            EId(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            ERefl(_, _) with (f, g) => And<f(d), g(d)>,
+            EJ(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            ESquash(_) with (f) => f(d),
+            EMkSquash(_, _) with (f, g) => And<f(d), g(d)>,
+            EElimSquash(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            EUnsquashEmpty(_) with (f) => f(d),
+            ESucc(_) with (f) => f(d),
+            ElimNat(_, _, _, _) with (f, g, h, j) => And<f(d), And<g(d), And<h(d), j(d)>>>,
+            Const(i, ls) => Unit,
+            _ => Unit,
+        }
+    }
+
+    theorem subst_bound(arg: Expr, d, i: Nat, h: i < d): subst_var(arg, d, i) == Var(i) {
+        by rw(reflected_false(same(d, i), same_reflects(d, i), ne_of_gt(d, i, h)),
+            kernel_le_true(i, d, le_of_lt(i, d, h)))
+    }
+
+    theorem subst_closed_at(e, arg: Expr, d: Nat, h: ClosedAt(e, d)):
+        walk(e, |l: LevelExpr| l, subst_var(arg), d) == e {
+        match e generalizing (d, h) {
+            Var(i) => subst_bound(arg, d, i, h),
+            Pi(_, _) with (f, g) => congr2(Pi, f(d, h.left), g(Succ(d), h.right)),
+            Lam(_, _) with (f, g) => congr2(Lam, f(d, h.left), g(Succ(d), h.right)),
+            Sigma(_, _) with (f, g) => congr2(Sigma, f(d, h.left), g(Succ(d), h.right)),
+            App(_, _) with (f, g) => congr2(App, f(d, h.left), g(d, h.right)),
+            EPair(_, _, _) with (f, g, z) => congr3(EPair, f(d, h.left), g(d, h.right.left), z(d, h.right.right)),
+            Fst(_) with (f) => congr1(Fst, f(d, h)),
+            Snd(_) with (f) => congr1(Snd, f(d, h)),
+            EId(_, _, _) with (f, g, z) => congr3(EId, f(d, h.left), g(d, h.right.left), z(d, h.right.right)),
+            ERefl(_, _) with (f, g) => congr2(ERefl, f(d, h.left), g(d, h.right)),
+            EJ(_, _, _) with (f, g, z) => congr3(EJ, f(d, h.left), g(d, h.right.left), z(d, h.right.right)),
+            ESquash(_) with (f) => congr1(ESquash, f(d, h)),
+            EMkSquash(_, _) with (f, g) => congr2(EMkSquash, f(d, h.left), g(d, h.right)),
+            EElimSquash(_, _, _) with (f, g, z) => congr3(EElimSquash, f(d, h.left), g(d, h.right.left), z(d, h.right.right)),
+            EUnsquashEmpty(_) with (f) => congr1(EUnsquashEmpty, f(d, h)),
+            ESucc(_) with (f) => congr1(ESucc, f(d, h)),
+            ElimNat(_, _, _, _) with (f, g, z, j) => congr4(ElimNat, f(d, h.left), g(d, h.right.left), z(d, h.right.right.left), j(d, h.right.right.right)),
+            Const(i, ls) => const_id(i, ls),
+            _ => Refl(),
+        }
+    }
+
+    theorem subst_closed(e, arg: Expr, h: ClosedAt(e, 0)): subst(e, arg) == e {
+        subst_closed_at(e, arg, 0, h)
+    }
+
+    theorem subst_closed_id(arg: Expr): subst(Lam(ENat, Var(0)), arg) == Lam(ENat, Var(0)) {
+        subst_closed(Lam(ENat, Var(0)), arg, MkAnd(Triv, le_refl(1)))
+    }
+
+    // Soundness relative to inference and kernel conversion. A successful
+    // check supplies an inferred type convertible to the annotation.
+    fn succeeds<A>(r: Result<A, CheckErr>) → Bool {
+        match r { Ok(_) => True, Err(_) => False }
+    }
+
+    fn converts(env: Table, r: Result<Expr, CheckErr>, t: Expr) → Bool {
+        match r { Ok(a) => conv(env, 32, a, t), Err(_) => False }
+    }
+
+    theorem checked_bit(b: Bool, t: Expr):
+        succeeds::<Expr>(match b { True => Ok::<Expr, CheckErr>(t), False => Err::<Expr, CheckErr>(Mismatch) }) == b {
+        match b { False => Refl(), True => Refl() }
+    }
+
+    theorem expect_bit(test: Expr → Expr → Bool, r: Result<Expr, CheckErr>, t: Expr):
+        succeeds::<Expr>(match r {
+            Err(e) => Err(e), Ok(a) => match test(a, t) { True => Ok(t), False => Err(Mismatch) },
+        }) == (match r { Ok(a) => test(a, t), Err(_) => False }) {
+        match r { Err(_) => Refl(), Ok(a) => checked_bit(test(a, t), t) }
+    }
+
+    theorem expect_spec(env: Table, r: Result<Expr, CheckErr>, t: Expr):
+        succeeds(expect(env, r, t, Ok(t))) == converts(env, r, t) {
+        expect_bit(conv(env, 32), r, t)
+    }
+
+    theorem expect_sound(env: Table, r: Result<Expr, CheckErr>, t, out: Expr,
+        h: expect(env, r, t, Ok(t)) == Ok(out)): converts(env, r, t) == True {
+        trans(converts(env, r, t), succeeds(expect(env, r, t, Ok(t))), True,
+            sym(succeeds(expect(env, r, t, Ok(t))), converts(env, r, t), expect_spec(env, r, t)),
+            cong(succeeds::<Expr>, expect(env, r, t, Ok(t)), Ok(out), h))
+    }
+
+    theorem check_sound(u: Nat, e, t: Expr, c: Ctx):
+        succeeds(check(u, e, t, c)) == converts(Vacant, infer(Vacant, u, e, c), t) {
+        expect_spec(Vacant, infer(Vacant, u, e, c), t)
+    }
+
+    // The decoder rejects over-depth DAG nodes before inserting them.
+    fn depth_ok(limit: Nat, n: NodeRead) → Bool {
+        match n { BadNode => True, ReadNode(_, d, _) => at_most(d, limit) }
+    }
+
+    theorem guarded_bit(b: Bool): (match b { False => True, True => b }) == True {
+        match b { False => Refl(), True => Refl() }
+    }
+
+    theorem guard_commutes(limit: Nat, e: Expr, d: Nat, tail: Cursor, b: Bool):
+        depth_ok(limit, match b { False => BadNode, True => ReadNode(e, d, tail) }) ==
+        (match b { False => True, True => at_most(d, limit) }) {
+        match b { True => Refl(), False => Refl() }
+    }
+
+    theorem depth_guard(limit: Nat, e: Expr, d: Nat, tail: Cursor):
+        depth_ok(limit, match at_most(d, limit) { False => BadNode, True => ReadNode(e, d, tail) }) == True {
+        trans(depth_ok(limit, match at_most(d, limit) { False => BadNode, True => ReadNode(e, d, tail) }),
+            match at_most(d, limit) { False => True, True => at_most(d, limit) }, True,
+            guard_commutes(limit, e, d, tail, at_most(d, limit)), guarded_bit(at_most(d, limit)))
+    }
+
+    theorem node_bound(limit: Nat, n: NodeRead):
+        depth_ok(limit, match n {
+            BadNode => BadNode,
+            ReadNode(e, d, tail) => match at_most(d, limit) {
+                False => BadNode, True => ReadNode(e, d, tail),
+            },
+        }) == True {
+        match n { BadNode => Refl(), ReadNode(e, d, tail) => depth_guard(limit, e, d, tail) }
+    }
+
+    theorem decoder_sound(tab: Dag, xs: Cursor):
+        depth_ok(160, checked_node(tab, xs)) == True {
+        node_bound(160, node(tab, xs))
+    }
+}

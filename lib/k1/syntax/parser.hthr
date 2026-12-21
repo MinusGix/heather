@@ -1,0 +1,358 @@
+import self::ast;
+import self::lexer;
+
+// The parser threads an unconsumed suffix. InvalidToken never matches
+// a separator, even at EOF, so incomplete inputs cannot be accepted.
+fn peekToken(ts: List<Token>) -> Token {
+    match ts { Nil => InvalidToken, Cons(t, _) => t }
+}
+fn bumpToken(ts: List<Token>) -> List<Token> {
+    match ts { Nil => Nil, Cons(_, tail) => tail }
+}
+inductive TermRead {
+    TermError,
+    ReadTerm(value: STerm, rest: List<Token>),
+}
+fn afterTerm(p: TermRead, k: STerm -> List<Token> -> TermRead) -> TermRead {
+    match p { TermError => TermError, ReadTerm(x, ts) => k(x, ts) }
+}
+
+// Recursive parser requests. The depth bound is derived from the input
+// length; each cycle back to the same request consumes a token.
+inductive ReadMode {
+    Pratt(minBP: Nat), Led(minBP: Nat, lhs: STerm), Args(lhs: STerm),
+    LambdaBody, MatchArms, ReadMembers(ctors: Bool, parens: Bool),
+}
+fn readArgs(next: ReadMode -> List<Token> -> TermRead, f: STerm, ts: List<Token>) -> TermRead {
+    match peekToken(ts) {
+        RParen => ReadTerm(SNullary(f), bumpToken(ts)),
+        _ => afterTerm(next(Pratt(0), ts), |x: STerm, rest: List<Token>|
+            match peekToken(rest) {
+                RParen => ReadTerm(SCall(f, x), bumpToken(rest)),
+                Comma => match peekToken(bumpToken(rest)) {
+                    RParen => ReadTerm(SCall(f, x), bumpToken(bumpToken(rest))),
+                    _ => next(Args(SCall(f, x)), bumpToken(rest)),
+                },
+                _ => TermError,
+            }),
+    }
+}
+fn readLambda(next: ReadMode -> List<Token> -> TermRead, ts: List<Token>) -> TermRead {
+    match peekToken(ts) {
+        Word(n) => match peekToken(bumpToken(ts)) {
+            Colon => afterTerm(next(Pratt(0), bumpToken(bumpToken(ts))), |a: STerm, tail: List<Token>|
+                afterTerm(match peekToken(tail) {
+                    Pipe => next(Pratt(0), bumpToken(tail)),
+                    Comma => next(LambdaBody, bumpToken(tail)),
+                    _ => TermError,
+                }, |b: STerm, rest: List<Token>| ReadTerm(SLam(n, a, b), rest))),
+            _ => TermError,
+        },
+        _ => TermError,
+    }
+}
+fn readArms(next: ReadMode -> List<Token> -> TermRead, ts: List<Token>) -> TermRead {
+    match peekToken(ts) {
+        RBrace => ReadTerm(SEnd, bumpToken(ts)),
+        _ => afterTerm(next(Pratt(12), ts), |p: STerm, mid: List<Token>|
+            match peekToken(mid) {
+                FatArrow => afterTerm(next(Pratt(0), bumpToken(mid)), |x: STerm, tail: List<Token>|
+                    afterTerm(match peekToken(tail) {
+                        Comma => next(MatchArms, bumpToken(tail)),
+                        RBrace => ReadTerm(SEnd, bumpToken(tail)),
+                        _ => TermError,
+                    }, |arms: STerm, rest: List<Token>| ReadTerm(SArm(p, x, arms), rest))),
+                _ => TermError,
+            }),
+    }
+}
+fn readGroup(next: ReadMode -> List<Token> -> TermRead, ts: List<Token>) -> TermRead {
+    afterTerm(next(Pratt(0), ts), |x: STerm, tail: List<Token>| match peekToken(tail) {
+        RParen => ReadTerm(x, bumpToken(tail)),
+        Colon => match x {
+            SName(n) => afterTerm(next(Pratt(0), bumpToken(tail)), |a: STerm, mid: List<Token>|
+                match peekToken(mid) {
+                    RParen => match peekToken(bumpToken(mid)) {
+                        Arrow => afterTerm(next(Pratt(0), bumpToken(bumpToken(mid))),
+                            |b: STerm, rest: List<Token>| ReadTerm(SPi(n, a, b), rest)),
+                        _ => TermError,
+                    },
+                    _ => TermError,
+                }),
+            _ => TermError,
+        },
+        _ => TermError,
+    })
+}
+fn readAtom(next: ReadMode -> List<Token> -> TermRead, ts: List<Token>) -> TermRead {
+    let tail = bumpToken(ts);
+    match peekToken(ts) {
+        Word(n) => ReadTerm(SName(n), tail),
+        NumberToken(n) => ReadTerm(SNum(n), tail),
+        Pipe => next(LambdaBody, tail),
+        LParen => readGroup(next, tail),
+        KMatch => afterTerm(next(Pratt(0), tail), |x: STerm, mid: List<Token>| match peekToken(mid) {
+            LBrace => afterTerm(next(MatchArms, bumpToken(mid)),
+                |arms: STerm, rest: List<Token>| ReadTerm(SMatch(x, arms), rest)),
+            _ => TermError,
+        }),
+        _ => TermError,
+    }
+}
+
+// Keep syntax-v2's binding powers. All binary operators except the
+// arrow resume at the original precedence after reading a tighter rhs.
+fn readBinary(next: ReadMode -> List<Token> -> TermRead, bp: Nat, lhs: STerm,
+    ts: List<Token>, power, op: Nat) -> TermRead {
+    match leb(bp, power) {
+        False => ReadTerm(lhs, ts),
+        True => afterTerm(next(Pratt(Succ(power)), bumpToken(ts)),
+            |rhs: STerm, rest: List<Token>| next(Led(bp, SBinary(op, lhs, rhs)), rest)),
+    }
+}
+fn readLed(next: ReadMode -> List<Token> -> TermRead, bp: Nat, lhs: STerm, ts: List<Token>) -> TermRead {
+    let stop = ReadTerm(lhs, ts);
+    let tail = bumpToken(ts);
+    match peekToken(ts) {
+        LParen => afterTerm(next(Args(lhs), tail),
+            |f: STerm, rest: List<Token>| next(Led(bp, f), rest)),
+        EqEq => match leb(bp, 5) {
+            False => stop,
+            True => afterTerm(next(Pratt(6), tail),
+                |rhs: STerm, rest: List<Token>| next(Led(bp, SEq(lhs, rhs)), rest)),
+        },
+        LtToken => readBinary(next, bp, lhs, ts, 5, 60),
+        GtToken => readBinary(next, bp, lhs, ts, 5, 62),
+        PlusToken => readBinary(next, bp, lhs, ts, 10, 43),
+        MinusToken => readBinary(next, bp, lhs, ts, 10, 45),
+        StarToken => readBinary(next, bp, lhs, ts, 11, 42),
+        SlashToken => readBinary(next, bp, lhs, ts, 11, 47),
+        Arrow => match leb(bp, 1) {
+            False => stop,
+            True => afterTerm(next(Pratt(1), tail),
+                |rhs: STerm, rest: List<Token>| ReadTerm(SPi(Nil, lhs, rhs), rest)),
+        },
+        _ => stop,
+    }
+}
+
+fn readParameters(next: ReadMode -> List<Token> -> TermRead, ts: List<Token>) -> TermRead {
+    match peekToken(ts) {
+        LParen => next(ReadMembers(False, True), bumpToken(ts)),
+        _ => ReadTerm(SEnd, ts),
+    }
+}
+fn readMemberType(next: ReadMode -> List<Token> -> TermRead, ctors: Bool, tail: List<Token>) -> TermRead {
+    match ctors {
+        True => readParameters(next, tail),
+        False => match peekToken(tail) {
+            Colon => next(Pratt(0), bumpToken(tail)),
+            _ => TermError,
+        },
+    }
+}
+
+// Expand grouped binders (x, y: A) from right to left. The next
+// parameter must exist; a trailing comma cannot supply a missing type.
+fn groupedBinder(next: ReadMode -> List<Token> -> TermRead, n: List<Nat>, ts: List<Token>) -> TermRead {
+    afterTerm(next(ReadMembers(False, True), ts), |ps: STerm, rest: List<Token>|
+        match ps {
+            SField(_, ty, _) => ReadTerm(SField(n, ty, ps), rest),
+            _ => TermError,
+        })
+}
+
+fn readMembers(next: ReadMode -> List<Token> -> TermRead, ctors, parens: Bool, ts: List<Token>) -> TermRead {
+    let tail = bumpToken(ts);
+    match peekToken(ts) {
+        RParen => match parens { True => ReadTerm(SEnd, tail), False => TermError },
+        RBrace => match parens { False => ReadTerm(SEnd, tail), True => TermError },
+        Word(n) => match Bool_and(parens, match peekToken(tail) { Comma => True, _ => False }) {
+            True => groupedBinder(next, n, bumpToken(tail)),
+            False => afterTerm(readMemberType(next, ctors, tail), |ty: STerm, mid: List<Token>|
+                afterTerm(match peekToken(mid) {
+                    Comma => next(ReadMembers(ctors, parens), bumpToken(mid)),
+                    RParen => match parens { True => ReadTerm(SEnd, bumpToken(mid)), False => TermError },
+                    RBrace => match parens { False => ReadTerm(SEnd, bumpToken(mid)), True => TermError },
+                    _ => TermError,
+                }, |fields: STerm, rest: List<Token>| ReadTerm(SField(n, ty, fields), rest))),
+        },
+        _ => TermError,
+    }
+}
+
+fn readTree(depth: Nat, mode: ReadMode, ts: List<Token>) -> TermRead {
+    match depth generalizing (mode, ts) {
+        Zero => TermError,
+        Succ(_) with (next) => match mode {
+            Pratt(bp) => afterTerm(readAtom(next, ts), |lhs: STerm, tail: List<Token>| next(Led(bp, lhs), tail)),
+            Led(bp, lhs) => readLed(next, bp, lhs, ts),
+            Args(lhs) => readArgs(next, lhs, ts),
+            LambdaBody => readLambda(next, ts),
+            MatchArms => readArms(next, ts),
+            ReadMembers(ctors, parens) => readMembers(next, ctors, parens, ts),
+        },
+    }
+}
+fn parseExpr(ts: List<Token>) -> TermRead {
+    readTree(Succ(Succ(len(ts) + len(ts))), Pratt(0), ts)
+}
+
+inductive DeclRead {
+    DeclError,
+    ReadDecl(value: SDecl, rest: List<Token>),
+}
+fn declAfter(p: TermRead, k: STerm -> List<Token> -> DeclRead) -> DeclRead {
+    match p { TermError => DeclError, ReadTerm(x, ts) => k(x, ts) }
+}
+fn readBody(proof: Bool, ts: List<Token>) -> TermRead {
+    let tail = bumpToken(ts);
+    match peekToken(ts) {
+        LBrace => afterTerm(parseExpr(tail), |b: STerm, rest: List<Token>|
+            match peekToken(rest) { RBrace => ReadTerm(b, bumpToken(rest)), _ => TermError }),
+        Assign => match proof {
+            False => TermError,
+            True => afterTerm(parseExpr(tail), |b: STerm, rest: List<Token>|
+                match peekToken(rest) { Semi => ReadTerm(b, bumpToken(rest)), _ => TermError }),
+        },
+        _ => TermError,
+    }
+}
+fn readSignature(proof: Bool, n: List<Nat>, ts: List<Token>) -> DeclRead {
+    declAfter(readParameters(readTree(Succ(Succ(len(ts) + len(ts)))), ts), |ps: STerm, mid: List<Token>|
+        declAfter(match peekToken(mid) {
+            Colon => match proof { True => parseExpr(bumpToken(mid)), False => TermError },
+            Arrow => match proof { False => parseExpr(bumpToken(mid)), True => TermError },
+            _ => TermError,
+        }, |ty: STerm, tail: List<Token>| declAfter(readBody(proof, tail), |body: STerm, rest: List<Token>|
+            ReadDecl(match proof { False => SFn(n, ps, ty, body), True => STheorem(n, ps, ty, body) }, rest))))
+}
+fn readData(ctors: Bool, build: STerm -> SDecl, ts: List<Token>) -> DeclRead {
+    match peekToken(ts) {
+        LBrace => declAfter(readTree(Succ(len(ts) + len(ts)), ReadMembers(ctors, False), bumpToken(ts)),
+            |fields: STerm, rest: List<Token>| ReadDecl(build(fields), rest)),
+        _ => DeclError,
+    }
+}
+
+fn readImport(depth: Nat, path: List<List<Nat>>, ts: List<Token>) -> DeclRead {
+    match depth generalizing (path, ts) {
+        Zero => DeclError,
+        Succ(_) with (next) => match peekToken(ts) {
+            Semi => ReadDecl(SImport(rev_fast(path)), bumpToken(ts)),
+            ScopeToken => match peekToken(bumpToken(ts)) {
+                Word(n) => next(Cons(n, path), bumpToken(bumpToken(ts))),
+                _ => DeclError,
+            },
+            _ => DeclError,
+        },
+    }
+}
+
+fn readDecl(depth: Nat, ts: List<Token>) -> DeclRead {
+    match depth generalizing (ts) {
+        Zero => DeclError,
+        Succ(_) with (next) => match peekToken(bumpToken(ts)) {
+            Word(n) => {
+                let tail = bumpToken(bumpToken(ts));
+                match peekToken(ts) {
+                    KFn => readSignature(False, n, tail),
+                    KTheorem => readSignature(True, n, tail),
+                    KInductive => readData(True, SInductive(n), tail),
+                    KStruct => readData(False, SStruct(n), tail),
+                    KCodata => readData(True, SCodata(n), tail),
+                    KImport => readImport(len(tail), Cons(n, Nil), tail),
+                    KNamespace => match peekToken(tail) {
+                        LBrace => match next(bumpToken(tail)) {
+                            DeclError => DeclError,
+                            ReadDecl(d, rest) => match peekToken(rest) {
+                                RBrace => ReadDecl(SNamespace(n, d), bumpToken(rest)),
+                                _ => DeclError,
+                            },
+                        },
+                        _ => DeclError,
+                    },
+                    _ => DeclError,
+                }
+            },
+            _ => DeclError,
+        },
+    }
+}
+fn parseTokens(ts: List<Token>) -> Option<SDecl> {
+    match readDecl(len(ts), ts) {
+        DeclError => None,
+        ReadDecl(d, rest) => match rest { Nil => Some(d), Cons(_, _) => None },
+    }
+}
+fn parseItems(depth: Nat, ts: List<Token>) -> Option<List<SDecl>> {
+    match depth generalizing (ts) {
+        Zero => None,
+        Succ(_) with (next) => match ts {
+            Nil => Some(Nil),
+            Cons(_, _) => match readDecl(len(ts), ts) {
+                DeclError => None,
+                ReadDecl(d, rest) => match next(rest) {
+                    None => None,
+                    Some(ds) => Some(Cons(d, ds)),
+                },
+            },
+        },
+    }
+}
+
+fn parse(source: List<Nat>) -> Option<SDecl> {
+    parseTokens(lex(source))
+}
+fn parse_file(source: List<Nat>) -> Option<List<SDecl>> {
+    let ts = lex(source);
+    parseItems(Succ(len(ts)), ts)
+}
+
+theorem parse_deterministic(source: List<Nat>, a, b: Option<SDecl>,
+    p: parse(source) == a, q: parse(source) == b): a == b {
+    J(|v: Option<SDecl>, e: parse(source) == v| v == b, q, p)
+}
+
+// The postfix call binds tighter than equality and both bind tighter
+// than the arrow. A trailing separator remains for the caller.
+theorem pratt_example():
+    parseExpr([Word([65]), Arrow, Word([102]), LParen, NumberToken(2), RParen, EqEq, NumberToken(1), Comma])
+    == ReadTerm(SPi(Nil, SName([65]), SEq(SCall(SName([102]), SNum(2)), SNum(1))), [Comma]) { Refl() }
+
+theorem reject_trailing():
+    parseTokens([KImport, Word([120]), Semi, Semi]) == None { Refl() }
+
+// "import a::b;"
+theorem parse_import_path():
+    parse([105, 109, 112, 111, 114, 116, 32, 97, 58, 58, 98, 59]) ==
+    Some(SImport([[97], [98]])) { Refl() }
+
+// "namespace N{codata T{A}}"
+theorem parse_namespace():
+    parse([110, 97, 109, 101, 115, 112, 97, 99, 101, 32, 78, 123, 99, 111, 100, 97, 116, 97, 32, 84, 123, 65, 125, 125]) ==
+    Some(SNamespace([78], SCodata([84], SField([65], SEnd, SEnd)))) { Refl() }
+
+// "fn f()->(x:Nat)->Nat{|x:Nat|x}"
+theorem parse_lambda():
+    parse([102, 110, 32, 102, 40, 41, 45, 62, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 124, 120, 58, 78, 97, 116, 124, 120, 125]) ==
+    Some(SFn([102], SEnd, SPi([120], SName([78, 97, 116]), SName([78, 97, 116])), SLam([120], SName([78, 97, 116]), SName([120])))) { Refl() }
+
+theorem parse_complete(ts: List<Token>, d: SDecl, h: readDecl(len(ts), ts) == ReadDecl(d, Nil)):
+    parseTokens(ts) == Some(d) {
+    cong(|r: DeclRead| match r {
+        DeclError => None<SDecl>,
+        ReadDecl(x, tail) => match tail { Nil => Some(x), Cons(_, _) => None },
+    }, readDecl(len(ts), ts), ReadDecl(d, Nil), h)
+}
+
+theorem parse_grouped():
+    parseTokens([KFn, Word([102]), LParen, Word([120]), Comma, Word([121]), Colon,
+        Word([65]), RParen, Arrow, Word([65]), LBrace, Word([120]), RBrace]) ==
+    Some(SFn([102], SField([120], SName([65]), SField([121], SName([65]), SEnd)),
+        SName([65]), SName([120]))) { Refl() }
+
+// "1+2*3-4"
+theorem pratt_arithmetic():
+    parseExpr(lex([49, 43, 50, 42, 51, 45, 52])) ==
+    ReadTerm(SBinary(45, SBinary(43, SNum(1), SBinary(42, SNum(2), SNum(3))), SNum(4)), Nil) { Refl() }

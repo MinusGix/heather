@@ -1,0 +1,191 @@
+import self::parser;
+
+// Compact canonical layout. Only the spelling of the AST survives parsing.
+// Separate fragments without a trailing separator, even for singleton lists.
+fn fmtJoin(sep: List<Nat>, parts: List<List<Nat>>) -> List<Nat> {
+    match parts {
+        Nil => Nil,
+        Cons(x, xs) with (ih) => match xs {
+            Nil => x,
+            Cons(_, _) => append(x, append(sep, ih)),
+        },
+    }
+}
+fn fmtCat(parts: List<List<Nat>>) -> List<Nat> { fmtJoin(Nil, parts) }
+fn fmtParens(s: List<Nat>) -> List<Nat> { fmtCat([[40], s, [41]]) }
+fn fmtBlock(s: List<Nat>) -> List<Nat> { fmtCat([[32, 123, 32], s, [32, 125]]) }
+fn fmtBinding(n, ty: List<Nat>) -> List<Nat> { fmtCat([n, [58, 32], ty]) }
+
+// Increment a little-endian decimal counter. Destructuring each digit
+// once avoids recomputing quotient and remainder during kernel reduction.
+inductive FmtDigit { Fd0, Fd1, Fd2, Fd3, Fd4, Fd5, Fd6, Fd7, Fd8, Fd9 }
+fn fmtIncrement(ds: List<FmtDigit>) -> List<FmtDigit> {
+    match ds {
+        Nil => [Fd1],
+        Cons(d, rest) with (carry) => match d {
+            Fd0 => Cons(Fd1, rest), Fd1 => Cons(Fd2, rest), Fd2 => Cons(Fd3, rest),
+            Fd3 => Cons(Fd4, rest), Fd4 => Cons(Fd5, rest), Fd5 => Cons(Fd6, rest),
+            Fd6 => Cons(Fd7, rest), Fd7 => Cons(Fd8, rest), Fd8 => Cons(Fd9, rest),
+            Fd9 => Cons(Fd0, carry),
+        },
+    }
+}
+fn fmtDigits(n: Nat) -> List<FmtDigit> {
+    match n { Zero => [Fd0], Succ(_) with (ih) => fmtIncrement(ih) }
+}
+fn fmtAscii(d: FmtDigit) -> Nat {
+    match d {
+        Fd0 => 48, Fd1 => 49, Fd2 => 50, Fd3 => 51, Fd4 => 52,
+        Fd5 => 53, Fd6 => 54, Fd7 => 55, Fd8 => 56, Fd9 => 57,
+    }
+}
+
+// A lambda, arrow or infix expression needs grouping when embedded as an operand
+// or called as a function. A call already binds tighter than each of them.
+fn fmtOperand(t: STerm, printed: List<Nat>) -> List<Nat> {
+    match t {
+        SLam(_, _, _) => fmtParens(printed),
+        SPi(_, _, _) => fmtParens(printed),
+        SEq(_, _) => fmtParens(printed),
+        SBinary(_, _, _) => fmtParens(printed),
+        _ => printed,
+    }
+}
+fn fmtTail(rest: STerm, printed: List<Nat>) -> List<Nat> {
+    match rest { SEnd => Nil, _ => append([44, 32], printed) }
+}
+fn fmtField(ctors: Bool, n, ty: List<Nat>, a: STerm) -> List<Nat> {
+    match ctors {
+        False => fmtBinding(n, ty),
+        True => match a { SEnd => n, _ => append(n, fmtParens(ty)) },
+    }
+}
+// Gather the argument spine so that a primitive such as J is printed
+// as one call, while an explicit nullary call still interrupts the spine.
+fn fmtApply(t: STerm, rendered: List<Nat>, args: List<List<Nat>>) -> List<Nat> {
+    match args {
+        Nil => rendered,
+        Cons(_, _) => append(fmtOperand(t, rendered), fmtParens(fmtJoin([44, 32], args))),
+    }
+}
+fn fmtRender(t: STerm, ctors: Bool, args: List<List<Nat>>) -> List<Nat> {
+    match t generalizing (ctors, args) {
+        SName(n) => fmtApply(t, n, args),
+        SNum(n) => fmtApply(t, map(rev_fast(fmtDigits(n)), fmtAscii), args),
+        SCall(f, x) with (p, q) => p(False, Cons(q(False, Nil), args)),
+        SNullary(f) with (p) => fmtApply(t, append(fmtOperand(f, p(False, Nil)), [40, 41]), args),
+        SLam(n, a, b) with (p, q) => fmtApply(t,
+            fmtCat([[124], fmtBinding(n, p(False, Nil)), [124, 32], q(False, Nil)]), args),
+        SPi(n, a, b) with (p, q) => {
+            let domain = match n {
+                Nil => fmtOperand(a, p(False, Nil)),
+                Cons(_, _) => fmtParens(fmtBinding(n, p(False, Nil))),
+            };
+            fmtApply(t, fmtCat([domain, [32, 45, 62, 32], q(False, Nil)]), args)
+        },
+        SEq(a, b) with (p, q) => fmtApply(t,
+            fmtCat([fmtOperand(a, p(False, Nil)), [32, 61, 61, 32], fmtOperand(b, q(False, Nil))]), args),
+        SBinary(op, a, b) with (p, q) => fmtApply(t,
+            fmtCat([fmtOperand(a, p(False, Nil)), [32, op, 32], fmtOperand(b, q(False, Nil))]), args),
+        SMatch(x, arms) with (p, q) => fmtApply(t,
+            fmtCat([kwMatch(), [32], p(False, Nil), fmtBlock(q(False, Nil))]), args),
+        SArm(pat, body, rest) with (p, q, r) =>
+            fmtCat([p(False, Nil), [32, 61, 62, 32], q(False, Nil), fmtTail(rest, r(False, Nil))]),
+        SField(n, ty, rest) with (p, q) =>
+            append(fmtField(ctors, n, p(False, Nil), ty), fmtTail(rest, q(ctors, Nil))),
+        SEnd => Nil,
+    }
+}
+fn fmtTerm(t: STerm, ctors: Bool) -> List<Nat> { fmtRender(t, ctors, Nil) }
+fn fmtExpr(t: STerm) -> List<Nat> { fmtTerm(t, False) }
+fn fmtHead(kw, n: List<Nat>, params: STerm) -> List<Nat> {
+    fmtCat([kw, [32], n, fmtParens(fmtExpr(params))])
+}
+fn fmtDecl(d: SDecl) -> List<Nat> {
+    match d {
+        SFn(n, ps, ty, body) => fmtCat([fmtHead(kwFn(), n, ps), [32, 45, 62, 32], fmtExpr(ty), fmtBlock(fmtExpr(body))]),
+        STheorem(n, ps, ty, body) => fmtCat([fmtBinding(fmtHead(kwTheorem(), n, ps), fmtExpr(ty)), fmtBlock(fmtExpr(body))]),
+        SInductive(n, cs) => fmtCat([kwInductive(), [32], n, fmtBlock(fmtTerm(cs, True))]),
+        SStruct(n, fs) => fmtCat([kwStruct(), [32], n, fmtBlock(fmtExpr(fs))]),
+        SCodata(n, cs) => fmtCat([kwCodata(), [32], n, fmtBlock(fmtTerm(cs, True))]),
+        SImport(path) => fmtCat([kwImport(), [32], fmtJoin([58, 58], path), [59]]),
+        SNamespace(n, inner) with (ih) => fmtCat([kwNamespace(), [32], n, fmtBlock(ih)]),
+    }
+}
+fn fmtFile(ds: List<SDecl>) -> List<Nat> { fmtJoin([10], map(ds, fmtDecl)) }
+
+theorem fmtDeterministic(d: SDecl, a, b: List<Nat>, p: fmtDecl(d) == a, q: fmtDecl(d) == b): a == b {
+    trans(a, fmtDecl(d), b, sym(fmtDecl(d), a, p), q)
+}
+theorem fmtSingleton(d: SDecl): fmtFile([d]) == fmtDecl(d) { Refl() }
+theorem fmtDecimal(): fmtExpr(SNum(42)) == [52, 50] { Refl() }
+
+fn fmtSource(src: List<Nat>) -> Option<List<Nat>> {
+    map_option(fmtDecl, parse(src))
+}
+fn fmtReparse(src: List<Nat>) -> Option<SDecl> {
+    match fmtSource(src) { None => None, Some(out) => parse(out) }
+}
+
+// If reparsing preserves the tree, another pass must emit the same text.
+theorem fmtStable(first, second: Option<SDecl>, out: List<Nat>, h: map_option(fmtDecl, first) == Some(out),
+    k: first == second): map_option(fmtDecl, second) == Some(out) {
+    J(|v: Option<SDecl>, e: first == v| map_option(fmtDecl, v) == Some(out), h, k)
+}
+
+// Both parses must succeed and yield the specified tree.
+struct FmtRoundTrip(src: List<Nat>, d: SDecl) {
+    before: parse(src) == Some(d),
+    after: parse(fmtDecl(d)) == Some(d),
+}
+
+// "import a::b;"
+theorem fmtImport(): FmtRoundTrip(
+    [105, 109, 112, 111, 114, 116, 32, 97, 58, 58, 98, 59],
+    SImport([[97], [98]])) { MkFmtRoundTrip(Refl(), Refl()) }
+
+// "fn f()->Nat{0}"
+theorem fmtFunction(): FmtRoundTrip(
+    [102, 110, 32, 102, 40, 41, 45, 62, 78, 97, 116, 123, 48, 125],
+    SFn([102], SEnd, SName([78, 97, 116]), SNum(0))) { MkFmtRoundTrip(Refl(), Refl()) }
+
+// For canonical inputs split the round trip at the exact byte sequence.
+// Reading the layout returns the tree, and printing the tree returns the input.
+// "inductive B { T, F }"
+fn fmtInductiveTree() -> SDecl { SInductive([66], SField([84], SEnd, SField([70], SEnd, SEnd))) }
+fn fmtInductiveInput() -> List<Nat> { [105, 110, 100, 117, 99, 116, 105, 118, 101, 32, 66, 32, 123, 32, 84, 44, 32, 70, 32, 125] }
+theorem fmtInductiveRead(): parse(fmtInductiveInput()) == Some(fmtInductiveTree()) { Refl() }
+theorem fmtInductiveLayout(): fmtDecl(fmtInductiveTree()) == fmtInductiveInput() { Refl() }
+
+// "struct P { a: Nat }"
+fn fmtStructTree() -> SDecl { SStruct([80], SField([97], SName([78, 97, 116]), SEnd)) }
+fn fmtStructInput() -> List<Nat> { [115, 116, 114, 117, 99, 116, 32, 80, 32, 123, 32, 97, 58, 32, 78, 97, 116, 32, 125] }
+theorem fmtStructRead(): parse(fmtStructInput()) == Some(fmtStructTree()) { Refl() }
+theorem fmtStructLayout(): fmtDecl(fmtStructTree()) == fmtStructInput() { Refl() }
+
+// "codata S { C(n: Nat) }"
+fn fmtCodataTree() -> SDecl { SCodata([83], SField([67], SField([110], SName([78, 97, 116]), SEnd), SEnd)) }
+fn fmtCodataInput() -> List<Nat> { [99, 111, 100, 97, 116, 97, 32, 83, 32, 123, 32, 67, 40, 110, 58, 32, 78, 97, 116, 41, 32, 125] }
+theorem fmtCodataRead(): parse(fmtCodataInput()) == Some(fmtCodataTree()) { Refl() }
+theorem fmtCodataLayout(): fmtDecl(fmtCodataTree()) == fmtCodataInput() { Refl() }
+
+// "theorem r(): 0 == 0 { Refl() }"
+fn fmtTheoremTree() -> SDecl { STheorem([114], SEnd, SEq(SNum(0), SNum(0)), SNullary(SName([82, 101, 102, 108]))) }
+fn fmtTheoremInput() -> List<Nat> { [116, 104, 101, 111, 114, 101, 109, 32, 114, 40, 41, 58, 32, 48, 32, 61, 61, 32, 48, 32, 123, 32, 82, 101, 102, 108, 40, 41, 32, 125] }
+theorem fmtTheoremRead(): parse(fmtTheoremInput()) == Some(fmtTheoremTree()) { Refl() }
+theorem fmtTheoremLayout(): fmtDecl(fmtTheoremTree()) == fmtTheoremInput() { Refl() }
+
+// "namespace X { fn f() -> Nat { 0 } }"
+fn fmtNamespaceTree() -> SDecl { SNamespace([88], SFn([102], SEnd, SName([78, 97, 116]), SNum(0))) }
+fn fmtNamespaceInput() -> List<Nat> { [110, 97, 109, 101, 115, 112, 97, 99, 101, 32, 88, 32, 123, 32, 102, 110, 32, 102, 40, 41, 32, 45, 62, 32, 78, 97, 116, 32, 123, 32, 48, 32, 125, 32, 125] }
+theorem fmtNamespaceRead(): parse(fmtNamespaceInput()) == Some(fmtNamespaceTree()) { Refl() }
+theorem fmtNamespaceLayout(): fmtDecl(fmtNamespaceTree()) == fmtNamespaceInput() { Refl() }
+
+// "f(x, y)"
+theorem fmtArguments():
+    fmtExpr(SCall(SCall(SName([102]), SName([120])), SName([121]))) == [102, 40, 120, 44, 32, 121, 41] { Refl() }
+
+// A lower-precedence left operand must keep its grouping.
+theorem fmtPrecedence():
+    parseExpr(lex(fmtExpr(SBinary(42, SBinary(43, SNum(1), SNum(2)), SNum(3)))))
+        == ReadTerm(SBinary(42, SBinary(43, SNum(1), SNum(2)), SNum(3)), Nil) { Refl() }
