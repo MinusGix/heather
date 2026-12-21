@@ -23,6 +23,8 @@ pub struct Segment {
     pub(super) dependencies: Vec<String>,
     imports: Vec<String>,
     pub(super) slots: Vec<Symbol>,
+    pub(super) hidden: BTreeSet<Symbol>,
+    pub(super) scope: Option<BTreeSet<Symbol>>,
     rows: Vec<Signature>,
     pub(super) blocks: BTreeMap<usize, Decl>,
     interface: Hash,
@@ -32,6 +34,9 @@ pub struct Segment {
 }
 
 impl Segment {
+    pub(super) fn rows_opaque(&self) -> bool {
+        self.rows.iter().any(|row| row.module_opaque)
+    }
     pub(super) fn arithmetic_phase(&self) -> u8 {
         self.slots[..self.slots.len() - self.rows.len()].iter()
             .map(|s| phase_of(&s.name)).max().unwrap_or(0)
@@ -141,7 +146,7 @@ fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
     while !layout.is_empty() {
         let start = u32::from_le_bytes(take(&mut layout, 4)?.try_into().unwrap()) as usize;
         let width = take(&mut layout, 1)?[0] as usize;
-        if start < next || !matches!(rows.get(start), Some((_, 0..=2, _))) {
+        if start < next || !matches!(rows.get(start), Some((_, 0..=2 | MODULE_OPAQUE, _))) {
             return Err(invalid("helper offset"))
         }
         let mut kinds = take(&mut layout, width)?;
@@ -192,7 +197,10 @@ fn helper_flags(rows: &[Row]) -> impl Iterator<Item = u16> {
 fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Result<Vec<u8>> {
     if decls.len() != rows.len() { return Err(invalid("declaration count")) }
     let mut parts = Vec::with_capacity(decls.len());
-    for ((d, block), (_, tag, facts)) in decls.into_iter().zip(rows) {
+    for ((mut d, block), (_, tag, facts)) in decls.into_iter().zip(rows) {
+        if *tag == MODULE_OPAQUE && let Decl::Def { reducible, .. } = &mut d {
+            *reducible = false;
+        }
         let (ty, arity, value) = match &d {
             Decl::Def { ty, univ_params, body, .. } => (ty, *univ_params, Some(body)),
             Decl::Axiom { ty, univ_params } => (ty, *univ_params, None),
@@ -431,7 +439,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             }
             // Detect corrupt proofs on warm hits without decoding them.
             let location = entry.body_ref().map_err(invalid)?;
-            let has_body = matches!(tag, 1 | 2);
+            let has_body = matches!(*tag, 1 | 2 | MODULE_OPAQUE);
             if location.is_some() != has_body { return Err(invalid("body presence")) }
             let ty_hash = hash(&mut data)?;
             let value = if has_body { hash(&mut data)? } else { [0; 32] };
@@ -466,7 +474,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                 if *tag == 1 { exported.update(&value) }
             }
             rows.push(Signature { name: name.clone(), univ_params, ty, interface,
-                unfolding: (*tag == 1).then_some(value), proof: (*tag == 2).then_some(value) });
+                unfolding: (*tag == 1).then_some(value), proof: matches!(*tag, 2 | MODULE_OPAQUE).then_some(value),
+                module_opaque: *tag == MODULE_OPAQUE });
             let start = signatures.len();
             if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
@@ -490,7 +499,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             { return Err(invalid("stale derivation")) }
         }
         Ok((Segment { path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), slots, rows, blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let translated = match File::open(&path).and_then(open) {
@@ -556,13 +565,21 @@ impl ReplayRow<'_> {
 }
 
 impl Build {
-    /// Verify every declaration once, including opaque proofs, with fresh fuel
+    // A kernel prefix cannot change transparency in place. Give each owner
+    // a fresh linked prefix when local unfoldings occur in the project.
+    fn verify_project(&self, fuel: u64, verify: fn(&Self, Option<&str>, u64) -> Result<()>) -> Result<()> {
+        if self.modules.values().any(Segment::rows_opaque) {
+            self.batches.iter().flatten().try_for_each(|name| verify(self, Some(name), fuel))
+        } else { verify(self, None, fuel) }
+    }
+
+    /// Verify every declaration, including opaque proofs, with fresh fuel
     /// per declaration. Replay reads pinned K1DB bytes directly into a flat
     /// arena for flat rows. Nominal blocks reuse pinned interface terms.
     /// Neither path populates the body cache.
     /// Source elaboration and loading the Build's public signatures are separate.
     pub fn verify_project_arena(&self, fuel: u64) -> Result<()> {
-        self.verify_arena(None, fuel)
+        self.verify_project(fuel, Self::verify_arena)
     }
 
     /// Check one segment in its linked namespace. Imported theorems contribute
@@ -595,13 +612,16 @@ impl Build {
                 let (arity, d) = db.decode_local(bytes, slots).map_err(invalid)?;
                 let actual = match d {
                     Local::Def(t, _) if sig.reducible() => t,
-                    Local::Theorem(t, _) if sig.is_theorem() => t,
+                    Local::Theorem(t, _) if sig.proof.is_some() => t,
                     _ => return Err(invalid("body kind")),
                 };
                 if arity != params || !db.equal(actual, ty) {
                     return Err(invalid("body signature"))
                 }
-                d
+                match d {
+                    Local::Theorem(t, b) if sig.module_opaque => Local::Def(t, b),
+                    _ => d,
+                }
             } else {
                 Local::Axiom(ty)
             };
@@ -612,7 +632,7 @@ impl Build {
     /// Reference replay of the same pinned declarations using the k1 kernel.
     /// Fuel costs differ between kernels.
     pub fn verify_project_k1(&self, fuel: u64) -> Result<()> {
-        self.verify_k1(None, fuel)
+        self.verify_project(fuel, Self::verify_k1)
     }
 
     /// Reference counterpart of verify_segment_arena, with the same proof cutoff.
@@ -640,7 +660,7 @@ impl Build {
                 if arity != univ_params || ty != actual || reducible != sig.reducible() {
                     return Err(invalid("body signature"))
                 }
-                Decl::Def { univ_params, ty: row.link(&ty)?, body: row.link(&body)?, reducible }
+                Decl::Def { univ_params, ty: row.link(&ty)?, body: row.link(&body)?, reducible: reducible || sig.module_opaque }
             } else {
                 Decl::Axiom { univ_params, ty: row.link(&ty)? }
             };

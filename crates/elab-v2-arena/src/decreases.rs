@@ -768,7 +768,7 @@ impl Module {
             }
         };
 
-        let pending = std::mem::take(&mut self.tactics.as_mut().unwrap().pending);
+        let pending = std::mem::take(&mut state.pending);
         // Commit pending prelude (including Acc IndBlock) into self.db.
         for d in &pending {
             match d {
@@ -803,18 +803,27 @@ impl Module {
             }
         }
 
+        // The generated equation is checked above in the open owner view.
+        // Rebuild tactic conversion from the same sealed entries as the arena.
+        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
+        if sealed { state.env = k::Env::default(); }
+
         // Commit f#step, f and the opaque unfolding theorem.
         for (decl, expected_id) in [(&step_decl, step_id), (&fn_decl, fn_id), (&eq_decl, fn_id + 1)] {
             let k::Decl::Def { ty, body, .. } = decl else { unreachable!() };
             let t = self.db.import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             let b = self.db.import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
-            let d = if expected_id == fn_id + 1 { Decl::Theorem(t,b) } else { Decl::Def(t,b) };
+            let d = match (sealed, expected_id == fn_id + 1) {
+                (true, true) => Decl::Axiom(t),
+                (true, false) | (false, true) => Decl::Theorem(t, b),
+                (false, false) => Decl::Def(t, b),
+            };
             let id = self.db.add(0, d, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             debug_assert_eq!(id, expected_id);
             self.count = id as usize + 1;
             self.definitions.resize(id as usize, None);
-            self.definitions.push((id == fn_id || id == step_id).then_some(b));
+            self.definitions.push(matches!(d, Decl::Def(..)).then_some(b));
             accept(Checked::Term(CheckedTerm { decl: d, univ_params: 0 }));
         }
 

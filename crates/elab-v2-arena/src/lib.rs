@@ -194,6 +194,8 @@ pub struct Module {
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
     names: Names,
+    hidden: Vec<(String, u32)>,
+    importing: bool,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     // Sorted (first constructor, family) ranges for named calls.
@@ -240,6 +242,8 @@ impl Module {
             arities: HashMap::new(),
             db,
             names: Names::default(),
+            hidden: Vec::new(),
+            importing: false,
             scope: String::new(),
             defaults: HashMap::new(),
             constructors: vec![],
@@ -260,6 +264,46 @@ impl Module {
     }
 }
 impl Module {
+    /// Switch source lookup between import scopes without moving kernel slots.
+    pub fn import_scope(&mut self, visible: impl Fn(u32) -> bool) -> std::result::Result<(), Error> {
+        self.names.short.retain(|key, id| {
+            if visible(*id) { return true }
+            self.hidden.push((String::from_utf8_lossy(&key[..key[11] as usize]).into_owned(), *id));
+            false
+        });
+        self.names.long.retain(|key, id| {
+            if visible(*id) { return true }
+            self.hidden.push((key.to_string(), *id));
+            false
+        });
+        for (name, id) in std::mem::take(&mut self.hidden) {
+            if visible(id) {
+                if self.names.get(&name).is_some() { return Err("duplicate global".into()) }
+                self.names.insert(&name, id);
+            } else {
+                self.hidden.push((name, id));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn modifier<'a>(ast: &'a s::Ast<'_>, id: s::DeclId) -> Option<&'a str> {
+        ast.syntax.iter().find_map(|item| match item {
+            s::Surface::Modifier(root, name) if *root == id => Some(ast[name.kind]),
+            _ => None,
+        })
+    }
+
+    /// Replay checked dependencies with module-local unfoldings sealed.
+    pub fn extend_import(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked))
+        -> std::result::Result<(), Error>
+    {
+        self.importing = true;
+        let result = self.extend_with(ast, accept);
+        self.importing = false;
+        result
+    }
+
     pub fn arena(&self) -> &k1_arena::Arena {
         &self.db
     }
@@ -303,6 +347,7 @@ impl Module {
                 || decreases::has_decreases(ast))
         {
             let mut candidate = Self::with_interning(true);
+            candidate.importing = self.importing;
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
             let result = candidate.items(ast, &ast.roots, &mut |d| staged.push(d), &mut scratch);
@@ -514,7 +559,8 @@ impl Module {
             }
         };
         let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+            Some(b) if matches!(item, Item::Fn(..)) && !(self.importing
+                && matches!(Self::modifier(ast, root), Some("interface" | "priv"))) => Decl::Def(ty, b),
             Some(b) => Decl::Theorem(ty, b),
             None => Decl::Axiom(ty),
         };

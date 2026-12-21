@@ -1045,3 +1045,22 @@ fn nominal_eta_matches_and_projects_without_recursors() {
         assert!(Module::default().extend(&parse_file(src)).is_err());
     }
 }
+
+#[test]
+fn owner_and_import_scope() {
+    let defs = parse_file("priv fn hidden -> Nat { 0 } interface fn value -> Nat { 0 }");
+    let law = parse_file("theorem law: value == hidden = Refl();");
+    let mut owner = Module::default();
+    owner.extend(&defs).unwrap();
+    owner.extend(&law).unwrap();
+
+    let mut importer = Module::default();
+    importer.extend_import(&defs, drop).unwrap();
+    importer.import_scope(|id| id != 0).unwrap();
+    assert_eq!(importer.lookup("hidden"), None);
+    assert_eq!(importer.lookup("value"), Some(1));
+    assert!(importer.extend(&parse_file("theorem bad: value == 0 = Refl();")).is_err());
+    importer.extend(&parse_file("theorem ok: value == value = Refl();")).unwrap();
+    importer.import_scope(|_| true).unwrap();
+    assert_eq!(importer.lookup("hidden"), Some(0));
+}
