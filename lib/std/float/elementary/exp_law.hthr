@@ -115,7 +115,7 @@ theorem series_sum_le_real(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))),
 }
 
 theorem exp_rat_respects(a, b: Rat, h: rSame(a, b)): RealSame(exp_rat(a), exp_rat(b)) =
-    real_equal(exp_rat(a), exp_rat(b), |m, n: Nat| series_same_samples(exp_series(a), exp_series(b), exp_term_respects(a, b, h), m, n));
+    real_equal(exp_rat(a), exp_rat(b), series_same_samples(exp_series(a), exp_series(b), exp_term_respects(a, b, h)));
 
 theorem exp_term_mono(a, b: Rat, ha: NonNeg(a), h: rLe(a, b), n: Nat):
     rLe(series_term(exp_series(a), n), series_term(exp_series(b), n)) {
@@ -201,5 +201,7 @@ theorem series_order_sample(s, t: Series, g: Pi(|i: Nat| NonNeg(series_term(s, i
 theorem series_order(s, t: Series, g: Pi(|i: Nat| NonNeg(series_term(s, i))),
     h: Pi(|i: Nat| rLe(series_term(s, i), series_term(t, i)))): cLe(series_real(s), series_real(t)) =
     enclosure_order(series_real(s), series_real(t), series_order_sample(s, t, g, h));
+theorem exp_rat_series(a: Rat): exp_rat(a) == series_real(exp_series(a)) = Refl();
 theorem exp_rat_le_nonneg(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)): cLe(exp_rat(a), exp_rat(b)) =
-    enclosure_order(exp_rat(a), exp_rat(b), |n: Nat| series_order_sample(exp_series(a), exp_series(b), exp_term_nonneg(a, ha), exp_term_mono(a, b, ha, h), n));
+    by rw_then(exp_rat_series(a), exp_rat_series(b),
+        series_order(exp_series(a), exp_series(b), exp_term_nonneg(a, ha), exp_term_mono(a, b, ha, h)));
