@@ -46,7 +46,7 @@ impl Module {
     pub(super) fn register_entry(&mut self, ast: &s::Ast<'_>, table: s::Name, path: &[s::Name]) -> Result<()> {
         let target = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
         let id = self.resolve_global(&target, "unknown register target")?;
-        self.db.decl_type(id).map_err(|_| "untyped register target")?;
+        self.db.get_mut().decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);
         let table = ast[table.kind].to_owned();
         if self.register_typed(&table, &head, id)? { return Ok(()) }

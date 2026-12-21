@@ -1,8 +1,9 @@
 //! Fresh locals survive insertion under arbitrary binders. Resolve them to
 //! de Bruijn indices only while emitting the arena DAG.
+use heather_k1::hash::HashMap;
 use heather_k1::{Error, Expr, LevelExpr, Result};
 use k1_arena::{Arena, ExprId, Tag};
-use std::{collections::HashMap, rc::Rc};
+use std::{rc::Rc};
 
 // The elaborator can disable global interning. Share within each emitted
 // root regardless, using resolved indices (a local can occur at many depths).

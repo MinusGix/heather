@@ -205,7 +205,7 @@ impl Simp<'_> {
             laws,
             product,
             relation,
-            atoms: HashMap::new(),
+            atoms: HashMap::default(),
             fuel: Fuel::new(FUEL),
         };
         let left = solver.normalize(&x)?;

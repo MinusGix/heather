@@ -1,6 +1,6 @@
+use heather_k1::hash::HashMap;
 use super::{Module, Result, ensure};
 use Node::*;
-use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExprId(u32);
@@ -90,7 +90,7 @@ macro_rules! nodes {
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
                 let mut todo = vec![root];
-                let mut seen = std::collections::HashSet::new();
+                let mut seen = heather_k1::hash::HashSet::default();
                 while let Some(x) = todo.pop() {
                     if !seen.insert(x) { continue; }
                     if seen.len() > 4096 { return false; }
@@ -173,7 +173,7 @@ macro_rules! nodes {
                 match self { $($level(l) => Some(l),)* _ => None }
             }
             #[inline]
-            fn map(self, mut f: impl FnMut(ExprId, u32) -> Result<ExprId>) -> Result<Self> {
+            pub fn map(self, mut f: impl FnMut(ExprId, u32) -> Result<ExprId>) -> Result<Self> {
                 Ok(match self {
                     $($tag($($x),+) => $tag($(f($x, $bind)?),+),)*
                     leaf => leaf,
@@ -222,6 +222,10 @@ pub(super) struct Arena {
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
+    shared_used: usize,
+    hasher: std::hash::BuildHasherDefault<heather_k1::hash::Fixed>,
+    // Don't look for finished terms again until this few steps are left.
+    pub(super) next_ask: usize,
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
@@ -279,10 +283,15 @@ impl Arena {
     pub fn reset(&mut self) {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
         self.leaves.clear();
+        // A declaration's cost must not depend on the ones before it.
+        self.shared.clear();
+        self.shared.shrink_to(1 << 12);
+        self.shared_used = 0;
         self.nodes.reserve(16);
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
         self.levels.reset();
+        self.next_ask = usize::MAX;
     }
     pub fn solved_since(&self, mark: &Mark) -> bool {
         self.slots[mark.1..].iter().all(|s| s.solution.is_some())
@@ -368,33 +377,35 @@ impl Arena {
         self.nodes.push(node);
         Ok(id)
     }
-    // Large dependent substitutions rebuild the same spines. A bounded
-    // cache of IDs avoids storing duplicate keys. Recheck against the live
-    // node vector so collisions and rolled-back IDs are harmless.
+    // Large dependent substitutions rebuild the same spines. This table of IDs
+    // finds every earlier copy, so a term's cost doesn't depend on which
+    // hashes happen to collide. Rolling back leaves entries behind, which then
+    // name no node or a different one. Zero marks a free slot.
     #[inline(never)]
     fn share(&mut self, node: Node, id: ExprId) -> ExprId {
-        // Mix the common spine and variable keys directly. Every hit
-        // still requires full equality, including universe arguments.
-        const SIZE: usize = 1 << 14;
-        if self.shared.is_empty() { self.shared.resize(SIZE, ExprId(0)); }
-        let (a, b) = match node {
-            Var(i) => (i, 0),
-            App(f, a) => (f.0, a.0),
-            Pi(a, b) => (a.0, b.0 ^ 0x10000),
-            Lam(a, b) => (a.0, b.0 ^ 0x20000),
-            Global(i, ls) => (i, ls ^ 0x30000),
-            _ => {
-                use std::hash::{DefaultHasher, Hash, Hasher};
-                let mut hash = DefaultHasher::new();
-                node.hash(&mut hash);
-                (hash.finish() as u32, 0)
+        if self.shared_used * 2 >= self.shared.len() {
+            let size = (self.nodes.len() * 4).next_power_of_two().max(1 << 10);
+            self.shared.clear();
+            self.shared.resize(size, ExprId(0));
+            self.shared_used = 0;
+            for i in 2..self.nodes.len() { self.find(self.nodes[i], ExprId(i as u32)); }
+        }
+        self.find(node, id)
+    }
+    /// The ID already in the table for this node, or `id` after adding it.
+    fn find(&mut self, node: Node, id: ExprId) -> ExprId {
+        let mask = self.shared.len() - 1;
+        let mut slot = std::hash::BuildHasher::hash_one(&self.hasher, node) as usize & mask;
+        loop {
+            let old = self.shared[slot];
+            if old == ExprId(0) {
+                self.shared[slot] = id;
+                self.shared_used += 1;
+                return id;
             }
-        };
-        let key = a.wrapping_mul(0x9e3779b9) ^ b.wrapping_mul(0x85ebca6b);
-        let slot = &mut self.shared[(key >> (32 - SIZE.ilog2())) as usize];
-        if self.nodes.get(slot.index()) == Some(&node) { return *slot; }
-        *slot = id;
-        id
+            if self.nodes.get(old.index()) == Some(&node) { return old; }
+            slot = (slot + 1) & mask;
+        }
     }
     #[inline]
     pub fn tick(&mut self, d: usize) -> Result<()> {
@@ -647,7 +658,7 @@ impl Arena {
         const VISITS: usize = 4096;
         if self.get(a) == self.get(b) { return Ok(true); }
         let mut todo = vec![(a, b)];
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = heather_k1::hash::HashSet::default();
         while let Some((x, y)) = todo.pop() {
             let (x, y) = (self.solved(x), self.solved(y));
             let (l, r) = (self.get(x), self.get(y));
@@ -663,7 +674,7 @@ impl Arena {
         }
         Ok(true)
     }
-    fn solved(&self, mut x: ExprId) -> ExprId {
+    pub fn solved(&self, mut x: ExprId) -> ExprId {
         while let Meta(m) = self.get(x) && let Some(y) = self.slots[m.0 as usize].solution { x = y; }
         x
     }
@@ -717,22 +728,42 @@ impl Arena {
         }
         result
     }
-    fn compare(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<()> {
+    fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+        loop {
+            if self.alike(a, b)? { return Ok(()); }
+            match self.compare_heads(module, a, b, d, defer) {
+                Ok(None) => return Ok(()),
+                Ok(Some(next)) => (a, b) = next,
+                Err(e) if e.message == "depth" => {
+                    let same = self.ask_same(module, a, b)?.ok_or(e)?;
+                    return ensure(same, "type mismatch");
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    // Two successors leave their predecessors to compare. Those come back to
+    // the loop above, since a number can have thousands of them.
+    fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
         self.tick(d)?;
-        if self.alike(a, b)? { return Ok(()); }
         let original = (a,b);
+        let start = self.levels.fuel;
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;
+        // Parts of an expensive value are often expensive too.
+        if self.impatient(start, d) && let Some(same) = self.ask_same(module, original.0, original.1)? {
+            return ensure(same, "type mismatch").map(|()| None);
+        }
         let pair = (self.get(a), self.get(b));
         if pair.0 == pair.1 {
-            return Ok(());
+            return Ok(None);
         }
         let left = self.flex(a);
         let right = self.flex(b);
         if left.is_some() && left == right {
             // Different spines can coincide after the head ignores an argument.
             if self.same(a, b)? {
-                return Ok(());
+                return Ok(None);
             }
         } else if left.is_some() || right.is_some() {
             // A rule inferred through symmetry must keep the original
@@ -740,11 +771,11 @@ impl Arena {
             let preserve = module.tactics.as_ref().is_some_and(|s| s.dispatching);
             if left.is_some() {
                 let rhs = if preserve { self.zonk(original.1)? } else { b };
-                if self.assign(module, a, rhs)? { return Ok(()) }
+                if self.assign(module, a, rhs)? { return Ok(None) }
             }
             if right.is_some() {
                 let rhs = if preserve { self.zonk(original.0)? } else { a };
-                if self.assign(module, b, rhs)? { return Ok(()) }
+                if self.assign(module, b, rhs)? { return Ok(None) }
             }
         }
         if left.or(right).is_some() {
@@ -773,7 +804,7 @@ impl Arena {
                     todo.extend(self.get(x).children())
                 }
             }
-            return Ok(());
+            return Ok(None);
         }
         let mut eq = |x, y| self.compare(module, x, y, d + 1, defer);
         match pair {
@@ -783,21 +814,22 @@ impl Arena {
                 let f = self.shift(neutral, 1)?;
                 let arg = self.put(Var(0))?;
                 let applied = self.put(App(f, arg))?;
-                self.compare(module, body, applied, d + 1, defer)
+                self.compare(module, body, applied, d + 1, defer)?;
+                Ok(None)
             }
             (Succ(x), n @ (Lit(_) | Big(_))) | (n @ (Lit(_) | Big(_)), Succ(x)) if n != Lit(0) => {
-                let y = self.pred(n)?;
-                self.compare(module, x, y, d + 1, defer)
+                Ok(Some((x, self.pred(n)?)))
             }
+            (Succ(x), Succ(y)) => Ok(Some((x, y))),
             (Global(i, l), Global(j, r)) | (Rec(i, l), Rec(j, r)) if i == j =>
-                self.levels.unify_args(l, r),
+                self.levels.unify_args(l, r).map(|()| None),
             (x, y) if x.tag() == y.tag() && x.level().is_some() =>
-                self.levels.unify(x.level().unwrap(), y.level().unwrap()),
+                self.levels.unify(x.level().unwrap(), y.level().unwrap()).map(|()| None),
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { eq(a, b)?; }
-                Ok(())
+                Ok(None)
             }
-            (Zero, Lit(0)) | (Lit(0), Zero) => Ok(()),
+            (Zero, Lit(0)) | (Lit(0), Zero) => Ok(None),
             _ => Err("type mismatch".into()),
         }
     }

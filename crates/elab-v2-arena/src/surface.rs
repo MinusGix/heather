@@ -60,7 +60,7 @@ impl Elab<'_, '_> {
         } else {
             self.a.levels.fresh_args(n)?
         };
-        let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
+        let ty = self.module.db.borrow().decl_type(id).map_err(|_| "invalid global")?;
         Ok((self.a.put(Global(id, ls))?, self.a.import(self.module, ty, ls, 0)?))
     }
 
@@ -221,7 +221,7 @@ impl Elab<'_, '_> {
                         })
                     {
                         id = f.constructor()?;
-                        let mut seen = std::collections::HashSet::new();
+                        let mut seen = heather_k1::hash::HashSet::default();
                         for n in args.iter().filter_map(|a| a.kind.name) {
                             let key = self.ast[n.kind];
                             if f.argument(id, key).is_none() || (literal && !f.projections.iter().any(|p| p == key)) {

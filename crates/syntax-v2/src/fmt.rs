@@ -1,5 +1,5 @@
+use crate::hash::{HashMap, HashSet};
 use super::*;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct Annotations<'a> {
@@ -91,7 +91,7 @@ pub fn format_ast(ast: &Ast<'_>) -> String {
 struct Printer<'a> {
     notes: Annotations<'a>,
     ast: &'a Ast<'a>,
-    defaults: std::collections::HashMap<ExprId, ExprId>,
+    defaults: crate::hash::HashMap<ExprId, ExprId>,
     out: String,
     indent: usize,
 }
@@ -726,9 +726,9 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
     let ts = &ast.tokens;
     let index = |start| ts.partition_point(|t| t.span.start < start);
     let range = |id: ExprId| index(ast[id].span.start)..index(ast[id].span.end);
-    let mut edits = HashMap::new();
-    let mut tight = HashSet::new();
-    let mut left = HashSet::new();
+    let mut edits = HashMap::default();
+    let mut tight = HashSet::default();
+    let mut left = HashSet::default();
     // Use the boundary, not just the direct child. In a == Not(b) == c
     // the second comparison follows both the first comparison and Not(b).
     for expr in &ast.exprs {

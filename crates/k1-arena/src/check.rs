@@ -84,21 +84,24 @@ impl Arena {
                 c.sort_id(dom)?;
                 c.ctx.push(dom);
             }
-            c.sync()?;
-            c.infer_value(e)?;
-            let e = c.delay(e, c.vm.env())?;
-            let head = c.force(e)?;
-            let head = c.quote(head)?;
-            c.db.export(head)
+            c.head(e)
         })
     }
     pub fn def_eq(&mut self, params: u16, a: E, b: E, fuel: u64) -> Result<bool> {
         self.validate_ids(&[a, b])?;
         self.transaction(params, fuel, |c| {
-            let ty = c.infer_value(a)?;
-            c.check_value(b, ty)?;
-            let (a, b) = (c.delay(a, c.vm.env())?, c.delay(b, c.vm.env())?);
-            c.same_term(a, b, ty)
+            c.same_closed(a, b)
+        })
+    }
+    /// Checked weak-head reduction of a closed term, leaving nothing behind.
+    pub fn evaluate(&mut self, params: u16, e: &k1::Expr, fuel: &mut Fuel) -> Result<k1::Expr> {
+        self.transaction_metered(params, fuel, |c| { let e = c.db.import(e)?; c.head(e) })
+    }
+    /// Whether two closed terms have the same type and are equal.
+    pub fn agree(&mut self, params: u16, a: &k1::Expr, b: &k1::Expr, fuel: &mut Fuel) -> Result<bool> {
+        self.transaction_metered(params, fuel, |c| {
+            let (a, b) = (c.db.import(a)?, c.db.import(b)?);
+            c.same_closed(a, b)
         })
     }
 }
@@ -114,6 +117,20 @@ struct Checker<'a> {
     vm: value::Values,
 }
 impl Checker<'_> {
+    fn head(&mut self, e: E) -> Result<k1::Expr> {
+        self.sync()?;
+        self.infer_value(e)?;
+        let e = self.delay(e, self.vm.env())?;
+        let head = self.force(e)?;
+        let head = self.quote(head)?;
+        self.db.export(head)
+    }
+    fn same_closed(&mut self, a: E, b: E) -> Result<bool> {
+        let ty = self.infer_value(a)?;
+        self.check_value(b, ty)?;
+        let (a, b) = (self.delay(a, self.vm.env())?, self.delay(b, self.vm.env())?);
+        self.same_term(a, b, ty)
+    }
     fn sort_id(&mut self, e: E) -> Result<LevelId> {
         self.sync()?;
         self.sort_of(e)

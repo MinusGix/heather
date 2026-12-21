@@ -19,7 +19,7 @@ impl<H: Host> Run<'_, H> {
         }
         let mut dag = Dag {
             nodes: vec![],
-            ids: HashMap::new(),
+            ids: HashMap::default(),
             left: budget,
         };
         let goal = self.visit(s, &mut dag, s.get(s.target())?, depth)?;

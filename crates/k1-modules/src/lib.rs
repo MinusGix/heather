@@ -4,10 +4,11 @@
 //! Explicit exports narrow the forwarded names without changing those slots.
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
+use heather_k1::hash::HashMap;
 use heather_elab_v2_arena::{Access, Module, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet, HashMap}, fs, io::{self, Result}, path::Path, thread};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, thread};
 pub mod files;
 mod nominal;
 mod lazy;
@@ -207,7 +208,7 @@ impl<'a> Unit<'a> {
         let mut private = BTreeSet::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut widths = Vec::new();
-        let mut flat = HashMap::new();
+        let mut flat = HashMap::default();
         let mut derives = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
@@ -632,7 +633,7 @@ fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Exp
         memo.insert(e.clone(), v.clone());
         Ok(v)
     }
-    visit(term, &mut HashMap::new(), &mut slot).map_err(invalid)
+    visit(term, &mut HashMap::default(), &mut slot).map_err(invalid)
 }
 
 fn relocate(owner: &Segment, slots: &[Symbol], term: &Expr) -> Result<Expr> {
@@ -656,7 +657,7 @@ fn canonical_hash(slots: &[Symbol],
     link: impl FnOnce(&mut dyn FnMut(u32) -> k::Result<u32>) -> Result<Decl>) -> Result<Hash>
 {
     let mut refs = Vec::new();
-    let mut indices = HashMap::new();
+    let mut indices = HashMap::default();
     let decl = link(&mut |id| Ok(*indices.entry(id).or_insert_with(|| {
         refs.push(id);
         (refs.len() - 1) as u32
@@ -793,7 +794,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab6".to_vec();
+    let mut context = b"K1DB/modules10/elab7".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
@@ -964,9 +965,9 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
     // Move a freshly checked arena down a chain, at most once. A single
     // import always becomes ready in the very next batch. Cache hits
     // never produce an arena and still require replay on a later miss.
-    let mut prefixes = HashMap::new();
+    let mut prefixes = HashMap::default();
     for batch in &result.batches {
-        let mut next = HashMap::new();
+        let mut next = HashMap::default();
         for chunk in batch.chunks(width) {
             let jobs = thread::scope(|scope| {
                 let done = &result.modules;

@@ -61,10 +61,10 @@ impl Module {
             return Ok(decreases::acc_decl());
         }
         if self.families.contains_key(&id) { return self.nominal_block(id) }
-        let ty = self.db.export(self.db.decl_type(id)?)?;
+        let ty = self.db.borrow().export(self.db.borrow().decl_type(id)?)?;
         let univ_params = self.arity(id);
         Ok(if let Some(&Some(b)) = self.definitions.get(id as usize) {
-            k::Decl::Def { univ_params, ty, body: self.db.export(b)?, reducible: true }
+            k::Decl::Def { univ_params, ty, body: self.db.borrow().export(b)?, reducible: true }
         } else {
             // Opaque theorem bodies are never needed for conversion.
             k::Decl::Axiom { univ_params, ty }
@@ -113,12 +113,12 @@ impl Module {
         let mut batch = Vec::new();
         for d in state.pending.drain(..) {
             if let k::Decl::IndBlock(b) = d {
-                let block = decreases::import_ind_block(&mut self.db, &b)?;
-                self.count = self.db.add_ind(&block, GAS)?.end as usize;
+                let block = decreases::import_ind_block(self.db.get_mut(), &b)?;
+                self.count = self.db.get_mut().add_ind(&block, GAS)?.end as usize;
                 batch.push(Checked::Block(block));
             } else {
-                let decl = term(&mut self.db, &d)?;
-                let id = self.db.add(0, decl, GAS)?;
+                let decl = term(self.db.get_mut(), &d)?;
+                let id = self.db.get_mut().add(0, decl, GAS)?;
                 self.count = id as usize + 1;
                 if let Decl::Def(_, body) = decl {
                     self.definitions.resize(id as usize, None);
@@ -207,19 +207,19 @@ impl Module {
         for d in &self.tactics.as_ref().unwrap().pending {
             replay(&mut db, d)?;
             inputs.push(if let k::Decl::IndBlock(b) = d {
-                Checked::Block(decreases::import_ind_block(&mut self.db,b).map_err(|_| k::Error::InvalidBlock)?)
+                Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
             } else {
-                Checked::Term(CheckedTerm { decl: term(&mut self.db,d)?, univ_params: 0 })
+                Checked::Term(CheckedTerm { decl: term(self.db.get_mut(),d)?, univ_params: 0 })
             });
         }
         replay(&mut db, &self.reference_input(decl,params)?)?;
         for input in &inputs {
             let d = match input {
-                Checked::Block(b) => { self.db.add_ind(b,GAS)?; continue }
+                Checked::Block(b) => { self.db.get_mut().add_ind(b,GAS)?; continue }
                 Checked::Term(t) => t.decl,
                 _ => unreachable!(),
             };
-            let id = self.db.add(0, d, GAS)?;
+            let id = self.db.get_mut().add(0, d, GAS)?;
             if let Decl::Def(_, body) = d {
                 self.definitions.resize(id as usize, None);
                 self.definitions.push(Some(body));
@@ -227,11 +227,11 @@ impl Module {
         }
         let range = match decl {
             Checked::Term(d) => {
-                let id = self.db.add(params, d.decl, GAS)?;
+                let id = self.db.get_mut().add(params, d.decl, GAS)?;
                 id..id+1
             }
-            Checked::Block(b) => self.db.add_ind(b,GAS)?,
-            Checked::Coind(b) => self.db.add_coind(b,GAS)?,
+            Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
+            Checked::Coind(b) => self.db.get_mut().add_coind(b,GAS)?,
         };
         self.tactics.as_mut().unwrap().pending.clear();
         inputs.into_iter().for_each(accept);

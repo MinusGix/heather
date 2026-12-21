@@ -59,8 +59,8 @@ impl<'a> Index<'a> {
                 if rows.len() != first + width { return Err(invalid("import boundary")) }
             }
         }
-        let mut names = HashMap::<_, Vec<_>>::new();
-        let mut ids = HashMap::new();
+        let mut names = HashMap::<_, Vec<_>>::default();
+        let mut ids = HashMap::default();
         for (i, sym) in slots.iter().enumerate() {
             ids.insert(sym, i);
             if sym.name.starts_with('#') { continue }
@@ -68,8 +68,8 @@ impl<'a> Index<'a> {
         }
         // Validate the entire namespace, including unused registrations,
         // before projecting the checked subset into a smaller numbering.
-        let mut tactics = HashMap::<_, Vec<_>>::new();
-        let mut rules = HashMap::<_, Vec<_>>::new();
+        let mut tactics = HashMap::<_, Vec<_>>::default();
+        let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
             .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())) {
             let target = if let Some((_, name)) = row.tactic() {
@@ -168,7 +168,7 @@ impl<'a> Index<'a> {
         }
         let mut full = tactics || live;
         let mut unfold = BTreeSet::new();
-        let mut bodies = HashMap::new();
+        let mut bodies = HashMap::default();
         loop {
             self.close(&mut selected, &unfold, full, live, &mut bodies)?;
             let mut delta = RegistryDelta::default();

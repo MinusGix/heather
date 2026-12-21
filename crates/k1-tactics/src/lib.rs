@@ -17,8 +17,8 @@
 //! expands named heads. [Simp::ext_sigma] and [Simp::ext_pi] prove pair
 //! and function equality respectively.
 
+use k1::hash::HashMap;
 use k1::{Decl, Env, Error, Expr, Fuel, Node::*, Result};
-use std::collections::HashMap;
 
 mod abel;
 pub use abel::{AlgebraLemmas, GroupLemmas, ProductLemmas};
@@ -158,7 +158,7 @@ impl<'a> Simp<'a> {
             env,
             universes,
             ctx,
-            rules: HashMap::new(),
+            rules: HashMap::default(),
             attempts: 0,
             residual: None,
         }

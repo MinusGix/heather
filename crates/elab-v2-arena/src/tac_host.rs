@@ -1,8 +1,8 @@
 //! Invocation-local tactic effects. Quotations are solved K1 expressions,
 //! with de Bruijn locals and explicit universe arguments.
+use heather_k1::hash::HashMap;
 use super::{GAS, Module, k, tactics::bind};
 use k::{Expr, Node};
-use std::collections::HashMap;
 
 /// Up to 64 snapshot, inference or quotation requests per invocation.
 /// Each kernel request has its own fuel bound. Rollback never refunds fuel.
@@ -82,7 +82,7 @@ impl TacHost<'_> {
     pub fn snapshot(&mut self, depth: usize, budget: usize) -> k::Result<Snapshot> {
         self.request()?;
         let mut s = Snapshot { goal: Id::Cut, locals: vec![], args: vec![], nodes: vec![] };
-        let mut memo = HashMap::new();
+        let mut memo = HashMap::default();
         let mut left = budget.min(4096);
         let mut next = self.domains.len();
         let mut root = |term: &Expr, scope| s.visit(term, scope, depth.min(64), &mut left, &mut next, &mut memo);

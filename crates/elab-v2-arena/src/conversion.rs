@@ -6,7 +6,11 @@ impl Arena {
     pub(super) fn whnf(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
         let original = self.zonk(x)?;
         match self.get(original) {
-            App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => self.reduce_head(module, original, d),
+            App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) =>
+                self.reduce_head(module, original, d).or_else(|e| match &*e.message {
+                    "depth" => self.ask_head(module, original)?.ok_or(e),
+                    _ => Err(e),
+                }),
             _ => Ok(original),
         }
     }
@@ -76,8 +80,14 @@ impl Arena {
         let mut head = original;
         let mut args = Vec::new();
         let mut changed = false;
+        let start = self.levels.fuel;
+        let mut asked = false;
         loop {
             self.tick(d)?;
+            if !asked && self.impatient(start, d) {
+                asked = true;
+                if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
+            }
             match self.get(head) {
                 App(f, x) => {
                     args.push(x);
@@ -85,6 +95,11 @@ impl Arena {
                     continue;
                 }
                 Global(id, ls) => {
+                    // Known numbers go straight to the kernel's arithmetic.
+                    if !asked && !args.is_empty() && module.db.borrow().shortcut(id) {
+                        asked = true;
+                        if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
+                    }
                     module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         head = self.import(module, body, ls, 0)?;

@@ -23,7 +23,7 @@ impl Program {
 struct Emitter {
     out: String,
     next: usize,
-    globals: std::collections::HashSet<u32>,
+    globals: heather_k1::hash::HashSet<u32>,
 }
 
 // The first application uses the ordinary global symbol. Subsequent

@@ -38,7 +38,7 @@ macro_rules! conversions {
         impl Arena {
             /// Preserve Arc sharing even with interning disabled.
             pub fn import(&mut self, root: &Expr) -> Result<ExprId> {
-                let mut ids = HashMap::<*const K, ExprId>::new();
+                let mut ids = HashMap::<*const K, ExprId>::default();
                 let mut stack = vec![root];
                 while let Some(&e) = stack.last() {
                     let ptr = std::ptr::from_ref(&**e);
@@ -73,7 +73,7 @@ macro_rules! conversions {
             }
             pub fn export(&self, root: ExprId) -> Result<Expr> {
                 self.validate_ids(&[root])?;
-                let mut built = HashMap::<ExprId, Expr>::new();
+                let mut built = HashMap::<ExprId, Expr>::default();
                 let mut stack = vec![root];
                 while let Some(&x) = stack.last() {
                     let n = self.node(x);

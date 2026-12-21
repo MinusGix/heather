@@ -1,7 +1,8 @@
+use heather_k1::hash::HashSet;
 use super::{Args, Workspace, check_output, files, ms, publish_wire};
 use heather_k1::wire;
 use heather_syntax_v2::{Item, parse_file};
-use std::{collections::HashSet, fs, path::Path, time::Instant};
+use std::{fs, path::Path, time::Instant};
 
 pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
     let start = Instant::now();
@@ -12,7 +13,7 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
     let root = args.get("--root").map(Path::new);
     let cache = args.get("--cache").map(Path::new);
     let workspace = Workspace::new(cache)?;
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut axioms = Vec::new();
     let (mut count, mut hits, mut misses) = (0, 0, 0);
     let json = args.has("--json");

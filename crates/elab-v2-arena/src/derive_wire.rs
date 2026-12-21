@@ -106,14 +106,14 @@ impl Module {
             builder::derive_decidable_eq_arena
         };
         let input = builder::ArenaTarget { id: target, block: &block, prefix: None };
-        let (id, decl) = match derive(&mut self.db, input, GAS) {
+        let (id, decl) = match derive(self.db.get_mut(), input, GAS) {
             Err(builder::Error::UnsupportedField) => {
                 // Fields can only reference globals preceding their block.
                 self.sync_prefix(index)?;
                 let input = builder::ArenaTarget {
                     id: target, block: &block, prefix: Some(&self.derivations.env),
                 };
-                derive(&mut self.db, input, GAS)
+                derive(self.db.get_mut(), input, GAS)
             }
             result => result,
         }.map_err(error)?;

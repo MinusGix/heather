@@ -1,4 +1,5 @@
-use std::{collections::HashMap, fs, path::Path};
+use heather_k1::hash::HashMap;
+use std::{fs, path::Path};
 
 #[derive(Default)]
 pub struct Args<'a> {

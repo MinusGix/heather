@@ -74,7 +74,7 @@ impl Simp<'_> {
                 proof: back,
             });
         }
-        let mut seen = std::collections::HashSet::from([left.clone()]);
+        let mut seen = k1::hash::HashSet::from_iter([left.clone()]);
         let mut todo =
             std::collections::VecDeque::from([(left.clone(), refl(ty.clone(), left.clone()))]);
         let mut fuel = Fuel::new(32768);

@@ -1,6 +1,7 @@
+use heather_k1::hash::HashSet;
 use super::{Stage, check_target, help, publish};
 use heather_k1_owned::{ALL, CompileCert, Kernel};
-use std::{collections::HashSet, fs, io};
+use std::{fs, io};
 
 fn kernel(name: &str) -> Result<Kernel, String> {
     let name = match name {
@@ -101,7 +102,7 @@ pub fn build(args: &[&str]) -> Result<(), String> {
     let (module, cert) = k.compile()?;
     let record = manifest(&cert);
     let proof = opts.cert.map(|path| format!("{path}.k1w"));
-    let mut targets = HashSet::new();
+    let mut targets = HashSet::default();
     let mut staged = Vec::new();
     for (path, bytes) in [
         (opts.header, module.header.as_bytes()),

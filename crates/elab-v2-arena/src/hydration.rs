@@ -43,13 +43,13 @@ impl Module {
         deferred: bool) -> std::result::Result<(), Error>
     {
         self.fresh(name).map_err(|e| *e)?;
-        let cp = self.db.checkpoint();
+        let cp = self.db.get_mut().checkpoint();
         let arity = match decl {
             k::Decl::Axiom { univ_params, .. } | k::Decl::Def { univ_params, .. } => *univ_params,
             _ => return Err("expected flat import".into()),
         };
-        let term = omega::term(&mut self.db, decl).map_err(|e| *Error::kernel(e, "import term"))?;
-        let id = self.db.add_checked(cp, arity, term, GAS).map_err(|e| *Error::kernel(e, "invalid import"))?;
+        let term = omega::term(self.db.get_mut(), decl).map_err(|e| *Error::kernel(e, "import term"))?;
+        let id = self.db.get_mut().add_checked(cp, arity, term, GAS).map_err(|e| *Error::kernel(e, "invalid import"))?;
         self.record_params(id..id + 1, arity);
         self.count = id as usize + 1;
         self.derivations.pending.push(Checked::Term(CheckedTerm { decl: term, univ_params: arity }));

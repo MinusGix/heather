@@ -1,5 +1,5 @@
+use k1::hash::HashSet;
 use k1::{Expr, Node, Result};
-use std::collections::HashSet;
 
 /// Owned by one append-only module. Never key a cache by prefix length
 /// across modules. The arena adapter owns publication and checkpoint APIs.
@@ -103,7 +103,7 @@ impl Assumptions {
             return false;
         }
         let mut work = vec![term.clone()];
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         while let Some(t) = work.pop() {
             if !seen.insert(t.clone()) {
                 continue;

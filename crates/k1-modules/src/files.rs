@@ -1,8 +1,8 @@
 //! Resolve one entry's reachable source snapshot in import order.
 //! Module paths select files. Namespaces are declared in the files themselves.
+use heather_k1::hash::HashMap;
 use heather_syntax_v2::{self as syntax, Item, Span};
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -120,7 +120,7 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
         return Err(format!("{}: expected a directory", root.display()));
     }
     let mut stack = vec![frame(&root, entry.clone(), text)?];
-    let mut visited = HashMap::from([(entry, Some(0))]);
+    let mut visited = HashMap::from_iter([(entry, Some(0))]);
     let mut order = Vec::new();
     while let Some(top) = stack.last_mut() {
         let Some((path, span)) = top.pending.next() else {

@@ -1,5 +1,6 @@
 //! Checked Nat definitions and induction lemmas. As in k1-omega, addition
 //! and multiplication recurse on the left and x < y means S x <= y.
+use k1::hash::HashSet;
 use super::*;
 use k1::{Kind, LevelExpr};
 
@@ -414,8 +415,8 @@ impl Inequality {
 // A certificate is a multiset of local bounds. Search on integer vectors
 // only. Keeping the strict bit distinguishes a strict cycle from reflexivity.
 fn certificate(target: &[i32], strict: bool, rows: &[(Vec<i32>, bool)]) -> Option<Vec<usize>> {
-    use std::collections::{HashSet, VecDeque};
-    let mut seen = HashSet::new();
+    use std::collections::VecDeque;
+    let mut seen = HashSet::default();
     let mut queue = VecDeque::from([(vec![0i32; target.len()], false, Vec::new())]);
     let mut budget = 16_384;
     while let Some((sum, strong, path)) = queue.pop_front() {
@@ -530,7 +531,7 @@ impl Simp<'_> {
     fn linear_bound(&self, o: &OrderLemmas, setoid: Option<&OrderCongruence>, bounds: &[Inequality],
         x: &Expr, y: &Expr, strict: bool) -> Result<Expr> {
         if !strict && x == y { return Ok(o.le_refl.app(x.clone())); }
-        let mut atoms = HashMap::new();
+        let mut atoms = HashMap::default();
         let mut row = |a: &Expr, b: &Expr| -> Result<Vec<i32>> {
             let mut coeff = vec![];
             for (t, sign) in [(a, 1), (b, -1)] {

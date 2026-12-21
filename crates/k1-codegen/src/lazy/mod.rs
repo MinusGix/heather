@@ -49,7 +49,7 @@ pub fn emit_lazy_bytes(env: &Env, root: &Expr) -> Result<C99Module> {
 struct Graph<'a> {
     program: &'a Program,
     bodies: Vec<String>,
-    globals: std::collections::HashMap<u32, (usize, usize)>,
+    globals: heather_k1::hash::HashMap<u32, (usize, usize)>,
     minors: Vec<usize>,
 }
 

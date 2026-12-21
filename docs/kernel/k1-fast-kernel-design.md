@@ -1,7 +1,7 @@
 # The fast kernel: same rules, much faster
 
-Status: **approved 2026-12-21. Steps 1 to 4 of §11 are built.** The elaborator's part,
-comparing before unfolding in the kernel, and packed words are not. "Today" below means
+Status: **approved 2026-12-21. Steps 1 to 5 of §11 are built.** Comparing before unfolding
+in the kernel, and packed words, are not. "Today" below means
 `a1815456e`, before any of it. Step 4 differs from the approved plan:
 [what changed](#what-changed-while-building-it).
 
@@ -256,8 +256,11 @@ as the kernel's old one. A function returning `BitVec(mod(31, 256))` fails there
 "fuel", and one returning `BitVec(mod(255, 256))` with "depth". So a faster kernel
 alone wouldn't be enough.
 
-1. **First,** when the elaborator meets a finished term (no holes and no unknowns)
-   headed by a registered operation, it asks the kernel's evaluator for the answer.
+1. **Done.** When the elaborator meets a finished term (no holes and no unknowns) that
+   turns out to be expensive or deeply nested, it asks the kernel. Ordinary types
+   never get that far, so they cost nothing extra. Fast multiplication and division on
+   known numbers go to the kernel at once. The code is in
+   [`ask.rs`](../../crates/elab-v2-arena/src/ask.rs).
 2. **Later,** it runs on the same evaluator, treating holes as unknowns, and its own
    copy is deleted.
 
@@ -302,7 +305,7 @@ Each step lands separately, and the library must still check after each one.
 | 2. **Done.** New evaluator, **beside** the old one | both agree on every declaration in the library |
 | 3. **Done.** Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
 | 4. **Done.** Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
-| 5. The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
+| 5. **Done.** The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
 | 6. Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` passes without it, on the old kernel too, when `heather check` shares repeated terms |
 | 7. Packed words | 1,000 mixing rounds check in the real kernel |
 
@@ -328,7 +331,7 @@ Running them needs step 4, and long runs need step 7.
 | Native operations | equations checked by the kernel |
 | Opening and packing words | equations checked by the kernel, plus tests |
 
-The fast kernel was 3,064 lines before this was 3,430 after step 3, and is 4,030 after step 4. I'd set a **ceiling of 5,000** and stop to
+The fast kernel was 3,064 lines before this and 3,430 after step 3. It is about 4,040 after step 5. I'd set a **ceiling of 5,000** and stop to
 rethink if we pass it. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
@@ -404,6 +407,24 @@ steps at most, down from almost 10 million.
 
 **Not done:** `omega` and `heather build` refuse literals of 2^64 or more, with a clear
 message. Matching on a very large number in a pattern still runs out of depth.
+
+Results from step 5:
+
+| | Result |
+| --- | --- |
+| `BitVec(mod(255, 256))` as a type for `BitVec(255)`, also when the width is inferred | accepted |
+| Widths such as `pow(2, 80)`, or `mul(5000, 5000) + n` with `n` unknown | accepted |
+| Widths that are wrong by one | refused as a type mismatch |
+| Time to check all of `std` | unchanged |
+
+**Determinism.** Hash tables in the toolchain now use a fixed hash instead of a random
+seed per run. No result depended on the seed before, and a test keeps it that way. The
+elaborator's table of shared terms is now exact and starts empty for each declaration,
+so a proof's cost doesn't depend on hash collisions or on what was checked before it.
+
+**Still close to the limit:** `eg_preview_spec` in `std::data::egraph` uses 95% of its
+budget. It compares two calls that differ in one argument by unfolding both, which is
+the case step 6 is about.
 
 Two things the design had missed:
 

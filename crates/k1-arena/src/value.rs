@@ -844,8 +844,8 @@ impl Checker<'_> {
 
     /// Write a value back as a term in the current context, without
     /// evaluating anything inside it.
-    pub(super) fn quote(&mut self, v: V) -> Result<E> { self.quote_value(v, &mut HashMap::new()) }
-    pub(super) fn quote_delayed(&mut self, t: T) -> Result<E> { self.quote_thunk(t, &mut HashMap::new()) }
+    pub(super) fn quote(&mut self, v: V) -> Result<E> { self.quote_value(v, &mut HashMap::default()) }
+    pub(super) fn quote_delayed(&mut self, t: T) -> Result<E> { self.quote_thunk(t, &mut HashMap::default()) }
 
     fn quote_thunk(&mut self, t: T, memo: &mut HashMap<T, E>) -> Result<E> {
         if let Some(&e) = memo.get(&t) { return Ok(e); }
@@ -853,7 +853,7 @@ impl Checker<'_> {
         self.f.tick()?;
         let Thunk { src, val, .. } = self.vm.thunks[t.0 as usize];
         let e = match src {
-            Src::Term(e, env) => self.substitute(e, env, 0, memo, &mut HashMap::new())?,
+            Src::Term(e, env) => self.substitute(e, env, 0, memo, &mut HashMap::default())?,
             Src::Node(tag, xs) => self.quote_node(tag, xs, memo)?,
             Src::Done => self.quote_value(val.ok_or(Error::InvalidBlock)?, memo)?,
         };
@@ -891,7 +891,7 @@ impl Checker<'_> {
             }
             Val::Bind { tag, dom, body, env } => {
                 let dom = self.quote_thunk(dom, memo)?;
-                let body = self.substitute(body, env, 1, memo, &mut HashMap::new())?;
+                let body = self.substitute(body, env, 1, memo, &mut HashMap::default())?;
                 self.db.make(tag, &[dom, body])
             }
             Val::Atom(Nat | Zero, _) => {

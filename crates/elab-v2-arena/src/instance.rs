@@ -1,7 +1,8 @@
 //! Discriminate on class and rigid argument heads. Unknown heads on
 //! either side broaden the search. Always recheck under a solver mark.
+use heather_k1::hash::HashSet;
 use super::*;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::BinaryHeap;
 
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub(super) enum Head {
@@ -115,7 +116,7 @@ impl Elab<'_, '_> {
     // arguments in the pending queue until ordinary elaboration resolves them.
     pub(super) fn algebra_instance(&mut self, ty: E) -> Result<E> {
         let goal = Search { ctx: self.ctx, locals: &self.locals };
-        goal.search(self.module, self.a, ty, &mut vec![], &mut HashSet::new(), &mut false)
+        goal.search(self.module, self.a, ty, &mut vec![], &mut HashSet::default(), &mut false)
     }
 
     pub fn defer(&mut self, ty: E) -> Result<E> {
@@ -137,7 +138,7 @@ impl Elab<'_, '_> {
     }
     pub fn resolve(&mut self) -> Result<()> {
         for goal in self.pending.drain(..) {
-            let mut failed: HashSet<Vec<u64>> = HashSet::new();
+            let mut failed: HashSet<Vec<u64>> = HashSet::default();
             let mut hit_cycle = false;
             let search = Search { ctx: &goal.ctx, locals: &goal.locals };
             let value = search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
@@ -219,7 +220,7 @@ impl Search<'_> {
                 let mut x = a.put(Global(*id, ls))?;
                 let mut t = a.import(
                     module,
-                    module.db.decl_type(*id).map_err(|_| "missing instance")?,
+                    module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?,
                     ls, 0,
                 )?;
                 let mut subgoals = vec![];

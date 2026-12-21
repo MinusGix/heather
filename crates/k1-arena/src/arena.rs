@@ -1,7 +1,7 @@
+use k1::hash::{HashMap, HashSet};
 use k1::{Error, Fuel, Result};
 use std::{
     sync::Arc,
-    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 #[path = "check.rs"]
@@ -154,7 +154,7 @@ fn wide(lo: u32, hi: u32) -> u64 {
 impl Arena {
     pub fn new(intern: bool) -> Self {
         Self {
-            intern: intern.then(HashMap::new),
+            intern: intern.then(HashMap::default),
             ..Self::default()
         }
     }
@@ -323,7 +323,7 @@ impl Arena {
         if a == b || self.intern.is_some() {
             return a == b;
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut todo = vec![(a, b)];
         while let Some((x, y)) = todo.pop() {
             if x == y || !seen.insert((x, y)) {
@@ -394,7 +394,7 @@ impl Arena {
         let mut done = RewriteMemo {
             small: [(root, id); 8],
             len: 0,
-            spill: HashMap::new(),
+            spill: HashMap::default(),
         };
         let count = word(args.len())?;
         let mut todo = vec![(root, false)];

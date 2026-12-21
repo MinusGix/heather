@@ -13,6 +13,7 @@ mod defaults;
 mod bounds;
 mod surface;
 mod primitive;
+mod ask;
 mod conversion;
 mod instance;
 pub mod registry;
@@ -25,6 +26,7 @@ pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
 mod names;
 pub use names::Access;
+use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
 pub use nominal::parents;
@@ -37,7 +39,7 @@ use instance::Trie;
 use k1_arena::check::{CoIndDecl, Decl, IndBlock};
 use nominal::Family;
 use solve::{Arena, ExprId as E, Node::*};
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow};
 
 pub use s::Span;
 
@@ -196,7 +198,9 @@ pub struct Module {
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
-    db: k1_arena::Arena,
+    // The solver evaluates in this while the module is borrowed. That leaves
+    // it exactly as it was.
+    db: std::cell::RefCell<k1_arena::Arena>,
     nat: k1_arena::ExprId,
     vars: [k1_arena::ExprId; 8],
     arities: HashMap<u32, u16>,
@@ -249,26 +253,26 @@ impl Module {
             // the current context, even when the node itself is shared.
             vars: std::array::from_fn(|i| db.var(i as u32).unwrap()),
             nat: db.make(k1_arena::Tag::Nat, &[]).unwrap(),
-            arities: HashMap::new(),
-            db,
+            arities: HashMap::default(),
+            db: db.into(),
             names: Names::default(),
             importing: false,
             scope: String::new(),
-            defaults: HashMap::new(),
+            defaults: HashMap::default(),
             constructors: vec![],
-            modes: HashMap::new(),
+            modes: HashMap::default(),
             count: 0,
             definitions: vec![],
-            families: HashMap::new(),
+            families: HashMap::default(),
             has_parents: false,
-            recursors: HashMap::new(),
-            observations: HashMap::new(),
+            recursors: HashMap::default(),
+            observations: HashMap::default(),
             instances: Trie::default(),
             derivations: Default::default(),
             delta: RegistryDelta::default(),
             reads: Default::default(),
             head_names: Default::default(),
-            links: HashMap::new(),
+            links: HashMap::default(),
             explaining: false,
         }
     }
@@ -291,8 +295,8 @@ impl Module {
         result
     }
 
-    pub fn arena(&self) -> &k1_arena::Arena {
-        &self.db
+    pub fn arena(&self) -> std::cell::Ref<'_, k1_arena::Arena> {
+        self.db.borrow()
     }
     pub fn len(&self) -> usize {
         self.count
@@ -464,9 +468,9 @@ impl Module {
                 }
             }
             ensure(!ast[root].kind.instance, "instance block")?;
-            let cp = self.db.checkpoint();
+            let cp = self.db.get_mut().checkpoint();
             let block = self.block(ast, item, arena, ctx, accept).inspect_err(|_| {
-                self.db.rewind(cp).expect("unpublished block");
+                self.db.get_mut().rewind(cp).expect("unpublished block");
             })?;
             accept(block);
             return Ok(());
@@ -546,7 +550,7 @@ impl Module {
         arena.finish()?;
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
-        let cp = self.db.checkpoint();
+        let cp = self.db.get_mut().checkpoint();
         let inputs = (|| {
             let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
@@ -556,9 +560,9 @@ impl Module {
             for &(_, dom) in ctx.iter().rev() {
                 let dom = arena.zonk(dom)?;
                 let dom = arena.export(self, dom, memo, 0)?;
-                ty = self.db.make(k1_arena::Tag::Pi, &[dom, ty])?;
+                ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
                 if let Some(x) = body {
-                    body = Some(self.db.make(k1_arena::Tag::Lam, &[dom, x])?);
+                    body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
                 }
             }
             Ok((ty, body, defaults))
@@ -566,7 +570,7 @@ impl Module {
         let (ty, body, defaults) = match inputs {
             Ok(pair) => pair,
             Err(e) => {
-                self.db.rewind(cp).expect("unpublished inputs");
+                self.db.get_mut().rewind(cp).expect("unpublished inputs");
                 return Err(e);
             }
         };
@@ -580,9 +584,9 @@ impl Module {
         let id = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(univ_params, &checked, accept)
                 .map(|range| range.start)
-                .inspect_err(|_| self.db.rewind(cp).expect("unpublished batch"))
+                .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
         } else {
-            self.db.add_checked(cp, univ_params, decl, GAS)
+            self.db.get_mut().add_checked(cp, univ_params, decl, GAS)
         }
             .map_err(|e| {
                 let msg = if e == k::Error::Depth {
@@ -595,7 +599,7 @@ impl Module {
         }
         self.count = id as usize + 1;
         if matches!(item, Item::Theorem(..)) {
-            self.grind.publish(&self.db, id, ty);
+            self.grind.publish(self.db.get_mut(), id, ty);
         }
         if let Decl::Def(_, body) = decl {
             self.definitions.resize(id as usize, None);
@@ -880,9 +884,9 @@ impl<'a> Elab<'a, '_> {
                 if id as usize >= self.module.len() && let Some(state) = &self.module.tactics
                     && state.dispatching && ls == 0 {
                     let ty = &state.env.decl(id)?.ty;
-                    return self.a.proof(self.module, ty, &mut HashMap::new(), d);
+                    return self.a.proof(self.module, ty, &mut HashMap::default(), d);
                 }
-                let ty = self.module.db.decl_type(id).map_err(|_| "invalid global")?;
+                let ty = self.module.db.borrow().decl_type(id).map_err(|_| "invalid global")?;
                 self.a.import(self.module, ty, ls, d)
             }
             Meta(m) => Ok(self.a.meta_type(m)),

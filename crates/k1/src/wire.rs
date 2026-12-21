@@ -1,9 +1,9 @@
 //! K1 v2. Little endian, u32 counts and backward node IDs, u8 tags.
 //! Magic, flat node table, declaration vector. Only source declarations
 //! cross this boundary. Use [replay] to reconstruct trusted rules.
+use crate::hash::HashMap;
 use super::*;
 use crate::expr::MAX_DEPTH;
-use std::collections::HashMap;
 
 struct Writer {
     data: Vec<u8>,
@@ -309,7 +309,7 @@ pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
     let mut w = Writer {
         data: vec![],
         nodes: vec![],
-        ids: HashMap::new(),
+        ids: HashMap::default(),
         nesting: 0,
         depth: 0,
     };

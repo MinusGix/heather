@@ -6,7 +6,7 @@ use registry::{RegistryRow, RegistryView, TacticEntry};
 pub(super) struct Entries {
     pub tactics: HashMap<String, (TacticEntry, u32)>,
     // Imported modules may register different tactics under one name.
-    pub ambiguous: std::collections::HashSet<String>,
+    pub ambiguous: heather_k1::hash::HashSet<String>,
     pub rules: Vec<RegistryRow>,
 }
 
@@ -50,7 +50,7 @@ impl Module {
     pub fn register_bool_taut(&mut self) -> std::result::Result<(), Error> {
         let Some(id) = self.lookup("bool_taut") else { return Ok(()) };
         if self.registrations.tactics.contains_key("bool_taut") { return Ok(()) }
-        let Ok(mut ty) = self.db.decl_type(id).and_then(|t| self.db.export(t)) else { return Ok(()) };
+        let Ok(mut ty) = self.db.get_mut().decl_type(id).and_then(|t| self.db.get_mut().export(t)) else { return Ok(()) };
         for name in ["SnapInfo", "KitRefs", "BoolRefs", "NatMap"] {
             let k::Node::Pi(dom, tail) = &*ty else { return Ok(()) };
             if !tactics::constant(dom).is_some_and(|i| Some(i) == self.lookup(name)) { return Ok(()) }
@@ -68,7 +68,7 @@ impl Module {
         if !matches!(table, "tactic" | "GrindRule" | "grind") && group.is_none() {
             return Ok(false)
         }
-        let mut ty = self.db.export(self.db.decl_type(id)?)?;
+        let mut ty = self.db.borrow().export(self.db.borrow().decl_type(id)?)?;
         let mut arity = 0;
         while let N::Pi(_, body) = &*ty {
             ty = body.clone();

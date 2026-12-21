@@ -1,6 +1,6 @@
+use heather_k1::hash::{HashMap, HashSet};
 use super::*;
 use k1_arena::Tag;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(crate) struct Index {
@@ -62,7 +62,7 @@ impl Index {
         let mut defs = vec![];
         let mut todo = ctx.to_vec();
         todo.push(goal.clone());
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut out = vec![];
         for _ in 0..2048 {
             let Some(t) = todo.pop() else { break };

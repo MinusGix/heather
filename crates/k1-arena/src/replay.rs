@@ -101,7 +101,7 @@ impl<'a> Reader<'a> {
             // Earlier nodes remain valid: a missed duplicate only loses a
             // cache hit. This partial index never escapes private replay.
             if adaptive && matches!(tag, Sort | ElimNat | J) {
-                db.intern = Some(HashMap::new());
+                db.intern = Some(HashMap::default());
                 adaptive = false;
             }
             let mut depth = 1;

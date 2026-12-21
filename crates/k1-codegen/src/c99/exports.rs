@@ -1,7 +1,8 @@
+use heather_k1::hash::HashSet;
 use super::Emitter;
 use crate::{BUDGET, Error, FRAME_LIMIT, Result, erase};
 use heather_k1::{Env, Expr, Kind, Node::*};
-use std::{collections::HashSet, fmt::Write};
+use std::{fmt::Write};
 
 /// ABI conversions are checked against the inferred K1 signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +170,7 @@ pub fn emit_c99_module(env: &Env, specs: &[ExportSpec<'_>]) -> Result<C99Module>
         next: 0,
         globals: Default::default(),
     };
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     for (index, spec) in specs.iter().enumerate() {
         if !valid_name(spec.name) || !names.insert(spec.name) {
             return Err(Error::Unsupported("C export name"));

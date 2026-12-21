@@ -763,13 +763,13 @@ impl Build {
         // Sibling imports can interleave prefixes and share closed arithmetic
         // blocks. Resolve each pinned symbol to its actual replay ID.
         let mut seen = BTreeSet::new();
-        let mut ids = HashMap::<&Symbol, u32>::new();
-        let mut helpers = HashMap::<&str, &Signature>::new();
+        let mut ids = HashMap::<&Symbol, u32>::default();
+        let mut helpers = HashMap::<&str, &Signature>::default();
         let mut next = 0u32;
         for name in order {
             let owner = segment(name)?;
             if !seen.insert(name) { return Err(invalid(("duplicate module", name))) }
-            let mut expected = std::collections::HashSet::new();
+            let mut expected = heather_k1::hash::HashSet::default();
             for dep in &owner.dependencies {
                 let module = segment(dep)?;
                 for i in 0..module.rows.len() {

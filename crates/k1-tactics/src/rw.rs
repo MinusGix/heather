@@ -42,7 +42,7 @@ struct Search<'a> {
 fn same_literal(a: &Expr, b: &Expr) -> bool {
     // Compare shared subterms once, without recursing on the Rust stack.
     let mut pending = vec![(a, b)];
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = k1::hash::HashSet::default();
     while let Some((a, b)) = pending.pop() {
         let (a, b) = (&**a, &**b);
         if std::ptr::eq(a, b) || matches!((a, b), (Zero, NatLit(0)) | (NatLit(0), Zero)) {

@@ -154,8 +154,8 @@ impl Module {
             _ => vec![item],
         };
         let mut headers = vec![];
-        let mut targets = HashMap::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut targets = HashMap::default();
+        let mut seen = heather_k1::hash::HashSet::default();
         for item in items {
             let (h, sort) = match item {
                 Item::Inductive(h, t, _) | Item::Struct(h, t, _) | Item::Coinductive(h, t, _) => (h, t),
@@ -211,7 +211,7 @@ impl Module {
                 let Checked::Coind(block) = &checked else { unreachable!() };
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &checked, accept)
-                } else { self.db.add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
+                } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
                 self.record_params(range.start..range.end - 1, univ_params);
                 self.recursors.insert(range.end - 1, range.start);
                 self.count = range.end as usize;
@@ -232,7 +232,7 @@ impl Module {
                 block.params = params;
             } else {
                 ensure(block.params.len() == params.len()
-                    && block.params.iter().zip(params).all(|(&x, y)| self.db.equal(x, y)),
+                    && block.params.iter().zip(params).all(|(&x, y)| self.db.get_mut().equal(x, y)),
                     "different mutual parameters")?;
             }
             block.members.push(decl);
@@ -242,7 +242,7 @@ impl Module {
         let Checked::Block(block) = &checked else { unreachable!() };
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(block.univ_params, &checked, accept)
-        } else { self.db.add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
+        } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
         self.count = range.end as usize;
         // Only recursors have an extra universe. Primitive projections
         // have the same universe parameters as the record.
@@ -373,7 +373,7 @@ impl Module {
         let mut shapes = vec![];
         let mut ctors = vec![];
         for (ctor, result, fields) in specs {
-            let mut field_names = std::collections::HashSet::new();
+            let mut field_names = heather_k1::hash::HashSet::default();
             let mut domains = vec![];
             let mut children = vec![];
             let labels = fields.iter().map(|(sym, _)| ast[*sym].to_owned()).collect();
@@ -518,7 +518,7 @@ impl Module {
             });
         }
         for value in field_defaults.iter().filter_map(|p| p.value) {
-            ensure(self.db.def_eq(univ_params, value, value, GAS)
+            ensure(self.db.get_mut().def_eq(univ_params, value, value, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected field default"))?, "invalid field default")?;
         }
         Ok(Lowered {
@@ -682,7 +682,7 @@ impl Arena {
     pub(super) fn fields(&mut self, module: &Module, id: u32, ls: u32, args: &[E]) -> Result<E> {
         let mut t = self.import(
             module,
-            module.db.decl_type(id).map_err(|_| "missing constructor")?,
+            module.db.borrow().decl_type(id).map_err(|_| "missing constructor")?,
             ls, 0,
         )?;
         for &arg in args {
@@ -789,7 +789,7 @@ impl Elab<'_, '_> {
     fn recursive_scopes(
         &self, arms: &[s::Node<s::Arm>], nodes: &[s::Node<X>],
     ) -> HashMap<SymId, Vec<Span>> {
-        let mut scopes = HashMap::new();
+        let mut scopes = HashMap::default();
         self.arm_scopes(arms, &mut scopes);
         for node in nodes {
             match &node.kind {
@@ -1410,7 +1410,7 @@ impl Elab<'_, '_> {
             return self.split((x, ty), selected, goal, None, matrix, d);
         }
         matrix.used[first.arm] = true;
-        let mut names = std::collections::HashSet::new();
+        let mut names = heather_k1::hash::HashSet::default();
         for &(pos, name) in &first.bindings {
             ensure(first.bindings.len() == 1 || names.insert(name), "duplicate binder")?;
             self.ctx[pos].0 = Some(name);
@@ -1509,7 +1509,7 @@ impl Arena {
     pub(super) fn inherited(&mut self, module: &Module, x: E, ty: E,
         matches: impl Fn(u32, &Family) -> bool) -> Result<Option<(E, E)>> {
         let mut queue = std::collections::VecDeque::from([(x, ty)]);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = heather_k1::hash::HashSet::default();
         while let Some((x, ty)) = queue.pop_front() {
             let Global(id, _) = self.head_args(ty).0 else { continue };
             let Some(f) = module.families.get(&id) else { continue };
@@ -1593,7 +1593,7 @@ impl Module {
         let f = &self.families[&first];
         let p = f.params.len();
         let univ_params = self.arity(first);
-        let signature = |id| self.db.export(self.db.decl_type(id)?);
+        let signature = |id| self.db.borrow().export(self.db.borrow().decl_type(id)?);
         let split = |mut t: k::Expr, n| {
             let mut domains = vec![];
             while let Pi(a, b) = &*t && domains.len() < n {

@@ -29,6 +29,7 @@
 //! ```
 mod check;
 mod expr;
+pub mod hash;
 mod level;
 mod nominal;
 mod reduce;

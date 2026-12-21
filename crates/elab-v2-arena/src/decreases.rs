@@ -760,7 +760,7 @@ impl Module {
             Ok(ok) => ok,
             Err(e) => {
                 // Full atomic rollback so failed decreases decls never leak
-                // into state.env, state.pending, or self.db.
+                // into state.env, state.pending, or self.db.get_mut().
                 state.env = k::Env::default();
                 state.pending.clear();
                 if new_omega { state.omega = None; }
@@ -770,28 +770,28 @@ impl Module {
         };
 
         let pending = std::mem::take(&mut state.pending);
-        // Commit pending prelude (including Acc IndBlock) into self.db.
+        // Commit pending prelude (including Acc IndBlock) into self.db.get_mut().
         for d in &pending {
             match d {
                 k::Decl::IndBlock(b) => {
-                    let block = import_ind_block(&mut self.db, b)?;
-                    let range = self.db.add_ind(&block, GAS)
+                    let block = import_ind_block(self.db.get_mut(), b)?;
+                    let range = self.db.get_mut().add_ind(&block, GAS)
                         .map_err(|e| Error::kernel(e, "K1 rejected Acc block"))?;
                     self.count = range.end as usize;
                     accept(Checked::Block(block));
                 }
                 k::Decl::Axiom { univ_params, ty } => {
-                    let t = self.db.import(ty).map_err(|e| Error::kernel(e, "K1 rejected prelude axiom"))?;
-                    let id = self.db.add(*univ_params, Decl::Axiom(t), GAS)
+                    let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected prelude axiom"))?;
+                    let id = self.db.get_mut().add(*univ_params, Decl::Axiom(t), GAS)
                         .map_err(|e| Error::kernel(e, "K1 rejected prelude axiom"))?;
                     self.count = id as usize + 1;
                     accept(Checked::Term(CheckedTerm { decl: Decl::Axiom(t), univ_params: *univ_params }));
                 }
                 k::Decl::Def { univ_params, ty, body, reducible } => {
-                    let t = self.db.import(ty).map_err(|e| Error::kernel(e, "K1 rejected prelude def"))?;
-                    let b = self.db.import(body).map_err(|e| Error::kernel(e, "K1 rejected prelude def"))?;
+                    let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected prelude def"))?;
+                    let b = self.db.get_mut().import(body).map_err(|e| Error::kernel(e, "K1 rejected prelude def"))?;
                     let decl = if *reducible { Decl::Def(t, b) } else { Decl::Theorem(t, b) };
-                    let id = self.db.add(*univ_params, decl, GAS)
+                    let id = self.db.get_mut().add(*univ_params, decl, GAS)
                         .map_err(|e| Error::kernel(e, "K1 rejected prelude def"))?;
                     self.count = id as usize + 1;
                     if let Decl::Def(_, body) = decl {
@@ -812,14 +812,14 @@ impl Module {
         // Commit f#step, f and the opaque unfolding theorem.
         for (decl, expected_id) in [(&step_decl, step_id), (&fn_decl, fn_id), (&eq_decl, fn_id + 1)] {
             let k::Decl::Def { ty, body, .. } = decl else { unreachable!() };
-            let t = self.db.import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
-            let b = self.db.import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
+            let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
+            let b = self.db.get_mut().import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             let d = match (sealed, expected_id == fn_id + 1) {
                 (true, true) => Decl::Axiom(t),
                 (true, false) | (false, true) => Decl::Theorem(t, b),
                 (false, false) => Decl::Def(t, b),
             };
-            let id = self.db.add(0, d, GAS)
+            let id = self.db.get_mut().add(0, d, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             debug_assert_eq!(id, expected_id);
             self.count = id as usize + 1;

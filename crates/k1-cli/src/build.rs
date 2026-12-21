@@ -1,10 +1,10 @@
 pub mod owned;
 
+use heather_k1::hash::HashSet;
 use super::{Args, Workspace, check_output, files, help};
 use heather_k1::{Env, Node, wire};
 use heather_k1_codegen::{ExportSpec, emit_c99_module, infer_c_abi};
 use std::{
-    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -33,7 +33,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
     }
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let files = files::discover(path.as_ref(), root.map(Path::new), source)?;
-    let mut targets = HashSet::new();
+    let mut targets = HashSet::default();
     for out in [Some(obj), header, c].into_iter().flatten() {
         check_output(out, files.iter().map(|f| f.path.as_path()))?;
         check_target(out, &mut targets)?;

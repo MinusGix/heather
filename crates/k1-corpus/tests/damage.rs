@@ -276,9 +276,8 @@ fn near_misses_get_no_shortcut() {
     }
 }
 
-/// Sums far past what single steps could reach, and claims that are off by one.
-#[test]
-fn large_numbers() {
+/// The library's words, without the small kernel, which has no fast sums.
+fn words() -> heather_elab_v2_arena::Module {
     let entry = Path::new(ROOT).join("std/data/bitvec/core.hthr");
     let mut module = heather_elab_v2_arena::Module::default();
     for file in files::discover(&entry, Some(Path::new(ROOT)), fs::read_to_string(&entry).unwrap()).unwrap() {
@@ -286,6 +285,91 @@ fn large_numbers() {
         ast.roots.drain(..file.imports.len());
         module.extend(&ast).unwrap_or_else(|e| panic!("{}: {}", file.name, e.message));
     }
+    module
+}
+
+/// The elaborator has its own evaluator, and hands expensive sums to the kernel.
+#[test]
+fn sums_in_types() {
+    let mut module = words();
+    let mut check = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        module.extend(&ast).map_err(|e| e.message)
+    };
+    check("axiom unknown: Nat;
+        fn width_of({ n: Nat }, x: BitVec(n)) -> Nat { n }
+        fn first_of({ n: Nat }, x, y: BitVec(n)) -> BitVec(n) { x }").unwrap();
+    for (i, (from, to)) in [
+        ("mod(255, 256)", "255"),
+        ("pow(2, 20)", "1048576"),
+        ("pow(2, 80)", "0x1_0000_0000_0000_0000_0000"),
+        ("div(256, 8)", "32"),
+        ("sub(50000, 40000)", "10000"),
+        ("3000 + 3000", "6000"),
+        ("select(leb(50000, 60000), 8, 16)", "8"),
+        ("BitVec::toNat(BitVec::add(width_8, width_8))", "144"),
+        // Part of the width is unknown.
+        ("mul(8, 100) + n", "800 + n"),
+        ("mul(5000, 5000) + n", "Succ(24999999 + n)"),
+        ("mod(255, 256) + unknown", "255 + unknown"),
+        ("mul(mod(255, 256), 2) + unknown", "sub(511, 1) + unknown"),
+    ].into_iter().enumerate() {
+        let (from, to) = (from.replace("width_8", &format!("eight{i}")), to);
+        check(&format!("fn eight{i}() -> BitVec(8) {{ BitVec::ofNat(200) }}
+            fn cast{i}(n: Nat, x: BitVec({from})) -> BitVec({to}) {{ x }}
+            fn back{i}(n: Nat, x: BitVec({to})) -> BitVec({from}) {{ x }}
+            // Here the width is found by unification.
+            fn hole{i}(n: Nat, x: BitVec({from}), y: BitVec({to})) -> Nat {{ width_of(first_of(x, y)) }}"))
+            .unwrap_or_else(|e| panic!("{from} and {to}: {e}"));
+    }
+    for (i, (from, to)) in [
+        ("mod(255, 256)", "254"),
+        ("3000 + 3000", "6001"),
+        ("pow(2, 80)", "0x1_0000_0000_0000_0000_0001"),
+        ("mul(8, 100) + n", "801 + n"),
+        ("mod(unknown, 256)", "unknown"),
+    ].into_iter().enumerate() {
+        let src = format!("fn bad{i}(n: Nat, x: BitVec({from})) -> BitVec({to}) {{ x }}");
+        assert_eq!(check(&src), Err("type mismatch".into()), "{src}");
+    }
+}
+
+/// The same source gives the same proofs, down to the byte.
+#[test]
+fn output_is_repeatable() {
+    let run = || wire::encode(&load("std/data/bitvec/core.hthr").1).unwrap();
+    std::thread::Builder::new().stack_size(128 << 20).spawn(move || assert!(run() == run())).unwrap().join().unwrap();
+}
+
+/// The standard hash tables use a new random seed on every run. Ones with a
+/// fixed hash are in `heather_k1::hash` and `heather_syntax_v2`.
+#[test]
+fn no_randomly_seeded_tables() {
+    fn visit(dir: &Path, found: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() { visit(&path, found); continue }
+            if path.extension().is_none_or(|x| x != "rs") || path.ends_with("src/hash.rs") { continue }
+            let text = fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let standard = line.contains("collections::") && (line.contains("HashMap") || line.contains("HashSet"));
+                if standard || line.contains("RandomState") { found.push(format!("{}:{}", path.display(), i + 1)); }
+            }
+        }
+    }
+    let mut found = vec![];
+    for name in ["k1", "k1-arena", "k1-omega", "k1-tactics", "k1-modules", "k1-store", "k1-codegen", "k1-owned",
+        "k1-cli", "k1-derive", "elab-v2-arena", "syntax-v2"] {
+        visit(&Path::new(ROOT).join("../crates").join(name).join("src"), &mut found);
+    }
+    assert!(found.is_empty(), "use the tables with a fixed hash instead: {found:#?}");
+}
+
+/// Sums far past what single steps could reach, and claims that are off by one.
+#[test]
+fn large_numbers() {
+    let mut module = words();
     let mut check = |claim: &str, i: usize| {
         let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::ofNat(x) }} theorem claim{i}{claim} = Refl();")
             .replace("word(", &format!("word{i}("));

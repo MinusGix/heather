@@ -254,6 +254,7 @@ impl Fuel {
             depth: 0,
         }
     }
+    pub fn remaining(&self) -> u64 { self.remaining }
     pub fn enter(&mut self) -> Result<()> {
         if self.depth >= MAX_DEPTH {
             return Err(Error::Depth);

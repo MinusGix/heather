@@ -114,7 +114,7 @@ impl Step {
         e: &Expr,
         ctx: &[Binding],
         depth: usize,
-        smaller: &std::collections::HashSet<usize>,
+        smaller: &heather_k1::hash::HashSet<usize>,
         args: &[Binding],
         fuel: &mut Fuel,
     ) -> Result<Term> {

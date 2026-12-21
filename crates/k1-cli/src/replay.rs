@@ -2,9 +2,10 @@
 //! arithmetic, so it can run out on proofs the fast one finishes. Those are
 //! listed, along with everything that rests on them. Nothing here is trusted
 //! to accept a proof: an unfinished one enters the kernel as an axiom.
+use heather_k1::hash::HashSet;
 use super::ms;
 use heather_k1::{Decl, Env, Error, Expr, FieldDecl, Kind, wire};
-use std::{collections::HashSet, fs, time::Instant};
+use std::{fs, time::Instant};
 
 #[derive(Default)]
 struct Report {
@@ -19,10 +20,10 @@ struct Report {
 /// `fuel` applies to each declaration separately.
 fn reference(decls: &[Decl], fuel: u64) -> Result<Report, (usize, Error)> {
     let mut r = Report::default();
-    let mut tainted = HashSet::new();
+    let mut tainted = HashSet::default();
     // A definition that never finished no longer unfolds. A later mismatch
     // may only reflect that, so it isn't reported as a wrong proof.
-    let mut stuck = HashSet::new();
+    let mut stuck = HashSet::default();
     for (i, d) in decls.iter().enumerate() {
         let start = r.env.len() as u32;
         let uses = |set: &HashSet<u32>| !set.is_empty() && mentions(d, set);
@@ -84,7 +85,7 @@ fn mentions(d: &Decl, ids: &HashSet<u32>) -> bool {
             fields(&b.fields, &mut todo);
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut todo: Vec<Expr> = todo.into_iter().cloned().collect();
     while let Some(e) = todo.pop() {
         if !seen.insert(std::ptr::from_ref(&*e)) {

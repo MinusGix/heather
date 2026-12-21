@@ -1,7 +1,7 @@
 //! Dependent replies are ordinary K1 terms. The next checked WHNF checks
 //! the continuation application, including the response's dependent type.
+use k1::hash::HashMap;
 use super::*;
-use std::collections::HashMap;
 
 mod quote;
 mod replies;

@@ -21,8 +21,9 @@ mod eval;
 mod lazy;
 pub use lazy::emit_lazy_bytes;
 pub use eval::Value;
+use heather_k1::hash::{HashMap, HashSet};
 use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, Kind, Node::*};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -109,7 +110,7 @@ const BUDGET: u64 = 10_000_000;
 
 /// Check the closed root and audit dependencies even under erased nodes.
 pub fn erase(env: &Env, root: &Expr) -> Result<Program> {
-    audited(env, root, &HashMap::new())
+    audited(env, root, &HashMap::default())
 }
 
 /// Replay checked declarations without changing reducibility. Unlike an Env,
@@ -117,7 +118,7 @@ pub fn erase(env: &Env, root: &Expr) -> Result<Program> {
 /// terms. A live opaque call is still rejected.
 pub fn erase_decls(decls: &[Decl], root: &Expr) -> Result<Program> {
     let mut env = Env::default();
-    let mut bodies = HashMap::new();
+    let mut bodies = HashMap::default();
     for decl in decls {
         let ids = env.add(decl, BUDGET)?;
         if let Decl::Def {
@@ -135,8 +136,8 @@ pub fn erase_decls(decls: &[Decl], root: &Expr) -> Result<Program> {
 fn audited(env: &Env, root: &Expr, bodies: &HashMap<u32, Expr>) -> Result<Program> {
     env.infer(0, root, BUDGET)?;
     let mut pending = vec![root.clone()];
-    let mut seen = HashSet::new();
-    let mut equations = HashMap::new();
+    let mut seen = HashSet::default();
+    let mut equations = HashMap::default();
     while let Some(e) = pending.pop() {
         if !seen.insert(e.clone()) {
             continue;

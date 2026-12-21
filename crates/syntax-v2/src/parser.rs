@@ -1,6 +1,6 @@
+use crate::hash::HashMap;
 use super::*;
 use Kind::*;
-use std::collections::HashMap;
 
 type Parsed<T> = Result<T, Error>;
 
@@ -65,7 +65,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             decls: Vec::with_capacity(items),
             tokens, ..Ast::default()
         };
-        Self { source, ast, frames: Vec::new(), angles: Vec::new(), ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity(items),
+        Self { source, ast, frames: Vec::new(), angles: Vec::new(), ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
             pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None }
     }
 

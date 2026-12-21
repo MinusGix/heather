@@ -66,7 +66,7 @@ impl Module {
             let value = a.zonk(value)?;
             let root = a.export(self, value, memo, 0)?;
             ensure(
-                self.db.def_eq(univ_params, root, root, GAS).map_err(|e| Error::kernel(e, "K1 rejected default"))?,
+                self.db.get_mut().def_eq(univ_params, root, root, GAS).map_err(|e| Error::kernel(e, "K1 rejected default"))?,
                 "invalid default",
             )?;
             params[i].value = Some(root);

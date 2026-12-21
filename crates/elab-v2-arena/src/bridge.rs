@@ -9,7 +9,7 @@ impl Arena {
         if let Some((_, leaf)) = self.leaves.iter().rev().find(|(id, _)| *id == x) {
             return Ok(leaf.clone());
         }
-        let leaf = module.db.export(x).map_err(|_| "invalid signature leaf")?;
+        let leaf = module.db.borrow().export(x).map_err(|_| "invalid signature leaf")?;
         if self.leaves.len() == 32 { self.leaves.clear(); }
         self.leaves.push((x, leaf.clone()));
         Ok(leaf)
@@ -18,13 +18,13 @@ impl Arena {
     pub fn import(&mut self, module: &Module, x: K, args: u32, d: usize) -> Result<E> {
         self.tick(d)?;
         if x == module.nat { return self.put(Nat); }
-        let n = module.db.view(x).ok_or("invalid signature")?;
+        let n = module.db.borrow().view(x).ok_or("invalid signature")?;
         let [i, j, len, ..] = n.operands;
         let node = match n.tag {
             T::Nat => Nat,
             T::Var => Var(i),
             T::NatLit => Lit(i as u64 | ((j as u64) << 32)),
-            T::NatBig => self.number(module.db.number_at(x).ok_or("invalid literal")?)?,
+            T::NatBig => self.number(module.db.borrow().number_at(x).ok_or("invalid literal")?)?,
             T::Const if len == 0 => Global(i, 0),
             T::Const => {
                 // Argument slices and generated signature levels are private
@@ -69,26 +69,26 @@ impl Arena {
             // Keep small declarations contiguous. Large telescopes reuse
             // the same indices across many projections and applications.
             Var(i) if self.sharing() && (i as usize) < module.vars.len() => return Ok(module.vars[i as usize]),
-            Var(i) => module.db.var(i),
-            Global(i, 0) => module.db.constant(i, &[]),
+            Var(i) => module.db.get_mut().var(i),
+            Global(i, 0) => module.db.get_mut().constant(i, &[]),
             Global(i, args) | Rec(i, args) => {
                 let mut ls = Vec::with_capacity(self.levels.args(args).len());
                 for j in 0..self.levels.args(args).len() {
                     let l = self.levels.closed(self.levels.args(args)[j])?;
-                    ls.push(module.db.intern_level(&l).map_err(|_| "level")?);
+                    ls.push(module.db.get_mut().intern_level(&l).map_err(|_| "level")?);
                 }
-                module.db.constant(i, &ls)
+                module.db.get_mut().constant(i, &ls)
             }
             Nat => Ok(module.nat),
-            Lit(i) => module.db.literal(i),
-            Big(_) => module.db.number(&self.words(node).unwrap()),
+            Lit(i) => module.db.get_mut().literal(i),
+            Big(_) => module.db.get_mut().number(&self.words(node).unwrap()),
             Meta(_) => return Err("unresolved meta".into()),
             _ => {
                 let tag = node.tag().unwrap();
                 if let Some(i) = node.level() {
                     let value = self.levels.closed(i)?;
-                    let l = module.db.intern_level(&value).map_err(|_| "level")?;
-                    module.db.at_level(tag, l)
+                    let l = module.db.get_mut().intern_level(&value).map_err(|_| "level")?;
+                    module.db.get_mut().at_level(tag, l)
                 } else {
                     let mut kids = [module.nat; 4];
                     let children = node.children();
@@ -96,7 +96,7 @@ impl Arena {
                     for (slot, child) in kids.iter_mut().zip(children) {
                         *slot = self.export(module, child, memo, d + 1)?;
                     }
-                    module.db.make(tag, &kids[..n])
+                    module.db.get_mut().make(tag, &kids[..n])
                 }
             }
         }
@@ -144,24 +144,24 @@ fn all_kernel_tags_round_trip_with_ordered_children() -> Result<()> {
     let mut m = Module::default();
     let mut a = Arena::default();
     a.reset();
-    let level = m.db.intern_level(&k::LevelExpr::constant(7)).unwrap();
+    let level = m.db.get_mut().intern_level(&k::LevelExpr::constant(7)).unwrap();
     for &tag in T::ALL {
         let root = match tag {
-            T::Const => m.db.constant(7, &[level, level]),
-            T::Var => m.db.var(4),
-            T::NatLit => m.db.literal(u64::MAX),
-            T::NatBig => m.db.number(&[0, 1]),
-            t if solve::Node::at_level(t) => m.db.at_level(t, level),
+            T::Const => m.db.get_mut().constant(7, &[level, level]),
+            T::Var => m.db.get_mut().var(4),
+            T::NatLit => m.db.get_mut().literal(u64::MAX),
+            T::NatBig => m.db.get_mut().number(&[0, 1]),
+            t if solve::Node::at_level(t) => m.db.get_mut().at_level(t, level),
             t => {
                 let arity = k1_arena::Node { tag, loose_bvars: 0, operands: [0; 4] }.children().count();
-                let children: Vec<_> = (0..arity).map(|i| m.db.var(i as u32).unwrap()).collect();
-                m.db.make(t, &children)
+                let children: Vec<_> = (0..arity).map(|i| m.db.get_mut().var(i as u32).unwrap()).collect();
+                m.db.get_mut().make(t, &children)
             }
         }.unwrap();
         let x = a.import(&m, root, 0, 0)?;
         assert_eq!(a.get(x).tag(), Some(tag));
         let y = a.export(&mut m, x, &mut vec![], 0)?;
-        assert!(m.db.equal(root, y), "{tag:?}");
+        assert!(m.db.get_mut().equal(root, y), "{tag:?}");
     }
     Ok(())
 }
@@ -190,7 +190,7 @@ impl Module {
 
     pub(super) fn reference_input(&self, decl: &Checked, univ_params: u16) -> k::Result<k::Decl> {
         use k1_arena::check::FieldDecl;
-        let export = |x| self.db.export(x);
+        let export = |x| self.db.borrow().export(x);
         let list = |xs: &[K]| xs.iter().copied().map(export).collect::<k::Result<Vec<_>>>();
         let fields = |fs: &[FieldDecl]| fs.iter().map(|f| Ok(match f {
             FieldDecl::Plain(t) => k::FieldDecl::Plain(export(*t)?),
