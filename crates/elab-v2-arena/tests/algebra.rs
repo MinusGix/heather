@@ -6,7 +6,7 @@ fn hierarchy() -> Module {
     let (_, classes) = include_str!("../../../lib/std/algebra/classes.hthr")
         .split_once("namespace Algebra {")
         .unwrap();
-    let (classes, _) = classes.split_once("inst fn").unwrap();
+    let (classes, _) = classes.split_once("instance CommSemiring<Nat>").unwrap();
     let mut module = Module::default();
     let src = format!("namespace Algebra {{{classes}}}");
     let ast = parse_file(&src);

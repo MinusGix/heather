@@ -6,8 +6,8 @@ fn cs_constant_db(c: Int) -> NatMap<CAtom> {
 fn cs_constant_check(c: Int) -> Bool {
     check_proof(cs_constant_db(c), PFalseEq(0))
 }
-theorem cs_nonzero(c: Int, ok: cs_constant_check(c) == True): c == OfNat(0) -> Empty {
+theorem cs_nonzero(c: Int, ok: cs_constant_check(c) == true): c == OfNat(0) -> Empty {
     |h: c == OfNat(0)| impossible(
-        trans(cs_constant_check(OfNat(0)), cs_constant_check(c), True,
+        trans(cs_constant_check(OfNat(0)), cs_constant_check(c), true,
             cong(cs_constant_check, OfNat(0), c, sym(c, OfNat(0), h)), ok))
 }

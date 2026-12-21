@@ -24,7 +24,7 @@ const CD: Fixture = (Some("std/tactic/sat/cdcl_bool.hthr"), &[
      fn valid -> Bool {
         match cd_search(satcs, 1, 3) {
             CDModel(s) => all_true(satcs, cd_valuation(s)),
-            CDContinue(_) => False, CDUnsat(_) => False, CDLimit(_) => False, CDError => False,
+            CDContinue(_) => false, CDUnsat(_) => false, CDLimit(_) => false, CDError => false,
         }
      }",
 ]);
@@ -43,24 +43,24 @@ const CUT: Fixture = (Some("std/tactic/arith/cutsat/diag.hthr"), &[
      fn model -> List<Pair<Nat, Int>> { Nil }
 fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
     match xs generalizing (ys) {
-        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Nil => match ys { Nil => true, Cons(_, _) => false },
         Cons(a, ar) with (ih) => match ys {
-            Nil => False,
-            Cons(b, br) => match same(a, b) { True => ih(br), False => False },
+            Nil => false,
+            Cons(b, br) => match same(a, b) { true => ih(br), false => false },
         },
     }
 }
      fn wrapped(result: Pair<List<Nat>, List<ModelNote>>) -> Bool {
         match result.snd {
-            Nil => False,
+            Nil => false,
             Cons(note, rest) => both(nat_list_eq(note.label, concat([text_differential(), [50], text_close_both()])),
                 member(note.detail, 59))
         }
      }",
 ]);
 const CONFLICT: &str =
-    "(v: Nat -> Bool): all_true(clauses,v) == False = by live_cdcl(clauses,1,3,v);";
-const CERT: &str = "(): check_proof(database,cert(1)) == True = by live_cut(database,cert(1));";
+    "(v: Nat -> Bool): all_true(clauses,v) == false = by live_cdcl(clauses,1,3,v);";
+const CERT: &str = "(): check_proof(database,cert(1)) == true = by live_cut(database,cert(1));";
 
 #[test]
 fn cdcl() {
@@ -72,14 +72,14 @@ fn cdcl() {
     );
     reject(
         &mut m,
-        "theorem bad(v: Nat -> Bool): all_true(clauses,v) == False = by lrat(clauses,broken,v);",
+        "theorem bad(v: Nat -> Bool): all_true(clauses,v) == false = by lrat(clauses,broken,v);",
         "returned false",
     );
     extend(&mut m, &mut batch, &format!("theorem conflict{CONFLICT}"));
     extend(
         &mut m,
         &mut batch,
-        "theorem validated(): valid == True = by live_cdcl(satcs,1,3);",
+        "theorem validated(): valid == true = by live_cdcl(satcs,1,3);",
     );
     replay(&m, &batch);
 }
@@ -116,7 +116,7 @@ fn cutsat() {
     extend(
         &mut m,
         &mut batch,
-        "theorem wrap(): wrapped(cs_diagnose_sat(solvers,snap,atoms,hyps,model)) == True =
+        "theorem wrap(): wrapped(cs_diagnose_sat(solvers,snap,atoms,hyps,model)) == true =
         by live_cut(solvers,snap,atoms,hyps,model,wrapped);",
     );
     replay(&m, &batch);
@@ -126,7 +126,7 @@ const SEARCH: Fixture = (Some("std/tactic/core/proof_context.hthr"), &[
     "
     fn attempt(i: Nat) -> Tac<Bool> {
         Ask<Bool>(MatchConclusion(i, 0), |o: Option<TypedSlots>| match o {
-            None => Pure(False), Some(_) => Pure(True),
+            None => Pure(false), Some(_) => Pure(true),
         })
     }
     fn candidates -> Tac<Bool> { any_matches(Cons(0, Cons(1, Nil)), attempt) }
@@ -138,7 +138,7 @@ const DIST: &str =
     "(a,b,c: Bool): both(a,either(b,c)) == either(both(a,b),both(a,c)) = by bool_taut(a,b,c);";
 const XOR: &str =
     "(a,b,c,d: Bool): xor(xor(xor(a,b),c),d) == xor(a,xor(b,xor(c,d))) = by bool_taut(a,b,c,d);";
-const UNSAT: &str = "(v: Nat -> Bool): all_true(clauses,v) == False = by lrat(clauses,trace,v);";
+const UNSAT: &str = "(v: Nat -> Bool): all_true(clauses,v) == false = by lrat(clauses,trace,v);";
 const POLY: &str = "(x,y,z: Nat): mul(x,add(y,z)) == add(mul(x,z),mul(x,y)) = by live_ring;";
 const BACKTRACK: &str =
     "(x,y: Nat, wrong: x == x, right: x == y): x == y = by search(wrong,right);";
@@ -177,14 +177,6 @@ fn setup_with(
     (entry, snippets): Fixture<'_>,
     edit: impl FnOnce(String) -> String,
 ) -> (Module, Vec<Checked>) {
-    setup_sources((entry, snippets), edit, std::convert::identity)
-}
-
-fn setup_sources(
-    (entry, snippets): Fixture<'_>,
-    edit: impl FnOnce(String) -> String,
-    transform: impl Fn(String) -> String,
-) -> (Module, Vec<Checked>) {
     let mut m = Module::default();
     let mut batch = vec![];
     let check = |src: &str| {
@@ -197,7 +189,7 @@ fn setup_sources(
         for file in files::discover(&entry, Some(&root), src).unwrap() {
             check(&file.text);
             // Keep the producer name free.
-            let src = transform(file.text.replace("fn bool_taut(", "fn imported_bool_taut("));
+            let src = file.text.replace("fn bool_taut(", "fn imported_bool_taut(");
             let mut ast = parse_file(&src);
             assert!(ast.errors.is_empty(), "{}", file.name);
             ast.roots.drain(..file.imports.len());
@@ -704,13 +696,4 @@ fn scoped_axioms() {
         &format!("Global({hidden})"),
     );
     reject(&mut m, "theorem bad(): 1 == 2 = by script;", "axiom-free");
-}
-
-#[test]
-fn lowercase_bool_taut() {
-    let (mut m, mut batch) = setup_sources(BOOL, std::convert::identity, |src| {
-        src.replace("False", "false").replace("True", "true")
-    });
-    extend(&mut m, &mut batch, &format!("theorem lowercase{DIST}"));
-    replay(&m, &batch);
 }

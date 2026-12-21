@@ -108,7 +108,7 @@ pub(super) fn run(name: &str, n: usize) -> Point {
             (
                 Some(proc),
                 format!(
-                    "({noise},v: Nat -> Bool): all_true(clauses,v) == False = by solveLive(clauses,{args},v);"
+                    "({noise},v: Nat -> Bool): all_true(clauses,v) == false = by solveLive(clauses,{args},v);"
                 ),
             )
         }
@@ -124,7 +124,7 @@ pub(super) fn run(name: &str, n: usize) -> Point {
             (
                 Some(CutSat),
                 format!(
-                    "({noise}): check_proof(database,cert(1)) == True = by solveLive(database,cert(1));"
+                    "({noise}): check_proof(database,cert(1)) == true = by solveLive(database,cert(1));"
                 ),
             )
         }
