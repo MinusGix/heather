@@ -1,0 +1,42 @@
+import self::case_base;
+
+// A record has projections in place of a recursor. Specialize the
+// builder's telescope at the record parameters and replace its result
+// with the motive at the reconstructed record. Field domains may depend
+// on earlier fields, so preserve the telescope under its binders.
+fn record_minor(t, result: Expr) -> Expr {
+    match t {
+        Pi(a, _) with (_, next) => Pi(a, next),
+        _ => result,
+    }
+}
+fn apply_projections(n, first: Nat, params: Ctx, major, branch: Expr) -> Expr {
+    match n {
+        Zero => branch,
+        Succ(i) with (prev) =>
+            App(prev, App(apply_terms(Const(plus(first, i), NoneL), params), major)),
+    }
+}
+fn struct_cases(env: ElabEnv, s: LocalScope, major, motive: Expr, arms: STerm,
+    gens: List<List<Nat>>, go: TermStep, base: Nat, params: Ctx, count: Nat) -> Option<Expr> {
+    let builder = Succ(base);
+    match take_case(arms, constructor_name(env, builder), count, count, False) {
+        None => None,
+        Some(a) => match cases_done(a.others) {
+            False => None,
+            True => match resolve(env.globals, builder, NoneL, 0) {
+                Err(_) => None,
+                Ok(sig) => match apply_prefix(sig, params) {
+                    None => None,
+                    Some(t) => {
+                        let ctor = apply_terms(Const(builder, NoneL), params);
+                        let value = variables(shift(ctor, count, 0), count, 0);
+                        let minor_ty = record_minor(t, App(shift(motive, count, 0), value));
+                        Option_map(case_body(s, append(a.names, gens), minor_ty, a.body, go),
+                            |branch: Expr| apply_projections(count, Succ(builder), params, major, branch))
+                    },
+                },
+            },
+        },
+    }
+}

@@ -1,0 +1,56 @@
+import self::pipeline;
+
+// theorem d(n: Nat): n == n {
+//     match n { Succ(k) => Refl(Succ(k)), Zero => Refl(Zero) }
+// }
+// Explicit endpoints require a dependent motive. The two arms also
+// exercise source order independent of the eliminator's argument order.
+fn dependent_example() -> SDecl {
+    let n = SName([110]);
+    let z = SName(spellingZero());
+    let sk = SCall(SName(spellingSucc()), SName([107]));
+    let refl = SName(spellingRefl());
+    let arms = SArm(sk, SCall(refl, sk), SArm(z, SCall(refl, z), SEnd));
+    STheorem([100], SField([110], SName(spellingNat()), SEnd), SEq(n, n), SMatch(n, arms))
+}
+theorem dependent_match_checked():
+    Option_is_some(elab_decl(empty_env(), dependent_example())) == True { Refl() }
+
+// fn f<A>(x: L<A>, y: A) -> A {
+//     match x generalizing (y) { N => y, C(h, t) with (i) => i(h) }
+// }
+// Without generalization the induction hypothesis has type A, so
+// applying it to the head must fail.
+fn accumulator_example(generalize: Bool) -> SDecl {
+    let a = SName([65]);
+    let x = SName([120]);
+    let params = SGeneric([65], SField([120], STypeArg(SName([76]), a), SField([121], a, SEnd)));
+    let major = choose(generalize, SGeneral(x, SField([121], SEnd, SEnd)), x);
+    let h = SName([104]);
+    let cons = SCall(SCall(SName([67]), h), SName([116]));
+    let pat = SWith(cons, SField([105], SEnd, SEnd));
+    let arms = SArm(SName([78]), SName([121]), SArm(pat, SCall(SName([105]), h), SEnd));
+    SFn([102], params, a, SMatch(major, arms))
+}
+fn accumulator_checked(generalize: Bool) -> Bool {
+    match list_block(SName([65])) {
+        None => False,
+        Some(env) => Option_is_some(elab_decl(env, accumulator_example(generalize))),
+    }
+}
+theorem accumulator_generalized(): accumulator_checked(True) == True { Refl() }
+theorem accumulator_fixed(): accumulator_checked(False) == False { Refl() }
+
+// Matching the second constructor leaves the wildcard to handle the
+// first. This is the shape of an if-let after parsing.
+fn if_let_example() -> SDecl {
+    let a = SName([65]);
+    let params = SGeneric([65], SField([120], STypeArg(SName([76]), a), SField([121], a, SEnd)));
+    let pat = SCall(SCall(SName([67]), SName([104])), SName([116]));
+    let arms = SArm(pat, SName([104]), SArm(SName([95]), SName([121]), SEnd));
+    SFn([102], params, a, SMatch(SName([120]), arms))
+}
+theorem if_let_checked(): (match list_block(SName([65])) {
+    None => False,
+    Some(env) => Option_is_some(elab_decl(env, if_let_example())),
+}) == True { Refl() }

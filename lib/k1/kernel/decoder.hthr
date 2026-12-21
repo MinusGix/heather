@@ -193,7 +193,10 @@ fn binary_node(tag: Nat, a: Expr, da: Nat, tab: Dag, xs: Cursor) → NodeRead {
                             True => ReadNode(ERefl(a, b), Succ(larger(da, db)), rest),
                             False => match byte_eq(tag, 22) {
                                 True => ReadNode(EMkSquash(a, b), Succ(larger(da, db)), rest),
-                                False => compound_tail(tag, a, b, larger(da, db), tab, rest),
+                                False => match byte_eq(tag, 13) {
+                                    True => ReadNode(EElimEmpty(a, b), Succ(larger(da, db)), rest),
+                                    False => compound_tail(tag, a, b, larger(da, db), tab, rest),
+                                },
                             },
                         },
                     },

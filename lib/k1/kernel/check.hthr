@@ -181,6 +181,7 @@ fn normalize(env: Table, fuel: Nat, e: Expr) → Expr {
             EJ(m, b, p) => EJ(go(m), go(b), go(p)),
             ESquash(t) => ESquash(go(t)),
             EMkSquash(t, x) => EMkSquash(go(t), go(x)),
+            EElimEmpty(t, x) => EElimEmpty(go(t), go(x)),
             EElimSquash(m, b, p) => EElimSquash(go(m), go(b), go(p)),
             EUnsquashEmpty(p) => EUnsquashEmpty(go(p)),
             EId(t, x, y) => eta_id(env, go(t), x, y, go),
@@ -315,13 +316,65 @@ fn closed_id(g: Table, x, y: Expr) → Bool {
     }
 }
 
+// A checked global application determines its next domain even in an
+// open context. Recover that domain by specializing its signature.
+fn applied_type(g: Table, e: Expr) → Option<Expr> {
+    match e {
+        Const(i, ls) => match resolve(g, i, ls, 0) {
+            Ok(t) => Some(t), Err(_) => None,
+        },
+        App(_, x) with (head, _) => match head {
+            Some(Pi(_, b)) => Some(subst(b, x)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+// Congruence at an irrelevant domain. This matters when a constructor
+// stores a proof, e.g. Inl(p) and Inl(Triv) with p : Unit.
+fn same_endpoint(g: Table, x, y: Expr) → Bool {
+    match expr_eq(x, y) {
+        True => True,
+        False => match x {
+            App(f, _) => match y {
+                App(h, _) => match expr_eq(f, h) {
+                    False => False,
+                    True => match applied_type(g, f) {
+                        Some(Pi(a, _)) => irrelevant(a),
+                        _ => False,
+                    },
+                },
+                _ => False,
+            },
+            _ => False,
+        },
+    }
+}
+fn normalized_eq(g: Table, fuel: Nat, x, y: Expr) → Bool {
+    match fuel generalizing (x, y) {
+        Zero => expr_eq(x, y),
+        Succ(_) with (next) => match x {
+            Pi(t, b) => match y {
+                Pi(u, d) => both(expr_eq(t, u), next(b, d)),
+                _ => False,
+            },
+            EId(t, a, b) => match y {
+                EId(u, c, d) => both(expr_eq(t, u),
+                    either(irrelevant(t), both(same_endpoint(g, a, c), same_endpoint(g, b, d)))),
+                _ => False,
+            },
+            _ => expr_eq(x, y),
+        },
+    }
+}
+
 // De Bruijn indices account for alpha. Endpoint comparison uses the Id carrier.
 fn conv(env: Table, fuel: Nat, x, y: Expr) → Bool {
     match expr_eq(x, y) {
         True => True,
         False => match closed_id(env, x, y) {
             True => True,
-            False => expr_eq(normalize(env, fuel, x), normalize(env, fuel, y)),
+            False => normalized_eq(env, fuel, normalize(env, fuel, x), normalize(env, fuel, y)),
         },
     }
 }
@@ -464,6 +517,11 @@ fn infer(env: Table, u: Nat, e: Expr, c: Ctx) → Result<Expr, CheckErr> {
         EJ(m, _, p) with (f, g, h) => infer_j(env, m, p, f(c), g(c), h(c)),
         ESquash(_) with (f) => sorted(env, f(c), term_head(env, f(c))),
         EMkSquash(t, _) with (f, g) => sorted(env, f(c), expect(env, g(c), t, Ok(ESquash(t)))),
+        EElimEmpty(m, p) with (f, g) => match term_head(env, g(c)) {
+            Ok(EEmpty(l)) => family(env, EEmpty(l), f(c), Ok(App(m, p))),
+            Ok(_) => Err(Mismatch),
+            Err(r) => Err(r),
+        },
         EElimSquash(m, _, p) with (f, g, h) => infer_squash(env, m, p, f(c), g(c), h(c)),
         EUnsquashEmpty(_) with (f) => infer_empty(env, f(c)),
         ENat => Ok(ESort(Lit(0))),
@@ -669,6 +727,7 @@ fn within_depth(e: Expr, remaining: Nat) → Bool {
         EJ(_, _, _) with (f, g, h) => both(f(pred(remaining)), both(g(pred(remaining)), h(pred(remaining)))),
         ESquash(_) with (f) => f(pred(remaining)),
         EMkSquash(_, _) with (f, g) => both(f(pred(remaining)), g(pred(remaining))),
+        EElimEmpty(_, _) with (f, g) => both(f(pred(remaining)), g(pred(remaining))),
         EElimSquash(_, _, _) with (f, g, h) => both(f(pred(remaining)), both(g(pred(remaining)), h(pred(remaining)))),
         EUnsquashEmpty(_) with (f) => f(pred(remaining)),
         ESucc(_) with (a) => a(pred(remaining)),

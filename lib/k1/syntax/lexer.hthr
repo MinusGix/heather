@@ -4,13 +4,16 @@ import self::token;
 fn wordToken(xs: List<Nat>) -> Token {
     let w = Word(xs);
     let n = len(xs);
-    select(same(n, 2), select(textEq(xs, kwFn()), KFn, w),
+    select(same(n, 2), select(textEq(xs, kwFn()), KFn, select(textEq(xs, kwIf()), KIf, w)),
+    select(same(n, 3), select(textEq(xs, kwLet()), KLet, w),
+    select(same(n, 4), select(textEq(xs, kwWith()), KWith, select(textEq(xs, kwElse()), KElse, w)),
+    select(same(n, 12), select(textEq(xs, kwGeneralizing()), KGeneralizing, w),
     select(same(n, 5), select(textEq(xs, kwMatch()), KMatch, w),
     select(same(n, 6), select(textEq(xs, kwImport()), KImport,
         select(textEq(xs, kwStruct()), KStruct, select(textEq(xs, kwCodata()), KCodata, w))),
     select(same(n, 7), select(textEq(xs, kwTheorem()), KTheorem, w),
     select(same(n, 9), select(textEq(xs, kwInductive()), KInductive,
-        select(textEq(xs, kwNamespace()), KNamespace, w)), w)))))
+        select(textEq(xs, kwNamespace()), KNamespace, w)), w))))))))
 }
 
 fn lexDigit(c: Nat) -> Bool {
@@ -50,7 +53,8 @@ fn lexPunct(c: Nat) -> Token {
                 select(same(c, 64), At, InvalidToken))))),
             False => select(same(c, 123), LBrace, select(same(c, 125), RBrace,
                 select(same(c, 124), Pipe, select(same(c, 91), LBracket,
-                select(same(c, 93), RBracket, InvalidToken))))),
+                select(same(c, 93), RBracket, select(same(c, 8594), Arrow,
+                select(same(c, 955), KLambda, select(same(c, 172), KNot, InvalidToken)))))))),
         },
     }
 }
@@ -113,7 +117,10 @@ fn lexFrom(source: List<Nat>, state: LexState) -> List<Token> {
             },
             LexWord(xs) => match Bool_or(lexLetter(c), Bool_or(lexDigit(c), same(c, 39))) {
                 True => go(LexWord(Cons(c, xs))),
-                False => Cons(wordToken(rev(xs)), lexStart(c, go)),
+                False => Cons(wordToken(rev(xs)), match same(c, 60) {
+                    True => Cons(AdjacentLt, go(LexStart)),
+                    False => lexStart(c, go),
+                }),
             },
             LexNum(n) => match lexDigit(c) {
                 True => go(LexNum(mul(10, n) + sub(c, 48))),
@@ -148,3 +155,5 @@ theorem lex_boundaries():
 theorem lex_space_prefix(xs: List<Nat>): lex(Cons(32, xs)) == lex(xs) { Refl() }
 theorem lex_comment_line(xs: List<Nat>):
     lex(Cons(47, Cons(47, Cons(10, xs)))) == lex(xs) { Refl() }
+
+theorem lex_unicode_arrow(): lex([8594]) == [Arrow] { Refl() }
