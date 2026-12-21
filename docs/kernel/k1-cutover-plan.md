@@ -59,9 +59,9 @@ Do **not** mechanically port 766 legacy elaborator tests or 367 legacy x86 lower
 
 ---
 
-## 4. Open Sign-Offs Needed Before Executing Phase 2–3
+## 4. Settled Sign-Offs (2026-12-20)
 
-Before any destructive deletion in Phase 3, confirm:
-1. **Archive tag + delete legacy crates in one shot** vs **keep legacy crates disabled in a subdirectory for one release cycle**? *(Recommendation: tag `legacy-final-2026-12` + record final legacy vs K1 perf numbers, then delete cleanly so Cargo builds stay instant.)*
-2. **Keep `crates/core-kernel` (K0) in the workspace?** *(Recommendation: **Yes** — 5.7k LOC, zero deps, verified anchor + `k1-k0-check` parity suite.)*
-3. **Top-level library layout:** replace `lib/` in place with promoted K1 `std/` + `c0/`, or stage under `std/` first?
+Approved by Minus for Phase 2–3 execution:
+1. **1A — Archive tag + single-commit legacy deletion:** Create annotated tag `legacy-final-2026-12` + record permanent `docs/kernel/k1-vs-legacy-perf-record.md`, then delete legacy `crates/{kernel,kernel-lib,syntax,elab,elab-lib,elab-unit,cache,cli,run,export,linked,lsp,web,numeral,sat}` cleanly in one commit (`~350k → ~48k` Rust LOC).
+2. **2A — Keep `crates/core-kernel` (K0) + `crates/k1-k0-check`:** Retained in the workspace as the `5.7k`-LOC zero-dep verified anchor & differential parity suite.
+3. **3A — Replace `lib/` in place:** After tagging `legacy-final-2026-12`, replace top-level `lib/` with the promoted K1 `lib/std/{core,num,data,tactic}` + `lib/c0/` (using real `export`/`priv`/`interface fn` facades), referencing archived legacy `.hthr` files via `git show legacy-final-2026-12:...` when porting Tier 2 math (`algebra`, `analysis`, `bitvec`, `floats`).
