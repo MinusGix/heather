@@ -26,7 +26,10 @@ pub(super) struct Order {
 
 impl From<k::Error> for Box<Error> {
     fn from(e: k::Error) -> Self {
-        let message = format!("tactic kernel: {e:?}");
+        let message = match e {
+            k::Error::Fuel => "tactic kernel: ran out of steps before deciding the goal".into(),
+            _ => format!("tactic kernel: {e:?}"),
+        };
         let mut error = Error::kernel(e, "tactic kernel");
         error.message = message;
         error

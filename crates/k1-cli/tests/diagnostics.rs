@@ -90,6 +90,27 @@ fn rejected_proofs_say_which_expression_and_why() {
 }
 
 #[test]
+fn running_out_of_fuel_is_not_a_rejection() {
+    let dir = Dir::new("fuel");
+    // Doubling a unary number is cheap to state and too long to compare.
+    let twice = "fn twice(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(Succ(twice(k))) } }\n\
+                 fn power(n: Nat) -> Nat { match n { Zero => 1, Succ(k) => twice(power(k)) } }\n";
+    let small = format!("{twice}theorem t(): power(4) == 16 = Refl();");
+    dir.write("main.hthr", &small);
+    let (ok, text) = dir.check(&["main.hthr"]);
+    assert!(ok, "{text}");
+    let wrong = dir.refused(&small.replace("== 16", "== 17"));
+    assert!(wrong.contains("left: 16\nright: 17"), "{wrong}");
+    // Neither the true nor the false statement is decided.
+    for value in [16_777_216, 16_777_217] {
+        let text = dir.refused(&format!("{twice}theorem t(): power(24) == {value} = Refl();"));
+        assert!(text.starts_with("main.hthr:3:"), "{text}");
+        assert!(text.contains("error: the kernel ran out of steps before it could decide this declaration. It may still be correct."), "{text}");
+        assert!(!text.contains("rejected"), "{text}");
+    }
+}
+
+#[test]
 fn omega_and_holes_use_source_names() {
     let dir = Dir::new("omega");
     let cache = dir.0.join("cache");

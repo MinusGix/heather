@@ -932,11 +932,7 @@ impl Module {
             reducible: true,
         };
         let fn_id = self.tactics.as_mut().unwrap().env.add(&fn_decl, GAS)
-            .map_err(|e| Box::new(Error {
-                span: ast[body_expr].span,
-                message: format!("K1 rejected decreases wrapper definition: {e:?}"),
-                resource: matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow), shown: None,
-            }))?
+            .map_err(|e| Error::kernel(e, "K1 rejected decreases wrapper definition").at(ast[body_expr].span))?
             .start;
 
         let eq_decl = (|| -> Result<_> {

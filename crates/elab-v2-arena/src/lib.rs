@@ -60,7 +60,16 @@ impl Error {
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
-        Box::new(Self { resource, ..message.into() })
+        // A limit decides nothing, so do not call the declaration rejected.
+        let shown = (resource && message.starts_with("K1 ")).then(|| {
+            let (limit, advice) = match e {
+                k::Error::Fuel => ("ran out of steps", "Prove it in smaller steps, or avoid `Refl()` on a large computation"),
+                k::Error::Depth => ("reached its nesting limit", "Split it into smaller declarations"),
+                _ => ("reached a size limit", "Split it into smaller declarations"),
+            };
+            format!("the kernel {limit} before it could decide this declaration. It may still be correct. {advice}").into()
+        });
+        Box::new(Self { resource, shown, ..message.into() })
     }
 
     fn at(mut self: Box<Self>, span: Span) -> Box<Self> {
