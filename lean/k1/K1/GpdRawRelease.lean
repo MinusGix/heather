@@ -288,17 +288,6 @@ inductive Outer : Expr → Prop where
   | path : HasType bare loops.raw p (.Id A x y) → (¬ LoopRelated A x y) →
       Outer (.J m b p)
 
-/-- Maximum nesting of Nat eliminators. Repeating a step branch in
-an application tree does not increase its depth. -/
-def natDepth : Expr → Nat
-  | .ElimNat m b s p => max (max (natDepth m) (natDepth b)) (max (natDepth s) (natDepth p)) + 1
-  | .Lam a b | .App a b | .Pi a b | .Sigma a b | .ElimEmpty a b | .ElimSEmpty a b
-  | .Refl a b | .SRefl a b | .MkSquash a b => max (natDepth a) (natDepth b)
-  | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c =>
-      max (max (natDepth a) (natDepth b)) (natDepth c)
-  | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => natDepth a
-  | _ => 0
-
 def Smaller (g f : Expr) :=
   natDepth g < natDepth f ∨ (natDepth g ≤ natDepth f ∧ sizeOf g < sizeOf f)
 
@@ -572,18 +561,26 @@ private theorem freshSmaller (A b : Expr) : Smaller b (fresh (.Lam A b)) := by
     unfold Expr.shift at le
     omega
 
-theorem Rebuild.bounds {A a b q S} (r : Rebuild A a b q S) :
-    natDepth q ≤ max (natDepth b) (natDepth a) ∧ sizeOf q ≤ sizeOf b + sizeOf a := by
+theorem Rebuild.tightBounds {A a b q S} (r : Rebuild A a b q S) :
+    natDepth q ≤ max (natDepth b) (natDepth a) ∧ sizeOf q + 1 ≤ sizeOf b + sizeOf a := by
   induction r with
-  | param => simp [natDepth]
+  | param => simp [natDepth,Nat.add_comm]
   | change _ _ _ ih => exact ih
   | fst _ ih | snd _ ih =>
     simp only [natDepth, Expr.Fst.sizeOf_spec, Expr.Snd.sizeOf_spec]
+    constructor <;> omega
+  | appSub _ _ depth size ih =>
+    simp only [natDepth, Expr.App.sizeOf_spec]
     constructor <;> omega
   | @app _ _ _ _ x _ _ ih =>
     have le := shiftSize x 0
     simp only [natDepth, shiftDepth, Expr.App.sizeOf_spec]
     constructor <;> omega
+
+theorem Rebuild.bounds {A a b q S} (r : Rebuild A a b q S) :
+    natDepth q ≤ max (natDepth b) (natDepth a) ∧ sizeOf q ≤ sizeOf b + sizeOf a := by
+  obtain ⟨d,s⟩ := r.tightBounds
+  exact ⟨d,by omega⟩
 
 theorem Rebuild.smaller {A a b q S C} (r : Rebuild A a b q S) :
     Smaller q (.App (.Lam C b) a) := by
@@ -628,45 +625,145 @@ theorem MinimalTest.beta {C b a A B} (small : MinimalTest (.App (.Lam C b) a))
   exact ⟨fun _ _ r => small _ _ r.smaller (r.typed at') (r.focus ft at' t),
     _,u,d,fun s h => small _ _ s h d⟩
 
-/-- Substitution of slot zero is a renaming even under binders. Every
-free index above the replaced slot decreases, including repeated uses. -/
-theorem slotSubstDepth (b : Expr) (d : Nat) :
-    natDepth (b.subst [.Var 0] d) = natDepth b := by
+/-- A term that fits in the space of the variable at every binder depth.
+The condition is independent of the number of occurrences in the body. -/
+def FitsSlot (a : Expr) :=
+  ∀ d, natDepth (a.shift d 0) = 0 ∧ sizeOf (a.shift d 0) ≤ sizeOf (Expr.Var d)
+
+theorem FitsSlot.slot : FitsSlot (.Var 0) := by
+  intro d
+  simp [Expr.shift, Expr.mapVars, natDepth]
+
+theorem FitsSlot.zero : FitsSlot .Zero := by
+  intro d
+  simp [Expr.shift, Expr.mapVars, natDepth]
+
+theorem FitsSlot.nat : FitsSlot .Nat := by
+  intro d
+  simp [Expr.shift, Expr.mapVars, natDepth]
+
+theorem FitsSlot.depth {a} (h : FitsSlot a) (b : Expr) (d : Nat) :
+    natDepth (b.subst [a] d) = natDepth b := by
   unfold Expr.subst Expr.replace
   induction b generalizing d <;> simp only [Expr.mapVars, natDepth, *] <;> try rfl
   simp
   split
   · rfl
   split
-  · simp [Expr.shift,Expr.mapVars,natDepth]
+  · exact (h d).1
   · rfl
 
-theorem slotSubstSize (b : Expr) (d : Nat) :
-    sizeOf (b.subst [.Var 0] d) ≤ sizeOf b := by
+theorem FitsSlot.size {a} (h : FitsSlot a) (b : Expr) (d : Nat) :
+    sizeOf (b.subst [a] d) ≤ sizeOf b := by
   unfold Expr.subst Expr.replace
   induction b generalizing d <;> simp [Expr.mapVars] at *
-  case Var =>
+  case Var i =>
     split
     · exact Nat.le_refl _
     split
-    · simp [Expr.shift,Expr.mapVars]; omega
+    · have e : i = d := by omega
+      subst i
+      simpa using (h d).2
     · simp
   all_goals repeat' first | apply Nat.add_le_add | exact Nat.le_refl _ | apply_assumption
 
-theorem slotBetaSmaller (C b : Expr) :
-    Smaller (b.subst [.Var 0]) (.App (.Lam C b) (.Var 0)) := by
-  have le := slotSubstSize b 0
+theorem FitsSlot.smaller {a} (h : FitsSlot a) (C b : Expr) :
+    Smaller (b.subst [a]) (.App (.Lam C b) a) := by
+  have le := h.size b 0
   right
-  simp only [slotSubstDepth,natDepth,Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec]
+  simp only [h.depth,natDepth,Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec]
   constructor <;> omega
+
+/-- Rebuild both children of an application. In particular the parameter
+can occur on both sides and at arbitrary depth in the argument. -/
+theorem Rebuild.both {A a b q U V x y} (f : Rebuild A a b q (.Pi U V))
+    (r : Rebuild A a x y U) (at' : HasType bare loops.raw a A) (h : FitsSlot a) :
+    Rebuild A a (.App b x) (.App q y) (V.subst [y]) := by
+  rw [← r.subst]
+  exact .appSub f (r.subst.symm ▸ r.typed at')
+    (by rw [h.depth]; exact Nat.le_max_left _ _) (h.size x 0)
+
+/-- Two rebuilt subterms can spend the space freed by the binder and its
+annotation on a second copy. The bound counts both erased variables. -/
+theorem Rebuild.bothSmaller {A a b q U V x y C} (f : Rebuild A a b q (.Pi U V))
+    (r : Rebuild A a x y U) (budget : sizeOf a ≤ sizeOf C + 3) :
+    Smaller (.App q y) (.App (.Lam C (.App b x)) a) := by
+  obtain ⟨d,s⟩ := f.tightBounds
+  obtain ⟨e,t⟩ := r.tightBounds
+  right
+  simp only [natDepth,Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec]
+  constructor <;> omega
+
+theorem MinimalTest.noBoth {C b x a A B q U V y}
+    (small : MinimalTest (.App (.Lam C (.App b x)) a))
+    (ft : HasType bare loops.raw (.Lam C (.App b x)) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a]))
+    (f : Rebuild A a b q (.Pi U V)) (r : Rebuild A a x y U) :
+    sizeOf C + 3 < sizeOf a := by
+  apply Nat.lt_of_not_ge
+  intro budget
+  have xt := r.typed at'
+  have test := f.applyFocus ft at' (r.subst.symm ▸ xt) t
+  rw [r.subst] at test
+  exact small _ _ (f.bothSmaller r budget) (.direct (.app (f.typed at') xt)) test
+
+theorem MinimalTest.fitsBeta {C b a A B} (small : MinimalTest (.App (.Lam C b) a))
+    (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a])) (h : FitsSlot a) :
+    ∃ E, Direct bare (C :: loops.raw) b E ∧ LoopTest (E.subst [a]) ∧
+      ¬ HasType bare loops.raw (b.subst [a]) (E.subst [a]) := by
+  obtain ⟨_,u,d,no⟩ := (small.beta ft at' t).2
+  exact ⟨_,u,d,no (h.smaller C b)⟩
+
+/-- In a fresh application body, the binder rule gives a function
+already typed in the outer context. Its reapplication costs just one
+copy of the argument, regardless of the argument's size or Nat depth. -/
+theorem freshBetaSmaller (C f a : Expr) :
+    Smaller (.App f a) (.App (.Lam C (fresh f)) a) := by
+  have le := shiftSize f 0
+  right
+  simp only [fresh,natDepth,shiftDepth,Expr.App.sizeOf_spec,Expr.Lam.sizeOf_spec]
+  constructor <;> omega
+
+theorem MinimalTest.freshBody {C f a A B}
+    (small : MinimalTest (.App (.Lam C (fresh f)) a))
+    (ft : HasType bare loops.raw (.Lam C (fresh f)) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (t : LoopTest (B.subst [a]))
+    (ann : HasType bare loops.raw a C) :
+    ∃ U V, HasType bare (C :: loops.raw) (f.shift 1 0) (.Pi U V) ∧
+      HasType bare (C :: loops.raw) (.Var 0) U ∧ LoopTest ((V.subst [.Var 0]).subst [a]) := by
+  obtain ⟨_,u,d,_⟩ := betaBodyTest ft at' t
+  generalize eq : fresh f = z at u
+  cases u with
+  | app v x =>
+    unfold fresh at eq
+    cases eq
+    exact ⟨_,_,v,x,d⟩
+  | freshApp v =>
+    rw [eq] at small
+    exact (small _ _ (freshBetaSmaller _ _ _) (.direct (.app v ann)) d).elim
+  | _ => cases eq
+
+/-- Substitution of slot zero is a renaming even under binders. Every
+free index above the replaced slot decreases, including repeated uses. -/
+theorem slotSubstDepth (b : Expr) (d : Nat) :
+    natDepth (b.subst [.Var 0] d) = natDepth b :=
+  FitsSlot.slot.depth b d
+
+theorem slotSubstSize (b : Expr) (d : Nat) :
+    sizeOf (b.subst [.Var 0] d) ≤ sizeOf b :=
+  FitsSlot.slot.size b d
+
+theorem slotBetaSmaller (C b : Expr) :
+    Smaller (b.subst [.Var 0]) (.App (.Lam C b) (.Var 0)) :=
+  FitsSlot.slot.smaller C b
 
 theorem MinimalTest.slotBeta {C b A B} (small : MinimalTest (.App (.Lam C b) (.Var 0)))
     (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
     (at' : HasType bare loops.raw (.Var 0) A) (t : LoopTest (B.subst [.Var 0])) :
     ∃ E, Direct bare (C :: loops.raw) b E ∧ LoopTest (E.subst [.Var 0]) ∧
-      ¬ HasType bare loops.raw (b.subst [.Var 0]) (E.subst [.Var 0]) := by
-  obtain ⟨_,u,d,no⟩ := (small.beta ft at' t).2
-  exact ⟨_,u,d,no (slotBetaSmaller C b)⟩
+      ¬ HasType bare loops.raw (b.subst [.Var 0]) (E.subst [.Var 0]) :=
+  small.fitsBeta ft at' t FitsSlot.slot
 
 /-- For a demanded Sigma domain either projection of the parameter
 would retype on the argument, strictly decreasing size. -/
@@ -1136,6 +1233,123 @@ private theorem cut {p q} (r : Release p q) (k : Head p) :
 theorem InputFailure.cut {p q T} (h : InputFailure p q T) : InputCut p q T :=
   K1.GpdRaw.cut h.release h.head h
 
+/-- Follow a frozen input from the outside in. P is the conjunction of
+the dependent result matches above the current hole. The indices retain
+both the original input and its release, even below dependent frames. -/
+inductive Demand (f g U : Expr) : Expr → Expr → Expr → (Expr → Prop) → Prop where
+  | root : InputFailure f g U → Demand f g U f g U (fun _ => True)
+  | app : Demand f g U (.App p a) (.App q a) T P →
+      HasType bare loops.raw a A → TypeMatch bare loops.raw (B.subst [a]) T →
+      Demand f g U p q (.Pi A B) (fun w => P (.App w a))
+  | fst : Demand f g U (.Fst p) (.Fst q) T P → TypeMatch bare loops.raw A T →
+      Demand f g U p q (.Sigma A B) (fun w => P (.Fst w))
+  | snd : Demand f g U (.Snd p) (.Snd q) T P →
+      TypeMatch bare loops.raw (B.subst [.Fst p]) T →
+      Demand f g U p q (.Sigma A B)
+        (fun w => TypeMatch bare loops.raw (B.subst [.Fst w]) T ∧ P (.Snd w))
+  | path : Demand f g U (.J m b p) (.J m b q) T P →
+      TypeMatch bare loops.raw (.App (.App m y) p) T →
+      (∀ w, HasType bare loops.raw w (.Id A x y) →
+        Direct bare loops.raw (.J m b w) (.App (.App m y) w)) →
+      Demand f g U p q (.Id A x y)
+        (fun w => TypeMatch bare loops.raw (.App (.App m y) w) T ∧ P (.J m b w))
+  | target : Demand f g U (.ElimNat m b s p) (.ElimNat m b s q) T P →
+      TypeMatch bare loops.raw (.App m p) T →
+      (∀ w, HasType bare loops.raw w .Nat →
+        Direct bare loops.raw (.ElimNat m b s w) (.App m w)) →
+      Demand f g U p q .Nat
+        (fun w => TypeMatch bare loops.raw (.App m w) T ∧ P (.ElimNat m b s w))
+
+namespace Demand
+
+variable {f g U p q T : Expr} {P : Expr → Prop}
+
+theorem original (d : Demand f g U p q T P) : P p := by
+  induction d with
+  | root => trivial
+  | app _ _ _ ih | fst _ _ ih => exact ih
+  | snd _ c ih | path _ c _ ih | target _ c _ ih => exact ⟨c,ih⟩
+
+theorem least (d : Demand f g U p q T P) : LeastInput p T P := by
+  induction d with
+  | root h => exact h.least
+  | @app p a _ _ _ _ _ _ at' c ih =>
+    intro w depth lt wt pass
+    exact ih (.App w a) (by simp only [natDepth]; omega)
+      (by simp only [Expr.App.sizeOf_spec]; omega) (retype (.app wt at') c) pass
+  | fst _ c ih =>
+    intro w depth lt wt pass
+    exact ih (.Fst w) depth (by simp only [Expr.Fst.sizeOf_spec]; omega) (retype (.fst wt) c) pass
+  | snd _ _ ih =>
+    intro w depth lt wt pass
+    exact ih (.Snd w) depth (by simp only [Expr.Snd.sizeOf_spec]; omega)
+      (retype (.snd wt) pass.1) pass.2
+  | path _ _ lift ih =>
+    intro w depth lt wt pass
+    exact ih _ (by simp only [natDepth]; omega)
+      (by simp only [Expr.J.sizeOf_spec]; omega) (retype (lift w wt) pass.1) pass.2
+  | target _ _ lift ih =>
+    intro w depth lt wt pass
+    exact ih _ (by simp only [natDepth]; omega)
+      (by simp only [Expr.ElimNat.sizeOf_spec]; omega) (retype (lift w wt) pass.1) pass.2
+
+theorem noBranch (d : Demand f g U p q T P) {w S} (j : JBranches p w)
+    (t : Direct bare loops.raw w S) (c : TypeMatch bare loops.raw S T) : ¬ P w :=
+  d.least w j.bounds.1 j.bounds.2 (retype t c)
+
+theorem noZero (d : Demand f g U p q .Nat P) (r : Release p q) : ¬ P .Zero :=
+  d.least .Zero (Nat.zero_le _) r.zeroSmaller (.direct .zero)
+
+/-- The slot is reached without deciding typability of any intermediate
+reduct. Every dependent frame contributes its own guard. -/
+theorem slot (r : Release p q) (k : Head p) :
+    ∀ {T P}, HasType bare loops.raw p T → Demand f g U p q T P →
+      ∃ m b S V Q, Demand f g U (.J m b (.Var 0)) b S Q ∧
+        HasType bare loops.raw (.J m b (.Var 0)) S ∧ HasType bare loops.raw b V := by
+  induction r with
+  | slot =>
+    intro T P h d
+    obtain ⟨_,t,_⟩ := h.invert
+    cases t with | j _ _ _ bt => exact ⟨_,_,_,_,_,d,h,bt⟩
+  | app r ih =>
+    intro T P h d
+    obtain ⟨_,t,c⟩ := h.invert
+    cases k with | app k =>
+      cases t with
+      | freshApp => exact (noShiftRelease r _ rfl).elim
+      | app ft at' => exact ih k ft (.app d at' c)
+  | fst _ ih =>
+    intro T P h d
+    obtain ⟨_,t,c⟩ := h.invert
+    cases k with | fst k => cases t with | fst pt => exact ih k pt (.fst d c)
+  | snd _ ih =>
+    intro T P h d
+    obtain ⟨_,t,c⟩ := h.invert
+    cases k with | snd k => cases t with | snd pt => exact ih k pt (.snd d c)
+  | path _ ih =>
+    intro T P h d
+    obtain ⟨_,t,c⟩ := h.invert
+    cases k with | j k =>
+      cases t with | j pt j mt bt => exact ih k pt (.path d c fun _ wt => .j wt j mt bt)
+  | target _ ih =>
+    intro T P h d
+    obtain ⟨_,t,c⟩ := h.invert
+    cases k with | nat k =>
+      cases t with
+      | elimNat mt bt st pt => exact ih k pt (.target d c fun _ wt => .elimNat mt bt st wt)
+  | packed | inner => cases k
+
+end Demand
+
+theorem InputFailure.slot {f g U} (h : InputFailure f g U) :
+    ∃ m b S V Q, Demand f g U (.J m b (.Var 0)) b S Q ∧
+      HasType bare loops.raw (.J m b (.Var 0)) S ∧ HasType bare loops.raw b V ∧
+      (HasType bare loops.raw b S → ¬ Q b) ∧ ((∀ w, Q w) → InputFailure (.J m b (.Var 0)) b S) := by
+  obtain ⟨m,b,S,_,_,d,t,bt⟩ := Demand.slot h.release h.head h.typed (.root h)
+  have r : Release (.J m b (.Var 0)) b := .slot
+  exact ⟨_,_,_,_,_,d,t,bt,fun u => d.least _ r.depth r.smaller u,
+    fun pass => inputFailure r (.j .var) t fun w depth lt wt _ => d.least w depth lt wt (pass w)⟩
+
 theorem Obstruction.frozenFailure {f T g} (o : Obstruction f T) (r : Release f g) :
     FrozenFailure f g := by
   have k := testedHead o.1 o.2.1 r.frozen
@@ -1193,5 +1407,38 @@ theorem exclude_of_no_input_failure {D : Signature} (ng : ∀ i, D.arity i = non
     | target _ _ ih => exact .target ih
   obtain ⟨g,r⟩ := (fr sp).release
   exact frozen f T g o cr (boundary g r) (o.frozenFailure r)
+
+/-- Use the whole tested term as the bound. This retains the guards
+of the outermost frame as well as those inside its input. -/
+theorem Obstruction.slot {f T g} (o : Obstruction f T) (r : Release f g) :
+    ∃ m b S V Q, Demand f g T (.J m b (.Var 0)) b S Q ∧
+      HasType bare loops.raw (.J m b (.Var 0)) S ∧ HasType bare loops.raw b V ∧
+      (HasType bare loops.raw b S → ¬ Q b) ∧
+      ((∀ w, Q w) → InputFailure (.J m b (.Var 0)) b S) := by
+  have h := inputFailure r (testedHead o.1 o.2.1 r.frozen) o.1
+    (fun _ depth lt wt _ => o.2.2.2.1 _ _ (.inr ⟨depth,lt⟩) wt o.2.1)
+  exact h.slot
+
+/-- A sufficient local replacement problem for all frozen frames.
+The replacement need not be the branch or even lie on the trace. -/
+theorem exclude_of_slot_repair {D : Signature} (ng : ∀ i, D.arity i = none)
+    (ordinary : ∀ f T g, Obstruction f T → Critical f → Step bare f g → False)
+    (repair : ∀ f T g m b S V Q, Obstruction f T → Critical f → FrozenFailure f g →
+      Demand f g T (.J m b (.Var 0)) b S Q →
+      HasType bare loops.raw (.J m b (.Var 0)) S → HasType bare loops.raw b V →
+      ∃ w, natDepth w ≤ natDepth (.J m b (.Var 0)) ∧ sizeOf w < sizeOf (Expr.J m b (.Var 0)) ∧
+        HasType bare loops.raw w S ∧ Q w) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_no_input_failure ng ordinary
+  intro f T g o cr _ frozen
+  have r : Release f g := by
+    cases frozen with
+    | app h _ _ => exact .app h.release
+    | fst h _ => exact .fst h.release
+    | snd h _ => exact .snd h.release
+    | path h _ _ => exact .path h.release
+  obtain ⟨_,_,_,_,_,d,t,bt,_⟩ := o.slot r
+  obtain ⟨w,depth,lt,wt,pass⟩ := repair _ _ _ _ _ _ _ _ o cr frozen d t bt
+  exact d.least w depth lt wt pass
 
 end K1.GpdRaw
