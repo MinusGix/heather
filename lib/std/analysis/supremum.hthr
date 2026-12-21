@@ -1,0 +1,71 @@
+import self::sequence;
+
+fn UpperBound<A>(le: A -> A -> Sort, s: A -> Sort, b: A) -> Sort {
+    Pi(|x: A| s(x) -> le(x, b))
+}
+
+// Positive approximation from below supplies witnesses, even if the
+// carrier lacks decidable comparisons.
+fn IsSup<A>(o: RingOps<A>, lt, le: A -> A -> Sort, s: A -> Sort, u: A) -> Sort {
+    And::<UpperBound(le, s, u), Pi(|e: A| lt(o.zero, e) ->
+        Exists<A>(|x: A| And::<s(x), lt(o.add(u, o.inv(e)), x)>))>
+}
+
+fn UpperLocated<A>(lt, le: A -> A -> Sort, s: A -> Sort) -> Sort {
+    Pi(|a, b: A| lt(a, b) -> Or::<UpperBound(le, s, b), Exists<A>(|x: A| And::<s(x), lt(a, x)>)>)
+}
+
+theorem IsSup_le_upper<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, u, b: A, h: IsSup(o, lt, le, s, u), hb: UpperBound(le, s, b)):
+    le(u, b) {
+    let g = analysis_group(o, eq, lt, le, k);
+    let q = g.group.add.strict.eqv;
+    g.group.add.strict.le_of_not_lt(u, b, |p: lt(b, u)| {
+        let e = o.add(u, o.inv(b));
+        let a = h.right(e, OrderedAddGroup_sub_pos(o, eq, lt, le, g.group, b, u, p));
+        let v = o.add(b, o.inv(u));
+        let r = q.join(o.add(u, o.inv(e)), o.add(u, v), b,
+            g.group.add.sum.respect(u, u, o.inv(e), v, q.selfRel(u),
+                OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, u, b)),
+            q.join(o.add(u, v), o.add(v, u), b, g.group.add.sum.comm(u, v),
+                OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g.group, b, u)));
+        g.group.add.strict.not_lt_of_le(a.witness, b, hb(a.witness, a.proof.left),
+            StrictOrder_lt_respects_l(eq, lt, le, k.ring.sem.located.add.strict, o.add(u, o.inv(e)), b, a.witness, r, a.proof.right))
+    })
+}
+
+theorem IsSup_unique<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, u, v: A, h: IsSup(o, lt, le, s, u), j: IsSup(o, lt, le, s, v)): eq(u, v) {
+    StrictOrder_le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, u, v, IsSup_le_upper(o, eq, lt, le, k, s, u, v, h, j.left),
+        IsSup_le_upper(o, eq, lt, le, k, s, v, u, j, h.left))
+}
+
+fn Bisection<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, s: A -> Sort, c, w: A, n: Nat, a, b: A) -> Sort {
+    And::<UpperBound(le, s, b), And::<Exists<A>(|x: A| And::<s(x), lt(a, x)>),
+        eq(o.add(b, o.inv(a)), o.mul(OrderedField_npow(o, c, n), w))>>
+}
+
+theorem Bisection_stage_lt<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), s: A -> Sort, c, w: A, n, m: Nat, a, b, x, y: A,
+    h: Bisection(o, eq, lt, le, s, c, w, n, a, b), j: Bisection(o, eq, lt, le, s, c, w, m, x, y)): lt(a, y) {
+    let v = h.right.left;
+    PseudoOrder_lt_of_lt_of_le(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), a, v.witness, y, v.proof.right, j.left(v.witness, v.proof.left))
+}
+
+class OrderComplete<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort) {
+    field: OrderedField<A>(o, eq, lt, le),
+    located_sup: Pi(|s: A -> Sort| Exists<A>(s) -> Exists<A>(UpperBound(le, s)) ->
+        UpperLocated(lt, le, s) -> Exists<A>(IsSup(o, lt, le, s))),
+}
+
+fn OrderComplete_sup<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, c: OrderComplete<A>(o, eq, lt, le),
+    s: A -> Sort, inh: Exists<A>(s), bdd: Exists<A>(UpperBound(le, s)), loc: UpperLocated(lt, le, s)) -> A {
+    c.located_sup(s, inh, bdd, loc).witness
+}
+
+theorem OrderComplete_is_sup<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, c: OrderComplete<A>(o, eq, lt, le),
+    s: A -> Sort, inh: Exists<A>(s), bdd: Exists<A>(UpperBound(le, s)), loc: UpperLocated(lt, le, s)):
+    IsSup(o, lt, le, s, OrderComplete_sup(o, eq, lt, le, c, s, inh, bdd, loc)) {
+    c.located_sup(s, inh, bdd, loc).proof
+}
+
+fn OrderComplete_EventuallyBelow<A>(le: A -> A -> Sort, xs: Nat -> A, y: A) -> Sort {
+    Exists<Nat>(|j: Nat| Pi(|n: Nat| j <= n -> le(y, xs(n))))
+}

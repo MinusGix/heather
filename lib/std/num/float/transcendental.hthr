@@ -1,0 +1,62 @@
+import self::arith;
+import self::round_real;
+import self::elementary_real;
+
+// A posteriori endpoint agreement. A failed search leaves no guessed
+// rounding. For log, reduce a/b to a balanced binade plus e * log(2).
+fn log_frac_box(a, b, p: Nat) -> DyadicInterval {
+    let r = binade_of(a, b);
+    let x = atanh_X(r.a, r.b);
+    let m = atanh_m(r.a, r.b);
+    match nat_le_dec(x + x, Succ(m)) {
+        Inl(h) => interval_add(series_enclose_auto(atanh2(r.a, r.b, h), p),
+            interval_mul(interval_of_int(r.e), series_enclose_auto(ln2_series(), p), p), p),
+        Inr(_) => Whole,
+    }
+}
+fn log_box(q: Rat, p: Nat) -> DyadicInterval { log_frac_box(natAbs(q.num), den(q), p) }
+fn round_function(F: Format, m: Mode, at: Nat -> DyadicInterval, tries: Nat) -> Option<Float(F)> {
+    round_search(F, round_box(F, m), |n, p: Nat| at(p), fprec(F) + 16, fprec(F) + 16, 16, tries)
+}
+fn exp_fin(F: Format, m: Mode, f: Finite(F), tries: Nat) -> Option<Float(F)> {
+    round_function(F, m, exp_box(fval(F, f)), tries)
+}
+fn log_fin(F: Format, m: Mode, f: Finite(F), tries: Nat) -> Option<Float(F)> {
+    round_function(F, m, log_box(fval(F, f)), tries)
+}
+fn log_pos(F: Format, m: Mode, f: Finite(F), tries: Nat) -> Option<Float(F)> {
+    match same_bool(fval(F, f), rone()) { True => Some(FFin(fzero(F, False))), False => log_fin(F, m, f, tries) }
+}
+fn float_exp(F: Format, x: Float(F), tries: Nat, m: Mode) -> Option<Float(F)> {
+    match x {
+        FFin(a) => match a.mag { Zero => Some(round_exact(F, m, done(), False)), Succ(_) => exp_fin(F, m, a, tries) },
+        Inf(n, h) => match n { False => Some(Inf(False, h)), True => Some(FFin(fzero(F, False))) },
+        NaN(h) => Some(NaN(h)),
+    }
+}
+fn float_log(F: Format, x: Float(F), tries: Nat, m: Mode, nan: Truth(has_nan(F.specials))) -> Option<Float(F)> {
+    match x {
+        FFin(a) => match a.mag {
+            Zero => Some(div_by_zero(F, True, nan)),
+            Succ(_) => match a.neg { False => log_pos(F, m, a, tries), True => Some(NaN(nan)) },
+        },
+        Inf(n, h) => match n { False => Some(Inf(False, h)), True => Some(NaN(nan)) },
+        NaN(h) => Some(NaN(h)),
+    }
+}
+theorem float_exp_zero(F: Format, s: Bool, tries: Nat, m: Mode):
+    float_exp(F, FFin(fzero(F, s)), tries, m) == Some(round_exact(F, m, done(), False)) = Refl();
+theorem float_exp_inf(F: Format, h: Truth(has_inf(F.specials)), tries: Nat, m: Mode):
+    float_exp(F, Inf(False, h), tries, m) == Some(Inf(False, h)) = Refl();
+theorem float_exp_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: Nat, m: Mode):
+    float_exp(F, Inf(True, h), tries, m) == Some(FFin(fzero(F, False))) = Refl();
+theorem float_exp_nan(F: Format, h: Truth(has_nan(F.specials)), tries: Nat, m: Mode):
+    float_exp(F, NaN(h), tries, m) == Some(NaN(h)) = Refl();
+theorem float_log_zero(F: Format, s: Bool, tries: Nat, m: Mode, nan: Truth(has_nan(F.specials))):
+    float_log(F, FFin(fzero(F, s)), tries, m, nan) == Some(div_by_zero(F, True, nan)) = Refl();
+theorem float_log_inf(F: Format, h: Truth(has_inf(F.specials)), tries: Nat, m: Mode, nan: Truth(has_nan(F.specials))):
+    float_log(F, Inf(False, h), tries, m, nan) == Some(Inf(False, h)) = Refl();
+theorem float_log_neg_inf(F: Format, h: Truth(has_inf(F.specials)), tries: Nat, m: Mode, nan: Truth(has_nan(F.specials))):
+    float_log(F, Inf(True, h), tries, m, nan) == Some(NaN(nan)) = Refl();
+theorem float_log_nan(F: Format, h: Truth(has_nan(F.specials)), tries: Nat, m: Mode, nan: Truth(has_nan(F.specials))):
+    float_log(F, NaN(h), tries, m, nan) == Some(NaN(h)) = Refl();

@@ -1,0 +1,79 @@
+import std::num::creal;
+
+// The logarithm's positive lower cutoff is a rational maximum.
+// Retain its two bounds and universal property after the comparison.
+struct ClampUp(q, a: Rat) {
+    value: Rat,
+    above: rLe(q, value),
+    lower: rLe(a, value),
+    least: Pi(|b: Rat| rLe(q, b) -> rLe(a, b) -> rLe(value, b)),
+}
+
+fn clamp_up_spec(q, a: Rat) -> ClampUp(q, a) {
+    match rle_total(q, a) {
+        Inl(h) => MkClampUp(a, h, rle_refl(a), |b: Rat, qb: rLe(q, b), ab: rLe(a, b)| ab),
+        Inr(h) => MkClampUp(q, rle_refl(q), h, |b: Rat, qb: rLe(q, b), ab: rLe(a, b)| qb),
+    }
+}
+
+fn Rat_clamp_up(q, a: Rat) -> Rat { clamp_up_spec(q, a).value }
+
+theorem Rat_clamp_up_of_le(q, a: Rat, h: rLe(a, q)): rSame(Rat_clamp_up(q, a), q) {
+    let c = clamp_up_spec(q, a);
+    le_antisymm(c.value, q, c.least(q, rle_refl(q), h), c.above)
+}
+
+theorem Rat_clamp_up_of_ge(q, a: Rat, h: rLe(q, a)): rSame(Rat_clamp_up(q, a), a) {
+    let c = clamp_up_spec(q, a);
+    le_antisymm(c.value, a, c.least(a, h, rle_refl(a)), c.lower)
+}
+
+theorem Rat_clamp_up_ge(q, a: Rat): rLe(a, Rat_clamp_up(q, a)) { clamp_up_spec(q, a).lower }
+
+theorem Rat_clamp_up_bound(p, q, a, d: Rat, h: rLe(rabs(rsub(p, q)), d), hd: NonNeg(d)):
+    rLe(Rat_clamp_up(p, a), radd(Rat_clamp_up(q, a), d)) {
+    let c = clamp_up_spec(q, a);
+    clamp_up_spec(p, a).least(radd(c.value, d),
+        rle_trans(p, radd(q, d), radd(c.value, d), le_add_of_dist(p, q, d, h), radd_le_mono_r(q, c.value, d, c.above)),
+        rle_trans(a, c.value, radd(c.value, d), c.lower, le_add_nonneg(c.value, d, hd)))
+}
+
+theorem Rat_clamp_up_lip(p, q, a: Rat):
+    rLe(rabs(rsub(Rat_clamp_up(p, a), Rat_clamp_up(q, a))), rabs(rsub(p, q))) {
+    let d = rabs(rsub(p, q));
+    let hd = rabs_nonneg(rsub(p, q));
+    dist_le_of_le_add(Rat_clamp_up(p, a), Rat_clamp_up(q, a), d,
+        Rat_clamp_up_bound(p, q, a, d, rle_refl(d), hd),
+        Rat_clamp_up_bound(q, p, a, d, dist_reverse(p, q, d, rle_refl(d)), hd))
+}
+
+fn CReal_log_lo(k: Nat) -> Rat { inv_succ(k) }
+fn CReal_log_L(k: Nat) -> Rat { ofInt(OfNat(Succ(k))) }
+
+theorem CReal_log_L_mul(k: Nat): rSame(rmul(CReal_log_L(k), CReal_log_lo(k)), rone()) {
+    succ_mul_inv_succ(k)
+}
+
+theorem CReal_log_L_nonneg(k: Nat): NonNeg(CReal_log_L(k)) { ofNat_nonneg(Succ(k)) }
+
+theorem CReal_log_lo_nonneg(k: Nat): NonNeg(CReal_log_lo(k)) {
+    rle_of_lt(rzero(), inv_succ(k), inv_succ_pos(k))
+}
+
+theorem CReal_clamp_pos(k: Nat, q: Rat): Positive(Rat_clamp_up(q, CReal_log_lo(k))) {
+    let a = CReal_log_lo(k);
+    rlt_of_lt_of_le(rzero(), a, Rat_clamp_up(q, a), inv_succ_pos(k), Rat_clamp_up_ge(q, a))
+}
+
+fn CReal_log_gap(x: CReal, h: cPositive(x)) -> Nat { h.k }
+
+theorem CReal_log_gap_tail(x: CReal, h: cPositive(x), n: Nat, hn: h.start <= n):
+    rLe(CReal_log_lo(CReal_log_gap(x, h)), x.at(n)) {
+    let a = inv_succ(h.k);
+    le_of_same_of_le(a, radd(rzero(), a), x.at(n), same_sym(radd(rzero(), a), a, rzero_add(a)), h.persists(n, hn))
+}
+
+theorem CReal_clamp_up_near(x: CReal, h: cPositive(x), n: Nat, hn: h.start <= n):
+    rSame(Rat_clamp_up(x.at(n), CReal_log_lo(CReal_log_gap(x, h))), x.at(n)) {
+    Rat_clamp_up_of_le(x.at(n), CReal_log_lo(h.k), CReal_log_gap_tail(x, h, n, hn))
+}

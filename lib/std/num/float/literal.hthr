@@ -1,0 +1,75 @@
+import self::round_at;
+
+// Estimate the binary exponent using a fixed-point logarithm with 16
+// fractional bits. round_quot_at checks the width and falls back to the
+// exact half-unit grid if this estimate misses.
+fn scale_floor(e: Int, lg: Nat) -> Int {
+    match e { OfNat(k) => OfNat(shr(mul(k, lg), 16)), NegSucc(k) => negOfNat(shr(mul(Succ(k), lg) + 65535, 16)) }
+}
+fn scaled_shift(F: Format, lg, mant: Nat, exp: Int) -> Int {
+    isub(OfNat(fprec(F) + 2), iadd(isub(OfNat(width(mant)), OfNat(1)), scale_floor(exp, lg)))
+}
+fn round_scaled(F: Format, mode: Mode, base: Nat, bp: 1 <= base, lg, mant: Nat, exp: Int) -> Float(F) {
+    round_quot_at(F, mode, False, mul(mant, pow_sq(base, pos_part(exp))), pow_sq(base, neg_part(exp)),
+        OfNat(0), scaled_shift(F, lg, mant, exp))
+}
+fn round_decimal(F: Format, mode: Mode, d: Decimal) -> Float(F) {
+    round_scaled(F, mode, 10, ten_positive(), 217706, d.mant, d.exp)
+}
+fn round_hex(F: Format, mode: Mode, mant: Nat, exp: Int) -> Float(F) {
+    round_scaled(F, mode, 2, two_positive(), 65536, mant, exp)
+}
+fn Denotes(F: Format, r: Float(F), x: Rat) -> Sort {
+    match r { FFin(f) => rSame(fval(F, f), x), Inf(_, _) => Empty, NaN(_) => Empty }
+}
+fn dy_lhs(m: Nat, q: Int, base: Nat, exp: Int) -> Nat { mul(mul(m, pow_sq(2, pos_part(q))), pow_sq(base, neg_part(exp))) }
+fn dy_rhs(q: Int, base, mant: Nat, exp: Int) -> Nat { mul(mul(mant, pow_sq(base, pos_part(exp))), pow_sq(2, neg_part(q))) }
+fn dy_exact(s: Bool, m: Nat, q: Int, base, mant: Nat, exp: Int) -> Bool {
+    isame(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)))
+}
+fn exact_scaled(F: Format, r: Float(F), base, mant: Nat, exp: Int) -> Bool {
+    match r { FFin(f) => dy_exact(f.neg, f.mag, fq(F, f), base, mant, exp), Inf(_, _) => False, NaN(_) => False }
+}
+fn decimal_exact(F: Format, d: Decimal) -> Bool { exact_scaled(F, round_decimal(F, NearestEven, d), 10, d.mant, d.exp) }
+fn hex_exact(F: Format, mant: Nat, exp: Int) -> Bool { exact_scaled(F, round_hex(F, NearestEven, mant, exp), 2, mant, exp) }
+
+// The computed cross-products use exponentiation by squaring. Relate
+// each to the unreduced fraction's true numerator times denominator.
+theorem literal_sign_mul(s: Bool, m, n: Nat): of_sign(s, mul(m, n)) == imul(of_sign(s, m), OfNat(n)) {
+    match s { False => Refl(), True => int_flip(mul_neg_l(OfNat(m), OfNat(n))) }
+}
+theorem literal_prod(s: Bool, m, b, u: Nat):
+    of_sign(s, mul(m, pow_sq(b, u))) == imul(of_sign(s, m), OfNat(pow(b, u))) =
+    int_chain(literal_sign_mul(s, m, pow_sq(b, u)), under(imul(of_sign(s, m)), cong_ofnat(pow_sq(b, u), pow(b, u), pow_sq_eq(b, u))));
+theorem literal_cross(s: Bool, m, a, b, u, v: Nat, p: 1 <= b):
+    of_sign(s, mul(mul(m, pow_sq(a, u)), pow_sq(b, v))) ==
+        imul(imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(Succ(pred(pow(b, v))))) =
+    int_chain(literal_prod(s, mul(m, pow_sq(a, u)), b, v),
+        binary_cong(imul, of_sign(s, mul(m, pow_sq(a, u))), imul(of_sign(s, m), OfNat(pow(a, u))),
+            OfNat(pow(b, v)), OfNat(Succ(pred(pow(b, v)))), literal_prod(s, m, a, u),
+            cong_ofnat(pow(b, v), Succ(pred(pow(b, v))), nflip(pred_recover(pow(b, v), pow_pos(b, v, p))))));
+theorem literal_reflect(a, b, c, d: Int, left: a == c, right: b == d): Reflects(c == d, isame(a, b)) =
+    MkAnd(|h: isame(a, b) == True| int_chain(int_flip(left), int_chain(isame_sound(a, b, h), right)),
+        |h: isame(a, b) == False, e: c == d| ine_of_same(a, b, h, int_chain(left, int_chain(e, int_flip(right)))));
+theorem dy_exact_reflects(s: Bool, m: Nat, q: Int, base: Nat, bp: 1 <= base, mant: Nat, exp: Int):
+    Reflects(rSame(drat(MkDyadic(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp)) =
+    literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)),
+        cross(drat(MkDyadic(of_sign(s, m), q)), scaled(base, bp, mant, exp)),
+        cross(scaled(base, bp, mant, exp), drat(MkDyadic(of_sign(s, m), q))),
+        literal_cross(s, m, 2, base, pos_part(q), neg_part(exp), bp),
+        literal_cross(False, mant, base, 2, pos_part(exp), neg_part(q), two_positive()));
+theorem literal_false(): Reflects(Empty, False) = MkAnd(|h: False == True| impossible_ft(h), |h: False == False, e: Empty| e);
+theorem exact_scaled_reflects(F: Format, r: Float(F), base: Nat, bp: 1 <= base, mant: Nat, exp: Int):
+    Reflects(Denotes(F, r, scaled(base, bp, mant, exp)), exact_scaled(F, r, base, mant, exp)) {
+    match r {
+        FFin(f) => dy_exact_reflects(f.neg, f.mag, fq(F, f), base, bp, mant, exp),
+        Inf(_, _) => literal_false(),
+        NaN(_) => literal_false(),
+    }
+}
+theorem decimal_exact_reflects(F: Format, r: Float(F), d: Decimal):
+    Reflects(Denotes(F, r, decimal_rat(d)), exact_scaled(F, r, 10, d.mant, d.exp)) =
+    exact_scaled_reflects(F, r, 10, ten_positive(), d.mant, d.exp);
+theorem hex_exact_reflects(F: Format, r: Float(F), mant: Nat, exp: Int):
+    Reflects(Denotes(F, r, scaled(2, two_positive(), mant, exp)), exact_scaled(F, r, 2, mant, exp)) =
+    exact_scaled_reflects(F, r, 2, two_positive(), mant, exp);

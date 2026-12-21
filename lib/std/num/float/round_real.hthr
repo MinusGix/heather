@@ -1,0 +1,208 @@
+import self::creal_interval;
+import self::round;
+
+// Round only if both ends of the enclosure agree. Signed zeros agree
+// numerically, and NaN never certifies a real result.
+fn float_agree(F: Format, a, b: Float(F)) -> Bool {
+    match a {
+        FFin(f) => match b { FFin(g) => same_bool(fval(F, f), fval(F, g)), Inf(_, _) => False, NaN(_) => False },
+        Inf(n, _) => match b { FFin(_) => False, Inf(m, _) => Bool_not(Bool_xor(n, m)), NaN(_) => False },
+        NaN(_) => False,
+    }
+}
+fn float_le_bool(F: Format, a, b: Float(F)) -> Bool {
+    match a {
+        FFin(f) => match b { FFin(g) => le_bool(fval(F, f), fval(F, g)), Inf(m, _) => Bool_not(m), NaN(_) => False },
+        Inf(n, _) => match b { FFin(_) => n, Inf(m, _) => Bool_or(n, Bool_not(m)), NaN(_) => False },
+        NaN(_) => False,
+    }
+}
+struct Around(x: CReal, P: Rat -> Sort) {
+    lo: Rat,
+    hi: Rat,
+    lower: cLe(ofRat(lo), x),
+    upper: cLe(x, ofRat(hi)),
+    holds: Pi(|q: Rat| rLe(lo, q) -> rLe(q, hi) -> P(q)),
+}
+theorem around_rat(q: Rat, P: Rat -> Sort, h: Around(ofRat(q), P)): P(q) =
+    h.holds(q, le_of_ofRat_le(h.lo, q, h.lower), le_of_ofRat_le(q, h.hi, h.upper));
+fn RoundsToReal(F: Format, m: Mode, x: CReal, r: Float(F)) -> Sort {
+    Around(x, |q: Rat| RoundsTo(F, m, q, r))
+}
+fn Faithful(F: Format, q: Rat, r: Float(F)) -> Sort {
+    Or::<RoundsTo(F, TowardNeg, q, r), RoundsTo(F, TowardPos, q, r)>
+}
+fn FaithfulReal(F: Format, x: CReal, r: Float(F)) -> Sort { Around(x, |q: Rat| Faithful(F, q, r)) }
+theorem rounds_real_rat(F: Format, m: Mode, q: Rat, r: Float(F), h: RoundsToReal(F, m, ofRat(q), r)):
+    RoundsTo(F, m, q, r) = around_rat(q, |u: Rat| RoundsTo(F, m, u, r), h);
+fn round_box(F: Format, m: Mode, I: DyadicInterval) -> Option<Float(F)> {
+    match I {
+        Bnd(lo, hi) => {
+            let a = round_dyadic(F, m, lo);
+            match float_agree(F, a, round_dyadic(F, m, hi)) { True => Some(a), False => None }
+        },
+        Whole => None,
+    }
+}
+fn faithful_box(F: Format, I: DyadicInterval) -> Option<Float(F)> {
+    match I {
+        Bnd(lo, hi) => {
+            let a = round_dyadic(F, TowardNeg, hi);
+            match float_le_bool(F, a, round_dyadic(F, TowardPos, lo)) { True => Some(a), False => None }
+        },
+        Whole => None,
+    }
+}
+fn round_search(F: Format, test: DyadicInterval -> Option<Float(F)>, at: Nat -> Nat -> DyadicInterval,
+    n, p, step, tries: Nat) -> Option<Float(F)> {
+    match tries generalizing (n, p) {
+        Zero => None,
+        Succ(k) with (ih) => match test(at(n, p)) { Some(r) => Some(r), None => ih(n + step, p + step) },
+    }
+}
+fn round_enclosed(F: Format, m: Mode, e: Enclosed, n, p, step, tries: Nat) -> Option<Float(F)> {
+    round_search(F, round_box(F, m), e.at, n, p, step, tries)
+}
+fn round_real(F: Format, m: Mode, e: Enclosed, tries: Nat) -> Option<Float(F)> {
+    round_enclosed(F, m, e, fprec(F) + 16, fprec(F) + 16, 16, tries)
+}
+fn faithful_enclosed(F: Format, e: Enclosed, n, p, step, tries: Nat) -> Option<Float(F)> {
+    round_search(F, faithful_box(F), e.at, n, p, step, tries)
+}
+fn faithful_real(F: Format, e: Enclosed, tries: Nat) -> Option<Float(F)> {
+    faithful_enclosed(F, e, fprec(F) + 16, fprec(F) + 16, 16, tries)
+}
+fn cell_round(F: Format, m: Mode, h: Int) -> Float(F) {
+    match h { OfNat(n) => round_h(F, m, n, True), NegSucc(n) => float_neg(F, round_h(F, mode_conj(m), n, True)) }
+}
+fn real_round_cell(F: Format, x: CReal, h: Int, k: Nat) -> Sort {
+    And::<cLe(ofRat(radd(fgrid(F, h), inv_pow2(k))), x), cLe(x, ofRat(rsub(fgrid(F, iadd(h, OfNat(1))), inv_pow2(k))))>
+}
+struct OffGrid(F: Format, x: CReal) { h: Int, k: Nat, inside: real_round_cell(F, x, h, k) }
+fn interval_narrow(I: DyadicInterval, k: Nat) -> Sort {
+    match I { Bnd(lo, hi) => rLt(rsub(drat(hi), drat(lo)), inv_pow2(k)), Whole => Empty }
+}
+fn try_at(e: Enclosed, n, p, step, t: Nat) -> DyadicInterval {
+    match t generalizing (n, p) { Zero => e.at(n, p), Succ(k) with (ih) => ih(n + step, p + step) }
+}
+theorem try_has(e: Enclosed, n, p, step, t: Nat): interval_has_real(try_at(e, n, p, step, t), e.x) {
+    match t generalizing (n, p) { Zero => e.has(n, p), Succ(k) with (ih) => ih(n + step, p + step) }
+}
+fn Narrows(e: Enclosed, n, p, step: Nat) -> Sort {
+    Pi(|k: Nat| NatWitness(|t: Nat| interval_narrow(try_at(e, n, p, step, t), k)))
+}
+fn round_apart_tries(F: Format, e: Enclosed, n, p, step: Nat, h: Narrows(e, n, p, step), off: OffGrid(F, e.x)) -> Nat {
+    Succ(h(off.k).index)
+}
+fn gap_bits(F: Format) -> Nat { neg_part(isub(qmin(F), OfNat(1))) }
+fn faithful_tries(F: Format, e: Enclosed, n, p, step: Nat, h: Narrows(e, n, p, step)) -> Nat {
+    Succ(h(gap_bits(F)).index)
+}
+
+theorem sign_agrees(n, m: Bool): NatReflects::<n == m>(Bool_not(Bool_xor(n, m))) {
+    match n {
+        False => match m { False => positive(Refl(False)), True => negative(clash) },
+        True => match m { False => negative(|p: True == False| clash(sym(True, False, p))), True => positive(Refl(True)) },
+    }
+}
+theorem sign_positive(n: Bool): NatReflects::<n == False>(Bool_not(n)) {
+    match n { False => positive(Refl(False)), True => negative(|p: True == False| clash(sym(True, False, p))) }
+}
+theorem sign_negative(n: Bool): NatReflects::<n == True>(n) {
+    match n { False => negative(clash), True => positive(Refl(True)) }
+}
+theorem sign_order(n, m: Bool): NatReflects::<Or::<n == True, m == False>>(Bool_or(n, Bool_not(m))) {
+    match n {
+        True => positive::<Or::<True == True, m == False>>(Inl(Refl(True))),
+        False => match m {
+            False => positive::<Or::<False == True, False == False>>(Inr(Refl(False))),
+            True => negative(|p: Or::<False == True, True == False>|
+                match p { Inl(e) => clash(e), Inr(g) => clash(sym(True, False, g)) }),
+        },
+    }
+}
+theorem float_agree_reflects(F: Format, a, b: Float(F)): NatReflects::<float_Same(F, a, b)>(float_agree(F, a, b)) {
+    match a {
+        FFin(f) => match b {
+            FFin(g) => isame_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
+            Inf(_, _) => negative(|e: Empty| e),
+            NaN(_) => negative(|e: Empty| e),
+        },
+        Inf(n, _) => match b {
+            FFin(_) => negative(|e: Empty| e),
+            Inf(m, _) => sign_agrees(n, m),
+            NaN(_) => negative(|e: Empty| e),
+        },
+        NaN(_) => negative(|e: Empty| e),
+    }
+}
+theorem float_same_of_agree(F: Format, a, b: Float(F), h: float_agree(F, a, b) == True): float_Same(F, a, b) =
+    float_agree_reflects(F, a, b).yes(h);
+theorem float_agree_of_same(F: Format, a, b: Float(F), h: float_Same(F, a, b)): float_agree(F, a, b) == True =
+    reflected_true(float_agree(F, a, b), float_agree_reflects(F, a, b), h);
+theorem float_le_reflects(F: Format, a, b: Float(F)): NatReflects::<float_Le(F, a, b)>(float_le_bool(F, a, b)) {
+    match a {
+        FFin(f) => match b {
+            FFin(g) => ileb_reflects(cross(fval(F, f), fval(F, g)), cross(fval(F, g), fval(F, f))),
+            Inf(m, _) => sign_positive(m),
+            NaN(_) => negative(|e: Empty| e),
+        },
+        Inf(n, _) => match b {
+            FFin(_) => sign_negative(n),
+            Inf(m, _) => sign_order(n, m),
+            NaN(_) => negative(|e: Empty| e),
+        },
+        NaN(_) => negative(|e: Empty| e),
+    }
+}
+theorem float_le_of_le_bool(F: Format, a, b: Float(F), h: float_le_bool(F, a, b) == True): float_Le(F, a, b) =
+    float_le_reflects(F, a, b).yes(h);
+theorem float_le_bool_of_le(F: Format, a, b: Float(F), h: float_Le(F, a, b)): float_le_bool(F, a, b) == True =
+    reflected_true(float_le_bool(F, a, b), float_le_reflects(F, a, b), h);
+
+// A rational predicate extends to a real when it holds throughout an
+// interval containing the real. Cuts only compare rational endpoints.
+theorem around_of_rat(q: Rat, P: Rat -> Sort, resp: Pi(|a, b: Rat| rSame(a, b) -> P(b) -> P(a)), h: P(q)):
+    Around(ofRat(q), P) =
+    MkAround(q, q, cle_refl(ofRat(q)), cle_refl(ofRat(q)),
+        |a: Rat, l: rLe(q, a), u: rLe(a, q)| resp(a, q, le_antisymm(a, q, u, l), h));
+theorem around_respects(x, y: CReal, e: RealSame(x, y), P: Rat -> Sort, h: Around(x, P)): Around(y, P) =
+    MkAround(h.lo, h.hi, cle_trans(ofRat(h.lo), x, y, h.lower, e.left),
+        cle_trans(y, x, ofRat(h.hi), e.right, h.upper), h.holds);
+theorem around_mono(x: CReal, P, Q: Rat -> Sort, f: Pi(|q: Rat| P(q) -> Q(q)), h: Around(x, P)): Around(x, Q) =
+    MkAround(h.lo, h.hi, h.lower, h.upper,
+        |q: Rat, l: rLe(h.lo, q), u: rLe(q, h.hi)| f(q, h.holds(q, l, u)));
+theorem around_above(x: CReal, P: Rat -> Sort, b: Rat, hb: cLe(ofRat(b), x), h: Around(x, P)):
+    Around(x, |q: Rat| And::<rLe(b, q), P(q)>) {
+    match rle_total(h.lo, b) {
+        Inl(p) => MkAround(b, h.hi, hb, h.upper, |q: Rat, l: rLe(b, q), u: rLe(q, h.hi)|
+            MkAnd(l, h.holds(q, rle_trans(h.lo, b, q, p, l), u))),
+        Inr(p) => MkAround(h.lo, h.hi, h.lower, h.upper, |q: Rat, l: rLe(h.lo, q), u: rLe(q, h.hi)|
+            MkAnd(rle_trans(b, h.lo, q, p, l), h.holds(q, l, u))),
+    }
+}
+theorem around_below(x: CReal, P: Rat -> Sort, b: Rat, hb: cLe(x, ofRat(b)), h: Around(x, P)):
+    Around(x, |q: Rat| And::<rLe(q, b), P(q)>) {
+    match rle_total(h.hi, b) {
+        Inl(p) => MkAround(h.lo, h.hi, h.lower, h.upper, |q: Rat, l: rLe(h.lo, q), u: rLe(q, h.hi)|
+            MkAnd(rle_trans(q, h.hi, b, u, p), h.holds(q, l, u))),
+        Inr(p) => MkAround(h.lo, b, h.lower, hb, |q: Rat, l: rLe(h.lo, q), u: rLe(q, b)|
+            MkAnd(u, h.holds(q, l, rle_trans(q, b, h.hi, u, p)))),
+    }
+}
+theorem around_cross(x: CReal, P, Q: Rat -> Sort, h: Around(x, P), g: Around(x, Q)): rLe(h.lo, g.hi) =
+    le_of_ofRat_le(h.lo, g.hi, cle_trans(ofRat(h.lo), x, ofRat(g.hi), h.lower, g.upper));
+theorem around_ends(x: CReal, P: Rat -> Sort, h: Around(x, P)): And::<P(h.lo), P(h.hi)> {
+    let p = around_cross(x, P, P, h, h);
+    MkAnd(h.holds(h.lo, rle_refl(h.lo), p), h.holds(h.hi, p, rle_refl(h.hi)))
+}
+theorem around_meet(x: CReal, P, Q: Rat -> Sort, h: Around(x, P), g: Around(x, Q)):
+    RatWitness(|q: Rat| And::<P(q), Q(q)>) {
+    match rle_total(h.lo, g.lo) {
+        Inl(p) => MkRatWitness(g.lo, MkAnd(h.holds(g.lo, p, around_cross(x, Q, P, g, h)), around_ends(x, Q, g).left)),
+        Inr(p) => MkRatWitness(h.lo, MkAnd(around_ends(x, P, h).left, g.holds(h.lo, p, around_cross(x, P, Q, h, g)))),
+    }
+}
+theorem rounds_real_respects(F: Format, m: Mode, x, y: CReal, e: RealSame(x, y), r: Float(F),
+    h: RoundsToReal(F, m, x, r)): RoundsToReal(F, m, y, r) =
+    around_respects(x, y, e, |q: Rat| RoundsTo(F, m, q, r), h);

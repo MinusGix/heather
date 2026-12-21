@@ -1,0 +1,180 @@
+import std::algebra::field_division;
+import std::num::nat;
+import std::algebra::difference;
+
+// A tail index is data. The same modulus works for every pair in the tail.
+fn SeqConverges<A>(o: RingOps<A>, lt, le: A -> A -> Sort, xs: Nat -> A, l: A) -> Sort {
+    Pi(|e: A| lt(o.zero, e) -> Exists<Nat>(|j: Nat|
+        Pi(|n: Nat| j <= n -> AbsLe(o, le, o.add(xs(n), o.inv(l)), e))))
+}
+
+fn CauchySeq<A>(o: RingOps<A>, lt, le: A -> A -> Sort, xs: Nat -> A) -> Sort {
+    Pi(|e: A| lt(o.zero, e) -> Exists<Nat>(|j: Nat|
+        Pi(|m, n: Nat| j <= m -> j <= n -> AbsLe(o, le, o.add(xs(m), o.inv(xs(n))), e))))
+}
+
+fn analysis_group<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le)) -> LocatedAddGroup<A>(o, eq, lt, le) {
+    MkLocatedAddGroup(MkOrderedAddGroup(k.ring.sem.located.add, k.ring.inv_r), k.ring.sem.located.cotrans)
+}
+
+theorem Converges_const<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x: A):
+    SeqConverges(o, lt, le, |n: Nat| x, x) {
+    |e: A, p: lt(o.zero, e)| MkExists(0, |n: Nat, h: 0 <= n|
+        LocatedAddGroup_abs_le_zero(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.add(x, o.inv(x)), e, k.ring.inv_r(x),
+            StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, p)))
+}
+
+// Combine two approximations with the same center. Each spends half the budget.
+theorem analysis_triangle<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z, e: A,
+    hx: AbsLe(o, le, o.add(x, o.inv(z)), fieldHalf(o, eq, lt, le, k, e)),
+    hy: AbsLe(o, le, o.add(y, o.inv(z)), fieldHalf(o, eq, lt, le, k, e))):
+    AbsLe(o, le, o.add(x, o.inv(y)), e) {
+    let g = analysis_group(o, eq, lt, le, k);
+    let h = fieldHalf(o, eq, lt, le, k, e);
+    let a = o.add(x, o.inv(z));
+    let b = o.add(y, o.inv(z));
+    let c = o.add(z, o.inv(y));
+    let hc = LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.inv(b), c, h, h,
+        LocatedAddGroup_abs_le_neg(o, eq, lt, le, g, b, h, hy),
+        OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, z), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, h));
+    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.add(a, c), o.add(x, o.inv(y)), o.add(h, h), e,
+        LocatedAddGroup_abs_le_add(o, eq, lt, le, g, a, c, h, h, hx, hc),
+        OrderedAddGroup_sub_add_sub(o, eq, lt, le, g.group, x, z, y),
+        StrictOrder_le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(h, h), e, OrderedField_half_add(o, eq, lt, le, k, e)))
+}
+
+theorem Converges_cauchy<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, x: A, h: SeqConverges(o, lt, le, xs, x)):
+    CauchySeq(o, lt, le, xs) {
+    |e: A, p: lt(o.zero, e)| {
+        let a = h(fieldHalf(o, eq, lt, le, k, e), OrderedField_half_pos(o, eq, lt, le, k, e, p));
+        MkExists(a.witness, |m, n: Nat, hm: a.witness <= m, hn: a.witness <= n|
+            analysis_triangle(o, eq, lt, le, k, xs(m), xs(n), x, e, a.proof(m, hm), a.proof(n, hn)))
+    }
+}
+
+class CauchyComplete<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort) {
+    field: OrderedField<A>(o, eq, lt, le),
+    cauchy_limit: Pi(|xs: Nat -> A| CauchySeq(o, lt, le, xs) -> Exists<A>(|x: A| SeqConverges(o, lt, le, xs, x))),
+}
+
+fn CauchyComplete_limit<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort,
+    c: CauchyComplete<A>(o, eq, lt, le), xs: Nat -> A, h: CauchySeq(o, lt, le, xs)) -> A {
+    c.cauchy_limit(xs, h).witness
+}
+
+theorem CauchyComplete_converges<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort,
+    c: CauchyComplete<A>(o, eq, lt, le), xs: Nat -> A, h: CauchySeq(o, lt, le, xs)):
+    SeqConverges(o, lt, le, xs, CauchyComplete_limit(o, eq, lt, le, c, xs, h)) {
+    c.cauchy_limit(xs, h).proof
+}
+
+fn Contraction<A>(o: RingOps<A>, lt, le: A -> A -> Sort, f: A -> A, c: A) -> Sort {
+    And::<le(o.zero, c), And::<lt(c, o.one), Pi(|x, y, h: A| AbsLe(o, le, o.add(y, o.inv(x)), h) ->
+        AbsLe(o, le, o.add(f(y), o.inv(f(x))), o.mul(c, h)))>>
+}
+
+fn Contraction_orbit<A>(f: A -> A, x: A, n: Nat) -> A {
+    match n { Zero => x, Succ(m) with (ih) => f(ih) }
+}
+
+fn OrderedField_npow<A>(o: RingOps<A>, x: A, n: Nat) -> A {
+    rangePower(o, x, n)
+}
+
+theorem analysis_reverse<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), x, y, e: A, h: AbsLe(o, le, o.add(x, o.inv(y)), e)):
+    AbsLe(o, le, o.add(y, o.inv(x)), e) {
+    let g = analysis_group(o, eq, lt, le, k);
+    let b = o.add(x, o.inv(y));
+    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.inv(b), o.add(y, o.inv(x)), e, e,
+        LocatedAddGroup_abs_le_neg(o, eq, lt, le, g, b, e, h),
+        OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, x, y), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, e))
+}
+
+theorem Converges_unique<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, x, y: A, hx: SeqConverges(o, lt, le, xs, x), hy: SeqConverges(o, lt, le, xs, y)):
+    eq(x, y) {
+    let g = analysis_group(o, eq, lt, le, k);
+    OrderedAddGroup_same_of_close(o, eq, lt, le, g.group, x, y, |e: A, pe: lt(o.zero, e)| {
+        let d = fieldHalf(o, eq, lt, le, k, e);
+        let pd = OrderedField_half_pos(o, eq, lt, le, k, e, pe);
+        let t = fieldHalf(o, eq, lt, le, k, d);
+        let pt = OrderedField_half_pos(o, eq, lt, le, k, d, pd);
+        let a = hx(t, pt);
+        let b = hy(t, pt);
+        let n = a.witness + b.witness;
+        let u = analysis_reverse(o, eq, lt, le, k, xs(n), x, t, a.proof(n, le_add_l(a.witness, b.witness)));
+        let v = analysis_reverse(o, eq, lt, le, k, xs(n), y, t, b.proof(n, le_add_r(a.witness, b.witness)));
+        LocatedAddGroup_abs_lt_of_abs_le(o, eq, lt, le, g, o.add(x, o.inv(y)), d, e,
+            analysis_triangle(o, eq, lt, le, k, x, y, xs(n), d, u, v), OrderedField_half_lt(o, eq, lt, le, k, e, pe))
+    })
+}
+
+theorem CauchyComplete_limit_unique<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort,
+    c: CauchyComplete<A>(o, eq, lt, le), xs: Nat -> A, h: CauchySeq(o, lt, le, xs), x: A, hx: SeqConverges(o, lt, le, xs, x)):
+    eq(CauchyComplete_limit(o, eq, lt, le, c, xs, h), x) {
+    Converges_unique(o, eq, lt, le, c.field, xs, c.cauchy_limit(xs, h).witness, x, c.cauchy_limit(xs, h).proof, hx)
+}
+
+theorem Converges_respects<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, x, y: A, hx: SeqConverges(o, lt, le, xs, x), h: eq(x, y)):
+    SeqConverges(o, lt, le, xs, y) {
+    let g = analysis_group(o, eq, lt, le, k);
+    let p = OrderedAddGroup_inv_respects(o, eq, lt, le, g.group, x, y, h);
+    |e: A, pe: lt(o.zero, e)| {
+        let a = hx(e, pe);
+        MkExists(a.witness, |n: Nat, hn: a.witness <= n| {
+            let z = xs(n);
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.add(z, o.inv(x)), o.add(z, o.inv(y)), e, e,
+                a.proof(n, hn), g.group.add.sum.respect(z, z, o.inv(x), o.inv(y), g.group.add.strict.eqv.selfRel(z), p),
+                StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, e))
+        })
+    }
+}
+
+// Regroup the difference of two sums as a sum of differences.
+theorem analysis_sub_add<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y: A):
+    eq(Ring_sub(o, o.add(a, b), o.add(x, y)), o.add(Ring_sub(o, a, x), Ring_sub(o, b, y))) {
+    let g = analysis_group(o, eq, lt, le, k);
+    let q = g.group.add.strict.eqv;
+    let m = g.group.add.sum;
+    let u = o.add(a, b);
+    let v = o.add(o.inv(x), o.inv(y));
+    q.join(Ring_sub(o, u, o.add(x, y)), o.add(u, v), o.add(Ring_sub(o, a, x), Ring_sub(o, b, y)),
+        m.respect(u, u, o.inv(o.add(x, y)), v, q.selfRel(u), OrderedAddGroup_neg_add(o, eq, lt, le, g.group, x, y)),
+        interchange(eq, o.add, o.zero, q, m, a, b, o.inv(x), o.inv(y)))
+}
+
+theorem Converges_add<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs, ys: Nat -> A, x, y: A, hx: SeqConverges(o, lt, le, xs, x), hy: SeqConverges(o, lt, le, ys, y)):
+    SeqConverges(o, lt, le, |i: Nat| o.add(xs(i), ys(i)), o.add(x, y)) {
+    |e: A, pe: lt(o.zero, e)| {
+        let d = fieldHalf(o, eq, lt, le, k, e);
+        let pd = OrderedField_half_pos(o, eq, lt, le, k, e, pe);
+        let a = hx(d, pd);
+        let b = hy(d, pd);
+        let j = a.witness + b.witness;
+        MkExists(j, |n: Nat, hn: j <= n|
+            LocatedAddGroup_abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, xs(n), x), Ring_sub(o, ys(n), y),
+                Ring_sub(o, o.add(xs(n), ys(n)), o.add(x, y)), d, d, e,
+                a.proof(n, le_trans(a.witness, j, n, le_add_l(a.witness, b.witness), hn)),
+                b.proof(n, le_trans(b.witness, j, n, le_add_r(a.witness, b.witness), hn)),
+                analysis_sub_add(o, eq, lt, le, k, xs(n), ys(n), x, y),
+                StrictOrder_le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(d, d), e, OrderedField_half_add(o, eq, lt, le, k, e))))
+    }
+}
+
+theorem Converges_neg<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, x: A, hx: SeqConverges(o, lt, le, xs, x)):
+    SeqConverges(o, lt, le, |i: Nat| o.inv(xs(i)), o.inv(x)) {
+    let g = analysis_group(o, eq, lt, le, k);
+    |e: A, pe: lt(o.zero, e)| {
+        let a = hx(e, pe);
+        MkExists(a.witness, |n: Nat, hn: a.witness <= n| {
+            let z = Ring_sub(o, xs(n), x);
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.inv(z), Ring_sub(o, o.inv(xs(n)), o.inv(x)), e, e,
+                LocatedAddGroup_abs_le_neg(o, eq, lt, le, g, z, e, a.proof(n, hn)),
+                OrderedAddGroup_neg_add(o, eq, lt, le, g.group, xs(n), o.inv(x)), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, e))
+        })
+    }
+}
+
+theorem Converges_sub<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs, ys: Nat -> A, x, y: A, hx: SeqConverges(o, lt, le, xs, x), hy: SeqConverges(o, lt, le, ys, y)):
+    SeqConverges(o, lt, le, |i: Nat| Ring_sub(o, xs(i), ys(i)), Ring_sub(o, x, y)) {
+    Converges_add(o, eq, lt, le, k, xs, |i: Nat| o.inv(ys(i)), x, o.inv(y), hx, Converges_neg(o, eq, lt, le, k, ys, y, hy))
+}

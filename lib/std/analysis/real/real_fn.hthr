@@ -1,0 +1,263 @@
+import std::analysis::sequence;
+
+fn MapsTo<A>(d, e: A -> Sort, f: A -> A) -> Sort {
+    Pi(|x: A| d(x) -> e(f(x)))
+}
+
+fn BoundedOn<A>(o: RingOps<A>, le: A -> A -> Sort, d: A -> Sort, f: A -> A, m: A) -> Sort {
+    And::<le(o.zero, m), Pi(|x: A| d(x) -> AbsLe(o, le, f(x), m))>
+}
+
+fn LipschitzOn<A>(o: RingOps<A>, le: A -> A -> Sort, d: A -> Sort, f: A -> A, l: A) -> Sort {
+    And::<le(o.zero, l), Pi(|x, y, h: A| d(x) -> d(y) -> AbsLe(o, le, o.add(y, o.inv(x)), h) ->
+        AbsLe(o, le, o.add(f(y), o.inv(f(x))), o.mul(l, h)))>
+}
+
+fn UnifContOn<A>(o: RingOps<A>, lt, le: A -> A -> Sort, d: A -> Sort, f: A -> A) -> Sort {
+    Pi(|e: A| lt(o.zero, e) -> Exists<A>(|t: A| And::<lt(o.zero, t),
+        Pi(|x, y: A| d(x) -> d(y) -> AbsLe(o, le, o.add(y, o.inv(x)), t) ->
+            AbsLe(o, le, o.add(f(y), o.inv(f(x))), e))>))
+}
+
+fn DerivRadius<A>(o: RingOps<A>, le: A -> A -> Sort, d: A -> Sort, f, p: A -> A, e, t: A) -> Sort {
+    Pi(|x, y, h: A| d(x) -> d(y) -> AbsLe(o, le, o.add(y, o.inv(x)), h) -> le(h, t) ->
+        AbsLe(o, le, o.add(o.add(f(y), o.inv(f(x))), o.inv(o.mul(p(x), o.add(y, o.inv(x))))), o.mul(e, h)))
+}
+
+// Bishop's uniform derivative. A single positive radius works throughout
+// the domain, and the estimate holds for every bound h on the increment.
+fn DerivOn<A>(o: RingOps<A>, lt, le: A -> A -> Sort, d: A -> Sort, f, g: A -> A) -> Sort {
+    Pi(|e: A| lt(o.zero, e) -> Exists<A>(|t: A| And::<lt(o.zero, t),
+        DerivRadius(o, le, d, f, g, e, t)>))
+}
+
+fn ConvexOn<A>(le: A -> A -> Sort, d: A -> Sort) -> Sort {
+    Pi(|x, y, z: A| d(x) -> d(y) -> le(x, z) -> le(z, y) -> d(z))
+}
+
+theorem ConvexOn_within<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A): Pi(|x, y, z: A| Within(le, a, x, b) -> Within(le, a, y, b) -> le(x, z) -> le(z, y) -> Within(le, a, z, b)) {
+    |x, y, z: A, dx: Within(le, a, x, b), dy: Within(le, a, y, b), xz: le(x, z), zy: le(z, y)|
+        MkAnd(PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), a, x, z, dx.left, xz),
+            PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), z, y, b, zy, dy.right))
+}
+
+theorem LipschitzOn_unif_cont<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f: A -> A, l: A,
+    h: LipschitzOn(o, le, d, f, l)): UnifContOn(o, lt, le, d, f) {
+    |e: A, p: lt(o.zero, e)| {
+        let a = OrderedField_shrink(o, eq, lt, le, k, l, e, h.left, p);
+        let t = a.witness;
+        MkExists(t, MkAnd(a.proof.left, |x, y: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, o.add(y, o.inv(x)), t)| {
+            let z = o.add(f(y), o.inv(f(x)));
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, o.mul(l, t), e,
+                h.right(x, y, t, dx, dy, hxy), k.ring.sem.located.add.strict.eqv.selfRel(z), a.proof.right)
+        }))
+    }
+}
+
+theorem LipschitzOn_comp<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d, e: A -> Sort, f, g: A -> A, l, m: A, hm: MapsTo(d, e, f),
+    hf: LipschitzOn(o, le, d, f, l), hg: LipschitzOn(o, le, e, g, m)):
+    LipschitzOn(o, le, d, |x: A| g(f(x)), o.mul(m, l)) {
+    let q = k.ring.sem.located.add.strict.eqv;
+    MkAnd(OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, m, l, hg.left, hf.left),
+        |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, o.add(y, o.inv(x)), h)| {
+            let z = o.add(g(f(y)), o.inv(g(f(x))));
+            let b = o.mul(m, o.mul(l, h));
+            let c = o.mul(o.mul(m, l), h);
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, b, c,
+                hg.right(f(x), f(y), o.mul(l, h), hm(x, dx), hm(y, dy), hf.right(x, y, h, dx, dy, hxy)),
+                q.selfRel(z), StrictOrder_le_of_same(eq, lt, le, k.ring.sem.located.add.strict, b, c,
+                    q.swap(c, b, k.ring.sem.sr.semiring.productAssoc(m, l, h))))
+        })
+}
+
+theorem BoundedOn_add<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g: A -> A, l, m: A,
+    hf: BoundedOn(o, le, d, f, l), hg: BoundedOn(o, le, d, g, m)):
+    BoundedOn(o, le, d, |x: A| o.add(f(x), g(x)), o.add(l, m)) {
+    MkAnd(LocatedAddMonoid_add_nonneg(o, eq, lt, le, k.ring.sem.located, l, m, hf.left, hg.left),
+        |x: A, dx: d(x)| LocatedAddGroup_abs_le_add(o, eq, lt, le, analysis_group(o, eq, lt, le, k), f(x), g(x), l, m, hf.right(x, dx), hg.right(x, dx)))
+}
+
+theorem BoundedOn_mul<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g: A -> A, l, m: A,
+    hf: BoundedOn(o, le, d, f, l), hg: BoundedOn(o, le, d, g, m)):
+    BoundedOn(o, le, d, |x: A| o.mul(f(x), g(x)), o.mul(l, m)) {
+    MkAnd(OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, l, m, hf.left, hg.left),
+        |x: A, dx: d(x)| OrderedField_abs_le_mul(o, eq, lt, le, k, f(x), g(x), l, m, hf.right(x, dx), hg.right(x, dx)))
+}
+
+theorem UnifContOn_converges<A>(o: RingOps<A>, lt, le: A -> A -> Sort, d: A -> Sort, f: A -> A,
+    xs: Nat -> A, x: A, hf: UnifContOn(o, lt, le, d, f), dx: d(x), ds: Pi(|n: Nat| d(xs(n))), h: SeqConverges(o, lt, le, xs, x)):
+    SeqConverges(o, lt, le, |n: Nat| f(xs(n)), f(x)) {
+    |e: A, pe: lt(o.zero, e)| {
+        let a = hf(e, pe);
+        let b = h(a.witness, a.proof.left);
+        MkExists(b.witness, |n: Nat, hn: b.witness <= n| a.proof.right(x, xs(n), dx, ds(n), b.proof(n, hn)))
+    }
+}
+
+theorem LipschitzOn_converges<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f: A -> A, l: A, xs: Nat -> A, x: A,
+    hf: LipschitzOn(o, le, d, f, l), dx: d(x), ds: Pi(|n: Nat| d(xs(n))), h: SeqConverges(o, lt, le, xs, x)):
+    SeqConverges(o, lt, le, |n: Nat| f(xs(n)), f(x)) {
+    UnifContOn_converges(o, lt, le, d, f, xs, x, LipschitzOn_unif_cont(o, eq, lt, le, k, d, f, l, hf), dx, ds, h)
+}
+
+theorem BoundedOn_const<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, c: A):
+    BoundedOn(o, le, d, |x: A| c, o.add(o.mul(c, c), o.one)) {
+    let b = OrderedField_abs_le_sq_succ(o, eq, lt, le, k, c);
+    MkAnd(LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), c, o.add(o.mul(c, c), o.one), b), |x: A, dx: d(x)| b)
+}
+
+theorem LipschitzOn_add<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g: A -> A, l, m: A,
+    hf: LipschitzOn(o, le, d, f, l), hg: LipschitzOn(o, le, d, g, m)):
+    LipschitzOn(o, le, d, |x: A| o.add(f(x), g(x)), o.add(l, m)) {
+    MkAnd(LocatedAddMonoid_add_nonneg(o, eq, lt, le, k.ring.sem.located, l, m, hf.left, hg.left),
+        |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring_sub(o, y, x), h)| {
+            let a = o.add(o.mul(l, h), o.mul(m, h));
+            let b = o.mul(o.add(l, m), h);
+            let q = k.ring.sem.located.add.strict.eqv;
+            LocatedAddGroup_abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, f(y), f(x)), Ring_sub(o, g(y), g(x)),
+                Ring_sub(o, o.add(f(y), g(y)), o.add(f(x), g(x))), o.mul(l, h), o.mul(m, h), b,
+                hf.right(x, y, h, dx, dy, hxy), hg.right(x, y, h, dx, dy, hxy),
+                analysis_sub_add(o, eq, lt, le, k, f(y), g(y), f(x), g(x)),
+                StrictOrder_le_of_same(eq, lt, le, k.ring.sem.located.add.strict, a, b, q.swap(b, a, k.ring.sem.sr.semiring.dist.distrib_r(l, m, h))))
+        })
+}
+
+theorem analysis_mul_sub<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), c, a, b: A):
+    eq(o.mul(c, Ring_sub(o, a, b)), Ring_sub(o, o.mul(c, a), o.mul(c, b))) {
+    let s = k.ring.sem.sr.semiring;
+    let u = o.mul(c, a);
+    s.eqv.join(o.mul(c, Ring_sub(o, a, b)), o.add(u, o.mul(c, o.inv(b))), Ring_sub(o, u, o.mul(c, b)),
+        s.dist.distrib_l(c, a, o.inv(b)), s.sum.respect(u, u, o.mul(c, o.inv(b)), o.inv(o.mul(c, b)),
+            s.eqv.selfRel(u), Ring_mul_neg(o, eq, MkRing(s, k.ring.inv_r), c, b)))
+}
+
+theorem Converges_scale<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat -> A, x, c: A, hx: SeqConverges(o, lt, le, xs, x)):
+    SeqConverges(o, lt, le, |i: Nat| o.mul(c, xs(i)), o.mul(c, x)) {
+    let b = o.add(o.mul(c, c), o.one);
+    let u = OrderedField_abs_le_sq_succ(o, eq, lt, le, k, c);
+    let p = LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), c, b, u);
+    |e: A, pe: lt(o.zero, e)| {
+        let a = OrderedField_shrink(o, eq, lt, le, k, b, e, p, pe);
+        let g = hx(a.witness, a.proof.left);
+        MkExists(g.witness, |n: Nat, hn: g.witness <= n| {
+            let z = Ring_sub(o, xs(n), x);
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.mul(c, z), Ring_sub(o, o.mul(c, xs(n)), o.mul(c, x)),
+                o.mul(b, a.witness), e, OrderedField_abs_le_mul(o, eq, lt, le, k, c, z, b, a.witness, u, g.proof(n, hn)),
+                analysis_mul_sub(o, eq, lt, le, k, c, xs(n), x), a.proof.right)
+        })
+    }
+}
+
+theorem DerivOn_add_step<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y, p, q, z: A):
+    eq(Ring_sub(o, Ring_sub(o, o.add(a, b), o.add(x, y)), o.mul(o.add(p, q), z)),
+        o.add(Ring_sub(o, Ring_sub(o, a, x), o.mul(p, z)), Ring_sub(o, Ring_sub(o, b, y), o.mul(q, z)))) {
+    let e = k.ring.sem.sr.semiring;
+    let u = Ring_sub(o, a, x);
+    let v = Ring_sub(o, b, y);
+    let r = Ring_sub(o, o.add(a, b), o.add(x, y));
+    let t = o.mul(o.add(p, q), z);
+    let w = o.add(o.mul(p, z), o.mul(q, z));
+    e.eqv.join(Ring_sub(o, r, t), Ring_sub(o, o.add(u, v), w),
+        o.add(Ring_sub(o, u, o.mul(p, z)), Ring_sub(o, v, o.mul(q, z))),
+        e.sum.respect(r, o.add(u, v), o.inv(t), o.inv(w), analysis_sub_add(o, eq, lt, le, k, a, b, x, y),
+            OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, t, w, e.dist.distrib_r(p, q, z))),
+        analysis_sub_add(o, eq, lt, le, k, u, v, o.mul(p, z), o.mul(q, z)))
+}
+
+theorem DerivOn_add_bound<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le),
+    a, b, x, y, p, q, z, e, h: A,
+    ha: AbsLe(o, le, Ring_sub(o, Ring_sub(o, a, x), o.mul(p, z)), o.mul(fieldHalf(o, eq, lt, le, k, e), h)),
+    hb: AbsLe(o, le, Ring_sub(o, Ring_sub(o, b, y), o.mul(q, z)), o.mul(fieldHalf(o, eq, lt, le, k, e), h))):
+    AbsLe(o, le, Ring_sub(o, Ring_sub(o, o.add(a, b), o.add(x, y)), o.mul(o.add(p, q), z)), o.mul(e, h)) {
+    let v = fieldHalf(o, eq, lt, le, k, e);
+    let c = o.mul(v, h);
+    let s = k.ring.sem.sr.semiring;
+    let w = o.mul(o.add(v, v), h);
+    let l = s.eqv.join(o.add(c, c), w, o.mul(e, h), s.eqv.swap(w, o.add(c, c), s.dist.distrib_r(v, v, h)),
+        s.productRespect(o.add(v, v), e, h, h, OrderedField_half_add(o, eq, lt, le, k, e), s.eqv.selfRel(h)));
+    LocatedAddGroup_abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, Ring_sub(o, a, x), o.mul(p, z)),
+        Ring_sub(o, Ring_sub(o, b, y), o.mul(q, z)),
+        Ring_sub(o, Ring_sub(o, o.add(a, b), o.add(x, y)), o.mul(o.add(p, q), z)),
+        c, c, o.mul(e, h),
+        ha, hb,
+        DerivOn_add_step(o, eq, lt, le, k, a, b, x, y, p, q, z),
+        StrictOrder_le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(c, c), o.mul(e, h), l))
+}
+
+theorem DerivOn_add_radius<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le),
+    d: A -> Sort, f, g, p, q: A -> A, e, a, b, t: A, ta: le(t, a), tb: le(t, b),
+    hf: DerivRadius(o, le, d, f, p, fieldHalf(o, eq, lt, le, k, e), a),
+    hg: DerivRadius(o, le, d, g, q, fieldHalf(o, eq, lt, le, k, e), b)):
+    DerivRadius(o, le, d, |x: A| o.add(f(x), g(x)), |x: A| o.add(p(x), q(x)), e, t) {
+    let ord: PseudoOrder<A>(eq, lt, le) = MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans);
+    |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, o.add(y, o.inv(x)), h), hh: le(h, t)|
+        DerivOn_add_bound(o, eq, lt, le, k, f(y), g(y), f(x), g(x), p(x), q(x), o.add(y, o.inv(x)), e, h,
+            hf(x, y, h, dx, dy, hxy, PseudoOrder_le_trans(eq, lt, le, ord, h, t, a, hh, ta)),
+            hg(x, y, h, dx, dy, hxy, PseudoOrder_le_trans(eq, lt, le, ord, h, t, b, hh, tb)))
+}
+
+// Allocate half of epsilon to each remainder and use a radius below
+// both moduli. This does not require a minimum operation on the field.
+theorem DerivOn_add<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g, p, q: A -> A,
+    hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q)):
+    DerivOn(o, lt, le, d, |x: A| o.add(f(x), g(x)), |x: A| o.add(p(x), q(x))) {
+    |e: A, pe: lt(o.zero, e)| {
+        let v = fieldHalf(o, eq, lt, le, k, e);
+        let pv = OrderedField_half_pos(o, eq, lt, le, k, e, pe);
+        let a = hf(v, pv);
+        let b = hg(v, pv);
+        let t = OrderedField_below_both(o, eq, lt, le, k, a.witness, b.witness, a.proof.left, b.proof.left);
+        MkExists(t.witness, MkAnd(t.proof.left, DerivOn_add_radius(o, eq, lt, le, k, d, f, g, p, q, e,
+            a.witness, b.witness, t.witness, t.proof.right.left, t.proof.right.right, a.proof.right, b.proof.right)))
+    }
+}
+
+theorem DerivOn_scale_step<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), c, a, b, p, z: A):
+    eq(o.mul(c, Ring_sub(o, Ring_sub(o, a, b), o.mul(p, z))),
+        Ring_sub(o, Ring_sub(o, o.mul(c, a), o.mul(c, b)), o.mul(o.mul(c, p), z))) {
+    let s = k.ring.sem.sr.semiring;
+    let x = Ring_sub(o, a, b);
+    let y = o.mul(p, z);
+    let v = o.mul(o.mul(c, p), z);
+    let w = Ring_sub(o, o.mul(c, a), o.mul(c, b));
+    s.eqv.join(o.mul(c, Ring_sub(o, x, y)), Ring_sub(o, o.mul(c, x), o.mul(c, y)), Ring_sub(o, w, v),
+        analysis_mul_sub(o, eq, lt, le, k, c, x, y),
+        s.sum.respect(o.mul(c, x), w, o.inv(o.mul(c, y)), o.inv(v), analysis_mul_sub(o, eq, lt, le, k, c, a, b),
+            OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.mul(c, y), v,
+                s.eqv.swap(v, o.mul(c, y), s.productAssoc(c, p, z)))))
+}
+
+theorem DerivOn_scale_bound<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), c, a, b, p, z, e, v, w, h: A, hc: AbsLe(o, le, c, w), hw: le(o.mul(w, v), e),
+    hh: le(o.zero, h), hf: AbsLe(o, le, Ring_sub(o, Ring_sub(o, a, b), o.mul(p, z)), o.mul(v, h))):
+    AbsLe(o, le, Ring_sub(o, Ring_sub(o, o.mul(c, a), o.mul(c, b)), o.mul(o.mul(c, p), z)), o.mul(e, h)) {
+    let s = k.ring.sem.sr.semiring;
+    let x = Ring_sub(o, Ring_sub(o, a, b), o.mul(p, z));
+    let l = o.mul(w, o.mul(v, h));
+    let r = o.mul(o.mul(w, v), h);
+    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.mul(c, x),
+        Ring_sub(o, Ring_sub(o, o.mul(c, a), o.mul(c, b)), o.mul(o.mul(c, p), z)), l, o.mul(e, h),
+        OrderedField_abs_le_mul(o, eq, lt, le, k, c, x, w, o.mul(v, h), hc, hf), DerivOn_scale_step(o, eq, lt, le, k, c, a, b, p, z),
+        StrictOrder_le_respects(eq, lt, le, k.ring.sem.located.add.strict, r, l, o.mul(e, h), o.mul(e, h), s.productAssoc(w, v, h), s.eqv.selfRel(o.mul(e, h)),
+            OrderedSemiring_mul_le_mono_r(o, eq, lt, le, k.ring.sem, o.mul(w, v), e, h, hw, hh)))
+}
+
+theorem DerivOn_scale_radius<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g: A -> A, c, e, v, w, t: A,
+    hc: AbsLe(o, le, c, w), hw: le(o.mul(w, v), e), hf: DerivRadius(o, le, d, f, g, v, t)):
+    DerivRadius(o, le, d, |x: A| o.mul(c, f(x)), |x: A| o.mul(c, g(x)), e, t) {
+    |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, o.add(y, o.inv(x)), h), hh: le(h, t)|
+        DerivOn_scale_bound(o, eq, lt, le, k, c, f(y), f(x), g(x), o.add(y, o.inv(x)), e, v, w, h, hc, hw,
+            LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.add(y, o.inv(x)), h, hxy), hf(x, y, h, dx, dy, hxy, hh))
+}
+
+theorem DerivOn_scale<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, c: A, f, g: A -> A, hf: DerivOn(o, lt, le, d, f, g)):
+    DerivOn(o, lt, le, d, |x: A| o.mul(c, f(x)), |x: A| o.mul(c, g(x))) {
+    let w = o.add(o.mul(c, c), o.one);
+    let hc = OrderedField_abs_le_sq_succ(o, eq, lt, le, k, c);
+    let hw = LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), c, w, hc);
+    |e: A, pe: lt(o.zero, e)| {
+        let a = OrderedField_shrink(o, eq, lt, le, k, w, e, hw, pe);
+        let b = hf(a.witness, a.proof.left);
+        MkExists(b.witness, MkAnd(b.proof.left, DerivOn_scale_radius(o, eq, lt, le, k, d, f, g, c, e, a.witness, w,
+            b.witness, hc, a.proof.right, b.proof.right)))
+    }
+}

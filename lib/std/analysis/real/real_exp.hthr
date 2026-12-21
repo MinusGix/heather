@@ -1,0 +1,91 @@
+import std::num::float::elementary;
+
+// When |x| <= 1 the exponential series already contracts after two
+// terms. This sharper starting index bounds the first-order remainder.
+fn exp_local_series(x: Rat, h: rLe(rabs(x), rone())) -> Series {
+    MkSeries(rone(), exp_ratio(x), 2, |k: Nat, p: 2 <= k| ratio_bound(x, 1, k, h, p))
+}
+
+theorem exp_local_term(x: Rat, h: rLe(rabs(x), rone()), n: Nat):
+    rSame(series_term(exp_series(x), n), series_term(exp_local_series(x, h), n)) {
+    match n {
+        Zero => same_refl(rone()),
+        Succ(i) with (ih) => mul_same_r(series_term(exp_series(x), i),
+            series_term(exp_local_series(x, h), i), exp_ratio(x, i), ih),
+    }
+}
+
+theorem exp_local_sum(x: Rat, h: rLe(rabs(x), rone()), n: Nat):
+    rSame(series_sum(exp_series(x), n), series_sum(exp_local_series(x, h), n)) {
+    let a = exp_series(x);
+    let b = exp_local_series(x, h);
+    match n {
+        Zero => same_refl(rzero()),
+        Succ(i) with (ih) => radd_respects(series_sum(a, i), series_sum(b, i),
+            series_term(a, i), series_term(b, i), ih, exp_local_term(x, h, i)),
+    }
+}
+
+theorem exp_first_term(x: Rat): rSame(rmul(rone(), exp_ratio(x, 0)), x) {
+    same_trans(rmul(rone(), exp_ratio(x, 0)), exp_ratio(x, 0), x, rone_mul(exp_ratio(x, 0)), rmul_one(x))
+}
+
+theorem exp_linear_sum(x: Rat, h: rLe(rabs(x), rone())):
+    rSame(series_sum(exp_local_series(x, h), 2), radd(rone(), x)) {
+    radd_respects(radd(rzero(), rone()), rone(), rmul(rone(), exp_ratio(x, 0)), x,
+        rzero_add(rone()), exp_first_term(x))
+}
+
+theorem exp_second_term(x: Rat, h: rLe(rabs(x), rone())):
+    rSame(series_term(exp_local_series(x, h), 2), rmul(rmul(x, x), inv_succ(1))) {
+    let a = rmul(rone(), exp_ratio(x, 0));
+    let b = exp_ratio(x, 1);
+    same_trans(rmul(a, b), rmul(x, b), rmul(rmul(x, x), inv_succ(1)),
+        mul_same_r(a, x, b, exp_first_term(x)),
+        same_sym(rmul(rmul(x, x), inv_succ(1)), rmul(x, b), rmul_assoc(x, x, inv_succ(1))))
+}
+
+theorem Series_exp_drop2_dominated(x: Rat, h: rLe(rabs(x), rone())):
+    rSame(series_err(exp_local_series(x, h), 2), rmul(x, x)) {
+    let a = series_term(exp_local_series(x, h), 2);
+    let b = rmul(x, x);
+    let c = rmul(b, inv_succ(1));
+    let p = rmul_nonneg(b, inv_succ(1), rsq_nonneg(x), rle_of_lt(rzero(), inv_succ(1), inv_succ_pos(1)));
+    let g = same_trans(rabs(a), rabs(c), c, abs_respects(a, c, exp_second_term(x, h)), rabs_of_nonneg(c, p));
+    same_trans(radd(rabs(a), rabs(a)), radd(c, c), b, radd_respects(rabs(a), c, rabs(a), c, g, g), twice_half(b))
+}
+
+theorem exp_partial_sub_lin(x: Rat, h: rLe(rabs(x), rone()), m: Nat, p: 2 <= m):
+    rLe(rabs(rsub(series_sum(exp_series(x), m), radd(rone(), x))), rmul(x, x)) {
+    let a = series_sum(exp_series(x), m);
+    let s = exp_local_series(x, h);
+    let b = series_sum(s, m);
+    let c = series_sum(s, 2);
+    let d = radd(rone(), x);
+    le_of_same_of_le(rabs(rsub(a, d)), rabs(rsub(b, c)), rmul(x, x),
+        abs_respects(rsub(a, d), rsub(b, c),
+            rsub_respects(a, b, d, c, exp_local_sum(x, h, m), same_sym(c, d, exp_linear_sum(x, h)))),
+        le_of_le_of_same(rabs(rsub(b, c)), series_err(s, 2), rmul(x, x),
+            series_sum_close(s, 2, m, le_refl(2), p), Series_exp_drop2_dominated(x, h)))
+}
+
+theorem exp_start_two(n, m: Nat): 2 <= m + (Succ(n) + Succ(n)) { by omega }
+
+struct ExpApprox(s: Series, a, b: Rat) {
+    bound: Pi(|k: Nat| rLe(rabs(rsub(series_real(s).at(k), a)), b)),
+}
+
+theorem exp_series_sub_lin(s: Series, a, b: Rat, p: Pi(|m: Nat| 2 <= m -> rLe(rabs(rsub(series_sum(s, m), a)), b)),
+    h: 2 <= s.start): ExpApprox(s, a, b) {
+    MkExpApprox(|k: Nat| p(series_index(s, k), le_trans(2, s.start, series_index(s, k), h, le_add_r(k + series_scale(s), s.start))))
+}
+
+theorem exp_start_two_bound(x: Rat): 2 <= exp_series(x).start {
+    exp_start_two(quot(ldiv(natAbs(x.num), den(x))), 0)
+}
+
+theorem CReal_exp_rat_sub_lin(x: Rat, h: rLe(rabs(x), rone())):
+    ExpApprox(exp_series(x), radd(rone(), x), rmul(x, x)) {
+    exp_series_sub_lin(exp_series(x), radd(rone(), x), rmul(x, x), |n: Nat, hn: 2 <= n| exp_partial_sub_lin(x, h, n, hn),
+        exp_start_two_bound(x))
+}
