@@ -1,26 +1,17 @@
-// A clause has a stable, one-based LRAT id. Only the two watched
-// literals have bucket entries. Pending units may become satisfied or
-// conflicting before they reach the head of the queue.
-import logic;
-import bool;
-import nat;
-import list;
-import option;
-import nat_map;
 import lrat;
 
-fn cd_flip(l: Nat) → Nat {
-    let x = lit_var(l);
-    if lit_negative(l) { x + x } else { x + x + 1 }
+// Buckets contain clause ids. Only the bucket of the newly falsified
+// literal is detached on assignment, then each live row is reattached.
+fn cd_flip(l: Nat) -> Nat {
+    let x := lit_var(l);
+    choose(lit_negative(l), x + x, Succ(x + x))
 }
-
-fn cd_false(l: Nat, a: NatMap<Bool>) → Bool {
-    match lit_under(l, a) { Some(False) => True, _ => False }
+fn cd_false(l: Nat, a: NatMap<Bool>) -> Bool {
+    match lit_under(l, a) { None => False, Some(b) => neg(b) }
 }
-
-record CDRow { lits: List<Nat>, left: Nat, right: Nat }
-record CDPending { id: Nat, unit: Option<Nat> }
-record CDWatch {
+struct CDRow { lits: List<Nat>, left: Nat, right: Nat }
+struct CDPending { id: Nat, unit: Option<Nat> }
+struct CDWatch {
     rows: NatMap<CDRow>,
     buckets: NatMap<List<Nat>>,
     pending: List<CDPending>,
@@ -28,91 +19,94 @@ record CDWatch {
     moves: Nat,
 }
 
-fn CDWatch::empty() → CDWatch { CDWatch(MEmpty, MEmpty, [], 0, 0) }
-fn CDWatch::bucket(self w: CDWatch, l: Nat) → List<Nat> { w.buckets.get(l).unwrap_or([]) }
-
-fn CDWatch::attach(self w: CDWatch, l, id: Nat) → CDWatch {
-    w with { buckets = w.buckets.set(l, Cons(id, w.bucket(l))) }
+fn empty_watch() -> CDWatch {
+    MkCDWatch(vacant<CDRow>, vacant<List<Nat>>, Nil, 0, 0)
 }
-
-fn CDWatch::queue(self w: CDWatch, id: Nat, unit: Option<Nat>) → CDWatch {
-    w with { pending = Cons(CDPending(id, unit), w.pending) }
+fn bucket(w: CDWatch, l: Nat) -> List<Nat> { unwrap(w.buckets(l), Nil) }
+fn attach(w: CDWatch, l, id: Nat) -> CDWatch {
+    let bs := put(w.buckets, l, Cons(id, bucket(w, l)));
+    MkCDWatch(w.rows, bs, w.pending, w.visits, w.moves)
 }
-
-// Singletons are forced at level zero. Retain even the empty clause
-// as a row so conflict analysis can cite its id.
-fn CDWatch::insert(self w: CDWatch, id: Nat, c: List<Nat>) → CDWatch {
+fn with_pending(w: CDWatch, q: List<CDPending>) -> CDWatch {
+    MkCDWatch(w.rows, w.buckets, q, w.visits, w.moves)
+}
+fn queue(w: CDWatch, id: Nat, u: Option<Nat>) -> CDWatch {
+    with_pending(w, Cons(MkCDPending(id, u), w.pending))
+}
+fn write_row(w: CDWatch, id: Nat, r: CDRow, moves: Nat) -> CDWatch {
+    MkCDWatch(put(w.rows, id, r), w.buckets, w.pending, w.visits, moves)
+}
+fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) -> CDWatch {
     match c {
-        Nil => (w with { rows = w.rows.set(id, CDRow(c, 0, 0)) }).queue(id, None),
-        Cons(x, Nil) => (w with { rows = w.rows.set(id, CDRow(c, x, x)) }).queue(id, Some(x)),
-        Cons(x, Cons(y, _)) => {
-            let t = w.attach(x, id).attach(y, id);
-            t with { rows = w.rows.set(id, CDRow(c, x, y)) }
+        Nil => queue(write_row(w, id, MkCDRow(Nil, 0, 0), w.moves), id, None),
+        Cons(x, t) => match t {
+            Nil => queue(write_row(w, id, MkCDRow(c, x, x), w.moves), id, Some(x)),
+            Cons(y, rest) => write_row(attach(attach(w, x, id), y, id), id, MkCDRow(c, x, y), w.moves),
         },
     }
 }
-
-fn CDRow::replacement(self r: CDRow, other: Nat, a: NatMap<Bool>) → Option<Nat> {
-    r.lits.find(λ l => !l.same(other) && !cd_false(l, a))
+fn replacement(r: CDRow, other: Nat, a: NatMap<Bool>) -> Option<Nat> {
+    find(r.lits, |l: Nat| both(neg(same(l, other)), neg(cd_false(l, a))))
 }
-
-// Drain the bucket before visiting it. A surviving watch is put back
-// once, a moving watch is installed only in its new bucket.
-fn CDWatch::visit(self w: CDWatch, a: NatMap<Bool>, dead, id: Nat) → CDWatch {
-    match w.rows.get(id) {
+fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) -> CDWatch {
+    match w.rows(id) {
         None => w,
         Some(r) => {
-            let other = if r.left.same(dead) { r.right } else { r.left };
-            match lit_under(other, a) {
-                Some(True) => w.attach(dead, id),
-                _ => match r.replacement(other, a) {
-                    None => w.attach(dead, id).queue(id, Some(other)),
-                    Some(l) => {
-                        let t = w.attach(l, id);
-                        t with { rows = w.rows.set(id, CDRow(r.lits, other, l)), moves = w.moves + 1 }
-                    },
+            let other := choose(same(r.left, dead), r.right, r.left);
+            match unwrap(lit_under(other, a), False) {
+                True => attach(w, dead, id),
+                False => match replacement(r, other, a) {
+                    None => queue(attach(w, dead, id), id, Some(other)),
+                    Some(l) => write_row(attach(w, l, id), id, MkCDRow(r.lits, other, l), Succ(w.moves)),
                 },
             }
         },
     }
 }
-
-fn cd_visit_all(ids: List<Nat>, w: CDWatch, a: NatMap<Bool>, dead: Nat) → CDWatch {
-    match ids {
+fn cd_visit_all(ids: List<Nat>, w: CDWatch, a: NatMap<Bool>, dead: Nat) -> CDWatch {
+    match ids generalizing (w) {
         Nil => w,
-        Cons(i, rest) => cd_visit_all(rest, w.visit(a, dead, i), a, dead),
+        Cons(i, t) with (ih) => ih(visit(w, a, dead, i)),
     }
 }
-
-fn CDWatch::wake(self w: CDWatch, a: NatMap<Bool>, assigned: Nat) → CDWatch {
-    let dead = cd_flip(assigned);
-    let ids = w.bucket(dead);
-    cd_visit_all(ids, w with { buckets = w.buckets.set(dead, []), visits = w.visits + ids.len() }, a, dead)
+fn wake(w: CDWatch, a: NatMap<Bool>, assigned: Nat) -> CDWatch {
+    let dead := cd_flip(assigned);
+    let ids := bucket(w, dead);
+    let detached := MkCDWatch(w.rows, put(w.buckets, dead, Nil<Nat>), w.pending,
+        w.visits + len(ids), w.moves);
+    cd_visit_all(ids, detached, a, dead)
 }
 
-inductive CDNotice { CDQuiet, CDPropagate(id: Nat, lit: Nat, rest: List<CDPending>), CDConflict(id: Nat) }
-
-fn cd_notice(q: List<CDPending>, a: NatMap<Bool>) → CDNotice {
+inductive CDNotice {
+    CDQuiet,
+    CDPropagate(id: Nat, lit: Nat, rest: List<CDPending>),
+    CDConflict(id: Nat),
+}
+fn cd_notice(q: List<CDPending>, a: NatMap<Bool>) -> CDNotice {
     match q {
         Nil => CDQuiet,
-        Cons(p, rest) => match p.unit {
+        Cons(p, t) with (ih) => match p.unit {
             None => CDConflict(p.id),
             Some(l) => match lit_under(l, a) {
-                None => CDPropagate(p.id, l, rest),
-                Some(False) => CDConflict(p.id),
-                Some(True) => cd_notice(rest, a),
+                None => CDPropagate(p.id, l, t),
+                Some(b) => choose(b, ih, CDConflict(p.id)),
             },
         },
     }
 }
-
-// Resolution uses sets of literals. Preserve the first occurrence and
-// hence the preferred watch order. Complementary literals are distinct.
-fn cd_unique(xs: List<Nat>, seen: NatMap<Bool>) → List<Nat> {
-    match xs {
-        Nil => [],
-        Cons(x, rest) => if seen.get(x).is_some() { cd_unique(rest, seen) } else {
-            Cons(x, cd_unique(rest, seen.set(x, True)))
+fn cd_unique(xs: List<Nat>, seen: NatMap<Bool>) -> List<Nat> {
+    match xs generalizing (seen) {
+        Nil => Nil,
+        Cons(x, t) with (ih) => match seen(x) {
+            Some(_) => ih(seen),
+            None => Cons(x, ih(put(seen, x, True))),
         },
     }
 }
+
+theorem notice_empty(a: NatMap<Bool>): cd_notice(Nil, a) == CDQuiet = Refl();
+theorem empty_conflict(w: CDWatch, id: Nat, a: NatMap<Bool>):
+    cd_notice(watch_insert(w, id, Nil).pending, a) == CDConflict(id) = Refl();
+theorem initial_unit(w: CDWatch, id, l: Nat):
+    cd_notice(watch_insert(w, id, [l]).pending, vacant<Bool>) ==
+        CDPropagate(id, l, w.pending) = Refl();

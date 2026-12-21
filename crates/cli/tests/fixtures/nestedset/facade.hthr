@@ -1,3 +1,0 @@
-import child;
-
-fn facade() -> Nat { child::child() }

@@ -164,24 +164,26 @@ fn qualified_headers_keep_prefixes_by_occurrence() {
 }
 
 #[test]
-fn original_num_declarations_round_trip() {
-    for (file, line, count, name) in [
-        ("sub_repr", 25, 5, "SubRepr::of_model_to_model"),
-        ("bounded", 45, 1, "ToNat::id_nat"),
-        ("bounded_int", 45, 1, "ToInt::id_int"),
-        ("nat", 13, 1, "Nat::add"),
-        ("int", 15, 3, "Int::cong"),
-        ("rat", 43, 1, "Rat::Same"),
-        ("creal_lipschitz", 54, 1, "CReal::bound_rat"),
-    ] {
-        let path = format!("{}/../../lib/std/num/{file}.hthr", env!("CARGO_MANIFEST_DIR"));
-        let source = std::fs::read_to_string(path).unwrap();
-        let decl = source.lines().skip(line - 1).take(count).collect::<Vec<_>>().join("\n");
-        parse_decl(&decl).unwrap_or_else(|e| panic!("{file}:{line}: {e:?}"));
-        let printed = canonical(&decl);
-        assert!(printed.contains(name), "{file}:{line}");
-        if decl.contains("(self ") { assert!(printed.contains("(self "), "{printed}"); }
+fn promoted_library_round_trips() {
+    use std::{fs, path::Path};
+
+    fn check(dir: &Path) -> usize {
+        let mut files = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files += check(&path);
+            } else if path.extension().is_some_and(|ext| ext == "hthr") {
+                eprintln!("{}", path.display());
+                canonical(&fs::read_to_string(&path).unwrap());
+                files += 1;
+            }
+        }
+        files
     }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    assert!(check(&root) >= 89);
 }
 
 #[test]

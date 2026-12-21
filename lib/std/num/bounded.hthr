@@ -1,460 +1,200 @@
-// Generic unsigned integer-subobject and index-carrier classes
-// (issues/bounded-nat-and-int-classes.md):
-//
-//   - `ToNat<A>`: lossless embedding into `Nat`, aligned with `Cast<A, Nat>` (`↑x`)
-//     and `SubRepr<A, Nat>(to_nat)`.
-//   - `SubNat<N> extends ToNat<N>`: downward-closed subobject of `Nat` with
-//     representability `Fits(n)`, `of_nat(n, ok: ∥Fits(n)∥)`, `to_nat_of_nat`,
-//     `to_nat_inj`, and `fits_zero`.
-//     - At `N = Nat`: `Fits := λ _ => True`, so `∥N.Fits(n)∥` discharges via `:= known`.
-//     - At `N = BitVec(w)`: `Fits := λ n => n.fits(w)` (`n < 2^w`), matching
-//       `bv_omega` and `cs_grind` definitionally with zero translation.
-//     - At `N = Fin(n + 1)`: `Fits := λ k => k < n + 1`, letting bounded-table
-//       logic run over exact finite index types as well as machine words.
-//   - `NatArith<N> extends SubNat<N>, DecEq<N>, Cmp<N>`: proof-guarded
-//     overflow-free `add_fit`, `sub_fit`, `mul_fit` with `to_nat` homomorphisms
-//     and `Cmp::le` (`<=`) agreeing with `Nat::Le`.
-//   - `Pow2Index<N> extends NatArith<N>`: power-of-two remainder (`rem_pow2`),
-//     scaling (`mul_pow2`), and division (`div_pow2`) — compiling to `& low_mask(k)`,
-//     `shift_left(k)`, and `shift_right(k)` on `BitVec(w)`, and `%`/`*`/`/` on `Nat`.
-//
-// Containers (`RingBuffer`, `SlotMap`, `SwissTable`, `SparseSet`, …) can
-// parameterize over `<N: NatArith>` or `<N: Pow2Index>` and instantiate at
-// `Nat` (unbounded model), `u32`/`u64` (native words), and `Fin(n + 1)`
-// without scattering bit-width assumptions across helper functions.
-
-import logic;
-import bool;
 import nat;
-import fin;
-import algebra;
-import morphism;
-import sub_repr;
-import bitvec;
-import bitvec_nat;
-import bitvec_shift_nat;
-import bitvec_bounds;
 
-// ---------------------------------------------------------------------------
-// 1. Value embedding into `Nat` (`ToNat`), `Cast<_, Nat>`, and `Cmp<Fin(n)>`
+struct ToNat<C> { to_nat: C -> Nat }
+fn id_nat(x: Nat) -> Nat { x }
+struct SubNat<C>(f: C -> Nat, F: Nat -> Sort) {
+    repr: SubRepr<C, Nat>(f, F),
+    origin: F(0),
+    mono: Pi(|a, b: Nat| a <= b -> F(b) -> F(a)),
+}
+fn as_sub_repr<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F)) -> SubRepr<C, Nat>(f, F) { d.repr }
+fn fits<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F), x: Nat) -> Sort { F(x) }
+fn from_nat<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F), x: Nat, ok: Squash(F(x))) -> C {
+    d.repr.of_model(x, ok)
+}
+fn zero<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F)) -> C {
+    from_nat(f, F, d, 0, MkSquash(d.origin))
+}
+theorem to_nat_zero<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F)): f(zero(f, F, d)) == 0 =
+    d.repr.section(0, MkSquash(d.origin));
+theorem of_nat_to_nat<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F), x: C, ok: Squash(F(f(x)))):
+    from_nat(f, F, d, f(x), ok) == x = of_model_to_model(f, F, d.repr, x, ok);
 
-class ToNat<A> {
-    to_nat: A → Nat,
+// Operations carry a proof of agreement with the model.
+struct NatArith<C>(f: C -> Nat, F: Nat -> Sort) {
+    base: SubNat<C>(f, F),
+    add_fit: Pi(|a, b: C| Squash(F(add(f(a), f(b)))) -> C),
+    add_law: Pi(|a, b: C| Pi(|h: Squash(F(add(f(a), f(b))))| f(add_fit(a, b, h)) == add(f(a), f(b)))),
+    sub_fit: Pi(|a, b: C| Squash(f(b) <= f(a)) -> C),
+    sub_law: Pi(|a, b: C| Pi(|h: Squash(f(b) <= f(a))| f(sub_fit(a, b, h)) == sub(f(a), f(b)))),
+    mul_fit: Pi(|a, b: C| Squash(F(mul(f(a), f(b)))) -> C),
+    mul_law: Pi(|a, b: C| Pi(|h: Squash(F(mul(f(a), f(b))))| f(mul_fit(a, b, h)) == mul(f(a), f(b)))),
+}
+theorem eq_iff_nat<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C):
+    Iff::<a == b, f(a) == f(b)> = eq_iff_model(f, F, d.base.repr, a, b);
+
+// Order on the carrier is pulled back along the injection.
+fn carrier_le<C>(f: C -> Nat, a, b: C) -> Sort { Le(f(a), f(b)) }
+theorem le_iff_nat_le<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C):
+    Iff::<carrier_le(f, a, b), Le(f(a), f(b))> =
+    MkIff(|h: carrier_le(f, a, b)| h, |h: Le(f(a), f(b))| h);
+fn lt_bit<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C) -> Bool { leb(Succ(f(a)), f(b)) }
+fn add_checked<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C,
+    h: Squash(F(add(f(a), f(b))))) -> C { d.add_fit(a, b, h) }
+fn sub_checked<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C,
+    h: Squash(f(b) <= f(a))) -> C { d.sub_fit(a, b, h) }
+fn mul_checked<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C,
+    h: Squash(F(mul(f(a), f(b))))) -> C { d.mul_fit(a, b, h) }
+
+fn all_nat(x: Nat) -> Sort { Unit }
+fn model_nat() -> SubNat<Nat>(id_nat, all_nat) {
+    MkSubNat(MkSubRepr(|x: Nat| Triv, |x: Nat, h: Squash(all_nat(x))| x,
+        |x: Nat, h: Squash(all_nat(x))| Refl(x), |a, b: Nat, e: a == b| e),
+        Triv, |a, b: Nat, h: a <= b, q: Unit| Triv)
+}
+fn arithmetic_nat() -> NatArith<Nat>(id_nat, all_nat) {
+    MkNatArith(model_nat(),
+        |a, b: Nat, h: Squash(Unit)| add(a, b),
+        |a, b: Nat, h: Squash(Unit)| Refl(add(a, b)),
+        |a, b: Nat, h: Squash(b <= a)| sub(a, b),
+        |a, b: Nat, h: Squash(b <= a)| Refl(sub(a, b)),
+        |a, b: Nat, h: Squash(Unit)| mul(a, b),
+        |a, b: Nat, h: Squash(Unit)| Refl(mul(a, b)))
 }
 
-fn ToNat::id_nat(x: Nat) → Nat { x }
+theorem fits_of_lt<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F),
+    a, b: Nat, h: a < b, q: F(b)): F(a) = d.mono(a, b, le_of_lt(a, b, h), q);
+theorem fits_squash_mono<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F),
+    a, b: Nat, h: a <= b, q: Squash(F(b))): Squash(F(a)) =
+    ElimSquash(|z: Squash(F(b))| F(a), |x: F(b)| MkSquash(d.mono(a, b, h, x)), q);
+theorem fits_squash_of_lt<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F),
+    a, b: Nat, h: a < b, q: Squash(F(b))): Squash(F(a)) =
+    fits_squash_mono(f, F, d, a, b, le_of_lt(a, b, h), q);
+theorem to_nat_add_checked<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    a, b: C, h: Squash(F(add(f(a), f(b))))):
+    f(add_checked(f, F, d, a, b, h)) == f(a) + f(b) = d.add_law(a, b, h);
 
-instance ToNat<Nat> {
-    to_nat := ToNat::id_nat,
+struct Pow2Index<C>(f: C -> Nat, F: Nat -> Sort) {
+    arith: NatArith<C>(f, F),
+    reduce: C -> Nat -> C,
+    reduce_law: Pi(|x: C| Pi(|k: Nat| f(reduce(x, k)) == mod(f(x), pow(2, k)))),
+    scale: Pi(|x: C| Pi(|k: Nat| Squash(F(mul(f(x), pow(2, k)))) -> C)),
+    scale_law: Pi(|x: C| Pi(|k: Nat| Pi(|h: Squash(F(mul(f(x), pow(2, k))))|
+        f(scale(x, k, h)) == mul(f(x), pow(2, k))))),
+    shift: C -> Nat -> C,
+    shift_law: Pi(|x: C| Pi(|k: Nat| f(shift(x, k)) == div(f(x), pow(2, k)))),
 }
-
-instance(w: Nat) ToNat<BitVec(w)> {
-    to_nat := BitVec::toNat,
+fn wrap_inc<C>(f: C -> Nat, F: Nat -> Sort, d: Pow2Index<C>(f, F), x: C,
+    m: Nat, one: Squash(F(1)), h: Squash(F(f(x) + 1))) -> C {
+    d.reduce(d.arith.base.repr.of_model(f(x) + 1, h), m)
 }
+theorem to_nat_wrap_inc<C>(f: C -> Nat, F: Nat -> Sort, d: Pow2Index<C>(f, F), x: C,
+    m: Nat, one: Squash(F(1)), h: Squash(F(f(x) + 1))):
+    f(wrap_inc(f, F, d, x, m, one, h)) == mod(f(x) + 1, pow(2, m)) =
+    trans(f(wrap_inc(f, F, d, x, m, one, h)),
+        mod(f(d.arith.base.repr.of_model(f(x) + 1, h)), pow(2, m)), mod(f(x) + 1, pow(2, m)),
+        d.reduce_law(d.arith.base.repr.of_model(f(x) + 1, h), m),
+        cong(|v: Nat| mod(v, pow(2, m)), f(d.arith.base.repr.of_model(f(x) + 1, h)), f(x) + 1,
+            d.arith.base.repr.section(f(x) + 1, h)));
+theorem lt_reflects<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C):
+    Reflects::<f(a) < f(b)>(lt_bit(f, F, d, a, b)) = leb_reflects(Succ(f(a)), f(b));
+theorem eq_bit_nat_reflects<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F), a, b: C):
+    Reflects::<f(a) == f(b)>(same(f(a), f(b))) = same_reflects(f(a), f(b));
 
-instance(n: Nat) ToNat<Fin(n)> {
-    to_nat := Fin::val,
+theorem step_fits<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    x, lim: C, h: Squash(f(x) < f(lim))): Squash(F(Succ(f(x)))) =
+    ElimSquash(|z: Squash(f(x) < f(lim))| F(Succ(f(x))),
+        |p: f(x) < f(lim)| MkSquash(d.base.mono(Succ(f(x)), f(lim), p, d.base.repr.self_fit(lim))), h);
+fn inc_below<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    x, lim, one: C, unit: f(one) == 1, h: Squash(f(x) < f(lim))) -> C {
+    d.base.repr.of_model(Succ(f(x)), step_fits(f, F, d, x, lim, h))
 }
+theorem succ_add_one(n: Nat): Succ(n) == n + 1 = by omega;
+theorem inc_below_to_nat<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    x, lim, one: C, unit: f(one) == 1, h: Squash(f(x) < f(lim))):
+    f(inc_below(f, F, d, x, lim, one, unit, h)) == f(x) + 1 =
+    trans(f(inc_below(f, F, d, x, lim, one, unit, h)), Succ(f(x)), f(x) + 1,
+        d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, h)), succ_add_one(f(x)));
 
-// Lossless `↑x : Nat` cast edges for fixed-width unsigned words and `Fin(n)`.
-instance(w: Nat) Cast<BitVec(w), Nat>(BitVec::toNat) { }
-instance(n: Nat) Cast<Fin(n), Nat>(Fin::val) { }
-
-// Ordered comparison for `Fin(n)`.
-instance(n: Nat) Cmp<Fin(n)> {
-    le := Fin::Le,
-    le_refl := λ x => Nat::le_refl(x.val()),
-    le_dec := Fin::le_dec,
-    le_bit := Fin::le_bit,
-    le_reflects := λ a b => Fin::le_reflects(n, a, b),
+fn when_below<C, P>(x: C, step: P -> C, c: Or::<P, P -> Empty>) -> C {
+    match c { Inl(p) => step(p), Inr(_) => x }
 }
-
-// `SubRepr<C, Nat>` instances — note `Fin(n)` holds for every `n` (including `0`).
-instance SubRepr<Nat, Nat>(ToNat::id_nat) {
-    Fits := λ _ => True,
-    fits_self := λ _ => trivial,
-    of_model := λ n _ => n,
-    to_model_of_model := λ _ _ => refl,
-    to_model_inj := λ _ _ h => h,
+theorem step_taken<C, P>(f: C -> Nat, x: C, step: P -> C,
+    result: Pi(|p: P| f(step(p)) == Succ(f(x))), c: Or::<P, P -> Empty>, h: P):
+    f(when_below(x, step, c)) == Succ(f(x)) {
+    match c {
+        Inl(p) => result(p),
+        Inr(bad) => ElimEmpty(|e: Empty| f(x) == Succ(f(x)), bad(h)),
+    }
 }
-
-instance(w: Nat) SubRepr<BitVec(w), Nat>(BitVec::toNat) {
-    Fits := λ n => n.fits(w),
-    fits_self := λ x => BitVec::toNat_lt_pow(w, x),
-    of_model := λ n _ => BitVec::ofNat(n, n := w),
-    to_model_of_model := λ n ok => BitVec::toNat_ofNat(w, n, Squash::recover(ok)),
-    to_model_inj := λ a b h => BitVec::toNat_inj(w, h),
+fn inc_if_lt<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    x, lim, one: C, unit: f(one) == 1) -> C {
+    when_below(x, |p: f(x) < f(lim)| inc_below(f, F, d, x, lim, one, unit, MkSquash(p)),
+        le_dec(Succ(f(x)), f(lim)))
 }
-
-instance(n: Nat) SubRepr<Fin(n), Nat>(Fin::val) {
-    Fits := λ k => k < n,
-    fits_self := λ i => Fin::to_nat_lt(n, i),
-    of_model := λ k ok => Fin::of_nat(n, k, Squash::recover(ok)),
-    to_model_of_model := λ k ok => Fin::to_nat_of_nat(n, k, Squash::recover(ok)),
-    to_model_inj := λ a b h => Fin::to_nat_inj(n, a, b, h),
-}
-
-// ---------------------------------------------------------------------------
-// 2. Downward-closed subobjects of `Nat` (`SubNat`)
-
-class SubNat<N> extends ToNat<N> {
-    Fits: Nat → Type,
-    fits_zero: Fits(0),
-    fits_self: (x: N) → Fits(x.to_nat()),
-    fits_mono: (a, b: Nat) → a <= b → Fits(b) → Fits(a),
-    of_nat: (n: Nat) → ∥Fits(n)∥ → N,
-    to_nat_of_nat: (n: Nat) → (ok: ∥Fits(n)∥) → of_nat(n, ok).to_nat() = n,
-    to_nat_inj: (a, b: N) → a.to_nat() = b.to_nat() → a = b,
-}
-
-// Every `SubNat<N>` directly yields a `SubRepr<N, Nat>` witness.
-fn SubNat::as_sub_repr<N: SubNat>() → SubRepr<N, Nat>(λ x => x.to_nat()) {
-    SubRepr(
-        Fits := N.Fits,
-        fits_self := N.fits_self,
-        of_model := N.of_nat,
-        to_model_of_model := N.to_nat_of_nat,
-        to_model_inj := N.to_nat_inj,
-    )
-}
-
-// Ergonomic type-parameterized helpers and constructors with `:= known`
-// defaults (automatically discharged at `N = Nat` where `Fits := True`, and
-// from arithmetic context bounds at `N = BitVec(w)` and `Fin(n + 1)`).
-fn SubNat::fits<N: SubNat>(n: Nat) → Type { N.Fits(n) }
-
-fn SubNat::from_nat<N: SubNat>(n: Nat, ok: ∥N.Fits(n)∥ := known) → N {
-    N.of_nat(n, ok)
-}
-
-fn SubNat::zero<N: SubNat>() → N {
-    N.of_nat(0, squash(N.fits_zero))
-}
-
-theorem SubNat::to_nat_zero<N: SubNat>(): (SubNat::zero<N>()).to_nat() = 0 {
-    N.to_nat_of_nat(0, squash(N.fits_zero))
-}
-
-theorem SubNat::of_nat_to_nat<N: SubNat>(x: N, ok: ∥N.Fits(x.to_nat())∥ := known):
-    N.of_nat(x.to_nat(), ok) = x {
-    N.to_nat_inj(N.of_nat(x.to_nat(), ok), x, N.to_nat_of_nat(x.to_nat(), ok))
-}
-
-theorem SubNat::fits_of_lt<N: SubNat>(a, b: Nat, lt: a < b, hb: N.Fits(b)): N.Fits(a) {
-    N.fits_mono(a, b, Nat::le_of_lt(a, b, lt), hb)
-}
-
-theorem SubNat::fits_squash_mono<N: SubNat>(a, b: Nat, le: a <= b, hb: ∥N.Fits(b)∥): ∥N.Fits(a)∥ {
-    squash_map(hb, λ h => N.fits_mono(a, b, le, h))
-}
-
-theorem SubNat::fits_squash_of_lt<N: SubNat>(a, b: Nat, lt: a < b, hb: ∥N.Fits(b)∥): ∥N.Fits(a)∥ {
-    squash_map(hb, λ h => N.fits_mono(a, b, Nat::le_of_lt(a, b, lt), h))
-}
-
-// ---------------------------------------------------------------------------
-// 3. Checked unsigned arithmetic (`NatArith`)
-
-class NatArith<N> extends SubNat<N>, DecEq<N>, Cmp<N> {
-    le_iff_nat: (a, b: N) → (a.le(b) ↔ a.to_nat() <= b.to_nat()),
-    add_fit: (a, b: N) → ∥Fits(a.to_nat() + b.to_nat())∥ → N,
-    to_nat_add_fit: (a, b: N) → (ok: ∥Fits(a.to_nat() + b.to_nat())∥) →
-        a.add_fit(b, ok).to_nat() = a.to_nat() + b.to_nat(),
-    sub_fit: (a, b: N) → ∥b.to_nat() <= a.to_nat()∥ → N,
-    to_nat_sub_fit: (a, b: N) → (ok: ∥b.to_nat() <= a.to_nat()∥) →
-        a.sub_fit(b, ok).to_nat() = a.to_nat() - b.to_nat(),
-    mul_fit: (a, b: N) → ∥Fits(a.to_nat() * b.to_nat())∥ → N,
-    to_nat_mul_fit: (a, b: N) → (ok: ∥Fits(a.to_nat() * b.to_nat())∥) →
-        a.mul_fit(b, ok).to_nat() = a.to_nat() * b.to_nat(),
-}
-
-// Derived comparison and equality helpers over any `NatArith`.
-fn NatArith::lt_bit<N: NatArith>(self a, b: N) → Bool {
-    !b.le_bit(a)
-}
-
-theorem NatArith::le_iff_nat_le<N: NatArith>(a, b: N): a <= b ↔ a.to_nat() <= b.to_nat() {
-    N.le_iff_nat(a, b)
-}
-
-theorem NatArith::eq_iff_nat<N: NatArith>(a, b: N): a = b ↔ a.to_nat() = b.to_nat() {
-    Iff(λ eq => cong(eq, f := λ (x: N) => x.to_nat()), λ eq => N.to_nat_inj(a, b, eq))
-}
-
-theorem NatArith::lt_reflects<N: NatArith>(a, b: N):
-    Reflects(a.to_nat() < b.to_nat(), a.lt_bit(b)) {
-    let rb = N.le_reflects(b, a);
-    And(
-        λ h => match bf: b.le_bit(a) {
-            True => absurd(h),
-            False => match a.to_nat().lt_or_ge(b.to_nat()) {
-                Inl(lt) => lt,
-                Inr(ge) => false_elim(rb.right(bf, N.le_iff_nat(b, a).mpr(ge))),
-            },
-        },
-        λ h lt => match bt: b.le_bit(a) {
-            False => absurd(h),
-            True => {
-                let ba: (b.to_nat() <= a.to_nat()) = N.le_iff_nat(b, a).mp(rb.left(bt));
-                Nat::lt_irrefl(a.to_nat(), Nat::le_trans(a.to_nat() + 1, b.to_nat(), a.to_nat(), lt, ba))
-            },
-        },
-    )
-}
-
-theorem NatArith::eq_bit_nat_reflects<N: NatArith>(a, b: N):
-    Reflects(a.to_nat() = b.to_nat(), a.eq_bit(b)) {
-    let re = N.eq_reflects(a, b);
-    And(
-        λ h => cong(re.left(h), f := λ (x: N) => x.to_nat()),
-        λ h eq => re.right(h, N.to_nat_inj(a, b, eq)),
-    )
-}
-
-// Ergonomic checked-arithmetic wrappers with `:= known` defaults (discharged
-// automatically at `N = Nat` and from arithmetic context bounds at `BitVec(w)` / `Fin(n + 1)`).
-fn NatArith::add_checked<N: NatArith>(self a, b: N, ok: ∥N.Fits(a.to_nat() + b.to_nat())∥ := known) → N {
-    a.add_fit(b, ok)
-}
-
-theorem NatArith::to_nat_add_checked<N: NatArith>(a, b: N, ok: ∥N.Fits(a.to_nat() + b.to_nat())∥ := known):
-    NatArith::add_checked(a, b, ok := ok).to_nat() = a.to_nat() + b.to_nat() {
-    N.to_nat_add_fit(a, b, ok)
-}
-
-fn NatArith::sub_checked<N: NatArith>(self a, b: N, ok: ∥b.to_nat() <= a.to_nat()∥ := known) → N {
-    a.sub_fit(b, ok)
-}
-
-fn NatArith::mul_checked<N: NatArith>(self a, b: N, ok: ∥N.Fits(a.to_nat() * b.to_nat())∥ := known) → N {
-    a.mul_fit(b, ok)
-}
-
-// Bounded-index loop-step helpers for generic `while i.to_nat() < n.to_nat()`
-// loops over any `NatArith<N>` (`Nat`, `BitVec(w)`, `Fin(n + 1)`).
-fn NatArith::inc_below<N: NatArith>(self x, lim, one: N, h1: one.to_nat() = 1, hlt: ∥x.to_nat() < lim.to_nat()∥) → N {
-    N.add_fit(x, one, squash_map(hlt, λ lt => N.fits_mono(x.to_nat() + one.to_nat(), lim.to_nat(), rewrite(h1, lt), N.fits_self(lim))))
-}
-
-theorem NatArith::inc_below_to_nat<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: ∥x.to_nat() < lim.to_nat()∥):
-    x.inc_below(lim, one, h1, hlt).to_nat() = x.to_nat() + 1
-{
-    let h = N.to_nat_add_fit(x, one, squash_map(hlt, λ lt => N.fits_mono(x.to_nat() + one.to_nat(), lim.to_nat(), rewrite(h1, lt), N.fits_self(lim))));
-    rewrite(sym(h1), h)
-}
-
-fn NatArith::inc_if_lt<N: NatArith>(self x, lim, one: N, h1: one.to_nat() = 1) → N {
-    match h: (x.to_nat() + 1).leb(lim.to_nat()) {
-        True => x.inc_below(lim, one, h1, squash(Nat::le_of_leb(x.to_nat() + 1, lim.to_nat(), h))),
-        False => x,
+theorem step_value<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    x, lim, one: C, unit: f(one) == 1, h: f(x) < f(lim)):
+    f(inc_if_lt(f, F, d, x, lim, one, unit)) == Succ(f(x)) =
+    step_taken(f, x, |p: f(x) < f(lim)| inc_below(f, F, d, x, lim, one, unit, MkSquash(p)),
+        |p: f(x) < f(lim)| d.base.repr.section(Succ(f(x)), step_fits(f, F, d, x, lim, MkSquash(p))),
+        le_dec(Succ(f(x)), f(lim)), h);
+theorem inc_if_lt_to_nat<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    x, lim, one: C, unit: f(one) == 1, h: f(x) < f(lim)):
+    f(inc_if_lt(f, F, d, x, lim, one, unit)) == f(x) + 1 =
+    trans(f(inc_if_lt(f, F, d, x, lim, one, unit)), Succ(f(x)), f(x) + 1,
+        step_value(f, F, d, x, lim, one, unit, h), succ_add_one(f(x)));
+theorem smaller(i, j, n: Nat, h: i < n, e: j == Succ(i)): sub(n, j) < sub(n, i) =
+    J(|v: Nat, q: Succ(i) == v| sub(n, v) < sub(n, i), sub_succ_lt(n, i, h), sym(j, Succ(i), e));
+theorem inc_if_lt_dec_or_done<C>(f: C -> Nat, F: Nat -> Sort, d: NatArith<C>(f, F),
+    i, n, one: C, unit: f(one) == 1):
+    Or::<sub(f(n), f(inc_if_lt(f, F, d, i, n, one, unit))) < sub(f(n), f(i)), f(n) <= f(i)> {
+    match lt_or_ge(f(i), f(n)) {
+        Inl(h) => Inl(smaller(f(i), f(inc_if_lt(f, F, d, i, n, one, unit)), f(n), h,
+            step_value(f, F, d, i, n, one, unit, h))),
+        Inr(h) => Inr(h),
     }
 }
 
-theorem NatArith::inc_if_lt_to_nat<N: NatArith>(x, lim, one: N, h1: one.to_nat() = 1, hlt: x.to_nat() < lim.to_nat()):
-    x.inc_if_lt(lim, one, h1).to_nat() = x.to_nat() + 1
-{
-    let hb: ((x.to_nat() + 1).leb(lim.to_nat()) = True) = Nat::leb_true(x.to_nat() + 1, lim.to_nat(), hlt);
-    let heq: (x.inc_if_lt(lim, one, h1) = x.inc_below(lim, one, h1, squash(hlt))) =
-        j(sym(hb), λ b eq =>
-            (match h: b {
-                True => x.inc_below(lim, one, h1, squash(Nat::le_of_leb(x.to_nat() + 1, lim.to_nat(), trans(hb, trans(eq, h))))),
-                False => x,
-            }) = x.inc_below(lim, one, h1, squash(hlt)),
-            refl);
-    trans(cong(heq, f := λ (z: N) => z.to_nat()), NatArith::inc_below_to_nat(x, lim, one, h1, squash(hlt)))
+// Fin and unsigned words share the same range implementation.
+fn below(n, x: Nat) -> Sort { x < n }
+fn Fin(n: Nat) -> Sort { Restricted<Nat>(below(n)) }
+fn Word(w: Nat) -> Sort { Fin(pow(2, w)) }
+fn finite_repr(n: Nat) -> SubRepr<Fin(n), Nat>(project(below(n)), below(n)) {
+    range_repr(below(n), |x: Nat| le_dec(Succ(x), n))
+}
+fn finite_nat(n: Nat, pos: 0 < n) -> SubNat<Fin(n)>(project(below(n)), below(n)) {
+    MkSubNat(finite_repr(n), pos,
+        |a, b: Nat, h: a <= b, p: b < n| le_trans(Succ(a), Succ(b), n, lift_le(a, b, h), p))
 }
 
-theorem NatArith::inc_if_lt_dec_or_done<N: NatArith>(i, n, one: N, h1: one.to_nat() = 1):
-    n.to_nat() - i.inc_if_lt(n, one, h1).to_nat() < n.to_nat() - i.to_nat() ∨ n.to_nat() <= i.to_nat()
-{
-    match i.to_nat().lt_or_ge(n.to_nat()) {
-        Inl(hlt) => {
-            have hstep: (i.inc_if_lt(n, one, h1).to_nat() = i.to_nat() + 1) = NatArith::inc_if_lt_to_nat(i, n, one, h1, hlt);
-            Inl(omega)
-        },
-        Inr(hge) => Inr(hge),
-    }
+// Downward closure suffices for subtraction, even with no extra fit premise.
+theorem difference_fits<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F), a, b: C):
+    Squash(F(sub(f(a), f(b)))) =
+    MkSquash(d.mono(sub(f(a), f(b)), f(a), sub_le(f(a), f(b)), d.repr.self_fit(a)));
+fn checked_nat<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F)) -> NatArith<C>(f, F) {
+    MkNatArith(d,
+        |a, b: C, h: Squash(F(add(f(a), f(b))))| d.repr.of_model(add(f(a), f(b)), h),
+        |a, b: C, h: Squash(F(add(f(a), f(b))))| d.repr.section(add(f(a), f(b)), h),
+        |a, b: C, h: Squash(f(b) <= f(a))| d.repr.of_model(sub(f(a), f(b)), difference_fits(f, F, d, a, b)),
+        |a, b: C, h: Squash(f(b) <= f(a))| d.repr.section(sub(f(a), f(b)), difference_fits(f, F, d, a, b)),
+        |a, b: C, h: Squash(F(mul(f(a), f(b))))| d.repr.of_model(mul(f(a), f(b)), h),
+        |a, b: C, h: Squash(F(mul(f(a), f(b))))| d.repr.section(mul(f(a), f(b)), h))
 }
-
-// ---------------------------------------------------------------------------
-// 4. Power-of-two bit-indexing (`Pow2Index`)
-
-class Pow2Index<N> extends NatArith<N> {
-    rem_pow2: N → Nat → N,
-    to_nat_rem_pow2: (x: N) → (k: Nat) → x.rem_pow2(k).to_nat() = x.to_nat().mod(Nat::pow(2, k)),
-    mul_pow2: (x: N) → (k: Nat) → ∥Fits(x.to_nat() * Nat::pow(2, k))∥ → N,
-    to_nat_mul_pow2: (x: N) → (k: Nat) → (ok: ∥Fits(x.to_nat() * Nat::pow(2, k))∥) →
-        x.mul_pow2(k, ok).to_nat() = x.to_nat() * Nat::pow(2, k),
-    div_pow2: N → Nat → N,
-    to_nat_div_pow2: (x: N) → (k: Nat) → x.div_pow2(k).to_nat() = x.to_nat().div(Nat::pow(2, k)),
+theorem reduce_fits<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F), x: C, k: Nat):
+    Squash(F(mod(f(x), pow(2, k)))) =
+    MkSquash(d.mono(mod(f(x), pow(2, k)), f(x), mod_le(f(x), pow(2, k)), d.repr.self_fit(x)));
+theorem shift_fits<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F), x: C, k: Nat):
+    Squash(F(div(f(x), pow(2, k)))) =
+    MkSquash(d.mono(div(f(x), pow(2, k)), f(x), div_le(f(x), pow(2, k)), d.repr.self_fit(x)));
+fn index_ops<C>(f: C -> Nat, F: Nat -> Sort, d: SubNat<C>(f, F)) -> Pow2Index<C>(f, F) {
+    MkPow2Index(checked_nat(f, F, d),
+        |x: C, k: Nat| d.repr.of_model(mod(f(x), pow(2, k)), reduce_fits(f, F, d, x, k)),
+        |x: C, k: Nat| d.repr.section(mod(f(x), pow(2, k)), reduce_fits(f, F, d, x, k)),
+        |x: C, k: Nat, h: Squash(F(mul(f(x), pow(2, k))))| d.repr.of_model(mul(f(x), pow(2, k)), h),
+        |x: C, k: Nat, h: Squash(F(mul(f(x), pow(2, k))))| d.repr.section(mul(f(x), pow(2, k)), h),
+        |x: C, k: Nat| d.repr.of_model(div(f(x), pow(2, k)), shift_fits(f, F, d, x, k)),
+        |x: C, k: Nat| d.repr.section(div(f(x), pow(2, k)), shift_fits(f, F, d, x, k)))
 }
-
-// Derived helper: increment modulo `2^m` (wrapping ring/probe cursor).
-// Requires only `Fits(x + 1)` — e.g. from a single table invariant `Fits(2^m)`.
-fn Pow2Index::wrap_inc<N: Pow2Index>(self x: N, m: Nat,
-    one_fits: ∥N.Fits(1)∥ := known,
-    sum_fits: ∥N.Fits(x.to_nat() + 1)∥ := known) → N {
-    let one: N = N.of_nat(1, one_fits);
-    let one_eq: (one.to_nat() = 1) = N.to_nat_of_nat(1, one_fits);
-    let ok_add: ∥N.Fits(x.to_nat() + one.to_nat())∥ =
-        j(sym(one_eq), λ z _ => ∥N.Fits(x.to_nat() + z)∥, sum_fits);
-    x.add_fit(one, ok_add).rem_pow2(m)
-}
-
-theorem Pow2Index::to_nat_wrap_inc<N: Pow2Index>(x: N, m: Nat,
-    one_fits: ∥N.Fits(1)∥, sum_fits: ∥N.Fits(x.to_nat() + 1)∥):
-    x.wrap_inc(m, one_fits := one_fits, sum_fits := sum_fits).to_nat() = (x.to_nat() + 1).mod(Nat::pow(2, m)) {
-    let one: N = N.of_nat(1, one_fits);
-    let one_eq: (one.to_nat() = 1) = N.to_nat_of_nat(1, one_fits);
-    let ok_add: ∥N.Fits(x.to_nat() + one.to_nat())∥ =
-        j(sym(one_eq), λ z _ => ∥N.Fits(x.to_nat() + z)∥, sum_fits);
-    let step1 = N.to_nat_rem_pow2(x.add_fit(one, ok_add), m);
-    let step2 = trans(N.to_nat_add_fit(x, one, ok_add), cong(one_eq, f := λ (z: Nat) => x.to_nat() + z));
-    trans(step1, cong(step2, f := λ (z: Nat) => z.mod(Nat::pow(2, m))))
-}
-
-// ---------------------------------------------------------------------------
-// 5. Instances at `Nat` (unbounded specification model — every `Fits` is `True`)
-
-instance SubNat<Nat> {
-    Fits := λ _ => True,
-    fits_zero := trivial,
-    fits_self := λ _ => trivial,
-    fits_mono := λ _ _ _ _ => trivial,
-    of_nat := λ n _ => n,
-    to_nat_of_nat := λ _ _ => refl,
-    to_nat_inj := λ _ _ h => h,
-}
-
-instance NatArith<Nat> {
-    le_iff_nat := λ _ _ => Iff(λ h => h, λ h => h),
-    add_fit := λ a b _ => a + b,
-    to_nat_add_fit := λ _ _ _ => refl,
-    sub_fit := λ a b _ => a - b,
-    to_nat_sub_fit := λ _ _ _ => refl,
-    mul_fit := λ a b _ => a * b,
-    to_nat_mul_fit := λ _ _ _ => refl,
-}
-
-instance Pow2Index<Nat> {
-    rem_pow2 := λ x k => x.mod(Nat::pow(2, k)),
-    to_nat_rem_pow2 := λ _ _ => refl,
-    mul_pow2 := λ x k _ => x * Nat::pow(2, k),
-    to_nat_mul_pow2 := λ _ _ _ => refl,
-    div_pow2 := λ x k => x.div(Nat::pow(2, k)),
-    to_nat_div_pow2 := λ _ _ => refl,
-}
-
-// ---------------------------------------------------------------------------
-// 6. Instances at `BitVec(w)` (fixed-width unsigned machine words `u8`..`u128`)
-
-instance(w: Nat) SubNat<BitVec(w)> {
-    to_nat := BitVec::toNat,
-    Fits := λ n => n.fits(w),
-    fits_zero := Nat::pow_two_pos(w),
-    fits_self := λ x => BitVec::toNat_lt_pow(w, x),
-    fits_mono := λ a b le hb => Nat::le_trans(a + 1, b + 1, BitVec::modulus(w), le, hb),
-    of_nat := λ n _ => BitVec::ofNat(n, n := w),
-    to_nat_of_nat := λ n ok => BitVec::toNat_ofNat(w, n, Squash::recover(ok)),
-    to_nat_inj := λ a b h => BitVec::toNat_inj(w, h),
-}
-
-instance(w: Nat) NatArith<BitVec(w)> {
-    to_nat := BitVec::toNat,
-    Fits := λ n => n.fits(w),
-    fits_zero := Nat::pow_two_pos(w),
-    fits_self := λ x => BitVec::toNat_lt_pow(w, x),
-    fits_mono := λ a b le hb => Nat::le_trans(a + 1, b + 1, BitVec::modulus(w), le, hb),
-    of_nat := λ n _ => BitVec::ofNat(n, n := w),
-    to_nat_of_nat := λ n ok => BitVec::toNat_ofNat(w, n, Squash::recover(ok)),
-    to_nat_inj := λ a b h => BitVec::toNat_inj(w, h),
-    eq_dec := BitVec::eq_dec,
-    eq_bit := BitVec::eq_bit,
-    eq_reflects := λ a b => And(λ e => BitVec::eq_of_eq_bit(w, a, b, e), λ e => BitVec::ne_of_eq_bit(w, a, b, e)),
-    le := BitVec::unsigned_le,
-    le_refl := λ x => Nat::le_refl(x.toNat()),
-    le_dec := BitVec::unsigned_le_dec,
-    le_bit := BitVec::unsigned_le_bit,
-    le_reflects := BitVec::reflects_le(w),
-    le_iff_nat := λ _ _ => Iff(λ h => h, λ h => h),
-    add_fit := λ a b _ => a.add(b),
-    to_nat_add_fit := λ a b ok => BitVec::toNat_add_of_lt(w, a, b, Squash::recover(ok)),
-    sub_fit := λ a b _ => a.sub(b),
-    to_nat_sub_fit := λ a b ok => toNat_sub(w, a, b, Squash::recover(ok)),
-    mul_fit := λ a b _ => a.mul(b),
-    to_nat_mul_fit := λ a b ok => BitVec::toNat_mul_of_lt(w, a, b, Squash::recover(ok)),
-}
-
-instance(w: Nat) Pow2Index<BitVec(w)> {
-    to_nat := BitVec::toNat,
-    Fits := λ n => n.fits(w),
-    fits_zero := Nat::pow_two_pos(w),
-    fits_self := λ x => BitVec::toNat_lt_pow(w, x),
-    fits_mono := λ a b le hb => Nat::le_trans(a + 1, b + 1, BitVec::modulus(w), le, hb),
-    of_nat := λ n _ => BitVec::ofNat(n, n := w),
-    to_nat_of_nat := λ n ok => BitVec::toNat_ofNat(w, n, Squash::recover(ok)),
-    to_nat_inj := λ a b h => BitVec::toNat_inj(w, h),
-    eq_dec := BitVec::eq_dec,
-    eq_bit := BitVec::eq_bit,
-    eq_reflects := λ a b => And(λ e => BitVec::eq_of_eq_bit(w, a, b, e), λ e => BitVec::ne_of_eq_bit(w, a, b, e)),
-    le := BitVec::unsigned_le,
-    le_refl := λ x => Nat::le_refl(x.toNat()),
-    le_dec := BitVec::unsigned_le_dec,
-    le_bit := BitVec::unsigned_le_bit,
-    le_reflects := BitVec::reflects_le(w),
-    le_iff_nat := λ _ _ => Iff(λ h => h, λ h => h),
-    add_fit := λ a b _ => a.add(b),
-    to_nat_add_fit := λ a b ok => BitVec::toNat_add_of_lt(w, a, b, Squash::recover(ok)),
-    sub_fit := λ a b _ => a.sub(b),
-    to_nat_sub_fit := λ a b ok => toNat_sub(w, a, b, Squash::recover(ok)),
-    mul_fit := λ a b _ => a.mul(b),
-    to_nat_mul_fit := λ a b ok => BitVec::toNat_mul_of_lt(w, a, b, Squash::recover(ok)),
-    rem_pow2 := λ x k => x.band(BitVec::low_mask(k)),
-    to_nat_rem_pow2 := λ x k => BitVec::toNat_band_low_mask(w, k, x),
-    mul_pow2 := λ x k _ => x.shift_left(k),
-    to_nat_mul_pow2 := λ x k ok => BitVec::toNat_shift_left(w, x, k, Squash::recover(ok)),
-    div_pow2 := λ x k => x.shift_right(k),
-    to_nat_div_pow2 := λ x k => BitVec::toNat_shift_right(w, x, k),
-}
-
-// ---------------------------------------------------------------------------
-// 7. Instances at `Fin(n + 1)` (exact bounded index types `{0, ..., n}`)
-
-instance(n: Nat) SubNat<Fin(n + 1)> {
-    to_nat := Fin::val,
-    Fits := λ k => k < n + 1,
-    fits_zero := trivial,
-    fits_self := λ i => Fin::to_nat_lt(n + 1, i),
-    fits_mono := λ a b le hb => Nat::le_trans(a + 1, b + 1, n + 1, le, hb),
-    of_nat := λ k ok => Fin::of_nat(n + 1, k, Squash::recover(ok)),
-    to_nat_of_nat := λ k ok => Fin::to_nat_of_nat(n + 1, k, Squash::recover(ok)),
-    to_nat_inj := λ a b h => Fin::to_nat_inj(n + 1, a, b, h),
-}
-
-instance(n: Nat) NatArith<Fin(n + 1)> {
-    to_nat := Fin::val,
-    Fits := λ k => k < n + 1,
-    fits_zero := trivial,
-    fits_self := λ i => Fin::to_nat_lt(n + 1, i),
-    fits_mono := λ a b le hb => Nat::le_trans(a + 1, b + 1, n + 1, le, hb),
-    of_nat := λ k ok => Fin::of_nat(n + 1, k, Squash::recover(ok)),
-    to_nat_of_nat := λ k ok => Fin::to_nat_of_nat(n + 1, k, Squash::recover(ok)),
-    to_nat_inj := λ a b h => Fin::to_nat_inj(n + 1, a, b, h),
-    eq_dec := Fin::eq_dec(n + 1),
-    eq_bit := Fin::eq_bit(n + 1),
-    eq_reflects := Fin::eq_bit_reflects(n + 1),
-    le := Fin::Le,
-    le_refl := λ x => Nat::le_refl(x.val()),
-    le_dec := Fin::le_dec,
-    le_bit := Fin::le_bit,
-    le_reflects := λ a b => Fin::le_reflects(n + 1, a, b),
-    le_iff_nat := λ _ _ => Iff(λ h => h, λ h => h),
-    add_fit := λ a b ok => Fin::of_nat(n + 1, a.val() + b.val(), Squash::recover(ok)),
-    to_nat_add_fit := λ a b ok => Fin::to_nat_of_nat(n + 1, a.val() + b.val(), Squash::recover(ok)),
-    sub_fit := λ a b _ => Fin::of_nat(n + 1, a.val() - b.val(),
-        Nat::le_trans(a.val() - b.val() + 1, a.val() + 1, n + 1, a.val().sub_le(b.val()), Fin::to_nat_lt(n + 1, a))),
-    to_nat_sub_fit := λ a b _ => Fin::to_nat_of_nat(n + 1, a.val() - b.val(),
-        Nat::le_trans(a.val() - b.val() + 1, a.val() + 1, n + 1, a.val().sub_le(b.val()), Fin::to_nat_lt(n + 1, a))),
-    mul_fit := λ a b ok => Fin::of_nat(n + 1, a.val() * b.val(), Squash::recover(ok)),
-    to_nat_mul_fit := λ a b ok => Fin::to_nat_of_nat(n + 1, a.val() * b.val(), Squash::recover(ok)),
+fn word_ops(w: Nat) -> Pow2Index<Word(w)>(project(below(pow(2, w))), below(pow(2, w))) {
+    index_ops(project(below(pow(2, w))), below(pow(2, w)), finite_nat(pow(2, w), pow_two_pos(w)))
 }

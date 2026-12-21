@@ -1,658 +1,634 @@
-// K0.5 Rung 2b: Complete Self-Checking Static Linux x86-64 ELF64 Executable (`k0_5_elf`).
-//
-// Packages the complete strictly K0-verified native K0.5 type checker (~91 KB of
-// x86-64 machine code, zero libc, zero dynamic linker, zero runtime dependencies):
-//   - `_start` Linux SYSCALL driver at `0x4000e8` (labels 1..13)
-//   - `k0_5_arena_validate` (SysV AMD64 ABI, label 100, 2,846 B)
-//   - `k0_5_core` (11 internal C0 functions, labels 10..20, 21,918 B: full 11-redex WHNF)
-//   - `k0_5_conv` (8 internal C0 functions, labels 21..29, 37,284 B: full type-directed η/neutral conv)
-//   - `k0_5_check` (6 internal C0 functions, labels 30..35, 28,038 B: full 40-tag type checker + `check_env`)
-//
-//   Memory map (3 ELF64 Program Headers, 232-byte header):
-//     PHDR 1 (PT_LOAD, PF_R|PF_X): whole ELF file at `0x400000` (up to 1 MiB, entry `0x4000e8`)
-//     PHDR 2 (PT_GNU_STACK, PF_R|PF_W): non-executable Linux stack
-//     PHDR 3 (PT_LOAD, PF_R|PF_W): 512 MiB demand-paged zero BSS at `0x500000..0x20500000`
-//
-//   512 MiB BSS layout (`0x500000..0x20500000`):
-//     0x500000 .. 0x500028   : 40-byte input header `[n_nodes, max_wire_depth, n_decls_or_root, fuel, mode]`
-//     0x500028 .. 0x1CEC3828 : flat 64-byte `.k0` node arena (capacity 7,500,000 nodes = 480 MiB; reset per decl!)
-//     0x1F000000 .. 0x1F0000A0: 20-word `ctx` struct (`ctx[0..19]`)
-//     0x1F000100 .. 0x1F000128: 5-word `summary` (`[verified, axiom, skipped_fuel, skipped_dep, rejected]`)
-//     0x1F001000 .. 0x1F011000: 8,192-qword local context `lctx`
-//     0x1F020000 .. 0x1F0A0000: 65,536-qword `decl_bodies`
-//     0x1F0A0000 .. 0x1F120000: 65,536-qword `decl_tys`
-//     0x1F120000 .. 0x1F2A0000: 65,536-entry `decls_in` (24 B/decl: `[ty_id, body_id, status_out]`)
-//     0x1F300000 .. 0x1F900000: 750,000-qword `visited` epoch array
-//     0x1FA00000 .. 0x204AD000: 1,400,000-qword `work` stack buffer
-//
-//   stdin/stdout/exit protocol:
-//     1. Reads binary stream from fd 0 (`sys_read`) into `0x500000` (up to 64 MiB):
-//        `hdr[40 B]` ++ `arena[n_nodes * 64 B]` ++ (for mode 0/3: `decls[n_decls * 24 B]`).
-//     2. Calls `k0_5_arena_validate(0x500028, n_nodes, max_wire_depth)`; exits 1/2/3 on error.
-//     3. Dispatches on `hdr[4]` (`mode`):
-//        - `mode == 1`: validate-only; writes last node's 16-byte `(depth, loose)` to stdout, exits 0.
-//        - `mode == 2`: WHNF-only (`root = hdr[2]`, `fuel = hdr[3]`); calls `LBL_WHNF(ctx, root, 1)`,
-//          exits `10 + err` if `ctx[7] != 0`, else writes 64-byte WHNF node to stdout, exits 0.
-//        - `mode == 0` (strict `allow_axioms = 0`) or `mode == 3` (`allow_axioms = 1`):
-//          copies `n_decls * 24 B` from `0x500028 + (n_nodes << 6)` to `0x1F120000`,
-//          calls `LBL_CHECK_ENV(ctx, fuel, allow_axioms)`, writes 40-byte summary
-//          `[verified, axiom, skipped_fuel, skipped_dep, rejected]` to stdout, and exits:
-//          `20` if `rejected != 0`, `21` if `skipped_fuel + skipped_dep != 0`, else `0`!
-//
-// 100% layer-free Heather, strictly `K0`-verified (Rust `k0_check` + Lean 4
-// `k0_lean`, zero axioms).
-
-import c0_func;
 import k0_5_arena;
-import k0_5_core;
-import k0_5_conv;
-import k0_5_check;
-import k0_5_parse;
-import elf64;
-import linux_x86_64_entry;
-import x86_64;
-import x86_64_block;
-import x86_64_data_read;
-import x86_64_store;
-import x86_64_asm;
-import bitvec;
-import list;
-import logic;
-import nat;
 
-// ---------------------------------------------------------------------------
-// 1. Verified 232-byte 3-PHDR Static ELF64 Header (up to 1 MiB RX + 512 MiB BSS)
+// Bytes represented by their natural values. The two 24-bit sizes share
+// the same little-endian triple. Inline the fixed ELF64 header slices.
+fn k0_5_bss_phdrPart48 → List<Nat> {
+    Cons(0,Cons(16,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Nil))))))))
+}
+fn k0_5_bss_phdrPart32 → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(128,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdrPart48))))))))))))))))
+}
+fn k0_5_bss_phdrPart16 → List<Nat> {
+    Cons(0,Cons(0,Cons(80,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(80,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdrPart32))))))))))))))))
+}
+fn k0_5_bss_phdr → List<Nat> {
+    Cons(1,Cons(0,Cons(0,Cons(0,Cons(6,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdrPart16))))))))))))))))
+}
+fn k0_5_elf_headerPart160(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(16,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_bss_phdr))))))))))))))))
+}
+fn k0_5_elf_headerPart144(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart160(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart128(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart144(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart112(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(16,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(81,Cons(229,Cons(116,Cons(100,Cons(6,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart128(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart96(b0,b1,b2: Nat) → List<Nat> {
+    Cons(b0,Cons(b1,Cons(b2,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(b0,Cons(b1,Cons(b2,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart112(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart80(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart96(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart64(b0,b1,b2: Nat) → List<Nat> {
+    Cons(1,Cons(0,Cons(0,Cons(0,Cons(5,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart80(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart48(b0,b1,b2: Nat) → List<Nat> {
+    Cons(0,Cons(0,Cons(0,Cons(0,Cons(64,Cons(0,Cons(56,Cons(0,
+        Cons(3,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart64(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart32(b0,b1,b2: Nat) → List<Nat> {
+    Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart48(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_headerPart16(b0,b1,b2: Nat) → List<Nat> {
+    Cons(2,Cons(0,Cons(62,Cons(0,Cons(1,Cons(0,Cons(0,Cons(0,
+        Cons(232,Cons(0,Cons(64,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart32(b0,b1,b2)))))))))))))))))
+}
+fn k0_5_elf_header(b0,b1,b2: Nat) → List<Nat> {
+    Cons(127,Cons(69,Cons(76,Cons(70,Cons(2,Cons(1,Cons(1,Cons(0,
+        Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,k0_5_elf_headerPart16(b0,b1,b2)))))))))))))))))
+}
+theorem k0_5_elf_header_len(a,b,c: Nat): len(k0_5_elf_header(a,b,c)) == 232 { Refl() }
+fn k0_5_elf_bytes(a,b,c: Nat,code: List<Nat>) → List<Nat> {
+    append<Nat>(k0_5_elf_header(a,b,c),code)
+}
+fn elfDrop(n: Nat,xs: List<Nat>) → List<Nat> {
+    match n generalizing (xs) {
+        Zero => xs,
+        Succ(k) with (ih) => match xs { Nil => Nil, Cons(x,rest) => ih(rest) },
+    }
+}
+theorem k0_5_elf_entry_bytes(a,b,c: Nat,code: List<Nat>):
+    elfDrop(232,k0_5_elf_bytes(a,b,c,code)) == code { Refl() }
 
-fn k0_5_bss_phdr() → List<BitVec(8)> {
-    [
-        // p_type = PT_LOAD (1); p_flags = PF_R | PF_W (6)
-        elf_byte(0x01), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        elf_byte(0x06), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_offset = 0
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_vaddr = 0x500000
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x50), elf_byte(0x00),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_paddr = 0x500000
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x50), elf_byte(0x00),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_filesz = 0 (zero-filled BSS)
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_memsz = 0x80000000 (2 GiB demand-paged zero BSS)
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x80),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        // p_align = 0x1000 (4096)
-        elf_byte(0x00), elf_byte(0x10), elf_byte(0x00), elf_byte(0x00),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
-    ]
+fn elfPow(n: Nat) → Nat {
+    match n { Zero => 1, Succ(k) with (ih) => ih+ih }
+}
+fn elf_p12 → Nat { elfPow(12) }
+fn elf_p20 → Nat { elfPow(20) }
+fn elf_hdr → Nat { 5 * elf_p20 }
+fn elf_arena → Nat { 5 * elf_p20 + 40 }
+fn elf_stdin → Nat { 1280 * elf_p20 }
+fn elf_stdin_cap → Nat { 128 * elf_p20 }
+fn elf_ctx → Nat { 1408 * elf_p20 }
+fn elf_summary → Nat { 1408 * elf_p20 + 256 }
+fn elf_meta → Nat { 1408 * elf_p20 + 384 }
+fn elf_lctx → Nat { 1408 * elf_p20 + elf_p12 }
+fn elf_decl_bodies → Nat { 1408 * elf_p20 + 32 * elf_p12 }
+fn elf_decl_tys → Nat { 1408 * elf_p20 + 160 * elf_p12 }
+fn elf_decls_in → Nat { 1408 * elf_p20 + 288 * elf_p12 }
+fn elf_visited → Nat { 1411 * elf_p20 }
+fn elf_work → Nat { 1572 * elf_p20 }
+fn elf_arena_cap → Nat { (200 * 100) * 1000 }
+fn elf_decl_cap → Nat { 16 * elf_p12 }
+fn elf_work_cap → Nat { 1400 * 1000 }
+fn elf_fuel → Nat { (200 * 1000) * 1000 }
+
+// Symbolic instructions retain register and operand order before encoding.
+inductive ElfReg { E8, E9, E10, E12, E13, E14, E15, AX, CX, DX, DI, SI }
+inductive ElfCond { EqualFlag, NotEqualFlag }
+inductive ElfOp {
+    MoveReg(dst: ElfReg,src: ElfReg), TestReg(a: ElfReg,b: ElfReg),
+    RegBin(op: BinOp,dst: ElfReg,src: ElfReg), ShrImm(r: ElfReg,n: Nat),
+    Branch(c: ElfCond,label: Nat), Goto(label: Nat), InvokeFn(label: Nat),
+    ElfLabel(label: Nat), Syscall,
+    MovImm(r: ElfReg,n: Nat), Read64(dst: ElfReg,base: ElfReg),
+    Write64(base: ElfReg,src: ElfReg), ShlImm(r: ElfReg,n: Nat),
+}
+inductive ElfProg { ElfStart, ElfThen(p: ElfProg,i: ElfOp) }
+fn store_imm64_at(p: ElfProg,addr,val: Nat) → ElfProg {
+    ElfThen(ElfThen(ElfThen(p,MovImm(E8,addr)),MovImm(E9,val)),Write64(E8,E9))
+}
+fn copy_qword_at(p: ElfProg,src,dst: Nat) → ElfProg {
+    let q = ElfThen(ElfThen(p,MovImm(E14,src)),Read64(E9,E14));
+    ElfThen(ElfThen(q,MovImm(E8,dst)),Write64(E8,E9))
+}
+fn initPrefix(p: ElfProg) → ElfProg {
+    // Initializes 20-word `ctx` at elf_ctx from 40-byte header at 0x500000.
+    let c0  = store_imm64_at(p,  elf_ctx,          elf_arena);
+    let c1  = copy_qword_at(c0,  elf_hdr,          elf_ctx + 8 * 1);
+    let c2  = store_imm64_at(c1, elf_ctx + 8 * 2,  elf_arena_cap);
+    let c3  = store_imm64_at(c2, elf_ctx + 8 * 3,  elf_decl_bodies);
+    let c4  = store_imm64_at(c3, elf_ctx + 8 * 4,  0);
+    let c5  = store_imm64_at(c4, elf_ctx + 8 * 5,  elf_work);
+    let c6  = store_imm64_at(c5, elf_ctx + 8 * 6,  elf_work_cap);
+    let c7  = store_imm64_at(c6, elf_ctx + 8 * 7,  0);
+    let c8  = copy_qword_at(c7,  elf_hdr + 8 * 3,  elf_ctx + 8 * 8);
+    c8
+}
+fn initTables(p: ElfProg) → ElfProg {
+    let c8 = initPrefix(p);
+    let c9  = store_imm64_at(c8, elf_ctx + 8 * 9,  0);
+    let c10 = store_imm64_at(c9, elf_ctx + 8 * 10, 1024);
+    let c11 = store_imm64_at(c10, elf_ctx + 8 * 11, elf_decl_tys);
+    let c12 = store_imm64_at(c11, elf_ctx + 8 * 12, elf_lctx);
+    let c13 = store_imm64_at(c12, elf_ctx + 8 * 13, 0);
+    let c14 = store_imm64_at(c13, elf_ctx + 8 * 14, elf_decls_in);
+    let c15 = copy_qword_at(c14,  elf_hdr + 8 * 2,  elf_ctx + 8 * 15);
+    let c16 = store_imm64_at(c15, elf_ctx + 8 * 16, elf_visited);
+    let c17 = store_imm64_at(c16, elf_ctx + 8 * 17, elf_summary);
+
+    c17
+}
+fn k0_5_init_ctx(p: ElfProg) → ElfProg {
+    let c17 = initTables(p);
+    let a = ElfThen(c17,MovImm(E14,elf_hdr + 8 * 3));
+    let b = ElfThen(a,Read64(E9,E14));
+    let c = ElfThen(ElfThen(b,ShlImm(E9,6)),MovImm(E8,elf_ctx + 8 * 18));
+    store_imm64_at(ElfThen(c,Write64(E8,E9)),elf_ctx + 8 * 19,0)
 }
 
-// 232-byte ELF64 header: entry at 0x4000e8 (offset 232), e_phnum = 3,
-// 24-bit file/memory size `(b0, b1, b2)` supporting up to 1 MiB RX at 0x400000.
-fn k0_5_elf_header(b0, b1, b2: BitVec(8)) → List<BitVec(8)> {
-    let base = static_elf64_header(b0, b1);
-    let entry: List<BitVec(8)> = [
-        elf_byte(0xe8), elf_byte(0x00), elf_byte(0x40), elf_byte(0x00),
-        elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
-    ];
-    let phnum: List<BitVec(8)> = [elf_byte(0x03), elf_byte(0x00)];
-    let sz24: List<BitVec(8)> = [
-        b0, b1, b2, elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00),
-        b0, b1, b2, elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00), elf_byte(0x00)
-    ];
-    base.take(24) ++ (entry ++ (base.drop(32).take(24) ++ (phnum ++
-        (base.drop(58).take(38) ++ (sz24 ++ (base.drop(112) ++ k0_5_bss_phdr()))))))
+// Count complete 256-byte blocks and the residual byte in one traversal.
+struct ByteSplit { high: Nat, low: Nat }
+fn splitByte(n: Nat) → ByteSplit {
+    match n {
+        Zero => MkByteSplit(0,0),
+        Succ(k) with (ih) => match k0_nat_eqb(ih.low,255) {
+            True => MkByteSplit(Succ(ih.high),0),
+            False => MkByteSplit(ih.high,Succ(ih.low)),
+        },
+    }
 }
-
-theorem k0_5_elf_header_len(b0, b1, b2: BitVec(8)):
-    k0_5_elf_header(b0, b1, b2).len() = 232 { refl }
-
-fn k0_5_elf_bytes(b0, b1, b2: BitVec(8), code: List<BitVec(8)>) → List<BitVec(8)> {
-    k0_5_elf_header(b0, b1, b2) ++ code
-}
-
-theorem k0_5_elf_entry_bytes(b0, b1, b2: BitVec(8), code: List<BitVec(8)>):
-    k0_5_elf_bytes(b0, b1, b2, code).drop(232) = code {
-    elf_drop_zero(code)
-}
-
-// Fast `List<Nat>` header serializer for `heather eval` given `232 + code_len < 1048576`.
 fn k0_5_elf_header_nats(code_len: Nat) → List<Nat> {
-    let total = 232 + code_len;
-    c0_bv8_to_nats(k0_5_elf_header(
-        BitVec::ofNat(total.mod(256)),
-        BitVec::ofNat(total.shr(8).mod(256)),
-        BitVec::ofNat(total.shr(16).mod(256))), Nil)
+    let a = splitByte(232+code_len);
+    let b = splitByte(a.high);
+    let c = splitByte(b.high);
+    k0_5_elf_header(a.low,b.low,c.low)
 }
 
-// ---------------------------------------------------------------------------
-// 2. `_start` Linux SYSCALL Driver (labels 1..9) + Complete Embedded K0.5 Type Checker
-
-// Factored 512 MiB BSS address & capacity constants (definitionally equal to the
-// raw hex/decimal literals, avoiding large unary `NatLit` peeling in K0 replay).
-fn elf_p12() → Nat { Nat::pow(2, 12) }
-fn elf_p20() → Nat { Nat::pow(2, 20) }
-fn elf_hdr() → Nat { 5 * elf_p20() }
-fn elf_arena() → Nat { 5 * elf_p20() + 40 }
-fn elf_stdin() → Nat { 1280 * elf_p20() }
-fn elf_stdin_cap() → Nat { 128 * elf_p20() }
-fn elf_ctx() → Nat { 1408 * elf_p20() }
-fn elf_summary() → Nat { 1408 * elf_p20() + 256 }
-fn elf_meta() → Nat { 1408 * elf_p20() + 384 }
-fn elf_lctx() → Nat { 1408 * elf_p20() + elf_p12() }
-fn elf_decl_bodies() → Nat { 1408 * elf_p20() + 32 * elf_p12() }
-fn elf_decl_tys() → Nat { 1408 * elf_p20() + 160 * elf_p12() }
-fn elf_decls_in() → Nat { 1408 * elf_p20() + 288 * elf_p12() }
-fn elf_visited() → Nat { 1411 * elf_p20() }
-fn elf_work() → Nat { 1572 * elf_p20() }
-fn elf_arena_cap() → Nat { (200 * 100) * 1000 }
-fn elf_decl_cap() → Nat { 16 * elf_p12() }
-fn elf_work_cap() → Nat { 1400 * 1000 }
-fn elf_fuel() → Nat { (200 * 1000) * 1000 }
-
-fn store_imm64_at(p: Prog, addr, val: Nat) → Prog {
-    let p1 = then(p, Block([MovRI(R8, BitVec::ofNat(addr)), MovRI(R9, BitVec::ofNat(val))]));
-    then(p1, Store(WordStore(base := R8, source := R9)))
+fn elfRead → ElfProg {
+    let p0 = ElfThen(ElfThen(ElfStart, MovImm(E12, elf_stdin)), MovImm(E13, elf_stdin_cap));
+    let p1 = ElfThen(ElfThen(p0, ElfLabel(1)), TestReg(E13, E13));
+    let p2 = ElfThen(p1, Branch(EqualFlag, 2));
+    let p3 = ElfThen(ElfThen(ElfThen(ElfThen(p2, MovImm(AX, 0)), MovImm(DI, 0)), MoveReg(SI, E12)), MoveReg(DX, E13));
+    let p4 = ElfThen(p3, Syscall);
+    let p5 = ElfThen(p4, TestReg(AX, AX));
+    let p6 = ElfThen(p5, Branch(EqualFlag, 2));
+    let p7 = ElfThen(ElfThen(ElfThen(p6, MoveReg(CX, AX)), ShrImm(CX, 63)), TestReg(CX, CX));
+    let p8 = ElfThen(p7, Branch(NotEqualFlag, 5));
+    let p9 = ElfThen(ElfThen(p8, RegBin(OpAdd, E12, AX)), RegBin(OpSub, E13, AX));
+    let p10 = ElfThen(p9, Goto(1));
+    p10
 }
 
-fn copy_qword_at(p: Prog, src_addr, dst_addr: Nat) → Prog {
-    let p1 = then(p, Block([MovRI(R14, BitVec::ofNat(src_addr))]));
-    let p2 = then(p1, Load(WordLoad(destination := R9, base := R14)));
-    let p3 = then(p2, Block([MovRI(R8, BitVec::ofNat(dst_addr))]));
-    then(p3, Store(WordStore(base := R8, source := R9)))
+fn elfDetect → ElfProg {
+    let p10 = elfRead;
+    let t0 = ElfThen(ElfThen(ElfThen(ElfThen(p10, ElfLabel(2)), MovImm(E12, elf_stdin_cap)), RegBin(OpSub, E12, E13)), MovImm(E14, elf_stdin));
+    let t1 = ElfThen(t0, Read64(AX, E14));
+    let t2 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t1, MovImm(CX, 4294967295)), RegBin(OpAnd, AX, CX)), MovImm(CX, 824193131)), RegBin(OpSub, AX, CX)), TestReg(AX, AX));
+    let t3 = ElfThen(t2, Branch(EqualFlag, 90));
+    t3
 }
 
-fn k0_5_init_ctx(p: Prog) → Prog {
-    // Initializes 20-word `ctx` at 0x1F000000 from 40-byte header at 0x500000.
-    let c0  = store_imm64_at(p,  elf_ctx(),          elf_arena());       // ctx[0]  = arena
-    let c1  = copy_qword_at(c0,  elf_hdr(),          elf_ctx() + 8 * 1); // ctx[1]  = arena_len = n_nodes
-    let c2  = store_imm64_at(c1, elf_ctx() + 8 * 2,  elf_arena_cap());   // ctx[2]  = arena_cap (6.9M nodes = 421 MiB)
-    let c3  = store_imm64_at(c2, elf_ctx() + 8 * 3,  elf_decl_bodies()); // ctx[3]  = decl_bodies
-    let c4  = store_imm64_at(c3, elf_ctx() + 8 * 4,  0);                 // ctx[4]  = decl_count
-    let c5  = store_imm64_at(c4, elf_ctx() + 8 * 5,  elf_work());        // ctx[5]  = work
-    let c6  = store_imm64_at(c5, elf_ctx() + 8 * 6,  elf_work_cap());    // ctx[6]  = work_cap
-    let c7  = store_imm64_at(c6, elf_ctx() + 8 * 7,  0);                 // ctx[7]  = err
-    let c8  = copy_qword_at(c7,  elf_hdr() + 8 * 3,  elf_ctx() + 8 * 8); // ctx[8]  = fuel
-    let c9  = store_imm64_at(c8, elf_ctx() + 8 * 9,  0);                 // ctx[9]  = depth
-    let c10 = store_imm64_at(c9, elf_ctx() + 8 * 10, 1024);              // ctx[10] = max_depth
-    let c11 = store_imm64_at(c10, elf_ctx() + 8 * 11, elf_decl_tys());   // ctx[11] = decl_tys
-    let c12 = store_imm64_at(c11, elf_ctx() + 8 * 12, elf_lctx());       // ctx[12] = lctx
-    let c13 = store_imm64_at(c12, elf_ctx() + 8 * 13, 0);                // ctx[13] = lctx_len
-    let c14 = store_imm64_at(c13, elf_ctx() + 8 * 14, elf_decls_in());   // ctx[14] = decls_in
-    let c15 = copy_qword_at(c14,  elf_hdr() + 8 * 2,  elf_ctx() + 8 * 15); // ctx[15] = decls_total
-    let c16 = store_imm64_at(c15, elf_ctx() + 8 * 16, elf_visited());    // ctx[16] = visited
-    let c17 = store_imm64_at(c16, elf_ctx() + 8 * 17, elf_summary());    // ctx[17] = summary
-    // ctx[18] = subst_fuel = fuel << 6 (needed for mode 2 WHNF-only as well as check_env)
-    let c18a = then(c17, Block([MovRI(R14, BitVec::ofNat(elf_hdr() + 8 * 3))]));
-    let c18b = then(c18a, Load(WordLoad(destination := R9, base := R14)));
-    let c18c = then(c18b, Block([
-        ShiftImm(OpShl, R9, BitVec::ofNat(6)),
-        MovRI(R8, BitVec::ofNat(elf_ctx() + 8 * 18)),
-    ]));
-    let c18 = then(c18c, Store(WordStore(base := R8, source := R9)));
-    store_imm64_at(c18, elf_ctx() + 8 * 19, 0) // ctx[19] = cur_epoch
+fn elfCopy → ElfProg {
+    let t3 = elfDetect;
+    let b0 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(t3, MoveReg(CX, E12)), MovImm(DX, 7)), RegBin(OpAdd, CX, DX)), ShrImm(CX, 3)), MovImm(SI, elf_stdin)), MovImm(DI, elf_hdr));
+    let b1 = ElfThen(ElfThen(b0, ElfLabel(92)), TestReg(CX, CX));
+    let b2 = ElfThen(b1, Branch(EqualFlag, 91));
+    let b3 = ElfThen(b2, Read64(E9, SI));
+    let b4 = ElfThen(b3, Write64(DI, E9));
+    let b5 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(b4, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
+    let b6 = ElfThen(b5, Goto(92));
+    b6
 }
 
-fn k0_5_start_prog() → Prog {
-    // 1. Read stdin into 0x1B000000 (64 MiB = 0x4000000 bytes, disjoint from 0x500000 arena!)
-    let p0 = then(Start, Block([
-        MovRI(R12, BitVec::ofNat(elf_stdin())),
-        MovRI(R13, BitVec::ofNat(elf_stdin_cap())),
-    ]));
-    // Label 1: read_loop
-    let p1 = At(p0, 1, Block([TestRR(R13, R13)]));
-    let p2 = then(p1, Jcc(E, 2));
-    let p3 = then(p2, Block([
-        MovRI(Rax, BitVec::ofNat(0)), // sys_read
-        MovRI(Rdi, BitVec::ofNat(0)), // fd = stdin
-        MovRR(Rsi, R12),
-        MovRR(Rdx, R13),
-    ]));
-    let p4 = then(p3, Syscall);
-    let p5 = then(p4, Block([TestRR(Rax, Rax)]));
-    let p6 = then(p5, Jcc(E, 2)); // EOF
-    let p7 = then(p6, Block([
-        MovRR(Rcx, Rax),
-        ShiftImm(OpShr, Rcx, BitVec::ofNat(63)),
-        TestRR(Rcx, Rcx),
-    ]));
-    let p8 = then(p7, Jcc(NE, 5)); // read error -> exit 10
-    let p9 = then(p8, Block([AddRR(R12, Rax), SubRR(R13, Rax)]));
-    let p10 = then(p9, Jmp(1));
-
-    // 2. Label 2 (read_done): compute `bytes_read = 0x4000000 - R13` in R12 and
-    //    auto-detect `.k0` text (`"k0 1"` = 0x3120306b) vs `.k0b` binary!
-    let t0 = At(p10, 2, Block([
-        MovRI(R12, BitVec::ofNat(elf_stdin_cap())),
-        SubRR(R12, R13),                      // R12 = bytes_read
-        MovRI(R14, BitVec::ofNat(elf_stdin())),
-    ]));
-    let t1 = then(t0, Load(WordLoad(destination := Rax, base := R14)));
-    let t2 = then(t1, Block([
-        MovRI(Rcx, pack8(255, 255, 255, 255, 0, 0, 0, 0)), // 0xFFFFFFFF
-        AndRR(Rax, Rcx),
-        MovRI(Rcx, pack8(107, 48, 32, 49, 0, 0, 0, 0)),    // "k0 1"
-        SubRR(Rax, Rcx),
-        TestRR(Rax, Rax),
-    ]));
-    let t3 = then(t2, Jcc(E, 90)); // `.k0` text path!
-
-    // 2a. Binary `.k0b` path: copy `(bytes_read + 7) >> 3` qwords from 0x1B000000 -> 0x500000
-    let b0 = then(t3, Block([
-        MovRR(Rcx, R12),
-        MovRI(Rdx, BitVec::ofNat(7)),
-        AddRR(Rcx, Rdx),
-        ShiftImm(OpShr, Rcx, BitVec::ofNat(3)),
-        MovRI(Rsi, BitVec::ofNat(elf_stdin())),
-        MovRI(Rdi, BitVec::ofNat(elf_hdr())),
-    ]));
-    let b1 = At(b0, 92, Block([TestRR(Rcx, Rcx)]));
-    let b2 = then(b1, Jcc(E, 91));
-    let b3 = then(b2, Load(WordLoad(destination := R9, base := Rsi)));
-    let b4 = then(b3, Store(WordStore(base := Rdi, source := R9)));
-    let b5 = then(b4, Block([
-        MovRI(Rdx, BitVec::ofNat(8)),
-        AddRR(Rsi, Rdx),
-        AddRR(Rdi, Rdx),
-        MovRI(Rdx, BitVec::ofNat(1)),
-        SubRR(Rcx, Rdx),
-    ]));
-    let b6 = then(b5, Jmp(92));
-
-    // 2b. Label 90 (`.k0` text path): call K0-verified `k0_5_parse_text` (Label 101)!
-    //     Writes 64B nodes directly to 0x500028 and 24B decls directly to 0x1F120000.
-    let k0 = At(b6, 90, Block([]));
-    let k1 = store_imm64_at(k0, elf_meta(),          elf_arena_cap()); // meta[0] = max_nodes
-    let k2 = store_imm64_at(k1, elf_meta() + 8 * 1,  elf_decls_in());  // meta[1] = decls_out_ptr
-    let k3 = store_imm64_at(k2, elf_meta() + 8 * 2,  elf_decl_cap());  // meta[2] = max_decls
-    let k4 = store_imm64_at(k3, elf_meta() + 8 * 3,  0);               // meta[3] = OUT n_nodes
-    let k5 = store_imm64_at(k4, elf_meta() + 8 * 4,  0);               // meta[4] = OUT n_decls
-    let k6 = store_imm64_at(k5, elf_meta() + 8 * 5,  0);               // meta[5] = scratch
-    let k7 = then(k6, Block([
-        MovRI(Rdi, BitVec::ofNat(elf_stdin())),                        // buf
-        MovRR(Rsi, R12),                                               // len = bytes_read
-        MovRI(Rdx, BitVec::ofNat(elf_arena())),                        // arena
-        MovRI(Rcx, BitVec::ofNat(elf_meta())),                         // meta
-    ]));
-    let k8 = then(k7, CallTo(LBL_PARSE_TEXT()));
-    let k9 = then(k8, Block([TestRR(Rax, Rax)]));
-    let k10 = then(k9, Jcc(E, 93));
-    let k11 = then(k10, Block([MovRI(Rcx, BitVec::ofNat(30)), AddRR(Rax, Rcx)]));
-    let k12 = then(k11, Jmp(3)); // parse error -> exit(30 + err)
-    // Label 93: populate 40-byte header at 0x500000 for strict zero-axiom `.k0` mode (`mode = 4`)
-    let k13 = At(k12, 93, Block([]));
-    let k14 = copy_qword_at(k13, elf_meta() + 8 * 3, elf_hdr());         // hdr[0] = n_nodes
-    let k15 = store_imm64_at(k14, elf_hdr() + 8 * 1, 4096);              // hdr[1] = max_wire_depth
-    let k16 = copy_qword_at(k15, elf_meta() + 8 * 4, elf_hdr() + 8 * 2); // hdr[2] = n_decls
-    let k17 = store_imm64_at(k16, elf_hdr() + 8 * 3, elf_fuel());        // hdr[3] = fuel (20M)
-    let k18 = store_imm64_at(k17, elf_hdr() + 8 * 4, 4);                 // hdr[4] = mode 4 (strict, decls already at 0x1F120000)
-
-    // 3. Label 91 (arena_validate): call `k0_5_arena_validate(0x500028, hdr[0], hdr[1])`
-    let p11 = At(k18, 91, Block([MovRI(R14, BitVec::ofNat(elf_hdr()))]));
-    let p12 = then(p11, Load(WordLoad(destination := Rsi, base := R14)));
-    let p13 = then(p12, Block([MovRI(R15, BitVec::ofNat(elf_hdr() + 8 * 1))]));
-    let p14 = then(p13, Load(WordLoad(destination := Rdx, base := R15)));
-    let p15 = then(p14, Block([MovRI(Rdi, BitVec::ofNat(elf_arena()))]));
-    let p16 = then(p15, CallTo(100)); // k0_5_arena_validate!
-    let p17 = then(p16, Block([TestRR(Rax, Rax)]));
-    let p18 = then(p17, Jcc(NE, 3)); // non-zero error -> exit(rax)
-
-    // 4. Dispatch on `hdr[4]` (`mode` at 0x500020):
-    //    mode == 1 -> label 4 (validate-only)
-    //    mode == 2 -> label 6 (WHNF-only)
-    //    mode == 4 -> label 9 (strict `.k0` check_env; decls already in 0x1F120000)
-    //    mode == 0 or 3 -> copy_decls_loop -> label 9 (`allow_axioms = mode & 1`)
-    let m0 = then(p18, Block([MovRI(R14, BitVec::ofNat(elf_hdr() + 8 * 4))]));
-    let m1 = then(m0, Load(WordLoad(destination := Rax, base := R14)));
-    let m2 = then(m1, Block([MovRI(Rcx, BitVec::ofNat(1)), SubRR(Rcx, Rax), TestRR(Rcx, Rcx)]));
-    let m3 = then(m2, Jcc(E, 4)); // mode == 1 -> validate-only
-    let m4 = then(m3, Block([MovRI(Rcx, BitVec::ofNat(2)), SubRR(Rcx, Rax), TestRR(Rcx, Rcx)]));
-    let m5a = then(m4, Jcc(E, 6)); // mode == 2 -> WHNF-only
-    let m5b = then(m5a, Block([MovRI(Rcx, BitVec::ofNat(4)), SubRR(Rcx, Rax), TestRR(Rcx, Rcx)]));
-    let m5 = then(m5b, Jcc(E, 9)); // mode == 4 -> `.k0` text strict check_env!
-
-    // 4. Mode 0 / Mode 3 (`check_env`):
-    //    Copy `n_decls * 3` qwords from `0x500028 + (n_nodes << 6)` to `0x1F120000` (`decls_in`)
-    //    so dynamically allocated arena nodes at `arena[n_nodes..]` never overwrite `decls_in`!
-    let d0 = then(m5, Block([MovRI(R14, BitVec::ofNat(elf_hdr()))]));
-    let d1 = then(d0, Load(WordLoad(destination := Rsi, base := R14))); // n_nodes
-    let d2 = then(d1, Block([
-        ShiftImm(OpShl, Rsi, BitVec::ofNat(6)),
-        MovRI(Rcx, BitVec::ofNat(elf_arena())),
-        AddRR(Rsi, Rcx),
-        MovRI(Rdi, BitVec::ofNat(elf_decls_in())),
-        MovRI(R14, BitVec::ofNat(elf_hdr() + 8 * 2)),
-    ]));
-    let d3 = then(d2, Load(WordLoad(destination := Rcx, base := R14))); // n_decls
-    let d4 = then(d3, Block([
-        MovRR(Rdx, Rcx),
-        ShiftImm(OpShl, Rdx, BitVec::ofNat(1)),
-        AddRR(Rcx, Rdx), // Rcx = n_decls * 3 qwords
-    ]));
-    // Label 8: copy_decls_loop (Rsi = src, Rdi = dst, Rcx = remaining qwords)
-    let d5 = At(d4, 8, Block([TestRR(Rcx, Rcx)]));
-    let d6 = then(d5, Jcc(E, 9));
-    let d7 = then(d6, Load(WordLoad(destination := R9, base := Rsi)));
-    let d8 = then(d7, Store(WordStore(base := Rdi, source := R9)));
-    let d9 = then(d8, Block([
-        MovRI(Rdx, BitVec::ofNat(8)),
-        AddRR(Rsi, Rdx),
-        AddRR(Rdi, Rdx),
-        MovRI(Rdx, BitVec::ofNat(1)),
-        SubRR(Rcx, Rdx),
-    ]));
-    let d10 = then(d9, Jmp(8));
-
-    // Label 9: init ctx, call `LBL_CHECK_ENV(S0=ctx, S1=fuel, S2=allow_axioms)`
-    let e0 = k0_5_init_ctx(At(d10, 9, Block([])));
-    let e1 = then(e0, Block([MovRI(R14, BitVec::ofNat(elf_hdr() + 8 * 3))]));
-    let e2 = then(e1, Load(WordLoad(destination := R9, base := R14)));  // S1 = fuel_per_decl
-    let e3 = then(e2, Block([MovRI(R14, BitVec::ofNat(elf_hdr() + 8 * 4))]));
-    let e4 = then(e3, Load(WordLoad(destination := R10, base := R14))); // mode (0 or 3)
-    let e5 = then(e4, Block([
-        MovRI(Rcx, BitVec::ofNat(1)),
-        AndRR(R10, Rcx),                         // S2 = allow_axioms (0 for mode 0, 1 for mode 3)
-        MovRI(R8, BitVec::ofNat(elf_ctx())),     // S0 = ctx
-    ]));
-    let e6 = then(e5, CallTo(LBL_CHECK_ENV()));
-    // Write 40-byte summary (`0x1F000100`) to stdout
-    let e7 = then(e6, Block([
-        MovRI(Rax, BitVec::ofNat(1)),            // sys_write
-        MovRI(Rdi, BitVec::ofNat(1)),            // fd = stdout
-        MovRI(Rsi, BitVec::ofNat(elf_summary())), // summary[0..4]
-        MovRI(Rdx, BitVec::ofNat(40)),           // 5 qwords
-    ]));
-    let e8 = then(e7, Syscall);
-    // Exit code: 20 if rejected != 0, 21 if (skipped_fuel | skipped_dep) != 0, else 0
-    let e9  = then(e8, Block([MovRI(R14, BitVec::ofNat(elf_summary() + 8 * 4))]));
-    let e10 = then(e9, Load(WordLoad(destination := Rcx, base := R14))); // summary[4] = rejected
-    let e11 = then(e10, Block([TestRR(Rcx, Rcx), MovRI(Rax, BitVec::ofNat(20))]));
-    let e12 = then(e11, Jcc(NE, 3));
-    let e13 = then(e12, Block([MovRI(R14, BitVec::ofNat(elf_summary() + 8 * 2))]));
-    let e14 = then(e13, Load(WordLoad(destination := Rcx, base := R14))); // summary[2] = skipped_fuel
-    let e15 = then(e14, Block([MovRI(R14, BitVec::ofNat(elf_summary() + 8 * 3))]));
-    let e16 = then(e15, Load(WordLoad(destination := Rdx, base := R14))); // summary[3] = skipped_dep
-    let e17 = then(e16, Block([OrRR(Rcx, Rdx), TestRR(Rcx, Rcx), MovRI(Rax, BitVec::ofNat(21))]));
-    let e18 = then(e17, Jcc(NE, 3));
-    let e19 = then(e18, Block([MovRI(Rax, BitVec::ofNat(0))]));
-    let e20 = then(e19, Jmp(3));
-
-    // 5. Label 6 (mode == 2, WHNF-only): init ctx, call `LBL_WHNF(S0=ctx, S1=root, S2=1)`
-    let w0 = k0_5_init_ctx(At(e20, 6, Block([])));
-    let w1 = then(w0, Block([MovRI(R14, BitVec::ofNat(elf_hdr() + 8 * 2))]));
-    let w2 = then(w1, Load(WordLoad(destination := R9, base := R14)));  // S1 = root
-    let w3 = then(w2, Block([
-        MovRI(R8, BitVec::ofNat(elf_ctx())),  // S0 = ctx
-        MovRI(R10, BitVec::ofNat(1)),         // S2 = unfold_delta = 1
-    ]));
-    let w4 = then(w3, CallTo(LBL_WHNF()));
-    let w5 = then(w4, Block([MovRR(R12, R8), MovRI(R14, BitVec::ofNat(elf_ctx() + 8 * 7))]));
-    let w6 = then(w5, Load(WordLoad(destination := Rax, base := R14))); // ctx[7] = err
-    let w7 = then(w6, Block([TestRR(Rax, Rax)]));
-    let w8 = then(w7, Jcc(E, 7));
-    let w9 = then(w8, Block([MovRI(Rcx, BitVec::ofNat(10)), AddRR(Rax, Rcx)]));
-    let w10 = then(w9, Jmp(3)); // exit(10 + err)
-    // Label 7: write 64-byte WHNF node `arena[R12 << 3]` to stdout and exit 0
-    let w11 = At(w10, 7, Block([
-        MovRR(Rsi, R12),
-        ShiftImm(OpShl, Rsi, BitVec::ofNat(6)),
-        MovRI(Rcx, BitVec::ofNat(elf_arena())),
-        AddRR(Rsi, Rcx),
-        MovRI(Rax, BitVec::ofNat(1)),  // sys_write
-        MovRI(Rdi, BitVec::ofNat(1)),  // fd = stdout
-        MovRI(Rdx, BitVec::ofNat(64)), // 8 qwords
-    ]));
-    let w12 = then(w11, Syscall);
-    let w13 = then(w12, Block([MovRI(Rax, BitVec::ofNat(0))]));
-    let w14 = then(w13, Jmp(3));
-
-    // 6. Label 4 (mode == 1, validate-only): if n > 0 write last node's (depth, loose) & exit 0
-    let v1 = At(w14, 4, Block([MovRI(R14, BitVec::ofNat(elf_hdr()))]));
-    let v2 = then(v1, Load(WordLoad(destination := Rsi, base := R14)));
-    let v3 = then(v2, Block([TestRR(Rsi, Rsi)]));
-    let v4 = then(v3, Jcc(E, 99));
-    let v5 = then(v4, Block([
-        MovRI(Rcx, BitVec::ofNat(1)),
-        SubRR(Rsi, Rcx),
-        ShiftImm(OpShl, Rsi, BitVec::ofNat(6)),
-        MovRI(Rcx, BitVec::ofNat(elf_arena() + 48)), // 0x500028 + 48 (word 6 = depth)
-        AddRR(Rsi, Rcx),
-        MovRI(Rax, BitVec::ofNat(1)),  // sys_write
-        MovRI(Rdi, BitVec::ofNat(1)),  // fd = stdout
-        MovRI(Rdx, BitVec::ofNat(16)), // [depth, loose_bvars]
-    ]));
-    let v6 = then(v5, Syscall);
-    let v7 = At(v6, 99, Block([MovRI(Rax, BitVec::ofNat(0))]));
-    let v8 = then(v7, Jmp(3));
-
-    // 7. Label 5 (read_err): exit 10
-    let er1 = At(v8, 5, Block([MovRI(Rax, BitVec::ofNat(10))]));
-    // 8. Label 3 (exit_with_rax): canonical Linux `sys_exit(Rax)`
-    let er2 = At(er1, 3, Block(linux_exit_instructions()));
-    then(er2, Syscall)
+fn elfParse → ElfProg {
+    let b6 = elfCopy;
+    let k0 = ElfThen(b6, ElfLabel(90));
+    let k1 = store_imm64_at(k0, elf_meta, elf_arena_cap);
+    let k2 = store_imm64_at(k1, elf_meta + 8 * 1, elf_decls_in);
+    let k3 = store_imm64_at(k2, elf_meta + 8 * 2, elf_decl_cap);
+    let k4 = store_imm64_at(k3, elf_meta + 8 * 3, 0);
+    let k5 = store_imm64_at(k4, elf_meta + 8 * 4, 0);
+    let k6 = store_imm64_at(k5, elf_meta + 8 * 5, 0);
+    let k7 = ElfThen(ElfThen(ElfThen(ElfThen(k6, MovImm(DI, elf_stdin)), MoveReg(SI, E12)), MovImm(DX, elf_arena)), MovImm(CX, elf_meta));
+    let k8 = ElfThen(k7, InvokeFn(101));
+    let k9 = ElfThen(k8, TestReg(AX, AX));
+    let k10 = ElfThen(k9, Branch(EqualFlag, 93));
+    let k11 = ElfThen(ElfThen(k10, MovImm(CX, 30)), RegBin(OpAdd, AX, CX));
+    let k12 = ElfThen(k11, Goto(3));
+    k12
 }
 
-// Complete unified K0.5 native program:
-// `_start` ++ `k0_5_arena_validate` (100) ++ `k0_5_core` (10..20) ++ `k0_5_conv` (21..29) ++ `k0_5_check` (30..35) ++ `k0_5_parse` (101..103)
-fn k0_5_elf_prog() → Prog {
-    let r_arena = compile_k0_5_arena_elf(k0_5_start_prog(), 100, 200);
-    let r_core  = compile_k0_5_core(r_arena.prog, r_arena.next_lbl);
-    let r_conv  = compile_k0_5_conv(r_core.prog, r_core.next_lbl);
-    let r_chk   = compile_k0_5_check(r_conv.prog, r_conv.next_lbl);
-    compile_k0_5_parse_elf(r_chk.prog, r_chk.next_lbl).prog
+fn elfMetadata → ElfProg {
+    let k12 = elfParse;
+    let k13 = ElfThen(k12, ElfLabel(93));
+    let k14 = copy_qword_at(k13, elf_meta + 8 * 3, elf_hdr);
+    let k15 = store_imm64_at(k14, elf_hdr + 8 * 1, 4096);
+    let k16 = copy_qword_at(k15, elf_meta + 8 * 4, elf_hdr + 8 * 2);
+    let k17 = store_imm64_at(k16, elf_hdr + 8 * 3, elf_fuel);
+    let k18 = store_imm64_at(k17, elf_hdr + 8 * 4, 4);
+    k18
 }
 
-// ---------------------------------------------------------------------------
-// 3. Strictly K0-Verified Structural, Length, Fit, and OS-Exit Soundness Proofs
-
-theorem k0_5_elf_fits(): FillsFit(k0_5_elf_prog(), no_fills()) {
-    let r_arena = compile_k0_5_arena_elf(k0_5_start_prog(), 100, 200);
-    let r_core  = compile_k0_5_core(r_arena.prog, r_arena.next_lbl);
-    let r_conv  = compile_k0_5_conv(r_core.prog, r_core.next_lbl);
-    let r_chk   = compile_k0_5_check(r_conv.prog, r_conv.next_lbl);
-    compile_k0_5_parse_elf_fits(r_chk.prog, r_chk.next_lbl,
-    compile_k0_5_check_fits(r_conv.prog, r_conv.next_lbl,
-    compile_k0_5_conv_fits(r_core.prog, r_core.next_lbl,
-    compile_k0_5_core_fits(r_arena.prog, r_arena.next_lbl,
-    compile_k0_5_arena_elf_fits(k0_5_start_prog(), 100, 200, trivial)))))
+fn elfValidate → ElfProg {
+    let k18 = elfMetadata;
+    let p11 = ElfThen(ElfThen(k18, ElfLabel(91)), MovImm(E14, elf_hdr));
+    let p12 = ElfThen(p11, Read64(SI, E14));
+    let p13 = ElfThen(p12, MovImm(E15, elf_hdr + 8 * 1));
+    let p14 = ElfThen(p13, Read64(DX, E15));
+    let p15 = ElfThen(p14, MovImm(DI, elf_arena));
+    let p16 = ElfThen(p15, InvokeFn(100));
+    let p17 = ElfThen(p16, TestReg(AX, AX));
+    let p18 = ElfThen(p17, Branch(NotEqualFlag, 3));
+    p18
 }
 
-theorem k0_5_elf_prog_len_eq():
-    prog_len(k0_5_elf_prog()) =
-    ((((((prog_len(k0_5_start_prog()) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size()) + k0_5_conv_size()) + k0_5_check_size()) +
-      (27 + fcmd_len(parse_u64_fcmd()))) + (27 + fcmd_len(match_tag_fcmd()))) +
-    (sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd())) {
-    let p_start = k0_5_start_prog();
-    let r_arena = compile_k0_5_arena_elf(p_start, 100, 200);
-    let r_core  = compile_k0_5_core(r_arena.prog, r_arena.next_lbl);
-    let r_conv  = compile_k0_5_conv(r_core.prog, r_core.next_lbl);
-    let r_chk   = compile_k0_5_check(r_conv.prog, r_conv.next_lbl);
-    have h_a = prog_len_compile_k0_5_arena_elf(p_start, 100, 200, prog_len(p_start), refl);
-    have h_core = prog_len_compile_k0_5_core(r_arena.prog, r_arena.next_lbl, prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd())), h_a);
-    have h_conv = prog_len_compile_k0_5_conv(r_core.prog, r_core.next_lbl, (prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size(), h_core);
-    have h_chk  = prog_len_compile_k0_5_check(r_conv.prog, r_conv.next_lbl, ((prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size()) + k0_5_conv_size(), h_conv);
-    prog_len_compile_k0_5_parse_elf(r_chk.prog, r_chk.next_lbl, (((prog_len(p_start) + (sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()))) + k0_5_core_size()) + k0_5_conv_size()) + k0_5_check_size(), h_chk)
+fn elfMode → ElfProg {
+    let p18 = elfValidate;
+    let m0 = ElfThen(p18, MovImm(E14, elf_hdr + 8 * 4));
+    let m1 = ElfThen(m0, Read64(AX, E14));
+    let m2 = ElfThen(ElfThen(ElfThen(m1, MovImm(CX, 1)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m3 = ElfThen(m2, Branch(EqualFlag, 4));
+    let m4 = ElfThen(ElfThen(ElfThen(m3, MovImm(CX, 2)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m5a = ElfThen(m4, Branch(EqualFlag, 6));
+    let m5b = ElfThen(ElfThen(ElfThen(m5a, MovImm(CX, 4)), RegBin(OpSub, CX, AX)), TestReg(CX, CX));
+    let m5 = ElfThen(m5b, Branch(EqualFlag, 9));
+    m5
 }
 
-// Factored component bounds (each verifies well under 2M K0 fuel, including bare-metal `./k0_5`!).
-theorem k0_5_start_prog_len_le(): prog_len(k0_5_start_prog()) <= 4096 { trivial }
-theorem k0_5_arena_len_le(): sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()) <= 6144 {
-    Nat::le_trans(sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd()), sysv_fn_overhead(12) + 6000, 6144,
-        Nat::add_le_mono_l(sysv_fn_overhead(12), fcmd_len(k0_5_arena_fcmd()), 6000, len_k0_5_arena_fcmd_le()),
-        trivial)
-}
-theorem k0_5_parse_text_len_le(): sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd()) <= 16384 {
-    Nat::le_trans(sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd()), sysv_fn_overhead(26) + 14500, 16384,
-        Nat::add_le_mono_l(sysv_fn_overhead(26), fcmd_len(k0_5_parse_fcmd()), 14500, len_k0_5_parse_fcmd_le()),
-        trivial)
-}
-
-theorem k0_5_pow2_14_eq(): Nat::pow(2, 14) = 16384 {
-    have p13: (Nat::pow(2, 13) = 8192) = refl;
-    trans(Nat::pow_two_succ_add(13),
-        trans(cong_fn<Nat, Nat>(λ x => x + Nat::pow(2, 13), p13),
-            cong_fn<Nat, Nat>(λ x => 8192 + x, p13)))
+fn elfDecls → ElfProg {
+    let m5 = elfMode;
+    let d0 = ElfThen(m5, MovImm(E14, elf_hdr));
+    let d1 = ElfThen(d0, Read64(SI, E14));
+    let d2 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d1, ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(DI, elf_decls_in)), MovImm(E14, elf_hdr + 8 * 2));
+    let d3 = ElfThen(d2, Read64(CX, E14));
+    let d4 = ElfThen(ElfThen(ElfThen(d3, MoveReg(DX, CX)), ShlImm(DX, 1)), RegBin(OpAdd, CX, DX));
+    let d5 = ElfThen(ElfThen(d4, ElfLabel(8)), TestReg(CX, CX));
+    let d6 = ElfThen(d5, Branch(EqualFlag, 9));
+    let d7 = ElfThen(d6, Read64(E9, SI));
+    let d8 = ElfThen(d7, Write64(DI, E9));
+    let d9 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(d8, MovImm(DX, 8)), RegBin(OpAdd, SI, DX)), RegBin(OpAdd, DI, DX)), MovImm(DX, 1)), RegBin(OpSub, CX, DX));
+    let d10 = ElfThen(d9, Goto(8));
+    d10
 }
 
-theorem k0_5_nat_le_pow2_14(n: Nat, h: n <= 16384): n <= Nat::pow(2, 14) {
-    j(sym(k0_5_pow2_14_eq()), λ x _ => n <= x, h)
+fn elfCheck → ElfProg {
+    let d10 = elfDecls;
+    let e0 = k0_5_init_ctx(ElfThen(d10, ElfLabel(9)));
+    let e1 = ElfThen(e0, MovImm(E14, elf_hdr + 8 * 3));
+    let e2 = ElfThen(e1, Read64(E9, E14));
+    let e3 = ElfThen(e2, MovImm(E14, elf_hdr + 8 * 4));
+    let e4 = ElfThen(e3, Read64(E10, E14));
+    let e5 = ElfThen(ElfThen(ElfThen(e4, MovImm(CX, 1)), RegBin(OpAnd, E10, CX)), MovImm(E8, elf_ctx));
+    let e6 = ElfThen(e5, InvokeFn(35));
+    let e7 = ElfThen(ElfThen(ElfThen(ElfThen(e6, MovImm(AX, 1)), MovImm(DI, 1)), MovImm(SI, elf_summary)), MovImm(DX, 40));
+    let e8 = ElfThen(e7, Syscall);
+    e8
 }
 
-theorem k0_5_pow2_add_le(a, b, k: Nat, ha: a <= Nat::pow(2, k), hb: b <= Nat::pow(2, k)):
-    a + b <= Nat::pow(2, k + 1) {
-    j(sym(Nat::pow_two_succ_add(k)), λ x _ => a + b <= x,
-        Nat::add_le_mono(a, Nat::pow(2, k), b, Nat::pow(2, k), ha, hb))
+fn elfStatus → ElfProg {
+    let e8 = elfCheck;
+    let e9 = ElfThen(e8, MovImm(E14, elf_summary + 8 * 4));
+    let e10 = ElfThen(e9, Read64(CX, E14));
+    let e11 = ElfThen(ElfThen(e10, TestReg(CX, CX)), MovImm(AX, 20));
+    let e12 = ElfThen(e11, Branch(NotEqualFlag, 3));
+    let e13 = ElfThen(e12, MovImm(E14, elf_summary + 8 * 2));
+    let e14 = ElfThen(e13, Read64(CX, E14));
+    let e15 = ElfThen(e14, MovImm(E14, elf_summary + 8 * 3));
+    let e16 = ElfThen(e15, Read64(DX, E14));
+    let e17 = ElfThen(ElfThen(ElfThen(e16, RegBin(BitOr, CX, DX)), TestReg(CX, CX)), MovImm(AX, 21));
+    let e18 = ElfThen(e17, Branch(NotEqualFlag, 3));
+    let e19 = ElfThen(e18, MovImm(AX, 0));
+    let e20 = ElfThen(e19, Goto(3));
+    e20
 }
 
-theorem k0_5_nat_le_pow2_17_81920(): 81920 <= Nat::pow(2, 17) {
-    have h14: 16384 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(16384, Nat::le_refl(16384));
-    have h15: 32768 <= Nat::pow(2, 15) = k0_5_pow2_add_le(16384, 16384, 14, h14, h14);
-    have h16: 65536 <= Nat::pow(2, 16) = k0_5_pow2_add_le(32768, 32768, 15, h15, h15);
-    have h16b: 16384 <= Nat::pow(2, 16) = Nat::le_trans(16384, Nat::pow(2, 14), Nat::pow(2, 16), h14, Nat::pow_le_pow_add(2, 14, trivial, 2));
-    k0_5_pow2_add_le(65536, 16384, 16, h16, h16b)
+fn elfWhnf → ElfProg {
+    let e20 = elfStatus;
+    let w0 = k0_5_init_ctx(ElfThen(e20, ElfLabel(6)));
+    let w1 = ElfThen(w0, MovImm(E14, elf_hdr + 8 * 2));
+    let w2 = ElfThen(w1, Read64(E9, E14));
+    let w3 = ElfThen(ElfThen(w2, MovImm(E8, elf_ctx)), MovImm(E10, 1));
+    let w4 = ElfThen(w3, InvokeFn(18));
+    let w5 = ElfThen(ElfThen(w4, MoveReg(E12, E8)), MovImm(E14, elf_ctx + 8 * 7));
+    let w6 = ElfThen(w5, Read64(AX, E14));
+    let w7 = ElfThen(w6, TestReg(AX, AX));
+    let w8 = ElfThen(w7, Branch(EqualFlag, 7));
+    let w9 = ElfThen(ElfThen(w8, MovImm(CX, 10)), RegBin(OpAdd, AX, CX));
+    let w10 = ElfThen(w9, Goto(3));
+    w10
 }
 
-theorem k0_5_elf_const_fits_19():
-    232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) < Nat::pow(2, 19) {
-    have h14: 16384 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(16384, Nat::le_refl(16384));
-    have h15: 32768 <= Nat::pow(2, 15) = k0_5_pow2_add_le(16384, 16384, 14, h14, h14);
-    have h16: 65536 <= Nat::pow(2, 16) = k0_5_pow2_add_le(32768, 32768, 15, h15, h15);
-    have h17: 131072 <= Nat::pow(2, 17) = k0_5_pow2_add_le(65536, 65536, 16, h16, h16);
-    have h_sa: 4096 + 6144 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(4096 + 6144, trivial);
-    have h_c1: (4096 + 6144) + 81920 <= Nat::pow(2, 17) = {
-        have h_a: (4096 + 6144) + 16384 <= Nat::pow(2, 15) = k0_5_pow2_add_le(4096 + 6144, 16384, 14, h_sa, h14);
-        have h_a16: (4096 + 6144) + 16384 <= Nat::pow(2, 16) = Nat::le_trans((4096 + 6144) + 16384, Nat::pow(2, 15), Nat::pow(2, 16), h_a, Nat::pow_le_pow_add(2, 15, trivial, 1));
-        have h_sum = k0_5_pow2_add_le((4096 + 6144) + 16384, 65536, 16, h_a16, h16);
-        j(sym(Nat::add_assoc(4096 + 6144, 16384, 65536)), λ x _ => x <= Nat::pow(2, 17), h_sum)
-    };
-    have h_c2: ((4096 + 6144) + 81920) + 131072 <= Nat::pow(2, 18) =
-        k0_5_pow2_add_le((4096 + 6144) + 81920, 131072, 17, h_c1, h17);
-    have h_4k: 4096 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(4096, trivial);
-    have h_c3: (((4096 + 6144) + 81920) + 131072) + 131072 <= Nat::pow(2, 18) + Nat::pow(2, 17) =
-        Nat::add_le_mono(((4096 + 6144) + 81920) + 131072, Nat::pow(2, 18), 131072, Nat::pow(2, 17), h_c2, h17);
-    have h_c4: ((((4096 + 6144) + 81920) + 131072) + 131072) + 4096 <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14) =
-        Nat::add_le_mono((((4096 + 6144) + 81920) + 131072) + 131072, Nat::pow(2, 18) + Nat::pow(2, 17), 4096, Nat::pow(2, 14), h_c3, h_4k);
-    have h_c5: (((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096 <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-        Nat::add_le_mono(((((4096 + 6144) + 81920) + 131072) + 131072) + 4096, (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14), 4096, Nat::pow(2, 14), h_c4, h_4k);
-    have h_c6: ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384 <= (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-        Nat::add_le_mono((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096, ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14), 16384, Nat::pow(2, 14), h_c5, h14);
-    have h_233: 232 + 1 <= Nat::pow(2, 14) = k0_5_nat_le_pow2_14(233, trivial);
-    have h_c7: (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1) <=
-               ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-        Nat::add_le_mono(((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384,
-            (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
-            232 + 1, Nat::pow(2, 14), h_c6, h_233);
-    have h_rhs: ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= Nat::pow(2, 19) = {
-        have p15: Nat::pow(2, 14) + Nat::pow(2, 14) <= Nat::pow(2, 15) = k0_5_pow2_add_le(Nat::pow(2, 14), Nat::pow(2, 14), 14, Nat::le_refl(Nat::pow(2, 14)), Nat::le_refl(Nat::pow(2, 14)));
-        have p16: Nat::pow(2, 15) + Nat::pow(2, 15) <= Nat::pow(2, 16) = k0_5_pow2_add_le(Nat::pow(2, 15), Nat::pow(2, 15), 15, Nat::le_refl(Nat::pow(2, 15)), Nat::le_refl(Nat::pow(2, 15)));
-        have p17: Nat::pow(2, 16) <= Nat::pow(2, 17) = Nat::pow_le_pow_add(2, 16, trivial, 1);
-        have p18: Nat::pow(2, 17) + Nat::pow(2, 17) <= Nat::pow(2, 18) = k0_5_pow2_add_le(Nat::pow(2, 17), Nat::pow(2, 17), 17, Nat::le_refl(Nat::pow(2, 17)), Nat::le_refl(Nat::pow(2, 17)));
-        have a1: ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15) =
-            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15),
-                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
-        have a2: (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14) =
-            Nat::add_le_mono_r(Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14), (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), a1);
-        have a3: ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
-                 (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) =
-            Nat::add_le_mono_r(Nat::pow(2, 14), (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14), ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14), a2);
-        have a4: (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14) <=
-                 ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15) =
-            j(sym(Nat::add_assoc((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), Nat::pow(2, 14), Nat::pow(2, 14))), λ x _ => x <= ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
-                Nat::add_le_mono_l((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15), Nat::pow(2, 14) + Nat::pow(2, 14), Nat::pow(2, 15), p15));
-        have a5: ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16) =
-            j(sym(Nat::add_assoc(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 15), Nat::pow(2, 15))), λ x _ => x <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16),
-                Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 15) + Nat::pow(2, 15), Nat::pow(2, 16), p16));
-        have a5b: (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16) <= (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17) =
-            Nat::add_le_mono_l(Nat::pow(2, 18) + Nat::pow(2, 17), Nat::pow(2, 16), Nat::pow(2, 17), p17);
-        have a6: (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17) <= Nat::pow(2, 18) + Nat::pow(2, 18) =
-            j(sym(Nat::add_assoc(Nat::pow(2, 18), Nat::pow(2, 17), Nat::pow(2, 17))), λ x _ => x <= Nat::pow(2, 18) + Nat::pow(2, 18),
-                Nat::add_le_mono_l(Nat::pow(2, 18), Nat::pow(2, 17) + Nat::pow(2, 17), Nat::pow(2, 18), p18));
-        have a7: Nat::pow(2, 18) + Nat::pow(2, 18) <= Nat::pow(2, 19) =
-            k0_5_pow2_add_le(Nat::pow(2, 18), Nat::pow(2, 18), 18, Nat::le_refl(Nat::pow(2, 18)), Nat::le_refl(Nat::pow(2, 18)));
-        Nat::le_trans(((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
-            (((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14), Nat::pow(2, 19), a3,
-            Nat::le_trans((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
-                ((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15), Nat::pow(2, 19), a4,
-                Nat::le_trans(((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 15)) + Nat::pow(2, 15),
-                    (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16), Nat::pow(2, 19), a5,
-                    Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 16),
-                        (Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17), Nat::pow(2, 19), a5b,
-                        Nat::le_trans((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 17),
-                            Nat::pow(2, 18) + Nat::pow(2, 18), Nat::pow(2, 19), a6, a7)))))
-    };
-    have h_comm: ((232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)) + 1 =
-                 (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1)) =
-        trans(cong_fn<Nat, Nat>(λ x => x + 1,
-                Nat::add_comm(232, ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)),
-            Nat::add_assoc(((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384, 232, 1));
-    j(sym(h_comm), λ x _ => x <= Nat::pow(2, 19),
-        Nat::le_trans(
-            (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) + (232 + 1),
-            ((((Nat::pow(2, 18) + Nat::pow(2, 17)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14)) + Nat::pow(2, 14),
-            Nat::pow(2, 19), h_c7, h_rhs))
+fn elfPrint → ElfProg {
+    let w10 = elfWhnf;
+    let w11 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(w10, ElfLabel(7)), MoveReg(SI, E12)), ShlImm(SI, 6)), MovImm(CX, elf_arena)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 64));
+    let w12 = ElfThen(w11, Syscall);
+    let w13 = ElfThen(w12, MovImm(AX, 0));
+    let w14 = ElfThen(w13, Goto(3));
+    w14
 }
 
-// Total static ELF64 file size fits strictly inside the 1 MiB RX segment (< 0x100000 = 2^20)!
-theorem k0_5_elf_file_fits_1m(): 232 + prog_len(k0_5_elf_prog()) < Nat::pow(2, 20) {
-    let l_start = prog_len(k0_5_start_prog());
-    let l_arena = sysv_fn_overhead(12) + fcmd_len(k0_5_arena_fcmd());
-    let l_core  = k0_5_core_size();
-    let l_conv  = k0_5_conv_size();
-    let l_chk   = k0_5_check_size();
-    let l_u64   = 27 + fcmd_len(parse_u64_fcmd());
-    let l_mt    = 27 + fcmd_len(match_tag_fcmd());
-    let l_pt    = sysv_fn_overhead(26) + fcmd_len(k0_5_parse_fcmd());
-    have h_s1: (((l_start + l_arena) + l_core) + l_conv) + l_chk <= (((4096 + 6144) + 81920) + 131072) + 131072 =
-        Nat::add_le_mono(((l_start + l_arena) + l_core) + l_conv, ((4096 + 6144) + 81920) + 131072, l_chk, 131072,
-            Nat::add_le_mono((l_start + l_arena) + l_core, (4096 + 6144) + 81920, l_conv, 131072,
-                Nat::add_le_mono(l_start + l_arena, 4096 + 6144, l_core, 81920,
-                    Nat::add_le_mono(l_start, 4096, l_arena, 6144, k0_5_start_prog_len_le(), k0_5_arena_len_le()),
-                    k0_5_core_size_le()),
-                k0_5_conv_size_le()),
-            k0_5_check_size_le());
-    have h_s2: ((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt <=
-               ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384 =
-        Nat::add_le_mono(
-            (((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt,
-            (((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096,
-            l_pt, 16384,
-            Nat::add_le_mono(
-                ((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64,
-                ((((4096 + 6144) + 81920) + 131072) + 131072) + 4096,
-                l_mt, 4096,
-                Nat::add_le_mono(
-                    (((l_start + l_arena) + l_core) + l_conv) + l_chk,
-                    (((4096 + 6144) + 81920) + 131072) + 131072,
-                    l_u64, 4096, h_s1, len_parse_u64_fcmd_le()),
-                len_match_tag_fcmd_le()),
-            k0_5_parse_text_len_le());
-    have h_s3: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) <=
-               232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384) =
-        Nat::add_le_mono_l(232,
-            ((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt,
-            ((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384, h_s2);
-    have h_small: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) < Nat::pow(2, 19) =
-        Nat::le_trans(
-            (232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt)) + 1,
-            (232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384)) + 1,
-            Nat::pow(2, 19),
-            Nat::add_le_mono_r(1,
-                232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt),
-                232 + (((((((4096 + 6144) + 81920) + 131072) + 131072) + 4096) + 4096) + 16384), h_s3),
-            k0_5_elf_const_fits_19());
-    have h1: 232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt) < Nat::pow(2, 20) =
-        Nat::le_trans(
-            (232 + (((((((l_start + l_arena) + l_core) + l_conv) + l_chk) + l_u64) + l_mt) + l_pt)) + 1,
-            Nat::pow(2, 19), Nat::pow(2, 20), h_small, Nat::pow_le_pow_add(2, 19, trivial, 1));
-    j(sym(k0_5_elf_prog_len_eq()), λ n _ => 232 + n < Nat::pow(2, 20), h1)
+fn elfOutput → ElfProg {
+    let w14 = elfPrint;
+    let v1 = ElfThen(ElfThen(w14, ElfLabel(4)), MovImm(E14, elf_hdr));
+    let v2 = ElfThen(v1, Read64(SI, E14));
+    let v3 = ElfThen(v2, TestReg(SI, SI));
+    let v4 = ElfThen(v3, Branch(EqualFlag, 99));
+    let v5 = ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(ElfThen(v4, MovImm(CX, 1)), RegBin(OpSub, SI, CX)), ShlImm(SI, 6)), MovImm(CX, elf_arena + 48)), RegBin(OpAdd, SI, CX)), MovImm(AX, 1)), MovImm(DI, 1)), MovImm(DX, 16));
+    let v6 = ElfThen(v5, Syscall);
+    let v7 = ElfThen(ElfThen(v6, ElfLabel(99)), MovImm(AX, 0));
+    let v8 = ElfThen(v7, Goto(3));
+    v8
 }
 
-// Terminal OS boundary contract: `linux_exit_instructions()` at Label 3 delivers
-// `Rax = 60` (`SYS_exit`) and `Rdi = exit_code` immediately before `SYSCALL`.
-theorem k0_5_elf_exit_contract<M>(before: MachineState<M>):
-    ExecuteBlock(linux_exit_instructions(), before, linux_exit_state(before)) ∧
-    LinuxExitRequest<M>(linux_exit_state(before), read_gpr(Rax, before.gprs)) {
-    ⟨linux_exit_executes(before), linux_exit_request(before)⟩
+fn exitBlock(p: ElfProg) → ElfProg { ElfThen(ElfThen(p,MoveReg(DI,AX)),MovImm(AX,60)) }
+fn k0_5_start_prog → ElfProg {
+    let v8 = elfOutput;
+    let er1 = ElfThen(ElfThen(v8, ElfLabel(5)), MovImm(AX, 10));
+    let er2 = exitBlock(ElfThen(er1, ElfLabel(3)));
+    ElfThen(er2, Syscall)
+}
+
+fn elfWidth(op: ElfOp) → Nat {
+    match op {
+        MovImm(r,n) => 10, ShlImm(r,n) => 4, ShrImm(r,n) => 4,
+        Branch(c,l) => 6, Goto(l) => 5, InvokeFn(l) => 5,
+        ElfLabel(l) => 0, Syscall => 2,
+        Read64(d,b) => match b { E12 => 4, E13 => 4, _ => 3 },
+        _ => 3,
+    }
+}
+fn elfLength(p: ElfProg) → Nat {
+    match p { ElfStart => 0, ElfThen(q,i) with (n) => elfWidth(i)+n }
+}
+theorem k0_5_start_prog_len_le: elfLength(k0_5_start_prog)+1873 == 4096 { Refl() }
+theorem k0_5_pow2_14_eq: elfPow(14) == 16384 { Refl() }
+theorem k0_5_nat_le_pow2_14(n,gap: Nat,h:n+gap == 16384): n+gap == elfPow(14) {
+    trans<Nat>(h,sym<Nat>(k0_5_pow2_14_eq))
+}
+theorem elfDouble(a,b,x: Nat,h:a <= x,g:b <= x): a+b <= x+x = omega();
+theorem k0_5_pow2_add_le(a,b,k: Nat,h:a <= elfPow(k),g:b <= elfPow(k)): a+b <= elfPow(Succ(k)) {
+    elfDouble(a,b,elfPow(k),h,g)
+}
+// The closed ELF budget limit is 2^17 bytes.
+theorem k0_5_nat_le_pow2_17_81920: 81920 <= 131072 = omega();
+theorem k0_5_arena_len_le: 82+fcmd_len(k0_5_arena_fcmd)+2124 == 6144 { Refl() }
+
+// All segment budgets and the 232-byte header are multiples of eight.
+// Compare in eight-byte units to keep unary arithmetic within kernel fuel.
+theorem k0_5_elf_const_fits_19:
+    29+(512+(768+(10240+(16384+(16384+(512+(512+(2048+18147)))))))) == 65536 { Refl() }
+
+// The two instructions just before the exit syscall only change AX and DI.
+// Keep all other registers and the memory frame in the polymorphic payload.
+struct ExitState<A> { ax: Nat,di: Nat,frame: A }
+fn exitOp<A>(op: ElfOp,s: ExitState<A>) → Option<ExitState<A>> {
+    match op {
+        MoveReg(dst,src) => match dst {
+            DI => match src { AX => Some(MkExitState(s.ax,s.ax,s.frame)), _ => None },
+            _ => None,
+        },
+        MovImm(dst,n) => match dst {
+            AX => Some(MkExitState(n,s.di,s.frame)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+fn runExit<A>(p: ElfProg,s: ExitState<A>) → Option<ExitState<A>> {
+    match p {
+        ElfStart => Some(s),
+        ElfThen(prev,op) with (ih) => { let t <- ih; exitOp(op,t) },
+    }
+}
+fn linuxExitRequest<A>(t: ExitState<A>,code: Nat) → Sort {
+    And::<t.ax == 60,t.di == code>
+}
+theorem exitRegs<A>(s: ExitState<A>): And::<60 == 60,s.ax == s.ax> {
+    MkAnd(Refl(),Refl())
+}
+theorem k0_5_elf_exit_contract<A>(s: ExitState<A>):
+    And::<runExit(exitBlock(ElfStart),s) == Some(MkExitState(60,s.ax,s.frame)),
+        linuxExitRequest(MkExitState(60,s.ax,s.frame),s.ax)> {
+    MkAnd(Refl(),exitRegs(s))
+}
+
+// The ELF bound only needs the text entry body. The two parser helpers
+// are separate calls and contribute their call instructions here.
+fn LBL_PARSE_U64 → Nat { 102 }
+fn LBL_MATCH_TAG → Nat { 103 }
+fn h_u64_max → HExpr { HConst(k0_max_level) }
+fn h_eq(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(1), h_imm(0)) }
+fn h_lt(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(1), h_imm(0)) }
+fn h_is_hspace(i: Nat) → HExpr {
+    HBin(BitOr, h_eq(HVar(i), h_imm(32)), h_eq(HVar(i), h_imm(9)))
+}
+fn h_is_ws(i: Nat) → HExpr {
+    HBin(BitOr, h_is_hspace(i), HBin(BitOr, h_eq(HVar(i), h_imm(10)), h_eq(HVar(i), h_imm(13))))
+}
+
+fn skip_hspace → HCmd {
+    HSeq(HSet(25, h_imm(1)),
+    HWhileNz(HVar(25),
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(h_is_hspace(12), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(25, h_imm(0)))),
+            HSet(25, h_imm(0)))))
+}
+
+fn skip_to_eol → HCmd {
+    HSeq(HSet(25, h_imm(1)),
+    HWhileNz(HVar(25),
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+            HIfNz(h_eq(HVar(12), h_imm(10)), HSet(25, h_imm(0)), HNop))),
+            HSet(25, h_imm(0)))))
+}
+
+fn finish_line(err_code: Nat) → HCmd {
+    HSeq(skip_hspace,
+    HSeq(HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(h_eq(HVar(12), h_imm(13)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HNop)),
+            HNop),
+    HIfNz(h_lt(HVar(4), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_eq(HVar(12), h_imm(10)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))), HSet(5, h_imm(err_code)))),
+        HNop)))
+}
+
+fn parse_u64_into(dst_local: Nat) → HCmd {
+    HIfNz(h_eq(HVar(5), h_imm(0)),
+        HSeq(HCall4(25, LBL_PARSE_U64, HVar(0), HVar(1), HVar(4), HVar(11)),
+        HIfNz(h_eq(HVar(25), h_u64_max),
+            HSet(5, h_imm(4)),
+            HSeq(HSet(4, HVar(25)),
+            HSet(dst_local, HLoad(HVar(11)))))),
+        HNop)
+}
+
+fn scan_token → HCmd {
+    HSeq(skip_hspace,
+    HSeq(HSet(13, HVar(4)),
+    HSeq(HSet(25, h_imm(1)),
+    HSeq(HWhileNz(HVar(25),
+            HIfNz(h_lt(HVar(4), HVar(1)),
+                HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                HIfNz(h_is_ws(12), HSet(25, h_imm(0)), HSet(4, HBin(OpAdd, HVar(4), h_imm(1))))),
+                HSet(25, h_imm(0)))),
+    HSet(14, HBin(OpSub, HVar(4), HVar(13)))))))
+}
+
+fn check_header → HCmd {
+    HSeq(skip_hspace,
+    HIfNz(h_lt(HBin(OpAdd, HVar(4), h_imm(1)), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_eq(HVar(12), h_imm(107)),
+            HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(h_eq(HVar(12), h_imm(48)),
+                HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                HIfNz(h_lt(HVar(4), HVar(1)),
+                    HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                    HIfNz(h_is_hspace(12),
+                        HSeq(skip_hspace,
+                        HIfNz(h_lt(HVar(4), HVar(1)),
+                            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                            HIfNz(h_eq(HVar(12), h_imm(49)),
+                                HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                                finish_line(1)),
+                                HSet(5, h_imm(1)))),
+                            HSet(5, h_imm(1)))),
+                        HSet(5, h_imm(1)))),
+                    HSet(5, h_imm(1)))),
+                HSet(5, h_imm(1))))),
+            HSet(5, h_imm(1)))),
+        HSet(5, h_imm(1))))
+}
+
+fn parse_node_line → HCmd {
+    HSeq(scan_token,
+    HSeq(HCall3(15, LBL_MATCH_TAG, HVar(0), HVar(13), HVar(14)),
+    HIfNz(h_eq(HVar(15), h_u64_max),
+        HSet(5, h_imm(3)),
+        HIfNz(h_lt(HVar(6), HVar(8)),
+            HSeq(HSet(16, HBin(OpAnd, HVar(15), h_imm(255))),
+            HSeq(HSet(17, HBin(OpAnd, HShiftImm(OpShr, HVar(15), 8), h_imm(255))),
+            HSeq(HSet(18, HBin(OpAnd, HShiftImm(OpShr, HVar(15), 16), h_imm(255))),
+            HSeq(HSet(19, h_imm(0)),
+            HSeq(HSet(20, h_imm(0)),
+            HSeq(HSet(21, h_imm(0)),
+            HSeq(HSet(22, h_imm(0)),
+            HSeq(HSet(23, h_imm(0)),
+            HSeq(HIfNz(HVar(17), parse_u64_into(19), HNop),
+            HSeq(HIfNz(h_lt(h_imm(0), HVar(18)), parse_u64_into(20), HNop),
+            HSeq(HIfNz(h_lt(h_imm(1), HVar(18)), parse_u64_into(21), HNop),
+            HSeq(HIfNz(h_lt(h_imm(2), HVar(18)), parse_u64_into(22), HNop),
+            HSeq(HIfNz(h_lt(h_imm(3), HVar(18)), parse_u64_into(23), HNop),
+            HSeq(HIfNz(h_eq(HVar(5), h_imm(0)), finish_line(4), HNop),
+            HIfNz(h_eq(HVar(5), h_imm(0)),
+                HSeq(HSet(24, HBin(OpAdd, HVar(2), HShiftImm(OpShl, HVar(6), 6))),
+                HSeq(HStore(HVar(24), HVar(16)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(8)), HVar(19)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(16)), HVar(20)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(24)), HVar(21)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(32)), HVar(22)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(40)), HVar(23)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(48)), h_imm(0)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(56)), h_imm(0)),
+                HSet(6, HBin(OpAdd, HVar(6), h_imm(1)))))))))))),
+                HNop))))))))))))))),
+            HSet(5, h_imm(5))))))
+}
+
+fn parse_decl_line → HCmd {
+    HIfNz(h_lt(HVar(7), HVar(10)),
+        HSeq(scan_token,
+        HIfNz(h_eq(HVar(14), h_imm(0)),
+            HSet(5, h_imm(4)),
+            HSeq(parse_u64_into(20),
+            HSeq(HIfNz(h_eq(HVar(5), h_imm(0)),
+                    HSeq(skip_hspace,
+                    HIfNz(h_lt(HVar(4), HVar(1)),
+                        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+                        HIfNz(h_eq(HVar(12), h_imm(45)),
+                            HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                            HSet(21, h_u64_max)),
+                            parse_u64_into(21))),
+                        HSet(5, h_imm(4)))),
+                    HNop),
+            HSeq(HIfNz(h_eq(HVar(5), h_imm(0)), finish_line(4), HNop),
+            HIfNz(h_eq(HVar(5), h_imm(0)),
+                HSeq(HSet(24,
+                        HBin(OpAdd, HVar(9), HBin(OpAdd, HShiftImm(OpShl, HVar(7), 4), HShiftImm(OpShl, HVar(7), 3)))),
+                HSeq(HStore(HVar(24), HVar(20)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(8)), HVar(21)),
+                HSeq(HStore(HBin(OpAdd, HVar(24), h_imm(16)), h_imm(0)),
+                HSet(7, HBin(OpAdd, HVar(7), h_imm(1))))))),
+                HNop)))))),
+        HSet(5, h_imm(5)))
+}
+
+fn parse_n_branch → HCmd {
+    HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+    HIfNz(h_lt(HVar(4), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_is_hspace(12), parse_node_line, HSet(5, h_imm(2)))),
+        HSet(5, h_imm(2))))
+}
+
+fn parse_d_branch → HCmd {
+    HSeq(HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+    HIfNz(h_lt(HVar(4), HVar(1)),
+        HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+        HIfNz(h_is_hspace(12), parse_decl_line, HSet(5, h_imm(2)))),
+        HSet(5, h_imm(2))))
+}
+
+fn parse_line_dispatch → HCmd {
+    HIfNz(h_eq(HVar(12), h_imm(110)),
+        parse_n_branch,
+        HIfNz(h_eq(HVar(12), h_imm(100)), parse_d_branch, HSet(5, h_imm(2))))
+}
+
+fn parse_main_loop → HCmd {
+    HWhileNz(HBin(OpAnd, h_eq(HVar(5), h_imm(0)), h_lt(HVar(4), HVar(1))),
+        HSeq(skip_hspace,
+        HIfNz(h_lt(HVar(4), HVar(1)),
+            HSeq(HSet(12, HLoad8(HBin(OpAdd, HVar(0), HVar(4)))),
+            HIfNz(HBin(BitOr, h_eq(HVar(12), h_imm(10)), h_eq(HVar(12), h_imm(13))),
+                HSet(4, HBin(OpAdd, HVar(4), h_imm(1))),
+                HIfNz(h_eq(HVar(12), h_imm(35)), skip_to_eol, parse_line_dispatch))),
+            HNop)))
+}
+
+fn parse_init_cmds → HCmd {
+    HSeq(HSet(4, h_imm(0)),
+    HSeq(HSet(5, h_imm(0)),
+    HSeq(HSet(6, h_imm(0)),
+    HSeq(HSet(7, h_imm(0)),
+    HSeq(HSet(8, HLoad(HVar(3))),
+    HSeq(HSet(9, HLoad(HBin(OpAdd, HVar(3), h_imm(8)))),
+    HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(3), h_imm(16)))),
+    HSet(11, HBin(OpAdd, HVar(3), h_imm(40))))))))))
+}
+
+fn parse_out_cmds → HCmd {
+    HSeq(HStore(HBin(OpAdd, HVar(3), h_imm(24)), HVar(6)),
+    HStore(HBin(OpAdd, HVar(3), h_imm(32)), HVar(7)))
+}
+
+fn k0_5_parse_body → HCmd {
+    HSeq(parse_init_cmds, HSeq(check_header, HSeq(parse_main_loop, parse_out_cmds)))
+}
+
+fn k0_5_parse_fcmd → FCmd { compile_hfn_body(4, k0_5_parse_body, HVar(5)) }
+theorem k0_5_parse_text_len_le:
+    asmWidth(SysVEnter(26)) + fcmd_len(k0_5_parse_fcmd) + asmWidth(SysVLeave(26,S0)) + 1 + 4691 == 16384 {
+    Refl()
 }

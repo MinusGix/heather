@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+default-run = "heather"
 
 [dependencies]
 heather-k1-modules = { path = "../k1-modules" }
@@ -19,4 +20,8 @@ workspace = true
 
 [[bin]]
 name = "heather-k1"
+path = "src/main.rs"
+
+[[bin]]
+name = "heather"
 path = "src/main.rs"

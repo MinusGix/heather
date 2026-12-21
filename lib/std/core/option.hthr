@@ -1,140 +1,104 @@
-// `Option<A>` and its basic transformation, chaining, and fallback operations.
-
-import logic;
 import bool;
 
 inductive Option<A> { None, Some(v: A) }
 
-fn Option::map<A, B>(self o: Option<A>, f: A → B) → Option<B> {
+fn Option_map<A, B>(o: Option<A>, f: A → B) → Option<B> {
     match o {
         None => None,
         Some(v) => Some(f(v)),
     }
 }
 
-fn Option::and_then<A, B>(self o: Option<A>, f: A → Option<B>) → Option<B> {
+fn Option_and_then<A, B>(o: Option<A>, f: A → Option<B>) → Option<B> {
     match o {
         None => None,
         Some(v) => f(v),
     }
 }
-
-// `Option` is a carrier of binding statements: `let x <- o;` exits with
-// `None` (docs/language/sequencing-surface-design.md §2.3).
-instance Bind<Option> { bind := Option::and_then }
-instance Pointed<Option> { pure := λ {A} a => Some(a) }
-
-fn Option::unwrap_or<A>(self o: Option<A>, d: A) → A {
-    if let Some(v) = o { v } else { d }
+fn Option_unwrap_or<A>(o: Option<A>, d: A) → A {
+    match o { Some(v) => v, None => d }
 }
 
-theorem Option::unwrap_or_some<A>(self o: Option<A>, v, d: A, eq: o = Some(v)): o.unwrap_or(d) = v {
-    j(sym(eq), λ x _ => x.unwrap_or(d) = v, refl)
+theorem Option_unwrap_or_some<A>(o: Option<A>, v, d: A, eq: o = Some(v)): Option_unwrap_or(o, d) = v {
+    by rw(eq)
 }
 
-theorem Option::unwrap_or_of_some<A>(x, d: A): (Some(x)).unwrap_or(d) = x { refl }
-theorem Option::unwrap_or_of_none<A>(d: A): (None).unwrap_or(d) = d { refl }
+theorem Option_unwrap_or_of_some<A>(x, d: A): Option_unwrap_or(Some(x), d) = x { Refl() }
+theorem Option_unwrap_or_of_none<A>(d: A): Option_unwrap_or(None<A>, d) = d { Refl() }
 
 // Whether an option holds a value (Rust's `is_some`/`is_none`), and whether
 // it holds one that `f` accepts (`is_some_and`).
-fn Option::is_some<A>(self o: Option<A>) → Bool {
+fn Option_is_some<A>(o: Option<A>) → Bool {
     match o { None => False, Some(_) => True }
 }
 
-fn Option::IsSome<A>(self o: Option<A>) → Type {
-    match o { Some(_) => True, None => False }
+fn Option_IsSome<A>(o: Option<A>) → Sort {
+    match o { Some(_) => Unit, None => Empty }
+}
+theorem Option_not_is_some_of_eq_none<A>(o: Option<A>, eq: o = None): ¬Option_IsSome(o) {
+    λ h => J(|x: Option<A>, p: o == x| Option_IsSome(x), h, eq)
 }
 
-theorem Option::is_some_of_eq_some<A>(o: Option<A>, v: A, eq: o = Some(v)): o.IsSome() {
-    j(sym(eq), λ x _ => x.IsSome(), trivial)
-}
-
-theorem Option::not_is_some_of_eq_none<A>(o: Option<A>, eq: o = None): ¬o.IsSome() {
-    λ h => j(eq, λ x _ => x.IsSome(), h)
-}
-
-theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a = b): a.IsSome() ↔ b.IsSome() {
-    j(eq, λ x _ => a.IsSome() ↔ x.IsSome(), Iff(mp := λ h => h, mpr := λ h => h))
-}
-
-fn Option::is_none<A>(self o: Option<A>) → Bool {
+fn Option_is_none<A>(o: Option<A>) → Bool {
     match o { None => True, Some(_) => False }
 }
 
-fn Option::is_some_and<A>(self o: Option<A>, f: A → Bool) → Bool {
+fn Option_is_some_and<A>(o: Option<A>, f: A → Bool) → Bool {
     match o { None => False, Some(a) => f(a) }
 }
 
-theorem Option::is_some_and_sound<A>(self o: Option<A>, f: A → Bool): o.is_some_and(f) = True → Exists<A>(λ a => o = Some(a) ∧ f(a) = True) {
-    match o { None => λ h => absurd(h), Some(a) => λ h => ⟨a, ⟨refl, h⟩⟩ }
+theorem Option_and_then_ext<A: Sort, B: Sort>(f, g: A → Option<B>, same: (v: A) → f(v) = g(v), o: Option<A>): Option_and_then(o, f) = Option_and_then(o, g) {
+    match o { None => Refl(), Some(v) => same(v) }
 }
 
-// The value an option known to be `Some` holds.
-fn Option::get<A>(self o: Option<A>) → o.is_some().IsTrue() → A {
-    match o { None => λ absent => false_elim(absent), Some(v) => λ _ => v }
+theorem Option_is_some_of_eq_some<A>(o: Option<A>, v: A, eq: o == Some(v)): Option_IsSome(o) {
+    eq_subst_l(Option_IsSome<A>, eq, Triv)
 }
-
-theorem Option::some_inj<A>(a, b: A, p: Some(a) = Some(b)): a = b {
-    j(p, λ y q => a = y.unwrap_or(a), refl)
+theorem Option_is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Iff<Option_IsSome(a), Option_IsSome(b)> {
+    J(|x: Option<A>, q: a == x| Iff<Option_IsSome(a), Option_IsSome(x)>, iff_refl<Option_IsSome(a)>(), eq)
 }
-
-// `None` is not `Some`: from such an equation anything follows.
-theorem Option::none_ne_some<A>(a: A, p: None<A>() = Some(a), T: Type): T {
-    j(sym(p), λ y q => match y as λ _ => Type { None => T, Some(_) => A }, a)
+theorem Option_some_inj<A>(a, b: A, p: Some(a) == Some(b)): a == b {
+    J(|y: Option<A>, q: Some(a) == y| a == Option_unwrap_or(y, a), Refl(), p)
 }
-
-// A statement about a chained option: it holds of `None`, and of what the
-// chain gives for every value the option holds.
-theorem Option::and_then_elim<A, B>(P: Option<B> → Type, none: P(None), o: Option<A>, f: A → Option<B>,
-    some: (v: A) → o = Some(v) → P(f(v))): P(o.and_then(f)) {
-    match o { None => none, Some(v) => some(v, refl) }
+theorem Option_none_ne_some<A>(a: A, p: None<A> == Some(a), T: Sort): T {
+    false_elim(Option_is_some_of_eq_some(None<A>, a, p))
 }
-
-// A chain that gave a value went through one.
-theorem Option::and_then_some<A, B>(o: Option<A>, f: A → Option<B>, b: B): o.and_then(f) = Some(b) →
-    Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = Some(b))) {
-    match o { None => λ h => absurd(h), Some(a) => λ h => Exists(a, ⟨refl, h⟩) }
+fn Option_get<A>(o: Option<A>) → Bool_IsTrue(Option_is_some(o)) → A {
+    match o { None => λ h => false_elim(h), Some(v) => λ h => v }
 }
-
-// A check in a chain: `next` where the check passed, nothing where it did
-// not.
-fn Bool::then<A>(self ok: Bool, next: Option<A>) → Option<A> { match ok { True => next, False => None } }
-
-theorem Bool::then_some<A>(self ok: Bool, next: Option<A>, a: A): ok.then(next) = Some(a) → (ok = True) ∧ (next = Some(a)) {
-    match ok { True => λ h => ⟨refl, h⟩, False => λ h => absurd(h) }
+theorem Option_is_some_and_sound<A>(o: Option<A>, f: A → Bool): Option_is_some_and(o, f) == True →
+    Exists<A>(λ a => And::<o == Some(a), f(a) == True>) {
+    match o { None => λ h => impossible_ft(h), Some(a) => λ h => MkExists(a, MkAnd(Refl(Some(a)), h)) }
 }
-
-// `invert h;`'s split lemmas for a chain (crates/elab/src/hypothesis_invert.rs):
-// the hypothesis given, the rest inferred.
-theorem Bool::then_split({A: Type}, {ok: Bool}, {next: Option<A>}, {a: A}, h: ok.then(next) = Some(a)): (ok = True) ∧ (next = Some(a)) {
-    ok.then_some(next, a, h)
+theorem Option_and_then_elim<A, B>(P: Option<B> → Sort, none: P(None<B>), o: Option<A>, f: A → Option<B>):
+    ((v: A) → o == Some(v) → P(f(v))) → P(Option_and_then(o, f)) {
+    match o { None => λ k => none, Some(v) => λ k => k(v, Refl()) }
 }
-
-theorem Option::and_then_split({A, B: Type}, {o: Option<A>}, {f: A → Option<B>}, {b: B}, h: o.and_then(f) = Some(b)):
-    Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = Some(b)))
-{
-    Option::and_then_some(o, f, b, h)
+theorem Option_and_then_some<A, B>(o: Option<A>, f: A → Option<B>, b: B): Option_and_then(o, f) == Some(b) →
+    Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) {
+    match o {
+        None => λ h => false_elim(Option_is_some_of_eq_some(None<B>, b, h)),
+        Some(a) => λ h => MkExists(a, MkAnd(Refl(Some(a)), h)),
+    }
 }
-
-theorem Option::map_split({A, B: Type}, {o: Option<A>}, {f: A → B}, {b: B}, h: o.map(f) = Some(b)): Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = b)) {
-    match o as λ q => q.map(f) = Some(b) → Exists<A>(λ a => (q = Some(a)) ∧ (f(a) = b)) {
-        None => λ e => absurd(e),
-        Some(a) => λ e => Exists(a, ⟨refl, Option::some_inj(f(a), b, e)⟩),
-    }(h)
+theorem Option_and_then_split<A, B>(o: Option<A>, f: A → Option<B>, b: B, h: Option_and_then(o, f) == Some(b)):
+    Exists<A>(λ a => And::<o == Some(a), f(a) == Some(b)>) { Option_and_then_some(o, f, b, h) }
+theorem Option_map_split<A, B>(o: Option<A>, f: A → B, b: B): Option_map(o, f) == Some(b) →
+    Exists<A>(λ a => And::<o == Some(a), f(a) == b>) {
+    match o {
+        None => λ h => false_elim(Option_is_some_of_eq_some(None<B>, b, h)),
+        Some(a) => λ h => MkExists(a, MkAnd(Refl(Some(a)), Option_some_inj(f(a), b, h))),
+    }
 }
-
-// Two continuations that answer alike give one chain.
-theorem Option::and_then_ext<A, B>(o: Option<A>, f, g: A → Option<B>, same: (v: A) → f(v) = g(v)): o.and_then(f) = o.and_then(g) {
-    match o { None => refl, Some(v) => same(v) }
+fn Option_checked<P, T>(d: Decide<P>, f: P → T) → Option<T> {
+    Bool_branch<Option<T>>(d.bit, λ e => Some(f(decide_true(d, e))), λ e => None, d.bit, Refl())
 }
-
-// ---------------------------------------------------------------------------
-// The checked form of a proof-taking call. `f?(args)` and `x.m?(args)` are
-// this combinator at the proof `f` takes after `args`: `Some` of the call
-// when its condition holds, decided at run time, and `None` otherwise
-// (docs/proof-guide.md, "Proof-taking calls"). The test is the condition's
-// `Decide` instance, so compiled code is the compare a programmer would write
-// (`if h: P { Some(f(h)) } else { None }`).
-fn Option::checked<P: Decide, T>(f: P → T) → Option<T> {
-    if h: P { Some(f(h)) } else { None }
+fn Bool_then<A>(ok: Bool, next: Option<A>) → Option<A> { match ok { True => next, False => None } }
+theorem Bool_then_some<A>(ok: Bool, next: Option<A>, a: A): Bool_then(ok, next) == Some(a) → And::<ok == True, next == Some(a)> {
+    match ok { True => λ h => MkAnd(Refl(), h), False => λ h => false_elim(Option_is_some_of_eq_some(None<A>, a, h)) }
 }
+theorem Bool_then_split<A>(ok: Bool, next: Option<A>, a: A, h: Bool_then(ok, next) == Some(a)): And::<ok == True, next == Some(a)> {
+    Bool_then_some(ok, next, a, h)
+}
+inst fn Option_bind() → Bind(λ A => Option<A>) { MkBind(λ A B o f => Option_and_then(o, f)) }
+inst fn Option_pointed() → Pointed(λ A => Option<A>) { MkPointed(λ A x => Some(x)) }

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 macro_rules! corpus {
     ($name:literal) => {
-        include_str!(concat!("../../k1-corpus/full/tactic/", $name, ".hthr"))
+        include_str!(concat!("../../../lib/std/tactic/", $name, ".hthr"))
     };
 }
 
@@ -43,7 +43,7 @@ const CD: &[&str] = &[
 macro_rules! engine {
     ($name:literal) => {
         include_str!(concat!(
-            "../../k1-corpus/full/tactic_engines/",
+            "../../../lib/std/tactic_engines/",
             $name,
             ".hthr"
         ))

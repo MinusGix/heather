@@ -30,8 +30,8 @@ source order. Match by name span to distinguish declarations with the
 same final spelling. `Surface::Receiver` marks `x`. Formatting restores
 both the prefix and `self`. Name resolution belongs to the elaborator.
 
-`cargo test -p heather-syntax-v2` checks seven original declarations
-from `lib/std/num`. Run the full converted library sweep separately from
+`cargo test -p heather-syntax-v2` parses, formats and round-trips every
+promoted `.hthr` file under `lib/`. Run the optional CLI sweep from
 the repository root. It uses temporary copies for parse, format, reparse
 and `fmt --check` and reports the file and source line counts.
 

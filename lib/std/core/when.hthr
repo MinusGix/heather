@@ -1,264 +1,145 @@
-// `When<T, P>`: a `T` that is there exactly when `P` holds
-// (docs/language/when-design.md). It is a decision of `P` that carries a value on its
-// yes side: `When<Unit, P>` is a decision of `P`, and nobody supplies a
-// decision procedure for `P` in general, since whoever built the value
-// decided this case. With the proof the value is taken (`w.val()`, the proof found by `known`, or `w.val(holds := h)`); without
-// it a `match` puts the reader in the branch, with `P` or `¬P` in hand.
-//
-// Heather keeps proof relevance, so a `match` on a `When` eliminates into
-// `Type` and `holds`/`fails` are ordinary fields. Every member below reduces
-// as soon as its subject is a constructor, whatever the proofs inside are:
-// none of them compares two proofs. A `When` is meant to be transient (built,
-// then consumed by `match`, `val` or a chain); a specification belongs on the
-// proof-taking function a `When` is made from (docs/language/when-design.md §3, §7).
-
-import logic; import bool; import option; import solver_laws;
-
-inductive When<T, P> { Present(value: T, holds: P), Absent(fails: ¬P) }
-
-// The value, given a (squashed, proof-irrelevant) proof of the condition.
-// The `Absent` arm cannot be reached: its refutation meets the proof via
-// `unsquash_empty`, and because `holds` is `∥P∥`, any two proofs produce
-// definitionally equal `.val(...)` terms (`When::val_irrel` is `refl`).
-fn When::val<T, P>(self w: When<T, P>, holds: ∥P∥ := known) → T {
-    match w { Present(value, _) => value, Absent(fails) => false_elim(unsquash_empty(squash_map(holds, fails))) }
+import common;
+inductive When<T, P> { Present(value: T, holds: P), Absent(fails: Not(P)) }
+fn When_val<T, P>(w: When<T, P>, holds: Squash(P)) → T {
+    match w { Present(value, _) => value, Absent(fails) => false_elim(UnsquashEmpty(squash_map(holds, fails))) }
 }
-
-// The decision a `When` is.
-fn When::decision<T, P>(self w: When<T, P>) → P ∨ ¬P {
+fn When_decision<T, P>(w: When<T, P>) → Or<P, Not(P)> {
     match w { Present(_, holds) => Inl(holds), Absent(fails) => Inr(fails) }
 }
-
-fn When::is_present<T, P>(self w: When<T, P>) → Bool {
+fn When_is_present<T, P>(w: When<T, P>) → Bool {
     match w { Present(_, _) => True, Absent(_) => False }
 }
-
-// The value as an `Option`, forgetting why.
-fn When::option<T, P>(self w: When<T, P>) → Option<T> {
+fn When_option<T, P>(w: When<T, P>) → Option<T> {
     match w { Present(value, _) => Some(value), Absent(_) => None }
 }
-
-fn When::unwrap_or<T, P>(self w: When<T, P>, fallback: T) → T {
+fn When_unwrap_or<T, P>(w: When<T, P>, fallback: T) → T {
     match w { Present(value, _) => value, Absent(_) => fallback }
 }
-
-fn When::map<T, U, P>(self w: When<T, P>, f: T → U) → When<U, P> {
+fn When_map<T, U, P>(w: When<T, P>, f: T → U) → When<U, P> {
     match w { Present(value, holds) => Present(f(value), holds), Absent(fails) => Absent(fails) }
 }
-
-// The condition restated: the same value under an equivalent condition.
-fn When::restate<T, P, Q>(self w: When<T, P>, to: Q → P, from: P → Q) → When<T, Q> {
+fn When_restate<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q) → When<T, Q> {
     match w {
         Present(value, holds) => Present(value, from(holds)),
         Absent(fails) => Absent(λ (q: Q) => fails(to(q))),
     }
 }
-
-// Chaining (docs/language/when-design.md §6): the continuation sees the value and its
-// condition, and `back` is why an absent `w` makes the result absent, since a
-// `Q` that implies `P` is refuted by `¬P`.
-fn When::and_then<T, U, P, Q>(self w: When<T, P>, k: T → P → When<U, Q>, back: Q → P) → When<U, Q> {
+fn When_and_then<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q → P) → When<U, Q> {
     match w {
         Present(value, holds) => k(value, holds),
         Absent(fails) => Absent(λ (q: Q) => fails(back(q))),
     }
 }
 
-// ---------------------------------------------------------------------------
-// Test, then build: the tested form of a proof-taking function `f`.
-// `When::of(f)` is the term `if h: P { Present(f(h), h) } else { Absent(h) }`,
-// a match on the decision's bit, so compiled code is the compare a programmer
-// would write (docs/language/decidable-if-expression-design.md).
-fn When::of<P: Decide, T>(f: P → T) → When<T, P> {
-    if h: P { Present(f(h), h) } else { Absent(h) }
+fn When_of_bit<P, T>(d: Decide<P>, f: P → T, bit: Bool) → d.bit == bit → When<T, P> {
+    match bit {
+        True => λ e => Present(f(decide_true(d, e)), decide_true(d, e)),
+        False => λ e => Absent(decide_false(d, e)),
+    }
+}
+fn When_of<P, T>(d: Decide<P>, f: P → T) → When<T, P> { When_of_bit(d, f, d.bit, Refl()) }
+theorem When_of_unfold<P, T>(d: Decide<P>, f: P → T): When_of(d, f) == When_of_bit(d, f, d.bit, Refl()) { Refl() }
+theorem When_of_bit_cases<P, T>(d: Decide<P>, f: P → T, M: When<T, P> → Sort,
+    yes: (h: P) → M(Present(f(h), h)), no: (n: Not(P)) → M(Absent<T, P>(n)), bit: Bool):
+    (e: d.bit == bit) → M(When_of_bit(d, f, bit, e)) {
+    match bit {
+        True => λ e => yes(decide_true(d, e)),
+        False => λ e => no(decide_false(d, e)),
+    }
+}
+theorem When_of_cases<P, T>(d: Decide<P>, f: P → T, M: When<T, P> → Sort,
+    yes: (h: P) → M(Present(f(h), h)), no: (n: Not(P)) → M(Absent<T, P>(n))): M(When_of(d, f)) {
+    When_of_bit_cases(d, f, M, yes, no, d.bit, Refl())
 }
 
-// `When::of` with its bit and the bit's equation as parameters. A proof about
-// `When::of(f)` cases on a stuck bit, and casing an `if h:` whose branch uses
-// `h` is refused today (issues/if-evidence-proof-by-cases.md): motive
-// synthesis abstracts the bit everywhere but inside `decide_true`'s type.
-// Here the bit is a parameter, so the case split is an ordinary one, and
-// `When::of(f)` is this function at the bit and `refl` (`of_unfold`).
-fn When::of_bit<P: Decide, T>(f: P → T, bit: Bool, e: decide_bit<P>() = bit) → When<T, P> {
-    match bit as λ c => decide_bit<P>() = c → When<T, P> {
-        True => λ e => Present(f(decide_true<P>(e)), decide_true<P>(e)),
-        False => λ e => Absent(decide_false<P>(e)),
-    }(e)
+theorem When_val_irrel<T, P>(w: When<T, P>, h1, h2: Squash(P)): When_val(w, h1) == When_val(w, h2) { Refl() }
+theorem When_val_congr<T, P>(w1, w2: When<T, P>, eq: w1 == w2, h1, h2: Squash(P)): When_val(w1, h1) == When_val(w2, h2) {
+    by rw(eq)
 }
-
-theorem When::of_unfold<P: Decide, T>(f: P → T): When::of<P, T>(f) = When::of_bit<P, T>(f, decide_bit<P>(), refl) { refl }
-
-theorem When::of_bit_cases<P: Decide, T>(f: P → T, M: When<T, P> → Type,
-    yes: (holds: P) → M(Present(f(holds), holds)), no: (fails: ¬P) → M(Absent(fails)),
-    bit: Bool, e: decide_bit<P>() = bit): M(When::of_bit<P, T>(f, bit, e)) {
-    match bit as λ c => (e: decide_bit<P>() = c) → M(When::of_bit<P, T>(f, c, e)) {
-        True => λ e => yes(decide_true<P>(e)),
-        False => λ e => no(decide_false<P>(e)),
-    }(e)
-}
-
-// The elimination a client of `When::of` proves by: a statement that holds
-// of every `Present(f(h), h)` and every `Absent(n)` holds of the test.
-theorem When::of_cases<P: Decide, T>(f: P → T, M: When<T, P> → Type,
-    yes: (holds: P) → M(Present(f(holds), holds)), no: (fails: ¬P) → M(Absent(fails))): M(When::of<P, T>(f)) {
-    When::of_bit_cases<P, T>(f, M, yes, no, decide_bit<P>(), refl)
-}
-
-// ---------------------------------------------------------------------------
-// Laws a client cites.
-
-theorem When::val_irrel<T, P>(w: When<T, P>, h1, h2: ∥P∥): w.val(holds := h1) = w.val(holds := h2) { refl }
-
-theorem When::val_congr<T, P>(w1, w2: When<T, P>, eq: w1 = w2, h1, h2: ∥P∥): w1.val(holds := h1) = w2.val(holds := h2) {
-    j(eq, λ y _ => w1.val(holds := h1) = y.val(holds := h1), refl)
-}
-
-theorem When::val_present<T, P>(value: T, holds: P, h: ∥P∥): Present<T, P>(value, holds).val(holds := h) = value { refl }
-
-theorem When::map_val<T, U, P>(w: When<T, P>, f: T → U, h: ∥P∥): w.map(f).val(holds := h) = f(w.val(holds := h)) {
+theorem When_val_present<T, P>(value: T, holds: P, h: Squash(P)): When_val(Present<T, P>(value, holds), h) == value { Refl(value) }
+theorem When_map_val<T, U, P>(w: When<T, P>, f: T → U, h: Squash(P)): When_val(When_map(w, f), h) == f(When_val(w, h)) {
     match w {
-        Present(_, _) => refl,
-        Absent(fails) => false_elim(unsquash_empty(squash_map(h, fails))),
+        Present(_, _) => Refl(),
+        Absent(fails) => false_elim(UnsquashEmpty(squash_map(h, fails))),
     }
 }
-
-theorem When::restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q, h: ∥Q∥):
-    w.restate(to, from).val(holds := h) = w.val(holds := squash_map(h, to)) {
+theorem When_and_then_present<T, U, P, Q>(value: T, holds: P, k: T → P → When<U, Q>, back: Q → P):
+    When_and_then(Present<T, P>(value, holds), k, back) == k(value, holds) { Refl(k(value, holds)) }
+theorem When_and_then_absent<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q → P, fails: Not(P)):
+    When_is_present(When_and_then(w, k, back)) == False {
+    match w { Present(_, holds) => false_elim(fails(holds)), Absent(_) => Refl() }
+}
+theorem When_holds_of_present<T, P>(w: When<T, P>): When_is_present(w) == True → P {
+    match w { Present(_, holds) => λ h => holds, Absent(_) => λ h => impossible_ft(h) }
+}
+theorem When_present_of_holds<T, P>(w: When<T, P>, h: P): When_is_present(w) == True {
+    match w { Present(_, _) => Refl(), Absent(fails) => false_elim(fails(h)) }
+}
+theorem When_is_present_iff<T, P>(w: When<T, P>): Iff::<When_is_present(w) == True, P> {
+    MkIff(λ e => When_holds_of_present(w, e), λ h => When_present_of_holds(w, h))
+}
+theorem When_option_val<T, P>(w: When<T, P>, h: P): When_option(w) == Some(When_val(w, MkSquash(h))) {
+    match w { Present(_, _) => Refl(), Absent(fails) => false_elim(fails(h)) }
+}
+theorem When_option_some_iff<T, P>(w: When<T, P>): Iff::<Exists<T>(λ v => When_option(w) == Some(v)), P> {
     match w {
-        Present(_, _) => refl,
-        Absent(fails) => false_elim(unsquash_empty(squash_map(squash_map(h, to), fails))),
+        Present(v, p) => MkIff(λ e => p, λ h => MkExists(v, Refl(Some(v)))),
+        Absent(n) => MkIff(λ e => Option_none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))),
     }
 }
+theorem When_option_none<T, P>(w: When<T, P>, fails: Not(P)): When_option(w) == None {
+    match w { Present(_, holds) => false_elim(fails(holds)), Absent(_) => Refl() }
+}
 
-theorem When::and_then_present<T, U, P, Q>(value: T, holds: P, k: T → P → When<U, Q>, back: Q → P):
-    Present<T, P>(value, holds).and_then(k, back) = k(value, holds) { refl }
-
-theorem When::and_then_absent<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q → P, fails: ¬P):
-    w.and_then(k, back).is_present() = False {
+theorem When_of_val<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P):
+    When_val<T, P>(When_of<P, T>(d, f), MkSquash(h)) == f(h) {
+    When_of_cases<P, T>(d, f, λ w => When_val(w, MkSquash(h)) == f(h),
+        λ p => same(p, h), λ n => false_elim(n(h)))
+}
+theorem When_of_squashed_val<P, T>(d: Decide<P>, f: Squash(P) → T, h: Squash(P)):
+    When_val<T, P>(When_of<P, T>(d, λ p => f(MkSquash(p))), h) == f(h) {
+    When_of_cases<P, T>(d, λ p => f(MkSquash(p)), λ w => When_val(w, h) == f(h),
+        λ p => J(|x: Squash(P), q: MkSquash(p) == x| f(MkSquash(p)) == f(x), Refl(), squash_unique(MkSquash(p), h)), λ n => false_elim(UnsquashEmpty(squash_map(h, n))))
+}
+theorem When_of_option<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P):
+    When_option(When_of<P, T>(d, f)) == Some(f(h)) {
+    When_of_cases<P, T>(d, f, λ w => When_option(w) == Some(f(h)),
+        λ p => J(|y: T, q: f(p) == y| Some(f(p)) == Some(y), Refl(), same(p, h)),
+        λ n => false_elim(n(h)))
+}
+theorem When_of_option_none<P, T>(d: Decide<P>, f: P → T, fails: Not(P)): When_option(When_of<P, T>(d, f)) == None {
+    When_option_none(When_of<P, T>(d, f), fails)
+}
+fn When_from_option<T>(o: Option<T>) → When<T, Option_IsSome(o)> {
+    match o { Some(v) => Present(v, Triv), None => Absent<T, Empty>(|h: Empty| h) }
+}
+theorem When_from_option_val_some<T>(o: Option<T>, v: T, eq: o == Some(v), h: Squash(Option_IsSome(o))):
+    When_val(When_from_option(o), h) == v {
+    eq_subst_l<Option<T>>(|x: Option<T>| (p: Squash(Option_IsSome(x))) → When_val(When_from_option(x), p) == v,
+        eq, λ p => Refl(v), h)
+}
+theorem When_from_option_val_eq<T>(a, b: Option<T>, eq: a == b, ha: Squash(Option_IsSome(a)), hb: Squash(Option_IsSome(b))):
+    When_val(When_from_option(a), ha) == When_val(When_from_option(b), hb) {
+    J(|x: Option<T>, q: a == x| (p: Squash(Option_IsSome(x))) → When_val(When_from_option(a), ha) == When_val(When_from_option(x), p),
+        λ p => Refl(), eq)(hb)
+}
+theorem When_restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q):
+    (h: Squash(Q)) → When_val(When_restate<T, P, Q>(w, to, from), h) == When_val(w, squash_map(h, to)) {
     match w {
-        Present(_, holds) => false_elim(fails(holds)),
-        Absent(_) => refl,
+        Present(v, p) => λ h => Refl(v),
+        Absent(n) => λ h => false_elim(UnsquashEmpty(squash_map(h, |q: Q| n(to(q))))),
     }
 }
-
-// Exactly when `P`: a `When` holds a value if and only if its condition holds.
-theorem When::holds_of_present<T, P>(w: When<T, P>, e: w.is_present() = True): P {
-    match w as λ x => x.is_present() = True → P {
-        Present(_, holds) => λ _ => holds,
-        Absent(_) => λ (no: False = True) => absurd(no),
-    }(e)
-}
-
-theorem When::present_of_holds<T, P>(w: When<T, P>, h: P): w.is_present() = True {
-    match w {
-        Present(_, _) => refl,
-        Absent(fails) => false_elim(fails(h)),
-    }
-}
-
-theorem When::is_present_iff<T, P>(w: When<T, P>): w.is_present() = True ↔ P {
-    Iff(mp := λ e => When::holds_of_present(w, e), mpr := λ h => When::present_of_holds(w, h))
-}
-
-// The same, through `option`: `Some` exactly when `P`, and then its value is
-// the one `val` takes.
-theorem When::option_val<T, P>(w: When<T, P>, h: P): w.option() = Some(w.val(holds := h)) {
-    match w {
-        Present(_, _) => refl,
-        Absent(fails) => false_elim(fails(h)),
-    }
-}
-
-theorem When::option_some_iff<T, P>(w: When<T, P>): (∃ v: T, w.option() = Some(v)) ↔ P {
-    Iff(mp := λ (s: ∃ v: T, w.option() = Some(v)) => (match w as λ x => x.option() = Some(s.witness) → P {
-            Present(_, holds) => λ _ => holds,
-            Absent(_) => λ no => Option::none_ne_some(s.witness, no, P),
-        })(s.proof),
-        mpr := λ h => Exists(witness := w.val(holds := h), proof := When::option_val(w, h)))
-}
-
-// A refuted condition leaves nothing.
-theorem When::option_none<T, P>(w: When<T, P>, fails: ¬P): w.option() = None {
-    match w {
-        Present(_, holds) => false_elim(fails(holds)),
-        Absent(_) => refl,
-    }
-}
-
-// The test agrees with the proof-taking function, where that function does
-// not look at its proof (`same`: `Vec::at` and checked arithmetic pass
-// `refl`). Without `same` the two sides take `f` at two proofs, and Heather
-// does not identify them in general (docs/language/when-design.md §7).
-theorem When::of_val<P: Decide, T>(f: P → T, same: (a, b: P) → f(a) = f(b), h: P): When::of<P, T>(f).val(holds := h) = f(h) {
-    When::of_cases<P, T>(f, λ w => w.val(holds := h) = f(h),
-        λ holds => same(holds, h),
-        λ fails => false_elim(fails(h)))
-}
-
-// When `f` takes its condition squashed (`Vec::at`, `SeqRead::at`), proof
-// irrelevance is definitional and `same` is not needed.
-theorem When::of_squashed_val<P: Decide, T>(f: ∥P∥ → T, h: ∥P∥): When::of<P, T>(λ p => f(p)).val(holds := h) = f(h) {
-    When::of_cases<P, T>(λ p => f(p), λ w => w.val(holds := h) = f(h),
-        λ _ => refl,
-        λ fails => false_elim(unsquash_empty(squash_map(h, fails))))
-}
-
-theorem When::of_option<P: Decide, T>(f: P → T, same: (a, b: P) → f(a) = f(b), h: P): When::of<P, T>(f).option() = Some(f(h)) {
-    When::of_cases<P, T>(f, λ w => w.option() = Some(f(h)),
-        λ holds => j(same(holds, h), λ y _ => Some(f(holds)) = Some(y), refl),
-        λ fails => false_elim(fails(h)))
-}
-
-theorem When::of_option_none<P: Decide, T>(f: P → T, fails: ¬P): When::of<P, T>(f).option() = None {
-    When::option_none(When::of<P, T>(f), fails)
-}
-
-// Lift an `Option<T>` into `When<T, o.IsSome()>`, preserving the exact
-// value when present and carrying the contradiction when `None`.
-fn When::from_option<T>(o: Option<T>) → When<T, o.IsSome()> {
-    match o as λ q => When<T, q.IsSome()> {
-        Some(v) => Present(value := v, holds := trivial),
-        None => Absent(fails := λ no => no),
-    }
-}
-
-theorem When::from_option_val_some<T>(o: Option<T>, v: T, eq: o = Some(v), h: ∥o.IsSome()∥):
-    When::from_option(o).val(holds := h) = v {
-    j(sym(eq), λ q _ => (hh: ∥q.IsSome()∥) → When::from_option(q).val(holds := hh) = v,
-        λ _ => refl)(h)
-}
-
-theorem When::from_option_val_eq<T>(a, b: Option<T>, eq: a = b, ha: ∥a.IsSome()∥, hb: ∥b.IsSome()∥):
-    When::from_option(a).val(holds := ha) = When::from_option(b).val(holds := hb) {
-    j(eq, λ x _ => (p: ∥x.IsSome()∥) → When::from_option(a).val(holds := ha) = When::from_option(x).val(holds := p),
-        λ _ => refl)(hb)
-}
-
-// ---------------------------------------------------------------------------
-// Registered `cs_grind` rules (docs/language/when-design.md §12).
-
-register def when_val_rules: GrindRule = grind_rule(name_of(When::val), Rewrite, [
-    name_of(When::val_present),
-    name_of(When::map_val),
-    name_of(When::restate_val),
-    name_of(When::of_squashed_val),
-    name_of(When::from_option_val_some),
-]);
-
-register def when_present_rules: GrindRule = grind_rule(name_of(When::is_present), Rewrite, [
-    name_of(When::present_of_holds),
-    name_of(When::and_then_absent),
-]);
-
-register def when_holds_rules: GrindRule = grind_rule(name_of(When::is_present), Forward, [
-    name_of(When::holds_of_present),
-]);
-
-register def when_option_rules: GrindRule = grind_rule(name_of(When::option), Rewrite, [
-    name_of(When::option_val),
-    name_of(When::option_none),
-]);
-
-register def when_and_then_rules: GrindRule = grind_rule(name_of(When::and_then), Rewrite, [
-    name_of(When::and_then_present),
-]);
+// Preserve membership in the grind registry. The legacy rewrite and forward
+// modes are metadata of the separate solver_laws library.
+register grind When_val_present;
+register grind When_map_val;
+register grind When_restate_val;
+register grind When_of_squashed_val;
+register grind When_from_option_val_some;
+register grind When_present_of_holds;
+register grind When_and_then_absent;
+register grind When_holds_of_present;
+register grind When_option_val;
+register grind When_option_none;
+register grind When_and_then_present;

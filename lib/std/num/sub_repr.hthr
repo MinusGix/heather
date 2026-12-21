@@ -1,34 +1,55 @@
-// `SubRepr<C, M>(to_model)`: exact subobject / partial retraction of a model
-// carrier `M`, the inverse companion to `View<C, out V>`.
-//
-// Whereas `View<C, out V>` maps every `C` onto its unique canonical abstract
-// model (often many-to-one, often up to setoid `≈`), `SubRepr<C, M>(to_model)`
-// states that `to_model : C → M` embeds `C` injectively onto the representable
-// subset `Fits : M → Type`, with partial inverse `of_model : (m: M) → ∥Fits(m)∥ → C`.
-//
-// Indexing by `to_model` (like `Cast<A, B>(map)` and `Monoid<A>(op)`) lets one
-// carrier — such as `u64`, `Nat`, or `Fin(n + 1)` — faithfully represent a
-// subobject of both `Nat` and `Int` without conflicting with `View`'s `out`
-// parameter. Non-numeric examples (`Char` / `Ascii` in `Nat`, `Dyadic` /
-// `Float` in `Rat`, `NonZero<N>` in `Nat`) follow the same interface.
+struct Iff<P, Q> { mp: P -> Q, mpr: Q -> P }
+struct And<P, Q> { left: P, right: Q }
+inductive Or<P, Q> { Inl(p: P), Inr(q: Q) }
+theorem sym<A>(x, y: A, h: x == y): y == x = by rw(h);
+theorem map_eq<A, B>(f: A -> B, a, b: A, h: a == b): f(a) == f(b) = by rw(h);
 
-import logic;
+// Fits is an explicit family parameter to the dictionary.
+struct SubRepr<C, M>(f: C -> M, fits: M -> Sort) {
+    self_fit: Pi(|x: C| fits(f(x))),
+    of_model: Pi(|m: M| Squash(fits(m)) -> C),
+    section: Pi(|m: M| Pi(|ok: Squash(fits(m))| f(of_model(m, ok)) == m)),
+    inj: Pi(|a, b: C| f(a) == f(b) -> a == b),
+}
+theorem of_model_to_model<C, M>(f: C -> M, fits: M -> Sort,
+    r: SubRepr<C, M>(f, fits), x: C, ok: Squash(fits(f(x)))):
+    r.of_model(f(x), ok) == x =
+    r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok));
 
-class SubRepr<C, M>(to_model: C → M) {
-    Fits: M → Type,
-    fits_self: (x: C) → Fits(to_model(x)),
-    of_model: (m: M) → ∥Fits(m)∥ → C,
-    to_model_of_model: (m: M) → (ok: ∥Fits(m)∥) → to_model(of_model(m, ok)) = m,
-    to_model_inj: (a, b: C) → to_model(a) = to_model(b) → a = b,
+theorem eq_iff_model<C, M>(f: C -> M, fits: M -> Sort,
+    r: SubRepr<C, M>(f, fits), a, b: C): Iff::<a == b, f(a) == f(b)> =
+    MkIff(map_eq(f, a, b), r.inj(a, b));
+theorem trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
+    J(|u: A, p: y == u| x == u, h, g)
 }
 
-theorem SubRepr::of_model_to_model<C, M>({to_model: C → M},
-    x: C, R: SubRepr<C, M>(to_model) := infer, ok: ∥R.Fits(to_model(x))∥ := known):
-    R.of_model(to_model(x), ok) = x {
-    R.to_model_inj(R.of_model(to_model(x), ok), x, R.to_model_of_model(to_model(x), ok))
+// Range models store erased evidence. The value determines the element.
+struct Restricted<M>(F: M -> Sort) {
+    value: M,
+    valid: Squash(F(value)),
 }
-
-theorem SubRepr::eq_iff_model<C, M>({to_model: C → M}, a, b: C, R: SubRepr<C, M>(to_model) := infer):
-    a = b ↔ to_model(a) = to_model(b) {
-    Iff(λ eq => cong(eq, f := to_model), λ eq => R.to_model_inj(a, b, eq))
+fn project<M>(F: M -> Sort, x: Restricted<M>(F)) -> M { x.value }
+fn restrict<M>(F: M -> Sort, x: M, h: Squash(F(x))) -> Restricted<M>(F) { MkRestricted(x, h) }
+theorem restrict_eq<M>(F: M -> Sort, a, b: M, h: Squash(F(a)), e: a == b):
+    Pi(|q: Squash(F(b))| restrict(F, a, h) == restrict(F, b, q)) =
+    J(|v: M, p: a == v| Pi(|q: Squash(F(v))| restrict(F, a, h) == restrict(F, v, q)),
+        |q: Squash(F(a))| Refl(), e);
+theorem project_inj<M>(F: M -> Sort, x, y: Restricted<M>(F)): x.value == y.value -> x == y {
+    match x {
+        MkRestricted(a, h) => match y {
+            MkRestricted(b, q) => |e: a == b| restrict_eq(F, a, b, h, e, q),
+        },
+    }
+}
+fn recover<P>(h: Squash(P), c: Or::<P, P -> Empty>) -> P {
+    match c {
+        Inl(p) => p,
+        Inr(no) => ElimEmpty(|e: Empty| P,
+            UnsquashEmpty(ElimSquash(|z: Squash(P)| Empty, |p: P| MkSquash(no(p)), h))),
+    }
+}
+fn range_repr<M>(F: M -> Sort, dec: Pi(|v: M| Or::<F(v), F(v) -> Empty>)) ->
+    SubRepr<Restricted<M>(F), M>(project(F), F) {
+    MkSubRepr(|x: Restricted<M>(F)| recover(x.valid, dec(x.value)), restrict(F),
+        |x: M, h: Squash(F(x))| Refl(x), project_inj(F))
 }

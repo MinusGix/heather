@@ -11,12 +11,5 @@ name = "heather_core_kernel"
 # can be read in one sitting.
 [dependencies]
 
-# Integration tests bridge elaborated Heather modules into K0's wire format.
-[dev-dependencies]
-heather-cache = { path = "../cache" }
-heather-cli = { path = "../cli" }
-heather-elab-lib = { path = "../elab-lib" }
-heather-kernel-lib = { path = "../kernel-lib" }
-
 [lints]
 workspace = true

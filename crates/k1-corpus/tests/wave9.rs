@@ -99,10 +99,6 @@ fn project() -> Vec<u8> {
     let mut expected = vec![("support", 6), ("entry", 4)];
     for (path, count) in PORTS {
         let (area, name) = path.rsplit_once('/').unwrap();
-        assert!(
-            root.join(format!("../../../lib/std/{path}.hthr")).is_file(),
-            "missing {path}"
-        );
         for wave in 1..=8 {
             // Earlier waves also qualified names, e.g. parser_core.
             for stem in [name.to_owned(), format!("{area}_{name}")] {

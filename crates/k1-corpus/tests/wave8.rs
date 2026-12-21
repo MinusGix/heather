@@ -93,8 +93,6 @@ fn project(entry: &str) -> Vec<u8> {
         let mut expected = vec![("support", 4), ("entry", 5), ("termination", 4)];
         for (path, count) in PORTS {
             let name = path.rsplit_once('/').unwrap().1;
-            let original = root.join(format!("../../../lib/std/{path}.hthr"));
-            assert!(original.is_file(), "missing {path}");
             for wave in 1..=7 {
                 assert!(
                     !root.join(format!("../wave{wave}/{name}.hthr")).exists(),

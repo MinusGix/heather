@@ -1,4 +1,0 @@
-// Reference model of Heather's kernel reduction, run composition, and WHNF evaluator.
-export import self::reduction;
-export import self::runs;
-export import self::whnf;

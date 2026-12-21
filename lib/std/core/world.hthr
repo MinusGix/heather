@@ -1,238 +1,189 @@
-// Scoped proof worlds (docs/language/proof-worlds-design.md, issues/proof-worlds.md):
-// inside-to-outside internal logics that lower to ordinary constructive terms
-// with no kernel change.
-//
-// - `Dne<P>`: constructive double negation (`¬¬P`), with `Dne::em` (excluded
-//   middle with zero axioms) and `Dne::exit` via `Stable<P>`.
-// - `Squash` exit: `SquashOut<P>` and `Squash::exit` for `within Squash { … }`
-//   (beside `Squash::recover` for any `Decide<P>`).
-// - `Directed<I>(le)` and `Eventually<I>(le, P)`: pointwise filter world for
-//   `within Eventually for n { … }`, combining thresholds automatically and
-//   exiting constant goals via `Eventually::extract`.
-
-import logic;
 import bool;
-import nat;
 
-// ---------------------------------------------------------------------------
-// Constructive double negation (`Dne`): classical reasoning inside,
-// constructive proof out at any `Stable` goal.
-
-record Dne<P> { run: ¬¬P }
-
-fn Dne::pure<P>(p: P) → Dne<P> { Dne(λ k => k(p)) }
-
-fn Dne::bind<P, Q>(self m: Dne<P>, f: P → Dne<Q>) → Dne<Q> {
-    Dne(λ k => m.run(λ p => f(p).run(k)))
+struct Dne<P> { run: Not(Not(P)) }
+fn Dne_pure<P>(p: P) → Dne<P> { MkDne<P>(λ k => k(p)) }
+fn Dne_bind<P, Q>(m: Dne<P>, f: P → Dne<Q>) → Dne<Q> {
+    MkDne<Q>(λ k => m.run(λ p => f(p).run(k)))
 }
-
-instance Bind<Dne> { bind := λ {A} {B} m f => m.bind(f) }
-instance Pointed<Dne> { pure := λ {A} a => Dne::pure(a) }
-
-// Constructive excluded middle inside `Dne` (zero axioms).
-theorem Dne::em(P: Type): Dne<P ∨ ¬P> {
-    Dne(λ k => k(Inr(λ p => k(Inl(p)))))
+inst fn bind_dne() → Bind(λ A => Dne<A>) { MkBind(λ A B m f => Dne_bind(m, f)) }
+inst fn pointed_dne() → Pointed(λ A => Dne<A>) { MkPointed(λ A a => Dne_pure(a)) }
+theorem Dne_em(P: Sort): Dne<Or<P, Not(P)>> {
+    MkDne<Or<P, Not(P)>>(λ k => k(Inr<P, Not(P)>(|p: P| k(Inl<P, Not(P)>(p)))))
 }
+theorem Dne_by_contradiction<P>(f: Not(P) → Empty): Dne<P> { MkDne<P>(f) }
+theorem Dne_of<P>(h: Not(Not(P))): Dne<P> { MkDne<P>(h) }
 
-// Proof by contradiction inside `Dne`.
-theorem Dne::by_contradiction<P>(f: ¬P → False): Dne<P> { Dne(f) }
-
-// Lift an existing `¬¬P` into `Dne<P>`.
-theorem Dne::of<P>(h: ¬¬P): Dne<P> { Dne(h) }
-
-// Any proposition `P` with `¬¬P → P` can exit `Dne`.
-class Stable<P> { dne: ¬¬P → P }
-
-theorem Stable::of_decide<P: Decide>(h: ¬¬P): P {
-    match P.dec {
-        Inl(p) => p,
-        Inr(no) => false_elim(h(no)),
-    }
+class Stable<P> { dne: Not(Not(P)) → P }
+theorem Stable_of_decide<P>(d: Decide<P>, h: Not(Not(P))): P {
+    match d.dec { Inl(p) => p, Inr(no) => false_elim(h(no)) }
 }
-
-instance Stable<False> { dne := λ h => h(λ f => f) }
-
-instance<P> Stable<Not(P)> { dne := λ h p => h(λ np => np(p)) }
-
-instance<P, Q> Stable<And<P, Q>> requires sp: Stable<P>, sq: Stable<Q> {
-    dne := λ h => And(
-        sp.dne(λ np => h(λ pq => np(pq.left))),
-        sq.dne(λ nq => h(λ pq => nq(pq.right))),
-    )
+inst fn stable_void() → Stable<Empty> { MkStable<Empty>(λ h => h(λ f => f)) }
+inst fn stable_not<P>() → Stable<Not(P)> { MkStable<Not(P)>(λ h p => h(λ np => np(p))) }
+inst fn stable_and<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<And<P, Q>> {
+    MkStable<And<P, Q>>(λ h => MkAnd(sp.dne(λ np => h(λ pq => np(pq.left))),
+        sq.dne(λ nq => h(λ pq => nq(pq.right)))))
 }
-
-instance<P, Q> Stable<Iff<P, Q>> requires sp: Stable<P>, sq: Stable<Q> {
-    dne := λ h => Iff(
-        mp := λ p => sq.dne(λ nq => h(λ pq => nq(pq.mp(p)))),
-        mpr := λ q => sp.dne(λ np => h(λ pq => np(pq.mpr(q)))),
-    )
+inst fn stable_iff<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<Iff<P, Q>> {
+    MkStable<Iff<P, Q>>(λ h => MkIff<P, Q>(
+        λ p => sq.dne(λ nq => h(λ pq => nq(pq.mp(p)))),
+        λ q => sp.dne(λ np => h(λ pq => np(pq.mpr(q))))))
 }
+fn Dne_exit<P>(m: Dne<P>, s: Stable<P>) → P { s.dne(m.run) }
+fn Dne_exit_dec<P>(m: Dne<P>, d: Decide<P>) → P { Stable_of_decide(d, m.run) }
 
-instance(n, m: Nat) Stable<Nat::Le(n, m)> { dne := Stable::of_decide }
-
-// Boundary exit for `within Dne { … }`.
-fn Dne::exit<P>(m: Dne<P>, s: Stable<P> := infer) → P { s.dne(m.run) }
-
-// Exit `Dne` at any decidable proposition: `within Dne::exit_dec { … }`.
-fn Dne::exit_dec<P: Decide>(m: Dne<P>) → P { Stable::of_decide(m.run) }
-
-// ---------------------------------------------------------------------------
-// Propositional truncation (`Squash`) as a proof world.
-
-record Trunc<A> { val: ∥A∥ }
-
-fn Trunc::of<A>(q: ∥A∥) → Trunc<A> { Trunc(q) }
-
-fn Trunc::pure<A>(a: A) → Trunc<A> { Trunc(squash(a)) }
-
-fn Trunc::bind<A, B>(self q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> {
-    Trunc(squash_bind(q.val, λ a => f(a).val))
+struct Trunc<A> { val: Squash(A) }
+fn Trunc_of<A>(q: Squash(A)) → Trunc<A> { MkTrunc(q) }
+fn Trunc_pure<A>(a: A) → Trunc<A> { MkTrunc(MkSquash(a)) }
+fn Trunc_bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> {
+    MkTrunc(squash_bind<A, B>(q.val, λ a => f(a).val))
 }
-
-instance Bind<Trunc> { bind := λ {A} {B} q f => q.bind(f) }
-instance Pointed<Trunc> { pure := λ {A} a => Trunc::pure(a) }
-
-class SquashOut<P> { out: ∥P∥ → P }
-
-instance SquashOut<False> { out := λ q => unsquash_empty(q) }
-
-instance<P> SquashOut<Not(P)> {
-    out := λ q p => unsquash_empty(squash_map(q, λ f => f(p)))
+inst fn bind_trunc() → Bind(λ A => Trunc<A>) { MkBind(λ A B q f => Trunc_bind(q, f)) }
+inst fn pointed_trunc() → Pointed(λ A => Trunc<A>) { MkPointed(λ A a => Trunc_pure(a)) }
+class SquashOut<P> { out: Squash(P) → P }
+inst fn out_void() → SquashOut<Empty> { MkSquashOut<Empty>(λ q => UnsquashEmpty(q)) }
+inst fn out_not<P>() → SquashOut<Not(P)> {
+    MkSquashOut<Not(P)>(λ q p => UnsquashEmpty(squash_map<Not(P), Empty>(q, λ f => f(p))))
 }
-
-instance<P, Q> SquashOut<And<P, Q>> requires sp: SquashOut<P>, sq: SquashOut<Q> {
-    out := λ q => And(
-        sp.out(squash_map(q, λ h => h.left)),
-        sq.out(squash_map(q, λ h => h.right)),
-    )
+inst fn out_and<P, Q>(inst sp: SquashOut<P>, inst sq: SquashOut<Q>) → SquashOut<And<P, Q>> {
+    MkSquashOut<And<P, Q>>(λ q => MkAnd(
+        sp.out(squash_map<And<P, Q>, P>(q, λ h => h.left)),
+        sq.out(squash_map<And<P, Q>, Q>(q, λ h => h.right))))
 }
+inst fn bind_squash() → Bind(λ A => Squash(A)) { MkBind(λ A B q f => squash_bind(q, f)) }
+inst fn pointed_squash() → Pointed(λ A => Squash(A)) { MkPointed(λ A a => MkSquash(a)) }
+fn Squash_exit<P>(q: Squash(P), o: SquashOut<P>) → P { o.out(q) }
+fn Trunc_exit<P>(q: Trunc<P>, o: SquashOut<P>) → P { o.out(q.val) }
+fn Trunc_exit_dec<P>(q: Trunc<P>, d: Decide<P>) → P { Squash_recover(d, q.val) }
 
-// Direct instances on primitive `∥A∥` so `within Squash { let h <- q; … }`
-// and `within Squash::recover { let h <- q; … }` need no wrapper record.
-instance Bind<λ (A: Type) => ∥A∥> { bind := λ {A} {B} q f => squash_bind(q, f) }
-instance Pointed<λ (A: Type) => ∥A∥> { pure := λ {A} a => squash(a) }
-
-fn Squash::exit<P>(q: ∥P∥, o: SquashOut<P> := infer) → P { o.out(q) }
-
-fn Trunc::exit<P>(q: Trunc<P>, o: SquashOut<P> := infer) → P { o.out(q.val) }
-
-fn Trunc::exit_dec<P: Decide>(q: Trunc<P>) → P { Squash::recover(q.val) }
-
-// ---------------------------------------------------------------------------
-// Directed preorders and `Eventually`: pointwise filter proof world.
-
-class Directed<I>(le: I → I → Type) {
+theorem nat_reflexive(n: Nat): n <= n { by omega }
+fn nat_order(n, m: Nat) → Sort { n <= m }
+class Directed<I>(le: I → I → Sort) {
     base: I,
-    refl: (x: I) → le(x, x),
+    reflexive: (x: I) → le(x, x),
     trans: (x, y, z: I) → le(x, y) → le(y, z) → le(x, z),
     combine: I → I → I,
     left: (a, b: I) → le(a, combine(a, b)),
     right: (a, b: I) → le(b, combine(a, b)),
 }
-
-instance Directed<Nat>(Nat::Le) {
-    base := 0,
-    refl := λ x => x.le_refl(),
-    trans := λ x y z xy yz => x.le_trans(y, z, xy, yz),
-    combine := λ a b => a.max(b),
-    left := λ a b => a.le_max_l(b),
-    right := λ a b => a.le_max_r(b),
-}
-
-// A predicate `P : I → Type` holding from some threshold `since` onward.
-record Eventually<I>(le: I → I → Type, P: I → Type) {
+struct Eventually<I>(le: I → I → Sort, P: I → Sort) {
     since: I,
     holds: (x: I) → le(since, x) → P(x),
 }
-
-fn Eventually::always<I>({le: I → I → Type}, {P: I → Type},
+fn Eventually_always<I>({le: I → I → Sort}, {P: I → Sort},
     f: (x: I) → P(x),
-    d: Directed<I>(le) := infer) → Eventually<I>(le, P)
+    d: Directed<I>(le)) → Eventually<I>(le, P)
 {
-    Eventually(d.base, λ x _ => f(x))
+    MkEventually(d.base, λ x _ => f(x))
 }
-
-fn Eventually::use<I>({le: I → I → Type}, {P, Q: I → Type},
+fn Eventually_use<I>({le: I → I → Sort}, {P, Q: I → Sort},
     e: Eventually<I>(le, P),
     k: Eventually<I>(le, λ x => P(x) → Q(x)),
-    d: Directed<I>(le) := infer) → Eventually<I>(le, Q)
+    d: Directed<I>(le)) → Eventually<I>(le, Q)
 {
     let s = d.combine(e.since, k.since);
-    Eventually(s, λ x hx =>
+    MkEventually(s, λ x hx =>
         k.holds(x, d.trans(k.since, s, x, d.right(e.since, k.since), hx))(
             e.holds(x, d.trans(e.since, s, x, d.left(e.since, k.since), hx))))
 }
-
-// Exit `Eventually` when the proved goal `G` does not depend on the index.
-fn Eventually::extract<I, G>({le: I → I → Type},
+fn Eventually_extract<I, G>({le: I → I → Sort},
     e: Eventually<I>(le, λ _ => G),
-    d: Directed<I>(le) := infer) → G
+    d: Directed<I>(le)) → G
 {
-    e.holds(e.since, d.refl(e.since))
+    e.holds(e.since, d.reflexive(e.since))
 }
-
-// Exit `Eventually` directly from a combined hypothesis `e : Eventually(P)`
-// and a body `(x: I) → P(x) → G` whose result `G` does not mention `x`.
-fn Eventually::extract_with<I, G>({le: I → I → Type}, {P: I → Type},
+fn Eventually_extract_with<I, G>({le: I → I → Sort}, {P: I → Sort},
     e: Eventually<I>(le, P),
     f: (x: I) → P(x) → G,
-    d: Directed<I>(le) := infer) → G
+    d: Directed<I>(le)) → G
 {
-    f(e.since, e.holds(e.since, d.refl(e.since)))
+    f(e.since, e.holds(e.since, d.reflexive(e.since)))
 }
-
-// Require that the index be at least `n` under `le`.
-fn Eventually::from<I>(le: I → I → Type, n: I) → Eventually<I>(le, λ x => le(n, x)) {
-    Eventually(n, λ x hx => hx)
+fn Eventually_from<I>(le: I → I → Sort, n: I) → Eventually<I>(le, λ x => le(n, x)) {
+    MkEventually(n, λ x hx => hx)
 }
-
-// Require that a `Nat` index be at least `n`.
-fn Eventually::at_least(n: Nat) → Eventually<Nat>(Nat::Le, λ x => n <= x) {
-    Eventually(n, λ x hx => hx)
+fn Eventually_at_least(n: Nat) → Eventually<Nat>(nat_order, λ x => n <= x) {
+    MkEventually(n, λ x hx => hx)
 }
-
-// Build an `Eventually` witness directly from a threshold `n` and proof.
-fn Eventually::of<I>({le: I → I → Type}, {P: I → Type},
+fn Eventually_of<I>({le: I → I → Sort}, {P: I → Sort},
     n: I, h: (x: I) → le(n, x) → P(x)) → Eventually<I>(le, P)
 {
-    Eventually(n, h)
+    MkEventually(n, h)
 }
-
-fn Eventually::map<I>({le: I → I → Type}, {P, Q: I → Type},
-    self e: Eventually<I>(le, P), f: (x: I) → P(x) → Q(x)) → Eventually<I>(le, Q)
+fn Eventually_map<I>({le: I → I → Sort}, {P, Q: I → Sort},
+    e: Eventually<I>(le, P), f: (x: I) → P(x) → Q(x)) → Eventually<I>(le, Q)
 {
-    Eventually(e.since, λ x hx => f(x, e.holds(x, hx)))
+    MkEventually(e.since, λ x hx => f(x, e.holds(x, hx)))
 }
-
-// Default directed preorder on an index type, used by `require` inside
-// `within Eventually for x`.
-class DefaultOrder<I> { le: I → I → Type }
-
-instance DefaultOrder<Nat> { le := Nat::Le }
-
-// Synthesize an eventual fact from registered `evidence theorem`s (or local scope),
-// targeted by `require [h:] P;` inside `within Eventually for x`.
-fn Eventually::synth<I>(
-    P: I → Type,
-    o: DefaultOrder<I> := infer,
-    e: Eventually<I>(o.le, P) := infer) → Eventually<I>(o.le, P)
+class DefaultOrder<I: Sort>: Sort(1) { le: I → I → Sort }
+inst fn default_nat() → DefaultOrder<Nat> { MkDefaultOrder<Nat>(nat_order) }
+fn Eventually_synth<I: Sort>(
+    P: I → Sort,
+    o: DefaultOrder<I>,
+    e: Eventually<I>(o.le, P)) → Eventually<I>(o.le, P)
 {
     e
 }
-
-evidence theorem Eventually::at_least_ev({n: Nat}):
-    Eventually<Nat>(Nat::Le, λ x => n <= x)
+theorem Eventually_at_least_ev({n: Nat}):
+    Eventually<Nat>(nat_order, λ x => n <= x)
 {
-    Eventually(n, λ x hx => hx)
+    MkEventually(n, λ x hx => hx)
 }
-
-fn Eventually::both<I>({le: I → I → Type}, {P, Q: I → Type},
-    self a: Eventually<I>(le, P), b: Eventually<I>(le, Q),
-    d: Directed<I>(le) := infer) → Eventually<I>(le, λ x => P(x) ∧ Q(x))
+fn Eventually_both<I>({le: I → I → Sort}, {P, Q: I → Sort},
+    a: Eventually<I>(le, P), b: Eventually<I>(le, Q),
+    d: Directed<I>(le)) → Eventually<I>(le, λ x => And<P(x), Q(x)>)
 {
     let s = d.combine(a.since, b.since);
-    Eventually(s, λ x hx => And(
+    MkEventually(s, λ x hx => MkAnd(
         a.holds(x, d.trans(a.since, s, x, d.left(a.since, b.since), hx)),
         b.holds(x, d.trans(b.since, s, x, d.right(a.since, b.since), hx)),
     ))
+}
+
+theorem nat_nonneg(m: Nat): 0 <= m { by omega }
+theorem succ_not_le_zero(n: Nat, p: Succ(n) <= 0): Empty { by omega }
+
+theorem lift_le(n, m: Nat, p: n <= m): Succ(n) <= Succ(m) { by omega }
+theorem lower_le(n, m: Nat, p: Succ(n) <= Succ(m)): n <= m { by omega }
+
+fn lift_dec(n, m: Nat, d: Or::<n <= m, (n <= m) → Empty>) →
+    Or::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>
+{
+    match d {
+        Inl(p) => Inl(lift_le(n, m, p)),
+        Inr(q) => Inr::<Succ(n) <= Succ(m), (Succ(n) <= Succ(m)) → Empty>(|h: Succ(n) <= Succ(m)| q(lower_le(n, m, h))),
+    }
+}
+
+fn le_dec(n, m: Nat) → Or::<n <= m, (n <= m) → Empty> {
+    match n generalizing (m) {
+        Zero => Inl(nat_nonneg(m)),
+        Succ(k) with (ih) => match m {
+            Zero => Inr(succ_not_le_zero(k)),
+            Succ(j) => lift_dec(k, j, ih(j)),
+        },
+    }
+}
+
+inst fn stable_le(implicit n: Nat, implicit m: Nat) → Stable::<n <= m> {
+    MkStable::<n <= m>(λ h => match le_dec(n, m) { Inl(p) => p, Inr(q) => false_elim(h(q)) })
+}
+fn nat_total(a, b: Nat) → Or::<a <= b, b <= a> {
+    match a generalizing (b) {
+        Zero => Inl(nat_nonneg(b)),
+        Succ(i) with (ih) => match b {
+            Zero => Inr(nat_nonneg(Succ(i))),
+            Succ(j) => match ih(j) { Inl(p) => Inl(lift_le(i, j, p)), Inr(q) => Inr(lift_le(j, i, q)) },
+        },
+    }
+}
+theorem nat_trans(a, b, c: Nat, p: a <= b, q: b <= c): a <= c { by omega }
+theorem upper_left(a, b: Nat, d: Or::<a <= b, b <= a>): a <= or_pick(d, a, b) {
+    match d { Inl(p) => p, Inr(q) => nat_reflexive(a) }
+}
+theorem upper_right(a, b: Nat, d: Or::<a <= b, b <= a>): b <= or_pick(d, a, b) {
+    match d { Inl(p) => nat_reflexive(b), Inr(q) => q }
+}
+inst fn directed_nat() → Directed<Nat>(nat_order) {
+    MkDirected(0, nat_reflexive, nat_trans, λ a b => or_pick(nat_total(a, b), a, b),
+        λ a b => upper_left(a, b, nat_total(a, b)), λ a b => upper_right(a, b, nat_total(a, b)))
 }
