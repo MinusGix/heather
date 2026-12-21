@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,140 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,173 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -128,10 +128,13 @@ through all binders. KQ follows open and erased computations through
 the remaining projections. A failed second projection must expose a
 pair, and a fresh function step must lead to a lambda. Reconstruction
 can still stop at a frontier.
+KW also descends by erased computation time. This removes the size
+bound on shorter runs and bypasses the frontier. Five cases remain,
+including loss of Nat typing when a target steps or releases.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,140 public theorems are checked without admitted proofs or project axioms.
+All 1,173 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -139,11 +142,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,022 | 235 | 13 | 134 | 89 | 478 | 19 |
+| `propext`, `Quot.sound` | 1,055 | 235 | 13 | 134 | 89 | 511 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,140 | 296 | 26 | 135 | 90 | 485 | 23 |
+| Total | 1,173 | 296 | 26 | 135 | 90 | 518 | 23 |
 
-The KQ audit adds 25 public GpdRaw theorems, each using exactly
+The KW audit adds 33 public GpdRaw theorems, each using exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 11,327 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found zero unexpected or
+project axioms. None of the 1,062 public theorems or 8,033 declarations
+in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
+Only Sets and Model use choice.
+
+The 1,140-theorem KQ audit added 25 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 11,238 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
@@ -3510,6 +3521,51 @@ conditions below.
 | Beta | A substitution that uses the slot and continues both computations despite failed reconstruction or excessive growth |
 | Frontier | A blocked binder match or a matched Pi without an affordable domain witness or application. `Frontier.notPair` excludes a syntactic pair at the stop. |
 
+Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
+
+**KW — Descent by erased computation time.** `Timed n i e` counts two
+ticks per weak-head step and one per field selected by the probe. A final
+reflexivity with a path argument costs zero. `ProbeRun.timed` and
+`Timed.run` relate this count to KQ's erased computation. The weights
+make both moving a projection onto the probe and selecting a field
+strictly cheaper. An ordinary step or a release saves two ticks.
+
+`ErasedTime.descent` uses strong induction on this count. At a
+`ShortestRun n i p`, no typed term passing its own focus test can have
+a shorter erased run, even at a different probe or type. The starting
+typing and test are supplied separately. This removes the size and Nat
+depth limits on a return with fewer ticks. It also bypasses the
+reconstruction frontier, since a tested return with a shorter run
+needs no typed outer projections. A return without such a run may
+still be useful to KQ.
+
+`ShortestRun.gap` excludes first projections, pairs, neutral second
+projections, direct Nat contractions and all J cases with a tested
+branch. In particular, a computed pair retaining the original Sigma
+typing is impossible regardless of field size. After a nonempty
+ordinary function computation, `appInput` and `freshInput` exclude
+the original Pi typing at the endpoint even if intermediate typings
+are lost. At beta and fresh endpoints a tested replay with the same
+erasure as the returned term is excluded at any size.
+
+**Remaining KW obligations.** `no_last_release_of_timed_gaps` and
+`exclude_of_timed_gaps` require
+`∀ n i p, ShortestRun n i p → ¬ TimedGap n i p`.
+The five cases are as follows.
+
+| Case | What still needs to be ruled out |
+| --- | --- |
+| Application | The function reaches a releasing head or a lambda. Every immediate function step or release loses the required Pi typing. A direct beta substitution can still lack a typed tested return. |
+| Fresh application | The function reaches a lambda. Nonempty computation loses the required typing. A directly typed lambda must have a mismatched annotation. |
+| Second projection | The input is non-neutral with a lost fiber sample. Any open pair endpoint loses the original Sigma typing. Only the erased run is required to reach a pair. |
+| J | A neutral nonvariable path separates the motive tests. The erased branch runs in fewer ticks but fails the test. |
+| Nat | An ordinary step or release of the target loses its Nat typing. `natIndexFocus` transfers the test to a typed result even for a frozen target. KQ's Nat unrolling need not preserve the time bound. |
+
+`Obstruction.timedGap` starts this descent at any typed tested
+`Projected` site in KQ. It gives a double-negated witness bounded
+by that site's erased time. `exclude_of_joint_gaps` suffices if the
+KQ and KW gaps can be ruled out together. Their subjects may differ.
+KW does not discharge the seven original constructors individually.
 Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
 ### Remaining work on independence

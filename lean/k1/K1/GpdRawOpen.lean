@@ -5067,4 +5067,80 @@ theorem Replay.tail {C G B probe} (r : TailReplay C G b q S) (ctx : loops.raw = 
 
 end Rebuild
 
+/-- An unknown Nat index supplies a generic test. It can be replaced
+by any typed Nat, including a newly released successor. -/
+theorem natIndexFocus {i m p q v}
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (pt : HasType bare loops.raw p .Nat) (qt : HasType bare loops.raw q .Nat)
+    (t : FocusTest i (.App m p))
+    (h : Step bare p q ∨ Frozen (erase oneLoop) p) : FocusTest i (.App m q) := by
+  obtain ⟨_,_,dc,mark⟩ := t
+  have useM {x y} (r : numbers x y) :=
+    (fundamental mt).type (Fits.cons (A := .Nat) (a := x) (b := y) natFits
+      ⟨_,.nat,.nat,r⟩)
+  have num {z} (a : HasType bare loops.raw z .Nat) :
+      ∃ k, Number (inst natLoop z) k := by
+    obtain ⟨_,u⟩ := fundamental a 1
+    obtain ⟨_,d,_,l⟩ := u natFits
+    cases unique d (show Decodes 0 (inst natLoop .Nat) numTree from .nat)
+    obtain ⟨_,w,_⟩ := l
+    exact ⟨_,w⟩
+  obtain ⟨k,w⟩ := num pt
+  rcases h with s|fr
+  · have eq := useM (x := inst natLoop p) (y := inst natLoop q)
+      ⟨_,w,(Number.after (inst_step (fun _ => rfl) natLoop s)).mp w⟩
+    rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+    cases unique dc dl
+    exact ⟨_,_,dr,mark⟩
+  have u : Number (inst natLoop p) .unknown := by
+    have f := natFrozen fr
+    generalize inst natLoop p = z at f w ⊢
+    cases w with
+    | dark a => exact .dark a
+    | step s => exact (f.stuck _ s).elim
+    | _ => cases f
+  obtain ⟨_,z⟩ := num qt
+  let M := inst natLoop m
+  have eq := useM (x := inst natLoop p) (y := .Var (M.looseBvars + 1)) ⟨_,u,.dark .var⟩
+  have dest := useM (x := inst natLoop q) (y := inst natLoop q) ⟨_,z,z⟩
+  rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+  rw [Raw.inst_fresh] at dest
+  obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+  obtain ⟨_,db,_⟩ := universe_iff.mp dest
+  cases unique dc dl
+  exact ⟨_,_,db,freshMarked dr mark db⟩
+
+/-- Literal contraction and constructor contraction both give a typed
+tested return at the actual recursive application. -/
+theorem natContractFocus {i m b s p q v}
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (bt : HasType bare loops.raw b (.App m .Zero))
+    (st : HasType bare loops.raw s (natStep m)) (pt : HasType bare loops.raw p .Nat)
+    (t : FocusTest i (.App m p)) (step : Step bare (.ElimNat m b s p) q)
+    (stop : ∀ z, ¬ Step bare p z) :
+    ∃ T, HasType bare loops.raw q T ∧ FocusTest i T := by
+  have lit {k y} (u : FocusTest i (.App m (.NatLit k))) (l : Number y (numeral k)) :
+      ∃ n R, Decodes n (.App (inst natLoop m) y) R ∧ Observed i R := by
+    obtain ⟨_,_,d,a⟩ := u
+    have eq := (fundamental mt).type (Fits.cons (A := .Nat) (a := .NatLit k) (b := y) natFits
+      ⟨_,.nat,.nat,⟨_,.lit,l⟩⟩)
+    rw [Raw.inst_fresh,Raw.inst_fresh] at eq
+    obtain ⟨_,dl,dr⟩ := universe_iff.mp eq
+    cases unique d dl
+    exact ⟨_,_,dr,a⟩
+  cases step with
+  | zero => exact ⟨_,bt,t⟩
+  | litZero => exact ⟨_,bt,lit t .zero⟩
+  | succ =>
+    obtain ⟨_,u,_⟩ := pt.invert
+    cases u with
+    | succ a => exact ⟨_,applyNatStep st a (.direct (.elimNat mt bt st a)),t⟩
+  | litSucc =>
+    rename_i k
+    have at' : HasType bare loops.raw (.NatLit k) .Nat := .direct .natLit
+    exact ⟨_,applyNatStep st at' (.direct (.elimNat mt bt st at')),
+      lit t (y := .Succ (.NatLit k)) (.succ .lit)⟩
+  | target s => exact (stop _ s).elim
+
 end K1.GpdRaw

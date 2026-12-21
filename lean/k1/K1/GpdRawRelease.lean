@@ -3658,4 +3658,444 @@ theorem exclude_of_forcing_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   (no_last_release_iff_exclusion ng).mp (no_last_release_of_forcing_gaps clear)
 
+/-- Charge two ticks for a weak-head contraction and one for selecting a
+field from a pair. Moving a projection onto the probe saves one tick. -/
+inductive Timed : Nat → Probe → Expr → Prop where
+  | step : Step bare p q → Timed n i q → Timed (n+2) i p
+  | first : Timed n i a → Timed (n+1) (.domain i) (.Pair P a b)
+  | second : Timed n i b → Timed (n+1) (.fiber i) (.Pair P a b)
+  | finish : Raw.path a → Timed 0 .root (.Refl C a)
+
+theorem ProbeRun.timed {i p} (r : ProbeRun true i p) : ∃ n, Timed n i p := by
+  generalize h : true = e at r
+  induction r with
+  | step s _ ih => obtain ⟨_,t⟩ := ih h; exact ⟨_,.step s t⟩
+  | first _ ih => obtain ⟨_,t⟩ := ih h; exact ⟨_,.first t⟩
+  | second _ ih => obtain ⟨_,t⟩ := ih h; exact ⟨_,.second t⟩
+  | finish p => exact ⟨_,.finish p⟩
+  | freeze => contradiction
+
+namespace Timed
+
+theorem run {n i p} (r : Timed n i p) : ProbeRun true i p := by
+  induction r with
+  | step s _ ih => exact .step s ih
+  | first _ ih => exact .first ih
+  | second _ ih => exact .second ih
+  | finish p => exact .finish p
+
+theorem after {n i p q} (r : Timed n i p) (s : Step bare p q) :
+    ∃ m, m < n ∧ Timed m i q := by
+  cases r with
+  | step t h => cases step_unique s t; exact ⟨_,by omega,h⟩
+  | _ => cases s
+
+theorem fst {n i p} (r : Timed n i (.Fst p)) :
+    ∃ m, m < n ∧ Timed m (.domain i) p := by
+  generalize e : Expr.Fst p = z at r
+  induction r generalizing p with
+  | step s t ih =>
+    subst_vars
+    cases s with
+    | fst => exact ⟨_,by omega,.first t⟩
+    | fstArg u =>
+      obtain ⟨_,l,v⟩ := ih rfl
+      exact ⟨_,by omega,.step u v⟩
+  | _ => contradiction
+
+theorem snd {n i p} (r : Timed n i (.Snd p)) :
+    ∃ m, m < n ∧ Timed m (.fiber i) p := by
+  generalize e : Expr.Snd p = z at r
+  induction r generalizing p with
+  | step s t ih =>
+    subst_vars
+    cases s with
+    | snd => exact ⟨_,by omega,.second t⟩
+    | sndArg u =>
+      obtain ⟨_,l,v⟩ := ih rfl
+      exact ⟨_,by omega,.step u v⟩
+  | _ => contradiction
+
+theorem branch {n i m b p} (r : Timed n i (.J m b p)) :
+    ∃ k, k < n ∧ Timed k i b := by
+  generalize e : Expr.J m b p = z at r
+  induction r generalizing p with
+  | step s t ih =>
+    subst_vars
+    cases s with
+    | j => exact ⟨_,by omega,t⟩
+    | path =>
+      obtain ⟨_,l,v⟩ := ih rfl
+      exact ⟨_,by omega,v⟩
+  | _ => contradiction
+
+end Timed
+
+abbrev ErasedTime (n : Nat) (i : Probe) (p : Expr) :=
+  Timed n i (inst (erase oneLoop) p)
+
+/-- Minimal across all probes, subjects and types. There is no term
+size, Nat depth, conversion or reconstruction requirement. -/
+def MinimalTime (n : Nat) :=
+  ∀ {k i p T}, k < n → ErasedTime k i p → HasType bare loops.raw p T → FocusTest i T → False
+
+structure ShortestRun (n : Nat) (i : Probe) (p : Expr) : Prop where
+  time : ErasedTime n i p
+  least : MinimalTime n
+
+namespace ShortestRun
+
+theorem shorter {n i p q} (r : ShortestRun n i p)
+    (s : Step bare (inst (erase oneLoop) p) (inst (erase oneLoop) q)) :
+    ∃ k, k < n ∧ ErasedTime k i q := r.time.after s
+
+theorem loss {n i p q T} (r : ShortestRun n i p) (s : Step bare p q ∨ Release p q)
+    (h : HasType bare loops.raw q T) : ¬ FocusTest i T := by
+  obtain ⟨_,l,t⟩ := r.shorter (q := q)
+    (s.elim (inst_step (fun _ => rfl) (erase oneLoop)) Release.erase_step)
+  exact r.least l t h
+
+theorem noFst {n i p A B} (r : ShortestRun n i (.Fst p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i A) : False := by
+  obtain ⟨_,l,u⟩ := Timed.fst (p := inst (erase oneLoop) p) r.time
+  exact r.least l u pt (fstFocus pt t)
+
+theorem sndLoss {n i p A B} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p])) :
+    FiberLoss i B (.Fst p) ∧ DistinctSample A (.Fst p) ∧ ¬ LoopNeutral p := by
+  obtain ⟨_,l,u⟩ := Timed.snd (p := inst (erase oneLoop) p) r.time
+  have no := fun test => r.least l u pt test
+  exact ⟨fiberLoss t (fun h => no (h.sndFiber pt))
+    ⟨t,fun _ a v h => no (sigmaSampleFocus pt a v h)⟩,
+    distinctSample (.direct (.fst pt)) (fun h => no ((sampledFocus (.inr pt) h t).trace.sndFiber pt)),
+    fun a => no (sndFocus pt a t)⟩
+
+theorem pathLoss {n i m b p A x y H v} (r : ShortestRun n i (.J m b p))
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (bt : HasType bare loops.raw b (.App (.App m x) (.Refl A x)))
+    (t : FocusTest i (.App (.App m y) p)) :
+    MotiveLoss i m A x y p ∧ LoopNeutral p ∧ LoopNonVar p ∧
+      PathSeparation i m A x y ∧ DistinctSample A y := by
+  obtain ⟨_,l,u⟩ := Timed.branch (m := inst (erase oneLoop) m)
+    (p := inst (erase oneLoop) p) (b := inst (erase oneLoop) b) r.time
+  have no := fun test => r.least l u bt test
+  rcases testedJ pt j mt (.inl rfl) t with h|⟨a,k⟩
+  · exact (no h).elim
+  have loss := motiveLoss t bt no (fun nv rel => no (k nv rel))
+  exact ⟨loss,a,loss.nonVar pt j mt t,loss.separation pt j mt a t,
+    distinctTarget pt (fun s => sampleNoLoop (loss.target pt j mt a t s sampleQuiet).1)⟩
+
+end ShortestRun
+
+theorem ErasedTime.advance {n i p q} (r : ErasedTime n i p)
+    (s : Step bare p q ∨ Release p q) : ∃ k, k < n ∧ ErasedTime k i q :=
+  r.after (s.elim (inst_step (fun _ => rfl) (erase oneLoop)) Release.erase_step)
+
+theorem ErasedTime.frame {n i p q} {F : Expr → Expr} (r : ErasedTime n i (F p))
+    (lift : ∀ {a b}, Step bare a b → Step bare (F a) (F b)) (w : Whnf bare p q) :
+    ∃ k, k ≤ n ∧ ErasedTime k i (F q) := by
+  induction w generalizing n with
+  | done => exact ⟨_,Nat.le_refl _,r⟩
+  | more s _ ih =>
+    obtain ⟨_,l,v⟩ := r.advance (.inl (lift s))
+    obtain ⟨_,h,t⟩ := ih v
+    exact ⟨_,by omega,t⟩
+
+/-- Continue through arbitrary function computation before charging beta.
+A frozen function must admit a release in its own right. -/
+theorem ErasedTime.application {n i p a} (r : ErasedTime n i (.App p a)) :
+    (∃ z q, Whnf bare p z ∧ Release z q) ∨
+    ∃ C b k, Whnf bare p (.Lam C b) ∧ k < n ∧ ErasedTime k i (b.subst [a]) := by
+  induction n using Nat.strongRecOn generalizing p with
+  | ind n ih =>
+    have progress : Progress (erase oneLoop) (.App p a) := by
+      have u := r.run
+      change ProbeRun true _ (.App _ _) at u
+      cases u with | step s => exact loop_collapse.progress s rfl
+    rcases progress with ⟨_,s⟩|fr
+    · obtain ⟨_,l,v⟩ := r.advance (.inl s)
+      cases s with
+      | beta => exact .inr ⟨_,_,_,.done (by intro _ t; cases t),l,v⟩
+      | appFn t =>
+        rcases ih _ l v with ⟨_,_,w,h⟩|⟨_,_,_,w,u,h⟩
+        · exact .inl ⟨_,_,.more t w,h⟩
+        exact .inr ⟨_,_,_,.more t w,by omega,h⟩
+    cases fr with
+    | app h =>
+      obtain ⟨_,s⟩ := h.release
+      exact .inl ⟨_,_,.done h.stuck,s⟩
+
+theorem ErasedTime.freshBody {n i p} (r : ErasedTime n i (fresh p)) :
+    ∃ C b k, Whnf bare p (.Lam C b) ∧ k < n ∧ ErasedTime k i b := by
+  induction n using Nat.strongRecOn generalizing p with
+  | ind n ih =>
+    have progress : Progress (erase oneLoop) (fresh p) := by
+      have u := r.run
+      change ProbeRun true _ (.App _ _) at u
+      cases u with | step s => exact loop_collapse.progress s rfl
+    rcases progress with ⟨_,s⟩|fr
+    · unfold fresh at s
+      generalize e : p.shift 1 0 = z at s
+      cases s with
+      | beta =>
+        cases p <;> try contradiction
+        obtain ⟨_,l,v⟩ := r.advance (.inl (freshContract _ _))
+        exact ⟨_,_,_,.done (by intro _ t; cases t),l,v⟩
+      | appFn step =>
+        subst z
+        obtain ⟨w,l⟩ := unshiftStep step
+        obtain ⟨_,lt,v⟩ := r.advance (q := fresh w) (.inl (.appFn (liftStep l)))
+        obtain ⟨_,_,_,u,h,t⟩ := ih _ lt v
+        exact ⟨_,_,_,.more l u,by omega,t⟩
+    cases fr with
+    | app h =>
+      obtain ⟨_,s⟩ := h.release
+      exact (noShiftRelease s _ rfl).elim
+
+namespace ShortestRun
+
+theorem noPair {n i P a b T} (r : ShortestRun n i (.Pair P a b))
+    (h : Direct bare loops.raw (.Pair P a b) T) (t : FocusTest i T) : False := by
+  have u := r.time
+  change Timed _ _ (.Pair _ _ _) at u
+  cases h with
+  | pair _ c x y =>
+    cases u with
+    | step s => cases s
+    | first v => exact r.least (Nat.lt_succ_self _) v x (t.sigmaDomain (.inr ⟨_,c⟩))
+    | second v => exact r.least (Nat.lt_succ_self _) v y (t.sigmaFiber (.inr ⟨_,c⟩) x)
+
+/-- At a computed pair the original typing is impossible, even when
+the selected field is larger than the entire starting term. -/
+theorem pairEndpoint {n i p A B P a b} (r : ShortestRun n i (.Snd p))
+    (pt : HasType bare loops.raw p (.Sigma A B)) (t : FocusTest i (B.subst [.Fst p]))
+    (w : Whnf bare p (.Pair P a b)) : ¬ HasType bare loops.raw (.Pair P a b) (.Sigma A B) := by
+  intro qt
+  have frame {x y} (j : Joins x y) : Joins (.Fst x) (.Fst y) := by
+    induction j with
+    | same => exact .same
+    | left s _ ih => exact .left (.fstArg s) ih
+    | right s _ ih => exact .right (.fstArg s) ih
+  have rel := (frame (Joins.ofWhnf w (.done (by intro _ s; cases s)))).related (.direct (.fst pt))
+  obtain ⟨_,ht,d⟩ := (pairFocus qt).2 (rel.fiber (.inr pt) t)
+  obtain ⟨_,l,v⟩ := r.time.frame (F := Expr.Snd) Step.sndArg w
+  obtain ⟨_,k,u⟩ := v.advance (.inl .snd)
+  exact r.least (by omega) u ht d
+
+theorem freshEndpoint {n i p A G C b} (r : ShortestRun n i (fresh p))
+    (ctx : loops.raw = A :: G) (w : Whnf bare p (.Lam C b)) :
+    ∀ B, HasType bare G (.Lam C b) (.Pi A B) → FocusTest i B →
+      C ≠ A ∧ ∀ q S, inst (erase oneLoop) q = inst (erase oneLoop) b →
+        ¬ Rebuild.TailReplay C G b q S := by
+  obtain ⟨_,l,v⟩ := r.time.frame (F := fresh) (fun s => .appFn (liftStep s)) w
+  obtain ⟨_,k,u⟩ := v.advance (.inl (freshContract _ _))
+  intro B ft d
+  constructor
+  · rintro rfl
+    obtain ⟨_,h,t,_⟩ := freshBodyFocus ctx ft d
+    exact r.least (by omega) u (ctx.symm ▸ HasType.direct h) t
+  intro q S e replay
+  unfold ErasedTime at u
+  rw [← e] at u
+  exact r.least (by omega) u replay.typed (replay.tail ctx ft d)
+
+theorem betaEndpoint {n i p a C b A B} (r : ShortestRun n i (.App p a))
+    (w : Whnf bare p (.Lam C b)) (ft : HasType bare loops.raw (.Lam C b) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (d : FocusTest i (B.subst [a])) :
+    ∀ q S, inst (erase oneLoop) q = inst (erase oneLoop) (b.subst [a]) →
+      ¬ Rebuild.BetaReplay C a b q S := by
+  obtain ⟨_,l,v⟩ := r.time.frame (F := fun f => .App f a) Step.appFn w
+  obtain ⟨_,k,u⟩ := v.advance (.inl .beta)
+  intro q S e replay
+  unfold ErasedTime at u
+  rw [← e] at u
+  exact r.least (by omega) u replay.typed (replay.beta ft at' d)
+
+end ShortestRun
+
+theorem ErasedTime.progress {n i p} (r : ErasedTime n i p) :
+    Progress (erase oneLoop) p ∨ (∃ P a b, p = .Pair P a b) ∨
+      (i = .root ∧ ∃ C a, p = .Refl C a) := by
+  unfold ErasedTime at r
+  generalize eq : inst (erase oneLoop) p = z at r
+  cases r with
+  | step s => exact .inl (loop_collapse.progress s eq)
+  | first | second =>
+    right; left
+    cases p <;> try contradiction
+    · rw [inst_var] at eq
+      rename_i j
+      match j with
+      | 0 | 1 | 2 | _+3 => contradiction
+    exact ⟨_,_,_,rfl⟩
+  | @finish a C h =>
+    right; right
+    cases p <;> try contradiction
+    · rw [inst_var] at eq
+      rename_i j
+      match j with
+      | 0 =>
+        change Expr.Refl (.Unit .zero) (.Triv .zero) = .Refl C a at eq
+        cases eq
+        obtain ⟨_,_,t⟩ := h
+        cases t with | more s => cases s
+      | 1 | 2 | _+3 => contradiction
+    exact ⟨rfl,_,_,rfl⟩
+
+def ForcingMove (p q : Expr) := Step bare p q ∨ Release p q
+
+theorem ShortestRun.natLoss {n i m b s p v} (r : ShortestRun n i (.ElimNat m b s p))
+    (mt : HasType bare (.Nat :: loops.raw) (fresh m) (.Sort v))
+    (bt : HasType bare loops.raw b (.App m .Zero))
+    (st : HasType bare loops.raw s (natStep m)) (pt : HasType bare loops.raw p .Nat)
+    (t : FocusTest i (.App m p)) :
+    ∃ q, ForcingMove p q ∧ ¬ HasType bare loops.raw q .Nat := by
+  have target {q} (s : ForcingMove p q) : ¬ HasType bare loops.raw q .Nat := by
+    intro qt
+    exact r.loss (s.imp Step.target Release.target) (.direct (.elimNat mt bt st qt))
+      (natIndexFocus mt pt qt t (s.imp_right Release.frozen))
+  rcases r.time.progress with (⟨q,u⟩|fr)|⟨_,_,_,e⟩|⟨_,_,_,w⟩
+  · have stop (h : ∀ z, ¬ Step bare p z) : False := by
+      obtain ⟨_,a,d⟩ := natContractFocus mt bt st pt t u h
+      exact r.loss (.inl u) a d
+    cases u with
+    | target l => exact ⟨_,.inl l,target (.inl l)⟩
+    | _ => exact (stop (by intro _ l; cases l)).elim
+  · cases fr with
+    | target h =>
+      obtain ⟨_,u⟩ := h.release
+      exact ⟨_,.inr u,target (.inr u)⟩
+  · contradiction
+  · contradiction
+
+/-- The alternatives at a shortest tested erased run. Each is local to
+the displayed subject. No reconstruction frontier is needed. -/
+inductive TimedGap (n : Nat) (i : Probe) : Expr → Prop where
+  | app : HasType bare loops.raw p (.Pi A B) → HasType bare loops.raw a A →
+      FocusTest i (B.subst [a]) →
+      (∀ q, ForcingMove p q → ¬ HasType bare loops.raw q (.Pi A B)) →
+      ((∃ z q, Whnf bare p z ∧ Release z q) ∨
+        ∃ C b k, Whnf bare p (.Lam C b) ∧ k < n ∧ ErasedTime k i (b.subst [a])) →
+      TimedGap n i (.App p a)
+  | fresh : loops.raw = A :: G → HasType bare G p (.Pi A B) → FocusTest i B →
+      Whnf bare p (.Lam C b) → k < n → ErasedTime k i b →
+      (∀ q, Step bare p q → ¬ HasType bare G q (.Pi A B)) →
+      (HasType bare G (.Lam C b) (.Pi A B) → C ≠ A) →
+      TimedGap n i (K1.fresh p)
+  | snd : HasType bare loops.raw p (.Sigma A B) → FocusTest i (B.subst [.Fst p]) →
+      FiberLoss i B (.Fst p) → DistinctSample A (.Fst p) → (¬ LoopNeutral p) →
+      (∀ P a b, Whnf bare p (.Pair P a b) → ¬ HasType bare loops.raw (.Pair P a b) (.Sigma A B)) →
+      TimedGap n i (.Snd p)
+  | path : HasType bare loops.raw p (.Id A x y) → JScope loops.raw A x H →
+      HasType bare H (K1.fresh (K1.fresh m)) (.Sort v) →
+      HasType bare loops.raw b (.App (.App m x) (.Refl A x)) →
+      FocusTest i (.App (.App m y) p) → MotiveLoss i m A x y p → LoopNeutral p →
+      LoopNonVar p → PathSeparation i m A x y → DistinctSample A y →
+      TimedGap n i (.J m b p)
+  | nat : HasType bare (.Nat :: loops.raw) (K1.fresh m) (.Sort v) →
+      HasType bare loops.raw b (.App m .Zero) → HasType bare loops.raw s (natStep m) →
+      HasType bare loops.raw p .Nat → FocusTest i (.App m p) →
+      ForcingMove p q → (¬ HasType bare loops.raw q .Nat) → TimedGap n i (.ElimNat m b s p)
+
+theorem ShortestRun.gap {n i p T} (r : ShortestRun n i p)
+    (h : HasType bare loops.raw p T) (t : FocusTest i T) : TimedGap n i p := by
+  obtain ⟨_,d,u⟩ := directFocus h t
+  rcases r.time.progress with pr|⟨_,_,_,rfl⟩|⟨rfl,_,_,rfl⟩
+  · generalize ctx : loops.raw = G at d
+    cases d <;> try subst G
+    case fst pt => exact (r.noFst pt u).elim
+    case snd pt =>
+      obtain ⟨a,b,c⟩ := r.sndLoss pt u
+      exact .snd pt u a b c (fun _ _ _ => r.pairEndpoint pt u)
+    case app ft at' =>
+      exact .app ft at' u (fun _ s qt =>
+        r.loss (s.imp Step.appFn Release.app) (.direct (.app qt at')) u) r.time.application
+    case freshApp ft =>
+      obtain ⟨_,_,_,w,l,v⟩ := r.time.freshBody
+      exact .fresh ctx ft u w l v
+        (fun _ s qt => r.loss (.inl (.appFn (liftStep s))) (ctx.symm ▸ HasType.direct (.freshApp qt)) u)
+        (fun ht => (r.freshEndpoint ctx w _ ht u).1)
+    case j mt pt j bt =>
+      obtain ⟨a,b,c,d,e⟩ := r.pathLoss pt j mt bt u
+      exact .path pt j mt bt u a b c d e
+    case elimNat mt bt st pt =>
+      obtain ⟨_,s,no⟩ := r.natLoss mt bt st pt u
+      exact .nat mt bt st pt u s no
+    case elimSquash => exact (noFocusSquash u).elim
+    case unsquashEmpty => exact (noFocusEmpty u).elim
+    all_goals rcases pr with ⟨_,s⟩|fr <;> first | cases fr | cases s
+    all_goals contradiction
+  · exact (r.noPair d u).elim
+  · exact (testedChain (.finish ⟨_,_,.done (by intro _ s; cases s)⟩) h t).elim
+
+/-- Descent is constructive. A smaller run may change all three of
+the probe, the tested type and the subject. -/
+theorem ErasedTime.descent {n i p T} (r : ErasedTime n i p)
+    (h : HasType bare loops.raw p T) (t : FocusTest i T)
+    (clear : ∀ k j q, k ≤ n → ShortestRun k j q → ¬ TimedGap k j q) : False := by
+  induction n using Nat.strongRecOn generalizing i p T with
+  | ind n ih =>
+    have least : MinimalTime n := fun l u a b =>
+      ih _ l u a b (fun _ _ _ le => clear _ _ _ (by omega))
+    have v : ShortestRun n i p := ⟨r,least⟩
+    exact clear n i p (Nat.le_refl _) v (v.gap h t)
+
+theorem ProbeRun.descent {i p T} (r : ProbeRun true i (inst (erase oneLoop) p))
+    (h : HasType bare loops.raw p T) (t : FocusTest i T)
+    (clear : ∀ n j q, ShortestRun n j q → ¬ TimedGap n j q) : False := by
+  obtain ⟨_,u⟩ := r.timed
+  exact ErasedTime.descent u h t fun _ _ _ _ => clear _ _ _
+
+theorem no_last_release_of_timed_gaps
+    (clear : ∀ n i p, ShortestRun n i p → ¬ TimedGap n i p) :
+    ∀ f, HasType bare loops.raw f kGoal → ¬ LastRelease f := by
+  intro f h _
+  obtain ⟨_,_,w,a⟩ := testedDoublePath h loopTest_goal
+  exact ProbeRun.descent (.before w (.finish a)) h loopTest_goal clear
+
+theorem exclude_of_timed_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+    (clear : ∀ n i p, ShortestRun n i p → ¬ TimedGap n i p) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
+  (no_last_release_iff_exclusion ng).mp (no_last_release_of_timed_gaps clear)
+
+/-- A nonempty computation of the input cannot keep its required
+typing at the endpoint, even if intermediate typings are discarded. -/
+theorem ShortestRun.inputLoss {n i p q z T} {F : Expr → Expr} (r : ShortestRun n i (F p))
+    (lift : ∀ {a b}, Step bare a b → Step bare (F a) (F b))
+    (s : Step bare p q) (w : Whnf bare q z)
+    (h : HasType bare loops.raw (F z) T) : ¬ FocusTest i T := by
+  obtain ⟨_,lt,v⟩ := r.time.advance (.inl (lift s))
+  obtain ⟨_,le,u⟩ := v.frame lift w
+  exact r.least (by omega) u h
+
+theorem ShortestRun.appInput {n i p q z a A B} (r : ShortestRun n i (.App p a))
+    (s : Step bare p q) (w : Whnf bare q z)
+    (at' : HasType bare loops.raw a A) (t : FocusTest i (B.subst [a])) :
+    ¬ HasType bare loops.raw z (.Pi A B) :=
+  fun ft => r.inputLoss (F := fun g => .App g a) Step.appFn s w (.direct (.app ft at')) t
+
+theorem ShortestRun.freshInput {n i p q z A G B} (r : ShortestRun n i (fresh p))
+    (ctx : loops.raw = A :: G) (s : Step bare p q) (w : Whnf bare q z)
+    (t : FocusTest i B) : ¬ HasType bare G z (.Pi A B) :=
+  fun ft => r.inputLoss (F := fresh) (fun u => .appFn (liftStep u)) s w
+    (ctx.symm ▸ HasType.direct (.freshApp ft)) t
+
+/-- Start the time descent inside KQ's projection stack. The bound
+comes from this site, even when the final shortest run is unrelated. -/
+theorem Obstruction.timedGap {f T i p S} (o : Obstruction f T) (site : Projected f i p)
+    (h : HasType bare loops.raw p S) (t : FocusTest i S) :
+    ∃ n, ErasedTime n i p ∧ ¬ ¬ ∃ k j q, k ≤ n ∧ ShortestRun k j q ∧ TimedGap k j q := by
+  obtain ⟨n,u⟩ := (o.splitRun site).erased.timed
+  exact ⟨n,u,fun no => ErasedTime.descent u h t fun _ _ _ l v gap => no ⟨_,_,_,l,v,gap⟩⟩
+
+theorem exclude_of_joint_gaps {D : Signature} (ng : ∀ i, D.arity i = none)
+    (clear : ∀ f T n i p, Obstruction f T → Critical f → ForcingGap f →
+      ShortestRun n i p → ¬ TimedGap n i p) :
+    (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) := by
+  apply exclude_of_forcing_gaps ng
+  intro f T o c gap
+  obtain ⟨_,_,u⟩ := o.timedGap .root o.1 o.2.1
+  exact u fun ⟨_,_,_,_,r,g⟩ => clear _ _ _ _ _ o c gap r g
+
 end K1.GpdRaw
