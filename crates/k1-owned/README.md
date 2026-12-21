@@ -67,9 +67,9 @@ theorem. The certificate carries no signature or assertion of provenance.
 
 All 16 exports have axiom-free K1 proofs of fetch at every instruction
 boundary and exact reachability from RIP 0 through RET for arbitrary
-lengths. The CLI at `efb766540` labels only sum as `rip-driven` and
-still prints `decoded-loop-block` for the other 15. Rebuild old
-certificates in a fresh location.
+lengths. Each certificate connects this execution to its source root 4.
+Both text and JSON output from `verify-cert` report `rip-driven` for all
+16 kernels. Rebuild old certificates in a fresh location.
 
 ### RIP execution
 
@@ -132,6 +132,50 @@ immediately or advances and tests for exhaustion. Reverse splits on
 the actual shifted length, so the singleton takes its own RET and each
 swap commits both stores in machine order.
 
+### From a reached CPU to the source result
+
+For the 15 kernels using the transaction fold, the proof in
+`machine/rip/loops/bridge.rs` applies a second induction to the **result
+of the RIP theorem**. For any step-closed predicate P holding at entry,
+it produces a time and a final register file and memory at RET satisfying
+P. The same witness carries an equality between (RAX, memory) and the
+snapshot result. Identity elimination along the checked snapshot theorem
+then replaces that result by the source specification. The original
+exact time and full CPU theorem remains available in the certificate.
+
+* Count and dot return root 4 with unchanged memory. The searches split
+  on the data comparison. After a successful comparison, the induction
+  relates the absolute cursor to the relative count using
+  `(i + 1) + r = i + (r + 1)`. On exhaustion the distance invariant
+  identifies the length left in RAX by find-zero with the advanced cursor.
+* Forward maps return the length and the entire memory obtained by
+  committing the words of root 4 in order. Copy uses the destination
+  pointer first at the ABI and the source pointer first in the snapshot
+  lemma. AXPY checks both loads before its store.
+* Reverse supplies one sequence of output pairs. Its two list views
+  (without and with a center) equal root 4 on the corresponding input
+  views. Committing that **same sequence** yields the reached memory.
+  The zero-swap case consumes RET without entering the swap loop.
+
+#### Preservation of future loads
+
+`machine/rip/loops/bridge/frame.rs` represents separation of two word
+addresses by a matrix of 64 byte-address equality tests, all zero.
+K1 proves that reading an eight-byte word after a disjoint store gives
+the original word. Substitution of the zero matrix removes all eight
+conditional byte updates from each byte of the load.
+
+The induction tracks a domain of word addresses on which the current
+memory agrees with the initial snapshot. Initially it includes every
+address by reflexivity. A store restricts the domain to words disjoint
+from that store. Reverse restricts it twice, in instruction order.
+A recursive premise on the cursors requires each load to belong to the
+remaining domain. It depends only on addresses and trip count. K1 derives
+the actual load equalities, including after earlier iterations. Fill and
+zero require no separation premise. To limit replay cost, the induction
+abstracts over read, write and the preservation lemma, then specializes
+all three to their checked little-endian definitions.
+
 ### Decoded blocks and scheduled inductions retained from IB
 
 1. **Bytes and decoding.** The producer embeds the hot section as a
@@ -187,7 +231,7 @@ swap commits both stores in machine order.
    * `machine/swap.rs` proves the returned length and output memory
      equal the ordered commits for endpoint pairs gathered from the
      original bytes, starting at the base and end minus eight. The fuel
-     is the modeled right shift of the length by one. Separately,
+     is the modeled right shift of the length by one. The list proof in
      `model/reverse.rs` proves by induction on arbitrary outside-in pairs
      that applying the same two store projections and preserving an
      optional center gives root 4. The even and odd theorems generalize
@@ -214,21 +258,17 @@ swap commits both stores in machine order.
   is outside hot `.text`. Relocated conditional guards assume successful
   fallthrough. SHR by 60, SETB/MOVZX and carry after address addition
   use successful extent and no-wrap assumptions.
-* Sum directly identifies the RIP result with root 4. The other 15
-  RIP theorems identify the final registers and evolving memory with
-  the machine transaction fold. The existing root 4 and snapshot
-  theorems remain separate. Connecting the two specifications still
-  requires a proof of agreement, including preservation of future
-  reads across disjoint stores.
+* For mutable loops with loads, the caller must establish the address
+  separation premise above. Deriving these byte inequalities from the
+  C allocation and loan contracts remains external. For reverse, relating
+  the two endpoint views to a contiguous span of the supplied length
+  and selecting the view by parity also remain external.
 * The caller supplies valid 64-bit scalar values, bytes in 0 through
   255, equal paired lengths and aligned accessible spans. A nonempty
   span needs a non-null base, `len <= PTRDIFF_MAX / 8`, and a
   representable exclusive end. Mutable spans are exclusive and do not
   overlap other inputs. Shared inputs may overlap. Null is allowed for
-  zero length. The scheduled proofs read an immutable snapshot
-  while writes accumulate.
-  The equivalence to reading the updated heap requires that each write
-  leaves later loads unchanged. Address arithmetic uses naturals with
+  zero length. Address arithmetic uses naturals with
   saturating subtraction. Valid cursor bounds, absence of wrap and
   termination of the actual instruction stream are caller/model
   obligations. No hardware frame, C provenance, aliasing, absence of C
@@ -241,7 +281,7 @@ swap commits both stores in machine order.
   u64. The suffix-bound proof justifies the mathematical bound while
   the model assumes the corresponding carry trap is untaken.
 
-## JX measurements
+## KF measurements
 
 From the workspace root, run
 
@@ -252,7 +292,7 @@ cargo run --release -p heather-k1-owned --example replay -- target/release/heath
 
 Each row measures one fresh release CLI process per engine with default
 fuel, including process startup and file I/O. Construction is excluded.
-The owned and CLI tests ran concurrently. The sizes cover the full wire,
+The owned tests overlapped part of this run. The sizes cover the full wire,
 including the source and existing block proofs. All 32 replays reported
 zero axioms. For positive length n, i is the first zero or mismatch
 index, starting at zero. The second search formula applies on exhaustion.
@@ -260,31 +300,35 @@ The counts expand the checked recurrences and include RET.
 
 | Kernel | Steps for n > 0 | Nodes | Bytes | K1 ms | Arena ms |
 |---|---|---:|---:|---:|---:|
-| sum | 13 + 5n | 3364 | 35244 | 869.729361 | 126.576613 |
-| count_zero | 16 + 5n | 4128 | 42608 | 740.340236 | 190.183700 |
-| find_zero | 17 + 5i or 14 + 5n | 4772 | 48704 | 817.652835 | 281.554846 |
-| fill_u64 | 12 + 4n | 3580 | 36588 | 593.083922 | 166.271526 |
-| add_inplace | 12 + 4n | 3613 | 36993 | 731.537399 | 262.356320 |
-| copy_slice | 28 + 5n | 5545 | 56869 | 2816.617123 | 836.796589 |
-| reverse_inplace | 17 + 8⌊n/2⌋ | 5344 | 56384 | 2048.233628 | 390.284181 |
-| axpy_inplace | 29 + 6n | 5881 | 60513 | 2842.534366 | 986.320674 |
-| clamp_inplace | 13 + 9n | 4575 | 47159 | 1791.545949 | 377.996179 |
-| scale_inplace | 13 + 6n | 4074 | 41958 | 883.427435 | 239.645955 |
-| square_inplace | 13 + 6n | 4054 | 41750 | 1238.689012 | 301.041886 |
-| zero_u64 | 13 + 4n | 3680 | 37644 | 625.023929 | 171.152070 |
-| cap_inplace | 13 + 7n | 4250 | 43834 | 1367.535389 | 316.522540 |
-| floor_inplace | 13 + 7n | 4250 | 43834 | 1224.528549 | 300.786189 |
-| dot_product | 31 + 6n | 6110 | 63106 | 3010.607357 | 895.739418 |
-| memcmp_u64 | 28 + 6i or 25 + 6n | 6305 | 64677 | 2394.890703 | 935.579532 |
-| Total | | 73525 | 757865 | 23995.977193 | 6778.808218 |
+| sum | 13 + 5n | 3378 | 35434 | 1608.861468 | 136.933252 |
+| count_zero | 16 + 5n | 4374 | 45086 | 1124.532786 | 307.768904 |
+| find_zero | 17 + 5i or 14 + 5n | 5445 | 55213 | 1484.228527 | 291.815570 |
+| fill_u64 | 12 + 4n | 4526 | 45466 | 1083.669439 | 225.650760 |
+| add_inplace | 12 + 4n | 4748 | 47760 | 1711.744923 | 280.500467 |
+| copy_slice | 28 + 5n | 6706 | 67850 | 6753.449801 | 747.868815 |
+| reverse_inplace | 17 + 8⌊n/2⌋ | 6816 | 70992 | 6218.265535 | 900.281985 |
+| axpy_inplace | 29 + 6n | 7135 | 72527 | 7170.880220 | 977.227149 |
+| clamp_inplace | 13 + 9n | 5803 | 58963 | 4341.103111 | 576.462984 |
+| scale_inplace | 13 + 6n | 5250 | 53274 | 2679.278401 | 324.344530 |
+| square_inplace | 13 + 6n | 5223 | 53003 | 2941.456303 | 344.615302 |
+| zero_u64 | 13 + 4n | 4622 | 46522 | 1545.134800 | 340.121208 |
+| cap_inplace | 13 + 7n | 5444 | 55328 | 2909.923453 | 378.662093 |
+| floor_inplace | 13 + 7n | 5444 | 55328 | 3339.032836 | 382.372404 |
+| dot_product | 31 + 6n | 6372 | 65792 | 4249.747629 | 1612.308331 |
+| memcmp_u64 | 28 + 6i or 25 + 6n | 6995 | 71499 | 8562.936292 | 780.300951 |
+| Total | | 88281 | 900037 | 57724.245524 | 8607.234705 |
 
-All 1,618 bytes matched the hot sections of the independent hand-written
-C in `examples/bench.rs` with GCC 14.2.0 and the pinned flags. Every
-object had empty `nm -u`. The image equality rejected a one-bit flip
-at every byte position. Two induction tests bypass the pin and change
+The JX benchmark matched all 1,618 hot bytes against the independent
+C in `examples/bench.rs` with GCC 14.2.0 and the pinned flags. In KF,
+the release CLI verified all 16 rebuilt certificates with zero axioms,
+`rip-driven` coverage and the sizes above. The image equality rejected
+a one-bit flip at every byte position. Two induction tests bypass the pin and change
 the increment register or retarget a JNE to another valid boundary.
 Both fail in K1 even when the proposed fetch equalities use the altered
-program.
+program. The cap test also bypasses the pin. Substituting floor in the
+source conclusion fails the final composition. Substituting its CMOV
+only in the fetched program fails the fold projection. Both mutations
+preserve the ABI, instruction lengths and branch targets.
 
 ## Historical IH measurements
 

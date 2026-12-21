@@ -13,7 +13,12 @@ pub(super) fn fold() -> Expr {
     Const(3, vec![L::zero()]).expr().app(endpoints())
 }
 
-pub(super) fn prove(book: &mut Book, step: Expr) -> Check<()> {
+pub(super) struct Views {
+    pub flatten: Vec<Expr>,
+    pub proof: Expr,
+}
+
+pub(super) fn prove(book: &mut Book, swap: Expr) -> Check<Views> {
     let f = pi(list(), list());
     let arm = fun(lam(
         list(),
@@ -27,32 +32,21 @@ pub(super) fn prove(book: &mut Book, step: Expr) -> Check<()> {
         ),
     )?;
     let mut cases = vec![];
+    let mut flatten = vec![];
     for odd in [false, true] {
         // center, pairs, pair, tail, ih, suffix
-        let mut build = |swap: bool| {
-            let x = Fst(v(3)).expr();
-            let y = Snd(v(3)).expr();
-            let (a, b) = if swap {
-                (
-                    step.apps([x.clone(), y.clone(), NatLit(1).expr()]),
-                    step.apps([x, y, Zero.expr()]),
-                )
-            } else {
-                (x, y)
-            };
-            let body = cell(a, v(1).app(cell(b, v(0))));
-            let arm = lam(endpoints(), lam(pairs(), lam(f.clone(), lam(list(), body))));
-            let center = if odd { cell(v(2), v(0)) } else { v(0) };
-            book.define(
-                None,
-                fun(lam(
-                    pairs(),
-                    fold().apps([lam(pairs(), f.clone()), lam(list(), center), arm, v(0)]),
-                )),
-            )
-        };
-        let before = build(false)?;
-        let after = build(true)?;
+        let body = cell(Fst(v(3)).expr(), v(1).app(cell(Snd(v(3)).expr(), v(0))));
+        let arm = lam(endpoints(), lam(pairs(), lam(f.clone(), lam(list(), body))));
+        let center = if odd { cell(v(2), v(0)) } else { v(0) };
+        let before = book.define(
+            None,
+            fun(lam(
+                pairs(),
+                fold().apps([lam(pairs(), f.clone()), lam(list(), center), arm, v(0)]),
+            )),
+        )?;
+        flatten.push(before.clone());
+        let after = book.define(None, fun(lam(pairs(), before.apps([v(1), swap.app(v(0))]))))?;
         // rev (before ps suffix) acc = rev suffix (after ps acc)
         let goal = |ps: Expr, mid: Expr| {
             let left = before.apps([up(&mid, 2), up(&ps, 2), v(1)]);
@@ -91,9 +85,9 @@ pub(super) fn prove(book: &mut Book, step: Expr) -> Check<()> {
     let (odd, b) = cases.pop().unwrap();
     let (even, a) = cases.pop().unwrap();
     let both = Sigma(even, up(&odd, 1)).expr();
-    book.define(
+    let proof = book.define(
         Some(pi(Nat.expr(), pi(pairs(), both.clone()))),
         fun(lam(pairs(), Pair(both, a, b).expr())),
     )?;
-    Ok(())
+    Ok(Views { flatten, proof })
 }

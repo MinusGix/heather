@@ -11,25 +11,7 @@ pub(super) fn memory(book: &mut Book) -> Check<(Expr, Expr)> {
     }
     let read = book.define(None, lam(mem(), fun(word)))?;
 
-    // divmod 256, by induction on the mathematical representative.
-    let t = tuple_type(2);
-    let q = Fst(v(0)).expr();
-    let r = Snd(v(0)).expr();
-    let wrap = compare(r.clone(), lit(255), true);
-    let next = tuple(&[
-        choose(wrap.clone(), Succ(q.clone()).expr(), q),
-        choose(wrap, lit(0), Succ(r).expr()),
-    ]);
-    let divmod = book.define(
-        None,
-        fun(ElimNat(
-            fun(t.clone()),
-            tuple(&[lit(0), lit(0)]),
-            fun(lam(t, next)),
-            v(0),
-        )
-        .expr()),
-    )?;
+    let divmod = division(book)?;
     // write m p w a
     let mut out = v(3).app(v(0));
     let mut w = v(1);
@@ -202,4 +184,26 @@ pub(super) fn refine(
     let rhs = tuple(&expected);
     let goal = eq(ty.clone(), tuple(&actual), rhs.clone());
     book.define(Some(bind(goal, true)), bind(Refl(ty, rhs).expr(), false))
+}
+
+pub(super) fn division(book: &mut Book) -> Check<Expr> {
+    // divmod 256, by induction on the mathematical representative.
+    let t = tuple_type(2);
+    let q = Fst(v(0)).expr();
+    let r = Snd(v(0)).expr();
+    let wrap = compare(r.clone(), lit(255), true);
+    let next = tuple(&[
+        choose(wrap.clone(), Succ(q.clone()).expr(), q),
+        choose(wrap, lit(0), Succ(r).expr()),
+    ]);
+    book.define(
+        None,
+        fun(ElimNat(
+            fun(t.clone()),
+            tuple(&[lit(0), lit(0)]),
+            fun(lam(t, next)),
+            v(0),
+        )
+        .expr()),
+    )
 }

@@ -10,7 +10,7 @@ pub(super) fn prove(
     read: Expr,
     flat: Option<(Expr, Expr)>,
     advance: Option<Expr>,
-) -> Check<Expr> {
+) -> Check<Snapshot> {
     let dot = k == DotProduct;
     let count = k == CountZero;
     let search = !dot && !count;
@@ -134,9 +134,11 @@ pub(super) fn prove(
     }
     let ty = pi(
         mem(),
-        pi(Nat.expr(), pi(Nat.expr(), pi(Nat.expr(), equal(lhs, rhs)))),
+        pi(Nat.expr(), pi(Nat.expr(), pi(Nat.expr(), equal(lhs, rhs.clone())))),
     );
-    book.define(Some(ty), lam(mem(), fun(fun(fun(proof)))))
+    let proof = book.define(Some(ty), lam(mem(), fun(fun(fun(proof)))))?;
+    let spec = book.define(None, lam(mem(), fun(fun(fun(rhs)))))?;
+    Ok(Snapshot { run, proof, spec, reverse: None })
 }
 
 // Reverse traversal. Generalize over a suffix that has already been

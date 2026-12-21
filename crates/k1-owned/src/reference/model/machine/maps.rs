@@ -20,7 +20,7 @@ pub(super) fn prove(
     setup: Expr,
     read: Expr,
     write: Expr,
-) -> Check<Expr> {
+) -> Check<Snapshot> {
     // The two-buffer kernels count elements in a register. The others
     // advance a byte pointer. Keep both address recurrences explicit.
     let paired = matches!(k, CopySlice | AxpyInplace);
@@ -64,16 +64,20 @@ pub(super) fn prove(
     let ret = if k == CopySlice { SI } else { AX };
     let base = lam(file(), lam(mem(), answer_pair(get(v(1), ret), v(0))));
     // m n pred ih registers out
-    let next = block.apps([read.app(v(5)), v(1)]);
-    let store = write.apps([v(0), get(next.clone(), ADDR), get(next.clone(), DATA)]);
+    let advance = |load: Expr, store_word: Expr| {
+        let next = block.apps([load.app(v(5)), v(1)]);
+        let store = store_word.apps([v(0), get(next.clone(), ADDR), get(next.clone(), DATA)]);
+        v(2).apps([next, store])
+    };
+    let apply = advance(v(7), v(6));
     let arm = fun(lam(
         runner.clone(),
-        lam(file(), lam(mem(), v(2).apps([next.clone(), store.clone()]))),
+        lam(file(), lam(mem(), apply)),
     ));
     let run = book.define(
         None,
-        lam(mem(), fun(ElimNat(fun(runner), base, arm, v(0)).expr())),
-    )?;
+        rip::abstract_memory(lam(mem(), fun(ElimNat(fun(runner), base, arm, v(0)).expr()))),
+    )?.apps([read.clone(), write.clone()]);
 
     let spec = |m: Expr, n: Expr, i: Expr, src: Expr, dst: Expr, lo: Expr, hi: Expr| {
         let xs = unpack.apps([m.clone(), src, n.clone(), i.clone()]);
@@ -113,7 +117,7 @@ pub(super) fn prove(
             Refl(answer(), answer_pair(get(v(1), ret), v(0))).expr(),
         ),
     );
-    let ih = v(2).apps([next, store]);
+    let ih = advance(read.clone(), write.clone());
     let arm = fun(lam(goal(v(2), v(0)), lam(file(), lam(mem(), ih))));
     let ind = ElimNat(fun(goal(v(2), v(0))), base, arm, v(0)).expr();
     let lemma = book.define(
@@ -153,9 +157,11 @@ pub(super) fn prove(
     let ys = spec(m.clone(), n.clone(), i.clone(), src, dst.clone(), lo, hi);
     let rhs = answer_pair(n.clone(), commit.apps([dst, ys, i, m.clone()]));
     let body = lemma.apps([m.clone(), n, init, m]);
-    let ty = (0..5).fold(eq(answer(), lhs, rhs), |t, _| pi(Nat.expr(), t));
-    book.define(
+    let ty = (0..5).fold(eq(answer(), lhs, rhs.clone()), |t, _| pi(Nat.expr(), t));
+    let proof = book.define(
         Some(pi(mem(), ty)),
         lam(mem(), (0..5).fold(body, |t, _| fun(t))),
-    )
+    )?;
+    let spec = book.define(None, lam(mem(), (0..5).fold(rhs, |t, _| fun(t))))?;
+    Ok(Snapshot { run, proof, spec, reverse: None })
 }
