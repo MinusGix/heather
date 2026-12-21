@@ -202,41 +202,6 @@ fn dag_nodes_at(read: Nat → Option<Nat>,addr: Nat,nodes: List<DagNode>) → So
 
 // Difference lists encode the DAG subset. Immediates and forward
 // displacements in this program have only one nonzero byte.
-fn octets(k: Nat) → Nat { byteOffset(k) }
-fn dagReg(s: Slot) → Nat {
-    match s { S0 => 0, S1 => 1, S2 => 2, S3 => 3, S4 => 4, S5 => 5, S6 => 6, S7 => 7 }
-}
-fn dagLoad(high: Bool,d: Nat,a: Atom,t: List<Nat>) → List<Nat> {
-    match a {
-        Imm(n) => Cons(match high { True => 73, False => 72 },Cons(wordPlus(184,d),
-            Cons(n,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,Cons(0,t)))))))))),
-        Var(s) => Cons(match high { True => 77, False => 76 },
-            Cons(137,Cons(wordPlus(192,wordPlus(octets(dagReg(s)),d)),t))),
-    }
-}
-fn dagSelect(cc: Nat,d: Slot,a,b,x,y: Atom,t: List<Nat>) → List<Nat> {
-    dagLoad(False,0,a,dagLoad(False,1,b,dagLoad(False,2,x,dagLoad(True,dagReg(d),y,
-        Cons(72,Cons(57,Cons(200,Cons(76,Cons(15,Cons(cc,Cons(wordPlus(194,octets(dagReg(d))),t)))))))))))
-}
-fn dagBin(op: BinOp,t: List<Nat>) → List<Nat> {
-    match op {
-        OpMul => Cons(72,Cons(15,Cons(175,Cons(193,t)))),
-        _ => Cons(72,Cons(match op {
-            OpAdd => 1, OpSub => 41, OpAnd => 33, BitOr => 9, OpXor => 49, OpMul => 0,
-        },Cons(200,t))),
-    }
-}
-fn dagStmtBytes(s: Stmt,t: List<Nat>) → List<Nat> {
-    match s generalizing (t) {
-        Nop => t,
-        Assign(d,a) => dagLoad(True,dagReg(d),a,t),
-        Bin(d,o,a,b) => dagLoad(False,0,a,dagLoad(False,1,b,
-            dagBin(o,Cons(73,Cons(137,Cons(wordPlus(192,dagReg(d)),t)))))),
-        SelectEq(d,a,b,x,y) => dagSelect(68,d,a,b,x,y,t),
-        SelectLt(d,a,b,x,y) => dagSelect(66,d,a,b,x,y,t),
-        Seq(a,b) with (l,r) => l(r(t)),
-    }
-}
 fn dagForward(pc,label: Nat) → Nat { subN(dagLabel(k05_dag_acyclic_prog,label),pc) }
 fn dagBack(pc,label: Nat) → Nat { subN(256+dagLabel(k05_dag_acyclic_prog,label),pc) }
 fn dagNear(op,pc,l: Nat,t: List<Nat>) → List<Nat> {
@@ -347,4 +312,385 @@ theorem near_forward_1024(pc,t,d: Nat,h:pc+5+d == t,small:d < 1024):
     J(|x: Nat,p:subN(t,pc+5) == x| And::<pc+5+x == t,x < 1024> →
         And::<pc+5+subN(t,pc+5) == t,subN(t,pc+5) < 1024>,
         |q:And::<pc+5+subN(t,pc+5) == t,subN(t,pc+5) < 1024>| q,g)(MkAnd(h,small))
+}
+
+// Execution at the same symbolic boundary as DagProg. Registers assigned
+// to slots are disjoint from the saved registers. Only a call writes to
+// memory. The table reader and the stack store use byte addresses.
+fn DagMem → Sort { Nat → Option<Nat> }
+fn DagSlots → Sort { Slot → Nat }
+struct DagSaved { rsp: Nat, rbp: Nat, rbx: Nat, rsi: Nat, rdi: Nat }
+struct DagStack { store: DagMem → Nat → Nat → DagMem, low: Nat, size: Nat }
+struct DagState { regs: DagSlots, saved: DagSaved, mem: DagMem }
+struct DagResult { rax: Nat, saved: DagSaved }
+
+fn dagSet(r: DagSlots,d: Slot,v: Nat,s: Slot) → Nat {
+    match byteEq(dagReg(d),dagReg(s)) { True => v, False => r(s) }
+}
+fn dagAtom(r: DagSlots,a: Atom) → Nat {
+    match a { Imm(n) => n, Var(s) => r(s) }
+}
+fn dagFlag(b: Bool) → Nat { match b { True => 1, False => 0 } }
+fn dagChoose(b: Bool,x,y: Nat) → Nat { match b { True => x, False => y } }
+
+// The only AND in the validator combines two flags. Reject operations
+// outside the instruction subset used by the validator.
+fn dagBlock(s: Stmt) → Option<DagSlots → DagSlots> {
+    match s {
+        Nop => Some(|r: DagSlots| r),
+        Assign(d,a) => Some(|r: DagSlots| dagSet(r,d,dagAtom(r,a))),
+        Bin(d,op,x,y) => match op {
+            OpAdd => Some(|r: DagSlots| dagSet(r,d,dagAtom(r,x)+dagAtom(r,y))),
+            OpSub => Some(|r: DagSlots| dagSet(r,d,subN(dagAtom(r,x),dagAtom(r,y)))),
+            OpAnd => Some(|r: DagSlots| dagSet(r,d,match dagAtom(r,x) { Zero => 0, Succ(_) => dagAtom(r,y) })),
+            _ => None,
+        },
+        SelectEq(d,x,y,t,f) => Some(|r: DagSlots| dagSet(r,d,
+            dagChoose(byteEq(dagAtom(r,x),dagAtom(r,y)),dagAtom(r,t),dagAtom(r,f)))),
+        SelectLt(d,x,y,t,f) => Some(|r: DagSlots| dagSet(r,d,
+            dagChoose(k0_nat_ltb(dagAtom(r,x),dagAtom(r,y)),dagAtom(r,t),dagAtom(r,f)))),
+        Seq(x,y) with (l,h) => { let a <- l; let b <- h; Some(|r: DagSlots| b(a(r))) },
+    }
+}
+fn dagStmt(s: Stmt,r: DagSlots) → Option<DagSlots> {
+    let f <- dagBlock(s);
+    Some(f(r))
+}
+
+fn dagGuard(safe: Bool,v: Option<DagState>) → Option<DagState> {
+    match safe { True => v, False => None }
+}
+theorem dagByteRefl(x: Nat): byteEq(x,x) == True {
+    match x { Zero => Refl(), Succ(k) with (ih) => ih }
+}
+theorem dagStackGuard(x,y,i,n: Nat,h:x == y,r:i <= n,v: Option<DagState>):
+    dagGuard(byteEq(x,y),dagGuard(leb(i,n),v)) == v {
+    let q = trans(cong_fn<Nat,Bool>(|z: Nat| byteEq(z,y),h),dagByteRefl(y));
+    let t = nat_leb_true_of_le(i,n,r);
+    trans(cong_fn<Bool,Option<DagState>>(|b: Bool| dagGuard(b,dagGuard(leb(i,n),v)),q),
+        cong_fn<Bool,Option<DagState>>(|b: Bool| dagGuard(b,v),t))
+}
+
+fn dagCall(st: DagStack,slot,ret: Nat,body: Stmt,s: DagState) → Option<DagState> {
+    dagGuard(byteEq(s.saved.rsp,st.low+(slot+8)),dagGuard(leb(slot+8,st.size),
+        bind(dagStmt(body,s.regs),|t: DagSlots| Some(MkDagState(t,s.saved,st.store(s.mem,st.low+slot,ret))))))
+}
+theorem site_moves_c0_call_mem(st: DagStack,slot,ret: Nat,body: Stmt,r: DagSlots,saved: DagSaved,m: DagMem,t: DagSlots,
+    rsp:saved.rsp == st.low+(slot+8),room:slot+8 <= st.size,
+    frame: DagMem → Sort,push:(m: DagMem) → (w: Nat) → frame(m) → frame(st.store(m,st.low+slot,w)),
+    before:frame(m),pure:dagStmt(body,r) == Some(t)):
+    DagBoth::<dagCall(st,slot,ret,body,MkDagState(r,saved,m)) == Some(MkDagState(t,saved,st.store(m,st.low+slot,ret))),
+        frame(st.store(m,st.low+slot,ret))> {
+    let finish = |o: Option<DagSlots>| bind(o,|q: DagSlots| Some(MkDagState(q,saved,st.store(m,st.low+slot,ret))));
+    let safe = dagStackGuard(saved.rsp,st.low+(slot+8),slot+8,st.size,rsp,room,finish(dagStmt(body,r)));
+    MkDagBoth(trans(safe,cong_fn<Option<DagSlots>,Option<DagState>>(finish,pure)),push(m,ret,before))
+}
+
+// Each load is followed by the actual pointer-increment block. The
+// fallthrough of a successful CALL points at the short back jump.
+fn dagStepPtr(r: DagSlots) → DagSlots {
+    dagSet(r,S0,r(S0)+8)
+}
+fn dagFields(r: DagSlots,a,b,c: Nat) → DagSlots {
+    let r1 = dagStepPtr(dagSet(r,S4,a));
+    let r2 = dagStepPtr(dagSet(r1,S5,b));
+    dagStepPtr(dagSet(r2,S6,c))
+}
+theorem dagOffset16(x: Nat): (x+8)+8 == x+16 = omega();
+theorem dagOffset24(x: Nat): ((x+8)+8)+8 == x+24 = omega();
+fn dagAfter(r: DagSlots) → DagSlots {
+    let i = r(S2);
+    let a = dagChoose(byteEq(r(S4),0),1,dagChoose(k0_nat_ltb(r(S5),i),1,0));
+    let b = dagChoose(k0_nat_ltb(r(S4),2),1,dagChoose(k0_nat_ltb(r(S6),i),1,0));
+    let x = match r(S3) { Zero => 0, Succ(_) => a };
+    let y = match x { Zero => 0, Succ(_) => b };
+    dagSet(dagSet(dagSet(dagSet(dagSet(dagSet(dagSet(dagSet(r,S7,dagChoose(k0_nat_ltb(r(S5),i),1,0)),
+        S7,a),S3,x),S7,dagChoose(k0_nat_ltb(r(S6),i),1,0)),S7,b),S3,y),S2,i+1),S1,pred(r(S1)))
+}
+theorem dagPure(r: DagSlots): dagStmt(k05_check_node_body,r) == Some(dagAfter(r)) { Refl() }
+fn dagNext(acc: Bool,n: DagNode,i: Nat) → Bool {
+    match acc {
+        False => False,
+        True => match node_ok0(n,i) { False => False, True => node_ok1(n,i) },
+    }
+}
+fn dagBitAnd(a,b: Nat) → Nat { match a { Zero => 0, Succ(_) => b } }
+theorem dagFirst(a: Nat,b: Bool):
+    dagChoose(byteEq(a,0),1,dagChoose(b,1,0)) == dagFlag(match a { Zero => True, Succ(_) => b }) {
+    match a { Zero => Refl(), Succ(k) => Refl() }
+}
+theorem dagSecond(a,b: Bool):
+    dagChoose(a,1,dagChoose(b,1,0)) == dagFlag(match a { True => True, False => b }) {
+    match a { False => Refl(), True => Refl() }
+}
+theorem dagCombine(x,y,z: Bool):
+    dagBitAnd(dagBitAnd(dagFlag(x),dagFlag(y)),dagFlag(z)) ==
+        dagFlag(match x { False => False, True => match y { False => False, True => z } }) {
+    match x { False => Refl(), True => match y { False => Refl(), True => Refl() } }
+}
+
+fn dagOutput(i,x,a,b,c: Nat) → Nat {
+    dagBitAnd(dagBitAnd(x,dagChoose(byteEq(a,0),1,dagChoose(k0_nat_ltb(b,i),1,0))),
+        dagChoose(k0_nat_ltb(a,2),1,dagChoose(k0_nat_ltb(c,i),1,0)))
+}
+theorem dagAfterOutput(r: DagSlots):
+    dagAfter(r,S3) == dagOutput(r(S2),r(S3),r(S4),r(S5),r(S6)) { Refl() }
+theorem dagAcc(r: DagSlots,n: DagNode,acc: Bool,h:r(S3) == dagFlag(acc)):
+    dagAfter(dagFields(r,n.arity,n.c0,n.c1),S3) == dagFlag(dagNext(acc,n,r(S2))) {
+    let i = r(S2);
+    let a = dagChoose(byteEq(n.arity,0),1,dagChoose(k0_nat_ltb(n.c0,i),1,0));
+    let b = dagChoose(k0_nat_ltb(n.arity,2),1,dagChoose(k0_nat_ltb(n.c1,i),1,0));
+    let p = congBytes(|x: Nat| dagBitAnd(dagBitAnd(x,a),b),h);
+    let q = congBytes(|y: Nat| dagBitAnd(dagBitAnd(dagFlag(acc),y),b),dagFirst(n.arity,k0_nat_ltb(n.c0,i)));
+    let u = congBytes(|z: Nat| dagBitAnd(dagBitAnd(dagFlag(acc),dagFlag(node_ok0(n,i))),z),
+        dagSecond(k0_nat_ltb(n.arity,2),k0_nat_ltb(n.c1,i)));
+    trans(dagAfterOutput(dagFields(r,n.arity,n.c0,n.c1)),trans(p,trans(q,trans(u,dagCombine(acc,node_ok0(n,i),node_ok1(n,i))))))
+}
+
+// Reverse program indices correspond to the snoc representation of
+// DagProg. The three load/advance pairs occupy indices 12 through 7.
+fn dagAt(p: DagProg,k: Nat) → DagInsn {
+    match p generalizing (k) {
+        StartDag => EndDag,
+        EmitDag(q,l,i) with (ih) => match k { Zero => i, Succ(j) => ih(j) },
+    }
+}
+// Resolve a jump to an instruction index directly, respecting shadowing.
+// The landing theorems above independently check the byte displacements.
+fn dagTargets(p: DagProg,key,k: Nat) → Bool {
+    match p generalizing (k) {
+        StartDag => False,
+        EmitDag(q,l,i) with (ih) => {
+            let found = match l { None => False, Some(j) => byteEq(j,key) };
+            match k {
+                Zero => found,
+                Succ(n) => match found { True => False, False => ih(n) },
+            }
+        },
+    }
+}
+fn dagLoadStep(p: DagProg,k: Nat,s: DagState,r: DagSlots) → Option<DagSlots> {
+    if let ReadWord(d,b) = dagAt(p,Succ(k)) {
+        if let Statements(t) = dagAt(p,k) {
+            let v <- s.mem(r(b));
+            dagStmt(t,dagSet(r,d,v))
+        } else { None }
+    } else { None }
+}
+fn dagLoadSteps(p: DagProg,s: DagState) → Option<DagSlots> {
+    let r1 <- dagLoadStep(p,11,s,s.regs);
+    let r2 <- dagLoadStep(p,9,s,r1);
+    dagLoadStep(p,7,s,r2)
+}
+fn dagIteration(p: DagProg,st: DagStack,slot: Nat,s: DagState) → Option<DagState> {
+    let r3 <- dagLoadSteps(p,s);
+    if let Invoke(label) = dagAt(p,6) {
+        if let Statements(body) = dagAt(p,2) {
+            if let ReturnDag = dagAt(p,1) {
+                if let Back(start) = dagAt(p,5) {
+                    if let True = dagTargets(p,label,2) {
+                        if let True = dagTargets(p,start,14) {
+                            dagCall(st,slot,dagSize(k05_prog_called),body,MkDagState(r3,s.saved,s.mem))
+                        } else { None }
+                    } else { None }
+                } else { None }
+            } else { None }
+        } else { None }
+    } else { None }
+}
+fn dagTest(p: DagProg,s: DagState) → Option<Nat> {
+    if let TestSelf(d) = dagAt(p,14) {
+        if let ExitZero(l) = dagAt(p,13) {
+            if let True = dagTargets(p,l,4) { Some(s.regs(d)) } else { None }
+        } else { None }
+    } else { None }
+}
+fn dagLoopRun(p: DagProg,st: DagStack,slot,fuel: Nat,s: DagState) → Option<DagState> {
+    match fuel generalizing (s) {
+        Zero => {
+            let v <- dagTest(p,s);
+            match v { Zero => Some(s), Succ(_) => None }
+        },
+        Succ(k) with (ih) => {
+            let v <- dagTest(p,s);
+            match v { Zero => Some(s), Succ(_) => { let t <- dagIteration(p,st,slot,s); ih(t) } }
+        },
+    }
+}
+fn dagFinish(p: DagProg,s: DagState) → Option<DagResult> {
+    if let Result(d) = dagAt(p,4) {
+        if let SkipTo(l) = dagAt(p,3) {
+            if let True = dagTargets(p,l,0) {
+                Some(MkDagResult(s.regs(d),s.saved))
+            } else { None }
+        } else { None }
+    } else { None }
+}
+fn dagRun(p: DagProg,st: DagStack,slot,fuel: Nat,s: DagState) → Option<DagResult> {
+    if let Statements(init) = dagAt(p,15) {
+        let r <- dagStmt(init,s.regs);
+        let t <- dagLoopRun(p,st,slot,fuel,MkDagState(r,s.saved,s.mem));
+        dagFinish(p,t)
+    } else { None }
+}
+
+fn DagDisjoint(st: DagStack,slot: Nat) → Sort {
+    Pi(|m: DagMem,a,w: Nat,ns: List<DagNode>| dag_nodes_at(m,a,ns) →
+        dag_nodes_at(st.store(m,st.low+slot,w),a,ns))
+}
+fn dagAdvanceState(st: DagStack,slot: Nat,s: DagState,n: DagNode) → DagState {
+    MkDagState(dagAfter(dagFields(s.regs,n.arity,n.c0,n.c1)),s.saved,
+        st.store(s.mem,st.low+slot,dagSize(k05_prog_called)))
+}
+theorem dagBind<A,B>(o:Option<A>,k:A → Option<B>,x:A,h:o == Some(x)):bind(o,k) == k(x) {
+    cong_fn<Option<A>,Option<B>>(|v: Option<A>| bind(v,k),h)
+}
+theorem dagReads(s: DagState,n: DagNode,h: DagWords(s.regs(S0),n,s.mem)):
+    dagLoadSteps(k05_dag_acyclic_prog,s) == Some(dagFields(s.regs,n.arity,n.c0,n.c1)) {
+    let p = k05_dag_acyclic_prog;
+    let r = s.regs;
+    let r1 = dagStepPtr(dagSet(r,S4,n.arity));
+    let r2 = dagStepPtr(dagSet(r1,S5,n.c0));
+    let xs = dagBind(s.mem(r(S0)),|a: Nat| Some(dagStepPtr(dagSet(r,S4,a))),n.arity,h.arityRead);
+    let ys = dagBind(s.mem(r1(S0)),|b: Nat| Some(dagStepPtr(dagSet(r1,S5,b))),n.c0,h.firstRead);
+    let zs = dagBind(s.mem(r2(S0)),|c: Nat| Some(dagStepPtr(dagSet(r2,S6,c))),n.c1,
+        trans(cong_fn<Nat,Option<Nat>>(s.mem,dagOffset16(r(S0))),h.secondRead));
+    let x = dagBind(dagLoadStep(p,11,s,r),|u: DagSlots|
+        bind(dagLoadStep(p,9,s,u),dagLoadStep(p,7,s)),r1,xs);
+    let y = dagBind(dagLoadStep(p,9,s,r1),dagLoadStep(p,7,s),r2,ys);
+    trans(x,trans(y,zs))
+}
+theorem dagIterationReads(st: DagStack,slot: Nat,s: DagState,n: DagNode,
+    h:DagWords(s.regs(S0),n,s.mem)):
+    dagIteration(k05_dag_acyclic_prog,st,slot,s) ==
+        dagCall(st,slot,dagSize(k05_prog_called),k05_check_node_body,
+            MkDagState(dagFields(s.regs,n.arity,n.c0,n.c1),s.saved,s.mem)) {
+    cong_fn<Option<DagSlots>,Option<DagState>>(
+        |o: Option<DagSlots>| bind(o,|r: DagSlots|
+            dagCall(st,slot,dagSize(k05_prog_called),k05_check_node_body,MkDagState(r,s.saved,s.mem))),
+        dagReads(s,n,h))
+}
+theorem dagChain<A,B>(x,y,z: A,h:x == y,g:DagBoth::<y == z,B>): DagBoth::<x == z,B> {
+    MkDagBoth(trans(h,g.first),g.rest)
+}
+theorem dagChainCall(st: DagStack,slot,ret: Nat,r: DagSlots,saved: DagSaved,m: DagMem,
+    rsp:saved.rsp == st.low+(slot+8),room:slot+8 <= st.size,
+    frame: DagMem → Sort,push:(m: DagMem) → (w: Nat) → frame(m) → frame(st.store(m,st.low+slot,w)),
+    before:frame(m),x:Option<DagState>,reads:x == dagCall(st,slot,ret,k05_check_node_body,MkDagState(r,saved,m))):
+    DagBoth::<x == Some(MkDagState(dagAfter(r),saved,st.store(m,st.low+slot,ret))),
+        frame(st.store(m,st.low+slot,ret))> {
+    let pushed = site_moves_c0_call_mem(st,slot,ret,k05_check_node_body,r,saved,m,dagAfter(r),rsp,room,
+        frame,push,before,dagPure(r));
+    dagChain<Option<DagState>,frame(st.store(m,st.low+slot,ret))>(
+        x,dagCall(st,slot,ret,k05_check_node_body,MkDagState(r,saved,m)),
+        Some(MkDagState(dagAfter(r),saved,st.store(m,st.low+slot,ret))),reads,pushed)
+}
+theorem dagAdvance(st: DagStack,slot: Nat,s: DagState,n: DagNode,t: List<DagNode>,
+    rsp:s.saved.rsp == st.low+(slot+8),room:slot+8 <= st.size,sep:DagDisjoint(st,slot),
+    h:dag_nodes_at(s.mem,s.regs(S0),Cons(n,t))):
+    DagBoth::<dagIteration(k05_dag_acyclic_prog,st,slot,s) == Some(dagAdvanceState(st,slot,s,n)),
+        dag_nodes_at(dagAdvanceState(st,slot,s,n).mem,s.regs(S0)+24,t)> {
+    let r = dagFields(s.regs,n.arity,n.c0,n.c1);
+    let a = s.regs(S0)+24;
+    dagChainCall(st,slot,dagSize(k05_prog_called),r,s.saved,s.mem,rsp,room,
+        |m: DagMem| dag_nodes_at(m,a,t),|m: DagMem,w: Nat| sep(m,a,w,t),h.rest,
+        dagIteration(k05_dag_acyclic_prog,st,slot,s),dagIterationReads(st,slot,s,n,h.first))
+}
+
+fn dagOutcome(st: DagStack,slot,k: Nat,s: DagState) → Option<DagResult> {
+    bind(dagLoopRun(k05_dag_acyclic_prog,st,slot,k,s),dagFinish(k05_dag_acyclic_prog))
+}
+theorem dagExit(st: DagStack,slot: Nat,s: DagState,h:s.regs(S1) == 0):
+    dagOutcome(st,slot,0,s) == Some(MkDagResult(s.regs(S3),s.saved)) {
+    cong_fn<Nat,Option<DagResult>>(|x: Nat| bind(match x { Zero => Some(s), Succ(_) => None },
+        dagFinish(k05_dag_acyclic_prog)),h)
+}
+theorem dagBranch(v: Option<Nat>,s,u: DagState,k: Nat,o: Option<DagState>,
+    run: DagState → Option<DagState>,h:v == Some(Succ(k)),g:o == Some(u)):
+    bind(v,|x: Nat| match x { Zero => Some(s), Succ(_) => bind(o,run) }) == run(u) {
+    trans(dagBind(v,|x: Nat| match x { Zero => Some(s), Succ(_) => bind(o,run) },Succ(k),h),
+        dagBind(o,run,u,g))
+}
+theorem dagStepRun(st: DagStack,slot,k: Nat,s,u: DagState,h:s.regs(S1) == Succ(k),
+    g:dagIteration(k05_dag_acyclic_prog,st,slot,s) == Some(u)):
+    dagLoopRun(k05_dag_acyclic_prog,st,slot,Succ(k),s) == dagLoopRun(k05_dag_acyclic_prog,st,slot,k,u) {
+    let p = k05_dag_acyclic_prog;
+    dagBranch(dagTest(p,s),s,u,k,dagIteration(p,st,slot,s),dagLoopRun(p,st,slot,k),
+        cong_fn<Nat,Option<Nat>>(|x: Nat| Some(x),h),g)
+}
+theorem dagContinue(st: DagStack,slot,k: Nat,s,u: DagState,h:s.regs(S1) == Succ(k),
+    g:dagIteration(k05_dag_acyclic_prog,st,slot,s) == Some(u)):
+    dagOutcome(st,slot,Succ(k),s) == dagOutcome(st,slot,k,u) {
+    cong_fn<Option<DagState>,Option<DagResult>>(|o:Option<DagState>| bind(o,dagFinish(k05_dag_acyclic_prog)),
+        dagStepRun(st,slot,k,s,u,h,g))
+}
+
+struct DagInv(st: DagStack,slot: Nat,s: DagState,ns: List<DagNode>,i: Nat,b: Bool) {
+    stackAt: s.saved.rsp == st.low+(slot+8),
+    count: s.regs(S1) == len(ns),
+    index: s.regs(S2) == i,
+    flag: s.regs(S3) == dagFlag(b),
+    table: dag_nodes_at(s.mem,s.regs(S0),ns),
+}
+theorem dagIndex(i,j: Nat,h:i == j): i+1 == Succ(j) = omega();
+theorem dagInvNext(st: DagStack,slot: Nat,s: DagState,n: DagNode,t: List<DagNode>,i: Nat,b: Bool,
+    h:DagInv(st,slot,s,Cons(n,t),i,b),
+    m:dag_nodes_at(dagAdvanceState(st,slot,s,n).mem,s.regs(S0)+24,t)):
+    DagInv(st,slot,dagAdvanceState(st,slot,s,n),t,Succ(i),dagNext(b,n,i)) {
+    let x = congBytes(pred,h.count);
+    let y = dagIndex(s.regs(S2),i,h.index);
+    let z = trans(dagAcc(s.regs,n,b,h.flag),congBytes(|j: Nat| dagFlag(dagNext(b,n,j)),h.index));
+    let a = J(|u: Nat,e:s.regs(S0)+24 == u| dag_nodes_at(dagAdvanceState(st,slot,s,n).mem,u,t),
+        m,sym(dagOffset24(s.regs(S0))));
+    MkDagInv(h.stackAt,x,y,z,a)
+}
+theorem dagJoin(st: DagStack,slot,k: Nat,s,u: DagState,v: Option<DagResult>,
+    h:s.regs(S1) == Succ(k),g:dagIteration(k05_dag_acyclic_prog,st,slot,s) == Some(u),
+    ih:dagOutcome(st,slot,k,u) == v):
+    dagOutcome(st,slot,Succ(k),s) == v {
+    trans(dagContinue(st,slot,k,s,u,h,g),ih)
+}
+theorem dagJoinNodes(st: DagStack,slot: Nat,s,u: DagState,n: DagNode,t: List<DagNode>,i: Nat,b: Bool,
+    h:s.regs(S1) == len(Cons(n,t)),g:dagIteration(k05_dag_acyclic_prog,st,slot,s) == Some(u),
+    ih:dagOutcome(st,slot,len(t),u) ==
+        Some(MkDagResult(dagFlag(dag_nodes_acyclic(Succ(i),dagNext(b,n,i),t)),s.saved))):
+    dagOutcome(st,slot,len(Cons(n,t)),s) ==
+        Some(MkDagResult(dagFlag(dag_nodes_acyclic(i,b,Cons(n,t))),s.saved)) {
+    dagJoin(st,slot,len(t),s,u,Some(MkDagResult(dagFlag(dag_nodes_acyclic(Succ(i),dagNext(b,n,i),t)),s.saved)),
+        h,g,ih)
+}
+theorem dagInduct(st: DagStack,slot: Nat,room:slot+8 <= st.size,sep:DagDisjoint(st,slot),
+    n: DagNode,t: List<DagNode>,s: DagState,i: Nat,b: Bool,h:DagInv(st,slot,s,Cons(n,t),i,b),
+    ih:Pi(|u: DagState,j: Nat,c: Bool| DagInv(st,slot,u,t,j,c) →
+        dagOutcome(st,slot,len(t),u) == Some(MkDagResult(dagFlag(dag_nodes_acyclic(j,c,t)),u.saved)))):
+    dagOutcome(st,slot,len(Cons(n,t)),s) == Some(MkDagResult(dagFlag(dag_nodes_acyclic(i,b,Cons(n,t))),s.saved)) {
+    let u = dagAdvanceState(st,slot,s,n);
+    let step = dagAdvance(st,slot,s,n,t,h.stackAt,room,sep,h.table);
+    let inv = dagInvNext(st,slot,s,n,t,i,b,h,step.rest);
+    dagJoinNodes(st,slot,s,u,n,t,i,b,h.count,step.first,ih(u,Succ(i),dagNext(b,n,i),inv))
+}
+
+theorem dagBase(st: DagStack,slot: Nat,s: DagState,i: Nat,b: Bool,h:DagInv(st,slot,s,Nil,i,b)):
+    dagOutcome(st,slot,len(Nil::<DagNode>),s) == Some(MkDagResult(dagFlag(dag_nodes_acyclic(i,b,Nil)),s.saved)) {
+    trans(dagExit(st,slot,s,h.count),
+            cong_fn<Nat,Option<DagResult>>(|v: Nat| Some(MkDagResult(v,s.saved)),h.flag))
+}
+
+theorem k05_dag_loop(st: DagStack,slot: Nat,room:slot+8 <= st.size,sep:DagDisjoint(st,slot),
+    ns: List<DagNode>,s: DagState,i: Nat,b: Bool,h:DagInv(st,slot,s,ns,i,b)):
+    dagOutcome(st,slot,len(ns),s) == Some(MkDagResult(dagFlag(dag_nodes_acyclic(i,b,ns)),s.saved)) {
+    match ns generalizing (s,i,b,h) {
+        Nil => dagBase(st,slot,s,i,b,h),
+        Cons(n,t) with (ih) => dagInduct(st,slot,room,sep,n,t,s,i,b,h,ih),
+    }
+}
+
+theorem k05_dag_acyclic_runs(st: DagStack,slot: Nat,s: DagState,ns: List<DagNode>,
+    rsp:s.saved.rsp == st.low+(slot+8),room:slot+8 <= st.size,sep:DagDisjoint(st,slot),
+    count:s.regs(S1) == len(ns),table:dag_nodes_at(s.mem,s.regs(S0),ns)):
+    dagRun(k05_dag_acyclic_prog,st,slot,len(ns),s) ==
+        Some(MkDagResult(dagFlag(dag_nodes_acyclic(0,True,ns)),s.saved)) {
+    let r = dagSet(dagSet(s.regs,S2,0),S3,1);
+    let u = MkDagState(r,s.saved,s.mem);
+    k05_dag_loop(st,slot,room,sep,ns,u,0,True,MkDagInv(rsp,count,Refl(),Refl(),table))
 }

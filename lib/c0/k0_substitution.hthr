@@ -1790,55 +1790,16 @@ fn subDECongElimWfh5After(tail: K0Ctx, d: K0CongElimWfData, v: K0Expr, cut: Nat)
                     k0_lift(k0_subst_at(d.arity, v, 1+cut), 2, 0), k0_subst_at(K0Var(1), v, 3+cut), k0_subst_at(K0Var(0),
                         v, 3+cut)))))
 }
-theorem subDECongElimWfh5Ctx(tail: K0Ctx, d: K0CongElimWfData, v: K0Expr, cut: Nat):
-    subDECongElimWfh5Before(tail, d, v, cut) ==
-    subDECongElimWfh5After(tail, d, v, cut) {
-    trans<K0Ctx>(cong_fn<K0Ctx, K0Ctx>(|cc: K0Ctx| k0_ctx_push(cc, k0_subst_at(K0Pi(k0_mk_fin(k0_lift(d.arity, 1, 0)),
-                    k0_subst(k0_lift(d.m1, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0),
-                            k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0)))), v, 2+cut)), cong_fn<K0Expr,
-                        K0Ctx>(|zz: K0Expr| k0_ctx_push(k0_ctx_push(tail, k0_subst_at(d.shape, v, cut)), zz),
-                        chain(k0_sa_vec(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 1, 0), d.arity, v, 1+cut),
-                        under(|zz: K0Expr| k0_mk_vec(d.l, zz, k0_subst_at(d.arity, v, 1+cut)),
-                        k0_sa_lift(K0Wf(d.l, d.shape, d.arity), v, 1, 0, cut, nn(cut)))))), cong_fn<K0Expr,
-                        K0Ctx>(|zz: K0Expr| k0_ctx_push(k0_ctx_push(k0_ctx_push(tail, k0_subst_at(d.shape, v, cut)),
-                        k0_mk_vec(d.l, k0_lift(k0_subst_at(K0Wf(d.l, d.shape, d.arity), v, cut), 1, 0),
-                        k0_subst_at(d.arity, v, 1+cut))), zz),
-                        chain(under(|zz: K0Expr| K0Pi(zz,
-                        k0_subst_at(k0_subst(k0_lift(d.m1, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity),
-                                    3, 0), k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0))), v, 3+cut)),
-                        under(|zz: K0Expr| k0_mk_fin(zz), k0_sa_lift(d.arity, v, 1, 0, 1+cut, nn(1+cut)))),
-                        under(|zz: K0Expr| K0Pi(k0_mk_fin(k0_lift(k0_subst_at(d.arity, v, 1+cut), 1, 0)), zz),
-                        replaceAtSub(k0_lift(d.m1, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0),
-                        k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0)), k0_lift(k0_subst_at(d.m1, v, 1+cut), 3, 1),
-                        k0_mk_nth(d.l, k0_lift(k0_subst_at(K0Wf(d.l, d.shape, d.arity), v, cut), 3, 0),
-                        k0_lift(k0_subst_at(d.arity, v, 1+cut), 2, 0), k0_subst_at(K0Var(1), v, 3+cut),
-                        k0_subst_at(K0Var(0), v, 3+cut)), v, 3+cut, k0_sa_lift(d.m1, v, 3, 1, 1+cut, liftBound1(cut)),
-                        replaceNth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0), k0_lift(d.arity, 2, 0), K0Var(1),
-                        K0Var(0), k0_lift(k0_subst_at(K0Wf(d.l, d.shape, d.arity), v, cut), 3, 0),
-                        k0_lift(k0_subst_at(d.arity, v, 1+cut), 2, 0), k0_subst_at(K0Var(1), v, 3+cut), v, 3+cut,
-                        k0_sa_lift(K0Wf(d.l, d.shape, d.arity), v, 3, 0, cut, nn(cut)), k0_sa_lift(d.arity, v, 2, 0,
-                            1+cut, nn(1+cut)), Refl()))))))
-}
-
-theorem subDECongElimWfh5Source(ctx: K0Ctx, v: K0Expr, d: K0CongElimWfData, cut: Nat):
-    k0_drop_binder(v, 3+cut, congWfCtx(ctx, d)) ==
-    subDECongElimWfh5Before(k0_drop_binder(v, cut, ctx), d, v, cut) { Refl() }
-
-theorem subDECongElimWfh5Dest(ctx: K0Ctx, v: K0Expr, d: K0CongElimWfData, cut: Nat):
-    subDECongElimWfh5After(k0_drop_binder(v, cut, ctx), d, v, cut) ==
-    congWfCtx(k0_drop_binder(v, cut, ctx), MkK0CongElimWfData(d.l, k0_subst_at(d.m1, v, 1 + cut),
-            k0_subst_at(d.st1, v, 3 + cut), k0_subst_at(d.s1, v, cut), k0_subst_at(d.m2, v, 1 + cut),
-            k0_subst_at(d.st2, v, 3 + cut), k0_subst_at(d.s2, v, cut), k0_subst_at(d.shape, v, cut), k0_subst_at(d.arity,
-                v, 1 + cut), d.lm)) { Refl() }
-
+// The recursive binder context depends only on the left motive,
+// shape, arity and level. Reuse the typing transport for congruence.
 theorem subDECongElimWfh5Map(ctx: K0Ctx, v: K0Expr, d: K0CongElimWfData, cut: Nat):
     k0_drop_binder(v, 3+cut, congWfCtx(ctx, d)) ==
     congWfCtx(k0_drop_binder(v, cut, ctx), MkK0CongElimWfData(d.l, k0_subst_at(d.m1, v, 1 + cut),
             k0_subst_at(d.st1, v, 3 + cut), k0_subst_at(d.s1, v, cut), k0_subst_at(d.m2, v, 1 + cut),
             k0_subst_at(d.st2, v, 3 + cut), k0_subst_at(d.s2, v, cut), k0_subst_at(d.shape, v, cut), k0_subst_at(d.arity,
                 v, 1 + cut), d.lm)) {
-    trans<K0Ctx>(subDECongElimWfh5Source(ctx, v, d, cut), trans<K0Ctx>(subDECongElimWfh5Ctx(k0_drop_binder(v, cut, ctx),
-                d, v, cut), subDECongElimWfh5Dest(ctx, v, d, cut)))
+    let left = MkK0WfData(d.l,d.m1,d.st1,d.s1,d.shape,d.arity,K0Var(2),K0Var(1),d.lm);
+    subHTElimWfh3Map(ctx,v,left,cut)
 }
 
 theorem subDECongElimWfh5Move(env: K0Env, m: Nat, ctx: K0Ctx, v: K0Expr, d: K0CongElimWfData, cut: Nat,

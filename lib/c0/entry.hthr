@@ -111,7 +111,7 @@ fn decodeId → CheckedDecode<Nat> {
 }
 fn readChecked<C>(d: CheckedDecode<C>,root: C,h: d.valid(root)) → Option<K0Expr> { d.read(root) }
 fn benchDecode → Bool {
-    let bound: 2 < 3 = omega();
+    let bound: 2 < 3 = sameLe(3);
     if let Some(f) = readChecked(decodeId,2,bound) { Check::accepts(K0App(f,K0Zero)) } else { False }
 }
 fn benchCycle → Bool {
@@ -125,10 +125,6 @@ fn benchBatch → Bool {
         if let K0Zero = y { k0_nat_eqb(k0_loose_bvars(x),3) } else { False }
     } else { False }
 }
-
-// Offsets are in machine words. Each node occupies eight consecutive words.
-theorem arenaNext(i,stride: Nat): stride * (i+1) == stride*i + stride = ring();
-theorem arenaBound(i,n: Nat,p:i <= n): 8*i <= 8*n = linarith((8,p));
 
 theorem decodedIdentity: k0_decode_arena_node(3,idNodes,2) == Some(K0Lam(K0Nat,K0Var(0))) {
     k0_spec_arena_decode_id_nat

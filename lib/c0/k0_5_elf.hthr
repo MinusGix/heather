@@ -1,4 +1,4 @@
-import k0_5_arena;
+import k0_5_conv_sound;
 
 // Bytes represented by their natural values. The two 24-bit sizes share
 // the same little-endian triple. Inline the fixed ELF64 header slices.
@@ -151,17 +151,6 @@ fn k0_5_init_ctx(p: ElfProg) → ElfProg {
     store_imm64_at(ElfThen(c,Write64(E8,E9)),elf_ctx + 8 * 19,0)
 }
 
-// Count complete 256-byte blocks and the residual byte in one traversal.
-struct ByteSplit { high: Nat, low: Nat }
-fn splitByte(n: Nat) → ByteSplit {
-    match n {
-        Zero => MkByteSplit(0,0),
-        Succ(k) with (ih) => match k0_nat_eqb(ih.low,255) {
-            True => MkByteSplit(Succ(ih.high),0),
-            False => MkByteSplit(ih.high,Succ(ih.low)),
-        },
-    }
-}
 fn k0_5_elf_header_nats(code_len: Nat) → List<Nat> {
     let a = splitByte(232+code_len);
     let b = splitByte(a.high);
@@ -370,12 +359,12 @@ theorem k0_5_pow2_14_eq: elfPow(14) == 16384 { Refl() }
 theorem k0_5_nat_le_pow2_14(n,gap: Nat,h:n+gap == 16384): n+gap == elfPow(14) {
     trans<Nat>(h,sym<Nat>(k0_5_pow2_14_eq))
 }
-theorem elfDouble(a,b,x: Nat,h:a <= x,g:b <= x): a+b <= x+x = omega();
+
 theorem k0_5_pow2_add_le(a,b,k: Nat,h:a <= elfPow(k),g:b <= elfPow(k)): a+b <= elfPow(Succ(k)) {
     elfDouble(a,b,elfPow(k),h,g)
 }
 // The closed ELF budget limit is 2^17 bytes.
-theorem k0_5_nat_le_pow2_17_81920: 81920 <= 131072 = omega();
+theorem k0_5_nat_le_pow2_17_81920: 81920 <= 131072 { arenaCoreBudget }
 theorem k0_5_arena_len_le: 82+fcmd_len(k0_5_arena_fcmd)+2124 == 6144 { Refl() }
 
 // All segment budgets and the 232-byte header are multiples of eight.
@@ -631,4 +620,1066 @@ fn k0_5_parse_fcmd → FCmd { compile_hfn_body(4, k0_5_parse_body, HVar(5)) }
 theorem k0_5_parse_text_len_le:
     asmWidth(SysVEnter(26)) + fcmd_len(k0_5_parse_fcmd) + asmWidth(SysVLeave(26,S0)) + 1 + 4691 == 16384 {
     Refl()
+}
+
+// ELF dependencies from the core and parser. Keep the frame bodies local.
+fn LBL_SUBST3 → Nat { 14 }
+
+fn LBL_WHNF_W → Nat { 19 }
+
+fn hc_subst3(dst: Nat, e, v2, v1, v0: HExpr) → HCmd {
+    HSeq(hc_ctx_store(24, v0),
+         HCall4(dst, LBL_SUBST3, HVar(0), e, v2, v1))
+}
+
+fn hc_set_b0(dst_v, tag_v: Nat) → HCmd {
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0))),
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(26), h_imm(1), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectLt(h_imm(31), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(35), h_imm(1), HVar(dst_v)), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectLt(h_imm(37), HVar(tag_v), h_imm(1), HVar(dst_v))),
+         HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(31), h_imm(2), HVar(dst_v)))))))
+}
+
+fn hc_set_b1(dst_v, tag_v: Nat) → HCmd {
+    HSeq(HSet(dst_v, HSelectLt(h_imm(19), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(25), h_imm(1), h_imm(0)), h_imm(0))),
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(32), h_imm(1), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectLt(h_imm(34), HVar(tag_v), HSelectLt(HVar(tag_v), h_imm(39), h_imm(1), HVar(dst_v)), HVar(dst_v))),
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(33), h_imm(3), HVar(dst_v))),
+         HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(34), h_imm(3), HVar(dst_v)))))))
+}
+
+fn hc_set_b2(dst_v, tag_v: Nat) → HCmd {
+    HSeq(HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(38), h_imm(1), h_imm(0))),
+         HSet(dst_v, HSelectEq(HVar(tag_v), h_imm(39), h_imm(2), HVar(dst_v))))
+}
+
+fn load_arena_hbody → HCmd {
+    HSet(3, HIndexLoad(HLoad(HVar(0)), HBin(OpAdd, HShiftImm(OpShl, HVar(1), 3), HVar(2))))
+}
+
+fn load_arena_fcmd → FCmd { compile_hfn_body(3, load_arena_hbody, HVar(3)) }
+
+fn alloc_accum_loose_h(child_v: Nat) → HCmd {
+    HSeq(hc_load_arena(11, HVar(child_v), 7),
+    HSeq(HSet(11, HSelectLt(HVar(11), HVar(9), h_imm(0), HBin(OpSub, HVar(11), HVar(9)))),
+         HSet(10, HSelectLt(HVar(10), HVar(11), HVar(11), HVar(10)))))
+}
+
+fn alloc_loose_internal_h → HCmd {
+    HSeq(HSet(10, h_imm(0)),
+        HSeq(hc_set_b0(9, 1),
+        HSeq(alloc_accum_loose_h(3),
+        HSeq(HIfNz(hc_lt(h_imm(14), HVar(1)), HSeq(hc_set_b1(9, 1), alloc_accum_loose_h(4)), HNop),
+        HSeq(HIfNz(hc_lt(h_imm(26), HVar(1)), HSeq(hc_set_b2(9, 1), alloc_accum_loose_h(5)), HNop),
+        HIfNz(hc_lt(h_imm(34), HVar(1)), HSeq(HSet(9, h_imm(0)), alloc_accum_loose_h(6)), HNop))))))
+}
+
+fn alloc_node_hbody → HCmd {
+    HSeq(HSet(3, hc_ctx_load(20)),
+        HSeq(HSet(4, hc_ctx_load(21)),
+        HSeq(HSet(5, hc_ctx_load(22)),
+        HSeq(HSet(6, hc_ctx_load(23)),
+        HSeq(HSet(7, hc_ctx_load(1)),
+        HSeq(HSet(8, hc_ctx_load(2)),
+        HIfNz(hc_lt(HVar(7), HVar(8)),
+            HSeq(hc_ctx_store(1, HBin(OpAdd, HVar(7), h_imm(1))),
+        HSeq(HSet(8, HBin(OpAdd, HLoad(HVar(0)),
+                    HShiftImm(OpShl, HShiftImm(OpShl, HVar(7), 3), 3))),
+        HSeq(HStore(HVar(8), HVar(1)),
+        HSeq(HStore(HBin(OpAdd, HVar(8), h_imm(8)), HVar(2)),
+        HSeq(HStore(HBin(OpAdd, HVar(8), h_imm(16)), HVar(3)),
+        HSeq(HStore(HBin(OpAdd, HVar(8), h_imm(24)), HVar(4)),
+        HSeq(HStore(HBin(OpAdd, HVar(8), h_imm(32)), HVar(5)),
+        HSeq(HStore(HBin(OpAdd, HVar(8), h_imm(40)), HVar(6)),
+        HSeq(HStore(HBin(OpAdd, HVar(8), h_imm(48)), h_imm(0)),
+        HSeq(HIfNz(hc_eq(HVar(1), h_imm(0)),
+                    HSeq(HSet(9, HBin(OpAdd, HVar(2), h_imm(1))),
+                         HSet(10, HSelectEq(HVar(9), h_imm(0), HVar(2), HVar(9)))),
+                    HIfNz(hc_lt(HVar(1), h_imm(10)),
+                        HSet(10, h_imm(0)),
+                        alloc_loose_internal_h)),
+        HStore(HBin(OpAdd, HVar(8), h_imm(56)), HVar(10)))))))))))),
+            HSeq(hc_ctx_store(7, h_imm(2)), HSet(7, h_imm(0))))))))))
+}
+
+fn alloc_node_fcmd → FCmd { compile_hfn_body(3, alloc_node_hbody, HVar(7)) }
+
+fn sl_push_h(nid_e, depth_e, param_e, mode_e: HExpr) → HCmd {
+    HIfNz(hc_lt(hc_ctx_load(6), HBin(OpAdd, HVar(6), h_imm(8))),
+        hc_ctx_store(7, h_imm(3)),
+        HSeq(HSet(15, HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(6), 3))),
+        HSeq(HStore(HVar(15), nid_e),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(8)), depth_e),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(16)), param_e),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(24)), mode_e),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(32)), h_imm(0)),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(40)), h_imm(0)),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(48)), h_imm(0)),
+        HSeq(HStore(HBin(OpAdd, HVar(15), h_imm(56)), h_imm(0)),
+        HSet(6, HBin(OpAdd, HVar(6), h_imm(8)))))))))))))
+}
+
+fn sl_pop_h → HCmd {
+    HSet(6, HBin(OpSub, HVar(6), h_imm(8)))
+}
+
+fn sl_stage0_var_h → HCmd {
+
+    HSeq(hc_load_arena(13, HVar(8), 1),
+        HIfNz(hc_lt(HVar(13), HVar(9)),
+            HSeq(HSet(4, HVar(8)), sl_pop_h),
+            HIfNz(hc_eq(HVar(11), h_imm(1)),
+
+                HIfNz(HVar(10),
+                    HSeq(hc_alloc0(4, 0, HBin(OpAdd, HVar(13), HVar(10))), sl_pop_h),
+                    HSeq(HSet(4, HVar(8)), sl_pop_h)),
+                HIfNz(hc_eq(HVar(11), h_imm(2)),
+
+                    HIfNz(hc_lt(HBin(OpSub, HVar(13), HVar(9)), HVar(10)),
+                        HSeq(HSet(13, HLoad(HBin(OpAdd, hc_ctx_load(5),
+                                HShiftImm(OpShl, HBin(OpAdd, HBin(OpSub, HVar(13), HVar(9)), h_imm(65536)), 3)))),
+        HSeq(hc_load_arena(14, HVar(13), 7),
+        HIfNz(hc_and(hc_lt(h_imm(0), HVar(9)), hc_lt(h_imm(0), HVar(14))),
+                                HSeq(HStore(HVar(7), HVar(13)),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8)), h_imm(0)),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(16)), HVar(9)),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(24)), h_imm(1)),
+        HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(0)))))),
+                                HSeq(HSet(4, HVar(13)), sl_pop_h)))),
+                        HSeq(hc_alloc0(4, 0, HBin(OpSub, HVar(13), HVar(10))), sl_pop_h)),
+
+                    HIfNz(hc_lt(HVar(9), HVar(13)),
+
+                        HSeq(hc_alloc0(4, 0, HBin(OpSub, HVar(13), h_imm(1))), sl_pop_h),
+
+                        HSeq(hc_load_arena(14, HVar(10), 7),
+        HIfNz(hc_and(hc_lt(h_imm(0), HVar(9)), hc_lt(h_imm(0), HVar(14))),
+                                HSeq(HStore(HVar(7), HVar(10)),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8)), h_imm(0)),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(16)), HVar(9)),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(24)), h_imm(1)),
+        HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(0)))))),
+                                HSeq(HSet(4, HVar(10)), sl_pop_h))))))))
+}
+
+fn sl_memo_slot_h(dst_v, nid_v, depth_v, param_v: Nat) → HCmd {
+
+    HSeq(HSet(dst_v, HBin(OpXor, HVar(nid_v), HShiftImm(OpShl, HVar(depth_v), 5))),
+        HSeq(HSet(dst_v, HBin(OpAnd, HBin(OpXor, HVar(dst_v), HVar(param_v)), h_imm(16383))),
+        HSet(dst_v, HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(dst_v), 5)))))
+}
+
+fn sl_memo_init_h → HCmd {
+
+    HSeq(HSet(13, h_imm(0)),
+        HWhileNz(hc_lt(HVar(13), h_imm(65536)), HSeq(HStore(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(13), 3)), h_imm(0)),
+        HSet(13, HBin(OpAdd, HVar(13), h_imm(4))))))
+}
+
+fn sl_stage0_work_h → HCmd {
+    HSeq(HSet(14, hc_ctx_load(18)),
+        HIfNz(HVar(14),
+            HSeq(hc_ctx_store(18, HBin(OpSub, HVar(14), h_imm(1))),
+        HSeq(hc_load_arena(12, HVar(8), 0),
+        HIfNz(hc_eq(HVar(12), h_imm(0)),
+                    sl_stage0_var_h,
+                    HIfNz(hc_lt(HVar(12), h_imm(10)),
+                        HSeq(HSet(4, HVar(8)), sl_pop_h),
+                        HSeq(hc_set_b0(13, 12),
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(1)),
+        HSeq(hc_load_arena(14, HVar(8), 2),
+        HSeq(HSet(9, HBin(OpAdd, HVar(9), HVar(13))),
+        sl_push_h(HVar(14), HVar(9), HVar(10), HVar(11)))))))))),
+            HSeq(hc_ctx_store(7, h_imm(1)), sl_pop_h)))
+}
+
+fn sl_stage0_h → HCmd {
+    HSeq(HSet(8, HLoad(HVar(7))),
+        HSeq(HSet(9, HLoad(HBin(OpAdd, HVar(7), h_imm(8)))),
+        HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))),
+        HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))),
+        HSeq(hc_load_arena(13, HVar(8), 7),
+        HIfNz(hc_lt(HVar(9), HVar(13)),
+            HSeq(HSet(15, h_imm(0)),
+        HSeq(HIfNz(hc_ctx_load(29),
+                    HSeq(HSet(14, hc_ctx_load(28)),
+        HIfNz(hc_lt(HVar(14), h_imm(32)),
+                            HSeq(HSet(14, HBin(OpAdd, HVar(14), h_imm(1))),
+        HSeq(hc_ctx_store(28, HVar(14)),
+        HIfNz(hc_eq(HVar(14), h_imm(32)), sl_memo_init_h, HNop))),
+                            HSeq(sl_memo_slot_h(13, 8, 9, 10),
+        HSeq(HSet(14, HLoad(HVar(13))),
+        HIfNz(hc_eq(HVar(14), HBin(OpAdd, HVar(8), h_imm(1))),
+                                    HSeq(HSet(14, HLoad(HBin(OpAdd, HVar(13), h_imm(8)))),
+        HIfNz(hc_eq(HVar(14), HBin(BitOr, HShiftImm(OpShl, HVar(9), 2), HVar(11))),
+                                            HSeq(HSet(14, HLoad(HBin(OpAdd, HVar(13), h_imm(16)))),
+        HIfNz(hc_eq(HVar(14), HVar(10)),
+                                                    HSeq(HSet(4, HLoad(HBin(OpAdd, HVar(13), h_imm(24)))),
+        HSeq(HSet(15, h_imm(1)),
+        sl_pop_h)),
+                                                    HNop)),
+                                            HNop)),
+                                    HNop))))),
+                    HNop),
+        HIfNz(HVar(15), HNop, sl_stage0_work_h))),
+            HSeq(HSet(4, HVar(8)), sl_pop_h)))))))
+}
+
+fn sl_stage123_h(save_off, arity_lt, next_stage, child_field: Nat, set_b_cmd: HCmd) → HCmd {
+    HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(8 * save_off)), HVar(4)),
+        HSeq(HSet(8, HLoad(HVar(7))),
+        HSeq(hc_load_arena(12, HVar(8), 0),
+        HIfNz(hc_lt(HVar(12), h_imm(arity_lt)),
+            HSeq(HSet(4, h_imm(0)), HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(4))),
+            HSeq(set_b_cmd,
+        HSeq(HStore(HBin(OpAdd, HVar(7), h_imm(32)), h_imm(next_stage)),
+        HSeq(hc_load_arena(14, HVar(8), child_field),
+        HSeq(HSet(9, HBin(OpAdd, HLoad(HBin(OpAdd, HVar(7), h_imm(8))), HVar(13))),
+        HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))),
+        HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))),
+        sl_push_h(HVar(14), HVar(9), HVar(10), HVar(11))))))))))))
+}
+
+fn sl_stage4_h → HCmd {
+
+    HSeq(HSet(8, HLoad(HVar(7))),
+        HSeq(HSet(13, HLoad(HBin(OpAdd, HVar(7), h_imm(40)))),
+        HSeq(HSet(14, HLoad(HBin(OpAdd, HVar(7), h_imm(48)))),
+        HSeq(HSet(15, HLoad(HBin(OpAdd, HVar(7), h_imm(56)))),
+        HSeq(hc_load_arena(9, HVar(8), 2),
+        HSeq(hc_load_arena(10, HVar(8), 3),
+        HSeq(hc_load_arena(11, HVar(8), 4),
+        HSeq(hc_load_arena(12, HVar(8), 5),
+        HSeq(HIfNz(HBin(OpAnd, HBin(OpAnd, hc_eq(HVar(9), HVar(13)), hc_eq(HVar(10), HVar(14))),
+                        HBin(OpAnd, hc_eq(HVar(11), HVar(15)), hc_eq(HVar(12), HVar(4)))),
+            HSet(4, HVar(8)),
+            HSeq(hc_load_arena(9, HVar(8), 0),
+        HSeq(hc_load_arena(10, HVar(8), 1),
+        hc_alloc_node(4, HVar(9), HVar(10), HVar(13), HVar(14), HVar(15), HVar(4))))),
+        HSeq(HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+            HIfNz(hc_eq(hc_ctx_load(28), h_imm(32)),
+                HSeq(HSet(9, HLoad(HBin(OpAdd, HVar(7), h_imm(8)))),
+        HSeq(HSet(10, HLoad(HBin(OpAdd, HVar(7), h_imm(16)))),
+        HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(7), h_imm(24)))),
+        HSeq(sl_memo_slot_h(13, 8, 9, 10),
+        HSeq(HStore(HVar(13), HBin(OpAdd, HVar(8), h_imm(1))),
+        HSeq(HStore(HBin(OpAdd, HVar(13), h_imm(8)), HBin(BitOr, HShiftImm(OpShl, HVar(9), 2), HVar(11))),
+        HSeq(HStore(HBin(OpAdd, HVar(13), h_imm(16)), HVar(10)),
+        HStore(HBin(OpAdd, HVar(13), h_imm(24)), HVar(4))))))))),
+                HNop),
+            HNop),
+        sl_pop_h))))))))))
+}
+
+fn sl_step_h → HCmd {
+    HSeq(HSet(7, HBin(OpAdd, hc_ctx_load(5),
+            HShiftImm(OpShl, HBin(OpSub, HVar(6), h_imm(8)), 3))),
+        HSeq(HSet(12, HLoad(HBin(OpAdd, HVar(7), h_imm(32)))),
+        HIfNz(hc_eq(HVar(12), h_imm(0)),
+            sl_stage0_h,
+            HIfNz(hc_eq(HVar(12), h_imm(1)),
+                sl_stage123_h(5, 15, 2, 3, hc_set_b1(13, 12)),
+                HIfNz(hc_eq(HVar(12), h_imm(2)),
+                    sl_stage123_h(6, 27, 3, 4, hc_set_b2(13, 12)),
+                    HIfNz(hc_eq(HVar(12), h_imm(3)),
+                        sl_stage123_h(7, 35, 4, 5, HSet(13, h_imm(0))),
+                        sl_stage4_h))))))
+}
+
+fn subst_lift_hbody → HCmd {
+    HSeq(HSet(4, HVar(1)),
+        HSeq(HSet(5, hc_ctx_load(24)),
+        HSeq(hc_ctx_store(28, h_imm(0)),
+        HSeq(hc_ctx_store(29, HSelectLt(hc_ctx_load(6), h_imm(65608), h_imm(0), h_imm(65600))),
+        HSeq(HSet(6, hc_ctx_load(29)),
+        HSeq(sl_push_h(HVar(1), HVar(2), HVar(3), HVar(5)),
+        HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(hc_ctx_load(29), HVar(6))),
+            sl_step_h)))))))
+}
+
+fn subst_lift_fcmd → FCmd { compile_hfn_body(4, subst_lift_hbody, HVar(4)) }
+
+fn subst2_hbody → HCmd {
+    HSeq(hc_subst_at(4, HVar(1), h_imm(1), HVar(2)),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+            hc_subst0(4, HVar(4), HVar(3)),
+            HNop))
+}
+
+fn subst3_hbody → HCmd {
+    HSeq(HSet(4, hc_ctx_load(24)),
+        HSeq(hc_subst_at(5, HVar(1), h_imm(2), HVar(2)),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+            HCall4(5, LBL_SUBST2, HVar(0), HVar(5), HVar(3), HVar(4)),
+            HNop)))
+}
+
+fn subst2_fcmd → FCmd { compile_hfn_body(4, subst2_hbody, HVar(4)) }
+
+fn subst3_fcmd → FCmd { compile_hfn_body(4, subst3_hbody, HVar(5)) }
+
+fn mk_vec_hbody → HCmd {
+
+    HSeq(hc_alloc0(4, 2, HVar(1)),
+        HSeq(hc_alloc0(5, 3, HVar(1)),
+        HSeq(hc_lift(6, HVar(2), h_imm(0), h_imm(2)),
+        HSeq(hc_alloc0(7, 0, h_imm(1)),
+        HSeq(hc_alloc2(7, 22, HVar(6), HVar(7)),
+        hc_alloc4(8, 39, HVar(4), HVar(5), HVar(7), HVar(3)))))))
+}
+
+fn mk_fin_hbody → HCmd {
+
+    HSeq(hc_alloc0(2, 2, h_imm(0)),
+        HSeq(hc_alloc0(3, 5, h_imm(0)),
+        HSeq(hc_alloc0(4, 3, h_imm(0)),
+        HSeq(hc_alloc0(5, 0, h_imm(0)),
+        HSeq(hc_alloc2(5, 16, HVar(4), HVar(5)),
+        hc_alloc4(6, 39, HVar(2), HVar(3), HVar(5), HVar(1)))))))
+}
+
+fn mk_nth_motive_base_h → HCmd {
+
+    HSeq(hc_lift(13, HVar(2), h_imm(0), h_imm(1)),
+        HSeq(HCall4(13, LBL_MK_VEC, HVar(0), HVar(1), HVar(13), HVar(6)),
+        HSeq(HCall2(14, LBL_MK_FIN, HVar(0), HVar(7)),
+        HSeq(hc_alloc2(14, 20, HVar(14), HVar(10)),
+        HSeq(hc_alloc2(11, 20, HVar(13), HVar(14)),
+        HSeq(hc_alloc0(13, 7, h_imm(0)),
+        HSeq(HCall4(14, LBL_MK_VEC, HVar(0), HVar(1), HVar(2), HVar(13)),
+        HSeq(HCall2(13, LBL_MK_FIN, HVar(0), HVar(13)),
+        HSeq(hc_alloc2(15, 25, HVar(10), HVar(6)),
+        HSeq(hc_alloc2(15, 21, HVar(13), HVar(15)),
+        hc_alloc2(12, 21, HVar(14), HVar(15))))))))))))
+}
+
+fn mk_nth_step_finish_h → HCmd {
+
+    HSeq(hc_lift(13, HVar(2), h_imm(0), h_imm(2)),
+        HSeq(hc_alloc1(14, 12, HVar(7)),
+        HSeq(HCall4(13, LBL_MK_VEC, HVar(0), HVar(1), HVar(13), HVar(14)),
+        HSeq(hc_alloc1(14, 12, HVar(8)),
+        HSeq(HCall2(14, LBL_MK_FIN, HVar(0), HVar(14)),
+        HSeq(hc_lift(15, HVar(2), h_imm(0), h_imm(5)),
+        HSeq(hc_alloc1(10, 10, HVar(8)),
+        HSeq(hc_alloc1(16, 11, HVar(8)),
+        HSeq(hc_alloc2(16, 15, HVar(9), HVar(16)),
+        HSeq(hc_alloc2(16, 15, HVar(16), HVar(6)),
+        HSeq(hc_alloc4(16, 38, HVar(15), HVar(10), HVar(16), HVar(6)),
+        HSeq(hc_alloc2(16, 21, HVar(14), HVar(16)),
+        HSeq(hc_alloc2(13, 21, HVar(13), HVar(16)),
+        HSeq(hc_alloc4(17, 39, HVar(11), HVar(12), HVar(13), HVar(3)),
+        HSeq(hc_alloc2(17, 15, HVar(17), HVar(4)),
+        hc_alloc2(17, 15, HVar(17), HVar(5)))))))))))))))))
+}
+
+fn mk_nth_hbody → HCmd {
+    HSeq(HSet(4, hc_ctx_load(24)),
+        HSeq(HSet(5, hc_ctx_load(25)),
+        HSeq(hc_alloc0(6, 0, h_imm(0)),
+        HSeq(hc_alloc0(7, 0, h_imm(1)),
+        HSeq(hc_alloc0(8, 0, h_imm(2)),
+        HSeq(hc_alloc0(9, 0, h_imm(3)),
+        HSeq(hc_lift(10, HVar(2), h_imm(0), h_imm(3)),
+        HSeq(mk_nth_motive_base_h,
+        mk_nth_step_finish_h))))))))
+}
+
+fn mk_vec_fcmd → FCmd { compile_hfn_body(4, mk_vec_hbody, HVar(8)) }
+
+fn mk_fin_fcmd → FCmd { compile_hfn_body(2, mk_fin_hbody, HVar(6)) }
+
+fn mk_nth_fcmd → FCmd { compile_hfn_body(4, mk_nth_hbody, HVar(17)) }
+
+fn whnf_w_elimw_h → HCmd {
+    HSeq(hc_load_arena(4, HVar(1), 2),
+        HSeq(hc_load_arena(5, HVar(1), 3),
+        HSeq(hc_load_arena(6, HVar(2), 3),
+        HSeq(hc_load_arena(7, HVar(2), 4),
+        HSeq(hc_subst0(6, HVar(6), HVar(7)),
+        HSeq(hc_load_arena(8, HVar(2), 5),
+        HSeq(hc_lift(9, HVar(4), h_imm(1), h_imm(1)),
+        HSeq(hc_lift(10, HVar(5), h_imm(3), h_imm(1)),
+        HSeq(hc_lift(11, HVar(8), h_imm(0), h_imm(1)),
+        HSeq(hc_alloc0(12, 0, h_imm(0)),
+        HSeq(hc_alloc2(12, 15, HVar(11), HVar(12)),
+        HSeq(hc_alloc3(12, 33, HVar(9), HVar(10), HVar(12)),
+        HSeq(hc_alloc2(12, 21, HVar(6), HVar(12)),
+        HSeq(hc_subst3(15, HVar(5), HVar(7), HVar(8), HVar(12)),
+        hc_ctx_store(26, h_imm(1))))))))))))))))
+}
+
+fn whnf_w_elimwf_h → HCmd {
+    HSeq(hc_load_arena(4, HVar(1), 2),
+        HSeq(hc_load_arena(5, HVar(1), 3),
+        HSeq(hc_load_arena(6, HVar(2), 1),
+        HSeq(hc_load_arena(7, HVar(2), 2),
+        HSeq(hc_load_arena(8, HVar(2), 3),
+        HSeq(hc_alloc_node(9, h_imm(24), HVar(6), HVar(7), HVar(8), h_imm(0), h_imm(0)),
+        HSeq(hc_load_arena(10, HVar(2), 4),
+        HSeq(hc_load_arena(11, HVar(2), 5),
+        HSeq(hc_subst0(12, HVar(8), HVar(10)),
+        HSeq(HCall2(13, LBL_MK_FIN, HVar(0), HVar(12)),
+        HSeq(hc_lift(7, HVar(9), h_imm(0), h_imm(1)),
+        HSeq(hc_lift(8, HVar(12), h_imm(0), h_imm(1)),
+        HSeq(hc_lift(9, HVar(11), h_imm(0), h_imm(1)),
+        HSeq(hc_alloc0(14, 0, h_imm(0)),
+        HSeq(hc_mk_nth(12, HVar(6), HVar(7), HVar(8), HVar(9), HVar(14)),
+        HSeq(hc_lift(7, HVar(4), h_imm(1), h_imm(1)),
+        HSeq(hc_lift(8, HVar(5), h_imm(3), h_imm(1)),
+        HSeq(hc_alloc3(12, 34, HVar(7), HVar(8), HVar(12)),
+        HSeq(hc_alloc2(12, 21, HVar(13), HVar(12)),
+        HSeq(hc_subst3(15, HVar(5), HVar(10), HVar(11), HVar(12)),
+        hc_ctx_store(26, h_imm(1))))))))))))))))))))))
+}
+
+fn whnf_w_stuck_h(tag_imm: Nat) → HCmd {
+    HSeq(hc_load_arena(4, HVar(1), 4),
+        HSeq(HIfNz(hc_eq(HVar(4), HVar(2)),
+            HSet(15, HVar(1)),
+            HSeq(hc_load_arena(5, HVar(1), 2),
+        HSeq(hc_load_arena(6, HVar(1), 3),
+        hc_alloc3(15, tag_imm, HVar(5), HVar(6), HVar(2))))),
+        hc_ctx_store(26, h_imm(0))))
+}
+
+fn whnf_w_step_hbody → HCmd {
+    HSeq(hc_load_arena(14, HVar(2), 0),
+        HIfNz(hc_eq(HVar(3), h_imm(33)),
+            HIfNz(hc_eq(HVar(14), h_imm(36)), whnf_w_elimw_h, whnf_w_stuck_h(33)),
+            HIfNz(hc_eq(HVar(14), h_imm(37)), whnf_w_elimwf_h, whnf_w_stuck_h(34))))
+}
+
+fn whnf_w_step_fcmd → FCmd { compile_hfn_body(4, whnf_w_step_hbody, HVar(15)) }
+
+fn whnf_step_app_h → HCmd {
+
+    HSeq(HSet(5, HVar(1)),
+        HSeq(HSet(8, h_imm(0)),
+        HSeq(HSet(9, h_imm(1)),
+        HSeq(HWhileNz(hc_and(HVar(9), hc_lt(HVar(8), h_imm(64))), HSeq(hc_load_arena(10, HVar(5), 0),
+        HIfNz(hc_eq(HVar(10), h_imm(15)),
+                HSeq(hc_load_arena(5, HVar(5), 2),
+        HSet(8, HBin(OpAdd, HVar(8), h_imm(1)))),
+                HSet(9, h_imm(0))))),
+        HSeq(HCall3(6, LBL_WHNF, HVar(0), HVar(5), HVar(2)),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+            HSeq(hc_load_arena(7, HVar(6), 0),
+        HIfNz(hc_eq(HVar(7), h_imm(21)),
+
+                    HSeq(HSet(9, h_imm(0)),
+        HSeq(HSet(10, HVar(6)),
+        HSeq(HSet(11, h_imm(1)),
+        HSeq(HWhileNz(hc_and(HVar(11), hc_lt(HVar(9), HVar(8))), HSeq(hc_load_arena(12, HVar(10), 0),
+        HIfNz(hc_eq(HVar(12), h_imm(21)),
+                                HSeq(hc_load_arena(10, HVar(10), 3),
+        HSet(9, HBin(OpAdd, HVar(9), h_imm(1)))),
+                                HSet(11, h_imm(0))))),
+        HSeq(HSet(11, HBin(OpSub, HVar(8), HVar(9))),
+        HSeq(HSet(12, HVar(1)),
+        HSeq(HSet(13, h_imm(0)),
+        HSeq(HWhileNz(hc_lt(HVar(13), HVar(11)), HSeq(hc_load_arena(12, HVar(12), 2),
+        HSet(13, HBin(OpAdd, HVar(13), h_imm(1))))),
+        HSeq(HIfNz(hc_and(hc_lt(h_imm(1), HVar(9)), hc_lt(h_imm(65607), hc_ctx_load(6))),
+                            HSeq(HSet(13, h_imm(0)),
+        HSeq(HWhileNz(hc_lt(HVar(13), HVar(9)), HSeq(hc_load_arena(7, HVar(12), 3),
+        HSeq(HStore(HBin(OpAdd, hc_ctx_load(5),
+                                        HShiftImm(OpShl, HBin(OpAdd, HVar(13), h_imm(65536)), 3)), HVar(7)),
+        HSeq(hc_load_arena(12, HVar(12), 2),
+        HSet(13, HBin(OpAdd, HVar(13), h_imm(1))))))),
+        HSeq(hc_ctx_store(24, h_imm(2)),
+        HCall4(10, LBL_SUBST_LIFT, HVar(0), HVar(10), h_imm(0), HVar(9))))),
+
+                            HSeq(HSet(11, HBin(OpSub, HVar(8), h_imm(1))),
+        HSeq(HSet(12, HVar(1)),
+        HSeq(HSet(13, h_imm(0)),
+        HSeq(HWhileNz(hc_lt(HVar(13), HVar(11)), HSeq(hc_load_arena(12, HVar(12), 2),
+        HSet(13, HBin(OpAdd, HVar(13), h_imm(1))))),
+        HSeq(hc_load_arena(10, HVar(6), 3),
+        HSeq(hc_load_arena(7, HVar(12), 3),
+        hc_subst0(10, HVar(10), HVar(7))))))))),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+                            HSeq(HIfNz(HVar(11),
+
+                                    HSeq(HSet(12, HVar(1)),
+        HSeq(HSet(13, h_imm(0)),
+        HSeq(HWhileNz(hc_lt(HVar(13), HVar(11)), HSeq(hc_load_arena(7, HVar(12), 3),
+        HSeq(HStore(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(13), 3)), HVar(7)),
+        HSeq(hc_load_arena(12, HVar(12), 2),
+        HSet(13, HBin(OpAdd, HVar(13), h_imm(1))))))),
+        HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(h_imm(0), HVar(11))), HSeq(HSet(11, HBin(OpSub, HVar(11), h_imm(1))),
+        HSeq(HSet(7, HLoad(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(11), 3)))),
+        hc_alloc2(10, 15, HVar(10), HVar(7)))))))),
+                                    HNop),
+        HSeq(HSet(1, HVar(10)),
+        HSet(3, h_imm(1)))),
+                            HSet(3, h_imm(0)))))))))))),
+
+                    HIfNz(hc_eq(HVar(6), HVar(5)),
+                        HSet(3, h_imm(0)),
+                        HSeq(HSet(10, HVar(6)),
+        HSeq(HSet(12, HVar(1)),
+        HSeq(HSet(13, h_imm(0)),
+        HSeq(HWhileNz(hc_lt(HVar(13), HVar(8)), HSeq(hc_load_arena(7, HVar(12), 3),
+        HSeq(HStore(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(13), 3)), HVar(7)),
+        HSeq(hc_load_arena(12, HVar(12), 2),
+        HSet(13, HBin(OpAdd, HVar(13), h_imm(1))))))),
+        HSeq(HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), hc_lt(h_imm(0), HVar(8))), HSeq(HSet(8, HBin(OpSub, HVar(8), h_imm(1))),
+        HSeq(HSet(7, HLoad(HBin(OpAdd, hc_ctx_load(5), HShiftImm(OpShl, HVar(8), 3)))),
+        hc_alloc2(10, 15, HVar(10), HVar(7))))),
+        HSeq(HSet(1, HVar(10)),
+        HSet(3, h_imm(0))))))))))),
+            HSet(3, h_imm(0))))))))
+}
+
+fn whnf_step_app_proj_h → HCmd {
+    HIfNz(hc_eq(HVar(4), h_imm(15)),
+        whnf_step_app_h,
+        HSeq(hc_load_arena(5, HVar(1), 2),
+        HSeq(HCall3(6, LBL_WHNF, HVar(0), HVar(5), HVar(2)),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+                HSeq(hc_load_arena(7, HVar(6), 0),
+        HIfNz(hc_eq(HVar(4), h_imm(10)),
+
+                        HIfNz(hc_eq(HVar(7), h_imm(35)),
+                            HSeq(hc_load_arena(1, HVar(6), 4), HSet(3, h_imm(1))),
+                            HIfNz(hc_eq(HVar(6), HVar(5)),
+                                HSet(3, h_imm(0)),
+                                HSeq(hc_alloc1(1, 10, HVar(6)), HSet(3, h_imm(0))))),
+                    HIfNz(hc_eq(HVar(4), h_imm(11)),
+
+                        HIfNz(hc_eq(HVar(7), h_imm(35)),
+                            HSeq(hc_load_arena(1, HVar(6), 5), HSet(3, h_imm(1))),
+                            HIfNz(hc_eq(HVar(6), HVar(5)),
+                                HSet(3, h_imm(0)),
+                                HSeq(hc_alloc1(1, 11, HVar(6)), HSet(3, h_imm(0))))),
+
+                        HIfNz(hc_eq(HVar(7), h_imm(19)),
+                            HSeq(hc_load_arena(1, HVar(6), 3), HSet(3, h_imm(1))),
+                            HIfNz(hc_eq(HVar(6), HVar(5)),
+                                HSet(3, h_imm(0)),
+                                HSeq(hc_alloc1(1, 14, HVar(6)), HSet(3, h_imm(0)))))))),
+                HSet(3, h_imm(0))))))
+}
+
+fn whnf_step_elimnat_h → HCmd {
+
+    HIfNz(hc_eq(HVar(7), h_imm(7)),
+        HSeq(hc_load_arena(1, HVar(1), 3), HSet(3, h_imm(1))),
+    HIfNz(hc_eq(HVar(7), h_imm(12)),
+
+        HSeq(hc_load_arena(8, HVar(6), 2),
+        HSeq(hc_load_arena(9, HVar(1), 2),
+        HSeq(hc_load_arena(10, HVar(1), 3),
+        HSeq(hc_load_arena(11, HVar(1), 4),
+        HSeq(hc_alloc4(12, 39, HVar(9), HVar(10), HVar(11), HVar(8)),
+        HSeq(HCall4(1, LBL_SUBST2, HVar(0), HVar(11), HVar(8), HVar(12)),
+        HSet(3, h_imm(1)))))))),
+    HIfNz(hc_eq(HVar(7), h_imm(8)),
+
+        HSeq(hc_load_arena(13, HVar(6), 1),
+        HIfNz(HVar(13),
+                HSeq(HSet(8, HSelectEq(HVar(13), h_imm(1), h_imm(7), h_imm(8))),
+        HSeq(hc_alloc_node(8, HVar(8), HBin(OpSub, HVar(13), h_imm(1)), h_imm(0), h_imm(0), h_imm(0), h_imm(0)),
+        HSeq(hc_load_arena(9, HVar(1), 2),
+        HSeq(hc_load_arena(10, HVar(1), 3),
+        HSeq(hc_load_arena(11, HVar(1), 4),
+        HSeq(hc_alloc4(12, 39, HVar(9), HVar(10), HVar(11), HVar(8)),
+        HSeq(HCall4(1, LBL_SUBST2, HVar(0), HVar(11), HVar(8), HVar(12)),
+        HSet(3, h_imm(1))))))))),
+                HSeq(hc_load_arena(1, HVar(1), 3), HSet(3, h_imm(1))))),
+
+        HIfNz(hc_eq(HVar(6), HVar(5)),
+            HSet(3, h_imm(0)),
+            HSeq(hc_load_arena(9, HVar(1), 2),
+        HSeq(hc_load_arena(10, HVar(1), 3),
+        HSeq(hc_load_arena(11, HVar(1), 4),
+        HSeq(hc_alloc4(1, 39, HVar(9), HVar(10), HVar(11), HVar(6)),
+        HSet(3, h_imm(0))))))))))
+}
+
+fn whnf_step_case_elimnat_h → HCmd {
+    HSeq(hc_load_arena(5, HVar(1), 5),
+        HSeq(HCall3(6, LBL_WHNF, HVar(0), HVar(5), HVar(2)),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+            HSeq(hc_load_arena(7, HVar(6), 0),
+        HIfNz(hc_eq(HVar(4), h_imm(38)),
+
+                    HIfNz(hc_eq(HVar(7), h_imm(27)),
+                        HSeq(hc_load_arena(8, HVar(1), 3),
+        HSeq(hc_load_arena(9, HVar(6), 4),
+        HSeq(hc_subst0(1, HVar(8), HVar(9)),
+        HSet(3, h_imm(1))))),
+                    HIfNz(hc_eq(HVar(7), h_imm(28)),
+                        HSeq(hc_load_arena(8, HVar(1), 4),
+        HSeq(hc_load_arena(9, HVar(6), 4),
+        HSeq(hc_subst0(1, HVar(8), HVar(9)),
+        HSet(3, h_imm(1))))),
+                        HIfNz(hc_eq(HVar(6), HVar(5)),
+                            HSet(3, h_imm(0)),
+                            HSeq(hc_load_arena(9, HVar(1), 2),
+        HSeq(hc_load_arena(10, HVar(1), 3),
+        HSeq(hc_load_arena(11, HVar(1), 4),
+        HSeq(hc_alloc4(1, 38, HVar(9), HVar(10), HVar(11), HVar(6)),
+        HSet(3, h_imm(0))))))))),
+                    whnf_step_elimnat_h)),
+            HSet(3, h_imm(0)))))
+}
+
+fn whnf_step_j_sq_w_h → HCmd {
+    HSeq(hc_load_arena(5, HVar(1), 4),
+        HSeq(HCall3(6, LBL_WHNF, HVar(0), HVar(5), HVar(2)),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)),
+            HSeq(hc_load_arena(7, HVar(6), 0),
+        HIfNz(hc_eq(HVar(4), h_imm(31)),
+
+                    HIfNz(hc_eq(HVar(7), h_imm(17)),
+                        HSeq(hc_load_arena(1, HVar(1), 3), HSet(3, h_imm(1))),
+                        HIfNz(hc_eq(HVar(6), HVar(5)),
+                            HSet(3, h_imm(0)),
+                            HSeq(hc_load_arena(9, HVar(1), 2),
+        HSeq(hc_load_arena(10, HVar(1), 3),
+        HSeq(hc_alloc3(1, 31, HVar(9), HVar(10), HVar(6)),
+        HSet(3, h_imm(0))))))),
+                HIfNz(hc_eq(HVar(4), h_imm(32)),
+
+                    HIfNz(hc_eq(HVar(7), h_imm(19)),
+                        HSeq(hc_load_arena(8, HVar(1), 3),
+        HSeq(hc_load_arena(9, HVar(6), 3),
+        HSeq(hc_subst0(1, HVar(8), HVar(9)),
+        HSet(3, h_imm(1))))),
+                        HIfNz(hc_eq(HVar(6), HVar(5)),
+                            HSet(3, h_imm(0)),
+                            HSeq(hc_load_arena(9, HVar(1), 2),
+        HSeq(hc_load_arena(10, HVar(1), 3),
+        HSeq(hc_alloc3(1, 32, HVar(9), HVar(10), HVar(6)),
+        HSet(3, h_imm(0))))))),
+
+                    HSeq(HCall4(1, LBL_WHNF_W, HVar(0), HVar(1), HVar(6), HVar(4)),
+                         HSet(3, hc_ctx_load(26)))))),
+            HSet(3, h_imm(0)))))
+}
+
+fn whnf_step_const_h → HCmd {
+    HIfNz(HVar(2),
+        HSeq(hc_load_arena(8, HVar(1), 1),
+        HSeq(HSet(9, hc_ctx_load(4)),
+        HIfNz(hc_lt(HVar(8), HVar(9)),
+                HSeq(HSet(10, HIndexLoad(hc_ctx_load(3), HVar(8))),
+        HIfNz(HBin(OpAdd, HVar(10), h_imm(1)),
+                        HSeq(HSet(1, HVar(10)), HSet(3, h_imm(1))),
+                        HSet(3, h_imm(0)))),
+                HSet(3, h_imm(0))))),
+        HSet(3, h_imm(0)))
+}
+
+fn whnf_iter_h → HCmd {
+    HSeq(HSet(8, hc_ctx_load(8)),
+        HIfNz(HVar(8),
+            HSeq(hc_ctx_store(8, HBin(OpSub, HVar(8), h_imm(1))),
+        HSeq(hc_load_arena(4, HVar(1), 0),
+        HIfNz(hc_eq(HVar(4), h_imm(1)),
+                    whnf_step_const_h,
+                HIfNz(HBin(BitOr, HBin(BitOr, hc_eq(HVar(4), h_imm(15)), hc_eq(HVar(4), h_imm(10))),
+                               HBin(BitOr, hc_eq(HVar(4), h_imm(11)), hc_eq(HVar(4), h_imm(14)))),
+                    whnf_step_app_proj_h,
+                HIfNz(HBin(BitOr, hc_eq(HVar(4), h_imm(38)), hc_eq(HVar(4), h_imm(39))),
+                    whnf_step_case_elimnat_h,
+                HIfNz(hc_and(hc_lt(h_imm(30), HVar(4)), hc_lt(HVar(4), h_imm(35))),
+                    whnf_step_j_sq_w_h,
+                    HSet(3, h_imm(0)))))))),
+            HSeq(hc_ctx_store(7, h_imm(1)), HSet(3, h_imm(0)))))
+}
+
+fn whnf_cache_probe_h → HCmd {
+
+    HSeq(HSet(3, h_imm(0)),
+        HSeq(HSet(8, HLoad(HBin(OpAdd, hc_ctx_load(12), h_imm(8 * 4096)))),
+        HIfNz(HVar(8),
+            HSeq(HSet(9, HBin(OpAdd, HShiftImm(OpShl, HVar(8), 1),
+                    HSelectEq(HVar(2), h_imm(0), h_imm(0), h_imm(1)))),
+        HSeq(HSet(10, HBin(OpAnd,
+                    HBin(OpAdd, HVar(1), HSelectEq(HVar(2), h_imm(0), h_imm(0), h_imm(512))),
+                    h_imm(1023))),
+        HSeq(HSet(10, HBin(OpAdd, HBin(OpAdd, HVar(10), HVar(10)), HVar(10))),
+        HSeq(HSet(10, HBin(OpAdd, hc_ctx_load(12),
+                    HShiftImm(OpShl, HBin(OpAdd, HVar(10), h_imm(10756)), 3))),
+        HSeq(HSet(11, HLoad(HVar(10))),
+        HIfNz(hc_eq(HVar(11), HVar(9)),
+                    HSeq(HSet(11, HLoad(HBin(OpAdd, HVar(10), h_imm(8)))),
+        HIfNz(hc_eq(HVar(11), HVar(1)),
+                            HSeq(HSet(1, HLoad(HBin(OpAdd, HVar(10), h_imm(16)))),
+        HSet(3, h_imm(1))),
+                            HNop)),
+                    HNop)))))),
+            HNop)))
+}
+
+fn whnf_cache_store_h → HCmd {
+
+    HIfNz(hc_eq(HVar(14), HVar(1)),
+        HNop,
+        HSeq(HSet(8, HLoad(HBin(OpAdd, hc_ctx_load(12), h_imm(8 * 4096)))),
+        HIfNz(HVar(8),
+                HSeq(HSet(9, HBin(OpAdd, HShiftImm(OpShl, HVar(8), 1),
+                        HSelectEq(HVar(2), h_imm(0), h_imm(0), h_imm(1)))),
+        HSeq(HSet(10, HBin(OpAnd,
+                        HBin(OpAdd, HVar(14), HSelectEq(HVar(2), h_imm(0), h_imm(0), h_imm(512))),
+                        h_imm(1023))),
+        HSeq(HSet(10, HBin(OpAdd, HBin(OpAdd, HVar(10), HVar(10)), HVar(10))),
+        HSeq(HSet(10, HBin(OpAdd, hc_ctx_load(12),
+                        HShiftImm(OpShl, HBin(OpAdd, HVar(10), h_imm(10756)), 3))),
+        HSeq(HStore(HVar(10), HVar(9)),
+        HSeq(HStore(HBin(OpAdd, HVar(10), h_imm(8)), HVar(14)),
+        HStore(HBin(OpAdd, HVar(10), h_imm(16)), HVar(1)))))))),
+                HNop)))
+}
+
+fn whnf_full_hbody → HCmd {
+    HSeq(HSet(14, HVar(1)),
+        HSeq(whnf_cache_probe_h,
+        HIfNz(HVar(3),
+            HNop,
+            HSeq(HSet(8, hc_ctx_load(9)),
+        HSeq(HSet(9, hc_ctx_load(10)),
+        HIfNz(hc_lt(HVar(8), HVar(9)),
+                    HSeq(hc_ctx_store(9, HBin(OpAdd, HVar(8), h_imm(1))),
+        HSeq(HSet(3, h_imm(1)),
+        HSeq(HWhileNz(hc_and(hc_eq(hc_ctx_load(7), h_imm(0)), HVar(3)),
+                            whnf_iter_h),
+        HSeq(hc_ctx_store(9, HBin(OpSub, hc_ctx_load(9), h_imm(1))),
+        HIfNz(hc_eq(hc_ctx_load(7), h_imm(0)), whnf_cache_store_h, HNop))))),
+                    hc_ctx_store(7, h_imm(4))))))))
+}
+
+fn whnf_full_fcmd → FCmd { compile_hfn_body(3, whnf_full_hbody, HVar(1)) }
+
+fn lctx_lookup_hbody → HCmd {
+    HSeq(HSet(2, hc_ctx_load(13)),
+        HIfNz(hc_lt(HVar(1), HVar(2)),
+            HSeq(HSet(3, HBin(OpSub, HBin(OpSub, HVar(2), h_imm(1)), HVar(1))),
+        HSeq(HSet(4, HIndexLoad(hc_ctx_load(12), HVar(3))),
+        hc_lift(5, HVar(4), h_imm(0), HBin(OpAdd, HVar(1), h_imm(1))))),
+            HSet(5, HBin(OpSub, h_imm(0), h_imm(1)))))
+}
+
+fn lctx_lookup_fcmd → FCmd { compile_hfn_body(2, lctx_lookup_hbody, HVar(5)) }
+
+fn pack8(b0,b1,b2,b3,b4,b5,b6,b7: Nat) → Nat {
+    b0 + 256*(b1 + 256*(b2 + 256*(b3 + 256*(b4 + 256*(b5 + 256*(b6 + 256*b7))))))
+}
+
+fn h_u64_div10 → HExpr { HConst(pack8(153, 153, 153, 153, 153, 153, 153, 25)) }
+
+fn h_pack_tag(tid, has_aux, n_ch: Nat) → HExpr {
+    HConst(pack8(tid, has_aux, n_ch, 0, 0, 0, 0, 0))
+}
+
+fn h_w8(b0, b1, b2, b3, b4, b5, b6, b7: Nat) → HExpr {
+    HConst(pack8(b0, b1, b2, b3, b4, b5, b6, b7))
+}
+
+fn h_ne(a, b: HExpr) → HExpr { HSelectEq(a, b, h_imm(0), h_imm(1)) }
+
+fn h_ge(a, b: HExpr) → HExpr { HSelectLt(a, b, h_imm(0), h_imm(1)) }
+
+fn h_is_digit(b_var: Nat) → HExpr {
+    HBin(OpAnd, h_ge(HVar(b_var), h_imm(48)), h_lt(HVar(b_var), h_imm(58)))
+}
+
+fn parse_u64_body → HCmd {
+    HSeq(HSet(8, h_imm(1)),
+        HSeq(HWhileNz(HVar(8),
+            HIfNz(h_lt(HVar(2), HVar(1)),
+                HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))),
+        HIfNz(h_is_hspace(6),
+                        HSet(2, HBin(OpAdd, HVar(2), h_imm(1))),
+                        HSet(8, h_imm(0)))),
+                HSet(8, h_imm(0)))),
+        HSeq(HSet(4, h_u64_max),
+        HIfNz(h_lt(HVar(2), HVar(1)),
+            HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))),
+        HIfNz(h_is_digit(6),
+                    HSeq(HSet(5, h_imm(0)),
+        HSeq(HSet(9, h_imm(0)),
+        HSeq(HSet(8, h_imm(1)),
+        HSeq(HWhileNz(HVar(8),
+                            HIfNz(h_lt(HVar(2), HVar(1)),
+                                HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))),
+        HIfNz(h_is_digit(6),
+                                        HSeq(HSet(7, HBin(OpSub, HVar(6), h_imm(48))),
+        HIfNz(h_lt(h_u64_div10, HVar(5)),
+                                                HSeq(HSet(9, h_imm(1)), HSet(8, h_imm(0))),
+                                                HIfNz(HBin(OpAnd, h_eq(HVar(5), h_u64_div10), h_lt(h_imm(5), HVar(7))),
+                                                    HSeq(HSet(9, h_imm(1)), HSet(8, h_imm(0))),
+                                                    HSeq(HSet(5, HBin(OpAdd,
+                                                            HBin(OpAdd, HShiftImm(OpShl, HVar(5), 3),
+                                                                      HShiftImm(OpShl, HVar(5), 1)),
+                                                            HVar(7))),
+        HSet(2, HBin(OpAdd, HVar(2), h_imm(1))))))),
+                                        HSet(8, h_imm(0)))),
+                                HSet(8, h_imm(0)))),
+        HIfNz(h_eq(HVar(9), h_imm(0)),
+                            HIfNz(h_lt(HVar(2), HVar(1)),
+                                HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(0), HVar(2)))),
+        HIfNz(h_is_ws(6),
+                                        HSeq(HStore(HVar(3), HVar(5)), HSet(4, HVar(2))),
+                                        HNop)),
+                                HSeq(HStore(HVar(3), HVar(5)), HSet(4, HVar(2)))),
+                            HNop))))),
+                    HNop)),
+            HNop))))
+}
+
+fn match_short_case(w0_const: HExpr, tid, has_aux, n_ch: Nat) → HCmd {
+    HSet(9, HSelectEq(HVar(3), w0_const, h_pack_tag(tid, has_aux, n_ch), HVar(9)))
+}
+
+fn match_long_case(w0_const, w1_const: HExpr, tid, has_aux, n_ch: Nat) → HCmd {
+    HIfNz(HBin(OpAnd, h_eq(HVar(3), w0_const), h_eq(HVar(4), w1_const)),
+        HSet(9, h_pack_tag(tid, has_aux, n_ch)),
+        HNop)
+}
+
+fn match_tag_body → HCmd {
+    HSeq(HSet(9, h_u64_max),
+        HIfNz(HBin(OpAnd, h_lt(h_imm(0), HVar(2)), h_lt(HVar(2), h_imm(15))),
+            HSeq(HSet(8, HBin(OpAdd, HVar(0), HVar(1))),
+        HSeq(HSet(3, h_imm(0)),
+        HSeq(HSet(4, h_imm(0)),
+        HSeq(HSet(7, h_imm(0)),
+        HSeq(HSet(5, HSelectLt(HVar(2), h_imm(8), HVar(2), h_imm(8))),
+        HSeq(HWhileNz(HVar(5),
+                    HSeq(HSet(5, HBin(OpSub, HVar(5), h_imm(1))),
+        HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(8), HVar(5)))),
+        HSeq(HSet(7, HBin(BitOr, HVar(7), h_eq(HVar(6), h_imm(0)))),
+        HSet(3, HBin(BitOr, HShiftImm(OpShl, HVar(3), 8), HVar(6))))))),
+        HSeq(HIfNz(h_lt(h_imm(8), HVar(2)),
+                    HSeq(HSet(5, HVar(2)),
+        HWhileNz(h_lt(h_imm(8), HVar(5)),
+                            HSeq(HSet(5, HBin(OpSub, HVar(5), h_imm(1))),
+        HSeq(HSet(6, HLoad8(HBin(OpAdd, HVar(8), HVar(5)))),
+        HSeq(HSet(7, HBin(BitOr, HVar(7), h_eq(HVar(6), h_imm(0)))),
+        HSet(4, HBin(BitOr, HShiftImm(OpShl, HVar(4), 8), HVar(6)))))))),
+                    HNop),
+        HIfNz(h_eq(HVar(7), h_imm(0)),
+                    HIfNz(h_eq(HVar(4), h_imm(0)),
+
+                        HSeq(match_short_case(h_w8(118, 97, 114, 0, 0, 0, 0, 0), 0, 1, 0),
+        HSeq(match_short_case(h_w8(99, 111, 110, 115, 116, 0, 0, 0), 1, 1, 0),
+        HSeq(match_short_case(h_w8(115, 111, 114, 116, 0, 0, 0, 0), 2, 1, 0),
+        HSeq(match_short_case(h_w8(117, 110, 105, 116, 0, 0, 0, 0), 3, 1, 0),
+        HSeq(match_short_case(h_w8(116, 114, 105, 118, 0, 0, 0, 0), 4, 1, 0),
+        HSeq(match_short_case(h_w8(101, 109, 112, 116, 121, 0, 0, 0), 5, 1, 0),
+        HSeq(match_short_case(h_w8(110, 97, 116, 0, 0, 0, 0, 0), 6, 0, 0),
+        HSeq(match_short_case(h_w8(122, 101, 114, 111, 0, 0, 0, 0), 7, 0, 0),
+        HSeq(match_short_case(h_w8(110, 97, 116, 95, 108, 105, 116, 0), 8, 1, 0),
+        HSeq(match_short_case(h_w8(115, 101, 109, 112, 116, 121, 0, 0), 9, 1, 0),
+        HSeq(match_short_case(h_w8(102, 115, 116, 0, 0, 0, 0, 0), 10, 0, 1),
+        HSeq(match_short_case(h_w8(115, 110, 100, 0, 0, 0, 0, 0), 11, 0, 1),
+        HSeq(match_short_case(h_w8(115, 117, 99, 99, 0, 0, 0, 0), 12, 0, 1),
+        HSeq(match_short_case(h_w8(115, 113, 117, 97, 115, 104, 0, 0), 13, 0, 1),
+        HSeq(match_short_case(h_w8(97, 112, 112, 0, 0, 0, 0, 0), 15, 0, 2),
+        HSeq(match_short_case(h_w8(115, 117, 109, 0, 0, 0, 0, 0), 16, 0, 2),
+        HSeq(match_short_case(h_w8(114, 101, 102, 108, 0, 0, 0, 0), 17, 0, 2),
+        HSeq(match_short_case(h_w8(115, 114, 101, 102, 108, 0, 0, 0), 18, 0, 2),
+        HSeq(match_short_case(h_w8(112, 105, 0, 0, 0, 0, 0, 0), 20, 0, 2),
+        HSeq(match_short_case(h_w8(108, 97, 109, 0, 0, 0, 0, 0), 21, 0, 2),
+        HSeq(match_short_case(h_w8(115, 105, 103, 109, 97, 0, 0, 0), 22, 0, 2),
+        HSeq(match_short_case(h_w8(119, 0, 0, 0, 0, 0, 0, 0), 23, 0, 2),
+        HSeq(match_short_case(h_w8(119, 102, 0, 0, 0, 0, 0, 0), 24, 1, 2),
+        HSeq(match_short_case(h_w8(105, 110, 108, 0, 0, 0, 0, 0), 27, 0, 3),
+        HSeq(match_short_case(h_w8(105, 110, 114, 0, 0, 0, 0, 0), 28, 0, 3),
+        HSeq(match_short_case(h_w8(105, 100, 0, 0, 0, 0, 0, 0), 29, 0, 3),
+        HSeq(match_short_case(h_w8(115, 101, 113, 0, 0, 0, 0, 0), 30, 0, 3),
+        HSeq(match_short_case(h_w8(106, 0, 0, 0, 0, 0, 0, 0), 31, 0, 3),
+        HSeq(match_short_case(h_w8(101, 108, 105, 109, 95, 119, 0, 0), 33, 0, 3),
+        HSeq(match_short_case(h_w8(101, 108, 105, 109, 95, 119, 102, 0), 34, 0, 3),
+        HSeq(match_short_case(h_w8(112, 97, 105, 114, 0, 0, 0, 0), 35, 0, 4),
+        HSeq(match_short_case(h_w8(115, 117, 112, 0, 0, 0, 0, 0), 36, 0, 4),
+        HSeq(match_short_case(h_w8(115, 117, 112, 102, 0, 0, 0, 0), 37, 1, 4),
+        HSeq(match_short_case(h_w8(99, 97, 115, 101, 0, 0, 0, 0), 38, 0, 4),
+        match_short_case(h_w8(101, 108, 105, 109, 95, 110, 97, 116), 39, 0, 4))))))))))))))))))))))))))))))))))),
+
+                        HSeq(match_long_case(h_w8(117, 110, 115, 113, 117, 97, 115, 104), h_w8(95, 101, 109, 112, 116, 121, 0, 0), 14, 0, 1),
+        HSeq(match_long_case(h_w8(109, 107, 95, 115, 113, 117, 97, 115), h_w8(104, 0, 0, 0, 0, 0, 0, 0), 19, 0, 2),
+        HSeq(match_long_case(h_w8(101, 108, 105, 109, 95, 101, 109, 112), h_w8(116, 121, 0, 0, 0, 0, 0, 0), 25, 0, 2),
+        HSeq(match_long_case(h_w8(101, 108, 105, 109, 95, 115, 101, 109), h_w8(112, 116, 121, 0, 0, 0, 0, 0), 26, 0, 2),
+        match_long_case(h_w8(101, 108, 105, 109, 95, 115, 113, 117), h_w8(97, 115, 104, 0, 0, 0, 0, 0), 32, 0, 3)))))),
+                    HNop)))))))),
+            HNop))
+}
+
+fn parse_u64_fcmd → FCmd { compile_hfn_body(4, parse_u64_body, HVar(4)) }
+
+fn match_tag_fcmd → FCmd { compile_hfn_body(3, match_tag_body, HVar(9)) }
+
+// Startup and the function stream have distinct instruction types. Startup
+// contains no reserve operation. Thread the fresh label through every frame.
+
+fn fitsSegment(a,n,limit: Nat) → Sort { n+a < limit }
+
+struct ElfSlack(a,m,gap,limit: Nat) { eq:m+(a+Succ(gap)) == limit }
+theorem elfFileLimit(a,n,m,gap,limit: Nat,h:n == m,g:ElfSlack(a,m,gap,limit)): fitsSegment(a,n,limit) {
+    elfGap(a,n,m,gap,limit,h,g.eq)
+}
+
+struct ElfFrames(n: Nat) {
+    out: Compiled,
+    clean: FitsProgram(out.prog),
+    measured: prog_len(out.prog) == n,
+}
+
+fn elfArenaFrame(b: FCmd,h:82+fcmd_len(b) == 4020) → ElfFrames(4020) {
+    let c = compile_sysv_fn(Start,100,200,12,b,S0);
+    let clean = sysvFits(Start,100,200,12,b,S0,MkFitsProgram(Refl()));
+    let size = sysvBytes(Start,100,200,b,0,Refl());
+    MkElfFrames(c,MkFitsProgram(clean.ok),trans(size.size,h))
+}
+
+fn elfArenaFrames → ElfFrames(4020) { elfArenaFrame(k0_5_arena_fcmd,Refl()) }
+
+fn elfAddFrame(n: Nat,prev: ElfFrames(n),label,locals: Nat,c: FCmd,k,z: Nat,h:k == fcmd_len(c),g:(27+k)+n == z)
+    → ElfFrames(z) {
+    let p = prev.out.prog;
+    let lo = prev.out.next_lbl;
+    let r = compile_c0_fn(p,label,lo,locals,c);
+    let size = c0Bytes(p,label,lo,locals,c,n,0,checkBase(prog_len(p),n,prev.measured));
+    MkElfFrames(r,compile_c0_fn_fits(p,label,lo,locals,c,prev.clean),
+        trans(elfFrameSum(prog_len(r.prog),n,fcmd_len(c),k,size,sym(h)),g))
+}
+
+fn elfTextFrame(n: Nat,prev: ElfFrames(n),c: FCmd,h:11587 == fcmd_len(c),z: Nat,g:11693+n == z)
+    → ElfFrames(z) {
+    let p = prev.out.prog;
+    let lo = prev.out.next_lbl;
+    let r = compile_sysv_fn(p,101,lo,26,c,S0);
+    let clean = sysvFits(p,101,lo,26,c,S0,prev.clean);
+    let size = frameBytes(p,101,lo,SysVEnter(26),SysVLeave(26,S0),c);
+    MkElfFrames(r,MkFitsProgram(clean.ok),
+        trans(elfTextSum(prog_len(r.prog),prog_len(p),fcmd_len(c),n,11587,size,prev.measured,h),g))
+}
+
+fn elfCore0 → ElfFrames(4116) {
+    elfAddFrame(4020,elfArenaFrames,10,4,load_arena_fcmd,69,4116,Refl(),Refl())
+}
+fn elfCore1 → ElfFrames(6672) {
+    elfAddFrame(4116,elfCore0,11,12,alloc_node_fcmd,2529,6672,Refl(),Refl())
+}
+fn elfCore2 → ElfFrames(17638) {
+    elfAddFrame(6672,elfCore1,12,16,subst_lift_fcmd,10939,17638,Refl(),Refl())
+}
+fn elfCore3 → ElfFrames(17933) {
+    elfAddFrame(17638,elfCore2,13,5,subst2_fcmd,268,17933,Refl(),Refl())
+}
+fn elfCore4 → ElfFrames(18218) {
+    elfAddFrame(17933,elfCore3,14,6,subst3_fcmd,258,18218,Refl(),Refl())
+}
+fn elfCore5 → ElfFrames(19285) {
+    elfAddFrame(18218,elfCore4,15,9,mk_vec_fcmd,1040,19285,Refl(),Refl())
+}
+fn elfCore6 → ElfFrames(20467) {
+    elfAddFrame(19285,elfCore5,16,7,mk_fin_fcmd,1155,20467,Refl(),Refl())
+}
+fn elfCore7 → ElfFrames(25227) {
+    elfAddFrame(20467,elfCore6,17,18,mk_nth_fcmd,4733,25227,Refl(),Refl())
+}
+fn elfCore8 → ElfFrames(29244) {
+    elfAddFrame(25227,elfCore7,19,16,whnf_w_step_fcmd,3990,29244,Refl(),Refl())
+}
+fn elfCore9 → ElfFrames(42321) {
+    elfAddFrame(29244,elfCore8,18,15,whnf_full_fcmd,13050,42321,Refl(),Refl())
+}
+fn elfCoreFrames → ElfFrames(42688) {
+    elfAddFrame(42321,elfCore9,20,6,lctx_lookup_fcmd,340,42688,Refl(),Refl())
+}
+
+fn elfConv0 → ElfFrames(45894) {
+    elfAddFrame(42688,elfCoreFrames,21,11,same_leaf_fcmd,3179,45894,Refl(),Refl())
+}
+fn elfConv1 → ElfFrames(46963) {
+    elfAddFrame(45894,elfConv0,22,7,delta_head_fcmd,1042,46963,Refl(),Refl())
+}
+fn elfConv2 → ElfFrames(48876) {
+    elfAddFrame(46963,elfConv1,23,10,unfold_once_fcmd,1886,48876,Refl(),Refl())
+}
+fn elfConv3 → ElfFrames(55137) {
+    elfAddFrame(48876,elfConv2,24,11,reduce_eq_fcmd,6234,55137,Refl(),Refl())
+}
+fn elfConv4 → ElfFrames(61311) {
+    elfAddFrame(55137,elfConv3,26,11,is_def_eq_ty_fcmd,6147,61311,Refl(),Refl())
+}
+fn elfConv5 → ElfFrames(76286) {
+    elfAddFrame(61311,elfConv4,27,12,is_def_eq_fcmd,14948,76286,Refl(),Refl())
+}
+fn elfConv6 → ElfFrames(87777) {
+    elfAddFrame(76286,elfConv5,28,12,eq_neutral_fcmd,11464,87777,Refl(),Refl())
+}
+fn elfConvFrames → ElfFrames(114256) {
+    elfAddFrame(87777,elfConv6,29,16,eq_neutral_hi_fcmd,26452,114256,Refl(),Refl())
+}
+
+// Reuse the six-function checker proof instead of normalizing each body
+// again when linking. The existing size certificate includes 66,332 slack.
+fn elfCheckGroup(n: Nat,prev: ElfFrames(n),a,b,c,d,e,f: FCmd,
+    width,gap,limit,z: Nat,h:CheckSizeBound(a,b,c,d,e,f,gap,limit),
+    g:width+gap == limit,sum:width+n == z) → ElfFrames(z) {
+    let p = prev.out.prog;
+    let lo = prev.out.next_lbl;
+    let r = checkGroup(a,b,c,d,e,f,p,lo);
+    let fit = checkGroup_fits(a,b,c,d,e,f,p,lo,prev.clean);
+    let size = checkGroupBytes(a,b,c,d,e,f,p,lo,n,prev.measured);
+    MkElfFrames(r,fit.ok,elfGroupSum(prog_len(r.prog),n,checkSize(a,b,c,d,e,f),
+        width,gap,limit,z,size.size,sym(h.bound),g,sum))
+}
+
+fn elfCheckFrames → ElfFrames(178996) {
+    elfCheckGroup(114256,elfConvFrames,infer_sort_fcmd,check_fcmd,infer_fcmd,
+        infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,64740,66332,131072,178996,
+        k0_5_check_size_le,Refl(),Refl())
+}
+
+fn elfParse0 → ElfFrames(180811) {
+    elfAddFrame(178996,elfCheckFrames,102,10,parse_u64_fcmd,1788,180811,Refl(),Refl())
+}
+fn elfParse1 → ElfFrames(184480) {
+    elfAddFrame(180811,elfParse0,103,10,match_tag_fcmd,3642,184480,Refl(),Refl())
+}
+fn elfParseFrames → ElfFrames(196173) {
+    elfTextFrame(184480,elfParse1,k0_5_parse_fcmd,Refl(),196173,Refl())
+}
+
+struct ElfImage {
+    startup: ElfProg,
+    frames: ElfFrames(196173),
+}
+fn elfCodeSize(p: ElfImage) → Nat { elfLength(p.startup)+prog_len(p.frames.out.prog) }
+fn k0_5_elf_prog → ElfImage { MkElfImage(k0_5_start_prog,elfParseFrames) }
+
+struct ElfFits(p: ElfImage) { clean: FitsProgram(p.frames.out.prog) }
+theorem elfFitsFrames(p: ElfImage): ElfFits(p) { MkElfFits(p.frames.clean) }
+theorem k0_5_elf_fits: ElfFits(k0_5_elf_prog) { elfFitsFrames(k0_5_elf_prog) }
+
+theorem elfMeasured(p: ElfImage,h:elfLength(p.startup)+196173 == 198396):
+    elfCodeSize(p) == 198396 {
+    trans(congBytes(|x: Nat| elfLength(p.startup)+x,p.frames.measured),h)
+}
+
+struct ElfMeasured(p: ElfImage) { size: elfCodeSize(p) == 198396 }
+theorem elfImageLength(p: ElfImage,h:elfLength(p.startup)+196173 == 198396): ElfMeasured(p) {
+    MkElfMeasured(elfMeasured(p,h))
+}
+theorem k0_5_elf_prog_len_eq: ElfMeasured(k0_5_elf_prog) {
+    elfImageLength(k0_5_elf_prog,Refl())
+}
+
+theorem elfSlack: ElfSlack(232,198396,849947,1048576) { MkElfSlack(Refl()) }
+
+struct ElfBound(p: ElfImage) { bound: fitsSegment(232,elfCodeSize(p),1048576) }
+theorem elfFileMeasured(p: ElfImage,h:ElfMeasured(p)): ElfBound(p) {
+    MkElfBound(elfFileLimit(232,elfCodeSize(p),198396,849947,1048576,h.size,elfSlack))
+}
+
+theorem k0_5_elf_file_fits_1m: ElfBound(k0_5_elf_prog) {
+    elfFileMeasured(k0_5_elf_prog,k0_5_elf_prog_len_eq)
 }

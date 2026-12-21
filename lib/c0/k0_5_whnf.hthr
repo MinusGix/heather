@@ -922,3 +922,11 @@ theorem k0_5_whnf_prog_bound: SysvBound(k0_5_whnf_body) {
         sysvBytes(Start,0,1,k0_5_whnf_body,0,Refl()),
         2147459917,Refl())
 }
+
+theorem k0_5_whnf_returns<M>(sem: SysvSemantics<M>,s: SysvCaller<M>,fuel: Nat,
+    post: (Slot → Nat) → M → Sort,t: SysvBodyState<M>,
+    step: sem.step(fuel,k0_5_whnf_body,sysvEnterState(s),t),
+    safe: SysvStackPost::<M>(s,t),ok: post(t.regs,t.mem)):
+    SysvReturns::<M>(sem,k0_5_whnf_body,s,post) {
+    sysvBodyReturns(sem,k0_5_whnf_body,s,post,fuel,t,step,safe,ok,k0_5_whnf_prog_bound)
+}
