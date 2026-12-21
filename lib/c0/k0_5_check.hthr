@@ -896,10 +896,12 @@ fn compile_k0_5_check(start: Prog, lo: Nat) → Compiled {
     checkGroup(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,start,lo)
 }
 
+fn checkSize(a,b,c,d,e,f: FCmd) → Nat {
+    (((((0+(27+fcmd_len(a)))+(27+fcmd_len(b)))+(27+fcmd_len(c)))+
+        (27+fcmd_len(d)))+(27+fcmd_len(e)))+(27+fcmd_len(f))
+}
 fn k0_5_check_size → Nat {
-    (((((27 + fcmd_len(infer_sort_fcmd)) + (27 + fcmd_len(check_fcmd))) +
-        (27 + fcmd_len(infer_fcmd))) + (27 + fcmd_len(infer_hi_fcmd))) +
-        (27 + fcmd_len(check_deps_fcmd))) + (27 + fcmd_len(check_env_fcmd))
+    checkSize(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd)
 }
 
 theorem len_chk_0_le: (27 + fcmd_len(infer_sort_fcmd)) + 1572 == 2048 { Refl() }
@@ -908,7 +910,15 @@ theorem len_chk_2_le: (27 + fcmd_len(infer_fcmd)) + 13248 == 32768 { Refl() }
 theorem len_chk_3_le: (27 + fcmd_len(infer_hi_fcmd)) + 29049 == 65536 { Refl() }
 theorem len_chk_4_le: (27 + fcmd_len(check_deps_fcmd)) + 4608 == 8192 { Refl() }
 theorem len_chk_5_le: (27 + fcmd_len(check_env_fcmd)) + 3886 == 8192 { Refl() }
-theorem k0_5_check_size_le: (k0_5_check_size) + 66332 == 131072 { Refl() }
+struct CheckSizeBound(a,b,c,d,e,f: FCmd,gap,limit: Nat) {
+    bound: limit == checkSize(a,b,c,d,e,f)+gap,
+}
+theorem k0_5_check_size_le:
+    CheckSizeBound(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,
+        66332,131072) {
+    @MkCheckSizeBound(infer_sort_fcmd,check_fcmd,infer_fcmd,infer_hi_fcmd,check_deps_fcmd,check_env_fcmd,
+        66332,131072,Refl())
+}
 
 struct CheckFits(a,b,c,d,e,f: FCmd,start: Prog,lo: Nat) {
     ok: FitsProgram(checkGroup(a,b,c,d,e,f,start,lo).prog)
@@ -938,10 +948,6 @@ theorem c0Bytes(p: Prog,l,n,k: Nat,c: FCmd,base,prev: Nat,h:prog_len(p) == base+
     prog_len(compile_c0_fn(p,l,n,k,c).prog) == base+(prev+(27+fcmd_len(c))) {
     c0AddSize(prog_len(compile_c0_fn(p,l,n,k,c).prog),prog_len(p),fcmd_len(c),base,prev,
         frameBytes(p,l,n,AllocFrame(byteOffset(k)),FreeFrame(byteOffset(k)),c),h)
-}
-fn checkSize(a,b,c,d,e,f: FCmd) → Nat {
-    (((((0+(27+fcmd_len(a)))+(27+fcmd_len(b)))+(27+fcmd_len(c)))+
-        (27+fcmd_len(d)))+(27+fcmd_len(e)))+(27+fcmd_len(f))
 }
 struct CheckBytes(a,b,c,d,e,f: FCmd,start: Prog,lo,base: Nat) {
     size: prog_len(checkGroup(a,b,c,d,e,f,start,lo).prog) == base+checkSize(a,b,c,d,e,f),
