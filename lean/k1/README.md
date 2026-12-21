@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,057 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,074 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -118,10 +118,13 @@ independent witnesses at exposed binder components.
 JZ fixes one direct body type for all beta arguments, identifies the
 three computations in a fresh annotation and allows reconstruction
 through multiple binders without typed intermediate components.
+KJ rules out failed returns below any application frame and separates
+the source and target classes of a failed J test even for nonquiet
+targets. Reconstruction can still stop at a frontier.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,057 public theorems are checked without admitted proofs or project axioms.
+All 1,074 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -129,11 +132,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 941 | 235 | 13 | 134 | 89 | 397 | 19 |
+| `propext`, `Quot.sound` | 958 | 235 | 13 | 134 | 89 | 414 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,057 | 296 | 26 | 135 | 90 | 402 | 23 |
+| Total | 1,074 | 296 | 26 | 135 | 90 | 419 | 23 |
 
-The JZ audit adds 21 public GpdRaw theorems, each using exactly
+The KJ audit adds 17 public GpdRaw theorems, each using exactly
+`propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
+warnings and zero errors. All 10,985 declarations in 43 modules passed
+the `sorryAx` check. The kernel-safe audit found zero unexpected or
+project axioms. None of the 963 public theorems or 7,691 declarations
+in the 36 Gpd*, Raw* and Nominal modules depends on `Classical.choice`.
+Only Sets and Model use choice.
+
+The 1,057-theorem JZ audit added 21 public GpdRaw theorems, each using exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings and zero errors. All 10,922 declarations in 43 modules passed
 the `sorryAx` check. The kernel-safe audit found zero unexpected or
@@ -3256,7 +3267,7 @@ contractum. A successful selection can still stop at a frontier.
   binders, with type changes along the way. Only the final replacement
   needs typing. `Component.decreases` justifies induction on probe cost.
 
-**Remaining obligations at a minimal obstruction.** Both
+**JZ obligations at a minimal obstruction.** Both
 `no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` still
 require excluding the following cases under `Obstruction` and `Critical`.
 
@@ -3286,6 +3297,58 @@ require excluding the following cases under `Obstruction` and `Critical`.
   independent component is available even after multiple probe edges.
   At a matched Pi a domain probe lacks an affordable typed argument
   and a fiber probe lacks an affordable typed application.
+
+Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
+
+**KJ — Projection prefixes and J path replacement.** In both ordinary
+and frozen descent, all six failure cases of `ForcingGap` now require
+`Projected f i p`. The original term f consists of p under zero or more
+first and second projections. The restriction concerns the frames
+*above* p. The failing term p can itself be an application.
+
+* `Within.split` shows why. Descending through an application saves
+  the entire size of its argument after paying one unit of probe cost.
+  Every further projection preserves the saving. The current typed
+  term then fits `Room f i` and witnesses its own return, contradicting
+  `Missing`. Along a projection-only prefix the depth is unchanged and
+  the size difference equals the probe cost. Thus `Projected.room`
+  identifies the exact local bound with `Smaller q p`.
+* `ProbeTrace.replaceQuiet` reflects a successful computation through a
+  fresh slot. If a quiet argument cannot supply variable 0, the probe
+  succeeds with every replacement. In the J case, `PathSeparation`
+  accepts every raw path at every target related to y, even if y is
+  nonquiet. At every target related to x it rejects every quiet path
+  that cannot supply the loop. Success there would transfer to the
+  reflexive branch by `LoopRelated.branchTrace`. These are statements
+  about traces. They do not type arbitrary replacements.
+
+**Remaining KJ obligations.** The premise of both
+`no_last_release_of_forcing_gaps` and `exclude_of_forcing_gaps` is still
+to exclude `ForcingGap f` under `Obstruction f T` and `Critical f`.
+The JZ restrictions above continue to apply.
+
+* Application and second projection can still lose the sample at a
+  `DistinctSample` index. At no greater depth, a typed application
+  with the same family and a successful fiber cannot be smaller, even
+  if the function, domain and argument change (`MissingFiber.appBound`).
+  A replacement pair with the same family and related first projection
+  obeys the corresponding bound (`MissingFiber.sndBound`).
+* J still admits a nonvariable neutral path with unrelated endpoints
+  satisfying `PathSeparation`. With the same motive, point type and
+  source, a typed branch and typed path to a related target cannot
+  have smaller combined size at no greater combined depth
+  (`MissingMotive.noShorter`).
+* Beta still requires excluding `UniformLoss`. If the argument checks
+  at annotation C and the body is `fresh p` with direct type E,
+  p cannot check at `Pi C E` (`UniformLoss.noFreshBody`).
+  Fresh application still allows a mismatched `TailForm` annotation
+  or a stepping function. `Missing.freshBound` rules out a shorter
+  weakened function at a mapped codomain within the depth bound.
+* The frontier case allows application frames. A successful return can
+  still encounter `BinderLoss` or a matched Pi with no affordable next
+  step. Even a different typed pair at a mapped Sigma is unaffordable
+  (`Frontier.noPair`), as is a typed application at a mapped Pi for a
+  fiber probe (`Frontier.noApplication`).
 
 Unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 

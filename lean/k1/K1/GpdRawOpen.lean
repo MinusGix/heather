@@ -4583,4 +4583,71 @@ theorem LoopIdentity.source {A x y p} (h : LoopIdentity A)
   · exact .inr ⟨_,_,d,.inl ⟨r,l,_,_,.done (by intro _ a; cases a)⟩⟩
   · exact .inl ⟨_,_,d,neutral d n Head.empty.neutral nv testNV⟩
 
+/-- A quiet argument which cannot supply the observed slot can be
+replaced freely. The function may itself contain arbitrary loose slots. -/
+theorem ProbeTrace.replaceQuiet {i M a} (t : ProbeTrace i (.App M a))
+    (q : Quiet a) (no : ¬ Whnf bare a (.Var 0)) (b : Expr) :
+    ProbeTrace i (.App M b) := by
+  let j := M.looseBvars + 1
+  let env := fun (z : Expr) (k : Nat) => if k = j then z else Expr.Var k
+  have fixedApp (z) : inst (env z) (.App M (.Var j)) = .App M z := by
+    have fix : ∀ k, k < j → env z k = .Var k := fun _ l => if_neg (Nat.ne_of_lt l)
+    have same : inst (env z) M = M := fixed fix M 0 ((Expr.looseBvars_sound ..).mp
+      (by unfold j; omega))
+    change Expr.App (inst (env z) M) (inst (env z) (.Var j)) = _
+    rw [same,Raw.inst_var,show env z j = z from if_pos rfl]
+  have e : QuietEnv (env a) := by
+    intro k
+    unfold env
+    split
+    · exact q
+    · exact Quiet.neutral Head.var.neutral
+  rw [← fixedApp a] at t
+  obtain ⟨k,w,r⟩ := e.reflect t
+  unfold env at w
+  split at w
+  · exact (no w).elim
+  · cases Expr.Var.inj (whnf_unique (.done Head.var.stop) w)
+    rw [← fixedApp b]
+    exact ProbeTrace.instantiate r _ (if_neg (Nat.ne_of_lt (Nat.zero_lt_succ _)))
+
+/-- Once the path is quiet and does not supply the loop, even a
+constructor replacement works. No restriction on the target is needed. -/
+theorem LoopTrace.replacePath {i m y p} (t : LoopTrace i (.App (.App m y) p))
+    (q : QuietIndex p) (no : ¬ SuppliesLoop p) (z : Expr) :
+    LoopTrace i (.App (.App m y) z) :=
+  ProbeTrace.replaceQuiet (M := inst natLoop (.App m y)) t q no (inst natLoop z)
+
+theorem LoopRelated.allPaths {i m p A x y H v z} (r : LoopRelated A y z)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (t : FocusTest i (.App (.App m y) p)) (n : LoopNeutral p) (nv : LoopNonVar p)
+    (q : Expr) : LoopTrace i (.App (.App m z) q) :=
+  (r.retarget pt j mt t).trace.replacePath n.quiet (nv 0) q
+
+/-- On the source class, success on any quiet non-slot path forces
+success on the actual branch. This does not require a typing of z. -/
+theorem LoopRelated.branchTrace {i m A x y p H v z q} (r : LoopRelated A x z)
+    (pt : HasType bare loops.raw p (.Id A x y)) (j : JScope loops.raw A x H)
+    (mt : HasType bare H (fresh (fresh m)) (.Sort v))
+    (t : LoopTrace i (.App (.App m z) q)) (quiet : QuietIndex q) (no : ¬ SuppliesLoop q) :
+    LoopTrace i (.App (.App m x) (.Refl A x)) := by
+  have u := t.replacePath quiet no (.Refl A x)
+  obtain ⟨n,f⟩ := fundamental pt 1
+  obtain ⟨_,d,_⟩ := f natFits
+  change Decodes _ (.Id (inst natLoop A) (inst natLoop x) (inst natLoop y)) _ at d
+  cases d with
+  | dark l => cases l
+  | step l => cases l
+  | id a xx yy =>
+    obtain ⟨_,_,e,xz⟩ := r
+    cases unique a e
+    have st := stable a
+    have rp : path (inst natLoop (.Refl A x)) := ⟨_,_,.done (by intro _ s; cases s)⟩
+    obtain ⟨_,l,b⟩ := universe_iff.mp (motive (n := n) (y := inst natLoop x) (z := inst natLoop z)
+      (p := inst natLoop (.Refl A x)) (q := inst natLoop (.Refl A x)) j (fundamental mt) natFits
+      ⟨_,.id a xx xx,by rw [st.identEq xx xz]; exact .id a xx (st.leftSelf (st.symm xz)),
+        .inl ⟨xx,rp,rp⟩⟩)
+    exact observedTrace l (traceObserved b u)
+
 end K1.GpdRaw
