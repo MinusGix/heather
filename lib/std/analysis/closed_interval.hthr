@@ -1,0 +1,66 @@
+import self::supremum;
+import self::real::real_fn;
+
+fn ImageOn<A>(eq: A -> A -> Sort, d: A -> Sort, f: A -> A, y: A) -> Sort {
+    Exists<A>(|x: A| And::<d(x), eq(f(x), y)>)
+}
+
+fn StrictMonoOn<A>(lt: A -> A -> Sort, d: A -> Sort, f: A -> A) -> Sort {
+    Pi(|x, y: A| d(x) -> d(y) -> lt(x, y) -> lt(f(x), f(y)))
+}
+
+fn LocallyNonconstOn<A>(lt, le: A -> A -> Sort, d: A -> Sort, f: A -> A) -> Sort {
+    Pi(|x, y, c: A| d(x) -> d(y) -> lt(x, y) ->
+        Exists<A>(|z: A| And::<Within(le, x, z, y), ApartBy(lt, f(z), c)>))
+}
+
+theorem nonconst_witness<A>(lt, le: A -> A -> Sort, f: A -> A, x, y, c, z: A, h: Within(le, x, z, y),
+    p: ApartBy(lt, f(z), c)): Exists<A>(|a: A| And::<Within(le, x, a, y), ApartBy(lt, f(a), c)>) {
+    MkExists(z, MkAnd(h, p))
+}
+
+// Cotransitivity chooses one of the endpoints. No trichotomy on A is needed.
+theorem StrictMonoOn_nonconst<A>(eq, lt, le: A -> A -> Sort, p: PseudoOrder<A>(eq, lt, le),
+    d: A -> Sort, f: A -> A, h: StrictMonoOn(lt, d, f)): LocallyNonconstOn(lt, le, d, f) {
+    |x, y, c: A, dx: d(x), dy: d(y), b: lt(x, y)| {
+        let xy = StrictOrder_le_of_lt(eq, lt, le, p.strict, x, y, b);
+        let result: Exists<A>(|z: A| And::<Within(le, x, z, y), ApartBy(lt, f(z), c)>) = or_elim(p.cotrans.rel_cotrans(f(x), f(y), c, h(x, y, dx, dy, b)),
+            |u: lt(f(x), c)| nonconst_witness(lt, le, f, x, y, c, x, MkAnd(StrictOrder_le_refl(eq, lt, le, p.strict, x), xy), Inl(u)),
+            |v: lt(c, f(y))| nonconst_witness(lt, le, f, x, y, c, y, MkAnd(xy, StrictOrder_le_refl(eq, lt, le, p.strict, y)), Inr(v)));
+        result
+    }
+}
+
+theorem UnifContOn_image_inhabited<A>(eq: A -> A -> Sort, q: Equiv<A>(eq), d: A -> Sort, f: A -> A,
+    x: A, dx: d(x)): Exists<A>(ImageOn(eq, d, f)) {
+    MkExists(f(x), MkExists(x, MkAnd(dx, q.selfRel(f(x)))))
+}
+
+theorem UnifContOn_image_bounded<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f: A -> A, m: A, h: BoundedOn(o, le, d, f, m)):
+    UpperBound(le, ImageOn(eq, d, f), m) {
+    |y: A, a: ImageOn(eq, d, f, y)| StrictOrder_le_respects(eq, lt, le, k.ring.sem.located.add.strict, f(a.witness), y, m, m,
+        a.proof.right, k.ring.sem.located.add.strict.eqv.selfRel(m), h.right(a.witness, a.proof.left).right)
+}
+
+theorem UnifContOn_sup<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, c: OrderComplete<A>(o, eq, lt, le),
+    d: A -> Sort, f: A -> A, x: A, dx: d(x), m: A, h: BoundedOn(o, le, d, f, m),
+    loc: UpperLocated(lt, le, ImageOn(eq, d, f))): Exists<A>(IsSup(o, lt, le, ImageOn(eq, d, f))) {
+    c.located_sup(ImageOn(eq, d, f),
+        UnifContOn_image_inhabited(eq, c.field.ring.sem.located.add.strict.eqv, d, f, x, dx),
+        MkExists(m, UnifContOn_image_bounded(o, eq, lt, le, c.field, d, f, m, h)), loc)
+}
+
+fn RootStage<A>(o: RingOps<A>, lt, le: A -> A -> Sort, a, b: A, f: A -> A, c, w: A, n: Nat, l, r: A) -> Sort {
+    And::<And::<Within(le, a, l, b), Within(le, a, r, b)>,
+        And::<And::<le(f(l), o.zero), le(o.zero, f(r))>,
+            And::<lt(l, r), le(o.add(r, o.inv(l)), o.mul(OrderedField_npow(o, c, n), w))>>>
+}
+
+theorem RootStage_start<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f: A -> A, c: A, h: lt(a, b), lo: le(f(a), o.zero),
+    hi: le(o.zero, f(b))): RootStage(o, lt, le, a, b, f, c, o.add(b, o.inv(a)), 0, a, b) {
+    let ab = StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, a, b, h);
+    let w = o.add(b, o.inv(a));
+    MkAnd(MkAnd(MkAnd(StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, a), ab), MkAnd(ab, StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, b))),
+        MkAnd(MkAnd(lo, hi), MkAnd(h, StrictOrder_le_of_same_r(eq, lt, le, k.ring.sem.located.add.strict, w, w, o.mul(o.one, w),
+            k.ring.sem.sr.semiring.one_mul(w), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, w)))))
+}

@@ -1,0 +1,69 @@
+import self::real_fn;
+
+theorem DerivOn_restrict<A>(o: RingOps<A>, lt, le: A -> A -> Sort, d, a: A -> Sort, f, g: A -> A,
+    sub: Pi(|x: A| a(x) -> d(x)), hd: DerivOn(o, lt, le, d, f, g)): DerivOn(o, lt, le, a, f, g) {
+    |e: A, pe: lt(o.zero, e)| {
+        let b = hd(e, pe);
+        MkExists(b.witness, MkAnd(b.proof.left, |x, y, h: A, ax: a(x), ay: a(y),
+            hxy: AbsLe(o, le, o.add(y, o.inv(x)), h), hh: le(h, b.witness)|
+            b.proof.right(x, y, h, sub(x, ax), sub(y, ay), hxy, hh)))
+    }
+}
+
+// Linear increments have identically zero remainder. In particular no
+// comparison between x and y is required for the derivative at x.
+theorem DerivOn_exact<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g: A -> A,
+    exact: Pi(|x, y: A| d(x) -> d(y) -> eq(o.add(f(y), o.inv(f(x))), o.mul(g(x), o.add(y, o.inv(x)))))):
+    DerivOn(o, lt, le, d, f, g) {
+    |e: A, pe: lt(o.zero, e)| MkExists(e, MkAnd(pe, |x, y, h: A, dx: d(x), dy: d(y),
+        hxy: AbsLe(o, le, o.add(y, o.inv(x)), h), hh: le(h, e)| {
+        let q = k.ring.sem.located.add.strict.eqv;
+        let a = o.add(f(y), o.inv(f(x)));
+        let b = o.mul(g(x), o.add(y, o.inv(x)));
+        let z = o.add(a, o.inv(b));
+        let hz = q.join(z, o.add(b, o.inv(b)), o.zero,
+            k.ring.sem.located.add.sum.respect(a, b, o.inv(b), o.inv(b), exact(x, y, dx, dy), q.selfRel(o.inv(b))),
+            k.ring.inv_r(b));
+        let hn = LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.add(y, o.inv(x)), h, hxy);
+        LocatedAddGroup_abs_le_zero(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, o.mul(e, h), hz,
+            OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, e, h,
+                StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, pe), hn))
+    }))
+}
+
+theorem DerivOn_id<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort): DerivOn(o, lt, le, d, |x: A| x, |x: A| o.one) {
+    DerivOn_exact(o, eq, lt, le, k, d, |x: A| x, |x: A| o.one, |x, y: A, dx: d(x), dy: d(y)| {
+        let z = o.add(y, o.inv(x));
+        k.ring.sem.located.add.strict.eqv.swap(o.mul(o.one, z), z, k.ring.sem.sr.semiring.one_mul(z))
+    })
+}
+
+theorem DerivOn_const<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, c: A): DerivOn(o, lt, le, d, |x: A| c, |x: A| o.zero) {
+    DerivOn_exact(o, eq, lt, le, k, d, |x: A| c, |x: A| o.zero, |x, y: A, dx: d(x), dy: d(y)| {
+        let z = o.add(y, o.inv(x));
+        let q = k.ring.sem.located.add.strict.eqv;
+        q.join(o.add(c, o.inv(c)), o.zero, o.mul(o.zero, z), k.ring.inv_r(c),
+            q.swap(o.mul(o.zero, z), o.zero, k.ring.sem.sr.semiring.zero_mul(z)))
+    })
+}
+
+// Passing to an arbitrarily small additive error at a common radius.
+// The error coefficient w can depend on the points and on the increment.
+theorem DerivOn_of_approx<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), d: A -> Sort, f, g: A -> A,
+    approx: Pi(|e: A| lt(o.zero, e) -> Exists<A>(|t: A| And::<lt(o.zero, t),
+        Pi(|x, y, h: A| d(x) -> d(y) -> AbsLe(o, le, o.add(y, o.inv(x)), h) -> le(h, t) ->
+            Exists<A>(|w: A| And::<le(o.zero, w), Pi(|a: A| lt(o.zero, a) ->
+                AbsLe(o, le, o.add(o.add(f(y), o.inv(f(x))), o.inv(o.mul(g(x), o.add(y, o.inv(x))))),
+                    o.add(o.mul(e, h), o.mul(a, w))))>))>))):
+    DerivOn(o, lt, le, d, f, g) {
+    |e: A, pe: lt(o.zero, e)| {
+        let b = approx(e, pe);
+        MkExists(b.witness, MkAnd(b.proof.left, |x, y, h: A, dx: d(x), dy: d(y),
+            hxy: AbsLe(o, le, o.add(y, o.inv(x)), h), hh: le(h, b.witness)| {
+            let v = b.proof.right(x, y, h, dx, dy, hxy, hh);
+            OrderedField_abs_le_of_forall_pos(o, eq, lt, le, k,
+                o.add(o.add(f(y), o.inv(f(x))), o.inv(o.mul(g(x), o.add(y, o.inv(x))))),
+                o.mul(e, h), v.witness, v.proof.left, v.proof.right)
+        }))
+    }
+}

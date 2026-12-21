@@ -1,0 +1,303 @@
+import self::p3109;
+
+// The exponent code is biased by one except on subnormals. The code
+// equation also works for precision one, where the remainder is zero.
+fn code_q(F: Format, n: Nat) -> Nat { shr(n, F.frac) }
+fn code_r(F: Format, n: Nat) -> Nat { sub(n, mul(code_q(F, n), fhalf(F))) }
+fn code_mag(F: Format, n: Nat) -> Nat {
+    match code_q(F, n) { Zero => code_r(F, n), Succ(_) => fhalf(F) + code_r(F, n) }
+}
+fn code_bexp(F: Format, n: Nat) -> Nat { pred(code_q(F, n)) }
+fn finite_code(F: Format, f: Finite(F)) -> Nat { mul(f.bexp, fhalf(F)) + f.mag }
+fn unsigned_bit(s: Signedness) -> Nat { match s { Signed => 0, Unsigned => 1 } }
+fn P3109Params(K, P: Nat, s: Signedness) -> Sort {
+    And::<3 <= K, And::<1 <= P, match s { Signed => Succ(P) <= K, Unsigned => P <= K }>>
+}
+struct P3109Layout(F: Format) {
+    K: Nat,
+    s: Signedness,
+    N: Nat,
+    hs: F.span == pred(div(N, fhalf(F))),
+    hc: F.cut == p3109_cut(fhalf(F), N),
+    hn: Truth(has_nan(F.specials)),
+    valid: fhalf(F) <= N,
+    dbl: pow(2, K) == mul(pow(2, pred(K)), 2),
+    fill: Succ(N) + of_bit(has_inf(F.specials)) + unsigned_bit(s) == p3109_codes(K, s),
+}
+theorem p3109_has_nan(d: Domain): Truth(has_nan(domain_specials(d))) {
+    match d { FiniteDomain => Triv, ExtendedDomain => Triv }
+}
+theorem p3109_double(K: Nat): 1 <= K -> pow(2, K) == mul(pow(2, pred(K)), 2) {
+    match K { Zero => |h: 1 <= 0| false_elim(nat_succ_not_le_zero(0, h)), Succ(k) => |h: 1 <= Succ(k)| Refl() }
+}
+theorem p3109_reserved(d: Domain, s: Signedness):
+    of_bit(has_inf(domain_specials(d))) + unsigned_bit(s) == reserved(d, s) {
+    match d {
+        FiniteDomain => match s { Signed => Refl(), Unsigned => Refl() },
+        ExtendedDomain => match s { Signed => Refl(), Unsigned => Refl() },
+    }
+}
+theorem code_fill_bound(n, r: Nat, pos: 0 < sub(n, r)): r <= n {
+    match nat_le_dec(r, n) {
+        Inl(h) => h,
+        Inr(no) => false_elim(nat_succ_not_le_zero(0, le_cast(1, 1, sub(n, r), 0, Refl(),
+            sub_zero_of_le(n, r, le_of_not_le(r, n, no)), pos))),
+    }
+}
+theorem code_fill_sum(t, n, i, j, r: Nat, p: 0 < n, e: i + j == r, a: t + r == pred(n), b: Succ(pred(n)) == n):
+    Succ(t) + i + j == n = by omega;
+theorem p3109_fill(K: Nat, s: Signedness, d: Domain, valid: 0 < p3109_top_code(K, s, d)):
+    Succ(p3109_top_code(K, s, d)) + of_bit(has_inf(domain_specials(d))) + unsigned_bit(s) == p3109_codes(K, s) {
+    let n = p3109_codes(K, s);
+    let r = reserved(d, s);
+    let p = le_trans(1, sub(pred(n), r), n, valid, le_trans(sub(pred(n), r), pred(n), n, sub_le(pred(n), r), pred_le(n)));
+    code_fill_sum(sub(pred(n), r), n, of_bit(has_inf(domain_specials(d))), unsigned_bit(s), r, p, p3109_reserved(d, s),
+        sub_add_cancel(r, pred(n), code_fill_bound(pred(n), r, valid)), pred_recover(n, p))
+}
+fn p3109_layout(K, P: Nat, s: Signedness, d: Domain, valid: pow(2, pred(P)) <= p3109_top_code(K, s, d), k1: 1 <= K)
+    -> P3109Layout(p3109(K, P, s, d)) {
+    MkP3109Layout(K, s, p3109_top_code(K, s, d), Refl(), Refl(), p3109_has_nan(d), valid, p3109_double(K, k1),
+        p3109_fill(K, s, d, le_trans(1, pow(2, pred(P)), p3109_top_code(K, s, d), pow_two_pos(pred(P)), valid)))
+}
+
+fn code_sign_bit(F: Format, L: P3109Layout(F)) -> Nat { pow(2, pred(L.K)) }
+// The executable shift and subtraction give the Euclidean quotient and
+// remainder. A biased exponent of zero is the subnormal case.
+theorem code_combine(k, r, n: Nat, e: r + k == n): k + r == n = by omega;
+theorem code_split(n, k, r: Nat, e: k + r == n): sub(n, k) == r =
+    trans(sub(n, k), sub(r + k, k), r, nat_cong(|i: Nat| sub(i, k), n, r + k, sym(r + k, n, code_combine(r, k, n, e))), add_sub_cancel(r, k));
+theorem code_qr(F: Format, n: Nat):
+    And::<code_q(F, n) == div(n, fhalf(F)), code_r(F, n) == mod(n, fhalf(F))> {
+    let h = fhalf(F);
+    let eq = shr_eq_div(n, F.frac);
+    MkAnd(eq, trans(code_r(F, n), sub(n, mul(div(n, h), h)), mod(n, h),
+        nat_cong(|j: Nat| sub(n, mul(j, h)), code_q(F, n), div(n, h), eq), code_split(n, mul(div(n, h), h), mod(n, h), div_mul_add_mod(n, h))))
+}
+fn biased_mag(h, q, r: Nat) -> Nat { match q { Zero => r, Succ(_) => h + r } }
+theorem code_rebuild(h, q, r: Nat): mul(pred(q), h) + biased_mag(h, q, r) == mul(q, h) + r {
+    match q {
+        Zero => Refl(),
+        Succ(b) => trans(mul(b, h) + (h + r), h + (mul(b, h) + r), (h + mul(b, h)) + r,
+            add_left_comm(mul(b, h), h, r), sym((h + mul(b, h)) + r, h + (mul(b, h) + r), add_assoc(h, mul(b, h), r))),
+    }
+}
+theorem code_of_decode(F: Format, n: Nat): mul(code_bexp(F, n), fhalf(F)) + code_mag(F, n) == n {
+    let h = fhalf(F);
+    let k = mul(code_q(F, n), h);
+    trans(mul(code_bexp(F, n), h) + code_mag(F, n), k + code_r(F, n), n, code_rebuild(h, code_q(F, n), code_r(F, n)),
+        code_combine(k, code_r(F, n), n, sub_add_cancel(k, n, shr_mul_le(F.frac, n))))
+}
+theorem code_parts(F: Format, n, q, r: Nat, e: mul(q, fhalf(F)) + r == n, h: r < fhalf(F)):
+    And::<code_mag(F, n) == biased_mag(fhalf(F), q, r), code_bexp(F, n) == pred(q)> {
+    let k = fhalf(F);
+    let qr = code_qr(F, n);
+    let u = div_mod_unique(n, k, q, r, e, h);
+    let a = trans(code_q(F, n), div(n, k), q, qr.left, u.left);
+    let b = trans(code_r(F, n), mod(n, k), r, qr.right, u.right);
+    MkAnd(trans(code_mag(F, n), biased_mag(k, q, code_r(F, n)), biased_mag(k, q, r),
+        nat_cong(|i: Nat| biased_mag(k, i, code_r(F, n)), code_q(F, n), q, a),
+        nat_cong(|i: Nat| biased_mag(k, q, i), code_r(F, n), r, b)), nat_cong(pred, code_q(F, n), q, a))
+}
+theorem code_normal_room(m, h, r, t: Nat, eq: r + h == m, p: m < t, q: t == h + h): r < h = by omega;
+theorem code_normal_sum(m, h, r, k: Nat, eq: r + h == m): (h + k) + r == k + m = by omega;
+theorem decode_normal(F: Format, m, b: Nat, h: fhalf(F) <= m, p: m < ftop(F)):
+    And::<code_mag(F, mul(b, fhalf(F)) + m) == m, code_bexp(F, mul(b, fhalf(F)) + m) == b> {
+    let k = fhalf(F);
+    let n = mul(b, k) + m;
+    let r = sub(m, k);
+    let eq = sub_add_cancel(k, m, h);
+    let z = code_parts(F, n, Succ(b), r, code_normal_sum(m, k, r, mul(b, k), eq), code_normal_room(m, k, r, ftop(F), eq, p, top_double(F)));
+    MkAnd(trans(code_mag(F, n), k + r, m, z.left, code_combine(k, r, m, eq)), z.right)
+}
+theorem decode_small(F: Format, m, b: Nat, h: m < fhalf(F), e: b == 0):
+    And::<code_mag(F, mul(b, fhalf(F)) + m) == m, code_bexp(F, mul(b, fhalf(F)) + m) == b> =
+    J(|j: Nat, q: 0 == j| And::<code_mag(F, mul(j, fhalf(F)) + m) == m, code_bexp(F, mul(j, fhalf(F)) + m) == j>,
+        code_parts(F, m, 0, m, Refl(), h), sym(b, 0, e));
+theorem decode_of_code(F: Format, f: Finite(F)):
+    And::<code_mag(F, finite_code(F, f)) == f.mag, code_bexp(F, finite_code(F, f)) == f.bexp> {
+    let ok = canonical_elim(F, f.mag, f.bexp, f.ok);
+    match nat_le_dec(fhalf(F), f.mag) {
+        Inl(h) => decode_normal(F, f.mag, f.bexp, h, ok.left),
+        Inr(no) => match ok.right.right.left {
+            Inl(e) => decode_small(F, f.mag, f.bexp, lt_of_not_le(f.mag, fhalf(F), no), e),
+            Inr(h) => false_elim(no(h)),
+        },
+    }
+}
+
+// The top code determines the final allowed significand. This equality
+// lets the decoder prove canonicity directly from n <= N.
+theorem code_top_arith(h, t, k, u, r, z: Nat, hp: Succ(z) == h, dbl: t == h + h, cut: k + r == z,
+    mx: u + Succ(k) == t): u == h + r = by omega;
+theorem code_top_mag(F: Format, L: P3109Layout(F)): max_mag(F) == fhalf(F) + mod(L.N, fhalf(F)) {
+    let h = fhalf(F);
+    let r = mod(L.N, h);
+    let p = pred_mono(Succ(r), h, mod_lt(L.N, h, fhalf_pos(F)));
+    let cut = trans(F.cut + r, sub(pred(h), r) + r, pred(h), nat_cong(|k: Nat| k + r, F.cut, sub(pred(h), r), L.hc),
+        sub_add_cancel(r, pred(h), p));
+    code_top_arith(h, ftop(F), F.cut, max_mag(F), r, pred(h), power_den(F.frac), top_double(F), cut,
+        sub_add_cancel(Succ(F.cut), ftop(F), fcut_bound(h, ftop(F), F.cut, top_double(F), F.cut_ok)))
+}
+theorem code_div_pos(n, h: Nat, p: 0 < h, l: h <= n): 1 <= div(n, h) =
+    le_div_of_mul_le(n, h, 1, p, le_cast(h, mul(h, 1), n, n, sym(mul(h, 1), h, times_one(h)), Refl(), l));
+theorem code_limit_arith(h, b, c, u, r, n: Nat, e: c == h + b, m: u == h + r, dm: c + r == n): b + u == n = by omega;
+theorem code_limit(F: Format, L: P3109Layout(F)): mul(F.span, fhalf(F)) + max_mag(F) == L.N {
+    let h = fhalf(F);
+    let q = div(L.N, h);
+    let e = trans(Succ(F.span), Succ(pred(q)), q, nat_cong(|j: Nat| Succ(j), F.span, pred(q), L.hs),
+        pred_recover(q, code_div_pos(L.N, h, fhalf_pos(F), L.valid)));
+    code_limit_arith(h, mul(F.span, h), mul(q, h), max_mag(F), mod(L.N, h), L.N,
+        nat_cong(|j: Nat| mul(j, h), q, Succ(F.span), sym(Succ(F.span), q, e)), code_top_mag(F, L), div_mul_add_mod(L.N, h))
+}
+theorem code_mid_ok(F: Format, m, b: Nat, mt: m < ftop(F), bs: b < F.span, lo: fhalf(F) <= m):
+    Truth(canonical(F, m, b)) =
+    fand(leb(Succ(m), ftop(F)), Bool_and(leb(b, F.span), Bool_and(Bool_or(same(b, 0), leb(fhalf(F), m)),
+        Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span)))), leb_complete(Succ(m), ftop(F), mt),
+        fand(leb(b, F.span), Bool_and(Bool_or(same(b, 0), leb(fhalf(F), m)), Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span))),
+            leb_complete(b, F.span, le_of_lt(b, F.span, bs)),
+            fand(Bool_or(same(b, 0), leb(fhalf(F), m)), Bool_or(leb(m, max_mag(F)), leb(Succ(b), F.span)),
+                for_r(same(b, 0), leb(fhalf(F), m), leb_complete(fhalf(F), m, lo)),
+                for_r(leb(m, max_mag(F)), leb(Succ(b), F.span), leb_complete(Succ(b), F.span, bs)))));
+theorem code_past_top(h, m, b, u, s, n, N, t: Nat, lo: h <= m, large: h + s <= b, hi: Succ(u) <= t, dbl: t == h + h,
+    a: b + m == n, z: s + u == N, bound: n <= N): Empty = by omega;
+theorem code_at_top(m, b, u, s, n, N: Nat, large: s <= b, a: b + m == n, z: s + u == N, bound: n <= N): m <= u = by omega;
+theorem code_normal_ok(F: Format, L: P3109Layout(F), m, b, n: Nat, bound: n <= L.N, lo: fhalf(F) <= m,
+    hi: m < ftop(F), a: mul(b, fhalf(F)) + m == n): Truth(canonical(F, m, b)) {
+    let h = fhalf(F);
+    let s = F.span;
+    match nat_le_dec(s, b) {
+        Inr(no) => code_mid_ok(F, m, b, hi, lt_of_not_le(b, s, no), lo),
+        Inl(ge) => match nat_le_dec(b, s) {
+            Inl(le) => canonical_intro(F, m, b, hi, le, for_r(same(b, 0), leb(h, m), leb_complete(h, m, lo)),
+                code_at_top(m, mul(b, h), max_mag(F), mul(s, h), n, L.N, mul_le_mono_r(h, s, b, ge), a, code_limit(F, L), bound)),
+            Inr(no) => false_elim(code_past_top(h, m, mul(b, h), max_mag(F), mul(s, h), n, L.N, ftop(F),
+                lo, mul_le_mono_r(h, Succ(s), b, lt_of_not_le(s, b, no)), max_mag_bounds(F).right, top_double(F), a, code_limit(F, L), bound)),
+        },
+    }
+}
+theorem code_mag_lower(h, r: Nat): h <= h + r = by omega;
+theorem code_mag_upper(h, r, t: Nat, p: r < h, e: t == h + h): h + r < t = by omega;
+theorem code_ok_at(F: Format, L: P3109Layout(F), n, q, r: Nat, bound: n <= L.N, small: r < fhalf(F)):
+    mul(pred(q), fhalf(F)) + biased_mag(fhalf(F), q, r) == n -> Truth(canonical(F, biased_mag(fhalf(F), q, r), pred(q))) {
+    match q {
+        Zero => |e: mul(0, fhalf(F)) + r == n| canonical_low(F, r, le_of_lt(r, fhalf(F), small)),
+        Succ(b) => code_normal_ok(F, L, fhalf(F) + r, b, n, bound, code_mag_lower(fhalf(F), r),
+            code_mag_upper(fhalf(F), r, ftop(F), small, top_double(F))),
+    }
+}
+theorem code_ok(F: Format, L: P3109Layout(F), n: Nat, le: n <= L.N): Truth(canonical(F, code_mag(F, n), code_bexp(F, n))) =
+    code_ok_at(F, L, n, code_q(F, n), code_r(F, n), le,
+        lt_cast(mod(n, fhalf(F)), code_r(F, n), fhalf(F), fhalf(F), sym(code_r(F, n), mod(n, fhalf(F)), code_qr(F, n).right),
+            Refl(), mod_lt(n, fhalf(F), fhalf_pos(F))), code_of_decode(F, n));
+
+fn code_pos_pick(F: Format, L: P3109Layout(F), n: Nat, dec: Or::<n <= L.N, n <= L.N -> Empty>) -> Float(F) {
+    match dec {
+        Inl(h) => FFin(MkFinite(False, code_mag(F, n), code_bexp(F, n), code_ok(F, L, n, h))),
+        Inr(_) => NaN(L.hn),
+    }
+}
+fn code_pos(F: Format, L: P3109Layout(F), n: Nat) -> Float(F) { code_pos_pick(F, L, n, le_decb(n, L.N)) }
+fn code_half_dec(F: Format, L: P3109Layout(F), n: Nat) -> Float(F) {
+    match leb(n, L.N) {
+        True => code_pos(F, L, n),
+        False => match ftruth_dec(has_inf(F.specials)) {
+            Inl(h) => match same(n, Succ(L.N)) { True => Inf(False, h), False => NaN(L.hn) },
+            Inr(_) => NaN(L.hn),
+        },
+    }
+}
+fn code_neg_dec(F: Format, L: P3109Layout(F), n: Nat) -> Float(F) {
+    match n { Zero => NaN(L.hn), Succ(k) => float_neg(F, code_half_dec(F, L, Succ(k))) }
+}
+fn p3109_decode(F: Format, L: P3109Layout(F), n: Nat) -> Float(F) {
+    match L.s {
+        Signed => match leb(code_sign_bit(F, L), n) {
+            True => code_neg_dec(F, L, sub(n, code_sign_bit(F, L))),
+            False => code_half_dec(F, L, n),
+        },
+        Unsigned => code_half_dec(F, L, n),
+    }
+}
+fn p3109_encode(F: Format, L: P3109Layout(F), r: Float(F)) -> Nat {
+    let b = code_sign_bit(F, L);
+    match r {
+        FFin(f) => match f.neg {
+            False => finite_code(F, f),
+            True => match f.mag { Zero => 0, Succ(_) => b + finite_code(F, f) },
+        },
+        Inf(n, _) => select(n, b + Succ(L.N), Succ(L.N)),
+        NaN(_) => match L.s { Signed => b, Unsigned => Succ(L.N) + of_bit(has_inf(F.specials)) },
+    }
+}
+fn float_unsigned(F: Format, r: Float(F)) -> Sort {
+    match r { FFin(f) => Or::<f.neg == False, f.mag == 0>, Inf(n, _) => n == False, NaN(_) => Unit }
+}
+fn p3109_datum(F: Format, L: P3109Layout(F), r: Float(F)) -> Sort {
+    match L.s { Signed => Unit, Unsigned => float_unsigned(F, r) }
+}
+fn SameDatum(F: Format, a, b: Float(F)) -> Sort {
+    match a {
+        FFin(f) => match b { FFin(g) => fSame(F, f, g), Inf(_, _) => Empty, NaN(_) => Empty },
+        Inf(n, _) => match b { FFin(_) => Empty, Inf(m, _) => n == m, NaN(_) => Empty },
+        NaN(_) => match b { FFin(_) => Empty, Inf(_, _) => Empty, NaN(_) => Unit },
+    }
+}
+theorem datum_refl(F: Format, a: Float(F)): SameDatum(F, a, a) {
+    match a { FFin(f) => same_refl(fval(F, f)), Inf(_, _) => Refl(), NaN(_) => Triv }
+}
+theorem encode_neg_zero(F: Format, L: P3109Layout(F)): p3109_encode(F, L, FFin(fzero(F, True))) == 0 = Refl();
+
+// Enough codes remain after reserving the special values. For a signed
+// format count K-1 payload bits and at most one reserved code. For an
+// unsigned format count K payload bits and at most two reserved codes.
+theorem code_room_arith(h, n, r, w, b: Nat, hn: h <= n, rn: r < n, dbl: w == n + n, bp: Succ(b) == w):
+    h + r <= b = by omega;
+theorem code_room_cancel(h, r, b, t: Nat, p: h + r <= b, e: t + r == b): h <= t = by omega;
+theorem code_reserved_le(h, r, b: Nat, p: h + r <= b): r <= b = by omega;
+theorem code_room(A, P, r: Nat, pa: P <= A, ra: r <= pred(A), ap: 1 <= A):
+    pow(2, pred(P)) <= sub(pred(pow(2, A)), r) {
+    let n = pow(2, pred(A));
+    let w = pow(2, A);
+    let h = pow(2, pred(P));
+    let dbl = trans(w, mul(n, 2), n + n, p3109_double(A, ap), mul_two(n));
+    let rn = le_trans(Succ(r), Succ(pred(A)), n, nat_lift_le(r, pred(A), ra), lt_two_pow(pred(A)));
+    let hn = pow_le_pow_r(2, pred(P), pred(A), self_succ(1), pred_mono(P, A, pa));
+    let p = code_room_arith(h, n, r, w, pred(w), hn, rn, dbl, power_den(A));
+    code_room_cancel(h, r, pred(w), sub(pred(w), r), p, sub_add_cancel(r, pred(w), code_reserved_le(h, r, pred(w), p)))
+}
+theorem signed_reserved(d: Domain): reserved(d, Signed) <= 1 {
+    match d { FiniteDomain => nonneg(1), ExtendedDomain => le_refl(1) }
+}
+theorem unsigned_reserved(d: Domain): reserved(d, Unsigned) <= 2 {
+    match d { FiniteDomain => self_succ(1), ExtendedDomain => le_refl(2) }
+}
+theorem p3109_valid(K, P: Nat, s: Signedness, d: Domain):
+    P3109Params(K, P, s) -> pow(2, pred(P)) <= p3109_top_code(K, s, d) {
+    match s {
+        Signed => |v: P3109Params(K, P, Signed)|
+            code_room(pred(K), P, reserved(d, Signed), pred_mono(Succ(P), K, v.right.right),
+                le_trans(reserved(d, Signed), 1, pred(pred(K)), signed_reserved(d), pred_mono(2, pred(K), pred_mono(3, K, v.left))),
+                le_trans(1, 2, pred(K), self_succ(1), pred_mono(3, K, v.left))),
+        Unsigned => |v: P3109Params(K, P, Unsigned)|
+            code_room(K, P, reserved(d, Unsigned), v.right.right,
+                le_trans(reserved(d, Unsigned), 2, pred(K), unsigned_reserved(d), pred_mono(3, K, v.left)),
+                le_trans(1, P, K, v.right.left, v.right.right)),
+    }
+}
+fn p3109_layout_of(K, P: Nat, s: Signedness, d: Domain, v: P3109Params(K, P, s)) -> P3109Layout(p3109(K, P, s, d)) {
+    p3109_layout(K, P, s, d, p3109_valid(K, P, s, d, v), le_trans(1, 3, K, le_succ_r(1, 2, self_succ(1)), v.left))
+}
+
+
+// Every nonnegative finite code round trips. Both signed zero patterns
+// use the positive zero encoding, with the other pattern reserved for NaN.
+theorem code_pos_rt_pick(F: Format, L: P3109Layout(F), n: Nat, ok: n <= L.N, dec: Or::<n <= L.N, n <= L.N -> Empty>):
+    p3109_encode(F, L, code_pos_pick(F, L, n, dec)) == n {
+    match dec { Inl(_) => code_of_decode(F, n), Inr(no) => false_elim(no(ok)) }
+}
+theorem code_pos_rt(F: Format, L: P3109Layout(F), n: Nat, ok: n <= L.N):
+    p3109_encode(F, L, code_pos(F, L, n)) == n = code_pos_rt_pick(F, L, n, ok, le_decb(n, L.N));
+theorem code_enc_pos(F: Format, L: P3109Layout(F), m, b: Nat, h: Truth(canonical(F, m, b))):
+    p3109_encode(F, L, FFin(MkFinite(False, m, b, h))) == mul(b, fhalf(F)) + m = Refl();
+theorem code_enc_neg(F: Format, L: P3109Layout(F), k, b: Nat, h: Truth(canonical(F, Succ(k), b))):
+    p3109_encode(F, L, FFin(MkFinite(True, Succ(k), b, h))) == code_sign_bit(F, L) + (mul(b, fhalf(F)) + Succ(k)) = Refl();
