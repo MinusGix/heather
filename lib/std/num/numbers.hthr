@@ -1,5 +1,5 @@
 // The K1 project loader exposes the transitive import closure.
 // IntDivMod disambiguates the two legacy DivMod types.
-export import nat;
-export import int;
-export import rat;
+export import self::nat;
+export import self::int;
+export import self::rat;

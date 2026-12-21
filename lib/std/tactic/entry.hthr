@@ -1,8 +1,8 @@
-import proof_context;
-import tactic_same;
-import quotation;
-import bool_taut;
-import cdcl_bool;
+import self::proof_context;
+import self::tactic_same;
+import self::quotation;
+import self::bool_taut;
+import self::cdcl_bool;
 
 fn units() -> Bool {
     let cs: List<List<Nat>> := [[0], [1]];

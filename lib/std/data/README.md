@@ -1,5 +1,10 @@
 # Data structures in K1
 
+Check the data entry with `heather check --root lib --deny-axioms lib/std/data/entry.hthr`.
+The 20 data files contribute 1,524 declarations, including 952 theorems.
+`std::data::list_core` defines the shared list type. Data operations use
+core's `Bool`, `Option` and `Pair` and numeric comparisons from `std::num::nat`.
+
 > The port coverage below records the pre-cutover audit. See
 > `legacy-final-2026-12:crates/k1-corpus/tests/full_data.rs` for the
 > original mappings. Current tests check the promoted sources directly.
@@ -158,17 +163,15 @@ theorems of the same names. The archived coverage test rejected any unmapped hea
 
 ## Verification and release measurements
 
-The ordinary test scans source, exported declarations and replayed globals,
-checks closed observations in the replayed environment and verifies cached
-projects with both kernels. Temporary directories hold all serialized data.
-Each of the 18 theorem-bearing modules receives an opaque proof edit. The test requires a
-changed proof digest, unchanged interface and exactly the owner in the
-checked set.
+The corpus test checks closed observations in the replayed environment.
+The shared project test edits proofs in all theorem-bearing modules and
+checks that the edited modules alone are rebuilt.
 
 Run from the repository root with the workspace Rust toolchain active.
 
 ```sh
 cargo test -p heather-k1-corpus --test full_data -- --test-threads=4
+cargo test -p heather-k1-modules --test project std_facade_opaque_edits
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo test --release -p heather-k1-corpus --test full_data full_data_bench -- --ignored --exact --nocapture
 ```
@@ -176,7 +179,7 @@ cargo test --release -p heather-k1-corpus --test full_data full_data_bench -- --
 The ordinary suite checks 33 closed evaluations. The two new observations
 exercise triangular wraparound and a fresh physical insert into an empty
 group. The latter checks the return code, control tag and stored value.
-The wire image is 942,630 bytes. Replay uses the default fuel limit.
+The pre-unification wire image was 942,630 bytes. Replay uses the default fuel limit.
 `flat_maps` eliminates the lookup decision once so that the index and
 binding proofs reuse the same witness.
 

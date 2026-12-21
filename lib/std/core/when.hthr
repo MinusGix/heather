@@ -1,4 +1,4 @@
-import common;
+import self::common;
 inductive When<T, P> { Present(value: T, holds: P), Absent(fails: Not(P)) }
 fn When_val<T, P>(w: When<T, P>, holds: Squash(P)) → T {
     match w { Present(value, _) => value, Absent(fails) => false_elim(UnsquashEmpty(squash_map(holds, fails))) }

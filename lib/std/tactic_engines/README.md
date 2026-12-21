@@ -1,5 +1,13 @@
 # Tactic engines in K1
 
+Check the engine entry and its imports with
+`heather check --root lib --deny-axioms lib/std/tactic_engines/entry.hthr`.
+The ten engine files contribute 1,281 declarations, including 516 theorems.
+They share the tactic support module, the core types, data lists and numeric
+integers. The engine-specific integer operations use structural addition and
+multiplication for certificate evaluation. Their names are `engine_iadd` and
+`engine_imul`.
+
 > The port coverage below records the pre-cutover audit. See
 > `legacy-final-2026-12:crates/k1-corpus/tests/full_tactic_engines.rs` for the
 > original mappings. Current tests check the promoted sources directly.

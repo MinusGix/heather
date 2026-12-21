@@ -1,4 +1,4 @@
-import lrat;
+import self::lrat;
 
 // Buckets contain clause ids. Only the bucket of the newly falsified
 // literal is detached on assignment, then each live row is reattached.
@@ -23,7 +23,7 @@ fn empty_watch() -> CDWatch {
     MkCDWatch(vacant<CDRow>, vacant<List<Nat>>, Nil, 0, 0)
 }
 fn bucket(w: CDWatch, l: Nat) -> List<Nat> { unwrap(w.buckets(l), Nil) }
-fn attach(w: CDWatch, l, id: Nat) -> CDWatch {
+fn tactic_attach(w: CDWatch, l, id: Nat) -> CDWatch {
     let bs := put(w.buckets, l, Cons(id, bucket(w, l)));
     MkCDWatch(w.rows, bs, w.pending, w.visits, w.moves)
 }
@@ -41,7 +41,7 @@ fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) -> CDWatch {
         Nil => queue(write_row(w, id, MkCDRow(Nil, 0, 0), w.moves), id, None),
         Cons(x, t) => match t {
             Nil => queue(write_row(w, id, MkCDRow(c, x, x), w.moves), id, Some(x)),
-            Cons(y, rest) => write_row(attach(attach(w, x, id), y, id), id, MkCDRow(c, x, y), w.moves),
+            Cons(y, rest) => write_row(tactic_attach(tactic_attach(w, x, id), y, id), id, MkCDRow(c, x, y), w.moves),
         },
     }
 }
@@ -54,10 +54,10 @@ fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) -> CDWatch {
         Some(r) => {
             let other := choose(same(r.left, dead), r.right, r.left);
             match unwrap(lit_under(other, a), False) {
-                True => attach(w, dead, id),
+                True => tactic_attach(w, dead, id),
                 False => match replacement(r, other, a) {
-                    None => queue(attach(w, dead, id), id, Some(other)),
-                    Some(l) => write_row(attach(w, l, id), id, MkCDRow(r.lits, other, l), Succ(w.moves)),
+                    None => queue(tactic_attach(w, dead, id), id, Some(other)),
+                    Some(l) => write_row(tactic_attach(w, l, id), id, MkCDRow(r.lits, other, l), Succ(w.moves)),
                 },
             }
         },

@@ -1,4 +1,4 @@
-import list;
+import self::list;
 
 // Extensional bits. Updates override one coordinate, including beyond the previous maximum.
 fn override<A>(f: Nat -> A, i: Nat, v: A, j: Nat) -> A { choose(same(j, i), v, f(j)) }
@@ -16,11 +16,11 @@ fn bit_clear(s: BitSet) -> BitSet { bit_empty() }
 fn bit_has(s: BitSet, x: Nat) -> Bool { s.bits(x) }
 fn bit_Has(s: BitSet, x: Nat) -> Sort { bit_has(s, x) == True }
 fn bit_Mem(x: Nat, s: BitSet) -> Sort { bit_Has(s, x) }
-fn decide_true(b: Bool) -> Or<b == True, (b == True) -> Empty> {
+fn data_decide_true(b: Bool) -> Or<b == True, (b == True) -> Empty> {
     match b { True => Inl<True == True, (True == True) -> Empty>(Refl()),
         False => Inr<False == True, (False == True) -> Empty>(impossible<Empty>) }
 }
-fn bit_has_dec(s: BitSet, x: Nat) -> Or<bit_Has(s, x), bit_Has(s, x) -> Empty> { decide_true(s.bits(x)) }
+fn bit_has_dec(s: BitSet, x: Nat) -> Or<bit_Has(s, x), bit_Has(s, x) -> Empty> { data_decide_true(s.bits(x)) }
 fn bit_insert(s: BitSet, x: Nat) -> BitSet { MkBitSet(override(s.bits, x, True)) }
 fn bit_adjoin(x: Nat, s: BitSet) -> BitSet { bit_insert(s, x) }
 fn bit_remove(s: BitSet, x: Nat) -> BitSet { MkBitSet(override(s.bits, x, False)) }
@@ -70,7 +70,7 @@ theorem bottom(): 0 <= 0 { by omega }
 theorem count_lt_le_bound(s: BitSet, n: Nat): count_lt(s, n) <= n {
     match n { Zero => bottom(), Succ(k) with (ih) => tally_bound(s.bits(k), count_lt(s, k), k, ih) }
 }
-theorem smaller(i, k: Nat, h: i < k): i < Succ(k) { by omega }
+theorem data_smaller(i, k: Nat, h: i < k): i < Succ(k) { by omega }
 theorem last_index(k: Nat): k < Succ(k) { by omega }
 theorem count_lt_congr(s, t: BitSet, n: Nat):
     ((i: Nat) -> i < n -> s.bits(i) == t.bits(i)) -> count_lt(s, n) == count_lt(t, n) {
@@ -78,7 +78,7 @@ theorem count_lt_congr(s, t: BitSet, n: Nat):
         Zero => |h: (i: Nat) -> i < 0 -> s.bits(i) == t.bits(i)| Refl(),
         Succ(k) with (ih) => |h: (i: Nat) -> i < Succ(k) -> s.bits(i) == t.bits(i)|
             binary(tally, s.bits(k), t.bits(k), count_lt(s, k), count_lt(t, k), h(k, last_index(k)),
-                ih(|i: Nat, p: i < k| h(i, smaller(i, k, p)))),
+                ih(|i: Nat, p: i < k| h(i, data_smaller(i, k, p)))),
     }
 }
 
@@ -253,7 +253,7 @@ theorem word_at_minus_bit(a, b: List<BitWord(64)>, j, k: Nat, h: k < 64):
 fn block_start(q: Nat) -> Nat { match q { Zero => 0, Succ(k) with (ih) => ih + 64 } }
 struct Position(x: Nat) { block: Nat, offset: Nat, remaining: Nat, total: offset + remaining == 63, fits: offset < 64, rebuild: block_start(block) + offset == x }
 fn nat_dec(a, b: Nat) -> Or<a == b, (a == b) -> Empty> {
-    match decide_true(same(a, b)) {
+    match data_decide_true(same(a, b)) {
         Inl(h) => Inl(same_sound(a, b, h)),
         Inr(h) => Inr(|p: a == b| h(J(|v: Nat, e: a == v| same(a, v) == True, same_self(a), p))),
     }
@@ -361,7 +361,7 @@ theorem count_lt_mono(s, t: BitSet, n: Nat):
     match n {
         Zero => |p: (i: Nat) -> i < 0 -> bit_Has(s, i) -> bit_Has(t, i)| bottom(),
         Succ(k) with (ih) => |p: (i: Nat) -> i < Succ(k) -> bit_Has(s, i) -> bit_Has(t, i)|
-            tally_mono(s.bits(k), t.bits(k), count_lt(s, k), count_lt(t, k), ih(|i: Nat, h: i < k| p(i, smaller(i, k, h))),
+            tally_mono(s.bits(k), t.bits(k), count_lt(s, k), count_lt(t, k), ih(|i: Nat, h: i < k| p(i, data_smaller(i, k, h))),
                 p(k, last_index(k))),
     }
 }

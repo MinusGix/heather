@@ -1,5 +1,5 @@
-import fintype;
-import list_words;
+import self::fintype;
+import self::list_words;
 
 fn append<A>(xs, ys: List<A>) -> List<A> {
     match xs { Nil => ys, Cons(x, t) with (ih) => Cons(x, ih) }
@@ -146,14 +146,14 @@ theorem list_find_none<A>(xs: List<A>, p: A -> Bool, e: find(xs, p) == None<A>):
 fn collide<A>(x: A, hit: Option<A>, rest: Option<Pair<A, A>>) -> Option<Pair<A, A>> {
     match hit { None => rest, Some(y) => Some(MkPair(x, y)) }
 }
-fn image_eq<A, B>(d: DecEq<B>, f: A -> B, x, y: A) -> Bool { d.eq_bit(f(x), f(y)) }
-fn collision<A, B>(xs: List<A>, d: DecEq<B>, f: A -> B) -> Option<Pair<A, A>> {
+fn image_eq<A, B>(d: DataDecEq<B>, f: A -> B, x, y: A) -> Bool { d.eq_bit(f(x), f(y)) }
+fn collision<A, B>(xs: List<A>, d: DataDecEq<B>, f: A -> B) -> Option<Pair<A, A>> {
     match xs { Nil => None, Cons(x, t) with (ih) => collide(x, find(t, image_eq(d, f, x)), ih) }
 }
 fn Collision<A, B>(f: A -> B, q: Pair<A, A>) -> Sort {
     Pair<(q.fst == q.snd) -> Empty, f(q.fst) == f(q.snd)>
 }
-theorem collision_step<A, B>(x: A, t: List<A>, d: DecEq<B>, f: A -> B, q: Pair<A, A>,
+theorem collision_step<A, B>(x: A, t: List<A>, d: DataDecEq<B>, f: A -> B, q: Pair<A, A>,
     fresh_x: Mem(x, t) -> Empty, rest: collision(t, d, f) == Some(q) -> Collision(f, q), o: Option<A>):
     find(t, image_eq(d, f, x)) == o -> collide(x, o, collision(t, d, f)) == Some(q) -> Collision(f, q) {
     match o {
@@ -166,7 +166,7 @@ theorem collision_step<A, B>(x: A, t: List<A>, d: DecEq<B>, f: A -> B, q: Pair<A
                 lookup_some_injective(MkPair(x, y), q, h)),
     }
 }
-theorem collision_sound<A, B>(xs: List<A>, d: DecEq<B>, f: A -> B, q: Pair<A, A>):
+theorem collision_sound<A, B>(xs: List<A>, d: DataDecEq<B>, f: A -> B, q: Pair<A, A>):
     NoDup(xs) -> collision(xs, d, f) == Some(q) -> Collision(f, q) {
     match xs {
         Nil => |u: Unit, e: None<Pair<A, A>> == Some(q)| false_elim(lookup_none_ne_some(q, e)),
@@ -274,10 +274,10 @@ theorem not_dup_of_nodup<A>(xs: List<A>): NoDup(xs) -> Dup(xs) -> Empty {
         },
     }
 }
-fn mem_dec<A>(d: DecEq<A>, a: A, xs: List<A>) -> Or<Mem(a, xs), Mem(a, xs) -> Empty> {
+fn mem_dec<A>(d: DataDecEq<A>, a: A, xs: List<A>) -> Or<Mem(a, xs), Mem(a, xs) -> Empty> {
     match xs {
         Nil => Inr(|m: Empty| m),
-        Cons(x, t) with (ih) => match decide_bit(d.eq_bit(a, x), d.yes(a, x), d.no(a, x)) {
+        Cons(x, t) with (ih) => match data_decide_bit(d.eq_bit(a, x), d.yes(a, x), d.no(a, x)) {
             Inl(e) => Inl(Inl<a == x, Mem(a, t)>(e)),
             Inr(ne) => match ih {
                 Inl(m) => Inl(mem_cons(a, x, t, m)),
@@ -286,7 +286,7 @@ fn mem_dec<A>(d: DecEq<A>, a: A, xs: List<A>) -> Or<Mem(a, xs), Mem(a, xs) -> Em
         },
     }
 }
-fn nodup_dec<A>(d: DecEq<A>, xs: List<A>) -> Or<NoDup(xs), Dup(xs)> {
+fn nodup_dec<A>(d: DataDecEq<A>, xs: List<A>) -> Or<NoDup(xs), Dup(xs)> {
     match xs {
         Nil => Inl(Triv),
         Cons(x, t) with (ih) => match mem_dec(d, x, t) {
@@ -538,7 +538,7 @@ theorem at_update_other<A>(xs: List<A>, i: Nat, f: A -> A, k: Nat, u: k < len(up
     at_of_nth_eq(update(xs, i, f), xs, k, k, u, h, nth_update_other(xs, i, f, k, ne))
 }
 
-struct Iff<P, Q> { mp: P -> Q, mpr: Q -> P }
+fn DataIff<P, Q> -> Sort { Iff<P, Q> }
 theorem mem_append<A>(xs, ys: List<A>, a: A): Mem(a, append(xs, ys)) -> Or<Mem(a, xs), Mem(a, ys)> {
     match xs {
         Nil => |m: Mem(a, ys)| Inr(m),
@@ -979,7 +979,7 @@ theorem count_append<A>(xs, ys: List<A>, p: A -> Bool): count(append(xs, ys), p)
 // failure proof on a miss. Universal search looks for a counterexample.
 fn list_find<A>(xs: List<A>, p: A -> Bool) -> Option<A> { find(xs, p) }
 fn list_any_bit<A>(xs: List<A>, p: A -> Bool) -> Bool { present(list_find(xs, p)) }
-fn list_all_bit<A>(xs: List<A>, p: A -> Bool) -> Bool { neg(list_any_bit(xs, complement(p))) }
+fn list_all_bit<A>(xs: List<A>, p: A -> Bool) -> Bool { neg(list_any_bit(xs, data_complement(p))) }
 fn Evidence<A>(xs: List<A>, p: A -> Bool, b: Bool) -> Sort { Exists<A>(|a: A| Pair<Mem(a, xs), p(a) == b>) }
 fn Everywhere<A>(xs: List<A>, p: A -> Bool, b: Bool) -> Sort { Pi(|a: A| Mem(a, xs) -> p(a) == b) }
 theorem some_search<A>(xs: List<A>, p: A -> Bool, o: Option<A>, e: find(xs, p) == o, h: present(o) == True):
@@ -996,36 +996,36 @@ theorem any_bit_refute<A>(xs: List<A>, p: A -> Bool, h: list_any_bit(xs, p) == F
     list_find_none(xs, p, absent(find(xs, p), h))
 }
 theorem all_bit_sound<A>(xs: List<A>, p: A -> Bool, h: list_all_bit(xs, p) == True): Everywhere(xs, p, True) {
-    |a: A, m: Mem(a, xs)| flip_no(p(a), any_bit_refute(xs, complement(p), flip_yes(list_any_bit(xs, complement(p)), h), a, m))
+    |a: A, m: Mem(a, xs)| data_flip_no(p(a), any_bit_refute(xs, data_complement(p), data_flip_yes(list_any_bit(xs, data_complement(p)), h), a, m))
 }
 theorem all_bit_refute<A>(xs: List<A>, p: A -> Bool, h: list_all_bit(xs, p) == False): Evidence(xs, p, False) {
-    let w = any_bit_sound(xs, complement(p), flip_no(list_any_bit(xs, complement(p)), h));
-    MkExists(w.witness, MkPair(w.proof.fst, flip_yes(p(w.witness), w.proof.snd)))
+    let w = any_bit_sound(xs, data_complement(p), data_flip_no(list_any_bit(xs, data_complement(p)), h));
+    MkExists(w.witness, MkPair(w.proof.fst, data_flip_yes(p(w.witness), w.proof.snd)))
 }
-struct Reflects<P>(b: Bool) { yes: b == True -> P, no: b == False -> P -> Empty }
+struct DataReflects<P>(b: Bool) { yes: b == True -> P, no: b == False -> P -> Empty }
 theorem force_true(b: Bool): ((b == False) -> Empty) -> b == True {
     match b { True => |h: (True == False) -> Empty| Refl(), False => |h: (False == False) -> Empty| false_elim(h(Refl())) }
 }
-theorem reflected_true<P>(b: Bool, r: Reflects<P>(b)): Iff<b == True, P> {
+theorem data_reflected_true<P>(b: Bool, r: DataReflects<P>(b)): Iff<b == True, P> {
     MkIff(r.yes, |p: P| force_true(b, |e: b == False| r.no(e, p)))
 }
-theorem reflected_false<P>(b: Bool, r: Reflects<P>(b)): Iff<b == False, P -> Empty> {
+theorem data_reflected_false<P>(b: Bool, r: DataReflects<P>(b)): Iff<b == False, P -> Empty> {
     MkIff(r.no, |q: P -> Empty| force_false(b, |e: b == True| q(r.yes(e))))
 }
-theorem all_bit_true_by<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| Reflects<q(a)>(p(a))),
+theorem all_bit_true_by<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| DataReflects<q(a)>(p(a))),
     h: list_all_bit(xs, p) == True, a: A, m: Mem(a, xs)): q(a) { r(a).yes(all_bit_sound(xs, p, h, a, m)) }
-theorem any_bit_false_by<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| Reflects<q(a)>(p(a))),
+theorem any_bit_false_by<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| DataReflects<q(a)>(p(a))),
     h: list_any_bit(xs, p) == False, a: A, m: Mem(a, xs)): q(a) -> Empty { r(a).no(any_bit_refute(xs, p, h, a, m)) }
-theorem all_bit_reflects<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| Reflects<q(a)>(p(a)))):
-    Reflects<Pi(|a: A| Mem(a, xs) -> q(a))>(list_all_bit(xs, p)) {
-    MkReflects(all_bit_true_by(xs, q, p, r), |h: list_all_bit(xs, p) == False, u: Pi(|a: A| Mem(a, xs) -> q(a))| {
+theorem all_bit_reflects<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| DataReflects<q(a)>(p(a)))):
+    DataReflects<Pi(|a: A| Mem(a, xs) -> q(a))>(list_all_bit(xs, p)) {
+    MkDataReflects(all_bit_true_by(xs, q, p, r), |h: list_all_bit(xs, p) == False, u: Pi(|a: A| Mem(a, xs) -> q(a))| {
         let w = all_bit_refute(xs, p, h);
         r(w.witness).no(w.proof.snd, u(w.witness, w.proof.fst))
     })
 }
-theorem any_bit_reflects<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| Reflects<q(a)>(p(a)))):
-    Reflects<Exists<A>(|a: A| Pair<Mem(a, xs), q(a)>)>(list_any_bit(xs, p)) {
-    MkReflects(|h: list_any_bit(xs, p) == True| {
+theorem any_bit_reflects<A>(xs: List<A>, q: A -> Sort, p: A -> Bool, r: Pi(|a: A| DataReflects<q(a)>(p(a)))):
+    DataReflects<Exists<A>(|a: A| Pair<Mem(a, xs), q(a)>)>(list_any_bit(xs, p)) {
+    MkDataReflects(|h: list_any_bit(xs, p) == True| {
         let w = any_bit_sound(xs, p, h);
         MkExists(w.witness, MkPair(w.proof.fst, r(w.witness).yes(w.proof.snd)))
     }, |h: list_any_bit(xs, p) == False, w: Exists<A>(|a: A| Pair<Mem(a, xs), q(a)>)|
@@ -1064,50 +1064,50 @@ theorem all_bit_true_split<A>(xs: List<A>, p: A -> Bool, h: list_all_bit(xs, p) 
 theorem all_bit_false_split<A>(xs: List<A>, p: A -> Bool, h: list_all_bit(xs, p) == False): Evidence(xs, p, False) {
     all_bit_false_iff(xs, p).mp(h)
 }
-fn list_member<A>(xs: List<A>, a: A, d: DecEq<A>) -> Bool { list_any_bit(xs, d.eq_bit(a)) }
-theorem member_reflects<A>(xs: List<A>, a: A, d: DecEq<A>): Reflects<Mem(a, xs)>(list_member(xs, a, d)) {
-    MkReflects(|e: list_member(xs, a, d) == True| {
+fn list_member<A>(xs: List<A>, a: A, d: DataDecEq<A>) -> Bool { list_any_bit(xs, d.eq_bit(a)) }
+theorem member_reflects<A>(xs: List<A>, a: A, d: DataDecEq<A>): DataReflects<Mem(a, xs)>(list_member(xs, a, d)) {
+    MkDataReflects(|e: list_member(xs, a, d) == True| {
         let w = any_bit_sound(xs, d.eq_bit(a), e);
         mem_move(w.witness, a, xs, sym(a, w.witness, d.yes(a, w.witness, w.proof.snd)), w.proof.fst)
     }, |e: list_member(xs, a, d) == False, m: Mem(a, xs)| d.no(a, a, any_bit_refute(xs, d.eq_bit(a), e, a, m), Refl()))
 }
-theorem member_true_iff<A>(xs: List<A>, a: A, d: DecEq<A>): Iff<list_member(xs, a, d) == True, Mem(a, xs)> {
-    reflected_true(list_member(xs, a, d), member_reflects(xs, a, d))
+theorem member_true_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): Iff<list_member(xs, a, d) == True, Mem(a, xs)> {
+    data_reflected_true(list_member(xs, a, d), member_reflects(xs, a, d))
 }
-theorem member_false_iff<A>(xs: List<A>, a: A, d: DecEq<A>): Iff<list_member(xs, a, d) == False, Mem(a, xs) -> Empty> {
-    reflected_false(list_member(xs, a, d), member_reflects(xs, a, d))
+theorem member_false_iff<A>(xs: List<A>, a: A, d: DataDecEq<A>): Iff<list_member(xs, a, d) == False, Mem(a, xs) -> Empty> {
+    data_reflected_false(list_member(xs, a, d), member_reflects(xs, a, d))
 }
-fn list_eq_bit<A>(d: DecEq<A>, xs, ys: List<A>) -> Bool {
+fn list_eq_bit<A>(d: DataDecEq<A>, xs, ys: List<A>) -> Bool {
     match xs generalizing (ys) {
         Nil => is_nil(ys),
         Cons(x, t) with (ih) => match ys { Nil => False, Cons(y, u) => both(d.eq_bit(x, y), ih(u)) },
     }
 }
-theorem reflect_cons<A>(x, y: A, t, u: List<A>, a, b: Bool, r: Reflects<x == y>(a), s: Reflects<t == u>(b)):
-    Reflects<Cons(x, t) == Cons(y, u)>(both(a, b)) {
+theorem reflect_cons<A>(x, y: A, t, u: List<A>, a, b: Bool, r: DataReflects<x == y>(a), s: DataReflects<t == u>(b)):
+    DataReflects<Cons(x, t) == Cons(y, u)>(both(a, b)) {
     match a generalizing (r) {
-        True => MkReflects(|p: b == True| cong_cons(x, y, t, u, r.yes(Refl()), s.yes(p)),
+        True => MkDataReflects(|p: b == True| cong_cons(x, y, t, u, r.yes(Refl()), s.yes(p)),
             |q: b == False, e: Cons(x, t) == Cons(y, u)| s.no(q, cons_inj(x, y, t, u, e).snd)),
-        False => MkReflects(impossible<Cons(x, t) == Cons(y, u)>,
+        False => MkDataReflects(impossible<Cons(x, t) == Cons(y, u)>,
             |q: False == False, e: Cons(x, t) == Cons(y, u)| r.no(Refl(), cons_inj(x, y, t, u, e).fst)),
     }
 }
-theorem list_eq_bit_reflects<A>(d: DecEq<A>, xs, ys: List<A>): Reflects<xs == ys>(list_eq_bit(d, xs, ys)) {
+theorem list_eq_bit_reflects<A>(d: DataDecEq<A>, xs, ys: List<A>): DataReflects<xs == ys>(list_eq_bit(d, xs, ys)) {
     match xs generalizing (ys) {
         Nil => match ys {
-            Nil => MkReflects(|e: True == True| Refl(), |e: True == False, h: Nil<A> == Nil<A>| impossible(sym(True, False, e))),
-            Cons(y, u) => MkReflects(impossible<Nil<A> == Cons(y, u)>, |e: False == False| nil_ne_cons(y, u)),
+            Nil => MkDataReflects(|e: True == True| Refl(), |e: True == False, h: Nil<A> == Nil<A>| impossible(sym(True, False, e))),
+            Cons(y, u) => MkDataReflects(impossible<Nil<A> == Cons(y, u)>, |e: False == False| nil_ne_cons(y, u)),
         },
         Cons(x, t) with (ih) => match ys {
-            Nil => MkReflects(impossible<Cons(x, t) == Nil<A>>, |e: False == False| cons_ne_nil(x, t)),
+            Nil => MkDataReflects(impossible<Cons(x, t) == Nil<A>>, |e: False == False| cons_ne_nil(x, t)),
             Cons(y, u) => reflect_cons(x, y, t, u, d.eq_bit(x, y), list_eq_bit(d, t, u),
-                MkReflects(d.yes(x, y), d.no(x, y)), ih(u)),
+                MkDataReflects(d.yes(x, y), d.no(x, y)), ih(u)),
         },
     }
 }
-fn list_eq_dec<A>(d: DecEq<A>, xs, ys: List<A>) -> Or<xs == ys, (xs == ys) -> Empty> {
+fn list_eq_dec<A>(d: DataDecEq<A>, xs, ys: List<A>) -> Or<xs == ys, (xs == ys) -> Empty> {
     let r = list_eq_bit_reflects(d, xs, ys);
-    decide_bit(list_eq_bit(d, xs, ys), r.yes, r.no)
+    data_decide_bit(list_eq_bit(d, xs, ys), r.yes, r.no)
 }
 
 // Public list operations share the representations used by the lower-level

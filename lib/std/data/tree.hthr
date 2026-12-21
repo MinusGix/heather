@@ -1,4 +1,4 @@
-import support;
+import self::support;
 
 inductive Tree<A> { Leaf(value: A), Node(left: Tree<A>, right: Tree<A>) }
 

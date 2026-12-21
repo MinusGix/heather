@@ -1,4 +1,4 @@
-import logic;
+import self::logic;
 inductive Result<A, E> { Ok(value: A), Err(error: E) }
 
 fn Result_map<A, B, E>(r: Result<A, E>, f: A → B) → Result<B, E> {

@@ -1,4 +1,4 @@
-import world;
+import self::world;
 
 theorem chain<A>({a, b, c: A}, p: a == b, q: b == c): a == c { by rw(p, q) }
 theorem flip<A>({a, b: A}, p: a == b): b == a { by rw(p) }
@@ -189,15 +189,15 @@ theorem Loop_unique<S: Sort, R: Sort>(l: Loop<S, R>, g: S → R,
     fixpoint_unique(l.measure, Loop_fix(l), Loop_fix_ext(l), g, Loop_run(l), same, Loop_run_unfold(l), s)
 }
 
-inductive Step<S> { Next(s: S), Stop(s: S) }
-fn Step_turn_on<S>(go: Bool, next: (go == True) → S, s: S, b: Bool) → go == b → Step<S> {
-    match b { False => λ e => Stop(s), True => λ e => Next(next(e)) }
+inductive LoopStep<S> { LoopNext(s: S), LoopStop(s: S) }
+fn Step_turn_on<S>(go: Bool, next: (go == True) → S, s: S, b: Bool) → go == b → LoopStep<S> {
+    match b { False => λ e => LoopStop(s), True => λ e => LoopNext(next(e)) }
 }
-fn Step_turn<S>(go: Bool, next: (go == True) → S, s: S) → Step<S> { Step_turn_on(go, next, s, go, Refl()) }
-fn Step_when<S>(go: Bool, next: S, s: S) → Step<S> { Step_turn(go, λ e => next, s) }
-fn Step_Stays<S>(s: S, q: Step<S>) → Sort { match q { Next(_) => Unit, Stop(r) => r == s } }
-fn Step_state<S>(q: Step<S>) → S { match q { Next(s) => s, Stop(s) => s } }
-fn Step_map<S, T>(f: S → T, q: Step<S>) → Step<T> { match q { Next(t) => Next(f(t)), Stop(r) => Stop(f(r)) } }
+fn Step_turn<S>(go: Bool, next: (go == True) → S, s: S) → LoopStep<S> { Step_turn_on(go, next, s, go, Refl()) }
+fn Step_when<S>(go: Bool, next: S, s: S) → LoopStep<S> { Step_turn(go, λ e => next, s) }
+fn Step_Stays<S>(s: S, q: LoopStep<S>) → Sort { match q { LoopNext(_) => Unit, LoopStop(r) => r == s } }
+fn Step_state<S>(q: LoopStep<S>) → S { match q { LoopNext(s) => s, LoopStop(s) => s } }
+fn Step_map<S, T>(f: S → T, q: LoopStep<S>) → LoopStep<T> { match q { LoopNext(t) => LoopNext(f(t)), LoopStop(r) => LoopStop(f(r)) } }
 theorem Step_turn_stays<S>(go: Bool): (next: (go == True) → S) → (s: S) → Step_Stays(s, Step_turn(go, next, s)) {
     match go { False => λ next s => Refl(), True => λ next s => Triv }
 }
@@ -206,19 +206,19 @@ theorem Step_turn_map<S, T>(f: S → T, go: Bool):
     ((e: go == True) → f(n(e)) == m(e)) → (s: S) → Step_map(f, Step_turn(go, n, s)) == Step_turn(go, m, f(s)) {
     match go {
         False => λ n m same s => Refl(),
-        True => λ n m same s => J(|y: T, p: f(n(Refl())) == y| Next(f(n(Refl()))) == Next(y), Refl(), same(Refl())),
+        True => λ n m same s => J(|y: T, p: f(n(Refl())) == y| LoopNext(f(n(Refl()))) == LoopNext(y), Refl(), same(Refl())),
     }
 }
 theorem Step_turn_ext<S>(go: Bool): (n, m: (go == True) → S) →
     ((e: go == True) → n(e) == m(e)) → (s: S) → Step_turn(go, n, s) == Step_turn(go, m, s) {
     match go {
         False => λ n m same s => Refl(),
-        True => λ n m same s => J(|y: S, p: n(Refl()) == y| Next(n(Refl())) == Next(y), Refl(), same(Refl())),
+        True => λ n m same s => J(|y: S, p: n(Refl()) == y| LoopNext(n(Refl())) == LoopNext(y), Refl(), same(Refl())),
     }
 }
 
-fn Pass_step<S>(m: S → Nat, s: S, p: Pass<S, S>(m, s)) → Step<S> {
-    match p { Again(b) => Next(b.next), Done(r) => Stop(r) }
+fn Pass_step<S>(m: S → Nat, s: S, p: Pass<S, S>(m, s)) → LoopStep<S> {
+    match p { Again(b) => LoopNext(b.next), Done(r) => LoopStop(r) }
 }
 fn Pass_of_turn<S>(m: S → Nat, s: S, go: Bool) → ((go == True) → Lower<S>(m, s)) → Pass<S, S>(m, s) {
     match go { False => λ next => Done(s), True => λ next => Again(next(Refl())) }
@@ -228,28 +228,28 @@ theorem Pass_step_of_turn<S>(m: S → Nat, s: S, go: Bool): (next: (go == True) 
     match go { False => λ next => Refl(), True => λ next => Refl() }
 }
 
-fn Step_apply<S>(f: S → S, q: Step<S>) → S { match q { Next(t) => f(t), Stop(r) => r } }
-fn Loop_steps<S>(fuel: Nat, step: S → Step<S>) → S → S {
+fn Step_apply<S>(f: S → S, q: LoopStep<S>) → S { match q { LoopNext(t) => f(t), LoopStop(r) => r } }
+fn Loop_steps<S>(fuel: Nat, step: S → LoopStep<S>) → S → S {
     match fuel { Zero => λ s => s, Succ(k) with (ih) => λ s => Step_apply(ih, step(s)) }
 }
-theorem Step_commute<S, T>(f: S → T, g: S → S, h: T → T, ih: (s: S) → f(g(s)) == h(f(s)), q: Step<S>):
+theorem Step_commute<S, T>(f: S → T, g: S → S, h: T → T, ih: (s: S) → f(g(s)) == h(f(s)), q: LoopStep<S>):
     f(Step_apply(g, q)) == Step_apply(h, Step_map(f, q)) {
-    match q { Next(t) => ih(t), Stop(r) => Refl() }
+    match q { LoopNext(t) => ih(t), LoopStop(r) => Refl() }
 }
-theorem Loop_steps_map<S, T>(f: S → T, s1: S → Step<S>, s2: T → Step<T>,
+theorem Loop_steps_map<S, T>(f: S → T, s1: S → LoopStep<S>, s2: T → LoopStep<T>,
     commute: (s: S) → Step_map(f, s1(s)) == s2(f(s)), k: Nat):
     (s: S) → f(Loop_steps(k, s1, s)) == Loop_steps(k, s2, f(s)) {
     match k {
         Zero => λ s => Refl(),
-        Succ(i) with (ih) => λ s => J(|q: Step<T>, e: Step_map(f, s1(s)) == q|
+        Succ(i) with (ih) => λ s => J(|q: LoopStep<T>, e: Step_map(f, s1(s)) == q|
             f(Loop_steps(Succ(i), s1, s)) == Step_apply(Loop_steps(i, s2), q),
             Step_commute(f, Loop_steps(i, s1), Loop_steps(i, s2), ih, s1(s)), commute(s)),
     }
 }
-theorem Step_identity<S>(q: Step<S>): Step_map<S, S>(λ s => s, q) == q {
-    match q { Next(t) => Refl(), Stop(r) => Refl() }
+theorem Step_identity<S>(q: LoopStep<S>): Step_map<S, S>(λ s => s, q) == q {
+    match q { LoopNext(t) => Refl(), LoopStop(r) => Refl() }
 }
-theorem Loop_steps_ext<S>(f1, f2: S → Step<S>, same: (s: S) → f1(s) == f2(s), k: Nat):
+theorem Loop_steps_ext<S>(f1, f2: S → LoopStep<S>, same: (s: S) → f1(s) == f2(s), k: Nat):
     (s: S) → Loop_steps(k, f1, s) == Loop_steps(k, f2, s) {
     Loop_steps_map<S, S>(λ s => s, f1, f2, λ s => chain(Step_identity(f1(s)), same(s)), k)
 }
@@ -285,8 +285,8 @@ theorem Loop_rounds_agree_below<A, B>(m: A → Nat, ok: A → Sort, f: A → B, 
     }
 }
 
-fn Step_lower<S>(m: S → Nat, s: S, q: Step<S>) → Sort {
-    match q { Next(t) => m(t) < m(s), Stop(r) => Unit }
+fn Step_lower<S>(m: S → Nat, s: S, q: LoopStep<S>) → Sort {
+    match q { LoopNext(t) => m(t) < m(s), LoopStop(r) => Unit }
 }
 theorem Pass_lower<S>(m: S → Nat, s: S, p: Pass<S, S>(m, s)): Step_lower(m, s, Pass_step(m, s, p)) {
     match p { Again(b) => recover_less(m(b.next), m(s), b.less), Done(r) => Triv }
@@ -295,14 +295,14 @@ theorem Pass_result<S>(m: S → Nat, s: S, p: Pass<S, S>(m, s), run: S → S):
     Pass_fold(m, s, p, λ t h => run(t)) == Step_apply(run, Pass_step(m, s, p)) {
     match p { Again(b) => Refl(), Done(r) => Refl() }
 }
-theorem run_step<S: Sort>(l: Loop<S, S>, run: S → S, eq: Solution(l, run), s: S, q: Step<S>,
+theorem run_step<S: Sort>(l: Loop<S, S>, run: S → S, eq: Solution(l, run), s: S, q: LoopStep<S>,
     same: Pass_step(l.measure, s, l.step(s)) == q): run(s) == Step_apply(run, q) {
-    J(|x: Step<S>, e: Pass_step(l.measure, s, l.step(s)) == x| run(s) == Step_apply(run, x),
+    J(|x: LoopStep<S>, e: Pass_step(l.measure, s, l.step(s)) == x| run(s) == Step_apply(run, x),
         chain(eq(s), Pass_result(l.measure, s, l.step(s), run)), same)
 }
-theorem step_decreases<S>(l: Loop<S, S>, s: S, q: Step<S>, same: Pass_step(l.measure, s, l.step(s)) == q):
+theorem step_decreases<S>(l: Loop<S, S>, s: S, q: LoopStep<S>, same: Pass_step(l.measure, s, l.step(s)) == q):
     Step_lower(l.measure, s, q) {
-    J(|x: Step<S>, e: Pass_step(l.measure, s, l.step(s)) == x| Step_lower(l.measure, s, x),
+    J(|x: LoopStep<S>, e: Pass_step(l.measure, s, l.step(s)) == x| Step_lower(l.measure, s, x),
         Pass_lower(l.measure, s, l.step(s)), same)
 }
 theorem on_guard<S>(m: S → Nat, run, K: S → S, s, n: S, go: Bool):
@@ -325,19 +325,19 @@ theorem Loop_run_when<S: Sort>(l: Loop<S, S>, s: S, go: Bool, n: S,
     solution_when(l, Loop_run(l), Loop_run_unfold(l), s, go, n, same, K, agree)
 }
 
-theorem stop_at_zero<S>(m: S → Nat, s: S, run: S → S, h: m(s) <= 0, q: Step<S>):
+theorem stop_at_zero<S>(m: S → Nat, s: S, run: S → S, h: m(s) <= 0, q: LoopStep<S>):
     Step_lower(m, s, q) → Step_Stays(s, q) → s == Step_apply(run, q) {
     match q {
-        Next(t) => λ p e => false_elim(minimum(m(t), m(s), p, h)),
-        Stop(r) => λ p e => flip(e),
+        LoopNext(t) => λ p e => false_elim(minimum(m(t), m(s), p, h)),
+        LoopStop(r) => λ p e => flip(e),
     }
 }
 theorem step_agree<S>(m: S → Nat, s: S, f, run: S → S, j: Nat, h: m(s) <= Succ(j),
-    ih: (t: S) → m(t) <= j → f(t) == run(t), q: Step<S>):
+    ih: (t: S) → m(t) <= j → f(t) == run(t), q: LoopStep<S>):
     Step_lower(m, s, q) → Step_apply(f, q) == Step_apply(run, q) {
-    match q { Next(t) => λ p => ih(t, decrease_le(m(t), m(s), j, p, h)), Stop(r) => λ p => Refl() }
+    match q { LoopNext(t) => λ p => ih(t, decrease_le(m(t), m(s), j, p, h)), LoopStop(r) => λ p => Refl() }
 }
-theorem solution_steps<S: Sort>(l: Loop<S, S>, run: S → S, eq: Solution(l, run), step: S → Step<S>,
+theorem solution_steps<S: Sort>(l: Loop<S, S>, run: S → S, eq: Solution(l, run), step: S → LoopStep<S>,
     same: (s: S) → Pass_step(l.measure, s, l.step(s)) == step(s),
     stays: (s: S) → Step_Stays(s, step(s)), k: Nat):
     (s: S) → l.measure(s) <= k → Loop_steps(k, step, s) == run(s) {
@@ -348,7 +348,7 @@ theorem solution_steps<S: Sort>(l: Loop<S, S>, run: S → S, eq: Solution(l, run
             step_decreases(l, s, step(s), same(s))), flip(run_step(l, run, eq, s, step(s), same(s)))),
     }
 }
-theorem Loop_steps_stays<S: Sort>(l: Loop<S, S>, step: S → Step<S>,
+theorem Loop_steps_stays<S: Sort>(l: Loop<S, S>, step: S → LoopStep<S>,
     same: (s: S) → Pass_step(l.measure, s, l.step(s)) == step(s),
     stays: (s: S) → Step_Stays(s, step(s)), k: Nat):
     (s: S) → l.measure(s) <= k → Loop_steps(k, step, s) == Loop_run(l, s) {

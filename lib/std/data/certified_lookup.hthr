@@ -1,4 +1,4 @@
-import support;
+import self::support;
 
 struct CertifiedEntry<K, V>(Valid: K -> V -> Sort) {
     key: K, value: V, valid: Valid(key, value),

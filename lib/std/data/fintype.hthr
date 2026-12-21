@@ -1,11 +1,11 @@
-import list_annotate;
+import self::list_annotate;
 
 fn NoDup<A>(xs: List<A>) -> Sort {
     match xs { Nil => Unit, Cons(x, t) with (ih) => Pair<Mem(x, t) -> Empty, ih> }
 }
 class Fintype<A> { elems: List<A>, complete: (a: A) -> Mem(a, elems), nodup: NoDup(elems) }
-struct Exists<A>(p: A -> Sort) { witness: A, proof: p(witness) }
-class DecEq<A> {
+fn DataExists<A>(p: A -> Sort) -> Sort { Exists<A>(p) }
+class DataDecEq<A> {
     eq_bit: A -> A -> Bool,
     yes: (x: A) -> (y: A) -> (eq_bit(x, y) == True) -> x == y,
     no: (x: A) -> (y: A) -> (eq_bit(x, y) == False) -> (x == y) -> Empty,
@@ -62,9 +62,9 @@ theorem find_none<A>(d: Fintype<A>, p: A -> Bool, h: finite_find(d, p) == None<A
     p(a) == False { observed_search(d, p, None<A>, h, a, d.complete(a)) }
 
 fn present<A>(o: Option<A>) -> Bool { match o { None => False, Some(x) => True } }
-fn complement<A>(p: A -> Bool, x: A) -> Bool { neg(p(x)) }
+fn data_complement<A>(p: A -> Bool, x: A) -> Bool { neg(p(x)) }
 fn any<A>(d: Fintype<A>, p: A -> Bool) -> Bool { present(finite_find(d, p)) }
-fn all<A>(d: Fintype<A>, p: A -> Bool) -> Bool { neg(any(d, complement(p))) }
+fn all<A>(d: Fintype<A>, p: A -> Bool) -> Bool { neg(any(d, data_complement(p))) }
 fn All<A>(p: A -> Bool) -> Sort { (a: A) -> p(a) == True }
 fn Any<A>(p: A -> Bool) -> Sort { Exists<A>(|a: A| p(a) == True) }
 
@@ -87,25 +87,25 @@ theorem any_sound<A>(d: Fintype<A>, p: A -> Bool, h: any(d, p) == True): Any(p) 
 theorem any_refute<A>(d: Fintype<A>, p: A -> Bool, h: any(d, p) == False, a: A): p(a) == False {
     find_none(d, p, absent(finite_find(d, p), h), a)
 }
-theorem flip_yes(b: Bool): (neg(b) == True) -> b == False {
+theorem data_flip_yes(b: Bool): (neg(b) == True) -> b == False {
     match b { False => |h: True == True| Refl(), True => |h: False == True| impossible(h) }
 }
-theorem flip_no(b: Bool): (neg(b) == False) -> b == True {
+theorem data_flip_no(b: Bool): (neg(b) == False) -> b == True {
     match b { False => |h: True == False| impossible(sym(True, False, h)), True => |h: False == False| Refl() }
 }
 theorem all_sound<A>(d: Fintype<A>, p: A -> Bool, h: all(d, p) == True, a: A): p(a) == True {
-    flip_no(p(a), any_refute(d, complement(p), flip_yes(any(d, complement(p)), h), a))
+    data_flip_no(p(a), any_refute(d, data_complement(p), data_flip_yes(any(d, data_complement(p)), h), a))
 }
 theorem counter<A>(p: A -> Bool, w: Exists<A>(|a: A| neg(p(a)) == True)):
     Exists<A>(|a: A| p(a) == False) {
-    MkExists(w.witness, flip_yes(p(w.witness), w.proof))
+    MkExists(w.witness, data_flip_yes(p(w.witness), w.proof))
 }
 theorem all_refute<A>(d: Fintype<A>, p: A -> Bool, h: all(d, p) == False):
     Exists<A>(|a: A| p(a) == False) {
-    counter(p, any_sound(d, complement(p), flip_no(any(d, complement(p)), h)))
+    counter(p, any_sound(d, data_complement(p), data_flip_no(any(d, data_complement(p)), h)))
 }
 
-fn decide_bit<P>(b: Bool, yes: (b == True) -> P, no: (b == False) -> P -> Empty) -> Or<P, P -> Empty> {
+fn data_decide_bit<P>(b: Bool, yes: (b == True) -> P, no: (b == False) -> P -> Empty) -> Or<P, P -> Empty> {
     match b generalizing (yes, no) {
         True => Inl(yes(Refl())), False => Inr(no(Refl())),
     }
@@ -120,31 +120,31 @@ theorem not_any<A>(p: A -> Bool, f: (a: A) -> p(a) == False, w: Exists<A>(|a: A|
     conflict(p(w.witness), f(w.witness), w.proof)
 }
 fn all_dec<A>(d: Fintype<A>, p: A -> Bool) -> Or<All(p), All(p) -> Empty> {
-    decide_bit<All(p)>(all(d, p), all_sound(d, p), |e: all(d, p) == False| not_all(p, all_refute(d, p, e)))
+    data_decide_bit<All(p)>(all(d, p), all_sound(d, p), |e: all(d, p) == False| not_all(p, all_refute(d, p, e)))
 }
 fn any_dec<A>(d: Fintype<A>, p: A -> Bool) -> Or<Any(p), Any(p) -> Empty> {
-    decide_bit<Any(p)>(any(d, p), any_sound(d, p), |e: any(d, p) == False| not_any(p, any_refute(d, p, e)))
+    data_decide_bit<Any(p)>(any(d, p), any_sound(d, p), |e: any(d, p) == False| not_any(p, any_refute(d, p, e)))
 }
-fn point_eq<A, B>(eq: DecEq<B>, f, g: A -> B, x: A) -> Bool { eq.eq_bit(f(x), g(x)) }
-fn agree<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A -> B) -> Bool { all(d, point_eq(eq, f, g)) }
+fn point_eq<A, B>(eq: DataDecEq<B>, f, g: A -> B, x: A) -> Bool { eq.eq_bit(f(x), g(x)) }
+fn agree<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A -> B) -> Bool { all(d, point_eq(eq, f, g)) }
 fn Agree<A, B>(f, g: A -> B) -> Sort { (x: A) -> f(x) == g(x) }
-theorem agree_sound<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A -> B, h: agree(d, eq, f, g) == True, a: A):
+theorem agree_sound<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A -> B, h: agree(d, eq, f, g) == True, a: A):
     f(a) == g(a) {
     eq.yes(f(a), g(a), all_sound(d, point_eq(eq, f, g), h, a))
 }
-theorem mismatch<A, B>(eq: DecEq<B>, f, g: A -> B, w: Exists<A>(|a: A| point_eq(eq, f, g, a) == False)):
+theorem mismatch<A, B>(eq: DataDecEq<B>, f, g: A -> B, w: Exists<A>(|a: A| point_eq(eq, f, g, a) == False)):
     Exists<A>(|a: A| (f(a) == g(a)) -> Empty) {
     MkExists(w.witness, eq.no(f(w.witness), g(w.witness), w.proof))
 }
-theorem agree_refute<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A -> B, h: agree(d, eq, f, g) == False):
+theorem agree_refute<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A -> B, h: agree(d, eq, f, g) == False):
     Exists<A>(|a: A| (f(a) == g(a)) -> Empty) {
     mismatch(eq, f, g, all_refute(d, point_eq(eq, f, g), h))
 }
 theorem disagree<A, B>(f, g: A -> B, w: Exists<A>(|a: A| (f(a) == g(a)) -> Empty), e: (a: A) -> f(a) == g(a)): Empty {
     w.proof(e(w.witness))
 }
-fn agree_dec<A, B>(d: Fintype<A>, eq: DecEq<B>, f, g: A -> B) -> Or<Agree(f, g), Agree(f, g) -> Empty> {
-    decide_bit<Agree(f, g)>(agree(d, eq, f, g), agree_sound(d, eq, f, g),
+fn agree_dec<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A -> B) -> Or<Agree(f, g), Agree(f, g) -> Empty> {
+    data_decide_bit<Agree(f, g)>(agree(d, eq, f, g), agree_sound(d, eq, f, g),
         |e: agree(d, eq, f, g) == False| disagree(f, g, agree_refute(d, eq, f, g, e)))
 }
 
@@ -212,9 +212,9 @@ fn finite_option<A>(d: Fintype<A>) -> Fintype<Option<A>> {
         MkPair(not_none(d.elems), distinct_somes(d.elems, d.nodup)))
 }
 
-// Fin(n+1) adds a new first element to Fin(n).
-fn Fin(n: Nat) -> Sort { match n { Zero => Empty, Succ(k) with (ih) => Option<ih> } }
-fn finite_fin(n: Nat) -> Fintype<Fin(n)> {
+// DataFin(n+1) adds a new first element to DataFin(n).
+fn DataFin(n: Nat) -> Sort { match n { Zero => Empty, Succ(k) with (ih) => Option<ih> } }
+fn finite_fin(n: Nat) -> Fintype<DataFin(n)> {
     match n { Zero => finite_empty(), Succ(k) with (ih) => finite_option(ih) }
 }
 

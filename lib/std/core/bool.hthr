@@ -1,4 +1,4 @@
-import logic;
+import self::logic;
 inductive Bool { False, True }
 
 fn Bool_not(b: Bool) → Bool { match b { False => True, True => False } }

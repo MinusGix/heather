@@ -1,4 +1,4 @@
-import list;
+import self::list;
 
 fn AllGt(x: Nat, xs: List<Nat>) -> Sort {
     match xs { Nil => Unit, Cons(y, t) with (ih) => Pair<x < y, ih> }
@@ -210,11 +210,11 @@ theorem half_order(n: Nat): Pair<half_state(n).fst <= half_state(n).snd, half_st
         Succ(k) with (ih) => half_gap(half_state(k).fst, half_state(k).snd, ih.fst, ih.snd),
     }
 }
-theorem half_lower(a, b, n: Nat, e: a + b == n, h: a <= b): a + a <= n { by omega }
-theorem half_upper(a, b, n: Nat, e: a + b == n, h: b <= Succ(a)): n <= a + a + 1 { by omega }
+theorem data_half_lower(a, b, n: Nat, e: a + b == n, h: a <= b): a + a <= n { by omega }
+theorem data_half_upper(a, b, n: Nat, e: a + b == n, h: b <= Succ(a)): n <= a + a + 1 { by omega }
 theorem half2_bounds(n: Nat): Pair<half2(n) + half2(n) <= n, n <= half2(n) + half2(n) + 1> {
-    MkPair(half_lower(half2(n), half_state(n).snd, n, half_sum(n), half_order(n).fst),
-        half_upper(half2(n), half_state(n).snd, n, half_sum(n), half_order(n).snd))
+    MkPair(data_half_lower(half2(n), half_state(n).snd, n, half_sum(n), half_order(n).fst),
+        data_half_upper(half2(n), half_state(n).snd, n, half_sum(n), half_order(n).snd))
 }
 
 fn MemberEq(z: Nat, a, b: List<Nat>) -> Sort { Iff<Mem(z, a), Mem(z, b)> }

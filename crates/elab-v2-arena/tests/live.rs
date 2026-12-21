@@ -4,34 +4,22 @@ use heather_elab_v2_arena::{Checked, Module, TacticProducer, tac_host::TacHost};
 use heather_k1::{Decl, Expr, Node::*, wire};
 use heather_k1_tactics::live::{Procedure::*, TacRunner};
 use heather_syntax_v2::parse_file;
-use std::time::Instant;
+use std::{fs, path::Path, time::Instant};
 
-macro_rules! corpus {
-    ($name:literal) => {
-        include_str!(concat!("../../../lib/std/tactic/", $name, ".hthr"))
-    };
-}
+#[path = "../../k1-modules/src/files.rs"]
+mod files;
 
-const SUPPORT: &str = corpus!("support");
-const KIT: &str = corpus!("reflect_kit");
-const BOOL: &[&str] = &[SUPPORT, KIT, corpus!("bool_taut")];
-const LRAT: &[&str] = &[
-    SUPPORT,
-    corpus!("lrat"),
-    "
+type Fixture<'a> = (Option<&'a str>, &'a [&'a str]);
+
+const BOOL: Fixture = (Some("std/tactic/bool_taut.hthr"), &[]);
+const LRAT_INPUT: &str = "
     fn clauses -> List<List<Nat>> { Cons(Cons(0, Nil), Cons(Cons(1, Nil), Nil)) }
     fn broken -> List<Step> { Cons(MkStep(3, Nil, Cons(1, Nil)), Nil) }
     fn trace -> List<Step> { Cons(MkStep(3, Nil, Cons(1, Cons(2, Nil))), Nil) }
-",
-];
-const CD: &[&str] = &[
-    SUPPORT,
-    corpus!("lrat"),
-    corpus!("cdcl_watch"),
-    corpus!("cdcl_uip"),
-    corpus!("cdcl"),
-    corpus!("cdcl_bool"),
-    LRAT[2],
+";
+const LRAT: Fixture = (Some("std/tactic/lrat.hthr"), &[LRAT_INPUT]);
+const CD: Fixture = (Some("std/tactic/cdcl_bool.hthr"), &[
+    LRAT_INPUT,
     "fn satcs -> List<List<Nat>> { [[0]] }
      fn valid -> Bool {
         match cd_search(satcs, 1, 3) {
@@ -39,19 +27,8 @@ const CD: &[&str] = &[
             CDContinue(_) => False, CDUnsat(_) => False, CDLimit(_) => False, CDError => False,
         }
      }",
-];
-macro_rules! engine {
-    ($name:literal) => {
-        include_str!(concat!(
-            "../../../lib/std/tactic_engines/",
-            $name,
-            ".hthr"
-        ))
-    };
-}
-const CUT: &[&str] = &[
-    engine!("support"), engine!("arithmetic"), engine!("ring"), engine!("cutsat_cert"),
-    engine!("cutsat_solver"), engine!("cutsat_diag"),
+]);
+const CUT: Fixture = (Some("std/tactic_engines/cutsat_diag.hthr"), &[
     heather_k1_tactics::live::CUTSAT_CONSTANT_EQ,
     "fn database -> NatMap<CAtom> {
         let x := IAtom(0);
@@ -59,7 +36,7 @@ const CUT: &[&str] = &[
      }
      fn cert(k: Nat) -> CProof { PStep(SCombLe(2, 1, 0, k, 1), PFalseLe(2)) }
      fn hyps -> List<HypEntry> { [MkHypEntry(CDvd(4, MkCPoly(Nil, OfNat(4))), [154], [0])] }
-     fn snap -> SnapInfo { MkSnapInfo(Nil, |i: Nat| Global(2, Nil), |i: Nat| Nil) }
+     fn snap -> EngineSnapInfo { MkEngineSnapInfo(Nil, |i: Nat| EngineGlobal(2, Nil), |i: Nat| Nil) }
      fn solvers -> Solvers { MkSolvers(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
         |fuel: Nat, budget: Nat, rows: List<Row>, next: Nat| Unknown(Nil)) }
      fn atoms -> List<AtomEntry> { [MkAtomEntry(0, Some(0), None, 2)] }
@@ -80,7 +57,7 @@ fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
                 member(note.detail, 59))
         }
      }",
-];
+]);
 const CONFLICT: &str =
     "(v: Nat -> Bool): all_true(clauses,v) == False = by live_cdcl(clauses,1,3,v);";
 const CERT: &str = "(): check_proof(database,cert(1)) == True = by live_cut(database,cert(1));";
@@ -109,11 +86,11 @@ fn cdcl() {
 
 #[test]
 fn corrupt_cdcl_log() {
-    let mut files = CD.to_vec();
-    let corrupt = corpus!("cdcl_bool").replace("MkStep(id, c, hs)", "MkStep(id, c, Nil)");
-    assert_ne!(files[5], corrupt);
-    files[5] = &corrupt;
-    let (mut m, _) = setup(&files);
+    let (mut m, _) = setup_with(CD, |src| {
+        let corrupt = src.replace("MkStep(id, c, hs)", "MkStep(id, c, Nil)");
+        assert_ne!(src, corrupt);
+        corrupt
+    });
     reject(&mut m, &format!("theorem bad{CONFLICT}"), "returned false");
 }
 
@@ -145,11 +122,7 @@ fn cutsat() {
     replay(&m, &batch);
 }
 
-const SEARCH: &[&str] = &[
-    SUPPORT,
-    KIT,
-    corpus!("requests"),
-    corpus!("proof_context"),
+const SEARCH: Fixture = (Some("std/tactic/proof_context.hthr"), &[
     "
     fn attempt(i: Nat) -> Tac<Bool> {
         Ask<Bool>(MatchConclusion(i, 0), |o: Option<TypedSlots>| match o {
@@ -158,8 +131,8 @@ const SEARCH: &[&str] = &[
     }
     fn candidates -> Tac<Bool> { any_matches(Cons(0, Cons(1, Nil)), attempt) }
 ",
-];
-const RING: &[&str] = &[include_str!("../src/ring.hthr")];
+]);
+const RING: Fixture = (None, &[include_str!("../src/ring.hthr")]);
 
 const DIST: &str =
     "(a,b,c: Bool): both(a,either(b,c)) == either(both(a,b),both(a,c)) = by bool_taut(a,b,c);";
@@ -196,19 +169,37 @@ fn extend(m: &mut Module, batch: &mut Vec<Checked>, src: &str) {
         .unwrap_or_else(|e| panic!("{e:?} at {}", &src[e.span]));
 }
 
-fn setup(files: &[&str]) -> (Module, Vec<Checked>) {
+fn setup(fixture: Fixture<'_>) -> (Module, Vec<Checked>) {
+    setup_with(fixture, std::convert::identity)
+}
+
+fn setup_with(
+    (entry, snippets): Fixture<'_>,
+    edit: impl FnOnce(String) -> String,
+) -> (Module, Vec<Checked>) {
     let mut m = Module::default();
     let mut batch = vec![];
-    for file in files {
-        assert!(!file.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "sorry"));
-        // Flatten this linear import chain. Keep the producer name free.
-        let src = file
-            .lines()
-            .filter(|s| !s.starts_with("import "))
-            .collect::<Vec<_>>()
-            .join("\n")
-            .replace("fn bool_taut(", "fn imported_bool_taut(");
-        extend(&mut m, &mut batch, &src);
+    let check = |src: &str| {
+        assert!(!src.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "sorry"));
+    };
+    if let Some(path) = entry {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let entry = root.join(path);
+        let src = edit(fs::read_to_string(&entry).unwrap());
+        for file in files::discover(&entry, Some(&root), src).unwrap() {
+            check(&file.text);
+            // Keep the producer name free.
+            let src = file.text.replace("fn bool_taut(", "fn imported_bool_taut(");
+            let mut ast = parse_file(&src);
+            assert!(ast.errors.is_empty(), "{}", file.name);
+            ast.roots.drain(..file.imports.len());
+            m.extend_with(&ast, |d| batch.push(d))
+                .unwrap_or_else(|e| panic!("{}: {e:?} at {}", file.name, &src.as_str()[e.span]));
+        }
+    }
+    for src in snippets {
+        check(src);
+        extend(&mut m, &mut batch, src);
     }
     install(&mut m, 256, 10_000_000);
     (m, batch)
@@ -278,7 +269,7 @@ fn proof_context() {
 
 #[test]
 fn quotation() {
-    let (mut m, mut batch) = setup(&["theorem copyProof(x,y: Nat, p: x == y): x == y = p;"]);
+    let (mut m, mut batch) = setup((None, &["theorem copyProof(x,y: Nat, p: x == y): x == y = p;"]));
     reject(
         &mut m,
         "theorem bad(x,y: Nat,p: x == y): y == x = by reflect_close(x,y,p);",
@@ -336,7 +327,7 @@ impl TacticProducer for Bug {
 
 #[test]
 fn hostile_producers() {
-    let (mut m, mut batch) = setup(&[]);
+    let (mut m, mut batch) = setup((None, &[]));
     let src = "theorem bad(x,y: Nat,p: x == y): x == y = by bug(p);";
     for (attack, error) in [
         ("wrong", "K1 rejected"),
@@ -353,7 +344,7 @@ fn hostile_producers() {
     extend(&mut m, &mut batch, src);
     replay(&m, &batch);
 
-    let (mut m, _) = setup(&["axiom assume: 1 == 2;"]);
+    let (mut m, _) = setup((None, &["axiom assume: 1 == 2;"]));
     m.register_producer(Bug("axiom"));
     reject(
         &mut m,
@@ -419,13 +410,11 @@ fn latency() {
     }
 }
 
-const V2: &[&str] = &[
-    SUPPORT,
-    KIT,
+const V2: Fixture = (Some("std/tactic/reflect_kit.hthr"), &[
     heather_k1_tactics::live::REQUESTS_V2,
     "fn ident<T>(x: T) -> T { x }
      theorem sealed(x: Nat): x == x = Refl();",
-];
+]);
 
 fn script(
     m: &mut Module,
@@ -529,7 +518,7 @@ fn scoped_protocol() {
     extend(
         &mut m,
         &mut batch,
-        "theorem equation(x: Nat,p: x == x): x == x = by script(x,p);",
+        "theorem quoted_equation(x: Nat,p: x == x): x == x = by script(x,p);",
     );
     script(
         &mut m,
@@ -663,7 +652,7 @@ fn hostile_protocol() {
 
 #[test]
 fn scoped_axioms() {
-    let (mut m, mut batch) = setup(&["axiom assume: 1 == 2; theorem indirect(): 1 == 2 = assume;"]);
+    let (mut m, mut batch) = setup((None, &["axiom assume: 1 == 2; theorem indirect(): 1 == 2 = assume;"]));
     m.register_producer(Bug("ok"));
     extend(
         &mut m,

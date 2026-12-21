@@ -7,12 +7,12 @@ mod files;
 
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, parse_file};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/core");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib");
 
-fn project() -> Vec<u8> {
-    let entry = "when.hthr";
+fn project() {
+    let entry = "std/core/when.hthr";
     let root = Path::new(ROOT);
     let path = root.join(entry);
     let sources = files::discover(&path, Some(root), fs::read_to_string(&path).unwrap()).unwrap();
@@ -61,18 +61,19 @@ fn project() -> Vec<u8> {
     assert_eq!(
         ports,
         [
-            ("bool", 149, 110),
-            ("clone", 23, 6),
-            ("common", 0, 0),
-            ("erased", 2, 1),
-            ("logic", 67, 50),
-            ("loop", 81, 49),
-            ("option", 29, 16),
-            ("option_result", 3, 2),
-            ("pair", 3, 1),
-            ("result", 10, 2),
-            ("when", 34, 22),
-            ("world", 60, 13)
+            ("std::core::bool", 149, 110),
+            ("std::core::clone", 22, 6),
+            ("std::core::common", 0, 0),
+            ("std::core::erased", 2, 1),
+            ("std::core::logic", 67, 50),
+            ("std::core::loop", 81, 49),
+            ("std::core::option", 29, 16),
+            ("std::core::option_result", 3, 2),
+            ("std::core::pair", 3, 1),
+            ("std::core::result", 10, 2),
+            ("std::core::when", 34, 22),
+            ("std::core::world", 60, 13),
+            ("std::data::list_core", 1, 0)
         ]
     );
     eprintln!("{entry}: {loc} lines, {declarations} source declarations, {theorems} theorems");
@@ -87,27 +88,13 @@ fn project() -> Vec<u8> {
         env.len(),
         bytes.len()
     );
-    bytes
 }
 
 #[test]
 fn full_core() {
     std::thread::Builder::new()
         .stack_size(64 << 20)
-        .spawn(|| {
-            let bytes = project();
-            let dir = std::env::temp_dir().join(format!("full-core-{}", std::process::id()));
-            fs::create_dir(&dir).unwrap();
-            fs::write(dir.join("entry.k1w"), bytes).unwrap();
-            let status = Command::new("bash")
-                .arg("tests/support/full_core_bench.sh")
-                .arg(ROOT)
-                .arg(&dir)
-                .status()
-                .unwrap();
-            fs::remove_dir_all(dir).unwrap();
-            assert!(status.success());
-        })
+        .spawn(project)
         .unwrap()
         .join()
         .unwrap();

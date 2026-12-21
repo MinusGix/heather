@@ -1,6 +1,7 @@
-import option;
-import pair;
-import erased;
+import self::option;
+import self::pair;
+import self::erased;
+import std::data::list_core;
 
 class Clone<A> { clone: A → A }
 class CloneRel<A>(same: A → A → Sort) {
@@ -41,7 +42,6 @@ theorem Option_clone_some_eq<A>(d: ExactClone<A>, o: Option<A>): Option_clone_so
 inst fn Option_option_clone<A>(inst d: ExactClone<A>) → ExactClone<Option<A>> {
     MkExactClone<Option<A>>(λ o => Option_clone_some(d, o), λ o => Option_clone_some_eq(d, o))
 }
-inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
 fn List_clone_each<A>(d: ExactClone<A>, xs: List<A>) → List<A> {
     match xs { Nil => Nil, Cons(x, rest) with (ih) => Cons(d.clone(x), ih) }
 }

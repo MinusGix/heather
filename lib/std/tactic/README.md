@@ -11,6 +11,11 @@ quantifies over **every valuation**, independently of search and fuel.
 The Boolean path enumerates valuations, returns a falsifying witness on
 failure, and proves the equation for the supplied atom environment on success.
 
+Check this entrypoint from the repository root with
+`heather check --root lib --deny-axioms lib/std/tactic/entry.hthr`.
+The import of `std::data::support` supplies core Boolean, option and pair
+types, numeric comparisons and the canonical data list.
+
 ## Coverage
 
 Physical lines include comments and blanks. Declarations count source
@@ -36,10 +41,10 @@ It does not establish equivalence to the legacy host or tactic syntax.
 | tactic_same.hthr | 98 | 110 | 17 | 9 | 11/11 | 100% |
 | **Ports** | **2,073** | **2,107** | **348** | **90** | **254/254** | **100%** |
 
-The project also includes `support.hthr` (187 lines, 45 declarations, 15
+The project also includes `support.hthr` (150 lines, 41 declarations, 15
 theorems), `requests.hthr` (63, 12, 0) and `entry.hthr` (162, 28, 11).
-Together the 13 files have 2,519 lines, 433 declarations, 116 theorems and
-622 replayed globals. The tests reject axioms at source, export and replay
+Together the 13 local files have 2,482 lines, 429 declarations and 116
+theorems, excluding shared imports. The tests reject axioms at source, export and replay
 and scan for proof placeholders.
 
 ### Porting choices
@@ -63,7 +68,7 @@ and scan for proof placeholders.
   slot completion. `tactic_same` proves pointwise equivalence, trace
   preservation and bind decomposition over that signature.
 
-## Release measurements
+## Release measurements before root unification
 
 Linux x86-64, Xeon Platinum 8573C, 5 visible CPUs, rustc 1.100.1. One
 warm-up and five measured runs, median per column. Each cold run starts

@@ -1,5 +1,5 @@
-import ring_buffer;
-import sorted_vec;
+import self::ring_buffer;
+import self::sorted_vec;
 
 // Logical table view with a reserved empty lane. Keys and values are natural
 // codes. The physical SWAR probe and tombstone layout are outside this view.
@@ -743,7 +743,7 @@ fn MaskHit(s: List<SwissEntry>, g, k: Nat, mask: Nat -> Bool, l: Nat) -> Sort {
 }
 fn mask_dec(s: List<SwissEntry>, g, k: Nat, mask: Nat -> Bool, l: Nat) ->
     Or<MaskHit(s, g, k, mask, l), MaskHit(s, g, k, mask, l) -> Empty> {
-    match decide_true(mask(l)) {
+    match data_decide_true(mask(l)) {
         Inr(no) => Inr(|a: MaskHit(s, g, k, mask, l)| no(a.fst)),
         Inl(h) => match nat_dec(lane_key(s, g, l), k) {
             Inr(ne) => Inr(|a: MaskHit(s, g, k, mask, l)| ne(a.snd)),
@@ -951,7 +951,7 @@ theorem binding_unique(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntr
 }
 theorem swiss_get_or_hit(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a, f: Nat,
     v: SwissValid(m, p, c, s, n, e), u: SwissMaps(c, s, k, a)): swiss_get_or(m, p, c, s, k, f, v.ctrl_len) == a {
-    binding_unique(m, p, c, s, n, e, k, swiss_get_or(m, p, c, s, k, f, v.ctrl_len), a, v,
+    binding_unique(m, p, c, s, n, e, k, read_result(c, s, k, f, probe_key(m, p, c, s, k, v.ctrl_len)), a, v,
         read_maps(c, s, k, f, probe_key(m, p, c, s, k, v.ctrl_len), has_of_binding(c, s, k, a, u)), u)
 }
 
@@ -1394,12 +1394,12 @@ fn probe_from(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, k: Na
 fn triangular_group(groups, start, step: Nat) -> Nat {
     match step { Zero => start, Succ(i) with (ih) => wrap_add(ih, Succ(i), groups) }
 }
-theorem step_fits(step, groups, limit: Nat, h: step < groups, fits: groups < limit): Succ(step) < limit { by omega }
+theorem data_step_fits(step, groups, limit: Nat, h: step < groups, fits: groups < limit): Succ(step) < limit { by omega }
 theorem probe_advance_next(groups, start, step, g: Nat, eq: g == triangular_group(groups, start, step),
     hstep: step < groups, fits: groups < modulus()):
     Pair<increment(modulus(), step) == Succ(step),
         wrap_add(g, increment(modulus(), step), groups) == triangular_group(groups, start, Succ(step))> {
-    let h = increment_exact(modulus(), step, step_fits(step, groups, modulus(), hstep, fits));
+    let h = increment_exact(modulus(), step, data_step_fits(step, groups, modulus(), hstep, fits));
     MkPair(h, binary(|a, b: Nat| wrap_add(a, b, groups), g, triangular_group(groups, start, step),
         increment(modulus(), step), Succ(step), eq, h))
 }
@@ -1432,7 +1432,7 @@ theorem carry<A>(q: A -> Sort, implicit x: A, implicit y: A, eq: x == y, a: q(x)
     J(|z: A, h: x == z| q(z), a, eq)
 }
 theorem backward<A>(implicit x: A, implicit y: A, eq: x == y): y == x { sym(x, y, eq) }
-theorem chain<A>(implicit x: A, implicit y: A, implicit z: A, h: x == y, e: y == z): x == z { trans(x, y, z, h, e) }
+theorem data_chain<A>(implicit x: A, implicit y: A, implicit z: A, h: x == y, e: y == z): x == z { trans(x, y, z, h, e) }
 fn Away(i, j, g, l: Nat) -> Sort { Pair<i == g, j == l> -> Empty }
 fn cell(s: List<SwissEntry>, i, j: Nat) -> SwissEntry { swiss_slot_at(s, eight_times(i) + j) }
 // A single write changes one coordinate. The key there, if live on
@@ -1455,7 +1455,7 @@ theorem frame_maps(c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: Nat,
     let eq = r.slots(i, j, h.lane_lt, diff);
     MkExists(i, MkExists(j, MkHasBindingAt(MkHasKeyAt(carry(|z: Nat| i < z, r.size, h.group_lt), h.lane_lt,
         slot_full_of_eq(d, c, i, j, r.bytes(i, j, diff), h.full),
-        chain(backward(cong_fn(|u: SwissEntry| u.key, eq)), h.key_eq)), chain(backward(cong_fn(|u: SwissEntry| u.val, eq)), b.val_eq))))
+        data_chain(backward(cong_fn(|u: SwissEntry| u.key, eq)), h.key_eq)), data_chain(backward(cong_fn(|u: SwissEntry| u.val, eq)), b.val_eq))))
 }
 theorem frame_iff(c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: Nat,
     r: Frame(c, d, s, t, g, l, k), x, a: Nat, ne: (x == k) -> Empty): Iff<SwissMaps(d, t, x, a), SwissMaps(c, s, x, a)> {
@@ -1470,7 +1470,7 @@ fn UniqueAt(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k: Nat) -> Sort {
 theorem same_key_lane(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, g, l: Nat,
     v: SwissValid(m, p, c, s, n, e), a: HasKeyAt(c, s, g, l, k)): UniqueAt(c, s, g, l, k) {
     |i, j: Nat, b: HasKeyAt(c, s, i, j, k)| v.no_dup(i, j, g, l, b.group_lt, b.lane_lt, a.group_lt,
-        a.lane_lt, b.full, a.full, chain(b.key_eq, backward(a.key_eq)))
+        a.lane_lt, b.full, a.full, data_chain(b.key_eq, backward(a.key_eq)))
 }
 // A live post-write key is either at the target or inherited unchanged.
 // The latter alternative carries the old witness and excludes the target.
@@ -1480,11 +1480,11 @@ fn Origin(c: List<CtrlWord>, s: List<SwissEntry>, g, l, k, i, j, x: Nat) -> Sort
 theorem origin_of(c, d: List<CtrlWord>, s, t: List<SwissEntry>, g, l, k: Nat,
     r: Frame(c, d, s, t, g, l, k), i, j, x: Nat, h: HasKeyAt(d, t, i, j, x)): Origin(c, s, g, l, k, i, j, x) {
     match dec_slot_pair(i, j, g, l) {
-        Inl(a) => Inl(MkPair(a, chain(backward(h.key_eq), chain(binary(lane_key(t), i, g, j, l, a.fst, a.snd),
+        Inl(a) => Inl(MkPair(a, data_chain(backward(h.key_eq), data_chain(binary(lane_key(t), i, g, j, l, a.fst, a.snd),
             r.new(carry(|b: Nat| b < 128, binary(ctrl_byte_at(d), i, g, j, l, a.fst, a.snd), h.full)))))),
         Inr(u) => Inr(MkPair(MkHasKeyAt(carry(|b: Nat| i < b, r.size, h.group_lt), h.lane_lt,
             slot_full_of_eq(d, c, i, j, r.bytes(i, j, u), h.full),
-            chain(backward(cong_fn(|a: SwissEntry| a.key, r.slots(i, j, h.lane_lt, u))), h.key_eq)), u)),
+            data_chain(backward(cong_fn(|a: SwissEntry| a.key, r.slots(i, j, h.lane_lt, u))), h.key_eq)), u)),
     }
 }
 
@@ -1493,7 +1493,7 @@ theorem origin_unique(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry
     a: Origin(c, s, g, l, k, i, j, x), b: Origin(c, s, g, l, k, u, w, x)): Pair<i == u, j == w> {
     match a {
         Inl(y) => match b {
-            Inl(z) => MkPair(chain(y.fst.fst, backward(z.fst.fst)), chain(y.fst.snd, backward(z.fst.snd))),
+            Inl(z) => MkPair(data_chain(y.fst.fst, backward(z.fst.fst)), data_chain(y.fst.snd, backward(z.fst.snd))),
             Inr(z) => false_elim(z.snd(only(u, w, carry(HasKeyAt(c, s, u, w), y.snd, z.fst)))),
         },
         Inr(y) => match b {
@@ -1523,14 +1523,14 @@ theorem frame_sound(m: Nat, p: Probe(m), c, d: List<CtrlWord>, s, t: List<SwissE
             let z = here(carry(|b: Nat| b < 128, eq, h.full));
             let a = carry(ClosedAt(m, p, c, i), backward(y.snd),
                 carry(|b: Nat| ClosedAt(m, p, c, b, k), backward(y.fst.fst), z.snd));
-            MkPair(chain(eq, chain(z.fst, cong_fn(p.tag, backward(y.snd)))),
+            MkPair(data_chain(eq, data_chain(z.fst, cong_fn(p.tag, backward(y.snd)))),
                 |u, w: Nat, lt: u < group_count(m), q: p.group(x, u) == i, b: w < u, o: GroupHasEmpty(d, p.group(x, w))|
                     a(u, w, lt, q, b, back(p.group(x, w), o)))
         },
         Inr(y) => {
             let z = y.fst;
             let a = old_closed(m, p, c, s, n, e, i, j, x, v, z);
-            MkPair(chain(r.bytes(i, j, y.snd), chain(v.tag_sound(i, j, z.group_lt, z.lane_lt, z.full), cong_fn(p.tag, z.key_eq))),
+            MkPair(data_chain(r.bytes(i, j, y.snd), data_chain(v.tag_sound(i, j, z.group_lt, z.lane_lt, z.full), cong_fn(p.tag, z.key_eq))),
                 |u, w: Nat, lt: u < group_count(m), q: p.group(x, u) == i, b: w < u, o: GroupHasEmpty(d, p.group(x, w))|
                     a(u, w, lt, q, b, back(p.group(x, w), o)))
         },
@@ -1545,7 +1545,7 @@ theorem frame_valid(m: Nat, p: Probe(m), c, d: List<CtrlWord>, s, t: List<SwissE
     a, b: Nat, count: a == list_count_full(d), emp: b == list_count_empty(d), pos: 0 < b): SwissValid(m, p, d, t, a, b) {
     let sound = frame_sound(m, p, c, d, s, t, n, e, g, l, k, v, r, empty, here);
     let src = origin_of(c, d, s, t, g, l, k, r);
-    MkSwissValid(v.fits, chain(r.size, v.ctrl_len), chain(size, v.slots_len), valid, count, emp, pos,
+    MkSwissValid(v.fits, data_chain(r.size, v.ctrl_len), data_chain(size, v.slots_len), valid, count, emp, pos,
         |i, j: Nat, h: i < len(d), q: j < 8, f: SlotFull(d, i, j)|
             sound(i, j, lane_key(t, i, j), MkHasKeyAt(h, q, f, Refl())).fst,
         |i, j, u, w: Nat, h: i < len(d), q: j < 8, y: u < len(d), z: w < 8,
@@ -1557,7 +1557,7 @@ theorem frame_valid(m: Nat, p: Probe(m), c, d: List<CtrlWord>, s, t: List<SwissE
 }
 theorem write_bound(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n, e, g, l: Nat,
     v: SwissValid(m, p, c, s, n, e), h: g < len(c), q: l < 8): eight_times(g) + l < len(s) {
-    carry(|z: Nat| eight_times(g) + l < z, chain(cong_fn(eight_times, v.ctrl_len), backward(v.slots_len)),
+    carry(|z: Nat| eight_times(g) + l < z, data_chain(cong_fn(eight_times, v.ctrl_len), backward(v.slots_len)),
         scan_fits(eight_times(g), l, eight_times(len(c)), group_fits(g, len(c), h), q))
 }
 
@@ -1573,7 +1573,7 @@ theorem swiss_update_valid(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<Swiss
         slot_at_put_other_lane(s, g, l, w, h.lane_lt), |f: SlotFull(c, g, l)| h.key_eq, |f: SlotFull(c, g, l)| key);
     MkInsertResultSpec(frame_valid(m, p, c, c, s, t, n, e, g, l, k, v, r, same_key_lane(m, p, c, s, n, e, k, g, l, v, h),
         |z: SlotEmpty(c, g, l)| MkExists(l, MkPair(h.lane_lt, z)),
-        |f: SlotFull(c, g, l)| MkPair(chain(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), cong_fn(p.tag, h.key_eq)),
+        |f: SlotFull(c, g, l)| MkPair(data_chain(v.tag_sound(g, l, h.group_lt, h.lane_lt, f), cong_fn(p.tag, h.key_eq)),
             old_closed(m, p, c, s, n, e, g, l, k, v, h)), length_replace(s, i, w), v.valid_ctrl, n, e, v.len_eq, v.empties_eq, v.empties_pos),
         MkExists(g, MkExists(l, MkHasBindingAt(MkHasKeyAt(h.group_lt, h.lane_lt, h.full, key), slot_value_written(s, i, k, a, b)))),
         frame_iff(c, c, s, t, g, l, k, r))
@@ -1596,13 +1596,13 @@ theorem fresh_counts(c, d: List<CtrlWord>, g, l, tag, n, e, code: Nat, h: SlotAv
     Pair<commit_next_len(n, code) == list_count_full(d), Pair<commit_next_emp(e, code) == list_count_empty(d), 0 < commit_next_emp(e, code)>> {
     let x = ctrl_byte_at(c, g, l);
     let z = byte_is_empty_of_ne(tag, bit_lt_ne(tag, 128, lt));
-    MkPair(chain(f.grows, tally_up(n, list_count_full(c), list_count_full(d), byte_is_full(x), byte_is_full(tag),
+    MkPair(data_chain(f.grows, tally_up(n, list_count_full(c), list_count_full(d), byte_is_full(x), byte_is_full(tag),
         a, delta.fst, byte_is_full_of_ge(x, vacant_bound(x, h)), byte_is_full_of_lt(tag, lt))),
         match h {
-            Inl(q) => MkPair(list_succ_inj(commit_next_emp(e, code), list_count_empty(d), chain(f.empty(q).fst,
+            Inl(q) => MkPair(list_succ_inj(commit_next_emp(e, code), list_count_empty(d), data_chain(f.empty(q).fst,
                 backward(tally_down(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(tag),
                     b, delta.snd, byte_is_empty_of_eq(x, q), z)))), f.empty(q).snd),
-            Inr(q) => MkPair(chain(f.deleted(q), tally_same(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(tag),
+            Inr(q) => MkPair(data_chain(f.deleted(q), tally_same(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(tag),
                 b, delta.snd, byte_is_empty_of_ne(x, |eq: x == 128| tag_conflict(x, eq, q)), z)),
                 carry(|u: Nat| 0 < u, backward(f.deleted(q)), pos)),
         })
@@ -1612,7 +1612,7 @@ theorem fresh_closed(m: Nat, p: Probe(m), laws: ProbeLaws(m, p), c: List<CtrlWor
     h: step < group_count(m), at_step: p.group(k, step) == g,
     before: Pi(|j: Nat| j < step -> GroupHasEmpty(c, p.group(k, j)) -> Empty)): ClosedAt(m, p, c, g, k) {
     |i, j: Nat, q: i < group_count(m), eq: p.group(k, i) == g, b: j < i|
-        before(j, carry(|z: Nat| j < z, laws.injective(k, i, step, q, h, chain(eq, backward(at_step))), b))
+        before(j, carry(|z: Nat| j < z, laws.injective(k, i, step, q, h, data_chain(eq, backward(at_step))), b))
 }
 theorem swiss_insert_fresh_valid(m: Nat, p: Probe(m), laws: ProbeLaws(m, p), c: List<CtrlWord>, s: List<SwissEntry>,
     n, e, k, a, g, l, code: Nat, v: SwissValid(m, p, c, s, n, e), no: PhysicalHas(c, s, k) -> Empty,
@@ -1636,7 +1636,7 @@ theorem swiss_insert_fresh_valid(m: Nat, p: Probe(m), laws: ProbeLaws(m, p), c: 
     let counts = fresh_counts(c, d, g, l, tag, n, e, code, av, lt, v.len_eq, v.empties_eq, v.empties_pos, z.counts, f);
     MkInsertResultSpec(frame_valid(m, p, c, d, s, t, n, e, g, l, k, v, r,
         |u, j: Nat, y: HasKeyAt(c, s, u, j, k)| false_elim(no(MkExists(u, MkExists(j, y)))),
-        |y: SlotEmpty(d, g, l)| false_elim(bit_lt_ne(tag, 128, lt, chain(backward(z.here), y))),
+        |y: SlotEmpty(d, g, l)| false_elim(bit_lt_ne(tag, 128, lt, data_chain(backward(z.here), y))),
         |y: SlotFull(d, g, l)| MkPair(z.here, path), length_replace(s, i, w),
         valid_ctrl_put_byte(c, g, l, tag, v.valid_ctrl, h, Inl(lt)), commit_next_len(n, code), commit_next_emp(e, code),
         counts.fst, counts.snd.fst, counts.snd.snd),
@@ -1692,7 +1692,7 @@ theorem commit_fresh(m: Nat, p: Probe(m), laws: ProbeLaws(m, p), c: List<CtrlWor
     let pos = slot_position(i);
     let z = slot_div8_mod8(i, g, l, w.flat, w.lane.below);
     let run = fresh_write(m, p, c, s, e, k, a);
-    let eq = chain(cong_fn(|j: Nat| run(j, g, l), backward(w.flat)),
+    let eq = data_chain(cong_fn(|j: Nat| run(j, g, l), backward(w.flat)),
         binary(run(i), g, pos.group, l, pos.lane, backward(z.fst), backward(z.snd)));
     carry(CommitOK(m, p, c, s, n, e, k, a), eq,
         commit_at(m, p, laws, c, s, n, e, k, a, g, l, v, no, room,
@@ -1724,7 +1724,8 @@ theorem commit_cases(m: Nat, p: Probe(m), laws: ProbeLaws(m, p), c: List<CtrlWor
 theorem swiss_commit_insert_spec(m: Nat, p: Probe(m), laws: ProbeLaws(m, p), c: List<CtrlWord>, s: List<SwissEntry>, n, e, k, a: Nat,
     v: SwissValid(m, p, c, s, n, e), room: Or<PhysicalHas(c, s, k), 1 < e>):
     CommitOK(m, p, c, s, n, e, k, a, swiss_commit_insert(m, p, c, s, swiss_probe_insert(m, p, c, s, k, v.ctrl_len), e, k, a)) {
-    commit_cases(m, p, laws, c, s, n, e, k, a, v, room, swiss_probe_insert(m, p, c, s, k, v.ctrl_len),
+    let result = swiss_probe_insert(m, p, c, s, k, v.ctrl_len);
+    commit_cases(m, p, laws, c, s, n, e, k, a, v, room, result,
         swiss_probe_insert_spec(m, p, c, s, n, e, k, v))
 }
 
@@ -1776,15 +1777,15 @@ theorem remove_at(m: Nat, p: Probe(m), c: List<CtrlWord>, s: List<SwissEntry>, n
         |i, j: Nat, q: j < 8, ne: Away(i, j, g, l)| Refl(), |f: SlotFull(c, g, l)| h.key_eq, |f: SlotFull(d, g, l)| h.key_eq);
     let down = tally_down(n, list_count_full(c), list_count_full(d), byte_is_full(x), byte_is_full(b), v.len_eq,
         z.counts.fst, byte_is_full_of_lt(x, h.full), byte_is_full_of_ge(b, u.vacant));
-    let count = chain(u.shrink, cong_fn(previous, backward(down)));
-    let emp = chain(u.count, removal_tally(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(b),
+    let count = data_chain(u.shrink, cong_fn(previous, backward(down)));
+    let emp = data_chain(u.count, removal_tally(e, list_count_empty(c), list_count_empty(d), byte_is_empty(x), byte_is_empty(b),
         v.empties_eq, z.counts.snd, byte_is_empty_of_ne(x, bit_lt_ne(x, 128, h.full))));
     MkRemoveResultSpec(frame_valid(m, p, c, d, s, s, n, e, g, l, k, v, r, only,
-        |a: SlotEmpty(d, g, l)| u.stop(chain(backward(z.here), a)), |f: SlotFull(d, g, l)| false_elim(vacant(f)),
+        |a: SlotEmpty(d, g, l)| u.stop(data_chain(backward(z.here), a)), |f: SlotFull(d, g, l)| false_elim(vacant(f)),
         Refl(), valid_ctrl_put_byte(c, g, l, b, v.valid_ctrl, h.group_lt, u.valid),
         remove_next_len(n, code), remove_next_emp(e, code), count, emp, u.pos),
         remove_missing(c, d, s, g, l, k, r, only, vacant), frame_iff(c, d, s, s, g, l, k, r),
-        |a: PhysicalHas(c, s, k)| chain(next_eq(count), down),
+        |a: PhysicalHas(c, s, k)| data_chain(next_eq(count), down),
         |no: PhysicalHas(c, s, k) -> Empty| false_elim(no(MkExists(g, MkExists(l, h)))))
 }
 

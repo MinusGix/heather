@@ -7,7 +7,7 @@ use heather_elab_v2_arena::{
 use heather_k1::Expr;
 use heather_k1_tactics::live::{CUTSAT_CONSTANT_EQ, Procedure::*, TacRunner};
 use heather_syntax_v2::parse_file;
-use std::fmt::Write;
+use std::{fmt::Write, fs, path::Path};
 
 use std::sync::{
     Arc,
@@ -48,41 +48,25 @@ pub(super) fn run(name: &str, n: usize) -> Point {
     let mut m = Module::default();
     let nodes = Arc::new(AtomicUsize::new(0));
     let noise = join(n, |i| format!("z{i}: Nat"));
-    let files: &[&str] = match name {
-        "live.bool" | "live.prefix" => &["support", "reflect_kit", "bool_taut"],
-        "live.lrat" => &["support", "lrat"],
-        "live.cdcl" => &[
-            "support",
-            "lrat",
-            "cdcl_watch",
-            "cdcl_uip",
-            "cdcl",
-            "cdcl_bool",
-        ],
-        "live.cutsat" => &["support", "arithmetic", "ring", "cutsat_cert", "cutsat_solver"],
-        "live.search" => &["support", "reflect_kit", "requests", "proof_context"],
-        "live.snapshot" => &[],
+    let entry = match name {
+        "live.bool" | "live.prefix" => Some("std/tactic/bool_taut.hthr"),
+        "live.lrat" => Some("std/tactic/lrat.hthr"),
+        "live.cdcl" => Some("std/tactic/cdcl_bool.hthr"),
+        "live.cutsat" => Some("std/tactic_engines/cutsat_solver.hthr"),
+        "live.search" => Some("std/tactic/proof_context.hthr"),
+        "live.snapshot" => None,
         _ => unreachable!(),
     };
-    let root = if name == "live.cutsat" {
-        "tactic_engines"
-    } else {
-        "tactic"
-    };
-    for f in files {
-        let path = format!(
-            "{}/../../lib/std/{root}/{f}.hthr",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let src = std::fs::read_to_string(path).unwrap();
-        add(
-            &mut m,
-            &src.lines()
-                .filter(|s| !s.starts_with("import "))
-                .collect::<Vec<_>>()
-                .join("\n")
-                .replace("fn bool_taut(", "fn imported_bool_taut("),
-        );
+    if let Some(path) = entry {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let entry = root.join(path);
+        let src = fs::read_to_string(&entry).unwrap();
+        for file in crate::modules::files::discover(&entry, Some(&root), src).unwrap() {
+            let mut ast = parse_file(&file.text);
+            assert!(ast.errors.is_empty(), "{}", file.name);
+            ast.roots.drain(..file.imports.len());
+            m.extend(&ast).unwrap_or_else(|e| panic!("{}: {e:?}", file.name));
+        }
     }
     let mut setup = String::new();
     let (procedure, goal) = match name {

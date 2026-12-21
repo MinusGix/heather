@@ -1,4 +1,4 @@
-import reflect_kit;
+import self::reflect_kit;
 
 // The effect signature is closed over the requests used by proof_context.
 // Scoped goals are explicit arguments, so a focused leaf cannot change

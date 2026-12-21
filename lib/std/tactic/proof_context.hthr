@@ -1,4 +1,4 @@
-import requests;
+import self::requests;
 
 struct StatementView { binders: List<Opened>, result: Nat, head: Head }
 fn is_pi(h: Head) -> Bool {
@@ -73,7 +73,7 @@ fn collect_facts<A, B>(xs: List<A>, inspect: A -> Tac<List<B>>) -> Tac<List<B>> 
     match xs {
         Nil => Pure(Nil<B>),
         Cons(x, t) with (ih) => bind(inspect(x), |here: List<B>|
-            bind(ih, |more: List<B>| Pure(append(here, more)))),
+            bind(ih, |more: List<B>| Pure(tactic_append(here, more)))),
     }
 }
 fn any_matches<A>(xs: List<A>, test: A -> Tac<Bool>) -> Tac<Bool> {

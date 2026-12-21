@@ -1,5 +1,5 @@
-import list;
-import bitset;
+import self::list;
+import self::bitset;
 
 struct SlotKey { idx: Nat, generation: Nat }
 theorem slot_ext(a, b: SlotKey, h: a.idx == b.idx, g: a.generation == b.generation): a == b {
@@ -210,11 +210,11 @@ theorem retired_read<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k)):
 theorem slot_remove_makes_stale<A>(s: SlotMap<A>, k: SlotKey, h: slot_Has(s, k)): slot_Stale(slot_remove(s, k), k) {
     MkExists(Vacant<A>(Succ(k.generation)), MkPair(retired_read(s, k, h), same_limit(Succ(k.generation))))
 }
-theorem choose_self<A>(b: Bool, x: A): choose(b, x, x) == x { match b { True => Refl(), False => Refl() } }
+theorem data_choose_self<A>(b: Bool, x: A): choose(b, x, x) == x { match b { True => Refl(), False => Refl() } }
 theorem retire_miss<A>(s: SlotMap<A>, k: SlotKey, e: SlotEntry<A>, p: nth(s.entries, k.idx) == Some(e),
     no: slot_Has(s, k) -> Empty): retire(k, e) == e {
     match e generalizing (p) {
-        Vacant(g) => choose_self(same(g, k.generation), Vacant<A>(g)),
+        Vacant(g) => data_choose_self(same(g, k.generation), Vacant<A>(g)),
         Occupied(g, v) => cong_fn(|b: Bool| choose(b, Vacant<A>(Succ(g)), Occupied(g, v)),
             force_false(same(g, k.generation), |q: same(g, k.generation) == True|
                 no(MkExists(v, slot_chain(p, cong_fn(|n: Nat| Some(Occupied(n, v)), same_sound(g, k.generation, q))))))),

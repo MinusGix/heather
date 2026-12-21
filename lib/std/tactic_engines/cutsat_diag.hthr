@@ -1,4 +1,4 @@
-import cutsat_solver;
+import self::cutsat_solver;
 
 // " + "
 fn text_add() -> List<Nat> { [32, 43, 32] }
@@ -107,21 +107,21 @@ fn text_fails() -> List<Nat> { [32, 8212, 32, 102, 97, 105, 108, 115, 32, 105, 1
 struct SnapLocal { id: Nat, name: List<Nat> }
 inductive SnapHead {
     Local(i: Nat), Literal(n: Nat), Field(name: List<Nat>), Ctor(name: List<Nat>),
-    Global(tag: Nat, name: List<Nat>), Other
+    EngineGlobal(tag: Nat, name: List<Nat>), Other
 }
-struct SnapInfo {
+struct EngineSnapInfo {
     locals: List<SnapLocal>, headOf: Nat -> SnapHead, argsOf: Nat -> List<Nat>
 }
 struct AtomEntry { handle: Nat, bv: Option<Nat>, node: Option<Nat>, width: Nat }
 struct HypEntry { atom: CAtom, refs: List<Nat>, vars: List<Nat> }
 fn concat(xs: List<List<Nat>>) -> List<Nat> {
-    match xs { Nil => Nil, Cons(x, rest) with (ih) => append(x, ih) }
+    match xs { Nil => Nil, Cons(x, rest) with (ih) => engine_append(x, ih) }
 }
 fn cs_nat_dec_go(fuel, n: Nat, acc: List<Nat>) -> List<Nat> {
     match fuel generalizing (n, acc) {
         Zero => acc,
         Succ(f) with (ih) => {
-            let qr := divmod(n, 10);
+            let qr := engine_divmod(n, 10);
             let more := Cons(plus(qr.snd, 48), acc);
             match qr.fst { Zero => more, Succ(_) => ih(qr.fst, more) }
         }
@@ -139,7 +139,7 @@ fn cs_lookup_local_name(ls: List<SnapLocal>, id: Nat) -> Option<List<Nat>> {
 }
 fn cs_short_name_go(cs, cur: List<Nat>) -> List<Nat> {
     match cs generalizing (cur) {
-        Nil => reverse(cur),
+        Nil => engine_reverse(cur),
         Cons(c, rest) with (ih) => ih(choose(same(c, 58), Nil, Cons(c, cur)))
     }
 }
@@ -155,7 +155,7 @@ fn cs_join_str(sep: List<Nat>, xs: List<List<Nat>>) -> List<Nat> {
 
 // Tag 0 is unrecognized. Tags 1..7 are BV binary operations, 8..12
 // natural operations and 13..15 integer operations, in the table order.
-fn binary(tag: Nat) -> Option<List<Nat>> {
+fn engine_binary(tag: Nat) -> Option<List<Nat>> {
     let ops: List<List<Nat>> := [text_add(), text_sub(), text_mul(), text_shl(), text_shr(), text_band(), text_bor(),
         text_add(), text_sub(), text_mul(), text_div(), text_mod(), text_add(), text_sub(), text_mul()];
     match tag { Zero => None, Succ(i) => nth(ops, i) }
@@ -163,11 +163,11 @@ fn binary(tag: Nat) -> Option<List<Nat>> {
 fn tag_of(h: SnapHead) -> Nat {
     match h {
         Local(_) => 0, Literal(_) => 0, Field(_) => 0, Ctor(_) => 0,
-        Global(t, _) => t, Other => 0
+        EngineGlobal(t, _) => t, Other => 0
     }
 }
-fn cs_is_compound_node(s: SnapInfo, i: Nat) -> Bool {
-    match binary(tag_of(s.headOf(i))) {
+fn cs_is_compound_node(s: EngineSnapInfo, i: Nat) -> Bool {
+    match engine_binary(tag_of(s.headOf(i))) {
         None => False, Some(_) => same(len(s.argsOf(i)), 2)
     }
 }
@@ -180,30 +180,30 @@ fn pp_call(name: List<Nat>, args: List<Nat>, pp: Nat -> List<Nat>) -> List<Nat> 
 fn literal(h: SnapHead) -> Bool {
     match h {
         Local(_) => False, Literal(_) => True, Field(_) => False,
-        Ctor(_) => False, Global(_, _) => False, Other => False
+        Ctor(_) => False, EngineGlobal(_, _) => False, Other => False
     }
 }
 // 16 zero/min, 17 one, 18 bv.ofNat, 19 Int.OfNat, 20 toNat,
 // 21 toInt, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 wordOfNat.
-fn pp_global(s: SnapInfo, t: Nat, name: List<Nat>, args: List<Nat>, pp, arg: Nat -> List<Nat>) -> List<Nat> {
+fn pp_global(s: EngineSnapInfo, t: Nat, name: List<Nat>, args: List<Nat>, pp, arg: Nat -> List<Nat>) -> List<Nat> {
     let short := cs_short_name(name);
     let a := unwrap(nth(args, 0), 0);
     let b := unwrap(nth(args, 1), 0);
     let one := same(len(args), 1);
-    match binary(t) {
+    match engine_binary(t) {
         Some(op) => choose(same(len(args), 2), concat([arg(a), op, arg(b)]), short),
         None => choose(same(t, 16), text_zero(),
             choose(same(t, 17), text_one(),
             choose(same(t, 18), choose(one,
                 choose(literal(s.headOf(a)), pp(a), concat([text_of_nat_open(), pp(a), text_close()])), text_of_nat()),
             choose(same(t, 19), choose(one, pp(a), text_int_of_nat()),
-            choose(same(t, 20), choose(one, append(arg(a), text_dot_nat()), text_to_nat()),
-            choose(same(t, 21), choose(one, append(arg(a), text_dot_int()), text_to_int()),
+            choose(same(t, 20), choose(one, engine_append(arg(a), text_dot_nat()), text_to_nat()),
+            choose(same(t, 21), choose(one, engine_append(arg(a), text_dot_int()), text_to_int()),
             choose(member([22, 23], t), choose(one, Cons(45, arg(a)), text_minus()),
                 pp_call(short, args, pp))))))))
     }
 }
-fn cs_pp_node(s: SnapInfo, fuel, node: Nat) -> List<Nat> {
+fn cs_pp_node(s: EngineSnapInfo, fuel, node: Nat) -> List<Nat> {
     match fuel generalizing (node) {
         Zero => text_unknown(),
         Succ(f) with (pp) => {
@@ -217,13 +217,13 @@ fn cs_pp_node(s: SnapInfo, fuel, node: Nat) -> List<Nat> {
                     Cons(r, rest) => concat([arg(r), text_dot(), pp_call(name, rest, pp)])
                 },
                 Ctor(name) => pp_call(name, args, pp),
-                Global(t, name) => pp_global(s, t, name, args, pp, arg),
+                EngineGlobal(t, name) => pp_global(s, t, name, args, pp, arg),
                 Other => text_unknown()
             }
         }
     }
 }
-fn cs_is_const_atom(s: SnapInfo, a: AtomEntry) -> Bool {
+fn cs_is_const_atom(s: EngineSnapInfo, a: AtomEntry) -> Bool {
     match a.bv {
         None => match a.node { None => False, Some(i) => literal(s.headOf(i)) },
         Some(i) => {
@@ -237,30 +237,30 @@ fn cs_is_const_atom(s: SnapInfo, a: AtomEntry) -> Bool {
 fn atom_node(a: AtomEntry) -> Option<Nat> {
     match a.bv { None => a.node, Some(i) => Some(i) }
 }
-fn cs_is_input_var_atom(s: SnapInfo, a: AtomEntry) -> Bool {
+fn cs_is_input_var_atom(s: EngineSnapInfo, a: AtomEntry) -> Bool {
     match atom_node(a) {
         None => False,
         Some(i) => match s.headOf(i) {
             Local(_) => True, Literal(_) => False, Field(_) => False,
-            Ctor(_) => False, Global(_, _) => False, Other => False
+            Ctor(_) => False, EngineGlobal(_, _) => False, Other => False
         }
     }
 }
-fn cs_pp_atom(s: SnapInfo, a: AtomEntry, idx: Nat) -> List<Nat> {
+fn cs_pp_atom(s: EngineSnapInfo, a: AtomEntry, idx: Nat) -> List<Nat> {
     match atom_node(a) {
         Some(i) => cs_pp_node(s, 8, i),
-        None => append(text_atom(), cs_nat_dec_str(idx))
+        None => engine_append(text_atom(), cs_nat_dec_str(idx))
     }
 }
-fn model_entry(s: SnapInfo, a: AtomEntry, i: Nat, m: List<Pair<Nat, Int>>) -> List<Nat> {
+fn model_entry(s: EngineSnapInfo, a: AtomEntry, i: Nat, m: List<Pair<Nat, Int>>) -> List<Nat> {
     concat([cs_pp_atom(s, a, i), text_equals(), cs_int_dec_str(eval_model_lookup(m, i))])
 }
-fn cs_collect_model_entries(s: SnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>,
+fn cs_collect_model_entries(s: EngineSnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>,
     vars, exprs, consts: List<List<Nat>>) -> List<List<Nat>> {
     match xs generalizing (i, vars, exprs, consts) {
         Nil => {
-            let entries := append(reverse(vars), reverse(exprs));
-            match entries { Nil => reverse(consts), Cons(_, _) => entries }
+            let entries := engine_append(engine_reverse(vars), engine_reverse(exprs));
+            match entries { Nil => engine_reverse(consts), Cons(_, _) => entries }
         },
         Cons(a, rest) with (ih) => {
             let e := model_entry(s, a, i, m);
@@ -270,12 +270,12 @@ fn cs_collect_model_entries(s: SnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pa
         }
     }
 }
-fn cs_format_model(s: SnapInfo, xs: List<AtomEntry>, m: List<Pair<Nat, Int>>) -> List<Nat> {
+fn cs_format_model(s: EngineSnapInfo, xs: List<AtomEntry>, m: List<Pair<Nat, Int>>) -> List<Nat> {
     let entries := cs_collect_model_entries(s, xs, 0, m, Nil, Nil, Nil);
     match entries { Nil => text_empty_model(), Cons(_, _) => cs_join_str(text_comma(), entries) }
 }
 struct ModelNote { at: Option<Nat>, label: List<Nat>, detail: List<Nat> }
-fn cs_model_notes(s: SnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) -> List<ModelNote> {
+fn cs_model_notes(s: EngineSnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) -> List<ModelNote> {
     match xs generalizing (i) {
         Nil => Nil,
         Cons(a, rest) with (ih) => Cons(MkModelNote(Some(a.handle), text_model(),
@@ -299,9 +299,9 @@ fn cs_hyps_have_bv_wrap(hs: List<HypEntry>) -> Bool {
     match hs { Nil => False, Cons(h, rest) with (ih) => either(cs_hyp_is_bv_wrap_dvd(h), ih) }
 }
 struct CsWrapInfo { unsigned: List<Nat>, signed: List<Nat>, widths: List<Nat> }
-fn cs_classify_wrap_atoms(s: SnapInfo, xs: List<AtomEntry>, idx: Nat, u, v, w: List<Nat>) -> CsWrapInfo {
+fn cs_classify_wrap_atoms(s: EngineSnapInfo, xs: List<AtomEntry>, idx: Nat, u, v, w: List<Nat>) -> CsWrapInfo {
     match xs generalizing (idx, u, v, w) {
-        Nil => MkCsWrapInfo(u, v, reverse(w)),
+        Nil => MkCsWrapInfo(u, v, engine_reverse(w)),
         Cons(a, rest) with (ih) => match a.bv {
             None => ih(Succ(idx), u, v, w),
             Some(i) => {
@@ -326,7 +326,7 @@ fn relax_atom(a: CAtom) -> CAtom {
 }
 fn cs_relax_bv_hyps_go(hs: List<HypEntry>, allIds, signedIds: List<Nat>, next: Nat, acc: List<Row>) -> List<Row> {
     match hs generalizing (next, acc) {
-        Nil => reverse(acc),
+        Nil => engine_reverse(acc),
         Cons(h, rest) with (ih) => {
             let hi := both(member(h.refs, 81), cs_single_var_in(h.vars, allIds));
             let lo := both(member(h.refs, 64), cs_single_var_in(h.vars, signedIds));
@@ -342,7 +342,7 @@ fn cs_format_widths(ws: List<Nat>) -> List<Nat> {
     match ws { Nil => text_width(), Cons(_, _) => cs_join_str(text_slash(), map(ws, cs_nat_dec_str)) }
 }
 inductive CsRelaxRes { CsRelaxUnsat, CsRelaxSat(m: List<Pair<Nat, Int>>), CsRelaxUnknown }
-fn pow_two(n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => plus(ih, ih) } }
+fn engine_pow_two(n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => plus(ih, ih) } }
 fn cs_model_fits_bv(xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) -> Bool {
     match xs generalizing (i) {
         Nil => True,
@@ -350,7 +350,7 @@ fn cs_model_fits_bv(xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) -> Boo
             None => ih(Succ(i)),
             Some(_) => match eval_model_lookup(m, i) {
                 NegSucc(_) => False,
-                OfNat(n) => both(leb(Succ(n), pow_two(a.width)), ih(Succ(i)))
+                OfNat(n) => both(leb(Succ(n), engine_pow_two(a.width)), ih(Succ(i)))
             }
         }
     }
@@ -392,7 +392,7 @@ fn cs_hyps_have_wrapped_lit(hs: List<HypEntry>) -> Bool {
 fn diagnosis(msg, label, detail: List<Nat>, notes: List<ModelNote>) -> Pair<List<Nat>, List<ModelNote>> {
     MkPair(msg, Cons(MkModelNote(None, label, detail), notes))
 }
-fn cs_diagnose_sat(k: Solvers, s: SnapInfo, xs: List<AtomEntry>, hs: List<HypEntry>, m: List<Pair<Nat, Int>>) -> Pair<List<Nat>, List<ModelNote>> {
+fn cs_diagnose_sat(k: Solvers, s: EngineSnapInfo, xs: List<AtomEntry>, hs: List<HypEntry>, m: List<Pair<Nat, Int>>) -> Pair<List<Nat>, List<ModelNote>> {
     let witness := cs_format_model(s, xs, m);
     let notes := cs_model_notes(s, xs, 0, m);
     let info := cs_classify_wrap_atoms(s, xs, 0, Nil, Nil, Nil);
@@ -407,7 +407,7 @@ fn cs_diagnose_sat(k: Solvers, s: SnapInfo, xs: List<AtomEntry>, hs: List<HypEnt
             diagnosis(concat([prefix, why, counter, witness, text_close()]), label, witness, notes)
         },
         True => {
-            let rows := cs_relax_bv_hyps_go(hs, append(info.unsigned, info.signed), info.signed, 0, Nil);
+            let rows := cs_relax_bv_hyps_go(hs, engine_append(info.unsigned, info.signed), info.signed, 0, Nil);
             match cs_check_int_relaxation(k, len(xs), rows) {
                 CsRelaxUnsat => {
                     let culprit := cs_wrap_culprit(hs, m, w);

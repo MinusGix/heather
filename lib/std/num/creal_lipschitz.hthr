@@ -1,4 +1,4 @@
-import rat;
+import self::rat;
 
 // Regular rational approximations. A strict gap must persist on a tail.
 struct CReal {
@@ -67,10 +67,10 @@ theorem compare_sample(x, y: CReal, m, n, j: Nat):
             radd(errsum(m, n), errsum(j, j)), same_refl(rsub(x.at(j), y.at(j))),
             add_add_add_comm(inv_pow2(m), inv_pow2(j), inv_pow2(n), inv_pow2(j))));
 theorem reserve_gap(a, b, r, e, t, u, v: Rat, h: rLe(a, radd(b, radd(e, t))),
-    small: rLe(t, u), twice: rSame(radd(u, u), v), bad: rLe(radd(radd(r, e), v), a)): rLe(radd(r, u), b) {
+    small: rLe(t, u), nat_twice: rSame(radd(u, u), v), bad: rLe(radd(radd(r, e), v), a)): rLe(radd(r, u), b) {
     let z = radd(e, u);
     let eq = same_trans(radd(radd(r, u), z), radd(radd(r, e), radd(u, u)), radd(radd(r, e), v),
-        add_add_add_comm(r, u, e, u), radd_respects(radd(r, e), radd(r, e), radd(u, u), v, same_refl(radd(r, e)), twice));
+        add_add_add_comm(r, u, e, u), radd_respects(radd(r, e), radd(r, e), radd(u, u), v, same_refl(radd(r, e)), nat_twice));
     add_le_cancel_r(radd(r, u), b, z,
         le_of_same_of_le(radd(radd(r, u), z), radd(radd(r, e), v), radd(b, z), eq,
             rle_trans(radd(radd(r, e), v), a, radd(b, z), bad,
@@ -260,7 +260,7 @@ theorem upper_from_order(x, y: CReal, h: real_le(x.at, y.at), w: Gap(fixed(rzero
                     same_sym(radd(rzero(), inv_succ(w.k)), inv_succ(w.k), rzero_add(inv_succ(w.k))),
                     J(|i: Nat, e: Succ(pred(j)) == i| rLe(radd(rzero(), inv_succ(w.k)), rsub(x.at(i), y.at(i))),
                         w.persists(pred(j), pred_mono(Succ(w.start), j, p)),
-                        pred_recover(j, le_trans(1, Succ(w.start), j, lift_le(0, w.start, nonneg(w.start)), p))))),
+                        pred_recover(j, le_trans(1, Succ(w.start), j, nat_lift_le(0, w.start, nonneg(w.start)), p))))),
             add_sub_self(y.at(j), x.at(j)))));
 theorem order_sample(x, y: CReal, h: real_le(x.at, y.at), m, n: Nat): rLe(x.at(m), radd(y.at(n), errsum(m, n))) =
     sub_to_sum(x.at(m), y.at(n), errsum(m, n),
@@ -427,12 +427,12 @@ theorem parity_limit(g: RatLip, f: CReal -> CReal, keep: PreservesNear(f),
 // Quantify over every representative of the pointwise negation. The
 // canonical choice y = real_neg(x) has the required witness real_neg_at(x).
 fn Negates(x, y: CReal) -> Sort { Pi(|j: Nat| rneg(x.at(j)) == y.at(j)) }
-theorem parity(g: RatLip, f: CReal -> CReal, keep: PreservesNear(f),
+theorem real_parity(g: RatLip, f: CReal -> CReal, keep: PreservesNear(f),
     h: Pi(|q: Rat| RealSame(g.f(rneg(q)), f(g.f(q)))), x, y: CReal, p: Negates(x, y)):
     RealSame(ext(g, y), f(ext(g, x))) =
     parity_limit(g, f, keep, x, y, |j: Nat| J(|a: Rat, e: rneg(x.at(j)) == a| RealSame(g.f(a), f(image(g, x, j))),
         h(x.at(j)), p(j)));
 theorem ext_odd(g: RatLip, h: Pi(|q: Rat| RealSame(g.f(rneg(q)), real_neg(g.f(q)))), x, y: CReal, p: Negates(x, y)):
-    RealSame(ext(g, y), real_neg(ext(g, x))) = parity(g, real_neg, neg_near, h, x, y, p);
+    RealSame(ext(g, y), real_neg(ext(g, x))) = real_parity(g, real_neg, neg_near, h, x, y, p);
 theorem ext_even(g: RatLip, h: Pi(|q: Rat| RealSame(g.f(rneg(q)), g.f(q))), x, y: CReal, p: Negates(x, y)):
-    RealSame(ext(g, y), ext(g, x)) = parity(g, real_id, id_near, h, x, y, p);
+    RealSame(ext(g, y), ext(g, x)) = real_parity(g, real_id, id_near, h, x, y, p);

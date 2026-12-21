@@ -1,4 +1,4 @@
-import reflect_kit;
+import self::reflect_kit;
 
 // A plan returns a refusal for a broken query and an accepted None for
 // an ordinary mismatch. This distinction matters when scanning locals.

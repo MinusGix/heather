@@ -1,5 +1,5 @@
-import int;
-import bounded;
+import self::int;
+import self::bounded;
 
 struct ToInt<C> { to_int: C -> Int }
 fn id_int(x: Int) -> Int { x }
@@ -71,14 +71,14 @@ theorem fits_convex<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F),
 
 struct SignedArith<C>(f: C -> Int, F: Int -> Sort) {
     arith: IntArith<C>(f, F),
-    negate: Pi(|a: C| Squash(F(neg(f(a)))) -> C),
-    law: Pi(|a: C| Pi(|h: Squash(F(neg(f(a))))| f(negate(a, h)) == neg(f(a)))),
+    negate: Pi(|a: C| Squash(F(int_neg(f(a)))) -> C),
+    law: Pi(|a: C| Pi(|h: Squash(F(int_neg(f(a))))| f(negate(a, h)) == int_neg(f(a)))),
 }
 fn neg_checked<C>(f: C -> Int, F: Int -> Sort, d: SignedArith<C>(f, F),
-    x: C, h: Squash(F(neg(f(x))))) -> C { d.negate(x, h) }
+    x: C, h: Squash(F(int_neg(f(x))))) -> C { d.negate(x, h) }
 
 theorem lt_reflects_int<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), a, b: C):
-    Reflects::<iLt(f(a), f(b))>(lt_bit_int(f, F, d, a, b)) = ileb_reflects(isucc(f(a)), f(b));
+    NatReflects::<iLt(f(a), f(b))>(lt_bit_int(f, F, d, a, b)) = ileb_reflects(isucc(f(a)), f(b));
 
 // Value representations. Width and cardinality remain explicit indices.
 fn bitvec_unsigned(w: Nat, x: Word(w)) -> Int { OfNat(x.value) }
@@ -101,7 +101,7 @@ theorem difference(a, b: Nat): DiffSpec(a, b, subNatNat(a, b)) {
         Succ(m) with (ih) => match b {
             Zero => |h: 0 <= Succ(m)| MkAnd(nonneg(Succ(m)), Refl()),
             Succ(k) => |h: iLe(OfNat(0), subNatNat(m, k))|
-                MkAnd(lift_le(k, m, ih(k, h).left), ih(k, h).right),
+                MkAnd(nat_lift_le(k, m, ih(k, h).left), ih(k, h).right),
         },
     }
 }
@@ -125,7 +125,7 @@ fn clamp_cases<C>(f: C -> Int, x, lo, hi: C,
 fn clamp<C>(f: C -> Int, F: Int -> Sort, d: IntArith<C>(f, F), x, lo, hi: C) -> C {
     clamp_cases(f, x, lo, hi, ile_dec(f(x), f(lo)), ile_dec(f(hi), f(x)))
 }
-fn Between<C>(f: C -> Int, lo, x, hi: C) -> Sort { And::<iLe(f(lo), f(x)), iLe(f(x), f(hi))> }
+fn Between<C>(f: C -> Int, lo, x, hi: C) -> Sort { NumAnd::<iLe(f(lo), f(x)), iLe(f(x), f(hi))>() }
 theorem clamp_cases_bound<C>(f: C -> Int, x, lo, hi: C, h: iLe(f(lo), f(hi)),
     l: Or::<iLe(f(x), f(lo)), iLe(f(x), f(lo)) -> Empty>,
     u: Or::<iLe(f(hi), f(x)), iLe(f(hi), f(x)) -> Empty>):
@@ -154,8 +154,8 @@ fn checked_int<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)) -> IntArith<C
 }
 fn signed_ops<C>(f: C -> Int, F: Int -> Sort, d: SubInt<C>(f, F)) -> SignedArith<C>(f, F) {
     MkSignedArith(checked_int(f, F, d),
-        |x: C, h: Squash(F(neg(f(x))))| d.repr.of_model(neg(f(x)), h),
-        |x: C, h: Squash(F(neg(f(x))))| d.repr.section(neg(f(x)), h))
+        |x: C, h: Squash(F(int_neg(f(x))))| d.repr.of_model(int_neg(f(x)), h),
+        |x: C, h: Squash(F(int_neg(f(x))))| d.repr.section(int_neg(f(x)), h))
 }
 
 // The interval for a signed word with k magnitude bits is [-2^k, 2^k).

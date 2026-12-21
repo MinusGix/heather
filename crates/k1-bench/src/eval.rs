@@ -22,8 +22,8 @@ fn median(answer: &Expr, mut eval: impl FnMut() -> Expr) -> u128 {
 }
 
 fn project(dir: &str, names: &[&str]) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std").join(dir);
-    let entry = root.join("entry.hthr");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let entry = root.join("std").join(dir).join("entry.hthr");
     let sources = files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);
     let mut decls = Vec::new();
@@ -33,7 +33,9 @@ fn project(dir: &str, names: &[&str]) {
         ast.roots.drain(..file.imports.len());
         let start = module.len();
         let mut batch = Vec::new();
-        module.extend_with(&ast, |d| batch.push(d)).unwrap();
+        module
+            .extend_with(&ast, |d| batch.push(d))
+            .unwrap_or_else(|e| panic!("{}: {e:?}", file.name));
         decls.extend(module.reference_batch(start, &batch).unwrap());
     }
     let bytes = wire::encode(&decls).unwrap();

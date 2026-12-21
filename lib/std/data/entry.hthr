@@ -1,8 +1,8 @@
-import swiss_table;
-import slot_map;
-import store_copy;
-import data;
-import store_graph;
+import self::swiss_table;
+import self::slot_map;
+import self::store_copy;
+import self::data;
+import self::store_graph;
 
 // Closed observations force the requested position or the whole count.
 fn decide_by(x, y: Nat, b: Bool) -> (same(x, y) == b) -> Decision(x, y) {
@@ -13,7 +13,7 @@ fn decide_by(x, y: Nat, b: Bool) -> (same(x, y) == b) -> Decision(x, y) {
                 J(|z: Nat, e: x == z| same(x, z) == True, same_self(x), p)))),
     }
 }
-fn decide(x, y: Nat) -> Decision(x, y) { decide_by(x, y, same(x, y), Refl()) }
+fn data_decide(x, y: Nat) -> Decision(x, y) { decide_by(x, y, same(x, y), Refl()) }
 fn IdentityRow(k, v: Nat) -> Sort { k == v }
 fn row(k: Nat) -> CertifiedEntry<Nat, Nat>(IdentityRow) { MkCertifiedEntry(k, k, Refl()) }
 fn rows() -> List<CertifiedEntry<Nat, Nat>(IdentityRow)> {
@@ -23,8 +23,8 @@ fn numbers() -> List<Nat> {
     Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Cons(7, Cons(8, Nil))))))))
 }
 fn observed(o: Option<Nat>, n: Nat) -> Bool { match o { None => False, Some(i) => same(i, n) } }
-fn lookup_hit() -> Bool { observed(lookup(IdentityRow, decide, 8, rows()), 8) }
-fn insert_hit() -> Bool { observed(lookup(IdentityRow, decide, 9, Cons(row(9), rows())), 9) }
+fn lookup_hit() -> Bool { observed(lookup(IdentityRow, data_decide, 8, rows()), 8) }
+fn insert_hit() -> Bool { observed(lookup(IdentityRow, data_decide, 9, Cons(row(9), rows())), 9) }
 fn update_hit() -> Bool { observed(nth(update(numbers(), 6, |x: Nat| Succ(x)), 6), 8) }
 fn membership() -> Bool { member(numbers(), 9) }
 fn count_matches() -> Bool { same(count(numbers(), |i: Nat| neg(same(i, 4))), 7) }
@@ -63,13 +63,13 @@ theorem true_equal(a, b: Nat, e: same(a, b) == False, h: a == b): Empty {
     conflict(same(a, b), e, J(|x: Nat, q: a == x| same(a, x) == True, same_self(a), h))
 }
 fn agreement() -> Bool {
-    agree(finite_bool(), MkDecEq(same, same_sound, true_equal),
+    agree(finite_bool(), MkDataDecEq(same, same_sound, true_equal),
         |b: Bool| choose(b, 1, 0), |b: Bool| choose(neg(b), 0, 1))
 }
 
 fn list_reverse() -> Bool { same(head_or(rev_fast(Cons(1, Cons(2, Nil))), 0), 2) }
 fn duplicate_image() -> Bool {
-    present(finite_collision(finite_bool(), MkDecEq(same, same_sound, true_equal), |b: Bool| 1))
+    present(finite_collision(finite_bool(), MkDataDecEq(same, same_sound, true_equal), |b: Bool| 1))
 }
 fn bit_count() -> Bool { same(count_lt(bit_remove(bit_insert(bit_insert(bit_empty(), 2), 4), 2), 6), 1) }
 fn vector_search() -> Bool { vec_has(vec_remove(vec_insert(vec_insert(vec_empty(), 4), 1), 1), 4) }
@@ -89,7 +89,7 @@ fn list_prefix_zip() -> Bool {
 }
 fn list_equal_roundtrip() -> Bool {
     let xs = Cons(1, Cons(2, Cons(3, Nil)));
-    list_eq_bit(MkDecEq(same, same_sound, true_equal), xs, append(take(xs, 1), drop(xs, 1)))
+    list_eq_bit(MkDataDecEq(same, same_sound, true_equal), xs, append(take(xs, 1), drop(xs, 1)))
 }
 fn packed_boundary() -> Bool { same(position(64).block, 1) }
 fn table_scan_hit() -> Bool {
@@ -110,7 +110,7 @@ fn single_probe() -> Probe(0) {
 theorem small_tag(): 2 < 128 { by omega }
 theorem single_laws(): ProbeLaws(0, single_probe()) {
     MkProbeLaws(|k: Nat| small_tag(), |k, i, j: Nat, h: i < 1, q: j < 1, eq: 0 == 0|
-        chain(backward(single_group(i, h)), single_group(j, q)))
+        data_chain(backward(single_group(i, h)), single_group(j, q)))
 }
 fn table_physical() -> Bool {
     let c = Cons(empty_word(), Nil);

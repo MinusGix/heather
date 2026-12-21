@@ -1,4 +1,4 @@
-import requests;
+import self::requests;
 
 // Structural agreement on programs compares every possible continuation
 // pointwise. It does not require equality of functions.
@@ -7,25 +7,25 @@ struct SameAsk<A>(r: Req, u: Tac<A>, rel: Resp(r) -> Tac<A> -> Sort) {
     at: u == Ask<A>(r, next),
     sub: (x: Resp(r)) -> rel(x, next(x)),
 }
-fn Same<A>(t, u: Tac<A>) -> Sort {
+fn TacSame<A>(t, u: Tac<A>) -> Sort {
     match t generalizing (u) {
         Pure(a) => u == Pure(a),
         Ask(r, k) with (ih) => SameAsk<A>(r, u, ih),
     }
 }
-theorem same_refl<A>(t: Tac<A>): Same(t, t) {
+theorem tactic_same_refl<A>(t: Tac<A>): TacSame(t, t) {
     match t {
         Pure(a) => Refl(),
         Ask(r, k) with (ih) => MkSameAsk<A>(k, Refl(), ih),
     }
 }
 theorem same_bind<A, B>(t, u: Tac<A>, f, g: A -> Tac<B>,
-    next: (a: A) -> Same(f(a), g(a))): Same(t, u) -> Same(bind(t, f), bind(u, g)) {
+    next: (a: A) -> TacSame(f(a), g(a))): TacSame(t, u) -> TacSame(bind(t, f), bind(u, g)) {
     match t generalizing (u) {
         Pure(a) => |h: u == Pure(a)|
-            J(|x: Tac<A>, e: Pure(a) == x| Same(f(a), bind(x, g)),
+            J(|x: Tac<A>, e: Pure(a) == x| TacSame(f(a), bind(x, g)),
                 next(a), sym(u, Pure(a), h)),
-        Ask(r, k) with (ih) => |p: Same(Ask<A>(r, k), u)|
+        Ask(r, k) with (ih) => |p: TacSame(Ask<A>(r, k), u)|
             MkSameAsk<B>(|x: Resp(r)| bind(p.next(x), g),
                 cong(|v: Tac<A>| bind(v, g), u, Ask<A>(r, p.next), p.at),
                 |x: Resp(r)| ih(x, p.next(x), p.sub(x))),
@@ -77,24 +77,24 @@ theorem bind_returns<A, B>(t: Tac<A>, f: A -> Tac<B>, b: B):
     bind_under(t, permit, f, b)
 }
 
-struct Iff<P, Q> { mp: P -> Q, mpr: Q -> P }
+fn TacIff<P, Q>() -> Sort { Iff<P, Q> }
 theorem reply_iff(r: Req, allow: (q: Req) -> Resp(q) -> Sort,
-    p, q: Resp(r) -> Sort, sub: (x: Resp(r)) -> Iff<p(x), q(x)>):
-    Iff<Reply(r, allow, p), Reply(r, allow, q)> {
+    p, q: Resp(r) -> Sort, sub: (x: Resp(r)) -> TacIff<p(x), q(x)>):
+    TacIff<Reply(r, allow, p), Reply(r, allow, q)> {
     MkIff::<Reply(r, allow, p), Reply(r, allow, q)>(
         |d: Reply(r, allow, p)| MkReply(d.witness, d.ok, sub(d.witness).mp(d.sub)),
         |d: Reply(r, allow, q)| MkReply(d.witness, d.ok, sub(d.witness).mpr(d.sub)))
 }
-theorem move_iff<A>(p: A -> Sort, x, y, z: A, eq: z == y, h: Iff<p(x), p(y)>): Iff<p(x), p(z)> {
-    J(|w: A, e: y == w| Iff<p(x), p(w)>, h, sym(z, y, eq))
+theorem move_iff<A>(p: A -> Sort, x, y, z: A, eq: z == y, h: TacIff<p(x), p(y)>): TacIff<p(x), p(z)> {
+    J(|w: A, e: y == w| TacIff<p(x), p(w)>, h, sym(z, y, eq))
 }
 theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) -> Resp(q) -> Sort, a: A):
-    Same(t, u) -> Iff<Under(t, allow, a), Under(u, allow, a)> {
+    TacSame(t, u) -> TacIff<Under(t, allow, a), Under(u, allow, a)> {
     match t generalizing (u) {
         Pure(x) => |h: u == Pure(x)|
-            J(|v: Tac<A>, e: Pure(x) == v| Iff<Under(Pure(x), allow, a), Under(v, allow, a)>,
+            J(|v: Tac<A>, e: Pure(x) == v| TacIff<Under(Pure(x), allow, a), Under(v, allow, a)>,
                 MkIff(|p: a == x| p, |p: a == x| p), sym(u, Pure(x), h)),
-        Ask(r, k) with (ih) => |p: Same(Ask<A>(r, k), u)| {
+        Ask(r, k) with (ih) => |p: TacSame(Ask<A>(r, k), u)| {
             let l := Ask<A>(r, k);
             let v := Ask<A>(r, p.next);
             move_iff(|w: Tac<A>| Under(w, allow, a), l, v, u, p.at,
@@ -104,7 +104,7 @@ theorem same_under<A>(t, u: Tac<A>, allow: (q: Req) -> Resp(q) -> Sort, a: A):
         },
     }
 }
-theorem same_returns<A>(t, u: Tac<A>, h: Same(t, u), a: A):
-    Iff<Returns(t, a), Returns(u, a)> {
+theorem same_returns<A>(t, u: Tac<A>, h: TacSame(t, u), a: A):
+    TacIff<Returns(t, a), Returns(u, a)> {
     same_under(t, u, permit, a, h)
 }
