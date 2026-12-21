@@ -134,14 +134,21 @@ fn series_real(s: Series) -> CReal { MkCReal(series_sample(s), series_regular(s)
 theorem series_real_at(s: Series, n: Nat): series_real(s).at(n) == series_sum(s, series_index(s, n)) = Refl();
 
 struct SeriesBox { term: DyadicInterval, sum: DyadicInterval }
-fn series_box_step(s: Series, b: SeriesBox, i, p: Nat) -> SeriesBox {
-    MkSeriesBox(interval_mul(b.term, interval_of_rat(s.ratio(i), p), p), interval_add(b.sum, b.term, p))
+fn series_box_step_by(lit: Rat -> Nat -> DyadicInterval, s: Series, b: SeriesBox, i, p: Nat) -> SeriesBox {
+    MkSeriesBox(interval_mul(b.term, lit(s.ratio(i), p), p), interval_add(b.sum, b.term, p))
+}
+fn series_box_step(s: Series, b: SeriesBox, k, p: Nat) -> SeriesBox { series_box_step_by(interval_of_rat, s, b, k, p) }
+fn series_box_from(lit: Rat -> Nat -> DyadicInterval, s: Series, k, p: Nat, b: SeriesBox) -> SeriesBox {
+    match k {
+        Zero => b,
+        Succ(i) with (ih) => series_box_step_by(lit, s, ih, i, p),
+    }
+}
+fn series_box_by(lit: Rat -> Nat -> DyadicInterval, s: Series, k, p: Nat) -> SeriesBox {
+    series_box_from(lit, s, k, p, MkSeriesBox(lit(s.first, p), lit(rzero(), p)))
 }
 fn series_box(s: Series, k, p: Nat) -> SeriesBox {
-    match k {
-        Zero => MkSeriesBox(interval_of_rat(s.first, p), interval_of_rat(rzero(), p)),
-        Succ(i) with (ih) => series_box_step(s, ih, i, p),
-    }
+    series_box_by(interval_of_rat, s, k, p)
 }
 // The magnitude of the first omitted term pays for the geometric tail
 // when doubled. Round the two widened endpoints outwards.
@@ -216,3 +223,26 @@ theorem series_same_of_exact(s: Series, i: Nat, h: s.start <= i, z: rSame(series
     MkRealSame(cle_trans(series_real(s), ofRat(radd(a, e)), ofRat(a), series_above(s, i, h), ofRat_respects(radd(a, e), a, u).left),
         cle_trans(ofRat(a), ofRat(rsub(a, e)), series_real(s), ofRat_respects(rsub(a, e), a, l).right, series_below(s, i, h)))
 }
+
+// Simultaneously enclose the first omitted term and the partial sum.
+fn series_box_ok(s: Series, k: Nat, b: SeriesBox) -> Sort {
+    And::<interval_has(b.term, series_term(s, k)), interval_has(b.sum, series_sum(s, k))>
+}
+theorem series_box_step_has(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p: Nat, h: series_box_ok(s, k, b)):
+    series_box_ok(s, Succ(k), series_box_step_by(lit, s, b, k, p)) =
+    MkAnd(interval_mul_has(b.term, lit(s.ratio(k), p), p, series_term(s, k), s.ratio(k),
+            h.left, law(s.ratio(k), p)),
+        interval_add_has(b.sum, b.term, p, series_sum(s, k), series_term(s, k), h.right, h.left));
+theorem series_box_init_has(s: Series, p: Nat, lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit)):
+    series_box_ok(s, 0, MkSeriesBox(lit(s.first, p), lit(rzero(), p))) =
+    MkAnd(law(s.first, p), law(rzero(), p));
+theorem series_box_from_has(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat, b: SeriesBox, h: series_box_ok(s, 0, b)):
+    series_box_ok(s, k, series_box_from(lit, s, k, p, b)) {
+    match k {
+        Zero => h,
+        Succ(i) with (ih) => series_box_step_has(lit, law, s, series_box_from(lit, s, i, p, b), i, p, ih),
+    }
+}
+theorem series_box_has(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat): series_box_ok(s, k, series_box_by(lit, s, k, p)) =
+    series_box_from_has(lit, law, s, k, p, MkSeriesBox(lit(s.first, p), lit(rzero(), p)),
+        series_box_init_has(s, p, lit, law));

@@ -108,3 +108,45 @@ theorem pade_w_le(n, k: Nat): rLe(rabs(pade_w(n, k)), pade_lead(n)) {
             pade_contract(pade_w(n, i), pade_frac(n, i), pade_frac_nonneg(n, i), pade_frac_le(n, i)), ih),
     }
 }
+
+// The remainder coefficients factor as a Taylor coefficient and a
+// contractive weight, so the exponential majorant works at every order.
+theorem pade_term_w(x: Rat, n, k: Nat):
+    rSame(series_term(pade_rem_series(x, n), k), rmul(series_term(exp_series(x), k), pade_w(n, k))) {
+    match k {
+        Zero => same_sym(rmul(rone(), pade_lead(n)), pade_lead(n), rone_mul(pade_lead(n))),
+        Succ(i) with (ih) => {
+            let a = series_term(exp_series(x), i);
+            let w = pade_w(n, i);
+            let r = pade_ratio(x, n, i);
+            let t = series_term(pade_rem_series(x, n), i);
+            same_trans(rmul(t, r), rmul(rmul(a, w), r),
+                rmul(series_term(exp_series(x), Succ(i)), pade_w(n, Succ(i))),
+                mul_same_r(t, rmul(a, w), r, ih), product_exchange(a, w, exp_ratio(x, i), pade_frac(n, i)))
+        },
+    }
+}
+theorem pade_lead_le(n: Nat): rLe(rabs(pade_lead(n)), rone()) {
+    match n {
+        Zero => rle_refl(rone()),
+        Succ(i) with (ih) => {
+            let k = mul(4, i) + 5;
+            rle_trans(rabs(pade_lead(Succ(i))), rabs(pade_lead(i)), rone(),
+                pade_contract(pade_lead(i), inv_succ(k), rle_of_lt(rzero(), inv_succ(k), inv_succ_pos(k)),
+                    inv_succ_le_one(k)), ih)
+        },
+    }
+}
+theorem pade_dom(x: Rat, n, k: Nat):
+    rLe(rabs(series_term(pade_rem_series(x, n), k)), series_term(exp_series(rabs(x)), k)) {
+    let a = series_term(exp_series(x), k);
+    let b = series_term(exp_series(rabs(x)), k);
+    let t = series_term(pade_rem_series(x, n), k);
+    let w = pade_w(n, k);
+    let l = pade_lead(n);
+    let h = rle_trans(rabs(w), l, rone(), pade_w_le(n, k),
+        rle_trans(l, rabs(l), rone(), rle_abs(l), pade_lead_le(n)));
+    le_of_same_of_le(rabs(t), rabs(rmul(a, w)), b, abs_respects(t, rmul(a, w), pade_term_w(x, n, k)),
+        le_of_le_of_same(rabs(rmul(a, w)), rmul(b, rone()), b,
+            product_bound(a, w, b, rone(), le_of_same(rabs(a), b, exp_term_abs(x, k)), h), rmul_one(b)))
+}

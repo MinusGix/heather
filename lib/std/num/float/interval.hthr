@@ -116,9 +116,9 @@ fn interval_eval(e: IntervalExpr) -> Rat {
         IPow(a, n) with (x) => npow(x, n),
     }
 }
-fn interval_enclose(e: IntervalExpr, p: Nat) -> DyadicInterval {
+fn interval_enclose_by(lit: Rat -> Nat -> DyadicInterval, e: IntervalExpr, p: Nat) -> DyadicInterval {
     match e {
-        ILit(q) => interval_of_rat(q, p),
+        ILit(q) => lit(q, p),
         IntervalAdd(a, b) with (x, y) => interval_add(x, y, p),
         IntervalSub(a, b) with (x, y) => interval_sub(x, y, p),
         IntervalNeg(a) with (x) => interval_neg(x),
@@ -127,11 +127,15 @@ fn interval_enclose(e: IntervalExpr, p: Nat) -> DyadicInterval {
         IPow(a, n) with (x) => interval_pow(x, n, p),
     }
 }
-fn interval_expr_search(a, b: IntervalExpr, verdict: DyadicInterval -> DyadicInterval -> Bool, p, tries: Nat) -> Bool {
+fn interval_enclose(e: IntervalExpr, p: Nat) -> DyadicInterval { interval_enclose_by(interval_of_rat, e, p) }
+fn interval_search_by(box: IntervalExpr -> Nat -> DyadicInterval, a, b: IntervalExpr, verdict: DyadicInterval -> DyadicInterval -> Bool, p, tries: Nat) -> Bool {
     match tries generalizing (p) {
         Zero => False,
-        Succ(t) with (ih) => Bool_or(verdict(interval_enclose(a, p), interval_enclose(b, p)), ih(p + p)),
+        Succ(t) with (ih) => Bool_or(verdict(box(a, p), box(b, p)), ih(p + p)),
     }
+}
+fn interval_expr_search(a, b: IntervalExpr, verdict: DyadicInterval -> DyadicInterval -> Bool, p, tries: Nat) -> Bool {
+    interval_search_by(interval_enclose, a, b, verdict, p, tries)
 }
 fn interval_lt_search(a, b: IntervalExpr, p, tries: Nat) -> Bool { interval_expr_search(a, b, interval_below, p, tries) }
 fn interval_le_search(a, b: IntervalExpr, p, tries: Nat) -> Bool { interval_expr_search(a, b, interval_below_eq, p, tries) }
@@ -316,3 +320,109 @@ theorem interval_of_rat_by_has(op: DyadicInterval -> DyadicInterval -> Nat -> Dy
     interval_has_respects(interval_of_rat_by(op, q, p), rmul(ofInt(q.num), recip(ofInt(rd(q)))), q, interval_fraction(q),
         law(interval_of_int(q.num), interval_recip(interval_of_int(rd(q)), p), p, ofInt(q.num), recip(ofInt(rd(q))),
             interval_of_int_has(q.num), interval_recip_has(interval_of_int(rd(q)), p, ofInt(rd(q)), interval_of_int_has(rd(q)))));
+
+
+theorem interval_npow_has(I: DyadicInterval, n, p: Nat, x: Rat, h: interval_has(I, x)):
+    interval_has(interval_npow(I, n, p), npow(x, n)) {
+    match n {
+        Zero => interval_of_int_has(OfNat(1)),
+        Succ(k) with (ih) => interval_mul_has(interval_npow(I, k, p), I, p, npow(x, k), x, ih, h),
+    }
+}
+
+// A doubled half is either n itself or its predecessor. Keep the
+// parity decision separate from the (potentially large) enclosures.
+theorem interval_succ_bound(n, m: Nat, h: n <= m + 1): n <= Succ(m) = by omega;
+theorem interval_pow_pick(I, S: DyadicInterval, p: Nat, x: Rat, m, n: Nat,
+    h: interval_has(I, x), g: interval_has(S, npow(x, m)), lo: m <= n, hi: n <= m + 1, odd: Bool):
+    leb(Succ(m), n) == odd -> interval_has(select(odd, interval_mul(S, I, p), S), npow(x, n)) {
+    match odd {
+        True => |e: leb(Succ(m), n) == True|
+            eq_subst_r(|k: Nat| interval_has(interval_mul(S, I, p), npow(x, k)),
+                le_antisym(Succ(m), n, le_of_leb(Succ(m), n, e), interval_succ_bound(n, m, hi)),
+                interval_mul_has(S, I, p, npow(x, m), x, g, h)),
+        False => |e: leb(Succ(m), n) == False|
+            eq_subst_r(|k: Nat| interval_has(S, npow(x, k)),
+                le_antisym(m, n, lo, nat_lower_le(n, m, lt_of_not_le(n, Succ(m), not_le_of_leb(Succ(m), n, e)))), g),
+    }
+}
+theorem interval_pow_step_has(I: DyadicInterval, n: Nat, H: DyadicInterval, p: Nat, x: Rat,
+    h: interval_has(I, x), g: interval_has(H, npow(x, half(n)))):
+    interval_has(interval_pow_step(I, n, H, p), npow(x, n)) {
+    let k = half(n);
+    let y = npow(x, k);
+    interval_pow_pick(I, interval_mul(H, H, p), p, x, k + k, n, h,
+        interval_has_respects(interval_mul(H, H, p), rmul(y, y), npow(x, k + k),
+            same_sym(npow(x, k + k), rmul(y, y), npow_add(x, k, k)), interval_mul_has(H, H, p, y, y, g, g)),
+        half_add_le(n), le_succ_half_add(n), leb(Succ(k + k), n), Refl())
+}
+theorem interval_pow_sq_has(I: DyadicInterval, n, fuel, p: Nat, x: Rat, h: interval_has(I, x)):
+    interval_has(interval_pow_sq(I, n, fuel, p), npow(x, n)) {
+    match fuel generalizing (n) {
+        Zero => interval_npow_has(I, n, p, x, h),
+        Succ(f) with (ih) => match n {
+            Zero => interval_of_int_has(OfNat(1)),
+            Succ(k) => interval_pow_step_has(I, Succ(k), interval_pow_sq(I, half(Succ(k)), f, p), p, x, h, ih(half(Succ(k)))),
+        },
+    }
+}
+theorem interval_pow_has(I: DyadicInterval, n, p: Nat, x: Rat, h: interval_has(I, x)):
+    interval_has(interval_pow(I, n, p), npow(x, n)) = interval_pow_sq_has(I, n, n, p, x, h);
+
+fn RatEnclosure(lit: Rat -> Nat -> DyadicInterval) -> Sort {
+    (q: Rat) -> (p: Nat) -> interval_has(lit(q, p), q)
+}
+theorem interval_literal_law(op: DyadicInterval -> DyadicInterval -> Nat -> DyadicInterval, law: MulEnclosure(op)):
+    RatEnclosure(interval_of_rat_by(op)) = interval_of_rat_by_has(op, law);
+
+fn ExprEnclosure(box: IntervalExpr -> Nat -> DyadicInterval) -> Sort {
+    (e: IntervalExpr) -> (p: Nat) -> interval_has(box(e, p), interval_eval(e))
+}
+theorem interval_enclose_by_has(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit), e: IntervalExpr, p: Nat):
+    interval_has(interval_enclose_by(lit, e, p), interval_eval(e)) {
+    match e {
+        ILit(q) => law(q, p),
+        IntervalAdd(a, b) with (x, y) =>
+            interval_add_has(interval_enclose_by(lit, a, p), interval_enclose_by(lit, b, p), p,
+                interval_eval(a), interval_eval(b), x, y),
+        IntervalSub(a, b) with (x, y) =>
+            interval_sub_has(interval_enclose_by(lit, a, p), interval_enclose_by(lit, b, p), p,
+                interval_eval(a), interval_eval(b), x, y),
+        IMul(a, b) with (x, y) =>
+            interval_mul_has(interval_enclose_by(lit, a, p), interval_enclose_by(lit, b, p), p,
+                interval_eval(a), interval_eval(b), x, y),
+        IntervalNeg(a) with (x) => interval_neg_has(interval_enclose_by(lit, a, p), interval_eval(a), x),
+        IRecip(a) with (x) => interval_recip_has(interval_enclose_by(lit, a, p), p, interval_eval(a), x),
+        IPow(a, n) with (x) => interval_pow_has(interval_enclose_by(lit, a, p), n, p, interval_eval(a), x),
+    }
+}
+theorem interval_expr_law(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit)):
+    ExprEnclosure(interval_enclose_by(lit)) = interval_enclose_by_has(lit, law);
+
+theorem interval_or_true(a, b: Bool): Bool_or(a, b) == True -> Or::<a == True, b == True> {
+    match a {
+        True => |h: True == True| Inl(Refl(True)),
+        False => |h: b == True| Inr(h),
+    }
+}
+theorem interval_search_sound(box: IntervalExpr -> Nat -> DyadicInterval, law: ExprEnclosure(box),
+    a, b: IntervalExpr, test: DyadicInterval -> DyadicInterval -> Bool, P: Sort,
+    sound: Pi(|I, J: DyadicInterval| interval_has(I, interval_eval(a)) -> interval_has(J, interval_eval(b)) -> test(I, J) == True -> P),
+    p, tries: Nat): interval_search_by(box, a, b, test, p, tries) == True -> P {
+    match tries generalizing (p) {
+        Zero => |h: False == True| impossible_ft(h),
+        Succ(i) with (ih) => |h: interval_search_by(box, a, b, test, p, Succ(i)) == True|
+            match interval_or_true(test(box(a, p), box(b, p)), interval_search_by(box, a, b, test, p + p, i), h) {
+                Inl(q) => sound(box(a, p), box(b, p), law(a, p), law(b, p), q),
+                Inr(q) => ih(p + p, q),
+            },
+    }
+}
+theorem interval_lt_of_search_by(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit), a, b: IntervalExpr, p, tries: Nat):
+    interval_search_by(interval_enclose_by(lit), a, b, interval_below, p, tries) == True -> rLt(interval_eval(a), interval_eval(b)) =
+    interval_search_sound(interval_enclose_by(lit), interval_expr_law(lit, law), a, b, interval_below, rLt(interval_eval(a), interval_eval(b)),
+        |I, J: DyadicInterval| interval_lt_of_below(I, J, interval_eval(a), interval_eval(b)), p, tries);
+theorem interval_le_of_search_by(lit: Rat -> Nat -> DyadicInterval, law: RatEnclosure(lit), a, b: IntervalExpr, p, tries: Nat):
+    interval_search_by(interval_enclose_by(lit), a, b, interval_below_eq, p, tries) == True -> rLe(interval_eval(a), interval_eval(b)) =
+    interval_search_sound(interval_enclose_by(lit), interval_expr_law(lit, law), a, b, interval_below_eq, rLe(interval_eval(a), interval_eval(b)),
+        |I, J: DyadicInterval| interval_le_of_below_eq(I, J, interval_eval(a), interval_eval(b)), p, tries);

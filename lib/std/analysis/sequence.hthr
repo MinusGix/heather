@@ -178,3 +178,63 @@ theorem Converges_sub<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedFi
     SeqConverges(o, lt, le, |i: Nat| Ring_sub(o, xs(i), ys(i)), Ring_sub(o, x, y)) {
     Converges_add(o, eq, lt, le, k, xs, |i: Nat| o.inv(ys(i)), x, o.inv(y), hx, Converges_neg(o, eq, lt, le, k, ys, y, hy))
 }
+
+// A positive separation of fixed points would satisfy d <= c*d < d.
+theorem Contraction_fixed_not_lt<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), f: A -> A, c: A, h: Contraction(o, lt, le, f, c),
+    x, y: A, hx: eq(f(x), x), hy: eq(f(y), y)): Not(lt(x, y)) {
+    let g = analysis_group(o, eq, lt, le, k);
+    let a = g.group.add;
+    let d = Ring_sub(o, y, x);
+    |xy: lt(x, y)| {
+        let p = OrderedAddGroup_sub_pos(o, eq, lt, le, g.group, x, y, xy);
+        let l = h.right.right(x, y, d, LocatedAddGroup_abs_le_self(o, eq, lt, le, g, x, y,
+            StrictOrder_le_of_lt(eq, lt, le, a.strict, x, y, xy)));
+        let r = a.sum.respect(f(y), y, o.inv(f(x)), o.inv(x), hy,
+            OrderedAddGroup_inv_respects(o, eq, lt, le, g.group, f(x), x, hx));
+        let u = StrictOrder_le_respects(eq, lt, le, a.strict, Ring_sub(o, f(y), f(x)), d, o.mul(c, d), o.mul(c, d),
+            r, a.strict.eqv.selfRel(o.mul(c, d)), l.right);
+        a.strict.not_lt_of_le(d, o.mul(c, d), u, StrictOrder_lt_respects_r(eq, lt, le, a.strict,
+            o.mul(c, d), o.mul(o.one, d), d, k.ring.sem.sr.semiring.one_mul(d),
+            OrderedSemiring_mul_lt_mono_r(o, eq, lt, le, k.ring.sem, c, o.one, d, h.right.left, p)))
+    }
+}
+
+theorem Contraction_fixed_unique<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), f: A -> A, c: A, h: Contraction(o, lt, le, f, c),
+    x, y: A, hx: eq(f(x), x), hy: eq(f(y), y)): eq(x, y) {
+    k.ring.sem.located.add.strict.lt_tight(x, y,
+        Contraction_fixed_not_lt(o, eq, lt, le, k, f, c, h, x, y, hx, hy),
+        Contraction_fixed_not_lt(o, eq, lt, le, k, f, c, h, y, x, hy, hx))
+}
+
+theorem Contraction_converges<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), f: A -> A, c: A, h: Contraction(o, lt, le, f, c),
+    xs: Nat -> A, x: A, hx: SeqConverges(o, lt, le, xs, x)):
+    SeqConverges(o, lt, le, |n: Nat| f(xs(n)), f(x)) {
+    |e: A, pe: lt(o.zero, e)| {
+        let s = OrderedField_shrink(o, eq, lt, le, k, c, e, h.left, pe);
+        let w = hx(s.witness, s.proof.left);
+        MkExists(w.witness, |n: Nat, hn: w.witness <= n| {
+            let z = Ring_sub(o, f(xs(n)), f(x));
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, o.mul(c, s.witness), e,
+                h.right.right(x, xs(n), s.witness, w.proof(n, hn)),
+                k.ring.sem.located.add.strict.eqv.selfRel(z), s.proof.right)
+        })
+    }
+}
+
+theorem Contraction_fixed_of_limit<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort, k: OrderedField<A>(o, eq, lt, le), f: A -> A, c: A, h: Contraction(o, lt, le, f, c),
+    x, y: A, hy: SeqConverges(o, lt, le, Contraction_orbit(f, x), y)): eq(f(y), y) {
+    let xs = Contraction_orbit(f, x);
+    Converges_unique(o, eq, lt, le, k, |n: Nat| f(xs(n)), f(y), y, Contraction_converges(o, eq, lt, le, k, f, c, h, xs, y, hy),
+        |e: A, pe: lt(o.zero, e)| {
+            let w = hy(e, pe);
+            MkExists(w.witness, |n: Nat, hn: w.witness <= n| w.proof(Succ(n), le_succ_r(w.witness, n, hn)))
+        })
+}
+
+theorem Contraction_fixed_of_cauchy<A>(o: RingOps<A>, eq, lt, le: A -> A -> Sort,
+    k: CauchyComplete<A>(o, eq, lt, le), f: A -> A, c: A, h: Contraction(o, lt, le, f, c),
+    x: A, hc: CauchySeq(o, lt, le, Contraction_orbit(f, x))):
+    Exists<A>(|y: A| And::<eq(f(y), y), SeqConverges(o, lt, le, Contraction_orbit(f, x), y)>) {
+    let w = k.cauchy_limit(Contraction_orbit(f, x), hc);
+    MkExists(w.witness, MkAnd(Contraction_fixed_of_limit(o, eq, lt, le, k.field, f, c, h, x, w.witness, w.proof), w.proof))
+}
