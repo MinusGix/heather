@@ -171,7 +171,7 @@ impl Checker<'_> {
         });
         Ok(())
     }
-    fn global(&mut self, id: u32, u: u16) -> Result<E> {
+    pub(super) fn global(&mut self, id: u32, u: u16) -> Result<E> {
         self.f.charge(u as usize)?;
         let ls: Vec<_> = (0..u)
             .map(|p| self.db.intern_level(&L::param(p)))
@@ -181,27 +181,27 @@ impl Checker<'_> {
     fn shift(&mut self, t: E, n: usize, cut: usize) -> Result<E> {
         self.db.shift_charged(t, word(n)?, word(cut)?, &mut self.f)
     }
-    fn rebase(&mut self, t: E, depth: usize, insert: usize, at: usize, later: usize) -> Result<E> {
+    pub(super) fn rebase(&mut self, t: E, depth: usize, insert: usize, at: usize, later: usize) -> Result<E> {
         let t = self.shift(t, insert, at + depth)?;
         self.shift(t, later, depth)
     }
-    fn variable(&mut self, n: usize) -> Result<E> {
+    pub(super) fn variable(&mut self, n: usize) -> Result<E> {
         self.db.var(word(n)?)
     }
-    fn apply_vars(&mut self, f: E, n: usize, start: usize, len: usize) -> Result<E> {
+    pub(super) fn apply_vars(&mut self, f: E, n: usize, start: usize, len: usize) -> Result<E> {
         (start..start + len).try_fold(f, |f, i| {
             let x = self.variable(n - 1 - i)?;
             self.app(f, x)
         })
     }
-    fn app(&mut self, f: E, x: E) -> Result<E> {
+    pub(super) fn app(&mut self, f: E, x: E) -> Result<E> {
         self.f.tick()?;
         self.db.make(App, &[f, x])
     }
     fn apply(&mut self, f: E, xs: &[E]) -> Result<E> {
         xs.iter().try_fold(f, |f, &x| self.app(f, x))
     }
-    fn bind(&mut self, tag: Tag, tele: &[E], body: E) -> Result<E> {
+    pub(super) fn bind(&mut self, tag: Tag, tele: &[E], body: E) -> Result<E> {
         self.f.charge(tele.len())?;
         tele.iter()
             .rev()

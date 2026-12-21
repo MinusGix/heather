@@ -11,6 +11,10 @@ pub use nominal::*;
 mod reduce;
 #[path = "scratch.rs"]
 mod scratch;
+#[path = "value.rs"]
+mod value;
+#[path = "judge.rs"]
+mod judge;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {
@@ -34,6 +38,7 @@ impl Arena {
             db: self,
             params,
             f: Meter { fuel, spent: 0 },
+            vm: value::Values::new(),
         }
     }
     /// Publish only after checking both type and body. Only Def unfolds.
@@ -78,16 +83,34 @@ impl Arena {
                 c.sort_id(dom)?;
                 c.ctx.push(dom);
             }
+            if c.db.lazy {
+                c.sync()?;
+                c.infer_value(e)?;
+                let e = c.delay(e, c.vm.env())?;
+                let head = c.force(e)?;
+                let head = c.quote(head)?;
+                return c.db.export(head);
+            }
             c.infer(e)?;
             let head = c.whnf(e)?;
             c.db.export(head)
         })
+    }
+    /// Temporary: the verdict on a definition, publishing nothing.
+    pub(super) fn verdict(&mut self, params: u16, ty: E, body: E, fuel: u64) -> Option<Error> {
+        self.transaction(params, fuel, |c| { c.sort_id(ty)?; c.check(body, ty) }).err()
     }
 
     /// Infer both terms before comparing at their common type.
     pub fn def_eq(&mut self, params: u16, a: E, b: E, fuel: u64) -> Result<bool> {
         self.validate_ids(&[a, b])?;
         self.transaction(params, fuel, |c| {
+            if c.db.lazy {
+                let ty = c.infer_value(a)?;
+                c.check_value(b, ty)?;
+                let (a, b) = (c.delay(a, c.vm.env())?, c.delay(b, c.vm.env())?);
+                return c.same_term(a, b, ty);
+            }
             let ty = c.infer(a)?;
             c.check(b, ty)?;
             c.equal(a, b, ty)
@@ -123,6 +146,7 @@ struct Checker<'a> {
     params: u16,
     f: Meter,
     ctx: Vec<E>,
+    vm: value::Values,
 }
 impl Checker<'_> {
     fn under<T>(&mut self, dom: E, k: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -143,6 +167,7 @@ impl Checker<'_> {
         Ok(n.operands.map(E))
     }
     fn sort_id(&mut self, e: E) -> Result<LevelId> {
+        if self.db.lazy { return self.sort_value(e); }
         let t = self.head(e)?;
         let [E(l), ..] = self.expect(t, Sort)?;
         Ok(LevelId(l))
@@ -152,6 +177,7 @@ impl Checker<'_> {
         self.db.level_ref(id.0, &mut self.f).cloned()
     }
     fn check(&mut self, e: E, t: E) -> Result<()> {
+        if self.db.lazy { return self.check_term(e, t); }
         let got = self.infer(e)?;
         if self.rigid(got, t)? {
             Ok(())

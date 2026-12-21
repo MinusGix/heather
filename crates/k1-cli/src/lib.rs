@@ -4,9 +4,10 @@ mod args;
 mod build;
 mod check;
 mod gc;
+mod replay;
 use args::Args;
 use files::diagnostic;
-use heather_k1::{Env, Error, Kind, wire};
+use heather_k1::wire;
 use heather_k1_modules::files;
 use heather_syntax_v2 as syntax;
 use std::{
@@ -25,7 +26,7 @@ const HELP: &str = "Usage:
   heather-k1 gc <cache-dir> [--dry-run]
   heather-k1 fmt <file|dir>... [--check|--write] [--quiet]
   heather-k1 wire <file.hthr> -o <out.k1> [--root <dir>]
-  heather-k1 replay <file.k1w> [--arena] [--fuel <N>] [--json]
+  heather-k1 replay <file.k1w> [--arena] [--fuel <N>] [--partial] [--json]
   heather-k1 parse <file.hthr>
 
 Owned --cert writes a companion <cert>.k1w required by verify-cert.
@@ -33,7 +34,8 @@ Imports resolve from --root (default: the entry directory). Use self:: or
 super:: for relative paths. Namespaces are explicit in the source.
 Directories select .hthr files recursively. Wire output requires one entry.
 Use gc only with exclusive access to a trusted, offline cache.
-Formatting preserves // comments. Replay fuel defaults to 100000000.";
+Formatting preserves // comments. Replay fuel defaults to 100000000,
+per declaration, or per file with --arena.";
 
 pub fn entry() -> ExitCode {
     let Ok(args) = env::args_os()
@@ -106,17 +108,18 @@ fn run(args: &[&str]) -> Result<(), String> {
             }
         }
         "replay" => {
-            let args = Args::parse(rest, &["--arena", "--json"], &["--fuel"])?;
+            let args = Args::parse(rest, &["--arena", "--partial", "--json"], &["--fuel"])?;
             let mut limits = wire::Limits::default();
             if let Some(n) = args.get("--fuel") {
                 limits.fuel = n
                     .parse()
                     .map_err(|_| format!("invalid fuel: {n} (expected a nonnegative integer)"))?;
             }
-            replay(
+            replay::run(
                 args.one()?,
                 limits,
                 args.has("--arena"),
+                args.has("--partial"),
                 args.has("--json"),
                 Instant::now(),
             )
@@ -219,47 +222,4 @@ fn publish_wire(out: &Path, bytes: &[u8]) -> io::Result<()> {
         io::ErrorKind::AlreadyExists,
         "no available wire temporary file",
     ))
-}
-
-fn replay(
-    path: &str,
-    limits: wire::Limits,
-    arena: bool,
-    json: bool,
-    start: Instant,
-) -> Result<(), String> {
-    let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let (entries, axioms) = if arena {
-        // Share intermediate terms during conversion too. Wave 4 otherwise exhausts default fuel.
-        k1_arena::replay_with_interning(&bytes, limits, true)
-    } else {
-        wire::replay(&bytes, limits).map(|env| (env.len(), count_axioms(&env)))
-    }
-    .map_err(|e| {
-        let reason = match e {
-            Error::Fuel => format!("fuel exhausted (limit {})", limits.fuel),
-            Error::Wire => "malformed wire data or size limit exceeded".into(),
-            _ => format!("kernel rejected declaration: {e:?}"),
-        };
-        format!("{path}: replay failed: {reason}")
-    })?;
-    if json {
-        let mode = if arena { "arena" } else { "ref" };
-        println!(
-            r#"{{"entries":{entries},"axioms":{axioms},"elapsed_ms":{:.3},"mode":"{mode}"}}"#,
-            ms(start)
-        );
-        return Ok(());
-    }
-    println!("{path}: replayed {} entries ({:.2} ms)", entries, ms(start));
-    if axioms > 0 {
-        println!("axioms: {axioms}");
-    }
-    Ok(())
-}
-
-fn count_axioms(env: &Env) -> usize {
-    (0..env.len() as u32)
-        .filter(|&id| matches!(env.decl(id).unwrap().kind, Kind::Axiom))
-        .count()
 }

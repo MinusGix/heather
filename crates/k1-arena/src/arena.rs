@@ -12,7 +12,7 @@ mod convert;
 mod replay;
 #[path = "wire.rs"]
 mod wire;
-pub use replay::{replay, replay_with_interning};
+pub use replay::{Compared, compare, compare_damaged, replay, replay_with_interning};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(transparent)]
@@ -134,6 +134,13 @@ pub struct Arena {
     args: Vec<u32>,
     level_ids: HashMap<u64, LevelId>,
     intern: Option<HashMap<u64, ExprId>>,
+    // Use the lazy evaluator. Temporary, until it replaces reduce.rs.
+    lazy: bool,
+}
+/// Temporary: HEATHER_K1_LAZY=1 runs every test under the lazy evaluator.
+fn lazy_by_default() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HEATHER_K1_LAZY").is_some_and(|v| v == "1"))
 }
 fn word(n: usize) -> Result<u32> {
     n.try_into().map_err(|_| Error::Overflow)
@@ -161,9 +168,12 @@ impl Arena {
     pub fn new(intern: bool) -> Self {
         Self {
             intern: intern.then(HashMap::new),
+            lazy: lazy_by_default(),
             ..Self::default()
         }
     }
+    /// Temporary: select the lazy evaluator for every later check.
+    pub fn set_lazy(&mut self, on: bool) { self.lazy = on; }
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }

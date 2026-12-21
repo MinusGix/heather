@@ -9,7 +9,7 @@ impl Arena {
     //   λ k ih m. ElimNat M z (λ j _. ih j) m
     // Check the binder annotations too, since they determine rewrite fuel.
     // No unfolding, conversion or inspection of the discarded base.
-    fn paired_step(&self, step: E) -> bool {
+    pub(super) fn paired_step(&self, step: E) -> bool {
         let parts = |e, tag| {
             let n = self.node(e);
             (n.tag == tag).then(|| n.operands.map(E))

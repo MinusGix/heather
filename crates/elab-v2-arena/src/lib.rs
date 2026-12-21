@@ -49,6 +49,13 @@ impl Error {
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
+        // A limit says nothing about whether the declaration is right.
+        let message = match e {
+            k::Error::Fuel => "K1 ran out of fuel checking declaration",
+            k::Error::Depth => "K1 depth limit exceeded checking declaration",
+            k::Error::Overflow => "K1 size limit exceeded checking declaration",
+            _ => message,
+        };
         Box::new(Self { resource, ..message.into() })
     }
 
@@ -586,12 +593,7 @@ impl Module {
         } else {
             self.db.add_checked(cp, univ_params, decl, GAS)
         }
-            .map_err(|e| {
-                let msg = if e == k::Error::Depth {
-                    "K1 depth limit exceeded checking declaration"
-                } else { "K1 rejected declaration" };
-                Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
-            })?;
+            .map_err(|e| Error::kernel(e, "K1 rejected declaration").at(b.map_or(ast[t].span, |i| ast[i].span)))?;
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }

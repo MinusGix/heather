@@ -1110,8 +1110,8 @@ impl Elab<'_, '_> {
             OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),
-            OmegaError::Overflow => Error::kernel(k::Error::Overflow,"omega: arithmetic overflow"),
-            OmegaError::Fuel => Error::kernel(k::Error::Fuel,"omega: exhausted fuel or structural limit"),
+            OmegaError::Overflow => Box::new(Error { resource: true, .."omega: arithmetic overflow".into() }),
+            OmegaError::Fuel => Box::new(Error { resource: true, .."omega: exhausted fuel or structural limit".into() }),
             OmegaError::Kernel(k) => omega_kernel_error(k),
             OmegaError::Unproved(None) => err("omega: unproved (possible integer gap)"),
             OmegaError::Unproved(Some(xs)) => {
