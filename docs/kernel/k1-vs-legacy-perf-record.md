@@ -75,11 +75,11 @@ Nominal `IndBlock`, `eta`-structs (`StructProj`), negative `CoIndDecl`, and cuto
 - **Lean 4.19.0 Metatheory (`lean/k1/`, *cloud-verified*):** **`925/925` public theorems**, 43 modules, **`10,227` declarations audited**, `0` warnings, `0` `sorry`, `0` project axioms, **`0/6,933` `Classical.choice`** across `Gpd*`/`Raw*`/`Nominal`.
 - **Native codegen & verified owned (`k1-codegen`, `k1-owned`):** `226`-decl / `8,883`-node `K1\0\x02` self-replay static ELF green; `16/16` byte-identical hot `.text` to GCC `14.2.0` `-O2`, `1,618/1,618` single-byte `.text` flips rejected, arbitrary-length RIP-driven `sum` proof (`13 + 5n` steps).
 
-### JN pre-tag gate on `2618d7fda` (2026-12-21 UTC)
+### JR verification on `a76d51358` (2026-12-21 UTC)
 
-**Gate blocked.** The 16 crates had **881 passed, 2 failed and 18 ignored** on the unmodified master commit. The 15 non-corpus crates passed all enabled tests. The 16-crate Clippy command exited 101. A separate run excluding only `heather-core-kernel` passed for all 15 K1 crates, including corpus. Both used `--no-deps --all-targets` and `-D warnings`.
+**883 passed, 0 failed, 18 ignored across 16 crates.** All **15/15 K1 crates** passed `cargo clippy --no-deps --all-targets` with `-D warnings`, including corpus. The legacy kernel is listed separately below.
 
-The Cloud VM ran GCC 14.2.0 (Debian 14.2.0-19), rustc 1.100.1 and Clippy 0.1.100. Tests used four threads with a partially warm Cargo cache. The first command was interrupted during `heather-k1-owned`. The warm resume reran that crate in full alongside store, tactics and syntax, then ran the earlier packages’ doctests. Counts include doctests and exclude the superseded owned results. The separate corpus run stopped at wave7. A follow-up with `--no-fail-fast --test wave8 --test wave9` covered both remaining targets. Wave9 and wave10 passed.
+JR reran the three changed Rust targets with four test threads and a partially warm Cargo cache. Wave7 and wave8 passed with 102 and 106 declarations in `termination.hthr`, respectively. Each left one release benchmark ignored. All 11 bench tests passed. The totals include doctests and carry forward unchanged targets from JN at `2618d7fda`.
 
 | Crate | Passed | Failed | Ignored | Clippy |
 | --- | ---: | ---: | ---: | --- |
@@ -90,7 +90,7 @@ The Cloud VM ran GCC 14.2.0 (Debian 14.2.0-19), rustc 1.100.1 and Clippy 0.1.100
 | `heather-k1-bench` | 11 | 0 | 0 | Pass |
 | `heather-k1-cli` | 29 | 0 | 0 | Pass |
 | `heather-k1-codegen` | 68 | 0 | 3 | Pass |
-| `heather-k1-corpus` | 38 | 2 | 9 | Pass |
+| `heather-k1-corpus` | 40 | 0 | 9 | Pass |
 | `heather-k1-derive` | 22 | 0 | 0 | Pass |
 | `heather-k1-k0-check` | 43 | 0 | 0 | Pass |
 | `heather-k1-modules` | 52 | 0 | 0 | Pass |
@@ -99,12 +99,12 @@ The Cloud VM ran GCC 14.2.0 (Debian 14.2.0-19), rustc 1.100.1 and Clippy 0.1.100
 | `heather-k1-store` | 6 | 0 | 0 | Pass |
 | `heather-k1-tactics` | 47 | 0 | 1 | Pass |
 | `heather-syntax-v2` | 85 | 0 | 1 | Pass |
-| **Total** | **881** | **2** | **18** | **15 pass, 1 fail** |
+| **Total** | **883** | **0** | **18** | **15 pass, 1 fail** |
+
+The [scale report](../../crates/k1-bench/SCALE_REPORT.md) now covers **74/74 curves and 296/296 timing points**. All four `c0/k1` sizes completed with the 400M replay budget. The IN → IZ figures in §3C are historical.
 
 #### 🔴 ALSO FAILING ON MASTER
 
-All failures below occurred at `2618d7fda` before any source changes.
+On `a76d51358`, legacy `heather-core-kernel` alone reported six errors under rustc 1.100.1 and Clippy 0.1.100 with warnings denied. These match JN. The deprecated `fetch_update` call is at `check.rs:1379`. Five collapsible `if` statements are at `check.rs:216,249,971,1110` and `expr.rs:71`. JR left the legacy crate untouched.
 
-- Both corpus failures were `decls.len()` assertions for `termination.hthr`. Wave7 found **102** and expected **100** (`crates/k1-corpus/tests/wave7.rs:99`). Wave8 found **106** and expected **104** (`wave8.rs:137`).
-- Clippy reported six errors under `crates/core-kernel/src/`. The deprecated `fetch_update` call is at `check.rs:1379`. Five collapsible `if` statements are at `check.rs:216,249,971,1110` and `expr.rs:71`.
-- Both release scale-suite commands exited 101 on `c0/k1` at N = 780 with `Fuel`. The [JN scale report](../../crates/k1-bench/SCALE_REPORT.md) gives the individual worker results. The IN → IZ figures in §3C are historical.
+The separate `fuel.c0/k1` calibration worker still failed at 780 and 1,560 declarations on `a76d51358`. Its search starts with a 100M upper bound. The two exact fuel totals remain unknown.
