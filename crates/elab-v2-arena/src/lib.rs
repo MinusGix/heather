@@ -697,6 +697,14 @@ impl<'a> Elab<'a, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
+            X::Nat(n) if t != E::NAT && self.has_algebra()
+                && matches!(self.ast[*n], "0" | "1") && self.a.is_ground(t) => {
+                let field = if self.ast[*n] == "0" { "zero" } else { "one" };
+                if let Some((v, ty)) = self.arithmetic_field(t, field)? {
+                    self.a.attempt(self.module, ty, t, true)?;
+                    return Ok(v);
+                }
+            }
             X::If { cond, capture: None, yes, no } => {
                 let (x,ty) = self.infer(*cond,d+1)?;
                 let ty = self.a.whnf(self.module,ty,d+1)?;
@@ -886,6 +894,11 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
+        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_algebra() {
+            let (y, a) = self.infer(y, d)?;
+            let x = self.check(x, a, d)?;
+            let level = self.carrier_level(a, d)?;
+            return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
         } else {
             let (x, a) = self.infer(x, d)?;
             (a, x, self.carrier_level(a, d)?)
@@ -928,6 +941,15 @@ impl<'a> Elab<'a, '_> {
             X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
                 return self.linked_call(class, method, [*a, *b], d);
             }
+            X::Unary(s::Unary::Neg, a) if self.has_algebra() => {
+                let (x, carrier) = self.infer(*a, d)?;
+                let (neg, _) = self.arithmetic_field(carrier, "neg")?.ok_or("missing negation instance")?;
+                return Ok((self.a.put(App(neg, x))?, carrier));
+            }
+            X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Lt | Binary::Le
+                | Binary::Gt | Binary::Ge), a, b) if self.has_algebra() => {
+                return self.algebra_binary(*op, *a, *b, d);
+            }
             X::Binary(Binary::Ne, a, b) => {
                 let x = self.check(*a, E::NAT, d)?;
                 let y = self.check(*b, E::NAT, d)?;
@@ -943,13 +965,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Binary(Binary::Sub, a, b) if matches!(self.ast[*b].kind,X::Nat(n) if self.ast[n] == "1") => {
                 let x = self.check(*a,E::NAT,d)?;
-                let motive = self.a.put(Lam(E::NAT,E::NAT))?;
-                let z = self.a.put(Zero)?;
-                let pred = self.a.put(Var(1))?;
-                let step = self.a.put(Lam(E::NAT,pred))?;
-                let step = self.a.put(Lam(E::NAT,step))?;
-                let term = self.a.put(ElimNat(motive,z,step,x))?;
-                return Ok((self.a.whnf(self.module,term,d)?,E::NAT))
+                return self.predecessor(x, d);
             }
             // Structural addition, recursive in the right argument.
             X::Binary(Binary::Add, a, b) => {

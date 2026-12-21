@@ -54,3 +54,64 @@ impl Simp<'_> {
         Ok(proof)
     }
 }
+
+impl Simp<'_> {
+    /// Normalize symbolic fractions using the same polynomial algorithm as
+    /// ordinary rings but with rSame congruence in place of path induction.
+    pub fn rat_algebra(
+        &self,
+        goal: &Expr,
+        products: bool,
+        lookup: impl Fn(&str) -> Option<u32>,
+    ) -> Result<Expr> {
+        let (laws, rel) = Self::rat_laws(lookup)?;
+        let product = if products { laws.product.as_ref() } else { None };
+        self.algebra_with_relation(goal, &laws, product, Some(&rel))
+    }
+
+    pub(super) fn rat_laws(
+        lookup: impl Fn(&str) -> Option<u32>,
+    ) -> Result<(AlgebraLemmas, abel::RelationLemmas)> {
+        let get = |name| lookup(name).map(|id| Const(id, vec![]).expr())
+            .ok_or(Error::Expected("Rat law"));
+        let rel = abel::RelationLemmas {
+            ty: get("Rat")?,
+            relation: get("rSame")?,
+            refl: get("same_refl")?,
+            sym: get("same_sym")?,
+            trans: get("same_trans")?,
+            add: get("radd_respects")?,
+            neg: get("rneg_respects")?,
+            mul: get("rmul_respects")?,
+        };
+        // rsub is definitionally addition of a negation.
+        let sub = get("rsub")?;
+        let unfold = rel.refl.app(sub.apps([Var(1).expr(), Var(0).expr()]));
+        let laws = AlgebraLemmas {
+            add: get("radd")?,
+            zero: get("rzero")?,
+            add_assoc: get("radd_assoc")?,
+            add_comm: get("radd_comm")?,
+            add_zero: get("radd_zero")?,
+            group: Some(GroupLemmas {
+                neg: get("rneg")?,
+                sub,
+                add_neg: get("radd_neg")?,
+                sub_eq_add_neg: Lam(rel.ty.clone(), Lam(rel.ty.clone(), unfold).expr()).expr(),
+                neg_add: get("rneg_add")?,
+                neg_neg: get("rneg_neg")?,
+            }),
+            product: Some(ProductLemmas {
+                mul: get("rmul")?,
+                one: get("rone")?,
+                mul_assoc: get("rmul_assoc")?,
+                mul_comm: get("rmul_comm")?,
+                mul_one: get("rmul_one")?,
+                mul_zero: get("rmul_zero")?,
+                left_distrib: get("rmul_add_distr")?,
+                mul_neg: Some(get("minus_product")?),
+            }),
+        };
+        Ok((laws, rel))
+    }
+}

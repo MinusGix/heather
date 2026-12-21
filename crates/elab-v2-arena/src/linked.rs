@@ -112,3 +112,70 @@ impl Elab<'_, '_> {
         self.positional(f, t, &args, &[], d)
     }
 }
+
+impl Elab<'_, '_> {
+    pub(super) fn predecessor(&mut self, x: E, d: usize) -> Result<(E, E)> {
+        let motive = self.a.put(Lam(E::NAT, E::NAT))?;
+        let z = self.a.put(Zero)?;
+        let pred = self.a.put(Var(1))?;
+        let step = self.a.put(Lam(E::NAT, pred))?;
+        let step = self.a.put(Lam(E::NAT, step))?;
+        let term = self.a.put(ElimNat(motive, z, step, x))?;
+        Ok((self.a.whnf(self.module, term, d)?, E::NAT))
+    }
+
+    pub(super) fn arithmetic_field(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
+        // Rat's canonical dictionary uses rSame. Keep its operation heads
+        // visible to the setoid producers, without changing the meaning of ==.
+        if let Global(id, _) = self.a.get(carrier)
+            && self.module.lookup("Rat") == Some(id)
+            && self.module.lookup("rationalCommRing").is_some()
+        {
+            let name = match field {
+                "le" => "rLe", "lt" => "rLt", "neg" => "rneg", "sub" => "rsub",
+                "add" => "radd", "mul" => "rmul", "one" => "rone", "zero" => "rzero",
+                _ => return Ok(None),
+            };
+            if let Some(op) = self.module.lookup(name) {
+                return self.global(op, None).map(Some);
+            }
+        }
+        self.algebra_op(carrier, field)
+    }
+
+    // Designations take precedence. Otherwise the first nonliteral operand
+    // determines the dictionary, including when the dictionary is a binder.
+    pub(super) fn algebra_binary(&mut self, op: Binary, a: Index, b: Index, d: usize)
+        -> Result<(E, E)>
+    {
+        let (x, y, carrier) = if matches!(self.ast[a].kind, X::Nat(_)) {
+            let (y, ty) = self.infer(b, d)?;
+            (self.check(a, ty, d)?, y, ty)
+        } else {
+            let (x, ty) = self.infer(a, d)?;
+            (x, self.check(b, ty, d)?, ty)
+        };
+        let (field, slot) = match op {
+            Binary::Add => ("add", 0),
+            Binary::Mul => ("mul", 1),
+            Binary::Le | Binary::Ge => ("le", 2),
+            Binary::Lt | Binary::Gt => ("lt", 3),
+            Binary::Sub => ("sub", 4),
+            _ => unreachable!(),
+        };
+        let carrier = self.a.zonk(carrier)?;
+        let (x, y) = if matches!(op, Binary::Gt | Binary::Ge) { (y, x) } else { (x, y) };
+        // Preserve the exact operation heads installed by omega and NatOrder.
+        let f = if carrier == E::NAT && slot < 4 && let Some(ops) = self.module.operations() {
+            self.a.put(Global(ops[slot], 0))?
+        } else if carrier == E::NAT && op == Binary::Sub
+            && matches!(self.ast[b].kind, X::Nat(n) if self.ast[n] == "1")
+        {
+            return self.predecessor(x, d);
+        } else {
+            self.arithmetic_field(carrier, field)?.ok_or("missing algebra instance for operator")?.0
+        };
+        let ty = if matches!(slot, 2 | 3) { self.a.put(Sort(0))? } else { carrier };
+        Ok((self.a.apply(f, &[x, y])?, ty))
+    }
+}

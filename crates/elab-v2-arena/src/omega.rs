@@ -313,7 +313,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                         match name {
                             "omega" | "cutsat" | "le_unique" => requested.0 = true,
                             "rw_then" | "rewrite" => rewrite = true,
-                            "calc" | "linarith_chain" | "linarith" | "ring" => requested.1 = true,
+                            "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
                             _ => {}
                         }
                     }
@@ -331,7 +331,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                 match name {
                     "omega" | "cutsat" | "le_unique" => requested.0 = true,
                     "rw_then" | "rewrite" => rewrite = true,
-                    "calc" | "linarith_chain" | "linarith" | "ring" => requested.1 = true,
+                    "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
                     _ => {}
                 }
             }
