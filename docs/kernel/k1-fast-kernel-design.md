@@ -281,7 +281,7 @@ Each step lands separately, and the library must still check after each one.
 | 3. **Done.** Switch over, delete the old evaluator, count fuel by real work | `std` checks no slower than now; `mod(255, 256)` passes |
 | 4. Numbers of any size, and the first operations | the numbers column in §2 passes in the real kernel |
 | 5. The elaborator uses the kernel for finished sums | `BitVec(mod(255, 256))` works as a type |
-| 6. Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` now passes without it, because sharing made unfolding cheap |
+| 6. Compare arguments before unfolding | a proof that needs it: `mul(200, x) == mul(100 + 100, x)` passes without it, on the old kernel too, when `heather check` shares repeated terms |
 | 7. Packed words | 1,000 mixing rounds check in the real kernel |
 
 Steps 5 and 6 can run alongside 4. Porting Rattle's *definitions* can start any time.
@@ -350,13 +350,16 @@ That was the prototype. Results from building steps 1 to 3, the same day:
 | The same on library proofs broken at random, several rounds | no disagreement |
 | New checker and `k1` on 2,300 broken proofs | no disagreement, 20 at a limit |
 | Kernel time | about 3 to 8 times less |
-| `heather check` on `std` | 6 seconds, was 13 |
-| Library roots that check | 25 of 28; at least 8 of these ran out of a limit before |
+| `heather check` from start to finish | 14% less time on `std`, 21% on `c0`, 25% on `sys` |
+| Library roots that check | all 28 |
 | Newly passing: `mod(255, 256)`, 8-bit round trip, 64-bit `1 + 1` | accepted |
 | Still out of fuel, waiting for step 4 | `pow(2, 20)`, 64-bit add and shift of large words |
 
-The three roots that still fail contain the x86 model, and stop in the elaborator's
-own evaluator (§8).
+The last two rows of library results were measured after merging the module-by-module
+`heather check`. The old kernel also passes all 28 roots there. Several used to fail
+because plain `heather check` elaborated everything in one go, so the new kernel gets
+no credit for them. The sums are its own: each failed on the old kernel under the same
+command.
 
 Two things the design had missed:
 
