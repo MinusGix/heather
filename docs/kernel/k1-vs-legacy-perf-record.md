@@ -34,8 +34,8 @@ Nominal `IndBlock`, `eta`-structs (`StructProj`), negative `CoIndDecl`, and cuto
 | `lib/std/core` (`12/12` files) | 2,587 | ~1,800 | **397/402 (`98.8%`; `230/230` thms `100%`)** | 607 |
 | `lib/std/num` (`8/8` core files) | 9,176 | 4,860 | **1,012/1,012 (`100.00%`)** | 1,416+ |
 | `lib/std/data` (`16/16` files) | 8,311 | 6,140 | **772/772 (`100.00%`)** | 1,908 |
-| `lib/std/tactic` engines (`7/7` files, `JD` → `JI`) | 9,681 | 8,185 | **711/717 (`99.2%` @ `JD`; `717/717` in `JI`)** | 1,739 |
-| `lib/c0` (`21` core files, `JD`) | — | — | **608/761 (`79.9%` @ `JD`; `JI` in flight)** | 2,073 |
+| `lib/std/tactic` engines (`7/7` files, `JI`) | 9,681 | 9,108 | **717/717 (`100.00%`)** | 1,857 |
+| `lib/c0` (`21` core files, `JI`) | — | — | **681/761 (`89.5%`, `13/21` files `100%`)** | 2,429 |
 
 ---
 
@@ -72,6 +72,6 @@ Nominal `IndBlock`, `eta`-structs (`StructProj`), negative `CoIndDecl`, and cuto
 
 ## 4. Verification & Trust Record
 - **K0 ↔ K1 ↔ K1-arena differential parity:** `46/46` parity suite (1 pinned `Empty` delta).
-- **Lean 4.19.0 Metatheory (`lean/k1/`, *cloud-verified*):** **`915/915` public theorems**, 43 modules, **`10,133` declarations audited**, `0` warnings, `0` `sorry`, `0` project axioms, **`0/6,839` `Classical.choice`** across `Gpd*`/`Raw*`/`Nominal`.
+- **Lean 4.19.0 Metatheory (`lean/k1/`, *cloud-verified*):** **`925/925` public theorems**, 43 modules, **`10,227` declarations audited**, `0` warnings, `0` `sorry`, `0` project axioms, **`0/6,933` `Classical.choice`** across `Gpd*`/`Raw*`/`Nominal`.
 - **Native codegen & verified owned (`k1-codegen`, `k1-owned`):** `226`-decl / `8,883`-node `K1\0\x02` self-replay static ELF green; `16/16` byte-identical hot `.text` to GCC `14.2.0` `-O2`, `1,618/1,618` single-byte `.text` flips rejected, arbitrary-length RIP-driven `sum` proof (`13 + 5n` steps).
-- **Pending final pre-tag sweep (`JG` + `JI`):** Once `JI` lands and `JG` finishes on the fixed tip, append the final 16-crate green test matrix here before tagging `legacy-final-2026-12`.
+- **Pending final pre-tag sweep (`JN`):** Final 16-crate (`15` K1 + `core-kernel`) green test matrix + 74/74 `--scale-suite` sweep on the merged `JH + JI + JL` tip right before tagging `legacy-final-2026-12`.
