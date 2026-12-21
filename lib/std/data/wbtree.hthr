@@ -136,7 +136,9 @@ theorem wb_cached_node<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>,
     MkPair(MkPair(wb_refl(Succ(wb_size(l) + wb_size(r))), wb_refl(max(o.measure(k), max(wb_high(l), wb_high(r))))), MkPair(hl, hr))
 }
 theorem wb_length_step(a, b, c, d, n: Nat, p: a == c, q: b == d, size: n == Succ(c + d)):
-    a + Succ(b) == n { by omega }
+    a + Succ(b) == n {
+    nchain(keep_eq(a, b, c + d, binary(add, a, c, b, d, p, q)), nflip(size))
+}
 theorem wb_to_list_len<K, V>(o: WBOrder<K>, t: WBTree<K, V>, h: WBCached(o, t)):
     len(wb_to_list(t)) == wb_size(t) {
     match t generalizing (h) {
