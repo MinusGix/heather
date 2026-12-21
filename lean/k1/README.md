@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 973 explicitly named public theorems.
+use only Lean and Std. The audit lists all 989 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -108,11 +108,13 @@ under local coverage hypotheses. `exclude_of_demand_gaps` follows the
 test from the outer frame and allows a smaller branch to use a new
 typed spine. `exclude_of_forcing_gaps` follows ordinary contractions
 as well and isolates failed computations and stopping points in
-reconstruction.
+reconstruction. The JQ refinement transfers tests along common reducts,
+handles simultaneous J releases and classifies the raw binders exposed
+at a reconstruction stop.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 973 public theorems are checked without admitted proofs or project axioms.
+All 989 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -120,11 +122,19 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | None | 43 | 37 | 6 | 0 | 0 | 2 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
-| `propext`, `Quot.sound` | 857 | 235 | 13 | 134 | 89 | 313 | 19 |
+| `propext`, `Quot.sound` | 873 | 235 | 13 | 134 | 89 | 329 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 973 | 296 | 26 | 135 | 90 | 318 | 23 |
+| Total | 989 | 296 | 26 | 135 | 90 | 334 | 23 |
 
-The 973-theorem audit adds 23 public GpdRaw theorems on probe traces,
+The 989-theorem audit adds 16 public GpdRaw theorems on neutral sampling,
+simultaneous release, binder descent and reconstruction. All 16 use
+exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
+zero warnings. All 10,657 declarations in 43 modules passed the check
+for admitted proofs. The kernel-safe audit found zero project axioms.
+None of the 7,363 declarations in Gpd*, Raw* and Nominal depends on
+`Classical.choice`.
+
+The 973-theorem audit added 23 public GpdRaw theorems on probe traces,
 ordinary contractions and reconstruction through forcing frames.
 All 23 use exactly `propext` and `Quot.sound`. The clean Lean 4.19.0
 build emitted zero warnings. All 10,571 declarations in 43 modules
@@ -3042,7 +3052,7 @@ or stay strictly below the original Nat depth. The proof works by
 refuting every possible stopping point, without deciding conversion
 or searching for an inhabitant of a domain.
 
-The remaining cases of `ForcingGap` are as follows.
+Before JQ, the remaining cases of `ForcingGap` were as follows.
 
 * At a regular beta redex, no `Rebuild` is available and a substituted
   body that fits lacks typing at its tested substituted direct type.
@@ -3058,8 +3068,68 @@ The remaining cases of `ForcingGap` are as follows.
   match with a typed argument that leaves room. This includes the
   remaining tested J and Nat branches.
 
-These local obligations remain open. There is no unconditional
-`no_last_release`, `no_K` or `no_UIP` result.
+**JQ — Which tests can still fail?** The premise of
+`exclude_of_forcing_gaps` has the same form as in JP. The constructors of
+`ForcingGap` now require more evidence. The same premise gives
+`no_last_release_of_forcing_gaps` directly in the bare loop context.
+
+**Comparing indices.** `Sampled A a` means that the open interpretation
+of `A` relates `a` to the closed neutral sample. By `sampledFocus`, this
+suffices to move a test from the actual fiber to the sample for both
+Pi and Sigma. In particular, a fiber loss cannot occur over Unit,
+Empty, strict Empty, strict equality or Squash. `DistinctSample.head`
+reflects a weak-head computation back to the raw domain. After applying
+the loop environment to the resulting head, only a universe, Pi, Sigma,
+Id or Nat is possible. In the Nat case even a variable neutral has the
+same unknown number as the sample.
+
+For J on a nonvariable neutral path, `sampledJ` handles a target related
+to the sample even when the two endpoints are unrelated. Compare the
+target and path with two stuck J terms on the same fresh slot. Their
+branches are the source and a reflexivity proof. Substituting reflexivity
+for that slot releases both computations while fixing the motive,
+source and loop slot. The resulting test transfers to the typed branch.
+`DemandGap.path` now retains the motive scope and typing so this argument
+also applies on the frozen route.
+
+**Returning from a binder.** `Joins` records steps from two types to a
+common reduct. `Joins.focus` transfers any probe along these steps without
+requiring sort judgments for the intermediate types. Both ordinary and
+fresh beta can use a replacement type joining either the direct body
+type or the demanded fiber, after substitution for ordinary beta.
+Variable bodies always return a smaller tested term. Ordinary beta can
+also rebuild at any domain shared by the argument and the bound variable,
+or remove an eta wrapper if its function has the demanded Pi type.
+A matching fresh lambda returns its body by `freshBodyFocus`. A step under
+weakening reflects to a step of the original function by `unshiftStep`.
+
+**Reconstruction.** `FocusTest.binderTrace` shows that a pending probe
+exposes a raw Pi or Sigma. `Frontier.binderStop` proves double negation
+of a classified stop. If that binder cannot be matched by conversion,
+`BinderLoss` records the trace. For every universe in which the initial
+type is typed, the proof rules out the absence of a first step that
+loses typing in that universe. `CheckedPrefix.conv` converts the prefix
+up to that step. The initial type need not have a known sort.
+
+The remaining obligations are to rule out the following cases at a
+minimal obstruction.
+
+* An application or second projection loses its fiber test at a
+  `DistinctSample` index. For a second projection the input is nonneutral.
+* A neutral J path loses the branch test. For a nonvariable path the
+  endpoints must be unrelated and the target must satisfy `DistinctSample`.
+* An ordinary beta body has none of the returns above. Substitution
+  either exceeds the available bound or fails to give a typing at any
+  joining type within that bound.
+* A fresh lambda has a mismatched annotation and its nonvariable body
+  lacks a joining type in the loop context. Alternatively, the original
+  function steps and its reduct cannot be reapplied by the binder rule
+  at a joining fiber within the bound.
+* After a selection and typed reconstruction, the exposed binder has
+  a `BinderLoss`, or it is a matched Pi facing a domain probe or a
+  fiber probe without an affordable typed argument.
+
+Thus unconditional `no_last_release`, `no_K` and `no_UIP` remain open.
 
 ### Remaining work on independence
 
