@@ -1,0 +1,19 @@
+// A session is exact when its cached prices agree pointwise with a
+// fresh extraction. Equal-cost terms need not be identical.
+import std::data::egraph_session;
+
+fn eg_exact<Op, R>(s: ESession<Op, R>) -> Sort {
+    (i: Nat) -> eg_choice_price(eg_session_extract(s, i)) == eg_choice_price(eg_extract(s.g, s.weight, i))
+}
+theorem eg_start_exact<Op, R>(g: EGraph<Op, R>, w: Op -> Nat):
+    eg_exact(eg_start_search(g, w)) {
+    |i: Nat| Refl()
+}
+theorem eg_extract_equivalent<Op, R>(s: ESession<Op, R>, h: eg_exact(s), i: Nat):
+    eg_choice_price(eg_prices(s).before(i)) == eg_choice_price(eg_extract(s.g, s.weight, i)) {
+    h(i)
+}
+theorem eg_session_class<Op, R>(s: ESession<Op, R>, i, j: Nat, h: eg_find(s.g, i) == eg_find(s.g, j)):
+    eg_session_extract(s, i) == eg_session_extract(s, j) {
+    cong(nat_map_get(s.table), eg_find(s.g, i), eg_find(s.g, j), h)
+}

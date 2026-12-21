@@ -1,0 +1,108 @@
+import self::list;
+struct UnionFind {
+    n: Nat,
+    parent: List<Nat>,
+    rank: List<Nat>,
+    comps: Nat,
+}
+fn uf_new(n: Nat) -> UnionFind {
+    MkUnionFind(n, count_from(0, n), replicate(n, 0), n)
+}
+fn uf_push(s: UnionFind) -> Pair<UnionFind, Nat> {
+    MkPair(MkUnionFind(Succ(s.n), append(s.parent, Cons(s.n, Nil)), append(s.rank, Cons(0, Nil)), Succ(s.comps)), s.n)
+}
+fn uf_read(xs: List<Nat>, i: Nat) -> Nat {
+    Option_unwrap_or(nth(xs, i), 0)
+}
+fn uf_set(xs: List<Nat>, i, x: Nat) -> List<Nat> {
+    update(xs, i, |v: Nat| x)
+}
+fn uf_walk(fuel: Nat, ps: List<Nat>, i: Nat) -> Nat {
+    match fuel generalizing (i) {
+        Zero => i,
+        Succ(k) with (ih) => {
+            let p := uf_read(ps, i);
+            match same(i, p) {
+                True => i,
+                False => ih(p),
+            }
+        },
+    }
+}
+fn uf_find(s: UnionFind, i: Nat) -> Nat {
+    uf_walk(s.n, s.parent, i)
+}
+fn uf_inside(s: UnionFind, i: Nat) -> Bool {
+    leb(Succ(i), s.n)
+}
+fn uf_connected(s: UnionFind, a, b: Nat) -> Bool {
+    both(both(uf_inside(s, a), uf_inside(s, b)), same(uf_find(s, a), uf_find(s, b)))
+}
+fn uf_compress(fuel: Nat, ps: List<Nat>, i: Nat) -> Pair<List<Nat>, Nat> {
+    match fuel generalizing (i) {
+        Zero => MkPair(ps, i),
+        Succ(k) with (ih) => {
+            let p := uf_read(ps, i);
+            match same(i, p) {
+                True => MkPair(ps, i),
+                False => {
+                    let r := ih(p);
+                    MkPair(uf_set(r.fst, i, r.snd), r.snd)
+                },
+            }
+        },
+    }
+}
+fn uf_find_compress(s: UnionFind, i: Nat) -> Pair<UnionFind, Nat> {
+    let r := uf_compress(s.n, s.parent, i);
+    MkPair(MkUnionFind(s.n, r.fst, s.rank, s.comps), r.snd)
+}
+fn uf_attach(s: UnionFind, loser, winner: Nat, bump: Bool) -> UnionFind {
+    let ranks := choose(bump, uf_set(s.rank, winner, Succ(uf_read(s.rank, winner))), s.rank);
+    MkUnionFind(s.n, uf_set(s.parent, loser, winner), ranks, pred(s.comps))
+}
+fn uf_link_distinct(s: UnionFind, a, b: Nat) -> UnionFind {
+    let x := uf_read(s.rank, a);
+    let y := uf_read(s.rank, b);
+    choose(leb(Succ(x), y), uf_attach(s, a, b, False), uf_attach(s, b, a, same(x, y)))
+}
+fn uf_link(s: UnionFind, a, b: Nat) -> UnionFind {
+    choose(same(a, b), s, uf_link_distinct(s, a, b))
+}
+fn uf_union(s: UnionFind, a, b: Nat) -> UnionFind {
+    match both(uf_inside(s, a), uf_inside(s, b)) {
+        False => s,
+        True => {
+            let u := uf_find_compress(s, a);
+            let v := uf_find_compress(u.fst, b);
+            uf_link(v.fst, u.snd, v.snd)
+        },
+    }
+}
+theorem uf_link_same(s: UnionFind, a: Nat): uf_link(s, a, a) == s {
+    cong(|t: Bool| choose(t, s, uf_link_distinct(s, a, a)), same(a, a), True, data_same_self(a))
+}
+theorem uf_connected_refl(s: UnionFind, a: Nat, h: uf_inside(s, a) == True): uf_connected(s, a, a) == True {
+    binary(both, both(uf_inside(s, a), uf_inside(s, a)), True, same(uf_find(s, a), uf_find(s, a)), True, binary(both, uf_inside(s, a), True, uf_inside(s, a), True, h, h), data_same_self(uf_find(s, a)))
+}
+theorem uf_push_components(s: UnionFind): uf_push(s).fst.comps == Succ(s.comps) = Refl();
+theorem uf_new_size(n: Nat): len(uf_new(n).parent) == n = len_count_from(0, n);
+theorem uf_join_pair: uf_connected(uf_union(uf_new(2), 0, 1), 0, 1) == True = Refl();
+theorem uf_walk_step(stop: Bool, ps: List<Nat>, i, next: Nat, q: Pair<List<Nat>, Nat>, h: q.snd == next): (match stop {
+    True => MkPair(ps, i),
+    False => MkPair(uf_set(q.fst, i, q.snd), q.snd),
+}).snd == (match stop {
+    True => i,
+    False => next,
+}) {
+    match stop {
+        True => Refl(),
+        False => h,
+    }
+}
+theorem uf_compress_root(fuel: Nat, ps: List<Nat>, i: Nat): uf_compress(fuel, ps, i).snd == uf_walk(fuel, ps, i) {
+    match fuel generalizing (i) {
+        Zero => Refl(),
+        Succ(k) with (ih) => uf_walk_step(same(i, uf_read(ps, i)), ps, i, uf_walk(k, ps, uf_read(ps, i)), uf_compress(k, ps, uf_read(ps, i)), ih(uf_read(ps, i))),
+    }
+}

@@ -1,0 +1,68 @@
+import self::wbtree;
+struct Interval {
+    lo: Nat,
+    hi: Nat,
+}
+fn interval_cmp(x, y: Interval) -> WBCmp {
+    choose(same(x.lo, y.lo), wb_nat_cmp(x.hi, y.hi), wb_nat_cmp(x.lo, y.lo))
+}
+fn interval_order -> WBOrder<Interval> {
+    MkWBOrder(interval_cmp, |x: Interval| x.hi)
+}
+fn interval_intersects(x, y: Interval) -> Bool {
+    both(leb(x.lo, y.hi), leb(y.lo, x.hi))
+}
+fn IntervalTree<V> -> Sort {
+    WBTree<Interval, V>
+}
+fn interval_empty<V> -> IntervalTree<V> {
+    WBEmpty<Interval, V>
+}
+fn interval_insert<V>(t: IntervalTree<V>, x: Interval, v: V) -> IntervalTree<V> {
+    wb_insert(interval_order(), t, x, v)
+}
+fn interval_lookup<V>(t: IntervalTree<V>, x: Interval) -> Option<V> {
+    wb_lookup(interval_order(), t, x)
+}
+fn interval_from_list<V>(xs: List<Pair<Interval, V>>) -> IntervalTree<V> {
+    wb_from_list(interval_order(), xs)
+}
+fn interval_overlaps<V>(t: WBTree<Interval, V>, q: Interval) -> List<Pair<Interval, V>> {
+    match t {
+        WBEmpty => Nil,
+        WBNode(n, h, k, v, l, r) with (il, ir) => choose(leb(q.lo, h), choose(leb(k.lo, q.hi), append(il, choose(leb(q.lo, k.hi), Cons(MkPair(k, v), ir), ir)), il), Nil),
+    }
+}
+fn interval_stab<V>(t: IntervalTree<V>, x: Nat) -> List<Pair<Interval, V>> {
+    interval_overlaps(t, MkInterval(x, x))
+}
+fn interval_any_overlap<V>(t: WBTree<Interval, V>, q: Interval) -> Option<Pair<Interval, V>> {
+    match t {
+        WBEmpty => None,
+        WBNode(n, h, k, v, l, r) with (il, ir) => choose(interval_intersects(k, q), Some(MkPair(k, v)), match l {
+            WBEmpty => ir,
+            WBNode(a, b, c, d, e, f) => choose(leb(q.lo, b), il, ir),
+        }),
+    }
+}
+fn interval_has_overlap<V>(t: IntervalTree<V>, q: Interval) -> Bool {
+    present(interval_any_overlap(t, q))
+}
+fn interval_any_stab<V>(t: IntervalTree<V>, x: Nat) -> Option<Pair<Interval, V>> {
+    interval_any_overlap(t, MkInterval(x, x))
+}
+theorem interval_cmp_self(x: Interval): interval_cmp(x, x) == WBEq {
+    trans(interval_cmp(x, x), wb_nat_cmp(x.hi, x.hi), WBEq, cong(|b: Bool| choose(b, wb_nat_cmp(x.hi, x.hi), wb_nat_cmp(x.lo, x.lo)), same(x.lo, x.lo), True, same_self(x.lo)), wb_nat_cmp_self(x.hi))
+}
+theorem interval_lookup_singleton<V>(x: Interval, v: V): interval_lookup(interval_insert(interval_empty<V>(), x, v), x) == Some(v) {
+    wb_lookup_root(interval_order(), x, v, WBEmpty, WBEmpty, interval_cmp_self(x))
+}
+theorem interval_intersects_self(x: Interval, h: x.lo <= x.hi): interval_intersects(x, x) == True {
+    cong(|b: Bool| both(b, b), leb(x.lo, x.hi), True, leb_true(x.lo, x.hi, h))
+}
+theorem interval_any_singleton<V>(x: Interval, v: V, h: x.lo <= x.hi): interval_any_overlap(interval_insert(interval_empty<V>(), x, v), x) == Some(MkPair(x, v)) {
+    cong(|b: Bool| choose(b, Some(MkPair(x, v)), None), interval_intersects(x, x), True, interval_intersects_self(x, h))
+}
+theorem interval_touching: interval_stab(interval_insert(interval_insert(interval_empty<Nat>(), MkInterval(2, 5), 8), MkInterval(1, 2), 9), 2) == Cons(MkPair(MkInterval(1, 2), 9), Cons(MkPair(MkInterval(2, 5), 8), Nil)) {
+    Refl()
+}

@@ -1,0 +1,116 @@
+import self::list;
+inductive WBCmp {
+    WBLt,
+    WBEq,
+    WBGt,
+}
+fn wb_nat_cmp(x, y: Nat) -> WBCmp {
+    choose(same(x, y), WBEq, choose(leb(x, y), WBLt, WBGt))
+}
+struct WBOrder<K> {
+    cmp: K -> K -> WBCmp,
+    measure: K -> Nat,
+}
+fn wb_nat_order -> WBOrder<Nat> {
+    MkWBOrder(wb_nat_cmp, |k: Nat| 0)
+}
+inductive WBTree<K, V> {
+    WBEmpty,
+    WBNode(size: Nat, high: Nat, key: K, value: V, left: WBTree<K, V>, right: WBTree<K, V>),
+}
+fn wb_size<K, V>(t: WBTree<K, V>) -> Nat {
+    match t {
+        WBEmpty => 0,
+        WBNode(n, h, k, v, l, r) => n,
+    }
+}
+fn wb_high<K, V>(t: WBTree<K, V>) -> Nat {
+    match t {
+        WBEmpty => 0,
+        WBNode(n, h, k, v, l, r) => h,
+    }
+}
+fn wb_weight<K, V>(t: WBTree<K, V>) -> Nat {
+    Succ(wb_size(t))
+}
+fn wb_node<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>) -> WBTree<K, V> {
+    WBNode(Succ(wb_size(l) + wb_size(r)), max(o.measure(k), max(wb_high(l), wb_high(r))), k, v, l, r)
+}
+fn wb_balance_l<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>) -> WBTree<K, V> {
+    choose(leb(wb_weight(l), mul(3, wb_weight(r))), wb_node(o, k, v, l, r), match l {
+        WBEmpty => wb_node(o, k, v, WBEmpty, r),
+        WBNode(n, h, a, b, ll, lr) => choose(leb(Succ(wb_weight(lr)), mul(2, wb_weight(ll))), wb_node(o, a, b, ll, wb_node(o, k, v, lr, r)), match lr {
+            WBEmpty => wb_node(o, k, v, l, r),
+            WBNode(m, u, c, d, x, y) => wb_node(o, c, d, wb_node(o, a, b, ll, x), wb_node(o, k, v, y, r)),
+        }),
+    })
+}
+fn wb_balance_r<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>) -> WBTree<K, V> {
+    choose(leb(wb_weight(r), mul(3, wb_weight(l))), wb_node(o, k, v, l, r), match r {
+        WBEmpty => wb_node(o, k, v, l, WBEmpty),
+        WBNode(n, h, a, b, rl, rr) => choose(leb(Succ(wb_weight(rl)), mul(2, wb_weight(rr))), wb_node(o, a, b, wb_node(o, k, v, l, rl), rr), match rl {
+            WBEmpty => wb_node(o, k, v, l, r),
+            WBNode(m, u, c, d, x, y) => wb_node(o, c, d, wb_node(o, k, v, l, x), wb_node(o, a, b, y, rr)),
+        }),
+    })
+}
+fn wb_insert<K, V>(o: WBOrder<K>, t: WBTree<K, V>, key: K, value: V) -> WBTree<K, V> {
+    match t {
+        WBEmpty => wb_node(o, key, value, WBEmpty, WBEmpty),
+        WBNode(n, h, k, v, l, r) with (il, ir) => match o.cmp(key, k) {
+            WBLt => wb_balance_l(o, k, v, il, r),
+            WBEq => wb_node(o, key, value, l, r),
+            WBGt => wb_balance_r(o, k, v, l, ir),
+        },
+    }
+}
+fn wb_lookup<K, V>(o: WBOrder<K>, t: WBTree<K, V>, key: K) -> Option<V> {
+    match t {
+        WBEmpty => None,
+        WBNode(n, h, k, v, l, r) with (il, ir) => match o.cmp(key, k) {
+            WBLt => il,
+            WBEq => Some(v),
+            WBGt => ir,
+        },
+    }
+}
+fn wb_to_list<K, V>(t: WBTree<K, V>) -> List<Pair<K, V>> {
+    match t {
+        WBEmpty => Nil,
+        WBNode(n, h, k, v, l, r) with (il, ir) => append(il, Cons(MkPair(k, v), ir)),
+    }
+}
+fn wb_from_list<K, V>(o: WBOrder<K>, xs: List<Pair<K, V>>) -> WBTree<K, V> {
+    foldl(xs, |t: WBTree<K, V>, p: Pair<K, V>| wb_insert(o, t, p.fst, p.snd), WBEmpty<K, V>)
+}
+fn wb_member<K, V>(o: WBOrder<K>, t: WBTree<K, V>, key: K) -> Bool {
+    present(wb_lookup(o, t, key))
+}
+fn wb_adjoin<K>(o: WBOrder<K>, t: WBTree<K, Unit>, key: K) -> WBTree<K, Unit> {
+    wb_insert(o, t, key, Triv)
+}
+theorem wb_lookup_empty<K, V>(o: WBOrder<K>, key: K): wb_lookup(o, WBEmpty<K, V>, key) == None<V> {
+    Refl()
+}
+theorem wb_size_node<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>): wb_size(wb_node(o, k, v, l, r)) == Succ(wb_size(l) + wb_size(r)) {
+    Refl()
+}
+theorem wb_lookup_root<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>, e: o.cmp(k, k) == WBEq): wb_lookup(o, wb_node(o, k, v, l, r), k) == Some(v) {
+    cong(|c: WBCmp| match c {
+        WBLt => wb_lookup(o, l, k),
+        WBEq => Some(v),
+        WBGt => wb_lookup(o, r, k),
+    }, o.cmp(k, k), WBEq, e)
+}
+theorem wb_nat_cmp_self(k: Nat): wb_nat_cmp(k, k) == WBEq {
+    cong(|b: Bool| choose(b, WBEq, choose(leb(k, k), WBLt, WBGt)), same(k, k), True, same_self(k))
+}
+theorem wb_lookup_singleton<V>(k: Nat, v: V): wb_lookup(wb_nat_order(), wb_insert(wb_nat_order(), WBEmpty, k, v), k) == Some(v) {
+    wb_lookup_root(wb_nat_order(), k, v, WBEmpty, WBEmpty, wb_nat_cmp_self(k))
+}
+theorem wb_single_rotation<K, V>(o: WBOrder<K>, k, a: K, v, b: V, ll, lr, r: WBTree<K, V>): wb_to_list(wb_node(o, k, v, wb_node(o, a, b, ll, lr), r)) == wb_to_list(wb_node(o, a, b, ll, wb_node(o, k, v, lr, r))) {
+    append_assoc(wb_to_list(ll), Cons(MkPair(a, b), wb_to_list(lr)), Cons(MkPair(k, v), wb_to_list(r)))
+}
+theorem wb_rotate_example: wb_to_list(wb_from_list(wb_nat_order(), Cons(MkPair(4, 6), Cons(MkPair(3, 7), Cons(MkPair(2, 8), Cons(MkPair(1, 9), Nil)))))) == Cons(MkPair(1, 9), Cons(MkPair(2, 8), Cons(MkPair(3, 7), Cons(MkPair(4, 6), Nil)))) {
+    Refl()
+}

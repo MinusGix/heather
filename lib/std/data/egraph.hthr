@@ -1,0 +1,113 @@
+// Nodes are numbered in insertion order. Children must name earlier nodes.
+// The class table stores flat representatives. Merges append their labeled
+// edge to the log. Each successful closure pass eliminates one representative.
+import std::data::list;
+struct ENode<Op> {
+    op: Op,
+    kids: List<Nat>,
+}
+inductive EWhy<R> {
+    EGiven(reason: R),
+    ECong,
+}
+struct EEdge<R> {
+    u: Nat,
+    v: Nat,
+    why: EWhy<R>,
+}
+struct EGraph<Op, R> {
+    nodes: List<ENode<Op>>,
+    cls: List<Nat>,
+    edges: List<EEdge<R>>,
+}
+struct EAdded<Op, R> {
+    g: EGraph<Op, R>,
+    id: Nat,
+}
+fn eg_empty<Op, R> -> EGraph<Op, R> {
+    MkEGraph(Nil<ENode<Op>>, Nil<Nat>, Nil<EEdge<R>>)
+}
+fn eg_size<Op, R>(g: EGraph<Op, R>) -> Nat {
+    len(g.nodes)
+}
+fn eg_node_ids<Op, R>(g: EGraph<Op, R>) -> List<Nat> {
+    range(eg_size(g))
+}
+fn eg_node<Op, R>(g: EGraph<Op, R>, i: Nat) -> Option<ENode<Op>> {
+    nth(g.nodes, i)
+}
+fn eg_find<Op, R>(g: EGraph<Op, R>, i: Nat) -> Nat {
+    or_pad(nth(g.cls, i), i)
+}
+fn eg_same_class<Op, R>(g: EGraph<Op, R>, u, v: Nat) -> Bool {
+    same(eg_find(g, u), eg_find(g, v))
+}
+fn eg_fresh<Op, R>(g: EGraph<Op, R>, op: Op, kids: List<Nat>) -> EAdded<Op, R> {
+    MkEAdded(MkEGraph(append(g.nodes, Cons(MkENode(op, kids), Nil)), append(g.cls, Cons(eg_size(g), Nil)), g.edges), eg_size(g))
+}
+fn eg_nats_same(xs, ys: List<Nat>) -> Bool {
+    match xs generalizing (ys) {
+        Nil => is_nil(ys),
+        Cons(x, xr) with (ih) => match ys {
+            Nil => False,
+            Cons(y, yr) => both(same(x, y), ih(yr)),
+        },
+    }
+}
+fn eg_lookup<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, op: Op, kids: List<Nat>) -> Option<Nat> {
+    find(eg_node_ids(g), |i: Nat| match eg_node(g, i) {
+        None => False,
+        Some(n) => both(eq(n.op, op), eg_nats_same(n.kids, kids)),
+    })
+}
+fn eg_add<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, op: Op, kids: List<Nat>) -> EAdded<Op, R> {
+    match eg_lookup(g, eq, op, kids) {
+        Some(i) => MkEAdded(g, i),
+        None => eg_fresh(g, op, kids),
+    }
+}
+fn eg_relabel(cu, cv, c: Nat) -> Nat {
+    choose(same(c, cv), cu, c)
+}
+fn eg_merge<Op, R>(g: EGraph<Op, R>, u, v: Nat, w: EWhy<R>) -> EGraph<Op, R> {
+    choose(eg_same_class(g, u, v), g, MkEGraph(g.nodes, map(g.cls, eg_relabel(eg_find(g, u), eg_find(g, v))), append(g.edges, Cons(MkEEdge(u, v, w), Nil))))
+}
+fn eg_union<Op, R>(g: EGraph<Op, R>, u, v: Nat, reason: R) -> EGraph<Op, R> {
+    eg_merge(g, u, v, EGiven(reason))
+}
+fn eg_finds<Op, R>(g: EGraph<Op, R>, kids: List<Nat>) -> List<Nat> {
+    map(kids, eg_find(g))
+}
+fn eg_congruent<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, u, v: Nat) -> Bool {
+    match eg_node(g, u) {
+        None => False,
+        Some(x) => match eg_node(g, v) {
+            None => False,
+            Some(y) => both(eq(x.op, y.op), eg_nats_same(eg_finds(g, x.kids), eg_finds(g, y.kids))),
+        },
+    }
+}
+fn eg_pending<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool) -> Option<Pair<Nat, Nat>> {
+    find(list_product(eg_node_ids(g), eg_node_ids(g)), |p: Pair<Nat, Nat>| both(neg(eg_same_class(g, p.fst, p.snd)), eg_congruent(g, eq, p.fst, p.snd)))
+}
+fn eg_settle_some<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool, fuel: Nat) -> EGraph<Op, R> {
+    match fuel generalizing (g) {
+        Zero => g,
+        Succ(k) with (ih) => match eg_pending(g, eq) {
+            None => g,
+            Some(p) => ih(eg_merge(g, p.fst, p.snd, ECong<R>)),
+        },
+    }
+}
+fn eg_close<Op, R>(g: EGraph<Op, R>, eq: Op -> Op -> Bool) -> EGraph<Op, R> {
+    eg_settle_some(g, eq, eg_size(g))
+}
+theorem eg_same_self<Op, R>(g: EGraph<Op, R>, i: Nat): eg_same_class(g, i, i) == True {
+    data_same_self(eg_find(g, i))
+}
+theorem eg_fresh_node<Op, R>(g: EGraph<Op, R>, op: Op, kids: List<Nat>): eg_node(eg_fresh(g, op, kids).g, eg_size(g)) == Some(MkENode(op, kids)) {
+    list_nth_snoc_here(g.nodes, MkENode(op, kids))
+}
+theorem eg_merge_self<Op, R>(g: EGraph<Op, R>, i: Nat, w: EWhy<R>): eg_merge(g, i, i, w) == g {
+    by rw(eg_same_self(g, i))
+}

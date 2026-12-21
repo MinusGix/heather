@@ -1,0 +1,107 @@
+import self::bitset;
+struct RobinHoodMap<V> {
+    cap: Nat,
+    slots: Nat -> Option<Pair<Nat, V>>,
+}
+fn rh_empty<V>(cap: Nat) -> RobinHoodMap<V> {
+    MkRobinHoodMap(cap, |i: Nat| None<Pair<Nat, V>>)
+}
+fn rh_home(cap, k: Nat) -> Nat {
+    mod(k, cap)
+}
+fn rh_slot(cap, start, step: Nat) -> Nat {
+    mod(start + step, cap)
+}
+fn psl_dist(cap, home, idx: Nat) -> Nat {
+    choose(leb(home, idx), sub(idx, home), sub(cap + idx, home))
+}
+fn rh_distance(cap, key, idx: Nat) -> Nat {
+    psl_dist(cap, rh_home(cap, key), idx)
+}
+fn rh_next(cap, i: Nat) -> Nat {
+    mod(Succ(i), cap)
+}
+fn rh_write<V>(m: RobinHoodMap<V>, i: Nat, o: Option<Pair<Nat, V>>) -> RobinHoodMap<V> {
+    MkRobinHoodMap(m.cap, override(m.slots, i, o))
+}
+fn rh_search<V>(m: RobinHoodMap<V>, k, i, fuel: Nat) -> Option<Nat> {
+    match fuel generalizing (i) {
+        Zero => None,
+        Succ(n) with (ih) => match m.slots(i) {
+            None => None,
+            Some(e) => choose(same(k, e.fst), Some(i), choose(leb(rh_distance(m.cap, k, i), rh_distance(m.cap, e.fst, i)), ih(rh_next(m.cap, i)), None)),
+        },
+    }
+}
+fn rh_find<V>(m: RobinHoodMap<V>, k: Nat) -> Option<Nat> {
+    rh_search(m, k, rh_home(m.cap, k), m.cap)
+}
+fn rh_lookup<V>(m: RobinHoodMap<V>, k: Nat) -> Option<V> {
+    match rh_find(m, k) {
+        None => None,
+        Some(i) => Option_map(m.slots(i), |e: Pair<Nat, V>| e.snd),
+    }
+}
+fn rh_insert<V>(m: RobinHoodMap<V>, e: Pair<Nat, V>, i, fuel: Nat) -> Option<RobinHoodMap<V>> {
+    match fuel generalizing (m, e, i) {
+        Zero => None,
+        Succ(n) with (ih) => match m.slots(i) {
+            None => Some(rh_write(m, i, Some(e))),
+            Some(o) => choose(same(e.fst, o.fst), Some(rh_write(m, i, Some(e))), choose(leb(rh_distance(m.cap, e.fst, i), rh_distance(m.cap, o.fst, i)), ih(m, e, rh_next(m.cap, i)), ih(rh_write(m, i, Some(e)), o, rh_next(m.cap, i)))),
+        },
+    }
+}
+fn rh_set<V>(m: RobinHoodMap<V>, k: Nat, v: V) -> Option<RobinHoodMap<V>> {
+    rh_insert(m, MkPair(k, v), rh_home(m.cap, k), m.cap)
+}
+fn rh_shift<V>(m: RobinHoodMap<V>, gap, fuel: Nat) -> RobinHoodMap<V> {
+    match fuel generalizing (m, gap) {
+        Zero => rh_write(m, gap, None),
+        Succ(n) with (ih) => match m.slots(rh_next(m.cap, gap)) {
+            None => rh_write(m, gap, None),
+            Some(e) => choose(same(rh_distance(m.cap, e.fst, rh_next(m.cap, gap)), 0), rh_write(m, gap, None), ih(rh_write(m, gap, Some(e)), rh_next(m.cap, gap))),
+        },
+    }
+}
+fn rh_remove<V>(m: RobinHoodMap<V>, k: Nat) -> RobinHoodMap<V> {
+    match rh_find(m, k) {
+        None => m,
+        Some(i) => rh_shift(m, i, pred(m.cap)),
+    }
+}
+theorem rh_home_lt(cap, k: Nat, pos: 0 < cap): rh_home(cap, k) < cap {
+    mod_lt(k, cap, pos)
+}
+theorem rh_slot_lt(cap, start, step: Nat, pos: 0 < cap): rh_slot(cap, start, step) < cap {
+    mod_lt(start + step, cap, pos)
+}
+theorem rh_lookup_empty<V>(cap, k: Nat): rh_lookup(rh_empty<V>(cap), k) == None<V> {
+    match cap {
+        Zero => Refl(),
+        Succ(c) => Refl(),
+    }
+}
+theorem rh_write_same<V>(m: RobinHoodMap<V>, i: Nat, o: Option<Pair<Nat, V>>): rh_write(m, i, o).slots(i) == o {
+    override_same(m.slots, i, o)
+}
+theorem rh_write_other<V>(m: RobinHoodMap<V>, i, j: Nat, o: Option<Pair<Nat, V>>, ne: j == i -> Empty): rh_write(m, i, o).slots(j) == m.slots(j) {
+    override_other(m.slots, i, o, j, ne)
+}
+theorem rh_set_empty<V>(n, k: Nat, v: V): rh_set(rh_empty<V>(Succ(n)), k, v) == Some(rh_write(rh_empty<V>(Succ(n)), rh_home(Succ(n), k), Some(MkPair(k, v)))) {
+    Refl()
+}
+theorem rh_set_zero<V>(k: Nat, v: V): rh_set(rh_empty<V>(0), k, v) == None<RobinHoodMap<V>> {
+    Refl()
+}
+fn rh_collision<V>(a, b, c: V) -> Option<RobinHoodMap<V>> {
+    Option_and_then(rh_set(rh_empty<V>(3), 0, a), |m: RobinHoodMap<V>| Option_and_then(rh_set(m, 1, b), |t: RobinHoodMap<V>| rh_set(t, 3, c)))
+}
+theorem rh_displaced<V>(a, b, c: V): Option_and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some(MkPair(1, b)) {
+    Refl()
+}
+theorem rh_backshift<V>(a, b, c: V): Option_and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_lookup(rh_remove(m, 0), 1)) == Some(b) {
+    Refl()
+}
+theorem rh_full<V>(a, b, c, d: V): Option_and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_set(m, 4, d)) == None<RobinHoodMap<V>> {
+    Refl()
+}
