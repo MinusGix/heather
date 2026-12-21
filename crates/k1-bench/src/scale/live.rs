@@ -71,7 +71,7 @@ pub(super) fn run(name: &str, n: usize) -> Point {
     };
     for f in files {
         let path = format!(
-            "{}/../k1-corpus/full/{root}/{f}.hthr",
+            "{}/../../lib/std/{root}/{f}.hthr",
             env!("CARGO_MANIFEST_DIR")
         );
         let src = std::fs::read_to_string(path).unwrap();

@@ -1,22 +1,19 @@
-"""Check every converted lib/**/*.hthr with the debug heather-k1 CLI."""
+"""Check every lib/**/*.hthr with the debug heather-k1 CLI."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-import runpy
 import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "target/debug/heather-k1"
-convert = runpy.run_path(str(ROOT / "scripts/k1-migrate.py"))["convert"]
 
 
 def check(path):
     source = path.read_bytes().decode()
-    converted, _, _ = convert(source)
     with TemporaryDirectory(dir=Path(__file__).parent) as directory:
         file = Path(directory) / path.name
-        file.write_bytes(converted.encode())
+        file.write_bytes(source.encode())
         for stage, command in [("parse", ["parse", file]), ("fmt", ["fmt", file]),
                                ("reparse", ["parse", file]), ("check", ["fmt", file, "--check"])]:
             result = subprocess.run([CLI, *command], capture_output=True)

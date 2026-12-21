@@ -1,5 +1,16 @@
 # Heather proof guide: syntax and tactics
 
+## K1 authoring
+
+Start with [num/entry.hthr](../lib/std/num/entry.hthr). With `import numbers;`
+in that root, a closed multiplication proof is
+`theorem check_product(): mul(2, 3) == 6 = Refl();`.
+Run `cargo run -p heather-k1-cli -- check --deny-axioms --root lib/std/num lib/std/num/entry.hthr`.
+Use separate import roots for `tactic` and `tactic_engines`, which each
+define their own support module. See the [CLI guide](../crates/k1-cli/README.md).
+
+## Legacy reference (legacy-final-2026-12)
+
 Concise reference of Heather's proof syntax and tactics. Assumes familiarity
 with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 

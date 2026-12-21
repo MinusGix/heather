@@ -4,10 +4,9 @@
 # its commit, which the site's repository (formaliz.ing) takes as it is
 # rather than building Heather itself (docs/infrastructure/web-build-design.md §6).
 #
-# Only master and manual runs: a release module and the library's images
-# are several CPU-minutes, and a branch's `scripts/test` lanes already gate
-# the Rust side (crates/web's native tests, the world levels).
-name: web
+# Run the workspace gate on master and manual builds. Keep the web
+# artifact job available on revisions that ship its Rust crate.
+name: Heather checks
 
 on:
   push:
@@ -17,6 +16,9 @@ on:
       - 'lib/**'
       - 'web/**'
       - 'scripts/web-build'
+      - 'scripts/test'
+      - 'scripts/master-status'
+      - 'scripts/test-master-status.py'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tree-sitter-heather/syntax-inventory.json'
@@ -28,7 +30,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  workspace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      web: ${{ steps.sources.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: sources
+        run: |
+          if test -f crates/web/Cargo.toml; then echo 'web=true' >> "$GITHUB_OUTPUT"; fi
+      - name: K1 toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mold gcc-14
+          mkdir -p "$RUNNER_TEMP/k1-tools"
+          ln -s /usr/bin/gcc-14 "$RUNNER_TEMP/k1-tools/gcc"
+          echo "$RUNNER_TEMP/k1-tools" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+      - run: cargo clippy --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
+      - run: scripts/test
+
   page:
+    needs: workspace
+    if: needs.workspace.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

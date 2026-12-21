@@ -1,3 +1,0 @@
-// Imported by nothing: only a directory check that takes nested files as
-// roots ever elaborates it.
-theorem orphan(): 1 = 2 { refl }

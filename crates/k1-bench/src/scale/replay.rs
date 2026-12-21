@@ -17,7 +17,7 @@ pub(super) fn prepare(family: &str, count: usize, dir: &Path) -> usize {
         return count;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../k1-corpus/full")
+        .join(if family == "c0" { "../../lib" } else { "../../lib/std" })
         .join(family);
     let entry = root.join(if family == "core" {
         "when.hthr"

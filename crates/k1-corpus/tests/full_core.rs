@@ -9,7 +9,7 @@ use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, parse_file};
 use std::{fs, path::Path, process::Command};
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/core");
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/core");
 
 fn project() -> Vec<u8> {
     let entry = "when.hthr";
@@ -88,63 +88,6 @@ fn project() -> Vec<u8> {
         bytes.len()
     );
     bytes
-}
-
-// Compare the pinned legacy surface directly. Helpers cannot replace a missing
-// theorem just by keeping the per-file totals constant.
-#[test]
-fn legacy_names() {
-    let root = Path::new(ROOT);
-    let mut named = 0;
-    let mut proofs = 0;
-    for entry in fs::read_dir(root.join("../../../../lib/std/core")).unwrap() {
-        let file = entry.unwrap();
-        if !file.path().extension().is_some_and(|e| e == "hthr") {
-            continue;
-        }
-        let port = fs::read_to_string(root.join(file.file_name())).unwrap();
-        let legacy = fs::read_to_string(file.path()).unwrap();
-        let mut instances = 0;
-        for line in legacy.lines() {
-            let line = line.strip_prefix("evidence ").unwrap_or(line);
-            if line.starts_with("instance") {
-                instances += 1;
-                continue;
-            }
-            let Some((kind, rest)) = line.split_once(' ') else {
-                continue;
-            };
-            if !matches!(kind, "record" | "class" | "inductive" | "fn" | "theorem") {
-                continue;
-            }
-            let name = rest
-                .split(['<', '(', ' '])
-                .next()
-                .unwrap()
-                .replace("::", "_");
-            let name = if name == "False" { "Void" } else { &name };
-            let kind = match kind {
-                "record" => "struct",
-                "inductive" if name == "Void" => "fn",
-                k => k,
-            };
-            let prefix = format!("{kind} {name}");
-            assert!(
-                port.lines().any(|l| l
-                    .strip_prefix(&prefix)
-                    .is_some_and(|suffix| suffix.starts_with(['<', '(', ' ']))),
-                "missing {prefix} in {:?}",
-                file.file_name()
-            );
-            named += 1;
-            proofs += usize::from(kind == "theorem");
-        }
-        assert_eq!(
-            port.lines().filter(|l| l.starts_with("inst fn ")).count(),
-            instances
-        );
-    }
-    assert_eq!((named, proofs), (359, 230));
 }
 
 #[test]

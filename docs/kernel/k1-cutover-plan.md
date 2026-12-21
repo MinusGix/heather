@@ -36,21 +36,24 @@ Do **not** mechanically port 766 legacy elaborator tests or 367 legacy x86 lower
 
 ## 3. Four-Phase Cutover Sequence
 
-### Phase 1 — Gate Green & Close Decision #2 *(in flight right now)*
+### Phase 1 — Gate Green & Close Decision #2 *(original prerequisites)*
 - **JG:** Confirm 16/16 K1 crates pass `cargo test` + `clippy -D warnings` + full 74/74-curve `--scale-suite` on `cb8ce340a` (with GCC `14.2.0` covering `k1-owned` & `k1-cli`).
 - **JH:** Land Cutover Decision #2 (`priv` + selective `export` + module-opaque `interface fn` in `elab-v2-arena` & `k1-modules`).
 - **JI:** Land `full/tactic_engines` `717/717` (`100%`) and `full/c0` Wave 6 (`700+/761`).
 
-### Phase 2 — Freeze Legacy Archive & Promote K1 `std/`
-1. Create an annotated git tag (e.g. `legacy-final-2026-12`) preserving the entire legacy `crates/{kernel,syntax,elab,cache,cli,run,export,linked,lsp,web}` + `lib/` + final legacy vs K1 benchmark snapshot (`docs/kernel/k1-vs-legacy-perf-record.md`) so nothing is ever lost.
-2. Promote the verified K1 libraries (`core`, `num`, `data`, `tactic`, `tactic_engines`) into a clean top-level **`std/`** (using real `export`/`priv`/`interface fn` facades from **JH**, qualified headers from **IT**, and prelude operator classes) verified end-to-end by `heather-k1 check --cache --deny-axioms std/`.
-3. Wire `scripts/test` (and CI / `scripts/master-status`) to run the K1 16-crate workspace + `std/` as the default fast green gate.
+### Phase 2 — Archive and promote the libraries · COMPLETE
 
-### Phase 3 — Swap Primary Binary & Delete Legacy Crates
-1. Promote `heather-k1` (`crates/k1-cli`) to the `heather` binary (keeping `heather-k1` alias if helpful during transition).
-2. Remove legacy workspace members (`crates/{kernel,kernel-lib,syntax,elab,elab-lib,elab-unit,cache,cli,run,export,linked,lsp,web,numeral,sat}` and legacy `lib/`) in a single clean, reviewable commit (keeping `crates/core-kernel` **K0** + `crates/k1-k0-check` + `lean/k1/` intact!).
-   - Expected workspace drop: **`~350k+` Rust LOC → `~48k` Rust LOC** (including K0), cold `cargo build` & `cargo test` drops from minutes to **seconds**.
-3. Update `AGENTS.md`, `CLAUDE.md`, `README.md`, and `docs/proof-guide.md` for K1-first authoring.
+The remote tag `legacy-final-2026-12` preserves `c2f4c5bd9` and the
+[performance record](k1-vs-legacy-perf-record.md). The six library roots
+now live in `lib/std/{core,num,data,tactic,tactic_engines}` and `lib/c0`.
+The corpus and syntax suites read those sources directly. The archived
+name audits remain available at the tag.
+
+### Phase 3 — Promote the CLI and retire the legacy crates · COMPLETE
+
+`heather` and `heather-k1` share one CLI. The 16-crate workspace retains
+K0 and the K1-to-K0 checker. The 15 retired crates and five legacy bridge
+sweeps are archived. Run `scripts/test` for the workspace and library gate.
 
 ### Phase 4 — Post-Cutover Horizon (Back to Math & Systems!)
 - Port **Tier 2** (`std/{algebra,analysis,bitvec,itree,parser,relation,text}` + binary floats / P3109) natively in K1.
@@ -64,4 +67,4 @@ Do **not** mechanically port 766 legacy elaborator tests or 367 legacy x86 lower
 Approved by Minus for Phase 2–3 execution:
 1. **1A — Archive tag + single-commit legacy deletion:** Create annotated tag `legacy-final-2026-12` + record permanent `docs/kernel/k1-vs-legacy-perf-record.md`, then delete legacy `crates/{kernel,kernel-lib,syntax,elab,elab-lib,elab-unit,cache,cli,run,export,linked,lsp,web,numeral,sat}` cleanly in one commit (`~350k → ~48k` Rust LOC).
 2. **2A — Keep `crates/core-kernel` (K0) + `crates/k1-k0-check`:** Retained in the workspace as the `5.7k`-LOC zero-dep verified anchor & differential parity suite.
-3. **3A — Replace `lib/` in place:** After tagging `legacy-final-2026-12`, replace top-level `lib/` with the promoted K1 `lib/std/{core,num,data,tactic}` + `lib/c0/` (using real `export`/`priv`/`interface fn` facades), referencing archived legacy `.hthr` files via `git show legacy-final-2026-12:...` when porting Tier 2 math (`algebra`, `analysis`, `bitvec`, `floats`).
+3. **3A — Replace `lib/` in place:** After tagging `legacy-final-2026-12`, replace top-level `lib/` with the promoted K1 `lib/std/{core,num,data,tactic,tactic_engines}` + `lib/c0/` (using real `export`/`priv`/`interface fn` facades), referencing archived legacy `.hthr` files via `git show legacy-final-2026-12:...` when porting Tier 2 math (`algebra`, `analysis`, `bitvec`, `floats`).

@@ -1,7 +1,0 @@
-// The module loader exposes the transitive import closure. When uses this prelude.
-import option_result;
-import pair;
-import erased;
-import clone;
-import loop;
-import world;

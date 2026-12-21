@@ -1,3 +1,0 @@
-import shared;
-
-theorem t(): shared_five() = 5 { refl }

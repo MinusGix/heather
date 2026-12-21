@@ -1,294 +1,283 @@
-// Scoped tactic quotations. The elaborator checks fixed names at the
-// quotation site. The plan resolves them once per invocation of a tactic.
-// Captures and prepared plans are local to that invocation.
-import logic;
-import bool;
-import nat;
-import list;
-import pair;
-import option;
-import string;
-import tactic;
+import reflect_kit;
 
-record Capture { name: String, value: Handle }
-record Captures { entries: List<Capture> }
-
-fn find_capture(xs: List<Capture>, name: String) → Option<Handle> {
+// A plan returns a refusal for a broken query and an accepted None for
+// an ordinary mismatch. This distinction matters when scanning locals.
+inductive QuoteError {
+    UnknownCapture(name: Nat),
+    UnknownGlobal(name: Nat),
+    InvalidNode,
+    InvalidChild,
+    CutSnapshot,
+    LiveRequired,
+}
+inductive Checked<A> { Accepted(value: A), Refused(error: QuoteError) }
+fn then_checked<A, B>(a: Checked<A>, f: A -> Checked<B>) -> Checked<B> {
+    match a {
+        Accepted(x) => f(x),
+        Refused(e) => Refused(e),
+    }
+}
+struct Capture { name: Nat, value: Nat }
+struct Captures { entries: List<Capture> }
+fn find_capture(xs: List<Capture>, name: Nat) -> Option<Nat> {
     match xs {
         Nil => None,
-        Cons(x, rest) => match string_eq_dec(x.name, name) {
-            Inl(_) => Some(x.value),
-            Inr(_) => find_capture(rest, name),
-        },
+        Cons(x, t) with (ih) => choose(same(x.name, name), Some(x.value), ih),
     }
 }
-
-fn Captures::get(self m: Captures, name: String) → Tac<Handle> {
+fn capture_get(m: Captures, name: Nat) -> Checked<Nat> {
     match find_capture(m.entries, name) {
-        Some(h) => pure(h),
-        None => fail("quote_pat: no capture named $" ++ name, []),
+        Some(h) => Accepted(h),
+        None => Refused(UnknownCapture(name)),
     }
 }
-
-fn Captures::expr(self m: Captures, name: String) → Tac<Expr> {
-    let h <- m.get(name);
-    pure(Hd(h))
+fn capture_expr(m: Captures, name: Nat) -> Checked<Expr> {
+    then_checked(capture_get(m, name), |h: Nat| Accepted(Hd(h)))
 }
 
-// A live match reads just the nodes it visits. A snapshot already has
-// canonical handles for its nodes and has resolved the visible children.
-// Keep the coordinate alongside the handle and never use it in another DAG.
-inductive QuoteSubject { QuoteLive(value: Handle), QuoteFrozen(graph: SnapInfo, index: Nat, value: Handle) }
-
-fn QuoteSubject::value_handle(self x: QuoteSubject) → Handle {
+struct Spine { head: Nat, args: List<Nat> }
+// Live view arguments are handles. Frozen arguments are graph indices.
+// same_root compares the roots of a joint snapshot of two live handles.
+struct QuoteHost {
+    view: Nat -> SNode,
+    spine: NatMap<Spine>,
+    same_root: Nat -> Nat -> Bool,
+    lookup: NatMap<Nat>,
+}
+inductive QuoteSubject {
+    QuoteLive(value: Nat),
+    QuoteFrozen(graph: SnapInfo, index: Nat, value: Nat),
+}
+fn value_handle(x: QuoteSubject) -> Nat {
     match x { QuoteLive(h) => h, QuoteFrozen(_, _, h) => h }
 }
-
-// Repetition tests structural identity including scope and hidden arguments.
-// A zero-depth snapshot interns both roots without inspecting their children.
-// This comparison never assigns a unification hole.
-fn capture_at(m: Captures, name: String, subject: QuoteSubject) → Tac<Option<Captures>> {
-    let h = subject.value_handle();
+fn capture_at(host: QuoteHost, m: Captures, name: Nat, subject: QuoteSubject) -> Option<Captures> {
+    let h := value_handle(subject);
     match find_capture(m.entries, name) {
-        None => pure(Some(Captures(Cons(Capture(name, h), m.entries)))),
-        Some(prev) => match prev.id.same(h.id) {
-            True => pure(Some(m)),
+        None => Some(MkCaptures(Cons(MkCapture(name, h), m.entries))),
+        Some(prev) => match same(prev, h) {
+            True => Some(m),
             False => match subject {
-                QuoteFrozen(_, _, _) => pure(None),
-                QuoteLive(_) => match <- snapshot([prev, h], 0, 0) {
-                    Accepted(s) => match s.roots {
-                        Cons(i, Cons(j, Nil)) => pure(match i.same(j) { True => Some(m), False => None }),
-                        _ => pure(None),
-                    },
-                    Refused(_) => pure(None),
-                },
+                QuoteFrozen(_, _, _) => None,
+                QuoteLive(_) => choose(host.same_root(prev, h), Some(m), None<Captures>),
             },
         },
     }
 }
-
-record QuoteShape { head: SHead, args: List<QuoteSubject> }
-
-fn live_shape(h: Handle) → Tac<QuoteShape> {
-    match <- view(h) {
-        HGlobal(g, name, xs) => pure(QuoteShape(SGlobal(g, name), xs.map(λ x => QuoteLive(x)))),
-        HLocal(l, xs) => pure(QuoteShape(SLocal(l), xs.map(λ x => QuoteLive(x)))),
-        HCtor(g, i, name, xs) => pure(QuoteShape(SCtor(g, i, name), xs.map(λ x => QuoteLive(x)))),
-        HEq(a, b) => pure(QuoteShape(SEq, [QuoteLive(a), QuoteLive(b)])),
-        HLit(n) => pure(QuoteShape(SLit(n), [])),
-        _ => pure(QuoteShape(SOpaque, [])),
-    }
+struct QuoteShape { head: SHead, args: List<QuoteSubject> }
+fn live_args(xs: List<Nat>) -> List<QuoteSubject> {
+    map(xs, |h: Nat| QuoteLive(h))
 }
-
-fn frozen_args(s: SnapInfo, ids: List<Nat>) → Option<List<QuoteSubject>> {
+fn live_shape(host: QuoteHost, h: Nat) -> QuoteShape {
+    let n := host.view(h);
+    MkQuoteShape(n.head, live_args(n.args))
+}
+fn frozen_args(s: SnapInfo, ids: List<Nat>) -> Option<List<QuoteSubject>> {
     match ids {
-        Nil => Some([]),
-        Cons(i, rest) => match s.nodes.nth(i) {
+        Nil => Some(Nil<QuoteSubject>),
+        Cons(i, t) with (ih) => match node(s, i) {
             None => None,
-            Some(n) => match frozen_args(s, rest) {
+            Some(n) => match ih {
                 None => None,
                 Some(xs) => Some(Cons(QuoteFrozen(s, i, n.handle), xs)),
             },
         },
     }
 }
-
-fn QuoteSubject::shape(self x: QuoteSubject) → Tac<QuoteShape> {
+fn is_cut(h: SHead) -> Bool {
+    match h {
+        SCut => True,
+        SOpaque => False,
+        SGlobal(_) => False,
+        SLocal(_) => False,
+        SCtor(_, _) => False,
+        SLit(_) => False,
+        SEq => False,
+    }
+}
+fn shape(host: QuoteHost, x: QuoteSubject) -> Checked<QuoteShape> {
     match x {
-        QuoteLive(h) => live_shape(h),
-        QuoteFrozen(s, i, _) => match s.nodes.nth(i) {
-            None => fail("quote_pat: invalid snapshot node", []),
-            Some(n) => match n.head {
-                SCut => fail("quote_pat: snapshot was cut", []),
-                _ => match frozen_args(s, n.args) {
-                    Some(xs) => pure(QuoteShape(n.head, xs)),
-                    None => fail("quote_pat: invalid snapshot child", []),
+        QuoteLive(h) => Accepted(live_shape(host, h)),
+        QuoteFrozen(s, i, _) => match node(s, i) {
+            None => Refused(InvalidNode),
+            Some(n) => match is_cut(n.head) {
+                True => Refused(CutSnapshot),
+                False => match frozen_args(s, n.args) {
+                    None => Refused(InvalidChild),
+                    Some(xs) => Accepted(MkQuoteShape(n.head, xs)),
                 },
             },
         },
     }
 }
 
-record QuotedPattern { run: QuoteSubject → Captures → Tac<Option<Captures>> }
-
-fn QuotedPattern::match_at(self p: QuotedPattern, h: Handle) → Tac<Option<Captures>> {
-    (p.run)(QuoteLive(h), Captures([]))
+struct QuotedPattern {
+    run: QuoteHost -> QuoteSubject -> Captures -> Checked<Option<Captures>>,
 }
-
-// Pure after preparation. No host requests are serviced here. A cut or
-// a pattern requiring Spine is distinguishable from a definite mismatch.
-fn QuotedPattern::match_node(self p: QuotedPattern, s: SnapInfo, index: Nat) → Checked<Option<Captures>> {
-    match s.nodes.nth(index) {
-        None => Refused("quote_pat: invalid snapshot node"),
-        Some(n) => match (p.run)(QuoteFrozen(s, index, n.handle), Captures([])) {
-            Pure(result) => Accepted(result),
-            Ask(r, _) => match r {
-                Fail(msg, _) => Refused(msg),
-                _ => Refused("quote_pat: use match_at for a live spine"),
-            },
-        },
+fn match_at(p: QuotedPattern, host: QuoteHost, h: Nat) -> Checked<Option<Captures>> {
+    p.run(host, QuoteLive(h), MkCaptures(Nil))
+}
+fn match_node(p: QuotedPattern, host: QuoteHost, s: SnapInfo, i: Nat) -> Checked<Option<Captures>> {
+    match node(s, i) {
+        None => Refused(InvalidNode),
+        Some(n) => p.run(host, QuoteFrozen(s, i, n.handle), MkCaptures(Nil)),
     }
 }
-
-fn match_pat(h: Handle, plan: Tac<QuotedPattern>) → Tac<Option<Captures>> {
-    let p <- plan;
-    p.match_at(h)
+fn match_pat(h: Nat, host: QuoteHost, plan: Checked<QuotedPattern>) -> Checked<Option<Captures>> {
+    then_checked(plan, |p: QuotedPattern| match_at(p, host, h))
 }
-
-// A prepared plan is shared across the local scan. Each candidate
-// starts with a fresh capture environment, even after a partial match.
-fn QuotedPattern::first_local(self p: QuotedPattern, ls: List<LocalInfo>) → Tac<Option<Pair<LocalRef, Captures>>> {
+fn first_local(p: QuotedPattern, host: QuoteHost, ls: List<LocalInfo>) ->
+    Checked<Option<Pair<Nat, Captures>>> {
     match ls {
-        Nil => pure(None),
-        Cons(l, rest) => match <- p.match_at(l.ty) {
-            Some(m) => pure(Some(Pair(l.ref, m))),
-            None => p.first_local(rest),
+        Nil => Accepted(None<Pair<Nat, Captures>>),
+        Cons(l, t) with (ih) => match match_at(p, host, l.ty) {
+            Refused(e) => Refused(e),
+            Accepted(o) => match o {
+                None => ih,
+                Some(m) => Accepted(Some(MkPair(l.id, m))),
+            },
         },
     }
 }
 
-fn q_any() → Tac<QuotedPattern> { pure(QuotedPattern(λ _ m => pure(Some(m)))) }
-fn q_bind(name: String) → Tac<QuotedPattern> { pure(QuotedPattern(λ h m => capture_at(m, name, h))) }
-
-fn q_nat(n: Nat) → Tac<QuotedPattern> {
-    pure(QuotedPattern(λ h m => match (<- h.shape()).head {
-        SLit(k) => pure(match k.same(n) { True => Some(m), False => None }),
-        _ => pure(None),
-    }))
+fn q_any() -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures| Accepted(Some(m)))
 }
-
-fn q_eq(left, right: Tac<QuotedPattern>) → Tac<QuotedPattern> {
-    let l <- left;
-    let r <- right;
-    pure(QuotedPattern(λ h m => {
-        let v <- h.shape();
-        match v.head {
-            SEq => match v.args {
-                Cons(a, Cons(b, Nil)) => match <- (l.run)(a, m) {
-                    None => pure(None),
-                    Some(next) => (r.run)(b, next),
-                },
-                _ => pure(None),
-            },
-            _ => pure(None),
-        }
-    }))
+fn q_bind(name: Nat) -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures|
+        Accepted(capture_at(host, m, name, x)))
 }
-
-fn q_sequence<A>(xs: List<Tac<A>>) → Tac<List<A>> {
+fn literal_is(h: SHead, n: Nat) -> Bool {
+    match h {
+        SLit(k) => same(k, n),
+        SGlobal(_) => False,
+        SCtor(_, _) => False,
+        SLocal(_) => False,
+        SEq => False,
+        SOpaque => False,
+        SCut => False,
+    }
+}
+fn q_nat(n: Nat) -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures|
+        then_checked(shape(host, x), |v: QuoteShape|
+            Accepted(choose(literal_is(v.head, n), Some(m), None<Captures>))))
+}
+fn q_sequence<A>(xs: List<Checked<A>>) -> Checked<List<A>> {
     match xs {
-        Nil => pure([]),
-        Cons(x, rest) => {
-            let a <- x;
-            let more <- q_sequence(rest);
-            pure(Cons(a, more))
-        },
+        Nil => Accepted(Nil<A>),
+        Cons(x, t) with (ih) => then_checked(x, |a: A|
+            then_checked(ih, |more: List<A>| Accepted(Cons(a, more)))),
     }
 }
-
-fn q_args(ps: List<QuotedPattern>, args: List<QuoteSubject>, m: Captures) → Tac<Option<Captures>> {
-    match ps {
-        Nil => pure(match args { Nil => Some(m), _ => None }),
-        Cons(p, rest) => match args {
-            Nil => pure(None),
-            Cons(x, tail) => match <- (p.run)(x, m) {
-                None => pure(None),
-                Some(next) => q_args(rest, tail, next),
+// Match the entire spine. A successful prefix never covers extra args.
+fn q_args(host: QuoteHost, ps: List<QuotedPattern>, args: List<QuoteSubject>, m: Captures) ->
+    Checked<Option<Captures>> {
+    match ps generalizing (args, m) {
+        Nil => match args {
+            Nil => Accepted(Some(m)),
+            Cons(_, _) => Accepted(None<Captures>),
+        },
+        Cons(p, t) with (ih) => match args {
+            Nil => Accepted(None<Captures>),
+            Cons(x, tail) => match p.run(host, x, m) {
+                Refused(e) => Refused(e),
+                Accepted(o) => match o {
+                    None => Accepted(None<Captures>),
+                    Some(next) => ih(tail, next),
+                },
             },
         },
     }
 }
+fn q_shape(test: SHead -> Bool, ps: List<QuotedPattern>) -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures|
+        then_checked(shape(host, x), |v: QuoteShape|
+            choose(test(v.head), q_args(host, ps, v.args, m), Accepted(None<Captures>))))
+}
+fn q_eq(left, right: QuotedPattern) -> QuotedPattern { q_shape(is_equation, [left, right]) }
 
-// View omits implicit arguments. @ requests the complete spine in the
-// original order, including implicits between explicit arguments.
-fn q_named(name: String, args: List<Tac<QuotedPattern>>, explicit: Bool) → Tac<QuotedPattern> {
-    let key <- lookup(name);
-    let ps <- q_sequence(args);
-    pure(QuotedPattern(λ h m => {
-        let v <- h.shape();
-        match v.head {
-            SGlobal(r, _) => match (match key { Accepted(g) => r.id.same(g.id), Refused(_) => False }) {
-                False => pure(None),
+fn live_spine(host: QuoteHost, x: QuoteSubject) -> Checked<Option<Spine>> {
+    match x {
+        QuoteFrozen(_, _, _) => Refused(LiveRequired),
+        QuoteLive(h) => Accepted(host.spine(h)),
+    }
+}
+fn q_named(name: Nat, ps: List<QuotedPattern>, explicit: Bool) -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures|
+        then_checked(shape(host, x), |v: QuoteShape|
+            match is_global(v.head, host.lookup(name)) {
+                False => Accepted(None<Captures>),
                 True => match explicit {
-                    False => q_args(ps, v.args, m),
-                    True => match <- spine(h.value_handle()) {
-                        Refused(_) => pure(None),
-                        Accepted(sp) => q_args(ps, sp.args.map(λ a => QuoteLive(a.arg)), m),
-                    },
+                    False => q_args(host, ps, v.args, m),
+                    True => then_checked(live_spine(host, x), |o: Option<Spine>|
+                        match o {
+                            None => Accepted(None<Captures>),
+                            Some(sp) => q_args(host, ps, live_args(sp.args), m),
+                        }),
                 },
-            },
-            _ => pure(None),
-        }
-    }))
+            }))
+}
+fn q_global(name: Nat, args: List<QuotedPattern>) -> QuotedPattern {
+    q_named(name, args, False)
+}
+fn q_explicit(name: Nat, args: List<QuotedPattern>) -> QuotedPattern {
+    q_named(name, args, True)
+}
+fn q_ctor(owner, index: Nat, args: List<QuotedPattern>) -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures|
+        q_shape(|h: SHead| is_ctor(h, host.lookup(owner), index), args).run(host, x, m))
+}
+fn callable(h: SHead) -> Bool {
+    match h {
+        SGlobal(_) => True,
+        SLocal(_) => True,
+        SCtor(_, _) => False,
+        SLit(_) => False,
+        SEq => False,
+        SOpaque => False,
+        SCut => False,
+    }
+}
+fn q_head(name: Nat, ps: List<QuotedPattern>) -> QuotedPattern {
+    MkQuotedPattern(|host: QuoteHost, x: QuoteSubject, m: Captures|
+        then_checked(shape(host, x), |v: QuoteShape|
+            match both(callable(v.head), same(len(v.args), len(ps))) {
+                False => Accepted(None<Captures>),
+                True => then_checked(live_spine(host, x), |o: Option<Spine>|
+                    match o {
+                        None => Accepted(None<Captures>),
+                        Some(sp) => match capture_at(host, m, name, QuoteLive(sp.head)) {
+                            None => Accepted(None<Captures>),
+                            Some(next) => q_args(host, ps, v.args, next),
+                        },
+                    }),
+            }))
 }
 
-fn q_global(name: String, args: List<Tac<QuotedPattern>>) → Tac<QuotedPattern> { q_named(name, args, False) }
-fn q_explicit(name: String, args: List<Tac<QuotedPattern>>) → Tac<QuotedPattern> { q_named(name, args, True) }
-
-fn q_ctor(owner: String, index: Nat, args: List<Tac<QuotedPattern>>) → Tac<QuotedPattern> {
-    let key <- lookup(owner);
-    let ps <- q_sequence(args);
-    pure(QuotedPattern(λ h m => {
-        let v <- h.shape();
-        match v.head {
-            SCtor(r, i, _) => match (match key { Accepted(g) => r.id.same(g.id) && index.same(i), Refused(_) => False }) {
-                True => q_args(ps, v.args, m),
-                False => pure(None),
-            },
-            _ => pure(None),
-        }
-    }))
+fn term_capture(m: Captures, name: Nat) -> Checked<Expr> { capture_expr(m, name) }
+fn term_splice(e: Expr) -> Checked<Expr> { Accepted(e) }
+fn term_blank() -> Checked<Expr> { Accepted(Blank) }
+fn term_nat(n: Nat) -> Checked<Expr> { Accepted(NatLit(n)) }
+fn term_eq(left, right: Checked<Expr>) -> Checked<Expr> {
+    then_checked(left, |a: Expr| then_checked(right, |b: Expr| Accepted(Equation(a, b))))
 }
-
-// A variable in function position captures the unapplied head term.
-fn q_head(name: String, args: List<Tac<QuotedPattern>>) → Tac<QuotedPattern> {
-    let ps <- q_sequence(args);
-    pure(QuotedPattern(λ h m => {
-        let v <- h.shape();
-        let xs = v.args;
-        let callable = match v.head { SGlobal(_, _) => True, SLocal(_) => True, _ => False };
-        match callable && xs.len().same(ps.len()) {
-            False => pure(None),
-            True => match <- spine(h.value_handle()) {
-                Refused(_) => pure(None),
-                Accepted(sp) => match <- capture_at(m, name, QuoteLive(sp.head)) {
-                    None => pure(None),
-                    Some(next) => q_args(ps, xs, next),
-                },
-            },
-        }
-    }))
+fn term_apply(f: Expr, args: List<Checked<Expr>>) -> Checked<Expr> {
+    then_checked(q_sequence(args), |xs: List<Expr>| Accepted(apply_all(f, xs)))
 }
-
-// Quoted terms are ordinary Expr builders. A splice supplies an existing
-// expression in the current scope. Application checking fills the blanks.
-fn term_capture(m: Captures, name: String) → Tac<Expr> { m.expr(name) }
-fn term_splice(e: Expr) → Tac<Expr> { pure(e) }
-fn term_blank() → Tac<Expr> { pure(Blank) }
-fn term_nat(n: Nat) → Tac<Expr> { pure(NatLit(n)) }
-
-fn term_eq(left, right: Tac<Expr>) → Tac<Expr> {
-    let a <- left;
-    let b <- right;
-    pure(Equation(a, b))
+fn term_call(head: Checked<Expr>, args: List<Checked<Expr>>) -> Checked<Expr> {
+    then_checked(head, |f: Expr| term_apply(f, args))
 }
-
-fn term_apply(f: Expr, args: List<Tac<Expr>>) → Tac<Expr> {
-    match args {
-        Nil => pure(f),
-        Cons(a, rest) => {
-            let x <- a;
-            term_apply(App(f, x), rest)
-        },
+fn term_global(host: QuoteHost, name: Nat, args: List<Checked<Expr>>) -> Checked<Expr> {
+    match host.lookup(name) {
+        None => Refused(UnknownGlobal(name)),
+        Some(g) => term_apply(Global(g), args),
     }
 }
 
-fn term_call(head: Tac<Expr>, args: List<Tac<Expr>>) → Tac<Expr> {
-    let f <- head;
-    term_apply(f, args)
-}
-
-fn term_global(name: String, args: List<Tac<Expr>>) → Tac<Expr> {
-    let g <- lookup(name).or_fail("quote_term: ");
-    term_apply(Global(g), args)
-}
+theorem wildcard_live(host: QuoteHost, h: Nat):
+    match_at(q_any(), host, h) == Accepted(Some(MkCaptures(Nil))) = Refl();
+theorem first_capture(host: QuoteHost, name, h: Nat):
+    match_at(q_bind(name), host, h) == Accepted(Some(MkCaptures([MkCapture(name, h)]))) = Refl();
+theorem cut_requires_live(host: QuoteHost, s: SnapInfo, i, h: Nat):
+    live_spine(host, QuoteFrozen(s, i, h)) == Refused<Option<Spine>>(LiveRequired) = Refl();

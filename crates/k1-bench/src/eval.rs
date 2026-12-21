@@ -22,7 +22,7 @@ fn median(answer: &Expr, mut eval: impl FnMut() -> Expr) -> u128 {
 }
 
 fn project(dir: &str, names: &[&str]) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus/full").join(dir);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std").join(dir);
     let entry = root.join("entry.hthr");
     let sources = files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);

@@ -1,78 +1,107 @@
-// Attach checked values while keeping each input. A successful pass can
-// be read backwards at any member, or reconstructed from local facts.
-import logic;
-import option;
-import list;
-import pair;
+import certified_lookup;
 
-fn List::annotate<A, B>(self xs: List<A>, read: A → Option<B>) → Option<List<Pair<A, B>>> {
-    xs.traverse(λ x => read(x).map(λ y => Pair(x, y)))
+fn Mem<A>(x: A, xs: List<A>) -> Sort {
+    match xs { Nil => Empty, Cons(y, t) with (ih) => Or<x == y, ih> }
 }
-
-fn List::annotations<A, B>(self ys: List<Pair<A, B>>, read: A → Option<B>) → Type {
-    (p: Pair<A, B>) → Mem(p, ys) → read(p.fst) = Some(p.snd)
-}
-
-theorem List::annotate_cons<A, B>(x: A, xs: List<A>, read: A → Option<B>):
-    Cons(x, xs).annotate(read) =
-        read(x).and_then(λ y => xs.annotate(read).and_then(λ tail => Some(Cons(Pair(x, y), tail)))) {
-    match h: read(x) {
-        None => { rewrite h; refl },
-        Some(_) => { rewrite h; refl },
+fn attach<A, B>(x: A, first: Option<B>, rest: Option<List<Pair<A, B>>>) -> Option<List<Pair<A, B>>> {
+    match first {
+        None => None,
+        Some(y) => match rest { None => None, Some(t) => Some(Cons(MkPair(x, y), t)) },
     }
 }
+fn annotate<A, B>(xs: List<A>, read: A -> Option<B>) -> Option<List<Pair<A, B>>> {
+    match xs { Nil => Some(Nil), Cons(x, t) with (ih) => attach(x, read(x), ih) }
+}
+fn annotations<A, B>(ys: List<Pair<A, B>>, read: A -> Option<B>) -> Sort {
+    (p: Pair<A, B>) -> Mem(p, ys) -> read(p.fst) == Some(p.snd)
+}
+theorem annotate_cons<A, B>(x: A, xs: List<A>, read: A -> Option<B>):
+    annotate(Cons(x, xs), read) == attach(x, read(x), annotate(xs, read)) { Refl() }
 
-theorem List::annotate_success<A, B>(self xs: List<A>, read: A → Option<B>):
-    (ys: List<Pair<A, B>>) → xs.annotate(read) = Some(ys) →
-        xs = ys.map(λ p => p.fst) ∧ ys.annotations(read) {
+fn inputs<A, B>(ys: List<Pair<A, B>>) -> List<A> { map(ys, |p: Pair<A, B>| p.fst) }
+fn Facts<A, B>(xs: List<A>, read: A -> Option<B>, ys: List<Pair<A, B>>) -> Sort {
+    Pair<xs == inputs(ys), annotations(ys, read)>
+}
+fn ResultFacts<A, B>(xs: List<A>, read: A -> Option<B>, o: Option<List<Pair<A, B>>>) -> Sort {
+    match o { None => Unit, Some(ys) => Facts(xs, read, ys) }
+}
+theorem add_fact<A, B>(x: A, y: B, read: A -> Option<B>, ok: read(x) == Some(y),
+    ys: List<Pair<A, B>>, tail: annotations(ys, read), p: Pair<A, B>,
+    m: Or<p == MkPair(x, y), Mem(p, ys)>): read(p.fst) == Some(p.snd) {
+    match m {
+        Inl(h) => J(|v: Pair<A, B>, e: MkPair(x, y) == v| read(v.fst) == Some(v.snd),
+            ok, sym(p, MkPair(x, y), h)),
+        Inr(h) => tail(p, h),
+    }
+}
+theorem attach_tail<A, B>(x: A, y: B, xs: List<A>, read: A -> Option<B>, ok: read(x) == Some(y),
+    rest: Option<List<Pair<A, B>>>):
+    ResultFacts(xs, read, rest) -> ResultFacts(Cons(x, xs), read, attach(x, Some(y), rest)) {
+    match rest {
+        None => |u: Unit| Triv,
+        Some(ys) => |f: Pair<xs == inputs(ys), annotations(ys, read)>|
+            MkPair(cong(|t: List<A>| Cons(x, t), xs, inputs(ys), f.fst),
+                add_fact(x, y, read, ok, ys, f.snd)),
+    }
+}
+theorem attach_facts<A, B>(x: A, xs: List<A>, read: A -> Option<B>,
+    rest: Option<List<Pair<A, B>>>, ih: ResultFacts(xs, read, rest), first: Option<B>):
+    (read(x) == first) -> ResultFacts(Cons(x, xs), read, attach(x, first, rest)) {
+    match first {
+        None => |h: read(x) == None<B>| Triv,
+        Some(y) => |h: read(x) == Some(y)| attach_tail(x, y, xs, read, h, rest, ih),
+    }
+}
+theorem annotation_facts<A, B>(xs: List<A>, read: A -> Option<B>):
+    ResultFacts(xs, read, annotate(xs, read)) {
     match xs {
-        Nil => λ ys h => {
-            let e: (Some<List<Pair<A, B>>>(Nil) = Some(ys)) = h;
-            invert e;
-            And(refl, λ p m => false_elim(m))
-        },
-        Cons(x, t) => λ ys h => {
-            let step = rewrite(annotate_cons(x, t, read), in := h);
-            invert step as y, first, tail, rest;
-            let ⟨same, all⟩ = t.annotate_success(read, tail, rest);
-            And(cong_fn(λ l => Cons(x, l), same), λ p m => match m {
-                Inl(eq) => { rewrite eq; first },
-                Inr(later) => all(p, later),
-            })
-        },
+        Nil => MkPair(Refl(), |p: Pair<A, B>, m: Empty| false_elim(m)),
+        Cons(x, t) with (ih) => attach_facts(x, t, read, annotate(t, read), ih, read(x), Refl()),
     }
 }
+theorem annotate_success<A, B>(xs: List<A>, read: A -> Option<B>, ys: List<Pair<A, B>>,
+    h: annotate(xs, read) == Some(ys)): Facts(xs, read, ys) {
+    J(|o: Option<List<Pair<A, B>>>, e: annotate(xs, read) == o| ResultFacts(xs, read, o),
+        annotation_facts(xs, read), h)
+}
 
-theorem List::annotate_complete<A, B>(self ys: List<Pair<A, B>>, read: A → Option<B>):
-    ys.annotations(read) → ys.map(λ p => p.fst).annotate(read) = Some(ys) {
+theorem pair_eta<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p {
+    match p { MkPair(x, y) => Refl() }
+}
+theorem attach_ok<A, B>(p: Pair<A, B>, t: List<Pair<A, B>>,
+    first: Option<B>, rest: Option<List<Pair<A, B>>>, h: first == Some(p.snd), k: rest == Some(t)):
+    attach(p.fst, first, rest) == Some(Cons(p, t)) {
+    trans(attach(p.fst, first, rest), Some(Cons(MkPair(p.fst, p.snd), t)), Some(Cons(p, t)),
+        binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k),
+        cong(|v: Pair<A, B>| Some(Cons(v, t)), MkPair(p.fst, p.snd), p, pair_eta(p)))
+}
+theorem annotate_complete<A, B>(ys: List<Pair<A, B>>, read: A -> Option<B>):
+    annotations(ys, read) -> annotate(inputs(ys), read) == Some(ys) {
     match ys {
-        Nil => λ _ => refl,
-        Cons(p, t) => match p {
-            Pair(x, y) => λ facts => {
-                let head: (read(x) = Some(y)) = facts(Pair(x, y), Inl(refl));
-                let tail = t.annotate_complete(read, λ v m => facts(v, Inr(m)));
-                rewrite annotate_cons(x, t.map(λ v => v.fst), read), head, tail;
-                refl
-            },
-        },
+        Nil => |f: annotations(Nil<Pair<A, B>>, read)| Refl(),
+        Cons(p, t) with (ih) => |f: annotations(Cons(p, t), read)|
+            attach_ok(p, t, read(p.fst), annotate(inputs(t), read), f(p, Inl<p == p, Mem(p, t)>(Refl())),
+                ih(|q: Pair<A, B>, m: Mem(q, t)| f(q, Inr<q == p, Mem(q, t)>(m)))),
     }
 }
-
-// A single refused input rules out a successful pass regardless of
-// the values of its neighbours.
-theorem List::annotate_refused<A, B>(self xs: List<A>, read: A → Option<B>, x: A, bad: read(x) = None):
-    Mem(x, xs) → xs.annotate(read) = None {
+theorem attach_none<A, B>(x: A, o: Option<B>): attach(x, o, None<List<Pair<A, B>>>) == None<List<Pair<A, B>>> {
+    match o { None => Refl(), Some(y) => Refl() }
+}
+theorem refused_step<A, B>(x, y: A, read: A -> Option<B>, bad: read(x) == None<B>,
+    t: List<A>, ih: Mem(x, t) -> annotate(t, read) == None<List<Pair<A, B>>>,
+    m: Or<x == y, Mem(x, t)>): annotate(Cons(y, t), read) == None<List<Pair<A, B>>> {
+    match m {
+        Inl(h) => cong(|o: Option<B>| attach(y, o, annotate(t, read)), read(y), None<B>,
+            J(|v: A, e: x == v| read(v) == None<B>, bad, h)),
+        Inr(k) => trans(annotate(Cons(y, t), read), attach(y, read(y), None<List<Pair<A, B>>>),
+            None<List<Pair<A, B>>>, cong(attach(y, read(y)), annotate(t, read), None<List<Pair<A, B>>>, ih(k)),
+            attach_none(y, read(y))),
+    }
+}
+theorem annotate_refused<A, B>(xs: List<A>, read: A -> Option<B>, x: A, bad: read(x) == None<B>):
+    Mem(x, xs) -> annotate(xs, read) == None<List<Pair<A, B>>> {
     match xs {
-        Nil => λ m => false_elim(m),
-        Cons(h, t) => λ m => {
-            rewrite annotate_cons(h, t, read);
-            match m {
-                Inl(eq) => { let fail = rewrite(eq, in := bad); rewrite fail; refl },
-                Inr(rest) => {
-                    rewrite t.annotate_refused(read, x, bad, rest);
-                    match read(h) { None => refl, Some(_) => refl }
-                },
-            }
-        },
+        Nil => |m: Empty| false_elim(m),
+        Cons(y, t) with (ih) => refused_step(x, y, read, bad, t, ih),
     }
 }

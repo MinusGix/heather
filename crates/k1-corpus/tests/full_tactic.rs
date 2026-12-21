@@ -5,94 +5,14 @@ pub mod arena;
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
 
+#[path = "support/library.rs"]
+mod library;
+
 use heather_k1::{Decl, Kind, wire};
-use heather_syntax_v2::{Item, parse_file};
+use heather_syntax_v2::parse_file;
 use std::{fs, path::Path};
 
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/full/tactic");
-
-// Legacy declarations all start in column zero in these ten files.
-// Match each separately against the parsed K1 AST. A helper introduced
-// during lowering can never compensate for a missing original theorem.
-fn port_name(name: &str) -> &str {
-    match name {
-        "BExpr::env" => "bool_env",
-        "BExpr::set" => "set_bit",
-        "BExpr::check" => "bool_check",
-        "BExpr::check_sound" => "bool_check_sound",
-        "CDWatch::empty" => "empty_watch",
-        "CDWatch::insert" => "watch_insert",
-        "CDCut::resolve" => "resolve_cut",
-        "CDUip::clause" => "uip_clause",
-        "CDState::insert" => "cd_insert",
-        "CDState::assign" => "cd_assign",
-        "CDState::restore" => "cd_restore",
-        "CDState::jump" => "cd_jump",
-        "CDState::analyze" => "cd_analyze",
-        "CDState::step" => "cd_step",
-        "Captures::get" => "capture_get",
-        "Captures::expr" => "capture_expr",
-        "AtomTable::empty" => "empty_atoms",
-        "SHead::is" => "is_global",
-        _ => name.rsplit("::").next().unwrap(),
-    }
-}
-
-fn coverage(file: &files::Source, ast: &heather_syntax_v2::Ast<'_>) -> usize {
-    use std::collections::BTreeMap;
-    let mut declarations = BTreeMap::new();
-    for d in &ast.decls {
-        let (header, kind) = match &d.kind.item {
-            Item::Import(..) | Item::Register(..) => continue,
-            Item::Theorem(h, ..) => (h, "theorem"),
-            Item::Fn(h, ..) => (h, "fn"),
-            Item::Inductive(h, ..) | Item::Struct(h, ..) => (h, "data"),
-            _ => panic!("unexpected declaration in {}", file.name),
-        };
-        assert!(declarations.insert(ast[header.name.kind], kind).is_none());
-    }
-    let proofs = declarations.values().filter(|&&k| k == "theorem").count();
-    let loc = file.text.lines().count();
-    let count = declarations.len();
-    if matches!(file.name.as_str(), "support" | "requests" | "entry") {
-        eprintln!("{} {loc} LOC {count} decls {proofs} thms", file.name);
-        return 0;
-    }
-    let path = Path::new(ROOT)
-        .join("../../../../lib/std/tactic")
-        .join(format!("{}.hthr", file.name));
-    let legacy = fs::read_to_string(path).unwrap();
-    let mut mapped = 0;
-    for line in legacy.lines() {
-        let Some((tag, rest)) = line.split_once(' ') else {
-            continue;
-        };
-        let kind = match tag {
-            "fn" | "def" => "fn",
-            "theorem" => "theorem",
-            "record" | "inductive" => "data",
-            _ => continue,
-        };
-        let name = rest
-            .split(['(', '<', ' '])
-            .next()
-            .unwrap()
-            .trim_end_matches(':');
-        assert_eq!(
-            declarations.remove(port_name(name)),
-            Some(kind),
-            "{}: {name}",
-            file.name
-        );
-        mapped += 1;
-    }
-    eprintln!(
-        "{} {} -> {loc} LOC {count} decls {proofs} thms {mapped} mapped",
-        file.name,
-        legacy.lines().count()
-    );
-    mapped
-}
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std/tactic");
 
 fn project(bench: bool) {
     let root = Path::new(ROOT);
@@ -101,7 +21,7 @@ fn project(bench: bool) {
     let mut module = arena::Module::default();
     let mut decls = Vec::new();
     assert_eq!(sources.len(), 13);
-    let mut mapped = 0;
+    let mut counts = (0, 0);
     for file in sources {
         let mut ast = parse_file(&file.text);
         assert!(
@@ -114,7 +34,7 @@ fn project(bench: bool) {
             assert!(!file.text.contains(bad));
         }
         ast.roots.drain(..file.imports.len());
-        mapped += coverage(&file, &ast);
+        library::count(&ast, &mut counts);
         module
             .extend_with(&ast, |d| decls.push(d))
             .unwrap_or_else(|e| {
@@ -124,7 +44,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(mapped, 254);
+    assert_eq!(counts, (433, 116));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

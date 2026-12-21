@@ -1,1234 +1,157 @@
-// ============================================================================
-// Type Uniqueness, Typing Validity, and Small-Type Equality Upgrade
-// (`lib/c0/k0_uniqueness.hthr`)
-//
-// Phase 4 (Part 1) of Track 1C:
-//   1. Non-circular raw typing inversion (`k0_has_type_raw_inv`) using
-//      `K0ConvOpt(env, ctx, raw, ty) := (raw = ty) ∨ K0DefEqTy(env, ctx, raw, ty)`.
-//   2. Typing validity (`k0_validity_of_env_wf`) from `K0EnvWF(env)` alone.
-//   3. Type uniqueness (`k0_type_uniqueness`) under full typed `K0DefEqTy`.
-//   4. Small-type equality upgrade (`k0_def_eq_ty_small_iff`,
-//      `k0_def_eq_ty_to_def_eq_of_env_wf`) and small-sort injectivity corollaries.
-//
-// 100% constructive, zero axioms, zero `Classical`, zero `funext`, `--max-level 3`.
-// ============================================================================
-
-import list;
-import logic;
-import nat;
-import option;
-import k0_spec;
-import k0_batch;
-import k0_inversion;
-import k0_substitution;
 import k0_subst_cong;
-import k0_regularity;
-import k0_w_step;
-import k0_domain_eval;
-import k0_lr_subst;
-import k0_fund_base;
-import k0_fund_aux;
-import k0_fund_ht;
-import k0_fund_main;
 
-// ============================================================================
-// Section 1: Raw Conversion Option (`K0ConvOpt`) & Non-Circular Raw Inversion
-// ============================================================================
 
-fn K0ConvOpt(env: List<Option<K0Decl>>, ctx: List<K0Expr>, raw, ty: K0Expr) → Type {
-    (raw = ty) ∨ K0DefEqTy(env, ctx, raw, ty)
+fn K0ConvOpt(env: K0Env, ctx: K0Ctx, raw, ty: K0Expr) → Sort {
+    Or::<raw == ty,K0DefEqTy(env,ctx,raw,ty)>
 }
-
-theorem k0_conv_opt_to_def_eq_ty(env: List<Option<K0Decl>>, ctx: List<K0Expr>, raw, ty: K0Expr,
+theorem k0_conv_opt_to_def_eq_ty(env: K0Env, ctx: K0Ctx, raw, ty: K0Expr,
     hIs: K0IsType(env, ctx, raw), hc: K0ConvOpt(env, ctx, raw, ty)):
     K0DefEqTy(env, ctx, raw, ty) {
     match hc {
-        Inl(eq) => j(eq, λ t _ => K0DefEqTy(env, ctx, raw, t), hIs),
+        Inl(eq) => J(|t: K0Expr,p:raw == t| K0DefEqTy(env,ctx,raw,t),hIs,eq),
         Inr(h) => h,
     }
 }
 
-theorem k0_conv_opt_trans_right(env: List<Option<K0Decl>>, ctx: List<K0Expr>, raw, mid, ty: K0Expr,
+theorem k0_conv_opt_trans_right(env: K0Env, ctx: K0Ctx, raw, mid, ty: K0Expr,
     hc: K0ConvOpt(env, ctx, raw, mid), h: K0DefEqTy(env, ctx, mid, ty)):
     K0ConvOpt(env, ctx, raw, ty) {
     match hc {
-        Inl(eq) => Inr(j(sym(eq), λ t _ => K0DefEqTy(env, ctx, t, ty), h)),
+        Inl(eq) => Inr(J(|t: K0Expr,p:mid == t| K0DefEqTy(env,ctx,t,ty),h,flip(eq))),
         Inr(h1) => Inr(k0_def_eq_ty_trans(env, ctx, raw, mid, ty, h1, h)),
     }
 }
 
-theorem k0_conv_opt_def_eq(env: List<Option<K0Decl>>, ctx: List<K0Expr>, raw, ty, a, b: K0Expr,
+theorem k0_conv_opt_def_eq(env: K0Env, ctx: K0Ctx, raw, ty, a, b: K0Expr,
     h: K0DefEq(env, ctx, raw, a, b), hc: K0ConvOpt(env, ctx, raw, ty)):
     K0DefEq(env, ctx, ty, a, b) {
     match hc {
-        Inl(eq) => j(eq, λ t _ => K0DefEq(env, ctx, t, a, b), h),
+        Inl(eq) => J(|t: K0Expr,p:raw == t| K0DefEq(env,ctx,t,a,b),h,eq),
         Inr(hEq) => k0_def_eq_conv(env, ctx, raw, ty, a, b, h, hEq),
     }
 }
 
-theorem k0_has_type_s_eq(env: List<Option<K0Decl>>, ctx: List<K0Expr>, aT, lx, rx: K0Expr, l: Nat,
+theorem k0_has_type_s_eq(env: K0Env, ctx: K0Ctx, aT, lx, rx: K0Expr, l: Nat,
     h1: K0HasType(env, ctx, aT, K0Sort(l)), h2: K0HasType(env, ctx, lx, aT), h3: K0HasType(env, ctx, rx, aT)):
-    K0HasType(env, ctx, K0SEq(aT, lx, rx), K0Sort(l)) {
+    Derivation(env,ctx,JHasType(K0SEq(aT,lx,rx),K0Sort(l))) {
     let n = k0_v_max3(h1.witness, h2.witness, h3.witness);
-    Exists(Succ(n), HTIrr(HTSEq(aT, lx, rx, l, refl, refl,
+    MkDerivation(Succ(n), HTIrr(HTSEq(aT, lx, rx, l, Refl(), Refl(),
         k0_valid_mono(env, h1.witness, n, k0_le3_1(h1.witness, h2.witness, h3.witness), ctx, JHasType(aT, K0Sort(l)), h1.proof),
         k0_valid_mono(env, h2.witness, n, k0_le3_2(h1.witness, h2.witness, h3.witness), ctx, JHasType(lx, aT), h2.proof),
         k0_valid_mono(env, h3.witness, n, k0_le3_3(h1.witness, h2.witness, h3.witness), ctx, JHasType(rx, aT), h3.proof))))
 }
 
-theorem k0_has_type_squash(env: List<Option<K0Decl>>, ctx: List<K0Expr>, aT: K0Expr, l: Nat,
+theorem k0_has_type_squash(env: K0Env, ctx: K0Ctx, aT: K0Expr, l: Nat,
     h1: K0HasType(env, ctx, aT, K0Sort(l))):
-    K0HasType(env, ctx, K0Squash(aT), K0Sort(l)) {
-    Exists(Succ(h1.witness), HTIrr(HTSquash(aT, l, refl, refl, h1.proof)))
+    Derivation(env,ctx,JHasType(K0Squash(aT),K0Sort(l))) {
+    MkDerivation(Succ(h1.witness), HTIrr(HTSquash(aT, l, Refl(), Refl(), h1.proof)))
 }
 
 theorem k0_id_up_subst(aT, lhs, rhs: K0Expr):
-    k0_subst(K0Id(k0_lift(aT, 1, 0), k0_lift(lhs, 1, 0), K0Var(0)), rhs) = K0Id(aT, lhs, rhs) {
-    k0_cong3(K0Id, k0_subst(k0_lift(aT, 1, 0), rhs), aT, k0_subst(k0_lift(lhs, 1, 0), rhs), lhs, rhs, rhs,
-        k0_subst_lift_cancel(aT, rhs), k0_subst_lift_cancel(lhs, rhs), refl)
+    k0_subst(K0Id(k0_lift(aT, 1, 0), k0_lift(lhs, 1, 0), K0Var(0)), rhs) == K0Id(aT, lhs, rhs) {
+    k0_cong3(K0Id, k0_subst(k0_lift(aT, 1, 0), rhs), aT, k0_subst(k0_lift(lhs, 1, 0), rhs), lhs, k0_lift(rhs,0,0), rhs,
+        k0_subst_lift_cancel(aT, rhs), k0_subst_lift_cancel(lhs, rhs), k0_lift_zero(rhs,0))
 }
 
-fn K0RawInv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr) → Type {
-    match e {
-        K0Var(i) =>
-            K0CtxWF(env, ctx) ∧ Exists<K0Expr>(λ t0 => (k0_ctx_lookup(ctx, i) = Some(t0)) ∧ K0ConvOpt(env, ctx, t0, ty)),
-        K0Const(id) =>
-            K0CtxWF(env, ctx) ∧ Exists<K0Decl>(λ d => (k0_env_get(env, id) = Some(d)) ∧ K0ConvOpt(env, ctx, d.ty, ty)),
-        K0Sort(l) =>
-            K0CtxWF(env, ctx) ∧ ((l < k0_max_level()) ∧ K0ConvOpt(env, ctx, K0Sort(l + 1), ty)),
-        K0Pi(d, c) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, d, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, d), c, K0Sort(l2)) ∧
-                K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), ty)))),
-        K0Lam(d, b) =>
-            Exists<Nat>(λ l1 => Exists<K0Expr>(λ cod =>
-                K0HasType(env, ctx, d, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, d), b, cod) ∧
-                K0ConvOpt(env, ctx, K0Pi(d, cod), ty)))),
-        K0App(f, a) =>
-            Exists<K0Expr>(λ dom => Exists<K0Expr>(λ cod =>
-                K0HasType(env, ctx, f, K0Pi(dom, cod)) ∧ (K0HasType(env, ctx, a, dom) ∧
-                K0ConvOpt(env, ctx, k0_subst(cod, a), ty)))),
-        K0Sigma(a, b) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, a, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, a), b, K0Sort(l2)) ∧
-                K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), ty)))),
-        K0Pair(aT, bT, x, y) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, aT, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, aT), bT, K0Sort(l2)) ∧
-                (K0HasType(env, ctx, x, aT) ∧ (K0HasType(env, ctx, y, k0_subst(bT, x)) ∧
-                K0ConvOpt(env, ctx, K0Sigma(aT, bT), ty)))))),
-        K0Fst(p) =>
-            Exists<K0Expr>(λ aT => Exists<K0Expr>(λ bT =>
-                K0HasType(env, ctx, p, K0Sigma(aT, bT)) ∧ K0ConvOpt(env, ctx, aT, ty))),
-        K0Snd(p) =>
-            Exists<K0Expr>(λ aT => Exists<K0Expr>(λ bT =>
-                K0HasType(env, ctx, p, K0Sigma(aT, bT)) ∧ K0ConvOpt(env, ctx, k0_subst(bT, K0Fst(p)), ty))),
-        K0Unit(l) =>
-            K0CtxWF(env, ctx) ∧ ((l <= k0_max_level()) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty)),
-        K0Triv(l) =>
-            K0CtxWF(env, ctx) ∧ ((l <= k0_max_level()) ∧ K0ConvOpt(env, ctx, K0Unit(l), ty)),
-        K0Empty(l) =>
-            K0CtxWF(env, ctx) ∧ ((l <= k0_max_level()) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty)),
-        K0ElimEmpty(m, s) =>
-            Exists<Nat>(λ ls => Exists<Nat>(λ lm =>
-                K0HasType(env, ctx, s, K0Empty(ls)) ∧ (K0HasType(env, k0_ctx_push(ctx, K0Empty(ls)), m, K0Sort(lm)) ∧
-                K0ConvOpt(env, ctx, k0_subst(m, s), ty)))),
-        K0Sum(a, b) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, a, K0Sort(l1)) ∧ (K0HasType(env, ctx, b, K0Sort(l2)) ∧
-                K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), ty)))),
-        K0Inl(a, b, x) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, a, K0Sort(l1)) ∧ (K0HasType(env, ctx, b, K0Sort(l2)) ∧
-                (K0HasType(env, ctx, x, a) ∧ K0ConvOpt(env, ctx, K0Sum(a, b), ty))))),
-        K0Inr(a, b, y) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, a, K0Sort(l1)) ∧ (K0HasType(env, ctx, b, K0Sort(l2)) ∧
-                (K0HasType(env, ctx, y, b) ∧ K0ConvOpt(env, ctx, K0Sum(a, b), ty))))),
-        K0Case(m, cl, cr, s) =>
-            Exists<K0CaseData>(λ d =>
-                (d.m = m) ∧ ((d.cl = cl) ∧ ((d.cr = cr) ∧ ((d.s = s) ∧
-                (K0HasType(env, ctx, s, K0Sum(d.lTy, d.rTy)) ∧
-                 (K0HasType(env, k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), m, K0Sort(d.lm)) ∧
-                  (K0HasType(env, k0_ctx_push(ctx, d.lTy), cl, k0_subst(k0_lift(m, 1, 1), K0Inl(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))) ∧
-                   (K0HasType(env, k0_ctx_push(ctx, d.rTy), cr, k0_subst(k0_lift(m, 1, 1), K0Inr(k0_lift(d.lTy, 1, 0), k0_lift(d.rTy, 1, 0), K0Var(0)))) ∧
-                    K0ConvOpt(env, ctx, k0_subst(m, s), ty))))))))),
-        K0Nat =>
-            K0CtxWF(env, ctx) ∧ K0ConvOpt(env, ctx, K0Sort(0), ty),
-        K0Zero =>
-            K0CtxWF(env, ctx) ∧ K0ConvOpt(env, ctx, K0Nat, ty),
-        K0NatLit(_) =>
-            K0CtxWF(env, ctx) ∧ K0ConvOpt(env, ctx, K0Nat, ty),
-        K0Succ(x) =>
-            K0HasType(env, ctx, x, K0Nat) ∧ K0ConvOpt(env, ctx, K0Nat, ty),
-        K0ElimNat(m, b, st, s) =>
-            Exists<Nat>(λ lm =>
-                K0HasType(env, k0_ctx_push(ctx, K0Nat), m, K0Sort(lm)) ∧
-                (K0HasType(env, ctx, b, k0_subst(m, K0Zero)) ∧
-                 (K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, K0Nat), m), st, k0_subst(k0_lift(m, 2, 1), K0Succ(K0Var(1)))) ∧
-                  (K0HasType(env, ctx, s, K0Nat) ∧ K0ConvOpt(env, ctx, k0_subst(m, s), ty))))),
-        K0Id(aT, lx, rx) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, lx, aT) ∧
-                (K0HasType(env, ctx, rx, aT) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty)))),
-        K0Refl(aT, x) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, x, aT) ∧
-                K0ConvOpt(env, ctx, K0Id(aT, x, x), ty))),
-        K0J(m, c, eq) =>
-            Exists<K0JData>(λ d =>
-                (d.m = m) ∧ ((d.base = c) ∧ ((d.eq = eq) ∧
-                (K0HasType(env, ctx, eq, K0Id(d.aTy, d.lhs, d.rhs)) ∧
-                 (K0HasType(env, k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), m, K0Sort(d.lm)) ∧
-                  (K0HasType(env, ctx, c, k0_subst2(m, d.lhs, K0Refl(d.aTy, d.lhs))) ∧
-                   K0ConvOpt(env, ctx, k0_subst2(m, d.rhs, eq), ty))))))),
-        K0SEq(aT, lx, rx) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, lx, aT) ∧
-                (K0HasType(env, ctx, rx, aT) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty)))),
-        K0SRefl(aT, x) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, x, aT) ∧
-                K0ConvOpt(env, ctx, K0SEq(aT, x, x), ty))),
-        K0SEmpty(l) =>
-            K0CtxWF(env, ctx) ∧ ((l <= k0_max_level()) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty)),
-        K0ElimSEmpty(m, s) =>
-            Exists<Nat>(λ ls => Exists<Nat>(λ lm =>
-                K0HasType(env, ctx, s, K0SEmpty(ls)) ∧ (K0HasType(env, k0_ctx_push(ctx, K0SEmpty(ls)), m, K0Sort(lm)) ∧
-                K0ConvOpt(env, ctx, k0_subst(m, s), ty)))),
-        K0Squash(aT) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, aT, K0Sort(l)) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty)),
-        K0MkSquash(aT, x) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, aT, K0Sort(l)) ∧ (K0HasType(env, ctx, x, aT) ∧
-                K0ConvOpt(env, ctx, K0Squash(aT), ty))),
-        K0ElimSquash(m, c, s) =>
-            Exists<K0ElimSquashData>(λ d =>
-                (d.m = m) ∧ ((d.c = c) ∧ ((d.s = s) ∧
-                (K0HasType(env, ctx, s, K0Squash(d.srcTy)) ∧
-                 (K0HasType(env, k0_ctx_push(ctx, K0Squash(d.srcTy)), m, K0Sort(d.lm)) ∧
-                  (K0HasType(env, k0_ctx_push(ctx, d.srcTy), c, K0Squash(k0_subst(k0_lift(m, 1, 1), K0MkSquash(k0_lift(d.srcTy, 1, 0), K0Var(0))))) ∧
-                   K0ConvOpt(env, ctx, K0Squash(k0_subst(m, s)), ty))))))),
-        K0UnsquashEmpty(s) =>
-            Exists<Nat>(λ l =>
-                K0HasType(env, ctx, s, K0Squash(K0Empty(l))) ∧ K0ConvOpt(env, ctx, K0Empty(l), ty)),
-        K0W(s, p) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, s, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, s), p, K0Sort(l2)) ∧
-                K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), ty)))),
-        K0Sup(s, p, x, f) =>
-            Exists<Nat>(λ l1 => Exists<Nat>(λ l2 =>
-                K0HasType(env, ctx, s, K0Sort(l1)) ∧ (K0HasType(env, k0_ctx_push(ctx, s), p, K0Sort(l2)) ∧
-                (K0HasType(env, ctx, x, s) ∧ (K0HasType(env, ctx, f, K0Pi(k0_subst(p, x), k0_lift(K0W(s, p), 1, 0))) ∧
-                K0ConvOpt(env, ctx, K0W(s, p), ty)))))),
-        K0ElimW(m, st, s) =>
-            Exists<K0WData>(λ d =>
-                (d.m = m) ∧ ((d.st = st) ∧ ((d.s = s) ∧
-                (K0HasType(env, ctx, s, K0W(d.shape, d.pos)) ∧
-                 (K0HasType(env, k0_ctx_push(ctx, K0W(d.shape, d.pos)), m, K0Sort(d.lm)) ∧
-                  (K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, d.shape), K0Pi(d.pos, k0_lift(K0W(d.shape, d.pos), 2, 0))),
-                        K0Pi(k0_lift(d.pos, 1, 0), k0_subst(k0_lift(m, 3, 1), K0App(K0Var(1), K0Var(0))))),
-                        st, k0_subst(k0_lift(m, 3, 1), K0Sup(k0_lift(d.shape, 3, 0), k0_lift(d.pos, 3, 1), K0Var(2), K0Var(1)))) ∧
-                   K0ConvOpt(env, ctx, k0_subst(m, s), ty))))))),
-        K0Wf(l, s, ar) =>
-            (l < k0_max_level()) ∧ (K0HasType(env, ctx, s, K0Sort(l)) ∧
-            (K0HasType(env, k0_ctx_push(ctx, s), ar, K0Nat) ∧ K0ConvOpt(env, ctx, K0Sort(l), ty))),
-        K0Supf(l, s, ar, x, cs) =>
-            (l < k0_max_level()) ∧ (K0HasType(env, ctx, s, K0Sort(l)) ∧ (K0HasType(env, k0_ctx_push(ctx, s), ar, K0Nat) ∧
-            (K0HasType(env, ctx, x, s) ∧ (K0HasType(env, ctx, cs, k0_mk_vec(l, K0Wf(l, s, ar), k0_subst(ar, x))) ∧
-            K0ConvOpt(env, ctx, K0Wf(l, s, ar), ty))))),
-        K0ElimWf(m, st, s) =>
-            Exists<K0WfData>(λ d =>
-                (d.m = m) ∧ ((d.st = st) ∧ ((d.s = s) ∧
-                (K0HasType(env, ctx, s, K0Wf(d.l, d.shape, d.arity)) ∧
-                 (K0HasType(env, k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), m, K0Sort(d.lm)) ∧
-                  (K0HasType(env, k0_ctx_push(k0_ctx_push(k0_ctx_push(ctx, d.shape), k0_mk_vec(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 1, 0), d.arity)),
-                        K0Pi(k0_mk_fin(k0_lift(d.arity, 1, 0)),
-                            k0_subst(k0_lift(m, 3, 1), k0_mk_nth(d.l, k0_lift(K0Wf(d.l, d.shape, d.arity), 3, 0), k0_lift(d.arity, 2, 0), K0Var(1), K0Var(0))))),
-                        st, k0_subst(k0_lift(m, 3, 1), K0Supf(d.l, k0_lift(d.shape, 3, 0), k0_lift(d.arity, 3, 1), K0Var(2), K0Var(1)))) ∧
-                   K0ConvOpt(env, ctx, k0_subst(m, s), ty))))))),
+// Retain the last syntax-directed rule with all its premises at one
+// height. Conversion chains are collapsed into the separate comparison.
+// Unlike HasTypeStep this family cannot carry another HTConv.
+inductive RawRule(env: K0Env,k: Nat,ctx: K0Ctx,e: K0Expr,raw: K0Expr) {
+    RawBase(step: HasTypeBaseStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawPairUnit(step: HasTypePairUnitStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawSum(step: HasTypeSumStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawNatId(step: HasTypeNatIdStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawIrr(step: HasTypeIrrStep(env,K0Valid(k,env),ctx,e,raw)),
+    RawTree(step: HasTypeTreeStep(env,K0Valid(k,env),ctx,e,raw)),
+}
+struct RawTyping(env: K0Env,ctx: K0Ctx,e: K0Expr,ty: K0Expr) {
+    raw: K0Expr,
+    height: Nat,
+    rule: RawRule(env,height,ctx,e,raw),
+    comparison: K0ConvOpt(env,ctx,raw,ty),
+}
+fn K0RawInv(env: K0Env,ctx: K0Ctx,e,ty: K0Expr) → Sort { RawTyping(env,ctx,e,ty) }
+
+theorem k0_raw_inv_cast(env: K0Env,ctx: K0Ctx,e,head,ty: K0Expr,
+    he:e == head,h:K0RawInv(env,ctx,head,ty)): K0RawInv(env,ctx,e,ty) {
+    J(|x: K0Expr,p:head == x| K0RawInv(env,ctx,x,ty),h,flip(he))
+}
+theorem k0_raw_inv_base(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeBaseStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawBase(step),conv)
+}
+theorem k0_raw_inv_pair_unit(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypePairUnitStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawPairUnit(step),conv)
+}
+theorem k0_raw_inv_sum(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeSumStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawSum(step),conv)
+}
+theorem k0_raw_inv_nat_id(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeNatIdStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawNatId(step),conv)
+}
+theorem k0_raw_inv_irr(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeIrrStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawIrr(step),conv)
+}
+theorem k0_raw_inv_tree(env: K0Env,k: Nat,ctx: K0Ctx,e,raw,ty: K0Expr,
+    step:HasTypeTreeStep(env,K0Valid(k,env),ctx,e,raw),conv:K0ConvOpt(env,ctx,raw,ty)):
+    RawTyping(env,ctx,e,ty) {
+    MkRawTyping(raw,k,RawTree(step),conv)
+}
+theorem rawConversion(env: K0Env,ctx: K0Ctx,t,raw,ty: K0Expr,
+    h:K0DefEqTy(env,ctx,t,raw),conv:K0ConvOpt(env,ctx,raw,ty)): K0ConvOpt(env,ctx,t,ty) {
+    match conv {
+        Inl(eq) => Inr(J(|x: K0Expr,p:raw == x| K0DefEqTy(env,ctx,t,x),h,eq)),
+        Inr(g) => Inr(k0_def_eq_ty_trans(env,ctx,t,raw,ty,h,g)),
     }
 }
-
-theorem k0_raw_inv_cast(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, head, ty: K0Expr,
-    he: e = head, h: K0RawInv(env, ctx, head, ty)): K0RawInv(env, ctx, e, ty) {
-    j(sym(he), λ x _ => K0RawInv(env, ctx, x, ty), h)
-}
-
-theorem k0_raw_inv_base(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
-    step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)):
-    K0RawInv(env, ctx, e, ty) {
-    match step {
-        HTVar(i, eq_e, wf, hlk) =>
-            k0_raw_inv_cast(env, ctx, e, K0Var(i), ty, eq_e, And(Exists(k, wf), Exists(raw, And(hlk, conv)))),
-        HTConst(id, d, eq_e, eq_ty, wf, hget) =>
-            k0_raw_inv_cast(env, ctx, e, K0Const(id), ty, eq_e,
-                And(Exists(k, wf), Exists(d, And(hget, j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTSort(l, eq_e, eq_ty, wf, lt_max) =>
-            k0_raw_inv_cast(env, ctx, e, K0Sort(l), ty, eq_e,
-                And(Exists(k, wf), And(lt_max, j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0Pi(dom, cod), ty, eq_e,
-                Exists(l1, Exists(l2, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTLam(dom, body, cod, l1, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0Lam(dom, body), ty, eq_e,
-                Exists(l1, Exists(cod, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTApp(fun_, arg, dom, cod, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0App(fun_, arg), ty, eq_e,
-                Exists(dom, Exists(cod, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-    }
-}
-
-theorem k0_raw_inv_pair_unit(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
-    step: HasTypePairUnitStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)):
-    K0RawInv(env, ctx, e, ty) {
-    match step {
-        HTSigma(a, b, l1, l2, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0Sigma(a, b), ty, eq_e,
-                Exists(l1, Exists(l2, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTPair(d, eq_e, eq_ty, h1, h2, h3, h4) =>
-            k0_raw_inv_cast(env, ctx, e, K0Pair(d.aT, d.bT, d.x, d.y), ty, eq_e,
-                Exists(d.l1, Exists(d.l2, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3),
-                    And(Exists(k, h4), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))))),
-        HTFst(p, aT, bT, eq_e, eq_ty, h1) =>
-            k0_raw_inv_cast(env, ctx, e, K0Fst(p), ty, eq_e,
-                Exists(aT, Exists(bT, And(Exists(k, h1), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTSnd(p, aT, bT, eq_e, eq_ty, h1) =>
-            k0_raw_inv_cast(env, ctx, e, K0Snd(p), ty, eq_e,
-                Exists(aT, Exists(bT, And(Exists(k, h1), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTUnit(l, bound, eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0Unit(l), ty, eq_e,
-                And(Exists(k, wf), And(bound, j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-        HTTriv(l, bound, eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0Triv(l), ty, eq_e,
-                And(Exists(k, wf), And(bound, j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-        HTEmpty(l, bound, eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0Empty(l), ty, eq_e,
-                And(Exists(k, wf), And(bound, j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-        HTElimEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0ElimEmpty(m, s), ty, eq_e,
-                Exists(ls, Exists(lm, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-    }
-}
-
-theorem k0_raw_inv_sum(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
-    step: HasTypeSumStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)):
-    K0RawInv(env, ctx, e, ty) {
-    match step {
-        HTSum(a, b, l1, l2, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0Sum(a, b), ty, eq_e,
-                Exists(l1, Exists(l2, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTInl(a, b, x, l1, l2, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0Inl(a, b, x), ty, eq_e,
-                Exists(l1, Exists(l2, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))),
-        HTInr(a, b, y, l1, l2, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0Inr(a, b, y), ty, eq_e,
-                Exists(l1, Exists(l2, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))),
-        HTCase(d, eq_e, eq_ty, h1, h2, h3, h4) =>
-            k0_raw_inv_cast(env, ctx, e, K0Case(d.m, d.cl, d.cr, d.s), ty, eq_e,
-                Exists(d, And(refl, And(refl, And(refl, And(refl, And(Exists(k, h1), And(Exists(k, h2),
-                    And(Exists(k, h3), And(Exists(k, h4), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))))))),
-    }
-}
-
-theorem k0_raw_inv_nat_id(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
-    step: HasTypeNatIdStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)):
-    K0RawInv(env, ctx, e, ty) {
-    match step {
-        HTNat(eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0Nat, ty, eq_e, And(Exists(k, wf), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))),
-        HTZero(eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0Zero, ty, eq_e, And(Exists(k, wf), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))),
-        HTNatLit(n, eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0NatLit(n), ty, eq_e, And(Exists(k, wf), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))),
-        HTSucc(n, eq_e, eq_ty, h1) =>
-            k0_raw_inv_cast(env, ctx, e, K0Succ(n), ty, eq_e, And(Exists(k, h1), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))),
-        HTElimNat(d, eq_e, eq_ty, h1, h2, h3, h4) =>
-            k0_raw_inv_cast(env, ctx, e, K0ElimNat(d.m, d.base, d.st, d.s), ty, eq_e,
-                Exists(d.lm, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3),
-                    And(Exists(k, h4), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))),
-        HTId(aTy, lhs, rhs, l, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0Id(aTy, lhs, rhs), ty, eq_e,
-                Exists(l, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTRefl(aTy, a, l, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0Refl(aTy, a), ty, eq_e,
-                Exists(l, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTJ(d, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0J(d.m, d.base, d.eq), ty, eq_e,
-                Exists(d, And(refl, And(refl, And(refl, And(Exists(k, h1), And(Exists(k, h2),
-                    And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))))),
-    }
-}
-
-theorem k0_raw_inv_irr(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
-    step: HasTypeIrrStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)):
-    K0RawInv(env, ctx, e, ty) {
-    match step {
-        HTSEq(aTy, lhs, rhs, l, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0SEq(aTy, lhs, rhs), ty, eq_e,
-                Exists(l, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTSRefl(aTy, a, l, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0SRefl(aTy, a), ty, eq_e,
-                Exists(l, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTSEmpty(l, bound, eq_e, eq_ty, wf) =>
-            k0_raw_inv_cast(env, ctx, e, K0SEmpty(l), ty, eq_e,
-                And(Exists(k, wf), And(bound, j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-        HTElimSEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0ElimSEmpty(m, s), ty, eq_e,
-                Exists(ls, Exists(lm, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTSquash(aTy, l, eq_e, eq_ty, h1) =>
-            k0_raw_inv_cast(env, ctx, e, K0Squash(aTy), ty, eq_e,
-                Exists(l, And(Exists(k, h1), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-        HTMkSquash(aTy, a, l, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0MkSquash(aTy, a), ty, eq_e,
-                Exists(l, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTElimSquash(d, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0ElimSquash(d.m, d.c, d.s), ty, eq_e,
-                Exists(d, And(refl, And(refl, And(refl, And(Exists(k, h1), And(Exists(k, h2),
-                    And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))))),
-        HTUnsquashEmpty(s, l, eq_e, eq_ty, h1) =>
-            k0_raw_inv_cast(env, ctx, e, K0UnsquashEmpty(s), ty, eq_e,
-                Exists(l, And(Exists(k, h1), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))),
-    }
-}
-
-theorem k0_raw_inv_tree(env: List<Option<K0Decl>>, k: Nat, ctx: List<K0Expr>, e, raw, ty: K0Expr,
-    step: HasTypeTreeStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)):
-    K0RawInv(env, ctx, e, ty) {
-    match step {
-        HTW(shape, pos, l1, l2, eq_e, eq_ty, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0W(shape, pos), ty, eq_e,
-                Exists(l1, Exists(l2, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))),
-        HTSup(d, eq_e, eq_ty, h1, h2, h3, h4) =>
-            k0_raw_inv_cast(env, ctx, e, K0Sup(d.shape, d.pos, d.x, d.f), ty, eq_e,
-                Exists(d.l1, Exists(d.l2, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3),
-                    And(Exists(k, h4), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv)))))))),
-        HTElimW(d, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0ElimW(d.m, d.st, d.s), ty, eq_e,
-                Exists(d, And(refl, And(refl, And(refl, And(Exists(k, h1), And(Exists(k, h2),
-                    And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))))),
-        HTWf(l, shape, arity, eq_e, eq_ty, lt_max, h1, h2) =>
-            k0_raw_inv_cast(env, ctx, e, K0Wf(l, shape, arity), ty, eq_e,
-                And(lt_max, And(Exists(k, h1), And(Exists(k, h2), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))),
-        HTSupf(d, eq_e, eq_ty, lt_max, h1, h2, h3, h4) =>
-            k0_raw_inv_cast(env, ctx, e, K0Supf(d.l, d.shape, d.arity, d.x, d.cs), ty, eq_e,
-                And(lt_max, And(Exists(k, h1), And(Exists(k, h2), And(Exists(k, h3),
-                    And(Exists(k, h4), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))),
-        HTElimWf(d, eq_e, eq_ty, h1, h2, h3) =>
-            k0_raw_inv_cast(env, ctx, e, K0ElimWf(d.m, d.st, d.s), ty, eq_e,
-                Exists(d, And(refl, And(refl, And(refl, And(Exists(k, h1), And(Exists(k, h2),
-                    And(Exists(k, h3), j(eq_ty, λ t _ => K0ConvOpt(env, ctx, t, ty), conv))))))))),
-    }
-}
-
-theorem k0_has_type_raw_inv_at(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr, n: Nat):
-    (raw: K0Expr) → K0Valid(n, env, ctx, JHasType(e, raw)) → K0ConvOpt(env, ctx, raw, ty) →
-    K0RawInv(env, ctx, e, ty) {
+theorem k0_has_type_raw_inv_at(env: K0Env,ctx: K0Ctx,e,ty: K0Expr,n: Nat):
+    (raw: K0Expr) → K0Valid(n,env,ctx,JHasType(e,raw)) → K0ConvOpt(env,ctx,raw,ty) →
+    K0RawInv(env,ctx,e,ty) {
     match n {
-        Zero => λ _ h _ => false_elim(h),
-        Succ(k) => λ raw step conv => match step {
-            HTBase(s) => k0_raw_inv_base(env, k, ctx, e, raw, ty, s, conv),
-            HTPairUnit(s) => k0_raw_inv_pair_unit(env, k, ctx, e, raw, ty, s, conv),
-            HTSumGroup(s) => k0_raw_inv_sum(env, k, ctx, e, raw, ty, s, conv),
-            HTNatId(s) => k0_raw_inv_nat_id(env, k, ctx, e, raw, ty, s, conv),
-            HTIrr(s) => k0_raw_inv_irr(env, k, ctx, e, raw, ty, s, conv),
-            HTTree(s) => k0_raw_inv_tree(env, k, ctx, e, raw, ty, s, conv),
-            HTConv(t, ht, heq) => k0_has_type_raw_inv_at(env, ctx, e, ty, k, t, ht,
-                k0_conv_opt_trans_right(env, ctx, t, raw, ty, Inr(Exists(k, heq)),
-                    match conv {
-                        Inl(eq) => j(eq, λ x _ => K0DefEqTy(env, ctx, raw, x), k0_def_eq_ty_is_type_right(env, ctx, t, raw, Exists(k, heq))),
-                        Inr(h2) => h2,
-                    })),
+        Zero => |raw: K0Expr,h: Empty,c: K0ConvOpt(env,ctx,raw,ty)|
+            ElimEmpty(|z: Empty| K0RawInv(env,ctx,e,ty),h),
+        Succ(k) with (ih) => |raw: K0Expr,step: HasTypeStep(env,K0Valid(k,env),ctx,e,raw),
+            c: K0ConvOpt(env,ctx,raw,ty)| match step {
+            HTBase(s) => k0_raw_inv_base(env,k,ctx,e,raw,ty,s,c),
+            HTPairUnit(s) => k0_raw_inv_pair_unit(env,k,ctx,e,raw,ty,s,c),
+            HTSumGroup(s) => k0_raw_inv_sum(env,k,ctx,e,raw,ty,s,c),
+            HTNatId(s) => k0_raw_inv_nat_id(env,k,ctx,e,raw,ty,s,c),
+            HTIrr(s) => k0_raw_inv_irr(env,k,ctx,e,raw,ty,s,c),
+            HTTree(s) => k0_raw_inv_tree(env,k,ctx,e,raw,ty,s,c),
+            HTConv(t,h,g) => ih(t,h,rawConversion(env,ctx,t,raw,ty,MkDerivation(k,g),c)),
         },
     }
 }
-
-theorem k0_has_type_raw_inv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, e, ty: K0Expr,
-    h: K0HasType(env, ctx, e, ty)): K0RawInv(env, ctx, e, ty) {
-    k0_has_type_raw_inv_at(env, ctx, e, ty, h.witness, ty, h.proof, Inl(refl))
+theorem k0_has_type_raw_inv(env: K0Env,ctx: K0Ctx,e,ty: K0Expr,h:K0HasType(env,ctx,e,ty)):
+    K0RawInv(env,ctx,e,ty) {
+    let eq:ty == ty = Refl();
+    let c:Or::<ty == ty,K0DefEqTy(env,ctx,ty,ty)> = Inl(eq);
+    k0_has_type_raw_inv_at(env,ctx,e,ty,h.witness,ty,h.proof,c)
 }
 
-// ============================================================================
-// Section 2: Typing Validity (`k0_validity_of_env_wf`)
-// ============================================================================
-
-fn K0ValidityAt(env: List<Option<K0Decl>>, n: Nat) → Type {
-    (ctx: List<K0Expr>) → (e, ty: K0Expr) → K0Valid(n, env, ctx, JHasType(e, ty)) → K0IsType(env, ctx, ty)
+fn K0ValidityAt(env: K0Env,n: Nat) → Sort {
+    (ctx: K0Ctx) → (e: K0Expr) → (ty: K0Expr) →
+    K0Valid(n,env,ctx,JHasType(e,ty)) → K0IsType(env,ctx,ty)
 }
-
-theorem k0_validity_base(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env),
-    k: Nat, ih: K0ValidityAt(env, k), ctx: List<K0Expr>, e, ty: K0Expr,
-    step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, ty)): K0IsType(env, ctx, ty) {
-    match step {
-        HTVar(i, _, wf, hlk) => {
-            have ht = k0_ctx_wf_lookup_has_type(env, em.closed, ctx, Exists(k, wf), i, ty, hlk);
-            k0_is_type_of_has_type(env, ctx, ty, ht.witness, ht.proof)
-        },
-        HTConst(id, d, _, eq_ty, wf, hget) => {
-            have hSlot = hwfEnv(id, d, hget).left;
-            have hT0 = envPrefix_hasType(env.take(id), env, id, envPrefix_take(env, id), Nil, d.ty, K0Sort(hSlot.witness), hSlot.proof);
-            have hT = k0_closed_in_ctx(env, em.closed, d.ty, K0Sort(hSlot.witness), em.closed(id, d, hget).left, refl, hT0, k, ctx, wf);
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t), k0_is_type_of_has_type(env, ctx, d.ty, hSlot.witness, hT))
-        },
-        HTSort(l, _, eq_ty, wf, lt_max) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                em.valid(ctx, K0Sort(l), l + 1, k0_has_type_sort(env, ctx, l, Exists(k, wf), lt_max))),
-        HTPi(dom, cod, l1, l2, _, eq_ty, h1, h2) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                em.valid(ctx, K0Pi(dom, cod), l1.max(l2), k0_has_type_pi(env, ctx, dom, cod, l1, l2, Exists(k, h1), Exists(k, h2)))),
-        HTLam(dom, body, cod, l1, _, eq_ty, h1, h2) => {
-            have hc = ih(k0_ctx_push(ctx, dom), body, cod, h2);
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_fund_ht::k0_def_eq_ty_top_pi(env, ctx, l1, dom, dom, cod, cod,
-                    k0_def_eq_refl(env, ctx, dom, K0Sort(l1), Exists(k, h1)), hc, hc))
-        },
-        HTApp(fun_, arg, dom, cod, _, eq_ty, h1, h2) => {
-            have hpi = ih(ctx, fun_, K0Pi(dom, cod), h1);
-            have hc = k0_def_eq_ty_pi_inj(env, hwfEnv, ctx, dom, cod, dom, cod, hpi).right;
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_subst_def_eq_ty(env, em.closed, ctx, dom, cod, cod, arg, hc, Exists(k, h2)))
-        },
-    }
+fn K0UniqAt(env: K0Env,n: Nat) → Sort {
+    (ctx: K0Ctx) → (e: K0Expr) → (a: K0Expr) → (b: K0Expr) →
+    K0Valid(n,env,ctx,JHasType(e,a)) → K0HasType(env,ctx,e,b) → K0DefEqTy(env,ctx,a,b)
 }
-
-theorem k0_validity_pair_unit(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env),
-    k: Nat, ih: K0ValidityAt(env, k), ctx: List<K0Expr>, e, ty: K0Expr,
-    step: HasTypePairUnitStep(env, K0Valid(k, env), ctx, e, ty)): K0IsType(env, ctx, ty) {
-    match step {
-        HTSigma(a, b, l1, l2, _, eq_ty, h1, h2) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                em.valid(ctx, K0Sigma(a, b), l1.max(l2), k0_has_type_sigma(env, ctx, a, b, l1, l2, Exists(k, h1), Exists(k, h2)))),
-        HTPair(d, _, eq_ty, h1, h2, _, _) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_is_type_of_has_type(env, ctx, K0Sigma(d.aT, d.bT), d.l1.max(d.l2),
-                    k0_has_type_sigma(env, ctx, d.aT, d.bT, d.l1, d.l2, Exists(k, h1), Exists(k, h2)))),
-        HTFst(p, aT, bT, _, eq_ty, h1) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_def_eq_ty_sigma_inj(env, hwfEnv, ctx, aT, bT, aT, bT, ih(ctx, p, K0Sigma(aT, bT), h1)).left),
-        HTSnd(p, aT, bT, _, eq_ty, h1) => {
-            have hb = k0_def_eq_ty_sigma_inj(env, hwfEnv, ctx, aT, bT, aT, bT, ih(ctx, p, K0Sigma(aT, bT), h1)).right;
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_subst_def_eq_ty(env, em.closed, ctx, aT, bT, bT, K0Fst(p), hb, k0_has_type_fst(env, ctx, p, aT, bT, Exists(k, h1))))
-        },
-        HTUnit(l, bound, _, eq_ty, wf) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                em.valid(ctx, K0Unit(l), l, k0_has_type_unit(env, ctx, l, bound, Exists(k, wf)))),
-        HTTriv(l, bound, _, eq_ty, wf) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_is_type_of_has_type(env, ctx, K0Unit(l), l, k0_has_type_unit(env, ctx, l, bound, Exists(k, wf)))),
-        HTEmpty(l, bound, _, eq_ty, wf) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                em.valid(ctx, K0Empty(l), l, k0_has_type_empty(env, ctx, l, bound, Exists(k, wf)))),
-        HTElimEmpty(m, s, ls, lm, _, eq_ty, h1, h2) =>
-            j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                k0_is_type_of_has_type(env, ctx, k0_subst(m, s), lm,
-                    k0_subst_has_type(env, em.closed, ctx, K0Empty(ls), m, K0Sort(lm), s, Exists(k, h2), Exists(k, h1)))),
-    }
+struct SmallTyping(env: K0Env,ctx: K0Ctx,e: K0Expr) {
+    level: Nat,
+    typing: K0HasType(env,ctx,e,K0Sort(level)),
 }
-
-theorem k0_validity_sum_nat_id(env: List<Option<K0Decl>>, em: K0EnvMeta(env),
-    k: Nat, ih: K0ValidityAt(env, k), ctx: List<K0Expr>, e, ty: K0Expr,
-    step: HasTypeSumStep(env, K0Valid(k, env), ctx, e, ty) ∨ HasTypeNatIdStep(env, K0Valid(k, env), ctx, e, ty)):
-    K0IsType(env, ctx, ty) {
-    match step {
-        Inl(st) => match st {
-            HTSum(a, b, l1, l2, _, eq_ty, h1, h2) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0Sum(a, b), l1.max(l2), k0_has_type_sum(env, ctx, a, b, l1, l2, Exists(k, h1), Exists(k, h2)))),
-            HTInl(a, b, _, l1, l2, _, eq_ty, h1, h2, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Sum(a, b), l1.max(l2),
-                        k0_has_type_sum(env, ctx, a, b, l1, l2, Exists(k, h1), Exists(k, h2)))),
-            HTInr(a, b, _, l1, l2, _, eq_ty, h1, h2, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Sum(a, b), l1.max(l2),
-                        k0_has_type_sum(env, ctx, a, b, l1, l2, Exists(k, h1), Exists(k, h2)))),
-            HTCase(d, _, eq_ty, h1, h2, _, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                        k0_subst_has_type(env, em.closed, ctx, K0Sum(d.lTy, d.rTy), d.m, K0Sort(d.lm), d.s, Exists(k, h2), Exists(k, h1)))),
-        },
-        Inr(st) => match st {
-            HTNat(_, eq_ty, wf) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0Nat, 0, k0_has_type_nat(env, ctx, Exists(k, wf)))),
-            HTZero(_, eq_ty, wf) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Nat, 0, k0_has_type_nat(env, ctx, Exists(k, wf)))),
-            HTNatLit(_, _, eq_ty, wf) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Nat, 0, k0_has_type_nat(env, ctx, Exists(k, wf)))),
-            HTSucc(n, _, eq_ty, h1) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Nat, 0, k0_has_type_nat(env, ctx, k0_ctx_wf_of_has_type(env, ctx, n, K0Nat, Exists(k, h1))))),
-            HTElimNat(d, _, eq_ty, h1, _, _, h4) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                        k0_subst_has_type(env, em.closed, ctx, K0Nat, d.m, K0Sort(d.lm), d.s, Exists(k, h1), Exists(k, h4)))),
-            HTId(aTy, lhs, rhs, l, _, eq_ty, h1, h2, h3) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0Id(aTy, lhs, rhs), l, k0_fund_aux::k0_has_type_id(env, ctx, aTy, lhs, rhs, l, Exists(k, h1), Exists(k, h2), Exists(k, h3)))),
-            HTRefl(aTy, a, l, _, eq_ty, h1, h2) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Id(aTy, a, a), l,
-                        k0_fund_aux::k0_has_type_id(env, ctx, aTy, a, a, l, Exists(k, h1), Exists(k, h2), Exists(k, h2)))),
-            HTJ(d, _, eq_ty, h1, h2, _) => {
-                have hIdIs = ih(ctx, d.eq, K0Id(d.aTy, d.lhs, d.rhs), h1);
-                have hIdSort = k0_is_type_has_sort(env, em.reg, ctx, K0Id(d.aTy, d.lhs, d.rhs), hIdIs, trivial);
-                have hIdInv = k0_has_type_raw_inv(env, ctx, K0Id(d.aTy, d.lhs, d.rhs), K0Sort(hIdSort.witness), hIdSort.proof);
-                let hrhs = hIdInv.proof.right.right.left;
-                let idUp = K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0));
-                have heqSubst: K0HasType(env, ctx, d.eq, k0_subst(idUp, d.rhs)) =
-                    j(sym(k0_id_up_subst(d.aTy, d.lhs, d.rhs)), λ t _ => K0HasType(env, ctx, d.eq, t), Exists(k, h1));
-                have hmSub = k0_subst2_cong_ty(env, em.closed, em.valid, em.reg, ctx, d.aTy, idUp, d.m, d.m, d.rhs, d.rhs, d.eq, d.eq,
-                    k0_is_type_of_has_type(env, k0_ctx_push(k0_ctx_push(ctx, d.aTy), idUp), d.m, d.lm, Exists(k, h2)),
-                    k0_def_eq_refl(env, ctx, d.rhs, d.aTy, hrhs), k0_def_eq_refl(env, ctx, d.eq, k0_subst(idUp, d.rhs), heqSubst));
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t), hmSub)
-            },
-        },
-    }
-}
-
-theorem k0_validity_irr_tree(env: List<Option<K0Decl>>, em: K0EnvMeta(env),
-    k: Nat, ih: K0ValidityAt(env, k), ctx: List<K0Expr>, e, ty: K0Expr,
-    step: HasTypeIrrStep(env, K0Valid(k, env), ctx, e, ty) ∨ HasTypeTreeStep(env, K0Valid(k, env), ctx, e, ty)):
-    K0IsType(env, ctx, ty) {
-    match step {
-        Inl(st) => match st {
-            HTSEq(aTy, lhs, rhs, l, _, eq_ty, h1, h2, h3) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0SEq(aTy, lhs, rhs), l, k0_has_type_s_eq(env, ctx, aTy, lhs, rhs, l, Exists(k, h1), Exists(k, h2), Exists(k, h3)))),
-            HTSRefl(aTy, a, l, _, eq_ty, h1, h2) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0SEq(aTy, a, a), l,
-                        k0_has_type_s_eq(env, ctx, aTy, a, a, l, Exists(k, h1), Exists(k, h2), Exists(k, h2)))),
-            HTSEmpty(l, bound, _, eq_ty, wf) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0SEmpty(l), l, Exists(Succ(k), HTIrr(HTSEmpty(l, bound, refl, refl, wf))))),
-            HTElimSEmpty(m, s, ls, lm, _, eq_ty, h1, h2) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, k0_subst(m, s), lm,
-                        k0_subst_has_type(env, em.closed, ctx, K0SEmpty(ls), m, K0Sort(lm), s, Exists(k, h2), Exists(k, h1)))),
-            HTSquash(aTy, l, _, eq_ty, h1) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0Squash(aTy), l, k0_has_type_squash(env, ctx, aTy, l, Exists(k, h1)))),
-            HTMkSquash(aTy, _, l, _, eq_ty, h1, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Squash(aTy), l, k0_has_type_squash(env, ctx, aTy, l, Exists(k, h1)))),
-            HTElimSquash(d, _, eq_ty, h1, h2, _) => {
-                have hSub = k0_subst_has_type(env, em.closed, ctx, K0Squash(d.srcTy), d.m, K0Sort(d.lm), d.s, Exists(k, h2), Exists(k, h1));
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Squash(k0_subst(d.m, d.s)), d.lm, k0_has_type_squash(env, ctx, k0_subst(d.m, d.s), d.lm, hSub)))
-            },
-            HTUnsquashEmpty(s, l, _, eq_ty, h1) => {
-                have hSqIs = ih(ctx, s, K0Squash(K0Empty(l)), h1);
-                have hSqSort = k0_is_type_has_sort(env, em.reg, ctx, K0Squash(K0Empty(l)), hSqIs, trivial);
-                have hSqInv = k0_has_type_raw_inv(env, ctx, K0Squash(K0Empty(l)), K0Sort(hSqSort.witness), hSqSort.proof);
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t), k0_is_type_of_has_type(env, ctx, K0Empty(l), hSqInv.witness, hSqInv.proof.left))
-            },
-        },
-        Inr(st) => match st {
-            HTW(shape, pos, l1, l2, _, eq_ty, h1, h2) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0W(shape, pos), l1.max(l2), k0_has_type_w(env, ctx, shape, pos, l1, l2, Exists(k, h1), Exists(k, h2)))),
-            HTSup(d, _, eq_ty, h1, h2, _, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0W(d.shape, d.pos), d.l1.max(d.l2),
-                        k0_has_type_w(env, ctx, d.shape, d.pos, d.l1, d.l2, Exists(k, h1), Exists(k, h2)))),
-            HTElimW(d, _, eq_ty, h1, h2, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                        k0_subst_has_type(env, em.closed, ctx, K0W(d.shape, d.pos), d.m, K0Sort(d.lm), d.s, Exists(k, h2), Exists(k, h1)))),
-            HTWf(l, shape, arity, _, eq_ty, lt_max, h1, h2) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    em.valid(ctx, K0Wf(l, shape, arity), l, k0_has_type_wf(env, ctx, l, shape, arity, lt_max, Exists(k, h1), Exists(k, h2)))),
-            HTSupf(d, _, eq_ty, lt_max, h1, h2, _, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, K0Wf(d.l, d.shape, d.arity), d.l,
-                        k0_has_type_wf(env, ctx, d.l, d.shape, d.arity, lt_max, Exists(k, h1), Exists(k, h2)))),
-            HTElimWf(d, _, eq_ty, h1, h2, _) =>
-                j(sym(eq_ty), λ t _ => K0IsType(env, ctx, t),
-                    k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                        k0_subst_has_type(env, em.closed, ctx, K0Wf(d.l, d.shape, d.arity), d.m, K0Sort(d.lm), d.s, Exists(k, h2), Exists(k, h1)))),
-        },
-    }
-}
-
-theorem k0_validity_at(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env), n: Nat):
-    K0ValidityAt(env, n) {
-    match n {
-        Zero => λ _ _ _ h => false_elim(h),
-        Succ(k) => {
-            let ih = k0_validity_at(env, hwfEnv, em, k);
-            λ ctx e ty step => match step {
-                HTBase(s) => k0_validity_base(env, hwfEnv, em, k, ih, ctx, e, ty, s),
-                HTPairUnit(s) => k0_validity_pair_unit(env, hwfEnv, em, k, ih, ctx, e, ty, s),
-                HTSumGroup(s) => k0_validity_sum_nat_id(env, em, k, ih, ctx, e, ty, Inl(s)),
-                HTNatId(s) => k0_validity_sum_nat_id(env, em, k, ih, ctx, e, ty, Inr(s)),
-                HTIrr(s) => k0_validity_irr_tree(env, em, k, ih, ctx, e, ty, Inl(s)),
-                HTTree(s) => k0_validity_irr_tree(env, em, k, ih, ctx, e, ty, Inr(s)),
-                HTConv(t, _, heq) => k0_def_eq_ty_is_type_right(env, ctx, t, ty, Exists(k, heq)),
-            }
-        },
-    }
-}
-
-theorem k0_validity_of_env_wf(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>, e, ty: K0Expr,
-    h: K0HasType(env, ctx, e, ty)): K0IsType(env, ctx, ty) {
-    k0_validity_at(env, hwf, k0_env_meta(env, hwf), h.witness, ctx, e, ty, h.proof)
-}
-
-// ============================================================================
-// Section 3: Type Uniqueness (`k0_type_uniqueness`)
-// ============================================================================
-
-fn K0UniqAt(env: List<Option<K0Decl>>, n: Nat) → Type {
-    (ctx: List<K0Expr>) → (e, t1, t2: K0Expr) →
-    K0Valid(n, env, ctx, JHasType(e, t1)) → K0HasType(env, ctx, e, t2) → K0DefEqTy(env, ctx, t1, t2)
-}
-
-theorem k0_uniq_base(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env),
-    k: Nat, ih: K0UniqAt(env, k), ctx: List<K0Expr>, e, t1, t2: K0Expr,
-    step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, t1), h2: K0HasType(env, ctx, e, t2)):
-    K0DefEqTy(env, ctx, t1, t2) {
-    match step {
-        HTVar(i, eq_e, wf, hlk1) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Var(i), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have heqT: (t1 = hinv.right.witness) = Option::some_inj(t1, hinv.right.witness, trans(sym(hlk1), hinv.right.proof.left));
-            have hIs = k0_validity_of_env_wf(env, hwfEnv, ctx, K0Var(i), t1, k0_has_type_var(env, ctx, i, t1, Exists(k, wf), hlk1));
-            k0_conv_opt_to_def_eq_ty(env, ctx, t1, t2, hIs, j(sym(heqT), λ x _ => K0ConvOpt(env, ctx, x, t2), hinv.right.proof.right))
-        },
-        HTConst(id, d1, eq_e, eq_ty, wf, hget1) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Const(id), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have heqD: (d1 = hinv.right.witness) = Option::some_inj(d1, hinv.right.witness, trans(sym(hget1), hinv.right.proof.left));
-            have hIs = k0_validity_of_env_wf(env, hwfEnv, ctx, K0Const(id), d1.ty, k0_has_type_const(env, ctx, id, d1, Exists(k, wf), hget1));
-            have hc: K0ConvOpt(env, ctx, d1.ty, t2) = j(sym(heqD), λ d _ => K0ConvOpt(env, ctx, d.ty, t2), hinv.right.proof.right);
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, d1.ty, t2, hIs, hc))
-        },
-        HTSort(l, eq_e, eq_ty, wf, lt_max) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Sort(l), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have hIs = em.valid(ctx, K0Sort(l), l + 1, k0_has_type_sort(env, ctx, l, Exists(k, wf), lt_max));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l + 1), t2, hIs, hinv.right.right))
-        },
-        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1a, h1b) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Pi(dom, cod), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            let l1p = hinv.witness;
-            let l2p = hinv.proof.witness;
-            have e1: (l1 = l1p) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l1, l1p, ih(ctx, dom, K0Sort(l1), K0Sort(l1p), h1a, hinv.proof.proof.left));
-            have e2: (l2 = l2p) = k0_def_eq_ty_sort_inj(env, em.closed, k0_ctx_push(ctx, dom), l2, l2p, ih(k0_ctx_push(ctx, dom), cod, K0Sort(l2), K0Sort(l2p), h1b, hinv.proof.proof.right.left));
-            have hc: K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), t2) =
-                j(sym(e2), λ y _ => K0ConvOpt(env, ctx, K0Sort(l1.max(y)), t2),
-                    j(sym(e1), λ x _ => K0ConvOpt(env, ctx, K0Sort(x.max(l2p)), t2), hinv.proof.proof.right.right));
-            have hIs = em.valid(ctx, K0Pi(dom, cod), l1.max(l2), k0_has_type_pi(env, ctx, dom, cod, l1, l2, Exists(k, h1a), Exists(k, h1b)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l1.max(l2)), t2, hIs, hc))
-        },
-        HTLam(dom, body, cod, l1, eq_e, eq_ty, h1a, h1b) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Lam(dom, body), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            let cod2 = hinv.proof.witness;
-            have eqCod = ih(k0_ctx_push(ctx, dom), body, cod, cod2, h1b, hinv.proof.proof.right.left);
-            have hpi = k0_fund_ht::k0_def_eq_ty_top_pi(env, ctx, l1, dom, dom, cod, cod2,
-                k0_def_eq_refl(env, ctx, dom, K0Sort(l1), Exists(k, h1a)), eqCod,
-                k0_def_eq_ty_is_type_right(env, k0_ctx_push(ctx, dom), cod, cod2, eqCod));
-            have hRes = k0_def_eq_ty_trans(env, ctx, K0Pi(dom, cod), K0Pi(dom, cod2), t2, hpi,
-                k0_conv_opt_to_def_eq_ty(env, ctx, K0Pi(dom, cod2), t2,
-                    k0_def_eq_ty_is_type_right(env, ctx, K0Pi(dom, cod), K0Pi(dom, cod2), hpi), hinv.proof.proof.right.right));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), hRes)
-        },
-        HTApp(fun_, arg, dom, cod, eq_e, eq_ty, h1f, h1a) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0App(fun_, arg), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            let dom2 = hinv.witness;
-            let cod2 = hinv.proof.witness;
-            have eqCod = k0_def_eq_ty_pi_inj(env, hwfEnv, ctx, dom, cod, dom2, cod2,
-                ih(ctx, fun_, K0Pi(dom, cod), K0Pi(dom2, cod2), h1f, hinv.proof.proof.left)).right;
-            have hsub = k0_subst_def_eq_ty(env, em.closed, ctx, dom, cod, cod2, arg, eqCod, Exists(k, h1a));
-            have hRes = k0_def_eq_ty_trans(env, ctx, k0_subst(cod, arg), k0_subst(cod2, arg), t2, hsub,
-                k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(cod2, arg), t2,
-                    k0_def_eq_ty_is_type_right(env, ctx, k0_subst(cod, arg), k0_subst(cod2, arg), hsub), hinv.proof.proof.right.right));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), hRes)
-        },
-    }
-}
-
-theorem k0_uniq_pair_unit(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env),
-    k: Nat, ih: K0UniqAt(env, k), ctx: List<K0Expr>, e, t1, t2: K0Expr,
-    step: HasTypePairUnitStep(env, K0Valid(k, env), ctx, e, t1), h2: K0HasType(env, ctx, e, t2)):
-    K0DefEqTy(env, ctx, t1, t2) {
-    match step {
-        HTSigma(a, b, l1, l2, eq_e, eq_ty, h1a, h1b) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Sigma(a, b), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            let l1p = hinv.witness;
-            let l2p = hinv.proof.witness;
-            have e1: (l1 = l1p) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l1, l1p, ih(ctx, a, K0Sort(l1), K0Sort(l1p), h1a, hinv.proof.proof.left));
-            have e2: (l2 = l2p) = k0_def_eq_ty_sort_inj(env, em.closed, k0_ctx_push(ctx, a), l2, l2p, ih(k0_ctx_push(ctx, a), b, K0Sort(l2), K0Sort(l2p), h1b, hinv.proof.proof.right.left));
-            have hc: K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), t2) =
-                j(sym(e2), λ y _ => K0ConvOpt(env, ctx, K0Sort(l1.max(y)), t2),
-                    j(sym(e1), λ x _ => K0ConvOpt(env, ctx, K0Sort(x.max(l2p)), t2), hinv.proof.proof.right.right));
-            have hIs = em.valid(ctx, K0Sigma(a, b), l1.max(l2), k0_has_type_sigma(env, ctx, a, b, l1, l2, Exists(k, h1a), Exists(k, h1b)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l1.max(l2)), t2, hIs, hc))
-        },
-        HTPair(d, eq_e, eq_ty, h1a, h1b, _, _) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Pair(d.aT, d.bT, d.x, d.y), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have hIs = k0_is_type_of_has_type(env, ctx, K0Sigma(d.aT, d.bT), d.l1.max(d.l2),
-                k0_has_type_sigma(env, ctx, d.aT, d.bT, d.l1, d.l2, Exists(k, h1a), Exists(k, h1b)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sigma(d.aT, d.bT), t2, hIs, hinv.proof.proof.right.right.right.right))
-        },
-        HTFst(p, aT, bT, eq_e, eq_ty, h1p) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Fst(p), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            let aT2 = hinv.witness;
-            let bT2 = hinv.proof.witness;
-            have hA = k0_def_eq_ty_sigma_inj(env, hwfEnv, ctx, aT, bT, aT2, bT2,
-                ih(ctx, p, K0Sigma(aT, bT), K0Sigma(aT2, bT2), h1p, hinv.proof.proof.left)).left;
-            have hRes = k0_def_eq_ty_trans(env, ctx, aT, aT2, t2, hA,
-                k0_conv_opt_to_def_eq_ty(env, ctx, aT2, t2, k0_def_eq_ty_is_type_right(env, ctx, aT, aT2, hA), hinv.proof.proof.right));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), hRes)
-        },
-        HTSnd(p, aT, bT, eq_e, eq_ty, h1p) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Snd(p), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            let aT2 = hinv.witness;
-            let bT2 = hinv.proof.witness;
-            have eqB = k0_def_eq_ty_sigma_inj(env, hwfEnv, ctx, aT, bT, aT2, bT2,
-                ih(ctx, p, K0Sigma(aT, bT), K0Sigma(aT2, bT2), h1p, hinv.proof.proof.left)).right;
-            have hsub = k0_subst_def_eq_ty(env, em.closed, ctx, aT, bT, bT2, K0Fst(p), eqB, k0_has_type_fst(env, ctx, p, aT, bT, Exists(k, h1p)));
-            have hRes = k0_def_eq_ty_trans(env, ctx, k0_subst(bT, K0Fst(p)), k0_subst(bT2, K0Fst(p)), t2, hsub,
-                k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(bT2, K0Fst(p)), t2,
-                    k0_def_eq_ty_is_type_right(env, ctx, k0_subst(bT, K0Fst(p)), k0_subst(bT2, K0Fst(p)), hsub), hinv.proof.proof.right));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), hRes)
-        },
-        HTUnit(l, bound, eq_e, eq_ty, wf) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Unit(l), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have hIs = em.valid(ctx, K0Unit(l), l, k0_has_type_unit(env, ctx, l, bound, Exists(k, wf)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hinv.right.right))
-        },
-        HTTriv(l, bound, eq_e, eq_ty, wf) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Triv(l), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have hIs = k0_is_type_of_has_type(env, ctx, K0Unit(l), l, k0_has_type_unit(env, ctx, l, bound, Exists(k, wf)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Unit(l), t2, hIs, hinv.right.right))
-        },
-        HTEmpty(l, bound, eq_e, eq_ty, wf) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0Empty(l), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have hIs = em.valid(ctx, K0Empty(l), l, k0_has_type_empty(env, ctx, l, bound, Exists(k, wf)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hinv.right.right))
-        },
-        HTElimEmpty(m, s, ls, lm, eq_e, eq_ty, h1s, h1m) => {
-            have hinv = k0_has_type_raw_inv(env, ctx, K0ElimEmpty(m, s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-            have hIs = k0_is_type_of_has_type(env, ctx, k0_subst(m, s), lm,
-                k0_subst_has_type(env, em.closed, ctx, K0Empty(ls), m, K0Sort(lm), s, Exists(k, h1m), Exists(k, h1s)));
-            j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(m, s), t2, hIs, hinv.proof.proof.right.right))
-        },
-    }
-}
-
-theorem k0_uniq_sum_nat_id(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env),
-    k: Nat, ih: K0UniqAt(env, k), ctx: List<K0Expr>, e, t1, t2: K0Expr,
-    step: HasTypeSumStep(env, K0Valid(k, env), ctx, e, t1) ∨ HasTypeNatIdStep(env, K0Valid(k, env), ctx, e, t1),
-    h2: K0HasType(env, ctx, e, t2)): K0DefEqTy(env, ctx, t1, t2) {
-    match step {
-        Inl(st) => match st {
-            HTSum(a, b, l1, l2, eq_e, eq_ty, h1a, h1b) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Sum(a, b), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                let l1p = hinv.witness;
-                let l2p = hinv.proof.witness;
-                have e1: (l1 = l1p) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l1, l1p, ih(ctx, a, K0Sort(l1), K0Sort(l1p), h1a, hinv.proof.proof.left));
-                have e2: (l2 = l2p) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l2, l2p, ih(ctx, b, K0Sort(l2), K0Sort(l2p), h1b, hinv.proof.proof.right.left));
-                have hc: K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), t2) =
-                    j(sym(e2), λ y _ => K0ConvOpt(env, ctx, K0Sort(l1.max(y)), t2),
-                        j(sym(e1), λ x _ => K0ConvOpt(env, ctx, K0Sort(x.max(l2p)), t2), hinv.proof.proof.right.right));
-                have hIs = em.valid(ctx, K0Sum(a, b), l1.max(l2), k0_has_type_sum(env, ctx, a, b, l1, l2, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l1.max(l2)), t2, hIs, hc))
-            },
-            HTInl(a, b, x, l1, l2, eq_e, eq_ty, h1a, h1b, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Inl(a, b, x), t2, j(eq_e, λ z _ => K0HasType(env, ctx, z, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Sum(a, b), l1.max(l2), k0_has_type_sum(env, ctx, a, b, l1, l2, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sum(a, b), t2, hIs, hinv.proof.proof.right.right.right))
-            },
-            HTInr(a, b, y, l1, l2, eq_e, eq_ty, h1a, h1b, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Inr(a, b, y), t2, j(eq_e, λ z _ => K0HasType(env, ctx, z, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Sum(a, b), l1.max(l2), k0_has_type_sum(env, ctx, a, b, l1, l2, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sum(a, b), t2, hIs, hinv.proof.proof.right.right.right))
-            },
-            HTCase(d, eq_e, eq_ty, h1s, h1m, _, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Case(d.m, d.cl, d.cr, d.s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                    k0_subst_has_type(env, em.closed, ctx, K0Sum(d.lTy, d.rTy), d.m, K0Sort(d.lm), d.s, Exists(k, h1m), Exists(k, h1s)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2),
-                    k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(d.m, d.s), t2, hIs, hinv.proof.right.right.right.right.right.right.right.right))
-            },
-        },
-        Inr(st) => match st {
-            HTNat(eq_e, eq_ty, wf) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Nat, t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = em.valid(ctx, K0Nat, 0, k0_has_type_nat(env, ctx, Exists(k, wf)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(0), t2, hIs, hinv.right))
-            },
-            HTZero(eq_e, eq_ty, wf) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Zero, t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Nat, 0, k0_has_type_nat(env, ctx, Exists(k, wf)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Nat, t2, hIs, hinv.right))
-            },
-            HTNatLit(n, eq_e, eq_ty, wf) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0NatLit(n), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Nat, 0, k0_has_type_nat(env, ctx, Exists(k, wf)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Nat, t2, hIs, hinv.right))
-            },
-            HTSucc(n, eq_e, eq_ty, h1n) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Succ(n), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Nat, 0, k0_has_type_nat(env, ctx, k0_ctx_wf_of_has_type(env, ctx, n, K0Nat, Exists(k, h1n))));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Nat, t2, hIs, hinv.right))
-            },
-            HTElimNat(d, eq_e, eq_ty, h1m, _, _, h1s) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0ElimNat(d.m, d.base, d.st, d.s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                    k0_subst_has_type(env, em.closed, ctx, K0Nat, d.m, K0Sort(d.lm), d.s, Exists(k, h1m), Exists(k, h1s)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(d.m, d.s), t2, hIs, hinv.proof.right.right.right.right))
-            },
-            HTId(aTy, lhs, rhs, l, eq_e, eq_ty, h1t, h1l, h1r) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Id(aTy, lhs, rhs), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have e1: (l = hinv.witness) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l, hinv.witness, ih(ctx, aTy, K0Sort(l), K0Sort(hinv.witness), h1t, hinv.proof.left));
-                have hc: K0ConvOpt(env, ctx, K0Sort(l), t2) = j(sym(e1), λ lv _ => K0ConvOpt(env, ctx, K0Sort(lv), t2), hinv.proof.right.right.right);
-                have hIs = em.valid(ctx, K0Id(aTy, lhs, rhs), l, k0_fund_aux::k0_has_type_id(env, ctx, aTy, lhs, rhs, l, Exists(k, h1t), Exists(k, h1l), Exists(k, h1r)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hc))
-            },
-            HTRefl(aTy, a, l, eq_e, eq_ty, h1t, h1a) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Refl(aTy, a), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Id(aTy, a, a), l,
-                    k0_fund_aux::k0_has_type_id(env, ctx, aTy, a, a, l, Exists(k, h1t), Exists(k, h1a), Exists(k, h1a)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Id(aTy, a, a), t2, hIs, hinv.proof.right.right))
-            },
-            HTJ(d, eq_e, eq_ty, h1eq, h1m, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0J(d.m, d.base, d.eq), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                let d2 = hinv.witness;
-                have eqRhs = k0_def_eq_ty_id_inj(env, hwfEnv, ctx, d.aTy, d.lhs, d.rhs, d2.aTy, d2.lhs, d2.rhs,
-                    ih(ctx, d.eq, K0Id(d.aTy, d.lhs, d.rhs), K0Id(d2.aTy, d2.lhs, d2.rhs), h1eq, hinv.proof.right.right.right.left)).right.right;
-                let idUp = K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0));
-                have hEqRefl: K0DefEq(env, ctx, k0_subst(idUp, d.rhs), d.eq, d.eq) =
-                    j(sym(k0_id_up_subst(d.aTy, d.lhs, d.rhs)), λ t _ => K0DefEq(env, ctx, t, d.eq, d.eq),
-                        k0_def_eq_refl(env, ctx, d.eq, K0Id(d.aTy, d.lhs, d.rhs), Exists(k, h1eq)));
-                have hsub = k0_subst2_cong_ty(env, em.closed, em.valid, em.reg, ctx, d.aTy, idUp, d.m, d.m, d.rhs, d2.rhs, d.eq, d.eq,
-                    k0_is_type_of_has_type(env, k0_ctx_push(k0_ctx_push(ctx, d.aTy), idUp), d.m, d.lm, Exists(k, h1m)), eqRhs, hEqRefl);
-                have hRes = k0_def_eq_ty_trans(env, ctx, k0_subst2(d.m, d.rhs, d.eq), k0_subst2(d.m, d2.rhs, d.eq), t2, hsub,
-                    k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst2(d.m, d2.rhs, d.eq), t2,
-                        k0_def_eq_ty_is_type_right(env, ctx, k0_subst2(d.m, d.rhs, d.eq), k0_subst2(d.m, d2.rhs, d.eq), hsub),
-                        hinv.proof.right.right.right.right.right.right));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), hRes)
-            },
-        },
-    }
-}
-
-theorem k0_uniq_irr_tree(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env),
-    k: Nat, ih: K0UniqAt(env, k), ctx: List<K0Expr>, e, t1, t2: K0Expr,
-    step: HasTypeIrrStep(env, K0Valid(k, env), ctx, e, t1) ∨ HasTypeTreeStep(env, K0Valid(k, env), ctx, e, t1),
-    h2: K0HasType(env, ctx, e, t2)): K0DefEqTy(env, ctx, t1, t2) {
-    match step {
-        Inl(st) => match st {
-            HTSEq(aTy, lhs, rhs, l, eq_e, eq_ty, h1t, h1l, h1r) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0SEq(aTy, lhs, rhs), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have e1: (l = hinv.witness) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l, hinv.witness, ih(ctx, aTy, K0Sort(l), K0Sort(hinv.witness), h1t, hinv.proof.left));
-                have hc: K0ConvOpt(env, ctx, K0Sort(l), t2) = j(sym(e1), λ lv _ => K0ConvOpt(env, ctx, K0Sort(lv), t2), hinv.proof.right.right.right);
-                have hIs = em.valid(ctx, K0SEq(aTy, lhs, rhs), l, k0_has_type_s_eq(env, ctx, aTy, lhs, rhs, l, Exists(k, h1t), Exists(k, h1l), Exists(k, h1r)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hc))
-            },
-            HTSRefl(aTy, a, l, eq_e, eq_ty, h1t, h1a) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0SRefl(aTy, a), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0SEq(aTy, a, a), l,
-                    k0_has_type_s_eq(env, ctx, aTy, a, a, l, Exists(k, h1t), Exists(k, h1a), Exists(k, h1a)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0SEq(aTy, a, a), t2, hIs, hinv.proof.right.right))
-            },
-            HTSEmpty(l, bound, eq_e, eq_ty, wf) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0SEmpty(l), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = em.valid(ctx, K0SEmpty(l), l, Exists(Succ(k), HTIrr(HTSEmpty(l, bound, refl, refl, wf))));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hinv.right.right))
-            },
-            HTElimSEmpty(m, s, ls, lm, eq_e, eq_ty, h1s, h1m) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0ElimSEmpty(m, s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, k0_subst(m, s), lm,
-                    k0_subst_has_type(env, em.closed, ctx, K0SEmpty(ls), m, K0Sort(lm), s, Exists(k, h1m), Exists(k, h1s)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(m, s), t2, hIs, hinv.proof.proof.right.right))
-            },
-            HTSquash(aTy, l, eq_e, eq_ty, h1t) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Squash(aTy), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have e1: (l = hinv.witness) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l, hinv.witness, ih(ctx, aTy, K0Sort(l), K0Sort(hinv.witness), h1t, hinv.proof.left));
-                have hc: K0ConvOpt(env, ctx, K0Sort(l), t2) = j(sym(e1), λ lv _ => K0ConvOpt(env, ctx, K0Sort(lv), t2), hinv.proof.right);
-                have hIs = em.valid(ctx, K0Squash(aTy), l, k0_has_type_squash(env, ctx, aTy, l, Exists(k, h1t)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hc))
-            },
-            HTMkSquash(aTy, a, l, eq_e, eq_ty, h1t, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0MkSquash(aTy, a), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Squash(aTy), l, k0_has_type_squash(env, ctx, aTy, l, Exists(k, h1t)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Squash(aTy), t2, hIs, hinv.proof.right.right))
-            },
-            HTElimSquash(d, eq_e, eq_ty, h1s, h1m, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0ElimSquash(d.m, d.c, d.s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hSub = k0_subst_has_type(env, em.closed, ctx, K0Squash(d.srcTy), d.m, K0Sort(d.lm), d.s, Exists(k, h1m), Exists(k, h1s));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Squash(k0_subst(d.m, d.s)), d.lm, k0_has_type_squash(env, ctx, k0_subst(d.m, d.s), d.lm, hSub));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2),
-                    k0_conv_opt_to_def_eq_ty(env, ctx, K0Squash(k0_subst(d.m, d.s)), t2, hIs, hinv.proof.right.right.right.right.right.right))
-            },
-            HTUnsquashEmpty(s, l, eq_e, eq_ty, h1s) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0UnsquashEmpty(s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hsq = k0_def_eq_ty_squash_inj(env, hwfEnv, ctx, K0Empty(l), K0Empty(hinv.witness),
-                    ih(ctx, s, K0Squash(K0Empty(l)), K0Squash(K0Empty(hinv.witness)), h1s, hinv.proof.left));
-                have e1: (l = hinv.witness) = k0_def_eq_ty_empty_inj(env, em.closed, ctx, l, hinv.witness, hsq);
-                have hc: K0ConvOpt(env, ctx, K0Empty(l), t2) = j(sym(e1), λ lv _ => K0ConvOpt(env, ctx, K0Empty(lv), t2), hinv.proof.right);
-                have hIs = k0_validity_of_env_wf(env, hwfEnv, ctx, K0UnsquashEmpty(s), K0Empty(l), Exists(Succ(k), HTIrr(HTUnsquashEmpty(s, l, refl, refl, h1s))));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Empty(l), t2, hIs, hc))
-            },
-        },
-        Inr(st) => match st {
-            HTW(shape, pos, l1, l2, eq_e, eq_ty, h1a, h1b) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0W(shape, pos), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                let l1p = hinv.witness;
-                let l2p = hinv.proof.witness;
-                have e1: (l1 = l1p) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l1, l1p, ih(ctx, shape, K0Sort(l1), K0Sort(l1p), h1a, hinv.proof.proof.left));
-                have e2: (l2 = l2p) = k0_def_eq_ty_sort_inj(env, em.closed, k0_ctx_push(ctx, shape), l2, l2p, ih(k0_ctx_push(ctx, shape), pos, K0Sort(l2), K0Sort(l2p), h1b, hinv.proof.proof.right.left));
-                have hc: K0ConvOpt(env, ctx, K0Sort(l1.max(l2)), t2) =
-                    j(sym(e2), λ y _ => K0ConvOpt(env, ctx, K0Sort(l1.max(y)), t2),
-                        j(sym(e1), λ x _ => K0ConvOpt(env, ctx, K0Sort(x.max(l2p)), t2), hinv.proof.proof.right.right));
-                have hIs = em.valid(ctx, K0W(shape, pos), l1.max(l2), k0_has_type_w(env, ctx, shape, pos, l1, l2, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l1.max(l2)), t2, hIs, hc))
-            },
-            HTSup(d, eq_e, eq_ty, h1a, h1b, _, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Sup(d.shape, d.pos, d.x, d.f), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0W(d.shape, d.pos), d.l1.max(d.l2),
-                    k0_has_type_w(env, ctx, d.shape, d.pos, d.l1, d.l2, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0W(d.shape, d.pos), t2, hIs, hinv.proof.proof.right.right.right.right))
-            },
-            HTElimW(d, eq_e, eq_ty, h1s, h1m, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0ElimW(d.m, d.st, d.s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                    k0_subst_has_type(env, em.closed, ctx, K0W(d.shape, d.pos), d.m, K0Sort(d.lm), d.s, Exists(k, h1m), Exists(k, h1s)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2),
-                    k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(d.m, d.s), t2, hIs, hinv.proof.right.right.right.right.right.right))
-            },
-            HTWf(l, shape, arity, eq_e, eq_ty, lt_max, h1a, h1b) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Wf(l, shape, arity), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = em.valid(ctx, K0Wf(l, shape, arity), l, k0_has_type_wf(env, ctx, l, shape, arity, lt_max, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2), k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(l), t2, hIs, hinv.right.right.right))
-            },
-            HTSupf(d, eq_e, eq_ty, lt_max, h1a, h1b, _, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0Supf(d.l, d.shape, d.arity, d.x, d.cs), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, K0Wf(d.l, d.shape, d.arity), d.l,
-                    k0_has_type_wf(env, ctx, d.l, d.shape, d.arity, lt_max, Exists(k, h1a), Exists(k, h1b)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2),
-                    k0_conv_opt_to_def_eq_ty(env, ctx, K0Wf(d.l, d.shape, d.arity), t2, hIs, hinv.right.right.right.right.right))
-            },
-            HTElimWf(d, eq_e, eq_ty, h1s, h1m, _) => {
-                have hinv = k0_has_type_raw_inv(env, ctx, K0ElimWf(d.m, d.st, d.s), t2, j(eq_e, λ x _ => K0HasType(env, ctx, x, t2), h2));
-                have hIs = k0_is_type_of_has_type(env, ctx, k0_subst(d.m, d.s), d.lm,
-                    k0_subst_has_type(env, em.closed, ctx, K0Wf(d.l, d.shape, d.arity), d.m, K0Sort(d.lm), d.s, Exists(k, h1m), Exists(k, h1s)));
-                j(sym(eq_ty), λ t _ => K0DefEqTy(env, ctx, t, t2),
-                    k0_conv_opt_to_def_eq_ty(env, ctx, k0_subst(d.m, d.s), t2, hIs, hinv.proof.right.right.right.right.right.right))
-            },
-        },
-    }
-}
-
-theorem k0_type_uniqueness_at(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env), n: Nat):
-    K0UniqAt(env, n) {
-    match n {
-        Zero => λ _ _ _ _ h _ => false_elim(h),
-        Succ(k) => {
-            let ih = k0_type_uniqueness_at(env, hwfEnv, em, k);
-            λ ctx e t1 t2 step h2 => match step {
-                HTBase(s) => k0_uniq_base(env, hwfEnv, em, k, ih, ctx, e, t1, t2, s, h2),
-                HTPairUnit(s) => k0_uniq_pair_unit(env, hwfEnv, em, k, ih, ctx, e, t1, t2, s, h2),
-                HTSumGroup(s) => k0_uniq_sum_nat_id(env, hwfEnv, em, k, ih, ctx, e, t1, t2, Inl(s), h2),
-                HTNatId(s) => k0_uniq_sum_nat_id(env, hwfEnv, em, k, ih, ctx, e, t1, t2, Inr(s), h2),
-                HTIrr(s) => k0_uniq_irr_tree(env, hwfEnv, em, k, ih, ctx, e, t1, t2, Inl(s), h2),
-                HTTree(s) => k0_uniq_irr_tree(env, hwfEnv, em, k, ih, ctx, e, t1, t2, Inr(s), h2),
-                HTConv(t, ht, heq) =>
-                    k0_def_eq_ty_trans(env, ctx, t1, t, t2, k0_def_eq_ty_symm(env, ctx, t, t1, Exists(k, heq)), ih(ctx, e, t, t2, ht, h2)),
-            }
-        },
-    }
-}
-
-theorem k0_type_uniqueness(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>, e, t1, t2: K0Expr,
-    h1: K0HasType(env, ctx, e, t1), h2: K0HasType(env, ctx, e, t2)): K0DefEqTy(env, ctx, t1, t2) {
-    k0_type_uniqueness_at(env, hwf, k0_env_meta(env, hwf), h1.witness, ctx, e, t1, t2, h1.proof, h2)
-}
-
-// ============================================================================
-// Section 4: Small-Type Equality Upgrade (`k0_def_eq_ty_small_iff`)
-// ============================================================================
-
-fn K0SmallTyEquiv(env: List<Option<K0Decl>>, ctx: List<K0Expr>, a, b: K0Expr) → Type {
-    ((Exists<Nat>(λ l => K0HasType(env, ctx, a, K0Sort(l))) → Exists<Nat>(λ l => K0HasType(env, ctx, b, K0Sort(l)))) ∧
-     (Exists<Nat>(λ l => K0HasType(env, ctx, b, K0Sort(l))) → Exists<Nat>(λ l => K0HasType(env, ctx, a, K0Sort(l))))) ∧
-    ((l: Nat) → K0HasType(env, ctx, a, K0Sort(l)) → K0DefEq(env, ctx, K0Sort(l), a, b))
-}
-
-theorem k0_def_eq_ty_small_iff_at(env: List<Option<K0Decl>>, hwfEnv: K0EnvWF(env), em: K0EnvMeta(env), n: Nat):
-    (ctx: List<K0Expr>) → (a, b: K0Expr) → K0Valid(n, env, ctx, JDefEqTy(a, b)) → K0SmallTyEquiv(env, ctx, a, b) {
-    match n {
-        Zero => λ _ _ _ h => false_elim(h),
-        Succ(k) => {
-            let ih = k0_def_eq_ty_small_iff_at(env, hwfEnv, em, k);
-            λ ctx a b step => match step {
-                DETyOfSort(l0, h1) => {
-                    have hr = em.reg(ctx, K0Sort(l0), a, b, Exists(k, h1));
-                    And(And(λ _ => Exists(l0, hr.right), λ _ => Exists(l0, hr.left)),
-                        λ l hAl => {
-                            have hl: (l0 = l) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l0, l, k0_type_uniqueness(env, hwfEnv, ctx, a, K0Sort(l0), K0Sort(l), hr.left, hAl));
-                            j(hl, λ lv _ => K0DefEq(env, ctx, K0Sort(lv), a, b), Exists(k, h1))
-                        })
-                },
-                DETyTopSort(ea, eb, _) => {
-                    have hno: (l: Nat) → K0HasType(env, ctx, K0Sort(k0_max_level()), K0Sort(l)) → False = λ l ht => {
-                        have hinv = k0_has_type_raw_inv(env, ctx, K0Sort(k0_max_level()), K0Sort(l), ht);
-                        Nat::lt_irrefl(k0_max_level(), hinv.right.left)
-                    };
-                    And(And(λ p => false_elim(hno(p.witness, j(ea, λ x _ => K0HasType(env, ctx, x, K0Sort(p.witness)), p.proof))),
-                            λ p => false_elim(hno(p.witness, j(eb, λ x _ => K0HasType(env, ctx, x, K0Sort(p.witness)), p.proof)))),
-                        λ l ht => false_elim(hno(l, j(ea, λ x _ => K0HasType(env, ctx, x, K0Sort(l)), ht))))
-                },
-                DETyTopPi(l1, d1, d2, c1, c2, ea, eb, hd, hc, _) => {
-                    have ihc = ih(k0_ctx_push(ctx, d1), c1, c2, hc);
-                    have hrd = em.reg(ctx, K0Sort(l1), d1, d2, Exists(k, hd));
-                    have hwf0 = k0_ctx_wf_of_has_type(env, ctx, d1, K0Sort(l1), hrd.left);
-                    have hwfD1 = k0_ctx_wf_cons(env, ctx, d1, l1, hwf0, hrd.left);
-                    have hwfD2 = k0_ctx_wf_cons(env, ctx, d2, l1, hwf0, hrd.right);
-                    have hTo: (l: Nat) → K0HasType(env, ctx, K0Pi(d1, c1), K0Sort(l)) → K0DefEq(env, ctx, K0Sort(l), K0Pi(d1, c1), K0Pi(d2, c2)) = λ l hpi1 => {
-                        have hinv = k0_has_type_raw_inv(env, ctx, K0Pi(d1, c1), K0Sort(l), hpi1);
-                        let la = hinv.witness;
-                        let lb = hinv.proof.witness;
-                        let hda = hinv.proof.proof.left;
-                        let hcb = hinv.proof.proof.right.left;
-                        have hIsMax = em.valid(ctx, K0Pi(d1, c1), la.max(lb), k0_has_type_pi(env, ctx, d1, c1, la, lb, hda, hcb));
-                        have hl: (la.max(lb) = l) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, la.max(lb), l,
-                            k0_conv_opt_to_def_eq_ty(env, ctx, K0Sort(la.max(lb)), K0Sort(l), hIsMax, hinv.proof.proof.right.right));
-                        have hla: (l1 = la) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, l1, la, k0_type_uniqueness(env, hwfEnv, ctx, d1, K0Sort(l1), K0Sort(la), hrd.left, hda));
-                        have hcEq = ihc.right(lb, hcb);
-                        have hc2_1 = em.reg(k0_ctx_push(ctx, d1), K0Sort(lb), c1, c2, hcEq).right;
-                        have hc2_2 = k0_ctx_conv_has_type(env, em.closed, ctx, d1, d2, c2, K0Sort(lb), hwfD2,
-                            k0_spec::k0_def_eq_ty_of_sort(env, ctx, l1, d1, d2, Exists(k, hd)), hc2_1);
-                        have hCong = k0_fund_aux::k0_def_eq_cong_pi(env, ctx, l1, lb, d1, d2, c1, c2, Exists(k, hd), hcEq, hc2_2);
-                        j(hl, λ lv _ => K0DefEq(env, ctx, K0Sort(lv), K0Pi(d1, c1), K0Pi(d2, c2)),
-                            j(hla, λ lv _ => K0DefEq(env, ctx, K0Sort(lv.max(lb)), K0Pi(d1, c1), K0Pi(d2, c2)), hCong))
-                    };
-                    have hFrom: Exists<Nat>(λ l => K0HasType(env, ctx, K0Pi(d2, c2), K0Sort(l))) → Exists<Nat>(λ l => K0HasType(env, ctx, K0Pi(d1, c1), K0Sort(l))) = λ p => {
-                        have hinv = k0_has_type_raw_inv(env, ctx, K0Pi(d2, c2), K0Sort(p.witness), p.proof);
-                        let lb = hinv.proof.witness;
-                        let hcb = hinv.proof.proof.right.left;
-                        have hc2_1 = k0_ctx_conv_has_type(env, em.closed, ctx, d2, d1, c2, K0Sort(lb), hwfD1,
-                            k0_def_eq_ty_symm(env, ctx, d1, d2, k0_spec::k0_def_eq_ty_of_sort(env, ctx, l1, d1, d2, Exists(k, hd))), hcb);
-                        have hc1 = ihc.left.right(Exists(lb, hc2_1));
-                        Exists(l1.max(hc1.witness), k0_has_type_pi(env, ctx, d1, c1, l1, hc1.witness, hrd.left, hc1.proof))
-                    };
-                    j(sym(eb), λ bx _ => K0SmallTyEquiv(env, ctx, a, bx),
-                        j(sym(ea), λ ax _ => K0SmallTyEquiv(env, ctx, ax, K0Pi(d2, c2)),
-                            And(And(λ p => Exists(p.witness, em.reg(ctx, K0Sort(p.witness), K0Pi(d1, c1), K0Pi(d2, c2), hTo(p.witness, p.proof)).right), hFrom), hTo)))
-                },
-                DETySymm(h1) => {
-                    have ih1 = ih(ctx, b, a, h1);
-                    And(And(ih1.left.right, ih1.left.left),
-                        λ l hBl => {
-                            have hAl = ih1.left.right(Exists(l, hBl));
-                            have hAB = ih1.right(hAl.witness, hAl.proof);
-                            have hBlp = em.reg(ctx, K0Sort(hAl.witness), b, a, hAB).right;
-                            have hl: (hAl.witness = l) = k0_def_eq_ty_sort_inj(env, em.closed, ctx, hAl.witness, l,
-                                k0_type_uniqueness(env, hwfEnv, ctx, a, K0Sort(hAl.witness), K0Sort(l), hBlp, hBl));
-                            j(hl, λ lv _ => K0DefEq(env, ctx, K0Sort(lv), a, b), k0_def_eq_symm(env, ctx, K0Sort(hAl.witness), b, a, hAB))
-                        })
-                },
-                DETyTrans(mid, h1, h2) => {
-                    have ih1 = ih(ctx, a, mid, h1);
-                    have ih2 = ih(ctx, mid, b, h2);
-                    And(And(λ p => ih2.left.left(ih1.left.left(p)), λ p => ih1.left.right(ih2.left.right(p))),
-                        λ l hAl => {
-                            have h1eq = ih1.right(l, hAl);
-                            have hMid = em.reg(ctx, K0Sort(l), a, mid, h1eq).right;
-                            k0_def_eq_trans(env, ctx, K0Sort(l), a, mid, b, h1eq, ih2.right(l, hMid))
-                        })
-                },
-            }
-        },
-    }
-}
-
-theorem k0_def_eq_ty_small_iff(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>, a, b: K0Expr,
-    h: K0DefEqTy(env, ctx, a, b)): K0SmallTyEquiv(env, ctx, a, b) {
-    k0_def_eq_ty_small_iff_at(env, hwf, k0_env_meta(env, hwf), h.witness, ctx, a, b, h.proof)
-}
-
-theorem k0_def_eq_ty_to_def_eq_of_env_wf(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>, a, b: K0Expr, l: Nat,
-    hA: K0HasType(env, ctx, a, K0Sort(l)), h: K0DefEqTy(env, ctx, a, b)): K0DefEq(env, ctx, K0Sort(l), a, b) {
-    k0_def_eq_ty_small_iff(env, hwf, ctx, a, b, h).right(l, hA)
-}
-
-// Small-sort structural injectivity wrappers for `k0_red_sound`
-theorem k0_pi_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    d1, c1, d2, c2: K0Expr, h: K0DefEqTy(env, ctx, K0Pi(d1, c1), K0Pi(d2, c2))):
-    Exists<Nat>(λ l1 => K0DefEq(env, ctx, K0Sort(l1), d1, d2)) ∧ K0DefEqTy(env, k0_ctx_push(ctx, d1), c1, c2) {
-    have p = k0_def_eq_ty_pi_inj(env, hwf, ctx, d1, c1, d2, c2, h);
-    have hwfD = k0_fund_main::k0_ctx_wf_of_def_eq_ty(env, k0_env_meta(env, hwf), k0_ctx_push(ctx, d1), c1, c2, p.right);
-    have hd1 = k0_ctx_wf_push_inv(env, ctx, d1, hwfD).right;
-    And(Exists(hd1.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, d1, d2, hd1.witness, hd1.proof, p.left)), p.right)
-}
-
-theorem k0_sigma_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    a1, b1, a2, b2: K0Expr, h: K0DefEqTy(env, ctx, K0Sigma(a1, b1), K0Sigma(a2, b2))):
-    Exists<Nat>(λ l1 => K0DefEq(env, ctx, K0Sort(l1), a1, a2)) ∧
-    Exists<Nat>(λ l2 => K0DefEq(env, k0_ctx_push(ctx, a1), K0Sort(l2), b1, b2)) {
-    have em = k0_env_meta(env, hwf);
-    have p = k0_def_eq_ty_sigma_inj(env, hwf, ctx, a1, b1, a2, b2, h);
-    have hS = k0_is_type_has_sort(env, em.reg, ctx, K0Sigma(a1, b1), k0_is_type_left(env, ctx, K0Sigma(a1, b1), K0Sigma(a2, b2), h), trivial);
-    have hinv = k0_has_type_raw_inv(env, ctx, K0Sigma(a1, b1), K0Sort(hS.witness), hS.proof);
-    And(Exists(hinv.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, a1, a2, hinv.witness, hinv.proof.proof.left, p.left)),
-        Exists(hinv.proof.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, k0_ctx_push(ctx, a1), b1, b2, hinv.proof.witness, hinv.proof.proof.right.left, p.right)))
-}
-
-theorem k0_sum_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    a1, b1, a2, b2: K0Expr, h: K0DefEqTy(env, ctx, K0Sum(a1, b1), K0Sum(a2, b2))):
-    Exists<Nat>(λ l1 => K0DefEq(env, ctx, K0Sort(l1), a1, a2)) ∧
-    Exists<Nat>(λ l2 => K0DefEq(env, ctx, K0Sort(l2), b1, b2)) {
-    have em = k0_env_meta(env, hwf);
-    have p = k0_def_eq_ty_sum_inj(env, hwf, ctx, a1, b1, a2, b2, h);
-    have hS = k0_is_type_has_sort(env, em.reg, ctx, K0Sum(a1, b1), k0_is_type_left(env, ctx, K0Sum(a1, b1), K0Sum(a2, b2), h), trivial);
-    have hinv = k0_has_type_raw_inv(env, ctx, K0Sum(a1, b1), K0Sort(hS.witness), hS.proof);
-    And(Exists(hinv.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, a1, a2, hinv.witness, hinv.proof.proof.left, p.left)),
-        Exists(hinv.proof.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, b1, b2, hinv.proof.witness, hinv.proof.proof.right.left, p.right)))
-}
-
-theorem k0_id_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    t1, l1, r1, t2, l2, r2: K0Expr, h: K0DefEqTy(env, ctx, K0Id(t1, l1, r1), K0Id(t2, l2, r2))):
-    Exists<Nat>(λ lv => K0DefEq(env, ctx, K0Sort(lv), t1, t2) ∧ (K0DefEq(env, ctx, t1, l1, l2) ∧ K0DefEq(env, ctx, t1, r1, r2))) {
-    have em = k0_env_meta(env, hwf);
-    have p = k0_def_eq_ty_id_inj(env, hwf, ctx, t1, l1, r1, t2, l2, r2, h);
-    have hS = k0_is_type_has_sort(env, em.reg, ctx, K0Id(t1, l1, r1), k0_is_type_left(env, ctx, K0Id(t1, l1, r1), K0Id(t2, l2, r2), h), trivial);
-    have hinv = k0_has_type_raw_inv(env, ctx, K0Id(t1, l1, r1), K0Sort(hS.witness), hS.proof);
-    Exists(hinv.witness, And(k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, t1, t2, hinv.witness, hinv.proof.left, p.left), p.right))
-}
-
-theorem k0_squash_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    a1, a2: K0Expr, h: K0DefEqTy(env, ctx, K0Squash(a1), K0Squash(a2))):
-    Exists<Nat>(λ lv => K0DefEq(env, ctx, K0Sort(lv), a1, a2)) {
-    have em = k0_env_meta(env, hwf);
-    have p = k0_def_eq_ty_squash_inj(env, hwf, ctx, a1, a2, h);
-    have hS = k0_is_type_has_sort(env, em.reg, ctx, K0Squash(a1), k0_is_type_left(env, ctx, K0Squash(a1), K0Squash(a2), h), trivial);
-    have hinv = k0_has_type_raw_inv(env, ctx, K0Squash(a1), K0Sort(hS.witness), hS.proof);
-    Exists(hinv.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, a1, a2, hinv.witness, hinv.proof.left, p))
-}
-
-theorem k0_w_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    s1, p1, s2, p2: K0Expr, h: K0DefEqTy(env, ctx, K0W(s1, p1), K0W(s2, p2))):
-    Exists<Nat>(λ l1 => K0DefEq(env, ctx, K0Sort(l1), s1, s2)) ∧
-    Exists<Nat>(λ l2 => K0DefEq(env, k0_ctx_push(ctx, s1), K0Sort(l2), p1, p2)) {
-    have em = k0_env_meta(env, hwf);
-    have p = k0_def_eq_ty_w_inj(env, hwf, ctx, s1, p1, s2, p2, h);
-    have hS = k0_is_type_has_sort(env, em.reg, ctx, K0W(s1, p1), k0_is_type_left(env, ctx, K0W(s1, p1), K0W(s2, p2), h), trivial);
-    have hinv = k0_has_type_raw_inv(env, ctx, K0W(s1, p1), K0Sort(hS.witness), hS.proof);
-    And(Exists(hinv.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, s1, s2, hinv.witness, hinv.proof.proof.left, p.left)),
-        Exists(hinv.proof.witness, k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, k0_ctx_push(ctx, s1), p1, p2, hinv.proof.witness, hinv.proof.proof.right.left, p.right)))
-}
-
-theorem k0_wf_inj_small(env: List<Option<K0Decl>>, hwf: K0EnvWF(env), ctx: List<K0Expr>,
-    l1, l2: Nat, s1, ar1, s2, ar2: K0Expr, h: K0DefEqTy(env, ctx, K0Wf(l1, s1, ar1), K0Wf(l2, s2, ar2))):
-    (l1 = l2) ∧ (K0DefEq(env, ctx, K0Sort(l1), s1, s2) ∧ K0DefEq(env, k0_ctx_push(ctx, s1), K0Nat, ar1, ar2)) {
-    have em = k0_env_meta(env, hwf);
-    have p = k0_def_eq_ty_wf_inj(env, hwf, ctx, l1, l2, s1, ar1, s2, ar2, h);
-    have hS = k0_is_type_has_sort(env, em.reg, ctx, K0Wf(l1, s1, ar1), k0_is_type_left(env, ctx, K0Wf(l1, s1, ar1), K0Wf(l2, s2, ar2), h), trivial);
-    have hinv = k0_has_type_raw_inv(env, ctx, K0Wf(l1, s1, ar1), K0Sort(hS.witness), hS.proof);
-    And(p.left, And(k0_def_eq_ty_to_def_eq_of_env_wf(env, hwf, ctx, s1, s2, l1, hinv.right.left, p.right.left), p.right.right))
+fn K0SmallTyEquiv(env: K0Env,ctx: K0Ctx,a,b: K0Expr) → Sort {
+    And::<And::<SmallTyping(env,ctx,a) → SmallTyping(env,ctx,b),
+        SmallTyping(env,ctx,b) → SmallTyping(env,ctx,a)>,
+        (l: Nat) → K0HasType(env,ctx,a,K0Sort(l)) → K0DefEq(env,ctx,K0Sort(l),a,b)>
 }

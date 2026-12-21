@@ -6,9 +6,10 @@ unknown. Report confirmed failures separately under **🔴 ALSO FAILING ON
 MASTER** with counts and the tested commit. Keep historical reproductions
 distinct from current failures. A newer image seed does not certify a run.
 
-Area-specific notes sit beside the crates they cover and apply when working
-there: `crates/elab/CLAUDE.md`, `crates/kernel/CLAUDE.md`,
-`crates/linked/CLAUDE.md`, `perf/CLAUDE.md`.
+For K1 builds and library checks follow [README.md](README.md) and
+[AGENTS.md](AGENTS.md). Use `scripts/test` for the 16 crates and the six
+library roots. Instructions below for retired crates, native images and
+legacy library closures apply to the archive tag `legacy-final-2026-12`.
 
 ## How to read this file
 

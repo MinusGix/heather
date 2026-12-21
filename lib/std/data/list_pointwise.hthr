@@ -1,167 +1,173 @@
-// Functions over a list respect their function argument pointwise: two
-// functions equal at every point give equal results.
-//
-// Heather assumes no function extensionality, so `xs.map(f) = xs.map(g)`
-// from `(x: A) → f(x) = g(x)` is a theorem about `map`, by induction, and
-// not an instance of congruence. Each is stated twice: as the lemma a proof
-// cites (`List::map_ext`), and as the evidence a rewrite crosses the λ by
-// (`PreservesRelation(Pointwise(RelId), RelId, …)`,
-// docs/tactics/equation-rewrite-design.md §10), which is what lets `simp_only`
-// reach an instance in the body of a λ handed to one of these
-// (docs/tactics/simp-design.md §13).
-//
-// A module of its own because the evidence is stated with
-// `relation_props`, which `list` is below.
+import support;
 
-import logic;
-import bool;
-import nat;
-import list;
-import relation;
-import relation_props;
-
-theorem List::map_ext<A, B>(self xs: List<A>, f, g: A → B, h: (x: A) → f(x) = g(x)): xs.map(f) = xs.map(g) {
+theorem map_ext<A, B>(xs: List<A>, f, g: A -> B, h: (x: A) -> f(x) == g(x)):
+    map(xs, f) == map(xs, g) {
     match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), t.map_ext(f, g, h)),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: B, r: List<B>| Cons(a, r),
+                f(x), g(x), map(t, f), map(t, g), h(x), ih),
     }
 }
+theorem map_pointwise<A, B>(xs: List<A>):
+    (f: A -> B) -> (g: A -> B) -> ((x: A) -> f(x) == g(x)) ->
+    map(xs, f) == map(xs, g) {
+    |f: A -> B, g: A -> B, h: (x: A) -> f(x) == g(x)| map_ext(xs, f, g, h)
+}
 
-theorem List::filter_ext<A>(self xs: List<A>, p, q: A → Bool, h: (x: A) → p(x) = q(x)): xs.filter(p) = xs.filter(q) {
+theorem filter_ext<A>(xs: List<A>, f, g: A -> Bool, h: (x: A) -> f(x) == g(x)):
+    filter(xs, f) == filter(xs, g) {
     match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), then := match q(a) {
-            True => List::cong_cons(a, t.filter_ext(p, q, h)),
-            False => t.filter_ext(p, q, h),
-        }),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: Bool, r: List<A>| choose(a, Cons(x, r), r),
+                f(x), g(x), filter(t, f), filter(t, g), h(x), ih),
     }
 }
+theorem filter_pointwise<A>(xs: List<A>):
+    (f: A -> Bool) -> (g: A -> Bool) -> ((x: A) -> f(x) == g(x)) ->
+    filter(xs, f) == filter(xs, g) {
+    |f: A -> Bool, g: A -> Bool, h: (x: A) -> f(x) == g(x)| filter_ext(xs, f, g, h)
+}
 
-theorem List::count_ext<A>(self xs: List<A>, p, q: A → Bool, h: (x: A) → p(x) = q(x)): xs.count(p) = xs.count(q) {
+fn count<A>(xs: List<A>, f: A -> Bool) -> Nat {
+    match xs { Nil => 0, Cons(x, t) with (ih) => choose(f(x), Succ(ih), ih) }
+}
+theorem count_ext<A>(xs: List<A>, f, g: A -> Bool, h: (x: A) -> f(x) == g(x)):
+    count(xs, f) == count(xs, g) {
     match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), t.count_ext(p, q, h)),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: Bool, r: Nat| choose(a, Succ(r), r),
+                f(x), g(x), count(t, f), count(t, g), h(x), ih),
     }
 }
-
-evidence theorem List::map_pointwise<A, B>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, B>(RelId<B>), RelId<List<B>>, λ f => xs.map(f))
-{
-    λ f g h => xs.map_ext(f, g, h)
+theorem count_pointwise<A>(xs: List<A>):
+    (f: A -> Bool) -> (g: A -> Bool) -> ((x: A) -> f(x) == g(x)) ->
+    count(xs, f) == count(xs, g) {
+    |f: A -> Bool, g: A -> Bool, h: (x: A) -> f(x) == g(x)| count_ext(xs, f, g, h)
 }
 
-evidence theorem List::filter_pointwise<A>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, Bool>(RelId<Bool>), RelId<List<A>>, λ p => xs.filter(p))
-{
-    λ p q h => xs.filter_ext(p, q, h)
+fn all_bit<A>(xs: List<A>, f: A -> Bool) -> Bool {
+    match xs { Nil => True, Cons(x, t) with (ih) => both(f(x), ih) }
 }
-
-evidence theorem List::count_pointwise<A>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, Bool>(RelId<Bool>), RelId<Nat>, λ p => xs.count(p))
-{
-    λ p q h => xs.count_ext(p, q, h)
-}
-
-// A fold's step takes two arguments, so it agrees pointwise twice over:
-// the evidence's relation is `Pointwise(Pointwise(RelId))`, which a rewrite
-// in the body of `λ a b => …` meets one binder at a time.
-theorem List::foldr_ext<A, B>(self xs: List<A>, f, g: A → B → B, z: B, h: (a: A) → (b: B) → f(a, b) = g(a, b)):
-    xs.foldr(f, z) = xs.foldr(g, z)
-{
+theorem all_bit_ext<A>(xs: List<A>, f, g: A -> Bool, h: (x: A) -> f(x) == g(x)):
+    all_bit(xs, f) == all_bit(xs, g) {
     match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(t.foldr_ext(f, g, z, h), h(a, t.foldr(g, z))),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: Bool, r: Bool| both(a, r),
+                f(x), g(x), all_bit(t, f), all_bit(t, g), h(x), ih),
     }
 }
-
-theorem List::foldl_ext<A, B>(self xs: List<A>, f, g: B → A → B, h: (b: B) → (a: A) → f(b, a) = g(b, a)):
-    (z: B) → xs.foldl(f, z) = xs.foldl(g, z)
-{
-    match xs {
-        Nil => λ z => refl,
-        Cons(a, t) => λ z => simp_only(h(z, a), t.foldl_ext(f, g, h, g(z, a))),
-    }
+theorem all_bit_pointwise<A>(xs: List<A>):
+    (f: A -> Bool) -> (g: A -> Bool) -> ((x: A) -> f(x) == g(x)) ->
+    all_bit(xs, f) == all_bit(xs, g) {
+    |f: A -> Bool, g: A -> Bool, h: (x: A) -> f(x) == g(x)| all_bit_ext(xs, f, g, h)
 }
 
-theorem List::all_bit_ext<A>(self xs: List<A>, p, q: A → Bool, h: (x: A) → p(x) = q(x)): xs.all_bit(p) = xs.all_bit(q) {
+fn any_bit<A>(xs: List<A>, f: A -> Bool) -> Bool {
+    match xs { Nil => False, Cons(x, t) with (ih) => either(f(x), ih) }
+}
+theorem any_bit_ext<A>(xs: List<A>, f, g: A -> Bool, h: (x: A) -> f(x) == g(x)):
+    any_bit(xs, f) == any_bit(xs, g) {
     match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), t.all_bit_ext(p, q, h)),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: Bool, r: Bool| either(a, r),
+                f(x), g(x), any_bit(t, f), any_bit(t, g), h(x), ih),
     }
 }
-
-theorem List::any_bit_ext<A>(self xs: List<A>, p, q: A → Bool, h: (x: A) → p(x) = q(x)): xs.any_bit(p) = xs.any_bit(q) {
-    match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), t.any_bit_ext(p, q, h)),
-    }
+theorem any_bit_pointwise<A>(xs: List<A>):
+    (f: A -> Bool) -> (g: A -> Bool) -> ((x: A) -> f(x) == g(x)) ->
+    any_bit(xs, f) == any_bit(xs, g) {
+    |f: A -> Bool, g: A -> Bool, h: (x: A) -> f(x) == g(x)| any_bit_ext(xs, f, g, h)
 }
 
-theorem List::find_ext<A>(self xs: List<A>, p, q: A → Bool, h: (x: A) → p(x) = q(x)): xs.find(p) = xs.find(q) {
+theorem find_ext<A>(xs: List<A>, f, g: A -> Bool, h: (x: A) -> f(x) == g(x)):
+    find(xs, f) == find(xs, g) {
     match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), then := match q(a) {
-            True => refl,
-            False => t.find_ext(p, q, h),
-        }),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: Bool, r: Option<A>| choose(a, Some(x), r),
+                f(x), g(x), find(t, f), find(t, g), h(x), ih),
     }
 }
-
-theorem List::split_by_ext<A>(self xs: List<A>, p, q: A → Bool, h: (x: A) → p(x) = q(x)): xs.split_by(p) = xs.split_by(q) {
-    match xs {
-        Nil => refl,
-        Cons(a, t) => simp_only(h(a), t.split_by_ext(p, q, h)),
-    }
+theorem find_pointwise<A>(xs: List<A>):
+    (f: A -> Bool) -> (g: A -> Bool) -> ((x: A) -> f(x) == g(x)) ->
+    find(xs, f) == find(xs, g) {
+    |f: A -> Bool, g: A -> Bool, h: (x: A) -> f(x) == g(x)| find_ext(xs, f, g, h)
 }
 
-theorem List::update_ext<A>(self xs: List<A>, f, g: A → A, h: (x: A) → f(x) = g(x)): (i: Nat) → xs.update(i, f) = xs.update(i, g) {
+fn split_by<A>(xs: List<A>, f: A -> Bool) -> List<List<A>> {
+    match xs { Nil => Cons(Nil, Nil), Cons(x, t) with (ih) => split_onto(f(x), x, ih) }
+}
+theorem split_by_ext<A>(xs: List<A>, f, g: A -> Bool, h: (x: A) -> f(x) == g(x)):
+    split_by(xs, f) == split_by(xs, g) {
     match xs {
-        Nil => λ i => refl,
-        Cons(a, t) => λ i => match i {
-            Zero => simp_only(h(a)),
-            Succ(k) => List::cong_cons(a, t.update_ext(f, g, h, k)),
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            binary(|a: Bool, r: List<List<A>>| split_onto(a, x, r),
+                f(x), g(x), split_by(t, f), split_by(t, g), h(x), ih),
+    }
+}
+theorem split_by_pointwise<A>(xs: List<A>):
+    (f: A -> Bool) -> (g: A -> Bool) -> ((x: A) -> f(x) == g(x)) ->
+    split_by(xs, f) == split_by(xs, g) {
+    |f: A -> Bool, g: A -> Bool, h: (x: A) -> f(x) == g(x)| split_by_ext(xs, f, g, h)
+}
+
+
+fn update<A>(xs: List<A>, i: Nat, f: A -> A) -> List<A> {
+    match xs generalizing (i) {
+        Nil => Nil,
+        Cons(x, t) with (ih) => match i {
+            Zero => Cons(f(x), t), Succ(j) => Cons(x, ih(j)),
         },
     }
 }
-
-evidence theorem List::foldr_pointwise<A, B>({xs: List<A>}, {z: B}):
-    PreservesRelation(Pointwise<A, B → B>(Pointwise<B, B>(RelId<B>)), RelId<B>, λ f => xs.foldr(f, z))
-{
-    λ f g h => xs.foldr_ext(f, g, z, h)
+theorem update_ext<A>(xs: List<A>, f, g: A -> A, h: (x: A) -> f(x) == g(x)):
+    (i: Nat) -> update(xs, i, f) == update(xs, i, g) {
+    match xs {
+        Nil => |i: Nat| Refl(),
+        Cons(x, t) with (ih) => |i: Nat| match i {
+            Zero => cong(|a: A| Cons(a, t), f(x), g(x), h(x)),
+            Succ(j) => cong(|r: List<A>| Cons(x, r), update(t, j, f), update(t, j, g), ih(j)),
+        },
+    }
 }
+theorem update_pointwise<A>(xs: List<A>, i: Nat, f, g: A -> A, h: (x: A) -> f(x) == g(x)):
+    update(xs, i, f) == update(xs, i, g) { update_ext(xs, f, g, h, i) }
 
-evidence theorem List::foldl_pointwise<A, B>({xs: List<A>}, {z: B}):
-    PreservesRelation(Pointwise<B, A → B>(Pointwise<A, B>(RelId<B>)), RelId<B>, λ f => xs.foldl(f, z))
-{
-    λ f g h => xs.foldl_ext(f, g, h, z)
+fn foldr<A, B>(xs: List<A>, f: A -> B -> B, z: B) -> B {
+    match xs { Nil => z, Cons(x, t) with (ih) => f(x, ih) }
 }
-
-evidence theorem List::all_bit_pointwise<A>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, Bool>(RelId<Bool>), RelId<Bool>, λ p => xs.all_bit(p))
-{
-    λ p q h => xs.all_bit_ext(p, q, h)
+fn foldl<A, B>(xs: List<A>, f: B -> A -> B, z: B) -> B {
+    match xs generalizing (z) { Nil => z, Cons(x, t) with (ih) => ih(f(z, x)) }
 }
-
-evidence theorem List::any_bit_pointwise<A>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, Bool>(RelId<Bool>), RelId<Bool>, λ p => xs.any_bit(p))
-{
-    λ p q h => xs.any_bit_ext(p, q, h)
+theorem foldr_ext<A, B>(xs: List<A>, f, g: A -> B -> B, z: B,
+    h: (x: A) -> (y: B) -> f(x, y) == g(x, y)): foldr(xs, f, z) == foldr(xs, g, z) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, t) with (ih) =>
+            trans(f(x, foldr(t, f, z)), f(x, foldr(t, g, z)), g(x, foldr(t, g, z)),
+                cong(f(x), foldr(t, f, z), foldr(t, g, z), ih), h(x, foldr(t, g, z))),
+    }
 }
-
-evidence theorem List::find_pointwise<A>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, Bool>(RelId<Bool>), RelId<Option<A>>, λ p => xs.find(p))
-{
-    λ p q h => xs.find_ext(p, q, h)
+theorem foldl_ext<A, B>(xs: List<A>, f, g: B -> A -> B,
+    h: (y: B) -> (x: A) -> f(y, x) == g(y, x)): (z: B) -> foldl(xs, f, z) == foldl(xs, g, z) {
+    match xs {
+        Nil => |z: B| Refl(),
+        Cons(x, t) with (ih) => |z: B|
+            trans(foldl(t, f, f(z, x)), foldl(t, f, g(z, x)), foldl(t, g, g(z, x)),
+                cong(foldl(t, f), f(z, x), g(z, x), h(z, x)), ih(g(z, x))),
+    }
 }
-
-evidence theorem List::split_by_pointwise<A>({xs: List<A>}):
-    PreservesRelation(Pointwise<A, Bool>(RelId<Bool>), RelId<List<List<A>>>, λ p => xs.split_by(p))
-{
-    λ p q h => xs.split_by_ext(p, q, h)
+theorem foldr_pointwise<A, B>(xs: List<A>, z: B, f, g: A -> B -> B,
+    h: (x: A) -> (y: B) -> f(x, y) == g(x, y)): foldr(xs, f, z) == foldr(xs, g, z) {
+    foldr_ext(xs, f, g, z, h)
 }
-
-evidence theorem List::update_pointwise<A>({xs: List<A>}, {i: Nat}):
-    PreservesRelation(Pointwise<A, A>(RelId<A>), RelId<List<A>>, λ f => xs.update(i, f))
-{
-    λ f g h => xs.update_ext(f, g, h, i)
+theorem foldl_pointwise<A, B>(xs: List<A>, z: B, f, g: B -> A -> B,
+    h: (y: B) -> (x: A) -> f(y, x) == g(y, x)): foldl(xs, f, z) == foldl(xs, g, z) {
+    foldl_ext(xs, f, g, h, z)
 }

@@ -942,7 +942,7 @@ fn termination_helpers_across_siblings() {
 #[test]
 fn aggregate_imports_when() {
     let c = Cache::new();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus/full/core");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/core");
     let files: Vec<_> = fs::read_dir(root).unwrap().map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "hthr"))
         .map(|p| (p.file_stem().unwrap().to_str().unwrap().to_owned(), fs::read_to_string(p).unwrap()))
@@ -1095,9 +1095,9 @@ fn inherited_dictionary_import() {
 fn import_bool_taut() {
     let cache = Cache::new();
     let src = [
-        ("support", include_str!("../../k1-corpus/full/tactic/support.hthr")),
-        ("reflect_kit", include_str!("../../k1-corpus/full/tactic/reflect_kit.hthr")),
-        ("bool_taut", include_str!("../../k1-corpus/full/tactic/bool_taut.hthr")),
+        ("support", include_str!("../../../lib/std/tactic/support.hthr")),
+        ("reflect_kit", include_str!("../../../lib/std/tactic/reflect_kit.hthr")),
+        ("bool_taut", include_str!("../../../lib/std/tactic/bool_taut.hthr")),
         ("use_it", "import bool_taut;
             theorem commute(a,b: Bool): both(a,b) == both(b,a) { by bool_taut() }"),
     ];
@@ -1114,10 +1114,10 @@ fn import_bool_taut() {
 fn imported_numeric_carriers() {
     let cache = Cache::new();
     let src = [
-        ("sub_repr", include_str!("../../k1-corpus/full/num/sub_repr.hthr")),
-        ("nat", include_str!("../../k1-corpus/full/num/nat.hthr")),
-        ("int", include_str!("../../k1-corpus/full/num/int.hthr")),
-        ("rat", include_str!("../../k1-corpus/full/num/rat.hthr")),
+        ("sub_repr", include_str!("../../../lib/std/num/sub_repr.hthr")),
+        ("nat", include_str!("../../../lib/std/num/nat.hthr")),
+        ("int", include_str!("../../../lib/std/num/int.hthr")),
+        ("rat", include_str!("../../../lib/std/num/rat.hthr")),
         ("proof", "import rat;
             theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
             theorem linear(x: Int): iLe(x,x) { by linarith() }
