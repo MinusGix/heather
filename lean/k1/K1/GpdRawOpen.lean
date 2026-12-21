@@ -1507,8 +1507,20 @@ private theorem lamFiber {G C b A B ρ a k n R}
           cases unique d w
           exact ⟨_,e⟩
 
-/-- Rebuild a spine rooted at the parameter. Applications use arguments
-from outside the binder. Each frame may use a converted input type. -/
+/-- Maximum nesting of Nat eliminators. Repeating a step branch in
+an application tree does not increase its depth. -/
+def natDepth : Expr → Nat
+  | .ElimNat m b s p => max (max (natDepth m) (natDepth b)) (max (natDepth s) (natDepth p)) + 1
+  | .Lam a b | .App a b | .Pi a b | .Sigma a b | .ElimEmpty a b | .ElimSEmpty a b
+  | .Refl a b | .SRefl a b | .MkSquash a b => max (natDepth a) (natDepth b)
+  | .Pair a b c | .Id a b c | .J a b c | .SEq a b c | .ElimSquash a b c =>
+      max (max (natDepth a) (natDepth b)) (natDepth c)
+  | .Fst a | .Snd a | .Squash a | .UnsquashEmpty a | .Succ a => natDepth a
+  | _ => 0
+
+/-- Rebuild a spine rooted at the parameter. The argument of an
+application may itself use the parameter if substitution there stays
+within the local size and depth bounds. -/
 inductive Rebuild (A a : Expr) : Expr → Expr → Expr → Prop where
   | param : Rebuild A a (.Var 0) a A
   | change : Rebuild A a b q S → TypeMatch bare loops.raw S T →
@@ -1518,6 +1530,10 @@ inductive Rebuild (A a : Expr) : Expr → Expr → Expr → Prop where
       Rebuild A a (.Snd b) (.Snd q) (V.subst [.Fst q])
   | app : Rebuild A a b q (.Pi U V) → HasType bare loops.raw x U →
       Rebuild A a (.App b (x.shift 1 0)) (.App q x) (V.subst [x])
+  | appSub : Rebuild A a b q (.Pi U V) → HasType bare loops.raw (x.subst [a]) U →
+      natDepth (x.subst [a]) ≤ max (natDepth x) (natDepth a) →
+      sizeOf (x.subst [a]) ≤ sizeOf x →
+      Rebuild A a (.App b x) (.App q (x.subst [a])) (V.subst [x.subst [a]])
 
 namespace Rebuild
 
@@ -1530,7 +1546,7 @@ theorem typed (r : Rebuild A a b q S) (h : HasType bare loops.raw a A) :
   | change _ _ t => exact t
   | fst _ ih => exact .direct (.fst ih)
   | snd _ ih => exact .direct (.snd ih)
-  | app _ x ih => exact .direct (.app ih x)
+  | app _ x ih | appSub _ x _ _ ih => exact .direct (.app ih x)
 
 theorem subst (r : Rebuild A a b q S) : b.subst [a] = q := by
   induction r with
@@ -1538,6 +1554,8 @@ theorem subst (r : Rebuild A a b q S) : b.subst [a] = q := by
   | change _ _ _ ih => exact ih
   | fst _ ih => exact congrArg Expr.Fst ih
   | snd _ ih => exact congrArg Expr.Snd ih
+  | @appSub b q _ _ x _ _ _ _ ih =>
+    exact congrArg (fun f => Expr.App f (x.subst [a])) ih
   | @app b q _ _ x _ _ ih =>
     change Expr.App (b.subst [a]) ((x.shift 1 0).subst [a]) = .App q x
     rw [ih]
@@ -1554,7 +1572,7 @@ theorem unshiftable (r : Rebuild A a b q S) : ∀ x : Expr, b ≠ x.shift 1 0 :=
     rename_i i
     change Expr.Var 0 = .Var (i+1) at e
     cases e
-  | fst _ ih | snd _ ih | app _ _ ih =>
+  | fst _ ih | snd _ ih | app _ _ ih | appSub _ _ _ _ ih =>
     intro x e
     cases x <;> try contradiction
     injection e
@@ -1647,6 +1665,13 @@ private theorem agree {k C} (r : Rebuild A a b q S) (at' : HasType bare loops.ra
     first
     | exact (projections (ih ‹_›) (r.typed at') eqb).1.right fit c
     | exact (projections (ih ‹_›) (r.typed at') eqb).2.right fit c
+  | @appSub _ _ _ _ x r xt _ _ ih =>
+    intro T h
+    obtain ⟨_,v,c⟩ := h.invert
+    cases v with
+    | freshApp => exact (r.unshiftable _ rfl).elim
+    | app t _ =>
+      exact (application (ih t) xt (Raw.inst_subst natLoop x a).symm).right fit c
   | @app _ _ _ _ x r xt ih =>
     intro T h
     obtain ⟨_,v,c⟩ := h.invert
@@ -1668,6 +1693,23 @@ theorem focus {C B probe} (r : Rebuild A a b q S)
   obtain ⟨_,_,w,_,z⟩ := r.agree at' fit get (.direct u)
   cases unique z l
   exact ⟨_,_,w,m⟩
+
+/-- Compare the application even if substitution duplicates a large
+argument. No size or depth hypothesis is needed for the comparison. -/
+theorem applyFocus {C B probe U V x} (r : Rebuild A a b q (.Pi U V))
+    (ft : HasType bare loops.raw (.Lam C (.App b x)) (.Pi A B))
+    (at' : HasType bare loops.raw a A) (xt : HasType bare loops.raw (x.subst [a]) U)
+    (t : FocusTest probe (B.subst [a])) : FocusTest probe (V.subst [x.subst [a]]) := by
+  obtain ⟨_,s⟩ := fundamental at' 1
+  obtain ⟨_,_,d,m⟩ := t
+  rw [Raw.inst_subst] at d
+  obtain ⟨_,u,⟨_,l⟩,_,⟨_,fit⟩,get⟩ := lamFiber ft natFits (s natFits) ⟨_,d⟩
+  cases u with
+  | freshApp => exact (r.unshiftable _ rfl).elim
+  | app v _ =>
+    obtain ⟨_,_,w,_,z⟩ := application (r.agree at' fit get v) xt (Raw.inst_subst natLoop x a).symm
+    cases unique z l
+    exact ⟨_,_,w,m⟩
 
 end Rebuild
 

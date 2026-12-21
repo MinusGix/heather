@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 866 explicitly named public theorems.
+use only Lean and Std. The audit lists all 888 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -104,19 +104,28 @@ immediate input must lose its required typing on release.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 866 public theorems are checked without admitted proofs or project axioms.
+All 888 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | None | 41 | 37 | 6 | 0 | 0 | 0 | 4 |
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 6 | 3 | 2 | 0 | 0 | 0 | 0 |
-| `propext`, `Quot.sound` | 755 | 235 | 13 | 134 | 89 | 211 | 19 |
+| `propext` | 9 | 3 | 2 | 0 | 0 | 3 | 0 |
+| `propext`, `Quot.sound` | 774 | 235 | 13 | 134 | 89 | 230 | 19 |
 | `propext`, `Classical.choice`, `Quot.sound` | 41 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 866 | 296 | 26 | 135 | 90 | 211 | 23 |
+| Total | 888 | 296 | 26 | 135 | 90 | 233 | 23 |
 
-The 866-theorem audit adds 17 public GpdRaw theorems on mixed beta
+The 888-theorem audit adds 22 public GpdRaw theorems on beta
+substitution, repeated uses and guarded descent to the loop slot.
+The three examples of `FitsSlot` use only `propext`. The other 19 use
+exactly `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted
+zero warnings. All 10,059 declarations in 43 modules passed the check
+for admitted proofs. The kernel-safe audit found zero project axioms.
+None of the 6,765 declarations in Gpd*, Raw* and Nominal depends on
+`Classical.choice`.
+
+The 866-theorem audit added 17 public GpdRaw theorems on mixed beta
 spines, slot substitution and frozen input failures. All 17 use exactly
 `propext` and `Quot.sound`. The clean Lean 4.19.0 build emitted zero
 warnings. All 10,001 declarations in 43 modules passed the check for
@@ -2685,6 +2694,56 @@ result type match that every smaller, depth-bounded typed replacement
 must fail. In particular the Nat motive at zero cannot match the
 required result type. These restrictions apply off the release trace too.
 
+**JJ — Substitution in application arguments.** `Rebuild.appSub` allows
+the argument `x` to mention the parameter. It requires a typing of
+`x.subst [a]` at the rebuilt domain, no size increase there, and Nat
+depth bounded by the maximum for `x` and `a`. The proof compares the
+two instantiated arguments using `Raw.inst_subst`. The function still
+contains the parameter, which excludes the binder application rule.
+
+`FitsSlot a` checks that lifting `a` across any number of binders takes
+no more space than the variable it replaces and introduces no Nat
+eliminator. It holds for `Var 0`, `Zero` and `Nat`. Substitution then
+preserves Nat depth and cannot increase size in **any** body.
+`Rebuild.both` combines two reconstructions under this condition,
+so the parameter may occur repeatedly on both sides of applications.
+`MinimalTest.fitsBeta` isolates the missing typing for arbitrary bodies.
+
+For larger arguments, `Rebuild.applyFocus` transfers the result test
+without either bound, given a reconstructed function and a typing of
+the substituted argument. When both children reconstruct, each saves
+at least one variable node (`Rebuild.tightBounds`). Removing the
+application and lambda saves two further nodes and the annotation
+`C`. Thus a second copy of `a` still gives strict descent when
+`sizeOf a ≤ sizeOf C + 3`. `MinimalTest.noBoth` forces the opposite
+strict inequality. Separately, for a body `fresh f`, if the argument
+also has the annotated type, `MinimalTest.freshBody` rules out a direct
+binder application typing as the source of the test. Reapplying `f`
+would be smaller for every argument. An ordinary application typing
+of the same syntax can still supply the test.
+
+**JJ — Frozen inputs through dependent frames.** `Demand f g U p q T P`
+starts at an input failure from `f` to `g` at type `U`. The current
+subterm `p` releases to `q` and its parent demands type `T`.
+For a replacement `w`, the predicate `P w` records the type matches
+needed above the hole. Applications and first projections just pass
+the rebuilt expression outward. Second projections, path eliminations
+and Nat eliminations each add their own result match. For example,
+under a second projection with fiber `B` and enclosing demand `R`,
+the replacement must match `B.subst [Fst w]` to `R` and the previous
+predicate must hold on `Snd w`.
+
+`Demand.original` proves that the original term passes every guard.
+`Demand.least` rules out every strictly smaller, depth-bounded typed
+replacement passing them all. This excludes zero at a Nat hole and
+any matching descendant along mixed J branches whenever the guards
+hold. `Demand.slot` reaches the slot through arbitrarily many dependent
+frames without deciding typability of intermediate releases.
+`InputFailure.slot` gives an actual input failure at the slot if the
+accumulated predicate holds for every replacement. In general, a branch
+typed at the slot demand must fail that predicate.
+`Obstruction.slot` keeps the outermost frame in the calculation.
+
 **Open obligation.** The exact sufficient lemma for
 `exclude_of_no_critical` in `K1.GpdRaw` is
 
@@ -2694,13 +2753,18 @@ required result type. These restrictions apply off the release trace too.
 ```
 
 `exclude_of_no_input_failure` separates this into ordinary steps and
-frozen frames with `FrozenFailure`. For ordinary beta, the remaining cases
-include spines without usable intermediate matches and bodies using
-the parameter in application arguments. A general argument needs to
-handle duplication and typing after substitution, including converted
-lambda domains. Even at slot zero, the direct body type may come from
-a different context. For frozen inputs, one still has to contradict
-the slot mismatch or find a replacement passing the dependent guard.
+frozen frames with `FrozenFailure`. The new `exclude_of_slot_repair`
+suffices if ordinary steps are excluded and each resulting frozen
+slot has a smaller replacement of no greater Nat depth at the demanded
+type satisfying all the accumulated matches. The replacement may be
+off the trace. Finding it, or independently contradicting the slot
+mismatch, remains open.
+
+Ordinary beta still needs typing after substitution for general bodies,
+including converted lambda domains and missing intermediate matches.
+Large duplicated arguments may exceed the space freed by the redex.
+A proof must also handle steps inside forcing frames and the remaining
+binder applications with different annotations.
 
 For a remaining branch under `Fst` or `Snd`, a decoded binder need
 not have a syntactic Sigma match. Continue descending the observation
