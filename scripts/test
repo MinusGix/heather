@@ -41,11 +41,19 @@ export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
 if (( $# == 0 )); then
   python3 scripts/test-master-status.py
   cargo build --release -p heather-k1-cli --bin heather
-  "$CARGO_TARGET_DIR/release/heather" check --deny-axioms \
-    --cache "$CARGO_TARGET_DIR/k1-cache" --root lib lib/std/std.hthr
-  "$CARGO_TARGET_DIR/release/heather" check --deny-axioms \
-    --cache "$CARGO_TARGET_DIR/k1-cache" --root lib/c0 lib/c0/entry.hthr
-  set -- --workspace
+  check=("$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
+  # Keep the core facade small and check each promoted import graph separately.
+  for entry in \
+    std relation/entry algebra/entry itree/entry data/entry_tier2 \
+    parser/entry text/entry text/entry_utf8 bitvec/entry crypto/entry \
+    num/float/entry analysis/entry locale/entry algo/entry tactic/entry_ext \
+    machine/entry os/linux/entry_base arch/x86_64/entry os/linux/entry
+  do
+    "${check[@]}" --root lib "lib/std/$entry.hthr"
+  done
+  # C0 still uses unqualified imports relative to its own directory.
+  "${check[@]}" --root lib/c0 lib/c0/entry.hthr
+  set -- --workspace --no-fail-fast
 fi
 
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.

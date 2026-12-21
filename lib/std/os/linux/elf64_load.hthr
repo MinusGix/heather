@@ -121,8 +121,12 @@ struct FetchedFrom<M>(access: FetchAccess<M>, memory: M, span: InstructionBytes)
 theorem static_elf64_fetch_one(file: List<BitVec(8)>, address: BitVec(64), byte: BitVec(8),
     present: static_elf64_read(file, address) == Some(byte)):
     FetchedFrom<List<BitVec(8)>>(static_elf64_access(), file, MkInstructionBytes(address, [byte])) {
-    let observed = static_elf64_observation(file, address, byte, present);
-    MkFetchedFrom(MkAnd(observed.left, MkAnd(observed.right, Triv)))
+    // Unfold ReadableBytes with abstract access to avoid reducing symbolic ELF reads.
+    let build: (access: FetchAccess<List<BitVec(8)>>) ->
+        And::<access.executable(file, address) == True, access.read_byte(file, address) == Some(byte)> ->
+        FetchedFrom<List<BitVec(8)>>(access, file, MkInstructionBytes(address, [byte])) =
+        |access, observed| MkFetchedFrom(MkAnd(observed.left, MkAnd(observed.right, Triv)));
+    build(static_elf64_access(), static_elf64_observation(file, address, byte, present))
 }
 theorem static_elf64_fetch_more(file: List<BitVec(8)>, address, next: BitVec(64),
     byte, next_byte: BitVec(8), rest: List<BitVec(8)>,
@@ -131,10 +135,16 @@ theorem static_elf64_fetch_more(file: List<BitVec(8)>, address, next: BitVec(64)
     next_correct: next_rip(address, 1) == next,
     tail: FetchedFrom<List<BitVec(8)>>(static_elf64_access(), file, MkInstructionBytes(next, Cons(next_byte, rest)))):
     FetchedFrom<List<BitVec(8)>>(static_elf64_access(), file, MkInstructionBytes(address, Cons(byte, Cons(next_byte, rest)))) {
-    let observed = static_elf64_observation(file, address, byte, present);
-    let more = J(|a: BitVec(64), e: next == a| ReadableBytes(static_elf64_access(), file, Cons(next_byte, rest), a),
-        tail.reads, flip(next_correct));
-    MkFetchedFrom(MkAnd(observed.left, MkAnd(observed.right, MkAnd(no_wrap, more))))
+    let build: (access: FetchAccess<List<BitVec(8)>>) ->
+        And::<access.executable(file, address) == True, access.read_byte(file, address) == Some(byte)> ->
+        FetchedFrom<List<BitVec(8)>>(access, file, MkInstructionBytes(next, Cons(next_byte, rest))) ->
+        FetchedFrom<List<BitVec(8)>>(access, file, MkInstructionBytes(address, Cons(byte, Cons(next_byte, rest)))) =
+        |access, observed, suffix| {
+            let more = J(|a: BitVec(64), e: next == a| ReadableBytes(access, file, Cons(next_byte, rest), a),
+                suffix.reads, flip(next_correct));
+            MkFetchedFrom(MkAnd(observed.left, MkAnd(observed.right, MkAnd(no_wrap, more))))
+        };
+    build(static_elf64_access(), static_elf64_observation(file, address, byte, present), tail)
 }
 
 // Instantiate with the architecture's state constructor when linking an ISA.
