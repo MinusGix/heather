@@ -1,0 +1,109 @@
+// `sum`: add up an array of 64-bit numbers. The code is bytes that the full model decodes. This
+// file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Decoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+namespace Sum {
+    // RDI is the array, RSI how many numbers it has. RCX counts.
+    fn code → Code {
+        [
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
+            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+            // 4: the loop.
+            asm([0x48, 0x39, 0xF1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rsi)),
+            asm([0x74, 0x09], Asm::jcc(Cond::equal, bv(9, 64))),
+            asm([0x48, 0x03, 0x04, 0xCF], Asm::aluLoad(AluOp::add, Size::b64, Gpr::rax, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x8))),
+            asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)),
+            asm([0xEB, 0xF2], Asm::jmp(Asm::back(14))),
+            // 18: the end.
+            asm([0xC3], Asm::ret)
+        ]
+    }
+
+    theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), |_, _| Refl(), |_, _| Refl()) }
+
+    // The first `n` numbers of the array at `p`, added up.
+    fn total(m: Bytewise, p: Linear, n: Nat) → Bits(64) {
+        match n {
+            Zero => bv(0, 64),
+            Succ(i) => total(m, p, i) + Bytewise::word(m, 64, 8, p + bv(8 * i, 64))
+        }
+    }
+
+    fn count(v: View) → Nat { Bits::toNat(v.gpr.rsi) }
+
+    // What `sum` may assume.
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        reads: Rights::Reads(own, MkRange(v.gpr.rdi, 8 * count(v)))
+    }
+
+    // What it owes.
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        result: w.gpr.rax == total(v.mem, v.gpr.rdi, count(v)),
+        memory: w.mem == v.mem
+    }
+
+    // At the head of the loop, with `x` counted and `s` added up.
+    fn head(v: View, base: Linear, x, s: Bits(64), f: Flags) → View { v with { gpr = v.gpr with { rax = s, rcx = x }, flags = f, rip = base + bv(4, 64) } }
+
+    theorem head_at(v: View, base: Linear, { x, y, s, t: Bits(64) }, { f: Flags }, e: x == y, h: s == t): head(v, base, x, s, f) == head(v, base, y, t, f) { chain(map_eq(|x: Bits(64)| head(v, base, x, s, f), _, _, e), map_eq(|s: Bits(64)| head(v, base, y, s, f), _, _, h)) }
+
+    // `k` numbers are left, and the ones before are added up.
+    record Added(v: View, base: Linear, k: Nat, w: View) {
+        i: Nat,
+        flags: Flags,
+        left: i + k == count(v),
+        at: w == head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), flags)
+    }
+
+    // The address of number `i`, as the instruction computes it.
+    theorem place(p: Linear, i: Nat): p + Act::scaled(bv(i, 64), Scale::x8) == p + bv(8 * i, 64) { map_eq(|x: Bits(64)| p + x, _, _, chain(Bits::times8(bv(i, 64)), flip(BitVec::ofNat_mul(64, 8, i)))) }
+
+    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: Nat, f: Flags, left: i + k == count(v)): Eventually(own, Eventually::Around(Added(v, base), Done(v), k), head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f)) {
+        let n = count(v);
+        let here = v.gpr.rdi + Act::scaled(bv(i, 64), Scale::x8);
+        have within: Le(i, n) = turns_done(i, k, n, left);
+        Program::run(own := own, base := base, lines := code, p, [4], Eventually::Around(Added(v, base), Done(v), k), 4, head(v, base, bv(i, 64), total(v.mem, v.gpr.rdi, i), f), Refl(), |us| (|end| {
+            have all: i == n = Bits::counted(i, v.gpr.rsi, within, Compare::equal(bv(i, 64), v.gpr.rsi, end));
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), result = map_eq(|i: Nat| total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
+        }, |more| {
+            have inside: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rsi, more, chain(map_eq(|j: Nat| bv(j, 64), _, _, e), BitVec::ofNat_toNat(v.gpr.rsi))));
+            have reads: Rights::Reads(own, MkRange(here, 8)) = eq_subst_r(|a: Linear| Rights::Reads(own, MkRange(a, 8)), flip(place(v.gpr.rdi, i)), |a, at| g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
+            (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(|a: Linear| total(v.mem, v.gpr.rdi, i) + Bytewise::word(v.mem, 64, 8, a), _, _, place(v.gpr.rdi, i))))))
+        }))
+    }
+
+    // From its first byte, `sum` returns, and with what it owes.
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
+        let Inv = Added(v, base);
+        let first = Program::run(own := own, base := base, lines := code, p, [4], Inv(count(v)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Added(i = 0, flags = _, left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rcx), Bits::cleared(v.gpr.rax))));
+        Eventually::then(own := own, P := Inv(count(v)), Q := Done(v), v := v, first, |w, h| Eventually::loop(own := own, Inv, Q := Done(v), |k, w, h| Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), flip(h.at), turn(own := own, base := base, p, v, g, k, h.i, h.flags, h.left)), count(v), w, h))
+    }
+}

@@ -42,3 +42,7 @@ theorem below_same(j, i: Nat, h: j < Succ(i)): j <= i { by omega }
 theorem last_or_before(j, i: Nat, h: j < Succ(i), g: j == i → Empty): j < i { lt_of_not_le(j, i, |le| g(le_antisym(j, i, below_same(j, i, h), le))) }
 
 theorem next_at_most(i, n: Nat, h: i < n): i + 1 <= n { by omega }
+
+theorem eight_parts'(i, n, x, y: Nat, hx: x == i + (i + (i + (i + (i + (i + (i + (i + 0))))))), hy: y == n + (n + (n + (n + (n + (n + (n + (n + 0))))))), h: i < n): x + 8 <= y { by omega }
+
+theorem eight_parts(i, n: Nat, h: i < n): mul(8, i) + 8 <= mul(8, n) { eight_parts'(i, n, mul(8, i), mul(8, n), Refl(), Refl(), h) }

@@ -43,5 +43,8 @@ namespace Bits {
 
     theorem low32(x: Bits(32)): zext(32, zext(64, x)) == x { by bv_decide }
 
+    // Moving a word up by three places multiplies it by 8.
+    theorem times8(x: Bits(64)): (x << 3) == bv(8, 64) * x { by bv_decide }
+
     theorem only_lane(x: Bits(8)): lane(x, 8, 0) == x { by bv_decide }
 }
