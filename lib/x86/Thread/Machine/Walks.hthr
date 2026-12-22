@@ -1,0 +1,109 @@
+// The lookups that a processor keeps go on agreeing with the thread's page tables, and what a walk reads
+// and writes there. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import std::tactic::bv_decide;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Mmu;
+import x86::Machine::PageEntry;
+import x86::Machine::Tlb;
+import x86::Machine::Walk;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Thread::Machine::Entries;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Machine::Shared;
+import x86::Thread::Machine::Words;
+import x86::Thread::Shows;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+// Every cached lookup of the present address space agrees with the tables.
+fn Cached(cpu: CpuModel, r: Paging, t: Tables, tlb: Tlb) → Sort { (w: Walk) → Member<_>(w, tlb) → Walk::current(w, r) == true → Leads(cpu, r, t, w) }
+
+// A walk reads an entry of the tables, or marks one.
+inductive WalkEvent(t: Tables, e: MemEvent) {
+    reads(faults: Bool, a: PAddr, x, entry: PageEntry, here: t(a) == Some(entry), event: e == MemEvent::walkRead(faults, Bytes::run(a, bytesOf(x)))),
+    marks(a: PAddr, old, new, entry: PageEntry, here: t(a) == Some(entry), event: e == MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::Agree(new, old))
+}
+
+// What the walker finds in memory is what the tables say.
+fn Told(t: Tables, e: MemEvent) → Sort {
+    match e {
+        walkRead(_, bytes) => (a: PAddr, x, e: PageEntry) → bytes == Bytes::run(a, bytesOf(x)) → t(a) == Some(e) → PageEntry::Agree(x, e),
+        walkUpdate(changes) => (a: PAddr, old, new, e: PageEntry) → changes == Loc::change(List::range'(a, 8), old, new) → t(a) == Some(e) → PageEntry::Agree(new, old) → PageEntry::Agree(old, e),
+        _ => Unit
+    }
+}
+
+// A step of the walker: its event, and the lookups it leaves.
+record Walked(cpu: CpuModel, r: Paging, t: Tables, e: MemEvent, tlb: Tlb) {
+    event: WalkEvent(t, e),
+    after: Told(t, e) → Cached(cpu, r, t, tlb)
+}
+
+namespace PageEntry {
+    theorem accessed_agrees(e: PageEntry): Agree(setAccessed(e), e) { Agree(flagged = by bv_decide) }
+
+    theorem dirty_agrees(e: PageEntry): Agree(setDirty(e), e) { Agree(flagged = by bv_decide) }
+}
+
+namespace Cached {
+    theorem root_too({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), w: Walk, held: Member<_>(w, Cons(Walk::root(r), tlb)), current: Walk::current(w, r) == true): Leads(cpu, r, t, w) {
+        match Member::cases(held) {
+            Inl(root) => eq_subst_l(Leads(cpu, r, t), root, Leads::root()),
+            Inr(held) => h(w, held, current)
+        }
+    }
+
+    // A lookup that the processor may use for an address.
+    record Usable(cpu: CpuModel, r: Paging, t: Tables, w: Walk, la: Linear) {
+        leads: Leads(cpu, r, t, w),
+        covers: Walk::covers(w, r, la) == true
+    }
+
+    theorem usable({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), on: r.cr0.pg == true, w: Walk, la: Linear, held: Member<_>(w, Tlb::lookup(tlb, r, la))): Usable(cpu, r, t, w, la) {
+        have listed: Member<_>(w, List::filter(|x| Walk::covers(x, r, la), Cons(Walk::root(r), tlb))) = eq_subst_r(|b: Bool| Member<_>(w, if b { List::filter(|x| Walk::covers(x, r, la), Cons(Walk::root(r), tlb)) } else { Nil }), on, held);
+        let kept = Member::of_filter(|x: Walk| Walk::covers(x, r, la), Cons(Walk::root(r), tlb), listed);
+        Usable(leads = root_too(h, w, kept.fst, and_left(kept.snd)), covers = kept.snd)
+    }
+
+    theorem more({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), new: Walk, leads: Leads(cpu, r, t, new)): Cached(cpu, r, t, Cons(new, tlb)) {
+        |w, held, current| match Member::cases(held) {
+            Inl(here) => eq_subst_l(Leads(cpu, r, t), here, leads),
+            Inr(held) => h(w, held, current)
+        }
+    }
+
+    theorem fewer({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb, tlb': Tlb }, h: Cached(cpu, r, t, tlb), sub: (w: Walk) → Member<_>(w, tlb') → Member<_>(w, tlb)): Cached(cpu, r, t, tlb') { |w, held, current| h(w, sub(w, held), current) }
+
+    // A failed lookup is noted.
+    theorem noted({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { tlb: Tlb }, h: Cached(cpu, r, t, tlb), la: Linear, acc: Access): Cached(cpu, r, t, Tlb::noteFault(tlb, r, la, acc)) {
+        let x = Walk::part(r, la, acc);
+        |w', held, current| {
+            let w = Member::of_map(|w: Walk| if Walk::faultedBy(w, r, la, acc) { w with { failures = Cons(x, List::erase(w.failures, x)) } } else { w }, tlb, held);
+            have by_test: (b: Bool) → w' == (if b { w.from with { failures = Cons(x, List::erase(w.from.failures, x)) } } else { w.from }) → Leads(cpu, r, t, w') = |b, is| match b generalizing (is) {
+                true => {
+                    have still: Walk::current(w.from, r) == true = eq_subst_r(|w: Walk| Walk::current(w, r) == true, is, current);
+                    eq_subst_l(Leads(cpu, r, t), is, Leads::noted(w.from, w.from.dropped, w.from.stale, Cons(x, List::erase(w.from.failures, x)), h(w.from, w.held, still)))
+                },
+                false => eq_subst_l(Leads(cpu, r, t), is, h(w.from, w.held, eq_subst_r(|w: Walk| Walk::current(w, r) == true, is, current)))
+            };
+            by_test(Walk::faultedBy(w.from, r, la, acc), w.is)
+        }
+    }
+}
