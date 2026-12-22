@@ -156,7 +156,7 @@ namespace Follows {
     theorem effect({ cx: Running }, { b: Bool }, c: FlagChange, e: FlagEffect): Follows(cx, b, b, FlagEffect::write(c, e), |u| Act::effect(u.flags, c, e)) {
         match e {
             set => change_flags(c),
-            keep => pure(())
+            keep => keep_flags(cx := cx, b := b)
         }
     }
 }

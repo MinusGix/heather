@@ -249,12 +249,14 @@ namespace Act {
         }
     }
 
-    fn effect(own: Flags, c: FlagChange, e: FlagEffect) → Act(Unit) {
+    fn effected(own: Flags, c: FlagChange, e: FlagEffect) → Flags → Flags {
         match e {
-            set => setFlags(changed(own, c)),
-            keep => pure(())
+            set => changed(own, c),
+            keep => |f| f
         }
     }
+
+    fn effect(own: Flags, c: FlagChange, e: FlagEffect) → Act(Unit) { setFlags(effected(own, c, e)) }
 
     // ## Instructions
     fn move(i: Move) → Act(Unit) {
