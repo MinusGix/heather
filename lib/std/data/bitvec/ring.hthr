@@ -116,38 +116,38 @@ namespace BitVec {
 
 // The canonical cast by repeated addition agrees with binary encoding.
 namespace BitVec {
-    theorem nat_cast_eq(n, k: Nat): Ring_nat_cast(word_ops(n), k) == ofNat(k, n := n) {
+    theorem nat_cast_eq(n, k: Nat): Ring::nat_cast(word_ops(n), k) == ofNat(k, n := n) {
         match k {
             Zero => Refl(),
             Succ(j) with (ih) => {
-                let x = Ring_nat_cast(word_ops(n), j);
+                let x = Ring::nat_cast(word_ops(n), j);
                 let y = ofNat(j, n := n);
                 trans(add(x, one()), add(y, one()), ofNat(Succ(j)), map_eq(|a: BitVec(n)| add(a, one()), x, y, ih), trans(add(y, one()), ofNat(j + 1), ofNat(Succ(j)), sym(ofNat(j + 1, n := n), add(y, one()), ofNat_add(n, j, 1)), map_eq(|i: Nat| ofNat(i, n := n), j + 1, Succ(j), nflip(word_succ_eq(j)))))
             },
         }
     }
 
-    theorem int_cast_ofInt(n: Nat, z: Int): Ring_int_cast(word_ops(n), z) == ofInt(z, n := n) {
+    theorem int_cast_ofInt(n: Nat, z: Int): Ring::int_cast(word_ops(n), z) == ofInt(z, n := n) {
         match z {
             OfNat(k) => nat_cast_eq(n, k),
-            NegSucc(k) => map_eq(|w: BitVec(n)| neg(w), Ring_nat_cast(word_ops(n), Succ(k)), ofNat(Succ(k)), nat_cast_eq(n, Succ(k))),
+            NegSucc(k) => map_eq(|w: BitVec(n)| neg(w), Ring::nat_cast(word_ops(n), Succ(k)), ofNat(Succ(k)), nat_cast_eq(n, Succ(k))),
         }
     }
 
     theorem ofInt_add(n: Nat, a, b: Int): ofInt(iadd(a, b), n := n) == add(ofInt(a), ofInt(b)) {
         let r = word_ops(n);
-        let f = Ring_int_cast(r);
+        let f = Ring::int_cast(r);
         let z = iadd(a, b);
         let w = add(ofInt(a, n := n), ofInt(b));
-        trans(ofInt(z), f(z), w, sym(f(z), ofInt(z), int_cast_ofInt(n, z)), trans(f(z), add(f(a), f(b)), w, Ring_int_cast_add(r, RelId<BitVec(n)>, word_ring(n := n).ring, a, b), semiring_cong(word_add(n), f(a), ofInt(a), f(b), ofInt(b), int_cast_ofInt(n, a), int_cast_ofInt(n, b))))
+        trans(ofInt(z), f(z), w, sym(f(z), ofInt(z), int_cast_ofInt(n, z)), trans(f(z), add(f(a), f(b)), w, Ring::int_cast_add(r, RelId<BitVec(n)>, word_ring(n := n).ring, a, b), semiring_cong(word_add(n), f(a), ofInt(a), f(b), ofInt(b), int_cast_ofInt(n, a), int_cast_ofInt(n, b))))
     }
 
     theorem ofInt_mul(n: Nat, a, b: Int): ofInt(imul(a, b), n := n) == mul(ofInt(a), ofInt(b)) {
         let r = word_ops(n);
-        let f = Ring_int_cast(r);
+        let f = Ring::int_cast(r);
         let z = imul(a, b);
         let w = mul(ofInt(a, n := n), ofInt(b));
-        trans(ofInt(z), f(z), w, sym(f(z), ofInt(z), int_cast_ofInt(n, z)), trans(f(z), mul(f(a), f(b)), w, Ring_int_cast_mul(r, RelId<BitVec(n)>, word_ring(n := n).ring, a, b), semiring_cong(word_mul(n), f(a), ofInt(a), f(b), ofInt(b), int_cast_ofInt(n, a), int_cast_ofInt(n, b))))
+        trans(ofInt(z), f(z), w, sym(f(z), ofInt(z), int_cast_ofInt(n, z)), trans(f(z), mul(f(a), f(b)), w, Ring::int_cast_mul(r, RelId<BitVec(n)>, word_ring(n := n).ring, a, b), semiring_cong(word_mul(n), f(a), ofInt(a), f(b), ofInt(b), int_cast_ofInt(n, a), int_cast_ofInt(n, b))))
     }
 
     theorem ofInt_neg(n: Nat, a: Int): ofInt(int_neg(a), n := n) == neg(ofInt(a)) {
@@ -164,7 +164,7 @@ namespace BitVec {
     }
 
     inst fn word_ring_laws(implicit n: Nat) → RingLaws<BitVec(n)>(word_ops(n), RelId<BitVec(n)>) {
-        let l = CommRing_with_ints(word_ops(n), RelId<BitVec(n)>, word_ring(n := n));
+        let l = CommRing::with_ints(word_ops(n), RelId<BitVec(n)>, word_ring(n := n));
         MkRingLaws(l.distrib, l.eqv, l.sum, l.product, l.invRight, l.zeroLeft, l.zeroRight, Refl(), Refl(), ofInt_add(n), ofInt_mul(n))
     }
 }

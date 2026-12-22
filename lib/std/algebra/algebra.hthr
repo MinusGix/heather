@@ -86,7 +86,7 @@ inst fn monoid_as_semigroup<A>(implicit op: A → A → A, inst d: Monoid<A>(op)
     MkSemigroup(MkSemigroupRel(MkEquiv(m.refl, m.sym, m.trans), m.cong, m.assoc))
 }
 
-fn mconcat<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>) → A { MonoidRel_fold(RelId<A>, op, m.laws, xs) }
+fn mconcat<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>) → A { MonoidRel::fold(RelId<A>, op, m.laws, xs) }
 
 fn monoid_list_alg<A>(op: A → A → A, m: Monoid<A>(op)) → ListAlg<A, A> { MkListAlg(m.laws.unit, op) }
 
@@ -99,9 +99,9 @@ theorem list_fold_monoid<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>): l
 
 theorem mconcat_single<A>(op: A → A → A, m: Monoid<A>(op), x: A): mconcat(op, m, Cons(x, Nil)) == x = m.laws.unit_r(x);
 
-theorem op_inv_unique<A>(op: A → A → A, g: Group<A>(op), x, y: A, h: op(x, y) == g.laws.monoid.unit): y == g.laws.inv(x) = GroupRel_inv_unique(RelId<A>, op, g.laws, x, y, h);
+theorem op_inv_unique<A>(op: A → A → A, g: Group<A>(op), x, y: A, h: op(x, y) == g.laws.monoid.unit): y == g.laws.inv(x) = GroupRel::inv_unique(RelId<A>, op, g.laws, x, y, h);
 
-theorem op_unit_of_comm<A>(op: A → A → A, c: CommMonoid<A>(op), x: A): op(x, c.laws.monoid.unit) == x = CommMonoidRel_unit_r_of_comm(RelId<A>, op, c.laws, x);
+theorem op_unit_of_comm<A>(op: A → A → A, c: CommMonoid<A>(op), x: A): op(x, c.laws.monoid.unit) == x = CommMonoidRel::unit_r_of_comm(RelId<A>, op, c.laws, x);
 
 fn sum_all<A>(op: A → A → A, inst m: Monoid<A>(op), xs: List<A>) → A { mconcat(op, m, xs) }
 

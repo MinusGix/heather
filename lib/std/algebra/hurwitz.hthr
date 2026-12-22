@@ -397,22 +397,22 @@ fn hurwitzLaws<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel)) 
 }
 
 // For e = 1 - fg, the error of g + ge is e - (fg)e = e².
-theorem newton_algebra<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(Ring_sub(r, r.one, r.mul(x, r.add(y, r.mul(y, Ring_sub(r, r.one, r.mul(x, y)))))), r.mul(Ring_sub(r, r.one, r.mul(x, y)), Ring_sub(r, r.one, r.mul(x, y)))) {
+theorem newton_algebra<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(Ring::sub(r, r.one, r.mul(x, r.add(y, r.mul(y, Ring::sub(r, r.one, r.mul(x, y)))))), r.mul(Ring::sub(r, r.one, r.mul(x, y)), Ring::sub(r, r.one, r.mul(x, y)))) {
     let s = g.semiring;
     let e = s.eqv;
     let m = s.sum;
     let a = r.mul(x, y);
-    let b = Ring_sub(r, r.one, a);
+    let b = Ring::sub(r, r.one, a);
     let c = r.mul(a, b);
     let d = r.mul(x, r.mul(y, b));
     let t = r.mul(x, r.add(y, r.mul(y, b)));
-    let v = Ring_sub(r, b, c);
+    let v = Ring::sub(r, b, c);
     let h = e.join(t, r.add(a, d), r.add(a, c), s.dist.distrib_l(x, y, r.mul(y, b)), m.respect(a, a, d, c, e.selfRel(a), e.swap(c, d, s.productAssoc(x, y, b))));
     let u = r.add(r.inv(a), r.inv(c));
-    let q = e.join(r.inv(t), r.inv(r.add(a, c)), u, Ring_inv_respects(r, rel, g, t, r.add(a, c), h), Ring_inv_add(r, rel, g, a, c));
-    let lhs = e.join(Ring_sub(r, r.one, t), r.add(r.one, u), v, m.respect(r.one, r.one, r.inv(t), u, e.selfRel(r.one), q), e.swap(v, r.add(r.one, u), m.assoc(r.one, r.inv(a), r.inv(c))));
-    let rhs = e.join(r.mul(b, b), r.add(r.mul(r.one, b), r.mul(r.inv(a), b)), v, s.dist.distrib_r(r.one, r.inv(a), b), m.respect(r.mul(r.one, b), b, r.mul(r.inv(a), b), r.inv(c), s.one_mul(b), Ring_neg_mul(r, rel, g, a, b)));
-    e.join(Ring_sub(r, r.one, t), v, r.mul(b, b), lhs, e.swap(r.mul(b, b), v, rhs))
+    let q = e.join(r.inv(t), r.inv(r.add(a, c)), u, Ring::inv_respects(r, rel, g, t, r.add(a, c), h), Ring::inv_add(r, rel, g, a, c));
+    let lhs = e.join(Ring::sub(r, r.one, t), r.add(r.one, u), v, m.respect(r.one, r.one, r.inv(t), u, e.selfRel(r.one), q), e.swap(v, r.add(r.one, u), m.assoc(r.one, r.inv(a), r.inv(c))));
+    let rhs = e.join(r.mul(b, b), r.add(r.mul(r.one, b), r.mul(r.inv(a), b)), v, s.dist.distrib_r(r.one, r.inv(a), b), m.respect(r.mul(r.one, b), b, r.mul(r.inv(a), b), r.inv(c), s.one_mul(b), Ring::neg_mul(r, rel, g, a, b)));
+    e.join(Ring::sub(r, r.one, t), v, r.mul(b, b), lhs, e.swap(r.mul(b, b), v, rhs))
 }
 
 theorem hurwitz_newton_inv_error<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), f, g: Hurwitz<A>): HurwitzSame(rel, hurwitz_inv_error(r, f, hurwitz_newton_inv(r, f, g)), hurwitz_mul(r, hurwitz_inv_error(r, f, g), hurwitz_inv_error(r, f, g))) { newton_algebra(hurwitzOps(r), HurwitzSame(rel), hurwitzRing(r, rel, l).ring, f, g) }
@@ -497,12 +497,12 @@ theorem hurwitz_sin_sq_add_cos_sq<A>(r: RingOps<A>, rel: A → A → Sort, l: Ri
         let t = r.add(r.add(d, f), r.add(v, w));
         let q = r.add(r.add(d, w), r.add(f, v));
         let h = r.add(r.add(d, f), r.add(w, v));
-        let neg = Ring_neg_mul(hurwitzOps(r), HurwitzSame(rel), g, s, c, n);
-        let neg2 = Ring_mul_neg(hurwitzOps(r), HurwitzSame(rel), g, c, s, n);
+        let neg = Ring::neg_mul(hurwitzOps(r), HurwitzSame(rel), g, s, c, n);
+        let neg2 = Ring::mul_neg(hurwitzOps(r), HurwitzSame(rel), g, c, s, n);
         let cancel = |i, j: A, h: rel(j, r.inv(i))| e.join(r.add(i, j), r.add(i, r.inv(i)), z, l.sum.respect(i, i, j, r.inv(i), e.selfRel(i), h), l.invRight(i));
         let flat = e.join(q, r.add(z, z), z, l.sum.respect(r.add(d, w), z, r.add(f, v), z, cancel(d, w, neg2), cancel(f, v, neg)), l.sum.leftUnit(z));
         let swap = l.sum.respect(r.add(d, f), r.add(d, f), r.add(v, w), r.add(w, v), e.selfRel(r.add(d, f)), l.sum.comm(v, w));
-        e.join(r.add(a.coeff(Succ(n)), b.coeff(Succ(n))), t, z, l.sum.respect(a.coeff(Succ(n)), r.add(d, f), b.coeff(Succ(n)), r.add(v, w), hurwitz_leibniz_at(r, rel, l, s, s, n), hurwitz_leibniz_at(r, rel, l, c, c, n)), e.join(t, h, z, swap, e.join(h, q, z, CommMonoidRel_interchange(rel, r.add, m, d, f, w, v), flat)))
+        e.join(r.add(a.coeff(Succ(n)), b.coeff(Succ(n))), t, z, l.sum.respect(a.coeff(Succ(n)), r.add(d, f), b.coeff(Succ(n)), r.add(v, w), hurwitz_leibniz_at(r, rel, l, s, s, n), hurwitz_leibniz_at(r, rel, l, c, c, n)), e.join(t, h, z, swap, e.join(h, q, z, CommMonoidRel::interchange(rel, r.add, m, d, f, w, v), flat)))
     };
     hurwitz_ext(rel, hurwitz_add(r, a, b), hurwitz_one(r), head, step)
 }

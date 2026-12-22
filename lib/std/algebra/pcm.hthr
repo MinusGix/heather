@@ -105,7 +105,7 @@ theorem Sep_own_split<A>(same: A → A → Sort, op: A → A → A, valid: A →
 theorem Sep_own_join_parts<A>(same: A → A → Sort, op: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, l, m, r: A, joined: same(op(l, m), r), hl: Sep_Own(same, op, x, l), hm: Sep_Own(same, op, y, m)): Sep_Own(same, op, op(x, y), r) {
     let f = hl.witness;
     let g = hm.witness;
-    let regroup = d.cm.monoid.trans(op(op(x, y), op(f, g)), op(op(x, f), op(y, g)), r, CommMonoidRel_interchange(same, op, d.cm, x, y, f, g), d.cm.monoid.trans(op(op(x, f), op(y, g)), op(l, m), r, Pcm_op_cong(same, op, valid, d, op(x, f), l, op(y, g), m, hl.proof, hm.proof), joined));
+    let regroup = d.cm.monoid.trans(op(op(x, y), op(f, g)), op(op(x, f), op(y, g)), r, CommMonoidRel::interchange(same, op, d.cm, x, y, f, g), d.cm.monoid.trans(op(op(x, f), op(y, g)), op(l, m), r, Pcm_op_cong(same, op, valid, d, op(x, f), l, op(y, g), m, hl.proof, hm.proof), joined));
     MkExists(op(f, g), regroup)
 }
 

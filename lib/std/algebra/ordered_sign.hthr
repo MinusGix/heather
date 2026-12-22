@@ -28,25 +28,25 @@ theorem OrderedSemiring::nonneg_mul<A>(ops: RingOps<A>, rel, lt, le: A → A →
 
 theorem OrderedSemiring::positive_one<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedSemiring<A>(ops, rel, lt, le)): PositiveBy(lt, le, ops.zero, ops.one) { ctx.zero_lt_one }
 
-theorem OrderedRing::positive_mul_neg<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), x, y: A, hx: NegativeBy(lt, le, ops.zero, x), hy: NegativeBy(lt, le, ops.zero, y)): PositiveBy(lt, le, ops.zero, ops.mul(x, y)) { StrictOrder::lt_respects_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.mul(ops.inv(x), ops.inv(y)), ops.mul(x, y), Ring_neg_mul_neg(ops, rel, MkRing(ctx.sem.sr.semiring, ctx.inv_r), x, y), OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.sem, ops.inv(x), ops.inv(y), OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), x, hx), OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), y, hy))) }
+theorem OrderedRing::positive_mul_neg<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), x, y: A, hx: NegativeBy(lt, le, ops.zero, x), hy: NegativeBy(lt, le, ops.zero, y)): PositiveBy(lt, le, ops.zero, ops.mul(x, y)) { StrictOrder::lt_respects_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.mul(ops.inv(x), ops.inv(y)), ops.mul(x, y), Ring::neg_mul_neg(ops, rel, MkRing(ctx.sem.sr.semiring, ctx.inv_r), x, y), OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.sem, ops.inv(x), ops.inv(y), OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), x, hx), OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), y, hy))) }
 
 theorem OrderedRing::negative_mul_l<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), x, y: A, hx: NegativeBy(lt, le, ops.zero, x), hy: PositiveBy(lt, le, ops.zero, y)): NegativeBy(lt, le, ops.zero, ops.mul(x, y)) {
-    let p: (lt(ops.zero, ops.inv(ops.mul(x, y)))) = StrictOrder::lt_respects_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.mul(ops.inv(x), y), ops.inv(ops.mul(x, y)), Ring_neg_mul(ops, rel, MkRing(ctx.sem.sr.semiring, ctx.inv_r), x, y), OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.sem, ops.inv(x), y, OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), x, hx), hy));
+    let p: (lt(ops.zero, ops.inv(ops.mul(x, y)))) = StrictOrder::lt_respects_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.mul(ops.inv(x), y), ops.inv(ops.mul(x, y)), Ring::neg_mul(ops, rel, MkRing(ctx.sem.sr.semiring, ctx.inv_r), x, y), OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.sem, ops.inv(x), y, OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), x, hx), hy));
     OrderedAddGroup::neg_of_neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), ops.mul(x, y), p)
 }
 
 theorem OrderedRing::negative_mul_r<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), x, y: A, hx: PositiveBy(lt, le, ops.zero, x), hy: NegativeBy(lt, le, ops.zero, y)): NegativeBy(lt, le, ops.zero, ops.mul(x, y)) {
-    let p: (lt(ops.zero, ops.inv(ops.mul(x, y)))) = StrictOrder::lt_respects_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.mul(x, ops.inv(y)), ops.inv(ops.mul(x, y)), Ring_mul_neg(ops, rel, MkRing(ctx.sem.sr.semiring, ctx.inv_r), x, y), OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.sem, x, ops.inv(y), hx, OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), y, hy)));
+    let p: (lt(ops.zero, ops.inv(ops.mul(x, y)))) = StrictOrder::lt_respects_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.mul(x, ops.inv(y)), ops.inv(ops.mul(x, y)), Ring::mul_neg(ops, rel, MkRing(ctx.sem.sr.semiring, ctx.inv_r), x, y), OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.sem, x, ops.inv(y), hx, OrderedAddGroup::neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), y, hy)));
     OrderedAddGroup::neg_of_neg_pos(ops, rel, lt, le, MkOrderedAddGroup(ctx.sem.located.add, ctx.inv_r), ops.mul(x, y), p)
 }
 
 theorem OrderedRing::nonneg_mul_self<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), x: A): NonNegBy(lt, le, ops.zero, ops.mul(x, x)) { OrderedRing::sq_nonneg(ops, rel, lt, le, ctx, x) }
 
-theorem OrderedRing::nat_cast_succ_pos<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), n: Nat): lt(ops.zero, Ring_nat_cast(ops, Succ(n))) {
+theorem OrderedRing::nat_cast_succ_pos<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), n: Nat): lt(ops.zero, Ring::nat_cast(ops, Succ(n))) {
     match n {
         Zero => StrictOrder::lt_of_same_r(rel, lt, le, ctx.sem.located.add.strict, ops.zero, ops.one, ops.add(ops.zero, ops.one), ctx.sem.located.add.sum.leftUnit(ops.one), ctx.sem.zero_lt_one),
-        Succ(m) with (ih) => OrderedAddMonoid::add_pos(ops, rel, lt, le, ctx.sem.located.add, Ring_nat_cast(ops, Succ(m)), ops.one, ih, ctx.sem.zero_lt_one),
+        Succ(m) with (ih) => OrderedAddMonoid::add_pos(ops, rel, lt, le, ctx.sem.located.add, Ring::nat_cast(ops, Succ(m)), ops.one, ih, ctx.sem.zero_lt_one),
     }
 }
 
-theorem OrderedRing::positive_nat_cast<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), n: Nat): PositiveBy(lt, le, ops.zero, Ring_nat_cast(ops, Succ(n))) { OrderedRing::nat_cast_succ_pos(ops, rel, lt, le, ctx, n) }
+theorem OrderedRing::positive_nat_cast<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedRing<A>(ops, rel, lt, le), n: Nat): PositiveBy(lt, le, ops.zero, Ring::nat_cast(ops, Succ(n))) { OrderedRing::nat_cast_succ_pos(ops, rel, lt, le, ctx, n) }

@@ -53,15 +53,15 @@ theorem DerivOn_congr<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
     let r = analysis_group(o, eq, lt, le, k);
     |e: A, pe: lt(o.zero, e)| {
         let t = h(e, pe);
-        MkExists(t.witness, MkAnd(t.proof.left, |x, y, u: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring_sub(o, y, x), u), hu: le(u, t.witness)| {
-            let z = Ring_sub(o, y, x);
-            let a = Ring_sub(o, f(y), f(x));
-            let b = Ring_sub(o, g(y), g(x));
+        MkExists(t.witness, MkAnd(t.proof.left, |x, y, u: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring::sub(o, y, x), u), hu: le(u, t.witness)| {
+            let z = Ring::sub(o, y, x);
+            let a = Ring::sub(o, f(y), f(x));
+            let b = Ring::sub(o, g(y), g(x));
             let i = o.mul(p(x), z);
             let j = o.mul(q(x), z);
             let ab = s.sum.respect(f(y), g(y), o.inv(f(x)), o.inv(g(x)), hf(y, dy), OrderedAddGroup::inv_respects(o, eq, lt, le, r.group, f(x), g(x), hf(x, dx)));
             let ij = s.productRespect(p(x), q(x), z, z, hp(x, dx), s.eqv.selfRel(z));
-            LocatedAddGroup::abs_le_weaken(o, eq, lt, le, r, Ring_sub(o, a, i), Ring_sub(o, b, j), o.mul(e, u), o.mul(e, u), t.proof.right(x, y, u, dx, dy, hxy, hu), s.sum.respect(a, b, o.inv(i), o.inv(j), ab, OrderedAddGroup::inv_respects(o, eq, lt, le, r.group, i, j, ij)), StrictOrder::le_refl(eq, lt, le, r.group.add.strict, o.mul(e, u)))
+            LocatedAddGroup::abs_le_weaken(o, eq, lt, le, r, Ring::sub(o, a, i), Ring::sub(o, b, j), o.mul(e, u), o.mul(e, u), t.proof.right(x, y, u, dx, dy, hxy, hu), s.sum.respect(a, b, o.inv(i), o.inv(j), ab, OrderedAddGroup::inv_respects(o, eq, lt, le, r.group, i, j, ij)), StrictOrder::le_refl(eq, lt, le, r.group.add.strict, o.mul(e, u)))
         }))
     }
 }

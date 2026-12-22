@@ -53,15 +53,15 @@ theorem OrderedField::npow_square<A>(o: RingOps<A>, eq, lt, le: A → A → Sort
     }
 }
 
-theorem OrderedField::geom_sq_mul<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), n: Nat, t: A): eq(o.mul(OrderedField::geom_sq_poly(o, n, t), Ring_sub(o, o.one, o.mul(t, t))), Ring_sub(o, o.one, OrderedField::npow(o, t, n + n))) {
+theorem OrderedField::geom_sq_mul<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), n: Nat, t: A): eq(o.mul(OrderedField::geom_sq_poly(o, n, t), Ring::sub(o, o.one, o.mul(t, t))), Ring::sub(o, o.one, OrderedField::npow(o, t, n + n))) {
     let s = k.ring.sem.sr;
     let q = s.semiring.eqv;
     let a = OrderedField::geom_sq_poly(o, n, t);
     let v = o.mul(t, t);
-    let b = Ring_sub(o, o.one, v);
+    let b = Ring::sub(o, o.one, v);
     let x = rangePower(o, v, n);
     let y = OrderedField::npow(o, t, n + n);
-    q.join(o.mul(a, b), o.mul(b, a), Ring_sub(o, o.one, y), s.comm(a, b), q.join(o.mul(b, a), Ring_sub(o, o.one, x), Ring_sub(o, o.one, y), geometric(o, eq, MkCommRing(MkRing(s.semiring, k.ring.inv_r), s.comm), v, n), s.semiring.sum.respect(o.one, o.one, o.inv(x), o.inv(y), q.selfRel(o.one), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, x, y, OrderedField::npow_square(o, eq, lt, le, k, t, n)))))
+    q.join(o.mul(a, b), o.mul(b, a), Ring::sub(o, o.one, y), s.comm(a, b), q.join(o.mul(b, a), Ring::sub(o, o.one, x), Ring::sub(o, o.one, y), geometric(o, eq, MkCommRing(MkRing(s.semiring, k.ring.inv_r), s.comm), v, n), s.semiring.sum.respect(o.one, o.one, o.inv(x), o.inv(y), q.selfRel(o.one), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, x, y, OrderedField::npow_square(o, eq, lt, le, k, t, n)))))
 }
 
 theorem OrderedField::atanh_poly_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), c: Nat → A, x, y: A, h: eq(x, y), n: Nat): eq(OrderedField::atanh_poly(o, c, n, x), OrderedField::atanh_poly(o, c, n, y)) {

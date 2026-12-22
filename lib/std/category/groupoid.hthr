@@ -48,11 +48,11 @@ theorem xor_self_identity(f: Bool): Bool::xor(f, f) == false {
     }
 }
 
-fn BZ2_groupoid() → Groupoid(BZ2()) { MkGroupoid(λ x y f => f, λ x y => xor_self_identity, λ x y => xor_self_identity) }
+fn BZ2::groupoid() → Groupoid(BZ2()) { MkGroupoid(λ x y f => f, λ x y => xor_self_identity, λ x y => xor_self_identity) }
 
-fn BZ2_loop() → BZ2().hom(Triv, Triv) { true }
+fn BZ2::loop() → BZ2().hom(Triv, Triv) { true }
 
-theorem BZ2_loop_ne_refl(): BZ2().eqv(Triv, Triv, BZ2_loop(), BZ2().ident(Triv)) → Empty { λ p => impossible_tf(p) }
+theorem BZ2::loop_ne_refl(): BZ2().eqv(Triv, Triv, BZ2::loop(), BZ2().ident(Triv)) → Empty { λ p => impossible_tf(p) }
 
 fn discrete_groupoid(A: Sort) → Groupoid(discrete(A)) { MkGroupoid(λ x y f => path_sym(x, y, f), λ x y f => Triv, λ x y f => Triv) }
 
