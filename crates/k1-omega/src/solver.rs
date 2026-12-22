@@ -35,6 +35,10 @@ impl Linear {
         self.constant = plus(self.constant, times(other.constant, k)?)?;
         merge(&mut self.coeff, &other.coeff, k)
     }
+    fn opposes(&self, other: &Self) -> bool {
+        self.constant.checked_neg() == Some(other.constant) && self.coeff.len() == other.coeff.len()
+            && self.coeff.iter().zip(&other.coeff).all(|((i, a), (j, b))| i == j && a.checked_neg() == Some(*b))
+    }
     fn at(&self, i: u32) -> i128 {
         self.coeff.get(&i).copied().unwrap_or(0)
     }
@@ -154,8 +158,14 @@ impl Work<'_> {
                     _ => {}
                 }
             }
-            for p in &pos {
-                for q in &neg {
+            // An equation gives the variable, and that is all it has to say.
+            // Combining everything can find a shorter proof, if it isn't much.
+            let many = pos.len() * neg.len() > 64;
+            let given = pos.iter().filter(|_| many).enumerate().filter(|(_, p)| p.lin.at(i) == 1)
+                .find_map(|(x, p)| neg.iter().position(|q| p.lin.opposes(&q.lin)).map(|y| (x, y)));
+            for (x, p) in pos.iter().enumerate() {
+                for (y, q) in neg.iter().enumerate() {
+                    if given.is_some_and(|g| (x == g.0) == (y == g.1)) { continue }
                     self.f.charge(
                         1 + p.lin.coeff.len()
                             + q.lin.coeff.len()
