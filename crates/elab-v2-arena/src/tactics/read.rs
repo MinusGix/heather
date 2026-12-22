@@ -19,7 +19,7 @@ mod terms;
 mod view;
 use forms::{Reason, Rule};
 use terms::{Exp, Fun, Scope, Src, Terms, Ty, Width};
-use view::{Cases, View};
+use view::{Callee, Cases, View};
 
 /// What a value is known by, whatever the context.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -79,12 +79,16 @@ struct Reader<'e, 'a, 'b> {
     natives: HashMap<u32, u32>,
     /// The native functions that were called.
     called: Vec<u32>,
+    /// The function being read, if it calls itself.
+    recursion: Option<native::Recursion>,
     /// The function being read, for messages.
     inside: terms::Of,
     boolean: u32,
     list: u32,
     word: u32,
     to_nat: u32,
+    /// `false_elim`, which is a theorem and so has no definition to open.
+    no_case: u32,
 }
 
 impl Elab<'_, '_> {
@@ -110,8 +114,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
+        let no_case = t.known("false_elim")?;
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], inside: None, boolean, list, word, to_nat };
+            called: vec![], recursion: None, inside: None, boolean, list, word, to_nat, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -198,6 +203,35 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(self.parts(ty, x)?.into_iter().map(|p| p.1).collect())
     }
 
+    /// The first part of a type that no register or buffer holds, though it may
+    /// say something at run time. Proofs and types say nothing then.
+    fn lost(&mut self, ty: Local) -> Result<Option<Local>> { self.speaks(ty, true) }
+
+    /// The first part of a type that may say something at run time. With `held`,
+    /// parts that a register or buffer holds don't count.
+    fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
+        if self.machine(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
+        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && matches!(self.t.el.arith_op(id), Some("<" | "<=")) { return Ok(None) }
+        let ty = self.t.whnf(ty)?;
+        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && (id == self.word || id == self.list) { return Ok(Some(ty)) }
+        match self.t.el.a.get(ty) {
+            N::Sort(_) | N::Unit(_) | N::Empty(_) | N::SEmpty(_) | N::Id(..) | N::SEq(..) | N::Squash(_) => return Ok(None),
+            N::Pi(a, b) => {
+                // No register holds a function, whatever it gives.
+                self.t.ctx.push(a);
+                let says = self.speaks(b, false)?;
+                self.t.ctx.pop();
+                return Ok(says.map(|_| ty))
+            }
+            _ => {}
+        }
+        // No field's type matters by its value.
+        let x = self.t.put(N::Triv(0))?;
+        let Some(fields) = self.fields(ty, x)? else { return Ok(Some(ty)) };
+        for (_, ty) in fields { if let Some(part) = self.speaks(ty, held)? { return Ok(Some(part)) } }
+        Ok(None)
+    }
+
     /// Constructors of a type with several of them, or with none.
     fn choices(&mut self, ty: Local) -> Result<Option<(u32, u32, Vec<Local>, Vec<u32>)>> {
         let ty = self.t.whnf(ty)?;
@@ -229,7 +263,34 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn held(&mut self, key: Key) -> Result<Local> {
-        match key { Key::Var(i) => self.t.var(self.t.level() - 1 - i), Key::Fun(v) => self.t.at(v) }
+        match key {
+            Key::Var(i) => self.t.var(self.t.level() - 1 - i),
+            Key::Fun(v) => {
+                // Fields of a variable are written out, so that a field of one
+                // of them has one spelling, however it was reached.
+                let mut body = v.f;
+                for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return self.t.at(v) }; body = b; }
+                if !self.is_path(body) { return self.t.at(v) }
+                self.t.term(&Src { x: body, env: None, level: v.level, of: None })
+            }
+        }
+    }
+
+    /// Whether `x` is a variable or a field of a field … of one.
+    fn is_path(&self, mut x: Local) -> bool {
+        loop {
+            x = match self.t.el.a.get(x) {
+                N::Var(_) => return true,
+                N::Fst(y) | N::Snd(y) => y,
+                N::App(_, y) => {
+                    let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return false };
+                    let Some(&(of, _)) = self.t.el.module.observations.get(&id) else { return false };
+                    if args.len() != self.t.el.module.modes.get(&of).map_or(0, Vec::len) + 1 { return false }
+                    y
+                }
+                _ => return false,
+            };
+        }
     }
 
     /// Note where `x` is, and each part of it that has parts at run time.
@@ -238,6 +299,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let held = Held { term: key, at: at.to_vec() };
         self.note(key, held.clone());
         if self.machine(ty)?.is_none() {
+            // Its fields are looked up as fields of what it is held as.
+            let x = self.held(key)?;
             let mut from = 0;
             for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
                 let count = self.parts(ty, x)?.len();
@@ -349,7 +412,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 if !self.runs(ty)? {
                     return Ok(Held { term: self.key(x)?, at: vec![] })
                 }
-                self.refuse(x, "this is not there at run time")
+                let called = matches!(self.t.el.a.head_args(x), (N::Var(_), args) if !args.is_empty());
+                self.refuse(x, if called { "the function that is called here isn't known" } else { "this is not there at run time" })
             }
             other => {
                 // Something with control flow of its own.
@@ -463,7 +527,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             for _ in domains { body = self.t.leave(body)?; }
             x = self.t.apply(x, &[body])?;
         }
-        Ok(x)
+        self.t.ctx.push(ty);
+        let (x, v) = (self.t.shift(x, 1)?, self.t.var(0)?);
+        let x = self.t.apply(x, &[v])?;
+        self.t.leave(x)
     }
 
     fn recursor(&mut self, id: u32, ls: u32, params: &[Local]) -> Result<Local> {
@@ -508,7 +575,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let to = match &dest.to {
             To::Label(k) => To::Label(k + by),
             To::Each(ks) => To::Each(ks.iter().map(|k| k + by).collect::<Vec<_>>().into()),
-            To::Turn { .. } => return Err(err("`read`: a pass of a loop is made in more than one step")),
+            To::Turn { again, state, done } => To::Turn { again: again + by, state: *state, done: Rc::new(self.inner(done, new)?) },
         };
         self.dest_of(outs, to, out)
     }
@@ -594,9 +661,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             (View::Cases(cases), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
             (View::Cases(cases), _) => self.split(*cases, ty, line, dest),
             (View::Loop { s, r, l, start }, To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
-            (View::Never(h), _) => {
+            (View::Never(h, value), _) => {
                 let (p, env) = (self.program()?, self.t.at(line.scope.env)?);
-                let value = self.t.put(N::ElimEmpty(ty, h))?;
                 let r = self.out(dest, value)?;
                 let code = self.t.call("never", &[dest.ways, line.scope.ts])?;
                 let proof = self.t.call("read_never", &[p, dest.ways, line.scope.ts, env, r, h])?;
@@ -610,7 +676,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("read_same", &[ty_, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
                 self.done(rest.code, proof, x, dest)
             }
-            (View::Call { f, native, args }, To::Label(_) | To::Each(_)) => self.call(f, native, args, line, dest),
+            (View::Call { f, by, args }, To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
             (View::Make { head, params, fields }, To::Each(labels)) => {
                 let N::Global(id, ls) = self.t.el.a.get(head) else { unreachable!() };
                 let family = self.t.el.module.built_by(id).unwrap();
@@ -690,7 +756,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let value = self.t.at(read.value)?;
             let proof = self.t.leave(proof)?;
             minors.push(match facts[..] {
-                [] => self.t.at(read.value)?,
+                [] => self.t.without(value)?,
                 [true] => self.t.lam(fact, value)?,
                 _ => self.t.term(arm)?,
             });
@@ -881,7 +947,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             self.forget(mark);
             let value = self.t.at(read.value)?;
             let minor = match facts[..] {
-                [] => { self.t.ctx.pop(); let v = self.t.at(read.value)?; self.t.ctx.push(fact); v }
+                [] => self.t.without(value)?,
                 _ => self.t.lam(fact, value)?,
             };
             self.t.ctx.pop();

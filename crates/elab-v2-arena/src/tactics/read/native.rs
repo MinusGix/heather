@@ -5,7 +5,44 @@ use super::*;
 /// the result over all of them, and how the function is called.
 struct Shape { params: Vec<Local>, uses: Vec<Vec<Ty>>, result: Local, ways: Vec<Vec<Ty>>, us: Vec<Ty>, choice: bool }
 
+/// A function that calls itself. It is read from its equation
+/// `f(xs) == step(xs, callback)`, where `callback` takes arguments and the
+/// proof that they are smaller, and gives `f` of them. The context has `k`, what holds of all calls
+/// with a measure below `k`, and after the parameters that theirs is below `k + 1`.
+#[derive(Clone)]
+pub(super) struct Recursion { pub f: Local, ty: Local, pub count: usize, pub callback: Fun, routine: Local, measure: Fun }
+
+/// The step of such a function, with its type, and the equation.
+#[derive(Clone, Copy)]
+pub(super) struct Unfolding { step: u32, same: u32, ty: Local }
+
+/// `step(xs, callback)` for some arguments, and what is in it.
+struct Unfolded { right: Local, callback: Local, measure: Local, less: Local }
+
+/// How many entries of the context come before the parameters.
+const ALONE: usize = 2;
+const AGAIN: usize = 4;
+/// Where `k` and what holds below it are.
+const BOUND: usize = 2;
+const SMALLER: usize = 3;
+
 impl Reader<'_, '_, '_> {
+    /// What `decreases` made for a function: its step, and the equation.
+    pub(super) fn unfolding(&mut self, id: u32) -> Result<Option<Unfolding>> {
+        let module = &self.t.el.module;
+        let name = module.global_name(id);
+        let find = |end: &str| match module.origin(id) {
+            Some(home) => module.lookup(&format!("{home}::{name}{end}")).or_else(|| module.lookup(&format!("{name}{end}"))).filter(|&i| module.origin(i) == Some(home)),
+            None => module.lookup(&format!("{name}{end}")),
+        };
+        let (Some(step), Some(same)) = (find("#step"), find("_eq")) else { return Ok(None) };
+        let ty = {
+            let ty = module.db.borrow().decl_type(step).map_err(|_| "invalid step")?;
+            self.t.el.a.import(self.t.el.module, ty, 0, 0)?
+        };
+        Ok(Some(Unfolding { step, same, ty: self.t.copy(ty)? }))
+    }
+
     /// Take a function type apart. Enters its parameters.
     fn shape(&mut self, ty: Local) -> Result<Shape> {
         let (mut params, mut uses, mut rest) = (vec![], vec![], self.t.whnf(ty)?);
@@ -23,6 +60,23 @@ impl Reader<'_, '_, '_> {
         Ok(Shape { params, uses, result: rest, ways, us, choice })
     }
 
+    /// Refuse a function with a result that the code would leave out.
+    fn nothing_lost(&mut self, shape: &Shape) -> Result<()> {
+        let why = "the function gives something of this type back, and no register or buffer holds it. If it is a proof, wrap it in `Squash`";
+        match self.choice(shape.result)? {
+            None => if let Some(ty) = self.lost(shape.result)? { return self.refuse(ty, why) },
+            Some((_, ctors)) => for (_, domains, _) in ctors {
+                let level = self.t.level();
+                for a in domains {
+                    if let Some(ty) = self.lost(a)? { return self.refuse(ty, why) }
+                    self.t.ctx.push(a);
+                }
+                self.t.ctx.truncate(level);
+            },
+        }
+        Ok(())
+    }
+
     /// How a result leaves a function, and with which label for each constructor.
     fn results(&mut self, shape: &Shape) -> Result<Dest> {
         if !shape.choice {
@@ -37,10 +91,6 @@ impl Reader<'_, '_, '_> {
             let xs = me.t.tuple(&ctors[k].2, &xs)?;
             me.leaving(&shape.ways, k, xs)
         })?;
-        self.t.ctx.push(ty);
-        let (out, x) = (self.t.shift(out, 1)?, self.t.var(0)?);
-        let out = self.t.apply(out, &[x])?;
-        let out = self.t.leave(out)?;
         self.dest_of(shape.ways.clone(), To::Each((0..ctors.len()).collect::<Vec<_>>().into()), out)
     }
 
@@ -54,14 +104,26 @@ impl Reader<'_, '_, '_> {
         let (a, f) = (self.t.copy(args[0])?, self.t.copy(args[1])?);
         if let N::Global(id, _) = self.t.el.a.get(f) { self.natives.remove(&id); }
         // The context of all that follows: a program, what the calls need of
-        // it, and the parameters.
+        // it, for a recursion what holds of smaller calls, and the parameters.
         let program = self.t.global("Program")?;
         self.t.ctx.push(program);
         let needs = self.needs()?;
         self.t.ctx.push(needs);
+        let equation = match self.t.el.a.get(f) { N::Global(id, _) => self.unfolding(id)?, _ => None };
+        let mut smaller = None;
+        if let Some(of) = equation {
+            self.t.ctx.push(Local::NAT);
+            let below = self.smaller(a, f, of)?;
+            smaller = Some(below);
+            self.t.ctx.push(below);
+        }
         let shape = self.shape(a)?;
         let mut scope = self.t.empty_scope()?;
         let count = shape.params.len();
+        self.t.parameters = (self.t.level() - count, count);
+        let mut e = self.t.exp(f);
+        for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
+        let whole = self.t.whole(&e)?;
         let mut values = vec![];
         for i in 0..count {
             let x = self.t.var(count - 1 - i)?;
@@ -74,31 +136,50 @@ impl Reader<'_, '_, '_> {
             }
             if !at.is_empty() { self.hold(x, ty, &at)?; }
         }
+        self.nothing_lost(&shape)?;
         let dest = self.results(&shape)?;
-        let mut e = self.t.exp(f);
-        for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
-        let read = self.tail(e, shape.result, scope, &dest)?;
+        let routine = self.routine(f, &shape, &dest)?;
+        let read = match equation {
+            None => self.tail(e, shape.result, scope, &dest)?,
+            Some(of) => {
+                let Unfolded { right, callback, measure, less } = self.unfolded(f, of, count)?;
+                self.recursion = Some(Recursion { f, ty: a, count, callback: self.t.name(callback)?, routine, measure: self.t.name(measure)? });
+                let bound = self.entry(BOUND)?;
+                let bound = self.t.put(N::Succ(bound))?;
+                let below = self.t.apply(less, &[measure, bound])?;
+                self.t.ctx.push(below);
+                let (x, y, ty) = (self.t.shift(whole, 1)?, self.t.shift(right, 1)?, self.t.shift(shape.result, 1)?);
+                let (_, xs) = self.t.el.a.head_args(x);
+                let same = self.t.global_id(of.same)?;
+                let same = self.t.apply(same, &xs)?;
+                let e = self.t.exp(y);
+                let rest = self.tail(e, ty, scope.clone(), &dest)?;
+                let (p, env, out, h, y) = (self.program()?, self.t.at(scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
+                let proof = self.t.call("read_same", &[ty, p, dest.ways, scope.ts, rest.code, env, out, x, y, same, h])?;
+                self.done(rest.code, proof, x, &dest)?
+            }
+        };
 
-        // The routine. Its name only has to differ from those of others.
-        let name = match self.t.el.a.get(f) { N::Global(id, _) => self.t.el.module.global_name(id), _ => self.t.show(f) };
-        let digest = crate::sha::digest(name.as_bytes());
-        let name = self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))?;
-        let us = self.t.tys(&shape.us)?;
-        let routine = self.t.call("MkRoutine", &[name, us, dest.ways])?;
         // Its proof, for the arguments in the context.
+        let us = self.t.tys(&shape.us)?;
         let ty = self.t.global("Ty")?;
         let start = self.t.call("Table::of_list", &[ty, us])?;
         let code_ty = self.t.el.module.built_by(self.t.id("Code::jump")).unwrap();
         let code_ty = self.t.global_id(code_ty)?;
         let code_ty = self.t.apply(code_ty, &[dest.ways, start])?;
-        let ctx = self.t.ctx.clone();
         let found = self.found(routine, code_ty, read.code, 0)?;
-        // λ p found needs x1 s1 …
+        // λ p found needs …
         self.t.ctx = vec![program, found];
-        let mut vars = vec![0];
-        let shifted = self.over(needs, &vars)?;
+        let shifted = self.over(needs, &[0])?;
         self.t.ctx.push(shifted);
-        vars.push(2);
+        let mut every = None;
+        if let Some(smaller) = smaller {
+            every = Some(self.every(smaller, &shape, routine, &values, &read)?);
+        }
+        // … x1 s1 …
+        let mut vars = vec![0, 2];
+        // No parameter or result mentions what a recursion has in between.
+        if every.is_some() { vars.extend([0; AGAIN - ALONE]); }
         let mut smalls = vec![];
         for i in 0..count {
             let ty = self.over(shape.params[i], &vars)?;
@@ -112,25 +193,167 @@ impl Reader<'_, '_, '_> {
             smalls.push((self.t.level(), shape.uses[i].len()));
             self.t.ctx.push(small);
         }
-        let values = values.into_iter().map(|x| self.over_from(x, ctx.len(), &vars)).collect::<Result<Vec<_>>>()?;
+        let given = values.iter().map(|&x| self.over(x, &vars)).collect::<Result<Vec<_>>>()?;
         let mut fits = vec![];
         for (at, n) in smalls {
             let s = self.t.var(self.t.level() - 1 - at)?;
             fits.extend((0..n).map(|i| (s, i, n)));
         }
-        let small = self.fits(&shape.us, &values, &fits)?;
-        let at = |me: &mut Self, v: Fun| -> Result<Local> {
-            let mut x = v.f;
-            for &j in &vars[..v.level] { let y = me.t.var(me.t.level() - 1 - j)?; x = me.t.apply(x, &[y])?; }
-            Ok(x)
+        let small = self.fits(&shape.us, &given, &fits)?;
+        let mut right = match every {
+            None => self.right(&shape, routine, &read, &given, small, &vars)?,
+            Some(every) => {
+                let args = vars[AGAIN..].iter().map(|&j| self.entry(j)).collect::<Result<Vec<_>>>()?;
+                let m = self.unfolded_at(f, equation.unwrap(), &args)?.measure;
+                let (every, next) = (self.t.at(every)?, self.t.put(N::Succ(m))?);
+                let x = self.t.apply(every, &[next])?;
+                let below = self.t.call("below_next", &[m])?;
+                let x = self.t.apply(x, &args)?;
+                self.t.apply(x, &[below, small])?
+            }
         };
-        let (p, found) = (self.program()?, self.t.var(self.t.level() - 2)?);
-        let (v, x, h) = (self.t.tuple(&shape.us, &values)?, at(self, read.left)?, at(self, read.proof)?);
-        let mut right = self.t.call("native_right", &[p, routine, read.code, found, v, x, small, h])?;
         while self.t.level() > 0 { right = self.t.leave(right)?; }
         let needs = self.t.lam(program, needs)?;
         let how = self.passing(a, &shape, &dest)?;
         self.t.call("MkNativeCode", &[a, f, routine, how, read.code, needs, right])
+    }
+
+    /// The routine. Its name only has to differ from those of others.
+    fn routine(&mut self, f: Local, shape: &Shape, dest: &Dest) -> Result<Local> {
+        let N::Global(id, _) = self.t.el.a.get(f) else { return self.refuse(f, "it has no name. Define the function first") };
+        let module = &self.t.el.module;
+        let name = format!("{}::{}", module.origin(id).unwrap_or_default(), module.global_name(id));
+        let digest = crate::sha::digest(name.as_bytes());
+        let name = self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))?;
+        let us = self.t.tys(&shape.us)?;
+        self.t.call("MkRoutine", &[name, us, dest.ways])
+    }
+
+    /// `v`, in a context in which entry `i` of its own is entry `vars[i]`.
+    fn along(&mut self, v: Fun, vars: &[usize]) -> Result<Local> {
+        let mut x = v.f;
+        for &j in &vars[..v.level] { let y = self.t.var(self.t.level() - 1 - j)?; x = self.t.apply(x, &[y])?; }
+        Ok(x)
+    }
+
+    /// Entry `i` of the context.
+    fn entry(&mut self, i: usize) -> Result<Local> { self.t.var(self.t.level() - 1 - i) }
+
+    /// `Returns(p)(routine, given, left)`, in a context `[p, found, …]`.
+    fn right(&mut self, shape: &Shape, routine: Local, read: &Read, given: &[Local], small: Local, vars: &[usize]) -> Result<Local> {
+        let (p, found) = (self.program()?, self.entry(1)?);
+        let (v, x, h) = (self.t.tuple(&shape.us, given)?, self.along(read.left, vars)?, self.along(read.proof, vars)?);
+        self.t.call("native_right", &[p, routine, read.code, found, v, x, small, h])
+    }
+
+    // Recursion.
+
+    /// The step for the last `count` entries of the context.
+    fn unfolded(&mut self, f: Local, of: Unfolding, count: usize) -> Result<Unfolded> {
+        let xs = (0..count).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+        self.unfolded_at(f, of, &xs)
+    }
+
+    fn unfolded_at(&mut self, f: Local, of: Unfolding, xs: &[Local]) -> Result<Unfolded> {
+        // The last parameter of a step is the callback:
+        // `(ys) → less(measure(ys), measure(xs)) → …`.
+        let odd = || err("`read`: the step of this function doesn't have the parameters of the function and a callback");
+        let mut ty = of.ty;
+        for _ in xs { let N::Pi(_, b) = self.t.el.a.get(ty) else { return Err(odd()) }; ty = b; }
+        let N::Pi(callback, _) = self.t.el.a.get(ty) else { return Err(odd()) };
+        let mut rest = self.over_terms(callback, xs)?;
+        let mut ys = vec![];
+        for _ in 0..=xs.len() { let N::Pi(a, b) = self.t.el.a.get(rest) else { return Err(odd()) }; ys.push(a); rest = b; }
+        let (less, args) = self.t.el.a.head_args(ys[xs.len()]);
+        let less = self.t.put(less)?;
+        let [_, measure] = args[..] else { return Err(odd()) };
+        // It doesn't mention `ys`, so what they are doesn't matter.
+        let measure = self.over_terms(measure, &vec![f; xs.len()])?;
+        let mut again = f;
+        for i in 0..xs.len() { let y = self.t.var(xs.len() - i)?; again = self.t.apply(again, &[y])?; }
+        for ty in ys.into_iter().rev() { again = self.t.lam(ty, again)?; }
+        let step = self.t.global_id(of.step)?;
+        let right = self.t.apply(step, xs)?;
+        Ok(Unfolded { right: self.t.apply(right, &[again])?, callback: again, measure, less })
+    }
+
+    /// In `[p, needs, k]`: the routine returns what the function gives whenever
+    /// the measure of the arguments is below `k`.
+    fn smaller(&mut self, a: Local, f: Local, of: Unfolding) -> Result<Local> {
+        let shape = self.shape(a)?;
+        let count = shape.params.len();
+        let dest = self.results(&shape)?;
+        let routine = self.routine(f, &shape, &dest)?;
+        let (mut whole, mut values) = (f, vec![]);
+        for i in 0..count {
+            let x = self.t.var(count - 1 - i)?;
+            let ty = self.t.shift(shape.params[i], count - i)?;
+            values.extend(self.parts(ty, x)?.into_iter().map(|p| p.0));
+            whole = self.t.apply(whole, &[x])?;
+        }
+        let Unfolded { measure, less, .. } = self.unfolded(f, of, count)?;
+        let bound = self.entry(BOUND)?;
+        let below = self.t.apply(less, &[measure, bound])?;
+        let small = self.small_all(&shape.us, &values)?;
+        let (p, v, x) = (self.program()?, self.t.tuple(&shape.us, &values)?, self.out(&dest, whole)?);
+        let returns = self.t.call("Returns", &[p, routine, v, x])?;
+        let mut out = self.t.shift(returns, 2)?;
+        let small = self.t.shift(small, 1)?;
+        out = self.t.put(N::Pi(small, out))?;
+        out = self.t.put(N::Pi(below, out))?;
+        for _ in 0..count { let ty = self.t.ctx.pop().unwrap(); out = self.t.put(N::Pi(ty, out))?; }
+        Ok(out)
+    }
+
+    /// In `[p, found, needs]`: a function of `k` that proves `smaller`, by
+    /// induction on `k`.
+    fn every(&mut self, smaller: Local, shape: &Shape, routine: Local, values: &[Local], read: &Read) -> Result<Fun> {
+        let (p, needs, count) = (0, 2, shape.params.len());
+        let level = self.t.level();
+        self.t.ctx.push(Local::NAT);
+        let body = self.over(smaller, &[p, needs, level])?;
+        let motive = self.t.leave(body)?;
+        let of = |me: &mut Self, k: Local| -> Result<Local> {
+            let motive = me.t.shift(motive, me.t.level() - level)?;
+            let x = me.t.apply(motive, &[k])?;
+            let x = me.t.el.a.beta(x)?;
+            me.t.copy(x)
+        };
+        // The parameters, and that their measure is below the bound.
+        let enter = |me: &mut Self, mut ty: Local| -> Result<Local> {
+            for _ in 0..=count { let N::Pi(a, b) = me.t.el.a.get(ty) else { unreachable!() }; me.t.ctx.push(a); ty = b; }
+            Ok(ty)
+        };
+        let none = self.t.put(N::Zero)?;
+        let none = of(self, none)?;
+        let rest = enter(self, none)?;
+        let (_, args) = { let below = *self.t.ctx.last().unwrap(); self.t.el.a.head_args(below) };
+        let (m, h) = (self.t.shift(args[0], 1)?, self.t.var(0)?);
+        let never = self.t.call("smaller_below", &[m, h])?;
+        let mut zero = self.t.absurd(rest, never)?;
+        while self.t.level() > level { zero = self.t.leave(zero)?; }
+
+        self.t.ctx.push(Local::NAT);
+        let k = self.t.var(0)?;
+        let before = of(self, k)?;
+        self.t.ctx.push(before);
+        let k = self.t.var(1)?;
+        let next = self.t.put(N::Succ(k))?;
+        let after = of(self, next)?;
+        let rest = enter(self, after)?;
+        let N::Pi(small, _) = self.t.el.a.get(rest) else { unreachable!() };
+        self.t.ctx.push(small);
+        let s = self.t.var(0)?;
+        let vars: Vec<_> = [p, needs].into_iter().chain(level..=level + 2 + count).collect();
+        let given = values.iter().map(|&x| self.over_from(x, AGAIN + count, &vars)).collect::<Result<Vec<_>>>()?;
+        let mut next = self.right(shape, routine, read, &given, s, &vars)?;
+        while self.t.level() > level { next = self.t.leave(next)?; }
+
+        self.t.ctx.push(Local::NAT);
+        let (motive, zero, next, n) = (self.t.shift(motive, 1)?, self.t.shift(zero, 1)?, self.t.shift(next, 1)?, self.t.var(0)?);
+        let every = self.t.put(N::ElimNat(motive, zero, next, n))?;
+        let every = self.t.leave(every)?;
+        self.t.name(every)
     }
 
     /// `x`, over a context in which entry `i` of the present one is entry `vars[i]`.
@@ -191,10 +414,11 @@ impl Reader<'_, '_, '_> {
         }
         let level = shape.params.len();
         let out = {
-            // `dest.out` is over the program and what it needs as well.
+            // `dest.out` is over what comes before the parameters as well.
+            let before = if self.recursion.is_some() { AGAIN } else { ALONE };
             let mut x = dest.out.f;
             for i in 0..dest.out.level {
-                let y = if i < 2 { Local::NAT } else { self.t.var(level + 1 - i)? };
+                let y = if i < before { Local::NAT } else { self.t.var(level + before - 1 - i)? };
                 x = self.t.apply(x, &[y])?;
             }
             let x = self.t.el.a.beta(x)?;
@@ -222,8 +446,7 @@ impl Reader<'_, '_, '_> {
     fn needs(&mut self) -> Result<Local> {
         let mut out = self.t.put(N::Unit(0))?;
         for id in self.called.clone().into_iter().rev() {
-            let (has, more) = self.need(id, 0)?;
-            let one = self.t.call("Pair", &[has, more])?;
+            let one = self.need(id, 0)?;
             out = self.t.call("Pair", &[one, out])?;
         }
         Ok(out)
@@ -247,31 +470,28 @@ impl Reader<'_, '_, '_> {
         self.t.apply(proj, &[a, f, n])
     }
 
-    fn need(&mut self, id: u32, by: usize) -> Result<(Local, Local)> {
-        let (routine, code, needs) = (self.part(id, 0)?, self.part(id, 2)?, self.part(id, 3)?);
-        let code_ty = {
-            let ty = self.t.global("Ty")?;
-            let (params, ways) = (self.t.call("Routine::params", &[routine])?, self.t.call("Routine::ways", &[routine])?);
-            let start = self.t.call("Table::of_list", &[ty, params])?;
-            let code_ty = self.t.el.module.built_by(self.t.id("Code::jump")).unwrap();
-            let code_ty = self.t.global_id(code_ty)?;
-            self.t.apply(code_ty, &[ways, start])?
-        };
-        let has = self.found(routine, code_ty, code, by)?;
+    /// That the program, `by` entries out, has a native function.
+    fn need(&mut self, id: u32, by: usize) -> Result<Local> {
+        let (n, a, f) = self.native_of(id)?;
         let p = self.t.var(by)?;
-        Ok((has, self.t.apply(needs, &[p])?))
+        self.t.call("LinkedCode", &[a, f, n, p])
     }
 
     /// Call a function that has native code. All that the proof uses of it is
     /// what it returns.
-    pub(super) fn call(&mut self, f: Local, native: u32, args: Vec<Src>, line: &mut Line, dest: &Dest) -> Result<Read> {
-        let index = self.called.iter().position(|&i| i == native).unwrap_or_else(|| { self.called.push(native); self.called.len() - 1 });
-        let (_, a, _) = self.native_of(native)?;
+    pub(super) fn call(&mut self, f: Local, by: Callee, args: Vec<Src>, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let a = match by {
+            Callee::Native(id) => {
+                if !self.called.contains(&id) { self.called.push(id); }
+                self.native_of(id)?.1
+            }
+            Callee::Itself(_) => self.recursion.as_ref().unwrap().ty,
+        };
         let ctx = self.t.ctx.clone();
         self.t.ctx.clear();
         let shape = self.shape(a)?;
         self.t.ctx = ctx;
-        if args.len() != shape.params.len() { let x = self.view_term(&View::Call { f, native, args })?; return self.refuse(x, "this function is given too few or too many arguments") }
+        if args.len() != shape.params.len() { let x = self.view_term(&View::Call { f, by, args })?; return self.refuse(x, "this function is given too few or too many arguments") }
         // Arguments first.
         let (mut value, mut terms, mut at, mut values) = (f, vec![], vec![], vec![]);
         for (i, arg) in args.iter().enumerate() {
@@ -286,7 +506,7 @@ impl Reader<'_, '_, '_> {
             terms.push(x);
         }
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
-        let routine = self.part(native, 0)?;
+        let routine = match by { Callee::Native(id) => self.part(id, 0)?, Callee::Itself(_) => self.recursion.as_ref().unwrap().routine };
         let labels = match &dest.to { To::Label(k) => vec![*k], To::Each(ks) => ks.to_vec(), To::Turn { .. } => unreachable!() };
         let routes = self.t.routes(&dest.outs, &labels, &shape.ways)?;
         let places = self.t.places(ts, &at)?;
@@ -326,22 +546,35 @@ impl Reader<'_, '_, '_> {
         // Why it returns that.
         let small = self.small_all(&shape.us, &values)?;
         self.t.ctx.push(small);
+        let does = match by {
+            Callee::Native(id) => self.does(id, &shape, &terms, &values)?,
+            Callee::Itself(less) => self.does_again(&less, &terms)?,
+        };
+        let does = self.t.leave(does)?;
+        let is = self.t.has_all(ts, env, &at, &values)?;
+        let code = self.t.call("Code::call", &[dest.ways, ts, routine, places, routes])?;
+        let proof = self.t.call("read_call", &[p, dest.ways, ts, routine, places, routes, env, given, x, r, is, does, to])?;
+        self.done(code, proof, value, dest)
+    }
+
+    /// What a function with native code returns, in a context that ends with
+    /// what `small_all` says of the arguments.
+    fn does(&mut self, native: u32, shape: &Shape, terms: &[Local], values: &[Local]) -> Result<Local> {
         let level = self.t.level();
         let mut needs = self.t.var(level - 2)?;
-        let mut entry = None;
+        let index = self.called.iter().position(|&i| i == native).unwrap();
         for i in 0..=index {
-            let (has, more) = self.need(self.called[i], level - 1)?;
-            let one = self.t.call("Pair", &[has, more])?;
+            let one = self.need(self.called[i], level - 1)?;
             let later = self.needs_after(i + 1, level - 1)?;
-            if i == index {
-                let one_ = self.t.call("Pair::fst", &[one, later, needs])?;
-                entry = Some((self.t.call("Pair::fst", &[has, more, one_])?, self.t.call("Pair::snd", &[has, more, one_])?));
-            } else { needs = self.t.call("Pair::snd", &[one, later, needs])?; }
+            let part = if i == index { "Pair::fst" } else { "Pair::snd" };
+            needs = self.t.call(part, &[one, later, needs])?;
         }
-        let (has, more) = entry.unwrap();
-        let p1 = self.t.var(level - 1)?;
+        let (n, a, f) = self.native_of(native)?;
+        let p = self.t.var(level - 1)?;
+        let has = self.t.call("LinkedCode::found", &[a, f, n, p, needs])?;
+        let more = self.t.call("LinkedCode::needs", &[a, f, n, p, needs])?;
         let right = self.part(native, 4)?;
-        let mut does = self.t.apply(right, &[p1, has, more])?;
+        let mut does = self.t.apply(right, &[p, has, more])?;
         let s = self.t.var(0)?;
         let values1 = values.iter().map(|&x| self.t.shift(x, 1)).collect::<Result<Vec<_>>>()?;
         let mut from = 0;
@@ -355,18 +588,29 @@ impl Reader<'_, '_, '_> {
             does = self.t.apply(does, &[fits])?;
             from += n;
         }
-        let does = self.t.leave(does)?;
-        let is = self.t.has_all(ts, env, &at, &values)?;
-        let code = self.t.call("Code::call", &[dest.ways, ts, routine, places, routes])?;
-        let proof = self.t.call("read_call", &[p, dest.ways, ts, routine, places, routes, env, given, x, r, is, does, to])?;
-        self.done(code, proof, value, dest)
+        Ok(does)
+    }
+
+    /// The same for the function that is being read.
+    fn does_again(&mut self, less: &Src, terms: &[Local]) -> Result<Local> {
+        let own = self.recursion.clone().unwrap();
+        let args = terms.iter().map(|&x| self.t.shift(x, 1)).collect::<Result<Vec<_>>>()?;
+        let mut m = own.measure.f;
+        for i in 0..own.measure.level { let y = if i < AGAIN { Local::NAT } else { args[i - AGAIN] }; m = self.t.apply(m, &[y])?; }
+        let m = self.t.el.a.beta(m)?;
+        let m = self.t.copy(m)?;
+        let (mine, k) = (self.t.at(own.measure)?, self.entry(BOUND)?);
+        let (less, now) = (self.t.term(less)?, self.entry(AGAIN + own.count)?);
+        let below = self.t.call("descend", &[m, mine, k, less, now])?;
+        let (smaller, s) = (self.entry(SMALLER)?, self.t.var(0)?);
+        let does = self.t.apply(smaller, &args)?;
+        self.t.apply(does, &[below, s])
     }
 
     fn needs_after(&mut self, from: usize, by: usize) -> Result<Local> {
         let mut out = self.t.put(N::Unit(0))?;
         for id in self.called[from..].to_vec().into_iter().rev() {
-            let (has, more) = self.need(id, by)?;
-            let one = self.t.call("Pair", &[has, more])?;
+            let one = self.need(id, by)?;
             out = self.t.call("Pair", &[one, out])?;
         }
         Ok(out)

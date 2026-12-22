@@ -21,10 +21,18 @@ pub(super) enum View {
     Cases(Box<Cases>),
     /// `Loop_run<S, R>(l, s)`
     Loop { s: Local, r: Local, l: Src, start: Src },
-    /// A function with native code of its own.
-    Call { f: Local, native: u32, args: Vec<Src> },
-    /// Nothing gets here.
-    Never(Local),
+    /// A function that has code to call.
+    Call { f: Local, by: Callee, args: Vec<Src> },
+    /// Nothing gets here: a proof of `Empty`, and the value it stands for.
+    Never(Local, Local),
+}
+
+#[derive(Clone)]
+pub(super) enum Callee {
+    /// Another function, by the declaration with its native code.
+    Native(u32),
+    /// The function being read, with the proof that the arguments are smaller.
+    Itself(Src),
 }
 
 pub(super) struct Cases {
@@ -42,7 +50,7 @@ impl Reader<'_, '_, '_> {
     pub(super) fn view_term(&mut self, view: &View) -> Result<Local> {
         let (mut x, args) = match view {
             View::Held(h) => return self.held(h.term),
-            View::Opaque(x) | View::Number(x) | View::Never(x) => return Ok(*x),
+            View::Opaque(x) | View::Number(x) | View::Never(_, x) => return Ok(*x),
             View::Make { head, params, fields } => (self.t.apply(*head, params)?, fields.clone()),
             View::ToNat(n, x) => { let f = self.t.global_id(self.to_nat)?; (self.t.apply(f, &[*n])?, vec![x.clone()]) }
             View::Op(rule, found) | View::Word(rule, found) | View::Same(rule, found) => {
@@ -82,8 +90,8 @@ impl Reader<'_, '_, '_> {
                 self.held(held.term)?
             } else {
                 let x = self.t.term(arg)?;
-                let x = self.t.name(x)?;
-                self.t.at(x)?
+                let key = self.key(x)?;
+                self.held(key)?
             }
         };
         Ok(self.t.bind(lam, body, x))
@@ -106,14 +114,29 @@ impl Reader<'_, '_, '_> {
                     e.head = self.t.child(&head, f);
                 }
                 N::Lam(ty, body) => {
+                    if let Some(own) = &self.recursion && own.callback.f == head.x {
+                        // The callback, applied to the context that it is a function of.
+                        let level = own.callback.level;
+                        if e.args.len() > level {
+                            let mut same = true;
+                            for i in 0..level { let x = self.t.term(&e.args[e.args.len() - 1 - i])?; same &= x == self.t.var(self.t.level() - 1 - i)?; }
+                            if same {
+                                let context = Self::take(&mut e, level);
+                                if let Some(view) = self.again(&mut e) { return Ok(view) }
+                                e.args.extend(context.into_iter().rev());
+                            }
+                        }
+                    }
                     let Some(arg) = e.args.pop() else { let x = self.t.term(&head)?; return Ok(View::Opaque(x)) };
                     e.head = self.open(&head, ty, body, &arg, line)?;
                 }
                 N::Var(i) => {
                     let x = self.t.stands_for(&head, i as usize)?;
                     if e.args.is_empty() && let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
+                    let fun = self.t.as_fun(x);
+                    if let Some(own) = &self.recursion && fun == Some(own.callback) && let Some(view) = self.again(&mut e) { return Ok(view) }
                     // A named value: go on with what it is.
-                    e.head = match self.t.as_fun(x) {
+                    e.head = match fun {
                         Some(v) => {
                             let mut body = v.f;
                             for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { unreachable!() }; body = b; }
@@ -166,7 +189,11 @@ impl Reader<'_, '_, '_> {
                         _ => return self.refuse(n, "this is a match on a number, which no word holds. Test a word instead"),
                     };
                 }
-                N::ElimEmpty(_, h) => { let h = self.t.term(&self.t.child(&head, h))?; return Ok(View::Never(h)) }
+                N::ElimEmpty(_, h) => {
+                    let h = self.t.term(&self.t.child(&head, h))?;
+                    e.args.reverse();
+                    return Ok(View::Never(h, self.t.whole(&e)?))
+                }
                 N::J(_, base, proof) => {
                     let p = self.t.term(&self.t.child(&head, proof))?;
                     let p = self.t.whnf(p)?;
@@ -176,6 +203,16 @@ impl Reader<'_, '_, '_> {
                 _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
             }
         }
+    }
+
+    /// The function being read, called from its own code.
+    fn again(&mut self, e: &mut Exp) -> Option<View> {
+        let own = self.recursion.as_ref()?;
+        let (f, count) = (own.f, own.count + 1);
+        if e.args.len() != count { return None }
+        let mut args = Self::take(e, count);
+        let less = args.pop()?;
+        Some(View::Call { f, by: Callee::Itself(less), args })
     }
 
     /// The next `count` arguments, first one first.
@@ -221,7 +258,7 @@ impl Reader<'_, '_, '_> {
         }
         if let Some(&native) = self.natives.get(&id) {
             let args = Self::take(e, have);
-            return Ok(Some(View::Call { f: self.t.put(N::Global(id, ls))?, native, args }))
+            return Ok(Some(View::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args }))
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
@@ -250,6 +287,15 @@ impl Reader<'_, '_, '_> {
                 }
                 return Ok(None)
             }
+        }
+        if id == self.no_case && have >= 2 {
+            let h = self.t.term(&e.args[have - 2])?;
+            e.args.reverse();
+            return Ok(Some(View::Never(h, self.t.whole(e)?)))
+        }
+        if self.unfolding(id)?.is_some() {
+            let x = self.t.global_id(id)?;
+            return self.refuse(x, "this function calls itself. Read it on its own, and `register native` the result")
         }
         let Some(body) = self.definition(id, ls)? else {
             e.args.reverse();
@@ -320,7 +366,8 @@ impl Reader<'_, '_, '_> {
                     e.head = arms[0].clone();
                     return Ok(None)
                 }
-                self.refuse(x, "this is matched on, but it is not there at run time")
+                self.refuse(x, if family == self.word { "no register holds a word of this width. Use 8, 16, 32 or 64 bits" }
+                    else { "this is matched on, but it is not there at run time. A choice between constructors can't be passed or stored, only matched on where it is made" })
             }
             view => {
                 let struct_ = ctors == 1 && shape.eta;

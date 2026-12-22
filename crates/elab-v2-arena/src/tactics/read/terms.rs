@@ -13,11 +13,11 @@ const PLACES: &[(&str, &[&str])] = &[
     ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "MkRoutine", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
-    ("native::program", &["turn", "Program", "Returns"]),
-    ("std::core::loop", &["Loop", "MkLoop", "Loop_run", "Pass", "Again", "Done", "Lower", "MkLower"]),
+    ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
+    ("std::core::loop", &["Loop", "MkLoop", "Loop_run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "MkLower"]),
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
         "read_if", "read_loop", "read_call", "read_same", "never", "read_never", "with_items", "grown"]),
-    ("native::native", &["NativeCode", "MkNativeCode", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Right", "native_right", "native_recursion"]),
+    ("native::native", &["NativeCode", "MkNativeCode", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "MkPair", "Pair::fst", "Pair::snd"]),
 ];
@@ -65,8 +65,12 @@ pub(super) struct Terms<'e, 'a, 'b> {
     pub d: usize,
     /// The types of the context, each over the ones before it.
     pub ctx: Vec<Local>,
+    /// Where the parameters of the function are in it, for messages.
+    pub parameters: (usize, usize),
     nodes: HashMap<N, Local>,
     copies: HashMap<Local, Local>,
+    /// Functions without one of their parameters.
+    dropped: HashMap<(Local, usize), Local>,
     shifts: HashMap<(Local, u32), Local>,
     globals: HashMap<&'static str, u32>,
     /// One list for each row of universes.
@@ -94,7 +98,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             }
         }
         if let Some(name) = missing { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
-        Ok(Self { el, d, ctx: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), globals, lists: HashMap::default() })
+        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals, lists: HashMap::default() })
     }
 
     // Terms. Equal ones have equal ids.
@@ -176,6 +180,62 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     }
 
     pub fn refl(&mut self, ty: Local, x: Local) -> Result<Local> { self.put(N::Refl(ty, x)) }
+
+    /// `x` without the innermost entry of the context, which it has no use for.
+    /// The names in `x` are functions of all entries up to some point, so they
+    /// get one parameter less, as if they had been given without that entry.
+    pub fn without(&mut self, x: Local) -> Result<Local> { self.drop_var(x, 0, &mut HashMap::default()) }
+
+    fn drop_var(&mut self, x: Local, i: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        if self.el.a.is_closed(x) { return self.copy(x) }
+        if let Some(&y) = memo.get(&(x, i)) { return Ok(y) }
+        self.el.a.tick(i as usize)?;
+        let node = self.el.a.get(x);
+        let y = match node {
+            N::Var(j) if j == i => return Err(err("`read`: a value of an arm depends on a fact that the source doesn't have")),
+            N::Var(j) => self.put(N::Var(if j > i { j - 1 } else { j }))?,
+            N::App(..) => {
+                let (mut f, mut args) = (x, vec![]);
+                while let N::App(g, a) = self.el.a.get(f) { args.push(a); f = g; }
+                args.reverse();
+                if self.el.a.is_closed(f) && let Some(k) = args.iter().position(|&a| self.el.a.get(a) == N::Var(i)) {
+                    args.remove(k);
+                    f = self.drop_parameter(f, k)?;
+                } else { f = self.drop_var(f, i, memo)?; }
+                for a in args { let a = self.drop_var(a, i, memo)?; f = self.put(N::App(f, a))?; }
+                f
+            }
+            node => {
+                let node = node.map(|y, binds| self.drop_var(y, i + binds, memo))?;
+                self.put(node)?
+            }
+        };
+        memo.insert((x, i), y);
+        Ok(y)
+    }
+
+    /// A closed function without parameter `k`.
+    fn drop_parameter(&mut self, f: Local, k: usize) -> Result<Local> {
+        if let Some(&g) = self.dropped.get(&(f, k)) { return Ok(g) }
+        let (mut types, mut body) = (vec![], f);
+        for _ in 0..=k {
+            let N::Lam(ty, b) = self.el.a.get(body) else { return Err(err("`read`: a value of an arm depends on a fact that the source doesn't have")) };
+            types.push(ty);
+            body = b;
+        }
+        types.pop();
+        let mut g = self.without(body)?;
+        for ty in types.into_iter().rev() { g = self.lam(ty, g)?; }
+        self.dropped.insert((f, k), g);
+        Ok(g)
+    }
+
+    /// Something of type `ty`, from a proof of `Empty`.
+    pub fn absurd(&mut self, ty: Local, h: Local) -> Result<Local> {
+        let (empty, ty) = (self.put(N::Empty(0))?, self.shift(ty, 1)?);
+        let motive = self.lam(empty, ty)?;
+        self.put(N::ElimEmpty(motive, h))
+    }
 
     // The context.
 
@@ -311,7 +371,12 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn show(&mut self, x: Local) -> String {
         // Values with a name of their own are written out again.
         let y = self.written(x, &mut HashMap::default()).unwrap_or(x);
-        let text = self.el.format_local(y, self.el.ctx.len());
+        let (level, (before, count)) = (self.ctx.len(), self.parameters);
+        let named = |i: usize| {
+            let at = level.checked_sub(i + 1)?;
+            Some(match at.checked_sub(before) { Some(k) if k < count => format!("arg{}", k + 1), _ => format!("v{at}") })
+        };
+        let text = self.el.format_named(y, 0, &named);
         if text.chars().count() > 160 { text.chars().take(157).chain("...".chars()).collect() } else { text }
     }
 
