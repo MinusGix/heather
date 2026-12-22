@@ -99,17 +99,17 @@ theorem reciprocal_taylor_remainder(x: Rat, n: Nat, h: Apart(rsub(rone(), x), rz
 fn taylor_factor<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), n: Nat) → A {
     match n {
         Zero => o.one,
-        Succ(i) with (ih) => OrderedField_div(o, eq, lt, le, k, ih, k.of_nat(Succ(i)), Inr(OrderedField_of_nat_pos(o, eq, lt, le, k, i))),
+        Succ(i) with (ih) => OrderedField::div(o, eq, lt, le, k, ih, k.of_nat(Succ(i)), Inr(OrderedField::of_nat_pos(o, eq, lt, le, k, i))),
     }
 }
 
-fn taylor_basis<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a: A, i: Nat, x: A) → A { o.mul(taylor_factor(o, eq, lt, le, k, i), OrderedField_npow(o, Ring_sub(o, x, a), i)) }
+fn taylor_basis<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a: A, i: Nat, x: A) → A { o.mul(taylor_factor(o, eq, lt, le, k, i), OrderedField::npow(o, Ring_sub(o, x, a), i)) }
 
 theorem taylor_basis_center<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a: A, i: Nat): eq(taylor_basis(o, eq, lt, le, k, a, Succ(i), a), o.zero) {
     let s = k.ring.sem.sr.semiring;
     let t = taylor_factor(o, eq, lt, le, k, Succ(i));
     let x = Ring_sub(o, a, a);
-    let p = OrderedField_npow(o, x, i);
+    let p = OrderedField::npow(o, x, i);
     let h = s.eqv.join(o.mul(p, x), o.mul(p, o.zero), o.zero, s.productRespect(p, p, x, o.zero, s.eqv.selfRel(p), k.ring.inv_r(a)), s.mul_zero(p));
     s.eqv.join(o.mul(t, o.mul(p, x)), o.mul(t, o.zero), o.zero, s.productRespect(t, t, o.mul(p, x), o.zero, s.eqv.selfRel(t), h), s.mul_zero(t))
 }
@@ -124,8 +124,8 @@ theorem taylor_basis_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let s = k.ring.sem.sr.semiring;
     let u = |x: A| AbsLe(o, le, x, r);
     let f = |x: A| Ring_sub(o, x, a);
-    let g = |x: A| OrderedField_npow(o, x, Succ(i));
-    let q = |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, Succ(i));
+    let g = |x: A| OrderedField::npow(o, x, Succ(i));
+    let q = |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, Succ(i));
     let w: BoundedOn(o, le, u, |x: A| x, r) = MkAnd(b.left, |x: A, dx: u(x)| dx);
     let h = DerivOn_chain(o, eq, lt, le, k, d, u, f, g, |x: A| o.one, q, o.add(o.mul(o.one, o.one), o.one), q(r), b.right, taylor_shift(o, eq, lt, le, k, d, a), DerivOn_pow(o, eq, lt, le, k, u, r, w, Succ(i)), BoundedOn_const(o, eq, lt, le, k, d, o.one), BoundedOn_npow_deriv(o, eq, lt, le, k, u, r, w, Succ(i)));
     let j = taylor_factor(o, eq, lt, le, k, i);
@@ -134,9 +134,9 @@ theorem taylor_basis_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let v = taylor_basis(o, eq, lt, le, k, a, Succ(i));
     let p = |x: A| o.mul(q(f(x)), o.one);
     DerivOn_congr(o, eq, lt, le, k, d, v, v, |x: A| o.mul(t, p(x)), taylor_basis(o, eq, lt, le, k, a, i), |x: A, dx: d(x)| s.eqv.selfRel(v(x)), |x: A, dx: d(x)| {
-        let y = OrderedField_npow(o, f(x), i);
+        let y = OrderedField::npow(o, f(x), i);
         let z = q(f(x));
-        s.eqv.join(o.mul(t, p(x)), o.mul(t, z), o.mul(j, y), s.productRespect(t, t, p(x), z, s.eqv.selfRel(t), s.mul_one(z)), s.eqv.join(o.mul(t, z), o.mul(o.mul(t, m), y), o.mul(j, y), s.eqv.swap(o.mul(o.mul(t, m), y), o.mul(t, z), s.productAssoc(t, m, y)), s.productRespect(o.mul(t, m), j, y, y, OrderedField_div_mul_cancel(o, eq, lt, le, k, j, m, Inr(OrderedField_of_nat_pos(o, eq, lt, le, k, i))), s.eqv.selfRel(y))))
+        s.eqv.join(o.mul(t, p(x)), o.mul(t, z), o.mul(j, y), s.productRespect(t, t, p(x), z, s.eqv.selfRel(t), s.mul_one(z)), s.eqv.join(o.mul(t, z), o.mul(o.mul(t, m), y), o.mul(j, y), s.eqv.swap(o.mul(o.mul(t, m), y), o.mul(t, z), s.productAssoc(t, m, y)), s.productRespect(o.mul(t, m), j, y, y, OrderedField::div_mul_cancel(o, eq, lt, le, k, j, m, Inr(OrderedField::of_nat_pos(o, eq, lt, le, k, i))), s.eqv.selfRel(y))))
     }, DerivOn_scale(o, eq, lt, le, k, d, t, |x: A| g(f(x)), p, h))
 }
 

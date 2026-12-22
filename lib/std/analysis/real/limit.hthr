@@ -43,7 +43,7 @@ theorem DerivOn_of_approx<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ord
         let b = approx(e, pe);
         MkExists(b.witness, MkAnd(b.proof.left, |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, o.add(y, o.inv(x)), h), hh: le(h, b.witness)| {
             let v = b.proof.right(x, y, h, dx, dy, hxy, hh);
-            OrderedField_abs_le_of_forall_pos(o, eq, lt, le, k, o.add(o.add(f(y), o.inv(f(x))), o.inv(o.mul(g(x), o.add(y, o.inv(x))))), o.mul(e, h), v.witness, v.proof.left, v.proof.right)
+            OrderedField::abs_le_of_forall_pos(o, eq, lt, le, k, o.add(o.add(f(y), o.inv(f(x))), o.inv(o.mul(g(x), o.add(y, o.inv(x))))), o.mul(e, h), v.witness, v.proof.left, v.proof.right)
         }))
     }
 }
@@ -66,58 +66,58 @@ theorem DerivOn_congr<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
     }
 }
 
-theorem BoundedOn_npow_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), n: Nat): BoundedOn(o, le, d, |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, n), OrderedField_npow_deriv(o, eq, lt, le, k, r, n)) {
+theorem BoundedOn_npow_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), n: Nat): BoundedOn(o, le, d, |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, n), OrderedField::npow_deriv(o, eq, lt, le, k, r, n)) {
     let g = analysis_group(o, eq, lt, le, k);
     match n {
         Zero => MkAnd(StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.zero), |x: A, dx: d(x)| LocatedAddGroup_abs_le_zero(o, eq, lt, le, g, o.zero, o.zero, g.group.add.strict.eqv.selfRel(o.zero), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.zero))),
         Succ(i) => {
             let a = k.of_nat(Succ(i));
-            let p = OrderedField_of_nat_nonneg(o, eq, lt, le, k, Succ(i));
-            let u = OrderedField_npow(o, r, i);
+            let p = OrderedField::of_nat_nonneg(o, eq, lt, le, k, Succ(i));
+            let u = OrderedField::npow(o, r, i);
             let v = BoundedOn_pow(o, eq, lt, le, k, d, |x: A| x, r, b, i);
             MkAnd(OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, a, u, p, v.left), |x: A, dx: d(x)| {
                 let s = g.group.add.strict;
                 let lo = StrictOrder::le_respects(eq, lt, le, s, o.inv(a), o.inv(a), o.inv(o.zero), o.zero, s.eqv.selfRel(o.inv(a)), OrderedAddGroup_neg_zero(o, eq, lt, le, g.group), LocatedAddGroup_neg_le(o, eq, lt, le, g, o.zero, a, p));
-                OrderedField_abs_le_mul(o, eq, lt, le, k, a, OrderedField_npow(o, x, i), a, u, MkAnd(PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(s, k.ring.sem.located.cotrans), o.inv(a), o.zero, a, lo, p), StrictOrder::le_refl(eq, lt, le, s, a)), v.right(x, dx))
+                OrderedField::abs_le_mul(o, eq, lt, le, k, a, OrderedField::npow(o, x, i), a, u, MkAnd(PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(s, k.ring.sem.located.cotrans), o.inv(a), o.zero, a, lo, p), StrictOrder::le_refl(eq, lt, le, s, a)), v.right(x, dx))
             })
         },
     }
 }
 
-theorem DerivOn_pow_factor<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A, n: Nat): eq(o.mul(x, OrderedField_npow_deriv(o, eq, lt, le, k, x, n)), o.mul(k.of_nat(n), OrderedField_npow(o, x, n))) {
+theorem DerivOn_pow_factor<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A, n: Nat): eq(o.mul(x, OrderedField::npow_deriv(o, eq, lt, le, k, x, n)), o.mul(k.of_nat(n), OrderedField::npow(o, x, n))) {
     let s = k.ring.sem.sr.semiring;
     let q = s.eqv;
     match n {
-        Zero => q.join(o.mul(x, o.zero), o.zero, o.mul(k.of_nat(0), o.one), s.mul_zero(x), q.swap(o.mul(k.of_nat(0), o.one), o.zero, OrderedField_of_nat_zero_mul(o, eq, lt, le, k, o.one))),
+        Zero => q.join(o.mul(x, o.zero), o.zero, o.mul(k.of_nat(0), o.one), s.mul_zero(x), q.swap(o.mul(k.of_nat(0), o.one), o.zero, OrderedField::of_nat_zero_mul(o, eq, lt, le, k, o.one))),
         Succ(i) => {
             let a = k.of_nat(Succ(i));
-            let p = OrderedField_npow(o, x, i);
+            let p = OrderedField::npow(o, x, i);
             q.join(o.mul(x, o.mul(a, p)), o.mul(o.mul(a, p), x), o.mul(a, o.mul(p, x)), k.ring.sem.sr.comm(x, o.mul(a, p)), s.productAssoc(a, p, x))
         },
     }
 }
 
-theorem DerivOn_pow_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A, n: Nat): eq(o.add(o.mul(OrderedField_npow(o, x, n), o.one), o.mul(x, OrderedField_npow_deriv(o, eq, lt, le, k, x, n))), OrderedField_npow_deriv(o, eq, lt, le, k, x, Succ(n))) {
+theorem DerivOn_pow_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A, n: Nat): eq(o.add(o.mul(OrderedField::npow(o, x, n), o.one), o.mul(x, OrderedField::npow_deriv(o, eq, lt, le, k, x, n))), OrderedField::npow_deriv(o, eq, lt, le, k, x, Succ(n))) {
     let s = k.ring.sem.sr.semiring;
     let q = s.eqv;
     let a = k.of_nat(n);
     let b = k.of_nat(Succ(n));
-    let p = OrderedField_npow(o, x, n);
+    let p = OrderedField::npow(o, x, n);
     let u = o.mul(p, o.one);
-    let v = o.mul(x, OrderedField_npow_deriv(o, eq, lt, le, k, x, n));
+    let v = o.mul(x, OrderedField::npow_deriv(o, eq, lt, le, k, x, n));
     let t = o.add(o.mul(a, p), o.mul(o.one, p));
     let j = o.mul(o.add(a, o.one), p);
     q.join(o.add(u, v), o.add(v, u), o.mul(b, p), s.sum.comm(u, v), q.join(o.add(v, u), t, o.mul(b, p), s.sum.respect(v, o.mul(a, p), u, o.mul(o.one, p), DerivOn_pow_factor(o, eq, lt, le, k, x, n), k.ring.sem.sr.comm(p, o.one)), q.join(t, j, o.mul(b, p), q.swap(j, t, s.dist.distrib_r(a, o.one, p)), s.productRespect(o.add(a, o.one), b, p, p, q.swap(b, o.add(a, o.one), k.of_nat_succ(n)), q.selfRel(p)))))
 }
 
-theorem DerivOn_pow<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), n: Nat): DerivOn(o, lt, le, d, |x: A| OrderedField_npow(o, x, n), |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, n)) {
+theorem DerivOn_pow<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), n: Nat): DerivOn(o, lt, le, d, |x: A| OrderedField::npow(o, x, n), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, n)) {
     match n {
         Zero => DerivOn_const(o, eq, lt, le, k, d, o.one),
         Succ(i) with (ih) => {
-            let f = |x: A| OrderedField_npow(o, x, i);
-            let p = |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, i);
+            let f = |x: A| OrderedField::npow(o, x, i);
+            let p = |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, i);
             let g = |x: A| o.mul(f(x), x);
-            DerivOn_congr(o, eq, lt, le, k, d, g, g, |x: A| o.add(o.mul(f(x), o.one), o.mul(x, p(x))), |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, Succ(i)), |x: A, dx: d(x)| k.ring.sem.sr.semiring.eqv.selfRel(g(x)), |x: A, dx: d(x)| DerivOn_pow_step(o, eq, lt, le, k, x, i), DerivOn_mul(o, eq, lt, le, k, d, f, |x: A| x, p, |x: A| o.one, f(r), r, p(r), o.add(o.mul(o.one, o.one), o.one), ih, DerivOn_id(o, eq, lt, le, k, d), BoundedOn_pow(o, eq, lt, le, k, d, |x: A| x, r, b, i), b, BoundedOn_npow_deriv(o, eq, lt, le, k, d, r, b, i), BoundedOn_const(o, eq, lt, le, k, d, o.one)))
+            DerivOn_congr(o, eq, lt, le, k, d, g, g, |x: A| o.add(o.mul(f(x), o.one), o.mul(x, p(x))), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, Succ(i)), |x: A, dx: d(x)| k.ring.sem.sr.semiring.eqv.selfRel(g(x)), |x: A, dx: d(x)| DerivOn_pow_step(o, eq, lt, le, k, x, i), DerivOn_mul(o, eq, lt, le, k, d, f, |x: A| x, p, |x: A| o.one, f(r), r, p(r), o.add(o.mul(o.one, o.one), o.one), ih, DerivOn_id(o, eq, lt, le, k, d), BoundedOn_pow(o, eq, lt, le, k, d, |x: A| x, r, b, i), b, BoundedOn_npow_deriv(o, eq, lt, le, k, d, r, b, i), BoundedOn_const(o, eq, lt, le, k, d, o.one)))
         },
     }
 }
@@ -129,4 +129,4 @@ theorem DerivOn_range<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
     }
 }
 
-theorem DerivOn_poly<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), c: Nat → A, n: Nat): DerivOn(o, lt, le, d, |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField_npow(o, x, i))), |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField_npow_deriv(o, eq, lt, le, k, x, i)))) { DerivOn_range(o, eq, lt, le, k, d, |i: Nat, x: A| o.mul(c(i), OrderedField_npow(o, x, i)), |i: Nat, x: A| o.mul(c(i), OrderedField_npow_deriv(o, eq, lt, le, k, x, i)), n, |i: Nat, hi: i < n| DerivOn_scale(o, eq, lt, le, k, d, c(i), |x: A| OrderedField_npow(o, x, i), |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, i), DerivOn_pow(o, eq, lt, le, k, d, r, b, i))) }
+theorem DerivOn_poly<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), c: Nat → A, n: Nat): DerivOn(o, lt, le, d, |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow(o, x, i))), |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)))) { DerivOn_range(o, eq, lt, le, k, d, |i: Nat, x: A| o.mul(c(i), OrderedField::npow(o, x, i)), |i: Nat, x: A| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)), n, |i: Nat, hi: i < n| DerivOn_scale(o, eq, lt, le, k, d, c(i), |x: A| OrderedField::npow(o, x, i), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, i), DerivOn_pow(o, eq, lt, le, k, d, r, b, i))) }

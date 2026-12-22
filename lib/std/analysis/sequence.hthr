@@ -19,12 +19,12 @@ theorem analysis_triangle<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ord
     let b = o.add(y, o.inv(z));
     let c = o.add(z, o.inv(y));
     let hc = LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.inv(b), c, h, h, LocatedAddGroup_abs_le_neg(o, eq, lt, le, g, b, h, hy), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, z), StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, h));
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.add(a, c), o.add(x, o.inv(y)), o.add(h, h), e, LocatedAddGroup_abs_le_add(o, eq, lt, le, g, a, c, h, h, hx, hc), OrderedAddGroup_sub_add_sub(o, eq, lt, le, g.group, x, z, y), StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(h, h), e, OrderedField_half_add(o, eq, lt, le, k, e)))
+    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.add(a, c), o.add(x, o.inv(y)), o.add(h, h), e, LocatedAddGroup_abs_le_add(o, eq, lt, le, g, a, c, h, h, hx, hc), OrderedAddGroup_sub_add_sub(o, eq, lt, le, g.group, x, z, y), StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(h, h), e, OrderedField::half_add(o, eq, lt, le, k, e)))
 }
 
 theorem Converges_cauchy<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, x: A, h: SeqConverges(o, lt, le, xs, x)): CauchySeq(o, lt, le, xs) {
     |e: A, p: lt(o.zero, e)| {
-        let a = h(fieldHalf(o, eq, lt, le, k, e), OrderedField_half_pos(o, eq, lt, le, k, e, p));
+        let a = h(fieldHalf(o, eq, lt, le, k, e), OrderedField::half_pos(o, eq, lt, le, k, e, p));
         MkExists(a.witness, |m, n: Nat, hm: a.witness <= m, hn: a.witness <= n| analysis_triangle(o, eq, lt, le, k, xs(m), xs(n), x, e, a.proof(m, hm), a.proof(n, hn)))
     }
 }
@@ -47,7 +47,7 @@ fn Contraction_orbit<A>(f: A → A, x: A, n: Nat) → A {
     }
 }
 
-fn OrderedField_npow<A>(o: RingOps<A>, x: A, n: Nat) → A { rangePower(o, x, n) }
+fn OrderedField::npow<A>(o: RingOps<A>, x: A, n: Nat) → A { rangePower(o, x, n) }
 
 theorem analysis_reverse<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, e: A, h: AbsLe(o, le, o.add(x, o.inv(y)), e)): AbsLe(o, le, o.add(y, o.inv(x)), e) {
     let g = analysis_group(o, eq, lt, le, k);
@@ -59,15 +59,15 @@ theorem Converges_unique<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     let g = analysis_group(o, eq, lt, le, k);
     OrderedAddGroup_same_of_close(o, eq, lt, le, g.group, x, y, |e: A, pe: lt(o.zero, e)| {
         let d = fieldHalf(o, eq, lt, le, k, e);
-        let pd = OrderedField_half_pos(o, eq, lt, le, k, e, pe);
+        let pd = OrderedField::half_pos(o, eq, lt, le, k, e, pe);
         let t = fieldHalf(o, eq, lt, le, k, d);
-        let pt = OrderedField_half_pos(o, eq, lt, le, k, d, pd);
+        let pt = OrderedField::half_pos(o, eq, lt, le, k, d, pd);
         let a = hx(t, pt);
         let b = hy(t, pt);
         let n = a.witness + b.witness;
         let u = analysis_reverse(o, eq, lt, le, k, xs(n), x, t, a.proof(n, le_add_l(a.witness, b.witness)));
         let v = analysis_reverse(o, eq, lt, le, k, xs(n), y, t, b.proof(n, le_add_r(a.witness, b.witness)));
-        LocatedAddGroup_abs_lt_of_abs_le(o, eq, lt, le, g, o.add(x, o.inv(y)), d, e, analysis_triangle(o, eq, lt, le, k, x, y, xs(n), d, u, v), OrderedField_half_lt(o, eq, lt, le, k, e, pe))
+        LocatedAddGroup_abs_lt_of_abs_le(o, eq, lt, le, g, o.add(x, o.inv(y)), d, e, analysis_triangle(o, eq, lt, le, k, x, y, xs(n), d, u, v), OrderedField::half_lt(o, eq, lt, le, k, e, pe))
     })
 }
 
@@ -98,11 +98,11 @@ theorem analysis_sub_add<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
 theorem Converges_add<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs, ys: Nat → A, x, y: A, hx: SeqConverges(o, lt, le, xs, x), hy: SeqConverges(o, lt, le, ys, y)): SeqConverges(o, lt, le, |i: Nat| o.add(xs(i), ys(i)), o.add(x, y)) {
     |e: A, pe: lt(o.zero, e)| {
         let d = fieldHalf(o, eq, lt, le, k, e);
-        let pd = OrderedField_half_pos(o, eq, lt, le, k, e, pe);
+        let pd = OrderedField::half_pos(o, eq, lt, le, k, e, pe);
         let a = hx(d, pd);
         let b = hy(d, pd);
         let j = a.witness + b.witness;
-        MkExists(j, |n: Nat, hn: j <= n| LocatedAddGroup_abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, xs(n), x), Ring_sub(o, ys(n), y), Ring_sub(o, o.add(xs(n), ys(n)), o.add(x, y)), d, d, e, a.proof(n, le_trans(a.witness, j, n, le_add_l(a.witness, b.witness), hn)), b.proof(n, le_trans(b.witness, j, n, le_add_r(a.witness, b.witness), hn)), analysis_sub_add(o, eq, lt, le, k, xs(n), ys(n), x, y), StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(d, d), e, OrderedField_half_add(o, eq, lt, le, k, e))))
+        MkExists(j, |n: Nat, hn: j <= n| LocatedAddGroup_abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, xs(n), x), Ring_sub(o, ys(n), y), Ring_sub(o, o.add(xs(n), ys(n)), o.add(x, y)), d, d, e, a.proof(n, le_trans(a.witness, j, n, le_add_l(a.witness, b.witness), hn)), b.proof(n, le_trans(b.witness, j, n, le_add_r(a.witness, b.witness), hn)), analysis_sub_add(o, eq, lt, le, k, xs(n), ys(n), x, y), StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(d, d), e, OrderedField::half_add(o, eq, lt, le, k, e))))
     }
 }
 
@@ -137,7 +137,7 @@ theorem Contraction_fixed_unique<A>(o: RingOps<A>, eq, lt, le: A → A → Sort,
 
 theorem Contraction_converges<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, c: A, h: Contraction(o, lt, le, f, c), xs: Nat → A, x: A, hx: SeqConverges(o, lt, le, xs, x)): SeqConverges(o, lt, le, |n: Nat| f(xs(n)), f(x)) {
     |e: A, pe: lt(o.zero, e)| {
-        let s = OrderedField_shrink(o, eq, lt, le, k, c, e, h.left, pe);
+        let s = OrderedField::shrink(o, eq, lt, le, k, c, e, h.left, pe);
         let w = hx(s.witness, s.proof.left);
         MkExists(w.witness, |n: Nat, hn: w.witness <= n| {
             let z = Ring_sub(o, f(xs(n)), f(x));
@@ -177,17 +177,17 @@ theorem analysis_budget_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let m = o.mul(o.add(k.of_nat(n), o.one), d);
     let l = q.join(a, m, o.add(b, d), s.productRespect(k.of_nat(Succ(n)), o.add(k.of_nat(n), o.one), d, d, k.of_nat_succ(n), q.selfRel(d)), q.join(m, o.add(b, o.mul(o.one, d)), o.add(b, d), s.dist.distrib_r(k.of_nat(n), o.one, d), s.sum.respect(b, b, o.mul(o.one, d), d, q.selfRel(b), s.one_mul(d))));
     let t = o.mul(c, o.add(a, e));
-    StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, t, t, o.add(a, z), o.add(b, e), q.selfRel(t), q.join(o.add(a, z), o.add(o.add(b, d), z), o.add(b, e), s.sum.respect(a, o.add(b, d), z, z, l, q.selfRel(z)), q.join(o.add(o.add(b, d), z), o.add(b, o.add(d, z)), o.add(b, e), s.sum.assoc(b, d, z), s.sum.respect(b, b, o.add(d, z), e, q.selfRel(b), he))), analysis_budget(o, eq, lt, le, k, c, e, a, hc, OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, k.of_nat(Succ(n)), d, OrderedField_of_nat_nonneg(o, eq, lt, le, k, Succ(n)), hd)))
+    StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, t, t, o.add(a, z), o.add(b, e), q.selfRel(t), q.join(o.add(a, z), o.add(o.add(b, d), z), o.add(b, e), s.sum.respect(a, o.add(b, d), z, z, l, q.selfRel(z)), q.join(o.add(o.add(b, d), z), o.add(b, o.add(d, z)), o.add(b, e), s.sum.assoc(b, d, z), s.sum.respect(b, b, o.add(d, z), e, q.selfRel(b), he))), analysis_budget(o, eq, lt, le, k, c, e, a, hc, OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, k.of_nat(Succ(n)), d, OrderedField::of_nat_nonneg(o, eq, lt, le, k, Succ(n)), hd)))
 }
 
-theorem OrderedField_npow_small_close<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), c, e, d: A, hc: le(o.zero, c), h1: lt(c, o.one), hd: le(o.zero, d), he: eq(o.add(d, o.mul(c, e)), e), n: Nat): Pi(|w: A| le(w, o.add(o.mul(k.of_nat(n), d), e)) → le(o.mul(OrderedField_npow(o, c, n), w), e)) {
+theorem OrderedField::npow_small_close<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), c, e, d: A, hc: le(o.zero, c), h1: lt(c, o.one), hd: le(o.zero, d), he: eq(o.add(d, o.mul(c, e)), e), n: Nat): Pi(|w: A| le(w, o.add(o.mul(k.of_nat(n), d), e)) → le(o.mul(OrderedField::npow(o, c, n), w), e)) {
     let s = k.ring.sem.sr.semiring;
     let r = k.ring.sem.located.add.strict;
     let a = |i: Nat| o.add(o.mul(k.of_nat(i), d), e);
     match n {
-        Zero => |w: A, h: le(w, a(0))| StrictOrder::le_respects(eq, lt, le, r, w, o.mul(o.one, w), a(0), e, s.eqv.swap(o.mul(o.one, w), w, s.one_mul(w)), s.eqv.join(a(0), o.add(o.zero, e), e, s.sum.respect(o.mul(k.of_nat(0), d), o.zero, e, e, OrderedField_of_nat_zero_mul(o, eq, lt, le, k, d), s.eqv.selfRel(e)), s.sum.leftUnit(e)), h),
+        Zero => |w: A, h: le(w, a(0))| StrictOrder::le_respects(eq, lt, le, r, w, o.mul(o.one, w), a(0), e, s.eqv.swap(o.mul(o.one, w), w, s.one_mul(w)), s.eqv.join(a(0), o.add(o.zero, e), e, s.sum.respect(o.mul(k.of_nat(0), d), o.zero, e, e, OrderedField::of_nat_zero_mul(o, eq, lt, le, k, d), s.eqv.selfRel(e)), s.sum.leftUnit(e)), h),
         Succ(m) with (ih) => |w: A, h: le(w, a(Succ(m)))| {
-            let p = OrderedField_npow(o, c, m);
+            let p = OrderedField::npow(o, c, m);
             let x = o.mul(p, o.mul(c, w));
             let y = o.mul(o.mul(p, c), w);
             StrictOrder::le_respects(eq, lt, le, r, x, y, e, e, s.eqv.swap(y, x, s.productAssoc(p, c, w)), s.eqv.selfRel(e), ih(o.mul(c, w), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(r, k.ring.sem.located.cotrans), o.mul(c, w), o.mul(c, a(Succ(m))), a(m), OrderedSemiring_mul_le_mono_l(o, eq, lt, le, k.ring.sem, w, a(Succ(m)), c, h, hc), analysis_budget_step(o, eq, lt, le, k, c, e, d, h1, hd, he, m))))
@@ -195,15 +195,15 @@ theorem OrderedField_npow_small_close<A>(o: RingOps<A>, eq, lt, le: A → A → 
     }
 }
 
-theorem OrderedField_npow_small<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), c, w: A, hc: le(o.zero, c), h1: lt(c, o.one), e: A, pe: lt(o.zero, e)): ∃ n: Nat, le(o.mul(OrderedField_npow(o, c, n), w), e) {
+theorem OrderedField::npow_small<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), c, w: A, hc: le(o.zero, c), h1: lt(c, o.one), e: A, pe: lt(o.zero, e)): ∃ n: Nat, le(o.mul(OrderedField::npow(o, c, n), w), e) {
     let g = analysis_group(o, eq, lt, le, k).group;
     let r = g.add.strict;
     let z = o.mul(c, e);
     let d = Ring_sub(o, e, z);
     let pd = OrderedAddGroup_sub_pos(o, eq, lt, le, g, z, e, StrictOrder::lt_respects_r(eq, lt, le, r, z, o.mul(o.one, e), e, k.ring.sem.sr.semiring.one_mul(e), OrderedSemiring_mul_lt_mono_r(o, eq, lt, le, k.ring.sem, c, o.one, e, h1, pe)));
-    let t = OrderedField_archimedean_mul(o, eq, lt, le, k, w, d, pd);
+    let t = OrderedField::archimedean_mul(o, eq, lt, le, k, w, d, pd);
     let a = o.mul(k.of_nat(t.witness), d);
-    MkExists(t.witness, OrderedField_npow_small_close(o, eq, lt, le, k, c, e, d, hc, h1, StrictOrder::le_of_lt(eq, lt, le, r, o.zero, d, pd), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, e, z), t.witness, w, StrictOrder::le_respects(eq, lt, le, r, o.add(w, o.zero), w, o.add(a, e), o.add(a, e), g.add.sum.rightUnit(w), r.eqv.selfRel(o.add(a, e)), LocatedAddMonoid_add_le_mono(o, eq, lt, le, k.ring.sem.located, w, a, o.zero, e, t.proof, StrictOrder::le_of_lt(eq, lt, le, r, o.zero, e, pe)))))
+    MkExists(t.witness, OrderedField::npow_small_close(o, eq, lt, le, k, c, e, d, hc, h1, StrictOrder::le_of_lt(eq, lt, le, r, o.zero, d, pd), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, e, z), t.witness, w, StrictOrder::le_respects(eq, lt, le, r, o.add(w, o.zero), w, o.add(a, e), o.add(a, e), g.add.sum.rightUnit(w), r.eqv.selfRel(o.add(a, e)), LocatedAddMonoid_add_le_mono(o, eq, lt, le, k.ring.sem.located, w, a, o.zero, e, t.proof, StrictOrder::le_of_lt(eq, lt, le, r, o.zero, e, pe)))))
 }
 
 // Invariant ball of radius d/(1-c), where d bounds the first increment.
@@ -214,13 +214,13 @@ theorem Contraction_radius<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let b = Ring_sub(o, o.one, c);
     let p = OrderedAddGroup_sub_pos(o, eq, lt, le, g, c, o.one, hc);
     let side: ApartBy(lt, b, o.zero) = Inr(p);
-    let w = OrderedField_div(o, eq, lt, le, k, d, b, side);
+    let w = OrderedField::div(o, eq, lt, le, k, d, b, side);
     let z = o.mul(c, w);
     let a = o.mul(w, o.one);
     let u = o.mul(w, o.inv(c));
     let hu = q.join(u, o.inv(o.mul(w, c)), o.inv(z), Ring_mul_neg(o, eq, MkRing(s, k.ring.inv_r), w, c), OrderedAddGroup_inv_respects(o, eq, lt, le, g, o.mul(w, c), z, k.ring.sem.sr.comm(w, c)));
-    let h = q.join(d, o.mul(w, b), Ring_sub(o, w, z), q.swap(o.mul(w, b), d, OrderedField_div_mul_cancel(o, eq, lt, le, k, d, b, side)), q.join(o.mul(w, b), o.add(a, u), Ring_sub(o, w, z), s.dist.distrib_l(w, o.one, o.inv(c)), s.sum.respect(a, w, u, o.inv(z), s.mul_one(w), hu)));
-    MkExists(w, MkAnd(OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, d, k.recip(b, side), hd, StrictOrder::le_of_lt(eq, lt, le, g.add.strict, o.zero, k.recip(b, side), OrderedField_recip_pos(o, eq, lt, le, k, b, side, p))), q.join(o.add(z, d), o.add(d, z), w, s.sum.comm(z, d), q.join(o.add(d, z), o.add(Ring_sub(o, w, z), z), w, s.sum.respect(d, Ring_sub(o, w, z), z, z, h, q.selfRel(z)), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, w, z)))))
+    let h = q.join(d, o.mul(w, b), Ring_sub(o, w, z), q.swap(o.mul(w, b), d, OrderedField::div_mul_cancel(o, eq, lt, le, k, d, b, side)), q.join(o.mul(w, b), o.add(a, u), Ring_sub(o, w, z), s.dist.distrib_l(w, o.one, o.inv(c)), s.sum.respect(a, w, u, o.inv(z), s.mul_one(w), hu)));
+    MkExists(w, MkAnd(OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, d, k.recip(b, side), hd, StrictOrder::le_of_lt(eq, lt, le, g.add.strict, o.zero, k.recip(b, side), OrderedField::recip_pos(o, eq, lt, le, k, b, side, p))), q.join(o.add(z, d), o.add(d, z), w, s.sum.comm(z, d), q.join(o.add(d, z), o.add(Ring_sub(o, w, z), z), w, s.sum.respect(d, Ring_sub(o, w, z), z, z, h, q.selfRel(z)), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, w, z)))))
 }
 
 theorem Contraction_ball<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, c: A, hf: Contraction(o, lt, le, f, c), x, d, w: A, hd: AbsLe(o, le, Ring_sub(o, f(x), x), d), hw: le(o.zero, w), h: eq(o.add(o.mul(c, w), d), w), n: Nat): AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, n), x), w) {
@@ -236,9 +236,9 @@ theorem Contraction_ball<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     }
 }
 
-theorem Contraction_tail_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, c: A, hf: Contraction(o, lt, le, f, c), x, w: A, n: Nat, ih: Pi(|i: Nat| n <= i → AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, i), Contraction_orbit(f, x, n)), o.mul(OrderedField_npow(o, c, n), w))), m: Nat): Succ(n) <= m → AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, m), Contraction_orbit(f, x, Succ(n))), o.mul(OrderedField_npow(o, c, Succ(n)), w)) {
+theorem Contraction_tail_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, c: A, hf: Contraction(o, lt, le, f, c), x, w: A, n: Nat, ih: Pi(|i: Nat| n <= i → AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, i), Contraction_orbit(f, x, n)), o.mul(OrderedField::npow(o, c, n), w))), m: Nat): Succ(n) <= m → AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, m), Contraction_orbit(f, x, Succ(n))), o.mul(OrderedField::npow(o, c, Succ(n)), w)) {
     let xs = Contraction_orbit(f, x);
-    let p = OrderedField_npow(o, c, n);
+    let p = OrderedField::npow(o, c, n);
     let a = o.mul(c, o.mul(p, w));
     let b = o.mul(o.mul(p, c), w);
     let s = k.ring.sem.sr.semiring;
@@ -252,7 +252,7 @@ theorem Contraction_tail_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k:
     }
 }
 
-theorem Contraction_tail<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, c: A, hf: Contraction(o, lt, le, f, c), x, w: A, ball: Pi(|i: Nat| AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, i), x), w)), n: Nat): Pi(|i: Nat| n <= i → AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, i), Contraction_orbit(f, x, n)), o.mul(OrderedField_npow(o, c, n), w))) {
+theorem Contraction_tail<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, c: A, hf: Contraction(o, lt, le, f, c), x, w: A, ball: Pi(|i: Nat| AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, i), x), w)), n: Nat): Pi(|i: Nat| n <= i → AbsLe(o, le, Ring_sub(o, Contraction_orbit(f, x, i), Contraction_orbit(f, x, n)), o.mul(OrderedField::npow(o, c, n), w))) {
     let s = k.ring.sem.sr.semiring;
     match n {
         Zero => |i: Nat, hi: 0 <= i| {
@@ -268,12 +268,12 @@ theorem Contraction_cauchy_close<A>(o: RingOps<A>, eq, lt, le: A → A → Sort,
     let xs = Contraction_orbit(f, x);
     |e: A, pe: lt(o.zero, e)| {
         let a = fieldHalf(o, eq, lt, le, k, e);
-        let b = OrderedField_npow_small(o, eq, lt, le, k, c, w, hf.left, hf.right.left, a, OrderedField_half_pos(o, eq, lt, le, k, e, pe));
+        let b = OrderedField::npow_small(o, eq, lt, le, k, c, w, hf.left, hf.right.left, a, OrderedField::half_pos(o, eq, lt, le, k, e, pe));
         let j = b.witness;
         let tail = Contraction_tail(o, eq, lt, le, k, f, c, hf, x, w, ball, j);
         let close = |i: Nat, hi: j <= i| {
             let z = Ring_sub(o, xs(i), xs(j));
-            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, z, z, o.mul(OrderedField_npow(o, c, j), w), a, tail(i, hi), g.group.add.strict.eqv.selfRel(z), b.proof)
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, z, z, o.mul(OrderedField::npow(o, c, j), w), a, tail(i, hi), g.group.add.strict.eqv.selfRel(z), b.proof)
         };
         MkExists(j, |m, n: Nat, hm: j <= m, hn: j <= n| analysis_triangle(o, eq, lt, le, k, xs(m), xs(n), xs(j), e, close(m, hm), close(n, hn)))
     }
@@ -283,7 +283,7 @@ theorem Contraction_cauchy<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let g = analysis_group(o, eq, lt, le, k);
     let u = Ring_sub(o, f(x), x);
     let d = o.add(o.mul(u, u), o.one);
-    let hd = OrderedField_abs_le_sq_succ(o, eq, lt, le, k, u);
+    let hd = OrderedField::abs_le_sq_succ(o, eq, lt, le, k, u);
     let t = Contraction_radius(o, eq, lt, le, k, c, d, hf.right.left, LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, g, u, d, hd));
     let w = t.witness;
     Contraction_cauchy_close(o, eq, lt, le, k, f, c, hf, x, w, Contraction_ball(o, eq, lt, le, k, f, c, hf, x, d, w, hd, t.proof.left, t.proof.right))

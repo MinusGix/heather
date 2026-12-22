@@ -22,7 +22,7 @@ theorem IsSup_le_upper<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordere
 
 theorem IsSup_unique<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, u, v: A, h: IsSup(o, lt, le, s, u), j: IsSup(o, lt, le, s, v)): eq(u, v) { StrictOrder::le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, u, v, IsSup_le_upper(o, eq, lt, le, k, s, u, v, h, j.left), IsSup_le_upper(o, eq, lt, le, k, s, v, u, j, h.left)) }
 
-fn Bisection<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, s: A → Sort, c, w: A, n: Nat, a, b: A) → Sort { And::<UpperBound(le, s, b), And::<∃ x: A, And::<s(x), lt(a, x)>, eq(o.add(b, o.inv(a)), o.mul(OrderedField_npow(o, c, n), w))>> }
+fn Bisection<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, s: A → Sort, c, w: A, n: Nat, a, b: A) → Sort { And::<UpperBound(le, s, b), And::<∃ x: A, And::<s(x), lt(a, x)>, eq(o.add(b, o.inv(a)), o.mul(OrderedField::npow(o, c, n), w))>> }
 
 theorem Bisection_stage_lt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, c, w: A, n, m: Nat, a, b, x, y: A, h: Bisection(o, eq, lt, le, s, c, w, n, a, b), j: Bisection(o, eq, lt, le, s, c, w, m, x, y)): lt(a, y) {
     let v = h.right.left;
@@ -109,14 +109,14 @@ theorem OrderComplete_below_located<A>(o: RingOps<A>, eq, lt, le: A → A → So
         let gap = Ring_sub(o, b, a);
         let pg = OrderedAddGroup_sub_pos(o, eq, lt, le, g, a, b, ab);
         let t = fieldHalf(o, eq, lt, le, k, gap);
-        let pt = OrderedField_half_pos(o, eq, lt, le, k, gap, pg);
+        let pt = OrderedField::half_pos(o, eq, lt, le, k, gap, pg);
         let d = fieldHalf(o, eq, lt, le, k, t);
-        let w = h(d, OrderedField_half_pos(o, eq, lt, le, k, t, pt));
+        let w = h(d, OrderedField::half_pos(o, eq, lt, le, k, t, pt));
         let n = w.witness;
         let x = xs(n);
         let l = o.add(a, d);
         let r = Ring_sub(o, b, d);
-        let small = StrictOrder::lt_of_same_l(eq, lt, le, g.add.strict, o.add(d, d), t, gap, OrderedField_half_add(o, eq, lt, le, k, t), OrderedField_half_lt(o, eq, lt, le, k, gap, pg));
+        let small = StrictOrder::lt_of_same_l(eq, lt, le, g.add.strict, o.add(d, d), t, gap, OrderedField::half_add(o, eq, lt, le, k, t), OrderedField::half_lt(o, eq, lt, le, k, gap, pg));
         let m = analysis_add_lt(o, eq, lt, le, k, o.add(d, d), b, a, small);
         let v = g.add.strict.eqv.join(o.add(l, d), o.add(a, o.add(d, d)), o.add(o.add(d, d), a), g.add.sum.assoc(a, d, d), g.add.sum.comm(a, o.add(d, d)));
         let lr = analysis_sub_lt(o, eq, lt, le, k, l, b, d, StrictOrder::lt_of_same_l(eq, lt, le, g.add.strict, o.add(l, d), o.add(o.add(d, d), a), b, v, m));
