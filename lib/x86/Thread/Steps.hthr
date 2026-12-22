@@ -15,33 +15,10 @@ import x86::State::Paging;
 import x86::State::Regs;
 import x86::State::Translation;
 import x86::Std::BitVec;
+import x86::Thread::Ends;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import std::num;
-
-// A set of views.
-fn Views → Sort(1) { View → Sort }
-
-// The registers and the memory are those of a view in `K`, and the registers that control paging are
-// as they were in `start`.
-record Ends(K: Views, start, r: Regs, m: Bytewise) {
-    view: View,
-    paging: Regs::paging(r) == Regs::paging(start),
-    regs: View::Registers(view, r),
-    mem: (la: Linear) → m(la) == view.mem(la),
-    post: K(view)
-}
-
-// The machine refused an access that the thread may make. Nothing is stored yet, and the saved
-// registers and the memory are those of a view in `I`, from which the instruction starts again.
-record Refused(own: Rights, I: Views, start: Regs, e: Exception, r: Regs, m: Bytewise) {
-    la: Linear,
-    kind: AccessKind,
-    cause: PageFaultCause,
-    what: e == Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause),
-    may: Rights::Permits(own, kind, la),
-    again: Ends(I, start, r, m)
-}
 
 // From view `v`, every way to run one instruction of the full model leads to a view in `K`, unless
 // a page fault first sends the thread back to a view in `I`.

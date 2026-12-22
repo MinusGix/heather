@@ -133,3 +133,14 @@ theorem one_less(first, d, n, p: Nat, at: first + d == n, h: n <= p, pos: 0 < p)
         Succ(e) => rest_below(first, e, n, p, at, h)
     }
 }
+
+theorem fits_low(a, n, p, q, r: Nat, h: a < p, g: n <= q, k: p + q <= r): a + n <= r { by omega }
+
+theorem below_next(k: Nat): k < Succ(k) { by omega }
+
+theorem last_below(n: Nat, h: 0 < n): sub(n, 1) < n {
+    match n generalizing (h) {
+        Zero => h,
+        Succ(k) => below_next(k)
+    }
+}
