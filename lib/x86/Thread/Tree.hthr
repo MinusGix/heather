@@ -87,6 +87,8 @@ namespace Prog {
                 load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)), r, m)>),
                 store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<Pair<kind == StoreKind::plain, bytes == Stored::at(place, s)>, Each(|x| own.writes(x.fst) == true, s)>, rec((), r, Stored::after(s, m))>),
                 persist(f) => Pair<Regs::paging(f(r)) == Regs::paging(r), rec((), f(r), m)>,
+                // Every near jump asks for this one.
+                fence(f) => Pair<f == Fence::discardRewritten, rec((), r, m)>,
                 _ => Empty
             }
         }
@@ -108,6 +110,7 @@ namespace Prog {
                 load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
                 _ => h
             }
         }
@@ -128,6 +131,7 @@ namespace Prog {
                 load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
                 _ => h
             }
         }
@@ -149,6 +153,7 @@ namespace Prog {
                 load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
                 persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
                 _ => h
             }
         }
