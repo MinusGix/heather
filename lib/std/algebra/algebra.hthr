@@ -35,7 +35,7 @@ class Cmp<A: Sort>: Sort(1) {
     le_reflects: (x, y: A) → Reflects(le(x, y), le_bit(x, y))
 }
 
-fn Cmp_Le<A>(d: Cmp<A>, x, y: A) → Sort { d.le(x, y) }
+fn Cmp::Le<A>(d: Cmp<A>, x, y: A) → Sort { d.le(x, y) }
 
 inst fn algebra_default_nat() → Default<Nat> { MkDefault(0) }
 

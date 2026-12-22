@@ -17,7 +17,7 @@ theorem DerivOn_exact<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
         let z = o.add(a, o.inv(b));
         let hz = q.join(z, o.add(b, o.inv(b)), o.zero, k.ring.sem.located.add.sum.respect(a, b, o.inv(b), o.inv(b), exact(x, y, dx, dy), q.selfRel(o.inv(b))), k.ring.inv_r(b));
         let hn = LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.add(y, o.inv(x)), h, hxy);
-        LocatedAddGroup_abs_le_zero(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, o.mul(e, h), hz, OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, e, h, StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, pe), hn))
+        LocatedAddGroup_abs_le_zero(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, o.mul(e, h), hz, OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, e, h, StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, pe), hn))
     }))
 }
 
@@ -61,7 +61,7 @@ theorem DerivOn_congr<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
             let j = o.mul(q(x), z);
             let ab = s.sum.respect(f(y), g(y), o.inv(f(x)), o.inv(g(x)), hf(y, dy), OrderedAddGroup_inv_respects(o, eq, lt, le, r.group, f(x), g(x), hf(x, dx)));
             let ij = s.productRespect(p(x), q(x), z, z, hp(x, dx), s.eqv.selfRel(z));
-            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, r, Ring_sub(o, a, i), Ring_sub(o, b, j), o.mul(e, u), o.mul(e, u), t.proof.right(x, y, u, dx, dy, hxy, hu), s.sum.respect(a, b, o.inv(i), o.inv(j), ab, OrderedAddGroup_inv_respects(o, eq, lt, le, r.group, i, j, ij)), StrictOrder_le_refl(eq, lt, le, r.group.add.strict, o.mul(e, u)))
+            LocatedAddGroup_abs_le_weaken(o, eq, lt, le, r, Ring_sub(o, a, i), Ring_sub(o, b, j), o.mul(e, u), o.mul(e, u), t.proof.right(x, y, u, dx, dy, hxy, hu), s.sum.respect(a, b, o.inv(i), o.inv(j), ab, OrderedAddGroup_inv_respects(o, eq, lt, le, r.group, i, j, ij)), StrictOrder::le_refl(eq, lt, le, r.group.add.strict, o.mul(e, u)))
         }))
     }
 }
@@ -69,7 +69,7 @@ theorem DerivOn_congr<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
 theorem BoundedOn_npow_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), n: Nat): BoundedOn(o, le, d, |x: A| OrderedField_npow_deriv(o, eq, lt, le, k, x, n), OrderedField_npow_deriv(o, eq, lt, le, k, r, n)) {
     let g = analysis_group(o, eq, lt, le, k);
     match n {
-        Zero => MkAnd(StrictOrder_le_refl(eq, lt, le, g.group.add.strict, o.zero), |x: A, dx: d(x)| LocatedAddGroup_abs_le_zero(o, eq, lt, le, g, o.zero, o.zero, g.group.add.strict.eqv.selfRel(o.zero), StrictOrder_le_refl(eq, lt, le, g.group.add.strict, o.zero))),
+        Zero => MkAnd(StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.zero), |x: A, dx: d(x)| LocatedAddGroup_abs_le_zero(o, eq, lt, le, g, o.zero, o.zero, g.group.add.strict.eqv.selfRel(o.zero), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.zero))),
         Succ(i) => {
             let a = k.of_nat(Succ(i));
             let p = OrderedField_of_nat_nonneg(o, eq, lt, le, k, Succ(i));
@@ -77,8 +77,8 @@ theorem BoundedOn_npow_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
             let v = BoundedOn_pow(o, eq, lt, le, k, d, |x: A| x, r, b, i);
             MkAnd(OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, a, u, p, v.left), |x: A, dx: d(x)| {
                 let s = g.group.add.strict;
-                let lo = StrictOrder_le_respects(eq, lt, le, s, o.inv(a), o.inv(a), o.inv(o.zero), o.zero, s.eqv.selfRel(o.inv(a)), OrderedAddGroup_neg_zero(o, eq, lt, le, g.group), LocatedAddGroup_neg_le(o, eq, lt, le, g, o.zero, a, p));
-                OrderedField_abs_le_mul(o, eq, lt, le, k, a, OrderedField_npow(o, x, i), a, u, MkAnd(PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(s, k.ring.sem.located.cotrans), o.inv(a), o.zero, a, lo, p), StrictOrder_le_refl(eq, lt, le, s, a)), v.right(x, dx))
+                let lo = StrictOrder::le_respects(eq, lt, le, s, o.inv(a), o.inv(a), o.inv(o.zero), o.zero, s.eqv.selfRel(o.inv(a)), OrderedAddGroup_neg_zero(o, eq, lt, le, g.group), LocatedAddGroup_neg_le(o, eq, lt, le, g, o.zero, a, p));
+                OrderedField_abs_le_mul(o, eq, lt, le, k, a, OrderedField_npow(o, x, i), a, u, MkAnd(PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(s, k.ring.sem.located.cotrans), o.inv(a), o.zero, a, lo, p), StrictOrder::le_refl(eq, lt, le, s, a)), v.right(x, dx))
             })
         },
     }

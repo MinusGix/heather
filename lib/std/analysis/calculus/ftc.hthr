@@ -15,10 +15,10 @@ theorem derivative_integral_tail<A>(o: RingOps<A>, eq, lt, le: A → A → Sort,
     let r = |x, y: A| RiemannTail(o, le, m, p, e, x, y, c(x, y));
     calculus_mesh(o, eq, lt, le, k, d, cv, t, h.proof.left, r, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), ht: le(Ring_sub(o, y, x), t)| MkExists(0, |n: Nat, hn: 0 <= n| riemann_local_error(o, eq, lt, le, k, m, calculus_mid_within(o, eq, lt, le, k), p, x, y, e, xy, c, |u, z, v: A| integral_split_delta(o, eq, lt, le, k, f(u), f(z), f(v)), |u, v: A, xu: le(x, u), uv: le(u, v), vy: le(v, y)| {
         let w = Ring_sub(o, v, u);
-        let du = cv(x, y, u, dx, dy, xu, PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), u, v, y, uv, vy));
-        let dv = cv(x, y, v, dx, dy, PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), x, u, v, xu, uv), vy);
+        let du = cv(x, y, u, dx, dy, xu, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), u, v, y, uv, vy));
+        let dv = cv(x, y, v, dx, dy, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), x, u, v, xu, uv), vy);
         let hw = LocatedAddMonoid_add_le_mono(o, eq, lt, le, k.ring.sem.located, v, y, o.inv(u), o.inv(x), vy, LocatedAddGroup_neg_le(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu));
-        analysis_reverse(o, eq, lt, le, k, c(u, v), o.mul(p(u), w), o.mul(e, w), h.proof.right(u, v, w, du, dv, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, v, uv), PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, y, x), t, hw, ht)))
+        analysis_reverse(o, eq, lt, le, k, c(u, v), o.mul(p(u), w), o.mul(e, w), h.proof.right(u, v, w, du, dv, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, v, uv), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, y, x), t, hw, ht)))
     }, n)), |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), l: r(x, m(x, y)), j: r(m(x, y), y)| {
         let z = m(x, y);
         riemann_tail_merge(o, eq, lt, le, k, m, p, e, x, y, c(x, z), c(z, y), c(x, y), integral_split_delta(o, eq, lt, le, k, f(x), f(z), f(y)), l, j)
@@ -44,7 +44,7 @@ theorem integral_derivative_split<A>(o: RingOps<A>, eq, lt, le: A → A → Sort
     let c = Ring_sub(o, f(y), f(x));
     let u = Converges_unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, z), a, l, integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, z, dx, dz, xz), hl);
     let v = Converges_unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, z, y), b, r, integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, z, y, dz, dy, zy), hr);
-    Converges_respects(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, y), c, o.add(l, r), integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, y, dx, dy, PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), x, z, y, xz, zy)), s.eqv.join(c, o.add(a, b), o.add(l, r), s.eqv.swap(o.add(a, b), c, integral_split_delta(o, eq, lt, le, k, f(x), f(z), f(y))), s.sum.respect(a, l, b, r, u, v)))
+    Converges_respects(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, y), c, o.add(l, r), integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, y, dx, dy, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), x, z, y, xz, zy)), s.eqv.join(c, o.add(a, b), o.add(l, r), s.eqv.swap(o.add(a, b), c, integral_split_delta(o, eq, lt, le, k, f(x), f(z), f(y))), s.sum.respect(a, l, b, r, u, v)))
 }
 
 // The indefinite integral is specified up to an additive constant by
@@ -62,7 +62,7 @@ theorem integral_freeze<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Order
     let bounds = riemann_constant_error(o, eq, lt, le, k, calculus_mid(o, eq, lt, le, k), calculus_mid_within(o, eq, lt, le, k), p, x, y, e, c, xy, small);
     let lo = Converges_le(o, eq, lt, le, k, |i: Nat| o.inv(b), rs, o.inv(b), r, Converges_const(o, eq, lt, le, k, o.inv(b)), limit, |i: Nat| bounds(i).left);
     let hi = Converges_le(o, eq, lt, le, k, rs, |i: Nat| b, r, b, limit, Converges_const(o, eq, lt, le, k, b), |i: Nat| bounds(i).right);
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), r, r, b, o.mul(e, h), MkAnd(lo, hi), k.ring.sem.sr.semiring.eqv.selfRel(r), OrderedSemiring_mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring_sub(o, y, x), h, e, hw, StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, pe)))
+    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), r, r, b, o.mul(e, h), MkAnd(lo, hi), k.ring.sem.sr.semiring.eqv.selfRel(r), OrderedSemiring_mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring_sub(o, y, x), h, e, hw, StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, pe)))
 }
 
 theorem integral_reverse_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y, c, e: A, h: AbsLe(o, le, Ring_sub(o, Ring_sub(o, a, b), o.mul(c, Ring_sub(o, x, y))), e)): AbsLe(o, le, Ring_sub(o, Ring_sub(o, b, a), o.mul(c, Ring_sub(o, y, x))), e) {
@@ -73,7 +73,7 @@ theorem integral_reverse_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k
     let u = o.mul(c, o.inv(Ring_sub(o, x, y)));
     let neg = s.eqv.join(o.inv(r), u, t, s.eqv.swap(u, o.inv(r), Ring_mul_neg(o, eq, MkRing(s, k.ring.inv_r), c, Ring_sub(o, x, y))), s.productRespect(c, c, o.inv(Ring_sub(o, x, y)), Ring_sub(o, y, x), s.eqv.selfRel(c), OrderedAddGroup_neg_sub(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, x, y)));
     let z = Ring_sub(o, Ring_sub(o, b, a), t);
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.inv(Ring_sub(o, l, r)), z, e, e, LocatedAddGroup_abs_le_neg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, l, r), e, h), s.eqv.join(o.inv(Ring_sub(o, l, r)), o.add(o.inv(l), o.inv(o.inv(r))), z, OrderedAddGroup_neg_add(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, l, o.inv(r)), s.sum.respect(o.inv(l), Ring_sub(o, b, a), o.inv(o.inv(r)), o.inv(t), OrderedAddGroup_neg_sub(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, a, b), OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.inv(r), t, neg))), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, e))
+    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.inv(Ring_sub(o, l, r)), z, e, e, LocatedAddGroup_abs_le_neg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, l, r), e, h), s.eqv.join(o.inv(Ring_sub(o, l, r)), o.add(o.inv(l), o.inv(o.inv(r))), z, OrderedAddGroup_neg_add(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, l, o.inv(r)), s.sum.respect(o.inv(l), Ring_sub(o, b, a), o.inv(o.inv(r)), o.inv(t), OrderedAddGroup_neg_sub(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, a, b), OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.inv(r), t, neg))), StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, e))
 }
 
 theorem derivative_integral<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, cv: Pi(|x, y, z: A| d(x) → d(y) → le(x, z) → le(z, y) → d(z)), f, p: A → A, hp: UnifContOn(o, lt, le, d, p), hf: IndefiniteIntegral(o, lt, le, calculus_mid(o, eq, lt, le, k), d, f, p)): DerivOn(o, lt, le, d, f, p) {
@@ -82,18 +82,18 @@ theorem derivative_integral<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: O
         MkExists(t.witness, MkAnd(t.proof.left, |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring_sub(o, y, x), h), ht: le(h, t.witness)| {
             let near = |u: A, du: d(u), b: AbsLe(o, le, Ring_sub(o, u, x), h)| t.proof.right(x, u, dx, du, LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, u, x), Ring_sub(o, u, x), h, t.witness, b, k.ring.sem.sr.semiring.eqv.selfRel(Ring_sub(o, u, x)), ht));
             LocatedAddGroup_abs_le_by_cases(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, Ring_sub(o, f(y), f(x)), o.mul(p(x), Ring_sub(o, y, x))), o.mul(e, h), x, y, |l: lt(x, y)| {
-                let xy = StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, x, y, l);
+                let xy = StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, x, y, l);
                 integral_freeze(o, eq, lt, le, k, p, x, y, p(x), Ring_sub(o, f(y), f(x)), e, h, xy, hxy.right, pe, hf(x, y, dx, dy, xy), |u: A, xu: le(x, u), uy: le(u, y)| {
                     let w = Ring_sub(o, u, x);
                     let z = OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, k.ring.sem.located.add, u, y, o.inv(x), uy);
-                    near(u, cv(x, y, u, dx, dy, xu, uy), LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), w, w, w, h, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu), k.ring.sem.sr.semiring.eqv.selfRel(w), PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, y, x), h, z, hxy.right)))
+                    near(u, cv(x, y, u, dx, dy, xu, uy), LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), w, w, w, h, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu), k.ring.sem.sr.semiring.eqv.selfRel(w), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, y, x), h, z, hxy.right)))
                 })
             }, |yx: le(y, x)| {
                 let a = analysis_reverse(o, eq, lt, le, k, y, x, h, hxy);
                 integral_reverse_error(o, eq, lt, le, k, f(x), f(y), x, y, p(x), o.mul(e, h), integral_freeze(o, eq, lt, le, k, p, y, x, p(x), Ring_sub(o, f(x), f(y)), e, h, yx, a.right, pe, hf(y, x, dy, dx, yx), |u: A, yu: le(y, u), ux: le(u, x)| {
                     let w = Ring_sub(o, x, u);
                     let z = OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, k.ring.sem.located.add, o.inv(u), o.inv(y), x, LocatedAddGroup_neg_le(o, eq, lt, le, analysis_group(o, eq, lt, le, k), y, u, yu));
-                    near(u, cv(y, x, u, dy, dx, yu, ux), analysis_reverse(o, eq, lt, le, k, x, u, h, LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), w, w, w, h, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, x, ux), k.ring.sem.sr.semiring.eqv.selfRel(w), PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, x, y), h, z, a.right))))
+                    near(u, cv(y, x, u, dy, dx, yu, ux), analysis_reverse(o, eq, lt, le, k, x, u, h, LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), w, w, w, h, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, x, ux), k.ring.sem.sr.semiring.eqv.selfRel(w), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, x, y), h, z, a.right))))
                 }))
             })
         }))
@@ -178,7 +178,7 @@ theorem derivative_fixed_base<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c:
     let k = c.field;
     let d = |x: A| Within(le, a, x, b);
     let cv = ConvexOn_within(o, eq, lt, le, k, a, b);
-    let aa = StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, a);
+    let aa = StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, a);
     derivative_integral(o, eq, lt, le, k, d, cv, f, p, hp, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y)| {
         let t = uniform_integral(o, eq, lt, le, c, d, cv, p, hp, x, y, dx, dy, xy);
         fixed_base_increment(o, eq, lt, le, k, calculus_mid(o, eq, lt, le, k), p, a, x, y, f(x), f(y), t.witness, t.proof, split(a, x, y, f(x), t.witness, aa, dx.left, xy, dy.right, hf(x, dx), t.proof), hf(y, dy))
@@ -189,7 +189,7 @@ theorem derivative_fixed_base<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c:
 // subinterval [x,y] used to split an integral.
 theorem UnifContOn_subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y: A, p: A → A, ax: le(a, x), yb: le(y, b), hp: UnifContOn(o, lt, le, |u: A| Within(le, a, u, b), p)): UnifContOn(o, lt, le, |u: A| Within(le, x, u, y), p) {
     let q = MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans);
-    let sub = |u: A, du: Within(le, x, u, y)| MkAnd(PseudoOrder_le_trans(eq, lt, le, q, a, x, u, ax, du.left), PseudoOrder_le_trans(eq, lt, le, q, u, y, b, du.right, yb));
+    let sub = |u: A, du: Within(le, x, u, y)| MkAnd(PseudoOrder::le_trans(eq, lt, le, q, a, x, u, ax, du.left), PseudoOrder::le_trans(eq, lt, le, q, u, y, b, du.right, yb));
     |e: A, pe: lt(o.zero, e)| {
         let h = hp(e, pe);
         MkExists(h.witness, MkAnd(h.proof.left, |u, v: A, du: Within(le, x, u, y), dv: Within(le, x, v, y)| h.proof.right(u, v, sub(u, du), sub(v, dv))))

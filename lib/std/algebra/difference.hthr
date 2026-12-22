@@ -393,7 +393,7 @@ theorem telescope_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: Located
     let df = GroupRel_delta(r.add, r.inv, f);
     let u = rangeSum(r, n, df);
     let v = Ring_sub(r, f(n), f(0));
-    StrictOrder_le_of_same_l(rel, lt, le, o, v, u, rangeSum(r, n, g), o.eqv.swap(u, v, telescope(rel, r.add, d, a.comm, n, f)), LocatedAddMonoid_range_le(r, rel, lt, le, MkLocatedAddMonoid(c.group.add, c.cotrans), n, df, g, h))
+    StrictOrder::le_of_same_l(rel, lt, le, o, v, u, rangeSum(r, n, g), o.eqv.swap(u, v, telescope(rel, r.add, d, a.comm, n, f)), LocatedAddMonoid_range_le(r, rel, lt, le, MkLocatedAddMonoid(c.group.add, c.cotrans), n, df, g, h))
 }
 
 theorem geometric_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: OrderedSemiring<A>(r, rel, lt, le), x: Nat → A, q: A, n: Nat, hq: le(r.zero, q), step: (k: Nat) → n <= k → le(x(Succ(k)), r.mul(x(k), q)), j: Nat): le(x(n + j), r.mul(x(n), rangePower(r, q, j))) {
@@ -401,12 +401,12 @@ theorem geometric_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: Ordered
     let s = c.sr.semiring;
     let a = x(n);
     match j {
-        Zero => J(λ k _ => le(x(k), r.mul(a, r.one)), StrictOrder_le_of_same(rel, lt, le, o, a, r.mul(a, r.one), o.eqv.swap(r.mul(a, r.one), a, s.mul_one(a))), sym(n + 0, n, plus_zero_right(n))),
+        Zero => J(λ k _ => le(x(k), r.mul(a, r.one)), StrictOrder::le_of_same(rel, lt, le, o, a, r.mul(a, r.one), o.eqv.swap(r.mul(a, r.one), a, s.mul_one(a))), sym(n + 0, n, plus_zero_right(n))),
         Succ(i) with (ih) => {
             let p = rangePower(r, q, i);
             let y = x(n + i);
             let z = r.mul(a, r.mul(p, q));
-            J(λ k _ => le(x(k), z), PseudoOrder_le_trans(rel, lt, le, MkPseudoOrder(o, c.located.cotrans), x(Succ(n + i)), r.mul(y, q), z, step(n + i, le_add_l(n, i)), StrictOrder_le_of_same_r(rel, lt, le, o, r.mul(y, q), r.mul(r.mul(a, p), q), z, o.eqv.swap(r.mul(r.mul(a, p), q), z, s.productAssoc(a, p, q)), OrderedSemiring_mul_le_mono_r(r, rel, lt, le, c, y, r.mul(a, p), q, ih, hq))), sym(n + Succ(i), Succ(n + i), range_succ_index(n, i)))
+            J(λ k _ => le(x(k), z), PseudoOrder::le_trans(rel, lt, le, MkPseudoOrder(o, c.located.cotrans), x(Succ(n + i)), r.mul(y, q), z, step(n + i, le_add_l(n, i)), StrictOrder::le_of_same_r(rel, lt, le, o, r.mul(y, q), r.mul(r.mul(a, p), q), z, o.eqv.swap(r.mul(r.mul(a, p), q), z, s.productAssoc(a, p, q)), OrderedSemiring_mul_le_mono_r(r, rel, lt, le, c, y, r.mul(a, p), q, ih, hq))), sym(n + Succ(i), Succ(n + i), range_succ_index(n, i)))
         },
     }
 }

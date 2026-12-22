@@ -165,7 +165,7 @@ theorem RealLine_cover_holds(u: Opens<QInterval>, a: QInterval, c: RealLine_Cov(
     RealLine_has_member(fin.witness, u, x, fin.proof.left, fin.proof.right(x, mid_lt(a.lo, x, h.left), lt_mid(x, a.hi, h.right)))
 }
 
-theorem RealLine_nontrivial(a: QInterval, h: rLt(a.lo, a.hi)): RealLine_Cov(SupLattice_bot(Opens_sup<QInterval>), a) → Empty { λ c => RealLine_cover_holds(SupLattice_bot(Opens_sup<QInterval>), a, c, mid(a.lo, a.hi), MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h))).proof.left.witness }
+theorem RealLine_nontrivial(a: QInterval, h: rLt(a.lo, a.hi)): RealLine_Cov(SupLattice::bot(Opens_sup<QInterval>), a) → Empty { λ c => RealLine_cover_holds(SupLattice::bot(Opens_sup<QInterval>), a, c, mid(a.lo, a.hi), MkAnd(lt_mid(a.lo, a.hi, h), mid_lt(a.lo, a.hi, h))).proof.left.witness }
 
 theorem RealLine_basic_holds(a, b: QInterval, c: RealLine_Cov(FormalTopology_basic(QInterval_Le, b), a), x: Rat, h: QInterval_Holds(a, x)): QInterval_Holds(b, x) {
     let m = RealLine_cover_holds(FormalTopology_basic(QInterval_Le, b), a, c, x, h);

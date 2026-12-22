@@ -12,24 +12,24 @@ theorem nonconst_witness<A>(lt, le: A → A → Sort, f: A → A, x, y, c, z: A,
 // Cotransitivity chooses one of the endpoints. No trichotomy on A is needed.
 theorem StrictMonoOn_nonconst<A>(eq, lt, le: A → A → Sort, p: PseudoOrder<A>(eq, lt, le), d: A → Sort, f: A → A, h: StrictMonoOn(lt, d, f)): LocallyNonconstOn(lt, le, d, f) {
     |x, y, c: A, dx: d(x), dy: d(y), b: lt(x, y)| {
-        let xy = StrictOrder_le_of_lt(eq, lt, le, p.strict, x, y, b);
-        let result: ∃ z: A, And::<Within(le, x, z, y), ApartBy(lt, f(z), c)> = or_elim(p.cotrans.rel_cotrans(f(x), f(y), c, h(x, y, dx, dy, b)), |u: lt(f(x), c)| nonconst_witness(lt, le, f, x, y, c, x, MkAnd(StrictOrder_le_refl(eq, lt, le, p.strict, x), xy), Inl(u)), |v: lt(c, f(y))| nonconst_witness(lt, le, f, x, y, c, y, MkAnd(xy, StrictOrder_le_refl(eq, lt, le, p.strict, y)), Inr(v)));
+        let xy = StrictOrder::le_of_lt(eq, lt, le, p.strict, x, y, b);
+        let result: ∃ z: A, And::<Within(le, x, z, y), ApartBy(lt, f(z), c)> = or_elim(p.cotrans.rel_cotrans(f(x), f(y), c, h(x, y, dx, dy, b)), |u: lt(f(x), c)| nonconst_witness(lt, le, f, x, y, c, x, MkAnd(StrictOrder::le_refl(eq, lt, le, p.strict, x), xy), Inl(u)), |v: lt(c, f(y))| nonconst_witness(lt, le, f, x, y, c, y, MkAnd(xy, StrictOrder::le_refl(eq, lt, le, p.strict, y)), Inr(v)));
         result
     }
 }
 
 theorem UnifContOn_image_inhabited<A>(eq: A → A → Sort, q: Equiv<A>(eq), d: A → Sort, f: A → A, x: A, dx: d(x)): Exists<A>(ImageOn(eq, d, f)) { MkExists(f(x), MkExists(x, MkAnd(dx, q.selfRel(f(x))))) }
 
-theorem UnifContOn_image_bounded<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f: A → A, m: A, h: BoundedOn(o, le, d, f, m)): UpperBound(le, ImageOn(eq, d, f), m) { |y: A, a: ImageOn(eq, d, f, y)| StrictOrder_le_respects(eq, lt, le, k.ring.sem.located.add.strict, f(a.witness), y, m, m, a.proof.right, k.ring.sem.located.add.strict.eqv.selfRel(m), h.right(a.witness, a.proof.left).right) }
+theorem UnifContOn_image_bounded<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f: A → A, m: A, h: BoundedOn(o, le, d, f, m)): UpperBound(le, ImageOn(eq, d, f), m) { |y: A, a: ImageOn(eq, d, f, y)| StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, f(a.witness), y, m, m, a.proof.right, k.ring.sem.located.add.strict.eqv.selfRel(m), h.right(a.witness, a.proof.left).right) }
 
 theorem UnifContOn_sup<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le), d: A → Sort, f: A → A, x: A, dx: d(x), m: A, h: BoundedOn(o, le, d, f, m), loc: UpperLocated(lt, le, ImageOn(eq, d, f))): Exists<A>(IsSup(o, lt, le, ImageOn(eq, d, f))) { c.located_sup(ImageOn(eq, d, f), UnifContOn_image_inhabited(eq, c.field.ring.sem.located.add.strict.eqv, d, f, x, dx), MkExists(m, UnifContOn_image_bounded(o, eq, lt, le, c.field, d, f, m, h)), loc) }
 
 fn RootStage<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f: A → A, c, w: A, n: Nat, l, r: A) → Sort { And::<And::<Within(le, a, l, b), Within(le, a, r, b)>, And::<And::<le(f(l), o.zero), le(o.zero, f(r))>, And::<lt(l, r), le(o.add(r, o.inv(l)), o.mul(OrderedField_npow(o, c, n), w))>>> }
 
 theorem RootStage_start<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f: A → A, c: A, h: lt(a, b), lo: le(f(a), o.zero), hi: le(o.zero, f(b))): RootStage(o, lt, le, a, b, f, c, o.add(b, o.inv(a)), 0, a, b) {
-    let ab = StrictOrder_le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, a, b, h);
+    let ab = StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, a, b, h);
     let w = o.add(b, o.inv(a));
-    MkAnd(MkAnd(MkAnd(StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, a), ab), MkAnd(ab, StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, b))), MkAnd(MkAnd(lo, hi), MkAnd(h, StrictOrder_le_of_same_r(eq, lt, le, k.ring.sem.located.add.strict, w, w, o.mul(o.one, w), k.ring.sem.sr.semiring.one_mul(w), StrictOrder_le_refl(eq, lt, le, k.ring.sem.located.add.strict, w)))))
+    MkAnd(MkAnd(MkAnd(StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, a), ab), MkAnd(ab, StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, b))), MkAnd(MkAnd(lo, hi), MkAnd(h, StrictOrder::le_of_same_r(eq, lt, le, k.ring.sem.located.add.strict, w, w, o.mul(o.one, w), k.ring.sem.sr.semiring.one_mul(w), StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, w)))))
 }
 
 theorem Converges_le<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs, ys: Nat → A, x, y: A, hx: SeqConverges(o, lt, le, xs, x), hy: SeqConverges(o, lt, le, ys, y), h: Pi(|n: Nat| le(xs(n), ys(n)))): le(x, y) {
@@ -44,9 +44,9 @@ theorem Converges_le<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedF
         let z = Ring_sub(o, xs(n), ys(n));
         let u = analysis_reverse(o, eq, lt, le, k, z, d, t, w.proof(n, le_refl(n)));
         let v = analysis_sub_le(o, eq, lt, le, k, d, t, z, u.right);
-        let lo = StrictOrder_le_respects(eq, lt, le, a.strict, z, z, Ring_sub(o, ys(n), ys(n)), o.zero, a.strict.eqv.selfRel(z), k.ring.inv_r(ys(n)), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, a, xs(n), ys(n), o.inv(ys(n)), h(n)));
-        let hi = StrictOrder_le_respects(eq, lt, le, a.strict, o.add(t, z), o.add(t, z), o.add(t, o.zero), t, a.strict.eqv.selfRel(o.add(t, z)), a.sum.rightUnit(t), OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, a, z, o.zero, t, lo));
-        a.strict.not_lt_of_le(d, t, PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(a.strict, k.ring.sem.located.cotrans), d, o.add(t, z), t, v, hi), OrderedField_half_lt(o, eq, lt, le, k, d, pd))
+        let lo = StrictOrder::le_respects(eq, lt, le, a.strict, z, z, Ring_sub(o, ys(n), ys(n)), o.zero, a.strict.eqv.selfRel(z), k.ring.inv_r(ys(n)), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, a, xs(n), ys(n), o.inv(ys(n)), h(n)));
+        let hi = StrictOrder::le_respects(eq, lt, le, a.strict, o.add(t, z), o.add(t, z), o.add(t, o.zero), t, a.strict.eqv.selfRel(o.add(t, z)), a.sum.rightUnit(t), OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, a, z, o.zero, t, lo));
+        a.strict.not_lt_of_le(d, t, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(a.strict, k.ring.sem.located.cotrans), d, o.add(t, z), t, v, hi), OrderedField_half_lt(o, eq, lt, le, k, d, pd))
     })
 }
 
@@ -60,7 +60,7 @@ theorem RootStage_limit_root<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let u = UnifContOn_converges(o, lt, le, d, f, l, x, hf, dx, |n: Nat| h(n).left.left, hl);
     let v = UnifContOn_converges(o, lt, le, d, f, r, x, hf, dx, |n: Nat| h(n).left.right, hr);
     let z = Converges_const(o, eq, lt, le, k, o.zero);
-    MkAnd(dx, StrictOrder_le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, f(x), o.zero, Converges_le(o, eq, lt, le, k, |n: Nat| f(l(n)), |n: Nat| o.zero, f(x), o.zero, u, z, |n: Nat| h(n).right.left.left), Converges_le(o, eq, lt, le, k, |n: Nat| o.zero, |n: Nat| f(r(n)), o.zero, f(x), z, v, |n: Nat| h(n).right.left.right)))
+    MkAnd(dx, StrictOrder::le_antisymm(eq, lt, le, k.ring.sem.located.add.strict, f(x), o.zero, Converges_le(o, eq, lt, le, k, |n: Nat| f(l(n)), |n: Nat| o.zero, f(x), o.zero, u, z, |n: Nat| h(n).right.left.left), Converges_le(o, eq, lt, le, k, |n: Nat| o.zero, |n: Nat| f(r(n)), o.zero, f(x), z, v, |n: Nat| h(n).right.left.right)))
 }
 
 // The central interval [l+d, r-d] is nonempty for d = t*(r-l),
@@ -74,13 +74,13 @@ theorem RootStage_cut<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
     let pu = OrderedAddGroup_sub_pos(o, eq, lt, le, g, l, r, lr);
     let d = o.mul(t, u);
     let pd = OrderedSemiring_mul_pos(o, eq, lt, le, s, t, u, pt, pu);
-    let p = StrictOrder_lt_respects_l(eq, lt, le, a.strict, o.add(l, o.zero), l, o.add(l, d), a.sum.rightUnit(l), OrderedAddMonoid_add_lt_mono_l(o, eq, lt, le, a, o.zero, d, l, pd));
+    let p = StrictOrder::lt_respects_l(eq, lt, le, a.strict, o.add(l, o.zero), l, o.add(l, d), a.sum.rightUnit(l), OrderedAddMonoid_add_lt_mono_l(o, eq, lt, le, a, o.zero, d, l, pd));
     let dd = a.strict.lt_respects(o.mul(o.add(t, t), u), o.add(d, d), o.mul(o.one, u), u, s.sr.semiring.dist.distrib_r(t, t, u), s.sr.semiring.one_mul(u), OrderedSemiring_mul_lt_mono_r(o, eq, lt, le, s, o.add(t, t), o.one, u, small, pu));
     let x = o.add(l, d);
     let y = Ring_sub(o, r, d);
     let m = analysis_add_lt(o, eq, lt, le, k, o.add(d, d), r, l, dd);
     let v = a.strict.eqv.join(o.add(x, d), o.add(l, o.add(d, d)), o.add(o.add(d, d), l), a.sum.assoc(l, d, d), a.sum.comm(l, o.add(d, d)));
-    let xy = analysis_sub_lt(o, eq, lt, le, k, x, r, d, StrictOrder_lt_of_same_l(eq, lt, le, a.strict, o.add(x, d), o.add(o.add(d, d), l), r, v, m));
+    let xy = analysis_sub_lt(o, eq, lt, le, k, x, r, d, StrictOrder::lt_of_same_l(eq, lt, le, a.strict, o.add(x, d), o.add(o.add(d, d), l), r, v, m));
     let yr = a.strict.lt_respects(o.add(y, o.zero), y, o.add(y, d), r, a.sum.rightUnit(y), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, r, d), OrderedAddMonoid_add_lt_mono_l(o, eq, lt, le, a, o.zero, d, y, pd));
     MkAnd(p, MkAnd(xy, yr))
 }
@@ -93,10 +93,10 @@ theorem RootStage_cut_width<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: O
     let d = o.mul(t, u);
     let h = q.join(o.mul(o.add(c, t), u), o.mul(o.one, u), u, m.productRespect(o.add(c, t), o.one, u, u, sum, q.selfRel(u)), m.one_mul(u));
     let j = q.join(o.add(o.mul(c, u), d), o.mul(o.add(c, t), u), u, q.swap(o.mul(o.add(c, t), u), o.add(o.mul(c, u), d), m.dist.distrib_r(c, t, u)), h);
-    let z = OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, a, v, o.mul(c, u), d, StrictOrder_le_of_same_r(eq, lt, le, a.strict, o.add(v, d), u, o.add(o.mul(c, u), d), j, cut));
+    let z = OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, a, v, o.mul(c, u), d, StrictOrder::le_of_same_r(eq, lt, le, a.strict, o.add(v, d), u, o.add(o.mul(c, u), d), j, cut));
     let b = OrderedField_npow(o, c, n);
     let i = q.join(o.mul(o.mul(b, c), w), o.mul(o.mul(c, b), w), o.mul(c, o.mul(b, w)), m.productRespect(o.mul(b, c), o.mul(c, b), w, w, s.sr.comm(b, c), q.selfRel(w)), m.productAssoc(c, b, w));
-    PseudoOrder_le_trans(eq, lt, le, MkPseudoOrder(a.strict, s.located.cotrans), v, o.mul(c, u), o.mul(o.mul(b, c), w), z, StrictOrder_le_of_same_r(eq, lt, le, a.strict, o.mul(c, u), o.mul(c, o.mul(b, w)), o.mul(o.mul(b, c), w), i, OrderedSemiring_mul_le_mono_l(o, eq, lt, le, s, u, o.mul(b, w), c, width, pc)))
+    PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(a.strict, s.located.cotrans), v, o.mul(c, u), o.mul(o.mul(b, c), w), z, StrictOrder::le_of_same_r(eq, lt, le, a.strict, o.mul(c, u), o.mul(c, o.mul(b, w)), o.mul(o.mul(b, c), w), i, OrderedSemiring_mul_le_mono_l(o, eq, lt, le, s, u, o.mul(b, w), c, width, pc)))
 }
 
 class RootBracket<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f: A → A, c, w: A, n: Nat) {
@@ -116,15 +116,15 @@ theorem RootStage_keep_right<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let d = o.mul(t, u);
     let x = o.add(l, d);
     let y = Ring_sub(o, r, d);
-    let iz = StrictOrder_within_of_between(eq, lt, le, s, l, z, r, hz);
+    let iz = StrictOrder::within_of_between(eq, lt, le, s, l, z, r, hz);
     let left = Ring_sub(o, z, l);
     let right = Ring_sub(o, r, z);
     let join = OrderedAddGroup_sub_add_sub(o, eq, lt, le, g, r, z, l);
-    let dl = OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, m, d, left, l, StrictOrder_le_respects(eq, lt, le, s, x, o.add(d, l), z, o.add(left, l), m.sum.comm(l, d), s.eqv.swap(o.add(left, l), z, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, z, l)), near.left));
-    let bound = StrictOrder_le_respects(eq, lt, le, s, o.add(right, d), o.add(right, d), o.add(right, left), u, s.eqv.selfRel(o.add(right, d)), join, OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, m, d, left, right, dl));
+    let dl = OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, m, d, left, l, StrictOrder::le_respects(eq, lt, le, s, x, o.add(d, l), z, o.add(left, l), m.sum.comm(l, d), s.eqv.swap(o.add(left, l), z, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, z, l)), near.left));
+    let bound = StrictOrder::le_respects(eq, lt, le, s, o.add(right, d), o.add(right, d), o.add(right, left), u, s.eqv.selfRel(o.add(right, d)), join, OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, m, d, left, right, dl));
     let width = RootStage_cut_width(o, eq, lt, le, k, c, t, w, u, right, n, sum, pc, h.stage.right.right.right, bound);
-    let next: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)) = MkRootBracket(z, r, MkAnd(MkAnd(dz, h.stage.left.right), MkAnd(MkAnd(StrictOrder_le_of_lt(eq, lt, le, s, f(z), o.zero, neg), h.stage.right.left.right), MkAnd(hz.right, width))));
-    MkExists(next, MkAnd(iz.left, StrictOrder_le_refl(eq, lt, le, s, r)))
+    let next: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)) = MkRootBracket(z, r, MkAnd(MkAnd(dz, h.stage.left.right), MkAnd(MkAnd(StrictOrder::le_of_lt(eq, lt, le, s, f(z), o.zero, neg), h.stage.right.left.right), MkAnd(hz.right, width))));
+    MkExists(next, MkAnd(iz.left, StrictOrder::le_refl(eq, lt, le, s, r)))
 }
 
 theorem RootStage_keep_left<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f: A → A, c, t, w: A, sum: eq(o.add(c, t), o.one), pc: le(o.zero, c), n: Nat, h: RootBracket<A>(o, lt, le, a, b, f, c, w, n), z: A, hz: OrderedBetween(lt, h.lo, z, h.hi), dz: Within(le, a, z, b), near: Within(le, o.add(h.lo, o.mul(t, Ring_sub(o, h.hi, h.lo))), z, Ring_sub(o, h.hi, o.mul(t, Ring_sub(o, h.hi, h.lo)))), pos: lt(o.zero, f(z))): ∃ v: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)), And::<le(h.lo, v.lo), le(v.hi, h.hi)> {
@@ -138,31 +138,31 @@ theorem RootStage_keep_left<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: O
     let d = o.mul(t, u);
     let x = o.add(l, d);
     let y = Ring_sub(o, r, d);
-    let iz = StrictOrder_within_of_between(eq, lt, le, s, l, z, r, hz);
+    let iz = StrictOrder::within_of_between(eq, lt, le, s, l, z, r, hz);
     let left = Ring_sub(o, z, l);
     let right = Ring_sub(o, r, z);
     let join = OrderedAddGroup_sub_add_sub(o, eq, lt, le, g, r, z, l);
-    let dr = OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, m, d, right, z, StrictOrder_le_respects(eq, lt, le, s, o.add(z, d), o.add(d, z), o.add(y, d), o.add(right, z), m.sum.comm(z, d), s.eqv.join(o.add(y, d), r, o.add(right, z), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, r, d), s.eqv.swap(o.add(right, z), r, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, r, z))), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, m, z, y, d, near.right)));
-    let bound = StrictOrder_le_respects(eq, lt, le, s, o.add(d, left), o.add(left, d), o.add(right, left), u, m.sum.comm(d, left), join, OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, m, d, right, left, dr));
+    let dr = OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, m, d, right, z, StrictOrder::le_respects(eq, lt, le, s, o.add(z, d), o.add(d, z), o.add(y, d), o.add(right, z), m.sum.comm(z, d), s.eqv.join(o.add(y, d), r, o.add(right, z), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, r, d), s.eqv.swap(o.add(right, z), r, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, r, z))), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, m, z, y, d, near.right)));
+    let bound = StrictOrder::le_respects(eq, lt, le, s, o.add(d, left), o.add(left, d), o.add(right, left), u, m.sum.comm(d, left), join, OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, m, d, right, left, dr));
     let width = RootStage_cut_width(o, eq, lt, le, k, c, t, w, u, left, n, sum, pc, h.stage.right.right.right, bound);
-    let next: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)) = MkRootBracket(l, z, MkAnd(MkAnd(h.stage.left.left, dz), MkAnd(MkAnd(h.stage.right.left.left, StrictOrder_le_of_lt(eq, lt, le, s, o.zero, f(z), pos)), MkAnd(hz.left, width))));
-    MkExists(next, MkAnd(StrictOrder_le_refl(eq, lt, le, s, l), iz.right))
+    let next: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)) = MkRootBracket(l, z, MkAnd(MkAnd(h.stage.left.left, dz), MkAnd(MkAnd(h.stage.right.left.left, StrictOrder::le_of_lt(eq, lt, le, s, o.zero, f(z), pos)), MkAnd(hz.left, width))));
+    MkExists(next, MkAnd(StrictOrder::le_refl(eq, lt, le, s, l), iz.right))
 }
 
 theorem RootStage_keep<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f: A → A, c, t, w: A, sum: eq(o.add(c, t), o.one), pc: le(o.zero, c), n: Nat, h: RootBracket<A>(o, lt, le, a, b, f, c, w, n), z: A, hz: OrderedBetween(lt, h.lo, z, h.hi), dz: Within(le, a, z, b), near: Within(le, o.add(h.lo, o.mul(t, Ring_sub(o, h.hi, h.lo))), z, Ring_sub(o, h.hi, o.mul(t, Ring_sub(o, h.hi, h.lo)))), sign: ApartBy(lt, f(z), o.zero)): ∃ v: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)), And::<le(h.lo, v.lo), le(v.hi, h.hi)> { or_elim::<lt(f(z), o.zero), lt(o.zero, f(z)), ∃ v: RootBracket<A>(o, lt, le, a, b, f, c, w, Succ(n)), And::<le(h.lo, v.lo), le(v.hi, h.hi)>>(sign, |neg: lt(f(z), o.zero)| RootStage_keep_right(o, eq, lt, le, k, a, b, f, c, t, w, sum, pc, n, h, z, hz, dz, near, neg), |pos: lt(o.zero, f(z))| RootStage_keep_left(o, eq, lt, le, k, a, b, f, c, t, w, sum, pc, n, h, z, hz, dz, near, pos)) }
 
 theorem RootStage_inside<A>(eq, lt, le: A → A → Sort, p: PseudoOrder<A>(eq, lt, le), a, b, l, r, x, y: A, al: le(a, l), rb: le(r, b), cut: And::<lt(l, x), OrderedBetween(lt, x, y, r)>): And::<Within(le, a, x, b), Within(le, a, y, b)> {
     let s = p.strict;
-    let dx = PseudoOrder_within_widen(eq, lt, le, p, l, x, r, a, b, al, rb, StrictOrder_within_of_between(eq, lt, le, s, l, x, r, MkAnd(cut.left, StrictOrder_between_lt(eq, lt, le, s, x, y, r, cut.right))));
-    let dy = PseudoOrder_within_widen(eq, lt, le, p, l, y, r, a, b, al, rb, StrictOrder_within_of_between(eq, lt, le, s, l, y, r, MkAnd(s.lt_trans(l, x, y, cut.left, cut.right.left), cut.right.right)));
+    let dx = PseudoOrder::within_widen(eq, lt, le, p, l, x, r, a, b, al, rb, StrictOrder::within_of_between(eq, lt, le, s, l, x, r, MkAnd(cut.left, StrictOrder::between_lt(eq, lt, le, s, x, y, r, cut.right))));
+    let dy = PseudoOrder::within_widen(eq, lt, le, p, l, y, r, a, b, al, rb, StrictOrder::within_of_between(eq, lt, le, s, l, y, r, MkAnd(s.lt_trans(l, x, y, cut.left, cut.right.left), cut.right.right)));
     MkAnd(dx, dy)
 }
 
 theorem RootStage_inside_cut<A>(eq, lt, le: A → A → Sort, p: PseudoOrder<A>(eq, lt, le), a, b, l, r, x, y, z: A, al: le(a, l), rb: le(r, b), cut: And::<lt(l, x), OrderedBetween(lt, x, y, r)>, near: Within(le, x, z, y)): And::<OrderedBetween(lt, l, z, r), Within(le, a, z, b)> {
     let s = p.strict;
-    let hz: OrderedBetween(lt, l, z, r) = MkAnd(PseudoOrder_lt_of_lt_of_le(eq, lt, le, p, l, x, z, cut.left, near.left), PseudoOrder_lt_of_le_of_lt(eq, lt, le, p, z, y, r, near.right, cut.right.right));
-    let iz = StrictOrder_within_of_between(eq, lt, le, s, l, z, r, hz);
-    let dz = PseudoOrder_within_widen(eq, lt, le, p, l, z, r, a, b, al, rb, iz);
+    let hz: OrderedBetween(lt, l, z, r) = MkAnd(PseudoOrder::lt_of_lt_of_le(eq, lt, le, p, l, x, z, cut.left, near.left), PseudoOrder::lt_of_le_of_lt(eq, lt, le, p, z, y, r, near.right, cut.right.right));
+    let iz = StrictOrder::within_of_between(eq, lt, le, s, l, z, r, hz);
+    let dz = PseudoOrder::within_widen(eq, lt, le, p, l, z, r, a, b, al, rb, iz);
     MkAnd(hz, dz)
 }
 
@@ -196,10 +196,10 @@ fn RootStage_run<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f: A → A
 theorem RootStage_nested_add<A>(eq, lt, le: A → A → Sort, p: PseudoOrder<A>(eq, lt, le), l, r: Nat → A, h: Pi(|i: Nat| And::<le(l(i), l(Succ(i))), le(r(Succ(i)), r(i))>), n, d: Nat): And::<le(l(n), l(n + d)), le(r(n + d), r(n))> {
     let pred = |i: Nat| And::<le(l(n), l(i)), le(r(i), r(n))>;
     match d {
-        Zero => J(λ i _ => pred(i), MkAnd(StrictOrder_le_refl(eq, lt, le, p.strict, l(n)), StrictOrder_le_refl(eq, lt, le, p.strict, r(n))), sym(n + 0, n, plus_zero_right(n))),
+        Zero => J(λ i _ => pred(i), MkAnd(StrictOrder::le_refl(eq, lt, le, p.strict, l(n)), StrictOrder::le_refl(eq, lt, le, p.strict, r(n))), sym(n + 0, n, plus_zero_right(n))),
         Succ(m) with (ih) => {
             let j = n + m;
-            let next: pred(Succ(j)) = MkAnd(PseudoOrder_le_trans(eq, lt, le, p, l(n), l(j), l(Succ(j)), ih.left, h(j).left), PseudoOrder_le_trans(eq, lt, le, p, r(Succ(j)), r(j), r(n), h(j).right, ih.right));
+            let next: pred(Succ(j)) = MkAnd(PseudoOrder::le_trans(eq, lt, le, p, l(n), l(j), l(Succ(j)), ih.left, h(j).left), PseudoOrder::le_trans(eq, lt, le, p, r(Succ(j)), r(j), r(n), h(j).right, ih.right));
             J(λ i _ => pred(i), next, sym(n + Succ(m), Succ(j), range_succ_index(n, m)))
         }
     }
@@ -210,14 +210,14 @@ theorem RootStage_nested<A>(eq, lt, le: A → A → Sort, p: PseudoOrder<A>(eq, 
 theorem RootStage_cauchy_bound<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), l, r, x, y, e: A, width: le(Ring_sub(o, r, l), e), xr: le(x, r), ly: le(l, y)): le(Ring_sub(o, x, y), e) {
     let g = k.ring.sem.located.add;
     let p = MkPseudoOrder(g.strict, k.ring.sem.located.cotrans);
-    analysis_le_sub(o, eq, lt, le, k, x, e, y, PseudoOrder_le_trans(eq, lt, le, p, x, r, o.add(e, y), xr, PseudoOrder_le_trans(eq, lt, le, p, r, o.add(e, l), o.add(e, y), analysis_sub_le(o, eq, lt, le, k, r, e, l, width), OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, g, l, y, e, ly))))
+    analysis_le_sub(o, eq, lt, le, k, x, e, y, PseudoOrder::le_trans(eq, lt, le, p, x, r, o.add(e, y), xr, PseudoOrder::le_trans(eq, lt, le, p, r, o.add(e, l), o.add(e, y), analysis_sub_le(o, eq, lt, le, k, r, e, l, width), OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, g, l, y, e, ly))))
 }
 
 theorem RootStage_cauchy_close<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), l, r, x, y, e: A, width: le(Ring_sub(o, r, l), e), hx: Within(le, l, x, r), hy: Within(le, l, y, r)): AbsLe(o, le, Ring_sub(o, x, y), e) {
     let g = analysis_group(o, eq, lt, le, k);
     let s = g.group.add.strict;
     let u = RootStage_cauchy_bound(o, eq, lt, le, k, l, r, y, x, e, width, hy.right, hx.left);
-    MkAnd(StrictOrder_le_respects(eq, lt, le, s, o.inv(e), o.inv(e), o.inv(Ring_sub(o, y, x)), Ring_sub(o, x, y), s.eqv.selfRel(o.inv(e)), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, x), LocatedAddGroup_neg_le(o, eq, lt, le, g, Ring_sub(o, y, x), e, u)), RootStage_cauchy_bound(o, eq, lt, le, k, l, r, x, y, e, width, hx.right, hy.left))
+    MkAnd(StrictOrder::le_respects(eq, lt, le, s, o.inv(e), o.inv(e), o.inv(Ring_sub(o, y, x)), Ring_sub(o, x, y), s.eqv.selfRel(o.inv(e)), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, x), LocatedAddGroup_neg_le(o, eq, lt, le, g, Ring_sub(o, y, x), e, u)), RootStage_cauchy_bound(o, eq, lt, le, k, l, r, x, y, e, width, hx.right, hy.left))
 }
 
 fn RootStage_close<A>(o: RingOps<A>, lt, le: A → A → Sort, x, y: Nat → A) → Sort { Pi(|e: A| lt(o.zero, e) → ∃ j: Nat, Pi(|m, n: Nat| j <= m → j <= n → AbsLe(o, le, Ring_sub(o, x(m), y(n)), e))) }
@@ -227,11 +227,11 @@ theorem RootStage_cauchy<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     |e: A, pe: lt(o.zero, e)| {
         let u = OrderedField_npow_small(o, eq, lt, le, k, c, w, pc, hc, e, pe);
         let j = u.witness;
-        let bound = PseudoOrder_le_trans(eq, lt, le, p, Ring_sub(o, r(j), l(j)), o.mul(OrderedField_npow(o, c, j), w), e, stages(j).right.right.right, u.proof);
+        let bound = PseudoOrder::le_trans(eq, lt, le, p, Ring_sub(o, r(j), l(j)), o.mul(OrderedField_npow(o, c, j), w), e, stages(j).right.right.right, u.proof);
         MkExists(j, |m, n: Nat, hm: j <= m, hn: j <= n| {
             let v = RootStage_nested(eq, lt, le, p, l, r, h, j, m, hm);
             let z = RootStage_nested(eq, lt, le, p, l, r, h, j, n, hn);
-            RootStage_cauchy_close(o, eq, lt, le, k, l(j), r(j), x(m), y(n), e, bound, PseudoOrder_within_widen(eq, lt, le, p, l(m), x(m), r(m), l(j), r(j), v.left, v.right, hx(m)), PseudoOrder_within_widen(eq, lt, le, p, l(n), y(n), r(n), l(j), r(j), z.left, z.right, hy(n)))
+            RootStage_cauchy_close(o, eq, lt, le, k, l(j), r(j), x(m), y(n), e, bound, PseudoOrder::within_widen(eq, lt, le, p, l(m), x(m), r(m), l(j), r(j), v.left, v.right, hx(m)), PseudoOrder::within_widen(eq, lt, le, p, l(n), y(n), r(n), l(j), r(j), z.left, z.right, hy(n)))
         })
     }
 }
@@ -254,9 +254,9 @@ theorem RootStage_transfer<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
 theorem RootStage_limit<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, complete: CauchyComplete<A>(o, eq, lt, le), a, b: A, f: A → A, hf: UnifContOn(o, lt, le, |z: A| Within(le, a, z, b), f), c, w: A, pc: le(o.zero, c), hc: lt(c, o.one), l, r: Nat → A, stages: Pi(|n: Nat| RootStage(o, lt, le, a, b, f, c, w, n, l(n), r(n))), h: Pi(|i: Nat| And::<le(l(i), l(Succ(i))), le(r(Succ(i)), r(i))>)): ∃ x: A, And::<Within(le, a, x, b), eq(f(x), o.zero)> {
     let k = complete.field;
     let s = k.ring.sem.located.add.strict;
-    let lr = |n: Nat| StrictOrder_le_of_lt(eq, lt, le, s, l(n), r(n), stages(n).right.right.left);
-    let hl: Pi(|n: Nat| Within(le, l(n), l(n), r(n))) = |n: Nat| MkAnd(StrictOrder_le_refl(eq, lt, le, s, l(n)), lr(n));
-    let hr: Pi(|n: Nat| Within(le, l(n), r(n), r(n))) = |n: Nat| MkAnd(lr(n), StrictOrder_le_refl(eq, lt, le, s, r(n)));
+    let lr = |n: Nat| StrictOrder::le_of_lt(eq, lt, le, s, l(n), r(n), stages(n).right.right.left);
+    let hl: Pi(|n: Nat| Within(le, l(n), l(n), r(n))) = |n: Nat| MkAnd(StrictOrder::le_refl(eq, lt, le, s, l(n)), lr(n));
+    let hr: Pi(|n: Nat| Within(le, l(n), r(n), r(n))) = |n: Nat| MkAnd(lr(n), StrictOrder::le_refl(eq, lt, le, s, r(n)));
     let ll = RootStage_cauchy(o, eq, lt, le, k, a, b, f, c, w, l, r, pc, hc, stages, h, l, l, hl, hl);
     let rl = RootStage_cauchy(o, eq, lt, le, k, a, b, f, c, w, l, r, pc, hc, stages, h, r, l, hr, hl);
     let v = complete.cauchy_limit(l, ll);
@@ -285,12 +285,12 @@ theorem UnifContOn_ivt_nonconst<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, 
     let hh = OrderedField_half_lt(o, eq, lt, le, k, o.one, k.ring.sem.zero_lt_one);
     let t = fieldHalf(o, eq, lt, le, k, h);
     let pt = OrderedField_half_pos(o, eq, lt, le, k, h, ph);
-    let small = StrictOrder_lt_of_same_l(eq, lt, le, s, o.add(t, t), h, o.one, OrderedField_half_add(o, eq, lt, le, k, h), hh);
+    let small = StrictOrder::lt_of_same_l(eq, lt, le, s, o.add(t, t), h, o.one, OrderedField_half_add(o, eq, lt, le, k, h), hh);
     let c = Ring_sub(o, o.one, t);
     let sum = OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, o.one, t);
     let pc = OrderedAddGroup_sub_pos(o, eq, lt, le, g, t, o.one, s.lt_trans(t, h, o.one, OrderedField_half_lt(o, eq, lt, le, k, h, ph), hh));
     let hc = s.lt_respects(o.add(c, o.zero), c, o.add(c, t), o.one, g.add.sum.rightUnit(c), sum, OrderedAddMonoid_add_lt_mono_l(o, eq, lt, le, g.add, o.zero, t, c, pt));
-    UnifContOn_ivt_cut(o, eq, lt, le, complete, a, b, f, hf, nc, ab, lo, hi, c, t, pt, small, sum, StrictOrder_le_of_lt(eq, lt, le, s, o.zero, c, pc), hc)
+    UnifContOn_ivt_cut(o, eq, lt, le, complete, a, b, f, hf, nc, ab, lo, hi, c, t, pt, small, sum, StrictOrder::le_of_lt(eq, lt, le, s, o.zero, c, pc), hc)
 }
 
 theorem UnifContOn_ivt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, complete: CauchyComplete<A>(o, eq, lt, le), a, b: A, f: A → A, hf: UnifContOn(o, lt, le, |z: A| Within(le, a, z, b), f), inc: StrictMonoOn(lt, |x: A| Within(le, a, x, b), f), ab: lt(a, b), lo: le(f(a), o.zero), hi: le(o.zero, f(b))): ∃ x: A, And::<Within(le, a, x, b), eq(f(x), o.zero)> {

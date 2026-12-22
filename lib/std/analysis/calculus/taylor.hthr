@@ -203,8 +203,8 @@ theorem taylor_bracket_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: O
     let w = taylor_envelope(o, b, f, a, m, n);
     let c = taylor_envelope_center(o, eq, lt, le, k, b, f, a, hb.right.left, n);
     let g = hf(0, taylor_zero_le(n));
-    let l = cmp(u, f(0), p(v), f(1), hp(v), g, StrictOrder_le_of_same(eq, lt, le, s, u(a), f(0, a), c(v)), |x: A, dx: d(x)| h(x, dx).left);
-    let r = cmp(f(0), w, f(1), p(m), g, hp(m), StrictOrder_le_of_same(eq, lt, le, s, f(0, a), w(a), s.eqv.swap(w(a), f(0, a), c(m))), |x: A, dx: d(x)| h(x, dx).right);
+    let l = cmp(u, f(0), p(v), f(1), hp(v), g, StrictOrder::le_of_same(eq, lt, le, s, u(a), f(0, a), c(v)), |x: A, dx: d(x)| h(x, dx).left);
+    let r = cmp(f(0), w, f(1), p(m), g, hp(m), StrictOrder::le_of_same(eq, lt, le, s, f(0, a), w(a), s.eqv.swap(w(a), f(0, a), c(m))), |x: A, dx: d(x)| h(x, dx).right);
     |x: A, dx: d(x)| MkAnd(l(x, dx), r(x, dx))
 }
 
@@ -223,7 +223,7 @@ theorem taylor_abs_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     let z = Ring_sub(o, y, p);
     let q = s.eqv.swap(o.add(z, p), y, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, y, p));
     let r = Ring_neg_mul(o, eq, MkRing(k.ring.sem.sr.semiring, k.ring.inv_r), m, t);
-    MkAnd(OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, o.inv(e), z, p, StrictOrder_le_respects(eq, lt, le, s, o.add(p, v), o.add(o.inv(e), p), y, o.add(z, p), s.eqv.join(o.add(p, v), o.add(v, p), o.add(o.inv(e), p), g.add.sum.comm(p, v), g.add.sum.respect(v, o.inv(e), p, p, r, s.eqv.selfRel(p))), q, h.left)), OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, z, e, p, StrictOrder_le_respects(eq, lt, le, s, y, o.add(z, p), o.add(p, e), o.add(e, p), q, g.add.sum.comm(p, e), h.right)))
+    MkAnd(OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, o.inv(e), z, p, StrictOrder::le_respects(eq, lt, le, s, o.add(p, v), o.add(o.inv(e), p), y, o.add(z, p), s.eqv.join(o.add(p, v), o.add(v, p), o.add(o.inv(e), p), g.add.sum.comm(p, v), g.add.sum.respect(v, o.inv(e), p, p, r, s.eqv.selfRel(p))), q, h.left)), OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, z, e, p, StrictOrder::le_respects(eq, lt, le, s, y, o.add(z, p), o.add(p, e), o.add(e, p), q, g.add.sum.comm(p, e), h.right)))
 }
 
 fn taylor_polynomial<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: Nat → A → A, a: A, n: Nat, x: A) → A { taylor_poly(o, taylor_basis(o, eq, lt, le, k, a), f, a, n, x) }
@@ -253,9 +253,9 @@ theorem taylor_remainder_of_compare<A>(o: RingOps<A>, eq, lt, le: A → A → So
 theorem taylor_compare_interval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, z: A): TaylorCompare(o, lt, le, |x: A| Within(le, a, x, z), a) {
     let d = |x: A| Within(le, a, x, z);
     let s = k.ring.sem.located.add.strict;
-    let aa = StrictOrder_le_refl(eq, lt, le, s, a);
+    let aa = StrictOrder::le_refl(eq, lt, le, s, a);
     let u: PseudoOrder<A>(eq, lt, le) = MkPseudoOrder(s, k.ring.sem.located.cotrans);
-    |f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q), ha: le(f(a), g(a)), hp: Pi(|y: A| d(y) → le(p(y), q(y))), x: A, dx: d(x)| DerivOn_compare(o, eq, lt, le, k, a, x, f, g, p, q, dx.left, DerivOn_subinterval(o, eq, lt, le, k, a, z, a, x, f, p, aa, dx.right, hf), DerivOn_subinterval(o, eq, lt, le, k, a, z, a, x, g, q, aa, dx.right, hg), ha, |y: A, dy: Within(le, a, y, x)| hp(y, MkAnd(dy.left, PseudoOrder_le_trans(eq, lt, le, u, y, x, z, dy.right, dx.right))))
+    |f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q), ha: le(f(a), g(a)), hp: Pi(|y: A| d(y) → le(p(y), q(y))), x: A, dx: d(x)| DerivOn_compare(o, eq, lt, le, k, a, x, f, g, p, q, dx.left, DerivOn_subinterval(o, eq, lt, le, k, a, z, a, x, f, p, aa, dx.right, hf), DerivOn_subinterval(o, eq, lt, le, k, a, z, a, x, g, q, aa, dx.right, hg), ha, |y: A, dy: Within(le, a, y, x)| hp(y, MkAnd(dy.left, PseudoOrder::le_trans(eq, lt, le, u, y, x, z, dy.right, dx.right))))
 }
 
 theorem taylor_remainder<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, z, m: A, az: le(a, z), n: Nat, f: Nat → A → A, hf: TaylorJet(o, lt, le, |x: A| Within(le, a, x, z), f, n), h: BoundedOn(o, le, |x: A| Within(le, a, x, z), f(Succ(n)), m), x: A, dx: Within(le, a, x, z)): AbsLe(o, le, Ring_sub(o, f(0, x), taylor_polynomial(o, eq, lt, le, k, f, a, n, x)), o.mul(m, taylor_basis(o, eq, lt, le, k, a, Succ(n), x))) { taylor_remainder_of_compare(o, eq, lt, le, k, a, z, m, az, n, f, hf, h, taylor_compare_interval(o, eq, lt, le, k, a, z), x, dx) }
