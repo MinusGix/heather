@@ -20,6 +20,9 @@ enum Shape {
 
 impl Condition {
     pub(super) fn is_bit(&self) -> bool { matches!(self.shape, Shape::Bit) }
+
+    /// The computed answer, and its type.
+    pub(super) fn answer(&self) -> (E, E) { (self.bit, self.bool) }
 }
 
 #[derive(Clone)]
@@ -110,7 +113,7 @@ impl Elab<'_, '_> {
     pub(super) fn wants_facts(&self, arm: Index) -> bool {
         let (mut todo, mut stmts) = (vec![arm], vec![]);
         while let Some(i) = todo.pop() {
-            if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() { return true }
+            if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
             if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
                 && let [name] = p.as_slice() && name.kind == m.header.name.kind { return true }
             parts(self.ast, i, &mut todo, &mut stmts);
@@ -264,6 +267,7 @@ impl Elab<'_, '_> {
 
     /// `!`, `&&` and `||` as the operations of `Bool`.
     pub(super) fn bits(&mut self, i: Index, d: usize) -> Result<(E, E)> {
+        if let Some(found) = self.tested_bit(i, None, d)? { return Ok(found) }
         let (name, parts) = match self.ast[i].kind {
             X::Unary(_, x) => ("Bool::not", vec![x]),
             X::Binary(op, x, y) => (if op == Binary::And { "Bool::and" } else { "Bool::or" }, vec![x, y]),

@@ -1,4 +1,5 @@
 import self::signed;
+import std::num::operators;
 
 theorem word_lt_trans(a, b, c: Nat, h: a <= b, p: b < c): a < c = by omega;
 
@@ -41,6 +42,11 @@ namespace BitVec {
     fn udiv({ n: Nat }, a, d: BitVec(n)) → BitVec(n) { udivrem(a, d).fst }
 
     fn urem({ n: Nat }, a, d: BitVec(n)) → BitVec(n) { udivrem(a, d).snd }
+
+    // Division by zero gives all ones, and leaves the word as the remainder.
+    inst fn op_div(implicit n: Nat) → Operator::Div<BitVec(n)> { Operator::MkDiv(λ x y => udiv(x, y)) }
+
+    inst fn op_rem(implicit n: Nat) → Operator::Rem<BitVec(n)> { Operator::MkRem(λ x y => urem(x, y)) }
 
     // Signed division truncates toward zero. Negation wraps at the minimum.
     fn magnitude({ n: Nat }, x: BitVec(n)) → BitVec(n) { select(sign_bit(x), neg(x), x) }

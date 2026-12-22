@@ -25,6 +25,7 @@ mod instance;
 pub mod registry;
 pub mod sha;
 mod linked;
+mod operators;
 mod registrations;
 mod hydration;
 pub use linked::OPERATOR_PRELUDE;
@@ -117,6 +118,11 @@ impl From<&'static str> for Box<Error> {
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
 const NOT_A_PART: &str = "expected recursive child";
+
+fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {
+    while let X::Group(x) = ast[id].kind { id = x }
+    id
+}
 
 fn strip_wrappers(ast: &s::Ast<'_>, mut id: Index) -> Index {
     loop {
@@ -979,14 +985,9 @@ impl<'a> Elab<'a, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
-            X::Nat(n) if t != E::NAT && self.has_algebra()
-                && matches!(self.ast[*n], "0" | "1") && self.a.is_ground(t) => {
-                let field = if self.ast[*n] == "0" { "zero" } else { "one" };
-                if let Some((v, ty)) = self.arithmetic_field(t, field)? {
-                    self.a.attempt(self.module, ty, t, true)?;
-                    return Ok(v);
-                }
-            }
+            X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
+            X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
@@ -1187,8 +1188,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_algebra() {
-            let (y, a) = self.infer(y, d)?;
+        } else if self.only_numbers(x) && !self.only_numbers(y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
@@ -1247,50 +1247,15 @@ impl<'a> Elab<'a, '_> {
             X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
                 return self.linked_call(class, method, [*a, *b], d);
             }
-            X::Unary(s::Unary::Neg, a) if self.has_algebra() => {
-                let (x, carrier) = self.infer(*a, d)?;
-                let (neg, _) = self.arithmetic_field(carrier, "neg")?.ok_or("missing negation instance")?;
-                return Ok((self.a.put(App(neg, x))?, carrier));
-            }
-            X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) if self.has_algebra() => {
-                return self.algebra_binary(*op, *a, *b, d);
-            }
+            X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
+            &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
+                | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;
                 return Ok((self.a.put(Pi(eq, empty))?, sort));
             }
-            X::Binary(op @ (Binary::Mul | Binary::Le | Binary::Lt | Binary::Add), a, b)
-                if *op != Binary::Add || self.module.operations().is_some() => {
-                let i = match op { Binary::Add => 0, Binary::Mul => 1, Binary::Le => 2, _ => 3 };
-                return self.nat_operation(i, *a, *b, d);
-            }
-            X::Binary(Binary::Sub, a, b) if matches!(self.ast[*b].kind,X::Nat(n) if self.ast[n] == "1") => {
-                let x = self.check(*a,E::NAT,d)?;
-                return self.predecessor(x, d);
-            }
-            X::Binary(op @ (Binary::Gt | Binary::Ge), a, b) => {
-                return self.nat_operation(if *op == Binary::Ge { 2 } else { 3 }, *b, *a, d);
-            }
-            X::Binary(Binary::Sub, a, b) if let Some(sub) = self.module.library("std::num::nat", "sub") => {
-                let x = self.check(*a, E::NAT, d)?;
-                let y = self.check(*b, E::NAT, d)?;
-                let f = self.a.put(Global(sub, 0))?;
-                return Ok((self.a.apply(f, &[x, y])?, E::NAT));
-            }
             X::Unary(s::Unary::Not, _) | X::Binary(Binary::And | Binary::Or, ..) => return self.bits(i, d),
-            // Structural addition, recursive in the right argument.
-            X::Binary(Binary::Add, a, b) => {
-                let x = self.check(*a, E::NAT, d)?;
-                let y = self.check(*b, E::NAT, d)?;
-                let motive = self.a.put(Lam(E::NAT, E::NAT))?;
-                let ih = self.a.put(Var(0))?;
-                let next = self.a.put(Succ(ih))?;
-                let step = self.a.put(Lam(E::NAT, next))?;
-                let step = self.a.put(Lam(E::NAT, step))?;
-                (ElimNat(motive, x, step, y), Nat)
-            }
             X::Binary(Binary::Arrow, a, b) => {
                 let (a, l) = self.ty(*a, d)?;
                 let (b, r) = self.ty(*b, d)?;
@@ -1324,6 +1289,8 @@ impl<'a> Elab<'a, '_> {
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);
             }
+            X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
+            X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),
         };

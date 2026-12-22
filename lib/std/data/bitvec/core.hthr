@@ -1,6 +1,8 @@
+import std::core::condition;
 import std::core::fin;
 import std::data::vec::vector;
 import std::num::int;
+import std::num::operators;
 
 // Little-endian indexed words. The index rules out both extra and missing
 // digits, including at width zero.
@@ -10,6 +12,16 @@ inductive BitVec: Nat → Sort {
 }
 
 fn u(n: Nat) → Sort { BitVec(n) }
+
+// Machine words. `i + 1`, `x < y` and `x == 0` work on them, and arithmetic
+// wraps around.
+fn u8 → Sort { BitVec(8) }
+
+fn u16 → Sort { BitVec(16) }
+
+fn u32 → Sort { BitVec(32) }
+
+fn u64 → Sort { BitVec(64) }
 
 namespace BitVec {
     fn nil() → BitVec(0) { BNil }
@@ -242,6 +254,28 @@ namespace BitVec {
             Succ(_) with (ih) => mul(ih, a)
         }
     }
+}
+
+// What the operators mean on words. Division is in `div`.
+namespace BitVec {
+    inst fn op_add(implicit n: Nat) → Operator::Add<BitVec(n)> { Operator::MkAdd(λ x y => add(x, y)) }
+
+    inst fn op_sub(implicit n: Nat) → Operator::Sub<BitVec(n)> { Operator::MkSub(λ x y => sub(x, y)) }
+
+    inst fn op_mul(implicit n: Nat) → Operator::Mul<BitVec(n)> { Operator::MkMul(λ x y => mul(x, y)) }
+
+    inst fn op_neg(implicit n: Nat) → Operator::Neg<BitVec(n)> { Operator::MkNeg(λ x => neg(x)) }
+
+    inst fn op_bits(implicit n: Nat) → Operator::Bits<BitVec(n)> { Operator::MkBits(λ x y => band(x, y), λ x y => bor(x, y), λ x y => bxor(x, y)) }
+
+    inst fn op_shift(implicit n: Nat) → Operator::Shift<BitVec(n)> { Operator::MkShift(λ x k => shift_left(x, k), λ x k => shift_right(x, k)) }
+
+    // Words compare as the numbers they hold.
+    inst fn op_order(implicit n: Nat) → Operator::Order<BitVec(n)> { Operator::MkOrder(λ x y => unsigned_lt(x, y), λ x y => unsigned_le(x, y)) }
+
+    inst fn op_literal(implicit n: Nat) → Operator::Literal<BitVec(n)> { Operator::MkLiteral(Some(std::num::nat::pow(2, n)), λ k => ofNat(k)) }
+
+    inst fn op_position(implicit n: Nat) → Operator::Position<BitVec(n)> { Operator::MkPosition(λ x => toNat(x)) }
 }
 
 namespace BitVec {

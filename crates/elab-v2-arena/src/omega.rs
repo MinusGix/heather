@@ -170,8 +170,12 @@ impl Module {
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         let (by, omega, order) = requested(ast, ast[root].span, cold);
         let span = ast[root].span;
-        let loops = ast.syntax.iter().any(|item| matches!(*item, s::Surface::LoopMeasure(id,_)
-            if ast[id].span.start >= span.start && ast[id].span.end <= span.end));
+        let within = |at: Span| at.start >= span.start && at.end <= span.end;
+        let loops = ast.syntax.iter().any(|item| match *item {
+            s::Surface::LoopMeasure(id, _) => within(ast[id].span),
+            s::Surface::Index(id) => within(ast[id].span),
+            _ => false,
+        });
         // Install arithmetic so an unfinished proof can still show its goal.
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);
@@ -304,17 +308,6 @@ pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
     })
 }
 
-impl Elab<'_, '_> {
-    pub(super) fn nat_operation(&mut self, i: usize, a: Index, b: Index, d: usize) -> Result<(E,E)> {
-        let ops = self.module.operations().ok_or(MISSING_ARITHMETIC)?;
-        let x = self.check(a, E::NAT, d)?;
-        let y = self.check(b, E::NAT, d)?;
-        let op = self.a.put(Global(ops[i],0))?;
-        let f = self.a.put(App(op,x))?;
-        let ty = if i < 2 { E::NAT } else { self.a.put(Sort(0))? };
-        Ok((self.a.put(App(f,y))?,ty))
-    }
-}
 // Parser nodes are emitted in closing-token order. Inspect only this
 // declaration, including nested proofs, before elaborating its signature.
 pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,bool) {
