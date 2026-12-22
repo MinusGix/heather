@@ -1,5 +1,5 @@
 // Everything here: the translated model, two examples, and recorded comparisons
-// with Rattle's Lean model.
+// with Rattle's Lean model and with real processors.
 import x86::Chip::Claim;
 import x86::Examples::Add;
 import x86::Examples::StoreBuffering;
@@ -7,6 +7,8 @@ import x86::Machine::Fresh;
 import x86::Reset;
 import x86::Tests::Base;
 import x86::Tests::Decode;
+import x86::Tests::Hardware;
+import x86::Tests::Recorded;
 import x86::Tests::Run;
 import x86::Tests::Step;
 import x86::Theory::Theorems;
