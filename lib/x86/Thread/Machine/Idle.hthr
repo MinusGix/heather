@@ -103,6 +103,9 @@ namespace Idle {
 
     // A message reaches the interrupt controller.
     theorem hears({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), x: ApicSignal, apic: Apic, same: m' == m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::receive(x), c with { apic = apic }, m') { make(c, ProcessorEvent::receive(x), c with { apic = apic }, Backed::make(c with { apic = apic }, m', b.placed, b.mapped, Holding::still(b.holding, same), b.cached, b.early), Refl(), Refl(), Refl()) }
+
+    // A message is lost.
+    theorem loses({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), x: ApicSignal, same: m' == m): Idle(_, cpu, isRam, own, f, t, j, c, mem, ProcessorEvent::receive(x), c, m') { make(c, ProcessorEvent::receive(x), c, Backed::make(c, m', b.placed, b.mapped, Holding::still(b.holding, same), b.cached, b.early), Refl(), Refl(), Refl()) }
 }
 
 namespace Processor {
