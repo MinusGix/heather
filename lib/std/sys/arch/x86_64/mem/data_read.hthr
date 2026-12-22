@@ -104,9 +104,9 @@ fn byte_load_sib(base: Gpr) → Bool {
 
 fn mem_byte(n: Nat) → BitVec(8) { BitVec::ofNat(n) }
 
-fn mem_low(r: Gpr) → Nat { mod(Gpr_index(r), 8) }
+fn mem_low(r: Gpr) → Nat { mod(Gpr::index(r), 8) }
 
-fn mem_ext(r: Gpr) → Nat { div(Gpr_index(r), 8) }
+fn mem_ext(r: Gpr) → Nat { div(Gpr::index(r), 8) }
 
 fn mem_rex(prefix: Nat, base, reg: Gpr) → BitVec(8) { mem_byte(prefix + mul(4, mem_ext(reg)) + mem_ext(base)) }
 
@@ -144,7 +144,7 @@ inductive SibIndex {
     XR15,
 }
 
-fn SibIndex_gpr(index: SibIndex) → Gpr {
+fn SibIndex::gpr(index: SibIndex) → Gpr {
     match index {
         XRax => Rax,
         XRcx => Rcx,
@@ -164,7 +164,7 @@ fn SibIndex_gpr(index: SibIndex) → Gpr {
     }
 }
 
-fn Gpr_sib_index(register: Gpr) → Option<SibIndex> {
+fn Gpr::sib_index(register: Gpr) → Option<SibIndex> {
     match register {
         Rax => Some(XRax),
         Rcx => Some(XRcx),
@@ -185,7 +185,7 @@ fn Gpr_sib_index(register: Gpr) → Option<SibIndex> {
     }
 }
 
-theorem SibIndex_back(index: SibIndex): Gpr_sib_index(SibIndex_gpr(index)) == Some(index) {
+theorem SibIndex::back(index: SibIndex): Gpr::sib_index(SibIndex::gpr(index)) == Some(index) {
     match index {
         XRax => Refl(),
         XRcx => Refl(),
@@ -217,9 +217,9 @@ struct IndexedByteLoad {
     index: SibIndex,
 }
 
-fn mem_index_rex(b: SibBase, i: SibIndex, reg: Gpr) → BitVec(8) { mem_rex(72 + mul(2, mem_ext(SibIndex_gpr(i))), SibBase_gpr(b), reg) }
+fn mem_index_rex(b: SibBase, i: SibIndex, reg: Gpr) → BitVec(8) { mem_rex(72 + mul(2, mem_ext(SibIndex::gpr(i))), SibBase::gpr(b), reg) }
 
-fn mem_sib(b: SibBase, i: SibIndex, scale: Nat) → BitVec(8) { mem_byte(mul(64, scale) + mul(8, mem_low(SibIndex_gpr(i))) + mem_low(SibBase_gpr(b))) }
+fn mem_sib(b: SibBase, i: SibIndex, scale: Nat) → BitVec(8) { mem_byte(mul(64, scale) + mul(8, mem_low(SibIndex::gpr(i))) + mem_low(SibBase::gpr(b))) }
 
 fn mem_index_code(b: SibBase, i: SibIndex, reg: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { Cons(mem_index_rex(b, i, reg), Cons(opcode, Cons(mem_modrm(Rsp, reg, false), Cons(mem_sib(b, i, 3), Nil)))) }
 
@@ -227,9 +227,9 @@ fn indexed_word_load_bytes(load: IndexedWordLoad) → List<BitVec(8)> { mem_inde
 
 fn indexed_byte_load_bytes(load: IndexedByteLoad) → List<BitVec(8)> { Cons(mem_index_rex(load.base, load.index, load.destination), Cons(mem_byte(15), Cons(mem_byte(182), Cons(mem_modrm(Rsp, load.destination, false), Cons(mem_sib(load.base, load.index, 0), Nil))))) }
 
-fn indexed_address(load: IndexedWordLoad, gprs: Gprs) → BitVec(64) { BitVec::add(read_gpr(SibBase_gpr(load.base), gprs), BitVec::shift_left(read_gpr(SibIndex_gpr(load.index), gprs), 3)) }
+fn indexed_address(load: IndexedWordLoad, gprs: Gprs) → BitVec(64) { BitVec::add(read_gpr(SibBase::gpr(load.base), gprs), BitVec::shift_left(read_gpr(SibIndex::gpr(load.index), gprs), 3)) }
 
-fn indexed_byte_address(load: IndexedByteLoad, gprs: Gprs) → BitVec(64) { BitVec::add(read_gpr(SibBase_gpr(load.base), gprs), read_gpr(SibIndex_gpr(load.index), gprs)) }
+fn indexed_byte_address(load: IndexedByteLoad, gprs: Gprs) → BitVec(64) { BitVec::add(read_gpr(SibBase::gpr(load.base), gprs), read_gpr(SibIndex::gpr(load.index), gprs)) }
 
 theorem indexed_byte_load_length(load: IndexedByteLoad): len(indexed_byte_load_bytes(load)) == 5 { Refl() }
 

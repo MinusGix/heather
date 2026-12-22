@@ -8,7 +8,7 @@ import std::data::bitvec::core;
 import std::data::list::list;
 import std::core::relation::transition;
 
-fn Prog_no_holes(p: Prog) → Bool {
+fn Prog::no_holes(p: Prog) → Bool {
     match p {
         Start => true,
         At(before, _, item) with (ih) => match item {
@@ -18,19 +18,19 @@ fn Prog_no_holes(p: Prog) → Bool {
     }
 }
 
-fn Prog_lacks(p: Prog, name: Nat) → Bool {
+fn Prog::lacks(p: Prog, name: Nat) → Bool {
     match p {
         Start => true,
         At(_, m, _) with (ih) => Bool::and(Bool::not(same(name, m)), ih)
     }
 }
 
-fn Prog_names_unique(p: Prog) → Bool {
+fn Prog::names_unique(p: Prog) → Bool {
     match p {
         Start => true,
         At(q, n, _) with (ih) => match n {
             Zero => ih,
-            Succ(_) => Bool::and(Prog_lacks(q, n), ih)
+            Succ(_) => Bool::and(Prog::lacks(q, n), ih)
         }
     }
 }
@@ -77,7 +77,7 @@ fn jumps_land_in(labels: Nat → Nat, p: Prog) → Bool {
     }
 }
 
-fn Prog_jumps_land(p: Prog) → Bool { jumps_land_in(asm_labels(p), p) }
+fn Prog::jumps_land(p: Prog) → Bool { jumps_land_in(asm_labels(p), p) }
 
 struct Site<M> {
     fetch: X86FetchAccess<M>,

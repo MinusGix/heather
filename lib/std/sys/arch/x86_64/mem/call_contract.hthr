@@ -44,7 +44,7 @@ inductive Ran<T> {
     CallStuck(io: Io)
 }
 
-fn Ran_then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
+fn Ran::then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
     match r {
         CallDone(v) => k(v),
         CallExited(status, io) => CallExited(status, io),
@@ -54,7 +54,7 @@ fn Ran_then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
 }
 
 // A partial step at the world `io`: stuck there where it has no meaning.
-fn Ran_of<T>(o: Option<T>, io: Io) → Ran<T> {
+fn Ran::of<T>(o: Option<T>, io: Io) → Ran<T> {
     match o {
         None => CallStuck(io),
         Some(v) => CallDone(v)
@@ -69,7 +69,7 @@ fn X86Calls() → Sort { Nat → List<Value> → Heap → Io → Ran<Answer> }
 fn Io::exchanged(io: Io, cmd: LinuxCmd<Nat>, answer: LinuxCmd::Resp(cmd)) → Io { MkIo(io.world, Cons(MkExchange(cmd, answer), io.past)) }
 
 // The exchanges a run has made by where it is, stuck or not,
-fn Ran_past(r: Ran<Answer>) → List<Exchange> {
+fn Ran::past(r: Ran<Answer>) → List<Exchange> {
     match r {
         CallDone(a) => a.io.past,
         CallExited(_, io) => io.past,

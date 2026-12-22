@@ -33,7 +33,7 @@ fn emitted_bytes(emitted: EmittedInstruction) → List<BitVec(8)> {
         EmitDwordLoad(load) => dword_load_bytes(load),
         EmitShort(control) => short_control_bytes(control),
         EmitNear(control) => near_control_bytes(control),
-        EmitMemory(form) => MemoryForm_bytes(form),
+        EmitMemory(form) => MemoryForm::bytes(form),
     }
 }
 
@@ -46,8 +46,8 @@ fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction, befo
         EmitIndexedByteLoad(load) => Exists<BitVec(8)>(λ byte => IndexedByteLoadStep<M>(data, load, byte, before, after)),
         EmitHalfLoad(load) => Exists<BitVec(16)>(λ half => HalfLoadStep<M>(data, load, half, before, after)),
         EmitDwordLoad(load) => Exists<BitVec(32)>(λ dword => DwordLoadStep<M>(data, load, dword, before, after)),
-        EmitShort(control) => And::<ShortControl_reads_defined(control, before.flags.defined) == true, after == execute_short_control(control, before)>,
-        EmitNear(control) => And::<NearControl_reads_defined(control, before.flags.defined) == true, after == execute_near_control(control, before)>,
+        EmitShort(control) => And::<ShortControl::reads_defined(control, before.flags.defined) == true, after == execute_short_control(control, before)>,
+        EmitNear(control) => And::<NearControl::reads_defined(control, before.flags.defined) == true, after == execute_near_control(control, before)>,
         EmitMemory(form) => Exists<BitVec(8)>(λ byte => MemoryStep<M>(data, form, byte, before, after)),
     }
 }

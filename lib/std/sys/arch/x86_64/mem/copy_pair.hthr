@@ -21,14 +21,14 @@ fn exact_state<M>(s: MachineState<M>) → MachineState<M> → Sort { |a: Machine
 
 theorem copy_pair_sources<M>(low, high: BitVec(64), s: MachineState<M>): word_load_after(copy_high_load(), high, execute_block_normal(copy_bump(Rsi), word_load_after(copy_load(), low, s))).memory == s.memory { Refl() }
 
-fn copy_loaded(p: Prog) → Prog { Prog_then(p, Load(copy_load())) }
+fn copy_loaded(p: Prog) → Prog { Prog::then(p, Load(copy_load())) }
 
-fn copy_word(p: Prog) → Prog { Prog_then(copy_loaded(p), AsmStore(copy_store())) }
+fn copy_word(p: Prog) → Prog { Prog::then(copy_loaded(p), AsmStore(copy_store())) }
 
 fn copy_pair(p: Prog) → Prog {
-    let b := Prog_then(copy_loaded(p), Block(copy_bump(Rsi)));
-    let c := Prog_then(b, Load(copy_high_load()));
-    let d := Prog_then(c, AsmStore(copy_store()));
-    let e := Prog_then(d, Block(copy_bump(Rdi)));
-    Prog_then(e, AsmStore(copy_high_store()))
+    let b := Prog::then(copy_loaded(p), Block(copy_bump(Rsi)));
+    let c := Prog::then(b, Load(copy_high_load()));
+    let d := Prog::then(c, AsmStore(copy_store()));
+    let e := Prog::then(d, Block(copy_bump(Rdi)));
+    Prog::then(e, AsmStore(copy_high_store()))
 }

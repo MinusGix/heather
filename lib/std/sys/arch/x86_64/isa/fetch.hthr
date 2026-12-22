@@ -113,7 +113,7 @@ theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start
 theorem keep_defined_true(d, v, other: Bool, h: d == true): keep_defined(d, v, other) == v { cong_fn(|x: Bool| keep_defined(x, v, other), h) }
 
 // A condition observes only the bits selected by cc_reads.
-theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.defined) == true → condition_holds(cc, Flags_fill(f, other)) == condition_holds(cc, f) {
+theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.defined) == true → condition_holds(cc, Flags::fill(f, other)) == condition_holds(cc, f) {
     let d := f.defined;
     let of_ok := keep_defined_true(d.of, f.of, other.of);
     let cf_ok := keep_defined_true(d.cf, f.cf, other.cf);
@@ -152,4 +152,4 @@ theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.define
     }
 }
 
-theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined) == true): condition_holds(cc, Flags_erase(f)) == condition_holds(cc, f) { cc_holds_fill(cc, f, clear_flags(), ok) }
+theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined) == true): condition_holds(cc, Flags::erase(f)) == condition_holds(cc, f) { cc_holds_fill(cc, f, clear_flags(), ok) }

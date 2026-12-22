@@ -42,7 +42,7 @@ inductive Prog {
     At(before: Prog, name: Nat, item: Asm)
 }
 
-fn Prog_then(before: Prog, item: Asm) → Prog { At(before, 0, item) }
+fn Prog::then(before: Prog, item: Asm) → Prog { At(before, 0, item) }
 
 fn block_length(instructions: List<Instruction>) → Nat { len(canonical_block_bytes(instructions)) }
 

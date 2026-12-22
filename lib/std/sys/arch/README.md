@@ -45,7 +45,7 @@ describe the checked K1 interfaces.
   General decoder completeness, prefix decoding with trailing bytes, the remaining
   indexed word and comparison laws, and instruction-wide flag proofs remain open.
 * `relative_fits` handles arbitrary signed widths. `short_rel_fits` covers
-  displacements from −128 through +127 using `seven_bit_factor()` at width 8. `Prog_selected_gaps` bounds both
+  displacements from −128 through +127 using `seven_bit_factor()` at width 8. `Prog::selected_gaps` bounds both
   directions for a branch shortened to two bytes. `short_gap_lands` and
   `relative_gap_lands` give local landing rules. Whole-program safety still
   needs the assembly item cases, label and layout invariants, and a proof

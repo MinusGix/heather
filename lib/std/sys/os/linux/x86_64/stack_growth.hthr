@@ -125,7 +125,7 @@ struct StackTouch(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at:
     inside: memory_store_width(store) <= depth,
     reached: DataAt(at.memory.perms, io_stack_low(top, known), known),
     fetched: X86FetchedFrom<X86Memory(x)>(X86Profile::fetch(x), at.memory, MkX86InstructionBytes(at.rip, memory_store_bytes(store))),
-    address: MemoryStore_address(store, at.gprs) == io_stack_low(top, depth),
+    address: MemoryStore::address(store, at.gprs) == io_stack_low(top, depth),
     above: BitVec::toNat(read_gpr(Rsp, at.gprs)) <= sub(top, depth),
     grown: (m: X86Memory(x)) → StackGrown(x, top, depth, at.memory, m) → then(MkMachineState(at.gprs, at.flags, at.rip, m)),
 }

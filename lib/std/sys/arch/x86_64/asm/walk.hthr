@@ -32,6 +32,6 @@ fn walk_item(p: Prog, offset: Nat) → Option<WalkItem> { Option::map(walk_find(
 
 theorem walk_at_start(name: Nat, item: Asm): walk_find(At(Start, name, item), 0) == Some(item) { Refl() }
 
-theorem walk_ret: walk_item(Prog_then(Start, AsmRet), 0) == Some(WRet) { Refl() }
+theorem walk_ret: walk_item(Prog::then(Start, AsmRet), 0) == Some(WRet) { Refl() }
 
 theorem walk_skip_other(p: Prog, name: Nat, item: Asm, offset: Nat, h: same(prog_len(p), offset) == false): walk_find(At(p, name, item), offset) == walk_find(p, offset) { cong_fn(|b: Bool| Bool::select(b, Some(item), walk_find(p, offset)), h) }

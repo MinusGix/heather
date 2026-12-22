@@ -324,9 +324,9 @@ fn decode_logic_head(rex, opcode, modrm, expected: BitVec(8), make: LogicOp → 
         false => None,
         true => match logic_digit(digit) {
             None => None,
-            Some(op) => match BitVec::eq_bit(rex, rex_w_rr(d, LogicOp_digit(op))) {
+            Some(op) => match BitVec::eq_bit(rex, rex_w_rr(d, LogicOp::digit(op))) {
                 false => None,
-                true => match BitVec::eq_bit(modrm, modrm_rr(d, LogicOp_digit(op))) {
+                true => match BitVec::eq_bit(modrm, modrm_rr(d, LogicOp::digit(op))) {
                     false => None,
                     true => Some(decoded_canonical(make(op, d))),
                 },
@@ -388,7 +388,7 @@ fn decode_mov_ri32(rex, opcode, b0, b1, b2, b3: BitVec(8)) → Option<DecodedIns
     }
 }
 
-fn ShiftOp_of_extension(register: Gpr) → Option<ShiftOp> {
+fn ShiftOp::of_extension(register: Gpr) → Option<ShiftOp> {
     match register {
         Rsp => Some(OpShl),
         Rbp => Some(OpShr),
@@ -400,13 +400,13 @@ fn ShiftOp_of_extension(register: Gpr) → Option<ShiftOp> {
 fn decode_shift_imm(rex, opcode, modrm, immediate: BitVec(8)) → Option<DecodedInstruction> {
     match BitVec::eq_bit(opcode, BitVec::ofNat(0xc1)) {
         false => None,
-        true => match ShiftOp_of_extension(gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))) {
+        true => match ShiftOp::of_extension(gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))) {
             None => None,
             Some(op) => {
                 let destination := gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
-                match BitVec::eq_bit(rex, rex_w_rr(destination, ShiftOp_extension(op))) {
+                match BitVec::eq_bit(rex, rex_w_rr(destination, ShiftOp::extension(op))) {
                     false => None,
-                    true => match BitVec::eq_bit(modrm, modrm_rr(destination, ShiftOp_extension(op))) {
+                    true => match BitVec::eq_bit(modrm, modrm_rr(destination, ShiftOp::extension(op))) {
                         false => None,
                         true => Some(decoded_canonical(ShiftImm(op, destination, immediate))),
                     },
@@ -549,17 +549,17 @@ fn decode_digit_three(rex, opcode, modrm: BitVec(8)) → Option<DecodedInstructi
     let rm := gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
     let digit := gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex));
     match BitVec::eq_bit(opcode, BitVec::ofNat(0xd3)) {
-        true => match ShiftOp_of_extension(digit) {
+        true => match ShiftOp::of_extension(digit) {
             None => None,
             Some(op) => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(ShiftCl(op, rm)))),
         },
         false => match BitVec::eq_bit(opcode, BitVec::ofNat(0xf7)) {
             false => None,
-            true => match Gpr_same(digit, Rsp) {
+            true => match Gpr::beq(digit, Rsp) {
                 true => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(MulR(rm)))),
-                false => match Gpr_same(digit, Rsi) {
+                false => match Gpr::beq(digit, Rsi) {
                     true => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(DivR(rm)))),
-                    false => match Gpr_same(digit, Rdx) {
+                    false => match Gpr::beq(digit, Rdx) {
                         true => digit_exact(rex, modrm, rm, digit, Some(decoded_canonical(Not64(rm)))),
                         false => None,
                     },
@@ -583,13 +583,13 @@ fn decode_shift_one(bytes: List<BitVec(8)>) → Option<DecodedInstruction> {
                             Some(decoded) => Some(decoded),
                             None => decode_digit_three(rex, opcode, modrm),
                         },
-                        true => match ShiftOp_of_extension(gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))) {
+                        true => match ShiftOp::of_extension(gpr_from_fields(byte_bit3(modrm), byte_bit4(modrm), byte_bit5(modrm), byte_bit2(rex))) {
                             None => None,
                             Some(op) => {
                                 let destination := gpr_from_fields(byte_bit0(modrm), byte_bit1(modrm), byte_bit2(modrm), byte_bit0(rex));
-                                match BitVec::eq_bit(rex, rex_w_rr(destination, ShiftOp_extension(op))) {
+                                match BitVec::eq_bit(rex, rex_w_rr(destination, ShiftOp::extension(op))) {
                                     false => None,
-                                    true => match BitVec::eq_bit(modrm, modrm_rr(destination, ShiftOp_extension(op))) {
+                                    true => match BitVec::eq_bit(modrm, modrm_rr(destination, ShiftOp::extension(op))) {
                                         false => None,
                                         true => Some(decoded_canonical(ShiftOne(op, destination))),
                                     },
@@ -696,7 +696,7 @@ fn propose_lea(rex: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
                                     Nil => None,
                                     Cons(d, _) => Some(Lea(destination, SibDisp8(base, index, scale, d)))
                                 },
-                                false => match Gpr_sib_base(base) {
+                                false => match Gpr::sib_base(base) {
                                     None => None,
                                     Some(b) => Some(Lea(destination, SibPlain(b, index, scale))),
                                 },
@@ -704,7 +704,7 @@ fn propose_lea(rex: BitVec(8), tail: List<BitVec(8)>) → Option<Instruction> {
                         }
                     },
                 },
-                false => match Gpr_rm_base(modrm_rm(rex, modrm)) {
+                false => match Gpr::rm_base(modrm_rm(rex, modrm)) {
                     None => None,
                     Some(b) => match byte_bit7(modrm) {
                         true => match take_imm32(t) {
@@ -1121,7 +1121,7 @@ fn propose_plain_other(first: BitVec(8), rest: List<BitVec(8)>) → Option<Instr
                     Nil => None,
                     Cons(modrm, t) => match take_imm32(t) {
                         None => None,
-                        Some(v) => Some(Test32RI(Gpr32Low_gpr(modrm_rm_low(modrm)), v))
+                        Some(v) => Some(Test32RI(Gpr32Low::gpr(modrm_rm_low(modrm)), v))
                     },
                 },
                 false => match BitVec::eq_bit(first, BitVec::ofNat(0xa8)) {
@@ -1371,7 +1371,7 @@ theorem gpr_fields_roundtrip(register: Gpr): gpr_from_fields(gpr_bit0(register),
     }
 }
 
-theorem gpr32_low_fields_roundtrip(register: Gpr32Low): gpr32_low_from_fields(gpr_bit0(Gpr32Low_gpr(register)), gpr_bit1(Gpr32Low_gpr(register)), gpr_bit2(Gpr32Low_gpr(register))) = register {
+theorem gpr32_low_fields_roundtrip(register: Gpr32Low): gpr32_low_from_fields(gpr_bit0(Gpr32Low::gpr(register)), gpr_bit1(Gpr32Low::gpr(register)), gpr_bit2(Gpr32Low::gpr(register))) = register {
     match register {
         Eax => Refl(),
         Ecx => Refl(),
@@ -1384,7 +1384,7 @@ theorem gpr32_low_fields_roundtrip(register: Gpr32Low): gpr32_low_from_fields(gp
     }
 }
 
-theorem scale_fields_roundtrip(scale: Scale): scale_from_fields(Scale_bit6(scale), Scale_bit7(scale)) = scale {
+theorem scale_fields_roundtrip(scale: Scale): scale_from_fields(Scale::bit6(scale), Scale::bit7(scale)) = scale {
     match scale {
         Times1 => Refl(),
         Times2 => Refl(),
@@ -1713,11 +1713,11 @@ fn decode_digit_form(opcode: BitVec(8), rm, reg: Gpr) → Option<StepForm> {
             Some(op) => emitted_form(ShiftCl(op, rm)),
         },
         false => match BitVec::eq_bit(opcode, BitVec::ofNat(0xf7)) {
-            true => match Gpr_same(reg, Rsp) {
+            true => match Gpr::beq(reg, Rsp) {
                 true => emitted_form(MulR(rm)),
-                false => match Gpr_same(reg, Rsi) {
+                false => match Gpr::beq(reg, Rsi) {
                     true => emitted_form(DivR(rm)),
-                    false => match Gpr_same(reg, Rdx) {
+                    false => match Gpr::beq(reg, Rdx) {
                         true => emitted_form(Not64(rm)),
                         false => None
                     }
@@ -1736,9 +1736,9 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
     match BitVec::eq_bit(opcode, BitVec::ofNat(0x83)) {
         true => match rest {
             Nil => None,
-            Cons(b0, _) => match Gpr_same(reg, Rdi) {
+            Cons(b0, _) => match Gpr::beq(reg, Rdi) {
                 true => emitted_form(CmpRI8(rm, b0)),
-                false => match Gpr_same(reg, Rdx) {
+                false => match Gpr::beq(reg, Rdx) {
                     true => emitted_form(AdcRI8(rm, b0)),
                     false => match logic_digit(reg) {
                         Some(op) => emitted_form(LogicRI8(op, rm, b0)),
@@ -1772,7 +1772,7 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
                         Nil => None,
                         Cons(b2, t3) => match t3 {
                             Nil => None,
-                            Cons(b3, _) => match Gpr_same(reg, Rdi) {
+                            Cons(b3, _) => match Gpr::beq(reg, Rdi) {
                                 true => emitted_form(CmpRI32(rm, imm32_from_bytes(b0, b1, b2, b3))),
                                 false => match logic_digit(reg) {
                                     Some(op) => emitted_form(LogicRI32(op, rm, imm32_from_bytes(b0, b1, b2, b3))),
@@ -1792,14 +1792,14 @@ fn decode_register_form(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) 
 // imm8 (C1 /1 ib).
 fn decode_register_form32(opcode: BitVec(8), rm, reg: Gpr, rest: List<BitVec(8)>) → Option<StepForm> {
     match BitVec::eq_bit(opcode, BitVec::ofNat(0x89)) {
-        true => match Gpr_same(rm, reg) {
+        true => match Gpr::beq(rm, reg) {
             true => emitted_form(MovSelf32(rm)),
             false => None
         },
         // C1 /1 only: the other digits (ROL, SHL, SHR, SAR under a REX
         // without W) are the leaf-code forms' `Shift32`.
         false => match BitVec::eq_bit(opcode, BitVec::ofNat(0xc1)) {
-            true => match Gpr_same(reg, Rcx) {
+            true => match Gpr::beq(reg, Rcx) {
                 false => None,
                 true => match rest {
                     Nil => None,

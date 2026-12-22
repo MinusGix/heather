@@ -38,23 +38,23 @@ theorem erased_read_step<A, S>(read: S → Option<A>, run: A → S → S, erase:
 }
 
 theorem memory_respects_defined<M>(access: ByteReadAccess<M>, op: MemoryForm, x, y, u, w: MachineState<M>, a, b: BitVec(8), same: SameDefinedState<M>(x, y), l: MemoryStep<M>(access, op, a, x, u), r: MemoryStep<M>(access, op, b, y, w)): SameDefinedState<M>(u, w) {
-    erased_read_step<BitVec(8), MachineState<M>>(|s: MachineState<M>| access.read(s.memory, MemAddress_value(MemoryForm_address(op), s.gprs)), |v: BitVec(8)| |s: MachineState<M>| memory_after(op, v, s), erase_undefined<M>, |v: BitVec(8)| |s: MachineState<M>| match op {
+    erased_read_step<BitVec(8), MachineState<M>>(|s: MachineState<M>| access.read(s.memory, MemAddress::value(MemoryForm::address(op), s.gprs)), |v: BitVec(8)| |s: MachineState<M>| memory_after(op, v, s), erase_undefined<M>, |v: BitVec(8)| |s: MachineState<M>| match op {
         ByteRead(_, _, _) => Refl(),
         CompareByteReg(_, _) => Refl(),
         CompareByteImm(_, _) => Refl()
     }, x, y, u, w, a, b, same, l.present, r.present, l.execution, r.execution)
 }
 
-theorem load_preserves(dst, reg: Gpr, value: BitVec(64), g: Gprs, distinct: Gpr_same(dst, reg) == false): read_gpr(reg, write_gpr(dst, value, g)) == read_gpr(reg, g) {
+theorem load_preserves(dst, reg: Gpr, value: BitVec(64), g: Gprs, distinct: Gpr::beq(dst, reg) == false): read_gpr(reg, write_gpr(dst, value, g)) == read_gpr(reg, g) {
     chain(read_gpr_write(dst, reg, value, g), cong_fn(|b: Bool| match b {
         false => read_gpr(reg, g),
         true => value
     }, distinct))
 }
 
-theorem byte_load_preserves<M>(op: ByteLoad, value: BitVec(8), s: MachineState<M>, reg: Gpr, distinct: Gpr_same(op.destination, reg) == false): read_gpr(reg, byte_load_after(op, value, s).gprs) == read_gpr(reg, s.gprs) { load_preserves(op.destination, reg, BitVec::zero_extend(56, value), s.gprs, distinct) }
+theorem byte_load_preserves<M>(op: ByteLoad, value: BitVec(8), s: MachineState<M>, reg: Gpr, distinct: Gpr::beq(op.destination, reg) == false): read_gpr(reg, byte_load_after(op, value, s).gprs) == read_gpr(reg, s.gprs) { load_preserves(op.destination, reg, BitVec::zero_extend(56, value), s.gprs, distinct) }
 
-theorem word_load_preserves<M>(op: WordLoad, value: BitVec(64), s: MachineState<M>, reg: Gpr, distinct: Gpr_same(op.destination, reg) == false): read_gpr(reg, word_load_after(op, value, s).gprs) == read_gpr(reg, s.gprs) { load_preserves(op.destination, reg, value, s.gprs, distinct) }
+theorem word_load_preserves<M>(op: WordLoad, value: BitVec(64), s: MachineState<M>, reg: Gpr, distinct: Gpr::beq(op.destination, reg) == false): read_gpr(reg, word_load_after(op, value, s).gprs) == read_gpr(reg, s.gprs) { load_preserves(op.destination, reg, value, s.gprs, distinct) }
 
 theorem half_pair(lo, hi: Option<BitVec(8)>, a, b: BitVec(8), p: lo == Some(a), q: hi == Some(b)): Option::and_then(lo, |x: BitVec(8)| Option::map(hi, |y: BitVec(8)| BitVec::concat(x, y))) == Some(BitVec::concat(a, b)) { by rw(p, q) }
 

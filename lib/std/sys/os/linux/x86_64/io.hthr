@@ -23,7 +23,7 @@ struct LinuxIo<M> {
 // none of them is relied on: each resumes undefined. An undefined flag is
 // written false, as an instruction's is (`execute_normal`), and no step
 // reads one (issues/linux-syscall-flags-not-promised.md).
-fn syscall_flags() → Flags { MkFlags(false, false, false, false, false, false, DefinedFlags_none()) }
+fn syscall_flags() → Flags { MkFlags(false, false, false, false, false, false, DefinedFlags::none()) }
 
 // After a successful read: the bytes are stored at RSI, RAX holds their count,
 // and RIP is past the SYSCALL. RCX and R11 hold whatever the rule was given:
