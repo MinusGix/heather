@@ -32,9 +32,6 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 
-// Every cached lookup of the present address space agrees with the tables.
-fn Cached(cpu: CpuModel, r: Paging, t: Tables, tlb: Tlb) → Sort { (w: Walk) → Member<_>(w, tlb) → Walk::current(w, r) == true → Leads(cpu, r, t, w) }
-
 // A walk reads an entry of the tables, or marks one.
 inductive WalkEvent(t: Tables, e: MemEvent) {
     reads(faults: Bool, a: PAddr, x, entry: PageEntry, here: t(a) == Some(entry), event: e == MemEvent::walkRead(faults, Bytes::run(a, bytesOf(x)))),

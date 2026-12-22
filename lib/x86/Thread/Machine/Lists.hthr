@@ -213,6 +213,16 @@ namespace Member {
         }
     }
 
+    theorem map<A, B>(f: A → B, { x: A }, xs: List<A>, h: Member<_>(x, xs)): Member<_>(f(x), List::map(f, xs)) {
+        match xs generalizing (h) {
+            Nil => none(h),
+            Cons(y, rest) => match cases(h) {
+                Inl(h) => here(List::map(f, rest), eq_subst_r(|z: A| f(x) == f(z), h, Refl())),
+                Inr(h) => Member::tail(f(y), List::map(f, rest), map(f, rest, h))
+            }
+        }
+    }
+
     theorem of_filter<A>(p: A → Bool, { y: A }, xs: List<A>, h: Member<_>(y, List::filter(p, xs))): Pair<Member<_>(y, xs), p(y) == true> {
         match xs generalizing (h) {
             Nil => none(h),
@@ -233,25 +243,25 @@ namespace Member {
     }
 
     // Where an element of `filterMap(f, xs)` comes from.
-    record Kept<A>(f: A → Option<A>, xs: List<A>, y: A) {
+    record Kept<A, B>(f: A → Option<B>, xs: List<A>, y: B) {
         from: A,
         held: Member<_>(from, xs),
         is: f(from) == Some(y)
     }
 
-    theorem Kept::later<A>({ f: A → Option<A> }, { xs: List<A> }, { y: A }, x: A, w: Kept<_>(f, xs, y)): Kept<_>(f, Cons(x, xs), y) { Kept(from = w.from, held = Member::tail(x, xs, w.held), is = w.is) }
+    theorem Kept::later<A, B>({ f: A → Option<B> }, { xs: List<A> }, { y: B }, x: A, w: Kept<_, _>(f, xs, y)): Kept<_, _>(f, Cons(x, xs), y) { Kept(from = w.from, held = Member::tail(x, xs, w.held), is = w.is) }
 
-    theorem of_filterMap<A>(f: A → Option<A>, { y: A }, xs: List<A>, h: Member<_>(y, List::filterMap(f, xs))): Kept<_>(f, xs, y) {
+    theorem of_filterMap<A, B>(f: A → Option<B>, { y: B }, xs: List<A>, h: Member<_>(y, List::filterMap(f, xs))): Kept<_, _>(f, xs, y) {
         match xs generalizing (h) {
             Nil => none(h),
             Cons(x, rest) => {
-                have by_image: (o: Option<A>) → f(x) == o → Member<_>(y, match o {
+                have by_image: (o: Option<B>) → f(x) == o → Member<_>(y, match o {
                     None => List::filterMap(f, rest),
                     Some(z) => Cons(z, List::filterMap(f, rest))
-                }) → Kept<_>(f, Cons(x, rest), y) = |o, e, h| match o generalizing (e, h) {
+                }) → Kept<_, _>(f, Cons(x, rest), y) = |o, e, h| match o generalizing (e, h) {
                     None => Kept::later(x, of_filterMap(f, rest, h)),
                     Some(z) => match cases(h) {
-                        Inl(h) => Kept(from = x, held = Member::head(rest), is = eq_subst_l(|v| f(x) == Some(v), h, e)),
+                        Inl(h) => Kept(from = x, held = Member::head(rest), is = eq_subst_l(|v: B| f(x) == Some(v), h, e)),
                         Inr(h) => Kept::later(x, of_filterMap(f, rest, h))
                     }
                 };
@@ -332,6 +342,82 @@ namespace List {
         match xs {
             Nil => Refl(),
             Cons(x, rest) => eq_subst_l(|r: List<B>| Cons(f(x), r) == Cons(f(x), append(List::map(f, rest), List::map(f, ys))), map_append(f, rest, ys), Refl())
+        }
+    }
+
+    theorem member_onto<A>({ x: A }, xs, done: List<A>, h: Member<_>(x, reverse_onto(xs, done))): Or::<Member<_>(x, xs), Member<_>(x, done)> {
+        match xs generalizing (done, h) {
+            Nil => Inr(h),
+            Cons(y, rest) => match member_onto(rest, Cons(y, done), h) {
+                Inl(h) => Inl(Member::tail(y, rest, h)),
+                Inr(h) => match Member::cases(h) {
+                    Inl(here) => Inl(Member::here(rest, here)),
+                    Inr(h) => Inr(h)
+                }
+            }
+        }
+    }
+
+    theorem member_reverse<A>({ x: A }, xs: List<A>, h: Member<_>(x, reverse(xs))): Member<_>(x, xs) {
+        match member_onto(xs, Nil, h) {
+            Inl(h) => h,
+            Inr(h) => Member::none(h)
+        }
+    }
+
+    theorem onto_member<A>({ x: A }, xs, done: List<A>, h: Or::<Member<_>(x, xs), Member<_>(x, done)>): Member<_>(x, reverse_onto(xs, done)) {
+        match xs generalizing (done, h) {
+            Nil => match h {
+                Inl(h) => Member::none(h),
+                Inr(h) => h
+            },
+            Cons(y, rest) => onto_member(rest, Cons(y, done), match h {
+                Inl(h) => match Member::cases(h) {
+                    Inl(here) => Inr(Member::here(done, here)),
+                    Inr(h) => Inl(h)
+                },
+                Inr(h) => Inr(Member::tail(y, done, h))
+            })
+        }
+    }
+
+    theorem reverse_member<A>({ x: A }, xs: List<A>, h: Member<_>(x, xs)): Member<_>(x, reverse(xs)) { onto_member(xs, Nil, Inl(h)) }
+
+    theorem map_onto<A, B>(f: A → B, xs, done: List<A>): map(f, reverse_onto(xs, done)) == reverse_onto(map(f, xs), map(f, done)) {
+        match xs generalizing (done) {
+            Nil => Refl(),
+            Cons(x, rest) => map_onto(f, rest, Cons(x, done))
+        }
+    }
+
+    theorem map_reverse<A, B>(f: A → B, xs: List<A>): map(f, reverse(xs)) == reverse(map(f, xs)) { map_onto(f, xs, Nil) }
+
+    theorem onto_twice<A>(xs, done, last: List<A>): reverse_onto(reverse_onto(xs, done), last) == reverse_onto(done, append(xs, last)) {
+        match xs generalizing (done) {
+            Nil => Refl(),
+            Cons(x, rest) => onto_twice(rest, Cons(x, done), last)
+        }
+    }
+
+    theorem append_nothing<A>(xs: List<A>): append(xs, Nil) == xs {
+        match xs {
+            Nil => Refl(),
+            Cons(x, rest) => same_cons(Refl(), append_nothing(rest))
+        }
+    }
+
+    theorem reverse_twice<A>(xs: List<A>): reverse(reverse(xs)) == xs { chain(onto_twice(xs, Nil, Nil), append_nothing(xs)) }
+}
+
+theorem same_nats(xs, ys: List<Nat>, h: beq(xs, ys) == true): xs == ys {
+    match xs generalizing (ys, h) {
+        Nil => match ys generalizing (h) {
+            Nil => Refl(),
+            Cons(_, _) => impossible_ft(h)
+        },
+        Cons(x, xs) => match ys generalizing (h) {
+            Nil => impossible_ft(h),
+            Cons(y, ys) => same_cons(same_nat(x, y, and_left(h)), same_nats(xs, ys, and_right(h)))
         }
     }
 }

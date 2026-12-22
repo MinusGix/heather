@@ -61,35 +61,6 @@ namespace PageEntry {
     theorem agree_same({ d, e: PageEntry }, h: d == e): Agree(d, e) { eq_subst_r(|x: PageEntry| Agree(d, x), h, Agree(flagged = Refl())) }
 }
 
-// Where the thread's bytes are, and that nothing of it shares a place.
-record Placed(own: Rights, f: Frames, t: Tables) {
-    sound: Rights::Sound(own),
-    apart: (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → Frames::place(f, la) == Frames::place(f, lb) → la == lb,
-    outside: (la: Linear, b: PAddr) → Rights::Owned(own, la) → Tables::Holds(t, b) → Le(b, Frames::place(f, la)) → Lt(Frames::place(f, la), b + 8) → Empty,
-    aligned: (a: PAddr) → Tables::Holds(t, a) → a % 8 == 0
-}
-
-// The thread's code alone.
-fn Rights::fixed(own: Rights) → Rights { own with { reads = |_| false, writes = |_| false } }
-
-// Copies of the thread's code are right.
-fn RightCopies(own: Rights, f: Frames, xs: List<Prefetched>) → Sort { (x: Prefetched, a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(x, xs) → Member<_>(MkPair(a, b), Prefetched::bytes(x)) → own.code(la) == Some(c) → Frames::place(f, la) == a → b == c }
-
-fn AllAvoid(own: Rights, f: Frames, t: Tables, q: List<BufferEntry>) → Sort { (e: BufferEntry) → Member<_>(e, q) → Avoids(own, f, t, BufferEntry::bytes(e)) }
-
-// What processor `j` sees of a byte of the thread.
-fn seenAt({ n: Nat }, m: Memory<Fin(n)>, j: Fin(n), f: Frames, la: Linear) → Byte { Table::get(Memory::view(m, Agent::processor(j)), Frames::place(f, la)) }
-
-// Memory holds the thread's bytes `mem`, as processor `j` sees them.
-record Holding(n: Nat, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise) {
-    entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e),
-    data: (la: Linear) → Rights::Readable(own, la) → seenAt(m, j, f, la) == mem(la),
-    code: (la: Linear, b: Byte) → own.code(la) == Some(b) → seenAt(m, j, f, la) == b,
-    others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m.buffer, a)),
-    pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m.buffer, Agent::processor(j))),
-    copies: RightCopies(own, f, Table::get(m.prefetched, Agent::processor(j)))
-}
-
 namespace Holding {
     // What another state of memory must keep to hold the same.
     theorem kept({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e) → Memory::Says(m'.contents, a, e), seen: (la: Linear) → Rights::Owned(own, la) → seenAt(m', j, f, la) == seenAt(m, j, f, la), others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m'.buffer, a)), pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m'.buffer, Agent::processor(j))), copies: RightCopies(own, f, Table::get(m'.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) { Holding(entries = |a, e, says| entries(a, e, says, h.entries(a, e, says)), data = |la, r| trans(seenAt(m', j, f, la), seenAt(m, j, f, la), mem(la), seen(la, Inl(r)), h.data(la, r)), code = |la, b, c| trans(seenAt(m', j, f, la), seenAt(m, j, f, la), b, seen(la, Inr((b, c))), h.code(la, b, c)), others = others, pending = pending, copies = copies) }
