@@ -68,7 +68,7 @@ import x86::Machine::Step;
 import x86::Machine::Fair;
 
 // Processor `j` is left with other cached lookups at most, and still backs the thread's bytes.
-record Same(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, mem: Bytewise, c': Processor, m': Memory<Fin(n)>) {
+record Untroubled(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, mem: Bytewise, c': Processor, m': Memory<Fin(n)>) {
     backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem),
     regs: c'.regs == c.regs,
     status: c'.status == c.status
@@ -77,7 +77,7 @@ record Same(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames
 // A step with label `l` from `s` to `s'`, seen from processor `j`.
 inductive Around(n: Nat, cfg: Config(n), isa: Isa, own: Rights, f: Frames, t: Tables, j: Fin(n), mem: Bytewise, s: X86Machine(n), l: Label(n), s': X86Machine(n)) {
     mine(e: ProcessorEvent, c': Processor, is: l == Label::processor(j, e), step: Processor::Step(isa, cfg.profile, cfg.cpu(j), Config::isRam(cfg), Table::get(s.processors, j), e, c'), now: Table::get(s'.processors, j) == c', served: Served(_, own, f, t, j, s.mem, mem, e, s'.mem)),
-    outside(same: Same(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), mem, Table::get(s'.processors, j), s'.mem), not: (e: ProcessorEvent) → l == Label::processor(j, e) → Empty)
+    outside(same: Untroubled(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), mem, Table::get(s'.processors, j), s'.mem), not: (e: ProcessorEvent) → l == Label::processor(j, e) → Empty)
 }
 
 theorem mine_key<A>({ n: Nat }, t: Table<Fin(n), A>, j: Fin(n), a: A): Table::get(Table::set(t, j, a), j) == a { eq_subst_l(|b: Bool| (if b { a } else { Table::get(t, j) }) == a, self_fin(j), Refl()) }
@@ -91,17 +91,17 @@ theorem turned_fin({ n: Nat }, i, j: Fin(n), h: beq(j, i) == false): beq(i, j) =
     }
 }
 
-namespace Same {
-    theorem of({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, { mem: Bytewise }, c', c'': Processor, m': Memory<Fin(n)>, now: c'' == c', backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem), regs: c'.regs == c.regs, status: c'.status == c.status): Same(_, cpu, isRam, own, f, t, j, c, mem, c'', m') { eq_subst_l(|x: Processor| Same(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Same(backed = backed, regs = regs, status = status)) }
+namespace Untroubled {
+    theorem of({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, c: Processor, { mem: Bytewise }, c', c'': Processor, m': Memory<Fin(n)>, now: c'' == c', backed: Backed(_, cpu, isRam, own, f, t, j, c', m', mem), regs: c'.regs == c.regs, status: c'.status == c.status): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c'', m') { eq_subst_l(|x: Processor| Untroubled(_, cpu, isRam, own, f, t, j, c, mem, x, m'), now, Untroubled(backed = backed, regs = regs, status = status)) }
 
     // Only memory changed.
-    theorem moved({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), c': Processor, m': Memory<Fin(n)>, now: c' == c, holding: Holding(_, own, f, t, j, m', mem)): Same(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c, c', m', now, Backed::make(c, m', b.placed, b.mapped, holding, b.cached, b.early), Refl(), Refl()) }
+    theorem moved({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), c': Processor, m': Memory<Fin(n)>, now: c' == c, holding: Holding(_, own, f, t, j, m', mem)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c, c', m', now, Backed::make(c, m', b.placed, b.mapped, holding, b.cached, b.early), Refl(), Refl()) }
 
     // Its interrupt controller changed.
-    theorem heard({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), apic: Apic, c': Processor, now: c' == c with { apic = apic }): Same(_, cpu, isRam, own, f, t, j, c, mem, c', m) { of(c, c with { apic = apic }, c', m, now, Backed::make(c with { apic = apic }, m, b.placed, b.mapped, b.holding, b.cached, b.early), Refl(), Refl()) }
+    theorem heard({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), apic: Apic, c': Processor, now: c' == c with { apic = apic }): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m) { of(c, c with { apic = apic }, c', m, now, Backed::make(c with { apic = apic }, m, b.placed, b.mapped, b.holding, b.cached, b.early), Refl(), Refl()) }
 
     // Its cached lookups changed.
-    theorem looked({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, o: Option<ReadAhead>, c': Processor, m': Memory<Fin(n)>, now: c' == c with { mmu = mmu, readAhead = o }, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb), early: EarlyRight::All(own, f, mem, o)): Same(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c with { mmu = mmu, readAhead = o }, c', m', now, Idle::looked_up(m', b, mmu, o, holding, cached, early), Refl(), Refl()) }
+    theorem looked({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), mmu: Mmu, o: Option<ReadAhead>, c': Processor, m': Memory<Fin(n)>, now: c' == c with { mmu = mmu, readAhead = o }, holding: Holding(_, own, f, t, j, m', mem), cached: Cached(cpu, Regs::paging(c.regs), t, mmu.tlb), early: EarlyRight::All(own, f, mem, o)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c', m') { of(c, c with { mmu = mmu, readAhead = o }, c', m', now, Idle::looked_up(m', b, mmu, o, holding, cached, early), Refl(), Refl()) }
 }
 
 fn MemEvent::isDiscard(e: MemEvent) → Bool {
