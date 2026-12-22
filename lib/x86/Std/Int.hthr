@@ -1,5 +1,7 @@
 // The operators on integers, over Heather's own `Int`. This file is ours.
 import x86::Std::Nat;
+// Importers mean this model's `Option::map`, which takes the function first.
+import x86::Init::Basic::{ Option::map };
 import std::num::int;
 
 namespace Int {

@@ -5,7 +5,7 @@ mod files;
 
 use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, Env, Error, Expr, Node, wire};
-use heather_syntax_v2::{Item, parse_file};
+use heather_syntax_v2::{Header, Item, Surface, parse_file};
 use std::{fs, path::Path};
 
 #[test]
@@ -115,7 +115,7 @@ fn quote(ty: &Expr) -> String {
 fn exercise() {
     let (kernel, reference) = load("k1/kernel/decoder.hthr", 4, (200, 9));
     assert_eq!(kernel.len(), reference.env.len());
-    let (mut module, mut replay) = load("k1/elab/pipeline.hthr", 17, (421, 61));
+    let (mut module, mut replay) = load("k1/elab/pipeline.hthr", 17, (424, 62));
     // Rust supplies both the parser outcome and the size of the checked
     // signature. None and Some(0) distinguish rejection from an empty file.
     for (i, (src, valid)) in [
@@ -212,7 +212,7 @@ fn exercise() {
             }
         }
     }
-    let (entry, replay) = load("k1/entry.hthr", 23, (666, 156));
+    let (entry, replay) = load("k1/entry.hthr", 23, (669, 157));
     real_modules(&Rc::new(replay.runner), &entry);
 }
 
@@ -455,17 +455,23 @@ fn differential(vm: &Rc<Runner>, module: &Module, label: &str, src: &str, exact:
             Item::Fn(h, ..) => ("SFn", h.name),
             Item::Theorem(h, ..) => ("STheorem", h.name),
             Item::Inductive(h, ..) => ("SInductive", h.name),
-            Item::Struct(h, ..) if ast.syntax.iter().any(|s| matches!(s, heather_syntax_v2::Surface::Class(d, _) if d == root)) => ("SClass", h.name),
+            Item::Struct(h, ..) if ast.syntax.iter().any(|s| matches!(s, Surface::Class(d, _) if d == root)) => ("SClass", h.name),
             Item::Struct(h, ..) => ("SStruct", h.name),
             Item::Namespace(n, _) => ("SNamespace", *n),
             other => panic!("{other:?}"),
         };
-        let (tag, fields) = if ast[*root].kind.instance {
+        let (mut tag, mut fields) = if ast[*root].kind.instance {
             assert_eq!(tag, id("SInstance"), "{label}");
             fields[0].head()
         } else {
             (tag, fields)
         };
+        // `fn A::f` is a declaration inside the namespace `A`.
+        for owner in Module::qualifier(&ast, *root) {
+            assert_eq!(tag, id("SNamespace"), "{label}");
+            assert_eq!(list(module, &fields[0]), ast[owner.kind].chars().map(u32::from).collect::<Vec<_>>());
+            (tag, fields) = fields[1].head();
+        }
         assert_eq!(tag, id(kind), "{label}");
         assert_eq!(list(module, &fields[0]), ast[name.kind].chars().map(u32::from).collect::<Vec<_>>());
         cursor = &cursor.head().1[2];
@@ -502,9 +508,16 @@ fn select(path: &str, names: &[&str]) -> String {
     let src = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib").join(path)).unwrap();
     let ast = parse_file(&src);
     assert!(ast.errors.is_empty());
+    let qualified = |h: &Header| {
+        let owner = ast.syntax.iter().find_map(|s| match s {
+            Surface::Qualifier(n, path) if *n == h.name => Some(path.as_slice()),
+            _ => None,
+        }).unwrap_or_default();
+        owner.iter().chain([&h.name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
+    };
     names.iter().map(|n| {
         let d = ast.roots.iter().map(|&r| &ast[r]).find(|d| match &d.kind.item {
-            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => ast[h.name.kind] == *n,
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Inductive(h, ..) | Item::Struct(h, ..) => qualified(h) == *n,
             Item::Namespace(name, _) => format!("namespace {}", ast[name.kind]) == *n,
             _ => false,
         }).unwrap_or_else(|| panic!("missing {n} in {path}"));
@@ -614,7 +627,7 @@ fn core_in_order() {
 }
 
 fn check_core() {
-    let (m, replay) = load("k1/entry.hthr", 23, (666, 156));
+    let (m, replay) = load("k1/entry.hthr", 23, (669, 157));
     let vm = Rc::new(replay.runner);
     let id = |n| m.lookup(n).unwrap();
     let mut env = vm.eval(&Node::Const(id("empty_env"), vec![]).expr(), &Rc::default());
