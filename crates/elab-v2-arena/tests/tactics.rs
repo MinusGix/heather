@@ -536,6 +536,35 @@ fn calculation_publishes_exact_order_block_after_prefix() {
 }
 
 #[test]
+fn ring_and_omega_share_one_arithmetic() {
+    // In one proof, and in a proof that uses a lemma of the other, in either
+    // order of installation.
+    let ring = "theorem double(a, b: Nat): (a + b) * 2 = 2 * a + 2 * b { by ring }";
+    let omega = "theorem grow(a, b: Nat, h: a <= b): 2 * a <= b + b { by omega }";
+    let clients = "
+        theorem no_tactic(a, b: Nat): (a + b) * 2 = 2 * a + 2 * b { double(a, b) }
+        theorem other_tactic(a, b: Nat, h: a <= b): 2 * a <= b + b {
+            have same: a * b = b * a := by ring;
+            grow(a, b, h)
+        }
+        theorem both(a, b: Nat, h: a <= b): a * 3 <= b + b * 2 {
+            have same: a * 3 = a + 2 * a := by ring;
+            by omega
+        }";
+    for files in [[ring, omega, clients], [omega, ring, clients]] {
+        let mut m = Module::default();
+        let mut decls = vec![];
+        for src in files {
+            m.extend_with(&parse_file(src), |d| decls.push(d)).unwrap_or_else(|e| panic!("{e:?} at {}", &src[e.span]));
+        }
+        let decls = terms(&m, decls);
+        assert!(!decls.iter().any(|d| matches!(d, heather_k1::Decl::Axiom { .. })));
+        let bytes = wire::encode(&decls).unwrap();
+        assert_eq!(wire::replay(&bytes, wire::Limits::default()).unwrap().len(), m.len());
+    }
+}
+
+#[test]
 fn rewrite_continuations_replay() {
     let src = r#"
         theorem weak(x,y: Nat, p: x == y, h: x <= y): x <= x = by { rw_then((p, 1), h) };

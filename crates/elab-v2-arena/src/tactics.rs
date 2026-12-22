@@ -4,7 +4,7 @@ use super::{Elab, Error, Result, GAS, Index, X, k, s, natural, E as Local};
 use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
-use heather_k1_omega::OmegaError;
+use heather_k1_omega::{NatArithLemmas, OmegaError};
 mod algebra;
 mod bv;
 pub(super) mod grind;
@@ -505,10 +505,10 @@ impl Elab<'_, '_> {
             }
             proofs
         } else if matches!(name, "ring" | "abel") {
-            let order = self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?;
-            if let Some(laws) = order.ring.get() { laws.clone() } else {
-                let laws = ring_laws(order.ops)?;
-                order.ring.get_or_init(|| laws).clone()
+            let state = self.state();
+            if let Some(laws) = state.ring.get() { laws.clone() } else {
+                let laws = ring_laws(state.omega.as_ref().ok_or_else(||err("missing Nat arithmetic"))?)?;
+                state.ring.get_or_init(|| laws).clone()
             }
         } else if name=="nat_ring" {
             self.ring_arguments(args,d)?
@@ -1198,26 +1198,40 @@ fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
 }
 
 // Elaborate the induction proofs in isolation. Inline only closed bodies,
-// substituting this prefix's computational operations for the two definitions.
+// about the recursive operations. Then carry each law over to the sealed `*`.
 // No helper names or axioms enter the caller's module.
-fn ring_laws([add, mul, ..]: [u32; 4]) -> Result<Vec<E>> {
+fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
     fn inline(t: &E, defs: &[E]) -> k::Result<E> {
         if let Const(i, _) = **t {
             return defs.get(i as usize).cloned().ok_or(k::Error::Mismatch)
         }
         Ok(t.map(&mut (), |_, x, _| inline(x, defs), |_, l| Ok(l.clone()))?.expr())
     }
+    // The statement, as a function of the multiplication.
+    fn about(t: &E, raw: u32, depth: u32) -> k::Result<E> {
+        if matches!(**t, Const(i, _) if i == raw) { return Ok(Var(depth).expr()) }
+        Ok(t.map(&mut (), |_, x, d| about(x, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
+    }
+    let (raw, path) = laws.product();
     let mut module = super::Module::default();
     let mut batch = vec![];
     module.extend_with(&s::parse_file(include_str!("ring.hthr")), |d| batch.push(d))?;
-    let mut defs = vec![];
+    let [add, mul] = ["add", "mul"].map(|name| module.lookup(name));
+    let (mut defs, mut types) = (vec![], vec![]);
     for (i, decl) in module.reference_batch(0, &batch)?.into_iter().enumerate() {
-        let k::Decl::Def { body, .. } = decl else { return Err(err("expected ring definition")) };
-        defs.push(if Some(i as u32) == module.lookup("add") { Const(add, vec![]).expr() }
-            else if Some(i as u32) == module.lookup("mul") { Const(mul, vec![]).expr() }
+        let k::Decl::Def { body, ty, .. } = decl else { return Err(err("expected ring definition")) };
+        types.push(inline(&ty, &defs)?);
+        defs.push(if Some(i as u32) == add { Const(laws.add, vec![]).expr() }
+            else if Some(i as u32) == mul { Const(raw, vec![]).expr() }
             else { inline(&body, &defs)? });
     }
-    ["add","mul","az","za","next","aa","ac","mz","ms","ma","mc","dist"].iter()
-        .map(|name| module.lookup(name).map(|i| defs[i as usize].clone()).ok_or_else(||err("missing ring law")))
-        .collect()
+    let binary = bind(&[Nat.expr(), Nat.expr()], Nat.expr(), false);
+    let same = Id(binary.clone(), Const(raw, vec![]).expr(), var(0)).expr();
+    let mut found = vec![Const(laws.add, vec![]).expr(), Const(laws.mul, vec![]).expr()];
+    for name in ["az","za","next","aa","ac","mz","ms","ma","mc","dist"] {
+        let i = module.lookup(name).ok_or_else(||err("missing ring law"))? as usize;
+        let motive = bind(&[binary.clone(), same.clone()], about(&types[i], raw, 1)?, true);
+        found.push(if name.starts_with(['m', 'd']) { J(motive, defs[i].clone(), path.clone()).expr() } else { defs[i].clone() });
+    }
+    Ok(found)
 }
