@@ -6,6 +6,7 @@ use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::OmegaError;
 mod algebra;
+mod bv;
 pub(super) mod grind;
 mod carrier;
 mod linear;
@@ -23,7 +24,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
@@ -41,6 +42,7 @@ impl Elab<'_, '_> {
         match name {
             "defer" => return self.defer_goal(args, goal),
             "apply" => return self.apply_tactic(args, goal, d),
+            "bv_decide" => return self.bv_decide(args, goal, d),
             _ => {}
         }
         if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {

@@ -1,0 +1,267 @@
+//! The last steps: from the solver's refutation to a term that the kernel can
+//! check. See `clause.hthr` for the parts of the certificate.
+use super::*;
+
+/// How step `i` of `count` finds the clause of the earlier step `j`: whether
+/// to go to the first part, at each turn. This follows `run` in `clause.hthr`,
+/// with the steps in the shape that [Front::tree] gives them.
+fn way_to(j: usize, i: usize, count: usize) -> Vec<bool> {
+    let (mut from, mut to) = (0, count);
+    let mut way = vec![];
+    let mut found = false;
+    while to - from > 1 {
+        let half = from + (to - from) / 2;
+        if found {
+            way.push(j < half);
+            if j < half { to = half } else { from = half }
+        } else if i < half {
+            to = half;
+        } else if j < half {
+            // Everything that came between is in front of this part.
+            way.clear();
+            let (mut a, mut b) = (half, to);
+            while b - a > 1 {
+                let h = a + (b - a) / 2;
+                if i < h { b = h } else { a = h; way.push(false) }
+            }
+            way.push(true);
+            found = true;
+            to = half;
+        } else {
+            from = half;
+        }
+    }
+    way
+}
+
+/// The families, bits and lines that a refutation needs, with new numbers.
+/// Everything else would only make each clause longer.
+struct Needed { families: Vec<Option<u32>>, pool: Vec<Option<u32>>, lines: Vec<usize>, stride: u32, vars: u32 }
+
+impl Needed {
+    fn renumber(&self, r: &mut Refutation, stride: u32) {
+        let place = |v: u32| match (v / stride, v % stride) {
+            (0, k) => self.pool[k as usize].unwrap(),
+            (j, i) => self.families[j as usize].unwrap() * self.stride + i,
+        };
+        for g in &mut r.given {
+            for v in g.reads.iter_mut().flatten() { *v = place(*v) }
+            // The first line is the goal.
+            if g.line > 0 { g.line = self.lines.binary_search(&(g.line - 1)).unwrap() + 1 }
+        }
+        for step in &mut r.learned {
+            for l in step.clause.iter_mut().chain(step.hints.iter_mut().map(|h| &mut h.1)) { l.var = place(l.var) }
+        }
+    }
+}
+
+impl Front<'_, '_, '_> {
+    pub(super) fn finish(mut self, goal: Local, judged: read::Judged, skipped: &[String]) -> Result<Local> {
+        let claim = self.bit(judged.bit)?;
+        // The first line says that the goal is false.
+        let denied = self.circuit.wire(Wire::Inverted(claim.wire));
+        let none = self.nothing();
+        self.circuit.lines.push(Line { gate: Kind::IsTrue.truth(), count: 1, inputs: [denied, none, none, none] });
+        self.circuit.lines.extend(self.lines.iter().map(|l| l.line.clone()));
+        self.circuit.stride = self.families.iter().map(|f| f.width).max().unwrap_or(0).max(self.pool.len() as u32).max(1);
+        let mut refutation = match self.circuit.decide(CONFLICTS) {
+            Ok(Decision::Impossible(r)) => r,
+            Ok(Decision::Possible(values)) => return Err(self.counterexample(&values, skipped)),
+            Err(heather_sat::SatError::Unknown) => return Err(err("bv_decide: the solver gave up. Try a smaller width, or prove part of the goal as a lemma")),
+            Err(e) => return Err(err(format!("bv_decide: the solver failed ({e:?})"))),
+        };
+        let needed = self.needed(&refutation, claim)?;
+        needed.renumber(&mut refutation, self.circuit.stride);
+        self.number_all(&needed)?;
+        let w = self.wire(denied)?;
+        let first = self.call("BvDecide::says_true", &[w])?;
+        let first = self.el.a.zonk(first)?;
+        // Proof that every line but the first holds, from the last to the first.
+        let mut statements = vec![(Kind::IsTrue, first)];
+        for &i in &needed.lines { statements.push((self.lines[i].kind, self.el.a.zonk(self.lines[i].statement)?)); }
+        let mut rest = self.call("BvDecide::Done", &[])?;
+        let mut all = self.call("BvDecide::no_lines", &[self.value])?;
+        let mut circuits = vec![rest];
+        for (&i, &(_, statement)) in needed.lines.iter().zip(&statements[1..]).rev() {
+            all = self.call("BvDecide::one_more", &[self.value, statement, rest, self.lines[i].proof, all])?;
+            rest = self.call("BvDecide::Also", &[statement, rest])?;
+            circuits.push(rest);
+        }
+        circuits.push(self.call("BvDecide::Also", &[first, rest])?);
+        circuits.reverse();
+        let sizes = [self.small(needed.vars)?, self.small(needed.stride)?];
+        let certificate = self.certificate(&refutation, needed.vars, sizes, &circuits, &statements)?;
+        let wire = self.wire(claim.wire)?;
+        let done = self.el.a.put(N::Refl(Local::NAT, self.zero))?;
+        self.call("BvDecide::conclude", &[goal, judged.bit, judged.reflects, wire, rest, sizes[0], sizes[1],
+            certificate, done, self.value, claim.proof, all])
+    }
+
+    /// What is left when a refutation doesn't use every line: the lines it
+    /// names, and the families and bits that their proofs mention.
+    fn needed(&mut self, r: &Refutation, claim: Carried) -> Result<Needed> {
+        let mut lines: Vec<usize> = r.given.iter().filter_map(|g| g.line.checked_sub(1)).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        let mut families = vec![false; self.families.len() + 1];
+        let mut pool = vec![false; self.pool.len()];
+        let mut numbers: HashMap<N, &mut bool> = HashMap::default();
+        for (f, used) in self.families.iter().zip(&mut families[1..]) { numbers.insert(self.el.a.get(f.index), used); }
+        for (b, used) in self.pool.iter().zip(&mut pool) { numbers.insert(self.el.a.get(b.1), used); }
+        let mut terms = vec![claim.proof];
+        terms.extend(lines.iter().map(|&i| self.lines[i].proof));
+        let mut seen: HashMap<Local, ()> = HashMap::default();
+        while let Some(x) = terms.pop() {
+            if seen.insert(x, ()).is_some() { continue }
+            self.el.a.tick(self.d)?;
+            let node = self.el.a.get(x);
+            match node {
+                N::Meta(_) => if let Some(used) = numbers.get_mut(&node) { **used = true },
+                _ => { node.map(|y, _| { terms.push(y); Ok(y) })?; }
+            }
+        }
+        // The first family is always there.
+        families[0] = true;
+        let number = |used: &[bool]| {
+            let mut next = 0;
+            used.iter().map(|u| u.then(|| { next += 1; next - 1 })).collect::<Vec<_>>()
+        };
+        let (families, pool) = (number(&families), number(&pool));
+        let widths = self.families.iter().zip(&families[1..]).filter(|(_, j)| j.is_some()).map(|(f, _)| f.width);
+        let stride = widths.max().unwrap_or(0).max(pool.iter().flatten().count() as u32).max(1);
+        let vars = families.iter().flatten().count() as u32 * stride;
+        Ok(Needed { families, pool, lines, stride, vars })
+    }
+
+    /// Settle the numbers of the families and bits, and what each stands for.
+    fn number_all(&mut self, needed: &Needed) -> Result<()> {
+        let mut rows = vec![];
+        for (i, j) in needed.families[1..].iter().enumerate() {
+            // The number of an unused family doesn't matter.
+            let index = self.small(j.unwrap_or(0))?;
+            self.el.a.attempt(self.el.module, self.families[i].index, index, false)?;
+            if j.is_some() { rows.push(self.families[i].row) }
+        }
+        let mut pooled = vec![];
+        for (i, k) in needed.pool.iter().enumerate() {
+            let index = self.small(k.unwrap_or(0))?;
+            self.el.a.attempt(self.el.module, self.pool[i].1, index, false)?;
+            if k.is_some() { pooled.push(self.pool[i].0) }
+        }
+        // Wires written from now on have the numbers in them.
+        self.wire_terms.clear();
+        let mut families = self.call("BvDecide::NoFamily", &[])?;
+        for row in rows.into_iter().rev() { families = self.call("BvDecide::AndFamily", &[row, families])?; }
+        let mut pool = self.call("BvDecide::NoBit", &[])?;
+        for b in pooled.into_iter().rev() { pool = self.call("BvDecide::AndBit", &[b, pool])?; }
+        let pool = self.call("BvDecide::pooled", &[pool])?;
+        let families = self.call("BvDecide::AndFamily", &[pool, families])?;
+        let value = self.call("BvDecide::read", &[families])?;
+        self.el.a.attempt(self.el.module, self.value, value, false)
+    }
+
+    /// The refutation as a closed term, a clause with no literals.
+    fn certificate(&mut self, r: &Refutation, half: u32, [vars, stride]: [Local; 2], circuits: &[Local], statements: &[(Kind, Local)]) -> Result<Local> {
+        let problem = self.call("BvDecide::problem", &[vars, stride, circuits[0]])?;
+        let ok = self.checked()?;
+        let mut names: HashMap<u32, Local> = HashMap::default();
+        let mut variable = |el: &mut Self, v: u32| -> Result<Local> {
+            if let Some(&x) = names.get(&v) { return Ok(x) }
+            let i = el.small(v)?;
+            let x = el.call("BvDecide::variable", &[problem, i, ok])?;
+            names.insert(v, x);
+            Ok(x)
+        };
+        // The lines, each split off from those that follow.
+        let mut later = self.call("BvDecide::every_line", &[vars, stride, circuits[0]])?;
+        let mut lines = vec![];
+        for (i, &(_, statement)) in statements.iter().enumerate() {
+            let args = [problem, statement, circuits[i + 1], later];
+            lines.push(self.call("BvDecide::first_line", &args)?);
+            later = self.call("BvDecide::later_lines", &args)?;
+        }
+        let some = variable(self, 0)?;
+        let other = self.call("BvDecide::either", &[problem, some])?;
+        let mut rules: HashMap<(Kind, Rule), Local> = HashMap::default();
+        let mut clauses = vec![];
+        for g in &r.given {
+            let (kind, statement) = statements[g.line];
+            let rule = match rules.get(&(kind, g.rule)) {
+                Some(&rule) => rule,
+                None => {
+                    let mut args = vec![self.gate(kind)?];
+                    for u in g.rule {
+                        args.push(match u {
+                            None => self.call("BvDecide::Unused", &[])?,
+                            Some(b) => {
+                                let b = self.bool(b)?;
+                                self.call("BvDecide::Says", &[b])?
+                            }
+                        });
+                    }
+                    args.push(ok);
+                    let rule = self.call("BvDecide::rule", &args)?;
+                    rules.insert((kind, g.rule), rule);
+                    rule
+                }
+            };
+            let mut args = vec![problem, statement, lines[g.line], rule, self.small(g.at)?, ok];
+            for v in g.reads { args.push(match v { Some(v) => variable(self, v)?, None => some }); }
+            args.push(other);
+            clauses.push(self.call("BvDecide::instance", &args)?);
+        }
+        let given = clauses.len();
+        let mut literals: HashMap<Literal, Local> = HashMap::default();
+        let mut steps = vec![];
+        for (i, step) in r.learned.iter().enumerate() {
+            let source = |el: &mut Self, c: usize| -> Result<Local> {
+                if c < given { return el.call("BvDecide::Given", &[problem, clauses[c]]) }
+                let mut way = el.call("BvDecide::Here", &[])?;
+                for first in way_to(c - given, i, r.learned.len()).into_iter().rev() {
+                    way = el.call(if first { "BvDecide::First" } else { "BvDecide::Second" }, &[way])?;
+                }
+                el.call("BvDecide::Earlier", &[problem, way])
+            };
+            let mut hints = vec![];
+            for &(c, l) in &step.hints {
+                let literal = match literals.get(&l) {
+                    Some(&t) => t,
+                    None => {
+                        let v = variable(self, l.var)?;
+                        let t = self.call(if l.yes { "BvDecide::yes" } else { "BvDecide::no" }, &[problem, v])?;
+                        literals.insert(l, t);
+                        t
+                    }
+                };
+                let c = source(self, c)?;
+                hints.push(self.call("BvDecide::Hint", &[problem, c, literal])?);
+            }
+            let hints = if hints.is_empty() { self.call("BvDecide::NoHint", &[problem])? }
+                else { self.tree("BvDecide::Both", problem, &hints)? };
+            let args = [problem, self.set_of(&step.clause, half as usize)?, hints, source(self, step.last)?];
+            steps.push(self.call("BvDecide::Step", &args)?);
+        }
+        // When a single gate is false, there is nothing to learn.
+        if steps.is_empty() { return Ok(clauses[given - 1]) }
+        let steps = self.tree("BvDecide::Then", problem, &steps)?;
+        self.call("BvDecide::outcome", &[problem, other, steps])
+    }
+
+    fn tree(&mut self, node: &'static str, problem: Local, parts: &[Local]) -> Result<Local> {
+        if let [one] = parts { return Ok(*one) }
+        let (first, second) = parts.split_at(parts.len() / 2);
+        let args = [problem, self.tree(node, problem, first)?, self.tree(node, problem, second)?];
+        self.call(node, &args)
+    }
+
+    fn set_of(&mut self, clause: &[Literal], half: usize) -> Result<Local> {
+        let mut set = vec![0u64; (2 * half).div_ceil(64)];
+        for l in clause {
+            let i = l.var as usize + if l.yes { 0 } else { half };
+            set[i / 64] |= 1 << (i % 64);
+        }
+        while set.last() == Some(&0) { set.pop(); }
+        self.number(set)
+    }
+
+}

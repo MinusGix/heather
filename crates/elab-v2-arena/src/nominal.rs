@@ -218,7 +218,7 @@ impl Module {
                 let checked = Checked::Coind(block);
                 let Checked::Coind(block) = &checked else { unreachable!() };
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-                    self.publish(univ_params, &checked, accept)
+                    self.publish(univ_params, &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
                 self.record_params(range.start..range.end - 1, univ_params);
                 self.recursors.insert(range.end - 1, range.start);
@@ -249,7 +249,7 @@ impl Module {
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(block.univ_params, &checked, accept)
+            self.publish(block.univ_params, &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
         self.count = range.end as usize;
         // Only recursors have an extra universe. Primitive projections

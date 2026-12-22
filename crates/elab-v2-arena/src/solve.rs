@@ -235,6 +235,8 @@ struct Watch {
 #[derive(Default)]
 pub(super) struct Arena {
     nodes: Vec<Node>,
+    /// For each node, a bound on the variables it mentions from outside.
+    loose: Vec<u32>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
@@ -256,6 +258,8 @@ pub(super) struct Arena {
     stack: Vec<ExprId>,
     domains: Vec<ExprId>,
     pub levels: super::levels::Levels,
+    /// How many steps the kernel may take over this declaration.
+    pub fuel: u64,
     waiting: Vec<Equation>,
     watches: Vec<Watch>,
     retired: Vec<usize>,
@@ -294,6 +298,7 @@ impl Arena {
         }
         self.slots.truncate(s);
         self.nodes.truncate(n);
+        self.loose.truncate(n);
         self.normal.clear();
         // These name nodes and depend on solutions.
         self.decided.clear();
@@ -330,7 +335,9 @@ impl Arena {
         self.nodes.reserve(16);
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
+        self.loose.extend([0, 0]);
         self.levels.reset();
+        self.fuel = super::GAS;
         self.next_ask = usize::MAX;
     }
     pub fn solved_since(&self, mark: &Mark) -> bool {
@@ -414,7 +421,13 @@ impl Arena {
             let old = self.share(node, id);
             if old != id { return Ok(old); }
         }
+        let mut loose = if let Var(i) = node { i.saturating_add(1) } else { 0 };
+        node.map(|x, bind| {
+            loose = loose.max(self.loose[x.index()].saturating_sub(bind));
+            Ok(x)
+        })?;
         self.nodes.push(node);
+        self.loose.push(loose);
         Ok(id)
     }
     // Large dependent substitutions rebuild the same spines. This table of IDs
@@ -478,6 +491,9 @@ impl Arena {
 
     // One traversal for shifting, substitution, pattern inversion and zonking.
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
+        // Nothing here can change. Without this, a term with much sharing is
+        // copied once for every path to it.
+        if !matches!(op, Op::Zonk) && self.loose[x.index()] <= cut { return Ok(x) }
         self.tick(d)?;
         if matches!(op, Op::Zonk)
             && let Some(Some(y)) = self.normal.get(x.0 as usize)
@@ -564,7 +580,11 @@ impl Arena {
         }
         Ok(y)
     }
+    /// Whether a term mentions no variables, except through metavariables.
+    pub fn is_closed(&self, x: ExprId) -> bool { self.loose[x.index()] == 0 }
+
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        if self.loose[x.index()] <= index { return Ok(false) }
         self.tick(d)?;
         let mut found = self.get(x) == Var(index);
         self.get(x).map(|child, bind| {
