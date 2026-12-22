@@ -7,54 +7,54 @@ struct Dfa<S> {
     accept: S → Bool
 }
 
-fn Dfa_run_from<S>(d: Dfa<S>, s: S, w: List<Nat>) → Bool {
+fn Dfa::run_from<S>(d: Dfa<S>, s: S, w: List<Nat>) → Bool {
     match w generalizing (s) {
         Nil => d.accept(s),
         Cons(c, t) with (ih) => ih(d.step(s, c)),
     }
 }
 
-fn Dfa_run<S>(d: Dfa<S>, w: List<Nat>) → Bool { Dfa_run_from(d, d.start, w) }
+fn Dfa::run<S>(d: Dfa<S>, w: List<Nat>) → Bool { Dfa::run_from(d, d.start, w) }
 
 // A state label is exact if it respects the empty word and derivatives.
-theorem Dfa_residual<S>(d: Dfa<S>, L: S → List<Nat> → Sort, nil: (s: S) → Iff::<d.accept(s) == true, L(s, Nil)>, cons: (s: S) → (c: Nat) → (w: List<Nat>) → Iff<L(d.step(s, c), w), L(s, Cons(c, w))>, w: List<Nat>): (s: S) → Iff::<Dfa_run_from(d, s, w) == true, L(s, w)> {
+theorem Dfa::residual<S>(d: Dfa<S>, L: S → List<Nat> → Sort, nil: (s: S) → Iff::<d.accept(s) == true, L(s, Nil)>, cons: (s: S) → (c: Nat) → (w: List<Nat>) → Iff<L(d.step(s, c), w), L(s, Cons(c, w))>, w: List<Nat>): (s: S) → Iff::<Dfa::run_from(d, s, w) == true, L(s, w)> {
     match w {
         Nil => λ s => nil(s),
         Cons(c, t) with (ih) => λ s => iff_trans(ih(d.step(s, c)), cons(s, c, t)),
     }
 }
 
-fn Dfa_complement<S>(d: Dfa<S>) → Dfa<S> { MkDfa(d.start, d.step, λ s => Bool::not(d.accept(s))) }
+fn Dfa::complement<S>(d: Dfa<S>) → Dfa<S> { MkDfa(d.start, d.step, λ s => Bool::not(d.accept(s))) }
 
-theorem Dfa_run_from_complement<S>(d: Dfa<S>, w: List<Nat>): (s: S) → Dfa_run_from(Dfa_complement(d), s, w) == Bool::not(Dfa_run_from(d, s, w)) {
+theorem Dfa::run_from_complement<S>(d: Dfa<S>, w: List<Nat>): (s: S) → Dfa::run_from(Dfa::complement(d), s, w) == Bool::not(Dfa::run_from(d, s, w)) {
     match w {
         Nil => λ s => Refl(),
         Cons(c, t) with (ih) => λ s => ih(d.step(s, c)),
     }
 }
 
-theorem Dfa_run_complement<S>(d: Dfa<S>, w: List<Nat>): Dfa_run(Dfa_complement(d), w) == Bool::not(Dfa_run(d, w)) { Dfa_run_from_complement(d, w, d.start) }
+theorem Dfa::run_complement<S>(d: Dfa<S>, w: List<Nat>): Dfa::run(Dfa::complement(d), w) == Bool::not(Dfa::run(d, w)) { Dfa::run_from_complement(d, w, d.start) }
 
-fn Dfa_product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool) → Dfa<Pair<S, T>> { MkDfa(MkPair(a.start, b.start), λ p c => MkPair(a.step(p.fst, c), b.step(p.snd, c)), λ p => op(a.accept(p.fst), b.accept(p.snd))) }
+fn Dfa::product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool) → Dfa<Pair<S, T>> { MkDfa(MkPair(a.start, b.start), λ p c => MkPair(a.step(p.fst, c), b.step(p.snd, c)), λ p => op(a.accept(p.fst), b.accept(p.snd))) }
 
-theorem Dfa_run_from_product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<Nat>): (s: S) → (t: T) → Dfa_run_from(Dfa_product(a, b, op), MkPair(s, t), w) == op(Dfa_run_from(a, s, w), Dfa_run_from(b, t, w)) {
+theorem Dfa::run_from_product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<Nat>): (s: S) → (t: T) → Dfa::run_from(Dfa::product(a, b, op), MkPair(s, t), w) == op(Dfa::run_from(a, s, w), Dfa::run_from(b, t, w)) {
     match w {
         Nil => λ s t => Refl(),
         Cons(c, rest) with (ih) => λ s t => ih(a.step(s, c), b.step(t, c)),
     }
 }
 
-fn Dfa_both<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<Pair<S, T>> { Dfa_product(a, b, Bool::and) }
+fn Dfa::both<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<Pair<S, T>> { Dfa::product(a, b, Bool::and) }
 
-theorem Dfa_run_from_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): (s: S) → (t: T) → Dfa_run_from(Dfa_both(a, b), MkPair(s, t), w) == Bool::and(Dfa_run_from(a, s, w), Dfa_run_from(b, t, w)) { Dfa_run_from_product(a, b, Bool::and, w) }
+theorem Dfa::run_from_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): (s: S) → (t: T) → Dfa::run_from(Dfa::both(a, b), MkPair(s, t), w) == Bool::and(Dfa::run_from(a, s, w), Dfa::run_from(b, t, w)) { Dfa::run_from_product(a, b, Bool::and, w) }
 
-theorem Dfa_run_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): Dfa_run(Dfa_both(a, b), w) == Bool::and(Dfa_run(a, w), Dfa_run(b, w)) { Dfa_run_from_both(a, b, w, a.start, b.start) }
+theorem Dfa::run_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): Dfa::run(Dfa::both(a, b), w) == Bool::and(Dfa::run(a, w), Dfa::run(b, w)) { Dfa::run_from_both(a, b, w, a.start, b.start) }
 
-fn Dfa_either<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<Pair<S, T>> { Dfa_product(a, b, Bool::or) }
+fn Dfa::either<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<Pair<S, T>> { Dfa::product(a, b, Bool::or) }
 
-theorem Dfa_run_from_either<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): (s: S) → (t: T) → Dfa_run_from(Dfa_either(a, b), MkPair(s, t), w) == Bool::or(Dfa_run_from(a, s, w), Dfa_run_from(b, t, w)) { Dfa_run_from_product(a, b, Bool::or, w) }
+theorem Dfa::run_from_either<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): (s: S) → (t: T) → Dfa::run_from(Dfa::either(a, b), MkPair(s, t), w) == Bool::or(Dfa::run_from(a, s, w), Dfa::run_from(b, t, w)) { Dfa::run_from_product(a, b, Bool::or, w) }
 
-theorem Dfa_run_either<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): Dfa_run(Dfa_either(a, b), w) == Bool::or(Dfa_run(a, w), Dfa_run(b, w)) { Dfa_run_from_either(a, b, w, a.start, b.start) }
+theorem Dfa::run_either<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<Nat>): Dfa::run(Dfa::either(a, b), w) == Bool::or(Dfa::run(a, w), Dfa::run(b, w)) { Dfa::run_from_either(a, b, w, a.start, b.start) }
 
 // Equality of expressions is structural, independent of their languages.
 fn Regex::is_no_match(r: Regex) → Bool {
@@ -319,18 +319,18 @@ fn Regex::automaton_by(r: Regex, step: Regex → Nat → Regex) → Dfa<Regex> {
 
 fn Regex::StepLaw(step: Regex → Nat → Regex) → Sort { (q: Regex) → (c: Nat) → Regex::Same(step(q, c), Regex::deriv(q, c)) }
 
-theorem Regex::automaton_by_from(r: Regex, step: Regex → Nat → Regex, law: Regex::StepLaw(step), w: List<Nat>, s: Regex): Iff::<Dfa_run_from(Regex::automaton_by(r, step), s, w) == true, Regex::Denotes(s, w)> { Dfa_residual(Regex::automaton_by(r, step), Regex::Denotes, Regex::nullable_iff, λ q c u => iff_trans(law(q, c, u), Regex::deriv_iff(q, c, u)), w, s) }
+theorem Regex::automaton_by_from(r: Regex, step: Regex → Nat → Regex, law: Regex::StepLaw(step), w: List<Nat>, s: Regex): Iff::<Dfa::run_from(Regex::automaton_by(r, step), s, w) == true, Regex::Denotes(s, w)> { Dfa::residual(Regex::automaton_by(r, step), Regex::Denotes, Regex::nullable_iff, λ q c u => iff_trans(law(q, c, u), Regex::deriv_iff(q, c, u)), w, s) }
 
-theorem Regex::automaton_by_accepts(r: Regex, step: Regex → Nat → Regex, law: Regex::StepLaw(step), w: List<Nat>): Iff::<Dfa_run(Regex::automaton_by(r, step), w) == true, Regex::Denotes(r, w)> { Regex::automaton_by_from(r, step, law, w, r) }
+theorem Regex::automaton_by_accepts(r: Regex, step: Regex → Nat → Regex, law: Regex::StepLaw(step), w: List<Nat>): Iff::<Dfa::run(Regex::automaton_by(r, step), w) == true, Regex::Denotes(r, w)> { Regex::automaton_by_from(r, step, law, w, r) }
 
-theorem Regex::automaton_by_matches(r: Regex, step: Regex → Nat → Regex, law: Regex::StepLaw(step), w: List<Nat>): Dfa_run(Regex::automaton_by(r, step), w) == Regex::matches(r, w) { Regex::bool_eq_of_iff(Dfa_run(Regex::automaton_by(r, step), w), Regex::matches(r, w), iff_trans(Regex::automaton_by_accepts(r, step, law, w), iff_sym(Regex::matches_iff(r, w)))) }
+theorem Regex::automaton_by_matches(r: Regex, step: Regex → Nat → Regex, law: Regex::StepLaw(step), w: List<Nat>): Dfa::run(Regex::automaton_by(r, step), w) == Regex::matches(r, w) { Regex::bool_eq_of_iff(Dfa::run(Regex::automaton_by(r, step), w), Regex::matches(r, w), iff_trans(Regex::automaton_by_accepts(r, step, law, w), iff_sym(Regex::matches_iff(r, w)))) }
 
 fn Regex::automaton(r: Regex) → Dfa<Regex> { Regex::automaton_by(r, Regex::deriv) }
 
-theorem Regex::automaton_matches(r: Regex, w: List<Nat>): Dfa_run(Regex::automaton(r), w) == Regex::matches(r, w) { Regex::automaton_by_matches(r, Regex::deriv, λ q c => Regex::same_refl(Regex::deriv(q, c)), w) }
+theorem Regex::automaton_matches(r: Regex, w: List<Nat>): Dfa::run(Regex::automaton(r), w) == Regex::matches(r, w) { Regex::automaton_by_matches(r, Regex::deriv, λ q c => Regex::same_refl(Regex::deriv(q, c)), w) }
 
 fn Regex::automaton_simp(r: Regex) → Dfa<Regex> { Regex::automaton_by(Regex::simplify(r), Regex::deriv_simp) }
 
-theorem Regex::automaton_simp_accepts(r: Regex, w: List<Nat>): Iff::<Dfa_run(Regex::automaton_simp(r), w) == true, Regex::Denotes(r, w)> { iff_trans(Regex::automaton_by_accepts(Regex::simplify(r), Regex::deriv_simp, Regex::deriv_simp_same, w), Regex::simplify_same(r, w)) }
+theorem Regex::automaton_simp_accepts(r: Regex, w: List<Nat>): Iff::<Dfa::run(Regex::automaton_simp(r), w) == true, Regex::Denotes(r, w)> { iff_trans(Regex::automaton_by_accepts(Regex::simplify(r), Regex::deriv_simp, Regex::deriv_simp_same, w), Regex::simplify_same(r, w)) }
 
-theorem Regex::automaton_simp_matches(r: Regex, w: List<Nat>): Dfa_run(Regex::automaton_simp(r), w) == Regex::matches(r, w) { Regex::bool_eq_of_iff(Dfa_run(Regex::automaton_simp(r), w), Regex::matches(r, w), iff_trans(Regex::automaton_simp_accepts(r, w), iff_sym(Regex::matches_iff(r, w)))) }
+theorem Regex::automaton_simp_matches(r: Regex, w: List<Nat>): Dfa::run(Regex::automaton_simp(r), w) == Regex::matches(r, w) { Regex::bool_eq_of_iff(Dfa::run(Regex::automaton_simp(r), w), Regex::matches(r, w), iff_trans(Regex::automaton_simp_accepts(r, w), iff_sym(Regex::matches_iff(r, w)))) }
