@@ -315,19 +315,29 @@ impl<'a> Unit<'a> {
             } else { format!("{scope}{}", ast[h.name.kind]) };
             if hidden { private.insert(name.clone()); }
             let facts = digest(&facts);
+            // The loops in a function are declarations of their own.
+            let before = rows.len();
+            if let Item::Fn(_, _, body) = &decl.kind.item && !decl.kind.instance {
+                for (i, inner) in Module::loop_names(&ast, *body).into_iter().enumerate() {
+                    let row = format!("{name}::{inner}");
+                    if tag == MODULE_OPAQUE { private.insert(row.clone()); }
+                    rows.push((row, if i % 2 == 0 { tag } else { 2 }, facts));
+                }
+            }
+            let loops = rows.len() - before;
             if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
                     private.insert(format!("{name}_eq"));
                 }
                 // These three slots belong to this function, unlike the shared Acc prelude.
-                widths.push(3);
+                widths.push(loops + 3);
                 rows.push((format!("{name}#step"), tag, facts));
                 rows.push((name.clone(), tag, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
             } else {
-                widths.push(1);
-                if !decl.kind.instance && !h.params.iter().any(|p| defaults.contains_key(&p.kind.ty)) {
+                widths.push(loops + 1);
+                if loops == 0 && !decl.kind.instance && !h.params.iter().any(|p| defaults.contains_key(&p.kind.ty)) {
                     let params = if h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) {
                         Vec::new()
                     } else {
@@ -796,7 +806,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab15".to_vec();
+    let mut context = b"K1DB/modules10/elab17".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, elaboration experiment.
 mod block;
+mod condition;
+mod loops;
 mod bridge;
 pub mod derive_wire;
 mod decreases;
@@ -182,6 +184,11 @@ struct Parameter {
     mode: Mode,
     name: Option<Label>,
 }
+impl Parameter {
+    fn named(mode: Mode, name: &str) -> Self {
+        Self { mode, name: Some(Names::inline(name).map_or_else(|| Label::Long(name.into()), Label::Inline)) }
+    }
+}
 #[derive(Clone)]
 enum Label {
     Inline([u8; 12]),
@@ -296,6 +303,20 @@ impl Module {
             s::Surface::Modifier(root, name) if *root == id => Some(ast[name.kind]),
             _ => None,
         })
+    }
+
+    /// These words promise a check of ownership, and there is none yet.
+    fn refuse_ownership(ast: &s::Ast<'_>, id: s::DeclId) -> Result<()> {
+        let Some(word) = ast.syntax.iter().find_map(|item| match item {
+            s::Surface::Modifier(root, name) if *root == id => Some(name),
+            _ => None,
+        }) else { return Ok(()) };
+        let message = match ast[word.kind] {
+            "owned" => "`owned fn` is not supported: ownership is not checked yet. Write `fn`, which can use a value more than once",
+            "runtime" => "`runtime fn` is not supported: ownership is not checked yet. Write `fn`, which `heather build` can compile",
+            _ => return Ok(()),
+        };
+        Err(tactics::err(message).at(word.span))
     }
 
     /// Replay checked dependencies with module-local unfoldings sealed.
@@ -461,6 +482,8 @@ impl Module {
             result?;
             return Ok(());
         }
+        let members = if let Item::Mutual(ids) = item { ids } else { std::slice::from_ref(&root) };
+        for &id in members { Self::refuse_ownership(ast, id)?; }
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();
@@ -529,6 +552,10 @@ impl Module {
             pending: vec![],
             inferred: vec![],
             locals: vec![],
+            facts: vec![],
+            measured: None,
+            loops: vec![],
+            choices: vec![],
         };
         let instance = ast[root].kind.instance;
         let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
@@ -571,12 +598,19 @@ impl Module {
         } else {
             None
         };
+        let mut found = std::mem::take(&mut el.loops);
         let univ_params = arena.levels.generalize()?;
         arena.finish()?;
+        let named = match (item, b) {
+            (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
+            _ => vec![],
+        };
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
+        let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         let cp = self.db.get_mut().checkpoint();
         let inputs = (|| {
+            let loops = self.export_loops(&named, sealed, arena, memo, univ_params)?;
             let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
             let mut export = |x| arena.export(self, x, memo, 0);
             let mut ty = export(ty)?;
@@ -590,9 +624,9 @@ impl Module {
                     body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
                 }
             }
-            Ok((ty, body, defaults))
+            Ok((ty, body, defaults, loops))
         })();
-        let (ty, body, defaults) = match inputs {
+        let (ty, body, defaults, loops) = match inputs {
             Ok(pair) => pair,
             Err(e) => {
                 self.db.get_mut().rewind(cp).expect("unpublished inputs");
@@ -600,14 +634,13 @@ impl Module {
             }
         };
         let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) && !(self.importing
-                && matches!(Self::modifier(ast, root), Some("interface" | "priv"))) => Decl::Def(ty, b),
+            Some(b) if matches!(item, Item::Fn(..)) && !sealed => Decl::Def(ty, b),
             Some(b) => Decl::Theorem(ty, b),
             None => Decl::Axiom(ty),
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
-        let id = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &checked, arena.fuel, accept)
+        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
                 .map(|range| range.start)
                 .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
         } else {
@@ -625,6 +658,7 @@ impl Module {
             self.arities.insert(id, univ_params);
         }
         self.count = id as usize + 1;
+        self.register_loops(id, univ_params, named);
         if matches!(item, Item::Theorem(..)) {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
@@ -634,11 +668,7 @@ impl Module {
         }
         let modes: Vec<_> =
             if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
-                h.params.iter().map(|p| {
-                    let mode = p.kind.mode.calling();
-                    let name = ast[p.kind.name.kind];
-                    Parameter { mode, name: Some(Names::inline(name).map_or_else(||Label::Long(name.into()), Label::Inline)) }
-                }).collect()
+                h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
             } else {
                 vec![]
             };
@@ -660,10 +690,11 @@ impl Module {
     }
 }
 
+#[derive(Clone)]
 struct InferredType {
     term: E,
     level: u32,
-    ctx: Vec<(Option<SymId>, E)>,
+    ctx: std::rc::Rc<Vec<(Option<SymId>, E)>>,
 }
 
 // Absolute context positions. Use the resolved scrutinee even when
@@ -708,6 +739,14 @@ struct Elab<'a, 'b> {
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
+    // Context positions of what the conditions around this place said.
+    facts: Vec<usize>,
+    // The function being defined, if by a measure. Its callback is a fact too.
+    measured: Option<decreases::Measured<'a>>,
+    // The loops found so far, inner ones before those around them.
+    loops: Vec<loops::Found>,
+    // The conditions chosen by, each with the types of its context.
+    choices: Vec<(Box<[E]>, condition::Condition)>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a> Elab<'a, '_> {
@@ -768,6 +807,7 @@ impl<'a> Elab<'a, '_> {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.check(i, t, d),
+            X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             _ => match self.tried(|el| el.check(i, t, d))? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
@@ -800,18 +840,19 @@ impl<'a> Elab<'a, '_> {
         &mut self, undo: impl FnOnce(&Result<T>) -> bool, f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
-        let pending = self.pending.clone();
-        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.inferred.len(), self.children.len(), self.late.len()];
+        let (pending, inferred) = (self.pending.clone(), self.inferred.clone());
+        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
-            self.pending = pending;
+            (self.pending, self.inferred) = (pending, inferred);
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);
-            self.inferred.truncate(sizes[3]);
-            self.children.truncate(sizes[4]);
-            self.late.truncate(sizes[5]);
+            self.children.truncate(sizes[3]);
+            self.late.truncate(sizes[4]);
+            self.loops.truncate(sizes[5]);
+            self.choices.truncate(sizes[6]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -841,20 +882,25 @@ impl<'a> Elab<'a, '_> {
     /// Finish the arguments left open since `base`, those with known types first.
     fn settle(&mut self, base: usize, d: usize) -> Result<()> {
         while self.late.len() > base {
-            let mut next = base;
+            // An argument that failed can wait for what the untried ones find.
+            // Plain holes are filled by the others, so they come last.
+            let mut best = (4, base);
             for i in base..self.late.len() {
                 let Late { source, ty, ref failed, .. } = self.late[i];
-                let ready = if let &Some((_, unknown)) = failed {
-                    self.a.unsolved(ty)? < unknown
-                } else if let X::Lambda(ps, _) = &self.ast[source].kind {
-                    !self.awaits_domain(ps, ty, d)?
-                } else { false };
-                if ready { next = i; break; }
-                // Plain holes are filled by the others, so they come last.
-                if matches!(self.ast[self.late[next].source].kind, X::Hole(_)) { next = i; }
+                let unknown = failed.as_ref().map(|f| f.1);
+                let rank = match (&self.ast[source].kind, unknown) {
+                    (_, Some(unknown)) => if self.a.unsolved(ty)? < unknown { 0 } else { 2 },
+                    (X::Lambda(ps, _), _) if !self.awaits_domain(ps, ty, d)? => 0,
+                    (X::Hole(_), _) => 3,
+                    _ => 1,
+                };
+                best = best.min((rank, i));
+                if rank == 0 { break; }
             }
+            let next = best.1;
             let Late { source, ty, hole, depth, failed } = self.late.remove(next);
-            if let Some((e, unknown)) = failed && self.a.unsolved(ty)? >= unknown { return Err(e) }
+            let unknown = self.a.unsolved(ty)?;
+            if let Some((e, before)) = failed && unknown >= before { return Err(e) }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if matches!(self.ast[source].kind, X::Hole(_)) {
                 let found = self.a.whnf(self.module, hole, d)?;
@@ -863,7 +909,16 @@ impl<'a> Elab<'a, '_> {
                 }
                 continue;
             }
-            let value = self.check(source, ty, d + 1)?;
+            // The others may still find what is unknown in this type.
+            let value = if unknown != 0 && self.late.len() > base {
+                match self.tried(|el| el.check(source, ty, d + 1))? {
+                    Ok(value) => value,
+                    Err(e) => {
+                        self.late.push(Late { source, ty, hole, depth, failed: Some((e, unknown)) });
+                        continue
+                    }
+                }
+            } else { self.check(source, ty, d + 1)? };
             self.a.attempt(self.module, hole, value, true).map_err(|e| e.at(self.ast[source].span))?;
         }
         Ok(())
@@ -879,14 +934,7 @@ impl<'a> Elab<'a, '_> {
                     return Ok(v);
                 }
             }
-            X::If { cond, capture: None, yes, no } => {
-                let (x,ty) = self.infer(*cond,d+1)?;
-                let ty = self.a.whnf(self.module,ty,d+1)?;
-                let (elim,false_first,_,_) = self.state_elim(ty,t,false,d+1)?;
-                let a = self.check(*yes,t,d+1)?;
-                let b = self.check(*no,t,d+1)?;
-                return self.a.apply(elim,&if false_first { [b,a,x] } else { [a,b,x] })
-            }
+            &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
@@ -924,6 +972,9 @@ impl<'a> Elab<'a, '_> {
                     && self.a.attempt(self.module, x, y, true).is_err_and(|e| e.message == "type mismatch") {
                     return Err(self.unequal(t, x, y, d));
                 }
+                // Nothing else tells what the open parts of the sides are.
+                if self.a.unsolved(x)? + self.a.unsolved(y)? != 0
+                    && let Err(e) = self.tried(|el| el.a.match_calls(el.module, x, y))? && e.is_resource_error() { return Err(e) }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
             }
@@ -1114,15 +1165,7 @@ impl<'a> Elab<'a, '_> {
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases((*x, n), arms, *motive, None, d);
             }
-            X::If { cond, capture: None, yes, no } => {
-                let (x, ty) = self.infer(*cond, d)?;
-                let ty = self.a.whnf(self.module, ty, d)?;
-                let (a, t) = self.infer(*yes, d)?;
-                let b = self.check(*no, t, d)?;
-                let t = self.a.zonk(t)?;
-                let (elim, false_first, _, _) = self.state_elim(ty, t, false, d)?;
-                return Ok((self.a.apply(elim, &if false_first { [b, a, x] } else { [a, b, x] })?, t));
-            }
+            &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), None, d),
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
             X::Sort(None) => (Sort(0), Sort(1)),
             X::Sort(Some(i)) => {
@@ -1168,6 +1211,16 @@ impl<'a> Elab<'a, '_> {
                 let x = self.check(*a,E::NAT,d)?;
                 return self.predecessor(x, d);
             }
+            X::Binary(op @ (Binary::Gt | Binary::Ge), a, b) => {
+                return self.nat_operation(if *op == Binary::Ge { 2 } else { 3 }, *b, *a, d);
+            }
+            X::Binary(Binary::Sub, a, b) if let Some(sub) = self.module.library("std::num::nat", "sub") => {
+                let x = self.check(*a, E::NAT, d)?;
+                let y = self.check(*b, E::NAT, d)?;
+                let f = self.a.put(Global(sub, 0))?;
+                return Ok((self.a.apply(f, &[x, y])?, E::NAT));
+            }
+            X::Unary(s::Unary::Not, _) | X::Binary(Binary::And | Binary::Or, ..) => return self.bits(i, d),
             // Structural addition, recursive in the right argument.
             X::Binary(Binary::Add, a, b) => {
                 let x = self.check(*a, E::NAT, d)?;

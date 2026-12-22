@@ -54,6 +54,40 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
+### Recursion with a measure, and loops
+
+[recursion.hthr](../examples/first-steps/recursion.hthr) and
+[loops.hthr](../examples/first-steps/loops.hthr) have each of these as a checked proof.
+
+- `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
+  that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
+  knows how its test came out.
+- `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
+  `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
+  `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
+  is a known number.
+- `while` and `for` need `import std::core;`. The first loop in `f` is the
+  definition `f::loop`, the next is `f::loop2`, counted from the top of the source. If a
+  loop uses parameters of `f` or other locals from outside, it takes them as arguments:
+  `f::loop(n)`. So does its equation, before the variables.
+- The state of a loop is a tuple of the variables that its body assigns, in the order of
+  their declarations. One variable is the state by itself. A `for` puts the round's
+  number, or the rest of the list, in front: `MkPair(i, state)`.
+- `f::loop_eq(i, total)` says what one round does, for any values of the variables:
+  `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
+  Use it as you use `f_eq`, usually in an induction.
+- An invariant often needs no induction. The rules take the loop and `Refl()`, then what holds
+  before each round, with proofs that a round keeps it and that it holds at the start:
+
+  | Loop | Rule | The invariant is about |
+  |---|---|---|
+  | `while` | `Loop::repeat_rule` | the state. It also takes what to conclude, and why it follows once the test fails |
+  | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
+  | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
+
+- `Loop::repeat_unique` proves from `f_eq` that a function whose recursive calls all come
+  last equals a loop.
+
 [num.hthr](../lib/std/num.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and
 [Names](../crates/k1-modules/README.md#names) for imports that share names.

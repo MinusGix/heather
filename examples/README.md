@@ -17,6 +17,8 @@ target/release/heather check --root lib --cache target/k1-cache examples/first-s
 | [`omega_fixed.hthr`](first-steps/omega_fixed.hthr) | The same claim with the missing hypothesis |
 | [`hole.hthr`](first-steps/hole.hthr) | An unfinished proof, refused with its goal |
 | [`sums.hthr`](first-steps/sums.hthr) | 0 + 1 + … + n, with `ring` and rewriting |
+| [`recursion.hthr`](first-steps/recursion.hthr) | Recursion with a measure, and how to prove things about it |
+| [`loops.hthr`](first-steps/loops.hthr) | `while` and `for`, and three ways to prove things about them |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the

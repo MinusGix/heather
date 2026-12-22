@@ -148,13 +148,19 @@ point to memory. They need multiplication and division that change method with s
 are ordinary rule theorems: `(a + b) + c` in one pass, `a * b % m` without the full product, a
 sum into a buffer that is about to be dropped.
 
-**The elaborator.** Trying ordinary code turned up four problems. They are being fixed now:
-[`while` should be the library's loop](../../issues/while-to-library-loop.md),
-[`decreases` with a plain `if`](../../issues/decreases-plain-if-body.md) or
-[a type parameter](../../issues/decreases-type-parameter.md), and
-[`owned fn` accepted without a check](../../issues/owned-fn-ignored.md). The second sketch added two:
-[a branch does not know how its test came out](../../issues/match-arm-equation-k1.md), which was the
-most common thing to work around, and
+**What a function arrives as.** This is how the elaborator hands over ordinary code:
+
+- `while` and `for` in `f` are the library's one loop
+  ([`Loop`](../../lib/std/core/loop.hthr)), named `f::loop`, with the equation `f::loop_eq`.
+  A loop inside a loop is a `Loop` in the other one's step.
+- Recursion with `decreases` keeps its own form, even if it is really a loop. As a `Loop`
+  it would cost the kernel over twice as much per step, and it would prove no more by `Refl()`.
+  Its equation `f_eq` is enough to show that it equals a loop: `Loop::repeat_unique` for a
+  body that is one `if`, `Loop::unique` for any other. So the reader needs one theorem for
+  both ([loops.hthr](../../examples/first-steps/loops.hthr) has such a proof).
+- `owned fn` and `runtime fn` are refused until ownership is checked.
+
+Two problems are left: [a `match` arm doesn't know how its test came out](../../issues/match-arm-equation-k1.md), as an `if` in a function with a measure now does, and
 [constructors hide functions of the same name](../../issues/constructors-shadow-functions.md).
 
 ## 6. The intermediate language

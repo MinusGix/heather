@@ -1,0 +1,224 @@
+// What `while` and `for` compute, in the forms that a loop can take. Checked by
+// `loops_compute_and_have_equations`.
+import std::core;
+import std::data::list::core;
+
+// A `for` over a number, with two variables and a test in the body.
+fn weigh(n: Nat, b: Bool) → Nat {
+    var acc = 0;
+    var count = 0;
+    for i in n {
+        if b {
+            acc = acc + i;
+        } else {
+            acc = count;
+        }
+        count = Succ(count);
+    } acc + count
+}
+
+theorem weigh_empty: weigh(0, true) == 0 { Refl() }
+
+theorem weigh_total: weigh(4, true) == 10 { Refl() }
+
+theorem weigh_other: weigh(4, false) == 7 { Refl() }
+
+// A list goes from left to right.
+fn digits(xs: List<Nat>) → Nat {
+    var acc = 0;
+    for x in xs {
+        acc = acc + acc + x;
+    } acc
+}
+
+theorem digits_empty: digits(Nil) == 0 { Refl() }
+
+theorem digits_ordered: digits(Cons(2, Cons(3, Nil))) == 7 { Refl() }
+
+// The type of the items can be a parameter.
+fn fold_all<A, B>(xs: List<A>, start: B, f: B → A → B) → B {
+    var out = start;
+    for x in xs {
+        out = f(out, x);
+    } out
+}
+
+theorem fold_all_cons<A, B>(x: A, xs: List<A>, s: B, f: B → A → B): Loop::run(fold_all::loop(f), MkPair(Cons(x, xs), s)) == Loop::run(fold_all::loop(f), MkPair(xs, f(s, x))) { fold_all::loop_eq(f, x, xs, s) }
+
+// A user's own list, with its constructors in another order.
+namespace Own {
+    inductive List {
+        Cons(x: Nat, tail: List),
+        Nil
+    }
+
+    fn roll(xs: List, mut a: Nat, mut b: Nat, mut c: Nat) → Nat {
+        for x in xs {
+            a = b;
+            b = c;
+            c = x;
+        } a
+    }
+
+    theorem roll_order: roll(Cons(2, Cons(3, Cons(4, Nil))), 5, 6, 7) == 2 { Refl() }
+}
+
+// An option is a list with at most one item.
+struct Point {
+    x: Nat,
+    y: Nat
+}
+
+fn update(mut p: Point, value: Option<Nat>, mut count: Nat) → Point {
+    for x in value {
+        let old = p.x;
+        count = Succ(count);
+        p = MkPoint(old + x, count);
+    } p
+}
+
+theorem update_skip: update(MkPoint(2, 3), None, 4) == MkPoint(2, 3) { Refl() }
+
+theorem update_once: update(MkPoint(2, 3), Some(7), 4) == MkPoint(9, 5) { Refl() }
+
+// A loop in a loop, whose variable has the name of one outside.
+fn nested() → Nat {
+    var i = 4;
+    var total = 0;
+    for i in 3 {
+        var local = total;
+        for j in i {
+            local = Succ(local);
+        }
+        total = local;
+    }
+    for k in total {
+        i = Succ(i);
+    } i
+}
+
+theorem nested_value: nested() == 7 { Refl() }
+
+// A `while` in a `while`. The inner loop is given what it uses of the outer.
+fn product(n, m: Nat) → Nat {
+    var i = n;
+    var total = 0;
+    while 0 < i decreasing i {
+        var j = m;
+        while 0 < j decreasing j {
+            total = total + 1;
+            j = j - 1;
+        }
+        i = i - 1;
+    } total
+}
+
+theorem product_value: product(3, 4) == 12 { Refl() }
+
+theorem product_row(total, j: Nat, h: 0 < j): Loop::run(product::loop2, (total, j)) == Loop::run(product::loop2, (total + 1, j - 1)) { chain(product::loop2_eq(total, j), Condition::taken(h)) }
+
+// The body knows the test, also when the test is a `Bool` or has two parts.
+fn gcd(a, b: Nat) → Nat {
+    var x = a;
+    var y = b;
+    while x != 0 && y != 0 decreasing x + y {
+        if x <= y {
+            y = y - x;
+        } else {
+            x = x - y;
+        }
+    } x + y
+}
+
+theorem gcd_value: gcd(12, 18) == 6 { Refl() }
+
+fn more(n: Nat) → Bool {
+    match n {
+        Zero => false,
+        Succ(k) => match k {
+            Zero => false,
+            Succ(_) => true
+        }
+    }
+}
+
+fn shrink(n: Nat) → Nat {
+    var x = n;
+    while more(x) decreasing x {
+        x = x - 1;
+    } x
+}
+
+theorem shrink_stops: shrink(3) == 1 { Refl() }
+
+// A mut parameter is a variable of the loop, and the caller's value stays.
+fn advance(mut x: Nat, n: Nat) → Nat {
+    for i in n {
+        x = Succ(x);
+    } x
+}
+
+theorem advance_value: advance(3, 2) == 5 { Refl() }
+
+// A body that changes nothing still has to hold.
+fn no_variables() → Unit {
+    for i in 2 {
+        let right: i == i = Refl();
+    }
+}
+
+// Loops in a function with a measure. The results of recursive calls that
+// don't change in a loop are given to it.
+fn grow(n: Nat) → Nat decreases n {
+    match n {
+        Zero => 1,
+        Succ(k) => {
+            var s = 0;
+            for i in 3 {
+                s = s + grow(k);
+            } s
+        }
+    }
+}
+
+theorem grow_value: grow(3) == 27 { Refl() }
+
+theorem grow_step(k: Nat): grow(Succ(k)) == Loop::run(grow::loop(grow(k)), MkPair(0, 0)) { grow_eq(Succ(k)) }
+
+fn as_far(n: Nat) → Nat decreases n {
+    if 0 < n {
+        var s = 1;
+        for i in as_far(n - 1) {
+            s = s + i;
+        } s
+    } else { 3 }
+}
+
+theorem as_far_value: as_far(2) == 7 { Refl() }
+
+fn drain(n, x: Nat) → Nat decreases n {
+    var m = x;
+    while m > 0 decreases m {
+        m = m - 1;
+    } match n {
+        Zero => m,
+        Succ(k) => drain(k, m),
+    }
+}
+
+theorem drain_value: drain(2, 3) == 0 { Refl() }
+
+// In the body of this loop, `count` is the number of the round.
+fn count(n: Nat) → Nat decreases n {
+    match n {
+        Zero => 1,
+        Succ(k) => {
+            var x = 0;
+            for count in count(k) {
+                x = Succ(count);
+            } x
+        }
+    }
+}
+
+theorem count_value: count(4) == 1 { Refl() }

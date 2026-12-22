@@ -8,14 +8,14 @@ fn take<A>(xs: List<A>, n: Nat) -> List<A> {
         },
     }
 }
-fn drop<A>(mut xs: List<A>, n: Nat) -> List<A> {
-    for n |i| {
-        xs = match xs {
+fn drop<A>(xs: List<A>, n: Nat) -> List<A> {
+    match n {
+        Zero => xs,
+        Succ(_) with (left) => match left {
             Nil => Nil,
             Cons(x, t) => t,
-        };
+        },
     }
-    xs
 }
 fn window<A>(xs: List<A>, start, end: Nat) -> List<A> {
     take(drop(xs, start), nat_sub(end, start))

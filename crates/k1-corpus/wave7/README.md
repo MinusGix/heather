@@ -49,7 +49,7 @@ recorded this class read. The entry also exercises inline `simp()`, `omega()`
 and a two-step `calc`. The Swiss table proof uses `apply(next_larger)` with
 the index inferred from the goal. The imported termination file uses
 `measured_eq` to prove by induction that the `decreases` version agrees
-with structural doubling for every input. The `while … decreasing` version
+with structural doubling for every input. A version that keeps the result in an argument
 is checked at zero and three iterations for arbitrary starting values,
 including agreement with `run_up` at three.
 
@@ -110,6 +110,5 @@ Peak RSS is the child's Linux `VmHWM` including its input buffer.
 - Structural recursion on the tail of a tail in `array_alternate` reported
   `expected recursive child`. A Boolean keep/skip state makes the recursive
   call structurally immediate and preserves the even-index read law.
-- The formatter canonicalizes `while n > 0 decreasing n` to
-  `while n > 0 decreases n`. The test keeps the requested input spelling
-  and accounts for this one change when checking formatted output.
+- `while` and `for` need `std::core::loop`, which these files don't import.
+  `crates/k1-cli/tests/loops.hthr` tests them.

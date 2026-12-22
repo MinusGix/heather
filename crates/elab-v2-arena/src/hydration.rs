@@ -60,7 +60,7 @@ impl Module {
         if deferred && let Some(d) = &mut self.demand { d.deferred.insert(id); }
         let mut modes: Vec<_> = params.iter().map(|(mode, name)| Parameter {
             mode: mode.calling(),
-            name: Some(Names::inline(name).map_or_else(|| Label::Long(name.as_str().into()), Label::Inline)),
+            ..Parameter::named(Mode::Explicit, name)
         }).collect();
         // A flat row carries source parameter labels but its checked type
         // already includes the dictionaries synthesized after the generics.

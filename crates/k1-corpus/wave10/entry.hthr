@@ -30,12 +30,11 @@ fn stride(n, x: Nat) -> Nat decreases n {
     }
 }
 theorem stride_next(k, x: Nat): stride(Succ(k), x) == stride(k, x) + 5 = stride_eq(Succ(k), x);
-fn walk(mut m: Nat, mut x: Nat) -> Nat {
-    while m > 0 decreasing m {
-        x = x + 5;
-        m = m - 1;
+fn walk(m, x: Nat) -> Nat decreases m {
+    match m {
+        Zero => x,
+        Succ(k) => walk(k, x + 5),
     }
-    x
 }
 theorem walk_two(x: Nat): walk(2, x) == stride(2, x) = Refl();
 theorem walk_pair(x: Nat): walk(2, x) == layout_end(x, Cons(5, Cons(5, Nil))) := calc {

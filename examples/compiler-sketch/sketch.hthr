@@ -207,20 +207,20 @@ fn turn<S, R, T, Q>(m: S → Nat, s: S, put: S → T, out: R → Q, p: Pass<S, R
 
 theorem along<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(a)): P(b) { eq_subst_l(P, flip(p), h) }
 
-theorem loop_rounds<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: T → Or<T, Q> → Sort, same: (s: S) → round(put(s), turn(l.measure, s, put, out, l.step(s))), k: Nat): (s: S) → l.measure(s) < k → Rounds<T, Q>(round, put(s), out(Loop_run(l, s))) {
+theorem loop_rounds<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: T → Or<T, Q> → Sort, same: (s: S) → round(put(s), turn(l.measure, s, put, out, l.step(s))), k: Nat): (s: S) → l.measure(s) < k → Rounds<T, Q>(round, put(s), out(Loop::run(l, s))) {
     match k {
         Zero => |s, h| false_elim(below_zero(l.measure(s), h)),
         Succ(j) with (ih) => |s, h| {
-            let go: (p: Pass<S, R>(l.measure, s)) → round(put(s), turn(l.measure, s, put, out, p)) → Rounds<T, Q>(round, put(s), out(Pass_fold(l.measure, s, p, |t, q| Loop_run(l, t)))) = |p| match p {
+            let go: (p: Pass<S, R>(l.measure, s)) → round(put(s), turn(l.measure, s, put, out, p)) → Rounds<T, Q>(round, put(s), out(Pass::fold(l.measure, s, p, |t, q| Loop::run(l, t)))) = |p| match p {
                 Again(b) => |g| Rounds::next(put(s), put(b.next), _, g, ih(b.next, descend(l.measure(b.next), l.measure(s), j, recover_less(l.measure(b.next), l.measure(s), b.less), h))),
                 Done(r) => |g| Rounds::last(put(s), out(r), g)
             };
-            along(|r| Rounds<T, Q>(round, put(s), out(r)), flip(Loop_run_unfold(l, s)), go(l.step(s), same(s)))
+            along(|r| Rounds<T, Q>(round, put(s), out(r)), flip(Loop::run_unfold(l, s)), go(l.step(s), same(s)))
         }
     }
 }
 
-theorem loop_goes<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: T → Or<T, Q> → Sort, same: (s: S) → round(put(s), turn(l.measure, s, put, out, l.step(s))), s: S): Rounds<T, Q>(round, put(s), out(Loop_run(l, s))) { loop_rounds(l, put, out, round, same, Succ(l.measure(s)), s, below_next(l.measure(s))) }
+theorem loop_goes<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: T → Or<T, Q> → Sort, same: (s: S) → round(put(s), turn(l.measure, s, put, out, l.step(s))), s: S): Rounds<T, Q>(round, put(s), out(Loop::run(l, s))) { loop_rounds(l, put, out, round, same, Succ(l.measure(s)), s, below_next(l.measure(s))) }
 
 // ## Code leaves in one way only
 // The first round, and what follows it.
@@ -322,7 +322,7 @@ fn find_step(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), i: Word()) → Pass<W
 
 fn find_loop(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Loop<Word(), Word()> { MkLoop(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), find_step(xs, n, c)) }
 
-fn find(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Word() { Loop_run(find_loop(xs, n, c), BitVec::zero()) }
+fn find(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Word() { Loop::run(find_loop(xs, n, c), BitVec::zero()) }
 
 fn w64 → Ty { Ty::word(64) }
 

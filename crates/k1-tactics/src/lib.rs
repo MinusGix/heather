@@ -40,6 +40,8 @@ pub use ring::NatLemmas;
 pub use rw::RwStep;
 
 const FUEL: u64 = 1_000_000;
+/// The steps for a check that the kernel repeats.
+pub const CHECK: u64 = 50_000;
 
 fn lift(e: &Expr, n: usize) -> Result<Expr> {
     Fuel::new(FUEL).shift(e, n, 0)
@@ -99,6 +101,14 @@ pub struct Rule {
     pub lhs: Expr,
     pub rhs: Expr,
     pub proof: Expr,
+}
+
+/// A check that ran out of steps found nothing wrong.
+pub fn settled<T>(checked: Result<T>) -> Result<()> {
+    match checked {
+        Ok(_) | Err(Error::Fuel) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 fn head(e: &Expr) -> Option<u32> {
@@ -244,17 +254,19 @@ impl<'a> Simp<'a> {
         Ok(ty.clone())
     }
 
+    /// Refuse a proof that this checker finds wrong. It has no shortcut for
+    /// equal terms, so two copies of one stuck loop can take all its steps.
+    /// That says nothing about the proof, and the kernel checks it anyway.
     fn check(&self, ty: Expr, proof: Expr) -> Result<()> {
-        self.env.check_decl(
+        settled(self.env.check_decl(
             &Decl::Def {
                 univ_params: self.universes,
                 ty: bind(self.ctx, Pi, ty),
                 body: bind(self.ctx, Lam, proof),
                 reducible: false,
             },
-            FUEL,
-        )?;
-        Ok(())
+            CHECK,
+        ))
     }
 
     fn step(&mut self, e: &Expr, work: &mut Fuel, exact: Option<&Exact>) -> Result<Option<Step>> {

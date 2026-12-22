@@ -265,6 +265,13 @@ impl Module {
             .chain(found).min()
     }
 
+    /// A declaration of one library module, whether or not its name is in
+    /// scope. A program without module boundaries can declare it itself.
+    pub(super) fn library(&self, home: &str, name: &str) -> Option<u32> {
+        self.names.reachable(name).find(|&id| self.origin(id) == Some(home))
+            .or_else(|| self.names.get(name).filter(|&id| self.origin(id).is_none()))
+    }
+
     /// Whether the source spelling can refer to this slot, given a type that
     /// already determines which declaration is meant.
     pub(super) fn denotes(&self, name: &str, id: u32) -> bool {

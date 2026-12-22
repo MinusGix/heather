@@ -182,3 +182,104 @@ fn help_covers_every_command() {
     let (code, text) = run(&["check", "--frobnicate", "x.hthr"]);
     assert!(code != Some(0) && text.contains("--frobnicate") && text.contains("heather check --help"), "{text}");
 }
+
+#[test]
+fn a_measure_says_why_it_was_refused() {
+    let dir = Dir::new("measure");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    for (body, reason) in [
+        // The arm without the call is the one that knows `0 < i`.
+        ("if 0 < i { 0 } else { f(i - 1) }", "decreases proof failed for `f`: omega: counterexample to "),
+        // The test is about something else.
+        ("if i == 3 { 0 } else { f(i - 1) }", "decreases proof failed for `f`: omega: counterexample to "),
+        ("if i == 3 || 5 < i || i < 2 { f(i - 1) } else { 0 }", "decreases proof failed for `f`: omega: counterexample to "),
+        ("let g = f; 0", "recursive reference to `f` must be directly called"),
+        ("if i != 0 { f() } else { 0 }", "recursive call to `f` is missing the argument `i`"),
+    ] {
+        let text = run(&format!("import std::core;\nfn f(i: Nat) → Nat decreases i {{ {body} }}"));
+        assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
+    }
+    let text = run("import std::core;\naxiom P: Sort;\nfn f(i: Nat) → Nat decreases i { if P { f(i - 1) } else { 0 } }");
+    assert!(text.contains("this proposition has no `Decide` instance, so it can't be tested: P"), "{text}");
+    dir.write("bare.hthr", "fn f(i: Nat) → Nat decreases i { if 0 < i { f(i - 1) } else { 0 } }");
+    let text = dir.check(&["bare.hthr", "--cache", "cache"]);
+    assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);
+}
+
+#[test]
+fn loops_compute_and_have_equations() {
+    let dir = Dir::new("loops");
+    dir.write("main.hthr", include_str!("loops.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_loop_says_why_it_was_refused() {
+    let dir = Dir::new("loop");
+    let library = [&format!("{ROOT}/lib"), &format!("{ROOT}/target/k1-cache")];
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", library[0], "--cache", library[1]]);
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    for (body, reason) in [
+        // The measure goes up, or the test doesn't bound it.
+        ("while x != 0 decreasing x { x = Succ(x); }", "while decrease proof failed: omega: counterexample to "),
+        ("while x == 3 decreasing y { x = x - 1; }", "while decrease proof failed: omega: counterexample to "),
+        // One arm leaves the measure as it was.
+        ("while 0 < x decreasing x { if y == 0 { x = x - 1; } else { y = 0; } }", "while decrease proof failed: omega: counterexample to "),
+        ("while 0 < x { x = x - 1; }", "K1 requires a bound, fuel or decreasing measure for while."),
+        ("while f(x) decreasing x { x = x - 1; }", "no `Decide` instance"),
+        ("for i in 3 { i = 1; }", "local var"),
+        ("for i in true { x = i; }", "expected List"),
+        ("for i in 2 { let wrong: i == 0 = Refl(); }", "`Refl()` proves an equality only when both sides compute to the same value"),
+    ] {
+        let source = format!("import std::core;\naxiom f(n: Nat): Sort;\nfn g(a, b: Nat) → Nat {{\n    var x = a; var y = b;\n    {body}\n    x\n}}");
+        let text = run(&source);
+        assert!(text.starts_with("main.hthr:5:") && text.contains(reason), "{body}: {text}");
+    }
+    // A loop in a function with a measure.
+    for (body, reason) in [
+        ("while f > 0 decreasing x { x = x - 1; }", "recursive reference to `f` must be directly called"),
+        ("while x > 0 decreasing f { x = x - 1; }", "recursive reference to `f` must be directly called"),
+        ("while x > 0 decreasing x { x = f; }", "recursive reference to `f` must be directly called"),
+        ("for f in f { x = f; }", "recursive reference to `f` must be directly called"),
+        ("for i in n { x = f(i); }", "this loop calls `f` with a value that changes in the loop, so the equation `f_eq` can't be proved."),
+        ("for i in n { x = f(n); }", "decreases proof failed for `f`: omega: counterexample to "),
+    ] {
+        let text = run(&format!("import std::core;\nfn f(n: Nat) → Nat decreases n {{ var x = n; {body} x }}"));
+        assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
+    }
+    let text = run("import std::core;\nnamespace f { fn loop() → Nat { 0 } }\nfn f(n: Nat) → Nat { for i in n { } n }");
+    assert!(text.contains("main.hthr:3:") && text.contains("the loop here is declared as `f::loop`, but this module already declares that name"), "{text}");
+    dir.write("bare.hthr", "fn f(n: Nat) → Nat { var x = 0; for i in n { x = i; } x }");
+    let text = dir.check(&["bare.hthr", "--cache", "cache"]);
+    assert!(!text.0 && text.1.contains("Add `import std::"), "{}", text.1);
+}
+
+#[test]
+fn ownership_words_are_refused() {
+    let dir = Dir::new("ownership");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let twice = |word: &str| run(&format!(
+        "import std::core;\nimport std::data::list::core;\n{word}fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {{ MkPair(xs, xs) }}"));
+    for word in ["owned", "runtime"] {
+        let (ok, text) = twice(&format!("{word} "));
+        assert!(!ok && text.starts_with(&format!("main.hthr:3:1: error: `{word} fn` is not supported: ownership is not checked yet. Write `fn`")), "{text}");
+        // Also with a measure, and in a namespace.
+        let (ok, text) = run(&format!("namespace A {{\n{word} fn f(n: Nat) → Nat decreases n {{ match n {{ Zero => 0, Succ(k) => f(k) }} }}\n}}"));
+        assert!(!ok && text.starts_with(&format!("main.hthr:2:1: error: `{word} fn` is not supported")), "{text}");
+    }
+    let (ok, text) = twice("");
+    assert!(ok, "{text}");
+}

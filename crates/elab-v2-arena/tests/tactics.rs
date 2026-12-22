@@ -411,12 +411,18 @@ fn omega_drops_obsolete_sort_dependency() {
 }
 
 #[test]
-fn omega_rejects_referenced_sort_dependency() {
-    let src = "axiom size: Sort -> Nat;
-        theorem bad(N: Sort, h: size(N) == 0): 0 == 0 = by omega;";
-    let e = Module::default().extend(&parse_file(src)).unwrap_err();
-    assert_eq!(&src[e.span], "by omega");
-    assert!(e.message.contains("unsupported goal or hypothesis"), "{e:?}");
+fn omega_reads_other_terms_as_unknown_numbers() {
+    let size = "axiom size: Sort -> Nat; axiom count: Nat -> Nat;";
+    elaborate(&format!("{size}
+        theorem unused(N: Sort, h: size(N) == 0): 0 == 0 = by omega;
+        theorem used(N: Sort, h: size(N) < 3): size(N) <= 5 = by omega;
+        theorem reduced(n: Nat, h: count(n) < 3): count(0 + n) + 1 < 5 = by omega;
+    ")).unwrap();
+    // Different terms are different numbers.
+    let src = format!("{size} theorem bad(m, n: Nat, h: count(m) < 3): count(n) < 3 = by omega;");
+    let e = Module::default().extend(&parse_file(&src)).unwrap_err();
+    assert_eq!(&src.as_str()[e.span], "by omega");
+    assert!(e.message.contains("counterexample to") && e.message.contains("count(n) = 3"), "{e:?}");
 }
 
 #[test]

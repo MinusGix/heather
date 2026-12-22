@@ -179,13 +179,12 @@ impl Module {
         if !by && original.message != hooks::SYNC { return Err(original) }
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
-        let new_acc = loops && state.decreases.is_none();
         let new_order = order && state.order.is_none();
         state.use_order = order;
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
             self.sync_tactics_env(&mut state)?;
-            Self::stage(&mut state, new_omega, new_acc, new_order)?;
+            Self::stage(&mut state, new_omega, false, new_order)?;
             Ok(())
         })();
         self.tactics = Some(state);
@@ -197,18 +196,18 @@ impl Module {
         let state = self.tactics.as_mut().unwrap();
         state.use_order = false;
         state.dispatching = false;
-        if result.is_err() && (new_omega || new_order || new_acc) {
+        if result.is_err() && (new_omega || new_order) {
             state.env = k::Env::default();
             state.pending.clear();
             if new_omega { state.omega = None }
             if new_order { state.order = None }
-            if new_acc { state.decreases = None }
         }
         result
     }
 
     #[cold]
-    pub(super) fn publish(&mut self, params: u16, decl: &Checked, fuel: u64,
+    /// Add a declaration after the helpers and loops it uses, or nothing.
+    pub(super) fn publish(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64,
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
         // batch in a disposable arena before touching the checked prefix.
@@ -218,7 +217,7 @@ impl Module {
             id = replay(&mut db, &self.entry(id)?)?;
         }
         let mut inputs = vec![];
-        for d in &self.tactics.as_ref().unwrap().pending {
+        for d in self.tactics.iter().flat_map(|s| &s.pending) {
             replay(&mut db, d)?;
             inputs.push(if let k::Decl::IndBlock(b) = d {
                 Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
@@ -226,14 +225,17 @@ impl Module {
                 Checked::Term(CheckedTerm { decl: term(self.db.get_mut(),d)?, univ_params: 0 })
             });
         }
+        let helpers = inputs.len();
+        inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?)?; }
         replay(&mut db, &self.reference_input(decl,params)?)?;
         for input in &inputs {
-            let d = match input {
+            let (d, params) = match input {
                 Checked::Block(b) => { self.db.get_mut().add_ind(b,GAS)?; continue }
-                Checked::Term(t) => t.decl,
+                Checked::Term(t) => (t.decl, t.univ_params),
                 _ => unreachable!(),
             };
-            let id = self.db.get_mut().add(0, d, GAS)?;
+            let id = self.db.get_mut().add(params, d, GAS.max(fuel))?;
             if let Decl::Def(_, body) = d {
                 self.definitions.resize(id as usize, None);
                 self.definitions.push(Some(body));
@@ -247,7 +249,7 @@ impl Module {
             Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
             Checked::Coind(b) => self.db.get_mut().add_coind(b,GAS)?,
         };
-        self.tactics.as_mut().unwrap().pending.clear();
+        if let Some(s) = &mut self.tactics { s.pending.clear() }
         inputs.into_iter().for_each(accept);
         Ok(range)
     }
@@ -374,8 +376,109 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     (by, requested.0, requested.1)
 }
 
-// Only translate a computational predecessor. In particular, a declaration
-// called pred supplies no evidence that it computes truncated subtraction.
+/// The terms that linear arithmetic can't read, as unknown numbers. Two of
+/// them are the same number if they are convertible.
+pub(super) struct Atoms<'a> {
+    env: &'a k::Env,
+    laws: &'a heather_k1_omega::NatArithLemmas,
+    universes: u16,
+    ctx: &'a [k::Expr],
+    fuel: k::Fuel,
+    /// Each reduced term, and how it was first written.
+    found: Vec<(k::Expr, k::Expr)>,
+}
+
+/// Unknown `i` is `Const(FIRST - i)` until their number is known.
+const FIRST: u32 = u32::MAX;
+
+impl<'a> Atoms<'a> {
+    pub fn new(env: &'a k::Env, laws: &'a heather_k1_omega::NatArithLemmas, universes: u16, ctx: &'a [k::Expr]) -> Self {
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), found: vec![] }
+    }
+
+    pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
+        use k::Node::*;
+        Ok(match &**t {
+            Pi(p, never) => Pi(self.relation(p)?, never.clone()).expr(),
+            Id(ty, a, b) => Id(ty.clone(), self.number(a)?, self.number(b)?).expr(),
+            Empty(_) => t.clone(),
+            App(f, b) if let App(f, a) = &**f && matches!(**f, Const(i, _) if i == self.laws.lt || i == self.laws.le) =>
+                f.apps([self.number(a)?, self.number(b)?]),
+            _ => return Err(k::Error::Mismatch),
+        })
+    }
+
+    fn number(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
+        self.fuel.enter()?;
+        let known = match self.linear(t)? {
+            Some(x) => x,
+            None => {
+                let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
+                let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
+                match if reduced == *t { None } else { self.linear(&reduced)? } {
+                    Some(x) => x,
+                    None => {
+                        let i = self.found.iter().position(|(r, _)| *r == reduced).or_else(|| self.convertible(&reduced)).unwrap_or_else(|| {
+                            self.found.push((reduced, t.clone()));
+                            self.found.len() - 1
+                        });
+                        k::Node::Const(FIRST - i as u32, vec![]).expr()
+                    }
+                }
+            }
+        };
+        self.fuel.leave();
+        Ok(known)
+    }
+
+    /// A known term with equal arguments. Give up on a hard comparison.
+    fn convertible(&self, t: &k::Expr) -> Option<usize> {
+        let head = t.spine().0.clone();
+        let close = |t: &k::Expr| self.ctx.iter().rev().fold(t.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
+        self.found.iter().position(|(r, _)| *r.spine().0 == head
+            && self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true))
+    }
+
+    fn linear(&mut self, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+        use k::Node::*;
+        let constant = |x: &k::Expr| {
+            let mut x = x;
+            while let Succ(y) = &**x { x = y }
+            matches!(**x, Zero | NatLit(_))
+        };
+        Ok(Some(match &**t {
+            Zero | NatLit(_) => t.clone(),
+            Succ(x) => Succ(self.number(x)?).expr(),
+            App(f, b) if let App(f, a) = &**f && matches!(**f, Const(i, _) if i == self.laws.add
+                || i == self.laws.mul && (constant(a) || constant(b))) => f.apps([self.number(a)?, self.number(b)?]),
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && heather_k1_omega::nat_sub(a.clone(), b.clone()) == *t =>
+                heather_k1_omega::nat_sub(self.number(a)?, self.number(b)?),
+            // An addition that reduction unfolded, and that is stuck on `n`.
+            ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
+                if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) =>
+                Const(self.laws.add, vec![]).expr().apps([self.number(n)?, self.number(base)?]),
+            _ => return Ok(None),
+        }))
+    }
+
+    /// The unknowns, the telescope of them and the hypotheses, and the goal.
+    pub fn telescope(self, hyps: Vec<k::Expr>, goal: k::Expr) -> k::Result<(Vec<k::Expr>, Vec<k::Expr>, k::Expr)> {
+        fn bind(t: &k::Expr, n: usize, depth: usize) -> k::Result<k::Expr> {
+            if let k::Node::Const(id, _) = **t && let i = (FIRST - id) as usize && i < n {
+                return Ok(k::Node::Var((depth + n - 1 - i) as u32).expr());
+            }
+            Ok(t.map(&mut (), |_, x, d| bind(x, n, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+        }
+        let n = self.found.len();
+        let mut telescope = vec![k::Node::Nat.expr(); n];
+        for (i, h) in hyps.iter().enumerate() { telescope.push(bind(h, n, i)?); }
+        let goal = bind(&goal, n, hyps.len())?;
+        Ok((self.found.into_iter().map(|(_, t)| t).collect(), telescope, goal))
+    }
+}
+
+// Translate the predecessor and truncated subtraction by what they compute.
+// A declaration's name supplies no evidence of that.
 pub(super) fn predecessors(t: &k::Expr, env: &k::Env, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
     use k::Node::*;
     let is_pred = |f: &k::Expr| {
@@ -386,10 +489,25 @@ pub(super) fn predecessors(t: &k::Expr, env: &k::Env, fuel: &mut k::Fuel) -> k::
         let sub = heather_k1_omega::nat_sub(Var(0).expr(), NatLit(1).expr());
         env.def_eq(0, f, &Lam(Nat.expr(), sub).expr(), 10_000).unwrap_or(false)
     };
+    let is_sub = |f: &k::Expr| {
+        let Const(id, ls) = &**f else { return false };
+        let Ok(entry) = env.decl(*id) else { return false };
+        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
+            if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b)
+                if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..)))))) { return false }
+        let sub = heather_k1_omega::nat_sub(Var(1).expr(), Var(0).expr());
+        env.def_eq(0, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), 10_000).unwrap_or(false)
+    };
     fuel.tick()?;
     fuel.enter()?;
     let t = match &**t {
+        App(f, y) if let App(f, x) = &**f && is_sub(f) =>
+            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, predecessors(y, env, fuel)?),
         App(f, x) if is_pred(f) =>
+            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
+        // `x - 1`, as the elaborator writes it.
+        ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
+            && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
             heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
         App(..) | Id(..) | Succ(_) | Pi(..) =>
             t.map(fuel, |f, x, _| predecessors(x, env, f), |_, l| Ok(l.clone()))?.expr(),

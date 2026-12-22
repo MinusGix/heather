@@ -327,6 +327,12 @@ impl Elab<'_, '_> {
                 {
                     let lift = (self.ctx.len() - depth) as u32;
                     (self.a.shift(v, lift)?, self.a.shift(ty, lift)?)
+                } else if let Some((i, ty)) = local && self.is_callback(sym, self.ctx.len() - 1 - i) {
+                    ensure(call, "recursive reference must be directly called")
+                        .map_err(|_| tactics::err(format!("recursive reference to `{name}` must be directly called")).at(head_span))?;
+                    ensure(levels.is_none(), "recursive calls inherit universes")?;
+                    let pair = (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?);
+                    return self.measured_call(pair, args, types, explicit, Span { start: self.ast[h].span.start, end: args.last().map_or(end, |a| a.span.end + 1) }, d);
                 } else if let Some((i, ty)) = local {
                     (self.a.put(Var(i as u32))?, self.a.shift(ty, i as u32 + 1)?)
                 } else if p.len() == 1

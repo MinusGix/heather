@@ -19,12 +19,11 @@ theorem run_iterate(n, x: Nat): countdown(n, x) == iterate(n, step_two, x) {
         },
     }
 }
-fn run_loop(mut n: Nat, mut x: Nat) -> Nat {
-    while n > 0 decreasing n {
-        x = x + 2;
-        n = n - 1;
+fn run_loop(n, x: Nat) -> Nat decreases n {
+    match n {
+        Zero => x,
+        Succ(k) => run_loop(k, x + 2),
     }
-    x
 }
 theorem run_zero(x: Nat): run_loop(0, x) == countdown(0, x) = Refl();
 theorem run_three(x: Nat): run_loop(3, x) == countdown(3, x) = Refl();
