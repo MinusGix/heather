@@ -4,3 +4,39 @@ import std::num;
 theorem turn_below(j, k, n: Nat, h: j < k, g: k < Succ(n)): j < n { by omega }
 
 theorem within(i, x, y: Nat, h: i <= x, g: x < y): i < y { by omega }
+
+// `i` turns are done and `k` are left, of `n`.
+theorem turns_done(i, k, n: Nat, h: i + k == n): i <= n { by omega }
+
+theorem end_here'(i: Nat): i + 0 == i { by omega }
+
+theorem some_left(i, k, n: Nat, h: i + Succ(k) == n): i < n { by omega }
+
+theorem turns_left(i, k, n: Nat, h: i + k == n, g: i == n → Empty): i < n {
+    match k generalizing (h) {
+        Zero => false_elim(g(trans(i, i + 0, n, sym(i + 0, i, end_here'(i)), h))),
+        Succ(k) => some_left(i, k, n, h)
+    }
+}
+
+theorem none_left(i, n: Nat, h: i + 0 == n, g: i < n): Empty { by omega }
+
+theorem turn_down(i, k, n: Nat, h: i + k == n, g: i < n): sub(k, 1) < k {
+    match k generalizing (h) {
+        Zero => false_elim(none_left(i, n, h, g)),
+        Succ(k) => le_refl(Succ(k))
+    }
+}
+
+theorem moved_over(i, k, n: Nat, h: i + Succ(k) == n): Succ(i) + k == n { by omega }
+
+theorem turn_kept(i, k, n: Nat, h: i + k == n, g: i < n): Succ(i) + sub(k, 1) == n {
+    match k generalizing (h) {
+        Zero => false_elim(none_left(i, n, h, g)),
+        Succ(k) => moved_over(i, k, n, h)
+    }
+}
+
+theorem below_same(j, i: Nat, h: j < Succ(i)): j <= i { by omega }
+
+theorem last_or_before(j, i: Nat, h: j < Succ(i), g: j == i → Empty): j < i { lt_of_not_le(j, i, |le| g(le_antisym(j, i, below_same(j, i, h), le))) }

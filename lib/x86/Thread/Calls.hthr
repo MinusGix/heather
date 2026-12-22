@@ -43,7 +43,7 @@ record Called(own: Rights, v: View) {
 }
 
 // `w` is `v` after the function returned.
-record Returns(v, w: View) {
+record HasReturned(v, w: View) {
     rip: w.rip == View::returnTo(v),
     rsp: w.gpr.rsp == v.gpr.rsp + bv(8, 64),
     saved: View::saved(w) == View::saved(v),
@@ -61,4 +61,21 @@ namespace Bits {
 
 namespace Bytewise {
     theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { chain(flip(Bits::only_lane(word(m, 8, 1, la))), chain(word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)), map_eq(m, _, _, Linear::plus_zero(la)))) }
+}
+
+namespace Rights {
+    // The needs of a one-byte load.
+    theorem read_one(own: Rights, la: Linear, h: Readable(own, la), j: Nat, below: Lt(j, 1)): Readable(own, la + bv(j, 64)) {
+        match j generalizing (below) {
+            Zero => eq_subst_r(|a: Linear| Readable(own, a), flip(Linear::plus_zero(la)), h),
+            Succ(j) => false_elim(no_index(j, below_pred(j, 0, below)))
+        }
+    }
+
+    theorem write_one(own: Rights, la: Linear, h: own.writes(la) == true, j: Nat, below: Lt(j, 1)): own.writes(la + bv(j, 64)) == true {
+        match j generalizing (below) {
+            Zero => eq_subst_r(|a: Linear| own.writes(a) == true, flip(Linear::plus_zero(la)), h),
+            Succ(j) => false_elim(no_index(j, below_pred(j, 0, below)))
+        }
+    }
 }

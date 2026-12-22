@@ -58,7 +58,7 @@ namespace Path {
             true => |h| Eventually::now(w', h(|_| Undefined::zeros)),
             false => |h| more(to, rest, w', Refl(), set, h)
         };
-        either(List::contains(stops, to), h)
+        either(List::contains(stops, to), |us| Settled::plain(|w| if List::contains(stops, to) { Q(w) } else { More(us, to, rest, w) }, w', h(us)))
     }
 
     theorem jump(own: Rights, sound: Rights::Sound(own), base: Linear, code: Code, whole: Code::Set(own, base, 0, code), stops: List<Nat>, Q: Views, More: (Nat → Undefined) → Nat → Code → View → Sort, more: Rest(own, base, Q, More), to: Nat, w: View, h: (us: Nat → Undefined) → Jump(own, code, stops, base, Q, More(us), to, w)): Pair<Lt(Bits::toNat(base + bv(to, 64)), pow(2, 47)), Eventually(own, Q, View::at(w, base + bv(to, 64)))> {
