@@ -456,7 +456,20 @@ check!(sub_contradiction, t, 2, [t.lt(v(1), nat_sub(v(1), v(0)))], bot());
 reject!(sub_no_order, t, 2, [], eq(t.add(v(0), nat_sub(v(1), v(0))), v(1)),
     Unproved(Some(_)));
 reject!(sub_consistent, t, 2, [t.lt(z(), nat_sub(v(1), v(0)))], bot(), Unproved(Some(_)));
-reject!(sub_multiple, t, 2, [], eq(nat_sub(v(0), v(1)), nat_sub(v(1), v(0))), Unsupported);
+reject!(sub_multiple, t, 2, [], eq(nat_sub(v(0), v(1)), nat_sub(v(1), v(0))), Unproved(Some(_)));
+
+// The measure of a loop that counts up: n - (i + 1) < n - i when i < n.
+check!(sub_counts_up, t, 2, [t.lt(v(1), v(0))],
+    t.lt(nat_sub(v(0), s(v(1))), nat_sub(v(0), v(1))));
+check!(sub_nested, t, 3, [],
+    eq(nat_sub(nat_sub(v(0), v(1)), v(2)), nat_sub(v(0), t.add(v(1), v(2)))));
+reject!(sub_too_many, t, 6, [], eq((1..6).fold(z(), |x, i| t.add(x, nat_sub(v(0), v(i)))), z()), Unsupported);
+
+check!(not_le, t, 2, [pi(t.le(v(1), v(0)), bot())], t.lt(v(0), v(1)));
+check!(not_lt, t, 2, [pi(t.lt(v(1), v(0)), bot())], t.le(v(0), v(1)));
+check!(not_le_goal, t, 2, [t.lt(v(0), v(1))], pi(t.le(v(1), v(0)), bot()));
+check!(not_lt_goal, t, 2, [t.le(v(0), v(1))], pi(t.lt(v(1), v(0)), bot()));
+reject!(not_le_weak, t, 2, [pi(t.lt(v(1), v(0)), bot())], t.lt(v(0), v(1)), Unproved(Some(_)));
 
 #[test]
 fn sub_budget_and_model() {
