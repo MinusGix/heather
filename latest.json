@@ -1,10 +1,10 @@
 {
   "commit": "9f220fc82b3e4f53fa0e9c8d2799bd612ddd54e7",
-  "phase": "suite",
+  "phase": "bisect",
   "master": true,
-  "state": "running",
-  "suite": null,
-  "failed": null,
+  "state": "red",
+  "suite": "== suite: 921 passed, 22 failed, 19 ignored ==",
+  "failed": 22,
   "failed_targets": [],
   "reason": null,
   "last_green": {
@@ -13,5 +13,5 @@
     "suite": "== suite: 5108 passed, 0 failed, 6 ignored =="
   },
   "last_failure": null,
-  "date": "2026-12-22T08:40:26Z"
+  "date": "2026-12-22T09:06:57Z"
 }
