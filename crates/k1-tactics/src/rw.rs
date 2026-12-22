@@ -117,7 +117,7 @@ impl Search<'_> {
         let proof = fuel
             .shift(&self.step.proof, depth, 0)?
             .apps(slots.into_iter().rev().flatten());
-        let law = match local.infer(&proof) {
+        let law = match local.stated(&proof, fuel) {
             Ok(t) => local.whnf(&t)?,
             Err(Error::Mismatch | Error::Expected(_)) => return Ok(None),
             Err(err) => return Err(err),
@@ -216,6 +216,20 @@ impl Search<'_> {
 }
 
 impl Simp<'_> {
+    /// What a rule proves. In `(λ h: T. h)(p)` that is `T`, as the caller
+    /// states and has checked, which `p` may only prove by computing.
+    fn stated(&self, proof: &Expr, fuel: &mut Fuel) -> Result<Expr> {
+        let (head, args) = proof.spine();
+        let (Lam(ty, h), Some((_, args))) = (&**head, args.split_first()) else { return self.infer(proof) };
+        if !matches!(**h, Var(0)) { return self.infer(proof) }
+        let mut ty = ty.clone();
+        for arg in args {
+            let Pi(_, rest) = &*self.whnf(&ty)? else { return Err(Error::Expected("Pi")) };
+            ty = fuel.sub(rest, arg)?;
+        }
+        Ok(ty)
+    }
+
     /// Rewrite one occurrence per step, then close the residual Id by
     /// conversion. Under binders the instantiated proof must be independent
     /// of the crossed binders unless the edit itself computes.
@@ -256,7 +270,7 @@ impl Simp<'_> {
         let mut ctx = self.ctx.to_vec();
         for (step, s) in steps.iter().enumerate() {
             fuel.tick()?;
-            let mut law = self.whnf(&self.infer(&s.proof)?)?;
+            let mut law = self.whnf(&self.stated(&s.proof, &mut fuel)?)?;
             while let Pi(a, b) = &*law {
                 ctx.push(a.clone());
                 law = Simp::in_context(self.env, self.universes, &ctx).whnf(b)?;
