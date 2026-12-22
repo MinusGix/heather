@@ -1,0 +1,58 @@
+// Functions that have native code, and what that means.
+// docs/native/compiler-design.md, section 7, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::move;
+import self::program;
+import self::read;
+
+// ## How a function is called
+fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(append(us, ps)) {
+    match us {
+        Nil => |_, w| w,
+        Cons(_, _) with (ih) => |v, w| MkPair(v.fst, ih(v.snd, w))
+    }
+}
+
+// How a function of this type becomes a routine: how each argument goes in, and
+// in which way and with what values each result comes back.
+inductive Passing: (A: Sort) → List<Ty> → Ways() → Sort(1) {
+    // The argument is passed as these values.
+    takes(T: Sort, us: List<Ty>, put: T → Vals(us), B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), append(us, ps), ways),
+    // The argument is there for the proofs only, so nothing is passed.
+    knows(T: Sort, B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), ps, ways),
+    gives(R: Sort, ways: Ways(), out: R → Left(ways)): Passing(R, Nil, ways)
+}
+
+// `K` holds of the values that go in and come out, for all arguments. So with
+// `Returns` for `K` this says that the routine computes `f`.
+fn Right({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → A → (Vals(ps) → Left(ways) → Sort) → Sort {
+    match how {
+        takes(T, us, put, B, ps, ways, _) with (rest) => |f, K| (x: T) → small_all(us)(put(x)) → rest(x)(f(x), |v, r| K(joined(us, ps)(put(x), v), r)),
+        knows(T, B, ps, ways, _) with (rest) => |f, K| (x: T) → rest(x)(f(x), K),
+        gives(R, ways, out) => |f, K| K((), out(f))
+    }
+}
+
+// Native code for `f`. It is right in every program that has it, and in which
+// the routines that it calls are right.
+struct NativeCode(A: Sort, f: A) {
+    routine: Routine,
+    how: Passing(A, routine.params, routine.ways),
+    code: Code(routine.ways, Table::of_list(routine.params)),
+    needs: Program() → Sort,
+    right: (p: Program()) → p(routine) == Some(code) → needs(p) → Right(how)(f, |v, r| Returns(p)(routine, v, r))
+}
+
+fn Native({ A: Sort }, f: A) → Sort(1) { NativeCode(A, f) }
+
+theorem native_right(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) == Some(c), v: Vals(f.params), x: Left(f.ways), s: small_all(f.params)(v), h: Reads(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x)): Returns(p)(f, v, x) { returns_right(p, f, c, found, v, x, h(small_start(f.params, v, s))) }
+
+// The same for a function that calls itself with a smaller measure.
+theorem native_recursion<V>(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) == Some(c), m: V → Nat, put: V → Vals(f.params), want: V → Left(f.ways), step: (v: V) → ((w: V) → m(w) < m(v) → small_all(f.params)(put(w)) → Returns(p)(f, put(w), want(w))) → Reads(p, f.ways, Table::of_list(f.params), c, start(f.params, put(v)), want(v)), v: V, s: small_all(f.params)(put(v))): Returns(p)(f, put(v), want(v)) { by_measure(m, |v| small_all(f.params)(put(v)) → Returns(p)(f, put(v), want(v)), |v, smaller, s| native_right(p, f, c, found, put(v), want(v), s, step(v, smaller)), Succ(m(v)))(v, below_next(m(v)), s) }

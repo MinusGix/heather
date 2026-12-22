@@ -57,6 +57,7 @@ inductive Op {
     // Constants.
     word(w: Width, v: BitVec(bits(w))),
     flag(b: Bool),
+    data(w: Width, xs: List<BitVec(bits(w))>),
     // Words.
     arith(k: Arith, w: Width),
     unary(k: Unary, w: Width),
@@ -84,6 +85,7 @@ fn takes(o: Op) → List<Ty> {
     match o {
         word(_, _) => [],
         flag(_) => [],
+        data(_, _) => [],
         arith(_, w) => two(w),
         unary(_, w) => [Ty::word(w)],
         compare(_, w) => two(w),
@@ -106,6 +108,7 @@ fn gives(o: Op) → Ty {
     match o {
         word(w, _) => Ty::word(w),
         flag(_) => Ty::bit,
+        data(w, _) => Ty::buffer(w),
         arith(_, w) => Ty::word(w),
         unary(_, w) => Ty::word(w),
         compare(_, _) => Ty::bit,
@@ -196,6 +199,7 @@ fn compute(o: Op) → Vals(takes(o)) → Val(gives(o)) {
     match o {
         word(_, v) => |_| v,
         flag(b) => |_| b,
+        data(_, xs) => |_| xs,
         arith(k, _) => |v| arith_of(k, v.fst, v.snd.fst),
         unary(k, _) => |v| unary_of(k, v.fst),
         compare(k, _) => |v| compare_of(k, v.fst, v.snd.fst),
@@ -240,6 +244,7 @@ fn Fine(o: Op) → Vals(takes(o)) → Sort {
         load(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
         store(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
         size(_) => |v| len(v.fst) < pow(2, 64),
+        data(_, xs) => |_| len(xs) < pow(2, 64),
         _ => |_| Unit
     }
 }
