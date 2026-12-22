@@ -71,7 +71,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")) {
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
@@ -80,6 +80,8 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if row.table == "native" {
                 row.head.as_str()
+            } else if let Some((_, name)) = row.fact() {
+                name
             } else { return Err(invalid("invalid registration")) };
             if slots.get(row.decl_id as usize).is_none_or(|s| s.name != target) {
                 return Err(invalid("invalid registered target"))
@@ -177,6 +179,7 @@ impl<'a> Index<'a> {
             selected.extend(self.helpers.iter().copied());
         }
         let mut full = tactics || live || measured;
+        let mut facts = false;
         let mut unfold = BTreeSet::new();
         let mut bodies = HashMap::default();
         loop {
@@ -200,12 +203,22 @@ impl<'a> Index<'a> {
                 selected.extend(delta.entries.iter().map(|r| r.decl_id as usize));
                 if selected.len() != before { continue }
             }
+            // `omega` takes what is registered about the terms in this module.
+            if facts {
+                let known: BTreeSet<_> = selected.iter().map(|&i| self.slots[i].name.as_str()).collect();
+                delta.entries.extend(view.table("omega").iter()
+                    .filter(|row| row.fact().is_some_and(|(mut names, _)| names.all(|n| known.contains(n)))).cloned());
+                let before = selected.len();
+                selected.extend(delta.entries.iter().map(|r| r.decl_id as usize));
+                if selected.len() != before { continue }
+            }
             let back: Vec<_> = selected.iter().copied().collect();
             let dense: HashMap<_, _> = back.iter().enumerate().map(|(i, &j)| (j, i as u32)).collect();
             let slots: Vec<_> = back.iter().map(|&i| self.slots[i].clone()).collect();
             for entry in &mut delta.entries { entry.decl_id = dense[&(entry.decl_id as usize)]; }
             let mut m = Module::with_interning(true);
             m.track_imports();
+            if !facts && !view.table("omega").is_empty() { m.offer_facts(); }
             let attempt = (|| {
                 let mut part = None;
                 for &i in &back {
@@ -280,6 +293,8 @@ impl<'a> Index<'a> {
                 m.take_registry();
                 compile_local(unit, unit.ast(), &mut m)
             })();
+            let more = m.wants_facts();
+            facts |= more;
             let (requests, queries) = m.import_requests();
             let before = (selected.len(), unfold.len());
             for name in m.missing_imports() {
@@ -294,7 +309,7 @@ impl<'a> Index<'a> {
                     }
                 }
             }
-            if before != (selected.len(), unfold.len()) { continue }
+            if more || before != (selected.len(), unfold.len()) { continue }
             // Kernel conversion can request delta reduction independently of
             // elaborator WHNF (e.g. Refl). Retry with just the selected
             // definitions and their transparent dependency closure.

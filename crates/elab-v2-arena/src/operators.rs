@@ -57,10 +57,18 @@ impl Elab<'_, '_> {
         match self.ast[i].kind {
             X::Nat(_) => true,
             X::Group(x) | X::Unary(s::Unary::Neg, x) => self.only_numbers(x),
-            X::Binary(op, a, b) => arithmetic(op).is_some_and(|(s, _)| !s.starts_with('<')) && self.only_numbers(a) && self.only_numbers(b),
-            _ => self.bit_operator(i).is_some_and(|(s, a, b)| self.only_numbers(a) && (s.len() == 2 || self.only_numbers(b))),
+            _ => self.number_operator(i).is_some_and(|(count, a, b)| self.only_numbers(a) && (count || self.only_numbers(b))),
         }
     }
+
+    /// The operands of an operator that gives a number. If the flag is set, the
+    /// second one is a count with a type of its own.
+    pub(super) fn number_operator(&self, i: Index) -> Option<(bool, Index, Index)> {
+        if let X::Binary(op, a, b) = self.ast[i].kind { return arithmetic(op).filter(|(s, _)| !s.starts_with('<')).map(|_| (false, a, b)) }
+        self.bit_operator(i).map(|(s, a, b)| (s.len() == 2, a, b))
+    }
+
+    pub(super) fn has_numbers(&mut self, t: E) -> Result<bool> { Ok(self.operator_instance("Literal", &[t])?.is_some()) }
 
     /// Whether this is a proposition that could be asked for as a `Bool`.
     fn compares(&self, i: Index) -> bool {
@@ -123,14 +131,14 @@ impl Elab<'_, '_> {
     }
 
     /// `method` of `class` at this type, with the operands.
-    fn operator_at(&mut self, class: &str, method: &str, carrier: E, operands: &[E], d: usize) -> Result<Option<E>> {
+    pub(super) fn operator_at(&mut self, class: &str, method: &str, carrier: E, operands: &[E], d: usize) -> Result<Option<E>> {
         let Some(found) = self.operator_instance(class, &[carrier])? else { return Ok(None) };
         let f = self.revealed(found, method, d)?;
         let x = self.a.apply(f, operands)?;
         self.a.beta(x).map(Some)
     }
 
-    fn is_nat(&mut self, t: E, d: usize) -> Result<bool> {
+    pub(super) fn is_nat(&mut self, t: E, d: usize) -> Result<bool> {
         if t == E::NAT { return Ok(true) }
         let t = self.a.whnf(self.module, t, d)?;
         // Nothing has said what it is, so it is a number.
@@ -160,7 +168,14 @@ impl Elab<'_, '_> {
         };
         let t = self.a.zonk(t)?;
         let t = if self.is_nat(t, d)? { E::NAT } else { t };
-        let y = self.check(second, t, d)?;
+        // The other operand can tell the type of a number.
+        let y = if t == E::NAT && self.guess_of(first).is_some() && !self.only_numbers(second) && self.guess_of(second).is_none()
+            && let Ok((y, other)) = self.tried(|el| el.infer(second, d))?
+        {
+            self.reconsider(first, other, d)?;
+            self.a.attempt(self.module, other, t, true)?;
+            y
+        } else { self.check(second, t, d)? };
         Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
     }
 
@@ -372,6 +387,9 @@ impl Elab<'_, '_> {
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
         let bound = self.a.zonk(bound)?;
-        self.by_call("omega", &[], bound, d).map_err(|e| e.at(self.ast[i].span))
+        self.by_call("omega", &[], bound, d).map_err(|mut e| {
+            if e.message.starts_with("omega: ") { e.message = format!("nothing here shows that this position is in range: {}", &e.message[7..]) }
+            e.at(self.ast[i].span)
+        })
     }
 }

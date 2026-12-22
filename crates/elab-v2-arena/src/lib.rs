@@ -25,6 +25,7 @@ mod instance;
 pub mod registry;
 pub mod sha;
 mod linked;
+mod guess;
 mod operators;
 mod registrations;
 mod hydration;
@@ -220,6 +221,7 @@ pub struct Module {
     producers: hooks::Producers,
     derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
+    guesses: std::cell::RefCell<guess::Guesses>,
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
@@ -276,6 +278,7 @@ impl Module {
             registrations: Default::default(),
             producers: Default::default(),
             tactics: None,
+            guesses: Default::default(),
             intern,
             auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in
@@ -441,6 +444,7 @@ impl Module {
                 self.scope.push_str("::");
             }
             self.expand_bounds(&mut expanded, root);
+            self.guesses.get_mut().clear();
             let ast = &expanded;
             let result = self.item(ast, root, &mut emit, scratch)
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
@@ -471,7 +475,7 @@ impl Module {
         })
     }
 
-    fn item(
+    fn item_once(
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
@@ -573,6 +577,7 @@ impl Module {
             ends: vec![],
             moved: vec![],
             vars: vec![],
+            guessed: vec![],
         };
         let instance = ast[root].kind.instance;
         let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
@@ -788,6 +793,8 @@ struct Elab<'a, 'b> {
     moved: Vec<(usize, usize)>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
+    // What decides the types of names bound to numbers.
+    guessed: Vec<guess::Guess>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a> Elab<'a, '_> {
@@ -895,7 +902,7 @@ impl<'a> Elab<'a, '_> {
         let mark = self.a.mark();
         let (pending, inferred) = (self.pending.clone(), self.inferred.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
@@ -912,6 +919,7 @@ impl<'a> Elab<'a, '_> {
             self.ends.truncate(sizes[9]);
             self.moved.truncate(sizes[10]);
             self.vars.truncate(sizes[11]);
+            self.guessed.truncate(sizes[12]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -984,6 +992,7 @@ impl<'a> Elab<'a, '_> {
     }
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
+        if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),

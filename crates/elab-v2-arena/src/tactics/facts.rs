@@ -1,0 +1,583 @@
+//! What `omega` knows about terms that aren't arithmetic, such as the number a
+//! word holds. `register omega name;` adds a theorem. It says something linear
+//! about a term, and is used wherever that term is:
+//!
+//! ```text
+//! theorem BitVec::below(n: Nat, x: BitVec(n)): toNat(x) < pow(2, n)
+//! ```
+//!
+//! A theorem can also restate an assumption, or replace a goal:
+//!
+//! ```text
+//! theorem BitVec::differ(n: Nat, x, y: BitVec(n), h: x != y): toNat(x) != toNat(y)
+//! theorem BitVec::same(n: Nat, x, y: BitVec(n), h: toNat(x) == toNat(y)): x == y
+//! ```
+//!
+//! Every other term becomes an unknown number. The terms are replaced before
+//! the search, so its proof is about numbers alone.
+use super::*;
+use heather_k1_omega::{NatArithLemmas, nat_sub};
+
+/// A larger literal is an unknown number too. The search multiplies literals
+/// out, and only the order of large ones matters.
+const LARGE: u64 = 100_000;
+/// How many cases to look at before giving up.
+const CASES: usize = 64;
+/// Steps for reducing a term to arithmetic. Most terms that take more aren't.
+const SHORT: u64 = 50_000;
+const ROUNDS: usize = 256;
+/// Unknown `i` is `Const(FIRST - i)` while the problem is read.
+const FIRST: u32 = u32::MAX;
+/// Stands for the proof of a case while the case is read.
+const CASE: u32 = FIRST - (1 << 21);
+
+/// What makes a theorem apply.
+#[derive(Clone, Copy, PartialEq)]
+enum Use { Term, Assumption, Goal }
+
+struct Rule {
+    id: u32,
+    kind: Use,
+    params: usize,
+    levels: usize,
+    /// Both under all parameters, except that an assumption is under those before it.
+    trigger: E,
+    claim: E,
+}
+
+/// The ids of what a claim is made of.
+#[derive(Clone, Copy)]
+struct Signature {
+    add: u32, mul: u32, le: u32, lt: u32,
+    or: Option<u32>, and: Option<u32>,
+    /// The library's product, which is another function than `*`.
+    product: Option<u32>,
+}
+
+fn never(t: &E) -> bool { matches!(&**t, Empty(l) if *l == L::zero()) }
+
+impl Signature {
+    fn of(module: &super::super::Module) -> Option<Self> {
+        let [add, mul, le, lt] = module.operations()?;
+        let [or, and] = ["Or", "And"].map(|name| module.library("std::core::logic", name));
+        Some(Self { add, mul, le, lt, or, and, product: module.library("std::num::nat", "mul") })
+    }
+
+    fn pair<'a>(&self, t: &'a E, id: Option<u32>) -> Option<(&'a E, &'a E)> {
+        let App(f, q) = &**t else { return None };
+        let App(f, p) = &**f else { return None };
+        (id.is_some() && matches!(**f, Const(i, _) if Some(i) == id)).then_some((p, q))
+    }
+
+    /// The numbers in a claim, or nothing if it isn't one.
+    fn numbers(&self, t: &E, out: &mut Vec<E>) -> bool {
+        if let Some((p, q)) = self.pair(t, self.or).or_else(|| self.pair(t, self.and)) {
+            return self.numbers(p, out) && self.numbers(q, out)
+        }
+        match &**t {
+            Pi(p, e) => never(e) && self.numbers(p, out),
+            Id(ty, a, b) if matches!(**ty, Nat) => { self.terms(a, out); self.terms(b, out); true }
+            _ => if let Some((a, b)) = self.pair(t, Some(self.le)).or_else(|| self.pair(t, Some(self.lt))) {
+                self.terms(a, out);
+                self.terms(b, out);
+                true
+            } else { false }
+        }
+    }
+
+    fn terms(&self, t: &E, out: &mut Vec<E>) {
+        if let Some((a, b)) = [Some(self.add), Some(self.mul), self.product].into_iter().find_map(|id| self.pair(t, id)) {
+            self.terms(a, out);
+            return self.terms(b, out)
+        }
+        match &**t {
+            Succ(x) => self.terms(x, out),
+            Zero | NatLit(_) | NatBig(_) => {}
+            _ => out.push(t.clone()),
+        }
+    }
+
+    fn rule(&self, id: u32, levels: usize, ty: &E) -> Result<Rule> {
+        let (mut doms, mut body) = (vec![], ty.clone());
+        while let Pi(a, b) = &*body {
+            if never(b) { break }
+            doms.push(a.clone());
+            body = b.clone();
+        }
+        let params = doms.len();
+        // Whether a term under `depth` parameters names those before `known`.
+        let covers = |t: &E, depth: usize, known: usize| (0..known).all(|i| mentions(t, (depth - 1 - i) as u32));
+        let mut terms = vec![];
+        if self.numbers(&body, &mut terms) {
+            if let Some(t) = terms.into_iter().find(|t| matches!(**t, App(..)) && covers(t, params, params)) {
+                return Ok(Rule { id, kind: Use::Term, params, levels, trigger: t, claim: body })
+            }
+            if let Some(t) = doms.pop() && covers(&t, params - 1, params - 1) {
+                return Ok(Rule { id, kind: Use::Assumption, params, levels, trigger: t, claim: body })
+            }
+            return Err(err("`omega` can't tell when to use this theorem: no term in it, and not its last assumption, determines all parameters"))
+        }
+        if let Some(claim) = doms.pop() && self.numbers(&claim, &mut vec![]) && covers(&body, params, params - 1) && !mentions(&body, 0) {
+            let trigger = k::Fuel::new(GAS).sub(&body, &Zero.expr())?;
+            return Ok(Rule { id, kind: Use::Goal, params, levels, trigger, claim })
+        }
+        Err(err("expected a theorem about numbers: `<`, `<=`, `==`, `¬`, `And` and `Or` of them"))
+    }
+}
+
+/// The names in the term that makes a theorem apply. Without them in scope,
+/// it can't.
+pub(crate) fn triggers(module: &super::super::Module, id: u32, ty: &E) -> Result<Vec<String>> {
+    let signature = Signature::of(module).ok_or_else(|| err(super::super::omega::MISSING_ARITHMETIC))?;
+    let rule = signature.rule(id, usize::from(module.arity(id)), ty)?;
+    fn constants(t: &E, out: &mut Vec<u32>) {
+        if let Const(i, _) = **t && !out.contains(&i) { out.push(i) }
+        let _ = t.map(out, |out, x, _| { constants(x, out); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    let mut ids = vec![];
+    constants(&rule.trigger, &mut ids);
+    Ok(ids.into_iter().map(|i| module.global_name(i)).collect())
+}
+
+struct Match { args: Vec<Option<E>>, levels: Vec<Option<L>> }
+
+impl Match {
+    /// Whether `t` is the pattern with terms for its variables.
+    fn matches(&mut self, pattern: &E, t: &E, scope: usize) -> bool {
+        match (&**pattern, &**t) {
+            (Var(i), _) => {
+                let Some(slot) = scope.checked_sub(1 + *i as usize).and_then(|i| self.args.get_mut(i)) else { return false };
+                match slot {
+                    Some(old) => old == t,
+                    None => { *slot = Some(t.clone()); true }
+                }
+            }
+            (App(f, a), App(g, b)) => self.matches(f, g, scope) && self.matches(a, b, scope),
+            (Id(p, a, b), Id(q, c, d)) => self.matches(p, q, scope) && self.matches(a, c, scope) && self.matches(b, d, scope),
+            (Pi(p, e), Pi(q, n)) if never(e) && never(n) => self.matches(p, q, scope),
+            (Const(i, ls), Const(j, ms)) => i == j && ls.len() == ms.len()
+                && ls.iter().zip(ms).all(|(l, m)| {
+                    let Some(slot) = (0..self.levels.len()).find(|&p| *l == L::param(p as u16)) else { return l == m };
+                    match &self.levels[slot] {
+                        Some(old) => old == m,
+                        None => { self.levels[slot] = Some(m.clone()); true }
+                    }
+                }),
+            _ => pattern == t,
+        }
+    }
+}
+
+struct Unknown {
+    term: E,
+    reduced: Option<E>,
+    /// The words of a large literal.
+    literal: Option<Vec<u64>>,
+}
+
+/// A linear relation between the unknowns, and its proof.
+#[derive(Clone)]
+struct Known { claim: E, proof: E }
+
+/// Two cases, in the terms of the source, and the proof of one of them.
+#[derive(Clone)]
+struct Choice { claim: E, proof: E }
+
+/// What an assumption says.
+#[derive(Default)]
+struct Reading { known: Vec<Known>, choices: Vec<Choice>, unknowns: Vec<usize> }
+
+struct Problem<'a> {
+    laws: &'a NatArithLemmas,
+    env: &'a k::Env,
+    signature: Signature,
+    rules: &'a [Rule],
+    domains: &'a [E],
+    universes: u16,
+    unknowns: Vec<Unknown>,
+    module: &'a super::super::Module,
+    fields: [Option<u32>; 2],
+    cases: usize,
+}
+
+/// Why a search stopped, with the numbers that fit everything known.
+enum Failure { Fits(Vec<(usize, i128)>), Other(Box<Error>) }
+
+impl From<Box<Error>> for Failure { fn from(e: Box<Error>) -> Self { Failure::Other(e) } }
+impl From<k::Error> for Failure { fn from(e: k::Error) -> Self { Failure::Other(e.into()) } }
+
+fn up(t: &E, by: usize) -> k::Result<E> { k::Fuel::new(GAS).shift(t, by, 0) }
+
+impl Problem<'_> {
+    fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {
+        let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced;
+        let i = self.unknowns.iter().position(same)
+            .or_else(|| if literal.is_none() { self.convertible(&term) } else { None })
+            .unwrap_or_else(|| {
+                self.unknowns.push(Unknown { term, reduced, literal });
+                self.unknowns.len() - 1
+            });
+        Const(FIRST - i as u32, vec![]).expr()
+    }
+
+    /// An unknown with the same head and equal arguments. Give up on a hard comparison.
+    fn convertible(&self, t: &E) -> Option<usize> {
+        let Const(head, _) = **t.spine().0 else { return None };
+        let close = |t: &E| bind(self.domains, t.clone(), true);
+        self.unknowns.iter().position(|u| constant(&u.term) == Some(head) && u.literal.is_none()
+            && self.env.def_eq(self.universes, &close(&u.term), &close(t), 100_000) == Ok(true))
+    }
+
+    /// A theorem about this term, applied to it.
+    fn applied(&self, kind: Use, t: &E, proof: Option<&E>) -> Result<Option<(E, E, usize)>> {
+        for (at, rule) in self.rules.iter().enumerate().filter(|(_, r)| r.kind == kind) {
+            if let Some((claim, proof)) = applied(rule, t, proof)? { return Ok(Some((claim, proof, at))) }
+        }
+        Ok(None)
+    }
+
+    /// The value of a closed number, from the kernel that computes with
+    /// literals of any size.
+    fn value(&self, t: &E) -> Option<E> {
+        let value = self.module.db.borrow_mut().evaluate(self.universes, t, &mut k::Fuel::new(GAS)).ok()?;
+        matches!(*value, Zero | Succ(_) | NatLit(_) | NatBig(_)).then_some(value)
+    }
+
+    fn number(&mut self, t: &E, d: usize) -> Result<E> {
+        if d > 200 { return Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit")) }
+        if let Some(t) = self.linear(t, d)? { return Ok(t) }
+        if t.loose_bvars() == 0 && let Some(value) = self.value(t) { return self.number(&value, d + 1) }
+        if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
+            return Ok(self.unknown(t.clone(), None, None))
+        }
+        let reduced = match self.env.whnf_in(self.universes, self.domains, t, SHORT) {
+            Ok(x) => super::super::omega::predecessors(&x, self.env, &mut k::Fuel::new(GAS))?,
+            Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
+            Err(e) => return Err(e.into()),
+        };
+        if reduced != *t && let Some(x) = self.linear(&reduced, d)? { return Ok(x) }
+        Ok(self.unknown(t.clone(), Some(reduced), None))
+    }
+
+    fn linear(&mut self, t: &E, d: usize) -> Result<Option<E>> {
+        let binary = |id: u32, a: E, b: E| Const(id, vec![]).expr().apps([a, b]);
+        if let Some((a, b)) = self.signature.pair(t, Some(self.signature.add)) {
+            return Ok(Some(binary(self.signature.add, self.number(a, d + 1)?, self.number(b, d + 1)?)))
+        }
+        if let Some((a, b)) = self.signature.pair(t, Some(self.signature.mul)) {
+            let (a, b) = (self.number(a, d + 1)?, self.number(b, d + 1)?);
+            let literal = |t: &E| matches!(**t, Zero | NatLit(_));
+            return Ok(if literal(&a) || literal(&b) { Some(binary(self.signature.mul, a, b)) } else { None })
+        }
+        Ok(Some(match &**t {
+            Zero => t.clone(),
+            NatLit(n) if *n <= LARGE => t.clone(),
+            NatLit(n) => self.unknown(t.clone(), None, Some(vec![*n])),
+            NatBig(n) => self.unknown(t.clone(), None, Some(n.clone())),
+            Succ(x) => Succ(self.number(x, d + 1)?).expr(),
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && nat_sub(a.clone(), b.clone()) == *t =>
+                nat_sub(self.number(a, d + 1)?, self.number(b, d + 1)?),
+            // An addition that reduction unfolded, and that is stuck on `n`.
+            ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
+                if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) =>
+                binary(self.signature.add, self.number(n, d + 1)?, self.number(base, d + 1)?),
+            _ => {
+                let plain = super::super::omega::predecessors(t, self.env, &mut k::Fuel::new(GAS))?;
+                if plain == *t { return Ok(None) }
+                return self.linear(&plain, d + 1)
+            }
+        }))
+    }
+
+    /// The relation of numbers that a proposition states.
+    fn relation(&mut self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
+        let t = el.beta(t, true, self.domains)?;
+        Ok(match &*t {
+            Empty(_) => Some(t),
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) =>
+                self.relation(p, el)?.map(|p| Pi(p, Empty(L::zero()).expr()).expr()),
+            Id(ty, a, b) => {
+                if !matches!(**ty, Nat) && !matches!(*el.beta(ty, true, self.domains)?, Nat) { return Ok(None) }
+                Some(Id(Nat.expr(), self.number(a, 0)?, self.number(b, 0)?).expr())
+            }
+            _ => {
+                let Some((id, (a, b))) = [self.signature.le, self.signature.lt].into_iter()
+                    .find_map(|id| self.signature.pair(&t, Some(id)).map(|p| (id, p))) else { return Ok(None) };
+                Some(Const(id, vec![]).expr().apps([self.number(a, 0)?, self.number(b, 0)?]))
+            }
+        })
+    }
+
+    /// Take apart what is assumed.
+    fn read(&mut self, claim: &E, proof: &E, out: &mut Reading, el: &Elab<'_, '_>) -> Result<bool> {
+        let stated = el.stated(claim, self.domains)?;
+        if let Some((claim, proof, _)) = self.applied(Use::Assumption, &stated, Some(proof))? {
+            return self.read(&claim, &proof, out, el)
+        }
+        let whole = el.beta(claim, false, self.domains)?;
+        if let Some((p, q)) = self.signature.pair(&whole, self.signature.and) {
+            let Const(_, ls) = &**whole.spine().0 else { return Ok(false) };
+            let mut found = false;
+            for (field, part) in self.fields.into_iter().zip([p, q]) {
+                let Some(field) = field else { return Ok(false) };
+                let proof = Const(field, ls.clone()).expr().apps([p.clone(), q.clone(), proof.clone()]);
+                found |= self.read(part, &proof, out, el)?;
+            }
+            return Ok(found)
+        }
+        if let Some((p, q)) = self.signature.pair(&whole, self.signature.or) {
+            let mut parts = Reading::default();
+            for case in [p, q] {
+                if !self.read(case, proof, &mut parts, el)? { return Ok(false) }
+            }
+            out.unknowns.extend(parts.unknowns);
+            out.choices.push(Choice { claim: whole.clone(), proof: proof.clone() });
+            return Ok(true)
+        }
+        let Some(claim) = self.relation(&whole, el)? else { return Ok(false) };
+        mentioned(&claim, &mut out.unknowns);
+        out.known.push(Known { claim, proof: proof.clone() });
+        Ok(true)
+    }
+
+    /// Prove the goal from what is known, `under` binders for earlier cases.
+    fn settle(&mut self, known: &[Known], choices: &[Choice], (goal, wanted): (&E, &E), el: &Elab<'_, '_>, under: usize)
+        -> std::result::Result<E, Failure>
+    {
+        self.cases += 1;
+        let failed = match self.leaf(known, wanted, under) {
+            Err(e @ Failure::Fits(_)) => e,
+            done => return done,
+        };
+        let Some((choice, rest)) = choices.split_first() else { return Err(failed) };
+        if self.cases > CASES { return Err(failed) }
+        let (head, sides) = choice.claim.spine();
+        let (Const(id, ls), [p, q]) = (&**head, sides.as_slice()) else { return Err(failed) };
+        let k::Kind::Ctor { rec, .. } = self.env.decl(id + 1)?.kind else { return Err(failed) };
+        let lift = |c: &Choice| -> k::Result<Choice> { Ok(Choice { claim: up(&c.claim, 1)?, proof: up(&c.proof, 1)? }) };
+        let mut arms = vec![];
+        for case in [p, q] {
+            let mut found = Reading::default();
+            // The unknowns are in the terms of the source, so read it there.
+            let outer = k::Fuel::new(GAS).replace(case, &vec![Zero.expr(); under], 0, 0)?;
+            self.read(&outer, &Const(CASE, vec![]).expr(), &mut found, el)?;
+            let mut inside = known.iter().map(|x| Ok(Known { claim: x.claim.clone(), proof: up(&x.proof, 1)? })).collect::<k::Result<Vec<_>>>()?;
+            for x in found.known { inside.push(Known { proof: placed(&x.proof, under)?, ..x }) }
+            let mut later = vec![];
+            for c in found.choices { later.push(Choice { claim: up(&c.claim, under + 1)?, proof: placed(&c.proof, under)? }) }
+            for c in rest { later.push(lift(c)?) }
+            let proof = self.settle(&inside, &later, (&up(goal, 1)?, wanted), el, under + 1)?;
+            arms.push(Lam(case.clone(), proof).expr());
+        }
+        let mut ls = ls.clone();
+        ls.push(L::zero());
+        let motive = Lam(choice.claim.clone(), up(goal, 1)?).expr();
+        Ok(Const(rec, ls).expr().apps([p.clone(), q.clone(), motive]).apps(arms).app(choice.proof.clone()))
+    }
+
+    fn leaf(&self, known: &[Known], goal: &E, under: usize) -> std::result::Result<E, Failure> {
+        let mut used = vec![];
+        for x in known { mentioned(&x.claim, &mut used) }
+        mentioned(goal, &mut used);
+        let n = used.len();
+        let mut telescope = vec![Nat.expr(); n];
+        for (i, x) in known.iter().enumerate() { telescope.push(numbered(&x.claim, &used, i)?) }
+        let goal = numbered(goal, &used, known.len())?;
+        match self.laws.prove(&telescope, &goal, GAS) {
+            Ok(k::Decl::Def { body, .. }) => {
+                let terms = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
+                Ok(body.apps(terms).apps(known.iter().map(|x| x.proof.clone())))
+            }
+            Ok(_) => Err(err("omega expected a proof").into()),
+            Err(OmegaError::Unproved(values)) => Err(Failure::Fits(values.into_iter().flatten()
+                .filter_map(|(i, x)| used.get(telescope.len() - 1 - i as usize).map(|&u| (u, x))).collect())),
+            Err(OmegaError::Kernel(e)) => Err(e.into()),
+            Err(OmegaError::Fuel) => Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit").into()),
+            Err(OmegaError::Overflow) => Err(Error::kernel(k::Error::Overflow, "omega: arithmetic overflow").into()),
+            Err(OmegaError::Nonlinear) => Err(err("omega: nonlinear Nat multiplication").into()),
+            Err(OmegaError::Unsupported) => Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)").into()),
+        }
+    }
+}
+
+/// A proof read outside of a case, `under` earlier ones and its own binder.
+fn placed(t: &E, under: usize) -> k::Result<E> {
+    fn case(t: &E) -> k::Result<E> {
+        if matches!(**t, Const(CASE, _)) { return Ok(var(0)) }
+        if !matches!(**t, App(..)) { return Ok(t.clone()) }
+        Ok(t.map(&mut (), |_, x, _| case(x), |_, l| Ok(l.clone()))?.expr())
+    }
+    case(&up(t, under + 1)?)
+}
+
+/// The unknowns in a relation, in order.
+fn mentioned(t: &E, out: &mut Vec<usize>) {
+    if let Const(i, ls) = &**t && ls.is_empty() && *i > FIRST - (1 << 20) {
+        let i = (FIRST - i) as usize;
+        if !out.contains(&i) { out.push(i) }
+        return
+    }
+    let _ = t.map(out, |out, x, _| { mentioned(x, out); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+}
+
+/// The relation with variables for the unknowns, under `depth` more binders.
+fn numbered(t: &E, used: &[usize], depth: usize) -> k::Result<E> {
+    if let Const(i, _) = **t && let Some(at) = used.iter().position(|&u| u == (FIRST - i) as usize) {
+        return Ok(var(depth + used.len() - 1 - at))
+    }
+    Ok(t.map(&mut (), |_, x, d| numbered(x, used, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+}
+
+fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
+    let known = rule.params - usize::from(rule.kind != Use::Term);
+    let mut found = Match { args: vec![None; known], levels: vec![None; rule.levels] };
+    if !found.matches(&rule.trigger, t, known) { return Ok(None) }
+    let (Some(mut args), Some(levels)) = (found.args.into_iter().collect::<Option<Vec<_>>>(), found.levels.into_iter().collect::<Option<Vec<_>>>())
+        else { return Ok(None) };
+    if rule.kind == Use::Assumption { args.extend(proof.cloned()) }
+    let mut fuel = k::Fuel::new(GAS);
+    let claim = fuel.levels(&rule.claim, &levels)?;
+    Ok(Some((fuel.replace(&claim, &args, 0, 0)?, Const(rule.id, levels).expr().apps(args))))
+}
+
+impl Elab<'_, '_> {
+    /// Prove a goal that needs to know more about its terms than arithmetic.
+    pub(super) fn omega_facts(&mut self, goal: &E) -> Result<E> {
+        self.module.reads.borrow_mut().record_table("omega");
+        if self.module.request_facts() { return Err(err("omega needs what is known about these terms")) }
+        let signature = Signature::of(self.module).ok_or_else(|| err(super::super::omega::MISSING_ARITHMETIC))?;
+        let ids = self.module.registrations.facts.clone();
+        let mut rules = vec![];
+        for id in ids {
+            let db = self.module.db.borrow();
+            let ty = db.export(db.decl_type(id)?)?;
+            rules.push(signature.rule(id, usize::from(self.module.arity(id)), &ty)?);
+        }
+        if let Some(mul) = signature.product && let Some(laws) = &self.state().omega {
+            let product = |id| Const(id, vec![]).expr().apps([var(1), var(0)]);
+            rules.push(Rule { id: laws.eval_mul(), kind: Use::Term, params: 2, levels: 0, trigger: product(mul),
+                claim: Id(Nat.expr(), product(signature.mul), product(mul)).expr() });
+        }
+        let domains = self.domains()?;
+        // An equality of words is one of the numbers they hold.
+        let shown = self.stated(goal, &domains)?;
+        for rule in rules.iter().filter(|r| r.kind == Use::Goal) {
+            if let Some((claim, proof)) = applied(rule, &shown, None)? {
+                let known = self.with_facts(&claim, &rules, signature, &domains)?;
+                return Ok(proof.app(known))
+            }
+        }
+        // To refute something, assume it.
+        if let Pi(p, e) = &*shown && never(e) && rules.iter().any(|r| r.kind == Use::Assumption || r.kind == Use::Goal)
+            && !signature.numbers(&self.beta(p, true, &domains)?, &mut vec![])
+        {
+            let mut domains = domains;
+            domains.push(p.clone());
+            return Ok(Lam(p.clone(), self.with_facts(e, &rules, signature, &domains)?).expr())
+        }
+        self.with_facts(&shown, &rules, signature, &domains)
+    }
+
+    /// A proposition without names for it or for the type of an equality.
+    fn stated(&self, t: &E, domains: &[E]) -> Result<E> {
+        let t = self.beta(t, true, domains)?;
+        Ok(match &*t {
+            Id(ty, a, b) => Id(self.beta(ty, true, &[])?, a.clone(), b.clone()).expr(),
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&self.beta(e, true, &[])?) =>
+                Pi(self.stated(p, domains)?, Empty(L::zero()).expr()).expr(),
+            _ => t,
+        })
+    }
+
+    fn with_facts(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E]) -> Result<E> {
+        let compare = self.module.library("std::num::nat", "le_of_leb");
+        let el = &*self;
+        let laws = el.state().omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
+        let env = &el.state().env;
+        let fields = signature.and.map_or([None; 2], |id| [0, 1].map(|i| {
+            (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
+                .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
+        }));
+        let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
+            unknowns: vec![], module: el.module, fields, cases: 0 };
+        let Some(wanted) = p.relation(goal, el)? else {
+            return Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"))
+        };
+        // Read every assumption, and keep those that share an unknown with
+        // the goal, directly or through others.
+        let mut assumed = vec![];
+        for (level, t) in domains.iter().enumerate() {
+            if matches!(**t, Nat | Sort(_)) { continue }
+            let by = domains.len() - level;
+            let mut r = Reading::default();
+            if p.read(&up(t, by)?, &var(by - 1), &mut r, el)? { assumed.push(r) }
+        }
+        let (mut known, mut choices) = (vec![], vec![]);
+        let (mut live, mut next) = (vec![], 0);
+        mentioned(&wanted, &mut live);
+        let all = never(&wanted);
+        for _ in 0..ROUNDS {
+            let before = (live.len(), assumed.len());
+            assumed.retain_mut(|r| {
+                if !all && !r.unknowns.is_empty() && !r.unknowns.iter().any(|u| live.contains(u)) { return true }
+                known.append(&mut r.known);
+                choices.append(&mut r.choices);
+                for u in std::mem::take(&mut r.unknowns) { if !live.contains(&u) { live.push(u) } }
+                false
+            });
+            while next < live.len() && next < ROUNDS {
+                let term = p.unknowns[live[next]].term.clone();
+                next += 1;
+                for rule in rules.iter().filter(|r| r.kind == Use::Term) {
+                    let Some((claim, proof)) = applied(rule, &term, None)? else { continue };
+                    let mut r = Reading::default();
+                    p.read(&claim, &proof, &mut r, el)?;
+                    known.append(&mut r.known);
+                    choices.append(&mut r.choices);
+                    for u in r.unknowns { if !live.contains(&u) { live.push(u) } }
+                }
+            }
+            if before == (live.len(), assumed.len()) { break }
+        }
+        // How the large literals compare.
+        let mut large: Vec<_> = live.iter().filter_map(|&i| p.unknowns[i].literal.clone().map(|n| (n, i))).collect();
+        large.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev())));
+        let mut last = (vec![LARGE], NatLit(LARGE).expr(), NatLit(LARGE).expr());
+        for (n, i) in large {
+            let (here, term) = (Const(FIRST - i as u32, vec![]).expr(), p.unknowns[i].term.clone());
+            let gap = k1_arena::nat::sub(&n, &last.0).unwrap_or_default();
+            let sum = |x: &E, k: u64| Const(signature.add, vec![]).expr().apps([NatLit(k).expr(), x.clone()]);
+            let near = match gap[..] { [] => Some(0), [k] if k <= LARGE => Some(k), _ => None };
+            if let Some(k) = near {
+                known.push(Known { claim: Id(Nat.expr(), sum(&last.1, k), here.clone()).expr(), proof: Refl(Nat.expr(), term.clone()).expr() });
+            } else if let Some(law) = compare {
+                let ty = env.decl(law)?.ty.clone();
+                let yes = truth(&ty).ok_or_else(|| err("omega: le_of_leb"))?;
+                known.push(Known { claim: Const(signature.le, vec![]).expr().apps([sum(&last.1, 1), here.clone()]),
+                    proof: Const(law, vec![]).expr().apps([sum(&last.2, 1), term.clone(), yes]) });
+            }
+            last = (n, here, term);
+        }
+        match p.settle(&known, &choices, (goal, &wanted), el, 0) {
+            Ok(proof) => Ok(proof),
+            Err(Failure::Other(e)) => Err(e),
+            Err(Failure::Fits(values)) => {
+                let values = values.iter().filter(|(i, _)| p.unknowns[*i].literal.is_none())
+                    .map(|(i, x)| format!("{} = {x}", el.tactic_term(&p.unknowns[*i].term))).collect::<Vec<_>>().join(", ");
+                let goal = el.tactic_term(goal);
+                Err(if values.is_empty() { err(format!("omega: unproved: {goal}")) }
+                    else { err(format!("omega: counterexample to {goal} [{values}]")) })
+            }
+        }
+    }
+}
+
+/// `Refl(true)`, taken from the last assumption of `(a, b, leb(a, b) == true): a <= b`.
+fn truth(ty: &E) -> Option<E> {
+    let mut t = ty;
+    while let Pi(a, b) = &**t {
+        if let Id(bool, _, yes) = &**a { return Some(Refl(bool.clone(), yes.clone()).expr()) }
+        t = b;
+    }
+    None
+}

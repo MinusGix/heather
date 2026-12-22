@@ -123,12 +123,23 @@ type Typed = (E, E);
 
 #[derive(Clone, Copy)]
 pub(super) enum Head {
-    /// The condition and the measure.
-    While(Index, Index),
+    /// The condition, and the measure if it is written.
+    While(Index, Option<Index>),
     /// The name of the number, and the end.
     Count(SymId, E),
     /// The name and type of an item, and the list.
     Each(SymId, E, Typed),
+}
+
+/// What could show that a loop ends.
+struct Progress {
+    /// Each number as a function of the next state, and what it is now.
+    measures: Vec<(E, E)>,
+    span: s::Span,
+    /// Whether the author wrote it.
+    written: bool,
+    /// The one that goes down.
+    chosen: usize,
 }
 
 impl Elab<'_, '_> {
@@ -172,34 +183,52 @@ impl Elab<'_, '_> {
     }
 
     /// One round of the body: the next state as elaborated, with its unused
-    /// parts, and by itself. Then the proof that `measure` went down.
-    fn round(&mut self, body: Index, input: &[usize], measure: Option<(E, E, Index)>, d: usize) -> Result<[E; 4]> {
+    /// parts, and by itself. Then the proof that a measure went down.
+    fn round(&mut self, body: Index, input: &[usize], progress: Option<&mut Progress>, d: usize) -> Result<[E; 4]> {
         self.a.tick(d)?;
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
-        let start = self.lets.len();
+        let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = input.to_vec();
         self.statements(ss, &mut slots, None, d)?;
         if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
         let next = self.pack(&slots[..input.len()])?.0;
         self.resolve()?;
         let (mut goal, mut less) = (E::NAT, E::NAT);
-        if let Some((mut new, old, at)) = measure {
-            for &slot in &slots[..input.len()] {
-                let value = self.read_slot(slot)?.0;
-                let Lam(_, body) = self.a.get(new) else { unreachable!() };
-                new = self.a.sub(body, value)?;
-            }
+        if let Some(p) = progress {
             let lt = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[3];
             let lt = self.a.put(Global(lt, 0))?;
-            goal = self.a.apply(lt, &[new, old])?;
-            less = self.decrease(goal, d).map_err(|mut e| {
-                e.message = format!("while decrease proof failed: {}", e.message);
-                e.at(self.ast[at].span)
-            })?;
+            let mut first = None;
+            for (i, &(mut new, old)) in p.measures.iter().enumerate() {
+                for &slot in &slots[..input.len()] {
+                    let value = self.read_slot(slot)?.0;
+                    let Lam(_, body) = self.a.get(new) else { unreachable!() };
+                    new = self.a.sub(body, value)?;
+                }
+                goal = self.a.apply(lt, &[new, old])?;
+                let sizes = (self.ctx.len(), self.lets.len(), self.facts.len());
+                match self.decrease(goal, d) {
+                    Ok(proof) => { (less, p.chosen, first) = (proof, i, None); break }
+                    Err(e) if e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC => return Err(e),
+                    Err(e) => {
+                        self.ctx.truncate(sizes.0);
+                        self.lets.truncate(sizes.1);
+                        self.facts.truncate(sizes.2);
+                        first.get_or_insert(e);
+                    }
+                }
+            }
+            if let Some(mut e) = first {
+                e.message = if p.written { format!("while decrease proof failed: {}", e.message) } else {
+                    let why = e.message.strip_prefix("omega: ").unwrap_or(&e.message);
+                    format!("nothing shows that this loop ends: {why}. Write `decreasing n` after the condition, with a number `n` that goes down in each round")
+                };
+                return Err(e.at(p.span))
+            }
         }
         let whole = self.closed_block(start, next)?;
         let less = self.closed_block(start, less)?;
         self.lets.truncate(start);
+        self.guessed.truncate(guesses);
         Ok([whole, next, less, goal])
     }
 
@@ -390,11 +419,19 @@ impl Elab<'_, '_> {
         let input = self.enter(&state, outer)?;
         let bound = (self.ctx.len() - outer) as u32;
         let (here, result) = self.pack(&input)?;
-        let mut m = E::NAT;
+        let mut measures = vec![];
         let test = match head {
             Head::While(cond, measure) => {
-                m = self.check(measure, E::NAT, d)?;
-                Some(self.condition(cond, d)?)
+                if let Some(m) = measure { measures.push(self.check(m, E::NAT, d)?) }
+                let c = self.condition(cond, d)?;
+                if measure.is_none() {
+                    measures = self.distances(&c, d)?;
+                    if measures.is_empty() {
+                        return Err(tactics::err("nothing in this condition is a distance that could go down, such as `i < n`. \
+                            Write `decreasing n` after it, with a number `n` that goes down in each round").at(self.ast[cond].span))
+                    }
+                }
+                Some(c)
             }
             Head::Count(_, n) => {
                 let lt = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[3];
@@ -411,7 +448,7 @@ impl Elab<'_, '_> {
         // The body knows that the test held.
         let (mut claim, mut decision, mut sort) = ((E::NAT, E::NAT), (E::NAT, E::NAT), E::NAT);
         let mut facts = vec![];
-        let mut measure = None;
+        let mut progress = None;
         if let Some(c) = &test {
             claim = self.claim(c)?;
             decision = self.decided(claim)?;
@@ -422,17 +459,25 @@ impl Elab<'_, '_> {
             let c = self.lifted(c, 1)?;
             let h = (self.a.put(Var(0))?, self.a.shift(claim.0, 1)?);
             self.facts(&c, true, h, &mut facts)?;
-            if let Head::While(_, at) = head {
-                let old = self.a.shift(m, 1)?;
-                if c.is_bit() { facts.extend(self.positive_measure(&c, true, h, old)?) }
+            if let Head::While(cond, at) = head {
+                if c.is_bit() {
+                    let old = self.a.shift(measures[0], 1)?;
+                    facts.extend(self.positive_measure(&c, true, h, old)?)
+                }
                 facts.retain(|f| f.0 != h.0);
-                let mut new = m;
-                for _ in slots { new = self.a.put(Lam(E::NAT, new))? }
-                let new = self.a.shift(new, (1 + slots.len() + facts.len()) as u32)?;
-                measure = Some((new, self.a.shift(old, facts.len() as u32)?, at));
+                let mut found = vec![];
+                for &m in &measures {
+                    let old = self.a.shift(m, 1 + facts.len() as u32)?;
+                    let mut new = m;
+                    for _ in slots { new = self.a.put(Lam(E::NAT, new))? }
+                    let new = self.a.shift(new, (1 + slots.len() + facts.len()) as u32)?;
+                    found.push((new, old));
+                }
+                progress = Some(Progress { measures: found, span: self.ast[at.unwrap_or(cond)].span, written: at.is_some(), chosen: 0 });
             } else { facts.clear() }
         }
-        let [mut whole, next, less, goal] = self.assuming_all(&facts, None, |el| el.round(body, &input, measure, d + 1))?;
+        let [mut whole, next, less, goal] = self.assuming_all(&facts, None, |el| el.round(body, &input, progress.as_mut(), d + 1))?;
+        let m = progress.map_or(E::NAT, |p| measures[p.chosen]);
         self.facts.truncate(known);
 
         // The parts of the loop, as functions of the state.

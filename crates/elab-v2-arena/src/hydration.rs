@@ -9,6 +9,8 @@ pub(super) struct Demand {
     deferred: BTreeSet<u32>,
     bodies: RefCell<BTreeSet<u32>>,
     queries: RefCell<BTreeSet<Vec<String>>>,
+    // Whether there are theorems for `omega` to ask for, and whether it did.
+    facts: std::cell::Cell<(bool, bool)>,
 }
 
 impl Module {
@@ -26,6 +28,24 @@ impl Module {
             d.bodies.borrow_mut().insert(id);
         }
     }
+
+    /// Say that there are theorems about the terms here that aren't loaded.
+    pub fn offer_facts(&mut self) {
+        if let Some(d) = &self.demand { d.facts.set((true, false)); }
+    }
+
+    /// Ask for them. Then this attempt is void.
+    pub(super) fn request_facts(&self) -> bool {
+        self.demand.as_ref().is_some_and(|d| {
+            let (offered, _) = d.facts.get();
+            d.facts.set((offered, offered));
+            offered
+        })
+    }
+
+    pub(super) fn offers_facts(&self) -> bool { self.demand.as_ref().is_some_and(|d| d.facts.get().0) }
+
+    pub fn wants_facts(&self) -> bool { self.demand.as_ref().is_some_and(|d| d.facts.get().1) }
 
     pub(super) fn request_instances(&self, key: &[instance::Head]) {
         if let Some(d) = &self.demand {

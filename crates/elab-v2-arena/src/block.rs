@@ -46,7 +46,7 @@ impl Elab<'_, '_> {
     pub(super) fn local_block(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>,
         own: &[usize], d: usize) -> Result<(E, E)>
     {
-        let start = self.lets.len();
+        let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = own.iter().map(|&j| self.variable(j)).collect::<Result<Vec<_>>>()?;
         self.statements(ss, &mut slots, tail.zip(goal), d)?;
         let (x, ty) = match (tail, goal) {
@@ -62,6 +62,7 @@ impl Elab<'_, '_> {
                 (self.a.put(Triv(0))?, unit)
             }
         };
+        self.guessed.truncate(guesses);
         Ok((self.close_block(start, x)?, ty))
     }
 
@@ -73,10 +74,13 @@ impl Elab<'_, '_> {
             let stmt = &self.ast[id];
             match stmt.kind {
                 Stmt::Bind { binding, name, ty, value } => {
+                    let guessed = if ty.is_none() { self.guessed_type(id, d)? } else { None };
                     let expected = if let Some(i) = ty { Some(self.ty(i, d)?.0) }
+                        else if guessed.is_some() { guessed }
                         else { tail.filter(|&(i, _)| j + 1 == ss.len()
                             && self.name(i) == Some(self.ast[name.kind])).map(|t| t.1) };
                     let (v, t) = self.right_side(value, expected, slots, d)?;
+                    self.note_guess(id, name.kind, expected.is_some(), value);
                     let id = self.define(name.kind, v, t);
                     if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
                 }
@@ -84,15 +88,12 @@ impl Elab<'_, '_> {
                     let op = self.ast.syntax.iter().find_map(|x| match x { s::Surface::CompoundAssign(at, op) if *at == id => Some(self.ast[op.kind]), _ => None });
                     self.assign(lhs, &mut |el, ty, slots| match op {
                         Some(op) => el.lending(rhs, slots, d, |el, _| el.compound(op, lhs, rhs, ty, d)),
-                        None => el.right_side(rhs, Some(ty), slots, d).map(|v| v.0),
+                        None => if let Some(x) = el.telling(lhs, rhs, d)? { Ok(x) } else { el.right_side(rhs, Some(ty), slots, d).map(|v| v.0) },
                     }, slots, d)?;
                 }
-                Stmt::While(..) if decreases::loop_measure(self.ast,id).is_none() => return Err(Box::<Error>::from(
-                    "K1 requires a bound, fuel or decreasing measure for while. Use for over Nat or List."
-                ).at(stmt.span)),
                 Stmt::Return(_) => return Err(Box::<Error>::from("use a block tail expression instead of return").at(stmt.span)),
                 Stmt::While(cond, body) => {
-                    let measure = decreases::loop_measure(self.ast, id).unwrap();
+                    let measure = decreases::loop_measure(self.ast, id);
                     if let Some(&x) = self.assigned(vec![cond], slots)?.first() {
                         return Err(tactics::err(format!("the condition of a loop can't change `{}`. Change it in the body",
                             self.ast[self.lets[x].0.unwrap()])).at(self.ast[cond].span))

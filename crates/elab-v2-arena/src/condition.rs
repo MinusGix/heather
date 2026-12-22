@@ -16,6 +16,9 @@ enum Shape {
     Not(Box<Condition>),
     And(Box<Condition>, Box<Condition>),
     Or(Box<Condition>, Box<Condition>),
+    /// `a && b` (or `a || b`, if false) where `b` uses what `a` says when it is
+    /// true (false). `b` is under a proof that `a`'s bit has that value.
+    Then(Box<Condition>, Box<Condition>, bool),
 }
 
 impl Condition {
@@ -43,7 +46,10 @@ impl Module {
         [
             (&["if", "while"][..], &["Decide", "Condition::bit", "Condition::yes", "Condition::no", "Condition::is_false",
                 "Nat::le_decide", "Nat::eq_decide"][..]),
+            (&["&&"], &["Condition::also", "Condition::also_left", "Condition::also_right", "Condition::is_false"]),
+            (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
             (&["while", "for"], &["Loop::run", "MkPair"]),
+            (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "MkPair"]),
             (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
@@ -216,7 +222,9 @@ impl Elab<'_, '_> {
                 return self.joined("not", &[&c], Shape::Not(Box::new(c.clone())));
             }
             X::Binary(op @ (Binary::And | Binary::Or), x, y) if self.module.designated(&op).is_none() => {
-                let (x, y) = (self.condition(x, d + 1)?, self.condition(y, d + 1)?);
+                let first = self.condition(x, d + 1)?;
+                if self.wants_facts(y) { return self.then(first, y, op == Binary::And, d) }
+                let (x, y) = (first, self.condition(y, d + 1)?);
                 let parts = (Box::new(x.clone()), Box::new(y.clone()));
                 return if op == Binary::And { self.joined("and", &[&x, &y], Shape::And(parts.0, parts.1)) }
                     else { self.joined("or", &[&x, &y], Shape::Or(parts.0, parts.1)) };
@@ -225,6 +233,44 @@ impl Elab<'_, '_> {
         }
         let (x, ty) = self.infer(i, d + 1)?;
         self.tested(x, ty, d)
+    }
+
+    /// `x && y` or `x || y`, where `y` is only asked if `x` came out as `yes`.
+    fn then(&mut self, x: Condition, y: Index, yes: bool, d: usize) -> Result<Condition> {
+        let says = self.says(&x, yes)?;
+        self.ctx.push((None, says));
+        let inner = self.lifted(&x, 1)?;
+        let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
+        let mut facts = vec![];
+        self.facts_of_bit(&inner, yes, e, &mut facts)?;
+        let mut found = None;
+        let terms = self.assuming_terms(&facts, None, |el| {
+            let c = el.condition(y, d + 1)?;
+            let mut terms = vec![];
+            el.over(&c, &mut |_, t| { terms.push(t); Ok(t) })?;
+            found = Some(c);
+            Ok(terms)
+        })?;
+        self.ctx.pop();
+        let mut used = false;
+        for &t in &terms { used |= self.a.depends_on(t, 0, d)?; }
+        let mut terms = terms.into_iter();
+        let y = self.over(&found.unwrap(), &mut |_, _| Ok(terms.next().unwrap()))?;
+        if !used {
+            let y = self.over(&y, &mut |el, t| el.a.sub(t, E::NAT))?;
+            let parts = (Box::new(x.clone()), Box::new(y.clone()));
+            return if yes { self.joined("and", &[&x, &y], Shape::And(parts.0, parts.1)) }
+                else { self.joined("or", &[&x, &y], Shape::Or(parts.0, parts.1)) }
+        }
+        let next = self.continued(&x, &y, yes)?;
+        let (bit, bool) = self.known_call(HOME, if yes { "Condition::also" } else { "Condition::unless" }, &[(x.bit, x.bool), next])?;
+        Ok(Condition { bit, bool, shape: Shape::Then(Box::new(x), Box::new(y), yes), claim: None })
+    }
+
+    /// The second part of `Shape::Then` as a function of the proof about the first.
+    fn continued(&mut self, x: &Condition, y: &Condition, yes: bool) -> Result<(E, E)> {
+        let says = self.says(x, yes)?;
+        Ok((self.a.put(Lam(says, y.bit))?, self.a.put(Pi(says, y.bool))?))
     }
 
     pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> {
@@ -277,6 +323,15 @@ impl Elab<'_, '_> {
         self.known_call(BOOL, name, &given)
     }
 
+    /// What a proof about the bit of a condition says.
+    fn facts_of_bit(&mut self, c: &Condition, yes: bool, e: (E, E), out: &mut Vec<(E, E)>) -> Result<()> {
+        if c.is_bit() { out.push(e); return Ok(()) }
+        let claim = self.claim(c)?;
+        let decision = self.decided(claim)?;
+        let h = self.known_call(HOME, if yes { "Condition::yes" } else { "Condition::no" }, &[decision, e])?;
+        self.facts(c, yes, h, out)
+    }
+
     /// What an arm knows, given a proof `h` that the condition held or didn't.
     pub(super) fn facts(&mut self, c: &Condition, yes: bool, h: (E, E), out: &mut Vec<(E, E)>) -> Result<()> {
         match (&c.shape, yes) {
@@ -312,23 +367,46 @@ impl Elab<'_, '_> {
                 out.push(fact);
             }
             (Shape::Or(..), true) => out.push(h),
+            (Shape::Then(x, y, both), _) if *both == yes => {
+                let h = if yes { h } else { self.known_call(HOME, "Condition::is_false", &[(c.bit, c.bool), h])? };
+                let given = [(x.bit, x.bool), self.continued(x, y, yes)?, h];
+                let [left, right] = if yes { ["Condition::also_left", "Condition::also_right"] } else { ["Condition::unless_left", "Condition::unless_right"] };
+                let first = (self.known_call(HOME, left, &given)?.0, self.says(x, yes)?);
+                self.facts_of_bit(x, yes, first, out)?;
+                let y = self.over(y, &mut |el, t| el.a.sub(t, first.0))?;
+                let second = (self.known_call(HOME, right, &given)?.0, self.says(&y, yes)?);
+                self.facts_of_bit(&y, yes, second, out)?;
+            }
+            // Which part decided it is not known.
+            (Shape::Then(..), _) => {}
         }
         Ok(())
     }
 
     pub(super) fn lifted(&mut self, c: &Condition, by: u32) -> Result<Condition> {
-        let mut pair = |x: &Condition, y: &Condition| -> Result<_> {
-            Ok((Box::new(self.lifted(x, by)?), Box::new(self.lifted(y, by)?)))
-        };
+        self.over(c, &mut |el, x| el.a.shift(x, by))
+    }
+
+    /// The condition with each of its terms replaced. One under a binder is
+    /// given as a function.
+    fn over(&mut self, c: &Condition, f: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<Condition> {
+        let (bit, bool) = (f(self, c.bit)?, f(self, c.bool)?);
+        let claim = if let Some((p, d)) = c.claim { Some((f(self, p)?, f(self, d)?)) } else { None };
+        let mut part = |x: &Condition| self.over(x, f).map(Box::new);
         let shape = match &c.shape {
             Shape::Bit => Shape::Bit,
             Shape::Claim => Shape::Claim,
-            Shape::Not(x) => Shape::Not(Box::new(self.lifted(x, by)?)),
-            Shape::And(x, y) => { let (x, y) = pair(x, y)?; Shape::And(x, y) }
-            Shape::Or(x, y) => { let (x, y) = pair(x, y)?; Shape::Or(x, y) }
+            Shape::Not(x) => Shape::Not(part(x)?),
+            Shape::And(x, y) => Shape::And(part(x)?, part(y)?),
+            Shape::Or(x, y) => Shape::Or(part(x)?, part(y)?),
+            Shape::Then(x, y, yes) => Shape::Then(part(x)?, Box::new(self.over(y, &mut |el, t| {
+                let t = el.a.put(Lam(E::NAT, t))?;
+                let t = f(el, t)?;
+                let Lam(_, t) = el.a.get(t) else { return Err("expected a function".into()) };
+                Ok(t)
+            })?), *yes),
         };
-        let claim = if let Some((p, d)) = c.claim { Some((self.a.shift(p, by)?, self.a.shift(d, by)?)) } else { None };
-        Ok(Condition { bit: self.a.shift(c.bit, by)?, bool: self.a.shift(c.bool, by)?, shape, claim })
+        Ok(Condition { bit, bool, shape, claim })
     }
 
     /// Elaborate with facts in scope, and give the result in terms of their
@@ -341,6 +419,13 @@ impl Elab<'_, '_> {
 
     pub(super) fn assuming_all<const N: usize>(&mut self, facts: &[(E, E)], name: Option<SymId>,
         body: impl FnOnce(&mut Self) -> Result<[E; N]>) -> Result<[E; N]>
+    {
+        let xs = self.assuming_terms(facts, name, |el| Ok(body(el)?.to_vec()))?;
+        Ok(xs.try_into().unwrap_or_else(|_| unreachable!()))
+    }
+
+    fn assuming_terms(&mut self, facts: &[(E, E)], name: Option<SymId>,
+        body: impl FnOnce(&mut Self) -> Result<Vec<E>>) -> Result<Vec<E>>
     {
         let (start, known) = (self.ctx.len(), self.facts.len());
         for (i, &(_, ty)) in facts.iter().enumerate() {
@@ -570,6 +655,85 @@ impl Elab<'_, '_> {
             Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
             node => self.a.put(node)?,
         })
+    }
+
+    /// Numbers that a loop with this test could count down, the likely ones first.
+    pub(super) fn distances(&mut self, c: &Condition, d: usize) -> Result<Vec<E>> {
+        let mut found = vec![];
+        self.distances_in(c, true, &mut found, d)?;
+        if found.len() > 1 {
+            let add = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[0];
+            let add = self.a.put(Global(add, 0))?;
+            let mut sum = found[0];
+            for &x in &found[1..] { sum = self.a.apply(add, &[sum, x])?; }
+            found.push(sum);
+        }
+        Ok(found)
+    }
+
+    fn distances_in(&mut self, c: &Condition, yes: bool, out: &mut Vec<E>, d: usize) -> Result<()> {
+        match &c.shape {
+            Shape::Bit => {}
+            Shape::Not(x) => self.distances_in(x, !yes, out, d)?,
+            Shape::And(x, y) | Shape::Or(x, y) => {
+                self.distances_in(x, yes, out, d)?;
+                self.distances_in(y, yes, out, d)?;
+            }
+            Shape::Then(x, y, _) => {
+                self.distances_in(x, yes, out, d)?;
+                // What is compared can't mention the proof about `x`.
+                let mut inner = vec![];
+                self.ctx.push((None, E::NAT));
+                let result = self.distances_in(y, yes, &mut inner, d);
+                self.ctx.pop();
+                result?;
+                for x in inner { if !self.a.depends_on(x, 0, d)? { out.push(self.a.sub(x, E::NAT)?) } }
+            }
+            Shape::Claim => {
+                let Some((claim, _)) = c.claim else { return Ok(()) };
+                let Some((below, a, b)) = self.compared(claim, d)? else { return Ok(()) };
+                let sub = self.module.library("std::num::nat", "sub").ok_or(omega::MISSING_ARITHMETIC)?;
+                let sub = self.a.put(Global(sub, 0))?;
+                let mut left = |el: &mut Self, a: E, b: E| -> Result<()> { out.push(el.a.apply(sub, &[b, a])?); Ok(()) };
+                match (below, yes) {
+                    (Some(true), true) => left(self, a, b)?,
+                    (Some(false), true) => { let b = self.a.put(Succ(b))?; left(self, a, b)? }
+                    (Some(true), false) => { let a = self.a.put(Succ(a))?; left(self, b, a)? }
+                    (Some(false), false) => left(self, b, a)?,
+                    (None, false) => { left(self, b, a)?; left(self, a, b)? }
+                    (None, true) => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The two numbers that a claim compares: `<` if true, `<=` if false, or `==`.
+    fn compared(&mut self, claim: E, d: usize) -> Result<Option<(Option<bool>, E, E)>> {
+        let Some([_, _, le, lt]) = self.module.operations() else { return Ok(None) };
+        let mut claim = claim;
+        for _ in 0..16 {
+            self.a.tick(d)?;
+            let (head, args) = self.a.head_args(claim);
+            match (head, args.as_slice()) {
+                (Global(i, _), &[a, b]) if i == lt || i == le => return Ok(Some((Some(i == lt), a, b))),
+                (Global(i, _), _) => {
+                    if !matches!(self.module.definitions.get(i as usize), Some(Some(_))) { return Ok(None) }
+                    claim = self.a.unfold(self.module, claim)?;
+                }
+                (Id(ty, a, b), _) => {
+                    if self.is_nat(ty, d)? { return Ok(Some((None, a, b))) }
+                    let mut sides = [a, b];
+                    for x in &mut sides {
+                        let Some(n) = self.operator_at("Position", "position", ty, &[*x], d)? else { return Ok(None) };
+                        *x = n;
+                    }
+                    return Ok(Some((None, sides[0], sides[1])))
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
     }
 
     /// A `Bool` that is no comparison can still bound a measure: where the

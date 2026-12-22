@@ -176,6 +176,7 @@ impl Module {
             s::Surface::Index(id) => within(ast[id].span),
             _ => false,
         });
+        let loops = loops || ast.stmts.iter().any(|s| matches!(s.kind, s::Stmt::While(..)) && within(s.span));
         // Install arithmetic so an unfinished proof can still show its goal.
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);

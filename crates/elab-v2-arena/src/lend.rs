@@ -765,7 +765,7 @@ impl<'a> Elab<'a, '_> {
 
     fn ending_inner(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
         self.a.tick(d)?;
-        let start = self.lets.len();
+        let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = end.slots.clone();
         let within = |slots: &[usize]| Ending { slots: slots.to_vec(), ..end.clone() };
         let joins = end.answers || !end.inside;
@@ -802,6 +802,7 @@ impl<'a> Elab<'a, '_> {
         };
         let x = self.closed_block(start, x)?;
         self.lets.truncate(start);
+        self.guessed.truncate(guesses);
         Ok(x)
     }
 

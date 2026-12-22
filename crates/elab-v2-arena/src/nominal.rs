@@ -438,6 +438,7 @@ impl Module {
             ends: vec![],
             moved: vec![],
             vars: vec![],
+            guessed: vec![],
             pending: vec![],
             inferred: vec![],
         };

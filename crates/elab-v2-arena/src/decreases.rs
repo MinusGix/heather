@@ -526,6 +526,7 @@ impl Module {
             ends: vec![],
             moved: vec![],
             vars: vec![],
+            guessed: vec![],
         };
 
         // The caller refused `mut`, so this only allows `&mut`.
