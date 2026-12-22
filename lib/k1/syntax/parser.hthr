@@ -714,6 +714,25 @@ fn readNamespace(depth: Nat, ts: List<Token>, one: List<Token> → DeclRead) →
     }
 }
 
+// `fn A::f` declares `f` in the namespace `A`. An import path isn't a header.
+fn qualifiedHeader(head, after: Token) → Bool {
+    match after {
+        ScopeToken => match head {
+            KImport => false,
+            KNamespace => false,
+            _ => true
+        },
+        _ => false,
+    }
+}
+
+fn readQualified(next: List<Token> → DeclRead, n: List<Nat>, ts: List<Token>) → DeclRead {
+    match next(ts) {
+        DeclError => DeclError,
+        ReadDecl(d, rest) => ReadDecl(SNamespace(n, d), rest),
+    }
+}
+
 fn dispatchDecl(next: List<Token> → DeclRead, ts: List<Token>) → DeclRead {
     match peekToken(bumpToken(ts)) {
         KFn => match peekToken(ts) {
@@ -728,25 +747,28 @@ fn dispatchDecl(next: List<Token> → DeclRead, ts: List<Token>) → DeclRead {
         },
         Word(n) => {
             let tail = bumpToken(bumpToken(ts));
-            match peekToken(ts) {
-                Word(w) => match textEq(w, kwClass()) {
-                    true => readHeader(tail, readData(false, true, SClass(n))),
-                    false => DeclError,
-                },
-                KFn => readHeader(tail, readSignature(false, n)),
-                KTheorem => readHeader(tail, readSignature(true, n)),
-                KInductive => readHeader(tail, readData(true, false, |_: STerm| SInductive(n))),
-                KStruct => readHeader(tail, readData(false, false, |_: STerm| SStruct(n))),
-                KCodata => readHeader(tail, readData(true, false, |_: STerm| SCodata(n))),
-                KImport => readImport(len(tail), Cons(n, Nil), tail),
-                KNamespace => match peekToken(tail) {
-                    LBrace => match readNamespace(len(tail), bumpToken(tail), next) {
-                        DeclError => DeclError,
-                        ReadDecl(d, rest) => ReadDecl(SNamespace(n, d), rest),
+            match qualifiedHeader(peekToken(ts), peekToken(tail)) {
+                true => readQualified(next, n, Cons(peekToken(ts), bumpToken(tail))),
+                false => match peekToken(ts) {
+                    Word(w) => match textEq(w, kwClass()) {
+                        true => readHeader(tail, readData(false, true, SClass(n))),
+                        false => DeclError,
+                    },
+                    KFn => readHeader(tail, readSignature(false, n)),
+                    KTheorem => readHeader(tail, readSignature(true, n)),
+                    KInductive => readHeader(tail, readData(true, false, |_: STerm| SInductive(n))),
+                    KStruct => readHeader(tail, readData(false, false, |_: STerm| SStruct(n))),
+                    KCodata => readHeader(tail, readData(true, false, |_: STerm| SCodata(n))),
+                    KImport => readImport(len(tail), Cons(n, Nil), tail),
+                    KNamespace => match peekToken(tail) {
+                        LBrace => match readNamespace(len(tail), bumpToken(tail), next) {
+                            DeclError => DeclError,
+                            ReadDecl(d, rest) => ReadDecl(SNamespace(n, d), rest),
+                        },
+                        _ => DeclError,
                     },
                     _ => DeclError,
                 },
-                _ => DeclError,
             }
         },
         _ => DeclError,
@@ -810,6 +832,9 @@ theorem parse_import_path(): parse([105, 109, 112, 111, 114, 116, 32, 97, 58, 58
 
 // "namespace N{codata T{A}}"
 theorem parse_namespace(): parse([110, 97, 109, 101, 115, 112, 97, 99, 101, 32, 78, 123, 99, 111, 100, 97, 116, 97, 32, 84, 123, 65, 125, 125]) == Some(SNamespace([78], SCodata([84], SField([65], SEnd, SEnd)))) { Refl() }
+
+// `fn A::f → B { x }`
+theorem parse_qualified(): parseTokens([KFn, Word([65]), ScopeToken, Word([102]), Arrow, Word([66]), LBrace, Word([120]), RBrace]) == Some(SNamespace([65], SFn([102], SEnd, SName([66]), SName([120])))) { Refl() }
 
 // "fn f()->(x:Nat)->Nat{|x:Nat|x}"
 theorem parse_lambda(): parse([102, 110, 32, 102, 40, 41, 45, 62, 40, 120, 58, 78, 97, 116, 41, 45, 62, 78, 97, 116, 123, 124, 120, 58, 78, 97, 116, 124, 120, 125]) == Some(SFn([102], SEnd, SPi([120], SName([78, 97, 116]), SName([78, 97, 116])), SLam([120], SName([78, 97, 116]), SName([120])))) { Refl() }

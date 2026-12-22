@@ -55,9 +55,9 @@ fn check(package: &str, expected: (usize, usize, usize)) {
         if file.name == exact || file.name.starts_with(&prefix) {
             local_files += 1;
             library::count(&ast, &mut counts);
-            for decl in &ast.decls {
-                if let Item::Theorem(header, ..) = &decl.kind.item {
-                    required.retain(|name| *name != ast[header.name.kind]);
+            for (qualified, item) in library::named_items(&ast) {
+                if matches!(item, Item::Theorem(..)) {
+                    required.retain(|name| *name != qualified);
                 }
             }
         } else if file.name == "std::num::creal" {
