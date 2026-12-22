@@ -7,6 +7,7 @@ their own licences. Each keeps its licence text beside it.
 | Directory | What | Licence | In a distributed `heather` binary? |
 |---|---|---|---|
 | `vendor/cadical/` | The CaDiCaL SAT solver, unmodified sources | MIT, `vendor/cadical/LICENSE` | Yes, compiled in by `crates/sat` |
+| `lib/x86/` | Part of [Rattle](https://github.com/anthropics/rattle)'s x86-64 model, translated from its AnTT sources. That model builds on Intel XED's data files and on Lean 4's core library | Apache-2.0, `lib/x86/LICENSE` and `lib/x86/NOTICE` (Anthropic PBC; Intel Corporation; Microsoft Corporation, Lean FRO and contributors) | No: nothing embeds these modules today |
 | `vendor/sequent-isa/` | x86-64 and A64 instruction-set models translated from Sequent's HOL4 theories, and from the HOL4 library theories those use | BSD 3-Clause, `vendor/sequent-isa/LICENSE` (Sequent Inc.; Sequent; the HOL4 contributors) | No: nothing embeds these modules today |
 
 A binary release must ship the licence text of every row marked "Yes".

@@ -1,0 +1,45 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Setting flags, some of them undefined.
+// Translated from Rattle's X86/Insn/General/FlagChange.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::ChipResult;
+import x86::Init::Basic;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::Syntax::General;
+
+// What an operation does to the flags.
+inductive FlagChange {
+    exact(set: Flags → Flags),
+    // Some flags are undefined; `u` is the processor's function from the operands to them.
+    leaving(set: Flags → Flags, undefined: List<Flag>, u: ChipResult, n: Nat, operands: List<Bits(n)>)
+}
+
+namespace FlagChange {
+    fn write(x: FlagChange) → Sem(Unit) {
+        match x {
+            exact(set) => Registers::setFlags(set),
+            leaving(set, undefined, u, _, operands) => {
+                <- Registers::setFlags(set);
+                Registers::undefine(u, operands, undefined)
+            }
+        }
+    }
+}
+
+namespace FlagEffect {
+    fn write(change: FlagChange, y: FlagEffect) → Sem(Unit) {
+        match y {
+            set => FlagChange::write(change),
+            keep => Sem::pure(())
+        }
+    }
+}
+
+namespace FlagChange {
+    fn undefinedFlags({ n: Nat }, u: ChipResult, operands: List<Bits(n)>) → FlagChange { FlagChange::leaving(id, [Flag::cf, Flag::pf, Flag::af, Flag::zf, Flag::sf, Flag::of], u, _, operands) }
+}

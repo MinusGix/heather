@@ -1,0 +1,18 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Bytes that decode alike on every processor with at least the features of a given one.
+// Translated from Rattle's X86/Encode/Portable.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Vmx;
+import x86::Decode::Head;
+import x86::Init::Basic;
+import x86::State::Mode;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+namespace Portable {
+    // A processor with just these features.
+    fn baseline(m: Mode, features: List<Feature>) → Dialect { Dialect(cpu = CpuModel(vendor = Vendor::intel, cpuid = |_, _| CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)), result = |_, n, _| bv(0, n), lacksMsr = |_| true, features = List::contains(features), vmx = VmxSupport::absent), mode = m, apxEnabled = false, allSegments = false) }
+}

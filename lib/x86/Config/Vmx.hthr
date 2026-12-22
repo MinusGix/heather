@@ -1,0 +1,39 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The control structure of VMX, and what is fixed about it. SDM 3C 27.
+// Translated from Rattle's X86/Config/Vmx.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+
+// Field values, by the number that VMREAD and VMWRITE take.
+fn VmcsFields → Sort { List<Pair<Nat, Bits(64)>> }
+
+record Vmcs {
+    fields: VmcsFields,
+    launched: Bool
+}
+
+// The bytes of a VMCS page after its 8-byte header.
+fn VmcsImage → Sort { Bits(32704) }
+
+// What is fixed about a processor's VMX.
+record VmxSupport {
+    // The MSRs from 480H to 493H.
+    capability: (index: Nat) → Bits(64),
+    // The bits of a field that are stored. A field with none does not exist.
+    kept: (field: Nat) → Bits(64),
+    // Other numbers that VMREAD and VMWRITE accept. Intel erratum SPR153.
+    undocumented: (field: Nat) → Bool,
+    // The layout of a VMCS in memory, which is not documented. An image that VMCLEAR could not
+    // have left reads as launched. SDM 3C 27.2 and 27.11.3.
+    read: VmcsImage → Vmcs,
+    // The image that VMCLEAR leaves. `VmxSupport.Reads` says that it reads as not launched.
+    write: Vmcs → (old: VmcsImage) → VmcsImage
+}
+
+namespace VmxSupport {
+    fn absent → VmxSupport { VmxSupport(capability = |_| bv(0, 64), kept = |_| bv(0, 64), undocumented = |_| false, read = |_| Vmcs(fields = Nil, launched = true), write = |_, old| old) }
+}

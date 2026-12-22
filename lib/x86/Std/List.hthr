@@ -1,0 +1,171 @@
+// Copyright (c) 2020 Microsoft Corporation. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Authors: Leonardo de Moura, Mario Carneiro
+// Copyright (c) 2016 Microsoft Corporation. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Author: Leonardo de Moura
+// Copyright (c) 2019 Microsoft Corporation. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Author: Leonardo de Moura
+// Copyright (c) 2024 François G. Dorais. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Authors: François G. Dorais
+// Copyright (c) 2014 Microsoft Corporation. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Authors: Leonardo de Moura, Mario Carneiro
+// Modified by Anthropic, 2026-12-13
+// Modified from Lean 4's library, Copyright (c) Microsoft Corporation (NOTICE).
+// Translated from Rattle's X86/Std/List.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+namespace List {
+    fn range'(start, y: Nat) → List<Nat> {
+        match y {
+            Zero => Nil,
+            Succ(len) => Cons(start, range'(Succ(start), len))
+        }
+    }
+
+    fn range(n: Nat) → List<Nat> { range'(0, n) }
+
+    fn length<A>(x: List<A>) → Nat {
+        match x {
+            Nil => 0,
+            Cons(_, xs) => Succ(length(xs))
+        }
+    }
+
+    fn isEmpty<A>(x: List<A>) → Bool {
+        match x {
+            Nil => true,
+            Cons(_, _) => false
+        }
+    }
+
+    fn headD<A>(x: List<A>, d: A) → A {
+        match x {
+            Nil => d,
+            Cons(x, _) => x
+        }
+    }
+
+    // Lean's `xs[i]?`.
+    fn get_opt<A>(x: List<A>, i: Nat) → Option<A> {
+        match (x, i) {
+            (Nil, _) => None,
+            (Cons(x, xs), Zero) => Some(x),
+            (Cons(x, xs), Succ(i)) => get_opt(xs, i)
+        }
+    }
+
+    fn getD<A>(xs: List<A>, i: Nat, d: A) → A { Option::getD(get_opt(xs, i), d) }
+
+    fn take<A>(x: Nat, xs: List<A>) → List<A> {
+        match (x, xs) {
+            (Zero, _) => Nil,
+            (Succ(n), Nil) => Nil,
+            (Succ(n), Cons(x, xs)) => Cons(x, take(n, xs))
+        }
+    }
+
+    fn drop<A>(x: Nat, xs: List<A>) → List<A> {
+        match (x, xs) {
+            (Zero, _) => xs,
+            (Succ(n), Nil) => Nil,
+            (Succ(n), Cons(x, xs)) => drop(n, xs)
+        }
+    }
+
+    fn all<A>(x: List<A>, p: A → Bool) → Bool {
+        match x {
+            Nil => true,
+            Cons(x, xs) => p(x) && all(xs, p)
+        }
+    }
+
+    fn any<A>(x: List<A>, p: A → Bool) → Bool {
+        match x {
+            Nil => false,
+            Cons(x, xs) => p(x) || any(xs, p)
+        }
+    }
+
+    fn contains<A>(inst i: DecidableEq<A>, xs: List<A>, a: A) → Bool { any(xs, |x| beq(a, x)) }
+
+    fn filter<A>(p: A → Bool, y: List<A>) → List<A> {
+        match y {
+            Nil => Nil,
+            Cons(x, xs) => match p(x) {
+                true => Cons(x, filter(p, xs)),
+                false => filter(p, xs)
+            }
+        }
+    }
+
+    fn find_opt<A>(p: A → Bool, y: List<A>) → Option<A> {
+        match y {
+            Nil => None,
+            Cons(x, xs) => match p(x) {
+                true => Some(x),
+                false => find_opt(p, xs)
+            }
+        }
+    }
+
+    fn takeWhile<A>(p: A → Bool, y: List<A>) → List<A> {
+        match y {
+            Nil => Nil,
+            Cons(x, xs) => match p(x) {
+                true => Cons(x, takeWhile(p, xs)),
+                false => Nil
+            }
+        }
+    }
+
+    fn flatten<A>(x: List<List<A>>) → List<A> {
+        match x {
+            Nil => Nil,
+            Cons(xs, xss) => append(xs, flatten(xss))
+        }
+    }
+
+    fn zipIdxFrom<A>(x: List<A>, i: Nat) → List<Pair<A, Nat>> {
+        match x {
+            Nil => Nil,
+            Cons(x, xs) => Cons(MkPair(x, i), zipIdxFrom(xs, Succ(i)))
+        }
+    }
+
+    fn zipIdx<A>(xs: List<A>) → List<Pair<A, Nat>> { zipIdxFrom(xs, 0) }
+
+    fn foldl<A, B>(f: B → A → B, b: B, z: List<A>) → B {
+        match z {
+            Nil => b,
+            Cons(x, xs) => foldl(f, f(b, x), xs)
+        }
+    }
+
+    fn filterMap<A, B>(f: A → Option<B>, y: List<A>) → List<B> {
+        match y {
+            Nil => Nil,
+            Cons(x, xs) => match f(x) {
+                None => filterMap(f, xs),
+                Some(y) => Cons(y, filterMap(f, xs))
+            }
+        }
+    }
+
+    fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { flatten(List::map(f, xs)) }
+
+    fn lookup<A, B>(inst i: DecidableEq<A>, a: A, y: List<Pair<A, B>>) → Option<B> {
+        match y {
+            Nil => None,
+            Cons(x, xs) => match beq(a, x.fst) {
+                true => Some(x.snd),
+                false => lookup(a, xs)
+            }
+        }
+    }
+}

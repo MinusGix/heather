@@ -1,0 +1,163 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// A segment is a window on memory with a type and a privilege level. A program names one by a
+// selector, an index into a table of descriptors; loading a segment register copies the descriptor.
+// SDM 3A 3.4, APM 2 4.5 to 4.8.
+// Translated from Rattle's X86/State/Segment.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+namespace Segment {
+    // The privilege level of the kernel.
+    fn ring0 → Bits(2) { bv(0, 2) }
+
+    // The privilege level of user code.
+    fn ring3 → Bits(2) { bv(3, 2) }
+}
+
+record Selector {
+    index: Bits(13),
+    // Indexes the local table rather than the global one.
+    isLocal: Bool,
+    // The requested privilege level.
+    rpl: Bits(2)
+}
+
+// `reserved` has both the 32-bit and the 64-bit flag set.
+inductive CodeSize {
+    code16,
+    code32,
+    code64,
+    reserved
+}
+
+namespace CodeSize {
+    fn position(x: CodeSize) → Nat {
+        match x {
+            code16 => 0,
+            code32 => 1,
+            code64 => 2,
+            reserved => 3
+        }
+    }
+}
+
+instance DecidableEq<CodeSize> {
+    beq := |a, b| beq(CodeSize::position(a), CodeSize::position(b))
+}
+
+inductive SegmentKind {
+    // Loaded from a null selector.
+    unusable,
+    // Conforming code runs at its caller's privilege level.
+    codeSegment(size: CodeSize, readable, conforming: Bool),
+    // `big` selects 32-bit rather than 16-bit stack offsets.
+    dataSegment(big, writable, expandsDown: Bool)
+}
+
+record Segment {
+    selector: Selector,
+    base: Bits(64),
+    limit: Bits(32),
+    kind: SegmentKind,
+    // The privilege level of the descriptor.
+    dpl: Bits(2),
+    // Bits 40 to 55 of the descriptor, less those that the fields above hold. All 16 if a host
+    // loaded an unusable or system segment. A host can read them back.
+    spareBits: Bits(16)
+}
+
+namespace Segment {
+    fn isCode(s: Segment) → Bool {
+        match s.kind {
+            codeSegment(_, _, _) => true,
+            _ => false
+        }
+    }
+
+    // In the 8086 modes CS may hold a data segment, whose width then gives the size.
+    fn codeSize(s: Segment) → CodeSize {
+        match s.kind {
+            codeSegment(size, _, _) => size,
+            dataSegment(big, _, _) => if big { CodeSize::code32 } else { CodeSize::code16 },
+            unusable => CodeSize::code16
+        }
+    }
+
+    fn readable(s: Segment) → Bool {
+        match s.kind {
+            unusable => false,
+            codeSegment(_, b, _) => b,
+            dataSegment(_, _, _) => true
+        }
+    }
+
+    fn writable(s: Segment) → Bool {
+        match s.kind {
+            dataSegment(_, b, _) => b,
+            _ => false
+        }
+    }
+
+    fn big(s: Segment) → Bool {
+        match s.kind {
+            dataSegment(b, _, _) => b,
+            codeSegment(size, _, _) => beq(size, CodeSize::code32) || beq(size, CodeSize::reserved),
+            unusable => false
+        }
+    }
+
+    // The offsets from `first` to `last` are inside the segment.
+    fn contains(s: Segment, first, last: Nat) → Bool {
+        match s.kind {
+            dataSegment(big, _, true) => blt(Bits::toNat(s.limit), first) && blt(last, if big { pow(2, 32) } else { pow(2, 16) }),
+            _ => ble(last, Bits::toNat(s.limit))
+        }
+    }
+}
+
+// A table in memory that the processor reads for itself; `limit` is its last offset.
+record SystemTable {
+    base: Bits(64),
+    limit: Bits(32)
+}
+
+// A system table whose base and limit software loads directly. SDM 3A 2.4, APM 2 4.6.
+record TableRegister {
+    base: Bits(64),
+    limit: Bits(16)
+}
+
+// A system table that was itself named by a selector.
+record SystemSegment {
+    selector: Selector,
+    table: SystemTable,
+    // Bits 40 to 55 of the descriptor as loaded, before LTR marks it busy. A host can read them.
+    accessRights: Bits(16)
+}
+
+// A task-state segment. Outside long mode its slots have this size.
+record Tss extends SystemSegment as toSystemSegment {
+    size: Size16To32
+}
+
+// The selectors SYSCALL and SYSRET start from, and the entry point outside long mode.
+record Star {
+    user: Selector,
+    kernel: Selector,
+    legacyEntry: Bits(32)
+}
+
+// Where SYSENTER enters the kernel.
+record Sysenter {
+    cs: Selector,
+    rsp: Bits(64),
+    rip: Bits(64),
+    // Unused bits above the selector.
+    spare: Bits(16)
+}

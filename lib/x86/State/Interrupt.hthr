@@ -1,0 +1,120 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// An interrupt transfers control to a handler chosen by its vector. Exceptions are raised by the
+// running instruction; the others come from INT n, INT3, INTO, a system call under FRED, or
+// outside. SDM 3A 7.15, APM 2 8.2.
+// Translated from Rattle's X86/State/Interrupt.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+inductive ErrorIndex {
+    none,
+    segment(s: Selector),
+    gate(vector: Bits(8))
+}
+
+// What a protection fault reports. SDM 3A 7.13, APM 2 8.4.1.
+record ErrorCode {
+    index: ErrorIndex,
+    // Raised while delivering anything but a `software` interrupt.
+    external: Bool
+}
+
+namespace ErrorCode {
+    fn zero → ErrorCode { ErrorCode(index = ErrorIndex::none, external = false) }
+}
+
+// What a control-protection fault reports.
+inductive ControlFault {
+    nearReturn,
+    farReturn,
+    endbranch,
+    rstorssp,
+    setssbsy
+}
+
+// `memory` is a data or port breakpoint, or a bus lock.
+inductive DebugCause {
+    singleStep,
+    memory,
+    registerAccess,
+    taskSwitch,
+    int1,
+    code(hits: Bits(4))
+}
+
+inductive Exception {
+    divideError,
+    debug(cause: DebugCause),
+    boundRange,
+    invalidOpcode,
+    deviceNotAvailable,
+    // The kernel has disabled these register components; delivered as #NM.
+    xfd(components: Bits(64)),
+    doubleFault,
+    invalidTss(code: ErrorCode),
+    segmentNotPresent(code: ErrorCode),
+    stackFault(code: ErrorCode),
+    generalProtection(code: ErrorCode),
+    pageFault(address: Bits(64), access: Access, cause: PageFaultCause),
+    x87Error,
+    alignmentCheck(external: Bool),
+    simdError,
+    // A refusal by the host's page tables that the guest handles. SDM 3C 28.5.8.
+    virtualization,
+    controlProtection(cause: ControlFault)
+}
+
+inductive SoftwareKind {
+    // INT n.
+    interrupt,
+    // INT3 and INTO.
+    trap,
+    // SYSCALL and SYSENTER, with FRED.
+    systemCall
+}
+
+// `int1` is what Intel calls a privileged software exception.
+inductive InjectedKind {
+    exception,
+    int1,
+    nmi,
+    software
+}
+
+namespace InjectedKind {
+    fn position(x: InjectedKind) → Nat {
+        match x {
+            exception => 0,
+            int1 => 1,
+            nmi => 2,
+            software => 3
+        }
+    }
+}
+
+instance DecidableEq<InjectedKind> {
+    beq := |a, b| beq(InjectedKind::position(a), InjectedKind::position(b))
+}
+
+// An event that a host gives its guest. It changes no other register.
+record Injected {
+    kind: InjectedKind,
+    vector: Bits(8),
+    errorCode: Option<Bits(32)>,
+    exceptionClass: ExceptionClass
+}
+
+inductive Interrupt {
+    exception(e: Exception),
+    software(kind: SoftwareKind, vector: Bits(8)),
+    external(vector: Bits(8)),
+    nmi(sources: Bits(16)),
+    injected(x: Injected)
+}

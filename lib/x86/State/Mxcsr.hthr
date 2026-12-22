@@ -1,0 +1,75 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// MXCSR controls vector floating point. An exception sets a sticky flag; it also faults unless
+// it is masked. SDM 1 10.2.3, APM 1 4.2.2.
+// Translated from Rattle's X86/State/Mxcsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Std::List;
+import x86::Std::Nat;
+
+inductive FloatException {
+    invalid,
+    denormal,
+    zeroDivide,
+    overflow,
+    underflow,
+    inexact
+}
+
+namespace FloatException {
+    fn position(x: FloatException) → Nat {
+        match x {
+            invalid => 0,
+            denormal => 1,
+            zeroDivide => 2,
+            overflow => 3,
+            underflow => 4,
+            inexact => 5
+        }
+    }
+}
+
+instance DecidableEq<FloatException> {
+    beq := |a, b| beq(FloatException::position(a), FloatException::position(b))
+}
+
+fn FloatExceptions → Sort { Table<FloatException, Bool> }
+
+inductive RoundMode {
+    nearest,
+    down,
+    up,
+    towardZero
+}
+
+namespace RoundMode {
+    fn position(x: RoundMode) → Nat {
+        match x {
+            nearest => 0,
+            down => 1,
+            up => 2,
+            towardZero => 3
+        }
+    }
+}
+
+instance DecidableEq<RoundMode> {
+    beq := |a, b| beq(RoundMode::position(a), RoundMode::position(b))
+}
+
+namespace RoundMode {
+    fn ofBits(x: Bits(2)) → RoundMode { List::getD([RoundMode::nearest, RoundMode::down, RoundMode::up], Bits::toNat(x), RoundMode::towardZero) }
+}
+
+record Mxcsr {
+    raised: FloatExceptions,
+    masked: FloatExceptions,
+    mode: RoundMode,
+    denormalsAreZero: Bool,
+    flushToZero: Bool,
+    // SSE arithmetic accepts misaligned operands. APM 1 4.3.2.
+    allowsMisaligned: Bool
+}

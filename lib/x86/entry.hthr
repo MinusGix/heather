@@ -1,0 +1,9 @@
+// Everything here: the translated model, an example, and recorded comparisons
+// with Rattle's Lean model.
+import x86::Decode::Encodable;
+import x86::Encode::Portable;
+import x86::Examples::Add;
+import x86::Insn::General::Arithmetic;
+import x86::Tests::Base;
+import x86::Tests::Decode;
+import x86::Tests::Run;

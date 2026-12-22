@@ -1,7 +1,9 @@
 # Adopting Rattle's x86 model, and what K1 needs first
 
-Status: **direction agreed, 2026-12-21**. §1 and §9 record what is settled. Nothing
-here is built.
+Status: **in progress, 2026-12-21**. §1 and §9 record what is settled. The fast
+kernel is built (§3), and the decoder and integer arithmetic are translated and agree
+with Rattle's Lean model on every sample
+([the port](rattle-x86-port.md)). §7 says what is left.
 
 Rattle is [anthropics/rattle](https://github.com/anthropics/rattle), read at
 `3237c149` (2026-12-17). Heather was measured at `d8e1bcc00`.
@@ -83,6 +85,9 @@ Size of the AnTT copy, in lines:
   model makes no claim past that point.
 
 ## 3. Numbers in the kernel
+
+**Done.** Every row below checks now. The rest of this section is the state and the
+reasoning before that work.
 
 This is the main blocker. The model computes with numbers everywhere, and K1
 cannot do the arithmetic for even one byte.
@@ -283,11 +288,11 @@ Each step has a check that says it is finished.
 
 | | Step | Done when |
 | --- | --- | --- |
-| 1 | Repair the cutover (running now) | the README and Getting Started work, and the full test suite is green on master |
-| 2 | Fast numbers, sharing and honest fuel (§3) | every row in §3's table checks, and a wrong native operation is refused at registration |
-| 3 | Packed `BitVec` in the kernel, and `bv_decide` ported (§4) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
-| 4 | Translate the whole model (§6) | all definitions check, with an empty or explained list of differences |
-| 5 | Compare with Lean and hardware | no unexplained difference |
+| 1 | Repair the cutover: **done**, except nine tests that need GCC 14.2 | the README and Getting Started work, and the full test suite is green on master |
+| 2 | Fast numbers, sharing and honest fuel (§3): **done** | every row in §3's table checks, and a wrong native operation is refused at registration |
+| 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, not started) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
+| 4 | Translate the whole model (§6): **started**, 1,284 definitions | all definitions check, with an empty or explained list of differences |
+| 5 | Compare with Lean (**working** for what is translated) and hardware (not started) | no unexplained difference |
 | 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |
 | 7 | The compiler, retargeted | `sum`, `memchr` and CRC-32 compile from a user's file to an object whose proof names its exact bytes |
 | 8 | Retire `lib/std/sys`'s x86 model and the 16 GCC-matched kernels | nothing imports them |
@@ -297,6 +302,11 @@ Steps 2 and 3 are useful whatever happens with the model. The translator for ste
 instruction end to end early**, such as decoding and running an `add` in the
 kernel. That tests cost, not scope: it shows whether evaluating the real
 definitions is affordable before all 88,594 lines are in.
+
+**That test passed.** The kernel decodes the bytes of `add rax, rcx` with the real
+opcode tables in about 0.14 s the first time and a few milliseconds after that. It
+runs the instruction on any registers. The definitions translated so far come from
+files with about a fifth of those lines, and check in under 20 s from nothing.
 
 Compiler work reuses the archived design (one IR, untrusted register search, a
 proved lowering) and not its roughly 264,000 lines.
@@ -339,4 +349,5 @@ Measured on 2026-12-21: the results in §3, §4 and §5, from small files checke
 one at a time. Line counts leave out `Proofs` and `Exec` where the table says so.
 The feature counts come from text searches, so treat them as approximate.
 Statements about what Rattle's model runs or was tested on come from its
-documentation. We have not built Rattle, run its model, or translated any of it.
+documentation. When this was first written we had not run its model. Since then we
+have run its Lean decoder and integer arithmetic, and nothing else of it.

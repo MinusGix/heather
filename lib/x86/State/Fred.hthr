@@ -1,0 +1,35 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Flexible return and event delivery (FRED) enters a 64-bit kernel without the interrupt descriptor
+// table. The kernel has four stack levels and sets the least level for each event. SDM 3A 8.2.
+// Translated from Rattle's X86/State/Fred.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+fn StackLevel → Sort { Bits(2) }
+
+record FredConfig {
+    // The stack in use.
+    level: StackLevel,
+    // A delivery that stays on the current stack skips one shadow-stack slot.
+    skipsSlot: Bool,
+    // It also skips this many 64-byte lines of the stack.
+    skippedLines: Bits(3),
+    // For external interrupts of kernel code.
+    interruptLevel: StackLevel,
+    handlerPage: Bits(52)
+}
+
+record Fred {
+    config: FredConfig,
+    // A stack level for each of the first 32 vectors.
+    stklvls: Bits(64),
+    rsp: Table<StackLevel, Bits(64)>,
+    // For stack levels 1 to 3. Level 0 uses the one saved for privilege level 0.
+    ssp1: Bits(64),
+    ssp2: Bits(64),
+    ssp3: Bits(64)
+}

@@ -1,0 +1,21 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The registers that address translation reads. SDM 3A 5.1, APM 2 5.1.
+// Translated from Rattle's X86/State/Paging.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Control;
+import x86::State::GuestSpace;
+
+record Paging {
+    cr0: Cr0,
+    cr3: Cr3,
+    cr4: Cr4,
+    efer: Efer,
+    pat: Bits(64),
+    pkru: Bits(32),
+    pkrs: Bits(32),
+    inGuest: Bool,
+    guest: GuestSpace
+}

@@ -1,0 +1,60 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Control-flow enforcement (CET). A shadow stack is a protected copy of the return addresses.
+// Branch tracking makes indirect jumps land on an ENDBR instruction. SDM 1 18, APM 2 18.
+// Translated from Rattle's X86/State/Cet.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+inductive Tracker {
+    idle,
+    // The next instruction must be ENDBR.
+    waiting,
+    // Near branches are not tracked until ENDBR or a far transfer.
+    suppressed
+}
+
+namespace Tracker {
+    fn position(x: Tracker) → Nat {
+        match x {
+            idle => 0,
+            waiting => 1,
+            suppressed => 2
+        }
+    }
+}
+
+instance DecidableEq<Tracker> {
+    beq := |a, b| beq(Tracker::position(a), Tracker::position(b))
+}
+
+record CetControl {
+    // Calls and returns use the shadow stack.
+    shStkEn: Bool,
+    // WRSS may write the shadow stack.
+    wrShStkEn: Bool,
+    // Indirect branches must land on ENDBR.
+    endbrEn: Bool,
+    // Pages marked in the legacy map may be entered anywhere.
+    legIwEn: Bool,
+    // A prefix may exempt a branch.
+    noTrackEn: Bool,
+    // Entering a legacy page does not suppress tracking.
+    suppressDis: Bool,
+    tracker: Tracker,
+    // The page at which a map with one bit for each page of code starts.
+    legacyMap: Bits(52)
+}
+
+record Cet {
+    user: CetControl,
+    kernel: CetControl,
+    // The shadow stack to enter each privilege level with.
+    plSsp: Table<Bits(2), Bits(64)>,
+    // The address of a table with a shadow stack for each dedicated interrupt stack.
+    isstAddr: Bits(64)
+}

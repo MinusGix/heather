@@ -1,0 +1,1195 @@
+"""Print Rattle's x86 model, read by syntax.py, as Heather.
+
+Files, types, constructors, fields and functions keep their upstream names and
+order. A construct without a faithful Heather form raises Unsupported, so a
+missing piece stops the translation instead of changing the model."""
+import os
+import re
+
+import syntax
+from syntax import Node, Unsupported
+
+SUBTREES = ["x86/antt", "x86-user/antt", "third_party/xed/x86/antt", "third_party/lean4/x86/antt",
+            "third_party/cephes/x86/antt"]
+# Modules written by hand under lib/x86, and what their names mean here.
+BY_HAND = {"X86.Init", "X86.Init.Basic", "X86.Std.Nat", "X86.Std.Int", "X86.Std.BitVec", "X86.Std.Fin", "X86.Base.Prelude"}
+BASIC, BITS = "x86::Init::Basic", "x86::Std::BitVec"
+TYPES = {"Nat": ("Nat", None), "ℕ": ("Nat", None), "Bool": ("Bool", None), "Int": ("Int", None),
+         "List": ("List", "<"), "Option": ("Option", "<"), "BitVec": ("BitVec", "("), "DecidableEq": ("DecidableEq", "<")}
+VALUES = {"zero": "Zero", "suc": "Succ", "true": "true", "false": "false", "none": "None", "some": "Some",
+          "inl": "Sum::inl", "inr": "Sum::inr", "[]": "Nil", "tt": "()",
+          "min": "min", "max": "max", "id": "id"}
+# (upstream module, name) -> Heather function with the same argument order.
+FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::foldr",
+             ("std.Option", "map"): "Option::map", ("std.Option", "get_or"): "Option::getD",
+             ("X86.Std.BitVec", "toNat"): "BitVec::toNat", ("X86.Std.BitVec", "toInt"): "BitVec::toInt",
+             ("X86.Std.BitVec", "neg"): "BitVec::neg", ("X86.Std.BitVec", "getLsbD"): "BitVec::getLsbD",
+             ("X86.Std.BitVec", "setWidth"): "BitVec::setWidth", ("X86.Std.BitVec", "signExtend"): "BitVec::signExtend",
+             ("X86.Std.BitVec", "sshiftRight"): "BitVec::sshiftRight", ("X86.Std.BitVec", "ofNat"): "BitVec::of_nat",
+             ("X86.Std.BitVec", "ofInt"): "BitVec::of_int", ("X86.Std.BitVec", "allOnes"): "BitVec::allOnes",
+             ("X86.Std.Nat", "ble"): "Nat::ble", ("X86.Std.Nat", "blt"): "Nat::blt",
+             ("X86.Std.Int", "ble"): "Int::ble", ("X86.Std.Int", "blt"): "Int::blt",
+             ("X86.Std.Int", "natAbs"): "natAbs", ("X86.Std.Int", "toNat"): "toNat"}
+OPERATORS = {"+": "+", "-": "-", "*": "*", "/": "/", "%": "%", "&&": "&&", "||": "||",
+             "&&&": "&", "|||": "|", "^^^": "^", "<<<": "<<", ">>>": ">>"}
+# Types that upstream leaves to inference and Heather needs in place, by module,
+# function and local name. Heather checks them like any other.
+ANNOTATIONS = {("X86.Decode.GeneralField", "match", "toReg"): "DecodeM(CfcmovOperands(Size16Up::size(sz)))"}
+CALLS = {"==": "beq", "!=": "bne", "<ᵇ": "blt", "≤ᵇ": "ble", "^": "pow", "#": "bv", "+++": "BitVec::append", "∷": "Cons",
+         "++": "append"}
+WORDS = {"import", "pub", "fn", "theorem", "axiom", "inductive", "coinductive", "mutual", "implicit", "inst", "mut",
+         "let", "const", "var", "return", "for", "while", "if", "else", "match", "corec", "namespace", "by", "struct",
+         "where", "Sort", "Nat", "Zero", "Succ"}
+
+
+def ident(name):
+    name = name.strip("«»")
+    if name.endswith("?"):
+        name = name[:-1] + "_opt"
+    name = name.replace("-", "_")
+    if not re.match(r"[^\W\d][\w']*$|_$", name):
+        raise Unsupported(f"name {name!r}")
+    return name + "_" if name in WORDS else name
+
+
+class World:
+    """Every declaration of the model, and what each name refers to."""
+
+    def __init__(self, root):
+        self.files = {}
+        for sub in SUBTREES:
+            base = os.path.join(root, sub)
+            for folder, _, names in os.walk(base):
+                for f in sorted(names):
+                    if f.endswith(".antt"):
+                        path = os.path.join(folder, f)
+                        name = os.path.relpath(path, base)[:-5].replace("/", ".")
+                        if not name.endswith(".Lib"):
+                            self.files.setdefault(name, path)
+        self.sources = {}
+
+    def source(self, name):
+        if name not in self.sources:
+            with open(self.files[name], encoding="utf-8") as f:
+                s = syntax.Source(name, f.read())
+            s.by_name = {d.name: d for d in s.decls}
+            s.constructors = {}
+            for d in s.decls:
+                d.module = name
+                if d.kind == "data":
+                    for names, type, _ in d.members:
+                        for c in names:
+                            s.constructors.setdefault(c, []).append(d)
+            self.sources[name] = s
+        return self.sources[name]
+
+    def target(self, path, name, depth=0):
+        """What `path.name` means: a declaration, a constructor, or something
+        from outside the model."""
+        if path in self.files:
+            s = self.source(path)
+            if name in s.by_name:
+                return ("decl", s.by_name[name])
+            for skipped in s.skipped:
+                if skipped[1] == name:
+                    raise Unsupported(f"{path}.{name}: {skipped}")
+            wild = None
+            for p, old, new in s.reexports:
+                if old != "*" and new == name:
+                    return self.target(p, old, depth + 1)
+                if old == "*" and depth < 8:
+                    p = p if p in self.files else f"{path}.{p}"
+                    wild = wild or p in self.files and self.target(p, name, depth + 1)
+            return wild or None
+        module, _, type = path.rpartition(".")
+        if module in self.files:
+            found = self.target(module, type)
+            if found and found[0] == "decl" and found[1].kind == "data" and \
+                    any(name in m[0] for m in found[1].members):
+                return ("ctor", found[1], name)
+            return None
+        return ("outside", path, name)
+
+    def meanings(self, module, name):
+        """All meanings of a name as written in `module`, with leftover fields."""
+        s = self.source(module)
+        out = []
+        for path, old in s.scope.get(name, ()):
+            out.append((self.target(path, old), []))
+        if not out and name in s.by_name:
+            out.append((("decl", s.by_name[name]), []))
+        if not out:
+            out += [(("ctor", d, name), []) for d in s.constructors.get(name, ())]
+        if not out and "." in name:
+            first, *rest = name.split(".")
+            if first in s.modules:
+                found = self.target(s.modules[first], rest[0])
+                if found:
+                    return [(found, rest[1:])]
+            for (found, _) in self.meanings(module, first):
+                if found and found[0] == "decl" and found[1].kind == "data":
+                    if any(rest[0] in m[0] for m in found[1].members):
+                        out.append((("ctor", found[1], rest[0]), rest[1:]))
+                elif found and found[0] == "decl" and found[1].kind == "def":
+                    out.append((found, rest))
+                elif found and found[0] == "outside" and found[2] in ("Option", "Bool"):
+                    out.append((("outside", found[1], rest[0]), rest[1:]))
+        for found, _ in out:
+            if found is None:
+                raise Unsupported(f"{module}: {name} leads nowhere")
+        unique = []
+        for x in out:
+            if not any(x[1] == y[1] and x[0][0] == y[0][0] and all(a is b or a == b for a, b in zip(x[0], y[0])) for y in unique):
+                unique.append(x)
+        return unique
+
+    def operator(self, module, name):
+        found = self.meanings(module, name)
+        if len(found) != 1:
+            raise Unsupported(f"{module}: operator {name} has {len(found)} meanings")
+        return found[0][0]
+
+
+def mixfix(node):
+    if node.kind == "infix" and node.op not in ("→", "×", "⊎") or node.kind == "section":
+        return f"◌{node.op}◌"
+    if node.kind == "prefix":
+        return f"{node.op}◌"
+    return None
+
+
+def nodes(x):
+    """Every expression in a declaration, with the names bound around it left out."""
+    if isinstance(x, Node):
+        yield x
+        for k, v in x.__dict__.items():
+            if k not in ("kind", "line", "paren"):
+                yield from nodes(v)
+    elif isinstance(x, (list, tuple)):
+        for y in x:
+            yield from nodes(y)
+    elif isinstance(x, syntax.Binder):
+        yield from nodes(x.type)
+    elif isinstance(x, syntax.Decl):
+        yield from nodes([x.type, x.section, x.clauses])
+        if x.kind != "def":
+            yield from nodes([x.params, [m[1] for m in x.members]])
+    elif isinstance(x, syntax.Source):
+        for d in x.decls:
+            yield from nodes(d)
+
+
+def is_discrete(d):
+    type = d.type
+    while type.kind == "pi":
+        type = type.result
+    return d.instance and type.kind == "app" and type.head.kind == "name" and type.head.text == "DecidableEq"
+
+
+class Closure:
+    """The declarations that some roots need, in upstream's own order."""
+
+    def __init__(self, world, roots):
+        self.world, self.need, self.edges = world, {}, {}
+        todo = []
+        for r in roots:
+            module, _, name = r.rpartition(".")
+            todo.append(world.source(module).by_name[name])
+        while todo:
+            d = todo.pop()
+            if d.module in BY_HAND or id(d) in self.edges:
+                continue
+            self.edges[id(d)] = refs = self.references(d)
+            self.need.setdefault(d.module, []).append(d)
+            todo += refs
+        for ds in self.need.values():
+            ds.sort(key=lambda d: d.line)
+
+    def references(self, d):
+        w, s, out = self.world, self.world.source(d.module), []
+        for x in nodes(d):
+            names = [x.text] if x.kind == "name" else [mixfix(x)] if mixfix(x) else ["◌>>=◌"] if x.kind == "do" else []
+            for name in names:
+                if name.startswith("◌>>") and name not in s.scope and name not in s.by_name:
+                    continue
+                for found, _ in w.meanings(d.module, name):
+                    if found[0] in ("decl", "ctor"):
+                        out.append(found[1])
+                if x.kind == "do" and "bind" in s.by_name:
+                    out.append(s.by_name["bind"])
+        # Instances are found by their type, so the ones in reach count.
+        for name, targets in s.scope.items():
+            for path, old in targets:
+                found = w.target(path, old)
+                if found and found[0] == "decl" and found[1].instance:
+                    out.append(found[1])
+        for other in s.decls:
+            if other.instance and other is not d and other.line < d.last:
+                out.append(other)
+        return out
+
+
+def enclosed(text):
+    """Whether one pair of parentheses holds all of the text, unlike in `(a) | (b)`."""
+    depth = 0
+    for i, c in enumerate(text):
+        depth += (c == "(") - (c == ")")
+        if depth == 0:
+            return c == ")" and i == len(text) - 1
+    return False
+
+
+class Emitter:
+    """One file of Heather."""
+
+    def __init__(self, world, closure, module):
+        self.world, self.module, self.source = world, module, world.source(module)
+        self.closure, self.imports, self.space = closure, set(), None
+        self.used_comments = set()
+        self.local_wants = {}
+        self.locals = {}
+
+    # --- names
+
+    def fail(self, node, why):
+        raise Unsupported(f"{self.module}:{getattr(node, 'line', node)}: {why}")
+
+    def path(self, d):
+        """The Heather path of a declaration."""
+        if d.kind != "def":
+            return None, ident(d.name)
+        name = {"◌>>=◌": "bind"}.get(d.name, d.name)
+        owner, dash, rest = name.partition("-")
+        if dash and (owner[:1].isupper()):
+            return ident(owner), ident(rest)
+        if self.is_type(d.type):
+            return None, ident(name)
+        return ident(d.module.rpartition(".")[2]), ident(name)
+
+    @staticmethod
+    def is_type(t):
+        while t.kind == "pi" or t.kind == "infix" and t.op == "→":
+            t = t.result if t.kind == "pi" else t.right
+        return t.kind == "app" and t.head.kind == "name" and t.head.text == "Type"
+
+    def reach(self, d):
+        if d.module != self.module and d.module not in BY_HAND:
+            self.imports.add("x86::" + "::".join(d.module.split(".")[1:]))
+
+    def reference(self, d, env, node):
+        if d.module in BY_HAND:
+            return self.outside(d.module, d.name, node)
+        self.reach(d)
+        space, name = self.path(d)
+        if space is None:
+            return name
+        if space == self.space and name not in env.values():
+            return name
+        return f"{space}::{name}"
+
+    def outside(self, path, name, node):
+        self.imports.add(BASIC)
+        if path == "X86.Std.BitVec" or name in ("BitVec",):
+            self.imports.add(BITS)
+        if (path, name) in FUNCTIONS:
+            return FUNCTIONS[path, name]
+        if name in TYPES:
+            return TYPES[name][0]
+        if name in VALUES:
+            return VALUES[name]
+        self.fail(node, f"{path}.{name} has no counterpart")
+
+    def meanings(self, name, node):
+        return self.world.meanings(self.module, name)
+
+    def constructor(self, name, node):
+        """The constructors a name can stand for, or None for anything else."""
+        try:
+            found = self.meanings(name, node)
+        except Unsupported:
+            return None
+        out = []
+        for f, rest in found:
+            if rest:
+                return None
+            if f[0] == "ctor":
+                self.reach(f[1])
+                out.append((f[1], f[2]))
+            elif f[0] == "outside" and f[2] in VALUES and f[2] not in ("min", "max"):
+                out.append((None, VALUES[f[2]].split("::")[-1]))
+            else:
+                return None
+        return out or None
+
+    # --- expressions
+
+    def atom(self, x, env):
+        """Text that can stand beside an operator or before a dot."""
+        text = self.expr(x, env)
+        loose = x.kind in ("lambda", "if", "pi", "let", "prefix", "do") or x.kind == "infix" and x.op not in CALLS and x.op not in ("×", "⊎") \
+            or x.kind == "record" and x.base is not None or x.kind == "elim"
+        return f"({text})" if loose and not enclosed(text) else text
+
+    def expr(self, x, env, want=None):
+        return getattr(self, "e_" + x.kind)(x, env, want)
+
+    def e_number(self, x, env, want):
+        return x.text
+
+    def e_name(self, x, env, want):
+        return self.apply_name(x, [], env, want)
+
+    def e_app(self, x, env, want):
+        if x.head.kind == "name":
+            return self.apply_name(x.head, x.args, env, want)
+        return f"{self.atom(x.head, env)}({', '.join(self.args(x.args, env))})"
+
+    def args(self, args, env):
+        for mode, name, _ in args:
+            if mode != "explicit":
+                raise Unsupported(f"{self.module}: implicit argument of an unknown function")
+        return [self.expr(a, env) for _, _, a in args]
+
+    def apply_name(self, head, args, env, want):
+        name = head.text
+        if name == "Type":
+            if len(args) != 1 or args[0][2].kind != "number" or args[0][2].text != "0":
+                self.fail(head, "only Type 0")
+            return "Sort"
+        if name == "_" and not args:
+            return "_"
+        if name == "Unit":
+            return "Unit"
+        if name == "⊥":
+            self.imports.add(BASIC)
+            return "Bottom"
+        if name == "tt":
+            return "()"
+        if name in self.locals:
+            text, outer = self.locals[name]
+            args = [("explicit", None, Node("name", head.line, text=n)) for n in outer] + args
+            return self.call(text, args, env)
+        # A local variable, with fields after dots.
+        first, *fields = name.split(".")
+        if first in env:
+            wants = self.local_wants.get(first, ()) if not fields else ()
+            return self.call(env[first] + "".join("." + self.field(f) for f in fields), args, env, wants=wants)
+        if len(name) > 2 and name[0] == name[-1] == "◌" and not args and name[1:-1] in syntax.INFIX:
+            a, b = self.name_apart("a", env), self.name_apart("b", env)
+            node = Node("infix", head.line, op=name[1:-1], left=Node("name", head.line, text=a), right=Node("name", head.line, text=b))
+            return f"|{a}, {b}| {self.expr(node, {**env, a: a, b: b})}"
+        found = self.meanings(name, head)
+        if not found:
+            self.fail(head, f"unknown name {name}")
+        if len(found) > 1 and want is not None:
+            chosen = [x for x in found if x[0][0] == "ctor" and x[0][1] is want and not x[1]]
+            found = chosen or found
+        if len(found) > 1:
+            if all(f[0] == "ctor" and not rest for f, rest in found):
+                # The expected type picks the one that is meant.
+                for f, _ in found:
+                    self.reach(f[1])
+                names = {self.constructor_name(f[1], f[2]) for f, _ in found}
+                holes = {tuple(self.constructor_holes(f[1], f[2])) for f, _ in found}
+                if len(names) == 1 and len(holes) == 1:
+                    return self.call(names.pop(), args, env, holes.pop(), wants=self.wants(found[0][0][1], found[0][0][2]))
+            self.fail(head, f"{name} has {len(found)} meanings")
+        meaning, rest = found[0]
+        fields = "".join("." + self.field(f) for f in rest)
+        if meaning[0] == "ctor":
+            d, c = meaning[1], meaning[2]
+            self.reach(d)
+            return self.call(f"{ident(d.name)}::{self.constructor_name(d, c)}{fields}", args, env, self.constructor_holes(d, c), wants=self.wants(d, c))
+        if meaning[0] == "outside" or meaning[1].module in BY_HAND:
+            path, plain = (meaning[1], meaning[2]) if meaning[0] == "outside" else (meaning[1].module, meaning[1].name)
+            text = self.outside(path, plain, head)
+            if plain in TYPES and TYPES[plain][1]:
+                return self.type_call(text, [TYPES[plain][1]] * len(args), args, env)
+            if (path, plain) == ("X86.Std.BitVec", "ofNat") and len(args) == 2:
+                return f"bv({self.expr(args[1][2], env)}, {self.expr(args[0][2], env)})"
+            return self.call(text, args, env, wants=[want])
+        d = meaning[1]
+        text = self.reference(d, env, head) + fields
+        if d.kind != "def":
+            if fields:
+                self.fail(head, "a field of a type")
+            return self.type_call(text, self.parameter_kinds(d), args, env)
+        return self.call(text, args, env, implicits=self.implicits(d), wants=self.wants(d, None, want))
+
+    def wants(self, d, constructor=None, want=None):
+        """The type that each explicit argument should have, if it is one of
+        the model's. An argument of the result's own type should be `want`."""
+        if want is not None:
+            result = d.type
+            while result.kind == "pi" or result.kind == "infix" and result.op == "→":
+                result = result.result if result.kind == "pi" else result.right
+            result = self.innermost(result)
+            if result.kind != "name" or result.text not in self.implicits(d):
+                want = None
+        def one(type):
+            inner = self.innermost(type)
+            if want is not None and inner.kind == "name" and inner.text == result.text:
+                return want
+            return self.head_type(type, d.module)
+        return self.explicit(d.type if constructor is None else next(t for names, t, _ in d.members if constructor in names), one)
+
+    @staticmethod
+    def explicit(t, one):
+        """`one` of the type of every explicit argument."""
+        out = []
+        while t.kind == "pi" or t.kind == "infix" and t.op == "→":
+            if t.kind == "pi":
+                out += [one(b.type) for b in t.binders if b.mode == "explicit" for _ in b.names]
+                t = t.result
+            else:
+                out.append(one(t.left))
+                t = t.right
+        return out
+
+    @staticmethod
+    def innermost(type):
+        """`α` in `DecodeM α` and `List α`."""
+        while type.kind == "app" and type.args[-1][0] == "explicit":
+            type = type.args[-1][2]
+        return type
+
+    def call(self, text, args, env, holes=(), implicits=None, wants=()):
+        out, k, wants = [], 0, iter(wants)
+        for mode, name, a in args:
+            if mode == "explicit":
+                out.append(self.expr(a, env, next(wants, None)))
+                continue
+            if implicits is None:
+                raise Unsupported(f"{self.module}: implicit argument of {text}")
+            if name is None:
+                name, k = implicits[k], k + 1
+            out.append(f"{ident(name)} = {self.expr(a, env)}")
+        out = self.fill(holes, (), out) if out else out
+        return f"{text}({', '.join(out)})" if out else text
+
+    def type_call(self, text, kinds, args, env):
+        if len(args) > len(kinds) or any(m != "explicit" for m, _, _ in args):
+            raise Unsupported(f"{self.module}: arguments of {text}")
+        types = [self.expr(a, env) for (_, _, a), k in zip(args, kinds) if k == "<"]
+        values = [self.expr(a, env) for (_, _, a), k in zip(args, kinds) if k == "("]
+        return text + (f"<{', '.join(types)}>" if types else "") + (f"({', '.join(values)})" if values else "")
+
+    def parameter_kinds(self, d):
+        out = []
+        for b in d.section + d.params:
+            out += ["<" if self.is_type(b.type) and b.type.kind == "app" else "("] * len(b.names)
+        t = d.type
+        while t.kind in ("infix", "pi"):
+            out += ["("] * (sum(len(b.names) for b in t.binders) if t.kind == "pi" else 1)
+            t = t.result if t.kind == "pi" else t.right
+        return out
+
+    def implicits(self, d):
+        out = [n for b in d.section if b.mode == "implicit" for n in b.names]
+        t = d.type
+        while t.kind == "pi":
+            out += [n for b in t.binders if b.mode == "implicit" for n in b.names]
+            t = t.result
+        return out
+
+    def constructor_name(self, d, c):
+        return ident(c)
+
+    def constructor_holes(self, d, c):
+        """Heather's constructors take every argument in the open, so `_` stands
+        for the ones that upstream leaves out. Gives their positions."""
+        type, out, k = next(t for names, t, _ in d.members if c in names), [], 0
+        while type.kind == "pi" or type.kind == "infix" and type.op == "→":
+            for b in type.binders if type.kind == "pi" else [None]:
+                for _ in b.names if b else [None]:
+                    if b and b.mode == "implicit":
+                        out.append(k)
+                    k += 1
+            type = type.result if type.kind == "pi" else type.right
+        return out
+
+    @staticmethod
+    def fill(holes, given, explicit):
+        """All arguments in order, with `given` or `_` at the hidden positions."""
+        given, explicit, out = iter(given), iter(explicit), []
+        for k in range(1000):
+            x = next(given, "_") if k in holes else next(explicit, None)
+            if x is None:
+                break
+            out.append(x)
+        return out
+
+    def field(self, name):
+        return {"0": "fst", "1": "snd"}.get(name) or ident(name)
+
+    def e_project(self, x, env, want):
+        return f"{self.atom(x.value, env)}.{self.field(x.field)}"
+
+    def e_infix(self, x, env, want):
+        if x.op in ("×", "⊎"):
+            self.imports.add(BASIC)
+            return f"{'Pair' if x.op == '×' else 'Sum'}<{self.expr(x.left, env)}, {self.expr(x.right, env)}>"
+        if x.op == "→":
+            left = self.expr(x.left, env)
+            return f"{f'({left})' if x.left.kind in ('pi', 'infix') and x.left.op == '→' else left} → {self.expr(x.right, env)}"
+        self.standard(x)
+        if x.op in CALLS:
+            a, b = self.expr(x.left, env), self.expr(x.right, env)
+            if x.op == "∷" and b == "Nil":
+                return f"[{a}]"
+            return f"{CALLS[x.op]}({a}, {b})"
+        if x.op not in OPERATORS:
+            self.fail(x, f"operator {x.op}")
+        a, b = self.atom(x.left, env), self.atom(x.right, env)
+        # A chain of one operator keeps its natural shape.
+        if x.left.kind == "infix" and x.left.op == x.op and syntax.INFIX[x.op][1] == "l" and not x.left.paren:
+            a = self.expr(x.left, env)
+        if x.right.kind == "infix" and x.right.op == x.op and syntax.INFIX[x.op][1] == "r" and not x.right.paren:
+            b = self.expr(x.right, env)
+            return f"{a} {OPERATORS[x.op]} {b}" if x.op in ("&&", "||") else f"{a} {OPERATORS[x.op]} ({b})"
+        return f"{a} {OPERATORS[x.op]} {b}"
+
+    def e_pi(self, x, env, want):
+        env = dict(env)
+        types, values = self.generics(x.binders, env)
+        if types:
+            self.fail(x, "a function type over types")
+        return f"({', '.join(values)}) → {self.expr(x.result, env)}"
+
+    def standard(self, x):
+        """An operator must be the one from the hand-written base."""
+        found = self.world.operator(self.module, mixfix(x))
+        if found[0] == "decl" and found[1].module not in BY_HAND:
+            self.fail(x, f"{x.op} is redefined")
+        self.imports.add(BASIC)
+        if x.op in ("&&&", "|||", "^^^", "<<<", ">>>", "+++", "#", "~~~"):
+            self.imports.add(BITS)
+        elif x.op in ("<ᵇ", "≤ᵇ"):
+            self.imports.add("x86::Base::Prelude")
+
+    def e_prefix(self, x, env, want):
+        self.standard(x)
+        if x.op == "~~~":
+            return f"BitVec::complement({self.expr(x.arg, env)})"
+        return f"!{self.atom(x.arg, env)}"
+
+    def e_section(self, x, env, want):
+        v = self.name_apart("x", env)
+        env = {**env, "◌": v}
+        hole = Node("name", x.line, text="◌")
+        body = Node("infix", x.line, op=x.op, left=x.left or hole, right=x.right or hole)
+        return f"|{v}| {self.expr(body, env)}"
+
+    def e_action(self, x, env, want):
+        return f"(<- {self.expr(x.value, env)})"
+
+    def e_tuple(self, x, env, want):
+        self.imports.add(BASIC)
+        items = [self.expr(i, env) for i in x.items]
+        out = items[-1]
+        for i in reversed(items[:-1]):
+            out = f"MkPair({i}, {out})"
+        return out
+
+    def e_list(self, x, env, want):
+        """The elements have the type that `want` looks for inside a list."""
+        if not x.items:
+            self.imports.add(BASIC)
+            return "Nil"
+        parts = [self.commented(i.line, self.expr(i, env, want)) for i in x.items]
+        if len(x.items) > 3 and x.items[-1].line != x.line:
+            return "[\n" + ",\n".join(parts) + "\n]"
+        return "[" + ", ".join(parts) + "]"
+
+    def e_if(self, x, env, want):
+        self.no_action(x.yes, x.no)
+        return f"if {self.expr(x.cond, env)} {self.braced(x.yes, env, want)} else {self.expr(x.no, env, want) if x.no.kind == 'if' else self.braced(x.no, env, want)}"
+
+    def braced(self, x, env, want=None):
+        """The body of a function or branch. Actions inside run there."""
+        text = self.expr(x, env, want)
+        return text if x.kind in ("do", "let") and text.startswith("{") else "{ " + text + " }"
+
+    def no_action(self, *xs):
+        """Upstream runs an action before the whole statement, even one inside
+        a branch. Heather runs it in the branch. Refuse to guess."""
+        for x in xs:
+            for y in self.shallow(x):
+                if y.kind == "action":
+                    self.fail(y, "an action inside a branch or a function")
+
+    def shallow(self, x):
+        if isinstance(x, Node):
+            yield x
+            if x.kind != "do":
+                for k, v in x.__dict__.items():
+                    if k not in ("kind", "line", "paren"):
+                        yield from self.shallow(v)
+        elif isinstance(x, (list, tuple)):
+            for y in x:
+                yield from self.shallow(y)
+
+    def e_lambda(self, x, env, want):
+        self.no_action(x.body)
+        env, out = dict(env), []
+        for names, type in x.binders:
+            shown = f": {self.expr(type, env)}" if type else ""
+            for n in names:
+                out.append((self.bind(n, env) if n != "_" else "_") + shown)
+        return f"|{', '.join(out)}| {self.expr(x.body, env)}"
+
+    def e_let(self, x, env, want):
+        self.no_action(x.body)
+        env = dict(env)
+        line = self.set_line(x, env)
+        return "{ " + line + " " + self.expr(x.body, env, want) + " }"
+
+    def set_line(self, x, env):
+        value = self.expr(x.value, env)
+        type = f": {self.expr(x.type, env)}" if x.type else ""
+        if (self.module, self.function_name, x.name) in ANNOTATIONS:
+            type = ": " + ANNOTATIONS[self.module, self.function_name, x.name]
+        return f"let {self.bind(x.name, env)}{type} = {value};"
+
+    def e_do(self, x, env, want):
+        env, lines = dict(env), []
+        for s in x.body[:-1]:
+            if s.kind == "set":
+                line = self.set_line(s, env)
+            elif s.kind == "run":
+                line = f"<- {self.expr(s.value, env)};"
+            else:
+                value = self.expr(s.value, env)
+                if s.pattern.kind == "tuple":
+                    v = self.name_apart("pair", env)
+                    env["(pair)"] = v
+                    parts = s.pattern.items
+                    if len(parts) != 2 or any(p.kind != "name" for p in parts):
+                        self.fail(s, "tuple pattern")
+                    env[parts[0].text], env[parts[1].text] = f"{v}.fst", f"{v}.snd"
+                    line = f"let {v} <- {value};"
+                elif s.pattern.kind == "name":
+                    line = f"let {self.bind(s.pattern.text, env)} <- {value};"
+                else:
+                    self.fail(s, "pattern")
+            lines.append(self.commented(s.line, line))
+        last = x.body[-1]
+        if last.kind != "run":
+            self.fail(last, "a block without a result")
+        text = self.commented(last.line, self.expr(last.value, env, want))
+        trailing = self.trailing(x.line)
+        if not lines and not trailing and not any(y.kind == "action" for y in self.shallow(last.value)):
+            return text
+        if trailing:
+            return "{ // " + trailing + "\n" + "\n".join(lines + [text]) + "\n}"
+        return "{\n" + "\n".join(lines + [text]) + "\n}" if lines else "{ " + text + " }"
+
+    def e_elim(self, x, env, want):
+        self.no_action([a[1] for a in x.arms])
+        rows = []
+        for pattern, body, line in x.arms:
+            inner = dict(env)
+            rows.append(self.commented(line, f"{self.pattern(pattern, inner)} => {self.expr(body, inner, want)}"))
+        return f"match {self.expr(x.value, env)} {{\n" + ",\n".join(rows) + "\n}"
+
+    # --- records
+
+    def fields_of(self, d):
+        return [n for names, _, _ in d.members for n in names]
+
+    def e_record(self, x, env, want):
+        if x.base is not None:
+            groups = {}
+            for name, value, line in x.fields:
+                head, _, rest = name.partition(".")
+                groups.setdefault(head, []).append((rest, value, line))
+            base = self.atom(x.base, env)
+            out = []
+            for name, parts in groups.items():
+                if parts[0][0]:
+                    inner = Node("record", x.line, fields=parts, base=Node("project", x.line, value=x.base, field=name))
+                    value = self.expr(inner, env)
+                else:
+                    value = self.expr(parts[0][1], env)
+                out.append(f"{ident(name)} = {value}")
+            return f"{base} with {{ {', '.join(out)} }}"
+        d = self.record_type(x, want)
+        self.reach(d)
+        parts = [self.commented(line, f"{ident(n)} = {self.expr(v, env, self.field_type(d, n))}") for n, v, line in x.fields]
+        # Heather wants fields that a record inherits under the parent's name.
+        many = len(parts) > 3
+        return f"{ident(d.name)}(" + (("\n" + ",\n".join(parts) + "\n") if many else ", ".join(parts)) + ")"
+
+    def field_type(self, d, name):
+        type = next(t for names, t, _ in d.members if name in names)
+        return self.head_type(type, d.module)
+
+    def head_type(self, type, module):
+        """The type of the model that a type is, looking inside lists and actions, or None."""
+        while type.kind == "app" and type.head.kind == "name" and type.head.text in ("List", "Option"):
+            type = type.args[0][2]
+        head = type.head if type.kind == "app" else type
+        if head.kind != "name":
+            return None
+        try:
+            found = self.world.meanings(module, head.text)
+        except Unsupported:
+            return None
+        if len(found) == 1 and found[0][0][0] == "decl":
+            d = found[0][0][1]
+            if d.kind != "def":
+                return d
+            if d.kind == "def" and type.kind == "app" and any(self.is_type(b.type) for b in getattr(d.type, "binders", ())):
+                return self.head_type(type.args[-1][2], module)
+            if d.kind == "def" and self.is_type(d.type) and d.clauses:
+                body = d.clauses[0][1]
+                return self.result_type(body, d.module)
+        return None
+
+    def result_type(self, t, module):
+        while t.kind == "pi" or t.kind == "infix" and t.op == "→":
+            t = t.result if t.kind == "pi" else t.right
+        return self.head_type(t, module)
+
+    def record_type(self, x, want):
+        names = {n for n, _, _ in x.fields}
+        if want is not None and want.kind == "record" and set(self.fields_of(want)) == names:
+            return want
+        found = {}
+        s = self.source
+        for d in s.decls:
+            if d.kind == "record" and set(self.fields_of(d)) == names:
+                found[id(d)] = d
+        for targets in s.scope.values():
+            for path, old in targets:
+                t = self.world.target(path, old)
+                if t and t[0] == "decl" and t[1].kind == "record" and set(self.fields_of(t[1])) == names:
+                    found[id(t[1])] = t[1]
+        if not found:
+            for ds in self.closure.need.values():
+                for d in ds:
+                    if d.kind == "record" and set(self.fields_of(d)) == names:
+                        found[id(d)] = d
+        if len(found) != 1:
+            self.fail(x, f"{len(found)} records have the fields {sorted(names)}")
+        return next(iter(found.values()))
+
+    # --- patterns and binders
+
+    def name_apart(self, name, env):
+        """A name that hides nothing still in use."""
+        name = ident(name)
+        while name in env.values():
+            name += "'"
+        return name
+
+    def bind(self, name, env):
+        env[name] = name if name == "_" else ident(name)
+        taken = [k for k, v in env.items() if v == env[name] and k != name]
+        if taken:
+            env[name] = self.name_apart(env[name], {k: v for k, v in env.items() if k != name})
+        return env[name]
+
+    def pattern(self, x, env):
+        if x.kind == "name":
+            if x.text == "_":
+                return "_"
+            c = self.constructor(x.text, x)
+            if c is None:
+                return self.bind(x.text, env)
+            names = {self.constructor_name(d, n) if d else n for d, n in c}
+            if len(names) != 1:
+                self.fail(x, "pattern")
+            return names.pop()
+        if x.kind == "number":
+            return x.text
+        if x.kind == "list":
+            out = "Nil"
+            for i in reversed([self.pattern(i, env) for i in x.items]):
+                out = f"Cons({i}, {out})"
+            return out
+        if x.kind == "tuple":
+            parts = [self.pattern(i, env) for i in x.items]
+            out = parts[-1]
+            for p in reversed(parts[:-1]):
+                out = f"MkPair({p}, {out})"
+            return out
+        if x.kind == "infix" and x.op == "∷":
+            return f"Cons({self.pattern(x.left, env)}, {self.pattern(x.right, env)})"
+        if x.kind == "app" and x.head.kind == "name":
+            c = self.constructor(x.head.text, x)
+            if not c:
+                self.fail(x, f"pattern head {x.head.text}")
+            holes = {tuple(self.constructor_holes(d, n)) if d else () for d, n in c}
+            names = {self.constructor_name(d, n) if d else n for d, n in c}
+            if len(names) != 1 or len(holes) != 1:
+                self.fail(x, "pattern")
+            given = [self.pattern(a, env) for m, _, a in x.args if m == "implicit"]
+            shown = [self.pattern(a, env) for m, _, a in x.args if m == "explicit"]
+            return f"{names.pop()}({', '.join(self.fill(holes.pop(), given, shown))})"
+        self.fail(x, f"pattern {x.kind}")
+
+    # --- comments
+
+    def trailing(self, line):
+        c = self.source.comments.get(line)
+        if c and not c[1] and line not in self.used_comments:
+            self.used_comments.add(line)
+            return c[0]
+        return None
+
+    def commented(self, line, text):
+        """Put the comments that stand above `line` above `text`."""
+        out = []
+        k = line - 1
+        while (c := self.source.comments.get(k)) and c[1] and k not in self.used_comments:
+            self.used_comments.add(k)
+            out.append(c[0])
+            k -= 1
+        return "".join(f"\n// {c}".rstrip() for c in reversed(out)) + ("\n" if out else "") + text
+
+    # --- declarations
+
+    def generics(self, binders, env):
+        """`<A>` and `({ n: Nat }, x: T)` for the binders."""
+        types, values = [], []
+        for b in binders:
+            star = b.type.kind == "app" and self.is_type(b.type)
+            if star and b.mode == "implicit":
+                types += [self.bind(n, env) for n in b.names]
+                continue
+            type = self.expr(b.type, env)
+            names = [self.bind(n, env) for n in b.names]
+            if b.mode == "instance":
+                values += [f"inst {n}: {type}" for n in names]
+            elif b.mode == "implicit":
+                values.append(f"{{ {', '.join(names)}: {type} }}")
+            else:
+                values.append(f"{', '.join(names)}: {type}")
+        return types, values
+
+    def data(self, d):
+        env, types, values = {}, [], []
+        for b in d.section + d.params:
+            if self.is_type(b.type) and b.type.kind == "app":
+                types += [self.bind(n, env) for n in b.names]
+            else:
+                type = self.expr(b.type, env)
+                values.append(f"{', '.join(self.bind(n, env) for n in b.names)}: {type}")
+        head = ident(d.name) + (f"<{', '.join(types)}>" if types else "") + (f"({', '.join(values)})" if values else "")
+        if d.kind == "record":
+            return self.record(d, head, env)
+        if d.type.kind != "app":
+            head += f": {self.expr(d.type, env)}"
+        rows = []
+        for names, type, line in d.members:
+            for n in names:
+                rows.append(self.commented(line, ident(n) + self.constructor_type(d, type, dict(env))))
+        return f"inductive {head} {{\n" + ",\n".join(rows) + "\n}"
+
+    def constructor_type(self, d, type, env):
+        parts, k = [], 0
+        while True:
+            if type.kind == "pi":
+                for b in type.binders:
+                    if b.mode == "instance":
+                        self.fail(d.line, "an instance in a constructor")
+                    t = self.expr(b.type, env)
+                    parts.append(f"{', '.join(self.bind(n, env) for n in b.names)}: {t}")
+                type = type.result
+            elif type.kind == "infix" and type.op == "→":
+                t = self.expr(type.left, env)
+                name = self.name_apart("xyzuvw"[k], env)
+                k += 1
+                env[f"(field {k})"] = name
+                parts.append(f"{name}: {t}")
+                type = type.right
+            else:
+                break
+        result = f": {self.expr(type, env)}" if d.type.kind != "app" else ""
+        return (f"({', '.join(parts)})" if parts else "") + result
+
+    def record(self, d, head, env):
+        parents, rows = [], []
+        for names, type, line in d.members:
+            if len(names) == 1 and names[0] in d.opened:
+                if rows:
+                    self.fail(line, "an opened field after an ordinary one")
+                parents.append(f"{self.expr(type, env)} as {ident(names[0])}")
+                continue
+            t = self.expr(type, env)
+            for n in names:
+                rows.append(self.commented(line, f"{self.bind(n, env)}: {t}"))
+        extends = f" extends {', '.join(parents)}" if parents else ""
+        return f"record {head}{extends} {{\n" + ",\n".join(rows) + "\n}"
+
+    def signature(self, d):
+        """Binders one by one, as (name or None, type, mode), and the result."""
+        out = [(n, b.type, b.mode) for b in d.section for n in b.names]
+        t = d.type
+        while True:
+            if t.kind == "pi":
+                out += [(n, b.type, b.mode) for b in t.binders for n in b.names]
+                t = t.result
+            elif t.kind == "infix" and t.op == "→":
+                out.append((None, t.left, "explicit"))
+                t = t.right
+            else:
+                return out, t
+
+    def index_names(self, type):
+        """The variables that say which member of an indexed type this is."""
+        if type.kind != "app" or type.head.kind != "name":
+            return []
+        found = self.meanings(type.head.text, type)
+        if not found or found[0][0][0] != "decl" or found[0][0][1].kind != "data" or found[0][0][1].type.kind == "app":
+            return []
+        return [a.text for _, _, a in type.args if a.kind == "name"]
+
+    def indexed(self, type, pattern, env):
+        """A pattern. In the arm of an indexed type's constructor its own
+        arguments stand for the size that the function was given."""
+        text = self.pattern(pattern, env)
+        names = self.index_names(type)
+        if names and pattern.kind == "app":
+            (d, c), = self.constructor(pattern.head.text, pattern)
+            if self.constructor_holes(d, c) == [0] and len(names) == 1:
+                size = self.name_apart(names[0], env)
+                env.update({k: size for k, v in list(env.items()) if v == env.get(names[0])})
+                text = text.replace("(_", f"({size}", 1)
+        return text
+
+    def function(self, d, name):
+        """One `fn`. Clauses become a match on the columns that test something."""
+        self.function_name = d.name
+        self.local_wants = {n: self.explicit(t, lambda t: self.head_type(t, d.module)) for n, t, _ in self.signature(d)[0] if n}
+        section = sum(len(b.names) for b in d.section)
+        params, result = self.signature(d)
+        if not d.clauses:
+            self.fail(d.line, f"{d.name} has no body")
+        patterns = [[a for m, _, a in ps if m == "explicit"] for ps, _, _, _ in d.clauses]
+        count = len(patterns[0])
+        if any(len(p) != count for p in patterns):
+            self.fail(d.line, "clauses of different lengths")
+        explicit = [i for i, p in enumerate(params) if p[2] == "explicit" and i >= section]
+        if count > len(explicit):
+            self.fail(d.line, f"{d.name} binds {count} of {len(explicit)} arguments")
+        cut = explicit[count] if count < len(explicit) else len(params)
+        rest, params = params[cut:], params[:cut]
+        columns = [i for i in explicit[:count]]
+        env, types, values = {}, [], []
+        variable = lambda x: x.kind == "name" and (x.text == "_" or self.constructor(x.text, x) is None)
+        for i, (n, type, mode) in enumerate(params):
+            if n is None or n == "_":
+                rows = [p[columns.index(i)] for p in patterns] if i in columns else []
+                n = next((x.text for x in rows if variable(x) and x.text != "_"), None)
+                n = self.name_apart(n or "xyzuvw"[columns.index(i) % 6], env)
+                params[i] = (n, type, mode)
+            t = self.expr(type, env)
+            shown = self.bind(n, env)
+            if mode == "implicit" and t == "Sort":
+                types.append(shown)
+            elif mode == "instance":
+                values.append(("inst " + shown, t))
+            else:
+                values.append((("{", shown) if mode == "implicit" else shown, t))
+        out = self.expr(self.rebuild(rest, result), env)
+        head = f"fn {name}" + (f"<{', '.join(types)}>" if types else "") + self.parameters(values) + f" → {out}"
+        want = self.result_type(self.rebuild(rest, result), self.module)
+        tested = [k for k in range(count) if not all(variable(p[k]) for p in patterns)]
+        bodies = []
+        for (given, body, where, line), row in zip(d.clauses, patterns):
+            inner = dict(env)
+            shown = []
+            implicit = [a for m, _, a in given if m != "explicit"]
+            names = [params[i][0] for i in range(section, len(params)) if params[i][2] != "explicit"]
+            for x, n in zip(implicit, names):
+                if x.kind != "name":
+                    self.fail(line, "an implicit pattern")
+                if x.text != "_":
+                    inner[x.text] = env[n]
+            for k, x in enumerate(row):
+                if variable(x) and x.text != "_":
+                    inner[x.text] = env[params[columns[k]][0]]
+            for k in tested:
+                shown.append("_" if variable(row[k]) else self.indexed(params[columns[k]][1], row[k], inner))
+            if where:
+                self.locals = where.names
+            bodies.append((shown, body, inner, line))
+        if not tested:
+            if len(bodies) != 1:
+                self.fail(d.line, "clauses that test nothing")
+            _, body, inner, line = bodies[0]
+            return head + " " + self.commented(line, self.braced(body, inner, want))
+        subject = [env[params[columns[k]][0]] for k in tested]
+        rows = []
+        for shown, body, inner, line in bodies:
+            self.no_action(body)
+            left = shown[0] if len(shown) == 1 else f"({', '.join(shown)})"
+            rows.append(self.commented(line, f"{left} => {self.expr(body, inner, want)}"))
+        on = subject[0] if len(subject) == 1 else f"({', '.join(subject)})"
+        # Other arguments whose types mention the size of the tested one.
+        moved = [env[n] for i, (n, t, _) in enumerate(params) if n not in [params[columns[k]][0] for k in tested]
+                 for v in self.index_names(params[columns[tested[0]]][1])
+                 if v != n and any(x.kind == "name" and x.text == v for x in nodes(t))]
+        if moved:
+            if len(subject) > 1:
+                self.fail(d.line, "a match on several values with a size")
+            on += f" generalizing ({', '.join(moved)})"
+        return f"{head} {{\nmatch {on} {{\n" + ",\n".join(rows) + "\n}\n}"
+
+    @staticmethod
+    def rebuild(rest, result):
+        """The type of a function that still takes `rest`."""
+        for n, type, mode in reversed(rest):
+            if n is None and mode == "explicit":
+                result = Node("infix", result.line, op="→", left=type, right=result)
+            else:
+                result = Node("pi", result.line, binders=[syntax.Binder([n], type, mode)], result=result)
+        return result
+
+    @staticmethod
+    def parameters(values):
+        """Join neighbours of one type, as in `(a, b: Nat)`."""
+        out = []
+        for name, type in values:
+            hidden = isinstance(name, tuple)
+            plain = name[1] if hidden else name
+            if out and out[-1][1] == type and out[-1][2] == hidden and not plain.startswith("inst ") and not out[-1][0][0].startswith("inst "):
+                out[-1][0].append(plain)
+            else:
+                out.append([[plain], type, hidden])
+        shown = [f"{{ {', '.join(n)}: {t} }}" if h else f"{', '.join(n)}: {t}" for n, t, h in out]
+        return f"({', '.join(shown)})" if shown else ""
+
+    def lift(self, d, where):
+        """Turn a function's local ones into neighbours that take the outer
+        arguments they mention."""
+        params, _ = self.signature(d)
+        where.names, out = {}, []
+        for w in where.decls:
+            w.module = self.module
+            bound = {x.text for ps, _, _, _ in w.clauses for x in nodes([p[2] for p in ps]) if x.kind == "name"}
+            used = {x.text.split(".")[0] for x in nodes(w) if x.kind == "name"} - bound
+            outer = [(n, t) for n, t, mode in params if n in used and mode == "explicit"]
+            w.section = [syntax.Binder([n], t, "explicit") for n, t in outer]
+            space, name = self.path(d)
+            where.names[w.name] = (f"{name}_{w.name}", [n for n, _ in outer])
+            out.append((space, self.function(w, f"{name}_{w.name}")))
+        return out
+
+    # --- equality tests
+
+    def equality(self, d):
+        """Upstream derives these from a proof that equality is decidable."""
+        type = d.type
+        while type.kind == "pi":
+            type = type.result
+        type = type.args[0][2]
+        head = type.head if type.kind == "app" else type
+        found = self.world.meanings(self.module, head.text)[0][0] if head.kind == "name" else None
+        if found and found[0] == "outside":
+            # The hand-written base has the one for lists and options.
+            return [], None
+        if not found or found[0] != "decl" or found[1].kind == "def":
+            self.fail(d.line, f"equality on {head}")
+        t = found[1]
+        types, values = [], []
+        for b, kind in zip([b for b in t.params for _ in b.names], self.parameter_kinds(t)):
+            (types if kind == "<" else values).append(b)
+        tn, vn = [n for b in t.params if b in types for n in b.names], [n for b in t.params if b in values for n in b.names]
+        full = ident(t.name) + (f"<{', '.join(tn)}>" if tn else "") + (f"({', '.join(vn)})" if vn else "")
+        given = ", ".join([f"inst d{n}: DecidableEq<{n}>" for n in tn]
+                          + [f"{{ {n}: {self.expr(b.type, {})} }}" for b in t.params if b in values for n in b.names])
+        over = (f"<{', '.join(tn)}>" if tn else "") + (f"({given})" if given else "")
+        given = given + ", " if given else ""
+        over = over + " " if over else ""
+        self.reach(t)
+        space, gen = ident(t.name), f"<{', '.join(tn)}>" if tn else ""
+        if t.kind == "record":
+            tests = [f"beq(a.{self.field(n)}, b.{self.field(n)})" for n in self.fields_of(t)]
+            return [(space, f"fn same{gen}({given}a, b: {full}) → Bool {{ {' && '.join(tests)} }}")], f"instance{over or ' '}DecidableEq<{full}> {{ beq := {space}::same }}"
+        members = [(c, type) for names, type, _ in t.members for c in names]
+        if all(type.kind == "name" for _, type in members):
+            self.imports.add("x86::Std::Nat")
+            rows = ",\n".join(f"{ident(c)} => {i}" for i, (c, _) in enumerate(members))
+            return [(space, f"fn position{gen}({given}x: {full}) → Nat {{\nmatch x {{\n{rows}\n}}\n}}")], \
+                f"instance{over or ' '}DecidableEq<{full}> {{ beq := |a, b| beq({space}::position(a), {space}::position(b)) }}"
+        rows = []
+        for c, type in members:
+            n = 0
+            while type.kind == "pi" or type.kind == "infix" and type.op == "→":
+                n += sum(len(b.names) for b in type.binders) if type.kind == "pi" else 1
+                type = type.result if type.kind == "pi" else type.right
+            left, right = [f"x{i}" for i in range(n)], [f"y{i}" for i in range(n)]
+            test = " && ".join(f"beq({x}, {y})" for x, y in zip(left, right)) or "true"
+            show = lambda xs: f"({', '.join(xs)})" if xs else ""
+            rows.append(f"({ident(c)}{show(left)}, {ident(c)}{show(right)}) => {test}")
+        rows.append("(_, _) => false")
+        return [(space, f"fn same{gen}({given}a, b: {full}) → Bool {{\nmatch (a, b) {{\n" + ",\n".join(rows) + "\n}\n}")], \
+            f"instance{over or ' '}DecidableEq<{full}> {{ beq := {space}::same }}"
+
+    # --- the file
+
+    def file(self, commit):
+        blocks = []
+        for d in self.closure.need[self.module]:
+            doc = [f"// {c}".rstrip() for c in d.doc]
+            for k in range(d.line - len(d.doc), d.line):
+                self.used_comments.add(k)
+            if d.kind != "def":
+                self.space = None
+                made = [(None, self.data(d))]
+            elif is_discrete(d):
+                self.space = None
+                self.imports.add(BASIC)
+                helpers, instance = self.equality(d)
+                if instance is None:
+                    continue
+                made = [*helpers, (None, instance)]
+            elif d.instance:
+                self.fail(d.line, f"instance {d.name}")
+            elif d.name == "◌>>◌" or d.name == "◌>>=◌" and "bind" in self.source.by_name:
+                continue
+            else:
+                space, name = self.path(d)
+                self.space = space
+                made = []
+                for given, _, where, _ in d.clauses:
+                    if where:
+                        made += self.lift(d, where)
+                made.append((space, self.function(d, name)))
+                self.locals = {}
+            left = [c for k, c in sorted(self.source.comments.items())
+                    if d.line <= k <= d.last and k not in self.used_comments and c[0]]
+            for k in range(d.line, d.last + 1):
+                self.used_comments.add(k)
+            doc += [f"// {c[0]}" for c in left]
+            made[0] = (made[0][0], "\n".join(doc + [made[0][1]]))
+            blocks += made
+        out, inside = [], None
+        for space, text in blocks:
+            if space != inside:
+                if inside:
+                    out.append("}\n")
+                if space:
+                    out.append(f"namespace {space} {{")
+                inside = space
+            out.append(text + "\n")
+        if inside:
+            out.append("}\n")
+        # Instances are found through imports, so bring in the ones upstream names.
+        for targets in self.source.scope.values():
+            for path, old in targets:
+                t = self.world.target(path, old)
+                if t and t[0] == "decl" and t[1].instance:
+                    if t[1].module in BY_HAND:
+                        self.imports.add("x86::" + "::".join(t[1].module.split(".")[1:]))
+                    elif t[1] in self.closure.need.get(t[1].module, ()):
+                        self.reach(t[1])
+        header = [f"// {c}".rstrip() for c in self.source.header]
+        header.append(f"// Translated from Rattle's {self.module.replace('.', '/')}.antt (commit {commit[:12]}) by")
+        header.append("// scripts/rattle-import. Change the script, not this file.")
+        me = "x86::" + "::".join(self.module.split(".")[1:])
+        imports = [f"import {m};" for m in sorted(self.imports) if m != me]
+        return "\n".join(header) + "\n" + "\n".join(imports) + "\n\n" + "\n".join(out)

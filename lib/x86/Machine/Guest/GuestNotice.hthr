@@ -1,0 +1,59 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Points inside an instruction or a delivery at which a guest may exit.
+// Translated from Rattle's X86/Machine/Guest/GuestNotice.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Virt;
+import x86::Std::Nat;
+
+inductive TaskSource {
+    call,
+    iret,
+    jump,
+    gate
+}
+
+namespace TaskSource {
+    fn position(x: TaskSource) → Nat {
+        match x {
+            call => 0,
+            iret => 1,
+            jump => 2,
+            gate => 3
+        }
+    }
+}
+
+instance DecidableEq<TaskSource> {
+    beq := |a, b| beq(TaskSource::position(a), TaskSource::position(b))
+}
+
+record TaskRequest {
+    target: Selector,
+    source: TaskSource,
+    errorCode: Option<Bits(64)>,
+    // The registers that the old task would save.
+    leaving: Regs
+}
+
+// What a guest tells its host, which may take over.
+inductive GuestNotice {
+    delivering(e: Interrupt, returnTo: Bits(64)),
+    delivered,
+    // The delivery of a user interrupt starts.
+    userInterrupt,
+    // An instruction faults: where it ends, and whether it would have read the place that the
+    // host's tables refuse it to write.
+    refused(next: Bits(64), readsFirst: Option<Bool>),
+    // A register of the virtual interrupt controller is about to be written.
+    writesApic(offset: Nat),
+    lockedBus,
+    taskSwitch(x: TaskRequest),
+    exit(x: VmExit)
+}

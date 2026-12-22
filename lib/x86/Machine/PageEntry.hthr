@@ -1,0 +1,40 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The levels of the page-table tree and the fields of an entry. SDM 3A 5.3 to 5.5, APM 2 5.4.1.
+// Translated from Rattle's X86/Machine/PageEntry.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+// `pt` tables hold the entries for the smallest pages.
+inductive PageLevel {
+    pt,
+    pd,
+    pdpt,
+    pml4,
+    pml5,
+    // The four entries above `pd` for 32-bit addresses. They have no rights or accessed flag.
+    paePdpt,
+    // Tables of 4-byte entries.
+    pt32,
+    pd32
+}
+
+namespace PageLevel {
+    fn position(x: PageLevel) → Nat {
+        match x {
+            pt => 0,
+            pd => 1,
+            pdpt => 2,
+            pml4 => 3,
+            pml5 => 4,
+            paePdpt => 5,
+            pt32 => 6,
+            pd32 => 7
+        }
+    }
+}
+
+instance DecidableEq<PageLevel> {
+    beq := |a, b| beq(PageLevel::position(a), PageLevel::position(b))
+}

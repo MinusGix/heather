@@ -1,0 +1,59 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// What is fixed when the machine starts. Theorems quantify over it. A logical processor is one
+// hardware thread; several may share a physical core, and several cores a socket. Behaviours a
+// theorem may assume away are in `profile`; rules that follow the vendor are `Quirk`s.
+// `Chip/Claim` says which configurations describe real systems.
+// Translated from Rattle's X86/Config/Config.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::ChipResult;
+import x86::Config::Feature;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+inductive Vendor {
+    intel,
+    amd
+}
+
+namespace Vendor {
+    fn position(x: Vendor) → Nat {
+        match x {
+            intel => 0,
+            amd => 1
+        }
+    }
+}
+
+instance DecidableEq<Vendor> {
+    beq := |a, b| beq(Vendor::position(a), Vendor::position(b))
+}
+
+// What is fixed about one logical processor.
+record CpuModel {
+    vendor: Vendor,
+    // What CPUID reports to 64-bit code when none of the switches in `Msr/MsrSwitch` applies.
+    // Absent leaves are zero.
+    cpuid: (leaf, subleaf: Nat) → CpuidResult,
+    // The processor's value for a `ChipResult`, given the operands and control bits. Where the manual
+    // gives a bound, an answer outside it is replaced by the exact result.
+    result: ChipResult → (width: Nat, inputs: List<Nat>) → Bits(width),
+    // Numbers that name no model-specific register here, whatever the platform stores.
+    lacksMsr: Bits(32) → Bool,
+    // The features that work. CPUID may list fewer, as when a hypervisor hides some.
+    features: Feature → Bool,
+    vmx: VmxSupport
+}
+
+namespace CpuModel {
+    fn has(c: CpuModel, f: Feature) → Bool { c.features(f) }
+
+    // Zero without AVX10. New instructions start at version 2, which may be hidden. SDM 1 16.2.
+    fn avx10Version(c: CpuModel) → Nat { if has(c, Feature::avx10) { max(Bits::field(c.cpuid(0x24, 0).ebx, 0, 8), if has(c, Feature::avx10v2) { 2 } else { 0 }) } else { 0 } }
+
+    // AVX10 after version 2, whose encodings are not known.
+    fn hasLaterAvx10(c: CpuModel) → Bool { blt(2, avx10Version(c)) }
+}

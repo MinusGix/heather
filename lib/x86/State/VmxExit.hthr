@@ -1,0 +1,21 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What a VMX exit reports, and the numbers of exit reasons. SDM 3C 27, 3D Appendix C.
+// Translated from Rattle's X86/State/VmxExit.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+
+// What an exit reports. `none` is a value the manual leaves open.
+record VmxExit {
+    code: Nat,
+    qualification: Option<Bits(64)>,
+    linear: Option<Bits(64)>,
+    // The event that exits, with its error code in the upper half.
+    event: Option<Bits(64)>,
+    nextRip: Option<Bits(64)>,
+    // Fields that get another value than the usual one.
+    details: VmcsFields
+}

@@ -1,0 +1,320 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Readers for the operand types. `reg` and `rm` are the two fields of the ModRM byte, and `vvvv`
+// is the register named in a VEX or EVEX prefix.
+// Translated from Rattle's X86/Decode/Field.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace Field {
+    fn regNumber → DecodeM(Nat) { DecodeM::pure(Head::regOf((<- DecodeM::modrm)) + (<- DecodeM::head).r) }
+
+    fn rmNumber → DecodeM(Nat) { DecodeM::pure(Head::rmOf((<- DecodeM::modrm)) + (<- DecodeM::head).b) }
+
+    fn opcodeNumber → DecodeM(Nat) { DecodeM::pure(Bits::field((<- DecodeM::head).opcode, 0, 3) + (<- DecodeM::head).b) }
+
+    fn reachable(n: Nat) → DecodeM(Nat) { DecodeM::pure(if (<- DecodeM::in64BitMode) { n } else { n % 8 }) }
+
+    fn vvvvNumber → DecodeM(Nat) {
+        <- DecodeM::consume(PrefixField::vvvv);
+        <- DecodeM::consume(PrefixField::v4);
+        reachable((<- DecodeM::head).vvvv + (<- DecodeM::head).v4)
+    }
+
+    fn registerOnly(number: DecodeM(Nat)) → DecodeM(Nat) {
+        <- DecodeM::require((<- DecodeM::isRegister));
+        number
+    }
+
+    fn opSize16or32 → DecodeM(Size16To32) { DecodeM::pure(if beq((<- DecodeM::opSize), Size16Up::b16) { Size16To32::b16 } else { Size16To32::b32 }) }
+
+    fn gpr(number: DecodeM(Nat)) → DecodeM(Gpr) {
+        let n <- number;
+        <- DecodeM::require(blt(n, 16) || Dialect::apx((<- DecodeM::dialect)));
+        DecodeM::pure(Gpr::ofNumber(n))
+    }
+
+    // Byte registers 4 to 7 without REX are the high bytes.
+    fn register(sz: Size, number: DecodeM(Nat)) → DecodeM(Reg(sz)) {
+        match sz {
+            b8 => {
+                let n <- number;
+                let highBytes: List<Pair<Nat, HighByte>> = [MkPair(4, HighByte::ah), MkPair(5, HighByte::ch), MkPair(6, HighByte::dh), MkPair(7, HighByte::bh)];
+                let high = if (<- DecodeM::head).rex { None } else { List::lookup(n, highBytes) };
+                DecodeM::pure(Option::getD(Option::map(Reg::high, high), Reg::low(_, Gpr::ofNumber(n))))
+            },
+            _ => { DecodeM::pure(Reg::low(_, (<- gpr(number)))) }
+        }
+    }
+
+    fn reg({ sz: Size }) → DecodeM(Reg(sz)) { register(sz, regNumber) }
+
+    fn regGpr → DecodeM(Gpr) { gpr(regNumber) }
+
+    fn rmGpr → DecodeM(Gpr) { gpr(rmNumber) }
+
+    fn opcodeGpr → DecodeM(Gpr) { gpr(opcodeNumber) }
+
+    fn vvvvGpr → DecodeM(Gpr) { gpr(vvvvNumber) }
+
+    fn rmReg({ sz: Size }) → DecodeM(Reg(sz)) { register(sz, registerOnly(rmNumber)) }
+
+    fn opcodeReg({ sz: Size }) → DecodeM(Reg(sz)) { register(sz, opcodeNumber) }
+
+    fn rm({ sz: Size }) → DecodeM(RegMem(sz)) { DecodeM::regOrMem({ DecodeM::pure(RegMem::reg((<- rmReg))) }, RegMem::mem) }
+
+    fn rmSource({ sz: Size }) → DecodeM(RegMemImm(sz)) { DecodeM::regOrMem({ DecodeM::pure(RegMemImm::reg((<- rmReg))) }, RegMemImm::mem) }
+
+    fn regMem16 → DecodeM(RegMem16) { DecodeM::regOrMem({ DecodeM::pure(RegMem16::reg((<- DecodeM::opSize), (<- rmGpr))) }, RegMem16::mem) }
+
+    // With EVEX.X set, AMD may misread RSP. AMD erratum 1513.
+    fn vectorGpr → DecodeM(GprMem) {
+        let g <- gpr(registerOnly(rmNumber));
+        let h <- DecodeM::head;
+        DecodeM::pure(if beq(g, Gpr::rsp) && beq(h.encoding, Encoding::evex) && bne(h.x, 0) && (<- DecodeM::amd) { GprMem::anyRsp } else { GprMem::reg(g) })
+    }
+
+    fn gprMem → DecodeM(GprMem) { DecodeM::regOrMem(vectorGpr, GprMem::mem) }
+
+    fn unsigned(n: Nat) → DecodeM(Bits(n)) { DecodeM::pure(Bits::zext(n, (<- DecodeM::parse(Parser::unsigned(n))))) }
+
+    fn imm8 → DecodeM(Bits(8)) { unsigned(8) }
+
+    // An immediate byte whose bits from `used` up are reserved.
+    fn controlByte(d: Choice, used: Nat) → DecodeM(Byte) {
+        let b <- imm8;
+        <- DecodeM::reservedIf(d, bne(b >> used, bv(0, 8)));
+        DecodeM::pure(b)
+    }
+
+    // At most four bytes, sign-extended.
+    fn signedFor(sz: Size) → DecodeM(Bits(64)) { DecodeM::parse(Parser::signed(min(Size::bits(sz), 32))) }
+
+    fn imm(sz: Size) → DecodeM(Bits(Size::bits(sz))) { DecodeM::pure(Bits::zext(Size::bits(sz), (<- signedFor(sz)))) }
+
+    fn signedImm8(sz: Size) → DecodeM(Bits(Size::bits(sz))) { DecodeM::pure(Bits::zext(Size::bits(sz), (<- signedFor(Size::b8)))) }
+
+    fn regSource({ sz: Size }) → DecodeM(RegImm(sz)) { DecodeM::pure(RegImm::reg((<- reg))) }
+
+    fn immSource({ sz: Size }, v: DecodeM(Bits(Size::bits(sz)))) → DecodeM(RegImm(sz)) { DecodeM::pure(RegImm::imm((<- v))) }
+
+    fn fullImm({ sz: Size }) → DecodeM(RegImm(sz)) { immSource(imm(sz)) }
+
+    // One byte, sign-extended.
+    fn byteImm({ sz: Size }) → DecodeM(RegImm(sz)) { immSource(signedImm8(sz)) }
+
+    fn asSource({ sz: Size }, x: RegImm(sz)) → RegMemImm(sz) {
+        match x {
+            reg(r) => RegMemImm::reg(r),
+            imm(v) => RegMemImm::imm(v)
+        }
+    }
+
+    fn lock → DecodeM(Lock) {
+        <- DecodeM::consume(PrefixField::lock);
+        DecodeM::pure(if (<- DecodeM::head).lock { Lock::locked } else { Lock::unlocked })
+    }
+
+    fn rmwDest({ sz: Size }) → DecodeM(RmwDest(sz)) { if (<- DecodeM::isRegister) { DecodeM::pure(RmwDest::reg((<- rmReg))) } else { DecodeM::pure(RmwDest::mem((<- lock), (<- DecodeM::mem))) } }
+
+    fn rmOperands({ sz: Size }, right: DecodeM(RegImm(sz))) → DecodeM(TwoOperands(sz)) { if (<- DecodeM::isRegister) { DecodeM::pure(TwoOperands::reg((<- rmReg), asSource((<- right)))) } else { DecodeM::pure(TwoOperands::mem((<- DecodeM::mem), (<- right))) } }
+
+    fn inPlace({ sz: Size }, x: TwoOperands(sz)) → DecodeM(RmwOperands(sz)) {
+        match x {
+            reg(dst, src) => DecodeM::pure(RmwOperands::reg(dst, src)),
+            mem(dst, src) => { DecodeM::pure(RmwOperands::mem((<- lock), dst, src)) }
+        }
+    }
+
+    fn rmwOperands({ sz: Size }, right: DecodeM(RegImm(sz))) → DecodeM(RmwOperands(sz)) { inPlace((<- rmOperands(right))) }
+
+    // The operand bytes are read and dropped.
+    fn ignoringOperand<α>(x: α) → DecodeM(α) {
+        <- DecodeM::skipOperand;
+        DecodeM::pure(x)
+    }
+
+    fn condOf(code: Nat) → Cond { List::getD([Cond::overflow, Cond::noOverflow, Cond::below, Cond::aboveOrEqual, Cond::equal, Cond::notEqual, Cond::belowOrEqual, Cond::above, Cond::negative, Cond::nonNegative, Cond::parityEven, Cond::parityOdd, Cond::less, Cond::greaterOrEqual, Cond::lessOrEqual], code, Cond::greater) }
+
+    fn cond → DecodeM(Cond) { DecodeM::pure(condOf(Bits::field((<- DecodeM::head).opcode, 0, 4))) }
+
+    fn apxBit(f: PrefixField, on: Bool) → DecodeM(Bool) {
+        if on {
+            <- DecodeM::require((<- DecodeM::has(Feature::apxNciNddNf)));
+            <- DecodeM::consume(f);
+            DecodeM::pure(true)
+        } else { DecodeM::pure(false) }
+    }
+
+    fn nd → DecodeM(Bool) { apxBit(PrefixField::nd, (<- DecodeM::head).nd) }
+
+    // The top bit of the mask field.
+    fn nf → DecodeM(Bool) { apxBit(PrefixField::aaa, beq((<- DecodeM::head).aaa, bv(4, 3))) }
+
+    fn flagEffect → DecodeM(FlagEffect) { DecodeM::pure(if (<- nf) { FlagEffect::keep } else { FlagEffect::set }) }
+
+    fn ndd<α>({ sz: Size }, same: DecodeM(α)) → DecodeM(Ndd<α, RegMem(sz)>) { if (<- nd) { DecodeM::pure(Ndd::into((<- vvvvGpr), (<- rm))) } else { DecodeM::pure(Ndd::inPlace((<- same))) } }
+
+    fn gprDest → DecodeM(Ndd<Gpr, Gpr>) { if (<- nd) { DecodeM::pure(Ndd::into((<- vvvvGpr), (<- regGpr))) } else { DecodeM::pure(Ndd::inPlace((<- regGpr))) } }
+
+    fn nddOperands({ sz: Size }, operands: TwoOperands(sz)) → DecodeM(Ndd<RmwOperands(sz), TwoOperands(sz)>) { if (<- nd) { DecodeM::pure(Ndd::into((<- vvvvGpr), operands)) } else { DecodeM::pure(Ndd::inPlace((<- inPlace(operands)))) } }
+
+    fn vec(number: DecodeM(Nat)) → DecodeM(VReg) { DecodeM::pure(Bits::ofNat(5, (<- number))) }
+
+    // REX2 does not reach the upper vector registers.
+    fn vecReg → DecodeM(VReg) { vec({ DecodeM::pure((<- regNumber) % (if (<- DecodeM::head).rex2 { 16 } else { 32 })) }) }
+
+    fn vvvvVec → DecodeM(VReg) { vec(vvvvNumber) }
+
+    // A register named by the high half of an immediate byte (/is4).
+    fn is4 → DecodeM(VReg) { vec({ reachable(Bits::field((<- imm8), 4, 4)) }) }
+
+    // EVEX.X is the fifth bit, not the B4 of APX. APX 3.1.2.3.3.
+    fn vecRm → DecodeM(VReg) {
+        vec(registerOnly({
+            let h <- DecodeM::head;
+            DecodeM::pure(((<- rmNumber) % 16) + (if beq(h.encoding, Encoding::evex) { 2 * h.x } else { 0 }))
+        }))
+    }
+
+    fn vecMem → DecodeM(VecMem) { DecodeM::regOrMem({ DecodeM::pure(VecMem::reg((<- vecRm))) }, VecMem::mem) }
+
+    fn threeBits(lo: Nat) → DecodeM(Bits(3)) { DecodeM::pure(Bits::slice((<- DecodeM::modrm), lo, 3)) }
+
+    fn mmxReg → DecodeM(MReg) { DecodeM::pure(MReg(number = (<- threeBits(3)))) }
+
+    fn mmxRm → DecodeM(MReg) {
+        <- DecodeM::require((<- DecodeM::isRegister));
+        DecodeM::pure(MReg(number = (<- threeBits(0))))
+    }
+
+    fn mmxMem → DecodeM(MmxMem) { DecodeM::regOrMem({ DecodeM::pure(MmxMem::reg(MReg(number = (<- threeBits(0))))) }, MmxMem::mem) }
+
+    // In VEX some AMD processors ignore the fourth bit. AMD erratum 1332.
+    fn belowEight(number: DecodeM(Nat)) → DecodeM(Bits(3)) {
+        let n <- number;
+        <- DecodeM::require(blt(n, 8) || (beq((<- DecodeM::head).encoding, Encoding::vex) && (<- DecodeM::amd)));
+        <- DecodeM::mayRejectUnless(Choice::highMaskIgnored, blt(n, 8));
+        DecodeM::pure(Bits::ofNat(3, n))
+    }
+
+    // With APX the fifth bit is invalid or ignored. APX 3.1.2.3.3.
+    fn maskOrTileReg → DecodeM(Bits(3)) {
+        let n <- regNumber;
+        let low <- belowEight(DecodeM::pure(if Dialect::apx((<- DecodeM::dialect)) { n % 16 } else { n }));
+        <- DecodeM::mayRejectUnless(Choice::apxMaskIgnored, blt(n, 16));
+        DecodeM::pure(low)
+    }
+
+    fn maskReg → DecodeM(KReg) { DecodeM::pure(KReg(number = (<- maskOrTileReg))) }
+
+    fn vvvvMask → DecodeM(KReg) { DecodeM::pure(KReg(number = (<- belowEight(vvvvNumber)))) }
+
+    fn maskRm → DecodeM(KReg) { DecodeM::pure(KReg(number = (<- belowEight(registerOnly({ DecodeM::pure(Head::rmOf((<- DecodeM::modrm))) }))))) }
+
+    // A field of zero means no mask.
+    fn maskField → DecodeM(Option<Writemask>) {
+        <- DecodeM::consume(PrefixField::aaa);
+        let masks: List<Pair<Nat, Writemask>> = [MkPair(1, Writemask::k1), MkPair(2, Writemask::k2), MkPair(3, Writemask::k3), MkPair(4, Writemask::k4), MkPair(5, Writemask::k5), MkPair(6, Writemask::k6), MkPair(7, Writemask::k7)];
+        DecodeM::pure(List::lookup(Bits::toNat((<- DecodeM::head).aaa), masks))
+    }
+
+    fn mergeMask → DecodeM(Option<Writemask>) {
+        <- DecodeM::require(! (<- DecodeM::head).z);
+        maskField
+    }
+
+    // Zeroing needs a mask register.
+    fn masking → DecodeM(Masking) {
+        if (<- DecodeM::head).z {
+            <- DecodeM::consume(PrefixField::z);
+            DecodeM::pure(Masking::zero((<- DecodeM::orInvalid((<- maskField)))))
+        } else { DecodeM::pure(Option::getD(Option::map(Masking::merge, (<- maskField)), Masking::none)) }
+    }
+
+    fn memOrBroadcast<α>(whole, lane: Address → α) → DecodeM(α) {
+        let d <- DecodeM::state;
+        if d.head.evexB && Option::isSome(DecodeM::broadcastBytes(d.tuple)) {
+            <- DecodeM::consume(PrefixField::evexB);
+            DecodeM::pure(lane((<- DecodeM::mem)))
+        } else { DecodeM::pure(whole((<- DecodeM::mem))) }
+    }
+
+    fn vecSource → DecodeM(VecSource) { if (<- DecodeM::isRegister) { DecodeM::pure(VecSource::reg((<- vecRm))) } else { memOrBroadcast(VecSource::mem, VecSource::broadcast) } }
+
+    fn embedded(meaning: RoundMode → Rounding) → DecodeM(Rounding) {
+        if (<- DecodeM::hasEmbeddedRounding) {
+            <- DecodeM::consume(PrefixField::evexB);
+            DecodeM::pure(meaning(RoundMode::ofBits((<- DecodeM::head).ll)))
+        } else { DecodeM::pure(Rounding::mxcsr) }
+    }
+
+    // EVEX.b may select embedded rounding ({er}).
+    fn er → DecodeM(Rounding) { embedded(Rounding::static) }
+
+    // EVEX.b may suppress all exceptions ({sae}).
+    fn sae → DecodeM(Rounding) { embedded(|_| Rounding::sae) }
+
+    // For a conversion of 32-bit integers to doubles, which is exact: the mode is ignored.
+    fn ignoredEr → DecodeM(Rounding) { embedded(|_| Rounding::mxcsr) }
+
+    fn noEr → DecodeM(Rounding) { DecodeM::pure(Rounding::mxcsr) }
+
+    // The mode in an immediate byte; bit 2 defers to MXCSR.
+    fn modeIn(b: Byte) → Option<RoundMode> { if Bits::bit(b, 2) { None } else { Some(RoundMode::ofBits(Bits::slice(b, 0, 2))) } }
+
+    fn floatSource(rounding: DecodeM(Rounding)) → DecodeM(FloatSource) { if (<- DecodeM::isRegister) { DecodeM::pure(FloatSource::reg((<- rounding), (<- vecRm))) } else { memOrBroadcast(FloatSource::mem, FloatSource::broadcast) } }
+
+    fn floatScalar(rounding: DecodeM(Rounding)) → DecodeM(FloatScalar) { DecodeM::regOrMem({ DecodeM::pure(FloatScalar::reg((<- rounding), (<- vecRm))) }, FloatScalar::mem) }
+
+    fn encoding → DecodeM(Encoding) { DecodeM::pure((<- DecodeM::head).encoding) }
+
+    fn byEncoding<α>(legacy, vex, evex: DecodeM(α)) → DecodeM(α) {
+        match (<- DecodeM::head).encoding {
+            legacy => legacy,
+            vex => vex,
+            evex => evex
+        }
+    }
+
+    fn form<α>(mask: DecodeM(α)) → DecodeM(VecForm<α>) { byEncoding(DecodeM::pure(VecForm::legacy), { DecodeM::pure(VecForm::vex((<- DecodeM::vexLength))) }, { DecodeM::pure(VecForm::evex((<- DecodeM::length), (<- mask))) }) }
+
+    fn unary<α>(last: DecodeM(α)) → DecodeM(Unary<α>) { byEncoding({ DecodeM::pure(Unary::legacy((<- vecReg), (<- vecMem))) }, { DecodeM::pure(Unary::vex((<- DecodeM::vexLength), (<- vecReg), (<- vecMem))) }, { DecodeM::pure(Unary::evex((<- DecodeM::length), (<- masking), (<- vecReg), (<- last))) }) }
+
+    fn packed<α>(last: DecodeM(α)) → DecodeM(Packed<α>) { byEncoding({ DecodeM::pure(Packed::legacy((<- vecReg), (<- vecMem))) }, { DecodeM::pure(Packed::vex((<- DecodeM::vexLength), (<- vecReg), (<- vvvvVec), (<- vecMem))) }, { DecodeM::pure(Packed::evex((<- DecodeM::length), (<- masking), (<- vecReg), (<- vvvvVec), (<- last))) }) }
+
+    fn unmasked → DecodeM(Unmasked) { byEncoding({ DecodeM::pure(Unmasked::legacy((<- vecReg), (<- vecMem))) }, { DecodeM::pure(Unmasked::vex((<- DecodeM::vexLength), (<- vecReg), (<- vvvvVec), (<- vecMem))) }, { DecodeM::pure(Unmasked::evex((<- DecodeM::length), (<- vecReg), (<- vvvvVec), (<- vecMem))) }) }
+
+    fn scalarSource(rounding: DecodeM(Rounding)) → DecodeM(ScalarSource) { byEncoding({ DecodeM::pure(ScalarSource::legacy((<- vecMem))) }, { DecodeM::pure(ScalarSource::vex((<- vecMem))) }, { DecodeM::pure(ScalarSource::evex((<- floatScalar(rounding)))) }) }
+
+    fn scalar<α>(last: DecodeM(α)) → DecodeM(Scalar<α>) { byEncoding({ DecodeM::pure(Scalar::legacy((<- vecReg), (<- vecMem))) }, { DecodeM::pure(Scalar::vex((<- vecReg), (<- vvvvVec), (<- vecMem))) }, { DecodeM::pure(Scalar::evex((<- masking), (<- vecReg), (<- vvvvVec), (<- last))) }) }
+
+    fn vecDest → DecodeM(VecDest) { if (<- DecodeM::isRegister) { DecodeM::pure(VecDest::reg((<- form(masking)), (<- vecRm), (<- vecReg))) } else { DecodeM::pure(VecDest::mem((<- form(mergeMask)), (<- DecodeM::mem), (<- vecReg))) } }
+
+    fn maskOperands<α>(last: DecodeM(α)) → DecodeM(MaskOperands<α>) { DecodeM::pure(MaskOperands(length = (<- DecodeM::length), mask = (<- mergeMask), dst = (<- maskReg), left = (<- vvvvVec), right = (<- last))) }
+
+    fn merged<α, β>(mask: DecodeM(α), dst: DecodeM(VReg), src: DecodeM(β)) → DecodeM(Merged<α, β>) { byEncoding({ DecodeM::pure(Merged::legacy((<- dst), (<- src))) }, { DecodeM::pure(Merged::vex((<- dst), (<- vvvvVec), (<- src))) }, { DecodeM::pure(Merged::evex((<- mask), (<- dst), (<- vvvvVec), (<- src))) }) }
+
+    fn mergeInto<β>(src: DecodeM(β)) → DecodeM(Merged<Unit, β>) { merged(DecodeM::pure(()), vecReg, src) }
+
+    fn isMmx → DecodeM(Bool) { DecodeM::pure(beq((<- DecodeM::head).encoding, Encoding::legacy) && beq(Head::mandatory((<- DecodeM::head)), MandatoryPrefix::np)) }
+
+    fn orMmx<α>(operands: DecodeM(α)) → DecodeM(OrMmx<α>) { if (<- isMmx) { DecodeM::pure(OrMmx::mmx((<- mmxReg), (<- mmxMem))) } else { DecodeM::pure(OrMmx::vec((<- operands))) } }
+}

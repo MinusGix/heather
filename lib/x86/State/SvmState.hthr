@@ -1,0 +1,52 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What a processor holds while it runs an SVM guest. APM 2 15.5.
+// Translated from Rattle's X86/State/SvmState.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+// The first half of a VMCB page. The rest holds records, such as the branch stack that an exit
+// saves, which nothing modelled reads.
+fn Vmcb → Sort { Bits(16384) }
+
+// The pages that identify a virtual processor under AVIC: the guest's table of processors and
+// nested root, and its own backing page.
+record AvicPages {
+    table: Nat,
+    root: Nat,
+    backing: Nat
+}
+
+namespace AvicPages {
+    fn same(a, b: AvicPages) → Bool { beq(a.table, b.table) && beq(a.root, b.root) && beq(a.backing, b.backing) }
+}
+
+instance DecidableEq<AvicPages> {
+    beq := AvicPages::same
+}
+
+record SvmGuest {
+    address: PAddr,
+    saveArea: PAddr,
+    // The controls in force, and the host's registers in the same layout.
+    vmcb: Vmcb,
+    host: Vmcb,
+    // VMRUN has yet to deliver the injected event, or a #GP.
+    owesEvent: Bool,
+    // A hypervisor lets interrupts exit in an interrupt shadow, and NMIs even if blocked.
+    exitsEarly: Bool,
+    // PAUSE instructions left before one exits.
+    pauses: Nat,
+    // The offset and loaded value of each field that VMRUN could not load as written.
+    adjusted: List<Pair<Nat, Bits(64)>>,
+    // The highest request at AVIC's last look, and the interrupt that it found deliverable.
+    seen: Option<Bits(8)>,
+    offered: Option<Bits(8)>,
+    // What AVIC remembers of PPR, and of the class in service.
+    level: Bits(8),
+    busy: Bits(4)
+}

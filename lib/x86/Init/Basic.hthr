@@ -1,0 +1,171 @@
+// The operators and small types the x86 model is written with. This file is
+// ours. It gives the names that upstream's X86/Init/Basic.antt gives, over
+// Heather's own numbers, words, lists and pairs.
+// docs/native/rattle-x86-port.md lists every difference.
+import std::core::bool;
+import std::core::option;
+import std::core::pair;
+import std::data::list::list;
+import std::num::nat;
+
+class Add<A> {
+    add: A → A → A
+}
+
+class Sub<A> {
+    sub: A → A → A
+}
+
+class Mul<A> {
+    mul: A → A → A
+}
+
+class Div<A> {
+    div: A → A → A
+}
+
+class Mod<A> {
+    rem: A → A → A
+}
+
+class Bitwise<A> {
+    and: A → A → A,
+    or: A → A → A,
+    xor: A → A → A,
+    shl: A → Nat → A,
+    shr: A → Nat → A
+}
+
+class Logic<A> {
+    and: A → A → A,
+    or: A → A → A,
+    not: A → A
+}
+
+designation + := Add::add;
+
+designation - := Sub::sub;
+
+designation * := Mul::mul;
+
+designation / := Div::div;
+
+designation % := Mod::rem;
+
+designation & := Bitwise::and;
+
+designation | := Bitwise::or;
+
+designation ^ := Bitwise::xor;
+
+designation << := Bitwise::shl;
+
+designation >> := Bitwise::shr;
+
+designation && := Logic::and;
+
+designation || := Logic::or;
+
+designation ! := Logic::not;
+
+instance Logic<Bool> {
+    and := Bool::and,
+    or := Bool::or,
+    not := Bool::not
+}
+
+// A test for equality. Upstream also asks for a proof that it is right.
+class DecidableEq<A> {
+    beq: A → A → Bool
+}
+
+fn beq<A>(inst d: DecidableEq<A>, a, b: A) → Bool { d.beq(a, b) }
+
+fn bne<A>(inst d: DecidableEq<A>, a, b: A) → Bool { ! d.beq(a, b) }
+
+inductive Sum<A, B> {
+    inl(a: A),
+    inr(b: B)
+}
+
+// Upstream's ⊥, a type without values.
+inductive Bottom {}
+
+fn id<A>(x: A) → A { x }
+
+namespace DecidableEq {
+    fn bool(a, b: Bool) → Bool {
+        match a {
+            true => b,
+            false => ! b
+        }
+    }
+
+    fn option<A>(inst d: DecidableEq<A>, a, b: Option<A>) → Bool {
+        match (a, b) {
+            (Some(x), Some(y)) => beq(x, y),
+            (None, None) => true,
+            (_, _) => false
+        }
+    }
+
+    fn pair<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>, a, b: Pair<A, B>) → Bool { beq(a.fst, b.fst) && beq(a.snd, b.snd) }
+
+    fn list<A>(inst d: DecidableEq<A>, a, b: List<A>) → Bool {
+        match (a, b) {
+            (Cons(x, xs), Cons(y, ys)) => beq(x, y) && list(xs, ys),
+            (Nil, Nil) => true,
+            (_, _) => false
+        }
+    }
+}
+
+instance DecidableEq<Bool> {
+    beq := DecidableEq::bool
+}
+
+instance<A>(inst d: DecidableEq<A>) DecidableEq<Option<A>> {
+    beq := DecidableEq::option
+}
+
+instance<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>) DecidableEq<Pair<A, B>> {
+    beq := DecidableEq::pair
+}
+
+instance<A>(inst d: DecidableEq<A>) DecidableEq<List<A>> {
+    beq := DecidableEq::list
+}
+
+// Functions that upstream takes from its own standard library, with the
+// arguments in upstream's order.
+namespace List {
+    fn map<A, B>(f: A → B, xs: List<A>) → List<B> {
+        match xs {
+            Nil => Nil,
+            Cons(x, rest) => Cons(f(x), map(f, rest))
+        }
+    }
+
+    fn foldr<A, B>(f: A → B → B, b: B, xs: List<A>) → B {
+        match xs {
+            Nil => b,
+            Cons(x, rest) => f(x, foldr(f, b, rest))
+        }
+    }
+}
+
+namespace Option {
+    fn getD<A>(o: Option<A>, d: A) → A {
+        match o {
+            Some(x) => x,
+            None => d
+        }
+    }
+
+    fn map<A, B>(f: A → B, o: Option<A>) → Option<B> {
+        match o {
+            Some(x) => Some(f(x)),
+            None => None
+        }
+    }
+}

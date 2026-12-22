@@ -1,0 +1,21 @@
+// Comparisons that give a `Bool`. This file is ours.
+import x86::Std::Int;
+
+class Compare<A> {
+    lt: A → A → Bool,
+    le: A → A → Bool
+}
+
+fn blt<A>(inst c: Compare<A>, a, b: A) → Bool { c.lt(a, b) }
+
+fn ble<A>(inst c: Compare<A>, a, b: A) → Bool { c.le(a, b) }
+
+instance Compare<Nat> {
+    lt := Nat::blt,
+    le := Nat::ble
+}
+
+instance Compare<Int> {
+    lt := Int::blt,
+    le := Int::ble
+}

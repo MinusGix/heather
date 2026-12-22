@@ -1,0 +1,103 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// A parser that asks for one byte at a time, so the machine decides how bytes are fetched.
+// Translated from Rattle's X86/Decode/Parser.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+inductive Parser<α> {
+    ret(a: α),
+    // Not an instruction: the processor raises #UD.
+    invalid,
+    // Too many bytes: the processor raises #GP.
+    tooLong,
+    unmodelled,
+    // Only processors that show `d` go on; others raise #UD.
+    mayReject(d: Choice, rest: Parser<α>),
+    // Under a manual's reading the processor raises #UD here, fetching no more.
+    reserved(d: Choice, rest: Parser<α>),
+    next(k: Byte → Parser<α>)
+}
+
+namespace Parser {
+    fn bind<α, β>(x: Parser<α>, f: α → Parser<β>) → Parser<β> {
+        match x {
+            ret(a) => f(a),
+            invalid => Parser::invalid,
+            tooLong => Parser::tooLong,
+            unmodelled => Parser::unmodelled,
+            mayReject(d, rest) => Parser::mayReject(d, bind(rest, f)),
+            reserved(d, rest) => Parser::reserved(d, bind(rest, f)),
+            next(k) => Parser::next(|b| bind(k(b), f))
+        }
+    }
+
+    fn pure<α> → α → Parser<α> { Parser::ret }
+
+    fn byte → Parser<Byte> { Parser::next(Parser::ret) }
+
+    fn bytes(x: Nat) → Parser<List<Byte>> {
+        match x {
+            Zero => pure(Nil),
+            Succ(n) => {
+                let b <- byte;
+                pure(Cons(b, (<- bytes(n))))
+            }
+        }
+    }
+
+    fn unsigned(bits: Nat) → Parser<Bits(64)> { pure(Bits::ofBytes(64, (<- bytes(bits / 8)))) }
+
+    fn signed(bits: Nat) → Parser<Bits(64)> { pure(Bits::sext(64, Bits::ofBytes(bits, (<- bytes(bits / 8))))) }
+
+    fn require(ok: Bool) → Parser<Unit> { if ok { pure(()) } else { Parser::invalid } }
+
+    // Stop the parser when it asks for more than `left` bytes.
+    fn upTo<α>(p: Parser<α>, left: Nat) → Parser<α> {
+        match (p, left) {
+            (next(_), Zero) => Parser::tooLong,
+            (next(k), Succ(left)) => Parser::next(|b| upTo(k(b), left)),
+            (mayReject(d, rest), _) => Parser::mayReject(d, upTo(rest, left)),
+            (reserved(d, rest), _) => Parser::reserved(d, upTo(rest, left)),
+            (_, _) => p
+        }
+    }
+
+    fn accepting<α>(p: Parser<α>) → Parser<α> {
+        match p {
+            mayReject(_, rest) => accepting(rest),
+            reserved(_, rest) => accepting(rest),
+            _ => p
+        }
+    }
+
+    // Feed both parsers the same bytes. If the first rejects them, the second is used under `d`. The
+    // case that the second ends first is not modelled. While both run, the choices in the second are
+    // dropped, which is exact only if the first has the same choices.
+    fn orLenient<α>(d: Choice, strict, lenient: Parser<α>) → Parser<α> {
+        match (strict, lenient) {
+            (invalid, invalid) => Parser::invalid,
+            (invalid, _) => Parser::mayReject(d, lenient),
+            (mayReject(other, rest), _) => Parser::mayReject(other, orLenient(d, rest, lenient)),
+            (reserved(other, rest), _) => Parser::reserved(other, orLenient(d, rest, lenient)),
+            (next(k), _) => match accepting(lenient) {
+                next(j) => Parser::next(|b| orLenient(d, k(b), j(b))),
+                invalid => Parser::next(k),
+                _ => Parser::unmodelled
+            },
+            (_, _) => strict
+        }
+    }
+
+    // The result of a parser that takes exactly these bytes and meets no choice, or `none`.
+    fn run<α>(x: Parser<α>, y: List<Byte>) → Option<α> {
+        match (x, y) {
+            (ret(a), Nil) => Some(a),
+            (next(k), Cons(b, rest)) => run(k(b), rest),
+            (_, _) => None
+        }
+    }
+}

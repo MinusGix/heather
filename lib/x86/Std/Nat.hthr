@@ -1,0 +1,32 @@
+// The operators on numbers, over Heather's own `Nat`. This file is ours.
+import x86::Init::Basic;
+
+instance Add<Nat> {
+    add := add
+}
+
+instance Sub<Nat> {
+    sub := sub
+}
+
+instance Mul<Nat> {
+    mul := mul
+}
+
+instance Div<Nat> {
+    div := div
+}
+
+instance Mod<Nat> {
+    rem := mod
+}
+
+instance DecidableEq<Nat> {
+    beq := same
+}
+
+namespace Nat {
+    fn ble(a, b: Nat) → Bool { leb(a, b) }
+
+    fn blt(a, b: Nat) → Bool { leb(Succ(a), b) }
+}

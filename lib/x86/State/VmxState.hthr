@@ -1,0 +1,75 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What a processor holds in VMX operation. SDM 3C 27.
+// Translated from Rattle's X86/State/VmxState.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::State::VmxExit;
+import x86::Std::Nat;
+
+record VmxRoot {
+    region: PAddr,
+    current: Option<PAddr>,
+    // The structures held on the chip until VMCLEAR.
+    active: List<Pair<PAddr, Vmcs>>,
+    // Each of them as its last exit left it. VMRESUME may skip checks of fields unchanged since.
+    left: List<Pair<PAddr, Vmcs>>
+}
+
+// When a loop of PAUSE instructions began, and when it last paused.
+record PauseLoop {
+    first: Nat,
+    last: Nat
+}
+
+// When a deep wait began, and when the preemption timer was then due.
+record DeepWait {
+    since: Nat,
+    due: Nat
+}
+
+// When the present instruction may time out, when a chain of exceptions is sure to, how long
+// the chain is, and how many exceptions and restarts there have been since the time started.
+record Timeout {
+    earliest: Nat,
+    latest: Nat,
+    chained: Nat,
+    retries: Nat
+}
+
+record VmxGuest {
+    root: VmxRoot,
+    address: PAddr,
+    vmcs: Vmcs,
+    // STI and MOV SS also delay the events that exit.
+    delaysExits: Bool,
+    // A hypervisor lets interrupts and NMIs pass open windows, and NMIs exit even if blocked.
+    exitsEarly: Bool,
+    // The breakpoint and bus-lock bits that the entry loaded, for the next debug exception.
+    noted: Bits(64),
+    // The event that the entry injects is still to come.
+    injecting: Bool,
+    // An exit that follows the last instruction.
+    trapExit: Option<VmxExit>,
+    // Also owed: exits for a bus lock and for the monitor trap flag, and traps for a step and for
+    // a breakpoint.
+    lockExit: Bool,
+    mtfExit: Bool,
+    stepTrap: Bool,
+    breakTrap: Bool,
+    // A virtual interrupt is recognized.
+    recognized: Bool,
+    // The virtual PPR. The page need not show it before the exit.
+    priority: Bits(8),
+    // The register of the virtual APIC that was written, until the write takes effect.
+    apicWrite: Option<Nat>,
+    // A string instruction reached the APIC-access page, and does one element next.
+    oneElement: Bool,
+    pauses: Option<PauseLoop>,
+    deepWait: Option<DeepWait>,
+    timeout: Option<Timeout>
+}

@@ -1,0 +1,327 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The CPUID instruction reports what a processor implements, one bit per feature.
+// Translated from Rattle's X86/Config/Feature.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+record CpuidResult {
+    eax: Bits(32),
+    ebx: Bits(32),
+    ecx: Bits(32),
+    edx: Bits(32)
+}
+
+inductive CpuidReg {
+    eax,
+    ebx,
+    ecx,
+    edx
+}
+
+namespace CpuidReg {
+    fn position(x: CpuidReg) → Nat {
+        match x {
+            eax => 0,
+            ebx => 1,
+            ecx => 2,
+            edx => 3
+        }
+    }
+}
+
+instance DecidableEq<CpuidReg> {
+    beq := |a, b| beq(CpuidReg::position(a), CpuidReg::position(b))
+}
+
+// A feature is the CPUID bit that reports it.
+record Feature {
+    leaf: Nat,
+    subleaf: Nat,
+    reg: CpuidReg,
+    bit: Nat
+}
+
+namespace Feature {
+    fn same(a, b: Feature) → Bool { beq(a.leaf, b.leaf) && beq(a.subleaf, b.subleaf) && beq(a.reg, b.reg) && beq(a.bit, b.bit) }
+}
+
+instance DecidableEq<Feature> {
+    beq := Feature::same
+}
+
+namespace Feature {
+    fn sse3 → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 0) }
+
+    fn pclmulqdq → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 1) }
+
+    fn monitor → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 3) }
+
+    fn vmx → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 5) }
+
+    fn smx → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 6) }
+
+    fn ssse3 → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 9) }
+
+    fn fma → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 12) }
+
+    fn sse41 → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 19) }
+
+    fn sse42 → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 20) }
+
+    fn movbe → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 22) }
+
+    fn popcnt → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 23) }
+
+    fn aes → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 25) }
+
+    fn xsave → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 26) }
+
+    fn avx → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 28) }
+
+    fn f16c → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 29) }
+
+    fn rdrand → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 30) }
+
+    fn hypervisor → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::ecx, bit = 31) }
+
+    fn fpu → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 0) }
+
+    fn sep → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 11) }
+
+    fn cmov → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 15) }
+
+    fn clflush → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 19) }
+
+    fn mmx → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 23) }
+
+    fn fxsave → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 24) }
+
+    fn sse → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 25) }
+
+    fn sse2 → Feature { Feature(leaf = 1, subleaf = 0, reg = CpuidReg::edx, bit = 26) }
+
+    fn fsgsbase → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 0) }
+
+    fn bmi1 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 3) }
+
+    fn hle → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 4) }
+
+    fn avx2 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 5) }
+
+    fn bmi2 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 8) }
+
+    fn invpcid → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 10) }
+
+    fn rtm → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 11) }
+
+    fn avx512f → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 16) }
+
+    fn avx512dq → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 17) }
+
+    fn rdseed → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 18) }
+
+    fn adx → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 19) }
+
+    fn smap → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 20) }
+
+    fn avx512ifma → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 21) }
+
+    fn clflushopt → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 23) }
+
+    fn clwb → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 24) }
+
+    fn avx512pf → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 26) }
+
+    fn avx512er → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 27) }
+
+    fn avx512cd → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 28) }
+
+    fn sha → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 29) }
+
+    fn avx512bw → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 30) }
+
+    fn avx512vl → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ebx, bit = 31) }
+
+    fn avx512vbmi → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 1) }
+
+    fn pku → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 3) }
+
+    fn waitpkg → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 5) }
+
+    fn avx512vbmi2 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 6) }
+
+    fn cetSs → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 7) }
+
+    fn gfni → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 8) }
+
+    fn vaes → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 9) }
+
+    fn vpclmulqdq → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 10) }
+
+    fn avx512vnni → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 11) }
+
+    fn avx512bitalg → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 12) }
+
+    fn avx512vpopcntdq → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 14) }
+
+    fn rdpid → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 22) }
+
+    fn keyLocker → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 23) }
+
+    fn busLockDetect → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 24) }
+
+    fn cldemote → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 25) }
+
+    fn movdiri → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 27) }
+
+    fn movdir64b → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 28) }
+
+    fn enqcmd → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::ecx, bit = 29) }
+
+    fn avx512x4vnniw → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 2) }
+
+    fn avx512x4fmaps → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 3) }
+
+    fn uintr → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 5) }
+
+    fn avx512vp2intersect → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 8) }
+
+    fn serialize → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 14) }
+
+    fn tsxLdtrk → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 16) }
+
+    fn pconfig → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 18) }
+
+    fn amxBf16 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 22) }
+
+    fn avx512fp16 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 23) }
+
+    fn amxTile → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 24) }
+
+    fn amxInt8 → Feature { Feature(leaf = 7, subleaf = 0, reg = CpuidReg::edx, bit = 25) }
+
+    fn sha512 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 0) }
+
+    fn sm3 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 1) }
+
+    fn sm4 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 2) }
+
+    fn raoInt → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 3) }
+
+    fn avxVnni → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 4) }
+
+    fn avx512bf16 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 5) }
+
+    fn cmpccxadd → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 7) }
+
+    fn fred → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 17) }
+
+    fn lkgs → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 18) }
+
+    fn wrmsrns → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 19) }
+
+    fn amxFp16 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 21) }
+
+    fn hreset → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 22) }
+
+    fn avxIfma → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 23) }
+
+    fn msrlist → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 27) }
+
+    fn movrs → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::eax, bit = 31) }
+
+    fn pbndkb → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::ebx, bit = 1) }
+
+    fn msrImm → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::ecx, bit = 5) }
+
+    fn avxVnniInt8 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 4) }
+
+    fn avxNeConvert → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 5) }
+
+    fn amxComplex → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 8) }
+
+    fn avxVnniInt16 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 10) }
+
+    fn userMsr → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 15) }
+
+    fn avx10 → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 19) }
+
+    fn apx → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 21) }
+
+    fn mwait → Feature { Feature(leaf = 7, subleaf = 1, reg = CpuidReg::edx, bit = 23) }
+
+    fn xsaveopt → Feature { Feature(leaf = 0xD, subleaf = 1, reg = CpuidReg::eax, bit = 0) }
+
+    fn xsavec → Feature { Feature(leaf = 0xD, subleaf = 1, reg = CpuidReg::eax, bit = 1) }
+
+    fn xsaves → Feature { Feature(leaf = 0xD, subleaf = 1, reg = CpuidReg::eax, bit = 3) }
+
+    fn sgx → Feature { Feature(leaf = 0x12, subleaf = 0, reg = CpuidReg::eax, bit = 0) }
+
+    fn ptwrite → Feature { Feature(leaf = 0x14, subleaf = 0, reg = CpuidReg::ebx, bit = 4) }
+
+    fn amxFp8 → Feature { Feature(leaf = 0x1E, subleaf = 1, reg = CpuidReg::eax, bit = 4) }
+
+    fn amxAvx512 → Feature { Feature(leaf = 0x1E, subleaf = 1, reg = CpuidReg::eax, bit = 7) }
+
+    fn amxMovrs → Feature { Feature(leaf = 0x1E, subleaf = 1, reg = CpuidReg::eax, bit = 8) }
+
+    // Bit 1 of the AVX10 version, which is set for version 2.
+    fn avx10v2 → Feature { Feature(leaf = 0x24, subleaf = 0, reg = CpuidReg::ebx, bit = 1) }
+
+    fn avx10Aux → Feature { Feature(leaf = 0x24, subleaf = 1, reg = CpuidReg::ecx, bit = 2) }
+
+    // Conditional instructions, new destinations and flag suppression.
+    fn apxNciNddNf → Feature { Feature(leaf = 0x29, subleaf = 0, reg = CpuidReg::ebx, bit = 0) }
+
+    fn lahf → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 0) }
+
+    fn svm → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 2) }
+
+    fn altMovCr8 → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 4) }
+
+    fn lzcnt → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 5) }
+
+    fn sse4a → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 6) }
+
+    fn xop → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 11) }
+
+    fn skinit → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 12) }
+
+    fn lwp → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 15) }
+
+    fn fma4 → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 16) }
+
+    fn tbm → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 21) }
+
+    fn monitorx → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::ecx, bit = 29) }
+
+    fn mmxExt → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::edx, bit = 22) }
+
+    fn rdtscp → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::edx, bit = 27) }
+
+    fn amd3dNow → Feature { Feature(leaf = 0x80000001, subleaf = 0, reg = CpuidReg::edx, bit = 31) }
+
+    fn clzero → Feature { Feature(leaf = 0x80000008, subleaf = 0, reg = CpuidReg::ebx, bit = 0) }
+
+    fn invlpgb → Feature { Feature(leaf = 0x80000008, subleaf = 0, reg = CpuidReg::ebx, bit = 3) }
+
+    fn rdpru → Feature { Feature(leaf = 0x80000008, subleaf = 0, reg = CpuidReg::ebx, bit = 4) }
+
+    fn mcommit → Feature { Feature(leaf = 0x80000008, subleaf = 0, reg = CpuidReg::ebx, bit = 8) }
+
+    fn wbnoinvd → Feature { Feature(leaf = 0x80000008, subleaf = 0, reg = CpuidReg::ebx, bit = 9) }
+
+    fn svmLock → Feature { Feature(leaf = 0x8000000A, subleaf = 0, reg = CpuidReg::edx, bit = 2) }
+
+    fn snp → Feature { Feature(leaf = 0x8000001F, subleaf = 0, reg = CpuidReg::eax, bit = 4) }
+
+    fn rmpquery → Feature { Feature(leaf = 0x8000001F, subleaf = 0, reg = CpuidReg::eax, bit = 6) }
+
+    fn rmpread → Feature { Feature(leaf = 0x8000001F, subleaf = 0, reg = CpuidReg::eax, bit = 21) }
+
+    fn avx512Bmm → Feature { Feature(leaf = 0x80000021, subleaf = 0, reg = CpuidReg::eax, bit = 23) }
+}

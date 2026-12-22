@@ -1,0 +1,21 @@
+---
+title: Nat `*` still refuses to compute under `Refl()`, though the kernel multiplies directly
+status: open
+labels: [frontend,elaboration]
+area: tactics
+created: 2026-12-21
+updated: 2026-12-21
+---
+
+With only `std::num::nat` imported, `theorem t: 3 * 5 == 15 { Refl() }` is refused:
+"Nat `*` does not compute here. Use `by ring`, or `by omega` for literals". The same
+claim checks as `mul(3, 5) == 15`, and `*` computes when it goes through a class
+instance, as in `lib/x86`.
+
+`*` was sealed when multiplication was unary, so that a proof couldn't start a huge
+computation by accident. The fast kernel now multiplies numbers of any size
+directly, also when the function arrives as a value, so the reason is mostly gone.
+
+Decide whether `*` should compute. If so, check what `ring`, `omega` and `simp` rely
+on, since they match on the sealed operator (`arith_op` in
+`crates/elab-v2-arena/src/tactics.rs`).

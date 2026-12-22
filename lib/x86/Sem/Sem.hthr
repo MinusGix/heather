@@ -1,0 +1,135 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The monad instructions are written in: reader for what is fixed during an instruction, state for
+// the registers, over `Prog`. The registers are a working copy. It replaces the saved copy when the
+// instruction completes and is dropped if it faults; `persist` changes the saved copy early.
+// Translated from Rattle's X86/Sem/Sem.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Interleave;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::Virt;
+import x86::Std::Nat;
+
+record Env {
+    cpu: CpuModel,
+    // The registers when the instruction began.
+    start: Regs
+}
+
+// Instruction semantics: a tree over a working copy of the registers.
+fn Sem(α: Sort) → Sort { Env → Regs → Prog<Pair<α, Regs>> }
+
+namespace Sem {
+    fn pure<α>(a: α) → Sem(α) { |_, r| Prog::ret(MkPair(a, r)) }
+
+    fn bind<α, β>(m: Sem(α), f: α → Sem(β)) → Sem(β) { |c, r| Prog::bind(m(c, r), |x| f(x.fst, c, x.snd)) }
+
+    fn lift<α>(t: Prog<α>) → Sem(α) { |_, r| Prog::bind(t, |a| Prog::ret(MkPair(a, r))) }
+
+    fn cpu → Sem(CpuModel) { |c, r| Prog::ret(MkPair(c.cpu, r)) }
+
+    fn startRegs → Sem(Regs) { |c, r| Prog::ret(MkPair(c.start, r)) }
+
+    fn regs → Sem(Regs) { |_, r| Prog::ret(MkPair(r, r)) }
+
+    fn modifyRegs(f: Regs → Regs) → Sem(Unit) { |_, r| Prog::ret(MkPair((), f(r))) }
+
+    // The tree of a computation on the current registers. Its changes to the working copy are
+    // dropped; a `persist` inside still changes the saved copy.
+    fn detach<α>(m: Sem(α)) → Sem(Prog<α>) { |c, r| Prog::ret(MkPair(Prog::bind(m(c, r), |x| Prog::ret(x.fst)), r)) }
+
+    fn ask(q: Req) → Sem(Req::Ans(q)) { lift(Prog::request(q)) }
+
+    fn askPlatform(q: PlatformReq) → Sem(PlatformReq::Ans(q)) { ask(Req::platform(q)) }
+
+    fn raise<α>(e: Exception) → Sem(α) { lift(Prog::exit(Exit::raise(e))) }
+
+    // A change that survives a later fault.
+    fn persist(f: Regs → Regs) → Sem(Unit) {
+        <- ask(Req::persist(f));
+        modifyRegs(f)
+    }
+
+    fn when(b: Bool, m: Sem(Unit)) → Sem(Unit) { if b { m } else { pure(()) } }
+
+    fn raiseIf(b: Bool, e: Exception) → Sem(Unit) { when(b, raise(e)) }
+
+    // Run `m`, which may fault, and drop its result.
+    fn void<α>(m: Sem(α)) → Sem(Unit) {
+        let _ <- m;
+        pure(())
+    }
+
+    fn forM<α>(f: α → Sem(Unit), y: List<α>) → Sem(Unit) {
+        match y {
+            Nil => pure(()),
+            Cons(a, rest) => {
+                <- f(a);
+                forM(f, rest)
+            }
+        }
+    }
+
+    // Return a fault instead of raising it. Register changes are dropped.
+    fn attempt<α>(m: Sem(α)) → Sem(Sum<Exception, α>) { lift(Prog::attempt((<- detach(m)))) }
+
+    // Run `m`. If it faults, drop its register changes and run the handler.
+    fn onFault<α>(m: Sem(α), handler: Exception → Sem(α)) → Sem(α) {
+        match (<- attempt(α = Pair<α, Regs>, { pure(MkPair((<- m), (<- regs))) })) {
+            inl(e) => handler(e),
+            inr(x) => {
+                <- modifyRegs(|_| x.snd);
+                pure(x.fst)
+            }
+        }
+    }
+
+    // Run `m`. If it faults, `first` runs before the fault is raised.
+    fn beforeFault<α>(m: Sem(α), first: Sem(Unit)) → Sem(α) {
+        onFault(m, |e| {
+            <- first;
+            raise(e)
+        })
+    }
+
+    fn notifyHost(x: GuestNotice) → Sem(Unit) { when(Virt::inGuest((<- regs).virt), ask(Req::virt(VirtReq::notify(x)))) }
+
+    fn anyBool → Sem(Bool) { lift(Prog::anyBool) }
+
+    fn maybe(m: Sem(Unit)) → Sem(Unit) { when((<- anyBool), m) }
+
+    fn shows(d: Choice) → Sem(Bool) { lift(Prog::shows(d)) }
+
+    // `shows d` if it `matters`, and otherwise false without asking.
+    fn showsIf(d: Choice, matters: Bool) → Sem(Bool) { if matters { shows(d) } else { pure(false) } }
+
+    fn whenShown(d: Choice, m: Sem(Unit)) → Sem(Unit) { when((<- shows(d)), m) }
+
+    fn whenShownIf(d: Choice, matters: Bool, m: Sem(Unit)) → Sem(Unit) { when(matters, whenShown(d, m)) }
+
+    // The `usual` answer, or under `d` the opposite.
+    fn usually(d: Choice, usual: Bool) → Sem(Bool) { pure(bne(usual, (<- shows(d)))) }
+
+    // Whether the processor follows `q`: chips of `q.vendor` do and others do not, and the reverse
+    // where `q.liftedBy` is shown.
+    fn quirk(q: Quirk) → Sem(Bool) {
+        let usual = CpuModel::hasQuirk((<- cpu), q);
+        match Quirk::liftedBy(q) {
+            Some(d) => usually(d, usual),
+            None => pure(usual)
+        }
+    }
+
+    // Two computations whose accesses may interleave under `order`. Register changes are dropped.
+    fn parUnder<α, β>(order: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { lift(Prog::par(order, (<- detach(x)), (<- detach(y)))) }
+
+    fn par<α, β>(x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { parUnder(Choice::accessesReorder, x, y) }
+}

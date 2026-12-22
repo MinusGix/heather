@@ -1,0 +1,122 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The free monad over `Req`, with early exits. An instruction that loads from `loc` and returns the
+// value is `ask (.load loc) fun v => ret v`. The machine answers one request per step, so other
+// processors can run between any two requests of an instruction.
+// Translated from Rattle's X86/Machine/Prog.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Request;
+import x86::State::Interrupt;
+import x86::Std::Nat;
+
+// What the model leaves out at a stuck state: an encoding, a kind of memory or caching, a system
+// feature, or running code that changed after it was fetched.
+inductive Unmodelled {
+    instruction,
+    memory,
+    system,
+    staleCode,
+    // A host misused the structures that control its guest.
+    controlBlock
+}
+
+namespace Unmodelled {
+    fn position(x: Unmodelled) → Nat {
+        match x {
+            instruction => 0,
+            memory => 1,
+            system => 2,
+            staleCode => 3,
+            controlBlock => 4
+        }
+    }
+}
+
+instance DecidableEq<Unmodelled> {
+    beq := |a, b| beq(Unmodelled::position(a), Unmodelled::position(b))
+}
+
+// Why a processor runs nothing.
+inductive Stop {
+    // It waits for an interrupt.
+    halted,
+    // As `halted`, but it may resume at any time. `masked` asks to wake on an interrupt that IF
+    // holds back (`Processor.wakeDue`).
+    waiting(masked: Bool),
+    shutdown,
+    // After INIT, it waits for a startup signal.
+    waitForSipi
+}
+
+// How a computation ends early. The saved registers stay.
+inductive Exit {
+    raise(e: Exception),
+    stop(s: Stop),
+    // Go on from the saved registers, as a switch between host and guest does.
+    resume,
+    // The model makes no claim about what the processor does next.
+    stuck(reason: Unmodelled)
+}
+
+// A computation that interacts with the machine through requests.
+inductive Prog<α> {
+    ret(a: α),
+    exit(x: Exit),
+    ask(q: Req, k: Req::Ans(q) → Prog<α>)
+}
+
+namespace Prog {
+    fn bind<α, β>(x: Prog<α>, f: α → Prog<β>) → Prog<β> {
+        match x {
+            ret(a) => f(a),
+            exit(x) => Prog::exit(x),
+            ask(q, k) => Prog::ask(q, |a| bind(k(a), f))
+        }
+    }
+
+    fn pure<α> → α → Prog<α> { Prog::ret }
+
+    fn request(q: Req) → Prog<Req::Ans(q)> { Prog::ask(q, Prog::ret) }
+
+    fn anyUpTo(bound: Nat) → Prog<Nat> { if beq(bound, 0) { pure(0) } else { request(Req::any(bound)) } }
+
+    fn anyBool → Prog<Bool> { pure(bne((<- anyUpTo(1)), 0)) }
+
+    fn shows(d: Choice) → Prog<Bool> { request(Req::choice(d)) }
+
+    // `shows d` if it `matters`, and otherwise false without asking.
+    fn showsIf(d: Choice, matters: Bool) → Prog<Bool> { if matters { shows(d) } else { pure(false) } }
+
+    fn mapM<α, β>(f: α → Prog<β>, y: List<α>) → Prog<List<β>> {
+        match y {
+            Nil => pure(Nil),
+            Cons(a, rest) => {
+                let b <- f(a);
+                let bs <- mapM(f, rest);
+                pure(Cons(b, bs))
+            }
+        }
+    }
+
+    fn forM<α>(f: α → Prog<Unit>, y: List<α>) → Prog<Unit> {
+        match y {
+            Nil => pure(()),
+            Cons(a, rest) => {
+                <- f(a);
+                forM(f, rest)
+            }
+        }
+    }
+
+    // Return a fault instead of raising it.
+    fn attempt<α>(x: Prog<α>) → Prog<Sum<Exception, α>> {
+        match x {
+            ret(a) => Prog::ret(Sum::inr(a)),
+            exit(raise(e)) => Prog::ret(Sum::inl(e)),
+            exit(x) => Prog::exit(x),
+            ask(q, k) => Prog::ask(q, |a| attempt(k(a)))
+        }
+    }
+}

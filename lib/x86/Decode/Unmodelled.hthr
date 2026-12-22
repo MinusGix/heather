@@ -1,0 +1,55 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Opcodes that may belong to extensions the model omits.
+// Translated from Rattle's X86/Decode/Unmodelled.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Init::Basic;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+
+namespace Unmodelled {
+    fn xeonPhiFeatures → List<Feature> { [Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps] }
+
+    // Retired extensions.
+    fn retiredFeatures → List<Feature> { append([Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow], xeonPhiFeatures) }
+}
+
+namespace Head {
+    // Where retired extensions had opcodes: the XOP prefix, 3DNow!, VEX map 3 (FMA4 and XOP) and EVEX
+    // map 2 (Xeon Phi).
+    fn amongOmitted(h: Head, c: CpuModel) → Bool {
+        match h.encoding {
+            legacy => List::contains([0x8F, 0x0F0E, 0x0F0F], opcodeKey(h)),
+            vex => beq(h.map, 3),
+            evex => beq(h.map, 2) && List::any(Unmodelled::xeonPhiFeatures, CpuModel::has(c))
+        }
+    }
+
+    // The span of AMD's FMA4 opcodes, with the string comparisons that lie inside it.
+    fn amongFma4(h: Head) → Bool { ble(0x0F3A5C, opcodeKey(h)) && ble(opcodeKey(h), 0x0F3A7F) }
+
+    // Whether the processor may give this opcode a meaning that the model omits. Those without
+    // CLFLUSHOPT may ignore prefixes that later select other forms of `0F AE`.
+    fn mayBeOmitted(h: Head, c: CpuModel) → Bool { CpuModel::hasLaterAvx10(c) || (List::any(Unmodelled::retiredFeatures, CpuModel::has(c)) && amongOmitted(h, c)) || (CpuModel::hidesFma4(c) && bne(h.encoding, Encoding::evex) && amongFma4(h)) || ((! CpuModel::has(c, Feature::clflushopt)) && beq(opcodeKey(h), 0x0FAE)) }
+}
+
+namespace Unmodelled {
+    // Rejected bytes may be valid in an extension that the model omits.
+    fn unlessOmitted<α>(omits: Bool, p: Parser<α>) → Parser<α> {
+        match p {
+            invalid => if omits { Parser::unmodelled } else { Parser::invalid },
+            mayReject(d, rest) => Parser::mayReject(d, unlessOmitted(omits, rest)),
+            reserved(d, rest) => Parser::reserved(d, unlessOmitted(omits, rest)),
+            next(k) => Parser::next(|b| unlessOmitted(omits, k(b))),
+            _ => p
+        }
+    }
+}

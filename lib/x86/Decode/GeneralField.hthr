@@ -1,0 +1,107 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Readers that only a few general-purpose instructions use.
+// Translated from Rattle's X86/Decode/GeneralField.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace GeneralField {
+    fn halfOf(x: Size16Up) → Size32Down {
+        match x {
+            b16 => Size32Down::b8,
+            b32 => Size32Down::b16,
+            b64 => Size32Down::b32
+        }
+    }
+
+    // The register form, which only EVEX has, swaps into the `rm` register.
+    fn movbeStore(sz: Size16Up) → DecodeM(Move) {
+        let src <- Field::regGpr;
+        DecodeM::regOrMem({ DecodeM::pure(Move::movbeLoad(sz, (<- Field::rmGpr), RegMem::reg(Reg::low(_, src)))) }, |x| Move::movbeStore(sz, x, src))
+    }
+
+    // In map 4 ND and NF select one of four moves. APX 3.1.3.2.2.
+    fn promotedMove_match(c: Cond, sz: Size16Up, r: Gpr, y, z: Bool) → DecodeM(Move) {
+        match (y, z) {
+            (false, false) => { DecodeM::pure(Move::cfcmovcc(c, sz, CfcmovOperands::toReg(r, (<- Field::rm)))) },
+            (false, true) => {
+                let toReg: DecodeM(CfcmovOperands(Size16Up::size(sz))) = { DecodeM::pure(CfcmovOperands::toReg((<- Field::rmGpr), RegMem::reg(Reg::low(_, r)))) };
+                DecodeM::pure(Move::cfcmovcc(c, sz, (<- DecodeM::regOrMem(toReg, |x| CfcmovOperands::toMem(x, r)))))
+            },
+            (true, false) => { DecodeM::pure(Move::cmovcc(c, sz, Ndd::into((<- Field::vvvvGpr), r), (<- Field::rm))) },
+            (true, true) => { DecodeM::pure(Move::cfcmovcc(c, sz, CfcmovOperands::select((<- Field::vvvvGpr), r, (<- Field::rm)))) }
+        }
+    }
+
+    fn promotedMove(c: Cond, sz: Size16Up) → DecodeM(Move) {
+        let r <- Field::regGpr;
+        promotedMove_match(c, sz, r, (<- Field::nd), (<- Field::nf))
+    }
+
+    // Memory is always locked, so the prefix changes nothing.
+    fn exchanged({ sz: Size }) → DecodeM(RegMem(sz)) {
+        if (<- DecodeM::isRegister) { Field::rm } else {
+            <- DecodeM::consume(PrefixField::lock);
+            Field::rm
+        }
+    }
+
+    // Two registers other than RSP. APX 3.1.3.1.1.
+    fn registerPair → DecodeM(Pair<Gpr, Gpr>) {
+        <- DecodeM::consume(PrefixField::nd);
+        let first <- Field::vvvvGpr;
+        let second <- Field::rmGpr;
+        <- DecodeM::require((<- DecodeM::head).nd && bne(first, Gpr::rsp) && bne(second, Gpr::rsp));
+        DecodeM::pure(MkPair(first, second))
+    }
+
+    // `vvvv` holds the default flags value (dfv); its fifth bit and the mask hold the condition.
+    // APX 3.1.3.2.1.
+    fn dfv → DecodeM(Guard) {
+        <- DecodeM::consume(PrefixField::aaa);
+        let v = BitVec::complement(Bits::ofNat(5, (<- Field::vvvvNumber)));
+        let code = (8 * Bits::field(v, 4, 1)) + Bits::toNat((<- DecodeM::head).aaa);
+        let premise = Option::getD(List::lookup(code, [MkPair(10, SourceCond::always), MkPair(11, SourceCond::never)]), SourceCond::cond(Field::condOf(code)));
+        DecodeM::pure(Guard(cond = premise, of = Bits::bit(v, 3), sf = Bits::bit(v, 2), zf = Bits::bit(v, 1), cf = Bits::bit(v, 0)))
+    }
+
+    fn multiplyBy(factor: (sz: Size) → DecodeM(Bits(Size::bits(sz))), sz: Size16Up) → DecodeM(Arithmetic) { if (<- Field::nd) && beq(sz, b16) { DecodeM::pure(Arithmetic::imulzu((<- Field::regGpr), (<- Field::rm), (<- factor(Size::b16)), (<- Field::flagEffect))) } else { DecodeM::pure(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- factor(Size16Up::size(sz))), (<- Field::flagEffect))) } }
+
+    fn bitIndex({ sz: Size }) → DecodeM(RegImm(sz)) { Field::immSource({ DecodeM::pure(Bits::zext(Size::bits(sz), (<- Field::imm8))) }) }
+
+    fn setOrSetzu → DecodeM(BitOps) { if (<- Field::nd) && (<- DecodeM::isRegister) { DecodeM::pure(BitOps::setzucc((<- Field::cond), (<- Field::rmGpr))) } else { DecodeM::pure(BitOps::setcc((<- Field::cond), (<- Field::rm))) } }
+
+    // Prefix 3E exempts a branch unless another prefix selects the segment. SDM 1 18.3.1.
+    fn tracking → DecodeM(Tracking) { DecodeM::pure(if (<- DecodeM::head).prefix3E && beq((<- DecodeM::dataSeg), ds) { Tracking::noTrack } else { Tracking::tracked }) }
+
+    fn farConstant(sz: Size) → DecodeM(FarPointer(sz)) {
+        let offset <- Field::unsigned(Size::bits(sz));
+        DecodeM::pure(FarPointer::imm((<- Field::unsigned(16)), offset))
+    }
+
+    fn rep → DecodeM(Rep) { DecodeM::pure((<- DecodeM::head).rep) }
+
+    // REPNE repeats like REP where nothing is compared.
+    fn times → DecodeM(Times) { DecodeM::pure(if beq((<- rep), Rep::none) { Times::once } else { Times::counted }) }
+
+    fn portSize → DecodeM(Size32Down) {
+        let sz <- DecodeM::opSizeOrByte;
+        DecodeM::pure(if beq(sz, b8) { Size32Down::b8 } else if beq(sz, b16) { Size32Down::b16 } else { Size32Down::b32 })
+    }
+
+    fn loadableSeg → DecodeM(LoadableSeg) { DecodeM::orInvalid(List::lookup(Head::regOf((<- DecodeM::modrm)), [MkPair(0, es), MkPair(2, ss), MkPair(3, ds), MkPair(4, fs), MkPair(5, gs)])) }
+
+    fn segReg → DecodeM(Seg) { DecodeM::orInvalid(List::get_opt([Seg::es, Seg::cs, Seg::ss, Seg::ds, Seg::fs, Seg::gs], Head::regOf((<- DecodeM::modrm)))) }
+}

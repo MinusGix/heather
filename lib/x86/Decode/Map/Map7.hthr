@@ -1,0 +1,60 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// VEX and EVEX map 7.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Decode/Map/Map7.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Decode::SystemField;
+import x86::Init::Basic;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::System;
+
+namespace Map7 {
+    // WRMSRNS
+    fn map7Lines → List<Line> {
+        [Line::given([When::register, When::digit(0), When::only64], Line::vector(MandatoryPrefix::pF3, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], {
+            <- SystemField::checkMsrImmW;
+            let src <- Field::rmGpr;
+            DecodeM::pure(Instr::privileged(Privileged::wrmsrnsImm((<- Field::unsigned(32)), src)))
+        })), Line::given([When::register, When::digit(0), When::only64], Line::vector(MandatoryPrefix::pF2, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], { // RDMSR
+            <- SystemField::checkMsrImmW;
+            DecodeM::pure(Instr::privileged(Privileged::rdmsrImm((<- Field::rmGpr), (<- Field::unsigned(32)))))
+        })), Line::given([
+            // UWRMSR
+            When::register, When::digit(0), When::only64
+        ], Line::vector(MandatoryPrefix::pF3, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], {
+            let src <- Field::rmGpr;
+            DecodeM::pure(Instr::system(SystemInstr::uwrmsr(RegImm::imm(Bits::zext(64, (<- Field::unsigned(32)))), src)))
+        })), Line::given([
+            // URDMSR
+            When::register, When::digit(0), When::only64
+        ], Line::vector(MandatoryPrefix::pF2, 0x07F8, [Line::vexOrApx([Feature::userMsr], WBit::w0)], { DecodeM::pure(Instr::system(SystemInstr::urdmsr((<- Field::rmGpr), RegImm::imm(Bits::zext(64, (<- Field::unsigned(32))))))) }))]
+    }
+}

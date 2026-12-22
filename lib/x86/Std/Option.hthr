@@ -1,0 +1,24 @@
+// Copyright (c) 2014 Microsoft Corporation. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Authors: Leonardo de Moura, Mario Carneiro
+// Modified by Anthropic, 2026-12-13
+// Modified from Lean 4's library, Copyright (c) Microsoft Corporation (NOTICE).
+// Translated from Rattle's X86/Std/Option.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+
+namespace Option {
+    fn isSome<A>(x: Option<A>) → Bool {
+        match x {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    fn bind<A, B>(x: Option<A>, f: A → Option<B>) → Option<B> {
+        match x {
+            None => None,
+            Some(a) => f(a)
+        }
+    }
+}

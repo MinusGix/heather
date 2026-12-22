@@ -1,0 +1,14 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Common faults and checks. Privilege level 0 is the kernel and 3 is user code.
+// Translated from Rattle's X86/Sem/Fault.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::Std::BitVec;
+
+namespace Fault {
+    fn alignmentFault<α> → Sem(α) { Sem::raise(Exception::alignmentCheck(false)) }
+}

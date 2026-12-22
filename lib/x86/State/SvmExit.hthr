@@ -1,0 +1,20 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What an SVM exit reports, and the exit codes, which also number the intercepts.
+// APM 2 15.6, 15.7 and Appendix C.
+// Translated from Rattle's X86/State/SvmExit.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+// What an exit reports. `none` is a value the manual leaves open, or no next instruction.
+record SvmExit {
+    code: Nat,
+    info1: Option<Bits(64)>,
+    info2: Option<Bits(64)>,
+    nextRip: Option<Bits(64)>,
+    // The bytes at the guest's instruction pointer.
+    bytes: List<Byte>
+}

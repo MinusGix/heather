@@ -1,0 +1,16 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The decoder as a function of bytes. Not every `Instr` has an encoding.
+// Translated from Rattle's X86/Decode/Encodable.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Decode::Decoder;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Init::Basic;
+import x86::Syntax::Instr;
+
+namespace Encodable {
+    // The instruction that exactly these bytes surely encode.
+    fn decodeBytes(d: Dialect, bytes: List<Byte>) → Option<Instr> { Parser::run(Decoder::decode(d), bytes) }
+}

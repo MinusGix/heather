@@ -1,0 +1,161 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Readers that only a few vector, mask and tile instructions use.
+// Translated from Rattle's X86/Decode/SimdField.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::State::Tiles;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+
+namespace FloatPredicate {
+    // Bits 1:0 give equal, less, at most, or unordered. Bit 2 negates that, bit 3 flips the
+    // answer for unordered operands, and bit 4 flips the test. SDM 2 CMPPD.
+    fn ofByte(k: Byte) → FloatPredicate {
+        let less = bne(Bits::bit(k, 0), Bits::bit(k, 1));
+        FloatPredicate(less = bne(less, Bits::bit(k, 2)), equal = beq(Bits::bit(k, 0), Bits::bit(k, 2)), greater = Bits::bit(k, 2), unordered = bne(Bits::bit(k, 0) && Bits::bit(k, 1), bne(Bits::bit(k, 2), Bits::bit(k, 3))), kind = if bne(less, Bits::bit(k, 4)) { CompareKind::signaling } else { CompareKind::quiet })
+    }
+}
+
+namespace SimdField {
+    fn scalarForm<α>(mask: DecodeM(α)) → DecodeM(ScalarForm<α>) { Field::byEncoding(DecodeM::pure(ScalarForm::legacy), DecodeM::pure(ScalarForm::vex), { DecodeM::pure(ScalarForm::evex((<- mask))) }) }
+
+    fn imm6 → DecodeM(Bits(6)) { DecodeM::pure(Bits::zext(6, (<- Field::imm8))) }
+
+    fn neededMask → DecodeM(Writemask) { DecodeM::orInvalid((<- Field::mergeMask)) }
+
+    fn shifted → DecodeM(Shifted) { if (<- Field::isMmx) { DecodeM::pure(Shifted::mmx((<- Field::mmxRm))) } else { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), (<- Field::masking), (<- Field::vvvvVec), (<- Field::vecSource))) }) } }
+
+    // `tests` are the predicates for immediates 0 to 6; 7 is always true.
+    fn intPredicate(tests: List<IntPredicate>) → DecodeM(IntPredicate) { DecodeM::pure(List::getD(tests, Bits::field((<- Field::controlByte(Choice::vpcmpImmediate, 3)), 0, 3), IntPredicate::always)) }
+
+    fn signedPredicate → DecodeM(IntPredicate) { intPredicate([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater]) }
+
+    fn unsignedPredicate → DecodeM(IntPredicate) { intPredicate([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above]) }
+
+    fn maskPair → DecodeM(Bits(2)) { DecodeM::pure(Bits::slice((<- Field::maskReg).number, 1, 2)) }
+
+    // The control byte. SDM 2B 4.1.
+    fn strControl(length: StrLength, ifClear, ifSet: StrOutput) → DecodeM(StrCompare) {
+        let c <- Field::imm8;
+        let sign = if Bits::bit(c, 1) { Sign::signed } else { Sign::unsigned };
+        DecodeM::pure(StrCompare(char = if Bits::bit(c, 0) { Size16Down::b16 } else { Size16Down::b8 }, length = length, aggregation = DecodeM::byTwoBits(c, 2, Aggregation::equalAny, Aggregation::ranges(sign), Aggregation::equalEach, Aggregation::equalOrdered), polarity = DecodeM::byTwoBits(c, 4, Polarity::positive, Polarity::negative, Polarity::positive, Polarity::maskedNegative), output = if Bits::bit(c, 6) { ifSet } else { ifClear }))
+    }
+
+    fn shiftedUnmasked → DecodeM(Shifted) { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), Masking::none, (<- Field::vvvvVec), (<- Field::vecSource))) }) }
+
+    fn gprToMask → DecodeM(MaskMove) { DecodeM::pure(MaskMove::fromGpr((<- Field::maskReg), (<- Field::gpr(Field::registerOnly(Field::rmNumber))))) }
+
+    fn intoMask → DecodeM(MaskMove) {
+        let dst <- Field::maskReg;
+        DecodeM::regOrMem({ DecodeM::pure(MaskMove::copy(dst, (<- Field::maskRm))) }, MaskMove::fromMem(dst))
+    }
+
+    // SSE has only the first eight predicates.
+    fn floatPredicate → DecodeM(FloatPredicate) { if beq((<- DecodeM::head).encoding, Encoding::legacy) { DecodeM::pure(FloatPredicate::ofByte((<- Field::controlByte(Choice::cmppsImmediate, 3)) & bv(7, 8))) } else { DecodeM::pure(FloatPredicate::ofByte((<- Field::controlByte(Choice::cmppsImmediate, 5)))) } }
+
+    // AVX10.2 8.1 calls the length bits both ignored and reserved.
+    fn checkComxLength → DecodeM(Unit) { DecodeM::mayRejectUnless(Choice::comxLength, beq((<- DecodeM::head).ll, bv(0, 2))) }
+
+    // ROUND reserves the high four bits, and BF16 ignores the low four.
+    fn grid(x: Precision) → DecodeM(RoundGrid) {
+        match x {
+            bfloat16 => { DecodeM::pure(RoundGrid(places = Bits::slice((<- Field::imm8), 4, 4), mode = Some(RoundMode::nearest), inexact = Inexact::suppressed)) },
+            _ => {
+                let scales = beq((<- DecodeM::head).encoding, Encoding::evex);
+                let b <- Field::controlByte(Choice::roundImmediate, if scales { 8 } else { 4 });
+                DecodeM::pure(RoundGrid(places = if scales { Bits::slice(b, 4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }))
+            }
+        }
+    }
+
+    fn getmantOp → DecodeM(FloatUnaryOp) {
+        let b <- Field::controlByte(Choice::vgetmantImmediate, 4);
+        DecodeM::pure(FloatUnaryOp::getmant(DecodeM::byTwoBits(b, 0, Interval::oneToTwo, Interval::halfToTwo, Interval::halfToOne, Interval::aroundOne), if Bits::bit(b, 2) { SignKept::cleared } else { SignKept::kept }, if Bits::bit(b, 3) { Negatives::invalid } else { Negatives::allowed }))
+    }
+
+    fn selection(d: Choice, used: Nat, build: RangeOp → RangeSign → NanRule → FloatBinaryOp) → DecodeM(FloatBinaryOp) {
+        let b <- Field::controlByte(d, used);
+        DecodeM::pure(build(DecodeM::byTwoBits(b, 0, RangeOp::min, RangeOp::max, RangeOp::minAbs, RangeOp::maxAbs), DecodeM::byTwoBits(b, 2, RangeSign::left, RangeSign::selected, RangeSign::positive, RangeSign::negative), if Bits::bit(b, 4) { NanRule::number } else { NanRule::nan }))
+    }
+
+    fn rangeOp → DecodeM(FloatBinaryOp) { selection(Choice::rangeImmediate, 4, |o, sign, _| FloatBinaryOp::range(o, sign)) }
+
+    fn minmaxOp → DecodeM(FloatBinaryOp) { selection(Choice::minmaxImmediate, 5, FloatBinaryOp::minmax) }
+
+    // Truncation of BF16 may accept {sae}, though AVX10.2 12.1 lists no such form.
+    fn bf16Sae → DecodeM(Rounding) {
+        <- DecodeM::mayRejectUnless(Choice::bf16TruncationQuiet, ! (<- DecodeM::hasEmbeddedRounding));
+        Field::sae
+    }
+
+    fn fromGprRounding(x: Size32Up, y: IeeePrecision) → DecodeM(Rounding) {
+        match (x, y) {
+            (b32, double) => Field::ignoredEr,
+            (_, _) => Field::er
+        }
+    }
+
+    fn convertFromGpr(sign: Sign, dst: IeeePrecision) → DecodeM(SimdConvert) {
+        let sz <- DecodeM::opSize32or64;
+        match (<- fromGprRounding(sz, dst)) {
+            static(mode) => { DecodeM::pure(SimdConvert::fromGprStatic(sign, sz, dst, mode, (<- Field::vecReg), (<- Field::vvvvVec), (<- Field::vectorGpr))) },
+            _ => { DecodeM::pure(SimdConvert::fromGpr(sign, sz, dst, (<- Field::mergeInto(Field::gprMem)))) }
+        }
+    }
+
+    fn convertToHalves → DecodeM(SimdConvert) {
+        match (<- Field::sae) {
+            sae => { DecodeM::pure(SimdConvert::vcvtps2phSae((<- Field::masking), (<- Field::vecRm), (<- Field::vecReg), Field::modeIn((<- Field::imm8)))) },
+            _ => { DecodeM::pure(SimdConvert::vcvtps2ph((<- Field::vecDest), Field::modeIn((<- Field::imm8)))) }
+        }
+    }
+
+    fn sha1Stage → DecodeM(Sha1Stage) { DecodeM::pure(DecodeM::byTwoBits((<- Field::imm8), 0, Sha1Stage::first, Sha1Stage::second, Sha1Stage::third, Sha1Stage::fourth)) }
+
+    fn halfAt(control: Byte, i: Nat) → Half { if Bits::bit(control, i) { Half::high } else { Half::low } }
+
+    fn tileReg → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::maskOrTileReg))) }
+
+    fn tileRm → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::belowEight(Field::registerOnly(Field::rmNumber))))) }
+
+    fn vvvvTile → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::belowEight(Field::vvvvNumber)))) }
+
+    // The index register of a SIB address is the stride.
+    fn tileAddress → DecodeM(TileAddress) {
+        <- DecodeM::require(beq(Head::rmOf((<- DecodeM::modrm)), 4));
+        let a <- DecodeM::mem;
+        match a.origin {
+            regs(base, stride) => DecodeM::pure(TileAddress(seg = a.seg, base = base, stride = stride, disp = a.disp, addressSize = a.addressSize)),
+            rip => DecodeM::invalid
+        }
+    }
+
+    // No manual says whether EVEX's `x` bit extends a tile number.
+    fn evexTileRm → DecodeM(TReg) {
+        let src <- Field::belowEight(Field::registerOnly({ DecodeM::pure((<- Field::rmNumber) % 16) }));
+        <- DecodeM::mayRejectUnless(Choice::tileRowField, beq((<- DecodeM::head).x, 0));
+        DecodeM::pure(TReg(number = src))
+    }
+
+    // ISE 3.6 rejects registers above 15, and APX 3.1.2.3.3 allows them.
+    fn rowInReg → DecodeM(RegImm(Size::b32)) {
+        let r <- Field::vvvvGpr;
+        <- DecodeM::mayRejectUnless(Choice::tileRowHighRegister, beq((<- DecodeM::head).v4, 0));
+        DecodeM::pure(RegImm::reg(Reg::low(_, r)))
+    }
+
+    fn rowInImm → DecodeM(RegImm(Size::b32)) { Field::immSource({ DecodeM::pure(Bits::zext(32, (<- Field::imm8))) }) }
+}

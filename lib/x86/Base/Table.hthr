@@ -1,0 +1,18 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Translated from Rattle's X86/Base/Table.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+// A total map: register files, memory, per-processor state.
+record Table<κ, α> {
+    lookup: κ → α
+}
+
+namespace Table {
+    fn get<κ, α>(t: Table<κ, α>, k: κ) → α { t.lookup(k) }
+
+    fn set<κ, α>(inst eq: DecidableEq<κ>, t: Table<κ, α>, k: κ, a: α) → Table<κ, α> { Table(lookup = |j| if beq(j, k) { a } else { get(t, j) }) }
+}

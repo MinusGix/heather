@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Translated from Rattle's X86/Base/Bits.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+// An `n`-bit word. The model uses the functions below, negation, literals such as `5 # 64`, and
+// `+ - * / % &&& ||| ^^^ ~~~ <<< >>> ++ == !=`.
+fn Bits(n: Nat) → Sort { BitVec(n) }
+
+fn Byte → Sort { Bits(8) }
+
+namespace Bits {
+    fn toNat({ n: Nat }, x: Bits(n)) → Nat { BitVec::toNat(x) }
+
+    fn ofNat(n, v: Nat) → Bits(n) { bv(v, n) }
+
+    fn ofBool(n: Nat, b: Bool) → Bits(n) { ofNat(n, if b { 1 } else { 0 }) }
+
+    fn bit({ n: Nat }, x: Bits(n), i: Nat) → Bool { BitVec::getLsbD(x, i) }
+
+    fn msb({ n: Nat }, x: Bits(n)) → Bool { bit(x, n - 1) }
+
+    fn ule({ n: Nat }, x, y: Bits(n)) → Bool { ble(toNat(x), toNat(y)) }
+
+    // Zero-extend or truncate.
+    fn zext({ n: Nat }, m: Nat, x: Bits(n)) → Bits(m) { BitVec::setWidth(m, x) }
+
+    // Sign-extend or truncate.
+    fn sext({ n: Nat }, m: Nat, x: Bits(n)) → Bits(m) { BitVec::signExtend(m, x) }
+
+    // The `len` bits of `x` starting at bit `lo`.
+    fn slice({ n: Nat }, x: Bits(n), lo, len: Nat) → Bits(len) { zext(len, x >> lo) }
+
+    fn field({ n: Nat }, x: Bits(n), lo, len: Nat) → Nat { toNat(slice(x, lo, len)) }
+
+    // `x` with `y` written at bit `lo`.
+    fn splice({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m)) → Bits(n) { x ^ (zext(n, slice(x, lo, m) ^ y) << lo) }
+
+    fn setBit({ n: Nat }, x: Bits(n), i: Nat, b: Bool) → Bits(n) { splice(x, i, ofBool(1, b)) }
+
+    // The word with the listed bits, and zero elsewhere.
+    fn ofFlags(n: Nat, bits: List<Pair<Nat, Bool>>) → Bits(n) { List::foldl(|x, p| setBit(x, p.fst, p.snd), bv(0, n), bits) }
+
+    // Element `i` of `x`, seen as a vector of `w`-bit elements.
+    fn lane({ n: Nat }, x: Bits(n), w, i: Nat) → Bits(w) { slice(x, w * i, w) }
+
+    // The word whose `w`-bit elements are `xs`, lowest first.
+    fn ofList(n: Nat, { w: Nat }, xs: List<Bits(w)>) → Bits(n) { ofNat(n, List::foldr(|x, v| toNat(x) + (pow(2, w) * v), 0, xs)) }
+
+    fn ofBytes(n: Nat, bs: List<Byte>) → Bits(n) { ofList(n, bs) }
+}

@@ -36,6 +36,9 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   filled in the same way, as in `VCons(_, 7, rest)`.
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip` and
   `r with { rip = v }` reach through it.
+- State lemmas about words for any size `n`, and use them at 64. With `n` left open,
+  terms are compared as written. At 64, two words that differ are unfolded bit by
+  bit, and `by rw(…)` or `calc` can run out of steps.
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 

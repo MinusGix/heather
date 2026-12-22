@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Readers that only a few x87 and system instructions use.
+// Translated from Rattle's X86/Decode/SystemField.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Init::Basic;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::System;
+import x86::Syntax::X87Instr;
+
+namespace SystemField {
+    fn stackPos → DecodeM(StackPos) { DecodeM::pure(StackPos(depth = (<- Field::threeBits(0)))) }
+
+    fn x87Opcode → DecodeM(Bits(11)) { DecodeM::pure(BitVec::append(Bits::zext(3, (<- DecodeM::head).opcode), (<- DecodeM::modrm))) }
+
+    fn x87Layout → DecodeM(X87Layout) { DecodeM::pure(if beq((<- DecodeM::opSize), Size16Up::b16) { X87Layout::b16 } else { X87Layout::b32 }) }
+
+    // Outside 64-bit mode, some AMD processors ignore the top bit of `vvvv` here.
+    fn zeroUpper → DecodeM(StateInstr) {
+        <- if beq((<- DecodeM::head).vvvv, 8) && (! (<- DecodeM::in64BitMode)) { DecodeM::amdMayIgnore(Choice::vzeroupperField, PrefixField::vvvv) } else { DecodeM::pure(()) };
+        DecodeM::pure(StateInstr::vzeroupper)
+    }
+
+    // LOCK can stand in for REX.R. APM 3 MOV CRn.
+    fn controlNumber → DecodeM(Nat) {
+        if (<- DecodeM::head).lock && (<- DecodeM::has(Feature::altMovCr8)) {
+            <- DecodeM::consume(PrefixField::lock);
+            <- DecodeM::mayRejectUnless(Choice::lockedCr8WithRex, beq((<- DecodeM::head).r, 0));
+            DecodeM::pure(Head::regOf((<- DecodeM::modrm)) + 8)
+        } else { Field::regNumber }
+    }
+
+    fn controlReg → DecodeM(ControlReg) { DecodeM::orInvalid(List::lookup((<- controlNumber), [MkPair(0, ControlReg::cr0), MkPair(2, ControlReg::cr2), MkPair(3, ControlReg::cr3), MkPair(4, ControlReg::cr4), MkPair(8, ControlReg::cr8)])) }
+
+    fn debugReg → DecodeM(Bits(3)) { Field::belowEight(Field::regNumber) }
+
+    // APX 6.49 and 6.71 neither allow nor refuse EVEX.W.
+    fn checkMsrImmW → DecodeM(Unit) {
+        <- DecodeM::require((! (<- DecodeM::head).w) || beq((<- DecodeM::head).encoding, Encoding::evex));
+        DecodeM::mayRejectUnless(Choice::msrImmediateW, ! (<- DecodeM::head).w)
+    }
+
+    fn modeSize → DecodeM(Size32Up) { DecodeM::pure(if (<- DecodeM::in64BitMode) { Size32Up::b64 } else { Size32Up::b32 }) }
+}

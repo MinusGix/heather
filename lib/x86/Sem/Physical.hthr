@@ -1,0 +1,248 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// From a linear address to memory requests. An access is translated to the physical address of
+// each byte, split into the pieces that are atomic, and issued piece by piece. Nothing here reads
+// or writes registers, so these computations may be interleaved.
+// Translated from Rattle's X86/Sem/Physical.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Interleave;
+import x86::State::Interrupt;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+// Which atomicity promise covers an access. SDM 3A 11.1.1, APM 2 7.3.2.
+inductive Atomicity {
+    // Atomic inside an aligned 8 bytes. Intel also promises up to 8 bytes inside a cache line, and
+    // AMD, with AVX, 16 aligned bytes.
+    ordinary,
+    // As `ordinary`, for a vector move of 16 bytes or more that need not be aligned.
+    move,
+    // Atomic if 16 aligned bytes, on a processor with AVX.
+    alignedMove,
+    // Atomic inside an aligned 8 bytes.
+    nonTemporal,
+    // Atomic if aligned to its size, else two parts. SDM 2 and APM 3 MOVDIRI.
+    direct,
+    // A lane of a masked vector, for which nothing is promised.
+    lane,
+    // Only single bytes are atomic.
+    bytewise
+}
+
+namespace Atomicity {
+    // A vector move or non-temporal store.
+    fn isMove(x: Atomicity) → Bool {
+        match x {
+            move => true,
+            alignedMove => true,
+            nonTemporal => true,
+            ordinary => false,
+            direct => false,
+            lane => false,
+            bytewise => false
+        }
+    }
+
+    // All but `bytewise`, which may be cut between any bytes and land in any order.
+    fn isSingle(x: Atomicity) → Bool {
+        match x {
+            bytewise => false,
+            _ => true
+        }
+    }
+}
+
+// The bytes at `loc` are those of an operand from byte `offset` on.
+record Piece {
+    offset: Nat,
+    loc: Loc
+}
+
+// Which accesses of a move may go ahead of older moves.
+inductive MoveOrder {
+    // None.
+    inOrder,
+    // Its loads.
+    loadsFree,
+    // Its loads and stores.
+    free
+}
+
+namespace MoveOrder {
+    fn position(x: MoveOrder) → Nat {
+        match x {
+            inOrder => 0,
+            loadsFree => 1,
+            free => 2
+        }
+    }
+}
+
+instance DecidableEq<MoveOrder> {
+    beq := |a, b| beq(MoveOrder::position(a), MoveOrder::position(b))
+}
+
+namespace Physical {
+    fn translate(address: Bits(64), acc: Access) → Prog<PAddr> {
+        let la = Size32Up::wrap(acc.width, address);
+        match (<- Prog::request(Req::translate(la, acc))) {
+            ok(a) => Prog::pure(a),
+            pageFault(cause) => Prog::exit(Exit::raise(Exception::pageFault(la, acc, cause))),
+            unmodelled => Prog::exit(Exit::stuck(Unmodelled::memory))
+        }
+    }
+
+    fn locateInPage(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> { Prog::pure(List::range'((<- translate(la, acc)), size)) }
+
+    // An access in one page. The bytes after its first cache line may be translated on their own.
+    fn locateLines(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
+        let first = Address::lineBytes - (Bits::toNat(la) % Address::lineBytes);
+        if ble(size, first) { locateInPage(la, size, acc) } else {
+            if (<- Prog::shows(Choice::linesTranslatedApart)) {
+                let head <- locateInPage(la, first, acc);
+                Prog::pure(append(head, (<- locateInPage(la + Bits::ofNat(64, first), size - first, acc))))
+            } else { locateInPage(la, size, acc) }
+        }
+    }
+
+    // An access may translate its pages twice and use the second result. The first may have set flags.
+    fn retried(pages: Prog<List<Loc>>) → Prog<List<Loc>> {
+        let first <- pages;
+        if (<- Prog::shows(Choice::pagesTranslatedTwice)) { pages } else { Prog::pure(first) }
+    }
+
+    // Translate each page of an access, lowest first, except under `laterFaultFirst`, or under
+    // `accessesReorder` for implicit and shadow-stack accesses.
+    fn locate(la: Bits(64), size: Nat, acc: Access) → Prog<Loc> {
+        let first = min(size, Address::pageBytes - (Bits::toNat(la) % Address::pageBytes));
+        if beq(first, size) { locateLines(la, size, acc) } else {
+            let starts = List::map(|x| first + (Address::pageBytes * x), List::range(((size - first - 1) / Address::pageBytes) + 1));
+            let later = |k: Nat| locateInPage(la + Bits::ofNat(64, k), min(Address::pageBytes, size - k), acc);
+            let system = beq(acc.privilege, Privilege::implicit_) || Access::isShadow(acc);
+            let d = if system { Choice::accessesReorder } else { Choice::laterFaultFirst };
+            Prog::pure(List::flatten((<- retried(Prog::parAll(d, Cons(locateInPage(la, first, acc), List::map(later, starts)))))))
+        }
+    }
+
+    fn within(block, start, size: Nat) → Bool { ble((start % block) + size, block) }
+
+    // Whether `start` is a multiple of `size`, which divides 64.
+    fn aligned(start, size: Nat) → Bool { beq(start % 64 % size, 0) }
+
+    // The choice under which an access tears, if any.
+    fn tearing(cpu: CpuModel, atomicity: Atomicity, start, size: Nat) → Option<Choice> {
+        let aligned16 = beq(size, 16) && within(16, start, size) && CpuModel::has(cpu, Feature::avx);
+        match atomicity {
+            ordinary => if within(8, start, size) { None } else if ble(size, 8) && within(Address::lineBytes, start, size) { Some(Choice::tearInLine) } else if aligned16 { Some(Choice::tearAligned16) } else { Some(Choice::tearUnpromised) },
+            move => if aligned16 { Some(Choice::tearAligned16) } else { Some(Choice::tearUnpromised) },
+            alignedMove => if aligned16 { None } else { Some(Choice::tearUnpromised) },
+            nonTemporal => if within(8, start, size) { None } else { Some(Choice::tearUnpromised) },
+            direct => if aligned(start, size) { None } else { Some(Choice::tearUnpromised) },
+            lane => if ble(size, 1) { None } else { Some(Choice::tearUnpromised) },
+            bytewise => if ble(size, 1) { None } else { Some(Choice::tearUnpromised) }
+        }
+    }
+
+    fn tears(cpu: CpuModel, atomicity: Atomicity, start, size: Nat) → Prog<Bool> {
+        match tearing(cpu, atomicity, start, size) {
+            None => Prog::pure(false),
+            Some(d) => Prog::shows(d)
+        }
+    }
+
+    fn lineOffset(start: Nat) → Nat { start % Address::lineBytes }
+
+    // Cut at addresses that are multiples of 8, or under `d` everywhere.
+    fn words(d: Choice, skew: Nat) → Prog<Nat → Bool> {
+        let bytes <- Prog::shows(d);
+        Prog::pure(|k| bytes || beq((skew + k) % 8, 0))
+    }
+
+    // The finest cuts of an access that begins `skew` bytes into a line. An operand may be accessed
+    // in halves.
+    fn fineGrain(atomicity: Atomicity, skew, size: Nat) → Prog<Nat → Bool> {
+        match atomicity {
+            bytewise => Prog::pure(|_| true),
+            direct => {
+                let last <- Prog::anyUpTo(size - 2);
+                Prog::pure(|k| beq(k, last + 1))
+            },
+            lane => words(Choice::tearIntoBytes, skew),
+            _ => {
+                let wordMove = Atomicity::isMove(atomicity) && beq(skew % 8, 0);
+                let starts <- words(if wordMove { Choice::tearInsideWord } else { Choice::tearIntoBytes }, skew);
+                Prog::pure(|k| starts(k) || beq(2 * k, size))
+            }
+        }
+    }
+
+    // The bytes that start a piece of a torn access.
+    fn grain(atomicity: Atomicity, isStore: Bool, skew, size: Nat) → Prog<Nat → Bool> {
+        let fine <- if Atomicity::isSingle(atomicity) { Prog::shows(Choice::tearInsideLine) } else { Prog::pure(true) };
+        if fine { fineGrain(atomicity, skew, size) } else {
+            let middle <- Prog::showsIf(Choice::storeTearsMidLine, isStore);
+            Prog::pure(|k| beq((skew + k) % (if middle { Address::lineBytes / 2 } else { Address::lineBytes }), 0))
+        }
+    }
+
+    // The order of the pieces of a torn access.
+    fn arrange<α>(atomicity: Atomicity, isStore: Bool, ps: List<α>) → Prog<List<α>> { if Atomicity::isSingle(atomicity) { Prog::shuffle(if isStore { Choice::storesReorder } else { Choice::loadsReorder }, ps) } else { Prog::permute(ps) } }
+
+    // Put `x`, numbered `k`, in a group of its own or in the first of the groups after it.
+    fn join<α>(alone: Bool, k: Nat, x: α, u: List<Pair<Nat, List<α>>>) → List<Pair<Nat, List<α>>> {
+        match u {
+            Nil => [MkPair(k, [x])],
+            Cons(next, rest) => if alone { Cons(MkPair(k, [x]), Cons(next, rest)) } else { Cons(MkPair(k, Cons(x, next.snd)), rest) }
+        }
+    }
+
+    // Elements numbered from `k`, in groups that end before each number that `starts` one. Each
+    // group comes with the number of its first element.
+    fn groups<α>(starts: Nat → Bool, k: Nat, z: List<α>) → List<Pair<Nat, List<α>>> {
+        match z {
+            Nil => Nil,
+            Cons(x, rest) => join(starts(k + 1), k, x, groups(starts, k + 1, rest))
+        }
+    }
+
+    fn cut(starts: Nat → Bool, p: Piece) → List<Piece> { List::map(|g| Piece(offset = g.fst, loc = g.snd), groups(|k| starts(k - p.offset), p.offset, p.loc)) }
+
+    fn split(cpu: CpuModel, atomicity: Atomicity, isStore: Bool, p: Piece) → Prog<List<Piece>> {
+        let start = List::headD(p.loc, 0);
+        if (<- tears(cpu, atomicity, start, List::length(p.loc))) { arrange(atomicity, isStore, cut((<- grain(atomicity, isStore, lineOffset(start), List::length(p.loc))), p)) } else { Prog::pure([p]) }
+    }
+
+    fn loadPiece(n: Nat, p: Piece) → Prog<Bits(n)> { Prog::pure(Bits::zext(n, (<- Prog::request(Req::load(p.loc)))) << (8 * p.offset)) }
+
+    fn loadPieces(n: Nat, ps: List<Piece>) → Prog<Bits(n)> { Prog::pure(List::foldl(|a, b| a | b, bv(0, n), (<- Prog::mapM(loadPiece(n), ps)))) }
+
+    fn storePiece({ n: Nat }, kind: StoreKind, v: Bits(n), p: Piece) → Prog<Unit> { Prog::request(Req::store(kind, Loc::place(p.loc, v >>(8 * p.offset)))) }
+
+    // The pieces of a store, once or twice. `n` is the width of the value given, even if fewer bytes
+    // are written.
+    fn mayRepeat<α>(n: Nat, ps: List<α>) → Prog<List<α>> {
+        let twice <- Prog::showsIf(Choice::wideStoresRepeat, blt(64, n) && blt(1, List::length(ps)));
+        Prog::pure(if twice { append(ps, ps) } else { ps })
+    }
+
+    fn storePieces({ n: Nat }, kind: StoreKind, v: Bits(n), ps: List<Piece>) → Prog<Unit> { Prog::forM(storePiece(kind, v), (<- mayRepeat(n, ps))) }
+
+    fn load(cpu: CpuModel, atomicity: Atomicity, n: Nat, loc: Loc) → Prog<Bits(n)> { loadPieces(n, (<- split(cpu, atomicity, false, Piece(offset = 0, loc = loc)))) }
+
+    fn store({ n: Nat }, cpu: CpuModel, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Prog<Unit> { storePieces(kind, v, (<- split(cpu, atomicity, true, Piece(offset = 0, loc = loc)))) }
+
+    // Never torn. Returns the old value.
+    fn rmw({ n: Nat }, who: RmwKind, loc: Loc, f: Bits(n) → Bits(n)) → Prog<Bits(n)> { Prog::pure(Bits::zext(n, (<- Prog::request(Req::rmw(who, loc, |old| Bits::zext(_, f(Bits::zext(n, old)))))))) }
+}

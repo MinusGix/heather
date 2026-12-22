@@ -1,0 +1,240 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Each processor has an interrupt controller (APIC). It collects interrupts from devices, other
+// processors and its own timer as a set of requested vectors. A vector's priority class is its top
+// four bits. Its registers are MSRs in x2APIC mode. In xAPIC mode they are device memory, which is
+// not modelled.
+// SDM 3A 13.5, 13.8 and 13.12, APM 2 16.4, 16.6 and 16.11.
+// Translated from Rattle's X86/State/Apic.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+// The sender of a `level` interrupt is told when software ends it.
+inductive Trigger {
+    edge,
+    level
+}
+
+namespace Trigger {
+    fn position(x: Trigger) → Nat {
+        match x {
+            edge => 0,
+            level => 1
+        }
+    }
+}
+
+instance DecidableEq<Trigger> {
+    beq := |a, b| beq(Trigger::position(a), Trigger::position(b))
+}
+
+inductive ApicSignal {
+    fixed(vector: Bits(8), trigger: Trigger),
+    // From an external controller, past the priority rules.
+    extInt(vector: Bits(8)),
+    // The vector only tells sources apart.
+    nmi(vector: Bits(8)),
+    init,
+    // Start running at this page.
+    sipi(page: Bits(8)),
+    // The timer's pending interrupt, if any, is requested.
+    timer,
+    // Asks an AMD guest to look at its virtual controller. APM 2 15.29.8.2.
+    doorbell
+}
+
+namespace ApicSignal {
+    fn same(a, b: ApicSignal) → Bool {
+        match (a, b) {
+            (fixed(x0, x1), fixed(y0, y1)) => beq(x0, y0) && beq(x1, y1),
+            (extInt(x0), extInt(y0)) => beq(x0, y0),
+            (nmi(x0), nmi(y0)) => beq(x0, y0),
+            (init, init) => true,
+            (sipi(x0), sipi(y0)) => beq(x0, y0),
+            (timer, timer) => true,
+            (doorbell, doorbell) => true,
+            (_, _) => false
+        }
+    }
+}
+
+instance DecidableEq<ApicSignal> {
+    beq := ApicSignal::same
+}
+
+inductive Destination {
+    one(apicId: Bits(32)),
+    // A group of 16 processors, and a set of its members.
+    cluster(logical: Bits(32)),
+    all,
+    allBut(apicId: Bits(32))
+}
+
+record ApicMessage {
+    signal: ApicSignal,
+    dest: Destination
+}
+
+inductive Countdown {
+    counting(periodic: Bool, initial, current: Bits(32)),
+    deadline(time: Bits(64))
+}
+
+record Timer {
+    countdown: Countdown,
+    vector: Bits(8),
+    masked: Bool
+}
+
+// Intel's timer that makes a guest exit, set by the processor's clock. SDM 3C 28.5.1.
+inductive PreemptionTimer {
+    stopped,
+    expired,
+    due(time: Nat)
+}
+
+namespace PreemptionTimer {
+    fn same(a, b: PreemptionTimer) → Bool {
+        match (a, b) {
+            (stopped, stopped) => true,
+            (expired, expired) => true,
+            (due(x0), due(y0)) => beq(x0, y0),
+            (_, _) => false
+        }
+    }
+}
+
+instance DecidableEq<PreemptionTimer> {
+    beq := PreemptionTimer::same
+}
+
+// Sources of interrupts next to the processor. They act as devices.
+inductive LvtSource {
+    thermal,
+    counters,
+    lint0,
+    lint1,
+    error,
+    // Intel: hardware errors that were corrected.
+    cmci,
+    // AMD: further sources.
+    extended(n: Bits(3))
+}
+
+namespace LvtSource {
+    fn same(a, b: LvtSource) → Bool {
+        match (a, b) {
+            (thermal, thermal) => true,
+            (counters, counters) => true,
+            (lint0, lint0) => true,
+            (lint1, lint1) => true,
+            (error, error) => true,
+            (cmci, cmci) => true,
+            (extended(x0), extended(y0)) => beq(x0, y0),
+            (_, _) => false
+        }
+    }
+}
+
+instance DecidableEq<LvtSource> {
+    beq := LvtSource::same
+}
+
+inductive DeliveryMode {
+    fixed,
+    lowest,
+    smi,
+    reserved,
+    nmi,
+    init,
+    sipi,
+    extInt
+}
+
+namespace DeliveryMode {
+    fn position(x: DeliveryMode) → Nat {
+        match x {
+            fixed => 0,
+            lowest => 1,
+            smi => 2,
+            reserved => 3,
+            nmi => 4,
+            init => 5,
+            sipi => 6,
+            extInt => 7
+        }
+    }
+}
+
+instance DecidableEq<DeliveryMode> {
+    beq := |a, b| beq(DeliveryMode::position(a), DeliveryMode::position(b))
+}
+
+// How a source interrupts. SDM 3A 13.5.1, APM 2 16.4.
+record LvtEntry {
+    vector: Bits(8),
+    mode: DeliveryMode,
+    masked: Bool,
+    // How a pin is sensed; stored only.
+    activeLow: Bool,
+    levelSensed: Bool
+}
+
+fn VectorSet → Sort { Bits(256) }
+
+// `offered`, `priorityRaced`, `priorityReset`, `priorityMoved` and `timerEarly` are not registers:
+// they record history that decides which outcomes are open.
+record Apic {
+    // Waiting to be taken by the processor.
+    irr: VectorSet,
+    // Taken by the processor and not yet ended by software.
+    isr: VectorSet,
+    // Last requested with a `level` trigger.
+    tmr: VectorSet,
+    // Next in line, whatever the task priority, when another request came. Serving a request
+    // clears the set.
+    offered: VectorSet,
+    extIntPending: Option<Bits(8)>,
+    nmiPending: Bool,
+    initPending: Bool,
+    // The sources seen since the last non-maskable interrupt was taken. SDM 3A 7.7.3.
+    nmiSources: Bits(16),
+    // The last startup signal since INIT arrived.
+    sipiVector: Option<Bits(8)>,
+    // After INIT this processor boots at once; the others wait for a startup signal.
+    bsp: Bool,
+    x2Mode: Bool,
+    // Bit 8 of the spurious-vector register.
+    enabled: Bool,
+    spuriousVector: Bits(8),
+    // The low half of the priority register, which has no effect; CR8 is the high half.
+    subPriority: Bits(4),
+    // A new priority masked the interrupt being signalled, or INIT dropped it.
+    priorityRaced: Bool,
+    // The priority has not been written since INIT.
+    priorityReset: Bool,
+    // A write through CR8 may still be on its way to the priority register.
+    priorityMoved: Bool,
+    // Devices are not told when a `level` interrupt ends.
+    suppressEoiBroadcast: Bool,
+    timer: Timer,
+    // How long before the written deadline the timer is due.
+    timerEarly: Bits(64),
+    // The vector of a timer interrupt on its way.
+    timerPending: Option<Bits(8)>,
+    preemptionTimer: PreemptionTimer,
+    doorbell: Bool,
+    // How each local source interrupts.
+    lvt: Table<LvtSource, LvtEntry>,
+    // The errors since the error register was last written, and those it shows.
+    newErrors: Bits(8),
+    esr: Bits(8),
+    // The timer's rate; stored only.
+    divider: Bits(4),
+    // A hint for lowest-priority delivery; stored only.
+    focusOff: Bool
+}

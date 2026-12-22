@@ -57,6 +57,15 @@ decoder and executor. In the authority order of §2 they sit with ACL2
 X86ISA and K (item 3), and their observation corpus is native differential
 evidence (item 6).
 
+### Added later: Rattle's x86 model (2026-12-21)
+
+[anthropics/rattle](https://github.com/anthropics/rattle),
+`3237c1496bb7566637d2bacf51c67d8c984d4e56`, Apache-2.0. Unlike the models above, this
+one is **translated into Heather**, in `lib/x86`.
+[The port](rattle-x86-port.md) has the licence notes, the differences and the
+comparison with upstream. In the authority order of §2 it sits with ACL2 X86ISA and K
+(item 3): the manuals still decide.
+
 ### AMD manual links
 
 AMD moved the combined manual from the revision 4.09 URL found by its search

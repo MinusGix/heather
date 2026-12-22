@@ -1,0 +1,57 @@
+// The operators on words, over Heather's own `BitVec`. This file is ours.
+// Upstream stores a word as a number below 2^n, Heather as n bits.
+import x86::Std::Int;
+import std::data::bitvec::core;
+import std::data::bitvec::div;
+
+instance({ n: Nat }) Add<BitVec(n)> {
+    add := BitVec::add
+}
+
+instance({ n: Nat }) Sub<BitVec(n)> {
+    sub := BitVec::sub
+}
+
+instance({ n: Nat }) Mul<BitVec(n)> {
+    mul := BitVec::mul
+}
+
+instance({ n: Nat }) Bitwise<BitVec(n)> {
+    and := BitVec::band,
+    or := BitVec::bor,
+    xor := BitVec::bxor,
+    shl := BitVec::shift_left,
+    shr := BitVec::shift_right
+}
+
+instance({ n: Nat }) DecidableEq<BitVec(n)> {
+    beq := BitVec::eq_bit
+}
+
+// `x # n` upstream: the word of n bits that holds x.
+fn bv(x, n: Nat) → BitVec(n) { BitVec::ofNat(x) }
+
+namespace BitVec {
+    fn div_nat({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { bv(toNat(x) / toNat(y), n) }
+
+    fn mod_nat({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { bv(toNat(x) % toNat(y), n) }
+
+    fn getLsbD({ n: Nat }, x: BitVec(n), i: Nat) → Bool { bit_at(x, i) }
+
+    fn setWidth({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { bv(toNat(x), m) }
+
+    fn signExtend({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { sresize(x, m) }
+
+    fn sshiftRight({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { arithmetic_shift_right(x, k) }
+
+    // `x +++ y` upstream: x above y.
+    fn append({ n, m: Nat }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) { bv(toNat(x) * std::num::nat::pow(2, m) + toNat(y), n + m) }
+}
+
+instance({ n: Nat }) Div<BitVec(n)> {
+    div := BitVec::div_nat
+}
+
+instance({ n: Nat }) Mod<BitVec(n)> {
+    rem := BitVec::mod_nat
+}

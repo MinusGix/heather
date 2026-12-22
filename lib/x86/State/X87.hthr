@@ -1,0 +1,49 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The x87 unit: eight 80-bit registers used as a stack. MMX uses their low 64 bits. SDM 1 8.1 and
+// 9.2, APM 1 6.2.
+// Translated from Rattle's X86/State/X87.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::Std::BitVec;
+
+record X87Control {
+    masked: FloatExceptions,
+    // Selects the significand width that results are rounded to.
+    precision: Bits(2),
+    mode: RoundMode,
+    // Stored, with no effect.
+    infinity: Bool
+}
+
+record X87Status {
+    raised: FloatExceptions,
+    stackFault: Bool,
+    c0: Bool,
+    c1: Bool,
+    c2: Bool,
+    c3: Bool,
+    // The register at the top of the stack.
+    top: Bits(3)
+}
+
+record X87 {
+    // By physical number, not stack position.
+    reg: Table<Bits(3), Bits(80)>,
+    inUse: Table<Bits(3), Bool>,
+    control: X87Control,
+    status: X87Status,
+    lastOpcode: Bits(11),
+    lastIp: Bits(64),
+    lastData: Bits(64),
+    lastCs: Bits(16),
+    lastDs: Bits(16)
+}
+
+// A position on the stack, counted from the top.
+record StackPos {
+    depth: Bits(3)
+}

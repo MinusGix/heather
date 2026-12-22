@@ -1,0 +1,106 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Debug registers: four breakpoints on linear addresses or ports, and the reasons for the last
+// debug exception. SDM 3B 20.2 and 20.4.1, APM 2 13.1.1 and 13.1.7.
+// Translated from Rattle's X86/State/Debug.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+record Dr6 {
+    hits: Bits(4),
+    // Cleared when a bus lock traps.
+    noBusLock: Bool,
+    // A guarded debug register was accessed.
+    bd: Bool,
+    // A single step ended.
+    bs: Bool,
+    // A task whose TSS has the T bit set was entered.
+    bt: Bool,
+    // Cleared when the exception came inside a transaction.
+    noTransaction: Bool
+}
+
+record Dr7 {
+    // Two bits for each breakpoint.
+    enables: Bits(8),
+    // A fifth pair, which has no effect.
+    exact: Bits(2),
+    // Breakpoints inside transactions are reported.
+    rtm: Bool,
+    // Any access to a debug register faults.
+    gd: Bool,
+    // A kind and a length for each breakpoint.
+    conditions: Bits(16)
+}
+
+inductive BreakpointKind {
+    off,
+    code,
+    memory,
+    port
+}
+
+namespace BreakpointKind {
+    fn position(x: BreakpointKind) → Nat {
+        match x {
+            off => 0,
+            code => 1,
+            memory => 2,
+            port => 3
+        }
+    }
+}
+
+instance DecidableEq<BreakpointKind> {
+    beq := |a, b| beq(BreakpointKind::position(a), BreakpointKind::position(b))
+}
+
+// Whether a trap for memory or port breakpoints is due.
+inductive PendingBreakpoint {
+    no,
+    perhaps,
+    // Due, but the hits are forgotten.
+    unnamed,
+    matched(hits: Bits(4))
+}
+
+namespace PendingBreakpoint {
+    fn same(a, b: PendingBreakpoint) → Bool {
+        match (a, b) {
+            (no, no) => true,
+            (perhaps, perhaps) => true,
+            (unnamed, unnamed) => true,
+            (matched(x0), matched(y0)) => beq(x0, y0),
+            (_, _) => false
+        }
+    }
+}
+
+instance DecidableEq<PendingBreakpoint> {
+    beq := PendingBreakpoint::same
+}
+
+// The debug-control MSR.
+record DebugCtl {
+    // The last branches are recorded.
+    lbr: Bool,
+    // The trap flag steps to the next branch, not the next instruction.
+    btf: Bool,
+    // Locking the bus outside the kernel traps.
+    bld: Bool,
+    // Bits 3 to 63, which are kept but have no effect here.
+    stored: Bits(61)
+}
+
+record Debug {
+    address: Table<Bits(2), Bits(64)>,
+    dr6: Dr6,
+    dr7: Dr7,
+    // Address bits that AMD leaves out of the comparison.
+    mask: Table<Bits(2), Bits(32)>,
+    debugCtl: DebugCtl
+}

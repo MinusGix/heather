@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Locked accesses that stall other processors, which the kernel can trap or refuse.
+// Translated from Rattle's X86/Sem/BusLock.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Request;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Sem;
+import x86::State::Segment;
+import x86::State::Virt;
+import x86::Std::BitVec;
+
+namespace BusLock {
+    fn crossesLine(start, size: Nat) → Bool { ! Physical::within(Address::lineBytes, start, size) }
+
+    fn detectsBusLocks → Sem(Bool) {
+        let r <- Sem::regs;
+        Sem::pure(r.debug.debugCtl.bld && bne(r.cpl, Segment::ring0) && CpuModel::has((<- Sem::cpu), Feature::busLockDetect))
+    }
+
+    // A lock on more than one cache line locks the bus. SDM 3A 11.1.2, APM 2 7.3.3.
+    fn noteBusLock(start, size: Nat) → Sem(Unit) {
+        let note = Sem::modifyRegs(|r| r with { busLockDue = true });
+        if crossesLine(start, size) { note } else { Sem::whenShownIf(Choice::misalignedBusLock, ! Physical::aligned(start, size), note) }
+    }
+
+    // A VMX host may learn of a bus lock at the next exit.
+    fn reportBusLock → Sem(Unit) { Sem::notifyHost(GuestNotice::lockedBus) }
+
+    // `m` locates a locked access across lines. If it faults, a host may still learn of a bus lock.
+    // SDM 3C 30.2.1.
+    fn lockingBus<α>(m: Sem(α)) → Sem(α) { Sem::beforeFault(m, { Sem::when(Virt::inGuest((<- Sem::regs).virt), Sem::maybe(reportBusLock)) }) }
+
+    fn memoryControl → Bits(32) { bv(0x33, 32) }
+
+    fn splitLockDisable → Nat { 29 }
+
+    // The kernel can refuse locks on more than one cache line. SDM 3A 11.1.2.3.
+    fn checkSplitLock → Sem(Unit) {
+        Sem::when((<- Sem::quirk(Quirk::splitLockControl)) && (! (<- Sem::cpu).lacksMsr(memoryControl)), {
+            match (<- Sem::askPlatform(PlatformReq::readMsr(memoryControl))) {
+                Some(control) => Sem::when(Bits::bit(control, splitLockDisable), Fault::alignmentFault),
+                None => Sem::maybe(Fault::alignmentFault)
+            }
+        })
+    }
+}

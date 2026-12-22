@@ -1,0 +1,144 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Operand sizes, and the ranges of sizes that some operands are limited to.
+// Translated from Rattle's X86/Base/Size.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+inductive Size {
+    b8,
+    b16,
+    b32,
+    b64
+}
+
+namespace Size {
+    fn position(x: Size) → Nat {
+        match x {
+            b8 => 0,
+            b16 => 1,
+            b32 => 2,
+            b64 => 3
+        }
+    }
+}
+
+instance DecidableEq<Size> {
+    beq := |a, b| beq(Size::position(a), Size::position(b))
+}
+
+inductive Size16Up {
+    b16,
+    b32,
+    b64
+}
+
+namespace Size16Up {
+    fn position(x: Size16Up) → Nat {
+        match x {
+            b16 => 0,
+            b32 => 1,
+            b64 => 2
+        }
+    }
+}
+
+instance DecidableEq<Size16Up> {
+    beq := |a, b| beq(Size16Up::position(a), Size16Up::position(b))
+}
+
+inductive Size32Up {
+    b32,
+    b64
+}
+
+namespace Size32Up {
+    fn position(x: Size32Up) → Nat {
+        match x {
+            b32 => 0,
+            b64 => 1
+        }
+    }
+}
+
+instance DecidableEq<Size32Up> {
+    beq := |a, b| beq(Size32Up::position(a), Size32Up::position(b))
+}
+
+inductive Size32Down {
+    b8,
+    b16,
+    b32
+}
+
+inductive Size16Down {
+    b8,
+    b16
+}
+
+inductive Size16To32 {
+    b16,
+    b32
+}
+
+namespace Size16To32 {
+    fn position(x: Size16To32) → Nat {
+        match x {
+            b16 => 0,
+            b32 => 1
+        }
+    }
+}
+
+instance DecidableEq<Size16To32> {
+    beq := |a, b| beq(Size16To32::position(a), Size16To32::position(b))
+}
+
+namespace Size {
+    fn bits(x: Size) → Nat {
+        match x {
+            b8 => 8,
+            b16 => 16,
+            b32 => 32,
+            b64 => 64
+        }
+    }
+}
+
+namespace Size16Up {
+    fn size(x: Size16Up) → Size {
+        match x {
+            b16 => Size::b16,
+            b32 => Size::b32,
+            b64 => Size::b64
+        }
+    }
+}
+
+namespace Size32Up {
+    fn size(x: Size32Up) → Size {
+        match x {
+            b32 => Size::b32,
+            b64 => Size::b64
+        }
+    }
+}
+
+namespace Size16Up {
+    fn bits(s: Size16Up) → Nat { Size::bits(size(s)) }
+}
+
+namespace Size32Down {
+    fn size(x: Size32Down) → Size {
+        match x {
+            b8 => Size::b8,
+            b16 => Size::b16,
+            b32 => Size::b32
+        }
+    }
+}
+
+namespace Size {
+    fn bytes(sz: Size) → Nat { bits(sz) / 8 }
+}

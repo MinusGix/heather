@@ -1,0 +1,169 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Registers made of named bits, under the manuals' names. The `Flags` are carry, parity,
+// auxiliary carry, zero, sign, overflow and direction. Where `ofBits` is partial, it is `none` when
+// a bit that is not modelled is set.
+// Translated from Rattle's X86/State/Control.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+// The bits of RFLAGS that ordinary instructions compute and test.
+record Flags {
+    cf: Bool,
+    pf: Bool,
+    af: Bool,
+    zf: Bool,
+    sf: Bool,
+    of: Bool,
+    df: Bool
+}
+
+namespace Flags {
+    fn toBits(f: Flags) → Bits(64) { Bits::ofFlags(64, [MkPair(0, f.cf), MkPair(2, f.pf), MkPair(4, f.af), MkPair(6, f.zf), MkPair(7, f.sf), MkPair(10, f.df), MkPair(11, f.of)]) }
+
+    fn ofBits(x: Bits(64)) → Flags { Flags(cf = Bits::bit(x, 0), pf = Bits::bit(x, 2), af = Bits::bit(x, 4), zf = Bits::bit(x, 6), sf = Bits::bit(x, 7), of = Bits::bit(x, 11), df = Bits::bit(x, 10)) }
+}
+
+inductive Flag {
+    cf,
+    pf,
+    af,
+    zf,
+    sf,
+    of
+}
+
+namespace Flags {
+    fn get(f: Flags, y: Flag) → Bool {
+        match y {
+            cf => f.cf,
+            pf => f.pf,
+            af => f.af,
+            zf => f.zf,
+            sf => f.sf,
+            of => f.of
+        }
+    }
+
+    fn set(f: Flags, b: Bool, z: Flag) → Flags {
+        match z {
+            cf => f with { cf = b },
+            pf => f with { pf = b },
+            af => f with { af = b },
+            zf => f with { zf = b },
+            sf => f with { sf = b },
+            of => f with { of = b }
+        }
+    }
+}
+
+// The bits of RFLAGS that control traps, interrupts and checks. `ie` is IF.
+record SystemFlags {
+    tf: Bool,
+    ie: Bool,
+    nt: Bool,
+    rf: Bool,
+    vm: Bool,
+    ac: Bool,
+    vif: Bool,
+    vip: Bool,
+    id: Bool,
+    iopl: Bits(2)
+}
+
+// Protection, paging and caching switches. SDM 3A 2.5, APM 2 3.1.1.
+record Cr0 {
+    pe: Bool,
+    mp: Bool,
+    em: Bool,
+    ts: Bool,
+    ne: Bool,
+    wp: Bool,
+    am: Bool,
+    nw: Bool,
+    cd: Bool,
+    pg: Bool,
+    // Unused bits that a write left set.
+    spare: Bits(64)
+}
+
+// The root of the page tables. `low` is the context identifier when CR4.PCIDE is set,
+// and holds cache controls otherwise. SDM 3A 5.5.2, APM 2 5.3.2.
+record Cr3 {
+    low: Bits(12),
+    frame: Bits(40),
+    // Addresses in the lower half carry a tag from bit 57 or 48.
+    lamU57: Bool,
+    lamU48: Bool
+}
+
+// Switches for later extensions. SDM 3A 2.5, APM 2 3.1.3.
+record Cr4 {
+    vme: Bool,
+    pvi: Bool,
+    tsd: Bool,
+    de: Bool,
+    pse: Bool,
+    pae: Bool,
+    mce: Bool,
+    pge: Bool,
+    pce: Bool,
+    osfxsr: Bool,
+    osxmmexcpt: Bool,
+    umip: Bool,
+    la57: Bool,
+    vmxe: Bool,
+    smxe: Bool,
+    fsgsbase: Bool,
+    pcide: Bool,
+    osxsave: Bool,
+    kl: Bool,
+    smep: Bool,
+    smap: Bool,
+    pke: Bool,
+    cet: Bool,
+    pks: Bool,
+    uintr: Bool,
+    lass: Bool,
+    lamSup: Bool,
+    fred: Bool
+}
+
+namespace Cr4 {
+    // The width of linear addresses in long mode.
+    fn linearBits(c: Cr4) → Nat { if c.la57 { 57 } else { 48 } }
+}
+
+// Switches for 64-bit mode and AMD's extensions. SDM 3A 2.2.1, APM 2 3.1.7.
+record Efer {
+    sce: Bool,
+    lme: Bool,
+    lma: Bool,
+    nxe: Bool,
+    svme: Bool,
+    ffxsr: Bool,
+    tce: Bool,
+    intwb: Bool,
+    uaie: Bool,
+    aibrse: Bool,
+    enhancedTlbi: Bool
+}
+
+// Which groups of registers are enabled. SDM 3A 2.6.
+record Xcr0 {
+    x87: Bool,
+    sse: Bool,
+    avx: Bool,
+    bndregs: Bool,
+    bndcsr: Bool,
+    opmask: Bool,
+    zmmHi256: Bool,
+    hi16Zmm: Bool,
+    pkru: Bool,
+    tilecfg: Bool,
+    tiledata: Bool,
+    apx: Bool
+}

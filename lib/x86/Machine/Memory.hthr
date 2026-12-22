@@ -1,0 +1,106 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Shared memory with one buffer of pending stores per agent. A store joins its agent's buffer and
+// reaches memory in a later internal step. A load reads through its agent's buffer. An `rmw` is an
+// atomic read-modify-write. A processor may also copy code early, and run the copies later.
+// Translated from Rattle's X86/Machine/Memory.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+// `π` names the processors. Lean's compiled tables need some hash of agents.
+inductive Agent<π> {
+    processor(i: π),
+    device(d: Nat)
+}
+
+namespace Agent {
+    fn same<π>(inst dπ: DecidableEq<π>, a, b: Agent<π>) → Bool {
+        match (a, b) {
+            (processor(x0), processor(y0)) => beq(x0, y0),
+            (device(x0), device(y0)) => beq(x0, y0),
+            (_, _) => false
+        }
+    }
+}
+
+instance<π>(inst dπ: DecidableEq<π>) DecidableEq<Agent<π>> {
+    beq := Agent::same
+}
+
+inductive StoreKind {
+    plain,
+    nonTemporal,
+    string
+}
+
+namespace StoreKind {
+    fn position(x: StoreKind) → Nat {
+        match x {
+            plain => 0,
+            nonTemporal => 1,
+            string => 2
+        }
+    }
+}
+
+instance DecidableEq<StoreKind> {
+    beq := |a, b| beq(StoreKind::position(a), StoreKind::position(b))
+}
+
+// A locked instruction, or the processor updating a structure that it keeps: a descriptor, a
+// `Lease` or the interrupt requests of a guest.
+inductive RmwKind {
+    lock,
+    implicit_
+}
+
+namespace RmwKind {
+    fn position(x: RmwKind) → Nat {
+        match x {
+            lock => 0,
+            implicit_ => 1
+        }
+    }
+}
+
+instance DecidableEq<RmwKind> {
+    beq := |a, b| beq(RmwKind::position(a), RmwKind::position(b))
+}
+
+// A fence that takes a place in the buffer.
+inductive BufferedFence {
+    // Later stores wait for earlier stores.
+    sfence,
+    // Later loads and stores wait for earlier stores.
+    mfence,
+    // Separates the stores of two string instructions.
+    endString
+}
+
+namespace BufferedFence {
+    fn position(x: BufferedFence) → Nat {
+        match x {
+            sfence => 0,
+            mfence => 1,
+            endString => 2
+        }
+    }
+}
+
+instance DecidableEq<BufferedFence> {
+    beq := |a, b| beq(BufferedFence::position(a), BufferedFence::position(b))
+}
+
+inductive Fence {
+    buffered(m: BufferedFence),
+    // Waits until no MFENCE is buffered, and orders nothing else.
+    lfence,
+    // Waits until the buffer is empty.
+    drain,
+    // Drops prefetched code.
+    discardPrefetch,
+    // Drops the prefetched code that the agent has rewritten. Every jump does this.
+    discardRewritten
+}

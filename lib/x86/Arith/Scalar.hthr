@@ -1,0 +1,183 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Results, flags and conditions of integer operations.
+// Translated from Rattle's X86/Arith/Scalar.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::State::Control;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace AluOp {
+    fn apply({ n: Nat }, a, b: Bits(n), z: AluOp) → Bits(n) {
+        match z {
+            add => a + b,
+            sub => a - b,
+            and => a & b,
+            or => a | b,
+            xor => a ^ b
+        }
+    }
+}
+
+namespace CarryOp {
+    fn apply({ n: Nat }, carry: Bool, a, b: Bits(n), u: CarryOp) → Bits(n) {
+        match u {
+            adc => a + b + Bits::ofBool(n, carry),
+            sbb => a - b - Bits::ofBool(n, carry)
+        }
+    }
+}
+
+namespace UnaryOp {
+    fn apply({ n: Nat }, a: Bits(n), y: UnaryOp) → Bits(n) {
+        match y {
+            inc => a + bv(1, n),
+            dec => a - bv(1, n),
+            neg => BitVec::neg(a)
+        }
+    }
+}
+
+namespace Adjusted {
+    fn apply({ n: Nat }, a, correction: Bits(n), z: Adjusted) → Bits(n) {
+        match z {
+            sum => a + correction,
+            difference => a - correction
+        }
+    }
+}
+
+namespace Sign {
+    fn pick<α>(unsigned, signed: α, z: Sign) → α {
+        match z {
+            unsigned => unsigned,
+            signed => signed
+        }
+    }
+}
+
+namespace Adjusted {
+    fn pick<α>(sum, difference: α, z: Adjusted) → α {
+        match z {
+            sum => sum,
+            difference => difference
+        }
+    }
+}
+
+namespace Sign {
+    fn extend({ n: Nat }, m: Nat, x: Bits(n), z: Sign) → Bits(m) {
+        match z {
+            unsigned => Bits::zext(m, x),
+            signed => Bits::sext(m, x)
+        }
+    }
+
+    fn negative({ n: Nat }, x: Bits(n), y: Sign) → Bool {
+        match y {
+            unsigned => false,
+            signed => Bits::msb(x)
+        }
+    }
+
+    // `x` does not fit in `m` bits.
+    fn overflows({ n: Nat }, sign: Sign, m: Nat, x: Bits(n)) → Bool { bne(extend(n, Bits::zext(m, x), sign), x) }
+
+    fn product({ n: Nat }, sign: Sign, a, b: Bits(n)) → Bits(2 * n) { extend(2 * n, a, sign) * extend(2 * n, b, sign) }
+}
+
+namespace Scalar {
+    fn negateIf({ n: Nat }, b: Bool, x: Bits(n)) → Bits(n) { if b { BitVec::neg(x) } else { x } }
+}
+
+namespace Sign {
+    fn magnitude({ n: Nat }, sign: Sign, m: Nat, x: Bits(n)) → Bits(m) { Scalar::negateIf(negative(x, sign), extend(m, x, sign)) }
+}
+
+namespace Scalar {
+    // PF is the even parity of bits 0 to 7.
+    fn resultFlags({ n: Nat }, x: Bits(n), f: Flags) → Flags { f with { zf = beq(x, bv(0, n)), sf = Bits::msb(x), pf = beq(List::length(List::filter(Bits::bit(x), List::range(8))) % 2, 0) } }
+
+    // Flags after `x = a + b`, with or without a carry in.
+    fn addFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (BitVec::complement(x)))), af = Bits::bit(a ^ b ^ x, 4), of = Bits::msb((a ^ x) & (b ^ x)) } }
+
+    // Flags after `x = a - b`, with or without a borrow in.
+    fn subFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & x)), af = Bits::bit(a ^ b ^ x, 4), of = Bits::msb((a ^ b) & (a ^ x)) } }
+
+    fn compareFlags({ n: Nat }, a, b: Bits(n)) → Flags → Flags { subFlags(a, b, a - b) }
+}
+
+namespace CarryOp {
+    fn flags({ n: Nat }, a, b, x: Bits(n), f: Flags, v: CarryOp) → Flags {
+        match v {
+            adc => Scalar::addFlags(a, b, x, f),
+            sbb => Scalar::subFlags(a, b, x, f)
+        }
+    }
+}
+
+namespace AdxOp {
+    fn read(f: Flags, y: AdxOp) → Bool {
+        match y {
+            adcx => f.cf,
+            adox => f.of
+        }
+    }
+
+    fn flag(x: AdxOp) → Flag {
+        match x {
+            adcx => Flag::cf,
+            adox => Flag::of
+        }
+    }
+}
+
+namespace UnaryOp {
+    fn flags({ n: Nat }, a, x: Bits(n), f: Flags, u: UnaryOp) → Flags {
+        match u {
+            inc => Scalar::addFlags(a, bv(1, n), x, f) with { cf = f.cf },
+            dec => Scalar::subFlags(a, bv(1, n), x, f) with { cf = f.cf },
+            neg => Scalar::subFlags(bv(0, n), a, x, f)
+        }
+    }
+}
+
+namespace Cond {
+    fn holds(f: Flags, y: Cond) → Bool {
+        match y {
+            overflow => f.of,
+            noOverflow => ! f.of,
+            below => f.cf,
+            aboveOrEqual => ! f.cf,
+            equal => f.zf,
+            notEqual => ! f.zf,
+            belowOrEqual => f.cf || f.zf,
+            above => ! (f.cf || f.zf),
+            negative => f.sf,
+            nonNegative => ! f.sf,
+            parityEven => f.pf,
+            parityOdd => ! f.pf,
+            less => bne(f.sf, f.of),
+            greaterOrEqual => beq(f.sf, f.of),
+            lessOrEqual => f.zf || bne(f.sf, f.of),
+            greater => (! f.zf) && beq(f.sf, f.of)
+        }
+    }
+}
+
+namespace SourceCond {
+    fn holds(f: Flags, y: SourceCond) → Bool {
+        match y {
+            always => true,
+            never => false,
+            cond(c) => Cond::holds(f, c)
+        }
+    }
+}

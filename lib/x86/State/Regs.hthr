@@ -1,0 +1,337 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The registers of one logical processor.
+// Translated from Rattle's X86/State/Regs.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Debug;
+import x86::State::Fred;
+import x86::State::Mxcsr;
+import x86::State::Segment;
+import x86::State::Tiles;
+import x86::State::Uintr;
+import x86::State::Virt;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+inductive Gpr {
+    rax,
+    rcx,
+    rdx,
+    rbx,
+    rsp,
+    rbp,
+    rsi,
+    rdi,
+    r8,
+    r9,
+    r10,
+    r11,
+    r12,
+    r13,
+    r14,
+    r15,
+    r16,
+    r17,
+    r18,
+    r19,
+    r20,
+    r21,
+    r22,
+    r23,
+    r24,
+    r25,
+    r26,
+    r27,
+    r28,
+    r29,
+    r30,
+    r31
+}
+
+namespace Gpr {
+    fn position(x: Gpr) → Nat {
+        match x {
+            rax => 0,
+            rcx => 1,
+            rdx => 2,
+            rbx => 3,
+            rsp => 4,
+            rbp => 5,
+            rsi => 6,
+            rdi => 7,
+            r8 => 8,
+            r9 => 9,
+            r10 => 10,
+            r11 => 11,
+            r12 => 12,
+            r13 => 13,
+            r14 => 14,
+            r15 => 15,
+            r16 => 16,
+            r17 => 17,
+            r18 => 18,
+            r19 => 19,
+            r20 => 20,
+            r21 => 21,
+            r22 => 22,
+            r23 => 23,
+            r24 => 24,
+            r25 => 25,
+            r26 => 26,
+            r27 => 27,
+            r28 => 28,
+            r29 => 29,
+            r30 => 30,
+            r31 => 31
+        }
+    }
+}
+
+instance DecidableEq<Gpr> {
+    beq := |a, b| beq(Gpr::position(a), Gpr::position(b))
+}
+
+namespace Gpr {
+    fn ofBits(x: Bits(5)) → Gpr { List::getD([Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31], Bits::toNat(x), Gpr::rax) }
+
+    fn ofNumber(n: Nat) → Gpr { ofBits(Bits::ofNat(5, n)) }
+}
+
+// A vector register number.
+fn VReg → Sort { Bits(5) }
+
+// A mask register.
+record KReg {
+    number: Bits(3)
+}
+
+namespace KReg {
+    fn same(a, b: KReg) → Bool { beq(a.number, b.number) }
+}
+
+instance DecidableEq<KReg> {
+    beq := KReg::same
+}
+
+// An MMX register: the low 64 bits of the x87 register with the same physical number.
+record MReg {
+    number: Bits(3)
+}
+
+inductive Seg {
+    es,
+    cs,
+    ss,
+    ds,
+    fs,
+    gs
+}
+
+namespace Seg {
+    fn position(x: Seg) → Nat {
+        match x {
+            es => 0,
+            cs => 1,
+            ss => 2,
+            ds => 3,
+            fs => 4,
+            gs => 5
+        }
+    }
+}
+
+instance DecidableEq<Seg> {
+    beq := |a, b| beq(Seg::position(a), Seg::position(b))
+}
+
+// The registers that instructions change at every privilege level. SDM 1 3.2.
+record UserRegs {
+    gpr: Table<Gpr, Bits(64)>,
+    rip: Bits(64),
+    flags: Flags,
+    // The rest of RFLAGS, of which user code can change only some bits.
+    systemFlags: SystemFlags,
+    // The six segments. 64-bit code uses just the bases of FS and GS, for thread-local storage.
+    es: Segment,
+    cs: Segment,
+    ss: Segment,
+    ds: Segment,
+    fs: Segment,
+    gs: Segment,
+    vec: Table<VReg, Bits(512)>,
+    mask: Table<KReg, Bits(64)>,
+    x87: X87,
+    mxcsr: Mxcsr,
+    tiles: Tiles,
+    // Rights that user code can withdraw from groups of pages.
+    pkru: Bits(32),
+    // The top of the shadow stack.
+    ssp: Bits(64)
+}
+
+// The kernel's registers. User code changes them only by changing level, switching tasks
+// or taking an interrupt, except for the tracker in `cet` and the enable flag in `uintr`.
+record SystemRegs {
+    // The local descriptor table and the task-state segment.
+    ldtr: SystemSegment,
+    tr: Tss,
+    // The global descriptor table and the interrupt descriptor table.
+    gdtr: TableRegister,
+    idtr: TableRegister,
+    // The privilege level: 0 is the kernel, 3 is user code.
+    cpl: Bits(2),
+    cr0: Cr0,
+    // Where the most recent page fault struck.
+    cr2: Bits(64),
+    cr3: Cr3,
+    cr4: Cr4,
+    // Interrupts whose priority class is this or lower wait.
+    cr8: Bits(4),
+    xcr0: Xcr0,
+    // The kernel's own state components that XSAVES may save.
+    xss: Bits(64),
+    // State components whose use faults, and those behind the last such fault. SDM 1 13.14.
+    xfd: Bits(64),
+    xfdErr: Bits(64),
+    efer: Efer,
+    debug: Debug,
+    // The selectors that SYSCALL and SYSRET load.
+    star: Star,
+    // The entry points of SYSCALL from 64-bit and from 32-bit code.
+    lstar: Bits(64),
+    cstar: Bits(64),
+    // The flags that SYSCALL clears.
+    fmask: Bits(64),
+    // The base that SWAPGS exchanges with that of GS.
+    kernelGsBase: Bits(64),
+    sysenter: Sysenter,
+    // A number the kernel gives this processor, which user code can read.
+    tscAux: Bits(32),
+    // What the time-stamp counter adds to the processor's clock.
+    tscAdjust: Bits(64),
+    // The table of memory types that page entries index.
+    pat: Bits(64),
+    // As `pkru`, for the kernel's pages.
+    pkrs: Bits(32),
+    // The name of the running process in commands to devices; bit 31 says that it is valid.
+    pasid: Bits(64),
+    // The address of the bitmap that grants MSRs to user code; bit 0 enables it.
+    userMsrCtl: Bits(64),
+    cet: Cet,
+    fred: Fred,
+    uintr: Uintr,
+    virt: Virt
+}
+
+// The instruction that holds back interrupts until the next one completes. SDM 2 STI and MOV.
+inductive InterruptShadow {
+    none,
+    sti,
+    movSs
+}
+
+namespace InterruptShadow {
+    fn position(x: InterruptShadow) → Nat {
+        match x {
+            none => 0,
+            sti => 1,
+            movSs => 2
+        }
+    }
+}
+
+instance DecidableEq<InterruptShadow> {
+    beq := |a, b| beq(InterruptShadow::position(a), InterruptShadow::position(b))
+}
+
+// A copy of the registers that XSAVE manages. Of `gpr`, only R16 to R31 count. SDM 1 13.5,
+// APX 3.1.4.3.3.
+record XsaveState {
+    gpr: Table<Gpr, Bits(64)>,
+    vec: Table<VReg, Bits(512)>,
+    mask: Table<KReg, Bits(64)>,
+    x87: X87,
+    mxcsr: Mxcsr,
+    tiles: Tiles,
+    pkru: Bits(32),
+    pasid: Bits(64),
+    cet: Cet,
+    uintr: Uintr
+}
+
+// What the processor remembers of the last XRSTOR or XRSTORS. SDM 1 13.6.
+record XrstorInfo {
+    // Who ran it.
+    cpl: Bits(2),
+    inGuest: Bool,
+    address: Bits(64),
+    // The layout word of the area, and the components that a save to it may skip. The upper half of
+    // `components` lists them for code outside 64-bit mode, which saves fewer registers.
+    xcompBv: Bits(64),
+    components: Bits(64),
+    result: XsaveState
+}
+
+// The classes of interrupt that decide what a fault during a delivery turns into.
+inductive ExceptionClass {
+    benign,
+    contributory,
+    pageFault,
+    doubleFault
+}
+
+namespace ExceptionClass {
+    fn position(x: ExceptionClass) → Nat {
+        match x {
+            benign => 0,
+            contributory => 1,
+            pageFault => 2,
+            doubleFault => 3
+        }
+    }
+}
+
+instance DecidableEq<ExceptionClass> {
+    beq := |a, b| beq(ExceptionClass::position(a), ExceptionClass::position(b))
+}
+
+// What the processor remembers outside the registers that instructions name.
+record HiddenRegs {
+    interruptShadow: InterruptShadow,
+    // NMIs wait until the handler of the last one returns.
+    nmiBlocked: Bool,
+    // A debug trap is owed for a breakpoint.
+    breakpointDue: PendingBreakpoint,
+    // A debug trap is owed for a bus lock.
+    busLockDue: Bool,
+    // The class of the interrupt being delivered, until its delivery ends.
+    delivering: Option<ExceptionClass>,
+    xrstorInfo: Option<XrstorInfo>,
+    // The line of memory that MONITOR watches, or nothing.
+    monitored: Loc
+}
+
+// The state an instruction computes on. A fault restores it.
+record Regs extends UserRegs as user, SystemRegs as system, HiddenRegs as hidden {}
+
+namespace Regs {
+    fn segment(r: Regs, y: Seg) → Segment {
+        match y {
+            es => r.es,
+            cs => r.cs,
+            ss => r.ss,
+            ds => r.ds,
+            fs => r.fs,
+            gs => r.gs
+        }
+    }
+}

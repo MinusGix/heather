@@ -1,0 +1,33 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Reading and writing registers, flags and the interrupt controller.
+// Translated from Rattle's X86/Sem/Registers.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Regs;
+
+namespace Registers {
+    fn gpr(g: Gpr) → Sem(Bits(64)) { Sem::pure(Table::get((<- Sem::regs).gpr, g)) }
+
+    fn setGpr(g: Gpr, v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { gpr = Table::set(r.gpr, g, v) }) }
+
+    fn setFlags(f: Flags → Flags) → Sem(Unit) { Sem::modifyRegs(|r| r with { flags = f(r.flags) }) }
+
+    fn setFlag(flag: Flag, b: Bool) → Sem(Unit) { setFlags(|f| Flags::set(f, b, flag)) }
+
+    // Give `flags` any values, or the processor's own function of the old flags, the width and the
+    // operands.
+    fn undefine(u: ChipResult, { n: Nat }, operands: List<Bits(n)>, flags: List<Flag>) → Sem(Unit) {
+        if (<- Sem::shows(Choice::free(u))) { Sem::forM(|flag| { setFlag(flag, (<- Sem::anyBool)) }, flags) } else {
+            let inputs = Cons(Bits::toNat(Flags::toBits((<- Sem::startRegs).flags)), Cons(n, List::map(Bits::toNat, operands)));
+            let own = Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
+            Sem::forM(|flag| setFlag(flag, Flags::get(own, flag)), flags)
+        }
+    }
+}

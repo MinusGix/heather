@@ -1,0 +1,138 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The effect signature of instructions: the operations and the type each one returns. `add [x], 1`
+// asks at least `translate`, `load`, `store`; with LOCK, `translate`, `rmw`.
+// Translated from Rattle's X86/Machine/Request.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Memory;
+import x86::State::Apic;
+import x86::State::Regs;
+import x86::State::Translation;
+
+record Port {
+    number: Bits(16),
+    width: Size32Down
+}
+
+namespace Port {
+    fn Value(port: Port) → Sort { Bits(Size::bits(Size32Down::size(port.width))) }
+}
+
+// Requests that the platform answers.
+inductive PlatformReq {
+    // Ask every processor to drop translations.
+    invlpgb(f: TlbFlush),
+    // Whether a shootdown that this processor asked for is still pending.
+    tlbsync,
+    readMsr(index: Bits(32)),
+    writeMsr(index: Bits(32), v: Bits(64)),
+    // Interrupt other processors.
+    ipi(m: ApicMessage),
+    // Tell devices that a level-triggered interrupt has ended.
+    eoi(vector: Bits(8)),
+    portIn(port: Port),
+    portOut(port: Port, v: Port::Value(port)),
+    // Draw from the random number generator.
+    random,
+    clock
+}
+
+namespace PlatformReq {
+    // `readMsr` answers `none` when the platform holds no value; `random` answers `none` when no
+    // number is ready.
+    fn Ans(x: PlatformReq) → Sort {
+        match x {
+            invlpgb(_) => Unit,
+            writeMsr(_, _) => Unit,
+            ipi(_) => Unit,
+            eoi(_) => Unit,
+            portOut(_, _) => Unit,
+            tlbsync => Bool,
+            readMsr(_) => Option<Bits(64)>,
+            random => Option<Bits(64)>,
+            portIn(port) => Port::Value(port),
+            clock => Nat
+        }
+    }
+}
+
+// Requests for virtual machines that write nothing.
+inductive VirtReq {
+    // Asked only by guests, which may exit here instead.
+    notify(x: GuestNotice),
+    // Whether a physical address is ordinary memory. Bytes read ahead there may then be loaded
+    // (`EarlyRead.claimControl`).
+    isRam(a: PAddr),
+    // Whether translations made in another paging mode are cached for this guest.
+    unflushed,
+    // Whether any translation is cached under a guest's ASID.
+    caches(asid: Bits(32)),
+    // The pages logged as dirty since the entry.
+    logged
+}
+
+namespace VirtReq {
+    fn Ans(x: VirtReq) → Sort {
+        match x {
+            notify(_) => Unit,
+            isRam(_) => Bool,
+            unflushed => Bool,
+            caches(_) => Bool,
+            logged => List<PAddr>
+        }
+    }
+}
+
+// What an instruction may ask of the rest of the machine. Each request is one step.
+inductive Req {
+    // Any number up to `bound`.
+    any(bound: Nat),
+    // Whether to behave as `d` describes. The profile says which answers it admits.
+    choice(d: Choice),
+    translate(la: Bits(64), acc: Access),
+    // Translate a guest-physical address.
+    translatePhysical(a: PAddr, kind: AccessKind),
+    // The code at `loc`, in that order, read at once. `none` if it fails on an outdated copy.
+    fetch(loc: Loc),
+    load(loc: Loc),
+    store(kind: StoreKind, bytes: Bytes),
+    // An atomic read-modify-write. Answers the old value.
+    rmw(who: RmwKind, loc: Loc, f: Loc::Value(loc) → Loc::Value(loc)),
+    fence(f: Fence),
+    // Change the registers that a fault restores.
+    persist(f: Regs → Regs),
+    changeTlb(v: TlbOp),
+    readApic,
+    writeApic(f: Apic → Apic),
+    platform(q: PlatformReq),
+    virt(q: VirtReq)
+}
+
+namespace Req {
+    // The type of the answer to each request.
+    fn Ans(x: Req) → Sort {
+        match x {
+            any(_) => Nat,
+            choice(_) => Bool,
+            translate(_, _) => Translation,
+            translatePhysical(_, _) => Translation,
+            fetch(_) => Option<List<Byte>>,
+            load(loc) => Loc::Value(loc),
+            rmw(_, loc, _) => Loc::Value(loc),
+            store(_, _) => Unit,
+            fence(_) => Unit,
+            persist(_) => Unit,
+            changeTlb(_) => Unit,
+            writeApic(_) => Unit,
+            readApic => Apic,
+            platform(q) => PlatformReq::Ans(q),
+            virt(q) => VirtReq::Ans(q)
+        }
+    }
+}

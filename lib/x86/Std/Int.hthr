@@ -1,0 +1,32 @@
+// The operators on integers, over Heather's own `Int`. This file is ours.
+import x86::Std::Nat;
+import std::num::int;
+
+namespace Int {
+    fn ble(a, b: Int) → Bool {
+        match (a, b) {
+            (OfNat(m), OfNat(n)) => Nat::ble(m, n),
+            (OfNat(m), NegSucc(n)) => false,
+            (NegSucc(m), OfNat(n)) => true,
+            (NegSucc(m), NegSucc(n)) => Nat::ble(n, m)
+        }
+    }
+
+    fn blt(a, b: Int) → Bool { ! ble(b, a) }
+}
+
+instance Add<Int> {
+    add := iadd
+}
+
+instance Sub<Int> {
+    sub := isub
+}
+
+instance Mul<Int> {
+    mul := imul
+}
+
+instance Mod<Int> {
+    rem := imod
+}

@@ -1,0 +1,106 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// How instructions reach memory. `locate` checks segments, alignment and paging, and returns
+// physical addresses; `load`, `store` and `lockedRmw` cannot fault. An instruction that makes its
+// checks first therefore faults before it writes anything.
+// Translated from Rattle's X86/Sem/Access.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Sem::BusLock;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Access {
+    fn programAccess(kind: AccessKind) → Sem(Access) {
+        let r <- Sem::regs;
+        Sem::pure(Access(kind = kind, privilege = if Regs::inUserMode(r) { Privilege::user } else { Privilege::supervisor(r.systemFlags.ac) }, width = Regs::addressWidth(r)))
+    }
+
+    fn translateLinear(la: Bits(64), kind: AccessKind) → Sem(PAddr) { Sem::lift(Physical::translate(la, (<- programAccess(kind)))) }
+
+    fn locatePages(la: Bits(64), size: Nat, kind: AccessKind) → Sem(Loc) { Sem::lift(Physical::locate(la, size, (<- programAccess(kind)))) }
+
+    fn checkLass(s: Seg, la: Bits(64), size: Nat, kind: AccessKind) → Sem(Unit) {
+        let acc <- programAccess(kind);
+        Sem::raiseIf(Segmentation::lassViolation((<- Sem::regs), acc, la, size), Segmentation::fault(s))
+    }
+
+    fn baseCheck(x: Size32Up) → Choice {
+        match x {
+            b64 => Choice::baseChecked64,
+            b32 => Choice::baseChecked32
+        }
+    }
+
+    // FS and GS may also check their base and the offset on their own.
+    fn linearAddress(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Sem(Bits(64)) {
+        let r <- Sem::regs;
+        let la <- Sem::lift(Segmentation::linear(r, s, offset, size, kind));
+        let based = beq(s, Seg::fs) || beq(s, Seg::gs);
+        let base = Segmentation::longModeBase(r, s);
+        let refused: Sem(Unit) = Sem::raise(Segmentation::fault(s));
+        <- Sem::whenShownIf(Choice::offsetCheckedBeforeBase, based && (! Segmentation::canonicalRange(r, offset, size)), refused);
+        <- Sem::whenShownIf(baseCheck(Regs::addressWidth(r)), based && (! Segmentation::canonicalBase(r, base)), refused);
+        <- Sem::whenShownIf(Choice::basedWrapFaults, based && Segmentation::wrapsUp(base, offset, size) && Bits::msb(la), refused);
+        <- Sem::when(bne(kind, AccessKind::execute), checkLass(s, la, size, kind));
+        Sem::pure(la)
+    }
+
+    fn checksAlignment(r: Regs) → Bool { r.cr0.am && r.systemFlags.ac && Regs::inUserMode(r) }
+
+    // User code may ask for misaligned accesses to fault; for vectors the check is optional.
+    // SDM 3A 7.15, vector 17.
+    fn checkAlignment(la: Bits(64), size: Nat) → Sem(Unit) {
+        let aligned16 = beq(Bits::toNat(la) % 16, 0);
+        Sem::when(checksAlignment((<- Sem::regs)) && bne(Bits::toNat(la) % size, 0), if ble(size, 8) { Fault::alignmentFault } else { Sem::whenShown(if aligned16 { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault) })
+    }
+
+    // As `linearAddress`, with the check of alignment. If only the end of the operand is out of range,
+    // its start may fault first. SDM 3A 7.9.
+    fn linearAligned(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Sem(Bits(64)) {
+        match (<- Sem::attempt(linearAddress(s, offset, size, kind))) {
+            inr(la) => {
+                <- checkAlignment(la, size);
+                Sem::pure(la)
+            },
+            inl(e) => {
+                let start <- linearAddress(s, offset, 1, kind);
+                let r <- Sem::regs;
+                let misaligned = checksAlignment(r) && Regs::in64BitMode(r) && ble(size, 8) && bne(Bits::toNat(start) % size, 0);
+                <- Sem::whenShown(if misaligned { Choice::endBeforeAlignment } else { Choice::endFaultsFirst }, Sem::raise(e));
+                <- checkAlignment(start, size);
+                <- Sem::void(translateLinear(start, kind));
+                Sem::raise(e)
+            }
+        }
+    }
+
+    fn locate(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Sem(Loc) { locatePages((<- linearAligned(s, offset, size, kind)), size, kind) }
+
+    fn loadAs(atomicity: Atomicity, n: Nat, loc: Loc) → Sem(Bits(n)) { Sem::lift(Physical::load((<- Sem::cpu), atomicity, n, loc)) }
+
+    fn load(n: Nat, loc: Loc) → Sem(Bits(n)) { loadAs(Atomicity::ordinary, n, loc) }
+
+    fn storeAs({ n: Nat }, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Sem(Unit) { Sem::lift(Physical::store((<- Sem::cpu), atomicity, kind, loc, v)) }
+
+    fn store({ n: Nat }, loc: Loc, v: Bits(n)) → Sem(Unit) { storeAs(Atomicity::ordinary, StoreKind::plain, loc, v) }
+
+    // The atomic read-modify-write of an instruction with the LOCK prefix. Returns the old value.
+    fn lockedRmw({ n: Nat }, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+        <- Sem::when((<- BusLock::detectsBusLocks), BusLock::noteBusLock(List::headD(loc, 0), List::length(loc)));
+        Sem::lift(Physical::rmw(RmwKind::lock, loc, f))
+    }
+}

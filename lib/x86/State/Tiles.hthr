@@ -1,0 +1,37 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// AMX tiles: eight matrices of up to 16 rows of 64 bytes. SDM 1 ch. 19.
+// Translated from Rattle's X86/State/Tiles.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+// A tile register.
+record TReg {
+    number: Bits(3)
+}
+
+namespace TReg {
+    fn same(a, b: TReg) → Bool { beq(a.number, b.number) }
+}
+
+instance DecidableEq<TReg> {
+    beq := TReg::same
+}
+
+record Tile {
+    rowCount: Bits(8),
+    rowBytes: Bits(16),
+    row: Table<Bits(4), Bits(512)>
+}
+
+record Tiles {
+    // Zero when tiles are not configured.
+    palette: Bits(8),
+    // Where an interrupted load or store resumes.
+    startRow: Bits(8),
+    tile: Table<TReg, Tile>
+}
