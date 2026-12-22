@@ -457,11 +457,11 @@ theorem nearest_away_self(F: Format, f: Finite(F)): fNearestAway(F, fval(F, f), 
 
 theorem le_of_H_le(F: Format, f, g: Finite(F), h: iLe(fH(F, f), fH(F, g))): fLe(F, f, g) = le_of_same_of_le(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), eft_val_grid(F, f), le_of_same_r(fgrid(F, fH(F, f)), fgrid(F, fH(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_le(F, fH(F, f), fH(F, g), h)));
 
-theorem H_le_of_le(F: Format, f, g: Finite(F), h: fLe(F, f, g)): iLe(fH(F, f), fH(F, g)) = le_of_grid_le(F, fH(F, f), fH(F, g), rle_respects(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), fgrid(F, fH(F, g)), eft_val_grid(F, f), eft_val_grid(F, g), h));
+theorem fH_le_of_le(F: Format, f, g: Finite(F), h: fLe(F, f, g)): iLe(fH(F, f), fH(F, g)) = le_of_grid_le(F, fH(F, f), fH(F, g), rle_respects(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), fgrid(F, fH(F, g)), eft_val_grid(F, f), eft_val_grid(F, g), h));
 
 theorem lt_of_H_lt(F: Format, f, g: Finite(F), h: iLt(fH(F, f), fH(F, g))): fLt(F, f, g) = lt_of_same_l(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), eft_val_grid(F, f), lt_of_same_r(fgrid(F, fH(F, f)), fgrid(F, fH(F, g)), fval(F, g), eft_val_grid(F, g), fgrid_lt(F, fH(F, f), fH(F, g), h)));
 
-theorem H_lt_of_lt(F: Format, f, g: Finite(F), h: fLt(F, f, g)): iLt(fH(F, f), fH(F, g)) = lt_of_grid_lt(F, fH(F, f), fH(F, g), rlt_respects(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), fgrid(F, fH(F, g)), eft_val_grid(F, f), eft_val_grid(F, g), h));
+theorem fH_lt_of_lt(F: Format, f, g: Finite(F), h: fLt(F, f, g)): iLt(fH(F, f), fH(F, g)) = lt_of_grid_lt(F, fH(F, f), fH(F, g), rlt_respects(fval(F, f), fgrid(F, fH(F, f)), fval(F, g), fgrid(F, fH(F, g)), eft_val_grid(F, f), eft_val_grid(F, g), h));
 
 theorem same_of_H_eq(F: Format, f, g: Finite(F), h: fH(F, f) == fH(F, g)): fSame(F, f, g) = same_trans(fval(F, f), fgrid(F, fH(F, g)), fval(F, g), val_of_H(F, f, fH(F, g), h), same_sym(fval(F, g), fgrid(F, fH(F, g)), eft_val_grid(F, g)));
 
@@ -492,15 +492,15 @@ theorem fsigned_le(s: Bool, n: Nat): iLe(of_sign(s, n), OfNat(n)) {
     }
 }
 
-theorem H_le_max(F: Format, f: Finite(F)): iLe(fH(F, f), fH(F, max_finite(F))) = ile_trans(fH(F, f), OfNat(mul(finite_units(F, f), 2)), fH(F, max_finite(F)), fsigned_le(f.neg, mul(finite_units(F, f), 2)), mul_le_mono_r(2, finite_units(F, f), finite_units(F, max_finite(F)), units_le_max(F, f)));
+theorem fH_le_max(F: Format, f: Finite(F)): iLe(fH(F, f), fH(F, max_finite(F))) = ile_trans(fH(F, f), OfNat(mul(finite_units(F, f), 2)), fH(F, max_finite(F)), fsigned_le(f.neg, mul(finite_units(F, f), 2)), mul_le_mono_r(2, finite_units(F, f), finite_units(F, max_finite(F)), units_le_max(F, f)));
 
-theorem fval_le_max(F: Format, f: Finite(F)): fLe(F, f, max_finite(F)) = le_of_H_le(F, f, max_finite(F), H_le_max(F, f));
+theorem fval_le_max(F: Format, f: Finite(F)): fLe(F, f, max_finite(F)) = le_of_H_le(F, f, max_finite(F), fH_le_max(F, f));
 
 theorem fmax_ovf(m, k: Nat, hk: 0 < k): mul(mul(m, k), 2) < mul(Succ(m + m), k) = lt_cast(mul(k, m + m), mul(mul(m, k), 2), mul(k, Succ(m + m)), mul(Succ(m + m), k), nchain(mul_comm(k, m + m), nchain(nunder(|v: Nat| mul(v, k), nflip(mul_two(m))), mul_swap(m, 2, k))), mul_comm(k, Succ(m + m)), mul_lt_mono_l(k, m + m, Succ(m + m), hk, le_refl(Succ(m + m))));
 
 theorem max_H_lt_ovf(F: Format): iLt(fH(F, max_finite(F)), OfNat(ovf_h(F))) = fmax_ovf(max_mag(F), pow(2, F.span), pow_two_pos(F.span));
 
-theorem lt_ovf(F: Format, f: Finite(F)): rLt(fval(F, f), ovf(F)) = lt_of_same_l(fval(F, f), fgrid(F, fH(F, f)), ovf(F), eft_val_grid(F, f), fgrid_lt(F, fH(F, f), OfNat(ovf_h(F)), lt_of_le_of_lt(fH(F, f), fH(F, max_finite(F)), OfNat(ovf_h(F)), H_le_max(F, f), max_H_lt_ovf(F))));
+theorem lt_ovf(F: Format, f: Finite(F)): rLt(fval(F, f), ovf(F)) = lt_of_same_l(fval(F, f), fgrid(F, fH(F, f)), ovf(F), eft_val_grid(F, f), fgrid_lt(F, fH(F, f), OfNat(ovf_h(F)), lt_of_le_of_lt(fH(F, f), fH(F, max_finite(F)), OfNat(ovf_h(F)), fH_le_max(F, f), max_H_lt_ovf(F))));
 
 theorem ovf_pos(F: Format): Positive(ovf(F)) = lt_of_same_l(rzero(), fval(F, fzero(F, false)), ovf(F), same_sym(fval(F, fzero(F, false)), rzero(), fzero_val(F, false)), lt_ovf(F, fzero(F, false)));
 
