@@ -13,7 +13,7 @@ K1 cutover and don't now. A parameter `x: &mut Nat` is refused with "unknown nam
 neither the construct nor what to write instead. `mut x` in a parameter is accepted
 and stays local to the function.
 
-[Programs and the outside world](../docs/language/outside-world-design.md) (§5) depends on it: it is how a
+[Programs and the outside world](../docs/language/outside-world-design.md) (§6 and §8) depends on it: it is how a
 function writes to a file without returning it by hand.
 
 ## Meaning

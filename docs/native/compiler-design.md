@@ -649,16 +649,18 @@ function needs no allocation at all. Both suggest that the rules can be smaller 
 
 ### Do we need effects?
 
-**Proposed: no.** A program gets *things* that it can write to and read from, as ordinary values that are lent with `&mut`. It doesn't
-get a world. [Programs and the outside world](../language/outside-world-design.md) compares the options and says what is proved. For the
+**Agreed: no.** A program is lent *things* that it can write to and read from, with `&mut`. It doesn't get a world.
+[Programs and the outside world](../language/outside-world-design.md) has the options, the proofs and the open questions. For the
 compiler it means:
 
 - **A thing is a value with a representation (§6).** A file may be a descriptor in a register. Standard output may be no register at all.
-- **Operations on things are system calls, in the order of the source.** Outside, two files aren't separate. So a pass may not swap,
-  repeat or drop these operations, even when the values have nothing to do with each other. They stay out of the e-graph (§9).
-- **The theorem about `main` names the world, once.** It says which system calls happen, in which order, at every moment. That covers programs
-  that never end or are killed half way.
-- **Things must be used once.** K1 accepts copies today. Compiling such a program has to be refused before part E, by a small check if need be.
+- **Used once is a condition of compiling** and not a rule of the kernel. Changing a thing in place is correct if each old value is used at most once and
+  none is lost. Part E proves that. Until then a small check has to refuse other programs.
+- **Order inside one thing is part of the function's value**, so no correct pass can change it. Between separate things the value doesn't show the order. We keep that
+  of the source. A program that needs a theorem holds both in one value. Operations on things stay out of the e-graph (§9).
+- **The theorem about `main` speaks of every moment**, counted in system calls. So it covers programs that never end or are killed. It names the assumptions
+  about Linux that it uses.
+- **A loop without a reason to end is a `Run`**: a coinductive list of states.
 
 ### Calls
 
@@ -756,8 +758,8 @@ and measure against.
 
 Mine first where I have a preference.
 
-1. **Are things rather than a world the right shape** (§14)? The [design](../language/outside-world-design.md) has its own open questions. The
-   next test is a real program, such as `grep`.
+1. **How do loops without an end compose** (§14), and how are values for proofs marked? The [design](../language/outside-world-design.md#11-the-open-questions-one-by-one) has these and
+   others.
 2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
    return a short piece of code.
 3. **How does the e-graph join two values** that turn out equal later (§9)? Each scope can see only some of them.

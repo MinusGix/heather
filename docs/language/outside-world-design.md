@@ -1,12 +1,14 @@
 # Programs and the outside world
 
-Status: **a proposal for discussion, 2026-12-22.** Nothing here is decided. It asks from the start how a Heather program should
-read, write and wait. It weighs the earlier answers ([one `Io` world](effects-capabilities-design.md),
-[interfaces over it](effects-locality-design.md), and [a program generic in its world](../native/compiler-design.md)) as
-options, and not as rules. What is claimed as *proved* is in [`world.hthr`](../../examples/compiler-sketch/world.hthr), which checks
-without axioms.
+Status: **agreed in outline with Minus, 2026-12-22**: programs get *things* and not a world, and used-once is a condition of
+compiling and not a kernel rule. The details are proposals, above all that there is no `Io` type at the bottom (§7) and the
+meaning of loops without an end (§9). §11 has the open questions.
 
-## 1. The short answer
+What is called *proved* is in [`world.hthr`](../../examples/compiler-sketch/world.hthr), which checks without axioms.
+Earlier designs ([one `Io` world](effects-capabilities-design.md), [interfaces over it](effects-locality-design.md)) describe the
+toolchain before K1.
+
+## 1. In short
 
 **Give a program things, not a world.** A thing is an ordinary value that a function may be lent and may change:
 
@@ -18,233 +20,291 @@ fn greet<W: Write>(w: &mut W, name: Text) {
 ```
 
 - `W` can be a terminal, a file, a socket, a buffer in front of one of them, or plain memory in a test.
-- `&mut` has an old and simple meaning here: the value goes in, and its new value comes out next to the answer. There are no
-  references and no effects. A theorem about `greet` is a theorem about an ordinary function.
-- No world appears in it. The world is met once, in the compiler's theorem about `main`.
-- Where the *order* between two things matters, they are one thing. A terminal that you talk with is one `Console`, and it keeps a history.
+- `&mut` means: the value goes in, and its new value comes out next to the answer. `greet` is an ordinary function, and so are proofs about it.
+- **A theorem says what a program does.** What that means for a file, or for a log, is applied afterwards.
+- If the order between two things matters, one value holds both.
+- Programs that never end have a meaning too: what one sees at every moment.
+- What we believe about Linux is a list of small named assumptions. A theorem names those that it uses.
 
-**This needs two things from the language.** `&mut` has to come back, because it was lost in the K1 cutover. Ownership has to
-stop a program from copying or dropping a file. Everything else is library code.
+**The language needs two things for this.** [`&mut`](../../issues/lending-in-k1.md) has to come back. And the compiler has to refuse a program that
+copies or loses a file. Everything else is library code.
 
-`Text` is bytes here, and a `String` is written as UTF-8.
-The syntax above doesn't check today. The sketch spells it `fn greet<W>(inst to: Write<W>, w: W, name: Text) → W`, which means the same.
+`Text` is bytes here. The syntax above doesn't check today. The sketch writes `fn greet<W>(inst to: Write<W>, w: W, name: Text) → W`, which means the same.
 
-## 2. What we ask of an answer
-
-1. A function says what it needs, and works with anything that provides it.
-2. It reads like a normal program. It isn't full of plumbing.
-3. A proof about it is a proof about a function. There is no second logic.
-4. A theorem holds for the real system, where other programs run and calls fail.
-5. Nothing can be done twice, lost, or made up.
-6. It compiles to system calls with nothing around them.
-7. Programs that never end are included.
-8. One can test it without an operating system.
-
-## 3. The options
+## 2. The options
 
 | | What a function looks like | Good | Bad |
 | --- | --- | --- | --- |
-| **A. One `Io` value** | `Io → Io`, one concrete type | One history. Simple to compile | Every function can do everything. The world is an ordinary value that one can take apart |
-| **B. Generic in the world** | `fn f<W: Console>(w: W) → W` | Says what it needs. Opaque, because `W` is unknown | One `W` for everything, so a file and a socket can't be two arguments |
-| **C. Things** | `fn f<R: Read, W: Write>(r: &mut R, w: &mut W)` | As B, and each thing is separate. Memory and files are alike | The order between two things isn't visible |
-| **D. Effects and handlers** | `fn f() → Unit ! {Console}` | Little plumbing. Callbacks just work | A second kind of function and a second kind of proof. Resuming twice needs copied stacks |
-| **E. A tree of requests** (a monad, `ITree`) | `fn f() → Program<Unit>` | Order, endless runs and comparing programs are all easy | Programs become data to interpret. Two languages: with and without `do` |
-| **F. No contact at all** | `fn step(s: S, input: Text) → (S, Text)` | Simplest to prove and to test | Turns programs inside out. Somebody has to write the loop |
+| **A. One `Io` value** | `Io → Io` | One history. Simple to compile | Every function can do everything |
+| **B. Generic in the world** | `fn f<W: Console>(w: W) → W` | Says what it needs | One `W` for everything, so a file and a socket can't be two arguments |
+| **C. Things** | `fn f<R: Read, W: Write>(r: &mut R, w: &mut W)` | As B, and separate things are separate | The order between two things isn't visible, unless one asks for it |
+| **D. Effects and handlers** | `fn f() → Unit ! {Console}` | Little plumbing | A second kind of function and a second kind of proof |
+| **E. A tree of requests** | `fn f() → Program<Unit>` | Easy to compare programs | Programs become data to interpret |
+| **F. No contact at all** | `fn step(s: S, input: Text) → (S, Text)` | Simplest to prove | Turns programs inside out |
 
-**These aren't rivals at every level.** F is what the compiled `main` really is. E is how one *states* something about all programs, and
-the sketch uses such a tree for that. A is what exists at the bottom, once. The question is what ordinary code should look like, and there
-I'd pick C.
+We take **C**. Files, sockets and terminals are different things, and in a language for proofs that difference should be visible.
 
-### Why not effects
+**Why not effects?** I looked for something that they do and lending can't. Callbacks have an answer in §8. Generators, async and searching with
+backtracking resume a function later or many times, which has nothing to do with files. They fit better as libraries. Passing a logger
+along is real plumbing, but then one can see it.
 
-I looked for something that effects do and lending can't.
+E and F still have uses. The sketch uses a tree (E) to state something about *all* programs.
 
-- *Callbacks* are the strongest case. §6 has an answer for those.
-- *Generators, async, search with backtracking* resume a function many times or later. They change control flow, and have nothing to do with
-  files. They fit better as libraries over trees (E), each with its own compiler.
-- *Passing a logger through ten functions* is real plumbing. Effects hide it. Here it is a parameter, as in Rust or
-  [Zig](https://debasishg.github.io/blog/effects/). I think seeing it is worth it.
+## 3. How interfaces work
 
-Against that, each theorem would need a case for effects, forever. [Work on effects as capabilities](https://infoscience.epfl.ch/record/288487)
-goes the same way as C: an effect is permission to use a value that you hold.
-
-### Why not one world, generic or not
-
-B was my last proposal. It has one weak point that C repairs: `W` is *everything*. With `cat` from a file to a socket, one `W` must be
-both. Then reading `W` may change what was written to `W`, as far as the types say, and each proof has to say that it doesn't. In C they are two
-values, and that a write leaves the input alone needs no proof.
-
-## 4. Is it honest to have two values?
-
-That was the reason against C in November: a terminal **echoes**. What I write may change what I'll read. So input and output aren't
-independent, and two separate values would be a lie.
-
-**That objection turns out to be wrong.** The sketch proves `apart_is_enough`:
-
-> Take any program, and any single world, where each answer may depend on everything that happened before. That run is
-> the same as a run with two separate values: *what will be read*, and *what has been written*.
-
-The input value isn't "what the keyboard is thinking of". It is what this run will read. If a theorem holds for all inputs, it holds
-for that one, whatever produced it. So separate values lose no truth. (The proof has one input and one output. Several of each should go the same way,
-but that isn't proved yet.)
-
-They do lose two *statements*:
-
-- **Order between them.** "It wrote the question before it read the answer" can't be said with two values.
-- **A relation between them.** "What I read is what I wrote" needs something that knows both.
-
-When you need either, use one thing that has both operations and a history. §6 has the example. The choice belongs to the author, function
-by function.
-
-## 5. What a thing is
-
-**A value that can't be copied or thrown away.** At run time it holds what it needs. A Linux file holds a descriptor. A buffered one holds
-a buffer too. Standard output may hold nothing. So it needn't have size zero, and it can carry data that is particular to a
-platform.
-
-**An interface is operations only.** What they *mean* is a second record that only proofs receive:
+**You write them. Nothing is generated.** There are three parts:
 
 ```heather
-class Write<W> { write: W → Text → W }
+class Write<W> { write: W → Text → W }                       // 1. what one can do
 
-record Writes<W>(c: Write<W>) {
-    text: W → Text,                                          // what has been written so far
+inst fn in_memory → Write<Text> { … }                        // 2. how this type does it
+
+record Writes<W>(c: Write<W>) {                              // 3. what it means
+    text: W → Text,
     adds: ∀ w t. text(c.write(w, t)) == append(text(w), t)
 }
 ```
 
-So a program can't peek at what was written, since it has no such operation. A proof can. Reading is the mirror image: `coming` is what will still be
-read.
+**A `class` is found, a `record` is given.** That is the only difference between the two words. For `greet(w, name)`, Heather looks
+up how a `W` is written to. A record is an ordinary value that you pass yourself. I use a class for operations, since a type has one obvious way. I
+use a record for meanings, since one type may have several.
 
-**Things are built from things.** The sketch has three, and each is tested on the same `cat`:
+**When compiled, both disappear.** The compiler makes a `greet` for each `W` that is used, as Rust does. The call to `write` then goes straight to that type's
+own function, and may be placed inside.
 
-| Around any writer | What is proved |
-| --- | --- |
-| nothing | `cat_copies`: what is read is written, in order, for anything that reads and anything that writes |
-| a buffer | `buffered_cat_copies`: the same after a flush. *Nothing new about `cat`* |
-| a writer that may fail or stop half way | `try_cat_beginning`, `try_cat_all`: what came out is a beginning, and all of it if no failure is reported. *Nothing new about `cat`* |
-
-The last one surprised me. `Careful<W>` remembers the first failure and writes nothing after it. It carries the proof
-"no failure means that nothing is missing" in a field. So `cat` ignores errors, and yet its caller can't get a wrong answer without
-being told. For programs that must react at once, an interface whose `write` returns the failure is just as possible.
-
-### Lending
-
-`x: &mut T` in a parameter means: `T` comes in, and `T` goes out beside the answer. The call puts it back in its place.
-
-- `f(&mut os.stdin, &mut os.stdout)` lends two fields. They are different places, so that is fine.
-- `f(&mut a, &mut a)` is refused.
-- A reference can't be stored or returned. That keeps the meaning simple. Swift and Hylo do the same and call it
-  [mutable value semantics](https://arxiv.org/abs/2106.12678).
-
-This is the answer to "using a world twice is troublesome, but returning it is ugly". After the call the old value has no name any more, so there
-is nothing to use twice. And nobody writes the return.
-
-The compiler passes a pointer, or a register, or nothing. We had this surface before the cutover, with exactly this meaning
-([§24 of its design](sequencing-surface-design.md)).
-
-**Lending isn't enough alone.** A function that *owns* a file could still copy it (`let b = a`) or forget it. Today K1 accepts both. The
-theorem would then speak about one of two versions, while both writes really happened. So the compiler must refuse such a program until
-[ownership](ownership-design.md) checks it. A small use-once check would do at first.
-
-## 6. The hard cases
-
-**Order matters.** A database writes to its log *before* it answers. That is a statement about one history, so log and connection belong to one thing:
+**Most proofs don't need part 3.** I expected each theorem to ask for the laws of `W`. It is simpler to say *what happens*:
 
 ```heather
-class Console<W> { write: W → Text → W,  read: W → Pair<Option<Text>, W> }
+theorem cat_does(…): cat(r, w).snd == each(from.coming(r), w)
+```
 
-record Recorded<W>(c: Console<W>) {
-    history: W → List<Event>,
-    …                                        // each operation adds itself to it
+"`cat` writes each thing that comes, in order." `each` is a loop of `write`. No law about writing is used, and none is mentioned. Then each kind of thing adds
+its meaning once, for all programs:
+
+| The thing | What follows for `cat` |
+| --- | --- |
+| anything with a text | the text grows by all that came (`each_writes`) |
+| a buffer in front of it | the same, after a flush (`buffered_cat`) |
+| a writer that can fail half way | what came out is a beginning, and all of it if no failure is reported (`try_cat_all`) |
+| a log, next to a socket | all of it was logged, and nothing was sent (`cat_into_log`) |
+
+`cat` has one proof. That is what I like most about this design.
+
+**Values that only proofs may use** appear in several places: what is still `coming`, or in which `order` things happened. They have to be marked, so that
+the compiler refuses a program that looks at them. The library already has `Erased<A>` for this. The sketch doesn't mark them yet.
+
+## 4. May things be separate values?
+
+A terminal echoes: what I write changes what I'll read. A disk is shared by all files. So is it a lie to have separate values?
+
+**No, and the reason is what such a value means.** An input isn't "the keyboard". It is *everything that will be read from it in this run*. An output is
+everything written to it so far. In any run that really happens, each thing gave certain answers. Write those down, one list per thing. The program can't
+tell that run from one where the lists were fixed in advance.
+
+`apart_is_enough` (the program's answer) and `sent_apart` (what each thing was sent) prove this for every program, for any number of things, and for an outside where each answer may depend on
+everything that happened before with anyone:
+
+```text
+  one outside                                  separate values
+  ───────────                                  ───────────────
+  write "name?" to the terminal                terminal, output:  "name?", "hi Ada"
+  read the terminal  →  "Ada"                  terminal, input:   "Ada"
+  read the config    →  "hi"                   config,   input:   "hi"
+  write "hi Ada"                               same answer from the program
+```
+
+So a theorem that holds for all inputs holds for this run, whatever caused those inputs. An echo is one more way to come by an input.
+
+**This is also how we say that we don't know.** Reading from Linux gives *something*. The theorem quantifies over it, and so it covers bad luck,
+other programs and users who type nonsense. Nothing is "undefined". What we do know about the answers is an assumption with a name (§7).
+
+**What gets lost is what relates two things:** which came first, or that one read gives what another wrote. If they are separate, one can't even say it. If you
+need to say it, hold both in one value. It is as in Rust: what can't be split isn't split.
+
+## 5. Two things and one order
+
+"Write to the log before you answer" is the usual example. I expected this to be the ugly part. It isn't:
+
+```heather
+record Both<A, B> {
+    log: A,
+    out: B,
+    order: List<Did>          // only for proofs
 }
 ```
 
-The sketch proves that an echo server answers each line with that line, after any number of rounds, against someone whose next line depends on
-everything said so far. *I haven't tried the log itself.* I expect a thing `Both<A, B>` that holds the two and one history.
+There are two ways to write to a `Both`: `on_log` and `on_out`. Each writes to its part and notes that in `order`. The functions that do the work know nothing about
+it:
 
-**A function that takes a function.** `map(xs, |x| w.write(x))` changes `w` at each call. In pure terms the callback is `S → A → Pair<B, S>`,
-where `S` is what it changes:
+```heather
+fn serve(b, name) { greet(note(b, name, to := on_log()), name, to := on_out()) }
+
+theorem log_first(…): serve(b, name).order == [sent(name), sent("Hi "), logged(name), logged("got ")] ++ b.order { Refl() }
+```
+
+(Newest first.) The proof is `Refl()`: Heather runs `serve` and looks. With the two calls swapped, it is refused. `server_logs_first` proves it for a server at
+every moment.
+
+**So `greet` doesn't change when somebody starts to care about order.** Only the one who cares does. And at run time `order` doesn't exist.
+
+## 6. Used once, without linear types
+
+A program must not write to the same file twice from one old value, or forget that it wrote. **That isn't a rule of the kernel, and values aren't
+linear.** A proof may copy a file as often as it likes, since there it is a value like any other.
+
+It is a condition of *compiling*. The compiler changes things in place, and it has to prove:
+
+> If each old value is used at most once, and none is lost, then changing things in place gives the values that the function computes.
+
+Both halves are needed, and both come out of the theorem rather than from taste:
+
+- **Used twice:** `write(w, a)` and `write(w, b)` give two different values. One file can't be both.
+- **Lost:** the function writes to `w` and returns nothing. By its meaning nothing happened, but the file has changed.
+
+Ownership proves the condition, automatically where its rules reach, and by your own proof elsewhere ([§13 of the compiler](../native/compiler-design.md#13-ownership)).
+It works on the compiler's intermediate code, and is a proved pass like the others. If the fact is missing, the compiler refuses and names the second use. **It never
+copies silently.** A copy of a buffer is something you write. So the functional style can't cost you clones that you don't see.
+
+**`&mut` is the part you write.** It says what a call may change, for the reader and the caller's proof. It isn't a reference: it can't be stored or returned, and
+nothing in Heather has an address. The compiler may pass a pointer, a register or nothing. [Mutable value semantics](https://arxiv.org/abs/2106.12678) is the
+name for this elsewhere.
+
+### Keeping the order
+
+Is order part of what the compiler must preserve? **Inside one thing, it is part of the function's value.** `greet` returns `write(write(w, "Hi "), name)`. The second
+write takes the result of the first. A compiler that swaps them computes another value, and can't be proved correct.
+
+**Between two separate things there is no such link.** The function's value is the same in either order, so a proof about the function can't protect it.
+`Both` repairs exactly this: the second write needs the `order` that the first one made. The link is there again, although the program never sees it.
+
+So the rule is simple. The compiler keeps the order of the source as a matter of habit. If you need a *theorem* about it, hold both.
+
+## 7. What we assume about Linux
+
+**Proposed: there is no `Io` type, at the bottom either.** `main` is generic like everything else:
+
+```heather
+fn main<F: Files, O: Write>(files: &mut F, out: &mut O) { … }
+```
+
+The target says what `F` and `O` are and which system calls their operations become. In Heather they stay unknown types. The compiler's theorem, still to be proved, would be:
+
+> Take any run of the bytes in a system for which the assumptions hold. Then there are things, giving the answers that this run got, so that
+> the program's system calls are exactly those that `main` makes with them.
+
+A list of calls and answers appears in that statement. It is part of the statement, and nothing that a program can name.
+
+**Assumptions are small and have names.** They don't come as one bundle. Take files:
+
+```heather
+class Files<F> { save: …, load: … }                          // says nothing about what a load gives
+
+class Undisturbed<F>(files: Files<F>) {                      // nobody else changes our files
+    kept: ∀ f name text. files.load(files.save(f, name, text), name).fst == Some(text)
+}
+```
+
+`Files` can't promise that a file is unchanged. A theorem that needs it takes `Undisturbed` as an argument, where everyone sees it. **One can't use
+it by accident:** `not_everywhere` proves that it can't be proved for all systems, by giving a disk where someone else always writes last. A program
+that can't assume it does what programs do, which is to look: `load_or` acts on what was really read.
+
+The standard assumptions for Linux would be the harmless ones, such as "a descriptor that I opened stays mine". `Undisturbed` isn't among them.
+`heather check` should list what a theorem assumes, as it does for axioms. The [trust base](../trust-base.md) has to say which ones the tests
+compare with a real kernel.
+
+**Opening a file while running** is the same. `open` gives a new thing or nothing. What it will give when read isn't known, and `show_does` needs no more than that.
+
+## 8. Functions that take a function
+
+`map(xs, |x| w.write(x))` changes `w` in each call. As a pure function, the callback takes `w` and gives it back:
 
 ```heather
 fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List<B>, S>
 ```
 
-`map_with_nothing` proves that the usual `map` is the case where `S` is nothing. So a library needs **one** `map`. The elaborator can choose `S`
-by looking at what the callback lends: `|x| w.write(x)` lends `w`, so `S` is `W`. Nothing in the signature of `map` mentions
-effects. This is where dependent types help a little: `S` is an ordinary argument that is computed and never written. A plain `for` loop
-already does it by hand. The elaborator part isn't built.
+`map_with_nothing` proves that the usual `map` is the case where `S` is nothing. So a library needs *one* `map`, and its author needn't think about this. You write the
+callback with `w` in it. The elaborator sees that it lends `w`, and takes `S = W`. If it lends several things, `S` is all of them.
 
-**A loop until the end of the input.** It needs a reason to stop. `cat` has one: what is still `coming` gets shorter. The program can't see that
-value, and only the proof uses it.
+While `map` runs, `w` is lent to the callback. So using `w` in another argument of the same call is refused, by the same rule as `f(&mut a, &mut a)`.
 
-**A program that never ends.** There are two kinds.
+*The function is proved. The elaborator's part isn't built.*
 
-- *It is waiting for more input*, like `cat` on a terminal. `so_far` proves for programs of this shape: after any number of lines of an endless input, what it has written is a
-  beginning of what it would write if the input ended there. So a theorem about inputs that end says what has happened
-  at every moment of one that doesn't. The shape in the sketch is a step for each line. It isn't stated yet for every program, and the
-  compiler's theorem has to do that.
-- *It is a server.* Then it is a step, repeated, and its theorem is about every moment (`server_echoes`).
+## 9. Programs that may never end
 
-**Opening a file while running.** `files.open(name)` returns an `Option` with a new thing. What does reading it give? Not "what I
-saved there", since another program may have changed it. That assumption is a law of its own, which a theorem has to name if it needs it. *Not tried
-in this version.* The open part is what `files` may still say while the file is open.
+**Coinduction is the natural meaning, as you say.** It is simpler than what we had. A run is what one sees while it goes:
 
-**Several inputs at once.** With two sockets, which one speaks first isn't known. The arrival order becomes part of what will be read: one
-thing `Inbox` gives pairs of (who, what). Clocks and random numbers are the same: things that one reads.
+```heather
+coinductive Run(S) { now: S, later: Run(S) }
+```
 
-**Threads.** Separate things can go to separate threads, and a shared one can't. That is a good start, and more needs the shared memory
-model. We stay with one thread for now.
+`while more(s) { body }` always has such a run, whether it ends or not. The state `S` holds the things that were lent. So one sees at every moment what has been written.
 
-**A program is killed half way.** Its history is a beginning of the full one. The compiler's theorem should say that once, for all programs.
+**An ordinary loop is one that ends.** `ends_with` proves: if a function obeys the loop's equation, then where the run stops, it has the function's answer. So there
+aren't two kinds of loop, only loops with and without a reason to stop:
 
-## 7. Where the world is
+| | What it is | How one proves something |
+| --- | --- | --- |
+| with a reason (`decreases`, a `for`, an input that ends) | a function | induction, as always |
+| without one | a `Run` | what holds before a round holds after it (`kept`). Then it holds at every moment |
 
-`main` receives a record of things, for example `os.stdin`, `os.stdout`, `os.args` and `os.files`. Below it is the compiler's theorem:
+One can say "at every moment" by coinduction (`Always`) or by counting the rounds. `always_at` and `at_always` prove that both say the same.
+So the author never has to choose, and tactics can use whichever is easier.
 
-> For every system in the model, the bytes make exactly the system calls that `main` asks for, in that order, and stop
-> where it stops.
+**`cat` on a terminal** (`copying_does`): at every moment, it has written exactly what it has read. The reader needn't promise an end. If it does promise one, `cat` is an
+ordinary function.
 
-Here the world exists: as a state of the machine and the operating system. By `apart_is_enough`, a user can read that theorem as one
-about separate things. What each thing's laws say about Linux is proved once, in its instance. So the answer to "that still includes worlds" is:
-yes, one, in one place, and your programs don't mention it.
+**Compared with `Partial`**, the earlier choice for this: `Partial` counts steps and shows the result at the end. A run without an end shows nothing. `Run`
+shows the state at each step, and that is the part one wants to talk about for a server. So I'd replace `Partial` by `Run` here. The reason for `Partial` stays right: a loop that may not end must
+not pretend that it does.
 
-What stays an assumption is that Linux behaves as the model says. The [trust base](../trust-base.md) has to list it.
+**What it costs:** a function that calls such a loop may not end either, and its type says so. I think that is bearable, because it is nearly always the outermost loop. A
+server's round, or the evaluation of one line in a shell, is an ordinary function. *This is the part that I'm least sure of.* The next test is a program with such a loop inside another one.
 
-## 8. What it costs
+**Killed half way** is the same statement. The run was at some moment, and what holds at every moment holds then. One thing is missing: a kill can come between two
+writes of one round. So "every moment" must also mean between any two system calls. A theorem about `order` can say that, because each entry is one call.
+The compiler's theorem has to be stated per system call too, and not per round.
 
-- **Generic code has to be specialized**, as in Rust. Otherwise each write is a call through a table. The compiler does that anyway.
-- **More parameters.** A function that logs has a log. A record of things (`app.log`, `app.db`) keeps that short.
-- **You decide what is one thing.** A wrong choice shows up late, when you want to prove something about order. Changing it changes signatures.
-- **The compiler must keep order.** Two writes to separate things may not swap, since outside they aren't separate. A pass that treats
-  them as plain values could do exactly that. So operations on things stay in the order of the source, and passes must not copy
-  or drop them.
+## 10. Costs
 
-## 9. Compared with what we decided before
+- **You decide what is one thing.** A wrong choice shows late, when you want to say something about order. Then signatures change, though only of those functions
+  that care (§5).
+- **More parameters.** A record of things (`app.log`, `app.out`) keeps that short.
+- **Two languages in one file**: values for programs and values for proofs. That is confusing, unless the second kind is marked clearly.
+- **Threads aren't here.** Separate things can go to separate threads, and that is a good start. Sharing needs the memory model, and one thread is all we compile for now.
 
-- **One concrete `Io`** (November): it stays, as the bottom. Programs no longer name it.
-- **"Restricted interfaces are the default"** (November): this is that idea, finished. The new part is that the things may be separate values.
-- **Loops over the world mean `Partial`** (Minus, 2026-11-03), and a world whose input ends was rejected then, because it leaves out terminals.
-  I'd reopen this. The reason was good for a theorem that only talks about the end. A theorem about every moment covers a terminal too. In
-  return, loops stay ordinary functions and proofs stay ordinary inductions. `Partial` remains for a loop that has no reason to
-  stop and isn't a server.
-- **Interaction trees** remain useful in the compiler, and for comparing two programs.
+## 11. The open questions, one by one
 
-## 10. What to build
+**1. How do two things get one history?** Answered by §5. The place needs syntax: `greet(&mut b.out, name)` should use `on_out`, and not take `out` from the record and lose the
+order. So a type must be able to say what lending one of its parts means. [Ownership](ownership-design.md) had this as places that a type declares.
 
-1. **String literals.** Done with this document. `"Hi"`, `'é'` and `b"Hi\n"` work again, given `import std::text::string` or `std::data::bitvec::core`.
-2. **Lending in K1**: `&mut` in parameters and at calls, places like `os.stdout`, and methods that change `self`
-   ([issue](../../issues/lending-in-k1.md)).
-3. **The callback that lends** (§6), on top of that.
-4. **A use-once check**, before any of this is compiled.
-5. **The library**: `Read`, `Write`, buffers, failures, `Console`, files.
-6. **`main` and the compiler's theorem**, with `cat` as the first program.
+**2. Report a failure at once, or keep it?** Both exist in practice, and I'd offer both, with one default:
 
-## 11. Open questions
+- *Keep it* (`Careful`): writes read like writes. You ask once, at the end. This suits programs that produce output, and it is the default I'd pick.
+- *At once*: `write` returns whether it worked. A database needs that.
 
-1. How do two things get *one* history without changing the functions that use only one of them? (`Both<A, B>` in §6.)
-2. Does an operation report failure at once or keep it for later? Both work. The library should have one default. I lean to keeping it, since
-   forgetting to look can be refused by ownership: a `Careful` has to be finished, and finishing gives the answer.
-3. What may a program assume about the file system while others use it?
-4. How much of `S` in §6 can the elaborator find? What if a callback lends something that the caller lends too? (It has to be refused.)
-5. Is a thing without data really free, also in a record and across calls?
+Keeping is dangerous in C, since one forgets to ask. Here one can't: a `Careful` can't be lost (§6), so the only way to be rid of it is `finish`, and that gives the answer.
+Reading has a gap: `None` means both "the end" and "it failed". There should be three answers.
+
+**3. What may a program assume about files?** Nothing by default. §7 has the form. What is missing is the list. I'd write it while porting `wc` and `grep`, and add an assumption
+only when a theorem needs it.
+
+**4. How much can the elaborator find for a callback?** All that the callback lends, since that is written in its body. Hard cases: a callback that is a variable, because then
+its type has to say what it lends, and a callback that is stored, which I'd refuse.
+
+**5. Is a thing without data free?** It should be. Its representation is "no registers". It has to be tested inside records, across calls and in generic code, where one
+usually pays for a pointer.
+
+**6. How do loops without an end compose?** (§9) I see three ways: `Run` in the type, as proposed. Or allow them only in `main`. Or give every function a `Run`
+and find out later which ones end. The last is the most uniform, and the worst to work with.
+
+**7. How are the values for proofs marked?** `Erased<A>` works, but one has to unwrap it. A word at the field, such as `proof order: List<Did>`, would read better.
+
+## 12. What to build
+
+1. **String literals.** Done: `"Hi"`, `'é'`, `b"Hi\n"`.
+2. **Lending**: [`&mut`](../../issues/lending-in-k1.md) in parameters and at calls, then callbacks that lend.
+3. **Places that a type declares** (question 1), and marked values for proofs (question 7).
+4. **The library**: reading, writing, buffers, failures, `Both`, files.
+5. **`Run` as the meaning of a `while` without a reason to end.**
+6. **The used-once condition**, first as a small check, then as ownership.
+7. **`main` and the compiler's theorem**, with `cat` as the first program and one without an end as the second.
