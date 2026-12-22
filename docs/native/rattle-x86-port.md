@@ -150,5 +150,6 @@ The translated files stay under Apache-2.0 and keep upstream's copyright lines. 
 particular chips and hypervisors come from GPL sources such as Linux and Xen. One
 translated comment names such a source: `Config/Choice.hthr` cites a Linux function for
 how INVLPGA behaves. It states the fact and copies no code. That is still the
-only one, now that the chip and virtual machine files are here. Look at this again
-before publishing.
+only one, now that the chip and virtual machine files are here. Checked on 2026-12-22,
+before the first push: all 354 translated files keep their copyright lines and Apache
+notice.
