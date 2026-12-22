@@ -1,0 +1,213 @@
+// Values by number. The first one added is number 0, and a number never changes
+// when more are added. Finding one takes as many steps as its number has digits.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::nat;
+
+inductive Tree<A> {
+    leaf,
+    fork(here: Option<A>, odd, even: Tree<A>)
+}
+
+theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
+
+// The way to a number, from its lowest digit. The digits are 1 and 2, so every
+// number has one spelling.
+fn way_in(fuel: Nat) → Nat → List<Bool> {
+    match fuel {
+        Zero => |n| Nil,
+        Succ(_) with (ih) => |n| match n {
+            Zero => Nil,
+            Succ(k) => Cons(BitVec::digit(k).snd, ih(BitVec::digit(k).fst))
+        }
+    }
+}
+
+fn way(n: Nat) → List<Bool> { way_in(n, n) }
+
+fn number(w: List<Bool>) → Nat {
+    match w {
+        Nil => 0,
+        Cons(b, _) with (ih) => Succ(ih + ih + of_bit(b))
+    }
+}
+
+theorem half_fits(f, k, h, r: Nat, fits: Succ(k) <= Succ(f), parts: h + h + r == k): h <= f { by omega }
+
+theorem way_in_number(fuel: Nat): (n: Nat) → n <= fuel → number(way_in(fuel, n)) == n {
+    match fuel {
+        Zero => |n, h| le_antisym(0, n, nonneg(n), h),
+        Succ(f) with (ih) => |n| match n {
+            Zero => |h| Refl(),
+            Succ(k) => |h| {
+                let parts = BitVec::digit_parts(k);
+                let half = ih(BitVec::digit(k).fst, half_fits(f, k, _, _, h, parts));
+                chain(nat_cong(|m| Succ(m + m + of_bit(BitVec::digit(k).snd)), _, _, half), nat_cong(|m| Succ(m), _, _, parts))
+            }
+        }
+    }
+}
+
+theorem way_number(n: Nat): number(way(n)) == n { way_in_number(n, n, le_refl(n)) }
+
+namespace Tree {
+    fn top<A>(t: Tree<A>) → Option<A> {
+        match t {
+            leaf => None,
+            fork(here, _, _) => here
+        }
+    }
+
+    fn side<A>(b: Bool, t: Tree<A>) → Tree<A> {
+        match t {
+            leaf => leaf,
+            fork(_, odd, even) => match b {
+                true => even,
+                false => odd
+            }
+        }
+    }
+
+    fn with_side<A>(b: Bool, t, s: Tree<A>) → Tree<A> {
+        match b {
+            true => fork(top(t), side(false, t), s),
+            false => fork(top(t), s, side(true, t))
+        }
+    }
+
+    fn find<A>(w: List<Bool>) → Tree<A> → Option<A> {
+        match w {
+            Nil => |t| top(t),
+            Cons(b, _) with (ih) => |t| ih(side(b, t))
+        }
+    }
+
+    fn plant<A>(w: List<Bool>, a: A) → Tree<A> → Tree<A> {
+        match w {
+            Nil => |t| fork(Some(a), side(false, t), side(true, t)),
+            Cons(b, _) with (ih) => |t| with_side(b, t, ih(side(b, t)))
+        }
+    }
+
+    theorem top_with_side<A>(b: Bool, t, s: Tree<A>): top(with_side(b, t, s)) == top(t) {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem side_same<A>(b: Bool, t, s: Tree<A>): side(b, with_side(b, t, s)) == s {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem find_planted<A>(w: List<Bool>, a: A): (t: Tree<A>) → find(w, plant(w, a, t)) == Some(a) {
+        match w {
+            Nil => |t| Refl(),
+            Cons(b, v) with (ih) => |t| chain(mapped(find(v), side_same(b, t, _)), ih(side(b, t)))
+        }
+    }
+
+    theorem find_side<A>(v, w: List<Bool>, t, s: Tree<A>, b, c: Bool): ((w == v → Empty) → find(v, s) == find(v, side(b, t))) → (Cons(b, w) == Cons(c, v) → Empty) → find(v, side(c, with_side(b, t, s))) == find(v, side(c, t)) {
+        match b {
+            true => match c {
+                true => |below, away| below(|p| away(mapped(|w: List<Bool>| Cons(true, w), p))),
+                false => |below, away| Refl()
+            },
+            false => match c {
+                true => |below, away| Refl(),
+                false => |below, away| below(|p| away(mapped(|w: List<Bool>| Cons(false, w), p)))
+            }
+        }
+    }
+
+    theorem find_elsewhere<A>(w: List<Bool>, a: A): (v: List<Bool>) → (t: Tree<A>) → (w == v → Empty) → find(v, plant(w, a, t)) == find(v, t) {
+        match w {
+            Nil => |v| match v {
+                Nil => |t, away| false_elim(away(Refl())),
+                Cons(c, v) => |t, away| match c {
+                    true => Refl(),
+                    false => Refl()
+                }
+            },
+            Cons(b, w) with (ih) => |v| match v {
+                Nil => |t, away| top_with_side(b, t, _),
+                Cons(c, v) => |t, away| find_side(v, w, t, plant(w, a, side(b, t)), b, c)(ih(v, side(b, t)), away)
+            }
+        }
+    }
+}
+
+fn if_below<A>(b: Bool, x: Option<A>) → Option<A> {
+    match b {
+        true => x,
+        false => None
+    }
+}
+
+// ## Tables
+struct Table<A> {
+    size: Nat,
+    tree: Tree<A>
+}
+
+namespace Table {
+    fn empty<A> → Table<A> { MkTable(0, leaf) }
+
+    fn push<A>(t: Table<A>, a: A) → Table<A> { MkTable(Succ(t.size), Tree::plant(way(t.size), a, t.tree)) }
+
+    // Numbers that haven't been given out yet have no value.
+    fn get<A>(t: Table<A>, n: Nat) → Option<A> { if_below(leb(Succ(n), t.size), Tree::find(way(n), t.tree)) }
+
+    fn push_all<A>(xs: List<A>) → Table<A> → Table<A> {
+        match xs {
+            Nil => |t| t,
+            Cons(x, _) with (ih) => |t| ih(push(t, x))
+        }
+    }
+
+    fn of_list<A>(xs: List<A>) → Table<A> { push_all(xs, empty()) }
+}
+
+theorem way_apart(n, m: Nat, h: n == m → Empty): way(n) == way(m) → Empty { |p| h(chain(flip(way_number(n)), chain(mapped(number, p), way_number(m)))) }
+
+theorem below_apart(n, m: Nat, h: n < m): m == n → Empty { |p| by omega }
+
+theorem below_bit(n, m: Nat): n < m → leb(Succ(n), m) == true { |h| leb_true(Succ(n), m, h) }
+
+namespace Table {
+    // The three facts that everything else uses.
+    theorem get_newest<A>(t: Table<A>, a: A): get(push(t, a), t.size) == Some(a) { chain(mapped(|b: Bool| if_below(b, Tree::find(way(t.size), push(t, a).tree)), below_bit(t.size, Succ(t.size), below_next(t.size))), Tree::find_planted(way(t.size), a, t.tree)) }
+
+    theorem get_older<A>(t: Table<A>, a: A, n: Nat, h: n < t.size): get(push(t, a), n) == get(t, n) { chain(mapped(|b: Bool| if_below(b, Tree::find(way(n), push(t, a).tree)), below_bit(n, Succ(t.size), le_succ_r(Succ(n), t.size, h))), chain(Tree::find_elsewhere(way(t.size), a, way(n), t.tree, way_apart(t.size, n, below_apart(n, t.size, h))), mapped(|b: Bool| if_below(b, Tree::find(way(n), t.tree)), flip(below_bit(n, t.size, h))))) }
+}
+
+theorem if_below_some<A>(b: Bool, x: Option<A>, a: A): if_below(b, x) == Some(a) → b == true {
+    match b {
+        true => |_| Refl(),
+        false => |p| Option_none_ne_some(a, p, _)
+    }
+}
+
+theorem from_leb(n, m: Nat): leb(n, m) == true → n <= m { le_of_leb(n, m) }
+
+namespace Table {
+    // Only numbers that were given out have a value.
+    theorem get_below<A>(t: Table<A>, n: Nat, a: A, h: get(t, n) == Some(a)): n < t.size { from_leb(Succ(n), t.size, if_below_some(leb(Succ(n), t.size), Tree::find(way(n), t.tree), a, h)) }
+
+    // Another value for a number that was given out.
+    fn put<A>(t: Table<A>, n: Nat, a: A) → Table<A> { MkTable(t.size, Tree::plant(way(n), a, t.tree)) }
+
+    theorem get_put<A>(t: Table<A>, n: Nat, a: A, h: n < t.size): get(put(t, n, a), n) == Some(a) { chain(mapped(|b: Bool| if_below(b, Tree::find(way(n), put(t, n, a).tree)), below_bit(n, t.size, h)), Tree::find_planted(way(n), a, t.tree)) }
+
+    theorem get_put_other<A>(t: Table<A>, n: Nat, a: A, m: Nat, h: n == m → Empty): get(put(t, n, a), m) == get(t, m) { mapped(|x: Option<A>| if_below(leb(Succ(m), t.size), x), Tree::find_elsewhere(way(n), a, way(m), t.tree, way_apart(n, m, h))) }
+}
+
+theorem below_next_le(m, n: Nat, h: m <= n): m < Succ(n) { by omega }
+
+namespace Table {
+    theorem get_above<A>(t: Table<A>, n: Nat, h: t.size <= n): get(t, n) == None { mapped(|b: Bool| if_below(b, Tree::find(way(n), t.tree)), leb_false(Succ(n), t.size, below_next_le(t.size, n, h))) }
+}
