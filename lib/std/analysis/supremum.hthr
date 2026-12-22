@@ -13,9 +13,9 @@ theorem IsSup_le_upper<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordere
     let q = g.group.add.strict.eqv;
     g.group.add.strict.le_of_not_lt(u, b, |p: lt(b, u)| {
         let e = o.add(u, o.inv(b));
-        let a = h.right(e, OrderedAddGroup_sub_pos(o, eq, lt, le, g.group, b, u, p));
+        let a = h.right(e, OrderedAddGroup::sub_pos(o, eq, lt, le, g.group, b, u, p));
         let v = o.add(b, o.inv(u));
-        let r = q.join(o.add(u, o.inv(e)), o.add(u, v), b, g.group.add.sum.respect(u, u, o.inv(e), v, q.selfRel(u), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, u, b)), q.join(o.add(u, v), o.add(v, u), b, g.group.add.sum.comm(u, v), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g.group, b, u)));
+        let r = q.join(o.add(u, o.inv(e)), o.add(u, v), b, g.group.add.sum.respect(u, u, o.inv(e), v, q.selfRel(u), OrderedAddGroup::neg_sub(o, eq, lt, le, g.group, u, b)), q.join(o.add(u, v), o.add(v, u), b, g.group.add.sum.comm(u, v), OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g.group, b, u)));
         g.group.add.strict.not_lt_of_le(a.witness, b, hb(a.witness, a.proof.left), StrictOrder::lt_respects_l(eq, lt, le, k.ring.sem.located.add.strict, o.add(u, o.inv(e)), b, a.witness, r, a.proof.right))
     })
 }
@@ -42,12 +42,12 @@ fn OrderComplete_EventuallyBelow<A>(le: A → A → Sort, xs: Nat → A, y: A) �
 
 theorem analysis_sub_lt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: lt(o.add(x, z), y)): lt(x, Ring_sub(o, y, z)) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    StrictOrder::lt_respects_l(eq, lt, le, g.add.strict, Ring_sub(o, o.add(x, z), z), x, Ring_sub(o, y, z), OrderedAddGroup_add_neg_cancel_r(o, eq, lt, le, g, x, z), g.add.add_lt_mono_r(o.add(x, z), y, o.inv(z), h))
+    StrictOrder::lt_respects_l(eq, lt, le, g.add.strict, Ring_sub(o, o.add(x, z), z), x, Ring_sub(o, y, z), OrderedAddGroup::add_neg_cancel_r(o, eq, lt, le, g, x, z), g.add.add_lt_mono_r(o.add(x, z), y, o.inv(z), h))
 }
 
 theorem analysis_add_lt<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: lt(x, Ring_sub(o, y, z))): lt(o.add(x, z), y) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    StrictOrder::lt_respects_r(eq, lt, le, g.add.strict, o.add(x, z), o.add(Ring_sub(o, y, z), z), y, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, y, z), g.add.add_lt_mono_r(x, Ring_sub(o, y, z), z, h))
+    StrictOrder::lt_respects_r(eq, lt, le, g.add.strict, o.add(x, z), o.add(Ring_sub(o, y, z), z), y, OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, y, z), g.add.add_lt_mono_r(x, Ring_sub(o, y, z), z, h))
 }
 
 theorem IsSup_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), s: A → Sort, u, v: A, h: IsSup(o, lt, le, s, u), hu: eq(u, v)): IsSup(o, lt, le, s, v) {
@@ -65,10 +65,10 @@ theorem IsSup_located<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
     |a, b: A, ab: lt(a, b)| {
         let result: Or::<UpperBound(le, s, b), ∃ x: A, And::<s(x), lt(a, x)>> = or_elim::<lt(a, u), lt(u, b), Or::<UpperBound(le, s, b), ∃ x: A, And::<s(x), lt(a, x)>>>(p.cotrans.rel_cotrans(a, b, u, ab), |au: lt(a, u)| {
             let d = Ring_sub(o, u, a);
-            let w = h.right(d, OrderedAddGroup_sub_pos(o, eq, lt, le, g, a, u, au));
-            let r = g.add.strict.eqv.join(o.add(a, d), o.add(d, a), u, g.add.sum.comm(a, d), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, u, a));
+            let w = h.right(d, OrderedAddGroup::sub_pos(o, eq, lt, le, g, a, u, au));
+            let r = g.add.strict.eqv.join(o.add(a, d), o.add(d, a), u, g.add.sum.comm(a, d), OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, u, a));
             let l = g.add.add_lt_mono_r(Ring_sub(o, u, d), w.witness, d, w.proof.right);
-            let m = StrictOrder::lt_respects_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, u, d), d), u, o.add(w.witness, d), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, u, d), l);
+            let m = StrictOrder::lt_respects_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, u, d), d), u, o.add(w.witness, d), OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, u, d), l);
             Inr(MkExists(w.witness, MkAnd(w.proof.left, g.add.add_lt_reflect_r(a, w.witness, d, StrictOrder::lt_of_same_l(eq, lt, le, g.add.strict, o.add(a, d), u, o.add(w.witness, d), r, m)))))
         }, |ub: lt(u, b)| Inl(|x: A, hx: s(x)| PseudoOrder::le_trans(eq, lt, le, p, x, u, b, h.left(x, hx), StrictOrder::le_of_lt(eq, lt, le, g.add.strict, u, b, ub))));
         result
@@ -77,12 +77,12 @@ theorem IsSup_located<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
 
 theorem analysis_sub_le<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: le(Ring_sub(o, x, z), y)): le(x, o.add(y, z)) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    StrictOrder::le_respects(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), o.add(y, z), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, x, z), g.add.strict.eqv.selfRel(o.add(y, z)), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, h))
+    StrictOrder::le_respects(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), o.add(y, z), OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, x, z), g.add.strict.eqv.selfRel(o.add(y, z)), OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, h))
 }
 
 theorem analysis_le_sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y, z: A, h: le(x, o.add(y, z))): le(Ring_sub(o, x, z), y) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, StrictOrder::le_of_same_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, x, z), h))
+    OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, g.add, Ring_sub(o, x, z), y, z, StrictOrder::le_of_same_l(eq, lt, le, g.add.strict, o.add(Ring_sub(o, x, z), z), x, o.add(y, z), OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, x, z), h))
 }
 
 theorem OrderComplete_below_at<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, d: A, n, m: Nat, hm: n <= m, h: Pi(|i, j: Nat| n <= i → n <= j → AbsLe(o, le, Ring_sub(o, xs(i), xs(j)), d))): OrderComplete_EventuallyBelow(le, xs, Ring_sub(o, xs(m), d)) {
@@ -107,7 +107,7 @@ theorem OrderComplete_below_located<A>(o: RingOps<A>, eq, lt, le: A → A → So
     let p = MkPseudoOrder(g.add.strict, k.ring.sem.located.cotrans);
     |a, b: A, ab: lt(a, b)| {
         let gap = Ring_sub(o, b, a);
-        let pg = OrderedAddGroup_sub_pos(o, eq, lt, le, g, a, b, ab);
+        let pg = OrderedAddGroup::sub_pos(o, eq, lt, le, g, a, b, ab);
         let t = fieldHalf(o, eq, lt, le, k, gap);
         let pt = OrderedField::half_pos(o, eq, lt, le, k, gap, pg);
         let d = fieldHalf(o, eq, lt, le, k, t);
@@ -129,7 +129,7 @@ theorem analysis_abs_sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     let g = analysis_group(o, eq, lt, le, k);
     let a = g.group.add;
     let u = analysis_le_sub(o, eq, lt, le, k, y, d, x, StrictOrder::le_of_same_r(eq, lt, le, a.strict, y, o.add(x, d), o.add(d, x), a.sum.comm(d, x), j));
-    MkAnd(StrictOrder::le_respects(eq, lt, le, a.strict, o.inv(d), o.inv(d), o.inv(Ring_sub(o, y, x)), Ring_sub(o, x, y), a.strict.eqv.selfRel(o.inv(d)), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, y, x), LocatedAddGroup_neg_le(o, eq, lt, le, g, Ring_sub(o, y, x), d, u)), analysis_le_sub(o, eq, lt, le, k, x, d, y, StrictOrder::le_of_same_r(eq, lt, le, a.strict, x, o.add(y, d), o.add(d, y), a.sum.comm(d, y), analysis_sub_le(o, eq, lt, le, k, x, y, d, h))))
+    MkAnd(StrictOrder::le_respects(eq, lt, le, a.strict, o.inv(d), o.inv(d), o.inv(Ring_sub(o, y, x)), Ring_sub(o, x, y), a.strict.eqv.selfRel(o.inv(d)), OrderedAddGroup::neg_sub(o, eq, lt, le, g.group, y, x), LocatedAddGroup::neg_le(o, eq, lt, le, g, Ring_sub(o, y, x), d, u)), analysis_le_sub(o, eq, lt, le, k, x, d, y, StrictOrder::le_of_same_r(eq, lt, le, a.strict, x, o.add(y, d), o.add(d, y), a.sum.comm(d, y), analysis_sub_le(o, eq, lt, le, k, x, y, d, h))))
 }
 
 // Every sample in the tail brackets the supremum, so no second

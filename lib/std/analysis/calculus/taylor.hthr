@@ -221,9 +221,9 @@ theorem taylor_abs_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     let e = o.mul(m, t);
     let v = o.mul(o.inv(m), t);
     let z = Ring_sub(o, y, p);
-    let q = s.eqv.swap(o.add(z, p), y, OrderedAddGroup_sub_add_cancel(o, eq, lt, le, g, y, p));
+    let q = s.eqv.swap(o.add(z, p), y, OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, y, p));
     let r = Ring_neg_mul(o, eq, MkRing(k.ring.sem.sr.semiring, k.ring.inv_r), m, t);
-    MkAnd(OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, o.inv(e), z, p, StrictOrder::le_respects(eq, lt, le, s, o.add(p, v), o.add(o.inv(e), p), y, o.add(z, p), s.eqv.join(o.add(p, v), o.add(v, p), o.add(o.inv(e), p), g.add.sum.comm(p, v), g.add.sum.respect(v, o.inv(e), p, p, r, s.eqv.selfRel(p))), q, h.left)), OrderedAddMonoid_add_le_cancel_r(o, eq, lt, le, g.add, z, e, p, StrictOrder::le_respects(eq, lt, le, s, y, o.add(z, p), o.add(p, e), o.add(e, p), q, g.add.sum.comm(p, e), h.right)))
+    MkAnd(OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, g.add, o.inv(e), z, p, StrictOrder::le_respects(eq, lt, le, s, o.add(p, v), o.add(o.inv(e), p), y, o.add(z, p), s.eqv.join(o.add(p, v), o.add(v, p), o.add(o.inv(e), p), g.add.sum.comm(p, v), g.add.sum.respect(v, o.inv(e), p, p, r, s.eqv.selfRel(p))), q, h.left)), OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, g.add, z, e, p, StrictOrder::le_respects(eq, lt, le, s, y, o.add(z, p), o.add(p, e), o.add(e, p), q, g.add.sum.comm(p, e), h.right)))
 }
 
 fn taylor_polynomial<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: Nat → A → A, a: A, n: Nat, x: A) → A { taylor_poly(o, taylor_basis(o, eq, lt, le, k, a), f, a, n, x) }
@@ -233,10 +233,10 @@ theorem taylor_interval_basis<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k:
     let g = analysis_group(o, eq, lt, le, k);
     let s = k.ring.sem.sr.semiring;
     let r = Ring_sub(o, z, a);
-    let hr = LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, g, r, r, LocatedAddGroup_abs_le_self(o, eq, lt, le, g, a, z, az));
+    let hr = LocatedAddGroup::abs_le_nonneg(o, eq, lt, le, g, r, r, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, a, z, az));
     let b: BoundedOn(o, le, d, |x: A| Ring_sub(o, x, a), r) = MkAnd(hr, |x: A, dx: d(x)| {
         let t = Ring_sub(o, x, a);
-        LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, t, t, t, r, LocatedAddGroup_abs_le_self(o, eq, lt, le, g, a, x, dx.left), s.eqv.selfRel(t), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, g.group.add, x, z, o.inv(a), dx.right))
+        LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, t, t, t, r, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, a, x, dx.left), s.eqv.selfRel(t), OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, g.group.add, x, z, o.inv(a), dx.right))
     });
     MkAnd(|x: A| s.mul_one(o.one), MkAnd(taylor_basis_center(o, eq, lt, le, k, a), taylor_basis_deriv(o, eq, lt, le, k, d, a, r, b)))
 }

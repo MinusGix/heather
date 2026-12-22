@@ -27,18 +27,18 @@ theorem OrderedField::inv_mul<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort,
 
 theorem OrderedField::inv_respects<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), x, x2: A, h: Invertible(ops, lt, x), h2: Invertible(ops, lt, x2), hx: rel(x, x2)): rel(ctx.recip(x, h), ctx.recip(x2, h2)) { OrderedField::recip_respects(ops, rel, lt, le, ctx, x, x2, h, h2, hx) }
 
-theorem OrderedField::div_any_proof<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h, h2: Invertible(ops, lt, b)): rel(OrderedField::div(ops, rel, lt, le, ctx, a, b, h), OrderedField::div(ops, rel, lt, le, ctx, a, b, h2)) { OrderedSemiring_mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a, ctx.recip(b, h), ctx.recip(b, h2), ctx.ring.sem.located.add.strict.eqv.selfRel(a), OrderedField::recip_respects(ops, rel, lt, le, ctx, b, b, h, h2, ctx.ring.sem.located.add.strict.eqv.selfRel(b))) }
+theorem OrderedField::div_any_proof<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h, h2: Invertible(ops, lt, b)): rel(OrderedField::div(ops, rel, lt, le, ctx, a, b, h), OrderedField::div(ops, rel, lt, le, ctx, a, b, h2)) { OrderedSemiring::mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a, ctx.recip(b, h), ctx.recip(b, h2), ctx.ring.sem.located.add.strict.eqv.selfRel(a), OrderedField::recip_respects(ops, rel, lt, le, ctx, b, b, h, h2, ctx.ring.sem.located.add.strict.eqv.selfRel(b))) }
 
-theorem OrderedField::div_respects<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, a2, b, b2: A, h: Invertible(ops, lt, b), h2: Invertible(ops, lt, b2), ha: rel(a, a2), hb: rel(b, b2)): rel(OrderedField::div(ops, rel, lt, le, ctx, a, b, h), OrderedField::div(ops, rel, lt, le, ctx, a2, b2, h2)) { OrderedSemiring_mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a2, ctx.recip(b, h), ctx.recip(b2, h2), ha, OrderedField::recip_respects(ops, rel, lt, le, ctx, b, b2, h, h2, hb)) }
+theorem OrderedField::div_respects<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, a2, b, b2: A, h: Invertible(ops, lt, b), h2: Invertible(ops, lt, b2), ha: rel(a, a2), hb: rel(b, b2)): rel(OrderedField::div(ops, rel, lt, le, ctx, a, b, h), OrderedField::div(ops, rel, lt, le, ctx, a2, b2, h2)) { OrderedSemiring::mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a2, ctx.recip(b, h), ctx.recip(b2, h2), ha, OrderedField::recip_respects(ops, rel, lt, le, ctx, b, b2, h, h2, hb)) }
 
 theorem OrderedField::div_mul_cancel<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h: Invertible(ops, lt, b)): rel(ops.mul(OrderedField::div(ops, rel, lt, le, ctx, a, b, h), b), a) {
     let u = ctx.recip(b, h);
-    ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, u), b), ops.mul(a, ops.one), a, ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, u), b), ops.mul(a, ops.mul(u, b)), ops.mul(a, ops.one), ctx.ring.sem.sr.semiring.productAssoc(a, u, b), OrderedSemiring_mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a, ops.mul(u, b), ops.one, ctx.ring.sem.located.add.strict.eqv.selfRel(a), OrderedField::recip_mul(ops, rel, lt, le, ctx, b, h))), ctx.ring.sem.sr.semiring.mul_one(a))
+    ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, u), b), ops.mul(a, ops.one), a, ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, u), b), ops.mul(a, ops.mul(u, b)), ops.mul(a, ops.one), ctx.ring.sem.sr.semiring.productAssoc(a, u, b), OrderedSemiring::mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a, ops.mul(u, b), ops.one, ctx.ring.sem.located.add.strict.eqv.selfRel(a), OrderedField::recip_mul(ops, rel, lt, le, ctx, b, h))), ctx.ring.sem.sr.semiring.mul_one(a))
 }
 
 theorem OrderedField::mul_div_cancel<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h: Invertible(ops, lt, b)): rel(OrderedField::div(ops, rel, lt, le, ctx, ops.mul(a, b), b, h), a) {
     let u = ctx.recip(b, h);
-    ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, b), u), ops.mul(a, ops.one), a, ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, b), u), ops.mul(a, ops.mul(b, u)), ops.mul(a, ops.one), ctx.ring.sem.sr.semiring.productAssoc(a, b, u), OrderedSemiring_mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a, ops.mul(b, u), ops.one, ctx.ring.sem.located.add.strict.eqv.selfRel(a), ctx.mul_recip(b, h))), ctx.ring.sem.sr.semiring.mul_one(a))
+    ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, b), u), ops.mul(a, ops.one), a, ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, b), u), ops.mul(a, ops.mul(b, u)), ops.mul(a, ops.one), ctx.ring.sem.sr.semiring.productAssoc(a, b, u), OrderedSemiring::mul_respects(ops, rel, lt, le, ctx.ring.sem, a, a, ops.mul(b, u), ops.one, ctx.ring.sem.located.add.strict.eqv.selfRel(a), ctx.mul_recip(b, h))), ctx.ring.sem.sr.semiring.mul_one(a))
 }
 
 theorem OrderedField::div_self<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), b: A, h: Invertible(ops, lt, b)): rel(OrderedField::div(ops, rel, lt, le, ctx, b, b, h), ops.one) { ctx.mul_recip(b, h) }
@@ -55,17 +55,17 @@ theorem OrderedField::positive_inv<A>(ops: RingOps<A>, rel, lt, le: A → A → 
 
 theorem OrderedField::negative_inv<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), x: A, h: Invertible(ops, lt, x), hx: NegativeBy(lt, le, ops.zero, x)): NegativeBy(lt, le, ops.zero, OrderedField::inv(ops, rel, lt, le, ctx, x, h)) { OrderedField::recip_neg(ops, rel, lt, le, ctx, x, h, hx) }
 
-theorem OrderedField::positive_div<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h: Invertible(ops, lt, b), ha: PositiveBy(lt, le, ops.zero, a), hb: PositiveBy(lt, le, ops.zero, b)): PositiveBy(lt, le, ops.zero, OrderedField::div(ops, rel, lt, le, ctx, a, b, h)) { OrderedSemiring_mul_pos(ops, rel, lt, le, ctx.ring.sem, a, ctx.recip(b, h), ha, OrderedField::recip_pos(ops, rel, lt, le, ctx, b, h, hb)) }
+theorem OrderedField::positive_div<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h: Invertible(ops, lt, b), ha: PositiveBy(lt, le, ops.zero, a), hb: PositiveBy(lt, le, ops.zero, b)): PositiveBy(lt, le, ops.zero, OrderedField::div(ops, rel, lt, le, ctx, a, b, h)) { OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.ring.sem, a, ctx.recip(b, h), ha, OrderedField::recip_pos(ops, rel, lt, le, ctx, b, h, hb)) }
 
 theorem OrderedField::invertible_mul<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), x, y: A, hx: Invertible(ops, lt, x), hy: Invertible(ops, lt, y)): Invertible(ops, lt, ops.mul(x, y)) {
     match hx {
         Inl(nx) => match hy {
-            Inl(ny) => Inr(OrderedRing_positive_mul_neg(ops, rel, lt, le, ctx.ring, x, y, nx, ny)),
-            Inr(py) => Inl(OrderedRing_negative_mul_l(ops, rel, lt, le, ctx.ring, x, y, nx, py)),
+            Inl(ny) => Inr(OrderedRing::positive_mul_neg(ops, rel, lt, le, ctx.ring, x, y, nx, ny)),
+            Inr(py) => Inl(OrderedRing::negative_mul_l(ops, rel, lt, le, ctx.ring, x, y, nx, py)),
         },
         Inr(px) => match hy {
-            Inl(ny) => Inl(OrderedRing_negative_mul_r(ops, rel, lt, le, ctx.ring, x, y, px, ny)),
-            Inr(py) => Inr(OrderedSemiring_mul_pos(ops, rel, lt, le, ctx.ring.sem, x, y, px, py)),
+            Inl(ny) => Inl(OrderedRing::negative_mul_r(ops, rel, lt, le, ctx.ring, x, y, px, ny)),
+            Inr(py) => Inr(OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.ring.sem, x, y, px, py)),
         },
     }
 }
@@ -101,7 +101,7 @@ theorem OrderedField::inv_mul_distrib<A>(ops: RingOps<A>, rel, lt, le: A → A �
     let hu: (rel(ops.mul(x, u), ops.one)) = ctx.mul_recip(x, hx);
     let hv: (rel(ops.mul(y, v), ops.one)) = ctx.mul_recip(y, hy);
     let prod: (rel(ops.mul(ops.mul(x, y), ops.mul(u, v)), ops.mul(ops.mul(x, u), ops.mul(y, v)))) = fieldInterchange(ops, rel, lt, le, ctx, x, y, u, v);
-    let one: (rel(ops.mul(ops.mul(x, u), ops.mul(y, v)), ops.one)) = ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(x, u), ops.mul(y, v)), ops.mul(ops.one, ops.one), ops.one, OrderedSemiring_mul_respects(ops, rel, lt, le, ctx.ring.sem, ops.mul(x, u), ops.one, ops.mul(y, v), ops.one, hu, hv), ctx.ring.sem.sr.semiring.one_mul(ops.one));
+    let one: (rel(ops.mul(ops.mul(x, u), ops.mul(y, v)), ops.one)) = ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(x, u), ops.mul(y, v)), ops.mul(ops.one, ops.one), ops.one, OrderedSemiring::mul_respects(ops, rel, lt, le, ctx.ring.sem, ops.mul(x, u), ops.one, ops.mul(y, v), ops.one, hu, hv), ctx.ring.sem.sr.semiring.one_mul(ops.one));
     ctx.ring.sem.located.add.strict.eqv.swap(ops.mul(u, v), ctx.recip(ops.mul(x, y), OrderedField::invertible_mul(ops, rel, lt, le, ctx, x, y, hx, hy)), OrderedField::recip_unique(ops, rel, lt, le, ctx, ops.mul(x, y), OrderedField::invertible_mul(ops, rel, lt, le, ctx, x, y, hx, hy), ops.mul(u, v), ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(x, y), ops.mul(u, v)), ops.mul(ops.mul(x, u), ops.mul(y, v)), ops.one, prod, one)))
 }
 
@@ -111,12 +111,12 @@ theorem OrderedField::div_mul_div<A>(ops: RingOps<A>, rel, lt, le: A → A → S
     let w = OrderedField::inv(ops, rel, lt, le, ctx, ops.mul(b, d), OrderedField::invertible_mul(ops, rel, lt, le, ctx, b, d, hb, hd));
     let parts: (rel(w, ops.mul(u, v))) = OrderedField::inv_mul_distrib(ops, rel, lt, le, ctx, b, d, hb, hd);
     let re: (rel(ops.mul(ops.mul(a, u), ops.mul(c, v)), ops.mul(ops.mul(a, c), ops.mul(u, v)))) = fieldInterchange(ops, rel, lt, le, ctx, a, u, c, v);
-    ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, u), ops.mul(c, v)), ops.mul(ops.mul(a, c), ops.mul(u, v)), ops.mul(ops.mul(a, c), w), re, OrderedSemiring_mul_respects(ops, rel, lt, le, ctx.ring.sem, ops.mul(a, c), ops.mul(a, c), ops.mul(u, v), w, ctx.ring.sem.located.add.strict.eqv.selfRel(ops.mul(a, c)), ctx.ring.sem.located.add.strict.eqv.swap(w, ops.mul(u, v), parts)))
+    ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.mul(a, u), ops.mul(c, v)), ops.mul(ops.mul(a, c), ops.mul(u, v)), ops.mul(ops.mul(a, c), w), re, OrderedSemiring::mul_respects(ops, rel, lt, le, ctx.ring.sem, ops.mul(a, c), ops.mul(a, c), ops.mul(u, v), w, ctx.ring.sem.located.add.strict.eqv.selfRel(ops.mul(a, c)), ctx.ring.sem.located.add.strict.eqv.swap(w, ops.mul(u, v), parts)))
 }
 
 theorem OrderedField::neg_div<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b: A, h: Invertible(ops, lt, b)): rel(OrderedField::div(ops, rel, lt, le, ctx, ops.inv(a), b, h), ops.inv(OrderedField::div(ops, rel, lt, le, ctx, a, b, h))) { Ring_neg_mul(ops, rel, MkRing(ctx.ring.sem.sr.semiring, ctx.ring.inv_r), a, ctx.recip(b, h)) }
 
-theorem OrderedField::sub_div<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b, c: A, h: Invertible(ops, lt, c)): rel(OrderedField::div(ops, rel, lt, le, ctx, ops.add(a, ops.inv(b)), c, h), ops.add(OrderedField::div(ops, rel, lt, le, ctx, a, c, h), ops.inv(OrderedField::div(ops, rel, lt, le, ctx, b, c, h)))) { ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.add(a, ops.inv(b)), ctx.recip(c, h)), ops.add(ops.mul(a, ctx.recip(c, h)), ops.mul(ops.inv(b), ctx.recip(c, h))), ops.add(ops.mul(a, ctx.recip(c, h)), ops.inv(ops.mul(b, ctx.recip(c, h)))), ctx.ring.sem.sr.semiring.dist.distrib_r(a, ops.inv(b), ctx.recip(c, h)), OrderedAddMonoid_add_respects(ops, rel, lt, le, ctx.ring.sem.located.add, ops.mul(a, ctx.recip(c, h)), ops.mul(a, ctx.recip(c, h)), ops.mul(ops.inv(b), ctx.recip(c, h)), ops.inv(ops.mul(b, ctx.recip(c, h))), ctx.ring.sem.located.add.strict.eqv.selfRel(ops.mul(a, ctx.recip(c, h))), Ring_neg_mul(ops, rel, MkRing(ctx.ring.sem.sr.semiring, ctx.ring.inv_r), b, ctx.recip(c, h)))) }
+theorem OrderedField::sub_div<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), a, b, c: A, h: Invertible(ops, lt, c)): rel(OrderedField::div(ops, rel, lt, le, ctx, ops.add(a, ops.inv(b)), c, h), ops.add(OrderedField::div(ops, rel, lt, le, ctx, a, c, h), ops.inv(OrderedField::div(ops, rel, lt, le, ctx, b, c, h)))) { ctx.ring.sem.located.add.strict.eqv.join(ops.mul(ops.add(a, ops.inv(b)), ctx.recip(c, h)), ops.add(ops.mul(a, ctx.recip(c, h)), ops.mul(ops.inv(b), ctx.recip(c, h))), ops.add(ops.mul(a, ctx.recip(c, h)), ops.inv(ops.mul(b, ctx.recip(c, h)))), ctx.ring.sem.sr.semiring.dist.distrib_r(a, ops.inv(b), ctx.recip(c, h)), OrderedAddMonoid::add_respects(ops, rel, lt, le, ctx.ring.sem.located.add, ops.mul(a, ctx.recip(c, h)), ops.mul(a, ctx.recip(c, h)), ops.mul(ops.inv(b), ctx.recip(c, h)), ops.inv(ops.mul(b, ctx.recip(c, h))), ctx.ring.sem.located.add.strict.eqv.selfRel(ops.mul(a, ctx.recip(c, h))), Ring_neg_mul(ops, rel, MkRing(ctx.ring.sem.sr.semiring, ctx.ring.inv_r), b, ctx.recip(c, h)))) }
 
 fn fieldHalf<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), e: A) → A { OrderedField::div(ops, rel, lt, le, ctx, e, ops.add(ops.one, ops.one), Inr(OrderedField::two_pos(ops, rel, lt, le, ctx))) }
 
@@ -125,7 +125,7 @@ theorem OrderedField::half_add<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort
 theorem OrderedField::half_pos<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), e: A, he: lt(ops.zero, e)): lt(ops.zero, fieldHalf(ops, rel, lt, le, ctx, e)) {
     let t = ops.add(ops.one, ops.one);
     let p = OrderedField::two_pos(ops, rel, lt, le, ctx);
-    OrderedSemiring_mul_pos(ops, rel, lt, le, ctx.ring.sem, e, ctx.recip(t, Inr(p)), he, OrderedField::recip_pos(ops, rel, lt, le, ctx, t, Inr(p), p))
+    OrderedSemiring::mul_pos(ops, rel, lt, le, ctx.ring.sem, e, ctx.recip(t, Inr(p)), he, OrderedField::recip_pos(ops, rel, lt, le, ctx, t, Inr(p), p))
 }
 
 theorem OrderedField::half_lt<A>(ops: RingOps<A>, rel, lt, le: A → A → Sort, ctx: OrderedField<A>(ops, rel, lt, le), e: A, he: lt(ops.zero, e)): lt(fieldHalf(ops, rel, lt, le, ctx, e), e) {

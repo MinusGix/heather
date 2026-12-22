@@ -22,7 +22,7 @@ theorem OrderedField::npow_respects<A>(o: RingOps<A>, eq, lt, le: A → A → So
 theorem OrderedField::npow_nonneg<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), r: A, p: le(o.zero, r), n: Nat): le(o.zero, OrderedField::npow(o, r, n)) {
     match n {
         Zero => StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, o.one, k.ring.sem.zero_lt_one),
-        Succ(m) with (ih) => OrderedSemiring_mul_nonneg(o, eq, lt, le, k.ring.sem, OrderedField::npow(o, r, m), r, ih, p),
+        Succ(m) with (ih) => OrderedSemiring::mul_nonneg(o, eq, lt, le, k.ring.sem, OrderedField::npow(o, r, m), r, ih, p),
     }
 }
 
@@ -32,7 +32,7 @@ theorem OrderedField::npow_index_le<A>(o: RingOps<A>, eq, lt, le: A → A → So
         Succ(m) with (ih) => {
             let v = OrderedField::npow(o, r, a + m);
             let w = OrderedField::npow(o, r, a);
-            J(λ j _ => le(OrderedField::npow(o, r, j), w), StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, o.mul(v, r), o.mul(v, r), o.mul(w, o.one), w, k.ring.sem.located.add.strict.eqv.selfRel(o.mul(v, r)), k.ring.sem.sr.semiring.mul_one(w), OrderedSemiring_mul_le_mul(o, eq, lt, le, k.ring.sem, v, w, r, o.one, ih, q, OrderedField::npow_nonneg(o, eq, lt, le, k, r, p, a + m), p)), sym(a + Succ(m), Succ(a + m), range_succ_index(a, m)))
+            J(λ j _ => le(OrderedField::npow(o, r, j), w), StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, o.mul(v, r), o.mul(v, r), o.mul(w, o.one), w, k.ring.sem.located.add.strict.eqv.selfRel(o.mul(v, r)), k.ring.sem.sr.semiring.mul_one(w), OrderedSemiring::mul_le_mul(o, eq, lt, le, k.ring.sem, v, w, r, o.one, ih, q, OrderedField::npow_nonneg(o, eq, lt, le, k, r, p, a + m), p)), sym(a + Succ(m), Succ(a + m), range_succ_index(a, m)))
         }
     }
 }
@@ -61,7 +61,7 @@ theorem OrderedField::geom_sq_mul<A>(o: RingOps<A>, eq, lt, le: A → A → Sort
     let b = Ring_sub(o, o.one, v);
     let x = rangePower(o, v, n);
     let y = OrderedField::npow(o, t, n + n);
-    q.join(o.mul(a, b), o.mul(b, a), Ring_sub(o, o.one, y), s.comm(a, b), q.join(o.mul(b, a), Ring_sub(o, o.one, x), Ring_sub(o, o.one, y), geometric(o, eq, MkCommRing(MkRing(s.semiring, k.ring.inv_r), s.comm), v, n), s.semiring.sum.respect(o.one, o.one, o.inv(x), o.inv(y), q.selfRel(o.one), OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, x, y, OrderedField::npow_square(o, eq, lt, le, k, t, n)))))
+    q.join(o.mul(a, b), o.mul(b, a), Ring_sub(o, o.one, y), s.comm(a, b), q.join(o.mul(b, a), Ring_sub(o, o.one, x), Ring_sub(o, o.one, y), geometric(o, eq, MkCommRing(MkRing(s.semiring, k.ring.inv_r), s.comm), v, n), s.semiring.sum.respect(o.one, o.one, o.inv(x), o.inv(y), q.selfRel(o.one), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, x, y, OrderedField::npow_square(o, eq, lt, le, k, t, n)))))
 }
 
 theorem OrderedField::atanh_poly_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), c: Nat → A, x, y: A, h: eq(x, y), n: Nat): eq(OrderedField::atanh_poly(o, c, n, x), OrderedField::atanh_poly(o, c, n, y)) {
@@ -82,8 +82,8 @@ theorem OrderedField::npow_abs_le<A>(o: RingOps<A>, eq, lt, le: A → A → Sort
         Zero => {
             let g = analysis_group(o, eq, lt, le, k);
             let u = StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, o.one, k.ring.sem.zero_lt_one);
-            let h = LocatedAddGroup_neg_le(o, eq, lt, le, g, o.zero, o.one, u);
-            let lo = StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, o.inv(o.one), o.inv(o.one), o.inv(o.zero), o.zero, g.group.add.strict.eqv.selfRel(o.inv(o.one)), OrderedAddGroup_neg_zero(o, eq, lt, le, g.group), h);
+            let h = LocatedAddGroup::neg_le(o, eq, lt, le, g, o.zero, o.one, u);
+            let lo = StrictOrder::le_respects(eq, lt, le, k.ring.sem.located.add.strict, o.inv(o.one), o.inv(o.one), o.inv(o.zero), o.zero, g.group.add.strict.eqv.selfRel(o.inv(o.one)), OrderedAddGroup::neg_zero(o, eq, lt, le, g.group), h);
             MkAnd(PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), o.inv(o.one), o.zero, o.one, lo, u), StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, o.one))
         },
         Succ(i) with (ih) => OrderedField::abs_le_mul(o, eq, lt, le, k, OrderedField::npow(o, t, i), t, OrderedField::npow(o, r, i), r, ih, ht),
@@ -102,7 +102,7 @@ fn OrderedField::npow_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: O
 theorem OrderedField::npow_mono<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y: A, hx: le(o.zero, x), h: le(x, y), n: Nat): le(OrderedField::npow(o, x, n), OrderedField::npow(o, y, n)) {
     match n {
         Zero => StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, o.one),
-        Succ(m) with (ih) => OrderedSemiring_mul_le_mul(o, eq, lt, le, k.ring.sem, OrderedField::npow(o, x, m), OrderedField::npow(o, y, m), x, y, ih, h, OrderedField::npow_nonneg(o, eq, lt, le, k, x, hx, m), hx),
+        Succ(m) with (ih) => OrderedSemiring::mul_le_mul(o, eq, lt, le, k.ring.sem, OrderedField::npow(o, x, m), OrderedField::npow(o, y, m), x, y, ih, h, OrderedField::npow_nonneg(o, eq, lt, le, k, x, hx, m), hx),
     }
 }
 
@@ -116,8 +116,8 @@ theorem OrderedField::atanh_poly_mono<A>(o: RingOps<A>, eq, lt, le: A → A → 
             let b = OrderedField::npow(o, y, i);
             let u = OrderedField::atanh_poly(o, c, m, x);
             let v = OrderedField::atanh_poly(o, c, m, y);
-            let g = OrderedSemiring_mul_le_mono_l(o, eq, lt, le, k.ring.sem, a, b, c(m), OrderedField::npow_mono(o, eq, lt, le, k, x, y, hx, h, i), hc(m));
-            PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(l.add.strict, l.cotrans), o.add(u, o.mul(c(m), a)), o.add(v, o.mul(c(m), a)), o.add(v, o.mul(c(m), b)), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, l.add, u, v, o.mul(c(m), a), ih), OrderedAddMonoid_add_le_mono_l(o, eq, lt, le, l.add, o.mul(c(m), a), o.mul(c(m), b), v, g))
+            let g = OrderedSemiring::mul_le_mono_l(o, eq, lt, le, k.ring.sem, a, b, c(m), OrderedField::npow_mono(o, eq, lt, le, k, x, y, hx, h, i), hc(m));
+            PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(l.add.strict, l.cotrans), o.add(u, o.mul(c(m), a)), o.add(v, o.mul(c(m), a)), o.add(v, o.mul(c(m), b)), OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, l.add, u, v, o.mul(c(m), a), ih), OrderedAddMonoid::add_le_mono_l(o, eq, lt, le, l.add, o.mul(c(m), a), o.mul(c(m), b), v, g))
         },
     }
 }

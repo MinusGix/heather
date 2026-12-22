@@ -19,7 +19,7 @@ theorem integral_split_delta<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let s = k.ring.sem.sr.semiring;
     let l = Ring_sub(o, z, x);
     let r = Ring_sub(o, y, z);
-    s.eqv.join(o.add(l, r), o.add(r, l), Ring_sub(o, y, x), s.sum.comm(l, r), OrderedAddGroup_sub_add_sub(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, y, z, x))
+    s.eqv.join(o.add(l, r), o.add(r, l), Ring_sub(o, y, x), s.sum.comm(l, r), OrderedAddGroup::sub_add_sub(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, y, z, x))
 }
 
 theorem integral_split_width<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), e, x, z, y: A): eq(o.add(o.mul(e, Ring_sub(o, z, x)), o.mul(e, Ring_sub(o, y, z))), o.mul(e, Ring_sub(o, y, x))) {
@@ -35,7 +35,7 @@ theorem integral_merge_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let l = o.mul(e, Ring_sub(o, z, x));
     let r = o.mul(e, Ring_sub(o, y, z));
     let t = o.add(a, b);
-    LocatedAddGroup_abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, a, u), Ring_sub(o, b, v), Ring_sub(o, t, w), l, r, o.mul(e, Ring_sub(o, y, x)), ha, hb, s.eqv.join(Ring_sub(o, t, w), Ring_sub(o, t, o.add(u, v)), o.add(Ring_sub(o, a, u), Ring_sub(o, b, v)), s.sum.respect(t, t, o.inv(w), o.inv(o.add(u, v)), s.eqv.selfRel(t), OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, w, o.add(u, v), s.eqv.swap(o.add(u, v), w, split))), analysis_sub_add(o, eq, lt, le, k, a, b, u, v)), StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(l, r), o.mul(e, Ring_sub(o, y, x)), integral_split_width(o, eq, lt, le, k, e, x, z, y)))
+    LocatedAddGroup::abs_le_sum2(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, a, u), Ring_sub(o, b, v), Ring_sub(o, t, w), l, r, o.mul(e, Ring_sub(o, y, x)), ha, hb, s.eqv.join(Ring_sub(o, t, w), Ring_sub(o, t, o.add(u, v)), o.add(Ring_sub(o, a, u), Ring_sub(o, b, v)), s.sum.respect(t, t, o.inv(w), o.inv(o.add(u, v)), s.eqv.selfRel(t), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, w, o.add(u, v), s.eqv.swap(o.add(u, v), w, split))), analysis_sub_add(o, eq, lt, le, k, a, b, u, v)), StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.add(l, r), o.mul(e, Ring_sub(o, y, x)), integral_split_width(o, eq, lt, le, k, e, x, z, y)))
 }
 
 theorem riemann_induction<A>(o: RingOps<A>, le: A → A → Sort, m: A → A → A, inside: Pi(|x, y: A| le(x, y) → And::<le(x, m(x, y)), le(m(x, y), y)>), f: A → A, p: A → A → A → Sort, base: Pi(|x, y: A| le(x, y) → p(x, y, o.mul(f(x), Ring_sub(o, y, x)))), merge_counts: Pi(|x, z, y, a, b: A| le(x, z) → le(z, y) → p(x, z, a) → p(z, y, b) → p(x, y, o.add(a, b))), n: Nat): Pi(|x, y: A| le(x, y) → p(x, y, riemann_sum(o, m, f, n, x, y))) {
@@ -62,10 +62,10 @@ theorem riemann_rectangle_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, 
     let u = Ring_sub(o, o.mul(h, a), o.mul(h, b));
     let v = o.mul(Ring_sub(o, a, b), h);
     let w = o.mul(h, Ring_sub(o, a, b));
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), v, t, o.mul(e, h), o.mul(e, h), OrderedField::abs_le_mul(o, eq, lt, le, k, Ring_sub(o, a, b), h, e, h, ab, hh), s.eqv.join(v, w, t, k.ring.sem.sr.comm(Ring_sub(o, a, b), h), s.eqv.join(w, u, t, analysis_mul_sub(o, eq, lt, le, k, h, a, b), s.sum.respect(o.mul(h, a), o.mul(a, h), o.inv(o.mul(h, b)), o.inv(o.mul(b, h)), k.ring.sem.sr.comm(h, a), OrderedAddGroup_inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.mul(h, b), o.mul(b, h), k.ring.sem.sr.comm(h, b))))), StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, o.mul(e, h)))
+    LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), v, t, o.mul(e, h), o.mul(e, h), OrderedField::abs_le_mul(o, eq, lt, le, k, Ring_sub(o, a, b), h, e, h, ab, hh), s.eqv.join(v, w, t, k.ring.sem.sr.comm(Ring_sub(o, a, b), h), s.eqv.join(w, u, t, analysis_mul_sub(o, eq, lt, le, k, h, a, b), s.sum.respect(o.mul(h, a), o.mul(a, h), o.inv(o.mul(h, b)), o.inv(o.mul(b, h)), k.ring.sem.sr.comm(h, a), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.mul(h, b), o.mul(b, h), k.ring.sem.sr.comm(h, b))))), StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, o.mul(e, h)))
 }
 
-theorem riemann_constant_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), m: A → A → A, inside: Pi(|u, v: A| le(u, v) → And::<le(u, m(u, v)), le(m(u, v), v)>), f: A → A, x, y, e, c: A, xy: le(x, y), h: Pi(|u: A| le(x, u) → le(u, y) → AbsLe(o, le, Ring_sub(o, f(u), c), e)), n: Nat): AbsLe(o, le, Ring_sub(o, riemann_sum(o, m, f, n, x, y), o.mul(c, Ring_sub(o, y, x))), o.mul(e, Ring_sub(o, y, x))) { riemann_local_error(o, eq, lt, le, k, m, inside, f, x, y, e, xy, |u, v: A| o.mul(c, Ring_sub(o, v, u)), integral_split_width(o, eq, lt, le, k, c), |u, v: A, xu: le(x, u), uv: le(u, v), vy: le(v, y)| riemann_rectangle_error(o, eq, lt, le, k, f(u), c, Ring_sub(o, v, u), e, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, v, uv), h(u, xu, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), u, v, y, uv, vy))), n) }
+theorem riemann_constant_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), m: A → A → A, inside: Pi(|u, v: A| le(u, v) → And::<le(u, m(u, v)), le(m(u, v), v)>), f: A → A, x, y, e, c: A, xy: le(x, y), h: Pi(|u: A| le(x, u) → le(u, y) → AbsLe(o, le, Ring_sub(o, f(u), c), e)), n: Nat): AbsLe(o, le, Ring_sub(o, riemann_sum(o, m, f, n, x, y), o.mul(c, Ring_sub(o, y, x))), o.mul(e, Ring_sub(o, y, x))) { riemann_local_error(o, eq, lt, le, k, m, inside, f, x, y, e, xy, |u, v: A| o.mul(c, Ring_sub(o, v, u)), integral_split_width(o, eq, lt, le, k, c), |u, v: A, xu: le(x, u), uv: le(u, v), vy: le(v, y)| riemann_rectangle_error(o, eq, lt, le, k, f(u), c, Ring_sub(o, v, u), e, LocatedAddGroup::abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, v, uv), h(u, xu, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), u, v, y, uv, vy))), n) }
 
 fn RiemannTail<A>(o: RingOps<A>, le: A → A → Sort, m: A → A → A, f: A → A, e, x, y, c: A) → Sort { ∃ j: Nat, Pi(|n: Nat| j <= n → AbsLe(o, le, Ring_sub(o, riemann_sum(o, m, f, n, x, y), c), o.mul(e, Ring_sub(o, y, x)))) }
 
@@ -94,8 +94,8 @@ theorem dyadic_center<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
         let c = o.mul(f(x), Ring_sub(o, y, x));
         MkExists(c, MkExists(0, |n: Nat, hn: 0 <= n| riemann_constant_error(o, eq, lt, le, k, m, calculus_mid_within(o, eq, lt, le, k), f, x, y, e, f(x), xy, |u: A, xu: le(x, u), uy: le(u, y)| {
             let w = Ring_sub(o, u, x);
-            let hw = OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, k.ring.sem.located.add, u, y, o.inv(x), uy);
-            h.proof.right(x, u, dx, cv(x, y, u, dx, dy, xu, uy), LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), w, w, w, t, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu), k.ring.sem.sr.semiring.eqv.selfRel(w), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, y, x), t, hw, ht)))
+            let hw = OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, k.ring.sem.located.add, u, y, o.inv(x), uy);
+            h.proof.right(x, u, dx, cv(x, y, u, dx, dy, xu, uy), LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), w, w, w, t, LocatedAddGroup::abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu), k.ring.sem.sr.semiring.eqv.selfRel(w), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), w, Ring_sub(o, y, x), t, hw, ht)))
         }, n)))
     }, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), l: r(x, m(x, y)), j: r(m(x, y), y)| {
         let w = o.add(l.witness, j.witness);
@@ -112,7 +112,7 @@ theorem integral_budget<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Order
 theorem integral_tail_triangle<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), xs: Nat → A, e, b, c: A, j: Nat, h: Pi(|n: Nat| j <= n → AbsLe(o, le, Ring_sub(o, xs(n), c), b)), hb: le(b, fieldHalf(o, eq, lt, le, k, e))): ∃ i: Nat, Pi(|m, n: Nat| i <= m → i <= n → AbsLe(o, le, Ring_sub(o, xs(m), xs(n)), e)) {
     let q = |n: Nat, hn: j <= n| {
         let z = Ring_sub(o, xs(n), c);
-        LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, b, fieldHalf(o, eq, lt, le, k, e), h(n, hn), k.ring.sem.sr.semiring.eqv.selfRel(z), hb)
+        LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, b, fieldHalf(o, eq, lt, le, k, e), h(n, hn), k.ring.sem.sr.semiring.eqv.selfRel(z), hb)
     };
     MkExists(j, |m, n: Nat, hm: j <= m, hn: j <= n| analysis_triangle(o, eq, lt, le, k, xs(m), xs(n), c, e, q(m, hm), q(n, hn)))
 }
@@ -135,13 +135,13 @@ theorem riemann_sum_mono<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Orde
     let r = k.ring.sem.located;
     let p: PseudoOrder<A>(eq, lt, le) = MkPseudoOrder(r.add.strict, r.cotrans);
     match n {
-        Zero => |x, y: A, ax: le(a, x), xy: le(x, y), yb: le(y, b)| OrderedSemiring_mul_le_mono_r(o, eq, lt, le, k.ring.sem, f(x), g(x), Ring_sub(o, y, x), h(x, MkAnd(ax, PseudoOrder::le_trans(eq, lt, le, p, x, y, b, xy, yb))), calculus_width_nonneg(o, eq, lt, le, k, x, y, xy)),
+        Zero => |x, y: A, ax: le(a, x), xy: le(x, y), yb: le(y, b)| OrderedSemiring::mul_le_mono_r(o, eq, lt, le, k.ring.sem, f(x), g(x), Ring_sub(o, y, x), h(x, MkAnd(ax, PseudoOrder::le_trans(eq, lt, le, p, x, y, b, xy, yb))), calculus_width_nonneg(o, eq, lt, le, k, x, y, xy)),
         Succ(i) with (ih) => |x, y: A, ax: le(a, x), xy: le(x, y), yb: le(y, b)| {
             let z = m(x, y);
             let l = inside(x, y, xy);
             let u = riemann_sum(o, m, f, i);
             let v = riemann_sum(o, m, g, i);
-            LocatedAddMonoid_add_le_mono(o, eq, lt, le, r, u(x, z), v(x, z), u(z, y), v(z, y), ih(x, z, ax, l.left, PseudoOrder::le_trans(eq, lt, le, p, z, y, b, l.right, yb)), ih(z, y, PseudoOrder::le_trans(eq, lt, le, p, a, x, z, ax, l.left), l.right, yb))
+            LocatedAddMonoid::add_le_mono(o, eq, lt, le, r, u(x, z), v(x, z), u(z, y), v(z, y), ih(x, z, ax, l.left, PseudoOrder::le_trans(eq, lt, le, p, z, y, b, l.right, yb)), ih(z, y, PseudoOrder::le_trans(eq, lt, le, p, a, x, z, ax, l.left), l.right, yb))
         },
     }
 }
@@ -156,7 +156,7 @@ theorem integral_seq_congr<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let s = g.group.add.strict;
     |e: A, pe: lt(o.zero, e)| {
         let t = hx(e, pe);
-        MkExists(t.witness, |n: Nat, hn: t.witness <= n| LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, Ring_sub(o, xs(n), v), Ring_sub(o, ys(n), v), e, e, t.proof(n, hn), g.group.add.sum.respect(xs(n), ys(n), o.inv(v), o.inv(v), h(n), s.eqv.selfRel(o.inv(v))), StrictOrder::le_refl(eq, lt, le, s, e)))
+        MkExists(t.witness, |n: Nat, hn: t.witness <= n| LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, Ring_sub(o, xs(n), v), Ring_sub(o, ys(n), v), e, e, t.proof(n, hn), g.group.add.sum.respect(xs(n), ys(n), o.inv(v), o.inv(v), h(n), s.eqv.selfRel(o.inv(v))), StrictOrder::le_refl(eq, lt, le, s, e)))
     }
 }
 
@@ -277,8 +277,8 @@ theorem clip_bounded<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedF
     let r = o.add(o.mul(w, w), o.one);
     let v = o.add(r, z);
     let h = OrderedField::abs_le_sq_succ(o, eq, lt, le, k, w);
-    let p = LocatedAddGroup_abs_le_nonneg(o, eq, lt, le, g, w, r, h);
-    MkExists(v, clip_upper(o, eq, lt, le, k, x, z, v, analysis_sub_le(o, eq, lt, le, k, x, r, z, h.right), StrictOrder::le_respects(eq, lt, le, a.strict, o.add(o.zero, z), z, v, v, a.sum.leftUnit(z), a.strict.eqv.selfRel(v), OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, a, o.zero, r, z, p))))
+    let p = LocatedAddGroup::abs_le_nonneg(o, eq, lt, le, g, w, r, h);
+    MkExists(v, clip_upper(o, eq, lt, le, k, x, z, v, analysis_sub_le(o, eq, lt, le, k, x, r, z, h.right), StrictOrder::le_respects(eq, lt, le, a.strict, o.add(o.zero, z), z, v, v, a.sum.leftUnit(z), a.strict.eqv.selfRel(v), OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, a, o.zero, r, z, p))))
 }
 
 theorem clip_located<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, z: A): UpperLocated(lt, le, |y: A| Pi(|t: A| le(x, t) → le(z, t) → le(y, t))) {
@@ -323,14 +323,14 @@ theorem clip_max_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: Ord
 
 theorem clip_neg<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y: A, h: eq(x, o.inv(y))): eq(o.inv(x), y) {
     let g = analysis_group(o, eq, lt, le, k).group;
-    g.add.strict.eqv.join(o.inv(x), o.inv(o.inv(y)), y, OrderedAddGroup_inv_respects(o, eq, lt, le, g, x, o.inv(y), h), OrderedAddGroup_inv_inv(o, eq, lt, le, g, y))
+    g.add.strict.eqv.join(o.inv(x), o.inv(o.inv(y)), y, OrderedAddGroup::inv_respects(o, eq, lt, le, g, x, o.inv(y), h), OrderedAddGroup::inv_inv(o, eq, lt, le, g, y))
 }
 
 theorem interval_clips<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le)): IntervalClips<A>(eq, le) {
     let g = analysis_group(o, eq, lt, le, c.field);
     let hi = |x, z: A| clip_max(o, eq, lt, le, c, x, z).witness;
     let lo = |x, z: A| o.inv(hi(o.inv(x), o.inv(z)));
-    MkIntervalClips::<A, eq, le>(lo, hi, |x, z: A, xz: le(x, z)| MkAnd(clip_neg(o, eq, lt, le, c.field, hi(o.inv(x), o.inv(z)), x, clip_max_left(o, eq, lt, le, c, o.inv(x), o.inv(z), LocatedAddGroup_neg_le(o, eq, lt, le, g, x, z, xz))), clip_max_right(o, eq, lt, le, c, x, z, xz)), |x, z: A, zx: le(z, x)| MkAnd(clip_neg(o, eq, lt, le, c.field, hi(o.inv(x), o.inv(z)), z, clip_max_right(o, eq, lt, le, c, o.inv(x), o.inv(z), LocatedAddGroup_neg_le(o, eq, lt, le, g, z, x, zx))), clip_max_left(o, eq, lt, le, c, x, z, zx)), |x, y, z: A, xy: eq(x, y)| MkAnd(OrderedAddGroup_inv_respects(o, eq, lt, le, g.group, hi(o.inv(x), o.inv(z)), hi(o.inv(y), o.inv(z)), clip_max_respects(o, eq, lt, le, c, o.inv(x), o.inv(y), o.inv(z), OrderedAddGroup_inv_respects(o, eq, lt, le, g.group, x, y, xy))), clip_max_respects(o, eq, lt, le, c, x, y, z, xy)))
+    MkIntervalClips::<A, eq, le>(lo, hi, |x, z: A, xz: le(x, z)| MkAnd(clip_neg(o, eq, lt, le, c.field, hi(o.inv(x), o.inv(z)), x, clip_max_left(o, eq, lt, le, c, o.inv(x), o.inv(z), LocatedAddGroup::neg_le(o, eq, lt, le, g, x, z, xz))), clip_max_right(o, eq, lt, le, c, x, z, xz)), |x, z: A, zx: le(z, x)| MkAnd(clip_neg(o, eq, lt, le, c.field, hi(o.inv(x), o.inv(z)), z, clip_max_right(o, eq, lt, le, c, o.inv(x), o.inv(z), LocatedAddGroup::neg_le(o, eq, lt, le, g, z, x, zx))), clip_max_left(o, eq, lt, le, c, x, z, zx)), |x, y, z: A, xy: eq(x, y)| MkAnd(OrderedAddGroup::inv_respects(o, eq, lt, le, g.group, hi(o.inv(x), o.inv(z)), hi(o.inv(y), o.inv(z)), clip_max_respects(o, eq, lt, le, c, o.inv(x), o.inv(y), o.inv(z), OrderedAddGroup::inv_respects(o, eq, lt, le, g.group, x, y, xy))), clip_max_respects(o, eq, lt, le, c, x, y, z, xy)))
 }
 
 // A patch estimates increments against every constant that approximates
@@ -344,8 +344,8 @@ theorem patch_rectangle<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Order
     pg(u, v, f(u), au, uv, vb, |w: A, uw: le(u, w), wv: le(w, v)| {
         let z = Ring_sub(o, w, u);
         let wy = PseudoOrder::le_trans(eq, lt, le, r, w, v, y, wv, vy);
-        let h = LocatedAddMonoid_add_le_mono(o, eq, lt, le, k.ring.sem.located, w, y, o.inv(u), o.inv(x), wy, LocatedAddGroup_neg_le(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu));
-        near(u, w, MkAnd(au, PseudoOrder::le_trans(eq, lt, le, r, u, v, b, uv, vb)), MkAnd(PseudoOrder::le_trans(eq, lt, le, r, a, u, w, au, uw), PseudoOrder::le_trans(eq, lt, le, r, w, v, b, wv, vb)), LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, z, t, LocatedAddGroup_abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, w, uw), r.strict.eqv.selfRel(z), PseudoOrder::le_trans(eq, lt, le, r, z, Ring_sub(o, y, x), t, h, ht)))
+        let h = LocatedAddMonoid::add_le_mono(o, eq, lt, le, k.ring.sem.located, w, y, o.inv(u), o.inv(x), wy, LocatedAddGroup::neg_le(o, eq, lt, le, analysis_group(o, eq, lt, le, k), x, u, xu));
+        near(u, w, MkAnd(au, PseudoOrder::le_trans(eq, lt, le, r, u, v, b, uv, vb)), MkAnd(PseudoOrder::le_trans(eq, lt, le, r, a, u, w, au, uw), PseudoOrder::le_trans(eq, lt, le, r, w, v, b, wv, vb)), LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, z, t, LocatedAddGroup::abs_le_self(o, eq, lt, le, analysis_group(o, eq, lt, le, k), u, w, uw), r.strict.eqv.selfRel(z), PseudoOrder::le_trans(eq, lt, le, r, z, Ring_sub(o, y, x), t, h, ht)))
     })
 }
 
@@ -371,8 +371,8 @@ theorem patch_slopes<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedF
     let a = Ring_sub(o, c, x);
     let b = Ring_sub(o, x, s);
     let r = Ring_sub(o, x, c);
-    let q = LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.inv(r), a, e, e, LocatedAddGroup_abs_le_neg(o, eq, lt, le, g, r, e, hc), OrderedAddGroup_neg_sub(o, eq, lt, le, g.group, x, c), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, e));
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, o.add(a, b), Ring_sub(o, c, s), o.add(e, e), o.add(e, e), LocatedAddGroup_abs_le_add(o, eq, lt, le, g, a, b, e, e, q, hs), OrderedAddGroup_sub_add_sub(o, eq, lt, le, g.group, c, x, s), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.add(e, e)))
+    let q = LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, o.inv(r), a, e, e, LocatedAddGroup::abs_le_neg(o, eq, lt, le, g, r, e, hc), OrderedAddGroup::neg_sub(o, eq, lt, le, g.group, x, c), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, e));
+    LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, o.add(a, b), Ring_sub(o, c, s), o.add(e, e), o.add(e, e), LocatedAddGroup::abs_le_add(o, eq, lt, le, g, a, b, e, e, q, hs), OrderedAddGroup::sub_add_sub(o, eq, lt, le, g.group, c, x, s), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.add(e, e)))
 }
 
 theorem patch_linear_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), u, v, c, s, e: A, uv: le(u, v), h: AbsLe(o, le, Ring_sub(o, c, s), e)): AbsLe(o, le, Ring_sub(o, o.mul(c, Ring_sub(o, v, u)), Ring_sub(o, o.mul(s, v), o.mul(s, u))), o.mul(e, Ring_sub(o, v, u))) {
@@ -381,7 +381,7 @@ theorem patch_linear_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let a = o.mul(c, z);
     let b = o.mul(s, z);
     let r = Ring_sub(o, o.mul(s, v), o.mul(s, u));
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, Ring_sub(o, a, b), Ring_sub(o, a, r), o.mul(e, z), o.mul(e, z), riemann_rectangle_error(o, eq, lt, le, k, c, s, z, e, LocatedAddGroup_abs_le_self(o, eq, lt, le, g, u, v, uv), h), k.ring.sem.sr.semiring.sum.respect(a, a, o.inv(b), o.inv(r), g.group.add.strict.eqv.selfRel(a), OrderedAddGroup_inv_respects(o, eq, lt, le, g.group, b, r, analysis_mul_sub(o, eq, lt, le, k, s, v, u))), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.mul(e, z)))
+    LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, Ring_sub(o, a, b), Ring_sub(o, a, r), o.mul(e, z), o.mul(e, z), riemann_rectangle_error(o, eq, lt, le, k, c, s, z, e, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, u, v, uv), h), k.ring.sem.sr.semiring.sum.respect(a, a, o.inv(b), o.inv(r), g.group.add.strict.eqv.selfRel(a), OrderedAddGroup::inv_respects(o, eq, lt, le, g.group, b, r, analysis_mul_sub(o, eq, lt, le, k, s, v, u))), StrictOrder::le_refl(eq, lt, le, g.group.add.strict, o.mul(e, z)))
 }
 
 theorem patch_small<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, e, a, b: A, h: Pi(|u: A| le(a, u) → le(u, b) → AbsLe(o, le, Ring_sub(o, f(u), f(a)), e))): Patch(o, le, f, e, a, b, |z: A| o.mul(f(a), z)) {
@@ -427,7 +427,7 @@ theorem patch_transport<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Order
         let v = Ring_sub(o, h(y), h(x));
         let r = o.mul(c, Ring_sub(o, y, x));
         let m = o.mul(o.add(e, e), Ring_sub(o, y, x));
-        LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, r, u), Ring_sub(o, r, v), m, m, p(x, y, c, ax, xy, yb, q), calculus_sub_respects(o, eq, lt, le, k, r, u, r, v, s.eqv.selfRel(r), s.eqv.swap(v, u, tr(x, y, ax, xy, yb))), StrictOrder::le_refl(eq, lt, le, s, m))
+        LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, r, u), Ring_sub(o, r, v), m, m, p(x, y, c, ax, xy, yb, q), calculus_sub_respects(o, eq, lt, le, k, r, u, r, v, s.eqv.selfRel(r), s.eqv.swap(v, u, tr(x, y, ax, xy, yb))), StrictOrder::le_refl(eq, lt, le, s, m))
     }
 }
 
@@ -440,7 +440,7 @@ theorem patch_cross<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedFi
     let w = Ring_sub(o, g(y), g(x));
     let h = integral_merge_error(o, eq, lt, le, k, o.add(e, e), x, z, y, u, v, Ring_sub(o, g(z), g(x)), Ring_sub(o, g(y), g(z)), w, integral_split_delta(o, eq, lt, le, k, g(x), g(z), g(y)), l(x, z, c, ax, xz, zz, |i: A, xi: le(x, i), iz: le(i, z)| q(i, xi, PseudoOrder::le_trans(eq, lt, le, p, i, z, y, iz, zy))), r(z, y, c, zz, zy, yb, |i: A, zi: le(z, i), iy: le(i, y)| q(i, PseudoOrder::le_trans(eq, lt, le, p, x, z, i, xz, zi), iy)));
     let t = o.mul(o.add(e, e), Ring_sub(o, y, x));
-    LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, o.add(u, v), w), Ring_sub(o, o.mul(c, Ring_sub(o, y, x)), w), t, t, h, calculus_sub_respects(o, eq, lt, le, k, o.add(u, v), w, o.mul(c, Ring_sub(o, y, x)), w, integral_split_width(o, eq, lt, le, k, c, x, z, y), s.eqv.selfRel(w)), StrictOrder::le_refl(eq, lt, le, s, t))
+    LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, o.add(u, v), w), Ring_sub(o, o.mul(c, Ring_sub(o, y, x)), w), t, t, h, calculus_sub_respects(o, eq, lt, le, k, o.add(u, v), w, o.mul(c, Ring_sub(o, y, x)), w, integral_split_width(o, eq, lt, le, k, c, x, z, y), s.eqv.selfRel(w)), StrictOrder::le_refl(eq, lt, le, s, t))
 }
 
 theorem patch_cover<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: A → A, e, a, z, b: A, g: A → A, l: Patch(o, le, f, e, a, z, g), r: Patch(o, le, f, e, z, b, g)): Patch(o, le, f, e, a, b, g) {
@@ -450,7 +450,7 @@ theorem patch_cover<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedFi
         let w = Ring_sub(o, y, x);
         let d = Ring_sub(o, o.mul(c, w), Ring_sub(o, g(y), g(x)));
         let h = o.mul(o.add(e, e), w);
-        LocatedAddGroup_abs_le_by_cases(o, eq, lt, le, j, d, h, x, z, |xz: lt(x, z)| LocatedAddGroup_abs_le_by_cases(o, eq, lt, le, j, d, h, y, z, |yz: lt(y, z)| l(x, y, c, ax, xy, StrictOrder::le_of_lt(eq, lt, le, s, y, z, yz), q), |zy: le(z, y)| patch_cross(o, eq, lt, le, k, f, e, a, z, b, g, l, r, x, y, c, ax, StrictOrder::le_of_lt(eq, lt, le, s, x, z, xz), zy, yb, q)), |zx: le(z, x)| r(x, y, c, zx, xy, yb, q))
+        LocatedAddGroup::abs_le_by_cases(o, eq, lt, le, j, d, h, x, z, |xz: lt(x, z)| LocatedAddGroup::abs_le_by_cases(o, eq, lt, le, j, d, h, y, z, |yz: lt(y, z)| l(x, y, c, ax, xy, StrictOrder::le_of_lt(eq, lt, le, s, y, z, yz), q), |zy: le(z, y)| patch_cross(o, eq, lt, le, k, f, e, a, z, b, g, l, r, x, y, c, ax, StrictOrder::le_of_lt(eq, lt, le, s, x, z, xz), zy, yb, q)), |zx: le(z, x)| r(x, y, c, zx, xy, yb, q))
     }
 }
 
@@ -487,8 +487,8 @@ theorem patch_exists<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedF
     calculus_mesh(o, eq, lt, le, k, d, cv, h.witness, h.proof.left, r, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), small: le(Ring_sub(o, y, x), h.witness)| patch_leaf(o, eq, lt, le, k, f, e, x, y, |u: A, xu: le(x, u), uy: le(u, y)| {
         let w = Ring_sub(o, u, x);
         let g = analysis_group(o, eq, lt, le, k);
-        let hw = OrderedAddMonoid_add_le_mono_r(o, eq, lt, le, g.group.add, u, y, o.inv(x), uy);
-        h.proof.right(x, u, dx, cv(x, y, u, dx, dy, xu, uy), LocatedAddGroup_abs_le_weaken(o, eq, lt, le, g, w, w, w, h.witness, LocatedAddGroup_abs_le_self(o, eq, lt, le, g, x, u, xu), s.eqv.selfRel(w), PseudoOrder::le_trans(eq, lt, le, p, w, Ring_sub(o, y, x), h.witness, hw, small)))
+        let hw = OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, g.group.add, u, y, o.inv(x), uy);
+        h.proof.right(x, u, dx, cv(x, y, u, dx, dy, xu, uy), LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, w, w, w, h.witness, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, x, u, xu), s.eqv.selfRel(w), PseudoOrder::le_trans(eq, lt, le, p, w, Ring_sub(o, y, x), h.witness, hw, small)))
     }), |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), l: r(x, m(x, y)), j: r(m(x, y), y)| patch_merge(o, eq, lt, le, k, t, f, e, x, m(x, y), y, l, j), a, b, MkAnd(StrictOrder::le_refl(eq, lt, le, s, a), ab), MkAnd(ab, StrictOrder::le_refl(eq, lt, le, s, b)), ab)
 }
 
@@ -500,7 +500,7 @@ theorem integral_partition_close<A>(o: RingOps<A>, eq, lt, le: A → A → Sort,
     let j = i + w.witness;
     let t = Ring_sub(o, g(b), g(a));
     let v = o.mul(u, Ring_sub(o, b, a));
-    let weaken = |x: A, h: AbsLe(o, le, Ring_sub(o, x, t), v)| LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, x, t), Ring_sub(o, x, t), v, fieldHalf(o, eq, lt, le, k, e), h, k.ring.sem.sr.semiring.eqv.selfRel(Ring_sub(o, x, t)), budget);
+    let weaken = |x: A, h: AbsLe(o, le, Ring_sub(o, x, t), v)| LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), Ring_sub(o, x, t), Ring_sub(o, x, t), v, fieldHalf(o, eq, lt, le, k, e), h, k.ring.sem.sr.semiring.eqv.selfRel(Ring_sub(o, x, t)), budget);
     MkExists(j, |n: Nat, hn: j <= n| {
         let p = riemann_sum(o, m, f, n, a, z);
         let q = riemann_sum(o, m, f, n, z, b);
@@ -545,7 +545,7 @@ theorem riemann_tail_congr<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     let q = StrictOrder::le_of_same(eq, lt, le, k.ring.sem.located.add.strict, o.mul(u, w), o.mul(e, w), s.productRespect(u, e, w, w, h, s.eqv.selfRel(w)));
     MkExists(p.witness, |n: Nat, hn: p.witness <= n| {
         let z = Ring_sub(o, riemann_sum(o, m, f, n, x, y), c);
-        LocatedAddGroup_abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, o.mul(u, w), o.mul(e, w), p.proof(n, hn), s.eqv.selfRel(z), q)
+        LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), z, z, o.mul(u, w), o.mul(e, w), p.proof(n, hn), s.eqv.selfRel(z), q)
     })
 }
 
