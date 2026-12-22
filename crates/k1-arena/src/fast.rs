@@ -218,7 +218,8 @@ impl Checker<'_> {
         Ok(parts)
     }
 
-    /// The answer for known arguments that aren't 0. `digit` has only one.
+    /// The answer for known arguments. Only the second number of a product
+    /// can be 0. `digit` has only one.
     pub(super) fn compute(&mut self, id: u32, op: Op, a: Num, b: Num, stack: &mut Vec<Frame>) -> Result<State> {
         if op == Op::Mul {
             let n = self.times(a, b)?;

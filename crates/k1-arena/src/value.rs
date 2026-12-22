@@ -146,6 +146,9 @@ pub(super) struct Values {
     big_words: usize,
     /// The parts a fast operation builds its answers from.
     pub parts: HashMap<u32, (V, [T; 2])>,
+    /// Functions that are a fast operation short of some arguments, with the
+    /// ones it has.
+    short: HashMap<V, (u32, Op, Vec<T>)>,
     /// Words with a bit that isn't known, and what gates give for each pair.
     pub partial: HashSet<T>,
     pub gates: HashMap<T, [T; 4]>,
@@ -506,11 +509,7 @@ impl Checker<'_> {
                 let dom = self.delay(a, env)?;
                 Return(self.vm.value(Val::Bind { tag: n.tag, dom, body: b, env })?)
             }
-            Const if let Some(&op) = self.db.fast.get(&a.0)
-                && let Some(xs) = op.take(stack) =>
-            {
-                self.fast_step(a.0, op, xs, 0, stack)?
-            }
+            Const if let Some(&op) = self.db.fast.get(&a.0) => self.start_fast(a.0, op, stack)?,
             Const => {
                 let entry = self.db.prefix.get(a.0 as usize).ok_or(Error::Unknown(a.0))?;
                 let (params, body) = (entry.params, entry.body);
@@ -691,6 +690,27 @@ impl Checker<'_> {
         self.vm.thunks[x.0 as usize].val = Some(v);
         Ok(Return(v))
     }
+    /// Without all its arguments it's an ordinary function, but remember
+    /// which, so that it's still fast when the rest arrive.
+    fn start_fast(&mut self, id: u32, op: Op, stack: &mut Vec<Frame>) -> Result<State> {
+        if let Some(xs) = op.take(stack) { return self.fast_step(id, op, xs, 0, stack); }
+        let mut e = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
+        let (mut env, mut xs) = (self.vm.root(0), vec![]);
+        loop {
+            let Node { tag: Lam, operands: [dom, body, ..], .. } = self.db.node(e) else {
+                return Ok(Term(e, env));
+            };
+            let Some(&Frame::Arg(x)) = stack.last() else {
+                let dom = self.delay(E(dom), env)?;
+                let v = self.vm.value(Val::Bind { tag: Lam, dom, body: E(body), env })?;
+                self.vm.short.insert(v, (id, op, xs));
+                return Ok(Return(v));
+            };
+            stack.pop();
+            xs.push(x);
+            (e, env) = (E(body), self.vm.extend(env, x)?);
+        }
+    }
     /// Work out the next argument of a fast operation, or finish.
     fn fast_step(&mut self, id: u32, op: Op, xs: [T; 4], i: u8, stack: &mut Vec<Frame>) -> Result<State> {
         let next = match (op.wants().get(usize::from(i)), op) {
@@ -732,8 +752,9 @@ impl Checker<'_> {
             return self.fast_step(id, op, xs, i + 1, stack);
         }
         match self.vm.split(v) {
-            // The definition decides these at once. It may ignore the rest.
-            Some((ZERO, None)) => self.unfold_fast(id, op.arity(), xs, stack),
+            // The definition decides these at once, and may ignore the rest.
+            // But it counts down the first number of a product by zero.
+            Some((ZERO, None)) if op != Op::Mul || i == 0 => self.unfold_fast(id, op.arity(), xs, stack),
             Some((_, None)) => self.fast_step(id, op, xs, i + 1, stack),
             _ => self.unfold_fast(id, op.arity(), xs, stack),
         }
@@ -746,6 +767,11 @@ impl Checker<'_> {
     }
 
     fn apply_value(&mut self, f: V, x: T, stack: &mut Vec<Frame>) -> Result<State> {
+        if let Some((id, op, xs)) = self.vm.short.get(&f) {
+            stack.push(Frame::Arg(x));
+            stack.extend(xs.iter().rev().map(|&x| Frame::Arg(x)));
+            return self.start_fast(*id, *op, stack);
+        }
         let (head, n) = match self.vm.val(f) {
             Val::Bind { tag: Lam, body, env, .. } => return Ok(Term(body, self.vm.extend(env, x)?)),
             Val::App { head, n, .. } => (head, n + 1),

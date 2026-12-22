@@ -140,7 +140,7 @@ what you trust, and every one belongs in this table.
 | Holding `1000 + x` as "1000 successors, then `x`" | the same successors, one at a time | code review, and tests with unknown `x` | in use |
 | Adding a known number in one go | addition's own steps | the step is matched exactly: it adds one successor and does nothing else | in use |
 | Counting two numbers down together, for subtraction and comparisons | the same steps, one at a time | code review and tests | in use |
-| Fast multiplication, division with remainder, and halving | the Heather definition | [the kernel checks equations](#how-fast-arithmetic-is-checked) for each definition | in use |
+| Fast multiplication, division with remainder, and halving, also when the function is passed around as a value | the Heather definition | [the kernel checks equations](#how-fast-arithmetic-is-checked) for each definition; tests with damaged definitions, called directly and through a value | in use |
 | Working out an argument once, when first needed | substituting it everywhere | compared with the previous evaluator on 17 libraries, and with the small kernel | in use |
 | Treating two terms with the same spelling as equal | comparing them piece by piece | code review and tests | in use |
 | Comparing the arguments of two calls before unfolding them | unfolding both and comparing what comes out | equal arguments give equal results, whatever the function; a "no" decides nothing; tests where each argument or universe differs | in use |

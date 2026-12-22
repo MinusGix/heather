@@ -170,12 +170,7 @@ impl Pair {
     fn agree(&mut self, f: u32, arity: usize) {
         for i in 0..if arity == 1 { 12 } else { 72 } {
             let e = if arity == 1 { call(f, &[i]) } else { call(f, &[i / 8, i % 8]) };
-            let small = answer(&e, &mut |e| self.small.whnf(0, e, 1 << 24).unwrap());
-            let fast = answer(&e, &mut |e| {
-                let e = self.fast.import(e).unwrap();
-                self.fast.whnf(0, e, 1 << 24).unwrap()
-            });
-            assert_eq!(small, fast, "{e:?}");
+            self.agree_on(&e);
         }
     }
 }
@@ -406,10 +401,27 @@ fn no_randomly_seeded_tables() {
     assert!(found.is_empty(), "use the tables with a fixed hash instead: {found:#?}");
 }
 
+/// A statement settles which operators it uses before its proof is compared
+/// with it. Left open, the sums don't match as written, and unfolding them on
+/// 64 bits runs out.
+#[test]
+fn operators_in_statements() {
+    let mut module = words();
+    module.extend(&parse_file("class Plus<A> { plus: A -> A -> A }
+        designation + := Plus::plus;
+        instance({ n: Nat }) Plus<BitVec(n)> { plus := BitVec::add }
+        fn wide({ n: Nat }, x: BitVec(n)) -> BitVec(n) { BitVec::ofNat(BitVec::toNat(x)) }
+        axiom sum({ n: Nat }, a, b: BitVec(n)): wide(wide(a) + b) == a + b;
+        theorem at_64(a, b: BitVec(64)): wide(wide(a) + b) == a + b { sum(a, b) }")).map_err(|e| e.message).unwrap();
+}
+
 /// Sums far past what single steps could reach, and claims that are off by one.
 #[test]
 fn large_numbers() {
     let mut module = words();
+    module.extend(&parse_file("fn via(f: Nat -> Nat -> Nat, a, b: Nat) -> Nat { f(a, b) }
+        fn one(f: Nat -> Nat, b: Nat) -> Nat { f(b) }
+        fn one2(f: Nat -> Nat -> Nat, a: Nat) -> (Nat -> Nat) { f(a) }")).unwrap();
     let mut check = |claim: &str, i: usize| {
         let src = format!("fn word{i}(x: Nat) -> BitVec(64) {{ BitVec::ofNat(x) }} theorem claim{i}{claim} = Refl();")
             .replace("word(", &format!("word{i}("));
@@ -436,6 +448,15 @@ fn large_numbers() {
         "(x, y: Nat): leb(18446744073709551616 + x, 18446744073709551616 + y) == leb(x, y)",
         "(x: Nat): sub(pow(2, 70) + x, pow(2, 70)) == sub(x, 0)",
         "(x: Nat): mul(0, div(x, 7)) == 0",
+        "(): mul(pow(2, 64), 0) == 0",
+        // The operation arrives as a value, whole or with one argument.
+        "(): via(mul, pow(2, 64), pow(2, 64)) == pow(2, 128)",
+        "(): via(div, pow(2, 200), pow(2, 64)) == pow(2, 136)",
+        "(): via(div, pow(2, 64), 0) == 0",
+        "(): one(mul(pow(2, 64)), pow(2, 64)) == pow(2, 128)",
+        "(): one(mul(pow(2, 64)), 0) == 0",
+        "(): one(one2(mul, 4294967296), 4294967296) == pow(2, 64)",
+        "(x: Nat): via(mul, 2, x) == x + (x + 0)",
         "(x: Nat): mul(2, x) == x + (x + 0)",
         "(): BitVec::toNat(BitVec::add(word(1234567890123456789), word(9999999999999999999))) == 11234567890123456788",
         "(): BitVec::add(word(18446744073709551615), word(1)) == word(0)",
@@ -447,6 +468,9 @@ fn large_numbers() {
         "(): pow(2, 200) == 1606938044258990275541962092341162602522202993782792835301377",
         "(): pow(2, 64) == 0",
         "(): mul(18446744073709551616, 3) == 55340232221128654849",
+        "(): via(mul, 18446744073709551616, 3) == 55340232221128654849",
+        "(): one(mul(18446744073709551616), 0) == 18446744073709551616",
+        "(): via(div, pow(2, 64), 0) == 1",
         "(): mod(123456789012345678901234567890, 1000000007) == 197434843",
         "(): div(pow(2, 64), 0) == 1",
         "(): leb(pow(2, 101), pow(2, 100)) == true",
@@ -457,6 +481,19 @@ fn large_numbers() {
         "(): BitVec::add(word(18446744073709551615), word(1)) == word(1)",
     ].into_iter().enumerate() {
         assert_eq!(check(claim, 100 + i), Err("K1 rejected declaration".into()), "{claim}");
+    }
+}
+
+/// Two large numbers that differ after a computation are refused at once, not
+/// after taking a successor off both a few quintillion times.
+#[test]
+fn large_differences_are_quick() {
+    let mut module = words();
+    for claim in ["538083538014445555661 + 0 == 538083538014445555662", "pow(2, 90) + 1 == pow(2, 90) + 2"] {
+        let start = std::time::Instant::now();
+        let e = module.extend(&parse_file(&format!("theorem t: {claim} = Refl();"))).unwrap_err();
+        assert_eq!(e.message, "K1 rejected declaration", "{claim}");
+        assert!(start.elapsed().as_secs() < 60, "{claim} took {:?}", start.elapsed());
     }
 }
 
@@ -547,14 +584,26 @@ impl Names {
     }
 }
 impl Pair {
-    /// Both kernels' answer, once they agree.
+    /// The same call, by way of a variable that holds the function on its
+    /// first `k` arguments. All of it must be closed.
+    fn passed(&self, e: &Expr, k: usize) -> Expr {
+        let (f, xs) = e.spine();
+        let known = f.clone().apps(xs[..k].iter().cloned());
+        let rest = Var(0).expr().apps(xs[k..].iter().cloned());
+        let ty = self.small.infer(0, &known, 1 << 24).unwrap();
+        App(Lam(ty, rest).expr(), known).expr()
+    }
+    /// Both kernels' answer, once they agree. The fast one must also give it
+    /// when the function is passed around, with any number of its arguments.
     fn agree_on(&mut self, e: &Expr) -> String {
         let small = answer(e, &mut |e| self.small.whnf(0, e, 1 << 24).unwrap());
-        let fast = answer(e, &mut |e| {
-            let e = self.fast.import(e).unwrap();
-            self.fast.whnf(0, e, 1 << 24).unwrap()
-        });
-        assert_eq!(small, fast, "{e:?}");
+        for e in std::iter::once(e.clone()).chain((0..e.spine().1.len()).map(|k| self.passed(e, k)).collect::<Vec<_>>()) {
+            let fast = answer(&e, &mut |e| {
+                let e = self.fast.import(e).unwrap();
+                self.fast.whnf(0, e, 1 << 24).unwrap()
+            });
+            assert_eq!(small, fast, "{e:?}");
+        }
         small
     }
 }
