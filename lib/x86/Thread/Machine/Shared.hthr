@@ -1,0 +1,115 @@
+// What memory holds of a thread, whatever the processors do meanwhile: the memory part of `Shows`.
+// This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Std::BitVec;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Assumptions;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Bytes;
+import x86::Thread::Machine::Entries;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Machine::Words;
+import x86::Thread::Steps;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+namespace Agent {
+    theorem same_agent({ n: Nat }, { a, b: Agent<Fin(n)> }, h: beq(a, b) == true): a == b {
+        match a generalizing (h) {
+            processor(i) => match b generalizing (h) {
+                processor(j) => same_image(|i| Agent::processor(i), same_fin(h)),
+                device(_) => impossible_ft(h)
+            },
+            device(d) => match b generalizing (h) {
+                processor(_) => impossible_ft(h),
+                device(e) => same_image(|i| Agent::device(i), same_nat(d, e, h))
+            }
+        }
+    }
+
+    theorem self({ n: Nat }, a: Agent<Fin(n)>): beq(a, a) == true {
+        match a {
+            processor(i) => self_fin(i),
+            device(d) => self_nat(d)
+        }
+    }
+
+    theorem turned({ n: Nat }, a, b: Agent<Fin(n)>, h: beq(a, b) == false): beq(b, a) == false {
+        match Bool::decide(beq(b, a)) {
+            Inr(e) => e,
+            Inl(e) => impossible_tf(chain(flip(self(b)), eq_subst_l(|c: Agent<Fin(n)>| beq(c, b) == false, same_agent(e), h)))
+        }
+    }
+}
+
+namespace PageEntry {
+    theorem agree_trans({ c, d, e: PageEntry }, h: Agree(c, d), k: Agree(d, e)): Agree(c, e) { Agree(flagged = trans(flagged(c), flagged(d), flagged(e), h.flagged, k.flagged)) }
+
+    theorem agree_turn({ d, e: PageEntry }, h: Agree(d, e)): Agree(e, d) { Agree(flagged = sym(flagged(d), flagged(e), h.flagged)) }
+
+    theorem agree_same({ d, e: PageEntry }, h: d == e): Agree(d, e) { eq_subst_r(|x: PageEntry| Agree(d, x), h, Agree(flagged = Refl())) }
+}
+
+// Where the thread's bytes are, and that nothing of it shares a place.
+record Placed(own: Rights, f: Frames, t: Tables) {
+    sound: Rights::Sound(own),
+    apart: (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → Frames::place(f, la) == Frames::place(f, lb) → la == lb,
+    outside: (la: Linear, b: PAddr) → Rights::Owned(own, la) → Tables::Holds(t, b) → Le(b, Frames::place(f, la)) → Lt(Frames::place(f, la), b + 8) → Empty,
+    aligned: (a: PAddr) → Tables::Holds(t, a) → a % 8 == 0
+}
+
+// The thread's code alone.
+fn Rights::fixed(own: Rights) → Rights { own with { reads = |_| false, writes = |_| false } }
+
+// Copies of the thread's code are right.
+fn RightCopies(own: Rights, f: Frames, xs: List<Prefetched>) → Sort { (x: Prefetched, a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(x, xs) → Member<_>(MkPair(a, b), Prefetched::bytes(x)) → own.code(la) == Some(c) → Frames::place(f, la) == a → b == c }
+
+fn AllAvoid(own: Rights, f: Frames, t: Tables, q: List<BufferEntry>) → Sort { (e: BufferEntry) → Member<_>(e, q) → Avoids(own, f, t, BufferEntry::bytes(e)) }
+
+// What processor `j` sees of a byte of the thread.
+fn seenAt({ n: Nat }, m: Memory<Fin(n)>, j: Fin(n), f: Frames, la: Linear) → Byte { Table::get(Memory::view(m, Agent::processor(j)), Frames::place(f, la)) }
+
+// Memory holds the thread's bytes `mem`, as processor `j` sees them.
+record Holding(n: Nat, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise) {
+    entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e),
+    data: (la: Linear) → Rights::Readable(own, la) → seenAt(m, j, f, la) == mem(la),
+    code: (la: Linear, b: Byte) → own.code(la) == Some(b) → seenAt(m, j, f, la) == b,
+    others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m.buffer, a)),
+    pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m.buffer, Agent::processor(j))),
+    copies: RightCopies(own, f, Table::get(m.prefetched, Agent::processor(j)))
+}
+
+namespace Holding {
+    // What another state of memory must keep to hold the same.
+    theorem kept({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e) → Memory::Says(m'.contents, a, e), seen: (la: Linear) → Rights::Owned(own, la) → seenAt(m', j, f, la) == seenAt(m, j, f, la), others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m'.buffer, a)), pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m'.buffer, Agent::processor(j))), copies: RightCopies(own, f, Table::get(m'.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) { Holding(entries = |a, e, says| entries(a, e, says, h.entries(a, e, says)), data = |la, r| trans(seenAt(m', j, f, la), seenAt(m, j, f, la), mem(la), seen(la, Inl(r)), h.data(la, r)), code = |la, b, c| trans(seenAt(m', j, f, la), seenAt(m, j, f, la), b, seen(la, Inr((b, c))), h.code(la, b, c)), others = others, pending = pending, copies = copies) }
+
+    // Nothing that a list avoids is at a place it holds.
+    theorem avoid_byte({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, h: Avoids(own, f, t, bytes), la: Linear, owned: Rights::Owned(own, la)): Bytes::Miss(bytes, Frames::place(f, la)) { |b, m| h(Frames::place(f, la), b, m, Private::byte(la, owned, Refl())) }
+
+    theorem avoid_entry({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, h: Avoids(own, f, t, bytes), a: PAddr, holds: Tables::Holds(t, a), x: PAddr, low: Le(a, x), high: Lt(x, a + 8)): Bytes::Miss(bytes, x) { |b, m| h(x, b, m, Private::entry(a, holds, low, high)) }
+
+    theorem untouched(m: Contents, bytes: Bytes, x: PAddr, h: Bytes::Miss(bytes, x)): Table::get(Contents::write(m, bytes), x) == Table::get(m, x) { trans(Table::get(Contents::write(m, bytes), x), Address::byteAfter(x, Table::get(m, x), bytes), Table::get(m, x), Bytes::written(m, bytes, x), Bytes::missed(bytes, x, Table::get(m, x), h)) }
+
+    // A write that avoids the tables keeps their entries.
+    theorem entry_kept({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, m: Contents, h: Avoids(own, f, t, bytes), a: PAddr, holds: Tables::Holds(t, a)): Memory::entryAt(Contents::write(m, bytes), a) == Memory::entryAt(m, a) { Memory::entry_same(m, Contents::write(m, bytes), a, |x, low, high| untouched(m, bytes, x, avoid_entry(h, a, holds, x, low, high))) }
+
+    // The own buffer has no byte of a table.
+    theorem own_entry({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), a: PAddr, holds: Tables::Holds(t, a), x: PAddr, low: Le(a, x), high: Lt(x, a + 8)): Table::get(Memory::view(m, Agent::processor(j)), x) == Table::get(m.contents, x) {
+        Bytes::all_missed(Memory::pending(m, Agent::processor(j)), x, Table::get(m.contents, x), |s, held| {
+            let w = Member::of_map(BufferEntry::bytes, Table::get(m.buffer, Agent::processor(j)), held);
+            eq_subst_l(|s: Bytes| Bytes::Miss(s, x), w.is, avoid_entry(h.pending(w.from, w.held), a, holds, x, low, high))
+        })
+    }
+}

@@ -1,0 +1,100 @@
+// Stores that reach memory by themselves keep what it holds of a thread, whose own stores show as
+// before. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Std::BitVec;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Assumptions;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Bytes;
+import x86::Thread::Machine::Entries;
+import x86::Thread::Machine::Foreign;
+import x86::Thread::Machine::Landing;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Machine::Others;
+import x86::Thread::Machine::Shared;
+import x86::Thread::Machine::Words;
+import x86::Thread::Steps;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
+
+namespace Holding {
+    // The older entries that an entry passes don't overlap it.
+    theorem free(p: Profile, e: BufferEntry, older: List<BufferEntry>, ready: List::all(older, BufferEntry::passes(p, e)) == true, s: Bytes, held: Member<_>(s, List::map(BufferEntry::bytes, older))): Address::overlap(Bytes::loc(BufferEntry::bytes(e)), Bytes::loc(s)) == false {
+        let w = Member::of_map(BufferEntry::bytes, older, held);
+        have apart: Address::overlap(Bytes::loc(BufferEntry::bytes(e)), Bytes::loc(BufferEntry::bytes(w.from))) == false = not_true(and_right(Member::of_all(BufferEntry::passes(p, e), older, ready, w.held)));
+        eq_subst_l(|s: Bytes| Address::overlap(Bytes::loc(BufferEntry::bytes(e)), Bytes::loc(s)) == false, w.is, apart)
+    }
+
+    // Somebody else's store leaves the buffer.
+    theorem others_propagate({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) == false, noticed: Bool, older: List<BufferEntry>, e: BufferEntry, newer: List<BufferEntry>, held: Table::get(m.buffer, i) == append(older, Cons(e, newer))): Pair<Holding(_, own, f, t, j, Memory::land(m, noticed, BufferEntry::bytes(e)), mem), Holding(_, own, f, t, j, Memory::setBuffer(Memory::land(m, noticed, BufferEntry::bytes(e)), i, append(older, newer)), mem)> {
+        have at_i: AllAvoid(own, f, t, append(older, Cons(e, newer))) = eq_subst_r(AllAvoid(own, f, t), held, h.others(i, other));
+        have landed': Holding(_, own, f, t, j, Memory::land(m, noticed, BufferEntry::bytes(e)), mem) = landed(h, noticed, BufferEntry::bytes(e), Change::elsewhere(m.contents, at_i(e, Member::middle(older, e, newer))));
+        MkPair(landed', changed(landed', Memory::setBuffer(Memory::land(m, noticed, BufferEntry::bytes(e)), i, append(older, newer)), unchanged(own, f, t, Contents::write(m.contents, BufferEntry::bytes(e))), other_key(m.buffer, i, append(older, newer), Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), |a, k| others_set(h, i, append(older, newer), |x, held| at_i(x, Member::insert(older, e, newer, held)), a, k), landed'.copies))
+    }
+
+    // What `j` sees at any address through a buffer over some contents.
+    fn through(m: Contents, q: List<BufferEntry>, a: PAddr) → Byte { List::foldl(Address::byteAfter(a), Table::get(m, a), List::map(BufferEntry::bytes, q)) }
+
+    // The own store reaches memory and leaves the buffer or stays in it. Either way `j` sees the same.
+    theorem own_landed({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), m': Memory<Fin(n)>, q: List<BufferEntry>, e: BufferEntry, held: Member<_>(e, Table::get(m.buffer, Agent::processor(j))), written: m'.contents == Contents::write(m.contents, BufferEntry::bytes(e)), same: (a: PAddr) → through(Contents::write(m.contents, BufferEntry::bytes(e)), q, a) == through(m.contents, Table::get(m.buffer, Agent::processor(j)), a), fewer: (x: BufferEntry) → Member<_>(x, q) → Member<_>(x, Table::get(m.buffer, Agent::processor(j))), left: Table::get(m'.buffer, Agent::processor(j)) == q, others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → Table::get(m'.buffer, a) == Table::get(m.buffer, a), copies: RightCopies(own, f, Table::get(m'.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) {
+        have avoid: Avoids(Rights::fixed(own), f, t, BufferEntry::bytes(e)) = h.pending(e, held);
+        kept(h, |a, e', here, says| eq_subst_l(|c: Contents| Memory::Says(c, a, e'), written, Change::elsewhere(m.contents, avoid).entries(a, e', here, says)), |la, owned| {
+            let p = Frames::place(f, la);
+            trans(through(m'.contents, Table::get(m'.buffer, Agent::processor(j)), p), through(m'.contents, q, p), through(m.contents, Table::get(m.buffer, Agent::processor(j)), p), same_image(|q| through(m'.contents, q, p), left), trans(through(m'.contents, q, p), through(Contents::write(m.contents, BufferEntry::bytes(e)), q, p), through(m.contents, Table::get(m.buffer, Agent::processor(j)), p), same_image(|c| through(c, q, p), written), same(p)))
+        }, |a, other| eq_subst_l(AllAvoid(own, f, t), others(a, other), h.others(a, other)), eq_subst_l(AllAvoid(Rights::fixed(own), f, t), left, |x, held| h.pending(x, fewer(x, held))), copies)
+    }
+
+    // `through` a buffer without `e`, and with it, once `e` has landed.
+    theorem through_gone(p: Profile, m: Contents, older: List<BufferEntry>, e: BufferEntry, newer: List<BufferEntry>, ready: List::all(older, BufferEntry::passes(p, e)) == true, a: PAddr): through(Contents::write(m, BufferEntry::bytes(e)), append(older, newer), a) == through(m, append(older, Cons(e, newer)), a) {
+        let bytes = List::map(BufferEntry::bytes);
+        let e' = BufferEntry::bytes(e);
+        have start: Table::get(Contents::write(m, e'), a) == Address::byteAfter(a, Table::get(m, a), e') = Bytes::written(m, e', a);
+        have parts: (q: List<BufferEntry>) → bytes(append(older, q)) == append(bytes(older), bytes(q)) = |q| List::map_append(BufferEntry::bytes, older, q);
+        have swap: List::foldl(Address::byteAfter(a), Address::byteAfter(a, Table::get(m, a), e'), append(bytes(older), bytes(newer))) == List::foldl(Address::byteAfter(a), Table::get(m, a), append(bytes(older), Cons(e', bytes(newer)))) = Bytes::lands_first(e', bytes(older), bytes(newer), a, Table::get(m, a), free(p, e, older, ready));
+        chain(same_image(|b| List::foldl(Address::byteAfter(a), b, bytes(append(older, newer))), start), chain(same_image(|q| List::foldl(Address::byteAfter(a), Address::byteAfter(a, Table::get(m, a), e'), q), parts(newer)), chain(swap, same_image(|q| List::foldl(Address::byteAfter(a), Table::get(m, a), q), flip(parts(Cons(e, newer)))))))
+    }
+
+    theorem through_kept(p: Profile, m: Contents, older: List<BufferEntry>, e: BufferEntry, newer: List<BufferEntry>, ready: List::all(older, BufferEntry::passes(p, e)) == true, a: PAddr): through(Contents::write(m, BufferEntry::bytes(e)), append(older, Cons(e, newer)), a) == through(m, append(older, Cons(e, newer)), a) {
+        let bytes = List::map(BufferEntry::bytes);
+        let e' = BufferEntry::bytes(e);
+        have start: Table::get(Contents::write(m, e'), a) == Address::byteAfter(a, Table::get(m, a), e') = Bytes::written(m, e', a);
+        have parts: bytes(append(older, Cons(e, newer))) == append(bytes(older), Cons(e', bytes(newer))) = List::map_append(BufferEntry::bytes, older, Cons(e, newer));
+        have swap: List::foldl(Address::byteAfter(a), Address::byteAfter(a, Table::get(m, a), e'), append(bytes(older), Cons(e', bytes(newer)))) == List::foldl(Address::byteAfter(a), Table::get(m, a), append(bytes(older), Cons(e', bytes(newer)))) = Bytes::lands_twice(e', bytes(older), bytes(newer), a, Table::get(m, a), free(p, e, older, ready));
+        chain(same_image(|b| List::foldl(Address::byteAfter(a), b, bytes(append(older, Cons(e, newer)))), start), chain(same_image(|q| List::foldl(Address::byteAfter(a), Address::byteAfter(a, Table::get(m, a), e'), q), parts), chain(swap, same_image(|q| List::foldl(Address::byteAfter(a), Table::get(m, a), q), flip(parts)))))
+    }
+
+    // Memory steps by itself for processor `j`.
+    theorem own_internal({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, h: Holding(_, own, f, t, j, m, mem), s: Memory::Internal<_>(p, m, Agent::processor(j), m')): Holding(_, own, f, t, j, m', mem) {
+        let me = Agent::processor(j);
+        match s {
+            propagate(older, e, newer, held, ready) => own_landed(h, Memory::setBuffer(Memory::land(m, true, BufferEntry::bytes(e)), me, append(older, newer)), append(older, newer), e, eq_subst_l(|q: List<BufferEntry>| Member<_>(e, q), held, Member::middle(older, e, newer)), Refl(), |a| chain(through_gone(p, m.contents, older, e, newer, ready, a), same_image(|q| through(m.contents, q, a), flip(held))), |x, x'| eq_subst_l(|q: List<BufferEntry>| Member<_>(x, q), held, Member::insert(older, e, newer, x')), same_key(m.buffer, me, append(older, newer)), |a, other| other_key(m.buffer, me, append(older, newer), a, other), h.copies),
+            repeatStore(older, e, newer, held, ready, _, _) => own_landed(h, Memory::land(m, true, BufferEntry::bytes(e)), Table::get(m.buffer, me), e, eq_subst_l(|q: List<BufferEntry>| Member<_>(e, q), held, Member::middle(older, e, newer)), Refl(), |a| chain(same_image(|q| through(Contents::write(m.contents, BufferEntry::bytes(e)), q, a), held), chain(through_kept(p, m.contents, older, e, newer, ready, a), same_image(|q| through(m.contents, q, a), flip(held)))), |x, x'| x', Refl(), |a, other| Refl(), h.copies)
+        }
+    }
+
+    // Memory steps by itself.
+    theorem internal({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, s: Memory::Internal<_>(p, m, i, m')): Holding(_, own, f, t, j, m', mem) {
+        match Bool::decide(beq(i, Agent::processor(j))) {
+            Inl(me) => own_internal(p, h, eq_subst_r(|i: Agent<Fin(n)>| Memory::Internal<_>(p, m, i, m'), Agent::same_agent(me), s)),
+            Inr(other) => match s {
+                propagate(older, e, newer, held, ready) => others_propagate(h, i, other, Agent::isProcessor(i), older, e, newer, held).snd,
+                repeatStore(older, e, newer, held, _, _, _) => others_propagate(h, i, other, Agent::isProcessor(i), older, e, newer, held).fst
+            }
+        }
+    }
+}
