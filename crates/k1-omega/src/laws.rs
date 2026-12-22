@@ -192,6 +192,9 @@ impl NatArithLemmas {
     /// ID of le_unique x y p q : Id (x <= y) p q.
     pub fn le_unique(&self) -> u32 { self.unique }
 
+    /// ID of `(x y: Nat): x * y == raw(x, y)`, with a transparent `raw`.
+    pub fn eval_mul(&self) -> u32 { self.lt + Aux::EvalMul as u32 }
+
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
         Self::append(env, None)
