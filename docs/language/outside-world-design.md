@@ -298,44 +298,45 @@ So there are two rules. **What can be checked is checked, and not assumed. What 
 
 ## 8. Functions that take a function
 
-There are two kinds of function that one can pass, and a library author says which one they want:
+**A plain function, `A → B`, is one as in mathematics.** `sort(xs, less)` may call `less` twice, in any order, or not at all, and nobody can tell. It may
+use values from around it: `|n| n + k` is plain. A callback that writes to a file isn't, and is refused here.
+
+**A closure is an ordinary type** (Minus's idea, 2026-12-22, instead of a keyword):
 
 ```heather
-fn sort<A>(xs: &mut List<A>, less: A → A → Bool)              // plain
-fn map<A, B>(xs: List<A>, f: mut A → B) → List<B>             // may change things
+record Closure<S, A, B> {
+    state: S,                       // what it carries
+    call: S → A → Pair<B, S>        // what it does, and what it carries afterwards
+}
+
+fn map<S, A, B>(xs: List<A>, f: Closure<S, A, B>) → …
 ```
 
-**Plain** is a function as in mathematics. `sort` may call it twice, in any order, or not at all, and nobody can tell. A theorem about `sort` may rely on that. A
-callback that writes to a file is refused here, with that reason.
-
-**`mut`** may also change things that the caller lends it. How often and in which order it is called is then part of what `map` does.
-
-The caller doesn't write anything special:
+The caller writes a lambda. Where a `Closure` is expected, the elaborator finds `S`: it is all that the body lends.
 
 ```heather
-let lengths = map(names, |name| { greet(&mut w, name); len(name) });
-let doubled = map(numbers, |n| 2 * n);                         // a plain one fits as well
+let lengths = map(names, |name| { greet(&mut w, name); len(name) });      // S is the type of w
 ```
 
-**What it means.** `f: mut A → B` stands for two hidden arguments: a type `S`, and a value of it that goes in and comes back.
+Afterwards the state goes back into `w`. While `map` runs, `w` is lent, so nobody else can use it.
 
-```heather
-fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List<B>, S>
-```
+**Kinds of closure are properties, and anyone can define one.** Rust has three fixed kinds. Here they are ordinary types about a closure:
 
-`S` is what the callback lends. In the first call it is the type of `w`, for a plain function it is nothing, and for several things it is all of them. The elaborator reads it off the callback's body. While `map` runs, `w` is
-lent, so nobody else can use it.
+| An author asks for | by | |
+| --- | --- | --- |
+| nothing (Rust's `FnMut`) | `f: Closure<S, A, B>` | |
+| one that changes nothing (`Fn`) | `r: Reads(f)`: after each call the state is as before | Then it *is* a plain function: `reading_is_plain` |
+| one that can be called once (`FnOnce`) | another record, with `call: S → A → B` | the state is used up |
+| one that can be copied | `inst c: Clone<S>` | a constraint on `S` like any other |
+| calls that may trade places | `o: AnyOrder(f)` | `neighbours`: `map` leaves the same state in either order. Threads would want this. *Rust can't say it* |
 
-| Proved in the sketch | |
-| --- | --- |
-| `map_with_nothing` | with no state, it is the usual `map`. So a library needs only one |
-| `map_keeps` | what each call keeps, the whole `map` keeps. The author proves that once |
-| `greeted` | the first example above, run by the kernel |
+The caller doesn't prove the easy ones. For `|n, x| (x + n, n)`, `Reads` holds by `Refl()`, so the elaborator can fill it in. For a closure that writes to a file, that fails, and the message can say
+which property is missing. For the harder ones, the caller gives a proof.
 
-**A constraint** is possible where the author needs one, by naming the hidden type: `f: mut[S] A → B` with `S: Write`. I expect that to be rare.
+**What is built:** the types and theorems, in the sketch. Turning a lambda into a `Closure` isn't. It should work for any record that says how to make one from a state and a function, so that `Closure` isn't special.
 
-This is Rust's `Fn` and `FnMut`, with one difference: for a plain function we know that it really is one. *The words `mut` and `mut[S]` are a proposal, and the elaborator's part isn't built.* The alternative is to
-guess from the body of `map` which kind it needs. I'd not do that, because then a change inside `map` changes what callers may pass.
+**Later: generators.** A function that stops in the middle and goes on later is also a state and a step: `next: S → Option<Pair<Item, S>>`. The elaborator would have to build `S` from the body, as it does here from what is lent. So the
+two should share that work. Nothing needs it yet.
 
 ## 9. Programs that may never end
 
@@ -410,7 +411,7 @@ its theorem should be impossible to prove otherwise. I haven't tried that. Readi
 
 **3. What may a program assume about files?** Nothing by default. The list grows only when a theorem needs something (§7).
 
-**4. Callbacks:** §8. *Open:* the spelling, and callbacks that are stored for later. I'd refuse to store one that lends something, since the loan would never end.
+**4. Callbacks:** §8. *Open:* how a record says that a lambda can make it. A closure that lends something can't be stored for later, since the loan would never end.
 
 **5. Is a thing without data free?** It should be: its representation is "no registers". It has to be tested inside records, across calls and in generic code.
 
@@ -425,6 +426,9 @@ its theorem should be impossible to prove otherwise. I haven't tried that. Readi
 A mark would only be a promise: "tell me if some program does read this", since then the list would really be built and grow. That can come later, if somebody misses it.
 
 One thing to fix in the sketch for this: its `cat` walks along the list `coming`, so as written it does look at it. The real one is a `while` with `decreases`.
+
+**8. What is least tested?** Two claims carry the rest. The step of §6 is proved only for code without branches, loops and calls. And the theorem about `main` (§7) hasn't been
+tried at all, not even for a tiny program. Both come before more library.
 
 ## 12. What to build
 

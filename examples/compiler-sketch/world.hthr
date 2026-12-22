@@ -479,6 +479,48 @@ fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>
 
 theorem greeted: greet_all([b"Ada", b"Bo"], b"") == MkPair([3, 2], b"Hi AdaHi Bo") { Refl() }
 
+// ## Closures are a type
+// What a function carries with it, and what it does. `S` is found from the lambda.
+record Closure<S, A, B> {
+    state: S,
+    call: S → A → Pair<B, S>
+}
+
+fn map_closure<S, A, B>(xs: List<A>, f: Closure<S, A, B>) → Pair<List<B>, S> { map_with(xs, f.call, f.state) }
+
+// Its kinds are properties. This one only reads what it carries.
+record Reads<S, A, B>(f: Closure<S, A, B>) {
+    keeps: (s: S) → (x: A) → f.call(s, x).snd == s
+}
+
+// Then it is a plain function, and fits wherever one is wanted.
+fn plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f)) → A → B { |x| f.call(f.state, x).fst }
+
+theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>): map_with(xs, f.call, s) == MkPair(map(xs, |x: A| f.call(s, x).fst), s) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, xs) with (ih) => chain(map_eq(|z: S| MkPair(Cons(f.call(s, x).fst, map_with(xs, f.call, z).fst), map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(|p: Pair<List<B>, S>| MkPair(Cons(f.call(s, x).fst, p.fst), p.snd), _, _, ih))
+    }
+}
+
+theorem reading_is_plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), xs: List<A>): map_closure(xs, f) == MkPair(map(xs, plain(f, r)), f.state) { reading_from(f, r, f.state, xs) }
+
+// And one of our own: its calls may trade places, as when it counts. A parallel `map` would ask for this.
+record AnyOrder<S, A, B>(f: Closure<S, A, B>) {
+    state: (s: S) → (x, y: A) → f.call(f.call(s, x).snd, y).snd == f.call(f.call(s, y).snd, x).snd,
+    answer: (s: S) → (x, y: A) → f.call(f.call(s, y).snd, x).fst == f.call(s, x).fst
+}
+
+theorem neighbours<S, A, B>(f: Closure<S, A, B>, o: AnyOrder<S, A, B>(f), x, y: A, xs: List<A>): map_closure(Cons(x, Cons(y, xs)), f).snd == map_closure(Cons(y, Cons(x, xs)), f).snd { map_eq(|s: S| map_with(xs, f.call, s).snd, _, _, o.state(f.state, x, y)) }
+
+// Adds `n` to each, and carries `n`. That it only reads is seen by looking.
+fn adds(n: Nat) → Closure<Nat, Nat, Nat> { Closure(state = n, call = |n, x| MkPair(x + n, n)) }
+
+fn adds_reads(n: Nat) → Reads<Nat, Nat, Nat>(adds(n)) { Reads(keeps = |s, x| Refl()) }
+
+// Greets, and carries the file.
+fn greets_into<W>(inst to: Write<W>, w: W) → Closure<W, Text(), Nat> { Closure(state = w, call = |w, name| MkPair(len(name), greet(w, name))) }
+
 // # May things be separate values?
 // Every program that uses any number of things `I`, as a tree of what it asks for.
 inductive Asks<I, R> {
