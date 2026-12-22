@@ -1,0 +1,645 @@
+//! Terms, contexts and scopes for the reader.
+//!
+//! Every value, scope and proof that the reader makes is a closed function of
+//! the context it is made in. The kernel infers the type of a closed term once,
+//! so a later mention costs a few steps, however large the term is.
+use super::*;
+
+/// The library's names, by the module that declares them.
+const PLACES: &[(&str, &[&str])] = &[
+    ("native::table", &["MkTable", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
+    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "MkValue", "Vals", "bits"]),
+    ("native::scope", &["Place", "Places", "MkPlace", "Env", "no_values", "push_vals"]),
+    ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
+    ("native::code", &["In::here", "In::there", "Left", "route", "MkRoutine", "Code::jump", "Code::set", "Code::branch", "Code::block",
+        "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
+    ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
+    ("std::core::loop", &["Loop", "MkLoop", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "MkLower"]),
+    ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
+        "read_if", "read_loop", "read_call", "read_same", "never", "read_never", "with_items", "grown"]),
+    ("native::native", &["NativeCode", "MkNativeCode", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
+    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
+    ("std::core::pair", &["Pair", "MkPair", "Pair::fst", "Pair::snd"]),
+];
+
+/// What the reader uses of the standard library.
+const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
+
+impl crate::Module {
+    /// The names that `read` looks up in any use, to load them from the start.
+    pub fn read_names() -> impl Iterator<Item = String> {
+        // Constructors and fields come with their type.
+        PLACES.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
+            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| format!("{module}::{name}"))
+        })).chain(BASICS.iter().map(|&name| name.to_owned()))
+    }
+}
+
+/// A source term, and what the variables of its enclosing binders stand for.
+/// The others belong to the context, whose size was `level`.
+#[derive(Clone)]
+pub(super) struct Src { pub x: Local, pub env: Env, pub level: usize, pub of: Of }
+/// The function that a source term was written in, and what used that one.
+pub(super) type Of = Option<Rc<Used>>;
+pub(super) struct Used { pub id: u32, pub by: Of }
+pub(super) type Env = Option<Rc<Link>>;
+pub(super) struct Link { value: (Local, usize), up: Env, len: usize }
+
+/// A source term applied to arguments.
+#[derive(Clone)]
+pub(super) struct Exp { pub head: Src, pub args: Vec<Src> }
+
+/// A term of the context, as a closed function of its first `level` entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Fun { pub f: Local, pub level: usize }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Ty { Word(Width), Bit, Buffer(Width) }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum Width { W8, W16, W32, W64 }
+
+impl Width {
+    pub const ALL: [Self; 4] = [Self::W8, Self::W16, Self::W32, Self::W64];
+    pub fn bits(self) -> u64 { 8 << self as u32 }
+    fn name(self) -> &'static str { ["Width::w8", "Width::w16", "Width::w32", "Width::w64"][self as usize] }
+}
+
+#[derive(Clone, Copy)]
+struct Tree { size: usize, ty: Local, value: Fun }
+
+/// What is in scope at a point of the code: the types as a closed term, and the
+/// values. Both hold their tables in full, as `lib/native/table.hthr` lays them
+/// out, so that the kernel finds an entry without adding them all again.
+#[derive(Clone)]
+pub(super) struct Scope { pub size: usize, trees: Vec<Tree>, pub ts: Local, pub env: Fun }
+
+pub(super) struct Terms<'e, 'a, 'b> {
+    pub el: &'e mut Elab<'a, 'b>,
+    pub d: usize,
+    /// The types of the context, each over the ones before it.
+    pub ctx: Vec<Local>,
+    /// Where the parameters of the function are in it, for messages.
+    pub parameters: (usize, usize),
+    nodes: HashMap<N, Local>,
+    copies: HashMap<Local, Local>,
+    /// Functions without one of their parameters.
+    dropped: HashMap<(Local, usize), Local>,
+    shifts: HashMap<(Local, u32), Local>,
+    globals: HashMap<&'static str, u32>,
+    /// One list for each row of universes.
+    lists: HashMap<Vec<u32>, u32>,
+}
+
+impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
+    pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
+        // Ask for everything before giving up. A compact import loads what was
+        // missing and tries again.
+        let (mut globals, mut missing) = (HashMap::default(), None);
+        for &(module, names) in PLACES {
+            for &name in names {
+                let found = el.module.lookup(&format!("{module}::{name}")).or_else(|| {
+                    let (owner, part) = name.rsplit_once("::")?;
+                    let owner = el.module.lookup(&format!("{module}::{owner}"))?;
+                    let family = el.module.families.get(&owner)?;
+                    family.named_constructor(part)
+                        .or_else(|| family.projections.iter().position(|p| p.rsplit("::").next() == Some(part)).map(|i| owner + 2 + i as u32))
+                });
+                match found {
+                    Some(id) => { globals.insert(name, id); }
+                    None => { missing.get_or_insert_with(|| format!("{module}::{name}")); }
+                }
+            }
+        }
+        if let Some(name) = missing { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
+        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals, lists: HashMap::default() })
+    }
+
+    // Terms. Equal ones have equal ids.
+
+    pub fn put(&mut self, node: N) -> Result<Local> {
+        let node = match node {
+            N::Global(id, ls) if ls != 0 => N::Global(id, self.universes(ls)),
+            N::Rec(id, ls) if ls != 0 => N::Rec(id, self.universes(ls)),
+            node => node,
+        };
+        if let Some(&x) = self.nodes.get(&node) { return Ok(x) }
+        let x = self.el.a.put(node)?;
+        self.nodes.insert(node, x);
+        self.copies.insert(x, x);
+        Ok(x)
+    }
+
+    fn universes(&mut self, ls: u32) -> u32 {
+        let row = self.el.a.levels.args(ls).to_vec();
+        *self.lists.entry(row).or_insert(ls)
+    }
+
+    pub fn copy(&mut self, x: Local) -> Result<Local> {
+        if let Some(&y) = self.copies.get(&x) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let node = self.el.a.get(x).map(|y, _| self.copy(y))?;
+        let y = self.put(node)?;
+        self.copies.insert(x, y);
+        Ok(y)
+    }
+
+    pub fn shift(&mut self, x: Local, by: usize) -> Result<Local> {
+        if by == 0 || self.el.a.is_closed(x) { return Ok(x) }
+        if let Some(&y) = self.shifts.get(&(x, by as u32)) { return Ok(y) }
+        let y = self.el.a.shift(x, by as u32)?;
+        let y = self.copy(y)?;
+        self.shifts.insert((x, by as u32), y);
+        Ok(y)
+    }
+
+    pub fn sub(&mut self, body: Local, x: Local) -> Result<Local> {
+        let y = self.el.a.sub(body, x)?;
+        self.copy(y)
+    }
+
+    pub fn var(&mut self, i: usize) -> Result<Local> { self.put(N::Var(i as u32)) }
+    pub fn lam(&mut self, ty: Local, body: Local) -> Result<Local> { self.put(N::Lam(ty, body)) }
+    pub fn number(&mut self, n: usize) -> Result<Local> { self.put(N::Lit(n as u64)) }
+
+    pub fn apply(&mut self, mut f: Local, args: &[Local]) -> Result<Local> {
+        for &x in args { f = self.put(N::App(f, x))?; }
+        Ok(f)
+    }
+
+    pub fn id(&self, name: &'static str) -> u32 { *self.globals.get(name).unwrap_or_else(|| panic!("{name} isn't listed")) }
+
+    pub fn global(&mut self, name: &'static str) -> Result<Local> { self.global_id(self.id(name)) }
+
+    pub fn global_id(&mut self, id: u32) -> Result<Local> {
+        let zero = vec![0; self.el.module.arity(id).into()];
+        let levels = self.el.a.levels.list(zero)?;
+        self.put(N::Global(id, levels))
+    }
+
+    pub fn call(&mut self, name: &'static str, args: &[Local]) -> Result<Local> {
+        let f = self.global(name)?;
+        self.apply(f, args)
+    }
+
+    pub fn known(&mut self, name: &str) -> Result<u32> {
+        self.el.module.known(name).ok_or_else(|| err(format!("`read` needs `{name}`")))
+    }
+
+    /// `Refl(…)` in a `Squash`, where the kernel has to work out that `x` is
+    /// what it should be.
+    pub fn plainly(&mut self, ty: Local, x: Local) -> Result<Local> {
+        let (same, refl) = (self.put(N::Id(ty, x, x))?, self.refl(ty, x)?);
+        self.put(N::MkSquash(same, refl))
+    }
+
+    pub fn refl(&mut self, ty: Local, x: Local) -> Result<Local> { self.put(N::Refl(ty, x)) }
+
+    /// `x` without the innermost entry of the context, which it has no use for.
+    /// The names in `x` are functions of all entries up to some point, so they
+    /// get one parameter less, as if they had been given without that entry.
+    pub fn without(&mut self, x: Local) -> Result<Local> { self.drop_var(x, 0, &mut HashMap::default()) }
+
+    fn drop_var(&mut self, x: Local, i: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        if self.el.a.is_closed(x) { return self.copy(x) }
+        if let Some(&y) = memo.get(&(x, i)) { return Ok(y) }
+        self.el.a.tick(i as usize)?;
+        let node = self.el.a.get(x);
+        let y = match node {
+            N::Var(j) if j == i => return Err(err("`read`: a value of an arm depends on a fact that the source doesn't have")),
+            N::Var(j) => self.put(N::Var(if j > i { j - 1 } else { j }))?,
+            N::App(..) => {
+                let (mut f, mut args) = (x, vec![]);
+                while let N::App(g, a) = self.el.a.get(f) { args.push(a); f = g; }
+                args.reverse();
+                if self.el.a.is_closed(f) && let Some(k) = args.iter().position(|&a| self.el.a.get(a) == N::Var(i)) {
+                    args.remove(k);
+                    f = self.drop_parameter(f, k)?;
+                } else { f = self.drop_var(f, i, memo)?; }
+                for a in args { let a = self.drop_var(a, i, memo)?; f = self.put(N::App(f, a))?; }
+                f
+            }
+            node => {
+                let node = node.map(|y, binds| self.drop_var(y, i + binds, memo))?;
+                self.put(node)?
+            }
+        };
+        memo.insert((x, i), y);
+        Ok(y)
+    }
+
+    /// A closed function without parameter `k`.
+    fn drop_parameter(&mut self, f: Local, k: usize) -> Result<Local> {
+        if let Some(&g) = self.dropped.get(&(f, k)) { return Ok(g) }
+        let (mut types, mut body) = (vec![], f);
+        for _ in 0..=k {
+            let N::Lam(ty, b) = self.el.a.get(body) else { return Err(err("`read`: a value of an arm depends on a fact that the source doesn't have")) };
+            types.push(ty);
+            body = b;
+        }
+        types.pop();
+        let mut g = self.without(body)?;
+        for ty in types.into_iter().rev() { g = self.lam(ty, g)?; }
+        self.dropped.insert((f, k), g);
+        Ok(g)
+    }
+
+    /// Something of type `ty`, from a proof of `Empty`.
+    pub fn absurd(&mut self, ty: Local, h: Local) -> Result<Local> {
+        let (empty, ty) = (self.put(N::Empty(0))?, self.shift(ty, 1)?);
+        let motive = self.lam(empty, ty)?;
+        self.put(N::ElimEmpty(motive, h))
+    }
+
+    // The context.
+
+    pub fn level(&self) -> usize { self.ctx.len() }
+
+    /// `body` as a function of the innermost entry of the context.
+    pub fn leave(&mut self, body: Local) -> Result<Local> {
+        let ty = self.ctx.pop().unwrap();
+        self.lam(ty, body)
+    }
+
+    /// A closed function, applied to what it is a function of.
+    pub fn at(&mut self, v: Fun) -> Result<Local> {
+        let mut x = v.f;
+        for i in 0..v.level {
+            let arg = self.var(self.ctx.len() - 1 - i)?;
+            x = self.put(N::App(x, arg))?;
+        }
+        Ok(x)
+    }
+
+    pub fn as_fun(&self, x: Local) -> Option<Fun> {
+        let (mut f, mut args) = (x, vec![]);
+        while let N::App(g, a) = self.el.a.get(f) { args.push(a); f = g; }
+        args.reverse();
+        (self.el.a.is_closed(f) && matches!(self.el.a.get(f), N::Lam(..)) && !args.is_empty() && args.len() <= self.ctx.len()
+            && args.iter().enumerate().all(|(i, &a)| self.el.a.get(a) == N::Var((self.ctx.len() - 1 - i) as u32)))
+            .then_some(Fun { f, level: args.len() })
+    }
+
+    /// The closed function that gives `x`. It is a function of no more of the
+    /// context than it needs, so the same value gets the same one everywhere.
+    pub fn name(&mut self, x: Local) -> Result<Fun> {
+        if let Some(v) = self.as_fun(x) { return Ok(v) }
+        let least = self.least(x, 0, &mut HashMap::default()).map_or(self.ctx.len(), |i| i as usize);
+        let level = self.ctx.len() - least;
+        let mut f = if least == 0 { x } else { self.lower(x, least as u32, 0, &mut HashMap::default())? };
+        for i in (0..level).rev() { f = self.lam(self.ctx[i], f)?; }
+        Ok(Fun { f, level })
+    }
+
+    /// The innermost variable of the context that `x` mentions.
+    fn least(&self, x: Local, under: u32, memo: &mut HashMap<(Local, u32), Option<u32>>) -> Option<u32> {
+        if self.el.a.is_closed(x) { return None }
+        if let Some(&i) = memo.get(&(x, under)) { return i }
+        let mut found: Option<u32> = None;
+        match self.el.a.get(x) {
+            N::Var(i) => found = i.checked_sub(under),
+            node => {
+                let mut kids = vec![];
+                node.map(|y, binds| { kids.push((y, binds)); Ok(y) }).ok()?;
+                for (y, binds) in kids {
+                    if let Some(i) = self.least(y, under + binds, memo) { found = Some(found.map_or(i, |j| j.min(i))); }
+                }
+            }
+        }
+        memo.insert((x, under), found);
+        found
+    }
+
+    fn lower(&mut self, x: Local, by: u32, under: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        if self.el.a.is_closed(x) { return self.copy(x) }
+        if let Some(&y) = memo.get(&(x, under)) { return Ok(y) }
+        let node = match self.el.a.get(x) {
+            N::Var(i) if i >= under => N::Var(i - by),
+            node => node.map(|y, binds| self.lower(y, by, under + binds, memo))?,
+        };
+        let y = self.put(node)?;
+        memo.insert((x, under), y);
+        Ok(y)
+    }
+
+    // Source terms.
+
+    /// A term of the present context as a source term.
+    pub fn src(&self, x: Local) -> Src { Src { x, env: None, level: self.ctx.len(), of: None } }
+    pub fn exp(&self, x: Local) -> Exp { Exp { head: self.src(x), args: vec![] } }
+
+    /// The body of a binder, whose variable stands for `x`.
+    pub fn bind(&self, s: &Src, body: Local, x: Local) -> Src {
+        let len = s.env.as_ref().map_or(0, |e| e.len) + 1;
+        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len })), level: s.level, of: s.of.clone() }
+    }
+
+    pub fn child(&self, s: &Src, x: Local) -> Src { Src { x, ..s.clone() } }
+
+    /// What a variable of a source term stands for.
+    pub fn stands_for(&mut self, s: &Src, i: usize) -> Result<Local> {
+        let len = s.env.as_ref().map_or(0, |e| e.len);
+        if i >= len { return self.var(i - len + self.ctx.len() - s.level) }
+        let mut e = s.env.as_ref().unwrap();
+        for _ in 0..i { e = e.up.as_ref().unwrap(); }
+        let (x, level) = e.value;
+        self.shift(x, self.ctx.len() - level)
+    }
+
+    /// A source term as a term of the present context.
+    pub fn term(&mut self, s: &Src) -> Result<Local> { self.term_at(s, s.x, 0, &mut HashMap::default()) }
+
+    fn term_at(&mut self, s: &Src, x: Local, under: usize, memo: &mut HashMap<(Local, usize), Local>) -> Result<Local> {
+        if self.el.a.is_closed(x) { return self.copy(x) }
+        if let Some(&y) = memo.get(&(x, under)) { return Ok(y) }
+        self.el.a.tick(under)?;
+        let y = match self.el.a.get(x) {
+            N::Var(i) if (i as usize) < under => self.var(i as usize)?,
+            N::Var(i) => {
+                let y = self.stands_for(s, i as usize - under)?;
+                self.shift(y, under)?
+            }
+            node => {
+                let node = node.map(|y, binds| self.term_at(s, y, under + binds as usize, memo))?;
+                self.put(node)?
+            }
+        };
+        memo.insert((x, under), y);
+        Ok(y)
+    }
+
+    pub fn whole(&mut self, e: &Exp) -> Result<Local> {
+        let mut x = self.term(&e.head)?;
+        for a in &e.args {
+            let a = self.term(a)?;
+            x = self.put(N::App(x, a))?;
+        }
+        Ok(x)
+    }
+
+    pub fn whnf(&mut self, x: Local) -> Result<Local> {
+        let y = self.el.a.whnf(self.el.module, x, self.d)?;
+        self.copy(y)
+    }
+
+    pub fn show(&mut self, x: Local) -> String {
+        // Values with a name of their own are written out again.
+        let y = self.written(x, &mut HashMap::default()).unwrap_or(x);
+        let (level, (before, count)) = (self.ctx.len(), self.parameters);
+        let named = |i: usize| {
+            let at = level.checked_sub(i + 1)?;
+            Some(match at.checked_sub(before) { Some(k) if k < count => format!("arg{}", k + 1), _ => format!("v{at}") })
+        };
+        let text = self.el.format_named(y, 0, &named);
+        if text.chars().count() > 160 { text.chars().take(157).chain("...".chars()).collect() } else { text }
+    }
+
+    fn written(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        let mut y = x;
+        while let N::App(..) = self.el.a.get(y) {
+            let next = self.el.a.beta(y)?;
+            let next = self.copy(next)?;
+            if next == y { break }
+            y = next;
+        }
+        let node = self.el.a.get(y).map(|z, _| self.written(z, memo))?;
+        y = self.put(node)?;
+        memo.insert(x, y);
+        Ok(y)
+    }
+
+    // Types and values of the compiler's language.
+
+    pub fn width(&mut self, w: Width) -> Result<Local> { self.global(w.name()) }
+
+    pub fn ty(&mut self, t: Ty) -> Result<Local> {
+        match t {
+            Ty::Bit => self.global("Ty::bit"),
+            Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
+            Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
+        }
+    }
+
+    pub fn val(&mut self, t: Ty) -> Result<Local> {
+        let t = self.ty(t)?;
+        self.call("Val", &[t])
+    }
+
+    fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
+        let family = self.known("List")?;
+        let family = &self.el.module.families[&family];
+        let (nil, cons) = (family.named_constructor("Nil").unwrap(), family.named_constructor("Cons").unwrap());
+        let (nil, cons) = (self.global_id(nil)?, self.global_id(cons)?);
+        let mut out = self.apply(nil, &[elem])?;
+        for &x in xs.iter().rev() { out = self.apply(cons, &[elem, x, out])?; }
+        Ok(out)
+    }
+
+    pub fn tys(&mut self, us: &[Ty]) -> Result<Local> {
+        let ty = self.global("Ty")?;
+        let us = us.iter().map(|&u| self.ty(u)).collect::<Result<Vec<_>>>()?;
+        self.list_of(ty, &us)
+    }
+
+    pub fn list_type(&mut self, elem: Local) -> Result<Local> {
+        let list = self.known("List")?;
+        let list = self.global_id(list)?;
+        self.apply(list, &[elem])
+    }
+
+    /// Ways out, from the inside out.
+    pub fn ways<'x>(&mut self, outs: impl Iterator<Item = &'x Vec<Ty>>) -> Result<Local> {
+        let ty = self.global("Ty")?;
+        let tys = self.list_type(ty)?;
+        let outs = outs.map(|us| self.tys(us)).collect::<Result<Vec<_>>>()?;
+        self.list_of(tys, &outs)
+    }
+
+    pub fn vals(&mut self, us: &[Ty]) -> Result<Local> {
+        let us = self.tys(us)?;
+        self.call("Vals", &[us])
+    }
+
+    pub fn push_all(&mut self, us: Local, ts: Local) -> Result<Local> {
+        let ty = self.global("Ty")?;
+        self.call("Table::push_all", &[ty, us, ts])
+    }
+
+    pub fn left(&mut self, outs: Local) -> Result<Local> { self.call("Left", &[outs]) }
+
+    /// `(x, (y, …, ()))`, of the type `types(rest)` from each point on.
+    fn row(&mut self, xs: &[(Local, Local)], tail: Vec<Local>) -> Result<Local> {
+        let mut out = self.put(N::Triv(0))?;
+        for (i, &(ty, x)) in xs.iter().enumerate().rev() { out = self.call("MkPair", &[ty, tail[i + 1], x, out])?; }
+        Ok(out)
+    }
+
+    pub fn tuple(&mut self, us: &[Ty], xs: &[Local]) -> Result<Local> {
+        let tail = (0..=us.len()).map(|i| self.vals(&us[i..])).collect::<Result<_>>()?;
+        let xs = us.iter().zip(xs).map(|(&u, &x)| Ok((self.val(u)?, x))).collect::<Result<Vec<_>>>()?;
+        self.row(&xs, tail)
+    }
+
+    pub fn place(&mut self, ts: Local, (n, t): (usize, Ty)) -> Result<Local> {
+        let (ty, t, n) = (self.global("Ty")?, self.ty(t)?, self.number(n)?);
+        let (option, some) = (self.known("Option")?, self.known("Some")?);
+        let (option, some) = (self.global_id(option)?, self.global_id(some)?);
+        let (option, some) = (self.apply(option, &[ty])?, self.apply(some, &[ty, t])?);
+        let ok = self.plainly(option, some)?;
+        self.call("MkPlace", &[ts, t, n, ok])
+    }
+
+    /// That the table has the value `v` at place `n`.
+    pub fn holds_at(&mut self, t: Ty, v: Local) -> Result<Local> {
+        let (value, t) = (self.global("Value")?, self.ty(t)?);
+        let (option, some) = (self.known("Option")?, self.known("Some")?);
+        let (option, some) = (self.global_id(option)?, self.global_id(some)?);
+        let v = self.call("MkValue", &[t, v])?;
+        let (option, some) = (self.apply(option, &[value])?, self.apply(some, &[value, v])?);
+        self.refl(option, some)
+    }
+
+    /// The same for several places, one after another.
+    pub fn has_all(&mut self, ts: Local, env: Local, xs: &[(usize, Ty)], vs: &[Local]) -> Result<Local> {
+        let us: Vec<_> = xs.iter().map(|x| x.1).collect();
+        let mut out = self.put(N::Triv(0))?;
+        for i in (0..xs.len()).rev() {
+            let (u, rest) = (self.ty(us[i])?, self.tys(&us[i + 1..])?);
+            let (x, more) = (self.place(ts, xs[i])?, self.places(ts, &xs[i + 1..])?);
+            let (tail, p) = (self.tuple(&us[i + 1..], &vs[i + 1..])?, self.holds_at(us[i], vs[i])?);
+            out = self.call("has_more", &[ts, env, u, rest, x, more, vs[i], tail, p, out])?;
+        }
+        Ok(out)
+    }
+
+    pub fn places(&mut self, ts: Local, xs: &[(usize, Ty)]) -> Result<Local> {
+        let us: Vec<_> = xs.iter().map(|x| x.1).collect();
+        let tail = (0..=us.len()).map(|i| {
+            let us = self.tys(&us[i..])?;
+            self.call("Places", &[ts, us])
+        }).collect::<Result<_>>()?;
+        let xs = xs.iter().map(|&x| {
+            let t = self.ty(x.1)?;
+            Ok((self.call("Place", &[ts, t])?, self.place(ts, x)?))
+        }).collect::<Result<Vec<_>>>()?;
+        self.row(&xs, tail)
+    }
+
+    /// Label `k`, counted from the inside.
+    pub fn label(&mut self, outs: &[Vec<Ty>], k: usize) -> Result<Local> {
+        let ty = self.global("Ty")?;
+        let tys = self.list_type(ty)?;
+        let (rest, us) = (self.ways(outs[k + 1..].iter())?, self.tys(&outs[k])?);
+        let mut l = self.call("In::here", &[tys, rest, us])?;
+        for i in (0..k).rev() {
+            let (rest, u) = (self.ways(outs[i + 1..].iter())?, self.tys(&outs[i])?);
+            l = self.call("In::there", &[tys, rest, us, u, l])?;
+        }
+        Ok(l)
+    }
+
+    /// A label for each way that a routine returns.
+    pub fn routes(&mut self, outs: &[Vec<Ty>], labels: &[usize], os: &[Vec<Ty>]) -> Result<Local> {
+        let (ways, ty) = (self.ways(outs.iter())?, self.global("Ty")?);
+        let tys = self.list_type(ty)?;
+        let label_in = self.el.module.built_by(self.id("In::here")).unwrap();
+        let label_in = self.global_id(label_in)?;
+        let mut types = vec![self.put(N::Unit(0))?];
+        for o in os.iter().rev() {
+            let o = self.tys(o)?;
+            let one = self.apply(label_in, &[tys, ways, o])?;
+            let rest = *types.last().unwrap();
+            types.push(one);
+            let both = self.call("Pair", &[one, rest])?;
+            types.push(both);
+        }
+        let mut out = self.put(N::Triv(0))?;
+        for (i, &k) in labels.iter().enumerate().rev() {
+            let at = 2 * (os.len() - 1 - i);
+            let l = self.label(outs, k)?;
+            out = self.call("MkPair", &[types[at + 1], types[at], l, out])?;
+        }
+        Ok(out)
+    }
+
+    pub fn word_type(&mut self, w: Width) -> Result<Local> {
+        let (word, n) = (self.known("BitVec")?, self.number(w.bits() as usize)?);
+        let word = self.global_id(word)?;
+        self.apply(word, &[n])
+    }
+
+    // Scopes.
+
+    pub fn empty_scope(&mut self) -> Result<Scope> {
+        let ty = self.global("Ty")?;
+        let ts = self.call("Table::empty", &[ty])?;
+        let env = self.global("no_values")?;
+        Ok(Scope { size: 0, trees: vec![], ts, env: Fun { f: env, level: 0 } })
+    }
+
+    fn items(&mut self, elem: Local, trees: &[(usize, Local)]) -> Result<Local> {
+        let mut out = self.call("Items::none", &[elem])?;
+        for &(size, tree) in trees.iter().rev() {
+            let size = self.number(size)?;
+            out = self.call("Items::more", &[elem, size, tree, out])?;
+        }
+        Ok(out)
+    }
+
+    /// The scope with one more value.
+    pub fn grow(&mut self, s: &Scope, t: Ty, v: Local) -> Result<Scope> {
+        let (elem, value) = (self.global("Ty")?, self.global("Value")?);
+        let ty = self.ty(t)?;
+        let held = self.call("MkValue", &[ty, v])?;
+        let mut trees = s.trees.clone();
+        let new = if let [.., b, a] = trees[..] && a.size == b.size {
+            trees.truncate(trees.len() - 2);
+            let (near, far) = (self.at(a.value)?, self.at(b.value)?);
+            let tree = self.call("Tree::node", &[value, held, near, far])?;
+            Tree { size: 2 * a.size + 1, ty: self.call("Tree::node", &[elem, ty, a.ty, b.ty])?, value: self.name(tree)? }
+        } else {
+            let tree = self.call("Tree::one", &[value, held])?;
+            Tree { size: 1, ty: self.call("Tree::one", &[elem, ty])?, value: self.name(tree)? }
+        };
+        trees.push(new);
+        let size = self.number(s.size + 1)?;
+        let nat = self.put(N::Nat)?;
+        let sized = self.plainly(nat, size)?;
+        let row: Vec<_> = trees.iter().rev().map(|t| (t.size, t.ty)).collect();
+        let types = self.items(elem, &row)?;
+        let items = self.known_items(elem)?;
+        let full = self.plainly(items, types)?;
+        let ts = self.call("with_items", &[elem, s.ts, ty, size, types, sized, full])?;
+        let row = trees.iter().rev().map(|t| Ok((t.size, self.at(t.value)?))).collect::<Result<Vec<_>>>()?;
+        let values = self.items(value, &row)?;
+        let items = self.known_items(value)?;
+        let full = self.plainly(items, values)?;
+        let env = self.at(s.env)?;
+        let before = self.env_values(s.ts, env)?;
+        let vals = self.call("with_items", &[value, before, held, size, values, sized, full])?;
+        let table = self.table_of(elem)?;
+        let p = self.plainly(table, ts)?;
+        let table = self.table_of(value)?;
+        let q = self.plainly(table, vals)?;
+        let env = self.call("grown", &[s.ts, ty, env, v, ts, vals, p, q])?;
+        Ok(Scope { size: s.size + 1, trees, ts, env: self.name(env)? })
+    }
+
+    fn known_items(&mut self, elem: Local) -> Result<Local> {
+        let id = self.el.module.built_by(self.id("Items::none")).unwrap();
+        let items = self.global_id(id)?;
+        self.apply(items, &[elem])
+    }
+
+    fn table_of(&mut self, elem: Local) -> Result<Local> {
+        let id = self.id("MkTable") - 1;
+        let table = self.global_id(id)?;
+        self.apply(table, &[elem])
+    }
+
+    fn env_values(&mut self, ts: Local, env: Local) -> Result<Local> {
+        let vals = self.id("Env") + 2;
+        let vals = self.global_id(vals)?;
+        self.apply(vals, &[ts, env])
+    }
+}

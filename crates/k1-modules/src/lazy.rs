@@ -71,13 +71,15 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())) {
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
             } else if let Some(rule) = row.grind_rule() {
                 rules.entry(rule.trigger).or_default().push(row);
                 rule.lemma
+            } else if row.table == "native" {
+                row.head.as_str()
             } else { return Err(invalid("invalid registration")) };
             if slots.get(row.decl_id as usize).is_none_or(|s| s.name != target) {
                 return Err(invalid("invalid registered target"))
@@ -150,6 +152,7 @@ impl<'a> Index<'a> {
                 seed(&path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
             }
         }
+        if ast.symbols.contains(&"read") { for name in Module::read_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord")] {
             if tokens.contains(op) { seed(class); }
@@ -178,6 +181,13 @@ impl<'a> Index<'a> {
             self.close(&mut selected, &unfold, full, live, &mut bodies)?;
             let mut delta = RegistryDelta::default();
             delta.entries.extend(live_rows.iter().copied().cloned());
+            // `read` takes whatever is registered for native code.
+            if ast.symbols.contains(&"read") {
+                delta.entries.extend(view.table("native").iter().cloned());
+                let before = selected.len();
+                selected.extend(delta.entries.iter().map(|r| r.decl_id as usize));
+                if selected.len() != before { continue }
+            }
             if ast.symbols.contains(&"grind") {
                 for &i in &selected {
                     if let Some(entries) = self.rules.get(self.slots[i].name.as_str()) {

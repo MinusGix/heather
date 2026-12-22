@@ -1570,9 +1570,9 @@ fn shared_constructor_names_cross_modules() {
 }
 
 // The loader asks for these names by text. A renamed one would just not be
-// loaded, and a loop or a condition that needs it would fail to elaborate.
+// loaded, and a loop, a condition or `by read` would fail without it.
 #[test]
-fn names_that_conditions_load_are_in_the_library() {
+fn names_that_the_elaborator_loads_are_in_the_library() {
     fn declared(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -1592,8 +1592,20 @@ fn names_that_conditions_load_are_in_the_library() {
         }
     }
     let mut names = std::collections::BTreeSet::new();
-    declared(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std"), &mut names);
+    let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    declared(&lib, &mut names);
     let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true)
         .filter(|name| !names.contains(*name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
+    assert_eq!(missing, [""; 0]);
+    // These have their module in front. They may be constructors or fields, so
+    // look for the last word in the module's file. The rest has no module.
+    let missing: Vec<_> = heather_elab_v2_arena::Module::read_names().filter(|path| {
+        let last = path.rsplit("::").next().unwrap();
+        let word = last.strip_prefix("Mk").unwrap_or(last);
+        let file = path.match_indices("::").map(|(i, _)| lib.join(path[..i].replace("::", "/")).with_extension("hthr")).find(|f| f.is_file());
+        let Some(file) = file else { return !names.contains(path) && path != "Some" };
+        let text = fs::read_to_string(file).unwrap();
+        !text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
+    }).collect();
     assert_eq!(missing, [""; 0]);
 }

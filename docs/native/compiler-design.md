@@ -164,12 +164,19 @@ This is how the elaborator hands over ordinary code:
 Two problems are left: [a `match` arm doesn't know how its test came out](../../issues/match-arm-equation-k1.md), as an `if` in a function with a measure now does, and
 [constructors hide functions of the same name](../../issues/constructors-shadow-functions.md).
 
+Reading real functions (§7) added more. They are about the source, not about code:
+
+- [Words can't be used like numbers](../../issues/words-written-like-numbers.md): no `u64`, no `i + 1`, no `xs[i]`.
+  So today "most code should" in the table is not yet something that a user would want to write.
+- [A block of many `let`s](../../issues/let-chain-cost-k1.md) costs the elaborator far more than its length, and 200 don't check.
+- [A recursive call inside a function argument](../../issues/decreases-call-inside-function-argument.md) has no equation.
+
 ## 6. The intermediate language
 
-**Agreed** in its main lines: typed, scoped, buffers as values. **Proposed:** labels, the shape of
-operations, and numbers as places. The sketch checks all of it except the last.
+**Agreed** in its main lines: typed, scoped, buffers as values, labels. **Built** in
+[`lib/native`](../../lib/native/entry.hthr), with everything below proved for all code.
 
-**Five forms of code.**
+**Six forms of code.**
 
 ```heather
 inductive Code: List<List<Ty>> → List<Ty> → Sort {
@@ -177,7 +184,8 @@ inductive Code: List<List<Ty>> → List<Ty> → Sort {
     set(…),       // name the result of one operation, then go on
     branch(…),    // two ways on
     block(…),     // run the first part, and come back here when it jumps to the new label
-    repeat(…)     // a loop: a jump to its own label is the next round
+    repeat(…),    // a loop: a jump to its own label is the next round
+    call(…)       // run a routine by name, and leave to a label for each way it returns
 }
 ```
 
@@ -240,15 +248,23 @@ out are spelled out. That is the elaborator and missing tactics, not the languag
 "move this through that" and better inference on the list. The one place where types cost something real was comparing two
 typed operations for equality. It took about 200 lines, once.
 
-**Elegant and fast (agreed).** Work on a program should grow like the program, in the kernel too. The sketch isn't there yet.
+**Elegant and fast (agreed).** Work on a program should grow like the program, in the kernel too.
 
-*Places have to become numbers.* It counts a place in steps: the third value is "one further than one
-further than here". The kernel then does quadratic work. Folding constants over 100 operations took about 0.15 s,
-200 took 0.5 s, and 400 ran out of steps. Counting from the *outside* in, as a number with a proof of its type,
-means that a place never changes when something new comes into scope. The kernel has fast numbers, and the
-language's interface (look up, move, extend) stays as it is. The values in scope, and what is known about them, then need a
-structure with quick lookup instead of a list. This is the first thing to do when building it, measured on programs
-of 100, 1,000 and 10,000 operations.
+*Places are numbers.* A place is a number, counted from the outside in, with a proof of its type. It never changes when
+something new comes into scope. The sketch counted a place in steps from the inside, and the kernel then did
+quadratic work: 400 operations ran out of steps.
+
+*Values are in a table.* [`Table`](../../lib/native/table.hthr) is a list of trees whose sizes double, so adding takes a constant number
+of steps and looking up takes as many as the size has digits. The values in scope are one, and what a pass knows about
+them is another. Folding constants takes 4,000 kernel steps for each operation, the same for a hundred operations and for 10,000.
+
+*Two things were needed for that.* The proofs in a scope are squashed, so comparing two scopes never opens them. And the kernel
+compared two written-out structs by evaluating each of their fields. It now compares the fields as they are written.
+That made a proof about 100 operations go from 94 million steps to 1.6 million, and helps every user of structs.
+
+**Routines.** A program is a function from a routine's name and types to its code. A call says which routine it wants, and
+never holds its code. Running has a call depth, and `Returns(p)` says that some depth is enough. A routine returns in one way.
+`by_measure` proves recursion: if each call with a smaller measure is right, all are.
 
 **Memory** stays a value: an operation takes a list of bytes and gives a list of bytes.
 
@@ -277,54 +293,103 @@ operations they are.
 
 ## 7. Reading a function
 
-**Agreed:** one theorem for each form of control, and `Refl()` for the rest.
+**Built.** `by read` proves `Native(f)`, for an ordinary function `f`:
 
-The reader turns a function into code, along with the proof that the code computes the function.
+```heather
+fn mix(a, b: BitVec(64)) → BitVec(64) { BitVec::bxor(BitVec::add(a, b), b) }
+
+fn mix_native → Native(mix) { by read }
+```
+
+`Native(f)` holds a routine, how arguments and results are passed, the code, what the code needs of the program it is in, and a proof
+that the routine returns what `f` returns, for all arguments. The
+[examples](../../lib/native/examples) are `sum`, `memchr`, `memcmp`, `memcpy`, CRC-32 with its table, insertion sort, and
+functions that call each other. None has a proof about code written by hand.
 
 **It can't produce wrong code and find out later (agreed).** "The compiler generated bad code, so it failed" is a miserable
 message even when nothing unsound happened. So the reader never makes code first and looks for a proof
-second. It works with values that are both at once, "code that computes `e`", and has one way to join them for each form of
-control. What it can't read, it refuses at that expression of the *source*, before making any code. Which forms
-those are is written down, and a test covers each.
+second. What it has at every point is code together with the proof that it computes the source expression, and one theorem
+for each form of control joins them:
 
-The previous compiler needed dozens of library files for
-such proofs, by code shape: a file for windows, one for guarded arrays, one for heaps.
+| Source | Theorem |
+| --- | --- |
+| the end: a result, the next round, a value for what follows | `read_jump` |
+| one operation | `read_set`, with the theorem that is the form for that operation |
+| a test | `read_if` |
+| something that is computed first and then used | `read_block` |
+| a `match` on a choice that other code makes | `read_split`: each constructor is a label |
+| a loop | `read_loop` |
+| a call | `read_call`, with the callee's theorem and not its code |
+| a function that calls itself | induction on the number that goes down |
 
-The sketch does this for a byte search: 64-bit words, a buffer, two tests, an early return. Its proof has the
-shape of the code, with `Refl()` wherever it leaves:
+**The reader is a tactic in Rust that applies these theorems.** It has to look inside a function's definition,
+which a Heather function can't do. A reader in Heather would work on a description of the source. Something would have to make
+that description and prove that it means the source, and that is the reader's own problem again. The tactic isn't
+trusted: a mistake in it gives a proof that the kernel refuses.
 
-```heather
-match more {                                  // i < n?
-    Inr(h) => MkPair((), take_no(…, h, Refl())),
-    Inl(h) => MkPair((), take_yes(…, h, MkPair(in_bounds, MkPair((), match found {   // xs[i] == c?
-        Inl(g) => take_yes(…, g, Refl()),
-        Inr(g) => take_no(…, g, MkPair((), MkPair((), Refl())))
-    }))))
-}
-```
+**Three things keep it linear.** The first is the kernel's comparison of structs (§6). Then, every value, scope and proof that the reader makes is a closed function of its context, and the kernel
+infers the type of a closed term once. And a value that has been computed is found again by what it is, so a `let` that the elaborator
+copied to each use is computed once.
 
-One theorem, `loop_goes`, turns that round into the whole loop. It is proved once, for every loop, every way of
-holding its state and every way of handing over its result. Starting at 1, returning the wrong value and leaving
-out the bounds proof are each refused.
+**What it reads.** The parameters and results that are there at run time are words of 8, 16, 32 or 64 bits, `Bool`, lists of such words, and
+structs of these. Proofs, types, and a `Nat` that is only there for the proofs can be anywhere, and aren't passed.
 
-**At scale.** What I expect, and what would prove me wrong:
+- *Results* can also be a choice between constructors, such as `Option`. Each constructor is a way for the routine to return.
+- *Control:* tests, matches on structs and on choices, arms that get a proof of how the test came out, arms that nothing reaches, the library's `Loop`, loops inside
+  each other with exits from several at once, and `decreases`. The test that `if` and `while` make (`Decide`) is one of these.
+- *Calls:* a function without a loop of its own is read in place. One with `register native` is called.
+- *Operations:* the theorems in [forms.hthr](../../lib/native/forms.hthr). A `Nat` that a word holds can be compared and used as an index:
+  `at(xs, BitVec::toNat(i), h)` is a load.
 
-- *Nobody writes these proofs.* The reader builds them along with the code, and the pieces join without
-  looking inside each other. A person sees one only when it fails.
-- *The proof grows like the code*, because each form adds its own layer. The risk is the kernel
-  computing the same thing at each layer. Measure it on something with a few hundred operations before
-  anything is built on top.
-- *Each function is tied on its own.* A call uses the callee's theorem, not its code.
-- *Sources that don't look like their code* are the real limit. A fold with a function argument, a
-  `match` on a tree and a string builder each need a rule that says how that form is read. Those rules
-  are theorems too, and a library can add one for its own combinators, as in
-  [Rupicola](https://pldi22.sigplan.org/details/pldi-2022-pldi/39/Relational-Compilation-for-Performance-Critical-Applications).
+**A library adds a form by proving a theorem**, and `register native name;`. There are three kinds:
 
-If the leaves stop being `Refl()`, we change the language's meaning and not the proofs.
+- `Computes(o, xs, e)`: the operation `o` computes `e`.
+- `BitVec::toNat(x) == n`: the word `x` holds the number `n`.
+- `e == e2`: read `e2` in place of `e`. This is how a library says how its own combinator is to be read. Division, which has an answer for zero
+  that no processor gives, is an example.
+
+**What it refuses**, at the expression in the source, with a [test](../../crates/k1-cli/tests/native_read.rs) for the most common reasons:
+
+| Expression | Reason |
+| --- | --- |
+| A result that no register or buffer holds, such as a `Nat`, a function or a 24-bit word | the code would leave it out, and the theorem would say nothing about it |
+| A match on a `Nat`, or a `Nat` as an index without a word for it | no word holds it |
+| A list taken apart one item at a time, or built that way | it is a buffer. Use a loop over its places |
+| A choice as a parameter, or in a loop's state | nothing stores which constructor it is |
+| A call of a function that is a parameter | the code to call isn't known |
+| A call of a function that calls itself | read it on its own first |
+
+The first row was a real mistake in the reader, found by the test. Such a function was *accepted*, with a true theorem that
+said nothing about the missing part. "No wrong code" is only as good as what the theorem says, so the reader now checks
+that the theorem covers the whole result.
+
+**How it grows**, in milliseconds for the reader and the kernel together, on top of the function itself:
+
+| Size | Operations in a row | Tests in a row | Calls of a small function |
+| ---: | ---: | ---: | ---: |
+| 25 | 94 | 123 | 78 |
+| 50 | 58 | 146 | 94 |
+| 100 | 120 | 271 | 179 |
+
+(2026-12-22, the least CPU time of six runs on a machine doing other work, so single numbers are off by up to a third.) The kernel's own count
+of steps is steadier. Before recursion was added, it was 15,000 to 16,000 for each operation and 39,000 to 41,000 for each test, at all three sizes. At 100 tests, checking the
+source function costs more than reading it.
+
+**What it doesn't do yet:**
+
+- [`for` loops](../../issues/read-counted-loops.md). They count with a `Nat` or take a list apart.
+- `while` over words is waiting for a way to prove that the distance left goes down. The reader takes the loop that it becomes.
+- Two functions that call each other. Nobody has tried it.
+- [Its helpers' names](../../issues/native-library-short-names.md) come into the user's scope.
+
+**What turned out differently.** We expected one theorem for each form of control, and `Refl()` for the rest. The forms for plain
+operations are indeed proved by `Refl()`. But the reader names the form instead of leaving the kernel to find out what the operation
+computes. Two forms of control were missing from the design: a `match` on a choice that other code makes, and arms
+that nothing reaches. The language's meaning stayed as it was.
 
 ## 8. Results that carry their proofs
 
-**Agreed.** The types are checked in the sketch.
+**Agreed**, and built for optimizations in [knowledge.hthr](../../lib/native/knowledge.hthr).
 
 ```heather
 // New code, and the proof that it leaves as the old code did.
@@ -367,6 +432,15 @@ compiled, running it natively removes most of the cost as well (§12).
 **Succeeding is part of the claim.** Every program in the supported set gets code. "Supported" has to be
 something a user can see in the program. It can't mean "the compiler didn't refuse".
 [The earlier note](proving-the-compiler-design.md) argues this well.
+
+**Putting functions together.** `Native(f)` says what it `needs`: a `Linked` for each function that it calls. A program that is written
+out finds each routine by computing, so linking is checked by `Refl()`:
+
+```heather
+theorem twice_runs: Native::Runs(twice_native, both_of) { … Native::link(…, Refl(), …) … }
+```
+
+No theorem about a caller looks into the code of what it calls. A program with one routine missing can't be linked.
 
 ## 9. Optimizations
 

@@ -21,6 +21,9 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   the hypotheses in scope and shows values for a false claim. Put
   `import std::tactic::bv_decide;` in the file. It multiplies only by constants. See
   [what it reads and what it costs](tactics/bv-decide-design.md).
+- `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes
+  it. Import `native::native` and `native::forms`. See
+  [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
 - `by rw(h, k)` rewrites the goal with equations.
 - `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
   bare `by ...`. Name it with `have` first.

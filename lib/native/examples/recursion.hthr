@@ -1,0 +1,81 @@
+// Functions that call themselves.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::order;
+import std::data::list::words;
+import native::native;
+import native::forms;
+import self::counting;
+
+theorem two: BitVec::toNat(BitVec::ofNat(2, n := 64)) == 2 { BitVec::toNat_ofNat(64, 2, le_of_leb(_, _, Refl())) }
+
+theorem from_two(n: BitVec(64), h: BitVec::unsigned_lt_bit(n, BitVec::ofNat(2)) == false): 2 <= BitVec::toNat(n) { along(|k: Nat| k <= BitVec::toNat(n), two, Form::not_below(_, _, h)) }
+
+theorem back(n, c: BitVec(64), k: Nat, is: BitVec::toNat(c) == k, p: 0 < k, h: k <= BitVec::toNat(n)): BitVec::toNat(BitVec::sub(n, c)) < BitVec::toNat(n) { less_by(_, k, _, along(|k: Nat| BitVec::toNat(BitVec::sub(n, c)) + k == BitVec::toNat(n), is, take_away(n, c, along(|k: Nat| k <= BitVec::toNat(n), flip(is), h))), p) }
+
+theorem from_one(n: Nat, h: 2 <= n): 1 <= n { by omega }
+
+// The two words before `n`, unless `n` is below two.
+struct Fewer(n: BitVec(64)) {
+    one: BitVec(64),
+    two: BitVec(64),
+    less: BitVec::toNat(one) < BitVec::toNat(n),
+    least: BitVec::toNat(two) < BitVec::toNat(n)
+}
+
+fn fewer(n: BitVec(64)) → Option<Fewer(n)> { Form::by_test(BitVec::unsigned_lt_bit(n, BitVec::ofNat(2)), |_| None, |h| Some(MkFewer(BitVec::sub(n, BitVec::one()), BitVec::sub(n, BitVec::ofNat(2)), back(n, _, 1, one_is_one, le_of_leb(_, _, Refl()), from_one(_, from_two(n, h))), back(n, _, 2, two, le_of_leb(_, _, Refl()), from_two(n, h))))) }
+
+// Two calls, and work after them.
+fn fibonacci(n: BitVec(64)) → BitVec(64) decreases BitVec::toNat(n) {
+    match fewer(n) {
+        None => n,
+        Some(s) => match s {
+            MkFewer(a, b, _, _) => BitVec::add(fibonacci(a), fibonacci(b))
+        }
+    }
+}
+
+fn fibonacci_native → Native(fibonacci) { by read }
+
+// Another argument, a proof, and a call that comes last.
+fn add_up(xs: List<BitVec(8)>, n: BitVec(64), total: BitVec(8), room: BitVec::toNat(n) <= len(xs)) → BitVec(8) decreases BitVec::toNat(n) {
+    match fewer(n) {
+        None => total,
+        Some(s) => match s {
+            MkFewer(a, _, low, _) => add_up(xs, a, BitVec::add(total, at(xs, BitVec::toNat(a), lt_of_lt_of_le(_, _, _, low, room))), le_trans(_, _, _, le_of_lt(_, _, low), room))
+        }
+    }
+}
+
+fn add_up_native → Native(add_up) { by read }
+
+// The result of a call decides what comes next.
+inductive Side {
+    left_side,
+    middle_side,
+    right_side
+}
+
+fn side(n: BitVec(64)) → Side decreases BitVec::toNat(n) {
+    match fewer(n) {
+        None => Side::left_side,
+        Some(s) => match s {
+            MkFewer(a, b, _, _) => match side(a) {
+                left_side => Side::middle_side,
+                middle_side => Side::right_side,
+                right_side => side(b)
+            }
+        }
+    }
+}
+
+fn side_native → Native(side) { by read }
+
+// A caller, once the function has code.
+register native fibonacci_native;
+
+fn two_fibonacci(n, m: BitVec(64)) → BitVec(64) { BitVec::bxor(fibonacci(n), fibonacci(BitVec::add(n, m))) }
+
+fn two_fibonacci_native → Native(two_fibonacci) { by read }

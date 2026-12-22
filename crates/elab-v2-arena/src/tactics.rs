@@ -10,6 +10,7 @@ mod bv;
 pub(super) mod grind;
 mod carrier;
 mod linear;
+mod read;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -26,7 +27,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
-        | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
+        | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
 
 impl Elab<'_, '_> {
@@ -43,6 +44,7 @@ impl Elab<'_, '_> {
             "defer" => return self.defer_goal(args, goal),
             "apply" => return self.apply_tactic(args, goal, d),
             "bv_decide" => return self.bv_decide(args, goal, d),
+            "read" => return self.read(args, goal, d),
             _ => {}
         }
         if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
@@ -77,7 +79,7 @@ impl Elab<'_, '_> {
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
         let res = self.by_call(name, args, goal, d);
-        if matches!(name, "defer" | "apply") {
+        if matches!(name, "defer" | "apply" | "read") {
             res.map_err(|e| e.at(self.ast[call].span))
         } else {
             res
@@ -347,10 +349,15 @@ impl Elab<'_, '_> {
         lines.join("\n")
     }
 
-    pub(super) fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String {
+    pub(super) fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String { self.format_named(t, base_ctx_len, &|_| None) }
+
+    /// `names` gives the name of a variable of the context, counted from the
+    /// innermost, before the source is asked for one.
+    fn format_named(&mut self, t: Local, base_ctx_len: usize, names: &dyn Fn(usize) -> Option<String>) -> String {
         use super::solve::Node as S;
         fn render(
             el: &mut Elab<'_, '_>,
+            names: &dyn Fn(usize) -> Option<String>,
             t: Local,
             base_ctx_len: usize,
             binders: u32,
@@ -368,7 +375,7 @@ impl Elab<'_, '_> {
                         format!("x{}", binders - 1 - i)
                     } else {
                         let outer = (i - binders) as usize;
-                        if outer < base_ctx_len {
+                        if let Some(name) = names(outer) { name } else if outer < base_ctx_len {
                             el.ctx[base_ctx_len - 1 - outer]
                                 .0
                                 .map_or_else(|| format!("@{i}"), |n| el.ast[n].to_string())
@@ -380,7 +387,7 @@ impl Elab<'_, '_> {
                 S::Nat => "Nat".into(),
                 S::Zero => "0".into(),
                 n @ (S::Lit(_) | S::Big(_)) => k1_arena::nat::decimal(&el.a.words(n).unwrap()),
-                S::Succ(x) => format!("Succ({})", render(el, x, base_ctx_len, binders, 0, budget)),
+                S::Succ(x) => format!("Succ({})", render(el, names, x, base_ctx_len, binders, 0, budget)),
                 S::Sort(_) => "Sort".into(),
                 S::Unit(_) => "Unit".into(),
                 S::Triv(_) => "()".into(),
@@ -390,39 +397,39 @@ impl Elab<'_, '_> {
                 S::Global(id, _) => el.module.display_name(id).unwrap_or_else(|| format!("#{id}")),
                 S::Rec(id, _) => format!("rec#{id}"),
                 S::Id(_, x, y) => {
-                    let l = render(el, x, base_ctx_len, binders, 2, budget);
-                    let r = render(el, y, base_ctx_len, binders, 2, budget);
+                    let l = render(el, names, x, base_ctx_len, binders, 2, budget);
+                    let r = render(el, names, y, base_ctx_len, binders, 2, budget);
                     infix(1, format!("{l} == {r}"))
                 }
                 S::SEq(_, x, y) => {
-                    let l = render(el, x, base_ctx_len, binders, 2, budget);
-                    let r = render(el, y, base_ctx_len, binders, 2, budget);
+                    let l = render(el, names, x, base_ctx_len, binders, 2, budget);
+                    let r = render(el, names, y, base_ctx_len, binders, 2, budget);
                     infix(1, format!("{l} === {r}"))
                 }
                 S::Pi(dom, cod) => {
                     let dep = el.a.depends_on(cod, 0, 0).unwrap_or(false);
-                    let dom_s = render(el, dom, base_ctx_len, binders, u8::from(!dep), budget);
+                    let dom_s = render(el, names, dom, base_ctx_len, binders, u8::from(!dep), budget);
                     if dep {
-                        let cod_s = render(el, cod, base_ctx_len, binders + 1, 0, budget);
+                        let cod_s = render(el, names, cod, base_ctx_len, binders + 1, 0, budget);
                         infix(0, format!("(x{binders}: {dom_s}) -> {cod_s}"))
                     } else {
-                        let cod_s = render(el, cod, base_ctx_len, binders + 1, 0, budget);
+                        let cod_s = render(el, names, cod, base_ctx_len, binders + 1, 0, budget);
                         infix(0, format!("{dom_s} -> {cod_s}"))
                     }
                 }
                 S::Sigma(a, b) => {
-                    let a_s = render(el, a, base_ctx_len, binders, 0, budget);
-                    let b_s = render(el, b, base_ctx_len, binders + 1, 0, budget);
+                    let a_s = render(el, names, a, base_ctx_len, binders, 0, budget);
+                    let b_s = render(el, names, b, base_ctx_len, binders + 1, 0, budget);
                     format!("Sigma({a_s}, {b_s})")
                 }
                 S::Pair(_, a, b) => {
-                    let a_s = render(el, a, base_ctx_len, binders, 0, budget);
-                    let b_s = render(el, b, base_ctx_len, binders, 0, budget);
+                    let a_s = render(el, names, a, base_ctx_len, binders, 0, budget);
+                    let b_s = render(el, names, b, base_ctx_len, binders, 0, budget);
                     format!("({a_s}, {b_s})")
                 }
-                S::Fst(p) => format!("{}.fst", render(el, p, base_ctx_len, binders, 5, budget)),
-                S::Snd(p) => format!("{}.snd", render(el, p, base_ctx_len, binders, 5, budget)),
-                S::Squash(a) => format!("Squash({})", render(el, a, base_ctx_len, binders, 0, budget)),
+                S::Fst(p) => format!("{}.fst", render(el, names, p, base_ctx_len, binders, 5, budget)),
+                S::Snd(p) => format!("{}.snd", render(el, names, p, base_ctx_len, binders, 5, budget)),
+                S::Squash(a) => format!("Squash({})", render(el, names, a, base_ctx_len, binders, 0, budget)),
                 S::Lam(..) => "λ…".into(),
                 S::ElimNat(..) => "ElimNat(…)".into(),
                 S::App(..) => {
@@ -432,9 +439,22 @@ impl Elab<'_, '_> {
                         && let Some(op) = el.arith_op(id)
                     {
                         let own = operator_level(op);
-                        let l = render(el, *x, base_ctx_len, binders, own.max(2), budget);
-                        let r = render(el, *y, base_ctx_len, binders, own + 1, budget);
+                        let l = render(el, names, *x, base_ctx_len, binders, own.max(2), budget);
+                        let r = render(el, names, *y, base_ctx_len, binders, own + 1, budget);
                         return infix(own, format!("{l} {op} {r}"));
+                    }
+                    if let S::Global(id, _) = h
+                        && let Some(&(of, _)) = el.module.observations.get(&id)
+                        && el.module.families[&of].eta
+                    {
+                        let at = el.module.modes.get(&of).map_or(0, Vec::len);
+                        let field = el.module.families[&of].projections.get((id - of - 2) as usize).cloned();
+                        if let (Some(x), Some(field)) = (args.get(at), field) {
+                            let x = render(el, names, *x, base_ctx_len, binders, 5, budget);
+                            let rest: Vec<_> = args[at + 1..].iter().map(|&a| render(el, names, a, base_ctx_len, binders, 0, budget)).collect();
+                            let field = field.rsplit("::").next().unwrap();
+                            return if rest.is_empty() { format!("{x}.{field}") } else { format!("{x}.{field}({})", rest.join(", ")) };
+                        }
                     }
                     let head = match h {
                         S::Global(id, _) => el.module.display_name(id).unwrap_or_else(|| format!("#{id}")),
@@ -444,7 +464,7 @@ impl Elab<'_, '_> {
                                 format!("x{}", binders - 1 - i)
                             } else {
                                 let outer = (i - binders) as usize;
-                                if outer < base_ctx_len {
+                                if let Some(name) = names(outer) { name } else if outer < base_ctx_len {
                                     el.ctx[base_ctx_len - 1 - outer]
                                         .0
                                         .map_or_else(|| format!("@{i}"), |n| el.ast[n].to_string())
@@ -462,7 +482,7 @@ impl Elab<'_, '_> {
                             parts.push("…".into());
                             break;
                         }
-                        parts.push(render(el, a, base_ctx_len, binders, 0, budget));
+                        parts.push(render(el, names, a, base_ctx_len, binders, 0, budget));
                     }
                     format!("{head}({})", parts.join(", "))
                 }
@@ -470,7 +490,7 @@ impl Elab<'_, '_> {
             }
         }
         let z = self.a.zonk(t).unwrap_or(t);
-        let mut out = render(self, z, base_ctx_len, 0, 0, &mut 32);
+        let mut out = render(self, names, z, base_ctx_len, 0, 0, &mut 32);
         if out.len() > 160 {
             out.truncate(out.floor_char_boundary(160));
             out.push('…');

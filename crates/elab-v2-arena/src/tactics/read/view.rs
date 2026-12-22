@@ -1,0 +1,411 @@
+//! What a source expression is, once its definitions are opened far enough.
+use super::*;
+
+pub(super) enum View {
+    /// Already in scope.
+    Held(Held),
+    /// Nothing the reader can open, such as a proof or a number of the context.
+    Opaque(Local),
+    /// A constructor with its fields.
+    Make { head: Local, params: Vec<Local>, fields: Vec<Src> },
+    /// A number that is a constant or a sum with one.
+    Number(Local),
+    ToNat(Local, Src),
+    /// One operation, by its theorem.
+    Op(Rc<Rule>, forms::Found),
+    /// A number that a word holds, by its theorem.
+    Word(Rc<Rule>, forms::Found),
+    /// Another way to write it.
+    Same(Rc<Rule>, forms::Found),
+    /// A match on something that is only known at run time.
+    Cases(Box<Cases>),
+    /// `Loop::run<S, R>(l, s)`
+    Loop { s: Local, r: Local, l: Src, start: Src },
+    /// A function that has code to call.
+    Call { f: Local, by: Callee, args: Vec<Src> },
+    /// Nothing gets here: a proof of `Empty`, and the value it stands for.
+    Never(Local, Local),
+}
+
+#[derive(Clone)]
+pub(super) enum Callee {
+    /// Another function, by the declaration with its native code.
+    Native(u32),
+    /// The function being read, with the proof that the arguments are smaller.
+    Itself(Src),
+}
+
+pub(super) struct Cases {
+    pub family: u32,
+    /// The recursor with its parameters and motive.
+    pub head: Local,
+    pub motive: Local,
+    pub arms: Vec<Src>,
+    pub on: View,
+    pub extra: Vec<Src>,
+}
+
+impl Reader<'_, '_, '_> {
+    /// The view as a term again, for messages and for proofs.
+    pub(super) fn view_term(&mut self, view: &View) -> Result<Local> {
+        let (mut x, args) = match view {
+            View::Held(h) => return self.held(h.term),
+            View::Opaque(x) | View::Number(x) | View::Never(_, x) => return Ok(*x),
+            View::Make { head, params, fields } => (self.t.apply(*head, params)?, fields.clone()),
+            View::ToNat(n, x) => { let f = self.t.global_id(self.to_nat)?; (self.t.apply(f, &[*n])?, vec![x.clone()]) }
+            View::Op(rule, found) | View::Word(rule, found) | View::Same(rule, found) => {
+                let mut x = self.t.global_id(rule.head)?;
+                let env = self.filled(found);
+                for &a in &rule.args { let a = self.t.term(&Src { x: a, ..env.clone() })?; x = self.t.apply(x, &[a])?; }
+                (x, vec![])
+            }
+            View::Cases(c) => {
+                let mut args = c.arms.clone();
+                let on = self.view_term(&c.on)?;
+                args.push(self.t.src(on));
+                args.extend(c.extra.iter().cloned());
+                (c.head, args)
+            }
+            View::Loop { s, r, l, start } => (self.t.call("Loop::run", &[*s, *r])?, vec![l.clone(), start.clone()]),
+            View::Call { f, args, .. } => (*f, args.clone()),
+        };
+        for a in args { let a = self.t.term(&a)?; x = self.t.apply(x, &[a])?; }
+        Ok(x)
+    }
+
+    fn definition(&mut self, id: u32, ls: u32) -> Result<Option<Local>> {
+        self.t.el.module.request_body(id);
+        let Some(&Some(body)) = self.t.el.module.definitions.get(id as usize) else { return Ok(None) };
+        let body = self.t.el.a.import(self.t.el.module, body, ls, 0)?;
+        self.t.copy(body).map(Some)
+    }
+
+    /// `(λ x: ty. body)(arg)` is `let x = arg; body`. What is there at run time is
+    /// computed here, once. The rest is only written down.
+    fn open(&mut self, lam: &Src, ty: Local, body: Local, arg: &Src, line: &mut Line) -> Result<Src> {
+        let x = if let N::Var(i) = self.t.el.a.get(arg.x) { self.t.stands_for(arg, i as usize)? } else {
+            let ty = self.t.term(&self.t.child(lam, ty))?;
+            if self.runs(ty)? && self.choices(ty)?.is_none() {
+                let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
+                self.held(held.term)?
+            } else {
+                let x = self.t.term(arg)?;
+                let key = self.key(x)?;
+                self.held(key)?
+            }
+        };
+        Ok(self.t.bind(lam, body, x))
+    }
+
+    pub(super) fn view(&mut self, mut e: Exp, line: &mut Line) -> Result<View> {
+        if !matches!(self.t.el.a.get(e.head.x), N::Var(_)) || !e.args.is_empty() {
+            let x = self.t.whole(&e)?;
+            if let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
+        }
+        // `args` is kept with the first argument last.
+        e.args.reverse();
+        loop {
+            self.t.el.a.tick(0)?;
+            self.inside = e.head.of.clone();
+            let head = e.head.clone();
+            match self.t.el.a.get(head.x) {
+                N::App(f, x) => {
+                    e.args.push(self.t.child(&head, x));
+                    e.head = self.t.child(&head, f);
+                }
+                N::Lam(ty, body) => {
+                    if let Some(own) = &self.recursion && own.callback.f == head.x {
+                        // The callback, applied to the context that it is a function of.
+                        let level = own.callback.level;
+                        if e.args.len() > level {
+                            let mut same = true;
+                            for i in 0..level { let x = self.t.term(&e.args[e.args.len() - 1 - i])?; same &= x == self.t.var(self.t.level() - 1 - i)?; }
+                            if same {
+                                let context = Self::take(&mut e, level);
+                                if let Some(view) = self.again(&mut e) { return Ok(view) }
+                                e.args.extend(context.into_iter().rev());
+                            }
+                        }
+                    }
+                    let Some(arg) = e.args.pop() else { let x = self.t.term(&head)?; return Ok(View::Opaque(x)) };
+                    e.head = self.open(&head, ty, body, &arg, line)?;
+                }
+                N::Var(i) => {
+                    let x = self.t.stands_for(&head, i as usize)?;
+                    if e.args.is_empty() && let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
+                    let fun = self.t.as_fun(x);
+                    if let Some(own) = &self.recursion && fun == Some(own.callback) && let Some(view) = self.again(&mut e) { return Ok(view) }
+                    // A named value: go on with what it is.
+                    e.head = match fun {
+                        Some(v) => {
+                            let mut body = v.f;
+                            for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { unreachable!() }; body = b; }
+                            Src { x: body, env: None, level: v.level, of: head.of }
+                        }
+                        None if matches!(self.t.el.a.get(x), N::Var(_)) => {
+                            e.head = self.t.src(x);
+                            e.args.reverse();
+                            return Ok(View::Opaque(self.t.whole(&e)?))
+                        }
+                        None => Src { of: head.of, ..self.t.src(x) },
+                    };
+                }
+                N::Global(id, ls) => {
+                    if let Some(view) = self.applied(id, ls, &mut e, line)? { return Ok(view) }
+                }
+                N::Rec(id, ls) => {
+                    if let Some(view) = self.matched(id, ls, &mut e, line)? { return Ok(view) }
+                }
+                node @ (N::Fst(p) | N::Snd(p)) => {
+                    let first = matches!(node, N::Fst(_));
+                    match self.view(Exp { head: self.t.child(&head, p), args: vec![] }, line)? {
+                        View::Make { fields, .. } => e.head = fields[usize::from(!first)].clone(),
+                        view => {
+                            let x = self.view_term(&view)?;
+                            let x = self.t.put(if first { N::Fst(x) } else { N::Snd(x) })?;
+                            if e.args.is_empty() && let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
+                            return Ok(View::Opaque(x))
+                        }
+                    }
+                }
+                N::Pair(_, a, b) => {
+                    let x = self.t.term(&head)?;
+                    return Ok(View::Make { head: x, params: vec![], fields: vec![self.t.child(&head, a), self.t.child(&head, b)] })
+                }
+                N::Zero | N::Succ(_) | N::Lit(_) | N::Big(_) => { let x = self.t.term(&head)?; return Ok(View::Number(x)) }
+                N::ElimNat(motive, zero, next, n) => {
+                    let n = self.t.term(&self.t.child(&head, n))?;
+                    let n = self.t.whnf(n)?;
+                    e.head = match self.t.el.a.get(n) {
+                        N::Zero | N::Lit(0) => self.t.child(&head, zero),
+                        N::Lit(_) | N::Succ(_) => {
+                            let m = match self.t.el.a.get(n) { N::Succ(m) => m, N::Lit(k) => self.t.put(N::Lit(k - 1))?, _ => unreachable!() };
+                            let parts = [motive, zero, next].iter().map(|&x| self.t.term(&self.t.child(&head, x))).collect::<Result<Vec<_>>>()?;
+                            let below = self.t.put(N::ElimNat(parts[0], parts[1], parts[2], m))?;
+                            e.args.push(self.t.src(below));
+                            e.args.push(self.t.src(m));
+                            self.t.child(&head, next)
+                        }
+                        _ => return self.refuse(n, "this is a match on a number, which no word holds. Test a word instead"),
+                    };
+                }
+                N::ElimEmpty(_, h) => {
+                    let h = self.t.term(&self.t.child(&head, h))?;
+                    e.args.reverse();
+                    return Ok(View::Never(h, self.t.whole(&e)?))
+                }
+                N::J(_, base, proof) => {
+                    let p = self.t.term(&self.t.child(&head, proof))?;
+                    let p = self.t.whnf(p)?;
+                    if !matches!(self.t.el.a.get(p), N::Refl(..)) { return self.refuse(p, "this equation changes the type of a value, and there is no form for that") }
+                    e.head = self.t.child(&head, base);
+                }
+                _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
+            }
+        }
+    }
+
+    /// The function being read, called from its own code.
+    fn again(&mut self, e: &mut Exp) -> Option<View> {
+        let own = self.recursion.as_ref()?;
+        let (f, count) = (own.f, own.count + 1);
+        if e.args.len() != count { return None }
+        let mut args = Self::take(e, count);
+        let less = args.pop()?;
+        Some(View::Call { f, by: Callee::Itself(less), args })
+    }
+
+    /// The next `count` arguments, first one first.
+    fn take(e: &mut Exp, count: usize) -> Vec<Src> {
+        let at = e.args.len() - count;
+        let mut out = e.args.split_off(at);
+        out.reverse();
+        out
+    }
+
+    fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
+        let have = e.args.len();
+        let of = e.head.of.clone();
+        if let Some(family) = self.t.el.module.built_by(id) {
+            let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+            let args = Self::take(e, have);
+            if args.len() < params { let x = self.t.global_id(id)?; return Ok(Some(View::Opaque(x))) }
+            let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<_>>()?;
+            return Ok(Some(View::Make { head: self.t.put(N::Global(id, ls))?, params: inputs, fields: args[params..].to_vec() }))
+        }
+        if id == self.to_nat && have == 2 {
+            let mut args = Self::take(e, 2);
+            let x = args.pop().unwrap();
+            return Ok(Some(View::ToNat(self.t.term(&args[0])?, x)))
+        }
+        if id == self.t.id("Loop::run") && have == 4 {
+            let mut args = Self::take(e, 4);
+            let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
+            return Ok(Some(View::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start }))
+        }
+        if let Some(rules) = self.rules.get(&id).cloned() {
+            let args: Vec<_> = e.args.iter().rev().cloned().collect();
+            for rule in rules {
+                if let Some(found) = self.applies(&rule, &args)? {
+                    ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
+                    return Ok(Some(match rule.does {
+                        forms::Does::Op { .. } => View::Op(rule, found),
+                        forms::Does::Holds { .. } => View::Word(rule, found),
+                        forms::Does::Same { .. } => View::Same(rule, found),
+                    }))
+                }
+            }
+        }
+        if let Some(&native) = self.natives.get(&id) {
+            let args = Self::take(e, have);
+            return Ok(Some(View::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args }))
+        }
+        if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
+            // A field of a struct.
+            let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
+            if have > params {
+                let args = Self::take(e, params + 1);
+                let mut view = self.view(Exp { head: args[params].clone(), args: vec![] }, line)?;
+                // The fields of a held value are found by what they are. Their
+                // spelling as fields has its type in it, in one of many forms.
+                if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
+                match view {
+                    View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
+                    view => {
+                        let stored = matches!(view, View::Cases(_) | View::Loop { .. } | View::Call { .. } | View::Same(..));
+                        let x = if stored {
+                            let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                            let ty = self.t.put(N::Global(of_struct, ls))?;
+                            let ty = self.t.apply(ty, &inputs)?;
+                            let held = self.value_of(view, ty, line)?;
+                            self.held(held.term)?
+                        } else { self.view_term(&view)? };
+                        let mut y = self.t.put(N::Global(id, ls))?;
+                        for a in &args[..params] { let a = self.t.term(a)?; y = self.t.apply(y, &[a])?; }
+                        y = self.t.apply(y, &[x])?;
+                        if e.args.is_empty() && let Some(held) = self.look(y)? { return Ok(Some(View::Held(held))) }
+                        e.head = self.t.src(y);
+                        e.args.reverse();
+                        return Ok(Some(View::Opaque(self.t.whole(e)?)))
+                    }
+                }
+                return Ok(None)
+            }
+        }
+        if id == self.no_case && have >= 2 {
+            let h = self.t.term(&e.args[have - 2])?;
+            e.args.reverse();
+            return Ok(Some(View::Never(h, self.t.whole(e)?)))
+        }
+        if self.unfolding(id)?.is_some() {
+            let x = self.t.global_id(id)?;
+            return self.refuse(x, "this function calls itself. Read it on its own, and `register native` the result")
+        }
+        let Some(body) = self.definition(id, ls)? else {
+            e.args.reverse();
+            return Ok(Some(View::Opaque(self.t.whole(e)?)))
+        };
+        e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: of })) };
+        Ok(None)
+    }
+
+    /// A named value of the type `family`, if it is a constructor with its fields.
+    fn written_out(&mut self, key: Key, family: u32) -> Result<Option<View>> {
+        let Key::Fun(v) = key else { return Ok(None) };
+        let mut body = v.f;
+        for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return Ok(None) }; body = b; }
+        let (h, args) = self.t.el.a.head_args(body);
+        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        if !matches!(h, N::Global(c, _) if self.t.el.module.built_by(c) == Some(family)) || args.len() < params { return Ok(None) }
+        let mut parts: Vec<_> = args.iter().map(|&x| Src { x, env: None, level: v.level, of: None }).collect();
+        let fields = parts.split_off(params);
+        let params = parts.iter().map(|p| self.t.term(p)).collect::<Result<_>>()?;
+        Ok(Some(View::Make { head: self.t.put(h)?, params, fields }))
+    }
+
+    fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
+        let family = self.t.el.module.recursors[&id];
+        let shape = &self.t.el.module.families[&family];
+        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let (indices, plain, ctors) = (shape.indices, shape.plain_constructors(), shape.constructor_count());
+        let head = e.head.clone();
+        let have = e.args.len();
+        if have < params + 1 + ctors + indices + 1 || !shape.alone() {
+            e.args.reverse();
+            return Ok(Some(View::Opaque(self.t.whole(e)?)))
+        }
+        let front = Self::take(e, params + 1);
+        let arms = Self::take(e, ctors);
+        Self::take(e, indices);
+        let on = Self::take(e, 1).pop().unwrap();
+        let front = front.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        let rec = self.t.term(&head)?;
+        let rec = self.t.apply(rec, &front)?;
+        let mut view = self.view(Exp { head: on, args: vec![] }, line)?;
+        let made = |ctor: u32| (ctor - shape.first_constructor()) as usize;
+        if let View::Held(held) = &view && family != self.boolean {
+            // The fields of a struct, or a constant that was named.
+            let x = self.held(held.term)?;
+            let x = self.t.whnf(x)?;
+            let (h, args) = self.t.el.a.head_args(x);
+            if let N::Global(c, _) = h && self.t.el.module.built_by(c) == Some(family) {
+                let head = self.t.put(h)?;
+                view = View::Make { head, params: args[..params].to_vec(), fields: args[params..].iter().map(|&a| self.t.src(a)).collect() };
+            }
+        }
+        self.inside = head.of;
+        match view {
+            View::Make { head: c, fields, .. } => {
+                let N::Global(c, _) = self.t.el.a.get(c) else { return Err(err("`read`: a match on a pair")) };
+                let k = made(c);
+                // The results for the smaller parts come after the fields.
+                let children = shape.children_of(k);
+                let mut inputs = fields.clone();
+                for (field, arity) in children {
+                    if arity != 0 { let x = self.t.term(&fields[field])?; return self.refuse(x, "this match recurs on a function") }
+                    let mut x = rec;
+                    for a in &arms { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
+                    if indices != 0 { return self.refuse(x, "this recurs on a type with indices") }
+                    let part = self.t.term(&fields[field])?;
+                    let x = self.t.apply(x, &[part])?;
+                    inputs.push(self.t.src(x));
+                }
+                e.args.extend(inputs.into_iter().rev());
+                e.head = arms[k].clone();
+                Ok(None)
+            }
+            View::Opaque(x) => {
+                // A struct can be taken apart whatever it is.
+                if ctors == 1 && shape.eta {
+                    let motive_ty = self.t.put(N::Global(family, ls))?;
+                    let ty = self.t.apply(motive_ty, &front[..params])?;
+                    let fields = self.fields(ty, x)?.unwrap_or_default();
+                    e.args.extend(fields.into_iter().rev().map(|(x, _)| self.t.src(x)).collect::<Vec<_>>());
+                    e.head = arms[0].clone();
+                    return Ok(None)
+                }
+                self.refuse(x, if family == self.word { "no register holds a word of this width. Use 8, 16, 32 or 64 bits" }
+                    else { "this is matched on, but it is not there at run time. A choice between constructors can't be passed or stored, only matched on where it is made" })
+            }
+            view => {
+                let struct_ = ctors == 1 && shape.eta;
+                if struct_ {
+                    let ty = self.t.put(N::Global(family, ls))?;
+                    let ty = self.t.apply(ty, &front[..params])?;
+                    let held = self.value_of(view, ty, line)?;
+                    let x = self.held(held.term)?;
+                    let fields = self.fields(ty, x)?.unwrap_or_default();
+                    e.args.extend(fields.into_iter().rev().map(|(x, _)| self.t.src(x)).collect::<Vec<_>>());
+                    e.head = arms[0].clone();
+                    return Ok(None)
+                }
+                if family == self.list || family == self.word || plain.is_none() {
+                    let x = self.view_term(&view)?;
+                    return self.refuse(x, "this takes a buffer or word apart one piece at a time. Use a loop over its places")
+                }
+                let extra = Self::take(e, e.args.len());
+                Ok(Some(View::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra }))))
+            }
+        }
+    }
+}

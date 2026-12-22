@@ -1,0 +1,81 @@
+//! What a user of `by read` sees for a function that has no code. The functions
+//! that do have code are in `lib/native/examples`.
+use std::{fs, path::{Path, PathBuf}, process::Command, thread};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const IMPORTS: &str = "import std::core;\nimport std::core::loop;\nimport std::num::nat;\nimport std::data::bitvec::core;\nimport std::data::bitvec::order;\n\
+    import std::data::list::words;\nimport native::native;\nimport native::forms;\nimport native::examples::counting;\n";
+
+fn binary() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn check_file(dir: &Path, name: &str, source: &str) -> (bool, String) {
+    let file = dir.join(format!("{name}.hthr"));
+    fs::write(&file, format!("{IMPORTS}{source}\n")).unwrap();
+    let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
+        .arg("--cache").arg(dir.join("cache")).arg(&file).output().unwrap();
+    (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+}
+
+/// Check these sources, and give the output for each. The library is checked
+/// once, into a cache of their own, so that nothing comes from an older reader.
+fn check(sources: &[String]) -> Vec<(bool, String)> {
+    let dir = std::env::temp_dir().join(format!("heather-native-read-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let library = check_file(&dir, "library", "");
+    let mut out = vec![];
+    for (k, some) in sources.chunks(4).enumerate() {
+        thread::scope(|scope| {
+            let dir = &dir;
+            let runs: Vec<_> = some.iter().enumerate().map(|(i, s)| scope.spawn(move || check_file(dir, &format!("f{k}_{i}"), s))).collect();
+            out.extend(runs.into_iter().map(|run| run.join().unwrap()));
+        });
+    }
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(library.0, "{}", library.1);
+    out
+}
+
+/// Each function `f`, with the expression that the message has to name and why.
+const REFUSED: &[(&str, &str, &str)] = &[
+    // Results that the code would leave out. Without a check these are accepted,
+    // and the theorem says nothing.
+    ("fn f(n: Nat) → Nat { n }", "Nat", "no register or buffer holds it"),
+    ("fn f(x: BitVec(24)) → BitVec(24) { x }", "BitVec(24)", "no register or buffer holds it"),
+    ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x }", "BitVec(arg1)", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { MkPair(x, xs) }", "List(List(BitVec(8)))", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), n: Nat) → Option<Pair<Nat, BitVec(8)>> { Some(MkPair(n, x)) }", "Nat", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { MkPair(x, g) }", "BitVec(8) -> BitVec(8)", "no register or buffer holds it"),
+    // Values that are not there at run time.
+    ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "arg1", "this is a match on a number, which no word holds"),
+    ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "arg2", "no word holds this number"),
+    ("fn f(x: Option<BitVec(8)>) → BitVec(8) {\n    match x {\n        None => BitVec::zero(),\n        Some(y) => y\n    }\n}", "arg1", "A choice between constructors can't be passed or stored"),
+    ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "arg1(arg2)", "the function that is called here isn't known"),
+    // Buffers and words are read whole.
+    ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "arg1", "Use a loop over its places"),
+    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(BitVec(8), arg1, arg2)", "one piece at a time"),
+    ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "a word of this width has no register"),
+];
+
+/// Goals that aren't a function to read, and what the message says.
+const GOALS: &[(&str, &str)] = &[
+    ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
+    ("fn t → Native(|x: BitVec(8)| x) { by read }", "it has no name. Define the function first"),
+    ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
+];
+
+#[test]
+fn what_has_no_code_is_refused_with_the_expression_at_fault() {
+    // Each problem, with the start of its message and the reason in it.
+    let mut cases: Vec<_> = REFUSED.iter().map(|(f, at, why)| {
+        (format!("{f}\n\nfn f_native → Native(f) {{ by read }}"), format!("`read` can't make code for `{at}`: "), *why)
+    }).collect();
+    cases.extend(GOALS.iter().map(|(goal, why)| (goal.to_string(), String::new(), *why)));
+    let sources: Vec<_> = cases.iter().map(|c| c.0.clone()).collect();
+    let wrong: Vec<_> = cases.iter().zip(check(&sources))
+        .filter(|((_, start, why), (ok, text))| *ok || !text.contains(start) || !text.contains(why))
+        .map(|((source, start, why), (_, text))| format!("{source}\nexpected `{start}` … `{why}` in\n{text}")).collect();
+    assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), cases.len(), wrong.join("\n\n"));
+}

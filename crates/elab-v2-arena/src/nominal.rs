@@ -35,6 +35,22 @@ impl Family {
         self.ctors.iter().position(|c| c.name == name).map(|i| self.first_ctor + i as u32)
     }
 
+    pub(super) fn first_constructor(&self) -> u32 { self.first_ctor }
+    pub(super) fn constructor_count(&self) -> usize { self.ctors.len() }
+    /// Whether no other type is defined together with this one.
+    pub(super) fn alone(&self) -> bool { !self.co && self.members == 1 }
+
+    /// The constructors of a type that isn't recursive.
+    pub(super) fn plain_constructors(&self) -> Option<Vec<u32>> {
+        (self.alone() && self.ctors.iter().all(|c| c.children.is_empty())).then(|| (0..self.ctors.len() as u32).map(|i| self.first_ctor + i).collect())
+    }
+
+    /// The fields of a constructor that a match recurs on, each with how many
+    /// arguments it takes first.
+    pub(super) fn children_of(&self, k: usize) -> Vec<(usize, usize)> {
+        self.ctors[k].children.iter().map(|&(field, _, arity)| (field, arity)).collect()
+    }
+
     pub(super) fn has_constructor(&self, id: u32) -> bool {
         id.checked_sub(self.first_ctor).is_some_and(|i| (i as usize) < self.ctors.len())
     }

@@ -60,6 +60,7 @@ impl Module {
         let table = ast[table.kind].to_owned();
         if self.register_typed(&table, &head, id)? { return Ok(()) }
         let payload_hash = sha::digest(head.as_bytes());
+        if table == "native" { self.registrations.native.push(id); }
         self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
         Ok(())
     }
