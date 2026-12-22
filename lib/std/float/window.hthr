@@ -1,7 +1,7 @@
 import self::round::core;
 
 // Keep c + 1 consecutive binades, beginning j steps above emin.
-fn fwindow(F: Format, j, c: Nat) → Format { MkFormat(F.frac, iadd(F.emin, OfNat(j)), c, F.cut, F.specials, F.cut_ok) }
+fn fwindow(F: Format, j, c: Nat) → Format { F with { emin = iadd(F.emin, OfNat(j)), span = c } }
 
 fn flead(F: Format, b: Nat, le: b <= F.span) → Finite(F) { MkFinite(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), leb_complete(fhalf(F), fhalf(F), le_refl(fhalf(F)))), max_mag_bounds(F).left)) }
 

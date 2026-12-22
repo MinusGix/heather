@@ -326,7 +326,7 @@ theorem Ring::int_cast_mul<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r
 
 // Rebuild the interpreter dictionary with the canonical integer cast.
 // The original zero, one, inverse and both binary operations are unchanged.
-fn withIntCast<A>(r: RingOps<A>) → RingOps<A> { MkRingOps(r.zero, r.one, Ring::int_cast(r), r.inv, r.add, r.mul) }
+fn withIntCast<A>(r: RingOps<A>) → RingOps<A> { r with { ofInt = Ring::int_cast(r) } }
 
 theorem CommRing::with_ints<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel)): RingLaws<A>(withIntCast(r), rel) {
     let s = c.ring.semiring;

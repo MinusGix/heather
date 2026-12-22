@@ -24,7 +24,7 @@ theorem Dfa::residual<S>(d: Dfa<S>, L: S → List<Nat> → Sort, nil: (s: S) →
     }
 }
 
-fn Dfa::complement<S>(d: Dfa<S>) → Dfa<S> { MkDfa(d.start, d.step, λ s => Bool::not(d.accept(s))) }
+fn Dfa::complement<S>(d: Dfa<S>) → Dfa<S> { d with { accept = λ s => Bool::not(d.accept(s)) } }
 
 theorem Dfa::run_from_complement<S>(d: Dfa<S>, w: List<Nat>): (s: S) → Dfa::run_from(Dfa::complement(d), s, w) == Bool::not(Dfa::run_from(d, s, w)) {
     match w {

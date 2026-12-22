@@ -79,17 +79,17 @@ fn StackForm::bytes(form: StackForm) → List<BitVec(8)> {
     }
 }
 
-fn StackStore::after<M>(store: StackStore, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { MkMachineState(before.gprs, before.flags, advance_rip(before.rip, 5), writes.store(before.memory, stack_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs)))) }
+fn StackStore::after<M>(store: StackStore, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { before with { rip = advance_rip(before.rip, 5), memory = writes.store(before.memory, stack_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs))) } }
 
-fn StackLoad::after<M>(load: StackLoad, word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(load.destination, word, before.gprs), before.flags, advance_rip(before.rip, 5), before.memory) }
+fn StackLoad::after<M>(load: StackLoad, word: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, word, before.gprs), rip = advance_rip(before.rip, 5) } }
 
-fn StackStoreFar::after<M>(store: StackStoreFar, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { MkMachineState(before.gprs, before.flags, advance_rip(before.rip, 8), writes.store(before.memory, stack_far_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs)))) }
+fn StackStoreFar::after<M>(store: StackStoreFar, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { before with { rip = advance_rip(before.rip, 8), memory = writes.store(before.memory, stack_far_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs))) } }
 
-fn StackLoadFar::after<M>(load: StackLoadFar, word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(load.destination, word, before.gprs), before.flags, advance_rip(before.rip, 8), before.memory) }
+fn StackLoadFar::after<M>(load: StackLoadFar, word: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, word, before.gprs), rip = advance_rip(before.rip, 8) } }
 
 fn call_near_after<M>(writes: ByteWrites<M>, displacement: BitVec(32), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(Rsp, push_address(before.gprs), before.gprs), before.flags, BitVec::add(advance_rip(before.rip, 5), BitVec::sign_extend(32, displacement, n := 31)), writes.store(before.memory, push_address(before.gprs), word_bytes(advance_rip(before.rip, 5)))) }
 
-fn return_near_after<M>(word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(Rsp, advance_rip(before.gprs.rsp, 8), before.gprs), before.flags, word, before.memory) }
+fn return_near_after<M>(word: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(Rsp, advance_rip(before.gprs.rsp, 8), before.gprs), rip = word } }
 
 fn stack_write_ok<M>(writes: ByteWrites<M>, m: M, addr: BitVec(64), after, target: MachineState<M>) → Sort { And<WordCanonical(addr), And<writes.writable(m, addr, 8), (after == target)>> }
 

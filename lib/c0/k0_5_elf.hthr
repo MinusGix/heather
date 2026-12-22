@@ -425,13 +425,13 @@ fn exitOp<A>(op: ElfOp, s: ExitState<A>) → Option<ExitState<A>> {
     match op {
         MoveReg(dst, src) => match dst {
             DI => match src {
-                AX => Some(MkExitState(s.ax, s.ax, s.frame)),
+                AX => Some(s with { di = s.ax }),
                 _ => None
             },
             _ => None,
         },
         MovImm(dst, n) => match dst {
-            AX => Some(MkExitState(n, s.di, s.frame)),
+            AX => Some(s with { ax = n }),
             _ => None,
         },
         _ => None,

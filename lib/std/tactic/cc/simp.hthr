@@ -249,7 +249,7 @@ theorem disabled_types(h: Host, todo: List<Nat>, seen: List<SimpType>): simp_typ
 // In a resolved registry, handles may be renumbered arbitrarily. The
 // checker owns termination and joinability. These theorems specify its
 // exact input and show that the adapter preserves its verdict and proof.
-fn checkedHost(h: Host, handle: Nat → Nat) → Host { MkHost(h.infer, h.view, h.openBody, h.arms, h.lookup, |i: Nat| EngineAccepted(handle(i)), h.simplify, h.check) }
+fn checkedHost(h: Host, handle: Nat → Nat) → Host { h with { resolve = |i: Nat| EngineAccepted(handle(i)) } }
 
 fn checkReply(reply: EngineReply<Nat>, sets: List<Nat>) → EngineReply<Nat> {
     match reply {

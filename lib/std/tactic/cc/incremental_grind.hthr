@@ -54,7 +54,7 @@ fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfC
 fn inc_assume(g: CCGraph, u: IncrementalCC<ProofEdge>, e: HGEq) → Option<Pair<CCGraph, IncrementalCC<ProofEdge>>> {
     match inc_given(cc_checkpoint(u), e, len(g.eqs)) {
         None => None,
-        Some(v) => Some(MkPair(MkCCGraph(g.nodes, g.snap_to_cc, append(g.eqs, [e]), g.neqs, g.heads, g.apps, g.ctor_tys), cc_close(v, inc_cong))),
+        Some(v) => Some(MkPair(g with { eqs = append(g.eqs, [e]) }, cc_close(v, inc_cong))),
     }
 }
 

@@ -186,8 +186,8 @@ fn StosWidth::advance(width: StosWidth, g: Gprs) → Gprs { write_gpr(Rdi, advan
 
 fn stos_after<M>(width: StosWidth, before: MachineState<M>, stored: M, empty: Bool) → MachineState<M> {
     match empty {
-        true => MkMachineState(before.gprs, before.flags, advance_rip(before.rip, len(StosWidth::code(width))), before.memory),
-        false => MkMachineState(StosWidth::advance(width, before.gprs), before.flags, before.rip, stored),
+        true => before with { rip = advance_rip(before.rip, len(StosWidth::code(width))) },
+        false => before with { gprs = StosWidth::advance(width, before.gprs), memory = stored },
     }
 }
 

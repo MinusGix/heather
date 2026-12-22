@@ -39,14 +39,14 @@ fn bucket(w: CDWatch, l: Nat) → List<Nat> { unwrap(w.buckets(l), Nil) }
 
 fn tactic_attach(w: CDWatch, l, id: Nat) → CDWatch {
     let bs := put(w.buckets, l, Cons(id, bucket(w, l)));
-    MkCDWatch(w.rows, bs, w.pending, w.visits, w.moves)
+    w with { buckets = bs }
 }
 
-fn with_pending(w: CDWatch, q: List<CDPending>) → CDWatch { MkCDWatch(w.rows, w.buckets, q, w.visits, w.moves) }
+fn with_pending(w: CDWatch, q: List<CDPending>) → CDWatch { w with { pending = q } }
 
 fn queue(w: CDWatch, id: Nat, u: Option<Nat>) → CDWatch { with_pending(w, Cons(MkCDPending(id, u), w.pending)) }
 
-fn write_row(w: CDWatch, id: Nat, r: CDRow, moves: Nat) → CDWatch { MkCDWatch(put(w.rows, id, r), w.buckets, w.pending, w.visits, moves) }
+fn write_row(w: CDWatch, id: Nat, r: CDRow, moves: Nat) → CDWatch { w with { rows = put(w.rows, id, r), moves = moves } }
 
 fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) → CDWatch {
     match c {
@@ -86,7 +86,7 @@ fn cd_visit_all(ids: List<Nat>, w: CDWatch, a: NatMap<Bool>, dead: Nat) → CDWa
 fn wake(w: CDWatch, a: NatMap<Bool>, assigned: Nat) → CDWatch {
     let dead := cd_flip(assigned);
     let ids := bucket(w, dead);
-    let detached := MkCDWatch(w.rows, put(w.buckets, dead, Nil<Nat>), w.pending, w.visits + len(ids), w.moves);
+    let detached := w with { buckets = put(w.buckets, dead, Nil<Nat>), visits = w.visits + len(ids) };
     cd_visit_all(ids, detached, a, dead)
 }
 

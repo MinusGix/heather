@@ -50,7 +50,7 @@ fn cc_commit<R>(s: IncrementalCC<R>) → IncrementalCC<R> {
     }
 }
 
-fn cc_push_atom<R>(s: IncrementalCC<R>) → Pair<IncrementalCC<R>, Nat> { MkPair(MkIncrementalCC(buf_push(s.forest), s.tables, s.saved), s.forest.current.forest.n) }
+fn cc_push_atom<R>(s: IncrementalCC<R>) → Pair<IncrementalCC<R>, Nat> { MkPair(s with { forest = buf_push(s.forest) }, s.forest.current.forest.n) }
 
 fn cc_row(m: DataNatMap<List<Nat>>, i: Nat) → List<Nat> { Option::unwrap_or(nat_map_get(m, i), Nil) }
 
@@ -129,7 +129,7 @@ fn cc_sig_row(t: CCTables, l: Nat) → DataNatMap<Nat> { Option::unwrap_or(nat_m
 
 fn cc_index(t: CCTables, l, r, id: Nat) → CCTables {
     let sigs := nat_map_set(t.signatures, l, nat_map_set(cc_sig_row(t, l), r, id));
-    MkCCTables(t.apps, t.uses, sigs, t.pending, t.apart)
+    t with { signatures = sigs }
 }
 
 fn cc_visit<R>(s: IncrementalCC<R>, derive: CCCong → R, id: Nat) → IncrementalCC<R> {
@@ -141,7 +141,7 @@ fn cc_visit<R>(s: IncrementalCC<R>, derive: CCCong → R, id: Nat) → Increment
             let l := uf_find(f, x.fn_id);
             let r := uf_find(f, x.arg);
             match nat_map_get(cc_sig_row(t, l), r) {
-                None => MkIncrementalCC(s.forest, cc_index(t, l, r, id), s.saved),
+                None => s with { tables = cc_index(t, l, r, id) },
                 Some(i) => choose(same(id, i), s, cc_merge_apps(s, derive, id, i)),
             }
         },
@@ -159,8 +159,8 @@ fn cc_batch_by<R>(ids: List<Nat>, step: IncrementalCC<R> → Nat → Incremental
 
 fn cc_round_by<R>(s: IncrementalCC<R>, step: IncrementalCC<R> → Nat → IncrementalCC<R>) → IncrementalCC<R> {
     let t := s.tables;
-    let fresh := MkCCTables(t.apps, t.uses, t.signatures, Nil, t.apart);
-    cc_batch_by(t.pending, step, MkIncrementalCC(s.forest, fresh, s.saved))
+    let fresh := t with { pending = Nil };
+    cc_batch_by(t.pending, step, s with { tables = fresh })
 }
 
 fn cc_rounds_by<R>(fuel: Nat, step: IncrementalCC<R> → Nat → IncrementalCC<R>, s: IncrementalCC<R>) → IncrementalCC<R> {

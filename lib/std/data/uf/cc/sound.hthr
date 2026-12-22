@@ -68,8 +68,8 @@ theorem cc_batch_effect<R, A>(ids: List<Nat>, step: IncrementalCC<R> → Nat →
 
 theorem cc_round_effect<R, A>(s: IncrementalCC<R>, step: IncrementalCC<R> → Nat → IncrementalCC<R>, den: Nat → A, op: A → A → A, visit: CCVisitSound<R, A>(step, den, op)): CCEffect<R, A>(s, cc_round_by(s, step), den, op) {
     let t := s.tables;
-    let fresh := MkCCTables(t.apps, t.uses, t.signatures, Nil, t.apart);
-    let start := MkIncrementalCC(s.forest, fresh, s.saved);
+    let fresh := t with { pending = Nil };
+    let start := s with { tables = fresh };
     cc_effect_compose<R, A>(s, start, cc_batch_by(t.pending, step, start), den, op, MkCCEffect(cc_undo_self(s), |ok: CCSemantics<R, A>(s, den, op)| ok), cc_batch_effect<R, A>(t.pending, step, start, den, op, visit))
 }
 

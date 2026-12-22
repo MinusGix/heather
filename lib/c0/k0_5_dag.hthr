@@ -616,7 +616,7 @@ fn dagLoadSteps(p: DagProg, s: DagState) → Option<DagSlots> {
 
 fn dagIteration(p: DagProg, st: DagStack, slot: Nat, s: DagState) → Option<DagState> {
     let r3 <- dagLoadSteps(p, s);
-    if let Invoke(label) = dagAt(p, 6) { if let Statements(body) = dagAt(p, 2) { if let ReturnDag = dagAt(p, 1) { if let Back(start) = dagAt(p, 5) { if let True = dagTargets(p, label, 2) { if let True = dagTargets(p, start, 14) { dagCall(st, slot, dagSize(k05_prog_called), body, MkDagState(r3, s.saved, s.mem)) } else { None } } else { None } } else { None } } else { None } } else { None } } else { None }
+    if let Invoke(label) = dagAt(p, 6) { if let Statements(body) = dagAt(p, 2) { if let ReturnDag = dagAt(p, 1) { if let Back(start) = dagAt(p, 5) { if let True = dagTargets(p, label, 2) { if let True = dagTargets(p, start, 14) { dagCall(st, slot, dagSize(k05_prog_called), body, s with { regs = r3 }) } else { None } } else { None } } else { None } } else { None } } else { None } } else { None }
 }
 
 fn dagTest(p: DagProg, s: DagState) → Option<Nat> { if let TestSelf(d) = dagAt(p, 14) { if let ExitZero(l) = dagAt(p, 13) { if let True = dagTargets(p, l, 4) { Some(s.regs(d)) } else { None } } else { None } } else { None } }
@@ -648,7 +648,7 @@ fn dagFinish(p: DagProg, s: DagState) → Option<DagResult> { if let Result(d) =
 fn dagRun(p: DagProg, st: DagStack, slot, fuel: Nat, s: DagState) → Option<DagResult> {
     if let Statements(init) = dagAt(p, 15) {
         let r <- dagStmt(init, s.regs);
-        let t <- dagLoopRun(p, st, slot, fuel, MkDagState(r, s.saved, s.mem));
+        let t <- dagLoopRun(p, st, slot, fuel, s with { regs = r });
         dagFinish(p, t)
     } else { None }
 }
@@ -672,7 +672,7 @@ theorem dagReads(s: DagState, n: DagNode, h: DagWords(s.regs(S0), n, s.mem)): da
     trans(x, trans(y, zs))
 }
 
-theorem dagIterationReads(st: DagStack, slot: Nat, s: DagState, n: DagNode, h: DagWords(s.regs(S0), n, s.mem)): dagIteration(k05_dag_acyclic_prog, st, slot, s) == dagCall(st, slot, dagSize(k05_prog_called), k05_check_node_body, MkDagState(dagFields(s.regs, n.arity, n.c0, n.c1), s.saved, s.mem)) { cong_fn<Option<DagSlots>, Option<DagState>>(|o: Option<DagSlots>| bind(o, |r: DagSlots| dagCall(st, slot, dagSize(k05_prog_called), k05_check_node_body, MkDagState(r, s.saved, s.mem))), dagReads(s, n, h)) }
+theorem dagIterationReads(st: DagStack, slot: Nat, s: DagState, n: DagNode, h: DagWords(s.regs(S0), n, s.mem)): dagIteration(k05_dag_acyclic_prog, st, slot, s) == dagCall(st, slot, dagSize(k05_prog_called), k05_check_node_body, s with { regs = dagFields(s.regs, n.arity, n.c0, n.c1) }) { cong_fn<Option<DagSlots>, Option<DagState>>(|o: Option<DagSlots>| bind(o, |r: DagSlots| dagCall(st, slot, dagSize(k05_prog_called), k05_check_node_body, s with { regs = r })), dagReads(s, n, h)) }
 
 theorem dagChain<A, B>(x, y, z: A, h: x == y, g: DagBoth::<y == z, B>): DagBoth::<x == z, B> { MkDagBoth(trans(h, g.first), g.rest) }
 
@@ -753,6 +753,6 @@ theorem k05_dag_loop(st: DagStack, slot: Nat, room: slot + 8 <= st.size, sep: Da
 
 theorem k05_dag_acyclic_runs(st: DagStack, slot: Nat, s: DagState, ns: List<DagNode>, rsp: s.saved.rsp == st.low + (slot + 8), room: slot + 8 <= st.size, sep: DagDisjoint(st, slot), count: s.regs(S1) == len(ns), table: dag_nodes_at(s.mem, s.regs(S0), ns)): dagRun(k05_dag_acyclic_prog, st, slot, len(ns), s) == Some(MkDagResult(dagFlag(dag_nodes_acyclic(0, True, ns)), s.saved)) {
     let r = dagSet(dagSet(s.regs, S2, 0), S3, 1);
-    let u = MkDagState(r, s.saved, s.mem);
+    let u = s with { regs = r };
     k05_dag_loop(st, slot, room, sep, ns, u, 0, True, MkDagInv(rsp, count, Refl(), Refl(), table))
 }

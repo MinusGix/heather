@@ -25,7 +25,7 @@ fn X86Profile::read(x: X86Profile, m: X86Memory(x), a: BitVec(64)) → Option<Bi
     }
 }
 
-fn X86Profile::store(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>) → X86Memory(x) { MkX86Memory(Memory::store(X86Profile::at(x, m), a, 0, bytes).cells, m.perms, m.relied) }
+fn X86Profile::store(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>) → X86Memory(x) { m with { cells = Memory::store(X86Profile::at(x, m), a, 0, bytes).cells } }
 
 struct DataRegion {
     profile: X86Profile,

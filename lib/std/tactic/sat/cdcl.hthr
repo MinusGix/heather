@@ -40,9 +40,9 @@ struct CDState<T, E> {
     jumps: Nat,
 }
 
-fn cd_insert<T, E>(s: CDState<T, E>, c: List<Nat>, e: CDEntry<E>) → CDState<T, E> { MkCDState(s.now, s.saved, s.depth, watch_insert(s.watch, s.next, c), Succ(s.next), Cons(e, s.log), s.jumps) }
+fn cd_insert<T, E>(s: CDState<T, E>, c: List<Nat>, e: CDEntry<E>) → CDState<T, E> { s with { watch = watch_insert(s.watch, s.next, c), next = Succ(s.next), log = Cons(e, s.log) } }
 
-fn set_watch<T, E>(s: CDState<T, E>, w: CDWatch) → CDState<T, E> { MkCDState(s.now, s.saved, s.depth, w, s.next, s.log, s.jumps) }
+fn set_watch<T, E>(s: CDState<T, E>, w: CDWatch) → CDState<T, E> { s with { watch = w } }
 
 // Duplicated literals would break the two-watch invariant. Derive a
 // separate deduplicated row with the original clause as its sole hint.

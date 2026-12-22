@@ -668,7 +668,7 @@ theorem residual_step<B, I>(T: B → B → Sort, lt: I → I → Sort, wf: WellF
                 },
             },
         },
-        Inr(plus) => MkExists(MkResidualRun(plus.witness, x.index, x.target, plus.proof.right, x.rest), plus.proof.left),
+        Inr(plus) => MkExists(x with { current = plus.witness, pending = plus.proof.right }, plus.proof.left),
     }
 }
 

@@ -52,7 +52,7 @@ fn uf_compress(fuel: Nat, ps: List<Nat>, i: Nat) → Pair<List<Nat>, Nat> {
 
 fn uf_find_compress(s: UnionFind, i: Nat) → Pair<UnionFind, Nat> {
     let r := uf_compress(s.n, s.parent, i);
-    MkPair(MkUnionFind(s.n, r.fst, s.rank, s.comps), r.snd)
+    MkPair(s with { parent = r.fst }, r.snd)
 }
 
 fn uf_attach(s: UnionFind, loser, winner: Nat, bump: Bool) → UnionFind {

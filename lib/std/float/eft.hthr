@@ -662,7 +662,7 @@ theorem eft_mag_lt(F: Format, s, g: Finite(F), fine: s.bexp < g.bexp): iLt(eft_m
     lt_cast(mul(2, u), mul(u, 2), mul(2, v), mul(v, 2), mul_comm(2, u), mul_comm(2, v), mul_lt_mono_l(2, u, v, two_positive(), le_trans(Succ(u), mul(fhalf(F), pow(2, Succ(s.bexp))), v, l, r)))
 }
 
-theorem eft_mag_rep(F: Format, g: Finite(F)): HRep(F, eft_mag(F, g)) { MkExists(MkFinite(false, g.mag, g.bexp, g.ok), isame_refl(eft_mag(F, g))) }
+theorem eft_mag_rep(F: Format, g: Finite(F)): HRep(F, eft_mag(F, g)) { MkExists(g with { neg = false }, isame_refl(eft_mag(F, g))) }
 
 theorem eft_mag_upper(F: Format, g: Finite(F)): iLe(fH(F, g), eft_mag(F, g)) = fsigned_le(g.neg, mul(finite_units(F, g), 2));
 

@@ -27,12 +27,12 @@ fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: 
 
 fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: Nat) → EEncoding<Op> {
     let n := MkHGNode(kind, a, b, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0);
-    MkEEncoding(t.heads, t.ids, Cons(n, t.rev), Succ(t.count))
+    t with { rev = Cons(n, t.rev), count = Succ(t.count) }
 }
 
 fn encode_args<Op>(kids: List<Nat>, t: EEncoding<Op>, f: Nat) → Option<EEncoding<Op>> {
     match kids generalizing (t, f) {
-        Nil => Some(MkEEncoding(t.heads, append(t.ids, [f]), t.rev, t.count)),
+        Nil => Some(t with { ids = append(t.ids, [f]) }),
         Cons(i, rest) with (ih) => match nth(t.ids, i) {
             None => None,
             Some(a) => ih(encoding_emit(t, 1, f, a), t.count),
@@ -50,7 +50,7 @@ fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op
                 None => {
                     let u := encoding_emit(t, 0, 0, 0);
                     let hs := Cons(MkEHead(n.op, arity, t.count), t.heads);
-                    encode_args(n.kids, MkEEncoding(hs, u.ids, u.rev, u.count), t.count)
+                    encode_args(n.kids, u with { heads = hs }, t.count)
                 },
             };
             match next {
@@ -135,7 +135,7 @@ fn ecore_replay<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Option<Increme
     let g := p.graph;
     match encode_facts(fs, g.snap_to_cc) {
         None => None,
-        Some(es) => incremental(MkCCGraph(g.nodes, g.snap_to_cc, es, [p.apart], g.heads, g.apps, g.ctor_tys)),
+        Some(es) => incremental(g with { eqs = es, neqs = [p.apart] }),
     }
 }
 

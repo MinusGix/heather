@@ -146,13 +146,13 @@ theorem forest_advance<A>(join: ForestJoin, den: Nat → A, laws: ForestLaws<A>(
     false => None,
     true => match ready {
         true => next(MkForestPass(join(p.index, e), p.pending, true)),
-        false => next(MkForestPass(p.index, Cons(e, p.pending), p.progress)),
+        false => next(p with { pending = Cons(e, p.pending) }),
     },
 }) {
     match test {
         false => Triv,
         true => match ready generalizing (hit) {
-            false => ih(MkForestPass(p.index, Cons(e, p.pending), p.progress), ok),
+            false => ih(p with { pending = Cons(e, p.pending) }, ok),
             true => ih(MkForestPass(join(p.index, e), p.pending, true), laws.link(p.index, e, ok, hit(Refl()))),
         },
     }

@@ -1,7 +1,7 @@
 import self::contracts;
 
 // Mark a diagnostic committed while keeping its position and expectations.
-fn committed<T>(source: List<T>, error: ParserFailure<T>(source)) → ParserFailure<T>(source) { MkParserFailure(error.at, error.expected, Committed) }
+fn committed<T>(source: List<T>, error: ParserFailure<T>(source)) → ParserFailure<T>(source) { error with { retry = Committed } }
 
 fn commit_decision<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), d: Or::<a < b, (a < b) → Empty>) → ParserFailure<T>(source) {
     match d {
@@ -19,7 +19,7 @@ fn commit_after<T>(source: List<T>, begin, middle: Cursor<T>(source), error: Par
 // Make a failure retryable while preserving its diagnostic; preserve successful replies.
 fn attempt_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
     match r {
-        Err(e) => Err(MkParserFailure(e.at, e.expected, Retryable)),
+        Err(e) => Err(e with { retry = Retryable }),
         Ok(s) => Ok(s)
     }
 }
@@ -67,8 +67,8 @@ fn merge_error<T>(source: List<T>, left, right: ParserFailure<T>(source)) → Pa
     match nat_le_dec(Succ(left.at.offset), right.at.offset) {
         Inl(_) => right,
         Inr(_) => match nat_le_dec(Succ(right.at.offset), left.at.offset) {
-            Inl(_) => MkParserFailure(left.at, left.expected, right.retry),
-            Inr(_) => MkParserFailure(right.at, merge_expected(left.expected, right.expected), right.retry),
+            Inl(_) => left with { retry = right.retry },
+            Inr(_) => right with { expected = merge_expected(left.expected, right.expected) },
         },
     }
 }

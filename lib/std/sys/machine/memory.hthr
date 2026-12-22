@@ -107,7 +107,7 @@ namespace Space {
 namespace Memory {
     fn get<A, C>(m: Memory<A, C>, a: A) → C { m.cells(a) }
 
-    fn set<A, C>(m: Memory<A, C>, a: A, c: C) → Memory<A, C> { MkMemory(m.space, Space::put(m.space, m.cells, a, c), m.perms) }
+    fn set<A, C>(m: Memory<A, C>, a: A, c: C) → Memory<A, C> { m with { cells = Space::put(m.space, m.cells, a, c) } }
 
     fn get_from<A, C>(m: Memory<A, C>, a: A, i, k: Nat) → Vector<C>(k) {
         match k generalizing (i) {
@@ -118,7 +118,7 @@ namespace Memory {
 
     fn get_span<A, C>(m: Memory<A, C>, a: A, k: Nat) → Vector<C>(k) { get_from(m, a, 0, k) }
 
-    fn set_from<A, C>(m: Memory<A, C>, a: A, i: Nat, { k: Nat }, cs: Vector<C>(k)) → Memory<A, C> { MkMemory(m.space, Space::put_from(m.space, m.cells, a, i, cs), m.perms) }
+    fn set_from<A, C>(m: Memory<A, C>, a: A, i: Nat, { k: Nat }, cs: Vector<C>(k)) → Memory<A, C> { m with { cells = Space::put_from(m.space, m.cells, a, i, cs) } }
 
     fn set_span<A, C>(m: Memory<A, C>, a: A, { k: Nat }, cs: Vector<C>(k)) → Memory<A, C> { set_from(m, a, 0, cs) }
 }
@@ -130,7 +130,7 @@ namespace Memory {
 
     theorem get_set_same<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, c: C): get(set(m, a, c), a) == c { get_set_hit(m, a, a, c, laws.same_self(a)) }
 
-    fn store<A, C>(m: Memory<A, C>, a: A, i: Nat, xs: List<C>) → Memory<A, C> { MkMemory(m.space, Space::put_list(m.space, m.cells, a, i, xs), m.perms) }
+    fn store<A, C>(m: Memory<A, C>, a: A, i: Nat, xs: List<C>) → Memory<A, C> { m with { cells = Space::put_list(m.space, m.cells, a, i, xs) } }
 
     fn Outside<A>(s: Space<A>, a: A, i, k: Nat, x: A) → Sort { (p: Nat) → i <= p → p < k + i → s.same(s.offset(a, p), x) == false }
 
