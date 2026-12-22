@@ -14,6 +14,7 @@ import x86::Thread::Arith;
 import x86::Thread::Compare;
 import x86::Thread::Count;
 import x86::Thread::Pieces;
+import x86::Thread::Ranges;
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
@@ -34,11 +35,14 @@ namespace View {
 
     // The address on top of the stack, where a function returns to.
     fn returnTo(v: View) → Linear { Bytewise::word(v.mem, 64, 8, v.gpr.rsp) }
+
+    // The bytes that hold it.
+    fn top(v: View) → Range { MkRange(v.gpr.rsp, 8) }
 }
 
 // The return address is there to be read, and is an address of ordinary code.
 record Called(own: Rights, v: View) {
-    readable: (j: Nat) → Lt(j, 8) → Rights::Readable(own, v.gpr.rsp + bv(j, 64)),
+    readable: Rights::Reads(own, View::top(v)),
     lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47))
 }
 
@@ -61,21 +65,4 @@ namespace Bits {
 
 namespace Bytewise {
     theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { chain(flip(Bits::only_lane(word(m, 8, 1, la))), chain(word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)), map_eq(m, _, _, Linear::plus_zero(la)))) }
-}
-
-namespace Rights {
-    // The needs of a one-byte load.
-    theorem read_one(own: Rights, la: Linear, h: Readable(own, la), j: Nat, below: Lt(j, 1)): Readable(own, la + bv(j, 64)) {
-        match j generalizing (below) {
-            Zero => eq_subst_r(|a: Linear| Readable(own, a), flip(Linear::plus_zero(la)), h),
-            Succ(j) => false_elim(no_index(j, below_pred(j, 0, below)))
-        }
-    }
-
-    theorem write_one(own: Rights, la: Linear, h: own.writes(la) == true, j: Nat, below: Lt(j, 1)): own.writes(la + bv(j, 64)) == true {
-        match j generalizing (below) {
-            Zero => eq_subst_r(|a: Linear| own.writes(a) == true, flip(Linear::plus_zero(la)), h),
-            Succ(j) => false_elim(no_index(j, below_pred(j, 0, below)))
-        }
-    }
 }

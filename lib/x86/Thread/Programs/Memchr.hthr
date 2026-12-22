@@ -21,6 +21,7 @@ import x86::Thread::Ends::{ Views };
 import x86::Thread::Path;
 import x86::Thread::Placed;
 import x86::Thread::Program;
+import x86::Thread::Ranges;
 import x86::Thread::Rules;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Tree;
@@ -59,7 +60,7 @@ namespace Memchr {
     // What `memchr` may assume.
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        buffer: (j: Nat) → Lt(j, Bits::toNat(v.gpr.rdx)) → Rights::Readable(own, v.gpr.rdi + bv(j, 64))
+        buffer: Rights::Reads(own, MkRange(v.gpr.rdi, Bits::toNat(v.gpr.rdx)))
     }
 
     fn byte(v: View) → Byte { Act::low(Size::b8, v.gpr.rsi) }
@@ -89,12 +90,12 @@ namespace Memchr {
         have within: Le(i, n) = turns_done(i, k, n, left);
         Program::run(own := own, base := base, lines := code, p, [2], Eventually::Around(Scanned(v, base), Done(v), k), 2, head(v, base, bv(i, 64), f), Refl(), |us| (|end| {
             have all: i == n = Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
-            (g.call.readable, (g.call.lands, Eventually::Around::left(MkPair(MkPair(HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), First::absent(eq_subst_r(|n: Nat| (j: Nat) → Lt(j, n) → m(p' + bv(j, 64)) == byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(MkPair(MkPair(HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), First::absent(eq_subst_r(|n: Nat| (j: Nat) → Lt(j, n) → m(p' + bv(j, 64)) == byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
         }, |more| {
             have inside: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rdx, more, chain(map_eq(|j: Nat| bv(j, 64), _, _, e), BitVec::ofNat_toNat(v.gpr.rdx))));
-            (Rights::read_one(own, here, g.buffer(i, inside)), (|hit| {
+            (Rights::reading(here, 1, |a, at| g.buffer(a, Range::byte(p', n, i, inside, a, at))), (|hit| {
                 have same: m(here) == byte(v) = chain(flip(Bytewise::one_byte(m, here)), Compare::equal(Bytewise::word(m, 8, 1, here), byte(v), hit));
-                (g.call.readable, (g.call.lands, Eventually::Around::left(MkPair(MkPair(HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), First::found(i, inside, same, none, BitVec::add_comm(bv(i, 64), p'))))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(MkPair(MkPair(HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), First::found(i, inside, same, none, BitVec::add_comm(bv(i, 64), p'))))))
             }, |miss| {
                 have none': (j: Nat) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) == byte(v) → Empty = |j, below, e| none(j, last_or_before(j, i, below, |at| Compare::unequal(Bytewise::word(m, 8, 1, here), byte(v), miss, chain(Bytewise::one_byte(m, here), chain(map_eq(|j: Nat| m(p' + bv(j, 64)), _, _, flip(at)), e)))), e);
                 Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Scanned(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), none = none', at = head_at(v, base, Bits::count_up(i))))
