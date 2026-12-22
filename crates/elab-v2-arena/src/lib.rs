@@ -304,6 +304,20 @@ impl Module {
         })
     }
 
+    /// These words promise a check of ownership, and there is none yet.
+    fn refuse_ownership(ast: &s::Ast<'_>, id: s::DeclId) -> Result<()> {
+        let Some(word) = ast.syntax.iter().find_map(|item| match item {
+            s::Surface::Modifier(root, name) if *root == id => Some(name),
+            _ => None,
+        }) else { return Ok(()) };
+        let message = match ast[word.kind] {
+            "owned" => "`owned fn` is not supported: ownership is not checked yet. Write `fn`, which can use a value more than once",
+            "runtime" => "`runtime fn` is not supported: ownership is not checked yet. Write `fn`, which `heather build` can compile",
+            _ => return Ok(()),
+        };
+        Err(tactics::err(message).at(word.span))
+    }
+
     /// Replay checked dependencies with module-local unfoldings sealed.
     pub fn extend_import(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked))
         -> std::result::Result<(), Error>
@@ -467,6 +481,8 @@ impl Module {
             result?;
             return Ok(());
         }
+        let members = if let Item::Mutual(ids) = item { ids } else { std::slice::from_ref(&root) };
+        for &id in members { Self::refuse_ownership(ast, id)?; }
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();

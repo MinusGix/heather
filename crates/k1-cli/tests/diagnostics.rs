@@ -242,3 +242,23 @@ fn a_loop_says_why_it_was_refused() {
     let text = dir.check(&["bare.hthr", "--cache", "cache"]);
     assert!(!text.0 && text.1.contains("Add `import std::"), "{}", text.1);
 }
+
+#[test]
+fn ownership_words_are_refused() {
+    let dir = Dir::new("ownership");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let twice = |word: &str| run(&format!(
+        "import std::core;\nimport std::data::list::core;\n{word}fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {{ MkPair(xs, xs) }}"));
+    for word in ["owned", "runtime"] {
+        let (ok, text) = twice(&format!("{word} "));
+        assert!(!ok && text.starts_with(&format!("main.hthr:3:1: error: `{word} fn` is not supported: ownership is not checked yet. Write `fn`")), "{text}");
+        // Also with a measure, and in a namespace.
+        let (ok, text) = run(&format!("namespace A {{\n{word} fn f(n: Nat) → Nat decreases n {{ match n {{ Zero => 0, Succ(k) => f(k) }} }}\n}}"));
+        assert!(!ok && text.starts_with(&format!("main.hthr:2:1: error: `{word} fn` is not supported")), "{text}");
+    }
+    let (ok, text) = twice("");
+    assert!(ok, "{text}");
+}

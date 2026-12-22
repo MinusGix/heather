@@ -141,8 +141,7 @@ The compiler never silently wraps.
   Its equation `f_eq` is enough to show that it equals a loop: `Loop::repeat_unique` for a
   body that is one `if`, `Loop::unique` for any other. So the reader needs one theorem for
   both ([loops.hthr](../../examples/first-steps/loops.hthr) has such a proof).
-- `owned fn` and `runtime fn` are accepted and ignored. They should be refused until
-  they mean something ([issue](../../issues/owned-fn-ignored.md)).
+- `owned fn` and `runtime fn` are refused until ownership is checked.
 
 ## 6. The intermediate language
 
