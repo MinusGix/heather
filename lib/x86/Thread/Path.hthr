@@ -67,24 +67,6 @@ namespace View {
     fn at(v: View, la: Linear) → View { v with { rip = la } }
 }
 
-// `P` of a view, where the view is first computed as far as its registers. It says the same as `P(v)`.
-// Without it each instruction would compute the ones before it again, for every register it reads.
-fn Settled(P: View → Sort, v: View) → Sort {
-    match v {
-        MkView(gpr, flags, rip, mem, kept) => match gpr {
-            MkGprs(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15) => P(MkView(MkGprs(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15), flags, rip, mem, kept))
-        }
-    }
-}
-
-theorem Settled::plain(P: View → Sort, v: View, h: Settled(P, v)): P(v) {
-    match v generalizing (h) {
-        MkView(gpr, flags, rip, mem, kept) => match gpr generalizing (h) {
-            MkGprs(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15) => h
-        }
-    }
-}
-
 // `P`, and before it every need in `ns`. With no needs this is `P` itself.
 fn Needing(own: Rights, ns: List<Need>, P: Sort) → Sort {
     match ns {
@@ -106,7 +88,7 @@ namespace Path {
     }
 
     // Go on at the place `to` bytes in, or stop there.
-    fn Onward(stops: List<Nat>, base: Linear, Q: Views, More: Nat → Code → View → Sort, to: Nat, rest: Code, w: View) → Sort { Settled(|w| if List::contains(stops, to) { Q(w) } else { More(to, rest, w) }, View::at(w, base + bv(to, 64))) }
+    fn Onward(stops: List<Nat>, base: Linear, Q: Views, More: Nat → Code → View → Sort, to: Nat, rest: Code, w: View) → Sort { if List::contains(stops, to) { Q(View::at(w, base + bv(to, 64))) } else { More(to, rest, View::at(w, base + bv(to, 64))) } }
 
     fn Jump(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, More: Nat → Code → View → Sort, to: Nat, w: View) → Sort { Needing(own, landing(base + bv(to, 64), Code::from(code, to)), Onward(stops, base, Q, More, to, Code::from(code, to), w)) }
 
@@ -120,7 +102,7 @@ namespace Path {
                 let o = Act::push(Size::b64, base + bv(end, 64))(v);
                 Needing(own, o.needs, Jump(own, code, stops, base, Q, More, target(end, by'), o.view))
             },
-            away => Needing(own, o.needs, Settled(Q, o.view))
+            away => Needing(own, o.needs, Q(o.view))
         }
     }
 

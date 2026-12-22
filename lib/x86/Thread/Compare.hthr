@@ -11,32 +11,18 @@ import x86::Init::Basic;
 import x86::State::Control;
 import x86::Std::BitVec;
 import x86::Syntax::General;
+import x86::Thread::Machine::Lists::{ self_nat };
 
 namespace Compare {
-    // JE and JNE.
-    theorem same64(a, b: Bits(64), h: beq(a - b, bv(0, 64)) == true): a == b { by bv_decide }
+    theorem same_zero(n: Nat): beq(bv(0, n), bv(0, n)) == true { self_nat(Bits::toNat(bv(0, n))) }
 
-    theorem same32(a, b: Bits(32), h: beq(a - b, bv(0, 32)) == true): a == b { by bv_decide }
+    // JE and JNE, in the words that a path through a program asks with.
+    theorem equal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == true): a == b { chain(flip(BitVec::sub_add_cancel(a, b)), chain(map_eq(|x: Bits(n)| x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))), BitVec::zero_add(b))) }
 
-    theorem same16(a, b: Bits(16), h: beq(a - b, bv(0, 16)) == true): a == b { by bv_decide }
-
-    theorem same8(a, b: Bits(8), h: beq(a - b, bv(0, 8)) == true): a == b { by bv_decide }
-
-    theorem zero64(a, b: Bits(64), e: a == b): beq(a - b, bv(0, 64)) == true { by bv_decide }
-
-    theorem zero32(a, b: Bits(32), e: a == b): beq(a - b, bv(0, 32)) == true { by bv_decide }
-
-    theorem zero16(a, b: Bits(16), e: a == b): beq(a - b, bv(0, 16)) == true { by bv_decide }
-
-    theorem zero8(a, b: Bits(8), e: a == b): beq(a - b, bv(0, 8)) == true { by bv_decide }
-
-    theorem differs64(a, b: Bits(64), h: beq(a - b, bv(0, 64)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero64(a, b, e))) }
-
-    theorem differs32(a, b: Bits(32), h: beq(a - b, bv(0, 32)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero32(a, b, e))) }
-
-    theorem differs16(a, b: Bits(16), h: beq(a - b, bv(0, 16)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero16(a, b, e))) }
-
-    theorem differs8(a, b: Bits(8), h: beq(a - b, bv(0, 8)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero8(a, b, e))) }
+    theorem unequal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == false, e: a == b): Empty {
+        have none: a - b == bv(0, n) = chain(map_eq(|x: Bits(n)| a - x, _, _, flip(e)), chain(BitVec::sub_eq_add_neg(a, a), BitVec::add_neg(a)));
+        impossible_ft(chain(flip(h), eq_subst_r(|x: Bits(n)| beq(x, bv(0, n)) == true, flip(none), same_zero(n))))
+    }
 
     // JB and JAE: the carry says which is smaller, without signs.
     theorem below64(a, b: Bits(64)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
