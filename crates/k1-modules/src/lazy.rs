@@ -163,13 +163,14 @@ impl<'a> Index<'a> {
         }
         if ast.symbols.contains(&"read") { for name in Module::read_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
-        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord")] {
+        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }
         // The lexer leaves the two halves of a shift apart.
         let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
         let links: Vec<_> = tokens.iter().copied().chain(shifts).flat_map(|op| view.designations(op)).collect();
-        for row in &links { seed(&row.class_sym); }
+        let declared: Vec<_> = tokens.iter().flat_map(|op| Module::declared_rows(op)).flat_map(|op| view.designations(op)).collect();
+        for row in links.iter().chain(&declared) { seed(&row.class_sym); }
         let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
         let live_rows: Vec<_> = ast.symbols.iter().filter_map(|name| self.tactics.get(name)).flatten().copied().collect();
         let live = !live_rows.is_empty();

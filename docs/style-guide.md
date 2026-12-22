@@ -107,7 +107,15 @@ instance<A: Default> Default<Option<A>> {
 
 Write `¬P`, `¬(a = b)`, `∃ x: T, P(x)` and `P → Q`. The formatter
 recognizes unqualified `Not(P)` and typed single-binder calls such as
-`Exists<T>(|x: T| P(x))`. Use `≈` for the library's `Same` relation.
+`Exists<T>(|x: T| P(x))`. Use `≈` for
+equality up to a class's own relation.
+
+Write `P ∧ Q`, `P ∨ Q` and `P ↔ Q` for propositions, and keep `&&`, `||` and `!`
+for `Bool`. Give a class its operators where it is declared:
+
+```heather
+class Field<K> { zero as 0: K, add as +: K → K → K, same as ≈: K → K → Sort }
+```
 
 Write `f ≫ g` for forward composition and `g ∘ f` for function composition.
 Both associate to the left and bind more tightly than multiplication.

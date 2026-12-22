@@ -19,9 +19,13 @@ itself can't have `-`, a prefix `-`, or `0 < e`, and `≈` needs a function name
 A class should say which method each operator means, and `x + y` should take the
 class from the type of `x`.
 
-- [ ] Several classes can declare the same operator.
-- [ ] `+ - * / % < <= > >= ≈`, prefix `-`, and the numerals `0` and `1`.
+- [x] Several classes can declare the same operator.
+- [x] `+ - * / % < <= > >= ≈`, prefix `-`, and the numerals `0` and `1`.
+- [ ] The tree-sitter grammar reads `add as +: …` in a class.
 - [ ] No list of class names in the elaborator, and no special case for `Rat`.
-- [ ] Goals print with the same operators.
+- [x] Goals print with the same operators for a class in the context.
+- [ ] They print that way for an instance too. On a type with an instance `x ≈ y`
+  elaborates to the function the instance names, such as `rSame(x, y)`, and
+  prints as that.
 
 Tracked in `docs/library/surface-plan.md`.

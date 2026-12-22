@@ -76,7 +76,8 @@ function type. The connectives require the appropriate standard-library
 declarations, normally through `import logic;`.
 
 From tightest to loosest, the logical portion of precedence is comparison,
-`¬`, `∧`, `∨`, `->`, `↔`. `∧` and `∨` associate right; comparisons and `↔`
+`¬`, `∧`, `∨`, `->`, `↔`. `∧` and `∨` join propositions and associate right, while `&&` and `||` join
+values of `Bool`; comparisons and `↔`
 do not chain. Parenthesize the intended nesting.
 
 ## Modal types

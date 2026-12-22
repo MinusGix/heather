@@ -75,6 +75,8 @@ pub(super) struct Family {
     first_ctor: u32,
     pub(super) ctors: Vec<Shape>,
     pub(super) projections: Vec<String>,
+    /// Operators and the fields they mean.
+    pub(super) operators: Vec<(String, usize)>,
 }
 // Keep patterns flat. A column is an absolute context position, so
 // introducing another minor never requires lifting the other columns.
@@ -293,7 +295,7 @@ impl Module {
                     self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
                 }
                 self.families.insert(range.start, Family {
-                    class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, indices: block.indices.len(),
+                    class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
                 return Ok(checked);
@@ -306,9 +308,10 @@ impl Module {
                     && block.params.iter().zip(params).all(|(&x, y)| self.db.get_mut().equal(x, y)),
                     "different mutual parameters")?;
             }
+            let operators = self.written_operators(ast, item, class, &projections, &decl)?;
             block.members.push(decl);
             field_lends.extend(lends);
-            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class));
+            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class, operators));
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -324,7 +327,7 @@ impl Module {
         // Only a record has them, and it stands alone.
         for (i, lends) in field_lends { self.lends.insert(range.start + 2 + i as u32, lends); }
         let mut ctor = range.start + members;
-        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class)) in metadata.into_iter().enumerate() {
+        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class, operators)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
@@ -362,9 +365,10 @@ impl Module {
                 self.recursors.insert(rec, id);
             }
             self.families.insert(id, Family {
-                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, indices: block.members[i].indices.len(),
+                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, operators: vec![], indices: block.members[i].indices.len(),
                 co, first: range.start, members, first_ctor,
             });
+            self.declare_operators(id, operators);
         }
         Ok(checked)
     }

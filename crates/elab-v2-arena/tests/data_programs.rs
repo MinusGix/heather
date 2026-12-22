@@ -386,6 +386,64 @@ fn recursion_on_parts_of_parts() {
         "expected structural argument");
 }
 
+const LOGIC: &str = "struct And<P, Q> { left: P, right: Q } inductive Or<P, Q> { inl(p: P), inr(q: Q) }
+    struct Iff<P, Q> { mp: P -> Q, mpr: Q -> P }\n";
+
+#[test]
+fn connectives_join_propositions() {
+    accept(&format!("{LOGIC}
+        fn swap(P, Q: Sort, h: P ∧ Q) -> Q ∧ P {{ And {{ left: h.right, right: h.left }} }}
+        fn left(P, Q, R: Sort, h: P ∧ Q ∨ R) -> Or<And<P, Q>, R> {{ h }}
+        fn chain(P, Q, R: Sort, h: P ∧ Q ∧ R) -> Q {{ h.right.left }}
+        fn there(P, Q: Sort, h: P ↔ Q, p: P) -> Q {{ h.mp(p) }}
+        fn weaker(P, Q, R: Sort, h: P ∨ Q ↔ R) -> Iff<Or<P, Q>, R> {{ h }}"));
+    accept(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a = b ∧ b = a }}"));
+    refuse(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a ∧ b }}"), "joins propositions");
+    refuse("fn f(P, Q: Sort) -> Sort { P ∧ Q }", "needs `And`");
+}
+
+const FIELD: &str = "class Field<K> { zero as 0: K, one as 1: K, neg as -: K -> K, add as +: K -> K -> K, mul as *: K -> K -> K,
+    same as ≈: K -> K -> Sort, lt as <: K -> K -> Sort, le as <=: K -> K -> Sort, refl: (x: K) -> same(x, x) }\n";
+
+#[test]
+fn a_class_gives_operators_a_meaning() {
+    accept(&format!("{FIELD}
+        theorem a<K: Field>(x, y: K): x + y ≈ K.add(x, y) {{ K.refl(x + y) }}
+        theorem b<K: Field>(x, y: K, h: 0 < x): K.lt(K.zero, x) {{ h }}
+        theorem c<K: Field>(x, y: K, h: y > x): x < y {{ h }}
+        theorem d<K: Field>(x, y: K): x - y ≈ x + -y {{ K.refl(_) }}
+        theorem e<K: Field>(x: K, h: 1 <= x * x): K.le(K.one, K.mul(x, x)) {{ h }}
+        theorem f<K: Field>(f, g: K -> K, x: K): (λ (y: K) => f(y) + g(y))(x) ≈ f(x) + g(x) {{ K.refl(_) }}"));
+    // Two classes can share an operator, and the innermost one in scope wins.
+    accept(&format!("{FIELD}class Join<J> {{ join as +: J -> J -> J }}
+        fn a<K: Field, J: Join>(x: K, s: J) -> J {{ let y := x + x; s + s }}
+        theorem b<K: Field>(j: Join<K>, x: K): (x + x) == j.join(x, x) {{ Refl() }}"));
+    // A class passes its operators on to those that extend it.
+    accept(&format!("{FIELD}class Ring<K> extends Field<K> {{ two: K }}
+        theorem a<K: Ring>(x: K): (x + K.two) == K.add(x, K.two) {{ Refl() }}"));
+}
+
+#[test]
+fn an_instance_gives_operators_a_meaning() {
+    let bit = "inductive Bit { off, on } fn xor(a, b: Bit) -> Bit { match a { off => b, on => match b { off => on, on => off } } }
+        class Sum<K> { zero as 0: K, add as +: K -> K -> K } instance Sum<Bit> { zero := off, add := xor }\n";
+    accept(&format!("{bit}theorem a(x: Bit): (0 + x) == xor(off, x) {{ Refl() }} theorem b: (on + on) == off {{ Refl() }}"));
+    let other = "class Meet<K> { meet as +: K -> K -> K }";
+    accept(&format!("{bit}{other} instance Meet<Bit> {{ meet := xor }} fn a(x: Bit) -> Bit {{ x + x }}"));
+    refuse(&format!("{bit}{other} instance Meet<Bit> {{ meet := λ x y => x }} fn a(x: Bit) -> Bit {{ x + x }}"), "`+` has two meanings here");
+    refuse(&format!("{bit}inductive Other {{ o }} fn a(x: Other) -> Other {{ x + x }}"), "no class gives `+` a meaning for `Other`");
+    refuse(&format!("{bit}fn a(x: Bit) -> Sort {{ x ≈ x }}"), "no class gives");
+}
+
+#[test]
+fn a_class_declares_operators_it_can_have() {
+    refuse("class C<K> { add as +: K -> K }", "a different number of values");
+    refuse("class C<K> { a as +: K -> K -> K, b as +: K -> K -> K }", "another field already has this operator");
+    refuse("class C<K, L> { add as +: K -> L -> K }", "one type parameter");
+    refuse("struct C<K> { add as +: K -> K -> K }", "only a class");
+    refuse("class C<K> { and as &&: K -> K -> K }", "can't give this operator a meaning");
+}
+
 #[test]
 fn iff_is_a_pair_of_implications() {
     accept("fn Same(a: Nat) -> Sort { a == 1 ↔ 1 == a }

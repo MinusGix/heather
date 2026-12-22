@@ -12,12 +12,11 @@ updated: 2026-12-22
 has to be written `And<P, Q>`, about 1,200 times in `lib/std`. The library
 before K1 wrote `∧` and `∨` about 3,300 times.
 
-- [ ] `P ∧ Q` is `And<P, Q>` and `P ∨ Q` is `Or<P, Q>`. `&&` and `||` stay on
+- [x] `P ∧ Q` is `And<P, Q>` and `P ∨ Q` is `Or<P, Q>`. `&&` and `||` stay on
   `Bool`.
-- [ ] Goals print that way, and the result reads back.
-- [ ] `↔` builds a pair of functions, while the library states `Iff<P, Q>` with
-  `.mp` and `.mpr`. They should be one type. Changing what `↔` means affects
-  the proofs that use it, so look at those first.
+- [x] Goals print that way, and the result reads back.
+- [x] `P ↔ Q` is the library's `Iff<P, Q>`, with `.mp` and `.mpr`. It was a pair
+  of functions, and only one statement in `lib/` used it.
 - [ ] `∃ x, P(x)` finds the type of `x` from `P`.
 
 Tracked in `docs/library/surface-plan.md`.

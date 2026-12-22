@@ -58,10 +58,11 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| `+ - * < <= ≈`, prefix `-`, `0` and `1` for any class that declares them | building | [[operators-for-any-class]] |
-| Operators declared with the class, beside the method | building | [[operators-for-any-class]] |
-| `P ∧ Q`, `P ∨ Q` and `P ↔ Q` as propositions | building | [[proposition-operators]] |
-| `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | discuss | [[proposition-operators]] |
+| `+ - * < <= ≈`, prefix `-`, `0` and `1` for any class that declares them | done | [[operators-for-any-class]] |
+| Operators declared with the class: `add as +: K → K → K` | done | [[operators-for-any-class]] |
+| `P ∧ Q`, `P ∨ Q` and `P ↔ Q` as propositions | done | [[proposition-operators]] |
+| `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | done | [[proposition-operators]] |
+| The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
 | `[a] ++ xs` | open | [[list-literal-left-of-append]] |
 | `(a, b)` for a pair, `⟨a, b⟩` for a witness or a conjunction | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
@@ -99,7 +100,7 @@ started) or **discuss**.
 |---|---|---|
 | One spelling: `λ`, `∧`, `∃`, `:=`, `=`, `{ proof }` | after the pilot | [[one-spelling-pass]] |
 | Keep the author's line breaks and blank lines, and place `{` and commas | open | [[formatter-keeps-line-breaks]] |
-| A page for browsing the library and marking what is wrong | building | [[library-browser]] |
+| A page for browsing the library and marking what is wrong: `scripts/library serve` | done | [[library-browser]] |
 | Examples and code in docs checked by the formatter | open | [[one-spelling-pass]] |
 | Comments that say what a file is for | discuss | [[stdlib-doc-comment-audit]] |
 
