@@ -94,7 +94,7 @@ struct Regex::In(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>) {
     point: Regex::PointOf(f, lo, c, w),
 }
 
-theorem Regex::top(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex::In(f, lo, hi, w), p: hi <= h.c): Regex::PointOf(f, lo, hi, w) { J(|n: Nat, e: h.c == n| Regex::PointOf(f, lo, n, w), h.point, le_antisym(h.c, hi, h.upper, p)) }
+theorem Regex::top(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex::In(f, lo, hi, w), p: hi <= h.c): Regex::PointOf(f, lo, hi, w) = by rw_then(-le_antisym(h.c, hi, h.upper, p), h.point);
 
 theorem Regex::prior(c, n: Nat, p: Succ(n) <= c → Empty): c <= n { nat_lower_le(c, n, lt_of_not_le(c, Succ(n), p)) }
 

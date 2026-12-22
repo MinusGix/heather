@@ -43,7 +43,7 @@ theorem window_qmin(F: Format, j, c: Nat): qmin(fwindow(F, j, c)) == iadd(qmin(F
 
 theorem window_q(F: Format, j, c, b: Nat): iadd(qmin(fwindow(F, j, c)), OfNat(b)) == iadd(qmin(F), OfNat(b + j)) = int_chain(under(|v: Int| iadd(v, OfNat(b)), window_qmin(F, j, c)), int_chain(win_add_swap(qmin(F), OfNat(j), OfNat(b)), iadd_assoc(qmin(F), OfNat(b), OfNat(j))));
 
-theorem win_same(m, e, k: Int, h: e == k): rSame(drat(MkDyadic(m, e)), drat(MkDyadic(m, k))) = J(|v: Int, p: e == v| rSame(drat(MkDyadic(m, e)), drat(MkDyadic(m, v))), same_refl(drat(MkDyadic(m, e))), h);
+theorem win_same(m, e, k: Int, h: e == k): rSame(drat(MkDyadic(m, e)), drat(MkDyadic(m, k))) = by rw_then(-h, same_refl(drat(MkDyadic(m, e))));
 
 theorem win_up_val(F: Format, j, c: Nat, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j))): rSame(fval(F, win_up(F, j, c, g, ok)), fval(fwindow(F, j, c), g)) = win_same(fsigned(fwindow(F, j, c), g), fq(F, win_up(F, j, c, g, ok)), fq(fwindow(F, j, c), g), int_flip(window_q(F, j, c, g.bexp)));
 

@@ -479,14 +479,14 @@ theorem count_away_eq(k, M: Nat, km: k <= M, n: Nat): count_away(k, M, n) == sub
 
 theorem count_away_all(k, M: Nat, km: k <= M): count_away(k, M, M) == k = nchain(count_away_eq(k, M, km, M), sub_sub_self(M, k, km));
 
-theorem fproject_keep(F: Format, sat: Saturation, hi, lo: Bool, r: Float(F), p: hi == false, q: lo == false): fproject_at(F, sat, hi, lo, r) == r = J(|a: Bool, h: false == a| fproject_at(F, sat, a, lo, r) == r, J(|b: Bool, h: false == b| fproject_at(F, sat, false, b, r) == r, Refl(), sym(lo, false, q)), sym(hi, false, p));
+theorem fproject_keep(F: Format, sat: Saturation, hi, lo: Bool, r: Float(F), p: hi == false, q: lo == false): fproject_at(F, sat, hi, lo, r) == r = by rw(p, q);
 
 theorem fproject_in_range(F: Format, mode: Mode, sat: Saturation, x: Rat, r: Float(F), lo: rLe(rneg(max_val(F)), x), hi: rLe(x, max_val(F))): fproject_at(F, sat, over_up_bit(F, mode, x), over_down_bit(F, mode, x), r) == r {
     let h = fin_range(F, mode, x, lo, hi);
     fproject_keep(F, sat, over_up_bit(F, mode, x), over_down_bit(F, mode, x), r, reflects_false_iff(over_up_bit(F, mode, x), over_up_reflects(F, mode, x)).mpr(h.left), reflects_false_iff(over_down_bit(F, mode, x), over_down_reflects(F, mode, x)).mpr(h.right))
 }
 
-theorem fin_or_at(F: Format, r: Float(F), f, d: Finite(F), h: r == FFin(f)): fin_or(F, r, d) == f = J(|v: Float(F), p: FFin(f) == v| fin_or(F, v, d) == f, Refl(), sym(r, FFin(f), h));
+theorem fin_or_at(F: Format, r: Float(F), f, d: Finite(F), h: r == FFin(f)): fin_or(F, r, d) == f = by rw(h);
 
 theorem fin_or_cong(F: Format, r, s: Float(F), h: r == s, d: Finite(F)): fin_or(F, r, d) == fin_or(F, s, d) = by rw(h);
 

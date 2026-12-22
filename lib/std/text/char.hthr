@@ -23,7 +23,7 @@ fn ofNat(code: Nat, p: scalar(code)) → Char { MkChar(code, p) }
 fn Char::toNat(c: Char) → Nat { c.code }
 
 // Transport the witness along the code equality, then use its uniqueness.
-theorem char_rebuild(a: Char, w: scalar(a.code)): a == MkChar(a.code, w) { J(|v: scalar(a.code), e: a.valid == v| a == MkChar(a.code, v), Refl(), scalar_unique(a.code, a.valid, w)) }
+theorem char_rebuild(a: Char, w: scalar(a.code)): a == MkChar(a.code, w) = by rw(-scalar_unique(a.code, a.valid, w));
 
 theorem code_injective(a, b: Char, p: a.code == b.code): a == b { J(|y: Nat, e: a.code == y| (w: scalar(y)) → a == MkChar(y, w), char_rebuild(a), p)(b.valid) }
 

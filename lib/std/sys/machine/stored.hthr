@@ -68,7 +68,7 @@ namespace Stored {
         trans(len(write_to(s, a, end)), len(s.write(a)) + len(pad), end, len_append(s.write(a), pad), trans(len(s.write(a)) + len(pad), s.layout.size + d, end, binary(|i, j: Nat| i + j, len(s.write(a)), s.layout.size, len(pad), d, s.sized(a), len_replicate(d, BitVec::zero(n := 8))), le_add(s.layout.size, end, past)))
     }
 
-    theorem take_write<A>(s: Stored<A>, a: A, rest: List<BitVec(8)>): take(append(s.write(a), rest), s.layout.size) == s.write(a) = J(|n: Nat, e: len(s.write(a)) == n| take(append(s.write(a), rest), n) == s.write(a), take_append_len(s.write(a), rest), s.sized(a));
+    theorem take_write<A>(s: Stored<A>, a: A, rest: List<BitVec(8)>): take(append(s.write(a), rest), s.layout.size) == s.write(a) = by rw_then(-s.sized(a), take_append_len(s.write(a), rest));
 
     theorem take_write_to<A>(s: Stored<A>, a: A, end: Nat, rest: List<BitVec(8)>): take(append(write_to(s, a, end), rest), s.layout.size) == s.write(a) {
         let pad := replicate(sub(end, s.layout.size), BitVec::zero(n := 8));

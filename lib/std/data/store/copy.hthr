@@ -141,7 +141,7 @@ theorem le_sum(x, y: Nat): x <= x + y { by omega }
 
 theorem le_more(x, y, z: Nat, h: x <= z): x <= y + z { by omega }
 
-theorem at_zero(f: Nat → Nat, i: Nat, h: i <= 0): f(i) <= f(0) { J(|j: Nat, e: i == j| f(i) <= f(j), le_same(f(i)), le_zero_eq(i, h)) }
+theorem at_zero(f: Nat → Nat, i: Nat, h: i <= 0): f(i) <= f(0) = by rw_then(-le_zero_eq(i, h), le_same(f(i)));
 
 fn shift(f: Nat → Nat, i: Nat) → Nat { f(Succ(i)) }
 

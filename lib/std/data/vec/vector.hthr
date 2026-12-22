@@ -111,7 +111,7 @@ fn vector_update<A>(n: Nat, v: Vector<A>(n), i: Nat, a: A) → Vector<A>(n) { ve
 
 theorem vector_entries_update<A>(n: Nat, v: Vector<A>(n), i: Nat, a: A): vector_entries(n, vector_update(n, v, i, a)) == update(v.value, i, |x: A| a) { Refl() }
 
-theorem vector_index_update_same<A>(n: Nat, v: Vector<A>(n), i, j: Nat, a: A, h: j < n, e: j == i): vector_index(n, vector_update(n, v, i, a), j, h) == a { J(|k: Nat, q: j == k| vector_index(n, vector_update(n, v, k, a), j, h) == a, at_update_same(v.value, j, |x: A| a, vec_inside(n, vector_update(n, v, j, a), j, h), vec_inside(n, v, j, h)), e) }
+theorem vector_index_update_same<A>(n: Nat, v: Vector<A>(n), i, j: Nat, a: A, h: j < n, e: j == i): vector_index(n, vector_update(n, v, i, a), j, h) == a = by rw_then(-e, at_update_same(v.value, j, |x: A| a, vec_inside(n, vector_update(n, v, j, a), j, h), vec_inside(n, v, j, h)));
 
 theorem vector_index_update_other<A>(n: Nat, v: Vector<A>(n), i, j: Nat, a: A, h: j < n, ne: (j == i) → Empty): vector_index(n, vector_update(n, v, i, a), j, h) == vector_index(n, v, j, h) { at_update_other(v.value, i, |x: A| a, j, vec_inside(n, vector_update(n, v, i, a), j, h), vec_inside(n, v, j, h), ne) }
 

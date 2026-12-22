@@ -110,7 +110,7 @@ theorem wpath_endpoints(g: WGraph, s, v, c: Nat, p: WPath(g, s, v, c)): Pair<s <
 
 theorem wpath_single(g: WGraph, u, v, w: Nat, hu: u < g.n, edge: Mem(MkWEdge(v, w), g.adj(u))): WPath(g, u, v, w) { WPathSnoc(g, u, u, v, w, 0, WPathNil(g, u, hu), edge) }
 
-theorem wpath_reindex(g: WGraph, s, u, v, d, c: Nat, p: WPath(g, s, u, d), eu: v == u, ed: d == c): WPath(g, s, v, c) { J(|a: Nat, h: d == a| WPath(g, s, v, a), J(|x: Nat, q: u == x| WPath(g, s, x, d), p, sym(v, u, eu)), ed) }
+theorem wpath_reindex(g: WGraph, s, u, v, d, c: Nat, p: WPath(g, s, u, d), eu: v == u, ed: d == c): WPath(g, s, v, c) = by rw_then(-ed, eu, p);
 
 theorem wpath_zero_sum(d, c: Nat, eq: c == 0): d == d + c { by omega }
 
