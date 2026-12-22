@@ -1,10 +1,10 @@
 # Programs and the outside world
 
 Status: **agreed in outline with Minus, 2026-12-22**: programs get *things* and not a world, and used-once is a condition of
-compiling and not a kernel rule. The details are proposals, above all that there is no `Io` type at the bottom (§7) and the
-meaning of loops without an end (§9). §11 has the open questions.
+compiling and not a kernel rule. `main` is generic too, so there is no `Io` type at the bottom (§7). The details are proposals, above all
+callbacks (§8) and the meaning of loops without an end (§9). §11 has the open questions.
 
-What is called *proved* is in [`world.hthr`](../../examples/compiler-sketch/world.hthr), which checks without axioms.
+What is called *proved* is in [`world.hthr`](../../examples/compiler-sketch/world.hthr) or [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr). Both check without axioms.
 Earlier designs ([one `Io` world](effects-capabilities-design.md), [interfaces over it](effects-locality-design.md)) describe the
 toolchain before K1.
 
@@ -90,9 +90,6 @@ its meaning once, for all programs:
 
 `cat` has one proof. That is what I like most about this design.
 
-**Values that only proofs may use** appear in several places: what is still `coming`, or in which `order` things happened. They have to be marked, so that
-the compiler refuses a program that looks at them. The library already has `Erased<A>` for this. The sketch doesn't mark them yet.
-
 ## 4. May things be separate values?
 
 A terminal echoes: what I write changes what I'll read. A disk is shared by all files. So is it a lie to have separate values?
@@ -147,41 +144,100 @@ every moment.
 
 **So `greet` doesn't change when somebody starts to care about order.** Only the one who cares does. And at run time `order` doesn't exist.
 
-## 6. Used once, without linear types
+## 6. How the compiler changes things in place
 
-A program must not write to the same file twice from one old value, or forget that it wrote. **That isn't a rule of the kernel, and values aren't
-linear.** A proof may copy a file as often as it likes, since there it is a value like any other.
+`write(w, "Hi ")` gives a *new* file value. The machine has one file and changes it. When is that the same? This section follows one program through the compiler.
+[`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) has this step, small and proved.
 
-It is a condition of *compiling*. The compiler changes things in place, and it has to prove:
+**1. The source.**
 
-> If each old value is used at most once, and none is lost, then changing things in place gives the values that the function computes.
+```heather
+fn greet(w: &mut File, name: Text) {
+    w.write("Hi ");
+    w.write(name);
+}
+```
 
-Both halves are needed, and both come out of the theorem rather than from taste:
+**2. Every value gets a name.** `&mut` disappears here. It meant "comes in, and goes back":
 
-- **Used twice:** `write(w, a)` and `write(w, b)` give two different values. One file can't be both.
-- **Lost:** the function writes to `w` and returns nothing. By its meaning nothing happened, but the file has changed.
+```text
+v1 = write(v0, "Hi ")
+v2 = write(v1, name)
+return v2 in the place of v0
+```
 
-Ownership proves the condition, automatically where its rules reach, and by your own proof elsewhere ([§13 of the compiler](../native/compiler-design.md#13-ownership)).
-It works on the compiler's intermediate code, and is a proved pass like the others. If the fact is missing, the compiler refuses and names the second use. **It never
-copies silently.** A copy of a buffer is something you write. So the functional style can't cost you clones that you don't see.
+This is still an ordinary function. `v0` is the file before, `v1` in between, `v2` after. All three exist, as numbers do in mathematics.
 
-**`&mut` is the part you write.** It says what a call may change, for the reader and the caller's proof. It isn't a reference: it can't be stored or returned, and
-nothing in Heather has an address. The compiler may pass a pointer, a register or nothing. [Mutable value semantics](https://arxiv.org/abs/2106.12678) is the
+**3. The compiler keeps one list: which name is each real file right now?**
+
+| | file 0 is | the machine does |
+| --- | --- | --- |
+| at the start | `v0` | |
+| `v1 = write(v0, "Hi ")` | `v1` | `append "Hi " to file 0` |
+| `v2 = write(v1, name)` | `v2` | `append name to file 0` |
+| at the end | `v2`, and `v2` is what has to come back ✓ | |
+
+The machine knows no names. It gets the last column.
+
+**4. A wrong program gets stuck in that list.**
+
+```text
+v1 = write(v0, "a")        file 0 is v1
+v2 = write(v0, "b")        which file is v0?  None any more.   → refused: used_up(v0)
+```
+
+```text
+v1 = write(v0, "a")        file 0 is v1
+return v0                  but file 0 is v1                     → refused: lost(v1)
+```
+
+The second is the function that writes and doesn't say so. Both refusals name the value, so the message can point at the line that used it first.
+
+**5. What is proved,** once, for all programs that aren't refused:
+
+> Run the machine's orders on the real files. Afterwards, each file holds exactly the value that the function returns for it.
+
+The proof is built together with the orders. For each line it uses one small fact: *no other file changes*. The list itself needs no trust. A wrong entry
+can't be given a proof.
+
+**So this is what "used once" is:** the question "which file is `v0`?" has an answer when it is asked. No type is linear, and the kernel knows nothing about it. In a proof, `v0`, `v1` and `v2` can be used as
+often as you like.
+
+**What the small example leaves out:**
+
+- *Memory works the same way.* For a buffer, "file 0" is a block of memory, and `xs[i] := x` is a store instead of a system call.
+- *Calls.* A function with `&mut` promises: this place holds `x` when I start, and what I return for `x` when I'm done. So the caller moves on by one name, as for `write`.
+- *Branches and loops.* Both arms must leave each place with the same name, and a round must leave it as the next round expects it.
+- *Parts.* Two slices of one buffer are two places if they don't overlap. Often the compiler sees that. If not, you prove it.
+- *Reading* doesn't use a value up. Many may read, as long as nobody changes it meanwhile.
+
+**If it is refused,** you have two choices: restructure, or write `copy`. The compiler never copies by itself. So this style doesn't cost you clones that you don't see. All of this is
+[part E of the compiler](../native/compiler-design.md#13-ownership).
+
+**What `&mut` adds.** The compiler could find all this inside one function without it. `&mut` is for the border between functions: the caller sees what may change, and theorems about the caller
+know what doesn't. It isn't a reference. It can't be stored, and nothing in Heather has an address. [Mutable value semantics](https://arxiv.org/abs/2106.12678) is the
 name for this elsewhere.
+
+### Lending a part
+
+`greet(&mut app.out, name)` lends one field. **That works for every record without saying anything.** The other fields aren't touched, so `f(&mut app.log, &mut app.out)` is fine too. It goes further than
+Rust, since what counts is a proof that two parts are apart: `&mut xs[i]` and `&mut xs[j]` are fine if you know `i ≠ j`.
+
+Only a type that keeps something *about* its parts has to say more. `Both` (§5) must note each write in `order`. If one could take `b.out` out and put it back, the note would be missing. So such a type
+replaces the usual way for its fields. That is rare, and only its author sees it.
 
 ### Keeping the order
 
-Is order part of what the compiler must preserve? **Inside one thing, it is part of the function's value.** `greet` returns `write(write(w, "Hi "), name)`. The second
-write takes the result of the first. A compiler that swaps them computes another value, and can't be proved correct.
+**Inside one thing, order is part of the function's value.** `v2` is made from `v1`. A compiler that swaps the two writes computes another value, and can't be proved correct.
 
 **Between two separate things there is no such link.** The function's value is the same in either order, so a proof about the function can't protect it.
 `Both` repairs exactly this: the second write needs the `order` that the first one made. The link is there again, although the program never sees it.
 
-So the rule is simple. The compiler keeps the order of the source as a matter of habit. If you need a *theorem* about it, hold both.
+So the compiler keeps the order of the source as a matter of habit. If you need a *theorem* about it, hold both.
 
 ## 7. What we assume about Linux
 
-**Proposed: there is no `Io` type, at the bottom either.** `main` is generic like everything else:
+**There is no `Io` type, at the bottom either.** `main` is generic like everything else:
 
 ```heather
 fn main<F: Files, O: Write>(files: &mut F, out: &mut O) { … }
@@ -214,20 +270,72 @@ compare with a real kernel.
 
 **Opening a file while running** is the same. `open` gives a new thing or nothing. What it will give when read isn't known, and `show_does` needs no more than that.
 
+### Specific when you want it
+
+Being generic is a choice for each function. One can also ask for more:
+
+```heather
+fn copy<R: Read, W: Write>(from: &mut R, to: &mut W)          // anything
+fn watch<L: Linux>(os: &mut L, folder: Path)                  // only Linux has this
+```
+
+`Linux` is a class that combines others: `class Linux<L> extends Files<L>, Clock<L>, Inotify<L>`. Such a bundle is for comfort. It doesn't add assumptions that aren't in
+its parts. A function for Linux still works in a test, with a pretended `L`.
+
+### What can happen below us
+
+Linux can do things that we don't see. They are of different kinds, and need different answers:
+
+| What happens | What we do |
+| --- | --- |
+| We don't know what a call will answer | The theorem holds for every answer. Nothing to assume |
+| Someone changes a file between two of our calls | The same. The next answer is one more that we don't know |
+| Linux answers something impossible, such as 5000 bytes read into 4096 | The code checks it, which costs one comparison. Then it needn't be assumed |
+| A write "worked", but the power fails before it is on the disk | `write` never claimed that. It says that Linux took the text. "On the disk" is another statement, for `sync` |
+| Something changes our memory: a debugger, a bug in Linux, a broken chip | Nobody can check that. It is an assumption, it is in the list, and if it is false the theorem says nothing |
+
+So there are two rules. **What can be checked is checked, and not assumed. What can't be checked is assumed by name.**
+
 ## 8. Functions that take a function
 
-`map(xs, |x| w.write(x))` changes `w` in each call. As a pure function, the callback takes `w` and gives it back:
+There are two kinds of function that one can pass, and a library author says which one they want:
+
+```heather
+fn sort<A>(xs: &mut List<A>, less: A → A → Bool)              // plain
+fn map<A, B>(xs: List<A>, f: mut A → B) → List<B>             // may change things
+```
+
+**Plain** is a function as in mathematics. `sort` may call it twice, in any order, or not at all, and nobody can tell. A theorem about `sort` may rely on that. A
+callback that writes to a file is refused here, with that reason.
+
+**`mut`** may also change things that the caller lends it. How often and in which order it is called is then part of what `map` does.
+
+The caller doesn't write anything special:
+
+```heather
+let lengths = map(names, |name| { greet(&mut w, name); len(name) });
+let doubled = map(numbers, |n| 2 * n);                         // a plain one fits as well
+```
+
+**What it means.** `f: mut A → B` stands for two hidden arguments: a type `S`, and a value of it that goes in and comes back.
 
 ```heather
 fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List<B>, S>
 ```
 
-`map_with_nothing` proves that the usual `map` is the case where `S` is nothing. So a library needs *one* `map`, and its author needn't think about this. You write the
-callback with `w` in it. The elaborator sees that it lends `w`, and takes `S = W`. If it lends several things, `S` is all of them.
+`S` is what the callback lends. In the first call it is the type of `w`, for a plain function it is nothing, and for several things it is all of them. The elaborator reads it off the callback's body. While `map` runs, `w` is
+lent, so nobody else can use it.
 
-While `map` runs, `w` is lent to the callback. So using `w` in another argument of the same call is refused, by the same rule as `f(&mut a, &mut a)`.
+| Proved in the sketch | |
+| --- | --- |
+| `map_with_nothing` | with no state, it is the usual `map`. So a library needs only one |
+| `map_keeps` | what each call keeps, the whole `map` keeps. The author proves that once |
+| `greeted` | the first example above, run by the kernel |
 
-*The function is proved. The elaborator's part isn't built.*
+**A constraint** is possible where the author needs one, by naming the hidden type: `f: mut[S] A → B` with `S: Write`. I expect that to be rare.
+
+This is Rust's `Fn` and `FnMut`, with one difference: for a plain function we know that it really is one. *The words `mut` and `mut[S]` are a proposal, and the elaborator's part isn't built.* The alternative is to
+guess from the body of `map` which kind it needs. I'd not do that, because then a change inside `map` changes what callers may pass.
 
 ## 9. Programs that may never end
 
@@ -269,41 +377,60 @@ The compiler's theorem has to be stated per system call too, and not per round.
 - **You decide what is one thing.** A wrong choice shows late, when you want to say something about order. Then signatures change, though only of those functions
   that care (§5).
 - **More parameters.** A record of things (`app.log`, `app.out`) keeps that short.
-- **Two languages in one file**: values for programs and values for proofs. That is confusing, unless the second kind is marked clearly.
 - **Threads aren't here.** Separate things can go to separate threads, and that is a good start. Sharing needs the memory model, and one thread is all we compile for now.
 
 ## 11. The open questions, one by one
 
-**1. How do two things get one history?** Answered by §5. The place needs syntax: `greet(&mut b.out, name)` should use `on_out`, and not take `out` from the record and lose the
-order. So a type must be able to say what lending one of its parts means. [Ownership](ownership-design.md) had this as places that a type declares.
+**1. What does lending a part mean?** The usual rule works without saying anything, and a type may replace it (§6). *Open:* how one writes the replacement.
 
-**2. Report a failure at once, or keep it?** Both exist in practice, and I'd offer both, with one default:
+**2. How do failures work?** The point is that one can't miss one. There are three parts, all in the sketch:
 
-- *Keep it* (`Careful`): writes read like writes. You ask once, at the end. This suits programs that produce output, and it is the default I'd pick.
-- *At once*: `write` returns whether it worked. A database needs that.
+*A file isn't something you can `Write` to.* It has only `attempt`, which says whether it worked. So `greet(&mut file, name)` doesn't check. You have to say what should happen if it
+fails:
 
-Keeping is dangerous in C, since one forgets to ask. Here one can't: a `Careful` can't be lost (§6), so the only way to be rid of it is `finish`, and that gives the answer.
-Reading has a gap: `None` means both "the end" and "it failed". There should be three answers.
+| You want | You write | Then |
+| --- | --- | --- |
+| to know at the end (a report, `cat`) | `Careful(file)` | It is a `Write`. After a failure it writes no more, and remembers |
+| to act at once (a database) | `file.attempt(text)` | You get the answer now, and have to look at it |
+| not to care (a debug log) | `Ignore(file)` | It says so in the source |
 
-**3. What may a program assume about files?** Nothing by default. §7 has the form. What is missing is the list. I'd write it while porting `wc` and `grep`, and add an assumption
-only when a theorem needs it.
+*One can't forget to ask.* A `Careful` can't be lost (§6). The file inside comes back only through `finish`, and that has two cases:
 
-**4. How much can the elaborator find for a callback?** All that the callback lends, since that is written in its body. Hard cases: a callback that is a variable, because then
-its type has to say what it lends, and a callback that is stored, which I'd refuse.
+```heather
+match finish(out) {
+    complete(file, all) => …,             // `all` proves that everything was written
+    failed(file, missing, some) => …      // something wasn't
+}
+```
 
-**5. Is a thing without data free?** It should be. Its representation is "no registers". It has to be tested inside records, across calls and in generic code, where one
-usually pays for a pointer.
+So "I thought it was written" isn't possible. Whoever wants the proof `all` has to be in the first case.
 
-**6. How do loops without an end compose?** (§9) I see three ways: `Run` in the type, as proposed. Or allow them only in `main`. Or give every function a `Run`
-and find out later which ones end. The last is the most uniform, and the worst to work with.
+*One gap:* a loop without an end, such as `yes | head`. The reader goes away, `Careful` remembers it, and the loop goes on forever, writing nothing. So such a loop has to look each round, and
+its theorem should be impossible to prove otherwise. I haven't tried that. Reading needs the same care: `None` means "the end" and also "it failed" today. It should be three answers.
 
-**7. How are the values for proofs marked?** `Erased<A>` works, but one has to unwrap it. A word at the field, such as `proof order: List<Did>`, would read better.
+**3. What may a program assume about files?** Nothing by default. The list grows only when a theorem needs something (§7).
+
+**4. Callbacks:** §8. *Open:* the spelling, and callbacks that are stored for later. I'd refuse to store one that lends something, since the loan would never end.
+
+**5. Is a thing without data free?** It should be: its representation is "no registers". It has to be tested inside records, across calls and in generic code.
+
+**6. How do loops without an end compose?** (§9) I'd take `Run` in the type, and decide again when a real program has such a loop inside another one.
+
+**7. Must values for proofs be marked?** I said yes, and **I now think no**. The compiler can see it:
+
+- *Proofs and types* never exist at run time. Their type says so.
+- *A reason to stop* stands after `decreases`. That place is only for proofs.
+- *A field like `order`* is written, and no program ever reads it. Removing what nobody reads is one of the compiler's usual passes.
+
+A mark would only be a promise: "tell me if some program does read this", since then the list would really be built and grow. That can come later, if somebody misses it.
+
+One thing to fix in the sketch for this: its `cat` walks along the list `coming`, so as written it does look at it. The real one is a `while` with `decreases`.
 
 ## 12. What to build
 
 1. **String literals.** Done: `"Hi"`, `'é'`, `b"Hi\n"`.
 2. **Lending**: [`&mut`](../../issues/lending-in-k1.md) in parameters and at calls, then callbacks that lend.
-3. **Places that a type declares** (question 1), and marked values for proofs (question 7).
+3. **Types that replace the usual way to lend a part** (question 1).
 4. **The library**: reading, writing, buffers, failures, `Both`, files.
 5. **`Run` as the meaning of a `while` without a reason to end.**
 6. **The used-once condition**, first as a small check, then as ownership.

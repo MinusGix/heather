@@ -247,6 +247,22 @@ theorem try_cat_beginning<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W
 
 theorem try_cat_all<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W, ok: try_cat(c, k, ends, r, w).failed == false): k.text(try_cat(c, k, ends, r, w).inner) == append(k.text(w), joined(ends.coming(r))) { chain(flip(chain(map_eq(|m: Text()| append(k.text(try_cat(c, k, ends, r, w).inner), m), _, _, try_cat(c, k, ends, r, w).fine(ok)), append_nil(_))), try_cat_beginning(c, k, ends, r, w)) }
 
+// ## Asking whether it worked
+// To get the file back, one has to look at the answer. Only `complete` says that nothing is missing.
+inductive Finished<W>(c: Attempt<W>, k: Attempts<W>(c), asked: Text()) {
+    complete(w: W, all: k.text(w) == asked),
+    failed(w: W, missing: Text(), some: append(k.text(w), missing) == asked)
+}
+
+fn finish_as<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), failed: Bool) → (failed == false → missing == Nil) → Finished<W>(c, k, append(k.text(w), missing)) {
+    match failed {
+        true => |_| Finished::failed(w, missing, Refl()),
+        false => |fine| Finished::complete(w, flip(chain(map_eq(|m: Text()| append(k.text(w), m), _, _, fine(Refl())), append_nil(k.text(w)))))
+    }
+}
+
+fn finish<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Finished<W>(c, k, asked(c, k, b)) { finish_as(c, k, b.inner, b.missing, b.failed, b.fine) }
+
 // # Two things and one order
 // Who needs the order holds both. `order` is only for proofs, newest first.
 inductive Did {
@@ -449,6 +465,19 @@ theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |
         Cons(x, _) with (ih) => map_eq(|r: Pair<List<B>, S>| MkPair(Cons(g(x), r.fst), r.snd), _, _, ih)
     }
 }
+
+// What each call keeps, the whole `map` keeps. The author of `map` proves this once.
+theorem map_keeps<A, B, S>(P: S → Sort, f: S → A → Pair<B, S>, one: (s: S) → (x: A) → P(s) → P(f(s, x).snd), xs: List<A>): (s: S) → P(s) → P(map_with(xs, f, s).snd) {
+    match xs {
+        Nil => |s, h| h,
+        Cons(x, _) with (ih) => |s, h| ih(f(s, x).snd, one(s, x, h))
+    }
+}
+
+// `map(names, |name| { greet(&mut w, name); len(name) })`: the state is what the callback lends.
+fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>, W> { map_with(names, |w: W, name: Text()| MkPair(len(name), greet(w, name)), w) }
+
+theorem greeted: greet_all([b"Ada", b"Bo"], b"") == MkPair([3, 2], b"Hi AdaHi Bo") { Refl() }
 
 // # May things be separate values?
 // Every program that uses any number of things `I`, as a tree of what it asks for.

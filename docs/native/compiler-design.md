@@ -618,6 +618,8 @@ an object file with an exported C function, then a static program for Linux.
 
 **Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. The details
 are proposed.
+[A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
+[`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) proves it for straight-line code.
 
 In Heather, updating a list gives a new list. The machine wants to change the buffer in place. That
 is correct when nobody looks at the old value again. So "in place" isn't a different meaning. It is
@@ -758,7 +760,7 @@ and measure against.
 
 Mine first where I have a preference.
 
-1. **How do loops without an end compose** (§14), and how are values for proofs marked? The [design](../language/outside-world-design.md#11-the-open-questions-one-by-one) has these and
+1. **How do loops without an end compose** (§14)? The [design](../language/outside-world-design.md#11-the-open-questions-one-by-one) has this and
    others.
 2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
    return a short piece of code.
