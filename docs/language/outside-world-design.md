@@ -26,10 +26,10 @@ fn greet<W: Write>(w: &mut W, name: Text) {
 - Programs that never end have a meaning too: what one sees at every moment.
 - What we believe about Linux is a list of small named assumptions. A theorem names those that it uses.
 
-**The language needs two things for this.** [`&mut`](../../issues/lending-in-k1.md) has to come back. And the compiler has to refuse a program that
+**The language needs two things for this.** `&mut` is built ([how to use it](../proof-guide.md#lending-with-mut)). What is missing: the compiler has to refuse a program that
 copies or loses a file. Everything else is library code.
 
-`Text` is bytes here. The syntax above doesn't check today. The sketch writes `fn greet<W>(inst to: Write<W>, w: W, name: Text) → W`, which means the same.
+`Text` is bytes here, written `Text()` in the sketch, and a literal is `b"Hi "`. Apart from that, the program above checks today. The sketch has it as `greet`.
 
 ## 2. The options
 
@@ -55,7 +55,7 @@ E and F still have uses. The sketch uses a tree (E) to state something about *al
 **You write them. Nothing is generated.** There are three parts:
 
 ```heather
-class Write<W> { write: W → Text → W }                       // 1. what one can do
+class Write<W> { write: &mut W → Text → Unit }               // 1. what one can do
 
 inst fn in_memory → Write<Text> { … }                        // 2. how this type does it
 
@@ -64,6 +64,8 @@ record Writes<W>(c: Write<W>) {                              // 3. what it means
     adds: ∀ w t. text(c.write(w, t)) == append(text(w), t)
 }
 ```
+
+`write` takes a `W` and returns the new one, so its type is `W → Text → W`. Written without `&mut`, as in `adds`, a call gives that new value.
 
 **A `class` is found, a `record` is given.** That is the only difference between the two words. For `greet(w, name)`, Heather looks
 up how a `W` is written to. A record is an ordinary value that you pass yourself. I use a class for operations, since a type has one obvious way. I
@@ -134,9 +136,13 @@ There are two ways to write to a `Both`: `on_log` and `on_out`. Each writes to i
 it:
 
 ```heather
-fn serve(b, name) { greet(note(b, name, to := on_log()), name, to := on_out()) }
+fn serve(b: &mut Both<A, B>, name: Text) {
+    note(&mut b, name, to := on_log());
+    greet(&mut b, name, to := on_out());
+}
 
-theorem log_first(…): serve(b, name).order == [sent(name), sent("Hi "), logged(name), logged("got ")] ++ b.order { Refl() }
+theorem log_first(…): let before = b.order; serve(&mut b, name);
+    b.order == [sent(name), sent("Hi "), logged(name), logged("got ")] ++ before { Refl() }
 ```
 
 (Newest first.) The proof is `Refl()`: Heather runs `serve` and looks. With the two calls swapped, it is refused. `server_logs_first` proves it for a server at
@@ -220,11 +226,16 @@ name for this elsewhere.
 
 ### Lending a part
 
-`greet(&mut app.out, name)` lends one field. **That works for every record without saying anything.** The other fields aren't touched, so `f(&mut app.log, &mut app.out)` is fine too. It goes further than
-Rust, since what counts is a proof that two parts are apart: `&mut xs[i]` and `&mut xs[j]` are fine if you know `i ≠ j`.
+`greet(&mut app.out, name)` lends one field. **That works for every record without saying anything.** The other fields aren't touched, so `f(&mut app.log, &mut app.out)` is fine too.
+Places that overlap are refused: `app` and `app.log` in one call, or `app.log` twice.
 
-Only a type that keeps something *about* its parts has to say more. `Both` (§5) must note each write in `order`. If one could take `b.out` out and put it back, the note would be missing. So such a type
-replaces the usual way for its fields. That is rare, and only its author sees it.
+A field that another field says something about can't be lent by itself, as `n` in a record with a proof about `n`. The message names the other field. One lends the whole record then.
+
+*Not built: elements.* This could go further than Rust, since what counts is a proof that two parts are apart: `&mut xs[i]` and `&mut xs[j]` are fine if you know `i ≠ j`.
+[The issue](../../issues/lending-in-k1.md) says what it needs.
+
+*Not built either: a type with its own rule.* Only a type that keeps something *about* its parts has to say more. `Both` (§5) must note each write in `order`. If one could take `b.out` out and put it back, the note would be missing. So such a type
+replaces the usual way for its fields. That is rare, and only its author sees it. Today nothing stops a program from lending `b.out`.
 
 ### Keeping the order
 
@@ -434,7 +445,7 @@ tried at all, not even for a tiny program. Both come before more library.
 ## 12. What to build
 
 1. **String literals.** Done: `"Hi"`, `'é'`, `b"Hi\n"`.
-2. **Lending**: [`&mut`](../../issues/lending-in-k1.md) in parameters and at calls. Callbacks that lend are records one writes.
+2. **Lending.** Done: `&mut` in parameters, class fields and at calls, in programs and theorems. Callbacks that lend are records one writes. [Elements of a list](../../issues/lending-in-k1.md) are left.
 3. **Types that replace the usual way to lend a part** (question 1).
 4. **The library**: reading, writing, buffers, failures, `Both`, files.
 5. **`Run` as the meaning of a `while` without a reason to end.**
