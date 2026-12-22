@@ -1,0 +1,144 @@
+// A sketch of programs that talk to the outside world, without effects.
+// docs/native/compiler-design.md section 14 explains it. Nothing imports this folder.
+import std::core;
+import std::core::loop;
+
+fn Text → Sort { List<Nat> }
+
+// ## What a program may ask for
+// Only operations. A program can't look inside its world or make a new one,
+// because it doesn't know what `W` is.
+class Console<W> {
+    write: W → Text() → W,
+    read: W → Pair<Option<Text()>, W>
+}
+
+class Files<W> {
+    save: W → Text() → Text() → W,
+    load: W → Text() → Pair<Option<Text()>, W>
+}
+
+// Not every system has this. `Some` is the answer of a test at run time.
+class Batches<W> {
+    write_all: W → List<Text()> → W
+}
+
+class System<W> {
+    console: Console<W>,
+    files: Files<W>,
+    batches: Option<Batches<W>>
+}
+
+// ## Programs
+fn answer<W>(inst c: Console<W>, got: Pair<Option<Text()>, W>) → W {
+    match got.fst {
+        None => got.snd,
+        Some(line) => c.write(got.snd, line)
+    }
+}
+
+// Read a line and write it back.
+fn echo<W>(inst c: Console<W>, w: W) → W { answer(c.read(w)) }
+
+// A world that changes reads like a variable that changes.
+fn greet<W>(inst c: Console<W>, w: W, name: Text()) → W {
+    let mut w = w;
+    w := c.write(w, [72, 105, 32]);
+    w := c.write(w, name);
+    w
+}
+
+fn each<W>(inst c: Console<W>, w: W, lines: List<Text()>) → W {
+    match lines generalizing (w) {
+        Nil => w,
+        Cons(line, _) with (ih) => ih(c.write(w, line))
+    }
+}
+
+// Use the fast way where there is one.
+fn put_all<W>(s: System<W>, w: W, lines: List<Text()>) → W {
+    match s.batches {
+        Some(b) => b.write_all(w, lines),
+        None => each(w, lines, c := s.console)
+    }
+}
+
+// ## What may be assumed
+// Proofs get these, programs don't. The first says only that what happened is
+// what the program did. It says nothing about what will be read, so theorems
+// from it hold for any user, any other program, and any order of events.
+inductive Event {
+    wrote(line: Text()),
+    got(line: Option<Text()>)
+}
+
+record Recorded<W>(c: Console<W>) {
+    history: W → List<Event>,
+    write_right: (w: W) → (line: Text()) → history(c.write(w, line)) == Cons(Event::wrote(line), history(w)),
+    read_right: (w: W) → history(c.read(w).snd) == Cons(Event::got(c.read(w).fst), history(w))
+}
+
+// This one is a real assumption: nobody else writes our files.
+record Undisturbed<W>(f: Files<W>) {
+    load_saved: (w: W) → (name, body: Text()) → f.load(f.save(w, name, body), name).fst == Some(body)
+}
+
+theorem greets<W>(inst c: Console<W>, r: Recorded<W>(c), w: W, name: Text()): r.history(greet(w, name)) == Cons(Event::wrote(name), Cons(Event::wrote([72, 105, 32]), r.history(w))) { chain(r.write_right(c.write(w, [72, 105, 32]), name), map_eq(|h: List<Event>| Cons(Event::wrote(name), h), _, _, r.write_right(w, [72, 105, 32]))) }
+
+// ## A program that never ends
+// It is a step, repeated. What has to hold is said about every moment.
+fn rounds<W>(step: W → W, n: Nat, w: W) → W {
+    match n {
+        Zero => w,
+        Succ(_) with (ih) => step(ih)
+    }
+}
+
+// Newest first: every line that came in went out again, and nothing else did.
+inductive Echoed(start: List<Event>): List<Event> → Sort {
+    begun: Echoed(start, start),
+    line(h: List<Event>, x: Text(), before: Echoed(start, h)): Echoed(start, Cons(Event::wrote(x), Cons(Event::got(Some(x)), h))),
+    silence(h: List<Event>, before: Echoed(start, h)): Echoed(start, Cons(Event::got(None), h))
+}
+
+theorem carried<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(b)): P(a) { eq_subst_l(P, p, h) }
+
+theorem answer_echoes<W>(inst c: Console<W>, r: Recorded<W>(c), start, h: List<Event>, before: Echoed(start, h), l: Option<Text()>, w: W): r.history(w) == Cons(Event::got(l), h) → Echoed(start, r.history(answer(MkPair(l, w)))) {
+    match l {
+        None => |p| carried(Echoed(start), p, Echoed::silence(h, before)),
+        Some(x) => |p| carried(Echoed(start), r.write_right(w, x), carried(|k| Echoed(start, Cons(Event::wrote(x), k)), p, Echoed::line(h, x, before)))
+    }
+}
+
+theorem echo_echoes<W>(inst c: Console<W>, r: Recorded<W>(c), start: List<Event>, w: W, before: Echoed(start, r.history(w))): Echoed(start, r.history(echo(w))) { answer_echoes(r, start, r.history(w), before, c.read(w).fst, c.read(w).snd, r.read_right(w)) }
+
+theorem server_echoes<W>(inst c: Console<W>, r: Recorded<W>(c), w: W, n: Nat): Echoed(r.history(w), r.history(rounds(|w| echo(w), n, w))) {
+    match n {
+        Zero => Echoed::begun,
+        Succ(m) with (ih) => echo_echoes(r, r.history(w), rounds(|w| echo(w), m, w), ih)
+    }
+}
+
+// ## A world to try things in
+// Someone whose next line may depend on everything so far.
+record Someone {
+    says: List<Event> → Option<Text()>,
+    so_far: List<Event>
+}
+
+inst fn someone → Console<Someone> { MkConsole(|w, line| Someone(says = w.says, so_far = Cons(Event::wrote(line), w.so_far)), |w| MkPair(w.says(w.so_far), Someone(says = w.says, so_far = Cons(Event::got(w.says(w.so_far)), w.so_far)))) }
+
+fn someone_recorded → Recorded<Someone>(someone()) { Recorded(history = |w| w.so_far, write_right = |w, line| Refl(), read_right = |w| Refl()) }
+
+// They say 1, and after that whatever they last saw, with 5 in front.
+fn repeats(h: List<Event>) → Option<Text()> {
+    match h {
+        Nil => Some([1]),
+        Cons(e, _) => match e {
+            wrote(line) => Some(Cons(5, line)),
+            got(_) => None
+        }
+    }
+}
+
+theorem tried: rounds(|w: Someone| echo(w), 2, Someone(says = repeats, so_far = Nil)).so_far == [Event::wrote([5, 1]), Event::got(Some([5, 1])), Event::wrote([1]), Event::got(Some([1]))] { Refl() }

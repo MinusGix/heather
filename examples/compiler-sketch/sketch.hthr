@@ -613,66 +613,142 @@ theorem walk_goes(w: Knowledge, outs: List<List<Ty>>, us: List<Ty>, c: Code(outs
     }
 }
 
-// ## Knowing constants
-fn Constants(ts: List<Ty>) → Sort {
-    match ts {
+// ## Small pieces: facts about one value, rules about one operation
+inductive Settled(Is: Bool → Sort) {
+    undecided,
+    always_is(b: Bool, right: (v: Bool) → Is(v) → v == b)
+}
+
+// Something that can be known about a single value.
+record Property {
+    About: Ty → Sort,
+    Is: (t: Ty) → About(t) → Val(t) → Sort,
+    unknown: (t: Ty) → About(t),
+    unknown_right: (t: Ty) → (v: Val(t)) → Is(t, unknown(t), v),
+    // What a test tells, and what settles one.
+    came_out: Bool → About(Ty::bit),
+    came_out_right: (b: Bool) → Is(Ty::bit, came_out(b), b),
+    settled: (k: About(Ty::bit)) → Settled(|v| Is(Ty::bit, k, v))
+}
+
+fn Each(p: Property, us: List<Ty>) → Sort {
+    match us {
         Nil => Unit,
-        Cons(t, _) with (ih) => Pair<Option<Val(t)>, ih>
+        Cons(u, _) with (ih) => Pair<p.About(u), ih>
     }
 }
 
-fn Agrees<A>(known: Option<A>, v: A) → Sort {
-    match known {
-        None => Unit,
-        Some(w) => v == w
-    }
-}
-
-fn Constant(ts: List<Ty>) → Constants(ts) → Vals(ts) → Sort {
-    match ts {
+fn EachIs(p: Property, us: List<Ty>) → Each(p, us) → Vals(us) → Sort {
+    match us {
         Nil => |_, _| Unit,
-        Cons(t, _) with (ih) => |k, e| Pair<Agrees(k.fst, e.fst), ih(k.snd, e.snd)>
+        Cons(u, _) with (ih) => |k, v| Pair<p.Is(u, k.fst, v.fst), ih(k.snd, v.snd)>
     }
 }
 
-fn no_constants(ts: List<Ty>) → Constants(ts) {
-    match ts {
-        Nil => (),
-        Cons(_, _) with (ih) => MkPair(None, ih)
-    }
+// The same value, computed in another way. It sees only its own arguments.
+inductive Instead(p: Property, us: List<Ty>, t: Ty, o: Op(us, t), k: Each(p, us)) {
+    argument(x: In<Ty>(us, t), right: (v: Vals(us)) → EachIs(p, us, k, v) → look(us, t, x, v) == compute(us, t, o, v)),
+    operation(vs: List<Ty>, q: Op(vs, t), ys: Places<Ty>(us, vs), right: (v: Vals(us)) → EachIs(p, us, k, v) → Fine(us, t, o, v) → Pair<Fine(vs, t, q, read(us, vs, ys, v)), compute(vs, t, q, read(us, vs, ys, v)) == compute(us, t, o, v)>)
 }
 
-theorem no_constants_right(ts: List<Ty>): (e: Vals(ts)) → Constant(ts, no_constants(ts), e) {
-    match ts {
-        Nil => |_| (),
-        Cons(_, _) with (ih) => |e| MkPair((), ih(e.snd))
-    }
+// What an operation's result is like, given what its arguments are like.
+record Derives(p: Property) {
+    result: (us: List<Ty>) → (t: Ty) → (o: Op(us, t)) → Each(p, us) → p.About(t),
+    right: (us: List<Ty>) → (t: Ty) → (o: Op(us, t)) → (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → p.Is(t, result(us, t, o, k), compute(us, t, o, v))
 }
 
-fn value_of(ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → Constants(ts) → Option<Val(t)> {
+fn Local(p: Property) → Sort { (us: List<Ty>) → (t: Ty) → (o: Op(us, t)) → (k: Each(p, us)) → Option<Instead(p, us, t, o, k)> }
+
+// ### From small pieces to a pass, once for all of them
+fn about(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → Each(p, ts) → p.About(t) {
     match x {
         here(_, _) => |k| k.fst,
         there(_, _, _, _) with (ih) => |k| ih(k.snd)
     }
 }
 
-theorem value_right(ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)): (k: Constants(ts)) → (e: Vals(ts)) → Constant(ts, k, e) → Agrees(value_of(ts, t, x, k), look(ts, t, x, e)) {
+theorem about_right(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)): (k: Each(p, ts)) → (e: Vals(ts)) → EachIs(p, ts, k, e) → p.Is(t, about(p, ts, t, x, k), look(ts, t, x, e)) {
     match x {
         here(_, _) => |k, e, h| h.fst,
         there(_, _, _, _) with (ih) => |k, e, h| ih(k.snd, e.snd, h.snd)
     }
 }
 
-fn values_of(ts: List<Ty>, k: Constants(ts), us: List<Ty>) → Places<Ty>(ts, us) → Option<Vals(us)> {
+fn abouts(p: Property, ts: List<Ty>, k: Each(p, ts), us: List<Ty>) → Places<Ty>(ts, us) → Each(p, us) {
     match us {
-        Nil => |_| Some(()),
-        Cons(u, _) with (ih) => |xs| match value_of(ts, u, xs.fst, k) {
-            None => None,
-            Some(v) => match ih(xs.snd) {
-                None => None,
-                Some(vs) => Some(MkPair(v, vs))
-            }
+        Nil => |_| (),
+        Cons(u, _) with (ih) => |xs| MkPair(about(p, ts, u, xs.fst, k), ih(xs.snd))
+    }
+}
+
+theorem abouts_right(p: Property, ts: List<Ty>, k: Each(p, ts), e: Vals(ts), h: EachIs(p, ts, k, e), us: List<Ty>): (xs: Places<Ty>(ts, us)) → EachIs(p, us, abouts(p, ts, k, us, xs), read(ts, us, xs, e)) {
+    match us {
+        Nil => |_| (),
+        Cons(u, _) with (ih) => |xs| MkPair(about_right(p, ts, u, xs.fst, k, e, h), ih(xs.snd))
+    }
+}
+
+fn nothing_known(p: Property, ts: List<Ty>) → Each(p, ts) {
+    match ts {
+        Nil => (),
+        Cons(t, _) with (ih) => MkPair(p.unknown(t), ih)
+    }
+}
+
+theorem nothing_known_right(p: Property, ts: List<Ty>): (e: Vals(ts)) → EachIs(p, ts, nothing_known(p, ts), e) {
+    match ts {
+        Nil => |_| (),
+        Cons(t, _) with (ih) => |e| MkPair(p.unknown_right(t, e.fst), ih(e.snd))
+    }
+}
+
+fn note(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → p.About(t) → Each(p, ts) → Each(p, ts) {
+    match x {
+        here(_, _) => |a, k| MkPair(a, k.snd),
+        there(_, _, _, _) with (ih) => |a, k| MkPair(k.fst, ih(a, k.snd))
+    }
+}
+
+theorem note_right(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)): (a: p.About(t)) → (k: Each(p, ts)) → (e: Vals(ts)) → p.Is(t, a, look(ts, t, x, e)) → EachIs(p, ts, k, e) → EachIs(p, ts, note(p, ts, t, x, a, k), e) {
+    match x {
+        here(_, _) => |a, k, e, q, h| MkPair(q, h.snd),
+        there(_, _, _, _) with (ih) => |a, k, e, q, h| MkPair(h.fst, ih(a, k.snd, e.snd, q, h.snd))
+    }
+}
+
+fn unchanged(ts: List<Ty>, Known: Vals(ts) → Sort, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us)) → Better(ts, Known, us, t, o, xs) { Better::make(us, o, xs, |e, _, fine| MkPair(fine, Refl())) }
+
+fn placed(p: Property, ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), k: Each(p, ts), i: Instead(p, us, t, o, abouts(p, ts, k, us, xs))) → Better(ts, EachIs(p, ts, k), us, t, o, xs) {
+    match i {
+        argument(x, right) => Better::reuse(pick(ts, us, t, x, xs), |e, h, _| chain(pick_look(ts, us, t, x, xs, e), right(read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs)))),
+        operation(vs, q, ys, right) => Better::make(vs, q, picks(ts, us, xs, vs, ys), |e, h, f| along(|w: Vals(vs)| Pair<Fine(vs, t, q, w), compute(vs, t, q, w) == compute(us, t, o, read(ts, us, xs, e))>, flip(picks_read(ts, us, xs, e, vs, ys)), right(read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs), f)))
+    }
+}
+
+fn first_that_fits(p: Property, rules: List<Local(p)>, ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), k: Each(p, ts)) → Better(ts, EachIs(p, ts, k), us, t, o, xs) {
+    match rules {
+        Nil => unchanged(ts, EachIs(p, ts, k), us, t, o, xs),
+        Cons(rule, _) with (ih) => match rule(us, t, o, abouts(p, ts, k, us, xs)) {
+            None => ih,
+            Some(i) => placed(p, ts, us, t, o, xs, k, i)
         }
+    }
+}
+
+fn settle(p: Property, ts: List<Ty>, c: In<Ty>(ts, Ty::bit), k: Each(p, ts), s: Settled(|v| p.Is(Ty::bit, about(p, ts, Ty::bit, c, k), v))) → Answer(ts, EachIs(p, ts, k), c) {
+    match s {
+        undecided => Answer::unknown,
+        always_is(b, right) => Answer::always(b, |e, h| right(look(ts, Ty::bit, c, e), about_right(p, ts, Ty::bit, c, k, e, h)))
+    }
+}
+
+fn pieces(p: Property, d: Derives(p), rules: List<Local(p)>) → Knowledge { Knowledge(About = Each(p), Holds = EachIs(p), nothing = nothing_known(p), nothing_right = nothing_known_right(p), fresh = |ts, t, k| MkPair(p.unknown(t), k), fresh_right = |ts, t, k, e, v, h| MkPair(p.unknown_right(t, v), h), learn = |ts, us, t, o, xs, k| MkPair(d.result(us, t, o, abouts(p, ts, k, us, xs)), k), learn_right = |ts, us, t, o, xs, k, e, h| MkPair(d.right(us, t, o, abouts(p, ts, k, us, xs), read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs)), h), told = |ts, c, b, k| note(p, ts, Ty::bit, c, p.came_out(b), k), told_right = |ts, c, b, k, e, q, h| note_right(p, ts, Ty::bit, c, p.came_out(b), k, e, along(p.Is(Ty::bit, p.came_out(b)), flip(q), p.came_out_right(b)), h), improve = |ts, us, t, o, xs, k| first_that_fits(p, rules, ts, us, t, o, xs, k), decide = |ts, c, k| settle(p, ts, c, k, p.settled(about(p, ts, Ty::bit, c, k)))) }
+
+// ### The pieces themselves
+fn Agrees<A>(known: Option<A>, v: A) → Sort {
+    match known {
+        None => Unit,
+        Some(w) => v == w
     }
 }
 
@@ -692,13 +768,6 @@ theorem agrees_pair<A, B>(p: Option<A>, q: Option<B>, a: A, b: B): Agrees(p, a) 
     }
 }
 
-theorem values_right(ts: List<Ty>, k: Constants(ts), e: Vals(ts), h: Constant(ts, k, e), us: List<Ty>): (xs: Places<Ty>(ts, us)) → Agrees(values_of(ts, k, us, xs), read(ts, us, xs, e)) {
-    match us {
-        Nil => |_| Refl(),
-        Cons(u, _) with (ih) => |xs| agrees_pair(value_of(ts, u, xs.fst, k), _, _, _, value_right(ts, u, xs.fst, k, e, h), ih(xs.snd))
-    }
-}
-
 // The operation that gives a constant, where the machine has one.
 inductive Literal(t: Ty, v: Val(t)) {
     no_literal,
@@ -710,18 +779,6 @@ fn literal_of(t: Ty) → (v: Val(t)) → Literal(t, v) {
         word(n) => |v| Literal::literal(Op::word(n, v), (), Refl()),
         bit => |v| Literal::literal(Op::flag(v), (), Refl()),
         bytes => |v| Literal::no_literal
-    }
-}
-
-fn unchanged(ts: List<Ty>, Known: Vals(ts) → Sort, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us)) → Better(ts, Known, us, t, o, xs) { Better::make(us, o, xs, |e, _, fine| MkPair(fine, Refl())) }
-
-fn fold(ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), k: Constants(ts), vs: Option<Vals(us)>) → ((e: Vals(ts)) → Constant(ts, k, e) → Agrees(vs, read(ts, us, xs, e))) → Better(ts, Constant(ts, k), us, t, o, xs) {
-    match vs {
-        None => |_| unchanged(ts, Constant(ts, k), us, t, o, xs),
-        Some(vs) => |right| match literal_of(t, compute(us, t, o, vs)) {
-            no_literal => unchanged(ts, Constant(ts, k), us, t, o, xs),
-            literal(p, free, gives) => Better::make([], p, (), |e, h, _| MkPair(free, chain(gives, under(compute(us, t, o), flip(right(e, h))))))
-        }
     }
 }
 
@@ -739,28 +796,81 @@ theorem result_right(us: List<Ty>, t: Ty, o: Op(us, t), vs: Option<Vals(us)>, w:
     }
 }
 
-fn tell(ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → Val(t) → Constants(ts) → Constants(ts) {
-    match x {
-        here(_, _) => |v, k| MkPair(Some(v), k.snd),
-        there(_, _, _, _) with (ih) => |v, k| MkPair(k.fst, ih(v, k.snd))
+fn two(n: Nat) → List<Ty> { [Ty::word(n), Ty::word(n)] }
+
+fn constant → Property {
+    Property(About = |t| Option<Val(t)>, Is = |t| Agrees, unknown = |t| None, unknown_right = |t, v| (), came_out = |b| Some(b), came_out_right = |b| Refl(), settled = |k| match k {
+        None => Settled::undecided,
+        Some(b) => Settled::always_is(b, |v, h| h)
+    })
+}
+
+fn all_of(us: List<Ty>) → Each(constant(), us) → Option<Vals(us)> {
+    match us {
+        Nil => |_| Some(()),
+        Cons(_, _) with (ih) => |k| match k.fst {
+            None => None,
+            Some(v) => match ih(k.snd) {
+                None => None,
+                Some(vs) => Some(MkPair(v, vs))
+            }
+        }
     }
 }
 
-theorem tell_right(ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)): (v: Val(t)) → (k: Constants(ts)) → (e: Vals(ts)) → look(ts, t, x, e) == v → Constant(ts, k, e) → Constant(ts, tell(ts, t, x, v, k), e) {
-    match x {
-        here(_, _) => |v, k, e, p, h| MkPair(p, h.snd),
-        there(_, _, _, _) with (ih) => |v, k, e, p, h| MkPair(h.fst, ih(v, k.snd, e.snd, p, h.snd))
+theorem all_of_right(us: List<Ty>): (k: Each(constant(), us)) → (v: Vals(us)) → EachIs(constant(), us, k, v) → Agrees(all_of(us, k), v) {
+    match us {
+        Nil => |k, v, _| match v {
+            MkUnit => Refl()
+        },
+        Cons(_, _) with (ih) => |k, v| match v {
+            MkPair(a, b) => |h| agrees_pair(k.fst, _, a, b, h.fst, ih(k.snd, b, h.snd))
+        }
     }
 }
 
-fn known_answer(ts: List<Ty>, c: In<Ty>(ts, Ty::bit), k: Constants(ts), b: Option<Bool>) → ((e: Vals(ts)) → Constant(ts, k, e) → Agrees(b, look(ts, Ty::bit, c, e))) → Answer(ts, Constant(ts, k), c) {
-    match b {
-        None => |_| Answer::unknown,
-        Some(b) => |right| Answer::always(b, right)
+fn computing → Derives(constant()) { Derives(result = |us, t, o, k| result_of(us, t, o, all_of(us, k)), right = |us, t, o, k, v, h| result_right(us, t, o, all_of(us, k), v, all_of_right(us, k, v, h))) }
+
+fn written_out(us: List<Ty>, t: Ty, o: Op(us, t), k: Each(constant(), us), vs: Option<Vals(us)>) → ((v: Vals(us)) → EachIs(constant(), us, k, v) → Agrees(vs, v)) → Option<Instead(constant(), us, t, o, k)> {
+    match vs {
+        None => |_| None,
+        Some(vs) => |right| match literal_of(t, compute(us, t, o, vs)) {
+            no_literal => None,
+            literal(q, free, gives) => Some(Instead::operation([], q, (), |v, h, _| MkPair(free, chain(gives, under(compute(us, t, o), flip(right(v, h)))))))
+        }
     }
 }
 
-fn constants → Knowledge { Knowledge(About = Constants, Holds = Constant, nothing = no_constants, nothing_right = no_constants_right, fresh = |ts, t, k| MkPair(None, k), fresh_right = |ts, t, k, e, v, h| MkPair((), h), learn = |ts, us, t, o, xs, k| MkPair(result_of(us, t, o, values_of(ts, k, us, xs)), k), learn_right = |ts, us, t, o, xs, k, e, h| MkPair(result_right(us, t, o, values_of(ts, k, us, xs), read(ts, us, xs, e), values_right(ts, k, e, h, us, xs)), h), told = |ts, c, b, k| tell(ts, Ty::bit, c, b, k), told_right = |ts, c, b, k, e, p, h| tell_right(ts, Ty::bit, c, b, k, e, p, h), improve = |ts, us, t, o, xs, k| fold(ts, us, t, o, xs, k, values_of(ts, k, us, xs), |e, h| values_right(ts, k, e, h, us, xs)), decide = |ts, c, k| known_answer(ts, c, k, value_of(ts, Ty::bit, c, k), |e, h| value_right(ts, Ty::bit, c, k, e, h))) }
+// A constant result is written out.
+fn write_out → Local(constant()) { |us, t, o, k| written_out(us, t, o, k, all_of(us, k), all_of_right(us, k)) }
+
+fn is_nought(n: Nat, w: BitVec(n)) → Option<w == BitVec::ofNat(0)> {
+    match split(BitVec::eq_bit(w, BitVec::ofNat(0))) {
+        Inl(h) => Some(BitVec::eq_of_eq_bit(n, w, BitVec::ofNat(0), h)),
+        Inr(_) => None
+    }
+}
+
+fn if_nought(n: Nat, k: Each(constant(), two(n)), w: Option<BitVec(n)>) → (k.snd.fst == w) → Option<Instead(constant(), two(n), Ty::word(n), Op::plus(n), k)> {
+    match w {
+        None => |_| None,
+        Some(w) => |same_as| match is_nought(n, w) {
+            None => None,
+            Some(z) => Some(Instead::argument(v0(), |v, h| flip(chain(under(BitVec::add(v.fst), chain(along(|q: Option<BitVec(n)>| Agrees(q, v.snd.fst), same_as, h.snd.fst), z)), BitVec::add_zero(v.fst)))))
+        }
+    }
+}
+
+// x + 0 is x.
+fn plus_nought → Local(constant()) {
+    |us, t, o| match o {
+        plus(n) => |k| if_nought(n, k, k.snd.fst)(Refl()),
+        _ => |k| None
+    }
+}
+
+// Rules are given as a list, and nothing else has to know about them.
+fn simple → Knowledge { pieces(constant(), computing(), [plus_nought(), write_out()]) }
 
 // A test whose answer is known goes away, and so does the arithmetic before it:
 // if 2 + 2 < 5 { return x } else { return 0 }
@@ -776,11 +886,29 @@ fn steps(outs: List<List<Ty>>, ts: List<Ty>, c: Code(outs, ts)) → Pair<Nat, Na
     }
 }
 
-fn less_silly → Code([[Ty::word(8)]], [Ty::word(8)]) { walk(constants(), _, _, silly(), [Ty::word(8)], MkPair(v0(), ()), MkPair(None, ())) }
+fn less_silly → Code([[Ty::word(8)]], [Ty::word(8)]) { walk(simple(), _, _, silly(), [Ty::word(8)], MkPair(v0(), ()), MkPair(None, ())) }
 
 theorem no_test_left: steps(_, _, less_silly()).snd == 0 { Refl() }
 
-theorem still_right(x: BitVec(8), r: Left([[Ty::word(8)]]), h: Goes(_, _, silly(), MkPair(x, ()), r)): Goes(_, _, less_silly(), MkPair(x, ()), r) { walk_goes(constants(), _, _, silly(), [Ty::word(8)], MkPair(v0(), ()), MkPair(None, ()), MkPair(x, ()), MkPair(x, ()), Refl(), MkPair((), ()), r, h) }
+theorem still_right(x: BitVec(8), r: Left([[Ty::word(8)]]), h: Goes(_, _, silly(), MkPair(x, ()), r)): Goes(_, _, less_silly(), MkPair(x, ()), r) { walk_goes(simple(), _, _, silly(), [Ty::word(8)], MkPair(v0(), ()), MkPair(None, ()), MkPair(x, ()), MkPair(x, ()), Refl(), MkPair((), ()), r, h) }
+
+// return x + 0
+fn idle → Code([[Ty::word(8)]], [Ty::word(8)]) { Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(0)), (), Code::set(_, _, _, _, Op::plus(8), MkPair(v1(), MkPair(v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0())))) }
+
+theorem sum_gone: steps(_, _, walk(simple(), _, _, idle(), [Ty::word(8)], MkPair(v0(), ()), nothing_known(constant(), [Ty::word(8)]))).fst == 1 { Refl() }
+
+// ### Knowing two things at once
+fn both_settled(p, q: Bool → Sort, a: Settled(p), b: Settled(q)) → Settled(|v| Pair<p(v), q(v)>) {
+    match a {
+        always_is(c, right) => Settled::always_is(c, |v, h| right(v, h.fst)),
+        undecided => match b {
+            always_is(c, right) => Settled::always_is(c, |v, h| right(v, h.snd)),
+            undecided => Settled::undecided
+        }
+    }
+}
+
+fn and_also(p, q: Property) → Property { Property(About = |t| Pair<p.About(t), q.About(t)>, Is = |t, k, v| Pair<p.Is(t, k.fst, v), q.Is(t, k.snd, v)>, unknown = |t| MkPair(p.unknown(t), q.unknown(t)), unknown_right = |t, v| MkPair(p.unknown_right(t, v), q.unknown_right(t, v)), came_out = |b| MkPair(p.came_out(b), q.came_out(b)), came_out_right = |b| MkPair(p.came_out_right(b), q.came_out_right(b)), settled = |k| both_settled(|v| p.Is(Ty::bit, k.fst, v), |v| q.Is(Ty::bit, k.snd, v), p.settled(k.fst), q.settled(k.snd))) }
 
 // ## Moving work out of a loop
 // A value from outside, seen from inside the loop.
@@ -892,7 +1020,7 @@ fn searched<W>(outs: List<List<Ty>>, ts: List<Ty>, suggest: Code(outs, ts) → O
 fn knowing(w: Knowledge, outs: List<List<Ty>>, ts: List<Ty>) → Improves(outs, ts) { |c| Improved(code = walk(w, outs, ts, c, ts, all(ts), w.nothing(ts)), keeps = |e, r, h| walk_goes(w, outs, ts, c, ts, all(ts), w.nothing(ts), e, e, all_read(ts, e), w.nothing_right(ts, e), r, h)) }
 
 // The search from above, optimized. Its proof is the old proof, passed along.
-fn find_fast → Improved(find_outs(), find_scope(), find_code()) { knowing(constants(), find_outs(), find_scope(), find_code()) }
+fn find_fast → Improved(find_outs(), find_scope(), find_code()) { knowing(simple(), find_outs(), find_scope(), find_code()) }
 
 theorem find_fast_goes(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs)): Goes(_, _, find_fast().code, find_env(xs, n, c), answer(find(xs, n, c))) { find_fast().keeps(find_env(xs, n, c), answer(find(xs, n, c)), find_goes(xs, n, c, fits)) }
 
@@ -1121,9 +1249,7 @@ fn at_width(n, m: Nat, args: Nat → List<Ty>, res: Nat → Ty, o: (k: Nat) → 
     }
 }
 
-fn two(n: Nat) → List<Ty> { [Ty::word(n), Ty::word(n)] }
-
-// Constants are left to the knowledge above.
+// Constants are left to the property above.
 fn same_op_as(us: List<Ty>, t: Ty, o: Op(us, t)) → (vs: List<Ty>) → (u: Ty) → (p: Op(vs, u)) → Option<SameOp(us, t, o, vs, u, p)> {
     match o {
         plus(n) => |vs, u, p| match p {

@@ -12,7 +12,7 @@ Each section in Part 2 is marked:
 
 Status on 2026-12-22: the machine model and `bv_decide` are done. The central ideas are
 checked in Heather in [a sketch](../../examples/compiler-sketch/sketch.hthr) of about
-1,300 lines. The compiler itself isn't built yet.
+1,400 lines. The compiler itself isn't built yet.
 
 ---
 
@@ -365,36 +365,47 @@ something a user can see in the program. It can't mean "the compiler didn't refu
 
 **Agreed:** they are theorems, anyone can add them, and we go to e-graphs directly. **Proposed:** the rest.
 
-### One walk, many optimizations
+### Small pieces
 
-Most local optimizations do the same thing: walk through the code, know something about the values in scope, and
-use it to replace an operation. Only *what they know* differs. So that is the interface:
+Most optimizations are simple and local, and should be written that way. **Proposed**, and working in the sketch: nobody writes
+a whole pass. There are three small kinds of piece.
+
+| Piece | It says | It sees |
+| --- | --- | --- |
+| **Property** | something that can be known about *one value*: it is a constant, it lies in a range | one value |
+| **Derivation** | what an operation's result is like, given what its arguments are like | one operation |
+| **Rule** | the same value, computed in another way | one operation, and what is known about its arguments |
 
 ```heather
-record Knowledge {
-    About, Holds,    // what can be known about the values in scope, and when it is true
-    fresh, learn,    // a new value about which nothing is known; the result of an operation
-    told,            // a test came out this way
-    improve,         // a better operation, or a value that is there already
-    decide           // the answer to a test
-}
+// x + 0 is x.
+fn plus_nought → Local(constant()) { … Instead::argument(v0(), …BitVec::add_zero…) … }
+
+fn simple → Knowledge { pieces(constant(), computing(), [plus_nought(), write_out()]) }
 ```
 
-Each function comes with a proof that it is true to `Holds`. The sketch proves **one theorem** about
-this, `walk_goes`: whatever the knowledge, the resulting code does what the old code did. Every row
-here is then an instance, with nothing left to prove about code, loops or scopes:
+None of them mentions scopes, labels, loops or the rest of the program. A rule names only the operation's own arguments: "the first
+one", "the two swapped". `pieces` lifts any list of them to a pass, by one proof for all. A property has a second benefit: `and_also`
+combines any two into one, and a rule can then use both. That is an old idea
+([Lerner, Grove and Chambers, 2002](https://doi.org/10.1145/503272.503298)) with a proof attached.
 
-| Optimization | What it knows |
+| Optimization | Pieces |
 | --- | --- |
-| Constant folding, dead branches (*in the sketch*) | which values are constants |
-| Common subexpressions, algebra rules (*in the sketch*) | which operations give each value |
-| Bounds checks, `Nat` to words, narrower words | ranges |
-| Reading back what was just written | which bytes of which buffer were written, and with what |
-| Skipping a second null or tag test | which constructor a value has |
+| Constant folding, dead branches (*in the sketch*) | a property and one rule |
+| `x + 0`, `x * 8` (*the first is in the sketch*) | a rule each |
+| `x - x` | a rule, once rules can ask whether two arguments are the same value. The e-graph knows |
+| Bounds checks, `Nat` to words, narrower words | a property (ranges) and a few rules |
+| Skipping a second null or tag test | a property (which constructor) |
+| Common subexpressions (*in the sketch*) | nothing to write: the e-graph does it |
 
-Two kinds of knowledge should combine into one, so that each can use the other's answers. That is an old idea
-([Lerner, Grove and Chambers, 2002](https://doi.org/10.1145/503272.503298)), and here it would be one more function with a proof. It is
-not in the sketch yet.
+**Underneath is one general interface**, `Knowledge`: what can be known about all values in scope together, how an
+operation or a test adds to it, and what it improves. One theorem, `walk_goes`, says that walking through code with *any* knowledge
+gives code that does the same. Only a few things need it directly. The e-graph is one, since an equation is about several values, and memory
+(which bytes of which buffer were written) is another. Whoever adds an optimization doesn't see it.
+
+**Rules are safe for values, but buffers and the world need one more thing.** A pass that preserves every value could still bring
+an *old* buffer back to life, since its value is known. That would force a copy, and for the outside world it would be impossible. GHC has
+[had trouble](https://mail.haskell.org/pipermail/ghc-devs/2016-January/011211.html) of this kind with its world token. So operations on
+things that are used once stay in the code in their order, outside the e-graph, and a pass has to show that it uses them once too.
 
 ### Rules
 
@@ -445,7 +456,7 @@ pass as values are created.
   values in scope that fit what is known. With the engine proved, no explanation has to be produced or
   replayed. Provers that do replay them [work hard to keep them small](https://arxiv.org/pdf/2209.03398).
 
-So I agree: **e-graph from the start**, as the main `Knowledge`. Built like Cranelift's: a value enters the graph when it
+So I agree: **e-graph from the start**, as the main `Knowledge`, with the small rules above feeding it. Built like Cranelift's: a value enters the graph when it
 is created, rules apply then, and loops and memory stay in the code around it. We add a
 second round of full search where the cost model says that it matters, with a limit on work.
 
@@ -453,7 +464,7 @@ second round of full search where the cost model says that it matters, with a li
 them. `x + y` and `y + x` become one value because of the library's `add_comm`. The same rule for
 subtraction is refused where it is stated.
 
-*What it doesn't have:* rules that match through several operations, choosing by cost, and joining two values that turn
+*What it doesn't have:* the small rules above as its input (its rules still mention scopes), rules that match through several operations, choosing by cost, and joining two values that turn
 out equal later. It also searches a plain list, so the kernel managed 40 operations in 0.2 s and ran out of steps at 80. A real one needs
 an index, and places as numbers (§6). The library already has [an e-graph](../../lib/std/data/egraph.hthr) with proofs about
 choosing the cheapest form. It has no statement yet that its equations are true.
@@ -483,7 +494,7 @@ A user can give their own relation. It is an invariant, which is what people pro
 
 | Pass | In this design |
 | --- | --- |
-| Constants, copies, common subexpressions, algebra | knowledge, by the one walk |
+| Constants, copies, common subexpressions, algebra | small pieces, or nothing at all |
 | Dead code | walk backwards with the values still needed. One theorem |
 | Placing calls inside | a `block` around moved code (§6). *Whether* to is a guess and needs no proof |
 | Jumping over a test whose answer is known | knowledge about a label's arguments, then a direct jump |
@@ -638,29 +649,76 @@ function needs no allocation at all. Both suggest that the rules can be smaller 
 
 ### Do we need effects?
 
-**Proposed: no.** Minus found that they felt bolted on, and I agree. An effect system would give functions a second
-kind of meaning, and every theorem a second case.
+**Proposed: no, but not a plain `World` value either.** Minus found that effects felt bolted on. They give functions a second kind
+of meaning, and every theorem a second case. Minus also doubted a world that is an ordinary value, and that doubt is right: one could build a fake,
+look inside it, or keep an old one.
 
-A buffer is a value that is used once and updated in place. **The outside world can be the same thing:**
+What works in [a second sketch](../../examples/compiler-sketch/world.hthr) is a program that is **generic in its world**:
 
 ```heather
-fn greet(w: World) → World { w.write(stdout, "hello\n") }
+class Console<W> { write: W → Text → W,  read: W → Pair<Option<Text>, W> }
+
+fn greet<W>(inst c: Console<W>, w: W, name: Text) → W {
+    let mut w = w;
+    w := c.write(w, "Hi ");
+    w := c.write(w, name);
+    w
+}
 ```
 
-- `World` is an ordinary type. Its meaning is what has been written so far, and what will be read. A
-  theorem says "for every world", which covers whatever a user or a file may contain.
-- Nobody can use an old world twice, for the same reason that nobody can use an overwritten buffer twice. Ownership
-  checks it. There is nothing new to check.
-- In the intermediate language, `read` and `write` are operations on a value of type `world`. No new form of code, no
-  new theorem.
-- Its operations need capabilities (§11), so a program's type says what it asks of the system.
+It is opaque *because it is generic*. The program doesn't know what `W` is. This gives most of the safety with no new rule:
 
-A nicer way to write it, so that `w` isn't passed by hand, is only notation.
+| A program that tries to… | |
+| --- | --- |
+| make up a world | refused by its type |
+| look inside, or read what was written before | refused by its type |
+| use files when it was given only a console | refused by its type |
+| use the same world twice | needs ownership: `W` can't be copied, as for a generic `T` in Rust |
+| throw a world away, and its writes with it | needs ownership: a world must be given back |
 
-*Where this could go wrong.* A server never ends, so it has no last world. Its theorem has to be about everything it does
-along the way. The library's [interaction trees](../itrees/itree-core-round.md) describe that, and Rattle's machine has the
-same shape, so they are the right tool for *stating* such a theorem. They don't need to be in the language. Threads
-sharing memory are a second case, and wait with threads.
+I tried all five. The first three are refused. The last two are accepted today, so this isn't safe to compile before part E, or
+at least a small use-once check for worlds.
+
+**Minus's questions:**
+
+- *Is it zero-sized?* Yes. Its representation (§6) is "no registers, and the operating system is in this state". Passing it costs
+  nothing, and each operation becomes a system call.
+- *Is it opaque?* To programs, yes. A proof may choose any `W`.
+- *Can it be a Linux-like world by default?* Yes, by a class that bundles others. `System<W>` has a console and files,
+  and what may be missing is an `Option`. Matching on it is the test at run time (`put_all` in the sketch). A function asks for the least that
+  it needs, and only `main` says `Linux`.
+- *A value, or a generic type that is narrowed by a class?* Both: the type is generic, and one value of it is handed around.
+
+**Laws are separate from operations.** A program gets the operations. Only a proof gets the laws, so a program can't
+use them by accident.
+
+- `Recorded`: there is a history, and each operation adds itself to it. This assumes *nothing* about what will be
+  read. A theorem from it holds for every user and whatever other programs do.
+- `Undisturbed`: a file that we saved reads back the same. On a real system that is false when somebody else writes it. So it is
+  an assumption of its own, visible in the theorems that need it. A model with "the file system" as a plain value would have assumed it
+  silently.
+
+**Testing needs no operating system.** `Someone` is a world whose next line may depend on everything said so far. The kernel runs
+the echo program against one, and the answer is checked by `Refl()`.
+
+**Programs that don't end** work too. A server is a step, repeated, and its theorem is about every moment. The sketch proves
+that after any number of rounds, every line that came in went out again, and nothing else did. Interaction trees aren't needed for
+that. They remain useful for comparing two such programs.
+
+**What it costs, honestly:**
+
+- *Noise.* `inst c`, `w: W`, `let mut w = w` and the last `w` say little. Notation can fix that: `fn greet(mut w: Console, name: Text)`
+  should mean the same. I'd do this early, since people will judge the idea by how it looks.
+- *Callbacks.* `map(xs, |x| write(w, x))` can't work, because the world would be used many times. The function has to pass it along, as
+  `fold` does. Since `W` is an ordinary type, one `map_with` covers every kind of state. Effect systems do this more smoothly.
+- *Order.* One world puts everything in one order, even two writes that don't care. Separate pieces (this file, that socket) allow
+  reordering, and later threads, but then a proof can't relate them. We need both, and a rule for splitting.
+- *Dying half way.* A program killed in the middle of a step has done part of it. The theorem about the bytes has to say that this part is
+  a beginning of the step's history. That follows from the order of operations, and has to be proved once.
+
+This isn't a new idea. [Clean](https://arxiv.org/pdf/2411.00037) passes a unique world, and
+[Zig](https://debasishg.github.io/blog/effects/) passes an `Io` interface. What we add is that the laws are theorems, kept apart from what programs
+can do.
 
 ### Calls
 
@@ -758,8 +816,9 @@ and measure against.
 
 Mine first where I have a preference.
 
-1. **Is the outside world a value** (§14)? I think so. The case to try is a program that never ends.
-2. **How does a rule on several operations enter the walk** (§9)? `improve` returns one operation today and should
+1. **Is a program generic in its world the right shape** (§14)? The next test is a real one, such as `grep`, written both ways.
+   How does a world split into parts?
+2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
    return a short piece of code.
 3. **How does the e-graph join two values** that turn out equal later (§9)? Each scope can see only some of them.
 4. **Does a representation get its own proof style** (§6), or is "memory represents this value" one more fact in the shared
