@@ -52,6 +52,15 @@ namespace Rights {
 // Where each byte of the thread is in physical memory.
 fn Placement → Sort { Linear → PAddr }
 
+// The frame of physical memory that holds each page. It may change whenever the kernel runs.
+record Frames {
+    base: Nat → PAddr
+}
+
+namespace Frames {
+    fn place(f: Frames, la: Linear) → PAddr { f.base(Bits::toNat(la) / Address::pageBytes) + Bits::toNat(la) % Address::pageBytes }
+}
+
 // A byte to store, by linear address.
 fn Stored → Sort { List<Pair<Linear, Byte>> }
 

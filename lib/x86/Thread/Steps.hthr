@@ -19,15 +19,6 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import std::num;
 
-// The frame of physical memory that holds each page. It may change whenever the kernel runs.
-record Frames {
-    base: Nat → PAddr
-}
-
-namespace Frames {
-    fn place(f: Frames, la: Linear) → PAddr { f.base(Bits::toNat(la) / Address::pageBytes) + Bits::toNat(la) % Address::pageBytes }
-}
-
 // A set of views.
 fn Views → Sort(1) { View → Sort }
 
