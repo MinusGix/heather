@@ -162,13 +162,13 @@ fn MachineRuns<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, 
 
 fn MachineSteps<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>) → Sort { Star(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t) }
 
-theorem machine_steps_refl<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s: MachineState<M>): MachineSteps(f, d, w, s, s) { Star_refl(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s) }
+theorem machine_steps_refl<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s: MachineState<M>): MachineSteps(f, d, w, s, s) { Star::refl(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s) }
 
-theorem machine_steps_one<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: MachineStep(f, d, w, s, t)): MachineSteps(f, d, w, s, t) { Star_one(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, step) }
+theorem machine_steps_one<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: MachineStep(f, d, w, s, t)): MachineSteps(f, d, w, s, t) { Star::one(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, step) }
 
-theorem machine_runs_append<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, m, n: Nat, s, t, u: MachineState<M>, first: MachineRuns(f, d, w, m, s, t), second: MachineRuns(f, d, w, n, t, u)): MachineRuns(f, d, w, m + n, s, u) { StarN_append(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), m, n, s, t, u, first, second) }
+theorem machine_runs_append<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, m, n: Nat, s, t, u: MachineState<M>, first: MachineRuns(f, d, w, m, s, t), second: MachineRuns(f, d, w, n, t, u)): MachineRuns(f, d, w, m + n, s, u) { StarN::append(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), m, n, s, t, u, first, second) }
 
-theorem machine_steps_trans<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t, u: MachineState<M>, first: MachineSteps(f, d, w, s, t), second: MachineSteps(f, d, w, t, u)): MachineSteps(f, d, w, s, u) { Star_trans(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, u, first, second) }
+theorem machine_steps_trans<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t, u: MachineState<M>, first: MachineSteps(f, d, w, s, t), second: MachineSteps(f, d, w, t, u)): MachineSteps(f, d, w, s, u) { Star::trans(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, u, first, second) }
 
 theorem machine_step_of_fetched<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: FetchedStep(f, d, s, t)): MachineStep(f, d, w, s, t) { Inl(step) }
 
@@ -176,4 +176,4 @@ theorem stack_or_third<A, B, C>(h: C): Or<A, Or<B, C>> { Inr(Inr(h)) }
 
 theorem stack_step_machine<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: StackStep(f, d, w, s, t)): MachineStep(f, d, w, s, t) { stack_or_third<FetchedStep(f, d, s, t), StoreStep<M>(f, d, w, s, t), StackStep(f, d, w, s, t)>(step) }
 
-theorem machine_steps_of_fetched<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, steps: FetchedSteps(f, d, s, t)): MachineSteps(f, d, w, s, t) { Star_monotone(|a, b: MachineState<M>| FetchedStep(f, d, a, b), |a, b: MachineState<M>| MachineStep(f, d, w, a, b), λ a b h => machine_step_of_fetched(f, d, w, a, b, h), s, t, steps) }
+theorem machine_steps_of_fetched<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, steps: FetchedSteps(f, d, s, t)): MachineSteps(f, d, w, s, t) { Star::monotone(|a, b: MachineState<M>| FetchedStep(f, d, a, b), |a, b: MachineState<M>| MachineStep(f, d, w, a, b), λ a b h => machine_step_of_fetched(f, d, w, a, b, h), s, t, steps) }

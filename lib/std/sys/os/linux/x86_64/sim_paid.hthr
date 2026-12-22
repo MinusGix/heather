@@ -30,7 +30,7 @@ theorem paid_cut<M>(io: LinuxIo<M>, state: MachineState<M>): SimPaid<M>(io, Cut,
 theorem paid_tau<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), state, next: MachineState<M>, plus: LinuxPlus(io, state, next), sim: SimPaid(io, t, next)): SimPaid<M>(io, Tau(t), state) { MkExists(next, MkAnd(plus, sim)) }
 
 // …by exactly one.
-theorem paid_tau_step<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), state, next: MachineState<M>, step: LinuxStep<M>(io, state, next), sim: SimPaid(io, t, next)): SimPaid<M>(io, Tau(t), state) { paid_tau(io, t, state, next, Plus_one<MachineState<M>>(λ x y => LinuxStep<M>(io, x, y), state, next, step), sim) }
+theorem paid_tau_step<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), state, next: MachineState<M>, step: LinuxStep<M>(io, state, next), sim: SimPaid(io, t, next)): SimPaid<M>(io, Tau(t), state) { paid_tau(io, t, state, next, Plus::one<MachineState<M>>(λ x y => LinuxStep<M>(io, x, y), state, next, step), sim) }
 
 theorem paid_ret<M>(io: LinuxIo<M>, status: BitVec(64), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), exits: LinuxExits(at, status)): SimPaid<M>(io, Ret(status), state) { MkExists(at, MkAnd(steps, MkAnd(syscall, exits))) }
 

@@ -58,9 +58,9 @@ fn FetchedRuns<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, n: Nat) →
 
 fn FetchedSteps<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { Star(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), before, after) }
 
-theorem fetched_steps_refl<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, state: MachineState<M>): FetchedSteps(fetch, data, state, state) { Star_refl(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), state) }
+theorem fetched_steps_refl<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, state: MachineState<M>): FetchedSteps(fetch, data, state, state) { Star::refl(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), state) }
 
-theorem fetched_steps_cons<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, middle, after: MachineState<M>, step: FetchedStep(fetch, data, before, middle), rest: FetchedSteps(fetch, data, middle, after)): FetchedSteps(fetch, data, before, after) { Star_cons(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), before, middle, after, step, rest) }
+theorem fetched_steps_cons<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, middle, after: MachineState<M>, step: FetchedStep(fetch, data, before, middle), rest: FetchedSteps(fetch, data, middle, after)): FetchedSteps(fetch, data, before, after) { Star::cons(|s, t: MachineState<M>| FetchedStep(fetch, data, s, t), before, middle, after, step, rest) }
 
 fn CodeResident<M>(fetch: X86FetchAccess<M>, memory: M, bytes: List<BitVec(8)>, start: BitVec(64)) → Sort {
     match bytes generalizing (start) {

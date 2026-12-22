@@ -108,17 +108,17 @@ fn LinuxStepsN<M>(io: LinuxIo<M>, n: Nat) → MachineState<M> → MachineState<M
 
 fn LinuxSteps<M>(io: LinuxIo<M>, before, after: MachineState<M>) → Sort { Star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, after) }
 
-theorem linux_steps_cons<M>(io: LinuxIo<M>, before, middle, after: MachineState<M>, step: LinuxStep<M>(io, before, middle), rest: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { Star_cons<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, step, rest) }
+theorem linux_steps_cons<M>(io: LinuxIo<M>, before, middle, after: MachineState<M>, step: LinuxStep<M>(io, before, middle), rest: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { Star::cons<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, step, rest) }
 
-theorem linux_steps_n_append<M>(io: LinuxIo<M>, n: Nat, before, middle, after: MachineState<M>, first: LinuxStepsN(io, n, before, middle), second: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { StarN_then_star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, second) }
+theorem linux_steps_n_append<M>(io: LinuxIo<M>, n: Nat, before, middle, after: MachineState<M>, first: LinuxStepsN(io, n, before, middle), second: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { StarN::then_star<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, second) }
 
-theorem linux_steps_trans<M>(io: LinuxIo<M>, before, middle, after: MachineState<M>, first: LinuxSteps(io, before, middle), second: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { Star_trans<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, first, second) }
+theorem linux_steps_trans<M>(io: LinuxIo<M>, before, middle, after: MachineState<M>, first: LinuxSteps(io, before, middle), second: LinuxSteps(io, middle, after)): LinuxSteps(io, before, after) { Star::trans<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, middle, after, first, second) }
 
 // At least one step: what a silent step of a tree costs the machine
 // (`linux_x86_64_sim_paid`, `linux_x86_64_sim_co`).
 fn LinuxPlus<M>(io: LinuxIo<M>, before, after: MachineState<M>) → Sort { Plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), before, after) }
 
-theorem linux_plus_back<M>(io: LinuxIo<M>, n: Nat, before, middle, after: MachineState<M>, first: LinuxStepsN(io, n, before, middle), plus: LinuxPlus(io, middle, after)): LinuxPlus(io, before, after) { StarN_then_plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, plus) }
+theorem linux_plus_back<M>(io: LinuxIo<M>, n: Nat, before, middle, after: MachineState<M>, first: LinuxStepsN(io, n, before, middle), plus: LinuxPlus(io, middle, after)): LinuxPlus(io, before, after) { StarN::then_plus<MachineState<M>>(λ s t => LinuxStep<M>(io, s, t), n, before, middle, after, first, plus) }
 
 fn LinuxAsks<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>) → Sort {
     match c {

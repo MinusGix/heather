@@ -32,7 +32,7 @@ fn Wp<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M
 
 theorem wp_run_goes<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat): (s: MachineState<M>) → wp_run(io, post, n, s) → Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), post(u)>) {
     match n {
-        Zero => λ s h => MkExists(s, MkAnd(Star_refl<MachineState<M>>(λ a b => LinuxStep<M>(io, a, b), s), h)),
+        Zero => λ s h => MkExists(s, MkAnd(Star::refl<MachineState<M>>(λ a b => LinuxStep<M>(io, a, b), s), h)),
         Succ(_) with (ih) => λ s h => {
             let more = ih(h.witness, h.proof.right);
             MkExists(more.witness, MkAnd(linux_steps_cons(io, s, h.witness, more.witness, h.proof.left, more.proof.left), more.proof.right))
@@ -76,7 +76,7 @@ theorem View_with_code_sound<M, V>(limit: Nat, io: LinuxIo<M>, view: View<M, V>,
 
 theorem linux_step_of_fetched<M>(io: LinuxIo<M>, s, u: MachineState<M>, h: FetchedStep(io.fetch, io.data, s, u)): LinuxStep<M>(io, s, u) { @MkLinuxStep(M, io, s, u, machine_step_of_fetched(io.fetch, io.data, linux_writes(io), s, u, h)) }
 
-theorem linux_steps_of_fetched<M>(io: LinuxIo<M>, s, u: MachineState<M>, run: FetchedSteps(io.fetch, io.data, s, u)): LinuxSteps(io, s, u) { Star_monotone<MachineState<M>>(λ a b => FetchedStep(io.fetch, io.data, a, b), λ a b => LinuxStep<M>(io, a, b), linux_step_of_fetched(io), s, u, run) }
+theorem linux_steps_of_fetched<M>(io: LinuxIo<M>, s, u: MachineState<M>, run: FetchedSteps(io.fetch, io.data, s, u)): LinuxSteps(io, s, u) { Star::monotone<MachineState<M>>(λ a b => FetchedStep(io.fetch, io.data, a, b), λ a b => LinuxStep<M>(io, a, b), linux_step_of_fetched(io), s, u, run) }
 
 theorem linux_runs_after_linux_steps<M>(io: LinuxIo<M>, events: List<LinuxEvent>, s, u: MachineState<M>, run: LinuxSteps(io, s, u)): LinuxRuns(io, events, u) → LinuxRuns(io, events, s) {
     match events {

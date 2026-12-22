@@ -59,9 +59,9 @@ fn CallSystem_Holds<A, R>(E: Events, sys: CallSystem<A, R>(E), tr: Trace<R>(E)) 
 theorem CallSystem_after_star<A, R>(E: Events, sys: CallSystem<A, R>(E), tr: Trace<R>(E)): (before, middle: A) → Star(sys.silent, before, middle) → CallSystem_Holds(E, sys, tr, middle) → CallSystem_Holds(E, sys, tr, before) {
     match tr {
         TEnd => λ before middle steps holds => Triv,
-        TRet(_) => λ before middle steps holds => MkExists(holds.witness, MkAnd(Star_trans(sys.silent, before, middle, holds.witness, steps, holds.proof.left), holds.proof.right)),
-        TCall(_) => λ before middle steps holds => MkExists(holds.witness, MkAnd(Star_trans(sys.silent, before, middle, holds.witness, steps, holds.proof.left), holds.proof.right)),
-        TAns(_, _, _) => λ before middle steps holds => MkExists(holds.witness, MkAnd(Star_trans(sys.silent, before, middle, holds.witness, steps, holds.proof.left), holds.proof.right)),
+        TRet(_) => λ before middle steps holds => MkExists(holds.witness, MkAnd(Star::trans(sys.silent, before, middle, holds.witness, steps, holds.proof.left), holds.proof.right)),
+        TCall(_) => λ before middle steps holds => MkExists(holds.witness, MkAnd(Star::trans(sys.silent, before, middle, holds.witness, steps, holds.proof.left), holds.proof.right)),
+        TAns(_, _, _) => λ before middle steps holds => MkExists(holds.witness, MkAnd(Star::trans(sys.silent, before, middle, holds.witness, steps, holds.proof.left), holds.proof.right)),
     }
 }
 
@@ -166,13 +166,13 @@ theorem IsTrace_holds<R>(E: Events, t: ITree<R>(E)): (tr: Trace<R>(E)) → IsTra
     match t {
         Ret(r) => λ tr w => match w {
             Stopped(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Ret(r)), Triv),
-            TraceReturned(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Ret(r)), MkExists(Ret(r), MkAnd(Star_refl(sys.silent, Ret(r)), MkAnd(Triv, call_refl(r))))),
+            TraceReturned(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Ret(r)), MkExists(Ret(r), MkAnd(Star::refl(sys.silent, Ret(r)), MkAnd(Triv, call_refl(r))))),
         },
-        Tau(s) with (rec) => λ tr w => CallSystem_after_star(E, sys, tr, Tau(s), s, Star_one(sys.silent, Tau(s), s, call_refl<ITree<R>(E)>(Tau(s))), rec(tr, w)),
+        Tau(s) with (rec) => λ tr w => CallSystem_after_star(E, sys, tr, Tau(s), s, Star::one(sys.silent, Tau(s), s, call_refl<ITree<R>(E)>(Tau(s))), rec(tr, w)),
         Vis(c, k) with (rec) => λ tr w => match w {
             Prefix(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Vis(c, k)), Triv),
-            TracePending(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Vis(c, k)), MkExists(Vis(c, k), MkAnd(Star_refl(sys.silent, Vis(c, k)), MkAnd(Triv, call_refl(c))))),
-            Answered(a, rest, at, sub) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Vis(c, k)), MkExists(Vis(c, k), MkAnd(Star_refl(sys.silent, Vis(c, k)), MkAnd(Triv, MkAnsweredTrace(a, TEnd, Refl(), rec(a)(rest, sub)))))),
+            TracePending(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Vis(c, k)), MkExists(Vis(c, k), MkAnd(Star::refl(sys.silent, Vis(c, k)), MkAnd(Triv, call_refl(c))))),
+            Answered(a, rest, at, sub) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Vis(c, k)), MkExists(Vis(c, k), MkAnd(Star::refl(sys.silent, Vis(c, k)), MkAnd(Triv, MkAnsweredTrace(a, TEnd, Refl(), rec(a)(rest, sub)))))),
         },
         Cut => λ tr w => match w {
             Ended(at) => tree_subst(tree_flip(at), λ x _ => CallSystem_Holds(E, sys, x, Cut), Triv),

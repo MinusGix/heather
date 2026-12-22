@@ -155,20 +155,20 @@ fn Stack_Stores<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s:
 
 fn Stack_WroteIn<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, before, after: M) → Sort { Star<M>(Stack_Stores<M>(s, i, spans), before, after) }
 
-theorem Stack_wrote_in_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, m: M): Stack_WroteIn(s, i, spans, m, m) { Star_refl<M>(Stack_Stores<M>(s, i, spans), m) }
+theorem Stack_wrote_in_refl<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, m: M): Stack_WroteIn(s, i, spans, m, m) { Star::refl<M>(Stack_Stores<M>(s, i, spans), m) }
 
-theorem Stack_wrote_in_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, a, b, c: M, first: Stack_WroteIn(s, i, spans, a, b), second: Stack_WroteIn(s, i, spans, b, c)): Stack_WroteIn(s, i, spans, a, c) { Star_trans<M>(Stack_Stores<M>(s, i, spans), a, b, c, first, second) }
+theorem Stack_wrote_in_trans<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, a, b, c: M, first: Stack_WroteIn(s, i, spans, a, b), second: Stack_WroteIn(s, i, spans, b, c)): Stack_WroteIn(s, i, spans, a, c) { Star::trans<M>(Stack_Stores<M>(s, i, spans), a, b, c, first, second) }
 
-theorem Stack_wrote_in_frame<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, P: M → Sort, stable: TransitionInvariant<M>(Stack_Stores<M>(s, i, spans), P), a, b: M, holds: P(a), run: Stack_WroteIn(s, i, spans, a, b)): P(b) { Star_invariant<M>(Stack_Stores<M>(s, i, spans), P, stable, a, b, holds, run) }
+theorem Stack_wrote_in_frame<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, P: M → Sort, stable: TransitionInvariant<M>(Stack_Stores<M>(s, i, spans), P), a, b: M, holds: P(a), run: Stack_WroteIn(s, i, spans, a, b)): P(b) { Star::invariant<M>(Stack_Stores<M>(s, i, spans), P, stable, a, b, holds, run) }
 
 theorem Stack_wrote_in_word<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, m: M, k: Nat, fits: k + 8 <= i, w: BitVec(64)): Stack_WroteIn(s, i, spans, m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w))) {
     let eq: s.writes.store(m, advance_rip(s.low, k), word_bytes(w)) == s.writes.store(m, advance_rip(s.low, k), word_bytes(w)) := Refl();
-    Star_one<M>(Stack_Stores<M>(s, i, spans), m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w)), Inl(MkExists(k, MkAnd(fits, MkExists(w, eq)))))
+    Star::one<M>(Stack_Stores<M>(s, i, spans), m, s.writes.store(m, advance_rip(s.low, k), word_bytes(w)), Inl(MkExists(k, MkAnd(fits, MkExists(w, eq)))))
 }
 
 theorem Stack_wrote_in_store<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, s: Stack<M>(fetch, data), i: Nat, spans: Spans, m: M, b, k: Nat, written: spans.written(b) == true, inside: k < spans.size(b), bytes: List<BitVec(8)>, fits: k + len(bytes) <= spans.size(b)): Stack_WroteIn(s, i, spans, m, s.writes.store(m, Spans_byte(spans, b, k), bytes)) {
     let eq: s.writes.store(m, Spans_byte(spans, b, k), bytes) == s.writes.store(m, Spans_byte(spans, b, k), bytes) := Refl();
-    Star_one<M>(Stack_Stores<M>(s, i, spans), m, s.writes.store(m, Spans_byte(spans, b, k), bytes), Inr(MkExists(b, MkExists(k, MkAnd(MkAnd(written, inside), MkExists(bytes, MkAnd(fits, eq)))))))
+    Star::one<M>(Stack_Stores<M>(s, i, spans), m, s.writes.store(m, Spans_byte(spans, b, k), bytes), Inr(MkExists(b, MkExists(k, MkAnd(MkAnd(written, inside), MkExists(bytes, MkAnd(fits, eq)))))))
 }
 
 struct Loan<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, stack: Stack<M>(fetch, data), top: Nat, spans: Spans) {
