@@ -1,0 +1,97 @@
+// Code in its place in a program. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Arith::Scalar;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Act;
+import x86::Thread::Again;
+import x86::Thread::Arith;
+import x86::Thread::Next;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Fetch;
+import x86::Thread::Follows::{ Meets, each_append };
+import x86::Thread::Locate;
+import x86::Thread::Path;
+import x86::Thread::Shows;
+
+// The bytes of each line encode its instruction, and there are some.
+record AsmLine::Right(l: AsmLine) {
+    some: Lt(0, AsmLine::size(l)),
+    decodes: Decodes(l.bytes, l.instr)
+}
+
+namespace Code {
+    fn AllRight(lines: List<AsmLine>) → Sort { Each(AsmLine::Right, lines) }
+
+    // The program has this lines from `la` on.
+    fn Placed(own: Rights, la: Linear, lines: List<AsmLine>) → Sort {
+        match lines {
+            Nil => Unit,
+            Cons(l, rest) => Pair<Rights::Holds(own, la, l.bytes), Placed(own, la + bv(AsmLine::size(l), 64), rest)>
+        }
+    }
+
+    theorem right_from(lines: List<AsmLine>, k: Nat, h: AllRight(lines)): AllRight(from(lines, k)) {
+        match lines generalizing (k, h) {
+            Nil => (),
+            Cons(l, rest) => {
+                have inside: (c: Bool) → AllRight(if c { Nil } else { from(rest, k - AsmLine::size(l)) }) = |c| match c {
+                    true => (),
+                    false => right_from(rest, k - AsmLine::size(l), h.snd)
+                };
+                have here: (c: Bool) → AllRight(if c { Cons(l, rest) } else { if blt(k, AsmLine::size(l)) { Nil } else { from(rest, k - AsmLine::size(l)) } }) = |c| match c {
+                    true => h,
+                    false => inside(blt(k, AsmLine::size(l)))
+                };
+                here(beq(k, 0))
+            }
+        }
+    }
+
+    theorem placed_from(own: Rights, la: Linear, lines: List<AsmLine>, k: Nat, h: Placed(own, la, lines)): Placed(own, la + bv(k, 64), from(lines, k)) {
+        match lines generalizing (la, k, h) {
+            Nil => (),
+            Cons(l, rest) => {
+                let n = AsmLine::size(l);
+                have inside: (c: Bool) → blt(k, n) == c → Placed(own, la + bv(k, 64), if c { Nil } else { from(rest, k - n) }) = |c| match c {
+                    true => |_| (),
+                    false => |e| {
+                        have there: (la + bv(n, 64)) + bv(k - n, 64) == la + bv(k, 64) = chain(Linear::plus_plus(la, n, k - n), map_eq(|k: Nat| la + bv(k, 64), _, _, split_at(n, k, le_of_not_lt(k, n, not_le_of_leb(Succ(k), n, e)))));
+                        eq_subst_r(|a: Linear| Placed(own, a, from(rest, k - n)), there, placed_from(own, la + bv(n, 64), rest, k - n, h.snd))
+                    }
+                };
+                have here: (c: Bool) → beq(k, 0) == c → Placed(own, la + bv(k, 64), if c { Cons(l, rest) } else { if blt(k, n) { Nil } else { from(rest, k - n) } }) = |c| match c {
+                    true => |e| {
+                        have there: la == la + bv(k, 64) = chain(flip(Linear::plus_zero(la)), map_eq(|k: Nat| la + bv(k, 64), _, _, flip(same_sound(k, 0, e))));
+                        eq_subst_r(|a: Linear| Placed(own, a, Cons(l, rest)), there, h)
+                    },
+                    false => |_| inside(blt(k, n), Refl())
+                };
+                here(beq(k, 0), Refl())
+            }
+        }
+    }
+
+    // A place that holds a line is one that a jump may go to.
+    theorem lands(own: Rights, sound: Rights::Sound(own), la: Linear, rest: List<AsmLine>, h: Placed(own, la, rest), right: AllRight(rest), met: Meets(own, Path::landing(la, rest))): Lt(Bits::toNat(la), pow(2, 47)) {
+        match rest generalizing (h, right, met) {
+            Nil => met.fst,
+            Cons(l, more) => match l generalizing (h, right) {
+                MkAsmLine(bytes, i) => match bytes generalizing (h, right) {
+                    Nil => false_elim(no_index(0, right.fst.some)),
+                    Cons(b, _) => sound.low(la, Inr((b, h.fst.fst)))
+                }
+            }
+        }
+    }
+}

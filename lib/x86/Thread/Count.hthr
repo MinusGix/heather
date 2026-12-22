@@ -1,0 +1,4 @@
+// Arithmetic for positions in code and turns of a loop. This file is ours.
+import std::num;
+
+theorem turn_below(j, k, n: Nat, h: j < k, g: k < Succ(n)): j < n { by omega }

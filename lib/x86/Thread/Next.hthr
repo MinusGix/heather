@@ -1,0 +1,12 @@
+// A whole instruction of the program, as a step of the view. This file is ours.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Syntax::Instr;
+import x86::Thread::Act;
+import x86::Thread::View;
+
+namespace Act {
+    // What an instruction of `n` bytes does: it moves the instruction pointer past itself and runs.
+    fn next(u: Undefined, i: Instr, n: Nat) → Act(Unit) { |v| run(u, i)(v with { rip = v.rip + bv(n, 64) }) }
+}

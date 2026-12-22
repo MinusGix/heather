@@ -66,6 +66,7 @@ import x86::Thread::Shows;
 import x86::Thread::Steps::{ Steps };
 import x86::Thread::Update;
 import x86::Thread::Instruction;
+import x86::Thread::Next;
 import x86::Virt::Cycle;
 import x86::Virt::Svm::Branch;
 

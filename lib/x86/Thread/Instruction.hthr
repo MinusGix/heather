@@ -53,6 +53,7 @@ import x86::Machine::Request;
 import x86::Syntax::Instr;
 import x86::Thread::Insn::Branches;
 import x86::Thread::Memory;
+import x86::Thread::Next;
 import x86::Insn::ExecUnit;
 import x86::Isa;
 import x86::Machine::Processor;
@@ -64,11 +65,6 @@ import x86::Thread::Fetch;
 import x86::Thread::Insn::Run;
 import x86::Thread::Steps::{ Steps };
 import x86::Thread::Update;
-
-namespace Act {
-    // What an instruction of `n` bytes does: it moves the instruction pointer past itself and runs.
-    fn next(u: Undefined, i: Instr, n: Nat) → Act(Unit) { |v| run(u, i)(v with { rip = v.rip + bv(n, 64) }) }
-}
 
 namespace View {
     // The views after the instruction at `v`: one for each choice of what it leaves undefined.
