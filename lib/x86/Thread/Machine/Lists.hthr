@@ -66,6 +66,41 @@ theorem same_image<A, B>(f: A → B, { x, y: A }, h: x == y): f(x) == f(y) { eq_
 
 theorem same_cons<A>({ x, y: A }, { xs, ys: List<A> }, h: x == y, k: xs == ys): Cons(x, xs) == Cons(y, ys) { by rw(h, k) }
 
+theorem cons_head<A>({ x, y: A }, { xs, ys: List<A> }, h: Cons(x, xs) == Cons(y, ys)): x == y { eq_subst_r(|l: List<A>| x == List::headD(l, x), h, Refl()) }
+
+theorem cons_tail<A>({ x, y: A }, { xs, ys: List<A> }, h: Cons(x, xs) == Cons(y, ys)): xs == ys { eq_subst_r(|l: List<A>| xs == List::drop(1, l), h, Refl()) }
+
+theorem nil_cons<A>({ y: A }, { ys: List<A> }, h: Nil == Cons(y, ys)): Empty { impossible_tf(eq_subst_r(|l: List<A>| true == List::isEmpty(l), h, Refl())) }
+
+theorem same_parts<A, B>({ a, c: A }, { b, d: B }, h: a == c, k: b == d): MkPair(a, b) == MkPair(c, d) { by rw(h, k) }
+
+theorem pair_parts<A, B>(x: Pair<A, B>): MkPair(x.fst, x.snd) == x {
+    match x {
+        MkPair(a, b) => Refl()
+    }
+}
+
+theorem same_pair<A, B>(x, y: Pair<A, B>, h: x.fst == y.fst, k: x.snd == y.snd): x == y {
+    match x generalizing (h, k) {
+        MkPair(a, b) => match y generalizing (h, k) {
+            MkPair(c, d) => same_parts(h, k)
+        }
+    }
+}
+
+theorem both_nil<A>({ xs, ys: List<A> }, h: xs == Nil, k: ys == Nil): append(xs, ys) == Nil { by rw(h, k) }
+
+theorem both_true({ a, b: Bool }, h: a == true, k: b == true): (a && b) == true { by rw(h, k) }
+
+theorem and_first({ a, b: Bool }, h: a == false): (a && b) == false { by rw(h) }
+
+theorem and_second(a: Bool, { b: Bool }, h: b == false): (a && b) == false {
+    match a {
+        true => h,
+        false => Refl()
+    }
+}
+
 theorem or_first({ a: Bool }, b: Bool, h: a == true): (a || b) == true { by rw(h) }
 
 theorem or_second(a: Bool, { b: Bool }, h: b == true): (a || b) == true {
@@ -272,6 +307,19 @@ namespace Member {
 }
 
 namespace List {
+    theorem filter_none<A>(p: A → Bool, xs: List<A>, no: (x: A) → Member<_>(x, xs) → p(x) == false): List::filter(p, xs) == Nil {
+        match xs generalizing (no) {
+            Nil => Refl(),
+            Cons(x, rest) => {
+                have skip: List::filter(p, Cons(x, rest)) == List::filter(p, rest) = eq_subst_l(|b: Bool| match b {
+                    true => Cons(x, List::filter(p, rest)),
+                    false => List::filter(p, rest)
+                } == List::filter(p, rest), no(x, Member::head(rest)), Refl());
+                chain(skip, filter_none(p, rest, |y, h| no(y, Member::tail(x, rest, h))))
+            }
+        }
+    }
+
     // `foldl` over a list in two parts.
     theorem foldl_append<A, B>(f: B → A → B, b: B, xs, ys: List<A>): List::foldl(f, b, append(xs, ys)) == List::foldl(f, List::foldl(f, b, xs), ys) {
         match xs generalizing (b) {

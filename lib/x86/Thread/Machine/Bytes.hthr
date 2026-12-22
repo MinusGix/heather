@@ -100,6 +100,13 @@ namespace Bytes {
         }
     }
 
+    theorem not_in(bytes: Bytes, a: PAddr, h: Miss(bytes, a)): List::contains(loc(bytes), a) == false {
+        match bytes generalizing (h) {
+            Nil => Refl(),
+            Cons(x, rest) => or_neither(miss_first(x, h), not_in(rest, a, miss_later(x, h)))
+        }
+    }
+
     // A write that overlaps none of the `older` ones may land before them.
     theorem lands_first(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(Bytes::loc(e), Bytes::loc(s)) == false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), append(older, newer)) == List::foldl(Address::byteAfter(a), c, append(older, Cons(e, newer))) {
         let f = Address::byteAfter(a);
