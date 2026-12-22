@@ -132,6 +132,61 @@ form.
 **Tactics come after this, not instead of it.** A tactic that closes an
 ugly goal leaves the ugly statement in the file.
 
+## 4. Names
+
+**What belongs to a type is named in its namespace.** Write
+`fn Regex::nullable(r: Regex)`, not `Regex_nullable`. This holds for the
+functions on a type, for the laws about it, and for a relation, whose laws go
+under the relation: `Eutt::trans`, `StarDiagram::runs`. A family of
+definitions about one construction has a namespace too, such as
+`Yoneda::eval`. `Type_name` is never the spelling.
+
+**The namespace is the type the definition is about.** Where two areas have
+a type of one name, or the short name says too little outside its module, the
+namespace takes the full name: the limit of a sequence is `SeqConverges`, and
+convergence of a program is `Converges`.
+
+**The last part is short and not taken.** Inside `Regex`, `map` means
+`Regex::map` before the list function. So a name must not be
+
+- a keyword: `BoundedOn::constant`, not `BoundedOn::const`;
+- a field of the type, or `rec`: `ITree::rec_at`;
+- the name of an operation the language looks up, unless it is that
+  operation. `let x <- a` calls `Option::bind`, so the dictionary for it is
+  `bind_option`.
+
+**Inside its own body a function calls itself by the last part alone**:
+`half(k)` in `fn T::half`. The qualified name isn't found there yet
+([[qualified-recursive-call]]).
+
+**Use the literal where there is one.** `[a, b]` for a closed list, and
+`state with { rip = next }` for a record that differs from another in some
+fields. Pairs, conjunctions and witnesses have no literal in K1
+([[k1-anonymous-constructor-literals]]), so `MkPair(a, b)` is right for now. A
+record equals its fields put back together, so `MkPair(p.fst, p.snd) == p` is
+`Refl()` and needs no `match`.
+
+**Transport with `rw`.** `by rw(h)` and `by rw_then(-h, p)` say what
+`J(|y, _| …, p, h)` says without the motive. For now, keep the `J` in a
+library file that has no other tactic
+([[unknown-tactic-reported-as-fuel]]).
+
+Definitions that keep an underscore after a capital:
+
+- `U64::MAX_succ`, `I8::HALF_pow` and the like are laws about the constants
+  `U64::MAX` and `I8::HALF`.
+- `LBL_CHECK` and its neighbours in `lib/c0` are constants, not a type's
+  members.
+- Files under `lib/x86` marked "Translated from" keep the names of their
+  source, so that the two can be compared.
+
+To move a family, use the tool. It resolves every name before and after, and
+writes a longer path where the short one would change meaning:
+
+```sh
+cargo run --release -p heather-syntax-v2 --example rename -- Regex Step=LoopStep
+```
+
 ## Where this is tracked
 
 The issues hold the library code each rule was read off and what is left
@@ -148,3 +203,8 @@ to do; they close as the code is fixed, and this section shrinks with them.
 - [[native-run-lemmas-bundled]]: run lemmas with too many parameters,
   written-out matches, the interaction-tree forms.
 - [[list-literal-left-of-append]]: `[x] ++ ys` has no carrier.
+- [[qualified-recursive-call]]: a function can't call itself by its full name.
+- [[k1-anonymous-constructor-literals]]: `MkPair`, `MkAnd` and `MkExists` have
+  no literal.
+- [[unknown-tactic-reported-as-fuel]]: a file's first tactic can fail because of
+  what was loaded before it.

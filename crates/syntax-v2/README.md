@@ -11,6 +11,9 @@ Use `format_source(&str)` for source files. It returns the first syntax error
 or a formatted string with `//` comments preserved and arrows written as `→`.
 It reads comments from gaps between tokens only during formatting.
 
+`examples/rename.rs` renames declarations across a source tree and every use
+of them, by resolving names as the elaborator does. Its header has the rules.
+
 `format_ast(&ast)` prints the surviving roots with four-space indentation,
 omitting comments and empty parameter lists. It retains literal spellings,
 explicit groups, singleton tuple commas and empty argument lists. Reparse
