@@ -8,6 +8,8 @@ pub(super) struct Entries {
     // Imported modules may register different tactics under one name.
     pub ambiguous: heather_k1::hash::HashSet<String>,
     pub rules: Vec<RegistryRow>,
+    /// What `read` knows: a theorem for each form, and functions with native code.
+    pub native: Vec<u32>,
 }
 
 impl Entries {
@@ -22,6 +24,8 @@ impl Entries {
             }
         } else if row.grind_rule().is_some() {
             if !self.rules.contains(row) { self.rules.push(row.clone()); }
+        } else if row.table == "native" {
+            if !self.native.contains(&row.decl_id) { self.native.push(row.decl_id); }
         } else {
             return Err("invalid registration".into());
         }
@@ -34,8 +38,9 @@ impl Module {
     pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
         let mut entries = Entries::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())) {
-            let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma));
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")) {
+            let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma))
+                .or_else(|| (row.table == "native").then_some(&*row.head));
             if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }

@@ -10,6 +10,7 @@ mod bv;
 pub(super) mod grind;
 mod carrier;
 mod linear;
+mod read;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -26,7 +27,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
-        | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
+        | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
 
 impl Elab<'_, '_> {
@@ -43,6 +44,7 @@ impl Elab<'_, '_> {
             "defer" => return self.defer_goal(args, goal),
             "apply" => return self.apply_tactic(args, goal, d),
             "bv_decide" => return self.bv_decide(args, goal, d),
+            "read" => return self.read(args, goal, d),
             _ => {}
         }
         if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
@@ -77,7 +79,7 @@ impl Elab<'_, '_> {
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
         let res = self.by_call(name, args, goal, d);
-        if matches!(name, "defer" | "apply") {
+        if matches!(name, "defer" | "apply" | "read") {
             res.map_err(|e| e.at(self.ast[call].span))
         } else {
             res
