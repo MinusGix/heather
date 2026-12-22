@@ -26,3 +26,16 @@ theorem utf8_truncated_pair(): decode_char([lead2_byte(BitVec::zero(n := 5))]) =
 theorem utf8_empty(): decode(Nil) == Some(MkString(Nil)) { Refl() }
 
 theorem decimal_zero(): decimal(0) == [digit(0)] { Refl() }
+
+// Literals. A string holds characters, and `b"…"` is a list of bytes.
+fn literal_escapes → String { "a \"b\" \\ \u{1F600} 'c'" }
+
+theorem literal_append(): string_append("Hel", "lo") == "Hello" { Refl() }
+
+theorem literal_empty(): "" == MkString(Nil) { Refl() }
+
+theorem literal_escapes_len(): string_len(literal_escapes()) == 13 { Refl() }
+
+theorem literal_char(): 'é'.code == 233 { Refl() }
+
+theorem literal_bytes(): b"A\xff\n" == [b'A', BitVec::ofNat(255), BitVec::ofNat(10)] { Refl() }

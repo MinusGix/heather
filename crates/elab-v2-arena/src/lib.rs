@@ -12,6 +12,7 @@ mod omega;
 mod defaults;
 mod bounds;
 mod surface;
+mod text;
 mod primitive;
 mod ask;
 mod calls;
@@ -1137,6 +1138,7 @@ impl<'a> Elab<'a, '_> {
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
             X::Nat(n) => (self.a.number(literal(self.ast[*n])?)?, Nat),
+            X::Str(s) => return self.text(self.ast[*s], d),
             X::Unary(s::Unary::Not, a) if let Some((class, method)) = self.module.operator("!") => {
                 return self.linked_call(class, method, [*a], d);
             }

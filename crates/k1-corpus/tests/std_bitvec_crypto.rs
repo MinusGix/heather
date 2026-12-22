@@ -131,5 +131,5 @@ fn crypto() {
 
 #[test]
 fn text_utf8() {
-    run("text", (5, 348, 222));
+    run("text", (5, 354, 227));
 }

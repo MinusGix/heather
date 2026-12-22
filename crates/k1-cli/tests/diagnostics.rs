@@ -142,6 +142,27 @@ fn omega_and_holes_use_source_names() {
 }
 
 #[test]
+fn a_bad_literal_says_what_is_wrong() {
+    let dir = Dir::new("literals");
+    let cache = dir.0.join("cache");
+    let root = format!("{ROOT}/lib");
+    for (literal, reason) in [
+        (r#""a\q""#, "unknown escape in this literal"),
+        (r#""\xff""#, r"`\x` above 7F is a byte and not a character: write `\u{..}`"),
+        (r#""\u{D800}""#, "this code is not a character"),
+        ("b'é'", r"a byte literal holds ASCII characters and `\x` escapes"),
+        (r#"b"\u{41}""#, "unknown escape in this literal"),
+    ] {
+        dir.write("main.hthr", &format!("import std::text::string;\nimport std::data::bitvec::core;\nfn x → String {{ {literal} }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+        assert!(!ok && text.starts_with(&format!("main.hthr:3:17: error: {reason}\n")), "{text}");
+    }
+    dir.write("main.hthr", "fn x → Unit { \"a\" }");
+    let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+    assert!(!ok && text.contains("this literal needs the library's `Char`: import std::text::string"), "{text}");
+}
+
+#[test]
 fn help_covers_every_command() {
     let run = |args: &[&str]| {
         let out = Command::new(binary()).args(args).output().unwrap();

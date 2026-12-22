@@ -68,7 +68,7 @@ fn std_parser_text() {
         .stack_size(128 << 20)
         .spawn(|| {
             check_package("parse", 8, (168, 63));
-            check_package("text", 12, (622, 367));
+            check_package("text", 12, (628, 372));
         })
         .unwrap()
         .join()
