@@ -581,6 +581,8 @@ stopped on the way. So it's about every allowed run, and it says that the run ge
   on an access that the thread is allowed counts as a visit to the kernel, so lazily mapped and swapped pages are covered.
 - *Page tables that another processor changes while the thread runs aren't covered*, and Linux does that when it takes a page
   away or moves it. [The issue](../../issues/x86-thread-assumptions-on-linux.md) says what would cover it.
+- *Two addresses with the same physical memory aren't covered.* Linux maps every page that was read and never written to one
+  shared page of zeros, so a program that reads two such pages breaks the assumption. So does one that maps a file twice.
 - *Signals, debuggers and shared memory* break the assumptions. So does code that writes code, and a shadow stack, which
   some distributions turn on.
 - *No run is shown to meet the assumptions.* Nobody has proved that they don't contradict each other.
