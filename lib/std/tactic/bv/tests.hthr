@@ -1,0 +1,167 @@
+// What `bv_decide` proves, and what its checker makes of damaged proofs.
+// The messages for false and unreadable goals are tested in
+// `crates/k1-cli/tests/bv_decide.rs`.
+import std::data::bitvec;
+import std::num::nat;
+import std::tactic::bv_decide;
+
+namespace BvTests {
+    theorem shift_doubles(x: BitVec(16)): BitVec::shift_left(x, 1) == BitVec::add(x, x) { by bv_decide }
+
+    theorem shift_clears_low(x: BitVec(16)): BitVec::shift_left(BitVec::shift_right(x, 4), 4) == BitVec::band(x, BitVec::ofNat(65520)) { by bv_decide }
+
+    theorem far_signed_shift(x: BitVec(16)): BitVec::bit_at(BitVec::arithmetic_shift_right(x, 20), 3) == BitVec::sign_bit(x) { by bv_decide }
+
+    theorem widen_then_narrow(x: BitVec(8)): BitVec::resize(BitVec::resize(x, 16), 8) == x { by bv_decide }
+
+    theorem sign_extend_by_shifts(x: BitVec(8)): BitVec::arithmetic_shift_right(BitVec::shift_left(BitVec::resize(x, 16), 8), 8) == BitVec::sresize(x, 16) { by bv_decide }
+
+    theorem low_half(x, y: BitVec(8)): BitVec::take_low(8, 8, BitVec::concat(x, y)) == x { by bv_decide }
+
+    theorem high_half(x, y: BitVec(8)): BitVec::drop_low(8, 8, BitVec::concat(x, y)) == y { by bv_decide }
+
+    theorem opposite_masks(b: Bool): BitVec::band(BitVec::repeat_bit(b, n := 8), BitVec::repeat_bit(Bool::not(b), n := 8)) == BitVec::zero() { by bv_decide }
+
+    theorem less_is_different(x, y: BitVec(8), h: BitVec::unsigned_lt(x, y)): ¬(x == y) { by bv_decide }
+
+    theorem signed_less_one_way(x, y: BitVec(8), h: BitVec::signed_lt(x, y), g: BitVec::signed_lt(y, x)): Empty { by bv_decide }
+
+    theorem signed_at_most(x, y: BitVec(8), h: BitVec::signed_le(x, y)): Or<BitVec::signed_lt(x, y), x == y> { by bv_decide }
+
+    theorem negative_is_sign_bit(x: BitVec(8)): Iff<BitVec::signed_lt(x, BitVec::zero()), BitVec::sign_bit(x) == true> { by bv_decide }
+
+    theorem at_most_transitive(x, y, z: BitVec(16), h: BitVec::unsigned_le(x, y), g: BitVec::unsigned_le(y, z)): BitVec::unsigned_le(x, z) { by bv_decide }
+
+    theorem no_wrap(x, y: BitVec(16), h: BitVec::toNat(x) + BitVec::toNat(y) < 65536): BitVec::unsigned_le(x, BitVec::add(x, y)) { by bv_decide }
+
+    theorem wide_sum(x, y: BitVec(8)): BitVec::toNat(x) + BitVec::toNat(y) == BitVec::toNat(BitVec::add(BitVec::resize(x, 9), BitVec::resize(y, 9))) { by bv_decide }
+
+    theorem times_five(x: BitVec(16)): BitVec::mul(x, BitVec::ofNat(5)) == BitVec::add(BitVec::shift_left(x, 2), x) { by bv_decide }
+
+    theorem number_times(x: BitVec(8)): mul(12, BitVec::toNat(x)) == mul(BitVec::toNat(x), 8) + mul(4, BitVec::toNat(x)) { by bv_decide }
+
+    theorem shift_divides(x: BitVec(8)): BitVec::toNat(BitVec::shift_right(x, 3)) == div(BitVec::toNat(x), 8) { by bv_decide }
+
+    theorem mask_is_remainder(x: BitVec(8)): mod(BitVec::toNat(x), 8) == BitVec::toNat(BitVec::band(x, BitVec::ofNat(7))) { by bv_decide }
+
+    theorem number_difference(x, y: BitVec(8)): sub(BitVec::toNat(x), BitVec::toNat(y)) <= BitVec::toNat(x) { by bv_decide }
+
+    theorem shift_there_and_back(x, k: BitVec(8), h: BitVec::unsigned_lt(k, BitVec::ofNat(8))): BitVec::band(BitVec::shift_right(BitVec::shift_left(x, BitVec::toNat(k)), BitVec::toNat(k)), x) == BitVec::shift_right(BitVec::shift_left(x, BitVec::toNat(k)), BitVec::toNat(k)) { by bv_decide }
+
+    theorem shift_everything_out(x, k: BitVec(8), h: BitVec::unsigned_le(BitVec::ofNat(8), k)): BitVec::shift_right(x, BitVec::toNat(k)) == BitVec::zero() { by bv_decide }
+
+    theorem bit_by_word(x, k: BitVec(8)): BitVec::bit_at(x, BitVec::toNat(k)) == BitVec::bit_at(BitVec::shift_right(x, BitVec::toNat(k)), 0) { by bv_decide }
+
+    theorem signed_shift_keeps_sign(x, k: BitVec(8)): BitVec::sign_bit(BitVec::arithmetic_shift_right(x, BitVec::toNat(k))) == BitVec::sign_bit(x) { by bv_decide }
+
+    theorem choose_by_mask(b: Bool, x, y: BitVec(8)): (match b {
+        true => x,
+        false => y
+    }) == BitVec::bxor(y, BitVec::band(BitVec::bxor(x, y), BitVec::repeat_bit(b))) { by bv_decide }
+
+    theorem and_over_or(a, b, c: Bool): Bool::and(a, Bool::or(b, c)) == Bool::or(Bool::and(a, b), Bool::and(a, c)) { by bv_decide }
+
+    theorem carry_8(x, y: BitVec(8)): BitVec::carry_out(x, y, false) == BitVec::unsigned_lt_bit(BitVec::add(x, y), x) { by bv_decide }
+
+    theorem umin_comm(x, y: BitVec(8)): BitVec::umin(x, y) == BitVec::umin(y, x) { by bv_decide }
+
+    theorem rotate_parts(x: BitVec(8)): BitVec::bor(BitVec::shift_left(x, 3), BitVec::shift_right(x, 5)) == BitVec::add(BitVec::shift_left(x, 3), BitVec::shift_right(x, 5)) { by bv_decide }
+
+    theorem mixed_sum(x, y: BitVec(64)): BitVec::add(BitVec::sub(x, y), BitVec::mul(y, BitVec::ofNat(3))) == BitVec::sub(BitVec::add(BitVec::mul(BitVec::ofNat(2), y), x), BitVec::zero()) { by bv_decide }
+
+    theorem sub_is_add_neg(x, y: BitVec(64)): BitVec::sub(x, BitVec::ofNat(4)) == BitVec::add(x, BitVec::neg(BitVec::ofNat(4))) { by bv_decide }
+
+    theorem shift_and_add(x: BitVec(64)): BitVec::add(BitVec::shift_left(x, 2), x) == BitVec::mul(x, BitVec::ofNat(5)) { by bv_decide }
+
+    theorem mul_comm(x, y: BitVec(64)): BitVec::mul(x, y) == BitVec::mul(y, x) { by bv_decide }
+
+    theorem sub_self(x: BitVec(64)): BitVec::sub(x, x) == BitVec::zero() { by bv_decide }
+
+    theorem neg_by_complement(x: BitVec(64)): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::ofNat(1)) { by bv_decide }
+
+    theorem carry_64(x, y: BitVec(64)): BitVec::carry_out(x, y, false) == BitVec::unsigned_lt_bit(BitVec::add(x, y), x) { by bv_decide }
+
+    theorem wrapped_sum(a, b: BitVec(64)): BitVec::ofNat(BitVec::toNat(a) + BitVec::toNat(b), n := 64) == BitVec::add(a, b) { by bv_decide }
+
+    theorem address_in_range(p, i: BitVec(64), h: BitVec::unsigned_lt(i, BitVec::ofNat(4096)), g: BitVec::unsigned_lt(p, BitVec::ofNat(140737488355328))): BitVec::unsigned_le(p, BitVec::add(p, BitVec::mul(i, BitVec::ofNat(8)))) { by bv_decide }
+
+    theorem assoc64(x, y, z: BitVec(64)): BitVec::add(BitVec::add(x, y), z) == BitVec::add(x, BitVec::add(y, z)) { by bv_decide }
+
+    theorem shift_right_at_most(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::toNat(k)), x) { by bv_decide }
+
+    // Words that `bv_decide` can't read are arbitrary, but equal ones agree.
+    theorem unknown(f: BitVec(8) → BitVec(8), x, y: BitVec(8), h: x == BitVec::complement(BitVec::complement(y))): BitVec::add(f(x), x) == BitVec::add(x, f(x)) { by bv_decide }
+
+    // Facts can be given as arguments.
+    theorem given(x: BitVec(8), all: (y: BitVec(8)) → BitVec::unsigned_le(x, y)): x == BitVec::zero() { by bv_decide(all(BitVec::zero())) }
+
+    theorem impossible(x: BitVec(8), h: BitVec::unsigned_lt(x, BitVec::zero())): 3 == 4 { by bv_decide }
+
+    theorem not_equal(x: BitVec(32)): BitVec::add(x, BitVec::ofNat(1)) == x → Empty { by bv_decide }
+
+    // Two bits that are both true, and not both true.
+    fn bits() → BvDecide::Wire { BvDecide::Family(0) }
+
+    fn both_true() → BvDecide::Statement { BvDecide::MkStatement(gate = |a, b, c, d: Bool| a, count = 2, a = bits(), b = bits(), c = bits(), d = bits()) }
+
+    fn one_false() → BvDecide::Statement { BvDecide::MkStatement(gate = |a, b, c, d: Bool| Bool::not(Bool::and(a, b)), count = 1, a = bits(), b = BvDecide::Skip(1, bits()), c = bits(), d = bits()) }
+
+    fn lines() → BvDecide::Circuit { BvDecide::Also(both_true(), BvDecide::Also(one_false(), BvDecide::Done)) }
+
+    fn problem() → BvDecide::Problem { BvDecide::problem(2, 2, lines()) }
+
+    fn first() → BvDecide::Variable(problem()) { BvDecide::variable(problem(), 0, Refl()) }
+
+    fn second() → BvDecide::Variable(problem()) { BvDecide::variable(problem(), 1, Refl()) }
+
+    // A clause that is always true, for a certificate that makes no sense.
+    fn other() → BvDecide::Clause(problem()) { BvDecide::either(problem(), first()) }
+
+    fn every() → BvDecide::Lines(problem(), lines()) { BvDecide::every_line(2, 2, lines()) }
+
+    fn line_true() → BvDecide::Line(problem(), both_true()) { BvDecide::first_line(problem(), both_true(), BvDecide::Also(one_false(), BvDecide::Done), every()) }
+
+    fn line_false() → BvDecide::Line(problem(), one_false()) { BvDecide::first_line(problem(), one_false(), BvDecide::Done, BvDecide::later_lines(problem(), both_true(), BvDecide::Also(one_false(), BvDecide::Done), every())) }
+
+    fn is_true() → BvDecide::Rule(both_true().gate) { BvDecide::rule(both_true().gate, BvDecide::Says(true), BvDecide::Unused, BvDecide::Unused, BvDecide::Unused, Refl()) }
+
+    fn not_both() → BvDecide::Rule(one_false().gate) { BvDecide::rule(one_false().gate, BvDecide::Says(false), BvDecide::Says(false), BvDecide::Unused, BvDecide::Unused, Refl()) }
+
+    // The clause that bit `i` is true. `v` should be its variable.
+    fn bit_true(i: Nat, h: leb(Succ(i), 2) == true, v: BvDecide::Variable(problem())) → BvDecide::Clause(problem()) { BvDecide::instance(problem(), both_true(), line_true(), is_true(), i, h, v, first(), first(), first(), other()) }
+
+    fn contradicting() → BvDecide::Clause(problem()) { BvDecide::instance(problem(), one_false(), line_false(), not_both(), 0, Refl(), first(), second(), first(), first(), other()) }
+
+    fn from(c: BvDecide::Clause(problem())) → BvDecide::Source(problem()) { BvDecide::Given(c) }
+
+    fn hint(c: BvDecide::Clause(problem()), v: BvDecide::Variable(problem())) → BvDecide::Hints(problem()) { BvDecide::Hint(from(c), BvDecide::yes(problem(), v)) }
+
+    // First learn the literals in `goal`, and then use that against the second
+    // bit. Literal 3 says that the second bit is false.
+    fn proved(goal: Nat, a, b: BvDecide::Hints(problem()), way: BvDecide::Way) → Bool { same(BitVec::toNat((BvDecide::outcome(problem(), other(), BvDecide::Then(BvDecide::Step(goal, a, from(contradicting())), BvDecide::Step(0, b, BvDecide::Earlier(way))))).set), 0) }
+
+    fn hint_first() → BvDecide::Hints(problem()) { hint(bit_true(0, Refl(), first()), first()) }
+
+    fn hint_second() → BvDecide::Hints(problem()) { hint(bit_true(1, Refl(), second()), second()) }
+
+    // The end of a refutation is the clause with no literals.
+    theorem refuted(): proved(8, hint_first(), hint_second(), BvDecide::First(BvDecide::Here)) == true { Refl() }
+
+    // Damaged ones end with some other true clause, which proves nothing.
+    theorem missing_hint(): proved(8, BvDecide::NoHint, hint_second(), BvDecide::First(BvDecide::Here)) == false { Refl() }
+
+    theorem wrong_hint(): proved(8, hint_second(), hint_second(), BvDecide::First(BvDecide::Here)) == false { Refl() }
+
+    theorem wrong_literal(): proved(8, hint(bit_true(0, Refl(), first()), second()), hint_second(), BvDecide::First(BvDecide::Here)) == false { Refl() }
+
+    theorem wrong_variable(): proved(8, hint(bit_true(0, Refl(), second()), first()), hint_second(), BvDecide::First(BvDecide::Here)) == false { Refl() }
+
+    theorem wrong_goal(): proved(4, hint_first(), hint_second(), BvDecide::First(BvDecide::Here)) == false { Refl() }
+
+    theorem wrong_way(): proved(8, hint_first(), hint_second(), BvDecide::Second(BvDecide::Here)) == false { Refl() }
+
+    theorem no_such_way(): proved(8, hint_first(), hint_second(), BvDecide::First(BvDecide::First(BvDecide::Here))) == false { Refl() }
+
+    // A rule that doesn't follow from its gate can't be written down.
+    theorem unsound_rule(): BvDecide::rule_holds(both_true().gate, BvDecide::Says(false), BvDecide::Unused, BvDecide::Unused, BvDecide::Unused) == false { Refl() }
+}
