@@ -924,6 +924,9 @@ impl<'a> Elab<'a, '_> {
                     return Err(self.unequal(t, x, y, d));
                 }
                 // K1 decides endpoint conversion, including transparent global unfolding.
+                // Either end will do. The other may be a long computation, which K1
+                // would then have to compare with itself.
+                let x = self.a.shorter(x, y)?;
                 return self.a.put(Refl(a, x));
             }
             X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..))
