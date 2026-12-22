@@ -54,3 +54,14 @@ theorem up_one({ t, x: Nat }, h: Le(t, x)): Le(t, x + 1) { by omega }
 theorem one_later(x, d: Nat): (x + 1) + d == x + Succ(d) { by omega }
 
 theorem no_later({ x, u: Nat }, h: x + 0 == u): x == u { by omega }
+
+theorem soon_or_later(x, u: Nat, h: Lt(x, u)): Or::<x + 1 == u, Lt(x + 1, u)> {
+    match lt_or_ge(x + 1, u) {
+        Inl(later) => Inr(later),
+        Inr(soon) => Inl(by omega)
+    }
+}
+
+theorem past({ x, w: Nat }, h: Le(x + 1, w)): Lt(x, w) { by omega }
+
+theorem no_time({ u, y: Nat }, h: Le(u, y), i: Lt(y, u)): Empty { by omega }
