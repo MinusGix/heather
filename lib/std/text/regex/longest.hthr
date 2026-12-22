@@ -187,6 +187,6 @@ theorem Dfa_longest_none<S>(d: Dfa<S>, w: List<Nat>, e: Dfa_longest(d, w) == 0, 
 }
 
 // A checked table transfers both directions to the expression's language.
-theorem Table_longest_denotes(T: RegexTable, r: Regex, ok: Table_check(T, r) == true, w: List<Nat>, k: Nat, e: Dfa_longest(Table_dfa(T), w) == Succ(k)): Regex_Denotes(r, take(w, k)) { Table_check_accepts(T, r, ok, take(w, k)).mp(Dfa_longest_accepts(Table_dfa(T), w, k, e)) }
+theorem Table_longest_denotes(T: RegexTable, r: Regex, ok: Table_check(T, r) == true, w: List<Nat>, k: Nat, e: Dfa_longest(Table_dfa(T), w) == Succ(k)): Regex::Denotes(r, take(w, k)) { Table_check_accepts(T, r, ok, take(w, k)).mp(Dfa_longest_accepts(Table_dfa(T), w, k, e)) }
 
-theorem Table_longest_bounds(T: RegexTable, r: Regex, ok: Table_check(T, r) == true, w: List<Nat>, k: Nat, bound: k <= len(w), den: Regex_Denotes(r, take(w, k))): Succ(k) <= Dfa_longest(Table_dfa(T), w) { Dfa_longest_maximal(Table_dfa(T), w, k, bound, Table_check_accepts(T, r, ok, take(w, k)).mpr(den)) }
+theorem Table_longest_bounds(T: RegexTable, r: Regex, ok: Table_check(T, r) == true, w: List<Nat>, k: Nat, bound: k <= len(w), den: Regex::Denotes(r, take(w, k))): Succ(k) <= Dfa_longest(Table_dfa(T), w) { Dfa_longest_maximal(Table_dfa(T), w, k, bound, Table_check_accepts(T, r, ok, take(w, k)).mpr(den)) }
