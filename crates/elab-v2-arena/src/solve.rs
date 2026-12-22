@@ -249,6 +249,10 @@ pub(super) struct Arena {
     /// Answers found in attempts. Without them, terms compared in a failed
     /// one would be compared again after unfolding, at every level.
     decided: HashMap<(ExprId, ExprId), bool>,
+    /// Terms after a shift or a substitution: which one, the term, and the
+    /// binders above it. A value put under a binder is copied, and without
+    /// this once for every path to each of its parts.
+    moved: HashMap<(bool, u32, ExprId, u32), ExprId>,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
@@ -300,6 +304,7 @@ impl Arena {
         self.nodes.truncate(n);
         self.loose.truncate(n);
         self.normal.clear();
+        self.moved.clear();
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();
@@ -503,6 +508,12 @@ impl Arena {
         if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
             return self.spine(x, d);
         }
+        let key = match op {
+            Op::Shift(n) if self.sharing() => Some((false, n, x, cut)),
+            Op::Sub(a) if self.sharing() => Some((true, a.0, x, cut)),
+            _ => None,
+        };
+        if let Some(&y) = key.and_then(|k| self.moved.get(&k)) { return Ok(y); }
         let original = self.get(x);
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
@@ -528,6 +539,7 @@ impl Arena {
         if matches!(op, Op::Zonk) {
             self.remember(x, y)
         }
+        if let Some(k) = key { self.moved.insert(k, y); }
         Ok(y)
     }
     fn remember(&mut self, x: ExprId, y: ExprId) {
