@@ -1,0 +1,156 @@
+// Numbers built from words, as wider words.
+//
+// `toNat(x) + toNat(y)` can't overflow, so it's the value of a sum of one more
+// bit. Each theorem here replaces one operation on numbers in this way, or an
+// operation on words by simpler ones.
+import std::data::bitvec::bits;
+import std::data::bitvec::concat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::order;
+import std::data::bitvec::resize;
+import std::data::bitvec::ring;
+import std::data::bitvec::shift_nat;
+import std::data::bitvec::signed;
+import std::num::nat;
+import std::tactic::bv::word;
+
+namespace BvDecide {
+    fn wide(n, m: Nat, x: BitVec(n)) → BitVec(m) { BitVec::resize(x, m) }
+
+    theorem wide_same(n: Nat, x: BitVec(n)): BitVec::resize(x, n) == x { BitVec::ofNat_toNat(x) }
+
+    theorem wide_value(n, m: Nat, x: BitVec(n), fits: leb(n, m) == true): BitVec::toNat(wide(n, m, x)) == BitVec::toNat(x) { BitVec::resize_toNat(n, m, le_of_leb(n, m, fits), x) }
+
+    theorem wide_number(n, m, e: Nat, x: BitVec(n), h: e == BitVec::toNat(x), fits: leb(n, m) == true): e == BitVec::toNat(wide(n, m, x)) { trans(e, BitVec::toNat(x), BitVec::toNat(wide(n, m, x)), h, sym(BitVec::toNat(wide(n, m, x)), BitVec::toNat(x), wide_value(n, m, x, fits))) }
+
+    theorem limit_grows(n, m, v: Nat, h: v < bv_limit(n), fits: n <= m): v < bv_limit(m) { lt_of_lt_of_le(v, bv_limit(n), bv_limit(m), h, pow_le_pow_r(2, n, m, self_succ(1), fits)) }
+
+    theorem sum_below(a, b, p, q: Nat, h: a < p, g: b < p, e: q == p + p): a + b < q { by omega }
+
+    theorem sum_fits(m, n1, n2: Nat, x: BitVec(n1), y: BitVec(n2), p: Succ(n1) <= m, q: Succ(n2) <= m): BitVec::toNat(x) + BitVec::toNat(y) < bv_limit(m) {
+        match m generalizing (p, q) {
+            Zero => false_elim(nat_succ_not_le_zero(n1, p)),
+            Succ(k) => sum_below(BitVec::toNat(x), BitVec::toNat(y), bv_limit(k), bv_limit(Succ(k)), limit_grows(n1, k, BitVec::toNat(x), BitVec::toNat_lt_pow(x), nat_lower_le(n1, k, p)), limit_grows(n2, k, BitVec::toNat(y), BitVec::toNat_lt_pow(y), nat_lower_le(n2, k, q)), bv_limit_step(k))
+        }
+    }
+
+    theorem sum_number(m, n1, n2, a, b: Nat, x: BitVec(n1), y: BitVec(n2), ha: a == BitVec::toNat(x), hb: b == BitVec::toNat(y), p: leb(Succ(n1), m) == true, q: leb(Succ(n2), m) == true): a + b == BitVec::toNat(BitVec::add(wide(n1, m, x), wide(n2, m, y))) {
+        let u := wide_value(n1, m, x, leb_true(n1, m, le_of_lt(n1, m, le_of_leb(Succ(n1), m, p))));
+        let v := wide_value(n2, m, y, leb_true(n2, m, le_of_lt(n2, m, le_of_leb(Succ(n2), m, q))));
+        let sum := cong_args(add, u, v);
+        trans(a + b, BitVec::toNat(x) + BitVec::toNat(y), BitVec::toNat(BitVec::add(wide(n1, m, x), wide(n2, m, y))), cong_args(add, ha, hb), sym(BitVec::toNat(BitVec::add(wide(n1, m, x), wide(n2, m, y))), BitVec::toNat(x) + BitVec::toNat(y), nchain(BitVec::toNat_add_mod(wide(n1, m, x), wide(n2, m, y)), nchain(nunder(|t: Nat| mod(t, bv_limit(m)), sum), mod_of_lt(BitVec::toNat(x) + BitVec::toNat(y), bv_limit(m), sum_fits(m, n1, n2, x, y, le_of_leb(Succ(n1), m, p), le_of_leb(Succ(n2), m, q)))))))
+    }
+
+    theorem le_of_same(a, b: Nat, h: a == b): a <= b { by omega }
+
+    theorem lt_of_same(a, b, c: Nat, h: a == b, g: b < c): a < c { by omega }
+
+    theorem less_product(p, a, b: Nat, h: a < b, pos: 0 < p): mul(p, a) < mul(p, b) { mul_lt_mono_l(p, a, b, pos, h) }
+
+    theorem limit_product(n, k, v: Nat, h: v < bv_limit(n)): doubled(v, k) < bv_limit(k + n) { lt_of_lt_of_le(doubled(v, k), mul(bv_limit(k), bv_limit(n)), bv_limit(k + n), less_product(bv_limit(k), v, bv_limit(n), h, pow_two_pos(k)), le_of_same(mul(bv_limit(k), bv_limit(n)), bv_limit(k + n), nflip(pow_add(2, k, n)))) }
+
+    // A number times a power of two.
+    theorem product_number(n, m, k, e: Nat, x: BitVec(n), h: e == BitVec::toNat(x), fits: leb(k + n, m) == true): mul(bv_limit(k), e) == BitVec::toNat(BitVec::shift_left(wide(n, m, x), k)) {
+        let u := wide_number(n, m, e, x, h, leb_true(n, m, le_trans(n, k + n, m, le_add_r(k, n), le_of_leb(k + n, m, fits))));
+        let small := limit_grows(k + n, m, doubled(BitVec::toNat(wide(n, m, x)), k), limit_product(n, k, BitVec::toNat(wide(n, m, x)), lt_of_same(BitVec::toNat(wide(n, m, x)), BitVec::toNat(x), bv_limit(n), nchain(nflip(u), h), BitVec::toNat_lt_pow(x))), le_of_leb(k + n, m, fits));
+        nchain(nunder(|v: Nat| mul(bv_limit(k), v), u), nflip(BitVec::toNat_shift_left(m, wide(n, m, x), k, small)))
+    }
+
+    theorem quotient_number(n, k, e: Nat, x: BitVec(n), h: e == BitVec::toNat(x)): div(e, bv_limit(k)) == BitVec::toNat(BitVec::shift_right(x, k)) { nchain(nunder(|v: Nat| div(v, bv_limit(k)), h), nflip(BitVec::toNat_shift_right(n, x, k))) }
+
+    theorem remainder_number(n, k, e: Nat, x: BitVec(n), h: e == BitVec::toNat(x)): mod(e, bv_limit(k)) == BitVec::toNat(wide(n, k, x)) { nchain(nunder(|v: Nat| mod(v, bv_limit(k)), h), nflip(BitVec::toNat_ofNat_mod(k, BitVec::toNat(x)))) }
+
+    theorem choice_number(m: Nat, b: Bool, c, d: Nat, x, y: BitVec(m), hc: c == BitVec::toNat(x), hd: d == BitVec::toNat(y)): select(b, c, d) == BitVec::toNat(select(b, x, y)) {
+        match b {
+            true => hc,
+            false => hd
+        }
+    }
+
+    theorem difference_plain(d, b, a, z: Nat, e: d + b + 0 == a + z, h: z == 0): d + b == a { by omega }
+
+    theorem le_of_not_lt_lift(a, b: Nat, h: a < b → Empty): b < Succ(a) { nat_lift_le(b, a, le_of_not_lt(a, b, h)) }
+
+    theorem difference_when(d, a, b: Nat, e: d + b == a): sub(a, b) == d { nchain(nunder(|v: Nat| sub(v, b), nflip(e)), add_sub_cancel(d, b)) }
+
+    theorem no_borrow(d, b, a, p: Nat, c: Bool, e: d + b + 0 == a + mul(p, of_bit(c)), h: c == false): d + b == a {
+        match c generalizing (e, h) {
+            true => false_elim(clash(sym(true, false, h))),
+            false => difference_plain(d, b, a, mul(p, 0), e, mul_zero(p))
+        }
+    }
+
+    theorem difference_value(m: Nat, x, y: BitVec(m), b: Bool, r: NatReflects<BitVec::toNat(x) < BitVec::toNat(y)>(b)): sub(BitVec::toNat(x), BitVec::toNat(y)) == BitVec::toNat(select(b, BitVec::zero(), BitVec::sub(x, y))) {
+        match b generalizing (r) {
+            true => nchain(sub_zero_of_le(BitVec::toNat(x), BitVec::toNat(y), le_of_lt(BitVec::toNat(x), BitVec::toNat(y), r.yes(Refl()))), nflip(BitVec::toNat_zero(m))),
+            false => difference_when(BitVec::toNat(BitVec::sub(x, y)), BitVec::toNat(x), BitVec::toNat(y), no_borrow(BitVec::toNat(BitVec::sub(x, y)), BitVec::toNat(y), BitVec::toNat(x), bv_limit(m), BitVec::borrow_out(x, y, false), BitVec::toNat_sub_bits(x, y, false), trans(BitVec::borrow_out(x, y, false), BitVec::unsigned_lt_bit(x, y), false, sym(BitVec::unsigned_lt_bit(x, y), BitVec::borrow_out(x, y, false), less_is_borrow(m, x, y)), leb_false(Succ(BitVec::toNat(x)), BitVec::toNat(y), le_of_not_lt_lift(BitVec::toNat(x), BitVec::toNat(y), r.no(Refl()))))))
+        }
+    }
+
+    // Subtraction stops at zero.
+    theorem difference_number(m, a, b: Nat, x, y: BitVec(m), ha: a == BitVec::toNat(x), hb: b == BitVec::toNat(y)): sub(a, b) == BitVec::toNat(select(BitVec::unsigned_lt_bit(x, y), BitVec::zero(), BitVec::sub(x, y))) { nchain(cong_args(sub, ha, hb), difference_value(m, x, y, BitVec::unsigned_lt_bit(x, y), leb_reflects(Succ(BitVec::toNat(x)), BitVec::toNat(y)))) }
+
+    // Comparisons of numbers.
+    theorem less_number(m, a, b: Nat, x, y: BitVec(m), ha: a == BitVec::toNat(x), hb: b == BitVec::toNat(y)): leb(Succ(a), b) == BitVec::unsigned_lt_bit(x, y) { cong_args(|u, v: Nat| leb(Succ(u), v), ha, hb) }
+
+    theorem at_most_number(m, a, b: Nat, x, y: BitVec(m), ha: a == BitVec::toNat(x), hb: b == BitVec::toNat(y)): leb(a, b) == BitVec::unsigned_le_bit(x, y) { cong_args(leb, ha, hb) }
+
+    theorem same_number(m, a, b: Nat, x, y: BitVec(m), ha: a == BitVec::toNat(x), hb: b == BitVec::toNat(y)): same(a, b) == BitVec::eq_bit(x, y) { cong_args(same, ha, hb) }
+
+    // Words made from numbers.
+    theorem word_of_number(m, n, e: Nat, x: BitVec(m), h: e == BitVec::toNat(x)): BitVec::ofNat(e, n := n) == wide(m, n, x) { map_eq(|v: Nat| BitVec::ofNat(v, n := n), e, BitVec::toNat(x), h) }
+
+    theorem word_of_sum(n, a, b: Nat): BitVec::ofNat(a + b, n := n) == BitVec::add(BitVec::ofNat(a), BitVec::ofNat(b)) { BitVec::ofNat_add(n, a, b) }
+
+    theorem word_of_product(n, k, e: Nat): BitVec::ofNat(mul(bv_limit(k), e), n := n) == BitVec::shift_left(BitVec::ofNat(e), k) { trans(BitVec::ofNat(mul(bv_limit(k), e), n := n), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), BitVec::shift_left(BitVec::ofNat(e, n := n), k), BitVec::ofNat_mul(n, bv_limit(k), e), sym(BitVec::shift_left(BitVec::ofNat(e, n := n), k), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), trans(BitVec::shift_left(BitVec::ofNat(e, n := n), k), BitVec::ofNat(doubled(BitVec::toNat(BitVec::ofNat(e, n := n)), k)), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), BitVec::shift_left_eq_ofNat(n, BitVec::ofNat(e), k), trans(BitVec::ofNat(doubled(BitVec::toNat(BitVec::ofNat(e, n := n)), k), n := n), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(BitVec::toNat(BitVec::ofNat(e, n := n)))), BitVec::mul(BitVec::ofNat(bv_limit(k)), BitVec::ofNat(e)), BitVec::ofNat_mul(n, bv_limit(k), BitVec::toNat(BitVec::ofNat(e, n := n))), map_eq(|v: BitVec(n)| BitVec::mul(BitVec::ofNat(bv_limit(k)), v), BitVec::ofNat(BitVec::toNat(BitVec::ofNat(e, n := n))), BitVec::ofNat(e), BitVec::ofNat_toNat(BitVec::ofNat(e, n := n))))))) }
+
+    // Any other factor is taken apart into sums and powers of two.
+    theorem times_next(c, e: Nat): mul(Succ(c), e) == e + mul(c, e) { Refl() }
+
+    theorem times_power(k, c, e: Nat): mul(mul(bv_limit(k), c), e) == mul(bv_limit(k), mul(c, e)) { mul_assoc(bv_limit(k), c, e) }
+
+    theorem same_value(a, b, c: Nat, h: a == b, g: b == c): a == c { nchain(h, g) }
+
+    theorem fixed_number(n, c: Nat, small: leb(Succ(c), bv_limit(n)) == true): c == BitVec::toNat(BitVec::ofNat(c, n := n)) { nflip(BitVec::toNat_ofNat(n, c, le_of_leb(Succ(c), bv_limit(n), small))) }
+
+    theorem word_value(n: Nat, x: BitVec(n)): BitVec::toNat(x) == BitVec::toNat(x) { Refl() }
+
+    theorem times_one(e: Nat): mul(1, e) == e { mul_left_one(e) }
+
+    theorem times_flipped(e, c: Nat): mul(e, c) == mul(c, e) { mul_comm(e, c) }
+
+    theorem word_of_same(n, a, b: Nat, h: a == b): BitVec::ofNat(a, n := n) == BitVec::ofNat(b) { map_eq(|v: Nat| BitVec::ofNat(v, n := n), a, b, h) }
+
+    // The library's operations, for the tactic to recognize.
+    fn plus_of → Nat → Nat → Nat { |a, b: Nat| a + b }
+
+    fn minus_of → Nat → Nat → Nat { sub }
+
+    fn times_of → Nat → Nat → Nat { mul }
+
+    fn over_of → Nat → Nat → Nat { div }
+
+    fn rest_of → Nat → Nat → Nat { mod }
+
+    fn at_most_of → Nat → Nat → Sort { |a, b: Nat| a <= b }
+
+    fn less_of → Nat → Nat → Sort { |a, b: Nat| a < b }
+
+    fn at_most_bit_of → Nat → Nat → Bool { leb }
+
+    fn same_bit_of → Nat → Nat → Bool { same }
+
+    // Names of our own for what terms are made of.
+    fn multiplied(a, b: Nat) → Nat { mul(a, b) }
+
+    fn limit(k: Nat) → Nat { bv_limit(k) }
+
+    fn choose(A: Sort, b: Bool, x, y: A) → A { select(b, x, y) }
+
+    fn at_most_number_bit(a, b: Nat) → Bool { leb(a, b) }
+
+    fn same_number_bit(a, b: Nat) → Bool { same(a, b) }
+
+    theorem through(A: Sort, x, y, z: A, h: x == y, g: y == z): x == z { trans(x, y, z, h, g) }
+}
