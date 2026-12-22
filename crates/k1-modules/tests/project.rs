@@ -914,15 +914,15 @@ fn termination_helpers_across_siblings() {
     let project = |proof: &str| build(&cache.0, &[
         ("app", "import loops; import measured;
             theorem use_step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));"),
-        ("loops", "fn drain(mut n: Nat) -> Nat {
-            while n > 0 decreasing n { n = n - 1; } n
+        ("loops", "fn drain(n: Nat) -> Nat decreases n {
+            match n { Zero => 0, Succ(k) => drain(k) }
         }"),
         ("measured", &format!("fn f(n: Nat) -> Nat decreases n {{
             match n {{ Zero => 0, Succ(k) => f(k) }}
         }}
         theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));
-        fn run(mut n: Nat) -> Nat {{
-            while n > 0 decreasing n {{ n = n - 1; }} f(n)
+        fn run(n, m: Nat) -> Nat decreases n {{
+            match n {{ Zero => f(m), Succ(k) => run(k, m) }}
         }}
         theorem result(): 0 == 0 = {proof};")),
     ]).unwrap();
@@ -975,8 +975,8 @@ fn edit_proof(source: &str) -> Option<String> {
 fn aggregate_imports_when() {
     let c = Cache::new();
     let b = std_project(&c, "aggregate", "import std::core::when;");
-    assert_eq!(b.modules.len(), 14);
-    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 38);
+    assert_eq!(b.modules.len(), 18);
+    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 40);
     assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 11);
 }
 
@@ -1316,7 +1316,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 64);
+    assert_eq!(cold.modules.len(), 65);
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
     let rebuild = || heather_k1_modules::build_file(
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)

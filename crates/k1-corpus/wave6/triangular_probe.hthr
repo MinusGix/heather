@@ -1,10 +1,9 @@
 import support;
 fn tri(k: Nat) -> Nat {
-    var total := 0;
-    for k |j| {
-        total = total + (j + 1);
+    match k {
+        Zero => 0,
+        Succ(j) with (total) => total + (j + 1),
     }
-    total
 }
 theorem tri_zero: tri(0) == 0 {
     Refl()

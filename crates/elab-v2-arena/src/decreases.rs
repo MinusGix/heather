@@ -1,8 +1,8 @@
 //! Surface desugaring for `fn f(x: ...) -> B decreases m { body }` via
 //! standard K1 `Acc` + `nat_lt_wf` over `NatArithLemmas::lt` / `omega()`.
 //! Zero new kernel rules, zero axioms, zero funext, zero UIP.
-use super::{
-    Checked, CheckedTerm, Decl, E, Elab, Error, GAS, IndBlock, Index, Label, Mode, Module, Names,
+use super::{HashMap, loops,
+    Checked, CheckedTerm, Decl, E, Elab, Error, GAS, IndBlock, Index, Mode, Module,
     Parameter, Result, Scratch, Span, ensure, k, omega, s,
 };
 mod call;
@@ -117,11 +117,6 @@ fn sort_of(env: &k::Env, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
         sort = next;
     }
     match &*sort { Sort(l) => Ok(l.clone()), _ => Err("expected a sort".into()) }
-}
-
-pub(super) fn callback_ty(doms: &[KE], ret: &KE, m: &KE, lt: u32) -> Result<KE> {
-    let decrease = kapp2(lt,m.clone(),kshift(m,doms.len())?);
-    Ok(kbind(doms,Pi(decrease,kshift(ret,1)?).expr(),false))
 }
 
 fn kv(i: usize) -> KE {
@@ -308,6 +303,16 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -
     Ok(Support { acc, rec, nat_lt_wf })
 }
 
+/// What a function with a measure declares.
+struct Batch {
+    /// Each loop in it and its equation, then f#step, f and f_eq.
+    decls: Vec<k::Decl>,
+    first: u32,
+    universes: u16,
+    modes: Vec<Parameter>,
+    loops: Vec<loops::Named>,
+}
+
 fn err_at(span: Span, message: impl Into<String>) -> Box<Error> {
     Box::new(Error { span, message: message.into(), resource: false, shown: None })
 }
@@ -383,16 +388,16 @@ impl Module {
             for decl in &self.tactics.as_ref().unwrap().pending {
                 omega::replay(&mut db, decl)?;
             }
-            omega::replay(&mut db, &batch.0)?;
-            omega::replay(&mut db, &batch.1)?;
-            omega::replay(&mut db, &batch.2).map_err(|e|
+            let (eq, others) = batch.decls.split_last().unwrap();
+            for decl in others { omega::replay(&mut db, decl)?; }
+            omega::replay(&mut db, eq).map_err(|e|
                 err_at(ast[body_expr].span, format!("arena rejected {eq_name}: {e:?}")))?;
             Ok(batch)
         });
 
         let state = self.tactics.as_mut().unwrap();
         state.dispatching = false;
-        let (step_decl, fn_decl, eq_decl, step_id, fn_id, universes, modes) = match result {
+        let Batch { decls, first, universes, modes, loops } = match result {
             Ok(ok) => ok,
             Err(e) => {
                 // Full atomic rollback so failed decreases decls never leak
@@ -445,15 +450,16 @@ impl Module {
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         if sealed { state.env = k::Env::default(); }
 
-        // Commit f#step, f and the opaque unfolding theorem.
-        for (decl, expected_id) in [(&step_decl, step_id), (&fn_decl, fn_id), (&eq_decl, fn_id + 1)] {
-            let k::Decl::Def { ty, body, .. } = decl else { unreachable!() };
+        // Commit the loops, f#step, f and the opaque equations. A proof of
+        // an equation unfolds what it is about, which a sealed one can't.
+        for (decl, expected_id) in decls.iter().zip(first..) {
+            let k::Decl::Def { ty, body, reducible, .. } = decl else { unreachable!() };
             let t = self.db.get_mut().import(ty).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             let b = self.db.get_mut().import(body).map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
-            let d = match (sealed, expected_id == fn_id + 1) {
-                (true, true) => Decl::Axiom(t),
-                (true, false) | (false, true) => Decl::Theorem(t, b),
-                (false, false) => Decl::Def(t, b),
+            let d = match (sealed, *reducible) {
+                (true, false) => Decl::Axiom(t),
+                (true, true) | (false, false) => Decl::Theorem(t, b),
+                (false, true) => Decl::Def(t, b),
             };
             let id = self.db.get_mut().add(universes, d, GAS)
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
@@ -464,7 +470,10 @@ impl Module {
             accept(Checked::Term(CheckedTerm { decl: d, univ_params: universes }));
         }
 
+        let step_id = first + 2 * loops.len() as u32;
+        let fn_id = step_id + 1;
         self.record_params(step_id..fn_id + 2, universes);
+        self.register_loops(step_id, universes, loops);
         self.register(&step_name, step_id, vec![]);
         self.register(&eq_name, fn_id + 1, modes.clone());
         self.register(&name, fn_id, modes);
@@ -483,7 +492,7 @@ impl Module {
         laws: &NatArithLemmas,
         sup: Support,
         scratch: &mut Scratch,
-    ) -> Result<(k::Decl, k::Decl, k::Decl, u32, u32, u16, Vec<Parameter>)> {
+    ) -> Result<Batch> {
         let Scratch { arena, ctx, memo, children } = scratch;
         arena.reset();
         ctx.clear();
@@ -508,6 +517,8 @@ impl Module {
             locals: vec![],
             facts: vec![],
             measured: None,
+            loops: vec![],
+            choices: vec![],
         };
 
         let _ = el.header(h, false)?;
@@ -544,10 +555,25 @@ impl Module {
         el.resolve()?;
 
         let universes = el.a.levels.generalize()?;
-        let mut export = |x: E| -> Result<KE> {
+        let mut found = std::mem::take(&mut el.loops);
+        let loops = el.module.named_loops(ast, h, &el.module.qualified(fn_str), body_expr, &mut found, el.a)?;
+        // From here on each loop is its name.
+        let mut names = HashMap::default();
+        let mut export = |x: E, names: &mut HashMap<E, KE>| -> Result<KE> {
             let x = el.a.zonk(x)?;
-            el.a.kernel_expr(x, &mut Default::default(), 0)
+            el.a.kernel_expr(x, names, 0)
         };
+        let mut named = vec![];
+        let first = self.tactics.as_ref().unwrap().env.len() as u32;
+        for (loops::Named { found, .. }, id) in loops.iter().zip((first..).step_by(2)) {
+            let [ty, body, eq, proof] = [found.ty, found.term, found.equation.1, found.equation.0];
+            let (ty, body) = (export(ty, &mut names)?, export(body, &mut names)?);
+            names.insert(found.term, Const(id, (0..universes).map(KL::param).collect()).expr());
+            let (eq, proof) = (export(eq, &mut names)?, export(proof, &mut names)?);
+            named.extend([k::Decl::Def { univ_params: universes, ty, body, reducible: true },
+                k::Decl::Def { univ_params: universes, ty: eq, body: proof, reducible: false }]);
+        }
+        let mut export = |x| export(x, &mut names);
         let step_body_k = export(body)?;
         let rec_ty_k = export(callback)?;
         let ret_k = export(ret_ty)?;
@@ -562,6 +588,16 @@ impl Module {
         let ret_level_k = sort_of(env, universes, &doms_k, &ret_k)?;
         let whole = sort_of(env, universes, &[], &kbind(&doms_k, ret_k.clone(), false))?;
         let own = |id| Const(id, (0..universes).map(KL::param).collect()).expr();
+
+        for decl in &named {
+            // The view for tactics needs only what an equation says.
+            let view = match decl {
+                k::Decl::Def { univ_params, ty, reducible: false, .. } => k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
+                decl => decl.clone(),
+            };
+            self.tactics.as_mut().unwrap().env.add(&view, GAS)
+                .map_err(|e| Error::kernel(e, "K1 rejected a loop").at(ast[body_expr].span))?;
+        }
 
         // Build f#step declaration and check it in state.env.
         let mut step_doms = doms_k.clone();
@@ -593,8 +629,7 @@ impl Module {
                 sup, lt: laws.lt, level: ret_level_k, whole, doms: &doms_k,
                 ret: &ret_k, measure: &measure_k, rec: &rec_ty_k, body: &step_body_k,
                 run, step: own(step_id), function: own(fn_id) }.build()?;
-            // The arena checks the proof before anything is published. The
-            // view for tactics needs only what the equation says.
+            // The arena checks the proof before anything is published.
             let k::Decl::Def { univ_params, ty, .. } = &eq else { unreachable!() };
             let stated = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
             self.tactics.as_mut().unwrap().env.add(&stated, GAS)?;
@@ -607,20 +642,15 @@ impl Module {
         let modes: Vec<_> = if h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
             h.params
                 .iter()
-                .map(|p| {
-                    let mode = p.kind.mode.calling();
-                    let nm = ast[p.kind.name.kind];
-                    Parameter {
-                        mode,
-                        name: Some(Names::inline(nm).map_or_else(|| Label::Long(nm.into()), Label::Inline)),
-                    }
-                })
+                .map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind]))
                 .collect()
         } else {
             vec![]
         };
 
-        Ok((step_decl, fn_decl, eq_decl, step_id, fn_id, universes, modes))
+        let mut decls = named;
+        decls.extend([step_decl, fn_decl, eq_decl]);
+        Ok(Batch { decls, first, universes, modes, loops })
     }
 }
 

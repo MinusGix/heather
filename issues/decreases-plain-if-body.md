@@ -1,6 +1,6 @@
 ---
 title: A `decreases` function cannot have a plain `if` as its body
-status: open
+status: closed
 labels: [elaborator,recursion,native]
 created: 2026-12-22
 updated: 2026-12-22
@@ -20,3 +20,7 @@ starts from such functions ([design](../docs/native/compiler-design.md) §5). Th
 give each arm the fact that was tested, so that `i - 1 < i` can be proved.
 
 Related: [[while-to-library-loop]], [[decreases-type-parameter]].
+
+## Log
+
+- 2026-12-22: Fixed. Each arm of an `if`, `&&`, `||`, `!` or `else if` gets what its test says as hypotheses, for a Bool, a decidable proposition or a Nat test (`crates/elab-v2-arena/src/condition.rs`, `lib/std/core/condition.hthr`). `examples/first-steps/recursion.hthr` has the cases.

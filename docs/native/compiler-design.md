@@ -131,13 +131,16 @@ register holds every number. There are three honest ways out:
 
 The compiler never silently wraps.
 
-**What the elaborator must do first.** Trying ordinary code for the sketch turned these up:
+**What a function arrives as.** This is how the elaborator hands over ordinary code:
 
-- `while`, and recursion that is really a loop, should become the library's one loop
-  ([`Loop`](../../lib/std/core/loop.hthr), [issue](../../issues/while-to-library-loop.md)).
-  It already has an unfolding equation and an invariant rule. Today `while` becomes something else, with neither available by name.
-- A function with `decreases` can't use a plain `if` in its body
-  ([issue](../../issues/decreases-plain-if-body.md)).
+- `while` and `for` in `f` are the library's one loop
+  ([`Loop`](../../lib/std/core/loop.hthr)), named `f::loop`, with the equation `f::loop_eq`.
+  A loop inside a loop is a `Loop` in the other one's step.
+- Recursion with `decreases` keeps its own form, even if it is really a loop. As a `Loop`
+  it would cost the kernel over twice as much per step, and it would prove no more by `Refl()`.
+  Its equation `f_eq` is enough to show that it equals a loop: `Loop::repeat_unique` for a
+  body that is one `if`, `Loop::unique` for any other. So the reader needs one theorem for
+  both ([loops.hthr](../../examples/first-steps/loops.hthr) has such a proof).
 - `owned fn` and `runtime fn` are accepted and ignored. They should be refused until
   they mean something ([issue](../../issues/owned-fn-ignored.md)).
 

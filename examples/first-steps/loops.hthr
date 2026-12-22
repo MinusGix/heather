@@ -1,0 +1,97 @@
+// Loops, and proofs about them. A `while` or a `for` in `f` is a `Loop` from
+// `std::core::loop`, with the name `f::loop`. Its state holds the variables that
+// the body assigns, in the order of their declarations.
+import std::core;
+
+fn sum_to(n: Nat) → Nat {
+    var i = n;
+    var total = 0;
+    while 0 < i decreasing i {
+        total = total + i;
+        i = i - 1;
+    }
+    total
+}
+theorem sum_to_four: sum_to(4) == 10 { Refl() }
+
+// `sum_to::loop_eq(i, total)` says what one round does: it chooses by the test.
+// `Condition::taken(h)` picks the side where the test holds.
+theorem one_round(i, total: Nat, h: 0 < i):
+    Loop::run(sum_to::loop, (i, total)) == Loop::run(sum_to::loop, (i - 1, total + i)) {
+    chain(sum_to::loop_eq(i, total), Condition::taken(h))
+}
+
+// With that, a proof by induction works as for a recursive function.
+fn up_to(n: Nat) → Nat { match n { Zero => 0, Succ(k) with (below) => below + Succ(k) } }
+theorem sum_from(i: Nat):
+    (total: Nat) → (Loop::run(sum_to::loop, (i, total))).snd == total + up_to(i) {
+    match i {
+        Zero => λ total => by omega,
+        Succ(j) with (ih) => λ total => {
+            have round: Loop::run(sum_to::loop, (Succ(j), total)) == Loop::run(sum_to::loop, (j, total + Succ(j))) =
+                one_round(Succ(j), total, by omega);
+            have rest: Loop::run(sum_to::loop, (Succ(j), total)).snd == total + Succ(j) + up_to(j) =
+                by rw(round, ih(total + Succ(j)));
+            chain(rest, by omega)
+        }
+    }
+}
+theorem sum_to_is_up_to(n: Nat): sum_to(n) == up_to(n) { chain(sum_from(n, 0), by omega) }
+
+// Often an invariant is enough, and there is no induction to write.
+fn move(n: Nat) → Nat {
+    var left = n;
+    var out = 0;
+    while 0 < left decreasing left {
+        left = left - 1;
+        out = out + 1;
+    }
+    out
+}
+theorem move_all(n: Nat): move(n) == n {
+    Loop::repeat_rule(move::loop, Refl(),
+        // What holds before each round, and what then holds of the result.
+        λ s => s.fst + s.snd == n, λ s => s.snd == n,
+        // A round keeps it. It gives the result once the test fails.
+        λ s h same => by omega, λ s stop same => by omega,
+        // It holds at the start.
+        (n, 0), by omega)
+}
+
+// For a `for` over a number, the invariant also takes the number of the round.
+// This loop uses `n`, so it is `below::loop(n)`.
+fn below(n: Nat) → Nat {
+    var s = 0;
+    for i in n { s = s + i; }
+    s
+}
+theorem below_is(n: Nat): below(n) + n == up_to(n) {
+    Loop::count_rule(below::loop(n), Refl(), λ i s => s + i == up_to(i), λ i s h same => by omega, 0, Refl())
+}
+
+// A loop in a loop has a name of its own, `product::loop2`.
+fn product(n, m: Nat) → Nat {
+    var total = 0;
+    for i in n {
+        for j in m { total = total + 1; }
+    }
+    total
+}
+theorem product_row(n, m, s: Nat): Loop::run(product::loop2(m), MkPair(0, s)) == s + m {
+    Loop::count_rule(product::loop2(m), Refl(), λ j t => t == s + j, λ j t h same => by omega, s, by omega)
+}
+
+// A recursive function whose calls all come last does the same rounds as a
+// loop. It stays a recursive function, and its equation proves that it equals
+// the loop, so the rules for loops help with it too.
+fn tally(i, s: Nat) → Nat decreases i {
+    if 0 < i { tally(i - 1, s + i) } else { s }
+}
+theorem one_less(i: Nat, h: 0 < i): i - 1 < i { by omega }
+fn tally_loop() → Loop<Pair<Nat, Nat>, Nat> {
+    Loop::repeat<Pair<Nat, Nat>, Nat>(λ s => s.fst, λ s => 0 < s.fst, λ s => Nat_le_decide(),
+        λ s h => MkPair(s.fst - 1, s.snd + s.fst), λ s h => one_less(s.fst, h), λ s => s.snd)
+}
+theorem tally_is_loop(i, s: Nat): tally(i, s) == Loop::run(tally_loop(), MkPair(i, s)) {
+    Loop::repeat_unique(tally_loop(), Refl(), λ s => tally(s.fst, s.snd), λ s => tally_eq(s.fst, s.snd), MkPair(i, s))
+}

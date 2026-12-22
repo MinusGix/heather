@@ -189,3 +189,56 @@ fn a_measure_says_why_it_was_refused() {
     let text = dir.check(&["bare.hthr", "--cache", "cache"]);
     assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);
 }
+
+#[test]
+fn loops_compute_and_have_equations() {
+    let dir = Dir::new("loops");
+    dir.write("main.hthr", include_str!("loops.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_loop_says_why_it_was_refused() {
+    let dir = Dir::new("loop");
+    let library = [&format!("{ROOT}/lib"), &format!("{ROOT}/target/k1-cache")];
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", library[0], "--cache", library[1]]);
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    for (body, reason) in [
+        // The measure goes up, or the test doesn't bound it.
+        ("while x != 0 decreasing x { x = Succ(x); }", "while decrease proof failed: omega: counterexample to "),
+        ("while x == 3 decreasing y { x = x - 1; }", "while decrease proof failed: omega: counterexample to "),
+        // One arm leaves the measure as it was.
+        ("while 0 < x decreasing x { if y == 0 { x = x - 1; } else { y = 0; } }", "while decrease proof failed: omega: counterexample to "),
+        ("while 0 < x { x = x - 1; }", "K1 requires a bound, fuel or decreasing measure for while."),
+        ("while f(x) decreasing x { x = x - 1; }", "no `Decide` instance"),
+        ("for i in 3 { i = 1; }", "local var"),
+        ("for i in true { x = i; }", "expected List"),
+        ("for i in 2 { let wrong: i == 0 = Refl(); }", "`Refl()` proves an equality only when both sides compute to the same value"),
+    ] {
+        let source = format!("import std::core;\naxiom f(n: Nat): Sort;\nfn g(a, b: Nat) → Nat {{\n    var x = a; var y = b;\n    {body}\n    x\n}}");
+        let text = run(&source);
+        assert!(text.starts_with("main.hthr:5:") && text.contains(reason), "{body}: {text}");
+    }
+    // A loop in a function with a measure.
+    for (body, reason) in [
+        ("while f > 0 decreasing x { x = x - 1; }", "recursive reference to `f` must be directly called"),
+        ("while x > 0 decreasing f { x = x - 1; }", "recursive reference to `f` must be directly called"),
+        ("while x > 0 decreasing x { x = f; }", "recursive reference to `f` must be directly called"),
+        ("for f in f { x = f; }", "recursive reference to `f` must be directly called"),
+        ("for i in n { x = f(i); }", "this loop calls `f` with a value that changes in the loop, so the equation `f_eq` can't be proved."),
+        ("for i in n { x = f(n); }", "decreases proof failed for `f`: omega: counterexample to "),
+    ] {
+        let text = run(&format!("import std::core;\nfn f(n: Nat) → Nat decreases n {{ var x = n; {body} x }}"));
+        assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
+    }
+    let text = run("import std::core;\nnamespace f { fn loop() → Nat { 0 } }\nfn f(n: Nat) → Nat { for i in n { } n }");
+    assert!(text.contains("main.hthr:3:") && text.contains("the loop here is declared as `f::loop`, but this module already declares that name"), "{text}");
+    dir.write("bare.hthr", "fn f(n: Nat) → Nat { var x = 0; for i in n { x = i; } x }");
+    let text = dir.check(&["bare.hthr", "--cache", "cache"]);
+    assert!(!text.0 && text.1.contains("Add `import std::"), "{}", text.1);
+}

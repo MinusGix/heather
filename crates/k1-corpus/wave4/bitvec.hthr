@@ -9,18 +9,17 @@ inductive BitVec: Nat → Sort {
 
 namespace BitVec {
     fn odd_bit(x: Nat) → Bool {
-        var odd := False;
-        for x |i| { odd = match odd { False => True, True => False }; }
-        odd
+        match x {
+            Zero => False,
+            Succ(_) with (odd) => match odd { False => True, True => False },
+        }
     }
 
     fn half(x: Nat) → Nat {
-        var pairs := 0;
-        var odd := False;
-        for x |i| {
-            if odd { pairs = Succ(pairs); odd = False; } else { odd = True; };
+        match x {
+            Zero => 0,
+            Succ(k) with (pairs) => match odd_bit(k) { False => pairs, True => Succ(pairs) },
         }
-        pairs
     }
 
     fn ofNat({n: Nat}, x: Nat) → BitVec(n) {
@@ -65,14 +64,12 @@ namespace BitVec {
         tabulate(n, |i: Nat| x.get_or_zero(Succ(i)))
     }
 
-    fn shift_left({n: Nat}, mut x: BitVec(n), count: Nat) → BitVec(n) {
-        for count |i| { x = x.shift_left_one(); }
-        x
+    fn shift_left({n: Nat}, x: BitVec(n), count: Nat) → BitVec(n) {
+        match count { Zero => x, Succ(_) with (moved) => moved.shift_left_one() }
     }
 
-    fn shift_right({n: Nat}, mut x: BitVec(n), count: Nat) → BitVec(n) {
-        for count |i| { x = x.shift_right_one(); }
-        x
+    fn shift_right({n: Nat}, x: BitVec(n), count: Nat) → BitVec(n) {
+        match count { Zero => x, Succ(_) with (moved) => moved.shift_right_one() }
     }
 
     theorem low_bits: ofNat(6, n := 2) = BCons(1, False, BCons(0, True, BNil)) { Refl() }

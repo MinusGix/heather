@@ -322,9 +322,8 @@ fn gm_probes() {
         inst fn left -> Pick(Nat) { MkPick(|x: Nat, y: Nat| x) }
         designation < := Pick::pick;
         fn guard(n: Nat) -> Nat { 0 < n }
-        fn drain(mut x: Nat) -> Nat {
-            while 0 < x decreasing x { x = x - 1; }
-            x
+        fn drain(x: Nat) -> Nat decreases x {
+            match x { Zero => 0, Succ(k) => drain(k) }
         }
         theorem off: guard(3) == 0 = Refl();
         theorem drained: drain(3) == 0 = Refl();";

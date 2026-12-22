@@ -179,13 +179,12 @@ impl Module {
         if !by && original.message != hooks::SYNC { return Err(original) }
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
-        let new_acc = loops && state.decreases.is_none();
         let new_order = order && state.order.is_none();
         state.use_order = order;
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
             self.sync_tactics_env(&mut state)?;
-            Self::stage(&mut state, new_omega, new_acc, new_order)?;
+            Self::stage(&mut state, new_omega, false, new_order)?;
             Ok(())
         })();
         self.tactics = Some(state);
@@ -197,18 +196,18 @@ impl Module {
         let state = self.tactics.as_mut().unwrap();
         state.use_order = false;
         state.dispatching = false;
-        if result.is_err() && (new_omega || new_order || new_acc) {
+        if result.is_err() && (new_omega || new_order) {
             state.env = k::Env::default();
             state.pending.clear();
             if new_omega { state.omega = None }
             if new_order { state.order = None }
-            if new_acc { state.decreases = None }
         }
         result
     }
 
     #[cold]
-    pub(super) fn publish(&mut self, params: u16, decl: &Checked, fuel: u64,
+    /// Add a declaration after the helpers and loops it uses, or nothing.
+    pub(super) fn publish(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64,
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
         // batch in a disposable arena before touching the checked prefix.
@@ -218,7 +217,7 @@ impl Module {
             id = replay(&mut db, &self.entry(id)?)?;
         }
         let mut inputs = vec![];
-        for d in &self.tactics.as_ref().unwrap().pending {
+        for d in self.tactics.iter().flat_map(|s| &s.pending) {
             replay(&mut db, d)?;
             inputs.push(if let k::Decl::IndBlock(b) = d {
                 Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
@@ -226,14 +225,17 @@ impl Module {
                 Checked::Term(CheckedTerm { decl: term(self.db.get_mut(),d)?, univ_params: 0 })
             });
         }
+        let helpers = inputs.len();
+        inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?)?; }
         replay(&mut db, &self.reference_input(decl,params)?)?;
         for input in &inputs {
-            let d = match input {
+            let (d, params) = match input {
                 Checked::Block(b) => { self.db.get_mut().add_ind(b,GAS)?; continue }
-                Checked::Term(t) => t.decl,
+                Checked::Term(t) => (t.decl, t.univ_params),
                 _ => unreachable!(),
             };
-            let id = self.db.get_mut().add(0, d, GAS)?;
+            let id = self.db.get_mut().add(params, d, GAS.max(fuel))?;
             if let Decl::Def(_, body) = d {
                 self.definitions.resize(id as usize, None);
                 self.definitions.push(Some(body));
@@ -247,7 +249,7 @@ impl Module {
             Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
             Checked::Coind(b) => self.db.get_mut().add_coind(b,GAS)?,
         };
-        self.tactics.as_mut().unwrap().pending.clear();
+        if let Some(s) = &mut self.tactics { s.pending.clear() }
         inputs.into_iter().for_each(accept);
         Ok(range)
     }
@@ -412,6 +414,7 @@ impl<'a> Atoms<'a> {
             Some(x) => x,
             None => {
                 let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
+                let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
                 match if reduced == *t { None } else { self.linear(&reduced)? } {
                     Some(x) => x,
                     None => {

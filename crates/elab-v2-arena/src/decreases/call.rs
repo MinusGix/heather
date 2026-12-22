@@ -41,7 +41,7 @@ impl Elab<'_, '_> {
         ty = self.a.whnf(self.module, ty, d)?;
         let Pi(goal, cod) = self.a.get(ty) else { return Err("expected function".into()) };
         let goal = self.a.zonk(goal)?;
-        let proof = self.by_call("omega", &[], goal, d).map_err(|mut e| {
+        let proof = self.decrease(goal, d).map_err(|mut e| {
             if e.message.starts_with("omega:") {
                 e.message = format!("decreases proof failed for `{name}`: {}", e.message);
             }

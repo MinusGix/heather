@@ -41,11 +41,9 @@ fn project(entry: &str) -> Vec<u8> {
     for file in &sources {
         let mut ast = parse_file(&file.text);
         assert!(ast.errors.is_empty(), "{}: {:?}", file.name, ast.errors);
-        // The formatter normalizes the accepted loop alias. Keep testing the input spelling.
         assert_eq!(
             format_ast(&ast),
             file.text
-                .replace("while n > 0 decreasing", "while n > 0 decreases")
         );
         for forbidden in ["sorry", "defer("] {
             assert!(!file.text.contains(forbidden), "{}", file.name);
@@ -78,12 +76,11 @@ fn project(entry: &str) -> Vec<u8> {
     if entry == "entry.hthr" {
         assert_eq!(ports, PORTS);
         assert_eq!(sources.len(), 21);
-        assert_eq!(decls.len(), 215);
+        assert_eq!(decls.len(), 217);
         assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
             "decreases n",
-            "while n > 0 decreasing n",
             "= measured_eq(",
             "= omega()",
             "= simp()",
@@ -96,9 +93,9 @@ fn project(entry: &str) -> Vec<u8> {
         }
     } else {
         assert_eq!(ports, [("bitvec_concat", 2), ("bitvec_loop", 2)]);
-        assert_eq!(decls.len(), 102);
+        assert_eq!(decls.len(), 104);
         let text = &sources.last().unwrap().text;
-        for form in ["decreases n", "while n > 0 decreasing n", "= measured_eq("] {
+        for form in ["decreases n", "= measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");
         }
         assert!(module.lookup("measured_eq").is_some());
@@ -119,7 +116,7 @@ fn project(entry: &str) -> Vec<u8> {
 
 #[test]
 fn wave7() {
-    // Leave stack space for conversion of open while-loop examples.
+    // Leave stack space for conversion of open recursive examples.
     std::thread::Builder::new()
         .stack_size(32 << 20)
         .spawn(|| {

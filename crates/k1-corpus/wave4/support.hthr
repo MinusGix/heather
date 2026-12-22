@@ -26,9 +26,11 @@ namespace Option {
     }
 }
 
-fn remaining(mut n: Nat, count: Nat) → Nat {
-    for count |i| { n = match n { Zero => 0, Succ(k) => k }; }
-    n
+fn remaining(n: Nat, count: Nat) → Nat {
+    match count {
+        Zero => n,
+        Succ(_) with (left) => match left { Zero => 0, Succ(k) => k },
+    }
 }
 
 namespace List {

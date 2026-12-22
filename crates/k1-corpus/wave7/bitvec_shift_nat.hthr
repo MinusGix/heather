@@ -5,11 +5,11 @@ fn shr_one(xs: List<Bool>) -> List<Bool> {
         Cons(b, t) => t,
     }
 }
-fn shr(mut xs: List<Bool>, k: Nat) -> List<Bool> {
-    for k |i| {
-        xs = shr_one(xs);
+fn shr(xs: List<Bool>, k: Nat) -> List<Bool> {
+    match k {
+        Zero => xs,
+        Succ(_) with (moved) => shr_one(moved),
     }
-    xs
 }
 theorem shift_clear(t: List<Bool>): value(Cons(False, t)) == value(shr_one(Cons(False, t))) + value(t) = Refl();
 theorem shift_set(t: List<Bool>): value(Cons(True, t)) == Succ(value(t) + value(t)) = Refl();

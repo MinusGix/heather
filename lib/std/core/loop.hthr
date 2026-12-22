@@ -1,9 +1,12 @@
 import self::world;
 import self::condition;
+import self::pair;
+import std::data::list::core;
+import std::data::store::support;
 
-theorem chain<A>({ a, b, c: A }, p: a == b, q: b == c): a == c { by rw(p, q) }
+theorem chain<A>({ a, b, c: A }, p: a == b, q: b == c): a == c { J(λ x e => a == x, p, q) }
 
-theorem flip<A>({ a, b: A }, p: a == b): b == a { by rw(p) }
+theorem flip<A>({ a, b: A }, p: a == b): b == a { J(λ x e => x == a, Refl(), p) }
 
 theorem below_zero(n: Nat, h: n < 0): Empty { by omega }
 
@@ -126,9 +129,9 @@ fn Loop::fix<S, R>(l: Loop<S, R>) → (s: S) → ((t: S) → l.measure(t) < l.me
 
 fn Solution<S: Sort, R: Sort>(l: Loop<S, R>, run: S → R) → Sort { (s: S) → run(s) == Loop::fix(l, s, λ t p => run(t)) }
 
-theorem fuel_unfold<S: Sort, R: Sort>(l: Loop<S, R>, W: (k: Nat) → (s: S) → l.measure(s) < k → R, unfold: (k: Nat) → (s: S) → (h: l.measure(s) < Succ(k)) → W(Succ(k), s, h) == Loop::advance(l, k, W(k), s, h)): Solution(l, Loop::run_at(l, W)) { λ s => chain(fuel_irrel(l, W, unfold, fuel(l.measure(s)), Succ(l.measure(s)), s, enough(l.measure(s)), below_next(l.measure(s))), chain(unfold(l.measure(s), s, below_next(l.measure(s))), Pass::congr(l.measure, s, l.step(s), λ t p => W(l.measure(s), t, descend(l.measure(t), l.measure(s), l.measure(s), p, below_next(l.measure(s)))), λ t p => Loop::run_at(l, W, t), λ t p => fuel_irrel(l, W, unfold, l.measure(s), fuel(l.measure(t)), t, descend(l.measure(t), l.measure(s), l.measure(s), p, below_next(l.measure(s))), enough(l.measure(t)))))) }
+theorem fuel_unfold<S, R>(l: Loop<S, R>, W: (k: Nat) → (s: S) → l.measure(s) < k → R, unfold: (k: Nat) → (s: S) → (h: l.measure(s) < Succ(k)) → W(Succ(k), s, h) == Loop::advance(l, k, W(k), s, h)): (s: S) → Loop::run_at(l, W, s) == Loop::fix(l, s, λ t p => Loop::run_at(l, W, t)) { λ s => chain(fuel_irrel(l, W, unfold, fuel(l.measure(s)), Succ(l.measure(s)), s, enough(l.measure(s)), below_next(l.measure(s))), chain(unfold(l.measure(s), s, below_next(l.measure(s))), Pass::congr(l.measure, s, l.step(s), λ t p => W(l.measure(s), t, descend(l.measure(t), l.measure(s), l.measure(s), p, below_next(l.measure(s)))), λ t p => Loop::run_at(l, W, t), λ t p => fuel_irrel(l, W, unfold, l.measure(s), fuel(l.measure(t)), t, descend(l.measure(t), l.measure(s), l.measure(s), p, below_next(l.measure(s))), enough(l.measure(t)))))) }
 
-theorem Loop::run_unfold<S: Sort, R: Sort>(l: Loop<S, R>): Solution(l, Loop::run_at(l, Loop::within(l))) { fuel_unfold(l, Loop::within(l), within_succ(l)) }
+theorem Loop::run_unfold<S, R>(l: Loop<S, R>): (s: S) → Loop::run(l, s) == Loop::fix(l, s, λ t p => Loop::run(l, t)) { fuel_unfold(l, Loop::within(l), within_succ(l)) }
 
 theorem Pass::rule<S, R>(m: S → Nat, s: S, p: Pass<S, R>(m, s), I: S → Sort, Q: R → Sort, f: (t: S) → m(t) < m(s) → R, ok: (t: S) → (h: m(t) < m(s)) → I(t) → Q(f(t, h))): Pass::Keeps(m, s, p, I, Q) → Q(Pass::fold(m, s, p, f)) {
     match p {
@@ -148,31 +151,107 @@ theorem Loop::rule_within<S, R>(l: Loop<S, R>, I: S → Sort, Q: R → Sort, kee
 
 theorem Loop::rule<S, R>(l: Loop<S, R>, I: S → Sort, Q: R → Sort, keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, Q), s: S, start: I(s)): Q(Loop::run(l, s)) { Loop::rule_within(l, I, Q, keeps, fuel(l.measure(s)), s, enough(l.measure(s)), start) }
 
-// One round of `while`: go on with `next` while the condition holds, or else
-// answer with the state as it is.
-fn Pass::when_bit<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s), bit: Bool) → d.bit == bit → Pass<S, S>(m, s) {
+fn Condition::choose_bit<P, A>(d: Decide<P>, yes: P → A, no: A, bit: Bool) → d.bit == bit → A {
     match bit {
-        false => λ e => Done(s),
-        true => λ e => Again(next(Condition::yes(d, e)))
+        false => λ e => no,
+        true => λ e => yes(Condition::yes(d, e))
     }
 }
 
-fn Pass::when<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s)) → Pass<S, S>(m, s) { Pass::when_bit(m, s, d, next, d.bit, Refl()) }
+// An `if` whose first branch uses the proof.
+fn Condition::choose<P, A>(d: Decide<P>, yes: P → A, no: A) → A { Condition::choose_bit(d, yes, no, d.bit, Refl()) }
 
-theorem Pass::when_bit_cases<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s), M: Pass<S, S>(m, s) → Sort, yes: (h: P) → M(Again(next(h))), no: ¬P → M(Done(s)), bit: Bool): (e: d.bit == bit) → M(Pass::when_bit(m, s, d, next, bit, e)) {
+theorem Condition::choose_bit_plain<P, A>(d: Decide<P>, yes: P → A, no, plain: A, same: (h: P) → yes(h) == plain, bit: Bool): (e: d.bit == bit) → Condition::choose_bit(d, yes, no, bit, e) == Bool::select(bit, plain, no) {
+    match bit {
+        false => λ e => Refl(),
+        true => λ e => same(Condition::yes(d, e))
+    }
+}
+
+theorem Condition::choose_plain<P, A>(d: Decide<P>, yes: P → A, no, plain: A, same: (h: P) → yes(h) == plain): Condition::choose(d, yes, no) == Bool::select(d.bit, plain, no) { Condition::choose_bit_plain(d, yes, no, plain, same, d.bit, Refl()) }
+
+// One round of a loop with a test: go on from `after` while it holds, or else
+// answer with `result`.
+fn Pass::when_bit<S, R, P>(m: S → Nat, s: S, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, bit: Bool) → d.bit == bit → Pass<S, R>(m, s) {
+    match bit {
+        false => λ e => Done(result),
+        true => λ e => Again(MkLower(after(Condition::yes(d, e)), MkSquash(less(Condition::yes(d, e)))))
+    }
+}
+
+theorem Pass::when_bit_fold<S, R, P>(m: S → Nat, s: S, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, run: S → R, bit: Bool): (e: d.bit == bit) → Pass::fold(m, s, Pass::when_bit(m, s, d, after, less, result, bit, e), λ t p => run(t)) == Condition::choose_bit(d, λ h => run(after(h)), result, bit, e) {
+    match bit {
+        false => λ e => Refl(),
+        true => λ e => Refl()
+    }
+}
+
+theorem Pass::when_bit_keeps<S, R, P>(m: S → Nat, s: S, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, I: S → Sort, Q: R → Sort, yes: (h: P) → I(after(h)), no: ¬P → Q(result), bit: Bool): (e: d.bit == bit) → Pass::Keeps(m, s, Pass::when_bit(m, s, d, after, less, result, bit, e), I, Q) {
     match bit {
         false => λ e => no(Condition::no(d, e)),
         true => λ e => yes(Condition::yes(d, e))
     }
 }
 
-theorem Pass::when_cases<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s), M: Pass<S, S>(m, s) → Sort, yes: (h: P) → M(Again(next(h))), no: ¬P → M(Done(s))): M(Pass::when(m, s, d, next)) { Pass::when_bit_cases(m, s, d, next, M, yes, no, d.bit, Refl()) }
-
 // The loop that `while` stands for: go round while `P` holds of the state.
-fn Loop::repeat<S>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, next: (s: S) → P(s) → Lower<S>(m, s)) → Loop<S, S> { MkLoop(m, λ s => Pass::when(m, s, test(s), next(s))) }
+// The result of a `while` is the last state.
+fn Loop::repeat<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S, less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R) → Loop<S, R> { MkLoop(m, λ s => Pass::when_bit(m, s, test(s), after(s), less(s), result(s), test(s).bit, Refl())) }
 
-// An invariant that each round keeps holds at the end, where `P` fails.
-theorem Loop::repeat_rule<S>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { next: (s: S) → P(s) → Lower<S>(m, s) }, I: S → Sort, keeps: (s: S) → I(s) → (h: P(s)) → I(next(s, h).next), s: S, start: I(s)): And<I(Loop::run(Loop::repeat(m, P, test, next), s)), ¬P(Loop::run(Loop::repeat(m, P, test, next), s))> { Loop::rule(Loop::repeat(m, P, test, next), I, λ r => And<I(r), ¬P(r)>, λ t i => Pass::when_cases(m, t, test(t), next(t), λ p => Pass::Keeps(m, t, p, I, λ r => And<I(r), ¬P(r)>), λ h => keeps(t, i, h), λ n => MkAnd(i, n)), s, start) }
+// One round of the loop, for any state. `known` lets the loop have a name.
+theorem Loop::repeat_unfold<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S, less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, l: Loop<S, R>, known: l == Loop::repeat(m, P, test, after, less, result), s: S): Loop::run(l, s) == Condition::choose(test(s), λ h => Loop::run(l, after(s, h)), result(s)) { eq_subst_l(λ l => Loop::run(l, s) == Condition::choose(test(s), λ h => Loop::run(l, after(s, h)), result(s)), known, chain(Loop::run_unfold(Loop::repeat(m, P, test, after, less, result), s), Pass::when_bit_fold(m, s, test(s), after(s), less(s), result(s), Loop::run(Loop::repeat(m, P, test, after, less, result)), test(s).bit, Refl()))) }
+
+// The round of a loop that doesn't use the proof of its test.
+theorem Loop::repeat_next<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S, less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, l: Loop<S, R>, known: l == Loop::repeat(m, P, test, after, less, result), s, next: S, same: (h: P(s)) → after(s, h) == next): Loop::run(l, s) == Bool::select(test(s).bit, Loop::run(l, next), result(s)) { chain(Loop::repeat_unfold(m, P, test, after, less, result, l, known, s), Condition::choose_plain(test(s), λ h => Loop::run(l, after(s, h)), result(s), Loop::run(l, next), λ h => J(λ x q => Loop::run(l, after(s, h)) == Loop::run(l, x), Refl(), same(h)))) }
+
+// An invariant that each round keeps gives what `done` says of the result.
+// `same` finds the parts of the loop: give `f::loop` and `Refl()`.
+theorem Loop::repeat_rule<S, R>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { after: (s: S) → P(s) → S }, { less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s) }, { result: S → R }, l: Loop<S, R>, same: l == Loop::repeat(m, P, test, after, less, result), I: S → Sort, Q: R → Sort, keeps: (s: S) → (h: P(s)) → I(s) → I(after(s, h)), done: (s: S) → ¬P(s) → I(s) → Q(result(s)), s: S, start: I(s)): Q(Loop::run(l, s)) { eq_subst_l(λ l => Q(Loop::run(l, s)), same, Loop::rule(Loop::repeat(m, P, test, after, less, result), I, Q, λ t i => Pass::when_bit_keeps(m, t, test(t), after(t), less(t), result(t), I, Q, λ h => keeps(t, h, i), λ n => done(t, n, i), test(t).bit, Refl()), s, start)) }
+
+theorem count_less(i, n: Nat, h: i < n): sub(n, i + 1) < sub(n, i) { by omega }
+
+// The loop that `for i in n` stands for. `body` gives the rest of the state.
+fn Loop::count<S>(n: Nat, body: (i: Nat) → S → i < n → S) → Loop<Pair<Nat, S>, S> { Loop::repeat<Pair<Nat, S>, S>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat_le_decide(), λ s h => MkPair(s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd) }
+
+theorem Loop::count_unfold<S>(n: Nat, body: (i: Nat) → S → i < n → S, l: Loop<Pair<Nat, S>, S>, known: l == Loop::count(n, body), i: Nat, s: S): Loop::run(l, MkPair(i, s)) == Condition::choose(Nat_le_decide(m = Succ(i), n = n), λ h => Loop::run(l, MkPair(i + 1, body(i, s, h))), s) { Loop::repeat_unfold<Pair<Nat, S>, S>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat_le_decide(), λ s h => MkPair(s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, MkPair(i, s)) }
+
+theorem Loop::count_next<S>(n: Nat, body: (i: Nat) → S → i < n → S, l: Loop<Pair<Nat, S>, S>, known: l == Loop::count(n, body), i: Nat, s: S, next: Pair<Nat, S>, same: (h: i < n) → MkPair(i + 1, body(i, s, h)) == next): Loop::run(l, MkPair(i, s)) == Bool::select(Nat_le_decide(m = Succ(i), n = n).bit, Loop::run(l, next), s) { Loop::repeat_next<Pair<Nat, S>, S>(λ s => sub(n, s.fst), λ s => s.fst < n, λ s => Nat_le_decide(), λ s h => MkPair(s.fst + 1, body(s.fst, s.snd, h)), λ s h => count_less(s.fst, n, h), λ s => s.snd, l, known, MkPair(i, s), next, same) }
+
+theorem next_number(i: Nat): i + 1 == Succ(i) { by omega }
+
+theorem next_at_most(i, n: Nat, h: i < n): i + 1 <= n { by omega }
+
+theorem count_end(i, n: Nat, le: i <= n, stop: ¬(i < n)): i == n { by omega }
+
+// What holds before round `i`, for each `i`, holds at the end for `n`.
+theorem Loop::count_rule<S>({ n: Nat }, { body: (i: Nat) → S → i < n → S }, l: Loop<Pair<Nat, S>, S>, same: l == Loop::count(n, body), I: Nat → S → Sort, keeps: (i: Nat) → (s: S) → (h: i < n) → I(i, s) → I(Succ(i), body(i, s, h)), s: S, start: I(0, s)): I(n, Loop::run(l, MkPair(0, s))) { @Loop::repeat_rule(Pair<Nat, S>, S, λ p => sub(n, p.fst), λ p => p.fst < n, λ p => Nat_le_decide(), λ p h => MkPair(p.fst + 1, body(p.fst, p.snd, h)), λ p h => count_less(p.fst, n, h), λ p => p.snd, l, same, λ p => And<p.fst <= n, I(p.fst, p.snd)>, λ r => I(n, r), λ p h i => MkAnd(next_at_most(p.fst, n, h), eq_subst_l(λ k => I(k, body(p.fst, p.snd, h)), next_number(p.fst), keeps(p.fst, p.snd, h, i.right))), λ p stop i => eq_subst_l(λ k => I(k, p.snd), flip(count_end(p.fst, n, i.left, stop)), i.right), MkPair(0, s), MkAnd(nat_nonneg(n), start)) }
+
+fn Pass::each<A, S>(body: A → S → S, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, S>(λ p => len(p.fst), MkPair(rest, s)) {
+    match rest {
+        Nil => Done(s),
+        Cons(a, more) => Again(MkLower(MkPair(more, body(a, s)), MkSquash(below_next(len(more)))))
+    }
+}
+
+fn Pass::each_state<A, S>(body: A → S → S, p: Pair<List<A>, S>) → Pass<Pair<List<A>, S>, S>(λ p => len(p.fst), p) {
+    match p {
+        MkPair(rest, s) => Pass::each(body, rest, s)
+    }
+}
+
+// The loop that `for a in list` stands for.
+fn Loop::each<A, S>(body: A → S → S) → Loop<Pair<List<A>, S>, S> { MkLoop(λ p => len(p.fst), λ p => Pass::each_state(body, p)) }
+
+theorem Loop::each_unfold<A, S>(body: A → S → S, l: Loop<Pair<List<A>, S>, S>, known: l == Loop::each(body), a: A, rest: List<A>, s: S): Loop::run(l, MkPair(Cons(a, rest), s)) == Loop::run(l, MkPair(rest, body(a, s))) { eq_subst_l(λ l => Loop::run(l, MkPair(Cons(a, rest), s)) == Loop::run(l, MkPair(rest, body(a, s))), known, Loop::run_unfold(Loop::each(body), MkPair(Cons(a, rest), s))) }
+
+theorem each_keeps<A, S>(body: A → S → S, I: List<A> → S → Sort, keeps: (a: A) → (rest: List<A>) → (s: S) → I(Cons(a, rest), s) → I(rest, body(a, s)), list: List<A>): (s: S) → I(list, s) → I(Nil, Loop::run(Loop::each(body), MkPair(list, s))) {
+    match list {
+        Nil => λ s start => start,
+        Cons(a, rest) with (ih) => λ s start => eq_subst_l(I(Nil), Loop::each_unfold(body, Loop::each(body), Refl(), a, rest, s), ih(body(a, s), keeps(a, rest, s, start)))
+    }
+}
+
+// What holds with `rest` to go, for each `rest`, holds at the end for `Nil`.
+theorem Loop::each_rule<A, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l == Loop::each(body), I: List<A> → S → Sort, keeps: (a: A) → (rest: List<A>) → (s: S) → I(Cons(a, rest), s) → I(rest, body(a, s)), list: List<A>, s: S, start: I(list, s)): I(Nil, Loop::run(l, MkPair(list, s))) { eq_subst_l(λ l => I(Nil, Loop::run(l, MkPair(list, s))), same, each_keeps(body, I, keeps, list, s, start)) }
 
 fn FixpointExt<A, B>(m: A → Nat, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort { (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) == h2(b, p)) → F(a, h1) == F(a, h2) }
 
@@ -194,6 +273,10 @@ theorem fixpoint_unique<A: Sort, B: Sort>(m: A → Nat, F: (a: A) → ((b: A) �
 theorem Loop::fix_ext<S: Sort, R: Sort>(l: Loop<S, R>): FixpointExt(l.measure, Loop::fix(l)) { λ s f g same => Pass::congr(l.measure, s, l.step(s), f, g, same) }
 
 theorem Loop::unique<S: Sort, R: Sort>(l: Loop<S, R>, g: S → R, same: (s: S) → g(s) == Loop::fix(l, s, λ t p => g(t)), s: S): g(s) == Loop::run(l, s) { fixpoint_unique(l.measure, Loop::fix(l), Loop::fix_ext(l), g, Loop::run(l), same, Loop::run_unfold(l), s) }
+
+// A recursive function that takes these rounds is that loop. `same` is usually
+// its equation: `λ s => g_eq(s.fst, s.snd)` for a function of two numbers.
+theorem Loop::repeat_unique<S: Sort, R: Sort>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { next: S → S }, { less: (s: S) → (h: P(s)) → m(next(s)) < m(s) }, { result: S → R }, l: Loop<S, R>, known: l == Loop::repeat(m, P, test, λ s h => next(s), less, result), g: S → R, same: (s: S) → g(s) == Bool::select(test(s).bit, g(next(s)), result(s)), s: S): g(s) == Loop::run(l, s) { eq_subst_l(λ l => g(s) == Loop::run(l, s), known, Loop::unique(Loop::repeat(m, P, test, λ s h => next(s), less, result), g, λ s => chain(same(s), chain(flip(Condition::choose_plain(test(s), λ h => g(next(s)), result(s), g(next(s)), λ h => Refl())), flip(Pass::when_bit_fold(m, s, test(s), λ h => next(s), less(s), result(s), g, test(s).bit, Refl())))), s)) }
 
 inductive LoopStep<S> {
     LoopNext(s: S),

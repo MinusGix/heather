@@ -33,6 +33,26 @@ impl Arena {
         Ok(Some((x, y)))
     }
 
+    /// Fill the holes of two terms so that they are the same call. The calls
+    /// could be equal with other arguments, so this is a guess, for a proof
+    /// by `Refl()` when nothing else fills them. In `f::loop == Loop::repeat(..)`
+    /// it finds the parts of the loop.
+    pub(super) fn match_calls(&mut self, module: &Module, mut x: E, mut y: E) -> Result<()> {
+        while let (Some((i, l)), Some((j, r))) = (self.call(module, x)?, self.call(module, y)?) {
+            (x, y) = (l, r);
+            if i == j {
+                let ((f, xs), (g, ys)) = (self.head_args(x), self.head_args(y));
+                let (Global(_, l), Global(_, r)) = (f, g) else { break };
+                ensure(xs.len() == ys.len(), "type mismatch")?;
+                self.levels.unify_args(l, r)?;
+                for (x, y) in xs.into_iter().zip(ys) { self.attempt(module, x, y, true)?; }
+                return Ok(())
+            }
+            if i > j { x = self.unfold(module, x)?; } else { y = self.unfold(module, y)?; }
+        }
+        self.attempt(module, x, y, true)
+    }
+
     /// The definition at the head of `x`, and `x` with functions written out
     /// in place applied.
     fn call(&mut self, module: &Module, x: E) -> Result<Option<(u32, E)>> {

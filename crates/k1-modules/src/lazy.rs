@@ -166,7 +166,7 @@ impl<'a> Index<'a> {
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
                 | s::Binary::Gt | s::Binary::Ge, ..)));
         // A measured function or loop finds proofs about what its conditions say.
-        let measured = tokens.contains("decreases") || tokens.contains("decreasing");
+        let measured = ["decreases", "while", "for"].iter().any(|t| tokens.contains(t));
         if measured { selected.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| self.named(name))); }
         if tactics || arithmetic || measured {
             selected.extend(self.helpers.iter().copied());

@@ -12,11 +12,10 @@ theorem self_indicator(i: Nat): indicator(same(i, i)) == 1 {
     by rewrite(same_self(i), Refl(1))
 }
 fn count_roots_below(parent: List<Nat>, k: Nat) -> Nat {
-    var count := 0;
-    for k |i| {
-        count = count + root_bit(parent, i);
+    match k {
+        Zero => 0,
+        Succ(i) with (count) => count + root_bit(parent, i),
     }
-    count
 }
 theorem root_bit_eq_one(parent: List<Nat>, i: Nat, h: at0(parent, i) == i): root_bit(parent, i) == 1 {
     by rewrite(h, self_indicator(i))

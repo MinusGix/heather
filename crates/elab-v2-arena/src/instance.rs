@@ -146,7 +146,7 @@ impl Elab<'_, '_> {
     pub fn implicit(&mut self, ty: E) -> Result<E> {
         let term = self.a.fresh(self.ctx, ty)?;
         if let Sort(level) = self.a.get(ty) && level != 0 {
-            self.inferred.push(InferredType { term, level, ctx: self.ctx.clone() });
+            self.inferred.push(InferredType { term, level, ctx: std::rc::Rc::new(self.ctx.clone()) });
         }
         Ok(term)
     }
@@ -175,10 +175,11 @@ impl Elab<'_, '_> {
         }
         // Type holes can be solved after leaving the binder that created
         // them. Recover their universe in the original context.
-        while let Some(mut goal) = self.inferred.pop() {
-            std::mem::swap(self.ctx, &mut goal.ctx);
+        while let Some(goal) = self.inferred.pop() {
+            let mut ctx = std::rc::Rc::unwrap_or_clone(goal.ctx);
+            std::mem::swap(self.ctx, &mut ctx);
             let level = self.carrier_level(goal.term, 0);
-            std::mem::swap(self.ctx, &mut goal.ctx);
+            std::mem::swap(self.ctx, &mut ctx);
             self.a.levels.unify(goal.level, level?)?;
         }
         Ok(())

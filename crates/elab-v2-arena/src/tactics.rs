@@ -496,14 +496,20 @@ impl Elab<'_, '_> {
             univ_params: levels, ty: bind(&ctx, ty.clone(), false),
             body: bind(&ctx, term.clone(), true), reducible: false,
         };
-        self.state().env.check_decl(&candidate, GAS)
+        let k::Decl::Def { ty: stated, body, .. } = &candidate else { unreachable!() };
+        if self.state().env.infer(levels, body, heather_k1_tactics::CHECK).is_ok_and(|t| t == *stated) { return Ok((term, ty)) }
+        heather_k1_tactics::settled(self.state().env.check_decl(&candidate, heather_k1_tactics::CHECK))
             .map_err(|e| Box::<Error>::from(e).at(self.ast[i].span))?;
         Ok((term, ty))
     }
 
     pub(super) fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
         let (x,t) = self.infer(i,d)?;
-        self.checked_argument(i, x, t)
+        let (term, ty) = self.checked_argument(i, x, t)?;
+        // A local proof says what its `have` says, not what its value does.
+        let named = matches!(&self.ast[i].kind, X::Path(p) if p.len() == 1 && self.visible(p[0].kind).is_some());
+        if named && !matches!(*term, Var(_)) { return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty)) }
+        Ok((term, ty))
     }
 
     pub(super) fn domains(&mut self) -> Result<Vec<E>> {

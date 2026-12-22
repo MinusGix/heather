@@ -21,12 +21,11 @@ theorem measured_correct(x, n: Nat): measured(x, n) == doubled(x, n) {
         },
     }
 }
-fn loop_double(mut x: Nat, mut n: Nat) -> Nat {
-    while n > 0 decreasing n {
-        x = x + x;
-        n = n - 1;
+fn loop_double(x, n: Nat) -> Nat decreases n {
+    match n {
+        Zero => x,
+        Succ(k) => loop_double(x + x, k),
     }
-    x
 }
 theorem loop_empty(x: Nat): loop_double(x, 0) == doubled(x, 0) = Refl();
 theorem loop_three(x: Nat): loop_double(x, 3) == doubled(x, 3) = Refl();

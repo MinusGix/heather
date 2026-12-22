@@ -114,13 +114,22 @@ publication. Closed defaults survive across files and are applied to the
 actual prefix on a call. A bare reference keeps its explicit parameters.
 
 Assignments introduce a new immutable version of a local `var` or `mut`
-function parameter. A caller retains its original argument. Statement
-`if` and `for` return the visible state as Unit, a single value or a
-right-nested Sigma. Branch-local bindings stay local. A Nat loop visits
-indices from zero, an Option body runs zero or one times, and a List
-recursor computes a state transformer so the head runs before the tail.
-K1 checks discarded assignments and unused local proofs. A `while`
-diagnostic covers the complete statement.
+function parameter. A caller retains its original argument. A statement
+`if` returns the visible state as Unit, a single value or a
+right-nested Sigma. Branch-local bindings stay local.
+K1 checks discarded assignments and unused local proofs.
+
+`while` and `for` become the library's `Loop` ([loops.rs](src/loops.rs)), so
+they need `std::core::loop` in scope. The state holds the variables that the
+body assigns, in the order of their declarations. Each loop is published before
+its function as `f::loop`, closed over what it uses, with its
+unfolding equation `f::loop_eq`. A `for` goes over a number from zero, a list from
+its head, or an Option zero or one times. In a function with `decreases`, a
+recursive call inside a loop has to give the same value in every round. The loop
+then takes that value as an argument.
+
+A test ([condition.rs](src/condition.rs)) is a Bool, a decidable proposition or a
+Nat. Its arms, and the body of a loop, get what it says as hypotheses.
 
 The corpus tests check all 74 files and 812 source declarations in
 Waves 1–5, five selfcheck files with 140 declarations, all 13 standalone
