@@ -72,7 +72,7 @@ fn head(id: u32, u: u16) -> Expr {
 }
 // Reject oversized generated telescopes before building a deeply nested Pi.
 fn width(n: usize) -> Result<()> {
-    if n > expr::MAX_DEPTH {
+    if n > nesting::limit() {
         Err(Error::Depth)
     } else {
         Ok(())

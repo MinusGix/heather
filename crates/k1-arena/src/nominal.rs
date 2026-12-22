@@ -217,8 +217,7 @@ impl Checker<'_> {
 }
 // Reject oversized generated telescopes before building a deeply nested Pi.
 fn width(n: usize) -> Result<()> {
-    // Same bound as k1::expr::MAX_DEPTH (private to k1).
-    if n > 160 { Err(Error::Depth) } else { Ok(()) }
+    if n > k1::nesting::limit() { Err(Error::Depth) } else { Ok(()) }
 }
 fn id(base: u32, i: usize) -> Result<u32> {
     base.checked_add(i.try_into().map_err(|_| Error::Overflow)?)

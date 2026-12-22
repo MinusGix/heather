@@ -79,7 +79,7 @@ enum Item {
 struct Reader<'a> {
     data: &'a [u8],
     limits: Limits,
-    nodes: Vec<(ExprId, u8)>,
+    nodes: Vec<(ExprId, u32)>,
 }
 
 impl<'a> Reader<'a> {
@@ -132,8 +132,8 @@ impl<'a> Reader<'a> {
                         depth = depth.max(d + 1);
                         *slot = child.0;
                     }
-                    // Match k1::expr::MAX_DEPTH, including unreachable nodes.
-                    if depth > 160 {
+                    // Match k1::wire, including unreachable nodes.
+                    if depth as usize > k1::nesting::limit() {
                         return Err(Error::Wire);
                     }
                     db.push(tag, row, &[])?
@@ -195,7 +195,7 @@ impl<'a> Reader<'a> {
         })?;
         wire::decode_level(&rows, floor).ok_or(Error::Level)
     }
-    fn reference(&mut self) -> Result<(ExprId, u8)> {
+    fn reference(&mut self) -> Result<(ExprId, u32)> {
         let id = self.u32()?;
         self.nodes.get(id as usize).copied().ok_or(Error::Wire)
     }

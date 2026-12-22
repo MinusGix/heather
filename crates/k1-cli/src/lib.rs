@@ -51,7 +51,7 @@ pub fn entry() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    match run(&args) {
+    match heather_k1::nesting::deep(|| run(&args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             if !message.is_empty() {

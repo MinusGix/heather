@@ -484,8 +484,9 @@ Results from step 7:
 | Library roots, and the proofs generated for `std` | all 28 pass, and the proofs didn't change |
 | Time to check `std` | unchanged |
 
-Written out bit by bit, a word of about 160 bits is still too deeply nested to check.
-Write long words as numbers.
+A thread with an ordinary stack stops at 160 levels of nesting, so a word of about 160
+bits written bit by bit is too deep there. `heather` uses larger stacks and allows 4,000
+levels. Numbers are the better way to write long words either way.
 
 Two things the design had missed:
 

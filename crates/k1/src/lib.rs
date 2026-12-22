@@ -3,7 +3,8 @@
 //! Axioms are explicit assumptions. Use opaque definitions for checked theorems.
 //! Like other recursive reference implementations, use external stack and
 //! memory limits for adversarial inputs. Fuel is a work counter, not a byte cap.
-//! A walk is limited to 160 nested calls. Generated telescope widths and
+//! A walk is limited to 160 nested calls, or to more on a thread with a large
+//! stack (see [nesting]). Generated telescope widths and
 //! serialized term depths are bounded too. Depth, fuel and universe arithmetic overflow
 //! (beyond u64::MAX) are partial resource errors that discard the pending declaration.
 //!
@@ -31,6 +32,7 @@ mod check;
 mod expr;
 pub mod hash;
 mod level;
+pub mod nesting;
 mod nominal;
 mod reduce;
 pub mod wire;

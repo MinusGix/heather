@@ -1,4 +1,4 @@
-use crate::{Error, LevelExpr as L, Result};
+use crate::{Error, LevelExpr as L, Result, nesting};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     ops::Deref,
@@ -242,23 +242,24 @@ pub(crate) fn var(i: usize) -> Expr {
 
 // Keep a separate nesting bound for recursive Rust walks. In particular,
 // a cheap chain of neutral eliminators can be deep even with ample gas.
-pub(crate) const MAX_DEPTH: usize = 160;
 pub struct Fuel {
     pub(super) remaining: u64,
     depth: usize,
+    limit: usize,
 }
 impl Fuel {
     pub fn new(remaining: u64) -> Self {
         Self {
             remaining,
             depth: 0,
+            limit: nesting::limit(),
         }
     }
     pub fn remaining(&self) -> u64 { self.remaining }
     /// At most this much of the fuel, at the same depth.
     pub fn portion(&self, limit: u64) -> Self { Self { remaining: self.remaining.min(limit), ..*self } }
     pub fn enter(&mut self) -> Result<()> {
-        if self.depth >= MAX_DEPTH {
+        if self.depth >= self.limit {
             return Err(Error::Depth);
         }
         self.depth += 1;

@@ -963,7 +963,7 @@ fn wire_bad_headers_tags_counts_and_offsets() {
 #[test]
 fn wire_shared_dag_depth() {
     // Both children point back to the same node. Check longest path without unfolding.
-    let n = expr::MAX_DEPTH as u32;
+    let n = nesting::limit() as u32;
     for count in [n, n + 1] {
         let mut bytes = b"K1\0\x02".to_vec();
         bytes.extend(count.to_le_bytes());

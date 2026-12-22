@@ -3,7 +3,7 @@
 //! cross this boundary. Use [replay] to reconstruct trusted rules.
 use crate::hash::HashMap;
 use super::*;
-use crate::expr::MAX_DEPTH;
+use crate::nesting;
 
 struct Writer {
     data: Vec<u8>,
@@ -125,14 +125,14 @@ impl Codec for Expr {
         } else {
             let outer = std::mem::take(&mut w.data);
             let previous = std::mem::replace(&mut w.depth, 1);
-            if w.nesting >= MAX_DEPTH {
+            if w.nesting >= nesting::limit() {
                 return Err(Error::Depth);
             }
             w.nesting += 1;
             (**self).write(w)?;
             w.nesting -= 1;
             let depth = std::mem::replace(&mut w.depth, previous);
-            if depth > MAX_DEPTH {
+            if depth > nesting::limit() {
                 return Err(Error::Wire);
             }
             w.nodes.append(&mut w.data);
@@ -355,7 +355,7 @@ fn parse(bytes: &[u8], limits: Limits) -> Result<Vec<Decl>> {
     for _ in 0..count {
         r.depth = 1;
         let node = Node::read(&mut r)?;
-        if r.depth > MAX_DEPTH {
+        if r.depth > nesting::limit() {
             return Err(Error::Wire);
         }
         r.nodes.push((node.expr(), r.depth));
