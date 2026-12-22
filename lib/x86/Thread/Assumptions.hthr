@@ -7,7 +7,6 @@ import x86::Base::Prelude;
 import x86::Base::Table;
 import x86::Config::Config;
 import x86::Init::Basic;
-import x86::Isa;
 import x86::Machine::Fair;
 import x86::Machine::Label;
 import x86::Machine::Machine;
@@ -42,7 +41,7 @@ fn Completes({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Sigma(|r: Regs| l ==
 fn Allowed({ n: Nat }, own: Rights, j: Fin(n), l: Label(n)) → Sort { (e: Exception) → l == Label::processor(j, ProcessorEvent::raise(e)) → Sigma(|la: Linear| Sigma(|kind: AccessKind| Sigma(|cause: PageFaultCause| Pair<e == Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause), Rights::Permits(own, kind, la)>))) }
 
 // What a run of the machine must respect.
-record Undisturbed(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg))) {
+record Undisturbed(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg))) {
     // The processor that runs the thread, or none while the kernel has it.
     runs: Nat → Option<Fin(n)>,
     // Nobody else writes the thread's memory while it runs.
