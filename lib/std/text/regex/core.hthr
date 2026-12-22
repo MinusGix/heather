@@ -228,7 +228,7 @@ fn Regex_parse_codes(cs: List<Nat>) → Option<Regex> {
     }
 }
 
-fn Regex_codes(s: String) → List<Nat> { map(s.chars, Char_toNat) }
+fn Regex_codes(s: String) → List<Nat> { map(s.chars, Char::toNat) }
 
 fn Regex_parse(s: String) → Option<Regex> { Regex_parse_codes(Regex_codes(s)) }
 

@@ -1304,7 +1304,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair_swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
+            Pair::swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
         }
         theorem combined_ok(): combined().fst == Some(true) = Refl();")
 }

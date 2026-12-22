@@ -266,6 +266,6 @@ theorem LocatedAddGroup_range_abs_le<A>(r: RingOps<A>, rel, lt, le: A → A → 
     MonoidRel_range_le<A>(r.add, r.zero, AbsLe<A>(r, le), MkAnd(StrictOrder_le_of_same(rel, lt, le, order, r.inv(r.zero), r.zero, OrderedAddGroup_neg_zero(r, rel, lt, le, ctx.group)), StrictOrder_le_refl(rel, lt, le, order, r.zero)), λ x x2 y y2 hx hy => LocatedAddGroup_abs_le_add(r, rel, lt, le, ctx, x, y, x2, y2, hx, hy), n, f, g)
 }
 
-theorem Nat_range_le(n: Nat, f, g: Nat → Nat): ((k: Nat) → k < n → f(k) <= g(k)) → rangeFold(add, 0, n, f) <= rangeFold(add, 0, n, g) { MonoidRel_range_le<Nat>(add, 0, Le, le_refl(0), add_le_mono, n, f, g) }
+theorem Nat::range_le(n: Nat, f, g: Nat → Nat): ((k: Nat) → k < n → f(k) <= g(k)) → rangeFold(add, 0, n, f) <= rangeFold(add, 0, n, g) { MonoidRel_range_le<Nat>(add, 0, Le, le_refl(0), add_le_mono, n, f, g) }
 
-theorem Int_range_le(n: Nat, f, g: Nat → Int): ((k: Nat) → k < n → iLe(f(k), g(k))) → iLe(rangeFold(iadd, OfNat(0), n, f), rangeFold(iadd, OfNat(0), n, g)) { MonoidRel_range_le<Int>(iadd, OfNat(0), iLe, ile_refl(OfNat(0)), iadd_le_mono, n, f, g) }
+theorem Int::range_le(n: Nat, f, g: Nat → Int): ((k: Nat) → k < n → iLe(f(k), g(k))) → iLe(rangeFold(iadd, OfNat(0), n, f), rangeFold(iadd, OfNat(0), n, g)) { MonoidRel_range_le<Int>(iadd, OfNat(0), iLe, ile_refl(OfNat(0)), iadd_le_mono, n, f, g) }

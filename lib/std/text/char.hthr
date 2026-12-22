@@ -20,7 +20,7 @@ struct Char {
 
 fn ofNat(code: Nat, p: scalar(code)) → Char { MkChar(code, p) }
 
-fn Char_toNat(c: Char) → Nat { c.code }
+fn Char::toNat(c: Char) → Nat { c.code }
 
 // Transport the witness along the code equality, then use its uniqueness.
 theorem char_rebuild(a: Char, w: scalar(a.code)): a == MkChar(a.code, w) { J(|v: scalar(a.code), e: a.valid == v| a == MkChar(a.code, v), Refl(), scalar_unique(a.code, a.valid, w)) }

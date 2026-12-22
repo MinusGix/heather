@@ -2,7 +2,7 @@ import self::utf8;
 import std::data::bitvec::concat;
 import std::data::bitvec::nat;
 
-fn Regex_char_codes(cs: List<Char>) → List<Nat> { map(cs, Char_toNat) }
+fn Regex_char_codes(cs: List<Char>) → List<Nat> { map(cs, Char::toNat) }
 
 theorem Regex_all_scalar_chars(cs: List<Char>): Regex_AllScalar(Regex_char_codes(cs)) {
     match cs {

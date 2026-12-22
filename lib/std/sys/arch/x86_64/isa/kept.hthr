@@ -111,7 +111,7 @@ fn Kept(registers: List<Gpr>, before, after: Gprs) → Sort {
     }
 }
 
-fn List_spare(registers: List<Gpr>, query: Gpr) → Bool {
+fn List::spare(registers: List<Gpr>, query: Gpr) → Bool {
     match registers {
         Nil => true,
         Cons(r, rs) with (ih) => Bool::and(Bool::not(Gpr_same(r, query)), ih),

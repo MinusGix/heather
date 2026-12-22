@@ -547,8 +547,8 @@ theorem WellFounded_plus<I>(lt: I → I → Sort, wf: WellFounded<I>(lt)): WellF
 theorem Acc_lex_second<I, J>(first: I → I → Sort, second: J → J → Sort, x: I, lower: (e: Exists<I>(λ x2 => first(x2, x))) → (y: J) → Acc(Pair<I, J>, λ p q => TransitionLex<I, J>(first, second, p, q), MkPair(e.witness, y)), y: J, acc: Acc(J, second, y)): Acc(Pair<I, J>, λ p q => TransitionLex<I, J>(first, second, p, q), MkPair(x, y)) {
     match acc {
         AccIntro(y1, below_second) with (ih) => AccIntro(MkPair(x, y1), |e: Exists<Pair<I, J>>(λ z => TransitionLex<I, J>(first, second, z, MkPair(x, y1)))| match e.proof {
-            Inl(down_first) => j(Pair_ext(MkPair(e.witness.fst, e.witness.snd), e.witness, Refl(), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), lower(MkExists(e.witness.fst, down_first), e.witness.snd)),
-            Inr(held) => j(Pair_ext(MkPair(x, e.witness.snd), e.witness, rel_symm(held.left), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), ih(MkExists(e.witness.snd, held.right))),
+            Inl(down_first) => j(Pair::ext(MkPair(e.witness.fst, e.witness.snd), e.witness, Refl(), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), lower(MkExists(e.witness.fst, down_first), e.witness.snd)),
+            Inr(held) => j(Pair::ext(MkPair(x, e.witness.snd), e.witness, rel_symm(held.left), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), ih(MkExists(e.witness.snd, held.right))),
         }),
     }
 }
@@ -559,7 +559,7 @@ theorem Acc_lex<I, J>(first: I → I → Sort, second: J → J → Sort, second_
     }
 }
 
-theorem WellFounded_lex<I, J>(first: I → I → Sort, second: J → J → Sort, first_wf: WellFounded<I>(first), second_wf: WellFounded<J>(second)): WellFounded<Pair<I, J>>(λ p q => TransitionLex<I, J>(first, second, p, q)) { λ p => j(Pair_ext(MkPair(p.fst, p.snd), p, Refl(), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), Acc_lex<I, J>(first, second, second_wf, p.fst, first_wf(p.fst), p.snd)) }
+theorem WellFounded_lex<I, J>(first: I → I → Sort, second: J → J → Sort, first_wf: WellFounded<I>(first), second_wf: WellFounded<J>(second)): WellFounded<Pair<I, J>>(λ p q => TransitionLex<I, J>(first, second, p, q)) { λ p => j(Pair::ext(MkPair(p.fst, p.snd), p, Refl(), Refl()), λ q _ => Acc(Pair<I, J>, λ u v => TransitionLex<I, J>(first, second, u, v), q), Acc_lex<I, J>(first, second, second_wf, p.fst, first_wf(p.fst), p.snd)) }
 
 // The composite of two star diagrams is ordered well-foundedly when both
 // are.
@@ -627,7 +627,7 @@ fn StarDiagram_forever_n<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt: 
 
 theorem ForeverN_tail<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, b: B, f: ForeverN<B, I>(T, lt, i, b)): ForeverN<B, I>(T, lt, f.path(1).fst, f.path(1).snd) {
     let x = f.path(1);
-    j(rel_symm(Pair_ext(MkPair(x.fst, x.snd), x, Refl(), Refl())), λ y _ => Forever<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), y), Forever_tail<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), MkPair(i, b), f))
+    j(rel_symm(Pair::ext(MkPair(x.fst, x.snd), x, Refl(), Refl())), λ y _ => Forever<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), y), Forever_tail<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), MkPair(i, b), f))
 }
 
 // A decreasing index permits only finitely many waits. A waiting
