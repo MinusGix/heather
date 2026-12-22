@@ -66,10 +66,10 @@ inductive Split(n, m: Nat) {
     last(p: n == m)
 }
 
-theorem no_other(n, m: Nat, h: n < Succ(m), g: m <= n): n == m { by omega }
+theorem no_other(n, m: Nat, h: n < m + 1, g: m <= n): n == m { by omega }
 
 // A number that was given out is the newest or an older one.
-fn split(n, m: Nat, h: n < Succ(m)) → Split(n, m) {
+fn split(n, m: Nat, h: n < m + 1) → Split(n, m) {
     match below_or_ge(n, m) {
         Inl(yes) => Split::before(yes),
         Inr(g) => Split::last(no_other(n, m, h, g))
@@ -89,8 +89,8 @@ theorem outside(ts: Scope(), vals: Table<Value>, h: Fits(ts, vals), n: Nat): Tab
 theorem push_fits(ts: Scope(), t: Ty, vals: Table<Value>, v: Val(t), h: Fits(ts, vals)): Fits(Table::push(ts, t), Table::push(vals, MkValue(t, v))) {
     let sizes = h.size;
     let new = MkValue(t, v);
-    MkFits(mapped(|n: Nat| Succ(n), sizes), |n| match below_or_ge(n, Succ(ts.size)) {
-        Inr(over) => chain(mapped(ty_of, Table::get_above(Table::push(vals, new), n, carry(|k: Nat| Succ(k) <= n, ts.size, vals.size, flip(sizes), over))), flip(Table::get_above(Table::push(ts, t), n, over))),
+    MkFits(mapped(|n: Nat| n + 1, sizes), |n| match below_or_ge(n, ts.size + 1) {
+        Inr(over) => chain(mapped(ty_of, Table::get_above(Table::push(vals, new), n, carry(|k: Nat| k + 1 <= n, ts.size, vals.size, flip(sizes), over))), flip(Table::get_above(Table::push(ts, t), n, over))),
         Inl(low) => match split(n, ts.size, low) {
             before(low) => chain(mapped(ty_of, Table::get_older(vals, new, n, carry(|k: Nat| n < k, ts.size, vals.size, flip(sizes), low))), chain(h.types(n), flip(Table::get_older(ts, t, n, low)))),
             last(p) => chain(mapped(ty_of, chain(mapped(Table::get(Table::push(vals, new)), chain(p, flip(sizes))), Table::get_newest(vals, new))), flip(newest_ty(ts, t, n, p)))
@@ -185,7 +185,7 @@ theorem number_newest(to: Table<Nat>, k, n: Nat, p: n == to.size): number_in(Tab
 theorem weaken_leads(us, ts: Scope(), a: Ty, to: Table<Nat>, h: Leads(us, ts, to)): Leads(us, Table::push(ts, a), to) { MkLeads(h.size, |n, t, p| older_ty(ts, a, t, number_in(to, n), h.types(n, t, p))) }
 
 theorem add_leads(us, ts: Scope(), a: Ty, to: Table<Nat>, k: Nat, g: Table::get(ts, k) == Some(a), h: Leads(us, ts, to)): Leads(Table::push(us, a), ts, Table::push(to, k)) {
-    MkLeads(mapped(|n: Nat| Succ(n), h.size), |n, t, p| match split(n, us.size, Table::get_below(Table::push(us, a), n, t, p)) {
+    MkLeads(mapped(|n: Nat| n + 1, h.size), |n, t, p| match split(n, us.size, Table::get_below(Table::push(us, a), n, t, p)) {
         before(low) => chain(mapped(Table::get(ts), number_older(to, k, n, carry(|m: Nat| n < m, us.size, to.size, flip(h.size), low))), h.types(n, t, chain(flip(Table::get_older(us, a, n, low)), p))),
         last(q) => chain(mapped(Table::get(ts), number_newest(to, k, n, chain(q, flip(h.size)))), chain(g, chain(flip(newest_ty(us, a, n, q)), p)))
     })
@@ -293,14 +293,16 @@ fn count_up(n: Nat) → Table<Nat> {
 theorem count_size(n: Nat): count_up(n).size == n {
     match n {
         Zero => Refl(),
-        Succ(k) with (ih) => mapped(|m: Nat| Succ(m), ih)
+        Succ(k) with (ih) => chain(mapped(|m: Nat| m + 1, ih), one_more(k))
     }
 }
+
+theorem as_sum(k, n: Nat, h: k < Succ(n)): k < n + 1 { by omega }
 
 theorem count_at(n, k: Nat): k < n → number_in(count_up(n), k) == k {
     match n {
         Zero => |h| false_elim(below_zero(k, h)),
-        Succ(n) with (ih) => |h| match split(k, n, h) {
+        Succ(n) with (ih) => |h| match split(k, n, as_sum(k, n, h)) {
             before(low) => chain(number_older(count_up(n), n, k, carry(|m: Nat| k < m, n, count_up(n).size, flip(count_size(n)), low)), ih(low)),
             last(p) => chain(number_newest(count_up(n), n, k, chain(p, flip(count_size(n)))), flip(p))
         }

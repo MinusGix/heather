@@ -182,3 +182,10 @@ theorem hoist_right(D: Does(), outs: Ways(), ts: Scope(), us: List<Ty>, start: P
     let old = |s: Vals(us)| compute(o)(read(takes(o), push_vals(us)(ts, e, s))(all_over(us, ts, takes(o))(xs)));
     MkPair(fine, along(|s| Rounds<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(Table::push(ts, gives(o))), new)(push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), x), s, r), flip(same_read(weaken::<ts, ts, gives(o)>(stay(ts)), push(e, v), e, same_weaken::<ts, ts, gives(o)>(stay(ts), e, e, same_stay(e), v), us)(start)), rounds_same(_, _, |s, x, g| along(Goes(D, Cons(us, outs), Table::push_all(us)(Table::push(ts, gives(o))), new)(push_vals(us)(Table::push(ts, gives(o)), push(e, v), s)), route_own(Cons(us, outs))(x), move_goes(D, _, _, rest)(_, _, own(Cons(us, outs)), exchange(us, ts, gives(o)), push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), old(s)), along(|w| Alike(exchange(us, ts, gives(o)), push_vals(us)(Table::push(ts, gives(o)), push(e, v), s), push(push_vals(us)(ts, e, s), w)), mapped(compute(o), flip(same(s))), exchange_same(us, ts, gives(o), e, v, s)), x, g.snd)), _, r, h)))
 }
+
+theorem after_same<V, R>(x: Or<V, R>, a, b: V → Sort, r: R, f: (v: V) → a(v) → b(v)): After(x, a, r) → After(x, b, r) {
+    match x {
+        Inl(v) => f(v),
+        Inr(_) => |h| h
+    }
+}

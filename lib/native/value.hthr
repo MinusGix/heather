@@ -3,6 +3,7 @@
 import std::core;
 import std::core::loop;
 import std::data::bitvec::core;
+import self::table;
 
 // The word sizes that a processor has.
 inductive Width {
@@ -134,13 +135,6 @@ fn Vals(ts: List<Ty>) → Sort {
 // ## Facts that only have to hold
 // `Squash` keeps a fact out of the way of comparisons. Two places with the same
 // number are equal, whatever their proofs look like.
-fn Has<A>(o: Option<A>) → Sort {
-    match o {
-        None => Empty,
-        Some(_) => Unit
-    }
-}
-
 fn known<A>(o: Option<A>) → Squash(Has(o)) → A {
     match o {
         None => |h| false_elim(UnsquashEmpty(h)),
@@ -170,3 +164,20 @@ fn found_some(o: Option<Ty>, t: Ty) → Squash(o == Some(t)) → o == Some(t) {
         Some(u) => |q| cong(|x: Ty| Some(x), u, t, found_ty(u, t, squash_map(q, Option_some_inj(u, t))))
     }
 }
+
+theorem held_own(t: Ty, x: Val(t), u: Ty, q: t == u): (v: Val(u)) → Value::as_ty(MkValue(t, x), u) == Some(v) → MkValue(t, x) == MkValue(u, v) { J(|u: Ty, _: t == u| (v: Val(u)) → Value::as_ty(MkValue(t, x), u) == Some(v) → MkValue(t, x) == MkValue(u, v), |v, p| cong(|v: Val(t)| MkValue(t, v), x, v, Option_some_inj(x, v, chain(flip(Value::as_own(t, x)), p))), q) }
+
+theorem held_typed(w: Value, u: Ty, q: w.ty == u): (v: Val(u)) → Value::as_ty(w, u) == Some(v) → w == MkValue(u, v) {
+    match w generalizing (q) {
+        MkValue(t, x) => held_own(t, x, u, q)
+    }
+}
+
+fn same_of(w: Value, u: Ty, q: Option<w.ty == u>, v: Val(u)) → carried(u, w, q) == Some(v) → w.ty == u {
+    match q {
+        None => |p| Option_none_ne_some(v, p, _),
+        Some(q) => |_| q
+    }
+}
+
+theorem held_value(w: Value, u: Ty, v: Val(u), p: Value::as_ty(w, u) == Some(v)): w == MkValue(u, v) { held_typed(w, u, same_of(w, u, same_ty(w.ty, u), v)(p))(v, p) }
