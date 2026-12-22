@@ -126,7 +126,7 @@ namespace Mmu {
         }
     }
 
-    theorem evicts({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { m, m': Mmu }, h: Cached(cpu, r, t, m.tlb), s: Evict(m, m')): Cached(cpu, r, t, m'.tlb) {
+    theorem evicts(cpu: CpuModel, r: Paging, t: Tables, m, m': Mmu, h: Cached(cpu, r, t, m.tlb), s: Evict(m, m')): Cached(cpu, r, t, m'.tlb) {
         match s {
             host(before, after, w, held) => Cached::fewer(h, |x, x'| eq_subst_l(|tlb: Tlb| Member<_>(x, tlb), held, Member::insert(before, w, after, x'))),
             linear(_, _) => h,
