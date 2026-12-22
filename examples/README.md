@@ -23,8 +23,8 @@ target/release/heather check --root lib --cache target/k1-cache examples/first-s
 [propositions world](../web/worlds/propositions.hthr) also check.
 
 [`compiler-sketch`](compiler-sketch/sketch.hthr) is the design of the new native
-compiler in 300 lines: a small language, proofs that its code computes a Heather
-loop, and optimizations that carry their proofs. [The design](../docs/native/compiler-design.md)
+compiler in 1,300 lines: a small language, a proof that its code finds a byte in a
+buffer as a Heather loop does, and optimizations that carry their proofs. [The design](../docs/native/compiler-design.md)
 explains it.
 
 ## Needing the previous toolchain

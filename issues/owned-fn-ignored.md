@@ -13,6 +13,6 @@ ownership rules existed to refuse:
     owned fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> { MkPair(xs, xs) }
 
 A reader has every reason to think that something was checked. Refuse both words, with a message
-that says ownership is not checked yet, until step 5 of the
-[compiler design](../docs/native/compiler-design.md) gives `owned` its meaning. `runtime fn` does
+that says ownership is not checked yet, until part E of the
+[compiler design](../docs/native/compiler-design.md) §16 gives `owned` its meaning. `runtime fn` does
 not come back. Files under `lib` that still use either word need changing first.
