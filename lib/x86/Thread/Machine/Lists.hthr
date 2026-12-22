@@ -17,6 +17,19 @@ fn Bool::decide(b: Bool) → Or::<b == true, b == false> {
     }
 }
 
+theorem same_truth(a, b: Bool, h: beq(a, b) == true): a == b {
+    match a generalizing (h) {
+        true => match b generalizing (h) {
+            true => Refl(),
+            false => impossible_ft(h)
+        },
+        false => match b generalizing (h) {
+            true => impossible_ft(h),
+            false => Refl()
+        }
+    }
+}
+
 theorem true_not_false({ b: Bool }, h: b == true, g: b == false): Empty { impossible_tf(chain(flip(h), g)) }
 
 theorem and_left({ a, b: Bool }, h: (a && b) == true): a == true {

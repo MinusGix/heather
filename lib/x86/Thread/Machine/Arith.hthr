@@ -6,11 +6,11 @@ theorem eight_more(k: Nat): mul(8, Succ(k)) == (mul(8, k) + 8) { trans(mul(8, Su
 
 theorem over_one(k, m: Nat): (k + Succ(m)) == (Succ(k) + m) { by omega }
 
-theorem one_down(k, m: Nat, h: Le(mul(8, (k + Succ(m))), 64)): Le(mul(8, (Succ(k) + m)), 64) { le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), 64, 64, nat_cong(|v: Nat| mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h) }
+theorem one_down(k, m: Nat, { n: Nat }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, (Succ(k) + m)), n) { le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(|v: Nat| mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h) }
 
 theorem below_sum(k, m: Nat): k <= (k + m) { by omega }
 
-theorem byte_within(k, m: Nat, h: Le(mul(8, (k + Succ(m))), 64)): Le(mul(8, k), 64) { le_trans(mul(8, k), mul(8, (k + Succ(m))), 64, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h) }
+theorem byte_within(k, m: Nat, { n: Nat }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, k), n) { le_trans(mul(8, k), mul(8, (k + Succ(m))), n, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h) }
 
 theorem pos256: 0 < 256 { by omega }
 
@@ -39,3 +39,5 @@ theorem same_entry(a, b, x: Nat, p: mod(a, 8) == 0, q: mod(b, 8) == 0, h: Le(a, 
     have same: div(a, 8) == div(b, 8) = trans(div(a, 8), div(x, 8), div(b, 8), sym(div(x, 8), div(a, 8), eighth(a, x, p, h, i)), eighth(b, x, q, j, k));
     trans(a, mul(div(a, 8), 8), b, sym(mul(div(a, 8), 8), a, div_mul_of_dvd(a, 8, p)), trans(mul(div(a, 8), 8), mul(div(b, 8), 8), b, by rw(same), div_mul_of_dvd(b, 8, q)))
 }
+
+theorem from_zero(n: Nat): 0 + n == n { by omega }
