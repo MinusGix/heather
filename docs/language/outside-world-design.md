@@ -312,13 +312,15 @@ record Closure<S, A, B> {
 fn map<S, A, B>(xs: List<A>, f: Closure<S, A, B>) → …
 ```
 
-The caller writes a lambda. Where a `Closure` is expected, the elaborator finds `S`: it is all that the body lends.
+**For now one writes the record, like any other** (agreed 2026-12-22). There is no inference for closures:
 
 ```heather
-let lengths = map(names, |name| { greet(&mut w, name); len(name) });      // S is the type of w
+let step = Closure(state = w, call = |w, name| { let w = greet(w, name); MkPair(len(name), w) });
+let result = map(names, step);      // the lengths, and w
 ```
 
-Afterwards the state goes back into `w`. While `map` runs, `w` is lent, so nobody else can use it.
+This moves `w` into the closure and gets it back at the end. A shorter way of writing it can come later. It would find `S` from what the body lends, for any record that says how to
+make one from a state and a function. It has to follow the [rules for surface forms](../elaborator/small-elaborator-design.md#4-what-a-new-surface-form-must-bring).
 
 **Kinds of closure are properties, and anyone can define one.** Rust has three fixed kinds. Here they are ordinary types about a closure:
 
@@ -330,13 +332,12 @@ Afterwards the state goes back into `w`. While `map` runs, `w` is lent, so nobod
 | one that can be copied | `inst c: Clone<S>` | a constraint on `S` like any other |
 | calls that may trade places | `o: AnyOrder(f)` | `neighbours`: `map` leaves the same state in either order. Threads would want this. *Rust can't say it* |
 
-The caller doesn't prove the easy ones. For `|n, x| (x + n, n)`, `Reads` holds by `Refl()`, so the elaborator can fill it in. For a closure that writes to a file, that fails, and the message can say
-which property is missing. For the harder ones, the caller gives a proof.
+For `|n, x| (x + n, n)`, `Reads` holds by `Refl()`. For a closure that writes to a file it doesn't hold, and the refusal should say which property is missing.
 
-**What is built:** the types and theorems, in the sketch. Turning a lambda into a `Closure` isn't. It should work for any record that says how to make one from a state and a function, so that `Closure` isn't special.
+**What is built:** the types and theorems, in the sketch.
 
-**Later: generators.** A function that stops in the middle and goes on later is also a state and a step: `next: S → Option<Pair<Item, S>>`. The elaborator would have to build `S` from the body, as it does here from what is lent. So the
-two should share that work. Nothing needs it yet.
+**Later: generators.** A function that stops in the middle and goes on later is also a state and a step: `next: S → Option<Pair<Item, S>>`. One can write that by hand too. A short form would build `S`
+from the body, as one for closures would. Nothing needs it yet.
 
 ## 9. Programs that may never end
 
@@ -411,7 +412,7 @@ its theorem should be impossible to prove otherwise. I haven't tried that. Readi
 
 **3. What may a program assume about files?** Nothing by default. The list grows only when a theorem needs something (§7).
 
-**4. Callbacks:** §8. *Open:* how a record says that a lambda can make it. A closure that lends something can't be stored for later, since the loan would never end.
+**4. Callbacks:** §8. One writes the record oneself for now. *Later:* a short form, and how a record says that a lambda can make it. A closure that lends something can't be stored for later, since the loan would never end.
 
 **5. Is a thing without data free?** It should be: its representation is "no registers". It has to be tested inside records, across calls and in generic code.
 
@@ -433,7 +434,7 @@ tried at all, not even for a tiny program. Both come before more library.
 ## 12. What to build
 
 1. **String literals.** Done: `"Hi"`, `'é'`, `b"Hi\n"`.
-2. **Lending**: [`&mut`](../../issues/lending-in-k1.md) in parameters and at calls, then callbacks that lend.
+2. **Lending**: [`&mut`](../../issues/lending-in-k1.md) in parameters and at calls. Callbacks that lend are records one writes.
 3. **Types that replace the usual way to lend a part** (question 1).
 4. **The library**: reading, writing, buffers, failures, `Both`, files.
 5. **`Run` as the meaning of a `while` without a reason to end.**

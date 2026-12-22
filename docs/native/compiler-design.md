@@ -148,7 +148,8 @@ point to memory. They need multiplication and division that change method with s
 are ordinary rule theorems: `(a + b) + c` in one pass, `a * b % m` without the full product, a
 sum into a buffer that is about to be dropped.
 
-**What a function arrives as.** This is how the elaborator hands over ordinary code:
+**What a function arrives as.** The compiler reads the elaborated function and never the source, so there is only [one meaning](../elaborator/small-elaborator-design.md#2-can-the-elaborator-be-wrong).
+This is how the elaborator hands over ordinary code:
 
 - `while` and `for` in `f` are the library's one loop
   ([`Loop`](../../lib/std/core/loop.hthr)), named `f::loop`, with the equation `f::loop_eq`.
