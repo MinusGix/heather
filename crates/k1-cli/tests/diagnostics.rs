@@ -56,6 +56,17 @@ fn errors_point_into_the_file_with_and_without_imports() {
     assert!(text.ends_with("Pass `--root lib` to import Heather's library from a checkout\n"), "{text}");
 }
 
+/// A failed proof is tried again with the arithmetic library. Whatever happens
+/// to that attempt, the message is about the proof.
+#[test]
+fn a_mistake_in_a_proof_is_named_when_the_library_is_imported() {
+    let dir = Dir::new("retry");
+    dir.write("main.hthr", "import std::core;\ntheorem t(a, b: Nat): b == a { by rw(nonsense) }\n");
+    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", "cache"]);
+    assert!(!ok, "{text}");
+    assert!(text.starts_with("main.hthr:2:38: error: unknown name `nonsense`"), "{text}");
+}
+
 #[test]
 fn syntax_errors_quote_the_source() {
     let dir = Dir::new("syntax");

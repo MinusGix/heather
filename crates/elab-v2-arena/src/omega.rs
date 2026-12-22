@@ -144,7 +144,15 @@ impl Module {
             } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
                 state.env.add(&decreases::acc_decl(), GAS)?;
             } else {
-                state.env.add(&self.entry(id)?, GAS)?;
+                let entry = self.entry(id)?;
+                match state.env.add(&entry, GAS) {
+                    // The fast kernel has checked this definition and checks
+                    // the finished proof. Tactics can work without its body.
+                    Err(k::Error::Fuel) if let k::Decl::Def { univ_params, ty, .. } = entry => {
+                        state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
+                    }
+                    added => { added?; }
+                }
             }
         }
         Ok(())
@@ -181,7 +189,11 @@ impl Module {
             Ok(())
         })();
         self.tactics = Some(state);
-        let result = prepared.and_then(|_| self.item(ast, root, accept, scratch));
+        // Failing to prepare says nothing about the declaration.
+        let result = match prepared {
+            Ok(()) => self.item(ast, root, accept, scratch),
+            Err(_) => Err(original),
+        };
         let state = self.tactics.as_mut().unwrap();
         state.use_order = false;
         state.dispatching = false;
