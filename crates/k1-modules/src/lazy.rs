@@ -165,10 +165,13 @@ impl<'a> Index<'a> {
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
                 | s::Binary::Gt | s::Binary::Ge, ..)));
-        if tactics || arithmetic || tokens.contains("decreases") || tokens.contains("decreasing") {
+        // A measured function or loop finds proofs about what its conditions say.
+        let measured = tokens.contains("decreases") || tokens.contains("decreasing");
+        if measured { selected.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| self.named(name))); }
+        if tactics || arithmetic || measured {
             selected.extend(self.helpers.iter().copied());
         }
-        let mut full = tactics || live;
+        let mut full = tactics || live || measured;
         let mut unfold = BTreeSet::new();
         let mut bodies = HashMap::default();
         loop {

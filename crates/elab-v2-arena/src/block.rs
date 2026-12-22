@@ -112,7 +112,7 @@ impl Elab<'_, '_> {
                             decreases::loop_measure(self.ast,id).unwrap(),&visible,initial.1,d+1),
                         Stmt::For { iter, capture, body } =>
                             self.for_loop(iter, capture.kind, body, &visible, initial, d + 1),
-                        Stmt::Eval(i) => self.conditional(i, &visible, initial.1, d + 1),
+                        Stmt::Eval(i) => self.branches(i, &visible, initial.1, d + 1),
                         _ => unreachable!(),
                     }.map_err(|e| e.at(stmt.span))?;
                     if visible.is_empty() {
@@ -176,17 +176,17 @@ impl Elab<'_, '_> {
         self.close_block(start, result)
     }
 
-    fn conditional(&mut self, i: Index, slots: &[usize], ty: E, d: usize) -> Result<E> {
-        let X::If { cond, capture: None, yes, no } = self.ast[i].kind else {
-            return Err(Box::<Error>::from("expected if without a capture").at(self.ast[i].span))
+    fn fold_elim(&mut self, ty: E, result: E, sequence: bool, d: usize) -> Result<(E, bool, Option<E>, bool)> {
+        let s = self.state_shape(ty, sequence)?;
+        Ok((self.state_elim(ty, result, d)?, s.base_first, s.element, s.option))
+    }
+    fn branches(&mut self, i: Index, slots: &[usize], ty: E, d: usize) -> Result<E> {
+        let X::If { cond, capture, yes, no } = self.ast[i].kind else {
+            return Err(Box::<Error>::from("expected an `if` statement").at(self.ast[i].span))
         };
-        let (x, t) = self.infer(cond, d)?;
-        let t = self.a.whnf(self.module, t, d)?;
-        let (elim, false_first, _, _) = self.state_elim(t, ty, false, d)
-            .map_err(|e| e.at(self.ast[cond].span))?;
-        let a = self.state_body(yes, slots, false, d)?;
-        let b = self.state_body(no, slots, false, d)?;
-        self.a.apply(elim, &if false_first { [b, a, x] } else { [a, b, x] })
+        let c = self.condition(cond, d)?;
+        self.choose(&c, ty, [yes, no], capture.map(|n| n.kind),
+            &mut |el, b, _| el.state_body(if b { yes } else { no }, slots, false, d), d)
     }
 
     // Nat order is propositional. Decide positivity by Nat elimination.
@@ -209,7 +209,7 @@ impl Elab<'_, '_> {
         let ty = self.a.whnf(self.module,ty,d)?;
         if self.a.get(ty) == Nat { return Ok((test,None)) }
         let m = self.a.shift(old,1)?;
-        let (elim,false_first,_,_) = self.state_elim(ty,E::NAT,false,d)
+        let (elim,false_first,_,_) = self.fold_elim(ty,E::NAT,false,d)
             .map_err(|e| e.at(self.ast[cond].span))?;
         let z = self.a.put(Zero)?;
         let one = self.a.put(Succ(z))?;
@@ -329,7 +329,7 @@ impl Elab<'_, '_> {
         self.ctx.truncate(n+1);
         let call = if let Some((test,ty)) = condition {
             let out = self.a.shift(result,1)?;
-            let (elim,false_first,_,_) = self.state_elim(ty,out,false,d)?;
+            let (elim,false_first,_,_) = self.fold_elim(ty,out,false,d)?;
             let elim = self.a.shift(elim,2)?;
             let test = self.a.shift(test,2)?;
             let stop = self.a.shift(unchanged,2)?;
@@ -374,7 +374,7 @@ impl Elab<'_, '_> {
 
         // Fold into S -> S. The tail consumes the updated head state.
         let transform = self.a.put(Pi(ty, lifted))?;
-        let (elim, empty_first, element, option) = self.state_elim(t, transform, true, d)
+        let (elim, empty_first, element, option) = self.fold_elim(t, transform, true, d)
             .map_err(|e| e.at(self.ast[iter].span))?;
         let v = self.a.put(Var(0))?;
         let base = self.a.put(Lam(ty, v))?;

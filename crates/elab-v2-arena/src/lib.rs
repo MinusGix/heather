@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Declaration-local, elaboration experiment.
 mod block;
+mod condition;
 mod bridge;
 pub mod derive_wire;
 mod decreases;
@@ -528,6 +529,8 @@ impl Module {
             pending: vec![],
             inferred: vec![],
             locals: vec![],
+            facts: vec![],
+            measured: None,
         };
         let instance = ast[root].kind.instance;
         let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
@@ -707,6 +710,10 @@ struct Elab<'a, 'b> {
     pending: Vec<instance::Goal>,
     inferred: Vec<InferredType>,
     locals: Vec<usize>,
+    // Context positions of what the conditions around this place said.
+    facts: Vec<usize>,
+    // The function being defined, if by a measure. Its callback is a fact too.
+    measured: Option<decreases::Measured<'a>>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a> Elab<'a, '_> {
@@ -878,14 +885,7 @@ impl<'a> Elab<'a, '_> {
                     return Ok(v);
                 }
             }
-            X::If { cond, capture: None, yes, no } => {
-                let (x,ty) = self.infer(*cond,d+1)?;
-                let ty = self.a.whnf(self.module,ty,d+1)?;
-                let (elim,false_first,_,_) = self.state_elim(ty,t,false,d+1)?;
-                let a = self.check(*yes,t,d+1)?;
-                let b = self.check(*no,t,d+1)?;
-                return self.a.apply(elim,&if false_first { [b,a,x] } else { [a,b,x] })
-            }
+            &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
@@ -1113,15 +1113,7 @@ impl<'a> Elab<'a, '_> {
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases((*x, n), arms, *motive, None, d);
             }
-            X::If { cond, capture: None, yes, no } => {
-                let (x, ty) = self.infer(*cond, d)?;
-                let ty = self.a.whnf(self.module, ty, d)?;
-                let (a, t) = self.infer(*yes, d)?;
-                let b = self.check(*no, t, d)?;
-                let t = self.a.zonk(t)?;
-                let (elim, false_first, _, _) = self.state_elim(ty, t, false, d)?;
-                return Ok((self.a.apply(elim, &if false_first { [b, a, x] } else { [a, b, x] })?, t));
-            }
+            &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), None, d),
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
             X::Sort(None) => (Sort(0), Sort(1)),
             X::Sort(Some(i)) => {
@@ -1166,6 +1158,16 @@ impl<'a> Elab<'a, '_> {
                 let x = self.check(*a,E::NAT,d)?;
                 return self.predecessor(x, d);
             }
+            X::Binary(op @ (Binary::Gt | Binary::Ge), a, b) => {
+                return self.nat_operation(if *op == Binary::Ge { 2 } else { 3 }, *b, *a, d);
+            }
+            X::Binary(Binary::Sub, a, b) if let Some(sub) = self.module.library("std::num::nat", "sub") => {
+                let x = self.check(*a, E::NAT, d)?;
+                let y = self.check(*b, E::NAT, d)?;
+                let f = self.a.put(Global(sub, 0))?;
+                return Ok((self.a.apply(f, &[x, y])?, E::NAT));
+            }
+            X::Unary(s::Unary::Not, _) | X::Binary(Binary::And | Binary::Or, ..) => return self.bits(i, d),
             // Structural addition, recursive in the right argument.
             X::Binary(Binary::Add, a, b) => {
                 let x = self.check(*a, E::NAT, d)?;

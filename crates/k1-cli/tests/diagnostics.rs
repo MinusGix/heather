@@ -161,3 +161,31 @@ fn help_covers_every_command() {
     let (code, text) = run(&["check", "--frobnicate", "x.hthr"]);
     assert!(code != Some(0) && text.contains("--frobnicate") && text.contains("heather check --help"), "{text}");
 }
+
+#[test]
+fn a_measure_says_why_it_was_refused() {
+    let dir = Dir::new("measure");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    for (body, reason) in [
+        // The arm without the call is the one that knows `0 < i`.
+        ("if 0 < i { 0 } else { f(i - 1) }", "decreases proof failed for `f`: omega: counterexample to "),
+        // The test is about something else.
+        ("if i == 3 { 0 } else { f(i - 1) }", "decreases proof failed for `f`: omega: counterexample to "),
+        ("if i == 3 || 5 < i || i < 2 { f(i - 1) } else { 0 }", "decreases proof failed for `f`: omega: counterexample to "),
+        ("let g = f; 0", "recursive reference to `f` must be directly called"),
+        ("if i != 0 { f() } else { 0 }", "recursive call to `f` is missing the argument `i`"),
+    ] {
+        let text = run(&format!("import std::core;\nfn f(i: Nat) → Nat decreases i {{ {body} }}"));
+        assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
+    }
+    let text = run("import std::core;\naxiom P: Sort;\nfn f(i: Nat) → Nat decreases i { if P { f(i - 1) } else { 0 } }");
+    assert!(text.contains("this proposition has no `Decide` instance, so it can't be tested: P"), "{text}");
+    dir.write("bare.hthr", "fn f(i: Nat) → Nat decreases i { if 0 < i { f(i - 1) } else { 0 } }");
+    let text = dir.check(&["bare.hthr", "--cache", "cache"]);
+    assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);
+}

@@ -81,7 +81,8 @@ struct Matrix<'a> {
     used: Vec<bool>,
     inferred: Option<E>,
     recursive: bool,
-    general: Vec<SymId>,
+    // The flag tells whether it is a fact, which may have no name.
+    general: Vec<(Option<SymId>, bool)>,
     varied: u64,
     nat_motive: Option<E>,
     // Context positions, in order, whose bindings the next split generalizes.
@@ -405,6 +406,8 @@ impl Module {
             ctx,
             lets: vec![],
             locals: vec![],
+            facts: vec![],
+            measured: None,
             pending: vec![],
             inferred: vec![],
         };
@@ -988,7 +991,7 @@ impl Elab<'_, '_> {
             let (index, dom) = self.local(name.kind).ok_or("unknown generalizing local")?;
             ensure(self.a.get(x) != Var(index as u32) && self.visible(name.kind).is_none()
                 && !selected.iter().any(|&(i,_,_)| i == index), "invalid generalizing local")?;
-            selected.push((index, name.kind, dom));
+            selected.push((index, (Some(name.kind), false), dom));
         }
         // Direct recursive calls may pass new accumulators. Only
         // abstract changed explicit arguments, so a named IH in an
@@ -1011,7 +1014,20 @@ impl Elab<'_, '_> {
                                 "fixed recursive parameter depends on accumulator")?;
                         }
                     }
-                    selected.push((h.params.len() - 1 - i, p.kind.name.kind, self.ctx[i].1));
+                    selected.push((h.params.len() - 1 - i, (Some(p.kind.name.kind), false), self.ctx[i].1));
+                }
+            }
+        }
+        // What a condition said about the value should hold of its cases. So
+        // should the bound on a recursive call.
+        if annotation.is_none() && expected.is_some() && let Var(at) = self.a.get(x)
+            && !self.facts.is_empty() && arms.iter().any(|a| self.wants_facts(a.kind.body)) {
+            let at = self.ctx.len() - 1 - at as usize;
+            for &i in &self.facts {
+                let index = self.ctx.len() - 1 - i;
+                if i > at && !selected.iter().any(|s| s.0 == index)
+                    && self.a.depends_on(self.ctx[i].1, (i - at - 1) as u32, d)? {
+                    selected.push((index, (self.ctx[i].0, true), self.ctx[i].1));
                 }
             }
         }
@@ -1985,16 +2001,18 @@ impl Elab<'_, '_> {
         let body = matrix.arms[first.arm].kind.body;
         let start = self.ctx.len();
         let mut target = goal;
-        for &name in &matrix.general {
+        for &(name, fact) in &matrix.general {
             let head = self.a.whnf(self.module,target,d)?;
             let Pi(dom, cod) = self.a.get(head) else { return Err("expected generalized motive".into()) };
             // The generalized parameter is still an outer binding, even
             // though its lambda follows the pattern fields in the minor.
-            let shadowed = first.bindings.iter().any(|&(_, n)| n == name);
-            self.ctx.push(((!shadowed).then_some(name), dom));
+            let shadowed = first.bindings.iter().any(|&(_, n)| Some(n) == name);
+            if fact { self.facts.push(self.ctx.len()) }
+            self.ctx.push((name.filter(|_| !shadowed), dom));
             target = cod;
         }
         let mut value = self.check(body, target, d)?;
+        self.facts.retain(|&i| i < start);
         while self.ctx.len() > start {
             let (_,dom) = self.ctx.pop().unwrap();
             value = self.a.put(Lam(dom,value))?;
@@ -2126,11 +2144,24 @@ impl Arena {
     }
 }
 
+impl Family {
+    /// The constructor for `true` or `false`, of a family known to be a `Bool`.
+    pub(super) fn two_valued(&self, yes: bool) -> u32 {
+        let first = ["true", "True"].contains(&&*self.ctors[0].name);
+        self.first_ctor + u32::from(first != yes)
+    }
+}
+
+pub(super) struct StateShape {
+    /// Whether `false`, `Nil` or `None` is declared first.
+    pub base_first: bool,
+    pub element: Option<E>,
+    pub option: bool,
+}
+
 impl Elab<'_, '_> {
     // Validate the whole shape before using a user-defined family as a fold.
-    pub(super) fn state_elim(&mut self, ty: E, result: E, sequence: bool, d: usize)
-        -> Result<(E, bool, Option<E>, bool)>
-    {
+    pub(super) fn state_shape(&mut self, ty: E, sequence: bool) -> Result<StateShape> {
         let (head, args) = self.a.head_args(ty);
         let Global(id, ls) = head else { return Err("expected List, Option or Bool".into()) };
         let f = self.module.families.get(&id).ok_or("expected inductive")?;
@@ -2161,10 +2192,21 @@ impl Elab<'_, '_> {
             ensure(full.fields == 0, error)?;
             None
         };
-        let level = self.carrier_level(result, d)?;
-        let rec = self.a.levels.rec(f.rec, ls, level)?;
+        Ok(StateShape { base_first: first, element, option })
+    }
+
+    /// The recursor of such a family, with the same result for every value.
+    pub(super) fn state_elim(&mut self, ty: E, result: E, d: usize) -> Result<E> {
         let body = self.a.shift(result, 1)?;
-        Ok((self.a.recursor(rec, &args, ty, body)?, first, element, option))
+        let level = self.carrier_level(result, d)?;
+        self.state_elim_over(ty, body, level)
+    }
+
+    /// The same with a result that depends on the value.
+    pub(super) fn state_elim_over(&mut self, ty: E, motive: E, level: u32) -> Result<E> {
+        let (Global(id, ls), args) = self.a.head_args(ty) else { return Err("expected inductive".into()) };
+        let rec = self.a.levels.rec(self.module.families[&id].rec, ls, level)?;
+        self.a.recursor(rec, &args, ty, motive)
     }
 }
 
