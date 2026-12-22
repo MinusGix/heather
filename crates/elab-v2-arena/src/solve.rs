@@ -283,6 +283,20 @@ impl Arena {
         self.decided.clear();
         self.abandoned.clear();
     }
+    /// Whether what a term is depends on an unsolved variable.
+    pub(super) fn open_head(&self, mut x: ExprId) -> bool {
+        loop {
+            match self.get(x) {
+                App(f, _) => x = f,
+                Meta(m) => match self.slots[m.0 as usize].solution {
+                    Some(solution) => x = solution,
+                    None => return true,
+                },
+                _ => return false,
+            }
+        }
+    }
+
     #[inline]
     pub(super) fn sharing(&self) -> bool {
         self.nodes.len() >= 128
@@ -419,7 +433,7 @@ impl Arena {
     }
     #[inline]
     pub fn tick(&mut self, d: usize) -> Result<()> {
-        ensure(d < 160, "depth")?;
+        ensure(d < heather_k1::nesting::limit(), "depth")?;
         self.levels.charge(1)
     }
     // Every slot is closed over its creation context, oldest argument first.

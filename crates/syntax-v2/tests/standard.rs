@@ -82,6 +82,20 @@ fn imports_and_designations() {
 }
 
 #[test]
+fn actions_inside_expressions_print_where_they_stand() {
+    let a = round_trip("
+        fn f -> M { let x = g((<- a), (<- b(<- c))); <- d(x); if (<- e).on { h(<- i) } else { j }; k(|y| l((<- m(y)))) }
+        fn g -> M { match x { A => p((<- q)), B => r }; <- s }
+    ");
+    let text = format_ast(&a);
+    assert!(!text.contains('#') && !text.contains("Bind::seq"), "{text}");
+    for s in ["g((<- a), (<- b(<- c)))", "<- d(x);", "if (<- e).on {", "h(<- i)", "l((<- m(y)))", "=> p((<- q))"] {
+        assert!(text.contains(s), "{s}: {text}");
+    }
+    round_trip(&format!("fn f -> M {{ pure({}) }}", ["(<- x)"; 300].join(" + ")));
+}
+
+#[test]
 fn binding_matches_and_long_continuations() {
     let a = round_trip("
         fn f -> Tac<T> { match <- view(<- quote_term(t)) { Some(x) => pure(x), _ => fallback } }

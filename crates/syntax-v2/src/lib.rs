@@ -68,6 +68,18 @@ pub struct Ast<'s> {
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
     pub patterns: Vec<Node<Pattern>>,
+    /// Source positions of the constructors whose name is also declared
+    /// elsewhere in their namespace, in order. See [Ast::shares_name].
+    pub shared: Vec<u32>,
+}
+
+impl Ast<'_> {
+    /// Whether another declaration beside this constructor's type has the same
+    /// name. Such a constructor is published as `Type::name` alone, and one
+    /// that no other declaration competes with also by its bare name.
+    pub fn shares_name(&self, constructor: Name) -> bool {
+        self.shared.binary_search(&constructor.span.start).is_ok()
+    }
 }
 
 /// Source forms retained alongside the ordinary arena nodes. Consumers that
@@ -144,6 +156,11 @@ pub enum Surface {
     Decreases(DeclId, ExprId),
     /// The outer call in Bind::seq(value, |fresh| match fresh { ... }).
     BindingMatch(ExprId),
+    /// The result of an action written as `(<- value)` inside an expression.
+    Action(ExprId, ExprId),
+    /// The call that runs such an action before the expression around it, and
+    /// whether the action is a statement `<- value;` of its own.
+    RunFirst(ExprId, bool),
     EquationMatch(ExprId, Name),
     Calculation(ExprId),
     Within(ExprId),

@@ -1,0 +1,275 @@
+#![forbid(unsafe_code)]
+//! Forms that programs over large data types lean on: constructor names shared
+//! between types, matches on several values, recursion under a function field,
+//! records that extend records, and operators for a program's own types.
+use heather_elab_v2_arena::Module;
+use heather_k1::wire;
+use heather_syntax_v2::parse_file;
+
+fn run(src: &str) -> Result<Module, String> {
+    let mut m = Module::default();
+    let mut batch = vec![];
+    let ast = parse_file(src);
+    if let Some(e) = ast.errors.first() { return Err(format!("{e:?}")) }
+    m.extend_with(&ast, |d| batch.push(d)).map_err(|e| e.message)?;
+    // The small kernel has to agree with everything accepted here.
+    let ds = m.reference_batch(0, &batch).unwrap();
+    assert_eq!(wire::replay(&wire::encode(&ds).unwrap(), Default::default()).unwrap().len(), m.len());
+    Ok(m)
+}
+
+fn accept(src: &str) { if let Err(e) = run(src) { panic!("{e}\n{src}") } }
+
+fn refuse(src: &str, why: &str) {
+    let Err(e) = run(src) else { panic!("accepted\n{src}") };
+    assert!(e.contains(why), "expected {why:?}, got {e:?}\n{src}");
+}
+
+const COLOR: &str = "inductive C { red, green, blue }\n";
+const LIST: &str = "inductive L<A> { nil, cons(x: A, xs: L<A>) }\n";
+const PROG: &str = "inductive P<A> { ret(a: A), bad, may(d: Nat, rest: P<A>), next(k: Nat -> P<A>) }\n";
+
+#[test]
+fn matches_on_several_values() {
+    accept(&format!("{COLOR}{}", r#"fn f(a, b: C) -> Nat { match (a, b) { (red, green) => 1, (_, blue) => 2, _ => 3 } }
+        theorem t1: f(red, green) == 1 { Refl() }
+        theorem t2: f(red, blue) == 2 { Refl() }
+        theorem t3: f(green, green) == 3 { Refl() }
+        theorem t4(a: C): f(a, blue) == 2 { match a { red => Refl(), green => Refl(), blue => Refl() } }"#));
+    accept(&format!("{COLOR}{}", r#"fn f(a, b: C) -> C { match (a, b) { (red, y) => y, (x, blue) => x, (x, y) => b } }
+        theorem t1: f(red, green) == green { Refl() }
+        theorem t2: f(green, blue) == green { Refl() }
+        theorem t3: f(blue, green) == green { Refl() }"#));
+    accept(&format!("{COLOR}{}", r#"fn g(a: C) -> C { a }
+        fn f(a, b: C) -> Nat { match (g(a), g(b)) { (red, green) => 1, (x, blue) => match x { red => 5, _ => 6 }, _ => 3 } }
+        theorem t1: f(red, green) == 1 { Refl() }
+        theorem t2: f(blue, blue) == 6 { Refl() }"#));
+    accept(&format!("{LIST}{}", r#"struct T { a: Nat, b: Nat }
+        fn zip(xs, ys: L<Nat>) -> L<T> { match (xs, ys) { (cons(x, xs), cons(y, ys)) => cons(T { a: x, b: y }, zip(xs, ys)), _ => nil } }
+        theorem t: zip(cons(1, cons(2, nil)), cons(3, nil)) == cons(T { a: 1, b: 3 }, nil) { Refl() }"#));
+    accept(&format!("{LIST}{}", r#"fn take<A>(n: Nat, xs: L<A>) -> L<A> { match (n, xs) { (Zero, _) => nil, (Succ(n), nil) => nil, (Succ(n), cons(x, xs)) => cons(x, take(n, xs)) } }
+        theorem t: take(2, cons(7, cons(8, cons(9, nil)))) == cons(7, cons(8, nil)) { Refl() }"#));
+    accept(&format!("{COLOR}{}", r#"fn V(c: C) -> Type { match c { red => Nat, _ => C } }
+        fn f(c: C, v: V(c)) -> Nat { match (c, v) { (red, Zero) => 0, (red, n) => n, (green, red) => 7, _ => 9 } }
+        theorem t: f(red, 5) == 5 { Refl() }
+        theorem u: f(green, red) == 7 { Refl() }
+        theorem v: f(blue, red) == 9 { Refl() }"#));
+    accept(r#"fn f(a, b: Nat) -> Nat { match (a, b) { (0, 0) => 1, (3, _) => 2, (_, 2) => 5, _ => 0 } }
+        theorem t: f(3, 2) == 2 { Refl() }
+        theorem u: f(4, 2) == 5 { Refl() }"#);
+}
+
+#[test]
+fn several_values_are_still_checked() {
+    refuse(&format!("{COLOR}{}", r#"fn f(a, b: C) -> Nat { match (a, b) { (_, _) => 1, (red, red) => 2 } }"#), "duplicate arm or unreachable pattern");
+    refuse(&format!("{COLOR}{}", r#"fn f(a, b: C) -> Nat { match (a, b) { (red, _) => 1, (_, red) => 2 } }"#), "missing arm");
+    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, r), _ => 0 } }"#), "expected recursive child");
+}
+
+#[test]
+fn recursion_under_a_function_field() {
+    accept(&format!("{PROG}{}", r#"fn bind<A, B>(m: P<A>, f: A -> P<B>) -> P<B> { match m { ret(a) => f(a), bad => bad, may(d, rest) => may(d, bind(rest, f)), next(k) => next(|b| bind(k(b), f)) } }
+        theorem t: bind(next(|i| ret(i)), |x| ret(x + 1)) == next(|i| ret(i + 1)) { Refl() }"#));
+    accept(&format!("{PROG}{}", r#"fn up<A>(p: P<A>, left: Nat) -> P<A> { match (p, left) { (next(_), Zero) => bad, (next(k), Succ(left)) => next(|b| up(k(b), left)), (may(d, rest), left) => may(d, up(rest, left)), (p, _) => p } }
+        theorem t: up(next(|i| ret(i)), 0) == P::bad::<Nat> { Refl() }
+        theorem t2: up(next(|i| ret(i)), 1) == next(|i| ret(i)) { Refl() }"#));
+    accept(&format!("{PROG}{}", r#"fn orl<A>(d: Nat, s, l: P<A>) -> P<A> { match (d, s, l) { (d, bad, bad) => bad, (d, bad, l) => may(d, l), (d, may(o, r), l) => may(o, orl(d, r, l)), (d, next(k), l) => match l { next(j) => next(|b| orl(d, k(b), j(b))), _ => bad }, (_, s, _) => s } }"#));
+    // The recursive call is what it says it is, not whatever the statement needs.
+    refuse(&format!("{PROG}{}", r#"fn id2(m: P<Nat>) -> P<Nat> { match m { next(k) => next(|b| id2(k(b))), p => p } }
+        theorem t: id2(next(|i| ret(i))) == next(|i| ret(i + 1)) { Refl() }"#), "K1 rejected declaration");
+}
+
+#[test]
+fn a_last_arm_may_name_the_value() {
+    accept(&format!("{PROG}{}", r#"fn f(m: P<Nat>) -> P<Nat> { match m { bad => ret(1), other => other } }
+        theorem t: f(bad) == ret(1) { Refl() }
+        theorem u: f(ret(5)) == ret(5) { Refl() }"#));
+    accept(r#"fn f(n: Nat) -> Nat { match n { 0 => 7, 2 => 9, other => other } }
+        theorem t: f(2) == 9 { Refl() }
+        theorem u: f(5) == 5 { Refl() }
+        fn g(a: Nat) -> Nat { match Succ(a) { 1 => 7, other => other } }
+        theorem v(a: Nat): g(Succ(a)) == Succ(Succ(a)) { Refl() }"#);
+    refuse(&format!("{COLOR}fn f(a: C) -> C {{ match a {{ other => other, red => a }} }}"), "missing arm");
+}
+
+#[test]
+fn constructors_with_shared_names() {
+    const SIZES: &str = "inductive S { b8, b16 }\ninductive T { b16, b32 }\n";
+    accept(&format!("{SIZES}{}", r#"
+        fn up(s: S) -> T { match s { b8 => T::b32, b16 => T::b16 } }
+        fn down(t: T) -> S { match t { b16 => b16, b32 => b8 } }
+        theorem t: up(S::b16) == T::b16 { Refl() }
+        theorem u: down(up(S::b8)) == S::b8 { Refl() }"#));
+    // With nothing to say which type is meant, the bare name is refused.
+    refuse(&format!("{SIZES}theorem t: b16 == b16 {{ Refl() }}"), "unknown name `b16`");
+    refuse(&format!("{SIZES}fn f -> S {{ T::b16 }}"), "type mismatch");
+    refuse(&format!("{SIZES}fn f -> S {{ S::b32 }}"), "S::b32");
+}
+
+const RECORDS: &str = "struct User { a: Nat, b: Nat }
+    struct Sys { cpl: Nat }
+    record Regs extends User as user, Sys as system { other: Nat }
+    record Cpu extends Regs as regs { id: Nat }\n";
+
+#[test]
+fn records_extend_records() {
+    accept(&format!("{RECORDS}{}", r#"
+        fn cpl(c: Cpu) -> Nat { c.cpl }
+        fn regs(c: Cpu) -> Regs { c }
+        fn mk(u: User, s: Sys) -> Regs { Regs { user: u, system: s, other: 3 } }
+        fn set(c: Cpu) -> Cpu { c with { a = Succ(c.a), id = 4, cpl = 7 } }
+        theorem t1(c: Cpu): set(c).cpl == 7 { Refl() }
+        theorem t2(c: Cpu): set(c).a == Succ(c.a) { Refl() }
+        theorem t3(c: Cpu): set(c).b == c.b { Refl() }
+        theorem t4(c: Cpu): set(c).other == c.other { Refl() }
+        theorem t5(u: User, s: Sys): mk(u, s).cpl == s.cpl { Refl() }"#));
+    let bad = |f: &str, why: &str| refuse(&format!("{RECORDS}{f}"), why);
+    bad("fn f(c: Cpu) -> Cpu { c with { foo = 1 } }", "unknown update field `foo`");
+    bad("fn f(c: Cpu) -> Cpu { c with { cpl = 1, cpl = 2 } }", "duplicate update field `cpl`");
+    bad("fn f(r: Regs, s: Sys) -> Regs { r with { system = s, cpl = 2 } }", "`cpl` is part of `system`");
+    bad("fn f(u: User) -> Regs { Regs { user: u, other: 3 } }", "missing required field `system`");
+    bad("fn f(c: Cpu) -> Nat { c.foo }", "unknown field or method `foo`");
+    bad("theorem f(c: Cpu): (c with { cpl = 2 }).cpl == 3 { Refl() }", "K1 rejected declaration");
+    bad("record Z extends Nat as n { a: Nat }", "a parent must be a record or a class");
+}
+
+#[test]
+fn operators_for_a_programs_own_types() {
+    const OPS: &str = "inductive B { off, on }
+        fn both(a, b: B) -> B { match a { off => off, on => b } }
+        fn either(a, b: B) -> B { match a { off => b, on => on } }
+        fn differ(a, b: B) -> B { match (a, b) { (off, b) => b, (on, off) => on, (on, on) => off } }
+        class Bits<A> { band: A -> A -> A, bor: A -> A -> A, bxor: A -> A -> A, shl: A -> Nat -> A, shr: A -> Nat -> A }
+        class Divide<A> { div: A -> A -> A, rem: A -> A -> A }
+        designation & := Bits::band; designation | := Bits::bor; designation ^ := Bits::bxor;
+        designation << := Bits::shl; designation >> := Bits::shr;
+        designation / := Divide::div; designation % := Divide::rem;
+        instance Bits<B> { band := both, bor := either, bxor := differ, shl := |a, n| off, shr := |a, n| a }
+        instance Divide<B> { div := |a, b| a, rem := |a, b| b }\n";
+    accept(&format!("{OPS}{}", r#"
+        theorem t1: (on & off) == off { Refl() }
+        theorem t2: (on | off) == on { Refl() }
+        theorem t3: (on ^ on) == off { Refl() }
+        theorem t4: (on << 3) == off { Refl() }
+        theorem t5: (on >> 3) == on { Refl() }
+        theorem t6: (on / off) == on { Refl() }
+        theorem t7: (on % off) == off { Refl() }"#));
+    refuse(&format!("{OPS}fn f(a: Nat) -> Nat {{ a & a }}"), "no instance");
+    refuse("fn f(a: Nat) -> Nat { a & a }", "unknown name `&`");
+}
+
+#[test]
+fn if_infers_its_type() {
+    accept(&format!("inductive Bool {{ false, true }}\n{}", r#"
+        fn f(b: Bool) -> Nat { let n = if b { 1 } else { 2 }; n + 1 }
+        theorem t: f(true) == 2 { Refl() }
+        theorem u: f(false) == 3 { Refl() }"#));
+    refuse("inductive Bool { false, true } fn f(b: Bool) -> Nat { let n = if b { 1 } else { true }; 3 }", "type mismatch");
+}
+
+#[test]
+fn an_actions_type_picks_its_bind() {
+    const TWO: &str = r#"struct Box<A> { val: A }
+        struct Tag<A> { val: A, tag: Nat }
+        fn bind(a, b: Nat) -> Nat { a }
+        namespace Box { fn bind<A, B>(m: Box<A>, f: A -> Box<B>) -> Box<B> { f(m.val) } fn one -> Box<Nat> { MkBox(1) } }
+        namespace Tag { fn bind<A, B>(m: Tag<A>, f: A -> Tag<B>) -> Tag<B> { MkTag(f(m.val).val, Succ(m.tag)) } fn two -> Tag<Nat> { MkTag(2, 0) } }"#;
+    accept(&format!("{TWO}{}", r#"
+        fn f -> Box<Nat> { let x <- Box::one; MkBox(Succ(x)) }
+        fn g -> Tag<Nat> { let x <- Tag::two; let y <- Tag::two; MkTag(Succ(y), 0) }
+        fn h(m: Tag<Nat>) -> Tag<Nat> { let x <- m; Tag::two }
+        theorem t: f == MkBox(2) { Refl() }
+        theorem u: g.tag == 1 { Refl() }
+        theorem v(m: Tag<Nat>): h(m).tag == Succ(m.tag) { Refl() }"#));
+    // A `bind` declared nearer still wins.
+    accept(&format!("{TWO}{}", r#"
+        namespace Mine {
+            fn bind<A, B>(m: Box<A>, f: A -> Box<B>) -> Nat { 7 }
+            fn k -> Nat { let x <- Box::one; MkBox(x) }
+        }
+        theorem t: Mine::k == 7 { Refl() }"#));
+    refuse(&format!("{TWO} fn f -> Box<Nat> {{ let x <- 3; MkBox(x) }}"), "expected function");
+}
+
+#[test]
+fn arguments_wait_for_their_types() {
+    const MAP: &str = "inductive L<A> { nil, cons(x: A, xs: L<A>) } struct P { a: Nat, b: Nat }
+        fn map<A, B>(f: A -> B, xs: L<A>) -> L<B> { match xs { nil => nil, cons(x, r) => cons(f(x), map(f, r)) } }
+        fn compose<A, B, C>(f: A -> B, g: B -> C) -> A -> C { |x| g(f(x)) }\n";
+    accept(&format!("{MAP}{}", r#"
+        fn firsts(xs: L<P>) -> L<Nat> { map(|x| x.a, xs) }
+        fn reset(xs: L<P>) -> L<P> { map(|x| x with { a = 3 }, xs) }
+        fn later -> L<P> -> L<Nat> { map(|x| x.b) }
+        fn both(xs: L<P>) -> Nat { let ys = map(|x| x.a, xs); 3 }
+        fn chain -> P -> Nat { compose(|p: P| p.a, |n| Succ(n)) }
+        theorem t: firsts(cons(MkP(4, 5), nil)) == cons(4, nil) { Refl() }
+        theorem u: reset(cons(MkP(4, 5), nil)) == cons(MkP(3, 5), nil) { Refl() }
+        theorem v: chain(MkP(4, 5)) == 5 { Refl() }"#));
+    refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(|x| x.c, xs) }}"), "unknown field or method `c`");
+    refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(|x| x, xs) }}"), "type mismatch");
+    refuse(&format!("{MAP} fn f -> Nat {{ let g = compose(|x| x, |y| y); 3 }}"), "unsolved universe");
+}
+
+#[test]
+fn an_underscore_argument_is_inferred() {
+    const VEC: &str = "inductive V: Nat -> Sort { VNil: V(0), VCons(n: Nat, x: Nat, xs: V(n)): V(Succ(n)) }
+        fn len(n: Nat, v: V(n)) -> Nat { n }\n";
+    accept(&format!("{VEC}{}", r#"
+        fn one -> V(1) { VCons(_, 7, VNil) }
+        theorem t: one == VCons(0, 7, VNil) { Refl() }
+        theorem u: len(_, one) == 1 { Refl() }"#));
+    refuse(&format!("{VEC} fn pick(a, b: Nat) -> Nat {{ a }} fn f -> Nat {{ pick(1, _) }}"), "unsolved hole `_`");
+}
+
+#[test]
+fn instances_see_through_aliases() {
+    accept(r#"inductive O<A> { none, some(x: A) }
+        inductive W: Nat -> Sort { mk(n: Nat): W(n) }
+        fn Byte -> Sort { W(8) }
+        class Size<A> { size: A -> Nat }
+        fn size<A>(inst d: Size<A>, x: A) -> Nat { d.size(x) }
+        instance({ n: Nat }) Size<W(n)> { size := |x| n }
+        fn sizeO<A>(inst d: Size<A>, x: O<A>) -> Nat { match x { none => 0, some(y) => size(y) } }
+        instance<A>(inst d: Size<A>) Size<O<A>> { size := sizeO }
+        fn f(x: O<Byte>) -> Nat { size(x) }
+        theorem t(b: Byte): f(some(b)) == 8 { Refl() }"#);
+    // Going round in a circle is still refused.
+    refuse(r#"class Size<A> { size: A -> Nat }
+        fn size<A>(inst d: Size<A>, x: A) -> Nat { d.size(x) }
+        fn Alias(A: Sort) -> Sort { A }
+        fn again<A>(inst d: Size<Alias(A)>, x: A) -> Nat { 0 }
+        instance<A>(inst d: Size<Alias(A)>) Size<A> { size := again }
+        inductive One { one }
+        fn f -> Nat { size(one) }"#, "no instance");
+}
+
+#[test]
+fn actions_inside_an_expression_run_first() {
+    // Every action logs its number, so the log shows the order they ran in.
+    const LOG: &str = r#"inductive L { nil, cons(x: Nat, xs: L) }
+        struct Out<A> { val: A, log: L }
+        inductive Sem<A> { run(f: L -> Out<A>) }
+        inductive Two { one, two }
+        namespace Sem {
+            fn go<A>(m: Sem<A>, s: L) -> Out<A> { match m { run(f) => f(s) } }
+            fn pure<A>(a: A) -> Sem<A> { run(|s| MkOut(a, s)) }
+            fn bind<A, B>(m: Sem<A>, f: A -> Sem<B>) -> Sem<B> { run(|s| go(f(go(m, s).val), go(m, s).log)) }
+            fn say(n: Nat) -> Sem<Nat> { run(|s| MkOut(n, cons(n, s))) }
+            fn pick(n: Nat) -> Sem<Out<Nat>> { pure(MkOut(n, nil)) }
+        }
+        fn sum(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(sum(k, b)) } }"#;
+    accept(&format!("{LOG}\n{}", r#"
+        fn f -> Sem<Nat> { Sem::pure(sum((<- Sem::say(1)), (<- Sem::say(2)))) }
+        theorem in_order: Sem::go(f, nil) == MkOut(3, cons(2, cons(1, nil))) { Refl() }
+        fn g -> Sem<Nat> { let x = (<- Sem::say(1)); <- Sem::say(5); let y <- Sem::say(Succ((<- Sem::say(x)))); Sem::pure(y) }
+        theorem statements: Sem::go(g, nil) == MkOut(2, cons(2, cons(1, cons(5, cons(1, nil))))) { Refl() }
+        fn h(t: Two) -> Sem<Nat> { match t { one => Sem::pure((<- Sem::say(1))), two => Sem::say(Succ((<- Sem::say(3)))) } }
+        theorem only_its_arm: Sem::go(h(one), nil) == MkOut(1, cons(1, nil)) { Refl() }
+        fn k -> Sem<Nat> { Sem::pure((<- Sem::pick((<- Sem::say(4)))).val) }
+        theorem inside_out: Sem::go(k, nil) == MkOut(4, cons(4, nil)) { Refl() }
+        fn l -> Sem<Nat> { Sem::bind(Sem::say(1), |x| Sem::pure((<- Sem::say(x)))) }
+        theorem under_a_lambda: Sem::go(l, nil) == MkOut(1, cons(1, cons(1, nil))) { Refl() }"#));
+    refuse(&format!("{LOG}\nfn f -> Nat {{ Succ((<- Sem::say(1))) }}"), "type mismatch");
+    refuse("axiom a: f((<- b));", "a block, arm or lambda around this action");
+    refuse("fn f -> M { while (<- c) { g; } x }", "a loop condition without actions");
+}

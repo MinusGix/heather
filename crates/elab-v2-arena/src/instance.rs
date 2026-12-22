@@ -104,6 +104,19 @@ impl Arena {
         }
         Ok(size)
     }
+
+    // An alias is as large as what it stands for, wherever it occurs.
+    fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<usize> {
+        let mut todo = vec![t];
+        let mut size = 0;
+        while let Some(e) = todo.pop() {
+            let e = self.whnf(module, e, 0)?;
+            let (_, args) = self.head_args(e);
+            size += 1 + args.len();
+            todo.extend(args);
+        }
+        Ok(size)
+    }
 }
 pub(super) struct Goal {
     hole: E,
@@ -165,7 +178,7 @@ impl Search<'_> {
         module: &Module,
         a: &mut Arena,
         ty: E,
-        path: &mut Vec<(Head, usize)>,
+        path: &mut Vec<(Head, usize, E)>,
         failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
     ) -> Result<E> {
@@ -204,11 +217,17 @@ impl Search<'_> {
             return Err("no instance".into());
         }
         let weight = a.weight(ty)?;
-        if !(path.len() < 24 && path.iter().all(|&(h, w)| h != key[0] || weight < w)) {
+        let mut decreases = path.len() < 24;
+        for &(head, w, outer) in path.iter() {
+            if !decreases { break }
+            decreases = head != key[0] || weight < w
+                || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, outer)?;
+        }
+        if !decreases {
             *hit_cycle = true;
             return Err("non-decreasing instance search".into());
         }
-        let parent = (key[0], weight);
+        let parent = (key[0], weight, ty);
         let mut local_cycle = false;
         for (id, modes, _, _) in module.instances.candidates(key.clone()) {
             a.tick(0)?;

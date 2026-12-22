@@ -508,6 +508,7 @@ impl Module {
             function: None,
             recursive_defaults: &[],
             recursive_parent: None,
+            late: vec![],
             children,
             a: arena,
             ctx,
@@ -535,7 +536,7 @@ impl Module {
         el.resolve()?;
         if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
             let term = el.a.zonk(term)?;
-            body = Some(el.a.close_recursive_fold(term, parent)?);
+            body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
         }
         let key = if instance {
             ensure(
@@ -647,6 +648,17 @@ struct Child {
     field: usize,
     ih: usize,
     varied: u64,
+    // How many arguments the field takes before it is a smaller value.
+    arity: usize,
+}
+
+/// An argument that waits for its type. The hole stands for it meanwhile.
+#[derive(Clone, Copy)]
+struct Late {
+    source: Index,
+    ty: E,
+    hole: E,
+    depth: usize,
 }
 
 struct Elab<'a, 'b> {
@@ -655,6 +667,7 @@ struct Elab<'a, 'b> {
     function: Option<(&'a s::Header, Index)>,
     recursive_defaults: &'b [(usize, E)],
     recursive_parent: Option<u32>,
+    late: Vec<Late>,
     children: &'b mut Vec<Child>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
@@ -706,7 +719,71 @@ impl<'a> Elab<'a, '_> {
         self.check_at(i, t, d, false)
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span))
+        let base = self.late.len();
+        let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
+        self.close(base, x, d)
+    }
+
+    /// Check an argument. One that needs a type which later arguments or the
+    /// goal still have to supply is left open for [Self::settle].
+    fn argument(&mut self, mut i: Index, t: E, d: usize) -> Result<E> {
+        while let X::Group(x) = self.ast[i].kind { i = x; }
+        let hole = match &self.ast[i].kind {
+            X::Hole(None) => self.implicit(t)?,
+            X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
+            _ => return self.check(i, t, d),
+        };
+        self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len() });
+        Ok(hole)
+    }
+
+    // Whether a parameter written without a type still has an unknown one.
+    fn awaits_domain(&mut self, ps: &[s::Node<s::Param>], mut t: E, d: usize) -> Result<bool> {
+        for p in ps {
+            t = self.a.whnf(self.module, t, d)?;
+            let Pi(dom, cod) = self.a.get(t) else { return Ok(self.a.open_head(t)) };
+            if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
+                let dom = self.a.whnf(self.module, dom, d)?;
+                if self.a.open_head(dom) { return Ok(true) }
+            }
+            t = cod;
+        }
+        Ok(false)
+    }
+
+    fn close<T>(&mut self, base: usize, result: Result<T>, d: usize) -> Result<T> {
+        if self.late.len() == base { return result }
+        let result = result.and_then(|x| self.settle(base, d).map(|()| x));
+        self.late.truncate(base);
+        result
+    }
+
+    /// Finish the arguments left open since `base`, those with known types first.
+    fn settle(&mut self, base: usize, d: usize) -> Result<()> {
+        while self.late.len() > base {
+            let mut next = base;
+            for i in base..self.late.len() {
+                let Late { source, ty, .. } = self.late[i];
+                if let X::Lambda(ps, _) = &self.ast[source].kind && !self.awaits_domain(ps, ty, d)? {
+                    next = i;
+                    break;
+                }
+                // Plain holes are filled by the others, so they come last.
+                if matches!(self.ast[self.late[next].source].kind, X::Hole(_)) { next = i; }
+            }
+            let Late { source, ty, hole, depth } = self.late.remove(next);
+            ensure(depth == self.ctx.len(), "argument left open under a binder")?;
+            if matches!(self.ast[source].kind, X::Hole(_)) {
+                let found = self.a.whnf(self.module, hole, d)?;
+                if self.a.open_head(found) {
+                    return Err(self.hole(None, ty).at(self.ast[source].span));
+                }
+                continue;
+            }
+            let value = self.check(source, ty, d + 1)?;
+            self.a.attempt(self.module, hole, value, true).map_err(|e| e.at(self.ast[source].span))?;
+        }
+        Ok(())
     }
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
@@ -803,6 +880,10 @@ impl<'a> Elab<'a, '_> {
                     return self.by_call(name, args, t, d + 1);
                 }
             }
+            X::Path(path) if let [name] = path.as_slice() && !self.module.constructors.is_empty()
+                && self.local(name.kind).is_none() && self.module.lookup(self.ast[name.kind]).is_none() => {
+                if let Some(x) = self.expected_constructor(i, &[], t, d + 1)? { return Ok(x) }
+            }
             X::Corec {
                 target,
                 init,
@@ -813,7 +894,7 @@ impl<'a> Elab<'a, '_> {
             }
             _ => (),
         }
-        let (x, u) = self.infer(i, d + 1)?;
+        let (x, u) = self.infer_open(i, d + 1)?;
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
@@ -926,6 +1007,13 @@ impl<'a> Elab<'a, '_> {
         Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(l))?))
     }
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
+        let base = self.late.len();
+        let x = self.infer_open(i, d);
+        self.close(base, x, d)
+    }
+
+    // Infer, leaving open arguments to a caller that knows the expected type.
+    fn infer_open(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
     }
     fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {
@@ -934,10 +1022,19 @@ impl<'a> Elab<'a, '_> {
         let (x, t) = match &self.ast[i].kind {
             X::By(_) => return Err("tactic needs an expected type".into()),
             X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),
-            X::Group(x) => return self.infer(*x, d),
+            X::Group(x) => return self.infer_open(*x, d),
             X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases((*x, n), arms, *motive, None, d);
+            }
+            X::If { cond, capture: None, yes, no } => {
+                let (x, ty) = self.infer(*cond, d)?;
+                let ty = self.a.whnf(self.module, ty, d)?;
+                let (a, t) = self.infer(*yes, d)?;
+                let b = self.check(*no, t, d)?;
+                let t = self.a.zonk(t)?;
+                let (elim, false_first, _, _) = self.state_elim(ty, t, false, d)?;
+                return Ok((self.a.apply(elim, &if false_first { [b, a, x] } else { [a, b, x] })?, t));
             }
             X::Project(..) | X::Generic(..) | X::Universes(..) | X::Unary(s::Unary::Explicit, _) => return self.call(i, &[], false, d),
             X::Sort(None) => (Sort(0), Sort(1)),
@@ -1013,6 +1110,10 @@ impl<'a> Elab<'a, '_> {
                 return Ok((x, t));
             }
             X::Path(_) => return self.call(i, &[], false, d),
+            X::Call(h, args) if let [a, b] = args.as_slice()
+                && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
+                return self.linked_call(class, method, [a.kind.value, b.kind.value], d);
+            }
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),
         };

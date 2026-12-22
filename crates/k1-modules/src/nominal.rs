@@ -34,7 +34,10 @@ pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)
     for &member in roots {
         let h = match &ast[member].kind.item {
             Item::Inductive(h, _, cs) => {
-                ctors.extend(cs.iter().map(|c| ast[c.kind.name.kind].to_owned()));
+                ctors.extend(cs.iter().map(|c| {
+                    let name = ast[c.kind.name.kind];
+                    if ast.shares_name(c.kind.name) { format!("{}::{name}", ast[h.name.kind]) } else { name.to_owned() }
+                }));
                 h
             }
             Item::Struct(h, ..) => {

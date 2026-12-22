@@ -11,6 +11,9 @@ pub const OPERATOR_PRELUDE: &str = "
     class Ord(A: Sort) { le: A -> A -> Sort }
 ";
 
+// The parser turns these into calls headed by the symbol.
+const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
+
 impl Module {
     pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {
         if let Some((id, method)) = self.links.get(symbol) {
@@ -57,7 +60,8 @@ impl Module {
 
     pub(super) fn link(&mut self, ast: &s::Ast<'_>, op: s::Name, path: &[s::Name]) -> Result<()> {
         let op = ast[op.kind];
-        ensure(matches!(op, "+" | "-" | "*" | "<" | "<=" | "==" | "!" | "&&" | "||" | "≫" | "∘"), "unsupported designation")?;
+        ensure(matches!(op, "+" | "-" | "*" | "/" | "%" | "<" | "<=" | "==" | "!" | "&&" | "||" | "≫" | "∘")
+            || BIT_OPERATORS.contains(&op), "unsupported designation")?;
         ensure(path.len() >= 2, "expected Class::method")?;
         let (method, owner) = path.split_last().unwrap();
         let name = owner.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
@@ -74,12 +78,21 @@ impl Module {
         Ok(())
     }
 
+    /// The class method for a call such as `x & y`.
+    pub(super) fn designated_call(&self, ast: &s::Ast<'_>, head: Index) -> Option<(u32, &str)> {
+        let X::Path(path) = &ast[head].kind else { return None };
+        let [name] = path.as_slice() else { return None };
+        let symbol = ast[name.kind];
+        if BIT_OPERATORS.contains(&symbol) { self.operator(symbol) } else { None }
+    }
+
     pub(super) fn designated(&self, op: &Binary) -> Option<(u32, &str)> {
         let symbol = match op {
             Binary::Then => "≫", Binary::Compose => "∘",
             Binary::Add => "+", Binary::Sub => "-", Binary::Mul => "*",
             Binary::And => "&&", Binary::Or => "||",
             Binary::Lt => "<", Binary::Le => "<=", Binary::Eq => "==",
+            Binary::Div => "/", Binary::Rem => "%",
             _ => return None,
         };
         self.operator(symbol)
@@ -165,6 +178,8 @@ impl Elab<'_, '_> {
             && matches!(self.ast[b].kind, X::Nat(n) if self.ast[n] == "1")
         {
             return self.predecessor(x, d);
+        } else if carrier == E::NAT && op == Binary::Sub && let Some(sub) = self.module.known("sub") {
+            self.a.put(Global(sub, 0))?
         } else {
             self.arithmetic_field(carrier, field)?.ok_or("missing algebra instance for operator")?.0
         };

@@ -154,7 +154,9 @@ impl<'a> Index<'a> {
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord")] {
             if tokens.contains(op) { seed(class); }
         }
-        let links: Vec<_> = tokens.iter().flat_map(|op| view.designations(op)).collect();
+        // The lexer leaves the two halves of a shift apart.
+        let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
+        let links: Vec<_> = tokens.iter().copied().chain(shifts).flat_map(|op| view.designations(op)).collect();
         for row in &links { seed(&row.class_sym); }
         let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
         let live_rows: Vec<_> = ast.symbols.iter().filter_map(|name| self.tactics.get(name)).flatten().copied().collect();

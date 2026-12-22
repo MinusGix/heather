@@ -30,6 +30,11 @@ A module's own declaration also hides the imported one from its importers.
 Importing two modules that share a name is not an error by itself.
 Conflicting operator designations still are.
 
+Constructors may share a name too. If two types in one namespace declare the
+same constructor, each is published only as `Type::name`. A bare name still
+works where the expected type picks the constructor, as it does in patterns.
+A constructor whose name nothing else declares stays available on its own.
+
 Elaborated declarations refer to global slots. Names never reach the wire
 format or the kernels. `crates/elab-v2-arena/src/names.rs` holds the rules.
 Declare `namespace Foo { ... }` to use `Foo::name`. Paths do not introduce
@@ -85,7 +90,7 @@ read validation. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab8` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab10` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and

@@ -794,7 +794,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab8".to_vec();
+    let mut context = b"K1DB/modules10/elab10".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
@@ -977,7 +977,7 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
                         _ => None,
                     };
                     let dir = &dir;
-                    scope.spawn(move || build_one(name, project, done, dir, prefix))
+                    heather_k1::nesting::spawn(scope, move || build_one(name, project, done, dir, prefix))
                 }).collect();
                 handles.into_iter().map(|h| h.join()).collect::<Vec<_>>()
             });

@@ -413,7 +413,7 @@ fn mutual_induction_and_iota() {
 fn mutual_failure_is_atomic() {
     let mut m = Module::default();
     for src in [
-        "mutual { inductive T { C(f: F) } inductive F { C } }",
+        "mutual { inductive T { C(f: F) } inductive F { D, D } }",
         "mutual { inductive T { C(f: F) } inductive F { D(x: Sort) } }",
         "mutual { inductive T(A: Sort) { C } inductive F { D } }",
     ] {
@@ -847,14 +847,18 @@ fn recursive_calls_use_the_current_parent() {
 }
 
 #[test]
-fn nominal_recursion_rejects_captured_parent() {
+fn a_recursive_arm_may_name_the_matched_value() {
     for general in ["", " generalizing (x)"] {
-        let src = format!("inductive L {{ Nil, Cons(n: Nat, tail: L) }}
-            fn bad(xs: L, x: L) -> L {{
-                match xs{general} {{ Nil => xs, Cons(_, tail) => bad(tail, x) }}
-            }}");
-        assert_eq!(run(&src).unwrap_err(), "recursive fold captures parent parameter");
+        run(&format!("inductive L {{ Nil, Cons(n: Nat, tail: L) }}
+            fn last(xs: L, x: L) -> L {{
+                match xs{general} {{ Nil => xs, Cons(_, tail) => last(tail, x) }}
+            }}
+            theorem at_nil(x: L): last(Nil, x) == Nil {{ Refl() }}
+            theorem at_cons(n: Nat, xs, x: L): last(Cons(n, xs), x) == last(xs, x) {{ Refl() }}")).unwrap();
     }
+    run("inductive L { Nil, Cons(n: Nat, tail: L) }
+        fn tails(xs: L, n: Nat) -> L { match xs { Nil => Nil, Cons(0, tail) => xs, Cons(_, tail) => tails(tail, n) } }
+        theorem whole(xs: L, n: Nat): tails(Cons(0, xs), n) == Cons(0, xs) { Refl() }").unwrap();
 }
 
 #[test]

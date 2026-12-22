@@ -3,6 +3,16 @@
 use super::*;
 
 impl Module {
+    /// Whether an enclosing namespace declares its own `bind`.
+    fn binds_here(&self) -> bool {
+        let mut scope = self.scope.as_str();
+        while let Some(outer) = scope.strip_suffix("::") {
+            if self.names_exactly(&format!("{scope}bind")) { return true }
+            scope = &outer[..outer.rfind("::").map_or(0, |i| i + 2)];
+        }
+        false
+    }
+
     pub(super) fn qualified<'a>(&self, name: &'a str) -> Cow<'a, str> {
         if self.scope.is_empty() { Cow::Borrowed(name) } else { Cow::Owned(format!("{}{name}", self.scope)) }
     }
@@ -49,6 +59,9 @@ impl Elab<'_, '_> {
         let head = self.global(ctor, None)?;
         let (term, ty) = self.arrange(ctor, head, None, (&[], fields), None, 0)?;
         self.a.attempt(self.module, ty, goal, true)?;
+        // The goal has now given the class its arguments, and with them the
+        // types of fields written as plain lambdas.
+        self.settle(0, 0)?;
         Ok(term)
     }
 
@@ -64,28 +77,99 @@ impl Elab<'_, '_> {
         Ok((self.a.put(Global(id, ls))?, self.a.import(self.module, ty, ls, 0)?))
     }
 
+    /// The constructor that `Type::name` means.
+    fn owned_constructor(&self, path: &[s::Name]) -> Option<u32> {
+        let [owner, ctor] = path else { return None };
+        let id = self.module.lookup(self.ast[owner.kind])?;
+        self.module.families.get(&id)?.named_constructor(self.ast[ctor.kind])
+    }
+
+    /// `T::bind` for an action whose written type is `T(..)`. This reads the
+    /// head of the action only, so nested blocks aren't elaborated twice.
+    fn own_bind(&mut self, action: Index, d: usize) -> Option<String> {
+        // Only a name comes out. Drop the universes made on the way to it.
+        let mark = self.a.mark();
+        let owner = self.action_owner(action, d);
+        self.a.rollback(mark);
+        let id = owner?;
+        let key = format!("{}::bind", self.module.display_name(id)?);
+        self.module.method(Some(id), &key).map(|_| key)
+    }
+
+    fn action_owner(&mut self, action: Index, d: usize) -> Option<u32> {
+        let mut i = action;
+        let ty = loop {
+            i = match &self.ast[i].kind {
+                X::Group(x) | X::Call(x, _) | X::Generic(x, ..) => *x,
+                X::Block(_, Some(x)) => *x,
+                X::If { yes, .. } => *yes,
+                X::Match(_, _, _, arms) => arms.first()?.kind.body,
+                X::Path(p) => {
+                    let local = if let [name] = p.as_slice() {
+                        self.lets.iter().rev().find(|l| l.0 == Some(name.kind)).map(|l| l.3)
+                            .or_else(|| self.local(name.kind).map(|(_, ty)| ty))
+                    } else { None };
+                    break match local {
+                        Some(ty) => ty,
+                        None => {
+                            let name = p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                            let id = self.module.lookup(&name).or_else(|| self.owned_constructor(p))?;
+                            self.global(id, None).ok()?.1
+                        }
+                    };
+                }
+                X::Project(..) => break self.infer(i, d).ok()?.1,
+                _ => return None,
+            };
+        };
+        let mut ty = ty;
+        while let Pi(_, cod) = self.a.get(ty) { ty = cod; }
+        if let Global(id, _) = self.a.head_args(ty).0 { Some(id) } else { None }
+    }
+
     fn update_record(&mut self, args: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
         let (base, fields) = args.split_first().ok_or("expected record")?;
         let (v, ty) = self.infer(base.kind.value, d)?;
+        let fields = fields.iter().map(|arg| Ok((arg.kind.name.ok_or("expected update field")?, arg.kind.value)))
+            .collect::<Result<Vec<_>>>()?;
+        self.update_fields(v, ty, &fields, d)
+    }
+
+    // A field that the record only inherits is updated inside the parent that has it.
+    fn update_fields(&mut self, v: E, ty: E, fields: &[(s::Name, Index)], d: usize) -> Result<(E, E)> {
         let ty = self.a.whnf(self.module, ty, d)?;
         let (Global(id, ls), params) = self.a.head_args(ty) else { return Err("expected record".into()) };
         let f = self.module.families.get(&id).filter(|f| f.eta).ok_or("expected record")?;
         let ctor = f.constructor()?;
         let mut values = vec![None; f.projections.len()];
-        for arg in fields {
-            let key = self.ast[arg.kind.name.ok_or("expected update field")?.kind];
-            let i = f.projections.iter().position(|s| s == key).ok_or("unknown update field")?;
-            ensure(values[i].replace(arg.kind.value).is_none(), "duplicate update field")?;
+        let mut inner = vec![vec![]; f.parents.len()];
+        for &(name, value) in fields {
+            let key = self.ast[name.kind];
+            let fail = |why: &str| tactics::err(format!("{why} update field `{key}`")).at(name.span);
+            if let Some(i) = f.projections.iter().position(|s| s == key) {
+                if values[i].replace(value).is_some() { return Err(fail("duplicate")) }
+            } else {
+                inner[self.module.parent_with(f, key).ok_or_else(|| fail("unknown"))?].push((name, value));
+            }
+        }
+        for (i, names) in inner.iter().enumerate() {
+            if let Some((name, _)) = names.first() && values[i].is_some() {
+                return Err(tactics::err(format!("`{}` is part of `{}`, which this update replaces",
+                    self.ast[name.kind], f.projections[i])).at(name.span));
+            }
         }
         let head = self.a.put(Global(ctor, ls))?;
         let mut x = self.a.apply(head, &params)?;
         let mut t = self.a.fields(self.module, ctor, ls, &params)?;
-        for (field, value) in f.projections.iter().zip(values) {
+        for (i, (field, value)) in f.projections.iter().zip(values).enumerate() {
             let Pi(dom, cod) = self.a.get(t) else { return Err("expected field".into()) };
             let arg = if let Some(i) = value {
                 self.check(i, dom, d)?
             } else {
-                let (old, actual) = self.project(v, ty, field)?;
+                let (mut old, mut actual) = self.project(v, ty, field)?;
+                if inner.get(i).is_some_and(|names| !names.is_empty()) {
+                    (old, actual) = self.update_fields(old, actual, &inner[i], d)?;
+                }
                 self.a.attempt(self.module, actual, dom, true)?;
                 old
             };
@@ -179,10 +263,17 @@ impl Elab<'_, '_> {
                 let lexical = sequence.then(|| self.ctx.iter().filter_map(|l| l.0)
                     .chain(self.lets.iter().filter_map(|l| l.0))
                     .find(|&s| self.ast[s] == "bind")).flatten();
+                // An action's own type says which `bind` is meant, unless one is
+                // declared nearer.
+                let own = if sequence && lexical.is_none() && !self.module.binds_here()
+                    && let Some(action) = args.first()
+                { self.own_bind(action.kind.value, d) } else { None };
                 let sym = lexical.unwrap_or(p[0].kind);
                 let simple = p.len() == 1 || lexical.is_some();
                 let name = if simple {
                     Cow::Borrowed(self.ast[sym])
+                } else if let Some(own) = own {
+                    Cow::Owned(own)
                 } else if sequence && self.module.lookup("bind").is_some() {
                     Cow::Borrowed("bind")
                 } else {
@@ -204,11 +295,7 @@ impl Elab<'_, '_> {
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
                     return self.recursive_call(header, args, types, d);
-                } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| {
-                    let [owner, ctor] = p.as_slice() else { return None };
-                    let id = self.module.lookup(self.ast[owner.kind])?;
-                    self.module.families.get(&id)?.named_constructor(self.ast[ctor.kind])
-                }) {
+                } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
                     if named
@@ -232,7 +319,7 @@ impl Elab<'_, '_> {
                             }
                         }
                         if args.iter().all(|a| a.kind.name.is_some()) {
-                            for (i, field) in f.projections.iter().enumerate().skip(f.parents.len()) {
+                            for (i, field) in f.projections.iter().enumerate().skip(if f.class { f.parents.len() } else { 0 }) {
                                 if !seen.contains(field.as_str()) && !self.module.defaults.get(&id)
                                     .and_then(|ps| ps.get(f.params.len() + i)).is_some_and(|p| p.value.is_some())
                                 {
@@ -315,7 +402,7 @@ impl Elab<'_, '_> {
                     Mode::Inst => self.defer(a)?,
                     _ => {
                         let Some(arg) = inputs.next() else { return Ok((x, t)) };
-                        self.check(arg.kind.value, a, d)?
+                        self.argument(arg.kind.value, a, d)?
                     }
                 };
                 x = self.a.put(App(x, arg))?;
@@ -385,21 +472,30 @@ impl Elab<'_, '_> {
             if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
                 continue;
             }
-            let Var(index) = self.a.get(value) else { return Err("expected structural argument".into()) };
+            // A field that is a function gives a smaller value at any arguments.
+            let (head, applied) = self.a.head_args(value);
+            let Var(index) = head else { return Err("expected structural argument".into()) };
             let pos = self.ctx.len() - 1 - index as usize;
             if i == self.children[0].parameter {
-                child = Some(pos)
+                child = Some((pos, applied))
             } else {
-                ensure(pos == i, "changed recursive parameter")?
+                ensure(applied.is_empty() && pos == i, "changed recursive parameter")?
             }
         }
 
-        let ih = self.children.iter().find(|c| Some(c.field) == child)
+        let (field, applied) = child.ok_or("expected recursive child")?;
+        let ih = self.children.iter().find(|c| c.field == field && c.arity == applied.len())
             .ok_or("expected recursive child")?.ih;
         self.recursive_parent = Some((header.params.len() - 1 - self.children[0].parameter) as u32);
         let offset = (self.ctx.len() - ih) as u32;
         let mut term = self.a.put(Var(offset - 1))?;
         let mut ty = self.a.shift(self.ctx[ih].1, offset)?;
+        for x in applied {
+            let head = self.a.whnf(self.module, ty, d)?;
+            let Pi(_, cod) = self.a.get(head) else { return Err("expected recursive IH function".into()) };
+            term = self.a.put(App(term, x))?;
+            ty = self.a.sub(cod, x)?;
+        }
         for (i, x) in values.into_iter().enumerate() {
             if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
                 let head = self.a.whnf(self.module, ty, d)?;
@@ -484,7 +580,7 @@ impl Elab<'_, '_> {
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
             let arg = if let Some(input) = input {
-                self.check(input, a, d)?
+                self.argument(input, a, d)?
             } else if mode == Mode::Inst {
                 self.defer(a)?
             } else if mode == Mode::Implicit {
@@ -493,7 +589,7 @@ impl Elab<'_, '_> {
                 self.a.attempt(self.module, ty, a, true)?;
                 v
             } else if let Some(arg) = args.next() {
-                self.check(arg.kind.value, a, d)?
+                self.argument(arg.kind.value, a, d)?
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?
@@ -520,10 +616,15 @@ impl Elab<'_, '_> {
         if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym))
             || self.function.is_some_and(|(f, _)| f.name.kind == sym)
             || args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
-        let Some(ctor) = self.module.lookup(self.ast[sym]) else { return Ok(None) };
+        let known = self.module.lookup(self.ast[sym]);
+        let goal = if known.is_none() { self.a.whnf(self.module, goal, d)? } else { goal };
         let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
         let Some(f) = self.module.families.get(&id) else { return Ok(None) };
-        if !f.saturated_constructor(ctor, params.len(), args.len()) { return Ok(None) }
+        // Several types can share a constructor name. The expected type tells
+        // which one is meant.
+        let shared = if known.is_none() { f.named_constructor(self.ast[sym]) } else { None };
+        let Some(ctor) = known.or(shared) else { return Ok(None) };
+        if f.indices != 0 || shared.is_none() && !f.saturated_constructor(ctor, params.len(), args.len()) { return Ok(None) }
         let x = self.a.put(Global(ctor, ls))?;
         let x = self.a.apply(x, &params)?;
         let ty = self.a.fields(self.module, ctor, ls, &params)?;
@@ -544,7 +645,7 @@ impl Elab<'_, '_> {
             ensure(arg.kind.name.is_none(), "unexpected named argument")?;
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
-            let v = self.check(arg.kind.value, a, d)?;
+            let v = self.argument(arg.kind.value, a, d)?;
             x = self.a.put(App(x, v))?;
             t = self.a.sub(b, v)?;
         }

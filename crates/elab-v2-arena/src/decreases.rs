@@ -323,6 +323,7 @@ fn rewrite_ast<'s>(
         }).collect(),
         stmts: src.stmts.iter().map(|n| s::Node { span: n.span, kind: clone_stmt(&n.kind) }).collect(),
         patterns: src.patterns.iter().map(|n| s::Node { span: n.span, kind: clone_pat(&n.kind) }).collect(),
+        shared: src.shared.clone(),
     };
     let rec_sym = s::SymId(ast.symbols.len() as u32);
     ast.symbols.push("#decreases_rec");
@@ -861,6 +862,7 @@ impl Module {
             function: None,
             recursive_defaults: &[],
             recursive_parent: None,
+            late: vec![],
             children,
             a: arena,
             ctx,

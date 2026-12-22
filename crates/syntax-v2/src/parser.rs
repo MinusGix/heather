@@ -31,8 +31,12 @@ pub fn parse_file(source: &str) -> Ast<'_> {
 fn parse_with<const ANGLES: bool>(source: &str) -> Ast<'_> {
     let mut p = Parser::<ANGLES>::new(source);
     p.ast.roots = p.items(false);
+    p.share_names();
     p.ast
 }
+
+// The full name a declaration publishes, by scope and symbol, and where.
+type Published = HashMap<(String, SymId), Vec<Option<u32>>>;
 
 struct Parser<'s, const ANGLES: bool> {
     source: &'s str,
@@ -50,9 +54,59 @@ struct Parser<'s, const ANGLES: bool> {
     // Reuse empty stacks across sibling expressions. No parse results are cached.
     frames: Vec<Frame>,
     angles: Vec<usize>,
+    // Actions written inside the expression being read, in the order they run.
+    lifts: Vec<Lift>,
+}
+
+/// An action `(<- value)` inside an expression, and the name of its result.
+struct Lift {
+    name: Name,
+    value: ExprId,
+    // Whether it is a statement of its own, so nothing uses the result.
+    alone: bool,
 }
 
 impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
+    // Record the constructors that cannot be published by their bare name.
+    fn share_names(&mut self) {
+        if !self.ast.decls.iter().any(|d| matches!(d.kind.item, Item::Inductive(..))) { return }
+        let qualifiers: HashMap<_, _> = self.ast.syntax.iter().filter_map(|s| match s {
+            Surface::Qualifier(n, path) => Some((n.span.start, path)),
+            _ => None,
+        }).collect();
+        let mut names = Published::default();
+        let mut pending: Vec<_> = self.ast.roots.iter().map(|&id| (String::new(), id)).collect();
+        while let Some((scope, id)) = pending.pop() {
+            let (header, constructors) = match &self.ast[id].kind.item {
+                Item::Namespace(n, items) => {
+                    let scope = format!("{scope}{}::", self.ast[n.kind]);
+                    pending.extend(items.iter().map(|&i| (scope.clone(), i)));
+                    continue
+                }
+                Item::Mutual(items) => {
+                    pending.extend(items.iter().map(|&i| (scope.clone(), i)));
+                    continue
+                }
+                Item::Inductive(h, _, cs) => (h, cs.as_slice()),
+                Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+                | Item::Struct(h, ..) | Item::Coinductive(h, ..) => (h, &[][..]),
+                _ => continue,
+            };
+            let mut scope = scope;
+            for n in qualifiers.get(&header.name.span.start).into_iter().flat_map(|p| p.iter()) {
+                scope.push_str(self.ast[n.kind]);
+                scope.push_str("::");
+            }
+            for c in constructors {
+                names.entry((scope.clone(), c.kind.name.kind)).or_default().push(Some(c.kind.name.span.start));
+            }
+            names.entry((scope, header.name.kind)).or_default().push(None);
+        }
+        let mut shared: Vec<_> = names.into_values().filter(|v| v.len() > 1).flatten().flatten().collect();
+        shared.sort_unstable();
+        self.ast.shared = shared;
+    }
+
     fn new(source: &'s str) -> Self {
         let tokens = lex(source);
         // Flat declarations with nested calls can reach three expressions
@@ -66,7 +120,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             tokens, ..Ast::default()
         };
         Self { source, ast, frames: Vec::new(), angles: Vec::new(), ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
-            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None }
+            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new() }
     }
 
     fn items(&mut self, namespace: bool) -> Vec<DeclId> {
@@ -539,6 +593,17 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn declaration(&mut self, imports: bool) -> Parsed<DeclId> {
+        self.lifts.clear();
+        let id = self.any_declaration(imports)?;
+        // Every body takes the actions inside it, so these have none.
+        match self.lifts.first() {
+            Some(lift) => error_at(Token { span: self.ast[lift.value].span, kind: LeftArrow },
+                "a block, arm or lambda around this action"),
+            None => Ok(id),
+        }
+    }
+
+    fn any_declaration(&mut self, imports: bool) -> Parsed<DeclId> {
         let start = self.start();
         let export = self.keyword("export");
         let public = export || self.eat(Pub);
@@ -865,6 +930,7 @@ enum Frame {
     Range(ExprId, Name, Name, ExprId),
     Prefix(u32, Unary),
     Pull(ExprId),
+    Action(u32),
     Slice(ExprId),
     Mode(ExprId),
     Borrow(ExprId),
@@ -1289,8 +1355,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             Lt | LeftArrow if self.bind_arrow()
                 && (matches!(stack.last(), Some(Frame::Call(..) | Frame::Parens(..))) || context == Context::Statement && stack.is_empty()) => {
                 if self.bump().kind == Lt { self.bump(); }
-                let span = self.node(start, ()).span;
-                stack.push(Frame::Pull(self.head(span, "<-")));
+                stack.push(Frame::Action(start));
                 return Ok(Operand::More);
             }
             // A bare operator in an argument slot denotes the operation.
@@ -1312,7 +1377,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     stack.push(Frame::Binder(start, params, None));
                     return Ok(Operand::More);
                 }
-                let body = self.type_expr()?;
+                let body = self.scoped(Self::type_expr)?;
                 self.push(start, Expr::Lambda(params, body))
             }
             Invalid if &self.source[self.ast[self.pos].span] == "&"
@@ -1438,7 +1503,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     stack.push(Frame::Binder(start, params, None));
                     return Ok(Operand::More);
                 }
-                let body = self.type_expr()?;
+                let body = self.scoped(Self::type_expr)?;
                 self.push(start, Expr::Lambda(params, body))
             }
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("induct") => {
@@ -1516,6 +1581,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 self.ast.syntax.push(Surface::BorrowMut(id));
                 id
             }
+            Frame::Action(at) => self.action(at, lhs),
             Frame::Not(f) | Frame::Pull(f) => self.call(self.ast[f].span.start, f, &[lhs]),
             Frame::Range(f, op, name, bound) => {
                 let ty = self.head(name.span, "Nat");
@@ -1529,6 +1595,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 id
             }
             Frame::Binder(at, params, pi) => {
+                let inside = self.lifts.partition_point(|l| l.name.span.start < at);
+                let lhs = self.run_first(inside, lhs);
                 let family = self.push(at, Expr::Lambda(params, lhs));
                 if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
             }
@@ -2101,7 +2169,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         } else { None };
         self.need(FatArrow, "=>")?;
         // An arm is a single expression, so '=' here cannot start an assignment.
-        let body = self.type_expr()?;
+        let body = self.scoped(Self::type_expr)?;
         Ok(self.node(start, Arm { pat, ih, body }))
     }
 
@@ -2239,6 +2307,39 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         id
     }
 
+    // `f((<- a), (<- b))` means `let x <- a; let y <- b; f(x, y)`. The
+    // actions run before the statement, arm or lambda body around them.
+    fn action(&mut self, start: u32, value: ExprId) -> ExprId {
+        let span = self.node(start, ()).span;
+        // Every action gets a symbol of its own, which no source text can name.
+        let name = Node { span, kind: SymId(self.ast.symbols.len() as u32) };
+        self.ast.symbols.push("#action");
+        let id = self.push_node(Node { span, kind: Expr::Path(vec![name]) });
+        self.ast.syntax.push(Surface::Action(id, value));
+        self.lifts.push(Lift { name, value, alone: false });
+        id
+    }
+
+    fn scoped(&mut self, parse: impl FnOnce(&mut Self) -> Parsed<ExprId>) -> Parsed<ExprId> {
+        let base = self.lifts.len();
+        let body = parse(self)?;
+        Ok(self.run_first(base, body))
+    }
+
+    // Run the actions read since `base` before `body`.
+    fn run_first(&mut self, base: usize, mut body: ExprId) -> ExprId {
+        for Lift { name, value, alone } in self.lifts.split_off(base).into_iter().rev() {
+            let start = self.ast[body].span.start.min(name.span.start);
+            let mut params = vec![];
+            self.inferred_param(&mut params, name);
+            let cont = self.push(start, Expr::Lambda(params, body));
+            let f = self.bind_head(name.span);
+            body = self.call(start, f, &[value, cont]);
+            self.ast.syntax.push(Surface::RunFirst(body, alone));
+        }
+        body
+    }
+
     fn bind_head(&mut self, span: Span) -> ExprId {
         let path = vec![self.intern_name(span, "Bind"), self.intern_name(span, "seq")];
         self.push_node(Node { span, kind: Expr::Path(path) })
@@ -2368,7 +2469,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // A destructuring let or a monadic bind scopes over the remaining
     // statements. Parse that suffix once, under the normal nesting guard.
     fn statements(&mut self, open: u32) -> Parsed<ExprId> {
-        let mut stmts = Vec::new();
+        self.statements_after(open, Vec::new())
+    }
+
+    fn statements_after(&mut self, open: u32, mut stmts: Vec<StmtId>) -> Parsed<ExprId> {
+        let base = self.lifts.len();
         let mut tail = None;
         let mut obligations = Vec::new();
         while !self.eat(RBrace) {
@@ -2421,6 +2526,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 While => {
                     self.bump();
                     let cond = self.nested(|p| p.pratt(Context::WhileGuard))?;
+                    if self.lifts.len() > base { return self.error("a loop condition without actions, which would run only once"); }
                     let invariant = if self.keyword("invariant") { Some(self.expr()?) } else { None };
                     let measure = if self.keyword("decreases") || self.keyword("decreasing") { Some(self.expr()?) } else { None };
                     let body = self.block()?;
@@ -2483,9 +2589,23 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     stmt
                 }
             };
-            stmts.push(StmtId(self.ast.stmts.len() as u32));
-            self.ast.stmts.push(self.node(start, kind));
+            // `<- e;` runs an action for its effect only.
+            let effect = matches!(kind, Stmt::Eval(e) if self.lifts.len() > base
+                && matches!(&self.ast[e].kind, Expr::Path(p) if p[0].span == self.lifts.last().unwrap().name.span));
+            let own = if effect {
+                self.lifts.last_mut().unwrap().alone = true;
+                vec![]
+            } else {
+                self.ast.stmts.push(self.node(start, kind));
+                vec![StmtId(self.ast.stmts.len() as u32 - 1)]
+            };
+            if self.lifts.len() == base { stmts.extend(own); continue; }
+            // The actions scope over this statement and the rest of the block.
+            let rest = self.nested(|p| p.statements_after(start, own))?;
+            tail = Some(rest);
+            break;
         }
+        let tail = tail.map(|x| self.run_first(base, x));
         let id = self.push(open, Expr::Block(stmts, tail));
         if !obligations.is_empty() { self.ast.syntax.push(Surface::Obligations(id, obligations)); }
         Ok(id)

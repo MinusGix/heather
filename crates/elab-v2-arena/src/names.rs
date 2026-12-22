@@ -217,6 +217,8 @@ impl Module {
         (self.find(name), Cow::Owned(name.to_owned()))
     }
 
+    pub(super) fn names_exactly(&self, name: &str) -> bool { self.names.get(name).is_some() }
+
     pub(super) fn lookup_exact(&self, name: &str) -> Option<u32> {
         match self.search(name).0 {
             Found::One(id) => Some(id),

@@ -58,7 +58,10 @@ For `rSame` on like-signed `MkRat` fractions the ring producer checks the
 cross products. Every candidate is checked against the original goal.
 
 Telescope export iterates over the domains. Closed declarations still have
-to fit K1's depth budget of 160, including their result and body.
+to fit K1's nesting limit, including their result and body. The limit belongs
+to the running thread (`crates/k1/src/nesting.rs`): 160 on an ordinary stack,
+4,000 on the larger stacks that `heather` gives its threads. It only bounds
+stack use, so raising it can't make a wrong proof pass.
 
 ## Wave 1
 
@@ -199,6 +202,18 @@ proofs leave the checked prefix and callback stream untouched.
   member, a Zero/Succ clash rules out a constructor. The generated
   motive returns Unit at the goal level in impossible cases, with a Triv minor.
   Unknown indices still require coverage.
+- A match on several values splits the first one that a row tests, then the
+  others inside each branch. Values that aren't variables are bound first.
+  Recursion descends on the first split. Rows may name a whole value.
+- An arm that names the matched value gets the constructor it matched, also
+  in a recursive fold. A call under a function field, as in
+  `next(|b| bind(k(b), f))`, uses that field's hypothesis.
+- An argument waits when it is `_`, or a lambda whose parameter types are not
+  known yet. A variable stands for it until the later arguments and the goal
+  have been used. An argument that is still unknown then is an error.
+- A record's parents are ordinary fields, unlike a class's, which are found
+  by instance search. Projection and update take the shortest path to an
+  inherited field.
 - Coinductive families have independent observations and direct
   recursion. Step types use the chosen index-independent state and the
   checked field signatures. Conversion reduces saturated projections of
@@ -208,7 +223,8 @@ proofs leave the checked prefix and callback stream untouched.
 - Instance arguments are resolved after ordinary constraints, with saved
   locals first. A flat trie indexes the class and up to seven argument
   heads. A heap merges matching leaves newest first. Failed candidates
-  roll back assignments and allocations. Repeated classes must decrease.
+  roll back assignments and allocations. Repeated classes must decrease
+  in size, with aliases unfolded.
 - Zonking follows function and solution edges iteratively, memoizing each
   bare alias before applying arguments. Assignment and rollback invalidate
   the ID memo. Tests query all prefixes in descending order at 10k and 20k
@@ -222,8 +238,7 @@ generalization of multiple parameters and structural recursion on a
 non-final argument. Direct positional recursive calls generalize changing
 explicit accumulators and can apply the result to further arguments.
 In a direct recursive Nat match the parent denotes Zero or Succ of the
-current predecessor. Other inductive folds reject captures of the parent.
-Use an explicit IH for a recursive field under Pi. Index discrimination
+current predecessor. Index discrimination
 is limited to the outer Nat constructor. Non-variable scrutinees need explicit motives for dependency.
 The iterative spine guarantee covers zonking. Other traversals, including
 signature import and root copying, still have depth and fuel limits.

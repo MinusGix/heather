@@ -1537,3 +1537,18 @@ fn a_shared_name_never_captures_a_dependency() {
     checked(&swapped, &["app"]);
     swapped.verify_project_k1(10_000_000).unwrap();
 }
+
+#[test]
+fn shared_constructor_names_cross_modules() {
+    let c = Cache::new();
+    let sizes = ("sizes", "inductive S { b8, b16 } inductive T { b16, b32 }");
+    let up = ("up", "import sizes; fn up(s: S) -> T { match s { b8 => T::b32, b16 => T::b16 } } fn half -> S { b16 }");
+    for warm in [false, true] {
+        let b = build(&c.0, &[sizes, up, ("app", "import sizes; import up;
+            theorem t(): up(S::b16) == T::b16 { Refl() }
+            fn only(n: Nat) -> S { b8 }")]).unwrap();
+        checked(&b, if warm { &[] } else { &["sizes", "up", "app"] });
+    }
+    let e = build(&c.0, &[sizes, ("app", "import sizes; fn f -> T { S::b16 }")]).err().unwrap();
+    assert!(e.to_string().contains("type mismatch"), "{e}");
+}

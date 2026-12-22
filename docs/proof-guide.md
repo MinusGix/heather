@@ -21,6 +21,23 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   bare `by ...`. Name it with `have` first.
 - `?goal` prints what is left to prove and the hypotheses in scope.
 - `match` on an argument is induction. Call the theorem on the smaller value.
+- `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several
+  values, first match first. A last arm may name what is left. The first value
+  that an arm tests is the one recursion goes down on.
+- Two types may share a constructor name. Then write `Size::b8`, or plain `b8`
+  where the expected type says which one is meant, as in patterns.
+- `let x <- action; …` uses the `bind` of the action's own type, such as
+  `Parser::bind`, unless the enclosing namespace declares one.
+- `f((<- a), (<- b))` runs the actions `a` and `b`, in that order, before the
+  statement, match arm or lambda body around it, and passes their results.
+  `<- a;` runs an action for its effect only.
+- `map(|x| x.name, people)` needs no annotation: a lambda waits for the other
+  arguments and the expected type to say what `x` is. `_` as an argument is
+  filled in the same way, as in `VCons(_, 7, rest)`.
+- `record Regs extends User as user { … }` keeps a `user` field. `r.rip` and
+  `r with { rip = v }` reach through it.
+- `designation & := Class::method;` lets an operator work on your own types. It
+  accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
 [num.hthr](../lib/std/num.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and

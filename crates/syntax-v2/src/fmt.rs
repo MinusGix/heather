@@ -19,6 +19,8 @@ struct Annotations<'a> {
     modifiers: HashMap<DeclId, Name>,
     decreases: HashMap<DeclId, ExprId>,
     bindings: HashSet<ExprId>,
+    actions: HashMap<ExprId, ExprId>,
+    first: HashMap<ExprId, bool>,
     equations: HashMap<ExprId, Name>,
     calculations: HashSet<ExprId>,
     worlds: HashSet<ExprId>,
@@ -43,6 +45,8 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Qualifier(n, ref path) => { a.qualifiers.insert(n.span.start, path); }
                 Calculation(id) => { a.calculations.insert(id); }
                 BindingMatch(id) => { a.bindings.insert(id); }
+                Action(id, value) => { a.actions.insert(id, value); }
+                RunFirst(id, alone) => { a.first.insert(id, alone); }
                 Alias(n, op) => { a.aliases.insert(n.span.start, op); }
                 Output(n) => { a.outputs.insert(n.span.start); }
                 Method(n, _, _) => { a.methods.insert(n.span.start, entry); }
@@ -488,6 +492,29 @@ impl Printer<'_> {
 
     // Group nodes already record every precedence override. Mirror the parser's
     // explicit stack for unbounded Pratt chains, recursing only on guarded forms.
+    // Actions are printed where they stand, not where they run.
+    fn run_first(&self, id: ExprId) -> Option<(ExprId, ExprId)> {
+        if self.notes.first.contains_key(&id)
+            && let Expr::Call(_, args) = &self.ast[id].kind
+            && let Expr::Lambda(_, body) = self.ast[args[1].kind.value].kind
+        { Some((args[0].kind.value, body)) } else { None }
+    }
+
+    // The end of a block. After an action it holds the remaining statements.
+    fn rest(&mut self, mut id: ExprId) {
+        let mut inside = false;
+        while let Some((value, body)) = self.run_first(id) {
+            if self.notes.first[&id] {
+                self.line(); self.text("<- "); self.expr(value); self.text(";");
+            }
+            (id, inside) = (body, true);
+        }
+        if inside && let Expr::Block(stmts, tail) = &self.ast[id].kind {
+            for &s in stmts { self.line(); self.stmt(s); }
+            if let Some(x) = tail { self.rest(*x); }
+        } else { self.line(); self.expr(id); }
+    }
+
     fn expr(&mut self, id: ExprId) {
         use Expr::*;
         enum Part<'a> { E(ExprId), S(&'a str) }
@@ -496,6 +523,8 @@ impl Printer<'_> {
         while let Some(part) = todo.pop() {
             let id = match part { E(x) => x, S(s) => { self.text(s); continue; } };
             let mark = todo.len();
+            let mut id = id;
+            while let Some((_, body)) = self.run_first(id) { id = body; }
             let (id, bound) = if self.notes.bindings.contains(&id)
                 && let Call(_, args) = &self.ast[id].kind
                 && let [value, cont] = args.as_slice()
@@ -504,6 +533,7 @@ impl Printer<'_> {
                 (body, Some(value.kind.value))
             } else { (id, None) };
             match &self.ast[id].kind {
+                Path(_) if let Some(&value) = self.notes.actions.get(&id) => todo.extend([S("<- "), E(value)]),
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
@@ -688,7 +718,7 @@ impl Printer<'_> {
                 }
                 Block(stmts, tail) => self.braces(|p| {
                     for &s in stmts { p.line(); p.stmt(s); }
-                    if let Some(x) = tail { p.line(); p.expr(*x); }
+                    if let Some(x) = tail { p.rest(*x); }
                     if let Some(Surface::Obligations(_, entries)) = p.notes.extra.get(&id) {
                         for &(decreasing, name, value) in entries {
                             p.line();
