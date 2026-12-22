@@ -125,32 +125,32 @@ theorem or_pick_dec_not<P, A>(d: Or<P, ¬P>, x, y: A, n: ¬P): or_pick(d, x, y) 
 
 // `Or` as data, a sum of two types: its injections are injective and apart.
 // The projections take a default, so they are total without an `Option`.
-fn Or_left_or<A, B>(s: Or<A, B>, d: A) → A {
+fn Or::left_or<A, B>(s: Or<A, B>, d: A) → A {
     match s {
         Inl(a) => a,
         Inr(_) => d
     }
 }
 
-fn Or_right_or<A, B>(s: Or<A, B>, d: B) → B {
+fn Or::right_or<A, B>(s: Or<A, B>, d: B) → B {
     match s {
         Inl(_) => d,
         Inr(b) => b
     }
 }
 
-fn Or_is_left<A, B>(s: Or<A, B>) → Sort {
+fn Or::is_left<A, B>(s: Or<A, B>) → Sort {
     match s {
         Inl(_) => Unit,
         Inr(_) => Void
     }
 }
 
-theorem Or_inl_inj<A, B>(a1, a2: A, e: Inl<A, B>(a1) = Inl(a2)): a1 = a2 { J(|y: Or<A, B>, q: Inl<A, B>(a1) == y| a1 == Or_left_or(y, a1), Refl(), e) }
+theorem Or::inl_inj<A, B>(a1, a2: A, e: Inl<A, B>(a1) = Inl(a2)): a1 = a2 { J(|y: Or<A, B>, q: Inl<A, B>(a1) == y| a1 == Or::left_or(y, a1), Refl(), e) }
 
-theorem Or_inr_inj<A, B>(b1, b2: B, e: Inr<A, B>(b1) = Inr(b2)): b1 = b2 { J(|y: Or<A, B>, q: Inr<A, B>(b1) == y| b1 == Or_right_or(y, b1), Refl(), e) }
+theorem Or::inr_inj<A, B>(b1, b2: B, e: Inr<A, B>(b1) = Inr(b2)): b1 = b2 { J(|y: Or<A, B>, q: Inr<A, B>(b1) == y| b1 == Or::right_or(y, b1), Refl(), e) }
 
-theorem Or_inl_ne_inr<A, B>(a: A, b: B): Inl<A, B>(a) == Inr(b) → Void { |p: Inl<A, B>(a) == Inr(b)| J(|y: Or<A, B>, q: Inl<A, B>(a) == y| Or_is_left(y), Triv, p) }
+theorem Or::inl_ne_inr<A, B>(a: A, b: B): Inl<A, B>(a) == Inr(b) → Void { |p: Inl<A, B>(a) == Inr(b)| J(|y: Or<A, B>, q: Inl<A, B>(a) == y| Or::is_left(y), Triv, p) }
 
 // ---------------------------------------------------------------------------
 // Bi-implication, as a record with NAMED directions rather than as
@@ -247,18 +247,18 @@ fn squash_bind<A, B>(q: Squash(A), f: A → Squash(B)) → Squash(B) { ElimSquas
 fn squash_join<A>(q: Squash(Squash(A))) → Squash(A) { squash_bind<Squash(A), A>(q, |x: Squash(A)| x) }
 
 // Recover an explicit witness from a squashed proposition given an explicit
-// decision `P ∨ ¬P`. This is the dictionary-free base of `Squash_recover`
+// decision `P ∨ ¬P`. This is the dictionary-free base of `Squash::recover`
 // (`bool.hthr`), useful for polymorphic invariants (such as `PatriciaMap<V>`)
 // where `Decide<P>` is not synthesized automatically. A `fn` so that it
 // unfolds in conversion to the decision's `Inl` witness.
-fn Squash_recover_with<P>(q: Squash(P), dec: Or<P, ¬P>) → P {
+fn Squash::recover_with<P>(q: Squash(P), dec: Or<P, ¬P>) → P {
     match dec {
         Inl(p) => p,
         Inr(no) => false_elim(UnsquashEmpty(squash_map(q, no))),
     }
 }
 
-theorem Squash_recover_with_inl<P>(q: Squash(P), p: P): Squash_recover_with(q, Inl(p)) = p { Refl() }
+theorem Squash::recover_with_inl<P>(q: Squash(P), p: P): Squash::recover_with(q, Inl(p)) = p { Refl() }
 
 // Introduction laws pin the computational behavior. The remaining laws are
 // judgmental because every term at a fixed squash type is definitionally

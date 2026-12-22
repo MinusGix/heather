@@ -3,39 +3,39 @@ import std::analysis::sequence;
 
 // Dyadic radii give a countable family of entourages. In this concrete
 // construction all errors are estimates on regular rational approximations.
-fn CReal_CauchySeq(xs: Nat → CReal) → Sort { Pi(|k: Nat| ∃ i: Nat, Pi(|m, n: Nat| i <= m → i <= n → Near(xs(m), xs(n), inv_pow2(k)))) }
+fn CReal::CauchySeq(xs: Nat → CReal) → Sort { Pi(|k: Nat| ∃ i: Nat, Pi(|m, n: Nat| i <= m → i <= n → Near(xs(m), xs(n), inv_pow2(k)))) }
 
-fn CReal_Converges(xs: Nat → CReal, x: CReal) → Sort { Pi(|k: Nat| ∃ i: Nat, Pi(|n: Nat| i <= n → Near(xs(n), x, inv_pow2(k)))) }
+fn CReal::Converges(xs: Nat → CReal, x: CReal) → Sort { Pi(|k: Nat| ∃ i: Nat, Pi(|n: Nat| i <= n → Near(xs(n), x, inv_pow2(k)))) }
 
-fn CReal_cauchy_index(xs: Nat → CReal, hc: CReal_CauchySeq(xs), k: Nat) → Nat { hc(k).witness }
+fn CReal::cauchy_index(xs: Nat → CReal, hc: CReal::CauchySeq(xs), k: Nat) → Nat { hc(k).witness }
 
-theorem CReal_cauchy_index_spec(xs: Nat → CReal, hc: CReal_CauchySeq(xs), k, m, n: Nat, hm: CReal_cauchy_index(xs, hc, k) <= m, hn: CReal_cauchy_index(xs, hc, k) <= n): Near(xs(m), xs(n), inv_pow2(k)) { hc(k).proof(m, n, hm, hn) }
+theorem CReal::cauchy_index_spec(xs: Nat → CReal, hc: CReal::CauchySeq(xs), k, m, n: Nat, hm: CReal::cauchy_index(xs, hc, k) <= m, hn: CReal::cauchy_index(xs, hc, k) <= n): Near(xs(m), xs(n), inv_pow2(k)) { hc(k).proof(m, n, hm, hn) }
 
-fn CReal_cauchy_regular_seq(xs: Nat → CReal, hc: CReal_CauchySeq(xs), k: Nat) → CReal { xs(CReal_cauchy_index(xs, hc, k)) }
+fn CReal::cauchy_regular_seq(xs: Nat → CReal, hc: CReal::CauchySeq(xs), k: Nat) → CReal { xs(CReal::cauchy_index(xs, hc, k)) }
 
 // The modulus need not be monotone. The sum of the indices belongs
 // to both tails and serves as an intermediate point.
-theorem CReal_cauchy_regular(xs: Nat → CReal, hc: CReal_CauchySeq(xs)): cRegular(CReal_cauchy_regular_seq(xs, hc)) {
+theorem CReal::cauchy_regular(xs: Nat → CReal, hc: CReal::CauchySeq(xs)): cRegular(CReal::cauchy_regular_seq(xs, hc)) {
     |m, n: Nat| {
-        let i = CReal_cauchy_index(xs, hc, m);
-        let j = CReal_cauchy_index(xs, hc, n);
+        let i = CReal::cauchy_index(xs, hc, m);
+        let j = CReal::cauchy_index(xs, hc, n);
         near_join(xs(i), xs(i + j), xs(j), inv_pow2(m), inv_pow2(n), hc(m).proof(i, i + j, le_refl(i), le_add_l(i, j)), hc(n).proof(i + j, j, le_add_r(i, j), le_refl(j)))
     }
 }
 
-theorem CReal_cauchy_complete(xs: Nat → CReal, hc: CReal_CauchySeq(xs)): Exists<CReal>(CReal_Converges(xs)) {
-    let a = CReal_cauchy_regular_seq(xs, hc);
-    let r = CReal_cauchy_regular(xs, hc);
+theorem CReal::cauchy_complete(xs: Nat → CReal, hc: CReal::CauchySeq(xs)): Exists<CReal>(CReal::Converges(xs)) {
+    let a = CReal::cauchy_regular_seq(xs, hc);
+    let r = CReal::cauchy_regular(xs, hc);
     let x = clim(a, r);
     MkExists(x, |k: Nat| {
         let j = k + 1;
-        let i = CReal_cauchy_index(xs, hc, j);
+        let i = CReal::cauchy_index(xs, hc, j);
         let d = inv_pow2(j);
         MkExists(i, |n: Nat, hn: i <= n| near_widen(xs(n), x, radd(d, d), inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), le_of_le_of_same(radd(d, d), radd(d, d), inv_pow2(k), rle_refl(radd(d, d)), inv_pow2_half(k))))
     })
 }
 
-theorem CReal_converges_unique(xs: Nat → CReal, x, y: CReal, hx: CReal_Converges(xs, x), hy: CReal_Converges(xs, y)): RealSame(x, y) {
+theorem CReal::converges_unique(xs: Nat → CReal, x, y: CReal, hx: CReal::Converges(xs, x), hy: CReal::Converges(xs, y)): RealSame(x, y) {
     real_equal(x, y, near_closed(x, y, rzero(), |k: Nat| {
         let j = finer(k);
         let a = hx(j);

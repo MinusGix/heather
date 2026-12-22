@@ -24,7 +24,7 @@ fn duf_rollback<R, D>(s: DiseqUnionFind<R, D>) → DiseqUnionFind<R, D> { MkDise
 
 fn duf_push<R, D>(s: DiseqUnionFind<R, D>) → DiseqUnionFind<R, D> { MkDiseqUnionFind(auf_push(s.index, Nil)) }
 
-fn duf_row<R, D>(s: DiseqUnionFind<R, D>, x: Nat) → List<UfEdge<D>> { Option_unwrap_or(auf_get(s.index, x), Nil) }
+fn duf_row<R, D>(s: DiseqUnionFind<R, D>, x: Nat) → List<UfEdge<D>> { Option::unwrap_or(auf_get(s.index, x), Nil) }
 
 fn duf_watch<R, D>(s: DiseqUnionFind<R, D>, x: Nat, d: UfEdge<D>) → DiseqUnionFind<R, D> { MkDiseqUnionFind(auf_set_value(s.index, x, Cons(d, duf_row(s, x)))) }
 
@@ -43,7 +43,7 @@ fn duf_finish<R, D>(s, next: DiseqUnionFind<R, D>, hit: Option<UfEdge<D>>) → D
     match hit {
         None => MkDiseqUpdate(next, None),
         Some(d) => {
-            let p := Option_unwrap_or(buf_explain(next.index.forest, d.a, d.b), Nil);
+            let p := Option::unwrap_or(buf_explain(next.index.forest, d.a, d.b), Nil);
             MkDiseqUpdate(s, Some(MkUfConflict(d, p)))
         },
     }

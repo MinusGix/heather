@@ -13,7 +13,7 @@ inductive Regex {
     Star(r: Regex),
 }
 
-fn Regex_nullable(r: Regex) → Bool {
+fn Regex::nullable(r: Regex) → Bool {
     match r {
         NoMatch => false,
         Eps => true,
@@ -24,22 +24,22 @@ fn Regex_nullable(r: Regex) → Bool {
     }
 }
 
-fn Regex_in_range(lo, hi, c: Nat) → Bool { Bool::and(leb(lo, c), leb(c, hi)) }
+fn Regex::in_range(lo, hi, c: Nat) → Bool { Bool::and(leb(lo, c), leb(c, hi)) }
 
-fn Regex_deriv(r: Regex, c: Nat) → Regex {
+fn Regex::deriv(r: Regex, c: Nat) → Regex {
     match r {
         NoMatch => NoMatch,
         Eps => NoMatch,
-        Range(lo, hi) => Bool::select(Regex_in_range(lo, hi, c), Eps, NoMatch),
-        Seq(a, b) with (x, y) => Bool::select(Regex_nullable(a), Alt(Seq(x, b), y), Seq(x, b)),
+        Range(lo, hi) => Bool::select(Regex::in_range(lo, hi, c), Eps, NoMatch),
+        Seq(a, b) with (x, y) => Bool::select(Regex::nullable(a), Alt(Seq(x, b), y), Seq(x, b)),
         Alt(a, b) with (x, y) => Alt(x, y),
         Star(s) with (x) => Seq(x, Star(s)),
     }
 }
 
-fn Regex_deriv_word(r: Regex, w: List<Nat>) → Regex { foldl(w, Regex_deriv, r) }
+fn Regex::deriv_word(r: Regex, w: List<Nat>) → Regex { foldl(w, Regex::deriv, r) }
 
-fn Regex_matches(r: Regex, w: List<Nat>) → Bool { Regex_nullable(Regex_deriv_word(r, w)) }
+fn Regex::matches(r: Regex, w: List<Nat>) → Bool { Regex::nullable(Regex::deriv_word(r, w)) }
 
 // The spelling: alternation `|`, juxtaposition, the postfix `*`, `+` and `?`,
 // parentheses, classes `[a-z_]` of single characters and ranges, and `\c`
@@ -218,7 +218,7 @@ fn regex_alt(fuel: Nat, cs: List<Nat>) → Option<RegexParsed> {
 }
 
 // A successful parse must consume the whole input.
-fn Regex_parse_codes(cs: List<Nat>) → Option<Regex> {
+fn Regex::parse_codes(cs: List<Nat>) → Option<Regex> {
     match regex_alt(Succ(len(cs)), cs) {
         None => None,
         Some(p) => match p.rest {
@@ -228,11 +228,11 @@ fn Regex_parse_codes(cs: List<Nat>) → Option<Regex> {
     }
 }
 
-fn Regex_codes(s: String) → List<Nat> { map(s.chars, Char_toNat) }
+fn Regex::codes(s: String) → List<Nat> { map(s.chars, Char::toNat) }
 
-fn Regex_parse(s: String) → Option<Regex> { Regex_parse_codes(Regex_codes(s)) }
+fn Regex::parse(s: String) → Option<Regex> { Regex::parse_codes(Regex::codes(s)) }
 
-fn Regex_accepts(r: Regex, s: String) → Bool { Regex_matches(r, Regex_codes(s)) }
+fn Regex::accepts(r: Regex, s: String) → Bool { Regex::matches(r, Regex::codes(s)) }
 
 // K1 represents the named pattern as data. Its recognizer is definitionally
 // the meaning of the stored term, with no reflected declaration generation.
@@ -242,15 +242,15 @@ struct RegexDefinition {
 }
 
 fn regex(name, source: String) → Option<RegexDefinition> {
-    match Regex_parse(source) {
+    match Regex::parse(source) {
         None => None,
         Some(r) => Some(MkRegexDefinition(name, r)),
     }
 }
 
-fn RegexDefinition_apply(p: RegexDefinition, s: String) → Bool { Regex_accepts(p.term, s) }
+fn RegexDefinition::apply(p: RegexDefinition, s: String) → Bool { Regex::accepts(p.term, s) }
 
 // "[0-9]+" desugars to a digit followed by any number of digits.
-theorem Regex_parse_digits(): Regex_parse_codes(Cons(91, Cons(48, Cons(45, Cons(57, Cons(93, Cons(43, Nil))))))) == Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
+theorem Regex::parse_digits(): Regex::parse_codes(Cons(91, Cons(48, Cons(45, Cons(57, Cons(93, Cons(43, Nil))))))) == Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
 
-theorem Regex_parse_unclosed(): Regex_parse_codes(Cons(40, Nil)) == None<Regex> { Refl() }
+theorem Regex::parse_unclosed(): Regex::parse_codes(Cons(40, Nil)) == None<Regex> { Refl() }

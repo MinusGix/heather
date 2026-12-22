@@ -218,7 +218,7 @@ namespace Stored {
         let v := get(array(s, n), bytes, at);
         let a := vector_index(n, v, i, inside);
         let b := get(s, bytes, at + mul(i, Layout::stride(s.layout)));
-        Option_some_inj(a, b, trans(Some(a), nth(v.value, i), Some(b), sym(nth(v.value, i), Some(a), vector_entries_nth(n, v, i, inside)), get_array_nth(s, n, bytes, at, i, inside)))
+        Option::some_inj(a, b, trans(Some(a), nth(v.value, i), Some(b), sym(nth(v.value, i), Some(a), vector_entries_nth(n, v, i, inside)), get_array_nth(s, n, bytes, at, i, inside)))
     }
 
     theorem drop_room<A>(xs: List<A>, k, n: Nat): k + n <= len(xs) → n <= len(drop(xs, k)) {

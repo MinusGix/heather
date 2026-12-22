@@ -11,7 +11,7 @@ fn uf_new(n: Nat) → UnionFind { MkUnionFind(n, count_from(0, n), replicate(n, 
 
 fn uf_push(s: UnionFind) → Pair<UnionFind, Nat> { MkPair(MkUnionFind(Succ(s.n), append(s.parent, Cons(s.n, Nil)), append(s.rank, Cons(0, Nil)), Succ(s.comps)), s.n) }
 
-fn uf_read(xs: List<Nat>, i: Nat) → Nat { Option_unwrap_or(nth(xs, i), 0) }
+fn uf_read(xs: List<Nat>, i: Nat) → Nat { Option::unwrap_or(nth(xs, i), 0) }
 
 fn uf_set(xs: List<Nat>, i, x: Nat) → List<Nat> { update(xs, i, |v: Nat| x) }
 
@@ -115,9 +115,9 @@ fn UFEdges(ps: List<Nat>, r: Nat → Nat → Sort) → Sort { (i: Nat) → r(i, 
 
 fn UFParents<A>(ps: List<Nat>, den: Nat → A) → Sort { UFEdges(ps, |i, j: Nat| den(i) == den(j)) }
 
-theorem uf_read_set(ps: List<Nat>, i, v: Nat, h: i < len(ps)): uf_read(uf_set(ps, i, v), i) == v { cong_fn(|o: Option<Nat>| Option_unwrap_or(o, 0), nth_update_here(ps, i, |x: Nat| v, list_at(ps, i, h), at_nth(ps, i, h))) }
+theorem uf_read_set(ps: List<Nat>, i, v: Nat, h: i < len(ps)): uf_read(uf_set(ps, i, v), i) == v { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_update_here(ps, i, |x: Nat| v, list_at(ps, i, h), at_nth(ps, i, h))) }
 
-theorem uf_read_other(ps: List<Nat>, i, v, j: Nat, h: j == i → Empty): uf_read(uf_set(ps, i, v), j) == uf_read(ps, j) { cong_fn(|o: Option<Nat>| Option_unwrap_or(o, 0), nth_update_other(ps, i, |x: Nat| v, j, h)) }
+theorem uf_read_other(ps: List<Nat>, i, v, j: Nat, h: j == i → Empty): uf_read(uf_set(ps, i, v), j) == uf_read(ps, j) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_update_other(ps, i, |x: Nat| v, j, h)) }
 
 theorem uf_set_here(ps: List<Nat>, i, v: Nat, r: Nat → Nat → Sort, h: UFEdges(ps, r), e: r(i, v)): r(i, uf_read(uf_set(ps, i, v), i)) {
     match lt_or_ge(i, len(ps)) {
@@ -330,7 +330,7 @@ theorem uf_count_index(a, n, i: Nat): i < n → uf_read(count_from(a, n), i) == 
 
 theorem uf_new_root(n, i: Nat, h: i < n): i == uf_read(uf_new(n).parent, i) { nflip(trans(uf_read(count_from(0, n), i), i + 0, i, uf_count_index(0, n, i, h), plus_zero_right(i))) }
 
-theorem uf_new_rank(n, i: Nat, h: i < n): uf_read(uf_new(n).rank, i) == 0 { cong_fn(|o: Option<Nat>| Option_unwrap_or(o, 0), nth_replicate(0, n, i, h)) }
+theorem uf_new_rank(n, i: Nat, h: i < n): uf_read(uf_new(n).rank, i) == 0 { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_replicate(0, n, i, h)) }
 
 theorem uf_new_ranked(n: Nat): UFRanked(uf_new(n)) {
     let s = uf_new(n);
@@ -382,9 +382,9 @@ theorem uf_compress_direct(k: Nat, ps: List<Nat>, i: Nat): i < k → i < len(ps)
 theorem uf_find_compress_direct(s: UnionFind, i: Nat, h: UFValid(s), u: i < s.n): uf_read(uf_find_compress(s, i).fst.parent, i) == uf_find(s, i) { trans(uf_read(uf_find_compress(s, i).fst.parent, i), uf_compress(s.n, s.parent, i).snd, uf_find(s, i), uf_compress_direct(s.n, s.parent, i, u, J(|x: Nat, p: s.n == x| i < x, u, nflip(h.snd.fst))), uf_compress_root(s.n, s.parent, i)) }
 
 // Pushing a singleton preserves every old edge and adds exactly one root.
-theorem uf_snoc_old(xs: List<Nat>, x, n, i: Nat, e: len(xs) == n, u: i < n): uf_read(append(xs, Cons(x, Nil)), i) == uf_read(xs, i) { cong_fn(|o: Option<Nat>| Option_unwrap_or(o, 0), nth_append_lt(xs, Cons(x, Nil), i, J(|j: Nat, p: n == j| i < j, u, nflip(e)))) }
+theorem uf_snoc_old(xs: List<Nat>, x, n, i: Nat, e: len(xs) == n, u: i < n): uf_read(append(xs, Cons(x, Nil)), i) == uf_read(xs, i) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_append_lt(xs, Cons(x, Nil), i, J(|j: Nat, p: n == j| i < j, u, nflip(e)))) }
 
-theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(xs, Cons(x, Nil)), n) == x { J(|i: Nat, p: len(xs) == i| uf_read(append(xs, Cons(x, Nil)), i) == x, cong_fn(|o: Option<Nat>| Option_unwrap_or(o, 0), list_nth_snoc_here(xs, x)), e) }
+theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(xs, Cons(x, Nil)), n) == x { J(|i: Nat, p: len(xs) == i| uf_read(append(xs, Cons(x, Nil)), i) == x, cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), list_nth_snoc_here(xs, x)), e) }
 
 theorem uf_snoc_inc(m, n: Nat, e: m == n): m + 1 == Succ(n) = by omega;
 

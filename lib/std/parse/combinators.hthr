@@ -20,7 +20,7 @@ fn map_at<T, A, B>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, 
 }
 
 // Transform p's result without changing how it consumes input or fails.
-fn Parser_map<T, A, B>(p: Parser<T, A>, f: A → B) → Parser<T, B> { MkParser(λ source begin => map_at(source, begin, p.run(source, begin), f)) }
+fn Parser::map<T, A, B>(p: Parser<T, A>, f: A → B) → Parser<T, B> { MkParser(λ source begin => map_at(source, begin, p.run(source, begin), f)) }
 
 // Account for an already-parsed prefix when returning a later reply.
 // Successes compose forward movement; failures commit if the prefix consumed input.
@@ -42,7 +42,7 @@ fn bind_at<T, A, B>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T,
 // Parse p, then choose the next parser from its value; a consumed prefix commits later failures.
 // For example, read a length n, then parse n items and return their values as a list.
 // Use bindD to retain a result type indexed by n.
-fn Parser_bind<T, A, B>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> { MkParser(λ source begin => bind_at(source, begin, p.run(source, begin), λ value middle forward => next(value).run(source, middle))) }
+fn Parser::bind<T, A, B>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> { MkParser(λ source begin => bind_at(source, begin, p.run(source, begin), λ value middle forward => next(value).run(source, middle))) }
 
 // A pair whose second value has a type determined by its first value.
 struct Dep<A>(B: A → Sort) {
@@ -52,7 +52,7 @@ struct Dep<A>(B: A → Sort) {
 
 // Sequence into a value-dependent result type and retain the first value.
 // For a length-prefixed payload, take B(n) == Counted<Token>(n) and next(n) == repeatN(n, item).
-fn bindD<T, A>(p: Parser<T, A>, B: A → Sort, next: (a: A) → Parser<T, B(a)>) → Parser<T, Dep<A>(B)> { Parser_bind<T, A, Dep<A>(B)>(p, |a: A| Parser_map<T, B(a), Dep<A>(B)>(next(a), |b: B(a)| MkDep(a, b))) }
+fn bindD<T, A>(p: Parser<T, A>, B: A → Sort, next: (a: A) → Parser<T, B(a)>) → Parser<T, Dep<A>(B)> { Parser::bind<T, A, Dep<A>(B)>(p, |a: A| Parser::map<T, B(a), Dep<A>(B)>(next(a), |b: B(a)| MkDep(a, b))) }
 
 // Mapping the identity preserves the observed value, offset, and diagnostic.
 theorem map_identity<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): observe(source, begin, map_at(source, begin, r, |a: A| a)) == observe(source, begin, r) {
@@ -71,10 +71,10 @@ theorem map_composition<T, A, B, C>(source: List<T>, begin: Cursor<T>(source), r
 }
 
 // Parse p followed by q, keeping q's result.
-fn Parser_then<T, A, B>(p: Parser<T, A>, q: Parser<T, B>) → Parser<T, B> { Parser_bind(p, |a: A| q) }
+fn Parser::then<T, A, B>(p: Parser<T, A>, q: Parser<T, B>) → Parser<T, B> { Parser::bind(p, |a: A| q) }
 
 // Parse p followed by q, keeping p's result; useful for trailing punctuation.
-fn Parser_before<T, A, B>(p: Parser<T, A>, q: Parser<T, B>) → Parser<T, A> { Parser_bind(p, |a: A| Parser_map(q, |b: B| a)) }
+fn Parser::before<T, A, B>(p: Parser<T, A>, q: Parser<T, B>) → Parser<T, A> { Parser::bind(p, |a: A| Parser::map(q, |b: B| a)) }
 
 // A retryable left failure contributes its expectations if the alternative also fails.
 fn retry_result<T, A>(source: List<T>, begin: Cursor<T>(source), e: ParserFailure<T>(source), right: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
@@ -109,7 +109,7 @@ fn choice_at<T, A>(source: List<T>, begin: Cursor<T>(source), left: ParserReply<
 fn choice<T, A>(left: Parser<T, A>, right: Parser<T, A>) → Parser<T, A> { MkParser(λ source begin => choice_at(source, begin, left.run(source, begin), right)) }
 
 // Return Some on success or None on retryable failure; committed failures propagate.
-fn optional<T, A>(p: Parser<T, A>) → Parser<T, Option<A>> { choice(Parser_map(p, |a: A| Some(a)), pure<T, Option<A>>(None)) }
+fn optional<T, A>(p: Parser<T, A>) → Parser<T, Option<A>> { choice(Parser::map(p, |a: A| Some(a)), pure<T, Option<A>>(None)) }
 
 // Restore begin on success while preserving the value; leave failures unchanged.
 fn lookahead_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
@@ -120,9 +120,9 @@ fn lookahead_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<
 }
 
 // Inspect using p without consuming on success; failures keep their diagnostic and commitment.
-// For a one-token parser item, Parser_then(lookahead(item), item) inspects the token twice
+// For a one-token parser item, Parser::then(lookahead(item), item) inspects the token twice
 // and consumes it once.
-fn lookahead<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser_transform<T, A, A>(p, lookahead_at<T, A>) }
+fn lookahead<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser::transform<T, A, A>(p, lookahead_at<T, A>) }
 
 // A value transformation preserves a reply's minimum consumption.
 theorem map_bound<T, A, B>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin), f: A → B): ParserBound(source, begin, amount, r) → ParserBound<T, B>(source, begin, amount, map_at<T, A, B>(source, begin, r, f)) {
@@ -133,7 +133,7 @@ theorem map_bound<T, A, B>(source: List<T>, begin: Cursor<T>(source), amount: Na
 }
 
 // Transport p's consumption certificate through a value transformation.
-fn map_consumes<T, A, B>(p: Parser<T, A>, f: A → B, amount: Nat, certificate: Consumes<T, A>(p, amount)) → Consumes<T, B>(Parser_map(p, f), amount) { MkConsumes(λ source begin => map_bound(source, begin, amount, p.run(source, begin), f, certificate.bound(source, begin))) }
+fn map_consumes<T, A, B>(p: Parser<T, A>, f: A → B, amount: Nat, certificate: Consumes<T, A>(p, amount)) → Consumes<T, B>(Parser::map(p, f), amount) { MkConsumes(λ source begin => map_bound(source, begin, amount, p.run(source, begin), f, certificate.bound(source, begin))) }
 
 // Successful lookahead reports its value at the original offset.
 theorem lookahead_zero<T, A>(source: List<T>, begin: Cursor<T>(source), s: Success<T, A>(source, begin)): observe(source, begin, lookahead_at<T, A>(source, begin, Ok(s))) == Ok<Pair<A, Nat>, ErrorView>(MkPair(s.value, begin.offset)) { Refl() }
@@ -147,7 +147,7 @@ theorem map_post<T, A, B>(source: List<T>, begin: Cursor<T>(source), r: ParserRe
 }
 
 // Certify a mapped parser by proving how its old relation implies the new one.
-fn map_sound<T, A, B>(p: Parser<T, A>, f: A → B, before: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, after: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → B → Sort, proof: Sound<T, A>(p, before), transform: (source: List<T>) → (begin, end: Cursor<T>(source)) → (a: A) → before(source, begin, end, a) → after(source, begin, end, f(a))) → Sound<T, B>(Parser_map(p, f), after) { MkSound(λ source begin => map_post(source, begin, p.run(source, begin), f, before, after, transform(source, begin), proof.law(source, begin))) }
+fn map_sound<T, A, B>(p: Parser<T, A>, f: A → B, before: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, after: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → B → Sort, proof: Sound<T, A>(p, before), transform: (source: List<T>) → (begin, end: Cursor<T>(source)) → (a: A) → before(source, begin, end, a) → after(source, begin, end, f(a))) → Sound<T, B>(Parser::map(p, f), after) { MkSound(λ source begin => map_post(source, begin, p.run(source, begin), f, before, after, transform(source, begin), proof.law(source, begin))) }
 
 // The produced value equals the expected value and the cursor offset is unchanged.
 fn PureSpec<T, A>(expected: A, source: List<T>, begin, end: Cursor<T>(source), value: A) → Sort { And::<end.offset == begin.offset, value == expected> }
@@ -173,7 +173,7 @@ theorem bind_post<T, A, B>(source: List<T>, begin: Cursor<T>(source), r: ParserR
 
 // Certify sequencing by joining the two parsers' relations at their shared boundary.
 // For example, join the spans for a length field and its payload to prove a complete record span.
-fn bind_sound<T, A, B>(p: Parser<T, A>, next: A → Parser<T, B>, first: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, second: A → (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → B → Sort, final: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → B → Sort, first_law: Sound<T, A>(p, first), next_law: (a: A) → Sound<T, B>(next(a), second(a)), compose: (source: List<T>) → (begin, middle, end: Cursor<T>(source)) → (a: A) → (b: B) → first(source, begin, middle, a) → second(a, source, middle, end, b) → final(source, begin, end, b)) → Sound<T, B>(Parser_bind(p, next), final) { MkSound(λ source begin => bind_post(source, begin, p.run(source, begin), next, first, second, final, λ a middle => next_law(a).law(source, middle), compose(source, begin), first_law.law(source, begin))) }
+fn bind_sound<T, A, B>(p: Parser<T, A>, next: A → Parser<T, B>, first: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, second: A → (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → B → Sort, final: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → B → Sort, first_law: Sound<T, A>(p, first), next_law: (a: A) → Sound<T, B>(next(a), second(a)), compose: (source: List<T>) → (begin, middle, end: Cursor<T>(source)) → (a: A) → (b: B) → first(source, begin, middle, a) → second(a, source, middle, end, b) → final(source, begin, end, b)) → Sound<T, B>(Parser::bind(p, next), final) { MkSound(λ source begin => bind_post(source, begin, p.run(source, begin), next, first, second, final, λ a middle => next_law(a).law(source, middle), compose(source, begin), first_law.law(source, begin))) }
 
 // Quantitative progress composes by addition; weakening needs an explicit bound.
 theorem add_progress(start, middle, end, a, b: Nat, first: start + a <= middle, second: middle + b <= end): start + (a + b) <= end { by omega }
@@ -195,7 +195,7 @@ theorem bind_bound<T, A, B>(source: List<T>, begin: Cursor<T>(source), r: Parser
 }
 
 // Certify that sequencing consumes at least a + b when its two stages consume a and b.
-fn bind_consumes<T, A, B>(p: Parser<T, A>, next: A → Parser<T, B>, a, b: Nat, first: Consumes<T, A>(p, a), later: (value: A) → Consumes<T, B>(next(value), b)) → Consumes<T, B>(Parser_bind(p, next), a + b) { MkConsumes(λ source begin => bind_bound(source, begin, p.run(source, begin), next, a, b, λ value middle => later(value).bound(source, middle), first.bound(source, begin))) }
+fn bind_consumes<T, A, B>(p: Parser<T, A>, next: A → Parser<T, B>, a, b: Nat, first: Consumes<T, A>(p, a), later: (value: A) → Consumes<T, B>(next(value), b)) → Consumes<T, B>(Parser::bind(p, next), a + b) { MkConsumes(λ source begin => bind_bound(source, begin, p.run(source, begin), next, a, b, λ value middle => later(value).bound(source, middle), first.bound(source, begin))) }
 
 theorem retry_result_bound<T, A>(source: List<T>, begin: Cursor<T>(source), e: ParserFailure<T>(source), r: ParserReply<T, A>(source, begin), amount: Nat): ParserBound(source, begin, amount, r) → ParserBound(source, begin, amount, retry_result(source, begin, e, r)) {
     match r {
@@ -225,7 +225,7 @@ fn choice_consumes<T, A>(left, right: Parser<T, A>, amount: Nat, first: Consumes
 // Rebasing at the original cursor preserves the reply's observation.
 theorem rebase_same<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): observe<T, A>(source, begin, rebase(source, begin, begin, le_refl(begin.offset), r)) == observe<T, A>(source, begin, r) {
     match r {
-        Err(e) => cong(|err: ParserFailure<T>(source)| Err<Pair<A, Nat>, ErrorView>(Failure_error_view(source, err)), commit_after(source, begin, begin, e), e, commit_same(source, begin.offset, e)),
+        Err(e) => cong(|err: ParserFailure<T>(source)| Err<Pair<A, Nat>, ErrorView>(ParserFailure::error_view(source, err)), commit_after(source, begin, begin, e), e, commit_same(source, begin.offset, e)),
         Ok(_) => Refl(),
     }
 }
@@ -233,7 +233,7 @@ theorem rebase_same<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserRe
 // Combining three successive cursor spans gives the same observation under either grouping.
 theorem rebase_associativity<T, A>(source: List<T>, a, b, c: Cursor<T>(source), ab: a.offset <= b.offset, bc: b.offset <= c.offset, r: ParserReply<T, A>(source, c)): observe<T, A>(source, a, rebase(source, a, b, ab, rebase(source, b, c, bc, r))) == observe<T, A>(source, a, rebase(source, a, c, le_trans(a.offset, b.offset, c.offset, ab, bc), r)) {
     match r {
-        Err(e) => cong(|err: ParserFailure<T>(source)| Err<Pair<A, Nat>, ErrorView>(Failure_error_view(source, err)), commit_after(source, a, b, commit_after(source, b, c, e)), commit_after(source, a, c, e), commit_chain(source, a.offset, b.offset, c.offset, ab, bc, e)),
+        Err(e) => cong(|err: ParserFailure<T>(source)| Err<Pair<A, Nat>, ErrorView>(ParserFailure::error_view(source, err)), commit_after(source, a, b, commit_after(source, b, c, e)), commit_after(source, a, c, e), commit_chain(source, a.offset, b.offset, c.offset, ab, bc, e)),
         Ok(_) => Refl(),
     }
 }

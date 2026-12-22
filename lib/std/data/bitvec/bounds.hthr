@@ -66,130 +66,130 @@ theorem word_below_limit(n: Nat, x: BitVec(n)): WordBelowLimit(n, x) = BitVec::t
 
 theorem word_below_max(n: Nat, x: BitVec(n)): WordBelowMax(n, x) = word_to_max(x);
 
-fn U8_MOD → Nat { bv_limit(8) }
+fn U8::MOD → Nat { bv_limit(8) }
 
-fn U8_MAX → Nat { ones(8) }
+fn U8::MAX → Nat { ones(8) }
 
-fn I8_HALF → Nat { bv_limit(7) }
+fn I8::HALF → Nat { bv_limit(7) }
 
-fn I8_MIN → Int { int_neg(OfNat(I8_HALF)) }
+fn I8::MIN → Int { int_neg(OfNat(I8::HALF)) }
 
-fn I8_MAX → Int { OfNat(ones(7)) }
+fn I8::MAX → Int { OfNat(ones(7)) }
 
-theorem U8_MOD_pow(): U8_MOD == pow(2, 8) = Refl();
+theorem U8::MOD_pow(): U8::MOD == pow(2, 8) = Refl();
 
-theorem U8_MOD_modulus(): BitVec::modulus(8) == U8_MOD = Refl();
+theorem U8::MOD_modulus(): BitVec::modulus(8) == U8::MOD = Refl();
 
-theorem U8_MAX_succ(): U8_MAX + 1 == U8_MOD = word_max_power(8);
+theorem U8::MAX_succ(): U8::MAX + 1 == U8::MOD = word_max_power(8);
 
-theorem I8_HALF_pow(): I8_HALF == pow(2, 7) = Refl();
+theorem I8::HALF_pow(): I8::HALF == pow(2, 7) = Refl();
 
-theorem I8_HALF_twice(): bv_limit(7) + bv_limit(7) == bv_limit(Succ(7)) = word_limit_twice(7);
+theorem I8::HALF_twice(): bv_limit(7) + bv_limit(7) == bv_limit(Succ(7)) = word_limit_twice(7);
 
-theorem I8_MIN_half(): I8_MIN == int_neg(OfNat(I8_HALF)) = Refl();
+theorem I8::MIN_half(): I8::MIN == int_neg(OfNat(I8::HALF)) = Refl();
 
-theorem I8_MAX_half(): I8_MAX == OfNat(Nat::pred(I8_HALF)) = word_half_pred(7);
+theorem I8::MAX_half(): I8::MAX == OfNat(Nat::pred(I8::HALF)) = word_half_pred(7);
 
 namespace BitVec {
-    theorem u8_max_value_toNat(): toNat(max_value(n := 8)) == U8_MAX = word_max_nat(8);
+    theorem u8_max_value_toNat(): toNat(max_value(n := 8)) == U8::MAX = word_max_nat(8);
 
     theorem u8_toNat_lt(): (x: BitVec(8)) → WordBelowLimit(8, x) = word_below_limit(8);
 
     theorem u8_toNat_le(): (x: BitVec(8)) → WordBelowMax(8, x) = word_below_max(8);
 }
 
-fn U16_MOD → Nat { bv_limit(16) }
+fn U16::MOD → Nat { bv_limit(16) }
 
-fn U16_MAX → Nat { ones(16) }
+fn U16::MAX → Nat { ones(16) }
 
-fn I16_HALF → Nat { bv_limit(15) }
+fn I16::HALF → Nat { bv_limit(15) }
 
-fn I16_MIN → Int { int_neg(OfNat(I16_HALF)) }
+fn I16::MIN → Int { int_neg(OfNat(I16::HALF)) }
 
-fn I16_MAX → Int { OfNat(ones(15)) }
+fn I16::MAX → Int { OfNat(ones(15)) }
 
-theorem U16_MOD_pow(): U16_MOD == pow(2, 16) = Refl();
+theorem U16::MOD_pow(): U16::MOD == pow(2, 16) = Refl();
 
-theorem U16_MOD_modulus(): BitVec::modulus(16) == U16_MOD = Refl();
+theorem U16::MOD_modulus(): BitVec::modulus(16) == U16::MOD = Refl();
 
-theorem U16_MAX_succ(): U16_MAX + 1 == U16_MOD = word_max_power(16);
+theorem U16::MAX_succ(): U16::MAX + 1 == U16::MOD = word_max_power(16);
 
-theorem I16_HALF_pow(): I16_HALF == pow(2, 15) = Refl();
+theorem I16::HALF_pow(): I16::HALF == pow(2, 15) = Refl();
 
-theorem I16_HALF_twice(): bv_limit(15) + bv_limit(15) == bv_limit(Succ(15)) = word_limit_twice(15);
+theorem I16::HALF_twice(): bv_limit(15) + bv_limit(15) == bv_limit(Succ(15)) = word_limit_twice(15);
 
-theorem I16_MIN_half(): I16_MIN == int_neg(OfNat(I16_HALF)) = Refl();
+theorem I16::MIN_half(): I16::MIN == int_neg(OfNat(I16::HALF)) = Refl();
 
-theorem I16_MAX_half(): I16_MAX == OfNat(Nat::pred(I16_HALF)) = word_half_pred(15);
+theorem I16::MAX_half(): I16::MAX == OfNat(Nat::pred(I16::HALF)) = word_half_pred(15);
 
-theorem U16_MOD_square(): mul(bv_limit(8), bv_limit(8)) == bv_limit(8 + 8) = word_limit_square(8);
+theorem U16::MOD_square(): mul(bv_limit(8), bv_limit(8)) == bv_limit(8 + 8) = word_limit_square(8);
 
 namespace BitVec {
-    theorem u16_max_value_toNat(): toNat(max_value(n := 16)) == U16_MAX = word_max_nat(16);
+    theorem u16_max_value_toNat(): toNat(max_value(n := 16)) == U16::MAX = word_max_nat(16);
 
     theorem u16_toNat_lt(): (x: BitVec(16)) → WordBelowLimit(16, x) = word_below_limit(16);
 
     theorem u16_toNat_le(): (x: BitVec(16)) → WordBelowMax(16, x) = word_below_max(16);
 }
 
-fn U32_MOD → Nat { bv_limit(32) }
+fn U32::MOD → Nat { bv_limit(32) }
 
-fn U32_MAX → Nat { ones(32) }
+fn U32::MAX → Nat { ones(32) }
 
-fn I32_HALF → Nat { bv_limit(31) }
+fn I32::HALF → Nat { bv_limit(31) }
 
-fn I32_MIN → Int { int_neg(OfNat(I32_HALF)) }
+fn I32::MIN → Int { int_neg(OfNat(I32::HALF)) }
 
-fn I32_MAX → Int { OfNat(ones(31)) }
+fn I32::MAX → Int { OfNat(ones(31)) }
 
-theorem U32_MOD_pow(): U32_MOD == pow(2, 32) = Refl();
+theorem U32::MOD_pow(): U32::MOD == pow(2, 32) = Refl();
 
-theorem U32_MOD_modulus(): BitVec::modulus(32) == U32_MOD = Refl();
+theorem U32::MOD_modulus(): BitVec::modulus(32) == U32::MOD = Refl();
 
-theorem U32_MAX_succ(): U32_MAX + 1 == U32_MOD = word_max_power(32);
+theorem U32::MAX_succ(): U32::MAX + 1 == U32::MOD = word_max_power(32);
 
-theorem I32_HALF_pow(): I32_HALF == pow(2, 31) = Refl();
+theorem I32::HALF_pow(): I32::HALF == pow(2, 31) = Refl();
 
-theorem I32_HALF_twice(): bv_limit(31) + bv_limit(31) == bv_limit(Succ(31)) = word_limit_twice(31);
+theorem I32::HALF_twice(): bv_limit(31) + bv_limit(31) == bv_limit(Succ(31)) = word_limit_twice(31);
 
-theorem I32_MIN_half(): I32_MIN == int_neg(OfNat(I32_HALF)) = Refl();
+theorem I32::MIN_half(): I32::MIN == int_neg(OfNat(I32::HALF)) = Refl();
 
-theorem I32_MAX_half(): I32_MAX == OfNat(Nat::pred(I32_HALF)) = word_half_pred(31);
+theorem I32::MAX_half(): I32::MAX == OfNat(Nat::pred(I32::HALF)) = word_half_pred(31);
 
-theorem U32_MOD_square(): mul(bv_limit(16), bv_limit(16)) == bv_limit(16 + 16) = word_limit_square(16);
+theorem U32::MOD_square(): mul(bv_limit(16), bv_limit(16)) == bv_limit(16 + 16) = word_limit_square(16);
 
 namespace BitVec {
-    theorem u32_max_value_toNat(): toNat(max_value(n := 32)) == U32_MAX = word_max_nat(32);
+    theorem u32_max_value_toNat(): toNat(max_value(n := 32)) == U32::MAX = word_max_nat(32);
 }
 
-fn U64_MOD → Nat { bv_limit(64) }
+fn U64::MOD → Nat { bv_limit(64) }
 
-fn U64_MAX → Nat { ones(64) }
+fn U64::MAX → Nat { ones(64) }
 
-fn I64_HALF → Nat { bv_limit(63) }
+fn I64::HALF → Nat { bv_limit(63) }
 
-fn I64_MIN → Int { int_neg(OfNat(I64_HALF)) }
+fn I64::MIN → Int { int_neg(OfNat(I64::HALF)) }
 
-fn I64_MAX → Int { OfNat(ones(63)) }
+fn I64::MAX → Int { OfNat(ones(63)) }
 
-theorem U64_MOD_pow(): U64_MOD == pow(2, 64) = Refl();
+theorem U64::MOD_pow(): U64::MOD == pow(2, 64) = Refl();
 
-theorem U64_MOD_modulus(): BitVec::modulus(64) == U64_MOD = Refl();
+theorem U64::MOD_modulus(): BitVec::modulus(64) == U64::MOD = Refl();
 
-theorem U64_MAX_succ(): U64_MAX + 1 == U64_MOD = word_max_power(64);
+theorem U64::MAX_succ(): U64::MAX + 1 == U64::MOD = word_max_power(64);
 
-theorem I64_HALF_pow(): I64_HALF == pow(2, 63) = Refl();
+theorem I64::HALF_pow(): I64::HALF == pow(2, 63) = Refl();
 
-theorem I64_HALF_twice(): bv_limit(63) + bv_limit(63) == bv_limit(Succ(63)) = word_limit_twice(63);
+theorem I64::HALF_twice(): bv_limit(63) + bv_limit(63) == bv_limit(Succ(63)) = word_limit_twice(63);
 
-theorem I64_MIN_half(): I64_MIN == int_neg(OfNat(I64_HALF)) = Refl();
+theorem I64::MIN_half(): I64::MIN == int_neg(OfNat(I64::HALF)) = Refl();
 
-theorem I64_MAX_half(): I64_MAX == OfNat(Nat::pred(I64_HALF)) = word_half_pred(63);
+theorem I64::MAX_half(): I64::MAX == OfNat(Nat::pred(I64::HALF)) = word_half_pred(63);
 
-theorem U64_MOD_square(): mul(bv_limit(32), bv_limit(32)) == bv_limit(32 + 32) = word_limit_square(32);
+theorem U64::MOD_square(): mul(bv_limit(32), bv_limit(32)) == bv_limit(32 + 32) = word_limit_square(32);
 
 namespace BitVec {
-    theorem u64_max_value_toNat(): toNat(max_value(n := 64)) == U64_MAX = word_max_nat(64);
+    theorem u64_max_value_toNat(): toNat(max_value(n := 64)) == U64::MAX = word_max_nat(64);
 }
 
 // At the sign threshold the unsigned magnitude is the half modulus.

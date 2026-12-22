@@ -178,7 +178,7 @@ fn ecore_validate<R, D>(candidate: Option<ECore<R, D>>) → Option<ECore<R, D>> 
     }
 }
 
-fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<ECore<R, D>> { ecore_validate(Option_map(trial_problem(t, eq), ecore_candidate<R, D>)) }
+fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<ECore<R, D>> { ecore_validate(Option::map(trial_problem(t, eq), ecore_candidate<R, D>)) }
 
 theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool): check(candidate) == v → choose(v, Some(candidate), None) == Some(c) → check(c) == true {
     match v {

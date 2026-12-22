@@ -20,8 +20,8 @@ fn zero_prefix({ n: Nat }, x: BitVec(n), i: Nat) → Bool {
 
 theorem zero_mask_head(b, c: Bool): Bool::and(Bool::not(b), BitVec::sum_bit(b, false, c)) == Bool::and(c, Bool::not(b)) {
     match b {
-        true => sym(Bool::and(c, false), false, Bool_and_false_r(c)),
-        false => sym(Bool::and(c, true), c, Bool_and_true_r(c))
+        true => sym(Bool::and(c, false), false, Bool::and_false_r(c)),
+        false => sym(Bool::and(c, true), c, Bool::and_true_r(c))
     }
 }
 
@@ -77,7 +77,7 @@ namespace BitVec {
                 let z = zero(n := Succ(k));
                 let h = map_eq(|v: BitVec(Succ(k))| head_bit(v), bor(BCons(k, b, t), y), z, e);
                 let p = map_eq(|v: BitVec(Succ(k))| tail_bits(v), bor(BCons(k, b, t), y), z, e);
-                cong_args(BCons(k), Bool_or_false_split(b, head_bit(y), h).left, ih(tail_bits(y), p))
+                cong_args(BCons(k), Bool::or_false_split(b, head_bit(y), h).left, ih(tail_bits(y), p))
             },
         }
     }
@@ -106,10 +106,10 @@ theorem zero_prefix_full(n: Nat, x: BitVec(n), i: Nat): Succ(i) == n → zero_pr
     match x generalizing (i) {
         BNil => λ h p => Refl(),
         BCons(k, b, t) with (ih) => match i {
-            Zero => λ h p => cong_args(BCons(k), Bool_not_true_split(b, p), zero_width_forced(k, t, nflip(succ_inj(0, k, h)))),
+            Zero => λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), zero_width_forced(k, t, nflip(succ_inj(0, k, h)))),
             Succ(j) => λ h p => {
-                let parts = Bool_and_true_split(Bool::not(b), zero_prefix(t, j), p);
-                cong_args(BCons(k), Bool_not_true_split(b, parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
+                let parts = Bool::and_true_split(Bool::not(b), zero_prefix(t, j), p);
+                cong_args(BCons(k), Bool::not_true_split(b, parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
             },
         },
     }

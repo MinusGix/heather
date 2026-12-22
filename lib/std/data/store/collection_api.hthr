@@ -40,14 +40,14 @@ struct CollectionLookup<C, K, V>(h: CollectionHasKey<C, K>) {
 
 struct CollectionMapSet<C, K, V>(h: CollectionHasKey<C, K>, r: CollectionLookup<C, K, V>(h)) {
     set: C → K → V → C,
-    hit: (c: C) → (k: K) → (v: V) → When_option(r.at(set(c, k, v), k)) == Some(v),
-    other: (c: C) → (k: K) → (j: K) → (v: V) → ((j == k) → Empty) → When_option(r.at(set(c, k, v), j)) == When_option(r.at(c, j)),
+    hit: (c: C) → (k: K) → (v: V) → When::option(r.at(set(c, k, v), k)) == Some(v),
+    other: (c: C) → (k: K) → (j: K) → (v: V) → ((j == k) → Empty) → When::option(r.at(set(c, k, v), j)) == When::option(r.at(c, j)),
 }
 
 struct CollectionMapRemove<C, K, V>(h: CollectionHasKey<C, K>, r: CollectionLookup<C, K, V>(h)) {
     remove: C → K → C,
     gone: (c: C) → (k: K) → h.has(remove(c, k), k) → Empty,
-    other: (c: C) → (k: K) → (j: K) → ((j == k) → Empty) → When_option(r.at(remove(c, k), j)) == When_option(r.at(c, j)),
+    other: (c: C) → (k: K) → (j: K) → ((j == k) → Empty) → When::option(r.at(remove(c, k), j)) == When::option(r.at(c, j)),
 }
 
 struct CollectionSetRemove<C, E>(m: CollectionMember<C, E>) {

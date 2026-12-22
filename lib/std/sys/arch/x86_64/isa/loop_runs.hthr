@@ -27,7 +27,7 @@ theorem loop_countdown(P: Nat → Sort, exit: P(0), step: (k: Nat) → P(k) → 
 // advances from its current state to the one indexed by the next count.
 theorem loop_runs_to_exit<A>(step: A → A → Sort, state: Nat → A, body: (k: Nat) → Star<A>(step, state(Succ(k)), state(k)), n: Nat): Star<A>(step, state(n), state(0)) {
     match n {
-        Zero => Star_refl(step, state(0)),
-        Succ(k) with (ih) => Star_trans(step, state(Succ(k)), state(k), state(0), body(k), ih),
+        Zero => Star::refl(step, state(0)),
+        Succ(k) with (ih) => Star::trans(step, state(Succ(k)), state(k), state(0), body(k), ih),
     }
 }

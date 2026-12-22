@@ -47,7 +47,7 @@ fn incremental(g: CCGraph) → Option<IncrementalCC<ProofEdge>> {
 
 fn inc_violated(f: UnionFind, d: HGNeq) → Bool { uf_connected(f, d.lhs, d.rhs) }
 
-fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> { Option_map(find(neqs, inc_violated(f.current.forest)), |d: HGNeq| MkUfConflict(MkUfEdge(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil))) }
+fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> { Option::map(find(neqs, inc_violated(f.current.forest)), |d: HGNeq| MkUfConflict(MkUfEdge(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil))) }
 
 // The caller supplies the handle of the temporary assumption. Keep the
 // existing proof indices stable when extending the snapshot for replay.

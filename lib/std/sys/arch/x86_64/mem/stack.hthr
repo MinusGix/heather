@@ -40,9 +40,9 @@ struct StackLoadFar {
 
 fn stack_operand_bytes(opcode: Nat, r: Gpr, offset: BitVec(8)) → List<BitVec(8)> { [stack_rex(r), stack_byte(opcode), stack_modrm(r), stack_byte(36), offset] }
 
-fn StackStore_bytes(store: StackStore) → List<BitVec(8)> { stack_operand_bytes(137, store.source, store.offset) }
+fn StackStore::bytes(store: StackStore) → List<BitVec(8)> { stack_operand_bytes(137, store.source, store.offset) }
 
-fn StackLoad_bytes(load: StackLoad) → List<BitVec(8)> { stack_operand_bytes(139, load.destination, load.offset) }
+fn StackLoad::bytes(load: StackLoad) → List<BitVec(8)> { stack_operand_bytes(139, load.destination, load.offset) }
 
 inductive StackForm {
     SpillWord(store: StackStore),
@@ -64,28 +64,28 @@ fn WordCanonical(address: BitVec(64)) → Sort { BitVec::toNat(address) + 8 <= p
 
 fn stack_far_bytes(opcode: Nat, r: Gpr, offset: BitVec(32)) → List<BitVec(8)> { Cons(stack_rex(r), Cons(stack_byte(opcode), Cons(stack_far_modrm(r), Cons(stack_byte(36), imm32_list(offset))))) }
 
-fn StackStoreFar_bytes(s: StackStoreFar) → List<BitVec(8)> { stack_far_bytes(137, s.source, s.offset) }
+fn StackStoreFar::bytes(s: StackStoreFar) → List<BitVec(8)> { stack_far_bytes(137, s.source, s.offset) }
 
-fn StackLoadFar_bytes(s: StackLoadFar) → List<BitVec(8)> { stack_far_bytes(139, s.destination, s.offset) }
+fn StackLoadFar::bytes(s: StackLoadFar) → List<BitVec(8)> { stack_far_bytes(139, s.destination, s.offset) }
 
-fn StackForm_bytes(form: StackForm) → List<BitVec(8)> {
+fn StackForm::bytes(form: StackForm) → List<BitVec(8)> {
     match form {
-        SpillWord(s) => StackStore_bytes(s),
-        ReloadWord(s) => StackLoad_bytes(s),
-        SpillFar(s) => StackStoreFar_bytes(s),
-        ReloadFar(s) => StackLoadFar_bytes(s),
+        SpillWord(s) => StackStore::bytes(s),
+        ReloadWord(s) => StackLoad::bytes(s),
+        SpillFar(s) => StackStoreFar::bytes(s),
+        ReloadFar(s) => StackLoadFar::bytes(s),
         CallNear(d) => Cons(stack_byte(232), imm32_list(d)),
         ReturnNear => [stack_byte(195)],
     }
 }
 
-fn StackStore_after<M>(store: StackStore, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { MkMachineState(before.gprs, before.flags, advance_rip(before.rip, 5), writes.store(before.memory, stack_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs)))) }
+fn StackStore::after<M>(store: StackStore, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { MkMachineState(before.gprs, before.flags, advance_rip(before.rip, 5), writes.store(before.memory, stack_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs)))) }
 
-fn StackLoad_after<M>(load: StackLoad, word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(load.destination, word, before.gprs), before.flags, advance_rip(before.rip, 5), before.memory) }
+fn StackLoad::after<M>(load: StackLoad, word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(load.destination, word, before.gprs), before.flags, advance_rip(before.rip, 5), before.memory) }
 
-fn StackStoreFar_after<M>(store: StackStoreFar, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { MkMachineState(before.gprs, before.flags, advance_rip(before.rip, 8), writes.store(before.memory, stack_far_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs)))) }
+fn StackStoreFar::after<M>(store: StackStoreFar, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> { MkMachineState(before.gprs, before.flags, advance_rip(before.rip, 8), writes.store(before.memory, stack_far_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs)))) }
 
-fn StackLoadFar_after<M>(load: StackLoadFar, word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(load.destination, word, before.gprs), before.flags, advance_rip(before.rip, 8), before.memory) }
+fn StackLoadFar::after<M>(load: StackLoadFar, word: BitVec(64), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(load.destination, word, before.gprs), before.flags, advance_rip(before.rip, 8), before.memory) }
 
 fn call_near_after<M>(writes: ByteWrites<M>, displacement: BitVec(32), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(Rsp, push_address(before.gprs), before.gprs), before.flags, BitVec::add(advance_rip(before.rip, 5), BitVec::sign_extend(32, displacement, n := 31)), writes.store(before.memory, push_address(before.gprs), word_bytes(advance_rip(before.rip, 5)))) }
 
@@ -95,18 +95,18 @@ fn stack_write_ok<M>(writes: ByteWrites<M>, m: M, addr: BitVec(64), after, targe
 
 fn stack_read_ok<M>(data: ByteReadAccess<M>, m: M, addr: BitVec(64), after: MachineState<M>, target: BitVec(64) → MachineState<M>) → Sort { And<WordCanonical(addr), (∃ w: BitVec(64), And<(read_word(data, m, addr) == Some(w)), (after == target(w))>)> }
 
-fn StackForm_Executes<M>(form: StackForm, data: ByteReadAccess<M>, writes: ByteWrites<M>, s, t: MachineState<M>) → Sort {
+fn StackForm::Executes<M>(form: StackForm, data: ByteReadAccess<M>, writes: ByteWrites<M>, s, t: MachineState<M>) → Sort {
     match form {
-        SpillWord(a) => stack_write_ok(writes, s.memory, stack_address(s.gprs, a.offset), t, StackStore_after(a, writes, s)),
-        ReloadWord(a) => stack_read_ok(data, s.memory, stack_address(s.gprs, a.offset), t, |w: BitVec(64)| StackLoad_after(a, w, s)),
-        SpillFar(a) => stack_write_ok(writes, s.memory, stack_far_address(s.gprs, a.offset), t, StackStoreFar_after(a, writes, s)),
-        ReloadFar(a) => stack_read_ok(data, s.memory, stack_far_address(s.gprs, a.offset), t, |w: BitVec(64)| StackLoadFar_after(a, w, s)),
+        SpillWord(a) => stack_write_ok(writes, s.memory, stack_address(s.gprs, a.offset), t, StackStore::after(a, writes, s)),
+        ReloadWord(a) => stack_read_ok(data, s.memory, stack_address(s.gprs, a.offset), t, |w: BitVec(64)| StackLoad::after(a, w, s)),
+        SpillFar(a) => stack_write_ok(writes, s.memory, stack_far_address(s.gprs, a.offset), t, StackStoreFar::after(a, writes, s)),
+        ReloadFar(a) => stack_read_ok(data, s.memory, stack_far_address(s.gprs, a.offset), t, |w: BitVec(64)| StackLoadFar::after(a, w, s)),
         CallNear(d) => stack_write_ok(writes, s.memory, push_address(s.gprs), t, call_near_after(writes, d, s)),
         ReturnNear => stack_read_ok(data, s.memory, s.gprs.rsp, t, |w: BitVec(64)| return_near_after(w, s)),
     }
 }
 
-fn StackStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, s, t: MachineState<M>) → Sort { ∃ form: StackForm, And<X86FetchedFrom<M>(fetch, s.memory, MkX86InstructionBytes(s.rip, StackForm_bytes(form))), StackForm_Executes(form, data, writes, s, t)> }
+fn StackStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, s, t: MachineState<M>) → Sort { ∃ form: StackForm, And<X86FetchedFrom<M>(fetch, s.memory, MkX86InstructionBytes(s.rip, StackForm::bytes(form))), StackForm::Executes(form, data, writes, s, t)> }
 
 // Two words at offsets `i` and `k` share no byte.
 fn WordsApart(i, k: Nat) → Sort { Or<(i + 8 <= k), (k + 8 <= i)> }
@@ -120,7 +120,7 @@ struct Stack<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>) {
     // A store of no bytes needs no room and changes nothing, anywhere
     // (`ByteWrites::EmptyRange`): the writes' own law, carried here so that
     // every `Loan` over the stack reaches it with no premise.
-    empty: ByteWrites_EmptyRange(writes),
+    empty: ByteWrites::EmptyRange(writes),
     // A word stored reads back, and the others read as they did.
     stored: (memory: M) → (i: Nat) → i + 8 <= size → (word: BitVec(64)) → read_word(data, writes.store(memory, advance_rip(low, i), word_bytes(word)), advance_rip(low, i)) = Some(word),
     apart: (memory: M) → (i, k: Nat) → i + 8 <= size → k + 8 <= size → WordsApart(i, k) → (word: BitVec(64)) → read_word(data, writes.store(memory, advance_rip(low, i), word_bytes(word)), advance_rip(low, k)) = read_word(data, memory, advance_rip(low, k)),
@@ -135,15 +135,15 @@ struct Stack<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>) {
     sees_code: (memory: M) → (a: BitVec(64)) → fetch.executable(memory, a) = true → And<(data.read(memory, a) == fetch.read_byte(memory, a)), (Succ(BitVec::toNat(a)) <= pow(2, 47))>,
 }
 
-fn Stack_at<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack: Stack<M>(fetch, data), i: Nat) → BitVec(64) { advance_rip(stack.low, i) }
+fn Stack::at<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack: Stack<M>(fetch, data), i: Nat) → BitVec(64) { advance_rip(stack.low, i) }
 
 // ---------------------------------------------------------------------------
 // What a call may store (docs/native/native-one-compiler-design.md §2.1)
 // One store a function entered at stack offset `i` may make: a word of its
 // own room, below its return address. What a call may do to memory, these
-// and stores into what it is lent, is `Stack_WroteIn`
+// and stores into what it is lent, is `Stack::WroteIn`
 // (x86_64_memory_contract).
-fn Stack_Own<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack: Stack<M>(fetch, data), i: Nat, before, after: M) → Sort { ∃ k: Nat, And<(k + 8 <= i), (∃ word: BitVec(64), after == stack.writes.store(before, Stack_at(stack, k), word_bytes(word)))> }
+fn Stack::Own<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack: Stack<M>(fetch, data), i: Nat, before, after: M) → Sort { ∃ k: Nat, And<(k + 8 <= i), (∃ word: BitVec(64), after == stack.writes.store(before, Stack::at(stack, k), word_bytes(word)))> }
 
 // ---------------------------------------------------------------------------
 // The frame rule: what a call did not write is still there
@@ -151,9 +151,9 @@ fn Stack_Own<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack
 // `P` holds of memory after a word is stored below `i`, if it held before:
 // what a call entered at `i` leaves true. What a caller keeps across a call
 // is said once, of any such predicate, by the frame rule
-// (`Stack_wrote_in_frame`, x86_64_memory_contract), whose `StableIn` adds
+// (`Stack::wrote_in_frame`, x86_64_memory_contract), whose `StableIn` adds
 // the stores into what the call is lent.
-fn Stack_Stable<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack: Stack<M>(fetch, data), i: Nat, P: M → Sort) → Sort { (memory: M) → (k: Nat) → k + 8 <= i → (word: BitVec(64)) → P(memory) → P(stack.writes.store(memory, Stack_at(stack, k), word_bytes(word))) }
+fn Stack::Stable<M>({ fetch: X86FetchAccess<M> }, { data: ByteReadAccess<M> }, stack: Stack<M>(fetch, data), i: Nat, P: M → Sort) → Sort { (memory: M) → (k: Nat) → k + 8 <= i → (word: BitVec(64)) → P(memory) → P(stack.writes.store(memory, Stack::at(stack, k), word_bytes(word))) }
 
 // All normal compiled steps, including those which change memory.
 fn MachineStep<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>) → Sort { Or<FetchedStep(f, d, s, t), Or<StoreStep<M>(f, d, w, s, t), StackStep(f, d, w, s, t)>> }
@@ -162,13 +162,13 @@ fn MachineRuns<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, 
 
 fn MachineSteps<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>) → Sort { Star(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t) }
 
-theorem machine_steps_refl<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s: MachineState<M>): MachineSteps(f, d, w, s, s) { Star_refl(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s) }
+theorem machine_steps_refl<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s: MachineState<M>): MachineSteps(f, d, w, s, s) { Star::refl(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s) }
 
-theorem machine_steps_one<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: MachineStep(f, d, w, s, t)): MachineSteps(f, d, w, s, t) { Star_one(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, step) }
+theorem machine_steps_one<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: MachineStep(f, d, w, s, t)): MachineSteps(f, d, w, s, t) { Star::one(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, step) }
 
-theorem machine_runs_append<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, m, n: Nat, s, t, u: MachineState<M>, first: MachineRuns(f, d, w, m, s, t), second: MachineRuns(f, d, w, n, t, u)): MachineRuns(f, d, w, m + n, s, u) { StarN_append(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), m, n, s, t, u, first, second) }
+theorem machine_runs_append<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, m, n: Nat, s, t, u: MachineState<M>, first: MachineRuns(f, d, w, m, s, t), second: MachineRuns(f, d, w, n, t, u)): MachineRuns(f, d, w, m + n, s, u) { StarN::append(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), m, n, s, t, u, first, second) }
 
-theorem machine_steps_trans<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t, u: MachineState<M>, first: MachineSteps(f, d, w, s, t), second: MachineSteps(f, d, w, t, u)): MachineSteps(f, d, w, s, u) { Star_trans(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, u, first, second) }
+theorem machine_steps_trans<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t, u: MachineState<M>, first: MachineSteps(f, d, w, s, t), second: MachineSteps(f, d, w, t, u)): MachineSteps(f, d, w, s, u) { Star::trans(|a, b: MachineState<M>| MachineStep(f, d, w, a, b), s, t, u, first, second) }
 
 theorem machine_step_of_fetched<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: FetchedStep(f, d, s, t)): MachineStep(f, d, w, s, t) { Inl(step) }
 
@@ -176,4 +176,4 @@ theorem stack_or_third<A, B, C>(h: C): Or<A, Or<B, C>> { Inr(Inr(h)) }
 
 theorem stack_step_machine<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, step: StackStep(f, d, w, s, t)): MachineStep(f, d, w, s, t) { stack_or_third<FetchedStep(f, d, s, t), StoreStep<M>(f, d, w, s, t), StackStep(f, d, w, s, t)>(step) }
 
-theorem machine_steps_of_fetched<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, steps: FetchedSteps(f, d, s, t)): MachineSteps(f, d, w, s, t) { Star_monotone(|a, b: MachineState<M>| FetchedStep(f, d, a, b), |a, b: MachineState<M>| MachineStep(f, d, w, a, b), λ a b h => machine_step_of_fetched(f, d, w, a, b, h), s, t, steps) }
+theorem machine_steps_of_fetched<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, steps: FetchedSteps(f, d, s, t)): MachineSteps(f, d, w, s, t) { Star::monotone(|a, b: MachineState<M>| FetchedStep(f, d, a, b), |a, b: MachineState<M>| MachineStep(f, d, w, a, b), λ a b h => machine_step_of_fetched(f, d, w, a, b, h), s, t, steps) }

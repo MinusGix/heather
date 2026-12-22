@@ -147,7 +147,7 @@ namespace BitVec {
         let p = bv_limit(Succ(k));
         let u = ofInt(toInt(x), n := Succ(k));
         let f = |i: Int| ofInt(i, n := Succ(k));
-        Bool_branch::<u == x>(sign_bit(x), |h: sign_bit(x) == true| trans(u, f(subNatNat(toNat(x), p)), x, map_eq(f, toInt(x), subNatNat(toNat(x), p), toInt_eq_of_sign_true(Succ(k), x, h)), ofInt_negative_word(Succ(k), x, le_trans(1, bv_limit(k), toNat(x), pow_two_pos(k), half_le_toNat_of_sign_true(k, x, h)))), |h: sign_bit(x) == false| trans(u, f(OfNat(toNat(x))), x, map_eq(f, toInt(x), OfNat(toNat(x)), toInt_eq_of_sign_false(Succ(k), x, h)), ofNat_toNat(x)), sign_bit(x), Refl())
+        Bool::branch::<u == x>(sign_bit(x), |h: sign_bit(x) == true| trans(u, f(subNatNat(toNat(x), p)), x, map_eq(f, toInt(x), subNatNat(toNat(x), p), toInt_eq_of_sign_true(Succ(k), x, h)), ofInt_negative_word(Succ(k), x, le_trans(1, bv_limit(k), toNat(x), pow_two_pos(k), half_le_toNat_of_sign_true(k, x, h)))), |h: sign_bit(x) == false| trans(u, f(OfNat(toNat(x))), x, map_eq(f, toInt(x), OfNat(toNat(x)), toInt_eq_of_sign_false(Succ(k), x, h)), ofNat_toNat(x)), sign_bit(x), Refl())
     }
 
     theorem toInt_inj(n: Nat, { a, b: BitVec(n) }): toInt(a) == toInt(b) → a == b {

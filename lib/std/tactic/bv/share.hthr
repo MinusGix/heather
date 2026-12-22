@@ -42,9 +42,9 @@ namespace BvDecide {
 
     theorem turn_zip(n: Nat, f: Bool → Bool → Bool, turn: (a, b: Bool) → f(a, b) == f(b, a), x, y: BitVec(n)): BitVec::zip_with(f, x, y) == BitVec::zip_with(f, y, x) { BitVec::ext_bit_at(n, BitVec::zip_with(f, x, y), BitVec::zip_with(f, y, x), λ i p => trans(BitVec::bit_at(BitVec::zip_with(f, x, y), i), f(BitVec::bit_at(x, i), BitVec::bit_at(y, i)), BitVec::bit_at(BitVec::zip_with(f, y, x), i), BitVec::bit_at_zip(n, f, x, y, i, p), trans(f(BitVec::bit_at(x, i), BitVec::bit_at(y, i)), f(BitVec::bit_at(y, i), BitVec::bit_at(x, i)), BitVec::bit_at(BitVec::zip_with(f, y, x), i), turn(BitVec::bit_at(x, i), BitVec::bit_at(y, i)), sym(BitVec::bit_at(BitVec::zip_with(f, y, x), i), f(BitVec::bit_at(y, i), BitVec::bit_at(x, i)), BitVec::bit_at_zip(n, f, y, x, i, p))))) }
 
-    theorem turn_and(a, b: Bool): Bool::and(a, b) == Bool::and(b, a) { Bool_and_comm(a, b) }
+    theorem turn_and(a, b: Bool): Bool::and(a, b) == Bool::and(b, a) { Bool::and_comm(a, b) }
 
-    theorem turn_or(a, b: Bool): Bool::or(a, b) == Bool::or(b, a) { Bool_or_comm(a, b) }
+    theorem turn_or(a, b: Bool): Bool::or(a, b) == Bool::or(b, a) { Bool::or_comm(a, b) }
 
     theorem turn_xor(a, b: Bool): Bool::xor(a, b) == Bool::xor(b, a) {
         match a {

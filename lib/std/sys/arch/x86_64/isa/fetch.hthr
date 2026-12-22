@@ -102,7 +102,7 @@ theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start
     let first := fetched_result(access, memory, MkX86InstructionBytes(start, left), left_read);
     let second := fetched_result(access, memory, MkX86InstructionBytes(start, right), right_read);
     let same := chain(flip(first), chain(cong_fn(|n: Nat| fetch_instruction_bytes(access, memory, n, start), length), second));
-    Option_some_inj(left, right, cong_fn(|result: InstructionFetch| match result {
+    Option::some_inj(left, right, cong_fn(|result: InstructionFetch| match result {
         FetchedBytes(bytes) => Some(bytes),
         FetchDenied(_) => None<List<BitVec(8)>>,
         FetchMissing(_) => None<List<BitVec(8)>>,
@@ -113,7 +113,7 @@ theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start
 theorem keep_defined_true(d, v, other: Bool, h: d == true): keep_defined(d, v, other) == v { cong_fn(|x: Bool| keep_defined(x, v, other), h) }
 
 // A condition observes only the bits selected by cc_reads.
-theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.defined) == true → condition_holds(cc, Flags_fill(f, other)) == condition_holds(cc, f) {
+theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.defined) == true → condition_holds(cc, Flags::fill(f, other)) == condition_holds(cc, f) {
     let d := f.defined;
     let of_ok := keep_defined_true(d.of, f.of, other.of);
     let cf_ok := keep_defined_true(d.cf, f.cf, other.cf);
@@ -121,16 +121,16 @@ theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.define
     let sf_ok := keep_defined_true(d.sf, f.sf, other.sf);
     let pf_ok := keep_defined_true(d.pf, f.pf, other.pf);
     let below := |h: Bool::and(d.cf, d.zf) == true| {
-        let p := Bool_and_true_split(d.cf, d.zf, h);
-        Bool_or_cong(cf_ok(p.left), zf_ok(p.right))
+        let p := Bool::and_true_split(d.cf, d.zf, h);
+        Bool::or_cong(cf_ok(p.left), zf_ok(p.right))
     };
     let less := |h: Bool::and(d.sf, d.of) == true| {
-        let p := Bool_and_true_split(d.sf, d.of, h);
-        Bool_apply_cong(Bool::xor, sf_ok(p.left), of_ok(p.right))
+        let p := Bool::and_true_split(d.sf, d.of, h);
+        Bool::apply_cong(Bool::xor, sf_ok(p.left), of_ok(p.right))
     };
     let le := |h: Bool::and(d.zf, Bool::and(d.sf, d.of)) == true| {
-        let p := Bool_and_true_split(d.zf, Bool::and(d.sf, d.of), h);
-        Bool_or_cong(zf_ok(p.left), less(p.right))
+        let p := Bool::and_true_split(d.zf, Bool::and(d.sf, d.of), h);
+        Bool::or_cong(zf_ok(p.left), less(p.right))
     };
     match cc {
         O => of_ok,
@@ -152,4 +152,4 @@ theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.define
     }
 }
 
-theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined) == true): condition_holds(cc, Flags_erase(f)) == condition_holds(cc, f) { cc_holds_fill(cc, f, clear_flags(), ok) }
+theorem cc_holds_erase(cc: ConditionCode, f: Flags, ok: cc_reads(cc, f.defined) == true): condition_holds(cc, Flags::erase(f)) == condition_holds(cc, f) { cc_holds_fill(cc, f, clear_flags(), ok) }

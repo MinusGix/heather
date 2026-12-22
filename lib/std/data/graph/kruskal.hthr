@@ -47,11 +47,11 @@ fn UStep(f: List<UEdge>, a, b: Nat) → Sort { ∃ e: UEdge, And<Mem(e, f), Or<A
 
 fn UReach(f: List<UEdge>, a, b: Nat) → Sort { Star<Nat>(UStep(f), a, b) }
 
-theorem ureach_refl(f: List<UEdge>, a: Nat): UReach(f, a, a) { Star_refl<Nat>(UStep(f), a) }
+theorem ureach_refl(f: List<UEdge>, a: Nat): UReach(f, a, a) { Star::refl<Nat>(UStep(f), a) }
 
-theorem ureach_edge_fwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.u, e.v) { Star_one<Nat>(UStep(f), e.u, e.v, MkExists(e, MkAnd(m, Inl(MkAnd(rel_self(e.u), rel_self(e.v)))))) }
+theorem ureach_edge_fwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.u, e.v) { Star::one<Nat>(UStep(f), e.u, e.v, MkExists(e, MkAnd(m, Inl(MkAnd(rel_self(e.u), rel_self(e.v)))))) }
 
-theorem ureach_edge_bwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.v, e.u) { Star_one<Nat>(UStep(f), e.v, e.u, MkExists(e, MkAnd(m, Inr(MkAnd(rel_self(e.v), rel_self(e.u)))))) }
+theorem ureach_edge_bwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.v, e.u) { Star::one<Nat>(UStep(f), e.v, e.u, MkExists(e, MkAnd(m, Inr(MkAnd(rel_self(e.v), rel_self(e.u)))))) }
 
 theorem ustep_sym(f: List<UEdge>, a, b: Nat, s: UStep(f, a, b)): UStep(f, b, a) {
     let h: Or<And<s.witness.u == b, s.witness.v == a>, And<s.witness.v == b, s.witness.u == a>> := match s.proof.right {
@@ -61,13 +61,13 @@ theorem ustep_sym(f: List<UEdge>, a, b: Nat, s: UStep(f, a, b)): UStep(f, b, a) 
     MkExists(s.witness, MkAnd(s.proof.left, h))
 }
 
-theorem ureach_trans(f: List<UEdge>, a, b, c: Nat, r: UReach(f, a, b), s: UReach(f, b, c)): UReach(f, a, c) { Star_trans<Nat>(UStep(f), a, b, c, r, s) }
+theorem ureach_trans(f: List<UEdge>, a, b, c: Nat, r: UReach(f, a, b), s: UReach(f, b, c)): UReach(f, a, c) { Star::trans<Nat>(UStep(f), a, b, c, r, s) }
 
-theorem ureach_sym(f: List<UEdge>, a, b: Nat, r: UReach(f, a, b)): UReach(f, b, a) { Star_invariant<Nat>(UStep(f), |i: _| UReach(f, i, a), |i: _, j: _, p: _, s: _| Star_cons<Nat>(UStep(f), j, i, a, ustep_sym(f, i, j, s), p), a, b, ureach_refl(f, a), r) }
+theorem ureach_sym(f: List<UEdge>, a, b: Nat, r: UReach(f, a, b)): UReach(f, b, a) { Star::invariant<Nat>(UStep(f), |i: _| UReach(f, i, a), |i: _, j: _, p: _, s: _| Star::cons<Nat>(UStep(f), j, i, a, ustep_sym(f, i, j, s), p), a, b, ureach_refl(f, a), r) }
 
 fn EdgeSubset(f, g: List<UEdge>) → Sort { Pi(|e: UEdge| Mem(e, f) → Mem(e, g)) }
 
-theorem ureach_mono(f, g: List<UEdge>, sub: EdgeSubset(f, g), a, b: Nat, r: UReach(f, a, b)): UReach(g, a, b) { Star_monotone<Nat>(UStep(f), UStep(g), |i: _, j: _, s: _| MkExists(s.witness, MkAnd(sub(s.witness, s.proof.left), s.proof.right)), a, b, r) }
+theorem ureach_mono(f, g: List<UEdge>, sub: EdgeSubset(f, g), a, b: Nat, r: UReach(f, a, b)): UReach(g, a, b) { Star::monotone<Nat>(UStep(f), UStep(g), |i: _, j: _, s: _| MkExists(s.witness, MkAnd(sub(s.witness, s.proof.left), s.proof.right)), a, b, r) }
 
 fn IsForest(f: List<UEdge>) → Sort {
     match f {
@@ -180,7 +180,7 @@ theorem klabels_step(f: List<UEdge>, a, b: Nat, s: UStep(f, a, b)): klabels(f, a
     }
 }
 
-theorem klabels_reach(f: List<UEdge>, a, b: Nat, p: UReach(f, a, b)): klabels(f, a) == klabels(f, b) { Star_invariant<Nat>(UStep(f), |x: _| klabels(f, a) == klabels(f, x), |x: _, y: _, h: _, s: _| trans(klabels(f, a), klabels(f, x), klabels(f, y), h, klabels_step(f, x, y, s)), a, b, Refl(), p) }
+theorem klabels_reach(f: List<UEdge>, a, b: Nat, p: UReach(f, a, b)): klabels(f, a) == klabels(f, b) { Star::invariant<Nat>(UStep(f), |x: _| klabels(f, a) == klabels(f, x), |x: _, y: _, h: _, s: _| trans(klabels(f, a), klabels(f, x), klabels(f, y), h, klabels_step(f, x, y, s)), a, b, Refl(), p) }
 
 theorem kroute(f: List<UEdge>, x, y, u, v: Nat, p: UReach(f, x, y), q: UReach(f, v, u), b: Bool): (b == true → y == v) → UReach(f, x, choose(b, u, y)) {
     match b {
@@ -286,7 +286,7 @@ theorem kruskal_spans(n: Nat, es: List<UEdge>, valid: EdgesValid(n, es)): Spans(
             Inr(h) => j(h.right, |b: _, _: _| klabels(f, x) == klabels(f, b), j(h.left, |a: _, _: _| klabels(f, a) == klabels(f, e.u), sym(klabels(f, e.u), klabels(f, e.v), eq))),
         }
     };
-    let both_ways: Pi(|a, b: Nat| Iff<UReach(es, a, b), UReach(f, a, b)>) := |a: _, b: _| MkIff(|r: _| kruskal_bridge(f, a, b).mp(Star_invariant<Nat>(UStep(es), |x: _| klabels(f, a) == klabels(f, x), |x: _, y: _, h: _, s: _| trans(klabels(f, a), klabels(f, x), klabels(f, y), h, lift(x, y, s)), a, b, Refl(), r)), ureach_mono(f, es, p.subset, a, b));
+    let both_ways: Pi(|a, b: Nat| Iff<UReach(es, a, b), UReach(f, a, b)>) := |a: _, b: _| MkIff(|r: _| kruskal_bridge(f, a, b).mp(Star::invariant<Nat>(UStep(es), |x: _| klabels(f, a) == klabels(f, x), |x: _, y: _, h: _, s: _| trans(klabels(f, a), klabels(f, x), klabels(f, y), h, lift(x, y, s)), a, b, Refl(), r)), ureach_mono(f, es, p.subset, a, b));
     MkAnd(p.subset, both_ways)
 }
 

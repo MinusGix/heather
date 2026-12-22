@@ -201,7 +201,7 @@ fn order_fields(env: ElabEnv, owner: List<Nat>, first, count: Nat, args: List<ST
             None => None,
             Some(key) => match named_field(args, owner, key) {
                 None => None,
-                Some(a) => Option_map(next(Succ(first)), |xs: List<STerm>| Cons(a, xs)),
+                Some(a) => Option::map(next(Succ(first)), |xs: List<STerm>| Cons(a, xs)),
             },
         },
     }

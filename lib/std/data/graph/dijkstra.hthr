@@ -249,7 +249,7 @@ theorem dijk_known_set(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: Dij
     match eq_dec(u, v) {
         Inl(eq) => {
             let get = J(|i: Nat, q: u == i| nat_map_get(nd, i) == Some(d), nat_map_get_set_same(st.dist, u, d), eq);
-            let dc = Option_some_inj(d, c, trans(Some(d), nat_map_get(nd, v), Some(c), sym(nat_map_get(nd, v), Some(d), get), h));
+            let dc = Option::some_inj(d, c, trans(Some(d), nat_map_get(nd, v), Some(c), sym(nat_map_get(nd, v), Some(d), get), h));
             J(|a: Nat, q: d == a| DijkOpt(g, s, v, a), J(|i: Nat, z: u == i| DijkOpt(g, s, i, d), opt, eq), dc)
         },
         Inr(ne) => st.known(v, c, trans(nat_map_get(st.dist, v), nat_map_get(nd, v), Some(c), sym(nat_map_get(nd, v), nat_map_get(st.dist, v), nat_map_get_set_other(st.dist, u, d, v, ne)), h)),
@@ -288,7 +288,7 @@ theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, Cons(
 
 theorem dijk_empty_known(g: WGraph, s, v, d: Nat, h: nat_map_get(nat_map_empty<Nat>(), v) == Some(d)): DijkOpt(g, s, v, d) {
     let a = nat_map_get(nat_map_empty<Nat>(), v);
-    Option_none_ne_some(d, trans(None<Nat>, a, Some(d), sym(a, None<Nat>, nat_map_get_empty<Nat>(v)), h), DijkOpt(g, s, v, d))
+    Option::none_ne_some(d, trans(None<Nat>, a, Some(d), sym(a, None<Nat>, nat_map_get_empty<Nat>(v)), h), DijkOpt(g, s, v, d))
 }
 
 fn dijk_init(g: WGraph, s: Nat) → DijkInv(g, s) {
@@ -352,7 +352,7 @@ theorem dijkstra_unreachable(g: WGraph, s, v, c: Nat, hs: s < g.n, h: nat_map_ge
     |p: WPath(g, s, v, c)| {
         let a = dijkstra_complete(g, s, v, c, hs, p);
         let o = nat_map_get(dijkstra(g, s), v);
-        Option_none_ne_some(a.witness, trans(None<Nat>, o, Some(a.witness), sym(o, None<Nat>, h), a.proof.fst), Empty)
+        Option::none_ne_some(a.witness, trans(None<Nat>, o, Some(a.witness), sym(o, None<Nat>, h), a.proof.fst), Empty)
     }
 }
 

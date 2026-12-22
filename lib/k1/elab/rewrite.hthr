@@ -26,7 +26,7 @@ fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>, target: Expr, 
                     let path = EId(shift(t, 1, 0), shift(x, 1, 0), Var(0));
                     let motive = Lam(t, Lam(path, Pi(shift(family_body, 1, 0), shift(target, 3, 0))));
                     let back = EJ(motive, Lam(target, Var(0)), p);
-                    Option_map(next(subst(family_body, y)), |proof: Expr| App(back, proof))
+                    Option::map(next(subst(family_body, y)), |proof: Expr| App(back, proof))
                 },
                 _ => None,
             },

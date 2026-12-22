@@ -193,7 +193,7 @@ fn condition_defined(cc: ConditionCode, d: DefinedFlags) → Bool {
     }
 }
 
-theorem condition_defined_all(cc: ConditionCode): condition_defined(cc, DefinedFlags_all()) = true {
+theorem condition_defined_all(cc: ConditionCode): condition_defined(cc, DefinedFlags::all()) = true {
     match cc {
         O => Refl(),
         NO => Refl(),
@@ -214,14 +214,14 @@ theorem condition_defined_all(cc: ConditionCode): condition_defined(cc, DefinedF
     }
 }
 
-fn ShortControl_reads_defined(control: ShortControl, d: DefinedFlags) → Bool {
+fn ShortControl::reads_defined(control: ShortControl, d: DefinedFlags) → Bool {
     match control {
         JumpIf(cc, _) => condition_defined(cc, d),
         Jump(_) => true
     }
 }
 
-fn NearControl_reads_defined(control: NearControl, d: DefinedFlags) → Bool {
+fn NearControl::reads_defined(control: NearControl, d: DefinedFlags) → Bool {
     match control {
         JumpIfNear(cc, _) => condition_defined(cc, d),
         JumpNear(_) => true

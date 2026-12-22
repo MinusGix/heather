@@ -234,12 +234,12 @@ theorem first_round<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds<
 theorem rounds_agree<S, R>(round: S → Or<S, R> → Sort, one: (s: S) → (x, y: Or<S, R>) → round(s, x) → round(s, y) → x == y, s: S, r: R, h: Rounds<S, R>(round, s, r)): (q: R) → Rounds<S, R>(round, s, q) → r == q {
     match h {
         last(s, r, h) => |q, g| match first_round(round, s, q, g) {
-            Inl(g) => Or_inr_inj<S, R>(r, q, one(s, Inr(r), Inr(q), h, g)),
-            Inr(g) => false_elim(Or_inl_ne_inr<S, R>(g.witness, r)(flip(one(s, Inr(r), Inl(g.witness), h, g.proof.fst))))
+            Inl(g) => Or::inr_inj<S, R>(r, q, one(s, Inr(r), Inr(q), h, g)),
+            Inr(g) => false_elim(Or::inl_ne_inr<S, R>(g.witness, r)(flip(one(s, Inr(r), Inl(g.witness), h, g.proof.fst))))
         },
         next(s, t, r, h, rest) with (ih) => |q, g| match first_round(round, s, q, g) {
-            Inl(g) => false_elim(Or_inl_ne_inr<S, R>(t, q)(one(s, Inl(t), Inr(q), h, g))),
-            Inr(g) => ih(q, along(|v| Rounds<S, R>(round, v, q), flip(Or_inl_inj<S, R>(t, g.witness, one(s, Inl(t), Inl(g.witness), h, g.proof.fst))), g.proof.snd))
+            Inl(g) => false_elim(Or::inl_ne_inr<S, R>(t, q)(one(s, Inl(t), Inr(q), h, g))),
+            Inr(g) => ih(q, along(|v| Rounds<S, R>(round, v, q), flip(Or::inl_inj<S, R>(t, g.witness, one(s, Inl(t), Inl(g.witness), h, g.proof.fst))), g.proof.snd))
         }
     }
 }

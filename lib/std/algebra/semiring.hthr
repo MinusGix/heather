@@ -72,7 +72,7 @@ fn semiringSum<A>(r: RingOps<A>, xs: List<A>) → A {
     }
 }
 
-theorem Semiring_mul_sum_l<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), x: A, ys: List<A>): rel(r.mul(x, semiringSum(r, ys)), semiringSum(r, map(ys, |y: A| r.mul(x, y)))) {
+theorem Semiring::mul_sum_l<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), x: A, ys: List<A>): rel(r.mul(x, semiringSum(r, ys)), semiringSum(r, map(ys, |y: A| r.mul(x, y)))) {
     match ys {
         Nil => s.mul_zero(x),
         Cons(h, t) with (ih) => {
@@ -84,7 +84,7 @@ theorem Semiring_mul_sum_l<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<
     }
 }
 
-theorem Semiring_sum_mul_r<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), ys: List<A>, x: A): rel(r.mul(semiringSum(r, ys), x), semiringSum(r, map(ys, |y: A| r.mul(y, x)))) {
+theorem Semiring::sum_mul_r<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), ys: List<A>, x: A): rel(r.mul(semiringSum(r, ys), x), semiringSum(r, map(ys, |y: A| r.mul(y, x)))) {
     match ys {
         Nil => s.zero_mul(x),
         Cons(h, t) with (ih) => {
@@ -96,47 +96,47 @@ theorem Semiring_sum_mul_r<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<
     }
 }
 
-theorem Semiring_mul_add_add<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a, b, c, d: A): rel(r.mul(r.add(a, b), r.add(c, d)), r.add(r.add(r.mul(a, c), r.mul(a, d)), r.add(r.mul(b, c), r.mul(b, d)))) {
+theorem Semiring::mul_add_add<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a, b, c, d: A): rel(r.mul(r.add(a, b), r.add(c, d)), r.add(r.add(r.mul(a, c), r.mul(a, d)), r.add(r.mul(b, c), r.mul(b, d)))) {
     let t = r.add(c, d);
     let u = r.add(r.mul(a, c), r.mul(a, d));
     let v = r.add(r.mul(b, c), r.mul(b, d));
     s.eqv.join(r.mul(r.add(a, b), t), r.add(r.mul(a, t), r.mul(b, t)), r.add(u, v), s.dist.distrib_r(a, b, t), s.sum.respect(r.mul(a, t), u, r.mul(b, t), v, s.dist.distrib_l(a, c, d), s.dist.distrib_l(b, c, d)))
 }
 
-fn Ring_neg<A>(r: RingOps<A>, x: A) → A { r.inv(x) }
+fn Ring::neg<A>(r: RingOps<A>, x: A) → A { r.inv(x) }
 
-fn Ring_sub<A>(r: RingOps<A>, x, y: A) → A { r.add(x, r.inv(y)) }
+fn Ring::sub<A>(r: RingOps<A>, x, y: A) → A { r.add(x, r.inv(y)) }
 
-fn Ring_nat_cast<A>(r: RingOps<A>, n: Nat) → A {
+fn Ring::nat_cast<A>(r: RingOps<A>, n: Nat) → A {
     match n {
         Zero => r.zero,
         Succ(k) with (ih) => r.add(ih, r.one),
     }
 }
 
-fn Ring_int_cast<A>(r: RingOps<A>, z: Int) → A {
+fn Ring::int_cast<A>(r: RingOps<A>, z: Int) → A {
     match z {
-        OfNat(n) => Ring_nat_cast(r, n),
-        NegSucc(n) => r.inv(Ring_nat_cast(r, Succ(n))),
+        OfNat(n) => Ring::nat_cast(r, n),
+        NegSucc(n) => r.inv(Ring::nat_cast(r, Succ(n))),
     }
 }
 
-theorem Ring_nat_cast_succ<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), n: Nat): rel(Ring_nat_cast(r, Succ(n)), r.add(Ring_nat_cast(r, n), r.one)) { s.eqv.selfRel(r.add(Ring_nat_cast(r, n), r.one)) }
+theorem Ring::nat_cast_succ<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), n: Nat): rel(Ring::nat_cast(r, Succ(n)), r.add(Ring::nat_cast(r, n), r.one)) { s.eqv.selfRel(r.add(Ring::nat_cast(r, n), r.one)) }
 
-theorem Ring_nat_cast_add<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), m, n: Nat): rel(Ring_nat_cast(r, m + n), r.add(Ring_nat_cast(r, m), Ring_nat_cast(r, n))) {
+theorem Ring::nat_cast_add<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), m, n: Nat): rel(Ring::nat_cast(r, m + n), r.add(Ring::nat_cast(r, m), Ring::nat_cast(r, n))) {
     match m {
-        Zero => s.eqv.swap(r.add(r.zero, Ring_nat_cast(r, n)), Ring_nat_cast(r, n), s.sum.leftUnit(Ring_nat_cast(r, n))),
+        Zero => s.eqv.swap(r.add(r.zero, Ring::nat_cast(r, n)), Ring::nat_cast(r, n), s.sum.leftUnit(Ring::nat_cast(r, n))),
         Succ(k) with (ih) => {
-            let a = Ring_nat_cast(r, k);
-            let b = Ring_nat_cast(r, n);
-            let c = Ring_nat_cast(r, k + n);
+            let a = Ring::nat_cast(r, k);
+            let b = Ring::nat_cast(r, n);
+            let c = Ring::nat_cast(r, k + n);
             let d = r.add(r.add(a, r.one), b);
             s.eqv.join(r.add(c, r.one), r.add(r.add(a, b), r.one), d, s.sum.respect(c, r.add(a, b), r.one, r.one, ih, s.eqv.selfRel(r.one)), s.eqv.join(r.add(r.add(a, b), r.one), r.add(a, r.add(b, r.one)), d, s.sum.assoc(a, b, r.one), s.eqv.join(r.add(a, r.add(b, r.one)), r.add(a, r.add(r.one, b)), d, s.sum.respect(a, a, r.add(b, r.one), r.add(r.one, b), s.eqv.selfRel(a), s.sum.comm(b, r.one)), s.eqv.swap(d, r.add(a, r.add(r.one, b)), s.sum.assoc(a, r.one, b)))))
         },
     }
 }
 
-theorem Ring_inverse_unique<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A, h: rel(r.add(x, y), r.zero)): rel(y, r.inv(x)) {
+theorem Ring::inverse_unique<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A, h: rel(r.add(x, y), r.zero)): rel(y, r.inv(x)) {
     let e = g.semiring.eqv;
     let m = g.semiring.sum;
     let z = r.inv(x);
@@ -148,53 +148,53 @@ theorem Ring_inverse_unique<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(
     e.join(y, a, z, e.swap(a, y, m.rightUnit(y)), e.join(a, b, z, m.respect(y, y, r.zero, r.add(x, z), e.selfRel(y), e.swap(r.add(x, z), r.zero, g.invRight(x))), e.join(b, c, z, e.swap(c, b, m.assoc(y, x, z)), e.join(c, d, z, m.respect(r.add(y, x), r.zero, z, z, p, e.selfRel(z)), m.leftUnit(z)))))
 }
 
-theorem Ring_inv_inv<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(r.inv(r.inv(x)), x) {
+theorem Ring::inv_inv<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(r.inv(r.inv(x)), x) {
     let e = g.semiring.eqv;
-    e.swap(x, r.inv(r.inv(x)), Ring_inverse_unique(r, rel, g, r.inv(x), x, e.join(r.add(r.inv(x), x), r.add(x, r.inv(x)), r.zero, g.semiring.sum.comm(r.inv(x), x), g.invRight(x))))
+    e.swap(x, r.inv(r.inv(x)), Ring::inverse_unique(r, rel, g, r.inv(x), x, e.join(r.add(r.inv(x), x), r.add(x, r.inv(x)), r.zero, g.semiring.sum.comm(r.inv(x), x), g.invRight(x))))
 }
 
-theorem Ring_inv_respects<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A, h: rel(x, y)): rel(r.inv(x), r.inv(y)) {
+theorem Ring::inv_respects<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A, h: rel(x, y)): rel(r.inv(x), r.inv(y)) {
     let e = g.semiring.eqv;
-    Ring_inverse_unique(r, rel, g, y, r.inv(x), e.join(r.add(y, r.inv(x)), r.add(x, r.inv(x)), r.zero, g.semiring.sum.respect(y, x, r.inv(x), r.inv(x), e.swap(x, y, h), e.selfRel(r.inv(x))), g.invRight(x)))
+    Ring::inverse_unique(r, rel, g, y, r.inv(x), e.join(r.add(y, r.inv(x)), r.add(x, r.inv(x)), r.zero, g.semiring.sum.respect(y, x, r.inv(x), r.inv(x), e.swap(x, y, h), e.selfRel(r.inv(x))), g.invRight(x)))
 }
 
-theorem Ring_neg_mul<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.mul(r.inv(x), y), r.inv(r.mul(x, y))) {
+theorem Ring::neg_mul<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.mul(r.inv(x), y), r.inv(r.mul(x, y))) {
     let s = g.semiring;
     let e = s.eqv;
     let a = r.mul(x, y);
     let b = r.mul(r.inv(x), y);
     let c = r.mul(r.add(x, r.inv(x)), y);
     let d = r.mul(r.zero, y);
-    Ring_inverse_unique(r, rel, g, a, b, e.join(r.add(a, b), c, r.zero, e.swap(c, r.add(a, b), s.dist.distrib_r(x, r.inv(x), y)), e.join(c, d, r.zero, s.productRespect(r.add(x, r.inv(x)), r.zero, y, y, g.invRight(x), e.selfRel(y)), s.zero_mul(y))))
+    Ring::inverse_unique(r, rel, g, a, b, e.join(r.add(a, b), c, r.zero, e.swap(c, r.add(a, b), s.dist.distrib_r(x, r.inv(x), y)), e.join(c, d, r.zero, s.productRespect(r.add(x, r.inv(x)), r.zero, y, y, g.invRight(x), e.selfRel(y)), s.zero_mul(y))))
 }
 
-theorem Ring_mul_neg<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.mul(x, r.inv(y)), r.inv(r.mul(x, y))) {
+theorem Ring::mul_neg<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.mul(x, r.inv(y)), r.inv(r.mul(x, y))) {
     let s = g.semiring;
     let e = s.eqv;
     let a = r.mul(x, y);
     let b = r.mul(x, r.inv(y));
     let c = r.mul(x, r.add(y, r.inv(y)));
     let d = r.mul(x, r.zero);
-    Ring_inverse_unique(r, rel, g, a, b, e.join(r.add(a, b), c, r.zero, e.swap(c, r.add(a, b), s.dist.distrib_l(x, y, r.inv(y))), e.join(c, d, r.zero, s.productRespect(x, x, r.add(y, r.inv(y)), r.zero, e.selfRel(x), g.invRight(y)), s.mul_zero(x))))
+    Ring::inverse_unique(r, rel, g, a, b, e.join(r.add(a, b), c, r.zero, e.swap(c, r.add(a, b), s.dist.distrib_l(x, y, r.inv(y))), e.join(c, d, r.zero, s.productRespect(x, x, r.add(y, r.inv(y)), r.zero, e.selfRel(x), g.invRight(y)), s.mul_zero(x))))
 }
 
-theorem Ring_neg_mul_neg<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.mul(r.inv(x), r.inv(y)), r.mul(x, y)) {
+theorem Ring::neg_mul_neg<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.mul(r.inv(x), r.inv(y)), r.mul(x, y)) {
     let e = g.semiring.eqv;
     let a = r.mul(x, y);
     let b = r.mul(x, r.inv(y));
-    e.join(r.mul(r.inv(x), r.inv(y)), r.inv(b), a, Ring_neg_mul(r, rel, g, x, r.inv(y)), e.join(r.inv(b), r.inv(r.inv(a)), a, Ring_inv_respects(r, rel, g, b, r.inv(a), Ring_mul_neg(r, rel, g, x, y)), Ring_inv_inv(r, rel, g, a)))
+    e.join(r.mul(r.inv(x), r.inv(y)), r.inv(b), a, Ring::neg_mul(r, rel, g, x, r.inv(y)), e.join(r.inv(b), r.inv(r.inv(a)), a, Ring::inv_respects(r, rel, g, b, r.inv(a), Ring::mul_neg(r, rel, g, x, y)), Ring::inv_inv(r, rel, g, a)))
 }
 
-theorem Ring_inv_unit<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel)): rel(r.inv(r.zero), r.zero) { g.semiring.eqv.swap(r.zero, r.inv(r.zero), Ring_inverse_unique(r, rel, g, r.zero, r.zero, g.semiring.sum.leftUnit(r.zero))) }
+theorem Ring::inv_unit<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel)): rel(r.inv(r.zero), r.zero) { g.semiring.eqv.swap(r.zero, r.inv(r.zero), Ring::inverse_unique(r, rel, g, r.zero, r.zero, g.semiring.sum.leftUnit(r.zero))) }
 
-theorem Ring_inv_add<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.inv(r.add(x, y)), r.add(r.inv(x), r.inv(y))) {
+theorem Ring::inv_add<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(r.inv(r.add(x, y)), r.add(r.inv(x), r.inv(y))) {
     let e = g.semiring.eqv;
     let m = g.semiring.sum;
     let a = r.add(x, y);
     let b = r.add(r.inv(x), r.inv(y));
     let u = r.add(x, r.inv(x));
     let v = r.add(y, r.inv(y));
-    e.swap(b, r.inv(a), Ring_inverse_unique(r, rel, g, a, b, e.join(r.add(a, b), r.add(u, v), r.zero, interchange(rel, r.add, r.zero, e, m, x, y, r.inv(x), r.inv(y)), e.join(r.add(u, v), r.add(r.zero, r.zero), r.zero, m.respect(u, r.zero, v, r.zero, g.invRight(x), g.invRight(y)), m.leftUnit(r.zero)))))
+    e.swap(b, r.inv(a), Ring::inverse_unique(r, rel, g, a, b, e.join(r.add(a, b), r.add(u, v), r.zero, interchange(rel, r.add, r.zero, e, m, x, y, r.inv(x), r.inv(y)), e.join(r.add(u, v), r.add(r.zero, r.zero), r.zero, m.respect(u, r.zero, v, r.zero, g.invRight(x), g.invRight(y)), m.leftUnit(r.zero)))))
 }
 
 class SubtractionLaw<A>(rel: A → A → Sort, add, sub: A → A → A) {
@@ -202,123 +202,123 @@ class SubtractionLaw<A>(rel: A → A → Sort, add, sub: A → A → A) {
     sub_add_neg: Pi(|x, y: A| rel(sub(x, y), add(x, neg(y)))),
 }
 
-theorem SubtractionLaw_sub_eq<A>(rel: A → A → Sort, add, sub: A → A → A, s: SubtractionLaw<A>(rel, add, sub), x, y: A): rel(sub(x, y), add(x, s.neg(y))) { s.sub_add_neg(x, y) }
+theorem SubtractionLaw::sub_eq<A>(rel: A → A → Sort, add, sub: A → A → A, s: SubtractionLaw<A>(rel, add, sub), x, y: A): rel(sub(x, y), add(x, s.neg(y))) { s.sub_add_neg(x, y) }
 
-theorem Ring_nat_cast_mul<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), m, n: Nat): rel(Ring_nat_cast(r, mul(m, n)), r.mul(Ring_nat_cast(r, m), Ring_nat_cast(r, n))) {
+theorem Ring::nat_cast_mul<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), m, n: Nat): rel(Ring::nat_cast(r, mul(m, n)), r.mul(Ring::nat_cast(r, m), Ring::nat_cast(r, n))) {
     match m {
-        Zero => s.eqv.swap(r.mul(r.zero, Ring_nat_cast(r, n)), r.zero, s.zero_mul(Ring_nat_cast(r, n))),
+        Zero => s.eqv.swap(r.mul(r.zero, Ring::nat_cast(r, n)), r.zero, s.zero_mul(Ring::nat_cast(r, n))),
         Succ(k) with (ih) => {
-            let a = Ring_nat_cast(r, k);
-            let b = Ring_nat_cast(r, n);
-            let c = Ring_nat_cast(r, mul(k, n));
+            let a = Ring::nat_cast(r, k);
+            let b = Ring::nat_cast(r, n);
+            let c = Ring::nat_cast(r, mul(k, n));
             let d = r.mul(r.add(a, r.one), b);
             let e = s.eqv;
             let u = r.add(r.mul(a, b), r.mul(r.one, b));
-            e.join(Ring_nat_cast(r, n + mul(k, n)), r.add(b, c), d, Ring_nat_cast_add(r, rel, s, n, mul(k, n)), e.join(r.add(b, c), r.add(c, b), d, s.sum.comm(b, c), e.join(r.add(c, b), u, d, s.sum.respect(c, r.mul(a, b), b, r.mul(r.one, b), ih, e.swap(r.mul(r.one, b), b, s.one_mul(b))), e.swap(d, u, s.dist.distrib_r(a, r.one, b)))))
+            e.join(Ring::nat_cast(r, n + mul(k, n)), r.add(b, c), d, Ring::nat_cast_add(r, rel, s, n, mul(k, n)), e.join(r.add(b, c), r.add(c, b), d, s.sum.comm(b, c), e.join(r.add(c, b), u, d, s.sum.respect(c, r.mul(a, b), b, r.mul(r.one, b), ih, e.swap(r.mul(r.one, b), b, s.one_mul(b))), e.swap(d, u, s.dist.distrib_r(a, r.one, b)))))
         },
     }
 }
 
-theorem Ring_int_cast_neg_of_nat<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), n: Nat): rel(Ring_int_cast(r, negOfNat(n)), r.inv(Ring_nat_cast(r, n))) {
+theorem Ring::int_cast_neg_of_nat<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), n: Nat): rel(Ring::int_cast(r, negOfNat(n)), r.inv(Ring::nat_cast(r, n))) {
     match n {
-        Zero => g.semiring.eqv.swap(r.inv(r.zero), r.zero, Ring_inv_unit(r, rel, g)),
-        Succ(k) => g.semiring.eqv.selfRel(r.inv(Ring_nat_cast(r, Succ(k)))),
+        Zero => g.semiring.eqv.swap(r.inv(r.zero), r.zero, Ring::inv_unit(r, rel, g)),
+        Succ(k) => g.semiring.eqv.selfRel(r.inv(Ring::nat_cast(r, Succ(k)))),
     }
 }
 
 // Adding one to both sides of a difference preserves it. This is the
 // step case for casting the mixed-sign branches of integer addition.
-theorem Ring_sub_succ<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(Ring_sub(r, x, y), Ring_sub(r, r.add(x, r.one), r.add(y, r.one))) {
+theorem Ring::sub_succ<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x, y: A): rel(Ring::sub(r, x, y), Ring::sub(r, r.add(x, r.one), r.add(y, r.one))) {
     let e = g.semiring.eqv;
     let m = g.semiring.sum;
-    let a = Ring_sub(r, x, y);
+    let a = Ring::sub(r, x, y);
     let b = r.add(r.one, r.inv(r.one));
     let u = r.add(x, r.one);
     let v = r.add(r.inv(y), r.inv(r.one));
     let w = r.inv(r.add(y, r.one));
     let d = r.add(u, w);
-    e.join(a, r.add(a, r.zero), d, e.swap(r.add(a, r.zero), a, m.rightUnit(a)), e.join(r.add(a, r.zero), r.add(a, b), d, m.respect(a, a, r.zero, b, e.selfRel(a), e.swap(b, r.zero, g.invRight(r.one))), e.join(r.add(a, b), r.add(u, v), d, interchange(rel, r.add, r.zero, e, m, x, r.inv(y), r.one, r.inv(r.one)), m.respect(u, u, v, w, e.selfRel(u), e.swap(w, v, Ring_inv_add(r, rel, g, y, r.one))))))
+    e.join(a, r.add(a, r.zero), d, e.swap(r.add(a, r.zero), a, m.rightUnit(a)), e.join(r.add(a, r.zero), r.add(a, b), d, m.respect(a, a, r.zero, b, e.selfRel(a), e.swap(b, r.zero, g.invRight(r.one))), e.join(r.add(a, b), r.add(u, v), d, interchange(rel, r.add, r.zero, e, m, x, r.inv(y), r.one, r.inv(r.one)), m.respect(u, u, v, w, e.selfRel(u), e.swap(w, v, Ring::inv_add(r, rel, g, y, r.one))))))
 }
 
-theorem Ring_int_cast_sub_nat_nat<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), m, n: Nat): rel(Ring_int_cast(r, subNatNat(m, n)), Ring_sub(r, Ring_nat_cast(r, m), Ring_nat_cast(r, n))) {
+theorem Ring::int_cast_sub_nat_nat<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), m, n: Nat): rel(Ring::int_cast(r, subNatNat(m, n)), Ring::sub(r, Ring::nat_cast(r, m), Ring::nat_cast(r, n))) {
     match m generalizing (n) {
         Zero => {
             let e = g.semiring.eqv;
-            let b = r.inv(Ring_nat_cast(r, n));
-            e.join(Ring_int_cast(r, negOfNat(n)), b, r.add(r.zero, b), Ring_int_cast_neg_of_nat(r, rel, g, n), e.swap(r.add(r.zero, b), b, g.semiring.sum.leftUnit(b)))
+            let b = r.inv(Ring::nat_cast(r, n));
+            e.join(Ring::int_cast(r, negOfNat(n)), b, r.add(r.zero, b), Ring::int_cast_neg_of_nat(r, rel, g, n), e.swap(r.add(r.zero, b), b, g.semiring.sum.leftUnit(b)))
         },
         Succ(k) with (ih) => match n {
             Zero => {
                 let e = g.semiring.eqv;
-                let a = Ring_nat_cast(r, Succ(k));
-                e.join(a, r.add(a, r.zero), r.add(a, r.inv(r.zero)), e.swap(r.add(a, r.zero), a, g.semiring.sum.rightUnit(a)), g.semiring.sum.respect(a, a, r.zero, r.inv(r.zero), e.selfRel(a), e.swap(r.inv(r.zero), r.zero, Ring_inv_unit(r, rel, g))))
+                let a = Ring::nat_cast(r, Succ(k));
+                e.join(a, r.add(a, r.zero), r.add(a, r.inv(r.zero)), e.swap(r.add(a, r.zero), a, g.semiring.sum.rightUnit(a)), g.semiring.sum.respect(a, a, r.zero, r.inv(r.zero), e.selfRel(a), e.swap(r.inv(r.zero), r.zero, Ring::inv_unit(r, rel, g))))
             },
-            Succ(j) => g.semiring.eqv.join(Ring_int_cast(r, subNatNat(k, j)), Ring_sub(r, Ring_nat_cast(r, k), Ring_nat_cast(r, j)), Ring_sub(r, Ring_nat_cast(r, Succ(k)), Ring_nat_cast(r, Succ(j))), ih(j), Ring_sub_succ(r, rel, g, Ring_nat_cast(r, k), Ring_nat_cast(r, j))),
+            Succ(j) => g.semiring.eqv.join(Ring::int_cast(r, subNatNat(k, j)), Ring::sub(r, Ring::nat_cast(r, k), Ring::nat_cast(r, j)), Ring::sub(r, Ring::nat_cast(r, Succ(k)), Ring::nat_cast(r, Succ(j))), ih(j), Ring::sub_succ(r, rel, g, Ring::nat_cast(r, k), Ring::nat_cast(r, j))),
         },
     }
 }
 
-theorem Ring_cast_succ_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), m, n: Nat): rel(Ring_nat_cast(r, Succ(Succ(m + n))), r.add(Ring_nat_cast(r, Succ(m)), Ring_nat_cast(r, Succ(n)))) {
-    let a = Ring_nat_cast(r, m);
-    let b = Ring_nat_cast(r, n);
-    let c = Ring_nat_cast(r, m + n);
+theorem Ring::cast_succ_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), m, n: Nat): rel(Ring::nat_cast(r, Succ(Succ(m + n))), r.add(Ring::nat_cast(r, Succ(m)), Ring::nat_cast(r, Succ(n)))) {
+    let a = Ring::nat_cast(r, m);
+    let b = Ring::nat_cast(r, n);
+    let c = Ring::nat_cast(r, m + n);
     let s = g.semiring;
     let d = r.add(r.add(a, r.one), r.add(b, r.one));
     let u = r.add(r.one, r.one);
-    s.eqv.join(r.add(r.add(c, r.one), r.one), r.add(c, u), d, s.sum.assoc(c, r.one, r.one), s.eqv.join(r.add(c, u), r.add(r.add(a, b), u), d, s.sum.respect(c, r.add(a, b), u, u, Ring_nat_cast_add(r, rel, s, m, n), s.eqv.selfRel(u)), interchange(rel, r.add, r.zero, s.eqv, s.sum, a, b, r.one, r.one)))
+    s.eqv.join(r.add(r.add(c, r.one), r.one), r.add(c, u), d, s.sum.assoc(c, r.one, r.one), s.eqv.join(r.add(c, u), r.add(r.add(a, b), u), d, s.sum.respect(c, r.add(a, b), u, u, Ring::nat_cast_add(r, rel, s, m, n), s.eqv.selfRel(u)), interchange(rel, r.add, r.zero, s.eqv, s.sum, a, b, r.one, r.one)))
 }
 
-theorem Ring_int_cast_add<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), a, b: Int): rel(Ring_int_cast(r, iadd(a, b)), r.add(Ring_int_cast(r, a), Ring_int_cast(r, b))) {
+theorem Ring::int_cast_add<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), a, b: Int): rel(Ring::int_cast(r, iadd(a, b)), r.add(Ring::int_cast(r, a), Ring::int_cast(r, b))) {
     match a {
         OfNat(m) => match b {
-            OfNat(n) => Ring_nat_cast_add(r, rel, g.semiring, m, n),
-            NegSucc(n) => Ring_int_cast_sub_nat_nat(r, rel, g, m, Succ(n)),
+            OfNat(n) => Ring::nat_cast_add(r, rel, g.semiring, m, n),
+            NegSucc(n) => Ring::int_cast_sub_nat_nat(r, rel, g, m, Succ(n)),
         },
         NegSucc(m) => match b {
             OfNat(n) => {
-                let x = r.inv(Ring_nat_cast(r, Succ(m)));
-                let y = Ring_nat_cast(r, n);
-                g.semiring.eqv.join(Ring_int_cast(r, subNatNat(n, Succ(m))), r.add(y, x), r.add(x, y), Ring_int_cast_sub_nat_nat(r, rel, g, n, Succ(m)), g.semiring.sum.comm(y, x))
+                let x = r.inv(Ring::nat_cast(r, Succ(m)));
+                let y = Ring::nat_cast(r, n);
+                g.semiring.eqv.join(Ring::int_cast(r, subNatNat(n, Succ(m))), r.add(y, x), r.add(x, y), Ring::int_cast_sub_nat_nat(r, rel, g, n, Succ(m)), g.semiring.sum.comm(y, x))
             },
             NegSucc(n) => {
-                let x = Ring_nat_cast(r, Succ(m));
-                let y = Ring_nat_cast(r, Succ(n));
-                let c = Ring_nat_cast(r, Succ(Succ(m + n)));
-                g.semiring.eqv.join(r.inv(c), r.inv(r.add(x, y)), r.add(r.inv(x), r.inv(y)), Ring_inv_respects(r, rel, g, c, r.add(x, y), Ring_cast_succ_sum(r, rel, g, m, n)), Ring_inv_add(r, rel, g, x, y))
+                let x = Ring::nat_cast(r, Succ(m));
+                let y = Ring::nat_cast(r, Succ(n));
+                let c = Ring::nat_cast(r, Succ(Succ(m + n)));
+                g.semiring.eqv.join(r.inv(c), r.inv(r.add(x, y)), r.add(r.inv(x), r.inv(y)), Ring::inv_respects(r, rel, g, c, r.add(x, y), Ring::cast_succ_sum(r, rel, g, m, n)), Ring::inv_add(r, rel, g, x, y))
             },
         },
     }
 }
 
-theorem Ring_cast_neg_product<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), m, n: Nat): rel(Ring_int_cast(r, negOfNat(mul(m, n))), r.inv(r.mul(Ring_nat_cast(r, m), Ring_nat_cast(r, n)))) {
-    let x = Ring_nat_cast(r, mul(m, n));
-    let y = r.mul(Ring_nat_cast(r, m), Ring_nat_cast(r, n));
-    g.semiring.eqv.join(Ring_int_cast(r, negOfNat(mul(m, n))), r.inv(x), r.inv(y), Ring_int_cast_neg_of_nat(r, rel, g, mul(m, n)), Ring_inv_respects(r, rel, g, x, y, Ring_nat_cast_mul(r, rel, g.semiring, m, n)))
+theorem Ring::cast_neg_product<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), m, n: Nat): rel(Ring::int_cast(r, negOfNat(mul(m, n))), r.inv(r.mul(Ring::nat_cast(r, m), Ring::nat_cast(r, n)))) {
+    let x = Ring::nat_cast(r, mul(m, n));
+    let y = r.mul(Ring::nat_cast(r, m), Ring::nat_cast(r, n));
+    g.semiring.eqv.join(Ring::int_cast(r, negOfNat(mul(m, n))), r.inv(x), r.inv(y), Ring::int_cast_neg_of_nat(r, rel, g, mul(m, n)), Ring::inv_respects(r, rel, g, x, y, Ring::nat_cast_mul(r, rel, g.semiring, m, n)))
 }
 
-theorem Ring_int_cast_mul<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), a, b: Int): rel(Ring_int_cast(r, imul(a, b)), r.mul(Ring_int_cast(r, a), Ring_int_cast(r, b))) {
+theorem Ring::int_cast_mul<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), a, b: Int): rel(Ring::int_cast(r, imul(a, b)), r.mul(Ring::int_cast(r, a), Ring::int_cast(r, b))) {
     match a {
         OfNat(m) => match b {
-            OfNat(n) => Ring_nat_cast_mul(r, rel, g.semiring, m, n),
+            OfNat(n) => Ring::nat_cast_mul(r, rel, g.semiring, m, n),
             NegSucc(n) => {
-                let x = Ring_nat_cast(r, m);
-                let y = Ring_nat_cast(r, Succ(n));
+                let x = Ring::nat_cast(r, m);
+                let y = Ring::nat_cast(r, Succ(n));
                 let e = g.semiring.eqv;
-                e.join(Ring_int_cast(r, negOfNat(mul(m, Succ(n)))), r.inv(r.mul(x, y)), r.mul(x, r.inv(y)), Ring_cast_neg_product(r, rel, g, m, Succ(n)), e.swap(r.mul(x, r.inv(y)), r.inv(r.mul(x, y)), Ring_mul_neg(r, rel, g, x, y)))
+                e.join(Ring::int_cast(r, negOfNat(mul(m, Succ(n)))), r.inv(r.mul(x, y)), r.mul(x, r.inv(y)), Ring::cast_neg_product(r, rel, g, m, Succ(n)), e.swap(r.mul(x, r.inv(y)), r.inv(r.mul(x, y)), Ring::mul_neg(r, rel, g, x, y)))
             },
         },
         NegSucc(m) => match b {
             OfNat(n) => {
-                let x = Ring_nat_cast(r, Succ(m));
-                let y = Ring_nat_cast(r, n);
+                let x = Ring::nat_cast(r, Succ(m));
+                let y = Ring::nat_cast(r, n);
                 let e = g.semiring.eqv;
-                e.join(Ring_int_cast(r, negOfNat(mul(Succ(m), n))), r.inv(r.mul(x, y)), r.mul(r.inv(x), y), Ring_cast_neg_product(r, rel, g, Succ(m), n), e.swap(r.mul(r.inv(x), y), r.inv(r.mul(x, y)), Ring_neg_mul(r, rel, g, x, y)))
+                e.join(Ring::int_cast(r, negOfNat(mul(Succ(m), n))), r.inv(r.mul(x, y)), r.mul(r.inv(x), y), Ring::cast_neg_product(r, rel, g, Succ(m), n), e.swap(r.mul(r.inv(x), y), r.inv(r.mul(x, y)), Ring::neg_mul(r, rel, g, x, y)))
             },
             NegSucc(n) => {
-                let x = Ring_nat_cast(r, Succ(m));
-                let y = Ring_nat_cast(r, Succ(n));
+                let x = Ring::nat_cast(r, Succ(m));
+                let y = Ring::nat_cast(r, Succ(n));
                 let e = g.semiring.eqv;
-                e.join(Ring_nat_cast(r, mul(Succ(m), Succ(n))), r.mul(x, y), r.mul(r.inv(x), r.inv(y)), Ring_nat_cast_mul(r, rel, g.semiring, Succ(m), Succ(n)), e.swap(r.mul(r.inv(x), r.inv(y)), r.mul(x, y), Ring_neg_mul_neg(r, rel, g, x, y)))
+                e.join(Ring::nat_cast(r, mul(Succ(m), Succ(n))), r.mul(x, y), r.mul(r.inv(x), r.inv(y)), Ring::nat_cast_mul(r, rel, g.semiring, Succ(m), Succ(n)), e.swap(r.mul(r.inv(x), r.inv(y)), r.mul(x, y), Ring::neg_mul_neg(r, rel, g, x, y)))
             },
         },
     }
@@ -326,11 +326,11 @@ theorem Ring_int_cast_mul<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r,
 
 // Rebuild the interpreter dictionary with the canonical integer cast.
 // The original zero, one, inverse and both binary operations are unchanged.
-fn withIntCast<A>(r: RingOps<A>) → RingOps<A> { MkRingOps(r.zero, r.one, Ring_int_cast(r), r.inv, r.add, r.mul) }
+fn withIntCast<A>(r: RingOps<A>) → RingOps<A> { MkRingOps(r.zero, r.one, Ring::int_cast(r), r.inv, r.add, r.mul) }
 
-theorem CommRing_with_ints<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel)): RingLaws<A>(withIntCast(r), rel) {
+theorem CommRing::with_ints<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel)): RingLaws<A>(withIntCast(r), rel) {
     let s = c.ring.semiring;
-    MkRingLaws(s.dist.distrib_r, s.eqv, s.sum, MkMonoidLaws(s.productRespect, s.productAssoc, c.comm, s.one_mul, s.mul_one), c.ring.invRight, s.zero_mul, s.mul_zero, s.eqv.selfRel(r.zero), s.sum.leftUnit(r.one), Ring_int_cast_add(r, rel, c.ring), Ring_int_cast_mul(r, rel, c.ring))
+    MkRingLaws(s.dist.distrib_r, s.eqv, s.sum, MkMonoidLaws(s.productRespect, s.productAssoc, c.comm, s.one_mul, s.mul_one), c.ring.invRight, s.zero_mul, s.mul_zero, s.eqv.selfRel(r.zero), s.sum.leftUnit(r.one), Ring::int_cast_add(r, rel, c.ring), Ring::int_cast_mul(r, rel, c.ring))
 }
 
 inst fn naturalDistributes() → SemiringDistributes<Nat>(natRingOps, natRingEq) { naturalSemiring.semiring.dist }

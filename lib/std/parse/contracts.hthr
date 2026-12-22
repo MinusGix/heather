@@ -67,7 +67,7 @@ fn certify_at<T, A>(p: Parser<T, A>, relation: (source: List<T>) → Cursor<T>(s
 theorem zero_consumption(a, b: Nat, h: a <= b): a + 0 <= b { by omega }
 
 // Every successful reply already carries the proof of zero minimum consumption.
-theorem Parser_zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, 0, r) {
+theorem ParserReply::zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, 0, r) {
     match r {
         Err(_) => Triv,
         Ok(s) => zero_consumption(begin.offset, s.end.offset, s.forward)
@@ -75,11 +75,11 @@ theorem Parser_zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: Pa
 }
 
 // Give any parser its always-available zero-consumption certificate.
-fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| Parser_zero_bound(source, begin, p.run(source, begin))) }
+fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| ParserReply::zero_bound(source, begin, p.run(source, begin))) }
 
 // Proof-carrying replies let a recursive implementation establish its
 // postcondition as it parses. Forgetting evidence recovers an ordinary reply.
-fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result_map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward)) }
+fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result::map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward)) }
 
 // Projecting an ordinary reply still leaves its postcondition provable from the certificate.
 theorem forget_post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>): Post(source, begin, relation, forget_at(source, begin, relation, r)) {

@@ -1,46 +1,46 @@
 import self::big_operator;
 
-fn GroupRel_delta<A>(op: A → A → A, inv: A → A, f: Nat → A, k: Nat) → A { op(f(Succ(k)), inv(f(k))) }
+fn GroupRel::delta<A>(op: A → A → A, inv: A → A, f: Nat → A, k: Nat) → A { op(f(Succ(k)), inv(f(k))) }
 
 fn delta_pow<A>(op: A → A → A, inv: A → A, n: Nat, f: Nat → A) → Nat → A {
     match n generalizing (f) {
         Zero => f,
-        Succ(k) with (ih) => ih(GroupRel_delta(op, inv, f))
+        Succ(k) with (ih) => ih(GroupRel::delta(op, inv, f))
     }
 }
 
-theorem GroupRel_sub_add_sub<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), comm: (x, y: A) → rel(op(x, y), op(y, x)), a, b, c: A): rel(op(op(a, g.inv(b)), op(c, g.inv(a))), op(c, g.inv(b))) {
+theorem GroupRel::sub_add_sub<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), comm: (x, y: A) → rel(op(x, y), op(y, x)), a, b, c: A): rel(op(op(a, g.inv(b)), op(c, g.inv(a))), op(c, g.inv(b))) {
     let m = g.monoid;
     let x = g.inv(b);
     let y = g.inv(a);
     let d: CommMonoidRel<A>(rel, op) = MkCommMonoidRel(m, comm);
     let h = g.inv_r(a);
-    m.trans(op(op(a, x), op(c, y)), op(op(a, x), op(y, c)), op(c, x), m.cong(op(a, x), op(a, x), op(c, y), op(y, c), m.refl(op(a, x)), comm(c, y)), m.trans(op(op(a, x), op(y, c)), op(op(a, y), op(x, c)), op(c, x), CommMonoidRel_interchange(rel, op, d, a, x, y, c), m.trans(op(op(a, y), op(x, c)), op(m.unit, op(c, x)), op(c, x), m.cong(op(a, y), m.unit, op(x, c), op(c, x), h, comm(x, c)), m.unit_l(op(c, x)))))
+    m.trans(op(op(a, x), op(c, y)), op(op(a, x), op(y, c)), op(c, x), m.cong(op(a, x), op(a, x), op(c, y), op(y, c), m.refl(op(a, x)), comm(c, y)), m.trans(op(op(a, x), op(y, c)), op(op(a, y), op(x, c)), op(c, x), CommMonoidRel::interchange(rel, op, d, a, x, y, c), m.trans(op(op(a, y), op(x, c)), op(m.unit, op(c, x)), op(c, x), m.cong(op(a, y), m.unit, op(x, c), op(c, x), h, comm(x, c)), m.unit_l(op(c, x)))))
 }
 
-theorem telescope<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), comm: (x, y: A) → rel(op(x, y), op(y, x)), n: Nat, f: Nat → A): rel(rangeFold(op, g.monoid.unit, n, GroupRel_delta(op, g.inv, f)), op(f(n), g.inv(f(0)))) {
+theorem telescope<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), comm: (x, y: A) → rel(op(x, y), op(y, x)), n: Nat, f: Nat → A): rel(rangeFold(op, g.monoid.unit, n, GroupRel::delta(op, g.inv, f)), op(f(n), g.inv(f(0)))) {
     let m = g.monoid;
     match n {
         Zero => m.sym(op(f(0), g.inv(f(0))), m.unit, g.inv_r(f(0))),
         Succ(k) with (ih) => {
-            let x = rangeFold(op, m.unit, k, GroupRel_delta(op, g.inv, f));
+            let x = rangeFold(op, m.unit, k, GroupRel::delta(op, g.inv, f));
             let y = op(f(k), g.inv(f(0)));
-            let z = GroupRel_delta(op, g.inv, f, k);
-            m.trans(op(x, z), op(y, z), op(f(Succ(k)), g.inv(f(0))), m.cong(x, y, z, z, ih, m.refl(z)), GroupRel_sub_add_sub(rel, op, g, comm, f(k), f(0), f(Succ(k))))
+            let z = GroupRel::delta(op, g.inv, f, k);
+            m.trans(op(x, z), op(y, z), op(f(Succ(k)), g.inv(f(0))), m.cong(x, y, z, z, ih, m.refl(z)), GroupRel::sub_add_sub(rel, op, g, comm, f(k), f(0), f(Succ(k))))
         },
     }
 }
 
 fn semiringOfNat<A>(r: RingOps<A>, n: Nat) → A { rangeSum(r, n, |k: Nat| r.one) }
 
-theorem of_nat_cast<A>(r: RingOps<A>, n: Nat): semiringOfNat(r, n) == Ring_nat_cast(r, n) {
+theorem of_nat_cast<A>(r: RingOps<A>, n: Nat): semiringOfNat(r, n) == Ring::nat_cast(r, n) {
     match n {
         Zero => Refl(),
-        Succ(k) with (ih) => cong(|x: A| r.add(x, r.one), semiringOfNat(r, k), Ring_nat_cast(r, k), ih),
+        Succ(k) with (ih) => cong(|x: A| r.add(x, r.one), semiringOfNat(r, k), Ring::nat_cast(r, k), ih),
     }
 }
 
-theorem Semiring_of_nat_add<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a, b: Nat): rel(semiringOfNat(r, a + b), r.add(semiringOfNat(r, a), semiringOfNat(r, b))) { range_add(rel, r.add, sumMonoid(r, rel, s), a, b, |k: Nat| r.one) }
+theorem Semiring::of_nat_add<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a, b: Nat): rel(semiringOfNat(r, a + b), r.add(semiringOfNat(r, a), semiringOfNat(r, b))) { range_add(rel, r.add, sumMonoid(r, rel, s), a, b, |k: Nat| r.one) }
 
 theorem of_nat_one<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel)): rel(semiringOfNat(r, 1), r.one) { s.sum.leftUnit(r.one) }
 
@@ -52,12 +52,12 @@ theorem of_nat_add_mul<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r
     let u = semiringOfNat(r, a);
     let v = semiringOfNat(r, b);
     let w = semiringOfNat(r, a + b);
-    s.eqv.join(r.mul(w, x), r.mul(r.add(u, v), x), r.add(r.mul(u, x), r.mul(v, x)), s.productRespect(w, r.add(u, v), x, x, Semiring_of_nat_add(r, rel, s, a, b), s.eqv.selfRel(x)), s.dist.distrib_r(u, v, x))
+    s.eqv.join(r.mul(w, x), r.mul(r.add(u, v), x), r.add(r.mul(u, x), r.mul(v, x)), s.productRespect(w, r.add(u, v), x, x, Semiring::of_nat_add(r, rel, s, a, b), s.eqv.selfRel(x)), s.dist.distrib_r(u, v, x))
 }
 
-fn falling<A>(r: RingOps<A>, x: A, n: Nat) → A { rangeFold(r.mul, r.one, n, |j: Nat| Ring_sub(r, x, Ring_nat_cast(r, j))) }
+fn falling<A>(r: RingOps<A>, x: A, n: Nat) → A { rangeFold(r.mul, r.one, n, |j: Nat| Ring::sub(r, x, Ring::nat_cast(r, j))) }
 
-theorem falling_succ<A>(r: RingOps<A>, x: A, n: Nat): falling(r, x, Succ(n)) == r.mul(falling(r, x, n), Ring_sub(r, x, Ring_nat_cast(r, n))) { Refl() }
+theorem falling_succ<A>(r: RingOps<A>, x: A, n: Nat): falling(r, x, Succ(n)) == r.mul(falling(r, x, n), Ring::sub(r, x, Ring::nat_cast(r, n))) { Refl() }
 
 theorem difference_next(a: Nat): a + 1 == Succ(a) { by omega }
 
@@ -95,7 +95,7 @@ theorem pascal_range<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, 
             let u = g(j);
             let v = b(Succ(j));
             let c = commMonoidOfLaws(rel, r.add, r.zero, e, m);
-            e.join(r.add(z, f(Succ(j))), r.add(r.add(x, y), r.add(u, v)), r.add(r.add(x, u), r.add(y, v)), m.respect(z, r.add(x, y), f(Succ(j)), r.add(u, v), ih, of_nat_add_mul(r, rel, s, nat_choose(n, j), nat_choose(n, Succ(j)), h(Succ(j)))), CommMonoidRel_interchange(rel, r.add, c, x, y, u, v))
+            e.join(r.add(z, f(Succ(j))), r.add(r.add(x, y), r.add(u, v)), r.add(r.add(x, u), r.add(y, v)), m.respect(z, r.add(x, y), f(Succ(j)), r.add(u, v), ih, of_nat_add_mul(r, rel, s, nat_choose(n, j), nat_choose(n, Succ(j)), h(Succ(j)))), CommMonoidRel::interchange(rel, r.add, c, x, y, u, v))
         },
     }
 }
@@ -112,7 +112,7 @@ theorem pascal_step<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, r
 }
 
 // Polynomial identities at semiring strength.
-theorem Semiring_add_left_comm<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), x, y, z: A): rel(r.add(x, r.add(y, z)), r.add(y, r.add(x, z))) {
+theorem Semiring::add_left_comm<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), x, y, z: A): rel(r.add(x, r.add(y, z)), r.add(y, r.add(x, z))) {
     let m = s.sum;
     let e = s.eqv;
     e.join(r.add(x, r.add(y, z)), r.add(r.add(x, y), z), r.add(y, r.add(x, z)), e.swap(r.add(r.add(x, y), z), r.add(x, r.add(y, z)), m.assoc(x, y, z)), e.join(r.add(r.add(x, y), z), r.add(r.add(y, x), z), r.add(y, r.add(x, z)), m.respect(r.add(x, y), r.add(y, x), z, z, m.comm(x, y), e.selfRel(z)), m.assoc(y, x, z)))
@@ -180,7 +180,7 @@ theorem newton<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), n: N
             e.swap(r.add(r.zero, y), f(0), e.join(r.add(r.zero, y), y, f(0), a.leftUnit(y), of_nat_one_mul(r, rel, s, f(0))))
         },
         Succ(k) with (ih) => {
-            let df = GroupRel_delta(r.add, r.inv, f);
+            let df = GroupRel::delta(r.add, r.inv, f);
             let h = |i: Nat| delta_pow(r.add, r.inv, i, f, 0);
             let x = rangeSum(r, Succ(k), binomialTerm(r, k, h));
             let y = rangeSum(r, Succ(k), binomialTerm(r, k, λ i => h(Succ(i))));
@@ -226,38 +226,38 @@ theorem vandermonde(a, b, n: Nat): antidiag(add, 0, n, λ i j => mul(nat_choose(
 // Convert additive ring laws to the group interface used by telescope.
 fn differenceGroup<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel)) → GroupRel<A>(rel, r.add) {
     let s = g.semiring;
-    MkGroupRel(sumMonoid(r, rel, s), r.inv, λ x => s.eqv.join(r.add(r.inv(x), x), r.add(x, r.inv(x)), r.zero, s.sum.comm(r.inv(x), x), g.invRight(x)), g.invRight, Ring_inv_respects(r, rel, g))
+    MkGroupRel(sumMonoid(r, rel, s), r.inv, λ x => s.eqv.join(r.add(r.inv(x), x), r.add(x, r.inv(x)), r.zero, s.sum.comm(r.inv(x), x), g.invRight(x)), g.invRight, Ring::inv_respects(r, rel, g))
 }
 
 fn differenceProduct<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel)) → MonoidRel<A>(rel, r.mul) { MkMonoidRel(s.eqv.selfRel, s.eqv.swap, s.eqv.join, s.productRespect, s.productAssoc, r.one, s.one_mul, s.mul_one) }
 
 theorem falling_cong<A>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), x, y: A, n: Nat, h: rel(x, y)): rel(falling(r, x, n), falling(r, y, n)) {
-    range_cong(rel, r.mul, differenceProduct(r, rel, s), n, λ j => Ring_sub(r, x, Ring_nat_cast(r, j)), λ j => Ring_sub(r, y, Ring_nat_cast(r, j)), λ j _ => {
-        let z = r.inv(Ring_nat_cast(r, j));
+    range_cong(rel, r.mul, differenceProduct(r, rel, s), n, λ j => Ring::sub(r, x, Ring::nat_cast(r, j)), λ j => Ring::sub(r, y, Ring::nat_cast(r, j)), λ j _ => {
+        let z = r.inv(Ring::nat_cast(r, j));
         s.sum.respect(x, y, z, z, h, s.eqv.selfRel(z))
     })
 }
 
-theorem difference_zero<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(Ring_sub(r, x, r.zero), x) {
+theorem difference_zero<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(Ring::sub(r, x, r.zero), x) {
     let s = g.semiring;
-    s.eqv.join(Ring_sub(r, x, r.zero), r.add(x, r.zero), x, s.sum.respect(x, x, r.inv(r.zero), r.zero, s.eqv.selfRel(x), Ring_inv_unit(r, rel, g)), s.sum.rightUnit(x))
+    s.eqv.join(Ring::sub(r, x, r.zero), r.add(x, r.zero), x, s.sum.respect(x, x, r.inv(r.zero), r.zero, s.eqv.selfRel(x), Ring::inv_unit(r, rel, g)), s.sum.rightUnit(x))
 }
 
 theorem falling_one<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(falling(r, x, 1), x) {
     let s = g.semiring;
-    s.eqv.join(falling(r, x, 1), Ring_sub(r, x, r.zero), x, s.one_mul(Ring_sub(r, x, r.zero)), difference_zero(r, rel, g, x))
+    s.eqv.join(falling(r, x, 1), Ring::sub(r, x, r.zero), x, s.one_mul(Ring::sub(r, x, r.zero)), difference_zero(r, rel, g, x))
 }
 
-theorem falling_two<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(falling(r, x, 2), r.mul(x, Ring_sub(r, x, r.one))) {
+theorem falling_two<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(falling(r, x, 2), r.mul(x, Ring::sub(r, x, r.one))) {
     let s = g.semiring;
-    let y = Ring_nat_cast(r, 1);
-    s.productRespect(falling(r, x, 1), x, Ring_sub(r, x, y), Ring_sub(r, x, r.one), falling_one(r, rel, g, x), s.sum.respect(x, x, r.inv(y), r.inv(r.one), s.eqv.selfRel(x), Ring_inv_respects(r, rel, g, y, r.one, s.sum.leftUnit(r.one))))
+    let y = Ring::nat_cast(r, 1);
+    s.productRespect(falling(r, x, 1), x, Ring::sub(r, x, y), Ring::sub(r, x, r.one), falling_one(r, rel, g, x), s.sum.respect(x, x, r.inv(y), r.inv(r.one), s.eqv.selfRel(x), Ring::inv_respects(r, rel, g, y, r.one, s.sum.leftUnit(r.one))))
 }
 
-theorem falling_three<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(falling(r, x, 3), r.mul(r.mul(x, Ring_sub(r, x, r.one)), Ring_sub(r, x, Ring_nat_cast(r, 2)))) {
+theorem falling_three<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), x: A): rel(falling(r, x, 3), r.mul(r.mul(x, Ring::sub(r, x, r.one)), Ring::sub(r, x, Ring::nat_cast(r, 2)))) {
     let s = g.semiring;
-    let v = Ring_sub(r, x, Ring_nat_cast(r, 2));
-    s.productRespect(falling(r, x, 2), r.mul(x, Ring_sub(r, x, r.one)), v, v, falling_two(r, rel, g, x), s.eqv.selfRel(v))
+    let v = Ring::sub(r, x, Ring::nat_cast(r, 2));
+    s.productRespect(falling(r, x, 2), r.mul(x, Ring::sub(r, x, r.one)), v, v, falling_two(r, rel, g, x), s.eqv.selfRel(v))
 }
 
 theorem falling_zero<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), n: Nat): rel(falling(r, r.zero, Succ(n)), r.zero) {
@@ -266,7 +266,7 @@ theorem falling_zero<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel)
         Zero => falling_one(r, rel, g, r.zero),
         Succ(k) with (ih) => {
             let x = falling(r, r.zero, Succ(k));
-            let y = Ring_sub(r, r.zero, Ring_nat_cast(r, Succ(k)));
+            let y = Ring::sub(r, r.zero, Ring::nat_cast(r, Succ(k)));
             s.eqv.join(r.mul(x, y), r.mul(r.zero, y), r.zero, s.productRespect(x, r.zero, y, y, ih, s.eqv.selfRel(y)), s.zero_mul(y))
         },
     }
@@ -274,126 +274,126 @@ theorem falling_zero<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel)
 
 // Shift every factor past the head. The checked polynomial certificate
 // uses one as an atom, since the same cancellation works for any shift.
-theorem difference_shift<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x, y, u: A): rel(Ring_sub(r, r.add(x, u), r.add(y, u)), Ring_sub(r, x, y)) { sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(x, Cons(y, Cons(u, Nil))), RSub(RAdd(RAtom(0), RAtom(2)), RAdd(RAtom(1), RAtom(2))), RSub(RAtom(0), RAtom(1)), Refl()) }
+theorem difference_shift<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x, y, u: A): rel(Ring::sub(r, r.add(x, u), r.add(y, u)), Ring::sub(r, x, y)) { sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(y, Cons(u, Nil))), RSub(RAdd(RAtom(0), RAtom(2)), RAdd(RAtom(1), RAtom(2))), RSub(RAtom(0), RAtom(1)), Refl()) }
 
-theorem Ring_falling_succ<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A, n: Nat): rel(falling(r, r.add(x, r.one), Succ(n)), r.mul(r.add(x, r.one), falling(r, x, n))) {
+theorem Ring::falling_succ<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A, n: Nat): rel(falling(r, r.add(x, r.one), Succ(n)), r.mul(r.add(x, r.one), falling(r, x, n))) {
     let s = c.ring.semiring;
     let m = differenceProduct(r, rel, s);
     let y = r.add(x, r.one);
-    let f = |j: Nat| Ring_sub(r, y, Ring_nat_cast(r, j));
+    let f = |j: Nat| Ring::sub(r, y, Ring::nat_cast(r, j));
     let rest = rangeFold(r.mul, r.one, n, λ j => f(Succ(j)));
-    s.eqv.join(falling(r, y, Succ(n)), r.mul(f(0), rest), r.mul(y, falling(r, x, n)), range_succ_l(rel, r.mul, m, n, f), s.productRespect(f(0), y, rest, falling(r, x, n), difference_zero(r, rel, c.ring, y), range_cong(rel, r.mul, m, n, λ j => f(Succ(j)), λ j => Ring_sub(r, x, Ring_nat_cast(r, j)), λ j _ => difference_shift(r, rel, c, x, Ring_nat_cast(r, j), r.one))))
+    s.eqv.join(falling(r, y, Succ(n)), r.mul(f(0), rest), r.mul(y, falling(r, x, n)), range_succ_l(rel, r.mul, m, n, f), s.productRespect(f(0), y, rest, falling(r, x, n), difference_zero(r, rel, c.ring, y), range_cong(rel, r.mul, m, n, λ j => f(Succ(j)), λ j => Ring::sub(r, x, Ring::nat_cast(r, j)), λ j _ => difference_shift(r, rel, c, x, Ring::nat_cast(r, j), r.one))))
 }
 
-theorem delta_falling<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), m, k: Nat): rel(GroupRel_delta(r.add, r.inv, λ i => falling(r, Ring_nat_cast(r, i), Succ(m)), k), r.mul(Ring_nat_cast(r, Succ(m)), falling(r, Ring_nat_cast(r, k), m))) {
+theorem delta_falling<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), m, k: Nat): rel(GroupRel::delta(r.add, r.inv, λ i => falling(r, Ring::nat_cast(r, i), Succ(m)), k), r.mul(Ring::nat_cast(r, Succ(m)), falling(r, Ring::nat_cast(r, k), m))) {
     let s = c.ring.semiring;
-    let x = Ring_nat_cast(r, k);
-    let y = Ring_nat_cast(r, m);
+    let x = Ring::nat_cast(r, k);
+    let y = Ring::nat_cast(r, m);
     let z = falling(r, x, m);
     let t = r.add(x, r.one);
     let w = r.inv(falling(r, x, Succ(m)));
-    s.eqv.join(r.add(falling(r, t, Succ(m)), w), r.add(r.mul(t, z), w), r.mul(r.add(y, r.one), z), s.sum.respect(falling(r, t, Succ(m)), r.mul(t, z), w, w, Ring_falling_succ(r, rel, c, x, m), s.eqv.selfRel(w)), sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(x, Cons(y, Cons(z, Cons(r.one, Nil)))), RSub(RMul(RAdd(RAtom(0), RAtom(3)), RAtom(2)), RMul(RAtom(2), RSub(RAtom(0), RAtom(1)))), RMul(RAdd(RAtom(1), RAtom(3)), RAtom(2)), Refl()))
+    s.eqv.join(r.add(falling(r, t, Succ(m)), w), r.add(r.mul(t, z), w), r.mul(r.add(y, r.one), z), s.sum.respect(falling(r, t, Succ(m)), r.mul(t, z), w, w, Ring::falling_succ(r, rel, c, x, m), s.eqv.selfRel(w)), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(y, Cons(z, Cons(r.one, Nil)))), RSub(RMul(RAdd(RAtom(0), RAtom(3)), RAtom(2)), RMul(RAtom(2), RSub(RAtom(0), RAtom(1)))), RMul(RAdd(RAtom(1), RAtom(3)), RAtom(2)), Refl()))
 }
 
-theorem difference_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), f, h: Nat → A, n: Nat, base: rel(f(0), r.zero), step: (k: Nat) → rel(GroupRel_delta(r.add, r.inv, f, k), h(k))): rel(rangeSum(r, n, h), f(n)) {
+theorem difference_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), f, h: Nat → A, n: Nat, base: rel(f(0), r.zero), step: (k: Nat) → rel(GroupRel::delta(r.add, r.inv, f, k), h(k))): rel(rangeSum(r, n, h), f(n)) {
     let s = g.semiring;
     let e = s.eqv;
-    let df = GroupRel_delta(r.add, r.inv, f);
+    let df = GroupRel::delta(r.add, r.inv, f);
     let a = rangeSum(r, n, h);
     let b = rangeSum(r, n, df);
     let x = f(n);
     let y = f(0);
-    e.join(a, b, x, e.swap(b, a, range_cong(rel, r.add, sumMonoid(r, rel, s), n, df, h, λ k _ => step(k))), e.join(b, Ring_sub(r, x, y), x, telescope(rel, r.add, differenceGroup(r, rel, g), s.sum.comm, n, f), e.join(Ring_sub(r, x, y), Ring_sub(r, x, r.zero), x, s.sum.respect(x, x, r.inv(y), r.inv(r.zero), e.selfRel(x), Ring_inv_respects(r, rel, g, y, r.zero, base)), difference_zero(r, rel, g, x))))
+    e.join(a, b, x, e.swap(b, a, range_cong(rel, r.add, sumMonoid(r, rel, s), n, df, h, λ k _ => step(k))), e.join(b, Ring::sub(r, x, y), x, telescope(rel, r.add, differenceGroup(r, rel, g), s.sum.comm, n, f), e.join(Ring::sub(r, x, y), Ring::sub(r, x, r.zero), x, s.sum.respect(x, x, r.inv(y), r.inv(r.zero), e.selfRel(x), Ring::inv_respects(r, rel, g, y, r.zero, base)), difference_zero(r, rel, g, x))))
 }
 
-theorem falling_sum<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n, m: Nat): rel(rangeSum(r, n, λ k => r.mul(Ring_nat_cast(r, Succ(m)), falling(r, Ring_nat_cast(r, k), m))), falling(r, Ring_nat_cast(r, n), Succ(m))) { difference_sum(r, rel, c.ring, λ k => falling(r, Ring_nat_cast(r, k), Succ(m)), λ k => r.mul(Ring_nat_cast(r, Succ(m)), falling(r, Ring_nat_cast(r, k), m)), n, falling_zero(r, rel, c.ring, m), delta_falling(r, rel, c, m)) }
+theorem falling_sum<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n, m: Nat): rel(rangeSum(r, n, λ k => r.mul(Ring::nat_cast(r, Succ(m)), falling(r, Ring::nat_cast(r, k), m))), falling(r, Ring::nat_cast(r, n), Succ(m))) { difference_sum(r, rel, c.ring, λ k => falling(r, Ring::nat_cast(r, k), Succ(m)), λ k => r.mul(Ring::nat_cast(r, Succ(m)), falling(r, Ring::nat_cast(r, k), m)), n, falling_zero(r, rel, c.ring, m), delta_falling(r, rel, c, m)) }
 
 // A closed form for a sum scaled by a constant, proved from a discrete primitive.
-theorem difference_scaled_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), u: A, f, h: Nat → A, n: Nat, base: rel(f(0), r.zero), step: (k: Nat) → rel(GroupRel_delta(r.add, r.inv, f, k), r.mul(u, h(k)))): rel(r.mul(u, rangeSum(r, n, h)), f(n)) {
+theorem difference_scaled_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), u: A, f, h: Nat → A, n: Nat, base: rel(f(0), r.zero), step: (k: Nat) → rel(GroupRel::delta(r.add, r.inv, f, k), r.mul(u, h(k)))): rel(r.mul(u, rangeSum(r, n, h)), f(n)) {
     let s = g.semiring;
     s.eqv.join(r.mul(u, rangeSum(r, n, h)), rangeSum(r, n, λ k => r.mul(u, h(k))), f(n), mul_range_l(r, rel, s, u, n, h), difference_sum(r, rel, g, f, λ k => r.mul(u, h(k)), n, base, step))
 }
 
-theorem geometric<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A, n: Nat): rel(r.mul(Ring_sub(r, r.one, x), rangeSum(r, n, rangePower(r, x))), Ring_sub(r, r.one, rangePower(r, x, n))) {
+theorem geometric<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A, n: Nat): rel(r.mul(Ring::sub(r, r.one, x), rangeSum(r, n, rangePower(r, x))), Ring::sub(r, r.one, rangePower(r, x, n))) {
     let g = c.ring;
     let s = g.semiring;
     let p = rangePower(r, x);
-    difference_scaled_sum(r, rel, g, Ring_sub(r, r.one, x), λ k => Ring_sub(r, r.one, p(k)), p, n, g.invRight(r.one), λ k => {
+    difference_scaled_sum(r, rel, g, Ring::sub(r, r.one, x), λ k => Ring::sub(r, r.one, p(k)), p, n, g.invRight(r.one), λ k => {
         let y = p(k);
         let z = r.mul(y, x);
-        let u = Ring_sub(r, r.one, z);
-        let v = Ring_sub(r, r.one, y);
-        s.eqv.join(Ring_sub(r, u, v), Ring_sub(r, y, z), r.mul(Ring_sub(r, r.one, x), y), sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(r.one, Cons(y, Cons(z, Nil))), RSub(RSub(RAtom(0), RAtom(2)), RSub(RAtom(0), RAtom(1))), RSub(RAtom(1), RAtom(2)), Refl()), s.eqv.join(Ring_sub(r, y, z), Ring_sub(r, r.mul(r.one, y), z), r.mul(Ring_sub(r, r.one, x), y), s.sum.respect(y, r.mul(r.one, y), r.inv(z), r.inv(z), s.eqv.swap(r.mul(r.one, y), y, s.one_mul(y)), s.eqv.selfRel(r.inv(z))), sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(r.one, Cons(y, Cons(x, Nil))), RSub(RMul(RAtom(0), RAtom(1)), RMul(RAtom(1), RAtom(2))), RMul(RSub(RAtom(0), RAtom(2)), RAtom(1)), Refl())))
+        let u = Ring::sub(r, r.one, z);
+        let v = Ring::sub(r, r.one, y);
+        s.eqv.join(Ring::sub(r, u, v), Ring::sub(r, y, z), r.mul(Ring::sub(r, r.one, x), y), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(r.one, Cons(y, Cons(z, Nil))), RSub(RSub(RAtom(0), RAtom(2)), RSub(RAtom(0), RAtom(1))), RSub(RAtom(1), RAtom(2)), Refl()), s.eqv.join(Ring::sub(r, y, z), Ring::sub(r, r.mul(r.one, y), z), r.mul(Ring::sub(r, r.one, x), y), s.sum.respect(y, r.mul(r.one, y), r.inv(z), r.inv(z), s.eqv.swap(r.mul(r.one, y), y, s.one_mul(y)), s.eqv.selfRel(r.inv(z))), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(r.one, Cons(y, Cons(x, Nil))), RSub(RMul(RAtom(0), RAtom(1)), RMul(RAtom(1), RAtom(2))), RMul(RSub(RAtom(0), RAtom(2)), RAtom(1)), Refl())))
     })
 }
 
-theorem sum_id<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(r.mul(Ring_nat_cast(r, 2), rangeSum(r, n, Ring_nat_cast(r))), r.mul(Ring_nat_cast(r, n), Ring_sub(r, Ring_nat_cast(r, n), r.one))) {
+theorem sum_id<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(r.mul(Ring::nat_cast(r, 2), rangeSum(r, n, Ring::nat_cast(r))), r.mul(Ring::nat_cast(r, n), Ring::sub(r, Ring::nat_cast(r, n), r.one))) {
     let g = c.ring;
     let s = g.semiring;
     let e = s.eqv;
-    let f = Ring_nat_cast(r);
+    let f = Ring::nat_cast(r);
     let u = f(2);
     let h = |k: Nat| r.mul(u, falling(r, f(k), 1));
     let a = rangeSum(r, n, h);
     let b = rangeSum(r, n, λ k => r.mul(u, f(k)));
     let x = r.mul(u, rangeSum(r, n, f));
-    let y = r.mul(f(n), Ring_sub(r, f(n), r.one));
+    let y = r.mul(f(n), Ring::sub(r, f(n), r.one));
     e.join(x, b, y, mul_range_l(r, rel, s, u, n, f), e.join(b, a, y, e.swap(a, b, range_cong(rel, r.add, sumMonoid(r, rel, s), n, h, λ k => r.mul(u, f(k)), λ k _ => s.productRespect(u, u, falling(r, f(k), 1), f(k), e.selfRel(u), falling_one(r, rel, g, f(k))))), e.join(a, falling(r, f(n), 2), y, falling_sum(r, rel, c, n, 1), falling_two(r, rel, g, f(n)))))
 }
 
-fn squarePrimitive<A>(r: RingOps<A>, x: A) → A { r.mul(r.mul(x, Ring_sub(r, x, r.one)), Ring_sub(r, r.add(x, x), r.one)) }
+fn squarePrimitive<A>(r: RingOps<A>, x: A) → A { r.mul(r.mul(x, Ring::sub(r, x, r.one)), Ring::sub(r, r.add(x, x), r.one)) }
 
 fn squareExpr(x, u: RingExpr) → RingExpr { RMul(RMul(x, RSub(x, u)), RSub(RAdd(x, x), u)) }
 
-theorem difference_square_step<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A): rel(Ring_sub(r, squarePrimitive(r, r.add(x, r.one)), squarePrimitive(r, x)), r.mul(Ring_nat_cast(r, 6), r.mul(x, x))) {
+theorem difference_square_step<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A): rel(Ring::sub(r, squarePrimitive(r, r.add(x, r.one)), squarePrimitive(r, x)), r.mul(Ring::nat_cast(r, 6), r.mul(x, x))) {
     let s = c.ring.semiring;
     let a = RAtom(0);
     let u = RAtom(1);
     let y = r.mul(x, x);
-    let z = r.mul(Ring_nat_cast(r, 6), y);
-    let w = Ring_sub(r, squarePrimitive(r, r.add(x, r.one)), squarePrimitive(r, x));
-    s.eqv.join(w, r.mul(r.one, z), z, sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(x, Cons(r.one, Nil)), RSub(squareExpr(RAdd(a, u), u), squareExpr(a, u)), RMul(u, RMul(RConst(OfNat(6)), RMul(a, a))), Refl()), s.one_mul(z))
+    let z = r.mul(Ring::nat_cast(r, 6), y);
+    let w = Ring::sub(r, squarePrimitive(r, r.add(x, r.one)), squarePrimitive(r, x));
+    s.eqv.join(w, r.mul(r.one, z), z, sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(r.one, Nil)), RSub(squareExpr(RAdd(a, u), u), squareExpr(a, u)), RMul(u, RMul(RConst(OfNat(6)), RMul(a, a))), Refl()), s.one_mul(z))
 }
 
-theorem CommRing_sum_squares<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(r.mul(Ring_nat_cast(r, 6), rangeSum(r, n, λ k => r.mul(Ring_nat_cast(r, k), Ring_nat_cast(r, k)))), squarePrimitive(r, Ring_nat_cast(r, n))) {
+theorem CommRing::sum_squares<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(r.mul(Ring::nat_cast(r, 6), rangeSum(r, n, λ k => r.mul(Ring::nat_cast(r, k), Ring::nat_cast(r, k)))), squarePrimitive(r, Ring::nat_cast(r, n))) {
     let s = c.ring.semiring;
-    let f = Ring_nat_cast(r);
-    let x = Ring_sub(r, r.zero, r.one);
-    let y = Ring_sub(r, r.add(r.zero, r.zero), r.one);
+    let f = Ring::nat_cast(r);
+    let x = Ring::sub(r, r.zero, r.one);
+    let y = Ring::sub(r, r.add(r.zero, r.zero), r.one);
     let z = r.mul(r.zero, x);
     difference_scaled_sum(r, rel, c.ring, f(6), λ k => squarePrimitive(r, f(k)), λ k => r.mul(f(k), f(k)), n, s.eqv.join(r.mul(z, y), r.mul(r.zero, y), r.zero, s.productRespect(z, r.zero, y, y, s.zero_mul(x), s.eqv.selfRel(y)), s.zero_mul(y)), λ k => difference_square_step(r, rel, c, f(k)))
 }
 
 // The discrete product rule, followed by telescoping and cancellation.
-theorem difference_product<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), a, b, x, y: A): rel(r.add(r.mul(a, Ring_sub(r, y, x)), r.mul(Ring_sub(r, b, a), y)), Ring_sub(r, r.mul(b, y), r.mul(a, x))) { sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(a, Cons(b, Cons(x, Cons(y, Nil)))), RAdd(RMul(RAtom(0), RSub(RAtom(3), RAtom(2))), RMul(RSub(RAtom(1), RAtom(0)), RAtom(3))), RSub(RMul(RAtom(1), RAtom(3)), RMul(RAtom(0), RAtom(2))), Refl()) }
+theorem difference_product<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), a, b, x, y: A): rel(r.add(r.mul(a, Ring::sub(r, y, x)), r.mul(Ring::sub(r, b, a), y)), Ring::sub(r, r.mul(b, y), r.mul(a, x))) { sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(a, Cons(b, Cons(x, Cons(y, Nil)))), RAdd(RMul(RAtom(0), RSub(RAtom(3), RAtom(2))), RMul(RSub(RAtom(1), RAtom(0)), RAtom(3))), RSub(RMul(RAtom(1), RAtom(3)), RMul(RAtom(0), RAtom(2))), Refl()) }
 
-theorem sum_by_parts<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat, f, g: Nat → A): rel(rangeSum(r, n, λ k => r.mul(f(k), GroupRel_delta(r.add, r.inv, g, k))), Ring_sub(r, Ring_sub(r, r.mul(f(n), g(n)), r.mul(f(0), g(0))), rangeSum(r, n, λ k => r.mul(GroupRel_delta(r.add, r.inv, f, k), g(Succ(k)))))) {
+theorem sum_by_parts<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat, f, g: Nat → A): rel(rangeSum(r, n, λ k => r.mul(f(k), GroupRel::delta(r.add, r.inv, g, k))), Ring::sub(r, Ring::sub(r, r.mul(f(n), g(n)), r.mul(f(0), g(0))), rangeSum(r, n, λ k => r.mul(GroupRel::delta(r.add, r.inv, f, k), g(Succ(k)))))) {
     let s = c.ring.semiring;
     let e = s.eqv;
     let d = differenceGroup(r, rel, c.ring);
     let p = |k: Nat| r.mul(f(k), g(k));
-    let h = |k: Nat| r.mul(f(k), GroupRel_delta(r.add, r.inv, g, k));
-    let t = |k: Nat| r.mul(GroupRel_delta(r.add, r.inv, f, k), g(Succ(k)));
+    let h = |k: Nat| r.mul(f(k), GroupRel::delta(r.add, r.inv, g, k));
+    let t = |k: Nat| r.mul(GroupRel::delta(r.add, r.inv, f, k), g(Succ(k)));
     let x = rangeSum(r, n, h);
     let y = rangeSum(r, n, t);
-    let z = Ring_sub(r, p(n), p(0));
+    let z = Ring::sub(r, p(n), p(0));
     let u = rangeSum(r, n, λ k => r.add(h(k), t(k)));
-    let v = rangeSum(r, n, GroupRel_delta(r.add, r.inv, p));
+    let v = rangeSum(r, n, GroupRel::delta(r.add, r.inv, p));
     let split = range_op(rel, r.add, commMonoidOfLaws(rel, r.add, r.zero, e, s.sum), n, h, t);
-    let rule = range_cong(rel, r.add, d.monoid, n, λ k => r.add(h(k), t(k)), GroupRel_delta(r.add, r.inv, p), λ k _ => difference_product(r, rel, c, f(k), f(Succ(k)), g(k), g(Succ(k))));
+    let rule = range_cong(rel, r.add, d.monoid, n, λ k => r.add(h(k), t(k)), GroupRel::delta(r.add, r.inv, p), λ k _ => difference_product(r, rel, c, f(k), f(Succ(k)), g(k), g(Succ(k))));
     let parts = e.join(r.add(x, y), u, z, e.swap(u, r.add(x, y), split), e.join(u, v, z, rule, telescope(rel, r.add, d, s.sum.comm, n, p)));
-    e.join(x, Ring_sub(r, r.add(x, y), y), Ring_sub(r, z, y), sound_rel(withIntCast(r), rel, CommRing_with_ints(r, rel, c), Cons(x, Cons(y, Nil)), RAtom(0), RSub(RAdd(RAtom(0), RAtom(1)), RAtom(1)), Refl()), s.sum.respect(r.add(x, y), z, r.inv(y), r.inv(y), parts, e.selfRel(r.inv(y))))
+    e.join(x, Ring::sub(r, r.add(x, y), y), Ring::sub(r, z, y), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(y, Nil)), RAtom(0), RSub(RAdd(RAtom(0), RAtom(1)), RAtom(1)), Refl()), s.sum.respect(r.add(x, y), z, r.inv(y), r.inv(y), parts, e.selfRel(r.inv(y))))
 }
 
-theorem telescope_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: LocatedAddGroup<A>(r, rel, lt, le), n: Nat, f, g: Nat → A, h: (k: Nat) → k < n → le(GroupRel_delta(r.add, r.inv, f, k), g(k))): le(Ring_sub(r, f(n), f(0)), rangeSum(r, n, g)) {
+theorem telescope_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: LocatedAddGroup<A>(r, rel, lt, le), n: Nat, f, g: Nat → A, h: (k: Nat) → k < n → le(GroupRel::delta(r.add, r.inv, f, k), g(k))): le(Ring::sub(r, f(n), f(0)), rangeSum(r, n, g)) {
     let o = c.group.add.strict;
     let a = c.group.add.sum;
     let m = commMonoidOfLaws(rel, r.add, r.zero, o.eqv, a);
-    let d: GroupRel<A>(rel, r.add) = MkGroupRel(m.monoid, r.inv, OrderedAddGroup_inv_l(r, rel, lt, le, c.group), c.group.inv_r, OrderedAddGroup_inv_respects(r, rel, lt, le, c.group));
-    let df = GroupRel_delta(r.add, r.inv, f);
+    let d: GroupRel<A>(rel, r.add) = MkGroupRel(m.monoid, r.inv, OrderedAddGroup::inv_l(r, rel, lt, le, c.group), c.group.inv_r, OrderedAddGroup::inv_respects(r, rel, lt, le, c.group));
+    let df = GroupRel::delta(r.add, r.inv, f);
     let u = rangeSum(r, n, df);
-    let v = Ring_sub(r, f(n), f(0));
-    StrictOrder_le_of_same_l(rel, lt, le, o, v, u, rangeSum(r, n, g), o.eqv.swap(u, v, telescope(rel, r.add, d, a.comm, n, f)), LocatedAddMonoid_range_le(r, rel, lt, le, MkLocatedAddMonoid(c.group.add, c.cotrans), n, df, g, h))
+    let v = Ring::sub(r, f(n), f(0));
+    StrictOrder::le_of_same_l(rel, lt, le, o, v, u, rangeSum(r, n, g), o.eqv.swap(u, v, telescope(rel, r.add, d, a.comm, n, f)), LocatedAddMonoid::range_le(r, rel, lt, le, MkLocatedAddMonoid(c.group.add, c.cotrans), n, df, g, h))
 }
 
 theorem geometric_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: OrderedSemiring<A>(r, rel, lt, le), x: Nat → A, q: A, n: Nat, hq: le(r.zero, q), step: (k: Nat) → n <= k → le(x(Succ(k)), r.mul(x(k), q)), j: Nat): le(x(n + j), r.mul(x(n), rangePower(r, q, j))) {
@@ -401,14 +401,14 @@ theorem geometric_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: Ordered
     let s = c.sr.semiring;
     let a = x(n);
     match j {
-        Zero => J(λ k _ => le(x(k), r.mul(a, r.one)), StrictOrder_le_of_same(rel, lt, le, o, a, r.mul(a, r.one), o.eqv.swap(r.mul(a, r.one), a, s.mul_one(a))), sym(n + 0, n, plus_zero_right(n))),
+        Zero => J(λ k _ => le(x(k), r.mul(a, r.one)), StrictOrder::le_of_same(rel, lt, le, o, a, r.mul(a, r.one), o.eqv.swap(r.mul(a, r.one), a, s.mul_one(a))), sym(n + 0, n, plus_zero_right(n))),
         Succ(i) with (ih) => {
             let p = rangePower(r, q, i);
             let y = x(n + i);
             let z = r.mul(a, r.mul(p, q));
-            J(λ k _ => le(x(k), z), PseudoOrder_le_trans(rel, lt, le, MkPseudoOrder(o, c.located.cotrans), x(Succ(n + i)), r.mul(y, q), z, step(n + i, le_add_l(n, i)), StrictOrder_le_of_same_r(rel, lt, le, o, r.mul(y, q), r.mul(r.mul(a, p), q), z, o.eqv.swap(r.mul(r.mul(a, p), q), z, s.productAssoc(a, p, q)), OrderedSemiring_mul_le_mono_r(r, rel, lt, le, c, y, r.mul(a, p), q, ih, hq))), sym(n + Succ(i), Succ(n + i), range_succ_index(n, i)))
+            J(λ k _ => le(x(k), z), PseudoOrder::le_trans(rel, lt, le, MkPseudoOrder(o, c.located.cotrans), x(Succ(n + i)), r.mul(y, q), z, step(n + i, le_add_l(n, i)), StrictOrder::le_of_same_r(rel, lt, le, o, r.mul(y, q), r.mul(r.mul(a, p), q), z, o.eqv.swap(r.mul(r.mul(a, p), q), z, s.productAssoc(a, p, q)), OrderedSemiring::mul_le_mono_r(r, rel, lt, le, c, y, r.mul(a, p), q, ih, hq))), sym(n + Succ(i), Succ(n + i), range_succ_index(n, i)))
         },
     }
 }
 
-theorem CommRing_nat_cast_succ<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(Ring_nat_cast(r, Succ(n)), r.add(Ring_nat_cast(r, n), r.one)) { Ring_nat_cast_succ(r, rel, c.ring.semiring, n) }
+theorem CommRing::nat_cast_succ<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(Ring::nat_cast(r, Succ(n)), r.add(Ring::nat_cast(r, n), r.one)) { Ring::nat_cast_succ(r, rel, c.ring.semiring, n) }

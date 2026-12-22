@@ -174,8 +174,8 @@ namespace BvDecide {
 
     theorem both_ways_use(f: Bool → Bool, h: both_ways(f) == true, a: Bool): f(a) == true {
         match a {
-            false => Bool_and_true_split(f(false), f(true), h).left,
-            true => Bool_and_true_split(f(false), f(true), h).right
+            false => Bool::and_true_split(f(false), f(true), h).left,
+            true => Bool::and_true_split(f(false), f(true), h).right
         }
     }
 
@@ -302,7 +302,7 @@ namespace BvDecide {
 
     theorem left_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, s) { λ i h => r(i, trans(BitVec::bit_at(BitVec::bor(s, t), i), Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), true, BitVec::bit_at_bor(P.vars + P.vars, s, t, i), map_eq(|b: Bool| Bool::or(b, BitVec::bit_at(t, i)), BitVec::bit_at(s, i), true, h))) }
 
-    theorem right_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, t) { λ i h => r(i, trans(BitVec::bit_at(BitVec::bor(s, t), i), Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), true, BitVec::bit_at_bor(P.vars + P.vars, s, t, i), trans(Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), Bool::or(BitVec::bit_at(s, i), true), true, map_eq(Bool::or(BitVec::bit_at(s, i)), BitVec::bit_at(t, i), true, h), Bool_or_true_iff(BitVec::bit_at(s, i), true).mpr(Inr(Refl()))))) }
+    theorem right_part(P: Problem, value: Nat → Nat → Bool, s, t: Literals(P), r: AllFalse(P, value, BitVec::bor(s, t))): AllFalse(P, value, t) { λ i h => r(i, trans(BitVec::bit_at(BitVec::bor(s, t), i), Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), true, BitVec::bit_at_bor(P.vars + P.vars, s, t, i), trans(Bool::or(BitVec::bit_at(s, i), BitVec::bit_at(t, i)), Bool::or(BitVec::bit_at(s, i), true), true, map_eq(Bool::or(BitVec::bit_at(s, i)), BitVec::bit_at(t, i), true, h), Bool::or_true_iff(BitVec::bit_at(s, i), true).mpr(Inr(Refl()))))) }
 
     theorem union_sound(P: Problem, value: Nat → Nat → Bool, x, y: Option<Literals(P)>, A, B: Sort): Answered(P, value, x, A) → Answered(P, value, y, B) → Answered(P, value, union(P, x, y), And<A, B>) {
         match x {

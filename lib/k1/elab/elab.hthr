@@ -14,7 +14,7 @@ fn lower_let(env: ElabEnv, s: LocalScope, n: List<Nat>, annotation: Option<Expr>
         }) {
             None => None,
             Some(t) => {
-                let target = Option_map(goal, |u: Expr| shift(u, 1, 0));
+                let target = Option::map(goal, |u: Expr| shift(u, 1, 0));
                 match go(extend_scope(s, n, t), body, target) {
                     None => None,
                     Some(b) => Some(App(Lam(t, shift(subst(b, v), 1, 0)), v)),
@@ -50,7 +50,7 @@ fn explicit_arg(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Opti
         _ => go(s, f, None)
     }) {
         None => None,
-        Some(g) => Option_map(go(s, a, None), |x: Expr| App(g, x)),
+        Some(g) => Option::map(go(s, a, None), |x: Expr| App(g, x)),
     }
 }
 
@@ -75,11 +75,11 @@ fn elab_at(env: ElabEnv, fuel: Nat, s: LocalScope, e: STerm, goal: Option<Expr>)
                 false => elab_application(env, s, SName(n), goal, go),
             },
             SNullary(f) => go(s, f, goal),
-            SLam(n, SEnd, b) => match Option_map(goal, whnf(env.globals, 12)) {
-                Some(Pi(t, u)) => Option_map(go(extend_scope(s, n, t), b, Some(u)), |x: Expr| Lam(t, x)),
+            SLam(n, SEnd, b) => match Option::map(goal, whnf(env.globals, 12)) {
+                Some(Pi(t, u)) => Option::map(go(extend_scope(s, n, t), b, Some(u)), |x: Expr| Lam(t, x)),
                 _ => None,
             },
-            SLam(n, a, b) => elab_binder(s, n, a, b, Option_map(goal, whnf(env.globals, 12)), true, go),
+            SLam(n, a, b) => elab_binder(s, n, a, b, Option::map(goal, whnf(env.globals, 12)), true, go),
             SPi(n, a, b) => elab_binder(s, n, a, b, None, false, go),
             SEq(a, b) => elab_eq(env, s, a, b, go),
             SMatch(x, arms) => elab_match(env, s, x, arms, goal, go),
@@ -172,7 +172,7 @@ fn fold_example() → SDecl {
     SFn([102], SField([120], n, SEnd), n, SMatch(x, arms))
 }
 
-theorem fold_checked(): Option_is_some(elab_decl(empty_env(), fold_example())) == true { Refl() }
+theorem fold_checked(): Option::is_some(elab_decl(empty_env(), fold_example())) == true { Refl() }
 
 // J(|z:Nat,q:x==z| x==z, Refl(), p) in x:Nat, y:Nat, p:x==y.
 fn path_example() → SDecl {
@@ -187,7 +187,7 @@ fn path_example() → SDecl {
     STheorem([116], params, SEq(x, y), SCall(SCall(j, SNullary(SName(spellingRefl()))), p))
 }
 
-theorem path_checked(): Option_is_some(elab_decl(empty_env(), path_example())) == true { Refl() }
+theorem path_checked(): Option::is_some(elab_decl(empty_env(), path_example())) == true { Refl() }
 
 // fn id<A>(x: A) -> A { x }
 // fn f -> Nat { let y = id(Triv); let z: Nat = id(0); z }
@@ -201,7 +201,7 @@ fn let_example(annotation: STerm) → Bool {
         Some(env) => {
             let z = SLet([122], annotation, SCall(id, SNum(0)), SName([122]));
             let body = SLet([121], SEnd, SCall(id, SName(spellingTriv())), z);
-            Option_is_some(elab_decl(env, SFn([102], SEnd, SName(spellingNat()), body)))
+            Option::is_some(elab_decl(env, SFn([102], SEnd, SName(spellingNat()), body)))
         },
     }
 }

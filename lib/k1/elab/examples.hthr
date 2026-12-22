@@ -14,7 +14,7 @@ fn dependent_example() → SDecl {
     STheorem([100], SField([110], SName(spellingNat()), SEnd), SEq(n, n), SMatch(n, arms))
 }
 
-theorem dependent_match_checked(): Option_is_some(elab_decl(empty_env(), dependent_example())) == true { Refl() }
+theorem dependent_match_checked(): Option::is_some(elab_decl(empty_env(), dependent_example())) == true { Refl() }
 
 // fn f<A>(x: L<A>, y: A) -> A {
 //     match x generalizing (y) { N => y, C(h, t) with (i) => i(h) }
@@ -36,7 +36,7 @@ fn accumulator_example(generalize: Bool) → SDecl {
 fn accumulator_checked(generalize: Bool) → Bool {
     match list_block(SName([65])) {
         None => false,
-        Some(env) => Option_is_some(elab_decl(env, accumulator_example(generalize))),
+        Some(env) => Option::is_some(elab_decl(env, accumulator_example(generalize))),
     }
 }
 
@@ -56,5 +56,5 @@ fn if_let_example() → SDecl {
 
 theorem if_let_checked(): (match list_block(SName([65])) {
     None => false,
-    Some(env) => Option_is_some(elab_decl(env, if_let_example())),
+    Some(env) => Option::is_some(elab_decl(env, if_let_example())),
 }) == true { Refl() }

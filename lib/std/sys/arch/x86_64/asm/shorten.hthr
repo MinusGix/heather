@@ -5,7 +5,7 @@ import std::sys::arch::x86_64::isa::core;
 import std::num::nat;
 import std::data::list::list;
 
-fn Asm_shorten(item: Asm, pick: Nat → Bool) → Asm {
+fn Asm::shorten(item: Asm, pick: Nat → Bool) → Asm {
     match item {
         Jcc(cc, t) => jcc_item(pick(t), cc, t),
         Jmp(t) => jmp_item(pick(t), t),
@@ -13,10 +13,10 @@ fn Asm_shorten(item: Asm, pick: Nat → Bool) → Asm {
     }
 }
 
-fn Prog_shorten(p: Prog, pick: Nat → Bool) → Prog {
+fn Prog::shorten(p: Prog, pick: Nat → Bool) → Prog {
     match p {
         Start => Start,
-        At(q, n, i) with (ih) => At(ih, n, Asm_shorten(i, pick))
+        At(q, n, i) with (ih) => At(ih, n, Asm::shorten(i, pick))
     }
 }
 
@@ -34,7 +34,7 @@ theorem jmp_shorter(b: Bool, t: Nat): asm_len(jmp_item(b, t)) <= 5 {
     }
 }
 
-theorem Asm_shorten_le(item: Asm, pick: Nat → Bool): asm_len(Asm_shorten(item, pick)) <= asm_len(item) {
+theorem Asm::shorten_le(item: Asm, pick: Nat → Bool): asm_len(Asm::shorten(item, pick)) <= asm_len(item) {
     match item {
         Jcc(cc, t) => jcc_shorter(pick(t), cc, t),
         Jmp(t) => jmp_shorter(pick(t), t),
@@ -61,32 +61,32 @@ theorem Asm_shorten_le(item: Asm, pick: Nat → Bool): asm_len(Asm_shorten(item,
     }
 }
 
-theorem Prog_shorten_le(p: Prog, pick: Nat → Bool): prog_len(Prog_shorten(p, pick)) <= prog_len(p) {
+theorem Prog::shorten_le(p: Prog, pick: Nat → Bool): prog_len(Prog::shorten(p, pick)) <= prog_len(p) {
     match p {
         Start => le_refl(0),
-        At(q, n, i) with (ih) => add_le_mono(prog_len(Prog_shorten(q, pick)), prog_len(q), asm_len(Asm_shorten(i, pick)), asm_len(i), ih, Asm_shorten_le(i, pick))
+        At(q, n, i) with (ih) => add_le_mono(prog_len(Prog::shorten(q, pick)), prog_len(q), asm_len(Asm::shorten(i, pick)), asm_len(i), ih, Asm::shorten_le(i, pick))
     }
 }
 
-theorem Prog_shorten_lacks(p: Prog, pick: Nat → Bool, t: Nat): Prog_lacks(Prog_shorten(p, pick), t) == Prog_lacks(p, t) {
+theorem Prog::shorten_lacks(p: Prog, pick: Nat → Bool, t: Nat): Prog::lacks(Prog::shorten(p, pick), t) == Prog::lacks(p, t) {
     match p {
         Start => Refl(),
         At(q, n, i) with (ih) => cong_fn(|b: Bool| Bool::and(Bool::not(same(t, n)), b), ih)
     }
 }
 
-theorem Prog_shorten_depth(p: Prog, pick: Nat → Bool): prog_depth(Prog_shorten(p, pick)) == prog_depth(p) {
+theorem Prog::shorten_depth(p: Prog, pick: Nat → Bool): prog_depth(Prog::shorten(p, pick)) == prog_depth(p) {
     match p {
         Start => Refl(),
         At(q, n, i) with (ih) => next_eq(ih)
     }
 }
 
-fn Prog_Gaps(p: Prog, pick: Nat → Bool, q: Prog, t: Nat) → Sort { And::<GapBound(asm_target(p, t), prog_len(q), asm_target(Prog_shorten(p, pick), t), prog_len(Prog_shorten(q, pick))), GapBound(prog_len(q), asm_target(p, t), prog_len(Prog_shorten(q, pick)), asm_target(Prog_shorten(p, pick), t))> }
+fn Prog::Gaps(p: Prog, pick: Nat → Bool, q: Prog, t: Nat) → Sort { And::<GapBound(asm_target(p, t), prog_len(q), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick))), GapBound(prog_len(q), asm_target(p, t), prog_len(Prog::shorten(q, pick)), asm_target(Prog::shorten(p, pick), t))> }
 
 // Forward offsets are measured from the long instruction's end. Backward
 // offsets use the shortened instruction's end, including the -128 endpoint.
-fn Asm_ShortSafe(i: Asm, labels: Nat → Nat, here: Nat, pick: Nat → Bool) → Sort {
+fn Asm::ShortSafe(i: Asm, labels: Nat → Nat, here: Nat, pick: Nat → Bool) → Sort {
     match i {
         Jcc(_, t) => pick(t) == true → And::<labels(t) <= here + 6 + 127, here + 2 <= labels(t) + 128>,
         Jmp(t) => pick(t) == true → And::<labels(t) <= here + 5 + 127, here + 2 <= labels(t) + 128>,
@@ -94,19 +94,19 @@ fn Asm_ShortSafe(i: Asm, labels: Nat → Nat, here: Nat, pick: Nat → Bool) →
     }
 }
 
-fn Prog_ShortSafe(p: Prog, labels: Nat → Nat, pick: Nat → Bool) → Sort {
+fn Prog::ShortSafe(p: Prog, labels: Nat → Nat, pick: Nat → Bool) → Sort {
     match p {
         Start => Unit,
-        At(q, n, i) with (ih) => And::<ih, Asm_ShortSafe(i, labels, prog_len(q), pick)>,
+        At(q, n, i) with (ih) => And::<ih, Asm::ShortSafe(i, labels, prog_len(q), pick)>,
     }
 }
 
-theorem Prog_shorten_unique(p: Prog, pick: Nat → Bool): Prog_names_unique(Prog_shorten(p, pick)) == Prog_names_unique(p) {
+theorem Prog::shorten_unique(p: Prog, pick: Nat → Bool): Prog::names_unique(Prog::shorten(p, pick)) == Prog::names_unique(p) {
     match p {
         Start => Refl(),
         At(q, n, i) with (ih) => match n {
             Zero => ih,
-            Succ(m) => chain(cong_fn(|b: Bool| Bool::and(b, Prog_names_unique(Prog_shorten(q, pick))), Prog_shorten_lacks(q, pick, Succ(m))), cong_fn(|b: Bool| Bool::and(Prog_lacks(q, Succ(m)), b), ih)),
+            Succ(m) => chain(cong_fn(|b: Bool| Bool::and(b, Prog::names_unique(Prog::shorten(q, pick))), Prog::shorten_lacks(q, pick, Succ(m))), cong_fn(|b: Bool| Bool::and(Prog::lacks(q, Succ(m)), b), ih)),
         },
     }
 }
@@ -126,33 +126,33 @@ theorem target_span_step(hit: Bool, a, b, x, y: Nat, s: Shrinks(a, b, x, y)): Sh
     }
 }
 
-theorem Prog_target_span(p: Prog, pick: Nat → Bool, t: Nat): Shrinks(asm_target(p, t), prog_len(p), asm_target(Prog_shorten(p, pick), t), prog_len(Prog_shorten(p, pick))) {
+theorem Prog::target_span(p: Prog, pick: Nat → Bool, t: Nat): Shrinks(asm_target(p, t), prog_len(p), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(p, pick))) {
     match p {
         Start => shrink_zero(0, 0),
         At(q, n, i) with (ih) => {
-            let r = Prog_shorten(q, pick);
+            let r = Prog::shorten(q, pick);
             let prev = target_span_step(same(n, t), asm_target(q, t), prog_len(q), asm_target(r, t), prog_len(r), ih);
-            shrink_step(asm_target(At(q, n, i), t), prog_len(q), asm_target(At(r, n, Asm_shorten(i, pick)), t), prog_len(r), asm_len(i), asm_len(Asm_shorten(i, pick)), prev, Asm_shorten_le(i, pick))
+            shrink_step(asm_target(At(q, n, i), t), prog_len(q), asm_target(At(r, n, Asm::shorten(i, pick)), t), prog_len(r), asm_len(i), asm_len(Asm::shorten(i, pick)), prev, Asm::shorten_le(i, pick))
         },
     }
 }
 
-theorem Prog_end_gaps(p: Prog, pick: Nat → Bool, t: Nat): Prog_Gaps(p, pick, p, t) {
-    let s = Prog_target_span(p, pick, t);
-    let r = Prog_shorten(p, pick);
+theorem Prog::end_gaps(p: Prog, pick: Nat → Bool, t: Nat): Prog::Gaps(p, pick, p, t) {
+    let s = Prog::target_span(p, pick, t);
+    let r = Prog::shorten(p, pick);
     MkAnd(gap_before(asm_target(p, t), prog_len(p), asm_target(r, t), prog_len(r), s), gap_after(asm_target(p, t), prog_len(p), asm_target(r, t), prog_len(r), s))
 }
 
 // Distances also shrink between any prefix and the end of the program.
-theorem Prog_prefix_span(p: Prog, pick: Nat → Bool, k: Nat): Shrinks(prog_len(asm_back(p, k)), prog_len(p), prog_len(Prog_shorten(asm_back(p, k), pick)), prog_len(Prog_shorten(p, pick))) {
+theorem Prog::prefix_span(p: Prog, pick: Nat → Bool, k: Nat): Shrinks(prog_len(asm_back(p, k)), prog_len(p), prog_len(Prog::shorten(asm_back(p, k), pick)), prog_len(Prog::shorten(p, pick))) {
     match p generalizing (k) {
         Start => match k {
             Zero => shrink_zero(0, 0),
             Succ(_) => shrink_zero(0, 0)
         },
         At(q, n, i) with (ih) => match k {
-            Zero => shrink_zero(prog_len(At(q, n, i)), prog_len(Prog_shorten(At(q, n, i), pick))),
-            Succ(j) => shrink_step(prog_len(asm_back(q, j)), prog_len(q), prog_len(Prog_shorten(asm_back(q, j), pick)), prog_len(Prog_shorten(q, pick)), asm_len(i), asm_len(Asm_shorten(i, pick)), ih(j), Asm_shorten_le(i, pick)),
+            Zero => shrink_zero(prog_len(At(q, n, i)), prog_len(Prog::shorten(At(q, n, i), pick))),
+            Succ(j) => shrink_step(prog_len(asm_back(q, j)), prog_len(q), prog_len(Prog::shorten(asm_back(q, j), pick)), prog_len(Prog::shorten(q, pick)), asm_len(i), asm_len(Asm::shorten(i, pick)), ih(j), Asm::shorten_le(i, pick)),
         },
     }
 }
@@ -166,23 +166,23 @@ theorem target_gap_step(hit: Bool, a, b, x, y, here, after: Nat, span: Shrinks(h
 
 // For a jump anywhere in the program compare the new and old target
 // against both prefix boundaries. This includes jumps crossing other jumps.
-theorem Prog_back_gaps(p: Prog, pick: Nat → Bool, t, k: Nat): Prog_Gaps(p, pick, asm_back(p, k), t) {
+theorem Prog::back_gaps(p: Prog, pick: Nat → Bool, t, k: Nat): Prog::Gaps(p, pick, asm_back(p, k), t) {
     match p generalizing (k) {
         Start => match k {
-            Zero => Prog_end_gaps(Start, pick, t),
-            Succ(_) => Prog_end_gaps(Start, pick, t)
+            Zero => Prog::end_gaps(Start, pick, t),
+            Succ(_) => Prog::end_gaps(Start, pick, t)
         },
         At(q, n, i) with (ih) => match k {
-            Zero => Prog_end_gaps(At(q, n, i), pick, t),
+            Zero => Prog::end_gaps(At(q, n, i), pick, t),
             Succ(j) => {
-                let r = Prog_shorten(q, pick);
-                target_gap_step(same(n, t), asm_target(q, t), prog_len(q), asm_target(r, t), prog_len(r), prog_len(asm_back(q, j)), prog_len(Prog_shorten(asm_back(q, j), pick)), Prog_prefix_span(q, pick, j), ih(j))
+                let r = Prog::shorten(q, pick);
+                target_gap_step(same(n, t), asm_target(q, t), prog_len(q), asm_target(r, t), prog_len(r), prog_len(asm_back(q, j)), prog_len(Prog::shorten(asm_back(q, j), pick)), Prog::prefix_span(q, pick, j), ih(j))
             },
         },
     }
 }
 
-theorem Prog_gaps(p: Prog, pick: Nat → Bool, t, k: Nat, q: Prog, within: asm_back(p, k) == q): Prog_Gaps(p, pick, q, t) { J(|r: Prog, e: asm_back(p, k) == r| Prog_Gaps(p, pick, r, t), Prog_back_gaps(p, pick, t, k), within) }
+theorem Prog::gaps(p: Prog, pick: Nat → Bool, t, k: Nat, q: Prog, within: asm_back(p, k) == q): Prog::Gaps(p, pick, q, t) { J(|r: Prog, e: asm_back(p, k) == r| Prog::Gaps(p, pick, r, t), Prog::back_gaps(p, pick, t, k), within) }
 
 theorem asm_back_more(p: Prog, k: Nat): asm_back(p, Succ(k)) == asm_back(asm_back(p, k), 1) {
     match k generalizing (p) {
@@ -196,4 +196,4 @@ theorem asm_back_more(p: Prog, k: Nat): asm_back(p, Succ(k)) == asm_back(asm_bac
 
 // A selected jump only needs the original bounds. Distances in the new
 // program follow from the two surrounding prefix boundaries.
-theorem Prog_selected_gaps(p: Prog, pick: Nat → Bool, q: Prog, n: Nat, i: Asm, t, k: Nat, within: asm_back(p, k) == At(q, n, i), short: asm_len(Asm_shorten(i, pick)) == 2): And::<GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog_shorten(p, pick), t), prog_len(Prog_shorten(q, pick)) + 2), GapBound(prog_len(q), asm_target(p, t), prog_len(Prog_shorten(q, pick)), asm_target(Prog_shorten(p, pick), t))> { MkAnd(J(|s: Nat, e: asm_len(Asm_shorten(i, pick)) == s| GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog_shorten(p, pick), t), prog_len(Prog_shorten(q, pick)) + s), Prog_gaps(p, pick, t, k, At(q, n, i), within).left, short), Prog_gaps(p, pick, t, Succ(k), q, chain(asm_back_more(p, k), cong_fn(|r: Prog| asm_back(r, 1), within))).right) }
+theorem Prog::selected_gaps(p: Prog, pick: Nat → Bool, q: Prog, n: Nat, i: Asm, t, k: Nat, within: asm_back(p, k) == At(q, n, i), short: asm_len(Asm::shorten(i, pick)) == 2): And::<GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick)) + 2), GapBound(prog_len(q), asm_target(p, t), prog_len(Prog::shorten(q, pick)), asm_target(Prog::shorten(p, pick), t))> { MkAnd(J(|s: Nat, e: asm_len(Asm::shorten(i, pick)) == s| GapBound(asm_target(p, t), prog_len(q) + asm_len(i), asm_target(Prog::shorten(p, pick), t), prog_len(Prog::shorten(q, pick)) + s), Prog::gaps(p, pick, t, k, At(q, n, i), within).left, short), Prog::gaps(p, pick, t, Succ(k), q, chain(asm_back_more(p, k), cong_fn(|r: Prog| asm_back(r, 1), within))).right) }

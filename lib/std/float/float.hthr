@@ -265,7 +265,7 @@ theorem flt_of_lt_of_le(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLe(F
 
 theorem flt_of_le_of_lt(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) = rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q);
 
-theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| MkFinite(s, x.mag, x.bexp, x.ok) == x, Refl(), sym(Bool::not(Bool::not(x.neg)), x.neg, Bool_not_not(x.neg)));
+theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| MkFinite(s, x.mag, x.bexp, x.ok) == x, Refl(), sym(Bool::not(Bool::not(x.neg)), x.neg, Bool::not_not(x.neg)));
 
 theorem fsigned_neg(n: Bool, m: Nat): of_sign(Bool::not(n), m) == int_neg(of_sign(n, m)) {
     match n {

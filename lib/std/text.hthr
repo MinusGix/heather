@@ -11,12 +11,12 @@ export import self::text::regex::utf8;
 export import self::text::regex::utf8_string;
 
 // Parse the pattern "a+" and check both sides of the one-or-more boundary.
-theorem regex_plus_example(): match Regex_parse_codes(Cons(97, Cons(43, Nil))) {
+theorem regex_plus_example(): match Regex::parse_codes(Cons(97, Cons(43, Nil))) {
     None => false,
-    Some(r) => Bool::and(Regex_matches(r, Cons(97, Cons(97, Nil))), Bool::not(Regex_matches(r, Nil))),
+    Some(r) => Bool::and(Regex::matches(r, Cons(97, Cons(97, Nil))), Bool::not(Regex::matches(r, Nil))),
 } == true { Refl() }
 
-theorem longest_digit_prefix(): Dfa_longest(Regex_automaton_simp(Star(Range(1, 2))), Cons(1, Cons(2, Cons(3, Nil)))) == 3 { Refl() }
+theorem longest_digit_prefix(): Dfa::longest(Regex::automaton_simp(Star(Range(1, 2))), Cons(1, Cons(2, Cons(3, Nil)))) == 3 { Refl() }
 
 // A stray continuation cannot start a scalar, and a lead cannot stand alone.
 theorem utf8_stray_continuation(): decode_char([cont_byte(BitVec::zero(n := 6))]) == None { Refl() }

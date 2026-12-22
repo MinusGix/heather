@@ -164,35 +164,35 @@ fn option_join<A>(v: Option<Option<A>>) → Option<A> {
     }
 }
 
-theorem option_map_id<A>(x: Option<A>): Option_map(x, |a: A| a) == x {
+theorem option_map_id<A>(x: Option<A>): Option::map(x, |a: A| a) == x {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): Option_map(x, |a: A| g(f(a))) == Option_map(Option_map(x, f), g) {
+theorem option_map_comp<A, B, D>(x: Option<A>, f: A → B, g: B → D): Option::map(x, |a: A| g(f(a))) == Option::map(Option::map(x, f), g) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_join_natural<A, B>(x: Option<Option<A>>, f: A → B): option_join(Option_map(x, |a: Option<A>| Option_map(a, f))) == Option_map(option_join(x), f) {
+theorem option_join_natural<A, B>(x: Option<Option<A>>, f: A → B): option_join(Option::map(x, |a: Option<A>| Option::map(a, f))) == Option::map(option_join(x), f) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_join_assoc<A>(x: Option<Option<Option<A>>>): option_join(Option_map(x, option_join<A>)) == option_join(option_join(x)) {
+theorem option_join_assoc<A>(x: Option<Option<Option<A>>>): option_join(Option::map(x, option_join<A>)) == option_join(option_join(x)) {
     match x {
         None => Refl(),
         Some(a) => Refl()
     }
 }
 
-theorem option_join_map_some<A>(x: Option<A>): option_join(Option_map(x, |a: A| Some(a))) == x {
+theorem option_join_map_some<A>(x: Option<A>): option_join(Option::map(x, |a: A| Some(a))) == x {
     match x {
         None => Refl(),
         Some(a) => Refl()
@@ -245,14 +245,14 @@ theorem list_join_natural<A, B>(xs: List<List<A>>, f: A → B): list_join(map(xs
 // setoid case, where every function respects the relation by transport.
 fn TypeCat() → Category.[1] { MkCategory(Sort, λ A B => A → B, λ A B f g => (x: A) → f(x) == g(x), λ A x => x, λ A B D f g x => g(f(x)), λ A B f x => Refl(), λ A B f g p x => sym(f(x), g(x), p(x)), λ A B f g h p q x => trans(f(x), g(x), h(x), p(x), q(x)), λ A B D f f2 g g2 p q x => trans(g(f(x)), g(f2(x)), g2(f2(x)), cong(g, f(x), f2(x), p(x)), q(f2(x))), λ A B f x => Refl(), λ A B f x => Refl(), λ A B D E f g h x => Refl()) }
 
-theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), x: Option<A>): Option_map(x, f) == Option_map(x, g) {
+theorem option_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), x: Option<A>): Option::map(x, f) == Option::map(x, g) {
     match x {
         None => Refl(),
         Some(a) => cong(|v: B| Some(v), f(a), g(a), p(a))
     }
 }
 
-fn option_functor() → Functor(TypeCat(), TypeCat()) { MkFunctor(λ A => Option<A>, λ A B f x => Option_map(x, f), λ A B f g p x => option_map_resp(f, g, p, x), λ A x => option_map_id(x), λ A B D f g x => option_map_comp(x, f, g)) }
+fn option_functor() → Functor(TypeCat(), TypeCat()) { MkFunctor(λ A => Option<A>, λ A B f x => Option::map(x, f), λ A B f g p x => option_map_resp(f, g, p, x), λ A x => option_map_id(x), λ A B D f g x => option_map_comp(x, f, g)) }
 
 fn option_monad() → Monad(TypeCat(), option_functor()) { MkMonad(MkNatTrans(λ A a => Some(a), λ A B f a => Refl()), MkNatTrans(λ A x => option_join(x), λ A B f x => option_join_natural(x, f)), λ A x => option_join_map_some(x), λ A x => Refl(), λ A x => option_join_assoc(x)) }
 
@@ -262,7 +262,7 @@ fn list_monad() → Monad(TypeCat(), list_functor()) { MkMonad(MkNatTrans(λ A a
 
 // The abstract extension operation computes the standard Option bind
 // and performs ordered concatenation for lists.
-theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_extend(TypeCat(), option_functor(), option_monad(), A, B, f, x) == Option_and_then(x, f) {
+theorem option_kleisli_bind<A, B>(f: A → Option<B>, x: Option<A>): kleisli_extend(TypeCat(), option_functor(), option_monad(), A, B, f, x) == Option::and_then(x, f) {
     match x {
         None => Refl(),
         Some(a) => Refl()

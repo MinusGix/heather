@@ -11,25 +11,25 @@ struct Access {
 }
 
 namespace Access {
-    fn pick(b: Bool, q: Share) → Share { Bool::select(b, q, Share_none()) }
+    fn pick(b: Bool, q: Share) → Share { Bool::select(b, q, Share::none()) }
 
-    fn whole(t: SpanSet) → Access { MkAccess(|x: Nat| pick(span_set_has(t, x), Share_whole())) }
+    fn whole(t: SpanSet) → Access { MkAccess(|x: Nat| pick(span_set_has(t, x), Share::whole())) }
 
-    fn join(f, g: Access) → Access { MkAccess(|x: Nat| Share_join(f.at(x), g.at(x))) }
+    fn join(f, g: Access) → Access { MkAccess(|x: Nat| Share::join(f.at(x), g.at(x))) }
 
-    fn Same(f, g: Access) → Sort { Pi(|x: Nat| Share_Same(f.at(x), g.at(x))) }
+    fn Same(f, g: Access) → Sort { Pi(|x: Nat| Share::Same(f.at(x), g.at(x))) }
 
-    fn Valid(f: Access) → Sort { Pi(|x: Nat| Share_Valid(f.at(x))) }
+    fn Valid(f: Access) → Sort { Pi(|x: Nat| Share::Valid(f.at(x))) }
 
-    theorem whole_excludes(t: SpanSet, g: Access, composed: Valid(join(whole(t), g)), x: Nat, inside: span_set_has(t, x) == true): ¬Positive(g.at(x).amount) { λ pos => Share_whole_meets_share(g.at(x), pos, J(|b: Bool, h: span_set_has(t, x) == b| Share_Valid(Share_join(pick(b, Share_whole()), g.at(x))), composed(x), inside)) }
+    theorem whole_excludes(t: SpanSet, g: Access, composed: Valid(join(whole(t), g)), x: Nat, inside: span_set_has(t, x) == true): ¬Positive(g.at(x).amount) { λ pos => Share::whole_meets_share(g.at(x), pos, J(|b: Bool, h: span_set_has(t, x) == b| Share::Valid(Share::join(pick(b, Share::whole()), g.at(x))), composed(x), inside)) }
 
     theorem frame_valid(t: SpanSet, P: Access → Sort, r: Access, ok: Valid(r), h: Sep<Access>(Same, join, |f: Access| Same(f, whole(t)), P, r)): Valid(join(whole(t), h.right)) {
         |x: Nat| {
             let a := h.left.at(x);
             let b := h.right.at(x);
             let c := whole(t).at(x);
-            let e := Share_join_respects(a, c, b, b, h.holds_l(x), Share_same_refl(b));
-            Share_valid_respects(Share_join(a, b), Share_join(c, b), e, Share_valid_respects(r.at(x), Share_join(a, b), Share_same_sym(Share_join(a, b), r.at(x), h.parts(x)), ok(x)))
+            let e := Share::join_respects(a, c, b, b, h.holds_l(x), Share::Same::refl(b));
+            Share::valid_respects(Share::join(a, b), Share::join(c, b), e, Share::valid_respects(r.at(x), Share::join(a, b), Share::Same::sym(Share::join(a, b), r.at(x), h.parts(x)), ok(x)))
         }
     }
 }
@@ -57,7 +57,7 @@ fn Held → Sort { Access }
 namespace Held {
     fn at(s: Span, q: Share) → Held { MkAccess(|x: Nat| Access::pick(span_set_has(span_set_of(s), x), q)) }
 
-    fn own(s: Span) → Held { at(s, Share_whole()) }
+    fn own(s: Span) → Held { at(s, Share::whole()) }
 
     fn join(f, g: Held) → Held { Access::join(f, g) }
 

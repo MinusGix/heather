@@ -343,7 +343,7 @@ theorem tie_parity(F: Format, a, b: Finite(F), lt: iLt(eft_mag(F, a), eft_mag(F,
 
 fn tie_gap(F: Format, a, b: Finite(F)) → Sort { Pi(|c: Finite(F)| fLt(F, a, c) → fLt(F, c, b) → Empty) }
 
-theorem tie_nn(F: Format, a: Finite(F), nn: NonNeg(fval(F, a))): fH(F, a) == eft_mag(F, a) = H_of_nonneg(F, a, H_le_of_le(F, fzero(F, false), a, le_of_same_of_le(fval(F, fzero(F, false)), rzero(), fval(F, a), fzero_val(F, false), nn)));
+theorem tie_nn(F: Format, a: Finite(F), nn: NonNeg(fval(F, a))): fH(F, a) == eft_mag(F, a) = fH_of_nonneg(F, a, fH_le_of_le(F, fzero(F, false), a, le_of_same_of_le(fval(F, fzero(F, false)), rzero(), fval(F, a), fzero_val(F, false), nn)));
 
 theorem tie_pos_parity(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: NonNeg(fval(F, b)), lt: fLt(F, a, b), gap: tie_gap(F, a, b)): OppParity(lsb(F, a.mag, a.bexp), lsb(F, b.mag, b.bexp)) {
     let x = eft_mag(F, a);
@@ -358,7 +358,7 @@ theorem tie_pos_parity(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: Non
         let w = fH(F, h.witness);
         gap(h.witness, lt_of_H_lt(F, a, h.witness, lt_respects(x, u, z, w, int_flip(l), int_flip(h.proof), ac)), lt_of_H_lt(F, h.witness, b, lt_respects(z, w, y, v, int_flip(h.proof), int_flip(r), cb)))
     };
-    tie_parity(F, a, b, lt_respects(u, x, v, y, l, r, H_lt_of_lt(F, a, b, lt)), mg)
+    tie_parity(F, a, b, lt_respects(u, x, v, y, l, r, fH_lt_of_lt(F, a, b, lt)), mg)
 }
 
 theorem tie_pos_impossible(F: Format, a, b: Finite(F), p: NonNeg(fval(F, a)), q: NonNeg(fval(F, b)), lt: fLt(F, a, b), gap: tie_gap(F, a, b), ea: fEven(F, a), eb: fEven(F, b)): Empty = tie_pos_parity(F, a, b, p, q, lt, gap).right(ea, eb);
@@ -1115,7 +1115,7 @@ theorem cell_next_H(F: Format, k, b: Nat, ok: Truth(canonical(F, k, b)), g: Fini
     let R = OfNat(cell_H(Succ(k), b));
     let v = eft_mag(F, g);
     let h = fH(F, g);
-    let a = H_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_ofNat(cell_H(k, b)), ile_of_lt(L, h, l)));
+    let a = fH_of_nonneg(F, g, ile_trans(OfNat(0), L, h, zero_le_ofNat(cell_H(k, b)), ile_of_lt(L, h, l)));
     let t = lt_respects(L, L, h, v, Refl(), a, l);
     let ge = le_of_not_lt(g.bexp, b, |p: g.bexp < b| lt_asymm(L, v, t, eft_mag_lt(F, g, d, p)));
     let j = mul(g.mag, pow(2, sub(g.bexp, b)));
@@ -1132,7 +1132,7 @@ theorem cell_adjacent(F: Format, k, b: Nat, ok: Truth(canonical(F, k, b)), u: Fi
     let d = MkFinite::<F>(false, k, b, ok);
     let a = OfNat(cell_H(k, b));
     let c = OfNat(cell_H(Succ(k), b));
-    MkAnd(lt_of_H_lt(F, d, u, lt_respects(a, a, c, fH(F, u), Refl(), int_flip(e), cell_H_lt(k, b))), |g: Finite(F), l: fLt(F, d, g)| le_of_H_le(F, u, g, le_respects(c, fH(F, u), fH(F, g), fH(F, g), int_flip(e), Refl(), cell_next_H(F, k, b, ok, g, H_lt_of_lt(F, d, g, l)))))
+    MkAnd(lt_of_H_lt(F, d, u, lt_respects(a, a, c, fH(F, u), Refl(), int_flip(e), cell_H_lt(k, b))), |g: Finite(F), l: fLt(F, d, g)| le_of_H_le(F, u, g, le_respects(c, fH(F, u), fH(F, g), fH(F, g), int_flip(e), Refl(), cell_next_H(F, k, b, ok, g, fH_lt_of_lt(F, d, g, l)))))
 }
 
 theorem cell_H_dbl(k, b: Nat): cell_H(k, b) == mul(k + k, pow(2, b)) = nchain(mul_two(mul(k, pow(2, b))), nflip(add_mul_distr(k, k, pow(2, b))));

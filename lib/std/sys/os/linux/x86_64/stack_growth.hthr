@@ -124,8 +124,8 @@ struct StackTouch(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at:
     near: depth <= known + 4096,
     inside: memory_store_width(store) <= depth,
     reached: DataAt(at.memory.perms, io_stack_low(top, known), known),
-    fetched: X86FetchedFrom<X86Memory(x)>(X86Profile_fetch(x), at.memory, MkX86InstructionBytes(at.rip, memory_store_bytes(store))),
-    address: MemoryStore_address(store, at.gprs) == io_stack_low(top, depth),
+    fetched: X86FetchedFrom<X86Memory(x)>(X86Profile::fetch(x), at.memory, MkX86InstructionBytes(at.rip, memory_store_bytes(store))),
+    address: MemoryStore::address(store, at.gprs) == io_stack_low(top, depth),
     above: BitVec::toNat(read_gpr(Rsp, at.gprs)) <= sub(top, depth),
     grown: (m: X86Memory(x)) → StackGrown(x, top, depth, at.memory, m) → then(MkMachineState(at.gprs, at.flags, at.rip, m)),
 }
@@ -146,17 +146,17 @@ struct BeforeTouch<M>(io: LinuxIo<M>, t: MachineState<M>, next: MachineState<M> 
 
 fn StackTouched(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<X86Memory(x)> → Sort, deltas: List<Nat>, known: Nat, t: MachineState<X86Memory(x)>) → Sort {
     match deltas generalizing (known, t) {
-        Nil => BeforeTouch<X86Memory(x)>(X86Profile_linux(x), t, then),
-        Cons(step, _) with (ih) => BeforeTouch<X86Memory(x)>(X86Profile_linux(x), t, |at: MachineState<X86Memory(x)>| StackTouch(x, top, known, known + step, store, at, ih(known + step))),
+        Nil => BeforeTouch<X86Memory(x)>(X86Profile::linux(x), t, then),
+        Cons(step, _) with (ih) => BeforeTouch<X86Memory(x)>(X86Profile::linux(x), t, |at: MachineState<X86Memory(x)>| StackTouch(x, top, known, known + step, store, at, ih(known + step))),
     }
 }
 
 theorem before_touch_back<M>(io: LinuxIo<M>, p, q: MachineState<M>, next: MachineState<M> → Sort, steps: LinuxSteps(io, p, q), touched: BeforeTouch<M>(io, q, next)): BeforeTouch<M>(io, p, next) { MkBeforeTouch(touched.at, linux_steps_trans(io, p, q, touched.at, steps, touched.steps), touched.ready) }
 
-theorem stack_touched_back(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<X86Memory(x)> → Sort, deltas: List<Nat>, known: Nat, p, q: MachineState<X86Memory(x)>, steps: LinuxSteps(X86Profile_linux(x), p, q)): StackTouched(x, top, store, then, deltas, known, q) → StackTouched(x, top, store, then, deltas, known, p) {
+theorem stack_touched_back(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<X86Memory(x)> → Sort, deltas: List<Nat>, known: Nat, p, q: MachineState<X86Memory(x)>, steps: LinuxSteps(X86Profile::linux(x), p, q)): StackTouched(x, top, store, then, deltas, known, q) → StackTouched(x, top, store, then, deltas, known, p) {
     match deltas {
-        Nil => before_touch_back(X86Profile_linux(x), p, q, then, steps),
-        Cons(step, rest) => before_touch_back(X86Profile_linux(x), p, q, |at: MachineState<X86Memory(x)>| StackTouch(x, top, known, known + step, store, at, StackTouched(x, top, store, then, rest, known + step)), steps),
+        Nil => before_touch_back(X86Profile::linux(x), p, q, then, steps),
+        Cons(step, rest) => before_touch_back(X86Profile::linux(x), p, q, |at: MachineState<X86Memory(x)>| StackTouch(x, top, known, known + step, store, at, StackTouched(x, top, store, then, rest, known + step)), steps),
     }
 }
 
@@ -170,19 +170,19 @@ theorem stack_touch_mono(x: X86Profile, top, known, depth: Nat, store: MemorySto
 
 theorem stack_touched_mono(x: X86Profile, top: Nat, store: MemoryStore, then, wider: MachineState<X86Memory(x)> → Sort, weaken: (s: MachineState<X86Memory(x)>) → then(s) → wider(s), deltas: List<Nat>, known: Nat, t: MachineState<X86Memory(x)>): StackTouched(x, top, store, then, deltas, known, t) → StackTouched(x, top, store, wider, deltas, known, t) {
     match deltas generalizing (known, t) {
-        Nil => before_touch_mono(X86Profile_linux(x), t, then, wider, weaken),
+        Nil => before_touch_mono(X86Profile::linux(x), t, then, wider, weaken),
         Cons(step, rest) with (ih) => {
             let depth = known + step;
             let next = StackTouched(x, top, store, then, rest, depth);
             let more = StackTouched(x, top, store, wider, rest, depth);
-            before_touch_mono(X86Profile_linux(x), t, |s: MachineState<X86Memory(x)>| StackTouch(x, top, known, depth, store, s, next), |s: MachineState<X86Memory(x)>| StackTouch(x, top, known, depth, store, s, more), |s: MachineState<X86Memory(x)>| stack_touch_mono(x, top, known, depth, store, s, next, more, ih(depth)))
+            before_touch_mono(X86Profile::linux(x), t, |s: MachineState<X86Memory(x)>| StackTouch(x, top, known, depth, store, s, next), |s: MachineState<X86Memory(x)>| StackTouch(x, top, known, depth, store, s, more), |s: MachineState<X86Memory(x)>| stack_touch_mono(x, top, known, depth, store, s, next, more, ih(depth)))
         },
     }
 }
 
 // With a guard page between the mappings, growing the stack cannot
 // change any observation used to establish image residency.
-theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Nat, before, after: X86Memory(x), file: List<BitVec(8)>, loaded: X86Memory_LoadedFrom(start, x, base, size, before, file), separated: io_data_end(base, size) + depth + 4096 <= top, grown: StackGrown(x, top, depth, before, after)): X86Memory_LoadedFrom(start, x, base, size, after, file) {
+theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Nat, before, after: X86Memory(x), file: List<BitVec(8)>, loaded: X86Memory::LoadedFrom(start, x, base, size, before, file), separated: io_data_end(base, size) + depth + 4096 <= top, grown: StackGrown(x, top, depth, before, after)): X86Memory::LoadedFrom(start, x, base, size, after, file) {
     |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| {
         let n = BitVec::toNat(a);
         let end = io_data_end(base, size);
@@ -193,4 +193,4 @@ theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Na
     }
 }
 
-theorem stack_grown_holds(r: DataRegion, top, depth: Nat, v: Nat → BitVec(8), before, after: X86Memory(r.profile), holds: DataRegion_Holds(r, v, before), grown: StackGrown(r.profile, top, depth, before, after)): DataRegion_Holds(r, v, after) { |p: Nat, inside: p < r.size| chain(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(advance_rip(r.low, p)), grown.cells), holds(p, inside)) }
+theorem stack_grown_holds(r: DataRegion, top, depth: Nat, v: Nat → BitVec(8), before, after: X86Memory(r.profile), holds: DataRegion::Holds(r, v, before), grown: StackGrown(r.profile, top, depth, before, after)): DataRegion::Holds(r, v, after) { |p: Nat, inside: p < r.size| chain(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(advance_rip(r.low, p)), grown.cells), holds(p, inside)) }
