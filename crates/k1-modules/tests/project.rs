@@ -1568,3 +1568,32 @@ fn shared_constructor_names_cross_modules() {
     let e = build(&c.0, &[sizes, ("app", "import sizes; fn f -> T { S::b16 }")]).err().unwrap();
     assert!(e.to_string().contains("type mismatch"), "{e}");
 }
+
+// The loader asks for these names by text. A renamed one would just not be
+// loaded, and a loop or a condition that needs it would fail to elaborate.
+#[test]
+fn names_that_conditions_load_are_in_the_library() {
+    fn declared(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() { declared(&path, out); continue }
+            if path.extension().is_none_or(|e| e != "hthr") { continue }
+            let text = fs::read_to_string(&path).unwrap();
+            let mut space = String::new();
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("namespace ") { space = format!("{}::", rest.trim_end_matches(" {")); }
+                if line == "}" { space.clear() }
+                for keyword in ["fn ", "theorem ", "record ", "struct ", "inductive ", "class "] {
+                    let Some((_, rest)) = line.split_once(keyword) else { continue };
+                    let name = rest.split(|c: char| !c.is_alphanumeric() && !"_:".contains(c)).next().unwrap();
+                    out.insert(format!("{space}{}", name.trim_end_matches(':')));
+                }
+            }
+        }
+    }
+    let mut names = std::collections::BTreeSet::new();
+    declared(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std"), &mut names);
+    let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true)
+        .filter(|name| !names.contains(*name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
+    assert_eq!(missing, [""; 0]);
+}

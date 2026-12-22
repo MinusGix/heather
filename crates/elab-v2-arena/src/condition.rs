@@ -39,10 +39,10 @@ impl Module {
     pub fn condition_names<'a>(has: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'static str> + 'a {
         [
             (&["if", "while"][..], &["Decide", "Condition::bit", "Condition::yes", "Condition::no", "Condition::is_false",
-                "Nat_le_decide", "Nat_eq_decide"][..]),
+                "Nat::le_decide", "Nat::eq_decide"][..]),
             (&["while", "for"], &["Loop::run", "MkPair"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
-            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Nat_le_decide", "Loop::each", "Loop::each_unfold", "List"]),
+            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
             (&["||"], &["Or", "Bool::or", "Condition::or", "Condition::not_left", "Condition::not_right"]),

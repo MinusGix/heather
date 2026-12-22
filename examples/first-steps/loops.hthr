@@ -89,7 +89,7 @@ fn tally(i, s: Nat) → Nat decreases i {
 }
 theorem one_less(i: Nat, h: 0 < i): i - 1 < i { by omega }
 fn tally_loop() → Loop<Pair<Nat, Nat>, Nat> {
-    Loop::repeat<Pair<Nat, Nat>, Nat>(λ s => s.fst, λ s => 0 < s.fst, λ s => Nat_le_decide(),
+    Loop::repeat<Pair<Nat, Nat>, Nat>(λ s => s.fst, λ s => 0 < s.fst, λ s => Nat::le_decide(),
         λ s h => MkPair(s.fst - 1, s.snd + s.fst), λ s h => one_less(s.fst, h), λ s => s.snd)
 }
 theorem tally_is_loop(i, s: Nat): tally(i, s) == Loop::run(tally_loop(), MkPair(i, s)) {
