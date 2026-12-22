@@ -25,8 +25,8 @@ target/release/heather check --root lib --cache target/k1-cache examples/first-s
 [`compiler-sketch`](compiler-sketch/sketch.hthr) is the design of the new native
 compiler in 1,400 lines: a small language, a proof that its code finds a byte in a
 buffer as a Heather loop does, and optimizations that carry their proofs. [`world.hthr`](compiler-sketch/world.hthr) has
-programs that talk to the outside world without effects.
-[The design](../docs/native/compiler-design.md) explains both.
+programs that talk to [the outside world](../docs/language/outside-world-design.md) without effects.
+[The compiler's design](../docs/native/compiler-design.md) explains the first.
 
 ## Needing the previous toolchain
 

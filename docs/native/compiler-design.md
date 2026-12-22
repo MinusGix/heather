@@ -649,76 +649,16 @@ function needs no allocation at all. Both suggest that the rules can be smaller 
 
 ### Do we need effects?
 
-**Proposed: no, but not a plain `World` value either.** Minus found that effects felt bolted on. They give functions a second kind
-of meaning, and every theorem a second case. Minus also doubted a world that is an ordinary value, and that doubt is right: one could build a fake,
-look inside it, or keep an old one.
+**Proposed: no.** A program gets *things* that it can write to and read from, as ordinary values that are lent with `&mut`. It doesn't
+get a world. [Programs and the outside world](../language/outside-world-design.md) compares the options and says what is proved. For the
+compiler it means:
 
-What works in [a second sketch](../../examples/compiler-sketch/world.hthr) is a program that is **generic in its world**:
-
-```heather
-class Console<W> { write: W → Text → W,  read: W → Pair<Option<Text>, W> }
-
-fn greet<W>(inst c: Console<W>, w: W, name: Text) → W {
-    let mut w = w;
-    w := c.write(w, "Hi ");
-    w := c.write(w, name);
-    w
-}
-```
-
-It is opaque *because it is generic*. The program doesn't know what `W` is. This gives most of the safety with no new rule:
-
-| A program that tries to… | |
-| --- | --- |
-| make up a world | refused by its type |
-| look inside, or read what was written before | refused by its type |
-| use files when it was given only a console | refused by its type |
-| use the same world twice | needs ownership: `W` can't be copied, as for a generic `T` in Rust |
-| throw a world away, and its writes with it | needs ownership: a world must be given back |
-
-I tried all five. The first three are refused. The last two are accepted today, so this isn't safe to compile before part E, or
-at least a small use-once check for worlds.
-
-**Minus's questions:**
-
-- *Is it zero-sized?* Yes. Its representation (§6) is "no registers, and the operating system is in this state". Passing it costs
-  nothing, and each operation becomes a system call.
-- *Is it opaque?* To programs, yes. A proof may choose any `W`.
-- *Can it be a Linux-like world by default?* Yes, by a class that bundles others. `System<W>` has a console and files,
-  and what may be missing is an `Option`. Matching on it is the test at run time (`put_all` in the sketch). A function asks for the least that
-  it needs, and only `main` says `Linux`.
-- *A value, or a generic type that is narrowed by a class?* Both: the type is generic, and one value of it is handed around.
-
-**Laws are separate from operations.** A program gets the operations. Only a proof gets the laws, so a program can't
-use them by accident.
-
-- `Recorded`: there is a history, and each operation adds itself to it. This assumes *nothing* about what will be
-  read. A theorem from it holds for every user and whatever other programs do.
-- `Undisturbed`: a file that we saved reads back the same. On a real system that is false when somebody else writes it. So it is
-  an assumption of its own, visible in the theorems that need it. A model with "the file system" as a plain value would have assumed it
-  silently.
-
-**Testing needs no operating system.** `Someone` is a world whose next line may depend on everything said so far. The kernel runs
-the echo program against one, and the answer is checked by `Refl()`.
-
-**Programs that don't end** work too. A server is a step, repeated, and its theorem is about every moment. The sketch proves
-that after any number of rounds, every line that came in went out again, and nothing else did. Interaction trees aren't needed for
-that. They remain useful for comparing two such programs.
-
-**What it costs, honestly:**
-
-- *Noise.* `inst c`, `w: W`, `let mut w = w` and the last `w` say little. Notation can fix that: `fn greet(mut w: Console, name: Text)`
-  should mean the same. I'd do this early, since people will judge the idea by how it looks.
-- *Callbacks.* `map(xs, |x| write(w, x))` can't work, because the world would be used many times. The function has to pass it along, as
-  `fold` does. Since `W` is an ordinary type, one `map_with` covers every kind of state. Effect systems do this more smoothly.
-- *Order.* One world puts everything in one order, even two writes that don't care. Separate pieces (this file, that socket) allow
-  reordering, and later threads, but then a proof can't relate them. We need both, and a rule for splitting.
-- *Dying half way.* A program killed in the middle of a step has done part of it. The theorem about the bytes has to say that this part is
-  a beginning of the step's history. That follows from the order of operations, and has to be proved once.
-
-This isn't a new idea. [Clean](https://arxiv.org/pdf/2411.00037) passes a unique world, and
-[Zig](https://debasishg.github.io/blog/effects/) passes an `Io` interface. What we add is that the laws are theorems, kept apart from what programs
-can do.
+- **A thing is a value with a representation (§6).** A file may be a descriptor in a register. Standard output may be no register at all.
+- **Operations on things are system calls, in the order of the source.** Outside, two files aren't separate. So a pass may not swap,
+  repeat or drop these operations, even when the values have nothing to do with each other. They stay out of the e-graph (§9).
+- **The theorem about `main` names the world, once.** It says which system calls happen, in which order, at every moment. That covers programs
+  that never end or are killed half way.
+- **Things must be used once.** K1 accepts copies today. Compiling such a program has to be refused before part E, by a small check if need be.
 
 ### Calls
 
@@ -816,8 +756,8 @@ and measure against.
 
 Mine first where I have a preference.
 
-1. **Is a program generic in its world the right shape** (§14)? The next test is a real one, such as `grep`, written both ways.
-   How does a world split into parts?
+1. **Are things rather than a world the right shape** (§14)? The [design](../language/outside-world-design.md) has its own open questions. The
+   next test is a real program, such as `grep`.
 2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
    return a short piece of code.
 3. **How does the e-graph join two values** that turn out equal later (§9)? Each scope can see only some of them.

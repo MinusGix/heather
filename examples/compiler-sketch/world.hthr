@@ -1,35 +1,357 @@
-// A sketch of programs that talk to the outside world, without effects.
-// docs/native/compiler-design.md section 14 explains it. Nothing imports this folder.
+// Programs that talk to the outside world, without effects and mostly without a
+// world. docs/language/outside-world-design.md explains it. Nothing imports this.
 import std::core;
 import std::core::loop;
+import std::data::list::list;
+import std::data::bitvec::core;
 
-fn Text → Sort { List<Nat> }
+fn Text → Sort { List<BitVec(8)> }
 
-// ## What a program may ask for
-// Only operations. A program can't look inside its world or make a new one,
-// because it doesn't know what `W` is.
+// ## May two handles be two values?
+// A program as a tree of what it asks for, to state this for every program.
+inductive Asks<R> {
+    done(r: R),
+    say(line: Text(), then: Asks(R)),
+    ask(then: Option<Text()> → Asks(R))
+}
+
+inductive Event {
+    wrote(line: Text()),
+    got(line: Option<Text()>)
+}
+
+// One world: the answer may depend on everything so far, like a terminal that
+// echoes what is written to it.
+fn together<R>(p: Asks<R>) → (List<Event> → Option<Text()>) → List<Event> → Pair<List<Event>, R> {
+    match p {
+        done(r) => |world, h| MkPair(h, r),
+        say(line, _) with (ih) => |world, h| ih(world, Cons(Event::wrote(line), h)),
+        ask(_) with (ih) => |world, h| ih(world(h), world, Cons(Event::got(world(h)), h))
+    }
+}
+
+// Two values: what will be read, and what has been written.
+fn apart<R>(p: Asks<R>) → List<Option<Text()>> → List<Text()> → Pair<List<Text()>, R> {
+    match p {
+        done(r) => |input, out| MkPair(out, r),
+        say(line, _) with (ih) => |input, out| ih(input, Cons(line, out)),
+        ask(_) with (ih) => |input, out| match input {
+            Nil => ih(None, Nil, out),
+            Cons(x, input) => ih(x, input, out)
+        }
+    }
+}
+
+// What was read in that run.
+fn heard<R>(p: Asks<R>) → (List<Event> → Option<Text()>) → List<Event> → List<Option<Text()>> {
+    match p {
+        done(_) => |world, h| Nil,
+        say(line, _) with (ih) => |world, h| ih(world, Cons(Event::wrote(line), h)),
+        ask(_) with (ih) => |world, h| Cons(world(h), ih(world(h), world, Cons(Event::got(world(h)), h)))
+    }
+}
+
+fn written_in(h: List<Event>) → List<Text()> {
+    match h {
+        Nil => Nil,
+        Cons(e, _) with (ih) => match e {
+            wrote(line) => Cons(line, ih),
+            got(_) => ih
+        }
+    }
+}
+
+// Every run in one world, echoes and all, is a run with two separate values.
+// So what is proved for all inputs holds in the one world too.
+theorem apart_is_enough<R>(p: Asks<R>): (world: List<Event> → Option<Text()>) → (h: List<Event>) → apart(p, heard(p, world, h), written_in(h)) == MkPair(written_in(together(p, world, h).fst), together(p, world, h).snd) {
+    match p {
+        done(r) => |world, h| Refl(),
+        say(line, _) with (ih) => |world, h| ih(world, Cons(Event::wrote(line), h)),
+        ask(_) with (ih) => |world, h| ih(world(h), world, Cons(Event::got(world(h)), h))
+    }
+}
+
+// ## Things to write to and read from
+class Write<W> {
+    write: W → Text() → W
+}
+
+// `None` is the end, or an error. After it nothing more comes.
+class Read<R> {
+    next: R → Pair<Option<Text()>, R>
+}
+
+// What proofs may use. `text` is what has been written, `coming` what will be read.
+record Writes<W>(c: Write<W>) {
+    text: W → Text(),
+    adds: (w: W) → (t: Text()) → text(c.write(w, t)) == append(text(w), t)
+}
+
+fn joined(ts: List<Text()>) → Text() {
+    match ts {
+        Nil => Nil,
+        Cons(t, _) with (ih) => append(t, ih)
+    }
+}
+
+fn after_next(got: Option<Text()>, rest: List<Text()>) → List<Text()> {
+    match got {
+        None => Nil,
+        Some(t) => Cons(t, rest)
+    }
+}
+
+record Reads<R>(c: Read<R>) {
+    coming: R → List<Text()>,
+    gives: (r: R) → coming(r) == after_next(c.next(r).fst, coming(c.next(r).snd))
+}
+
+// ### Memory is a thing to write to
+inst fn in_memory → Write<Text()> { MkWrite(|w, t| append(w, t)) }
+
+fn in_memory_writes → Writes<Text()>(in_memory()) { Writes(text = |w| w, adds = |w, t| Refl()) }
+
+fn greet<W>(inst to: Write<W>, w: W, name: Text()) → W {
+    let mut w = w;
+    w := to.write(w, b"Hi ");
+    w := to.write(w, name);
+    w
+}
+
+theorem greets: greet(b"> ", b"Ada") == b"> Hi Ada" { Refl() }
+
+// ### A buffer in front of any other
+record Buffered<W> {
+    inner: W,
+    pending: Text()
+}
+
+inst fn buffered<W>(inst c: Write<W>) → Write<Buffered<W>> { MkWrite(|b, t| if leb(len(b.pending), 4096) { Buffered(inner = b.inner, pending = append(b.pending, t)) } else { Buffered(inner = c.write(b.inner, b.pending), pending = t) }) }
+
+fn flush<W>(inst c: Write<W>, b: Buffered<W>) → W { c.write(b.inner, b.pending) }
+
+fn buffered_text<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>) → Text() { append(k.text(b.inner), b.pending) }
+
+theorem buffered_adds<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>, t: Text(), room: Bool): buffered_text(c, k, if room { Buffered(inner = b.inner, pending = append(b.pending, t)) } else { Buffered(inner = c.write(b.inner, b.pending), pending = t) }) == append(buffered_text(c, k, b), t) {
+    match room {
+        true => flip(append_assoc(k.text(b.inner), b.pending, t)),
+        false => map_eq(|x: Text()| append(x, t), _, _, k.adds(b.inner, b.pending))
+    }
+}
+
+// Whoever writes to it can't tell the difference.
+fn buffered_writes<W>(c: Write<W>, k: Writes<W>(c)) → Writes<Buffered<W>>(buffered(c := c)) { Writes(text = buffered_text(c, k), adds = |b, t| buffered_adds(c, k, b, t, leb(len(b.pending), 4096))) }
+
+theorem flushed<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>): k.text(flush(b, c := c)) == buffered_text(c, k, b) { k.adds(b.inner, b.pending) }
+
+// ### cat, for anything to read and anything to write
+// A loop until the end needs something that gets smaller. What is still to come
+// does. The program doesn't look at it, so it needn't exist when it runs.
+fn cat_on<R, W>(to: Write<W>, more: R → W → Pair<R, W>, got: Option<Text()>, r: R, w: W) → Pair<R, W> {
+    match got {
+        None => MkPair(r, w),
+        Some(t) => more(r, to.write(w, t))
+    }
+}
+
+fn cat_over<R, W>(from: Read<R>, to: Write<W>, left: List<Text()>) → R → W → Pair<R, W> {
+    match left {
+        Nil => |r, w| MkPair(r, w),
+        Cons(_, _) with (ih) => |r, w| cat_on(to, ih, from.next(r).fst, from.next(r).snd, w)
+    }
+}
+
+fn cat<R, W>(from: Read<R>, to: Write<W>, reads: Reads<R>(from), r: R, w: W) → Pair<R, W> { cat_over(from, to, reads.coming(r), r, w) }
+
+fn head_or(d: Text(), ts: List<Text()>) → Text() {
+    match ts {
+        Nil => d,
+        Cons(t, _) => t
+    }
+}
+
+fn rest_of(ts: List<Text()>) → List<Text()> {
+    match ts {
+        Nil => Nil,
+        Cons(_, ts) => ts
+    }
+}
+
+fn some_left(ts: List<Text()>) → Sort {
+    match ts {
+        Nil => Empty,
+        Cons(_, _) => Unit
+    }
+}
+
+theorem cat_on_copies<R, W>(from: Read<R>, to: Write<W>, reads: Reads<R>(from), writes: Writes<W>(to), t0: Text(), left: List<Text()>, more: R → W → Pair<R, W>, ih: (r: R) → (w: W) → reads.coming(r) == left → writes.text(more(r, w).snd) == append(writes.text(w), joined(left)), got: Option<Text()>, r: R, w: W): after_next(got, reads.coming(r)) == Cons(t0, left) → writes.text(cat_on(to, more, got, r, w).snd) == append(writes.text(w), joined(Cons(t0, left))) {
+    match got {
+        None => |p| false_elim(eq_subst_l(some_left, p, ())),
+        Some(t) => |p| chain(ih(r, to.write(w, t), map_eq(rest_of, _, _, p)), chain(map_eq(|x: Text()| append(x, joined(left)), _, _, writes.adds(w, t)), chain(append_assoc(writes.text(w), t, joined(left)), map_eq(|x: Text()| append(writes.text(w), append(x, joined(left))), _, _, map_eq(head_or(Nil), _, _, p)))))
+    }
+}
+
+theorem cat_over_copies<R, W>(from: Read<R>, to: Write<W>, reads: Reads<R>(from), writes: Writes<W>(to), left: List<Text()>): (r: R) → (w: W) → reads.coming(r) == left → writes.text(cat_over(from, to, left, r, w).snd) == append(writes.text(w), joined(left)) {
+    match left {
+        Nil => |r, w, _| flip(append_nil(writes.text(w))),
+        Cons(t0, left) with (ih) => |r, w, p| cat_on_copies(from, to, reads, writes, t0, left, cat_over(from, to, left), ih, from.next(r).fst, from.next(r).snd, w, chain(flip(reads.gives(r)), p))
+    }
+}
+
+// Whatever is read is written, in order, whatever the two things are.
+theorem cat_copies<R, W>(from: Read<R>, to: Write<W>, reads: Reads<R>(from), writes: Writes<W>(to), r: R, w: W): writes.text(cat(from, to, reads, r, w).snd) == append(writes.text(w), joined(reads.coming(r))) { cat_over_copies(from, to, reads, writes, reads.coming(r), r, w, Refl()) }
+
+// So the same holds with a buffer in front, with nothing new to prove about cat.
+theorem buffered_cat_copies<R, W>(from: Read<R>, to: Write<W>, reads: Reads<R>(from), writes: Writes<W>(to), r: R, w: W): writes.text(flush(cat(from, buffered(c := to), reads, r, Buffered(inner = w, pending = Nil)).snd, c := to)) == append(writes.text(w), joined(reads.coming(r))) { chain(flushed(to, writes, _), chain(cat_copies(from, buffered(c := to), reads, buffered_writes(to, writes), r, Buffered(inner = w, pending = Nil)), map_eq(|x: Text()| append(x, joined(reads.coming(r))), _, _, append_nil(writes.text(w))))) }
+
+// ### Writes that fail
+// A real write may do only a part, and says so. `left` is the part it didn't do.
+class Attempt<W> {
+    attempt: W → Text() → Pair<Bool, W>
+}
+
+record Attempts<W>(c: Attempt<W>) {
+    text: W → Text(),
+    left: W → Text() → Text(),
+    adds: (w: W) → (t: Text()) → append(text(c.attempt(w, t).snd), left(w, t)) == append(text(w), t),
+    all: (w: W) → (t: Text()) → c.attempt(w, t).fst == true → left(w, t) == Nil
+}
+
+// Remembers a failure, and writes nothing after it. Only proofs look at `missing`.
+record Careful<W> {
+    inner: W,
+    failed: Bool,
+    missing: Text(),
+    fine: failed == false → missing == Nil
+}
+
+fn only_false(b: Bool) → Sort {
+    match b {
+        true => Empty,
+        false => Unit
+    }
+}
+
+theorem never(p: true == false): Empty { eq_subst_l(only_false, p, ()) }
+
+fn settle<W>(w: W, left: Text(), went: Bool) → (went == true → left == Nil) → Careful<W> {
+    match went {
+        true => |all| Careful(inner = w, failed = false, missing = left, fine = |_| all(Refl())),
+        false => |all| Careful(inner = w, failed = true, missing = left, fine = |p| false_elim(never(p)))
+    }
+}
+
+fn put<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool) → Careful<W> {
+    match failed {
+        true => Careful(inner = w, failed = true, missing = append(missing, t), fine = |p| false_elim(never(p))),
+        false => settle(c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t))
+    }
+}
+
+fn careful<W>(c: Attempt<W>, k: Attempts<W>(c)) → Write<Careful<W>> { MkWrite(|b, t| put(c, k, b.inner, b.missing, t, b.failed)) }
+
+// What it was asked to write.
+fn asked<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Text() { append(k.text(b.inner), b.missing) }
+
+theorem settle_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, left: Text(), went: Bool): (all: went == true → left == Nil) → asked(c, k, settle(w, left, went, all)) == append(k.text(w), left) {
+    match went {
+        true => |all| Refl(),
+        false => |all| Refl()
+    }
+}
+
+theorem put_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool): (failed == false → missing == Nil) → asked(c, k, put(c, k, w, missing, t, failed)) == append(append(k.text(w), missing), t) {
+    match failed {
+        true => |fine| flip(append_assoc(k.text(w), missing, t)),
+        false => |fine| chain(settle_asked(c, k, c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t)), chain(k.adds(w, t), map_eq(|x: Text()| append(x, t), _, _, flip(chain(map_eq(|m: Text()| append(k.text(w), m), _, _, fine(Refl())), append_nil(k.text(w)))))))
+    }
+}
+
+fn careful_writes<W>(c: Attempt<W>, k: Attempts<W>(c)) → Writes<Careful<W>>(careful(c, k)) { Writes(text = asked(c, k), adds = |b, t| put_asked(c, k, b.inner, b.missing, t, b.failed, b.fine)) }
+
+fn try_cat<R, W>(from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), reads: Reads<R>(from), r: R, w: W) → Careful<W> { cat(from, careful(c, k), reads, r, Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl())).snd }
+
+// What came out is a beginning of what should have, and all of it if no failure is reported.
+// `cat` and its proof are the ones above.
+theorem try_cat_beginning<R, W>(from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), reads: Reads<R>(from), r: R, w: W): append(k.text(try_cat(from, c, k, reads, r, w).inner), try_cat(from, c, k, reads, r, w).missing) == append(k.text(w), joined(reads.coming(r))) { chain(cat_copies(from, careful(c, k), reads, careful_writes(c, k), r, _), map_eq(|x: Text()| append(x, joined(reads.coming(r))), _, _, append_nil(k.text(w)))) }
+
+theorem try_cat_all<R, W>(from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), reads: Reads<R>(from), r: R, w: W, ok: try_cat(from, c, k, reads, r, w).failed == false): k.text(try_cat(from, c, k, reads, r, w).inner) == append(k.text(w), joined(reads.coming(r))) { chain(flip(chain(map_eq(|m: Text()| append(k.text(try_cat(from, c, k, reads, r, w).inner), m), _, _, try_cat(from, c, k, reads, r, w).fine(ok)), append_nil(_))), try_cat_beginning(from, c, k, reads, r, w)) }
+
+// ### Programs that never end
+// `cat` above is proved for every input that ends. What about a terminal that
+// stays open? At any moment only so much has been read, and up to there the
+// program can't tell the two apart.
+record Machine<S> {
+    on: S → Text() → Pair<S, Text()>,
+    at_end: S → Text()
+}
+
+fn first(n: Nat) → (Nat → Text()) → List<Text()> {
+    match n {
+        Zero => |s| Nil,
+        Succ(_) with (ih) => |s| Cons(s(0), ih(|i| s(Succ(i))))
+    }
+}
+
+// Everything it writes when the input ends.
+fn whole<S>(m: Machine<S>, input: List<Text()>) → S → Text() → Text() {
+    match input {
+        Nil => |s, out| append(out, m.at_end(s)),
+        Cons(x, _) with (ih) => |s, out| ih(m.on(s, x).fst, append(out, m.on(s, x).snd))
+    }
+}
+
+// What it has written after `n` lines of an input without end, and where it is.
+fn at_moment<S>(m: Machine<S>, n: Nat) → (Nat → Text()) → S → Text() → Pair<S, Text()> {
+    match n {
+        Zero => |input, s, out| MkPair(s, out),
+        Succ(_) with (ih) => |input, s, out| ih(|i| input(Succ(i)), m.on(s, input(0)).fst, append(out, m.on(s, input(0)).snd))
+    }
+}
+
+// At every moment, it has written a beginning of what is proved.
+theorem so_far<S>(m: Machine<S>, n: Nat): (input: Nat → Text()) → (s: S) → (out: Text()) → whole(m, first(n)(input), s, out) == append(at_moment(m, n)(input, s, out).snd, m.at_end(at_moment(m, n)(input, s, out).fst)) {
+    match n {
+        Zero => |input, s, out| Refl(),
+        Succ(_) with (ih) => |input, s, out| ih(|i| input(Succ(i)), m.on(s, input(0)).fst, append(out, m.on(s, input(0)).snd))
+    }
+}
+
+// ## Functions that take a function
+// A callback that changes something is a function that is also given it. `map`
+// is the case where nothing changes.
+fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List<B>, S> {
+    match xs {
+        Nil => |s| MkPair(Nil, s),
+        Cons(x, _) with (ih) => |s| {
+            let one = f(s, x);
+            let rest = ih(one.snd);
+            MkPair(Cons(one.fst, rest.fst), rest.snd)
+        }
+    }
+}
+
+theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |s: S, x: A| MkPair(g(x), s), s) == MkPair(map(xs, g), s) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, _) with (ih) => map_eq(|r: Pair<List<B>, S>| MkPair(Cons(g(x), r.fst), r.snd), _, _, ih)
+    }
+}
+
+// ## One thing, where order matters
+// Two values say nothing about which was used first. Where that matters, both
+// operations belong to one thing, which keeps its history.
 class Console<W> {
     write: W → Text() → W,
     read: W → Pair<Option<Text()>, W>
 }
 
-class Files<W> {
-    save: W → Text() → Text() → W,
-    load: W → Text() → Pair<Option<Text()>, W>
+record Recorded<W>(c: Console<W>) {
+    history: W → List<Event>,
+    write_right: (w: W) → (line: Text()) → history(c.write(w, line)) == Cons(Event::wrote(line), history(w)),
+    read_right: (w: W) → history(c.read(w).snd) == Cons(Event::got(c.read(w).fst), history(w))
 }
 
-// Not every system has this. `Some` is the answer of a test at run time.
-class Batches<W> {
-    write_all: W → List<Text()> → W
-}
-
-class System<W> {
-    console: Console<W>,
-    files: Files<W>,
-    batches: Option<Batches<W>>
-}
-
-// ## Programs
 fn answer<W>(inst c: Console<W>, got: Pair<Option<Text()>, W>) → W {
     match got.fst {
         None => got.snd,
@@ -40,52 +362,7 @@ fn answer<W>(inst c: Console<W>, got: Pair<Option<Text()>, W>) → W {
 // Read a line and write it back.
 fn echo<W>(inst c: Console<W>, w: W) → W { answer(c.read(w)) }
 
-// A world that changes reads like a variable that changes.
-fn greet<W>(inst c: Console<W>, w: W, name: Text()) → W {
-    let mut w = w;
-    w := c.write(w, [72, 105, 32]);
-    w := c.write(w, name);
-    w
-}
-
-fn each<W>(inst c: Console<W>, w: W, lines: List<Text()>) → W {
-    match lines generalizing (w) {
-        Nil => w,
-        Cons(line, _) with (ih) => ih(c.write(w, line))
-    }
-}
-
-// Use the fast way where there is one.
-fn put_all<W>(s: System<W>, w: W, lines: List<Text()>) → W {
-    match s.batches {
-        Some(b) => b.write_all(w, lines),
-        None => each(w, lines, c := s.console)
-    }
-}
-
-// ## What may be assumed
-// Proofs get these, programs don't. The first says only that what happened is
-// what the program did. It says nothing about what will be read, so theorems
-// from it hold for any user, any other program, and any order of events.
-inductive Event {
-    wrote(line: Text()),
-    got(line: Option<Text()>)
-}
-
-record Recorded<W>(c: Console<W>) {
-    history: W → List<Event>,
-    write_right: (w: W) → (line: Text()) → history(c.write(w, line)) == Cons(Event::wrote(line), history(w)),
-    read_right: (w: W) → history(c.read(w).snd) == Cons(Event::got(c.read(w).fst), history(w))
-}
-
-// This one is a real assumption: nobody else writes our files.
-record Undisturbed<W>(f: Files<W>) {
-    load_saved: (w: W) → (name, body: Text()) → f.load(f.save(w, name, body), name).fst == Some(body)
-}
-
-theorem greets<W>(inst c: Console<W>, r: Recorded<W>(c), w: W, name: Text()): r.history(greet(w, name)) == Cons(Event::wrote(name), Cons(Event::wrote([72, 105, 32]), r.history(w))) { chain(r.write_right(c.write(w, [72, 105, 32]), name), map_eq(|h: List<Event>| Cons(Event::wrote(name), h), _, _, r.write_right(w, [72, 105, 32]))) }
-
-// ## A program that never ends
+// ### A server
 // It is a step, repeated. What has to hold is said about every moment.
 fn rounds<W>(step: W → W, n: Nat, w: W) → W {
     match n {
@@ -130,15 +407,15 @@ inst fn someone → Console<Someone> { MkConsole(|w, line| Someone(says = w.says
 
 fn someone_recorded → Recorded<Someone>(someone()) { Recorded(history = |w| w.so_far, write_right = |w, line| Refl(), read_right = |w| Refl()) }
 
-// They say 1, and after that whatever they last saw, with 5 in front.
+// They say "hey", and after that whatever they last saw, with "re: " in front.
 fn repeats(h: List<Event>) → Option<Text()> {
     match h {
-        Nil => Some([1]),
+        Nil => Some(b"hey"),
         Cons(e, _) => match e {
-            wrote(line) => Some(Cons(5, line)),
+            wrote(line) => Some(append(b"re: ", line)),
             got(_) => None
         }
     }
 }
 
-theorem tried: rounds(|w: Someone| echo(w), 2, Someone(says = repeats, so_far = Nil)).so_far == [Event::wrote([5, 1]), Event::got(Some([5, 1])), Event::wrote([1]), Event::got(Some([1]))] { Refl() }
+theorem tried: rounds(|w: Someone| echo(w), 2, Someone(says = repeats, so_far = Nil)).so_far == [Event::wrote(b"re: hey"), Event::got(Some(b"re: hey")), Event::wrote(b"hey"), Event::got(Some(b"hey"))] { Refl() }

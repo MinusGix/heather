@@ -1,5 +1,7 @@
 # Effects and locality: what Heather has, where it is coarse, what to build
 
+[Programs and the outside world](outside-world-design.md) (2026-12-22) continues this for K1.
+
 Status: **an assessment, 2026-11-08**. No code changes; the probes it cites
 (§5.2) are in the appendix, run on `a6d30ca`.
 Minus asked for a thread on effects ("I've heard some complaints about
