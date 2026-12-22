@@ -34,8 +34,8 @@ fn check(package: &str, expected: (usize, usize, usize)) {
         ],
         "analysis" => vec![
             "UnifContOn_ivt_nonconst", "Contraction_fixed_point", "DerivOn_mul",
-            "DerivOn_poly", "CReal_exp_rat_strict_mono", "CReal_atanh_strict_mono",
-            "CReal_log_image_mono", "DerivOn_quotient", "DerivOn_mean_value",
+            "DerivOn_poly", "CReal::exp_rat_strict_mono", "CReal::atanh_strict_mono",
+            "CReal::log_image_mono", "DerivOn_quotient", "DerivOn_mean_value",
             "DerivOn_mono", "DerivOn_zero_const", "taylor_remainder",
             "exp_taylor_remainder", "taylor_polynomial_remainder", "reciprocal_taylor_remainder",
             "uniform_integral", "HasIntegral_bound", "integral_derivative", "derivative_integral",

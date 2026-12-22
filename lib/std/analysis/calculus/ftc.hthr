@@ -112,10 +112,10 @@ theorem calculus_creal_near(x, y: CReal, r: Rat): AbsLe(calculus_creal_ops(), cL
 
 // The field of sample values need not be complete. A map with a
 // dyadic modulus sends the Cauchy sums into the regular reals.
-theorem integral_in_creal<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), embed: A → CReal, modl: Pi(|i: Nat| ∃ e: A, And::<lt(o.zero, e), Pi(|x, y: A| AbsLe(o, le, Ring::sub(o, x, y), e) → Near(embed(x), embed(y), inv_pow2(i)))>), d: A → Sort, cv: ConvexOn(le, d), f: A → A, hf: UnifContOn(o, lt, le, d, f), x, y: A, dx: d(x), dy: d(y), xy: le(x, y)): Exists<CReal>(CReal_Converges(|n: Nat| embed(riemann_sum(o, calculus_mid(o, eq, lt, le, k), f, n, x, y)))) {
+theorem integral_in_creal<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), embed: A → CReal, modl: Pi(|i: Nat| ∃ e: A, And::<lt(o.zero, e), Pi(|x, y: A| AbsLe(o, le, Ring::sub(o, x, y), e) → Near(embed(x), embed(y), inv_pow2(i)))>), d: A → Sort, cv: ConvexOn(le, d), f: A → A, hf: UnifContOn(o, lt, le, d, f), x, y: A, dx: d(x), dy: d(y), xy: le(x, y)): Exists<CReal>(CReal::Converges(|n: Nat| embed(riemann_sum(o, calculus_mid(o, eq, lt, le, k), f, n, x, y)))) {
     let h = dyadic_cauchy(o, eq, lt, le, k, d, cv, f, hf, x, y, dx, dy, xy);
     let xs = |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), f, n, x, y);
-    CReal_cauchy_complete(|n: Nat| embed(xs(n)), |j: Nat| {
+    CReal::cauchy_complete(|n: Nat| embed(xs(n)), |j: Nat| {
         let t = modl(j);
         let a = h(t.witness, t.proof.left);
         MkExists(a.witness, |m, n: Nat, hm: a.witness <= m, hn: a.witness <= n| t.proof.right(xs(m), xs(n), a.proof(m, n, hm, hn)))
@@ -155,14 +155,14 @@ theorem calculus_rat_near(x, y, r: Rat, h: AbsLe(calculus_rat_ops(), rLe, rsub(x
 theorem calculus_rat_modulus(i: Nat): ∃ e: Rat, And::<rLt(calculus_rat_ops().zero, e), Pi(|x, y: Rat| AbsLe(calculus_rat_ops(), rLe, Ring::sub(calculus_rat_ops(), x, y), e) → Near(ofRat(x), ofRat(y), inv_pow2(i)))> { MkExists(inv_pow2(i), MkAnd(inv_pow2_pos(i), |a, b: Rat| calculus_rat_near(a, b, inv_pow2(i)))) }
 
 class RealQuadrature<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), embed: A → CReal) {
-    integrate: Pi(|d: A → Sort| ConvexOn(le, d) → Pi(|f: A → A| UnifContOn(o, lt, le, d, f) → Pi(|x, y: A| d(x) → d(y) → le(x, y) → Exists<CReal>(CReal_Converges(|n: Nat| embed(riemann_sum(o, calculus_mid(o, eq, lt, le, k), f, n, x, y))))))),
+    integrate: Pi(|d: A → Sort| ConvexOn(le, d) → Pi(|f: A → A| UnifContOn(o, lt, le, d, f) → Pi(|x, y: A| d(x) → d(y) → le(x, y) → Exists<CReal>(CReal::Converges(|n: Nat| embed(riemann_sum(o, calculus_mid(o, eq, lt, le, k), f, n, x, y))))))),
 }
 
 theorem real_quadrature<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), embed: A → CReal, modl: Pi(|i: Nat| ∃ e: A, And::<lt(o.zero, e), Pi(|x, y: A| AbsLe(o, le, Ring::sub(o, x, y), e) → Near(embed(x), embed(y), inv_pow2(i)))>)): RealQuadrature<A>(o, eq, lt, le, k, embed) { MkRealQuadrature(integral_in_creal(o, eq, lt, le, k, embed, modl)) }
 
 theorem rat_uniform_integral(): RealQuadrature<Rat>(calculus_rat_ops(), rSame, rLt, rLe, calculus_rat_field(), ofRat) { real_quadrature(calculus_rat_ops(), rSame, rLt, rLe, calculus_rat_field(), ofRat, calculus_rat_modulus) }
 
-theorem CReal_uniform_integral(k: OrderedField<CReal>(calculus_creal_ops(), RealSame, cLt, cLe)): RealQuadrature<CReal>(calculus_creal_ops(), RealSame, cLt, cLe, k, |x: CReal| x) { real_quadrature(calculus_creal_ops(), RealSame, cLt, cLe, k, |x: CReal| x, calculus_creal_modulus) }
+theorem CReal::uniform_integral(k: OrderedField<CReal>(calculus_creal_ops(), RealSame, cLt, cLe)): RealQuadrature<CReal>(calculus_creal_ops(), RealSame, cLt, cLe, k, |x: CReal| x) { real_quadrature(calculus_creal_ops(), RealSame, cLt, cLe, k, |x: CReal| x, calculus_creal_modulus) }
 
 // Subtract the common initial segment using uniqueness of the limit.
 // All three integrals have ordered endpoints, including when x = y.
