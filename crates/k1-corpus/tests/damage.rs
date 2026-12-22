@@ -167,9 +167,10 @@ impl Pair {
         assert!(old.is_err() || old.as_ref().unwrap().start == new.unwrap());
         old.ok().map(|ids| ids.start)
     }
-    fn agree(&mut self, f: u32, arity: usize) {
-        for i in 0..if arity == 1 { 12 } else { 72 } {
-            let e = if arity == 1 { call(f, &[i]) } else { call(f, &[i / 8, i % 8]) };
+    /// Compare on numbers below the limits, one for each argument.
+    fn agree(&mut self, f: u32, below: [u64; 2]) {
+        for i in 0..below[0] * below[1] {
+            let e = if below[1] == 1 { call(f, &[i]) } else { call(f, &[i / below[1], i % below[1]]) };
             self.agree_on(&e);
         }
     }
@@ -182,15 +183,15 @@ fn damaged_shortcuts(seed: u64, wanted: usize) {
         small: wire::replay(&bytes, wire::Limits { fuel: u64::MAX, ..Default::default() }).unwrap(),
         fast: Arena::from_wire(&bytes, wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap(),
     };
-    for name in ["mul", "divmod", "BitVec::digit"] {
+    for name in ["mul", "pow", "divmod", "BitVec::digit"] {
         assert!(both.fast.shortcut(module.lookup(name).unwrap()), "`{name}` is slow");
     }
     let mut rng = Rng(seed);
     let (mut kept, mut lost, mut refused) = (0, 0, 0);
-    let groups: [&[&str]; 3] = [&["mul"], &["leb", "quot", "rem", "divmod_step", "divmod"],
+    let groups: [&[&str]; 4] = [&["mul"], &["pow"], &["leb", "quot", "rem", "divmod_step", "divmod"],
         &["BitVec::advance_digit", "BitVec::digit"]];
     for round in 0..wanted {
-        let group = groups[round % 3];
+        let group = groups[round % 4];
         let victim = rng.below(group.len());
         let mut ids = HashMap::new();
         let ok = group.iter().enumerate().all(|(i, name)| {
@@ -207,7 +208,9 @@ fn damaged_shortcuts(seed: u64, wanted: usize) {
         if !ok { refused += 1; continue }
         // Compare either way. Most damaged definitions lose the shortcut.
         let last = both.small.len() as u32 - 1;
-        both.agree(last, if round % 3 == 2 { 1 } else { 2 });
+        // The small kernel counts, so powers have to stay small, even when
+        // damage makes one the exponent of another.
+        both.agree(last, [[9, 8], [3, 4], [9, 8], [12, 1]][round % 4]);
         if both.fast.shortcut(last) { kept += 1 } else { lost += 1 }
     }
     eprintln!("still fast {kept}, no longer fast {lost}, refused {refused}");
@@ -215,7 +218,7 @@ fn damaged_shortcuts(seed: u64, wanted: usize) {
 }
 #[test]
 fn shortcuts_survive_damage() {
-    std::thread::Builder::new().stack_size(128 << 20).spawn(|| damaged_shortcuts(0x5eed_0003, 900)).unwrap().join().unwrap();
+    std::thread::Builder::new().stack_size(128 << 20).spawn(|| damaged_shortcuts(0x5eed_0003, 1200)).unwrap().join().unwrap();
 }
 
 #[test]
@@ -235,6 +238,15 @@ fn near_misses_get_no_shortcut() {
         // Right for every number anyone would try.
         (false, "fn mul_until(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => select(leb(1000000, k), 0, b + ih) } }"),
         (false, "fn mul_unless(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => select(same(b, 1000000), 0, b + ih) } }"),
+        (true, "fn pow_again(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(ih, a) } }"),
+        (true, "fn pow_turned(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(a, ih) } }"),
+        (false, "fn pow_first(n, a: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(ih, a) } }"),
+        (false, "fn pow_of_zero(a, n: Nat) -> Nat { match n { Zero => 0, Succ(k) with (ih) => mul(ih, a) } }"),
+        (false, "fn pow_plus(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => ih + a } }"),
+        (false, "fn pow_square(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul(ih, ih) } }"),
+        (false, "fn pow_until(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => select(leb(1000000, k), ih, mul(ih, a)) } }"),
+        (false, "fn mul_off(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Succ(b + ih) } }
+         fn pow_off(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul_off(ih, a) } }"),
         (true, "fn divmod_again(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
             match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => divmod_step(p, ih) } } }"),
         (false, "fn divmod_late(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>

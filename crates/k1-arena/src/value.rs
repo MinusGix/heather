@@ -140,6 +140,8 @@ pub(super) struct Values {
     level_memo: HashMap<(u32, Ls), u32>,
     /// Closed terms don't depend on the environment, so share their work.
     closed: HashMap<(E, Ls), T>,
+    /// Open calls, by the environment they are in.
+    open: HashMap<(E, N), T>,
     /// Numbers of at least 2^64, each stored once.
     big: Vec<Arc<[u64]>>,
     big_ids: HashMap<Arc<[u64]>, u32>,
@@ -374,7 +376,12 @@ impl Checker<'_> {
             self.vm.closed.insert((e, ls), t);
             return Ok(t);
         }
-        self.vm.thunk(Src::Term(e, env), None)
+        if n.tag != App { return self.vm.thunk(Src::Term(e, env), None); }
+        // A call written twice in one body is worked out once.
+        if let Some(&t) = self.vm.open.get(&(e, env)) { return Ok(t); }
+        let t = self.vm.thunk(Src::Term(e, env), None)?;
+        self.vm.open.insert((e, env), t);
+        Ok(t)
     }
     /// The body of a binder with its variable standing for `x`.
     pub(super) fn close(&mut self, body: E, env: N, x: T) -> Result<T> {
@@ -655,8 +662,8 @@ impl Checker<'_> {
             return Ok((Num::Small(a / b), Num::Small(a % b)));
         }
         let (a, b) = self.big(a, b, true)?;
-        // Long division goes bit by bit, unless the divisor is one word.
-        if b.len() > 1 { self.f.charge(64 * a.len() * b.len())?; }
+        // Long division multiplies, subtracts and corrects.
+        if b.len() > 1 { self.f.charge(3 * a.len() * b.len())?; }
         let (q, r) = crate::nat::divide(&a, &b).ok_or(Error::InvalidBlock)?;
         Ok((self.vm.number(q)?, self.vm.number(r)?))
     }
@@ -753,8 +760,9 @@ impl Checker<'_> {
         }
         match self.vm.split(v) {
             // The definition decides these at once, and may ignore the rest.
-            // But it counts down the first number of a product by zero.
-            Some((ZERO, None)) if op != Op::Mul || i == 0 => self.unfold_fast(id, op.arity(), xs, stack),
+            // But it counts down the first number of a product by zero, and
+            // the exponent of a power of zero.
+            Some((ZERO, None)) if i == 0 || !matches!(op, Op::Mul | Op::Pow) => self.unfold_fast(id, op.arity(), xs, stack),
             Some((_, None)) => self.fast_step(id, op, xs, i + 1, stack),
             _ => self.unfold_fast(id, op.arity(), xs, stack),
         }

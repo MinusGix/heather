@@ -61,17 +61,26 @@ pub fn divide(n: &[u64], d: &[u64]) -> Option<(Vec<u64>, Vec<u64>)> {
         }
         trim(vec![r as u64])
     } else {
-        // Long division, one bit at a time.
+        // Long division, one word at a time. With the divisor's first bit set,
+        // a guess from its first word is at most 2 too large.
+        let shift = [1 << d.last()?.leading_zeros()];
+        let (n, d) = (mul(n, &shift), mul(d, &shift));
+        q.resize(n.len(), 0);
         let mut r = vec![];
-        for i in (0..n.len() * 64).rev() {
-            r = add(&r, &r);
-            if n[i / 64] >> (i % 64) & 1 == 1 { r = add(&r, &[1]); }
-            if let Some(less) = sub(&r, d) {
-                r = less;
-                q[i / 64] |= 1 << (i % 64);
+        for i in (0..n.len()).rev() {
+            r.insert(0, n[i]);
+            r = trim(r);
+            let word = |i: usize| u128::from(r.get(i).copied().unwrap_or(0));
+            let guess = (word(d.len()) << 64 | word(d.len() - 1)) / u128::from(*d.last()?);
+            q[i] = u64::try_from(guess).unwrap_or(u64::MAX);
+            let mut part = mul(&d, &[q[i]]);
+            while cmp(&part, &r) == Ordering::Greater {
+                q[i] -= 1;
+                part = sub(&part, &d)?;
             }
+            r = sub(&r, &part)?;
         }
-        r
+        divide(&r, &shift)?.0
     };
     let q = trim(q);
     (cmp(&r, d) == Ordering::Less && add(&mul(&q, d), &r) == n).then_some((q, r))

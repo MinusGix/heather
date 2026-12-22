@@ -363,8 +363,8 @@ Running them needs step 4, and long runs need step 7.
 | Native operations | equations checked by the kernel |
 | Opening and packing words | equations checked by the kernel, plus tests |
 
-The fast kernel was 3,064 lines before this and 3,430 after step 3. It was about 4,220 after step 6 and is 4,915 after
-step 7. I'd set a **ceiling of 5,000** and stop to rethink if we pass it, so nothing
+The fast kernel was 3,064 lines before this and 3,430 after step 3. It was about 4,220 after step 6 and was 4,915 after
+step 7. It is 4,969 since it raises numbers to powers directly. I'd set a **ceiling of 5,000** and stop to rethink if we pass it, so nothing
 more of any size fits without that conversation. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations

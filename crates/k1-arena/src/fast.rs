@@ -1,4 +1,4 @@
-//! Fast operations, here multiplication and division. A definition gets a shortcut only after
+//! Fast operations, here multiplication, powers and division. A definition gets a shortcut only after
 //! the fixed equations below hold for it by ordinary conversion, on unknowns.
 //! Each shortcut then stands for a derivation that uses those equations once
 //! per step, by induction on a known number. It adds no rule.
@@ -15,6 +15,8 @@ use words::{Want, WordOp};
 pub(in crate::arena) enum Op {
     /// `mul a b` is the product.
     Mul,
+    /// `pow a n` is `a` to the power `n`.
+    Pow,
     /// `divmod n d` packs the quotient and the remainder.
     DivMod,
     /// `digit n` packs half of `n`, rounded down, and whether `n` is odd.
@@ -29,7 +31,7 @@ impl Op {
     pub fn arity(self) -> usize {
         match self {
             Op::Digit => 1,
-            Op::Mul | Op::DivMod => 2,
+            Op::Mul | Op::Pow | Op::DivMod => 2,
             Op::Word(_, op) => op.arity(),
         }
     }
@@ -38,6 +40,7 @@ impl Op {
         match self {
             Op::Digit => &[(0, Want::Number)],
             Op::Mul | Op::DivMod => &[(0, Want::Number), (1, Want::Number)],
+            Op::Pow => &[(1, Want::Number), (0, Want::Number)],
             Op::Word(_, op) => op.wants(),
         }
     }
@@ -60,7 +63,8 @@ impl Arena {
     pub fn shortcut(&self, id: u32) -> bool { self.fast.get(&id).is_some_and(|op| !matches!(op, Op::Word(..))) }
     /// Whether this definition has a shortcut on machine words.
     pub fn word_shortcut(&self, id: u32) -> bool { matches!(self.fast.get(&id), Some(Op::Word(..))) }
-    /// The operation a definition could be: a recursion on its first number.
+    /// The operation a definition could be: a recursion on its first number,
+    /// or for a power on its second.
     fn candidate(&self, id: u32) -> Option<Op> {
         let entry = &self.prefix[id as usize];
         let (mut e, mut ty, mut arity) = (entry.body?, entry.ty, 0);
@@ -72,9 +76,12 @@ impl Arena {
         }
         let Node { tag: ElimNat, operands: [.., target], .. } = self.node(e) else { return None };
         let n = self.node(E(target));
-        if n.tag != Var || n.operands[0] + 1 != arity { return None; }
+        if n.tag != Var { return None; }
+        let first = n.operands[0] + 1 == arity;
         match arity {
-            1 => Some(Op::Digit),
+            1 if first => Some(Op::Digit),
+            2 if n.operands[0] == 0 && self.node(ty).tag == Nat => Some(Op::Pow),
+            _ if !first => None,
             2 if self.node(ty).tag == Nat => Some(Op::Mul),
             2 => Some(Op::DivMod),
             _ => None,
@@ -135,6 +142,24 @@ impl Checker<'_> {
             let (l, r) = (self.call(f, &[sn, y])?, self.call(f, &[n, y])?);
             let r = self.db.sum(y, r)?;
             return self.agree(l, r);
+        }
+        if op == Op::Pow {
+            // pow a 0 = 1, and pow a (Succ n) = mul (pow a n) a, or the other
+            // way around, for a `mul` that has passed.
+            let ([a, n], sn) = ([v[0], v[1]], next[1]);
+            let (l, one) = (self.call(f, &[a, zero])?, self.db.make(Succ, &[zero])?);
+            self.agree(l, one)?;
+            let (l, r) = (self.call(f, &[a, sn])?, self.call(f, &[a, n])?);
+            let mut muls: Vec<_> = self.db.fast.iter().filter(|(_, op)| **op == Op::Mul).map(|(&i, _)| i).collect();
+            muls.sort();
+            for mul in muls {
+                let mul = self.db.constant(mul, &[])?;
+                for xs in [[r, a], [a, r]] {
+                    let r = self.call(mul, &xs)?;
+                    if self.agree(l, r).is_ok() { return Ok(()); }
+                }
+            }
+            return Err(Error::Mismatch);
         }
         let (pack, bits) = self.parts(id, op)?;
         let pack = self.quote(pack)?;
@@ -218,11 +243,23 @@ impl Checker<'_> {
         Ok(parts)
     }
 
+    /// `a` to the power `n`, which isn't 0, by squaring.
+    fn power(&mut self, a: Num, n: Num) -> Result<Num> {
+        if matches!(a, Num::Small(0 | 1)) { return Ok(a); }
+        let Num::Small(mut n) = n else { return Err(Error::Overflow) };
+        let (mut square, mut out) = (a, Num::Small(1));
+        loop {
+            if n & 1 == 1 { out = self.times(out, square)?; }
+            n >>= 1;
+            if n == 0 { return Ok(out); }
+            square = self.times(square, square)?;
+        }
+    }
     /// The answer for known arguments. Only the second number of a product
-    /// can be 0. `digit` has only one.
+    /// and the base of a power can be 0. `digit` has only one.
     pub(super) fn compute(&mut self, id: u32, op: Op, a: Num, b: Num, stack: &mut Vec<Frame>) -> Result<State> {
-        if op == Op::Mul {
-            let n = self.times(a, b)?;
+        if matches!(op, Op::Mul | Op::Pow) {
+            let n = if op == Op::Mul { self.times(a, b)? } else { self.power(a, b)? };
             return Ok(State::Return(self.vm.value(Val::Lit(n))?));
         }
         let (pack, bits) = self.parts(id, op)?;
