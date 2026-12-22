@@ -16,6 +16,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `by ring` proves polynomial identities. It takes no arguments and does not
   accept function applications such as `f(n)` as unknowns. State the identity
   for a variable and apply it, as `sums.hthr` does.
+- `by bv_decide` proves claims about words of a known size and about single bits:
+  arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
+  the hypotheses in scope and shows values for a false claim. Put
+  `import std::tactic::bv_decide;` in the file. It multiplies only by constants. See
+  [what it reads and what it costs](tactics/bv-decide-design.md).
 - `by rw(h, k)` rewrites the goal with equations.
 - `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
   bare `by ...`. Name it with `have` first.
@@ -40,7 +45,8 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   filled in the same way, as in `VCons(_, 7, rest)`.
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip` and
   `r with { rip = v }` reach through it.
-- State lemmas about words for any size `n`, and use them at 64. With `n` left open,
+- State lemmas about words for any size `n`, and use them at 64, unless
+  `by bv_decide` proves them there. With `n` left open,
   terms are compared as written. At 64, two words that differ are unfolded bit by
   bit, and `by rw(…)` or `calc` can run out of steps.
 - `designation & := Class::method;` lets an operator work on your own types. It

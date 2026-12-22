@@ -17,6 +17,7 @@ members = [
     "crates/k1-corpus",
     "crates/syntax-v2",
     "crates/elab-v2-arena",
+    "crates/sat",
 ]
 
 [workspace.package]

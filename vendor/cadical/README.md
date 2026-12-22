@@ -1,9 +1,9 @@
 # CaDiCaL, vendored
 
-The SAT solver behind Heather's certified bit-level decisions
-(`crates/sat`, issues/lrat-certified-bitvector-decision.md). Its answers are
+The SAT solver behind Heather's `bv_decide`
+(`crates/sat`, `docs/tactics/bv-decide-design.md`). Its answers are
 untrusted: a refutation comes back as an LRAT proof, which the kernel checks
-with `lib/std/tactic/lrat.hthr`, proved sound once. So nothing here is in the
+with `lib/std/tactic/bv/clause.hthr`, proved sound once. So nothing here is in the
 trusted base; a solver bug can cost a failed proof, never a wrong one.
 
 - Upstream: https://github.com/arminbiere/cadical, release `rel-3.0.1`

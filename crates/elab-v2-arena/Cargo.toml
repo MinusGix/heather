@@ -10,6 +10,7 @@ heather-k1 = { path = "../k1" }
 heather-k1-derive = { path = "../k1-derive" }
 heather-k1-omega = { path = "../k1-omega" }
 heather-k1-tactics = { path = "../k1-tactics" }
+heather-sat = { path = "../sat" }
 heather-syntax-v2 = { path = "../syntax-v2" }
 
 [lints]

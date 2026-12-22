@@ -157,6 +157,8 @@ impl Module {
         // arithmetic. Never start a second transaction on its failure.
         if matches!(ast[root].kind.item, Item::Namespace(..))
             || decreases::measure_for(ast,root).is_some() { return Err(original) }
+        // The proof was found and was too long. Finding it again won't help.
+        if original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         let (by, omega, order) = requested(ast, ast[root].span, cold);
         let span = ast[root].span;
@@ -194,7 +196,7 @@ impl Module {
     }
 
     #[cold]
-    pub(super) fn publish(&mut self, params: u16, decl: &Checked,
+    pub(super) fn publish(&mut self, params: u16, decl: &Checked, fuel: u64,
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
         // batch in a disposable arena before touching the checked prefix.
@@ -227,7 +229,7 @@ impl Module {
         }
         let range = match decl {
             Checked::Term(d) => {
-                let id = self.db.get_mut().add(params, d.decl, GAS)?;
+                let id = self.db.get_mut().add(params, d.decl, fuel)?;
                 id..id+1
             }
             Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
@@ -266,7 +268,8 @@ pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
     Ok(match d {
         k::Decl::Axiom { univ_params,.. } | k::Decl::Def { univ_params,.. } => {
             let t = term(db,d)?;
-            db.add(*univ_params,t,GAS)? + 1
+            // Declarations before this one can have certificates.
+            db.add(*univ_params,t,CERTIFICATE_GAS)? + 1
         }
         k::Decl::CoInd(b) => {
             let block = CoIndDecl { univ_params: b.univ_params, params: list(db,&b.params)?,

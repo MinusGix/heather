@@ -81,6 +81,14 @@ impl WordOp {
 }
 fn entry(table: u8, case: usize) -> bool { table >> case & 1 == 1 }
 fn bit(n: &[u64], i: u32) -> bool { n.get(i as usize / 64).is_some_and(|w| w >> (i % 64) & 1 == 1) }
+/// Where the bits of `a` and `b` below `width` make up this case.
+fn matching(a: &[u64], b: &[u64], width: u32, case: usize) -> impl Iterator<Item = u64> {
+    let side = move |n: &[u64], i: usize, on: usize| n.get(i).copied().unwrap_or(0) ^ if on == 0 { !0 } else { 0 };
+    (0..width.div_ceil(64)).map(move |i| {
+        let inside = !0 >> (64 - (width - 64 * i).min(64));
+        side(a, i as usize, case & 1) & side(b, i as usize, case & 2) & inside
+    })
+}
 /// The number with these bits, lowest first.
 fn collect(bits: impl Iterator<Item = bool>) -> Vec<u64> {
     let mut out = vec![];
@@ -413,6 +421,8 @@ impl Checker<'_> {
     /// bit, go on to the next.
     pub(super) fn walk(&mut self, frame: Frame, v: V, stack: &mut Vec<Frame>) -> Result<State> {
         let Frame::Whole { family, word, at, bit } = frame else { return Err(Error::InvalidBlock) };
+        // It may come packed already.
+        if at == word && matches!(self.vm.val(v), Val::Word(_)) { return Ok(State::Return(v)); }
         let w = self.db.words[&family];
         let head = self.vm.known(at).ok_or(Error::InvalidBlock)?;
         let next = if bit {
@@ -542,10 +552,9 @@ impl Checker<'_> {
         let w = self.db.words[&family];
         let [Some((a, m)), Some((b, _))] = [xs[2], xs[3]].map(|t| self.known_word(t)) else { return Err(Error::InvalidBlock) };
         let cases = self.gate(w, xs[1])?;
-        self.f.charge(m as usize / 16)?;
-        let mut seen = 0;
-        for i in 0..m { seen |= 1 << (usize::from(bit(&a, i)) | usize::from(bit(&b, i)) << 1); }
-        Ok((0..4).filter(|&i| entry(seen, i)).map(|i| cases[i]).find(|&t| self.vm.known(t).is_none()))
+        self.f.charge(m as usize / 64)?;
+        Ok((0..4).filter(|&i| self.vm.known(cases[i]).is_none())
+            .find(|&i| matching(&a, &b, m, i).any(|w| w != 0)).map(|i| cases[i]))
     }
     fn known_word(&self, t: T) -> Option<(Vec<u64>, u32)> {
         let Val::Word(w) = self.vm.val(self.vm.known(t)?) else { return None };
@@ -564,12 +573,12 @@ impl Checker<'_> {
             let x = self.vm.words(x);
             return self.word(family, n, (0..n).map(|i| bit(&x, i))).map(Some);
         }
-        let (a, n) = self.known_word(xs[op.wants()[0].0]).ok_or(Error::InvalidBlock)?;
-        let a = |i| bit(&a, i);
+        let (xa, n) = self.known_word(xs[op.wants()[0].0]).ok_or(Error::InvalidBlock)?;
+        let a = |i| bit(&xa, i);
         Ok(Some(match op {
             WordOp::OfNat => return Ok(None),
             WordOp::ToNat => {
-                let n = self.vm.number(collect((0..n).map(a)))?;
+                let n = self.vm.number(xa)?;
                 self.vm.value(Val::Lit(n))?
             }
             WordOp::Get => {
@@ -583,14 +592,19 @@ impl Checker<'_> {
             WordOp::Zip | WordOp::Scan { .. } if n == 0 => self.word(family, 0, std::iter::empty())?,
             WordOp::Zip => {
                 let (b, _) = self.known_word(xs[3]).ok_or(Error::InvalidBlock)?;
-                let mut table = 0;
+                let mut out = vec![0; n.div_ceil(64) as usize];
                 for (i, t) in self.gate(w, xs[1])?.into_iter().enumerate() {
                     // A case that wasn't worked out doesn't occur.
                     let Some(v) = self.vm.known(t) else { continue };
-                    let Some(b) = w.read(self.vm.val(v)) else { return Ok(None) };
-                    table |= u8::from(b) << i;
+                    let Some(on) = w.read(self.vm.val(v)) else { return Ok(None) };
+                    if on {
+                        for (o, m) in out.iter_mut().zip(matching(&xa, &b, n, i)) { *o |= m; }
+                    }
                 }
-                self.word(family, n, (0..n).map(|i| entry(table, usize::from(a(i)) | usize::from(bit(&b, i)) << 1)))?
+                self.f.charge(n as usize / 64)?;
+                while out.last() == Some(&0) { out.pop(); }
+                let bits = self.vm.number(out)?;
+                self.vm.value(Val::Word(Word { family, width: n, bits }))?
             }
             WordOp::Scan { out, next } => {
                 let (b, _) = self.known_word(xs[2]).ok_or(Error::InvalidBlock)?;

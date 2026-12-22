@@ -1,10 +1,10 @@
 ---
 title: bv_decide: share equal subcircuits in the bit-blaster
-status: open
+status: closed
 labels: [bitvec,solver,tactics,perf]
 area: tactics
 created: 2026-11-17
-updated: 2026-12-06
+updated: 2026-12-22
 ---
 
 `Circ::and` (`lib/std/tactic/bitblast.hthr`) builds a new gate every time it is asked, so two spellings of one word (`x + y`, `y + x`; the program's mask-and-shift and the decoder's `concat`) blast to two different circuits and the solver must prove them equal. Hash-cons the and-gates, with each gate's two inputs in a fixed order, so a gate asked for again is the one already built: `x + y = y + x` is then one literal compared with itself, with no proof steps, and an equivalence keeps only the part that really differs.
@@ -23,3 +23,4 @@ Parent: [[lrat-certified-bitvector-decision]]. Design: `docs/tactics/bv-decide-d
   - A reading that comes in over budget is read again with `share`. Each opened helper call becomes a def atom; a word met again through the memo also becomes a def atom, and its earlier occurrences are replaced by it (`bv_share_all`). Each definition becomes one hypothesis `t = b`, discharged by `refl`.
   - Handle ids are not stable across readings, so this sharing works within a single reading only. Read-backs are held once per atom (`bv_tails`, `bv_backs_from`); spelling them out per bridge cost cubic time in the number of atoms.
   - Status: `set_ctrl_byte(w, 2, b)` drops from 13,632 bits to under budget, but its LRAT pieces need up to 1.4× the kernel fuel, so the kernel check is slow. Kernel checking now limits these claims, not the bit count ([[bv-decide-literal-cost]]).
+- 2026-12-22: Done in K1, by wire instead of by gate. If two operations read the same wires, in either order, the second one takes the first one's output (`lib/std/tactic/bv/share.hthr`, `shared` in `crates/elab-v2-arena/src/tactics/bv.rs`). The lookup happens in the elaborator, so the kernel doesn't pay for it. Sums also get one standard form (`sum.hthr`), so `x + y == y + x` and reassociated sums leave the solver one clause.

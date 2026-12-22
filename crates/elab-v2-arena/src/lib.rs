@@ -66,6 +66,8 @@ impl Error {
         // A limit decides nothing, so do not call the declaration rejected.
         let shown = (resource && message.starts_with("K1 ")).then(|| {
             let (limit, advice) = match e {
+                _ if message == LONG_CERTIFICATE => ("ran out of steps",
+                    "`bv_decide` found a proof, but it is too long. Try smaller words, or prove part of the goal as a lemma"),
                 k::Error::Fuel => ("ran out of steps", "Prove it in smaller steps, or avoid `Refl()` on a large computation"),
                 k::Error::Depth => ("reached its nesting limit", "Split it into smaller declarations"),
                 _ => ("reached a size limit", "Split it into smaller declarations"),
@@ -147,6 +149,10 @@ fn natural(text: &str) -> Result<u64> {
 }
 
 const GAS: u64 = 10_000_000;
+/// What a declaration may cost when it has a machine-made certificate. Saved
+/// modules are replayed with the same limit.
+const CERTIFICATE_GAS: u64 = 100_000_000;
+const LONG_CERTIFICATE: &str = "K1 ran out of steps in a certificate";
 /// A type root can be shared by declarations with different universe arities.
 #[derive(Debug, Clone, Copy)]
 pub struct CheckedTerm {
@@ -600,15 +606,17 @@ impl Module {
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
         let id = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &checked, accept)
+            self.publish(univ_params, &checked, arena.fuel, accept)
                 .map(|range| range.start)
                 .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
         } else {
-            self.db.get_mut().add_checked(cp, univ_params, decl, GAS)
+            self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
         }
             .map_err(|e| {
                 let msg = if e == k::Error::Depth {
                     "K1 depth limit exceeded checking declaration"
+                } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
+                    LONG_CERTIFICATE
                 } else { "K1 rejected declaration" };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;

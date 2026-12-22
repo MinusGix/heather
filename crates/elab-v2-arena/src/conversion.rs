@@ -76,6 +76,45 @@ impl Arena {
         Ok(Some(self.put(App(next, value))?))
     }
 
+    /// Unfold the head of `x` until it is one of the globals or recursors that
+    /// `stop` names, or nothing more can be done.
+    pub(super) fn expose(&mut self, module: &Module, x: E, stop: &dyn Fn(u32) -> bool, d: usize) -> Result<E> {
+        let mut head = self.zonk(x)?;
+        let mut args = Vec::new();
+        loop {
+            self.tick(d)?;
+            head = match self.get(head) {
+                App(f, x) => {
+                    args.push(x);
+                    f
+                }
+                Global(id, _) | Rec(id, _) if stop(id) => break,
+                Lam(_, body) if !args.is_empty() => self.sub(body, args.pop().unwrap())?,
+                Global(id, ls) => {
+                    module.request_body(id);
+                    if let Some(&Some(body)) = module.definitions.get(id as usize) {
+                        self.import(module, body, ls, 0)?
+                    } else if let Some(&observation) = module.observations.get(&id)
+                        && let Some(value) = self.observe(module, id, observation, &mut args, d)?
+                    {
+                        value
+                    } else { break }
+                }
+                Rec(id, level) => {
+                    let Some(value) = self.iota(module, id, level, &mut args, d)? else { break };
+                    value
+                }
+                _ => {
+                    let reduced = self.whnf(module, head, d + 1)?;
+                    if reduced == head { break }
+                    reduced
+                }
+            };
+        }
+        args.reverse();
+        self.apply(head, &args)
+    }
+
     fn reduce_head(&mut self, module: &Module, original: E, d: usize) -> Result<E> {
         let mut head = original;
         let mut args = Vec::new();

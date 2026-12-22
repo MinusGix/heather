@@ -1,0 +1,13 @@
+// `by bv_decide` settles claims about words and bits of known width.
+//
+// It is complete for them: it either proves the goal, shows values for which
+// the goal is false, or says what it can't read. The proof is a refutation
+// from a SAT solver, checked by the function `run` of `bv/clause.hthr`. See
+// `docs/tactics/bv-decide-design.md`.
+export import self::bv::barrel;
+export import self::bv::number;
+export import self::bv::prop;
+export import self::bv::share;
+export import self::bv::signed;
+export import self::bv::sum;
+export import self::bv::wiring;
