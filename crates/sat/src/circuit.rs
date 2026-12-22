@@ -272,3 +272,92 @@ impl Circuit {
         Ok(Decision::Impossible(Refutation { given, learned }))
     }
 }
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+
+    /// The sum of families `a` and `b` in `z`, with its carries in `c`.
+    fn sum(circuit: &mut Circuit, n: u32, [a, b, c, z]: [WireId; 4]) {
+        let parity = Gate::new(|a, b, c, z| a ^ b ^ c == z);
+        let carry = Gate::new(|a, b, c, d| (a & b | a & c | b & c) == d);
+        let (next, none) = (circuit.wire(Wire::Skip(1, c)), circuit.number(1, 0));
+        let start = circuit.wire(Wire::Inverted(c));
+        circuit.lines.push(Line { gate: parity, count: n, inputs: [a, b, c, z] });
+        circuit.lines.push(Line { gate: carry, count: n, inputs: [a, b, c, next] });
+        circuit.lines.push(Line { gate: Gate::new(|a, _, _, _| a), count: 1, inputs: [start, none, none, none] });
+    }
+
+    fn two_sums(n: u32, swap: bool) -> Circuit {
+        let mut circuit = Circuit { stride: n + 1, ..Default::default() };
+        let [a, b, c, z, d, y] = std::array::from_fn(|_| circuit.family());
+        sum(&mut circuit, n, [a, b, c, z]);
+        sum(&mut circuit, n, if swap { [b, a, d, y] } else { [b, b, d, y] });
+        // Some bit differs.
+        let e = circuit.family();
+        let next = circuit.wire(Wire::Skip(1, e));
+        let last = circuit.wire(Wire::Skip(n, e));
+        let start = circuit.wire(Wire::Inverted(e));
+        circuit.lines.push(Line { gate: Gate::new(|e, y, z, f| (e | (y ^ z)) == f), count: n, inputs: [e, y, z, next] });
+        for w in [start, last] { circuit.lines.push(Line { gate: Gate::new(|a, _, _, _| a), count: 1, inputs: [w; 4] }) }
+        circuit
+    }
+
+    /// Follow a refutation as `run` in `clause.hthr` does.
+    fn follows(circuit: &Circuit, r: &Refutation) -> bool {
+        let mut known: Vec<Vec<Literal>> = r.given.iter().map(|g| {
+            let line = &circuit.lines[g.line];
+            assert!(g.at < line.count && line.gate.rules().contains(&g.rule));
+            g.rule.iter().enumerate().filter_map(|(k, u)| match circuit.source(line.inputs[k], g.at) {
+                Source::Reads(l) => u.map(|b| Literal { var: l.var, yes: l.yes == b }),
+                Source::Known(b) => { assert!(*u != Some(b)); None }
+                Source::Outside => panic!(),
+            }).collect()
+        }).collect();
+        for step in &r.learned {
+            let mut refuted = step.clause.clone();
+            for &(c, l) in &step.hints {
+                if !known[c].iter().all(|x| *x == l || refuted.contains(x)) { return false }
+                refuted.push(Literal { yes: !l.yes, ..l });
+            }
+            if !known[step.last].iter().all(|x| refuted.contains(x)) { return false }
+            known.push(step.clause.clone());
+        }
+        known.last().is_some_and(|c| c.is_empty())
+    }
+
+    #[test]
+    fn equal_sums_have_a_refutation_that_can_be_followed() {
+        let circuit = two_sums(8, true);
+        let Decision::Impossible(r) = circuit.decide(100_000).unwrap() else { panic!("a sum depends on the order") };
+        assert!(follows(&circuit, &r));
+        assert_eq!(circuit.decide(100_000), Ok(Decision::Impossible(r.clone())), "not the same twice");
+        let mut short = r.clone();
+        short.learned.last_mut().unwrap().hints.pop();
+        assert!(!follows(&circuit, &short));
+    }
+
+    #[test]
+    fn different_sums_have_an_example() {
+        let n = 8;
+        let circuit = two_sums(n, false);
+        let Decision::Possible(values) = circuit.decide(100_000).unwrap() else { panic!("a + b isn't always b + b") };
+        let word = |j: u32| (0..n).map(|i| u32::from(values[(j * circuit.stride + i) as usize]) << i).sum::<u32>();
+        assert_eq!((word(0) + word(1)) % 256, word(3));
+        assert_eq!((word(1) + word(1)) % 256, word(5));
+        assert_ne!(word(3), word(5));
+    }
+
+    #[test]
+    fn a_search_has_a_limit() {
+        assert_eq!(two_sums(24, true).decide(1), Err(SatError::Unknown));
+    }
+
+    #[test]
+    fn a_line_cannot_read_past_a_family() {
+        let mut circuit = Circuit { stride: 4, ..Default::default() };
+        let a = circuit.family();
+        circuit.lines.push(Line { gate: Gate::new(|a, _, _, _| a), count: 5, inputs: [a; 4] });
+        assert_eq!(circuit.decide(10), Err(SatError::Proof("a line reads past the end of a family".into())));
+    }
+}
