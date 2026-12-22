@@ -211,13 +211,20 @@ proofs leave the checked prefix and callback stream untouched.
   IH names always bind. Nat literal patterns split on Zero and Succ.
 - Nested patterns use first-match order. A row with no test in the chosen
   column follows every constructor. Each source arm must be selected at
-  least once. With an inferred motive and a single Nat index on a single
-  member, a Zero/Succ clash rules out a constructor. The generated
+  least once. With an inferred motive and a single index on a single member,
+  two different constructors in that index rule a constructor out. This works
+  for `Zero` and `Succ` and for the values of a plain enumeration. The generated
   motive returns Unit at the goal level in impossible cases, with a Triv minor.
   Unknown indices still require coverage.
 - A match on several values splits the first one that a row tests, then the
   others inside each branch. Values that aren't variables are bound first.
   Recursion descends on the first split. Rows may name a whole value.
+- A split also refines the types of the fields beside it, so in
+  `ask(flag(b), k)` the function `k` takes what `flag` answers with. A later row
+  that names a value of an indexed family keeps the value it named.
+- Recursion may go to a part of a part, as in `Cons(a, Cons(b, rest))`, also
+  through a function field.
+- `a ↔ b` is a pair of `a → b` and `b → a`.
 - An arm that names the matched value gets the constructor it matched, also
   in a recursive fold. A call under a function field, as in
   `next(|b| bind(k(b), f))`, uses that field's hypothesis.

@@ -79,27 +79,62 @@ impl Elab<'_, '_> {
 
     /// The constructor that `Type::name` means.
     fn owned_constructor(&self, path: &[s::Name]) -> Option<u32> {
-        let [owner, ctor] = path else { return None };
-        let id = self.module.lookup(self.ast[owner.kind])?;
+        let id = match path {
+            [owner, _] => self.module.lookup(self.ast[owner.kind])?,
+            [owner @ .., _] if owner.len() > 1 =>
+                self.module.lookup(&owner.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?,
+            _ => return None,
+        };
+        let ctor = path.last()?;
         self.module.families.get(&id)?.named_constructor(self.ast[ctor.kind])
     }
 
     /// `T::bind` for an action whose written type is `T(..)`. This reads the
     /// head of the action only, so nested blocks aren't elaborated twice.
-    fn own_bind(&mut self, action: Index, d: usize) -> Option<String> {
-        // Only a name comes out. Drop the universes made on the way to it.
-        let mark = self.a.mark();
-        let owner = self.action_owner(action, d);
-        self.a.rollback(mark);
-        let id = owner?;
-        let key = format!("{}::bind", self.module.display_name(id)?);
-        self.module.method(Some(id), &key).map(|_| key)
+    fn own_bind(&mut self, action: Index, d: usize) -> Result<Option<String>> {
+        // Only a name comes out.
+        self.peeked(|el| el.action_bind(action, d))
     }
 
-    fn action_owner(&mut self, action: Index, d: usize) -> Option<u32> {
+    /// The nearest name for an action's type that has a `bind`. A type that is
+    /// still a hole is an error, so that an argument can wait for it.
+    fn action_bind(&mut self, action: Index, d: usize) -> Result<Option<String>> {
+        let Some(mut ty) = self.action_type(action, d) else { return Ok(None) };
+        let mut open = matches!(self.ast[super::strip_wrappers(self.ast, action)].kind, X::Call(..));
+        loop {
+            self.a.tick(d)?;
+            while let Pi(_, cod) = self.a.get(ty) { ty = cod; }
+            ty = self.a.zonk(ty)?;
+            ty = self.a.beta(ty)?;
+            match self.a.head_args(ty).0 {
+                Pi(..) => continue,
+                // The type is one of the action's arguments, as in `getD(x, y)`.
+                Var(_) if open => {
+                    open = false;
+                    ty = self.infer(action, d)?.1;
+                }
+                Global(id, _) => {
+                    if let Some(name) = self.module.display_name(id) {
+                        let key = format!("{name}::bind");
+                        if self.module.method(Some(id), &key).is_some() { return Ok(Some(key)) }
+                    }
+                    let next = self.a.unfold(self.module, ty)?;
+                    if next == ty { return Ok(None) }
+                    ty = next;
+                }
+                Meta(_) => return Err("the type of this action is not known yet".into()),
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    fn action_type(&mut self, action: Index, d: usize) -> Option<E> {
         let mut i = action;
-        let ty = loop {
+        Some(loop {
             i = match &self.ast[i].kind {
+                // A block that starts with an action has that action's type.
+                X::Call(f, args) if args.len() == 2 && matches!(&self.ast[*f].kind, X::Path(p)
+                    if matches!(p.as_slice(), [a, b] if self.ast[a.kind] == "Bind" && self.ast[b.kind] == "seq")) => args[0].kind.value,
                 X::Group(x) | X::Call(x, _) | X::Generic(x, ..) => *x,
                 X::Block(_, Some(x)) => *x,
                 X::If { yes, .. } => *yes,
@@ -111,6 +146,15 @@ impl Elab<'_, '_> {
                     } else { None };
                     break match local {
                         Some(ty) => ty,
+                        // The function being defined has the type of its hypotheses.
+                        None if let [name] = p.as_slice()
+                            && self.function.is_some_and(|(h, _)| h.name.kind == name.kind)
+                            && let Some((ih, deep)) = self.children.first().map(|c| (c.ih, c.below.is_some())) => {
+                            let ty = self.a.shift(self.ctx[ih].1, (self.ctx.len() - ih) as u32).ok()?;
+                            if !deep { break ty }
+                            let ty = self.a.whnf(self.module, ty, d).ok()?;
+                            if let Sigma(first, _) = self.a.get(ty) { first } else { return None }
+                        }
                         None => {
                             let name = p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
                             let id = self.module.lookup(&name).or_else(|| self.owned_constructor(p))?;
@@ -121,10 +165,7 @@ impl Elab<'_, '_> {
                 X::Project(..) => break self.infer(i, d).ok()?.1,
                 _ => return None,
             };
-        };
-        let mut ty = ty;
-        while let Pi(_, cod) = self.a.get(ty) { ty = cod; }
-        if let Global(id, _) = self.a.head_args(ty).0 { Some(id) } else { None }
+        })
     }
 
     fn update_record(&mut self, args: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
@@ -267,7 +308,7 @@ impl Elab<'_, '_> {
                 // declared nearer.
                 let own = if sequence && lexical.is_none() && !self.module.binds_here()
                     && let Some(action) = args.first()
-                { self.own_bind(action.kind.value, d) } else { None };
+                { self.own_bind(action.kind.value, d)? } else { None };
                 let sym = lexical.unwrap_or(p[0].kind);
                 let simple = p.len() == 1 || lexical.is_some();
                 let name = if simple {
@@ -482,7 +523,12 @@ impl Elab<'_, '_> {
             }
             // A field that is a function gives a smaller value at any arguments.
             let (head, applied) = self.a.head_args(value);
-            let Var(index) = head else { return Err("expected structural argument".into()) };
+            let Var(index) = head else {
+                // `Succ(k)`, written out where the part was split into it.
+                let field = if i == self.children[0].parameter { self.split_child(value)? } else { None };
+                child = Some((field.ok_or("expected structural argument")?, vec![]));
+                continue
+            };
             let pos = self.ctx.len() - 1 - index as usize;
             if i == self.children[0].parameter {
                 child = Some((pos, applied))
@@ -491,19 +537,22 @@ impl Elab<'_, '_> {
             }
         }
 
-        let (field, applied) = child.ok_or("expected recursive child")?;
-        let ih = self.children.iter().find(|c| c.field == field && c.arity == applied.len())
-            .ok_or("expected recursive child")?.ih;
+        let (field, applied) = child.ok_or(super::NOT_A_PART)?;
+        let Child { ih, below, .. } = self.children.iter().find(|c| c.field == field && c.arity == applied.len())
+            .ok_or(super::NOT_A_PART)?.clone();
         self.recursive_parent = Some((header.params.len() - 1 - self.children[0].parameter) as u32);
         let offset = (self.ctx.len() - ih) as u32;
         let mut term = self.a.put(Var(offset - 1))?;
         let mut ty = self.a.shift(self.ctx[ih].1, offset)?;
+        let deep = below.is_some();
+        for second in below.unwrap_or_default() { (term, ty) = self.component((term, ty), second, d)?; }
         for x in applied {
             let head = self.a.whnf(self.module, ty, d)?;
             let Pi(_, cod) = self.a.get(head) else { return Err("expected recursive IH function".into()) };
             term = self.a.put(App(term, x))?;
             ty = self.a.sub(cod, x)?;
         }
+        if deep { (term, ty) = self.component((term, ty), false, d)?; }
         for (i, x) in values.into_iter().enumerate() {
             if i < u64::BITS as usize && self.children[0].varied & (1 << i) != 0 {
                 let head = self.a.whnf(self.module, ty, d)?;
@@ -520,6 +569,23 @@ impl Elab<'_, '_> {
             ty = self.a.sub(cod,x)?;
         }
         Ok((term,ty))
+    }
+
+    fn split_child(&mut self, value: E) -> Result<Option<usize>> {
+        for i in 0..self.children.len() {
+            let Child { field, split: Some((split, depth)), .. } = self.children[i] else { continue };
+            let split = self.a.shift(split, (self.ctx.len() - depth) as u32)?;
+            if self.a.alike(split, value)? { return Ok(Some(field)) }
+        }
+        Ok(None)
+    }
+
+    fn component(&mut self, (x, ty): (E, E), second: bool, d: usize) -> Result<(E, E)> {
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let Sigma(a, b) = self.a.get(ty) else { return Err("expected Sigma".into()) };
+        let first = self.a.put(Fst(x))?;
+        if !second { return Ok((first, a)) }
+        Ok((self.a.put(Snd(x))?, self.a.sub(b, first)?))
     }
 
     fn arrange(
@@ -619,11 +685,11 @@ impl Elab<'_, '_> {
         goal: E, d: usize) -> Result<Option<E>>
     {
         let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
-        let [head] = path.as_slice() else { return Ok(None) };
+        if args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
+        let [head] = path.as_slice() else { return self.owned_expected(path, args, goal, d) };
         let sym = head.kind;
         if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym))
-            || self.function.is_some_and(|(f, _)| f.name.kind == sym)
-            || args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
+            || self.function.is_some_and(|(f, _)| f.name.kind == sym) { return Ok(None) }
         // Several types can share a constructor name. The expected type tells
         // which one is meant, so a constructor of another type gives way.
         let mut known = self.module.lookup(self.ast[sym]);
@@ -643,12 +709,28 @@ impl Elab<'_, '_> {
         let shared = if known.is_none() { f.named_constructor(self.ast[sym]) } else { None };
         let Some(ctor) = known.or(shared) else { return Ok(None) };
         if f.indices != 0 || shared.is_none() && !f.saturated_constructor(ctor, params.len(), args.len()) { return Ok(None) }
+        self.build(ctor, ls, &params, args, goal, d).map(Some)
+    }
+
+    // `Type::name(..)` where a `Type` is expected.
+    fn owned_expected(&mut self, path: &[s::Name], args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
+        let Some(ctor) = self.owned_constructor(path) else { return Ok(None) };
+        let owner = self.module.built_by(ctor);
+        let mut goal = goal;
+        if !matches!(self.a.head_args(goal).0, Global(id, _) if Some(id) == owner) { goal = self.a.whnf(self.module, goal, d)?; }
+        let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
+        if Some(id) != owner || params.is_empty() || self.module.families[&id].indices != 0
+            || !self.module.families[&id].takes(ctor, args.len()) { return Ok(None) }
+        self.build(ctor, ls, &params, args, goal, d).map(Some)
+    }
+
+    fn build(&mut self, ctor: u32, ls: u32, params: &[E], args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<E> {
         let x = self.a.put(Global(ctor, ls))?;
-        let x = self.a.apply(x, &params)?;
-        let ty = self.a.fields(self.module, ctor, ls, &params)?;
+        let x = self.a.apply(x, params)?;
+        let ty = self.a.fields(self.module, ctor, ls, params)?;
         let (x, result) = self.positional(x, ty, args, &[], d)?;
         self.a.attempt(self.module, result, goal, true)?;
-        Ok(Some(x))
+        Ok(x)
     }
 
     pub(super) fn positional(

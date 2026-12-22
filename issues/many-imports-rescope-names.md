@@ -1,0 +1,25 @@
+---
+title: Files with hundreds of imports spend seconds sorting out names
+status: open
+labels: [performance,modules]
+created: 2026-12-22
+updated: 2026-12-22
+---
+
+Checking one file that imports `lib/x86` (320 to 390 modules) takes 2 to 6 seconds even when
+every import is cached. Stack samples put most of that in `Names::rescope`
+(`crates/elab-v2-arena/src/names.rs`), called for every imported module from
+`lazy::Index::compile` and `replay_imports` in `crates/k1-modules`. Each call walks all names
+known so far, so the cost is modules times names.
+
+If a declaration fails, a second full pass follows for the message.
+
+Skipping the call for modules that are linked as terms, and need no name lookup, was tried on
+2026-12-22. It gained nothing measurable (2.0 s before and after): most modules have at least one
+declaration that is elaborated again.
+
+A better shape is to keep each name's meanings with the module that declared them, and decide at
+lookup whether the current module sees that one. Switching modules would then cost nothing.
+
+To reproduce: `scripts/capped target/release/heather check --root lib --cache target/k1-cache FILE`
+twice, where FILE imports `x86::Machine::Step`.

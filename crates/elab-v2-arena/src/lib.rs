@@ -109,6 +109,8 @@ impl From<&'static str> for Box<Error> {
     fn from(message: &'static str) -> Self { Box::new(Error::from(message)) }
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
+const NOT_A_PART: &str = "expected recursive child";
+
 fn strip_wrappers(ast: &s::Ast<'_>, mut id: Index) -> Index {
     loop {
         id = match &ast[id].kind {
@@ -509,6 +511,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            deep: false,
             recursive_defaults: &[],
             recursive_parent: None,
             late: vec![],
@@ -535,7 +538,17 @@ impl Module {
         let mut body = if anonymous {
             let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
             Some(el.dictionary(ty, fields)?)
-        } else { b.map(|i| el.check_body(i, ty, &h.params)).transpose()? };
+        } else if let Some(i) = b {
+            Some(match el.tried(|el| el.check_body(i, ty, &h.params))? {
+                Ok(x) => x,
+                Err(e) if e.message == NOT_A_PART => {
+                    el.deep = true;
+                    el.recursive_parent = None;
+                    el.check_body(i, ty, &h.params)?
+                }
+                Err(e) => return Err(e),
+            })
+        } else { None };
         el.resolve()?;
         if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
             let term = el.a.zonk(term)?;
@@ -646,6 +659,7 @@ struct InferredType {
 
 // Absolute context positions. Use the resolved scrutinee even when
 // parentheses or a pattern binder hide the original parameter name.
+#[derive(Clone)]
 struct Child {
     parameter: usize,
     field: usize,
@@ -653,6 +667,11 @@ struct Child {
     varied: u64,
     // How many arguments the field takes before it is a smaller value.
     arity: usize,
+    // For a function that collects the results at all parts: where in the
+    // hypothesis those for this field are, `true` for a second component.
+    below: Option<Vec<bool>>,
+    // The constructor that stands at the field once it is split.
+    split: Option<(E, usize)>,
 }
 
 /// An argument that waits for its type. The hole stands for it meanwhile.
@@ -669,6 +688,8 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    // Whether it calls itself on parts of parts.
+    deep: bool,
     recursive_defaults: &'b [(usize, E)],
     recursive_parent: Option<u32>,
     late: Vec<Late>,
@@ -758,23 +779,33 @@ impl<'a> Elab<'a, '_> {
 
     /// Run `f`, and undo everything it did if it fails.
     fn tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
+        self.undoing(|x| x.is_err(), f)
+    }
+
+    /// Run `f`, and undo everything it did.
+    fn peeked<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.undoing(|_| true, f)?
+    }
+
+    fn undoing<T>(
+        &mut self, undo: impl FnOnce(&Result<T>) -> bool, f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         let pending = self.pending.clone();
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.inferred.len(), self.children.len(), self.late.len()];
-        match f(self) {
-            Err(e) if !e.is_resource_error() => {
-                self.pending = pending;
-                self.ctx.truncate(sizes[0]);
-                self.lets.truncate(sizes[1]);
-                self.locals.truncate(sizes[2]);
-                self.inferred.truncate(sizes[3]);
-                self.children.truncate(sizes[4]);
-                self.late.truncate(sizes[5]);
-                self.a.rollback(mark);
-                Ok(Err(e))
-            }
-            x => x.map(Ok),
+        let result = f(self);
+        if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
+        if undo(&result) {
+            self.pending = pending;
+            self.ctx.truncate(sizes[0]);
+            self.lets.truncate(sizes[1]);
+            self.locals.truncate(sizes[2]);
+            self.inferred.truncate(sizes[3]);
+            self.children.truncate(sizes[4]);
+            self.late.truncate(sizes[5]);
+            self.a.rollback(mark);
         }
+        Ok(result)
     }
 
     // Whether a parameter written without a type still has an unknown one.
@@ -1142,6 +1173,16 @@ impl<'a> Elab<'a, '_> {
                 let (a, l) = self.ty(*a, d)?;
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
+            }
+            X::Binary(Binary::Iff, a, b) => {
+                // Both directions, as a pair.
+                let (a, i) = self.ty(*a, d)?;
+                let (b, j) = self.ty(*b, d)?;
+                let (under_a, under_b) = (self.a.shift(b, 1)?, self.a.shift(a, 1)?);
+                let there = self.a.put(Pi(a, under_a))?;
+                let back = self.a.put(Pi(b, under_b))?;
+                let back = self.a.shift(back, 1)?;
+                (Sigma(there, back), Sort(self.a.levels.max(i, j)?))
             }
             X::Binary(Binary::Eq, a, b) => return self.identity(None, *a, *b, d),
             X::Lambda(ps, b) => {

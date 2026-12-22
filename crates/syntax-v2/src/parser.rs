@@ -1078,7 +1078,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn angles(ts: &[Token], i: usize, window: &mut usize, signature: Option<&str>) -> Option<usize> {
         let no_gt_end = *window;
         if ts[i-1].span.end != ts[i].span.start || ts[i+1].kind == Lt { return None; }
-        const BUDGET: usize = 128;
+        const BUDGET: usize = 1024;
+        const NESTING: usize = 128;
         let end = ts.len().min(i + BUDGET);
         // Monotone token cursor: extend a known '>'-free window only by
         // its new suffix. No parse results or per-position tables.
@@ -1088,13 +1089,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         }
         // Each delimiter has its own count of possible generic openers.
         // Leaving it discards unmatched '<' comparisons in that expression.
-        let mut levels = [(Eof, 0u8); BUDGET];
+        let mut levels = [(Eof, 0u8); NESTING];
         let mut level = 0;
         let mut brackets = 0;
         let mut saw_close = false;
         for (j,t) in ts.iter().enumerate().take(end).skip(i) {
             match t.kind {
-                Lt if ts[j-1].span.end == t.span.start => levels[level].1 += 1,
+                Lt if ts[j-1].span.end == t.span.start => levels[level].1 = levels[level].1.checked_add(1)?,
                 Lt => {}
                 Gt => {
                     saw_close = true;
@@ -1113,6 +1114,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 LParen | LBracket | LAngle => {
                     level += 1;
+                    if level == NESTING { return None }
                     let close = match t.kind {
                         LParen => RParen,
                         LBracket => { brackets += 1; RBracket }

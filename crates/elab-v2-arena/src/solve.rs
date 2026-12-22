@@ -882,16 +882,17 @@ impl Arena {
                 return Ok(None);
             }
         } else if !self.trying && (left.is_some() || right.is_some()) {
-            // A rule inferred through symmetry must keep the original
-            // constant-headed endpoints for syntactic simp matching.
-            let preserve = module.tactics.as_ref().is_some_and(|s| s.dispatching);
-            if left.is_some() {
-                let rhs = if preserve { self.zonk(original.1)? } else { b };
-                if self.assign(module, a, rhs)? { return Ok(None) }
-            }
-            if right.is_some() {
-                let rhs = if preserve { self.zonk(original.0)? } else { a };
-                if self.assign(module, b, rhs)? { return Ok(None) }
+            // A hole takes the value as it was written. The name of a type
+            // says which methods it has, and simp matches rules by their heads.
+            for (hole, value, written) in [(a, b, original.1), (b, a, original.0)] {
+                if self.flex(hole).is_none() { continue }
+                let written = self.zonk(written)?;
+                let named = matches!(self.head_args(written).0, Global(..));
+                match self.assign(module, hole, if named { written } else { value }) {
+                    // Unfolding can drop a variable that the hole must not use.
+                    Err(e) if named && e.message == "scope escape" => if self.assign(module, hole, value)? { return Ok(None) },
+                    x => if x? { return Ok(None) },
+                }
             }
         }
         if left.or(right).is_some() {

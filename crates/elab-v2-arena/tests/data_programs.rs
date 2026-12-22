@@ -315,3 +315,87 @@ fn a_lambda_may_ignore_several_arguments() {
     accept("fn k(f: Nat -> Nat -> Nat) -> Nat { f(1, 2) }
         theorem t: k(|_, _| 7) == 7 { Refl() }");
 }
+
+const REQUESTS: &str = "inductive Unit { tt }
+    inductive Bool { true, false }
+    fn sum(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(sum(k, b)) } }
+    inductive Req { any(bound: Nat), flag(b: Bool), done }
+    fn Ans(q: Req) -> Sort { match q { any(_) => Nat, flag(_) => Bool, done => Unit } }
+    inductive Prog<A> { ret(a: A), ask(q: Req, k: Ans(q) -> Prog<A>) }\n";
+
+/// Splitting `q` tells what the answer that `k` takes is.
+#[test]
+fn a_split_reaches_the_types_of_other_fields() {
+    accept(&format!("{REQUESTS}{}", "
+        fn count(t: Prog<Nat>) -> Nat { match t {
+            ask(any(n), k) => sum(n, count(k(n))), ask(flag(b), k) => count(k(b)),
+            ask(done, k) => Succ(count(k(tt))), ret(x) => x } }
+        theorem counts: count(ask(any(3), |a: Nat| ask(flag(true), |b: Bool| ask(done, |u: Unit|
+            match b { true => ret(a), false => ret(0) })))) == 7 { Refl() }
+        fn go<A>(t: Prog<A>) -> Prog<A> { match t {
+            ask(flag(b), k) => ask(flag(b), |a| go(k(a))), ask(q, k) => ask(q, |a| go(k(a))), ret(x) => ret(x) } }
+        fn first(q: Req) -> Prog<Ans(q)> { match q { any(n) => ret(n), _ => ask(q, |x| ret(x)) } }"));
+    refuse(&format!("{REQUESTS}fn f(t: Prog<Nat>) -> Nat {{ match t {{ ask(flag(_), k) => f(k(3)), _ => 0 }} }}"), "type mismatch");
+}
+
+#[test]
+fn a_later_row_keeps_the_value_it_names() {
+    let sized = |arms: &str| format!("inductive Size {{ b8, b16 }}
+        inductive Reg: Size -> Sort {{ low(sz: Size, n: Nat): Reg(sz), high(n: Nat): Reg(b8) }}
+        inductive Source(sz: Size) {{ reg(r: Reg(sz)), mem(a: Nat), imm(v: Nat) }}
+        inductive Two(sz: Size) {{ reg(left: Reg(sz), right: Source(sz)), mem(left: Nat, right: Source(sz)) }}
+        fn code(sz: Size, r: Reg(sz)) -> Nat {{ match r {{ low(_, n) => n, high(n) => Succ(n) }} }}
+        fn f(sz: Size, y: Two(sz)) -> Nat {{ match y {{ {arms} }} }}
+        theorem t: f(b8, Two::reg(high(3), Source::imm(0))) == 4 {{ Refl() }}");
+    for arms in [
+        "reg(low(_, r), mem(a)) => r, reg(r, imm(v)) => code(sz, r), _ => 0",
+        "reg(low(_, r), mem(a)) => r, reg(r, _) => code(sz, r), _ => 0",
+        "reg(r, _) => code(sz, r), _ => 0",
+    ] { accept(&sized(arms)); }
+}
+
+#[test]
+fn impossible_sizes_need_no_arm() {
+    let sized = "inductive Size { b8, b16, b32 }
+        inductive Reg: Size -> Sort { low(sz: Size, n: Nat): Reg(sz), high(n: Nat): Reg(b8), wide(n: Nat): Reg(b32) }\n";
+    accept(&format!("{sized}{}", "
+        fn a(x: Reg(b16)) -> Nat { match x { low(_, n) => n } }
+        fn b(x: Reg(b32)) -> Nat { match x { low(_, n) => n, wide(n) => Succ(n) } }
+        theorem t: b(wide(3)) == 4 { Refl() }"));
+    // `high` is possible here.
+    refuse(&format!("{sized}fn c(x: Reg(b8)) -> Nat {{ match x {{ low(_, n) => n }} }}"), "missing arm");
+}
+
+/// Recursion may go to a part of a part, also through a function field.
+#[test]
+fn recursion_on_parts_of_parts() {
+    let types = "inductive List<A> { nil, cons(head: A, tail: List<A>) }
+        inductive Two<A> { both(a, b: A) }
+        inductive Tree { leaf, node(l, r: Tree), many(k: Nat -> Tree) }
+        fn sum(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(sum(k, b)) } }\n";
+    accept(&format!("{types}{}", "
+        fn pairs<A>(x: List<A>) -> List<Two<A>> { match x { cons(a, cons(b, rest)) => cons(both(a, b), pairs(rest)), _ => nil } }
+        theorem step<A>(a, b: A, rest: List<A>): pairs(cons(a, cons(b, rest))) == cons(both(a, b), pairs(rest)) { Refl() }
+        fn fib(n: Nat) -> Nat { match n { Zero => 0, Succ(Zero) => 1, Succ(Succ(k)) => sum(fib(k), fib(Succ(k))) } }
+        theorem f: fib(7) == 13 { Refl() }
+        fn count(acc: Nat, t: Tree) -> Nat { match t {
+            node(node(a, b), many(k)) => sum(count(1, a), sum(count(acc, b), count(7, k(3)))),
+            node(_, r) => count(acc, r), many(k) => count(acc, k(acc)), leaf => acc } }
+        theorem c: count(5, node(node(leaf, leaf), many(|n| leaf))) == 13 { Refl() }"));
+    refuse(&format!("{types}fn wrong(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => wrong(cons(a, rest)), _ => 0 }} }}"),
+        "expected structural argument");
+}
+
+#[test]
+fn iff_is_a_pair_of_implications() {
+    accept("fn Same(a: Nat) -> Sort { a == 1 ↔ 1 == a }
+        fn there(a: Nat, h: Same(a), x: a == 1) -> 1 == a { h.fst(x) }
+        fn back(a: Nat, h: Same(a), x: 1 == a) -> a == 1 { h.snd(x) }");
+    refuse("fn there(a: Nat, h: a == 1 ↔ 1 == a, x: 1 == a) -> a == 1 { h.fst(x) }", "type mismatch");
+}
+
+#[test]
+fn deeply_nested_type_arguments() {
+    let nested = (0..40).fold("Nat".to_string(), |t, _| format!("Two<Nat, {t}>"));
+    accept(&format!("inductive Two<A, B> {{ both(a: A, b: B) }} fn f(x: {nested}) -> {nested} {{ x }}"));
+}

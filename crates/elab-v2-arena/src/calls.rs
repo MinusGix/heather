@@ -48,7 +48,7 @@ impl Arena {
         let Global(id, _) = self.get(head) else { return Ok(None) };
         Ok(matches!(module.definitions.get(id as usize), Some(Some(_))).then_some((id, x)))
     }
-    fn unfold(&mut self, module: &Module, x: E) -> Result<E> {
+    pub(super) fn unfold(&mut self, module: &Module, x: E) -> Result<E> {
         let (Global(id, ls), args) = self.head_args(x) else { return Ok(x) };
         module.request_body(id);
         let Some(&Some(body)) = module.definitions.get(id as usize) else { return Ok(x) };

@@ -20,7 +20,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
   bare `by ...`. Name it with `have` first.
 - `?goal` prints what is left to prove and the hypotheses in scope.
-- `match` on an argument is induction. Call the theorem on the smaller value.
+- `match` on an argument is induction. Call the theorem on the smaller value. A part
+  of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
+- `a ↔ b` is a pair of functions: `h.fst` goes from left to right, `h.snd` back.
+- Arms that the type rules out aren't needed, such as a constructor for 8-bit registers
+  when the value is a 16-bit one.
 - `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several
   values, first match first. A last arm may name what is left. The first value
   that an arm tests is the one recursion goes down on.

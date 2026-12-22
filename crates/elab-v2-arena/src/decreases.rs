@@ -860,6 +860,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            deep: false,
             recursive_defaults: &[],
             recursive_parent: None,
             late: vec![],

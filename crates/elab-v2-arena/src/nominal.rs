@@ -14,6 +14,11 @@ impl Family {
                 .is_some_and(|c| c.fields == fields && (!self.projections.is_empty() || !c.children.is_empty()))
     }
 
+    /// Whether `fields` arguments fill this constructor.
+    pub(super) fn takes(&self, ctor: u32, fields: usize) -> bool {
+        ctor.checked_sub(self.first_ctor).and_then(|i| self.ctors.get(i as usize)).is_some_and(|c| c.fields == fields)
+    }
+
     pub(super) fn argument(&self, ctor: u32, name: &str) -> Option<usize> {
         let shape = self.ctors.get(ctor.checked_sub(self.first_ctor)? as usize)?;
         shape.labels.iter().position(|s| s == name).map(|i| self.params.len() + i)
@@ -81,12 +86,43 @@ struct Matrix<'a> {
     nat_motive: Option<E>,
     // Context positions, in order, whose bindings the next split generalizes.
     rebind: Vec<usize>,
+    refined: Vec<Refined>,
+    // Whether the goal mentions the value being matched.
+    dependent: bool,
+    // Whether the next split also collects the results at everything below.
+    below: bool,
+}
+
+// A context position that was split, with the constructor that stands there in
+// this branch, over a context of `depth`. Values that depend on the position
+// have the constructor in their types, so its name has to mean it too.
+#[derive(Clone, Copy)]
+struct Refined {
+    pos: usize,
+    value: E,
+    depth: usize,
+    // The constructor's own type, where its indices can differ from the ones
+    // that the position was declared with.
+    ty: Option<E>,
 }
 
 #[derive(Clone, Copy)]
-enum NatIndex {
+enum KnownIndex {
     Zero,
     Succ(E),
+    // Constructor `k`, without fields, of a plain enumeration.
+    Case { family: u32, ls: u32, k: usize },
+}
+
+impl KnownIndex {
+    // Different constructors can't be the same index.
+    fn clashes(self, other: KnownIndex) -> bool {
+        match (self, other) {
+            (KnownIndex::Zero, KnownIndex::Succ(_)) | (KnownIndex::Succ(_), KnownIndex::Zero) => true,
+            (KnownIndex::Case { family: f, k, .. }, KnownIndex::Case { family: g, k: l, .. }) => f == g && k != l,
+            _ => false,
+        }
+    }
 }
 
 struct Shape {
@@ -102,7 +138,7 @@ struct Shape {
 struct Header<'a> {
     item: &'a Item,
     h: &'a s::Header,
-    indices: Vec<Index>,
+    indices: Vec<(Option<SymId>, Index)>,
     sort: Option<Index>,
 }
 
@@ -175,8 +211,15 @@ impl Module {
                 match ast[i].kind {
                     X::Sort(l) => { level = l; break },
                     X::Binary(Binary::Arrow, a, b) if !matches!(item, Item::Struct(..)) => {
-                        index_syntax.push(a);
+                        index_syntax.push((None, a));
                         tail = Some(b)
+                    }
+                    X::Call(f, ref args) if !matches!(item, Item::Struct(..)) && args.len() == 1
+                        && matches!(&ast[f].kind, X::Path(path) if path.len() == 1 && ast[path[0].kind] == "Pi")
+                        && let X::Lambda(ps, body) = &ast[args[0].kind.value].kind => {
+                        ensure(ps.iter().all(|p| p.kind.mode == Mode::Explicit), "expected explicit indices")?;
+                        index_syntax.extend(ps.iter().map(|p| (Some(p.kind.name.kind), p.kind.ty)));
+                        tail = Some(*body)
                     }
                     _ => return Err("expected small family".into()),
                 }
@@ -353,6 +396,7 @@ impl Module {
             ast,
             module: self,
             function: None,
+            deep: false,
             recursive_defaults: &[],
             recursive_parent: None,
             late: vec![],
@@ -366,8 +410,10 @@ impl Module {
         };
         let defaults = el.header(h, false)?;
         let mut values = vec![];
+        // A family without a level of its own is as large as its generic parameters.
+        let own = sort.is_none();
         let mut sort = sort.map(|i| el.level(i, 0)).transpose()?.unwrap_or(0);
-        if matches!(item, Item::Inductive(_, None, _) | Item::Struct(_, None, _) | Item::Coinductive(_, None, _)) {
+        if own {
             for (p, &(_, t)) in h.params.iter().zip(el.ctx.iter()) {
                 if p.kind.generic && let Sort(l) = el.a.get(t) {
                     sort = el.a.levels.max(sort, l)?;
@@ -377,10 +423,10 @@ impl Module {
         let p = el.ctx.len();
         ensure(p + index_syntax.len() < 64, "too many indices")?;
         let mut indices = vec![];
-        for i in index_syntax {
+        for (name, i) in index_syntax {
             let t = el.ty(i, 0)?.0;
             indices.push(t);
-            el.ctx.push((None, t));
+            el.ctx.push((name, t));
         }
         let count = indices.len();
         if !co {
@@ -430,10 +476,7 @@ impl Module {
                         _ => break,
                     }
                 }
-                let head = match el.ast[end].kind {
-                    X::Call(f, _) | X::Generic(f, ..) => f,
-                    _ => end,
-                };
+                let head = el.applied(end).0;
                 if let Some(&(member, arity)) = el.family_head(head).and_then(|n| targets.get(n))
                     && !binders.iter().flat_map(|(_, ps)| *ps)
                         .any(|p| Some(el.ast[p.kind.name.kind]) == el.name(head))
@@ -447,7 +490,9 @@ impl Module {
                             el.params(ps, 0)?;
                         }
                     }
-                    let xs = el.family_indices(end, h, arity)?;
+                    // Another member of the block has indices of its own.
+                    let known = (el.name(head) == Some(name)).then_some((p, &indices[..]));
+                    let xs = el.family_indices(end, h, arity, known)?;
                     let tele = el.ctx.drain(start..).map(|(_, t)| t).collect::<Vec<_>>();
                     el.locals.retain(|&i| i < start);
                     ensure(co || projections.is_empty(), "recursive struct")?;
@@ -478,12 +523,8 @@ impl Module {
             }
             let result = match result {
                 Some(i) => {
-                    let head = match el.ast[i].kind {
-                        X::Call(f, _) | X::Generic(f, ..) => f,
-                        _ => i,
-                    };
-                    ensure(el.family_head(head) == Some(name), "wrong constructor result")?;
-                    el.family_indices(i, h, count)?
+                    ensure(el.family_head(el.applied(i).0) == Some(name), "wrong constructor result")?;
+                    el.family_indices(i, h, count, Some((p, &indices)))?
                 }
                 None if count == 0 || co => vec![],
                 None => return Err("missing result indices".into()),
@@ -604,6 +645,13 @@ impl Arena {
             ensure(matches!(self.get(x), Var(_)), "expected recursive fold")?;
             args.push(x);
             term = f;
+        }
+        // The results at all parts, of which only the first is wanted here.
+        if let Fst(both) = self.get(term) {
+            let both = self.close_recursive_fold(module, both, parent)?;
+            let term = self.put(Fst(both))?;
+            args.reverse();
+            return self.apply(term, &args);
         }
         let ElimNat(motive, mut base, mut step, x) = self.get(term) else {
             return Err("expected recursive fold".into());
@@ -738,6 +786,20 @@ impl Arena {
         }
         Ok(body)
     }
+    fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
+        for &(_, t) in ds.iter().rev() { body = self.put(Pi(t, body))? }
+        Ok(body)
+    }
+    // The types of a function field's first `arity` arguments.
+    fn telescope(&self, mut ty: E, arity: usize) -> Result<Vec<(Option<SymId>, E)>> {
+        let mut tele = vec![];
+        for _ in 0..arity {
+            let Pi(a, b) = self.get(ty) else { return Err("missing child domain".into()) };
+            tele.push((None, a));
+            ty = b;
+        }
+        Ok(tele)
+    }
     pub(super) fn fields(&mut self, module: &Module, id: u32, ls: u32, args: &[E]) -> Result<E> {
         let mut t = self.import(
             module,
@@ -766,12 +828,21 @@ impl Elab<'_, '_> {
         self.local(path[0].kind).is_none().then_some(name)
     }
 
-    fn family_indices(&mut self, i: Index, h: &s::Header, n: usize) -> Result<Vec<E>> {
-        let (head, args) = match &self.ast[i].kind {
-            X::Call(f, args) | X::Generic(f, args, _) => (*f, args.as_slice()),
-            X::Path(_) | X::Universes(..) => (i, &[][..]),
-            _ => return Err("expected family".into()),
-        };
+    /// The head of `F<A>(x, y)`, its type arguments and its other arguments.
+    fn applied(&self, mut i: Index) -> (Index, &[s::Node<s::Arg>], &[s::Node<s::Arg>]) {
+        let (mut types, mut values) = (&[][..], &[][..]);
+        if let X::Call(f, args) = &self.ast[i].kind { (i, values) = (*f, args) }
+        if let X::Generic(f, args, _) = &self.ast[i].kind { (i, types) = (*f, args) }
+        (i, types, values)
+    }
+
+    /// The `n` indices that a use of the family `h` ends with. Its parameters
+    /// come first and never vary, so generic and instance ones may be left out.
+    /// `known` holds the number of parameters and the types of the indices.
+    fn family_indices(&mut self, i: Index, h: &s::Header, n: usize, known: Option<(usize, &[E])>) -> Result<Vec<E>> {
+        let (head, types, values) = self.applied(i);
+        let args: Vec<_> = types.iter().chain(values).map(|a| (a.kind.name.is_none(), a.kind.value)).collect();
+        let generic = !types.is_empty();
         if let X::Universes(_, levels) = &self.ast[head].kind {
             ensure(levels.len() == h.universes.len(), "universe arity mismatch")?;
             for (j, &level) in levels.iter().enumerate() {
@@ -780,21 +851,35 @@ impl Elab<'_, '_> {
                 self.a.levels.unify(actual, expected).map_err(|e| e.at(self.ast[level].span))?;
             }
         }
-        ensure(
-            args.len() == h.params.len() + n && args.iter().all(|a| a.kind.name.is_none()),
-            "family arity",
-        )?;
-        for (j, (a, p)) in args.iter().zip(&h.params).enumerate() {
+        let shown = [(true, true), (true, false), (false, true), (false, false)].into_iter()
+            .filter(|&(types, _)| types || !generic)
+            .map(|(types, insts)| h.params.iter().enumerate()
+                .filter(|(_, p)| (types || !p.kind.generic) && (insts || p.kind.mode != Mode::Inst)).collect::<Vec<_>>())
+            .find(|ps| ps.len() + n == args.len());
+        let shown = shown.filter(|_| args.iter().all(|a| a.0)).ok_or("family arity")?;
+        for (&(_, a), &(j, p)) in args.iter().zip(&shown) {
+            // The parameters are fixed here, so `_` can only be one of them.
             ensure(
-                self.name(a.kind.value) == Some(self.ast[p.kind.name.kind])
+                matches!(self.ast[a].kind, X::Hole(None)) || self.name(a) == Some(self.ast[p.kind.name.kind])
                     && self.ctx.iter().rposition(|x| x.0 == Some(p.kind.name.kind)) == Some(j),
                 "nonuniform parameters",
             )?;
         }
-        args[h.params.len()..]
-            .iter()
-            .map(|a| self.infer(a.kind.value, 0).map(|x| x.0))
-            .collect::<Result<_>>()
+        let args = &args[shown.len()..];
+        let Some((params, domains)) = known else {
+            return args.iter().map(|&(_, a)| self.infer(a, 0).map(|x| x.0)).collect();
+        };
+        let mut t = self.a.put(Nat)?;
+        for &domain in domains.iter().rev() { t = self.a.put(Pi(domain, t))? }
+        t = self.a.shift(t, (self.ctx.len() - params) as u32)?;
+        let mut out = vec![];
+        for &(_, a) in args {
+            let Pi(domain, rest) = self.a.get(t) else { return Err("family arity".into()) };
+            let x = self.check(a, domain, 0)?;
+            t = self.a.sub(rest, x)?;
+            out.push(x);
+        }
+        Ok(out)
     }
 
     // Only the field's own constructors compete with bare binders once
@@ -812,6 +897,8 @@ impl Elab<'_, '_> {
         match self.a.get(ty) {
             Global(id, _) if self.module.families.contains_key(&id) =>
                 Ok(owns_ctor(&self.module.families[&id])),
+            // A type variable has no constructors.
+            Var(_) => Ok(false),
             Pi(..) | Sigma(..) | Sort(_) | Unit(_) | Empty(_) | Id(..) | SEq(..) | Squash(_) => Ok(false),
             // A meta or stuck computation may later expose this
             // constructor. Counting it as a binder would lose a test.
@@ -945,6 +1032,10 @@ impl Elab<'_, '_> {
             goal = self.a.abstract_vars(goal,&args)?;
             for dom in domains.into_iter().rev() { goal = self.a.put(Pi(dom,goal))?; }
         }
+        let dependent = if let Var(i) = self.a.get(x) { self.a.depends_on(goal, i, d)? } else { false };
+        let recursive = self.function.is_some_and(|(_, target)| target == scrutinee);
+        let below = self.deep && recursive && annotation.is_none() && expected.is_some();
+        if below { goal = self.with_below((x, ty), goal, d)?; }
         // Keep the common nondependent two-arm case allocation-free
         // with respect to the pattern matrix.
         if annotation.is_none() && self.a.get(ty) == Nat && self.a.get(goal) == Nat
@@ -991,12 +1082,12 @@ impl Elab<'_, '_> {
             rows.push(Row { arm: i, test, columns: vec![], bindings: vec![] });
         }
         let mut matrix = Matrix {
-            arms, nat_motive: None, rebind: vec![], used: vec![false; arms.len()],
-            general, varied,
-            recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
+            arms, nat_motive: None, rebind: vec![], refined: vec![], used: vec![false; arms.len()],
+            general, varied, recursive, below, dependent,
             inferred: expected.is_none().then_some(goal),
         };
-        let result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
+        let mut result = self.split((x, ty), rows, goal, annotation, &mut matrix, d)?;
+        if below { result = self.a.put(Fst(result))?; }
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
         if !args.is_empty() {
             return Ok((self.a.apply(result, &args)?, expected.unwrap()));
@@ -1101,8 +1192,8 @@ impl Elab<'_, '_> {
             rows.push(row);
         }
         let mut matrix = Matrix {
-            arms, nat_motive: None, rebind: vec![], used: vec![false; arms.len()],
-            general: vec![], varied: 0,
+            arms, nat_motive: None, rebind: vec![], refined: vec![], used: vec![false; arms.len()],
+            general: vec![], varied: 0, below: false, dependent: false,
             recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(inner),
         };
@@ -1164,9 +1255,139 @@ impl Elab<'_, '_> {
         let x = self.a.put(Var(lift - 1))?;
         let ty = self.a.shift(self.ctx[pos].1, lift)?;
         let ty = self.a.whnf(self.module, ty, d)?;
-        let result = self.split((x, ty), rows, target, None, matrix, d)?;
+        matrix.below = self.deep && matrix.recursive && matrix.inferred.is_none();
+        let below = matrix.below;
+        if below { target = self.with_below((x, ty), target, d)?; }
+        let mut result = self.split((x, ty), rows, target, None, matrix, d)?;
+        if below { result = self.a.put(Fst(result))?; }
         matrix.rebind = vec![];
         self.a.apply(result, &args)
+    }
+
+    // A function can call itself on a part of a part, as in
+    // `Cons(a, Cons(b, rest)) => f(rest)`. The hypotheses only cover the direct
+    // parts, so such a function computes its results at all parts along with
+    // its own. This is the type of both: the goal at `x`, and for each direct
+    // part again the goal there and what lies below.
+    fn with_below(&mut self, (x, ty): (E, E), goal: E, d: usize) -> Result<E> {
+        let level = self.carrier_level(goal, d)?;
+        let sort = self.a.put(Sort(level))?;
+        let up = self.carrier_level(sort, d)?;
+        let at = self.a.abstract_vars(goal, &[x])?;
+        let at = self.a.put(Lam(ty, at))?;
+        let sorts = self.a.put(Lam(ty, sort))?;
+        let nothing = self.a.put(Unit(level))?;
+        let below = if self.a.get(ty) == Nat {
+            let (k, ih) = (self.a.put(Var(1))?, self.a.put(Var(1))?);
+            let at = self.a.shift(at, 2)?;
+            let at = self.a.put(App(at, k))?;
+            let both = self.a.put(Sigma(at, ih))?;
+            let step = self.a.put(Lam(sort, both))?;
+            let step = self.a.put(Lam(ty, step))?;
+            self.a.put(ElimNat(sorts, nothing, step, x))?
+        } else {
+            let (Global(id, ls), params) = self.a.head_args(ty) else { return Err("expected inductive".into()) };
+            let family = self.module.families.get(&id).ok_or("unknown family")?;
+            ensure(family.members == 1 && family.indices == 0 && !family.co, "expected recursive child")?;
+            let rec = self.a.levels.rec(family.rec, ls, up)?;
+            let rec = self.a.put(rec)?;
+            let mut r = self.a.apply(rec, &params)?;
+            r = self.a.put(App(r, sorts))?;
+            for (k, shape) in family.ctors.iter().enumerate() {
+                let start = self.ctx.len();
+                let mut t = self.a.fields(self.module, family.first_ctor + k as u32, ls, &params)?;
+                for _ in 0..shape.fields {
+                    let Pi(dom, cod) = self.a.get(t) else { return Err("missing field".into()) };
+                    self.ctx.push((None, dom));
+                    t = cod;
+                }
+                for (i, &(pos, _, arity)) in shape.children.iter().enumerate() {
+                    // The part, and the type below it, at the field's arguments.
+                    let dom = self.a.shift(self.ctx[start + pos].1, (shape.fields + i - pos) as u32)?;
+                    let tele = self.a.telescope(dom, arity)?;
+                    let ih = self.a.bind_pi(&tele, sort)?;
+                    self.ctx.push((None, ih));
+                }
+                let width = self.ctx.len() - start;
+                let mut all = None;
+                for (i, &(pos, _, arity)) in shape.children.iter().enumerate().rev() {
+                    let dom = self.a.shift(self.ctx[start + pos].1, (width - pos) as u32)?;
+                    let tele = self.a.telescope(dom, arity)?;
+                    let mut part = self.a.put(Var((width - 1 - pos + arity) as u32))?;
+                    let mut rest = self.a.put(Var((width - 1 - shape.fields - i + arity) as u32))?;
+                    for j in (0..arity as u32).rev() {
+                        let v = self.a.put(Var(j))?;
+                        part = self.a.put(App(part, v))?;
+                        rest = self.a.put(App(rest, v))?;
+                    }
+                    let at = self.a.shift(at, (width + arity) as u32)?;
+                    let at = self.a.put(App(at, part))?;
+                    let rest = self.a.shift(rest, 1)?;
+                    let both = self.a.put(Sigma(at, rest))?;
+                    let both = self.a.bind_pi(&tele, both)?;
+                    all = Some(match all {
+                        None => both,
+                        Some(all) => { let all = self.a.shift(all, 1)?; self.a.put(Sigma(both, all))? }
+                    });
+                }
+                let minor = self.a.bind(&self.ctx[start..], all.unwrap_or(nothing))?;
+                self.ctx.truncate(start);
+                r = self.a.put(App(r, minor))?;
+            }
+            self.a.put(App(r, x))?
+        };
+        let below = self.a.shift(below, 1)?;
+        self.a.put(Sigma(goal, below))
+    }
+
+    // The value of an arm, together with the hypotheses of its constructor.
+    fn pair_below(&mut self, both: E, value: E, ih: usize, d: usize) -> Result<E> {
+        let Sigma(_, rest) = self.a.get(both) else { return Err("expected Sigma".into()) };
+        let mut ty = self.a.sub(rest, value)?;
+        let mut types = vec![];
+        for i in (0..ih as u32).rev() {
+            ty = self.a.whnf(self.module, ty, d)?;
+            if i == 0 { break }
+            types.push(ty);
+            let Sigma(_, rest) = self.a.get(ty) else { return Err("expected Sigma".into()) };
+            let v = self.a.put(Var(i))?;
+            ty = self.a.sub(rest, v)?;
+        }
+        let mut all = if ih == 0 {
+            let ty = self.a.whnf(self.module, ty, d)?;
+            let Unit(level) = self.a.get(ty) else { return Err("expected Unit".into()) };
+            self.a.put(Triv(level))?
+        } else { self.a.put(Var(0))? };
+        for (i, ty) in types.into_iter().rev().enumerate() {
+            let v = self.a.put(Var(i as u32 + 1))?;
+            all = self.a.put(Pair(ty, v, all))?;
+        }
+        self.a.put(Pair(both, value, all))
+    }
+
+    // Check an arm of a split that may also collect what lies below.
+    fn collected(
+        &mut self, rows: &[Row], ctor: (&str, usize, usize), refined: Option<Refined>,
+        goal: E, below: bool, matrix: &mut Matrix<'_>, d: usize,
+    ) -> Result<E> {
+        if !below { return self.branch(rows, ctor, refined, goal, matrix, d) }
+        let both = self.a.whnf(self.module, goal, d)?;
+        let Sigma(goal, _) = self.a.get(both) else { return Err("expected Sigma".into()) };
+        let value = self.branch(rows, ctor, refined, goal, matrix, d)?;
+        self.pair_below(both, value, ctor.2, d)
+    }
+
+    // Splitting a part whose results are at hand gives those of its own parts.
+    fn part_children(&mut self, x: E, start: usize, parts: &[(usize, u16, usize)]) {
+        let Var(i) = self.a.get(x) else { return };
+        let pos = start - 1 - i as usize;
+        let Some(parent) = self.children.iter().find(|c| c.field == pos && c.arity == 0 && c.below.is_some()).cloned() else { return };
+        for (k, &(field, _, arity)) in parts.iter().enumerate() {
+            let mut path = parent.below.clone().unwrap();
+            path.extend(std::iter::repeat_n(true, k + 1));
+            if k + 1 < parts.len() { path.push(false); }
+            self.children.push(Child { field: start + field, arity, below: Some(path), split: None, ..parent });
+        }
     }
 
     fn nat_child(&mut self, x: E, recursive: bool, varied: u64) {
@@ -1174,7 +1395,11 @@ impl Elab<'_, '_> {
         if recursive && self.function.is_some_and(|(h, _)| h.params.len() == n)
             && let Var(index) = self.a.get(x)
         {
-            self.children.push(Child { parameter: n - 1 - index as usize, field: n, ih: n + 1, varied, arity: 0 });
+            self.children.push(Child {
+                parameter: n - 1 - index as usize, field: n, ih: n + 1, varied, arity: 0, below: self.deep.then(Vec::new), split: None,
+            });
+        } else if self.deep {
+            self.part_children(x, n, &[(0, 0, 0)]);
         }
     }
 
@@ -1183,6 +1408,7 @@ impl Elab<'_, '_> {
         matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         self.a.tick(d)?;
+        let below = std::mem::take(&mut matrix.below);
         for row in &rows {
             match row.test {
                 Some(Test::Nat(_)) => ensure(self.a.get(ty) == Nat, "numeric pattern requires Nat")?,
@@ -1234,12 +1460,17 @@ impl Elab<'_, '_> {
                 let lifted = self.a.shift(motive, 2)?;
                 (base, ih, self.a.put(App(lifted, succ))?)
             };
-            let base = self.branch(&rows, ("Zero", 0, 0), base_ty, matrix, d + 1)?;
+            let zero = self.a.put(Zero)?;
+            let zero = self.refined(x, self.ctx.len(), zero);
+            let base = self.collected(&rows, ("Zero", 0, 0), zero, base_ty, below, matrix, d + 1)?;
             let saved = self.children.len();
             self.nat_child(x, matrix.recursive && annotation.is_none(), matrix.varied);
+            let k = self.a.put(Var(1))?;
+            let succ = self.a.put(Succ(k))?;
+            let succ = self.refined(x, self.ctx.len(), succ).map(|r| Refined { depth: r.depth + 2, ..r });
             self.ctx.push((None, ty));
             self.ctx.push((None, ih));
-            let step = self.branch(&rows, ("Succ", 1, 1), expected, matrix, d + 1)?;
+            let step = self.collected(&rows, ("Succ", 1, 1), succ, expected, below, matrix, d + 1)?;
             self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.put(Lam(ih, step))?;
@@ -1269,20 +1500,24 @@ impl Elab<'_, '_> {
             },
             None => &[],
         };
+        // The variable can keep its name if nothing here depends on it or on
+        // its indices. Then it also keeps the type that it was declared with.
+        let mut follows = family.indices == 0 || annotation.is_some();
+        for &e in indices.iter().chain([&x]) {
+            if let Var(i) = self.a.get(e) { follows |= self.a.depends_on(goal, i, d)?; }
+        }
         let mut targets = indices.to_vec();
         targets.push(x);
         let mut impossible = vec![false; family.ctors.len()];
         let split = if annotation.is_none() && family.members == 1 && indices.len() == 1
-            && let Some(case) = self.nat_shape(indices[0], d)?
+            && let Some(case) = self.known_index(indices[0], d)?
         {
             for (j, skip) in impossible.iter_mut().enumerate() {
                 let ctor = family.first_ctor + j as u32;
                 let mut t = self.a.fields(self.module, ctor, ls, params)?;
                 while let Pi(_, cod) = self.a.get(t) { t = cod }
                 let App(_, index) = self.a.get(t) else { return Err("missing index".into()) };
-                *skip = matches!((case, self.nat_shape(index, d)?),
-                    (NatIndex::Zero, Some(NatIndex::Succ(_))) |
-                    (NatIndex::Succ(_), Some(NatIndex::Zero)));
+                *skip = self.known_index(index, d)?.is_some_and(|other| case.clashes(other));
             }
             impossible.contains(&true).then_some(case)
         } else { None };
@@ -1361,34 +1596,39 @@ impl Elab<'_, '_> {
                     for (index, &(pos, _, arity)) in shape.children.iter().enumerate() {
                         self.children.push(Child {
                             parameter, varied: matrix.varied, field: start + pos, ih: start + n + index, arity,
+                            below: self.deep.then(Vec::new), split: None,
                         });
                     }
+                } else if self.deep && family.members == 1 && family.indices == 0 {
+                    self.part_children(x, start, &shape.children);
                 }
+                let mut value = self.a.put(Global(ctor, ls))?;
+                value = self.a.apply(value, params)?;
+                value = self.a.shift(value, (n + ih) as u32)?;
+                for i in (ih..ih+n).rev() {
+                    let field = self.a.put(Var(i as u32))?;
+                    value = self.a.put(App(value, field))?;
+                }
+                let result = self.a.shift(t, ih as u32)?;
+                let refined = (member == id && follows).then(|| self.refined(x, start, value)).flatten()
+                    .map(|r| Refined { depth: start + n + ih, ty: (family.indices != 0).then_some(result), ..r });
                 let minor = if split.is_some() && impossible[k] {
                     self.a.put(Triv(level))?
                 } else if let Some(case) = split
                     && let App(_, index) = self.a.get(t)
-                    && self.nat_shape(index, d)?.is_none()
+                    && self.known_index(index, d)?.is_none()
                 {
                     // An unknown index may take either shape. Type-check
                     // the reachable arm, then guard its value by the same
                     // elimination as the motive.
                     let lift = (n + ih) as u32;
                     let expected = self.a.shift(goal, lift)?;
-                    let value = self.branch(&rows, (&shape.name, n, ih), expected, matrix, d + 1)?;
+                    let value = self.branch(&rows, (&shape.name, n, ih), refined, expected, matrix, d + 1)?;
                     let index = self.a.shift(index, ih as u32)?;
                     self.guard_minor(case, goal, level, lift, index, value)?
                 } else {
-                    let mut value = self.a.put(Global(ctor, ls))?;
-                    value = self.a.apply(value, params)?;
-                    value = self.a.shift(value, (n + ih) as u32)?;
-                    for i in (ih..ih+n).rev() {
-                        let field = self.a.put(Var(i as u32))?;
-                        value = self.a.put(App(value, field))?;
-                    }
-                    let result = self.a.shift(t, ih as u32)?;
                     let expected = self.specialize(motives[j], start, result, params.len(), value)?;
-                    self.branch(&rows, (&shape.name, n, ih), expected, matrix, d + 1)?
+                    self.collected(&rows, (&shape.name, n, ih), refined, expected, below, matrix, d + 1)?
                 };
                 self.children.truncate(saved);
                 let minor = self.a.bind(&self.ctx[start..], minor)?;
@@ -1411,6 +1651,23 @@ impl Elab<'_, '_> {
         self.a.put(App(r, x))
     }
 
+    // `value` stands for the variable `x` of a context of `depth`.
+    fn refined(&self, x: E, depth: usize, value: E) -> Option<Refined> {
+        let Var(i) = self.a.get(x) else { return None };
+        Some(Refined { pos: depth - 1 - i as usize, value, depth, ty: None })
+    }
+
+    // The constructor and its type, in the present context.
+    fn standing(&mut self, r: Refined) -> Result<(E, E)> {
+        let here = self.ctx.len();
+        let value = self.a.shift(r.value, (here - r.depth) as u32)?;
+        let ty = match r.ty {
+            Some(ty) => self.a.shift(ty, (here - r.depth) as u32)?,
+            None => self.a.shift(self.ctx[r.pos].1, (here - r.pos) as u32)?,
+        };
+        Ok((value, ty))
+    }
+
     fn specialize(&mut self, motive: E, start: usize, ty: E, params: usize, value: E) -> Result<E> {
         let (_, args) = self.a.head_args(ty);
         let m = self.a.shift(motive, (self.ctx.len() - start) as u32)?;
@@ -1418,25 +1675,38 @@ impl Elab<'_, '_> {
         self.a.put(App(m, value))
     }
 
-    // Only a known Zero/Succ clash rules out a constructor. A field
-    // variable or a stuck computation is still a reachable index.
-    fn nat_shape(&mut self, x: E, d: usize) -> Result<Option<NatIndex>> {
+    // Only a known clash rules out a constructor. A field variable or a
+    // stuck computation is still a reachable index.
+    fn known_index(&mut self, x: E, d: usize) -> Result<Option<KnownIndex>> {
         let x = self.a.whnf(self.module, x, d)?;
         Ok(match self.a.get(x) {
-            Zero | Lit(0) => Some(NatIndex::Zero),
-            Succ(k) => Some(NatIndex::Succ(k)),
-            n @ (Lit(_) | Big(_)) => Some(NatIndex::Succ(self.a.pred(n)?)),
+            Zero | Lit(0) => Some(KnownIndex::Zero),
+            Succ(k) => Some(KnownIndex::Succ(k)),
+            n @ (Lit(_) | Big(_)) => Some(KnownIndex::Succ(self.a.pred(n)?)),
+            Global(id, ls) => self.module.built_by(id).and_then(|family| {
+                let f = &self.module.families[&family];
+                let k = (id - f.first_ctor) as usize;
+                (f.params.is_empty() && f.members == 1 && f.indices == 0 && f.ctors[k].fields == 0
+                    && f.ctors.iter().all(|c| c.fields == 0)).then_some(KnownIndex::Case { family, ls, k })
+            }),
             _ => None,
         })
     }
 
     // The recursor still needs a checked minor for impossible constructors.
     // Unit at the motive level supplies a trivial impossible case.
-    fn index_goal(&mut self, case: NatIndex, goal: E, level: u32) -> Result<E> {
+    fn index_goal(&mut self, case: KnownIndex, goal: E, level: u32) -> Result<E> {
+        if let KnownIndex::Case { family, ls, k } = case {
+            let sort = self.a.put(Sort(level))?;
+            let unit = self.a.put(Unit(level))?;
+            let (goal, index) = (self.a.shift(goal, 2)?, self.a.put(Var(1))?);
+            let up = self.a.levels.add(level, 1)?;
+            return self.by_case((family, ls, k), sort, up, (goal, unit), index)
+        }
         let nat = self.a.put(Nat)?;
         let sort = self.a.put(Sort(level))?;
         let unit = self.a.put(Unit(level))?;
-        let (base, step) = if let NatIndex::Succ(k) = case {
+        let (base, step) = if let KnownIndex::Succ(k) = case {
             (unit, self.a.abstract_vars(goal, &[k])?)
         } else {
             (goal, unit)
@@ -1451,7 +1721,33 @@ impl Elab<'_, '_> {
         self.a.put(ElimNat(family, base, step, index))
     }
 
-    fn guard_minor(&mut self, case: NatIndex, goal: E, level: u32, lift: u32, index: E, value: E) -> Result<E> {
+    // Take an enumeration apart: `hit` at constructor `k`, `miss` elsewhere.
+    fn by_case(
+        &mut self, (family, ls, k): (u32, u32, usize), motive: E, level: u32, (hit, miss): (E, E), index: E,
+    ) -> Result<E> {
+        let f = &self.module.families[&family];
+        let ty = self.a.put(Global(family, ls))?;
+        let motive = self.a.put(Lam(ty, motive))?;
+        let rec = self.a.levels.rec(f.rec, ls, level)?;
+        let rec = self.a.put(rec)?;
+        let mut args = vec![motive];
+        args.extend((0..f.ctors.len()).map(|j| if j == k { hit } else { miss }));
+        args.push(index);
+        self.a.apply(rec, &args)
+    }
+
+    fn guard_minor(&mut self, case: KnownIndex, goal: E, level: u32, lift: u32, index: E, value: E) -> Result<E> {
+        if let KnownIndex::Case { family, ls, k } = case {
+            let triv = self.a.put(Triv(level))?;
+            // The index is the bound variable of the motive.
+            let body = self.index_goal(case, goal, level)?;
+            let body = self.a.sub(body, triv)?;
+            let ty = self.a.put(Global(family, ls))?;
+            let family_goal = self.a.put(Lam(ty, body))?;
+            let family_goal = self.a.shift(family_goal, lift)?;
+            let Lam(_, body) = self.a.get(family_goal) else { unreachable!() };
+            return self.by_case((family, ls, k), body, level, (value, triv), index)
+        }
         let nat = self.a.put(Nat)?;
         let triv = self.a.put(Triv(level))?;
         // Remove the unused scrutinee binder, leaving a family on Nat.
@@ -1460,8 +1756,8 @@ impl Elab<'_, '_> {
         let family = self.a.put(Lam(nat, body))?;
         let family = self.a.shift(family, lift)?;
         let (base, step) = match case {
-            NatIndex::Zero => (value, triv),
-            NatIndex::Succ(k) => {
+            KnownIndex::Zero | KnownIndex::Case { .. } => (value, triv),
+            KnownIndex::Succ(k) => {
                 let k = self.a.shift(k, lift)?;
                 (triv, self.a.abstract_vars(value, &[k])?)
             }
@@ -1476,11 +1772,41 @@ impl Elab<'_, '_> {
     }
 
     fn branch(
-        &mut self, rows: &[Row], (name, fields, ih): (&str, usize, usize),
+        &mut self, rows: &[Row], (name, fields, ih): (&str, usize, usize), refined: Option<Refined>,
         goal: E, matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         let start = self.ctx.len();
         let pending = std::mem::take(&mut matrix.rebind);
+        // The copies below take the place of the bindings they generalize.
+        let saved = (matrix.refined.clone(), self.children.clone());
+        let moved = |pos: usize| pending.binary_search(&pos).map_or(pos, |i| start + i);
+        let old = pending.iter().map(|&pos| self.a.put(Var((start - 1 - pos) as u32))).collect::<Result<Vec<_>>>()?;
+        // Earlier constructors contain the field that is split now.
+        let inner = match refined {
+            Some(r) => Some((self.a.put(Var((start - 1 - r.pos) as u32))?, r.value)),
+            None => None,
+        };
+        for r in &mut matrix.refined {
+            for e in [Some(&mut r.value), r.ty.as_mut()].into_iter().flatten() {
+                *e = self.a.shift(*e, (start - r.depth) as u32)?;
+                if let Some((x, split)) = inner {
+                    *e = self.a.abstract_vars(*e, &[x])?;
+                    *e = self.a.sub(*e, split)?;
+                }
+            }
+            r.depth = start;
+        }
+        matrix.refined.extend(refined);
+        for r in &mut matrix.refined {
+            for e in [Some(&mut r.value), r.ty.as_mut()].into_iter().flatten() {
+                *e = self.a.abstract_vars(*e, &old)?;
+            }
+            (r.pos, r.depth) = (moved(r.pos), start + pending.len());
+        }
+        for c in self.children.iter_mut() {
+            (c.field, c.ih) = (moved(c.field), moved(c.ih));
+            c.split = matrix.refined.iter().rev().find(|r| r.pos == c.field).map(|r| (r.value, r.depth));
+        }
         let mut target = goal;
         for &pos in &pending {
             let head = self.a.whnf(self.module, target, d)?;
@@ -1490,6 +1816,7 @@ impl Elab<'_, '_> {
         }
         let value = self.specialized_branch(rows, (name, fields, ih), target, matrix, d, &pending)?;
         matrix.rebind = pending;
+        (matrix.refined, *self.children) = saved;
         let value = self.a.bind(&self.ctx[start..], value)?;
         self.ctx.truncate(start);
         Ok(value)
@@ -1629,6 +1956,12 @@ impl Elab<'_, '_> {
         let mut aliased = vec![];
         for &(pos, name) in &first.bindings {
             ensure(first.bindings.len() == 1 || names.insert(name), "duplicate binder")?;
+            if let Some(&r) = matrix.refined.iter().rev().find(|r| r.pos == pos) {
+                let (value, ty) = self.standing(r)?;
+                self.lets.push((Some(name), self.ctx.len(), value, ty));
+                aliased.push(pos);
+                continue
+            }
             if self.ctx[pos].0.is_none() { self.ctx[pos].0 = Some(name); continue }
             // The value is a variable that keeps its own name as well.
             let lift = (self.ctx.len() - pos) as u32;
@@ -1636,6 +1969,18 @@ impl Elab<'_, '_> {
             let ty = self.a.shift(self.ctx[pos].1, lift)?;
             self.lets.push((Some(name), self.ctx.len(), value, ty));
             aliased.push(pos);
+        }
+        // The generalized parameters have the constructor in their types, and
+        // so has the goal. A final `_` has no other name for the value.
+        if !matrix.general.is_empty()
+            || matrix.dependent && matches!(self.ast[matrix.arms[first.arm].kind.pat].kind, Pattern::Wild)
+        {
+            for &r in &matrix.refined {
+                let Some(name) = self.ctx[r.pos].0 else { continue };
+                if first.bindings.iter().any(|b| b.1 == name) { continue }
+                let (value, ty) = self.standing(r)?;
+                self.lets.push((Some(name), self.ctx.len(), value, ty));
+            }
         }
         let body = matrix.arms[first.arm].kind.body;
         let start = self.ctx.len();
