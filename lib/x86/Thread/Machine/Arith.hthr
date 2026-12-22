@@ -41,3 +41,16 @@ theorem same_entry(a, b, x: Nat, p: mod(a, 8) == 0, q: mod(b, 8) == 0, h: Le(a, 
 }
 
 theorem from_zero(n: Nat): 0 + n == n { by omega }
+
+theorem last_or_before(y, x: Nat, h: Lt(y, x + 1)): Or::<Lt(y, x), y == x> {
+    match lt_or_ge(y, x) {
+        Inl(below) => Inl(below),
+        Inr(above) => Inr(by omega)
+    }
+}
+
+theorem up_one({ t, x: Nat }, h: Le(t, x)): Le(t, x + 1) { by omega }
+
+theorem one_later(x, d: Nat): (x + 1) + d == x + Succ(d) { by omega }
+
+theorem no_later({ x, u: Nat }, h: x + 0 == u): x == u { by omega }
