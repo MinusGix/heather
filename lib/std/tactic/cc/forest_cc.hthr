@@ -58,16 +58,16 @@ fn forest_apps(u: UnionFind, e: ProofEdge, a, b: HGNode) → Bool { both(forest_
 
 fn forest_inject(u: UnionFind, e: ProofEdge, c: Nat, q: Pair<Nat, Nat>) → Bool { both(uf_connected(u, e.arg_a, c), forest_oriented(e, q.fst, q.snd)) }
 
-fn forest_check_apps(g: CCGraph, u: UnionFind, e: ProofEdge, a: HGNode) → Bool { Option_is_some_and(node_at(g, e.arg_b), forest_apps(u, e, a)) }
+fn forest_check_apps(g: CCGraph, u: UnionFind, e: ProofEdge, a: HGNode) → Bool { Option::is_some_and(node_at(g, e.arg_b), forest_apps(u, e, a)) }
 
 fn forest_check_inject(g: CCGraph, u: UnionFind, e: ProofEdge) → Bool {
     let p := engine_divmod(e.arg_b, 65536);
-    Option_is_some_and(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst))
+    Option::is_some_and(forest_projection(g, e.arg_a, p.fst, p.snd), forest_inject(u, e, p.fst))
 }
 
 fn forest_ready(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, e: ProofEdge) → Bool {
     let u := f.current.forest;
-    choose(same(e.kind, 1), Option_is_some_and(nth(g.eqs, e.arg_a), forest_given(e)), choose(same(e.kind, 2), Option_is_some_and(node_at(g, e.arg_a), forest_check_apps(g, u, e)), both(same(e.kind, 3), forest_check_inject(g, u, e))))
+    choose(same(e.kind, 1), Option::is_some_and(nth(g.eqs, e.arg_a), forest_given(e)), choose(same(e.kind, 2), Option::is_some_and(node_at(g, e.arg_a), forest_check_apps(g, u, e)), both(same(e.kind, 3), forest_check_inject(g, u, e))))
 }
 
 struct ForestPass {

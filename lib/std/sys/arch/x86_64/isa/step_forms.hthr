@@ -1958,7 +1958,7 @@ fn decode_step_form(bytes: List<BitVec(8)>) → Option<StepForm> {
     }
 }
 
-theorem step_form_unique(bytes: List<BitVec(8)>, a, b: StepForm, left: decode_step_form(bytes) == Some(a), right: decode_step_form(bytes) == Some(b)): a == b { Option_some_inj(a, b, chain(flip(left), right)) }
+theorem step_form_unique(bytes: List<BitVec(8)>, a, b: StepForm, left: decode_step_form(bytes) == Some(a), right: decode_step_form(bytes) == Some(b)): a == b { Option::some_inj(a, b, chain(flip(left), right)) }
 
 theorem rm_of_fields(a, b: Gpr, x, y: Bool): rm_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) == a { step_gpr_fields(a) }
 

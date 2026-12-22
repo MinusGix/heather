@@ -207,7 +207,7 @@ fn memory_store_after<M>(writes: ByteWrites<M>, store: MemoryStore, before: Mach
 
 fn MemoryStore_old<M>(store: MemoryStore, data: ByteReadAccess<M>, s: MachineState<M>) → BitVec(64) {
     match store {
-        OrIndexed(op) => Option_unwrap_or(read_word(data, s.memory, indexed_address(IndexedOr_operand(op), s.gprs)), BitVec::zero()),
+        OrIndexed(op) => Option::unwrap_or(read_word(data, s.memory, indexed_address(IndexedOr_operand(op), s.gprs)), BitVec::zero()),
         _ => BitVec::zero(),
     }
 }

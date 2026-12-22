@@ -9,9 +9,9 @@ theorem Stored::codec_entries<A>(s: Stored<A>, a: A): vector_of(s.write(a), s.la
 
 theorem Stored::codec_laws<A>(s: Stored<A>, exact: Stored::Exact(s)): PathLaws<Vector<BitVec(8)>(s.layout.size), A>(Stored::codec_path(s)) {
     MkPathLaws(λ v c a h => cong_fn(|x: A| Some(x), path_trans(cong_fn(s.read, Stored::codec_entries(s, a)), s.round(a))), λ v c h => {
-        let read := Option_some_inj(s.read(v.value), c, h);
+        let read := Option::some_inj(s.read(v.value), c, h);
         path_trans(cong_fn(|x: A| vector_of(s.write(x), s.layout.size, BitVec::zero()), path_sym(read)), path_trans(cong_fn(|bs: List<BitVec(8)>| vector_of(bs, s.layout.size, BitVec::zero()), exact(v.value, vector_entries_len(s.layout.size, v))), vector_of_entries_exact(s.layout.size, BitVec::zero(), v)))
-    }, λ v a b => Refl(), λ v a h => Option_none_ne_some(s.read(v.value), sym(Some(s.read(v.value)), None, h), Stored::codec_path(s).set(v, a) == v),)
+    }, λ v a b => Refl(), λ v a h => Option::none_ne_some(s.read(v.value), sym(Some(s.read(v.value)), None, h), Stored::codec_path(s).set(v, a) == v),)
 }
 
 // A stored value at a byte address is the window followed by its codec.

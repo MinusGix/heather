@@ -290,9 +290,9 @@ fn list_block(arg: STerm) → Option<ElabEnv> {
     lower_inductive(empty_env(), [76], SGeneric([65], SField([78], SEnd, SField([67], head, SEnd))))
 }
 
-theorem list_block_checked(): Option_map(list_block(SName([65])), |env: ElabEnv| env.history) == Some([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0)]) { Refl() }
+theorem list_block_checked(): Option::map(list_block(SName([65])), |env: ElabEnv| env.history) == Some([BlockDecl(CBind(ESort(Lit(0)), Closed), Member(Closed, Lit(0), Ctor(NoFields, Closed, Ctor(Recursive(0, Closed, Closed, Plain(Var(0), NoFields)), Closed, NoCtors)), NoMembers), 0)]) { Refl() }
 
-theorem list_block_nonuniform(): Option_is_none(list_block(SName(spellingNat()))) == true { Refl() }
+theorem list_block_nonuniform(): Option::is_none(list_block(SName(spellingNat()))) == true { Refl() }
 
 // P<A, B> { x: A, y: B }. In the context p: P<Nat, Unit>, p.y uses
 // projection slot 3 with the original order of type arguments.
@@ -316,7 +316,7 @@ fn pointed_block(i: Nat) → Bool {
     let a = SName([65]);
     let ty = SPi([65], sort, SPi(Nil, a, SCall(SName([77]), a)));
     let fields = SPi([77], SPi(Nil, sort, sort), SField([112], ty, SEnd));
-    Option_is_some(lower_class(empty_env(), [80], SCall(sort, SNum(i)), fields))
+    Option::is_some(lower_class(empty_env(), [80], SCall(sort, SNum(i)), fields))
 }
 
 theorem pointed_universe(): pointed_block(1) == true { Refl() }

@@ -954,10 +954,10 @@ fn decode(bs: List<BitVec(8)>) → Option<String> { decode_fuel(len(bs), bs) }
 
 theorem canonical_sound(bs: List<BitVec(8)>, result: Option<String>, s: String, p: canonical_decode(bs, result) == Some(s)): encode(s) == bs {
     match result generalizing (p) {
-        None => false_elim(Option_is_some_of_eq_some(None<String>, s, p)),
+        None => false_elim(Option::is_some_of_eq_some(None<String>, s, p)),
         Some(t) => {
             let ok := Bool::then_some(canonical_bytes(t, bs), Some(t), s, p);
-            J(|v: String, e: t == v| encode(v) == bs, canonical_iff(t, bs).mp(ok.left), Option_some_inj(t, s, ok.right))
+            J(|v: String, e: t == v| encode(v) == bs, canonical_iff(t, bs).mp(ok.left), Option::some_inj(t, s, ok.right))
         },
     }
 }
@@ -974,9 +974,9 @@ theorem decode_encode(s: String): decode(encode(s)) == Some(s) {
     }
 }
 
-theorem encode_injective(s, t: String, p: encode(s) == encode(t)): s == t { Option_some_inj(s, t, trans(Some(s), decode(encode(s)), Some(t), sym(decode(encode(s)), Some(s), decode_encode(s)), trans(decode(encode(s)), decode(encode(t)), Some(t), cong(decode, encode(s), encode(t), p), decode_encode(t)))) }
+theorem encode_injective(s, t: String, p: encode(s) == encode(t)): s == t { Option::some_inj(s, t, trans(Some(s), decode(encode(s)), Some(t), sym(decode(encode(s)), Some(s), decode_encode(s)), trans(decode(encode(s)), decode(encode(t)), Some(t), cong(decode, encode(s), encode(t), p), decode_encode(t)))) }
 
-fn is_utf8(bs: List<BitVec(8)>) → Bool { Option_is_some(decode(bs)) }
+fn is_utf8(bs: List<BitVec(8)>) → Bool { Option::is_some(decode(bs)) }
 
 fn utf8_valid(bs: List<BitVec(8)>) → Sort { Bool::IsTrue(is_utf8(bs)) }
 
@@ -987,11 +987,11 @@ struct Utf8 {
 
 fn Utf8_len(u: Utf8) → Nat { len(u.bytes) }
 
-fn force_string(o: Option<String>, w: Bool::IsTrue(Option_is_some(o))) → String { Option_get(o, w) }
+fn force_string(o: Option<String>, w: Bool::IsTrue(Option::is_some(o))) → String { Option::get(o, w) }
 
 fn Utf8_toString(u: Utf8) → String { force_string(decode(u.bytes), u.valid) }
 
-theorem force_string_ok(o: Option<String>, w: Bool::IsTrue(Option_is_some(o))): o == Some(force_string(o, w)) {
+theorem force_string_ok(o: Option<String>, w: Bool::IsTrue(Option::is_some(o))): o == Some(force_string(o, w)) {
     match o generalizing (w) {
         None => false_elim(w),
         Some(s) => Refl()
@@ -1000,11 +1000,11 @@ theorem force_string_ok(o: Option<String>, w: Bool::IsTrue(Option_is_some(o))): 
 
 theorem decode_toString(u: Utf8): decode(u.bytes) == Some(Utf8_toString(u)) { force_string_ok(decode(u.bytes), u.valid) }
 
-theorem toString_of_decode(u: Utf8, s: String, p: decode(u.bytes) == Some(s)): Utf8_toString(u) == s { Option_some_inj(Utf8_toString(u), s, trans(Some(Utf8_toString(u)), decode(u.bytes), Some(s), sym(decode(u.bytes), Some(Utf8_toString(u)), decode_toString(u)), p)) }
+theorem toString_of_decode(u: Utf8, s: String, p: decode(u.bytes) == Some(s)): Utf8_toString(u) == s { Option::some_inj(Utf8_toString(u), s, trans(Some(Utf8_toString(u)), decode(u.bytes), Some(s), sym(decode(u.bytes), Some(Utf8_toString(u)), decode_toString(u)), p)) }
 
 theorem utf8_ext(u, v: Utf8, p: u.bytes == v.bytes): u == v { J(|bs: List<BitVec(8)>, q: u.bytes == bs| (w: utf8_valid(bs)) → u == MkUtf8(bs, w), λ w => J(|z: utf8_valid(u.bytes), e: u.valid == z| u == MkUtf8(u.bytes, z), Refl(), Bool::is_true_unique(is_utf8(u.bytes), u.valid, w)), p)(v.valid) }
 
-theorem encoded_valid(s: String): is_utf8(encode(s)) == true { cong(Option_is_some<String>, decode(encode(s)), Some(s), decode_encode(s)) }
+theorem encoded_valid(s: String): is_utf8(encode(s)) == true { cong(Option::is_some<String>, decode(encode(s)), Some(s), decode_encode(s)) }
 
 fn ofString(s: String) → Utf8 { MkUtf8(encode(s), Bool::is_true_of_eq(is_utf8(encode(s)), encoded_valid(s))) }
 

@@ -28,7 +28,7 @@ fn walk_item_reduced(item: Asm, p: Prog) → WalkItem {
     }
 }
 
-fn walk_item(p: Prog, offset: Nat) → Option<WalkItem> { Option_map(walk_find(p, offset), |item: Asm| walk_item_reduced(item, p)) }
+fn walk_item(p: Prog, offset: Nat) → Option<WalkItem> { Option::map(walk_find(p, offset), |item: Asm| walk_item_reduced(item, p)) }
 
 theorem walk_at_start(name: Nat, item: Asm): walk_find(At(Start, name, item), 0) == Some(item) { Refl() }
 

@@ -51,7 +51,7 @@ fn io_perm_file(start, length, n: Nat) → MemPerm { Bool::select(leb(start, n),
 
 fn io_perm(start, base, size, length, n: Nat) → MemPerm { Bool::select(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n)) }
 
-fn io_cell_file(start: Nat, file: List<BitVec(8)>, n: Nat) → BitVec(8) { Bool::select(leb(start, n), Option_unwrap_or(nth(file, sub(n, start)), BitVec::zero()), BitVec::zero()) }
+fn io_cell_file(start: Nat, file: List<BitVec(8)>, n: Nat) → BitVec(8) { Bool::select(leb(start, n), Option::unwrap_or(nth(file, sub(n, start)), BitVec::zero()), BitVec::zero()) }
 
 fn io_cell(start, base: Nat, file: List<BitVec(8)>, n: Nat) → BitVec(8) { Bool::select(leb(base, n), BitVec::zero(), io_cell_file(start, file, n)) }
 
@@ -142,7 +142,7 @@ theorem io_cell_in_file(start, base: Nat, file: List<BitVec(8)>, i: Nat, byte: B
     let low = lt_of_lt_of_le(n, start + len(file), base, hi, fits);
     let index = chain(cong_fn(|k: Nat| sub(k, start), add_comm(start, i)), add_sub_cancel(i, start));
     let read = chain(cong_fn(nth(file), index), found);
-    let unwrap = |v: Option<BitVec(8)>| Option_unwrap_or(v, BitVec::zero());
+    let unwrap = |v: Option<BitVec(8)>| Option::unwrap_or(v, BitVec::zero());
     chain(Bool::picked_false(leb(base, n), BitVec::zero(), io_cell_file(start, file, n), leb_false(base, n, low)), chain(Bool::picked_true(leb(start, n), unwrap(nth(file, sub(n, start))), BitVec::zero(), leb_true(start, n, le_add_l(start, i))), cong_fn(unwrap, read)))
 }
 

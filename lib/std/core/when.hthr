@@ -129,7 +129,7 @@ theorem When_option_val<T, P>(w: When<T, P>, h: P): When_option(w) == Some(When_
 theorem When_option_some_iff<T, P>(w: When<T, P>): Iff::<Exists<T>(λ v => When_option(w) == Some(v)), P> {
     match w {
         Present(v, p) => MkIff(λ e => p, λ h => MkExists(v, Refl(Some(v)))),
-        Absent(n) => MkIff(λ e => Option_none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))),
+        Absent(n) => MkIff(λ e => Option::none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))),
     }
 }
 
@@ -148,16 +148,16 @@ theorem When_of_option<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) 
 
 theorem When_of_option_none<P, T>(d: Decide<P>, f: P → T, fails: ¬P): When_option(When_of<P, T>(d, f)) == None { When_option_none(When_of<P, T>(d, f), fails) }
 
-fn When_from_option<T>(o: Option<T>) → When<T, Option_IsSome(o)> {
+fn When_from_option<T>(o: Option<T>) → When<T, Option::IsSome(o)> {
     match o {
         Some(v) => Present(v, Triv),
         None => Absent<T, Empty>(|h: Empty| h)
     }
 }
 
-theorem When_from_option_val_some<T>(o: Option<T>, v: T, eq: o == Some(v), h: Squash(Option_IsSome(o))): When_val(When_from_option(o), h) == v { eq_subst_l<Option<T>>(|x: Option<T>| (p: Squash(Option_IsSome(x))) → When_val(When_from_option(x), p) == v, eq, λ p => Refl(v), h) }
+theorem When_from_option_val_some<T>(o: Option<T>, v: T, eq: o == Some(v), h: Squash(Option::IsSome(o))): When_val(When_from_option(o), h) == v { eq_subst_l<Option<T>>(|x: Option<T>| (p: Squash(Option::IsSome(x))) → When_val(When_from_option(x), p) == v, eq, λ p => Refl(v), h) }
 
-theorem When_from_option_val_eq<T>(a, b: Option<T>, eq: a == b, ha: Squash(Option_IsSome(a)), hb: Squash(Option_IsSome(b))): When_val(When_from_option(a), ha) == When_val(When_from_option(b), hb) { J(|x: Option<T>, q: a == x| (p: Squash(Option_IsSome(x))) → When_val(When_from_option(a), ha) == When_val(When_from_option(x), p), λ p => Refl(), eq)(hb) }
+theorem When_from_option_val_eq<T>(a, b: Option<T>, eq: a == b, ha: Squash(Option::IsSome(a)), hb: Squash(Option::IsSome(b))): When_val(When_from_option(a), ha) == When_val(When_from_option(b), hb) { J(|x: Option<T>, q: a == x| (p: Squash(Option::IsSome(x))) → When_val(When_from_option(a), ha) == When_val(When_from_option(x), p), λ p => Refl(), eq)(hb) }
 
 theorem When_restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q): (h: Squash(Q)) → When_val(When_restate<T, P, Q>(w, to, from), h) == When_val(w, squash_map(h, to)) {
     match w {

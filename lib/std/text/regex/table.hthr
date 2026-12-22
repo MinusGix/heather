@@ -141,13 +141,13 @@ fn Table_target(T: RegexTable, row: RegexRow, c: Nat) → Option<Nat> { nth(row.
 fn Table_advance(T: RegexTable, s, c: Nat, o: Option<RegexRow>) → Nat {
     match o {
         None => s,
-        Some(row) => Option_unwrap_or(Table_target(T, row, c), s)
+        Some(row) => Option::unwrap_or(Table_target(T, row, c), s)
     }
 }
 
 fn Table_next(T: RegexTable, s, c: Nat) → Nat { Table_advance(T, s, c, nth(T.rows, s)) }
 
-fn Table_accepting(T: RegexTable, s: Nat) → Bool { Option_is_some_and(nth(T.rows, s), λ row => row.accept) }
+fn Table_accepting(T: RegexTable, s: Nat) → Bool { Option::is_some_and(nth(T.rows, s), λ row => row.accept) }
 
 fn Table_dfa(T: RegexTable) → Dfa<Nat> { MkDfa(0, Table_next(T), Table_accepting(T)) }
 
@@ -160,9 +160,9 @@ fn Table_meaning(o: Option<RegexRow>, w: List<Nat>) → Sort {
 
 fn Table_Label(T: RegexTable, s: Nat, w: List<Nat>) → Sort { Table_meaning(nth(T.rows, s), w) }
 
-fn Table_points_to(T: RegexTable, q: Regex, s: Nat) → Bool { Option_is_some_and(nth(T.rows, s), λ target => Regex_eqb(target.expr, q)) }
+fn Table_points_to(T: RegexTable, q: Regex, s: Nat) → Bool { Option::is_some_and(nth(T.rows, s), λ target => Regex_eqb(target.expr, q)) }
 
-fn Table_entry_ok(T: RegexTable, row: RegexRow, p: Nat) → Bool { Option_is_some_and(Table_target(T, row, p), Table_points_to(T, Regex_deriv_simp(row.expr, p))) }
+fn Table_entry_ok(T: RegexTable, row: RegexRow, p: Nat) → Bool { Option::is_some_and(Table_target(T, row, p), Table_points_to(T, Regex_deriv_simp(row.expr, p))) }
 
 fn Table_entries_ok(T: RegexTable, row: RegexRow) → Bool { list_all_bit(Cons(0, T.cuts), Table_entry_ok(T, row)) }
 
@@ -179,14 +179,14 @@ theorem Table_label_some(T: RegexTable, s: Nat, w: List<Nat>, row: RegexRow, e: 
 theorem Table_label_none(T: RegexTable, s: Nat, w: List<Nat>, e: nth(T.rows, s) == None): Table_Label(T, s, w) → Empty { J(|o: Option<RegexRow>, h: None<RegexRow> == o| Table_meaning(o, w) → Empty, λ d => d, sym(nth(T.rows, s), None, e)) }
 
 theorem Table_points_to_label(T: RegexTable, q: Regex, s: Nat, w: List<Nat>, h: Table_points_to(T, q, s) == true): Iff<Table_Label(T, s, w), Regex_Denotes(q, w)> {
-    let found = Option_is_some_and_sound(nth(T.rows, s), |row: RegexRow| Regex_eqb(row.expr, q), h);
+    let found = Option::is_some_and_sound(nth(T.rows, s), |row: RegexRow| Regex_eqb(row.expr, q), h);
     let row = found.witness;
     iff_trans(Table_label_some(T, s, w, row, found.proof.left), Regex_denotes_eq(row.expr, q, w, Regex_eqb_sound(row.expr, q, found.proof.right)))
 }
 
 theorem Table_good_row(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, row: RegexRow, e: nth(T.rows, s) == Some(row)): And::<Regex_bit_same(row.accept, Regex_nullable(row.expr)) == true, Bool::and(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row)) == true> { Bool::and_true_split(Regex_bit_same(row.accept, Regex_nullable(row.expr)), Bool::and(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row)), all_bit_sound(T.rows, Table_row_ok(T), ok, row, nth_mem(T.rows, s, row, e))) }
 
-theorem Table_accept_label(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, o: Option<RegexRow>): nth(T.rows, s) == o → Iff::<Option_is_some_and(o, |row: RegexRow| row.accept) == true, Table_meaning(o, Nil)> {
+theorem Table_accept_label(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, o: Option<RegexRow>): nth(T.rows, s) == o → Iff::<Option::is_some_and(o, |row: RegexRow| row.accept) == true, Table_meaning(o, Nil)> {
     match o {
         None => λ e => MkIff(λ h => impossible(h), λ d => false_elim(d)),
         Some(row) => λ e => {
@@ -199,18 +199,18 @@ theorem Table_accept_label(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, 
 
 theorem Table_target_same(T: RegexTable, row: RegexRow, c, p: Nat, side: Regex_SameSide(T.cuts, p, c)): Table_target(T, row, p) == Table_target(T, row, c) { cong(nth(row.next), Regex_class(T.cuts, p), Regex_class(T.cuts, c), Regex_class_same(T.cuts, p, c, side)) }
 
-theorem Table_entry_label(T: RegexTable, row: RegexRow, s, c: Nat, w: List<Nat>, cut: Regex_cut_by(row.expr, T.cuts) == true, entries: Table_entries_ok(T, row) == true): Iff<Table_Label(T, Option_unwrap_or(Table_target(T, row, c), s), w), Regex_Denotes(row.expr, Cons(c, w))> {
+theorem Table_entry_label(T: RegexTable, row: RegexRow, s, c: Nat, w: List<Nat>, cut: Regex_cut_by(row.expr, T.cuts) == true, entries: Table_entries_ok(T, row) == true): Iff<Table_Label(T, Option::unwrap_or(Table_target(T, row, c), s), w), Regex_Denotes(row.expr, Cons(c, w))> {
     let p = Regex_rep(T.cuts, c);
     let side = Regex_rep_side(T.cuts, c);
     let q = Regex_deriv_simp(row.expr, p);
     let entry = all_bit_sound(Cons(0, T.cuts), Table_entry_ok(T, row), entries, p, Regex_rep_mem(T.cuts, c));
-    let target = Option_is_some_and_sound(Table_target(T, row, p), Table_points_to(T, q), entry);
+    let target = Option::is_some_and_sound(Table_target(T, row, p), Table_points_to(T, q), entry);
     let i = target.witness;
     let a = Table_target(T, row, p);
     let b = Table_target(T, row, c);
     let eq = trans(b, a, Some(i), sym(a, b, Table_target_same(T, row, c, p, side)), target.proof.left);
-    let j = Option_unwrap_or(b, s);
-    let found = J(|k: Nat, h: i == k| Table_points_to(T, q, k) == true, target.proof.right, sym(j, i, Option_unwrap_or_some(b, i, s, eq)));
+    let j = Option::unwrap_or(b, s);
+    let found = J(|k: Nat, h: i == k| Table_points_to(T, q, k) == true, target.proof.right, sym(j, i, Option::unwrap_or_some(b, i, s, eq)));
     let deriv = Regex_deriv_simp_class(row.expr, T.cuts, p, c, side, cut);
     iff_trans(Table_points_to_label(T, q, j, w, found), iff_trans(Regex_denotes_eq(q, Regex_deriv_simp(row.expr, c), w, deriv), iff_trans(Regex_deriv_simp_same(row.expr, c, w), Regex_deriv_iff(row.expr, c, w))))
 }
@@ -278,10 +278,10 @@ fn Regex_explore(fuel: Nat, reps: List<Nat>, states: List<Regex>, i: Nat) → Li
     }
 }
 
-fn Regex_class_rep(bs: List<Nat>, k: Nat) → Nat { Option_unwrap_or(find(Cons(0, bs), |p: Nat| same(Regex_class(bs, p), k)), 0) }
+fn Regex_class_rep(bs: List<Nat>, k: Nat) → Nat { Option::unwrap_or(find(Cons(0, bs), |p: Nat| same(Regex_class(bs, p), k)), 0) }
 
 // Use an out-of-bounds row for a transition the search did not reach.
-fn Regex_row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → RegexRow { MkRegexRow(q, Regex_nullable(q), map(reps, |p: Nat| Option_unwrap_or(Regex_index_in(states, Regex_deriv_simp(q, p)), len(states)))) }
+fn Regex_row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → RegexRow { MkRegexRow(q, Regex_nullable(q), map(reps, |p: Nat| Option::unwrap_or(Regex_index_in(states, Regex_deriv_simp(q, p)), len(states)))) }
 
 fn Regex_table_of(bs, reps: List<Nat>, states: List<Regex>) → RegexTable { MkRegexTable(bs, map(states, |q: Regex| Regex_row_of(reps, states, q))) }
 

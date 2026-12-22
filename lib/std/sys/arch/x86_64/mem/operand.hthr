@@ -507,7 +507,7 @@ struct MemoryStep<M>(access: ByteReadAccess<M>, form: MemoryForm, byte: BitVec(8
 theorem memory_effect_unique<A, B>(f: A → B, left, right: A, first, second: B, byte: left == right, a: first == f(left), b: second == f(right)): first == second { by rw(a, b, byte) }
 
 theorem memory_same<M>(access: ByteReadAccess<M>, form: MemoryForm, before, first, second: MachineState<M>, left, right: BitVec(8), left_step: MemoryStep<M>(access, form, left, before, first), right_step: MemoryStep<M>(access, form, right, before, second)): first == second {
-    let eq := Option_some_inj(left, right, chain(flip(left_step.present), right_step.present));
+    let eq := Option::some_inj(left, right, chain(flip(left_step.present), right_step.present));
     memory_effect_unique<BitVec(8), MachineState<M>>(|v: BitVec(8)| memory_after(form, v, before), left, right, first, second, eq, left_step.execution, right_step.execution)
 }
 

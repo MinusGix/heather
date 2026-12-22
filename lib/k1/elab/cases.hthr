@@ -32,7 +32,7 @@ fn family_cases(env: ElabEnv, s: LocalScope, major, motive, target: Expr, arms: 
                     Err(_) => None,
                     Ok(sig) => match apply_prefix(sig, prefix) {
                         None => None,
-                        Some(t) => Option_map(lower_minors(env, s, gens, go, subtract(rec, first), first, arms, apply_terms(Const(rec, levels), prefix), t), |f: Expr| App(f, major)),
+                        Some(t) => Option::map(lower_minors(env, s, gens, go, subtract(rec, first), first, arms, apply_terms(Const(rec, levels), prefix), t), |f: Expr| App(f, major)),
                     },
                 }
             },
@@ -59,7 +59,7 @@ fn lower_cases(env: ElabEnv, s: LocalScope, x, arms: STerm, g: CaseGoal, gens: L
                         _ => None,
                     },
                 };
-                Option_map(elim, specialize_goal(g))
+                Option::map(elim, specialize_goal(g))
             },
         },
     }

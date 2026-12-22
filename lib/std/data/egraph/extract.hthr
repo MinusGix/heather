@@ -83,4 +83,4 @@ fn eg_extract<Op, R>(g: EGraph<Op, R>, w: Op → Nat, root: Nat) → Option<ECho
 
 theorem eg_extract_same<Op, R>(g: EGraph<Op, R>, w: Op → Nat, u, v: Nat, h: eg_find(g, u) == eg_find(g, v)): eg_extract(g, w, u) == eg_extract(g, w, v) { cong(nat_map_get(eg_extract_table(eg_size(g), g, w)), eg_find(g, u), eg_find(g, v), h) }
 
-fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<Nat> { Option_map(x, |y: EChoice<Op>| y.cost) }
+fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<Nat> { Option::map(x, |y: EChoice<Op>| y.cost) }

@@ -79,7 +79,7 @@ fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { MkConsumes(|s
 
 // Proof-carrying replies let a recursive implementation establish its
 // postcondition as it parses. Forgetting evidence recovers an ordinary reply.
-fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result_map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward)) }
+fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result::map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward)) }
 
 // Projecting an ordinary reply still leaves its postcondition provable from the certificate.
 theorem forget_post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>): Post(source, begin, relation, forget_at(source, begin, relation, r)) {

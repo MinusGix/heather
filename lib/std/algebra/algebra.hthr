@@ -57,7 +57,7 @@ theorem max_of_le<A>(d: Cmp<A>, x, y: A, p: d.le(x, y)): max_of(d, x, y) == y = 
 
 theorem max_of_self<A>(d: Cmp<A>, x: A): max_of(d, x, x) == x = max_of_le(d, x, x, d.le_refl(x));
 
-fn or_default<A>(inst d: Default<A>, o: Option<A>) → A { Option_unwrap_or(o, d.default) }
+fn or_default<A>(inst d: Default<A>, o: Option<A>) → A { Option::unwrap_or(o, d.default) }
 
 fn identity_monoid<A>(op: A → A → A, e: A, assoc: (x, y, z: A) → op(op(x, y), z) == op(x, op(y, z)), left: (x: A) → op(e, x) == x, right: (x: A) → op(x, e) == x) → Monoid<A>(op) { MkMonoid(MkMonoidRel(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
 

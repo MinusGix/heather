@@ -421,7 +421,7 @@ namespace Bounds {
 namespace Memory {
     theorem refused_from_some<A, C>(k: Nat, m: Memory<A, C>, allowed: MemPerm → Bool, a: A, i: Nat, x: A, found: refused_from(m, allowed, a, i, k) == Some(x)): FirstRefused<A, C>(m, allowed, a, i, k, x) {
         match k generalizing (i, found) {
-            Zero => Option_none_ne_some(x, found, FirstRefused<A, C>(m, allowed, a, i, 0, x)),
+            Zero => Option::none_ne_some(x, found, FirstRefused<A, C>(m, allowed, a, i, 0, x)),
             Succ(j) with (ih) => {
                 let y := m.space.offset(a, i);
                 let b := allowed(m.perms(y));
@@ -433,7 +433,7 @@ namespace Memory {
                         Inr(h) => later.before(q, Bounds::first_or_later(i, q, lo, h), hi),
                     })
                 }, |no: b == false| {
-                    let e := Option_some_inj(y, x, chain(flip(Bool::picked_false(b, r, Some(y), no)), found));
+                    let e := Option::some_inj(y, x, chain(flip(Bool::picked_false(b, r, Some(y), no)), found));
                     MkFirstRefused(i, le_refl(i), Bounds::first(i, j), flip(e), chain(cong(|z: A| allowed(m.perms(z)), x, y, flip(e)), no), |q: Nat, lo: i <= q, hi: q < i| false_elim(Bounds::impossible(i, q, lo, hi)))
                 }, b, Refl())
             },
@@ -446,7 +446,7 @@ namespace Memory {
 
     fn set_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Memory<A, BitVec(8)> { set_span(m, a, BitVec::bytes_le(k, w)) }
 
-    fn read_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result_map(read_span(m, a, k), |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v)) }
+    fn read_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result::map(read_span(m, a, k), |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v)) }
 
     fn write_le<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Result<Memory<A, BitVec(8)>, Fault<A>> { write_span(m, a, BitVec::bytes_le(k, w)) }
 
@@ -459,7 +459,7 @@ namespace Memory {
 
     fn set_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Memory<A, BitVec(8)> { set_span(m, a, BitVec::bytes_be(k, w)) }
 
-    fn read_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result_map(read_span(m, a, k), |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(v)) }
+    fn read_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat) → Result<BitVec(byte_width(k)), Fault<A>> { Result::map(read_span(m, a, k), |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(v)) }
 
     fn write_be<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k))) → Result<Memory<A, BitVec(8)>, Fault<A>> { write_span(m, a, BitVec::bytes_be(k, w)) }
 
@@ -468,13 +468,13 @@ namespace Memory {
         chain(cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(u), get_span(set_span(m, a, v), a, k), v, get_set_span(m, laws, a, v, distinct)), BitVec::of_bytes_be_bytes_be(k, w))
     }
 
-    theorem read_le_allowed<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, all: Allows(m, Perm::reads, a, k)): read_le(m, a, k) == Ok(get_le(m, a, k)) { cong(|r: Result<Vector<BitVec(8)>(k), Fault<A>>| Result_map(r, |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v)), read_span(m, a, k), Ok<Vector<BitVec(8)>(k), Fault<A>>(get_span(m, a, k)), read_span_allowed(m, a, k, all)) }
+    theorem read_le_allowed<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, all: Allows(m, Perm::reads, a, k)): read_le(m, a, k) == Ok(get_le(m, a, k)) { cong(|r: Result<Vector<BitVec(8)>(k), Fault<A>>| Result::map(r, |v: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(v)), read_span(m, a, k), Ok<Vector<BitVec(8)>(k), Fault<A>>(get_span(m, a, k)), read_span_allowed(m, a, k, all)) }
 
     theorem write_le_allowed<A>(m: Memory<A, BitVec(8)>, a: A, k: Nat, w: BitVec(byte_width(k)), all: Allows(m, Perm::writes, a, k)): write_le(m, a, k, w) == Ok(set_le(m, a, k, w)) { write_span_allowed(m, a, BitVec::bytes_le(k, w), all) }
 
-    theorem read_write_le<A>(m: Memory<A, BitVec(8)>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, w: BitVec(byte_width(k)), distinct: Space::Distinct(m.space, a, k), readable: Allows(m, Perm::reads, a, k), writable: Allows(m, Perm::writes, a, k)): Result_and_then(write_le(m, a, k, w), |n: Memory<A, BitVec(8)>| read_le(n, a, k)) == Ok(w) {
+    theorem read_write_le<A>(m: Memory<A, BitVec(8)>, laws: SpaceLaws<A>(m.space), a: A, k: Nat, w: BitVec(byte_width(k)), distinct: Space::Distinct(m.space, a, k), readable: Allows(m, Perm::reads, a, k), writable: Allows(m, Perm::writes, a, k)): Result::and_then(write_le(m, a, k, w), |n: Memory<A, BitVec(8)>| read_le(n, a, k)) == Ok(w) {
         let after := set_le(m, a, k, w);
-        let first := cong(|r: Result<Memory<A, BitVec(8)>, Fault<A>>| Result_and_then(r, |n: Memory<A, BitVec(8)>| read_le(n, a, k)), write_le(m, a, k, w), Ok<Memory<A, BitVec(8)>, Fault<A>>(after), write_le_allowed(m, a, k, w, writable));
+        let first := cong(|r: Result<Memory<A, BitVec(8)>, Fault<A>>| Result::and_then(r, |n: Memory<A, BitVec(8)>| read_le(n, a, k)), write_le(m, a, k, w), Ok<Memory<A, BitVec(8)>, Fault<A>>(after), write_le_allowed(m, a, k, w, writable));
         chain(first, chain(read_le_allowed(after, a, k, readable), cong(Ok<BitVec(byte_width(k)), Fault<A>>, get_le(after, a, k), w, get_set_le(m, laws, a, k, w, distinct))))
     }
 }
@@ -485,9 +485,9 @@ namespace Memory {
     // Project readback at a single index without normalizing the full vector.
     theorem read_at<A, C>(m: Memory<A, C>, a: A, i, k, r, p: Nat, c: C, found: nth(get_from(m, a, i, k).value, r) == Some(c), at: p == r + i): get(m, m.space.offset(a, p)) == c {
         match k generalizing (i, r, found, at) {
-            Zero => Option_none_ne_some(c, found, get(m, m.space.offset(a, p)) == c),
+            Zero => Option::none_ne_some(c, found, get(m, m.space.offset(a, p)) == c),
             Succ(j) with (ih) => match r generalizing (found, at) {
-                Zero => chain(cong_fn(|q: Nat| get(m, m.space.offset(a, q)), at), Option_some_inj(get(m, m.space.offset(a, i)), c, found)),
+                Zero => chain(cong_fn(|q: Nat| get(m, m.space.offset(a, q)), at), Option::some_inj(get(m, m.space.offset(a, i)), c, found)),
                 Succ(n) => ih(Succ(i), n, found, shift_index(p, n, i, at)),
             },
         }

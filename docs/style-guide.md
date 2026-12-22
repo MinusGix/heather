@@ -55,7 +55,7 @@ A value parameter such as `<n: Nat>` still ranges over values of its type.
 
 ```heather
 fn or_default<A: Default>(o: Option<A>) → A {
-    Option_unwrap_or(o, A.default)
+    Option::unwrap_or(o, A.default)
 }
 
 fn below_default<A: Cmp + Default>(x: A) → Sort {

@@ -184,9 +184,9 @@ namespace Layout {
 namespace Field {
     theorem apart_from_nth(f: Field, others: List<Field>): ApartFrom(f, others) → (i: Nat) → (g: Field) → nth(others, i) == Some(g) → Apart(f, g) {
         match others {
-            Nil => |h: Unit, i: Nat, g: Field, e: None<Field> == Some(g)| Option_none_ne_some(g, e, Apart(f, g)),
+            Nil => |h: Unit, i: Nat, g: Field, e: None<Field> == Some(g)| Option::none_ne_some(g, e, Apart(f, g)),
             Cons(a, rest) with (ih) => |h: ApartFrom(f, Cons(a, rest)), i: Nat| match i {
-                Zero => |g: Field, e: Some(a) == Some(g)| J(|x: Field, p: a == x| Apart(f, x), h.left, Option_some_inj(a, g, e)),
+                Zero => |g: Field, e: Some(a) == Some(g)| J(|x: Field, p: a == x| Apart(f, x), h.left, Option::some_inj(a, g, e)),
                 Succ(k) => ih(h.right, k),
             },
         }
@@ -251,9 +251,9 @@ namespace Layout {
 
     theorem fits_within(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i: Nat) → (f: Field) → nth(fields, i) == Some(f) → Field::Within(f, whole) {
         match fields {
-            Nil => |h: Unit, i: Nat, f: Field, e: None<Field> == Some(f)| Option_none_ne_some(f, e, Field::Within(f, whole)),
+            Nil => |h: Unit, i: Nat, f: Field, e: None<Field> == Some(f)| Option::none_ne_some(f, e, Field::Within(f, whole)),
             Cons(a, rest) with (ih) => |h: Fits(whole, Cons(a, rest)), i: Nat| match i {
-                Zero => |f: Field, e: Some(a) == Some(f)| J(|x: Field, p: a == x| Field::Within(x, whole), h.left, Option_some_inj(a, f, e)),
+                Zero => |f: Field, e: Some(a) == Some(f)| J(|x: Field, p: a == x| Field::Within(x, whole), h.left, Option::some_inj(a, f, e)),
                 Succ(k) => ih(h.right.right, k),
             },
         }
@@ -261,9 +261,9 @@ namespace Layout {
 
     theorem fits_apart_ordered(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i, d: Nat) → (f, g: Field) → nth(fields, i) == Some(f) → nth(fields, Succ(i) + d) == Some(g) → Field::Apart(f, g) {
         match fields {
-            Nil => |h: Unit, i, d: Nat, f, g: Field, e: None<Field> == Some(f), p: None<Field> == Some(g)| Option_none_ne_some(f, e, Field::Apart(f, g)),
+            Nil => |h: Unit, i, d: Nat, f, g: Field, e: None<Field> == Some(f), p: None<Field> == Some(g)| Option::none_ne_some(f, e, Field::Apart(f, g)),
             Cons(a, rest) with (ih) => |h: Fits(whole, Cons(a, rest)), i: Nat| match i {
-                Zero => |d: Nat, f, g: Field, e: Some(a) == Some(f), p: nth(rest, d) == Some(g)| J(|x: Field, q: a == x| Field::Apart(x, g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option_some_inj(a, f, e)),
+                Zero => |d: Nat, f, g: Field, e: Some(a) == Some(f), p: nth(rest, d) == Some(g)| J(|x: Field, q: a == x| Field::Apart(x, g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
                 Succ(k) => ih(h.right.right, k),
             },
         }

@@ -30,7 +30,7 @@ theorem List::prefix_below<A>(n: Nat, xs: List<A>, v: Vector<A>(n), h: List::pre
 
 theorem List::prefix_some<A>(n: Nat, xs: List<A>, v: Vector<A>(n), h: List::prefix(xs, n) == Some(v)): v.value == take(xs, n) {
     let u := vector_pack(n, take(xs, n), len_take(xs, n, List::prefix_below(n, xs, v, h)));
-    cong_fn(vector_entries<A>(n), Option_some_inj(v, u, path_trans(path_sym(h), List::prefix_pack(xs, n, u, List::prefix_below(n, xs, v, h), Refl()))))
+    cong_fn(vector_entries<A>(n), Option::some_inj(v, u, path_trans(path_sym(h), List::prefix_pack(xs, n, u, List::prefix_below(n, xs, v, h), Refl()))))
 }
 
 theorem List::prefix_present<A>(n: Nat, xs: List<A>, h: n <= len(xs)): ∃ v: Vector<A>(n), List::prefix(xs, n) == Some(v) {
@@ -377,7 +377,7 @@ theorem PathIn::then_writes<A, V, W>(p: Path<List<A>, V>, q: Path<V, W>, sp: Spa
 
 // A part of a part lies where the outer part does: a field of an element
 // lies in the element's span.
-theorem PathIn::then<A, V, W>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), q: Path<V, W>): PathIn<A, W>(Path::then(p, q), sp) { MkPathIn(λ xs w => PathIn::then_shape(p, q, sp, pin, xs, w, p.get(xs), Refl()), λ xs w k out => PathIn::then_frame(p, q, sp, pin, xs, w, k, out, p.get(xs), Refl()), λ xs ys len agree => cong_fn(λ(o: Option<V>) => Option_and_then(o, q.get), pin.reads(xs, ys, len, agree)), λ xs ys w len agree k at => PathIn::then_writes(p, q, sp, pin, xs, ys, w, len, agree, k, at, p.get(xs), Refl(), path_sym(pin.reads(xs, ys, len, agree))),) }
+theorem PathIn::then<A, V, W>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), q: Path<V, W>): PathIn<A, W>(Path::then(p, q), sp) { MkPathIn(λ xs w => PathIn::then_shape(p, q, sp, pin, xs, w, p.get(xs), Refl()), λ xs w k out => PathIn::then_frame(p, q, sp, pin, xs, w, k, out, p.get(xs), Refl()), λ xs ys len agree => cong_fn(λ(o: Option<V>) => Option::and_then(o, q.get), pin.reads(xs, ys, len, agree)), λ xs ys w len agree k at => PathIn::then_writes(p, q, sp, pin, xs, ys, w, len, agree, k, at, p.get(xs), Refl(), path_sym(pin.reads(xs, ys, len, agree))),) }
 
 // ---------------------------------------------------------------------------
 // Apart, decided by the spans
@@ -420,7 +420,7 @@ theorem Path::elems_apart<A>(i, k: Nat, ne: ¬(i == k)): PathApart<List<A>, A, A
 
 theorem Path::hold_while_store<A>(xs: List<A>, i, k: Nat, ne: ¬(i == k), v: A): Path::Keeps(Path::elem<A>(i), xs, Path::elem<A>(k).set(xs, v)) { Apart::keeps(Path::elems_apart<A>(i, k, ne), xs, v) }
 
-theorem Path::elem_not_apart_self(): ¬PathApart<List<Nat>, Nat, Nat>(Path::elem<Nat>(0), Path::elem<Nat>(0)) { λ apart => succ_ne_zero(0, Option_some_inj(1, 0, apart.left_after_right([0], 1))) }
+theorem Path::elem_not_apart_self(): ¬PathApart<List<Nat>, Nat, Nat>(Path::elem<Nat>(0), Path::elem<Nat>(0)) { λ apart => succ_ne_zero(0, Option::some_inj(1, 0, apart.left_after_right([0], 1))) }
 
 // Splitting at k produces two disjoint windows.
 theorem Path::split_apart<A>(k, m: Nat): PathApart<List<A>, Vector<A>(k), Vector<A>(m)>(Path::window<A>(0, k), Path::window<A>(k, m)) { PathIn::apart(Path::window_in<A>(0, k), Path::window_in<A>(k, m), λ j p q => excludes_le(j, k, Span::bounds(MkSpan(0, k), j, p).right, Span::bounds(MkSpan(k, m), j, q).left)) }

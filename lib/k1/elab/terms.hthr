@@ -65,7 +65,7 @@ fn elab_name(env: ElabEnv, s: LocalScope, n: List<Nat>) → Option<Expr> {
     }
 }
 
-fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<Nat>) → Bool { both(textEq(n, spelling), Option_is_none(resolve_name(env, s, n))) }
+fn is_primitive(env: ElabEnv, s: LocalScope, n, spelling: List<Nat>) → Bool { both(textEq(n, spelling), Option::is_none(resolve_name(env, s, n))) }
 
 fn term_type(env: ElabEnv, s: LocalScope, e: Expr) → Option<Expr> {
     match term_head(env.globals, infer(env.globals, 0, e, s.ctx)) {
@@ -117,12 +117,12 @@ fn elab_apply(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option
 
 fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<Nat>, x: STerm, go: TermStep) → Option<Expr> {
     match is_primitive(env, s, n, spellingSquash()) {
-        true => Option_map(go(s, x, None), |t: Expr| ESquash(t)),
+        true => Option::map(go(s, x, None), |t: Expr| ESquash(t)),
         false => match is_primitive(env, s, n, spellingUnsquashEmpty()) {
-            true => Option_map(go(s, x, None), |a: Expr| EUnsquashEmpty(a)),
+            true => Option::map(go(s, x, None), |a: Expr| EUnsquashEmpty(a)),
             false => match is_primitive(env, s, n, spellingMkSquash()) {
                 true => match go(s, x, None) {
-                    Some(a) => Option_map(term_type(env, s, a), |t: Expr| EMkSquash(t, a)),
+                    Some(a) => Option::map(term_type(env, s, a), |t: Expr| EMkSquash(t, a)),
                     None => None,
                 },
                 false => elab_apply(env, s, SName(n), x, go),
@@ -133,10 +133,10 @@ fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<Nat>, x: STerm, go: TermS
 
 fn elab_unary(env: ElabEnv, s: LocalScope, n: List<Nat>, x: STerm, go: TermStep) → Option<Expr> {
     match is_primitive(env, s, n, spellingSucc()) {
-        true => Option_map(go(s, x, Some(ENat)), |a: Expr| ESucc(a)),
+        true => Option::map(go(s, x, Some(ENat)), |a: Expr| ESucc(a)),
         false => match is_primitive(env, s, n, spellingRefl()) {
             true => match go(s, x, None) {
-                Some(a) => Option_map(term_type(env, s, a), |t: Expr| ERefl(t, a)),
+                Some(a) => Option::map(term_type(env, s, a), |t: Expr| ERefl(t, a)),
                 None => None,
             },
             false => match either(is_primitive(env, s, n, spellingPi()), is_primitive(env, s, n, spellingSigma())) {
@@ -161,7 +161,7 @@ fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<
         },
         SCall(SName(n), m) => match is_primitive(env, s, n, spellingElimEmpty()) {
             true => match go(s, m, None) {
-                Some(motive) => Option_map(go(s, a, None), |p: Expr| EElimEmpty(motive, p)),
+                Some(motive) => Option::map(go(s, a, None), |p: Expr| EElimEmpty(motive, p)),
                 None => None,
             },
             false => elab_apply(env, s, f, a, go),
@@ -171,7 +171,7 @@ fn elab_call(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<
             false => match is_primitive(env, s, n, spellingElimSquash()) {
                 true => match go(s, m, None) {
                     Some(motive) => match go(s, b, None) {
-                        Some(branch) => Option_map(go(s, a, None), |p: Expr| EElimSquash(motive, branch, p)),
+                        Some(branch) => Option::map(go(s, a, None), |p: Expr| EElimSquash(motive, branch, p)),
                         None => None,
                     },
                     None => None,
@@ -201,12 +201,12 @@ fn elab_binder(s: LocalScope, n: List<Nat>, a, b: STerm, goal: Option<Expr>, lam
 fn elab_eq(env: ElabEnv, s: LocalScope, a, b: STerm, go: TermStep) → Option<Expr> {
     match go(s, a, None) {
         Some(x) => match term_type(env, s, x) {
-            Some(t) => Option_map(go(s, b, Some(t)), |y: Expr| EId(t, x, y)),
+            Some(t) => Option::map(go(s, b, Some(t)), |y: Expr| EId(t, x, y)),
             None => None,
         },
         None => match go(s, b, None) {
             Some(y) => match term_type(env, s, y) {
-                Some(t) => Option_map(go(s, a, Some(t)), |x: Expr| EId(t, x, y)),
+                Some(t) => Option::map(go(s, a, Some(t)), |x: Expr| EId(t, x, y)),
                 None => None,
             },
             None => None,

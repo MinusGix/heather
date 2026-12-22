@@ -56,7 +56,7 @@ fn buf_push<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> {
     MkBacktrackUnionFind(MkUfImage(p.fst, append(u.current.trees, Cons(UfLeaf<R>(p.snd), Nil))), u.saved)
 }
 
-fn buf_proof<R>(v: UfImage<R>, a: Nat) → ProofTree<R> { Option_unwrap_or(nth(v.trees, uf_find(v.forest, a)), UfLeaf<R>(a)) }
+fn buf_proof<R>(v: UfImage<R>, a: Nat) → ProofTree<R> { Option::unwrap_or(nth(v.trees, uf_find(v.forest, a)), UfLeaf<R>(a)) }
 
 fn buf_explain<R>(u: BacktrackUnionFind<R>, a, b: Nat) → Option<List<UfStep<R>>> {
     match uf_connected(u.current.forest, a, b) {

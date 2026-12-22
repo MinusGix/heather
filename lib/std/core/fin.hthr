@@ -7,9 +7,9 @@ fn fin_pred_or(n: Nat, a: DataFin(Succ(n)), d: DataFin(n)) → DataFin(n) { or_p
 
 fn fin_is_zero(n: Nat, a: DataFin(Succ(n))) → Sort { a == None<DataFin(n)> }
 
-theorem fin_succ_inj(n: Nat, a, b: DataFin(n), h: fin_succ(n, a) == fin_succ(n, b)): a == b { Option_some_inj(a, b, h) }
+theorem fin_succ_inj(n: Nat, a, b: DataFin(n), h: fin_succ(n, a) == fin_succ(n, b)): a == b { Option::some_inj(a, b, h) }
 
-theorem fin_zero_ne_succ(n: Nat, a: DataFin(n), h: None<DataFin(n)> == fin_succ(n, a)): Empty { Option_none_ne_some(a, h, Empty) }
+theorem fin_zero_ne_succ(n: Nat, a: DataFin(n), h: None<DataFin(n)> == fin_succ(n, a)): Empty { Option::none_ne_some(a, h, Empty) }
 
 fn fin_all(n: Nat) → List<DataFin(n)> { finite_fin(n).elems }
 

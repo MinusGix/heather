@@ -135,7 +135,7 @@ theorem lists_read_alike(left: List<BitVec(8)>): (source: Nat → Option<BitVec(
         },
         Cons(x, xs) => λ source right => match right {
             Nil => λ length first second => false_elim(succ_ne_zero(len(xs), length)),
-            Cons(y, ys) => λ length first second => cons_eq(xs, ys, x, y, Option_some_inj(x, y, tree_trans(tree_flip(first(Zero, x, Refl())), second(Zero, y, Refl()))), lists_read_alike(xs, λ i => source(Succ(i)), ys, succ_inj(len(xs), len(ys), length), λ i byte found => first(Succ(i), byte, found), λ i byte found => second(Succ(i), byte, found))),
+            Cons(y, ys) => λ length first second => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(first(Zero, x, Refl())), second(Zero, y, Refl()))), lists_read_alike(xs, λ i => source(Succ(i)), ys, succ_inj(len(xs), len(ys), length), λ i byte found => first(Succ(i), byte, found), λ i byte found => second(Succ(i), byte, found))),
         },
     }
 }
@@ -145,11 +145,11 @@ theorem c_strings_alike(left: List<BitVec(8)>): (right: List<BitVec(8)>) → (so
     match left {
         Nil => λ right => match right {
             Nil => λ source here there => Refl(),
-            Cons(y, ys) => λ source here there => false_elim(there.right.left(Option_some_inj(y, BitVec::ofNat(0), tree_trans(tree_flip(there.left), here)))),
+            Cons(y, ys) => λ source here there => false_elim(there.right.left(Option::some_inj(y, BitVec::ofNat(0), tree_trans(tree_flip(there.left), here)))),
         },
         Cons(x, xs) => λ right => match right {
-            Nil => λ source here there => false_elim(here.right.left(Option_some_inj(x, BitVec::ofNat(0), tree_trans(tree_flip(here.left), there)))),
-            Cons(y, ys) => λ source here there => cons_eq(xs, ys, x, y, Option_some_inj(x, y, tree_trans(tree_flip(here.left), there.left)), c_strings_alike(xs, ys, λ i => source(i + 1), here.right.right, there.right.right)),
+            Nil => λ source here there => false_elim(here.right.left(Option::some_inj(x, BitVec::ofNat(0), tree_trans(tree_flip(here.left), there)))),
+            Cons(y, ys) => λ source here there => cons_eq(xs, ys, x, y, Option::some_inj(x, y, tree_trans(tree_flip(here.left), there.left)), c_strings_alike(xs, ys, λ i => source(i + 1), here.right.right, there.right.right)),
         },
     }
 }

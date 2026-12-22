@@ -115,7 +115,7 @@ fn Exchange_reads(past: List<Exchange>) → Nat {
 // terminal that takes everything.
 fn World_piped(chunks: List<List<BitVec(8)>>) → World() {
     λ past c => match c {
-        ReadCmd(_, max) => ReadBytes(take(Option_unwrap_or(nth(chunks, Exchange_reads(past)), Nil), max)),
+        ReadCmd(_, max) => ReadBytes(take(Option::unwrap_or(nth(chunks, Exchange_reads(past)), Nil), max)),
         WriteCmd(_, bytes) => Wrote(len(bytes)),
         OpenCmd(_) => OpenFailed(2),
         CloseCmd(_) => Closed,
@@ -143,7 +143,7 @@ theorem Io_against_trigger(c: LinuxCmd<Nat>, io: Io): Io_against(ITree_trigger(E
 
 // Sequencing is reading one tree after the other, from the world the first
 // leaves.
-theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Events_linux())): (io: Io) → Io_against(ITree_bind(Events_linux(), t, h), io) = Option_and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after)) {
+theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Events_linux())): (io: Io) → Io_against(ITree_bind(Events_linux(), t, h), io) = Option::and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after)) {
     match t {
         Ret(_) => λ io => Refl(),
         Tau(u) with (rec) => rec,

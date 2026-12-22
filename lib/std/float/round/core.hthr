@@ -166,7 +166,7 @@ fn m_of(F: Format, h: Nat) → Nat { shr(h, Succ(e_of(F, h))) }
 
 fn limit_h(F: Format) → Nat { mul(Succ(max_mag(F)), pow(2, Succ(F.span))) }
 
-fn down(F: Format, h: Nat) → Finite(F) { Option_unwrap_or(finite_checked(F, false, m_of(F, h), e_of(F, h)), max_finite(F)) }
+fn down(F: Format, h: Nat) → Finite(F) { Option::unwrap_or(finite_checked(F, false, m_of(F, h), e_of(F, h)), max_finite(F)) }
 
 fn float_after(F: Format, k, b: Nat) → Option<Finite(F)> {
     match same(Succ(k), ftop(F)) {
@@ -332,7 +332,7 @@ fn next_up(F: Format, f: Finite(F)) → Option<Finite(F)> {
     }
 }
 
-fn next_down(F: Format, f: Finite(F)) → Option<Finite(F)> { Option_map(next_up(F, fneg(F, f)), fneg(F)) }
+fn next_down(F: Format, f: Finite(F)) → Option<Finite(F)> { Option::map(next_up(F, fneg(F, f)), fneg(F)) }
 
 fn IsNextUp(F: Format, f: Finite(F), o: Option<Finite(F)>) → Sort {
     match o {

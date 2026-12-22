@@ -90,7 +90,7 @@ theorem Regex_utf8_decoded(r: Regex, bs: List<BitVec(8)>): Iff<Regex_Denotes(Reg
 
 theorem Regex_utf8_reject_invalid(r: Regex, bs: List<BitVec(8)>, bad: decode(bs) == None, h: Regex_Denotes(Regex_utf8(r), Regex_byte_values(bs))): Empty {
     let d = Regex_utf8_decoded(r, bs).mp(h);
-    Option_none_ne_some(d.value, trans(None, decode(bs), Some(d.value), sym(decode(bs), None, bad), d.decoded), Empty)
+    Option::none_ne_some(d.value, trans(None, decode(bs), Some(d.value), sym(decode(bs), None, bad), d.decoded), Empty)
 }
 
 // Numeric UTF-8 headers and the base-64 split used by the encoder.

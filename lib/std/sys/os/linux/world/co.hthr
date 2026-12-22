@@ -288,7 +288,7 @@ fn Io_write_all(io: Io, fd: BitVec(64), bytes: List<BitVec(8)>) → Partial<Muta
 // for each Tau or answered command.
 theorem Io_against_returns<R>(t: ITree<R>(Events_linux())): (io: Io) → (m: Mutated<Io, R>) → Io_against(t, io) = Some(m) → CoReturns<Mutated<Io, R>>(Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), t), io), m) {
     match t {
-        Ret(r) => λ io m e => tree_subst(Option_some_inj(MkMutated(io, r), m, e), λ y _ => CoReturns<Mutated<Io, R>>(Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), Ret(r)), io), y), @MkCoReturns(Mutated<Io, R>, Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), Ret(r)), io), MkMutated(io, r), 0, @TraceReturned(Mutated<Io, R>, Events_none(), MkMutated(io, r), TRet(MkMutated(io, r)), Refl()))),
+        Ret(r) => λ io m e => tree_subst(Option::some_inj(MkMutated(io, r), m, e), λ y _ => CoReturns<Mutated<Io, R>>(Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), Ret(r)), io), y), @MkCoReturns(Mutated<Io, R>, Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), Ret(r)), io), MkMutated(io, r), 0, @TraceReturned(Mutated<Io, R>, Events_none(), MkMutated(io, r), TRet(MkMutated(io, r)), Refl()))),
         Tau(_) with (ih) => λ io m e => {
             let h = ih(io, m, e);
             MkCoReturns(Succ(h.count), h.at)
@@ -297,7 +297,7 @@ theorem Io_against_returns<R>(t: ITree<R>(Events_linux())): (io: Io) → (m: Mut
             let h = ih(Io_call(io, c).value, Io_call(io, c).after, m, e);
             MkCoReturns(Succ(h.count), h.at)
         },
-        Cut => λ io m e => false_elim(Option_none_ne_some(m, e, Empty))
+        Cut => λ io m e => false_elim(Option::none_ne_some(m, e, Empty))
     }
 }
 

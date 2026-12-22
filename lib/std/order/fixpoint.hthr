@@ -101,7 +101,7 @@ struct KleeneResult<A>(le: A → A → Sort, f: A → A, x, y: A) {
 }
 
 theorem kleene_done<A>(le: A → A → Sort, f: A → A, x, y: A, stop: le(f(x), x), h: Some(x) == Some(y)): KleeneResult<A>(le, f, x, y) {
-    let e = Option_some_inj(x, y, h);
+    let e = Option::some_inj(x, y, h);
     MkKleeneResult(J(|w: A, q: x == w| le(f(w), w), stop, e), MkExists(Zero, sym(x, y, e)))
 }
 
@@ -119,7 +119,7 @@ theorem kleene_step_sound<A>(le: A → A → Sort, f: A → A, x, y: A, test: Or
 
 theorem PartialOrderRel_kleene_sound<A>(le: A → A → Sort, dec: DecidableRel<A>(le), f: A → A, fuel: Nat, x, y: A): PartialOrderRel_kleene(le, dec, f, fuel, x) == Some(y) → KleeneResult<A>(le, f, x, y) {
     match fuel generalizing (x) {
-        Zero => λ h => Option_none_ne_some(y, h, KleeneResult<A>(le, f, x, y)),
+        Zero => λ h => Option::none_ne_some(y, h, KleeneResult<A>(le, f, x, y)),
         Succ(m) with (ih) => kleene_step_sound(le, f, x, y, dec.rel_dec(f(x), x), PartialOrderRel_kleene(le, dec, f, m, f(x)), ih(f(x)))
     }
 }
@@ -145,7 +145,7 @@ theorem kleene_adjacent<A>(le: A → A → Sort, f: A → A, x: A, k: Nat, up: P
 
 theorem kleene_step_chain<A>(le: A → A → Sort, f: A → A, x: A, k: Nat, rise: le(x, f(x)), test: Or<le(f(x), x), ¬le(f(x), x)>, next: Option<A>, ih: next == None → Chain(Nat_orbit(k, f, f(x)), PartialOrderRel_Strict(le))): kleene_step(test, x, next) == None → Chain(Nat_orbit(Succ(k), f, x), PartialOrderRel_Strict(le)) {
     match test {
-        Inl(stop) => λ h => Option_none_ne_some(x, sym(Some(x), None, h), Chain(Nat_orbit(Succ(k), f, x), PartialOrderRel_Strict(le))),
+        Inl(stop) => λ h => Option::none_ne_some(x, sym(Some(x), None, h), Chain(Nat_orbit(Succ(k), f, x), PartialOrderRel_Strict(le))),
         Inr(up) => λ h => MkPair(kleene_adjacent(le, f, x, k, MkAnd(rise, up)), ih(h))
     }
 }

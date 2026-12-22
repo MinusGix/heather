@@ -286,7 +286,7 @@ fn norm_num_sides(ctx: NormNumContext, carrier: NormNumCarrier, s: SnapInfo, l, 
 }
 
 fn norm_num_rel(ctx: NormNumContext, s: SnapInfo, at: NormNumAt, negative: Bool, pair: Pair<Nat, Nat>) → NormNumResult {
-    match both(Option_is_some(node(s, pair.fst)), Option_is_some(node(s, pair.snd))) {
+    match both(Option::is_some(node(s, pair.fst)), Option::is_some(node(s, pair.snd))) {
         false => NNUnsupported,
         true => match ctx.names(at.carrier) {
             None => NNUnsupported,

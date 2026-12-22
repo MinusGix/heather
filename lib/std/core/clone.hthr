@@ -37,21 +37,21 @@ theorem Pair_clone_parts_eq<A, B>(a: ExactClone<A>, b: ExactClone<B>, p: Pair<A,
 
 inst fn Pair_pair_clone<A, B>(inst a: ExactClone<A>, inst b: ExactClone<B>) → ExactClone<Pair<A, B>> { MkExactClone<Pair<A, B>>(λ p => Pair_clone_parts(a, b, p), λ p => Pair_clone_parts_eq(a, b, p)) }
 
-fn Option_clone_some<A>(d: ExactClone<A>, o: Option<A>) → Option<A> {
+fn Option::clone_some<A>(d: ExactClone<A>, o: Option<A>) → Option<A> {
     match o {
         None => None,
         Some(x) => Some(d.clone(x))
     }
 }
 
-theorem Option_clone_some_eq<A>(d: ExactClone<A>, o: Option<A>): Option_clone_some(d, o) == o {
+theorem Option::clone_some_eq<A>(d: ExactClone<A>, o: Option<A>): Option::clone_some(d, o) == o {
     match o {
         None => Refl(),
         Some(x) => J(|y: A, q: d.clone(x) == y| Some(d.clone(x)) == Some(y), Refl(), d.clone_same(x)),
     }
 }
 
-inst fn Option_option_clone<A>(inst d: ExactClone<A>) → ExactClone<Option<A>> { MkExactClone<Option<A>>(λ o => Option_clone_some(d, o), λ o => Option_clone_some_eq(d, o)) }
+inst fn Option::option_clone<A>(inst d: ExactClone<A>) → ExactClone<Option<A>> { MkExactClone<Option<A>>(λ o => Option::clone_some(d, o), λ o => Option::clone_some_eq(d, o)) }
 
 fn List_clone_each<A>(d: ExactClone<A>, xs: List<A>) → List<A> {
     match xs {

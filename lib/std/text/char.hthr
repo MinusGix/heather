@@ -77,8 +77,8 @@ fn digit_of(c: Char) → Option<Nat> { selected_value(is_digit(c), digit_val(c))
 
 theorem selected_of_match<A>(b: Bool, v, w: A): selected_value(b, v) == Some(w) → And::<Bool::IsTrue(b), v == w> {
     match b {
-        false => λ h => Option_none_ne_some(w, h, And::<Empty, v == w>),
-        true => λ h => MkAnd(Triv, Option_some_inj(v, w, h)),
+        false => λ h => Option::none_ne_some(w, h, And::<Empty, v == w>),
+        true => λ h => MkAnd(Triv, Option::some_inj(v, w, h)),
     }
 }
 

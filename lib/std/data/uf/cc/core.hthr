@@ -52,7 +52,7 @@ fn cc_commit<R>(s: IncrementalCC<R>) → IncrementalCC<R> {
 
 fn cc_push_atom<R>(s: IncrementalCC<R>) → Pair<IncrementalCC<R>, Nat> { MkPair(MkIncrementalCC(buf_push(s.forest), s.tables, s.saved), s.forest.current.forest.n) }
 
-fn cc_row(m: DataNatMap<List<Nat>>, i: Nat) → List<Nat> { Option_unwrap_or(nat_map_get(m, i), Nil) }
+fn cc_row(m: DataNatMap<List<Nat>>, i: Nat) → List<Nat> { Option::unwrap_or(nat_map_get(m, i), Nil) }
 
 fn cc_add(m: DataNatMap<List<Nat>>, i, id: Nat) → DataNatMap<List<Nat>> { nat_map_set(m, i, Cons(id, cc_row(m, i))) }
 
@@ -125,7 +125,7 @@ fn cc_merge_apps<R>(s: IncrementalCC<R>, derive: CCCong → R, a, b: Nat) → In
     }
 }
 
-fn cc_sig_row(t: CCTables, l: Nat) → DataNatMap<Nat> { Option_unwrap_or(nat_map_get(t.signatures, l), MEmpty) }
+fn cc_sig_row(t: CCTables, l: Nat) → DataNatMap<Nat> { Option::unwrap_or(nat_map_get(t.signatures, l), MEmpty) }
 
 fn cc_index(t: CCTables, l, r, id: Nat) → CCTables {
     let sigs := nat_map_set(t.signatures, l, nat_map_set(cc_sig_row(t, l), r, id));
