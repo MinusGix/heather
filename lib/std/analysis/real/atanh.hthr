@@ -90,7 +90,7 @@ theorem OrderedField::npow_abs_le<A>(o: RingOps<A>, eq, lt, le: A → A → Sort
     }
 }
 
-theorem BoundedOn_pow<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f: A → A, r: A, h: BoundedOn(o, le, d, f, r), n: Nat): BoundedOn(o, le, d, |x: A| OrderedField::npow(o, f(x), n), OrderedField::npow(o, r, n)) { MkAnd(OrderedField::npow_nonneg(o, eq, lt, le, k, r, h.left, n), |x: A, dx: d(x)| OrderedField::npow_abs_le(o, eq, lt, le, k, f(x), r, h.right(x, dx), n)) }
+theorem BoundedOn::pow<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f: A → A, r: A, h: BoundedOn(o, le, d, f, r), n: Nat): BoundedOn(o, le, d, |x: A| OrderedField::npow(o, f(x), n), OrderedField::npow(o, r, n)) { MkAnd(OrderedField::npow_nonneg(o, eq, lt, le, k, r, h.left, n), |x: A, dx: d(x)| OrderedField::npow_abs_le(o, eq, lt, le, k, f(x), r, h.right(x, dx), n)) }
 
 fn OrderedField::npow_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A, n: Nat) → A {
     match n {

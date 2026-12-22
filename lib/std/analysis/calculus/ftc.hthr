@@ -42,9 +42,9 @@ theorem integral_derivative_split<A>(o: RingOps<A>, eq, lt, le: A → A → Sort
     let a = Ring::sub(o, f(z), f(x));
     let b = Ring::sub(o, f(y), f(z));
     let c = Ring::sub(o, f(y), f(x));
-    let u = Converges_unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, z), a, l, integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, z, dx, dz, xz), hl);
-    let v = Converges_unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, z, y), b, r, integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, z, y, dz, dy, zy), hr);
-    Converges_respects(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, y), c, o.add(l, r), integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, y, dx, dy, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), x, z, y, xz, zy)), s.eqv.join(c, o.add(a, b), o.add(l, r), s.eqv.swap(o.add(a, b), c, integral_split_delta(o, eq, lt, le, k, f(x), f(z), f(y))), s.sum.respect(a, l, b, r, u, v)))
+    let u = SeqConverges::unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, z), a, l, integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, z, dx, dz, xz), hl);
+    let v = SeqConverges::unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, z, y), b, r, integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, z, y, dz, dy, zy), hr);
+    SeqConverges::respects(o, eq, lt, le, k, |n: Nat| riemann_sum(o, calculus_mid(o, eq, lt, le, k), p, n, x, y), c, o.add(l, r), integral_derivative(o, eq, lt, le, k, d, cv, f, p, hf, x, y, dx, dy, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans), x, z, y, xz, zy)), s.eqv.join(c, o.add(a, b), o.add(l, r), s.eqv.swap(o.add(a, b), c, integral_split_delta(o, eq, lt, le, k, f(x), f(z), f(y))), s.sum.respect(a, l, b, r, u, v)))
 }
 
 // The indefinite integral is specified up to an additive constant by
@@ -58,10 +58,10 @@ theorem integral_freeze<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Order
     let b = o.mul(e, Ring::sub(o, y, x));
     let r = Ring::sub(o, v, a);
     let rs = |i: Nat| Ring::sub(o, xs(i), a);
-    let limit = Converges_sub(o, eq, lt, le, k, xs, |i: Nat| a, v, a, hv, Converges_const(o, eq, lt, le, k, a));
+    let limit = SeqConverges::sub(o, eq, lt, le, k, xs, |i: Nat| a, v, a, hv, SeqConverges::constant(o, eq, lt, le, k, a));
     let bounds = riemann_constant_error(o, eq, lt, le, k, calculus_mid(o, eq, lt, le, k), calculus_mid_within(o, eq, lt, le, k), p, x, y, e, c, xy, small);
-    let lo = Converges_le(o, eq, lt, le, k, |i: Nat| o.inv(b), rs, o.inv(b), r, Converges_const(o, eq, lt, le, k, o.inv(b)), limit, |i: Nat| bounds(i).left);
-    let hi = Converges_le(o, eq, lt, le, k, rs, |i: Nat| b, r, b, limit, Converges_const(o, eq, lt, le, k, b), |i: Nat| bounds(i).right);
+    let lo = SeqConverges::le(o, eq, lt, le, k, |i: Nat| o.inv(b), rs, o.inv(b), r, SeqConverges::constant(o, eq, lt, le, k, o.inv(b)), limit, |i: Nat| bounds(i).left);
+    let hi = SeqConverges::le(o, eq, lt, le, k, rs, |i: Nat| b, r, b, limit, SeqConverges::constant(o, eq, lt, le, k, b), |i: Nat| bounds(i).right);
     LocatedAddGroup::abs_le_weaken(o, eq, lt, le, analysis_group(o, eq, lt, le, k), r, r, b, o.mul(e, h), MkAnd(lo, hi), k.ring.sem.sr.semiring.eqv.selfRel(r), OrderedSemiring::mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring::sub(o, y, x), h, e, hw, StrictOrder::le_of_lt(eq, lt, le, k.ring.sem.located.add.strict, o.zero, e, pe)))
 }
 
@@ -168,16 +168,16 @@ theorem CReal::uniform_integral(k: OrderedField<CReal>(calculus_creal_ops(), Rea
 // All three integrals have ordered endpoints, including when x = y.
 theorem fixed_base_increment<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), m: A → A → A, p: A → A, a, x, y, u, v, r: A, hr: HasIntegral(o, lt, le, m, p, x, y, r), sum: HasIntegral(o, lt, le, m, p, a, y, o.add(u, r)), whole: HasIntegral(o, lt, le, m, p, a, y, v)): HasIntegral(o, lt, le, m, p, x, y, Ring::sub(o, v, u)) {
     let s = k.ring.sem.sr.semiring;
-    let total = Converges_unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, m, p, n, a, y), o.add(u, r), v, sum, whole);
+    let total = SeqConverges::unique(o, eq, lt, le, k, |n: Nat| riemann_sum(o, m, p, n, a, y), o.add(u, r), v, sum, whole);
     let e = s.eqv.join(o.add(r, u), o.add(u, r), v, s.sum.comm(r, u), total);
     let z = Ring::sub(o, o.add(r, u), u);
-    Converges_respects(o, eq, lt, le, k, |n: Nat| riemann_sum(o, m, p, n, x, y), r, Ring::sub(o, v, u), hr, s.eqv.join(r, z, Ring::sub(o, v, u), s.eqv.swap(z, r, OrderedAddGroup::add_neg_cancel_r(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, r, u)), s.sum.respect(o.add(r, u), v, o.inv(u), o.inv(u), e, s.eqv.selfRel(o.inv(u)))))
+    SeqConverges::respects(o, eq, lt, le, k, |n: Nat| riemann_sum(o, m, p, n, x, y), r, Ring::sub(o, v, u), hr, s.eqv.join(r, z, Ring::sub(o, v, u), s.eqv.swap(z, r, OrderedAddGroup::add_neg_cancel_r(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, r, u)), s.sum.respect(o.add(r, u), v, o.inv(u), o.inv(u), e, s.eqv.selfRel(o.inv(u)))))
 }
 
 theorem derivative_fixed_base<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: CauchyComplete<A>(o, eq, lt, le), a, b: A, f, p: A → A, hp: UnifContOn(o, lt, le, |x: A| Within(le, a, x, b), p), hf: Pi(|x: A| Within(le, a, x, b) → HasIntegral(o, lt, le, calculus_mid(o, eq, lt, le, c.field), p, a, x, f(x))), split: Pi(|x, z, y, l, r: A| le(a, x) → le(x, z) → le(z, y) → le(y, b) → HasIntegral(o, lt, le, calculus_mid(o, eq, lt, le, c.field), p, x, z, l) → HasIntegral(o, lt, le, calculus_mid(o, eq, lt, le, c.field), p, z, y, r) → HasIntegral(o, lt, le, calculus_mid(o, eq, lt, le, c.field), p, x, y, o.add(l, r)))): DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p) {
     let k = c.field;
     let d = |x: A| Within(le, a, x, b);
-    let cv = ConvexOn_within(o, eq, lt, le, k, a, b);
+    let cv = ConvexOn::within(o, eq, lt, le, k, a, b);
     let aa = StrictOrder::le_refl(eq, lt, le, k.ring.sem.located.add.strict, a);
     derivative_integral(o, eq, lt, le, k, d, cv, f, p, hp, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y)| {
         let t = uniform_integral(o, eq, lt, le, c, d, cv, p, hp, x, y, dx, dy, xy);
@@ -187,7 +187,7 @@ theorem derivative_fixed_base<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c:
 
 // The uniform continuity modulus on [a,b] works unchanged on each
 // subinterval [x,y] used to split an integral.
-theorem UnifContOn_subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y: A, p: A → A, ax: le(a, x), yb: le(y, b), hp: UnifContOn(o, lt, le, |u: A| Within(le, a, u, b), p)): UnifContOn(o, lt, le, |u: A| Within(le, x, u, y), p) {
+theorem UnifContOn::subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y: A, p: A → A, ax: le(a, x), yb: le(y, b), hp: UnifContOn(o, lt, le, |u: A| Within(le, a, u, b), p)): UnifContOn(o, lt, le, |u: A| Within(le, x, u, y), p) {
     let q = MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans);
     let sub = |u: A, du: Within(le, x, u, y)| MkAnd(PseudoOrder::le_trans(eq, lt, le, q, a, x, u, ax, du.left), PseudoOrder::le_trans(eq, lt, le, q, u, y, b, du.right, yb));
     |e: A, pe: lt(o.zero, e)| {
@@ -196,4 +196,4 @@ theorem UnifContOn_subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k
     }
 }
 
-theorem derivative_of_integral<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le), a, b: A, f, p: A → A, hp: UnifContOn(o, lt, le, |x: A| Within(le, a, x, b), p), hf: Pi(|x: A| Within(le, a, x, b) → HasIntegral(o, lt, le, calculus_mid(o, eq, lt, le, c.field), p, a, x, f(x)))): DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p) { derivative_fixed_base(o, eq, lt, le, OrderComplete_cauchy_complete(o, eq, lt, le, c), a, b, f, p, hp, hf, |x, z, y, l, r: A, ax: le(a, x), xz: le(x, z), zy: le(z, y), yb: le(y, b)| HasIntegral_adjacent(o, eq, lt, le, c.field, interval_clips(o, eq, lt, le, c), p, x, z, y, l, r, xz, zy, UnifContOn_subinterval(o, eq, lt, le, c.field, a, b, x, y, p, ax, yb, hp))) }
+theorem derivative_of_integral<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, c: OrderComplete<A>(o, eq, lt, le), a, b: A, f, p: A → A, hp: UnifContOn(o, lt, le, |x: A| Within(le, a, x, b), p), hf: Pi(|x: A| Within(le, a, x, b) → HasIntegral(o, lt, le, calculus_mid(o, eq, lt, le, c.field), p, a, x, f(x)))): DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p) { derivative_fixed_base(o, eq, lt, le, OrderComplete::cauchy_complete(o, eq, lt, le, c), a, b, f, p, hp, hf, |x, z, y, l, r: A, ax: le(a, x), xz: le(x, z), zy: le(z, y), yb: le(y, b)| HasIntegral::adjacent(o, eq, lt, le, c.field, interval_clips(o, eq, lt, le, c), p, x, z, y, l, r, xz, zy, UnifContOn::subinterval(o, eq, lt, le, c.field, a, b, x, y, p, ax, yb, hp))) }

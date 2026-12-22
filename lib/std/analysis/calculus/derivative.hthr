@@ -4,9 +4,9 @@ export import std::analysis::real::limit;
 // Specialize the domain, retaining the same quantitative witnesses.
 fn DerivOnInterval<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f, p: A → A) → Sort { DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p) }
 
-theorem DerivOn_subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, c, t: A, f, p: A → A, ac: le(a, c), tb: le(t, b), hf: DerivOnInterval(o, lt, le, a, b, f, p)): DerivOnInterval(o, lt, le, c, t, f, p) {
+theorem DerivOn::subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, c, t: A, f, p: A → A, ac: le(a, c), tb: le(t, b), hf: DerivOnInterval(o, lt, le, a, b, f, p)): DerivOnInterval(o, lt, le, c, t, f, p) {
     let r: PseudoOrder<A>(eq, lt, le) = MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans);
-    DerivOn_restrict(o, lt, le, |x: A| Within(le, a, x, b), |x: A| Within(le, c, x, t), f, p, |x: A, h: Within(le, c, x, t)| MkAnd(PseudoOrder::le_trans(eq, lt, le, r, a, c, x, ac, h.left), PseudoOrder::le_trans(eq, lt, le, r, x, t, b, h.right, tb)), hf)
+    DerivOn::restrict(o, lt, le, |x: A| Within(le, a, x, b), |x: A| Within(le, c, x, t), f, p, |x: A, h: Within(le, c, x, t)| MkAnd(PseudoOrder::le_trans(eq, lt, le, r, a, c, x, ac, h.left), PseudoOrder::le_trans(eq, lt, le, r, x, t, b, h.right, tb)), hf)
 }
 
 theorem calculus_neg_one_mul<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A): eq(o.mul(o.inv(o.one), x), o.inv(x)) {
@@ -14,12 +14,12 @@ theorem calculus_neg_one_mul<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     s.eqv.join(o.mul(o.inv(o.one), x), o.inv(o.mul(o.one, x)), o.inv(x), Ring::neg_mul(o, eq, MkRing(s, k.ring.inv_r), o.one, x), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.mul(o.one, x), x, s.one_mul(x)))
 }
 
-theorem DerivOn_neg<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, p: A → A, hf: DerivOn(o, lt, le, d, f, p)): DerivOn(o, lt, le, d, |x: A| o.inv(f(x)), |x: A| o.inv(p(x))) {
+theorem DerivOn::neg<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, p: A → A, hf: DerivOn(o, lt, le, d, f, p)): DerivOn(o, lt, le, d, |x: A| o.inv(f(x)), |x: A| o.inv(p(x))) {
     let c = o.inv(o.one);
-    DerivOn_congr(o, eq, lt, le, k, d, |x: A| o.mul(c, f(x)), |x: A| o.inv(f(x)), |x: A| o.mul(c, p(x)), |x: A| o.inv(p(x)), |x: A, h: d(x)| calculus_neg_one_mul(o, eq, lt, le, k, f(x)), |x: A, h: d(x)| calculus_neg_one_mul(o, eq, lt, le, k, p(x)), DerivOn_scale(o, eq, lt, le, k, d, c, f, p, hf))
+    DerivOn::congr(o, eq, lt, le, k, d, |x: A| o.mul(c, f(x)), |x: A| o.inv(f(x)), |x: A| o.mul(c, p(x)), |x: A| o.inv(p(x)), |x: A, h: d(x)| calculus_neg_one_mul(o, eq, lt, le, k, f(x)), |x: A, h: d(x)| calculus_neg_one_mul(o, eq, lt, le, k, p(x)), DerivOn::scale(o, eq, lt, le, k, d, c, f, p, hf))
 }
 
-theorem DerivOn_sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q)): DerivOn(o, lt, le, d, |x: A| Ring::sub(o, f(x), g(x)), |x: A| Ring::sub(o, p(x), q(x))) { DerivOn_add(o, eq, lt, le, k, d, f, |x: A| o.inv(g(x)), p, |x: A| o.inv(q(x)), hf, DerivOn_neg(o, eq, lt, le, k, d, g, q, hg)) }
+theorem DerivOn::sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q)): DerivOn(o, lt, le, d, |x: A| Ring::sub(o, f(x), g(x)), |x: A| Ring::sub(o, p(x), q(x))) { DerivOn::add(o, eq, lt, le, k, d, f, |x: A| o.inv(g(x)), p, |x: A| o.inv(q(x)), hf, DerivOn::neg(o, eq, lt, le, k, d, g, q, hg)) }
 
 theorem calculus_sub_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y: A, ha: eq(a, x), hb: eq(b, y)): eq(Ring::sub(o, a, b), Ring::sub(o, x, y)) { k.ring.sem.sr.semiring.sum.respect(a, x, o.inv(b), o.inv(y), ha, OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, b, y, hb)) }
 
@@ -82,8 +82,8 @@ fn ReciprocalOn<A>(o: RingOps<A>, eq: A → A → Sort, d: A → Sort, f, r: A �
 
 fn recipSlope<A>(o: RingOps<A>, r, p: A → A, x: A) → A { o.mul(o.inv(o.mul(r(x), r(x))), p(x)) }
 
-theorem NearPairs_three<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, i, j, t, z: A → A → A → Sort, x1: NearPairs(o, lt, le, d, i), x2: NearPairs(o, lt, le, d, j), x3: NearPairs(o, lt, le, d, t), step: Pi(|x, y, h: A| d(x) → d(y) → AbsLe(o, le, Ring::sub(o, y, x), h) → i(x, y, h) → j(x, y, h) → t(x, y, h) → z(x, y, h))): NearPairs(o, lt, le, d, z) {
-    let w = NearPairs_and(o, eq, lt, le, k, d, |x, y, h: A| And::<i(x, y, h), j(x, y, h)>, t, NearPairs_and(o, eq, lt, le, k, d, i, j, x1, x2), x3);
+theorem NearPairs::three<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, i, j, t, z: A → A → A → Sort, x1: NearPairs(o, lt, le, d, i), x2: NearPairs(o, lt, le, d, j), x3: NearPairs(o, lt, le, d, t), step: Pi(|x, y, h: A| d(x) → d(y) → AbsLe(o, le, Ring::sub(o, y, x), h) → i(x, y, h) → j(x, y, h) → t(x, y, h) → z(x, y, h))): NearPairs(o, lt, le, d, z) {
+    let w = NearPairs::and(o, eq, lt, le, k, d, |x, y, h: A| And::<i(x, y, h), j(x, y, h)>, t, NearPairs::and(o, eq, lt, le, k, d, i, j, x1, x2), x3);
     MkExists(w.witness, MkAnd(w.proof.left, |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring::sub(o, y, x), h), hw: le(h, w.witness)| {
         let h3 = w.proof.right(x, y, h, dx, dy, hxy, hw);
         step(x, y, h, dx, dy, hxy, h3.left.left, h3.left.right, h3.right)
@@ -94,11 +94,11 @@ theorem calculus_recip_close<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let g = analysis_group(o, eq, lt, le, k);
     let i = |x, y, h: A| AbsLe(o, le, Ring::sub(o, f(y), f(x)), u);
     let j = |x, y, h: A| AbsLe(o, le, Ring::sub(o, f(y), f(x)), o.mul(l, h));
-    NearPairs_three(o, eq, lt, le, k, d, i, j, DerivError(o, le, f, p, b), DerivError(o, le, r, recipSlope(o, r, p), e), df, lip, rf, |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring::sub(o, y, x), h), hi: i(x, y, h), hj: j(x, y, h), err: DerivError(o, le, f, p, b, x, y, h)| {
+    NearPairs::three(o, eq, lt, le, k, d, i, j, DerivError(o, le, f, p, b), DerivError(o, le, r, recipSlope(o, r, p), e), df, lip, rf, |x, y, h: A, dx: d(x), dy: d(y), hxy: AbsLe(o, le, Ring::sub(o, y, x), h), hi: i(x, y, h), hj: j(x, y, h), err: DerivError(o, le, f, p, b, x, y, h)| {
         let c = o.mul(r(x), r(x));
         let n = o.mul(m, m);
         let bx = br.right(x, dx);
-        DerivOn_chain_step(o, eq, lt, le, k, Ring::sub(o, r(y), r(x)), Ring::sub(o, f(y), f(x)), Ring::sub(o, y, x), p(x), o.inv(c), l, n, e, a, b, h, LocatedAddGroup::abs_le_nonneg(o, eq, lt, le, g, Ring::sub(o, y, x), h, hxy), calculus_recip_estimate(o, eq, lt, le, k, r(x), r(y), f(x), f(y), m, u, v, a, o.mul(l, h), inv(x, dx), inv(y, dy), bx, br.right(y, dy), hi, hj, small, scale), err, LocatedAddGroup::abs_le_neg(o, eq, lt, le, g, c, n, OrderedField::abs_le_mul(o, eq, lt, le, k, r(x), r(x), m, m, bx, bx)), ha, hb)
+        DerivOn::chain_step(o, eq, lt, le, k, Ring::sub(o, r(y), r(x)), Ring::sub(o, f(y), f(x)), Ring::sub(o, y, x), p(x), o.inv(c), l, n, e, a, b, h, LocatedAddGroup::abs_le_nonneg(o, eq, lt, le, g, Ring::sub(o, y, x), h, hxy), calculus_recip_estimate(o, eq, lt, le, k, r(x), r(y), f(x), f(y), m, u, v, a, o.mul(l, h), inv(x, dx), inv(y, dy), bx, br.right(y, dy), hi, hj, small, scale), err, LocatedAddGroup::abs_le_neg(o, eq, lt, le, g, c, n, OrderedField::abs_le_mul(o, eq, lt, le, k, r(x), r(x), m, m, bx, bx)), ha, hb)
     })
 }
 
@@ -108,10 +108,10 @@ theorem calculus_recip_small<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let pos = OrderedSemiring::mul_nonneg(o, eq, lt, le, k.ring.sem, m, m, br.left, br.left);
     let v = OrderedField::shrink(o, eq, lt, le, k, m, a, br.left, pa);
     let u = OrderedField::shrink(o, eq, lt, le, k, mm, v.witness, pos, v.proof.left);
-    calculus_recip_close(o, eq, lt, le, k, d, f, p, r, m, l, u.witness, v.witness, e, a, b, inv, br, u.proof.right, v.proof.right, ha, hb, UnifContOn_near(o, eq, lt, le, k, d, f, u.witness, u.proof.left, DerivOn_unif_cont(o, eq, lt, le, k, d, f, p, n, hf, bp)), DerivOn_local_lipschitz(o, eq, lt, le, k, d, f, p, n, hf, bp), hf(b, pb))
+    calculus_recip_close(o, eq, lt, le, k, d, f, p, r, m, l, u.witness, v.witness, e, a, b, inv, br, u.proof.right, v.proof.right, ha, hb, UnifContOn::near(o, eq, lt, le, k, d, f, u.witness, u.proof.left, DerivOn::unif_cont(o, eq, lt, le, k, d, f, p, n, hf, bp)), DerivOn::local_lipschitz(o, eq, lt, le, k, d, f, p, n, hf, bp), hf(b, pb))
 }
 
-theorem DerivOn_recip<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, p, r: A → A, m, n: A, hf: DerivOn(o, lt, le, d, f, p), inv: ReciprocalOn(o, eq, d, f, r), br: BoundedOn(o, le, d, r, m), bp: BoundedOn(o, le, d, p, n)): DerivOn(o, lt, le, d, r, recipSlope(o, r, p)) {
+theorem DerivOn::recip<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, p, r: A → A, m, n: A, hf: DerivOn(o, lt, le, d, f, p), inv: ReciprocalOn(o, eq, d, f, r), br: BoundedOn(o, le, d, r, m), bp: BoundedOn(o, le, d, p, n)): DerivOn(o, lt, le, d, r, recipSlope(o, r, p)) {
     let s = k.ring.sem;
     let l = o.add(o.one, n);
     let hl = LocatedAddMonoid::add_nonneg(o, eq, lt, le, s.located, o.one, n, StrictOrder::le_of_lt(eq, lt, le, s.located.add.strict, o.zero, o.one, s.zero_lt_one), bp.left);
@@ -126,21 +126,21 @@ theorem DerivOn_recip<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordered
     }
 }
 
-theorem BoundedOn_recip_slope<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r, p: A → A, m, n: A, br: BoundedOn(o, le, d, r, m), bp: BoundedOn(o, le, d, p, n)): BoundedOn(o, le, d, recipSlope(o, r, p), o.mul(o.mul(m, m), n)) {
+theorem BoundedOn::recip_slope<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r, p: A → A, m, n: A, br: BoundedOn(o, le, d, r, m), bp: BoundedOn(o, le, d, p, n)): BoundedOn(o, le, d, recipSlope(o, r, p), o.mul(o.mul(m, m), n)) {
     let mm = o.mul(m, m);
-    let b = BoundedOn_mul(o, eq, lt, le, k, d, r, r, m, m, br, br);
-    BoundedOn_mul(o, eq, lt, le, k, d, |x: A| o.inv(o.mul(r(x), r(x))), p, mm, n, MkAnd(b.left, |x: A, dx: d(x)| LocatedAddGroup::abs_le_neg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.mul(r(x), r(x)), mm, b.right(x, dx))), bp)
+    let b = BoundedOn::mul(o, eq, lt, le, k, d, r, r, m, m, br, br);
+    BoundedOn::mul(o, eq, lt, le, k, d, |x: A| o.inv(o.mul(r(x), r(x))), p, mm, n, MkAnd(b.left, |x: A, dx: d(x)| LocatedAddGroup::abs_le_neg(o, eq, lt, le, analysis_group(o, eq, lt, le, k), o.mul(r(x), r(x)), mm, b.right(x, dx))), bp)
 }
 
 // With r = 1/g, the derivative is f*(-r^2*g') + r*f'.
 // No bound on g itself is needed.
-theorem DerivOn_quotient<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q, r: A → A, m, n, a, b: A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q), inv: ReciprocalOn(o, eq, d, g, r), bf: BoundedOn(o, le, d, f, m), br: BoundedOn(o, le, d, r, n), bp: BoundedOn(o, le, d, p, a), bq: BoundedOn(o, le, d, q, b)): DerivOn(o, lt, le, d, |x: A| o.mul(f(x), r(x)), |x: A| o.add(o.mul(f(x), recipSlope(o, r, q, x)), o.mul(r(x), p(x)))) { DerivOn_mul(o, eq, lt, le, k, d, f, r, p, recipSlope(o, r, q), m, n, a, o.mul(o.mul(n, n), b), hf, DerivOn_recip(o, eq, lt, le, k, d, g, q, r, n, b, hg, inv, br, bq), bf, br, bp, BoundedOn_recip_slope(o, eq, lt, le, k, d, r, q, n, b, br, bq)) }
+theorem DerivOn::quotient<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q, r: A → A, m, n, a, b: A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q), inv: ReciprocalOn(o, eq, d, g, r), bf: BoundedOn(o, le, d, f, m), br: BoundedOn(o, le, d, r, n), bp: BoundedOn(o, le, d, p, a), bq: BoundedOn(o, le, d, q, b)): DerivOn(o, lt, le, d, |x: A| o.mul(f(x), r(x)), |x: A| o.add(o.mul(f(x), recipSlope(o, r, q, x)), o.mul(r(x), p(x)))) { DerivOn::mul(o, eq, lt, le, k, d, f, r, p, recipSlope(o, r, q), m, n, a, o.mul(o.mul(n, n), b), hf, DerivOn::recip(o, eq, lt, le, k, d, g, q, r, n, b, hg, inv, br, bq), bf, br, bp, BoundedOn::recip_slope(o, eq, lt, le, k, d, r, q, n, b, br, bq)) }
 
 // A uniform bound computed solely from the endpoints. There is no
 // comparison of a with -b and no ordering decision on the field.
 fn intervalRadius<A>(o: RingOps<A>, a, b: A) → A { o.add(o.add(o.mul(a, a), o.one), o.add(o.mul(b, b), o.one)) }
 
-theorem BoundedOn_interval_id<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A): BoundedOn(o, le, |x: A| Within(le, a, x, b), |x: A| x, intervalRadius(o, a, b)) {
+theorem BoundedOn::interval_id<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A): BoundedOn(o, le, |x: A| Within(le, a, x, b), |x: A| x, intervalRadius(o, a, b)) {
     let g = analysis_group(o, eq, lt, le, k);
     let m = g.group.add;
     let q = m.strict.eqv;
@@ -159,6 +159,6 @@ theorem BoundedOn_interval_id<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k:
     MkAnd(LocatedAddMonoid::add_nonneg(o, eq, lt, le, k.ring.sem.located, r, s, hr, hs), |x: A, h: Within(le, a, x, b)| MkAnd(PseudoOrder::le_trans(eq, lt, le, p, o.inv(t), a, x, lo.left, h.left), PseudoOrder::le_trans(eq, lt, le, p, x, b, t, h.right, hi.right)))
 }
 
-theorem DerivOnInterval_pow<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, n: Nat): DerivOnInterval(o, lt, le, a, b, |x: A| OrderedField::npow(o, x, n), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, n)) { DerivOn_pow(o, eq, lt, le, k, |x: A| Within(le, a, x, b), intervalRadius(o, a, b), BoundedOn_interval_id(o, eq, lt, le, k, a, b), n) }
+theorem DerivOnInterval::pow<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, n: Nat): DerivOnInterval(o, lt, le, a, b, |x: A| OrderedField::npow(o, x, n), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, n)) { DerivOn::pow(o, eq, lt, le, k, |x: A| Within(le, a, x, b), intervalRadius(o, a, b), BoundedOn::interval_id(o, eq, lt, le, k, a, b), n) }
 
-theorem DerivOnInterval_poly<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, c: Nat → A, n: Nat): DerivOnInterval(o, lt, le, a, b, |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow(o, x, i))), |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)))) { DerivOn_poly(o, eq, lt, le, k, |x: A| Within(le, a, x, b), intervalRadius(o, a, b), BoundedOn_interval_id(o, eq, lt, le, k, a, b), c, n) }
+theorem DerivOnInterval::poly<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, c: Nat → A, n: Nat): DerivOnInterval(o, lt, le, a, b, |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow(o, x, i))), |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)))) { DerivOn::poly(o, eq, lt, le, k, |x: A| Within(le, a, x, b), intervalRadius(o, a, b), BoundedOn::interval_id(o, eq, lt, le, k, a, b), c, n) }

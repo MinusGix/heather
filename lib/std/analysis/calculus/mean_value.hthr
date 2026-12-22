@@ -106,7 +106,7 @@ theorem calculus_lipschitz_glue<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, 
     LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, o.add(a, b), Ring::sub(o, f(y), f(x)), o.add(u, v), o.mul(m, Ring::sub(o, y, x)), LocatedAddGroup::abs_le_add(o, eq, lt, le, g, a, b, u, v, r, l), OrderedAddGroup::sub_add_sub(o, eq, lt, le, g.group, f(y), f(z), f(x)), StrictOrder::le_of_same(eq, lt, le, s, o.add(u, v), o.mul(m, Ring::sub(o, y, x)), calculus_split_cost(o, eq, lt, le, k, x, z, y, m)))
 }
 
-theorem DerivOn_mean_value<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, cv: Pi(|x, y, z: A| d(x) → d(y) → le(x, z) → le(z, y) → d(z)), f, p: A → A, m: A, hf: DerivOn(o, lt, le, d, f, p), bp: BoundedOn(o, le, d, p, m), a, b: A, da: d(a), db: d(b), ab: le(a, b)): AbsLe(o, le, Ring::sub(o, f(b), f(a)), o.mul(m, Ring::sub(o, b, a))) {
+theorem DerivOn::mean_value<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, cv: Pi(|x, y, z: A| d(x) → d(y) → le(x, z) → le(z, y) → d(z)), f, p: A → A, m: A, hf: DerivOn(o, lt, le, d, f, p), bp: BoundedOn(o, le, d, p, m), a, b: A, da: d(a), db: d(b), ab: le(a, b)): AbsLe(o, le, Ring::sub(o, f(b), f(a)), o.mul(m, Ring::sub(o, b, a))) {
     let g = analysis_group(o, eq, lt, le, k);
     let s = g.group.add.strict;
     let w = Ring::sub(o, b, a);
@@ -116,7 +116,7 @@ theorem DerivOn_mean_value<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
         let t = h.witness;
         let u = o.add(e, m);
         let r = |x, y: A| AbsLe(o, le, Ring::sub(o, f(y), f(x)), o.mul(u, Ring::sub(o, y, x)));
-        let l = DerivOn_local_lipschitz_eps(o, eq, lt, le, k, d, f, p, m, e, t, h.proof.right, bp);
+        let l = DerivOn::local_lipschitz_eps(o, eq, lt, le, k, d, f, p, m, e, t, h.proof.right, bp);
         let j = calculus_mesh(o, eq, lt, le, k, d, cv, t, h.proof.left, r, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), ht: le(Ring::sub(o, y, x), t)| l(x, y, Ring::sub(o, y, x), dx, dy, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, x, y, xy), ht), |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), left: r(x, calculus_mid(o, eq, lt, le, k, x, y)), right: r(calculus_mid(o, eq, lt, le, k, x, y), y)| calculus_lipschitz_glue(o, eq, lt, le, k, f, u, x, calculus_mid(o, eq, lt, le, k, x, y), y, left, right), a, b, da, db, ab);
         let z = o.add(o.mul(m, w), o.mul(e, w));
         let q = o.add(o.mul(e, w), o.mul(m, w));
@@ -126,20 +126,20 @@ theorem DerivOn_mean_value<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
 
 // Negative stability of AbsLe lets us orient the endpoints without
 // deciding the order of two constructive reals.
-theorem DerivOn_lipschitz<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, cv: Pi(|x, y, z: A| d(x) → d(y) → le(x, z) → le(z, y) → d(z)), f, p: A → A, m: A, hf: DerivOn(o, lt, le, d, f, p), bp: BoundedOn(o, le, d, p, m)): LipschitzOn(o, le, d, f, m) {
+theorem DerivOn::lipschitz<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, cv: Pi(|x, y, z: A| d(x) → d(y) → le(x, z) → le(z, y) → d(z)), f, p: A → A, m: A, hf: DerivOn(o, lt, le, d, f, p), bp: BoundedOn(o, le, d, p, m)): LipschitzOn(o, le, d, f, m) {
     let g = analysis_group(o, eq, lt, le, k);
     let s = g.group.add.strict;
     MkAnd(bp.left, |x, y, h: A, dx: d(x), dy: d(y), w: AbsLe(o, le, Ring::sub(o, y, x), h)| {
         let v = Ring::sub(o, f(y), f(x));
         let e = o.mul(m, h);
-        LocatedAddGroup::abs_le_by_cases(o, eq, lt, le, g, v, e, x, y, |xy: lt(x, y)| LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, v, v, o.mul(m, Ring::sub(o, y, x)), e, DerivOn_mean_value(o, eq, lt, le, k, d, cv, f, p, m, hf, bp, x, y, dx, dy, StrictOrder::le_of_lt(eq, lt, le, s, x, y, xy)), s.eqv.selfRel(v), OrderedSemiring::mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring::sub(o, y, x), h, m, w.right, bp.left)), |yx: le(y, x)| {
+        LocatedAddGroup::abs_le_by_cases(o, eq, lt, le, g, v, e, x, y, |xy: lt(x, y)| LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, v, v, o.mul(m, Ring::sub(o, y, x)), e, DerivOn::mean_value(o, eq, lt, le, k, d, cv, f, p, m, hf, bp, x, y, dx, dy, StrictOrder::le_of_lt(eq, lt, le, s, x, y, xy)), s.eqv.selfRel(v), OrderedSemiring::mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring::sub(o, y, x), h, m, w.right, bp.left)), |yx: le(y, x)| {
             let z = Ring::sub(o, f(x), f(y));
-            analysis_reverse(o, eq, lt, le, k, f(x), f(y), e, LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, z, z, o.mul(m, Ring::sub(o, x, y)), e, DerivOn_mean_value(o, eq, lt, le, k, d, cv, f, p, m, hf, bp, y, x, dy, dx, yx), s.eqv.selfRel(z), OrderedSemiring::mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring::sub(o, x, y), h, m, analysis_reverse(o, eq, lt, le, k, y, x, h, w).right, bp.left)))
+            analysis_reverse(o, eq, lt, le, k, f(x), f(y), e, LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, z, z, o.mul(m, Ring::sub(o, x, y)), e, DerivOn::mean_value(o, eq, lt, le, k, d, cv, f, p, m, hf, bp, y, x, dy, dx, yx), s.eqv.selfRel(z), OrderedSemiring::mul_le_mono_l(o, eq, lt, le, k.ring.sem, Ring::sub(o, x, y), h, m, analysis_reverse(o, eq, lt, le, k, y, x, h, w).right, bp.left)))
         })
     })
 }
 
-theorem DerivOn_interval_lipschitz<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, p: A → A, m: A, hf: DerivOnInterval(o, lt, le, a, b, f, p), bp: BoundedOn(o, le, |x: A| Within(le, a, x, b), p, m)): LipschitzOn(o, le, |x: A| Within(le, a, x, b), f, m) { DerivOn_lipschitz(o, eq, lt, le, k, |x: A| Within(le, a, x, b), ConvexOn_within(o, eq, lt, le, k, a, b), f, p, m, hf, bp) }
+theorem DerivOn::interval_lipschitz<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, p: A → A, m: A, hf: DerivOnInterval(o, lt, le, a, b, f, p), bp: BoundedOn(o, le, |x: A| Within(le, a, x, b), p, m)): LipschitzOn(o, le, |x: A| Within(le, a, x, b), f, m) { DerivOn::lipschitz(o, eq, lt, le, k, |x: A| Within(le, a, x, b), ConvexOn::within(o, eq, lt, le, k, a, b), f, p, m, hf, bp) }
 
 // On a short subinterval the derivative term is nonnegative. Thus
 // f can drop by at most epsilon times the width.
@@ -170,26 +170,26 @@ theorem calculus_mono_glue<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Or
     StrictOrder::le_respects(eq, lt, le, a.strict, f(x), f(x), t, o.add(f(y), w), q.selfRel(f(x)), h, PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(a.strict, k.ring.sem.located.cotrans), f(x), o.add(f(z), v), t, l, OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, a, f(z), o.add(f(y), u), v, r)))
 }
 
-theorem DerivOn_mono<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, p: A → A, ab: le(a, b), hf: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p), hp: Pi(|x: A| Within(le, a, x, b) → le(o.zero, p(x)))): le(f(a), f(b)) {
+theorem DerivOn::mono<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, p: A → A, ab: le(a, b), hf: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p), hp: Pi(|x: A| Within(le, a, x, b) → le(o.zero, p(x)))): le(f(a), f(b)) {
     let d = |x: A| Within(le, a, x, b);
     let g = analysis_group(o, eq, lt, le, k);
     let s = g.group.add.strict;
     OrderedField::le_of_forall_pos(o, eq, lt, le, k, f(a), f(b), Ring::sub(o, b, a), calculus_width_nonneg(o, eq, lt, le, k, a, b, ab), |e: A, pe: lt(o.zero, e)| {
         let h = hf(e, pe);
         let r = |x, y: A| le(f(x), o.add(f(y), o.mul(e, Ring::sub(o, y, x))));
-        calculus_mesh(o, eq, lt, le, k, d, ConvexOn_within(o, eq, lt, le, k, a, b), h.witness, h.proof.left, r, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), ht: le(Ring::sub(o, y, x), h.witness)| calculus_mono_small(o, eq, lt, le, k, f(x), f(y), p(x), Ring::sub(o, y, x), e, hp(x, dx), calculus_width_nonneg(o, eq, lt, le, k, x, y, xy), h.proof.right(x, y, Ring::sub(o, y, x), dx, dy, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, x, y, xy), ht)), |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), left: r(x, calculus_mid(o, eq, lt, le, k, x, y)), right: r(calculus_mid(o, eq, lt, le, k, x, y), y)| calculus_mono_glue(o, eq, lt, le, k, f, e, x, calculus_mid(o, eq, lt, le, k, x, y), y, left, right), a, b, MkAnd(StrictOrder::le_refl(eq, lt, le, s, a), ab), MkAnd(ab, StrictOrder::le_refl(eq, lt, le, s, b)), ab)
+        calculus_mesh(o, eq, lt, le, k, d, ConvexOn::within(o, eq, lt, le, k, a, b), h.witness, h.proof.left, r, |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), ht: le(Ring::sub(o, y, x), h.witness)| calculus_mono_small(o, eq, lt, le, k, f(x), f(y), p(x), Ring::sub(o, y, x), e, hp(x, dx), calculus_width_nonneg(o, eq, lt, le, k, x, y, xy), h.proof.right(x, y, Ring::sub(o, y, x), dx, dy, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, x, y, xy), ht)), |x, y: A, dx: d(x), dy: d(y), xy: le(x, y), left: r(x, calculus_mid(o, eq, lt, le, k, x, y)), right: r(calculus_mid(o, eq, lt, le, k, x, y), y)| calculus_mono_glue(o, eq, lt, le, k, f, e, x, calculus_mid(o, eq, lt, le, k, x, y), y, left, right), a, b, MkAnd(StrictOrder::le_refl(eq, lt, le, s, a), ab), MkAnd(ab, StrictOrder::le_refl(eq, lt, le, s, b)), ab)
     })
 }
 
-theorem DerivOn_compare<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, g, p, q: A → A, ab: le(a, b), hf: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p), hg: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), g, q), ha: le(f(a), g(a)), hp: Pi(|x: A| Within(le, a, x, b) → le(p(x), q(x)))): le(f(b), g(b)) {
+theorem DerivOn::compare<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, g, p, q: A → A, ab: le(a, b), hf: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p), hg: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), g, q), ha: le(f(a), g(a)), hp: Pi(|x: A| Within(le, a, x, b) → le(p(x), q(x)))): le(f(b), g(b)) {
     let d = |x: A| Within(le, a, x, b);
     let r = k.ring.sem.located;
-    let h = DerivOn_mono(o, eq, lt, le, k, a, b, |x: A| Ring::sub(o, g(x), f(x)), |x: A| Ring::sub(o, q(x), p(x)), ab, DerivOn_sub(o, eq, lt, le, k, d, g, f, q, p, hg, hf), |x: A, dx: d(x)| calculus_width_nonneg(o, eq, lt, le, k, p(x), q(x), hp(x, dx)));
+    let h = DerivOn::mono(o, eq, lt, le, k, a, b, |x: A| Ring::sub(o, g(x), f(x)), |x: A| Ring::sub(o, q(x), p(x)), ab, DerivOn::sub(o, eq, lt, le, k, d, g, f, q, p, hg, hf), |x: A, dx: d(x)| calculus_width_nonneg(o, eq, lt, le, k, p(x), q(x), hp(x, dx)));
     calculus_le_of_sub(o, eq, lt, le, k, f(b), g(b), PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(r.add.strict, r.cotrans), o.zero, Ring::sub(o, g(a), f(a)), Ring::sub(o, g(b), f(b)), calculus_width_nonneg(o, eq, lt, le, k, f(a), g(a), ha), h))
 }
 
-theorem DerivOn_zero_const<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, p: A → A, ab: le(a, b), hf: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p), hp: Pi(|x: A| Within(le, a, x, b) → eq(p(x), o.zero))): eq(f(a), f(b)) {
+theorem DerivOn::zero_const<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b: A, f, p: A → A, ab: le(a, b), hf: DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p), hp: Pi(|x: A| Within(le, a, x, b) → eq(p(x), o.zero))): eq(f(a), f(b)) {
     let s = k.ring.sem.located.add.strict;
     let d = |x: A| Within(le, a, x, b);
-    StrictOrder::le_antisymm(eq, lt, le, s, f(a), f(b), DerivOn_mono(o, eq, lt, le, k, a, b, f, p, ab, hf, |x: A, dx: d(x)| StrictOrder::le_of_same(eq, lt, le, s, o.zero, p(x), s.eqv.swap(p(x), o.zero, hp(x, dx)))), DerivOn_compare(o, eq, lt, le, k, a, b, f, |x: A| f(a), p, |x: A| o.zero, ab, hf, DerivOn_const(o, eq, lt, le, k, d, f(a)), StrictOrder::le_refl(eq, lt, le, s, f(a)), |x: A, dx: d(x)| StrictOrder::le_of_same(eq, lt, le, s, p(x), o.zero, hp(x, dx))))
+    StrictOrder::le_antisymm(eq, lt, le, s, f(a), f(b), DerivOn::mono(o, eq, lt, le, k, a, b, f, p, ab, hf, |x: A, dx: d(x)| StrictOrder::le_of_same(eq, lt, le, s, o.zero, p(x), s.eqv.swap(p(x), o.zero, hp(x, dx)))), DerivOn::compare(o, eq, lt, le, k, a, b, f, |x: A| f(a), p, |x: A| o.zero, ab, hf, DerivOn::constant(o, eq, lt, le, k, d, f(a)), StrictOrder::le_refl(eq, lt, le, s, f(a)), |x: A, dx: d(x)| StrictOrder::le_of_same(eq, lt, le, s, p(x), o.zero, hp(x, dx))))
 }
