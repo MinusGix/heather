@@ -215,11 +215,10 @@ operations. Shifts recurse on the count, and their equations check too.
 Rattle's model stores a word as a number below `2^n`. The port maps its word
 operations to `BitVec`'s and proves each of them has the same meaning.
 
-**Port `bv_decide`.** The archive has the whole design: a bit-blaster and an LRAT
-proof checker, both proved in Heather, over an untrusted solver. The three main
-files are about 5,400 lines, and `k1-corpus` already has a K1 version of the LRAT
-checker. The proofs are about bits, so keeping `BitVec` as it is keeps them
-usable. Checking a refutation is itself a large evaluation, so it depends on §3.5.
+**`bv_decide` works in K1** ([design](../tactics/bv-decide-design.md)). It has a new
+bit-blaster and checker, proved in Heather, over an untrusted solver. It proves the
+model's carry, borrow, signed overflow and zero flags at 64 bits, reading `addFlags`
+and `subFlags` as they are.
 
 ## 5. Language and library
 
@@ -290,7 +289,7 @@ Each step has a check that says it is finished.
 | --- | --- | --- |
 | 1 | Repair the cutover: **done**, except nine tests that need GCC 14.2 | the README and Getting Started work, and the full test suite is green on master |
 | 2 | Fast numbers, sharing and honest fuel (§3): **done** | every row in §3's table checks, and a wrong native operation is refused at registration |
-| 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, not started) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
+| 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, **done**) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
 | 4 | Translate the whole model (§6): **started**, 1,284 definitions | all definitions check, with an empty or explained list of differences |
 | 5 | Compare with Lean (**working** for what is translated) and hardware (not started) | no unexplained difference |
 | 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |

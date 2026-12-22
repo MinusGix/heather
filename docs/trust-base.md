@@ -46,7 +46,7 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests | 2,240 lines of Rust | 4,915 lines of Rust |
+| Size, without tests | 2,240 lines of Rust | 4,947 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | none | [listed below](#shortcuts-in-the-fast-kernel) |
 
@@ -195,6 +195,13 @@ separate code for each instruction.
 [The tests](../crates/k1-corpus/tests/damage.rs) try definitions that are almost
 right, such as one that goes wrong only after a million. They also break the library's
 definitions at random and compare every answer with the small kernel.
+
+**The solver behind `by bv_decide` isn't something you trust.** It is a large C++
+program outside the kernel. Its answer becomes a certificate, and the kernel evaluates
+a checker that is written and proved in Heather
+([design](tactics/bv-decide-design.md)). That evaluation relies on the word shortcuts
+above. The small kernel accepts the theorems about the checker, but can't finish a
+certificate, so these proofs rest on the fast kernel alone.
 
 **The cost of rule 5:** proofs that depend on big arithmetic are too slow for the
 small kernel, so they rest on the fast one alone. `heather replay` says which. The

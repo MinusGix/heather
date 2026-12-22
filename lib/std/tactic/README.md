@@ -11,6 +11,9 @@ quantifies over **every valuation**, independently of search and fuel.
 The Boolean path enumerates valuations, returns a falsifying witness on
 failure, and proves the equation for the supplied atom environment on success.
 
+`by bv_decide` is in [bv_decide.hthr](bv_decide.hthr) and [bv](bv), which came later and
+aren't counted below. See the [design](../../../docs/tactics/bv-decide-design.md).
+
 Check this entrypoint from the repository root with
 `heather check --root lib --deny-axioms lib/std/tactic.hthr`.
 The import of `std::data::support` supplies core Boolean, option and pair
