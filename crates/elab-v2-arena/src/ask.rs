@@ -42,7 +42,10 @@ impl Arena {
         let half = self.levels.fuel / 2;
         let mut fuel = k::Fuel::new(half as u64);
         let answer = run(&mut fuel).ok();
-        self.levels.fuel -= half - fuel.remaining() as usize;
+        let spent = half - fuel.remaining() as usize;
+        self.levels.fuel -= spent;
+        // The kernel's steps are no reason for the terms around this one to ask too.
+        self.next_ask = self.next_ask.saturating_sub(spent);
         answer
     }
 
