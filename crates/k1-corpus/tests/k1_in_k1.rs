@@ -546,16 +546,16 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
     ]));
     run("bool", &core("bool", &[
         "Bool", "namespace Bool",
-        "Bool_and_assoc", "Bool_and_true_l", "Bool_and_true_r", "Bool_and_comm",
+        "Bool::and_assoc", "Bool::and_true_l", "Bool::and_true_r", "Bool::and_comm",
     ]));
     run("option", &core("option", &[
-        "Option", "Option_map", "Option_and_then", "Option_unwrap_or",
-        "Option_unwrap_or_some", "Option_unwrap_or_of_some", "Option_unwrap_or_of_none",
+        "Option", "Option::map", "Option::and_then", "Option::unwrap_or",
+        "Option::unwrap_or_some", "Option::unwrap_or_of_some", "Option::unwrap_or_of_none",
     ]));
     run("pair", include_str!("../../../lib/std/core/pair.hthr"));
     run("result", &format!("{}\n{}", core("logic", &["Bind", "Pointed"]), core("result", &[
-        "Result", "Result_map", "Result_and_then", "Result_map_err", "Result_unwrap_or",
-        "Result_fold", "Result_fold_ok", "Result_fold_err", "Result_bind", "Result_pointed",
+        "Result", "Result::map", "Result::and_then", "Result::map_err", "Result::unwrap_or",
+        "Result::fold", "Result::fold_ok", "Result::fold_err", "bind_result", "pointed_result",
     ])));
     let list = [
         select("std/data/list/core.hthr", &["List"]),

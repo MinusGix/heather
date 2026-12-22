@@ -29,7 +29,7 @@ fn check() {
         "pullback_cancel_right",
         "inverse_unique",
         "functor_preserves_inverse",
-        "BZ2_loop_ne_refl",
+        "BZ2::loop_ne_refl",
         "path_assoc",
         "Yoneda::fully_faithful",
         "Yoneda::eta",
