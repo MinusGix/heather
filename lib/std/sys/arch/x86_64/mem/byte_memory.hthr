@@ -79,4 +79,4 @@ theorem X86Profile::store_none(x: X86Profile, m: X86Memory(x), a: BitVec(64)): X
     }
 }
 
-theorem X86Profile::writes_empty(x: X86Profile): ByteWrites_EmptyRange(X86Profile::writes(x)) { λ m a => MkAnd(X86Profile::writable_none(x, m, a), X86Profile::store_none(x, m, a)) }
+theorem X86Profile::writes_empty(x: X86Profile): ByteWrites::EmptyRange(X86Profile::writes(x)) { λ m a => MkAnd(X86Profile::writable_none(x, m, a), X86Profile::store_none(x, m, a)) }

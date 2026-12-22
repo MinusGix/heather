@@ -50,8 +50,8 @@ describe the checked K1 interfaces.
   `relative_gap_lands` give local landing rules. Whole-program safety still
   needs the assembly item cases, label and layout invariants, and a proof
   that the selection policy establishes each branch's bounds.
-* `Injected_kept` transports the heap, references and arena under byte
-  agreement. `Loan_injected_through` preserves injection through stack-only
+* `Injected::kept` transports the heap, references and arena under byte
+  agreement. `Loan::injected_through` preserves injection through stack-only
   stores. Copy proofs cover plain readable spans and word-store addresses.
   Heap mutation, pointer relocation and full pair execution remain open.
 * `stack_pop_push` proves stack address cancellation. `stack_form_step`

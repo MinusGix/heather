@@ -13,17 +13,17 @@ inductive Value {
 
 // A value as the machine holds it: a word as itself, a reference as its
 // target's address.
-fn Value_lower(value: Value, spans: Spans) → BitVec(64) {
+fn Value::lower(value: Value, spans: Spans) → BitVec(64) {
     match value {
         Word(word) => word,
-        Ref(loc) => Loc_address(loc, spans)
+        Ref(loc) => Loc::address(loc, spans)
     }
 }
 
 fn lower_values(spans: Spans, values: List<Value>) → List<BitVec(64)> {
     match values {
         Nil => Nil,
-        Cons(v, rest) with (ih) => Cons(Value_lower(v, spans), ih)
+        Cons(v, rest) with (ih) => Cons(Value::lower(v, spans), ih)
     }
 }
 

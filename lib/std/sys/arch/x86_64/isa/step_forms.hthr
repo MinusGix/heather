@@ -1642,7 +1642,7 @@ fn step_form_bytes(form: StepForm) → List<BitVec(8)> {
         FormEmitted(emitted) => emitted_bytes(emitted),
         FormStore(store) => memory_store_bytes(store),
         FormSyscall => syscall_bytes(),
-        FormStack(form) => StackForm_bytes(form),
+        FormStack(form) => StackForm::bytes(form),
     }
 }
 

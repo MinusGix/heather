@@ -87,10 +87,10 @@ struct Site<M> {
     origin: BitVec(64),
 }
 
-fn Site_Resident<M>(site: Site<M>, memory: M) → Sort { CodeResident(site.fetch, memory, assemble(no_fills(), site.program, site.last), advance_rip(site.origin, 0)) }
+fn Site::Resident<M>(site: Site<M>, memory: M) → Sort { CodeResident(site.fetch, memory, assemble(no_fills(), site.program, site.last), advance_rip(site.origin, 0)) }
 
-fn Site_Reaches<M>(site: Site<M>, s: MachineState<M>, to: Nat, post: Gprs → Sort) → Sort { ∃ t: MachineState<M>, And::<FetchedSteps(site.fetch, site.data, s, t), And::<t.rip == advance_rip(site.origin, to), And::<t.memory == s.memory, post(t.gprs)>>> }
+fn Site::Reaches<M>(site: Site<M>, s: MachineState<M>, to: Nat, post: Gprs → Sort) → Sort { ∃ t: MachineState<M>, And::<FetchedSteps(site.fetch, site.data, s, t), And::<t.rip == advance_rip(site.origin, to), And::<t.memory == s.memory, post(t.gprs)>>> }
 
-fn Site_Runs<M>(site: Site<M>, from, to: Nat, pre, post: Gprs → Sort) → Sort { (s: MachineState<M>) → s.rip == advance_rip(site.origin, from) → Site_Resident(site, s.memory) → pre(s.gprs) → Site_Reaches(site, s, to, post) }
+fn Site::Runs<M>(site: Site<M>, from, to: Nat, pre, post: Gprs → Sort) → Sort { (s: MachineState<M>) → s.rip == advance_rip(site.origin, from) → Site::Resident(site, s.memory) → pre(s.gprs) → Site::Reaches(site, s, to, post) }
 
-theorem Site_runs_weaken<M>(site: Site<M>, from, to: Nat, pre, entry, post: Gprs → Sort, run: Site_Runs(site, from, to, pre, post), into: (g: Gprs) → entry(g) → pre(g)): Site_Runs(site, from, to, entry, post) { λ s here resident ok => run(s, here, resident, into(s.gprs, ok)) }
+theorem Site::runs_weaken<M>(site: Site<M>, from, to: Nat, pre, entry, post: Gprs → Sort, run: Site::Runs(site, from, to, pre, post), into: (g: Gprs) → entry(g) → pre(g)): Site::Runs(site, from, to, entry, post) { λ s here resident ok => run(s, here, resident, into(s.gprs, ok)) }

@@ -95,7 +95,7 @@ theorem wp_prepend<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, m: Nat): (
 
 theorem wp_after_steps<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s, u: MachineState<M>, run: LinuxSteps(io, s, u), rest: Wp(io, t, u)): Wp(io, t, s) { MkExists(run.witness + rest.witness, wp_prepend(io, SimNext(io, ITree::next(Events::linux(), t)), run.witness, rest.witness, s, u, run.proof, rest.proof)) }
 
-theorem wp_site<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), p: Prog, tail: List<BitVec(8)>, origin: BitVec(64), to: Nat, post: Gprs → Sort, s: MachineState<M>, reached: Site_Reaches(MkSite(io.fetch, io.data, p, tail, origin), s, to, post), rest: (u: MachineState<M>) → u.rip == advance_rip(origin, to) → u.memory == s.memory → post(u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
+theorem wp_site<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), p: Prog, tail: List<BitVec(8)>, origin: BitVec(64), to: Nat, post: Gprs → Sort, s: MachineState<M>, reached: Site::Reaches(MkSite(io.fetch, io.data, p, tail, origin), s, to, post), rest: (u: MachineState<M>) → u.rip == advance_rip(origin, to) → u.memory == s.memory → post(u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
     let done = reached.proof.right;
     wp_after_steps(io, t, s, reached.witness, linux_steps_of_fetched(io, s, reached.witness, reached.proof.left), rest(reached.witness, done.left, done.right.left, done.right.right))
 }

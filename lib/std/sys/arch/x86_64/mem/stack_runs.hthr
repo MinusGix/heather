@@ -34,13 +34,13 @@ theorem run_moves_weaken<A>(run: A → A → Sort, at: Nat → A → Sort, from,
     }
 }
 
-fn Site_at<M>(site: Site<M>) → Nat → MachineState<M> → Sort { λ i s => And<(s.rip == advance_rip(site.origin, i)), Site_Resident(site, s.memory)> }
+fn Site::at<M>(site: Site<M>) → Nat → MachineState<M> → Sort { λ i s => And<(s.rip == advance_rip(site.origin, i)), Site::Resident(site, s.memory)> }
 
-fn Site_steps<M>(site: Site<M>, w: ByteWrites<M>) → MachineState<M> → MachineState<M> → Sort { λ s t => MachineSteps(site.fetch, site.data, w, s, t) }
+fn Site::steps<M>(site: Site<M>, w: ByteWrites<M>) → MachineState<M> → MachineState<M> → Sort { λ s t => MachineSteps(site.fetch, site.data, w, s, t) }
 
-fn Site_Arrives<M>(site: Site<M>, w: ByteWrites<M>, s: MachineState<M>, to: Nat, post: MachineState<M> → Sort) → Sort { RunArrives(Site_steps(site, w), Site_at(site), s, to, post) }
+fn Site::Arrives<M>(site: Site<M>, w: ByteWrites<M>, s: MachineState<M>, to: Nat, post: MachineState<M> → Sort) → Sort { RunArrives(Site::steps(site, w), Site::at(site), s, to, post) }
 
-fn Site_Moves<M>(site: Site<M>, w: ByteWrites<M>, from, to: Nat, pre, post: MachineState<M> → Sort) → Sort { RunMoves(Site_steps(site, w), Site_at(site), from, to, pre, post) }
+fn Site::Moves<M>(site: Site<M>, w: ByteWrites<M>, from, to: Nat, pre, post: MachineState<M> → Sort) → Sort { RunMoves(Site::steps(site, w), Site::at(site), from, to, pre, post) }
 
 // RIP and the pop operation advance by iterated increments. Relate that
 // representation to the modular arithmetic used by the push operation.
@@ -65,4 +65,4 @@ theorem stack_cancel_offset({ width: Nat }, x: BitVec(width), n: Nat): BitVec::i
 theorem stack_pop_push(g: Gprs): advance_rip(push_address(g), 8) == g.rsp { stack_cancel_offset(g.rsp, 8) }
 
 // Recover machine steps directly from instruction fetch and word access.
-theorem stack_form_step<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, form: StackForm, code: X86FetchedFrom<M>(f, s.memory, MkX86InstructionBytes(s.rip, StackForm_bytes(form))), effect: StackForm_Executes(form, d, w, s, t)): MachineStep(f, d, w, s, t) { stack_step_machine(f, d, w, s, t, MkExists(form, MkAnd(code, effect))) }
+theorem stack_form_step<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, form: StackForm, code: X86FetchedFrom<M>(f, s.memory, MkX86InstructionBytes(s.rip, StackForm::bytes(form))), effect: StackForm::Executes(form, d, w, s, t)): MachineStep(f, d, w, s, t) { stack_step_machine(f, d, w, s, t, MkExists(form, MkAnd(code, effect))) }
