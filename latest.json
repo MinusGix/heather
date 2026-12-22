@@ -6,12 +6,12 @@
   "suite": "== suite: 921 passed, 22 failed, 19 ignored ==",
   "failed": 22,
   "failed_targets": [],
-  "reason": null,
+  "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
   "last_green": {
     "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
     "date": "2026-12-19T12:51:54Z",
     "suite": "== suite: 5108 passed, 0 failed, 6 ignored =="
   },
   "last_failure": null,
-  "date": "2026-12-22T09:06:59Z"
+  "date": "2026-12-22T09:07:01Z"
 }
