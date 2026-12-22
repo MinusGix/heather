@@ -1,0 +1,73 @@
+// What `if` and `while` know about the condition they test. Each names a
+// proposition, decided by a `Decide` instance, and every branch gets its proof.
+import self::bool;
+import std::num::nat;
+
+inst fn Nat_le_decide(implicit m: Nat, implicit n: Nat) → Decide<m <= n> { MkDecide(le_decb(m, n), leb(m, n), MkAnd(leb_reflects(m, n).yes, leb_reflects(m, n).no)) }
+
+inst fn Nat_eq_decide(implicit m: Nat, implicit n: Nat) → Decide::<m == n> { MkDecide(eq_dec(m, n), same(m, n), MkAnd(same_reflects(m, n).yes, same_reflects(m, n).no)) }
+
+namespace Condition {
+    // A `Bool` condition says that the bit is true.
+    fn bit(b: Bool) → Decide::<b == true> { MkDecide(Bool_eq_dec(b, true), b, MkAnd(λ e => e, λ e h => impossible_tf(J(|x: Bool, q: b == x| x == false, e, h)))) }
+
+    fn not<P>(d: Decide<P>) → Decide<¬P> { @Decide_not_dec(P, d) }
+
+    fn and<P, Q>(p: Decide<P>, q: Decide<Q>) → Decide<And<P, Q>> { @Decide_and_dec(P, Q, p, q) }
+
+    fn or<P, Q>(p: Decide<P>, q: Decide<Q>) → Decide<Or<P, Q>> { @Decide_or_dec(P, Q, p, q) }
+
+    theorem yes<P>(d: Decide<P>, e: d.bit == true): P { d.reflects.left(e) }
+
+    theorem no<P>(d: Decide<P>, e: d.bit == false): ¬P { d.reflects.right(e) }
+
+    // An `if` takes the branch that a proof says.
+    theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) == x { J(|b: Bool, q: true == b| Bool::select(b, x, y) == x, Refl(), sym(d.bit, true, decide_bit_of(d, h))) }
+
+    theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) == y { J(|b: Bool, q: false == b| Bool::select(b, x, y) == y, Refl(), sym(d.bit, false, decide_bit_of_not(d, n))) }
+
+    // The facts that a branch gets from a compound condition.
+    theorem left<P, Q>(h: And<P, Q>): P { h.left }
+
+    theorem right<P, Q>(h: And<P, Q>): Q { h.right }
+
+    theorem not_left<P, Q>(n: ¬Or<P, Q>): ¬P { λ p => n(Inl(p)) }
+
+    theorem not_right<P, Q>(n: ¬Or<P, Q>): ¬Q { λ q => n(Inr(q)) }
+
+    theorem not_both<P, Q>(d: Decide<P>, n: ¬And<P, Q>): Or<¬P, ¬Q> {
+        match d.dec {
+            Inl(p) => Inr(λ q => n(MkAnd(p, q))),
+            Inr(no) => Inl(no)
+        }
+    }
+
+    theorem not_not<P>(d: Decide<P>, n: ¬¬P): P {
+        match d.dec {
+            Inl(p) => p,
+            Inr(no) => false_elim(n(no))
+        }
+    }
+
+    theorem is_false(b: Bool): ¬(b == true) → b == false {
+        match b {
+            false => λ n => Refl(),
+            true => λ n => false_elim(n(Refl()))
+        }
+    }
+
+    // A measure is positive where the condition differs from what it is at zero.
+    theorem positive_if(f: Nat → Bool, n: Nat, zero: f(0) == false): f(n) == true → 0 < n {
+        match n {
+            Zero => λ h => impossible_ft(J(|x: Bool, q: f(0) == x| x == true, h, zero)),
+            Succ(k) => λ h => nat_lift_le(0, k, nonneg(k))
+        }
+    }
+
+    theorem positive_unless(f: Nat → Bool, n: Nat, zero: f(0) == true): f(n) == false → 0 < n {
+        match n {
+            Zero => λ h => impossible_tf(J(|x: Bool, q: f(0) == x| x == false, h, zero)),
+            Succ(k) => λ h => nat_lift_le(0, k, nonneg(k))
+        }
+    }
+}

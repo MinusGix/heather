@@ -1,4 +1,5 @@
 import self::world;
+import self::condition;
 
 theorem chain<A>({ a, b, c: A }, p: a == b, q: b == c): a == c { by rw(p, q) }
 
@@ -146,6 +147,32 @@ theorem fuel_rule<S, R>(l: Loop<S, R>, W: (k: Nat) → (s: S) → l.measure(s) <
 theorem Loop::rule_within<S, R>(l: Loop<S, R>, I: S → Sort, Q: R → Sort, keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, Q), k: Nat): (s: S) → (h: l.measure(s) < k) → I(s) → Q(Loop::within(l, k, s, h)) { fuel_rule(l, Loop::within(l), within_succ(l), I, Q, keeps, k) }
 
 theorem Loop::rule<S, R>(l: Loop<S, R>, I: S → Sort, Q: R → Sort, keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, Q), s: S, start: I(s)): Q(Loop::run(l, s)) { Loop::rule_within(l, I, Q, keeps, fuel(l.measure(s)), s, enough(l.measure(s)), start) }
+
+// One round of `while`: go on with `next` while the condition holds, or else
+// answer with the state as it is.
+fn Pass::when_bit<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s), bit: Bool) → d.bit == bit → Pass<S, S>(m, s) {
+    match bit {
+        false => λ e => Done(s),
+        true => λ e => Again(next(Condition::yes(d, e)))
+    }
+}
+
+fn Pass::when<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s)) → Pass<S, S>(m, s) { Pass::when_bit(m, s, d, next, d.bit, Refl()) }
+
+theorem Pass::when_bit_cases<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s), M: Pass<S, S>(m, s) → Sort, yes: (h: P) → M(Again(next(h))), no: ¬P → M(Done(s)), bit: Bool): (e: d.bit == bit) → M(Pass::when_bit(m, s, d, next, bit, e)) {
+    match bit {
+        false => λ e => no(Condition::no(d, e)),
+        true => λ e => yes(Condition::yes(d, e))
+    }
+}
+
+theorem Pass::when_cases<S, P>(m: S → Nat, s: S, d: Decide<P>, next: P → Lower<S>(m, s), M: Pass<S, S>(m, s) → Sort, yes: (h: P) → M(Again(next(h))), no: ¬P → M(Done(s))): M(Pass::when(m, s, d, next)) { Pass::when_bit_cases(m, s, d, next, M, yes, no, d.bit, Refl()) }
+
+// The loop that `while` stands for: go round while `P` holds of the state.
+fn Loop::repeat<S>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, next: (s: S) → P(s) → Lower<S>(m, s)) → Loop<S, S> { MkLoop(m, λ s => Pass::when(m, s, test(s), next(s))) }
+
+// An invariant that each round keeps holds at the end, where `P` fails.
+theorem Loop::repeat_rule<S>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { next: (s: S) → P(s) → Lower<S>(m, s) }, I: S → Sort, keeps: (s: S) → I(s) → (h: P(s)) → I(next(s, h).next), s: S, start: I(s)): And<I(Loop::run(Loop::repeat(m, P, test, next), s)), ¬P(Loop::run(Loop::repeat(m, P, test, next), s))> { Loop::rule(Loop::repeat(m, P, test, next), I, λ r => And<I(r), ¬P(r)>, λ t i => Pass::when_cases(m, t, test(t), next(t), λ p => Pass::Keeps(m, t, p, I, λ r => And<I(r), ¬P(r)>), λ h => keeps(t, i, h), λ n => MkAnd(i, n)), s, start) }
 
 fn FixpointExt<A, B>(m: A → Nat, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort { (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) == h2(b, p)) → F(a, h1) == F(a, h2) }
 

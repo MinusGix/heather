@@ -64,16 +64,19 @@ fn project() {
             ("std::core::bool", 150, 110),
             ("std::core::clone", 22, 6),
             ("std::core::common", 0, 0),
+            ("std::core::condition", 20, 13),
             ("std::core::erased", 2, 1),
             ("std::core::logic", 67, 50),
-            ("std::core::loop", 81, 49),
+            ("std::core::loop", 87, 52),
             ("std::core::option", 29, 16),
             ("std::core::option_result", 3, 2),
             ("std::core::pair", 3, 1),
             ("std::core::result", 10, 2),
             ("std::core::when", 34, 22),
             ("std::core::world", 60, 13),
-            ("std::data::list::core", 1, 0)
+            ("std::data::list::core", 1, 0),
+            ("std::num::nat", 468, 385),
+            ("std::num::sub_repr", 16, 7)
         ]
     );
     eprintln!("{entry}: {loc} lines, {declarations} source declarations, {theorems} theorems");
