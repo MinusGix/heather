@@ -53,11 +53,11 @@ pub(super) struct Family {
     pub(super) eta: bool,
     pub(super) rec: u32,
     pub(super) indices: usize,
-    co: bool,
+    pub(super) co: bool,
     first: u32,
-    members: u32,
+    pub(super) members: u32,
     first_ctor: u32,
-    ctors: Vec<Shape>,
+    pub(super) ctors: Vec<Shape>,
     pub(super) projections: Vec<String>,
 }
 // Keep patterns flat. A column is an absolute context position, so
@@ -126,14 +126,14 @@ impl KnownIndex {
     }
 }
 
-struct Shape {
-    name: String,
+pub(super) struct Shape {
+    pub(super) name: String,
     // Published as `Type::name` alone.
     shared: bool,
-    fields: usize,
-    labels: Vec<String>,
+    pub(super) fields: usize,
+    pub(super) labels: Vec<String>,
     // Field position and destination member for each IH.
-    children: Vec<(usize, u16, usize)>,
+    pub(super) children: Vec<(usize, u16, usize)>,
 }
 
 struct Header<'a> {
@@ -786,13 +786,20 @@ impl Arena {
         self.put(App(r, motive))
     }
     pub(super) fn bind(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
-        for &(_, t) in ds.iter().rev() {
-            body = self.put(Lam(t, body))?
+        for &(name, t) in ds.iter().rev() { body = self.binder(Lam(t, body), name)? }
+        Ok(body)
+    }
+    // The same for an arm, whose parts lie at `start` in the context.
+    fn bind_arm(&mut self, ds: &[(Option<SymId>, E)], start: usize, mut body: E) -> Result<E> {
+        for (i, &(name, t)) in ds.iter().enumerate().rev() {
+            let part = self.parts.iter().find(|p| p.0 == start + i).map(|p| p.1);
+            body = self.binder(Lam(t, body), name.or(part))?;
         }
+        self.parts.retain(|p| p.0 < start);
         Ok(body)
     }
     fn bind_pi(&mut self, ds: &[(Option<SymId>, E)], mut body: E) -> Result<E> {
-        for &(_, t) in ds.iter().rev() { body = self.put(Pi(t, body))? }
+        for &(name, t) in ds.iter().rev() { body = self.binder(Pi(t, body), name)? }
         Ok(body)
     }
     // The types of a function field's first `arity` arguments.
@@ -1079,7 +1086,7 @@ impl Elab<'_, '_> {
             self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.put(Lam(ih, step))?;
-            let step = self.a.put(Lam(ty, step))?;
+            let step = self.a.binder(Lam(ty, step), Some(pred.kind))?;
             return Ok((self.a.put(ElimNat(motive, base, step, x))?, goal));
         }
         let mut rows = vec![];
@@ -1491,8 +1498,7 @@ impl Elab<'_, '_> {
             let step = self.collected(&rows, ("Succ", 1, 1), succ, expected, below, matrix, d + 1)?;
             self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
-            let step = self.a.put(Lam(ih, step))?;
-            let step = self.a.put(Lam(ty, step))?;
+            let step = self.a.bind_arm(&[(None, ty), (None, ih)], self.ctx.len(), step)?;
             return self.a.put(ElimNat(motive, base, step, x));
         }
         let (Global(id, ls), args) = self.a.head_args(ty) else {
@@ -1649,7 +1655,7 @@ impl Elab<'_, '_> {
                     self.collected(&rows, (&shape.name, n, ih), refined, expected, below, matrix, d + 1)?
                 };
                 self.children.truncate(saved);
-                let minor = self.a.bind(&self.ctx[start..], minor)?;
+                let minor = self.a.bind_arm(&self.ctx[start..], start, minor)?;
                 self.ctx.truncate(start);
                 let Some(head) = r else {
                     // The motive at the rebuilt constructor converts by eta.
@@ -2016,12 +2022,14 @@ impl Elab<'_, '_> {
         let mut value = self.check(body, target, d)?;
         self.facts.retain(|&i| i < start);
         while self.ctx.len() > start {
-            let (_,dom) = self.ctx.pop().unwrap();
-            value = self.a.put(Lam(dom,value))?;
+            let (name, dom) = self.ctx.pop().unwrap();
+            value = self.a.binder(Lam(dom, value), name)?;
         }
         self.lets.truncate(lets);
-        for &(pos, _) in &first.bindings {
-            if !aliased.contains(&pos) { self.ctx[pos].0 = None; }
+        for &(pos, name) in &first.bindings {
+            if aliased.contains(&pos) { continue }
+            self.ctx[pos].0 = None;
+            if !self.a.parts.iter().any(|p| p.0 == pos) { self.a.parts.push((pos, name)); }
         }
         Ok(value)
     }

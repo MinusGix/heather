@@ -7,8 +7,11 @@ mod bridge;
 pub mod derive_wire;
 mod decreases;
 mod tactics;
+mod print;
+mod read_back;
 mod hooks;
 pub mod tac_host;
+pub use read_back::ReadBack;
 pub use hooks::TacticProducer;
 mod omega;
 mod defaults;
@@ -1000,7 +1003,7 @@ impl<'a> Elab<'a, '_> {
                     goal = cod;
                 }
                 let mut x = self.check(*body, goal, d + 1)?;
-                for &(_, dom) in self.ctx[start..].iter().rev() { x = self.a.put(Lam(dom, x))?; }
+                for &(name, dom) in self.ctx[start..].iter().rev() { x = self.a.binder(Lam(dom, x), name)?; }
                 self.ctx.truncate(start);
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
@@ -1252,9 +1255,9 @@ impl<'a> Elab<'a, '_> {
                 let n = self.ctx.len();
                 self.params(ps, d)?;
                 let (mut x, mut t) = self.infer(*b, d)?;
-                for &(_, a) in self.ctx[n..].iter().rev() {
-                    x = self.a.put(Lam(a, x))?;
-                    t = self.a.put(Pi(a, t))?;
+                for &(name, a) in self.ctx[n..].iter().rev() {
+                    x = self.a.binder(Lam(a, x), name)?;
+                    t = self.a.binder(Pi(a, t), name)?;
                 }
                 self.locals.retain(|&i| i < n);
                 self.ctx.truncate(n);

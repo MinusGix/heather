@@ -283,3 +283,64 @@ fn ownership_words_are_refused() {
     let (ok, text) = twice("");
     assert!(ok, "{text}");
 }
+
+/// Goals look like the source they came from. The left column of the table in
+/// `docs/elaborator/small-elaborator-design.md` §5 is what they looked like.
+#[test]
+fn goals_print_as_source() {
+    let dir = Dir::new("goals");
+    let shows = |params: &str, statement: &str, goal: &str| {
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num::nat;\nimport std::data::list::list;\nimport std::text::string;
+            struct App {{ log: Nat, out: Nat }}
+            fn twice(a: App) -> App {{ a with {{ log = a.log + a.log }} }}
+            fn sum(n: Nat) -> Nat {{ let mut t = 0; let mut i = 0; while i < n decreases n - i {{ t = t + i; i = i + 1; }} t }}
+            theorem t({params}): {statement} {{ ?goal }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{text}");
+        let shown = text.lines().find_map(|line| line.strip_prefix("goal: ")).unwrap_or_else(|| panic!("{statement}: {text}"));
+        assert_eq!(shown, goal, "{statement}");
+    };
+    // Each is written as it should be shown, except where a goal says more.
+    for (params, statement) in [
+        ("a: App", "twice(a).log == 7"),
+        ("a: App", "(a with { log = 3 }).out == a.out"),
+        ("n: Nat", "(if n < 3 { 1 } else { 2 }) == 1"),
+        ("a, b: Nat", r#"(if a == b && !(a <= b) { "x" } else { "y" }) == "x""#),
+        ("n: Nat", "(match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n"),
+        ("s: String", r#"s == "Hi""#),
+        ("s: String", r#"s == "a\n\"b\"" -> 'x' == '\''"#),
+        ("n, i, t: Nat", "Loop::run(sum::loop(n), (t, i)) == Loop::run(sum::loop(n), (i, t))"),
+        ("xs: List<Nat>", "append([1, 2, 3], xs) == Nil"),
+        ("a, b: Nat", "(a, b) == (b, a)"),
+        ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
+        ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
+        ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
+    ] { shows(params, statement, statement) }
+    shows("xs: List<Nat>", "(match xs { Nil => 0, Cons(x, r) => x }) == 0", "(match xs { Nil => 0, Cons(x, _) => x }) == 0");
+    shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");
+    // A cut is visible.
+    let long = (100..400).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    shows("xs: List<Nat>", &format!("xs == [{long}]"), "xs == [100, 101, 102, 103, 104, 105, 106, 107, …]");
+}
+
+/// Terms that differ only in a hidden argument are printed with it.
+#[test]
+fn what_differs_is_shown() {
+    let dir = Dir::new("differs");
+    let same = "inductive Tag<A> { Mark }\nfn weigh<A>(x: Tag<A>) -> Nat { 0 }\ninductive Bool { True, False }\n";
+    let text = dir.refused(&format!("{same}fn f -> weigh::<Nat>(Mark) == weigh::<Bool>(Mark) {{ ?goal }}"));
+    assert!(text.contains("goal: weigh(Mark<Nat>) == weigh(Mark<Bool>)\n"), "{text}");
+    let text = dir.refused("inductive Bool { True, False }\naxiom size<A>: Nat;\naxiom P(n: Nat): Type;\naxiom p: P(size<Nat>);\nfn f -> P(size<Bool>) { p }");
+    assert!(text.contains("expected: P(size<Bool>)\n   found: P(size<Nat>)\n"), "{text}");
+}
+
+/// Two variables with one name can't be told apart by it.
+#[test]
+fn a_hidden_name_is_marked() {
+    let dir = Dir::new("hidden");
+    let text = dir.refused("fn f(n: Nat, p: Id(Nat, n, 0)) -> Id(Nat, n, 0) { let n = p; ?goal }");
+    assert!(text.ends_with("goal: n✝ == 0\ncontext:\n  n✝: Nat\n  p: n✝ == 0\n  n: n✝ == 0\n"), "{text}");
+    // One that nothing shown is about is left out.
+    let text = dir.refused("fn f(n: Nat) -> Nat { let n = 1; ?goal }");
+    assert!(text.ends_with("goal: Nat\ncontext:\n  n: Nat\n"), "{text}");
+}

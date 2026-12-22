@@ -1,6 +1,6 @@
 # A small elaborator that does a lot
 
-**Status: proposed, 2026-12-22.** Minus's question: the elaborator does more and more behind the scenes. How does that stay elegant,
+**Status: proposed, 2026-12-22. The way back (§5) is built.** Minus's question: the elaborator does more and more behind the scenes. How does that stay elegant,
 powerful and visible, without a second layer that nobody has proved?
 
 ## 1. In short
@@ -10,7 +10,7 @@ powerful and visible, without a second layer that nobody has proved?
 3. **What went in comes back out.** Goals and errors are printed in the language you write. A test holds the printer to that.
 4. **The compiler reads the elaborated function,** never the source text.
 
-The third is the weak one today, and it is why the machinery shows.
+The third was the weak one until 2026-12-22, and it was why the machinery showed.
 
 ## 2. Can the elaborator be wrong?
 
@@ -75,13 +75,13 @@ A form is allowed in if it has all four:
 
 | Form | Target | Equation | Way back |
 | --- | --- | --- | --- |
-| `while`, `for` | `Loop::run` | `f::loop_eq` | partly |
+| `while`, `for` | `Loop::run` | `f::loop_eq` | by name: `Loop::run(f::loop(n), …)` |
 | `decreases` | recursion on a measure | `f_eq` | yes, by name |
-| `x := …`, `if` as a statement | `let`, `Bool`'s recursor | computes | **no** |
-| `match` | the type's recursor | computes | **no** |
-| `s with { a = … }` | the constructor | computes | **no** |
-| `"Hi"`, `b"Hi"` | `String`, `List` | computes | **no** |
-| a field, `s.a` | the projection | computes | **no** |
+| `x := …`, `if` as a statement | `let`, `Bool`'s recursor | computes | the value that `x` has there, and `if` |
+| `match` | the type's recursor | computes | yes, but one level at a time |
+| `s with { a = … }` | the constructor | computes | yes |
+| `"Hi"`, `b"Hi"` | `String`, `List` | computes | yes, if most of the bytes are text |
+| a field, `s.a` | the projection | computes | yes |
 | `&mut` | a function that returns the new value | not needed | to build |
 | a closure | nothing: it is a record you write | | as a record |
 
@@ -89,30 +89,40 @@ A form is allowed in if it has all four:
 
 ## 5. The way back
 
-Today's goals, from small tests on 2026-12-22:
+Built on 2026-12-22, in `crates/elab-v2-arena/src/print.rs`. Before that, goals looked like the left column:
 
-| What it says | What it should say |
+| What it said | What it says |
 | --- | --- |
 | `#2138(twice(a)) == 7` | `twice(a).log == 7` |
 | `#2725(MkApp(3, #2725(a))) == …` | `(a with { log = 3 }).out == …` |
 | `rec#110(λ…, 2, 1, leb(Succ(n), 3))` | `if n < 3 { 1 } else { 2 }` |
-| `rec#348(Nat, λ…, 0, λ…, xs)` | `match xs { Nil => 0, Cons(x, r) => x }` |
-| `λ… == λ…` | `\|x\| x + 1 == \|x\| 1 + x` |
+| `rec#348(Nat, λ…, 0, λ…, xs)` | `match xs { Nil => 0, Cons(x, _) => x }` |
+| `λ… == λ…` | `(\|x: Nat\| x + 1) == (\|x\| 1 + x)` |
 | `MkString(Cons(Char, MkChar(72, ()), …` | `"Hi"` |
 | `Loop::run(Sigma(Nat, Nat), Sigma(Nat, Nat), sum::loop(n), (t, i))` | `Loop::run(sum::loop(n), (t, i))` |
 
-None of these is a hard problem. The elaborator did sensible things, and the printer knows nothing about them. There are also *two* printers, for the two kinds of term
-in the elaborator, so each fix would be needed twice.
+The functions in the fifth row need their brackets: without them, `|x| x + 1 == |x| 1 + x` is *one* function, whose body is an equation. And one side has to say what `x` is.
 
-**One printer** replaces both. It takes the term as it is and never computes, so what you see is what is there. Where it doesn't recognize something, it shows the plain term and not
-a guess.
+**One printer** shows both kinds of term in the elaborator. It takes the term as it is and never computes, so what you see is what is there. Where it doesn't recognize something, it shows the plain term and not
+a guess. Only the names are a choice: a variable has its name from the source where that is kept, and otherwise one that fits its type (`n` for a number, `h` for a proof).
+A long term is cut at its innermost parts, and each cut shows as `…`.
 
-**The test that keeps it honest:** print a term, elaborate the text again, and compare. It must be the same term. We can run that over every statement in the library.
-So a form without a way back is found by a test, and not by a user in the middle of a proof. This also covers most of the third row in §2: if the statement can be shown
-and read back as itself, you can see what the kernel saw. `heather show NAME` prints it.
+**The test that keeps it honest** prints each statement in the library, elaborates the text again, and compares. It must be the same term. So a form without a way back is found by a test, and not by a user in the middle of a proof.
+This also covers most of the third row in §2: if the statement can be shown and read back as itself, you can see what the kernel saw. `heather show NAME` will print it (§7).
 
-A hidden argument is left out only if the text still elaborates to the same term without it. Otherwise it is shown. That is the usual source of goals like `x == x` that
-don't hold, and the test finds those too.
+Of the 11,346 statements in `lib`, 11,335 read back. The other 11 are listed with their reasons in `crates/k1-modules/tests/read_back.rs`, and that list may only get shorter. In ten of them
+the text gives a type that computes to the original one without being spelled like it: `BitVec(13 + 13)` for `BitVec(26)`. In the last one, no single arm of a `match` says the whole type.
+
+No statement in the library has a `↔`, an induction hypothesis or an `if h: …`, to name three. Such forms are in a small module inside the test, and a new form belongs there too.
+
+What the test does not see:
+
+- **Names from the source.** A stored statement has none, so the test only covers the names the printer chooses.
+- **Proofs and unfinished terms.** It reads statements. A goal in the middle of a proof can hold terms that no statement in the library has.
+- **The named arrow next to a constructor called `Pi`.** There `(n: Nat) -> …` can't be read at all ([issue](../../issues/named-arrow-captured-by-pi-constructor.md)). Statements are printed with a header, which avoids it.
+
+A hidden argument is left out only if the text around it still gives it. Otherwise it is shown: `Nil<Nat>`, `Category.[u]`. That was the usual source of goals like `x == x` that
+don't hold. If two different terms would still print the same, both are printed with all their arguments, as `@f(…)`.
 
 ## 6. Where it should live
 
@@ -133,7 +143,7 @@ is that definition.
 
 ## 7. What to do, in order
 
-1. One printer, with fields, `if`, `match`, lambdas, text and hidden arguments.
-2. The test that prints and reads back, first over the library's statements. It starts with a list of known exceptions that may only shrink.
+1. *Done.* One printer, with fields, `if`, `match`, lambdas, text and hidden arguments.
+2. *Done.* The test that prints and reads back, over the library's statements, with a list of known exceptions that may only shrink.
 3. `&mut` as the first form that has to bring all four from the start.
 4. `heather show NAME`.

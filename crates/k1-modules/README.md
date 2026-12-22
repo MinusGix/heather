@@ -128,6 +128,17 @@ Set `K1_NOMINAL=1` on the same release command to add a parameterized list
 and stream to every arm and use full arena replay. In this mode throughput
 counts published constant slots, including generated ones.
 
+## Reading statements back
+
+`build.statements()?.read_back(name)` prints each theorem and axiom of a module the way an error there would show it, and elaborates the text in the same place. It returns the text and,
+if that isn't the same term, where the two differ. `tests/read_back.rs` does this for the whole library:
+
+```sh
+scripts/test -p heather-k1-modules --test read_back -- --nocapture
+```
+
+`READ_BACK_ONLY=std::num` limits it to some modules. `READ_BACK_REPORT=/tmp/statements` writes every text to `/tmp/statements.std` and so on, which is a quick way to see what a change to the printer does.
+
 ## Repeated client edits
 
 For a non-exporting client, `build.with_client(name, |client| ...)` prepares

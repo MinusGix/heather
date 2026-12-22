@@ -44,7 +44,7 @@ impl Trie {
         self.entries.push((id, modes, priority, specificity));
         (priority, specificity)
     }
-    fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
+    pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
         let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
         let mut next = vec![];
         for h in key {

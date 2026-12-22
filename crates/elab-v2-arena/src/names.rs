@@ -307,6 +307,28 @@ impl Module {
         Some(self.origin(id).map_or_else(|| name.to_owned(), |module| format!("{module}::{name}")))
     }
 
+    pub(super) fn declared_name(&self, id: u32) -> Option<&str> { self.names.name(id) }
+
+    /// Whether a global has this name, seen from here. Printing asks this, so
+    /// unlike a lookup it doesn't make a driver load anything.
+    pub(super) fn is_taken(&self, name: &str) -> bool { self.names.peek(name).is_some() || !self.names.clash(name).is_empty() }
+
+    /// How to write the name of a slot here: as it is, unless a local, a nearer
+    /// declaration or another import has that name.
+    pub(super) fn spelling(&self, id: u32, name: &str, hidden: bool) -> String {
+        let mut scope = self.scope.as_str();
+        let found = loop {
+            let key = format!("{scope}{name}");
+            if self.is_taken(&key) { break self.names.peek(&key) }
+            let Some(outer) = scope.strip_suffix("::") else { break None };
+            scope = &outer[..outer.rfind("::").map_or(0, |i| i + 2)];
+        };
+        match self.origin(id) {
+            Some(module) if hidden || found != Some(id) => format!("{module}::{name}"),
+            _ => name.to_owned(),
+        }
+    }
+
     /// Say which declarations a rejected name could have meant.
     pub(super) fn withheld(&self, name: &str) -> Option<Box<Error>> {
         let entries = self.names.hidden.get(name)?;

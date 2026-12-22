@@ -24,7 +24,15 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `by rw(h, k)` rewrites the goal with equations.
 - `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
   bare `by ...`. Name it with `have` first.
-- `?goal` prints what is left to prove and the hypotheses in scope.
+- `?goal` prints what is left to prove and the hypotheses in scope. Goals and
+  errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
+  `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
+  Four things you may meet there:
+  - `…` stands for a part that was left out because the term is long.
+  - `n✝` is a variable whose name a later `n` hides. You can't write it. Rename one.
+  - `Nil<Nat>` or `@f(…)` shows an argument you normally leave out, because the
+    text around it doesn't say what it is.
+  - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
 - `a ↔ b` is a pair of functions: `h.fst` goes from left to right, `h.snd` back.
