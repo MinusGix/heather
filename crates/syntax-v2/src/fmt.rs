@@ -100,7 +100,7 @@ struct Printer<'a> {
     indent: usize,
 }
 
-impl Printer<'_> {
+impl<'a> Printer<'a> {
     fn text(&mut self, s: &str) { self.out.push_str(s); }
     fn name(&mut self, n: Name) {
         if let Some(&prefix) = self.notes.qualifiers.get(&n.span.start) {
@@ -294,7 +294,13 @@ impl Printer<'_> {
                 self.text(" "); self.expr(*body);
             }
             Theorem(h, ty, proof) => {
-                self.header("theorem ", h); self.annotation(Some(*ty)); self.measure(id);
+                self.header("theorem ", h);
+                if let Some((stmts, claim)) = self.claim(*ty) {
+                    self.text(": ");
+                    for &s in stmts { self.stmt(s); self.text(" "); }
+                    self.expr(claim);
+                } else { self.annotation(Some(*ty)); }
+                self.measure(id);
                 if let Some(Surface::Unfolding(_, path)) = form { self.text(" unfolding "); self.path(path); }
                 if matches!(self.ast[*proof].kind, Expr::Block(..))
                     && self.ascription(*proof).is_none()
@@ -480,6 +486,19 @@ impl Printer<'_> {
             }
         }
         self.text(";");
+    }
+
+    // The statements that lead up to what a theorem says, where they need no
+    // braces.
+    fn claim(&self, id: ExprId) -> Option<(&'a [StmtId], ExprId)> {
+        let Expr::Block(stmts, Some(claim)) = &self.ast[id].kind else { return None };
+        let plain = |&s: &StmtId| !self.notes.statements.contains_key(&s) && match self.ast[s].kind {
+            Stmt::Bind { binding, .. } => binding != Binding::Const,
+            Stmt::Eval(x) => matches!(self.ast[x].kind, Expr::Call(..)),
+            _ => false,
+        };
+        (!stmts.is_empty() && stmts.iter().all(plain) && self.ascription(id).is_none()
+            && self.run_first(*claim).is_none() && !self.notes.extra.contains_key(&id)).then_some((stmts.as_slice(), *claim))
     }
 
     // The parser reserves the colon name for the scoped let in (e : T).
@@ -941,6 +960,13 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
     for stmt in &ast.stmts { mark(stmt.span, 1); }
+    // Those that lead up to the claim of a theorem stay on its line.
+    for decl in &ast.decls {
+        if let Item::Theorem(_, ty, _) = decl.kind.item && let Expr::Block(stmts, _) = &ast[ty].kind
+            && tokens[index(ast[ty].span.start)].kind != LBrace {
+            for &s in stmts { mark(ast[s].span, 0); }
+        }
+    }
     for expr in &ast.exprs {
         match &expr.kind {
             // The parser also lowers if-let and destructuring into matches.

@@ -119,6 +119,13 @@ function parameter. A caller retains its original argument. A statement
 right-nested Sigma. Branch-local bindings stay local.
 K1 checks discarded assignments and unused local proofs.
 
+`&mut` ([lend.rs](src/lend.rs)) is a new version too. `Module` keeps, for each function and class
+field, which parameters are lent, and importers get that with the interface. A call that
+lends runs before the rest of its statement: its places get their new values, and the call
+then stands for its answer. The claims and proofs of theorems use the same functions.
+A block, `if` or `match` whose arms change variables and also has a value ends in `ending`,
+which gathers both. A call written without `&mut` is an ordinary one.
+
 `while` and `for` become the library's `Loop` ([loops.rs](src/loops.rs)), so
 they need `std::core::loop` in scope. The state holds the variables that the
 body assigns, in the order of their declarations. Each loop is published before

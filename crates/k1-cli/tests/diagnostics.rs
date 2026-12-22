@@ -283,3 +283,130 @@ fn ownership_words_are_refused() {
     let (ok, text) = twice("");
     assert!(ok, "{text}");
 }
+
+#[test]
+fn lending_computes() {
+    let dir = Dir::new("lending");
+    dir.write("main.hthr", include_str!("lending.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+/// Each refusal names its reason, at the place in the source that has to change.
+#[test]
+fn lending_says_why_it_was_refused() {
+    let known = "import std::core;
+struct App { log: Nat, out: Nat }
+struct Deep { app: App, n: Nat }
+record Even { n: Nat, twice: Nat, even: twice == n + n }
+class Write<W> { write: &mut W → Nat → Unit }
+fn bump(x: &mut Nat) { x = x + 1; }
+fn next(x: &mut Nat) → Nat { let old = x; x = x + 1; old }
+fn both(x: &mut Nat, k: Nat, y: &mut Nat) { x = x + k; y = y + k; }
+fn mixed(a: &mut App, n: &mut Nat) { }
+fn plain(n: Nat) → Nat { n }
+fn App::note(self: &mut App) { bump(&mut self.log); }
+";
+    // The source, where the message points, and what it says.
+    let refused = [
+        // Places that overlap.
+        ("fn f(n: &mut Nat) { both(&mut n, 1, &mut n); }", "n); }", "one call can't lend `n` twice"),
+        ("fn f(d: &mut Deep) { mixed(&mut d.app, &mut d.app.log); }", "d.app.log", "can't lend both `d.app` and `d.app.log`, since `d.app.log` is part of `d.app`"),
+        ("fn f(d: &mut Deep) { mixed(n = &mut d.app.log, a = &mut d.app); }", "d.app.log", "can't lend both `d.app` and `d.app.log`"),
+        // What isn't a place, or can't change.
+        ("fn f(n: Nat) { bump(&mut n); }", "n); }", "`n` can't be lent, since it isn't `mut`. Copy it with `let mut n = n;`"),
+        ("fn f(n: Nat) { let m = n; bump(&mut m); }", "m); }", "Declare it with `let mut m`"),
+        ("fn f(n: Nat) { bump(&mut 5); }", "5", "only a variable or a field of one can be lent"),
+        ("fn f(xs: &mut List<Nat>) { bump(&mut xs[0]); }", "xs[0]", "an element can't be lent yet"),
+        ("fn f(n: &mut Nat) { bump(&mut n.nope); }", "nope", "`nope` can't be lent: only a record has fields that can change"),
+        ("fn f(a: &mut App) { bump(&mut a.nope); }", "nope", "unknown field `nope` on `App`"),
+        ("fn f(p: &mut Sigma(|n: Nat| n == 3)) { bump(&mut p.fst); }", "p.fst", "the first part can't be lent by itself, since the type of the second depends on it"),
+        ("fn f(e: &mut Even) { bump(&mut e.twice); }", "e.twice", "`twice` can't be lent by itself, since `even` of `Even` says something about it"),
+        ("fn f(n: Nat) { bump(&mut nope); }", "nope", "unknown name `nope`"),
+        ("fn f(n: &mut Nat) { nope(&mut n); }", "nope", "unknown name `nope`"),
+        ("fn f(n: &mut Nat) → Nat { let p = &mut n; 1 }", "&mut n; 1", "`&mut` goes on an argument of a call"),
+        // The call and the function have to agree.
+        ("fn f(n: &mut Nat) { both(&mut n, 1, n); }", "n); }", "`both` changes `y`, so lend it: write `&mut n`"),
+        ("fn f(n: &mut Nat) { both(&mut n, 1, 2); }", "2", "`both` changes `y`, so this has to be a variable or a field of one"),
+        ("fn f(n: &mut Nat) { both(&mut n, &mut n, &mut n); }", "&mut n, &mut n); }", "`both` doesn't change `k`. Write it without `&mut`"),
+        ("fn f(n: &mut Nat) → Nat { plain(&mut n) }", "&mut n) }", "`plain` takes nothing as `&mut`"),
+        ("fn f(g: Nat → Nat) { let mut n = 1; g(&mut n); }", "&mut n); }", "`g` is a value here, and only a `fn` or a field says what it changes"),
+        ("fn f(n: &mut Nat) { both(&mut n, 1); }", "both(", "this call of `both` lends nothing for `y`"),
+        ("inductive Unit { one } fn f(n: &mut Nat) → Unit { }", "fn f", "`Unit` as the result of a function with `&mut` has to be the built-in one"),
+        // Nothing that comes back is lost.
+        ("fn f(n: &mut Nat) { bump(n); }", "bump(n)", "this call returns the new value of `x`, which would be lost here"),
+        ("fn f(n: &mut Nat) { next(&mut n); }", "next(", "`next` also gives an answer, which would be lost here"),
+        ("fn f(n: &mut Nat) { plain(n); }", "plain(", "`plain` changes nothing that is lent to it"),
+        // When it runs.
+        ("fn f(n: &mut Nat) → Nat { n + next(&mut n) }", "n + next", "`n` is read here before a call in the same statement changes it"),
+        ("fn f(n: &mut Nat, b: Bool) → Bool { b && next(&mut n) == 0 }", "n) == 0", "`n` can't be changed here, since this may run later, more than once or not at all"),
+        ("fn f(n: &mut Nat) → Nat → Nat { |k| next(&mut n) }", "n) }", "`n` can't be changed here"),
+        ("fn f(n: &mut Nat) { while 0 < next(&mut n) decreases n { n = n - 1; } }", "0 < next", "the condition of a loop can't change `n`"),
+        ("fn f(b: Bool, n: &mut Nat) → Nat { let r = if b { next(&mut n) } else { 0 }; r + 1 }", "if b", "this gives a value and also changes `n`. Write the type of the value"),
+        // Methods.
+        ("fn f(a: App) { a.note(); }", "a.note", "`a` can't be lent, since it isn't `mut`"),
+        ("fn f(a: App) { App(log = 1, out = 2).note(); }", "App(log", "`note` changes the value before the dot, so that has to be a variable or a field of one"),
+        ("fn f<W: Write>(w: W) { w.write(3); }", "w.write", "`w` can't be lent, since it isn't `mut`"),
+        ("fn f<W>(inst to: Write<W>, w: &mut W) { to.write(w, 3); }", "to.write", "this call returns the new value of what it takes"),
+        // Where `&mut` may stand.
+        ("fn f(mut n: &mut Nat) { }", "&mut Nat", "leave out the `mut` before it"),
+        ("fn f(n: &mut Nat := 3) { }", "n: &mut", "a `&mut` parameter has no default"),
+        ("fn f(implicit n: &mut Nat) { }", "&mut Nat", "only an explicit parameter can be `&mut`"),
+        ("theorem f(n: &mut Nat): n == n { Refl() }", "&mut Nat", "only a `fn` takes `&mut`"),
+        ("axiom f(n: &mut Nat): n == n;", "&mut Nat", "only a `fn` takes `&mut`"),
+        ("fn f(n: Nat) → &mut Nat { n }", "&mut Nat", "`&mut` isn't part of a type here"),
+        ("fn f(g: (&mut Nat) → Nat) { }", "(&mut Nat)", "`&mut` isn't part of a type here"),
+        ("fn f(n: Nat) → Nat { let g = |m: &mut Nat| m; n }", "&mut Nat", "`&mut` goes on a parameter of a `fn`"),
+        // Statements and proofs of theorems go by the same rules.
+        ("theorem f(n: Nat): both(&mut n, 1, &mut n); n == n { Refl() }", "n); n == n", "one call can't lend `n` twice"),
+        ("theorem f(n: Nat): next(&mut n); n == n { Refl() }", "next(", "`next` also gives an answer"),
+        ("theorem f(n: Nat): let m = n; bump(&mut m); m == n { Refl() }", "m); m", "Declare it with `let mut m`"),
+        ("theorem f(n: Nat): n == next(&mut n) { Refl() }", "n == next", "`n` is read here before"),
+        ("theorem f(n: Nat): n == n → next(&mut n) == 1 { |_| Refl() }", "n) == 1", "`n` can't be changed here"),
+        ("theorem f(a: App): bump(&mut a.log); bump(a.out); a == a { Refl() }", "bump(a.out)", "this call returns the new value of `x`"),
+        ("theorem f(n: Nat): n == n { both(&mut n, 1, &mut n); Refl() }", "n); Refl", "one call can't lend `n` twice"),
+        ("theorem f(n: Nat): n == n { let m = n; bump(&mut m); Refl() }", "m); Refl", "Declare it with `let mut m`"),
+        ("theorem f(n: Nat): { bump(&mut n); } { Refl() }", "{ bump", "expected a claim after these statements"),
+        ("theorem f(n: Nat): bump(&mut n);", "", "expected a proof in place of `;`, or a claim after it"),
+    ];
+    let dir = Dir::new("lend");
+    let line = known.lines().count() + 1;
+    std::thread::scope(|scope| for part in 0..4 {
+        let (dir, refused) = (&dir, &refused);
+        scope.spawn(move || for (i, (source, at, reason)) in refused.iter().enumerate().filter(|(i, _)| i % 4 == part) {
+            let file = format!("refused{i}.hthr");
+            dir.write(&file, &format!("{known}{source}"));
+            let (ok, text) = dir.check(&[&file, "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+            assert!(!ok && text.contains(reason), "{source}: {text}");
+            // From the end, since the text can come before the place too.
+            let column = source.rfind(at).map(|at| source[..at].chars().count() + 1).unwrap();
+            assert!(text.starts_with(&format!("{file}:{line}:{column}: error: ")), "{source}: {column}: {text}");
+        });
+    });
+}
+
+/// A caller in another file has only the interface to go by, fresh or from the cache.
+#[test]
+fn a_module_says_what_it_lends() {
+    let dir = Dir::new("lends");
+    let library = "struct App { log: Nat, out: Nat }
+class Write<W> { write: &mut W → Nat → Unit }
+fn bump(x: &mut Nat) { x = Succ(x); }
+fn App::note(self: &mut App) { bump(&mut self.log); }
+fn twice<W>(inst to: Write<W>, w: &mut W) { w.write(3); w.write(4); }
+";
+    dir.write("lib.hthr", library);
+    dir.write("main.hthr", "import lib;
+fn use<W: Write>(app: &mut App) { app.note(); bump(&mut app.out); }
+fn more<W: Write>(w: &mut W) { twice(&mut w); w.write(5); }
+theorem used<W>(inst to: Write<W>, w: W): let was = w; more(&mut w); w == to.write(to.write(to.write(was, 3), 4), 5) { Refl() }
+");
+    for _ in 0..2 {
+        let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+        assert!(ok, "{text}");
+    }
+    // The type of `bump` stays the same, but what it says about callers doesn't.
+    dir.write("lib.hthr", &library.replace("fn bump(x: &mut Nat) { x = Succ(x); }", "fn bump(x: Nat) → Nat { Succ(x) }").replace("bump(&mut self.log)", "self = App(log = bump(self.log), out = self.out)"));
+    let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+    assert!(!ok && text.contains("`bump` takes nothing as `&mut`"), "{text}");
+}

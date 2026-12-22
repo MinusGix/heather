@@ -54,6 +54,42 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 
+### Lending with `&mut`
+
+```heather
+struct App { log: Nat, out: Nat }
+
+fn bump(x: &mut Nat) { x = x + 1; }
+fn next(x: &mut Nat) → Nat { let old = x; x = x + 1; old }
+
+fn both(app: &mut App) → Nat {
+    bump(&mut app.log);
+    next(&mut app.out)
+}
+
+theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log == was + 1 { Refl() }
+```
+
+- A function with `x: &mut A` is an ordinary function that takes an `A`. It returns its answer, and then the new value of each
+  lent parameter: `next : Nat → Pair<Nat, Nat>`. With two of them it is `Pair<B, Pair<A1, A2>>`. If the result is `Unit` or left out, only the new
+  values come back: `bump : Nat → Nat`. `Pair` needs `import std::core;`.
+- `f(&mut x)` puts the new value into `x`, and stands for the answer. One can lend a `let mut`, a `&mut` or `mut` parameter, a field of one, or
+  a field of a field. Several places in one call must not overlap.
+- A call without any `&mut` is the plain function: `next(3) == MkPair(3, 4)`. Goals show calls this way, and you can write them back like that.
+- A method with `self: &mut T` lends what stands before the dot: `app.note()`. `T::note(x)` is the plain function.
+- A class field can lend too: `class Write<W> { write: &mut W → Text → Unit }`. Its type is `W → Text → W`, so an instance is still
+  `MkWrite(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
+- It works in `if`, `match`, `while` and `for`, and with recursion of both kinds. A value from a branch that lends needs its type:
+  `let r: Nat = if b { next(&mut x) } else { 0 };`.
+- **Theorems use the same step.** Statements can stand before the claim, as above. They may change the theorem's parameters, and the claim is about the values at the
+  end. Name an old value first. The goal has only the claim, with everything put in. An assignment needs braces:
+  `theorem t(n: Nat): { n = n + 1; … } { proof }`.
+- The calls in a statement run before the rest of it, from left to right. So `x + next(&mut x)` is refused. Name `x` first.
+- A lambda can't take or change what is lent. Pass the value, and return the new one.
+- `xs[i]` can't be lent. Copy the element, lend the copy, and put it back.
+
+[lending.hthr](../crates/k1-cli/tests/lending.hthr) has each of these with what it computes.
+
 ### Recursion with a measure, and loops
 
 [recursion.hthr](../examples/first-steps/recursion.hthr) and
@@ -133,10 +169,8 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Return tuples:** `fn f(…) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>)`
   (later components may mention earlier ones; `→ (A, B)` is the unnamed form)
   returns a record generated beside `f`: read `f(x).lo`, build `(a, b, c)`,
-  destructure `let (lo, hi, v) = f(x);`. A `fn` with several `&mut`
-  parameters returns the same flat tuple, values after then `value`:
-  `swap(x, y) = (y, x, y + x)`, `swap(x, y).b` (one `&mut` stays `Mutated`,
-  `.after`/`.value`).
+  destructure `let (lo, hi, v) = f(x);`. What a `fn` with `&mut` returns is
+  described under [Lending](#lending-with-mut).
 - **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields,
   and at another instance of an indexed invariant (`st with { j4 = …, steps = … }`
   where `Inv(…, jn, ln)` is expected) frames every field you do not write,

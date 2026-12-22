@@ -3,6 +3,8 @@
 mod block;
 mod condition;
 mod loops;
+mod lend;
+pub use lend::Lends;
 mod bridge;
 pub mod derive_wire;
 mod decreases;
@@ -225,6 +227,8 @@ pub struct Module {
     importing: bool,
     scope: String,
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
+    /// The functions and fields that take something as `&mut`.
+    lends: HashMap<u32, Lends>,
     // Sorted (first constructor, family) ranges for named calls.
     constructors: Vec<(u32, u32)>,
     modes: HashMap<u32, Vec<Parameter>>,
@@ -278,6 +282,7 @@ impl Module {
             importing: false,
             scope: String::new(),
             defaults: HashMap::default(),
+            lends: HashMap::default(),
             constructors: vec![],
             modes: HashMap::default(),
             count: 0,
@@ -556,10 +561,22 @@ impl Module {
             measured: None,
             loops: vec![],
             choices: vec![],
+            own: None,
+            ran: vec![],
+            open: vec![],
+            ends: vec![],
+            moved: vec![],
+            vars: vec![],
         };
         let instance = ast[root].kind.instance;
         let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
-        let (ty, _) = el.ty(t, 0)?;
+        let function = matches!(item, Item::Fn(..));
+        let mut ty = if function { el.ty(t, 0)?.0 } else { el.claimed(t, &h.params)? };
+        let lends = if function { Lends::of(ast, &h.params, t) } else { None };
+        if let Some(lends) = &lends {
+            ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
+            el.own = Some((h.name.kind, lends.clone()));
+        }
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
@@ -572,13 +589,17 @@ impl Module {
         let mut body = if anonymous {
             let Some(X::Call(_, fields)) = b.map(|i| &ast[i].kind) else { return Err("instance fields".into()) };
             Some(el.dictionary(ty, fields)?)
+        } else if let Some(i) = b && !function && let X::Block(ss, tail) = &ast[i].kind
+            && let own = el.changed_params(i, &h.params)? && !own.is_empty()
+        {
+            Some(el.local_block(ss, *tail, Some(ty), &own, 1)?.0)
         } else if let Some(i) = b {
-            Some(match el.tried(|el| el.check_body(i, ty, &h.params))? {
+            Some(match el.tried(|el| el.check_body(i, ty, &h.params, lends.as_ref()))? {
                 Ok(x) => x,
                 Err(e) if e.message == NOT_A_PART => {
                     el.deep = true;
                     el.recursive_parent = None;
-                    el.check_body(i, ty, &h.params)?
+                    el.check_body(i, ty, &h.params, lends.as_ref())?
                 }
                 Err(e) => return Err(e),
             })
@@ -677,6 +698,7 @@ impl Module {
         }
         self.register(&name, id, modes);
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
+        if let Some(lends) = lends { self.lends.insert(id, lends); }
         accept(checked);
         Ok(())
     }
@@ -747,6 +769,19 @@ struct Elab<'a, 'b> {
     loops: Vec<loops::Found>,
     // The conditions chosen by, each with the types of its context.
     choices: Vec<(Box<[E]>, condition::Condition)>,
+    // What this function itself lends, by its name.
+    own: Option<(SymId, Lends)>,
+    // The calls of this statement that lent something, with the depth of the
+    // context and their answers.
+    ran: Vec<(Index, usize, (E, E))>,
+    // The `&mut` arguments and the head of the call that is running.
+    open: Vec<Index>,
+    // How the arms of the matches around this place end.
+    ends: Vec<(Index, std::rc::Rc<lend::Ending>)>,
+    // Where a match put a variable that it generalized, by context position.
+    moved: Vec<(usize, usize)>,
+    // The names declared with `mut`.
+    vars: Vec<SymId>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a> Elab<'a, '_> {
@@ -765,10 +800,19 @@ impl<'a> Elab<'a, '_> {
                     && !self.ctx[start..].iter().any(|x| x.0 == name),
                 "bad parameter",
             )?;
+            let lent = self.marked(p.kind.ty);
+            if lent.is_some() {
+                let why = if !mutable { if d == 0 { "only a `fn` takes `&mut`. Leave it out here" } else {
+                        "`&mut` goes on a parameter of a `fn`, or in the type of a field that is a function. Here, take the value and return the new one" } }
+                    else if p.kind.mode == Mode::Mut { "`&mut` lets the body change this parameter, so leave out the `mut` before it" }
+                    else if p.kind.mode != Mode::Explicit { "only an explicit parameter can be `&mut`" }
+                    else { "" };
+                if !why.is_empty() { return Err(tactics::err(why).at(self.ast[p.kind.ty].span)) }
+            }
             let (a, l) = if matches!(self.ast[p.kind.ty].kind, X::InferredSort) {
                 let u = self.a.levels.generic(p.kind.name.kind)?;
                 (self.a.put(Sort(u))?, self.a.levels.add(u, 1)?)
-            } else { self.ty(p.kind.ty, d + 1)? };
+            } else { self.ty(lent.unwrap_or(p.kind.ty), d + 1)? };
             if p.kind.mode == Mode::Inst {
                 self.locals.push(self.ctx.len())
             }
@@ -781,6 +825,9 @@ impl<'a> Elab<'a, '_> {
         self.ty_inner(i, d).map_err(|e| e.at(self.ast[i].span))
     }
     fn ty_inner(&mut self, i: Index, d: usize) -> Result<(E, u32)> {
+        if self.marked(i).is_some() {
+            return Err(tactics::err("`&mut` isn't part of a type here. It goes on a parameter of a `fn`, or in the type of a field that is a function"))
+        }
         let (x, t) = self.infer(i, d + 1)?;
         let t = self.a.whnf(self.module, t, d)?;
         let Sort(l) = self.a.get(t) else {
@@ -841,7 +888,8 @@ impl<'a> Elab<'a, '_> {
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         let (pending, inferred) = (self.pending.clone(), self.inferred.clone());
-        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len()];
+        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len(),
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
@@ -853,6 +901,11 @@ impl<'a> Elab<'a, '_> {
             self.late.truncate(sizes[4]);
             self.loops.truncate(sizes[5]);
             self.choices.truncate(sizes[6]);
+            self.ran.truncate(sizes[7]);
+            self.open.truncate(sizes[8]);
+            self.ends.truncate(sizes[9]);
+            self.moved.truncate(sizes[10]);
+            self.vars.truncate(sizes[11]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -939,6 +992,8 @@ impl<'a> Elab<'a, '_> {
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
             X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
+            // This call ran before its statement.
+            X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
             X::Group(x) => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
@@ -1157,6 +1212,10 @@ impl<'a> Elab<'a, '_> {
     fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.a.tick(d)?;
         let d = d + 1;
+        if matches!(self.ast[i].kind, X::Call(..)) {
+            if !self.ran.is_empty() && let Some(answer) = self.answered(i)? { return Ok(answer) }
+            if let Some(place) = self.marked(i) { return self.lent_here(i, place, d) }
+        }
         let (x, t) = match &self.ast[i].kind {
             X::By(_) => return Err("tactic needs an expected type".into()),
             X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),

@@ -784,6 +784,35 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(id)
     }
 
+    // What a theorem says. Statements can lead up to the claim, as in
+    // `greet(&mut app, name); app.log == …`. They are the block
+    // `{ greet(&mut app, name); app.log == … }`, and only that form has
+    // assignments, since `=` starts a proof here.
+    fn claim(&mut self) -> Parsed<ExprId> {
+        let (open, mut stmts) = (self.start(), vec![]);
+        loop {
+            let start = self.start();
+            let stmt = if matches!(self.kind(), Let | Var) {
+                let var = self.bump().kind == Var || self.eat(Mut);
+                let name = if self.kind() == Hole { self.symbol() } else { self.name()? };
+                let ty = if self.eat(Colon) { Some(self.nested(|p| p.pratt(Context::Binding))?) } else { None };
+                if !self.eat(Define) { self.need(Assign, "`:=` or `=`")?; }
+                let value = self.type_expr()?;
+                self.need(Semi, ";")?;
+                Stmt::Bind { binding: if var { Binding::Var } else { Binding::Let }, name, ty, value }
+            } else {
+                let x = self.nested(|p| p.pratt(Context::Goal))?;
+                if !self.eat(Semi) {
+                    return Ok(if stmts.is_empty() { x } else { self.push(open, Expr::Block(stmts, Some(x))) })
+                }
+                if matches!(self.kind(), Eof | Theorem | Fn | Axiom | RBrace) { return self.error("a proof in place of `;`, or a claim after it") }
+                Stmt::Eval(x)
+            };
+            self.ast.stmts.push(self.node(start, stmt));
+            stmts.push(StmtId(self.ast.stmts.len() as u32 - 1));
+        }
+    }
+
     fn decreases(&mut self) -> Parsed<()> {
         if self.keyword("decreases") {
             let value = self.expr()?;
@@ -806,7 +835,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             Axiom | Theorem => {
                 self.need(Colon, ":")?;
-                let ty = if head == Theorem { self.nested(|p| p.pratt(Context::Goal))? }
+                let ty = if head == Theorem { self.claim()? }
                     else { self.type_expr()? };
                 if head == Axiom {
                     self.need(Semi, ";")?;

@@ -231,6 +231,7 @@ impl Elab<'_, '_> {
             return self.update_record(args, d);
         }
         let end = self.ast[h].span.end;
+        let whole = h;
         let (h, types) = match &self.ast[h].kind {
             X::Generic(f, types, _) => (*f, types.as_slice()),
             _ => (h, &[][..]),
@@ -267,6 +268,20 @@ impl Elab<'_, '_> {
                     };
                     return self.positional(pair.0, pair.1, args, types, d);
                 }
+                // For a type that is a parameter, its bounds have the methods.
+                if matches!(self.a.get(ty), Var(_)) && let Some((class, of)) = self.bound_receiver(ty, field)?
+                    && let Global(id, _) = self.a.head_args(of).0
+                    && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
+                {
+                    ensure(!decorated, "expected global")?;
+                    self.may_change(whole, id + 2 + i as u32)?;
+                    let (x, t) = self.project(class, of, field)?;
+                    let t = self.a.whnf(self.module, t, d)?;
+                    let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
+                    self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
+                    let (x, t) = (self.a.put(App(x, v))?, self.a.sub(cod, v)?);
+                    return self.positional(x, t, args, types, d);
+                }
                 let head = self.a.head_args(ty).0;
                 let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
                 let owner = match head {
@@ -293,6 +308,7 @@ impl Elab<'_, '_> {
                 let key = format!("{owner}::{field}");
                 let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
                     .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
+                self.may_change(whole, id)?;
                 receiver = Some((v, ty));
                 global = Some(id);
                 self.global(id, levels)?
