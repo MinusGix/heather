@@ -4,52 +4,52 @@
 import std::codata::coitree::eutt;
 import self::co;
 
-fn Io_state<A, B>(a: A, b: B) → Mutated<A, B> { MkMutated(a, b) }
+fn Io::state<A, B>(a: A, b: B) → Mutated<A, B> { MkMutated(a, b) }
 
-fn Io_guard<S>(t: Bool, s, s2: S) → Partial<ITreeStep<S, S>> {
+fn Io::guard<S>(t: Bool, s, s2: S) → Partial<ITreeStep<S, S>> {
     match t {
         true => CRet(Events::none(), Continue(s2)),
         false => CRet(Events::none(), TreeBreak(s))
     }
 }
 
-fn Io_guarded<S>(c: S → Bool, b: S → S, s: S) → Partial<ITreeStep<S, S>> { Io_guard(c(s), s, b(s)) }
+fn Io::guarded<S>(c: S → Bool, b: S → S, s: S) → Partial<ITreeStep<S, S>> { Io::guard(c(s), s, b(s)) }
 
-fn Io_surface_while<S, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), s: S) → CoTree<X>(Events::none()) { CoTree::bind::<S, X>(Events::none(), CoTree::iter::<S, S>(Events::none(), Io_guarded(c, b), s), k) }
+fn Io::surface_while<S, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), s: S) → CoTree<X>(Events::none()) { CoTree::bind::<S, X>(Events::none(), CoTree::iter::<S, S>(Events::none(), Io::guarded(c, b), s), k) }
 
-fn Io_surface_obs<S, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), t: Bool, s: S) → Sort {
+fn Io::surface_obs<S, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), t: Bool, s: S) → Sort {
     match t {
-        true => Io_Tick<X>(Io_surface_while<S, X>(c, b, k, s), Io_surface_while<S, X>(c, b, k, b(s))),
-        false => Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), k(s))
+        true => Io::Tick<X>(Io::surface_while<S, X>(c, b, k, s), Io::surface_while<S, X>(c, b, k, b(s))),
+        false => Eutt<X>(Events::none(), Io::surface_while<S, X>(c, b, k, s), k(s))
     }
 }
 
-theorem Io_surface_obs_at<S, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), s: S, t: Bool): c(s) = t → Io_surface_obs(c, b, k, t, s) {
+theorem Io::surface_obs_at<S, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), s: S, t: Bool): c(s) = t → Io::surface_obs(c, b, k, t, s) {
     match t {
-        true => λ h => Io_iter_continue(Io_guarded(c, b), k, s, b(s), tree_subst(tree_flip(h), λ y _ => CoTree::obs(Events::none(), Io_guard(y, s, b(s))) = ORet(Continue(b(s))), Refl())),
-        false => λ h => Io_iter_break(Io_guarded(c, b), k, s, s, tree_subst(tree_flip(h), λ y _ => CoTree::obs(Events::none(), Io_guard(y, s, b(s))) = ORet(TreeBreak(s)), Refl()))
+        true => λ h => Io::iter_continue(Io::guarded(c, b), k, s, b(s), tree_subst(tree_flip(h), λ y _ => CoTree::obs(Events::none(), Io::guard(y, s, b(s))) = ORet(Continue(b(s))), Refl())),
+        false => λ h => Io::iter_break(Io::guarded(c, b), k, s, s, tree_subst(tree_flip(h), λ y _ => CoTree::obs(Events::none(), Io::guard(y, s, b(s))) = ORet(TreeBreak(s)), Refl()))
     }
 }
 
-fn Io_go<V>(t: Bool, v: V) → ITreeStep<V, V> {
+fn Io::go<V>(t: Bool, v: V) → ITreeStep<V, V> {
     match t {
         true => Continue(v),
         false => TreeBreak(v)
     }
 }
 
-fn Io_while_step<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, io: Io) → Mutated<Io, ITreeStep<V, V>> { MkMutated(fe(v, io).after, Io_go(ce(fe(v, io).value), fe(v, io).value)) }
+fn Io::while_step<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, io: Io) → Mutated<Io, ITreeStep<V, V>> { MkMutated(fe(v, io).after, Io::go(ce(fe(v, io).value), fe(v, io).value)) }
 
-fn Io_while_body<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, s: Mutated<Io, V>) → CoTree<ITreeStep<Mutated<Io, V>, Mutated<Io, V>>>(Events::none()) { Io_total_body(Io_while_step(ce, fe), s) }
+fn Io::while_body<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, s: Mutated<Io, V>) → CoTree<ITreeStep<Mutated<Io, V>, Mutated<Io, V>>>(Events::none()) { Io::total_body(Io::while_step(ce, fe), s) }
 
-fn Io_while_from<V>(t: Bool, ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, io: Io) → Partial<Mutated<Io, V>> {
+fn Io::while_from<V>(t: Bool, ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, io: Io) → Partial<Mutated<Io, V>> {
     match t {
-        true => CoTree::iter(Events::none(), Io_while_body(ce, fe), MkMutated(io, v)),
+        true => CoTree::iter(Events::none(), Io::while_body(ce, fe), MkMutated(io, v)),
         false => CRet(Events::none(), MkMutated(io, v))
     }
 }
 
-fn Io_while_loop<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, io: Io) → Partial<Mutated<Io, V>> { Io_while_from(ce(v), ce, fe, v, io) }
+fn Io::while_loop<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, io: Io) → Partial<Mutated<Io, V>> { Io::while_from(ce(v), ce, fe, v, io) }
 
 struct WhileAgrees<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V) {
     same_test: (s: S) → ce(vals(s)) = c(s),
@@ -64,70 +64,70 @@ struct IoHolding<S>(c: S → Bool) {
     holds: c(state) = true
 }
 
-fn Io_while_next<X>(t, u, e: CoTree<X>(Events::none()), test: Bool) → Sort {
+fn Io::while_next<X>(t, u, e: CoTree<X>(Events::none()), test: Bool) → Sort {
     match test {
-        true => Io_Tick<X>(t, u),
+        true => Io::Tick<X>(t, u),
         false => Eutt<X>(Events::none(), t, e)
     }
 }
 
-fn Io_held<S, X>(c: S → Bool, l: S → CoTree<X>(Events::none()), q: IoHolding<S>(c)) → CoTree<X>(Events::none()) { l(q.state) }
+fn Io::held<S, X>(c: S → Bool, l: S → CoTree<X>(Events::none()), q: IoHolding<S>(c)) → CoTree<X>(Events::none()) { l(q.state) }
 
-theorem Io_while_pass<S, X>(c: S → Bool, b: S → S, l, r, k, end: S → CoTree<X>(Events::none()), at: (s: S) → c(s) = true → Io_Tick<X>(l(s), l(b(s))), exit: (s: S) → c(s) = false → Eutt<X>(Events::none(), l(s), k(s)), next: (s: S) → Io_while_next<X>(r(s), r(b(s)), end(b(s)), c(b(s))), rest: (s: S) → Eutt<X>(Events::none(), k(s), end(s)), p: IoHolding<S>(c), t: Bool): c(b(p.state)) = t → IoSync<IoHolding<S>(c), X>(Io_held(c, l), Io_held(c, r), p) {
+theorem Io::while_pass<S, X>(c: S → Bool, b: S → S, l, r, k, end: S → CoTree<X>(Events::none()), at: (s: S) → c(s) = true → Io::Tick<X>(l(s), l(b(s))), exit: (s: S) → c(s) = false → Eutt<X>(Events::none(), l(s), k(s)), next: (s: S) → Io::while_next<X>(r(s), r(b(s)), end(b(s)), c(b(s))), rest: (s: S) → Eutt<X>(Events::none(), k(s), end(s)), p: IoHolding<S>(c), t: Bool): c(b(p.state)) = t → IoSync<IoHolding<S>(c), X>(Io::held(c, l), Io::held(c, r), p) {
     match t {
-        true => λ h => @IoAgain(IoHolding<S>(c), X, Io_held(c, l), Io_held(c, r), p, @MkIoHolding(S, c, b(p.state), h), at(p.state, p.holds), tree_subst(h, λ y _ => Io_while_next<X>(r(p.state), r(b(p.state)), end(b(p.state)), y), next(p.state))),
+        true => λ h => @IoAgain(IoHolding<S>(c), X, Io::held(c, l), Io::held(c, r), p, @MkIoHolding(S, c, b(p.state), h), at(p.state, p.holds), tree_subst(h, λ y _ => Io::while_next<X>(r(p.state), r(b(p.state)), end(b(p.state)), y), next(p.state))),
         false => λ h => {
             let s = p.state;
             let q = b(s);
-            IoFinish(Io_eutt_bridge(l(s), k(q), end(q), r(s), Eutt::trans(Events::none(), l(s), l(q), k(q), Io_tick_eutt(l(s), l(q), at(s, p.holds)), exit(q, h)), rest(q), tree_subst(h, λ y _ => Io_while_next<X>(r(s), r(q), end(q), y), next(s))))
+            IoFinish(Io::eutt_bridge(l(s), k(q), end(q), r(s), Eutt::trans(Events::none(), l(s), l(q), k(q), Io::tick_eutt(l(s), l(q), at(s, p.holds)), exit(q, h)), rest(q), tree_subst(h, λ y _ => Io::while_next<X>(r(s), r(q), end(q), y), next(s))))
         }
     }
 }
 
-theorem Io_while_sim<S, X>(c: S → Bool, b: S → S, l, r, k, end: S → CoTree<X>(Events::none()), at: (s: S) → c(s) = true → Io_Tick<X>(l(s), l(b(s))), exit: (s: S) → c(s) = false → Eutt<X>(Events::none(), l(s), k(s)), next: (s: S) → Io_while_next<X>(r(s), r(b(s)), end(b(s)), c(b(s))), rest: (s: S) → Eutt<X>(Events::none(), k(s), end(s)), s: S, h: c(s) = true): Eutt<X>(Events::none(), l(s), r(s)) { Io_sync(Io_held(c, l), Io_held(c, r), λ p => Io_while_pass(c, b, l, r, k, end, at, exit, next, rest, p, c(b(p.state)), Refl()), @MkIoHolding(S, c, s, h)) }
+theorem Io::while_sim<S, X>(c: S → Bool, b: S → S, l, r, k, end: S → CoTree<X>(Events::none()), at: (s: S) → c(s) = true → Io::Tick<X>(l(s), l(b(s))), exit: (s: S) → c(s) = false → Eutt<X>(Events::none(), l(s), k(s)), next: (s: S) → Io::while_next<X>(r(s), r(b(s)), end(b(s)), c(b(s))), rest: (s: S) → Eutt<X>(Events::none(), k(s), end(s)), s: S, h: c(s) = true): Eutt<X>(Events::none(), l(s), r(s)) { Io::sync(Io::held(c, l), Io::held(c, r), λ p => Io::while_pass(c, b, l, r, k, end, at, exit, next, rest, p, c(b(p.state)), Refl()), @MkIoHolding(S, c, s, h)) }
 
-theorem Io_while_obs<V, X>(body: Mutated<Io, V> → Partial<ITreeStep<Mutated<Io, V>, Mutated<Io, V>>>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), v: V, w: Io, u: V, io: Io, t: Bool): CoTree::obs(Events::none(), body(MkMutated(w, v))) = ORet(Io_shift(MkMutated(io, Io_go(t, u)))) → Io_while_next<X>(Io_bound(body, rest, v, w), Io_bound(body, rest, u, io), rest(MkMutated(io, u)), t) {
+theorem Io::while_obs<V, X>(body: Mutated<Io, V> → Partial<ITreeStep<Mutated<Io, V>, Mutated<Io, V>>>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), v: V, w: Io, u: V, io: Io, t: Bool): CoTree::obs(Events::none(), body(MkMutated(w, v))) = ORet(Io::shift(MkMutated(io, Io::go(t, u)))) → Io::while_next<X>(Io::bound(body, rest, v, w), Io::bound(body, rest, u, io), rest(MkMutated(io, u)), t) {
     match t {
-        true => λ e => Io_iter_continue(body, rest, MkMutated(w, v), MkMutated(io, u), e),
-        false => λ e => Io_iter_break(body, rest, MkMutated(w, v), MkMutated(io, u), e)
+        true => λ e => Io::iter_continue(body, rest, MkMutated(w, v), MkMutated(io, u), e),
+        false => λ e => Io::iter_break(body, rest, MkMutated(w, v), MkMutated(io, u), e)
     }
 }
 
-theorem Io_while_advance<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, w: Io, u: V, io: Io, t: Bool, h: fe(v, w) = MkMutated(io, u), test: ce(u) = t): CoTree::obs(Events::none(), Io_while_body(ce, fe, MkMutated(w, v))) = ORet(Io_shift(MkMutated(io, Io_go(t, u)))) { tree_subst(test, λ y _ => CoTree::obs(Events::none(), Io_while_body(ce, fe, MkMutated(w, v))) = ORet(Io_shift(MkMutated(io, Io_go(y, u)))), tree_subst(h, λ m _ => CoTree::obs(Events::none(), Io_while_body(ce, fe, MkMutated(w, v))) = ORet(Io_shift(MkMutated(m.after, Io_go(ce(m.value), m.value)))), Refl())) }
+theorem Io::while_advance<V>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, v: V, w: Io, u: V, io: Io, t: Bool, h: fe(v, w) = MkMutated(io, u), test: ce(u) = t): CoTree::obs(Events::none(), Io::while_body(ce, fe, MkMutated(w, v))) = ORet(Io::shift(MkMutated(io, Io::go(t, u)))) { tree_subst(test, λ y _ => CoTree::obs(Events::none(), Io::while_body(ce, fe, MkMutated(w, v))) = ORet(Io::shift(MkMutated(io, Io::go(y, u)))), tree_subst(h, λ m _ => CoTree::obs(Events::none(), Io::while_body(ce, fe, MkMutated(w, v))) = ORet(Io::shift(MkMutated(m.after, Io::go(ce(m.value), m.value)))), Refl())) }
 
-fn Io_low_run<S, V, X>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, s: S) → CoTree<X>(Events::none()) { Io_bound(Io_while_body(ce, fe), rest, vals(s), world(s)) }
+fn Io::low_run<S, V, X>(ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, s: S) → CoTree<X>(Events::none()) { Io::bound(Io::while_body(ce, fe), rest, vals(s), world(s)) }
 
-theorem Io_while_bound<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), body: Mutated<Io, V> → Partial<ITreeStep<Mutated<Io, V>, Mutated<Io, V>>>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, pass: (q: S) → CoTree::obs(Events::none(), body(MkMutated(world(q), vals(q)))) = ORet(Io_shift(MkMutated(world(b(q)), Io_go(c(b(q)), vals(b(q)))))), same: (q: S) → Eutt<X>(Events::none(), k(q), rest(MkMutated(world(q), vals(q)))), s: S, holds: c(s) = true): Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), Io_bound(body, rest, vals(s), world(s))) { Io_while_sim(c, b, Io_surface_while(c, b, k), λ q => Io_bound(body, rest, vals(q), world(q)), k, λ q => rest(MkMutated(world(q), vals(q))), λ q => Io_surface_obs_at(c, b, k, q, true), λ q => Io_surface_obs_at(c, b, k, q, false), λ q => Io_while_obs(body, rest, vals(q), world(q), vals(b(q)), world(b(q)), c(b(q)), pass(q)), same, s, holds) }
+theorem Io::while_bound<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), body: Mutated<Io, V> → Partial<ITreeStep<Mutated<Io, V>, Mutated<Io, V>>>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, pass: (q: S) → CoTree::obs(Events::none(), body(MkMutated(world(q), vals(q)))) = ORet(Io::shift(MkMutated(world(b(q)), Io::go(c(b(q)), vals(b(q)))))), same: (q: S) → Eutt<X>(Events::none(), k(q), rest(MkMutated(world(q), vals(q)))), s: S, holds: c(s) = true): Eutt<X>(Events::none(), Io::surface_while<S, X>(c, b, k, s), Io::bound(body, rest, vals(s), world(s))) { Io::while_sim(c, b, Io::surface_while(c, b, k), λ q => Io::bound(body, rest, vals(q), world(q)), k, λ q => rest(MkMutated(world(q), vals(q))), λ q => Io::surface_obs_at(c, b, k, q, true), λ q => Io::surface_obs_at(c, b, k, q, false), λ q => Io::while_obs(body, rest, vals(q), world(q), vals(b(q)), world(b(q)), c(b(q)), pass(q)), same, s, holds) }
 
-theorem Io_while_inside<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S, holds: c(s) = true): Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), Io_bound(Io_while_body(ce, fe), rest, vals(s), world(s))) { Io_while_bound(c, b, k, Io_while_body(ce, fe), rest, world, vals, λ q => Io_while_advance(ce, fe, vals(q), world(q), vals(b(q)), world(b(q)), c(b(q)), h.same_body(q), h.same_test(b(q))), h.same_rest, s, holds) }
+theorem Io::while_inside<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S, holds: c(s) = true): Eutt<X>(Events::none(), Io::surface_while<S, X>(c, b, k, s), Io::bound(Io::while_body(ce, fe), rest, vals(s), world(s))) { Io::while_bound(c, b, k, Io::while_body(ce, fe), rest, world, vals, λ q => Io::while_advance(ce, fe, vals(q), world(q), vals(b(q)), world(b(q)), c(b(q)), h.same_body(q), h.same_test(b(q))), h.same_rest, s, holds) }
 
-theorem Io_while_agrees_at<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S, t: Bool): c(s) = t → Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io_while_from(t, ce, fe, vals(s), world(s)), rest)) {
+theorem Io::while_agrees_at<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S, t: Bool): c(s) = t → Eutt<X>(Events::none(), Io::surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io::while_from(t, ce, fe, vals(s), world(s)), rest)) {
     match t {
-        true => λ holds => Io_while_inside(c, b, k, ce, fe, rest, world, vals, h, s, holds),
-        false => λ done => Io_eutt_bridge(Io_surface_while<S, X>(c, b, k, s), k(s), rest(MkMutated(world(s), vals(s))), CoTree::bind(Events::none(), CRet(Events::none(), MkMutated(world(s), vals(s))), rest), Io_surface_obs_at(c, b, k, s, false, done), h.same_rest(s), Eutt::bind_ret_l(Events::none(), MkMutated(world(s), vals(s)), rest))
+        true => λ holds => Io::while_inside(c, b, k, ce, fe, rest, world, vals, h, s, holds),
+        false => λ done => Io::eutt_bridge(Io::surface_while<S, X>(c, b, k, s), k(s), rest(MkMutated(world(s), vals(s))), CoTree::bind(Events::none(), CRet(Events::none(), MkMutated(world(s), vals(s))), rest), Io::surface_obs_at(c, b, k, s, false, done), h.same_rest(s), Eutt::bind_ret_l(Events::none(), MkMutated(world(s), vals(s)), rest))
     }
 }
 
-theorem Io_while_agrees<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S): Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io_while_loop(ce, fe, vals(s), world(s)), rest)) { Io_while_agrees_at(c, b, k, ce, fe, rest, world, vals, h, s, ce(vals(s)), tree_flip(h.same_test(s))) }
+theorem Io::while_agrees<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S): Eutt<X>(Events::none(), Io::surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io::while_loop(ce, fe, vals(s), world(s)), rest)) { Io::while_agrees_at(c, b, k, ce, fe, rest, world, vals, h, s, ce(vals(s)), tree_flip(h.same_test(s))) }
 
-theorem Io_while_agrees_by<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, same_test: (s: S) → ce(vals(s)) = c(s), same_body: (s: S) → fe(vals(s), world(s)) = MkMutated(world(b(s)), vals(b(s))), same_rest: (s: S) → Eutt<X>(Events::none(), k(s), rest(MkMutated(world(s), vals(s)))), s: S): Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io_while_loop(ce, fe, vals(s), world(s)), rest)) { Io_while_agrees(c, b, k, ce, fe, rest, world, vals, @MkWhileAgrees(S, V, X, c, b, k, ce, fe, rest, world, vals, same_test, same_body, same_rest), s) }
+theorem Io::while_agrees_by<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, same_test: (s: S) → ce(vals(s)) = c(s), same_body: (s: S) → fe(vals(s), world(s)) = MkMutated(world(b(s)), vals(b(s))), same_rest: (s: S) → Eutt<X>(Events::none(), k(s), rest(MkMutated(world(s), vals(s)))), s: S): Eutt<X>(Events::none(), Io::surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io::while_loop(ce, fe, vals(s), world(s)), rest)) { Io::while_agrees(c, b, k, ce, fe, rest, world, vals, @MkWhileAgrees(S, V, X, c, b, k, ce, fe, rest, world, vals, same_test, same_body, same_rest), s) }
 
 // The world of a surface loop's state, `Mutated(io, locals)`.
-fn Io_world_of<A>(m: Mutated<Io, A>) → Io { m.after }
+fn Io::world_of<A>(m: Mutated<Io, A>) → Io { m.after }
 
 // A state's two parts, as functions a generated term names.
-fn Io_state_first<A, B>(m: Mutated<A, B>) → A { m.after }
+fn Io::state_first<A, B>(m: Mutated<A, B>) → A { m.after }
 
-fn Io_state_rest<A, B>(m: Mutated<A, B>) → B { m.value }
+fn Io::state_rest<A, B>(m: Mutated<A, B>) → B { m.value }
 
 // A tree that reads as `f` reads as anything `f` agrees with up to silent
 // steps: how a lowering's theorem, stated of the program's meaning, is
 // carried to the surface method the bridge relates it to.
-theorem Io_reads_then<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io_Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), f(io), g(io))): Io_Reads(t, g) { λ io => Eutt::trans(Events::none(), Io_against_co(t, io), f(io), g(io), r(io), e(io)) }
+theorem Io::reads_then<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io::Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), f(io), g(io))): Io::Reads(t, g) { λ io => Eutt::trans(Events::none(), Io::against_co(t, io), f(io), g(io), r(io), e(io)) }
 
 // The same, the agreement given surface first, as a bridge states it.
-theorem Io_reads_back<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io_Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), g(io), f(io))): Io_Reads(t, g) { Io_reads_then(t, f, g, r, λ io => Eutt::sym(Events::none(), g(io), f(io), e(io))) }
+theorem Io::reads_back<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io::Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), g(io), f(io))): Io::Reads(t, g) { Io::reads_then(t, f, g, r, λ io => Eutt::sym(Events::none(), g(io), f(io), e(io))) }
 
 // A statement at every world and every `b`, at one `b`: what instantiates
 // a bridge's parameters while keeping its world first.
-fn Io_at_each<B>(P: Io → B → Sort, e: (io: Io) → (b: B) → P(io, b), b: B) → (io: Io) → P(io, b) { λ io => e(io, b) }
+fn Io::at_each<B>(P: Io → B → Sort, e: (io: Io) → (b: B) → P(io, b), b: B) → (io: Io) → P(io, b) { λ io => e(io, b) }
