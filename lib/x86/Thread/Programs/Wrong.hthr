@@ -67,21 +67,7 @@ namespace Wrong {
     }
 
     // `memchr` that goes on while RAX is at most RDX, not below it: JA in place of JE.
-    fn oneTooMany → Code {
-        [
-            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
-            asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
-            asm([0x77, 0x0B], Asm::jcc(Cond::above, bv(11, 64))),
-            asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)),
-            asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))),
-            asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)),
-            asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))),
-            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
-            asm([0xC3], Asm::ret),
-            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)),
-            asm([0xC3], Asm::ret)
-        ]
-    }
+    fn oneTooMany → Code { [asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)), asm([0x77, 0x0B], Asm::jcc(Cond::above, bv(11, 64))), asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)), asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))), asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)), asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))), asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0xC3], Asm::ret), asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)), asm([0xC3], Asm::ret)] }
 
     // It is real code; only its behaviour is wrong.
     theorem one_too_many_right: Code::AllRight(oneTooMany) { Code::decoded(oneTooMany, Refl(), |_, _| Refl(), |_, _| Refl()) }
@@ -92,19 +78,7 @@ namespace Wrong {
     }
 
     // `memcpy` that returns RSI, not RDI.
-    fn wrongRegister → Code {
-        [
-            asm([0x48, 0x89, 0xF0], Asm::mov(Size::b64, Gpr::rax, Gpr::rsi)),
-            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
-            asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)),
-            asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))),
-            asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))),
-            asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)),
-            asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)),
-            asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))),
-            asm([0xC3], Asm::ret)
-        ]
-    }
+    fn wrongRegister → Code { [asm([0x48, 0x89, 0xF0], Asm::mov(Size::b64, Gpr::rax, Gpr::rsi)), asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)), asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))), asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))), asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)), asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)), asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))), asm([0xC3], Asm::ret)] }
 
     theorem wrong_register_right: Code::AllRight(wrongRegister) { Code::decoded(wrongRegister, Refl(), |_, _| Refl(), |_, _| Refl()) }
 

@@ -1,6 +1,6 @@
 // The same instructions as in `Act`, but each part takes apart what the one before it computed. So
 // after a few instructions the registers are written out: one that nothing wrote is the very word it
-// was, and reading it does not run those instructions again. `Eager::run_is` says that this is `Act`.
+// was, and reading it does not run those instructions again. `Mirrors::run` says that this is `Act`.
 // This file is ours.
 import std::num;
 import x86::Arith::Scalar;
@@ -33,9 +33,13 @@ import x86::Thread::Act;
 import x86::Thread::Next;
 
 // A view with its parts side by side. It is not a record, so a `match` on it computes it.
-inductive State { MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15: Bits(64), flags: Flags, rip: Linear, mem: Bytewise, kept: Kept) }
+inductive State {
+    MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15: Bits(64), flags: Flags, rip: Linear, mem: Bytewise, kept: Kept)
+}
 
-inductive Result<α> { MkResult(value: α, state: State, needs: List<Need>) }
+inductive Result<α> {
+    MkResult(value: α, state: State, needs: List<Need>)
+}
 
 namespace State {
     fn of(v: View) → State { MkState(v.gpr.rax, v.gpr.rcx, v.gpr.rdx, v.gpr.rbx, v.gpr.rsp, v.gpr.rbp, v.gpr.rsi, v.gpr.rdi, v.gpr.r8, v.gpr.r9, v.gpr.r10, v.gpr.r11, v.gpr.r12, v.gpr.r13, v.gpr.r14, v.gpr.r15, v.flags, v.rip, v.mem, v.kept) }
@@ -202,7 +206,14 @@ namespace Eager {
     fn readGpr(sz: Size, g: Gpr) → Eager(Bits(Size::bits(sz))) { bind(gpr(g), |x| pure(Act::low(sz, x))) }
 
     // A 32-bit result clears the upper half; a narrower one keeps the other bits.
-    fn writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))) → Eager(Unit) { bind(gpr(g), |old| setGpr(g, Act::merged(sz, old, x))) }
+    // Only the narrow sizes mention the old value. A chain of updates would otherwise double each time.
+    fn writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))) → Eager(Unit) {
+        match sz generalizing (x) {
+            b64 => bind(gpr(g), |_| setGpr(g, x)),
+            b32 => bind(gpr(g), |_| setGpr(g, Bits::zext(64, x))),
+            _ => bind(gpr(g), |old| setGpr(g, Bits::splice(old, 0, x)))
+        }
+    }
 
     fn readReg({ sz: Size }, r: Reg(sz)) → Eager(Bits(Size::bits(sz))) {
         match r {
@@ -523,6 +534,27 @@ namespace Mirrors {
         either(Act::flat(a.seg))
     }
 
+    theorem writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeGpr(sz, g, x), Act::writeGpr(sz, g, x)) {
+        match sz generalizing (x) {
+            b8 => {
+                let value = |old: Bits(64)| Act::merged(Size::b8, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            },
+            b16 => {
+                let value = |old: Bits(64)| Act::merged(Size::b16, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            },
+            b32 => {
+                let value = |old: Bits(64)| Act::merged(Size::b32, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            },
+            b64 => {
+                let value = |old: Bits(64)| Act::merged(Size::b64, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            }
+        }
+    }
+
     theorem readReg({ sz: Size }, r: Reg(sz)): Mirrors(_, Eager::readReg(r), Act::readReg(r)) {
         match r {
             low(sz', g) => bind(gpr(g), |x| pure(Act::low(sz', x))),
@@ -532,10 +564,7 @@ namespace Mirrors {
 
     theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeReg(r, x), Act::writeReg(r, x)) {
         match r generalizing (x) {
-            low(sz', g) => {
-                let value = |old: Bits(64)| Act::merged(sz', old, x);
-                bind(gpr(g), |old| setGpr(g, value(old)))
-            },
+            low(sz', g) => writeGpr(sz', g, x),
             high(h) => bind(gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))
         }
     }
@@ -597,11 +626,6 @@ namespace Mirrors {
     }
 
     theorem readGpr(sz: Size, g: Gpr): Mirrors(_, Eager::readGpr(sz, g), Act::readGpr(sz, g)) { bind(gpr(g), |x| pure(Act::low(sz, x))) }
-
-    theorem writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeGpr(sz, g, x), Act::writeGpr(sz, g, x)) {
-        let value = |old: Bits(64)| Act::merged(sz, old, x);
-        bind(gpr(g), |old| setGpr(g, value(old)))
-    }
 
     theorem writeMem(sz: Size, a: Address, x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeMem(sz, a, x), Act::writeMem(sz, a, x)) { bind(address(a), |la| store(sz, la, x)) }
 

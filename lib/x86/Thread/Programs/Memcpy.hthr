@@ -33,15 +33,9 @@ namespace Memcpy {
     // RDI is where to, RSI where from, RDX how many. RCX counts.
     fn code → Code {
         [
-            asm([0x48, 0x89, 0xF8], Asm::mov(Size::b64, Gpr::rax, Gpr::rdi)),
-            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+            asm([0x48, 0x89, 0xF8], Asm::mov(Size::b64, Gpr::rax, Gpr::rdi)), asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
             // 5: the loop.
-            asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)),
-            asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))),
-            asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))),
-            asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)),
-            asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)),
-            asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))),
+            asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))), asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))), asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)), asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)), asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))),
             // 23: the end.
             asm([0xC3], Asm::ret)
         ]

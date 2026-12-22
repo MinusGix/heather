@@ -32,14 +32,9 @@ namespace Sum {
     // RDI is the array, RSI how many numbers it has. RCX counts.
     fn code → Code {
         [
-            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
-            asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)),
             // 4: the loop.
-            asm([0x48, 0x39, 0xF1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rsi)),
-            asm([0x74, 0x09], Asm::jcc(Cond::equal, bv(9, 64))),
-            asm([0x48, 0x03, 0x04, 0xCF], Asm::aluLoad(AluOp::add, Size::b64, Gpr::rax, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x8))),
-            asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)),
-            asm([0xEB, 0xF2], Asm::jmp(Asm::back(14))),
+            asm([0x48, 0x39, 0xF1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rsi)), asm([0x74, 0x09], Asm::jcc(Cond::equal, bv(9, 64))), asm([0x48, 0x03, 0x04, 0xCF], Asm::aluLoad(AluOp::add, Size::b64, Gpr::rax, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x8))), asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)), asm([0xEB, 0xF2], Asm::jmp(Asm::back(14))),
             // 18: the end.
             asm([0xC3], Asm::ret)
         ]

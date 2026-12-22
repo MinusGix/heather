@@ -34,18 +34,11 @@ namespace Memchr {
         [
             asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
             // 2: the loop.
-            asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
-            asm([0x74, 0x0B], Asm::jcc(Cond::equal, bv(11, 64))),
-            asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)),
-            asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))),
-            asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)),
-            asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))),
+            asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)), asm([0x74, 0x0B], Asm::jcc(Cond::equal, bv(11, 64))), asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)), asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))), asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)), asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))),
             // 18: not found.
-            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)),
-            asm([0xC3], Asm::ret),
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0xC3], Asm::ret),
             // 21: found.
-            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)),
-            asm([0xC3], Asm::ret)
+            asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)), asm([0xC3], Asm::ret)
         ]
     }
 
