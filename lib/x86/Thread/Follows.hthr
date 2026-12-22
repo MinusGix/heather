@@ -92,7 +92,11 @@ namespace Follows {
 
     theorem relabel<α>({ cx: Running }, { c: Bool }, o, o': Outcome<α>, value: o.value == o'.value, view: o.view == o'.view, { z: Pair<α, Regs> }, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, z, s, m)): Good<_>(cx, c, o', z, s, m) { Good(value = chain(g.value, value), regs = eq_subst_r(|w: View| Working(cx, w, z.snd), view, g.regs), mem = eq_subst_r(|w: View| SameBytes(m, w.mem), view, g.mem), clean = g.clean) }
 
-    theorem covered_from<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { |p, s, m, w, same, clean, met| Prog::runs_mono(own := cx.own, |r, s', m', k| (k.fst, relabel(x(k.fst, v), y(k.fst, v), covers(k.fst).value, covers(k.fst).view, k.snd)), |e, s', m', k| k, code(cx.env, p), s, m, h(p, s, m, w, same, clean, |u| covers(u).needs(met(u)))) }
+    // The same code follows any function that says no less, where `pick` says which undefined values
+    // of the second function give the outcome of the first.
+    theorem picked<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), pick: Undefined → Undefined, covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(pick(u), v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { |p, s, m, w, same, clean, met| Prog::runs_mono(own := cx.own, |r, s', m', k| (pick(k.fst), relabel(x(k.fst, v), y(pick(k.fst), v), covers(k.fst).value, covers(k.fst).view, k.snd)), |e, s', m', k| k, code(cx.env, p), s, m, h(p, s, m, w, same, clean, |u| covers(u).needs(met(pick(u))))) }
+
+    theorem covered_from<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: From(cx, a, b, v, code, x)): From(cx, a, b, v, code, y) { picked(cx := cx, a := a, b := b, v, code, x, y, |u| u, covers, h) }
 
     // The same code follows any function that says no less.
     theorem covered<α>({ cx: Running }, { a, b: Bool }, code: Sem(α), x, y: Undefined → Act(α), covers: (u: Undefined, v: View) → Outcome::Covers<_>(cx.own, x(u, v), y(u, v)), h: Follows(cx, a, b, code, x)): Follows(cx, a, b, code, y) { |v| covered_from(cx := cx, a := a, b := b, v, code, x, y, |u| covers(u, v), h(v)) }
@@ -112,6 +116,9 @@ namespace Follows {
             Prog::runs_mono(own := cx.own, |z, s'', m'', k| (k.fst, joined(x, y, v, r.fst, g.value, k.fst, z, s'', m'', k.snd)), |e, s'', m'', k| k, f(r.fst, cx.env, r.snd), s', m', next(r.fst, g.value, r.snd, s', m', g.regs, g.mem, g.clean, needs))
         }, |e, s', m', h| h, code(cx.env, p), s, m, first(p, s, m, w, same, clean, |u| each_append(x(v).needs, _, met(u)).fst)))
     }
+
+    // The same, where the value is the one that was said.
+    theorem step<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), v: View, first: From(cx, a, b, v, code, |_| x), next: From(cx, b, c, x(v).view, f(x(v).value), y(x(v).value))): From(cx, a, c, v, Sem::bind(code, f), |u| Act::bind(x, |r| y(r, u))) { then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first, |r, e| eq_subst_r(|r: α| From(cx, b, c, x(v).view, f(r), y(r)), flip(e), next)) }
 
     theorem then_for<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), first: Follows(cx, a, b, code, |_| x), next: (r: α, v: View) → r == x(v).value → Follows(cx, b, c, f(r), y(r))): Follows(cx, a, c, Sem::bind(code, f), |u| Act::bind(x, |r| y(r, u))) { |v| then_from(cx := cx, a := a, b := b, c := c, code, f, x, y, v, first(v), |r, e| next(r, v, e, x(v).view)) }
 
