@@ -347,7 +347,7 @@ impl Elab<'_, '_> {
         lines.join("\n")
     }
 
-    fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String {
+    pub(super) fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String {
         use super::solve::Node as S;
         fn render(
             el: &mut Elab<'_, '_>,
@@ -1129,7 +1129,65 @@ impl Elab<'_, '_> {
     }
 
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
-        let domains_in = self.domains()?;
+        let domains = self.domains()?;
+        self.omega_in(&domains, goal, cuts)
+    }
+
+    /// Prove the goal in this context: the current one, and then what the
+    /// cases of a hypothesis add.
+    fn omega_in(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
+        let failed = match self.omega_once(domains_in, goal, cuts) {
+            Err(e) if cuts.is_empty() && !e.is_resource_error() && domains_in.len() < self.ctx.len() + 8 => e,
+            done => return done,
+        };
+        // One case at a time, if a hypothesis has two. Two facts also split.
+        let [or, and] = ["Or", "And"].map(|name| self.module.library("std::core::logic", name));
+        let env = &self.state().env;
+        for (level, t) in domains_in.iter().enumerate().rev() {
+            let (head, args) = t.spine();
+            let (Const(id, ls), [p, q]) = (&**head, args.as_slice()) else { continue };
+            // A case that is assumed already was split before.
+            let known = |c: &E| -> Result<bool> {
+                for (i, t) in domains_in.iter().enumerate().skip(level + 1) {
+                    if *t == k::Fuel::new(GAS).shift(c, i - level, 0)? { return Ok(true) }
+                }
+                Ok(false)
+            };
+            if Some(*id) != or && Some(*id) != and || known(p)? || known(q)? { continue }
+            let up = |t: &E, by| k::Fuel::new(GAS).shift(t, by, 0);
+            let by = domains_in.len() - level;
+            if Some(*id) == and {
+                let mut domains = domains_in.to_vec();
+                domains.extend([up(p, by)?, up(q, by + 1)?]);
+                let proof = self.omega_in(&domains, &up(goal, 2)?, cuts)?;
+                let part = |i| -> Result<E> {
+                    let field = (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
+                        .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i));
+                    let (field, _) = field.ok_or_else(||err("omega: facts"))?;
+                    Ok(Const(field, ls.clone()).expr().apps([up(p, by)?, up(q, by)?, var(by - 1)]))
+                };
+                return Ok(k::Fuel::new(GAS).replace(&proof, &[part(0)?, part(1)?], 0, 0)?);
+            }
+            let mut cases = vec![];
+            for case in [p, q] {
+                let mut domains = domains_in.to_vec();
+                domains.push(up(case, by)?);
+                let proof = self.omega_in(&domains, &up(goal, 1)?, cuts)?;
+                cases.push(Lam(domains.pop().unwrap(), proof).expr());
+            }
+            let k::Kind::Ctor { rec, .. } = env.decl(id + 1)?.kind else { return Err(failed) };
+            let mut ls = ls.clone();
+            ls.push(L::zero());
+            let motive = Lam(up(t, by)?, up(goal, 1)?).expr();
+            return Ok(Const(rec, ls).expr().apps([up(p, by)?, up(q, by)?, motive]).apps(cases).app(var(by - 1)));
+        }
+        Err(failed)
+    }
+
+    fn omega_once(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
+        // The cases of a hypothesis have no name in the source.
+        let extra = domains_in.len() - self.ctx.len();
+        let shown = |t: &E| self.tactic_term(&k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); extra], 0, 0).unwrap_or_else(|_| t.clone()));
         let laws = self.state().omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
         // arithmetic constants that the producer recognizes syntactically.
@@ -1147,9 +1205,15 @@ impl Elab<'_, '_> {
                 && matches!(*self.beta(a,true,domains)?,Nat) {
                 return Ok(Id(Nat.expr(),x.clone(),y.clone()).expr())
             }
+            // A negation can be spelled with a name for the empty type.
+            if let Pi(p,e) = &*t && matches!(**e,Empty(_) | Const(..)) && matches!(**p,App(..) | Id(..))
+                && let e = self.beta(e,true,&[])? && *e==Empty(L::zero()) {
+                let p = if matches!(**p,App(..)) { self.beta(p,true,domains)? } else { p.clone() };
+                return Ok(Pi(p,e).expr())
+            }
             Ok(t)
         };
-        let goal = &reduce(goal,self.ctx.len())?;
+        let goal = &reduce(goal,domains_in.len())?;
         let computational = |t:&E| self.state().order.as_ref().is_some_and(|order|
             constant(t).is_some_and(|id|order.ops[2..].contains(&id)));
         if computational(goal) { return Err(incompatible_order()) }
@@ -1164,16 +1228,54 @@ impl Elab<'_, '_> {
             skipped_order |= computational(&t);
             let arithmetic = match &*t {
                 Id(a,..) => matches!(**a,Nat),
-                Pi(d,b) => matches!(&**d,Id(a,..) if matches!(**a,Nat)) && **b==Empty(L::zero()),
+                Pi(d,b) => **b==Empty(L::zero()) && match &**d {
+                    Id(a,..) => matches!(**a,Nat),
+                    App(..) => constant(d).is_some_and(|id|id==laws.lt || id==laws.le),
+                    _ => false,
+                },
                 App(..) => constant(&t).is_some_and(|id|id==laws.lt || id==laws.le),
                 _ => false,
             };
-            if arithmetic { hyps.push(var(self.ctx.len()-1-level)) }
+            if arithmetic { hyps.push(var(domains_in.len()-1-level)) }
             domains.push(t);
         }
-        let ctx = if cuts.is_empty() { context(goal,&hyps,&domains)? } else { domains };
-        let proof = if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
+        let ctx = if cuts.is_empty() { context(goal,&hyps,&domains)? } else { domains.clone() };
+        let mut proof = if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
             else { laws.cutsat(&self.state().env, &ctx, cuts, goal, GAS) };
+        // Read the other terms as unknown numbers, such as `len(xs)`.
+        if matches!(proof, Err(OmegaError::Unsupported)) && cuts.is_empty() && !skipped_order
+            && (matches!(&**goal, Id(a,..) if matches!(**a,Nat)) || matches!(**goal,Empty(_) | Pi(..))
+                || constant(goal).is_some_and(|id|id==laws.lt || id==laws.le)) {
+            let mut atoms = super::omega::Atoms::new(&self.state().env, laws, self.a.levels.tactic_params(), domains_in);
+            let hyp_types = hyps.iter().map(|h| {
+                let Var(i) = **h else { unreachable!() };
+                let i = i as usize;
+                let t = k::Fuel::new(GAS).shift(&domains[domains.len()-1-i], i+1, 0)?;
+                atoms.relation(&t)
+            }).collect::<k::Result<Vec<_>>>()?;
+            let wanted = match atoms.relation(goal) {
+                Err(k::Error::Mismatch) => return Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)")),
+                x => x?,
+            };
+            let (unknowns, telescope, wanted) = atoms.telescope(hyp_types, wanted)?;
+            match laws.prove(&telescope, &wanted, GAS) {
+                Ok(decl) => {
+                    self.state().env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
+                    let k::Decl::Def { body, .. } = decl else { return Err(err("omega expected a proof")) };
+                    return Ok(body.apps(unknowns.into_iter().chain(hyps)));
+                }
+                Err(OmegaError::Unproved(values)) => {
+                    let values = values.into_iter().flatten().map(|(i,x)| {
+                        let term = &unknowns[telescope.len()-1-i as usize];
+                        format!("{} = {x}",shown(term))
+                    }).collect::<Vec<_>>().join(", ");
+                    let goal = shown(goal);
+                    return Err(if values.is_empty() { err(format!("omega: unproved: {goal}")) }
+                        else { err(format!("omega: counterexample to {goal} [{values}]")) });
+                }
+                Err(e) => proof = Err(e),
+            }
+        }
         let decl = proof.map_err(|e| match e {
             OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
             OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
@@ -1183,9 +1285,9 @@ impl Elab<'_, '_> {
             OmegaError::Kernel(k) => omega_kernel_error(k),
             OmegaError::Unproved(None) => err("omega: unproved (possible integer gap)"),
             OmegaError::Unproved(Some(xs)) => {
-                let values = xs.into_iter().map(|(i,x)|format!("{} = {x}",self.tactic_term(&Var(i).expr())))
+                let values = xs.into_iter().map(|(i,x)|format!("{} = {x}",shown(&Var(i).expr())))
                     .collect::<Vec<_>>().join(", ");
-                let goal = self.tactic_term(goal);
+                let goal = shown(goal);
                 if values.is_empty() { err(format!("omega: counterexample to {goal}")) }
                 else { err(format!("omega: counterexample to {goal} [{values}]")) }
             }
