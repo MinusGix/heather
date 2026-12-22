@@ -178,7 +178,7 @@ fn lazy_bound_signature_and_registry() {
     let ast = parse_file(function);
     let heather_syntax_v2::Item::Fn(h, ..) = &ast[ast.roots[0]].kind.item else { panic!() };
     let params: Vec<_> = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].into())).collect();
-    client.import_flat("fallback", rows.last().unwrap(), &params, false).unwrap();
+    client.import_flat("fallback", rows.last().unwrap(), &params, None, false).unwrap();
     let theorem = "theorem imported: fallback(2) == 0 = Refl();";
     let start = client.len();
     let mut proof = vec![];

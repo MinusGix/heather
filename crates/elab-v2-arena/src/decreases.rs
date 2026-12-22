@@ -3,7 +3,7 @@
 //! Zero new kernel rules, zero axioms, zero funext, zero UIP.
 use super::{HashMap, loops,
     Checked, CheckedTerm, Decl, E, Elab, Error, GAS, IndBlock, Index, Mode, Module,
-    Parameter, Result, Scratch, Span, ensure, k, omega, s,
+    Lends, Parameter, Result, Scratch, Span, ensure, k, omega, s,
 };
 mod call;
 pub(super) use call::Measured;
@@ -477,6 +477,7 @@ impl Module {
         self.register(&step_name, step_id, vec![]);
         self.register(&eq_name, fn_id + 1, modes.clone());
         self.register(&name, fn_id, modes);
+        if let Some(lends) = Lends::of(ast, &h.params, ret_expr) { self.lends.insert(fn_id, lends); }
         Ok(())
     }
 
@@ -519,11 +520,23 @@ impl Module {
             measured: None,
             loops: vec![],
             choices: vec![],
+            own: None,
+            ran: vec![],
+            open: vec![],
+            ends: vec![],
+            moved: vec![],
+            vars: vec![],
         };
 
-        let _ = el.header(h, false)?;
+        // The caller refused `mut`, so this only allows `&mut`.
+        let _ = el.header(h, true)?;
         let k = h.params.len();
-        let (ret_ty, _) = el.ty(ret_expr, 0)?;
+        let (mut ret_ty, _) = el.ty(ret_expr, 0)?;
+        let lends = Lends::of(ast, &h.params, ret_expr);
+        if let Some(lends) = &lends {
+            ret_ty = el.returned(ret_ty, lends.answers(), &el.lent_params(&h.params))?;
+            el.own = Some((h.name.kind, lends.clone()));
+        }
         let measure_ty = el.check(measure_expr, E::NAT, 0).map_err(|e| {
             Box::new(Error {
                 span: if e.span.end == 0 { ast[measure_expr].span } else { e.span },
@@ -551,7 +564,7 @@ impl Module {
         el.facts.push(k);
         el.ctx.push(((!hidden).then_some(name), callback));
         let expected = el.a.shift(ret_ty, 1)?;
-        let body = el.check_at(body_expr, expected, 0, true)?;
+        let body = el.check_body(body_expr, expected, &h.params, lends.as_ref())?;
         el.resolve()?;
 
         let universes = el.a.levels.generalize()?;

@@ -5,7 +5,6 @@
 //! The first loop of `f` is `f::loop`, applied to what it uses from around it,
 //! and `f::loop_eq` says what one round of it does.
 use super::{condition::{Condition, is_loop, statements}, *};
-use s::Stmt;
 
 const LOOP: &str = "std::core::loop";
 const PAIR: &str = "std::core::pair";
@@ -133,16 +132,6 @@ pub(super) enum Head {
 }
 
 impl Elab<'_, '_> {
-    /// The slots that these expressions assign, of those that are visible.
-    pub(super) fn assigned(&self, inside: Vec<Index>, slots: &[usize]) -> Vec<usize> {
-        let mut names = vec![];
-        for id in statements(self.ast, inside) {
-            if let Stmt::Assign(lhs, _) = self.ast[id].kind && let X::Path(p) = &self.ast[lhs].kind
-                && let [name] = p.as_slice() { names.push(name.kind) }
-        }
-        slots.iter().copied().filter(|&id| names.contains(&self.lets[id].0.unwrap())).collect()
-    }
-
     fn pi(&mut self, a: E, b: E) -> Result<E> { self.a.put(Pi(a, b)) }
 
     /// Bind a local for each variable, that stands for it in the body.
@@ -190,7 +179,7 @@ impl Elab<'_, '_> {
         let start = self.lets.len();
         let mut slots = input.to_vec();
         self.statements(ss, &mut slots, None, d)?;
-        if let Some(i) = tail { self.last(*i, &mut slots, d)?; }
+        if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
         let next = self.pack(&slots[..input.len()])?.0;
         self.resolve()?;
         let (mut goal, mut less) = (E::NAT, E::NAT);

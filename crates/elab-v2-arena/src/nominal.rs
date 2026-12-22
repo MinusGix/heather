@@ -69,7 +69,7 @@ pub(super) struct Family {
     pub(super) eta: bool,
     pub(super) rec: u32,
     pub(super) indices: usize,
-    co: bool,
+    pub(super) co: bool,
     first: u32,
     members: u32,
     first_ctor: u32,
@@ -98,7 +98,7 @@ struct Matrix<'a> {
     inferred: Option<E>,
     recursive: bool,
     // The flag tells whether it is a fact, which may have no name.
-    general: Vec<(Option<SymId>, bool)>,
+    general: Vec<(Option<SymId>, bool, usize)>,
     varied: u64,
     nat_motive: Option<E>,
     // Context positions, in order, whose bindings the next split generalizes.
@@ -184,6 +184,8 @@ struct Lowered {
     univ_params: u16,
     defaults: Vec<defaults::DefaultArg>,
     field_defaults: Vec<defaults::DefaultArg>,
+    /// The fields that take something as `&mut`, by position.
+    lends: Vec<(usize, Lends)>,
     params: Vec<k1_arena::ExprId>,
     decl: IndDecl,
     shapes: Vec<Shape>,
@@ -250,6 +252,7 @@ impl Module {
         a.levels.bind(ast, first)?;
         let mut block = IndBlock { eta: matches!(item, Item::Struct(..)), univ_params: first.universes.len() as u16, params: vec![], members: vec![] };
         let mut metadata = vec![];
+        let mut field_lends = vec![];
         let co = matches!(item, Item::Coinductive(..));
         for header in headers {
             let h = header.h;
@@ -262,7 +265,7 @@ impl Module {
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
             let modes: Vec<_> = h.params.iter().map(|p| Parameter::unnamed(
                 if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit })).collect();
-            let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections } =
+            let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections, lends } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             let mut own = heather_k1::hash::HashSet::default();
             for shape in &shapes {
@@ -304,6 +307,7 @@ impl Module {
                     "different mutual parameters")?;
             }
             block.members.push(decl);
+            field_lends.extend(lends);
             metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class));
         }
         let checked = Checked::Block(block);
@@ -317,6 +321,8 @@ impl Module {
         let members = block.members.len() as u32;
         let end = if block.eta { range.end } else { range.end - members };
         self.record_params(range.start..end, block.univ_params);
+        // Only a record has them, and it stands alone.
+        for (i, lends) in field_lends { self.lends.insert(range.start + 2 + i as u32, lends); }
         let mut ctor = range.start + members;
         for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
@@ -426,11 +432,18 @@ impl Module {
             measured: None,
             loops: vec![],
             choices: vec![],
+            own: None,
+            ran: vec![],
+            open: vec![],
+            ends: vec![],
+            moved: vec![],
+            vars: vec![],
             pending: vec![],
             inferred: vec![],
         };
         let defaults = el.header(h, false)?;
         let mut values = vec![];
+        let mut lends = vec![];
         // A family without a level of its own is as large as its generic parameters.
         let own = sort.is_none();
         let mut sort = sort.map(|i| el.level(i, 0)).transpose()?.unwrap_or(0);
@@ -525,7 +538,11 @@ impl Module {
                     }
                     domains.push(Field::Recursive(member, tele, xs));
                 } else {
-                    let (t, level) = el.ty(i, 0)?;
+                    let (t, level) = if matches!(item, Item::Struct(..)) {
+                        let (t, level, lent) = el.field_type(i)?;
+                        lends.extend(lent.map(|l| (domains.len(), l)));
+                        (t, level)
+                    } else { el.ty(i, 0)? };
                     // A family-valued field can live above every parameter.
                     if matches!(item, Item::Struct(_, None, _)) {
                         sort = el.a.levels.max(sort, level)?;
@@ -602,7 +619,7 @@ impl Module {
         Ok(Lowered {
             field_defaults,
             parents: parent_keys,
-            univ_params, defaults, params, shapes, projections,
+            univ_params, defaults, params, shapes, projections, lends,
             decl: IndDecl { indices, sort: a.levels.closed(sort)?, ctors: out },
         })
     }
@@ -1058,7 +1075,7 @@ impl Elab<'_, '_> {
             let lifted = self.a.shift(dom,index as u32+1)?;
             domains.push(self.a.abstract_vars(lifted,&args)?);
             args.push(self.a.put(Var(index as u32))?);
-            general.push(name);
+            general.push((name.0, name.1, self.ctx.len() - 1 - index));
             if self.ctx.len() <= 64 { varied |= 1 << (self.ctx.len()-1-index); }
         }
         let mut goal = goal;
@@ -1083,7 +1100,7 @@ impl Elab<'_, '_> {
             && let [pred] = path.as_slice()
             && !self.field_constructor(ty, self.ast[pred.kind], d)?
         {
-            let base = self.check(z.kind.body, goal, d)?;
+            let base = self.arm_body(z.kind.body, goal, d)?;
             let motive = self.a.put(Lam(ty, goal))?;
             let k = self.a.put(Var(0))?;
             let ih = self.a.put(App(motive, k))?;
@@ -1091,7 +1108,7 @@ impl Elab<'_, '_> {
             self.nat_child(x, self.function.is_some_and(|(_, i)| i == scrutinee), 0);
             self.ctx.push((Some(pred.kind), ty));
             self.ctx.push((None, ih));
-            let step = self.check(s.kind.body, goal, d)?;
+            let step = self.arm_body(s.kind.body, goal, d)?;
             self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.put(Lam(ih, step))?;
@@ -1842,13 +1859,16 @@ impl Elab<'_, '_> {
             c.split = matrix.refined.iter().rev().find(|r| r.pos == c.field).map(|r| (r.value, r.depth));
         }
         let mut target = goal;
+        let moves = self.moved.len();
         for &pos in &pending {
+            self.moved.push((pos, self.ctx.len()));
             let head = self.a.whnf(self.module, target, d)?;
             let Pi(dom, cod) = self.a.get(head) else { return Err("expected dependent field".into()) };
             self.ctx.push((self.ctx[pos].0, dom));
             target = cod;
         }
         let value = self.specialized_branch(rows, (name, fields, ih), target, matrix, d, &pending)?;
+        self.moved.truncate(moves);
         matrix.rebind = pending;
         (matrix.refined, *self.children) = saved;
         let value = self.a.bind(&self.ctx[start..], value)?;
@@ -2019,17 +2039,20 @@ impl Elab<'_, '_> {
         let body = matrix.arms[first.arm].kind.body;
         let start = self.ctx.len();
         let mut target = goal;
-        for &(name, fact) in &matrix.general {
+        let moves = self.moved.len();
+        for &(name, fact, from) in &matrix.general {
             let head = self.a.whnf(self.module,target,d)?;
             let Pi(dom, cod) = self.a.get(head) else { return Err("expected generalized motive".into()) };
             // The generalized parameter is still an outer binding, even
             // though its lambda follows the pattern fields in the minor.
             let shadowed = first.bindings.iter().any(|&(_, n)| Some(n) == name);
             if fact { self.facts.push(self.ctx.len()) }
+            self.moved.push((from, self.ctx.len()));
             self.ctx.push((name.filter(|_| !shadowed), dom));
             target = cod;
         }
-        let mut value = self.check(body, target, d)?;
+        let mut value = self.arm_body(body, target, d)?;
+        self.moved.truncate(moves);
         self.facts.retain(|&i| i < start);
         while self.ctx.len() > start {
             let (_,dom) = self.ctx.pop().unwrap();

@@ -31,6 +31,9 @@ impl Elab<'_, '_> {
         for (i, p) in h.params.iter().enumerate() {
             ensure(!self.ctx.iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
             if let Ok(j) = self.ast.defaults.binary_search_by_key(&p.kind.ty.0, |x| x.0.0) {
+                if self.marked(p.kind.ty).is_some() {
+                    return Err(tactics::err("a `&mut` parameter has no default, since the caller lends it a place").at(p.span))
+                }
                 let ty = self.ty(p.kind.ty, 1)?.0;
                 let value = self.check(self.ast.defaults[j].1, ty, 1)?;
                 values.push((i, self.close_default(ty, value)?));

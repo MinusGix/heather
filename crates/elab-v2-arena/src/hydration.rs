@@ -40,7 +40,7 @@ impl Module {
     /// Install a relocated flat row. Nominal families, defaults and instances
     /// use the source publisher to reconstruct their extra elaborator state.
     pub fn import_flat(&mut self, name: &str, decl: &k::Decl, params: &[(Mode, String)],
-        deferred: bool) -> std::result::Result<(), Error>
+        lends: Option<&Lends>, deferred: bool) -> std::result::Result<(), Error>
     {
         self.fresh(name).map_err(|e| *e)?;
         let cp = self.db.get_mut().checkpoint();
@@ -89,6 +89,7 @@ impl Module {
             }
         }
         self.register(name, id, modes);
+        if let Some(lends) = lends { self.lends.insert(id, lends.clone()); }
         Ok(())
     }
 

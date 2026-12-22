@@ -42,7 +42,7 @@ fn welcome(app: &mut App, names: List<String>) {
 }
 ```
 
-(`&mut` isn't built yet. The other steps are.)
+(All of these steps are built. With a concrete `File`, `write` has to be a function `File::write` with `self: &mut File`. For a `W` with `W: Write`, the class's own `write` is found.)
 
 | You write | It becomes | Where the meaning is |
 | --- | --- | --- |
@@ -64,6 +64,9 @@ theorem log_last(app: App, names: List<String>): welcome(&mut app, names); app.l
 **The proof call is rewritten by the same step as the program's.** `welcome(&mut app, names)` in a statement also means "from here on, `app` is what came back". If you need the
 old one, you name it before: `let before = app;`. There is no second set of rules for proofs. If this step is right in programs, it is right in proofs.
 
+This is built, for the statement and for the proof. The steps before the claim don't show up in the goal. What the kernel sees is the claim alone, with every value put in:
+`welcome(app, names).log == …`.
+
 ## 4. What a new surface form must bring
 
 A form is allowed in if it has all four:
@@ -82,8 +85,11 @@ A form is allowed in if it has all four:
 | `s with { a = … }` | the constructor | computes | **no** |
 | `"Hi"`, `b"Hi"` | `String`, `List` | computes | **no** |
 | a field, `s.a` | the projection | computes | **no** |
-| `&mut` | a function that returns the new value | not needed | to build |
+| `f(&mut x)` | the plain call `f(x)`; [`Pair`](../../lib/std/core/pair.hthr) if there is an answer too; the record's constructor for a field | computes | yes, as the plain call |
 | a closure | nothing: it is a record you write | | as a record |
+
+*`&mut` comes back as the call without it.* A goal shows `greet(w, name)`, which is the same term as the one from `greet(&mut w, name)`, and you can write it back that way. A goal has no
+places, only values, so `&mut` would have nothing to name there. The parts of an answer are fields of `Pair`, and those still print badly (§5).
 
 *A closure needs no form at all for now.* One writes the record. If a short way of writing it comes later, it needs these four like any other.
 
@@ -135,5 +141,5 @@ is that definition.
 
 1. One printer, with fields, `if`, `match`, lambdas, text and hidden arguments.
 2. The test that prints and reads back, first over the library's statements. It starts with a list of known exceptions that may only shrink.
-3. `&mut` as the first form that has to bring all four from the start.
+3. `&mut` as the first form that has to bring all four from the start. Done ([lend.rs](../../crates/elab-v2-arena/src/lend.rs)), as far as today's printer goes.
 4. `heather show NAME`.

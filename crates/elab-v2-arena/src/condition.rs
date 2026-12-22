@@ -42,6 +42,7 @@ impl Module {
                 "Nat::le_decide", "Nat::eq_decide"][..]),
             (&["while", "for"], &["Loop::run", "MkPair"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
+            (&["mut"], &["Pair", "MkPair"]),
             (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
@@ -52,7 +53,7 @@ impl Module {
 }
 
 /// The expressions directly inside an expression, and its statements.
-fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mut Vec<s::StmtId>) {
+pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mut Vec<s::StmtId>) {
     match &ast[i].kind {
         X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) => out.push(*x),
         X::Binary(_, a, b) => out.extend([*a, *b]),

@@ -1,0 +1,180 @@
+// What `&mut` does, for each kind of place and in each form that can lend. Checked by
+// `lending_computes`.
+import std::core;
+import std::core::loop;
+import std::data::list::list;
+
+struct App { log: Nat, out: Nat }
+struct Deep { app: App, n: Nat }
+
+fn bump(x: &mut Nat) { x = x + 1; }
+
+// The answer comes first, and then the new value.
+fn next(x: &mut Nat) → Nat { let old = x; x = x + 1; old }
+
+fn both(x: &mut Nat, k: Nat, y: &mut Nat) { x = x + k; y = y + k; }
+
+// Without `&mut` a call gives everything that comes back.
+theorem bump_gives: bump(3) == 4 { Refl() }
+theorem next_gives: next(3) == MkPair(3, 4) { Refl() }
+theorem both_gives: both(1, 5, 2) == MkPair(6, 7) { Refl() }
+
+// # Places
+fn variable(n: Nat) → Nat { let mut x = n; bump(&mut x); bump(&mut x); x }
+theorem variable_does: variable(5) == 7 { Refl() }
+
+fn field(app: &mut App) → Nat { bump(&mut app.log); next(&mut app.out) }
+theorem field_does: field(App(log = 1, out = 7)) == MkPair(7, App(log = 2, out = 8)) { Refl() }
+
+fn deep(d: &mut Deep) {
+    bump(&mut d.app.log);
+    both(&mut d.app.out, 3, &mut d.n);
+    let _ = field(&mut d.app);
+}
+theorem deep_does: deep(Deep(app = App(log = 1, out = 7), n = 9)) == Deep(app = App(log = 3, out = 11), n = 12) { Refl() }
+
+fn halves(p: &mut Pair<Nat, Nat>) { bump(&mut p.fst); both(&mut p.fst, 5, &mut p.snd); }
+theorem halves_does: halves(MkPair(1, 2)) == MkPair(7, 7) { Refl() }
+
+fn swap<A>(x: &mut A, y: &mut A) { let old = x; x = y; y = old; }
+theorem swap_by_name: let mut a = 1; let mut b = 2; swap(y = &mut b, x = &mut a); MkPair(a, b) == MkPair(2, 1) { Refl() }
+
+// # Order
+// Calls run from left to right, and one in an argument runs first.
+fn in_order(x: &mut Nat) → Nat { let r = next(&mut x) + 10 + next(&mut x); r + x + 100 }
+theorem in_order_does: in_order(3) == MkPair(122, 5) { Refl() }
+
+fn inner_first(x: &mut Nat, y: &mut Nat) { both(&mut x, next(&mut x), &mut y); }
+theorem inner_first_does: inner_first(3, 10) == MkPair(7, 13) { Refl() }
+
+// # Branches and loops
+fn value_of_if(b: Bool, x: &mut Nat) → Nat { if b { bump(&mut x); 5 } else { next(&mut x) } }
+theorem if_true: value_of_if(true, 3) == MkPair(5, 4) { Refl() }
+theorem if_false: value_of_if(false, 3) == MkPair(3, 4) { Refl() }
+
+fn tests_that_lend(x: &mut Nat) → Nat {
+    if next(&mut x) == 0 { bump(&mut x); 1 } else if next(&mut x) == 2 { 2 } else { 3 }
+}
+theorem first_test: tests_that_lend(0) == MkPair(1, 2) { Refl() }
+theorem second_test: tests_that_lend(1) == MkPair(2, 3) { Refl() }
+theorem no_test: tests_that_lend(5) == MkPair(3, 7) { Refl() }
+
+fn statement_if(b: Bool, x: &mut Nat) {
+    if b { bump(&mut x); } else { bump(&mut x); bump(&mut x); }
+    bump(&mut x);
+}
+theorem statement_if_does: statement_if(false, 3) == 6 { Refl() }
+
+fn nested_match(a: Nat, b: Nat, x: &mut Nat) {
+    match a {
+        0 => match b { 0 => bump(&mut x), Succ(k) => { x = k; } },
+        Succ(j) => { let mut z = 0; both(&mut x, j, &mut z); }
+    }
+}
+theorem match_00: nested_match(0, 0, 5) == 6 { Refl() }
+theorem match_09: nested_match(0, 9, 5) == 8 { Refl() }
+theorem match_49: nested_match(4, 9, 5) == 8 { Refl() }
+
+// The variable that is matched can change too.
+fn on_itself(x: &mut Nat) → Nat { match x { 0 => { bump(&mut x); 7 }, Succ(k) => { bump(&mut x); k } } }
+theorem itself_zero: on_itself(0) == MkPair(7, 1) { Refl() }
+theorem itself_succ: on_itself(4) == MkPair(3, 5) { Refl() }
+
+// A `let` can take its value from a branch that lends.
+fn joined(b: Bool, app: &mut App) → Nat {
+    let r: Nat = if b { next(&mut app.log) } else { next(&mut app.out) };
+    let q: Nat = match r { 0 => 5, Succ(k) => { bump(&mut app.log); k } };
+    r + q
+}
+theorem joined_true: joined(true, App(log = 0, out = 7)) == MkPair(5, App(log = 1, out = 7)) { Refl() }
+theorem joined_false: joined(false, App(log = 0, out = 7)) == MkPair(13, App(log = 1, out = 8)) { Refl() }
+
+fn in_for(xs: List<Nat>, x: &mut Nat) → Nat {
+    var most = 0;
+    for y in xs {
+        let was = next(&mut x);
+        if was < y { most = y; both(&mut x, 1, &mut most); }
+    }
+    most
+}
+theorem in_for_does: in_for([1, 9, 1], 2) == MkPair(10, 6) { Refl() }
+
+fn in_while(n: Nat, x: &mut Nat) {
+    var i = n;
+    while 0 < i decreases i { i = i - 1; bump(&mut x); }
+}
+theorem in_while_does: in_while(3, 4) == 7 { Refl() }
+
+// # Recursion
+fn total(xs: List<Nat>, acc: &mut Nat) {
+    match xs {
+        Nil => {},
+        Cons(x, rest) => { acc = acc + x; total(rest, &mut acc); }
+    }
+}
+theorem total_does: total([1, 2, 3], 10) == 16 { Refl() }
+
+fn sum_and_count(xs: List<Nat>, seen: &mut Nat) → Nat {
+    match xs {
+        Nil => 0,
+        Cons(x, rest) => { bump(&mut seen); let r = sum_and_count(rest, &mut seen); r + x }
+    }
+}
+theorem sum_and_count_does: sum_and_count([1, 2, 3], 10) == MkPair(6, 13) { Refl() }
+
+fn down(n: Nat, x: &mut Nat) → Nat decreases n {
+    if 0 < n { bump(&mut x); down(n - 1, &mut x) } else { x }
+}
+theorem down_does: down(0, 5) == MkPair(5, 5) { down_eq(0, 5) }
+
+// # Names that hide the variable
+fn hidden(x: &mut Nat, o: Option<Nat>) → Nat {
+    bump(&mut x);
+    let r: Nat = match o { None => 0, Some(x) => { let mut x = x; bump(&mut x); x } };
+    let q: Nat = { let mut x = 50; bump(&mut x); x };
+    for x in 3 { let mut y = x; bump(&mut y); }
+    r + q
+}
+theorem hidden_does: hidden(1, Some(8)) == MkPair(60, 2) { Refl() }
+
+fn hidden_by_a_let(x: &mut Nat) → Nat { let x = x + 40; x }
+theorem hidden_by_a_let_does: hidden_by_a_let(1) == MkPair(41, 1) { Refl() }
+
+fn hidden_in_one_arm(x: &mut Nat, o: Option<Nat>) → Nat { match o { None => { bump(&mut x); 1 }, Some(x) => x } }
+theorem one_arm_some: hidden_in_one_arm(1, Some(8)) == MkPair(8, 1) { Refl() }
+theorem one_arm_none: hidden_in_one_arm(1, None) == MkPair(1, 2) { Refl() }
+
+// # Methods
+fn App::note(self: &mut App, n: Nat) { for _ in n { bump(&mut self.log); } }
+fn App::take(self: &mut App) → Nat { next(&mut self.out) }
+
+fn methods(d: &mut Deep) → Nat { d.app.note(3); let r = d.app.take(); r + d.app.take() }
+theorem methods_does: methods(Deep(app = App(log = 0, out = 4), n = 1)) == MkPair(9, Deep(app = App(log = 3, out = 6), n = 1)) { Refl() }
+
+// # Classes
+class Write<W> { write: &mut W → Nat → Unit }
+class Read<R> { read: &mut R → (n: Nat) → Option<Nat> }
+
+inst fn adding → Write<Nat> { MkWrite(|w, n| w + n) }
+
+fn twice<W: Write>(w: &mut W, n: Nat) { w.write(n); w.write(n); }
+fn by_name<W>(inst to: Write<W>, w: &mut W, n: Nat) { to.write(&mut w, n); w.write(n); }
+theorem twice_does: twice(1, 5) == 11 { Refl() }
+theorem same<W>(inst to: Write<W>, w: W): twice(w, 5) == by_name(w, 5) { Refl() }
+
+fn one_over<R: Read, W: Write>(r: &mut R, w: &mut W) { match r.read(1) { None => {}, Some(n) => { w.write(n); } } }
+
+// # Theorems
+// Their parameters can change, and the claim is about the values at the end.
+theorem lends_parameter(app: App): let was = app.log; bump(&mut app.log); app.log == was + 1 { Refl() }
+theorem lends_and_drops(app: App): let was = app.log; let _ = field(&mut app); app.log == was + 1 { Refl() }
+theorem lends_in_braces(n: Nat): { let mut m = n; m = m + 1; bump(&mut m); m == n + 1 + 1 } { Refl() }
+theorem lends_in_claim(n: Nat): let was = n; next(&mut n) == was { Refl() }
+theorem lends_by_method(app: App): let was = app.out; app.take() == was { Refl() }
+theorem lends_generally<W>(inst to: Write<W>, w: W, n: Nat): let was = w; twice(&mut w, n); w == to.write(to.write(was, n), n) { Refl() }
+
+theorem lends_in_proof(n: Nat, below: (m: Nat) → m == n + 1): bump(n) == n + 1 {
+    let mut m = n;
+    bump(&mut m);
+    below(m)
+}

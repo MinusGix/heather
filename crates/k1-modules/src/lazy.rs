@@ -171,6 +171,8 @@ impl<'a> Index<'a> {
         // A measured function or loop finds proofs about what its conditions say.
         let measured = ["decreases", "while", "for"].iter().any(|t| tokens.contains(t));
         if measured { selected.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| self.named(name))); }
+        // What a function that lends returns.
+        if tokens.contains("mut") { selected.extend(Module::condition_names(|t| t == "mut").flat_map(|name| self.named(name))); }
         if tactics || arithmetic || measured {
             selected.extend(self.helpers.iter().copied());
         }
@@ -233,13 +235,13 @@ impl<'a> Index<'a> {
                         let rows = exported(&m, start, &batch)?;
                         let locals: Vec<_> = (r.local..r.local+r.width).collect();
                         compare(seg, &locals, &slots, rows, link)?;
-                    } else if let Some(params) = dep.unit.flat.get(&r.root) {
+                    } else if let Some((params, lends)) = dep.unit.flat.get(&r.root) {
                         let ty = link(&sig.ty)?;
                         let univ_params = sig.univ_params;
                         let decl = if let Some(body) = bodies.get(&i) {
                             Decl::Def { univ_params, ty, body: link(body)?, reducible: sig.reducible() }
                         } else { Decl::Axiom { univ_params, ty } };
-                        m.import_flat(&sig.name, &decl, params, sig.reducible() && !bodies.contains_key(&i))
+                        m.import_flat(&sig.name, &decl, params, lends.as_ref(), sig.reducible() && !bodies.contains_key(&i))
                             .map_err(invalid)?;
                     } else {
                         // Preserve the original AST for metadata (field names,

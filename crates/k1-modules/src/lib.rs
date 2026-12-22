@@ -5,7 +5,7 @@
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_k1::hash::HashMap;
-use heather_elab_v2_arena::{Access, Module, derive_wire};
+use heather_elab_v2_arena::{Access, Module, Lends, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, thread};
@@ -151,7 +151,7 @@ struct Unit<'a> {
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
     widths: Vec<usize>,
-    flat: HashMap<usize, Vec<(s::Mode, String)>>,
+    flat: HashMap<usize, (Vec<(s::Mode, String)>, Option<Lends>)>,
     tokens: Hash,
     derives: Vec<derive_wire::Request>,
 }
@@ -309,6 +309,11 @@ impl<'a> Unit<'a> {
                     facts.push(0);
                 }
             }
+            let lends = match &decl.kind.item {
+                Item::Fn(h, result, _) if !decl.kind.instance => Lends::of(&ast, &h.params, *result),
+                _ => None,
+            };
+            if let Some(lends) = &lends { field(&mut facts, &lends.facts()); }
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
                 format!("$instance{}", rows.len())
@@ -343,7 +348,7 @@ impl<'a> Unit<'a> {
                     } else {
                         h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
                     };
-                    flat.insert(widths.len() - 1, params);
+                    flat.insert(widths.len() - 1, (params, lends));
                 }
                 rows.push((name, tag, facts));
             }
@@ -806,7 +811,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab19".to_vec();
+    let mut context = b"K1DB/modules10/elab20".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {

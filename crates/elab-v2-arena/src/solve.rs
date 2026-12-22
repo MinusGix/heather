@@ -760,7 +760,7 @@ impl Arena {
         }
         Ok(())
     }
-    fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+    pub(super) fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         let mut todo = vec![(a, b)];
         while let Some((x, y)) = todo.pop() {
             self.tick(0)?;

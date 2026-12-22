@@ -9,24 +9,26 @@ fn Text → Sort { List<BitVec(8)> }
 
 // # Things
 class Write<W> {
-    write: W → Text() → W
+    write: &mut W → Text() → Unit
 }
 
 // `None` is the end. A terminal may never get there.
 class Read<R> {
-    next: R → Pair<Option<Text()>, R>
+    next: &mut R → Option<Text()>
 }
 
 inst fn in_memory → Write<Text()> { MkWrite(|w, t| append(w, t)) }
 
-fn greet<W>(inst to: Write<W>, w: W, name: Text()) → W {
-    let mut w = w;
-    w := to.write(w, b"Hi ");
-    w := to.write(w, name);
-    w
+fn greet<W>(inst to: Write<W>, w: &mut W, name: Text()) {
+    w.write(b"Hi ");
+    w.write(name);
 }
 
-theorem greets: greet(b"> ", b"Ada") == b"> Hi Ada" { Refl() }
+// A statement can lend too. The claim is about `out` as it is afterwards.
+theorem greets: let mut out = b"> "; greet(&mut out, b"Ada"); out == b"> Hi Ada" { Refl() }
+
+// Without `&mut`, the same call gives the new value.
+theorem greets_plainly: greet(b"> ", b"Ada") == b"> Hi Ada" { Refl() }
 
 fn after_next(got: Option<Text()>, rest: List<Text()>) → List<Text()> {
     match got {
@@ -43,28 +45,36 @@ class Ends<R>(from: Read<R>) {
 
 // # What a program does
 // A theorem can say which operations happen, and leave open what they mean.
-fn each<W>(inst to: Write<W>, ts: List<Text()>) → W → W {
+fn each<W>(inst to: Write<W>, ts: List<Text()>, w: &mut W) {
     match ts {
-        Nil => |w| w,
-        Cons(t, _) with (ih) => |w| ih(to.write(w, t))
+        Nil => {},
+        Cons(t, rest) => {
+            w.write(t);
+            each(rest, &mut w);
+        }
     }
 }
 
-fn cat_on<R, W>(to: Write<W>, more: R → W → Pair<R, W>, got: Option<Text()>, r: R, w: W) → Pair<R, W> {
-    match got {
-        None => MkPair(r, w),
-        Some(t) => more(r, to.write(w, t))
-    }
-}
+// Whatever `W` is, `greet` writes these two.
+theorem greet_does<W>(inst to: Write<W>, w: W, name: Text()): let before = w; greet(&mut w, name); w == each([b"Hi ", name], before) { Refl() }
 
-fn cat_over<R, W>(from: Read<R>, to: Write<W>, left: List<Text()>) → R → W → Pair<R, W> {
+// `left` only says when to stop. What it writes is what it reads.
+fn cat_over<R, W>(inst from: Read<R>, inst to: Write<W>, left: List<Text()>, r: &mut R, w: &mut W) {
     match left {
-        Nil => |r, w| MkPair(r, w),
-        Cons(_, _) with (ih) => |r, w| cat_on(to, ih, from.next(r).fst, from.next(r).snd, w)
+        Nil => {},
+        Cons(_, rest) => match r.next() {
+            None => {},
+            Some(t) => {
+                w.write(t);
+                cat_over(rest, &mut r, &mut w);
+            }
+        }
     }
 }
 
-fn cat<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, r: R, w: W) → Pair<R, W> { cat_over(from, to, ends.coming(r), r, w) }
+fn cat<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, r: &mut R, w: &mut W) {
+    cat_over(ends.coming(r), &mut r, &mut w);
+}
 
 fn head_or(d: Text(), ts: List<Text()>) → Text() {
     match ts {
@@ -87,22 +97,25 @@ fn some_left(ts: List<Text()>) → Sort {
     }
 }
 
-theorem cat_on_does<R, W>(from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, t0: Text(), left: List<Text()>, more: R → W → Pair<R, W>, ih: (r: R) → (w: W) → ends.coming(r) == left → more(r, w).snd == each(left, w), got: Option<Text()>, r: R, w: W): after_next(got, ends.coming(r)) == Cons(t0, left) → cat_on(to, more, got, r, w).snd == each(Cons(t0, left), w) {
+theorem cat_on_does<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, t0: Text(), left: List<Text()>, ih: (r: R) → (w: W) → ends.coming(r) == left → cat_over(left, r, w).snd == each(left, w), got: Option<Text()>, r: R, w: W): after_next(got, ends.coming(r)) == Cons(t0, left) → (match got {
+    None => MkPair(r, w),
+    Some(t) => cat_over(left, r, to.write(w, t))
+}).snd == each(Cons(t0, left), w) {
     match got {
         None => |p| false_elim(eq_subst_l(some_left, p, ())),
         Some(t) => |p| chain(ih(r, to.write(w, t), map_eq(rest_of, _, _, p)), map_eq(|x: Text()| each(left, to.write(w, x)), _, _, map_eq(head_or(Nil), _, _, p)))
     }
 }
 
-theorem cat_over_does<R, W>(from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, left: List<Text()>): (r: R) → (w: W) → ends.coming(r) == left → cat_over(from, to, left, r, w).snd == each(left, w) {
+theorem cat_over_does<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, left: List<Text()>): (r: R) → (w: W) → ends.coming(r) == left → cat_over(left, r, w).snd == each(left, w) {
     match left {
         Nil => |r, w, _| Refl(),
-        Cons(t0, left) with (ih) => |r, w, p| cat_on_does(from, ends, t0, left, cat_over(from, to, left), ih, from.next(r).fst, from.next(r).snd, w, chain(flip(ends.gives(r)), p))
+        Cons(t0, left) with (ih) => |r, w, p| cat_on_does(ends, t0, left, ih, from.next(r).fst, from.next(r).snd, w, chain(flip(ends.gives(r)), p))
     }
 }
 
 // It writes each thing that comes, in order. Nothing is said about what writing means.
-theorem cat_does<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), r: R, w: W): cat(ends, r, w).snd == each(ends.coming(r), w) { cat_over_does(from, ends, ends.coming(r), r, w, Refl()) }
+theorem cat_does<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), r: R, w: W): cat(ends, r, w).snd == each(ends.coming(r), w) { cat_over_does(ends, ends.coming(r), r, w, Refl()) }
 
 // # What it means
 // is up to the thing, and is applied afterwards.
@@ -154,9 +167,23 @@ record Buffered<W> {
     pending: Text()
 }
 
-inst fn buffered<W>(inst c: Write<W>) → Write<Buffered<W>> { MkWrite(|b, t| if leb(len(b.pending), 4096) { Buffered(inner = b.inner, pending = append(b.pending, t)) } else { Buffered(inner = c.write(b.inner, b.pending), pending = t) }) }
+fn keep<W: Write>(b: &mut Buffered<W>, t: Text()) {
+    if leb(len(b.pending), 4096) {
+        b = b with { pending = append(b.pending, t) };
+    } else {
+        b.inner.write(b.pending);
+        b = b with { pending = t };
+    }
+}
 
-fn flush<W>(inst c: Write<W>, b: Buffered<W>) → W { c.write(b.inner, b.pending) }
+inst fn buffered<W>(inst c: Write<W>) → Write<Buffered<W>> { MkWrite(|b, t| keep(b, t)) }
+
+// Ends the buffer, and gives back what it was in front of.
+fn flush<W>(inst c: Write<W>, b: Buffered<W>) → W {
+    let mut w = b.inner;
+    w.write(b.pending);
+    w
+}
 
 fn buffered_text<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>) → Text() { append(k.text(b.inner), b.pending) }
 
@@ -281,13 +308,19 @@ fn on_log<A, B>(inst a: Write<A>) → Write<Both<A, B>> { MkWrite(|b, t| Both(lo
 fn on_out<A, B>(inst o: Write<B>) → Write<Both<A, B>> { MkWrite(|b, t| Both(log = b.log, out = o.write(b.out, t), order = Cons(Did::sent(t), b.order))) }
 
 // `note` and `greet` know nothing about `Both`.
-fn note<W>(inst to: Write<W>, w: W, line: Text()) → W { to.write(to.write(w, b"got "), line) }
+fn note<W>(inst to: Write<W>, w: &mut W, line: Text()) {
+    w.write(b"got ");
+    w.write(line);
+}
 
-fn serve<A, B>(inst a: Write<A>, inst o: Write<B>, b: Both<A, B>, name: Text()) → Both<A, B> { greet(note(b, name, to := on_log()), name, to := on_out()) }
+fn serve<A, B>(inst a: Write<A>, inst o: Write<B>, b: &mut Both<A, B>, name: Text()) {
+    note(&mut b, name, to := on_log());
+    greet(&mut b, name, to := on_out());
+}
 
-theorem log_first<A, B>(inst a: Write<A>, inst o: Write<B>, b: Both<A, B>, name: Text()): serve(b, name).order == append([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")], b.order) { Refl() }
+theorem log_first<A, B>(inst a: Write<A>, inst o: Write<B>, b: Both<A, B>, name: Text()): let before = b.order; serve(&mut b, name); b.order == append([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")], before) { Refl() }
 
-theorem note_leaves_out<A, B>(inst a: Write<A>, b: Both<A, B>, name: Text()): note(b, name, to := on_log()).out == b.out { Refl() }
+theorem note_leaves_out<A, B>(inst a: Write<A>, b: Both<A, B>, name: Text()): let before = b.out; note(&mut b, name, to := on_log()); b.out == before { Refl() }
 
 // cat into the log: it logs all that comes, and sends nothing.
 theorem cat_into_log<R, A, B>(inst from: Read<R>, inst a: Write<A>, ends: Ends<R>(from), r: R, b: Both<A, B>): cat(ends, r, b, to := on_log()).snd.order == adding(|h: List<Did>, t| Cons(Did::logged(t), h), ends.coming(r), b.order) { chain(map_eq(|x: Both<A, B>| x.order, _, _, cat_does(ends, r, b, to := on_log())), each_means(Means(seen = |x: Both<A, B>| x.order, add = |h, t| Cons(Did::logged(t), h), adds = |_, _| Refl()), ends.coming(r), b, to := on_log())) }
