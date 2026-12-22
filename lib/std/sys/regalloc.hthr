@@ -161,7 +161,7 @@ theorem picked_choose(xs: List<Active()>, p, q: Pair<Active(), List<Active()>>, 
 
 theorem extract_max_hi_perm(xs: List<Active()>, best: Active()): Perm(Active(), Cons(best, xs), picked_list(extract_max_hi(xs, best))) {
     match xs generalizing (best) {
-        Nil => perm_refl(Cons(best, Nil)),
+        Nil => perm_refl([best]),
         Cons(x, t) with (ih) => {
             let p := extract_max_hi(t, best);
             let q := extract_max_hi(t, x);
@@ -426,8 +426,8 @@ fn regalloc(k: Nat, xs: List<LiveRange>) → List<AllocEntry> { linear_scan_resu
 
 theorem regalloc_empty(k: Nat): regalloc(k, Nil) == Nil<AllocEntry> { Refl() }
 
-theorem regalloc_touch_example: verify_reg_with_interval_tree(Cons(MkAllocEntry(MkLiveRange(1, MkInterval(1, 3)), Reg(0)), Cons(MkAllocEntry(MkLiveRange(2, MkInterval(3, 4)), Reg(0)), Nil)), 0) == false { Refl() }
+theorem regalloc_touch_example: verify_reg_with_interval_tree([MkAllocEntry(MkLiveRange(1, MkInterval(1, 3)), Reg(0)), MkAllocEntry(MkLiveRange(2, MkInterval(3, 4)), Reg(0))], 0) == false { Refl() }
 
-theorem regalloc_singleton: regalloc(1, Cons(MkLiveRange(0, MkInterval(1, 3)), Nil)) == Cons(MkAllocEntry(MkLiveRange(0, MkInterval(1, 3)), Reg(0)), Nil) { Refl() }
+theorem regalloc_singleton: regalloc(1, [MkLiveRange(0, MkInterval(1, 3))]) == [MkAllocEntry(MkLiveRange(0, MkInterval(1, 3)), Reg(0))] { Refl() }
 
-theorem regalloc_evict_example: scan_full(MkLiveRange(1, MkInterval(2, 4)), MkScanState(bt_empty(), Cons(MkPair(MkLiveRange(0, MkInterval(0, 5)), 0), Nil), Nil, 0), Cons(MkPair(MkLiveRange(0, MkInterval(0, 5)), 0), Nil)).done == Cons(MkAllocEntry(MkLiveRange(0, MkInterval(0, 5)), Spill(0)), Nil) { Refl() }
+theorem regalloc_evict_example: scan_full(MkLiveRange(1, MkInterval(2, 4)), MkScanState(bt_empty(), [MkPair(MkLiveRange(0, MkInterval(0, 5)), 0)], Nil, 0), [MkPair(MkLiveRange(0, MkInterval(0, 5)), 0)]).done == [MkAllocEntry(MkLiveRange(0, MkInterval(0, 5)), Spill(0))] { Refl() }

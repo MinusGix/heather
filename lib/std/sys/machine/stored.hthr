@@ -25,7 +25,7 @@ namespace Stored {
         trans(get(s, buf, at), s.read(ys), a, cong(s.read, take(drop(buf, at), s.layout.size), ys, restored), s.round(a))
     }
 
-    fn byte() → Stored<BitVec(8)> { MkStored(Layout::bytes(1), BitVec::byte_head, |b: BitVec(8)| Cons(b, Nil), |b: BitVec(8)| Refl(), |b: BitVec(8)| Refl()) }
+    fn byte() → Stored<BitVec(8)> { MkStored(Layout::bytes(1), BitVec::byte_head, |b: BitVec(8)| [b], |b: BitVec(8)| Refl(), |b: BitVec(8)| Refl()) }
 
     fn aligned<A>(s: Stored<A>, log: Nat) → Stored<A> { MkStored(MkLayout(s.layout.size, log), s.read, s.write, s.sized, s.round) }
 

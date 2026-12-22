@@ -45,6 +45,6 @@ theorem layout_rank_first(x: Nat, t: List<Nat>): layout_rank(Cons(x, t), x) == 0
 
 theorem eytz_build_len(xs: List<Nat>): len(eytz_build(xs)) == Succ(len(xs)) { next_eq(trans(Nat::pred(len(eytz_build(xs))), len(range_from(1, len(xs))), len(xs), len_map(range_from(1, len(xs)), |k: Nat| or_pad(nth(xs, eytz_to_rank(len(xs), k)), 0)), len_range_from(1, len(xs)))) }
 
-theorem eytz_layout_four(a, b, c, d: Nat): eytz_build(Cons(a, Cons(b, Cons(c, Cons(d, Nil))))) == Cons(0, Cons(c, Cons(b, Cons(d, Cons(a, Nil))))) { Refl() }
+theorem eytz_layout_four(a, b, c, d: Nat): eytz_build([a, b, c, d]) == [0, c, b, d, a] { Refl() }
 
-theorem eytz_search_example: eytz_lower_bound(eytz_build(Cons(2, Cons(4, Cons(6, Cons(8, Nil))))), 5) == 2 { Refl() }
+theorem eytz_search_example: eytz_lower_bound(eytz_build([2, 4, 6, 8]), 5) == 2 { Refl() }

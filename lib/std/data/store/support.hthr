@@ -63,7 +63,7 @@ theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == 
 
 fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
     choose(cut, Cons(Nil, pieces), match pieces {
-        Nil => Cons(Cons(x, Nil), Nil),
+        Nil => [[x]],
         Cons(p, rest) => Cons(Cons(x, p), rest),
     })
 }

@@ -117,7 +117,7 @@ theorem wb_lookup_singleton<V>(k: Nat, v: V): wb_lookup(wb_nat_order(), wb_inser
 
 theorem wb_single_rotation<K, V>(o: WBOrder<K>, k, a: K, v, b: V, ll, lr, r: WBTree<K, V>): wb_to_list(wb_node(o, k, v, wb_node(o, a, b, ll, lr), r)) == wb_to_list(wb_node(o, a, b, ll, wb_node(o, k, v, lr, r))) { append_assoc(wb_to_list(ll), Cons(MkPair(a, b), wb_to_list(lr)), Cons(MkPair(k, v), wb_to_list(r))) }
 
-theorem wb_rotate_example: wb_to_list(wb_from_list(wb_nat_order(), Cons(MkPair(4, 6), Cons(MkPair(3, 7), Cons(MkPair(2, 8), Cons(MkPair(1, 9), Nil)))))) == Cons(MkPair(1, 9), Cons(MkPair(2, 8), Cons(MkPair(3, 7), Cons(MkPair(4, 6), Nil)))) { Refl() }
+theorem wb_rotate_example: wb_to_list(wb_from_list(wb_nat_order(), [MkPair(4, 6), MkPair(3, 7), MkPair(2, 8), MkPair(1, 9)])) == [MkPair(1, 9), MkPair(2, 8), MkPair(3, 7), MkPair(4, 6)] { Refl() }
 
 // Local cache equations must hold at every node, including subtrees moved by rotations.
 fn WBCached<K, V>(o: WBOrder<K>, t: WBTree<K, V>) → Sort {

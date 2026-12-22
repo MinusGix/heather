@@ -56,7 +56,7 @@ theorem fetch_with_byte_success(start: BitVec(64), allowed: Bool, read: Option<B
 
 fn continue_fetch(start: BitVec(64), count: Nat, more: BitVec(64) → InstructionFetch, byte: BitVec(8)) → InstructionFetch {
     match count {
-        Zero => FetchedBytes(Cons(byte, Nil)),
+        Zero => FetchedBytes([byte]),
         Succ(_) => match BitVec::carry_add_bit(start, BitVec::ofNat(1)) {
             true => FetchAddressWrap,
             false => prepend_fetched(byte, more(advance_rip(start, 1))),
@@ -71,7 +71,7 @@ fn fetch_instruction_bytes<M>(access: X86FetchAccess<M>, memory: M, count: Nat) 
     }
 }
 
-theorem fetch_one_byte<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), permission: access.executable(memory, start) == true, present: access.read_byte(memory, start) == Some(byte)): fetch_instruction_bytes(access, memory, 1, start) == FetchedBytes(Cons(byte, Nil)) { fetch_with_byte_success(start, access.executable(memory, start), access.read_byte(memory, start), |b: BitVec(8)| FetchedBytes(Cons(b, Nil)), byte, permission, present) }
+theorem fetch_one_byte<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), byte: BitVec(8), permission: access.executable(memory, start) == true, present: access.read_byte(memory, start) == Some(byte)): fetch_instruction_bytes(access, memory, 1, start) == FetchedBytes([byte]) { fetch_with_byte_success(start, access.executable(memory, start), access.read_byte(memory, start), |b: BitVec(8)| FetchedBytes([b]), byte, permission, present) }
 
 theorem fetch_more_success(start: BitVec(64), allowed: Bool, read: Option<BitVec(8)>, carry: Bool, more: InstructionFetch, byte: BitVec(8), rest: List<BitVec(8)>, permission: allowed == true, present: read == Some(byte), no_wrap: carry == false, tail: more == FetchedBytes(rest)): fetch_with_byte(start, allowed, read, |found: BitVec(8)| match carry {
     true => FetchAddressWrap,

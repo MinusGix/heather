@@ -37,7 +37,7 @@ namespace Arena {
 
     fn intern(xs: List<Key>, k: Key) → Result {
         match xs {
-            Nil => MkResult(0, Cons(k, Nil)),
+            Nil => MkResult(0, [k]),
             Cons(x, rest) with (ih) => match same(x, k) {
                 True => MkResult(0, Cons(x, rest)),
                 False => MkResult(Succ(ih.index), Cons(x, ih.nodes)),
@@ -137,12 +137,12 @@ fn benchDecode → Bool {
 }
 
 fn benchCycle → Bool {
-    let cyclic = Cons(MkK0ArenaNode(12, 0, 0, 0, 0, 0), Nil);
+    let cyclic = [MkK0ArenaNode(12, 0, 0, 0, 0, 0)];
     if let Some(e) = k0_decode_arena_node(4, cyclic, 0) { True } else { False }
 }
 
 fn benchBatch → Bool {
-    let args = Cons(K0Var(2), Cons(K0Zero, Nil));
+    let args = [K0Var(2), K0Zero];
     let body = K0App(K0Var(0), K0Var(1));
     if let K0App(x, y) = k0_subst_many(body, args, 0) { if let K0Zero = y { k0_nat_eqb(k0_loose_bvars(x), 3) } else { False } } else { False }
 }
@@ -150,7 +150,7 @@ fn benchBatch → Bool {
 theorem decodedIdentity: k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { k0_spec_arena_decode_id_nat }
 
 fn benchWeaken → Bool {
-    let ctx = Cons(K0Var(0), Cons(K0Nat, Nil));
+    let ctx = [K0Var(0), K0Nat];
     let dst = k0_insert(K0Unit(0), 1, ctx);
     if let Some(t) = k0_ctx_lookup(dst, k0_shift_index(1, 0)) { if let K0Var(i) = t { k0_nat_eqb(i, 2) } else { False } } else { False }
 }
@@ -164,9 +164,9 @@ fn benchWhnf → Bool { loopFlag(1, 1, 0) }
 
 fn benchWhnfError → Bool { loopFlag(0, 1, 2) }
 
-fn benchAcyclic → Bool { dag_nodes_acyclic(0, True, Cons(MkDagNode(0, 7, 7), Cons(MkDagNode(1, 0, 7), Cons(MkDagNode(2, 1, 0), Nil)))) }
+fn benchAcyclic → Bool { dag_nodes_acyclic(0, True, [MkDagNode(0, 7, 7), MkDagNode(1, 0, 7), MkDagNode(2, 1, 0)]) }
 
-fn benchBackEdge → Bool { dag_nodes_acyclic(0, True, Cons(MkDagNode(0, 0, 0), Cons(MkDagNode(2, 0, 1), Nil))) }
+fn benchBackEdge → Bool { dag_nodes_acyclic(0, True, [MkDagNode(0, 0, 0), MkDagNode(2, 0, 1)]) }
 
 fn inferNode(i: Nat) → Option<Nat> {
     let e <- k0_decode_arena_node(3, idNodes, i);

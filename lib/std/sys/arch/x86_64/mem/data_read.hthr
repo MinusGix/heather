@@ -112,17 +112,17 @@ fn mem_rex(prefix: Nat, base, reg: Gpr) → BitVec(8) { mem_byte(prefix + mul(4,
 
 fn mem_modrm(base, reg: Gpr, displacement: Bool) → BitVec(8) { mem_byte(Bool::select(displacement, 64, 0) + mul(8, mem_low(reg)) + mem_low(base)) }
 
-fn load_suffix(base, reg: Gpr) → List<BitVec(8)> { Cons(mem_modrm(base, reg, byte_load_displaced(base)), append(Bool::select(byte_load_sib(base), Cons(mem_byte(36), Nil), Nil), Bool::select(byte_load_displaced(base), Cons(mem_byte(0), Nil), Nil))) }
+fn load_suffix(base, reg: Gpr) → List<BitVec(8)> { Cons(mem_modrm(base, reg, byte_load_displaced(base)), append(Bool::select(byte_load_sib(base), [mem_byte(36)], Nil), Bool::select(byte_load_displaced(base), [mem_byte(0)], Nil))) }
 
-fn movzx_load_bytes(destination, base: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { append(Cons(mem_rex(72, base, destination), Cons(mem_byte(15), Cons(opcode, Nil))), load_suffix(base, destination)) }
+fn movzx_load_bytes(destination, base: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { append([mem_rex(72, base, destination), mem_byte(15), opcode], load_suffix(base, destination)) }
 
 fn byte_load_bytes(load: ByteLoad) → List<BitVec(8)> { movzx_load_bytes(load.destination, load.base, mem_byte(182)) }
 
 fn half_load_bytes(load: HalfLoad) → List<BitVec(8)> { movzx_load_bytes(load.destination, load.base, mem_byte(183)) }
 
-fn word_load_bytes(load: WordLoad) → List<BitVec(8)> { append(Cons(mem_rex(72, load.base, load.destination), Cons(mem_byte(139), Nil)), load_suffix(load.base, load.destination)) }
+fn word_load_bytes(load: WordLoad) → List<BitVec(8)> { append([mem_rex(72, load.base, load.destination), mem_byte(139)], load_suffix(load.base, load.destination)) }
 
-fn dword_load_bytes(load: DwordLoad) → List<BitVec(8)> { append(Cons(mem_rex(64, load.base, load.destination), Cons(mem_byte(139), Nil)), load_suffix(load.base, load.destination)) }
+fn dword_load_bytes(load: DwordLoad) → List<BitVec(8)> { append([mem_rex(64, load.base, load.destination), mem_byte(139)], load_suffix(load.base, load.destination)) }
 
 fn ByteLoadDecodes(bytes: List<BitVec(8)>, load: ByteLoad) → Sort { bytes == byte_load_bytes(load) }
 
@@ -221,11 +221,11 @@ fn mem_index_rex(b: SibBase, i: SibIndex, reg: Gpr) → BitVec(8) { mem_rex(72 +
 
 fn mem_sib(b: SibBase, i: SibIndex, scale: Nat) → BitVec(8) { mem_byte(mul(64, scale) + mul(8, mem_low(SibIndex::gpr(i))) + mem_low(SibBase::gpr(b))) }
 
-fn mem_index_code(b: SibBase, i: SibIndex, reg: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { Cons(mem_index_rex(b, i, reg), Cons(opcode, Cons(mem_modrm(Rsp, reg, false), Cons(mem_sib(b, i, 3), Nil)))) }
+fn mem_index_code(b: SibBase, i: SibIndex, reg: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { [mem_index_rex(b, i, reg), opcode, mem_modrm(Rsp, reg, false), mem_sib(b, i, 3)] }
 
 fn indexed_word_load_bytes(load: IndexedWordLoad) → List<BitVec(8)> { mem_index_code(load.base, load.index, load.destination, mem_byte(139)) }
 
-fn indexed_byte_load_bytes(load: IndexedByteLoad) → List<BitVec(8)> { Cons(mem_index_rex(load.base, load.index, load.destination), Cons(mem_byte(15), Cons(mem_byte(182), Cons(mem_modrm(Rsp, load.destination, false), Cons(mem_sib(load.base, load.index, 0), Nil))))) }
+fn indexed_byte_load_bytes(load: IndexedByteLoad) → List<BitVec(8)> { [mem_index_rex(load.base, load.index, load.destination), mem_byte(15), mem_byte(182), mem_modrm(Rsp, load.destination, false), mem_sib(load.base, load.index, 0)] }
 
 fn indexed_address(load: IndexedWordLoad, gprs: Gprs) → BitVec(64) { BitVec::add(read_gpr(SibBase::gpr(load.base), gprs), BitVec::shift_left(read_gpr(SibIndex::gpr(load.index), gprs), 3)) }
 
@@ -317,7 +317,7 @@ struct WordCmp {
     base: Gpr,
 }
 
-fn word_cmp_bytes(cmp: WordCmp) → List<BitVec(8)> { append(Cons(mem_rex(72, cmp.base, cmp.reg), Cons(word_cmp_opcode(cmp.reg_left), Nil)), load_suffix(cmp.base, cmp.reg)) }
+fn word_cmp_bytes(cmp: WordCmp) → List<BitVec(8)> { append([mem_rex(72, cmp.base, cmp.reg), word_cmp_opcode(cmp.reg_left)], load_suffix(cmp.base, cmp.reg)) }
 
 fn word_cmp_after<M>(cmp: WordCmp, word: BitVec(64), s: MachineState<M>) → MachineState<M> { MkMachineState(s.gprs, word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, s.gprs)), advance_rip(s.rip, len(word_cmp_bytes(cmp))), s.memory) }
 

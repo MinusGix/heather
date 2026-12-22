@@ -213,10 +213,10 @@ theorem list_map_resp<A, B>(f, g: A → B, p: (x: A) → f(x) == g(x), xs: List<
     }
 }
 
-theorem list_join_map_single<A>(xs: List<A>): list_join(map(xs, |x: A| Cons(x, Nil))) == xs {
+theorem list_join_map_single<A>(xs: List<A>): list_join(map(xs, |x: A| [x])) == xs {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => cong_cons(x, x, list_join(map(t, |a: A| Cons(a, Nil))), t, Refl(), ih)
+        Cons(x, t) with (ih) => cong_cons(x, x, list_join(map(t, |a: A| [a])), t, Refl(), ih)
     }
 }
 
@@ -258,7 +258,7 @@ fn option_monad() → Monad(TypeCat(), option_functor()) { MkMonad(MkNatTrans(λ
 
 fn list_functor() → Functor(TypeCat(), TypeCat()) { MkFunctor(λ A => List<A>, λ A B f x => map(x, f), λ A B f g p x => list_map_resp(f, g, p, x), λ A x => map_id(x), λ A B D f g x => sym(map(map(x, f), g), map(x, |a: A| g(f(a))), map_map(x, f, g))) }
 
-fn list_monad() → Monad(TypeCat(), list_functor()) { MkMonad(MkNatTrans(λ A a => Cons(a, Nil), λ A B f a => Refl()), MkNatTrans(λ A x => list_join(x), λ A B f x => list_join_natural(x, f)), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x)) }
+fn list_monad() → Monad(TypeCat(), list_functor()) { MkMonad(MkNatTrans(λ A a => [a], λ A B f a => Refl()), MkNatTrans(λ A x => list_join(x), λ A B f x => list_join_natural(x, f)), λ A x => list_join_map_single(x), λ A x => append_nil(x), λ A x => list_join_assoc(x)) }
 
 // The abstract extension operation computes the standard Option bind
 // and performs ordered concatenation for lists.

@@ -121,4 +121,4 @@ fn fin_value(implicit n: Nat, i: DataFin(n)) → Nat { fin_to_nat(n, i) }
 
 inst fn data_fin_decidable(implicit n: Nat) → DataDecEq<DataFin(n)> { fin_dec_eq(n) }
 
-theorem fin_indices_three(): map(fin_all(3), fin_to_nat(3)) == Cons(0, Cons(1, Cons(2, Nil))) { Refl() }
+theorem fin_indices_three(): map(fin_all(3), fin_to_nat(3)) == [0, 1, 2] { Refl() }

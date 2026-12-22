@@ -58,11 +58,11 @@ fn store_base_plain(base: Gpr) → Bool {
     }
 }
 
-fn word_store_bytes(store: WordStore) → List<BitVec(8)> { Cons(mem_rex(72, store.base, store.source), Cons(mem_byte(137), Cons(mem_modrm(store.base, store.source, false), Nil))) }
+fn word_store_bytes(store: WordStore) → List<BitVec(8)> { [mem_rex(72, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)] }
 
-fn byte_store_bytes(store: ByteStore) → List<BitVec(8)> { Cons(mem_rex(64, store.base, store.source), Cons(mem_byte(136), Cons(mem_modrm(store.base, store.source, false), Nil))) }
+fn byte_store_bytes(store: ByteStore) → List<BitVec(8)> { [mem_rex(64, store.base, store.source), mem_byte(136), mem_modrm(store.base, store.source, false)] }
 
-fn dword_store_bytes(store: DwordStore) → List<BitVec(8)> { Cons(mem_rex(64, store.base, store.source), Cons(mem_byte(137), Cons(mem_modrm(store.base, store.source, false), Nil))) }
+fn dword_store_bytes(store: DwordStore) → List<BitVec(8)> { [mem_rex(64, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)] }
 
 fn half_store_bytes(store: HalfStore) → List<BitVec(8)> { Cons(mem_byte(102), dword_store_bytes(MkDwordStore(store.base, store.source))) }
 
@@ -80,8 +80,8 @@ fn StosWidth::size(width: StosWidth) → Nat {
 
 fn StosWidth::code(width: StosWidth) → List<BitVec(8)> {
     match width {
-        StosD => Cons(mem_byte(243), Cons(mem_byte(171), Nil)),
-        StosQ => Cons(mem_byte(243), Cons(mem_byte(72), Cons(mem_byte(171), Nil))),
+        StosD => [mem_byte(243), mem_byte(171)],
+        StosQ => [mem_byte(243), mem_byte(72), mem_byte(171)],
     }
 }
 
@@ -161,7 +161,7 @@ fn MemoryStore::address(store: MemoryStore, g: Gprs) → BitVec(64) {
 fn memory_store_data(store: MemoryStore, gprs: Gprs, old: BitVec(64)) → List<BitVec(8)> {
     match store {
         StoreWord(word) => word_bytes(read_gpr(word.source, gprs)),
-        StoreByte(byte) => Cons(BitVec::take_low(8, 56, read_gpr(byte.source, gprs)), Nil),
+        StoreByte(byte) => [BitVec::take_low(8, 56, read_gpr(byte.source, gprs))],
         StoreHalf(half) => half_bytes(read_gpr(half.source, gprs)),
         StoreDword(dword) => dword_bytes(read_gpr(dword.source, gprs)),
         RepStos(width) => StosWidth::data(width, gprs.rax),

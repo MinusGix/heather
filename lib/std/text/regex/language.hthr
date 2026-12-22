@@ -33,7 +33,7 @@ struct Regex::Split(P, Q: List<Nat> → Sort, w: List<Nat>) {
 
 struct Regex::Letter(lo, hi: Nat, w: List<Nat>) {
     c: Nat,
-    single: w == Cons(c, Nil),
+    single: w == [c],
     inside: Regex::in_range(lo, hi, c) == true,
 }
 
@@ -135,7 +135,7 @@ theorem Regex::range_branch(bit: Bool, w: List<Nat>): Iff<Regex::Denotes(Bool::s
     }
 }
 
-theorem Regex::range_step(lo, hi, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(Range(lo, hi), c), w), Regex::Letter(lo, hi, Cons(c, w))> { iff_trans(Regex::range_branch(Regex::in_range(lo, hi, c), w), MkIff(λ h => Regex::MkLetter(c, cong_fn(Cons<Nat>(c), h.left), h.right), |d: Regex::Letter(lo, hi, Cons(c, w))| MkAnd(cong_tail(Cons(c, w), Cons(d.c, Nil), d.single), trans(Regex::in_range(lo, hi, c), Regex::in_range(lo, hi, d.c), true, cong_fn(Regex::in_range(lo, hi), cong_head(Cons(c, w), Cons(d.c, Nil), c, d.single)), d.inside)))) }
+theorem Regex::range_step(lo, hi, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(Range(lo, hi), c), w), Regex::Letter(lo, hi, Cons(c, w))> { iff_trans(Regex::range_branch(Regex::in_range(lo, hi, c), w), MkIff(λ h => Regex::MkLetter(c, cong_fn(Cons<Nat>(c), h.left), h.right), |d: Regex::Letter(lo, hi, Cons(c, w))| MkAnd(cong_tail(Cons(c, w), [d.c], d.single), trans(Regex::in_range(lo, hi, c), Regex::in_range(lo, hi, d.c), true, cong_fn(Regex::in_range(lo, hi), cong_head(Cons(c, w), [d.c], c, d.single)), d.inside)))) }
 
 theorem Regex::deriv_iff(r: Regex, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(r, c), w), Regex::Denotes(r, Cons(c, w))> {
     match r generalizing (w) {

@@ -9,7 +9,7 @@ struct UnionFind {
 
 fn uf_new(n: Nat) → UnionFind { MkUnionFind(n, count_from(0, n), replicate(n, 0), n) }
 
-fn uf_push(s: UnionFind) → Pair<UnionFind, Nat> { MkPair(MkUnionFind(Succ(s.n), append(s.parent, Cons(s.n, Nil)), append(s.rank, Cons(0, Nil)), Succ(s.comps)), s.n) }
+fn uf_push(s: UnionFind) → Pair<UnionFind, Nat> { MkPair(MkUnionFind(Succ(s.n), append(s.parent, [s.n]), append(s.rank, [0]), Succ(s.comps)), s.n) }
 
 fn uf_read(xs: List<Nat>, i: Nat) → Nat { Option::unwrap_or(nth(xs, i), 0) }
 
@@ -382,19 +382,19 @@ theorem uf_compress_direct(k: Nat, ps: List<Nat>, i: Nat): i < k → i < len(ps)
 theorem uf_find_compress_direct(s: UnionFind, i: Nat, h: UFValid(s), u: i < s.n): uf_read(uf_find_compress(s, i).fst.parent, i) == uf_find(s, i) { trans(uf_read(uf_find_compress(s, i).fst.parent, i), uf_compress(s.n, s.parent, i).snd, uf_find(s, i), uf_compress_direct(s.n, s.parent, i, u, J(|x: Nat, p: s.n == x| i < x, u, nflip(h.snd.fst))), uf_compress_root(s.n, s.parent, i)) }
 
 // Pushing a singleton preserves every old edge and adds exactly one root.
-theorem uf_snoc_old(xs: List<Nat>, x, n, i: Nat, e: len(xs) == n, u: i < n): uf_read(append(xs, Cons(x, Nil)), i) == uf_read(xs, i) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_append_lt(xs, Cons(x, Nil), i, J(|j: Nat, p: n == j| i < j, u, nflip(e)))) }
+theorem uf_snoc_old(xs: List<Nat>, x, n, i: Nat, e: len(xs) == n, u: i < n): uf_read(append(xs, [x]), i) == uf_read(xs, i) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_append_lt(xs, [x], i, J(|j: Nat, p: n == j| i < j, u, nflip(e)))) }
 
-theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(xs, Cons(x, Nil)), n) == x = by rw_then(-e, cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), list_nth_snoc_here(xs, x)));
+theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(xs, [x]), n) == x = by rw_then(-e, cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), list_nth_snoc_here(xs, x)));
 
 theorem uf_snoc_inc(m, n: Nat, e: m == n): m + 1 == Succ(n) = by omega;
 
-theorem uf_snoc_len(xs: List<Nat>, x, n: Nat, e: len(xs) == n): len(append(xs, Cons(x, Nil))) == Succ(n) { trans(len(append(xs, Cons(x, Nil))), len(xs) + 1, Succ(n), len_append(xs, Cons(x, Nil)), uf_snoc_inc(len(xs), n, e)) }
+theorem uf_snoc_len(xs: List<Nat>, x, n: Nat, e: len(xs) == n): len(append(xs, [x])) == Succ(n) { trans(len(append(xs, [x])), len(xs) + 1, Succ(n), len_append(xs, [x]), uf_snoc_inc(len(xs), n, e)) }
 
-theorem uf_count_snoc_prefix(xs: List<Nat>, n, k: Nat, e: len(xs) == n): k <= n → uf_count_roots(append(xs, Cons(n, Nil)), k) == uf_count_roots(xs, k) {
+theorem uf_count_snoc_prefix(xs: List<Nat>, n, k: Nat, e: len(xs) == n): k <= n → uf_count_roots(append(xs, [n]), k) == uf_count_roots(xs, k) {
     match k {
         Zero => |u: 0 <= n| Refl(),
         Succ(j) with (ih) => |u: Succ(j) <= n| {
-            let ys = append(xs, Cons(n, Nil));
+            let ys = append(xs, [n]);
             binary(|a, b: Nat| choose(same(j, a), Succ(b), b), uf_read(ys, j), uf_read(xs, j), uf_count_roots(ys, j), uf_count_roots(xs, j), uf_snoc_old(xs, n, n, j, e, u), ih(le_trans(j, Succ(j), n, self_succ(j), u)))
         },
     }

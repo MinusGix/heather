@@ -206,7 +206,7 @@ fn nth<A>(xs: List<A>, i: Nat) → Option<A> {
 
 fn snoc<A>(xs: List<A>, x: A) → List<A> {
     match xs {
-        Nil => Cons(x, Nil),
+        Nil => [x],
         Cons(y, rest) with (ih) => Cons(y, ih)
     }
 }

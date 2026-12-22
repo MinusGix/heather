@@ -164,12 +164,12 @@ theorem disagree<A, B>(f, g: A → B, w: ∃ a: A, (f(a) == g(a)) → Empty, e: 
 fn agree_dec<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B) → Or<Agree(f, g), Agree(f, g) → Empty> { data_decide_bit<Agree(f, g)>(agree(d, eq, f, g), agree_sound(d, eq, f, g), |e: agree(d, eq, f, g) == false| disagree(f, g, agree_refute(d, eq, f, g, e))) }
 
 // Explicit dictionaries for the closed domains and option lifting.
-fn booleans() → List<Bool> { Cons(false, Cons(true, Nil)) }
+fn booleans() → List<Bool> { [false, true] }
 
 theorem bool_complete(b: Bool): Mem(b, booleans()) {
     match b {
-        false => Inl<false == false, Mem(false, Cons(true, Nil))>(Refl()),
-        true => Inr<true == false, Mem(true, Cons(true, Nil))>(Inl<true == true, Empty>(Refl())),
+        false => Inl<false == false, Mem(false, [true])>(Refl()),
+        true => Inr<true == false, Mem(true, [true])>(Inl<true == true, Empty>(Refl())),
     }
 }
 
@@ -182,9 +182,9 @@ theorem distinct_bits(m: Or<false == true, Empty>): Empty {
 
 fn finite_bool() → Fintype<Bool> { MkFintype(booleans(), bool_complete, MkPair(distinct_bits, MkPair(|m: Empty| m, Triv))) }
 
-theorem unit_complete(u: Unit): Mem(u, Cons(Triv, Nil)) { Inl<u == Triv, Empty>(Refl()) }
+theorem unit_complete(u: Unit): Mem(u, [Triv]) { Inl<u == Triv, Empty>(Refl()) }
 
-fn finite_unit() → Fintype<Unit> { MkFintype(Cons(Triv, Nil), unit_complete, MkPair(|m: Empty| m, Triv)) }
+fn finite_unit() → Fintype<Unit> { MkFintype([Triv], unit_complete, MkPair(|m: Empty| m, Triv)) }
 
 fn finite_empty() → Fintype<Empty> { MkFintype(Nil, |m: Empty| m, Triv) }
 

@@ -759,7 +759,7 @@ fn dispatchDecl(next: List<Token> → DeclRead, ts: List<Token>) → DeclRead {
                     KInductive => readHeader(tail, readData(true, false, |_: STerm| SInductive(n))),
                     KStruct => readHeader(tail, readData(false, false, |_: STerm| SStruct(n))),
                     KCodata => readHeader(tail, readData(true, false, |_: STerm| SCodata(n))),
-                    KImport => readImport(len(tail), Cons(n, Nil), tail),
+                    KImport => readImport(len(tail), [n], tail),
                     KNamespace => match peekToken(tail) {
                         LBrace => match readNamespace(len(tail), bumpToken(tail), next) {
                             DeclError => DeclError,

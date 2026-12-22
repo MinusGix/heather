@@ -156,11 +156,11 @@ theorem range_fold<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(
         Zero => m.refl(m.unit),
         Succ(k) with (ih) => {
             let xs = map(range(k), f);
-            let ys = Cons(f(k), Nil);
+            let ys = [f(k)];
             let lhs = rangeFold(op, m.unit, Succ(k), f);
             let rhs = op(fold(xs), fold(ys));
             let both = map(range(Succ(k)), f);
-            let split = map_append(range(k), Cons(k, Nil), f);
+            let split = map_append(range(k), [k], f);
             m.trans(lhs, rhs, fold(both), m.cong(rangeFold(op, m.unit, k, f), fold(xs), f(k), fold(ys), ih, m.sym(fold(ys), f(k), MonoidRel::fold_single(rel, op, m, f(k)))), m.sym(fold(both), rhs, j(sym(both, append(xs, ys), split), λ zs _ => rel(fold(zs), rhs), MonoidRel::fold_append(rel, op, m, xs, ys))))
         },
     }

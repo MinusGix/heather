@@ -43,7 +43,7 @@ fn commit<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser::transform(p, ParserR
 // Append a missing expected-token code, preserving the order of existing codes.
 fn insert_expected(code: Nat, expected: List<Nat>) → List<Nat> {
     match expected {
-        Nil => Cons(code, Nil),
+        Nil => [code],
         Cons(head, tail) with (ih) => match same(code, head) {
             true => Cons(head, tail),
             false => Cons(head, ih),
@@ -51,7 +51,7 @@ fn insert_expected(code: Nat, expected: List<Nat>) → List<Nat> {
     }
 }
 
-theorem insert_expected_present_deeper(): insert_expected(2, Cons(1, Cons(2, Cons(3, Nil)))) == Cons(1, Cons(2, Cons(3, Nil))) { Refl() }
+theorem insert_expected_present_deeper(): insert_expected(2, [1, 2, 3]) == [1, 2, 3] { Refl() }
 
 // Add the right-hand expectations to the left, suppressing newly introduced duplicates.
 fn merge_expected(left, right: List<Nat>) → List<Nat> {

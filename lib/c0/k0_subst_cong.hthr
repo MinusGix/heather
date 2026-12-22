@@ -105,7 +105,7 @@ theorem k0_subst_val_cong(env: K0Env, ctx: K0Ctx, d, e, t, v, w: K0Expr, hv: K0H
 
 theorem k0_pair_zero(env: K0Env, ctx: K0Ctx, d, v, w: K0Expr, hv: K0HasType(env, ctx, v, d), hw: K0HasType(env, ctx, w, d), eq: K0DefEq(env, ctx, d, v, w)): K0SubPair(env, k0_ctx_push(ctx, d), v, w, hv.witness, hw.witness, 0) { MkK0SubPair(hv.proof, hw.proof, |xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append<K0Expr>(xs, ctx), e, t)| h, |e, t: K0Expr| k0_subst_val_cong(env, ctx, d, e, t, v, w, hv, hw, eq)) }
 
-theorem moveSnoc(xs, ctx: K0Ctx, a: K0Expr): append(append(xs, Cons(a, Nil)), ctx) == append(xs, k0_ctx_push(ctx, a)) {
+theorem moveSnoc(xs, ctx: K0Ctx, a: K0Expr): append(append(xs, [a]), ctx) == append(xs, k0_ctx_push(ctx, a)) {
     match xs {
         Nil => Refl(),
         Cons(y, t) with (ih) => cong_fn<K0Ctx, K0Ctx>(|z: K0Ctx| Cons(y, z), ih),
@@ -116,7 +116,7 @@ theorem changeContext(env: K0Env, src, dst: K0Ctx, e, t: K0Expr, g: src == dst, 
 
 theorem k0_move_push(env: K0Env, closed: K0EnvClosed(env), src, dst: K0Ctx, a, b: K0Expr, move: K0MoveTyping(env, src, dst), wf: K0CtxWF(env, k0_ctx_push(dst, b)), eq: K0DefEqTy(env, dst, a, b)): K0MoveTyping(env, k0_ctx_push(src, a), k0_ctx_push(dst, b)) {
     |xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append(xs, k0_ctx_push(src, a)), e, t)| {
-        let ys = append(xs, Cons(a, Nil));
+        let ys = append(xs, [a]);
         let c = append(xs, k0_ctx_push(dst, a));
         let k = len(xs);
         let y = K0Var(0);
@@ -196,7 +196,7 @@ theorem pairCong(env: K0Env, closed: K0EnvClosed(env), src: K0Ctx, v, w: K0Expr,
     let t1 = k0_subst_at(t, v, Succ(k));
     let t2 = k0_subst_at(t, w, Succ(k));
     let h1 = k0_subst_has_type_at(env, closed, ext, v, i, Succ(k), p.can_l, e, t, he);
-    let h2 = p.move(Cons(b, Nil), e2, t2, k0_subst_has_type_at(env, closed, ext, w, jx, Succ(k), p.can_r, e, t, he));
+    let h2 = p.move([b], e2, t2, k0_subst_has_type_at(env, closed, ext, w, jx, Succ(k), p.can_r, e, t, he));
     let pi = k0_pi_cong_ty(env, closed, dst, a, b, t1, t2, l, ab, hb, k0_def_eq_ty_symm(env, k0_ctx_push(dst, a), t2, t1, ht));
     let lam = k0_has_type_lam(env, src, d, e, t, l, hd, he);
     let f = p.cong(K0Lam(d, e), K0Pi(d, t), lam, k0_def_eq_ty_symm(env, dst, K0Pi(a, t1), K0Pi(b, t2), pi));

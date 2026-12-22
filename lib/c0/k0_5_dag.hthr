@@ -143,7 +143,7 @@ theorem k05_call_d_eq: dagSize(k05_prog_a2) + 5 + 10 == dagSize(k05_prog_skip_ca
 
 theorem k05_skip_d_eq: dagSize(k05_prog_ret_val) + 5 + 195 == dagSize(k05_dag_acyclic_prog) { Refl() }
 
-fn k05_check_node_hexPart192 → List<Nat> { Cons(137, Cons(193, Nil)) }
+fn k05_check_node_hexPart192 → List<Nat> { [137, 193] }
 
 fn k05_check_node_hexPart176 → List<Nat> { Cons(137, Cons(200, Cons(72, Cons(185, Cons(1, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(72, Cons(41, Cons(200, Cons(73, k05_check_node_hexPart192)))))))))))))))) }
 
@@ -169,7 +169,7 @@ fn k05_check_node_hexPart16 → List<Nat> { Cons(73, Cons(191, Cons(0, Cons(0, C
 
 fn k05_check_node_hex → List<Nat> { Cons(76, Cons(137, Cons(232, Cons(76, Cons(137, Cons(209, Cons(72, Cons(186, Cons(1, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, k05_check_node_hexPart16)))))))))))))))) }
 
-fn k05_dag_acyclic_hexPart96 → List<Nat> { Cons(235, Cons(178, Cons(76, Cons(137, Cons(216, Cons(233, Cons(195, Cons(0, Cons(0, Cons(0, append<Nat>(k05_check_node_hex, Cons(195, Nil)))))))))))) }
+fn k05_dag_acyclic_hexPart96 → List<Nat> { Cons(235, Cons(178, Cons(76, Cons(137, Cons(216, Cons(233, Cons(195, Cons(0, Cons(0, Cons(0, append<Nat>(k05_check_node_hex, [195]))))))))))) }
 
 fn k05_dag_acyclic_hexPart80 → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(72, Cons(1, Cons(200, Cons(73, Cons(137, Cons(192, Cons(232, Cons(10, Cons(0, Cons(0, Cons(0, k05_dag_acyclic_hexPart96)))))))))))))))) }
 

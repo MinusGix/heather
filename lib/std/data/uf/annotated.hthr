@@ -14,7 +14,7 @@ fn auf_get<R, V>(s: AnnotatedUnionFind<R, V>, x: Nat) → Option<V> {
     choose(uf_inside(f, x), nth(s.values, uf_find(f, x)), None)
 }
 
-fn auf_push<R, V>(s: AnnotatedUnionFind<R, V>, v: V) → AnnotatedUnionFind<R, V> { MkAnnotatedUnionFind(buf_push(s.forest), append(s.values, Cons(v, Nil)), s.saved) }
+fn auf_push<R, V>(s: AnnotatedUnionFind<R, V>, v: V) → AnnotatedUnionFind<R, V> { MkAnnotatedUnionFind(buf_push(s.forest), append(s.values, [v]), s.saved) }
 
 fn auf_checkpoint<R, V>(s: AnnotatedUnionFind<R, V>) → AnnotatedUnionFind<R, V> { MkAnnotatedUnionFind(buf_checkpoint(s.forest), s.values, Cons(s.values, s.saved)) }
 

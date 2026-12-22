@@ -785,7 +785,7 @@ fn arenaItem(p: Prog, op: AsmOp) → List<Nat> {
         JumpLabel(l) => Cons(233, arenaRel(prog_len(p) + 5, arenaLabel(k0_5_arena_prog, l), Nil)),
         SysVEnter(k) => arenaEnter(k, Nil),
         SysVLeave(k, s) => arenaLeave(k, s, Nil),
-        Ret => Cons(195, Nil),
+        Ret => [195],
         _ => Nil,
     }
 }

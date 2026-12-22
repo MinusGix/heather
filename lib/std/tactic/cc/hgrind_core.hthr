@@ -813,7 +813,7 @@ fn merge_snap_go(new_nodes: List<EngineSNode>, acc: MergeAcc) → MergeAcc {
                 None => {
                     let node = MkEngineSNode(sn.handle, sn.head, args, hidden);
                     let nodes = match acc.s_len {
-                        Zero => Cons(node, Nil),
+                        Zero => [node],
                         Succ(_) => Cons(node, acc.s_nodes_rev)
                     };
                     ih(MkMergeAcc(nodes, Succ(acc.s_len), acc.b, Cons(acc.s_len, acc.rm_rev), Succ(acc.rm_len)))

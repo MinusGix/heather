@@ -279,7 +279,7 @@ fn dijk_step(g: WGraph, s: Nat, st: DijkInv(g, s), r: DijkBest(st.settled, st.fr
     MkDijkInv(bit_insert(st.settled, u), nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), |h: s < g.n| mem_append_r(MkWEdge(s, 0), map(g.adj(u), relax_edge(d)), st.frontier, st.seed(h)), relax_edges_entry(g, s, st, u, d, opt.path), dijk_known_set(g, s, st, u, d, opt), dijk_closed_set(g, s, st, u, d))
 }
 
-theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, Cons(MkWEdge(s, 0), Nil))): WPath(g, s, e.to, e.weight) {
+theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, [MkWEdge(s, 0)])): WPath(g, s, e.to, e.weight) {
     match m {
         Inl(eq) => J(|a: WEdge, q: MkWEdge(s, 0) == a| WPath(g, s, a.to, a.weight), WPathNil(g, s, h), sym(e, MkWEdge(s, 0), eq)),
         Inr(no) => false_elim(no),
@@ -293,7 +293,7 @@ theorem dijk_empty_known(g: WGraph, s, v, d: Nat, h: nat_map_get(nat_map_empty<N
 
 fn dijk_init(g: WGraph, s: Nat) → DijkInv(g, s) {
     match le_decb(Succ(s), g.n) {
-        Inl(h) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), Cons(MkWEdge(s, 0), Nil), |p: s < g.n| mem_head(MkWEdge(s, 0), Nil), dijk_seed_sound(g, s, h), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
+        Inl(h) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), [MkWEdge(s, 0)], |p: s < g.n| mem_head(MkWEdge(s, 0), Nil), dijk_seed_sound(g, s, h), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
         Inr(no) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), Nil, |p: s < g.n| no(p), |e: WEdge, m: Empty| false_elim(m), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
     }
 }
@@ -381,9 +381,9 @@ theorem dijkstra_oob_none(g: WGraph, s, v: Nat, h: g.n <= s): nat_map_get(dijkst
 // second edge, leaving the original stale entry in the frontier.
 fn dijk_demo_adj(u: Nat) → List<WEdge> {
     match u {
-        Zero => Cons(MkWEdge(2, 5), Cons(MkWEdge(1, 1), Nil)),
+        Zero => [MkWEdge(2, 5), MkWEdge(1, 1)],
         Succ(i) => match i {
-            Zero => Cons(MkWEdge(2, 2), Nil),
+            Zero => [MkWEdge(2, 2)],
             Succ(j) => Nil
         },
     }

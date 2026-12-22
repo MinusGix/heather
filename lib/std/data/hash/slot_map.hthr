@@ -66,14 +66,14 @@ theorem drop_index(a, b: Nat, h: Succ(a) <= Succ(b)): a <= b { by omega }
 
 theorem generation_clash(a, b: Nat, h: a < b, e: a == b): Empty { by omega }
 
-theorem count_occ_snoc_occ<A>(xs: List<SlotEntry<A>>, g: Nat, v: A): count_occ(append(xs, Cons(Occupied(g, v), Nil))) == Succ(count_occ(xs)) {
+theorem count_occ_snoc_occ<A>(xs: List<SlotEntry<A>>, g: Nat, v: A): count_occ(append(xs, [Occupied(g, v)])) == Succ(count_occ(xs)) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => sum_increment(occupancy(x), count_occ(append(t, Cons(Occupied(g, v), Nil))), count_occ(t), ih),
+        Cons(x, t) with (ih) => sum_increment(occupancy(x), count_occ(append(t, [Occupied(g, v)])), count_occ(t), ih),
     }
 }
 
-theorem nth_snoc_here<A>(xs: List<A>, x: A): nth(append(xs, Cons(x, Nil)), len(xs)) == Some(x) {
+theorem nth_snoc_here<A>(xs: List<A>, x: A): nth(append(xs, [x]), len(xs)) == Some(x) {
     match xs {
         Nil => Refl(),
         Cons(y, t) with (ih) => ih
@@ -133,7 +133,7 @@ fn vacant_key<A>(xs: List<SlotEntry<A>>) → SlotKey {
 
 fn occupy<A>(xs: List<SlotEntry<A>>, v: A) → List<SlotEntry<A>> {
     match xs {
-        Nil => Cons(Occupied(0, v), Nil),
+        Nil => [Occupied(0, v)],
         Cons(e, t) with (ih) => match e {
             Vacant(g) => Cons(Occupied(g, v), t),
             Occupied(g, x) => Cons(Occupied(g, x), ih)
@@ -194,7 +194,7 @@ theorem count_occ_update_vac_to_occ<A>(xs: List<SlotEntry<A>>, i, g, j: Nat, v: 
 
 theorem count_occ_update_occ_to_vac<A>(xs: List<SlotEntry<A>>, i, g, j: Nat, v: A, h: nth(xs, i) == Some(Occupied(g, v))): count_occ(update(xs, i, |e: SlotEntry<A>| Vacant<A>(j))) + 1 == count_occ(xs) { count_drop_one(count_occ(update(xs, i, |e: SlotEntry<A>| Vacant<A>(j))), count_occ(xs), sum_map_update_nth(xs, occupancy<A>, i, |e: SlotEntry<A>| Vacant<A>(j), Occupied(g, v), h)) }
 
-theorem nth_snoc_other<A>(xs: List<A>, x: A, i: Nat, ne: (i == len(xs)) → Empty): nth(append(xs, Cons(x, Nil)), i) == nth(xs, i) { list_nth_snoc_other(xs, x, i, ne) }
+theorem nth_snoc_other<A>(xs: List<A>, x: A, i: Nat, ne: (i == len(xs)) → Empty): nth(append(xs, [x]), i) == nth(xs, i) { list_nth_snoc_other(xs, x, i, ne) }
 
 theorem slot_nth_map<A, B>(xs: List<A>, f: A → B, i: Nat): nth(map(xs, f), i) == map_option(f, nth(xs, i)) { nth_map(xs, f, i) }
 
@@ -459,7 +459,7 @@ fn slot_alloc_go<A>(s: SlotMap<A>, free: List<Nat>, n: Nat, h: SlotMapValid(s.en
     match free generalizing (h) {
         Nil => {
             let e = Occupied(0, v);
-            let xs = append(s.entries, Cons(e, Nil));
+            let xs = append(s.entries, [e]);
             let i = len(s.entries);
             MkPoolStep(MkSlotMap(xs), MkSlotKey(i, 0), Nil, MkPair(Triv, MkPair(|j: Nat, m: Empty| false_elim(m), slot_chain(next_eq(h.snd.snd), back(count_occ_snoc_occ(s.entries, 0, v))))), MkAllocation(Inl(nth_past_none(s.entries, i, same_limit(i))), nth_snoc_here(s.entries, e), nth_snoc_other(s.entries, e)))
         },

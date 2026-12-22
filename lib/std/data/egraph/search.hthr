@@ -58,4 +58,4 @@ fn eg_search_finish<Op, R, D>(s: ESearch<Op, R, D>) → EGraph<Op, R> {
 
 theorem eg_search_len<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>): len(eg_search(g, eq, rules, guards, root, prices).entries) == len(rules) { len_map(rules, eg_score(g, eq, guards, root, prices)) }
 
-theorem eg_first_best<Op, R>(x, y: EWinner<Op, R>, h: x.after.cost <= y.after.cost): eg_best_offer(Cons(x, Cons(y, Nil))) == Some(x) { cong(|b: Bool| choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h)) }
+theorem eg_first_best<Op, R>(x, y: EWinner<Op, R>, h: x.after.cost <= y.after.cost): eg_best_offer([x, y]) == Some(x) { cong(|b: Bool| choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h)) }

@@ -71,8 +71,8 @@ fn wlog_by(host: WlogHost, g: GoalInfo, shape: WlogShape, points, cases, over: L
     }
 }
 
-fn wlog(host: WlogHost, g: GoalInfo, m, n, swap, ordered: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, ByOrder, Cons(m, Cons(n, Nil)), Cons(swap, Cons(ordered, Nil)), over) }
+fn wlog(host: WlogHost, g: GoalInfo, m, n, swap, ordered: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, ByOrder, [m, n], [swap, ordered], over) }
 
-fn wlog_sign(host: WlogHost, g: GoalInfo, x, flip, nn: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, BySign, Cons(x, Nil), Cons(flip, Cons(nn, Nil)), over) }
+fn wlog_sign(host: WlogHost, g: GoalInfo, x, flip, nn: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, BySign, [x], [flip, nn], over) }
 
-fn wlog_within(host: WlogHost, g: GoalInfo, m, n, e, he, swap, near: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, ByTolerance, Cons(m, Cons(n, Nil)), Cons(swap, Cons(e, Cons(he, Cons(near, Nil)))), over) }
+fn wlog_within(host: WlogHost, g: GoalInfo, m, n, e, he, swap, near: Expr, over: List<Expr>) → Option<Expr> { wlog_by(host, g, ByTolerance, [m, n], [swap, e, he, near], over) }

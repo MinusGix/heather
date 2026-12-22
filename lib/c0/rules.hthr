@@ -290,7 +290,7 @@ fn k0_decode_arena_env(fuel: Nat, nodes: List<K0ArenaNode>, decls: List<K0ArenaD
     }
 }
 
-fn idNodes → List<K0ArenaNode> { Cons(MkK0ArenaNode(6, 0, 0, 0, 0, 0), Cons(MkK0ArenaNode(0, 0, 0, 0, 0, 0), Cons(MkK0ArenaNode(21, 0, 0, 1, 0, 0), Nil))) }
+fn idNodes → List<K0ArenaNode> { [MkK0ArenaNode(6, 0, 0, 0, 0, 0), MkK0ArenaNode(0, 0, 0, 0, 0, 0), MkK0ArenaNode(21, 0, 0, 1, 0, 0)] }
 
 theorem k0_spec_arena_decode_id_nat: k0_decode_arena_node(3, idNodes, 2) == Some(K0Lam(K0Nat, K0Var(0))) { Refl() }
 

@@ -20,7 +20,7 @@ fn skew_weight<A>(t: SkewTree<A>) → Nat {
 
 fn skew_tree_list<A>(t: SkewTree<A>) → List<A> {
     match t {
-        SkewLeaf(x) => Cons(x, Nil),
+        SkewLeaf(x) => [x],
         SkewNode(x, w, a, b) with (l, r) => Cons(x, append(l, r))
     }
 }
@@ -44,9 +44,9 @@ fn skew_link<A>(x: A, a, b: SkewTree<A>, ts: List<SkewTree<A>>, merge: Bool) →
 
 fn skew_push<A>(x: A, s: List<SkewTree<A>>) → List<SkewTree<A>> {
     match s {
-        Nil => Cons(SkewLeaf(x), Nil),
+        Nil => [SkewLeaf(x)],
         Cons(a, rest) => match rest {
-            Nil => Cons(SkewLeaf(x), Cons(a, Nil)),
+            Nil => [SkewLeaf(x), a],
             Cons(b, ts) => skew_link(x, a, b, ts, same(skew_weight(a), skew_weight(b))),
         },
     }
@@ -117,4 +117,4 @@ theorem skew_roundtrip<A>(xs: List<A>): skew_to_list(skew_from_list(xs)) == xs {
     }
 }
 
-theorem skew_lookup_example(): skew_lookup(skew_from_list(Cons(4, Cons(3, Cons(2, Cons(1, Nil))))), 3) == Some(1) { Refl() }
+theorem skew_lookup_example(): skew_lookup(skew_from_list([4, 3, 2, 1]), 3) == Some(1) { Refl() }

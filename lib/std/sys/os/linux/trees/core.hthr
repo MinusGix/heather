@@ -64,7 +64,7 @@ fn Trace::LinuxValid<R>(tr: Trace<R>(Events::linux())) → Sort { Trace::Valid(E
 fn Trace::linux_events(tr: Trace<BitVec(64)>(Events::linux())) → List<LinuxEvent> {
     match tr {
         TEnd => Nil,
-        TRet(status) => Cons(ExitEvent(status), Nil),
+        TRet(status) => [ExitEvent(status)],
         TCall(_) => Nil,
         TAns(c, a, rest) => Cons(CallEvent(c, a), linux_events(rest)),
     }

@@ -52,4 +52,4 @@ theorem interval_intersects_self(x: Interval, h: x.lo <= x.hi): interval_interse
 
 theorem interval_any_singleton<V>(x: Interval, v: V, h: x.lo <= x.hi): interval_any_overlap(interval_insert(interval_empty<V>(), x, v), x) == Some(MkPair(x, v)) { cong(|b: Bool| choose(b, Some(MkPair(x, v)), None), interval_intersects(x, x), true, interval_intersects_self(x, h)) }
 
-theorem interval_touching: interval_stab(interval_insert(interval_insert(interval_empty<Nat>(), MkInterval(2, 5), 8), MkInterval(1, 2), 9), 2) == Cons(MkPair(MkInterval(1, 2), 9), Cons(MkPair(MkInterval(2, 5), 8), Nil)) { Refl() }
+theorem interval_touching: interval_stab(interval_insert(interval_insert(interval_empty<Nat>(), MkInterval(2, 5), 8), MkInterval(1, 2), 9), 2) == [MkPair(MkInterval(1, 2), 9), MkPair(MkInterval(2, 5), 8)] { Refl() }

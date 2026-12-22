@@ -95,7 +95,7 @@ fn leaves(instructions: List<Instruction>, query: Gpr) → Bool {
     }
 }
 
-fn callee_saved → List<Gpr> { Cons(Rbx, Cons(Rbp, Cons(Rsp, Cons(R12, Cons(R13, Cons(R14, Cons(R15, Nil))))))) }
+fn callee_saved → List<Gpr> { [Rbx, Rbp, Rsp, R12, R13, R14, R15] }
 
 fn leaves_all(instructions: List<Instruction>, registers: List<Gpr>) → Bool {
     match registers {

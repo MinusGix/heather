@@ -19,15 +19,15 @@ fn vcons<A>(n: Nat, x: A, v: Vector<A>(n)) → Vector<A>(Succ(n)) { vector_pack(
 
 theorem vector_snoc_len(a, b, c: Nat, p: a == b + 1, q: b == c): a == Succ(c) { by omega }
 
-fn snoc<A>(n: Nat, v: Vector<A>(n), x: A) → Vector<A>(Succ(n)) { vector_pack(Succ(n), append(v.value, Cons(x, Nil)), vector_snoc_len(len(append(v.value, Cons(x, Nil))), len(v.value), n, len_append(v.value, Cons(x, Nil)), vector_entries_len(n, v))) }
+fn snoc<A>(n: Nat, v: Vector<A>(n), x: A) → Vector<A>(Succ(n)) { vector_pack(Succ(n), append(v.value, [x]), vector_snoc_len(len(append(v.value, [x])), len(v.value), n, len_append(v.value, [x]), vector_entries_len(n, v))) }
 
 fn vector_reverse<A>(n: Nat, v: Vector<A>(n)) → Vector<A>(n) { vector_pack(n, rev(v.value), trans(len(rev(v.value)), len(v.value), n, rev_len(v.value), vector_entries_len(n, v))) }
 
-theorem reverse_snoc<A>(n: Nat, v: Vector<A>(n), x: A): vector_reverse(Succ(n), snoc(n, v, x)) == vcons(n, x, vector_reverse(n, v)) { vector_entries_inj(Succ(n), vector_reverse(Succ(n), snoc(n, v, x)), vcons(n, x, vector_reverse(n, v)), rev_append(v.value, Cons(x, Nil))) }
+theorem reverse_snoc<A>(n: Nat, v: Vector<A>(n), x: A): vector_reverse(Succ(n), snoc(n, v, x)) == vcons(n, x, vector_reverse(n, v)) { vector_entries_inj(Succ(n), vector_reverse(Succ(n), snoc(n, v, x)), vcons(n, x, vector_reverse(n, v)), rev_append(v.value, [x])) }
 
 theorem reverse_reverse<A>(n: Nat, v: Vector<A>(n)): vector_reverse(n, vector_reverse(n, v)) == v { vector_entries_inj(n, vector_reverse(n, vector_reverse(n, v)), v, rev_involutive(v.value)) }
 
-theorem vector_entries_snoc<A>(n: Nat, v: Vector<A>(n), x: A): vector_entries(Succ(n), snoc(n, v, x)) == append(v.value, Cons(x, Nil)) { Refl() }
+theorem vector_entries_snoc<A>(n: Nat, v: Vector<A>(n), x: A): vector_entries(Succ(n), snoc(n, v, x)) == append(v.value, [x]) { Refl() }
 
 fn vec_tail<A>(xs: List<A>) → List<A> {
     match xs {
@@ -194,4 +194,4 @@ theorem vec_nth_drop<A>(xs: List<A>, start, i: Nat): nth(drop(xs, start), i) == 
 
 theorem vector_at_get<A>(xs: List<A>, pad: A, k, start, i: Nat, h: i < k): vector_get(k, vector_at(xs, start, k, pad), i, pad) == or_pad(nth(xs, start + i), pad) { trans(vector_get(k, vector_at(xs, start, k, pad), i, pad), or_pad(nth(drop(xs, start), i), pad), or_pad(nth(xs, start + i), pad), vector_of_get(drop(xs, start), pad, k, i, h), cong(|o: Option<A>| or_pad(o, pad), nth(drop(xs, start), i), nth(xs, start + i), vec_nth_drop(xs, start, i))) }
 
-theorem vector_padded_update(): vector_entries(3, vector_update(3, vector_of(Cons(4, Nil), 3, 0), 1, 7)) == Cons(4, Cons(7, Cons(0, Nil))) { Refl() }
+theorem vector_padded_update(): vector_entries(3, vector_update(3, vector_of([4], 3, 0), 1, 7)) == [4, 7, 0] { Refl() }

@@ -1003,7 +1003,7 @@ fn modrm_reg_base(register: Gpr) → Nat {
 
 fn modrm_rr(rm, reg: Gpr) → BitVec(8) { byte_from_fields(gpr_bit0(rm), gpr_bit1(rm), gpr_bit2(rm), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), true, true) }
 
-fn rr_bytes(opcode: Nat, rm, reg: Gpr) → List<BitVec(8)> { Cons(rex_w_rr(rm, reg), Cons(BitVec::ofNat(opcode), Cons(modrm_rr(rm, reg), Nil))) }
+fn rr_bytes(opcode: Nat, rm, reg: Gpr) → List<BitVec(8)> { [rex_w_rr(rm, reg), BitVec::ofNat(opcode), modrm_rr(rm, reg)] }
 
 fn rex_plain_rr(rm, reg: Gpr) → BitVec(8) { byte_from_fields(gpr_extended(rm), false, gpr_extended(reg), false, false, false, true, false) }
 
