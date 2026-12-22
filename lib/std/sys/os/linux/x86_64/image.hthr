@@ -71,12 +71,12 @@ theorem io_data_offset(base, size: Nat, within: ImageFits(base, size), i: Nat, i
 
 theorem io_perm_in_segment(start, base, size, length, i: Nat, inside: i < size): io_perm(start, base, size, length, base + i) == Perm::data() {
     let n = base + i;
-    trans(io_perm(start, base, size, length, n), io_perm_segment(base, size, n), Perm::data(), Bool_picked_true(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n), leb_true(base, n, le_add_l(base, i))), Bool_picked_true(leb(Succ(n), io_data_end(base, size)), Perm::data(), Perm::none(), leb_true(Succ(n), io_data_end(base, size), ImageBounds::inside(base, i, size, inside))))
+    trans(io_perm(start, base, size, length, n), io_perm_segment(base, size, n), Perm::data(), Bool::picked_true(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n), leb_true(base, n, le_add_l(base, i))), Bool::picked_true(leb(Succ(n), io_data_end(base, size)), Perm::data(), Perm::none(), leb_true(Succ(n), io_data_end(base, size), ImageBounds::inside(base, i, size, inside))))
 }
 
 theorem io_cell_in_segment(start, base: Nat, file: List<BitVec(8)>, i: Nat): io_cell(start, base, file, base + i) == BitVec::zero() {
     let n = base + i;
-    Bool_picked_true(leb(base, n), BitVec::zero(), io_cell_file(start, file, n), leb_true(base, n, le_add_l(base, i)))
+    Bool::picked_true(leb(base, n), BitVec::zero(), io_cell_file(start, file, n), leb_true(base, n, le_add_l(base, i)))
 }
 
 theorem io_relies(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>): X86Profile_io(base, size).relies(io_perms(start, base, size, file)) {
@@ -104,7 +104,7 @@ fn process_perm(start, base, size, length, top, depth, n: Nat) → MemPerm { Boo
 
 fn process_perms(start, base, size, top, depth: Nat, file: List<BitVec(8)>) → BitVec(64) → MemPerm { |a: BitVec(64)| process_perm(start, base, size, len(file), top, depth, BitVec::toNat(a)) }
 
-theorem process_perm_below(start, base, size, length, top, depth, n: Nat, below: n < sub(top, depth)): process_perm(start, base, size, length, top, depth, n) == io_perm(start, base, size, length, n) { Bool_picked_false(leb(sub(top, depth), n), Bool::select(leb(Succ(n), top), Perm::data(), Perm::none()), io_perm(start, base, size, length, n), leb_false(sub(top, depth), n, below)) }
+theorem process_perm_below(start, base, size, length, top, depth, n: Nat, below: n < sub(top, depth)): process_perm(start, base, size, length, top, depth, n) == io_perm(start, base, size, length, n) { Bool::picked_false(leb(sub(top, depth), n), Bool::select(leb(Succ(n), top), Perm::data(), Perm::none()), io_perm(start, base, size, length, n), leb_false(sub(top, depth), n, below)) }
 
 // The loader relation depends only on observations below the end of data.
 // In particular an additional stack mapping above this range is harmless.
@@ -133,7 +133,7 @@ theorem io_perm_in_file(start, base, size, length, i: Nat, fits: start + length 
     let hi = add_above(start, i, length, inside);
     let low = lt_of_lt_of_le(n, start + length, base, hi, fits);
     let choose = Bool::select(leb(Succ(n), start + length), Perm::code(), Perm::none());
-    chain(Bool_picked_false(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n), leb_false(base, n, low)), chain(Bool_picked_true(leb(start, n), choose, Perm::none(), leb_true(start, n, le_add_l(start, i))), Bool_picked_true(leb(Succ(n), start + length), Perm::code(), Perm::none(), leb_true(Succ(n), start + length, hi))))
+    chain(Bool::picked_false(leb(base, n), io_perm_segment(base, size, n), io_perm_file(start, length, n), leb_false(base, n, low)), chain(Bool::picked_true(leb(start, n), choose, Perm::none(), leb_true(start, n, le_add_l(start, i))), Bool::picked_true(leb(Succ(n), start + length), Perm::code(), Perm::none(), leb_true(Succ(n), start + length, hi))))
 }
 
 theorem io_cell_in_file(start, base: Nat, file: List<BitVec(8)>, i: Nat, byte: BitVec(8), fits: start + len(file) <= base, found: nth(file, i) == Some(byte)): io_cell(start, base, file, start + i) == byte {
@@ -143,7 +143,7 @@ theorem io_cell_in_file(start, base: Nat, file: List<BitVec(8)>, i: Nat, byte: B
     let index = chain(cong_fn(|k: Nat| sub(k, start), add_comm(start, i)), add_sub_cancel(i, start));
     let read = chain(cong_fn(nth(file), index), found);
     let unwrap = |v: Option<BitVec(8)>| Option_unwrap_or(v, BitVec::zero());
-    chain(Bool_picked_false(leb(base, n), BitVec::zero(), io_cell_file(start, file, n), leb_false(base, n, low)), chain(Bool_picked_true(leb(start, n), unwrap(nth(file, sub(n, start))), BitVec::zero(), leb_true(start, n, le_add_l(start, i))), cong_fn(unwrap, read)))
+    chain(Bool::picked_false(leb(base, n), BitVec::zero(), io_cell_file(start, file, n), leb_false(base, n, low)), chain(Bool::picked_true(leb(start, n), unwrap(nth(file, sub(n, start))), BitVec::zero(), leb_true(start, n, le_add_l(start, i))), cong_fn(unwrap, read)))
 }
 
 theorem X86Memory_io_load_loaded(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>): X86Memory_LoadedFrom(start, X86Profile_io(base, size), base, size, X86Memory_io_load(start, base, size, within, file), file) { loaded_from_observations(start, X86Profile_io(base, size), base, size, X86Memory_io_load(start, base, size, within, file), file, |a: BitVec(64)| Refl(), |a: BitVec(64), h: BitVec::toNat(a) < io_data_end(base, size)| Refl()) }

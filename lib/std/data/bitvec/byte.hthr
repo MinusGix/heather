@@ -30,7 +30,7 @@ namespace BitVec {
 
     theorem byte_value(x: Nat, h: x < bv_limit(8)): toNat(ofNat(x, n := 8)) == x { toNat_ofNat(8, x, h) }
 
-    theorem byte_range_value(b, lo, hi: BitVec(8), x, l, u: Nat, p: toNat(b) == x, q: toNat(lo) == l, r: toNat(hi) == u): in_range(b, lo, hi) == Bool::and(Bool::not(leb(Succ(x), l)), Bool::not(leb(Succ(u), x))) { Bool_and_cong(map_eq(Bool::not, unsigned_lt_bit(b, lo), leb(Succ(x), l), cong_args(leb, nunder(|v: Nat| Succ(v), p), q)), map_eq(Bool::not, unsigned_lt_bit(hi, b), leb(Succ(u), x), cong_args(leb, nunder(|v: Nat| Succ(v), r), p))) }
+    theorem byte_range_value(b, lo, hi: BitVec(8), x, l, u: Nat, p: toNat(b) == x, q: toNat(lo) == l, r: toNat(hi) == u): in_range(b, lo, hi) == Bool::and(Bool::not(leb(Succ(x), l)), Bool::not(leb(Succ(u), x))) { Bool::and_cong(map_eq(Bool::not, unsigned_lt_bit(b, lo), leb(Succ(x), l), cong_args(leb, nunder(|v: Nat| Succ(v), p), q)), map_eq(Bool::not, unsigned_lt_bit(hi, b), leb(Succ(u), x), cong_args(leb, nunder(|v: Nat| Succ(v), r), p))) }
 
     theorem byte_range_ofNat(x, l, u: Nat, p: x < bv_limit(8), q: l < bv_limit(8), r: u < bv_limit(8)): in_range(ofNat(x), ofNat(l), ofNat(u)) == Bool::and(Bool::not(leb(Succ(x), l)), Bool::not(leb(Succ(u), x))) { byte_range_value(ofNat(x), ofNat(l), ofNat(u), x, l, u, byte_value(x, p), byte_value(l, q), byte_value(u, r)) }
 }

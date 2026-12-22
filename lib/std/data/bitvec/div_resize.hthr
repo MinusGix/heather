@@ -56,7 +56,7 @@ namespace BitVec {
     theorem bor_all_ones_r({ n: Nat }, x: BitVec(n)): bor(x, all_ones()) == all_ones() {
         match x {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => cong_args(BCons(k), Bool_or_comm(b, true), ih),
+            BCons(k, b, t) with (ih) => cong_args(BCons(k), Bool::or_comm(b, true), ih),
         }
     }
 

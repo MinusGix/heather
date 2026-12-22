@@ -7,11 +7,11 @@ fn surrogate(code: Nat) → Bool { Bool::and(leb(55296, code), leb(Succ(code), 5
 
 fn is_scalar(code: Nat) → Bool { Bool::and(leb(Succ(code), 1114112), Bool::not(surrogate(code))) }
 
-fn scalar(code: Nat) → Sort { Bool_IsTrue(is_scalar(code)) }
+fn scalar(code: Nat) → Sort { Bool::IsTrue(is_scalar(code)) }
 
-theorem scalar_unique(code: Nat, p, q: scalar(code)): p == q { Bool_is_true_unique(is_scalar(code), p, q) }
+theorem scalar_unique(code: Nat, p, q: scalar(code)): p == q { Bool::is_true_unique(is_scalar(code), p, q) }
 
-inst fn scalar_decide(implicit code: Nat) → Decide<scalar(code)> { MkDecide(Bool_is_true_dec(is_scalar(code)), is_scalar(code), Bool_is_true_reflects(is_scalar(code))) }
+inst fn scalar_decide(implicit code: Nat) → Decide<scalar(code)> { MkDecide(Bool::is_true_dec(is_scalar(code)), is_scalar(code), Bool::is_true_reflects(is_scalar(code))) }
 
 struct Char {
     code: Nat,
@@ -29,14 +29,14 @@ theorem code_injective(a, b: Char, p: a.code == b.code): a == b { J(|y: Nat, e: 
 
 theorem cong_code(a, b: Char, p: a == b): a.code == b.code { by rw(p) }
 
-theorem scalar_bound(code: Nat, p: scalar(code)): Bool_IsTrue(leb(Succ(code), 1114112)) { Bool_is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p).left }
+theorem scalar_bound(code: Nat, p: scalar(code)): Bool::IsTrue(leb(Succ(code), 1114112)) { Bool::is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p).left }
 
 // Prove exclusion for an arbitrary half-open interval before specializing
 // to Unicode. This keeps the large endpoint numerals out of reductions.
-theorem outside_interval(code, lo, hi: Nat, p: Bool_IsTrue(Bool::not(Bool::and(leb(lo, code), leb(Succ(code), hi)))), h: And::<lo <= code, code < hi>): Empty { Bool_is_true_not(Bool::and(leb(lo, code), leb(Succ(code), hi)), p, Bool_is_true_and_intro(leb(lo, code), leb(Succ(code), hi), Bool_is_true_of_eq(leb(lo, code), leb_true(lo, code, h.left)), Bool_is_true_of_eq(leb(Succ(code), hi), leb_true(Succ(code), hi, h.right)))) }
+theorem outside_interval(code, lo, hi: Nat, p: Bool::IsTrue(Bool::not(Bool::and(leb(lo, code), leb(Succ(code), hi)))), h: And::<lo <= code, code < hi>): Empty { Bool::is_true_not(Bool::and(leb(lo, code), leb(Succ(code), hi)), p, Bool::is_true_and_intro(leb(lo, code), leb(Succ(code), hi), Bool::is_true_of_eq(leb(lo, code), leb_true(lo, code, h.left)), Bool::is_true_of_eq(leb(Succ(code), hi), leb_true(Succ(code), hi, h.right)))) }
 
 theorem scalar_sound(code: Nat, p: scalar(code)): And::<code < 1114112, ¬And::<55296 <= code, code < 57344>> {
-    let parts = Bool_is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p);
+    let parts = Bool::is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p);
     MkAnd::<code < 1114112, ¬And::<55296 <= code, code < 57344>>(le_of_leb(Succ(code), 1114112, eq_true_of_is_true(leb(Succ(code), 1114112), parts.left)), outside_interval(code, 55296, 57344, parts.right))
 }
 
@@ -75,27 +75,27 @@ fn selected_value<A>(b: Bool, v: A) → Option<A> {
 
 fn digit_of(c: Char) → Option<Nat> { selected_value(is_digit(c), digit_val(c)) }
 
-theorem selected_of_match<A>(b: Bool, v, w: A): selected_value(b, v) == Some(w) → And::<Bool_IsTrue(b), v == w> {
+theorem selected_of_match<A>(b: Bool, v, w: A): selected_value(b, v) == Some(w) → And::<Bool::IsTrue(b), v == w> {
     match b {
         false => λ h => Option_none_ne_some(w, h, And::<Empty, v == w>),
         true => λ h => MkAnd(Triv, Option_some_inj(v, w, h)),
     }
 }
 
-theorem digit_selected(c: Char, n: Nat, h: digit_of(c) == Some(n)): And::<Bool_IsTrue(is_digit(c)), digit_val(c) == n> { selected_of_match(is_digit(c), digit_val(c), n, h) }
+theorem digit_selected(c: Char, n: Nat, h: digit_of(c) == Some(n)): And::<Bool::IsTrue(is_digit(c)), digit_val(c) == n> { selected_of_match(is_digit(c), digit_val(c), n, h) }
 
 theorem digit_difference(code, value: Nat, e: value + 48 == code, upper: code < 58): value < 10 { by omega }
 
-theorem interval_bounds(code, lo, hi: Nat, p: Bool_IsTrue(Bool::and(leb(lo, code), leb(Succ(code), hi)))): And::<lo <= code, code < hi> {
-    let parts = Bool_is_true_and(leb(lo, code), leb(Succ(code), hi), p);
+theorem interval_bounds(code, lo, hi: Nat, p: Bool::IsTrue(Bool::and(leb(lo, code), leb(Succ(code), hi)))): And::<lo <= code, code < hi> {
+    let parts = Bool::is_true_and(leb(lo, code), leb(Succ(code), hi), p);
     MkAnd(le_of_leb(lo, code, eq_true_of_is_true(leb(lo, code), parts.left)), le_of_leb(Succ(code), hi, eq_true_of_is_true(leb(Succ(code), hi), parts.right)))
 }
 
-theorem digit_val_lt(c: Char, p: Bool_IsTrue(is_digit(c))): digit_val(c) < 10 {
+theorem digit_val_lt(c: Char, p: Bool::IsTrue(is_digit(c))): digit_val(c) < 10 {
     let bounds = interval_bounds(c.code, 48, 58, p);
     digit_difference(c.code, digit_val(c), sub_add_cancel(48, c.code, bounds.left), bounds.right)
 }
 
-theorem code_is_sound(c: Char, code: Nat, p: Bool_IsTrue(code_is(c, code))): c.code == code { same_reflects(c.code, code).yes(eq_true_of_is_true(code_is(c, code), p)) }
+theorem code_is_sound(c: Char, code: Nat, p: Bool::IsTrue(code_is(c, code))): c.code == code { same_reflects(c.code, code).yes(eq_true_of_is_true(code_is(c, code), p)) }
 
-theorem code_is_char(c, target: Char, p: Bool_IsTrue(code_is(c, target.code))): c == target { code_injective(c, target, code_is_sound(c, target.code, p)) }
+theorem code_is_char(c, target: Char, p: Bool::IsTrue(code_is(c, target.code))): c == target { code_injective(c, target, code_is_sound(c, target.code, p)) }

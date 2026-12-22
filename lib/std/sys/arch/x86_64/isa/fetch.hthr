@@ -121,16 +121,16 @@ theorem cc_holds_fill(cc: ConditionCode, f, other: Flags): cc_reads(cc, f.define
     let sf_ok := keep_defined_true(d.sf, f.sf, other.sf);
     let pf_ok := keep_defined_true(d.pf, f.pf, other.pf);
     let below := |h: Bool::and(d.cf, d.zf) == true| {
-        let p := Bool_and_true_split(d.cf, d.zf, h);
-        Bool_or_cong(cf_ok(p.left), zf_ok(p.right))
+        let p := Bool::and_true_split(d.cf, d.zf, h);
+        Bool::or_cong(cf_ok(p.left), zf_ok(p.right))
     };
     let less := |h: Bool::and(d.sf, d.of) == true| {
-        let p := Bool_and_true_split(d.sf, d.of, h);
-        Bool_apply_cong(Bool::xor, sf_ok(p.left), of_ok(p.right))
+        let p := Bool::and_true_split(d.sf, d.of, h);
+        Bool::apply_cong(Bool::xor, sf_ok(p.left), of_ok(p.right))
     };
     let le := |h: Bool::and(d.zf, Bool::and(d.sf, d.of)) == true| {
-        let p := Bool_and_true_split(d.zf, Bool::and(d.sf, d.of), h);
-        Bool_or_cong(zf_ok(p.left), less(p.right))
+        let p := Bool::and_true_split(d.zf, Bool::and(d.sf, d.of), h);
+        Bool::or_cong(zf_ok(p.left), less(p.right))
     };
     match cc {
         O => of_ok,

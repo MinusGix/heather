@@ -12,14 +12,14 @@ import std::data::set::span;
 // exactly the evidence needed to package take(xs, n) without a padding value.
 fn List::prefix_yes<A>(xs: List<A>, n: Nat, e: leb(n, len(xs)) == true) → Option<Vector<A>(n)> { Some(vector_pack(n, take(xs, n), len_take(xs, n, le_of_leb(n, len(xs), e)))) }
 
-fn List::prefix<A>(xs: List<A>, n: Nat) → Option<Vector<A>(n)> { Bool_branch(leb(n, len(xs)), List::prefix_yes(xs, n), |e: leb(n, len(xs)) == false| None, leb(n, len(xs)), Refl()) }
+fn List::prefix<A>(xs: List<A>, n: Nat) → Option<Vector<A>(n)> { Bool::branch(leb(n, len(xs)), List::prefix_yes(xs, n), |e: leb(n, len(xs)) == false| None, leb(n, len(xs)), Refl()) }
 
 theorem List::prefix_pack<A>(xs: List<A>, n: Nat, v: Vector<A>(n), h: n <= len(xs), e: take(xs, n) == v.value): List::prefix(xs, n) == Some(v) {
     let p := leb_true(n, len(xs), h);
-    path_trans(Bool_taken_true(leb(n, len(xs)), List::prefix_yes(xs, n), |q: leb(n, len(xs)) == false| None, p), cong_fn(Some<Vector<A>(n)>, vector_entries_inj(n, vector_pack(n, take(xs, n), len_take(xs, n, le_of_leb(n, len(xs), p))), v, e)))
+    path_trans(Bool::taken_true(leb(n, len(xs)), List::prefix_yes(xs, n), |q: leb(n, len(xs)) == false| None, p), cong_fn(Some<Vector<A>(n)>, vector_entries_inj(n, vector_pack(n, take(xs, n), len_take(xs, n, le_of_leb(n, len(xs), p))), v, e)))
 }
 
-theorem List::prefix_past<A>(xs: List<A>, n: Nat, h: len(xs) < n): List::prefix(xs, n) == None<Vector<A>(n)> { Bool_taken_false(leb(n, len(xs)), List::prefix_yes(xs, n), |q: leb(n, len(xs)) == false| None, leb_false(n, len(xs), h)) }
+theorem List::prefix_past<A>(xs: List<A>, n: Nat, h: len(xs) < n): List::prefix(xs, n) == None<Vector<A>(n)> { Bool::taken_false(leb(n, len(xs)), List::prefix_yes(xs, n), |q: leb(n, len(xs)) == false| None, leb_false(n, len(xs), h)) }
 
 theorem List::prefix_below<A>(n: Nat, xs: List<A>, v: Vector<A>(n), h: List::prefix(xs, n) == Some(v)): n <= len(xs) {
     match lt_or_ge(len(xs), n) {
@@ -93,26 +93,26 @@ theorem List::prefix_ext<A>(n: Nat, xs, ys: List<A>, agree: (k: Nat) → k < n �
 }
 
 // Numeric facts used by the footprint proofs.
-theorem Span::covers(s: Span, k: Nat, lo: s.base <= k, hi: k < s.base + s.len): span_has(s, k) == true { Bool_and_true_of(leb(s.base, k), leb(Succ(k), s.base + s.len), leb_true(s.base, k, lo), leb_true(Succ(k), s.base + s.len, hi)) }
+theorem Span::covers(s: Span, k: Nat, lo: s.base <= k, hi: k < s.base + s.len): span_has(s, k) == true { Bool::and_true_of(leb(s.base, k), leb(Succ(k), s.base + s.len), leb_true(s.base, k, lo), leb_true(Succ(k), s.base + s.len, hi)) }
 
 theorem Span::bounds(s: Span, k: Nat, h: span_has(s, k) == true): And::<s.base <= k, k < s.base + s.len> {
-    let e := Bool_and_true_split(leb(s.base, k), leb(Succ(k), s.base + s.len), h);
+    let e := Bool::and_true_split(leb(s.base, k), leb(Succ(k), s.base + s.len), h);
     MkAnd(le_of_leb(s.base, k, e.left), le_of_leb(Succ(k), s.base + s.len, e.right))
 }
 
 theorem span_empty_at(lo, n, k: Nat, a: lo <= k, b: k < lo + n, c: n <= 0): Empty { by omega }
 
 theorem Span::apart_sound(s, t: Span, verdict: span_apart(s, t) == true): SpanDisjoint(s, t) {
-    let d := Bool_or_true_split(either(leb(s.len, 0), leb(t.len, 0)), either(leb(span_end(s), t.base), leb(span_end(t), s.base)), verdict);
+    let d := Bool::or_true_split(either(leb(s.len, 0), leb(t.len, 0)), either(leb(span_end(s), t.base), leb(span_end(t), s.base)), verdict);
     |k: Nat, p: span_has(s, k) == true, q: span_has(t, k) == true| {
         let x := Span::bounds(s, k, p);
         let y := Span::bounds(t, k, q);
         match d {
-            Inl(e) => match Bool_or_true_split(leb(s.len, 0), leb(t.len, 0), e) {
+            Inl(e) => match Bool::or_true_split(leb(s.len, 0), leb(t.len, 0), e) {
                 Inl(a) => span_empty_at(s.base, s.len, k, x.left, x.right, le_of_leb(s.len, 0, a)),
                 Inr(a) => span_empty_at(t.base, t.len, k, y.left, y.right, le_of_leb(t.len, 0, a)),
             },
-            Inr(e) => match Bool_or_true_split(leb(span_end(s), t.base), leb(span_end(t), s.base), e) {
+            Inr(e) => match Bool::or_true_split(leb(span_end(s), t.base), leb(span_end(t), s.base), e) {
                 Inl(a) => excludes_le(k, span_end(s), x.right, le_trans(span_end(s), t.base, k, le_of_leb(span_end(s), t.base, a), y.left)),
                 Inr(a) => excludes_le(k, span_end(t), y.right, le_trans(span_end(t), s.base, k, le_of_leb(span_end(t), s.base, a), x.left)),
             },
@@ -232,13 +232,13 @@ fn List::slice<A>(xs: List<A>, lo, end: Nat) → List<A> { window(xs, lo, end) }
 
 fn Path::window<A>(lo, n: Nat) → Path<List<A>, Vector<A>(n)> { MkPath(|xs: List<A>| List::run(xs, lo, n), |xs: List<A>| List::put_run(xs, lo, n)) }
 
-theorem List::put_run_fits<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), fits: lo + n <= len(xs)): List::put_run(xs, lo, n, v) == put_window(xs, lo, v.value) { Bool_picked_true(leb(lo + n, len(xs)), put_window(xs, lo, v.value), xs, leb_true(lo + n, len(xs), fits)) }
+theorem List::put_run_fits<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), fits: lo + n <= len(xs)): List::put_run(xs, lo, n, v) == put_window(xs, lo, v.value) { Bool::picked_true(leb(lo + n, len(xs)), put_window(xs, lo, v.value), xs, leb_true(lo + n, len(xs), fits)) }
 
-theorem List::put_run_past<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), past: len(xs) < lo + n): List::put_run(xs, lo, n, v) == xs { Bool_picked_false(leb(lo + n, len(xs)), put_window(xs, lo, v.value), xs, leb_false(lo + n, len(xs), past)) }
+theorem List::put_run_past<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), past: len(xs) < lo + n): List::put_run(xs, lo, n, v) == xs { Bool::picked_false(leb(lo + n, len(xs)), put_window(xs, lo, v.value), xs, leb_false(lo + n, len(xs), past)) }
 
-theorem List::run_fits<A>(xs: List<A>, lo, n: Nat, fits: lo + n <= len(xs)): List::run(xs, lo, n) == List::prefix(drop(xs, lo), n) { Bool_picked_true(leb(lo + n, len(xs)), List::prefix(drop(xs, lo), n), None, leb_true(lo + n, len(xs), fits)) }
+theorem List::run_fits<A>(xs: List<A>, lo, n: Nat, fits: lo + n <= len(xs)): List::run(xs, lo, n) == List::prefix(drop(xs, lo), n) { Bool::picked_true(leb(lo + n, len(xs)), List::prefix(drop(xs, lo), n), None, leb_true(lo + n, len(xs), fits)) }
 
-theorem List::run_past<A>(xs: List<A>, lo, n: Nat, past: len(xs) < lo + n): List::run(xs, lo, n) == None<Vector<A>(n)> { Bool_picked_false(leb(lo + n, len(xs)), List::prefix(drop(xs, lo), n), None, leb_false(lo + n, len(xs), past)) }
+theorem List::run_past<A>(xs: List<A>, lo, n: Nat, past: len(xs) < lo + n): List::run(xs, lo, n) == None<Vector<A>(n)> { Bool::picked_false(leb(lo + n, len(xs)), List::prefix(drop(xs, lo), n), None, leb_false(lo + n, len(xs), past)) }
 
 theorem Path::window_valid_fits<A>(lo, n: Nat, xs: List<A>, valid: Path::Valid(Path::window<A>(lo, n), xs)): lo + n <= len(xs) {
     match lt_or_ge(len(xs), lo + n) {
@@ -388,12 +388,12 @@ theorem PathIn::agree_apart<A, V>({ p: Path<List<A>, V> }, { sp: Span }, pin: Pa
 theorem PathIn::commute_at<A, V, W>({ p: Path<List<A>, V> }, { q: Path<List<A>, W> }, { sp, sq: Span }, pin: PathIn<A, V>(p, sp), qin: PathIn<A, W>(q, sq), d: SpanDisjoint(sp, sq), xs: List<A>, a: V, b: W, k: Nat): nth(p.set(q.set(xs, b), a), k) == nth(q.set(p.set(xs, a), b), k) {
     let qb := q.set(xs, b);
     let pa := p.set(xs, a);
-    match Bool_eq_dec(span_has(sp, k), true) {
+    match Bool::eq_dec(span_has(sp, k), true) {
         Inl(inp) => {
             let left := pin.writes(qb, xs, a, qin.shape(xs, b), PathIn::agree_apart(qin, sp, span_disjoint_symm(sp, sq, d), xs, b), k, inp);
             path_trans(left, path_sym(qin.frame(pa, b, k, λ inq => d(k, inp, inq))))
         },
-        Inr(outp) => match Bool_eq_dec(span_has(sq, k), true) {
+        Inr(outp) => match Bool::eq_dec(span_has(sq, k), true) {
             Inl(inq) => {
                 let right := qin.writes(pa, xs, b, pin.shape(xs, a), PathIn::agree_apart(pin, sq, d, xs, a), k, inq);
                 path_trans(pin.frame(qb, a, k, outp), path_sym(right))

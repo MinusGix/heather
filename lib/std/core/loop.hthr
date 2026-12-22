@@ -31,7 +31,7 @@ struct Loop<S, R> {
     step: (s: S) → Pass<S, R>(measure, s)
 }
 
-fn recover_less(i, j: Nat, q: Squash(i < j)) → i < j { Squash_recover_with(q, le_dec(Succ(i), j)) }
+fn recover_less(i, j: Nat, q: Squash(i < j)) → i < j { Squash::recover_with(q, le_dec(Succ(i), j)) }
 
 fn Pass_Keeps<S, R>(m: S → Nat, s: S, p: Pass<S, R>(m, s), I: S → Sort, Q: R → Sort) → Sort {
     match p {

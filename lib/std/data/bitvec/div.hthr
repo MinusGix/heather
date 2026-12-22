@@ -207,7 +207,7 @@ namespace BitVec {
 }
 
 // A nonnegative quotient can hit the sign bit only for MIN / -1.
-theorem sign_is_negative(s: Bool, x, h: Nat, p: SignedMagnitude(s, x, h), e: h <= x): s == true { Bool_branch::<s == true>(s, |a: s == true| a, |b: s == false| false_elim(lt_irrefl(x, lt_of_lt_of_le(x, h, x, p.right(b), e))), s, Refl()) }
+theorem sign_is_negative(s: Bool, x, h: Nat, p: SignedMagnitude(s, x, h), e: h <= x): s == true { Bool::branch::<s == true>(s, |a: s == true| a, |b: s == false| false_elim(lt_irrefl(x, lt_of_lt_of_le(x, h, x, p.right(b), e))), s, Refl()) }
 
 theorem sign_quot_small(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(sa, a, h), sp: Spec(a, d, MkDivMod(q, r)), pd: 0 < d, ph: 0 < h, away: And<of_sign(sa, a) == negOfNat(h), of_sign(sd, d) == negOfNat(1)> → Empty, e: Bool::xor(sa, sd) == false): q < h {
     lt_of_not_le(q, h, |g: h <= q| {
@@ -215,7 +215,7 @@ theorem sign_quot_small(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(s
         let ha = le_trans(h, q, a, g, quot_le(a, d, q, r, sp, pd));
         let ah = le_antisym(a, h, fit.left, ha);
         let neg = sign_is_negative(sa, a, h, fit, ha);
-        let negd = trans(sd, sa, true, sym(sa, sd, Bool_xor_false_value(sa, sd, e)), neg);
+        let negd = trans(sd, sa, true, sym(sa, sd, Bool::xor_false_value(sa, sd, e)), neg);
         let unit = le_antisym(d, 1, divisor_le_one(a, d, q, r, sp, aq, lt_of_lt_of_le(0, h, q, ph, g)), pd);
         away(MkAnd(cong_args(of_sign, neg, ah), cong_args(of_sign, negd, unit)))
     })

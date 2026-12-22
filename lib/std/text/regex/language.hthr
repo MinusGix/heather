@@ -64,8 +64,8 @@ theorem Regex_nullable_iff(r: Regex): Iff::<Regex_nullable(r) == true, Regex_Den
         NoMatch => MkIff(λ h => impossible_ft(h), λ d => false_elim(d)),
         Eps => MkIff(λ h => Refl(), λ d => Refl()),
         Range(lo, hi) => MkIff(λ h => impossible_ft(h), |d: Regex_Letter(lo, hi, Nil)| false_elim(nil_ne_cons(d.c, Nil, d.single))),
-        Seq(a, b) with (x, y) => iff_trans(Bool_and_true_iff(Regex_nullable(a), Regex_nullable(b)), iff_trans(iff_and_congr(x, y), Regex_empty_split(Regex_Denotes(a), Regex_Denotes(b)))),
-        Alt(a, b) with (x, y) => iff_trans(Bool_or_true_iff(Regex_nullable(a), Regex_nullable(b)), iff_or_congr(x, y)),
+        Seq(a, b) with (x, y) => iff_trans(Bool::and_true_iff(Regex_nullable(a), Regex_nullable(b)), iff_trans(iff_and_congr(x, y), Regex_empty_split(Regex_Denotes(a), Regex_Denotes(b)))),
+        Alt(a, b) with (x, y) => iff_trans(Bool::or_true_iff(Regex_nullable(a), Regex_nullable(b)), iff_or_congr(x, y)),
         Star(s) => MkIff(λ h => MkRegex_Starred(Nil, Refl(), Triv), λ d => Refl()),
     }
 }

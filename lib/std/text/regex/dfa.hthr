@@ -106,21 +106,21 @@ theorem Regex_eqb_sound(r: Regex): (q: Regex) → Regex_eqb(r, q) == true → r 
         },
         Range(x, y) => λ q => match q {
             Range(u, v) => λ h => {
-                let p = Bool_and_true_split(same(x, u), same(y, v), h);
+                let p = Bool::and_true_split(same(x, u), same(y, v), h);
                 binary(Range, x, u, y, v, same_sound(x, u, p.left), same_sound(y, v, p.right))
             },
             _ => λ h => impossible(h),
         },
         Seq(x, y) with (f, g) => λ q => match q {
             Seq(u, v) => λ h => {
-                let p = Bool_and_true_split(Regex_eqb(x, u), Regex_eqb(y, v), h);
+                let p = Bool::and_true_split(Regex_eqb(x, u), Regex_eqb(y, v), h);
                 binary(Seq, x, u, y, v, f(u, p.left), g(v, p.right))
             },
             _ => λ h => impossible(h),
         },
         Alt(x, y) with (f, g) => λ q => match q {
             Alt(u, v) => λ h => {
-                let p = Bool_and_true_split(Regex_eqb(x, u), Regex_eqb(y, v), h);
+                let p = Bool::and_true_split(Regex_eqb(x, u), Regex_eqb(y, v), h);
                 binary(Alt, x, u, y, v, f(u, p.left), g(v, p.right))
             },
             _ => λ h => impossible(h),
@@ -136,9 +136,9 @@ theorem Regex_eqb_refl(r: Regex): Regex_eqb(r, r) == true {
     match r {
         NoMatch => Refl(),
         Eps => Refl(),
-        Range(x, y) => Bool_and_true_of(same(x, x), same(y, y), same_self(x), same_self(y)),
-        Seq(x, y) with (f, g) => Bool_and_true_of(Regex_eqb(x, x), Regex_eqb(y, y), f, g),
-        Alt(x, y) with (f, g) => Bool_and_true_of(Regex_eqb(x, x), Regex_eqb(y, y), f, g),
+        Range(x, y) => Bool::and_true_of(same(x, x), same(y, y), same_self(x), same_self(y)),
+        Seq(x, y) with (f, g) => Bool::and_true_of(Regex_eqb(x, x), Regex_eqb(y, y), f, g),
+        Alt(x, y) with (f, g) => Bool::and_true_of(Regex_eqb(x, x), Regex_eqb(y, y), f, g),
         Star(x) with (f) => f,
     }
 }
@@ -231,8 +231,8 @@ theorem Regex_eqb_denotes(a, b: Regex, h: Regex_eqb(a, b) == true, w: List<Nat>,
 
 theorem Regex_has_summand_sound(a, b: Regex, w: List<Nat>, d: Regex_Denotes(b, w)): Regex_has_summand(a, b) == true → Regex_Denotes(a, w) {
     match a {
-        Alt(x, y) with (f, g) => λ h => match Bool_or_true_split(Bool::or(Regex_has_summand(x, b), Regex_has_summand(y, b)), Regex_eqb(Alt(x, y), b), h) {
-            Inl(k) => match Bool_or_true_split(Regex_has_summand(x, b), Regex_has_summand(y, b), k) {
+        Alt(x, y) with (f, g) => λ h => match Bool::or_true_split(Bool::or(Regex_has_summand(x, b), Regex_has_summand(y, b)), Regex_eqb(Alt(x, y), b), h) {
+            Inl(k) => match Bool::or_true_split(Regex_has_summand(x, b), Regex_has_summand(y, b), k) {
                 Inl(u) => Inl(f(u)),
                 Inr(v) => Inr(g(v)),
             },
@@ -261,7 +261,7 @@ theorem Regex_alt_same(a, b: Regex): Regex_Same(Regex_alt(a, b), Alt(a, b)) {
         Inr(y) => y
     }), Regex_select_same(skip, a, Alt(a, b), Alt(a, b), λ h w => MkIff(λ d => Inl(d), λ d => match d {
         Inl(x) => x,
-        Inr(y) => match Bool_or_true_split(Regex_is_no_match(b), Regex_has_summand(a, b), h) {
+        Inr(y) => match Bool::or_true_split(Regex_is_no_match(b), Regex_has_summand(a, b), h) {
             Inl(e) => false_elim(Regex_is_no_match_empty(b, w, e, y)),
             Inr(e) => Regex_has_summand_sound(a, b, w, y, e),
         },
@@ -270,7 +270,7 @@ theorem Regex_alt_same(a, b: Regex): Regex_Same(Regex_alt(a, b), Alt(a, b)) {
 
 theorem Regex_seq_same(a, b: Regex): Regex_Same(Regex_seq(a, b), Seq(a, b)) {
     let right = Bool::select(Regex_is_eps(b), a, Seq(a, b));
-    Regex_select_same(Bool::or(Regex_is_no_match(a), Regex_is_no_match(b)), NoMatch, Bool::select(Regex_is_eps(a), b, right), Seq(a, b), λ h w => MkIff(λ d => false_elim(d), λ d => match Bool_or_true_split(Regex_is_no_match(a), Regex_is_no_match(b), h) {
+    Regex_select_same(Bool::or(Regex_is_no_match(a), Regex_is_no_match(b)), NoMatch, Bool::select(Regex_is_eps(a), b, right), Seq(a, b), λ h w => MkIff(λ d => false_elim(d), λ d => match Bool::or_true_split(Regex_is_no_match(a), Regex_is_no_match(b), h) {
         Inl(e) => Regex_is_no_match_empty(a, d.u, e, d.left),
         Inr(e) => Regex_is_no_match_empty(b, d.v, e, d.right),
     }), Regex_select_same(Regex_is_eps(a), b, right, Seq(a, b), λ h w => MkIff(λ d => MkRegex_Split(Nil, w, Refl(), Regex_is_eps_nil(a, Nil, h).mpr(Refl()), d), λ d => Regex_move(Regex_Denotes(b), d.v, w, sym(w, d.v, trans(w, append(d.u, d.v), d.v, d.joined, cong_append_l(d.u, Nil, d.v, Regex_is_eps_nil(a, d.u, h).mp(d.left)))), d.right)), Regex_select_same(Regex_is_eps(b), a, Seq(a, b), Seq(a, b), λ h w => MkIff(λ d => MkRegex_Split(w, Nil, sym(append(w, Nil), w, append_nil(w)), d, Regex_is_eps_nil(b, Nil, h).mpr(Refl())), λ d => Regex_move(Regex_Denotes(a), d.u, w, sym(w, d.u, trans(w, append(d.u, d.v), d.u, d.joined, trans(append(d.u, d.v), append(d.u, Nil), d.u, cong_append_r(d.u, d.v, Nil, Regex_is_eps_nil(b, d.v, h).mp(d.right)), append_nil(d.u)))), d.left)), Regex_same_refl(Seq(a, b)))))
@@ -312,7 +312,7 @@ theorem Regex_simplify_same(r: Regex): Regex_Same(Regex_simplify(r), r) {
     }
 }
 
-theorem Regex_bool_eq_of_iff(a, b: Bool, h: Iff::<a == true, b == true>): a == b { Bool_eq_of_is_true_iff(a, b, λ p => Bool_is_true_of_eq(b, h.mp(eq_true_of_is_true(a, p))), λ p => Bool_is_true_of_eq(a, h.mpr(eq_true_of_is_true(b, p)))) }
+theorem Regex_bool_eq_of_iff(a, b: Bool, h: Iff::<a == true, b == true>): a == b { Bool::eq_of_is_true_iff(a, b, λ p => Bool::is_true_of_eq(b, h.mp(eq_true_of_is_true(a, p))), λ p => Bool::is_true_of_eq(a, h.mpr(eq_true_of_is_true(b, p)))) }
 
 // Any step with the derivative's language gives an equivalent recognizer.
 fn Regex_automaton_by(r: Regex, step: Regex → Nat → Regex) → Dfa<Regex> { MkDfa(r, step, Regex_nullable) }

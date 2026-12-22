@@ -127,7 +127,7 @@ theorem scale_zero_lost(m, u: Nat): ScaleLost(0, mul(m, pow(2, u)), leb(1, m)) {
     }
 }
 
-theorem scale_compare(a, b, c, d: Nat, p: a == c, q: b == d, lo: a <= b): ScaleLost(a, b, Bool::not(leb(d, c))) = MkAnd(|h: Bool::not(leb(d, c)) == false| le_antisym(a, b, lo, le_cast(d, b, c, a, sym(b, d, q), sym(a, c, p), le_of_leb(d, c, Bool_not_false_split(leb(d, c), h)))), |h: Bool::not(leb(d, c)) == true| lt_of_not_le(a, b, |r: b <= a| not_le_of_leb(d, c, Bool_not_true_split(leb(d, c), h), le_cast(b, d, a, c, q, p, r))));
+theorem scale_compare(a, b, c, d: Nat, p: a == c, q: b == d, lo: a <= b): ScaleLost(a, b, Bool::not(leb(d, c))) = MkAnd(|h: Bool::not(leb(d, c)) == false| le_antisym(a, b, lo, le_cast(d, b, c, a, sym(b, d, q), sym(a, c, p), le_of_leb(d, c, Bool::not_false_split(leb(d, c), h)))), |h: Bool::not(leb(d, c)) == true| lt_of_not_le(a, b, |r: b <= a| not_le_of_leb(d, c, Bool::not_true_split(leb(d, c), h), le_cast(b, d, a, c, q, p, r))));
 
 theorem scale_pow(m, u: Nat): mul(m, pow(2, u)) == mul(m, pow_sq(2, u)) = nat_cong(mul(m), pow(2, u), pow_sq(2, u), sym(pow_sq(2, u), pow(2, u), pow_sq_eq(2, u)));
 
@@ -352,8 +352,8 @@ theorem round_mag_sign(F: Format, mode: Mode, m: Nat, e: Int, st: Bool): SignIs(
 
 theorem negate_positive_sign(F: Format, x: Float(F)): SignIs(F, x, false) → SignIs(F, float_neg(F, x), true) {
     match x {
-        FFin(f) => |h: f.neg == false| Bool_not_true_iff(f.neg).mpr(h),
-        Inf(n, p) => |h: n == false| Bool_not_true_iff(n).mpr(h),
+        FFin(f) => |h: f.neg == false| Bool::not_true_iff(f.neg).mpr(h),
+        Inf(n, p) => |h: n == false| Bool::not_true_iff(n).mpr(h),
         NaN(p) => |h: Empty| h,
     }
 }

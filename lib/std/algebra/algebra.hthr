@@ -49,7 +49,7 @@ inst fn numeral_nat() → Numeral<Nat> { MkNumeral(λ n => n) }
 
 inst fn cmp_nat_order() → Cmp<Nat> { MkCmp(Le, le_refl, le_decb, leb, λ x y => MkAnd(leb_reflects(x, y).yes, leb_reflects(x, y).no)) }
 
-inst fn cmp_bool_order() → Cmp<Bool> { MkCmp(Bool_Le, Bool_le_refl, Bool_le_dec, Bool_leb, Bool_leb_reflects) }
+inst fn cmp_bool_order() → Cmp<Bool> { MkCmp(Bool::Le, Bool::le_refl, Bool::le_dec, Bool::leb, Bool::leb_reflects) }
 
 fn max_of<A>(d: Cmp<A>, x, y: A) → A { or_pick(d.le_dec(x, y), x, y) }
 
@@ -72,9 +72,9 @@ inst fn mul_comm_monoid() → CommMonoid<Nat>(mul) { identity_comm_monoid(mul, 1
 
 inst fn append_monoid<A>() → Monoid<List<A>>(append<A>) { identity_monoid(append<A>, Nil, append_assoc<A>, λ x => Refl(), append_nil<A>) }
 
-inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) { identity_comm_monoid(Bool::and, true, Bool_and_assoc, Bool_and_true_l, Bool_and_comm) }
+inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) { identity_comm_monoid(Bool::and, true, Bool::and_assoc, Bool::and_true_l, Bool::and_comm) }
 
-inst fn bool_or_comm_monoid() → CommMonoid<Bool>(Bool::or) { identity_comm_monoid(Bool::or, false, Bool_or_assoc, Bool_or_false_l, Bool_or_comm) }
+inst fn bool_or_comm_monoid() → CommMonoid<Bool>(Bool::or) { identity_comm_monoid(Bool::or, false, Bool::or_assoc, Bool::or_false_l, Bool::or_comm) }
 
 // Project parent dictionaries without selecting a default operation.
 inst fn comm_as_monoid<A>(implicit op: A → A → A, inst d: CommMonoid<A>(op)) → Monoid<A>(op) { MkMonoid(d.laws.monoid) }

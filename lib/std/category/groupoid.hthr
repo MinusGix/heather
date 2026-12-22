@@ -39,7 +39,7 @@ fn path_category(A: Sort) → Category.[0] { MkCategory(A, λ x y => x == y, λ 
 fn path_groupoid(A: Sort) → Groupoid(path_category(A)) { MkGroupoid(λ x y f => path_sym(x, y, f), λ x y f => path_retr(x, y, f), λ x y f => path_sect(x, y, f)) }
 
 // The nonidentity loop here is a groupoid arrow, not a path in Unit.
-fn BZ2() → Category.[0] { MkCategory(Unit, λ x y => Bool, λ x y f g => f == g, λ x => false, λ x y z => Bool::xor, λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => composition_congr(Bool::xor, f, f2, g, g2, p, q), λ x y f => Refl(), λ x y f => Bool_xor_false_r(f), λ w x y z => Bool_xor_assoc) }
+fn BZ2() → Category.[0] { MkCategory(Unit, λ x y => Bool, λ x y f g => f == g, λ x => false, λ x y z => Bool::xor, λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => composition_congr(Bool::xor, f, f2, g, g2, p, q), λ x y f => Refl(), λ x y f => Bool::xor_false_r(f), λ w x y z => Bool::xor_assoc) }
 
 theorem xor_self_identity(f: Bool): Bool::xor(f, f) == false {
     match f {

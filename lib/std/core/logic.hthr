@@ -247,18 +247,18 @@ fn squash_bind<A, B>(q: Squash(A), f: A → Squash(B)) → Squash(B) { ElimSquas
 fn squash_join<A>(q: Squash(Squash(A))) → Squash(A) { squash_bind<Squash(A), A>(q, |x: Squash(A)| x) }
 
 // Recover an explicit witness from a squashed proposition given an explicit
-// decision `P ∨ ¬P`. This is the dictionary-free base of `Squash_recover`
+// decision `P ∨ ¬P`. This is the dictionary-free base of `Squash::recover`
 // (`bool.hthr`), useful for polymorphic invariants (such as `PatriciaMap<V>`)
 // where `Decide<P>` is not synthesized automatically. A `fn` so that it
 // unfolds in conversion to the decision's `Inl` witness.
-fn Squash_recover_with<P>(q: Squash(P), dec: Or<P, ¬P>) → P {
+fn Squash::recover_with<P>(q: Squash(P), dec: Or<P, ¬P>) → P {
     match dec {
         Inl(p) => p,
         Inr(no) => false_elim(UnsquashEmpty(squash_map(q, no))),
     }
 }
 
-theorem Squash_recover_with_inl<P>(q: Squash(P), p: P): Squash_recover_with(q, Inl(p)) = p { Refl() }
+theorem Squash::recover_with_inl<P>(q: Squash(P), p: P): Squash::recover_with(q, Inl(p)) = p { Refl() }
 
 // Introduction laws pin the computational behavior. The remaining laws are
 // judgmental because every term at a fixed squash type is definitionally

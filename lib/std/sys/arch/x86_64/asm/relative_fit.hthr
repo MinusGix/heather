@@ -17,7 +17,7 @@ theorem relative_forward_fits(k, end, d: Nat, small: d < bv_limit(k), fits: d < 
     let lt = J(|n: Nat, e: d == n| n < bv_limit(k), small, flip(value));
     let sign = BitVec::sign_bit_small(k, word, lt);
     let gap = chain(cong_fn(|n: Nat| end + n, value), add_comm(end, d));
-    Bool_and_true_of(Bool::not(BitVec::sign_bit(word)), asm_same(end + BitVec::toNat(word), d + end), Bool_not_true_iff(BitVec::sign_bit(word)).mpr(sign), chain(cong_fn(|n: Nat| same(n, d + end), gap), same_self(d + end)))
+    Bool::and_true_of(Bool::not(BitVec::sign_bit(word)), asm_same(end + BitVec::toNat(word), d + end), Bool::not_true_iff(BitVec::sign_bit(word)).mpr(sign), chain(cong_fn(|n: Nat| same(n, d + end), gap), same_self(d + end)))
 }
 
 theorem relative_wrap(n, to: Nat): BitVec::ofNat(to + bv_limit(n), n := n) == BitVec::ofNat(to, n := n) { chain(BitVec::ofNat_add(n, to, bv_limit(n)), chain(cong_fn(|x: BitVec(n)| BitVec::add(BitVec::ofNat(to), x), BitVec::ofNat_pow_two(n)), chain(cong_fn(|x: BitVec(n)| BitVec::add(BitVec::ofNat(to), x), flip(BitVec::ofNat_zero(n))), BitVec::add_zero(BitVec::ofNat(to))))) }
@@ -45,14 +45,14 @@ theorem relative_backward_fits(k, end, to: Nat, behind: to < end, back: end <= t
     let sign = BitVec::sign_bit_large(k, w, J(|x: Nat, e: d == x| half <= x, bounds.left, flip(value)));
     let c = BitVec::toNat(BitVec::complement(w));
     let eq = relative_negative_gap(end, to, BitVec::toNat(w), c, total, chain(cong_fn(|x: Nat| x + end, value), gap), BitVec::complement_toNat_add(Succ(k), w));
-    Bool_and_true_of(BitVec::sign_bit(w), asm_same(end, to + c + 1), sign, chain(cong_fn(|x: Nat| same(end, x), flip(eq)), same_self(end)))
+    Bool::and_true_of(BitVec::sign_bit(w), asm_same(end, to + c + 1), sign, chain(cong_fn(|x: Nat| same(end, x), flip(eq)), same_self(end)))
 }
 
 theorem relative_positive_range(end, to, d, half, total: Nat, gap: d + end == to, fwd: to < end + half, twice: total == half + half): And::<d < half, d < total> { MkAnd::<d < half, d < total>(by omega, by omega) }
 
 theorem relative_fits(k, end, to: Nat, fwd: to < end + bv_limit(k), back: end <= to + bv_limit(k)): Bool::or(relative_forward(end, relative_word(k, end, to), to), relative_back(end, relative_word(k, end, to), to)) == true {
     let w = relative_word(k, end, to);
-    let intro = Bool_or_true_iff(relative_forward(end, w, to), relative_back(end, w, to)).mpr;
+    let intro = Bool::or_true_iff(relative_forward(end, w, to), relative_back(end, w, to)).mpr;
     match lt_or_ge(to, end) {
         Inl(behind) => intro(Inr(relative_backward_fits(k, end, to, behind, back))),
         Inr(ahead) => {

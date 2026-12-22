@@ -35,7 +35,7 @@ struct DataRegion {
     data: (perms: BitVec(64) → MemPerm) → profile.relies(perms) → (i: Nat) → i < size → perms(advance_rip(low, i)) == Perm::data(),
 }
 
-theorem x86_perm_below(n, limit: Nat, p: MemPerm, ok: n <= limit): Bool::select(leb(n, limit), p, Perm::none()) == p { Bool_picked_true(leb(n, limit), p, Perm::none(), leb_true(n, limit, ok)) }
+theorem x86_perm_below(n, limit: Nat, p: MemPerm, ok: n <= limit): Bool::select(leb(n, limit), p, Perm::none()) == p { Bool::picked_true(leb(n, limit), p, Perm::none(), leb_true(n, limit, ok)) }
 
 theorem X86Profile_store_outside(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64), outside: Memory::Outside(BitVec::space(64), a, 0, len(bytes), b)): X86Profile_store(x, m, a, bytes).cells(b) == m.cells(b) { Memory::store_outside(X86Profile_at(x, m), a, 0, bytes, b, outside) }
 

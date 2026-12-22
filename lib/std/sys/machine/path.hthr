@@ -68,16 +68,16 @@ theorem Path::valid_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) =
 
 theorem Path::valid_dec<S, V>(p: Path<S, V>, s: S): Or<Path::Valid(p, s), ¬Path::Valid(p, s)> { Path::valid_of(p, s, p.get(s), Refl()) }
 
-theorem Path::valid_sound_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → Bool_IsTrue(Option_is_some(o)) → Path::Valid(p, s) {
+theorem Path::valid_sound_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → Bool::IsTrue(Option_is_some(o)) → Path::Valid(p, s) {
     λ o => match o {
         Some(a) => λ e _ => MkExists(a, e),
         None => λ e no => false_elim(no),
     }
 }
 
-theorem Path::valid_sound<S, V>(p: Path<S, V>, s: S, h: Bool_IsTrue(Path::valid(p, s))): Path::Valid(p, s) { Path::valid_sound_of(p, s, p.get(s), Refl(), h) }
+theorem Path::valid_sound<S, V>(p: Path<S, V>, s: S, h: Bool::IsTrue(Path::valid(p, s))): Path::Valid(p, s) { Path::valid_sound_of(p, s, p.get(s), Refl(), h) }
 
-theorem Path::valid_complete<S, V>(p: Path<S, V>, s: S, v: Path::Valid(p, s)): Bool_IsTrue(Path::valid(p, s)) { eq_subst_l(|o: Option<V>| Bool_IsTrue(Option_is_some(o)), v.proof, Triv) }
+theorem Path::valid_complete<S, V>(p: Path<S, V>, s: S, v: Path::Valid(p, s)): Bool::IsTrue(Path::valid(p, s)) { eq_subst_l(|o: Option<V>| Bool::IsTrue(Option_is_some(o)), v.proof, Triv) }
 
 // A path that is not valid reads nothing.
 theorem Path::none_of_invalid<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → ¬Path::Valid(p, s) → p.get(s) == None {

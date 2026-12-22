@@ -56,7 +56,7 @@ fn Regex_literal(bs: List<Nat>) → Regex {
 }
 
 theorem Regex_singleton(b, c: Nat, e: Regex_in_range(b, b, c) == true): c == b {
-    let h = Bool_and_true_iff(leb(b, c), leb(c, b)).mp(e);
+    let h = Bool::and_true_iff(leb(b, c), leb(c, b)).mp(e);
     let p = le_of_leb(b, c, h.left);
     let q = le_of_leb(c, b, h.right);
     le_antisym(c, b, q, p)
@@ -71,7 +71,7 @@ theorem Regex_literal_denotes(bs, w: List<Nat>): Iff::<Regex_Denotes(Regex_liter
             let v = ih(s.v).mp(s.right);
             let u = trans(s.u, Cons(a.c, Nil), Cons(b, Nil), a.single, cong_fn(|j: Nat| Cons(j, Nil), c));
             trans(w, append(s.u, s.v), Cons(b, t), s.joined, binary(append<Nat>, s.u, Cons(b, Nil), s.v, t, u, v))
-        }, λ e => MkRegex_Split(Cons(b, Nil), t, e, MkRegex_Letter(b, Refl(), Bool_and_true_iff(leb(b, b), leb(b, b)).mpr(MkAnd(leb_refl(b), leb_refl(b)))), ih(t).mpr(Refl()))),
+        }, λ e => MkRegex_Split(Cons(b, Nil), t, e, MkRegex_Letter(b, Refl(), Bool::and_true_iff(leb(b, b), leb(b, b)).mpr(MkAnd(leb_refl(b), leb_refl(b)))), ih(t).mpr(Refl()))),
     }
 }
 
@@ -98,7 +98,7 @@ theorem Regex_top(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f
 
 theorem Regex_prior(c, n: Nat, p: Succ(n) <= c → Empty): c <= n { nat_lower_le(c, n, lt_of_not_le(c, Succ(n), p)) }
 
-theorem Regex_lower(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f, lo, hi, w)): lo <= h.c { le_of_leb(lo, h.c, Bool_and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left).left) }
+theorem Regex_lower(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f, lo, hi, w)): lo <= h.c { le_of_leb(lo, h.c, Bool::and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left).left) }
 
 fn Regex_advance(lo, k: Nat) → Nat {
     match k {
@@ -163,17 +163,17 @@ theorem Regex_compile_dec(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, dec: 
 theorem Regex_compile_range_denotes(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>): Iff<Regex_Denotes(Regex_compile_range(f, lo, hi), w), Regex_In(f, lo, hi, w)> { Regex_compile_dec(f, lo, hi, w, le_decb(lo, hi)) }
 
 theorem Regex_range_sound(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, h: Regex_In(f, lo, hi, w)): Regex_Spelling(f, Regex_Letter(lo, hi), w) {
-    let p = Bool_and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left);
+    let p = Bool::and_true_iff(leb(lo, h.c), is_scalar(h.c)).mp(h.point.left);
     let u = leb_true(h.c, hi, h.upper);
-    let b = Bool_and_true_iff(leb(lo, h.c), leb(h.c, hi)).mpr(MkAnd(p.left, u));
-    MkRegex_Spelling(Cons(h.c, Nil), MkAnd(Bool_is_true_of_eq(is_scalar(h.c), p.right), Triv), trans(w, f(h.c), append(f(h.c), Nil), h.point.right, sym(append(f(h.c), Nil), f(h.c), append_nil(f(h.c)))), MkRegex_Letter(h.c, Refl(), b))
+    let b = Bool::and_true_iff(leb(lo, h.c), leb(h.c, hi)).mpr(MkAnd(p.left, u));
+    MkRegex_Spelling(Cons(h.c, Nil), MkAnd(Bool::is_true_of_eq(is_scalar(h.c), p.right), Triv), trans(w, f(h.c), append(f(h.c), Nil), h.point.right, sym(append(f(h.c), Nil), f(h.c), append_nil(f(h.c)))), MkRegex_Letter(h.c, Refl(), b))
 }
 
 theorem Regex_range_complete(f: Nat → List<Nat>, lo, hi: Nat, w: List<Nat>, s: Regex_Spelling(f, Regex_Letter(lo, hi), w)): Regex_In(f, lo, hi, w) {
     let h = s.accepts;
-    let p = Bool_and_true_iff(leb(lo, h.c), leb(h.c, hi)).mp(h.inside);
+    let p = Bool::and_true_iff(leb(lo, h.c), leb(h.c, hi)).mp(h.inside);
     let v = Regex_move(Regex_AllScalar, s.codes, Cons(h.c, Nil), h.single, s.valid);
-    let b = Bool_and_true_iff(leb(lo, h.c), is_scalar(h.c)).mpr(MkAnd(p.left, eq_true_of_is_true(is_scalar(h.c), v.left)));
+    let b = Bool::and_true_iff(leb(lo, h.c), is_scalar(h.c)).mpr(MkAnd(p.left, eq_true_of_is_true(is_scalar(h.c), v.left)));
     let e = trans(w, Regex_spell(f, s.codes), append(f(h.c), Nil), s.bytes, cong_fn(Regex_spell(f), h.single));
     MkRegex_In(h.c, le_of_leb(h.c, hi, p.right), MkAnd(b, trans(w, append(f(h.c), Nil), f(h.c), e, append_nil(f(h.c)))))
 }
@@ -292,8 +292,8 @@ fn Regex_Utf8In(lo, hi: Nat, w: List<Nat>) → Sort { Regex_In(Regex_utf8_bytes,
 theorem Regex_ascii_scalar(c: Nat, h: c < 128): scalar(c) {
     let top = lt_of_lt_of_le(c, 128, 1114112, h, le_of_leb(128, 1114112, Refl()));
     let low = lt_of_lt_of_le(c, 128, 55296, h, le_of_leb(128, 55296, Refl()));
-    Bool_is_true_and_intro(leb(Succ(c), 1114112), Bool::not(surrogate(c)), Bool_is_true_of_eq(leb(Succ(c), 1114112), leb_true(Succ(c), 1114112, top)), Bool_is_true_not_intro(surrogate(c), λ p => {
-        let b = Bool_is_true_and(leb(55296, c), leb(Succ(c), 57344), p).left;
+    Bool::is_true_and_intro(leb(Succ(c), 1114112), Bool::not(surrogate(c)), Bool::is_true_of_eq(leb(Succ(c), 1114112), leb_true(Succ(c), 1114112, top)), Bool::is_true_not_intro(surrogate(c), λ p => {
+        let b = Bool::is_true_and(leb(55296, c), leb(Succ(c), 57344), p).left;
         let n = le_of_leb(55296, c, eq_true_of_is_true(leb(55296, c), b));
         lt_irrefl(c, lt_of_lt_of_le(c, 55296, c, low, n))
     }))
@@ -329,14 +329,14 @@ theorem Regex_ascii_bound(c, hi: Nat, h: c <= hi, p: hi < 128): c < 128 { by ome
 
 theorem Regex_ascii_denotes(lo, hi: Nat, w: List<Nat>, h: hi < 128): Iff<Regex_Letter(lo, hi, w), Regex_Utf8In(lo, hi, w)> {
     MkIff(λ d => {
-        let p = Bool_and_true_iff(leb(lo, d.c), leb(d.c, hi)).mp(d.inside);
+        let p = Bool::and_true_iff(leb(lo, d.c), leb(d.c, hi)).mp(d.inside);
         let le = le_of_leb(d.c, hi, p.right);
         let sm = Regex_ascii_bound(d.c, hi, le, h);
-        let a = Bool_and_true_iff(leb(lo, d.c), is_scalar(d.c)).mpr(MkAnd(p.left, eq_true_of_is_true(is_scalar(d.c), Regex_ascii_scalar(d.c, sm))));
+        let a = Bool::and_true_iff(leb(lo, d.c), is_scalar(d.c)).mpr(MkAnd(p.left, eq_true_of_is_true(is_scalar(d.c), Regex_ascii_scalar(d.c, sm))));
         MkRegex_In(d.c, le, MkAnd(a, trans(w, Cons(d.c, Nil), Regex_utf8_bytes(d.c), d.single, sym(Regex_utf8_bytes(d.c), Cons(d.c, Nil), Regex_bytes_1(d.c, sm)))))
     }, λ d => {
-        let b = Bool_and_true_iff(leb(lo, d.c), is_scalar(d.c)).mp(d.point.left);
-        let p = Bool_and_true_iff(leb(lo, d.c), leb(d.c, hi)).mpr(MkAnd(b.left, leb_true(d.c, hi, d.upper)));
+        let b = Bool::and_true_iff(leb(lo, d.c), is_scalar(d.c)).mp(d.point.left);
+        let p = Bool::and_true_iff(leb(lo, d.c), leb(d.c, hi)).mpr(MkAnd(b.left, leb_true(d.c, hi, d.upper)));
         MkRegex_Letter(d.c, trans(w, Regex_utf8_bytes(d.c), Cons(d.c, Nil), d.point.right, Regex_bytes_1(d.c, Regex_ascii_bound(d.c, hi, d.upper, h))), p)
     })
 }

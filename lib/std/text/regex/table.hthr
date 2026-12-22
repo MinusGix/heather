@@ -70,7 +70,7 @@ theorem Regex_rep_mem(bs: List<Nat>, c: Nat): Mem(Regex_rep(bs, c), Cons(0, bs))
     }
 }
 
-theorem Regex_rep_side(bs: List<Nat>, c: Nat): Regex_SameSide(bs, Regex_rep(bs, c), c) { λ b m => Bool_eq_of_is_true_iff(leb(b, Regex_rep(bs, c)), leb(b, c), λ h => Bool_is_true_of_eq(leb(b, c), leb_true(b, c, le_trans(b, Regex_rep(bs, c), c, le_of_leb(b, Regex_rep(bs, c), eq_true_of_is_true(leb(b, Regex_rep(bs, c)), h)), Regex_rep_le(bs, c)))), λ h => Bool_is_true_of_eq(leb(b, Regex_rep(bs, c)), leb_true(b, Regex_rep(bs, c), Regex_rep_max(bs, c, b, m, le_of_leb(b, c, eq_true_of_is_true(leb(b, c), h)))))) }
+theorem Regex_rep_side(bs: List<Nat>, c: Nat): Regex_SameSide(bs, Regex_rep(bs, c), c) { λ b m => Bool::eq_of_is_true_iff(leb(b, Regex_rep(bs, c)), leb(b, c), λ h => Bool::is_true_of_eq(leb(b, c), leb_true(b, c, le_trans(b, Regex_rep(bs, c), c, le_of_leb(b, Regex_rep(bs, c), eq_true_of_is_true(leb(b, Regex_rep(bs, c)), h)), Regex_rep_le(bs, c)))), λ h => Bool::is_true_of_eq(leb(b, Regex_rep(bs, c)), leb_true(b, Regex_rep(bs, c), Regex_rep_max(bs, c, b, m, le_of_leb(b, c, eq_true_of_is_true(leb(b, c), h)))))) }
 
 // Every range starts at a breakpoint and ends just before another one.
 fn Regex_cut_by(r: Regex, bs: List<Nat>) → Bool {
@@ -98,15 +98,15 @@ theorem Regex_range_same(lo, hi, c, d: Nat, low: leb(lo, c) == leb(lo, d), high:
 theorem Regex_deriv_simp_class(r: Regex, bs: List<Nat>, c, d: Nat, side: Regex_SameSide(bs, c, d)): Regex_cut_by(r, bs) == true → Regex_deriv_simp(r, c) == Regex_deriv_simp(r, d) {
     match r {
         Range(lo, hi) => λ cut => {
-            let p = Bool_and_true_parts(list_any_bit(bs, |b: Nat| same(b, lo)), list_any_bit(bs, |b: Nat| same(b, Succ(hi))), cut);
+            let p = Bool::and_true_parts(list_any_bit(bs, |b: Nat| same(b, lo)), list_any_bit(bs, |b: Nat| same(b, Succ(hi))), cut);
             cong(|b: Bool| Bool::select(b, Eps, NoMatch), Regex_in_range(lo, hi, c), Regex_in_range(lo, hi, d), Regex_range_same(lo, hi, c, d, side(lo, Regex_any_same_mem(bs, lo, p.left)), side(Succ(hi), Regex_any_same_mem(bs, Succ(hi), p.right))))
         },
         Seq(a, b) with (f, g) => λ cut => {
-            let p = Bool_and_true_parts(Regex_cut_by(a, bs), Regex_cut_by(b, bs), cut);
+            let p = Bool::and_true_parts(Regex_cut_by(a, bs), Regex_cut_by(b, bs), cut);
             binary(Regex_deriv_seq(a, b), Regex_deriv_simp(a, c), Regex_deriv_simp(a, d), Regex_deriv_simp(b, c), Regex_deriv_simp(b, d), f(p.left), g(p.right))
         },
         Alt(a, b) with (f, g) => λ cut => {
-            let p = Bool_and_true_parts(Regex_cut_by(a, bs), Regex_cut_by(b, bs), cut);
+            let p = Bool::and_true_parts(Regex_cut_by(a, bs), Regex_cut_by(b, bs), cut);
             binary(Regex_alt, Regex_deriv_simp(a, c), Regex_deriv_simp(a, d), Regex_deriv_simp(b, c), Regex_deriv_simp(b, d), f(p.left), g(p.right))
         },
         Star(s) with (f) => λ cut => cong(|x: Regex| Regex_seq(x, Star(s)), Regex_deriv_simp(s, c), Regex_deriv_simp(s, d), f(cut)),
@@ -132,7 +132,7 @@ fn Regex_bit_same(a, b: Bool) → Bool { Bool::select(a, b, Bool::not(b)) }
 theorem Regex_bit_same_sound(a, b: Bool): Regex_bit_same(a, b) == true → a == b {
     match a {
         true => λ h => sym(b, true, h),
-        false => λ h => sym(b, false, Bool_not_true_split(b, h)),
+        false => λ h => sym(b, false, Bool::not_true_split(b, h)),
     }
 }
 
@@ -184,7 +184,7 @@ theorem Table_points_to_label(T: RegexTable, q: Regex, s: Nat, w: List<Nat>, h: 
     iff_trans(Table_label_some(T, s, w, row, found.proof.left), Regex_denotes_eq(row.expr, q, w, Regex_eqb_sound(row.expr, q, found.proof.right)))
 }
 
-theorem Table_good_row(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, row: RegexRow, e: nth(T.rows, s) == Some(row)): And::<Regex_bit_same(row.accept, Regex_nullable(row.expr)) == true, Bool::and(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row)) == true> { Bool_and_true_split(Regex_bit_same(row.accept, Regex_nullable(row.expr)), Bool::and(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row)), all_bit_sound(T.rows, Table_row_ok(T), ok, row, nth_mem(T.rows, s, row, e))) }
+theorem Table_good_row(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, row: RegexRow, e: nth(T.rows, s) == Some(row)): And::<Regex_bit_same(row.accept, Regex_nullable(row.expr)) == true, Bool::and(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row)) == true> { Bool::and_true_split(Regex_bit_same(row.accept, Regex_nullable(row.expr)), Bool::and(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row)), all_bit_sound(T.rows, Table_row_ok(T), ok, row, nth_mem(T.rows, s, row, e))) }
 
 theorem Table_accept_label(T: RegexTable, ok: Table_rows_ok(T) == true, s: Nat, o: Option<RegexRow>): nth(T.rows, s) == o → Iff::<Option_is_some_and(o, |row: RegexRow| row.accept) == true, Table_meaning(o, Nil)> {
     match o {
@@ -220,14 +220,14 @@ theorem Table_step_label(T: RegexTable, ok: Table_rows_ok(T) == true, s, c: Nat,
         None => λ e => MkIff(Table_label_none(T, s, w, e), λ d => false_elim(d)),
         Some(row) => λ e => {
             let good = Table_good_row(T, ok, s, row, e);
-            let parts = Bool_and_true_split(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row), good.right);
+            let parts = Bool::and_true_split(Regex_cut_by(row.expr, T.cuts), Table_entries_ok(T, row), good.right);
             Table_entry_label(T, row, s, c, w, parts.left, parts.right)
         },
     }
 }
 
 theorem Table_check_accepts(T: RegexTable, r: Regex, ok: Table_check(T, r) == true, w: List<Nat>): Iff::<Dfa_run(Table_dfa(T), w) == true, Regex_Denotes(r, w)> {
-    let parts = Bool_and_true_split(Table_first_ok(T, r), Table_rows_ok(T), ok);
+    let parts = Bool::and_true_split(Table_first_ok(T, r), Table_rows_ok(T), ok);
     iff_trans(Dfa_residual(Table_dfa(T), Table_Label(T), λ s => Table_accept_label(T, parts.right, s, nth(T.rows, s), Refl()), λ s c u => Table_step_label(T, parts.right, s, c, u, nth(T.rows, s), Refl()), w, 0), iff_trans(Table_points_to_label(T, Regex_simplify(r), 0, w, parts.left), Regex_simplify_same(r, w)))
 }
 
@@ -324,7 +324,7 @@ theorem Table_rows_ok_end(T: RegexTable): Table_rows_ok_from(T, len(T.rows)) == 
 
 theorem Table_rows_ok_step(T: RegexTable, k: Nat, here: Table_row_ok_at(T, k) == true, rest: Table_rows_ok_from(T, Succ(k)) == true): Table_rows_ok_from(T, k) == true { Table_rows_head(T, drop(T.rows, k), J(|o: Option<RegexRow>, e: nth(T.rows, k) == o| Table_optional_ok(T, o) == true, here, nth_drop(T.rows, k)), J(|ys: List<RegexRow>, e: drop(T.rows, Succ(k)) == ys| list_all_bit(ys, Table_row_ok(T)) == true, rest, drop_succ(T.rows, k))) }
 
-theorem Table_check_of_rows(T: RegexTable, r: Regex, first: Table_first_ok(T, r) == true, rows: Table_rows_ok_from(T, 0) == true): Table_check(T, r) == true { Bool_and_true_of(Table_first_ok(T, r), Table_rows_ok(T), first, J(|ys: List<RegexRow>, e: drop(T.rows, 0) == ys| list_all_bit(ys, Table_row_ok(T)) == true, rows, drop_zero(T.rows))) }
+theorem Table_check_of_rows(T: RegexTable, r: Regex, first: Table_first_ok(T, r) == true, rows: Table_rows_ok_from(T, 0) == true): Table_check(T, r) == true { Bool::and_true_of(Table_first_ok(T, r), Table_rows_ok(T), first, J(|ys: List<RegexRow>, e: drop(T.rows, 0) == ys| list_all_bit(ys, Table_row_ok(T)) == true, rows, drop_zero(T.rows))) }
 
 // Epsilon accepts immediately and reaches a dead state on any letter.
 // With fuel zero the search leaves that transition unresolved.

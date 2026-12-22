@@ -69,11 +69,11 @@ inst fn bind_squash() → Bind(λ A => Squash(A)) { MkBind(λ A B q f => squash_
 
 inst fn pointed_squash() → Pointed(λ A => Squash(A)) { MkPointed(λ A a => MkSquash(a)) }
 
-fn Squash_exit<P>(q: Squash(P), o: SquashOut<P>) → P { o.out(q) }
+fn Squash::exit<P>(q: Squash(P), o: SquashOut<P>) → P { o.out(q) }
 
 fn Trunc_exit<P>(q: Trunc<P>, o: SquashOut<P>) → P { o.out(q.val) }
 
-fn Trunc_exit_dec<P>(q: Trunc<P>, d: Decide<P>) → P { Squash_recover(d, q.val) }
+fn Trunc_exit_dec<P>(q: Trunc<P>, d: Decide<P>) → P { Squash::recover(d, q.val) }
 
 theorem nat_reflexive(n: Nat): n <= n { by omega }
 

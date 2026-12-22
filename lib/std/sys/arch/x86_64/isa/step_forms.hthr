@@ -1964,7 +1964,7 @@ theorem rm_of_fields(a, b: Gpr, x, y: Bool): rm_of(rex_from_extensions(gpr_exten
 
 theorem reg_of_fields(a, b: Gpr, x, y: Bool): reg_of(rex_from_extensions(gpr_extended(a), gpr_extended(b)), byte_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_bit0(b), gpr_bit1(b), gpr_bit2(b), x, y)) == b { step_gpr_fields(b) }
 
-theorem rr_check_complete(u, v: Bool, classified: Option<RrOpcode>, form: RrOpcode, rm, reg: Gpr, x: u == true, y: v == true, c: classified == Some(form)): finish_rr_decode(Bool::and(u, v), classified, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { chain(cong_fn(|valid: Bool| finish_rr_decode(valid, classified, rm, reg), Bool_and_cong(x, y)), cong_fn(|op: Option<RrOpcode>| finish_rr_decode(true, op, rm, reg), c)) }
+theorem rr_check_complete(u, v: Bool, classified: Option<RrOpcode>, form: RrOpcode, rm, reg: Gpr, x: u == true, y: v == true, c: classified == Some(form)): finish_rr_decode(Bool::and(u, v), classified, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { chain(cong_fn(|valid: Bool| finish_rr_decode(valid, classified, rm, reg), Bool::and_cong(x, y)), cong_fn(|op: Option<RrOpcode>| finish_rr_decode(true, op, rm, reg), c)) }
 
 theorem rr_fields_decode(rex: BitVec(8), opcode: Option<RrOpcode>, modrm: BitVec(8), form: RrOpcode, rm, reg, x0, y0: Gpr, a: x0 == rm, b: y0 == reg, done: check_rr_fields(rex, opcode, modrm, rm, reg) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg)))): check_rr_fields(rex, opcode, modrm, x0, y0) == Some(decoded_canonical(rr_opcode_instruction(form, rm, reg))) { chain(cong_fn(|x: Gpr| check_rr_fields(rex, opcode, modrm, x, y0), a), chain(cong_fn(|y: Gpr| check_rr_fields(rex, opcode, modrm, rm, y), b), done)) }
 

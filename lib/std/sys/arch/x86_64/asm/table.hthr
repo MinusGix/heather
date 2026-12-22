@@ -51,6 +51,6 @@ fn LabelTable_checked(t: LabelTable, p: Prog, depth, end: Nat) → Bool {
     }
 }
 
-theorem LabelTable_has_named(t: LabelTable, n: Nat, h: LabelTable_has(t, n) == true): t.name_at(t.index_of(n)) == n { asm_same_eq(t.name_at(t.index_of(n)), n, Bool_and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).right) }
+theorem LabelTable_has_named(t: LabelTable, n: Nat, h: LabelTable_has(t, n) == true): t.name_at(t.index_of(n)) == n { asm_same_eq(t.name_at(t.index_of(n)), n, Bool::and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).right) }
 
-theorem LabelTable_has_index(t: LabelTable, n: Nat, h: LabelTable_has(t, n) == true): t.index_of(n) < t.depth { le_of_leb(Succ(t.index_of(n)), t.depth, Bool_and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).left) }
+theorem LabelTable_has_index(t: LabelTable, n: Nat, h: LabelTable_has(t, n) == true): t.index_of(n) < t.depth { le_of_leb(Succ(t.index_of(n)), t.depth, Bool::and_true_split(leb(Succ(t.index_of(n)), t.depth), asm_same(t.name_at(t.index_of(n)), n), h).left) }

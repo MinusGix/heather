@@ -79,7 +79,7 @@ theorem Option_some_inj<A>(a, b: A, p: Some(a) == Some(b)): a == b { J(|y: Optio
 
 theorem Option_none_ne_some<A>(a: A, p: None<A> == Some(a), T: Sort): T { false_elim(Option_is_some_of_eq_some(None<A>, a, p)) }
 
-fn Option_get<A>(o: Option<A>) → Bool_IsTrue(Option_is_some(o)) → A {
+fn Option_get<A>(o: Option<A>) → Bool::IsTrue(Option_is_some(o)) → A {
     match o {
         None => λ h => false_elim(h),
         Some(v) => λ h => v
@@ -116,23 +116,23 @@ theorem Option_map_split<A, B>(o: Option<A>, f: A → B, b: B): Option_map(o, f)
     }
 }
 
-fn Option_checked<P, T>(d: Decide<P>, f: P → T) → Option<T> { Bool_branch<Option<T>>(d.bit, λ e => Some(f(decide_true(d, e))), λ e => None, d.bit, Refl()) }
+fn Option_checked<P, T>(d: Decide<P>, f: P → T) → Option<T> { Bool::branch<Option<T>>(d.bit, λ e => Some(f(decide_true(d, e))), λ e => None, d.bit, Refl()) }
 
-fn Bool_then<A>(ok: Bool, next: Option<A>) → Option<A> {
+fn Bool::then<A>(ok: Bool, next: Option<A>) → Option<A> {
     match ok {
         true => next,
         false => None
     }
 }
 
-theorem Bool_then_some<A>(ok: Bool, next: Option<A>, a: A): Bool_then(ok, next) == Some(a) → And::<ok == true, next == Some(a)> {
+theorem Bool::then_some<A>(ok: Bool, next: Option<A>, a: A): Bool::then(ok, next) == Some(a) → And::<ok == true, next == Some(a)> {
     match ok {
         true => λ h => MkAnd(Refl(), h),
         false => λ h => false_elim(Option_is_some_of_eq_some(None<A>, a, h))
     }
 }
 
-theorem Bool_then_split<A>(ok: Bool, next: Option<A>, a: A, h: Bool_then(ok, next) == Some(a)): And::<ok == true, next == Some(a)> { Bool_then_some(ok, next, a, h) }
+theorem Bool::then_split<A>(ok: Bool, next: Option<A>, a: A, h: Bool::then(ok, next) == Some(a)): And::<ok == true, next == Some(a)> { Bool::then_some(ok, next, a, h) }
 
 inst fn Option_bind() → Bind(λ A => Option<A>) { MkBind(λ A B o f => Option_and_then(o, f)) }
 

@@ -546,7 +546,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
     ]));
     run("bool", &core("bool", &[
         "Bool", "namespace Bool",
-        "Bool_and_assoc", "Bool_and_true_l", "Bool_and_true_r", "Bool_and_comm",
+        "Bool::and_assoc", "Bool::and_true_l", "Bool::and_true_r", "Bool::and_comm",
     ]));
     run("option", &core("option", &[
         "Option", "Option_map", "Option_and_then", "Option_unwrap_or",

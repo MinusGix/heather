@@ -202,7 +202,7 @@ namespace BvDecide {
         match n {
             Zero => λ h i p => false_elim(nat_succ_not_le_zero(i, p)),
             Succ(k) with (ih) => λ h i p => {
-                let parts := Bool_and_true_split(agree_at(f, g, k), equal_bits(f(k), g(k)), h);
+                let parts := Bool::and_true_split(agree_at(f, g, k), equal_bits(f(k), g(k)), h);
                 match lt_or_ge(i, k) {
                     Inl(q) => ih(parts.left, i, q),
                     Inr(q) => J(|j: Nat, e: k == j| f(j) == g(j), equal_bits_eq(f(k), g(k), parts.right), le_antisym(k, i, q, nat_lower_le(i, k, p)))
@@ -214,7 +214,7 @@ namespace BvDecide {
     theorem agree_self(f: Nat → Bool, n: Nat): agree_at(f, f, n) == true {
         match n {
             Zero => Refl(),
-            Succ(k) with (ih) => Bool_and_true_of(agree_at(f, f, k), equal_bits(f(k), f(k)), ih, equal_bits_of(f(k), f(k), Refl()))
+            Succ(k) with (ih) => Bool::and_true_of(agree_at(f, f, k), equal_bits(f(k), f(k)), ih, equal_bits_of(f(k), f(k), Refl()))
         }
     }
 
