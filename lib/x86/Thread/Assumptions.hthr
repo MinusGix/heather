@@ -48,18 +48,23 @@ namespace PageEntry {
     fn flagged(e: PageEntry) → PageEntry { e | bv(0x60, 64) }
 }
 
-// The page tables of a thread: the addresses of their entries, and what each entry says up to its
-// accessed and dirty flags.
-record Tables {
-    holds: PAddr → Bool,
-    entry: PAddr → PageEntry
+// The entries say the same, up to these flags.
+record PageEntry::Agree(d, e: PageEntry) {
+    flagged: PageEntry::flagged(d) == PageEntry::flagged(e)
 }
+
+// The page tables of a thread: what the entry at each of their addresses says, up to its accessed and
+// dirty flags. (Reading a word out of a record costs seconds of checking, so this is a function.)
+fn Tables → Sort { PAddr → Option<PageEntry> }
+
+// The tables have an entry at `a`.
+fn Tables::Holds(t: Tables, a: PAddr) → Sort { Sigma(|e: PageEntry| t(a) == Some(e)) }
 
 // The lookups that a processor may make in these tables. A cached lookup may also be marked: dirty,
 // about to be dropped, or refused before.
 inductive Leads(cpu: CpuModel, r: Paging, t: Tables): Walk → Sort {
     root: Leads(cpu, r, t, Walk::root(r)),
-    next(w: Walk, table: PhysFrame, la: Linear, e: PageEntry, before: Leads(cpu, r, t, w), covers: Walk::covers(w, r, la) == true, reached: w.result == WalkResult::table(table), says: PageEntry::flagged(e) == PageEntry::flagged(t.entry(Walk::entryAddress(w, table, la)))): Leads(cpu, r, t, Walk::next(w, cpu, r, la, e)),
+    next(w: Walk, table: PhysFrame, la: Linear, e, entry: PageEntry, before: Leads(cpu, r, t, w), covers: Walk::covers(w, r, la) == true, reached: w.result == WalkResult::table(table), here: t(Walk::entryAddress(w, table, la)) == Some(entry), says: PageEntry::Agree(e, entry)): Leads(cpu, r, t, Walk::next(w, cpu, r, la, e)),
     dirtied(w: Walk, page: Page, before: Leads(cpu, r, t, w), reached: w.result == WalkResult::page(page)): Leads(cpu, r, t, w with { result = WalkResult::page(page with { dirty = true }) }),
     noted(w: Walk, dropped: List<PagePart>, stale: Bool, failures: List<PagePart>, before: Leads(cpu, r, t, w)): Leads(cpu, r, t, w with { dropped = dropped, stale = stale, failures = failures })
 }
@@ -69,15 +74,15 @@ inductive Leads(cpu: CpuModel, r: Paging, t: Tables): Walk → Sort {
 // not reach a page or have the rights for the access: a page fault counts as a visit to the kernel.
 record Mapped(cpu: CpuModel, isRam: PAddr → Bool, own: Rights, r: Paging, f: Frames, t: Tables) {
     tables: (w: Walk, table: PhysFrame) → Leads(cpu, r, t, w) → w.result == WalkResult::table(table) → (table.writeBack && isRam(table.base)) == true,
-    entries: (w: Walk, table: PhysFrame, la: Linear) → Leads(cpu, r, t, w) → w.result == WalkResult::table(table) → Walk::covers(w, r, la) == true → Pair<t.holds(Walk::entryAddress(w, table, la)) == true, PageLevel::is32(w.level) == false>,
-    aligned: (a: PAddr) → t.holds(a) == true → a % 8 == 0,
+    entries: (w: Walk, table: PhysFrame, la: Linear) → Leads(cpu, r, t, w) → w.result == WalkResult::table(table) → Walk::covers(w, r, la) == true → Pair<Tables::Holds(t, Walk::entryAddress(w, table, la)), PageLevel::is32(w.level) == false>,
+    aligned: (a: PAddr) → Tables::Holds(t, a) → a % 8 == 0,
     pages: (w: Walk, page: Page, la: Linear) → Leads(cpu, r, t, w) → w.result == WalkResult::page(page) → Walk::covers(w, r, la) == true → Rights::Owned(own, la) → Walk::address(w, page, isRam, la) == Translation::ok(Frames::place(f, la))
 }
 
 // Physical addresses that hold the thread's bytes, or its page tables.
 inductive Private(own: Rights, f: Frames, t: Tables, a: PAddr) {
     byte(la: Linear, owned: Rights::Owned(own, la), here: Frames::place(f, la) == a),
-    entry(b: PAddr, holds: t.holds(b) == true, from: Le(b, a), below: Lt(a, b + 8))
+    entry(b: PAddr, holds: Tables::Holds(t, b), from: Le(b, a), below: Lt(a, b + 8))
 }
 
 // No byte is at a private address.
@@ -85,6 +90,11 @@ fn Avoids(own: Rights, f: Frames, t: Tables, bytes: Bytes) → Sort { (a: PAddr,
 
 namespace Memory {
     fn entryAt(m: Contents, a: PAddr) → PageEntry { Contents::read(m, 64, List::range'(a, 8)) }
+
+    // The entry at `a` says the same as `e`.
+    record Says(m: Contents, a: PAddr, e: PageEntry) {
+        agree: PageEntry::Agree(entryAt(m, a), e)
+    }
 }
 
 // What was read ahead of a page walk is right, and the flags that it may miss are not in the
@@ -102,12 +112,12 @@ record Shows(n: Nat, cfg: Config(n), own: Rights, s: X86Machine(n), j: Fin(n), v
     sound: Rights::Sound(own),
     // Different bytes are in different places, and none is in a page table.
     apart: (la, lb: Linear) → Rights::Owned(own, la) → Rights::Owned(own, lb) → Frames::place(frames, la) == Frames::place(frames, lb) → la == lb,
-    outside: (la: Linear, b: PAddr) → Rights::Owned(own, la) → tables.holds(b) == true → Le(b, Frames::place(frames, la)) → Lt(Frames::place(frames, la), b + 8) → Empty,
+    outside: (la: Linear, b: PAddr) → Rights::Owned(own, la) → Tables::Holds(tables, b) → Le(b, Frames::place(frames, la)) → Lt(Frames::place(frames, la), b + 8) → Empty,
     mapped: Mapped(cfg.cpu(j), Config::isRam(cfg), own, Regs::paging(Table::get(s.processors, j).regs), frames, tables),
     regs: View::Registers(v, Table::get(s.processors, j).regs),
     // The processor's cached lookups agree with the tables.
     cached: (w: Walk) → Member<_>(w, Table::get(s.processors, j).tlb) → Walk::current(w, Regs::paging(Table::get(s.processors, j).regs)) == true → Leads(cfg.cpu(j), Regs::paging(Table::get(s.processors, j).regs), tables, w),
-    entries: (a: PAddr) → tables.holds(a) == true → PageEntry::flagged(Memory::entryAt(s.mem.contents, a)) == PageEntry::flagged(tables.entry(a)),
+    entries: (a: PAddr, e: PageEntry) → tables(a) == Some(e) → Memory::Says(s.mem.contents, a, e),
     // Its loads and fetches see the view.
     data: (la: Linear) → Rights::Readable(own, la) → Table::get(Memory::view(s.mem, Agent::processor(j)), Frames::place(frames, la)) == v.mem(la),
     code: (la: Linear, b: Byte) → own.code(la) == Some(b) → Table::get(Memory::view(s.mem, Agent::processor(j)), Frames::place(frames, la)) == b,
@@ -135,7 +145,7 @@ namespace MemEvent {
 // no page table, or it marks one entry of the tables accessed or dirty.
 inductive Harmless(own: Rights, f: Frames, t: Tables, e: MemEvent) {
     elsewhere(avoids: Avoids(own, f, t, MemEvent::writes(e))),
-    marks(a: PAddr, holds: t.holds(a) == true, old, new: PageEntry, event: e == MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::flagged(new) == PageEntry::flagged(old))
+    marks(a: PAddr, holds: Tables::Holds(t, a), old, new: PageEntry, event: e == MemEvent::walkUpdate(Loc::change(List::range'(a, 8), old, new)), flags: PageEntry::Agree(new, old))
 }
 
 // The processor turns to the kernel: it takes an interrupt or an exception.
