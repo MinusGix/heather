@@ -1,0 +1,240 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Instructions that enter and leave the kernel.
+// Translated from Rattle's X86/Insn/System/KernelEntry.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Delivery::Delivery;
+import x86::Delivery::EventKind;
+import x86::Delivery::FredDelivery;
+import x86::Delivery::TaskSwitch;
+import x86::Delivery::Tss;
+import x86::Init::Basic;
+import x86::Insn::General::SegmentInstr;
+import x86::Insn::System::FarTransfer;
+import x86::Insn::System::FlagInstr;
+import x86::Insn::System::Virtual8086;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Breakpoint;
+import x86::Sem::BusLock;
+import x86::Sem::ControlFlow;
+import x86::Sem::Fault;
+import x86::Sem::Order;
+import x86::Sem::Progress;
+import x86::Sem::Registers;
+import x86::Sem::SegmentLoad;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::Sem::ShadowFrame;
+import x86::Sem::Stack;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace KernelEntry {
+    // A fault on the way to the handler is a fault of the instruction itself.
+    fn softwareInterrupt(e: Interrupt) → Sem(Unit) {
+        <- Sem::unlessShown(Choice::deliveryKeepsBuffer, Access::fence(Fence::drain));
+        <- Breakpoint::reportDebug(e);
+        <- Breakpoint::dropHeldCauses;
+        Delivery::enter(e)
+    }
+
+    fn execInt(e: Interrupt) → Sem(Unit) {
+        let r <- Sem::regs;
+        Order::readingAhead(if Regs::inV86Mode(r) && r.cr4.vme { [Sem::void(Vme::entry(Interrupt::vector(e)))] } else { Nil }, {
+            if (<- Vme::takes(Interrupt::vector(e))) {
+                <- Breakpoint::dropHeldCauses;
+                Vme::deliver(Interrupt::vector(e))
+            } else {
+                <- Fault::gpIf(Regs::ioplSensitive(r));
+                softwareInterrupt(e)
+            }
+        })
+    }
+
+    fn checkFastTarget(rip: Bits(64)) → Sem(Unit) { Sem::when((<- Sem::quirk(Quirk::syscallChecksTarget)), Stack::checkTarget(rip)) }
+
+    fn syscallLongMode → Sem(Unit) {
+        let r <- Sem::regs;
+        let entry = if Regs::in64BitMode(r) { r.lstar } else { r.cstar };
+        let bad = ! Segmentation::canonical(r, entry);
+        <- checkFastTarget(entry);
+        <- Fault::gpIf(bad && (! (<- Sem::showsIf(Choice::syscallUnchecked, bad))));
+        <- Sem::when(beq(Stack::stackBits(r), 32), Sem::unlessShown(Choice::upperRspFree, Stack::clearUpperRsp));
+        <- SegmentLoad::setCode(Segment::flatCode64(r.star.kernel, Segment::ring0), Segment::ring0);
+        <- ShadowFrame::enterShadowFast(r);
+        <- Registers::setGpr(Gpr::rcx, r.rip);
+        <- Registers::setGpr(Gpr::r11, Regs::rflags(r));
+        <- SegmentLoad::setSegment(Seg::ss, Segment::flatData(Selector::plus(r.star.kernel, bv(1, 13)), Segment::ring0));
+        <- Registers::setRflags(Regs::rflags(r) & (BitVec::complement(r.fmask)));
+        <- Sem::modifyRegs(|s| s with { rip = entry });
+        ControlFlow::setTracker(Tracker::waiting)
+    }
+
+    // Outside long mode APM 3 SYSCALL leaves the shadow stack alone; APM 2 18.7 does not.
+    fn syscall32 → Sem(Unit) {
+        let r <- Sem::regs;
+        <- SegmentLoad::setCode(Segment::flatCode32(r.star.kernel, Segment::ring0), Segment::ring0);
+        <- Registers::setGpr(Gpr::rcx, r.rip);
+        <- SegmentLoad::setSegment(Seg::ss, Segment::flatData(Selector::plus(r.star.kernel, bv(1, 13)), Segment::ring0));
+        <- Registers::setSystemFlags(|f| f with { vm = false, ie = false });
+        <- Sem::when(r.cr4.cet, Sem::maybe(ShadowFrame::enterShadowFast(r)));
+        Stack::jump(Bits::zext(64, r.star.legacyEntry))
+    }
+
+    // SDM 2 SYSCALL contradicts itself on whether FRED needs EFER.SCE.
+    fn execSyscall → Sem(Unit) {
+        let r <- Sem::regs;
+        <- Sem::when(! r.efer.sce, if r.cr4.fred { Sem::maybe(Fault::ud) } else { Fault::ud });
+        <- Breakpoint::dropHeldHits;
+        if r.cr4.fred { Fred::enter(Interrupt::syscall) } else if r.efer.lma { syscallLongMode } else { syscall32 }
+    }
+
+    fn sysenterWithoutFred → Sem(Unit) {
+        let r <- Sem::regs;
+        let cs = r.sysenter.cs with { rpl = Segment::ring0 };
+        <- Fault::udIf(r.efer.lma && (<- Sem::quirk(Quirk::sysenterLegacyOnly)));
+        <- Fault::gpIf(Selector::isNull(cs) || Regs::inRealMode(r));
+        <- Breakpoint::dropHeldHits;
+        <- Registers::setSystemFlags(|f| f with { vm = false, ie = false });
+        <- SegmentLoad::setCode(if r.efer.lma { Segment::flatCode64(cs, Segment::ring0) } else { Segment::flatCode32(cs, Segment::ring0) }, Segment::ring0);
+        <- ShadowFrame::enterShadowFast(r);
+        let width = Regs::addressWidth((<- Sem::regs));
+        <- Stack::jump(Size32Up::wrap(width, r.sysenter.rip));
+        <- Sem::whenShownIf(Choice::sysenterCopiesTracker, Regs::inV86Mode(r), Sem::modifyRegs(|x| Regs::withTracker(x, r.cet.user.tracker)));
+        <- ControlFlow::setTracker(Tracker::waiting);
+        <- SegmentLoad::setSegment(Seg::ss, Segment::flatData(Selector::plus(cs, bv(1, 13)), Segment::ring0));
+        Registers::setGpr(Gpr::rsp, Size32Up::wrap(width, r.sysenter.rsp))
+    }
+
+    fn execSysenter → Sem(Unit) { if (<- Sem::regs).cr4.fred { Fred::enter(Interrupt::sysenter) } else { sysenterWithoutFred } }
+
+    fn returnTarget(size: Size32Up) → Sem(Bits(64)) {
+        let rip = Size32Up::wrap(size, (<- Registers::gpr(Gpr::rcx)));
+        <- checkFastTarget(rip);
+        Sem::pure(rip)
+    }
+
+    // User code of either width; the 64-bit selector is two entries after `first`.
+    fn setUserCode(first: Selector, size: Size32Up) → Sem(Unit) {
+        <- Breakpoint::dropHeldHits;
+        <- SegmentLoad::setCode(if beq(size, Size32Up::b64) { Segment::flatCode64(Selector::plus(first, bv(2, 13)), Segment::ring3) } else { Segment::flatCode32(first, Segment::ring3) }, Segment::ring3);
+        let r <- Sem::regs;
+        <- Sem::when(Regs::shadowActive(r), ControlFlow::setSsp(Table::get(r.cet.plSsp, Segment::ring3)));
+        ControlFlow::narrowSsp
+    }
+
+    fn execSysret(size: Size32Up) → Sem(Unit) {
+        let r <- Sem::regs;
+        let stack = Selector::plus(r.star.user, bv(1, 13));
+        <- Fault::gpIf(Regs::inRealMode(r));
+        let rip <- returnTarget(size);
+        <- setUserCode(r.star.user, size);
+        <- SegmentLoad::setSegment(Seg::ss, if (<- Sem::quirk(Quirk::sysretKeepsStackSegment)) { r.ss with { selector = stack } } else { Segment::flatData(stack with { rpl = Segment::ring3 }, Segment::ring3) });
+        <- if Regs::in64BitMode(r) { Registers::setRflags(Table::get(r.gpr, Gpr::r11)) } else { Registers::setSystemFlags(|f| f with { ie = true }) };
+        <- Registers::setSystemFlags(|f| f with { rf = false, vm = false });
+        Sem::modifyRegs(|s| s with { rip = rip })
+    }
+
+    // A return to 32-bit code may check the whole of both registers.
+    fn execSysexit(size: Size32Up) → Sem(Unit) {
+        let r <- Sem::regs;
+        let canonical = List::all([Gpr::rcx, Gpr::rdx], |g| Segmentation::canonical(r, Table::get(r.gpr, g)));
+        <- Fault::gpIf(Selector::isNull(r.sysenter.cs) || Regs::inRealMode(r));
+        <- Fault::gpIf(beq(size, Size32Up::b64) && (! canonical));
+        <- Fault::gpIf((<- Sem::showsIf(Choice::narrowTargetCanonical, (! canonical) && r.efer.lma)));
+        <- setUserCode(Selector::plus(r.sysenter.cs, bv(2, 13)), size);
+        <- SegmentLoad::setSegment(Seg::ss, Segment::flatData(Selector::plus((<- Sem::regs).cs.selector, bv(1, 13)), Segment::ring3));
+        <- Registers::setGpr(Gpr::rsp, Size32Up::wrap(size, Table::get(r.gpr, Gpr::rcx)));
+        Stack::jump(Size32Up::wrap(size, Table::get(r.gpr, Gpr::rdx)))
+    }
+
+    // An IRET that then faults may leave NMIs blocked, except with `faultingIretUnblocksNmi`.
+    fn unblockNmi → Sem(Unit) {
+        let evenIfFaulting <- if (<- Sem::regs).nmiBlocked && (! (<- Sem::quirk(Quirk::faultingIretUnblocksNmi))) { Sem::anyBool } else { Sem::pure(true) };
+        if evenIfFaulting { Sem::persist(|r| r with { nmiBlocked = false }) } else { Sem::modifyRegs(|r| r with { nmiBlocked = false }) }
+    }
+
+    // The code segment and stack to return to. 64-bit code always restores a stack.
+    fn iretFrame(size: Size) → Sem(Pair<Segment, Option<FarAddress>>) { if Regs::in64BitMode((<- Sem::regs)) { BusLock::parLocking({ FarTransfer::returnSegment((<- SegmentInstr::stackSelector(size, Size::bytes(size)))) }, { Sem::pure(Some((<- FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 3 * Size::bytes(size))))) }) } else { FarTransfer::farReturnFrame(FarReturn::iret, size, 3 * Size::bytes(size)) } }
+
+    fn interruptedStack(size: Size, cs: Selector) → Sem(Option<FarAddress>) { if Regs::in64BitMode((<- Sem::regs)) { Sem::pure(Some((<- FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 3 * Size::bytes(size))))) } else { FarTransfer::callerStack(FarReturn::iret, size, 3 * Size::bytes(size), cs) } }
+
+    fn iretProtected(size: Size) → Sem(Unit) {
+        let flagsAndRip = Sem::par(Stack::stackWord(size, 2 * Size::bytes(size)), Stack::stackWord(size, 0));
+        let free = BusLock::parLocking(flagsAndRip, iretFrame(size));
+        let ordered = {
+            let pair <- Order::inTurn(Choice::frameFaultsReorder, Stack::stackWord(size, 2 * Size::bytes(size)), FarTransfer::farUnder(Choice::loadsReorder, Choice::frameFaultsReorder, size, 0));
+            let stack = interruptedStack(size, pair.snd.selector);
+            let code = FarTransfer::returnSegment(pair.snd.selector);
+            let rest <- if (<- Sem::quirk(Quirk::iretReadsStackFirst)) {
+                let pair' <- BusLock::inTurnLocking(Choice::frameFaultsReorder, stack, code);
+                Sem::pure(MkPair(pair'.snd, pair'.fst))
+            } else { BusLock::inTurnLocking(Choice::frameFaultsReorder, code, stack) };
+            Sem::pure(MkPair(MkPair(pair.fst, pair.snd.offset), rest))
+        };
+        let pair <- if (<- Sem::shows(Choice::frameFaultsReorder)) { free } else { Order::faultsInOrder(free, ordered) };
+        <- FlagInstr::restoreFlags(size, pair.fst.fst);
+        match pair.snd.snd {
+            Some(stack) => FarTransfer::returnWithStack(FarReturn::iret, pair.snd.fst, pair.fst.snd, stack),
+            None => FarTransfer::returnOnStack(FarReturn::iret, pair.snd.fst, pair.fst.snd, 3 * Size::bytes(size))
+        }
+    }
+
+    // The frame may fault first. In virtual-8086 mode APM 3 IRET clears RF and the SDM loads it. In
+    // that mode a CS limit below FFFFH, which only VMRUN loads, is not modelled under CR4.VME.
+    fn iret8086(size: Size) → Sem(Unit) {
+        let flags = Stack::stackWord(size, 2 * Size::bytes(size));
+        let frame = Order::inTurn(Choice::frameFaultsReorder, flags, FarTransfer::farOnStack(Choice::frameFaultsReorder, size, 0));
+        let r <- Sem::regs;
+        <- Sem::whenShown(Choice::frameFaultsReorder, Sem::void(Sem::par(flags, Sem::scratch(FarTransfer::returnReal(size, 0)))));
+        <- Sem::beforeFault(Virtual8086::checkFlagAccess(size), Sem::whenQuirkIf(Quirk::refusedIretReads, r.cr4.vme, Sem::void(frame)));
+        <- Sem::whenShown(Choice::frameFaultsReorder, Sem::scratch({ FlagInstr::popFlags(Choice::vifIretKeepsTf, size, (<- flags)) }));
+        let pair <- frame;
+        <- FlagInstr::popFlags(Choice::vifIretKeepsTf, size, pair.fst);
+        <- Fault::stuckIf(Regs::inV86Mode(r) && r.cr4.vme && Bits::ult(r.cs.limit, bv(0xFFFF, 32)));
+        <- Sem::whenShownIf(Choice::v86IretClearsRf, Regs::inV86Mode(r), Progress::clearResumeFlag);
+        if (<- Sem::shows(Choice::frameFaultsReorder)) { FarTransfer::returnReal(size, 3 * Size::bytes(size)) } else { FarTransfer::returnRealTo(3 * Size::bytes(size), pair.snd) }
+    }
+
+    fn iretTask → Sem(Unit) {
+        <- Fault::gpIf((<- Sem::regs).efer.lma);
+        <- Registers::setSystemFlags(|f| f with { nt = false });
+        TaskSwitch::run(TaskSwitch::resume, (<- Tss::readSelector((<- Tss::current), 0)))
+    }
+
+    // The popped flags may select virtual-8086 mode. After a fault it is a protected-mode frame.
+    fn iretFromCpl0(size: Size) → Sem(Unit) {
+        let flags <- Sem::onFault(Stack::stackWord(size, 2 * Size::bytes(size)), |e| {
+            <- Sem::raiseIf(Exception::isNestedPageFault(e), e);
+            Sem::pure(bv(0, 64))
+        });
+        if ! SystemFlags::ofBits(flags).vm { iretProtected(size) } else {
+            <- Virtual8086::iretToV86(SystemFlags::ofBits(flags));
+            Registers::setRflags(flags)
+        }
+    }
+
+    fn execIret(size: Size) → Sem(Unit) {
+        <- unblockNmi;
+        let r <- Sem::regs;
+        // A 64-bit frame is read in any order already.
+        let early = FarTransfer::readingFrames(size, if Regs::in64BitMode(r) { Nil } else { List::map(|x| x * Size::bytes(size), [1, 3, 4]) });
+        <- if Regs::in8086Mode(r) { iret8086(size) } else if r.systemFlags.nt { iretTask } else if beq(r.cpl, Segment::ring0) && (! r.efer.lma) { early(iretFromCpl0(size)) } else { early(iretProtected(size)) };
+        Access::serialize
+    }
+}

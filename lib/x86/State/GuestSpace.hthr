@@ -8,6 +8,8 @@
 // scripts/rattle-import. Change the script, not this file.
 import x86::Base::Bits;
 import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
 
 // The host's paging controls, as they were at entry.
 record HostPaging {
@@ -26,6 +28,10 @@ namespace HostPaging {
 
 instance DecidableEq<HostPaging> {
     beq := HostPaging::same
+}
+
+namespace HostPaging {
+    fn sameMode(a, b: HostPaging) → Bool { beq(a.lma, b.lma) && beq(a.la57, b.la57) && beq(a.pae, b.pae) }
 }
 
 record EptControls {
@@ -142,4 +148,16 @@ record GuestSpace {
     apicPage: Option<ApicPage>,
     // Walks made under other ASIDs may miss `apicPage` too.
     sharesMisses: Bool
+}
+
+namespace GuestSpace {
+    fn same(a, b: GuestSpace) → Bool { beq(a.asid, b.asid) && beq(a.nested, b.nested) && beq(a.host, b.host) && beq(a.pdptes, b.pdptes) && beq(a.logRoom, b.logRoom) && beq(a.refused, b.refused) && beq(a.apicPage, b.apicPage) && beq(a.sharesMisses, b.sharesMisses) }
+}
+
+instance DecidableEq<GuestSpace> {
+    beq := GuestSpace::same
+}
+
+namespace GuestSpace {
+    fn blank → GuestSpace { GuestSpace(asid = bv(0, 32), nested = None, host = HostPaging(lma = false, la57 = false, pae = false, pse = false, nxe = false, cd = false, pat = bv(0, 64)), pdptes = Nil, logRoom = None, refused = None, apicPage = None, sharesMisses = false) }
 }

@@ -10,6 +10,7 @@ import x86::Init::Basic;
 import x86::Sem::Registers;
 import x86::Sem::Sem;
 import x86::State::Control;
+import x86::Std::Nat;
 import x86::Syntax::General;
 
 // What an operation does to the flags.
@@ -41,5 +42,5 @@ namespace FlagEffect {
 }
 
 namespace FlagChange {
-    fn undefinedFlags({ n: Nat }, u: ChipResult, operands: List<Bits(n)>) → FlagChange { FlagChange::leaving(id, [Flag::cf, Flag::pf, Flag::af, Flag::zf, Flag::sf, Flag::of], u, _, operands) }
+    fn undefinedFlags({ n: Nat }, u: ChipResult, operands: List<Bits(n)>) → FlagChange { FlagChange::leaving(|x| x, [Flag::cf, Flag::pf, Flag::af, Flag::zf, Flag::sf, Flag::of], u, _, operands) }
 }

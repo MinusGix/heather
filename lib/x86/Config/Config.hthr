@@ -6,12 +6,16 @@
 // `Chip/Claim` says which configurations describe real systems.
 // Translated from Rattle's X86/Config/Config.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Config::ChipResult;
 import x86::Config::Feature;
+import x86::Config::Profile;
 import x86::Config::Vmx;
 import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Fin;
 import x86::Std::Nat;
 
 inductive Vendor {
@@ -32,6 +36,24 @@ instance DecidableEq<Vendor> {
     beq := |a, b| beq(Vendor::position(a), Vendor::position(b))
 }
 
+namespace Vendor {
+    // The first four letters of the vendor's name, as CPUID reports them.
+    fn signature(x: Vendor) → Bits(32) {
+        match x {
+            intel => bv(0x756E6547, 32),
+            amd => bv(0x68747541, 32)
+        }
+    }
+
+    // The other eight letters of the vendor's name.
+    fn signatureEnd(x: Vendor) → Bits(64) {
+        match x {
+            intel => bv(0x6C65746E49656E69, 64),
+            amd => bv(0x444D416369746E65, 64)
+        }
+    }
+}
+
 // What is fixed about one logical processor.
 record CpuModel {
     vendor: Vendor,
@@ -49,11 +71,85 @@ record CpuModel {
 }
 
 namespace CpuModel {
+    fn reports(c: CpuModel, f: Feature) → Bool { Bits::bit(CpuidResult::get(c.cpuid(f.leaf, f.subleaf), f.reg), f.bit) }
+
     fn has(c: CpuModel, f: Feature) → Bool { c.features(f) }
+
+    // The processor with just the features it reports. Switches for the others may be refused.
+    fn asReported(c: CpuModel) → CpuModel { c with { features = reports(c) } }
+
+    fn vendorLeaf(c: CpuModel) → CpuidResult { c.cpuid(0, 0) }
+
+    fn modelLeaf(c: CpuModel) → CpuidResult { c.cpuid(1, 0) }
+
+    fn topologyLeaf(c: CpuModel) → CpuidResult { c.cpuid(0xB, 0) }
+
+    fn addressLeaf(c: CpuModel) → CpuidResult { c.cpuid(0x80000008, 0) }
+
+    // The last leaf in the range of `leaf`. Leaves 0, 40000000H and 80000000H give the last basic,
+    // hypervisor and extended leaf. SDM 1 21.1.3, APM 3 CPUID.
+    fn lastLeaf(c: CpuModel, leaf: Nat) → Nat { Bits::toNat(c.cpuid((leaf / pow(2, 30)) * pow(2, 30), 0).eax) }
 
     // Zero without AVX10. New instructions start at version 2, which may be hidden. SDM 1 16.2.
     fn avx10Version(c: CpuModel) → Nat { if has(c, Feature::avx10) { max(Bits::field(c.cpuid(0x24, 0).ebx, 0, 8), if has(c, Feature::avx10v2) { 2 } else { 0 }) } else { 0 } }
 
     // AVX10 after version 2, whose encodings are not known.
     fn hasLaterAvx10(c: CpuModel) → Bool { blt(2, avx10Version(c)) }
+
+    // The address other processors send interrupts to. If the topology leaf counts no processors,
+    // leaf 1 gives it in 8 bits. SDM 3A 13.12.8, APM 3 E.3.2.
+    fn apicId(c: CpuModel) → Bits(32) { if beq(Bits::field(topologyLeaf(c).ebx, 0, 16), 0) { modelLeaf(c).ebx >> 24 } else { topologyLeaf(c).edx } }
+
+    // The width of physical addresses. If none is reported, 36 with PAE or else 32. SDM 3A 5.1.4.
+    fn physBits(c: CpuModel) → Nat {
+        let reported = Bits::field(addressLeaf(c).eax, 0, 8);
+        max(32, if beq(reported, 0) && has(c, Feature::pae) { 36 } else { reported })
+    }
+
+    // The address bits that AMD's memory encryption leaves alone. APM 2 7.10.1.
+    fn plainBits(c: CpuModel) → Nat { physBits(c) - Bits::field(c.cpuid(0x8000001F, 0).ebx, 6, 6) }
+
+    fn encryptionBit(c: CpuModel) → Nat { Bits::field(c.cpuid(0x8000001F, 0).ebx, 0, 6) }
+
+    // The width of linear addresses in the widest paging mode, active or not.
+    fn linearBits(c: CpuModel) → Nat { if has(c, Feature::la57) { 57 } else { 48 } }
+
+    // Repeat the top bit of the widest linear address.
+    fn signExtend(c: CpuModel, la: Bits(64)) → Bits(64) { Bits::sext(64, Bits::slice(la, 0, linearBits(c))) }
+
+    // The address fits the widest paging mode. SDM 3A 4.5, APM 2 1.1.3.
+    fn canonical(c: CpuModel, la: Bits(64)) → Bool { Address::canonicalAt(linearBits(c), la) }
+}
+
+// The core of each of `n` logical processors, and the socket of each core, numbered
+// system-wide. It decides who shares a register, whatever CPUID tells a virtual machine.
+record Topology(n: Nat) {
+    core: Fin(n) → Nat,
+    socket: (core: Nat) → Nat
+}
+
+// Which processors share a model-specific register.
+inductive MsrScope {
+    processor,
+    core,
+    socket
+}
+
+record Config(n: Nat) {
+    cpu: Fin(n) → CpuModel,
+    topology: Topology(n),
+    // Which registers outside `Regs` the platform holds, and who shares each. One not held has no
+    // fixed value.
+    msrScope: Bits(32) → Option<MsrScope>,
+    // The page numbers of ordinary cached memory, which keeps what is stored. That excludes holes,
+    // ROM, the APIC's page, ranges kept for enclaves, trust domains or system management mode,
+    // addresses whose key ID is not zero, and memory written through them. Pages that software maps
+    // with another type at any time may be left out, for the whole run.
+    ramPage: Nat → Bool,
+    // In a valid configuration it admits whatever any processor may do.
+    profile: Profile
+}
+
+namespace Config {
+    fn isRam({ n: Nat }, cfg: Config(n), a: PAddr) → Bool { cfg.ramPage(a / Address::pageBytes) }
 }

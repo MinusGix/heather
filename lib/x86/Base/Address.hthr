@@ -5,6 +5,7 @@
 // scripts/rattle-import. Change the script, not this file.
 import x86::Base::Bits;
 import x86::Base::Size;
+import x86::Base::Table;
 import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -30,8 +31,44 @@ namespace Loc {
 // Bytes with their addresses.
 fn Bytes → Sort { List<Pair<PAddr, Byte>> }
 
+// One byte of a read-modify-write.
+record ByteUpdate {
+    addr: PAddr,
+    old: Byte,
+    new: Byte
+}
+
+fn Contents → Sort { Table<PAddr, Byte> }
+
+namespace Address {
+    fn overlap(l, m: Loc) → Bool { List::any(l, List::contains(m)) }
+}
+
 namespace Loc {
     fn place({ n: Nat }, loc: Loc, v: Bits(n)) → Bytes { List::map(|x| MkPair(x.fst, Bits::lane(v, 8, x.snd)), List::zipIdx(loc)) }
+
+    fn change({ n: Nat }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> { List::map(|x| ByteUpdate(addr = x.fst, old = Bits::lane(old, 8, x.snd), new = Bits::lane(new, 8, x.snd)), List::zipIdx(loc)) }
+}
+
+namespace Bytes {
+    fn loc(bytes: Bytes) → Loc { List::map(|x| x.fst, bytes) }
+}
+
+namespace Address {
+    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| MkPair(c.addr, c.old), changes) }
+
+    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| MkPair(c.addr, c.new), changes) }
+
+    // The byte at `a` after writing `bytes` over `b`.
+    fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte { List::foldl(|b, x| if beq(a, x.fst) { x.snd } else { b }, b, bytes) }
+}
+
+namespace Contents {
+    fn holds(t: Contents, bytes: Bytes) → Bool { List::all(bytes, |x| beq(Table::get(t, x.fst), x.snd)) }
+
+    fn write(t: Contents, bytes: Bytes) → Contents { List::foldl(|t, x| Table::set(t, x.fst, x.snd), t, bytes) }
+
+    fn read(t: Contents, n: Nat, loc: Loc) → Bits(n) { Bits::ofBytes(n, List::map(Table::get(t), loc)) }
 }
 
 namespace Address {
@@ -40,5 +77,5 @@ namespace Address {
 }
 
 namespace Size32Up {
-    fn wrap(width: Size32Up, x: Bits(64)) → Bits(64) { Bits::zext(64, Bits::zext(Size::bits(size(width)), x)) }
+    fn wrap(width: Size32Up, x: Bits(64)) → Bits(64) { Bits::zext(64, Bits::zext(Size::bits(Size32Up::size(width)), x)) }
 }

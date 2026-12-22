@@ -1,0 +1,159 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The timer and the other local sources of interrupts. SDM 3A 13.5, APM 2 16.4.
+// Translated from Rattle's X86/Msr/Lvt.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Machine::ApicRules;
+import x86::Machine::Request;
+import x86::Msr::Icr;
+import x86::Msr::Masks;
+import x86::Sem::Fault;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Apic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace Lvt {
+    // Every entry has a vector, a status bit (12) and a mask (16).
+    fn basicBits → Bits(64) { bv(0x110FF, 64) }
+
+    fn modeBits → Bits(64) { bv(0x700, 64) }
+
+    // Polarity (13), a second status bit (14) and trigger (15).
+    fn pinBits → Bits(64) { bv(0xE000, 64) }
+
+    // Writing an illegal vector may be an error, even if the source is masked.
+    fn checkVector(v: Bits(64)) → Sem(Unit) { Sem::when(beq(DeliveryMode::of(v), DeliveryMode::fixed) && (! Apic::legalVector(Bits::slice(v, 0, 8))), Sem::maybe(Icr::report(ApicError::receivedIllegal))) }
+
+    fn setCountdown(f: Countdown → Countdown) → Sem(Unit) { Registers::writeApic(|a| a with { timer = a.timer with { countdown = f(a.timer.countdown) } }) }
+
+    // Entering or leaving deadline mode disarms the timer.
+    fn changeMode(periodic, toDeadline: Bool, z: Countdown) → Countdown {
+        match z {
+            counting(_, initial, current) => if toDeadline { Countdown::deadline(bv(0, 64)) } else { Countdown::counting(periodic, initial, current) },
+            deadline(time) => if toDeadline { Countdown::deadline(time) } else { Countdown::counting(periodic, bv(0, 32), bv(0, 32)) }
+        }
+    }
+
+    // An interrupt on its way may take the new vector, and is then lost if that is illegal. The vector
+    // acts first, then the mask, then the mode.
+    fn writeTimer(v: Bits(64)) → Sem(Unit) {
+        let entry = LvtEntry::ofBits(v);
+        let periodic = Bits::bit(v, 17);
+        let tscDeadline = Bits::bit(v, 18);
+        <- Fault::stuckUnless(beq(entry.mode, DeliveryMode::fixed) && (! (periodic && tscDeadline)));
+        let follows <- Sem::anyBool;
+        <- Registers::writeApic(|a| {
+            let alarm = Option::map(|old| if follows { entry.vector } else { old }, a.timerPending);
+            a with { timer = a.timer with { vector = entry.vector }, timerPending = Option::filter(Apic::legalVector, alarm) }
+        });
+        <- Registers::writeApic(|a| a with { timer = a.timer with { masked = entry.masked || (! a.enabled) } });
+        <- setCountdown(changeMode(periodic, tscDeadline));
+        checkVector(v)
+    }
+
+    // Bit 12 reports whether an interrupt is on its way.
+    fn timerBits(a: Apic, periodic, isDeadline: Bool) → Bits(64) { Bits::zext(64, a.timer.vector) | Bits::ofFlags(64, [MkPair(12, Option::isSome(a.timerPending)), MkPair(16, a.timer.masked), MkPair(17, periodic), MkPair(18, isDeadline)]) }
+
+    fn startCount(n: Bits(32), c: Countdown) → Countdown {
+        match c {
+            counting(periodic, _, _) => Countdown::counting(periodic, n, n),
+            _ => c
+        }
+    }
+
+    fn setDeadline(time: Bits(64), c: Countdown) → Countdown {
+        match c {
+            deadline(_) => Countdown::deadline(time),
+            _ => c
+        }
+    }
+
+    // The timer may raise an extra interrupt, which leaves the deadline set, or be due early.
+    fn writeDeadline(time: Bits(64)) → Sem(Unit) {
+        let t = (<- Sem::ask(Req::readApic)).timer;
+        let armed = Countdown::hasDeadline(setDeadline(time, t.countdown));
+        <- Sem::whenShownIf(Choice::deadlineWriteInterrupts, armed && (! t.masked) && Apic::legalVector(t.vector), {
+            <- Registers::writeApic(|a| Apic::admitTimer(a) with { timerPending = Some(t.vector) });
+            Icr::post(ApicSignal::timer, Destination::one(CpuModel::apicId((<- Sem::cpu))))
+        });
+        let early <- if (<- Sem::showsIf(Choice::deadlineWriteInterrupts, armed)) { Sem::anyUpTo(Bits::toNat(time) - 1) } else { Sem::pure(0) };
+        <- Registers::writeApic(|a| a with { timerEarly = Bits::ofNat(64, early) });
+        setCountdown(setDeadline(time - Bits::ofNat(64, early)))
+    }
+
+    // A count in its last step wraps to the largest value.
+    fn underflow(c: Countdown) → Countdown {
+        match c {
+            counting(periodic, initial, current) => Countdown::counting(periodic, initial, if beq(current, bv(1, 32)) { Bits::allOnes(32) } else { current }),
+            _ => c
+        }
+    }
+
+    fn writeDivider(v: Bits(4)) → Sem(Unit) {
+        <- Registers::writeApic(|a| a with { divider = v });
+        Sem::whenShown(Choice::lastCountFree, setCountdown(underflow))
+    }
+
+    // A count may be seen at zero before it reloads. On AMD the initial value may read as one more,
+    // against APM 2 16.4.1.
+    fn readCount(periodic: Bool, initial, current: Bits(32)) → Sem(Bits(64)) {
+        let idle <- Sem::anyBoolIf(periodic && beq(current, initial));
+        let over <- Sem::anyBoolIf((<- Sem::quirk(Quirk::amdApic)) && beq(current, initial) && bne(current, bv(0, 32)));
+        if (<- Sem::showsIf(Choice::lastCountFree, beq(current, bv(1, 32)))) { Sem::anyOf(Bits::setBit((<- Masks::anyWithin(Masks::bitsBelow(32))), 31, true), [bv(0, 64), bv(2, 64)]) } else { Sem::pure(if idle { bv(0, 64) } else { Bits::zext(64, current + Bits::ofBool(32, over)) }) }
+    }
+
+    // Deadline mode may leave any initial count behind, so a zero count reads as anything.
+    fn readInitial(x: Countdown) → Sem(Bits(64)) {
+        match x {
+            counting(_, initial, _) => { if beq(initial, bv(0, 32)) && CpuModel::has((<- Sem::cpu), Feature::tscDeadline) { Masks::anyWithin(Masks::bitsBelow(32)) } else { Sem::pure(Bits::zext(64, initial)) } },
+            deadline(_) => Masks::anyWithin(Masks::bitsBelow(32))
+        }
+    }
+
+    // The bits a source sets by itself. The counters mask themselves.
+    fn statusBits(s: LvtSource) → Bits(64) { Bits::ofFlags(64, [MkPair(12, true), MkPair(14, beq(s, LvtSource::lint0) || beq(s, LvtSource::lint1)), MkPair(16, beq(s, LvtSource::counters))]) }
+
+    // When the mask was lost is not tracked.
+    fn losesMask(s: LvtSource) → Sem(Bool) { Sem::showsIf(Choice::pinsLoseMask, beq(s, LvtSource::lint0) || beq(s, LvtSource::lint1)) }
+
+    fn read(a: Apic, s: LvtSource) → Sem(Bits(64)) {
+        let entry = Table::get(a.lvt, s);
+        let lost <- losesMask(s);
+        let seen = entry with { masked = entry.masked && (! lost) };
+        Sem::pure(LvtEntry::toBits(seen) | (<- Masks::anyWithin(statusBits(s))))
+    }
+
+    fn maskIf(off: Bool, e: LvtEntry) → LvtEntry { e with { masked = e.masked || off } }
+
+    fn extraModes(c: CpuModel, y: LvtSource) → List<DeliveryMode> {
+        match y {
+            lint0 => if CpuModel::hasQuirk(c, Quirk::amdApic) { [DeliveryMode::extInt] } else { [DeliveryMode::init, DeliveryMode::extInt] },
+            lint1 => if CpuModel::hasQuirk(c, Quirk::amdApic) { [DeliveryMode::extInt] } else { [DeliveryMode::init, DeliveryMode::extInt] },
+            extended(_) => [DeliveryMode::extInt],
+            _ => Nil
+        }
+    }
+
+    // An illegal vector for errors is not modelled.
+    fn write(v: Bits(64), s: LvtSource) → Sem(Unit) {
+        let entry = maskIf(! (<- Sem::ask(Req::readApic)).enabled, LvtEntry::ofBits(v));
+        let defined = List::contains(Cons(DeliveryMode::fixed, Cons(DeliveryMode::smi, Cons(DeliveryMode::nmi, extraModes((<- Sem::cpu), s)))), entry.mode);
+        <- Fault::mayGpIf(! defined);
+        <- Fault::stuckUnless((entry.masked && (! (<- losesMask(s)))) || (defined && bne(entry.mode, DeliveryMode::smi)));
+        <- Fault::stuckUnless(entry.masked || bne(s, LvtSource::error) || bne(entry.mode, DeliveryMode::fixed) || Apic::legalVector(entry.vector));
+        <- Registers::writeApic(|a| a with { lvt = Table::set(a.lvt, s, entry) });
+        checkVector(v)
+    }
+}

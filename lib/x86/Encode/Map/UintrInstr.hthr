@@ -1,0 +1,46 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of user interrupts.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/UintrInstr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Feature;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Init::Basic;
+import x86::Syntax::System;
+import x86::Encode::Field::{ Field::rmGpr };
+
+namespace UintrInstr {
+    fn uintrForms(x: UintrInstr) → List<Form> {
+        match x {
+            clui => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEE), When::has(Feature::uintr)], Nil),
+            stui => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEF), When::has(Feature::uintr)], Nil),
+            testui => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xED), When::has(Feature::uintr)], Nil),
+            uiret => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEC), When::has(Feature::uintr)], Nil),
+            senduipi(index) => Form::op(0x0FC7, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(6), When::has(Feature::uintr)], [Field::rmGpr(index)])
+        }
+    }
+}

@@ -409,3 +409,16 @@ inductive Alignment {
     unaligned,
     aligned
 }
+
+namespace Alignment {
+    fn position(x: Alignment) → Nat {
+        match x {
+            unaligned => 0,
+            aligned => 1
+        }
+    }
+}
+
+instance DecidableEq<Alignment> {
+    beq := |a, b| beq(Alignment::position(a), Alignment::position(b))
+}

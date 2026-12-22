@@ -1,0 +1,64 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Mask registers.
+// Translated from Rattle's X86/Insn/Simd/Opmask.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Packed;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::Simd::SimdCompare;
+import x86::Insn::Simd::VecMemory;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+
+namespace Opmask {
+    fn readLowMask(m: Nat, k: KReg) → Sem(Bits(m)) { Sem::pure(Bits::zext(m, (<- VecMemory::readMask(k)))) }
+
+    fn writeLowMask({ n: Nat }, k: KReg, x: Bits(n)) → Sem(Unit) { VecMemory::writeMask(k, Bits::zext(64, x)) }
+}
+
+namespace MaskMove {
+    fn run(size: Size, y: MaskMove) → Sem(Unit) {
+        match y {
+            copy(dst, src) => { Opmask::writeLowMask(dst, (<- Opmask::readLowMask(Size::bits(size), src))) },
+            fromGpr(dst, src) => { Opmask::writeLowMask(dst, (<- ReadWrite::readGpr(size, src))) },
+            toGpr(dst, src) => { ReadWrite::writeGprZx(dst, (<- Opmask::readLowMask(Size::bits(size), src))) },
+            fromMem(dst, src) => { Opmask::writeLowMask(dst, (<- ReadWrite::readMem(size, src))) },
+            toMem(dst, src) => { ReadWrite::writeMem(size, dst, (<- Opmask::readLowMask(Size::bits(size), src))) }
+        }
+    }
+}
+
+namespace Opmask {
+    fn run(x: Opmask) → Sem(Unit) {
+        match x {
+            kmov(size, operands) => MaskMove::run(size, operands),
+            binary(op, size, dst, left, right) => { writeLowMask(dst, MaskOp::apply((<- readLowMask(Size::bits(size), left)), (<- readLowMask(Size::bits(size), right)), op)) },
+            knot(size, dst, src) => { writeLowMask(dst, BitVec::complement((<- readLowMask(Size::bits(size), src)))) },
+            kshift(direction, size, dst, src, count) => { writeLowMask(dst, Direction::shift((<- readLowMask(Size::bits(size), src)), Bits::toNat(count), direction)) },
+            kunpck(half, dst, high, low) => { writeLowMask(dst, BitVec::append((<- readLowMask(Size::bits(Size32Down::size(half)), high)), (<- readLowMask(Size::bits(Size32Down::size(half)), low)))) },
+            ktest(size, left, right) => { SimdCompare::setTestFlags((<- readLowMask(Size::bits(size), left)), (<- readLowMask(Size::bits(size), right))) },
+            kortest(size, left, right) => {
+                let x = (<- readLowMask(Size::bits(size), left)) | (<- readLowMask(Size::bits(size), right));
+                SimdCompare::setZeroCarry(beq(x, bv(0, Size::bits(size))), beq(x, Bits::allOnes(Size::bits(size))))
+            },
+            signsToMask(lane, length, dst, src) => { VecMemory::writeMask(dst, Packed::signBits(Size::bits(lane), (<- VecOperand::readVec(Length::bits(length), src)))) },
+            maskToLanes(lane, length, dst, src) => {
+                let k <- VecMemory::readMask(src);
+                VecOperand::writeVec(Encoding::evex, dst, Bits::ofLanes(Length::bits(length), Size::bits(lane), |i| Packed::filled(Size::bits(lane), Bits::bit(k, i))))
+            },
+            vpbroadcastmb2q(length, dst, src) => { VecOperand::writeVec(Encoding::evex, dst, Shuffle::replicate(Length::bits(length), Bits::zext(64, (<- readLowMask(8, src))))) },
+            vpbroadcastmw2d(length, dst, src) => { VecOperand::writeVec(Encoding::evex, dst, Shuffle::replicate(Length::bits(length), Bits::zext(32, (<- readLowMask(16, src))))) }
+        }
+    }
+}

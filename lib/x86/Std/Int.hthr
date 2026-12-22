@@ -13,6 +13,13 @@ namespace Int {
     }
 
     fn blt(a, b: Int) → Bool { ! ble(b, a) }
+
+    fn neg_of_nat(n: Nat) → Int {
+        match n {
+            Zero => OfNat(0),
+            Succ(k) => NegSucc(k)
+        }
+    }
 }
 
 instance Add<Int> {

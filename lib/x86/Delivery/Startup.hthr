@@ -1,0 +1,101 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// INIT puts a processor in real mode, the 16-bit mode without protection or paging. Vector
+// registers and most MSRs are kept. Cached translations may be kept too (SDM 3A Table 12-1 against
+// 12.1, APM 2 Table 14-1 against 5.5.3). SDM 3A 11.4, APM 2 14.1.
+// Translated from Rattle's X86/Delivery/Startup.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Access;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Apic;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Debug;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Regs {
+    // The registers after INIT: real mode at the reset address, with EDX identifying the processor.
+    // Registers not set here are kept.
+    fn afterInit(r: Regs, c: CpuModel) → Regs {
+        let cleared = List::foldl(|t, n| Table::set(t, Gpr::ofNumber(n), bv(0, 64)), r.gpr, List::range(16));
+        {
+            let data = Segment::initial(Selector::null(Segment::ring0), bv(0, 64));
+            {
+                let low: TableRegister = TableRegister(base = bv(0, 64), limit = bv(0xFFFF, 16));
+                r with { gpr = Table::set(cleared, Gpr::rdx, Bits::zext(64, CpuModel::modelLeaf(c).eax)), rip = bv(0xFFF0, 64), flags = Flags::ofBits(bv(0, 64)), systemFlags = SystemFlags::ofBits(bv(0, 64)), cs = Segment::initial(Selector::ofBits(bv(0xF000, 16)), bv(0xFFFF0000, 64)), ss = data, ds = data, es = data, fs = data, gs = data, cpl = Segment::ring0, gdtr = low, idtr = low, ldtr = SystemSegment(selector = Selector::null(Segment::ring0), table = TableRegister::table(low), accessRights = bv(0x82, 16)), tr = Tss(toSystemSegment = SystemSegment(selector = Selector::null(Segment::ring0), table = TableRegister::table(low), accessRights = bv(0x8B, 16)), size = Size16To32::b32), cr0 = r.cr0 with { pe = false, mp = false, em = false, ts = false, ne = false, wp = false, am = false, pg = false, spare = bv(0, 64) }, cr2 = bv(0, 64), cr3 = Cr3::ofBits(bv(0, 64)), cr4 = Cr4::ofBits(bv(0, 64)), cr8 = bv(0, 4), efer = Efer::initial, debug = Debug::initial with { mask = r.debug.mask, debugCtl = r.debug.debugCtl }, virt = Virt::afterInit(r.virt), hidden = HiddenRegs::initial with { xrstorInfo = r.xrstorInfo } }
+            }
+        }
+    }
+}
+
+namespace Startup {
+    // APM 2 Table 16-2 leaves AMD's further sources unmasked; 16.3.1 masks every source.
+    fn unmaskExtended(a: Apic, s: LvtSource) → LvtEntry {
+        match s {
+            extended(_) => LvtEntry::initial with { masked = false },
+            _ => Table::get(a.lvt, s)
+        }
+    }
+
+    // SDM 3A Table 12-1 omits them, so INIT may clear each of SSP, the saved one for level 0, which
+    // FRED shares, and the other CET registers.
+    fn clearCet → List<Regs → Regs> { [|r| r with { ssp = bv(0, 64) }, |r| r with { cet = Cet::save(r.cet, Segment::ring0, bv(0, 64)) }, |r| r with { cet = Cet::save(Cet::initial, Segment::ring0, Table::get(r.cet.plSsp, Segment::ring0)) }] }
+
+    fn readableCode → SegmentKind { SegmentKind::codeSegment(CodeSize::code16, true, false) }
+
+    // A non-maskable interrupt that arrived earlier, or its source, may be lost. User interrupts
+    // may be masked and lose their requests and vector, and CET registers may be cleared, on Intel also
+    // the base for SWAPGS (against SDM 3A 12.1). On AMD, CS may be code, the task 16-bit (APM 2 Table
+    // 14-2) or marked as a local table, and XCR0, XSS and breakpoint masks reset (against 14-1, 14-2);
+    // a dropped request may leave a spurious interrupt.
+    fn begin → Sem(Unit) {
+        <- Sem::maybe(Registers::writeApic(|a| a with { nmiPending = false }));
+        <- Sem::maybe(Registers::writeApic(|a| a with { nmiSources = bv(0, 16) }));
+        <- Sem::maybe(Registers::writeApic(|a| a with { lvt = Table::ofFn(unmaskExtended(a)) }));
+        let settle = Registers::writeApic(|a| a with { priorityRaced = false });
+        <- if (<- Sem::quirk(Quirk::amdApic)) { Sem::maybe(settle) } else { settle };
+        <- Sem::when((<- Sem::regs).uintr.uif, Sem::maybe(Registers::setUintr(|u| u with { uif = false })));
+        <- Sem::maybe(Registers::setUintr(|u| u with { uirr = bv(0, 64) }));
+        <- Sem::maybe(Registers::setUintr(|u| u with { uinv = bv(0, 8) }));
+        <- Sem::forM(|clear| Sem::maybe(Sem::modifyRegs(clear)), clearCet);
+        <- Sem::when(! (<- Sem::quirk(Quirk::amdInit)), Sem::maybe(Sem::modifyRegs(|r| r with { kernelGsBase = bv(0, 64) })));
+        <- Sem::whenQuirk(Quirk::amdInit, {
+            <- Sem::maybe(Sem::modifyRegs(|r| r with { xss = bv(0, 64) }));
+            <- Sem::maybe(Sem::modifyRegs(|r| r with { cs = r.cs with { kind = readableCode } }));
+            let rights <- Sem::anyOf(bv(0x83, 16), [bv(0x82, 16)]);
+            <- Sem::maybe(Sem::modifyRegs(|r| r with { tr = r.tr with { accessRights = rights, size = Size16To32::b16 } }));
+            <- Sem::unlessShownBare(Choice::initKeepsControls, Sem::modifyRegs(|r| r with { xcr0 = Option::getD(Xcr0::ofBits(bv(1, 64)), r.xcr0) }));
+            Sem::unlessShownBare(Choice::initKeepsControls, Sem::modifyRegs(|r| r with { debug = r.debug with { mask = Debug::initial.mask } }))
+        });
+        <- Registers::usuallyKeepUpperHalves(Choice::initUpperHalvesFree);
+        Access::fence(Fence::discardPrefetch)
+    }
+
+    fn init → Sem(Unit) {
+        let c <- Sem::cpu;
+        <- Sem::persist(|x| Regs::afterInit(x, c));
+        if (<- Sem::ask(Req::readApic)).bsp { begin } else { Sem::stop(Stop::waitForSipi) }
+    }
+
+    fn sipi(page: Bits(8)) → Sem(Unit) {
+        let cs = Segment::initial(Selector::ofBits(BitVec::append(page, bv(0, 8))), Bits::zext(64, BitVec::append(page, bv(0, 12))));
+        <- Sem::modifyRegs(|r| r with { cs = cs, rip = bv(0, 64) });
+        begin
+    }
+}

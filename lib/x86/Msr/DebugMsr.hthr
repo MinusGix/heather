@@ -1,0 +1,82 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs that extend the debug registers. SDM 3B 20.4.1 and 21.4.2, APM 2 13.1.1.6 and
+// 13.1.7.
+// Translated from Rattle's X86/Msr/DebugMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Msr::MsrRule;
+import x86::Msr::MsrSpec;
+import x86::Msr::PlatformMsr;
+import x86::Sem::Sem;
+import x86::State::Debug;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+inductive DebugMsr {
+    debugCtl,
+    mask(i: Bits(2))
+}
+
+namespace DebugMsr {
+    fn debugCtlIndex → Bits(32) { bv(0x1D9, 32) }
+
+    fn ofIndex(index: Bits(32)) → Option<DebugMsr> { List::lookup(index, [MkPair(debugCtlIndex, DebugMsr::debugCtl), MkPair(bv(0xC0011019, 32), DebugMsr::mask(bv(1, 2))), MkPair(bv(0xC001101A, 32), DebugMsr::mask(bv(2, 2))), MkPair(bv(0xC001101B, 32), DebugMsr::mask(bv(3, 2))), MkPair(bv(0xC0011027, 32), DebugMsr::mask(bv(0, 2)))]) }
+
+    fn implemented(c: CpuModel, y: DebugMsr) → Bool {
+        match y {
+            debugCtl => true,
+            mask(_) => CpuModel::has(c, Feature::breakpointMasks)
+        }
+    }
+
+    // Branch recording may be absent, or stopped by a counter's interrupt.
+    fn read(d: Debug, y: DebugMsr) → Sem(Bits(64)) {
+        match y {
+            debugCtl => Masks::disturb(Bits::ofBool(64, d.debugCtl.lbr), DebugCtl::toBits(d.debugCtl)),
+            mask(i) => Sem::pure(Bits::zext(64, Table::get(d.mask, i)))
+        }
+    }
+
+    // Storing branches in memory (bit 7) is not modelled. AMD's unused bits vary by family.
+    fn debugCtlRule(c: CpuModel) → MsrRule {
+        let writable = Masks::bitsAt([0, 1]) | CpuModel::bitsFor(c, [MkPair(2, Feature::busLockDetect), MkPair(15, Feature::rtm)]);
+        {
+            let intelDefined = Masks::bitsBelow(16) & (BitVec::complement(Masks::bitsAt([3, 4, 5])));
+            if CpuModel::hasQuirk(c, Quirk::amdRegisters) { MsrRule::control(writable, Masks::everyBit) } else { MsrRule::control(writable, intelDefined) with { unmodelled = Masks::bitsAt([7]) } }
+        }
+    }
+
+    // Bit 14 can change if a capability register reports it. SDM 3B 22.8.
+    fn debugCtlRuleFor(changed: Bits(64)) → Sem(MsrRule) {
+        let rule = debugCtlRule(CpuModel::asReported((<- Sem::cpu)));
+        if ! Bits::bit(changed, 14) { Sem::pure(rule) } else { Sem::pure(rule with { writable = Bits::setBit(rule.writable, 14, (<- PlatformMsr::freezesInSmm)) }) }
+    }
+
+    // The bits that some kind of breakpoint uses.
+    fn maskRule(c: CpuModel, i: Bits(2)) → MsrRule { MsrRule::control(Masks::bitsBelow(if CpuModel::has(c, Feature::wideBreakpointMasks) || beq(i, bv(0, 2)) { 32 } else { 12 }), Masks::everyBit) }
+
+    fn write(reg: DebugMsr, v: Bits(64)) → Sem(Unit) {
+        let d = (<- Sem::regs).debug;
+        match reg {
+            debugCtl => {
+                let old = DebugCtl::toBits(d.debugCtl);
+                let kept <- MsrRule::accept((<- debugCtlRuleFor(old ^ v)), old, v);
+                Sem::modifyRegs(|r| r with { debug = d with { debugCtl = DebugCtl::ofBits(kept) } })
+            },
+            mask(i) => {
+                let kept <- MsrRule::accept(maskRule(CpuModel::asReported((<- Sem::cpu)), i), Bits::zext(64, Table::get(d.mask, i)), v);
+                Sem::modifyRegs(|r| r with { debug = d with { mask = Table::set(d.mask, i, Bits::zext(32, kept)) } })
+            }
+        }
+    }
+
+    fn spec(reg: DebugMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |r| read(r.debug, reg), write(reg)) }
+}

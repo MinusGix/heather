@@ -1,0 +1,135 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// ERETS and ERETU return from an event delivered with FRED. Neither serializes. SDM 3A 8.4,
+// 2A ERETS and ERETU.
+// Translated from Rattle's X86/Insn/System/FredReturn.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Quirk;
+import x86::Delivery::FredDelivery;
+import x86::Init::Basic;
+import x86::Insn::System::FarTransfer;
+import x86::Sem::Breakpoint;
+import x86::Sem::BusLock;
+import x86::Sem::ControlFlow;
+import x86::Sem::Fault;
+import x86::Sem::Registers;
+import x86::Sem::SegmentLoad;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::Sem::ShadowFrame;
+import x86::Sem::Stack;
+import x86::State::Control;
+import x86::State::Fred;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+// `cs` and `ss` carry more bits above the selectors.
+record EventFrame {
+    rip: Bits(64),
+    cs: Bits(64),
+    rflags: Bits(64),
+    rsp: Bits(64),
+    ss: Bits(64)
+}
+
+namespace EventFrame {
+    fn level(f: EventFrame) → StackLevel { Bits::slice(f.cs, 16, 2) }
+
+    fn awaitsEndbranch(f: EventFrame) → Bool { Bits::bit(f.cs, 18) }
+
+    fn followsSti(f: EventFrame) → Bool { Bits::bit(f.ss, 16) }
+
+    fn endsCall(f: EventFrame) → Bool { Bits::bit(f.ss, 17) }
+
+    fn endsNmi(f: EventFrame) → Bool { Bits::bit(f.ss, 18) }
+
+    // Word `i` above the error code.
+    fn word(i: Nat, valid: Bits(64) → Bool) → Sem(Bits(64)) {
+        let x <- Stack::stackWord(Size::b64, 8 * i);
+        <- Fault::gpIf(! valid(x));
+        Sem::pure(x)
+    }
+
+    fn validFlags(x: Bits(64)) → Bool { beq(Flags::toBits(Flags::ofBits(x)) | SystemFlags::toBits(SystemFlags::ofBits(x) with { vm = false }), x) }
+
+    // Each word may be checked before the others are read.
+    fn read(rip, cs, rflags, ss: Bits(64) → Bool) → Sem(EventFrame) {
+        <- Fault::stuckUnless((<- Sem::quirk(Quirk::fredDocumented)));
+        let flags = word(3, |x| validFlags(x) && rflags(x));
+        let stack = Sem::par(word(4, |_| true), word(5, |x| beq(Bits::slice(x, 19, 13), bv(0, 13)) && ss(x)));
+        let pair <- Sem::par(Sem::par(word(1, rip), word(2, cs)), Sem::par(flags, stack));
+        Sem::pure(EventFrame(rip = pair.fst.fst, cs = pair.fst.snd, rflags = pair.snd.fst, rsp = pair.snd.snd.fst, ss = pair.snd.snd.snd))
+    }
+
+    // The single-step trap of a system call or INT n comes after the return.
+    fn finish(f: EventFrame) → Sem(Unit) {
+        <- Registers::setRflags(f.rflags);
+        <- Sem::modifyRegs(|r| r with { nmiBlocked = r.nmiBlocked && (! endsNmi(f)) });
+        Sem::when(endsCall(f) && (<- Sem::regs).systemFlags.tf, Breakpoint::singleStepTrap)
+    }
+}
+
+namespace FredReturn {
+    // A return to a lower level must leave this level's shadow stack empty.
+    fn resumeShadow(f: EventFrame) → Sem(Unit) {
+        let r <- Sem::regs;
+        let level = r.fred.config.level;
+        <- Sem::raiseIf(bne(Bits::toNat(r.ssp) % 8, 0), Exception::controlProtection(ControlFault::farReturn));
+        let ssp <- ShadowFrame::popShadowFrame(r, Bits::slice(f.cs, 16, 48));
+        <- Fault::gpIf(! CpuModel::canonical((<- Sem::cpu), ssp));
+        <- Sem::raiseIf(Bits::ult(EventFrame::level(f), level) && bne(Regs::fredSsp(r, level), r.ssp + bv(24, 64)), Exception::controlProtection(ControlFault::farReturn));
+        ControlFlow::setSsp(ssp)
+    }
+
+    fn execErets → Sem(Unit) {
+        let r <- Sem::startRegs;
+        let f <- EventFrame::read(Segmentation::canonical(r), |x| beq(x >> 19, bv(0, 64)) && beq(Bits::slice(x, 0, 16), Selector::toBits(r.cs.selector)), |_| true, |x| beq(Bits::slice(x, 0, 16), Selector::toBits(r.ss.selector)));
+        <- Stack::jump(f.rip);
+        <- Sem::when(Regs::shadowActive(r), resumeShadow(f));
+        <- Registers::setGpr(Gpr::rsp, f.rsp);
+        <- Sem::when(Bits::ult(EventFrame::level(f), r.fred.config.level), Sem::modifyRegs(FredDelivery::setFred(|x| Fred::atLevel(x, EventFrame::level(f)))));
+        <- Sem::when(EventFrame::awaitsEndbranch(f), ControlFlow::waitUnlessSuppressed);
+        <- Sem::when(EventFrame::followsSti(f) && SystemFlags::ofBits(f.rflags).ie && bne(r.interruptShadow, InterruptShadow::sti), Sem::modifyRegs(|s| s with { interruptShadow = InterruptShadow::sti }));
+        EventFrame::finish(f)
+    }
+
+    // The selectors SYSRET would load need no descriptors.
+    fn loadUserSegments(cs, ss: Selector) → Sem(Unit) {
+        let r <- Sem::regs;
+        let usual: Selector → Bits(13) → Bool = |s, k| beq(Selector::toBits(s), Selector::toBits(Selector::plus(r.star.user, k)));
+        if usual(ss, bv(1, 13)) && (usual(cs, bv(0, 13)) || usual(cs, bv(2, 13))) {
+            <- SegmentLoad::setCode(if usual(cs, bv(0, 13)) { Segment::flatCode32(cs, Segment::ring3) } else { Segment::flatCode64(cs, Segment::ring3) }, Segment::ring3);
+            SegmentLoad::setSegment(Seg::ss, Segment::flatData(ss, Segment::ring3))
+        } else {
+            <- Sem::modifyRegs(|s| s with { cpl = Segment::ring3 });
+            let pair <- BusLock::parLocking(FarTransfer::returnCode(cs), SegmentLoad::loadStack(ss));
+            <- SegmentLoad::setCode(pair.fst, Segment::ring3);
+            SegmentLoad::setSegment(Seg::ss, pair.snd)
+        }
+    }
+
+    fn execEretu → Sem(Unit) {
+        let old <- Sem::regs;
+        <- Fault::gpIf(bne(old.fred.config.level, bv(0, 2)));
+        let f <- EventFrame::read(|_| true, |x| beq(x >> 16, bv(0, 64)) && beq(Bits::slice(x, 0, 2), Segment::ring3), |x| beq(SystemFlags::ofBits(x).iopl, Segment::ring0), |x| beq(Bits::slice(x, 0, 2), Segment::ring3));
+        <- loadUserSegments(Selector::ofBits(Bits::slice(f.cs, 0, 16)), Selector::ofBits(Bits::slice(f.ss, 0, 16)));
+        let r <- Sem::regs;
+        <- Stack::jump(Size32Up::wrap(Regs::addressWidth(r), f.rip));
+        <- Sem::when(Regs::shadowActive(r), ControlFlow::setSsp(Table::get(r.cet.plSsp, Segment::ring3)));
+        <- Fault::gpIf(Regs::sspTooHigh((<- Sem::regs)));
+        <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp, Regs::fredSsp(old, bv(0, 2))), Exception::controlProtection(ControlFault::farReturn));
+        <- Registers::setGpr(Gpr::rsp, Size32Up::wrap(Regs::addressWidth(r), f.rsp));
+        <- SegmentLoad::swapGs;
+        EventFrame::finish(f)
+    }
+}

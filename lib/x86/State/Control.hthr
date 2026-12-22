@@ -58,6 +58,9 @@ namespace Flags {
             of => f with { of = b }
         }
     }
+
+    // Set `flag` to `b` and clear the other arithmetic flags.
+    fn only(flag: Flag, b: Bool, f: Flags) → Flags { set(ofBits(bv(0, 64)) with { df = f.df }, b, flag) }
 }
 
 // The bits of RFLAGS that control traps, interrupts and checks. `ie` is IF.
@@ -72,6 +75,12 @@ record SystemFlags {
     vip: Bool,
     id: Bool,
     iopl: Bits(2)
+}
+
+namespace SystemFlags {
+    fn toBits(f: SystemFlags) → Bits(64) { Bits::ofFlags(64, [MkPair(1, true), MkPair(8, f.tf), MkPair(9, f.ie), MkPair(12, Bits::bit(f.iopl, 0)), MkPair(13, Bits::bit(f.iopl, 1)), MkPair(14, f.nt), MkPair(16, f.rf), MkPair(17, f.vm), MkPair(18, f.ac), MkPair(19, f.vif), MkPair(20, f.vip), MkPair(21, f.id)]) }
+
+    fn ofBits(x: Bits(64)) → SystemFlags { SystemFlags(tf = Bits::bit(x, 8), ie = Bits::bit(x, 9), nt = Bits::bit(x, 14), rf = Bits::bit(x, 16), vm = Bits::bit(x, 17), ac = Bits::bit(x, 18), vif = Bits::bit(x, 19), vip = Bits::bit(x, 20), id = Bits::bit(x, 21), iopl = Bits::slice(x, 12, 2)) }
 }
 
 // Protection, paging and caching switches. SDM 3A 2.5, APM 2 3.1.1.
@@ -90,6 +99,14 @@ record Cr0 {
     spare: Bits(64)
 }
 
+namespace Cr0 {
+    fn unused → Bits(64) { bv(0x1FFAFFC0, 64) }
+
+    fn toBits(c: Cr0) → Bits(64) { (c.spare & unused) | Bits::ofFlags(64, [MkPair(0, c.pe), MkPair(1, c.mp), MkPair(2, c.em), MkPair(3, c.ts), MkPair(4, true), MkPair(5, c.ne), MkPair(16, c.wp), MkPair(18, c.am), MkPair(29, c.nw), MkPair(30, c.cd), MkPair(31, c.pg)]) }
+
+    fn ofBits(x: Bits(64)) → Cr0 { Cr0(pe = Bits::bit(x, 0), mp = Bits::bit(x, 1), em = Bits::bit(x, 2), ts = Bits::bit(x, 3), ne = Bits::bit(x, 5), wp = Bits::bit(x, 16), am = Bits::bit(x, 18), nw = Bits::bit(x, 29), cd = Bits::bit(x, 30), pg = Bits::bit(x, 31), spare = bv(0, 64)) }
+}
+
 // The root of the page tables. `low` is the context identifier when CR4.PCIDE is set,
 // and holds cache controls otherwise. SDM 3A 5.5.2, APM 2 5.3.2.
 record Cr3 {
@@ -98,6 +115,14 @@ record Cr3 {
     // Addresses in the lower half carry a tag from bit 57 or 48.
     lamU57: Bool,
     lamU48: Bool
+}
+
+namespace Cr3 {
+    fn toBits(c: Cr3) → Bits(64) { Bits::zext(64, BitVec::append(c.frame, c.low)) | Bits::ofFlags(64, [MkPair(61, c.lamU57), MkPair(62, c.lamU48)]) }
+
+    fn ofBits(x: Bits(64)) → Cr3 { Cr3(low = Bits::slice(x, 0, 12), frame = Bits::slice(x, 12, 40), lamU57 = Bits::bit(x, 61), lamU48 = Bits::bit(x, 62)) }
+
+    fn cacheBits(c: Cr3) → Bits(2) { Bits::slice(c.low, 3, 2) }
 }
 
 // Switches for later extensions. SDM 3A 2.5, APM 2 3.1.3.
@@ -133,6 +158,10 @@ record Cr4 {
 }
 
 namespace Cr4 {
+    fn toBits(c: Cr4) → Bits(64) { Bits::ofFlags(64, [MkPair(0, c.vme), MkPair(1, c.pvi), MkPair(2, c.tsd), MkPair(3, c.de), MkPair(4, c.pse), MkPair(5, c.pae), MkPair(6, c.mce), MkPair(7, c.pge), MkPair(8, c.pce), MkPair(9, c.osfxsr), MkPair(10, c.osxmmexcpt), MkPair(11, c.umip), MkPair(12, c.la57), MkPair(13, c.vmxe), MkPair(14, c.smxe), MkPair(16, c.fsgsbase), MkPair(17, c.pcide), MkPair(18, c.osxsave), MkPair(19, c.kl), MkPair(20, c.smep), MkPair(21, c.smap), MkPair(22, c.pke), MkPair(23, c.cet), MkPair(24, c.pks), MkPair(25, c.uintr), MkPair(27, c.lass), MkPair(28, c.lamSup), MkPair(32, c.fred)]) }
+
+    fn ofBits(x: Bits(64)) → Cr4 { Cr4(vme = Bits::bit(x, 0), pvi = Bits::bit(x, 1), tsd = Bits::bit(x, 2), de = Bits::bit(x, 3), pse = Bits::bit(x, 4), pae = Bits::bit(x, 5), mce = Bits::bit(x, 6), pge = Bits::bit(x, 7), pce = Bits::bit(x, 8), osfxsr = Bits::bit(x, 9), osxmmexcpt = Bits::bit(x, 10), umip = Bits::bit(x, 11), la57 = Bits::bit(x, 12), vmxe = Bits::bit(x, 13), smxe = Bits::bit(x, 14), fsgsbase = Bits::bit(x, 16), pcide = Bits::bit(x, 17), osxsave = Bits::bit(x, 18), kl = Bits::bit(x, 19), smep = Bits::bit(x, 20), smap = Bits::bit(x, 21), pke = Bits::bit(x, 22), cet = Bits::bit(x, 23), pks = Bits::bit(x, 24), uintr = Bits::bit(x, 25), lass = Bits::bit(x, 27), lamSup = Bits::bit(x, 28), fred = Bits::bit(x, 32)) }
+
     // The width of linear addresses in long mode.
     fn linearBits(c: Cr4) → Nat { if c.la57 { 57 } else { 48 } }
 }
@@ -152,6 +181,18 @@ record Efer {
     enhancedTlbi: Bool
 }
 
+namespace Efer {
+    fn toBits(c: Efer) → Bits(64) { Bits::ofFlags(64, [MkPair(0, c.sce), MkPair(8, c.lme), MkPair(10, c.lma), MkPair(11, c.nxe), MkPair(12, c.svme), MkPair(14, c.ffxsr), MkPair(15, c.tce), MkPair(18, c.intwb), MkPair(20, c.uaie), MkPair(21, c.aibrse), MkPair(24, c.enhancedTlbi)]) }
+
+    // Ignores the bits that are not modelled.
+    fn known(x: Bits(64)) → Efer { Efer(sce = Bits::bit(x, 0), lme = Bits::bit(x, 8), lma = Bits::bit(x, 10), nxe = Bits::bit(x, 11), svme = Bits::bit(x, 12), ffxsr = Bits::bit(x, 14), tce = Bits::bit(x, 15), intwb = Bits::bit(x, 18), uaie = Bits::bit(x, 20), aibrse = Bits::bit(x, 21), enhancedTlbi = Bits::bit(x, 24)) }
+
+    fn initial → Efer { known(bv(0, 64)) }
+
+    // `none` if a bit that is not modelled is set, such as the retired LMSLE and MCOMMIT.
+    fn ofBits(x: Bits(64)) → Option<Efer> { if beq(toBits(known(x)), x) { Some(known(x)) } else { None } }
+}
+
 // Which groups of registers are enabled. SDM 3A 2.6.
 record Xcr0 {
     x87: Bool,
@@ -166,4 +207,15 @@ record Xcr0 {
     tilecfg: Bool,
     tiledata: Bool,
     apx: Bool
+}
+
+namespace Xcr0 {
+    fn toBits(c: Xcr0) → Bits(64) { Bits::ofFlags(64, [MkPair(0, c.x87), MkPair(1, c.sse), MkPair(2, c.avx), MkPair(3, c.bndregs), MkPair(4, c.bndcsr), MkPair(5, c.opmask), MkPair(6, c.zmmHi256), MkPair(7, c.hi16Zmm), MkPair(9, c.pkru), MkPair(17, c.tilecfg), MkPair(18, c.tiledata), MkPair(19, c.apx)]) }
+
+    fn ofBits(x: Bits(64)) → Option<Xcr0> {
+        let c: Xcr0 = Xcr0(x87 = Bits::bit(x, 0), sse = Bits::bit(x, 1), avx = Bits::bit(x, 2), bndregs = Bits::bit(x, 3), bndcsr = Bits::bit(x, 4), opmask = Bits::bit(x, 5), zmmHi256 = Bits::bit(x, 6), hi16Zmm = Bits::bit(x, 7), pkru = Bits::bit(x, 9), tilecfg = Bits::bit(x, 17), tiledata = Bits::bit(x, 18), apx = Bits::bit(x, 19));
+        if beq(toBits(c), x) { Some(c) } else { None }
+    }
+
+    fn consistent(x: Xcr0) → Bool { x.x87 && (x.sse || (! x.avx)) && beq(x.bndregs, x.bndcsr) && (x.avx || (! x.opmask)) && beq(x.opmask, x.zmmHi256) && beq(x.opmask, x.hi16Zmm) && beq(x.tilecfg, x.tiledata) }
 }

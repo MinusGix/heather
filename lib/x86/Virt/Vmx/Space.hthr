@@ -1,0 +1,90 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The address space that a VMCS describes, and what an exit reports of it.
+// Translated from Rattle's X86/Virt/Vmx/Space.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestWalk;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::PageEntry;
+import x86::Machine::Walk;
+import x86::Msr::Masks;
+import x86::Msr::VmxSupport;
+import x86::Sem::Sem;
+import x86::State::GuestSpace;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Virt::Space;
+
+namespace Vmcs {
+    // `supported` is IA32_VMX_EPT_VPID_CAP. SDM 3C 27.6.11, 3D A.10.
+    fn space(v: Vmcs, host: Regs, supported: Bits(64)) → GuestSpace {
+        let pointer: EptPointer = Vmcs::get(v, Vmcs::eptPointer);
+        {
+            let controls: EptControls = EptControls(fiveLevels = beq(EptPointer::levels(pointer), 5), accessedDirty = EptPointer::setsFlags(pointer), shadowStacks = EptPointer::checksShadowStacks(pointer), writeBack = beq(EptPointer::memoryType(pointer), Bits::toNat(Walk::writeBackType)), modeBased = Vmcs::has(v, VmxControl::modeBasedExecute), pagingWrite = Vmcs::has(v, VmxControl::pagingWrite), executeOnly = Bits::bit(supported, EptCapability::executeOnly), pages2m = Bits::bit(supported, EptCapability::pages2m), pages1g = Bits::bit(supported, EptCapability::pages1g));
+            GuestSpace(asid = if Vmcs::has(v, VmxControl::enableVpid) { Bits::zext(32, Vmcs::get(v, Vmcs::vpid)) } else { bv(0, 32) }, nested = if Vmcs::has(v, VmxControl::ept) { Some(NestedPaging::ept(PageEntry::frame(pointer, 12), controls)) } else { None }, host = Regs::hostPaging(host), pdptes = List::map(Vmcs::get(v), Vmcs::guestPdptes), refused = None, sharesMisses = false, logRoom = if Vmcs::has(v, VmxControl::pml) { Some(Space::logRoom(Vmcs::get(v, Vmcs::pmlIndex))) } else { None }, apicPage = if Vmcs::has(v, VmxControl::apicAccesses) { Some(ApicPage::host(Bits::toNat(Vmcs::get(v, Vmcs::apicAccess)) / Address::pageBytes)) } else { None })
+        }
+    }
+}
+
+namespace Virt {
+    // A bit that a VMX exit leaves undefined, with its usual value.
+    fn usualBit(b: Bool) → Sem(Bool) { Sem::usually(Choice::vmxReportsFree, b) }
+
+    // What an exit saves. SDM 3C 30.3.4.
+    fn savedPdptes → Sem(VmcsFields) {
+        let r = Regs::paging((<- Sem::regs));
+        let loose = if (<- Sem::shows(Choice::vmxReportsFree)) { Masks::everyBit } else { bv(0, 64) };
+        let blur: Bits(64) → Sem(Bits(64)) = |e| Masks::disturb(loose & (if Bits::bit(e, 0) { bv(0xE00, 64) } else { BitVec::complement(bv(1, 64)) }), e);
+        let top <- if Paging::holdsPdptes(r) { Sem::mapM(blur, r.guest.pdptes) } else { Sem::mapM(|_| Sem::anyBits(64), Vmcs::guestPdptes) };
+        Sem::pure(List::zip(Vmcs::guestPdptes, top))
+    }
+}
+
+namespace NestedFault {
+    // The linear address is reported unless there is none.
+    fn linear(f: NestedFault, address: Bits(64)) → Option<Bits(64)> { if beq(f.target.purpose, GuestAccessKind::direct) || beq(f.cause, NestedFaultCause::misconfigured) { None } else { Some(address) } }
+
+    fn pageBits(advanced: Bool, y: GuestAccessKind) → Sem(Bits(3)) {
+        match y {
+            page(user, writable, executable) => if advanced { Sem::pure(Bits::ofFlags(3, [MkPair(0, user), MkPair(1, writable), MkPair(2, ! executable)])) } else { Sem::anyBits(3) },
+            largePage => Sem::anyBits(3),
+            table => Sem::anyBits(3),
+            direct => Sem::anyBits(3)
+        }
+    }
+
+    // A write that reads its place first may also count as a read. SDM 3C 30.2.1.
+    fn alsoRead(readsFirst: Option<Bool>) → Sem(Bool) {
+        match readsFirst {
+            Some(true) => Virt::usualBit(true),
+            Some(false) => Sem::pure(false),
+            None => Sem::anyBool
+        }
+    }
+
+    // All but the bits that depend on the instruction. SDM 3C Table 30-7, Intel erratum EMR96.
+    fn qualification(f: NestedFault, pointer: EptPointer, supported: Bits(64), modeBased: Bool, readsFirst: Option<Bool>) → Sem(Bits(64)) {
+        let acc = f.target.access;
+        let table = GuestAccessKind::isTable(f.target.purpose);
+        let read <- if (! Access::stores(acc)) || (table && EptPointer::setsFlags(pointer)) { Sem::pure(! Access::isFetch(acc)) } else { alsoRead(if table { Some(true) } else { readsFirst }) };
+        let user <- if modeBased { Sem::pure(f.user) } else { Virt::usualBit(f.user) };
+        let checked = EptPointer::checksShadowStacks(pointer) && beq(f.cause, NestedFaultCause::permissions);
+        let shadow <- if checked { Sem::pure(f.shadow) } else { Virt::usualBit(false) };
+        let writable <- if Access::isFetch(acc) && f.shadow { Sem::anyOf(true, [f.writable]) } else { Sem::pure(f.writable) };
+        let page <- pageBits(Bits::bit(supported, EptCapability::advancedReports), f.target.purpose);
+        let known = bne(f.target.purpose, GuestAccessKind::direct);
+        Sem::pure(Bits::splice(Bits::ofFlags(64, [MkPair(0, read), MkPair(1, Access::stores(acc)), MkPair(2, Access::isFetch(acc)), MkPair(3, f.readable), MkPair(4, writable), MkPair(5, f.executable), MkPair(6, user), MkPair(7, known), MkPair(8, known && (! table)), MkPair(13, Access::isShadow(acc)), MkPair(14, shadow)]), 9, page))
+    }
+}

@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The instruction cycle of guests and their hosts, and what a guest does at each entry point.
+// Translated from Rattle's X86/Virt/Cycle.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Cycle;
+import x86::Delivery::Delivery;
+import x86::Init::Basic;
+import x86::Insn::Instr;
+import x86::Insn::StepTrap;
+import x86::Machine::Accept;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::Sem::Breakpoint;
+import x86::Sem::ControlFlow;
+import x86::Sem::Sem;
+import x86::State::Debug;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Syntax::Instr;
+import x86::Virt::Supervise;
+import x86::Virt::Svm::Branch;
+import x86::Virt::Svm::GuestInsn;
+import x86::Virt::Svm::Insn;
+import x86::Virt::Svm::Swap;
+import x86::Virt::Vmx::GuestInsn;
+import x86::Virt::Vmx::Insn;
+import x86::Virt::Vmx::Root;
+
+namespace Virt {
+    // While GIF is clear, no breakpoint is enabled until the instruction starts to run. Under a
+    // hypervisor the flag may be a virtual one, which does not do that.
+    fn muteBreakpoints → Sem(Unit) {
+        let mute: Sem(Unit) = {
+            <- Sem::persist(Breakpoint::setDue(PendingBreakpoint::no));
+            Sem::modifyRegs(|r| r with { debug = r.debug with { dr7 = Dr7::ofBits(bv(0, 64)) } })
+        };
+        Sem::when(Regs::mutesBreakpoints((<- Sem::regs)), { if CpuModel::has((<- Sem::cpu), Feature::hypervisor) { Sem::maybe(mute) } else { mute } })
+    }
+
+    fn onHost(i: Instr) → Sem(Unit) {
+        match i {
+            vmx(op) => VmxOp::exec(op),
+            svm(op) => SvmOp::exec(op),
+            _ => { if Virt::isBare((<- Sem::regs).virt) { Virt::onSvmHost(i) } else { VmxRoot::dispatch(i) } }
+        }
+    }
+
+    // The meaning of an instruction where the processor does not run plainly.
+    fn run(i: Instr) → Sem(Unit) {
+        let start <- Sem::startRegs;
+        <- Sem::when(Regs::mutesBreakpoints(start), Sem::modifyRegs(|r| r with { debug = start.debug }));
+        <- Sem::when(! Instr::isBranchTarget((<- Sem::regs), i), ControlFlow::checkEndbranch);
+        <- Virt::followingBranches(i, Virt::byGuest(|x| VmxGuest::run(x, i), |x| SvmGuest::run(x, i), onHost(i)));
+        Sem::when(start.efer.svme && bne(start.cpl, (<- Sem::regs).cpl) && (! Instr::switchedTask(start, (<- Sem::regs), i)), Sem::forM(Vmcb::afterReturn, [Seg::es, Seg::ds, Seg::fs, Seg::gs]))
+    }
+
+    // A cycle that fetches again leaves no trace.
+    fn runFetched(start: Regs, y: Option<Instr>) → Sem(Unit) {
+        match y {
+            None => Sem::lift(Prog::exit(Exit::resume)),
+            Some(i) => Instr::runWithTrapsAs(start, i, run(i))
+        }
+    }
+
+    fn cycleWithin(subset: InstrSet) → Sem(Unit) {
+        <- muteBreakpoints;
+        Cycle::cycleWith(runFetched, subset)
+    }
+
+    // Run `m` with the current registers as its initial ones.
+    fn afresh(m: Sem(Unit)) → Sem(Unit) {
+        let result <- Sem::lift(Sem::run(m, (<- Sem::cpu), (<- Sem::regs)));
+        Sem::modifyRegs(|_| result)
+    }
+
+    // A guest does what `run` says, under supervision. A diverted event goes to `arrive` instead.
+    fn asGuest(run: EntryPoint → Sem(Unit), y: EntryPoint) → Sem(Unit) {
+        match y {
+            instruction => Virt::started(None, Virt::boundary(None, afresh(run(EntryPoint::instruction)))),
+            exception(e) => Virt::supervised(None, Virt::delivering(run(EntryPoint::exception(e)))),
+            accepted(diverted(x), stopped) => Virt::started(stopped, {
+                <- Delivery::afterHiddenExit;
+                Virt::arrive(stopped, x)
+            }),
+            accepted(e, stopped) => Virt::started(stopped, Virt::delivering(run(EntryPoint::accepted(e, stopped))))
+        }
+    }
+}

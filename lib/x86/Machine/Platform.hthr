@@ -1,0 +1,98 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// State outside processors and memory: model-specific registers (MSRs), which processors may share,
+// a clock per processor, and interrupt messages and TLB shootdowns on their way. Port input and
+// output are left open for devices.
+// Translated from Rattle's X86/Machine/Platform.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::State::Apic;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+
+// The unit that holds a copy of a model-specific register.
+inductive MsrOwner(n: Nat) {
+    processor(i: Fin(n)),
+    core(k: Nat),
+    socket(k: Nat)
+}
+
+namespace MsrOwner {
+    fn same({ n: Nat }, a, b: MsrOwner(n)) → Bool {
+        match (a, b) {
+            (processor(x0), processor(y0)) => beq(x0, y0),
+            (core(x0), core(y0)) => beq(x0, y0),
+            (socket(x0), socket(y0)) => beq(x0, y0),
+            (_, _) => false
+        }
+    }
+}
+
+instance({ n: Nat }) DecidableEq<MsrOwner(n)> {
+    beq := MsrOwner::same
+}
+
+record PendingShootdown(n: Nat) {
+    issuer: Fin(n),
+    target: Fin(n),
+    request: TlbFlush,
+    // Only stale pages are left to drop.
+    expired: Bool
+}
+
+namespace PendingShootdown {
+    // What lets the shootdown pass the buffered stores of processor `i`.
+    fn passing({ n: Nat }, x: PendingShootdown(n), i: Fin(n)) → Choice { if beq(i, x.issuer) { Choice::invlpgbPassesIssuer } else { Choice::invlpgbPassesTarget } }
+}
+
+record Platform(n: Nat) {
+    msr: Table<MsrOwner(n), Table<Bits(32), Bits(64)>>,
+    time: Table<Fin(n), Nat>,
+    // Signals on their way, with their targets, oldest first.
+    inFlight: List<Pair<Fin(n), ApicSignal>>,
+    shootdowns: List<PendingShootdown(n)>
+}
+
+namespace Platform {
+    fn owner({ n: Nat }, cfg: Config(n), i: Fin(n), z: MsrScope) → MsrOwner(n) {
+        match z {
+            processor => MsrOwner::processor(i),
+            core => MsrOwner::core(cfg.topology.core(i)),
+            socket => MsrOwner::socket(cfg.topology.socket(cfg.topology.core(i)))
+        }
+    }
+
+    fn getMsr({ n: Nat }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32)) → Option<Bits(64)> { Option::map(|scope| Table::get(Table::get(s.msr, owner(cfg, i, scope)), index), cfg.msrScope(index)) }
+
+    fn setMsr({ n: Nat }, cfg: Config(n), s: Platform(n), i: Fin(n), index: Bits(32), v: Bits(64)) → Platform(n) {
+        match cfg.msrScope(index) {
+            Some(scope) => {
+                let h = owner(cfg, i, scope);
+                s with { msr = Table::set(s.msr, h, Table::set(Table::get(s.msr, h), index, v)) }
+            },
+            None => s
+        }
+    }
+
+    fn targets({ n: Nat }, cfg: Config(n), m: ApicMessage) → List<Pair<Fin(n), ApicSignal>> { List::map(|i| MkPair(i, m.signal), List::filter(|i| Destination::includes(CpuModel::apicId(cfg.cpu(i)), m.dest), List::finRange(n))) }
+
+    fn post({ n: Nat }, s: Platform(n), signals: List<Pair<Fin(n), ApicSignal>>) → Platform(n) { s with { inFlight = append(s.inFlight, signals) } }
+
+    // Whether `m` may reach processor `i` ahead of the signals sent `before` it. INIT may always
+    // pass a startup signal.
+    fn mayArrive({ n: Nat }, cfg: Config(n), before: List<Pair<Fin(n), ApicSignal>>, i: Fin(n), m: ApicSignal) → Bool { Profile::allows(cfg.profile, Choice::startupUnordered) || (! ApicSignal::boots(m)) || List::all(before, |x| bne(x.fst, i) || (beq(m, ApicSignal::init) && ApicSignal::boots(x.snd))) }
+
+    fn startShootdown({ n: Nat }, s: Platform(n), i: Fin(n), f: TlbFlush) → Platform(n) { s with { shootdowns = append(s.shootdowns, List::map(|j| PendingShootdown(issuer = i, target = j, request = f, expired = false), List::finRange(n))) } }
+
+    fn shootdownPending({ n: Nat }, s: Platform(n), i: Fin(n)) → Bool { List::any(s.shootdowns, |x| beq(x.issuer, i)) }
+
+    fn tick({ n: Nat }, s: Platform(n), i: Fin(n)) → Platform(n) { s with { time = Table::set(s.time, i, Table::get(s.time, i) + 1) } }
+}

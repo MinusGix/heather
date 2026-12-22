@@ -1,0 +1,36 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// How the timers of a processor change the machine.
+// Translated from Rattle's X86/Machine/Timers.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::ApicRules;
+import x86::Machine::Machine;
+import x86::Machine::Platform;
+import x86::State::Apic;
+import x86::State::Regs;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Apic {
+    // The controller after one step of a timer, and what the timer signals.
+    fn pulse(a: Apic, r: Regs, time: Nat, u: TimerKind) → Pair<Apic, Option<ApicSignal>> {
+        match u {
+            apic => MkPair(Apic::timerStep(a, Regs::timerTime(r, time)), Apic::timerSignal(a, Regs::timerTime(r, time))),
+            preemption => MkPair(Apic::preemptionStep(a, time), None)
+        }
+    }
+}
+
+namespace Machine {
+    // One step of a timer of processor `i`.
+    fn timerStep<Mem>({ n: Nat }, s: Machine<Mem>(n), i: Fin(n), which: TimerKind) → Machine<Mem>(n) {
+        let c = Table::get(s.processors, i);
+        {
+            let pulse = Apic::pulse(c.apic, c.regs, Table::get(s.platform.time, i), which);
+            s with { processors = Table::set(s.processors, i, c with { apic = pulse.fst }), platform = Platform::post(s.platform, List::map(|signal| MkPair(i, signal), List::ofOption(pulse.snd))) }
+        }
+    }
+}

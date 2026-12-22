@@ -1,0 +1,43 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// A `Fresh` machine is between instructions with nothing buffered or cached.
+// Translated from Rattle's X86/Machine/Fresh.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestTlb;
+import x86::Machine::Machine;
+import x86::Machine::Memory;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::State::Apic;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Virt;
+import x86::Std::Fin;
+import x86::Std::Nat;
+
+namespace Processor {
+    record Fresh(c: Processor) {
+        notRunning: (entry: EntryPoint, rest: Prog<Regs>) → ¬(c.status == Status::running(entry, rest)),
+        consistent: Regs::consistent(c.regs) == true,
+        // The last XRSTOR and the line that MONITOR watches may be remembered.
+        hidden: (c.regs.hidden with { xrstorInfo = None, monitored = Nil }) == HiddenRegs::initial,
+        tlb: c.tlb == Nil,
+        readAhead: c.readAhead == None,
+        guestTlb: c.guestTlb == GuestTlb::empty,
+        virt: Pair<c.regs.virt == Virt::initial, c.apic.preemptionTimer == PreemptionTimer::stopped>,
+        timer: c.apic.timerPending == None
+    }
+}
+
+namespace Machine {
+    // No instruction, store, message or shootdown is under way, nothing is cached and virtual machines
+    // are off. Interrupts may be pending, a spurious one may come, and timers may run.
+    record Fresh(n: Nat, s: X86Machine(n)) {
+        processors: (i: Fin(n)) → Processor::Fresh(Table::get(s.processors, i)),
+        mem: s.mem == Memory::initial(s.mem.contents),
+        inFlight: s.platform.inFlight == Nil,
+        shootdowns: s.platform.shootdowns == Nil
+    }
+}

@@ -1,0 +1,92 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// A profile says which choices a machine never, sometimes or always shows.
+// Translated from Rattle's X86/Config/Profile.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Choice;
+import x86::Init::Basic;
+
+// How often a machine shows a choice where it could.
+inductive Policy {
+    never,
+    may,
+    always
+}
+
+namespace Policy {
+    fn admits(x: Policy, shown: Bool) → Bool {
+        match x {
+            never => ! shown,
+            may => true,
+            always => shown
+        }
+    }
+
+    // The `wish`, if the policy admits it, and otherwise its opposite.
+    fn pick(x: Policy, wish: Bool) → Bool { if admits(x, wish) { wish } else { ! wish } }
+}
+
+// When a machine shows each choice. Rules that ask `allows` treat `always` as `may`.
+fn Profile → Sort { Choice → Policy }
+
+namespace Profile {
+    fn allows(p: Profile, d: Choice) → Bool { Policy::admits(p(d), true) }
+
+    // No `Choice` is shown, but as `AccessLog.trapFirst` says. Chips always show a few, so this is no
+    // real processor.
+    fn strict → Profile { |_| Policy::never }
+
+    // Every `Choice` may show. Most `Quirk`s follow each processor's vendor, so this is not the union
+    // of the two vendors' machines.
+    fn all → Profile { |_| Policy::may }
+
+    // Assumes debug traps are exact, which neither vendor promises.
+    fn withExactTraps(p: Profile, d: Choice) → Policy {
+        match d {
+            debugTrapsInexact => Policy::never,
+            plainTrapsInexact => Policy::never,
+            systemTrapsInexact => Policy::never,
+            trapReportFree => Policy::never,
+            longBreakpointFree => Policy::never,
+            disabledSlotsReported => Policy::never,
+            trapResumeFlagFree => Policy::never,
+            exitDropsHeldStep => Policy::never,
+            _ => p(d)
+        }
+    }
+
+    // Assumes that fetched code is current, but for code read ahead, if no processor starts with
+    // prefetched code (docs/MEMORY.md 34, 37, 38).
+    fn withCurrentCode(p: Profile, d: Choice) → Policy {
+        match d {
+            staleCode => Policy::never,
+            staleOwnCode => Policy::never,
+            streamedCodeMissed => Policy::never,
+            _ => p(d)
+        }
+    }
+
+    // Assumes INVLPGB ends only after buffered stores and drops fetched code on the processors it
+    // concerns. AMD promises only part of it.
+    fn withOrderedShootdowns(p: Profile, d: Choice) → Policy {
+        match d {
+            invlpgbPassesIssuer => Policy::never,
+            invlpgbPassesTarget => Policy::never,
+            invlpgbKeepsCode => Policy::never,
+            _ => p(d)
+        }
+    }
+
+    // Assumes that INIT and startup signals arrive after older signals and are not dropped on the way,
+    // which neither vendor promises. INIT may still pass a startup signal. On AMD it also assumes that
+    // no message is refused and no APIC address is bad.
+    fn withOrderedStartup(p: Profile, d: Choice) → Policy {
+        match d {
+            startupUnordered => Policy::never,
+            apicErrorsFree => Policy::never,
+            _ => p(d)
+        }
+    }
+
+    fn Le(p, q: Profile) → Sort { (d: Choice, shown: Bool) → Policy::admits(p(d), shown) == true → Policy::admits(q(d), shown) == true }
+}

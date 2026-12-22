@@ -1,0 +1,78 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Events that arrive between instructions, and where they can go.
+// Translated from Rattle's X86/Machine/Guest/Arrival.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+inductive Arrival {
+    init,
+    sipi,
+    nmi,
+    interrupt,
+    user,
+    // A virtual NMI, or the exit for its window. It wakes a processor as an NMI does.
+    virtualNmi,
+    // Anything else that guest mode owes before the next instruction, such as a virtual interrupt,
+    // an exit or a trap. It wakes a processor as an interrupt does.
+    owed,
+    // Intel's preemption timer has run out.
+    preemption,
+    // A virtual interrupt was posted: AMD's doorbell, or Intel's notification vector.
+    doorbell
+}
+
+namespace Arrival {
+    fn position(x: Arrival) → Nat {
+        match x {
+            init => 0,
+            sipi => 1,
+            nmi => 2,
+            interrupt => 3,
+            user => 4,
+            virtualNmi => 5,
+            owed => 6,
+            preemption => 7,
+            doorbell => 8
+        }
+    }
+}
+
+instance DecidableEq<Arrival> {
+    beq := |a, b| beq(Arrival::position(a), Arrival::position(b))
+}
+
+namespace Arrival {
+    fn all → List<Arrival> { [Arrival::init, Arrival::sipi, Arrival::nmi, Arrival::interrupt, Arrival::user, Arrival::virtualNmi, Arrival::owed, Arrival::preemption, Arrival::doorbell] }
+}
+
+inductive Route {
+    // Treat it as a processor without virtual machines does.
+    deliver,
+    // Leave it pending.
+    block,
+    // Hand it to guest mode, which may exit.
+    divert
+}
+
+namespace Route {
+    fn position(x: Route) → Nat {
+        match x {
+            deliver => 0,
+            block => 1,
+            divert => 2
+        }
+    }
+}
+
+instance DecidableEq<Route> {
+    beq := |a, b| beq(Route::position(a), Route::position(b))
+}
+
+namespace Route {
+    fn divertIf(b: Bool) → Route { if b { Route::divert } else { Route::deliver } }
+
+    fn unless(x: Route, b: Bool) → Route { if b { Route::block } else { x } }
+}

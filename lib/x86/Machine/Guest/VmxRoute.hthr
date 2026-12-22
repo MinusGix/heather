@@ -1,0 +1,64 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Which events wait, reach the guest or exit. SDM 3C 28.2, 28.4.1 and 29.7.
+// Translated from Rattle's X86/Machine/Guest/VmxRoute.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Machine::Guest::Arrival;
+import x86::State::Apic;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::Option;
+
+namespace VmxGuest {
+    fn trapDue(g: VmxGuest, r: Regs) → Bool { (Regs::trapDue(r) || g.stepTrap || g.breakTrap) && bne(r.interruptShadow, InterruptShadow::movSs) }
+
+    // With virtual NMIs, `nmiBlocked` is the virtual blocking.
+    fn awaitsNmiWindow(g: VmxGuest, r: Regs) → Bool { Vmcs::has(g.vmcs, VmxControl::nmiWindow) && (! r.nmiBlocked) }
+
+    fn nmiWindowOpen(g: VmxGuest, r: Regs) → Bool { awaitsNmiWindow(g, r) && beq(r.interruptShadow, InterruptShadow::none) }
+
+    fn awaitsInterruptWindow(g: VmxGuest) → Bool { Vmcs::has(g.vmcs, VmxControl::interruptWindow) || g.recognized }
+
+    fn takesInterruptWindow(g: VmxGuest, r: Regs) → Bool { awaitsInterruptWindow(g) && r.systemFlags.ie && beq(r.interruptShadow, InterruptShadow::none) }
+
+    // Expired, unless a deep wait may have stopped it.
+    fn timerDue(g: VmxGuest, timer: PreemptionTimer) → Bool { beq(timer, PreemptionTimer::expired) && Option::isNone(g.deepWait) }
+
+    fn beforeInit(g: VmxGuest) → Bool { g.injecting || g.oneElement || Option::isSome(g.apicWrite) || Option::isSome(g.trapExit) || g.lockExit }
+
+    fn beforeTimer(g: VmxGuest, r: Regs) → Bool { beforeInit(g) || g.mtfExit || trapDue(g, r) }
+
+    fn beforeNmi(g: VmxGuest, r: Regs, timer: PreemptionTimer) → Bool { beforeTimer(g, r) || timerDue(g, timer) || nmiWindowOpen(g, r) }
+
+    fn beforeInterrupt(g: VmxGuest, r: Regs, timer: PreemptionTimer) → Bool { beforeNmi(g, r, timer) || takesInterruptWindow(g, r) }
+
+    fn unlessEarly(g: VmxGuest, r: Regs, timer: PreemptionTimer, waits: Bool) → Bool { if g.exitsEarly { beforeTimer(g, r) || timerDue(g, timer) } else { waits } }
+
+    fn exitsWait(g: VmxGuest, r: Regs) → Bool { g.delaysExits && bne(r.interruptShadow, InterruptShadow::none) }
+
+    fn exitDelayed(g: VmxGuest, r: Regs, c: VmxControl) → Bool { Vmcs::has(g.vmcs, c) && exitsWait(g, r) }
+
+    // SDM 3C 32.6.
+    fn notifies(g: VmxGuest, vector: Bits(8)) → Bool { Vmcs::has(g.vmcs, VmxControl::postedInterrupts) && beq(Bits::zext(64, vector), Vmcs::get(g.vmcs, Vmcs::notificationVector)) }
+
+    fn route(g: VmxGuest, r: Regs, timer: PreemptionTimer, x: Arrival) → Route {
+        match x {
+            init => Route::unless(Route::divert, beforeInit(g) || exitsWait(g, r)),
+            sipi => Route::unless(Route::divert, beforeInit(g)),
+            nmi => Route::unless(Route::divertIf(Vmcs::has(g.vmcs, VmxControl::nmiExiting)), unlessEarly(g, r, timer, beforeNmi(g, r, timer) || exitDelayed(g, r, VmxControl::nmiExiting) || (r.nmiBlocked && (! Vmcs::has(g.vmcs, VmxControl::virtualNmis))))),
+            interrupt => Route::unless(Route::divertIf(Vmcs::has(g.vmcs, VmxControl::interruptExiting)), unlessEarly(g, r, timer, beforeInterrupt(g, r, timer) || exitDelayed(g, r, VmxControl::interruptExiting))),
+            doorbell => Route::unless(Route::divertIf(Vmcs::has(g.vmcs, VmxControl::interruptExiting)), unlessEarly(g, r, timer, beforeInterrupt(g, r, timer) || exitDelayed(g, r, VmxControl::interruptExiting))),
+            user => Route::unless(Route::deliver, beforeInterrupt(g, r, timer)),
+            virtualNmi => Route::unless(Route::divert, ! nmiWindowOpen(g, r)),
+            owed => Route::unless(Route::divert, ! (beforeTimer(g, r) || takesInterruptWindow(g, r))),
+            preemption => Route::divert
+        }
+    }
+}

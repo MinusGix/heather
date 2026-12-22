@@ -26,10 +26,10 @@ import x86::Std::Nat;
 namespace Segment {
     fn allows(s: Segment, y: AccessKind) → Bool {
         match y {
-            read => readable(s),
-            shadowRead => readable(s),
-            write => writable(s),
-            shadowWrite => writable(s),
+            read => Segment::readable(s),
+            shadowRead => Segment::readable(s),
+            write => Segment::writable(s),
+            shadowWrite => Segment::writable(s),
             execute => true
         }
     }
@@ -48,6 +48,8 @@ namespace Segmentation {
 
     // The bit below the tag is copied over it. Intel keeps bit 63; AMD's tag is the top seven bits.
     fn untag(r: Regs, la: Bits(64)) → Bits(64) { if r.efer.uaie { Bits::sext(64, Bits::slice(la, 0, 57)) } else { Bits::setBit(Bits::sext(64, Bits::slice(la, 0, Regs::tagStart(r, la))), 63, Bits::msb(la)) } }
+
+    fn tagged(r: Regs, la: Bits(64)) → Bool { Regs::ignoresTags(r) && bne(untag(r, la), la) }
 
     // CR4.LASS gives the lower half of the addresses to user code and the upper half to the kernel.
     fn wrongHalf(r: Regs, acc: Access, la: Bits(64)) → Bool { if Access::isUser(acc) { Bits::msb(la) } else { (! Bits::msb(la)) && (Access::isFetch(acc) || Walk::guardsUserPages(Regs::paging(r), acc)) } }
@@ -76,6 +78,8 @@ namespace Segmentation {
 
     // The linear address of `offset`, before any check.
     fn start(r: Regs, seg: Seg, offset: Bits(64)) → Bits(64) { Size32Up::wrap(Regs::addressWidth(r), (if Regs::in64BitMode(r) { longModeBase(r, seg) } else { Regs::segment(r, seg).base }) + offset) }
+
+    fn instructionStart(r: Regs) → Bits(64) { start(r, Seg::cs, r.rip) }
 
     // Base and offset are negative, and the last byte is not.
     fn wrapsUp(base, offset: Bits(64), size: Nat) → Bool { Bits::msb(base) && Bits::msb(offset) && (! Bits::msb(lastByte(base + offset, size))) }

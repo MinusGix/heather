@@ -1,0 +1,81 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs of control-flow enforcement. SDM 4 Table 2-2, APM 2 18.12.
+// Translated from Rattle's X86/Msr/CetMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Msr::MsrSpec;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Cet;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+inductive CetMsr {
+    uCet,
+    sCet,
+    isstAddr,
+    plSsp(level: Bits(2))
+}
+
+namespace CetMsr {
+    fn ofIndex(index: Bits(32)) → Option<CetMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x6A4, 32)) { Some(CetMsr::plSsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [MkPair(bv(0x6A0, 32), CetMsr::uCet), MkPair(bv(0x6A2, 32), CetMsr::sCet), MkPair(bv(0x6A8, 32), CetMsr::isstAddr)]) } }
+
+    fn implemented(c: CpuModel, y: CetMsr) → Bool {
+        match y {
+            uCet => CpuModel::has(c, Feature::cetSs) || CpuModel::has(c, Feature::cetIbt),
+            sCet => CpuModel::has(c, Feature::cetSs) || CpuModel::has(c, Feature::cetIbt),
+            isstAddr => CpuModel::has(c, Feature::cetSs),
+            plSsp(level) => CpuModel::has(c, Feature::cetSs) || (CpuModel::has(c, Feature::fred) && beq(level, Segment::ring0))
+        }
+    }
+
+    fn read(x: Cet, y: CetMsr) → Bits(64) {
+        match y {
+            uCet => CetControl::toBits(x.user),
+            sCet => CetControl::toBits(x.kernel),
+            isstAddr => x.isstAddr,
+            plSsp(level) => Table::get(x.plSsp, level)
+        }
+    }
+
+    fn assign(x: Cet, v: Bits(64), z: CetMsr) → Cet {
+        match z {
+            uCet => x with { user = CetControl::ofBits(v) },
+            sCet => x with { kernel = CetControl::ofBits(v) },
+            isstAddr => x with { isstAddr = v },
+            plSsp(level) => Cet::save(x, level, v)
+        }
+    }
+
+    fn lacksBits(c: CpuModel, v: Bits(64)) → Bool { ((! CpuModel::has(c, Feature::cetSs)) && bne(Bits::slice(v, 0, 2), bv(0, 2))) || ((! CpuModel::has(c, Feature::cetIbt)) && bne(v >> 2, bv(0, 64))) }
+
+    // Reserved bits, and a tracker both waiting and suppressed, do not survive `ofBits`.
+    fn admitControl(c: CpuModel, v: Bits(64)) → Sem(Unit) {
+        <- Fault::gpIf(bne(CetControl::toBits(CetControl::ofBits(v)), v) || (! CpuModel::canonical(c, v)));
+        <- Fault::gpIf(lacksBits(c, v));
+        Fault::mayGpIf(lacksBits(CpuModel::asReported(c), v))
+    }
+
+    fn admit(c: CpuModel, v: Bits(64), z: CetMsr) → Sem(Unit) {
+        match z {
+            uCet => admitControl(c, v),
+            sCet => admitControl(c, v),
+            isstAddr => Fault::gpIf(! CpuModel::canonical(c, v)),
+            plSsp(_) => Fault::gpIf(bne(Bits::slice(v, 0, 2), bv(0, 2)) || (! CpuModel::canonical(c, v)))
+        }
+    }
+
+    fn write(reg: CetMsr, v: Bits(64)) → Sem(Unit) {
+        <- admit((<- Sem::cpu), v, reg);
+        Sem::modifyRegs(|r| r with { cet = assign(r.cet, v, reg) })
+    }
+
+    fn spec(reg: CetMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |r| Sem::pure(read(r.cet, reg)), write(reg)) }
+}

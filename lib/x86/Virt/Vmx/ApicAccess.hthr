@@ -1,0 +1,256 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Accesses to the APIC-access page go to the virtual-APIC page or exit. SDM 3C 32.4.
+// Translated from Rattle's X86/Virt/Vmx/ApicAccess.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Breakpoint;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Translation;
+import x86::State::VmxControl;
+import x86::State::VmxState;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::VirtualApic;
+import x86::Virt::Vmx::Exit;
+
+namespace Virt {
+    fn ApicUse_touch(x: Virt::ApicUse, reads: Bool, loc: Loc) → Virt::ApicUse {
+        let size = List::foldl(|n, a| max(n, (a + 1) - (Virt::apicWindow + x.offset)), x.size, loc);
+        x with { size = size, reads = x.reads || (reads && beq(x.size, 0) && bne(size, 0)) }
+    }
+}
+
+namespace Prog {
+    // What the program does in the window, on a path where memory is zero and no page faults.
+    // A fault tells nothing once a value was `guessed`.
+    fn apicUse<α>(guessed: Bool, x: Virt::ApicUse, z: Prog<α>) → Option<Virt::ApicUse> {
+        match z {
+            ask(translate(la, _), k) => apicUse(guessed, x, k(Translation::ok(Bits::toNat(la)))),
+            ask(load(loc), k) => apicUse(true, Virt::ApicUse_touch(x, true, loc), k(Bits::ofNat(8 * List::length(loc), 0))),
+            ask(rmw(_, loc, _), k) => {
+                let locks = x.locks || List::any(loc, |x'| ble(Virt::apicWindow, x'));
+                apicUse(true, Virt::ApicUse_touch(x, true, loc) with { locks = locks }, k(Bits::ofNat(8 * List::length(loc), 0)))
+            },
+            ask(store(_, bytes), k) => apicUse(guessed, Virt::ApicUse_touch(x, false, Bytes::loc(bytes)), k(())),
+            ask(any(_), k) => apicUse(guessed, x, k(0)),
+            ask(choice(_), k) => apicUse(guessed, x, k(false)),
+            ask(platform(portIn(port)), k) => apicUse(guessed, x, k(Bits::ofNat(Size::bits(Size32Down::size(port.width)), 0))),
+            ask(fence(_), k) => apicUse(guessed, x, k(())),
+            ask(persist(_), k) => apicUse(guessed, x, k(())),
+            ask(virt(notify(_)), k) => apicUse(guessed, x, k(())),
+            ret(_) => Some(x),
+            exit(_) => if guessed && beq(x.size, 0) { None } else { Some(x) },
+            _ => if beq(x.size, 0) { None } else { Some(x) }
+        }
+    }
+}
+
+namespace Translation {
+    fn apicOffset(x: Translation) → Option<Nat> {
+        match x {
+            pageFault(nested(f)) => if NestedFault::reachesApic(f) { Some(f.target.address % Address::pageBytes) } else { None },
+            _ => None
+        }
+    }
+}
+
+namespace Exception {
+    fn reachesApic(x: Exception) → Bool {
+        match x {
+            pageFault(_, _, cause) => Option::isSome(Translation::apicOffset(Translation::pageFault(cause))),
+            _ => false
+        }
+    }
+}
+
+namespace Virt {
+    // A shadow stack on the controller's page may fault (Intel erratum SPR99).
+    fn orSpurious(e: Exception) → Sem(Exception) {
+        match e {
+            pageFault(la, acc, _) => if Exception::reachesApic(e) && Access::isShadow(acc) { Sem::anyOf(e, [Exception::pageFault(la, acc, PageFaultCause::permissions)]) } else { Sem::pure(e) },
+            _ => Sem::pure(e)
+        }
+    }
+}
+
+namespace Exception {
+    fn asWrite(e: Exception) → Exception {
+        match e {
+            pageFault(la, acc, nested(f)) => {
+                let write = f.target.access with { kind = AccessKind::write };
+                Exception::pageFault(la, acc, PageFaultCause::nested(f with { target = f.target with { access = write } }))
+            },
+            _ => e
+        }
+    }
+}
+
+namespace Choice {
+    fn isProbe(x: Choice) → Bool {
+        match x {
+            repProbesTarget => true,
+            _ => false
+        }
+    }
+}
+
+namespace Req {
+    fn written(x: Req) → Loc {
+        match x {
+            store(_, bytes) => Bytes::loc(bytes),
+            rmw(_, loc, _) => loc,
+            _ => Nil
+        }
+    }
+
+    fn touched(q: Req) → Loc {
+        match q {
+            load(loc) => loc,
+            _ => written(q)
+        }
+    }
+}
+
+// What an operation has sent to the virtual-APIC page so far.
+record Redirected {
+    write: Option<Virt::ApicUse>,
+    // Places whose use was not seen ahead, with the fault that exits.
+    unseen: List<Pair<Virt::ApicUse, Exception>>
+}
+
+namespace Redirected {
+    fn add(s: Redirected, x: Virt::ApicUse, e: Exception) → Redirected { Redirected(write = if x.writes { Some(x) } else { s.write }, unseen = if beq(x.size, 0) { Cons(MkPair(x, e), s.unseen) } else { s.unseen }) }
+}
+
+namespace VmxGuest {
+    fn writableRegisters → List<Nat> { append([VirtualApic::apicId, VirtualApic::tpr, VirtualApic::eoi, VirtualApic::ldr, VirtualApic::dfr, VirtualApic::svr, VirtualApic::esr, VirtualApic::divider], List::map(|x| VirtualApic::icrLow + (16 * x), List::range(9))) }
+
+    fn readableRegisters → List<Nat> { Cons(VirtualApic::version, append(writableRegisters, List::map(|x| VirtualApic::isr + (16 * x), List::range(24)))) }
+
+    fn offers(g: VmxGuest, registers: List<Nat>, offset: Nat) → Bool { beq(offset, VirtualApic::tpr) || (VmxGuest::delivers(g) && List::contains([VirtualApic::eoi, VirtualApic::icrLow], offset)) || (Vmcs::has(g.vmcs, VmxControl::apicRegisters) && List::contains(registers, offset - (offset % 16))) }
+
+    // Either answer. Unlike `anyBool`, the first choice gives `true`.
+    fn either → Prog<Bool> { Prog::bind(Prog::anyUpTo(1), |k| Prog::ret(beq(k, 0))) }
+
+    // `numeric` ones use x87, vector, mask or tile registers. SDM 3C 32.4.4.
+    inductive Operation {
+        basic,
+        numeric,
+        enter,
+        other
+    }
+}
+
+namespace VmxGuest {
+    namespace Operation {
+        fn position(x: VmxGuest::Operation) → Nat {
+            match x {
+                basic => 0,
+                numeric => 1,
+                enter => 2,
+                other => 3
+            }
+        }
+    }
+}
+
+instance DecidableEq<VmxGuest::Operation> {
+    beq := |a, b| beq(VmxGuest::Operation::position(a), VmxGuest::Operation::position(b))
+}
+
+namespace VmxGuest {
+    fn readable(g: VmxGuest, x: Virt::ApicUse) → Bool { (! x.reads) || offers(g, readableRegisters, x.offset) }
+
+    // IPI virtualization may let the command register be read (Intel erratum SPR164).
+    fn fits(g: VmxGuest, x: Virt::ApicUse) → Bool {
+        let sends = Vmcs::has(g.vmcs, VmxControl::ipiVirtualization);
+        {
+            let leaks = sends && List::contains([VirtualApic::icrLow, VirtualApic::icrHigh], x.offset - (x.offset % 16));
+            {
+                let writable = (! x.writes) || offers(g, writableRegisters, x.offset) || (sends && beq(x.offset, VirtualApic::icrLow));
+                writable && (readable(g, x) || leaks) && ble((x.offset % 16) + max(x.size, 1), 4)
+            }
+        }
+    }
+
+    // A read of the place just written need not exit, and a lock may, against SDM 3C 32.4.
+    fn virtualizes(g: VmxGuest, kind: Operation, doubtful: Bool, write: Option<Virt::ApicUse>, x: Virt::ApicUse) → Prog<Bool> {
+        let sameSize: Virt::ApicUse → Bool = |y| beq(x.size, y.size) || beq(x.size, 0) || beq(y.size, 0);
+        {
+            let usual = fits(g, x) && Option::all(|y| beq(x.offset, y.offset) && sameSize(y), write);
+            {
+                let unsure = doubtful || (! readable(g, x)) || x.locks || ((! x.writes) && Option::isSome(write));
+                if bne(x.size, 0) && (! usual) { Prog::ret(false) } else if beq(kind, Operation::numeric) || (usual && unsure) { either } else if bne(x.size, 0) && beq(kind, Operation::basic) { Prog::ret(true) } else { Prog::bind(Prog::shows(Choice::apicExitsOptional), |b| Prog::ret(bne(usual, b))) }
+            }
+        }
+    }
+
+    // The use that goes to the virtual-APIC page, if this one does. A shadow stack, ENTER's check
+    // of the new top and the delivery of a fault that follows a write may exit.
+    fn redirects<α>(g: VmxGuest, kind: Operation, write: Option<Virt::ApicUse>, acc: Access, offset: Nat, rest: Translation → Prog<α>) → Prog<Option<Virt::ApicUse>> {
+        let idle: Virt::ApicUse = Virt::ApicUse(offset = offset, size = 0, reads = ! Access::stores(acc), writes = Access::stores(acc), locks = false);
+        {
+            let seen = Prog::apicUse(false, idle, rest(Translation::ok(Virt::apicWindow + offset)));
+            {
+                let x = Option::getD(seen, idle);
+                {
+                    let doubtful = Option::isNone(seen) || Access::isShadow(acc) || (beq(kind, Operation::enter) && beq(x.size, 0)) || Option::isSome(g.apicWrite);
+                    if Access::isFetch(acc) { Prog::ret(None) } else { Prog::bind(virtualizes(g, kind, doubtful, write, x), |b| Prog::ret(if b { Some(x) } else { None })) }
+                }
+            }
+        }
+    }
+
+    fn noteWrite(x: Virt::ApicUse) → Prog<Unit> { Prog::request(Req::virt(VirtReq::notify(GuestNotice::writesApic(x.offset)))) }
+
+    // An unseen use that turns out not to fit exits now.
+    fn beforeRequest(g: VmxGuest, s: Redirected, q: Req) → Prog<Unit> {
+        let misfit: Virt::ApicUse → Bool = |x| List::contains(Req::touched(q), VmxGuest::apic(g) + x.offset) && (! (beq(List::head_opt(Req::touched(q)), Some(VmxGuest::apic(g) + x.offset)) && fits(g, x with { size = List::length(Req::touched(q)) })));
+        match List::find_opt(|x| misfit(x.fst), s.unseen) {
+            Some(x) => Prog::exit(Exit::raise(x.snd)),
+            None => Prog::forM(noteWrite, List::ofOption(Option::filter(|x| List::contains(Req::written(q), VmxGuest::apic(g) + x.offset), s.write)))
+        }
+    }
+
+    // ENTER counts as a write to the new top of the stack. A string instruction makes no extra
+    // checks of the element that reaches the page.
+    fn redirected<α>(g: VmxGuest, kind: Operation, s: Redirected, u: Prog<α>) → Prog<α> {
+        match u {
+            ask(translate(la, acc), k) => Prog::ask(Req::translate(la, acc), |a| match a {
+                pageFault(cause) => Prog::bind(Option::getD(Option::map(|x| redirects(g, kind, s.write, acc, x, k), Translation::apicOffset(a)), Prog::ret(None)), |found| match found {
+                    None => redirected(g, kind, s, k(a)),
+                    Some(x) => redirected(g, kind, Redirected::add(s, x, Exception::pageFault(la, acc, cause)), k(Translation::ok(VmxGuest::apic(g) + x.offset)))
+                }),
+                _ => redirected(g, kind, s, k(a))
+            }),
+            ask(choice(d), k) => if Choice::isProbe(d) && g.oneElement { redirected(g, kind, s, k(false)) } else { Prog::ask(Req::choice(d), |a| redirected(g, kind, s, k(a))) },
+            ask(q, k) => Prog::bind(beforeRequest(g, s, q), |_| Prog::ask(q, |a| redirected(g, kind, s, k(a)))),
+            ret(a) => Prog::bind(Prog::forM(noteWrite, List::ofOption(Option::filter(|_| beq(kind, Operation::enter), s.write))), |_| Prog::ret(a)),
+            exit(x) => Prog::exit(x)
+        }
+    }
+
+    // One operation: an instruction, an element of a string or a delivery.
+    fn throughApic(g: VmxGuest, kind: Operation, m: Sem(Unit)) → Sem(Unit) { |c, r| if Vmcs::has(g.vmcs, VmxControl::apicAccesses) && Vmcs::has(g.vmcs, VmxControl::tprShadow) { redirected(g, kind, Redirected(write = None, unseen = Nil), Breakpoint::watchingAccesses(Choice::debugTrapsInexact, m, c, r)) } else { m(c, r) } }
+
+    // An exit may report any access of ENTER as a write. SDM 3C 30.2.1.
+    fn enterThroughApic(g: VmxGuest, m: Sem(Unit)) → Sem(Unit) {
+        Sem::onFault(throughApic(g, Operation::enter, m), |e| {
+            <- Sem::when(Exception::reachesApic(e), Sem::maybe(Sem::raise(Exception::asWrite(e))));
+            Sem::raise(e)
+        })
+    }
+}

@@ -40,6 +40,8 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::System;
+import x86::Decode::Field::{ Field::encoding, Field::floatScalar, Field::floatSource, Field::gprMem, Field::imm8, Field::is4, Field::maskOperands, Field::maskReg, Field::maskRm, Field::mergeInto, Field::mergeMask, Field::orMmx, Field::packed, Field::regGpr, Field::rm, Field::sae, Field::scalar, Field::unary, Field::unmasked, Field::vecDest, Field::vecMem, Field::vecReg, Field::vecSource, Field::vvvvVec };
+import x86::Decode::SimdField::{ SimdField::evexTileRm, SimdField::floatPredicate, SimdField::getmantOp, SimdField::grid, SimdField::minmaxOp, SimdField::rangeOp, SimdField::rowInImm, SimdField::sha1Stage, SimdField::signedPredicate, SimdField::strControl, SimdField::unsignedPredicate };
 
 namespace Map0F3A {
     fn row0F3A0x → List<Line> {

@@ -1,0 +1,117 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Accesses of one instruction that may come in any order, while their faults come in turn.
+// Translated from Rattle's X86/Sem/Order.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Sem;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Std::Sum;
+
+// Bytes loaded early, newest first: `none` until memory that is not plain user memory is met.
+fn Early → Sort { Option<List<Bytes>> }
+
+namespace Early {
+    fn after(x: Early, q: Req, v: Req::Ans(q)) → Early {
+        match (q, v) {
+            (translate(_, acc), ok(_)) => if Access::isUser(acc) && (! Access::isShadow(acc)) { x } else { Some(Option::getD(x, Nil)) },
+            (load(loc), _) => Option::map(|x'| Cons(Loc::place(loc, v), x'), x),
+            (_, _) => x
+        }
+    }
+}
+
+namespace Prog {
+    // Make any number of a tree's requests, noting the loads, and resume with the rest.
+    fn advance<α, β>(x: Early, t: Prog<β>, resume: Early → Prog<β> → Prog<α>) → Prog<α> {
+        match t {
+            ask(q, k) => Prog::bind(Prog::anyBool, |case| match case {
+                false => resume(x, Prog::ask(q, k)),
+                true => Prog::ask(q, |a| advance(Early::after(x, q, a), k(a), resume))
+            }),
+            _ => resume(x, t)
+        }
+    }
+
+    // `ahead` may advance before each load, which takes the newest early bytes at its place if they
+    // cover it. A store, lock or drain ends this.
+    fn reusing<α, β>(x: Early, ahead: Prog<β>, t: Prog<α>) → Prog<α> {
+        match t {
+            ask(load(loc), k) => advance(x, ahead, |y, rest| match Option::filter(|z| List::all(loc, List::contains(Bytes::loc(z))), Option::bind(y, List::find_opt(|z| Address::overlap(loc, Bytes::loc(z))))) {
+                Some(b) => reusing(y, rest, k(Bits::ofBytes(_, List::map(|z| Address::byteAfter(z, bv(0, 8), b), loc)))),
+                None => Prog::ask(Req::load(loc), |v| reusing(Option::map(List::filter(|z| ! Address::overlap(loc, Bytes::loc(z))), y), rest, k(v)))
+            }),
+            ask(rmw(implicit_, loc, f), k) => Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), |v| reusing(Option::map(List::filter(|y| ! Address::overlap(loc, Bytes::loc(y))), x), ahead, k(v))),
+            ask(rmw(lock, loc, f), k) => Prog::ask(Req::rmw(RmwKind::lock, loc, f), k),
+            ask(store(kind, bytes), k) => Prog::ask(Req::store(kind, bytes), k),
+            ask(fence(drain), k) => Prog::ask(Req::fence(Fence::drain), k),
+            ask(q, k) => Prog::ask(q, |a| reusing(x, ahead, k(a))),
+            _ => t
+        }
+    }
+}
+
+namespace Order {
+    fn reusing(ahead, m: Sem(Unit)) → Sem(Unit) { |c, r| Prog::reusing(None, ahead(c, r), m(c, r)) }
+
+    // Each of `reads`, whose addresses are known already, may be begun once before any load of `m`,
+    // also if `m` never needs it. In a VMX guest such a read could exit, so none is made.
+    fn readingAhead(reads: List<Sem(Unit)>, m: Sem(Unit)) → Sem(Unit) { if (<- Sem::showsIf(Choice::loadsReorder, bne(List::length(reads), 0) && (! Virt::inVmxGuest((<- Sem::regs).virt)))) { reusing(Sem::void(Sem::parAllUnder(Choice::loadsReorder, List::map(Sem::toOption, reads))), m) } else { m } }
+
+    // As `parUnder`, but a fault of `y` waits for `x` except under `d`.
+    fn inTurnUnder<α, β>(order, d: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) {
+        if (<- Sem::shows(d)) { Sem::parUnder(order, x, y) } else {
+            let pair <- Sem::parUnder(order, x, Sem::attempt(y));
+            match pair.snd {
+                inl(e) => Sem::raise(e),
+                inr(b) => Sem::pure(MkPair(pair.fst, b))
+            }
+        }
+    }
+
+    // As `par`, but a fault of `y` waits for `x` except under `d`.
+    fn inTurn<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { inTurnUnder(Choice::accessesReorder, d, x, y) }
+
+    // As `inTurn`, for the loads of two parts of one operand.
+    fn loadInTurn<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { inTurnUnder(Choice::loadsReorder, d, x, y) }
+
+    // As `inTurn`, for a list.
+    fn allInTurn<α>(d: Choice, y: List<Sem(α)>) → Sem(List<α>) {
+        match y {
+            Nil => Sem::pure(Nil),
+            Cons(m, rest) => {
+                let x <- inTurn(d, m, allInTurn(d, rest));
+                Sem::pure(Cons(x.fst, x.snd))
+            }
+        }
+    }
+
+    // The loads may come as in `loose`, but a fault is found as in `ordered`. Accessed flags that
+    // `loose` set before its fault stay set.
+    fn faultsInOrder<α>(loose, ordered: Sem(α)) → Sem(α) { if (<- Sem::shows(Choice::loadsReorder)) { Sem::onFault(loose, |_| ordered) } else { ordered } }
+
+    // Under `d`, loads may be made before their turn. One that faults is made again in its turn.
+    fn loadAhead<α>(d: Choice, f: Nat → Sem(α), ks: List<Nat>) → Sem(List<Pair<Nat, Option<α>>>) { if ! (<- Sem::showsIf(d, ! List::isEmpty(ks))) { Sem::pure(List::map(|k| MkPair(k, None), ks)) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(|k| { Sem::pure(MkPair(k, Sum::getRight_opt((<- Sem::attempt(f(k)))))) }, ks)) } }
+
+    // A load on which no address depends may come after its turn. `m` repeats it.
+    fn loadLate<α>(early: α, m: Sem(α)) → Sem(α) { if (<- Sem::shows(Choice::loadsReorder)) { Sem::pure(Option::getD(Sum::getRight_opt((<- Sem::attempt(m))), early)) } else { Sem::pure(early) } }
+
+    // The value loaded ahead, or else a load now.
+    fn orLoad<α>(f: Nat → Sem(α), early: Pair<Nat, Option<α>>) → Sem(α) {
+        match early.snd {
+            None => f(early.fst),
+            Some(x) => Sem::pure(x)
+        }
+    }
+}

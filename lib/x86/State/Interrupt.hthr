@@ -7,10 +7,12 @@
 // scripts/rattle-import. Change the script, not this file.
 import x86::Base::Bits;
 import x86::Init::Basic;
+import x86::State::Debug;
 import x86::State::Regs;
 import x86::State::Segment;
 import x86::State::Translation;
 import x86::Std::BitVec;
+import x86::Std::List;
 import x86::Std::Nat;
 
 inductive ErrorIndex {
@@ -28,6 +30,14 @@ record ErrorCode {
 
 namespace ErrorCode {
     fn zero → ErrorCode { ErrorCode(index = ErrorIndex::none, external = false) }
+
+    fn toBits(c: ErrorCode) → Bits(64) {
+        Bits::ofBool(64, c.external) | (match c.index {
+            none => bv(0, 64),
+            segment(s) => Bits::zext(64, Selector::toBits(s with { rpl = bv(0, 2) })),
+            gate(vector) => Bits::zext(64, BitVec::append(vector, bv(2, 3)))
+        })
+    }
 }
 
 // What a control-protection fault reports.
@@ -39,6 +49,18 @@ inductive ControlFault {
     setssbsy
 }
 
+namespace ControlFault {
+    fn toBits(x: ControlFault) → Bits(64) {
+        match x {
+            nearReturn => bv(1, 64),
+            farReturn => bv(2, 64),
+            endbranch => bv(3, 64),
+            rstorssp => bv(4, 64),
+            setssbsy => bv(5, 64)
+        }
+    }
+}
+
 // `memory` is a data or port breakpoint, or a bus lock.
 inductive DebugCause {
     singleStep,
@@ -47,6 +69,28 @@ inductive DebugCause {
     taskSwitch,
     int1,
     code(hits: Bits(4))
+}
+
+namespace DebugCause {
+    fn isTrap(x: DebugCause) → Bool {
+        match x {
+            singleStep => true,
+            memory => true,
+            taskSwitch => true,
+            _ => false
+        }
+    }
+
+    fn record(dr6: Dr6, others: Bits(4), z: DebugCause) → Dr6 {
+        match z {
+            singleStep => dr6 with { hits = others, bs = true },
+            registerAccess => dr6 with { hits = others, bd = true },
+            taskSwitch => dr6 with { hits = others, bt = true },
+            code(hits) => dr6 with { hits = others | hits },
+            memory => dr6 with { hits = others },
+            int1 => dr6 with { hits = others }
+        }
+    }
 }
 
 inductive Exception {
@@ -69,6 +113,104 @@ inductive Exception {
     // A refusal by the host's page tables that the guest handles. SDM 3C 28.5.8.
     virtualization,
     controlProtection(cause: ControlFault)
+}
+
+namespace Exception {
+    fn vector(x: Exception) → Bits(8) {
+        match x {
+            divideError => bv(0, 8),
+            debug(_) => bv(1, 8),
+            boundRange => bv(5, 8),
+            invalidOpcode => bv(6, 8),
+            deviceNotAvailable => bv(7, 8),
+            xfd(_) => bv(7, 8),
+            doubleFault => bv(8, 8),
+            invalidTss(_) => bv(10, 8),
+            segmentNotPresent(_) => bv(11, 8),
+            stackFault(_) => bv(12, 8),
+            generalProtection(_) => bv(13, 8),
+            pageFault(_, _, _) => bv(14, 8),
+            x87Error => bv(16, 8),
+            alignmentCheck(_) => bv(17, 8),
+            simdError => bv(19, 8),
+            virtualization => bv(20, 8),
+            controlProtection(_) => bv(21, 8)
+        }
+    }
+
+    fn withExternal(external: Bool, e: Exception) → Exception {
+        match e {
+            invalidTss(c) => Exception::invalidTss(c with { external = external }),
+            segmentNotPresent(c) => Exception::segmentNotPresent(c with { external = external }),
+            stackFault(c) => Exception::stackFault(c with { external = external }),
+            generalProtection(c) => Exception::generalProtection(c with { external = external }),
+            alignmentCheck(_) => Exception::alignmentCheck(external),
+            _ => e
+        }
+    }
+
+    // An invalid-task or protection fault, as a protection fault that has no index.
+    fn withoutIndex(e: Exception) → Exception {
+        match e {
+            invalidTss(c) => Exception::generalProtection(c with { index = ErrorIndex::none }),
+            generalProtection(c) => Exception::generalProtection(c with { index = ErrorIndex::none }),
+            _ => e
+        }
+    }
+
+    // The fault for a segment that a task-state segment names.
+    fn inTask(e: Exception) → Exception {
+        match e {
+            generalProtection(c) => Exception::invalidTss(c),
+            _ => e
+        }
+    }
+
+    fn protectionIndex(x: Exception) → Option<ErrorIndex> {
+        match x {
+            generalProtection(c) => Some(c.index),
+            _ => None
+        }
+    }
+
+    fn isNestedPageFault(x: Exception) → Bool {
+        match x {
+            pageFault(_, _, nested(_)) => true,
+            _ => false
+        }
+    }
+
+    // Two faults leave their cause in a register.
+    fn report(r: Regs, y: Exception) → Regs {
+        match y {
+            pageFault(address, _, _) => r with { cr2 = address },
+            xfd(components) => r with { xfdErr = components },
+            _ => r
+        }
+    }
+}
+
+namespace ExceptionClass {
+    // SDM 3A Table 7-4, APM 2 Table 8-2.
+    fn ofVector(vector: Nat) → ExceptionClass { if List::contains([0, 10, 11, 12, 13, 21, 29, 30], vector) { ExceptionClass::contributory } else if List::contains([14, 20], vector) { ExceptionClass::pageFault } else if beq(vector, 8) { ExceptionClass::doubleFault } else { ExceptionClass::benign } }
+}
+
+namespace Exception {
+    fn exceptionClass(e: Exception) → ExceptionClass { ExceptionClass::ofVector(Bits::toNat(vector(e))) }
+
+    // What to deliver when `e` is raised during a delivery of the given class; `none` shuts the
+    // processor down. SDM 3A 7.15 (vector 8), APM 2 8.2.9.
+    fn escalate_match(e: Exception, x, y: ExceptionClass) → Option<Exception> {
+        match (x, y) {
+            (benign, _) => Some(e),
+            (_, benign) => Some(e),
+            (contributory, pageFault) => Some(e),
+            (doubleFault, _) => None,
+            (_, _) => Some(Exception::doubleFault)
+        }
+    }
+
+    fn escalate(e: Exception, during: ExceptionClass) → Option<Exception> { escalate_match(e, during, exceptionClass(e)) }
 }
 
 inductive SoftwareKind {
@@ -117,4 +259,50 @@ inductive Interrupt {
     external(vector: Bits(8)),
     nmi(sources: Bits(16)),
     injected(x: Injected)
+}
+
+namespace Interrupt {
+    fn vector(x: Interrupt) → Bits(8) {
+        match x {
+            exception(e) => Exception::vector(e),
+            software(_, vector') => vector',
+            external(vector') => vector',
+            injected(x) => x.vector,
+            nmi(_) => bv(2, 8)
+        }
+    }
+
+    fn isSoftware(x: Interrupt) → Bool {
+        match x {
+            software(_, _) => true,
+            injected(x) => beq(x.kind, InjectedKind::software),
+            _ => false
+        }
+    }
+
+    fn isNmi(x: Interrupt) → Bool {
+        match x {
+            nmi(_) => true,
+            _ => false
+        }
+    }
+
+    fn exceptionClass(x: Interrupt) → ExceptionClass {
+        match x {
+            exception(e) => Exception::exceptionClass(e),
+            injected(x) => x.exceptionClass,
+            software(_, _) => ExceptionClass::benign,
+            external(_) => ExceptionClass::benign,
+            nmi(_) => ExceptionClass::benign
+        }
+    }
+}
+
+namespace Regs {
+    fn notifiedBy(r: Regs, y: Interrupt) → Bool {
+        match y {
+            external(vector) => r.cr4.uintr && r.efer.lma && beq(vector, r.uintr.uinv),
+            _ => false
+        }
+    }
 }

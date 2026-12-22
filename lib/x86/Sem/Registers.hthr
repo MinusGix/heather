@@ -3,14 +3,22 @@
 // Reading and writing registers, flags and the interrupt controller.
 // Translated from Rattle's X86/Sem/Registers.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Table;
 import x86::Config::ChipResult;
 import x86::Config::Choice;
 import x86::Init::Basic;
+import x86::Machine::ApicRules;
+import x86::Machine::Request;
 import x86::Sem::Sem;
+import x86::State::Apic;
 import x86::State::Control;
 import x86::State::Regs;
+import x86::State::Uintr;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
 
 namespace Registers {
     fn gpr(g: Gpr) → Sem(Bits(64)) { Sem::pure(Table::get((<- Sem::regs).gpr, g)) }
@@ -29,5 +37,41 @@ namespace Registers {
             let own = Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
             Sem::forM(|flag| setFlag(flag, Flags::get(own, flag)), flags)
         }
+    }
+
+    fn setOnlyFlag(flag: Flag, b: Bool) → Sem(Unit) { setFlags(Flags::only(flag, b)) }
+
+    fn forgetUpperHalf(g: Gpr) → Sem(Unit) { setGpr(g, Bits::splice((<- gpr(g)), 32, (<- Sem::anyBits(32)))) }
+
+    fn usuallyKeepUpperHalves(d: Choice) → Sem(Unit) { Sem::whenShown(d, Sem::forM(forgetUpperHalf, [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi])) }
+
+    fn setSystemFlags(f: SystemFlags → SystemFlags) → Sem(Unit) { Sem::modifyRegs(|r| r with { systemFlags = f(r.systemFlags) }) }
+
+    fn setRflags(v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { flags = Flags::ofBits(v), systemFlags = SystemFlags::ofBits(v) }) }
+
+    fn setUintr(f: Uintr → Uintr) → Sem(Unit) { Sem::modifyRegs(|r| r with { uintr = f(r.uintr) }) }
+
+    fn writeApic(f: Apic → Apic) → Sem(Unit) { Sem::ask(Req::writeApic(f)) }
+
+    fn writeEoi → Sem(Unit) {
+        let a <- Sem::ask(Req::readApic);
+        <- writeApic(Apic::eoi);
+        let level = Option::filter(|vector| Bits::bit(a.tmr, Bits::toNat(vector)), VectorSet::highest(a.isr));
+        Sem::when(! a.suppressEoiBroadcast, Sem::forM(|vector| Sem::askPlatform(PlatformReq::eoi(vector)), List::ofOption(level)))
+    }
+
+    fn setMonitored(line: Loc) → Sem(Unit) { Sem::modifyRegs(|r| r with { monitored = line }) }
+
+    // Write the task priority. The write races with an offered interrupt that it newly masks.
+    fn setTpr(v: Bits(8)) → Sem(Unit) {
+        let old = (<- Sem::regs).cr8;
+        <- Sem::modifyRegs(|r| r with { cr8 = Apic::priorityClass(v) });
+        writeApic(|a| {
+            let offered = Option::map(Apic::priorityClass, Apic::deliverable(a));
+            {
+                let raced = (Apic::raced(a) || Option::any(Bits::ult(old), offered)) && Option::all(|x| Bits::ule(x, Apic::priorityClass(v)), offered);
+                a with { subPriority = Bits::slice(v, 0, 4), priorityRaced = raced, priorityReset = false, priorityMoved = false }
+            }
+        })
     }
 }

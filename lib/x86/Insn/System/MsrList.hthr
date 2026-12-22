@@ -1,0 +1,88 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// RDMSRLIST and WRMSRLIST move MSRs to or from a table. RSI points to their numbers and RDI to
+// their values, and RCX has a bit for each entry still to do.
+// Translated from Rattle's X86/Insn/System/MsrList.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Progress;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace MsrList {
+    fn entry(table: Gpr, kind: AccessKind, i: Nat) → Sem(Loc) { Access::locate(Seg::ds, (<- Registers::gpr(table)) + Bits::ofNat(64, 8 * i), 8, kind) }
+}
+
+// Access the table of values, and return what is left to do with the register.
+fn Transfer → Sort { (i: Nat) → Sem((index: Bits(32)) → Sem(Unit)) }
+
+namespace MsrList {
+    fn save(read: Bits(32) → Sem(Bits(64))) → Transfer {
+        |i| {
+            <- Sem::maybe(Sem::void(entry(Gpr::rdi, AccessKind::write, i)));
+            Sem::pure(|index| {
+                let v <- read(index);
+                Access::store((<- entry(Gpr::rdi, AccessKind::write, i)), v)
+            })
+        }
+    }
+
+    fn restore(write: Bits(32) → Bits(64) → Sem(Unit)) → Transfer {
+        |i| {
+            let v <- Access::load(64, (<- entry(Gpr::rdi, AccessKind::read, i)));
+            Sem::pure(|index| write(index, v))
+        }
+    }
+
+    fn named(index: Bits(64)) → Sem(Bits(32)) {
+        <- Fault::gpIf(bne(index & Masks::high32, bv(0, 64)));
+        Sem::pure(Bits::zext(32, index))
+    }
+
+    fn prepare(t: Transfer, i: Nat) → Sem(Sem(Unit)) {
+        let index <- Access::load(64, (<- entry(Gpr::rsi, AccessKind::read, i)));
+        <- Sem::maybe(Sem::void(named(index)));
+        let finish <- t(i);
+        Sem::pure({
+            <- finish((<- named(index)));
+            <- Registers::setGpr(Gpr::rcx, Bits::setBit((<- Registers::gpr(Gpr::rcx)), i, false));
+            Progress::commitProgress
+        })
+    }
+
+    // The tables may be read ahead of the registers.
+    fn runAhead(t: Transfer, ready: List<Sem(Unit)>, z: List<Nat>) → Sem(Unit) {
+        match z {
+            Nil => Sem::forM(|x| x, ready),
+            Cons(i, rest) => {
+                let waiting <- Sem::anyUpTo(List::length(ready));
+                <- Sem::forM(|x| x, List::take(List::length(ready) - waiting, ready));
+                let next <- prepare(t, i);
+                runAhead(t, append(List::drop(List::length(ready) - waiting, ready), [next]), rest)
+            }
+        }
+    }
+
+    // An interrupt or trap may come after any entry.
+    fn run(t: Transfer) → Sem(Unit) {
+        <- Fault::gpIf(bne(Bits::slice((<- Registers::gpr(Gpr::rsi)) | (<- Registers::gpr(Gpr::rdi)), 0, 3), bv(0, 3)));
+        let todo = List::filter(Bits::bit((<- Registers::gpr(Gpr::rcx))), List::range(64));
+        let left <- Sem::anyUpTo(List::length(todo) - 1);
+        <- runAhead(t, Nil, List::take(List::length(todo) - left, todo));
+        Sem::when(bne(left, 0) || ((! List::isEmpty(todo)) && (<- Sem::anyBool)), {
+            <- Sem::maybe(Progress::setResumeFlag);
+            Progress::restart
+        })
+    }
+}

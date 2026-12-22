@@ -1,0 +1,130 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// How entries and exits switch address spaces.
+// Translated from Rattle's X86/Virt/Space.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Insn::System::ControlReg;
+import x86::Machine::Guest::GuestWalk;
+import x86::Machine::Guest::TlbFlush;
+import x86::Machine::Memory;
+import x86::Machine::Request;
+import x86::Sem::Access;
+import x86::Sem::PageRoot;
+import x86::Sem::Sem;
+import x86::State::GuestSpace;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Common;
+import x86::Virt::ControlMemory;
+
+namespace Regs {
+    fn hostPaging(r: Regs) → HostPaging { HostPaging(lma = r.efer.lma, la57 = r.cr4.la57, pae = r.cr4.pae, pse = r.cr4.pse, nxe = r.efer.nxe, cd = r.cr0.cd, pat = r.pat) }
+}
+
+namespace Space {
+    // The log of dirty pages has 512 entries and is filled downwards. SDM 3C 31.3.6,
+    // APM 2 15.25.15.
+    fn logRoom(index: Bits(64)) → Nat { if blt(Bits::toNat(index), 512) { Bits::toNat(index) + 1 } else { 0 } }
+}
+
+namespace Virt {
+    fn changeTlb(v: TlbOp) → Sem(Unit) { Sem::ask(Req::changeTlb(v)) }
+
+    // Before an entry or exit, with whether long mode is on after it.
+    fn leaveLongModeUnless(long: Bool) → Sem(Unit) { Sem::whenShownIf(Choice::switchLosesRegisters, (<- Sem::regs).efer.lma && (! long), Sem::forM(ControlReg::forgetRegisters, List::range'(8, 24))) }
+
+    fn flushEach(flushes: List<TlbFlush>) → Sem(Unit) { Sem::forM(|f| changeTlb(TlbOp::flush(f)), flushes) }
+
+    // The flushes come before the walker sees the new registers.
+    fn switchTo(s: GuestSpace, flushes: List<TlbFlush>) → Sem(Unit) {
+        <- flushEach(flushes);
+        <- Virt::setVirt(|v| v with { space = s });
+        <- Sem::commit;
+        Sem::unlessShown(Choice::guestSwitchKeepsPrefetch, Access::discardPrefetch)
+    }
+
+    // Older stores reach memory first.
+    fn flush(f: TlbFlush) → Sem(Unit) {
+        <- Access::fence(Fence::drain);
+        changeTlb(TlbOp::flush(f))
+    }
+
+    // Take over what is cached for the new space.
+    fn adoptCached → Sem(Unit) {
+        <- changeTlb(TlbOp::vmEntry);
+        Virt::misusedIf((<- Sem::ask(Req::virt(VirtReq::unflushed))))
+    }
+
+    fn enterSpace(s: GuestSpace) → Sem(Unit) {
+        <- Sem::unlessShown(Choice::entryKeepsBuffer, Access::fence(Fence::drain));
+        <- switchTo(s, if beq(s.asid, bv(0, 32)) { [TlbFlush::withoutVpids] } else { Nil });
+        adoptCached
+    }
+
+    // An exit for a nested fault starts with this.
+    fn noteNestedFault(x: Exception) → Sem(Unit) {
+        match x {
+            pageFault(la, acc, nested(f)) => {
+                <- Virt::misusedIf(beq(f.cause, NestedFaultCause::misplaced));
+                let a = f.target.address;
+                let q = if beq(f.target.purpose, GuestAccessKind::direct) { Lookup::physical(a, acc.kind) } else { Lookup::linear(la, acc) };
+                let site = Lookup::site(q, Regs::paging((<- Sem::regs)), a);
+                Sem::when(beq(f.cause, NestedFaultCause::notPresent) || beq(f.cause, NestedFaultCause::permissions), Virt::setVirt(|v| v with { space = v.space with { refused = Some(site) } }))
+            },
+            _ => Sem::pure(())
+        }
+    }
+
+    fn settleNestedFault(r: Regs) → Sem(Unit) { Sem::forM(|site| changeTlb(TlbOp::settle(site)), List::ofOption(r.virt.space.refused)) }
+
+    // The host's own translations may date from before the entry. An exit that flushes waits for
+    // older stores. An exit to PAE paging and an entry that fails need not.
+    fn leaveSpace(refused: Option<GuestSpace>) → Sem(Unit) {
+        let left = Option::or(Paging::space(Regs::paging((<- Sem::startRegs))), refused);
+        let now <- Sem::regs;
+        <- Virt::misusedIf(now.cr0.pg && Option::any(|s| bne(s.asid, bv(0, 32)) && (! HostPaging::sameMode(s.host, Regs::hostPaging(now))), left));
+        let shared = if Option::any(|x| beq(x.asid, bv(0, 32)), left) { [TlbFlush::withoutVpids] } else { Nil };
+        <- Sem::when(Virt::inGuest((<- Sem::startRegs).virt), {
+            let early <- Sem::showsIf(Choice::pdptesPassStores, Paging::usesPae(Regs::paging(now)));
+            Sem::when((! early) && (! (<- Sem::showsIf(Choice::exitKeepsBuffer, List::isEmpty(shared)))), Access::fence(Fence::drain))
+        });
+        <- switchTo(GuestSpace::blank, shared);
+        <- settleNestedFault(now);
+        <- PageRoot::dropPdptes;
+        <- Sem::when(Paging::usesPae(Regs::paging((<- Sem::regs))), flushEach(shared));
+        changeTlb(TlbOp::newControls)
+    }
+
+    // The processor may fill the free entries at any time.
+    fn openLog(page, index: Bits(64)) → Sem(Unit) {
+        let free = 8 * Space::logRoom(index);
+        <- Sem::when(bne(free, 0), Virt::occupy(Bits::toNat(page), free));
+        Sem::when(bne(free, Address::pageBytes), Virt::lease(Bits::toNat(page) + free, Address::pageBytes - free))
+    }
+
+    // No flag is set from here on. Returns the new index.
+    fn closeLog(page, index: Bits(64)) → Sem(Bits(64)) {
+        <- Virt::persistVirt(|v| v with { space = v.space with { logRoom = Some(0) } });
+        let pages <- Sem::ask(Req::virt(VirtReq::logged));
+        <- Sem::forM(|x| Virt::storePhysical(Bits::toNat(page) + (8 * (Bits::toNat(index) - x.snd)), Bits::ofNat(64, x.fst)), List::zipIdx(List::reverse(pages)));
+        Sem::pure((index - Bits::ofNat(64, List::length(pages))) & bv(0xFFFF, 64))
+    }
+}
+
+namespace NestedFault {
+    fn physical(f: NestedFault) → Bits(64) { Bits::ofNat(64, f.target.address) }
+}

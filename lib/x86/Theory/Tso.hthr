@@ -1,0 +1,131 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The x86-TSO storage machine as Sewell et al. give it (CACM 2010), and the accesses it covers.
+// Its locations are numbered; `Cells` says which bytes of memory make up each.
+// Translated from Rattle's X86/Theory/Tso.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Theory::Ex86;
+
+inductive TsoEvent {
+    read(a, v: Nat),
+    write(a, v: Nat),
+    fence,
+    lock,
+    unlock
+}
+
+record Tso<π> {
+    mem: Nat → Nat,
+    // Oldest write first.
+    buffer: Table<Agent<π>, List<Pair<Nat, Nat>>>,
+    owner: Option<Agent<π>>
+}
+
+namespace Tso {
+    fn unblocked<π>(inst eqπ: DecidableEq<π>, s: Tso<π>, i: Agent<π>) → Bool { Option::all(|x| beq(x, i), s.owner) }
+
+    inductive Step<π>(inst eqπ: DecidableEq<π>, s: Tso<π>, i: Agent<π>): Option<TsoEvent> → Tso<π> → Sort {
+        readMemory(a: Nat, free: unblocked(s, i) == true, unbuffered: List::lookup(a, Table::get(s.buffer, i)) == None): Step(s, i, Some(TsoEvent::read(a, s.mem(a))), s),
+        readBuffer(a, v: Nat, free: unblocked(s, i) == true, newest: List::lookup(a, List::reverse(Table::get(s.buffer, i))) == Some(v)): Step(s, i, Some(TsoEvent::read(a, v)), s),
+        write(a, v: Nat): Step(s, i, Some(TsoEvent::write(a, v)), s with { buffer = Table::set(s.buffer, i, append(Table::get(s.buffer, i), [MkPair(a, v)])) }),
+        propagate(a, v: Nat, rest: List<Pair<Nat, Nat>>, free: unblocked(s, i) == true, oldest: Table::get(s.buffer, i) == Cons(MkPair(a, v), rest)): Step(s, i, None, s with { mem = |x| if beq(x, a) { v } else { s.mem(x) }, buffer = Table::set(s.buffer, i, rest) }),
+        fence(empty: Table::get(s.buffer, i) == Nil): Step(s, i, Some(TsoEvent::fence), s),
+        lock(free: s.owner == None): Step(s, i, Some(TsoEvent::lock), s with { owner = Some(i) }),
+        unlock(held: s.owner == Some(i), empty: Table::get(s.buffer, i) == Nil): Step(s, i, Some(TsoEvent::unlock), s with { owner = None })
+    }
+
+    fn lts<π>(inst eqπ: DecidableEq<π>, s: Tso<π>, y: Pair<Agent<π>, Option<TsoEvent>>) → Tso<π> → Sort {
+        match y {
+            MkPair(i, e) => Step<_>(s, i, e)
+        }
+    }
+}
+
+// The bytes of each location. Sizes may differ.
+fn Cells → Sort { List<Loc> }
+
+namespace Tso {
+    fn distinct(x: Loc) → Bool {
+        match x {
+            Nil => true,
+            Cons(a, rest) => (! List::contains(rest, a)) && distinct(rest)
+        }
+    }
+}
+
+namespace Cells {
+    // No byte appears twice.
+    fn disjoint(cells: Cells) → Bool { Tso::distinct(List::flatten(cells)) }
+
+    // Locations past the end have no bytes and hold 0.
+    fn loc(cells: Cells, a: Nat) → Loc { List::getD(cells, a, Nil) }
+
+    fn values(cells: Cells, contents: Contents, a: Nat) → Nat { Bits::toNat(Contents::read(contents, 8 * List::length(loc(cells, a)), loc(cells, a))) }
+}
+
+// A plain or locked access to one whole cell, or a fence.
+inductive CellAccess(cells: Cells) {
+    read(a: Nat, v: Loc::Value(Cells::loc(cells, a))),
+    write(a: Nat, v: Loc::Value(Cells::loc(cells, a))),
+    rmw(a: Nat, old, new: Loc::Value(Cells::loc(cells, a))),
+    fence,
+    drain
+}
+
+namespace CellAccess {
+    fn toMemory({ cells: Cells }, x: CellAccess(cells)) → MemEvent {
+        match x {
+            read(a, v) => MemEvent::load(Loc::place(Cells::loc(cells, a), v)),
+            write(a, v) => MemEvent::store(StoreKind::plain, Loc::place(Cells::loc(cells, a), v)),
+            rmw(a, old, new) => MemEvent::rmw(RmwKind::lock, Loc::change(Cells::loc(cells, a), old, new)),
+            fence => MemEvent::fence(Fence::buffered(BufferedFence::mfence)),
+            drain => MemEvent::fence(Fence::drain)
+        }
+    }
+
+    fn toTso({ cells: Cells }, x: CellAccess(cells)) → List<TsoEvent> {
+        match x {
+            read(a, v) => [TsoEvent::read(a, Bits::toNat(v))],
+            write(a, v) => [TsoEvent::write(a, Bits::toNat(v))],
+            rmw(a, old, new) => [TsoEvent::lock, TsoEvent::read(a, Bits::toNat(old)), TsoEvent::write(a, Bits::toNat(new)), TsoEvent::unlock],
+            fence => [TsoEvent::fence],
+            drain => [TsoEvent::fence]
+        }
+    }
+}
+
+namespace MemEvent {
+    // The weaker fences, and weaker stores of no bytes, which this machine lacks.
+    fn idle(x: MemEvent) → Bool {
+        match x {
+            fence(buffered(sfence)) => true,
+            fence(buffered(endString)) => true,
+            fence(lfence) => true,
+            store(nonTemporal, Nil) => true,
+            store(string, Nil) => true,
+            load(_) => false,
+            store(_, _) => false,
+            rmw(_, _) => false,
+            fence(_) => false,
+            fetch(_, _) => false,
+            prefetch(_) => false,
+            walkRead(_, _) => false,
+            walkUpdate(_) => false
+        }
+    }
+}
+
+// Each agent's events in `h` but the `idle` ones, with values read, are those in `accesses`.
+fn Performs<π>(inst eqπ: DecidableEq<π>, { cells: Cells }, h: List<Pair<Agent<π>, MemEvent>>, accesses: Agent<π> → List<CellAccess(cells)>) → Sort { (i: Agent<π>) → List::filter(|x| ! MemEvent::idle(x), Ex86::eventsOf(i, h)) == List::map(CellAccess::toMemory, accesses(i)) }
+
+// The machine can make these accesses, taking memory from `initial` to `final`.
+fn TsoAllows<π>(inst eqπ: DecidableEq<π>, { cells: Cells }, initial, final: Nat → Nat, accesses: Agent<π> → List<CellAccess(cells)>) → Sort { Sigma(|h: List<Pair<Agent<π>, TsoEvent>>| Sigma(|t: Tso<π>| Pair<Trace<_, _, _>(Tso::lts, Tso(mem = initial, buffer = Table::const_(Nil), owner = None), h, t), Pair<t.mem == final, (i: Agent<π>) → Pair<Table::get(t.buffer, i) == Nil, Ex86::eventsOf(i, h) == List::flatMap(CellAccess::toTso, accesses(i))>>>)) }

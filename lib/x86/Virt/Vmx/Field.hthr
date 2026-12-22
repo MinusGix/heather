@@ -1,0 +1,78 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Making a VMCS active, and reading and writing its fields. SDM 3C 27.1, 27.11 and 33.3.
+// Translated from Rattle's X86/Virt/Vmx/Field.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::System::Privileged;
+import x86::Msr::VmxSupport;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Regs;
+import x86::State::Vmcs;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Virt::ControlMemory;
+import x86::Virt::Vmx::Format;
+
+namespace VmxRoot {
+    fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot { x with { active = Cons(MkPair(address, v), List::filter(|y| bne(y.fst, address), x.active)) } }
+
+    fn vmSucceed → Sem(Unit) { Registers::setOnlyFlag(Flag::cf, false) }
+
+    fn vmFailInvalid → Sem(Unit) { Registers::setOnlyFlag(Flag::cf, true) }
+
+    // The processor's own bytes of a region, from `first`.
+    fn occupyFrom(a: PAddr, first: Nat) → Sem(Unit) { Virt::occupy(a + first, VmxSupport::regionBytes((<- Sem::cpu).vmx) - first) }
+
+    fn image(a: PAddr) → Sem(VmcsImage) { Sem::pure(Bits::zext(32704, (<- Virt::loadPhysical(8 * (VmxSupport::regionBytes((<- Sem::cpu).vmx) - 8), a + 8)))) }
+
+    // Bit 31 of the region marks a shadow VMCS. Software must leave its byte alone.
+    fn activate(a: PAddr) → Sem(Vmcs) {
+        let v = (<- Sem::cpu).vmx.read((<- image(a)));
+        <- Virt::misusedIf(v.launched);
+        <- Virt::lease(a + 3, 1);
+        <- occupyFrom(a, 8);
+        Sem::pure(v)
+    }
+
+    fn activated(x: VmxRoot, a: PAddr) → Sem(Vmcs) { Option::getD(Option::map(Sem::pure, List::lookup(a, x.active)), activate(a)) }
+
+    // An odd number names the upper half of a 64-bit field. `stray` is for an undocumented field.
+    fn withField(fail: (error: Nat) → Sem(Unit), number: Gpr, stray: Sem(Unit), m: (field, shift: Nat, kept: Bits(64)) → Sem(Unit)) → Sem(Unit) {
+        let e <- Privileged::readNative(number);
+        let field = Bits::toNat(Bits::setBit(e, 0, false));
+        let s = (<- Sem::cpu).vmx;
+        if (! Bits::subsetOf(e, Vmcs::numberBits)) || (Bits::bit(e, 0) && (! Vmcs::hasUpperHalf(field))) { fail(VmxError::noSuchField) } else if VmxSupport::hasField(s, field) { m(field, if Bits::bit(e, 0) { 32 } else { 0 }, s.kept(field)) } else if ! s.undocumented(Bits::toNat(e)) { fail(VmxError::noSuchField) } else {
+            <- stray;
+            vmSucceed
+        }
+    }
+
+    fn readField(fail: (error: Nat) → Sem(Unit), v: Vmcs, size: Size32Up, dst: RegMem(Size32Up::size(size)), number: Gpr) → Sem(Unit) {
+        withField(fail, number, { RegMem::write(dst, (<- Sem::anyBits(Size32Up::bits(size)))) }, |field, shift, kept| {
+            <- RegMem::write(dst, Bits::slice(Vmcs::get(v, field) & kept, shift, Size32Up::bits(size)));
+            vmSucceed
+        })
+    }
+
+    fn writeField(fail: (error: Nat) → Sem(Unit), update: Vmcs → Sem(Unit), v: Vmcs, size: Size32Up, number: Gpr, src: RegMem(Size32Up::size(size))) → Sem(Unit) {
+        let value = Bits::zext(64, (<- RegMem::read(src)));
+        withField(fail, number, Sem::pure(()), |field, shift, kept| {
+            if Vmcs::reportsExit(field) && (! VmxSupport::writesExitFields((<- Sem::cpu).vmx)) { fail(VmxError::readOnlyField) } else {
+                <- update(Vmcs::set(v, field, Bits::splice(Vmcs::get(v, field), shift, value) & kept));
+                vmSucceed
+            }
+        })
+    }
+}

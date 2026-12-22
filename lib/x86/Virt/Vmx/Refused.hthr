@@ -1,0 +1,87 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What an exit for a fault tells of the instruction. SDM 3C 30.2.1 and 30.2.5.
+// Translated from Rattle's X86/Virt/Vmx/Refused.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Translation;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Prog {
+    // Whether the program reads what it located for a write to `la`, on a path where memory is zero
+    // and no page faults. Places located for a write lie above all others. The answer is open if the
+    // place is read by an access of its own, or is not reached after a load was `guessed`.
+    fn readsFirst<α>(la: Bits(64), guessed: Bool, z: Prog<α>) → Option<Bool> {
+        match z {
+            ask(translate(x, acc), k) => readsFirst(la, guessed, k(Translation::ok(Bits::toNat(x) + (if Access::stores(acc) { pow(2, 64) } else { 0 })))),
+            ask(load(loc), k) => match List::any(loc, |x| beq(x % pow(2, 64), Bits::toNat(la))) {
+                true => if List::contains(loc, Bits::toNat(la)) { None } else { Some(true) },
+                false => readsFirst(la, true, k(Bits::ofNat(8 * List::length(loc), 0)))
+            },
+            ask(rmw(_, loc, _), k) => match List::any(loc, |x| beq(x % pow(2, 64), Bits::toNat(la))) {
+                true => if List::contains(loc, Bits::toNat(la)) { None } else { Some(true) },
+                false => readsFirst(la, true, k(Bits::ofNat(8 * List::length(loc), 0)))
+            },
+            ask(store(_, bytes), k) => match List::contains(Bytes::loc(bytes), Bits::toNat(la) + pow(2, 64)) {
+                true => Some(false),
+                false => readsFirst(la, guessed, k(()))
+            },
+            ask(any(_), k) => readsFirst(la, guessed, k(0)),
+            ask(choice(_), k) => readsFirst(la, guessed, k(false)),
+            ask(fence(_), k) => readsFirst(la, guessed, k(())),
+            ask(persist(_), k) => readsFirst(la, guessed, k(())),
+            ret(_) => if guessed { None } else { Some(false) },
+            _ => None
+        }
+    }
+}
+
+namespace Exception {
+    // An exit for the fault reports the length of the instruction.
+    fn tellsLength(x: Exception) → Bool {
+        match x {
+            divideError => true,
+            boundRange => true,
+            invalidTss(_) => true,
+            segmentNotPresent(_) => true,
+            stackFault(_) => true,
+            generalProtection(_) => true,
+            pageFault(_, _, _) => true,
+            x87Error => true,
+            alignmentCheck(_) => true,
+            simdError => true,
+            _ => false
+        }
+    }
+}
+
+namespace Prog {
+    // The same program, which says where the instruction ends before such faults, and before a nested
+    // fault what `whole` does at the address.
+    fn notingReads<α>(whole: Prog<α>, next: Bits(64), t: Prog<α>) → Prog<α> {
+        match t {
+            ask(q, k) => Prog::ask(q, |a| notingReads(whole, next, k(a))),
+            exit(raise(pageFault(la, acc, nested(f)))) => Prog::ask(Req::virt(VirtReq::notify(GuestNotice::refused(next, readsFirst(la, false, whole)))), |_| Prog::exit(Exit::raise(Exception::pageFault(la, acc, PageFaultCause::nested(f))))),
+            exit(raise(e)) => if Exception::tellsLength(e) { Prog::ask(Req::virt(VirtReq::notify(GuestNotice::refused(next, None))), |_| Prog::exit(Exit::raise(e))) } else { Prog::exit(Exit::raise(e)) },
+            _ => t
+        }
+    }
+}
+
+namespace Virt {
+    fn notingReads(m: Sem(Unit)) → Sem(Unit) {
+        |c, r| {
+            let prog = m(c, r);
+            Prog::notingReads(prog, r.rip, prog)
+        }
+    }
+}

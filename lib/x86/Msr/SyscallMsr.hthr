@@ -1,0 +1,127 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs used on entry to the kernel: system-call targets, segment bases and the processor
+// number that RDTSCP returns. SDM 4 Table 2-2, APM 2 6.1 and A.2.
+// Translated from Rattle's X86/Msr/SyscallMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Msr::MsrSpec;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+inductive SyscallMsr {
+    star,
+    lstar,
+    cstar,
+    fmask,
+    sysenterCs,
+    sysenterEsp,
+    sysenterEip,
+    fsBase,
+    gsBase,
+    kernelGsBase,
+    tscAux
+}
+
+namespace SyscallMsr {
+    fn ofIndex(index: Bits(32)) → Option<SyscallMsr> { List::lookup(index, [MkPair(bv(0x174, 32), SyscallMsr::sysenterCs), MkPair(bv(0x175, 32), SyscallMsr::sysenterEsp), MkPair(bv(0x176, 32), SyscallMsr::sysenterEip), MkPair(bv(0xC0000081, 32), SyscallMsr::star), MkPair(bv(0xC0000082, 32), SyscallMsr::lstar), MkPair(bv(0xC0000083, 32), SyscallMsr::cstar), MkPair(bv(0xC0000084, 32), SyscallMsr::fmask), MkPair(bv(0xC0000100, 32), SyscallMsr::fsBase), MkPair(bv(0xC0000101, 32), SyscallMsr::gsBase), MkPair(bv(0xC0000102, 32), SyscallMsr::kernelGsBase), MkPair(bv(0xC0000103, 32), SyscallMsr::tscAux)]) }
+
+    fn implemented(c: CpuModel, y: SyscallMsr) → Bool {
+        match y {
+            tscAux => CpuModel::has(c, Feature::rdtscp) || CpuModel::has(c, Feature::rdpid),
+            _ => true
+        }
+    }
+
+    fn read(r: Regs, y: SyscallMsr) → Bits(64) {
+        match y {
+            star => Star::toBits(r.star),
+            lstar => r.lstar,
+            cstar => r.cstar,
+            fmask => r.fmask,
+            sysenterCs => Bits::zext(64, BitVec::append(r.sysenter.spare, Selector::toBits(r.sysenter.cs))),
+            sysenterEsp => r.sysenter.rsp,
+            sysenterEip => r.sysenter.rip,
+            fsBase => r.fs.base,
+            gsBase => r.gs.base,
+            kernelGsBase => r.kernelGsBase,
+            tscAux => Bits::zext(64, r.tscAux)
+        }
+    }
+
+    // The value a register keeps when `v` is written. The SDM is unclear on STAR, CSTAR and FMASK,
+    // and the APM on TSC_AUX.
+    fn accept(v: Bits(64), y: SyscallMsr) → Sem(Bits(64)) {
+        match y {
+            lstar => Fault::requireCanonical(v),
+            fsBase => Fault::requireCanonical(v),
+            gsBase => Fault::requireCanonical(v),
+            kernelGsBase => Fault::requireCanonical(v),
+            cstar => {
+                <- Fault::mayGpIf(! CpuModel::canonical((<- Sem::cpu), v));
+                if (<- Sem::quirk(Quirk::msrBitsReserved)) { Sem::pure(v) } else { Fault::requireCanonical(v) }
+            },
+            star => {
+                <- Fault::gpIf((<- Sem::showsIf(Choice::syscallMsrHalfCounts, bne(Bits::slice(v, 0, 32), bv(0, 32)))));
+                Sem::pure(v)
+            },
+            fmask => {
+                let unusual <- Sem::showsIf(Choice::syscallMsrHalfCounts, bne(v & Masks::high32, bv(0, 64)));
+                <- Fault::mayGpIf(unusual);
+                Sem::pure(if unusual { v } else { v & (BitVec::complement(Masks::high32)) })
+            },
+            tscAux => {
+                <- Fault::mayGpIf(bne(v & Masks::high32, bv(0, 64)));
+                Masks::dropUnused(v, Masks::high32)
+            },
+            sysenterCs => { Sem::pure(if (<- Sem::showsIf(Choice::sysenterCsNarrow, bne(v >> 16, bv(0, 64)))) { v & Masks::bitsBelow(16) } else { v }) },
+            sysenterEsp => { if (<- Sem::quirk(Quirk::sysenterLegacyOnly)) { Masks::dropUnused(v, Masks::high32) } else { Fault::requireCanonical(v) } },
+            sysenterEip => { if (<- Sem::quirk(Quirk::sysenterLegacyOnly)) { Masks::dropUnused(v, Masks::high32) } else { Fault::requireCanonical(v) } }
+        }
+    }
+
+    fn assign(v: Bits(64), r: Regs, z: SyscallMsr) → Regs {
+        match z {
+            star => r with { star = Star::ofBits(v) },
+            lstar => r with { lstar = v },
+            cstar => r with { cstar = v },
+            fmask => r with { fmask = v },
+            sysenterCs => r with { sysenter = r.sysenter with { cs = Selector::ofBits(Bits::slice(v, 0, 16)), spare = Bits::slice(v, 16, 16) } },
+            sysenterEsp => r with { sysenter = r.sysenter with { rsp = v } },
+            sysenterEip => r with { sysenter = r.sysenter with { rip = v } },
+            fsBase => r with { fs = r.fs with { base = v } },
+            gsBase => r with { gs = r.gs with { base = v } },
+            kernelGsBase => r with { kernelGsBase = v },
+            tscAux => r with { tscAux = Bits::zext(32, v) }
+        }
+    }
+
+    fn write(reg: SyscallMsr, v: Bits(64)) → Sem(Unit) {
+        let kept <- accept(v, reg);
+        Sem::modifyRegs(|r| assign(kept, r, reg))
+    }
+
+    fn afterWrite(x: SyscallMsr) → Sem(Unit) {
+        match x {
+            fsBase => Sem::unlessShown(Choice::segmentBaseWriteKeepsBuffer, Access::serialize),
+            gsBase => Sem::unlessShown(Choice::segmentBaseWriteKeepsBuffer, Access::serialize),
+            kernelGsBase => Sem::unlessShown(Choice::segmentBaseWriteKeepsBuffer, Access::serialize),
+            _ => Access::serialize
+        }
+    }
+
+    fn spec(reg: SyscallMsr) → MsrSpec { MsrSpec(implemented = |x| implemented(x, reg), read = |r| Sem::pure(read(r, reg)), write = write(reg), needsX2Mode = false, afterWrite = afterWrite(reg)) }
+}

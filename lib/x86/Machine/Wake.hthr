@@ -1,0 +1,81 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// What is sure to end a wait: a real interrupt that is promised and that only IF holds back, or
+// a write to the monitored line.
+// Translated from Rattle's X86/Machine/Wake.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::ApicRules;
+import x86::Machine::Guest::Route;
+import x86::Machine::Label;
+import x86::Machine::Machine;
+import x86::Machine::Memory;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::State::Apic;
+import x86::Std::BitVec;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace Apic {
+    // Fairness may demand the vector. The spurious vector, and what a disabled controller holds, may
+    // never come, but for an ExtINT.
+    fn promises(a: Apic, vector: Bits(8)) → Bool { (a.enabled && bne(vector, a.spuriousVector)) || beq(a.extIntPending, Some(vector)) }
+}
+
+namespace Processor {
+    // An interrupt is requested that setting IF would let in.
+    fn maskedPending(c: Processor) → Bool { Option::isSome(c.apic.extIntPending) || Option::any(|v| (! Regs::masks(c.regs, v)) && Apic::promises(c.apic, v), Apic::deliverable(c.apic)) }
+
+    // The processor still waits, though the interrupt it asked to be woken by is there.
+    fn wakeDue(c: Processor) → Bool {
+        match c.status {
+            stopped(waiting(masked)) => masked && c.regs.virt.gif && Regs::interruptFlag(c.regs with { systemFlags = c.regs.systemFlags with { ie = true } }) && maskedPending(c),
+            _ => false
+        }
+    }
+}
+
+namespace Status {
+    fn isWaiting(x: Status) → Bool {
+        match x {
+            stopped(waiting(_)) => true,
+            _ => false
+        }
+    }
+}
+
+namespace Memory {
+    fn nonTemporalCount({ n: Nat }, m: Memory<Fin(n)>, a: Agent<Fin(n)>) → Nat { List::length(List::filter(BufferEntry::isWrite(StoreKind::nonTemporal), Table::get(m.buffer, a))) }
+}
+
+namespace Label {
+    // Processor `i` loads from `line`, and not from its buffer.
+    fn loads({ n: Nat }, m: Memory<Fin(n)>, i: Fin(n), line: Loc, u: Label(n)) → Bool {
+        match u {
+            processor(j, memory(load(bytes))) => beq(j, i) && Address::overlap(Bytes::loc(bytes), line) && Memory::avoids(m, Agent::processor(i), Bytes::loc(bytes)),
+            processor(j, speculative(load(bytes))) => beq(j, i) && Address::overlap(Bytes::loc(bytes), line) && Memory::avoids(m, Agent::processor(i), Bytes::loc(bytes)),
+            _ => false
+        }
+    }
+
+    // A locked update or a buffered store, not a non-temporal one, of a processor other than `i`
+    // reaches memory.
+    fn remoteWrite({ n: Nat }, before, after: Memory<Fin(n)>, i: Fin(n), u: Label(n)) → Bool {
+        match u {
+            memory(processor(j)) => bne(j, i) && beq(Memory::nonTemporalCount(after, Agent::processor(j)), Memory::nonTemporalCount(before, Agent::processor(j))),
+            processor(j, memory(rmw(lock, _))) => bne(j, i),
+            _ => false
+        }
+    }
+}
+
+// Since its last MONITOR before `now`, processor `i` loaded from the line, and then another
+// processor changed it. Other writes may be missed, against SDM 3A 11.10.4 and APM 3 MWAIT.
+fn MonitorTriggered({ n: Nat }, state: Nat → X86Machine(n), label: Nat → Label(n), i: Fin(n), now: Nat) → Sort { Sigma(|line: Loc| Sigma(|t: Nat| Sigma(|u: Nat| Sigma(|a: PAddr| Pair<(v: Nat) → Le(t, v) → Le(v, now) → Table::get(state(v).processors, i).regs.monitored == line, Pair<Label::loads(state(t).mem, i, line, label(t)) == true, Pair<Le(t, u), Pair<Lt(u, now), Pair<Label::remoteWrite(state(u).mem, state(u + 1).mem, i, label(u)) == true, Pair<Member<_>(a, line), ¬(Table::get(state(u + 1).mem.contents, a) == Table::get(state(u).mem.contents, a))>>>>>>)))) }

@@ -1,0 +1,39 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What a processor must report about its save area. SDM 1 13.2, 13.4.3 and 13.5.
+// Translated from Rattle's X86/Insn/Xsave/Fit.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Insn::Xsave::Fields;
+import x86::Msr::XsaveOffsets;
+import x86::State::Mode;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace XsaveComponent {
+    // The reported size holds every field. Components 0 and 1 have no reported size.
+    fn fits(c: CpuModel, k: XsaveComponent) → Bool { blt(XsaveComponent::number(k), 2) || List::all(XsaveComponent::contents(XsaveView(cpu = c, mode = Mode::long64, pointers = Size32Up::b64, format = XsaveFormat::standard), k), |x| ble(x.offset + x.bytes, CpuModel::componentSize(c, XsaveComponent::number(k)))) }
+}
+
+namespace CpuModel {
+    // In the standard layout, component `i` ends before `j` starts.
+    fn savedBefore(c: CpuModel, i, j: Nat) → Bool { ble(XsaveFormat::offset(XsaveFormat::standard, c, i) + CpuModel::componentSize(c, i), XsaveFormat::offset(XsaveFormat::standard, c, j)) }
+
+    // The standard places follow the header and do not overlap.
+    fn savedApart(c: CpuModel, numbers: List<Nat>) → Bool { List::all(numbers, |i| ble(XsaveOffsets::headerEnd, XsaveFormat::offset(XsaveFormat::standard, c, i)) && List::all(numbers, |j| beq(i, j) || savedBefore(c, i, j) || savedBefore(c, j, i))) }
+
+    // Every component fits, the user components lie apart (the others have no standard place), and
+    // no component or layout reaches 64 KiB.
+    fn saveAreaFits(c: CpuModel) → Bool {
+        let user = CpuModel::userComponents(c);
+        {
+            let every = user | CpuModel::supervisorComponents(c);
+            List::all(XsaveComponent::among(every), XsaveComponent::fits(c)) && savedApart(c, XsaveFormat::extended(user, 63)) && blt(max(XsaveFormat::extent(XsaveFormat::standard, c, user), XsaveFormat::extent(XsaveFormat::compacted(every), c, every)), pow(2, 16)) && List::all(List::range'(2, 61), |i| blt(CpuModel::componentSize(c, i), pow(2, 16)))
+        }
+    }
+}

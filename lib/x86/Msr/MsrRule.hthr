@@ -1,0 +1,154 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// How a platform MSR treats reads and writes. A bit that a rule does not mention is optional:
+// changing it may fault, be ignored or succeed.
+// Translated from Rattle's X86/Msr/MsrRule.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Request;
+import x86::Msr::Masks;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+inductive MsrAccess {
+    readWrite,
+    readOnly,
+    writeOnly,
+    // Clearing a bit always succeeds.
+    clearable,
+    // Read-only once bit 0 is set.
+    lockable,
+    // A write may fault, since firmware may lock the register.
+    guarded,
+    // Any access may fault, for reasons that are not modelled.
+    uncertain
+}
+
+namespace MsrAccess {
+    fn position(x: MsrAccess) → Nat {
+        match x {
+            readWrite => 0,
+            readOnly => 1,
+            writeOnly => 2,
+            clearable => 3,
+            lockable => 4,
+            guarded => 5,
+            uncertain => 6
+        }
+    }
+}
+
+instance DecidableEq<MsrAccess> {
+    beq := |a, b| beq(MsrAccess::position(a), MsrAccess::position(b))
+}
+
+record MsrRule {
+    access: MsrAccess,
+    // Bits that accept any value.
+    writable: Bits(64),
+    // Bits that read as anything, unless in `alwaysClear`. A write takes their old value as zero.
+    volatile: Bits(64),
+    // Bits that fault if set.
+    reserved: Bits(64),
+    // Bits whose change is not modelled.
+    unmodelled: Bits(64)
+}
+
+// Both ends are included.
+record MsrRange {
+    first: Nat,
+    last: Nat
+}
+
+namespace MsrRange {
+    fn one(index: Nat) → MsrRange { MsrRange(first = index, last = index) }
+
+    // Register `k` of each group of `size` registers.
+    fn each(x: MsrRange, size, k: Nat) → List<MsrRange> { List::map(|i| one(x.first + (size * i) + k), List::range(((x.last + 1) - x.first) / size)) }
+
+    fn contains(x: MsrRange, index: Nat) → Bool { ble(x.first, index) && ble(index, x.last) }
+}
+
+fn MsrTable → Sort { List<Pair<MsrRule, List<MsrRange>>> }
+
+namespace MsrRule {
+    // Both vendors have these, with different bits.
+    fn specCtrl → Nat { 0x48 }
+
+    fn predCmd → Nat { 0x49 }
+
+    // Bits outside `defined` are reserved.
+    fn control(writable, defined: Bits(64)) → MsrRule { MsrRule(access = MsrAccess::readWrite, writable = writable, volatile = bv(0, 64), reserved = BitVec::complement(defined), unmodelled = bv(0, 64)) }
+
+    fn constant → MsrRule { control(Masks::everyBit, Masks::everyBit) with { access = MsrAccess::readOnly } }
+
+    // Reads as anything. A write faults or is ignored.
+    fn status → MsrRule { constant with { volatile = Masks::everyBit } }
+
+    fn command(writable, defined: Bits(64)) → MsrRule { control(writable, defined) with { access = MsrAccess::writeOnly, volatile = Masks::everyBit } }
+
+    // A counter or hint, which hardware may change.
+    fn gauge(writable: Bits(64)) → MsrRule { control(writable, Masks::everyBit) with { volatile = Masks::everyBit } }
+
+    // Hardware may change only the writable bits.
+    fn enables(writable: Bits(64)) → MsrRule { gauge(writable) with { access = MsrAccess::clearable, volatile = writable } }
+
+    // No effect on execution while the `active` bits are clear.
+    fn inertUnless(active: Bits(64)) → MsrRule { gauge(bv(0, 64)) with { access = MsrAccess::uncertain, unmodelled = active } }
+
+    fn inert → MsrRule { inertUnless(bv(0, 64)) }
+
+    // Bits other than the `known` ones may have effects.
+    fn partlyKnown(writable, known: Bits(64)) → MsrRule { control(writable, Masks::everyBit) with { unmodelled = BitVec::complement(writable | known) } }
+
+    // What a counter counts. Some processors reserve pin control (19) and any thread (21).
+    fn eventSelect → MsrRule { gauge(Masks::bitsBelow(32) & (BitVec::complement(Masks::bitsAt([19, 21])))) }
+
+    fn accepting(rule: MsrRule, bits: Bits(64)) → MsrRule { rule with { writable = rule.writable | bits } }
+
+    // Bits that no modelled write sets.
+    fn alwaysClear(rule: MsrRule) → Bits(64) { rule.reserved | (rule.volatile & rule.unmodelled) }
+
+    // The value, without the faults of a read. If the platform holds none, only the bits that are
+    // always clear are known.
+    fn observe(rule: MsrRule, held: Option<Bits(64)>) → Sem(Bits(64)) {
+        let unsettled = if Option::isSome(held) { rule.volatile } else { Masks::everyBit };
+        Sem::pure((<- Masks::disturb(unsettled, Option::getD(held, bv(0, 64)))) & (BitVec::complement(alwaysClear(rule))))
+    }
+
+    fn read(rule: MsrRule, held: Option<Bits(64)>) → Sem(Bits(64)) {
+        <- Fault::gpIf(beq(rule.access, MsrAccess::writeOnly));
+        <- Fault::mayGpIf(beq(rule.access, MsrAccess::uncertain));
+        observe(rule, held)
+    }
+
+    // Faults if the register cannot hold `v`.
+    fn admit(rule: MsrRule, v: Bits(64)) → Sem(Unit) {
+        <- Fault::gpIf(bne(v & rule.reserved, bv(0, 64)));
+        Fault::mayGpIf(! Bits::subsetOf(v, rule.writable))
+    }
+
+    // The value kept when `v` is written over `old`.
+    fn accept(rule: MsrRule, old, v: Bits(64)) → Sem(Bits(64)) {
+        let changed = v ^ (old & (BitVec::complement(rule.volatile)));
+        let tried = if beq(rule.access, MsrAccess::clearable) { changed & v } else { changed };
+        let doubtful = tried & (BitVec::complement(rule.writable));
+        let checked = ! (<- Sem::showsIf(Choice::commandBitsUnchecked, beq(rule.access, MsrAccess::writeOnly)));
+        <- Fault::gpIf((bne(v & rule.reserved, bv(0, 64)) && checked) || (beq(rule.access, MsrAccess::lockable) && Bits::bit(old, 0)));
+        <- Fault::stuckUnless(beq(changed & rule.unmodelled, bv(0, 64)));
+        <- Fault::mayGpIf(bne(doubtful, bv(0, 64)) || List::contains([MsrAccess::guarded, MsrAccess::uncertain], rule.access));
+        Masks::disturb(doubtful, v)
+    }
+
+    // If the platform holds no value, the old one is unknown, so where bits are unmodelled even
+    // writing the value just read may get stuck.
+    fn write(rule: MsrRule, index: Bits(32), held: Option<Bits(64)>, v: Bits(64)) → Sem(Unit) { if beq(rule.access, MsrAccess::readOnly) { Sem::maybe(Fault::gp) } else { Sem::askPlatform(PlatformReq::writeMsr(index, (<- accept(rule, (<- observe(rule, held)), v)))) } }
+}

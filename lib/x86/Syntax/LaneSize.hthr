@@ -1,0 +1,169 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Lane sizes and precisions that the syntax implies.
+// Translated from Rattle's X86/Syntax/LaneSize.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::Nat;
+import x86::Syntax::Simd;
+
+namespace Lane {
+    fn size(x: Lane) → Size {
+        match x {
+            b8 => Size::b8,
+            b16 => Size::b16,
+            b32 => Size::b32,
+            single => Size::b32,
+            b64 => Size::b64,
+            double => Size::b64
+        }
+    }
+
+    fn bits(lane: Lane) → Nat { Size::bits(size(lane)) }
+}
+
+namespace Lane32Up {
+    fn size(x: Lane32Up) → Size {
+        match x {
+            b32 => Size::b32,
+            single => Size::b32,
+            b64 => Size::b64,
+            double => Size::b64
+        }
+    }
+}
+
+namespace Precision {
+    fn lane(x: Precision) → Size {
+        match x {
+            half => Size::b16,
+            bfloat16 => Size::b16,
+            single => Size::b32,
+            double => Size::b64
+        }
+    }
+}
+
+namespace IeeePrecision {
+    fn precision(x: IeeePrecision) → Precision {
+        match x {
+            half => Precision::half,
+            single => Precision::single,
+            double => Precision::double
+        }
+    }
+}
+
+namespace SsePrecision {
+    fn ieee(x: SsePrecision) → IeeePrecision {
+        match x {
+            single => IeeePrecision::single,
+            double => IeeePrecision::double
+        }
+    }
+
+    fn precision(p: SsePrecision) → Precision { IeeePrecision::precision(ieee(p)) }
+}
+
+namespace Conversion {
+    fn source(x: Conversion) → Size {
+        match x {
+            float(src, _) => Precision::lane(IeeePrecision::precision(src)),
+            toInt(_, src, _, _) => Precision::lane(IeeePrecision::precision(src)),
+            toSaturated(src, _, _) => Precision::lane(SsePrecision::precision(src)),
+            toByte(_, src, _) => Precision::lane(src),
+            fromInt(_, src, _) => Size16Up::size(src)
+        }
+    }
+
+    fn target(x: Conversion) → Size {
+        match x {
+            float(_, dst) => Precision::lane(IeeePrecision::precision(dst)),
+            fromInt(_, _, dst) => Precision::lane(IeeePrecision::precision(dst)),
+            toInt(_, _, _, dst) => Size16Up::size(dst),
+            toSaturated(_, _, dst) => Size32Up::size(dst),
+            toByte(_, src, _) => Precision::lane(src)
+        }
+    }
+}
+
+namespace Widths {
+    fn narrow(x: Widths) → Size {
+        match x {
+            bw => Size::b8,
+            bd => Size::b8,
+            bq => Size::b8,
+            wd => Size::b16,
+            wq => Size::b16,
+            dq => Size::b32
+        }
+    }
+
+    fn wide(x: Widths) → Size {
+        match x {
+            bw => Size::b16,
+            bd => Size::b32,
+            wd => Size::b32,
+            bq => Size::b64,
+            wq => Size::b64,
+            dq => Size::b64
+        }
+    }
+
+    // The width of the narrow operand when the wide one has `n` bits.
+    fn narrowBits(widths: Widths, n: Nat) → Nat { (n / Size::bits(wide(widths))) * Size::bits(narrow(widths)) }
+}
+
+namespace PackSize {
+    fn narrow(x: PackSize) → Size {
+        match x {
+            wb => Size::b8,
+            dw => Size::b16
+        }
+    }
+
+    fn wide(x: PackSize) → Size {
+        match x {
+            wb => Size::b16,
+            dw => Size::b32
+        }
+    }
+}
+
+namespace ShuffleOp {
+    fn lane(x: ShuffleOp) → Size {
+        match x {
+            pshuflw => Size::b16,
+            pshufhw => Size::b16,
+            pshufd => Size::b32,
+            vpermilps => Size::b32,
+            vpermilpd => Size::b64,
+            vpermq => Size::b64,
+            vpermpd => Size::b64
+        }
+    }
+}
+
+namespace PairwiseOp {
+    fn lane(x: PairwiseOp) → Size {
+        match x {
+            phaddd => Size::b32,
+            phsubd => Size::b32,
+            phaddw => Size::b16,
+            phaddsw => Size::b16,
+            phsubw => Size::b16,
+            phsubsw => Size::b16
+        }
+    }
+}
+
+namespace PmaddOp {
+    fn lane(x: PmaddOp) → Size {
+        match x {
+            pmaddwd => Size::b32,
+            pmaddubsw => Size::b16
+        }
+    }
+}

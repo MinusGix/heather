@@ -1,0 +1,194 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Debug traps that follow an instruction.
+// Translated from Rattle's X86/Insn/StepTrap.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Scalar;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::General::Branch;
+import x86::Insn::General::StringInstr;
+import x86::Insn::System::WaitInstr;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::System;
+
+namespace Instr {
+    // The choice under which a breakpoint on the operands is inexact.
+    fn trapChoice(x: Instr) → Choice {
+        match x {
+            string(s) => if StringInstr::single(s) { Choice::plainTrapsInexact } else { Choice::debugTrapsInexact },
+            port(_) => Choice::debugTrapsInexact,
+            cache(clzero(_, _)) => Choice::debugTrapsInexact,
+            state(fxrstor(_, _)) => Choice::debugTrapsInexact,
+            state(xrstor(_, _, _)) => Choice::debugTrapsInexact,
+            move(enqcmd(_, _, _)) => Choice::debugTrapsInexact,
+            system(urdmsr(_, _)) => Choice::debugTrapsInexact,
+            system(uwrmsr(_, _)) => Choice::debugTrapsInexact,
+            system(ptwrite(_, _)) => Choice::debugTrapsInexact,
+            wait(_) => Choice::debugTrapsInexact,
+            tsx(_) => Choice::debugTrapsInexact,
+            cet(_) => Choice::debugTrapsInexact,
+            uintr(_) => Choice::debugTrapsInexact,
+            vmx(_) => Choice::debugTrapsInexact,
+            svm(_) => Choice::debugTrapsInexact,
+            confidential(_) => Choice::debugTrapsInexact,
+            far(into) => Choice::plainTrapsInexact,
+            far(bound(_, _, _)) => Choice::plainTrapsInexact,
+            segment(arpl(_, _)) => Choice::plainTrapsInexact,
+            far(_) => Choice::systemTrapsInexact,
+            flag(_) => Choice::systemTrapsInexact,
+            segment(_) => Choice::systemTrapsInexact,
+            cache(_) => Choice::systemTrapsInexact,
+            system(_) => Choice::systemTrapsInexact,
+            privileged(_) => Choice::systemTrapsInexact,
+            _ => Choice::plainTrapsInexact
+        }
+    }
+}
+
+// The kinds of instruction that stepping tells apart.
+inductive ControlKind {
+    near(i: Branch),
+    // Far JMP, CALL or RET, IRET, ERETS or ERETU.
+    farTransfer,
+    // INT n, INT3 or INTO.
+    int,
+    // SYSCALL or SYSRET.
+    syscall,
+    // SYSENTER or SYSEXIT.
+    sysenter,
+    // It is itself a debug exception, so no held trap follows it.
+    int1,
+    uiret,
+    xbegin,
+    mwait,
+    // It may stop to let an interrupt in.
+    interruptible,
+    // It may run again before it is done.
+    retried,
+    cfcmov(cond: Cond),
+    plain
+}
+
+namespace Instr {
+    fn control(x: Instr) → ControlKind {
+        match x {
+            branch(i) => ControlKind::near(i),
+            far(jmpFar(_, _)) => ControlKind::farTransfer,
+            far(callFar(_, _)) => ControlKind::farTransfer,
+            far(retFar(_, _)) => ControlKind::farTransfer,
+            far(iret(_)) => ControlKind::farTransfer,
+            privileged(erets) => ControlKind::farTransfer,
+            privileged(eretu) => ControlKind::farTransfer,
+            far(int(_)) => ControlKind::int,
+            far(int3) => ControlKind::int,
+            far(into) => ControlKind::int,
+            far(syscall) => ControlKind::syscall,
+            privileged(sysret(_)) => ControlKind::syscall,
+            far(sysenter) => ControlKind::sysenter,
+            privileged(sysexit(_)) => ControlKind::sysenter,
+            far(int1) => ControlKind::int1,
+            uintr(uiret) => ControlKind::uiret,
+            tsx(xbegin(_)) => ControlKind::xbegin,
+            wait(mwait) => ControlKind::mwait,
+            wait(mwaitx) => ControlKind::mwait,
+            segment(movToSeg(ss, _)) => ControlKind::interruptible,
+            segment(popSeg(_, ss)) => ControlKind::interruptible,
+            privileged(wbinvd) => ControlKind::interruptible,
+            privileged(wbnoinvd) => ControlKind::interruptible,
+            privileged(repneWbinvd) => ControlKind::interruptible,
+            privileged(tlbsync) => ControlKind::retried,
+            simdFloat(_) => ControlKind::retried,
+            simdCompare(_) => ControlKind::retried,
+            simdMove(vmaskmovStore(_, _, _, _, _)) => ControlKind::retried,
+            move(cfcmovcc(cond, _, _)) => ControlKind::cfcmov(cond),
+            _ => ControlKind::plain
+        }
+    }
+
+    // Apart from LTR and VMLOAD, only a task switch changes TR.
+    fn switchedTask(start, now: Regs, z: Instr) → Bool {
+        match z {
+            privileged(ltr(_)) => false,
+            svm(vmload(_)) => false,
+            _ => bne(now.tr.selector.index, start.tr.selector.index)
+        }
+    }
+
+    // Whether a trap follows an instruction that starts or ends with TF set: usually if it starts
+    // so. A second load of SS, or a cache flush, that stops to let an interrupt in may or may not trap.
+    // One that runs again traps once it is done. SDM 3B 20.3.1.4, APM 2 13.1.4, APX 4.2.8.
+    fn singleStepTrap(start: Regs, i: Instr) → Sem(Bool) {
+        let before = start.systemFlags.tf;
+        let after = (<- Sem::regs).systemFlags.tf;
+        let restarts = beq((<- Sem::regs).rip, start.rip);
+        let postponed = before && (! after) && beq(start.interruptShadow, InterruptShadow::movSs) && (! start.cr4.fred);
+        if switchedTask(start, (<- Sem::regs), i) { if (<- Sem::quirk(Quirk::taskSwitchEndsStep)) && bne(start.interruptShadow, InterruptShadow::movSs) { Sem::pure(false) } else { Sem::showsBare(Choice::taskEffectsFree) } } else {
+            match control(i) {
+                int => if postponed { Sem::shows(Choice::heldStepTraps) } else { Sem::pure(after) },
+                syscall => if postponed { Sem::shows(Choice::heldStepTraps) } else { Sem::pure(after) },
+                sysenter => Sem::pure(after),
+                int1 => Sem::pure(after),
+                interruptible => if before && restarts { Sem::anyBool } else { Sem::pure(before) },
+                retried => Sem::pure(before && (! restarts)),
+                xbegin => { Sem::pure(before && (! (<- Sem::showsIf(Choice::xbeginSkipsStep, bne(start.interruptShadow, InterruptShadow::movSs))))) },
+                mwait => { Sem::pure(before && (! (<- WaitInstr::skipsDebug))) },
+                cfcmov(cond) => if before && (! Cond::holds(start.flags, cond)) { Sem::anyBool } else { Sem::pure(before) },
+                near(_) => Sem::pure(before),
+                farTransfer => Sem::pure(before),
+                uiret => Sem::pure(before),
+                plain => Sem::pure(before)
+            }
+        }
+    }
+
+    // The same when only branches are stepped. System calls and their returns usually count and INT
+    // does not, but may if it switches tasks or CR4.VME may redirect it. Entries under FRED never do.
+    // SDM 3A 8.3.3, 3B 20.4.3, APM 2 13.1.6.
+    fn branchStepTrap(start: Regs, i: Instr) → Sem(Bool) {
+        let fred = start.cr4.fred && start.efer.lma;
+        match control(i) {
+            near(f) => {
+                let d = if Regs::trapPending(start) { Choice::untakenBranchTrapsIfHeld } else { Choice::untakenBranchTraps };
+                if (<- Branch::taken(f)) { Sem::pure(true) } else { Sem::showsIf(d, Branch::conditional(f)) }
+            },
+            farTransfer => singleStepTrap(start, i),
+            int1 => singleStepTrap(start, i),
+            int => { if switchedTask(start, (<- Sem::regs), i) { Sem::showsBare(Choice::taskEffectsFree) } else if Regs::inV86Mode(start) && start.cr4.vme { Sem::anyBool } else { Sem::showsIf(Choice::kernelBranchStepFree, ! fred) } },
+            syscall => if fred { Sem::pure(false) } else { Sem::usually(Choice::kernelBranchStepFree, (<- singleStepTrap(start, i))) },
+            sysenter => if fred { Sem::pure(false) } else { Sem::usually(Choice::kernelBranchStepFree, (<- singleStepTrap(start, i))) },
+            uiret => Sem::anyBool,
+            xbegin => Sem::anyBool,
+            mwait => Sem::pure(false),
+            interruptible => Sem::pure(false),
+            retried => Sem::pure(false),
+            cfcmov(_) => Sem::pure(false),
+            plain => Sem::pure(false)
+        }
+    }
+
+    fn writesMsr(x: Instr) → Bool {
+        match x {
+            privileged(wrmsr) => true,
+            privileged(wrmsrns) => true,
+            privileged(wrmsrlist) => true,
+            privileged(wrmsrnsImm(_, _)) => true,
+            _ => false
+        }
+    }
+
+    // With TF set, an MSR write that flips DEBUGCTL.BTF may trap or not.
+    fn stepTrap(start: Regs, i: Instr) → Sem(Bool) {
+        let now <- Sem::regs;
+        if (! start.systemFlags.tf) && (! now.systemFlags.tf) { Sem::pure(false) } else if writesMsr(i) && bne(now.debug.debugCtl.btf, start.debug.debugCtl.btf) { Sem::anyBool } else if start.debug.debugCtl.btf { branchStepTrap(start, i) } else { singleStepTrap(start, i) }
+    }
+}

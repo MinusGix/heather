@@ -1,0 +1,48 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Cryptography.
+// Translated from Rattle's X86/Insn/Simd/Crypto.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Crypto::Aes;
+import x86::Arith::Crypto::Galois;
+import x86::Arith::Crypto::Polynomial;
+import x86::Arith::Crypto::Sha;
+import x86::Arith::Crypto::Sm;
+import x86::Arith::Crypto::Words;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Sem;
+import x86::Std::BitVec;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+
+namespace Unmasked {
+    // Each 128-bit block is computed on its own.
+    fn runBlocks(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)) → Sem(Unit) { Operands::run(Unmasked::operands(v), Shape::faultSuppression, |_, _, left, right| Lanes::zipLanes(128, f, left, right)) }
+}
+
+namespace Crypto {
+    fn readShaSource(src: VecMem) → Sem(Bits(128)) { if (<- Sem::quirk(Quirk::shaAcceptsMisaligned)) { VecOperand::readUnaligned(128, src) } else { VecOperand::readSource(Shape::whole(Encoding::legacy, Length::v128, Size::b64), 128, VecMem::source(src)) } }
+
+    fn run(x: Crypto) → Sem(Unit) {
+        match x {
+            aes(round, v) => Unmasked::runBlocks(v, |state, key| AesRound::apply(state, round) ^ key),
+            aesimc(encoding, dst, src) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _, x| Aes::invMixColumns(x)),
+            aeskeygenassist(encoding, dst, src, roundConstant) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _, x| Lanes::mapLanes(64, Aes::keyWords(roundConstant), x)),
+            sha(op, dst, src) => { VecOperand::writeVec(Encoding::legacy, dst, ShaOp::apply((<- VecOperand::readVec(128, dst)), (<- readShaSource(src)), (<- VecOperand::readVec(128, VecShape::xmm0)), op)) },
+            sha512msg(step, dst, src) => VecOperand::runAt(Encoding::vex, Length::v256, dst, dst, VecMem::reg(src), |old, _, x| Sha2::schedule(Sha::sha512, old, x, step)),
+            sha512rnds2(dst, left, right) => VecOperand::runAt(Encoding::vex, Length::v256, dst, left, VecMem::reg(right), Sha2::twoRounds(Sha::sha512)),
+            sm3(op, dst, left, right) => VecOperand::runAt(Encoding::vex, Length::v128, dst, left, right, |old, x, y| Sm3Op::apply(old, x, y, op)),
+            sm4(op, v) => Unmasked::runBlocks(v, Words::recurrence(Sm4Op::round(op))),
+            pclmulqdq(v, leftHalf, rightHalf) => Unmasked::runBlocks(v, |x, y| Polynomial::mul(Bits::lane(x, 64, Half::index(leftHalf)), Bits::lane(y, 64, Half::index(rightHalf)))),
+            gf2p8mulb(v) => Operands::run(Packed::operands(VecMem::source, Size::b8, v), Shape::faultSuppression, |_, _, x, y| Lanes::zipLanes(8, Aes::mul, x, y)),
+            gf2p8affine(input, v, constant) => Operands::run(Packed::operands(|x| x, Size::b8, v), Shape::allLanesOf(Size::b64), |_, _, xs, matrices| Lanes::zipLanes(64, AffineInput::transform(input, constant), xs, matrices))
+        }
+    }
+}

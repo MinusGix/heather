@@ -1,0 +1,196 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What an exit tells the host about an instruction. SDM 3C 30.2.1 and 30.2.5, APX 3.1.4.4.1.
+// Translated from Rattle's X86/Virt/Vmx/Report.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::Insn::General::PortInstr;
+import x86::Insn::ReadWrite;
+import x86::Msr::Masks;
+import x86::Msr::VmxSupport;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Virt;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::State::VmxExit;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Virt::Common;
+import x86::Virt::Intercept;
+import x86::Virt::Rights;
+import x86::Virt::Vmx::Format;
+
+// Where a fact goes in the instruction information, and in the wider field that APX adds.
+record InfoField {
+    start: Nat,
+    bits: Nat,
+    wideStart: Nat,
+    wideBits: Nat
+}
+
+namespace InfoField {
+    fn scale → InfoField { InfoField(start = 0, bits = 2, wideStart = 0, wideBits = 2) }
+
+    fn reg1 → InfoField { InfoField(start = 3, bits = 4, wideStart = 16, wideBits = 5) }
+
+    fn addressSize → InfoField { InfoField(start = 7, bits = 3, wideStart = 2, wideBits = 2) }
+
+    fn isRegister → InfoField { InfoField(start = 10, bits = 1, wideStart = 4, wideBits = 1) }
+
+    fn operandSize → InfoField { InfoField(start = 11, bits = 2, wideStart = 5, wideBits = 2) }
+
+    fn tableSize → InfoField { InfoField(start = 11, bits = 1, wideStart = 5, wideBits = 1) }
+
+    fn segment → InfoField { InfoField(start = 15, bits = 3, wideStart = 7, wideBits = 3) }
+
+    fn index → InfoField { InfoField(start = 18, bits = 4, wideStart = 24, wideBits = 5) }
+
+    fn noIndex → InfoField { InfoField(start = 22, bits = 1, wideStart = 10, wideBits = 1) }
+
+    fn base → InfoField { InfoField(start = 23, bits = 4, wideStart = 32, wideBits = 5) }
+
+    fn noBase → InfoField { InfoField(start = 27, bits = 1, wideStart = 11, wideBits = 1) }
+
+    fn reg2 → InfoField { InfoField(start = 28, bits = 4, wideStart = 40, wideBits = 5) }
+
+    fn identity → InfoField { InfoField(start = 28, bits = 2, wideStart = 40, wideBits = 2) }
+}
+
+// Bits that no entry sets are undefined.
+fn OperandInfo → Sort { List<Pair<InfoField, Nat>> }
+
+namespace OperandInfo {
+    fn sizeNumber(size: Size16Up) → Nat { Size16Up::bytes(size) / 4 }
+
+    fn register(field: InfoField, g: Gpr) → OperandInfo { [MkPair(field, Gpr::number(g))] }
+
+    fn base(x: Option<Gpr>) → OperandInfo {
+        match x {
+            Some(g) => Cons(MkPair(InfoField::noBase, 0), register(InfoField::base, g)),
+            None => [MkPair(InfoField::noBase, 1)]
+        }
+    }
+
+    fn index(x: Option<Index>) → OperandInfo {
+        match x {
+            Some(i) => Cons(MkPair(InfoField::noIndex, 0), Cons(MkPair(InfoField::scale, Scale::shift(i.scale)), register(InfoField::index, i.reg))),
+            None => [MkPair(InfoField::noIndex, 1)]
+        }
+    }
+
+    fn origin(x: AddrOrigin) → OperandInfo {
+        match x {
+            rip => append(base(None), index(None)),
+            regs(b, i) => append(base(b), index(i))
+        }
+    }
+
+    fn fields(xs: OperandInfo) → Sem(VmcsFields) {
+        let narrow: Bits(64) → Bits(64) = |old| List::foldl(|v, x| Bits::splice(v, x.fst.start, Bits::ofNat(x.fst.bits, x.snd)), old, xs);
+        let wide: Bits(64) → Bits(64) = |old| List::foldl(|v, x| Bits::splice(v, x.fst.wideStart, Bits::ofNat(x.fst.wideBits, x.snd)), old, xs);
+        let first: Pair<Nat, Bits(64)> = MkPair(Vmcs::instructionInfo, narrow((<- Masks::anyWithin(Masks::bitsBelow(32)))));
+        if List::isEmpty(xs) { Sem::pure(Nil) } else { if VmxSupport::hasField((<- Sem::cpu).vmx, Vmcs::extendedInfo) { Sem::pure([first, MkPair(Vmcs::extendedInfo, wide((<- Sem::anyBits(64))))]) } else { Sem::pure([first]) } }
+    }
+}
+
+record ExitReport {
+    qualification: Bits(64),
+    linear: Option<Bits(64)>,
+    info: OperandInfo,
+    // Other fields of the VMCS.
+    details: VmcsFields
+}
+
+namespace ExitReport {
+    fn value(v: Bits(64)) → ExitReport { ExitReport(qualification = v, linear = None, info = Nil, details = Nil) }
+
+    fn nothing → ExitReport { value(bv(0, 64)) }
+
+    fn adding(x: ExitReport, info: OperandInfo) → ExitReport { x with { info = append(info, x.info) } }
+
+    fn displacement(a: Address) → Sem(Bits(64)) {
+        let above <- if (<- Sem::showsIf(Choice::vmxReportsFree, bne(Address::width(a), 64))) { Sem::anyBits(64) } else { Sem::pure(bv(0, 64)) };
+        match a.origin {
+            rip => { Sem::pure(Bits::splice(above, 0, Bits::zext(Address::width(a), a.disp + (<- Sem::regs).rip))) },
+            regs(_, _) => Sem::pure(Bits::splice(above, 0, Bits::zext(Address::width(a), a.disp)))
+        }
+    }
+
+    fn memory(a: Address) → Sem(ExitReport) { Sem::pure(adding(value((<- displacement(a))), append([MkPair(InfoField::isRegister, 0), MkPair(InfoField::addressSize, OperandInfo::sizeNumber(a.addressSize)), MkPair(InfoField::segment, Seg::number(a.seg))], OperandInfo::origin(a.origin)))) }
+
+    fn register(g: Gpr) → ExitReport { adding(nothing, Cons(MkPair(InfoField::isRegister, 1), OperandInfo::register(InfoField::reg1, g))) }
+
+    fn operand({ sz: Size }, x: RegMem(sz)) → Sem(ExitReport) {
+        match x {
+            reg(low(_, g)) => Sem::pure(register(g)),
+            reg(high(h)) => Sem::pure(register(HighByte::gpr(h))),
+            mem(a) => memory(a)
+        }
+    }
+
+    fn wordDest(x: RegMem16) → Sem(ExitReport) {
+        match x {
+            reg(_, g) => Sem::pure(register(g)),
+            mem(a) => memory(a)
+        }
+    }
+
+    fn second(g: Gpr, first: Sem(ExitReport)) → Sem(ExitReport) { Sem::pure(adding((<- first), OperandInfo::register(InfoField::reg2, g))) }
+
+    // SGDT, SIDT, LGDT and LIDT are numbered from 0, as are SLDT, STR, LLDT and LTR.
+    fn numbered(n: Nat, first: Sem(ExitReport)) → Sem(ExitReport) { Sem::pure(adding((<- first), [MkPair(InfoField::identity, n)])) }
+
+    fn table(n: Nat, size: Size16Up, a: Address) → Sem(ExitReport) { Sem::pure(adding((<- numbered(n, memory(a))), if beq(size, Size16Up::b64) { Nil } else { [MkPair(InfoField::tableSize, OperandInfo::sizeNumber(size))] })) }
+
+    // MOV with CRn or DRn. `direction` is 0 for a write and 1 for a read.
+    fn move(number, direction: Nat, g: Gpr) → ExitReport { value(Bits::ofNat(64, number + (16 * direction)) | (Bits::ofNat(64, Gpr::number(g)) << 8)) }
+
+    fn page(a: Address) → Sem(ExitReport) {
+        let r <- Sem::regs;
+        if Segment::usable(Regs::segment(r, a.seg)) || Regs::in64BitMode(r) { Sem::pure(value((<- ReadWrite::linearStart(a)))) } else { Sem::pure(value((<- Masks::anyWithin(Masks::bitsBelow(32))))) }
+    }
+
+    fn port(u: Virt::PortUse) → ExitReport {
+        let how = Bits::ofFlags(16, [MkPair(3, u.input), MkPair(4, u.string), MkPair(5, u.repeated), MkPair(6, u.immediate)]);
+        value(Bits::zext(64, BitVec::append(u.port.number, how | Bits::ofNat(16, Port::bytes(u.port) - 1))))
+    }
+
+    // Bit 54 of IA32_VMX_BASIC promises the information. SDM 3D A.1.
+    fn string(x: ExitReport, seg: Seg, pointer: Gpr, size: Size16Up, info: OperandInfo) → Sem(ExitReport) {
+        let la <- ReadWrite::linearStart(Address::inReg(seg, pointer, size));
+        let r <- Sem::regs;
+        let unusable = ! Segment::usable(Regs::segment(r, seg));
+        let hidden <- if Regs::in64BitMode(r) { Sem::showsIf(Choice::unusableHidesAddress, unusable) } else { Sem::pure(unusable) };
+        let told = VmxSupport::reportsStringPorts((<- Sem::cpu).vmx);
+        Sem::pure(x with { linear = if hidden { None } else { Some(la) }, info = if told { Cons(MkPair(InfoField::addressSize, OperandInfo::sizeNumber(size)), info) } else { Nil } })
+    }
+}
+
+namespace VmxGuest {
+    // Exit in place of the instruction.
+    fn exitWith<α>(code: Nat, x: ExitReport) → Sem(α) { Virt::vmExit(VmExit::vmx(VmxExit::qualified(code, x.qualification) with { linear = x.linear, nextRip = Some((<- Sem::regs).rip), details = append((<- OperandInfo::fields(x.info)), x.details) })) }
+
+    fn exitAfter(first: Sem(Unit), code: Nat, x: Sem(ExitReport)) → Sem(Unit) {
+        <- first;
+        exitWith(code, (<- x))
+    }
+
+    // With the switch on, the faults of `first` and then the exit.
+    fn runUnless(g: VmxGuest, m: Sem(Unit), c: VmxControl, first: Sem(Unit), code: Nat, x: Sem(ExitReport)) → Sem(Unit) { if Vmcs::has(g.vmcs, c) { exitAfter(first, code, x) } else { m } }
+
+    fn needing(g: VmxGuest, c: VmxControl, m: Sem(Unit)) → Sem(Unit) { if Vmcs::has(g.vmcs, c) { m } else { Fault::ud } }
+
+    fn setField(g: VmxGuest, field: Nat, v: Bits(64)) → Sem(Unit) { VmxGuest::setGuest(g with { vmcs = Vmcs::set(g.vmcs, field, v) }) }
+}

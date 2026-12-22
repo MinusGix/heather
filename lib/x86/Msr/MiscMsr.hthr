@@ -1,0 +1,64 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs that set up URDMSR, UWRMSR and ENQCMD. SDM 4 Table 2-2.
+// Translated from Rattle's X86/Msr/MiscMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Msr::MsrSpec;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+inductive MiscMsr {
+    userMsrCtl,
+    pasid
+}
+
+namespace MiscMsr {
+    fn ofIndex(index: Bits(32)) → Option<MiscMsr> { List::lookup(index, [MkPair(bv(0x1C, 32), MiscMsr::userMsrCtl), MkPair(bv(0xD93, 32), MiscMsr::pasid)]) }
+
+    fn feature(x: MiscMsr) → Feature {
+        match x {
+            userMsrCtl => Feature::userMsr,
+            pasid => Feature::enqcmd
+        }
+    }
+
+    fn read(r: Regs, y: MiscMsr) → Bits(64) {
+        match y {
+            userMsrCtl => r.userMsrCtl,
+            pasid => r.pasid
+        }
+    }
+
+    fn assign(r: Regs, v: Bits(64), z: MiscMsr) → Regs {
+        match z {
+            userMsrCtl => r with { userMsrCtl = v },
+            pasid => r with { pasid = v }
+        }
+    }
+
+    // The identifier and its valid bit.
+    fn pasidBits → Bits(64) { Masks::bitsBelow(20) | Masks::bitsAt([31]) }
+
+    fn admit(c: CpuModel, v: Bits(64), z: MiscMsr) → Sem(Unit) {
+        match z {
+            userMsrCtl => Fault::gpIf((! CpuModel::canonical(c, v)) || bne(Bits::slice(v, 1, 11), bv(0, 11))),
+            pasid => Fault::gpIf(! Bits::subsetOf(v, pasidBits))
+        }
+    }
+
+    fn write(reg: MiscMsr, v: Bits(64)) → Sem(Unit) {
+        <- admit((<- Sem::cpu), v, reg);
+        Sem::modifyRegs(|r| assign(r, v, reg))
+    }
+
+    fn spec(reg: MiscMsr) → MsrSpec { MsrSpec::serializing(|x| CpuModel::has(x, feature(reg)), |r| Sem::pure(read(r, reg)), write(reg)) }
+}

@@ -1,0 +1,32 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// States that differ only in what is left of the instructions under way.
+// Translated from Rattle's X86/Theory/EqUpToRest.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::Machine;
+import x86::Machine::Outcome;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::State::Regs;
+import x86::Std::Fin;
+import x86::Std::Nat;
+
+namespace Processor {
+    // Equal, or running with different remains of an instruction.
+    inductive EqUpToRest(c: Processor): Processor → Sort {
+        same: EqUpToRest(c, c),
+        running(entry: EntryPoint, rest, other: Prog<Regs>, busy: c.status == Status::running(entry, rest)): EqUpToRest(c, c with { status = Status::running(entry, other) })
+    }
+}
+
+namespace Machine {
+    // Equal but for what remains of unfinished instructions, and with the same outcome.
+    record EqUpToRest(n: Nat, s, t: X86Machine(n)) {
+        processors: (i: Fin(n)) → Processor::EqUpToRest(Table::get(s.processors, i), Table::get(t.processors, i)),
+        mem: s.mem == t.mem,
+        platform: s.platform == t.platform,
+        outcome: Machine::outcome(s) == Machine::outcome(t)
+    }
+}

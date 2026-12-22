@@ -1,0 +1,92 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Writing prefixes and the opcode.
+// Translated from Rattle's X86/Encode/Prefixes.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::Head;
+import x86::Init::Basic;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::Operand;
+
+namespace Prefixes {
+    fn byte(n: Nat) → Byte { Bits::ofNat(8, n) }
+
+    fn flag(b: Bool) → Nat { if b { 1 } else { 0 } }
+
+    fn bit3(n: Nat) → Nat { (n / 8) % 2 }
+
+    fn bit4(n: Nat) → Nat { (n / 16) % 2 }
+
+    fn byteIf(b: Bool, c: Byte) → List<Byte> { if b { [c] } else { Nil } }
+
+    fn segPrefix(x: Seg) → Byte {
+        match x {
+            es => bv(0x26, 8),
+            cs => bv(0x2E, 8),
+            ss => bv(0x36, 8),
+            ds => bv(0x3E, 8),
+            fs => bv(0x64, 8),
+            gs => bv(0x65, 8)
+        }
+    }
+
+    fn ppBits(x: MandatoryPrefix) → Nat {
+        match x {
+            np => 0,
+            p66 => 1,
+            pF3 => 2,
+            pF2 => 3
+        }
+    }
+
+    fn addressPrefixes(h: Head) → List<Byte> { append(if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(segPrefix, h.seg)) }, byteIf(h.prefix67, bv(0x67, 8))) }
+
+    fn legacyPrefixes(h: Head) → List<Byte> { append(byteIf(h.lock, bv(0xF0, 8)), append(byteIf(h.prefix66, bv(0x66, 8)), append(byteIf(beq(h.rep, Rep::rep), bv(0xF3, 8)), byteIf(beq(h.rep, Rep::repne), bv(0xF2, 8))))) }
+
+    fn wrxb(h: Head) → Nat { (8 * flag(h.w)) + (4 * bit3(h.r)) + (2 * bit3(h.x)) + bit3(h.b) }
+
+    fn legacyEscape(h: Head) → List<Byte> { if h.rex2 { [bv(0xD5, 8), byte((128 * h.map) + (64 * bit4(h.r)) + (32 * bit4(h.x4)) + (16 * bit4(h.b)) + wrxb(h))] } else { append(byteIf(h.rex, byte(0x40 + wrxb(h))), List::getD([Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]], h.map, [bv(0x0F, 8), bv(0x3A, 8)])) } }
+
+    // The inverted R, X and B that start three-byte VEX and EVEX.
+    fn notRxb(h: Head) → Nat { (128 * (1 - bit3(h.r))) + (64 * (1 - bit3(h.x))) + (32 * (1 - bit3(h.b))) }
+
+    // The byte with vvvv. VEX and EVEX differ in bits 7 and 2.
+    fn vvvvByte(h: Head, top, middle: Nat) → Byte { byte((128 * top) + (8 * (15 - h.vvvv)) + (4 * middle) + ppBits(h.pp)) }
+
+    fn vexEscape(h: Head) → List<Byte> { if beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0) { [bv(0xC5, 8), vvvvByte(h, 1 - bit3(h.r), Bits::toNat(h.ll))] } else { [bv(0xC4, 8), byte(notRxb(h) + h.map), vvvvByte(h, flag(h.w), Bits::toNat(h.ll))] } }
+
+    fn evexEscape(h: Head) → List<Byte> { [bv(0x62, 8), byte(notRxb(h) + (16 * (1 - bit4(h.r))) + (8 * bit4(h.b)) + h.map), vvvvByte(h, flag(h.w), 1 - bit4(h.x4)), byte((128 * flag(h.z)) + (32 * Bits::toNat(h.ll)) + (16 * flag(h.evexB || h.nd)) + (8 * (1 - bit4(h.v4))) + Bits::toNat(h.aaa))] }
+
+    fn escape(h: Head) → List<Byte> {
+        match h.encoding {
+            legacy => append(legacyPrefixes(h), legacyEscape(h)),
+            vex => vexEscape(h),
+            evex => evexEscape(h)
+        }
+    }
+
+    fn headBytes(h: Head) → List<Byte> { append(addressPrefixes(h), append(escape(h), [h.opcode])) }
+
+    fn noEvexFields(h: Head) → Bool { beq(h.v4, 0) && beq(h.aaa, bv(0, 3)) && (! h.z) && (! h.evexB) && (! h.nd) }
+
+    fn escapeValid(d: Dialect, h: Head) → Bool {
+        match h.encoding {
+            legacy => noEvexFields(h) && beq(h.vvvv, 0) && beq(h.ll, bv(0, 2)) && ((! h.rex) || Dialect::is64Bit(d)) && ((! h.rex2) || (Dialect::apx(d) && blt(h.map, 2) && Head::allowsRex2(h))),
+            vex => noEvexFields(h) && Mode::hasVex(d.mode) && (! h.lock) && blt(Bits::toNat(h.ll), 2) && blt(h.r, 16) && blt(h.b, 16) && beq(h.x4, 0),
+            evex => Mode::hasVex(d.mode) && (! h.lock) && (! (if beq(h.map, 4) { h.evexB } else { h.nd })) && (Dialect::apx(d) || (CpuModel::has(d.cpu, Feature::avx512f) && bne(h.map, 4) && blt(h.b, 16) && beq(h.x4, 0)))
+        }
+    }
+
+    // The dialect has every prefix that the head needs.
+    fn headValid(d: Dialect, h: Head) → Bool { escapeValid(d, h) && (if Dialect::is64Bit(d) { d.allSegments || beq(h.seg, None) || beq(h.seg, Some(Seg::fs)) || beq(h.seg, Some(Seg::gs)) } else { beq(h.r + h.x + h.b + h.v4, 0) && blt(h.vvvv, 8) }) }
+}

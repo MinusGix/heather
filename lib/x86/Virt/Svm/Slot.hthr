@@ -1,0 +1,130 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Fields of a VMCB in memory, and the form of segments there. APM 2 15.5.1 and Appendix B.
+// Translated from Rattle's X86/Virt/Svm/Slot.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Sem::Access;
+import x86::Sem::Interleave;
+import x86::Sem::Sem;
+import x86::State::Descriptor;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::SvmState;
+import x86::State::Vmcb;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Virt::Common;
+import x86::Virt::ControlMemory;
+import x86::Virt::Rights;
+
+namespace Vmcb {
+    fn injected(v: Vmcb) → EventWord { Vmcb::word(v, Vmcb::eventInj) }
+
+    // A value for the low bytes of the word at an offset.
+    record Slot {
+        offset: Nat,
+        bytes: Nat,
+        value: Bits(64)
+    }
+
+    fn words(xs: List<Pair<Nat, Bits(64)>>) → List<Slot> { List::map(|x| Slot(offset = x.fst, bytes = 8, value = x.snd), xs) }
+
+    fn fill(v: Vmcb, xs: List<Slot>) → Vmcb { List::foldl(|w, x| Bits::splice(w, 8 * x.offset, Bits::zext(8 * x.bytes, x.value)), v, xs) }
+
+    fn storeSlots(a: PAddr, xs: List<Slot>) → Sem(Unit) {
+        <- Sem::void(Virt::physical(a, 0));
+        Sem::forM(|x| Access::store(List::range'(a + x.offset, x.bytes), x.value), (<- Sem::lift(Prog::shuffle(Choice::accessesReorder, xs))))
+    }
+
+    // A block that holds only what memory has in the slots `xs`.
+    fn loadLike(a: PAddr, xs: List<Slot>) → Sem(Vmcb) {
+        let found <- Sem::mapM(|x| { Sem::pure(x with { value = Bits::zext(64, (<- Virt::loadPhysical(8 * x.bytes, a + x.offset))) }) }, (<- Sem::lift(Prog::shuffle(Choice::accessesReorder, xs))));
+        Sem::pure(fill(bv(0, 16384), found))
+    }
+
+    fn scrambled(xs: List<Slot>) → Sem(List<Slot>) { Sem::mapM(|x| { Sem::pure(x with { value = (<- Masks::disturb(Masks::everyBit, x.value)) }) }, xs) }
+
+    // A block leaves out the limit bits in the middle of a descriptor's attributes.
+    fn pack(rights: Bits(16)) → Bits(64) { Bits::zext(64, BitVec::append(Bits::slice(rights, 12, 4), Bits::slice(rights, 0, 8))) }
+
+    fn segmentSlots(field: Nat, s: SystemSegment, attributes: Bits(64)) → List<Slot> { [Slot(offset = field, bytes = 2, value = Bits::zext(64, Selector::toBits(s.selector))), Slot(offset = Vmcb::attrib(field), bytes = 2, value = attributes), Slot(offset = Vmcb::limit(field), bytes = 4, value = Bits::zext(64, s.table.limit)), Slot(offset = Vmcb::base(field), bytes = 8, value = s.table.base)] }
+
+    // The attributes of CS that are saved as they are: R, L and D.
+    fn codeKept → Bits(64) { Masks::bitsAt([1, 9, 10]) }
+
+    // CS is saved as accessed and present at the current level, and as data in virtual-8086 mode.
+    fn codeAttributes(r: Regs) → Bits(64) { Bits::setBit(Bits::splice((pack(Virt::rights(r.cs)) & codeKept) | Masks::bitsAt([0, 4, 7]), 5, r.cpl), 3, ! Regs::inV86Mode(r)) }
+
+    // A segment that was loaded absent or with a system type holds all its attributes.
+    fn heldRights(s: Segment) → Bits(16) { if (! Segment::usable(s)) || Bits::bit(s.spareBits, 7) { Bits::setBit(s.spareBits, 7, Segment::usable(s)) } else { Virt::rights(s) } }
+
+    fn dataSlots(x: Pair<Nat, Segment>) → List<Slot> { segmentSlots(x.fst, Virt::system(x.snd), pack(heldRights(x.snd))) }
+
+    // Of a null segment the selector and a 64-bit base are certain. A cleared SS is big.
+    fn savedSegment(seg: Seg) → Sem(Segment) {
+        let s = Regs::segment((<- Sem::regs), seg);
+        let narrow = if beq(seg, Seg::fs) || beq(seg, Seg::gs) { bv(0, 64) } else { BitVec::complement(Masks::high32) };
+        let cleared = s with { spareBits = Bits::ofFlags(16, [MkPair(14, beq(seg, Seg::ss))]), limit = bv(0, 32), base = s.base & (BitVec::complement(narrow)) };
+        if Segment::usable(s) { Sem::pure(s) } else {
+            if ! (<- Sem::shows(Choice::nullSegmentSavedFree)) { Sem::anyOf(s, [s with { spareBits = bv(0, 16) }, cleared, cleared with { base = s.base }]) } else {
+                let attributes <- Masks::disturb(BitVec::complement(Masks::bitsAt([7])), Bits::zext(64, s.spareBits));
+                let extent <- Masks::disturb(Masks::everyBit, Bits::zext(64, s.limit));
+                Sem::pure(s with { spareBits = Bits::zext(16, attributes), limit = Bits::zext(32, extent), base = (<- Masks::disturb(narrow, s.base)) })
+            }
+        }
+    }
+
+    // `x`, or unusually `x` with any of `bits` changed.
+    fn usual(x, bits: Bits(64)) → Sem(Bits(64)) { if (<- Sem::shows(Choice::svmReportsFree)) { Masks::disturb(bits, x) } else { Sem::pure(x) } }
+
+    // The attributes that the processor need not keep: AVL, L and G, A of data, the level of SS, and
+    // the level, size and busy bit of tables.
+    fn unobserved(x: Slot) → Sem(Slot) {
+        let own: List<Pair<Nat, List<Nat>>> = [MkPair(Save::es, [0]), MkPair(Save::ss, [0, 5, 6]), MkPair(Save::ds, [0]), MkPair(Save::fs, [0]), MkPair(Save::gs, [0]), MkPair(Save::ldtr, [5, 6, 10]), MkPair(Save::tr, [1, 5, 6, 10])];
+        let bits = List::lookup(x.offset, List::map(|y| MkPair(Vmcb::attrib(y.fst), Masks::bitsAt(append([8, 9, 11], y.snd))), own));
+        Sem::pure(x with { value = (<- Option::getD(Option::map(usual(x.value), bits), Sem::pure(x.value))) })
+    }
+
+    fn savedTable(s: SystemSegment) → Sem(SystemSegment) { if SystemSegment::present(s) { Sem::pure(s) } else { Sem::pure(SystemSegment(selector = s.selector, table = SystemTable(base = (<- Sem::anyBits(64)), limit = (<- Sem::anyBits(32))), accessRights = Bits::setBit((<- Sem::anyBits(16)), 7, false))) } }
+
+    // The limit has 16 bits, in a field of 32.
+    fn tableSlots(field: Nat, t: TableRegister) → List<Slot> { [Slot(offset = Vmcb::limit(field), bytes = 2, value = Bits::zext(64, t.limit)), Slot(offset = Vmcb::limit(field) + 2, bytes = 2, value = bv(0, 64)), Slot(offset = Vmcb::base(field), bytes = 8, value = t.base)] }
+
+    // The bases of ES, CS, SS and DS have 32 bits. APM 2 Table B-2.
+    fn readBase(v: Vmcb, c: CpuModel, field: Nat) → Bits(64) {
+        let x = Vmcb::word(v, Vmcb::base(field));
+        if blt(field, Save::fs) { x & (BitVec::complement(Masks::high32)) } else { CpuModel::signExtend(c, x) }
+    }
+
+    fn readRights(v: Vmcb, field: Nat) → Bits(16) {
+        let packed = Vmcb::word(v, Vmcb::attrib(field));
+        BitVec::append(BitVec::append(Bits::slice(packed, 8, 4), bv(0, 4)), Bits::slice(packed, 0, 8))
+    }
+
+    // A descriptor with the attributes of the field.
+    fn descriptor(v: Vmcb, field: Nat) → Descriptor { Descriptor(bits = Bits::zext(64, readRights(v, field)) << 40) }
+
+    fn readSystem(v: Vmcb, c: CpuModel, field: Nat) → SystemSegment { SystemSegment(selector = Selector::ofBits(Bits::slice(v, 8 * field, 16)), table = SystemTable(base = readBase(v, c, field), limit = Bits::slice(v, 8 * Vmcb::limit(field), 32)), accessRights = readRights(v, field)) }
+
+    fn readSegment(v: Vmcb, c: CpuModel, field: Nat) → Segment { Virt::segment(Vmcb::word(v, field), readBase(v, c, field), Vmcb::word(v, Vmcb::limit(field)), readRights(v, field), Descriptor::present(descriptor(v, field))) }
+
+    fn namesSystem(v: Vmcb, field: Nat) → Bool { Descriptor::present(descriptor(v, field)) && Descriptor::isSystem(descriptor(v, field)) }
+
+    // A segment with a system type allows reads and writes.
+    fn readData(v: Vmcb, c: CpuModel, field: Nat) → Segment {
+        let s = readSegment(v, c, field);
+        if ! namesSystem(v, field) { s } else { s with { kind = SegmentKind::dataSegment(Bits::bit(s.spareBits, 14), true, beq(Bits::field(s.spareBits, 2, 2), 1)) } }
+    }
+
+    fn readTable(v: Vmcb, c: CpuModel, field: Nat) → TableRegister { TableRegister(base = readBase(v, c, field), limit = Bits::slice(v, 8 * Vmcb::limit(field), 16)) }
+}

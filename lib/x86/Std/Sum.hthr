@@ -1,0 +1,38 @@
+// Copyright (c) 2017 Mario Carneiro. All rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Authors: Mario Carneiro, Yury G. Kudryashov
+// Modified by Anthropic, 2026-12-13
+// Modified from Lean 4's library, Copyright (c) Microsoft Corporation and Mario Carneiro (NOTICE).
+// Translated from Rattle's X86/Std/Sum.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+
+namespace Sum {
+    fn isLeft<A, B>(x: Sum<A, B>) → Bool {
+        match x {
+            inl(_) => true,
+            inr(_) => false
+        }
+    }
+
+    fn isRight<A, B>(x: Sum<A, B>) → Bool {
+        match x {
+            inl(_) => false,
+            inr(_) => true
+        }
+    }
+
+    fn getLeft_opt<A, B>(x: Sum<A, B>) → Option<A> {
+        match x {
+            inl(a) => Some(a),
+            inr(_) => None
+        }
+    }
+
+    fn getRight_opt<A, B>(x: Sum<A, B>) → Option<B> {
+        match x {
+            inl(_) => None,
+            inr(b) => Some(b)
+        }
+    }
+}

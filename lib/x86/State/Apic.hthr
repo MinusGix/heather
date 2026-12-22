@@ -11,6 +11,7 @@ import x86::Base::Bits;
 import x86::Base::Table;
 import x86::Init::Basic;
 import x86::Std::BitVec;
+import x86::Std::List;
 import x86::Std::Nat;
 
 // The sender of a `level` interrupt is told when software ends it.
@@ -66,12 +67,43 @@ instance DecidableEq<ApicSignal> {
     beq := ApicSignal::same
 }
 
+namespace ApicSignal {
+    // The signals that start a processor.
+    fn boots(x: ApicSignal) → Bool {
+        match x {
+            init => true,
+            sipi(_) => true,
+            fixed(_, _) => false,
+            extInt(_) => false,
+            nmi(_) => false,
+            timer => false,
+            doorbell => false
+        }
+    }
+}
+
 inductive Destination {
     one(apicId: Bits(32)),
     // A group of 16 processors, and a set of its members.
     cluster(logical: Bits(32)),
     all,
     allBut(apicId: Bits(32))
+}
+
+namespace Apic {
+    // A cluster number above one member bit.
+    fn logicalId(apicId: Bits(32)) → Bits(32) { BitVec::append(Bits::slice(apicId, 4, 16), bv(1, 16) << Bits::field(apicId, 0, 4)) }
+}
+
+namespace Destination {
+    fn includes(apicId: Bits(32), y: Destination) → Bool {
+        match y {
+            one(i) => beq(i, apicId),
+            cluster(d) => beq(Bits::slice(d, 16, 16), Bits::slice(apicId, 4, 16)) && Bits::bit(d, Bits::field(apicId, 0, 4)),
+            all => true,
+            allBut(i) => bne(i, apicId)
+        }
+    }
 }
 
 record ApicMessage {
@@ -110,6 +142,12 @@ namespace PreemptionTimer {
 
 instance DecidableEq<PreemptionTimer> {
     beq := PreemptionTimer::same
+}
+
+// The timers of a processor. Each takes its own steps.
+inductive TimerKind {
+    apic,
+    preemption
 }
 
 // Sources of interrupts next to the processor. They act as devices.
@@ -174,6 +212,24 @@ instance DecidableEq<DeliveryMode> {
     beq := |a, b| beq(DeliveryMode::position(a), DeliveryMode::position(b))
 }
 
+namespace DeliveryMode {
+    // Bits 8 to 10 of a command or of the entry for a source.
+    fn of({ n: Nat }, x: Bits(n)) → DeliveryMode { List::getD([DeliveryMode::fixed, DeliveryMode::lowest, DeliveryMode::smi, DeliveryMode::reserved, DeliveryMode::nmi, DeliveryMode::init, DeliveryMode::sipi, DeliveryMode::extInt], Bits::field(x, 8, 3), DeliveryMode::reserved) }
+
+    fn toBits(x: DeliveryMode) → Bits(3) {
+        match x {
+            fixed => bv(0, 3),
+            lowest => bv(1, 3),
+            smi => bv(2, 3),
+            reserved => bv(3, 3),
+            nmi => bv(4, 3),
+            init => bv(5, 3),
+            sipi => bv(6, 3),
+            extInt => bv(7, 3)
+        }
+    }
+}
+
 // How a source interrupts. SDM 3A 13.5.1, APM 2 16.4.
 record LvtEntry {
     vector: Bits(8),
@@ -184,7 +240,48 @@ record LvtEntry {
     levelSensed: Bool
 }
 
+namespace LvtEntry {
+    fn toBits(e: LvtEntry) → Bits(64) {
+        let switches = Bits::ofFlags(64, [MkPair(13, e.activeLow), MkPair(15, e.levelSensed), MkPair(16, e.masked)]);
+        Bits::splice(Bits::splice(switches, 0, e.vector), 8, DeliveryMode::toBits(e.mode))
+    }
+
+    fn ofBits(x: Bits(64)) → LvtEntry { LvtEntry(vector = Bits::slice(x, 0, 8), mode = DeliveryMode::of(x), masked = Bits::bit(x, 16), activeLow = Bits::bit(x, 13), levelSensed = Bits::bit(x, 15)) }
+
+    fn initial → LvtEntry { LvtEntry(vector = bv(0, 8), mode = DeliveryMode::fixed, masked = true, activeLow = false, levelSensed = false) }
+}
+
+inductive ApicError {
+    notAccepted,
+    lowestRefused,
+    sentIllegal,
+    receivedIllegal
+}
+
+namespace ApicError {
+    // The position in the error register.
+    fn bit(x: ApicError) → Nat {
+        match x {
+            notAccepted => 2,
+            lowestRefused => 4,
+            sentIllegal => 5,
+            receivedIllegal => 6
+        }
+    }
+}
+
 fn VectorSet → Sort { Bits(256) }
+
+namespace VectorSet {
+    fn highest(x: VectorSet) → Option<Bits(8)> { if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, Nat::log2(Bits::toNat(x)))) } }
+}
+
+namespace Apic {
+    fn priorityClass(vector: Bits(8)) → Bits(4) { Bits::slice(vector, 4, 4) }
+
+    // The controller refuses the lowest class.
+    fn legalVector(vector: Bits(8)) → Bool { bne(priorityClass(vector), bv(0, 4)) }
+}
 
 // `offered`, `priorityRaced`, `priorityReset`, `priorityMoved` and `timerEarly` are not registers:
 // they record history that decides which outcomes are open.
@@ -237,4 +334,9 @@ record Apic {
     divider: Bits(4),
     // A hint for lowest-priority delivery; stored only.
     focusOff: Bool
+}
+
+namespace Apic {
+    // Enabled and in x2APIC mode, with nothing pending and the timer stopped.
+    fn idle → Apic { Apic(irr = bv(0, 256), isr = bv(0, 256), tmr = bv(0, 256), offered = bv(0, 256), nmiPending = false, extIntPending = None, initPending = false, sipiVector = None, bsp = false, x2Mode = true, enabled = true, spuriousVector = bv(0xFF, 8), subPriority = bv(0, 4), priorityRaced = false, priorityReset = false, priorityMoved = false, nmiSources = bv(0, 16), timer = Timer(countdown = Countdown::counting(false, bv(0, 32), bv(0, 32)), vector = bv(0, 8), masked = true), timerEarly = bv(0, 64), timerPending = None, preemptionTimer = PreemptionTimer::stopped, doorbell = false, lvt = Table::const_(LvtEntry::initial), newErrors = bv(0, 8), esr = bv(0, 8), suppressEoiBroadcast = false, divider = bv(0, 4), focusOff = false) }
 }

@@ -1,0 +1,407 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of conversions between number formats.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/SimdConvert.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Encode::SimdField;
+import x86::Init::Basic;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Encode::Field::{ Field::encoding, Field::er, Field::floatScalar, Field::floatSource, Field::gprMem, Field::ignoredEr, Field::imm8, Field::masking, Field::mergeInto, Field::mmxMem, Field::mmxReg, Field::noEr, Field::packed, Field::regGpr, Field::sae, Field::scalar, Field::scalarSource, Field::unary, Field::vecDest, Field::vecMem, Field::vecReg, Field::vecRm, Field::vecSource, Field::vectorGpr, Field::vvvvVec };
+import x86::Encode::SimdField::{ SimdField::bf16Sae, SimdField::fromGprRounding };
+
+namespace SimdConvert {
+    fn floatRoundingTo(x, y: IeeePrecision) → Rounding → Operands {
+        match (x, y) {
+            (half, _) => Field::sae,
+            (single, double) => Field::sae,
+            (_, _) => Field::er
+        }
+    }
+
+    fn intRounding(x: Size16Up, y: IeeePrecision) → Rounding → Operands {
+        match (x, y) {
+            (b32, double) => Field::ignoredEr,
+            (_, _) => Field::er
+        }
+    }
+
+    fn fractionRounding(x: Fraction) → Rounding → Operands {
+        match x {
+            rounded => Field::er,
+            truncated => Field::sae
+        }
+    }
+
+    fn byteRounding(fraction: Fraction, y: Precision) → Rounding → Operands {
+        match (fraction, y) {
+            (rounded, bfloat16) => Field::noEr,
+            (truncated, bfloat16) => SimdField::bf16Sae,
+            (_, _) => fractionRounding(fraction)
+        }
+    }
+
+    // VCVTPH2PSX
+    // VCVTPH2PD
+    // VCVTPS2PHX
+    // CVTPS2PD
+    // VCVTPD2PH
+    // CVTPD2PS
+    fn floatToFloat(x: List<Operands>, y, z: IeeePrecision) → List<Form> {
+        match (y, z) {
+            (half, single) => Form::vector(MandatoryPrefix::p66, 0x0613, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], x),
+            (half, double) => Form::vector(MandatoryPrefix::np, 0x055A, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::quarter(2))], x),
+            (single, half) => Form::vector(MandatoryPrefix::p66, 0x051D, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x),
+            (single, double) => Form::vector(MandatoryPrefix::np, 0x0F5A, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex(Nil, WBit::w0, TupleType::half(4))], x),
+            (double, half) => Form::vector(MandatoryPrefix::p66, 0x055A, [Line::evex([Feature::avx512fp16], WBit::w1, TupleType::full(8))], x),
+            (double, single) => Form::vector(MandatoryPrefix::p66, 0x0F5A, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex64], x),
+            (_, _) => Nil
+        }
+    }
+
+    // VCVTUW2PH
+    // VCVTUDQ2PH
+    // VCVTUDQ2PS
+    // VCVTUDQ2PD
+    // VCVTUQQ2PH
+    // VCVTUQQ2PS
+    // VCVTUQQ2PD
+    // VCVTW2PH
+    // VCVTDQ2PH
+    // CVTDQ2PS
+    // CVTDQ2PD
+    // VCVTQQ2PH
+    // VCVTQQ2PS
+    // VCVTQQ2PD
+    fn intToFloat(x: List<Operands>, y: Sign, z: Size16Up, u: IeeePrecision) → List<Form> {
+        match (y, z, u) {
+            (unsigned, b16, half) => Form::vector(MandatoryPrefix::pF2, 0x057D, [Line::evex16], x),
+            (unsigned, b32, half) => Form::vector(MandatoryPrefix::pF2, 0x057A, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x),
+            (unsigned, b32, single) => Form::vector(MandatoryPrefix::pF2, 0x0F7A, [Line::evex32], x),
+            (unsigned, b32, double) => Form::vector(MandatoryPrefix::pF3, 0x0F7A, [Line::evex(Nil, WBit::w0, TupleType::half(4))], x),
+            (unsigned, b64, half) => Form::vector(MandatoryPrefix::pF2, 0x057A, [Line::evex([Feature::avx512fp16], WBit::w1, TupleType::full(8))], x),
+            (unsigned, b64, single) => Form::vector(MandatoryPrefix::pF2, 0x0F7A, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (unsigned, b64, double) => Form::vector(MandatoryPrefix::pF3, 0x0F7A, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (signed, b16, half) => Form::vector(MandatoryPrefix::pF3, 0x057D, [Line::evex16], x),
+            (signed, b32, half) => Form::vector(MandatoryPrefix::np, 0x055B, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x),
+            (signed, b32, single) => Form::vector(MandatoryPrefix::np, 0x0F5B, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex32], x),
+            (signed, b32, double) => Form::vector(MandatoryPrefix::pF3, 0x0FE6, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex(Nil, WBit::w0, TupleType::half(4))], x),
+            (signed, b64, half) => Form::vector(MandatoryPrefix::np, 0x055B, [Line::evex([Feature::avx512fp16], WBit::w1, TupleType::full(8))], x),
+            (signed, b64, single) => Form::vector(MandatoryPrefix::np, 0x0F5B, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (signed, b64, double) => Form::vector(MandatoryPrefix::pF3, 0x0FE6, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (_, _, _) => Nil
+        }
+    }
+
+    // VCVTPH2UW
+    // VCVTPH2UDQ
+    // VCVTPH2UQQ
+    // VCVTPH2W
+    // VCVTPH2DQ
+    // VCVTPH2QQ
+    // VCVTPS2UDQ
+    // VCVTPS2UQQ
+    // CVTPS2DQ
+    // VCVTPS2QQ
+    // VCVTPD2UDQ
+    // VCVTPD2UQQ
+    // CVTPD2DQ
+    // VCVTPD2QQ
+    fn roundedToInt(x: List<Operands>, y: IeeePrecision, z: Sign, u: Size16Up) → List<Form> {
+        match (y, z, u) {
+            (half, unsigned, b16) => Form::vector(MandatoryPrefix::np, 0x057D, [Line::evex16], x),
+            (half, unsigned, b32) => Form::vector(MandatoryPrefix::np, 0x0579, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], x),
+            (half, unsigned, b64) => Form::vector(MandatoryPrefix::p66, 0x0579, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::quarter(2))], x),
+            (half, signed, b16) => Form::vector(MandatoryPrefix::p66, 0x057D, [Line::evex16], x),
+            (half, signed, b32) => Form::vector(MandatoryPrefix::p66, 0x055B, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], x),
+            (half, signed, b64) => Form::vector(MandatoryPrefix::p66, 0x057B, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::quarter(2))], x),
+            (single, unsigned, b32) => Form::vector(MandatoryPrefix::np, 0x0F79, [Line::evex32], x),
+            (single, unsigned, b64) => Form::vector(MandatoryPrefix::p66, 0x0F79, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::half(4))], x),
+            (single, signed, b32) => Form::vector(MandatoryPrefix::p66, 0x0F5B, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex32], x),
+            (single, signed, b64) => Form::vector(MandatoryPrefix::p66, 0x0F7B, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::half(4))], x),
+            (double, unsigned, b32) => Form::vector(MandatoryPrefix::np, 0x0F79, [Line::evex64], x),
+            (double, unsigned, b64) => Form::vector(MandatoryPrefix::p66, 0x0F79, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (double, signed, b32) => Form::vector(MandatoryPrefix::pF2, 0x0FE6, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex64], x),
+            (double, signed, b64) => Form::vector(MandatoryPrefix::p66, 0x0F7B, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (_, _, _) => Nil
+        }
+    }
+
+    // VCVTTPH2UW
+    // VCVTTPH2UDQ
+    // VCVTTPH2UQQ
+    // VCVTTPH2W
+    // VCVTTPH2DQ
+    // VCVTTPH2QQ
+    // VCVTTPS2UDQ
+    // VCVTTPS2UQQ
+    // CVTTPS2DQ
+    // VCVTTPS2QQ
+    // VCVTTPD2UDQ
+    // VCVTTPD2UQQ
+    // CVTTPD2DQ
+    // VCVTTPD2QQ
+    fn truncatedToInt(x: List<Operands>, y: IeeePrecision, z: Sign, u: Size16Up) → List<Form> {
+        match (y, z, u) {
+            (half, unsigned, b16) => Form::vector(MandatoryPrefix::np, 0x057C, [Line::evex16], x),
+            (half, unsigned, b32) => Form::vector(MandatoryPrefix::np, 0x0578, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], x),
+            (half, unsigned, b64) => Form::vector(MandatoryPrefix::p66, 0x0578, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::quarter(2))], x),
+            (half, signed, b16) => Form::vector(MandatoryPrefix::p66, 0x057C, [Line::evex16], x),
+            (half, signed, b32) => Form::vector(MandatoryPrefix::pF3, 0x055B, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], x),
+            (half, signed, b64) => Form::vector(MandatoryPrefix::p66, 0x057A, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::quarter(2))], x),
+            (single, unsigned, b32) => Form::vector(MandatoryPrefix::np, 0x0F78, [Line::evex32], x),
+            (single, unsigned, b64) => Form::vector(MandatoryPrefix::p66, 0x0F78, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::half(4))], x),
+            (single, signed, b32) => Form::vector(MandatoryPrefix::pF3, 0x0F5B, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex32], x),
+            (single, signed, b64) => Form::vector(MandatoryPrefix::p66, 0x0F7A, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::half(4))], x),
+            (double, unsigned, b32) => Form::vector(MandatoryPrefix::np, 0x0F78, [Line::evex64], x),
+            (double, unsigned, b64) => Form::vector(MandatoryPrefix::p66, 0x0F78, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (double, signed, b32) => Form::vector(MandatoryPrefix::p66, 0x0FE6, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex64], x),
+            (double, signed, b64) => Form::vector(MandatoryPrefix::p66, 0x0F7A, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x),
+            (_, _, _) => Nil
+        }
+    }
+
+    fn avx10v2Op(p: MandatoryPrefix, code: Nat, w: WBit, t: TupleType) → List<Operands> → List<Form> { Form::vectorIf([When::avx10v2], p, code, [Line::evex([Feature::avx10], w, t)]) }
+
+    // VCVTTPS2UDQS
+    // VCVTTPS2UQQS
+    // VCVTTPS2DQS
+    // VCVTTPS2QQS
+    // VCVTTPD2UDQS
+    // VCVTTPD2UQQS
+    // VCVTTPD2DQS
+    // VCVTTPD2QQS
+    fn toSaturated(x: List<Operands>, y: SsePrecision, z: Sign, u: Size32Up) → List<Form> {
+        match (y, z, u) {
+            (single, unsigned, b32) => avx10v2Op(MandatoryPrefix::np, 0x056C, WBit::w0, TupleType::full(4), x),
+            (single, unsigned, b64) => avx10v2Op(MandatoryPrefix::p66, 0x056C, WBit::w0, TupleType::half(4), x),
+            (single, signed, b32) => avx10v2Op(MandatoryPrefix::np, 0x056D, WBit::w0, TupleType::full(4), x),
+            (single, signed, b64) => avx10v2Op(MandatoryPrefix::p66, 0x056D, WBit::w0, TupleType::half(4), x),
+            (double, unsigned, b32) => avx10v2Op(MandatoryPrefix::np, 0x056C, WBit::w1, TupleType::full(8), x),
+            (double, unsigned, b64) => avx10v2Op(MandatoryPrefix::p66, 0x056C, WBit::w1, TupleType::full(8), x),
+            (double, signed, b32) => avx10v2Op(MandatoryPrefix::np, 0x056D, WBit::w1, TupleType::full(8), x),
+            (double, signed, b64) => avx10v2Op(MandatoryPrefix::p66, 0x056D, WBit::w1, TupleType::full(8), x)
+        }
+    }
+
+    // VCVTPH2IUBS
+    // VCVTPH2IBS
+    // VCVTPS2IUBS
+    // VCVTPS2IBS
+    // VCVTBF162IUBS
+    // VCVTBF162IBS
+    // VCVTTPH2IUBS
+    // VCVTTPH2IBS
+    // VCVTTPS2IUBS
+    // VCVTTPS2IBS
+    // VCVTTBF162IUBS
+    // VCVTTBF162IBS
+    fn toByte(x: List<Operands>, y: Fraction, z: Precision, u: Sign) → List<Form> {
+        match (y, z, u) {
+            (rounded, half, unsigned) => avx10v2Op(MandatoryPrefix::np, 0x056B, WBit::w0, TupleType::full(2), x),
+            (rounded, half, signed) => avx10v2Op(MandatoryPrefix::np, 0x0569, WBit::w0, TupleType::full(2), x),
+            (rounded, single, unsigned) => avx10v2Op(MandatoryPrefix::p66, 0x056B, WBit::w0, TupleType::full(4), x),
+            (rounded, single, signed) => avx10v2Op(MandatoryPrefix::p66, 0x0569, WBit::w0, TupleType::full(4), x),
+            (rounded, bfloat16, unsigned) => avx10v2Op(MandatoryPrefix::pF2, 0x056B, WBit::w0, TupleType::full(2), x),
+            (rounded, bfloat16, signed) => avx10v2Op(MandatoryPrefix::pF2, 0x0569, WBit::w0, TupleType::full(2), x),
+            (truncated, half, unsigned) => avx10v2Op(MandatoryPrefix::np, 0x056A, WBit::w0, TupleType::full(2), x),
+            (truncated, half, signed) => avx10v2Op(MandatoryPrefix::np, 0x0568, WBit::w0, TupleType::full(2), x),
+            (truncated, single, unsigned) => avx10v2Op(MandatoryPrefix::p66, 0x056A, WBit::w0, TupleType::full(4), x),
+            (truncated, single, signed) => avx10v2Op(MandatoryPrefix::p66, 0x0568, WBit::w0, TupleType::full(4), x),
+            (truncated, bfloat16, unsigned) => avx10v2Op(MandatoryPrefix::pF2, 0x056A, WBit::w0, TupleType::full(2), x),
+            (truncated, bfloat16, signed) => avx10v2Op(MandatoryPrefix::pF2, 0x0568, WBit::w0, TupleType::full(2), x),
+            (_, _, _) => Nil
+        }
+    }
+
+    fn conversion(x: Unary<FloatSource>, y: Conversion) → List<Form> {
+        match y {
+            float(src, dst) => floatToFloat([Field::unary(Field::floatSource(floatRoundingTo(src, dst)), x)], src, dst),
+            fromInt(sign, src, dst) => intToFloat([Field::unary(Field::floatSource(intRounding(src, dst)), x)], sign, src, dst),
+            toInt(rounded, src, sign, dst) => roundedToInt([Field::unary(Field::floatSource(Field::er), x)], src, sign, dst),
+            toInt(truncated, src, sign, dst) => truncatedToInt([Field::unary(Field::floatSource(Field::sae), x)], src, sign, dst),
+            toSaturated(src, sign, dst) => toSaturated([Field::unary(Field::floatSource(Field::sae), x)], src, sign, dst),
+            toByte(fraction, src, sign) => toByte([Field::unary(Field::floatSource(byteRounding(fraction, src)), x)], fraction, src, sign)
+        }
+    }
+
+    // VCVTSH2SS
+    // VCVTSH2SD
+    // VCVTSS2SH
+    // CVTSS2SD
+    // VCVTSD2SH
+    // CVTSD2SS
+    fn scalarToScalar(x: List<Operands>, y, z: IeeePrecision) → List<Form> {
+        match (y, z) {
+            (half, single) => Form::vector(MandatoryPrefix::np, 0x0613, [Line::evexScalar16], x),
+            (half, double) => Form::vector(MandatoryPrefix::pF3, 0x055A, [Line::evexScalar16], x),
+            (single, half) => Form::vector(MandatoryPrefix::np, 0x051D, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], x),
+            (single, double) => Form::vector(MandatoryPrefix::pF3, 0x0F5A, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar32], x),
+            (double, half) => Form::vector(MandatoryPrefix::pF2, 0x055A, [Line::evexScalar([Feature::avx512fp16], WBit::w1, TupleType::bytes(8))], x),
+            (double, single) => Form::vector(MandatoryPrefix::pF2, 0x0F5A, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar64], x),
+            (_, _) => Nil
+        }
+    }
+
+    fn evexInt32(needs: List<Feature>) → Encodings { Line::evexScalar(needs, WBit::size32, TupleType::bytes(4)) }
+
+    fn evexInt64(needs: List<Feature>) → Encodings { Line::evexScalar(needs, WBit::size64, TupleType::bytes(8)) }
+
+    // VCVTUSI2SH
+    // VCVTUSI2SS
+    // VCVTUSI2SD
+    // VCVTSI2SH
+    // CVTSI2SS
+    // CVTSI2SD
+    fn fromGpr(x: List<Operands>, y: Sign, z: IeeePrecision) → List<Form> {
+        match (y, z) {
+            (unsigned, half) => Form::vector(MandatoryPrefix::pF3, 0x057B, [evexInt32([Feature::avx512fp16]), evexInt64([Feature::avx512fp16])], x),
+            (unsigned, single) => Form::vector(MandatoryPrefix::pF3, 0x0F7B, [evexInt32(Nil), evexInt64(Nil)], x),
+            (unsigned, double) => Form::vector(MandatoryPrefix::pF2, 0x0F7B, [evexInt32(Nil), evexInt64(Nil)], x),
+            (signed, half) => Form::vector(MandatoryPrefix::pF3, 0x052A, [evexInt32([Feature::avx512fp16]), evexInt64([Feature::avx512fp16])], x),
+            (signed, single) => Form::vector(MandatoryPrefix::pF3, 0x0F2A, [Line::sse([Feature::sse]), Line::vexAvx, evexInt32(Nil), evexInt64(Nil)], x),
+            (signed, double) => Form::vector(MandatoryPrefix::pF2, 0x0F2A, [Line::sse([Feature::sse2]), Line::vexAvx, evexInt32(Nil), evexInt64(Nil)], x)
+        }
+    }
+
+    // VCVTSH2USI
+    // VCVTSH2SI
+    // VCVTSS2USI
+    // CVTSS2SI
+    // VCVTSD2USI
+    // CVTSD2SI
+    // VCVTTSH2USI
+    // VCVTTSH2SI
+    // VCVTTSS2USI
+    // CVTTSS2SI
+    // VCVTTSD2USI
+    // CVTTSD2SI
+    fn toGpr(x: List<Operands>, y: Fraction, z: IeeePrecision, u: Sign) → List<Form> {
+        match (y, z, u) {
+            (rounded, half, unsigned) => Form::vector(MandatoryPrefix::pF3, 0x0579, [Line::evexScalar([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], x),
+            (rounded, half, signed) => Form::vector(MandatoryPrefix::pF3, 0x052D, [Line::evexScalar([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], x),
+            (rounded, single, unsigned) => Form::vector(MandatoryPrefix::pF3, 0x0F79, [Line::evexScalar(Nil, WBit::wig, TupleType::bytes(4))], x),
+            (rounded, single, signed) => Form::vector(MandatoryPrefix::pF3, 0x0F2D, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar(Nil, WBit::wig, TupleType::bytes(4))], x),
+            (rounded, double, unsigned) => Form::vector(MandatoryPrefix::pF2, 0x0F79, [Line::evexScalar(Nil, WBit::wig, TupleType::bytes(8))], x),
+            (rounded, double, signed) => Form::vector(MandatoryPrefix::pF2, 0x0F2D, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar(Nil, WBit::wig, TupleType::bytes(8))], x),
+            (truncated, half, unsigned) => Form::vector(MandatoryPrefix::pF3, 0x0578, [Line::evexScalar([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], x),
+            (truncated, half, signed) => Form::vector(MandatoryPrefix::pF3, 0x052C, [Line::evexScalar([Feature::avx512fp16], WBit::wig, TupleType::bytes(2))], x),
+            (truncated, single, unsigned) => Form::vector(MandatoryPrefix::pF3, 0x0F78, [Line::evexScalar(Nil, WBit::wig, TupleType::bytes(4))], x),
+            (truncated, single, signed) => Form::vector(MandatoryPrefix::pF3, 0x0F2C, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar(Nil, WBit::wig, TupleType::bytes(4))], x),
+            (truncated, double, unsigned) => Form::vector(MandatoryPrefix::pF2, 0x0F78, [Line::evexScalar(Nil, WBit::wig, TupleType::bytes(8))], x),
+            (truncated, double, signed) => Form::vector(MandatoryPrefix::pF2, 0x0F2C, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar(Nil, WBit::wig, TupleType::bytes(8))], x)
+        }
+    }
+
+    // VCVTTSS2USIS
+    // VCVTTSS2SIS
+    // VCVTTSD2USIS
+    // VCVTTSD2SIS
+    fn toGprSaturated(x: List<Operands>, y: SsePrecision, z: Sign) → List<Form> {
+        match (y, z) {
+            (single, unsigned) => Form::vector(MandatoryPrefix::pF3, 0x056C, [Line::evexWhen(When::avx10v2, WBit::wig, TupleType::bytes(4))], x),
+            (single, signed) => Form::vector(MandatoryPrefix::pF3, 0x056D, [Line::evexWhen(When::avx10v2, WBit::wig, TupleType::bytes(4))], x),
+            (double, unsigned) => Form::vector(MandatoryPrefix::pF2, 0x056C, [Line::evexWhen(When::avx10v2, WBit::wig, TupleType::bytes(8))], x),
+            (double, signed) => Form::vector(MandatoryPrefix::pF2, 0x056D, [Line::evexWhen(When::avx10v2, WBit::wig, TupleType::bytes(8))], x)
+        }
+    }
+
+    // VCVTNEEPH2PS
+    // VCVTNEOPH2PS
+    // VBCSTNESH2PS
+    // VCVTNEEBF162PS
+    // VCVTNEOBF162PS
+    // VBCSTNEBF162PS
+    fn loadSingles(x: List<Operands>, y: Format16, z: Elements) → List<Form> {
+        match (y, z) {
+            (half, even) => Form::vector(MandatoryPrefix::p66, 0x0F38B0, [Line::vex([Feature::avxNeConvert], WBit::w0)], x),
+            (half, odd) => Form::vector(MandatoryPrefix::np, 0x0F38B0, [Line::vex([Feature::avxNeConvert], WBit::w0)], x),
+            (half, broadcast) => Form::vector(MandatoryPrefix::p66, 0x0F38B1, [Line::vex([Feature::avxNeConvert], WBit::w0)], x),
+            (bfloat16, even) => Form::vector(MandatoryPrefix::pF3, 0x0F38B0, [Line::vex([Feature::avxNeConvert], WBit::w0)], x),
+            (bfloat16, odd) => Form::vector(MandatoryPrefix::pF2, 0x0F38B0, [Line::vex([Feature::avxNeConvert], WBit::w0)], x),
+            (bfloat16, broadcast) => Form::vector(MandatoryPrefix::pF3, 0x0F38B1, [Line::vex([Feature::avxNeConvert], WBit::w0)], x)
+        }
+    }
+
+    // VCVTPH2BF8 VCVT2PH2BF8 VCVTBIASPH2BF8
+    // VCVTPH2BF8S VCVT2PH2BF8S VCVTBIASPH2BF8S
+    // VCVTPH2HF8 VCVT2PH2HF8 VCVTBIASPH2HF8
+    // VCVTPH2HF8S VCVT2PH2HF8S VCVTBIASPH2HF8S
+    fn fp8Code(x: Format8, y: TooLarge) → Nat {
+        match (x, y) {
+            (bf8, notFinite) => 0x0F3874,
+            (bf8, largest) => 0x0574,
+            (hf8, notFinite) => 0x0518,
+            (hf8, largest) => 0x051B
+        }
+    }
+
+    fn toFp8(p: MandatoryPrefix, format: Format8, tooLarge: TooLarge) → List<Operands> → List<Form> { Form::vector(p, fp8Code(format, tooLarge), [Line::evexWhen(When::avx10Aux, WBit::w0, TupleType::full(2))]) }
+
+    fn toHalves(x: List<Operands>) → List<Form> { Form::vector(MandatoryPrefix::p66, 0x0F3A1D, [Line::vex([Feature::f16c], WBit::w0), Line::evex(Nil, WBit::w0, TupleType::halfMem)], x) }
+
+    // CVTPI2PS
+    // CVTPI2PD
+    // CVTPS2PI
+    // CVTPD2PI
+    // CVTTPS2PI
+    // CVTTPD2PI
+    fn simdConvertForms(x: SimdConvert) → List<Form> {
+        match x {
+            packed(k, x) => conversion(x, k),
+            scalar(src, dst, x) => scalarToScalar([Field::scalar(Field::floatScalar(floatRoundingTo(src, dst)), x)], src, dst),
+            fromGpr(sign, sz, p, x) => fromGpr([Field::opSize32or64(sz), Field::mergeInto(Field::gprMem, x)], sign, p),
+            fromGprStatic(sign, sz, p, mode, dst, left, src) => fromGpr([Field::opSize32or64(sz), SimdField::fromGprRounding(sz, p, Rounding::static(mode)), Field::vecReg(dst), Field::vvvvVec(left), Field::vectorGpr(src)], sign, p),
+            toGpr(fraction, p, sign, sz, dst, src) => toGpr([Field::opSize32or64(sz), Field::regGpr(dst), Field::scalarSource(fractionRounding(fraction), src)], fraction, p, sign),
+            toGprSaturated(p, sign, sz, dst, src) => toGprSaturated([Field::opSize32or64(sz), Field::regGpr(dst), Field::floatScalar(Field::sae, src)], p, sign),
+            fromMmx(single, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F2A, [Line::sse([Feature::sse])], [Field::vecReg(dst), Field::mmxMem(src)]),
+            fromMmx(double, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F2A, [Line::sse([Feature::sse2])], [Field::vecReg(dst), Field::mmxMem(src)]),
+            toMmx(rounded, single, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F2D, [Line::sse([Feature::sse])], [Field::mmxReg(dst), Field::vecMem(src)]),
+            toMmx(rounded, double, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F2D, [Line::sse([Feature::sse2])], [Field::mmxReg(dst), Field::vecMem(src)]),
+            toMmx(truncated, single, dst, src) => Form::vector(MandatoryPrefix::np, 0x0F2C, [Line::sse([Feature::sse])], [Field::mmxReg(dst), Field::vecMem(src)]),
+            toMmx(truncated, double, dst, src) => Form::vector(MandatoryPrefix::p66, 0x0F2C, [Line::sse([Feature::sse2])], [Field::mmxReg(dst), Field::vecMem(src)]),
+            vcvtph2ps(x) => Form::vector(MandatoryPrefix::p66, 0x0F3813, [Line::vex([Feature::f16c], WBit::w0), Line::evex(Nil, WBit::w0, TupleType::halfMem)], [Field::unary(Field::floatScalar(Field::sae), x)]),
+            vcvtps2ph(x, mode) => toHalves([Field::vecDest(x), Field::imm8(Field::modeByte(mode))]),
+            vcvtps2phSae(k, dst, src, mode) => toHalves([Field::sae(Rounding::sae), Field::encoding(Encoding::evex), Field::length(Length::v512), Field::masking(k), Field::vecRm(dst), Field::vecReg(src), Field::imm8(Field::modeByte(mode))]),
+            vcvtneps2bf16(x) => Form::vector(MandatoryPrefix::pF3, 0x0F3872, [Line::vex([Feature::avxNeConvert], WBit::w0), Line::evex([Feature::avx512bf16], WBit::w0, TupleType::full(4))], [Field::unary(Field::vecSource, x)]),
+            vcvtne2ps2bf16(x) => Form::vector(MandatoryPrefix::pF2, 0x0F3872, [Line::evex([Feature::avx512bf16], WBit::w0, TupleType::full(4))], [Field::packed(Field::vecSource, x)]),
+            vcvt2ps2phx(x) => Form::vector(MandatoryPrefix::p66, 0x0F3867, [Line::evexWhen(When::avx10Aux, WBit::w0, TupleType::full(4))], [Field::packed(Field::floatSource(Field::er), x)]),
+            halfToFp8(format, tooLarge, x) => toFp8(MandatoryPrefix::pF3, format, tooLarge, [Field::unary(Field::vecSource, x)]),
+            halfPairToFp8(format, tooLarge, x) => toFp8(MandatoryPrefix::pF2, format, tooLarge, [Field::packed(Field::vecSource, x)]),
+            biasedToFp8(format, tooLarge, x) => toFp8(MandatoryPrefix::np, format, tooLarge, [Field::packed(Field::vecSource, x)]),
+            vcvthf82ph(x) => Form::vector(MandatoryPrefix::pF2, 0x051E, [Line::evexWhen(When::avx10Aux, WBit::w0, TupleType::halfMem)], [Field::unary(Field::vecMem, x)]),
+            loadSingles(format, elements, l, dst, src) => loadSingles([Field::vexLength(l), Field::vecReg(dst), Field::mem(src)], format, elements)
+        }
+    }
+}

@@ -1,0 +1,76 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Each task has a shadow stack that starts at a token. A call leaves its frame there, and IRET
+// takes it back. SDM 3A 10.3, APM 2 12.3.2.
+// Translated from Rattle's X86/Delivery/TaskShadow.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Delivery::TaskState;
+import x86::Delivery::Tss;
+import x86::Init::Basic;
+import x86::Sem::ControlFlow;
+import x86::Sem::Sem;
+import x86::Sem::ShadowFrame;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace Tss {
+    fn resumesInUserMode(t: Tss) → Sem(Bool) {
+        let pair <- Sem::par(Tss::read(t, Tss::slotOf(t, TaskField::flags)), Tss::readSelector(t, Tss::slotOf(t, TaskField::selector(Seg::cs))));
+        Sem::pure(SystemFlags::ofBits(pair.fst).vm || beq(pair.snd.rpl, Segment::ring3))
+    }
+
+    // IRET frees the stack while the old address space is loaded. A return from the kernel to user
+    // code finds no frame.
+    fn unwindShadow(new: Tss) → Sem(Option<ShadowFrame>) {
+        let r <- Sem::regs;
+        if (! Regs::inUserMode(r)) && (<- resumesInUserMode(new)) {
+            <- ShadowFrame::freeToken(r, r.ssp);
+            Sem::pure(None)
+        } else {
+            let frame <- ShadowFrame::read;
+            <- ShadowFrame::freeToken(r, (<- ControlFlow::mayNarrow(r.ssp + bv(24, 64))));
+            Sem::pure(Some(frame))
+        }
+    }
+
+    // A call from user code to the kernel leaves no frame.
+    fn leavesFrame(x: Option<Regs>) → Sem(Bool) {
+        match x {
+            None => Sem::pure(false),
+            Some(old) => { Sem::pure((<- ShadowFrame::hadShadow(old)) && (! (<- ShadowFrame::leavesUser(old)))) }
+        }
+    }
+
+    // The address of the token follows the slot with the trap bit.
+    fn claimShadowStack(new: Tss, caller: Option<Regs>) → Sem(Unit) {
+        <- Sem::when(Regs::shadowActive((<- Sem::regs)), {
+            let framed <- leavesFrame(caller);
+            <- ShadowFrame::claimShadow((<- Tss::read(new, Tss::afterFields(new) + 1)), framed, Choice::taskTokenBlockChecked, Tss::invalidTss(new));
+            <- Sem::maybe(Sem::commit);
+            Sem::when(framed, Sem::forM(|x| ShadowFrame::pushShadowFrame(x, bv(0, 48), true), List::ofOption(caller)))
+        });
+        ControlFlow::setTracker(Tracker::waiting)
+    }
+
+    fn restoreShadow(frame: Option<ShadowFrame>) → Sem(Unit) {
+        let r <- Sem::regs;
+        <- Sem::raiseIf(! Option::all(|x| ShadowFrame::returnsTo(x, r, bv(0, 48)), frame), Exception::controlProtection(ControlFault::farReturn));
+        Sem::when(Regs::shadowActive(r), {
+            let ssp = Option::getD(Option::map(|x| x.ssp, frame), (<- ControlFlow::mayNarrow(Table::get(r.cet.plSsp, Segment::ring3))));
+            <- ControlFlow::setSsp(ssp);
+            Sem::raiseIf(bne(Bits::toNat(ssp) % 4, 0) || Regs::sspTooHigh((<- Sem::regs)), Exception::controlProtection(ControlFault::farReturn))
+        })
+    }
+}

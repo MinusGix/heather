@@ -1,0 +1,49 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Where events go in an SVM guest. APM 2 15.13, 15.17, 15.21 and 15.33.2.
+// Translated from Rattle's X86/Machine/Guest/SvmRoute.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Machine::Guest::Arrival;
+import x86::State::Control;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::SvmExit;
+import x86::State::SvmState;
+import x86::State::Vmcb;
+import x86::Std::Option;
+
+namespace SvmGuest {
+    fn interruptFlag(g: SvmGuest, r: Regs) → Bool { if Vmcb::flag(g.vmcb, Vmcb::vIntrMasking) { SystemFlags::ofBits(Vmcb::word(g.host, Save::rflags)).ie } else { r.systemFlags.ie } }
+
+    fn acceptsEvents(r: Regs) → Bool { r.virt.gif && beq(r.interruptShadow, InterruptShadow::none) && (! Regs::trapDue(r)) }
+
+    fn takesVirtual(g: SvmGuest, r: Regs) → Bool { acceptsEvents(r) && ((! Vmcb::flag(g.vmcb, Vmcb::vGifEnable)) || Vmcb::flag(g.vmcb, Vmcb::vGif)) }
+
+    fn nmiPending(g: SvmGuest) → Bool { Vmcb::flag(g.vmcb, Vmcb::vNmiEnable) && Vmcb::flag(g.vmcb, Vmcb::vNmi) }
+
+    fn nmiDue(g: SvmGuest, r: Regs) → Bool { nmiPending(g) && (! Vmcb::flag(g.vmcb, Vmcb::vNmiMask)) && takesVirtual(g, r) }
+
+    fn requested(g: SvmGuest) → Bool { if Vmcb::flag(g.vmcb, Vmcb::avicEnable) { Option::isSome(g.offered) } else { Vmcb::flag(g.vmcb, Vmcb::vIrq) } }
+
+    fn interruptOffered(g: SvmGuest) → Bool { if Vmcb::flag(g.vmcb, Vmcb::avicEnable) { Option::any(|x| blt(Vmcb::vTpr(g.vmcb), Bits::field(x, 4, 4)), g.offered) } else { Vmcb::flag(g.vmcb, Vmcb::vIrq) && (Vmcb::flag(g.vmcb, Vmcb::vIgnTpr) || blt(Vmcb::vTpr(g.vmcb), Vmcb::vIntrPrio(g.vmcb))) } }
+
+    fn interruptDue(g: SvmGuest, r: Regs) → Bool { interruptOffered(g) && r.systemFlags.ie && takesVirtual(g, r) }
+
+    fn route(g: SvmGuest, r: Regs, z: Arrival) → Route {
+        match z {
+            init => Route::divert,
+            nmi => Route::unless(Route::divertIf(Vmcb::intercepts(g.vmcb, SvmExit::nmi)), ((r.nmiBlocked || beq(r.interruptShadow, InterruptShadow::movSs)) && (! g.exitsEarly)) || Regs::trapDue(r)),
+            interrupt => Route::unless(Route::divertIf(Vmcb::intercepts(g.vmcb, SvmExit::intr)), ! (interruptFlag(g, r) && (acceptsEvents(r) || (g.exitsEarly && (! Regs::trapDue(r)))))),
+            sipi => Route::deliver,
+            user => Route::deliver,
+            preemption => Route::deliver,
+            doorbell => Route::unless(Route::divert, ! Vmcb::flag(g.vmcb, Vmcb::avicEnable)),
+            virtualNmi => Route::unless(Route::divert, ! nmiDue(g, r)),
+            owed => Route::unless(Route::divert, ! interruptDue(g, r))
+        }
+    }
+}

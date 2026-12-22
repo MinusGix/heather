@@ -1,0 +1,26 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What RDMSR and WRMSR need to know about one register.
+// Translated from Rattle's X86/Msr/MsrSpec.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Sem::Access;
+import x86::Sem::Sem;
+import x86::State::Regs;
+
+record MsrSpec {
+    implemented: CpuModel → Bool,
+    read: Regs → Sem(Bits(64)),
+    write: Bits(64) → Sem(Unit),
+    // True of the numbers from 800H to 8FFH. SDM 3A 13.12.2, APM 2 16.11.
+    needsX2Mode: Bool,
+    // What WRMSR adds to WRMSRNS.
+    afterWrite: Sem(Unit)
+}
+
+namespace MsrSpec {
+    fn serializing(implemented: CpuModel → Bool, read: Regs → Sem(Bits(64)), write: Bits(64) → Sem(Unit)) → MsrSpec { MsrSpec(implemented = implemented, read = read, write = write, needsX2Mode = false, afterWrite = Access::serialize) }
+}

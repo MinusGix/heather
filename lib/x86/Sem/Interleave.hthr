@@ -11,16 +11,16 @@ import x86::Std::List;
 
 namespace Prog {
     // Whether to reorder `xs`, asked only if it has two elements or more.
-    fn reorders<α>(d: Choice, xs: List<α>) → Prog<Bool> { if ble(List::length(xs), 1) { pure(false) } else { shows(d) } }
+    fn reorders<α>(d: Choice, xs: List<α>) → Prog<Bool> { if ble(List::length(xs), 1) { Prog::pure(false) } else { Prog::shows(d) } }
 
     // Any order in which an element moves ahead of an earlier one only if it `passes` it.
     fn reorder<α>(passes: (later, earlier: α) → Bool, y: List<α>) → Prog<List<α>> {
         match y {
-            Nil => pure(Nil),
+            Nil => Prog::pure(Nil),
             Cons(a, rest) => {
                 let later <- reorder(passes, rest);
-                let i <- anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later)));
-                pure(append(List::take(i, later), Cons(a, List::drop(i, later))))
+                let i <- Prog::anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later)));
+                Prog::pure(append(List::take(i, later), Cons(a, List::drop(i, later))))
             }
         }
     }
@@ -28,20 +28,20 @@ namespace Prog {
     fn permute<α>(xs: List<α>) → Prog<List<α>> { reorder(|_, _| true, xs) }
 
     // Any permutation under `d`, otherwise the list itself.
-    fn shuffle<α>(d: Choice, xs: List<α>) → Prog<List<α>> { if (<- reorders(d, xs)) { permute(xs) } else { pure(xs) } }
+    fn shuffle<α>(d: Choice, xs: List<α>) → Prog<List<α>> { if (<- reorders(d, xs)) { permute(xs) } else { Prog::pure(xs) } }
 
     // Issue any number of the given tree's requests, then hand the rest to `resume`. An exit may
     // instead end the result at once.
     fn overtake<β, γ>(resume: Prog<β> → Prog<γ>, y: Prog<β>) → Prog<γ> {
         match y {
             ask(q, k) => {
-                match (<- anyBool) {
+                match (<- Prog::anyBool) {
                     false => resume(Prog::ask(q, k)),
                     true => Prog::ask(q, |a| overtake(resume, k(a)))
                 }
             },
             ret(b) => resume(Prog::ret(b)),
-            exit(x) => { if (<- anyBool) { Prog::exit(x) } else { resume(Prog::exit(x)) } }
+            exit(x) => { if (<- Prog::anyBool) { Prog::exit(x) } else { resume(Prog::exit(x)) } }
         }
     }
 
@@ -49,23 +49,23 @@ namespace Prog {
     fn interleave<α, β>(x: Prog<α>, u: Prog<β>) → Prog<Pair<α, β>> {
         match x {
             ask(q, k) => overtake(|rest| Prog::ask(q, |a| interleave(k(a), rest)), u),
-            ret(a) => { pure(MkPair(a, (<- u))) },
+            ret(a) => { Prog::pure(MkPair(a, (<- u))) },
             exit(x) => overtake(|_| Prog::exit(x), u)
         }
     }
 
     fn interleaveAll<α>(x: List<Prog<α>>) → Prog<List<α>> {
         match x {
-            Nil => pure(Nil),
+            Nil => Prog::pure(Nil),
             Cons(t, rest) => {
                 let x <- interleave(t, interleaveAll(rest));
-                pure(Cons(x.fst, x.snd))
+                Prog::pure(Cons(x.fst, x.snd))
             }
         }
     }
 
     // Any interleaving under `d`, otherwise in sequence.
-    fn parAll<α>(d: Choice, ts: List<Prog<α>>) → Prog<List<α>> { if (<- reorders(d, ts)) { interleaveAll(ts) } else { mapM(|t| t, ts) } }
+    fn parAll<α>(d: Choice, ts: List<Prog<α>>) → Prog<List<α>> { if (<- reorders(d, ts)) { interleaveAll(ts) } else { Prog::mapM(|t| t, ts) } }
 
-    fn par<α, β>(d: Choice, t: Prog<α>, u: Prog<β>) → Prog<Pair<α, β>> { if (<- shows(d)) { interleave(t, u) } else { pure(MkPair((<- t), (<- u))) } }
+    fn par<α, β>(d: Choice, t: Prog<α>, u: Prog<β>) → Prog<Pair<α, β>> { if (<- Prog::shows(d)) { interleave(t, u) } else { Prog::pure(MkPair((<- t), (<- u))) } }
 }

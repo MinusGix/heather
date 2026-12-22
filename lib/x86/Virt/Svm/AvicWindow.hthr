@@ -1,0 +1,81 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// A guest's accesses to its APIC page go to the backing page instead. APM 2 15.29.3.
+// Translated from Rattle's X86/Virt/Svm/AvicWindow.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Breakpoint;
+import x86::Sem::Sem;
+import x86::State::Translation;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Virt::VirtualApic;
+
+namespace Virt {
+    fn toWindow(a: Translation) → Translation {
+        match a {
+            pageFault(nested(f)) => if NestedFault::reachesApic(f) { Translation::ok(Virt::apicWindow + (f.target.address % Address::pageBytes)) } else { Translation::pageFault(PageFaultCause::nested(f)) },
+            _ => a
+        }
+    }
+
+    // The place is in the window, but no register starts there. APM 2 16.3.2.
+    fn offRegister(x: Translation) → Bool {
+        match x {
+            ok(a) => ble(Virt::apicWindow, a) && (bne(a % 16, 0) || beq(a % Address::pageBytes, 0)),
+            _ => false
+        }
+    }
+
+    fn fromWindow(page: VirtualApic, loc: Loc) → Loc { List::map(|x| (x % Address::pageBytes) + page, loc) }
+
+    fn windowUse<α>(loc: Loc, reads, writes: Bool, t: Prog<α>) → Option<Pair<Virt::ApicUse, Prog<α>>> { if List::all(loc, |x| blt(x, Virt::apicWindow)) { None } else { Some(MkPair(Virt::ApicUse(offset = List::headD(loc, 0) % Address::pageBytes, size = List::length(loc), reads = reads, writes = writes, locks = reads && writes), if List::all(loc, |x| ble(Virt::apicWindow, x)) { t } else { Prog::exit(Exit::stuck(Unmodelled::system)) })) } }
+
+    // The request, moved to `page`, if it names the window. A load may have been read ahead.
+    fn inWindow(page: VirtualApic, q: Req) → Option<Pair<Virt::ApicUse, Prog<Req::Ans(q)>>> {
+        match q {
+            load(loc) => windowUse(loc, true, false, Prog::ask(Req::virt(VirtReq::isRam(List::headD(fromWindow(page, loc), 0))), |_| Prog::ask(Req::load(fromWindow(page, loc)), |v| Prog::ret(Bits::zext(_, v))))),
+            store(kind, bytes) => windowUse(Bytes::loc(bytes), false, true, Prog::request(Req::store(kind, List::map(|x| MkPair((x.fst % Address::pageBytes) + page, x.snd), bytes)))),
+            rmw(who, loc, f) => windowUse(loc, true, true, Prog::ask(Req::rmw(who, fromWindow(page, loc), |x| Bits::zext(_, f(Bits::zext(_, x)))), |v| Prog::ret(Bits::zext(_, v)))),
+            _ => None
+        }
+    }
+
+    // Each access is put to `admit`. A fault after a write is not modelled.
+    fn redirected<α>(page: VirtualApic, admit: Virt::ApicUse → Prog<Unit>, uses: List<Virt::ApicUse>, u: Prog<α>) → Prog<Pair<α, List<Virt::ApicUse>>> {
+        match u {
+            ret(a) => Prog::ret(MkPair(a, uses)),
+            exit(x) => Prog::exit(if List::any(uses, |y| y.writes) { Exit::stuck(Unmodelled::system) } else { x }),
+            ask(translate(la, acc), k) => Prog::ask(Req::translate(la, acc), |a| match offRegister(toWindow(a)) {
+                true => Prog::exit(Exit::stuck(Unmodelled::system)),
+                false => redirected(page, admit, uses, k(toWindow(a)))
+            }),
+            ask(q, k) => match inWindow(page, q) {
+                Some(x) => Prog::bind(admit(x.fst), |_| Prog::bind(x.snd, |a| redirected(page, admit, append(uses, [x.fst]), k(a)))),
+                None => Prog::ask(q, |a| redirected(page, admit, uses, k(a)))
+            }
+        }
+    }
+
+    // Run an instruction whose accesses to the controller go to `page`, and return them.
+    fn throughApicPage(page: VirtualApic, admit: Virt::ApicUse → Sem(Unit), m: Sem(Unit)) → Sem(List<Virt::ApicUse>) {
+        let prog <- Sem::detach({
+            <- Breakpoint::watchingAccesses(Choice::debugTrapsInexact, m);
+            Sem::regs
+        });
+        let c <- Sem::cpu;
+        let r <- Sem::regs;
+        let ask: Virt::ApicUse → Prog<Unit> = |x| Prog::bind(Sem::run(admit(x), c, r), |_| Prog::ret(()));
+        let x <- Sem::lift(redirected(page, ask, Nil, prog));
+        <- Sem::modifyRegs(|_| x.fst);
+        Sem::pure(x.snd)
+    }
+}

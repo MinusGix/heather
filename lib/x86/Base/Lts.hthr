@@ -1,0 +1,44 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Labelled transition systems and their runs.
+// Translated from Rattle's X86/Base/Lts.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+// A step relation.
+fn Lts(Label, State: Sort) → Sort(1) { State → Label → State → Sort }
+
+inductive Steps<L, σ>(S: Lts(L, σ)): σ → List<L> → σ → Sort {
+    nil(s: σ): Steps(S, s, Nil, s),
+    cons(s, t, u: σ, l: L, ls: List<L>, step: S(s, l, t), rest: Steps(S, t, ls, u)): Steps(S, s, Cons(l, ls), u)
+}
+
+namespace Lts {
+    inductive Reachable<L, σ>(S: Lts(L, σ), s: σ): σ → Sort {
+        start: Reachable(S, s, s),
+        step(t, u: σ, l: L, before: Reachable(S, s, t), step: S(t, l, u)): Reachable(S, s, u)
+    }
+}
+
+// Every state reached from `s` satisfies `P`.
+fn Always<L, σ>(S: Lts(L, σ), s: σ, P: σ → Sort) → Sort { (t: σ) → Lts::Reachable<_, _>(S, s, t) → P(t) }
+
+// The events of a finite run, where each step has an agent and shows an event or is silent.
+inductive Trace<σ, A, E>(S: Lts(Pair<A, Option<E>>, σ)): σ → List<Pair<A, E>> → σ → Sort {
+    nil(s: σ): Trace(S, s, Nil, s),
+    event(s, t, u: σ, i: A, e: E, h: List<Pair<A, E>>, step: S(s, MkPair(i, Some(e)), t), rest: Trace(S, t, h, u)): Trace(S, s, Cons(MkPair(i, e), h), u),
+    silent(s, t, u: σ, i: A, h: List<Pair<A, E>>, step: S(s, MkPair(i, None), t), rest: Trace(S, t, h, u)): Trace(S, s, h, u)
+}
+
+namespace Lts {
+    // An infinite run.
+    record Run<L, σ>(S: Lts(L, σ)) {
+        state: Nat → σ,
+        label: Nat → L,
+        step: (t: Nat) → S(state(t), label(t), state(t + 1))
+    }
+
+    // Every step of `S` is a step of `T`.
+    fn Le<L, σ>(S, T: Lts(L, σ)) → Sort { (s: σ, l: L, t: σ) → S(s, l, t) → T(s, l, t) }
+}

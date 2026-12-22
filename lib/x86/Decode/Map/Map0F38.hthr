@@ -40,6 +40,8 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::System;
+import x86::Decode::Field::{ Field::cond, Field::encoding, Field::er, Field::flagEffect, Field::floatScalar, Field::floatSource, Field::form, Field::maskOperands, Field::maskReg, Field::maskRm, Field::masking, Field::orMmx, Field::packed, Field::reg, Field::regGpr, Field::regSource, Field::rm, Field::rmGpr, Field::sae, Field::scalar, Field::unary, Field::unmasked, Field::vecDest, Field::vecMem, Field::vecReg, Field::vecRm, Field::vecSource, Field::vectorGpr, Field::vvvvGpr, Field::vvvvVec };
+import x86::Decode::SimdField::{ SimdField::evexTileRm, SimdField::maskPair, SimdField::neededMask, SimdField::rowInReg, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::vvvvTile };
 
 namespace Map0F38 {
     fn row0F380x → List<Line> {

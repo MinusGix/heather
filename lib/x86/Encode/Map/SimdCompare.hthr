@@ -1,0 +1,172 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of comparisons of integer lanes and strings.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/SimdCompare.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Encode::SimdField;
+import x86::Init::Basic;
+import x86::Std::Nat;
+import x86::Syntax::Simd;
+import x86::Encode::Field::{ Field::encoding, Field::form, Field::maskOperands, Field::orMmx, Field::packed, Field::unary, Field::vecMem, Field::vecReg, Field::vecSource, Field::vvvvVec };
+import x86::Encode::SimdField::{ SimdField::maskPair, SimdField::signedPredicate, SimdField::strControl, SimdField::unsignedPredicate };
+
+namespace SimdCompare {
+    // PCMPEQB
+    // PCMPEQW
+    // PCMPEQD
+    // PCMPEQQ
+    fn pcmpeq(x: List<Operands>, y: Size) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::p66, 0x0F74, [Line::sinceMmx], x),
+            b16 => Form::vector(MandatoryPrefix::p66, 0x0F75, [Line::sinceMmx], x),
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F76, [Line::sinceMmx], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3829, [Line::sinceSse41], x)
+        }
+    }
+
+    // PCMPGTB
+    // PCMPGTW
+    // PCMPGTD
+    // PCMPGTQ
+    fn pcmpgt(x: List<Operands>, y: Size) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::p66, 0x0F64, [Line::sinceMmx], x),
+            b16 => Form::vector(MandatoryPrefix::p66, 0x0F65, [Line::sinceMmx], x),
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F66, [Line::sinceMmx], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3837, [Line::sse([Feature::sse42]), Line::vexInt(WBit::wig)], x)
+        }
+    }
+
+    // VPCMPEQB
+    // VPCMPEQW
+    // VPCMPEQD
+    // VPCMPEQQ
+    // VPCMPGTB
+    // VPCMPGTW
+    // VPCMPGTD
+    // VPCMPGTQ
+    // VPTESTMB
+    // VPTESTMW
+    // VPTESTMD
+    // VPTESTMQ
+    // VPTESTNMB
+    // VPTESTNMW
+    // VPTESTNMD
+    // VPTESTNMQ
+    fn fixedTest(x: List<Operands>, y: IntPredicate, z: Size) → List<Form> {
+        match (y, z) {
+            (equal, b8) => Form::vector(MandatoryPrefix::p66, 0x0F74, [Line::evexBw], x),
+            (equal, b16) => Form::vector(MandatoryPrefix::p66, 0x0F75, [Line::evexBw], x),
+            (equal, b32) => Form::vector(MandatoryPrefix::p66, 0x0F76, [Line::evex32], x),
+            (equal, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3829, [Line::evex64], x),
+            (greater, b8) => Form::vector(MandatoryPrefix::p66, 0x0F64, [Line::evexBw], x),
+            (greater, b16) => Form::vector(MandatoryPrefix::p66, 0x0F65, [Line::evexBw], x),
+            (greater, b32) => Form::vector(MandatoryPrefix::p66, 0x0F66, [Line::evex32], x),
+            (greater, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3837, [Line::evex64], x),
+            (overlap, b8) => Form::vector(MandatoryPrefix::p66, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            (overlap, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            (overlap, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3827, [Line::evex32], x),
+            (overlap, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3827, [Line::evex64], x),
+            (disjoint, b8) => Form::vector(MandatoryPrefix::pF3, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            (disjoint, b16) => Form::vector(MandatoryPrefix::pF3, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            (disjoint, b32) => Form::vector(MandatoryPrefix::pF3, 0x0F3827, [Line::evex32], x),
+            (disjoint, b64) => Form::vector(MandatoryPrefix::pF3, 0x0F3827, [Line::evex64], x),
+            (_, _) => Nil
+        }
+    }
+
+    // VPCMPB
+    // VPCMPW
+    // VPCMPD
+    // VPCMPQ
+    fn vpcmp(x: List<Operands>, y: Size) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::p66, 0x0F3A3F, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            b16 => Form::vector(MandatoryPrefix::p66, 0x0F3A3F, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3A1F, [Line::evex32], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3A1F, [Line::evex64], x)
+        }
+    }
+
+    // VPCMPUB
+    // VPCMPUW
+    // VPCMPUD
+    // VPCMPUQ
+    fn vpcmpu(x: List<Operands>, y: Size) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::p66, 0x0F3A3E, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            b16 => Form::vector(MandatoryPrefix::p66, 0x0F3A3E, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            b32 => Form::vector(MandatoryPrefix::p66, 0x0F3A1E, [Line::evex32], x),
+            b64 => Form::vector(MandatoryPrefix::p66, 0x0F3A1E, [Line::evex64], x)
+        }
+    }
+
+    fn indexBit(x: StrOutput) → Nat {
+        match x {
+            // PCMPESTRM PCMPISTRM
+            bitMask => 0,
+            charMask => 0,
+            // PCMPESTRI PCMPISTRI
+            firstIndex => 1,
+            lastIndex => 1
+        }
+    }
+
+    fn pcmpstr(x: List<Operands>, c: StrCompare, z: StrLength) → List<Form> {
+        match z {
+            explicit(sz) => Form::vector(MandatoryPrefix::p66, 0x0F3A60 + indexBit(c.output), [Line::sse([Feature::sse42]), Line::vexAvx128], append(x, [Field::opSize32or64(sz), SimdField::strControl(c)])),
+            implicit_ => Form::vector(MandatoryPrefix::p66, 0x0F3A62 + indexBit(c.output), [Line::sse([Feature::sse42]), Line::vexAvx128], append(x, [SimdField::strControl(c)]))
+        }
+    }
+
+    // VTESTPS
+    // VTESTPD
+    // VPCONFLICTD
+    // VPCONFLICTQ
+    // VP2INTERSECTD
+    // VP2INTERSECTQ
+    fn simdCompareForms(x: SimdCompare) → List<Form> {
+        match x {
+            pcmpeq(lane, x) => pcmpeq([Field::orMmx(Field::packed(Field::invalid), x)], lane),
+            pcmpgt(lane, x) => pcmpgt([Field::orMmx(Field::packed(Field::invalid), x)], lane),
+            vpcmp(q, lane, x) => append(fixedTest([Field::maskOperands(Field::vecSource, x)], q, lane), append(vpcmp([Field::maskOperands(Field::vecSource, x), SimdField::signedPredicate(q)], lane), vpcmpu([Field::maskOperands(Field::vecSource, x), SimdField::unsignedPredicate(q)], lane))),
+            ptest(f, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F3817, [Line::sse([Feature::sse41]), Line::vexAvx], [Field::form(Field::invalid, f), Field::vecReg(left), Field::vecMem(right)]),
+            vtest(b32, l, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F380E, [Line::vex([Feature::avx], WBit::w0)], [Field::vexLength(l), Field::vecReg(left), Field::vecMem(right)]),
+            vtest(b64, l, left, right) => Form::vector(MandatoryPrefix::p66, 0x0F380F, [Line::vex([Feature::avx], WBit::w0)], [Field::vexLength(l), Field::vecReg(left), Field::vecMem(right)]),
+            vpconflict(b32, x) => Form::vector(MandatoryPrefix::p66, 0x0F38C4, [Line::evex([Feature::avx512cd], WBit::w0, TupleType::full(4))], [Field::unary(Field::vecSource, x)]),
+            vpconflict(b64, x) => Form::vector(MandatoryPrefix::p66, 0x0F38C4, [Line::evex([Feature::avx512cd], WBit::w1, TupleType::full(8))], [Field::unary(Field::vecSource, x)]),
+            vp2intersect(b32, l, pair, left, right) => Form::vector(MandatoryPrefix::pF2, 0x0F3868, [Line::evex([Feature::avx512vp2intersect], WBit::w0, TupleType::full(4))], [Field::length(l), SimdField::maskPair(pair), Field::vvvvVec(left), Field::vecSource(right)]),
+            vp2intersect(b64, l, pair, left, right) => Form::vector(MandatoryPrefix::pF2, 0x0F3868, [Line::evex([Feature::avx512vp2intersect], WBit::w1, TupleType::full(8))], [Field::length(l), SimdField::maskPair(pair), Field::vvvvVec(left), Field::vecSource(right)]),
+            pcmpstr(e, left, right, c) => pcmpstr([Field::encoding(e), Field::vecReg(left), Field::vecMem(right)], c, c.length)
+        }
+    }
+}

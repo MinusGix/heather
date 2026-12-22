@@ -1,0 +1,135 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Floating-point arithmetic and comparison on vector registers.
+// Translated from Rattle's X86/Insn/Simd/SimdFloat.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Convert;
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::Ieee;
+import x86::Arith::Shuffle;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::Simd::FloatEnv;
+import x86::Insn::Simd::SimdInt;
+import x86::Insn::Simd::VecMemory;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+
+namespace SimdFloat {
+    // One lanewise operation that reports its own exceptions.
+    fn reportStage({ n: Nat }, t: FloatFormat, f: Mxcsr → Bits(FloatFormat::width(t)) → Bits(FloatFormat::width(t)) → FloatResult(FloatFormat::width(t)), x, y: Bits(n)) → Sem(Bits(n)) { FloatEnv::computeLanes(Rounding::mxcsr, List::range(n / FloatFormat::width(t)), x, |c, i| f(c, Bits::lane(x, FloatFormat::width(t), i), Bits::lane(y, FloatFormat::width(t), i))) }
+
+    // Each lane becomes the sum of itself and the lane at distance `d`, the lower one first.
+    fn addPartners({ n: Nat }, t: FloatFormat, d: Nat, x: Bits(n)) → Sem(Bits(n)) { reportStage(t, |c| Ieee::binary(t, c, Ieee::add(c.mode)), Bits::ofLanes(n, FloatFormat::width(t), |i| Bits::lane(x, FloatFormat::width(t), min(i, Nat::xor(i, d)))), Bits::ofLanes(n, FloatFormat::width(t), |i| Bits::lane(x, FloatFormat::width(t), max(i, Nat::xor(i, d))))) }
+
+    // A NaN in lane `i` of `sums` may be any NaN of the same 128 bits of `terms`.
+    fn anyNan({ n: Nat }, t: FloatFormat, terms: List<Bits(n)>, sums: Bits(n), i: Nat) → Sem(Bits(FloatFormat::width(t))) {
+        let isNan: Bits(FloatFormat::width(t)) → Bool = |x| Ieee::isNan(Ieee::unpack(t, Mxcsr::initial, x));
+        {
+            let count = 128 / FloatFormat::width(t);
+            {
+                let block = List::flatMap(|x| List::map(Bits::lane(x, FloatFormat::width(t)), List::range'((i / count) * count, count)), terms);
+                {
+                    let sum = Bits::lane(sums, FloatFormat::width(t), i);
+                    if ! isNan(sum) { Sem::pure(sum) } else {
+                        let x = (<- Sem::undefinedResult(ChipResult::dotNan, FloatFormat::width(t)))(Cons(i % count, List::map(Bits::toNat, block)));
+                        Sem::pure(if isNan(x) && List::contains(block, x) { x } else { sum })
+                    }
+                }
+            }
+        }
+    }
+
+    // Every product and sum is rounded, and each stage can fault. SDM 1 12.8.4.
+    fn innerProduct({ n: Nat }, t: FloatFormat, x, y: Bits(n)) → Sem(Bits(n)) {
+        let products <- reportStage(t, |c| Ieee::binary(t, c, Ieee::mul(t)), x, y);
+        <- Sem::whenShownIf(Choice::vdppsHalvesApart, beq(n, 256), { Sem::void(addPartners(t, 2, (<- addPartners(t, 1, Bits::lane(products, 128, (<- Sem::anyOf(0, [1]))))))) });
+        let pairs <- addPartners(t, 1, products);
+        let sums <- if beq(FloatFormat::width(t), 64) { Sem::pure(pairs) } else { addPartners(t, 2, pairs) };
+        if (<- Sem::quirk(Quirk::dotProductLowestNan)) { Sem::pure(sums) } else {
+            let lanes <- Sem::mapM(anyNan(t, [products, pairs], sums), List::range(n / FloatFormat::width(t)));
+            Sem::pure(Bits::ofList(n, lanes))
+        }
+    }
+
+    // Add the product of element `i` of two pairs.
+    fn addProduct(format: Format16, a, b: Bits(32), i: Nat, sum: Bits(32)) → Bits(32) {
+        let element: Bits(32) → Bits(32) = |pair| Format16::toSingle(Bits::lane(pair, 16, i), format);
+        Ieee::flushedMulAdd(element(a), element(b), sum)
+    }
+
+    // Compare the lanes of the low `n` bits.
+    fn compareToMask({ n: Nat }, q: FloatPredicate, p: Precision, encoded: Rounding, mask: Option<Writemask>, dst: KReg, left: VReg, right: Sem(Bits(n))) → Sem(Unit) {
+        let w = FloatFormat::width(Precision::format(p));
+        let x <- VecOperand::readVec(n, left);
+        let y <- right;
+        let lanes <- VecMemory::activeAmong(List::range(n / w), VecShape::merging(mask));
+        VecMemory::writeMask(dst, (<- FloatEnv::computeLanes(Precision::rounding(encoded, p), lanes, bv(0, 64), |c, i| FloatPredicate::bit(q, Precision::format(p), Precision::control(c, p), Bits::lane(x, w, i), Bits::lane(y, w, i)))))
+    }
+
+    fn compareLowest(kind: CompareKind, p: Precision, left: VReg, right: ScalarSource) → Sem(FloatOrder) {
+        let s = ScalarSource::shape(Precision::lane(p), right);
+        let c = Precision::control((<- Sem::regs).mxcsr, p);
+        let a = Ieee::unpack(Precision::format(p), c, (<- VecOperand::readVec(FloatFormat::width(Precision::format(p)), left)));
+        let b = Ieee::unpack(Precision::format(p), c, Bits::zext(FloatFormat::width(Precision::format(p)), (<- VecOperand::readScalar(s, ScalarSource::source(right)))));
+        <- FloatEnv::raiseSimdExceptions(CompareKind::raises(kind, Precision::format(p), a, b), Precision::rounding(ScalarSource::rounding(right), p));
+        Sem::pure(Ieee::compare(a, b))
+    }
+
+    // VFMADD VFMSUB VFNMADD VFNMSUB
+    // VFMADDSUB VFMSUBADD
+    // VFMADDCSH VFCMADDCSH VFMULCSH VFCMULCSH
+    // VFMADDCPH VFCMADDCPH VFMULCPH VFCMULCPH
+    // HADDPS HSUBPD and so on
+    // VDPPHPS VDPBF16PS
+    fn run(x: SimdFloat) → Sem(Unit) {
+        match x {
+            scalar(op, p, v) => Scalar::run(v, IeeePrecision::precision(p), FloatOp::apply(IeeePrecision::precision(p), op)),
+            packed(op, p, v) => Packed::run(v, p, FloatOp::apply(p, op)),
+            sqrtScalar(p, v) => Scalar::run(v, IeeePrecision::precision(p), FloatArith::squareRoot(IeeePrecision::precision(p))),
+            sqrtPacked(p, v) => Unary::run(v, p, FloatArith::squareRoot(p)),
+            fmaScalar(op, order, p, v) => Operands::runLowest(Scalar::operands(FloatScalar::source, Precision::lane(IeeePrecision::precision(p)), v), Scalar::rounding(v), |x| x.dst, IeeePrecision::precision(p), FmaOrder::apply(op, IeeePrecision::precision(p), order)),
+            fmaPacked(op, order, p, v) => Packed::run(v, p, FmaOrder::apply(op, p, order)),
+            fmaAlternating(op, order, p, v) => Operands::runEachLane(Packed::operands(FloatSource::source, Precision::lane(IeeePrecision::precision(p)), v), Packed::rounding(v), IeeePrecision::precision(p), |i| FmaOrder::apply(AlternatingOp::inLane(i, op), IeeePrecision::precision(p), order)),
+            complexScalar(op, v) => Operands::runLowest(Scalar::operands(FloatScalar::source, Size::b32, v), Rounding::neverFaulting(Scalar::rounding(v)), |x| x.left, Precision::single, ComplexOp::apply(op)),
+            complexPacked(op, v) => Operands::runLanes(Packed::operands(FloatSource::source, Size::b32, v), Rounding::neverFaulting(Packed::rounding(v)), Precision::single, ComplexOp::apply(op)),
+            addsub(p, v) => Operands::runEachLane(Packed::operands(Bottom::elim, Precision::lane(SsePrecision::precision(p)), v), Rounding::mxcsr, SsePrecision::precision(p), |i| FloatOp::apply(SsePrecision::precision(p), if beq(i % 2, 0) { FloatOp::sub } else { FloatOp::add })),
+            horizontal(op, p, v) => {
+                let t = Precision::format(SsePrecision::precision(p));
+                Operands::runWhole(Packed::operands(Bottom::elim, Precision::lane(SsePrecision::precision(p)), v), |x, y| reportStage(t, |c| FloatOp::apply(SsePrecision::precision(p), HorizontalOp::op(op), c, bv(0, FloatFormat::width(t))), Shuffle::alternateLanes(FloatFormat::width(t), 0, x, y), Shuffle::alternateLanes(FloatFormat::width(t), 1, x, y)))
+            },
+            dpp(p, v, products, results) => {
+                let t = Precision::format(SsePrecision::precision(p));
+                Operands::runWhole(Packed::operands(Bottom::elim, Precision::lane(SsePrecision::precision(p)), v), |x, y| {
+                    let keep = Shuffle::keepLanes(FloatFormat::width(t));
+                    Sem::pure(keep(results, (<- innerProduct(t, keep(products, x), keep(products, y)))))
+                })
+            },
+            dotPairs(format, v) => SimdInt::runTernary(Size::b32, v, |sum, a, b| addProduct(format, a, b, 0, addProduct(format, a, b, 1, sum))),
+            cmpScalar(q, p, v) => Operands::runLowest(Scalar::operands(Bottom::elim, Precision::lane(SsePrecision::precision(p)), v), Rounding::mxcsr, |x| x.left, SsePrecision::precision(p), FloatPredicate::apply(q, SsePrecision::precision(p))),
+            cmpPacked(q, p, v) => Operands::runLanes(Packed::operands(Bottom::elim, Precision::lane(SsePrecision::precision(p)), v), Rounding::mxcsr, SsePrecision::precision(p), FloatPredicate::apply(q, SsePrecision::precision(p))),
+            cmpScalarToMask(q, p, mask, dst, left, right) => compareToMask(q, IeeePrecision::precision(p), FloatScalar::rounding(right), mask, dst, left, VecOperand::readScalar(VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = Precision::lane(IeeePrecision::precision(p)), masking = VecShape::merging(mask)), FloatScalar::source(right))),
+            cmpPackedToMask(q, p, v) => compareToMask(q, p, FloatSource::rounding(v.right), v.mask, v.dst, v.left, VecOperand::readSource(MaskOperands::shape(Precision::lane(p), v), Length::bits(v.length), FloatSource::source(v.right))),
+            comis(kind, p, left, right) => { // COMISS UCOMISD and so on
+                Registers::setFlags(FloatOrder::flags((<- compareLowest(kind, p, left, right))))
+            },
+            vcomx(kind, p, left, right) => { Registers::setFlags(FloatOrder::extendedFlags((<- compareLowest(kind, IeeePrecision::precision(p), left, ScalarSource::evex(right))))) }
+        }
+    }
+}

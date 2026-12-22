@@ -27,18 +27,18 @@ namespace Head {
     // map 2 (Xeon Phi).
     fn amongOmitted(h: Head, c: CpuModel) → Bool {
         match h.encoding {
-            legacy => List::contains([0x8F, 0x0F0E, 0x0F0F], opcodeKey(h)),
+            legacy => List::contains([0x8F, 0x0F0E, 0x0F0F], Head::opcodeKey(h)),
             vex => beq(h.map, 3),
             evex => beq(h.map, 2) && List::any(Unmodelled::xeonPhiFeatures, CpuModel::has(c))
         }
     }
 
     // The span of AMD's FMA4 opcodes, with the string comparisons that lie inside it.
-    fn amongFma4(h: Head) → Bool { ble(0x0F3A5C, opcodeKey(h)) && ble(opcodeKey(h), 0x0F3A7F) }
+    fn amongFma4(h: Head) → Bool { ble(0x0F3A5C, Head::opcodeKey(h)) && ble(Head::opcodeKey(h), 0x0F3A7F) }
 
     // Whether the processor may give this opcode a meaning that the model omits. Those without
     // CLFLUSHOPT may ignore prefixes that later select other forms of `0F AE`.
-    fn mayBeOmitted(h: Head, c: CpuModel) → Bool { CpuModel::hasLaterAvx10(c) || (List::any(Unmodelled::retiredFeatures, CpuModel::has(c)) && amongOmitted(h, c)) || (CpuModel::hidesFma4(c) && bne(h.encoding, Encoding::evex) && amongFma4(h)) || ((! CpuModel::has(c, Feature::clflushopt)) && beq(opcodeKey(h), 0x0FAE)) }
+    fn mayBeOmitted(h: Head, c: CpuModel) → Bool { CpuModel::hasLaterAvx10(c) || (List::any(Unmodelled::retiredFeatures, CpuModel::has(c)) && amongOmitted(h, c)) || (CpuModel::hidesFma4(c) && bne(h.encoding, Encoding::evex) && amongFma4(h)) || ((! CpuModel::has(c, Feature::clflushopt)) && beq(Head::opcodeKey(h), 0x0FAE)) }
 }
 
 namespace Unmodelled {

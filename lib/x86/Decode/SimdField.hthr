@@ -19,6 +19,7 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Decode::Field::{ Field::er, Field::gpr, Field::gprMem, Field::ignoredEr, Field::imm8, Field::immSource, Field::maskReg, Field::maskRm, Field::masking, Field::mergeInto, Field::mergeMask, Field::mmxRm, Field::sae, Field::vecDest, Field::vecReg, Field::vecRm, Field::vecSource, Field::vectorGpr, Field::vvvvGpr, Field::vvvvVec };
 
 namespace FloatPredicate {
     // Bits 1:0 give equal, less, at most, or unordered. Bit 2 negates that, bit 3 flips the

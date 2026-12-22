@@ -1,0 +1,75 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Checks on the controls. SDM 3C 29.2.1.
+// Translated from Rattle's X86/Virt/Vmx/CheckControls.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Vmx;
+import x86::Delivery::EventKind;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Msr::VmxSupport;
+import x86::Sem::Sem;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Common;
+import x86::Virt::ControlMemory;
+import x86::Virt::Vmx::Check;
+import x86::Virt::Vmx::Format;
+import x86::Virt::Vmx::Swap;
+
+namespace Vmcs {
+    fn settingsAllowed(v: Vmcs, c: CpuModel) → Bool { List::all(VmxSupport::controls(c.vmx), |x| (! Vmcs::counts(v, x.fst)) || AllowedBits::admits(x.snd, Masks::everyBit, Vmcs::get(v, x.fst))) }
+
+    fn pages → List<Pair<VmxControl, List<Nat>>> { [MkPair(VmxControl::ioBitmaps, [Vmcs::ioBitmapA, Vmcs::ioBitmapB]), MkPair(VmxControl::useMsrBitmaps, [Vmcs::msrBitmaps]), MkPair(VmxControl::tprShadow, [Vmcs::virtualApic]), MkPair(VmxControl::apicAccesses, [Vmcs::apicAccess]), MkPair(VmxControl::pml, [Vmcs::pmlAddress]), MkPair(VmxControl::subPageWrites, [Vmcs::subPageTable]), MkPair(VmxControl::eptpSwitching, [Vmcs::eptpList]), MkPair(VmxControl::shadowing, [Vmcs::vmreadBitmap, Vmcs::vmwriteBitmap]), MkPair(VmxControl::eptViolationVe, [Vmcs::veInformation]), MkPair(VmxControl::pasidTranslation, [Vmcs::lowPasidDirectory, Vmcs::highPasidDirectory])] }
+
+    // Any control on the left needs all those on the right.
+    fn needed → List<Pair<List<VmxControl>, List<VmxControl>>> { [MkPair([VmxControl::virtualNmis], [VmxControl::nmiExiting]), MkPair([VmxControl::nmiWindow], [VmxControl::virtualNmis]), MkPair([VmxControl::x2apicMode, VmxControl::apicRegisters, VmxControl::interruptDelivery, VmxControl::ipiVirtualization], [VmxControl::tprShadow]), MkPair([VmxControl::interruptDelivery], [VmxControl::interruptExiting]), MkPair([VmxControl::postedInterrupts], [VmxControl::interruptDelivery, VmxControl::acknowledge]), MkPair([VmxControl::pml, VmxControl::unrestricted, VmxControl::modeBasedExecute, VmxControl::subPageWrites, VmxControl::tracePhysical, VmxControl::pebsPhysical, VmxControl::hlat, VmxControl::pagingWrite, VmxControl::pagingVerification, VmxControl::eptpSwitching], [VmxControl::ept]), MkPair([VmxControl::tracePhysical], [VmxControl::loadRtitCtl, VmxControl::clearRtitCtl]), MkPair([VmxControl::apicTimer], [VmxControl::interruptDelivery]), MkPair([VmxControl::saveTimer], [VmxControl::preemption])] }
+
+    // The address is aligned, and so many bytes further on is still an address.
+    fn reaches(v: Vmcs, c: CpuModel, zeros, field, bytes: Nat) → Bool { CpuModel::aligned(c, zeros, Vmcs::get(v, field)) && blt(Bits::toNat(Vmcs::get(v, field)) + bytes, pow(2, CpuModel::physBits(c))) }
+
+    fn msrLists → List<Pair<Nat, Nat>> { [MkPair(Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount), MkPair(Vmcs::exitMsrLoad, Vmcs::exitMsrLoadCount), MkPair(Vmcs::entryMsrLoad, Vmcs::entryMsrLoadCount)] }
+
+    fn msrListRules(v: Vmcs, c: CpuModel) → EntryRules { List::map(|x| MkPair(bne(Vmcs::get(v, x.snd), bv(0, 64)), [reaches(v, c, 4, x.fst, (16 * Bits::toNat(Vmcs::get(v, x.snd))) - 1)]), msrLists) }
+
+    fn controlRules(v: Vmcs, c: CpuModel) → EntryRules { append([MkPair(true, [settingsAllowed(v, c), ble(Bits::toNat(Vmcs::get(v, Vmcs::cr3TargetCount)), VmxSupport::cr3TargetLimit(c.vmx)), List::all(Vmcs::select(v, pages), |f| CpuModel::aligned(c, 12, Vmcs::get(v, f))), ! Vmcs::has(v, VmxControl::enterSmm), ! Vmcs::has(v, VmxControl::endDualMonitor)]), MkPair(Vmcs::has(v, VmxControl::tprShadow) && (! Vmcs::has(v, VmxControl::interruptDelivery)), [Vmcs::fits(v, 4, Vmcs::tprThreshold)]), MkPair(Vmcs::has(v, VmxControl::x2apicMode), [! Vmcs::has(v, VmxControl::apicAccesses)]), MkPair(Vmcs::has(v, VmxControl::postedInterrupts), [Vmcs::fits(v, 8, Vmcs::notificationVector), CpuModel::aligned(c, 6, Vmcs::get(v, Vmcs::postedDescriptor))]), MkPair(Vmcs::has(v, VmxControl::ipiVirtualization), [reaches(v, c, 3, Vmcs::pidPointerTable, 8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer)))]), MkPair(Vmcs::has(v, VmxControl::enableVpid), [bne(Vmcs::get(v, Vmcs::vpid), bv(0, 64))]), MkPair(Vmcs::has(v, VmxControl::ept), [CpuModel::acceptsEptPointer(c, Vmcs::get(v, Vmcs::eptPointer))]), MkPair(Vmcs::has(v, VmxControl::tscScaling), [bne(Vmcs::get(v, Vmcs::tscMultiplier), bv(0, 64))]), MkPair(Vmcs::has(v, VmxControl::hlat), [CpuModel::aligned(c, 12, Vmcs::get(v, Vmcs::hlatPointer) & (BitVec::complement(Masks::bitsAt([3, 4]))))]), MkPair(Vmcs::has(v, VmxControl::apicTimer), [! Vmcs::has(v, VmxControl::rdtscExiting), Vmcs::fits(v, 8, Vmcs::timerVector)])], List::map(|x| MkPair(List::any(x.fst, Vmcs::has(v)), List::map(Vmcs::has(v), x.snd)), needed)) }
+
+    fn injectionRules(v: Vmcs, c: CpuModel) → EntryRules {
+        let e = Vmcs::injected(v);
+        {
+            let vector = Bits::toNat(EventWord::vector(e));
+            {
+                let length = Bits::toNat(Vmcs::get(v, Vmcs::injectedLength));
+                {
+                    let exception = Vmcs::injects(v, [EventKind::hardwareException]);
+                    {
+                        let mayPush = exception && ((! Vmcs::has(v, VmxControl::unrestricted)) || Vmcs::cr0(v).pe);
+                        {
+                            let systemCall = Vmcs::injects(v, [EventKind::other]) && bne(vector, 0);
+                            {
+                                let software = Vmcs::injects(v, [EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException]);
+                                [MkPair(EventWord::valid(e), [! Vmcs::injects(v, [EventKind::reserved]), Bits::subsetOf(Vmcs::get(v, Vmcs::injectedEvent), bv(0x80002FFF, 64))]), MkPair(Vmcs::injects(v, [EventKind::nmi]), [beq(vector, 2)]), MkPair(exception, [ble(vector, 31)]), MkPair(Vmcs::injectsMonitorTrap(v), [VmxSupport::allows(c.vmx, VmxControl::monitorTrap)]), MkPair(systemCall, [ble(vector, 2), CpuModel::has(c, Feature::fred), Vmcs::cr4(v).fred]), MkPair(mayPush && (! VmxSupport::freeErrorCodes(c.vmx)), [beq(EventWord::hasErrorCode(e), List::contains([8, 10, 11, 12, 13, 14, 17], vector))]), MkPair(EventWord::valid(e) && EventWord::hasErrorCode(e), [mayPush, Vmcs::fits(v, 16, Vmcs::injectedErrorCode)]), MkPair(EventWord::valid(e) && EventWord::nestedException(e), [exception, VmxSupport::nestedExceptions(c.vmx)]), MkPair(software || systemCall, [ble(length, 15), bne(length, 0) || VmxSupport::emptyInstructions(c.vmx)])]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn hasVirtualTpr(v: Vmcs, c: CpuModel) → Bool { Vmcs::has(v, VmxControl::tprShadow) && CpuModel::aligned(c, 12, Vmcs::get(v, Vmcs::virtualApic)) }
+
+    fn thresholdReached(v: Vmcs, c: CpuModel, left: Option<Vmcs>) → Sem(Bool) {
+        let threshold = Bits::field(Vmcs::get(v, Vmcs::tprThreshold), 0, 4);
+        if beq(threshold, 0) || (! hasVirtualTpr(v, c)) || Vmcs::has(v, VmxControl::apicAccesses) || Vmcs::has(v, VmxControl::interruptDelivery) { Sem::pure(true) } else { if ble(threshold, Bits::field((<- Virt::loadPhysical(8, Vmcs::virtualTpr(v))), 4, 4)) { Sem::pure(true) } else { Sem::anyBoolIf(Option::any(Vmcs::agrees(v, [Vmcs::tprThreshold, Vmcs::primaryControls, Vmcs::virtualApic]), left)) } }
+    }
+}

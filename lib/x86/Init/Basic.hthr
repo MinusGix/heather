@@ -91,6 +91,10 @@ inductive Sum<A, B> {
 // Upstream's ⊥, a type without values.
 inductive Bottom {}
 
+namespace Bottom {
+    fn elim<A>(x: Bottom) → A { match x {} }
+}
+
 fn id<A>(x: A) → A { x }
 
 namespace DecidableEq {
@@ -152,6 +156,15 @@ namespace List {
             Cons(x, rest) => f(x, foldr(f, b, rest))
         }
     }
+
+    fn reverse_onto<A>(xs, done: List<A>) → List<A> {
+        match xs {
+            Nil => done,
+            Cons(x, rest) => reverse_onto(rest, Cons(x, done))
+        }
+    }
+
+    fn reverse<A>(xs: List<A>) → List<A> { reverse_onto(xs, Nil) }
 }
 
 namespace Option {

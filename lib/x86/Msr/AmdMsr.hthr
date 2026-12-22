@@ -1,0 +1,151 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// AMD's platform MSRs, under the names of APM 2 Table A-1 or of the guides for each family.
+// Translated from Rattle's X86/Msr/AmdMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Msr::MsrRule;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace AmdMsr {
+    fn patchLevel → Nat { 0x8B }
+
+    fn tscRatio → Nat { 0xC0000104 }
+
+    fn syscfg → Nat { 0xC0010010 }
+
+    fn hwcr → Nat { 0xC0010015 }
+
+    fn nbCfg → Nat { 0xC001001F }
+
+    fn vmCr → Nat { 0xC0010114 }
+
+    fn vmHsavePa → Nat { 0xC0010117 }
+
+    fn sevStatus → Nat { 0xC0010131 }
+
+    fn osvw → MsrRange { MsrRange(first = 0xC0010140, last = 0xC0010141) }
+
+    fn ppinCtl → Nat { 0xC00102F0 }
+
+    fn cpuid7Features → Nat { 0xC0011002 }
+
+    fn switches(c: CpuModel) → MsrTable { [MkPair(MsrRule::constant, [MsrRange::one(patchLevel), MsrRange::one(sevStatus)]), MkPair(MsrRule::status, [osvw]), MkPair(MsrRule::inert, [MsrRange::one(ppinCtl)]), MkPair(MsrRule::partlyKnown(bv(0, 64), bv(0, 64)), [MsrRange::one(syscfg)]), MkPair(MsrRule::partlyKnown(CpuModel::bitsFor(c, [MkPair(30, Feature::retiredCounter), MkPair(35, Feature::cpuidFaulting)]), Masks::bitsAt([0, 10, 18, 25, 27, 30, 33])), [MsrRange::one(hwcr)]), MkPair(MsrRule::partlyKnown(Masks::bitsAt([46]), bv(0, 64)) with { volatile = Masks::bitsAt([46]) }, [MsrRange::one(nbCfg)]), MkPair(MsrRule::partlyKnown(bv(0, 64), CpuModel::bitsFor(c, [MkPair(18, Feature::rdseed)])), [MsrRange::one(cpuid7Features)])] }
+
+    // Redirecting INIT and locking or disabling SVM are not modelled. APM 2 15.30.
+    fn virtualMachines(c: CpuModel, r: Regs) → MsrTable {
+        let page = Masks::bitsBelow(CpuModel::physBits(c)) & (BitVec::complement(Masks::bitsBelow(12)));
+        {
+            let defined = Masks::bitsBelow(if r.efer.svme { 4 } else { 5 }) | Masks::high32;
+            [MkPair(MsrRule::control(bv(0, 64), defined) with { volatile = bv(2, 64), unmodelled = Masks::bitsAt([1, 3, 4]) }, [MsrRange::one(vmCr)]), MkPair(MsrRule::control(page & Masks::bitsBelow(CpuModel::plainBits(c)), page), [MsrRange::one(vmHsavePa)]), MkPair(if CpuModel::has(c, Feature::tscRatio) { MsrRule::control(Masks::bitsBelow(40), Masks::bitsBelow(40)) } else { MsrRule::inert }, [MsrRange::one(tscRatio)])]
+        }
+    }
+
+    fn virtSpecCtrl → Nat { 0xC001011F }
+
+    fn specCtrlBits → List<Pair<Nat, Feature>> { [MkPair(0, Feature::amdIbrs), MkPair(1, Feature::amdStibp), MkPair(2, Feature::amdSsbd), MkPair(7, Feature::amdPsfd)] }
+
+    fn speculation(c: CpuModel) → MsrTable { [MkPair(MsrRule::control(CpuModel::bitsFor(c, specCtrlBits), Masks::bitsAt(List::map(|x| x.fst, specCtrlBits))), [MsrRange::one(MsrRule::specCtrl)]), MkPair(MsrRule::command(CpuModel::bitsFor(c, [MkPair(0, Feature::amdIbpb), MkPair(7, Feature::sbpb)]), Masks::bitsAt([0, 7])), [MsrRange::one(MsrRule::predCmd)]), MkPair(MsrRule::control(Masks::bitsAt([2]), Masks::everyBit), [MsrRange::one(virtSpecCtrl)])] }
+
+    fn lsCfg → Nat { 0xC0011020 }
+
+    fn fpCfg → Nat { 0xC0011028 }
+
+    fn deCfg → Nat { 0xC0011029 }
+
+    fn lsCfg2 → Nat { 0xC001102D }
+
+    fn bpCfg → Nat { 0xC001102E }
+
+    fn deCfg2 → Nat { 0xC00110E3 }
+
+    // The base and extended fields add up on every 64-bit processor. APM 3 E.3.2.
+    fn family(c: CpuModel) → Nat { Bits::field(CpuModel::modelLeaf(c).eax, 8, 4) + Bits::field(CpuModel::modelLeaf(c).eax, 20, 8) }
+
+    fn optionalBits(reg: Nat, bits: List<Nat>) → MsrTable { [MkPair(MsrRule::partlyKnown(bv(0, 64), Masks::bitsAt(bits)), [MsrRange::one(reg)])] }
+
+    // The extended model field, which tells generations within a family apart.
+    fn modelGroup(c: CpuModel) → Nat { Bits::field(CpuModel::modelLeaf(c).eax, 16, 4) }
+
+    // Bits that kernels set against speculation and the errata of docs/ERRATA.md. Family 17H is Zen 1
+    // (groups 0 to 2) and Zen 2. 19H starts with Zen 3, and its groups 1 and 10 are Zen 4's servers.
+    fn workarounds(c: CpuModel) → MsrTable { if beq(family(c), 0x17) { append(if blt(modelGroup(c), 3) { append(optionalBits(lsCfg, [4, 10, 57]), append(optionalBits(fpCfg, [4, 9]), append(optionalBits(deCfg, [1, 9, 13]), optionalBits(lsCfg2, [34])))) } else { append(optionalBits(lsCfg, [10]), optionalBits(deCfg, [1, 9])) }, append(optionalBits(bpCfg, [33]), optionalBits(deCfg2, [1]))) } else { append(optionalBits(deCfg, if beq(family(c), 0x19) && List::contains([1, 10], modelGroup(c)) { [1, 56] } else { [1] }), optionalBits(bpCfg, if ble(0x19, family(c)) { [4, 5] } else { Nil })) } }
+
+    fn pStateLimit → Nat { 0xC0010061 }
+
+    fn pStateControl → Nat { 0xC0010062 }
+
+    fn pStateStatus → Nat { 0xC0010063 }
+
+    fn pStateDef → MsrRange { MsrRange(first = 0xC0010064, last = 0xC001006B) }
+
+    fn cppc → MsrRange { MsrRange(first = 0xC00102B0, last = 0xC00102B5) }
+
+    fn power → MsrTable { [MkPair(MsrRule::status, [MsrRange::one(pStateLimit), MsrRange::one(pStateStatus)]), MkPair(MsrRule::gauge(bv(0, 64)), [MsrRange::one(pStateControl)]), MkPair(MsrRule::partlyKnown(bv(0, 64), bv(0, 64)), [pStateDef]), MkPair(MsrRule::inert, [cppc])] }
+
+    fn irPerfCount → Nat { 0xC00000E9 }
+
+    fn perfCntrGlobalStatus → Nat { 0xC0000300 }
+
+    fn perfCntrGlobalCtl → Nat { 0xC0000301 }
+
+    fn perfCntrGlobalStatusClr → Nat { 0xC0000302 }
+
+    fn perfCntrGlobalStatusSet → Nat { 0xC0000303 }
+
+    fn legacyPerfEvtSel → MsrRange { MsrRange(first = 0xC0010000, last = 0xC0010003) }
+
+    fn legacyPerfCtr → MsrRange { MsrRange(first = 0xC0010004, last = 0xC0010007) }
+
+    fn perfEvtSel(i: Nat) → Nat { 0xC0010200 + (2 * i) }
+
+    fn perfCtr(i: Nat) → Nat { 0xC0010201 + (2 * i) }
+
+    fn l2iPerf → MsrRange { MsrRange(first = 0xC0010230, last = 0xC001023F) }
+
+    fn nbPerf → MsrRange { MsrRange(first = 0xC0010240, last = 0xC001025F) }
+
+    fn ibs → MsrRange { MsrRange(first = 0xC0011030, last = 0xC001103F) }
+
+    // With more event bits and the host and guest filter. APM 2 13.2.1.
+    fn wideEventSelect → MsrRule { MsrRule::gauge(MsrRule::eventSelect.writable | Masks::bitsAt([32, 33, 34, 35, 40, 41])) }
+
+    // Leaf 80000022H gives the number of counters under global control.
+    fn counters(leaf: CpuidResult) → MsrTable { [MkPair(MsrRule::gauge(Masks::everyBit), Cons(legacyPerfCtr, List::map(|i| MsrRange::one(perfCtr(i)), List::range(6)))), MkPair(wideEventSelect, Cons(legacyPerfEvtSel, List::map(|i| MsrRange::one(perfEvtSel(i)), List::range(6)))), MkPair(MsrRule::status, [MsrRange::one(irPerfCount), MsrRange::one(perfCntrGlobalStatus)]), MkPair(MsrRule::control(Masks::bitsBelow(Bits::field(leaf.ebx, 0, 4)), Masks::everyBit), [MsrRange::one(perfCntrGlobalCtl)]), MkPair(MsrRule::gauge(Masks::everyBit), [MsrRange::one(perfCntrGlobalStatusClr), MsrRange::one(perfCntrGlobalStatusSet)]), MkPair(MsrRule::inert, [l2iPerf, nbPerf, ibs])] }
+
+    fn doorbell → Nat { 0xC001011B }
+
+    fn lastBranchStackSelect → Nat { 0xC000010E }
+
+    fn debugExtnCtl → Nat { 0xC000010F }
+
+    fn lastBranchStack → MsrRange { MsrRange(first = 0xC0010300, last = 0xC001031F) }
+
+    fn branchRecords → MsrTable { [MkPair(MsrRule::inert, [MsrRange::one(lastBranchStackSelect), MsrRange::one(debugExtnCtl), lastBranchStack])] }
+
+    fn mc4Misc → MsrRange { MsrRange(first = 0xC0000408, last = 0xC000040A) }
+
+    fn mcaIntrCfg → Nat { 0xC0000410 }
+
+    fn mcaBanks → MsrRange { MsrRange(first = 0xC0002000, last = 0xC00023FF) }
+
+    // Each bank can be enabled, and two of its status registers cleared.
+    fn errorLogs → MsrTable { [MkPair(MsrRule::gauge(bv(0, 64)), append(MsrRange::each(mcaBanks, 16, 1), MsrRange::each(mcaBanks, 16, 8))), MkPair(MsrRule::gauge(Masks::everyBit), MsrRange::each(mcaBanks, 16, 0)), MkPair(MsrRule::status, [mcaBanks]), MkPair(MsrRule::inert, [mc4Misc, MsrRange::one(mcaIntrCfg)])] }
+
+    fn l3QosBwControl → MsrRange { MsrRange(first = 0xC0000200, last = 0xC00002FF) }
+
+    fn l3QosSettings → MsrRange { MsrRange(first = 0xC00003FD, last = 0xC0000401) }
+
+    fn cachePartitions → MsrTable { [MkPair(MsrRule::inert, [l3QosBwControl, l3QosSettings])] }
+
+    fn table(c: CpuModel, r: Regs) → MsrTable { append(switches(c), append(virtualMachines(c, r), append(speculation(c), append(workarounds(c), append(power, append(counters(c.cpuid(0x80000022, 0)), append(branchRecords, append(errorLogs, cachePartitions)))))))) }
+}

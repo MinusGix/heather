@@ -1,0 +1,66 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of near jumps, calls and returns.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/Branch.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Size;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::GeneralField;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Encode::Field::{ Field::cond, Field::rm, Field::signedFor, Field::unsigned };
+import x86::Encode::GeneralField::{ GeneralField::tracking };
+
+namespace Branch {
+    // On AMD, F3 turns LOOPNE into LOOPE and F2 does the reverse.
+    fn loops(x: List<Operands>, y: LoopOp) → List<Form> {
+        match y {
+            loop => Form::op(0xE2, Nil, x),
+            loope => append(Form::op(0xE1, Nil, x), Form::op(0xE0, [When::amd, When::mandatory(MandatoryPrefix::pF3)], x)),
+            loopne => append(Form::op(0xE0, Nil, x), Form::op(0xE1, [When::amd, When::mandatory(MandatoryPrefix::pF2)], x))
+        }
+    }
+
+    // JRCXZ JCXZ JECXZ
+    // JMP
+    // CALL
+    fn branchForms(x: Branch) → List<Form> {
+        match x {
+            jcc(c, sz, offset) => append(Form::op(0x70, Nil, [Field::cond(c), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]), Form::op(0x0F80, Nil, [Field::branchOpSize(sz), Field::cond(c), Field::signedFor(Size16Up::size(sz), offset)])),
+            jrcxz(asz, sz, offset) => Form::op(0xE3, Nil, [Field::addressSize(asz), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]),
+            loop(o, asz, sz, offset) => loops([Field::addressSize(asz), Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)], o),
+            jmp(sz, offset) => append(Form::op(0xEB, Nil, [Field::branchOpSize(sz), Field::signedFor(Size::b8, offset)]), Form::op(0xE9, Nil, [Field::branchOpSize(sz), Field::signedFor(Size16Up::size(sz), offset)])),
+            jmpabs(target) => Form::op(0xA1, [When::mandatory(MandatoryPrefix::np), When::rex2, When::w(WBit::w0)], [Field::unsigned(target)]),
+            jmpIndirect(t, sz, target) => Form::op(0xFF, [When::digit(4)], [GeneralField::tracking(t), Field::branchOpSize(sz), Field::rm(target)]),
+            call(sz, offset) => Form::op(0xE8, Nil, [Field::branchOpSize(sz), Field::signedFor(Size16Up::size(sz), offset)]),
+            callIndirect(t, sz, target) => Form::op(0xFF, [When::digit(2)], [GeneralField::tracking(t), Field::branchOpSize(sz), Field::rm(target)]),
+            ret(sz, popBytes) => append(Form::onlyIf(beq(popBytes, bv(0, 16)), Form::op(0xC3, Nil, [Field::branchOpSize(sz)])), Form::op(0xC2, Nil, [Field::branchOpSize(sz), Field::unsigned(popBytes)]))
+        }
+    }
+}

@@ -1,0 +1,320 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// How AVIC offers, ends and sends interrupts. APM 2 15.29.3, 15.29.6 and 15.29.8.
+// Translated from Rattle's X86/Virt/Svm/Avic.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Msr::ApicMsr;
+import x86::Msr::Icr;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Interleave;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Apic;
+import x86::State::Mode;
+import x86::State::SvmExit;
+import x86::State::SvmState;
+import x86::State::Virt;
+import x86::State::Vmcb;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Common;
+import x86::Virt::ControlMemory;
+import x86::Virt::Svm::Check;
+import x86::Virt::Svm::Swap;
+import x86::Virt::VirtualApic;
+
+namespace SvmGuest {
+    fn apic(g: SvmGuest) → VirtualApic { Bits::toNat(SvmGuest::page(g, Vmcb::backingPage)) }
+
+    // V_TPR usually counts only at delivery.
+    fn readTpr(g: SvmGuest, vTpr: Nat) → Sem(Bits(8)) {
+        let task = Bits::slice((<- VirtualApic::read(apic(g), VirtualApic::tpr)), 0, 8);
+        Sem::pure(if (<- Sem::showsIf(Choice::avicFree, bne(Bits::field(task, 4, 4), vTpr))) { Bits::ofNat(8, 16 * vTpr) } else { task })
+    }
+
+    fn inService(g: SvmGuest) → Sem(Bits(4)) { Sem::pure(Apic::priorityClass(Option::getD(VectorSet::highest((<- VirtualApic::vectors(apic(g), VirtualApic::isr))), bv(0, 8)))) }
+
+    fn priority(g: SvmGuest, vTpr: Nat, busy: Bits(4)) → Sem(Bits(8)) { Sem::pure(ApicMsr::processorPriority((<- readTpr(g, vTpr)), busy)) }
+
+    fn outranks(level, v: Bits(8)) → Bool { Bits::ult(Apic::priorityClass(level), Apic::priorityClass(v)) }
+
+    // The highest request, and whether it is held back. A disabled controller may offer none.
+    fn look(g: SvmGuest) → Sem(Pair<Option<Bits(8)>, Bool>) {
+        let off <- Sem::showsIf(Choice::avicFree, ! Bits::bit((<- VirtualApic::read(apic(g), VirtualApic::svr)), 8));
+        Sem::pure(MkPair(VectorSet::highest((<- VirtualApic::vectors(apic(g), VirtualApic::irr))), off))
+    }
+
+    fn offerAbove(level: Bits(8), seen: Pair<Option<Bits(8)>, Bool>) → Sem(Option<Bits(8)>) {
+        let found = Option::filter(|v| (! seen.snd) && outranks(level, v), seen.fst);
+        <- Sem::persist(SvmGuest::change(|x| x with { seen = seen.fst, offered = found }));
+        Sem::pure(found)
+    }
+
+    // Bits 31:8 usually keep their value.
+    fn writePpr(g: SvmGuest, level: Bits(8)) → Sem(Unit) {
+        <- Virt::storePhysical(apic(g) + VirtualApic::ppr, level);
+        Sem::whenShown(Choice::avicFree, Virt::storePhysical(apic(g) + VirtualApic::ppr + 1, bv(0, 24)))
+    }
+
+    fn remember(level: Bits(8), busy: Bits(4)) → Sem(Unit) { Sem::persist(SvmGuest::change(|x| x with { level = level, busy = busy })) }
+
+    // PPR need not be written if it has not changed.
+    fn setPriority(g: SvmGuest, level: Bits(8), busy: Bits(4)) → Sem(Unit) {
+        <- if beq(level, g.level) { Sem::maybe(writePpr(g, level)) } else { writePpr(g, level) };
+        <- remember(level, busy);
+        Sem::void(offerAbove(level, (<- look(g))))
+    }
+
+    fn refreshPpr(g: SvmGuest, vTpr: Nat) → Sem(Unit) {
+        let busy <- inService(g);
+        setPriority(g, (<- priority(g, vTpr, busy)), busy)
+    }
+
+    // A write to TPR or EOI usually does not look at IRR again, and withdraws no offer.
+    fn reprioritise(g: SvmGuest, vTpr: Nat, task: Bits(8), busy: Bits(4)) → Sem(Unit) {
+        if (<- Sem::shows(Choice::avicFree)) { refreshPpr(g, vTpr) } else {
+            let level = ApicMsr::processorPriority(task, busy);
+            <- Sem::when(bne(level, g.level), writePpr(g, level));
+            <- remember(level, busy);
+            Sem::when(Option::any(outranks(level), g.seen), Sem::persist(SvmGuest::change(|x| x with { offered = g.seen })))
+        }
+    }
+
+    // The case is stuck under `oddAvic`.
+    fn asMeasured(odd: Bool) → Sem(Unit) { Fault::stuckIf((<- Sem::showsIf(Choice::oddAvic, odd))) }
+
+    // Usually an entry computes and writes PPR, and other looks use the one remembered.
+    fn newLevel(g: SvmGuest, entering: Bool, busy: Bits(4)) → Sem(Option<Bits(8)>) {
+        let level <- priority(g, Vmcb::vTpr(g.vmcb), busy);
+        <- Sem::when((<- Sem::usually(Choice::avicFree, entering)), writePpr(g, level));
+        if (! entering) && (! (<- Sem::shows(Choice::avicFree))) { Sem::pure(None) } else { Sem::pure(Some((<- Sem::anyOf(level, [Bits::slice((<- VirtualApic::read(apic(g), VirtualApic::ppr)), 0, 8)])))) }
+    }
+
+    fn poll(g: SvmGuest, entering: Bool) → Sem(Option<Bits(8)>) {
+        let busy <- inService(g);
+        let pair <- Sem::par(newLevel(g, entering, busy), look(g));
+        <- Sem::forM(|x| remember(x, busy), List::ofOption(pair.fst));
+        offerAbove(Option::getD(pair.fst, g.level), pair.snd)
+    }
+
+    // Signals that arrive from here on ask for another look.
+    fn answerDoorbell(g: SvmGuest, entering: Bool) → Sem(Unit) {
+        <- Registers::writeApic(|a| a with { doorbell = false });
+        Sem::void(poll(g, entering))
+    }
+
+    // Put an interrupt in service, usually the one found earlier.
+    fn acknowledge(g: SvmGuest) → Sem(Option<Bits(8)>) {
+        let taken <- if (<- Sem::shows(Choice::avicFree)) { poll(g, false) } else { Sem::pure(g.offered) };
+        <- Sem::forM(|v| {
+            <- VirtualApic::assign(apic(g), VirtualApic::irr, v, false);
+            <- VirtualApic::assignOwned(apic(g), VirtualApic::isr, v, true);
+            if (<- Sem::shows(Choice::avicFree)) { refreshPpr(g, Vmcb::vTpr(g.vmcb)) } else { setPriority(g, BitVec::append(Apic::priorityClass(v), bv(0, 4)), (<- Sem::anyOf(Apic::priorityClass(v), [(<- inService(g))]))) }
+        }, List::ofOption(taken));
+        Sem::pure(taken)
+    }
+
+    fn avicNextRip → Sem(Option<Bits(64)>) {
+        let rip = (<- Sem::regs).rip;
+        Sem::pure(if (<- Sem::shows(Choice::avicFree)) { Some(rip) } else { None })
+    }
+
+    // An exit after the instruction has completed. A debug trap that is due is lost, or stuck.
+    // After WRMSR the interrupt shadow and RF are usually saved as they were before it.
+    fn trap(g: SvmGuest, code: Nat, info1: Bits(64), info2: Option<Bits(64)>) → Sem(Unit) {
+        let start <- Sem::startRegs;
+        <- asMeasured(start.systemFlags.tf || Regs::trapPending((<- Sem::regs)));
+        <- Sem::when(Vmcb::flag(g.vmcb, Vmcb::x2AvicEnable), Sem::unlessShown(Choice::avicFree, {
+            <- Sem::modifyRegs(|r| r with { interruptShadow = start.interruptShadow });
+            Registers::setSystemFlags(|f| f with { rf = start.systemFlags.rf })
+        }));
+        <- Sem::commit;
+        Virt::vmExit(VmExit::svm(SvmExit(code = code, info1 = Some(info1), info2 = info2, nextRip = (<- avicNextRip), bytes = Nil)))
+    }
+
+    fn accessInfo(register: Nat, writes: Bool) → Bits(64) { Bits::setBit(Bits::ofNat(64, register), 32, writes) }
+
+    fn writeTpr(g: SvmGuest, vTpr: Nat) → Sem(Unit) {
+        <- SvmGuest::setControls(|x| Vmcb::setVTpr(x, Bits::ofNat(4, vTpr)));
+        reprioritise(g, vTpr, (<- readTpr(g, vTpr)), g.busy)
+    }
+
+    // The host ends a level-triggered interrupt itself.
+    fn endService(g: SvmGuest) → Sem(Bits(4)) {
+        <- Sem::forM(|v| {
+            <- Sem::when(Bits::bit((<- VirtualApic::vectors(apic(g), VirtualApic::tmr)), Bits::toNat(v)), trap(g, SvmExit::noAcceleration, accessInfo(VirtualApic::eoi, true), Some(Bits::zext(64, v))));
+            VirtualApic::assignOwned(apic(g), VirtualApic::isr, v, false)
+        }, List::ofOption(VectorSet::highest((<- VirtualApic::vectors(apic(g), VirtualApic::isr)))));
+        inService(g)
+    }
+
+    fn writeEoi(g: SvmGuest) → Sem(Unit) {
+        let pair <- Sem::par(endService(g), readTpr(g, Vmcb::vTpr(g.vmcb)));
+        reprioritise(g, Vmcb::vTpr(g.vmcb), pair.snd, pair.fst)
+    }
+
+    inductive IpiFailure {
+        type,
+        notRunning,
+        target,
+        backingPage,
+        vector
+    }
+
+    fn IpiFailure_id(x: IpiFailure) → Bits(32) {
+        match x {
+            type => bv(0, 32),
+            notRunning => bv(1, 32),
+            target => bv(2, 32),
+            backingPage => bv(3, 32),
+            vector => bv(4, 32)
+        }
+    }
+
+    fn IpiFailure_hasIndex(x: IpiFailure) → Bool {
+        match x {
+            type => false,
+            vector => false,
+            _ => true
+        }
+    }
+
+    // The command may be left marked busy. The manual fixes only an index into the physical table.
+    fn incomplete(g: SvmGuest, command: Bits(64), why: IpiFailure, index: Nat) → Sem(Unit) {
+        let busy <- Sem::shows(Choice::avicFree);
+        let fixed = (! Icr::logical(command)) && IpiFailure_hasIndex(why) && blt(index, Address::pageBytes);
+        let shown <- if (<- Sem::showsIf(Choice::avicFree, ! fixed)) { Sem::anyBits(32) } else { Sem::pure(Bits::ofNat(32, index)) };
+        <- Sem::when(busy, VirtualApic::write(apic(g), VirtualApic::icrLow, Bits::setBit(Bits::slice(command, 0, 32), 12, true)));
+        trap(g, SvmExit::incompleteIpi, Bits::setBit(command, 12, busy || Bits::bit(command, 12)), Some(BitVec::append(IpiFailure_id(why), shown)))
+    }
+
+    // A destination: the index that an exit reports, its number in the physical table, and whether
+    // it is skipped if invalid.
+    record IpiTarget {
+        index: Nat,
+        id: Option<Nat>,
+        optional: Bool
+    }
+
+    fn logicalTarget(g: SvmGuest, index: Nat) → Sem(IpiTarget) {
+        let entry <- Virt::loadPhysical(32, Bits::toNat(SvmGuest::page(g, Vmcb::logicalTable)) + (4 * index));
+        <- asMeasured(bne(Bits::field(entry, 8, 23), 0));
+        Sem::pure(IpiTarget(index = index, id = if Bits::msb(entry) && beq(Bits::field(entry, 8, 4), 0) { Some(Bits::field(entry, 0, 8)) } else { None }, optional = false))
+    }
+
+    // A reserved format is usually flat if odd and clustered if even. Cluster 15 is reserved.
+    fn directed(g: SvmGuest, command: Bits(64)) → Sem(List<IpiTarget>) {
+        let x: Bits(64) = if Vmcb::xAvic(g.vmcb) { command >> 56 } else { command >> 32 };
+        let members: Nat → List<Nat> = |width| List::filter(Bits::bit(x), List::range(width));
+        let limit = Vmcb::apicLimit(g.vmcb, (<- Sem::cpu));
+        let named: Nat → Nat → IpiTarget = |k, id| IpiTarget(index = if ble(id, limit) { k } else { pow(2, 32) - 1 }, id = Some(id), optional = false);
+        if ! Icr::logical(command) { Sem::pure([named(Bits::toNat(x), Bits::toNat(x))]) } else if ! Vmcb::xAvic(g.vmcb) {
+            let first = 16 * Bits::field(x, 16, 16);
+            let whole <- Sem::showsIf(Choice::ipiIndexCountsCluster, bne(first, 0));
+            let quarterCluster = first / 64;
+            Sem::pure(List::map(|k| named(k + (if whole { first } else { quarterCluster }), first + k), members(16)))
+        } else {
+            let format = Bits::field((<- VirtualApic::read(apic(g), VirtualApic::dfr)), 28, 4);
+            let flat = beq(format % 2, 1);
+            <- asMeasured((! flat) && beq(Bits::field(x, 4, 4), 15));
+            <- asMeasured(bne(format, 15) && bne(format, 0));
+            Sem::mapM(logicalTarget(g), if flat { members(8) } else { List::map(|y| (4 * Bits::field(x, 4, 4)) + y, members(4)) })
+        }
+    }
+
+    fn isValid(entry: Bits(64)) → Bool { Bits::bit(entry, 63) }
+
+    fn isRunning(entry: Bits(64)) → Bool { Bits::bit(entry, 62) }
+
+    fn entryPage(entry: Bits(64)) → VirtualApic { Bits::field(entry, 12, 40) * Address::pageBytes }
+
+    // APM 2 15.29.5.2.
+    fn physicalEntry(g: SvmGuest, x: IpiTarget) → Sem(Bits(64)) {
+        match Option::filter(|x'| ble(x', Vmcb::lastApic(g.vmcb)), x.id) {
+            Some(id) => Virt::loadPhysical(64, Bits::toNat(SvmGuest::page(g, Vmcb::physicalTable)) + (8 * id)),
+            None => Sem::pure(bv(0, 64))
+        }
+    }
+
+    // The sender is known by its ID register. xAVIC reserves entry FFH.
+    fn everyone(g: SvmGuest, sender: Bool) → Sem(List<IpiTarget>) {
+        let all = List::map(|k| IpiTarget(index = k, id = Some(k), optional = true), List::range(Vmcb::lastApic(g.vmcb) + 1));
+        let entries <- Sem::mapM(physicalEntry(g), all);
+        let own = Bits::toNat((<- VirtualApic::read(apic(g), VirtualApic::apicId))) / (if Vmcb::xAvic(g.vmcb) { pow(2, 24) } else { 1 });
+        <- Fault::stuckIf(Vmcb::xAvic(g.vmcb) && isValid(List::getD(entries, 255, bv(0, 64))));
+        <- asMeasured((! sender) && bne(entryPage(List::getD(entries, own, bv(0, 64))), apic(g)));
+        Sem::pure(List::filter(|x| sender || bne(x.index, own), all))
+    }
+
+    fn targets(g: SvmGuest, command: Bits(64)) → Sem(List<IpiTarget>) {
+        let all = if Vmcb::xAvic(g.vmcb) { beq(Bits::field(command, 56, 8), 255) } else { beq((BitVec::complement(command)) >> 32, bv(0, 64)) };
+        match Icr::shorthand(command) {
+            allExcludingSelf => everyone(g, false),
+            none => if all { everyone(g, true) } else { directed(g, command) },
+            _ => everyone(g, true)
+        }
+    }
+
+    fn targetEntry(g: SvmGuest, command: Bits(64), x: IpiTarget) → Sem(Option<Bits(64)>) {
+        let entry <- physicalEntry(g, x);
+        if x.optional && (! isValid(entry)) { Sem::pure(None) } else {
+            <- Sem::when(! isValid(entry), incomplete(g, command, IpiFailure::target, x.index));
+            <- Fault::stuckUnless(beq(Bits::field(entry, 52, 10), 0));
+            <- Sem::when(ble(pow(2, CpuModel::physBits((<- Sem::cpu))), entryPage(entry)), incomplete(g, command, IpiFailure::backingPage, x.index));
+            Sem::pure(Some(entry))
+        }
+    }
+
+    // A disabled controller may refuse. The vector is usually not marked edge-triggered. With
+    // xAVIC the request comes after older stores.
+    fn request(g: SvmGuest, target: VirtualApic, vector: Bits(8)) → Sem(Unit) {
+        <- Sem::when(Vmcb::xAvic(g.vmcb), Access::fence(Fence::drain));
+        Sem::unlessShownIf(Choice::avicFree, ! Bits::bit((<- VirtualApic::read(target, VirtualApic::svr)), 8), {
+            <- Sem::whenShown(Choice::avicFree, VirtualApic::assign(target, VirtualApic::tmr, vector, false));
+            VirtualApic::assign(target, VirtualApic::irr, vector, true)
+        })
+    }
+
+    // Returns the target if it is not running. APM 2 15.29.6.1.
+    fn sendTo(g: SvmGuest, command: Bits(64), x: IpiTarget) → Sem(List<Nat>) {
+        let first <- targetEntry(g, command, x);
+        <- Sem::forM(|y| request(g, entryPage(y), Icr::vector(command)), List::ofOption(first));
+        let entry <- physicalEntry(g, x);
+        let counts <- if beq(isValid(entry), Option::isSome(first)) { Sem::pure(Option::isSome(first)) } else { Sem::anyBool };
+        if ! counts { Sem::pure(Nil) } else if ! isRunning(entry) { Sem::pure([x.index]) } else {
+            let host <- Sem::anyOf(entry, List::ofOption(Option::filter(|x'| bne(x', entry), first)));
+            <- Icr::post(ApicSignal::doorbell, Destination::one(Bits::zext(32, Bits::slice(host, 0, 12))));
+            Sem::pure(Nil)
+        }
+    }
+
+    // Usually the steps of APM 2 15.29.6.1 come in order. Those for different targets may
+    // interleave.
+    fn send(g: SvmGuest, command: Bits(64)) → Sem(Unit) {
+        let odd = bne(DeliveryMode::of(command), DeliveryMode::fixed) || Icr::levelTriggered(command);
+        let illegal = ! Apic::legalVector(Icr::vector(command));
+        <- Sem::when(odd && (! (<- Sem::showsIf(Choice::avicFree, odd && illegal))), incomplete(g, command, IpiFailure::type, 0));
+        <- Sem::when(illegal, incomplete(g, command, IpiFailure::vector, 0));
+        <- asMeasured(! Bits::subsetOf(command, ApicMsr::icrBits));
+        if beq(Icr::shorthand(command), Shorthand::self) {
+            <- request(g, apic(g), Icr::vector(command));
+            if (<- Sem::shows(Choice::avicFree)) { Icr::post(ApicSignal::doorbell, Destination::one(CpuModel::apicId((<- Sem::cpu)))) } else { Sem::void(poll(g, false)) }
+        } else {
+            let all <- Sem::lift(Prog::shuffle(Choice::avicFree, (<- targets(g, command))));
+            <- Sem::unlessShown(Choice::avicFree, Sem::forM(|x| Sem::void(targetEntry(g, command, x)), all));
+            let asleep = List::flatten((<- Sem::parAll(List::map(sendTo(g, command), all))));
+            Sem::forM(incomplete(g, command, IpiFailure::notRunning), List::take(1, asleep))
+        }
+    }
+}

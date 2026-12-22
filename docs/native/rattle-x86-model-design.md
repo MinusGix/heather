@@ -290,9 +290,9 @@ Each step has a check that says it is finished.
 | --- | --- | --- |
 | 1 | Repair the cutover: **done**, except nine tests that need GCC 14.2 | the README and Getting Started work, and the full test suite is green on master |
 | 2 | Fast numbers, sharing and honest fuel (§3): **done** | every row in §3's table checks, and a wrong native operation is refused at registration |
-| 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, not started) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
-| 4 | Translate the whole model (§6): **started**, 1,284 definitions | all definitions check, with an empty or explained list of differences |
-| 5 | Compare with Lean (**working** for what is translated) and hardware (not started) | no unexplained difference |
+| 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, under way) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
+| 4 | Translate the whole model (§6): **done**, 6,745 definitions. Upstream's proofs come later | all definitions check, with an empty or explained list of differences |
+| 5 | Compare with Lean (**done** for single instructions, no difference) and hardware (not started) | no unexplained difference |
 | 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |
 | 7 | The compiler, retargeted | `sum`, `memchr` and CRC-32 compile from a user's file to an object whose proof names its exact bytes |
 | 8 | Retire `lib/std/sys`'s x86 model and the 16 GCC-matched kernels | nothing imports them |
@@ -305,8 +305,8 @@ definitions is affordable before all 88,594 lines are in.
 
 **That test passed.** The kernel decodes the bytes of `add rax, rcx` with the real
 opcode tables in about 0.14 s the first time and a few milliseconds after that. It
-runs the instruction on any registers. The definitions translated so far come from
-files with about a fifth of those lines, and check in under 20 s from nothing.
+runs the instruction on any registers. The whole model now checks in about 80 s from
+nothing. [What is there and how it was tested](rattle-x86-port.md).
 
 Compiler work reuses the archived design (one IR, untrusted register search, a
 proved lowering) and not its roughly 264,000 lines.

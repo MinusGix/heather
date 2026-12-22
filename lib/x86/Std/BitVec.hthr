@@ -16,14 +16,6 @@ instance({ n: Nat }) Mul<BitVec(n)> {
     mul := BitVec::mul
 }
 
-instance({ n: Nat }) Bitwise<BitVec(n)> {
-    and := BitVec::band,
-    or := BitVec::bor,
-    xor := BitVec::bxor,
-    shl := BitVec::shift_left,
-    shr := BitVec::shift_right
-}
-
 instance({ n: Nat }) DecidableEq<BitVec(n)> {
     beq := BitVec::eq_bit
 }
@@ -36,16 +28,36 @@ namespace BitVec {
 
     fn mod_nat({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { bv(toNat(x) % toNat(y), n) }
 
+    fn of_nat(n, x: Nat) → BitVec(n) { bv(x, n) }
+
+    // The low bits of a negative number are those of its two's complement.
+    fn of_int(n: Nat, x: Int) → BitVec(n) { bv(natAbs(x % OfNat(std::num::nat::pow(2, n))), n) }
+
+    fn allOnes(n: Nat) → BitVec(n) { bv(std::num::nat::pow(2, n) - 1, n) }
+
+    // The count is capped so that a large one costs nothing to evaluate.
+    fn shl({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { shift_left(x, min(k, n)) }
+
+    fn shr({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { shift_right(x, min(k, n)) }
+
     fn getLsbD({ n: Nat }, x: BitVec(n), i: Nat) → Bool { bit_at(x, i) }
 
     fn setWidth({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { bv(toNat(x), m) }
 
     fn signExtend({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { sresize(x, m) }
 
-    fn sshiftRight({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { arithmetic_shift_right(x, k) }
+    fn sshiftRight({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { arithmetic_shift_right(x, min(k, n)) }
 
     // `x +++ y` upstream: x above y.
     fn append({ n, m: Nat }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) { bv(toNat(x) * std::num::nat::pow(2, m) + toNat(y), n + m) }
+}
+
+instance({ n: Nat }) Bitwise<BitVec(n)> {
+    and := BitVec::band,
+    or := BitVec::bor,
+    xor := BitVec::bxor,
+    shl := BitVec::shl,
+    shr := BitVec::shr
 }
 
 instance({ n: Nat }) Div<BitVec(n)> {

@@ -1,0 +1,323 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The instructions a kernel uses to set up protection, paging and interrupts.
+// Translated from Rattle's X86/Insn/System/Privileged.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Quirk;
+import x86::Delivery::Tss;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::System::ControlReg;
+import x86::Insn::System::DebugReg;
+import x86::Insn::System::FredReturn;
+import x86::Insn::System::Invalidate;
+import x86::Insn::System::KernelEntry;
+import x86::Insn::System::MsrList;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Msr::IntelMsr;
+import x86::Msr::Msr;
+import x86::Msr::PlatformMsr;
+import x86::Sem::Access;
+import x86::Sem::Breakpoint;
+import x86::Sem::Fault;
+import x86::Sem::Order;
+import x86::Sem::Progress;
+import x86::Sem::Registers;
+import x86::Sem::SegmentLoad;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Debug;
+import x86::State::Descriptor;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::System;
+
+namespace Privileged {
+    // A 16-bit operand size leaves 24 bits of the base.
+    fn readTableRegister(size: Size16Up, a: Address) → Sem(TableRegister) {
+        let width = if beq(size, Size16Up::b64) { Size::b64 } else { Size::b32 };
+        let pair <- Order::loadInTurn(Choice::systemChecksReorder, ReadWrite::readMem(Size::b16, a), ReadWrite::readMem(width, Address::plus(a, 2)));
+        let base = Bits::zext(64, Bits::slice(pair.snd, 0, max(24, Size16Up::bits(size))));
+        <- Fault::gpIf(! CpuModel::canonical((<- Sem::cpu), base));
+        Sem::pure(TableRegister(base = base, limit = pair.fst))
+    }
+
+    // A local table or task segment, described in the global table, by two entries in 64-bit mode.
+    // APM 2 4.8.3.
+    fn readSystemSegment(s: Selector, type: Bits(5)) → Sem(Pair<SystemSegment, Size16To32>) {
+        let code: ErrorCode = ErrorCode(index = ErrorIndex::segment(s), external = false);
+        let lowerHalf: Bool → Sem(Descriptor) = |wide| {
+            <- Sem::whenQuirkIf(Quirk::ltrReadsBothFirst, wide && bne(type, Descriptor::localTable), {
+                <- Sem::maybe(Sem::void(SegmentLoad::readDescriptor(s, 0, false)));
+                Sem::void(SegmentLoad::readDescriptor(s, 1, false))
+            });
+            let lower <- SegmentLoad::readDescriptor(s, 0, false);
+            <- Sem::raiseIf(! Descriptor::hasType(lower, (<- Sem::regs), type), Exception::generalProtection(code));
+            <- Sem::raiseIf(! Descriptor::present(lower), Exception::segmentNotPresent(code));
+            Sem::pure(lower)
+        };
+        let upperHalf: Sem(Descriptor) = {
+            let upper <- SegmentLoad::readDescriptor(s, 1, false);
+            <- Sem::raiseIf(bne(Descriptor::type(upper), bv(0, 5)) || (! CpuModel::canonical((<- Sem::cpu), upper.bits << 32)), Exception::generalProtection(code));
+            Sem::pure(upper)
+        };
+        <- Sem::raiseIf(s.isLocal, Exception::generalProtection(code));
+        let r <- Sem::regs;
+        let wide <- if Regs::in64BitMode(r) { Sem::pure(true) } else { Sem::showsIf(Choice::lldtLtrReadTwoEntries, r.efer.lma) };
+        let pair <- Order::inTurn(Choice::systemChecksReorder, lowerHalf(wide), if wide { upperHalf } else { Sem::pure(Descriptor(bits = bv(0, 64))) });
+        let table: SystemTable = SystemTable(base = (pair.snd.bits << 32) | Descriptor::segment(pair.fst, s).base, limit = Descriptor::limit(pair.fst));
+        Sem::pure(MkPair(SystemSegment(selector = s, table = table, accessRights = Bits::slice(pair.fst.bits, 40, 16)), Descriptor::systemSize(pair.fst)))
+    }
+
+    fn execLldt(s: Selector) → Sem(Unit) {
+        let x <- if Selector::isNull(s) { Sem::pure(SystemSegment::empty(s)) } else { Sem::pure((<- readSystemSegment(s, Descriptor::localTable)).fst) };
+        Sem::modifyRegs(|r| r with { ldtr = x })
+    }
+
+    // Marks the task busy. A first attempt may leave the mark as it is and read again.
+    fn execLtr(s: Selector) → Sem(Unit) {
+        let read = readSystemSegment(s, Descriptor::availableTask);
+        <- Sem::whenShown(Choice::systemChecksReorder, {
+            <- Sem::void(read);
+            Sem::void(SegmentLoad::markType(s, false, 1, true, bv(0, 64), |_| true))
+        });
+        let pair <- read;
+        <- Tss::markTaskBusy(s);
+        Sem::modifyRegs(|r| r with { tr = Tss(toSystemSegment = pair.fst, size = pair.snd) })
+    }
+
+    // The SDM both exempts conforming code from the privilege check and does not.
+    fn execLkgs(s: Selector) → Sem(Unit) {
+        let strict <- Sem::anyBool;
+        let valid: Segment → Bool = |d| Segment::readable(d) && (Bits::ule(s.rpl, d.dpl) || (Segment::conforming(d) && (! strict)));
+        let x <- if Selector::isNull(s) { Sem::pure(Segment::null(s.rpl)) } else { SegmentLoad::loadSegment(s, false, valid, Exception::segmentNotPresent) };
+        Sem::modifyRegs(|r| r with { gs = x with { base = r.gs.base }, kernelGsBase = x.base })
+    }
+
+    // With EFER.INTWB an interrupt may stop the instruction. That differs from one taken before it
+    // only in RF and in a delay after STI or a load of SS, so it restarts only to change those.
+    // APM 3 WBINVD.
+    fn execWbinvd → Sem(Unit) {
+        <- Access::serialize;
+        let start <- Sem::startRegs;
+        let delayed = bne(start.interruptShadow, InterruptShadow::none);
+        Sem::when(start.efer.intwb && (delayed || (! start.systemFlags.rf)), Sem::maybe({
+            let resume = (! delayed) || (<- Sem::anyBool);
+            Sem::modifyRegs(|r| r with { rip = start.rip, systemFlags = r.systemFlags with { rf = resume } })
+        }))
+    }
+
+    fn readWord(a: Address, offset: Nat) → Sem(Bits(64)) { Access::load(64, (<- ReadWrite::locateRun(a, offset, 8, AccessKind::read))) }
+
+    // A register at the width of the mode.
+    fn readNative(g: Gpr) → Sem(Bits(64)) { Sem::pure(Size32Up::wrap(Regs::addressWidth((<- Sem::regs)), (<- Registers::gpr(g)))) }
+
+    // The value that MOV writes to a control register.
+    fn movedToCr(src: Gpr, y: ControlReg) → Sem(Bits(64)) {
+        match y {
+            cr3 => {
+                let whole = (<- Sem::regs).cr4.pcide && (<- Sem::quirk(Quirk::narrowCr3MoveKeeps));
+                Sem::pure((<- readNative(src)) | ((<- Registers::gpr(src)) & Bits::ofFlags(64, [MkPair(63, whole)])))
+            },
+            _ => readNative(src)
+        }
+    }
+
+    fn writeNative(g: Gpr, v: Bits(64)) → Sem(Unit) { Registers::setGpr(g, Size32Up::wrap(Regs::addressWidth((<- Sem::regs)), v)) }
+
+    fn implicitAddress(size: Size16Up) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, (<- ReadWrite::readGpr(Size16Up::size(size), Gpr::rax)))) }
+}
+
+// How instructions reach control registers and MSRs. A host may stand in between.
+record SystemAccess {
+    readCr: ControlReg → Sem(Bits(64)),
+    writeCr: ControlReg → Bits(64) → Sem(Unit),
+    // CLTS, or LMSW with its operand.
+    changeCr0: (Cr0 → Cr0) → (operand: Bits(16)) → Sem(Unit),
+    readMsr: Bits(32) → Sem(Bits(64)),
+    writeMsr: Bits(32) → Bits(64) → Sem(Unit)
+}
+
+namespace SystemAccess {
+    fn direct → SystemAccess { SystemAccess(readCr = |cr| ControlReg::shown(cr), writeCr = |cr, v| ControlReg::write(v, cr), changeCr0 = |f, _| Sem::modifyRegs(|r| r with { cr0 = f(r.cr0) }), readMsr = |index| Msr::read(Msr::ofIndex(index)), writeMsr = |index| Msr::write(Msr::ofIndex(index))) }
+}
+
+namespace Privileged {
+    fn debugMoveRaisesUd(dr: Bits(3)) → Sem(Bool) {
+        let invalid = DebugReg::isAlias(dr) && (<- Sem::regs).cr4.de;
+        let early = (! invalid) && (<- Sem::quirk(Quirk::gdBeforePrivilege));
+        <- Sem::when((<- Sem::usually(Choice::systemChecksReorder, early)), DebugReg::checkGuard);
+        Sem::pure(invalid)
+    }
+
+    // Whether the instruction is invalid in this state, which is mostly checked before privilege.
+    fn raisesUd(x: Privileged) → Sem(Bool) {
+        match x {
+            movToDr(dr, _) => debugMoveRaisesUd(dr),
+            movFromDr(_, dr) => debugMoveRaisesUd(dr),
+            clac => { Sem::pure(bne((<- Sem::regs).cpl, Segment::ring0)) },
+            stac => { Sem::pure(bne((<- Sem::regs).cpl, Segment::ring0)) },
+            lkgs(_) => { Sem::pure(bne((<- Sem::regs).cpl, Segment::ring0)) },
+            lldt(_) => { Sem::pure(Regs::in8086Mode((<- Sem::regs))) },
+            ltr(_) => { Sem::pure(Regs::in8086Mode((<- Sem::regs))) },
+            invlpgb(_) => { Sem::pure(Regs::in8086Mode((<- Sem::regs))) },
+            tlbsync => { Sem::pure(Regs::in8086Mode((<- Sem::regs))) },
+            invlpga(_) => {
+                <- Fault::mayRequireCpl0;
+                <- Fault::checkHiddenSvm;
+                Sem::pure(Regs::in8086Mode((<- Sem::regs)) || (! (<- Sem::regs).efer.svme))
+            },
+            erets => { Sem::pure((! (<- Sem::regs).cr4.fred) || bne((<- Sem::regs).cpl, Segment::ring0)) },
+            eretu => { Sem::pure((! (<- Sem::regs).cr4.fred) || bne((<- Sem::regs).cpl, Segment::ring0)) },
+            swapgs => { Sem::pure((<- Sem::regs).cr4.fred) },
+            sysret(_) => { Sem::pure((! (<- Sem::regs).efer.sce) || (<- Sem::regs).cr4.fred) },
+            sysexit(_) => {
+                <- Fault::mayRequireCpl0;
+                Sem::pure((<- Sem::regs).cr4.fred || ((<- Sem::regs).efer.lma && (<- Sem::quirk(Quirk::sysenterLegacyOnly))))
+            },
+            hlt => Sem::pure(false),
+            movToCr(_, _) => Sem::pure(false),
+            movFromCr(_, _) => Sem::pure(false),
+            lmsw(_) => Sem::pure(false),
+            clts => Sem::pure(false),
+            lgdt(_, _) => Sem::pure(false),
+            lidt(_, _) => Sem::pure(false),
+            rdmsr => Sem::pure(false),
+            wrmsr => Sem::pure(false),
+            wrmsrns => Sem::pure(false),
+            rdmsrlist => Sem::pure(false),
+            wrmsrlist => Sem::pure(false),
+            rdmsrImm(_, _) => Sem::pure(false),
+            wrmsrnsImm(_, _) => Sem::pure(false),
+            invlpg(_) => Sem::pure(false),
+            invpcid(_, _) => Sem::pure(false),
+            invd => Sem::pure(false),
+            wbinvd => Sem::pure(false),
+            wbnoinvd => Sem::pure(false),
+            repneWbinvd => Sem::pure(false),
+            hreset => Sem::pure(false)
+        }
+    }
+
+    fn execWith(via: SystemAccess, y: Privileged) → Sem(Unit) {
+        match y {
+            sysret(size) => KernelEntry::execSysret(size),
+            sysexit(size) => KernelEntry::execSysexit(size),
+            erets => FredReturn::execErets,
+            eretu => FredReturn::execEretu,
+            swapgs => SegmentLoad::swapGs,
+            clac => Registers::setSystemFlags(|f| f with { ac = false }),
+            stac => Registers::setSystemFlags(|f| f with { ac = true }),
+            hlt => { // a trap held by a load of SS need not prevent the halt
+                <- Sem::when(bne((<- Sem::regs).breakpointDue, PendingBreakpoint::no), Sem::maybe(Sem::modifyRegs(Breakpoint::setDue(PendingBreakpoint::perhaps))));
+                Progress::unlessTrapped(Sem::shows(Choice::steppedHaltStops), Progress::halt)
+            },
+            movToCr(cr, src) => {
+                <- via.writeCr(cr, (<- movedToCr(src, cr)));
+                ControlReg::clobberFlags(src)
+            },
+            movFromCr(dst, cr) => {
+                <- writeNative(dst, (<- via.readCr(cr)));
+                ControlReg::clobberFlags(dst)
+            },
+            movToDr(dr, src) => {
+                <- DebugReg::write((<- DebugReg::named(dr)), (<- readNative(src)));
+                ControlReg::clobberFlags(src)
+            },
+            movFromDr(dst, dr) => {
+                let first <- DebugReg::named(dr);
+                <- writeNative(dst, DebugReg::read((<- Sem::regs).debug, first));
+                ControlReg::clobberFlags(dst)
+            },
+            lmsw(src) => {
+                let v <- RegMem::read(src);
+                // LMSW can set PE but not clear it.
+                <- via.changeCr0(|x: Cr0| x with { pe = x.pe || Bits::bit(v, 0), mp = Bits::bit(v, 1), em = Bits::bit(v, 2), ts = Bits::bit(v, 3) }, v);
+                Sem::unlessShown(Choice::lmswKeepsBuffer, Access::serialize)
+            },
+            clts => via.changeCr0(|x: Cr0| x with { ts = false }, bv(0, 16)),
+            rdmsr => { ReadWrite::writeEdxEax((<- via.readMsr((<- ReadWrite::readGpr(Size::b32, Gpr::rcx))))) },
+            wrmsr => {
+                let index <- ReadWrite::readGpr(Size::b32, Gpr::rcx);
+                <- via.writeMsr(index, (<- ReadWrite::readEdxEax));
+                Msr::spec(Msr::ofIndex(index)).afterWrite
+            },
+            wrmsrns => { via.writeMsr((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), (<- ReadWrite::readEdxEax)) },
+            rdmsrlist => MsrList::run(MsrList::save(via.readMsr)),
+            wrmsrlist => MsrList::run(MsrList::restore(via.writeMsr)),
+            rdmsrImm(dst, index) => { Registers::setGpr(dst, (<- via.readMsr(index))) },
+            wrmsrnsImm(index, src) => { via.writeMsr(index, (<- Registers::gpr(src))) },
+            lgdt(size, a) => {
+                let table <- readTableRegister(size, a);
+                <- Sem::modifyRegs(|r| r with { gdtr = table });
+                Access::serialize
+            },
+            lidt(size, a) => {
+                let table <- readTableRegister(size, a);
+                <- Sem::modifyRegs(|r| r with { idtr = table });
+                Access::serialize
+            },
+            lldt(selector) => {
+                <- execLldt(Selector::ofBits((<- RegMem::read(selector))));
+                Access::serialize
+            },
+            ltr(selector) => {
+                <- execLtr(Selector::ofBits((<- RegMem::read(selector))));
+                Access::serialize
+            },
+            lkgs(selector) => { execLkgs(Selector::ofBits((<- RegMem::read(selector)))) },
+            invlpg(a) => Invalidate::execInvlpg(a),
+            invlpga(size) => { Invalidate::execInvlpga((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), (<- implicitAddress(size))) },
+            invlpgb(size) => { Invlpgb::run(Invlpgb(rax = (<- implicitAddress(size)), ecx = (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), edx = (<- ReadWrite::readGpr(Size::b32, Gpr::rdx))), Size16Up::size(size)) },
+            tlbsync => {
+                <- Fault::gpIf((<- Sem::regs).efer.enhancedTlbi && bne((<- readNative(Gpr::rax)) >> 1, bv(0, 64)));
+                <- Access::serialize;
+                Sem::when((<- Sem::askPlatform(PlatformReq::tlbsync)), {
+                    // It runs again while a shootdown that this processor asked for is pending.
+                    <- Progress::setResumeFlag;
+                    Progress::restart
+                })
+            },
+            invpcid(kind, a) => {
+                let k <- readNative(kind);
+                let pair <- Order::inTurn(Choice::systemChecksReorder, Fault::gpIf(bne(k >> 2, bv(0, 64))), Order::inTurn(Choice::systemChecksReorder, readWord(a, 0), readWord(a, 8)));
+                Invalidate::execInvpcid(k, pair.snd.fst, pair.snd.snd)
+            },
+            // INVD discards modified cache lines, and the model has no data caches.
+            invd => Sem::stuck(Unmodelled::memory),
+            wbinvd => execWbinvd,
+            wbnoinvd => execWbinvd,
+            repneWbinvd => execWbinvd,
+            hreset => {
+                let enabled = Option::getD((<- PlatformMsr::setting(IntelMsr::hresetEnable)), bv(0, 64));
+                Fault::gpIf(! Bits::subsetOf(Bits::zext(64, (<- ReadWrite::readGpr(Size::b32, Gpr::rax))), enabled))
+            }
+        }
+    }
+
+    // The faults for mode and privilege.
+    fn require(i: Privileged) → Sem(Unit) {
+        <- Fault::udIf((<- raisesUd(i)));
+        Fault::requireCpl0
+    }
+
+    fn runWith(i: Privileged, via: SystemAccess) → Sem(Unit) {
+        <- require(i);
+        execWith(via, i)
+    }
+
+    fn run(i: Privileged) → Sem(Unit) { runWith(i, SystemAccess::direct) }
+}

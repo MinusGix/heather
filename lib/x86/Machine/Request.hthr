@@ -14,6 +14,7 @@ import x86::Machine::Memory;
 import x86::State::Apic;
 import x86::State::Regs;
 import x86::State::Translation;
+import x86::Std::Nat;
 
 record Port {
     number: Bits(16),

@@ -1,0 +1,34 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// A single-step trap may give way to INIT.
+// Translated from Rattle's X86/Delivery/Yield.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Choice;
+import x86::Delivery::Startup;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::Guest::Arrival;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+
+namespace Yield {
+    // Drop a single-step trap and wait for the pending INIT, with registers already reset.
+    fn yieldToInit(x: Exception) → Sem(Unit) {
+        match x {
+            debug(singleStep) => {
+                let a <- Sem::ask(Req::readApic);
+                let c <- Sem::cpu;
+                Sem::when(a.initPending && Regs::takes((<- Sem::regs), a, Arrival::init), {
+                    Sem::when((<- Sem::showsBare(Choice::initBeforeStep)), {
+                        <- Sem::persist(|x| Regs::afterInit(x, c));
+                        Sem::stop(Stop::waitForSipi)
+                    })
+                })
+            },
+            _ => Sem::pure(())
+        }
+    }
+}

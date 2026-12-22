@@ -1,0 +1,116 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs that control paging and long mode. SDM 3A 2.2.1, 5.6.2 and 14.12, APM 2 3.1.7.
+// Translated from Rattle's X86/Msr/PagingMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Request;
+import x86::Msr::Masks;
+import x86::Msr::MsrSpec;
+import x86::Msr::MsrSwitch;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Efer {
+    // Bits that exist only with a feature.
+    fn optional → List<Pair<Nat, Feature>> { [MkPair(11, Feature::nx), MkPair(12, Feature::svm), MkPair(14, Feature::fastFxsave), MkPair(15, Feature::tce), MkPair(17, Feature::mcommit), MkPair(18, Feature::interruptibleWbinvd), MkPair(20, Feature::upperAddressIgnore), MkPair(21, Feature::automaticIbrs), MkPair(24, Feature::enhancedTlbi)] }
+
+    // SCE, LME and LMA.
+    fn basic → Bits(64) { bv(0x501, 64) }
+
+    // Bits 1 to 7.
+    fn unused → Bits(64) { bv(0xFE, 64) }
+
+    fn implemented(c: CpuModel) → Bits(64) {
+        let lmsle = CpuModel::hasQuirk(c, Quirk::extendedEfer) && (! CpuModel::has(c, Feature::noLongModeLimits));
+        Bits::setBit(basic | CpuModel::bitsFor(c, optional), 13, lmsle)
+    }
+}
+
+inductive PagingMsr {
+    efer,
+    pat,
+    pkrs
+}
+
+namespace PagingMsr {
+    fn ofIndex(index: Bits(32)) → Option<PagingMsr> { List::lookup(index, [MkPair(bv(0x277, 32), PagingMsr::pat), MkPair(bv(0x6E1, 32), PagingMsr::pkrs), MkPair(bv(0xC0000080, 32), PagingMsr::efer)]) }
+
+    fn implemented(c: CpuModel, y: PagingMsr) → Bool {
+        match y {
+            pkrs => CpuModel::has(c, Feature::pks),
+            _ => true
+        }
+    }
+
+    fn read(r: Regs, y: PagingMsr) → Bits(64) {
+        match y {
+            efer => Efer::toBits(r.efer),
+            pat => r.pat,
+            pkrs => Bits::zext(64, r.pkrs)
+        }
+    }
+
+    fn validPat(v: Bits(64)) → Bool { List::all(Bits::toBytes(v), List::contains([bv(0, 8), bv(1, 8), bv(4, 8), bv(5, 8), bv(6, 8), bv(7, 8)])) }
+
+    fn changeControls(change: Regs → Regs) → Sem(Unit) {
+        <- Sem::persist(change);
+        Sem::ask(Req::changeTlb(TlbOp::newControls))
+    }
+
+    // LMA cannot be written (SDM 3A 5.1.1), and firmware can lock SVME (APM 2 15.4). On AMD the flush
+    // for NXE waits for older stores.
+    fn setEfer(v: Bits(64)) → Sem(Unit) {
+        let r <- Sem::regs;
+        let c <- Sem::cpu;
+        let kept <- Masks::dropUnused(v, Efer::unused);
+        <- Fault::gpIf(! Bits::subsetOf(kept, Efer::implemented(c)));
+        <- Fault::mayGpIf(! Bits::subsetOf(kept, Efer::implemented(CpuModel::asReported(c))));
+        let x <- Fault::orStuck(Efer::ofBits(kept));
+        <- Sem::when(x.nxe && (! r.efer.nxe), { Fault::gpIf((<- MsrSwitch::applies(MsrSwitch::noExecuteOff))) });
+        <- Sem::when(x.svme, { Fault::gpIf((<- MsrSwitch::applies(MsrSwitch::svmDisabled))) });
+        <- Fault::gpIf((bne(x.lme, r.efer.lme) && r.cr0.pg) || (bne(x.lma, r.efer.lma) && CpuModel::hasQuirk(c, Quirk::extendedEfer)));
+        <- changeControls(|s| s with { efer = x with { lma = r.efer.lma } });
+        Sem::when(bne(x.nxe, r.efer.nxe), Sem::unlessShownBare(Choice::controlsKeepTlb, {
+            <- Sem::when(CpuModel::hasQuirk(c, Quirk::extendedEfer), Access::fence(Fence::drain));
+            Sem::ask(Req::changeTlb(TlbOp::dropAll))
+        }))
+    }
+
+    fn write(reg: PagingMsr, v: Bits(64)) → Sem(Unit) {
+        match reg {
+            efer => setEfer(v),
+            pat => {
+                <- Fault::gpIf(! validPat(v));
+                changeControls(|r| r with { pat = v })
+            },
+            pkrs => {
+                <- Fault::gpIf(bne(v & Masks::high32, bv(0, 64)));
+                Sem::modifyRegs(|r| r with { pkrs = Bits::zext(32, v) })
+            }
+        }
+    }
+
+    fn afterWrite(x: PagingMsr) → Sem(Unit) {
+        match x {
+            pkrs => Sem::pure(()),
+            _ => Access::serialize
+        }
+    }
+
+    fn spec(reg: PagingMsr) → MsrSpec { MsrSpec(implemented = |x| implemented(x, reg), read = |r| Sem::pure(read(r, reg)), write = write(reg), needsX2Mode = false, afterWrite = afterWrite(reg)) }
+}

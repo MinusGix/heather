@@ -1,0 +1,69 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms for enclaves, trusted launch, memory encryption and wrapped keys.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/Confidential.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Feature;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::Std::Nat;
+import x86::Syntax::System;
+import x86::Encode::Field::{ Field::vecReg, Field::vecRm };
+
+namespace Confidential {
+    fn keyLockerOp(code: Nat, conditions: List<When>) → List<Operands> → List<Form> { Form::op(code, Cons(When::mandatory(MandatoryPrefix::pF3), Cons(When::has(Feature::keyLocker), conditions))) }
+
+    // Under a hypervisor Intel may reject it.
+    fn confidentialForms(x: Confidential) → List<Form> {
+        match x {
+            encls => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCF), When::has(Feature::sgx)], Nil),
+            enclu => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD7), When::has(Feature::sgx)], Nil),
+            getsec => Form::op(0x0F37, [When::mandatory(MandatoryPrefix::np), When::has(Feature::smx)], Nil),
+            pconfig => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC5), When::has(Feature::pconfig)], Nil),
+            pbndkb => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::np), When::modrm(0xC7), When::has(Feature::pbndkb)], Nil),
+            tdcall => append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::fails(When::has(Feature::hypervisor)))]), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], [Field::needing(Need::holds(When::amd))])),
+            snp(rmpadjust) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFE), When::has(Feature::snp)], Nil),
+            snp(rmpquery) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFD), When::has(Feature::rmpquery)], Nil),
+            snp(rmpread) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFD), When::has(Feature::rmpread)], Nil),
+            snp(rmpupdate) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFE), When::has(Feature::snp)], Nil),
+            snp(psmash) => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFF), When::has(Feature::snp)], Nil),
+            pvalidate(s, asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF2), When::modrm(0xFF), When::has(Feature::snp)], [Field::dataSeg(s), Field::addressSize(asz)]),
+            keyLocker(loadiwkey(first, second)) => keyLockerOp(0x0F38DC, [When::register], [Field::vecReg(first), Field::vecRm(second)]),
+            keyLocker(encodekey128) => keyLockerOp(0x0F38FA, [When::register], [Field::anyRegister]),
+            keyLocker(encodekey256) => keyLockerOp(0x0F38FB, [When::register], [Field::anyRegister]),
+            keyLocker(aesenc128kl) => keyLockerOp(0x0F38DC, [When::memory], [Field::anyMemory]),
+            keyLocker(aesdec128kl) => keyLockerOp(0x0F38DD, [When::memory], [Field::anyMemory]),
+            keyLocker(aesenc256kl) => keyLockerOp(0x0F38DE, [When::memory], [Field::anyMemory]),
+            keyLocker(aesdec256kl) => keyLockerOp(0x0F38DF, [When::memory], [Field::anyMemory]),
+            keyLocker(aesencwide128kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(0)], [Field::anyMemory]),
+            keyLocker(aesdecwide128kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(1)], [Field::anyMemory]),
+            keyLocker(aesencwide256kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(2)], [Field::anyMemory]),
+            keyLocker(aesdecwide256kl) => keyLockerOp(0x0F38D8, [When::memory, When::digit(3)], [Field::anyMemory])
+        }
+    }
+}

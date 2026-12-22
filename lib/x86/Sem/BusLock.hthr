@@ -13,11 +13,14 @@ import x86::Init::Basic;
 import x86::Machine::Guest::GuestNotice;
 import x86::Machine::Request;
 import x86::Sem::Fault;
+import x86::Sem::Order;
 import x86::Sem::Physical;
 import x86::Sem::Sem;
+import x86::State::Regs;
 import x86::State::Segment;
 import x86::State::Virt;
 import x86::Std::BitVec;
+import x86::Std::Nat;
 
 namespace BusLock {
     fn crossesLine(start, size: Nat) → Bool { ! Physical::within(Address::lineBytes, start, size) }
@@ -39,6 +42,24 @@ namespace BusLock {
     // `m` locates a locked access across lines. If it faults, a host may still learn of a bus lock.
     // SDM 3C 30.2.1.
     fn lockingBus<α>(m: Sem(α)) → Sem(α) { Sem::beforeFault(m, { Sem::when(Virt::inGuest((<- Sem::regs).virt), Sem::maybe(reportBusLock)) }) }
+
+    // The result, and whether a bus lock has been noted.
+    fn withLock<α>(m: Sem(α)) → Sem(Pair<α, Bool>) { Sem::pure(MkPair((<- m), (<- Sem::regs).busLockDue)) }
+
+    fn keepLocks<α, β>(both: Sem(Pair<Pair<α, Bool>, Pair<β, Bool>>)) → Sem(Pair<α, β>) {
+        let z <- both;
+        <- Sem::modifyRegs(|r| r with { busLockDue = z.fst.snd || z.snd.snd });
+        Sem::pure(MkPair(z.fst.fst, z.snd.fst))
+    }
+
+    // As `par`, but a bus lock that either notes is kept.
+    fn parLocking<α, β>(x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { keepLocks(Sem::par(withLock(x), withLock(y))) }
+
+    // As `parLocking`, for `inTurn`.
+    fn inTurnLocking<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { keepLocks(Order::inTurn(d, withLock(x), withLock(y))) }
+
+    // As `parLocking`, for `parModify`.
+    fn parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(Unit) { Sem::forM(|x| Sem::modifyRegs(|r| x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(withLock, changes)))) }
 
     fn memoryControl → Bits(32) { bv(0x33, 32) }
 

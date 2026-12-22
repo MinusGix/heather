@@ -1,0 +1,126 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// When the instructions for virtual machines may run. `Virt` says what they do then.
+// Translated from Rattle's X86/Insn/System/VirtualMachine.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Machine::Prog;
+import x86::Msr::VmxSupport;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Segment;
+import x86::State::Virt;
+import x86::State::VmxControl;
+import x86::Std::BitVec;
+import x86::Syntax::System;
+
+namespace VmxOp {
+    fn offered(c: CpuModel, y: VmxOp) → Bool {
+        match y {
+            invept(_, _) => VmxSupport::allows(c.vmx, VmxControl::ept) && Bits::bit(VmxSupport::eptVpid(c.vmx), EptCapability::invept),
+            invvpid(_, _) => VmxSupport::allows(c.vmx, VmxControl::enableVpid) && Bits::bit(VmxSupport::eptVpid(c.vmx), EptCapability::invvpid),
+            seamcall => VmxSupport::allows(c.vmx, VmxControl::seamWidth),
+            enclv => CpuModel::has(c, Feature::sgx),
+            vmfunc => false,
+            seamops => false,
+            seamret => false,
+            _ => true
+        }
+    }
+
+    // Holds in a guest too, except for VMCALL and VMFUNC.
+    fn requireDefined(op: VmxOp) → Sem(Unit) {
+        let r <- Sem::regs;
+        <- Fault::udIf(Regs::in8086Mode(r) || bne(r.efer.lma, Regs::in64BitMode(r)));
+        Sem::when(! offered((<- Sem::cpu), op), if Virt::inGuest(r.virt) { Fault::udUnlessHidden } else { Fault::udWithoutVm })
+    }
+}
+
+namespace VirtualMachine {
+    // A call to a hypervisor below the modelled machine is not modelled.
+    fn hypercall → Sem(Unit) {
+        <- Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), Sem::stuck(Unmodelled::instruction));
+        Fault::ud
+    }
+}
+
+namespace VmxOp {
+    fn requireOutside(x: VmxOp) → Sem(Unit) {
+        match x {
+            vmxon(pointer) => {
+                <- requireDefined(VmxOp::vmxon(pointer));
+                <- Fault::udIf(! (<- Sem::regs).cr4.vmxe);
+                Fault::requireCpl0
+            },
+            vmcall => VirtualMachine::hypercall,
+            vmfunc => VirtualMachine::hypercall,
+            _ => Fault::udWithoutVm
+        }
+    }
+
+    fn requireInRoot(op: VmxOp) → Sem(Unit) {
+        match op {
+            enclv => {
+                <- requireDefined(VmxOp::enclv);
+                <- Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), Sem::maybe(Fault::ud));
+                Fault::requireCpl0
+            },
+            vmcall => {
+                <- Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), VirtualMachine::hypercall);
+                <- requireDefined(VmxOp::vmcall);
+                Fault::requireCpl0
+            },
+            vmfunc => VirtualMachine::hypercall,
+            _ => {
+                <- requireDefined(op);
+                Fault::requireCpl0
+            }
+        }
+    }
+
+    fn require(op: VmxOp) → Sem(Unit) { if Virt::isBare((<- Sem::regs).virt) { requireOutside(op) } else { requireInRoot(op) } }
+
+    fn run(op: VmxOp) → Sem(Unit) {
+        <- require(op);
+        Sem::stuck(Unmodelled::system)
+    }
+}
+
+namespace SvmOp {
+    // Runs even if EFER.SVME is clear. APM 3 STGI and SKINIT.
+    fn alwaysEnabled(c: CpuModel, y: SvmOp) → Bool {
+        match y {
+            stgi => CpuModel::has(c, Feature::svmLock) || CpuModel::has(c, Feature::skinit),
+            skinit => CpuModel::has(c, Feature::svmLock) || CpuModel::has(c, Feature::skinit),
+            _ => false
+        }
+    }
+
+    fn require(op: SvmOp) → Sem(Unit) {
+        match op {
+            vmmcall => VirtualMachine::hypercall,
+            _ => {
+                <- Sem::when((! alwaysEnabled((<- Sem::cpu), op)) && (! (<- Sem::regs).efer.svme), {
+                    <- Fault::checkHiddenSvm;
+                    Fault::udWithoutVm
+                });
+                <- Fault::udIn8086Mode;
+                Fault::requireCpl0
+            }
+        }
+    }
+
+    // STGI changes nothing while the global interrupt flag is set.
+    fn run(op: SvmOp) → Sem(Unit) {
+        <- require(op);
+        match op {
+            stgi => { Fault::stuckUnless((<- Sem::regs).virt.gif) },
+            _ => Sem::stuck(Unmodelled::system)
+        }
+    }
+}

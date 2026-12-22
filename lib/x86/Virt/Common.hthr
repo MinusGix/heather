@@ -1,0 +1,149 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What both vendors share: the state of a guest, the description of events, and exits. In comments
+// under `Virt/`, "usually" says what happens when the nearby `Choice` is not shown.
+// Translated from Rattle's X86/Virt/Common.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Delivery::EventKind;
+import x86::Delivery::Gate;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+// The states in which an entry leaves a guest, and which an exit reports. SDM 3C 27.4.2.
+inductive ActivityState {
+    active,
+    halted,
+    shutdown,
+    waitForSipi
+}
+
+namespace ActivityState {
+    fn position(x: ActivityState) → Nat {
+        match x {
+            active => 0,
+            halted => 1,
+            shutdown => 2,
+            waitForSipi => 3
+        }
+    }
+}
+
+instance DecidableEq<ActivityState> {
+    beq := |a, b| beq(ActivityState::position(a), ActivityState::position(b))
+}
+
+namespace ActivityState {
+    // A processor in MWAIT counts as active. SDM 3C 30.1.
+    fn ofStop(x: Option<Stop>) → ActivityState {
+        match x {
+            Some(halted) => ActivityState::halted,
+            Some(shutdown) => ActivityState::shutdown,
+            Some(waitForSipi) => ActivityState::waitForSipi,
+            Some(waiting(_)) => ActivityState::active,
+            None => ActivityState::active
+        }
+    }
+
+    // How a program ends that leaves the processor in this state.
+    fn ending(x: ActivityState) → Exit {
+        match x {
+            active => Exit::resume,
+            halted => Exit::stop(Stop::halted),
+            shutdown => Exit::stop(Stop::shutdown),
+            waitForSipi => Exit::stop(Stop::waitForSipi)
+        }
+    }
+}
+
+// An event as control blocks describe it, with any error code in the upper half.
+fn EventWord → Sort { Bits(64) }
+
+namespace EventWord {
+    fn vector(w: EventWord) → Bits(8) { Bits::slice(w, 0, 8) }
+
+    fn hasErrorCode(w: EventWord) → Bool { Bits::bit(w, 11) }
+
+    fn nestedException(w: EventWord) → Bool { Bits::bit(w, 13) }
+
+    fn valid(w: EventWord) → Bool { Bits::bit(w, 31) }
+
+    fn errorCode(w: EventWord) → Option<Bits(32)> { if hasErrorCode(w) { Some(Bits::slice(w, 32, 32)) } else { None } }
+
+    fn kind(w: EventWord) → EventKind { List::getD(EventKind::all, Bits::field(w, 8, 3), EventKind::other) }
+
+    fn isOneOf(w: EventWord, kinds: List<EventKind>) → Bool { valid(w) && List::contains(kinds, kind(w)) }
+
+    // The vector is that of INT3 or INTO.
+    fn namesTrap(w: EventWord) → Bool { List::contains([VectorOf::breakpoint, VectorOf::overflow], vector(w)) }
+
+    fn marked(w: EventWord, unblockedNmi, inner: Bool) → EventWord { Bits::setBit(Bits::setBit(w, 12, unblockedNmi), 13, inner) }
+}
+
+namespace Virt {
+    fn resume<α>(a: ActivityState) → Sem(α) {
+        <- Sem::commit;
+        Sem::lift(Prog::exit(ActivityState::ending(a)))
+    }
+
+    fn setVirt(f: Virt → Virt) → Sem(Unit) { Sem::modifyRegs(|r| r with { virt = f(r.virt) }) }
+
+    fn setMode(x: VirtMode) → Sem(Unit) { setVirt(|v| v with { mode = x }) }
+
+    // Nothing is cached any more from guests that ran before the run began.
+    fn forgetPast → Sem(Unit) { setVirt(|v| v with { pastUnknown = false }) }
+
+    // The change outlasts a fault.
+    fn persistVirt(f: Virt → Virt) → Sem(Unit) { Sem::persist(|r| r with { virt = f(r.virt) }) }
+
+    fn persistMode(x: VirtMode) → Sem(Unit) { persistVirt(|v| v with { mode = x }) }
+
+    fn orAny(x: Option<Bits(64)>) → Sem(Bits(64)) {
+        match x {
+            Some(x) => Sem::pure(x),
+            None => Sem::anyBits(64)
+        }
+    }
+
+    fn eventWord(kind: EventKind, e: Interrupt) → Sem(EventWord) {
+        let code <- if Regs::inRealMode((<- Sem::regs)) { Sem::pure(None) } else { Delivery::errorCode(e) };
+        let low = Bits::ofFlags(32, [MkPair(11, Option::isSome(code)), MkPair(31, true)]) | Bits::zext(32, BitVec::append(Bits::ofNat(3, EventKind::number(kind)), Interrupt::vector(e)));
+        let word: Bits(64) = BitVec::append(Bits::zext(32, (<- orAny(code))), low);
+        Sem::pure(word)
+    }
+
+    // End what the guest is doing. The saved registers are what the host sees. `supervise` replaces
+    // the rest of the program by the exit, so a guest never reaches `stuck`.
+    fn vmExit<α>(x: VmExit) → Sem(α) {
+        <- Sem::ask(Req::virt(VirtReq::notify(GuestNotice::exit(x))));
+        Sem::stuck(Unmodelled::system)
+    }
+
+    // What the guest was doing when it exits.
+    record ExitContext {
+        // The event being delivered, and where it would return.
+        event: Option<Pair<Interrupt, Bits(64)>>,
+        began: ActivityState,
+        activity: ActivityState,
+        lockedBus: Bool,
+        userInterrupt: Bool,
+        // Whether the instruction reads the operand that it was refused to write.
+        readsFirst: Option<Bool>,
+        // The end of the instruction that faults.
+        next: Option<Bits(64)>,
+        apicWrite: Option<Nat>
+    }
+
+    fn ExitContext_start(a: ActivityState) → ExitContext { ExitContext(event = None, began = a, activity = a, lockedBus = false, userInterrupt = false, readsFirst = None, next = None, apicWrite = None) }
+}

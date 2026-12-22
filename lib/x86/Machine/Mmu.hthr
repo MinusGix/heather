@@ -1,0 +1,113 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The translations that a processor caches. The rules are those of `Tlb` outside guests, and of
+// `GuestTlb` inside them and for physical addresses.
+// Translated from Rattle's X86/Machine/Mmu.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestPaging;
+import x86::Machine::Guest::GuestTlb;
+import x86::Machine::Guest::GuestWalk;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::Guest::NestedWalk;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Machine::Tlb;
+import x86::Machine::Walk;
+import x86::State::GuestSpace;
+import x86::State::Paging;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace Tlb {
+    // The host's walks change under a guest only by a flush that names them.
+    fn changeHost_match(t: Tlb, r: Paging, v, x: TlbOp, y: Option<GuestSpace>) → Tlb {
+        match (x, y) {
+            (flush(f), Some(s)) => if Asids::has(bv(0, 32), f.asids) { Tlb::change(t, HostPaging::view(s.host, r), v) } else { t },
+            (flush(f), None) => if Asids::has(bv(0, 32), f.asids) { Tlb::change(t, r, v) } else { t },
+            (_, Some(_)) => t,
+            (_, None) => Tlb::change(t, r, v)
+        }
+    }
+
+    fn changeHost(t: Tlb, r: Paging, v: TlbOp) → Tlb { changeHost_match(t, r, v, v, Paging::space(r)) }
+}
+
+namespace TlbFlush {
+    fn dropsHost(f: TlbFlush, r: Paging, w: Walk) → Bool { List::isEmpty(Tlb::changeHost([w], r, TlbOp::flush(f))) }
+}
+
+record Mmu {
+    tlb: Tlb,
+    guestTlb: GuestTlb
+}
+
+namespace Mmu {
+    fn empty → Mmu { Mmu(tlb = Nil, guestTlb = GuestTlb::empty) }
+
+    fn change(r: Paging, m: Mmu, v: TlbOp) → Mmu { Mmu(tlb = Tlb::changeHost(m.tlb, r, v), guestTlb = GuestTlb::change(m.guestTlb, r, v)) }
+
+    // Nothing that `f` names is held.
+    fn spared(r: Paging, m: Mmu, f: TlbFlush) → Bool { (! List::any(m.tlb, TlbFlush::dropsHost(f, r))) && List::all(m.guestTlb.linear, |x| ! WalkOwner::drops(x.fst, x.snd, r, TlbOp::flush(f))) && List::all(m.guestTlb.nested, |w| ! NestedWalk::droppedBy(w, TlbOp::flush(f))) }
+
+    // Carry out `f`, but keep the pages of linear addresses, marked stale.
+    fn expire(r: Paging, m: Mmu, f: TlbFlush) → Mmu {
+        let rest = change(r, m, TlbOp::flush(f));
+        {
+            let host = List::filter(TlbFlush::dropsHost(f, r), m.tlb);
+            {
+                let guest = List::filter(|x| WalkOwner::drops(x.fst, x.snd, r, TlbOp::flush(f)), m.guestTlb.linear);
+                rest with { tlb = append(rest.tlb, List::filterMap(Walk::lingering, host)), guestTlb = rest.guestTlb with { linear = append(rest.guestTlb.linear, List::filterMap(|x| Option::map(|y| MkPair(x.fst, y), Walk::lingering(x.snd)), guest)) } }
+            }
+        }
+    }
+
+    // Drop the stale pages that `f` names.
+    fn sweep(r: Paging, m: Mmu, f: TlbFlush) → Mmu { m with { tlb = List::filter(|w| ! (w.stale && TlbFlush::dropsHost(f, r, w)), m.tlb), guestTlb = m.guestTlb with { linear = List::filter(|x| ! (x.snd.stale && WalkOwner::drops(x.fst, x.snd, r, TlbOp::flush(f))), m.guestTlb.linear) } } }
+
+    fn stale(m: Mmu) → Mmu { Mmu(tlb = List::filter(|x| x.stale, m.tlb), guestTlb = GuestTlb::empty with { linear = List::filter(|x| x.snd.stale, m.guestTlb.linear) }) }
+
+    inductive Translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, m: Mmu): Lookup → Option<MemEvent> → Translation → Mmu → Sort {
+        host(la: Bits(64), acc: Access, e: Option<MemEvent>, a: Translation, t: Tlb, answer: Tlb::Translate(p, cpu, isRam, r, la, acc, m.tlb, e, a, t), outside: r.inGuest == false): Translate(p, cpu, isRam, r, m, Lookup::linear(la, acc), e, a, m with { tlb = t }),
+        guest(q: Lookup, e: Option<MemEvent>, a: Translation, g: GuestTlb, answer: GuestTlb::Translate(p, cpu, isRam, r, m.guestTlb, q, e, a, g), inside: (r.inGuest || Option::isNone(Lookup::linear_opt(q))) == true): Translate(p, cpu, isRam, r, m, q, e, a, m with { guestTlb = g })
+    }
+
+    inductive Fill(p: Profile, cpu: CpuModel, r: Paging, m: Mmu, e: MemEvent): Mmu → Sort {
+        host(t: Tlb, fill: Tlb::Fill(p, cpu, r, m.tlb, e, t), outside: r.inGuest == false): Fill(p, cpu, r, m, e, m with { tlb = t }),
+        guest(g: GuestTlb, fill: GuestTlb::Fill(p, cpu, r, m.guestTlb, e, g), inside: r.inGuest == true): Fill(p, cpu, r, m, e, m with { guestTlb = g })
+    }
+
+    inductive SetDirty(p: Profile, cpu: CpuModel, r: Paging, m: Mmu): Lookup → (nested: Bool) → MemEvent → Mmu → Sort {
+        host(la: Bits(64), acc: Access, e: MemEvent, t: Tlb, marked: Tlb::SetDirty(p, cpu, r, la, acc, m.tlb, e, t), outside: r.inGuest == false): SetDirty(p, cpu, r, m, Lookup::linear(la, acc), false, e, m with { tlb = t }),
+        guest(q: Lookup, nested: Bool, e: MemEvent, g: GuestTlb, marked: GuestTlb::SetDirty(p, cpu, r, m.guestTlb, q, nested, e, g), inside: r.inGuest == true): SetDirty(p, cpu, r, m, q, nested, e, m with { guestTlb = g })
+    }
+}
+
+inductive Evict(m: Mmu): Mmu → Sort {
+    host(before, after: Tlb, w: Walk, held: m.tlb == append(before, Cons(w, after))): Evict(m, m with { tlb = append(before, after) }),
+    linear(k: Nat, held: Lt(k, List::length(m.guestTlb.linear))): Evict(m, m with { guestTlb = m.guestTlb with { linear = List::eraseIdx(m.guestTlb.linear, k) } }),
+    nested(k: Nat, held: Lt(k, List::length(m.guestTlb.nested))): Evict(m, m with { guestTlb = m.guestTlb with { nested = List::eraseIdx(m.guestTlb.nested, k) } })
+}
+
+namespace Mmu {
+    fn executable(isRam: PAddr → Bool, r: Paging, m: Mmu, a: PAddr) → Bool { if r.inGuest { GuestTlb::executable(m.guestTlb, isRam, r, a) } else { Tlb::executable(m.tlb, isRam, r, a) } }
+
+    // Under `patchUndefined` only serializing makes another's code safe to run. SDM 3A 11.1.3.
+    fn mayHoldCode(p: Profile, isRam: PAddr → Bool, r: Paging, m: Mmu, a: PAddr) → Bool { (Profile::allows(p, Choice::patchUndefined) && isRam(a)) || executable(isRam, r, m, a) }
+
+    fn entries(cpu: CpuModel, r: Paging, m: Mmu, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { if r.inGuest { GuestTlb::entries(m.guestTlb, cpu, r, la, acc) } else { Tlb::entries(m.tlb, r, la) } }
+
+    fn targets(isRam: PAddr → Bool, r: Paging, m: Mmu, la: Bits(64)) → List<Pair<WalkPair, PAddr>> {
+        let plain = List::map(|x| MkPair(WalkPair(first = Some(x.fst), second = None), x.snd), Tlb::targets(m.tlb, r, la));
+        List::filter(|x| isRam(x.snd), if r.inGuest { GuestTlb::targets(m.guestTlb, r, la) } else { plain })
+    }
+}

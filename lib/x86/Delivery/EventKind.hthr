@@ -1,0 +1,129 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Kinds of events and named vectors. FRED frames, the VMCS and the VMCB use the same numbers for
+// the kinds. SDM 3A 8.3.2 and 3C Table 27-18, APM 2 15.20.
+// Translated from Rattle's X86/Delivery/EventKind.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+inductive EventKind {
+    external,
+    reserved,
+    nmi,
+    hardwareException,
+    softwareInterrupt,
+    privilegedException,
+    softwareException,
+    other
+}
+
+namespace EventKind {
+    fn position(x: EventKind) → Nat {
+        match x {
+            external => 0,
+            reserved => 1,
+            nmi => 2,
+            hardwareException => 3,
+            softwareInterrupt => 4,
+            privilegedException => 5,
+            softwareException => 6,
+            other => 7
+        }
+    }
+}
+
+instance DecidableEq<EventKind> {
+    beq := |a, b| beq(EventKind::position(a), EventKind::position(b))
+}
+
+namespace EventKind {
+    // In the order of their numbers.
+    fn all → List<EventKind> { [EventKind::external, EventKind::reserved, EventKind::nmi, EventKind::hardwareException, EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other] }
+
+    fn number(x: EventKind) → Nat {
+        match x {
+            external => 0,
+            reserved => 1,
+            nmi => 2,
+            hardwareException => 3,
+            softwareInterrupt => 4,
+            privilegedException => 5,
+            softwareException => 6,
+            other => 7
+        }
+    }
+}
+
+namespace InjectedKind {
+    fn eventKind(x: InjectedKind) → EventKind {
+        match x {
+            exception => EventKind::hardwareException,
+            int1 => EventKind::privilegedException,
+            nmi => EventKind::nmi,
+            software => EventKind::softwareInterrupt
+        }
+    }
+}
+
+namespace VectorOf {
+    fn debug → Bits(8) { bv(1, 8) }
+
+    fn nmi → Bits(8) { bv(2, 8) }
+
+    fn breakpoint → Bits(8) { bv(3, 8) }
+
+    fn overflow → Bits(8) { bv(4, 8) }
+
+    fn invalidTss → Bits(8) { bv(10, 8) }
+
+    fn pageFault → Bits(8) { bv(14, 8) }
+
+    fn x87Error → Bits(8) { bv(16, 8) }
+
+    fn machineCheck → Bits(8) { bv(18, 8) }
+
+    fn vmmCommunication → Bits(8) { bv(29, 8) }
+}
+
+namespace Interrupt {
+    fn int1 → Interrupt { Interrupt::exception(Exception::debug(DebugCause::int1)) }
+
+    fn int3 → Interrupt { Interrupt::software(SoftwareKind::trap, VectorOf::breakpoint) }
+
+    fn into → Interrupt { Interrupt::software(SoftwareKind::trap, VectorOf::overflow) }
+
+    fn syscall → Interrupt { Interrupt::software(SoftwareKind::systemCall, bv(1, 8)) }
+
+    fn sysenter → Interrupt { Interrupt::software(SoftwareKind::systemCall, bv(2, 8)) }
+
+    fn kind(x: Interrupt) → EventKind {
+        match x {
+            external(_) => EventKind::external,
+            nmi(_) => EventKind::nmi,
+            exception(debug(int1)) => EventKind::privilegedException,
+            exception(_) => EventKind::hardwareException,
+            injected(x) => InjectedKind::eventKind(x.kind),
+            software(interrupt, _) => EventKind::softwareInterrupt,
+            software(trap, _) => EventKind::softwareException,
+            software(systemCall, _) => EventKind::other
+        }
+    }
+
+    // An instruction asked for `e`. Unlike `isSoftware`, this includes INT1.
+    fn byInstruction(e: Interrupt) → Bool { List::contains([EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other], kind(e)) }
+
+    fn isDoubleFault(e: Interrupt) → Bool { beq(Interrupt::exceptionClass(e), ExceptionClass::doubleFault) }
+
+    // Whether a fault during the delivery of `e` sets the external bit of its error code.
+    fn setsExt(e: Interrupt) → Bool { ! Interrupt::isSoftware(e) }
+
+    // The code of a fault during the delivery.
+    fn faultCode(e: Interrupt, index: ErrorIndex) → ErrorCode { ErrorCode(index = index, external = setsExt(e)) }
+}

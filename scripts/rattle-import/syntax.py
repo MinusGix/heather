@@ -9,14 +9,17 @@ NUMBER = re.compile(r"0x[0-9A-Fa-f]+$|[0-9]+$")
 MODIFIERS = {"unfoldable", "abbrev", "instance", "pub", "opaque", "private", "partial"}
 RESERVED = {"λ", "let", "in", "do", "elim", "record", "if", "then", "else", "where", "=", ":", "←", "↦", "|", ".",
             "→", "×", "⊎", "data", "module", "use", "open", "unfolding"}
-# Fixities as their `infix` lines state them. `&&` and `||` have none here, so
-# mixing them without parentheses is refused.
-INFIX = {"→": (2, "r"), "×": (3, "r"), "⊎": (3, "r"), "||": (30, "r"), "&&": (35, "r"), "∷": (5, "r"), "++": (5, "r"),
-         "==": (50, "n"), "!=": (50, "n"), "<ᵇ": (50, "n"), "≤ᵇ": (50, "n"), "≡": (4, "n"),
+# Fixities as their `infix` lines state them. `&&` and `||` have none here. The
+# Lean files show the same formulas, and there `&&` binds tighter.
+# `∷` and `++` come from a library without its source here. They bind tighter
+# than `∈`, and a wrong guess elsewhere would not type-check.
+INFIX = {"→": (2, "r"), "×": (3, "r"), "⊎": (3, "r"), "||": (30, "r"), "&&": (35, "r"), "∷": (51, "r"), "++": (51, "r"),
+         "≤": (50, "n"), "<": (50, "n"), "∈": (50, "n"),
+         "==": (50, "n"), "!=": (50, "n"), "<ᵇ": (50, "n"), "≤ᵇ": (50, "n"), "↔": (2.5, "n"), "≡": (4, "n"), "≢": (4, "n"),
          "|||": (55, "l"), "^^^": (58, "l"), "&&&": (60, "l"), "+": (65, "l"), "-": (65, "l"), "+++": (65, "l"),
          "*": (70, "l"), "/": (70, "l"), "%": (70, "l"), "<<<": (75, "l"), ">>>": (75, "l"), "^": (75, "r"),
          "#": (95, "n")}
-PREFIX = {"!": 40, "~~~": 90}
+PREFIX = {"!": 40, "¬": 40, "~~~": 90}
 OPEN, CLOSE = {"(": ")", "{": "}", "[": "]", "⦃": "⦄"}, {")", "}", "]", "⦄"}
 
 
@@ -147,9 +150,6 @@ class Parser:
             power, side = INFIX[op]
             self.take()
             right = self.infix(power + (side != "r"))
-            for x in (left, right):
-                if x.kind == "infix" and not x.paren and {x.op, op} == {"&&", "||"}:
-                    raise Unsupported(f"line {line}: `&&` and `||` without parentheses")
             if side == "n" and left.kind == "infix" and not left.paren and INFIX[left.op][0] == power:
                 raise Unsupported(f"line {line}: chained {op}")
             left = Node("infix", line, op=op, left=left, right=right)
@@ -179,6 +179,12 @@ class Parser:
         t = self.peek()
         if t is None or t in CLOSE or t in INFIX or t in PREFIX or t in (",", ";"):
             return False
+        # A block that ends in `;` ends the argument list too.
+        if self.i and self.t[self.i - 1].text == ";":
+            return False
+        # The end of a section, as in `(x ≤ᵇ◌)`.
+        if t[-1] == "◌" and t[:-1] in INFIX:
+            return False
         return t in ("λ", "do", "elim", "record", "let", "if") or t not in RESERVED
 
     def application(self):
@@ -187,8 +193,10 @@ class Parser:
             groups = [self.binder()]
             while self.binder_group():
                 groups.append(self.binder())
-            self.take("→")
-            return Node("pi", line, binders=groups, result=self.infix(INFIX["→"][0]))
+            kind = "pi" if self.eat("→") else "sigma"
+            if kind == "sigma":
+                self.take("×")
+            return Node(kind, line, binders=groups, result=self.infix(INFIX["→" if kind == "pi" else "×"][0]))
         head = self.atom()
         args = []
         while self.starts_atom():
@@ -248,6 +256,12 @@ class Parser:
             return Node("if", line, cond=cond, yes=yes, no=self.expr())
         if t == "elim":
             self.take()
+            if self.peek() == "[":
+                # A function that takes its argument apart.
+                self.take()
+                value = Node("name", line, text="case")
+                body = Node("elim", line, value=value, arms=self.bracketed("]", self.arms))
+                return Node("lambda", line, binders=[(["case"], None)], body=body)
             value = self.application()
             # The type of the result, which Heather works out by itself.
             motive = None
@@ -385,7 +399,7 @@ class Parser:
                 if t is None or t.text in CLOSE or t.first and t.col < col:
                     break
                 continue
-            if t and t.first and t.col == col and t.text not in CLOSE:
+            if t and t.first and t.col == col and t.text not in CLOSE and t.text != "where":
                 continue
             break
         self.layout.pop()
@@ -398,9 +412,18 @@ class Parser:
             if self.eat("in"):
                 return Node("run", line, value=Node("let", line, name=name, type=type, value=value, body=self.expr()))
             return Node("set", line, name=name, type=type, value=value)
+        if self.binder_group():
+            k, depth = self.i, 0
+            while depth or k == self.i:
+                depth += (self.t[k].text in OPEN) - (self.t[k].text in CLOSE)
+                k += 1
+            if k < len(self.t) and self.t[k].text == "←":
+                b = self.binder()
+                self.take("←")
+                return Node("bind", line, pattern=Node("name", line, text=b.names[0]), type=b.type, value=self.expr())
         x = self.expr()
         if self.eat("←"):
-            return Node("bind", line, pattern=x, value=self.expr())
+            return Node("bind", line, pattern=x, type=None, value=self.expr())
         return Node("run", line, value=x)
 
 

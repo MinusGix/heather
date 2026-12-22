@@ -1,0 +1,151 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The preemption timer and the instruction time-out. SDM 3C 27.6.24 and 28.5.1.
+// Translated from Rattle's X86/Virt/Vmx/Timer.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestPaging;
+import x86::Machine::Guest::VmxRoute;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Machine::Walk;
+import x86::Msr::Masks;
+import x86::Msr::VmxSupport;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Apic;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Vmx::Format;
+
+namespace CpuModel {
+    // The time-stamp counter makes EBX / EAX ticks in a cycle of the crystal clock.
+    fn crystalLeaf(c: CpuModel) → CpuidResult { c.cpuid(0x15, 0) }
+}
+
+namespace VmxGuest {
+    // The ticks of the time-stamp counter for each count of the timer. SDM 3D A.6.
+    fn timerPeriod → Sem(Nat) { Sem::pure(pow(2, VmxSupport::timerRate((<- Sem::cpu).vmx))) }
+
+    fn setTimer(f: Nat → Nat) → Sem(Unit) {
+        Registers::writeApic(|a| match a.preemptionTimer {
+            due(time) => a with { preemptionTimer = PreemptionTimer::due(f(time)) },
+            _ => a
+        })
+    }
+
+    // Processors may count ticks of the crystal clock in 32 bits, which rounds the value down and
+    // wraps large ones (Intel erratum EMR158).
+    fn timerCount(g: VmxGuest) → Sem(Nat) {
+        let given = Bits::toNat(Vmcs::get(g.vmcs, Vmcs::preemptionTimer));
+        let ratio = CpuModel::crystalLeaf((<- Sem::cpu));
+        let crystal = Bits::toNat(ratio.eax) * (<- timerPeriod);
+        let ticks = ((given * ((pow(2, 16) * crystal) / Bits::toNat(ratio.ebx))) / pow(2, 16)) % pow(2, 32);
+        let hidden = beq(ratio.eax, bv(0, 32)) || beq(ratio.ebx, bv(0, 32));
+        let lost = if hidden { given / pow(2, 15) } else { given - ((ticks * Bits::toNat(ratio.ebx)) / crystal) };
+        if hidden || (<- Sem::shows(Choice::timerLossFree)) { Sem::pure(given - (<- Sem::anyUpTo(lost))) } else { Sem::pure(given - lost) }
+    }
+
+    // The first count may be short.
+    fn startTimer(g: VmxGuest) → Sem(PreemptionTimer) {
+        let given = Vmcs::get(g.vmcs, Vmcs::preemptionTimer);
+        let lost <- Sem::showsIf(Choice::timerOfOneStalls, beq(given, bv(1, 64)));
+        if (! Vmcs::has(g.vmcs, VmxControl::preemption)) || lost { Sem::pure(PreemptionTimer::stopped) } else if beq(given, bv(0, 64)) { Sem::pure(PreemptionTimer::expired) } else {
+            let period <- timerPeriod;
+            let time <- Sem::askPlatform(PlatformReq::clock);
+            Sem::pure(PreemptionTimer::due((time + ((<- timerCount(g)) * period)) - (<- Sem::anyUpTo(period - 1))))
+        }
+    }
+
+    // A write to the counter may move the times at which the timer counts.
+    fn keepingTimer(m: Sem(Unit)) → Sem(Unit) {
+        let old = (<- Sem::regs).tscAdjust;
+        <- m;
+        Sem::whenShownIf(Choice::timerFollowsCounter, bne((<- Sem::regs).tscAdjust, old), {
+            let period <- timerPeriod;
+            let now <- Sem::askPlatform(PlatformReq::clock);
+            let phase = Bits::toNat(Regs::timeStamp((<- Sem::regs), now)) % period;
+            setTimer(|time| (now + (((((time - now) + period) - 1) / period) * period)) - phase)
+        })
+    }
+
+    // The preemption timer may stand still in states deeper than C2. SDM 3C 28.5.1.
+    fn startDeepWait(g: VmxGuest, y: PreemptionTimer) → Sem(Unit) {
+        match y {
+            due(time) => {
+                <- VmxGuest::persistGuest(g with { deepWait = Some(DeepWait(since = (<- Sem::askPlatform(PlatformReq::clock)), due = time)) });
+                let lost = Bits::toNat((<- Sem::anyBits(64))) * (<- timerPeriod);
+                setTimer(|x| x + lost)
+            },
+            _ => Sem::pure(())
+        }
+    }
+
+    // The timer lost no more counts than the wait can hold.
+    fn endDeepWait(w: DeepWait) → Sem(Unit) {
+        let period <- timerPeriod;
+        let lost = (((<- Sem::askPlatform(PlatformReq::clock)) - w.since) / period) + 1;
+        setTimer(min(w.due + (lost * period)))
+    }
+
+    fn awoken(g: VmxGuest) → Sem(VmxGuest) {
+        <- Sem::forM(endDeepWait, List::ofOption(g.deepWait));
+        Sem::pure(g with { deepWait = None })
+    }
+
+    fn timeLeft(g: VmxGuest) → Sem(VmcsFields) {
+        let period <- timerPeriod;
+        <- Sem::forM(endDeepWait, List::ofOption(g.deepWait));
+        match (<- Sem::ask(Req::readApic)).preemptionTimer {
+            due(time) => { Sem::pure([MkPair(Vmcs::preemptionTimer, Bits::ofNat(64, (((time - (<- Sem::askPlatform(PlatformReq::clock))) + period) - 1) / period))]) },
+            stopped => { Sem::pure([MkPair(Vmcs::preemptionTimer, (<- Masks::anyWithin(bv(1, 64))))]) },
+            expired => Sem::pure([MkPair(Vmcs::preemptionTimer, bv(0, 64))])
+        }
+    }
+
+    fn expired(g: VmxGuest) → Sem(Bool) { if Vmcs::has(g.vmcs, VmxControl::preemption) { Sem::pure(beq((<- Sem::ask(Req::readApic)).preemptionTimer, PreemptionTimer::expired)) } else { Sem::pure(false) } }
+
+    // The time allowed is in cycles of the crystal clock (SDM 3C 27.6.24), and is zero if CPUID does
+    // not give their length. It starts again after a wait. The chain of exceptions is counted afresh,
+    // unless a trap is due.
+    fn startTimeout(g: VmxGuest, stopped: Option<Stop>) → Sem(Unit) {
+        Sem::when(Vmcs::has(g.vmcs, VmxControl::instructionTimeout) && (! (Option::isSome(g.timeout) && VmxGuest::trapDue(g, (<- Sem::regs)))), {
+            let ratio = CpuModel::crystalLeaf((<- Sem::cpu));
+            let allowed = (Bits::toNat(Vmcs::get(g.vmcs, Vmcs::timeoutControl)) * Bits::toNat(ratio.ebx)) / max(1, Bits::toNat(ratio.eax));
+            let now <- Sem::askPlatform(PlatformReq::clock);
+            let t = Option::getD(Option::filter(|_| Option::isNone(stopped), g.timeout), Timeout(earliest = now + allowed, latest = 0, chained = 0, retries = 0));
+            let latest = max(now, t.earliest) + Bits::toNat((<- Sem::anyBits(64)));
+            VmxGuest::persistGuest(g with { timeout = Some(t with { latest = latest, chained = 0 }) })
+        })
+    }
+
+    // The time runs on if the instruction has to run again.
+    fn endTimeout(g: VmxGuest, again: Bool) → Sem(Unit) { VmxGuest::setGuest(g with { timeout = Option::map(Timeout::retried, Option::filter(|_| again, g.timeout)) }) }
+
+    fn timesOut(x: Option<Timeout>) → Sem(Bool) {
+        match x {
+            Some(t) => {
+                let now <- Sem::askPlatform(PlatformReq::clock);
+                if blt(1, t.chained) && ble(t.latest, now) { Sem::pure(true) } else if blt(1, t.retries) && ble(t.earliest, now) { Sem::anyBool } else { Sem::showsIf(Choice::instructionTimesOut, ble(t.earliest, now)) }
+            },
+            None => Sem::pure(false)
+        }
+    }
+
+    // An instruction that times out unwinds as if the host had refused an access.
+    fn translate(g: VmxGuest, la: Bits(64), acc: Access) → Sem(Translation) { if (<- timesOut(g.timeout)) { Sem::pure(GuestTlb::allowedBut(GuestAccess(address = 0, access = acc, purpose = GuestAccessKind::direct, type = Walk::writeBackType), NestedFaultCause::timedOut)) } else { Sem::ask(Req::translate(la, acc)) } }
+}

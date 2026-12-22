@@ -5,6 +5,7 @@
 import x86::Base::Prelude;
 import x86::Init::Basic;
 import x86::Std::BitVec;
+import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 
@@ -21,11 +22,27 @@ namespace Bits {
 
     fn ofBool(n: Nat, b: Bool) → Bits(n) { ofNat(n, if b { 1 } else { 0 }) }
 
+    fn allOnes(n: Nat) → Bits(n) { BitVec::allOnes(n) }
+
     fn bit({ n: Nat }, x: Bits(n), i: Nat) → Bool { BitVec::getLsbD(x, i) }
 
     fn msb({ n: Nat }, x: Bits(n)) → Bool { bit(x, n - 1) }
 
+    // The two's-complement value.
+    fn toInt({ n: Nat }, x: Bits(n)) → Int { BitVec::toInt(x) }
+
+    fn ofInt(n: Nat, v: Int) → Bits(n) { BitVec::of_int(n, v) }
+
+    fn ult({ n: Nat }, x, y: Bits(n)) → Bool { blt(toNat(x), toNat(y)) }
+
     fn ule({ n: Nat }, x, y: Bits(n)) → Bool { ble(toNat(x), toNat(y)) }
+
+    fn slt({ n: Nat }, x, y: Bits(n)) → Bool { blt(toInt(x), toInt(y)) }
+
+    fn sle({ n: Nat }, x, y: Bits(n)) → Bool { ble(toInt(x), toInt(y)) }
+
+    // Shift right, filling with the sign bit.
+    fn sshiftRight({ n: Nat }, x: Bits(n), k: Nat) → Bits(n) { BitVec::sshiftRight(x, k) }
 
     // Zero-extend or truncate.
     fn zext({ n: Nat }, m: Nat, x: Bits(n)) → Bits(m) { BitVec::setWidth(m, x) }
@@ -52,5 +69,19 @@ namespace Bits {
     // The word whose `w`-bit elements are `xs`, lowest first.
     fn ofList(n: Nat, { w: Nat }, xs: List<Bits(w)>) → Bits(n) { ofNat(n, List::foldr(|x, v| toNat(x) + (pow(2, w) * v), 0, xs)) }
 
+    fn ofLanes(n, w: Nat, f: Nat → Bits(w)) → Bits(n) { ofList(n, List::map(f, List::range(n / w))) }
+
+    // Little-endian bytes.
+    fn toBytes({ n: Nat }, x: Bits(n)) → List<Byte> { List::map(lane(x, 8), List::range(n / 8)) }
+
     fn ofBytes(n: Nat, bs: List<Byte>) → Bits(n) { ofList(n, bs) }
+
+    fn subsetOf(x, y: Bits(64)) → Bool { beq(x & (BitVec::complement(y)), bv(0, 64)) }
+
+    fn onePositions({ n: Nat }, x: Bits(n)) → List<Nat> { List::filter(bit(x), List::range(n)) }
+
+    // Move the low bits of `x` to the positions set in `mask`.
+    fn pdep({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofFlags(n, List::map(|p| MkPair(p.fst, bit(x, p.snd)), List::zipIdx(onePositions(mask)))) }
+
+    fn pext({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofList(n, List::map(lane(x, 1), onePositions(mask))) }
 }

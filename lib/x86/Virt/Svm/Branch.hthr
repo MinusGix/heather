@@ -1,0 +1,101 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The four branch records, which are followed in guests and in the kernels of their hosts.
+// Task switches and events other than #DB make them unknown. APM 2 13.1.6 and 15.23.
+// Translated from Rattle's X86/Virt/Svm/Branch.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Insn::General::Branch;
+import x86::Insn::StepTrap;
+import x86::Machine::Accept;
+import x86::Machine::Processor;
+import x86::Msr::Masks;
+import x86::Msr::PlatformMsr;
+import x86::Sem::Sem;
+import x86::State::Debug;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Virt::Common;
+
+namespace Regs {
+    fn forgetBranches(r: Regs) → Regs { r with { virt = r.virt with { branches = Nil } } }
+
+    fn followsBranches(r: Regs) → Bool { r.efer.svme && r.debug.debugCtl.lbr }
+
+    fn beforeEvent(r: Regs) → Regs { if followsBranches(r) { forgetBranches(r) } else { r } }
+
+    // The registers from which the work at an entry point starts.
+    fn before(r: Regs, y: EntryPoint) → Regs {
+        match y {
+            instruction => r,
+            exception(debug(_)) => r,
+            accepted(diverted(_), _) => r,
+            _ => beforeEvent(r)
+        }
+    }
+}
+
+namespace Virt {
+    // The bits above an address may hold flags.
+    fn branchRecord(x: Bits(64)) → Sem(Bits(64)) { Masks::disturb(BitVec::complement(Masks::bitsBelow(CpuModel::linearBits((<- Sem::cpu)))), x) }
+
+    fn readBranch(k: Nat) → Sem(Bits(64)) { Virt::orAny(List::head_opt(List::drop(k, (<- Sem::regs).virt.branches))) }
+
+    fn branchNumber(index: Bits(32)) → Option<Nat> { List::find_opt(|x| beq(PlatformMsr::lastBranchAndInt.first + x, Bits::toNat(index)), List::range(4)) }
+
+    // Recording exists, and no counter's interrupt can stop it.
+    fn recordsSurely → Sem(Bool) { Sem::pure(CpuModel::reports((<- Sem::cpu), Feature::lbrVirt) && (! Bits::bit(DebugCtl::toBits((<- Sem::regs).debug.debugCtl), 11))) }
+
+    fn recordBranch → Sem(Unit) {
+        let pair <- Sem::mapM(branchRecord, [(<- Sem::startRegs).rip, (<- Sem::regs).rip]);
+        let sure <- recordsSurely;
+        Virt::setVirt(|v| v with { branches = if sure { append(pair, List::drop(2, v.branches)) } else { Nil } })
+    }
+
+    // A far transfer drops the records first.
+    fn recordingFar(i: Instr, m: Sem(Unit)) → Sem(Unit) {
+        let next = (<- Sem::regs).rip;
+        <- Sem::persist(Regs::forgetBranches);
+        <- m;
+        let r <- Sem::regs;
+        let plain = bne(r.rip, next) && (! Instr::switchedTask((<- Sem::startRegs), r, i));
+        Sem::when(r.debug.debugCtl.lbr && (! Regs::runsPlainly(r)) && plain, recordBranch)
+    }
+
+    fn recording(i: Instr, m: Sem(Unit)) → Sem(Unit) {
+        match Instr::control(i) {
+            near(f) => {
+                <- m;
+                Sem::when((<- Branch::taken(f)) || (<- Sem::showsIf(Choice::untakenBranchTraps, Branch::conditional(f))), recordBranch)
+            },
+            farTransfer => recordingFar(i, m),
+            int => recordingFar(i, m),
+            syscall => recordingFar(i, m),
+            sysenter => recordingFar(i, m),
+            int1 => recordingFar(i, m),
+            uiret => recordingFar(i, m),
+            xbegin => m,
+            mwait => m,
+            interruptible => m,
+            retried => m,
+            cfcmov(_) => m,
+            plain => m
+        }
+    }
+
+    fn followingBranches(i: Instr, m: Sem(Unit)) → Sem(Unit) {
+        let r <- Sem::regs;
+        <- if Regs::followsBranches(r) { recording(i, m) } else { m };
+        Sem::when(bne(r.efer.svme, (<- Sem::regs).efer.svme), Sem::modifyRegs(Regs::forgetBranches))
+    }
+}

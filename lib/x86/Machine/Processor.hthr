@@ -1,0 +1,241 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The state of one logical processor, and the events it exchanges with memory and the platform.
+// Its rules are in `Step`.
+// Translated from Rattle's X86/Machine/Processor.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::Guest::Arrival;
+import x86::Machine::Guest::GuestTlb;
+import x86::Machine::Memory;
+import x86::Machine::Mmu;
+import x86::Machine::Prog;
+import x86::Machine::ReadAhead;
+import x86::Machine::Request;
+import x86::State::Apic;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+// What a processor begins.
+inductive EntryPoint {
+    instruction,
+    // The response to an exception just raised. A pending INIT may replace a single-step trap.
+    exception(e: Exception),
+    // The response to an interrupt, which may have ended a stop.
+    accepted(e: Accepted, stopped: Option<Stop>)
+}
+
+// An instruction set: what a processor with these registers does at each entry point.
+fn Isa → Sort { CpuModel → Regs → EntryPoint → Prog<Regs> }
+
+inductive Status {
+    ready,
+    stopped(s: Stop),
+    running(entry: EntryPoint, rest: Prog<Regs>)
+}
+
+namespace Status {
+    // The processor has requests left to make.
+    fn asking(x: Status) → Bool {
+        match x {
+            running(_, ask(_, _)) => true,
+            _ => false
+        }
+    }
+
+    fn stop_opt(x: Status) → Option<Stop> {
+        match x {
+            stopped(s) => Some(s),
+            ready => None,
+            running(_, _) => None
+        }
+    }
+}
+
+record Processor extends Mmu as mmu {
+    // The registers as last saved. A fault restores them, and paging and `Accept` read them.
+    regs: Regs,
+    status: Status,
+    apic: Apic,
+    // What was read ahead of a page walk.
+    readAhead: Option<ReadAhead>
+}
+
+namespace Processor {
+    fn enter(c: Processor, isa: Isa, cpu: CpuModel, entry: EntryPoint) → Processor { c with { status = Status::running(entry, isa(cpu, c.regs, entry)) } }
+}
+
+inductive ProcessorEvent {
+    tau,
+    memory(e: MemEvent),
+    // A request to the platform, with its answer.
+    platform(q: PlatformReq, a: PlatformReq::Ans(q)),
+    receive(m: ApicSignal),
+    // What began at `entry` ends, and `r` is saved. The processor may then stop, as after HLT, a
+    // triple fault or INIT. Each round of a repeated instruction and each refetch also commits.
+    commit(entry: EntryPoint, r: Regs),
+    // What began ends in an exception.
+    raise(e: Exception),
+    interrupt(e: Accepted),
+    // An access the hardware makes unasked.
+    speculative(e: MemEvent),
+    // Bytes read earlier take the place of this access.
+    early(e: MemEvent),
+    // A cached walk is dropped.
+    evict
+}
+
+namespace ProcessorEvent {
+    fn ofTranslation(x: Option<MemEvent>) → ProcessorEvent {
+        match x {
+            Some(e) => ProcessorEvent::memory(e),
+            None => ProcessorEvent::tau
+        }
+    }
+
+    fn access(x: ProcessorEvent) → Option<MemEvent> {
+        match x {
+            memory(e) => Some(e),
+            speculative(e) => Some(e),
+            tau => None,
+            platform(_, _) => None,
+            receive(_) => None,
+            commit(_, _) => None,
+            raise(_) => None,
+            interrupt(_) => None,
+            early(_) => None,
+            evict => None
+        }
+    }
+
+    fn isLocal(x: ProcessorEvent) → Bool {
+        match x {
+            tau => true,
+            commit(_, _) => true,
+            raise(_) => true,
+            interrupt(_) => true,
+            early(_) => true,
+            evict => true,
+            memory(_) => false,
+            platform(_, _) => false,
+            receive(_) => false,
+            speculative(_) => false
+        }
+    }
+
+    fn isWalkUpdate(x: ProcessorEvent) → Bool {
+        match x {
+            memory(walkUpdate(_)) => true,
+            tau => false,
+            memory(_) => false,
+            platform(_, _) => false,
+            receive(_) => false,
+            commit(_, _) => false,
+            raise(_) => false,
+            interrupt(_) => false,
+            speculative(_) => false,
+            early(_) => false,
+            evict => false
+        }
+    }
+}
+
+namespace Stop {
+    // The events for guest mode that end a stop. SDM 3C 29.7.2.
+    fn endedBy(x: Stop, x': Arrival) → Bool {
+        match x {
+            halted => bne(x', Arrival::sipi),
+            waiting(_) => bne(x', Arrival::sipi),
+            shutdown => List::contains([init, Arrival::nmi, Arrival::virtualNmi, Arrival::preemption], x'),
+            waitForSipi => beq(x', Arrival::sipi)
+        }
+    }
+
+    fn accepts(s: Stop, y: Accepted) → Bool {
+        match (s, y) {
+            (_, diverted(x)) => endedBy(s, x),
+            (_, init) => true,
+            (halted, deliver(_)) => true,
+            (waiting(_), deliver(_)) => true,
+            (waitForSipi, sipi(_)) => true,
+            (shutdown, ignoredInit) => true,
+            (shutdown, deliver(e)) => Interrupt::isNmi(e),
+            (waitForSipi, deliver(_)) => false,
+            (_, user) => false,
+            (_, ignoredInit) => false,
+            (_, sipi(_)) => false
+        }
+    }
+}
+
+namespace Status {
+    // Whether the event is let in. Between instructions only the listed events are handed to guest
+    // mode, whose virtual events and timer wait for the start of the next instruction.
+    fn accepts(x: Status, e: Accepted) → Bool {
+        match (x, e) {
+            (ready, diverted(x)) => List::contains([init, Arrival::nmi, Arrival::interrupt, Arrival::doorbell], x),
+            (ready, init) => true,
+            (ready, deliver(_)) => true,
+            (ready, user) => true,
+            (ready, ignoredInit) => false,
+            (ready, sipi(_)) => false,
+            (running(_, _), _) => false,
+            (stopped(s), _) => Stop::accepts(s, e)
+        }
+    }
+}
+
+namespace Req {
+    fn lookup(x: Req) → Option<Lookup> {
+        match x {
+            translate(la, acc) => Some(Lookup::linear(la, acc)),
+            translatePhysical(a, kind) => Some(Lookup::physical(a, kind)),
+            _ => None
+        }
+    }
+}
+
+namespace Processor {
+    fn changeTlb(c: Processor, v: TlbOp) → Processor { c with { mmu = Mmu::change(Regs::paging(c.regs), c.mmu, v) } }
+
+    fn answerVirt(c: Processor, isRam: PAddr → Bool, q: VirtReq) → VirtReq::Ans(q) {
+        match q {
+            notify(_) => (),
+            isRam(a) => isRam(a),
+            unflushed => GuestTlb::clashes(c.guestTlb, Regs::paging(c.regs)),
+            caches(asid) => List::any(c.guestTlb.linear, |x| beq(x.fst.asid, asid)),
+            logged => c.guestTlb.log
+        }
+    }
+
+    // The leases that the processor may use now: only between instructions, and only in a guest or
+    // in the kernel of an Intel host.
+    fn leases(c: Processor) → List<Lease> {
+        match c.status {
+            running(_, _) => Nil,
+            _ => if Virt::inGuest(c.regs.virt) || (beq(c.regs.cpl, Segment::ring0) && (! Virt::isBare(c.regs.virt))) { c.regs.virt.leases } else { Nil }
+        }
+    }
+
+    // Two accesses may come unasked. An implicit write to a leased byte updates the lease. A load that
+    // finds leased bytes changed leaves the processor stuck. SDM 3C 27.11, APM 2 15.5.1.
+    fn useLease(c: Processor, y: MemEvent) → Option<Processor> {
+        match y {
+            rmw(implicit_, Cons(y, Nil)) => {
+                let virt = c.regs.virt with { leases = List::map(|x| Lease::afterWrite(x, y), leases(c)) };
+                if List::any(leases(c), |x| Lease::admits(x, y.addr)) { Some(c with { regs = c.regs with { virt = virt } }) } else { None }
+            },
+            load(bytes) => if List::any(leases(c), |x| Lease::brokenBy(x, bytes)) { Some(c with { status = Status::running(EntryPoint::instruction, Prog::exit(Exit::stuck(Unmodelled::controlBlock))) }) } else { None },
+            _ => None
+        }
+    }
+}

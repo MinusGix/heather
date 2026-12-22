@@ -1,0 +1,185 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// What VMRUN requires of a VMCB. APM 2 15.5.1, 15.15, 15.20, 15.25.4 and Appendix B.
+// Translated from Rattle's X86/Virt/Svm/Check.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Delivery::EventKind;
+import x86::Init::Basic;
+import x86::Insn::System::ControlReg;
+import x86::Insn::System::Invalidate;
+import x86::Msr::AmdMsr;
+import x86::Msr::CetMsr;
+import x86::Msr::Masks;
+import x86::Msr::PagingMsr;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Descriptor;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::SvmExit;
+import x86::State::SvmState;
+import x86::State::Translation;
+import x86::State::Vmcb;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Common;
+import x86::Virt::Svm::Slot;
+import x86::Virt::Svm::Space;
+import x86::Virt::Svm::Swap;
+
+namespace Vmcb {
+    fn bitsIf(b: Bool, bits: Bits(64)) → Bits(64) { if b { bits } else { bv(0, 64) } }
+
+    fn span(first, count: Nat) → Bits(64) { Masks::bitsBelow(count) << first }
+
+    // Encryption, reserved controls of nested paging, and virtual sampling and counters.
+    fn unmodelled(c: CpuModel) → Vmcb { Vmcb::setWords(bv(0, 16384), [MkPair(Vmcb::nestedControl, span(8, 3) | span(12, 52) | CpuModel::bitsFor(c, [MkPair(1, Feature::sev), MkPair(2, Feature::sevEs), MkPair(5, Feature::transparentEncryption)])), MkPair(Vmcb::virtEnables, CpuModel::bitsFor(c, [MkPair(2, Feature::ibsVirt), MkPair(3, Feature::pmcVirt)]))]) }
+
+    // If the count is a power of two, higher bits are taken as reserved.
+    fn asidBits(c: CpuModel) → Bits(32) {
+        let last = CpuModel::asidCount(c) - bv(1, 32);
+        if beq(CpuModel::asidCount(c) & last, bv(0, 32)) { last } else { Bits::allOnes(32) }
+    }
+
+    // The words of controls that have reserved bits, with the bits that are defined.
+    fn partlyDefined(c: CpuModel) → List<Pair<Nat, Bits(64)>> { [MkPair(Vmcb::exceptionIntercepts, BitVec::complement(Masks::bitsAt([2, 9]))), MkPair(Vmcb::svmIntercepts, span(0, 15) | span(32, if CpuModel::has(c, Feature::invlpgb) { 4 } else { 5 }) | CpuModel::bitsFor(c, [MkPair(36, Feature::tlbiControl), MkPair(37, Feature::busLockThreshold), MkPair(38, Feature::idleHltIntercept)])), MkPair(Vmcb::pauseFilter, bitsIf(CpuModel::has(c, Feature::pauseFilter), span(48, 16)) | bitsIf(CpuModel::has(c, Feature::pauseThreshold), span(32, 16))), MkPair(Vmcb::asid, Bits::zext(64, asidBits(c)) | span(32, 8) | CpuModel::bitsFor(c, [MkPair(40, Feature::eraps), MkPair(41, Feature::eraps)])), MkPair(Vmcb::intControl, span(0, 4) | span(16, 4) | span(32, 8) | Masks::bitsAt([Vmcb::vIrq, Vmcb::vIgnTpr, Vmcb::vIntrMasking]) | CpuModel::bitsFor(c, [MkPair(Vmcb::vGif, Feature::vgif), MkPair(Vmcb::vGifEnable, Feature::vgif), MkPair(Vmcb::vNmi, Feature::vnmi), MkPair(Vmcb::vNmiMask, Feature::vnmi), MkPair(Vmcb::vNmiEnable, Feature::vnmi), MkPair(Vmcb::x2AvicEnable, Feature::x2avic), MkPair(Vmcb::avicEnable, Feature::avic)])), MkPair(Vmcb::interruptShadow, span(0, 2)), MkPair(Vmcb::nestedControl, CpuModel::bitsFor(c, [MkPair(Vmcb::npEnable, Feature::nestedPaging), MkPair(Vmcb::gmetEnable, Feature::gmet), MkPair(Vmcb::sssEnable, Feature::sssCheck), MkPair(Vmcb::rogptEnable, Feature::rogpt), MkPair(Vmcb::tlbiEnable, Feature::tlbiControl), MkPair(Vmcb::pmlEnable, Feature::pml)])), MkPair(Vmcb::eventInj, BitVec::complement(span(12, 19))), MkPair(Vmcb::virtEnables, CpuModel::bitsFor(c, [MkPair(0, Feature::lbrVirt), MkPair(1, Feature::vmsaveVirt)])), MkPair(Vmcb::cleanBits, BitVec::complement(Masks::high32)), MkPair(Vmcb::pmlIndex, span(0, 16)), MkPair(Vmcb::vmsaPointer, span(12, 40)), MkPair(Vmcb::vmgexitCpl, span(0, 8)), MkPair(Vmcb::busLocks, span(0, 16)), MkPair(Vmcb::updateIrr - 4, Masks::bitsAt([32])), MkPair(Vmcb::allowedSevFeatures, BitVec::complement(Masks::bitsAt([62]))), MkPair(Vmcb::guestSevFeatures, span(0, 62)), MkPair(Save::specCtrl, BitVec::complement(bitsIf(CpuModel::has(c, Feature::specCtrlVirt), BitVec::complement(CpuModel::bitsFor(c, AmdMsr::specCtrlBits)))))] }
+
+    // The reserved words of Table B-1.
+    fn unusedWords → List<Nat> { append([0x18, 0x20, 0x28, 0x30, 0xE8, 0x100, 0x128, 0x148], append(List::map(|x| 0x180 + (8 * x), List::range(9)), List::map(|x| 0x1D8 + (8 * x), List::range(65)))) }
+
+    fn defined(c: CpuModel) → Vmcb { Vmcb::setWords(Bits::allOnes(16384), append(partlyDefined(c), List::map(|x| MkPair(x, bv(0, 64)), unusedWords))) }
+
+    fn knownFlushes(v: Vmcb, c: CpuModel) → Option<List<TlbFlush>> { Option::filter(|_| CpuModel::has(c, Feature::flushByAsid) || ble(Vmcb::tlbCommand(v), 1), Vmcb::flushes(v)) }
+
+    // A separate width for guest-physical addresses is modelled only if it covers all that the
+    // host's tables can map.
+    fn plainGuestWidth(c: CpuModel, host: Regs) → Bool {
+        let width = Bits::field(CpuModel::addressLeaf(c).eax, 16, 8);
+        beq(width, 0) || (ble(min(CpuModel::physBits(c), Cr4::linearBits(host.cr4)), width) && ble(width, CpuModel::physBits(c)))
+    }
+
+    // The block without its reserved bits, but for those that an exit may copy.
+    fn inForce(raw: Vmcb) → Sem(Vmcb) {
+        let c <- Sem::cpu;
+        let v: Vmcb = raw & defined(c);
+        <- Fault::stuckUnless(beq(raw & unmodelled(c), bv(0, 16384)) && (! CpuModel::has(c, Feature::fred)));
+        <- Fault::stuckUnless((! Vmcb::nests(v)) || plainGuestWidth(c, (<- Sem::regs)));
+        <- Fault::stuckIf((<- Sem::showsIf(Choice::oddVmcb, bne(v, raw) || Option::isNone(knownFlushes(v, c)))));
+        Sem::pure(Vmcb::fill(Vmcb::setWords(v, [MkPair(Vmcb::eventInj, Vmcb::word(raw, Vmcb::eventInj))]), [Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = Vmcb::word(raw, Vmcb::intControl))]))
+    }
+
+    // The byte ranges behind each clean bit, then those that no defined bit covers.
+    fn cleanGroups → List<List<Pair<Nat, Nat>>> { [[MkPair(0, 0x18), MkPair(Vmcb::pauseFilter + 6, 2), MkPair(Vmcb::tscOffset, 8)], [MkPair(Vmcb::iopmBase, 16)], [MkPair(Vmcb::asid, 4)], [MkPair(Vmcb::intControl, 8)], [MkPair(Vmcb::nestedControl, 8), MkPair(Vmcb::nestedCr3, 8), MkPair(Save::pat, 8)], [MkPair(Save::efer, 8), MkPair(Save::cr4, 24)], [MkPair(Save::dr7, 16)], [MkPair(Save::gdtr, 16), MkPair(Save::idtr, 16)], [MkPair(Save::es, 64), MkPair(Save::cpl, 1)], [MkPair(Save::cr2, 8)], [MkPair(Save::debugCtl, 40)], List::map(|x| MkPair(x, 8), [Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable, Vmcb::physicalTable]), [MkPair(Save::sCet, 24)], [MkPair(Vmcb::pauseFilter, 6), MkPair(Vmcb::virtEnables, 8), MkPair(Vmcb::busLocks, 2), MkPair(Vmcb::pmlBase, 16), MkPair(Save::debugExtnCtl, 8), MkPair(Save::specCtrl, 8)]] }
+
+    // An undefined bit, up to bit 30, is set.
+    fn spareClean(v: Vmcb) → Bool { bne(Bits::field(Vmcb::word(v, Vmcb::cleanBits), 13, 18), 0) }
+
+    // With `spare`, also the fields that have no bit.
+    fn markedClean(v: Vmcb, spare: Bool) → List<Pair<Nat, Nat>> {
+        let x = Bits::setBit(Vmcb::word(v, Vmcb::cleanBits), 13, spare);
+        List::flatMap(|y| y.fst, List::filter(|y| Bits::bit(x, y.snd), List::zipIdx(cleanGroups)))
+    }
+
+    // The range belongs to a feature that is off.
+    fn leavesOut(v: Vmcb, first: Nat) → Bool { (beq(first, Save::debugCtl) && (! Vmcb::swapsBranches(v))) || (List::contains([Vmcb::nestedCr3, Save::pat], first) && (! Vmcb::nests(v))) || (List::contains([Vmcb::backingPage, Vmcb::physicalTable], first) && (! Vmcb::flag(v, Vmcb::avicEnable))) || (List::contains([Vmcb::apicBar, Vmcb::logicalTable], first) && (! Vmcb::xAvic(v))) }
+
+    // What is marked clean and used is as this processor's last exit left it. Otherwise VMRUN is
+    // undefined.
+    fn matchesCache(v: Vmcb, spare: Bool, cached: Option<Vmcb>) → Bool { List::all(markedClean(v, spare), |y| Option::any(|old| leavesOut(v, y.fst) || ((! leavesOut(old, y.fst)) && beq(Bits::field(v ^ old, 8 * y.fst, 8 * y.snd), 0)), cached)) }
+
+    // Where the maps of ports and MSRs end.
+    fn mapEnds(v: Vmcb) → List<Nat> { List::map(A = Pair<Nat, Nat>, |x| (Vmcb::frame(v, x.fst) + x.snd) * Address::pageBytes, [MkPair(Vmcb::iopmBase, 3), MkPair(Vmcb::msrpmBase, 2)]) }
+
+    fn injectsException(v: Vmcb, test: Nat → Bool) → Bool { EventWord::isOneOf(Vmcb::injected(v), [EventKind::hardwareException]) && test(Bits::toNat(EventWord::vector(Vmcb::injected(v)))) }
+
+    fn lacksBits(v: Vmcb, c: CpuModel) → Bool { (! Bits::subsetOf(Vmcb::word(v, Save::cr4), Cr4::implemented(c))) || (! Bits::subsetOf(Vmcb::word(v, Save::efer), Efer::implemented(c) | Efer::unused)) || (CpuModel::has(c, Feature::cetSs) && CetMsr::lacksBits(c, Vmcb::word(v, Save::sCet))) }
+
+    fn lacksBitsBut(v: Vmcb, c: CpuModel, eferBits: List<Nat>) → Bool { lacksBits(Vmcb::setWords(v, [MkPair(Save::efer, Vmcb::word(v, Save::efer) & (BitVec::complement(Masks::bitsAt(eferBits))))]), c) }
+
+    fn roots(v: Vmcb) → List<Bits(64)> { Cons(Vmcb::word(v, Save::cr3), if Vmcb::nests(v) { [Vmcb::word(v, Vmcb::nestedCr3)] } else { Nil }) }
+
+    // The vector names an exception; 64-bit code has no #OF or #BR. APM 2 8.2.
+    fn injectable(r: Regs, vector: Nat) → Bool { List::contains([0, 1, 3, 6, 7, 8, 10, 11, 12, 13, 14, 16, 17, 18, 19, 21, 28, 29, 30], vector) || (List::contains([4, 5], vector) && (! Regs::in64BitMode(r))) }
+
+    // The guest's mode does not raise the exception.
+    fn foreign(r: Regs, vector: Nat) → Bool { (List::contains([10, 11, 17], vector) && (! r.cr0.pe)) || (beq(vector, 14) && (! r.cr0.pg)) || (beq(vector, 21) && (! r.cr4.cet)) }
+
+    fn hasAsid(v: Vmcb, c: CpuModel) → Bool { Bits::ult(Vmcb::guestAsid(v), CpuModel::asidCount(c)) }
+
+    // The pointers that AVIC uses, or all four.
+    fn apicPointers(v: Vmcb, all: Bool) → List<Bits(64)> {
+        let more = if all || Vmcb::xAvic(v) { [Vmcb::apicBar, Vmcb::logicalTable] } else { Nil };
+        if Vmcb::flag(v, Vmcb::avicEnable) { List::map(Vmcb::word(v), Cons(Vmcb::backingPage, Cons(Vmcb::physicalTable, more))) } else { Nil }
+    }
+
+    fn avicRunnable(v: Vmcb) → Bool { (Vmcb::nests(v) || (! Vmcb::flag(v, Vmcb::avicEnable))) && List::all(apicPointers(v, false), |x| beq(x >> 52, bv(0, 64))) }
+
+    fn apicUnaligned(v: Vmcb) → Bool { Vmcb::flag(v, Vmcb::avicEnable) && List::any([Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable], |x| bne(Bits::field(v, 8 * x, 12), 0)) }
+
+    // These bits are reserved even while AVIC is off.
+    fn apicReserved(v: Vmcb) → Bool { List::any([Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable, Vmcb::physicalTable], |x| bne(Vmcb::word(v, x) >> 52, bv(0, 64))) || bne(Bits::field(v, 8 * Vmcb::logicalTable, 12), 0) }
+
+    fn apicLimit(v: Vmcb, c: CpuModel) → Nat { if Vmcb::xAvic(v) { 255 } else if CpuModel::has(c, Feature::x2avicExtended) { 4095 } else { 511 } }
+
+    // `r` holds the guest's registers.
+    fn illegal(v: Vmcb, c: CpuModel, host, r: Regs) → Bool { List::contains([! r.efer.svme, r.cr0.nw && (! r.cr0.cd), List::any([Save::cr0, Save::dr6, Save::dr7], |x| bne(Vmcb::word(v, x) >> 32, bv(0, 64))), lacksBitsBut(v, c, List::map(|x| x.fst, Efer::optional)), r.efer.lma && bne(Vmcb::word(v, Save::cr3) >> 52, bv(0, 64)), r.efer.lme && r.cr0.pg && ((! r.cr4.pae) || (! r.cr0.pe) || beq(Segment::codeSize(r.cs), reserved)), ! Vmcb::intercepts(v, SvmExit::vmrun), List::any(mapEnds(v), |x| blt(pow(2, CpuModel::physBits(c)), x)), beq(Vmcb::guestAsid(v), bv(0, 32)), EventWord::isOneOf(Vmcb::injected(v), [EventKind::reserved, EventKind::privilegedException, EventKind::softwareException, EventKind::other]), injectsException(v, |x| ! injectable(r, x)), r.cr4.cet && (! r.cr0.wp), Vmcb::flag(v, Vmcb::vNmiEnable) && (! Vmcb::intercepts(v, SvmExit::nmi)), if Vmcb::flag(v, Vmcb::avicEnable) { blt(apicLimit(v, c), Vmcb::lastApic(v)) } else { Vmcb::flag(v, Vmcb::x2AvicEnable) }, List::any(apicPointers(v, false), |x| bne(Bits::field(x, CpuModel::physBits(c), 52 - CpuModel::physBits(c)), 0)), Vmcb::control(v, Vmcb::sssEnable) && (! Vmcb::nests(v)) && host.cr4.pae && host.efer.nxe, Vmcb::nests(v) && ((! host.cr0.pg) || (! PagingMsr::validPat(r.pat)))], true) }
+
+    // Usually refused, among them the exceptions of encrypted guests. EFER.MCOMMIT is accepted
+    // without the feature.
+    fn usuallyIllegal(v: Vmcb, c: CpuModel) → Bool { List::any(roots(v), |x| bne(x >> 52, bv(0, 64))) || injectsException(v, List::contains([28, 29])) || lacksBitsBut(v, c, [17]) || (! avicRunnable(v)) }
+
+    // The manual neither clearly allows nor clearly refuses these.
+    fn mayRefuse(v: Vmcb, c: CpuModel) → Bool { lacksBits(v, CpuModel::asReported(c)) || List::any(mapEnds(v), |x| ble(pow(2, CpuModel::plainBits(c)), x)) || (! hasAsid(v, c)) || bne(Vmcb::word(v, Save::cr3) >> CpuModel::physBits(c), bv(0, 64)) || (Vmcb::control(v, Vmcb::sssEnable) && (! Vmcb::nests(v))) || bne(Vmcb::word(v, if Vmcb::nests(v) { Vmcb::nestedCr3 } else { Save::cr3 }) >> CpuModel::plainBits(c), bv(0, 64)) || List::any(apicPointers(v, true), |x| bne(x >> CpuModel::plainBits(c), bv(0, 64))) || (Vmcb::swapsBranches(v) && CpuModel::has(c, Feature::lbrStack) && bne(Bits::setBit(Vmcb::word(v, Save::debugExtnCtl), 6, false), bv(0, 64))) || (EventWord::isOneOf(Vmcb::injected(v), [EventKind::external]) && beq(EventWord::vector(Vmcb::injected(v)), VectorOf::vmmCommunication)) || injectsException(v, |n| beq(n, 21) && (! CpuModel::reports(c, Feature::cetSs))) }
+
+    // Usually accepted, though the manual refuses a user shadow stack in virtual-8086 mode.
+    fn usuallyLegal(v: Vmcb, r: Regs) → Bool { injectsException(v, foreign(r)) || (r.cr4.cet && r.cet.user.shStkEn && r.systemFlags.vm) }
+
+    fn refuses(v: Vmcb, host, r: Regs) → Sem(Bool) {
+        let c <- Sem::cpu;
+        if illegal(v, c, host, r) { Sem::pure(true) } else if usuallyIllegal(v, c) { Sem::pure(! (<- Sem::shows(Choice::svmEffectsFree))) } else if mayRefuse(v, c) { Sem::pure(! (<- Sem::anyBool)) } else { if (<- Sem::showsIf(Choice::svmEffectsFree, usuallyLegal(v, r))) { Sem::pure(true) } else { if (<- Sem::showsIf(Choice::vmrunChecksPdptes, Paging::usesPae(Regs::paging(r)) && (! Vmcb::nests(v)))) { Vmcb::hasBadPdpte(Regs::paging(r)) } else { Sem::pure(false) } } }
+    }
+
+    // Whether a VMCB that was refused would have passed without its event.
+    fn refusedForEvent(v: Vmcb, host, r: Regs) → Sem(Bool) {
+        let c <- Sem::cpu;
+        let bad: Vmcb → Bool = |x| illegal(x, c, host, r) || usuallyIllegal(x, c);
+        let rest = Vmcb::setWords(v, [MkPair(Vmcb::eventInj, bv(0, 64))]);
+        if (! EventWord::valid(Vmcb::injected(v))) || bad(rest) { Sem::pure(false) } else if bad(v) && (! mayRefuse(rest, c)) { Sem::pure(true) } else { Sem::anyBool }
+    }
+
+    // CS is present, has no system type and does not expand down. Outside virtual-8086 mode it is
+    // code, or data as after a reset.
+    fn usableCode(v: Vmcb, r: Regs) → Bool {
+        let d = Vmcb::descriptor(v, Save::cs);
+        {
+            let s = Descriptor::segment(d, Selector::null(Segment::ring0));
+            Descriptor::present(d) && (! Descriptor::isSystem(d)) && bne(Bits::field(Descriptor::type(d), 2, 2), 1) && (Segment::isCode(s) || Regs::inV86Mode(r) || ((Segment::writable(s) || Regs::inRealMode(r)) && List::contains([CodeSize::code16, CodeSize::code32], Descriptor::codeSize(d))))
+        }
+    }
+
+    // Paged real mode needs page faults intercepted (APM 2 15.19), and only 64-bit code may start
+    // above 4 GiB (AMD erratum 1393).
+    fn runnable(v: Vmcb, c: CpuModel, r: Regs) → Bool { Regs::consistent(r) && (! r.cr0.cd) && hasAsid(v, c) && usableCode(v, r) && beq(Size32Up::wrap(Regs::addressWidth(r), r.rip), r.rip) && (! lacksBits(v, c)) && avicRunnable(v) && ((! Vmcb::logs(v)) || CpuModel::aligned(c, 12, Vmcb::word(v, Vmcb::pmlBase))) && Option::isSome(Efer::ofBits(Vmcb::word(v, Save::efer) & (BitVec::complement(Efer::unused)))) && (r.cr0.pe || (! r.cr0.pg) || Vmcb::intercepts(v, SvmExit::exception(VectorOf::pageFault))) }
+
+    // CS is data that does not act as code would, though APM 2 15.5.1 ignores its type.
+    fn codeIsData(r: Regs) → Bool {
+        match r.cs.kind {
+            dataSegment(_, writable, _) => (! Regs::in8086Mode(r)) || (! writable),
+            _ => false
+        }
+    }
+
+    fn contradicts(v: Vmcb, r: Regs) → Bool { bne(Efer::known(Vmcb::word(v, Save::efer)).lma, r.efer.lma) || bne(SystemFlags::ofBits(Vmcb::word(v, Save::rflags)).vm, r.systemFlags.vm) || blt(3, Bits::field(v, 8 * Save::cpl, 8)) || List::any([Save::es, Save::ss, Save::ds], Vmcb::namesSystem(v)) || (EventWord::hasErrorCode(Vmcb::injected(v)) && (EventWord::isOneOf(Vmcb::injected(v), [EventKind::external, EventKind::nmi, EventKind::softwareInterrupt]) || injectsException(v, List::contains([3, 4])))) || apicUnaligned(v) || apicReserved(v) || codeIsData(r) }
+}

@@ -1,0 +1,45 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Reporting a pending x87 exception.
+// Translated from Rattle's X86/Insn/X87/Wait.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Prog;
+import x86::Sem::Breakpoint;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::X87;
+
+namespace Wait {
+    // End the delay after STI or a load of SS. A trap that it held back may be taken.
+    fn endDelayForX87 → Sem(Unit) {
+        let start <- Sem::startRegs;
+        <- Sem::persist(|r| r with { interruptShadow = InterruptShadow::none });
+        <- Sem::whenShownIf(Choice::errorSignalFree, start.systemFlags.tf && beq(start.interruptShadow, InterruptShadow::movSs), Sem::raise(Exception::debug(DebugCause::singleStep)));
+        Breakpoint::memoryBreakpoint
+    }
+
+    // Wait before this instruction for an interrupt or an outside signal.
+    fn ferrFreeze → Sem(Unit) {
+        <- endDelayForX87;
+        Sem::stop(Stop::waiting(false))
+    }
+
+    fn raiseX87Error → Sem(Unit) {
+        <- Sem::whenShownIf(Choice::x87ErrorEndsDelay, bne((<- Sem::startRegs).interruptShadow, InterruptShadow::none), {
+            <- endDelayForX87;
+            Sem::lift(Prog::exit(Exit::resume))
+        });
+        Sem::raise(Exception::x87Error)
+    }
+
+    // Report an x87 exception that an earlier instruction left pending. Without CR0.NE a signal from
+    // outside decides whether it is ignored. SDM 1 8.7.2, APM 1 6.8.6.3.
+    fn x87Wait → Sem(Unit) {
+        let r <- Sem::regs;
+        Sem::when(X87::pending(r.x87), if r.cr0.ne { raiseX87Error } else { Sem::maybe(ferrFreeze) })
+    }
+}

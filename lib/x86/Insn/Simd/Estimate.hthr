@@ -1,0 +1,147 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Estimates of `1 / x` and `1 / √x`. The processor picks a number within the documented relative
+// error; no exception is raised. SDM 2B RCPPS, 2C VRCP14PD and VRCPPH; APM 4 the same;
+// AVX10.2 7.12 and 7.15.
+// Translated from Rattle's X86/Insn/Simd/Estimate.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::FloatArith;
+import x86::Arith::FloatCompare;
+import x86::Arith::Ieee;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Sem::Sem;
+import x86::State::Mxcsr;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+
+inductive Accuracy {
+    coarse,
+    fine(precision: Precision)
+}
+
+namespace Accuracy {
+    fn precision(x: Accuracy) → Precision {
+        match x {
+            coarse => Precision::single,
+            fine(p) => p
+        }
+    }
+
+    // The bound on the relative error, in multiples of `2 ^ -14`.
+    fn error(x: Accuracy) → Nat {
+        match x {
+            coarse => 6,
+            fine(half) => 9,
+            fine(bfloat16) => 65,
+            fine(_) => 1
+        }
+    }
+
+    // The order of the bound: the coarse and half-precision estimates may reach it.
+    fn within(x, y: Nat, z: Accuracy) → Bool {
+        match z {
+            coarse => ble(x, y),
+            fine(half) => ble(x, y),
+            fine(_) => blt(x, y)
+        }
+    }
+}
+
+namespace EstimateOp {
+    // The result `y` solves `y ^ root * x = 1`.
+    fn root(x: EstimateOp) → Nat {
+        match x {
+            rcp => 1,
+            rsqrt => 2
+        }
+    }
+
+    fn result(x: EstimateOp, y: Accuracy) → ChipResult {
+        match (x, y) {
+            (rcp, coarse) => ChipResult::rcp,
+            (rsqrt, coarse) => ChipResult::rsqrt,
+            (rcp, fine(bfloat16)) => ChipResult::rcpBf16,
+            (rsqrt, fine(bfloat16)) => ChipResult::rsqrtBf16,
+            (rcp, fine(_)) => ChipResult::rcp14,
+            (rsqrt, fine(_)) => ChipResult::rsqrt14
+        }
+    }
+
+    // The true result; a root is rounded down to a whole unit.
+    fn exact(t: FloatFormat, y: EstimateOp, v: FloatValue) → ExactResult {
+        match (y, v) {
+            (rsqrt, finite(false, u)) => if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, Nat::sqrt(pow(Ieee::one(t), 3) / u), 1) },
+            (rsqrt, finite(true, u)) => if beq(u, 0) { ExactResult::infinite(true) } else { ExactResult::invalid },
+            (rsqrt, infinity(true)) => ExactResult::invalid,
+            (_, _) => Ieee::div(t, FloatValue::finite(false, Ieee::one(t)), v)
+        }
+    }
+}
+
+namespace Estimate {
+    // Whether a magnitude is allowed for an operand of `u` units. An estimate below the normal range
+    // becomes zero, or a denormal that may be off by one more unit.
+    fn withinError(t: FloatFormat, c: Mxcsr, a: Accuracy, root, u: Nat, result: FloatValue) → Bool {
+        let product: Nat → Nat = |v| pow(pow(2, 14) * v, root) * u;
+        {
+            let low = pow(pow(2, 14) - Accuracy::error(a), root) * pow(Ieee::one(t), root + 1);
+            {
+                let high = pow(pow(2, 14) + Accuracy::error(a), root) * pow(Ieee::one(t), root + 1);
+                match result {
+                    finite(_, v) => if ble(Ieee::smallestNormal(t), v) { Accuracy::within(low, product(v), a) && Accuracy::within(product(v), high, a) } else if c.flushToZero { beq(v, 0) && blt(low, product(Ieee::smallestNormal(t))) } else { Accuracy::within(low, product(v + 1), a) && Accuracy::within(product(v - 1), high, a) },
+                    _ => false
+                }
+            }
+        }
+    }
+}
+
+namespace Accuracy {
+    // A fine estimate is exact when the result is a power of two. SDM 2C VRCP14PD, VRSQRT14PD.
+    fn exactOn(root, u: Nat, z: Accuracy) → Bool {
+        match z {
+            coarse => false,
+            fine(p) => beq(u, pow(2, Nat::log2(u))) && beq((Nat::log2(u) + Nat::log2(Ieee::one(Precision::format(p)))) % root, 0)
+        }
+    }
+
+    // Only the two denormal switches matter.
+    fn control(x: Accuracy) → Sem(Mxcsr) {
+        match x {
+            coarse => Sem::pure(Mxcsr::flushing),
+            fine(bfloat16) => Sem::pure(Mxcsr::flushing),
+            fine(half) => { Sem::pure(if (<- Sem::shows(Choice::halfEstimateFlushes)) { Mxcsr::flushing } else { Mxcsr::initial }) },
+            fine(_) => { Sem::pure(Rounding::apply((<- Sem::regs).mxcsr, Rounding::static(RoundMode::nearest))) }
+        }
+    }
+}
+
+namespace Estimate {
+    fn estimate(op: EstimateOp, a: Accuracy, c: Mxcsr, x: Bits(FloatFormat::width(Precision::format(Accuracy::precision(a))))) → Sem(Bits(FloatFormat::width(Precision::format(Accuracy::precision(a))))) {
+        let t = Precision::format(Accuracy::precision(a));
+        {
+            let best = Ieee::unary(t, c, EstimateOp::exact(t, op), x).value;
+            match Ieee::unpack(t, c, x) {
+                finite(s, u) => match Ieee::unpack(t, c, best) {
+                    finite(_, _) => { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(EstimateOp::root(op), u, a))) { Sem::pure(best) } else { Sem::boundedResult(EstimateOp::result(op, a), [Bits::toNat(x), if c.flushToZero { 1 } else { 0 }], |y| beq(Bits::msb(y), s) && withinError(t, c, a, EstimateOp::root(op), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
+                    _ => Sem::pure(best)
+                },
+                _ => Sem::pure(best)
+            }
+        }
+    }
+
+    fn estimateLanes({ n: Nat }, op: EstimateOp, a: Accuracy, lanes: List<Nat>, x: Bits(n)) → Sem(Bits(n)) {
+        let c <- Accuracy::control(a);
+        let results <- Sem::mapM(|i| estimate(op, a, c, Bits::lane(x, FloatFormat::width(Precision::format(Accuracy::precision(a))), i)), lanes);
+        Sem::pure(Lanes::setLanes(x, List::zip(lanes, results)))
+    }
+}

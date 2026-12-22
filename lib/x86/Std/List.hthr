@@ -18,6 +18,7 @@
 // Translated from Rattle's X86/Std/List.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
 import x86::Init::Basic;
+import x86::Std::Fin;
 import x86::Std::Nat;
 
 namespace List {
@@ -30,6 +31,20 @@ namespace List {
 
     fn range(n: Nat) → List<Nat> { range'(0, n) }
 
+    fn finRange(n: Nat) → List<Fin(n)> {
+        match n {
+            Zero => Nil,
+            Succ(n) => Cons(Fin::first(n), List::map(Fin::succ, finRange(n)))
+        }
+    }
+}
+
+inductive Member<A>(a: A): List<A> → Sort {
+    head(xs: List<A>): Member(a, Cons(a, xs)),
+    tail(x: A, xs: List<A>, x': Member(a, xs)): Member(a, Cons(x, xs))
+}
+
+namespace List {
     fn length<A>(x: List<A>) → Nat {
         match x {
             Nil => 0,
@@ -48,6 +63,13 @@ namespace List {
         match x {
             Nil => d,
             Cons(x, _) => x
+        }
+    }
+
+    fn head_opt<A>(x: List<A>) → Option<A> {
+        match x {
+            Nil => None,
+            Cons(x, _) => Some(x)
         }
     }
 
@@ -78,6 +100,14 @@ namespace List {
         }
     }
 
+    fn eraseIdx<A>(x: List<A>, i: Nat) → List<A> {
+        match (x, i) {
+            (Nil, _) => Nil,
+            (Cons(x, xs), Zero) => xs,
+            (Cons(x, xs), Succ(i)) => Cons(x, eraseIdx(xs, i))
+        }
+    }
+
     fn all<A>(x: List<A>, p: A → Bool) → Bool {
         match x {
             Nil => true,
@@ -93,6 +123,16 @@ namespace List {
     }
 
     fn contains<A>(inst i: DecidableEq<A>, xs: List<A>, a: A) → Bool { any(xs, |x| beq(a, x)) }
+
+    fn idxOf<A>(inst i: DecidableEq<A>, a: A, y: List<A>) → Nat {
+        match y {
+            Nil => 0,
+            Cons(x, xs) => match beq(x, a) {
+                true => 0,
+                false => Succ(idxOf(a, xs))
+            }
+        }
+    }
 
     fn filter<A>(p: A → Bool, y: List<A>) → List<A> {
         match y {
@@ -124,6 +164,17 @@ namespace List {
         }
     }
 
+    // Removes the first element equal to `a`.
+    fn erase<A>(inst i: DecidableEq<A>, x: List<A>, a: A) → List<A> {
+        match x {
+            Nil => Nil,
+            Cons(x, xs) => match beq(x, a) {
+                true => xs,
+                false => Cons(x, erase(xs, a))
+            }
+        }
+    }
+
     fn flatten<A>(x: List<List<A>>) → List<A> {
         match x {
             Nil => Nil,
@@ -139,6 +190,14 @@ namespace List {
     }
 
     fn zipIdx<A>(xs: List<A>) → List<Pair<A, Nat>> { zipIdxFrom(xs, 0) }
+
+    // Lean's `Option.toList`.
+    fn ofOption<A>(x: Option<A>) → List<A> {
+        match x {
+            None => Nil,
+            Some(a) => [a]
+        }
+    }
 
     fn foldl<A, B>(f: B → A → B, b: B, z: List<A>) → B {
         match z {
@@ -157,7 +216,24 @@ namespace List {
         }
     }
 
+    fn findSome_opt<A, B>(f: A → Option<B>, y: List<A>) → Option<B> {
+        match y {
+            Nil => None,
+            Cons(x, xs) => match f(x) {
+                Some(y) => Some(y),
+                None => findSome_opt(f, xs)
+            }
+        }
+    }
+
     fn flatMap<A, B>(f: A → List<B>, xs: List<A>) → List<B> { flatten(List::map(f, xs)) }
+
+    fn zip<A, B>(x: List<A>, y: List<B>) → List<Pair<A, B>> {
+        match (x, y) {
+            (Cons(x, xs), Cons(y, ys)) => Cons(MkPair(x, y), zip(xs, ys)),
+            (_, _) => Nil
+        }
+    }
 
     fn lookup<A, B>(inst i: DecidableEq<A>, a: A, y: List<Pair<A, B>>) → Option<B> {
         match y {
@@ -166,6 +242,14 @@ namespace List {
                 true => Some(x.snd),
                 false => lookup(a, xs)
             }
+        }
+    }
+
+    fn set<A>(x: List<A>, i: Nat, a: A) → List<A> {
+        match (x, i) {
+            (Nil, _) => Nil,
+            (Cons(x, xs), Zero) => Cons(a, xs),
+            (Cons(x, xs), Succ(i)) => Cons(x, set(xs, i, a))
         }
     }
 }

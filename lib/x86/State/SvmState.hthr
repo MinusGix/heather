@@ -29,6 +29,11 @@ instance DecidableEq<AvicPages> {
     beq := AvicPages::same
 }
 
+namespace AvicPages {
+    // They share the table or the root. Processors of one guest may use copies of one of the two.
+    fn sameGuest(a, b: AvicPages) → Bool { beq(a.table, b.table) || beq(a.root, b.root) }
+}
+
 record SvmGuest {
     address: PAddr,
     saveArea: PAddr,

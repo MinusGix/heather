@@ -1,0 +1,87 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of bit tests, scans, counts and fields, SETcc and CRC32.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/BitOps.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Feature;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::GeneralField;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Encode::Field::{ Field::cond, Field::flagEffect, Field::nd, Field::regGpr, Field::regSource, Field::rm, Field::rmGpr, Field::rmwDest, Field::vvvvGpr };
+import x86::Encode::GeneralField::{ GeneralField::bitIndex };
+
+namespace BitOps {
+    // `code` is the legacy opcode and `moved` the promoted one.
+    fn count(code, moved: Nat, f: Feature, x: List<Operands>, v: FlagEffect) → List<Form> {
+        match v {
+            set => append(Form::op(code, [When::mandatory(MandatoryPrefix::pF3), When::has(f)], x), Form::promoted(moved, [When::has(f)], append(x, [Field::flagEffect(FlagEffect::set)]))),
+            keep => Form::promoted(moved, [When::has(f)], append(x, [Field::flagEffect(FlagEffect::keep)]))
+        }
+    }
+
+    fn blsPlace(x: BlsOp) → Nat {
+        match x {
+            blsr => 1,
+            blsmsk => 2,
+            blsi => 3
+        }
+    }
+
+    // BSF
+    // BSR
+    // TZCNT
+    // LZCNT
+    fn bitOpsForms(x: BitOps) → List<Form> {
+        match x {
+            bt(sz, base, offset) => append(Form::op(0x0FA3, Nil, [Field::opSize(sz), Field::rm(base), Field::regSource(offset)]), Form::op(0x0FBA, [When::digit(4)], [Field::opSize(sz), Field::rm(base), GeneralField::bitIndex(offset)])),
+            bitModify(bts, sz, base, offset) => append(Form::op(0x0FAB, Nil, [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]), Form::op(0x0FBA, [When::digit(5)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)])),
+            bitModify(btr, sz, base, offset) => append(Form::op(0x0FB3, Nil, [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)]), Form::op(0x0FBA, [When::digit(6)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)])),
+            bitModify(btc, sz, base, offset) => append(Form::op(0x0FBA, [When::digit(7)], [Field::opSize(sz), Field::rmwDest(base), GeneralField::bitIndex(offset)]), Form::op(0x0FBB, Nil, [Field::opSize(sz), Field::rmwDest(base), Field::regSource(offset)])),
+            scan(low, sz, dst, src) => Form::op(0x0FBC, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
+            scan(high, sz, dst, src) => Form::op(0x0FBD, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
+            countZeros(low, sz, dst, src, e) => count(0x0FBC, 0x04F4, Feature::bmi1, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
+            countZeros(high, sz, dst, src, e) => count(0x0FBD, 0x04F5, Feature::lzcnt, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
+            popcnt(sz, dst, src, e) => count(0x0FB8, 0x0488, Feature::popcnt, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)], e),
+            bls(o, sz, dst, src, e) => Form::vectorIf([When::digit(blsPlace(o))], MandatoryPrefix::np, 0x0F38F3, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::vvvvGpr(dst), Field::rm(src), Field::flagEffect(e)]),
+            andn(sz, dst, left, right, e) => Form::vector(MandatoryPrefix::np, 0x0F38F2, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(left), Field::rm(right), Field::flagEffect(e)]),
+            bextr(sz, dst, src, control, e) => Form::vector(MandatoryPrefix::np, 0x0F38F7, [Line::vexOrApx([Feature::bmi1], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(control), Field::flagEffect(e)]),
+            bzhi(sz, dst, src, index, e) => Form::vector(MandatoryPrefix::np, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src), Field::vvvvGpr(index), Field::flagEffect(e)]),
+            pdep(sz, dst, src, mask) => Form::vector(MandatoryPrefix::pF2, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(src), Field::rm(mask)]),
+            pext(sz, dst, src, mask) => Form::vector(MandatoryPrefix::pF3, 0x0F38F5, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::vvvvGpr(src), Field::rm(mask)]),
+            setcc(c, dst) => append(Form::op(0x0F90, Nil, [Field::cond(c), Field::rm(dst)]), Form::map4(0x0440, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], [Field::cond(c), Field::rm(dst)])),
+            setzucc(c, dst) => Form::map4(0x0440, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], [Field::nd, Field::cond(c), Field::rmGpr(dst)]),
+            crc32(sz, dst, src) => {
+                let parts: List<Operands> = [Field::opSizeOrByte(sz), Field::regGpr(dst), Field::rm(src)];
+                append(Form::op(0x0F38F0, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::sse42)], parts), Form::map4(0x04F0, [When::noRep, When::has(Feature::sse42)], parts))
+            }
+        }
+    }
+}

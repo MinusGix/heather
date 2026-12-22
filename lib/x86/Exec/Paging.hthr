@@ -1,0 +1,178 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Executable versions of the paging and interrupt rules. An oracle names the rule and the
+// positions, among the walks usable for the address, of those it uses; `e` is the entry read.
+// Translated from Rattle's X86/Exec/Paging.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::ApicRules;
+import x86::Machine::Guest::Arrival;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Machine::Tlb;
+import x86::Machine::Walk;
+import x86::State::Apic;
+import x86::State::Interrupt;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Uintr;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+inductive FillOracle {
+    extend(table: Nat, la: Bits(64)),
+    setAccessed(table: Nat, la: Bits(64))
+}
+
+inductive TranslateOracle {
+    noWalk,
+    cached(walk: Nat),
+    setDirty(table: Nat),
+    fault(table: Nat),
+    outsideRam(table: Nat, other: Bits(64)),
+    // In a guest: a page fault and where its read lands, or an answer of the second table.
+    placed(first: TranslateOracle, place: Nat),
+    nested(need: Nat, second: TranslateOracle),
+    markRefused(table, through: Nat),
+    logFull(walk: Nat),
+    largeApic,
+    wideTable
+}
+
+namespace Paging {
+    fn guardThen<α>(b: Bool, a: α) → Option<α> { if b { Some(a) } else { None } }
+}
+
+namespace WalkResult {
+    fn table_opt(x: WalkResult) → Option<PhysFrame> {
+        match x {
+            table(frame) => Some(frame),
+            _ => None
+        }
+    }
+
+    fn page_opt(x: WalkResult) → Option<Page> {
+        match x {
+            page(leaf) => Some(leaf),
+            _ => None
+        }
+    }
+}
+
+namespace Tlb {
+    fn fill(p: Profile, cpu: CpuModel, r: Paging, t: Tlb, e: PageEntry, w: FillOracle) → Option<Pair<MemEvent, Tlb>> {
+        match w {
+            extend(k, la) => {
+                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+                let table <- WalkResult::table_opt(w.result);
+                Paging::guardThen((! Walk::failed(Walk::next(w, cpu, r, la, e))) || (Profile::allows(p, Choice::earlyWalkFault) || beq(w.level, PageLevel::paePdpt)), MkPair(Tlb::read(false, Walk::entry(w, table, la), e), Cons(Walk::next(w, cpu, r, la, e), t)))
+            },
+            setAccessed(k, la) => {
+                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+                let table <- WalkResult::table_opt(w.result);
+                Paging::guardThen((! Walk::failed(Walk::next(w, cpu, r, la, e))) && w.permissions.accessed && (! Walk::next(w, cpu, r, la, e).permissions.accessed), MkPair(Tlb::markEvent(Walk::entry(w, table, la), e, PageEntry::setAccessed), Cons(Walk::next(w, cpu, r, la, PageEntry::setAccessed(e)), t)))
+            }
+        }
+    }
+
+    fn consult(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, la: Bits(64), acc: Access, t: Tlb, w: Walk) → Option<Pair<Translation, Tlb>> {
+        match Walk::faultCause(w, r, acc) {
+            Some(cause) => Paging::guardThen(if Walk::failed(w) { Access::isFetch(acc) || Walk::pinned(w, r) } else { Profile::allows(p, Choice::spuriousPageFault) && Walk::keeps(w, Walk::part(r, la, acc)) }, MkPair(Translation::pageFault(cause), Tlb::noteFault(t, r, la, acc))),
+            None => match w.result {
+                page(page) => Paging::guardThen(Walk::keeps(w, Walk::part(r, la, acc)) && Walk::permits(w, r, acc) && (page.dirty || (! Access::needsDirty(acc)) || Tlb::staysClean(cpu, page)), MkPair(Walk::address(w, page, isRam, la), t)),
+                table(table) => Paging::guardThen(! (table.writeBack && isRam(table.base)), MkPair(Translation::unmodelled, t)),
+                failed(_) => None
+            }
+        }
+    }
+
+    fn translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, la: Bits(64), acc: Access, t: Tlb, e: PageEntry, x: TranslateOracle) → Option<Pair<Option<MemEvent>, Pair<Translation, Tlb>>> {
+        match x {
+            noWalk => Paging::guardThen(! r.cr0.pg, MkPair(None, MkPair(Tlb::unpagedAddress(isRam, r, la), t))),
+            cached(k) => {
+                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+                let y <- consult(p, cpu, isRam, r, la, acc, t, w);
+                Option::pure(MkPair(None, MkPair(y.fst, y.snd)))
+            },
+            setDirty(k) => {
+                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+                let table <- WalkResult::table_opt(w.result);
+                let page <- WalkResult::page_opt(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)).result);
+                Paging::guardThen(Access::needsDirty(acc) && (! PageEntry::dirty(e)) && Walk::permits(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), r, acc), MkPair(Some(Tlb::markEvent(Walk::entry(w, table, la), e, PageEntry::setDirty)), MkPair(Walk::address(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), page, isRam, la), Cons(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), t))))
+            },
+            fault(k) => {
+                let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+                let table <- WalkResult::table_opt(w.result);
+                let cause <- Walk::faultCause(Walk::next(w, cpu, r, la, e), r, acc);
+                Option::pure(MkPair(Some(Tlb::read(! Access::isFetch(acc), Walk::entry(w, table, la), e)), MkPair(Translation::pageFault(cause), Tlb::noteFault(t, r, la, acc))))
+            },
+            outsideRam(k, other) => {
+                let w <- List::get_opt(Tlb::lookup(t, r, other), k);
+                let table <- WalkResult::table_opt(w.result);
+                Paging::guardThen(! (table.writeBack && isRam(table.base)), MkPair(None, MkPair(Translation::unmodelled, t)))
+            },
+            placed(_, _) => None,
+            nested(_, _) => None,
+            markRefused(_, _) => None,
+            logFull(_) => None,
+            largeApic => None,
+            wideTable => None
+        }
+    }
+
+    fn setDirty(p: Profile, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access, t: Tlb, e: PageEntry, j, k: Nat) → Option<Pair<MemEvent, Tlb>> {
+        let old <- List::get_opt(Tlb::lookup(t, r, la), j);
+        let page <- WalkResult::page_opt(old.result);
+        let w <- List::get_opt(Tlb::lookup(t, r, la), k);
+        let table <- WalkResult::table_opt(w.result);
+        let now <- WalkResult::page_opt(Walk::next(w, cpu, r, la, e).result);
+        Paging::guardThen(Profile::allows(p, Tlb::marking(Walk::next(w, cpu, r, la, PageEntry::setDirty(e)), r, acc)) && Access::needsDirty(acc) && Option::isNone(Walk::faultCause(old, r, acc)) && Walk::keeps(old, Walk::part(r, la, acc)) && (! (page.dirty && old.permissions.accessed)) && w.permissions.accessed && Tlb::markable(cpu, r, acc, e), MkPair(Tlb::markEvent(Walk::entry(w, table, la), e, PageEntry::setDirty), Tlb::afterSetDirty(t, old, page, w.level, now)))
+    }
+}
+
+inductive AcceptOracle {
+    init,
+    ignoredInit,
+    sipi,
+    nmi,
+    extInt,
+    vector,
+    user,
+    earlier(vector: Bits(8)),
+    diverted(x: Arrival)
+}
+
+namespace Paging {
+    fn accept(p: Profile, r: Regs, a: Apic, x: AcceptOracle) → Option<Pair<Accepted, Apic>> {
+        match x {
+            init => guardThen(Regs::takes(r, a, Arrival::init) && a.initPending, MkPair(Accepted::init, Apic::afterInit(a))),
+            ignoredInit => guardThen(Regs::takes(r, a, Arrival::init) && Virt::isBare(r.virt) && r.nmiBlocked && a.initPending, MkPair(Accepted::ignoredInit, a with { initPending = false })),
+            sipi => { guardThen(Regs::takes(r, a, Arrival::sipi) && (! a.initPending), MkPair(Accepted::sipi((<- a.sipiVector)), a)) },
+            nmi => guardThen(Regs::takesNmi(r, a) && a.nmiPending, MkPair(Accepted::deliver(Interrupt::nmi(a.nmiSources)), Apic::afterNmi(a))),
+            extInt => {
+                let vector' <- a.extIntPending;
+                guardThen(Regs::takesInterrupts(r, a), MkPair(Accepted::deliver(Interrupt::external(vector')), a with { extIntPending = None }))
+            },
+            vector => if Option::all(Regs::masks(r), Apic::deliverable(a)) { guardThen(Regs::takesInterrupts(r, a) && Apic::raced(a), MkPair(Accepted::deliver(Interrupt::external(a.spuriousVector)), a with { priorityRaced = false })) } else {
+                let vector' <- Apic::deliverable(a);
+                guardThen(Regs::takesInterrupts(r, a), MkPair(Accepted::deliver(Interrupt::external(vector')), Apic::dispatch(a, vector')))
+            },
+            user => guardThen(Regs::takesUser(r, a) && Uintr::pending(r.uintr), MkPair(Accepted::user, a)),
+            earlier(vector') => {
+                let top <- Apic::deliverable(a);
+                guardThen(Profile::allows(p, Choice::earlierVectorFirst) && Regs::takesInterrupts(r, a) && (! Regs::masks(r, top)) && beq(Apic::priorityClass(vector'), Apic::priorityClass(top)) && Bits::bit(a.irr & a.offered, Bits::toNat(vector')), MkPair(Accepted::deliver(Interrupt::external(vector')), Apic::dispatch(a, vector')))
+            },
+            diverted(x) => guardThen(Regs::diverts(r, a, x), MkPair(Accepted::diverted(x), a))
+        }
+    }
+}

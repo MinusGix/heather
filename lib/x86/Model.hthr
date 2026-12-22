@@ -1,0 +1,24 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The model: the machine of `Machine/Step` over the instruction set of `Isa`. `Reset` and
+// `Machine/Fresh` say where runs begin, `Machine/Outcome` how they end, `Machine/Fair` which are
+// fair, `Theory/Theorems` what is proved, and `Chip/Claim` what is claimed of real systems.
+// Translated from Rattle's X86/Model.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Lts;
+import x86::Config::Config;
+import x86::Cycle;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::Machine::Label;
+import x86::Machine::Machine;
+import x86::Machine::Step;
+import x86::Std::Nat;
+
+namespace Model {
+    // The machine that runs every modelled instruction.
+    fn x86({ n: Nat }, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) { Step::machine(Isa::x86Isa, cfg) }
+
+    // The machine that is stuck on encodings outside `subset`.
+    fn x86Within({ n: Nat }, subset: InstrSet, cfg: Config(n)) → Lts(Label(n), X86Machine(n)) { Step::machine(Isa::isaWithin(subset), cfg) }
+}

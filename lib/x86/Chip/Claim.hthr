@@ -1,0 +1,149 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The claim of the model about real systems, which is tested, not proved.
+//
+// **Given.** Take a system, bare or virtual, a `Config.Valid` `cfg` whose fields other than the
+// profile are true of it, and a state `s` of it.
+// - Every processor is between instructions. None is delivering an event, owes a debug trap, or is
+// in the delay after STI or a load of SS.
+// - None is in a transaction or elided lock, an enclave, a trust domain's monitor or system
+// management mode.
+// - No load that first shows later, in a result, a flag, a fault or the lack of one, has read bytes
+// that have since changed.
+// - `s` holds the registers, hidden ones included, each `Status`, the interrupt controllers,
+// clocks, platform registers and memory.
+// - `s` holds what is still pending: buffered stores, interrupt messages, shootdowns, walks that
+// are cached, failed or under way, and code and data read early.
+//
+// **Then** some run of `x86 cfg` from `s` matches the system.
+// - It has each processor's registers and status after each instruction or delivery, but for values
+// that A38 of docs/CLAIM.md excuses.
+// - It completes the same instructions, in order, with the same bytes.
+// - These two leave out rounds of a repeated instruction, restarts, what an elided lock undoes,
+// system management mode and a hypervisor outside the system.
+// - It has exactly the processors' port accesses and ends of level-triggered interrupts, and the
+// interrupts and RAM accesses of devices (A35 and A37 leave some out), in an order that respects
+// when they happened. A device's store happens when processors can see it, and lands in the next
+// step. An interrupt ends in the write to EOI, and devices may see that later.
+// - The clocks follow the system's counters, a little behind or ahead where RDTSC runs out of
+// order.
+// - Whenever every processor's `Status` is `stopped` and all the system's stores have landed, it
+// has empty buffers and the same RAM.
+//
+// **Until.** This holds until a processor is stuck or an assumption in docs/CLAIM.md or
+// docs/GUESTS.md first fails from `s` on. After that nothing is claimed for any processor. Nor is
+// the run claimed to be `Fair`.
+//
+// **Virtual machines.** docs/CLAIM.md says under Statement how `s` takes `Virt`, and when a start
+// or a VMX instruction counts as stuck.
+//
+// **What a system does not show.** Some of `s` records history, such as `xrstorInfo`, or an outcome
+// that the model settles before a chip does, such as the pieces of a buffered store. The claim is
+// only that some values make it true, so a proof must cover all. docs/CLAIM.md lists these under
+// Start.
+//
+// **Empty caches.** docs/CLAIM.md says under Statement when the claim also holds with a processor's
+// caches and buffer empty.
+//
+// **Stuck user code.** docs/CLAIM.md gives under Statement the one exception to Until. It is not
+// tested.
+//
+// **Profiles.** The profile may be the least (`Config.Exact`). A result that it frees need not
+// match `CpuModel.result`. `Evidence` says what the claim rests on, and any family it names is the
+// true one; `withCurrentCode`, `withExactTraps`, `withOrderedShootdowns` and `withOrderedStartup`
+// assume more.
+// Translated from Rattle's X86/Chip/Claim.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Chip::Chip;
+import x86::Chip::Covered;
+import x86::Chip::Estimates;
+import x86::Chip::Standing;
+import x86::Chip::VmxValid;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Insn::Xsave::Fit;
+import x86::Msr::VmxSupport;
+import x86::Std::BitVec;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+
+// What a configuration is held to.
+inductive Evidence {
+    // The vendor's manual, less what docs/CLAIM.md and docs/GUESTS.md assume and docs/COVERAGE.md
+    // lists as narrower, plus behaviour that its chips showed beyond it.
+    manual,
+    // As `manual`, for processors that all belong to this family: settled as `Chip/Standing` says,
+    // and with its exact results. docs/CLAIM.md says what this rests on.
+    measured(family: Chip)
+}
+
+namespace CpuModel {
+    // The processor has the vendor, the `chipFeatures` and a signature of the family. Under a
+    // hypervisor, which may misreport it, the signature is not checked.
+    fn fits(c: CpuModel, y: Evidence) → Bool {
+        match y {
+            manual => true,
+            measured(family) => List::contains(Vendor::chips(c.vendor), family) && List::all(Vendor::chipFeatures(c.vendor), CpuModel::has(c)) && (CpuModel::has(c, Feature::hypervisor) || Chip::includes(family, CpuModel::modelLeaf(c).eax))
+        }
+    }
+
+    // What a valid profile must admit for the processor.
+    fn profile(c: CpuModel, y: Evidence) → Profile {
+        match y {
+            manual => Vendor::profile(c.vendor),
+            measured(family) => Profile::seenOn(Vendor::profile(c.vendor), family)
+        }
+    }
+}
+
+namespace Evidence {
+    // The value a result must have, if the evidence fixes one.
+    fn knownResult(f: ChipResult, width: Nat, inputs: List<Nat>, u: Evidence) → Option<Bits(width)> {
+        match u {
+            manual => None,
+            measured(family) => Chip::knownResult(family, f, width, inputs)
+        }
+    }
+}
+
+namespace Config {
+    // The configuration could describe a real system.
+    record Valid(n: Nat, cfg: Config(n), e: Evidence) {
+        profileCovers: (i: Fin(n)) → Profile::Le(CpuModel::profile(cfg.cpu(i), e), cfg.profile),
+        resultFixed: (i: Fin(n), f: ChipResult, width: Nat, inputs: List<Nat>, y: Bits(width)) → Evidence::knownResult(f, width, inputs, e) == Some(y) → cfg.cpu(i).result(f, width, inputs) == y,
+        fits: (i: Fin(n)) → CpuModel::fits(cfg.cpu(i), e) == true,
+        covered: (i: Fin(n)) → CpuModel::covered(cfg.cpu(i)) == true,
+        reportedWorks: (i: Fin(n), f: Feature) → CpuModel::reports(cfg.cpu(i), f) == true → CpuModel::has(cfg.cpu(i), f) == true,
+        // Processors that report a feature alike have it alike.
+        unreportedAgree: (i, j: Fin(n), f: Feature) → CpuModel::reports(cfg.cpu(i), f) == CpuModel::reports(cfg.cpu(j), f) → CpuModel::has(cfg.cpu(i), f) == CpuModel::has(cfg.cpu(j), f),
+        oneVendor: (i, j: Fin(n)) → cfg.cpu(i).vendor == cfg.cpu(j).vendor,
+        // Above the last leaf CPUID may return any value, so the table has zeros there.
+        nothingBeyondLastLeaf: (i: Fin(n), leaf, subleaf: Nat, reg: CpuidReg) → Lt(CpuModel::lastLeaf(cfg.cpu(i), leaf), leaf) → CpuidResult::get(cfg.cpu(i).cpuid(leaf, subleaf), reg) == bv(0, 32),
+        // The parts of a save area have room for their state, lie apart and stay below 64 KiB.
+        saveAreaFits: (i: Fin(n)) → CpuModel::has(cfg.cpu(i), Feature::xsave) == true → CpuModel::saveAreaFits(cfg.cpu(i)) == true,
+        apicIdsDistinct: (i, j: Fin(n)) → CpuModel::apicId(cfg.cpu(i)) == CpuModel::apicId(cfg.cpu(j)) → i == j,
+        physBitsBound: (i: Fin(n)) → Le(CpuModel::physBits(cfg.cpu(i)), 52),
+        ramAddressable: (i: Fin(n), a: PAddr) → Config::isRam(cfg, a) == true → Lt(a, pow(2, CpuModel::physBits(cfg.cpu(i))))
+    }
+
+    // A theorem about a kernel that runs VMX instructions assumes this too.
+    record ValidVmx(n: Nat, cfg: Config(n)) {
+        each: (i: Fin(n)) → CpuModel::ValidVmx(cfg.cpu(i)),
+        // Processors of one revision read each other's VMCS.
+        oneLayout: (i, j: Fin(n)) → VmxSupport::revision(cfg.cpu(i).vmx) == VmxSupport::revision(cfg.cpu(j).vmx) → VmxSupport::Reads(cfg.cpu(i).vmx, cfg.cpu(j).vmx)
+    }
+
+    // Valid, with only what some processor may show. A theorem about a vendor or a measured family
+    // assumes this, since a valid profile may be larger.
+    record Exact(n: Nat, cfg: Config(n), e: Evidence) {
+        valid: Valid(_, cfg, e),
+        least: (d: Choice, shown: Bool) → Policy::admits(cfg.profile(d), shown) == true → Sigma(|i: Fin(n)| Policy::admits(CpuModel::profile(cfg.cpu(i), e, d), shown) == true)
+    }
+}

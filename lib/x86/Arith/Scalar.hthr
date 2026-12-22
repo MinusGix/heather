@@ -4,11 +4,14 @@
 // Results, flags and conditions of integer operations.
 // Translated from Rattle's X86/Arith/Scalar.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Lanes;
 import x86::Base::Bits;
 import x86::Base::Prelude;
+import x86::Base::Size;
 import x86::Init::Basic;
 import x86::State::Control;
 import x86::Std::BitVec;
+import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
@@ -54,11 +57,73 @@ namespace Adjusted {
     }
 }
 
+namespace Scalar {
+    // How many low bits of a shift count are used.
+    fn countBits(x: Size) → Nat {
+        match x {
+            b64 => 6,
+            _ => 5
+        }
+    }
+}
+
+namespace ShiftOp {
+    fn apply({ n: Nat }, a: Bits(n), k: Nat, z: ShiftOp) → Bits(n) {
+        match z {
+            shl => a << min(k, n),
+            shr => a >> k,
+            sar => Bits::sshiftRight(a, k),
+            rol => (a << (k % n)) | (a >>(n - (k % n))),
+            ror => (a >>(k % n)) | (a << (n - (k % n)))
+        }
+    }
+}
+
+namespace PlainShift {
+    fn op(x: PlainShift) → ShiftOp {
+        match x {
+            shl => ShiftOp::shl,
+            shr => ShiftOp::shr,
+            sar => ShiftOp::sar
+        }
+    }
+}
+
+namespace ShiftOp {
+    fn carry({ n: Nat }, a, x: Bits(n), k: Nat, x': ShiftOp) → Bool {
+        match x' {
+            shl => ble(k, n) && Bits::bit(a, n - k),
+            shr => Bits::bit(a, k - 1),
+            sar => Bits::bit(a, min(k - 1, n - 1)),
+            rol => Bits::bit(x, 0),
+            ror => Bits::msb(x)
+        }
+    }
+}
+
+namespace Direction {
+    fn pick<α>(left, right: α, z: Direction) → α {
+        match z {
+            left => left,
+            right => right
+        }
+    }
+}
+
 namespace Sign {
     fn pick<α>(unsigned, signed: α, z: Sign) → α {
         match z {
             unsigned => unsigned,
             signed => signed
+        }
+    }
+}
+
+namespace Half {
+    fn pick<α>(low, high: α, z: Half) → α {
+        match z {
+            low => low,
+            high => high
         }
     }
 }
@@ -72,11 +137,43 @@ namespace Adjusted {
     }
 }
 
+namespace Direction {
+    // The carry rotates as the top bit of a wider word.
+    fn rotateWithCarry({ n: Nat }, carry: Bool, a: Bits(n), k: Nat, u: Direction) → Bits(1 + n) {
+        match u {
+            left => ShiftOp::apply(BitVec::append(Bits::ofBool(1, carry), a), k, ShiftOp::rol),
+            right => ShiftOp::apply(BitVec::append(Bits::ofBool(1, carry), a), k, ShiftOp::ror)
+        }
+    }
+
+    // Shift `a` by `k ≤ n`, filling from `b`.
+    fn shiftIn({ n: Nat }, a, b: Bits(n), k: Nat, u: Direction) → Bits(n) {
+        match u {
+            left => Bits::slice(BitVec::append(a, b), n - k, n),
+            right => Bits::slice(BitVec::append(b, a), k, n)
+        }
+    }
+
+    fn lastOut({ n: Nat }, a: Bits(n), k: Nat, z: Direction) → Bool {
+        match z {
+            left => Bits::bit(a, n - k),
+            right => Bits::bit(a, k - 1)
+        }
+    }
+}
+
 namespace Sign {
     fn extend({ n: Nat }, m: Nat, x: Bits(n), z: Sign) → Bits(m) {
         match z {
             unsigned => Bits::zext(m, x),
             signed => Bits::sext(m, x)
+        }
+    }
+
+    fn toInt({ n: Nat }, x: Bits(n), y: Sign) → Int {
+        match y {
+            unsigned => OfNat(Bits::toNat(x)),
+            signed => Bits::toInt(x)
         }
     }
 
@@ -178,6 +275,67 @@ namespace SourceCond {
             always => true,
             never => false,
             cond(c) => Cond::holds(f, c)
+        }
+    }
+}
+
+namespace LoopOp {
+    fn continues(f: Flags, y: LoopOp) → Bool {
+        match y {
+            loop => true,
+            loope => f.zf,
+            loopne => ! f.zf
+        }
+    }
+}
+
+namespace Half {
+    // How many bits come before the first set bit, counting from this end.
+    fn zeros({ n: Nat }, x: Bits(n), y: Half) → Nat {
+        match y {
+            low => Lanes::trailingZeros(x),
+            high => Lanes::leadingZeros(x)
+        }
+    }
+}
+
+namespace BlsOp {
+    fn apply({ n: Nat }, x: Bits(n), y: BlsOp) → Bits(n) {
+        match y {
+            blsi => x & BitVec::neg(x),
+            blsmsk => x ^ (x - bv(1, n)),
+            blsr => x & (x - bv(1, n))
+        }
+    }
+
+    fn carry({ n: Nat }, x: Bits(n), y: BlsOp) → Bool {
+        match y {
+            blsi => bne(x, bv(0, n)),
+            blsmsk => beq(x, bv(0, n)),
+            blsr => beq(x, bv(0, n))
+        }
+    }
+}
+
+namespace Scalar {
+    fn lowBits({ n: Nat }, x: Bits(n), count: Nat) → Bits(n) { Bits::zext(n, Bits::zext(count, x)) }
+}
+
+namespace BtOp {
+    fn apply({ n: Nat }, a: Bits(n), k: Nat, z: BtOp) → Bits(n) {
+        match z {
+            bts => Bits::setBit(a, k, true),
+            btr => Bits::setBit(a, k, false),
+            btc => Bits::setBit(a, k, ! Bits::bit(a, k))
+        }
+    }
+}
+
+namespace Half {
+    fn firstSet({ n: Nat }, x: Bits(n), y: Half) → Nat {
+        match y {
+            low => Lanes::trailingZeros(x),
+            high => Nat::log2(Bits::toNat(x))
         }
     }
 }

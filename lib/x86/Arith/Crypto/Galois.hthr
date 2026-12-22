@@ -1,0 +1,40 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// CRC-32C and affine maps on bytes.
+// Translated from Rattle's X86/Arith/Crypto/Galois.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Crypto::Aes;
+import x86::Arith::Crypto::Polynomial;
+import x86::Arith::Lanes;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Simd;
+
+namespace Galois {
+    // One update of CRC-32C, RFC 3720 12.1, with no first or last complement. The lowest bit of each
+    // operand is its leading coefficient.
+    fn crc32c({ n: Nat }, crc: Bits(32), input: Bits(n)) → Bits(32) {
+        let message = Lanes::reverseLanes(1, Bits::zext(n + 32, crc) ^ Bits::zext(n + 32, input));
+        Lanes::reverseLanes(1, Polynomial::reduce(bv(0x1EDC6F41, 32), message))
+    }
+
+    fn parityBit(x: Byte) → Bits(1) { Bits::ofNat(1, List::length(Bits::onePositions(x)) % 2) }
+
+    // A bit matrix times a bit vector. Row `i` is byte `7 - i`.
+    fn matrixTimes(matrix: Bits(64), x: Byte) → Byte { Bits::ofLanes(8, 1, |i| parityBit(Bits::lane(matrix, 8, 7 - i) & x)) }
+}
+
+namespace AffineInput {
+    fn apply(x: Byte, y: AffineInput) → Byte {
+        match y {
+            plain => x,
+            fieldInverse => Aes::inverse(x)
+        }
+    }
+
+    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) { Lanes::mapLanes(8, |x| Galois::matrixTimes(matrix, apply(x, input)) ^ constant, xs) }
+}

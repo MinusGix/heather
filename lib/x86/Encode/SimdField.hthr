@@ -1,0 +1,258 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Writers that only a few vector, mask and tile instructions use.
+// Translated from Rattle's X86/Encode/SimdField.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Encode::Prefixes;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::State::Tiles;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Encode::Field::{ Field::encoding, Field::er, Field::ignoredEr, Field::imm8, Field::immSource, Field::masking, Field::mergeMask, Field::mmxRm, Field::noEr, Field::vecRm, Field::vecSource, Field::vvvvGpr, Field::vvvvVec };
+
+namespace SimdField {
+    fn bfloat16Op(p: MandatoryPrefix, code: Nat, parts: List<Operands>) → List<Form> { Form::vector(p, code, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], Cons(Field::needing(Need::noRounding), parts)) }
+
+    fn scalarForm<α>(mask: α → Operands, y: ScalarForm<α>) → Operands {
+        match y {
+            legacy => Operands::join([Field::encoding(Encoding::legacy)]),
+            vex => Operands::join([Field::encoding(Encoding::vex)]),
+            evex(k) => Operands::join([Field::encoding(Encoding::evex), mask(k)])
+        }
+    }
+
+    fn imm6(v: Bits(6)) → Operands { Field::imm8(Bits::zext(8, v)) }
+
+    fn neededMask(k: Writemask) → Operands { Field::mergeMask(Some(k)) }
+
+    fn shifted(x: Shifted) → Operands {
+        match x {
+            mmx(dst) => Operands::join([Field::needing(Need::mmx), Field::mmxRm(dst)]),
+            legacy(dst) => Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::legacy), Field::vecRm(dst)]),
+            vex(l, dst, src) => Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::vex), Field::vexLength(l), Field::vvvvVec(dst), Field::vecRm(src)]),
+            evex(l, k, dst, src) => Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::evex), Field::length(l), Field::masking(k), Field::vvvvVec(dst), Field::vecSource(src)])
+        }
+    }
+
+    fn signedPredicate(x: IntPredicate) → Operands {
+        match x {
+            equal => Field::imm8(bv(0, 8)),
+            less => Field::imm8(bv(1, 8)),
+            lessOrEqual => Field::imm8(bv(2, 8)),
+            never => Field::imm8(bv(3, 8)),
+            notEqual => Field::imm8(bv(4, 8)),
+            greaterOrEqual => Field::imm8(bv(5, 8)),
+            greater => Field::imm8(bv(6, 8)),
+            always => Field::imm8(bv(7, 8)),
+            _ => Field::impossible
+        }
+    }
+
+    fn unsignedPredicate(x: IntPredicate) → Operands {
+        match x {
+            equal => Field::imm8(bv(0, 8)),
+            below => Field::imm8(bv(1, 8)),
+            belowOrEqual => Field::imm8(bv(2, 8)),
+            never => Field::imm8(bv(3, 8)),
+            notEqual => Field::imm8(bv(4, 8)),
+            aboveOrEqual => Field::imm8(bv(5, 8)),
+            above => Field::imm8(bv(6, 8)),
+            always => Field::imm8(bv(7, 8)),
+            _ => Field::impossible
+        }
+    }
+
+    fn maskPair(pair: Bits(2)) → Operands { Field::inReg(RegField::plain(2 * Bits::toNat(pair))) }
+
+    fn charBit(x: Size16Down) → Nat {
+        match x {
+            b8 => 0,
+            b16 => 1
+        }
+    }
+
+    fn aggregationBits(x: Aggregation) → Nat {
+        match x {
+            equalAny => 0,
+            ranges(unsigned) => 4,
+            ranges(signed) => 6,
+            equalEach => 8,
+            equalOrdered => 12
+        }
+    }
+
+    fn polarityBits(x: Polarity) → Nat {
+        match x {
+            positive => 0,
+            negative => 0x10,
+            maskedNegative => 0x30
+        }
+    }
+
+    fn outputBit(x: StrOutput) → Nat {
+        match x {
+            firstIndex => 0,
+            bitMask => 0,
+            lastIndex => 0x40,
+            charMask => 0x40
+        }
+    }
+
+    // The immediate. The opcode, not this byte, says whether lengths are explicit and whether the
+    // result is an index or a mask.
+    fn strControl(c: StrCompare) → Operands { Field::imm8(Prefixes::byte(charBit(c.char) + aggregationBits(c.aggregation) + polarityBits(c.polarity) + outputBit(c.output))) }
+
+    fn shiftedUnmasked(x: Shifted) → Operands {
+        match x {
+            legacy(dst) => Operands::join([Field::encoding(Encoding::legacy), Field::vecRm(dst)]),
+            vex(l, dst, src) => Operands::join([Field::encoding(Encoding::vex), Field::vexLength(l), Field::vvvvVec(dst), Field::vecRm(src)]),
+            evex(l, none, dst, src) => Operands::join([Field::encoding(Encoding::evex), Field::length(l), Field::vvvvVec(dst), Field::vecSource(src)]),
+            _ => Field::impossible
+        }
+    }
+
+    fn signals(x: CompareKind) → Bool {
+        match x {
+            quiet => false,
+            signaling => true
+        }
+    }
+
+    // Undoes `FloatPredicate.ofByte`.
+    fn predicateCode(q: FloatPredicate) → Nat {
+        let less = bne(q.less, q.greater);
+        {
+            let bit0 = beq(q.equal, q.greater);
+            {
+                let bit1 = bne(bit0, less);
+                {
+                    let flipped = bne(q.unordered, bne(bit0 && bit1, q.greater));
+                    Prefixes::flag(bit0) + (2 * Prefixes::flag(bit1)) + (4 * Prefixes::flag(q.greater)) + (8 * Prefixes::flag(flipped)) + (16 * Prefixes::flag(bne(less, signals(q.kind))))
+                }
+            }
+        }
+    }
+
+    fn floatPredicate(q: FloatPredicate) → Operands { Operands::join([if blt(predicateCode(q), 8) { Operands::blank } else { Field::needing(Need::notEncoding(Encoding::legacy)) }, Field::imm8(Prefixes::byte(predicateCode(q)))]) }
+
+    fn suppresses(x: Inexact) → Bool {
+        match x {
+            reported => false,
+            suppressed => true
+        }
+    }
+
+    fn grid(x: Precision, g: RoundGrid) → Operands {
+        match x {
+            bfloat16 => Operands::join([Field::imm8(Prefixes::byte(16 * Bits::toNat(g.places))), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
+            _ => Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * Bits::toNat(g.places)) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))])
+        }
+    }
+
+    fn intervalBits(x: Interval) → Nat {
+        match x {
+            oneToTwo => 0,
+            halfToTwo => 1,
+            halfToOne => 2,
+            aroundOne => 3
+        }
+    }
+
+    fn signBit(x: SignKept) → Nat {
+        match x {
+            kept => 0,
+            cleared => 4
+        }
+    }
+
+    fn negativesBit(x: Negatives) → Nat {
+        match x {
+            allowed => 0,
+            invalid => 8
+        }
+    }
+
+    fn getmantOp(interval: Interval, sign: SignKept, negatives: Negatives) → Operands { Field::imm8(Prefixes::byte(intervalBits(interval) + signBit(sign) + negativesBit(negatives))) }
+
+    fn rangeBits(x: RangeOp) → Nat {
+        match x {
+            min => 0,
+            max => 1,
+            minAbs => 2,
+            maxAbs => 3
+        }
+    }
+
+    fn rangeSignBits(x: RangeSign) → Nat {
+        match x {
+            left => 0,
+            selected => 4,
+            positive => 8,
+            negative => 12
+        }
+    }
+
+    fn nanBit(x: NanRule) → Nat {
+        match x {
+            nan => 0,
+            number => 16
+        }
+    }
+
+    fn minmaxOp(o: RangeOp, sign: RangeSign, rule: NanRule) → Operands { Field::imm8(Prefixes::byte(rangeBits(o) + rangeSignBits(sign) + nanBit(rule))) }
+
+    fn rangeOp(o: RangeOp, sign: RangeSign) → Operands { minmaxOp(o, sign, NanRule::nan) }
+
+    fn bf16Sae → Rounding → Operands { Field::noEr }
+
+    fn fromGprRounding(x: Size32Up, y: IeeePrecision) → Rounding → Operands {
+        match (x, y) {
+            (b32, double) => Field::ignoredEr,
+            (_, _) => Field::er
+        }
+    }
+
+    fn sha1Stage(x: Sha1Stage) → Operands {
+        match x {
+            first => Field::imm8(bv(0, 8)),
+            second => Field::imm8(bv(1, 8)),
+            third => Field::imm8(bv(2, 8)),
+            fourth => Field::imm8(bv(3, 8))
+        }
+    }
+
+    fn tileReg(t: TReg) → Operands { Field::inReg(RegField::plain(Bits::toNat(t.number))) }
+
+    fn tileRm(t: TReg) → Operands { Field::inRm(RegField::plain(Bits::toNat(t.number))) }
+
+    fn vvvvTile(t: TReg) → Operands { Field::inVvvv(RegField::plain(Bits::toNat(t.number))) }
+
+    fn evexTileRm → TReg → Operands { tileRm }
+
+    fn tileAddress(a: TileAddress) → Operands { Field::addressSize(a.addressSize) with { seg = Some(a.seg), rm = Some(RmField::mem(AddrOrigin::regs(a.base, a.stride), a.disp, true)) } }
+
+    fn rowInReg(x: RegImm(Size::b32)) → Operands {
+        match x {
+            reg(low(_, r)) => Operands::join([Field::vvvvGpr(r), Field::require(blt(Gpr::number(r), 16))]),
+            imm(_) => Field::impossible
+        }
+    }
+
+    fn rowInImm → RegImm(Size::b32) → Operands { Field::immSource(Field::narrowed(8)) }
+}

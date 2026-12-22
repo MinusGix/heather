@@ -1,0 +1,82 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs that enable and disable state components. SDM 1 13.3 and 13.14.
+// Translated from Rattle's X86/Msr/XsaveMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Msr::MsrSpec;
+import x86::Msr::XsaveOffsets;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::State::Tiles;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+inductive XsaveMsr {
+    xss,
+    xfd,
+    xfdErr
+}
+
+namespace XsaveMsr {
+    fn ofIndex(index: Bits(32)) → Option<XsaveMsr> { List::lookup(index, [MkPair(bv(0x1C4, 32), XsaveMsr::xfd), MkPair(bv(0x1C5, 32), XsaveMsr::xfdErr), MkPair(bv(0xDA0, 32), XsaveMsr::xss)]) }
+
+    fn implemented(c: CpuModel, y: XsaveMsr) → Bool {
+        match y {
+            xss => CpuModel::has(c, Feature::xsaves),
+            xfd => CpuModel::has(c, Feature::xfd),
+            xfdErr => CpuModel::has(c, Feature::xfd)
+        }
+    }
+
+    fn read(r: Regs, y: XsaveMsr) → Bits(64) {
+        match y {
+            xss => r.xss,
+            xfd => r.xfd,
+            xfdErr => r.xfdErr
+        }
+    }
+
+    // The manuals describe disabling for tile data only.
+    fn admit(c: CpuModel, v: Bits(64), z: XsaveMsr) → Sem(Unit) {
+        match z {
+            xss => Fault::gpIf(! Bits::subsetOf(v, CpuModel::supervisorComponents(c))),
+            xfd => {
+                <- Fault::gpIf(! Bits::subsetOf(v, CpuModel::disableable(c)));
+                Fault::stuckUnless(Bits::subsetOf(v, XsaveOffsets::tileDataOnly))
+            },
+            xfdErr => Fault::gpIf(! Bits::subsetOf(v, CpuModel::disableable(c)))
+        }
+    }
+
+    fn forgetTile(t: TReg) → Sem(Unit) {
+        let old = Table::get((<- Sem::regs).tiles.tile, t).row;
+        Sem::when(List::any(List::range(16), |i| bne(Table::get(old, Bits::ofNat(4, i)), bv(0, 512))), {
+            let rows <- Sem::mapM(|_| Sem::anyBits(512), List::range(16));
+            Sem::modifyRegs(|r| r with { tiles = Tiles::withRows(r.tiles, t, Table::ofFn(|i| List::getD(rows, Bits::toNat(i), bv(0, 512)))) })
+        })
+    }
+
+    // A tile that holds data while disabled is undefined once enabled again. SDM 1 19.2.
+    fn setDisabled(v: Bits(64)) → Sem(Unit) {
+        <- Sem::when(! Bits::subsetOf((<- Sem::regs).xfd, v), Sem::forM(forgetTile, List::map(|i| TReg(number = Bits::ofNat(3, i)), List::range(8))));
+        Sem::modifyRegs(|r| r with { xfd = v })
+    }
+
+    fn write(reg: XsaveMsr, v: Bits(64)) → Sem(Unit) {
+        <- admit((<- Sem::cpu), v, reg);
+        match reg {
+            xss => Sem::modifyRegs(|r| r with { xss = v }),
+            xfd => setDisabled(v),
+            xfdErr => Sem::modifyRegs(|r| r with { xfdErr = v })
+        }
+    }
+
+    fn spec(reg: XsaveMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |r| Sem::pure(read(r, reg)), write(reg)) }
+}

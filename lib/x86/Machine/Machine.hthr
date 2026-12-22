@@ -1,0 +1,22 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The state of a machine with `n` processors.
+// Translated from Rattle's X86/Machine/Machine.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Platform;
+import x86::Machine::Processor;
+import x86::Std::Fin;
+import x86::Std::Nat;
+
+// `Mem` is the state of the memory system.
+record Machine<Mem>(n: Nat) {
+    processors: Table<Fin(n), Processor>,
+    mem: Mem,
+    platform: Platform(n)
+}
+
+// The machine over x86 memory.
+fn X86Machine(n: Nat) → Sort { Machine<Memory<Fin(n)>>(n) }

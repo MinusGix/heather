@@ -41,6 +41,10 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::System;
+import x86::Decode::Field::{ Field::cond, Field::encoding, Field::er, Field::floatScalar, Field::floatSource, Field::form, Field::gprMem, Field::ignoredEr, Field::imm8, Field::lock, Field::maskOperands, Field::maskReg, Field::maskRm, Field::masking, Field::mergeInto, Field::mergeMask, Field::merged, Field::mmxMem, Field::mmxReg, Field::mmxRm, Field::opcodeGpr, Field::orMmx, Field::packed, Field::reg, Field::regGpr, Field::regMem16, Field::regSource, Field::rm, Field::rmGpr, Field::rmwDest, Field::sae, Field::scalar, Field::scalarSource, Field::signedFor, Field::unary, Field::unmasked, Field::vecMem, Field::vecReg, Field::vecRm, Field::vecSource, Field::vvvvMask };
+import x86::Decode::GeneralField::{ GeneralField::bitIndex };
+import x86::Decode::SimdField::{ SimdField::floatPredicate, SimdField::imm6, SimdField::scalarForm, SimdField::shifted, SimdField::shiftedUnmasked };
+import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::modeSize };
 
 namespace Map0F {
     // ENCLV

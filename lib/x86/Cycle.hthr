@@ -1,0 +1,76 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// One instruction cycle: fetch bytes at the instruction pointer, decode them, and run.
+// Translated from Rattle's X86/Cycle.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Decode::Decoder;
+import x86::Fetch;
+import x86::Init::Basic;
+import x86::Insn::Instr;
+import x86::Insn::StepTrap;
+import x86::Sem::Breakpoint;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::Syntax::Instr;
+
+namespace Cycle {
+    // A virtual interrupt is both pending and enabled. SDM 3A 2.3, 3B 23.3.2 and 23.4 and APM 2 8.10
+    // differ on when this faults, so the test is wide.
+    fn virtualInterruptDue(r: Regs) → Bool { r.systemFlags.vif && r.systemFlags.vip && Regs::inUserMode(r) && (r.cr4.pvi || (r.cr4.vme && (! Regs::in64BitMode(r)))) }
+
+    fn virtualInterruptChoice(r: Regs) → Choice { if Regs::inV86Mode(r) && (! r.cr4.vme) { Choice::pviCoversV86 } else if (! Regs::inV86Mode(r)) && (! r.cr4.pvi) { Choice::vmeCoversProtectedMode } else { Choice::vipFaults } }
+
+    // The fault for a virtual interrupt comes after a trap that is due.
+    fn beforeFetch(r: Regs) → Sem(Unit) {
+        let trapFirst = Regs::trapDue(r) && beq(r.interruptShadow, InterruptShadow::none);
+        <- Sem::whenShownIf(virtualInterruptChoice(r), virtualInterruptDue(r) && (! trapFirst), Fault::gp);
+        Breakpoint::checkBreakpoints
+    }
+
+    // Raise the single-step trap if the instruction asks for it. A load of SS postpones it.
+    fn singleStep(i: Instr, start: Regs) → Sem(Unit) { Sem::when((<- Instr::stepTrap(start, i)) && bne((<- Sem::regs).interruptShadow, InterruptShadow::movSs), Breakpoint::singleStepTrap) }
+}
+
+namespace Instr {
+    // Run a fetched instruction as `m`. The instruction pointer is past its last byte.
+    fn runWithTrapsAs(start: Regs, i: Instr, m: Sem(Unit)) → Sem(Unit) {
+        <- Sem::modifyRegs(|r| r with { rip = Size32Up::wrap(Regs::addressWidth(r), r.rip), interruptShadow = InterruptShadow::none, systemFlags = r.systemFlags with { rf = false } });
+        <- Breakpoint::watchingAccesses(Instr::trapChoice(i), m);
+        Cycle::singleStep(i, start)
+    }
+
+    fn runWithTraps(start: Regs, i: Instr) → Sem(Unit) { runWithTrapsAs(start, i, Instr::run(i)) }
+}
+
+namespace Cycle {
+    // Run what was fetched, or end the cycle with nothing done so that the next fetches again.
+    fn runFetched(start: Regs, y: Option<Instr>) → Sem(Unit) {
+        match y {
+            None => Sem::modifyRegs(|r| r with { rip = start.rip }),
+            Some(i) => Instr::runWithTraps(start, i)
+        }
+    }
+}
+
+// The encodings a machine handles, given the starting registers, the bytes fetched and the
+// instruction they encode, or `none` if they encode nothing.
+fn InstrSet → Sort { Regs → List<Byte> → Option<Instr> → Bool }
+
+namespace Cycle {
+    // One cycle, stuck on encodings outside `subset`. `run` executes what was fetched.
+    fn cycleWith(run: Regs → Option<Instr> → Sem(Unit), subset: InstrSet) → Sem(Unit) {
+        let start <- Sem::regs;
+        <- beforeFetch(start);
+        run(start, (<- Fetch::fetch(subset(start), Nil, Nil, Decoder::decode((<- Fetch::dialectOf(start))))))
+    }
+
+    fn cycleWithin(subset: InstrSet) → Sem(Unit) { cycleWith(runFetched, subset) }
+
+    fn instructionCycle → Sem(Unit) { cycleWithin(|_, _, _| true) }
+}

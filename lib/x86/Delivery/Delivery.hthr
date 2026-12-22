@@ -1,0 +1,135 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Delivering an interrupt is a forced call: look the vector up in the interrupt descriptor table
+// (IDT), switch to the handler's privilege level and stack, save where to return to, and jump.
+// Delivery reads and writes memory, so it can itself fault. SDM 3A 7.14 and 2A INT n, APM 2 8.9.
+// Translated from Rattle's X86/Delivery/Delivery.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Delivery::EventKind;
+import x86::Delivery::FredDelivery;
+import x86::Delivery::LegacyDelivery;
+import x86::Delivery::LongDelivery;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Sem::Access;
+import x86::Sem::Breakpoint;
+import x86::Sem::PageRoot;
+import x86::Sem::Progress;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Debug;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+
+namespace Delivery {
+    fn enterByMode(e: Interrupt) → Sem(Unit) {
+        match Regs::mode((<- Sem::regs)) {
+            real16 => Delivery::enterReal(e),
+            real32 => Delivery::enterReal(e),
+            v86 => Delivery::enterProtected(e),
+            wideV86 => Delivery::enterProtected(e),
+            protected16 => Delivery::enterProtected(e),
+            protected32 => Delivery::enterProtected(e),
+            _ => { if (<- Sem::regs).cr4.fred { Fred::enter(e) } else { Delivery::enterLong(e) } }
+        }
+    }
+
+    // The manuals differ on whether an alignment fault is marked external, and on what it does
+    // during a double fault, so that case may be stuck. SDM 3A 7.15 (vectors 8, 17), APM 2 8.2.9 and
+    // 8.2.17.
+    fn raiseDuring(e: Interrupt, fault: Exception) → Sem(Unit) {
+        match fault {
+            alignmentCheck(_) => {
+                <- Sem::when(Interrupt::isDoubleFault(e), Sem::maybe(Sem::stuck(Unmodelled::system)));
+                Sem::raise(Exception::alignmentCheck(Interrupt::setsExt(e) && (<- Sem::anyBool)))
+            },
+            _ => Sem::raise(fault)
+        }
+    }
+
+    fn isDebug(x: Interrupt) → Bool {
+        match x {
+            exception(debug(_)) => true,
+            _ => false
+        }
+    }
+
+    // A debug handler also receives the trap that a load of SS held back.
+    fn enter(e: Interrupt) → Sem(Unit) {
+        <- Sem::notifyHost(GuestNotice::delivering(e, (<- Sem::regs).rip));
+        <- Sem::onFault(enterByMode(e), raiseDuring(e));
+        <- Sem::when(isDebug(e), Sem::modifyRegs(Breakpoint::setDue(PendingBreakpoint::no)));
+        Sem::notifyHost(GuestNotice::delivered)
+    }
+
+    // Whether a page fault shows any value in place of AMD's tag, as it may for an access that ran
+    // into the tag's bits. APM 2 5.10.3.
+    fn losesTag(address: Bits(64)) → Sem(Bool) {
+        let r <- Sem::regs;
+        Sem::pure((<- Sem::showsIf(Choice::faultTagFree, r.efer.uaie)) || (r.efer.uaie && Segmentation::tagged(r, address)))
+    }
+
+    fn forgetTag(x: Interrupt) → Sem(Unit) {
+        match x {
+            exception(pageFault(address, _, _)) => {
+                Sem::when((<- losesTag(address)), {
+                    let tag <- Sem::anyBits(7);
+                    Sem::persist(|r| r with { cr2 = Bits::splice(r.cr2, 57, tag) })
+                })
+            },
+            _ => Sem::pure(())
+        }
+    }
+
+    fn keepsBuffer(x: Interrupt) → Choice {
+        match x {
+            exception(pageFault(_, _, _)) => Choice::pageFaultKeepsBuffer,
+            _ => Choice::deliveryKeepsBuffer
+        }
+    }
+
+    // Deliver an exception or hardware interrupt. The manuals drain the buffer here (SDM 3A 14.10, APM
+    // 2 7.5.1), but processors may not.
+    fn run(e: Interrupt) → Sem(Unit) {
+        <- Breakpoint::reportDebug(e);
+        <- forgetTag(e);
+        let dropped = Regs::trapDue((<- Sem::regs)) && (! (<- Sem::showsIf(Choice::heldTrapFree, Regs::trapDue((<- Sem::regs)))));
+        <- Sem::persist(|r| Breakpoint::resetDue(Regs::trapPending(r) && beq(r.interruptShadow, InterruptShadow::movSs) && (! dropped), r) with { interruptShadow = InterruptShadow::none, nmiBlocked = r.nmiBlocked || Interrupt::isNmi(e), delivering = Some(Interrupt::exceptionClass(e)) });
+        let drain = Sem::unlessShown(keepsBuffer(e), Access::fence(Fence::drain));
+        <- drain;
+        <- Sem::unlessShown(Choice::interruptKeepsPrefetch, Access::fence(Fence::discardPrefetch));
+        <- Breakpoint::watchingAccesses(Choice::systemTrapsInexact, enter(e));
+        <- Sem::modifyRegs(|r| r with { delivering = None });
+        <- Sem::unlessShown(Choice::interruptKeepsPrefetch, {
+            <- drain;
+            Access::discardPrefetch
+        });
+        let stepping = (<- Sem::startRegs).systemFlags.tf && (<- Sem::regs).debug.debugCtl.btf;
+        Sem::whenShownIf(Choice::kernelBranchStepFree, stepping && (<- Sem::quirk(Quirk::interruptIsBranch)), Breakpoint::singleStepTrap)
+    }
+
+    // An exit to a hypervisor may have left RF set. SDM 3C 30.3.3.
+    fn afterHiddenExit → Sem(Unit) { Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), Sem::maybe(Progress::persistResumeFlag)) }
+
+    // Deliver the exception or a double fault, or shut down, which may set RF. SDM 3C 30.3.3.
+    fn afterRaise(e: Exception) → Sem(Unit) {
+        <- PageRoot::dropFaulted(e);
+        <- Sem::persist(|r| Exception::report(r, e));
+        match Exception::escalate(e, Option::getD((<- Sem::regs).delivering, ExceptionClass::benign)) {
+            Some(next) => run(Interrupt::exception(next)),
+            None => {
+                <- Sem::maybe(Progress::persistResumeFlag);
+                Sem::stop(Stop::shutdown)
+            }
+        }
+    }
+}

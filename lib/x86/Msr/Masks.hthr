@@ -1,0 +1,44 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Masks for system registers.
+// Translated from Rattle's X86/Msr/Masks.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+
+namespace CpuModel {
+    // The bits whose feature is present.
+    fn bitsFor(c: CpuModel, bits: List<Pair<Nat, Feature>>) → Bits(64) { Bits::ofFlags(64, List::map(|x| MkPair(x.fst, CpuModel::has(c, x.snd)), bits)) }
+
+    // A physical address whose low `zeros` bits are clear.
+    fn aligned(c: CpuModel, zeros: Nat, a: Bits(64)) → Bool { beq(Bits::field(a, 0, zeros), 0) && beq(a >> CpuModel::physBits(c), bv(0, 64)) }
+}
+
+namespace Masks {
+    // Clear the `unused` bits of a value written to an MSR; Intel faults if any is set.
+    fn dropUnused(v, unused: Bits(64)) → Sem(Bits(64)) {
+        <- Fault::gpIf(bne(v & unused, bv(0, 64)) && (<- Sem::quirk(Quirk::msrBitsReserved)));
+        Sem::pure(v & (BitVec::complement(unused)))
+    }
+
+    fn everyBit → Bits(64) { Bits::allOnes(64) }
+
+    fn high32 → Bits(64) { everyBit << 32 }
+
+    fn bitsBelow(n: Nat) → Bits(64) { BitVec::complement(everyBit << n) }
+
+    fn bitsAt(positions: List<Nat>) → Bits(64) { Bits::ofFlags(64, List::map(|i| MkPair(i, true), positions)) }
+
+    fn anyWithin(bits: Bits(64)) → Sem(Bits(64)) { Sem::pure((<- Sem::anyBits(64)) & bits) }
+
+    // `v` with any of `bits` flipped.
+    fn disturb(bits, v: Bits(64)) → Sem(Bits(64)) { if beq(bits, bv(0, 64)) { Sem::pure(v) } else { Sem::pure(v ^ (<- anyWithin(bits))) } }
+}

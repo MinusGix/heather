@@ -1,0 +1,56 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Writers that only a few x87 and system instructions use.
+// Translated from Rattle's X86/Encode/SystemField.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::State::X87;
+import x86::Syntax::Operand;
+import x86::Syntax::X87Instr;
+
+namespace SystemField {
+    fn stackPos(i: StackPos) → Operands { Field::inRm(RegField::plain(Bits::toNat(i.depth))) }
+
+    fn x87Opcode(bits: Bits(11)) → Operands { Operands::blank with { recorded = Some(bits) } }
+
+    fn x87Layout(x: X87Layout) → Operands {
+        match x {
+            b16 => Field::opSize(Size16Up::b16),
+            b32 => Field::opSize(Size16Up::b32)
+        }
+    }
+
+    fn controlReg(x: ControlReg) → Operands {
+        match x {
+            cr0 => Field::inReg(RegField::plain(0)),
+            cr2 => Field::inReg(RegField::plain(2)),
+            cr3 => Field::inReg(RegField::plain(3)),
+            cr4 => Field::inReg(RegField::plain(4)),
+            cr8 => Field::inReg(RegField::plain(8))
+        }
+    }
+
+    // CR8, with LOCK in place of REX.R.
+    fn lockedControlReg(x: ControlReg) → Operands {
+        match x {
+            cr8 => controlReg(ControlReg::cr0) with { lock = true, needs = [Need::holds(When::has(Feature::altMovCr8))] },
+            _ => Field::impossible
+        }
+    }
+
+    fn debugReg(n: Bits(3)) → Operands { Field::inReg(RegField::plain(Bits::toNat(n))) }
+
+    fn modeSize(x: Size32Up) → Operands {
+        match x {
+            b32 => Field::needing(Need::holds(When::not64)),
+            b64 => Field::needing(Need::holds(When::only64))
+        }
+    }
+}

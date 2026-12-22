@@ -1,0 +1,275 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of floating-point arithmetic and comparison. `code` is the last opcode byte.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/SimdFloat.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Encode::SimdField;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Encode::Field::{ Field::er, Field::floatScalar, Field::floatSource, Field::imm8, Field::maskOperands, Field::maskReg, Field::mergeMask, Field::noEr, Field::packed, Field::sae, Field::scalar, Field::scalarSource, Field::unary, Field::vecReg, Field::vecSource, Field::vvvvVec };
+import x86::Encode::SimdField::{ SimdField::floatPredicate };
+
+namespace SimdFloat {
+    // ADDPS ADDPD ADDSS ADDSD VADDPH VADDSH VADDBF16
+    // SUBPS SUBPD SUBSS SUBSD VSUBPH VSUBSH VSUBBF16
+    // MULPS MULPD MULSS MULSD VMULPH VMULSH VMULBF16
+    // DIVPS DIVPD DIVSS DIVSD VDIVPH VDIVSH VDIVBF16
+    // MINPS MINPD MINSS MINSD VMINPH VMINSH VMINBF16
+    // MAXPS MAXPD MAXSS MAXSD VMAXPH VMAXSH VMAXBF16
+    fn floatCode(x: FloatOp) → Nat {
+        match x {
+            add => 0x58,
+            sub => 0x5C,
+            mul => 0x59,
+            div => 0x5E,
+            min => 0x5D,
+            max => 0x5F
+        }
+    }
+
+    fn floatRounding(x: FloatOp) → Rounding → Operands {
+        match x {
+            min => Field::sae,
+            max => Field::sae,
+            _ => Field::er
+        }
+    }
+
+    fn floatLowest(code: Nat, x: List<Operands>, z: IeeePrecision) → List<Form> {
+        match z {
+            half => Form::vector(MandatoryPrefix::pF3, 0x0500 + code, [Line::evexScalar16], x),
+            single => Form::vector(MandatoryPrefix::pF3, 0x0F00 + code, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar32], x),
+            double => Form::vector(MandatoryPrefix::pF2, 0x0F00 + code, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar64], x)
+        }
+    }
+
+    fn floatLanes(code: Nat, x: List<Operands>, z: Precision) → List<Form> {
+        match z {
+            half => Form::vector(MandatoryPrefix::np, 0x0500 + code, [Line::evex16], x),
+            single => Form::vector(MandatoryPrefix::np, 0x0F00 + code, [Line::sse([Feature::sse]), Line::vexAvx, Line::evex32], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F00 + code, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evex64], x),
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::p66, 0x0500 + code, x)
+        }
+    }
+
+    // VFMADD213PS has row A0 and column 8. The scalar VFMADD213SS is in the next column.
+    fn fmaRow(x: FmaOrder) → Nat {
+        match x {
+            o132 => 0x90,
+            o213 => 0xA0,
+            o231 => 0xB0
+        }
+    }
+
+    // VFMADD231PD and the other VFMADD forms
+    // VFMSUB231PD and the other VFMSUB forms
+    // VFNMADD231PD and the other VFNMADD forms
+    // VFNMSUB231PD and the other VFNMSUB forms
+    fn fmaColumn(x: FmaOp) → Nat {
+        match x {
+            fmadd => 0x8,
+            fmsub => 0xA,
+            fnmadd => 0xC,
+            fnmsub => 0xE
+        }
+    }
+
+    // VFMADDSUB231PD and the other VFMADDSUB forms
+    // VFMSUBADD231PD and the other VFMSUBADD forms
+    fn alternatingColumn(x: AlternatingOp) → Nat {
+        match x {
+            fmaddsub => 0x6,
+            fmsubadd => 0x7
+        }
+    }
+
+    fn fmaLowest(code: Nat, x: List<Operands>, z: IeeePrecision) → List<Form> {
+        match z {
+            half => Form::vector(MandatoryPrefix::p66, 0x0600 + code, [Line::evexScalar16], x),
+            single => Form::vector(MandatoryPrefix::p66, 0x0F3800 + code, [Line::vex([Feature::avx, Feature::fma], WBit::w0), Line::evexScalar32], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3800 + code, [Line::vex([Feature::avx, Feature::fma], WBit::w1), Line::evexScalar64], x)
+        }
+    }
+
+    fn fmaLanes(code: Nat, x: List<Operands>, z: Precision) → List<Form> {
+        match z {
+            half => Form::vector(MandatoryPrefix::p66, 0x0600 + code, [Line::evex16], x),
+            single => Form::vector(MandatoryPrefix::p66, 0x0F3800 + code, [Line::vex([Feature::avx, Feature::fma], WBit::w0), Line::evex32], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3800 + code, [Line::vex([Feature::avx, Feature::fma], WBit::w1), Line::evex64], x),
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::np, 0x0600 + code, x)
+        }
+    }
+
+    // DPPS
+    // DPPD
+    fn dpp(x: List<Operands>, y: SsePrecision) → List<Form> {
+        match y {
+            single => Form::vector(MandatoryPrefix::p66, 0x0F3A40, [Line::sse([Feature::sse41]), Line::vexAvx], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0F3A41, [Line::sse([Feature::sse41]), Line::vexAvx128], x)
+        }
+    }
+
+    // VCMPSH
+    // VCMPSS
+    // VCMPSD
+    fn cmpScalarToMask(x: List<Operands>, y: IeeePrecision) → List<Form> {
+        match y {
+            half => Form::vector(MandatoryPrefix::pF3, 0x0F3AC2, [Line::evexScalar16], x),
+            single => Form::vector(MandatoryPrefix::pF3, 0x0FC2, [Line::evexScalar32], x),
+            double => Form::vector(MandatoryPrefix::pF2, 0x0FC2, [Line::evexScalar64], x)
+        }
+    }
+
+    // VFMULCSH
+    // VFCMULCSH
+    // VFMADDCSH
+    // VFCMADDCSH
+    fn complexScalar(x: List<Operands>, y: ComplexOp) → List<Form> {
+        match y {
+            vfmulc => Form::vector(MandatoryPrefix::pF3, 0x06D7, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], x),
+            vfcmulc => Form::vector(MandatoryPrefix::pF2, 0x06D7, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], x),
+            vfmaddc => Form::vector(MandatoryPrefix::pF3, 0x0657, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], x),
+            vfcmaddc => Form::vector(MandatoryPrefix::pF2, 0x0657, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], x)
+        }
+    }
+
+    // VFMULCPH
+    // VFCMULCPH
+    // VFMADDCPH
+    // VFCMADDCPH
+    fn complexPacked(x: List<Operands>, y: ComplexOp) → List<Form> {
+        match y {
+            vfmulc => Form::vector(MandatoryPrefix::pF3, 0x06D6, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x),
+            vfcmulc => Form::vector(MandatoryPrefix::pF2, 0x06D6, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x),
+            vfmaddc => Form::vector(MandatoryPrefix::pF3, 0x0656, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x),
+            vfcmaddc => Form::vector(MandatoryPrefix::pF2, 0x0656, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], x)
+        }
+    }
+
+    // VCMPPH
+    // VCMPPS
+    // VCMPPD
+    // VCMPBF16
+    fn cmpPackedToMask(x: List<Operands>, y: Precision) → List<Form> {
+        match y {
+            half => Form::vector(MandatoryPrefix::np, 0x0F3AC2, [Line::evex16], x),
+            single => Form::vector(MandatoryPrefix::np, 0x0FC2, [Line::evex32], x),
+            double => Form::vector(MandatoryPrefix::p66, 0x0FC2, [Line::evex64], x),
+            bfloat16 => SimdField::bfloat16Op(MandatoryPrefix::pF2, 0x0F3AC2, x)
+        }
+    }
+
+    // VUCOMISH
+    // UCOMISS
+    // UCOMISD
+    // VCOMISH
+    // COMISS
+    // COMISD
+    fn comis(x: List<Operands>, y: CompareKind, z: Precision) → List<Form> {
+        match (y, z) {
+            (quiet, half) => Form::vector(MandatoryPrefix::np, 0x052E, [Line::evexScalar16], x),
+            (quiet, single) => Form::vector(MandatoryPrefix::np, 0x0F2E, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar32], x),
+            (quiet, double) => Form::vector(MandatoryPrefix::p66, 0x0F2E, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar64], x),
+            (signaling, half) => Form::vector(MandatoryPrefix::np, 0x052F, [Line::evexScalar16], x),
+            (signaling, single) => Form::vector(MandatoryPrefix::np, 0x0F2F, [Line::sse([Feature::sse]), Line::vexAvx, Line::evexScalar32], x),
+            (signaling, double) => Form::vector(MandatoryPrefix::p66, 0x0F2F, [Line::sse([Feature::sse2]), Line::vexAvx, Line::evexScalar64], x),
+            (_, _) => Nil
+        }
+    }
+
+    // VUCOMXSH
+    // VUCOMXSS
+    // VUCOMXSD
+    // VCOMXSH
+    // VCOMXSS
+    // VCOMXSD
+    fn vcomx(x: List<Operands>, y: CompareKind, z: IeeePrecision) → List<Form> {
+        match (y, z) {
+            (quiet, half) => Form::vector(MandatoryPrefix::pF3, 0x052E, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::bytes(2))], x),
+            (quiet, single) => Form::vector(MandatoryPrefix::pF3, 0x0F2E, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::bytes(4))], x),
+            (quiet, double) => Form::vector(MandatoryPrefix::pF2, 0x0F2E, [Line::evexWhen(When::avx10v2, WBit::w1, TupleType::bytes(8))], x),
+            (signaling, half) => Form::vector(MandatoryPrefix::pF3, 0x052F, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::bytes(2))], x),
+            (signaling, single) => Form::vector(MandatoryPrefix::pF3, 0x0F2F, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::bytes(4))], x),
+            (signaling, double) => Form::vector(MandatoryPrefix::pF2, 0x0F2F, [Line::evexWhen(When::avx10v2, WBit::w1, TupleType::bytes(8))], x)
+        }
+    }
+
+    // SQRTSS SQRTSD VSQRTSH
+    // SQRTPS SQRTPD VSQRTPH VSQRTBF16
+    // ADDSUBPS
+    // ADDSUBPD
+    // HADDPS
+    // HADDPD
+    // HSUBPS
+    // HSUBPD
+    // VDPPHPS
+    // VDPBF16PS
+    // CMPSS
+    // CMPSD
+    // CMPPS
+    // CMPPD
+    // VCOMISBF16
+    fn simdFloatForms(x: SimdFloat) → List<Form> {
+        match x {
+            scalar(o, p, x) => floatLowest(floatCode(o), [Field::scalar(Field::floatScalar(floatRounding(o)), x)], p),
+            packed(o, p, x) => floatLanes(floatCode(o), [Field::packed(Field::floatSource(floatRounding(o)), x)], p),
+            sqrtScalar(p, x) => floatLowest(0x51, [Field::scalar(Field::floatScalar(Field::er), x)], p),
+            sqrtPacked(p, x) => floatLanes(0x51, [Field::unary(Field::floatSource(Field::er), x)], p),
+            fmaScalar(o, order, p, x) => fmaLowest(fmaRow(order) + fmaColumn(o) + 1, [Field::scalar(Field::floatScalar(Field::er), x)], p),
+            fmaPacked(o, order, p, x) => fmaLanes(fmaRow(order) + fmaColumn(o), [Field::packed(Field::floatSource(Field::er), x)], p),
+            fmaAlternating(o, order, p, x) => fmaLanes(fmaRow(order) + alternatingColumn(o), [Field::packed(Field::floatSource(Field::er), x)], IeeePrecision::precision(p)),
+            complexScalar(o, x) => complexScalar([Field::scalar(Field::floatScalar(Field::er), x)], o),
+            complexPacked(o, x) => complexPacked([Field::packed(Field::floatSource(Field::er), x)], o),
+            addsub(single, x) => Form::vector(MandatoryPrefix::pF2, 0x0FD0, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
+            addsub(double, x) => Form::vector(MandatoryPrefix::p66, 0x0FD0, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
+            horizontal(hadd, single, x) => Form::vector(MandatoryPrefix::pF2, 0x0F7C, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
+            horizontal(hadd, double, x) => Form::vector(MandatoryPrefix::p66, 0x0F7C, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
+            horizontal(hsub, single, x) => Form::vector(MandatoryPrefix::pF2, 0x0F7D, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
+            horizontal(hsub, double, x) => Form::vector(MandatoryPrefix::p66, 0x0F7D, [Line::sse([Feature::sse3]), Line::vexAvx], [Field::packed(Field::invalid, x)]),
+            dpp(p, x, products, results) => dpp([Field::packed(Field::invalid, x), Field::imm8(BitVec::append(products, results))], p),
+            dotPairs(half, x) => Form::vector(MandatoryPrefix::np, 0x0F3852, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(4))], [Field::packed(Field::vecSource, x)]),
+            dotPairs(bfloat16, x) => Form::vector(MandatoryPrefix::pF3, 0x0F3852, [Line::evex([Feature::avx512bf16], WBit::w0, TupleType::full(4))], [Field::packed(Field::vecSource, x)]),
+            cmpScalar(q, single, x) => Form::vector(MandatoryPrefix::pF3, 0x0FC2, [Line::sse([Feature::sse]), Line::vexAvx], [Field::scalar(Field::invalid, x), SimdField::floatPredicate(q)]),
+            cmpScalar(q, double, x) => Form::vector(MandatoryPrefix::pF2, 0x0FC2, [Line::sse([Feature::sse2]), Line::vexAvx], [Field::scalar(Field::invalid, x), SimdField::floatPredicate(q)]),
+            cmpPacked(q, single, x) => Form::vector(MandatoryPrefix::np, 0x0FC2, [Line::sse([Feature::sse]), Line::vexAvx], [Field::packed(Field::invalid, x), SimdField::floatPredicate(q)]),
+            cmpPacked(q, double, x) => Form::vector(MandatoryPrefix::p66, 0x0FC2, [Line::sse([Feature::sse2]), Line::vexAvx], [Field::packed(Field::invalid, x), SimdField::floatPredicate(q)]),
+            cmpScalarToMask(q, p, k, dst, left, right) => cmpScalarToMask([Field::mergeMask(k), Field::maskReg(dst), Field::vvvvVec(left), Field::floatScalar(Field::sae, right), SimdField::floatPredicate(q)], p),
+            cmpPackedToMask(q, p, x) => cmpPackedToMask([Field::maskOperands(Field::floatSource(Field::sae), x), SimdField::floatPredicate(q)], p),
+            comis(signaling, bfloat16, left, right) => Form::vector(MandatoryPrefix::p66, 0x052F, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::bytes(2))], [Field::vecReg(left), Field::scalarSource(Field::noEr, right)]),
+            comis(kind, p, left, right) => comis([Field::vecReg(left), Field::scalarSource(Field::sae, right)], kind, p),
+            vcomx(kind, p, left, right) => vcomx([Field::vecReg(left), Field::floatScalar(Field::sae, right)], kind, p)
+        }
+    }
+}

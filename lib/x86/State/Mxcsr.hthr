@@ -7,6 +7,7 @@
 import x86::Base::Bits;
 import x86::Base::Table;
 import x86::Init::Basic;
+import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 
@@ -38,6 +39,21 @@ instance DecidableEq<FloatException> {
 
 fn FloatExceptions → Sort { Table<FloatException, Bool> }
 
+namespace FloatException {
+    fn all → List<FloatException> { [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide, FloatException::overflow, FloatException::underflow, FloatException::inexact] }
+
+    // Each exception with its bit position.
+    fn positions → List<Pair<FloatException, Nat>> { List::zipIdx(all) }
+}
+
+namespace FloatExceptions {
+    fn toBits(s: FloatExceptions) → Bits(6) { Bits::ofFlags(6, List::map(|p| MkPair(p.snd, Table::get(s, p.fst)), FloatException::positions)) }
+
+    fn ofBits(x: Bits(6)) → FloatExceptions { List::foldl(|s, p| Table::set(s, p.fst, Bits::bit(x, p.snd)), Table::const_(false), FloatException::positions) }
+
+    fn adding(s: FloatExceptions, es: List<FloatException>) → FloatExceptions { List::foldl(|t, e| Table::set(t, e, true), s, es) }
+}
+
 inductive RoundMode {
     nearest,
     down,
@@ -61,6 +77,15 @@ instance DecidableEq<RoundMode> {
 }
 
 namespace RoundMode {
+    fn toBits(x: RoundMode) → Bits(2) {
+        match x {
+            nearest => bv(0, 2),
+            down => bv(1, 2),
+            up => bv(2, 2),
+            towardZero => bv(3, 2)
+        }
+    }
+
     fn ofBits(x: Bits(2)) → RoundMode { List::getD([RoundMode::nearest, RoundMode::down, RoundMode::up], Bits::toNat(x), RoundMode::towardZero) }
 }
 
@@ -72,4 +97,28 @@ record Mxcsr {
     flushToZero: Bool,
     // SSE arithmetic accepts misaligned operands. APM 1 4.3.2.
     allowsMisaligned: Bool
+}
+
+namespace Mxcsr {
+    fn toBits(m: Mxcsr) → Bits(32) {
+        let switches = Bits::ofFlags(32, [MkPair(6, m.denormalsAreZero), MkPair(15, m.flushToZero), MkPair(17, m.allowsMisaligned)]);
+        Bits::splice(Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(m.raised)), 7, FloatExceptions::toBits(m.masked)), 13, RoundMode::toBits(m.mode))
+    }
+
+    fn ofBits(x: Bits(32)) → Mxcsr { Mxcsr(raised = FloatExceptions::ofBits(Bits::slice(x, 0, 6)), masked = FloatExceptions::ofBits(Bits::slice(x, 7, 6)), mode = RoundMode::ofBits(Bits::slice(x, 13, 2)), denormalsAreZero = Bits::bit(x, 6), flushToZero = Bits::bit(x, 15), allowsMisaligned = Bits::bit(x, 17)) }
+
+    fn allMasked(m: Mxcsr) → Mxcsr { m with { masked = Table::const_(true) } }
+
+    fn flagging(m: Mxcsr, es: List<FloatException>) → Mxcsr { m with { raised = FloatExceptions::adding(m.raised, es) } }
+
+    // The value after reset: everything masked, round to nearest.
+    fn initial → Mxcsr { Mxcsr(raised = Table::const_(false), masked = Table::const_(true), mode = RoundMode::nearest, denormalsAreZero = false, flushToZero = false, allowsMisaligned = false) }
+
+    // What bfloat16 instructions use in place of MXCSR.
+    fn flushing → Mxcsr { initial with { denormalsAreZero = true, flushToZero = true } }
+}
+
+namespace FloatException {
+    // Raised by the operands, before anything is rounded.
+    fn isEarly(e: FloatException) → Bool { List::contains([FloatException::invalid, FloatException::denormal, FloatException::zeroDivide], e) }
 }

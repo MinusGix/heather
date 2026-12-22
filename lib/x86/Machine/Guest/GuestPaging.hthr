@@ -1,0 +1,82 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The paging rules for guests.
+// Translated from Rattle's X86/Machine/Guest/GuestPaging.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestTlb;
+import x86::Machine::Guest::GuestWalk;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::Guest::NestedWalk;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Machine::Tlb;
+import x86::Machine::Walk;
+import x86::State::GuestSpace;
+import x86::State::Paging;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Machine::Guest::GuestTlb::{ GuestTlb::logFull };
+
+namespace GuestTlb {
+    fn allowedBut(x: GuestAccess, cause: NestedFaultCause) → Translation { Translation::pageFault(PageFaultCause::nested(NestedFault(target = x, cause = cause, shadow = false, suppressVe = None, readable = true, writable = true, executable = true, user = true))) }
+
+    // The answer without a second table. A large page may miss the APIC-access page, and no table may
+    // lie on it. SDM 3C 32.4.5 and 32.4.6.2.
+    fn unnestedAddress(isRam: PAddr → Bool, r: Paging, x: GuestAccess) → Translation { if Paging::onApicAccessPage(r, x.address) && bne(x.purpose, GuestAccessKind::largePage) { allowedBut(x, if GuestAccessKind::isPage(x.purpose) { NestedFaultCause::apicPage } else { NestedFaultCause::misplaced }) } else if (! r.cr0.cd) && beq(x.type, Walk::writeBackType) && isRam(x.address) { Translation::ok(x.address) } else { Translation::unmodelled } }
+
+    fn largeOnApic(r: Paging, g: GuestTlb, x: GuestAccess) → Bool { (beq(x.purpose, GuestAccessKind::largePage) && Paging::onApicAccessPage(r, x.address)) || List::any(GuestTlb::lookup(g, r, x.address), |w| bne(w.level, PageLevel::pt) && Option::isSome(NestedWalk::serves(w, x)) && NestedWalk::endsOn(w, Paging::apicPage(r), x.address)) }
+
+    // A page found earlier lacks a flag, and the path now leads through a table whose address is too
+    // wide for EPT: not even the root covers it.
+    fn marksBeyond(r: Paging, g: GuestTlb, site: GuestUse, x: GuestAccess) → Bool { Paging::usesEpt(r) && GuestAccessKind::isTable(x.purpose) && List::isEmpty(GuestTlb::lookup(g, r, x.address)) && Option::any(|page| List::any(Tlb::lookup(GuestTlb::walks(g, r), r, Bits::ofNat(64, page * Address::pageBytes)), Walk::lacksFlag), site.linear) }
+
+    inductive Resolve(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, g: GuestTlb, site: GuestUse, x: GuestAccess): Option<MemEvent> → Translation → Sort {
+        unnested(off: NestedWalk::root(r) == None): Resolve(p, cpu, isRam, r, g, site, x, None, unnestedAddress(isRam, r, x)),
+        beyond(root: NestedWalk, on: NestedWalk::root(r) == Some(root), wide: NestedWalk::covers(root, x.address) == false): Resolve(p, cpu, isRam, r, g, site, x, None, NestedWalk::beyond(x)),
+        misplacedTable(w: NestedWalk, table: PhysFrame, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), reached: w.result == WalkResult::table(table), outside: PhysFrame::holdsNested(table, isRam, r) == false): Resolve(p, cpu, isRam, r, g, site, x, None, NestedWalk::fault(w, x, NestedFaultCause::misplaced)),
+        hit(w: NestedWalk, page: Page, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), serves: NestedWalk::serves(w, x) == Some(page), kept: ((! List::contains(w.settled, site)) || Profile::allows(p, Choice::nestedFaultKeepsPage)) == true): Resolve(p, cpu, isRam, r, g, site, x, None, NestedWalk::address(w, page, isRam, r, x)),
+        fault(w: NestedWalk, table: PhysFrame, e: PageEntry, cause: NestedFaultCause, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), reached: w.result == WalkResult::table(table), refused: GuestTlb::faultCause(g, r, NestedWalk::next(w, cpu, r, x.address, e), x, site) == Some(cause)): Resolve(p, cpu, isRam, r, g, site, x, Some(Tlb::read(! site.code, NestedWalk::entry(w, table, x.address), e)), NestedWalk::fault(NestedWalk::next(w, cpu, r, x.address, e), x, cause)),
+        stale(w: NestedWalk, cause: NestedFaultCause, allowed: ((NestedWalk::failed(w) && site.code) || ((! NestedWalk::failed(w)) && Profile::allows(p, Choice::spuriousPageFault))) == true, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), refused: NestedWalk::faultCause(w, x, site) == Some(cause)): Resolve(p, cpu, isRam, r, g, site, x, None, NestedWalk::fault(w, x, cause)),
+        logFull(w: NestedWalk, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), full: (x86::Machine::Guest::GuestTlb::GuestTlb::logFull(g, r) && NestedWalk::lacksFlag(w, x)) == true): Resolve(p, cpu, isRam, r, g, site, x, None, NestedWalk::fault(w, x, NestedFaultCause::logFull)),
+        // A large page may also reach the APIC-access page. SDM 3C 32.4.5.
+        largeApic(reaches: largeOnApic(r, g, x) == true): Resolve(p, cpu, isRam, r, g, site, x, None, allowedBut(x, NestedFaultCause::apicPage)),
+        // The walk that sets flags may cut a table's address that is too wide for EPT, which is not
+        // modelled.
+        wideTable(marks: marksBeyond(r, g, site, x) == true): Resolve(p, cpu, isRam, r, g, site, x, None, Translation::unmodelled)
+    }
+
+    inductive Translate(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, g: GuestTlb): Lookup → Option<MemEvent> → Translation → GuestTlb → Sort {
+        pageFault(la: Bits(64), acc: Access, e, e': Option<MemEvent>, cause: PageFaultCause, t: Tlb, first: Tlb::Translate(p, cpu, isRam, r, la, acc, GuestTlb::walks(g, r), e, Translation::pageFault(cause), t), placed: Member<_>(e', GuestTlb::placesOf(g, r, GuestTlb::nestedAccesses(g, cpu, r, Lookup::linear(la, acc)), e))): Translate(p, cpu, isRam, r, g, Lookup::linear(la, acc), e', Translation::pageFault(cause), GuestTlb::setWalks(g, r, t)),
+        nested(q: Lookup, e: Option<MemEvent>, a: Translation, x: NestedAccess, needed: Member<_>(x, GuestTlb::nestedAccesses(g, cpu, r, q)), second: Resolve(p, cpu, isRam, r, g, Lookup::site(q, r, x.target.address), x.target, e, a), ends: (x.final || (! Translation::reachesPage(a))) == true): Translate(p, cpu, isRam, r, g, q, e, a, g),
+        // The second table refuses the write of a flag to the guest's table.
+        markRefused(la: Bits(64), acc: Access, w: Walk, table: PhysFrame, e: PageEntry, v: NestedWalk, page: Page, a: PAddr, cause: NestedFaultCause, held: Member<_>(w, Tlb::lookup(GuestTlb::walks(g, r), r, la)), reached: w.result == WalkResult::table(table), must: GuestTlb::mustWrite(g, cpu, r, la, acc, w, e) == true, entry: a == Walk::entryAddress(w, table, la), through: Member<_>(v, GuestTlb::lookup(g, r, a)), reads: NestedWalk::serves(v, GuestAccess::ofTable(r, a, false, Walk::writeBackType)) == Some(page), refused: NestedWalk::faultCause(v, GuestAccess::ofTable(r, a, true, Walk::writeBackType), Lookup::site(Lookup::linear(la, acc), r, a)) == Some(cause)): Translate(p, cpu, isRam, r, g, Lookup::linear(la, acc), Some(MemEvent::moved(NestedWalk::target(v, page), Tlb::read(! Access::isFetch(acc), Walk::entry(w, table, la), e))), NestedWalk::fault(v, GuestAccess::ofTable(r, a, true, Walk::writeBackType), cause), g)
+    }
+
+    inductive SetNestedDirty(p: Profile, cpu: CpuModel, r: Paging, g: GuestTlb, x: GuestAccess): MemEvent → GuestTlb → Sort {
+        mark(w: NestedWalk, table: PhysFrame, page: Page, e: PageEntry, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), reached: w.result == WalkResult::table(table), above: GuestTlb::marksBelow(g, r, w) == true, write: Access::stores(x.access) == true, leaf: NestedWalk::next(w, cpu, r, x.address, e).result == WalkResult::page(page), clean: page.dirty == false, allows: NestedWalk::setsDirty(NestedWalk::next(w, cpu, r, x.address, e), x) == true): SetNestedDirty(p, cpu, r, g, x, Tlb::markEvent(NestedWalk::entry(w, table, x.address), e, |y| NestedOwner::setDirty(y, w.owner)), GuestTlb::add(GuestTlb::logging(g, r, x, page), NestedWalk::dirtied(NestedWalk::next(w, cpu, r, x.address, e), page))),
+        apart(old, w: NestedWalk, table: PhysFrame, page, now: Page, e: PageEntry, allowed: Profile::allows(p, Choice::refusingEntryMarked) == true, oldHeld: Member<_>(old, GuestTlb::lookup(g, r, x.address)), oldReached: old.result == WalkResult::page(page), allows: NestedWalk::allows(old, x) == true, unmarked: (page.dirty && old.permissions.accessed) == false, held: Member<_>(w, GuestTlb::lookup(g, r, x.address)), reached: w.result == WalkResult::table(table), above: GuestTlb::marksBelow(g, r, w) == true, write: Access::stores(x.access) == true, leaf: NestedWalk::next(w, cpu, r, x.address, e).result == WalkResult::page(now)): SetNestedDirty(p, cpu, r, g, x, Tlb::markEvent(NestedWalk::entry(w, table, x.address), e, |y| NestedOwner::setDirty(y, w.owner)), GuestTlb::logging(g, r, x, now))
+    }
+
+    inductive Fill(p: Profile, cpu: CpuModel, r: Paging, g: GuestTlb): MemEvent → GuestTlb → Sort {
+        guest(e, e': MemEvent, t: Tlb, first: Tlb::Fill(p, cpu, r, GuestTlb::walks(g, r), e, t), placed: Member<_>(e', GuestTlb::places(g, r, e))): Fill(p, cpu, r, g, e', GuestTlb::setWalks(g, r, t)),
+        extend(w: NestedWalk, table: PhysFrame, a: PAddr, e: PageEntry, held: Member<_>(w, GuestTlb::lookup(g, r, a)), reached: w.result == WalkResult::table(table), valid: ((! NestedWalk::failed(NestedWalk::next(w, cpu, r, a, e))) || Profile::allows(p, Choice::earlyWalkFault)) == true): Fill(p, cpu, r, g, Tlb::read(false, NestedWalk::entry(w, table, a), e), GuestTlb::add(g, NestedWalk::next(w, cpu, r, a, e))),
+        setAccessed(w: NestedWalk, table: PhysFrame, a: PAddr, e: PageEntry, held: Member<_>(w, GuestTlb::lookup(g, r, a)), reached: w.result == WalkResult::table(table), valid: NestedWalk::failed(NestedWalk::next(w, cpu, r, a, e)) == false, above: GuestTlb::accessesBelow(g, r, w) == true, clear: NestedWalk::next(w, cpu, r, a, e).permissions.accessed == false): Fill(p, cpu, r, g, Tlb::markEvent(NestedWalk::entry(w, table, a), e, |x| NestedOwner::setAccessed(x, w.owner)), GuestTlb::add(g, NestedWalk::accessed(NestedWalk::next(w, cpu, r, a, e)))),
+        tableDirty(e: MemEvent, g': GuestTlb, q: Lookup, x: GuestAccess, used: Member<_>(x, GuestTlb::uses(g, cpu, r, q)), table: GuestAccessKind::isTable(x.purpose) == true, dirty: SetNestedDirty(p, cpu, r, g, x, e, g')): Fill(p, cpu, r, g, e, g')
+    }
+
+    inductive SetDirty(p: Profile, cpu: CpuModel, r: Paging, g: GuestTlb): Lookup → (nested: Bool) → MemEvent → GuestTlb → Sort {
+        guest(la: Bits(64), acc: Access, e, e': MemEvent, a: Translation, t: Tlb, first: Tlb::Translate(p, cpu, |_| true, r, la, acc, GuestTlb::walks(g, r), Some(e), a, t), placed: Member<_>(e', GuestTlb::places(g, r, e)), passed: Translation::isPageFault(a) == false): SetDirty(p, cpu, r, g, Lookup::linear(la, acc), false, e', GuestTlb::setWalks(g, r, t)),
+        apart(la: Bits(64), acc: Access, e, e': MemEvent, t: Tlb, first: Tlb::SetDirty(p, cpu, r, la, acc, GuestTlb::walks(g, r), e, t), placed: Member<_>(e', GuestTlb::places(g, r, e))): SetDirty(p, cpu, r, g, Lookup::linear(la, acc), false, e', GuestTlb::setWalks(g, r, t)),
+        nested(q: Lookup, e: MemEvent, g': GuestTlb, x: GuestAccess, used: Member<_>(x, GuestTlb::uses(g, cpu, r, q)), dirty: SetNestedDirty(p, cpu, r, g, x, e, g')): SetDirty(p, cpu, r, g, q, true, e, g')
+    }
+}

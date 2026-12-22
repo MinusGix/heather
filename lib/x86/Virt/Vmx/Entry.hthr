@@ -1,0 +1,204 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// A VM entry loads the guest. SDM 3C 29.3.2 to 29.8.
+// Translated from Rattle's X86/Virt/Vmx/Entry.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Vmx;
+import x86::Delivery::EventKind;
+import x86::Init::Basic;
+import x86::Msr::Masks;
+import x86::Msr::VmxSupport;
+import x86::Sem::Breakpoint;
+import x86::Sem::Fault;
+import x86::Sem::PageRoot;
+import x86::Sem::Registers;
+import x86::Sem::SegmentLoad;
+import x86::Sem::Sem;
+import x86::Sem::Stack;
+import x86::State::Control;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::State::VmxExit;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Common;
+import x86::Virt::ControlMemory;
+import x86::Virt::Rights;
+import x86::Virt::Space;
+import x86::Virt::Vmx::Apic;
+import x86::Virt::Vmx::Check;
+import x86::Virt::Vmx::CheckControls;
+import x86::Virt::Vmx::CheckGuest;
+import x86::Virt::Vmx::Exit;
+import x86::Virt::Vmx::Field;
+import x86::Virt::Vmx::Format;
+import x86::Virt::Vmx::Space;
+import x86::Virt::Vmx::Swap;
+import x86::Virt::Vmx::Timer;
+
+namespace VmxGuest {
+    fn guestSegment(v: Vmcs, k: Slot) → Segment {
+        let s = Vmcs::segmentFields(v, k);
+        Virt::segment(s.selector, s.base, s.limit, Bits::zext(16, s.rights), SegmentFields::usable(s))
+    }
+
+    fn guestRegs(v: Vmcs, r: Regs) → Regs {
+        let long = Vmcs::has(v, VmxControl::guest64);
+        {
+            let ldtr = Virt::system(guestSegment(v, Slot::ldtr));
+            Breakpoint::resetDue(false, r) with { cr0 = Vmcs::cr0(v) with { cd = r.cr0.cd, nw = r.cr0.nw }, cr3 = Cr3::ofBits(Vmcs::get(v, Vmcs::guestCr3)), cr4 = Vmcs::cr4(v), efer = r.efer with { lma = long, lme = if Vmcs::cr0(v).pg { long } else { r.efer.lme } }, sysenter = Vmcs::sysenter(v, Vmcs::guestSysenterCs, Vmcs::guestSysenterEsp, Vmcs::guestSysenterEip), cs = guestSegment(v, Slot::cs), cpl = guestSegment(v, Slot::ss).dpl, ldtr = if SegmentFields::usable(Vmcs::segmentFields(v, Slot::ldtr)) { ldtr } else { SystemSegment::empty(ldtr.selector) }, tr = Tss(toSystemSegment = Virt::system(guestSegment(v, Slot::tr)), size = SegmentFields::taskSize(Vmcs::segmentFields(v, Slot::tr))), gdtr = TableRegister(base = Vmcs::get(v, Vmcs::guestGdtrBase), limit = Bits::zext(16, Vmcs::get(v, Vmcs::guestGdtrLimit))), idtr = TableRegister(base = Vmcs::get(v, Vmcs::guestIdtrBase), limit = Bits::zext(16, Vmcs::get(v, Vmcs::guestIdtrLimit))), gpr = Table::set(r.gpr, Gpr::rsp, Vmcs::get(v, Vmcs::guestRsp)), rip = Vmcs::get(v, Vmcs::guestRip), flags = Flags::ofBits(Vmcs::get(v, Vmcs::guestRflags)), systemFlags = Vmcs::flags(v), interruptShadow = if Vmcs::blockedBySti(v) { InterruptShadow::sti } else if Vmcs::blockedByMovSs(v) { InterruptShadow::movSs } else { InterruptShadow::none }, nmiBlocked = Vmcs::blockedByNmi(v), monitored = Nil }
+        }
+    }
+
+    fn unusableBase(base: Bits(64), y: Seg) → Sem(Bits(64)) {
+        match y {
+            fs => Sem::pure(base),
+            gs => Sem::pure(base),
+            cs => Sem::pure(base),
+            ss => Masks::anyWithin(bv(0xFFFFFFF0, 64)),
+            ds => Masks::anyWithin(Masks::bitsBelow(32)),
+            es => Masks::anyWithin(Masks::bitsBelow(32))
+        }
+    }
+
+    fn loadGuestData(v: Vmcs, seg: Seg) → Sem(Unit) {
+        let s = guestSegment(v, Vmcs::Slot_ofSeg(seg));
+        if SegmentFields::usable(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(seg))) { SegmentLoad::setSegment(seg, s) } else {
+            let x <- Exit::anyUnusable(s.selector, (<- unusableBase(s.base, seg)));
+            SegmentLoad::setSegment(seg, if beq(seg, Seg::ss) { x with { dpl = s.dpl } } else { x })
+        }
+    }
+
+    fn activity(g: VmxGuest) → ActivityState { if g.injecting { ActivityState::active } else { Option::getD(List::find_opt(Vmcs::inState(g.vmcs), ActivityState::all), ActivityState::active) } }
+
+    // Traps outlast an injection only as they would an INT n after MOV SS.
+    fn keepsTraps(g: VmxGuest) → Sem(Bool) {
+        let r <- Sem::regs;
+        let event = Vmcs::injected(g.vmcs);
+        let software = EventWord::isOneOf(event, [EventKind::softwareInterrupt, EventKind::softwareException]);
+        if ! g.injecting { Sem::pure(beq(activity(g), ActivityState::active) || beq(activity(g), ActivityState::halted)) } else if r.cr4.fred || bne(r.interruptShadow, InterruptShadow::movSs) || (! software) { Sem::pure(false) } else if beq(EventWord::kind(event), EventKind::softwareInterrupt) || EventWord::namesTrap(event) { Sem::pure(true) } else { Sem::anyBool }
+    }
+
+    // After MOV SS the next instruction makes its own single-step trap. A step held over one that
+    // is not stepped is not modelled.
+    fn loadTraps(g: VmxGuest) → Sem(VmxGuest) {
+        let r <- Sem::regs;
+        let pending = if (<- keepsTraps(g)) { Vmcs::get(g.vmcs, Vmcs::pendingDebug) } else { bv(0, 64) };
+        let stepped <- if g.injecting { Sem::showsIf(Choice::injectedIntSteps, Bits::bit(pending, PendingDebug::singleStep)) } else { Sem::pure(bne(r.interruptShadow, InterruptShadow::movSs)) };
+        <- Fault::stuckIf(Vmcs::pends(g.vmcs, PendingDebug::transaction));
+        <- Fault::stuckUnless((! Bits::bit(pending, PendingDebug::singleStep)) || bne(r.interruptShadow, InterruptShadow::movSs) || Regs::stepsInstructions(r));
+        Sem::pure(g with { noted = pending & (PendingDebug::hits | Masks::bitsAt([PendingDebug::busLock])), stepTrap = Bits::bit(pending, PendingDebug::singleStep) && stepped, breakTrap = Bits::bit(pending, PendingDebug::enabled) })
+    }
+
+    fn failEntry(g: VmxGuest, code, info: Nat) → Sem(Unit) {
+        let blocked = (<- Sem::startRegs).nmiBlocked;
+        <- Sem::modifyRegs(|r| r with { nmiBlocked = blocked });
+        VmxGuest::loadHost(g, Vmcs::setAll(g.vmcs, [MkPair(Vmcs::exitReason, Bits::setBit(Bits::ofNat(64, code), ExitReason::entryFailed, true)), MkPair(Vmcs::exitQualification, Bits::ofNat(64, info))]))
+    }
+
+    // Valid parts of the state may be loaded before a check fails.
+    fn failGuestState(g: VmxGuest, info: Nat) → Sem(Unit) {
+        let v = g.vmcs;
+        let loadValid: Pair<VmxControl, VmcsRegister::Places> → Sem(Unit) = |row| { Sem::when((<- Vmcs::loadable(v, (<- Sem::cpu), None, [row])), Sem::forM(Vmcs::loadPlace(v), Vmcs::select(v, [row]))) };
+        let apart = List::flatMap(|row| List::map(|x| MkPair(row.fst, [x]), row.snd), VmcsRegister::outlastingEntry);
+        <- Sem::forM(|row| Sem::whenShown(Choice::failedEntryLoads, loadValid(row)), apart);
+        failEntry(g, VmxExit::invalidGuest, info)
+    }
+
+    // The pages and lists that the guest's run depends on. SDM 3C 27.11.4 and 32.1.
+    fn leaseStructures(g: VmxGuest) → Sem(Unit) {
+        let v = g.vmcs;
+        <- Sem::forM(|f| Virt::lease(Bits::toNat(Vmcs::get(v, f)), Address::pageBytes), Vmcs::select(v, [MkPair(VmxControl::ioBitmaps, [Vmcs::ioBitmapA, Vmcs::ioBitmapB]), MkPair(VmxControl::useMsrBitmaps, [Vmcs::msrBitmaps]), MkPair(VmxControl::eptpSwitching, [Vmcs::eptpList]), MkPair(VmxControl::shadowing, [Vmcs::vmreadBitmap, Vmcs::vmwriteBitmap])]));
+        <- Sem::when(Vmcs::has(v, VmxControl::pml), Virt::openLog(Vmcs::get(v, Vmcs::pmlAddress), Vmcs::get(v, Vmcs::pmlIndex)));
+        let entries <- Sem::mapM(|x| Vmcs::msrEntries(v, x.fst, x.snd), Vmcs::msrLists);
+        Sem::forM(|x| Virt::lease(x, 16), (<- Sem::anyOf(Nil, List::map(|x| [x], List::flatten(entries)))))
+    }
+
+    // Each structure in use, with its size.
+    fn structures(g: VmxGuest) → List<Pair<PAddr, Nat>> {
+        let v = g.vmcs;
+        {
+            let sized: Nat → Nat → Pair<Nat, Nat> = |field, size| MkPair(Bits::toNat(Vmcs::get(v, field)), size);
+            append(List::map(|x| MkPair(x, Address::pageBytes), Cons(g.root.region, append(List::ofOption(Vmcs::shadowVmcs(v)), List::map(|x| x.fst, g.root.active)))), append(List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages)), append(List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists), Vmcs::select(v, [MkPair(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), MkPair(VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])]))))
+        }
+    }
+
+    // What changes as the guest runs, and the APIC-access page, overlap another structure.
+    // SDM 3C 27.11 and 32.4.6.2.
+    fn aliased(g: VmxGuest) → Bool {
+        let alone: List<Pair<Nat, Nat>> = Vmcs::select(g.vmcs, [MkPair(VmxControl::tprShadow, [MkPair(Vmcs::virtualApic, Address::pageBytes)]), MkPair(VmxControl::apicAccesses, [MkPair(Vmcs::apicAccess, Address::pageBytes)]), MkPair(VmxControl::pml, [MkPair(Vmcs::pmlAddress, Address::pageBytes)]), MkPair(VmxControl::eptViolationVe, [MkPair(Vmcs::veInformation, Address::pageBytes)]), MkPair(VmxControl::postedInterrupts, [MkPair(Vmcs::postedDescriptor, 64)])]);
+        List::any(alone, |x| {
+            let start = Bits::toNat(Vmcs::get(g.vmcs, x.fst));
+            blt(1, List::length(List::filter(|y| blt(max(start, y.fst), min(start + x.snd, y.fst + y.snd)), structures(g))))
+        })
+    }
+
+    // An exit for the TPR threshold that waits for the end of a shutdown is not modelled.
+    // SDM 3C 29.3.2.5 and 29.7.7.
+    fn loadApic(g: VmxGuest) → Sem(VmxGuest) {
+        let acts = VmxGuest::delivers(g) || (Vmcs::has(g.vmcs, VmxControl::apicAccesses) && bne(activity(g), ActivityState::waitForSipi));
+        let next <- VmxGuest::changingApic(g, if acts { VmxGuest::virtualizeTpr(g) } else { Sem::pure(g) });
+        <- Fault::stuckUnless(Option::isNone(next.trapExit) || bne(activity(g), ActivityState::shutdown));
+        Sem::pure(next)
+    }
+
+    // The entry makes a shadow VMCS active. SDM 3C 27.1.
+    fn withShadowVmcs(g: VmxGuest) → Sem(VmxRoot) {
+        match Vmcs::shadowVmcs(g.vmcs) {
+            Some(a) => { Sem::pure(VmxRoot::hold(g.root, a, (<- VmxRoot::activated(g.root, a)))) },
+            None => Sem::pure(g.root)
+        }
+    }
+
+    fn ofRoot(x: VmxRoot, a: PAddr, v: Vmcs) → VmxGuest { VmxGuest(root = x, address = a, vmcs = v, delaysExits = true, exitsEarly = false, noted = bv(0, 64), injecting = EventWord::valid(Vmcs::injected(v)) && (! Vmcs::injectsMonitorTrap(v)), trapExit = None, lockExit = false, mtfExit = Vmcs::injectsMonitorTrap(v), stepTrap = false, breakTrap = false, recognized = false, priority = bv(0, 8), apicWrite = None, oneElement = false, pauses = None, deepWait = None, timeout = None) }
+
+    fn narrowStack → Sem(Unit) {
+        <- Sem::maybe(Stack::clearUpperRsp);
+        Sem::whenShown(Choice::exitLosesUpperHalves, Registers::forgetUpperHalf(Gpr::rsp))
+    }
+
+    // Not modelled: controls or EFER that went unchecked, a CS that is unusable or 64-bit data, and
+    // events or waits after an enclave was interrupted.
+    fn enter(g: VmxGuest) → Sem(Unit) {
+        let v = g.vmcs;
+        <- Sem::whenShownIf(Choice::failedEntryLoads, VmxGuest::delivers(g), { VmxGuest::savePpr((<- VmxGuest::virtualizePpr(g))) });
+        <- Sem::forM(failGuestState(g), List::ofOption((<- VmxGuest::guestFailure(g))));
+        <- Fault::stuckUnless(Vmcs::settingsAllowed(v, (<- Sem::cpu)) && EntryRules::hold(Vmcs::eferRules(v)));
+        let quiet = (! EventWord::valid(Vmcs::injected(v))) && beq(Vmcs::get(v, Vmcs::pendingDebug), bv(0, 64)) && Vmcs::inState(v, ActivityState::active);
+        <- Fault::stuckUnless(SegmentFields::usable(Vmcs::cs(v)) && (! (SegmentFields::isWritableData(Vmcs::cs(v)) && SegmentFields::long(Vmcs::cs(v)) && Vmcs::has(v, VmxControl::guest64))));
+        <- Fault::stuckUnless(quiet || (! Vmcs::leftEnclave(v)));
+        let idle = List::any([VmxControl::enableInvpcid, VmxControl::enableVpid], |c| Bits::bit(Vmcs::get(v, c.field), c.bit));
+        <- Fault::stuckIf((<- Sem::showsIf(Choice::inactiveControlsAct, idle && (! Vmcs::has(v, VmxControl::secondary)))));
+        <- Virt::misusedIf(aliased(g));
+        <- Virt::leaveLongModeUnless(Vmcs::has(v, VmxControl::guest64));
+        <- Sem::modifyRegs(guestRegs(v));
+        <- PageRoot::checkShortRoot(Regs::paging((<- Sem::regs)));
+        <- Sem::forM(loadGuestData(v), [Seg::es, Seg::ss, Seg::ds, Seg::fs, Seg::gs]);
+        <- Sem::forM(Vmcs::loadPlace(v), Vmcs::select(v, VmcsRegister::loadedAtEntry));
+        <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), narrowStack);
+        <- VmxGuest::setGuest(g);
+        <- Virt::enterSpace(Vmcs::space(v, (<- Sem::startRegs), VmxSupport::eptVpid((<- Sem::cpu).vmx)) with { sharesMisses = (<- Sem::showsIf(Choice::apicPageMissed, Vmcs::has(v, VmxControl::apicAccesses))) });
+        <- Sem::forM(|x| Sem::onFault(Vmcs::loadGuestMsr(v, x.fst), |_| failEntry(g, VmxExit::msrLoading, x.snd + 1)), List::zipIdx((<- Vmcs::msrEntries(v, Vmcs::entryMsrLoad, Vmcs::entryMsrLoadCount))));
+        let next <- if Vmcs::has(v, VmxControl::tprShadow) { loadApic(g) } else { Sem::pure(g) };
+        <- leaseStructures(g);
+        let timer <- VmxGuest::startTimer(g);
+        <- Registers::writeApic(|a| a with { sipiVector = None, preemptionTimer = timer });
+        let prompt <- Sem::showsBare(Choice::exitsIgnoreInterruptShadow);
+        <- VmxGuest::setGuest((<- loadTraps(next)) with { root = (<- withShadowVmcs(g)), vmcs = v with { launched = true }, delaysExits = ! prompt, exitsEarly = prompt && CpuModel::has((<- Sem::cpu), Feature::hypervisor) });
+        Virt::resume(activity(g))
+    }
+}

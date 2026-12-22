@@ -7,6 +7,7 @@
 import x86::Base::Bits;
 import x86::Base::Table;
 import x86::Init::Basic;
+import x86::Std::BitVec;
 import x86::Std::Nat;
 
 fn StackLevel → Sort { Bits(2) }
@@ -23,6 +24,12 @@ record FredConfig {
     handlerPage: Bits(52)
 }
 
+namespace FredConfig {
+    fn toBits(c: FredConfig) → Bits(64) { BitVec::append(BitVec::append(BitVec::append(BitVec::append(BitVec::append(BitVec::append(BitVec::append(c.handlerPage, bv(0, 1)), c.interruptLevel), c.skippedLines), bv(0, 2)), Bits::ofBool(1, c.skipsSlot)), bv(0, 1)), c.level) }
+
+    fn ofBits(x: Bits(64)) → FredConfig { FredConfig(level = Bits::slice(x, 0, 2), skipsSlot = Bits::bit(x, 3), skippedLines = Bits::slice(x, 6, 3), interruptLevel = Bits::slice(x, 9, 2), handlerPage = Bits::slice(x, 12, 52)) }
+}
+
 record Fred {
     config: FredConfig,
     // A stack level for each of the first 32 vectors.
@@ -32,4 +39,10 @@ record Fred {
     ssp1: Bits(64),
     ssp2: Bits(64),
     ssp3: Bits(64)
+}
+
+namespace Fred {
+    fn initial → Fred { Fred(config = FredConfig::ofBits(bv(0, 64)), stklvls = bv(0, 64), rsp = Table::const_(bv(0, 64)), ssp1 = bv(0, 64), ssp2 = bv(0, 64), ssp3 = bv(0, 64)) }
+
+    fn atLevel(f: Fred, level: StackLevel) → Fred { f with { config = f.config with { level = level } } }
 }

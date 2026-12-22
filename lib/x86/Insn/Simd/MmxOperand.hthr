@@ -1,0 +1,74 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// MMX operands. An MMX instruction marks every x87 register in use and resets the stack top.
+// SDM 3A 15.2, APM 1 5.12.
+// Translated from Rattle's X86/Insn/Simd/MmxOperand.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::Simd::VecOperand;
+import x86::Insn::X87::Wait;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Syntax::Operand;
+import x86::Syntax::VecShape;
+
+namespace MmxOperand {
+    fn resetTop(r: Regs) → Regs { r with { x87 = r.x87 with { status = r.x87.status with { top = bv(0, 3) } } } }
+
+    fn enterMmx(r: Regs) → Regs { resetTop(r with { x87 = r.x87 with { inUse = Table::const_(true) } }) }
+
+    // SSSE3 acts as if CR0.NE were set (SDM 1 12.8.2). Here any MMX instruction may.
+    fn beginMmx → Sem(Unit) {
+        let r <- Sem::regs;
+        <- Fault::udIf(r.cr0.em);
+        <- Fault::nmIf(r.cr0.ts);
+        <- Sem::whenShownIf(Choice::errorSignalFree, X87::pending(r.x87) && (! r.cr0.ne), Sem::raise(Exception::x87Error));
+        <- Wait::x87Wait;
+        Sem::modifyRegs(enterMmx)
+    }
+
+    // A load that succeeds may be made again, and then fault with the stack top reset.
+    fn loadForMmx<α>(m: Sem(α)) → Sem(α) {
+        let moved = bne((<- Sem::regs).x87.status.top, (<- Sem::startRegs).x87.status.top);
+        <- Sem::whenShownIf(Choice::mmxResetsTopFirst, moved, {
+            <- Sem::void(m);
+            Sem::persist(resetTop)
+        });
+        m
+    }
+
+    fn readMmx(m: MReg) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, Table::get((<- Sem::regs).x87.reg, m.number))) }
+
+    fn writeMmx(m: MReg, x: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { x87 = r.x87 with { reg = Table::set(r.x87.reg, m.number, BitVec::append(Bits::allOnes(16), x)) } }) }
+}
+
+namespace MmxMem {
+    fn read(x: MmxMem) → Sem(Bits(64)) {
+        match x {
+            reg(m) => MmxOperand::readMmx(m),
+            mem(a) => MmxOperand::loadForMmx(ReadWrite::readMem(Size::b64, a))
+        }
+    }
+}
+
+namespace OrMmx {
+    fn run<α>(operands: α → VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn, u: OrMmx<α>) → Sem(Unit) {
+        match u {
+            vec(v) => Operands::run(operands(v), source, f),
+            mmx(dst, src) => {
+                let old <- MmxOperand::readMmx(dst);
+                MmxOperand::writeMmx(dst, f(64, old, old, (<- MmxMem::read(src))))
+            }
+        }
+    }
+}

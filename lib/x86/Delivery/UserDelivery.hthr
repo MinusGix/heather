@@ -1,0 +1,113 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Receiving user interrupts. A notification moves the posted vectors from the descriptor to the
+// processor, and delivery hands the highest one to the handler. SDM 3A 9.4.2 and 9.5.
+// Translated from Rattle's X86/Delivery/UserDelivery.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Delivery::Delivery;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestNotice;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Access;
+import x86::Sem::Breakpoint;
+import x86::Sem::ControlFlow;
+import x86::Sem::Physical;
+import x86::Sem::Progress;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::Sem::Stack;
+import x86::State::Apic;
+import x86::State::Cet;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace UserDelivery {
+    // Breakpoints watch the accesses. FRED may report a fault as nested; SDM 3A 8.3 is silent.
+    fn asEvent(m: Sem(Unit)) → Sem(Unit) { Sem::beforeFault(Breakpoint::watchingAccesses(Choice::debugTrapsInexact, m), { Sem::when((<- Sem::regs).cr4.fred, Sem::maybe(Sem::persist(|r| r with { delivering = Some(ExceptionClass::benign) }))) }) }
+
+    fn updateOwn(offset: Bits(64), f: Bits(64) → Bits(64)) → Sem(Bits(64)) {
+        let r <- Sem::regs;
+        let loc <- Access::locateLinear(r, r.uintr.upidAddr + offset, 8, Access(kind = AccessKind::write, privilege = Privilege::implicit_, width = Size32Up::b64), Sem::raise(Exception::generalProtection(ErrorCode(index = ErrorIndex::none, external = true))));
+        Access::implicitRmw(loc, f)
+    }
+
+    // Clear the mark that a notification is on its way, then take the posted vectors.
+    fn collect → Sem(Unit) {
+        <- Sem::void(updateOwn(bv(0, 64), |x| Bits::setBit(x, 0, false)));
+        let posted <- updateOwn(bv(8, 64), |_| bv(0, 64));
+        Registers::setUintr(|u| u with { uirr = u.uirr | posted })
+    }
+
+    fn stopAgain(x: Option<Stop>) → Sem(Unit) {
+        match x {
+            Some(s) => {
+                <- Sem::commit;
+                Sem::stop(s)
+            },
+            None => Sem::pure(())
+        }
+    }
+
+    // A processor that had stopped stops again, as SDM 3A 9.5.2 says of HLT.
+    fn process(stopped: Option<Stop>) → Sem(Unit) {
+        <- Sem::notifyHost(GuestNotice::delivering(Interrupt::external((<- Sem::regs).uintr.uinv), (<- Sem::regs).rip));
+        <- asEvent(collect);
+        Progress::unlessTrapped(Sem::anyBool, stopAgain(stopped))
+    }
+
+    // The notification is normally in service at the APIC, and is ended there. SDM 3A 9.5.1 does not
+    // cover spurious interrupts or those of an external controller, which never enter service. They are
+    // delivered as usual, or processed with or without ending another interrupt.
+    fn notify(stopped: Option<Stop>) → Sem(Unit) {
+        let vector = (<- Sem::regs).uintr.uinv;
+        if beq(VectorSet::highest((<- Sem::ask(Req::readApic)).isr), Some(vector)) {
+            <- Registers::writeEoi;
+            process(stopped)
+        } else {
+            if (<- Sem::anyBool) { Delivery::run(Interrupt::external(vector)) } else {
+                <- Sem::maybe(Registers::writeEoi);
+                process(stopped)
+            }
+        }
+    }
+
+    // The top of the handler's frame, aligned down to 16.
+    fn frameTop(r: Regs) → Bits(64) {
+        let adjust = r.uintr.stackAdjust;
+        (if Bits::bit(adjust, 0) { adjust } else { Table::get(r.gpr, Gpr::rsp) - adjust }) & (BitVec::complement(bv(15, 64)))
+    }
+
+    // A tagged stack pointer may be refused.
+    fn enter → Sem(Unit) {
+        let r <- Sem::regs;
+        let vector = Nat::log2(Bits::toNat(r.uintr.uirr));
+        let words: List<Bits(64)> = [Table::get(r.gpr, Gpr::rsp), Regs::rflags(r), r.rip, Bits::ofNat(64, vector)];
+        <- Stack::jump(r.uintr.handler);
+        <- Sem::when(Segmentation::tagged(r, frameTop(r) - bv(8, 64)), Sem::maybe(Sem::raise(Exception::stackFault(ErrorCode::zero))));
+        <- Registers::setGpr(Gpr::rsp, frameTop(r));
+        <- Sem::void(Sem::par(Stack::fillSlots(false, Stack::stackSlot(64), List::map(|w| Sem::pure(MoveSource::value(w)), words), Sem::pure(())), Sem::when(Regs::shadowActive(r), ControlFlow::storeShadow(r.ssp - bv(8, 64), r.rip))));
+        <- Stack::moveStack(BitVec::neg(bv(32, 64)));
+        <- Sem::when(Regs::shadowActive(r), ControlFlow::addSsp(BitVec::neg(bv(8, 64))));
+        <- ControlFlow::setTracker(Tracker::waiting);
+        <- Registers::setUintr(|u| u with { uirr = Bits::setBit(u.uirr, vector, false), uif = false });
+        <- Registers::setSystemFlags(|f| f with { tf = false, rf = false });
+        Sem::modifyRegs(|s| s with { interruptShadow = InterruptShadow::none })
+    }
+
+    fn run → Sem(Unit) {
+        <- Sem::notifyHost(GuestNotice::userInterrupt);
+        asEvent(enter)
+    }
+}

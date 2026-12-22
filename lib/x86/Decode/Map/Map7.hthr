@@ -35,6 +35,7 @@ import x86::Init::Basic;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
+import x86::Decode::Field::{ Field::rmGpr, Field::unsigned };
 
 namespace Map7 {
     // WRMSRNS

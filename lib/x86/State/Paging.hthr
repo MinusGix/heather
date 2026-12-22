@@ -7,6 +7,9 @@ import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::State::Control;
 import x86::State::GuestSpace;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Std::Option;
 
 record Paging {
     cr0: Cr0,
@@ -18,4 +21,26 @@ record Paging {
     pkrs: Bits(32),
     inGuest: Bool,
     guest: GuestSpace
+}
+
+namespace Paging {
+    // Paging of 32-bit addresses through 8-byte entries.
+    fn usesPae(r: Paging) → Bool { r.cr0.pg && r.cr4.pae && (! r.efer.lma) }
+
+    // The current address space.
+    fn pcid(r: Paging) → Bits(12) { if r.cr4.pcide { r.cr3.low } else { bv(0, 12) } }
+
+    // The index of the memory type of the root page table.
+    fn rootType(r: Paging) → Nat { if r.cr4.pcide || usesPae(r) { 0 } else { Bits::toNat(Cr3::cacheBits(r.cr3)) } }
+
+    fn space(r: Paging) → Option<GuestSpace> { if r.inGuest { Some(r.guest) } else { None } }
+
+    fn nested(r: Paging) → Option<NestedPaging> { Option::bind(space(r), |x| x.nested) }
+
+    fn usesNpt(r: Paging) → Bool {
+        match nested(r) {
+            Some(npt(_, _)) => true,
+            _ => false
+        }
+    }
 }

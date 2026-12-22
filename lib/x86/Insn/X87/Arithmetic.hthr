@@ -1,0 +1,329 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Arithmetic, comparison and transcendental functions on the x87 stack.
+// Translated from Rattle's X86/Insn/X87/Arithmetic.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Extended;
+import x86::Arith::FloatCompare;
+import x86::Arith::Ieee;
+import x86::Arith::Series;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::Simd::FloatEnv;
+import x86::Insn::X87::Stack;
+import x86::Sem::Sem;
+import x86::State::Mxcsr;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::Simd;
+import x86::Syntax::X87Instr;
+
+namespace X87Op {
+    fn exact(mode: RoundMode, a, b: FloatValue, x: X87Op) → ExactResult {
+        match x {
+            fadd => Ieee::add(mode, a, b),
+            fmul => Ieee::mul(Extended::format, a, b),
+            fsub => Ieee::sub(mode, a, b),
+            fsubr => Ieee::sub(mode, b, a),
+            fdiv => Ieee::div(Extended::format, a, b),
+            fdivr => Ieee::div(Extended::format, b, a)
+        }
+    }
+}
+
+namespace Arithmetic {
+    // Combine a register with `src`.
+    fn computeInto(dst: StackPos, c: X87Control, op: FloatValue → FloatValue → Sem(ExactResult), src: X87Value) → Sem(Unit) { Stack::writeSt(dst, (<- Rounded::report((<- Stack::compute(c, op, (<- Stack::valueSt(dst)), src))))) }
+}
+
+namespace X87Op {
+    fn run(op: X87Op, dst: StackPos, src: X87Value) → Sem(Unit) {
+        let c <- Stack::chosenPrecision;
+        Arithmetic::computeInto(dst, c, |a, b| Sem::pure(exact(c.mode, a, b, op)), src)
+    }
+}
+
+namespace Arithmetic {
+    fn changeSign(f: Bool → Bool) → Sem(Unit) { Stack::writeSt(X87::st0, Option::getD(Option::map(|x| Bits::setBit(x, Extended::signBit, f(Bits::msb(x))), (<- Stack::readSt(X87::st0))), Extended::indefinite)) }
+
+    fn roundToWhole(v: FloatValue) → Sem(ExactResult) {
+        let whole = Ieee::roundToMultiple((<- Stack::x87).control.mode, Extended::one, v);
+        <- Stack::recordX87Exceptions(Ieee::raisedIf(bne(Ieee::compare(whole, v), FloatOrder::equal), FloatException::inexact));
+        <- Stack::setC1(Extended::exceeds(whole, Ieee::exactly(v)));
+        Sem::pure(Ieee::exactly(whole))
+    }
+
+    // Combine the top two registers. A `neutral` second operand leaves a number as it is.
+    fn adjustTop(neutral: X87Value → Bool, op: FloatValue → FloatValue → Sem(ExactResult)) → Sem(Unit) {
+        let y <- Stack::valueSt(X87::st1);
+        let c <- Stack::fullPrecision;
+        let spared = neutral(y) && (! Table::get(c.masked, FloatException::underflow)) && (<- Sem::quirk(Quirk::identityNeverUnderflows));
+        let quiet <- Sem::usuallyIf(Choice::identityUnderflows, true, spared);
+        computeInto(X87::st0, if quiet { c with { masked = Table::set(c.masked, FloatException::underflow, true) } } else { c }, op, y)
+    }
+}
+
+namespace FpremOp {
+    fn mode(x: FpremOp) → RoundMode {
+        match x {
+            fprem => RoundMode::towardZero,
+            fprem1 => RoundMode::nearest
+        }
+    }
+}
+
+namespace Arithmetic {
+    fn setQuotientBits(q: Bits(3)) → Sem(Unit) { Stack::setX87Status(|s| s with { c0 = Bits::bit(q, 2), c3 = Bits::bit(q, 1), c1 = Bits::bit(q, 0) }) }
+
+    // One step toward the remainder of numbers whose exponents are `gap` apart. It leaves the low
+    // three bits of the quotient for the last step. SDM 3B 25.18.7.4.
+    fn partialRemainder(u, v, gap: Nat) → Sem(Nat) {
+        let extra <- if (<- Sem::quirk(Quirk::fixedPartialRemainder)) { Sem::pure(Bits::ofNat(5, gap)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::remainderStep, 5))([gap])) };
+        <- setQuotientBits((<- if (<- Sem::shows(Choice::partialQuotientFree)) { Sem::anyBits(3) } else { Sem::pure(bv(0, 3)) }));
+        <- Stack::setC2(true);
+        Sem::pure(u % (v * pow(2, max(3, gap - 32 - Bits::toNat(extra)))))
+    }
+}
+
+namespace FpremOp {
+    fn remainder(op: FpremOp, y, z: FloatValue) → Sem(ExactResult) {
+        match (y, z) {
+            (finite(s, u), finite(_, v)) => {
+                let gap = Nat::log2(u) - Nat::log2(v);
+                {
+                    let q = Ieee::roundDiv(mode(op), false, u, v);
+                    if beq(v, 0) { Sem::pure(ExactResult::invalid) } else if ble(64, gap) { Sem::pure(ExactResult::ratio(s, (<- Arithmetic::partialRemainder(u, v, gap)), 1)) } else {
+                        <- Arithmetic::setQuotientBits(Bits::ofNat(3, q));
+                        Sem::pure(ExactResult::ratio(bne(s, blt(u, q * v)), Extended::distance(u, q * v), 1))
+                    }
+                }
+            },
+            (finite(s, u), _) => {
+                <- Arithmetic::setQuotientBits(bv(0, 3));
+                Sem::pure(ExactResult::ratio(s, u, 1))
+            },
+            (_, _) => Sem::pure(ExactResult::invalid)
+        }
+    }
+}
+
+namespace CompareKind {
+    fn rejects(kind: CompareKind, y: X87Value) → Bool {
+        match y {
+            number(_, _) => false,
+            nan(x) => CompareKind::invalidOn(kind, FloatValue::nan(! Bits::bit(x, Extended::quietBit))),
+            unsupported => true
+        }
+    }
+
+    fn order(kind: CompareKind, x, y: X87Value) → Sem(FloatOrder) {
+        match (x, y) {
+            (number(a, d), number(b, e)) => {
+                <- Stack::recordX87Exceptions(Ieee::raisedIf(d || e, FloatException::denormal));
+                Sem::pure(Ieee::compare(a, b))
+            },
+            (_, _) => {
+                <- Stack::recordX87Exceptions(Ieee::raisedIf(rejects(kind, x) || rejects(kind, y), FloatException::invalid));
+                Sem::pure(FloatOrder::unordered)
+            }
+        }
+    }
+}
+
+namespace Arithmetic {
+    // A stopped comparison still reports its outcome, except under `stoppedCompareSilent`.
+    fn compareTop(kind: CompareKind, src: Sem(X87Value), pops: Sem(Unit), report: (equal, unordered, less: Bool) → Sem(Unit)) → Sem(Unit) {
+        let order <- Stack::stoppable(Stack::operandStops, {
+            let order <- CompareKind::order(kind, (<- Stack::valueSt(X87::st0)), (<- src));
+            <- pops;
+            Sem::pure(order)
+        });
+        let unordered = beq(order, FloatOrder::unordered);
+        Sem::unlessShownIf(Choice::stoppedCompareSilent, X87::pending((<- Stack::x87)), report(unordered || beq(order, FloatOrder::equal), unordered, unordered || beq(order, FloatOrder::less)))
+    }
+
+    fn setCodes(c3, c2, c0: Bool) → Sem(Unit) { Stack::setX87Status(|s| s with { c3 = c3, c2 = c2, c0 = c0 }) }
+}
+
+namespace X87Value {
+    // C3, C2 and C0 as a number.
+    fn classCode(x: X87Value) → Bits(3) {
+        match x {
+            unsupported => bv(0, 3),
+            nan(_) => bv(1, 3),
+            number(finite(_, u), denormal) => if denormal { bv(6, 3) } else if beq(u, 0) { bv(4, 3) } else { bv(2, 3) },
+            number(_, _) => bv(3, 3)
+        }
+    }
+}
+
+namespace Arithmetic {
+    fn execFxam → Sem(Unit) {
+        let f <- Stack::x87;
+        let code = if X87::holds(f, X87::st0) { X87Value::classCode(Extended::unpack(X87::st(f, X87::st0))) } else { bv(5, 3) };
+        <- setCodes(Bits::bit(code, 2), Bits::bit(code, 1), Bits::bit(code, 0));
+        Stack::setC1(Bits::msb(X87::st(f, X87::st0)))
+    }
+}
+
+namespace ChipResult {
+    fn isScaled(factor: FloatValue, y: ChipResult) → Bool {
+        match y {
+            log2 => bne(factor, FloatValue::finite(false, Extended::one)),
+            log2p1 => bne(factor, FloatValue::finite(false, Extended::one)),
+            _ => false
+        }
+    }
+
+    // The bound on the error, in twentieths of a unit in the last place: 1 unit, or 1.35, and a half
+    // more unless rounding is to nearest. SDM 1 8.3.10, APM 1 6.4.5.1.
+    fn bound(f: ChipResult, mode: RoundMode, factor: FloatValue) → Sem(Nat) {
+        let loose = isScaled(factor, f) && (<- Sem::quirk(Quirk::scaledLogarithmLoose));
+        Sem::pure((if loose { 27 } else { 20 }) + (if beq(mode, RoundMode::nearest) { 0 } else { 10 }))
+    }
+
+    // Chips err by less than this many parts in 2 ^ 68 before they round.
+    fn slack(x: ChipResult) → Nat {
+        match x {
+            log2 => 14,
+            log2p1 => 14,
+            exp2m1 => 14,
+            _ => 7
+        }
+    }
+}
+
+namespace Arithmetic {
+    // The processor picks the error, given the registers at `inputs`. The top bit of its answer
+    // says whether the approximation needed rounding; if not, C1 stays clear.
+    fn approximated(f: ChipResult, inputs: List<StackPos>, op: FloatValue → FloatValue → ExactResult, x, y: X87Value) → Sem(Bits(80)) {
+        let c <- Stack::fullPrecision;
+        let start = (<- Sem::startRegs).x87;
+        let answer = (<- Sem::cpu).result(f, 6, Cons(Bits::toNat(X87Control::toBits(c)), List::map(|i| Bits::toNat(X87::st(start, i)), inputs)));
+        let slack = if (<- FloatEnv::follows(ChipResult::looseFunctions)) { None } else { Some(ChipResult::slack(f)) };
+        let pick: FloatValue → FloatValue → Sem(ExactResult) = |a, b| {
+            let bound <- ChipResult::bound(f, c.mode, b);
+            let exact = op(a, b);
+            let near: Bits(5) → Option<ExactResult> = |step| Series::near(c.mode, bound, slack, Bits::toInt(step), exact);
+            Sem::pure(Option::getD(Option::or(near(Bits::slice(answer, 0, 5)), near(bv(0, 5))), exact))
+        };
+        let r <- Stack::compute(c, pick, x, y);
+        Rounded::report(r with { up = r.up && Bits::bit(answer, 5) })
+    }
+
+    fn approximatedOne(f: ChipResult, op: FloatValue → ExactResult, x: X87Value) → Sem(Bits(80)) { if X87Value::isZero(x) { Stack::computeOne(op, x) } else { approximated(f, [X87::st0], |a, _| op(a), x, x) } }
+
+    // Combine the top two registers and pop.
+    fn approximatedTwo(f: ChipResult, op: FloatValue → FloatValue → ExactResult) → Sem(Unit) {
+        <- Stack::writeSt(X87::st1, (<- approximated(f, [X87::st0, X87::st1], op, (<- Stack::valueSt(X87::st0)), (<- Stack::valueSt(X87::st1)))));
+        Stack::popSt
+    }
+
+    // A sine or cosine never exceeds one.
+    fn atMostOne(f: ChipResult, op: FloatValue → ExactResult, x: X87Value) → Sem(Bits(80)) {
+        let y <- approximatedOne(f, op, x);
+        Sem::pure(if beq(Bits::slice(y, 64, 15), bv(0x3FFF, 15)) { Bits::splice(y, 0, bv(0, 63)) } else { y })
+    }
+
+    fn oneIfFinite(x: FloatValue) → ExactResult {
+        match x {
+            finite(_, _) => ExactResult::ratio(false, Extended::one, 1),
+            _ => ExactResult::invalid
+        }
+    }
+}
+
+namespace Trigonometric {
+    fn operand(x: Trigonometric) → Sem(X87Value) {
+        match x {
+            fsin => Stack::valueSt(X87::st0),
+            fcos => Stack::valueSt(X87::st0),
+            fsincos => Stack::beforePush(X87Value::unsupported, Stack::valueSt(X87::st0)),
+            fptan => Stack::beforePush(X87Value::unsupported, Stack::valueSt(X87::st0))
+        }
+    }
+
+    fn apply(x: X87Value, y: Trigonometric) → Sem(Unit) {
+        match y {
+            fsin => { Stack::writeSt(X87::st0, (<- Arithmetic::atMostOne(ChipResult::sin, Series::sin, x))) },
+            fcos => { Stack::writeSt(X87::st0, (<- Arithmetic::atMostOne(ChipResult::cos, Series::cos, x))) },
+            fsincos => {
+                <- Stack::writeSt(X87::st0, (<- Arithmetic::atMostOne(ChipResult::pairedSin, Series::sin, x)));
+                Stack::pushSt((<- Arithmetic::atMostOne(ChipResult::pairedCos, Series::cos, x)))
+            },
+            fptan => {
+                <- Stack::writeSt(X87::st0, (<- Arithmetic::approximatedOne(ChipResult::tan, Series::tan, x)));
+                Stack::pushSt((<- Stack::computeOne(Arithmetic::oneIfFinite, x)))
+            }
+        }
+    }
+
+    fn run(op: Trigonometric) → Sem(Unit) {
+        let x <- operand(op);
+        if X87Value::isBeyond(|y| ble(pow(2, 63) * Extended::one, y), x) {
+            <- Stack::setC2(true);
+            Sem::whenShown(Choice::outsideDomainFree, { Stack::setC1((<- Sem::anyBool)) })
+        } else { apply(x, op) }
+    }
+}
+
+namespace Arithmetic {
+    // Any result, for an operand outside the domain of an instruction.
+    fn outOfDomain(possible: List<FloatException>) → Sem(Bits(80)) {
+        let x <- Sem::anyBits(80);
+        <- Sem::forM(|e| Sem::maybe(Stack::recordX87Exceptions([e])), possible);
+        <- Stack::setC1((<- Sem::anyBool));
+        Sem::pure(x)
+    }
+
+    // Chips return a finite operand that they cannot use, as inexact.
+    fn unusable(v: FloatValue) → Sem(ExactResult) {
+        <- Stack::recordX87Exceptions([FloatException::inexact]);
+        Sem::pure(Ieee::exactly(v))
+    }
+
+    fn exponentialBeyond(v: FloatValue) → Sem(ExactResult) {
+        match v {
+            infinity(true) => Sem::pure(ExactResult::ratio(true, Extended::one, 1)),
+            infinity(false) => Sem::pure(ExactResult::infinite(false)),
+            _ => unusable(v)
+        }
+    }
+
+    fn execF2xm1 → Sem(Unit) {
+        let x <- Stack::valueSt(X87::st0);
+        if ! (X87Value::isInfinite(x) || X87Value::isBeyond(|x'| blt(Extended::one, x'), x)) { Stack::writeSt(X87::st0, (<- approximatedOne(ChipResult::exp2m1, Series::f2xm1, x))) } else { if (<- Sem::shows(Choice::outsideDomainFree)) { Stack::writeSt(X87::st0, (<- outOfDomain([FloatException::inexact]))) } else { computeInto(X87::st0, (<- Stack::fullPrecision), |a, _| exponentialBeyond(a), x) } }
+    }
+
+    // For `x` infinite or at most -1. A zero or infinite factor only changes its sign.
+    fn logarithmBeyond(y, x: FloatValue) → Sem(ExactResult) {
+        match (y, x) {
+            (_, infinity(true)) => Sem::pure(ExactResult::invalid),
+            (finite(_, Succ(_)), finite(s, u)) => unusable(FloatValue::finite(s, u)),
+            (_, _) => Sem::pure(Ieee::mul(Extended::format, y, x))
+        }
+    }
+
+    // The domain ends at `1 - √2 / 2`.
+    fn execFyl2xp1 → Sem(Unit) {
+        let x <- Stack::valueSt(X87::st0);
+        let outside = X87Value::isInfinite(x) || X87Value::isBeyond(|u| blt(2 * (Extended::one - u) * (Extended::one - u), Extended::one * Extended::one), x);
+        let free <- Sem::showsIf(Choice::outsideDomainFree, outside && X87::holds((<- Stack::x87), X87::st1));
+        let negative = Bits::msb(X87::st((<- Stack::x87), X87::st0));
+        if free {
+            <- Stack::writeSt(X87::st1, (<- outOfDomain(FloatException::all)));
+            Stack::popSt
+        } else if X87Value::isInfinite(x) || (negative && X87Value::isBeyond(|x'| ble(Extended::one, x'), x)) {
+            <- computeInto(X87::st1, (<- Stack::fullPrecision), logarithmBeyond, x);
+            Stack::popSt
+        } else { approximatedTwo(ChipResult::log2p1, Series::fyl2xp1) }
+    }
+}

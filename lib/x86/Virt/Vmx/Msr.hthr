@@ -1,0 +1,158 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// MSRs and the time-stamp counter in a guest. SDM 3C 27.6.9, 28.1.3 and 28.3, APX 6.49 and
+// 6.69.
+// Translated from Rattle's X86/Virt/Vmx/Msr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Crypto::Words;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::Insn::System::SystemInstr;
+import x86::Msr::ApicMsr;
+import x86::Msr::IntelMsr;
+import x86::Msr::Masks;
+import x86::Msr::Msr;
+import x86::Msr::TscMsr;
+import x86::Sem::Fault;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::State::Virt;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::State::VmxExit;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::Operand;
+import x86::Virt::ControlMemory;
+import x86::Virt::Intercept;
+import x86::Virt::VirtualApic;
+import x86::Virt::Vmx::Apic;
+import x86::Virt::Vmx::ControlReg;
+import x86::Virt::Vmx::Exit;
+import x86::Virt::Vmx::Report;
+import x86::Virt::Vmx::Swap;
+import x86::Virt::Vmx::Timer;
+import x86::Insn::System::SystemInstr::{ SystemInstr::userMsr };
+
+namespace VmxGuest {
+    fn tsc(g: VmxGuest, host: Bits(64)) → Bits(64) {
+        let scaled = Bits::slice(Bits::zext(128, host) * Bits::zext(128, Vmcs::get(g.vmcs, Vmcs::tscMultiplier)), 48, 64);
+        if ! Vmcs::has(g.vmcs, VmxControl::tscOffsetting) { host } else { (if Vmcs::has(g.vmcs, VmxControl::tscScaling) { scaled } else { host }) + Vmcs::get(g.vmcs, Vmcs::tscOffset) }
+    }
+
+    fn tscMsr(g: VmxGuest) → Sem(Bits(64)) {
+        let tsc <- TscMsr::read(TscMsr::tsc);
+        if (<- Sem::showsIf(Choice::tscMsrUnscaled, Vmcs::has(g.vmcs, VmxControl::rdtscExiting) && Vmcs::has(g.vmcs, VmxControl::tscOffsetting))) { Sem::anyOf(tsc, [tsc + Vmcs::get(g.vmcs, Vmcs::tscOffset)]) } else { Sem::pure(VmxGuest::tsc(g, tsc)) }
+    }
+
+    // The register of the virtual APIC behind an MSR. SDM 3C 32.5.
+    fn apicOffset(g: VmxGuest, index: Bits(32)) → Option<Nat> { if Vmcs::has(g.vmcs, VmxControl::x2apicMode) && ApicMsr::inRange(index) { Some(VirtualApic::ofMsr(index)) } else { None } }
+
+    // The bits that a write may set, and its effect.
+    fn apicWrites(g: VmxGuest, v: Bits(64)) → List<Pair<Nat, Pair<Bits(64), Sem(VmxGuest)>>> {
+        let toSelf = if beq(Bits::field(v, 4, 4), 0) { Sem::pure(VmxGuest::owing(g, VmxExit::apicWrite, VirtualApic::selfIpi)) } else { VmxGuest::virtualizeSelfIpi(g, Bits::slice(v, 0, 8)) };
+        {
+            let toOther = VmxGuest::sendToOther(g, false, Bits::slice(v, 0, 32), Bits::field(v, 32, 32));
+            Cons(MkPair(VirtualApic::tpr, MkPair(bv(0xFF, 64), VmxGuest::virtualizeTpr(g))), append(if VmxGuest::delivers(g) { [MkPair(VirtualApic::eoi, MkPair(bv(0, 64), VmxGuest::virtualizeEoi(g))), MkPair(VirtualApic::selfIpi, MkPair(bv(0xFF, 64), toSelf))] } else { Nil }, if Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [MkPair(VirtualApic::icrLow, MkPair(ApicMsr::icrBits, toOther))] } else { Nil }))
+        }
+    }
+
+    fn readOwnMsr(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) { if beq(index, TscMsr::index(TscMsr::tsc)) { tscMsr(g) } else if Vmcs::shadowsMsr(g.vmcs, index) { Sem::pure(Vmcs::get(g.vmcs, Vmcs::specCtrlShadow)) } else { Msr::read(Msr::ofIndex(index)) } }
+
+    // Under interrupt delivery, a read of the virtual PPR gives `priority`, usually without the four
+    // bytes above it.
+    fn readMsr(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) {
+        match Option::filter(|x| beq(x, VirtualApic::tpr) || Vmcs::has(g.vmcs, VmxControl::apicRegisters), apicOffset(g, index)) {
+            Some(offset) => {
+                <- Virt::checkLeases;
+                let x <- Virt::loadPhysical(64, VmxGuest::apic(g) + offset);
+                let level = Bits::zext(64, g.priority);
+                if bne(offset, VirtualApic::ppr) || (! VmxGuest::delivers(g)) { Sem::pure(x) } else { Sem::pure(if (<- Sem::shows(Choice::virtualPprInPage)) { (x & Masks::high32) | level } else { level }) }
+            },
+            None => readOwnMsr(g, index)
+        }
+    }
+
+    fn writeOwnMsr(g: VmxGuest, index: Bits(32), v: Bits(64)) → Sem(Unit) {
+        let msr = Msr::ofIndex(index);
+        <- Swap::checkTracing(index);
+        if Vmcs::shadowsMsr(g.vmcs, index) {
+            <- Msr::write(msr, Words::selectBits(Vmcs::get(g.vmcs, Vmcs::specCtrlMask), (<- Msr::read(msr)), v));
+            VmxGuest::setField(g, Vmcs::specCtrlShadow, v)
+        } else { Sem::when(bne(Bits::toNat(index), IntelMsr::biosUpdateTrigger), VmxGuest::keepingTimer(Msr::write(msr, v))) }
+    }
+
+    fn writeMsr(g: VmxGuest, index: Bits(32), v: Bits(64)) → Sem(Unit) {
+        match List::find_opt(|x| beq(Some(x.fst), apicOffset(g, index)), apicWrites(g, v)) {
+            Some(x) => {
+                <- Fault::gpIf(! Bits::subsetOf(v, x.snd.fst));
+                VmxGuest::updateApic(g, {
+                    <- Virt::storePhysical(VmxGuest::apic(g) + x.fst, v);
+                    x.snd.snd
+                })
+            },
+            None => writeOwnMsr(g, index, v)
+        }
+    }
+
+    // The bits for reads come first, then those for writes.
+    fn msrExits(g: VmxGuest, first: Nat, index: Bits(32)) → Sem(Bool) {
+        match Option::filter(|_| Vmcs::has(g.vmcs, VmxControl::useMsrBitmaps), Virt::msrPlace([0, 0xC0000000], index)) {
+            Some(k) => Virt::mapBit(Vmcs::get(g.vmcs, Vmcs::msrBitmaps), first + k),
+            None => Sem::pure(true)
+        }
+    }
+
+    fn readOrExit(g: VmxGuest, code: Nat, x: ExitReport, index: Bits(32)) → Sem(Bits(64)) { if (<- msrExits(g, 0, index)) { VmxGuest::exitWith(code, x) } else { readMsr(g, index) } }
+
+    fn exitOnWrite(g: VmxGuest, code: Nat, x: ExitReport, index: Bits(32)) → Sem(Unit) { Sem::when((<- msrExits(g, 0x4000, index)), VmxGuest::exitWith(code, x)) }
+
+    fn writeOrExit(g: VmxGuest, code: Nat, x: ExitReport, index: Bits(32), v: Bits(64)) → Sem(Unit) {
+        <- exitOnWrite(g, code, x, index);
+        writeMsr(g, index, v)
+    }
+
+    fn namedMsr(index: Bits(32), data: Gpr) → ExitReport { ExitReport::adding(ExitReport::value(Bits::zext(64, index)), OperandInfo::register(InfoField::reg1, data)) }
+
+    // The length of these instructions is not promised.
+    fn listReport(index: Bits(32), details: VmcsFields) → Sem(ExitReport) { Sem::pure(ExitReport(qualification = Bits::zext(64, index), linear = None, info = Nil, details = Cons(MkPair(Vmcs::instructionLength, (<- Masks::anyWithin(Masks::bitsBelow(32)))), details))) }
+
+    fn readListed(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) { readOrExit(g, VmxExit::rdmsrlist, (<- listReport(index, Nil)), index) }
+
+    // The guest as the earlier items of an MSR list left it.
+    fn latest(g: VmxGuest) → Sem(VmxGuest) {
+        match (<- Sem::regs).virt.mode {
+            vmxGuest(x) => Sem::pure(x),
+            _ => Sem::pure(g)
+        }
+    }
+
+    // A write to the virtual APIC that exits afterwards is not modelled.
+    fn writeListed(g: VmxGuest, index: Bits(32), v: Bits(64)) → Sem(Unit) {
+        <- exitOnWrite(g, VmxExit::wrmsrlist, (<- listReport(index, [MkPair(Vmcs::msrData, v)])), index);
+        <- writeMsr((<- latest(g)), index, v);
+        Fault::stuckUnless(Option::isNone((<- latest(g)).trapExit))
+    }
+
+    fn requireBitmaps(g: VmxGuest, code: Nat) → Sem(Unit) { Sem::when(! Vmcs::has(g.vmcs, VmxControl::useMsrBitmaps), { VmxGuest::exitWith(code, (<- listReport(bv(0, 32), Nil))) }) }
+
+    fn readUserMsr(g: VmxGuest, dst: Gpr, operand: RegImm(Size::b64)) → Sem(Unit) {
+        let index <- SystemInstr::userMsr(operand, false);
+        Registers::setGpr(dst, (<- readOrExit(g, VmxExit::urdmsr, namedMsr(index, dst), index)))
+    }
+
+    fn writeUserMsr(g: VmxGuest, operand: RegImm(Size::b64), src: Gpr) → Sem(Unit) {
+        let index <- SystemInstr::userMsr(operand, true);
+        <- exitOnWrite(g, VmxExit::uwrmsr, namedMsr(index, src), index);
+        <- SystemInstr::requireUserWritable(index);
+        writeMsr(g, index, (<- Registers::gpr(src)))
+    }
+}

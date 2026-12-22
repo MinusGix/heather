@@ -41,6 +41,10 @@ record Timeout {
     retries: Nat
 }
 
+namespace Timeout {
+    fn retried(t: Timeout) → Timeout { t with { chained = t.chained + 1, retries = t.retries + 1 } }
+}
+
 record VmxGuest {
     root: VmxRoot,
     address: PAddr,

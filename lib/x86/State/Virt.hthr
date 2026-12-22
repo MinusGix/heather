@@ -40,6 +40,14 @@ record Lease {
     seen: Bytes
 }
 
+namespace Lease {
+    fn admits(x: Lease, a: PAddr) → Bool { x.occupied && ble(x.start, a) && blt(a, x.start + x.size) }
+
+    fn afterWrite(x: Lease, y: ByteUpdate) → Lease { if admits(x, y.addr) { x with { seen = [MkPair(y.addr, y.new)] } } else { x } }
+
+    fn brokenBy(x: Lease, bytes: Bytes) → Bool { beq(Bytes::loc(x.seen), Bytes::loc(bytes)) && bne(x.seen, bytes) }
+}
+
 // What a host adds to the FRED frame of an event that it injects. SDM 3C 29.6.1.
 record InjectedData {
     data: Bits(64),
@@ -69,6 +77,29 @@ record Virt {
 }
 
 namespace Virt {
+    fn initial → Virt { Virt(mode = VirtMode::bare, gif = true, leases = Nil, vmcbCache = Nil, entered = Nil, pastUnknown = false, saveAreaUnknown = false, injected = None, branches = Nil, space = GuestSpace::blank) }
+
+    fn isBare(v: Virt) → Bool {
+        match v.mode {
+            bare => true,
+            _ => false
+        }
+    }
+
+    fn inSvmGuest(v: Virt) → Bool {
+        match v.mode {
+            svmGuest(_) => true,
+            _ => false
+        }
+    }
+
+    fn inVmxGuest(v: Virt) → Bool {
+        match v.mode {
+            vmxGuest(_) => true,
+            _ => false
+        }
+    }
+
     fn inGuest(v: Virt) → Bool {
         match v.mode {
             vmxGuest(_) => true,
@@ -76,6 +107,8 @@ namespace Virt {
             _ => false
         }
     }
+
+    fn afterInit(v: Virt) → Virt { initial with { vmcbCache = if inGuest(v) { Nil } else { v.vmcbCache }, entered = v.entered, pastUnknown = v.pastUnknown, saveAreaUnknown = v.saveAreaUnknown } }
 }
 
 inductive VmExit {

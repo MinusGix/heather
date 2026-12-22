@@ -4,11 +4,76 @@
 // Common faults and checks. Privilege level 0 is the kernel and 3 is user code.
 // Translated from Rattle's X86/Sem/Fault.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Feature;
 import x86::Init::Basic;
+import x86::Machine::Prog;
 import x86::Sem::Sem;
 import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Segment;
 import x86::Std::BitVec;
 
 namespace Fault {
+    fn ud<α> → Sem(α) { Sem::raise(Exception::invalidOpcode) }
+
+    fn udIf(b: Bool) → Sem(Unit) { Sem::raiseIf(b, Exception::invalidOpcode) }
+
+    fn nmIf(disabled: Bool) → Sem(Unit) { Sem::raiseIf(disabled, Exception::deviceNotAvailable) }
+
     fn alignmentFault<α> → Sem(α) { Sem::raise(Exception::alignmentCheck(false)) }
+
+    fn gp<α> → Sem(α) { Sem::raise(Exception::generalProtection(ErrorCode::zero)) }
+
+    fn gpIf(violated: Bool) → Sem(Unit) { Sem::raiseIf(violated, Exception::generalProtection(ErrorCode::zero)) }
+
+    // For values the manuals neither clearly allow nor clearly refuse.
+    fn mayGpIf(doubtful: Bool) → Sem(Unit) { Sem::when(doubtful, Sem::maybe(gp)) }
+
+    fn requireCpl0 → Sem(Unit) { gpIf(bne((<- Sem::regs).cpl, Segment::ring0)) }
+
+    fn requireTsc → Sem(Unit) { Sem::when((<- Sem::regs).cr4.tsd, requireCpl0) }
+
+    fn stuckIf(b: Bool) → Sem(Unit) { Sem::when(b, Sem::stuck(Unmodelled::system)) }
+
+    fn stuckUnless(b: Bool) → Sem(Unit) { stuckIf(! b) }
+
+    fn udIn8086Mode → Sem(Unit) { udIf(Regs::in8086Mode((<- Sem::regs))) }
+
+    // Under a hypervisor outside the model, user code may fault on privilege before #UD.
+    fn mayRequireCpl0 → Sem(Unit) { Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), Sem::maybe(requireCpl0)) }
+
+    fn udWithoutVm → Sem(Unit) {
+        <- mayRequireCpl0;
+        ud
+    }
+
+    // A hypervisor may pass on the exit of an instruction that it hides.
+    fn udUnlessHidden → Sem(Unit) { if CpuModel::has((<- Sem::cpu), Feature::hypervisor) { Sem::maybe(udWithoutVm) } else { ud } }
+
+    // Under a hypervisor the real EFER.SVME is set, so a kernel need not fault where SVM is off.
+    // What it does instead is not modelled.
+    fn checkHiddenSvm → Sem(Unit) {
+        let r <- Sem::regs;
+        Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor) && beq(r.cpl, Segment::ring0) && (! r.efer.svme), Sem::maybe(Sem::stuck(Unmodelled::system)))
+    }
+
+    fn orStuck<α>(x: Option<α>) → Sem(α) {
+        match x {
+            Some(a) => Sem::pure(a),
+            None => Sem::stuck(Unmodelled::system)
+        }
+    }
+
+    fn requireCanonical(v: Bits(64)) → Sem(Bits(64)) {
+        <- gpIf(! CpuModel::canonical((<- Sem::cpu), v));
+        Sem::pure(v)
+    }
+
+    // Fault if XFD disables one of the state components `needed`. SDM 1 13.14.
+    fn checkXfd(needed: Bits(64)) → Sem(Unit) {
+        let disabled = needed & (<- Sem::regs).xfd;
+        Sem::raiseIf(bne(disabled, bv(0, 64)), Exception::xfd(disabled))
+    }
 }

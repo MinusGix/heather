@@ -75,11 +75,31 @@ instance DecidableEq<Access> {
 }
 
 namespace Access {
+    // An ordinary write needs a dirty page. A shadow-stack page is dirty already.
+    fn needsDirty(a: Access) → Bool { beq(a.kind, AccessKind::write) }
+
     fn isFetch(a: Access) → Bool { beq(a.kind, AccessKind::execute) }
 
     fn isShadow(a: Access) → Bool { beq(a.kind, AccessKind::shadowRead) || beq(a.kind, AccessKind::shadowWrite) }
 
+    fn stores(a: Access) → Bool { beq(a.kind, AccessKind::write) || beq(a.kind, AccessKind::shadowWrite) }
+
     fn isUser(a: Access) → Bool { beq(a.privilege, Privilege::user) }
+}
+
+// An address to translate.
+inductive Lookup {
+    linear(la: Bits(64), acc: Access),
+    physical(a: PAddr, kind: AccessKind)
+}
+
+namespace Lookup {
+    fn linear_opt(x: Lookup) → Option<Pair<Bits(64), Access>> {
+        match x {
+            linear(la, acc) => Some(MkPair(la, acc)),
+            physical(_, _) => None
+        }
+    }
 }
 
 // Why a guest-physical address is used.
@@ -235,6 +255,16 @@ namespace Asids {
 
 instance DecidableEq<Asids> {
     beq := Asids::same
+}
+
+namespace Asids {
+    fn has(asid: Bits(32), y: Asids) → Bool {
+        match y {
+            all => true,
+            allButZero => bne(asid, bv(0, 32)),
+            only(x) => beq(x, asid)
+        }
+    }
 }
 
 // What a flush does to a guest that has a second page table.

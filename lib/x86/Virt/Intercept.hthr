@@ -1,0 +1,98 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// An intercepted instruction raises some of its faults and then exits. The vendors differ on
+// which. SDM 3C 28.1.1, APM 2 15.9.
+// Translated from Rattle's X86/Virt/Intercept.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Insn::General::PortInstr;
+import x86::Insn::Instr;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+
+namespace Req {
+    // Requests that only look at the processor's settings.
+    fn isCheck(x: Req) → Bool {
+        match x {
+            any(_) => true,
+            choice(_) => true,
+            platform(readMsr(_)) => true,
+            readApic => true,
+            _ => false
+        }
+    }
+}
+
+namespace Prog {
+    // The faults that a program raises before its first request outside `passes`. A stuck program has
+    // reached its effect.
+    fn faultsWhile<α>(passes: Req → Bool, y: Prog<α>) → Prog<Unit> {
+        match y {
+            exit(raise(e)) => Prog::exit(Exit::raise(e)),
+            ret(_) => Prog::ret(()),
+            exit(_) => Prog::ret(()),
+            ask(q, k) => match passes(q) {
+                true => Prog::ask(q, |a| faultsWhile(passes, k(a))),
+                false => Prog::ret(())
+            }
+        }
+    }
+
+    // The same program, with each reading of the clock changed by `f`.
+    fn mapClock<α>(f: Nat → Nat, t: Prog<α>) → Prog<α> {
+        match t {
+            ask(platform(clock), k) => Prog::ask(Req::platform(PlatformReq::clock), |time| mapClock(f, k(f(time)))),
+            ask(q, k) => Prog::ask(q, |a| mapClock(f, k(a))),
+            _ => t
+        }
+    }
+}
+
+namespace Virt {
+    // Run `m` with the time-stamp counter seen through `f`.
+    fn withTsc(f: Bits(64) → Bits(64), m: Sem(Unit)) → Sem(Unit) { |c, r| Prog::mapClock(|time| Bits::toNat(f(Regs::timeStamp(r, time)) - r.tscAdjust), m(c, r)) }
+
+    fn faultsOf(passes: Req → Bool, m: Sem(Unit)) → Sem(Unit) { Sem::lift(Prog::faultsWhile(passes, (<- Sem::detach(Sem::scratch(m))))) }
+
+    // The faults of an instruction that has no memory operand.
+    fn checksOf(i: Instr) → Sem(Unit) { faultsOf(Req::isCheck, Instr::dispatch(i)) }
+
+    record PortUse {
+        port: Port,
+        input: Bool,
+        string: Bool,
+        repeated: Bool,
+        immediate: Bool
+    }
+
+    fn Times_repeats(x: Times) → Bool {
+        match x {
+            once => false,
+            counted => true
+        }
+    }
+
+    fn portUse(x: PortInstr) → Sem(PortUse) {
+        match x {
+            inPort(size, n) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(n)), width = size), input = true, string = false, repeated = false, immediate = Option::isSome(n))) },
+            outPort(size, n) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(n)), width = size), input = false, string = false, repeated = false, immediate = Option::isSome(n))) },
+            ins(size, _, times) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(None)), width = size), input = true, string = true, repeated = Times_repeats(times), immediate = false)) },
+            outs(size, _, _, times) => { Sem::pure(PortUse(port = Port(number = (<- Port::numbered(None)), width = size), input = false, string = true, repeated = Times_repeats(times), immediate = false)) }
+        }
+    }
+
+    fn PortUse_numbers(u: PortUse) → List<Nat> { List::range'(Bits::toNat(u.port.number), Port::bytes(u.port)) }
+
+    // The position of an MSR among ranges of 2000H numbers.
+    fn msrPlace(ranges: List<Nat>, index: Bits(32)) → Option<Nat> { Option::map(|x| (0x2000 * x.snd) + (Bits::toNat(index) % 0x2000), List::find_opt(|x| beq(x.fst / 0x2000, Bits::toNat(index) / 0x2000), List::zipIdx(ranges))) }
+}

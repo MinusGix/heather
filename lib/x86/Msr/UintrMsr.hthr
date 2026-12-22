@@ -1,0 +1,75 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs that set up user interrupts. SDM 3A 9.3.2.
+// Translated from Rattle's X86/Msr/UintrMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Msr::MsrSpec;
+import x86::Sem::Fault;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Uintr;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+inductive UintrMsr {
+    uirr,
+    handler,
+    stackAdjust,
+    misc,
+    upid,
+    uitt
+}
+
+namespace UintrMsr {
+    fn ofIndex(index: Bits(32)) → Option<UintrMsr> { List::lookup(index, [MkPair(bv(0x985, 32), UintrMsr::uirr), MkPair(bv(0x986, 32), UintrMsr::handler), MkPair(bv(0x987, 32), UintrMsr::stackAdjust), MkPair(bv(0x988, 32), UintrMsr::misc), MkPair(bv(0x989, 32), UintrMsr::upid), MkPair(bv(0x98A, 32), UintrMsr::uitt)]) }
+
+    fn read(u: Uintr, y: UintrMsr) → Bits(64) {
+        match y {
+            uirr => u.uirr,
+            handler => u.handler,
+            stackAdjust => u.stackAdjust,
+            misc => Bits::zext(64, BitVec::append(u.uinv, u.uittSize)),
+            upid => u.upidAddr,
+            uitt => u.uittAddr
+        }
+    }
+
+    fn assign(u: Uintr, v: Bits(64), z: UintrMsr) → Uintr {
+        match z {
+            uirr => u with { uirr = v },
+            handler => u with { handler = v },
+            stackAdjust => u with { stackAdjust = v },
+            misc => u with { uinv = Bits::slice(v, 32, 8), uittSize = Bits::slice(v, 0, 32) },
+            upid => u with { upidAddr = v },
+            uitt => u with { uittAddr = v }
+        }
+    }
+
+    // Only SDM 4 Table 2-2 reserves two bits of the stack adjustment.
+    fn admit(c: CpuModel, v: Bits(64), z: UintrMsr) → Sem(Unit) {
+        match z {
+            uirr => Sem::pure(()),
+            handler => Fault::gpIf(! CpuModel::canonical(c, v)),
+            stackAdjust => {
+                <- Fault::gpIf(! CpuModel::canonical(c, v));
+                Fault::mayGpIf(bne(Bits::slice(v, 1, 2), bv(0, 2)))
+            },
+            misc => Fault::gpIf(bne(v >> 40, bv(0, 64))),
+            upid => Fault::gpIf((! CpuModel::canonical(c, v)) || bne(Bits::slice(v, 0, 6), bv(0, 6))),
+            uitt => Fault::gpIf((! CpuModel::canonical(c, v)) || bne(Bits::slice(v, 1, 3), bv(0, 3)))
+        }
+    }
+
+    fn write(reg: UintrMsr, v: Bits(64)) → Sem(Unit) {
+        <- admit((<- Sem::cpu), v, reg);
+        Registers::setUintr(|u| assign(u, v, reg))
+    }
+
+    fn spec(reg: UintrMsr) → MsrSpec { MsrSpec::serializing(|x| CpuModel::has(x, Feature::uintr), |r| Sem::pure(read(r.uintr, reg)), write(reg)) }
+}

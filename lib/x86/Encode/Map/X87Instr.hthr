@@ -1,0 +1,217 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of x87 instructions. `bits` are the opcode bits that the x87 unit records.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/X87Instr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::SystemField;
+import x86::Init::Basic;
+import x86::State::X87;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::X87Instr;
+import x86::Encode::SystemField::{ SystemField::stackPos, SystemField::x87Layout, SystemField::x87Opcode };
+
+namespace X87Instr {
+    fn inMemory(bits: Bits(11), code, n: Nat, a: Address) → List<Form> { Form::op(code, [When::memory, When::digit(n)], [SystemField::x87Opcode(bits), Field::mem(a)]) }
+
+    fn onStack(bits: Bits(11), code, n: Nat, i: StackPos) → List<Form> { Form::op(code, [When::register, When::digit(n)], [SystemField::x87Opcode(bits), SystemField::stackPos(i)]) }
+
+    fn withCmov(bits: Bits(11), code, n: Nat, i: StackPos) → List<Form> { Form::op(code, [When::register, When::digit(n), When::has(Feature::cmov), When::has(Feature::fpu)], [SystemField::x87Opcode(bits), SystemField::stackPos(i)]) }
+
+    fn fisttp(bits: Bits(11), code: Nat, a: Address) → List<Form> { Form::op(code, [When::memory, When::digit(1), When::has(Feature::sse3)], [SystemField::x87Opcode(bits), Field::mem(a)]) }
+
+    fn x87Fixed(bits: Bits(11), code, modrm: Nat) → List<Form> { Form::op(code, [When::modrm(modrm)], [SystemField::x87Opcode(bits)]) }
+
+    // The opcode of arithmetic on a memory format. Loads and stores use the next opcode.
+    fn formatCode(x: ShortFormat) → Nat {
+        match x {
+            single => 0xD8,
+            int32 => 0xDA,
+            double => 0xDC,
+            int16 => 0xDE
+        }
+    }
+
+    // FIADD
+    // FIMUL
+    // FISUB
+    // FISUBR
+    // FIDIV
+    // FIDIVR
+    fn st0Place(x: X87Op) → Nat {
+        match x {
+            fadd => 0,
+            fmul => 1,
+            fsub => 4,
+            fsubr => 5,
+            fdiv => 6,
+            fdivr => 7
+        }
+    }
+
+    // FADDP
+    // FMULP
+    // FSUBP
+    // FSUBRP
+    // FDIVP
+    // FDIVRP
+    fn stiPlace(x: X87Op) → Nat {
+        match x {
+            fadd => 0,
+            fmul => 1,
+            fsub => 5,
+            fsubr => 4,
+            fdiv => 7,
+            fdivr => 6
+        }
+    }
+
+    // FILD
+    // FILD
+    // FBLD
+    // FIST
+    // FISTP
+    // FISTP
+    // FBSTP
+    // FSTP
+    // FCMOVB
+    // FCMOVE
+    // FCMOVBE
+    // FCMOVU
+    // FCMOVNB
+    // FCMOVNE
+    // FCMOVNBE
+    // FCMOVNU
+    // FCOMP
+    // FICOM
+    // FCOMP FICOMP
+    // FUCOMP
+    // FUCOMPP
+    // FUCOMI
+    // FUCOMIP
+    // FCOMIP
+    // FFREEP
+    fn numericForms(bits: Bits(11), y: X87Numeric) → List<Form> {
+        match y {
+            fld(reg(src)) => onStack(bits, 0xD9, 0, src),
+            fld(mem(short(f), src)) => inMemory(bits, formatCode(f) + 1, 0, src),
+            fld(mem(extended, src)) => inMemory(bits, 0xDB, 5, src),
+            fld(mem(int64, src)) => inMemory(bits, 0xDF, 5, src),
+            fld(mem(bcd, src)) => inMemory(bits, 0xDF, 4, src),
+            fldConst(fldz) => x87Fixed(bits, 0xD9, 0xEE),
+            fldConst(fld1) => x87Fixed(bits, 0xD9, 0xE8),
+            fldConst(fldpi) => x87Fixed(bits, 0xD9, 0xEB),
+            fldConst(fldl2t) => x87Fixed(bits, 0xD9, 0xE9),
+            fldConst(fldl2e) => x87Fixed(bits, 0xD9, 0xEA),
+            fldConst(fldlg2) => x87Fixed(bits, 0xD9, 0xEC),
+            fldConst(fldln2) => x87Fixed(bits, 0xD9, 0xED),
+            fst(reg(dst)) => onStack(bits, 0xDD, 2, dst),
+            fst(mem(f, dst)) => inMemory(bits, formatCode(f) + 1, 2, dst),
+            fstp(reg(dst)) => append(onStack(bits, 0xDD, 3, dst), append(onStack(bits, 0xDF, 2, dst), onStack(bits, 0xDF, 3, dst))),
+            fstp(mem(short(f), dst)) => inMemory(bits, formatCode(f) + 1, 3, dst),
+            fstp(mem(extended, dst)) => inMemory(bits, 0xDB, 7, dst),
+            fstp(mem(int64, dst)) => inMemory(bits, 0xDF, 7, dst),
+            fstp(mem(bcd, dst)) => inMemory(bits, 0xDF, 6, dst),
+            fstpnce(dst) => onStack(bits, 0xD9, 3, dst),
+            fisttp(b16, dst) => fisttp(bits, 0xDF, dst),
+            fisttp(b32, dst) => fisttp(bits, 0xDB, dst),
+            fisttp(b64, dst) => fisttp(bits, 0xDD, dst),
+            fxch(i) => append(onStack(bits, 0xD9, 1, i), append(onStack(bits, 0xDD, 1, i), onStack(bits, 0xDF, 1, i))),
+            fcmov(below, src) => withCmov(bits, 0xDA, 0, src),
+            fcmov(equal, src) => withCmov(bits, 0xDA, 1, src),
+            fcmov(belowOrEqual, src) => withCmov(bits, 0xDA, 2, src),
+            fcmov(unordered, src) => withCmov(bits, 0xDA, 3, src),
+            fcmov(notBelow, src) => withCmov(bits, 0xDB, 0, src),
+            fcmov(notEqual, src) => withCmov(bits, 0xDB, 1, src),
+            fcmov(notBelowOrEqual, src) => withCmov(bits, 0xDB, 2, src),
+            fcmov(notUnordered, src) => withCmov(bits, 0xDB, 3, src),
+            arithSt0(o, reg(src)) => onStack(bits, 0xD8, st0Place(o), src),
+            arithSt0(o, mem(f, src)) => inMemory(bits, formatCode(f), st0Place(o), src),
+            arithSti(o, dst, keep) => onStack(bits, 0xDC, stiPlace(o), dst),
+            arithSti(o, dst, pop) => onStack(bits, 0xDE, stiPlace(o), dst),
+            fcom(reg(src), keep) => append(onStack(bits, 0xD8, 2, src), onStack(bits, 0xDC, 2, src)),
+            fcom(reg(src), pop) => append(onStack(bits, 0xD8, 3, src), append(onStack(bits, 0xDC, 3, src), onStack(bits, 0xDE, 2, src))),
+            fcom(mem(f, src), keep) => inMemory(bits, formatCode(f), 2, src),
+            fcom(mem(f, src), pop) => inMemory(bits, formatCode(f), 3, src),
+            fucom(src, keep) => onStack(bits, 0xDD, 4, src),
+            fucom(src, pop) => onStack(bits, 0xDD, 5, src),
+            fcompp(quiet) => x87Fixed(bits, 0xDA, 0xE9),
+            fcompp(signaling) => x87Fixed(bits, 0xDE, 0xD9),
+            fcomi(quiet, src, keep) => withCmov(bits, 0xDB, 5, src),
+            fcomi(quiet, src, pop) => withCmov(bits, 0xDF, 5, src),
+            fcomi(signaling, src, keep) => withCmov(bits, 0xDB, 6, src),
+            fcomi(signaling, src, pop) => withCmov(bits, 0xDF, 6, src),
+            fprem(fprem) => x87Fixed(bits, 0xD9, 0xF8),
+            fprem(fprem1) => x87Fixed(bits, 0xD9, 0xF5),
+            trigonometric(fsin) => x87Fixed(bits, 0xD9, 0xFE),
+            trigonometric(fcos) => x87Fixed(bits, 0xD9, 0xFF),
+            trigonometric(fsincos) => x87Fixed(bits, 0xD9, 0xFB),
+            trigonometric(fptan) => x87Fixed(bits, 0xD9, 0xF2),
+            ffree(target, keep) => onStack(bits, 0xDD, 0, target),
+            ffree(target, pop) => onStack(bits, 0xDF, 0, target),
+            ftst => x87Fixed(bits, 0xD9, 0xE4),
+            fxam => x87Fixed(bits, 0xD9, 0xE5),
+            fabs => x87Fixed(bits, 0xD9, 0xE1),
+            fchs => x87Fixed(bits, 0xD9, 0xE0),
+            fsqrt => x87Fixed(bits, 0xD9, 0xFA),
+            frndint => x87Fixed(bits, 0xD9, 0xFC),
+            fscale => x87Fixed(bits, 0xD9, 0xFD),
+            fxtract => x87Fixed(bits, 0xD9, 0xF4),
+            f2xm1 => x87Fixed(bits, 0xD9, 0xF0),
+            fyl2x => x87Fixed(bits, 0xD9, 0xF1),
+            fyl2xp1 => x87Fixed(bits, 0xD9, 0xF9),
+            fpatan => x87Fixed(bits, 0xD9, 0xF3),
+            fincstp => x87Fixed(bits, 0xD9, 0xF7),
+            fdecstp => x87Fixed(bits, 0xD9, 0xF6),
+            fnop => x87Fixed(bits, 0xD9, 0xD0)
+        }
+    }
+
+    fn x87Forms(x: X87Instr) → List<Form> {
+        match x {
+            numeric(bits, i) => numericForms(bits, i),
+            fldcw(src) => Form::op(0xD9, [When::memory, When::digit(5)], [Field::mem(src)]),
+            fnstcw(dst) => Form::op(0xD9, [When::memory, When::digit(7)], [Field::mem(dst)]),
+            fnstsw(Some(dst)) => Form::op(0xDD, [When::memory, When::digit(7)], [Field::mem(dst)]),
+            fnstsw(None) => Form::op(0xDF, [When::modrm(0xE0)], Nil),
+            fldenv(l, src) => Form::op(0xD9, [When::memory, When::digit(4)], [SystemField::x87Layout(l), Field::mem(src)]),
+            fnstenv(l, dst) => Form::op(0xD9, [When::memory, When::digit(6)], [SystemField::x87Layout(l), Field::mem(dst)]),
+            frstor(l, src) => Form::op(0xDD, [When::memory, When::digit(4)], [SystemField::x87Layout(l), Field::mem(src)]),
+            fnsave(l, dst) => Form::op(0xDD, [When::memory, When::digit(6)], [SystemField::x87Layout(l), Field::mem(dst)]),
+            fninit => Form::op(0xDB, [When::modrm(0xE3)], Nil),
+            fnclex => Form::op(0xDB, [When::modrm(0xE2)], Nil),
+            fwait => Form::op(0x9B, Nil, Nil),
+            feni => Form::op(0xDB, [When::modrm(0xE0)], Nil),
+            fdisi => Form::op(0xDB, [When::modrm(0xE1)], Nil),
+            fsetpm => Form::op(0xDB, [When::modrm(0xE4)], Nil)
+        }
+    }
+}

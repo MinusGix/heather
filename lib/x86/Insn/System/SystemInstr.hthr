@@ -1,0 +1,217 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// System instructions that user code may be allowed to run, and RSM. No modelled state has tracing
+// or system management mode.
+// Translated from Rattle's X86/Insn/System/SystemInstr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::General::SegmentInstr;
+import x86::Insn::ReadWrite;
+import x86::Insn::System::Cpuid;
+import x86::Machine::Memory;
+import x86::Machine::Request;
+import x86::Msr::IntelMsr;
+import x86::Msr::Msr;
+import x86::Msr::MsrRule;
+import x86::Msr::MsrSwitch;
+import x86::Msr::PlatformMsr;
+import x86::Msr::TscMsr;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::Operand;
+import x86::Syntax::System;
+
+namespace CpuModel {
+    // Six core counters, four northbridge, six cache, then the other northbridge ones. APM 3 RDPMC.
+    fn hasAmdCounter(c: CpuModel, i: Nat) → Bool { if blt(i, 6) { blt(i, 4) || CpuModel::has(c, Feature::perfctrCore) } else if blt(i, 16) { CpuModel::has(c, if blt(i, 10) { Feature::northbridgeCounters } else { Feature::cacheCounters }) } else { blt(i, 12 + min(16, Bits::field(c.cpuid(0x80000022, 0).ebx, 10, 6))) } }
+}
+
+namespace SystemInstr {
+    fn readTsc → Sem(Unit) { ReadWrite::writeEdxEax((<- TscMsr::read(TscMsr::tsc))) }
+
+    // For user code the MSR that lists Intel's metrics is not consulted.
+    fn listsMetrics(index: Bits(32)) → Sem(Bool) { if bne(index, bv(0x20000000, 32)) || Regs::inUserMode((<- Sem::regs)) { Sem::pure(false) } else { PlatformMsr::hasMetrics } }
+
+    // CPUID does not list Intel's metrics, kind 2000H, or say which of AMD's counters are hidden or
+    // withheld by a hypervisor.
+    fn checkCounter(index: Bits(32)) → Sem(Unit) {
+        let c <- Sem::cpu;
+        let amd = CpuModel::hasQuirk(c, Quirk::amdRegisters);
+        let kind = Bits::field(index, 16, 16);
+        let listed <- if amd { Sem::pure(CpuModel::hasAmdCounter(CpuModel::asReported(c), Bits::toNat(index)) && (! CpuModel::has(c, Feature::hypervisor))) } else { Sem::pure(CpuModel::listsIntelCounter(c, kind, Bits::field(index, 0, 16)) || (<- listsMetrics(index))) };
+        let mayExist = if amd { CpuModel::hasAmdCounter(c, Bits::toNat(index)) } else { beq(kind, 0x2000) };
+        if CpuModel::hidesCounters(c) || mayExist { Fault::mayGpIf(! listed) } else { Fault::gpIf(! listed) }
+    }
+
+    fn readCounter(index: Bits(32)) → Sem(Bits(64)) {
+        <- checkCounter(index);
+        let c <- Sem::cpu;
+        let kind = Bits::field(index, 16, 16);
+        if CpuModel::hasQuirk(c, Quirk::amdRegisters) || (! CpuModel::listsIntelCounter(c, kind, Bits::field(index, 0, 16))) { Sem::anyBits(64) } else { MsrRule::observe(IntelMsr::counterRule(c, kind), None) }
+    }
+}
+
+namespace RandomOp {
+    fn result(n: Nat, y: RandomOp, z: Option<Bits(64)>) → Sem(Bits(n)) {
+        match (y, z) {
+            (_, Some(v)) => Sem::pure(Bits::zext(n, v)),
+            (rdrand, None) => { if (<- Sem::quirk(Quirk::failedRdrandUndefined)) { Sem::pure((<- Sem::undefinedResult(ChipResult::failedRandom, n))(Nil)) } else { Sem::pure(bv(0, n)) } },
+            (rdseed, None) => Sem::pure(bv(0, n))
+        }
+    }
+}
+
+namespace SystemInstr {
+    // CR4.UMIP hides system registers from user code.
+    fn checkUmip → Sem(Unit) { Sem::when((<- Sem::regs).cr4.umip, Fault::requireCpl0) }
+
+    // The checks of SLDT and STR.
+    fn selectorVisible → Sem(Unit) {
+        <- Fault::udIn8086Mode;
+        checkUmip
+    }
+
+    fn machineStatusWord → Sem(Bits(64)) {
+        let r <- Sem::regs;
+        if (<- Sem::showsIf(Choice::smswFreesUpperHalf, ! Regs::in64BitMode(r))) { Sem::pure(Bits::splice(Cr0::toBits(r.cr0), 16, (<- Sem::anyBits(16)))) } else { Sem::pure(Cr0::toBits(r.cr0)) }
+    }
+
+    fn writeTableRegister(a: Address, t: TableRegister) → Sem(Unit) { ReadWrite::storeInTwo(false, a, t.limit, Bits::zext(Size::bits(Size32Up::size(Regs::addressWidth((<- Sem::regs)))), t.base)) }
+
+    fn userMsrIndex(index: RegImm(Size::b64)) → Sem(Bits(64)) {
+        <- Fault::udIf(! Regs::userMsrsEnabled((<- Sem::regs)));
+        RegImm::read(index)
+    }
+
+    // The bitmap has one bit for reading each of the first 4000H registers, then one for writing.
+    // A fault on the bitmap may become #GP, since the register may be checked first.
+    fn grantedMsr(index: Bits(64), writes: Bool) → Sem(Bits(32)) {
+        <- Fault::gpIf(bne(index >> 14, bv(0, 64)));
+        let r <- Sem::regs;
+        let la = (r.userMsrCtl & (BitVec::complement(bv(1, 64)))) + (Bits::setBit(index, 14, writes) >> 3);
+        let loc <- Sem::onFault(Access::locateLinear(r, la, 1, Access(kind = AccessKind::read, privilege = Privilege::implicit_, width = Size32Up::b64), Fault::gp), |e| {
+            <- Fault::mayGpIf(! Exception::isNestedPageFault(e));
+            Sem::raise(e)
+        });
+        <- Fault::gpIf(! Bits::bit((<- Access::load(8, loc)), Bits::field(index, 0, 3)));
+        Sem::pure(Bits::zext(32, index))
+    }
+
+    fn userMsr(index: RegImm(Size::b64), writes: Bool) → Sem(Bits(32)) { grantedMsr((<- userMsrIndex(index)), writes) }
+
+    fn requireUserWritable(index: Bits(32)) → Sem(Unit) { Fault::gpIf(bne(Bits::toNat(index), IntelMsr::uarchMiscCtl)) }
+
+    // A hypervisor that emulates UMIP cannot stop SMSW.
+    fn requireSmsw → Sem(Unit) { if CpuModel::has((<- Sem::cpu), Feature::hypervisor) { Sem::maybe(checkUmip) } else { checkUmip } }
+
+    // VMware may show user code its clocks as counters from 10000H.
+    fn requirePmc → Sem(Unit) {
+        let clock = CpuModel::has((<- Sem::cpu), Feature::hypervisor) && beq((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)) >> 2, bv(0x4000, 32));
+        Sem::when(! (<- Sem::regs).cr4.pce, if clock { Sem::maybe(Fault::requireCpl0) } else { Fault::requireCpl0 })
+    }
+
+    fn run(x: SystemInstr) → Sem(Unit) {
+        match x {
+            cpuid => {
+                <- Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), { Fault::gpIf((<- MsrSwitch::anyApplies(MsrSwitch::kernelOnlyCpuid))) });
+                let x <- Cpuid::cpuidLeaf(Bits::toNat((<- ReadWrite::readGpr(Size::b32, Gpr::rax))), Bits::toNat((<- ReadWrite::readGpr(Size::b32, Gpr::rcx))));
+                <- Access::serialize;
+                <- ReadWrite::writeGpr(Size::b32, Gpr::rax, x.eax);
+                <- ReadWrite::writeGpr(Size::b32, Gpr::rbx, x.ebx);
+                <- ReadWrite::writeGpr(Size::b32, Gpr::rcx, x.ecx);
+                ReadWrite::writeGpr(Size::b32, Gpr::rdx, x.edx)
+            },
+            rdtsc => {
+                <- Fault::requireTsc;
+                readTsc
+            },
+            rdtscp => {
+                <- Fault::requireTsc;
+                <- Access::fence(Fence::lfence);
+                <- readTsc;
+                ReadWrite::writeGpr(Size::b32, Gpr::rcx, (<- Sem::regs).tscAux)
+            },
+            rdpmc => {
+                <- requirePmc;
+                ReadWrite::writeEdxEax((<- readCounter((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)))))
+            },
+            rdpru => {
+                let r <- Sem::regs;
+                <- Fault::udIf(r.cr4.tsd && bne(r.cpl, Segment::ring0));
+                let c <- Sem::cpu;
+                let beyond = CpuModel::reports(c, Feature::rdpru) && Bits::ult(CpuModel::addressLeaf(c).edx >> 16, (<- ReadWrite::readGpr(Size::b32, Gpr::rcx)));
+                <- ReadWrite::writeEdxEax((<- if beyond { Sem::pure(bv(0, 64)) } else { Sem::anyBits(64) }));
+                Sem::whenShown(Choice::rdpruSetsFlags, { Registers::setOnlyFlag(Flag::cf, (<- Sem::anyBool)) })
+            },
+            rdpkru => {
+                <- Fault::udIf(! (<- Sem::regs).cr4.pke);
+                <- Fault::gpIf(bne((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), bv(0, 32)));
+                ReadWrite::writeEdxEax(Bits::zext(64, (<- Sem::regs).pkru))
+            },
+            wrpkru => {
+                <- Fault::udIf(! (<- Sem::regs).cr4.pke);
+                <- Fault::gpIf(bne((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), bv(0, 32)) || bne((<- ReadWrite::readGpr(Size::b32, Gpr::rdx)), bv(0, 32)));
+                let v <- ReadWrite::readGpr(Size::b32, Gpr::rax);
+                <- Sem::modifyRegs(|r| r with { pkru = v });
+                Sem::unlessShown(Choice::wrpkruKeepsBuffer, Access::fence(Fence::drain))
+            },
+            rdpid(dst) => { ReadWrite::writeGpr(Size::b32, dst, (<- Sem::regs).tscAux) },
+            random(op, size, dst) => { // RDRAND RDSEED
+                let draw <- Sem::askPlatform(PlatformReq::random);
+                <- ReadWrite::writeGpr(Size16Up::size(size), dst, (<- RandomOp::result(Size16Up::bits(size), op, draw)));
+                Registers::setOnlyFlag(Flag::cf, Option::isSome(draw))
+            },
+            smsw(dst) => {
+                <- requireSmsw;
+                RegMem16::write((<- machineStatusWord), dst)
+            },
+            sgdt(_, a) => {
+                <- checkUmip;
+                writeTableRegister(a, (<- Sem::regs).gdtr)
+            },
+            sidt(_, a) => {
+                <- checkUmip;
+                writeTableRegister(a, (<- Sem::regs).idtr)
+            },
+            sldt(dst) => {
+                <- selectorVisible;
+                RegMem16::writeSelector(dst, (<- Sem::regs).ldtr.selector)
+            },
+            str(dst) => {
+                <- selectorVisible;
+                RegMem16::writeSelector(dst, (<- Sem::regs).tr.selector)
+            },
+            urdmsr(dst, index) => { Registers::setGpr(dst, (<- Msr::read(Msr::ofIndex((<- userMsr(index, false)))))) },
+            uwrmsr(index, src) => {
+                let n <- userMsr(index, true);
+                <- requireUserWritable(n);
+                Msr::write(Msr::ofIndex(n), (<- Registers::gpr(src)))
+            },
+            ptwrite(_, src) => Sem::void(RegMem::read(src)),
+            rsm => {
+                <- Sem::whenShown(Choice::rsmChecksLevel, Fault::requireCpl0);
+                Fault::ud
+            }
+        }
+    }
+}

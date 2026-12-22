@@ -1,0 +1,80 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Fences and cache control.
+// Translated from Rattle's X86/Insn/General/CacheInstr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Breakpoint;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace CacheInstr {
+    // The translation a store would make, without its faults.
+    fn touchForWrite(a: Address) → Sem(Unit) { Sem::void(Sem::toOption(ReadWrite::locateMem(a, 1, AccessKind::write))) }
+
+    // A byte load's checks and breakpoints, but execute-only code passes in CS, and may pass in
+    // another segment register, where only a host can put it.
+    fn checkLine(a: Address) → Sem(Unit) {
+        let r <- Sem::regs;
+        let s = Regs::segment(r, a.seg);
+        let code = beq(a.seg, Seg::cs) || (<- Sem::anyBoolIf((! Regs::in64BitMode(r)) && Segment::isCode(s) && (! Segment::readable(s))));
+        let la <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), 1, if code { AccessKind::execute } else { AccessKind::read });
+        <- Access::checkLass(a.seg, la, 1, AccessKind::read);
+        <- Sem::void(Access::translateLinear(la, AccessKind::read));
+        Breakpoint::watchAsRead(la)
+    }
+
+    // A page fault names the start of the line, or the addressed byte under `clzeroFaultsInLine`.
+    fn execClzero(seg: Seg, offset: Bits(64)) → Sem(Unit) {
+        let la <- Access::linearAddress(seg, offset, 1, AccessKind::write);
+        let inLine = la & bv(63, 64);
+        <- Sem::whenShownIf(Choice::clzeroFaultsInLine, bne(inLine, bv(0, 64)), Sem::void(Access::locate(seg, offset, 1, AccessKind::write)));
+        let whole = Sem::void(Access::linearAddress(seg, Size32Up::wrap(Regs::addressWidth((<- Sem::regs)), offset - inLine), 64, AccessKind::write));
+        <- if Regs::in64BitMode((<- Sem::regs)) { Sem::maybe(whole) } else { whole };
+        Access::storeAs(Atomicity::nonTemporal, StoreKind::nonTemporal, (<- Access::locatePages(la - inLine, 64, AccessKind::write)), bv(0, 512))
+    }
+
+    // An MFENCE that serializes, as AMD's does, need not wait for a write through CR8.
+    fn run(x: CacheInstr) → Sem(Unit) {
+        match x {
+            sfence => Access::fence(Fence::buffered(BufferedFence::sfence)),
+            lfence => Access::fence(Fence::lfence),
+            mfence => {
+                if (<- Sem::shows(Choice::mfenceOrdersDataOnly)) { Access::fence(Fence::buffered(BufferedFence::mfence)) } else {
+                    <- Access::fence(Fence::drain);
+                    Access::discardPrefetch
+                }
+            },
+            serialize => Access::serialize,
+            mcommit => Fault::ud,
+            pause => Sem::pure(()),
+            prefetch(w, a) => { Sem::whenShownIf(Choice::prefetchwMarks, (<- Sem::quirk(Quirk::prefetchSetsDirty)), touchForWrite(a)) },
+            prefetch(_, _) => Sem::pure(()),
+            cldemote(_) => Sem::pure(()),
+            clflush(a) => {
+                <- checkLine(a);
+                Sem::unlessShown(Choice::clflushOrdersNothing, Access::fence(Fence::buffered(BufferedFence::sfence)))
+            },
+            clflushopt(a) => checkLine(a),
+            clwb(a) => checkLine(a),
+            clzero(seg, addressSize) => { execClzero(seg, Bits::zext(64, (<- ReadWrite::readGpr(Size16Up::size(addressSize), Gpr::rax)))) }
+        }
+    }
+}

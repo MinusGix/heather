@@ -1,0 +1,35 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The flushes that a hypervisor asks for. SDM 3C 31.4.3.1, APM 2 15.16. INVEPT is
+// `TlbOp.invept`.
+// Translated from Rattle's X86/Machine/Guest/TlbFlush.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Translation;
+import x86::Std::BitVec;
+
+namespace TlbFlush {
+    fn whole(asids: Asids, globals: Bool, nested: NestedReach) → TlbFlush { TlbFlush(pages = None, tables = None, pcid = None, globals = globals, widePages = true, asids = asids, nested = nested) }
+
+    // Chips may keep a 4 MiB page, against the manual.
+    fn invvpidAddress(vpid: Bits(32), la: Bits(64)) → TlbFlush { TlbFlush(pages = Some([la]), tables = Some([la]), pcid = None, globals = true, widePages = false, asids = Asids::only(vpid), nested = NestedReach::guestTables) }
+
+    fn invvpidContext(vpid: Bits(32)) → TlbFlush { whole(Asids::only(vpid), true, NestedReach::guestTables) }
+
+    fn invvpidAll → TlbFlush { whole(Asids::allButZero, true, NestedReach::guestTables) }
+
+    fn invvpidKeepGlobals(vpid: Bits(32)) → TlbFlush { whole(Asids::only(vpid), false, NestedReach::guestTables) }
+
+    // Entry and exit without VPIDs.
+    fn withoutVpids → TlbFlush { invvpidContext(bv(0, 32)) }
+
+    fn allAsids → TlbFlush { whole(Asids::all, true, NestedReach::bothTables) }
+
+    fn oneAsid(asid: Bits(32)) → TlbFlush { whole(Asids::only(asid), true, NestedReach::bothTables) }
+
+    fn asidKeepGlobals(asid: Bits(32)) → TlbFlush { whole(Asids::only(asid), false, NestedReach::guestTables) }
+
+    fn invlpga(asid: Bits(32), la: Bits(64), nested: NestedReach) → TlbFlush { TlbFlush(pages = Some([la]), tables = Some([la]), pcid = None, globals = true, widePages = true, asids = Asids::only(asid), nested = nested) }
+}

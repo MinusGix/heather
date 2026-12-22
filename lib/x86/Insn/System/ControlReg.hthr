@@ -1,0 +1,261 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// MOV to and from control registers. Under `controlsKeepTlb` and `keysKeepTlb` only invalidations
+// that both manuals promise are made. SDM 3A 5.10.4.1, APM 2 5.5.3.
+// Translated from Rattle's X86/Insn/System/ControlReg.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::General::FlagChange;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Machine::Request;
+import x86::Msr::Masks;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::PageRoot;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+
+namespace Cr4 {
+    // Bits above 10 exist only with a feature.
+    fn optional → List<Pair<Nat, Feature>> { [MkPair(11, Feature::umip), MkPair(12, Feature::la57), MkPair(13, Feature::vmx), MkPair(14, Feature::smx), MkPair(16, Feature::fsgsbase), MkPair(17, Feature::pcid), MkPair(18, Feature::xsave), MkPair(19, Feature::keyLocker), MkPair(20, Feature::smep), MkPair(21, Feature::smap), MkPair(22, Feature::pku), MkPair(23, Feature::cetSs), MkPair(23, Feature::cetIbt), MkPair(24, Feature::pks), MkPair(25, Feature::uintr), MkPair(27, Feature::lass), MkPair(28, Feature::lam), MkPair(32, Feature::fred)] }
+
+    fn implemented(c: CpuModel) → Bits(64) { bv(0x7FF, 64) | Bits::ofFlags(64, List::map(|x| MkPair(x.fst, true), List::filter(|x| CpuModel::has(c, x.snd), optional))) }
+}
+
+namespace ControlReg {
+    fn number(x: ControlReg) → Nat {
+        match x {
+            cr0 => 0,
+            cr2 => 2,
+            cr3 => 3,
+            cr4 => 4,
+            cr8 => 8
+        }
+    }
+
+    fn read(r: Regs, y: ControlReg) → Bits(64) {
+        match y {
+            cr0 => Cr0::toBits(r.cr0),
+            cr2 => r.cr2,
+            cr3 => Cr3::toBits(r.cr3),
+            cr4 => Cr4::toBits(r.cr4),
+            cr8 => Bits::zext(64, r.cr8)
+        }
+    }
+
+    // What MOV reads. The value that CR8 had before INIT is not tracked.
+    fn shown(cr: ControlReg) → Sem(Bits(64)) {
+        match cr {
+            cr8 => {
+                let kept <- if (<- Sem::shows(Choice::initKeepsCr8)) { Sem::pure((<- Sem::ask(Req::readApic)).priorityReset) } else { Sem::pure(false) };
+                if kept { Masks::anyWithin(bv(15, 64)) } else { Sem::pure(read((<- Sem::regs), ControlReg::cr8)) }
+            },
+            _ => { Sem::pure(read((<- Sem::regs), cr)) }
+        }
+    }
+
+    fn loadPdptes(r: Paging) → Sem(List<PageEntry>) {
+        <- PageRoot::checkShortRoot(r);
+        let top <- PageRoot::pdptes(r);
+        let bad <- PageRoot::badPdptes(r, top);
+        <- Fault::gpIf(List::any(bad, PageEntry::present) && (! (<- Sem::quirk(Quirk::pdptesOnDemand))));
+        <- Fault::gpIf((<- Sem::showsIf(Choice::pdptesRefused, ! List::isEmpty(bad))));
+        <- PageRoot::keepPdptes(top);
+        Sem::pure(top)
+    }
+
+    // Before a new root or paging mode takes effect.
+    fn checkPdptes(r: Paging) → Sem(Unit) {
+        <- Sem::when(Paging::usesPae(r), Access::fence(Fence::drain));
+        Sem::void(loadPdptes(r))
+    }
+
+    fn mayCheckPdptes(r: Paging) → Sem(Unit) { Sem::when((<- Sem::showsBare(Choice::writeProtectLoadsPdptes)), checkPdptes(r)) }
+
+    // Old walks of the context being entered go before the walker can use them.
+    fn reloadAfter(change: Regs → Regs, v: TlbOp) → Sem(Unit) {
+        <- Access::fence(Fence::drain);
+        <- Sem::ask(Req::changeTlb(v));
+        <- Sem::persist(change);
+        <- PageRoot::dropPdptes;
+        PageRoot::changeTlbAfter(change, v)
+    }
+
+    // Code that switches paging must have equal linear and physical addresses. If the host's tables
+    // refuse the next address within this page, the next fetch exits instead.
+    fn requireIdentity → Sem(Unit) {
+        let r <- Sem::regs;
+        let la = Segmentation::instructionStart(r);
+        let same: Sem(Bool) = {
+            let found <- Access::translateLinear(la, AccessKind::execute);
+            Sem::pure(beq(found, (<- PageRoot::hostAddress(Bits::toNat(la), AccessKind::execute))))
+        };
+        Fault::stuckUnless((<- Sem::onFault(same, |e| Sem::pure(Exception::isNestedPageFault(e) && bne(Bits::toNat(la) % Address::pageBytes, 0)))))
+    }
+
+    // With EFER.LME set this enters long mode (SDM 3A 12.8.5, APM 2 14.6). Walks cached before an
+    // INIT, which clears EFER.NXE, may remain, and so may those of a guest.
+    fn enablePaging(x: Cr0) → Sem(Unit) {
+        let r <- Sem::regs;
+        let change: Regs → Regs = |s| s with { cr0 = x, efer = s.efer with { lma = s.efer.lme } };
+        <- Fault::gpIf(r.efer.lme && ((! r.cr4.pae) || beq(Segment::codeSize(r.cs), CodeSize::code64) || beq(Segment::codeSize(r.cs), CodeSize::reserved)));
+        <- Fault::gpIf(r.efer.lme && beq(r.tr.size, Size16To32::b16) && (<- Sem::quirk(Quirk::longModeChecksTask)));
+        <- checkPdptes(Regs::paging(change(r)));
+        <- Sem::when((! Virt::inGuest(r.virt)) && (! (<- Sem::showsBare(Choice::keysKeepTlb))), Sem::ask(Req::changeTlb(TlbOp::dropAll)));
+        <- PageRoot::changeTlbAfter(change, TlbOp::newControls);
+        <- Sem::whenShown(Choice::pagingSwitchNeedsIdentity, requireIdentity);
+        Sem::when(r.efer.lme, Registers::usuallyKeepUpperHalves(Choice::legacyUpperHalvesLost))
+    }
+
+    // General and vector register `n`, as far as they exist; R16 to R31 only if XCR0 enables them.
+    fn forgetRegisters(n: Nat) → Sem(Unit) {
+        let c <- Sem::cpu;
+        let narrow = if ble(16, n) { 0 } else if CpuModel::has(c, Feature::avx) { 256 } else { 128 };
+        let v <- Sem::anyBits(if CpuModel::has(c, Feature::avx512f) { 512 } else { narrow });
+        <- Sem::when(blt(n, 16) || (<- Sem::regs).xcr0.apx, { Registers::setGpr(Gpr::ofNumber(n), (<- Sem::anyBits(64))) });
+        Sem::modifyRegs(|r| r with { vec = Table::set(r.vec, Bits::ofNat(5, n), Bits::zext(512, v)) })
+    }
+
+    // Long mode ends with paging. APM 2 14.7 does not say what this does in 64-bit code.
+    fn disablePaging(x: Cr0) → Sem(Unit) {
+        let r <- Sem::startRegs;
+        <- Fault::gpIf(Regs::in64BitMode(r) && (<- Sem::quirk(Quirk::pagingModeLocked)));
+        <- Fault::stuckIf(Regs::in64BitMode(r));
+        <- Sem::whenShown(Choice::pagingSwitchNeedsIdentity, requireIdentity);
+        <- Sem::whenShownIf(Choice::pagingOffLosesRegisters, r.efer.lma, Sem::forM(forgetRegisters, List::range'(8, 24)));
+        PageRoot::changeTlbAfter(|s: Regs| s with { cr0 = x, efer = s.efer with { lma = false } }, TlbOp::dropAll)
+    }
+
+    // The value a write leaves. On AMD it usually keeps unused bits.
+    fn storedCr0(v: Bits(64)) → Sem(Cr0) {
+        let x = Cr0::ofBits(v);
+        let unused = if (<- Sem::quirk(Quirk::unusedControlBitsLoose)) { v & Cr0::unused } else { bv(0, 64) };
+        if (<- Sem::showsIf(Choice::cr0DropsUnused, bne(unused, bv(0, 64)))) {
+            <- Sem::maybe(Fault::gp);
+            Sem::pure(x with { spare = (<- Masks::anyWithin(unused)) })
+        } else { Sem::pure(x with { spare = unused }) }
+    }
+
+    fn switchPaging(old, x: Cr0) → Sem(Unit) { if beq(x.pg, old.pg) { Access::serialize } else if x.pg { enablePaging(x) } else { disablePaging(x) } }
+
+    // Running with caches disabled is not modelled.
+    fn writeCr0(v: Bits(64)) → Sem(Unit) {
+        <- Fault::gpIf(bne(v >> 32, bv(0, 64)));
+        let x <- storedCr0(v);
+        let r <- Sem::regs;
+        <- Fault::gpIf((x.pg && (! x.pe)) || (x.nw && (! x.cd)) || ((! x.pg) && r.cr4.pcide) || ((! x.wp) && r.cr4.cet));
+        <- Sem::when(Paging::usesPae(Regs::paging(r)) && x.pg && bne(x.wp, r.cr0.wp), mayCheckPdptes(Regs::paging(r)));
+        <- Sem::modifyRegs(|s| s with { cr0 = x });
+        <- switchPaging(r.cr0, x);
+        Fault::stuckIf(x.cd)
+    }
+
+    // Without context identifiers some low bits are unused.
+    fn keptLow(x: Cr3) → Sem(Bits(12)) {
+        let used = x.low & PageRoot::usedRootBits(Regs::paging((<- Sem::regs)));
+        if (<- Sem::showsIf(Choice::cr3DropsUnused, bne(x.low, used))) {
+            <- Fault::mayGpIf((<- Sem::quirk(Quirk::unusedControlBitsLoose)));
+            Sem::pure(used)
+        } else { Sem::pure(x.low) }
+    }
+
+    // With context identifiers on, the top bit asks to keep cached translations.
+    fn writeCr3(v: Bits(64)) → Sem(Unit) {
+        let c <- Sem::cpu;
+        let r <- Sem::regs;
+        let pcide = r.cr4.pcide;
+        let keep = pcide && Bits::msb(v);
+        let x = Cr3::ofBits(v);
+        let address = v & (BitVec::complement(Bits::ofFlags(64, [MkPair(61, CpuModel::has(c, Feature::lam)), MkPair(62, CpuModel::has(c, Feature::lam)), MkPair(63, pcide)])));
+        let tooHigh = bne(address >> CpuModel::physBits(c), bv(0, 64));
+        <- Fault::gpIf(bne(address >> 52, bv(0, 64)) || (tooHigh && (! CpuModel::hasQuirk(c, Quirk::unusedControlBitsLoose))));
+        <- Fault::mayGpIf(tooHigh);
+        let low <- if pcide { Sem::pure(x.low) } else { keptLow(x) };
+        let change: Regs → Regs = |s| s with { cr3 = x with { low = low } };
+        let reload = reloadAfter(change, if keep { TlbOp::dropFailedWalks } else { TlbOp::invpcidContext(if pcide { low } else { bv(0, 12) }) });
+        if (<- Sem::showsIf(Choice::pdptesPassStores, Paging::usesPae(Regs::paging(r)))) {
+            let top <- loadPdptes(Regs::paging(change(r)));
+            <- reload;
+            Sem::ask(Req::changeTlb(TlbOp::addPdptes(top)))
+        } else {
+            <- checkPdptes(Regs::paging(change(r)));
+            reload
+        }
+    }
+
+    fn writeCr4(v: Bits(64)) → Sem(Unit) {
+        let r <- Sem::regs;
+        <- Fault::gpIf(! Bits::subsetOf(v, Cr4::implemented((<- Sem::cpu))));
+        <- Fault::mayGpIf(! Bits::subsetOf(v, Cr4::implemented(CpuModel::asReported((<- Sem::cpu)))));
+        let x = Cr4::ofBits(v);
+        <- Fault::gpIf(if r.efer.lma { ! x.pae } else { x.pcide });
+        <- Fault::gpIf((x.cet && (! r.cr0.wp)) || (x.pcide && (! r.cr4.pcide) && bne(r.cr3.low, bv(0, 12))));
+        <- Fault::stuckIf((<- Sem::showsIf(Choice::la57Changes, r.efer.lma && bne(x.la57, r.cr4.la57))));
+        <- Fault::gpIf(r.efer.lma && bne(x.la57, r.cr4.la57));
+        <- Fault::stuckUnless((! x.fred) || (<- Sem::quirk(Quirk::fredDocumented)));
+        <- Sem::when(List::any([|x': Cr4| x'.pae, |x': Cr4| x'.pge, |x': Cr4| x'.pse, |x': Cr4| x'.smep], |bit| bne(bit(x), bit(r.cr4))), checkPdptes(Regs::paging(r) with { cr4 = x }));
+        <- Sem::when(Paging::usesPae(Regs::paging(r)) && bne(x.cet, r.cr4.cet), mayCheckPdptes(Regs::paging(r) with { cr4 = x }));
+        let change: Regs → Regs = |s| s with { cr4 = x };
+        let flush = bne(x.pge, r.cr4.pge) || bne(x.pae, r.cr4.pae) || (r.cr4.pcide && (! x.pcide));
+        let kept <- if bne(x.pse, r.cr4.pse) || (x.smep && (! r.cr4.smep)) { Sem::showsBare(Choice::controlsKeepTlb) } else if x.pke && (! r.cr4.pke) { Sem::showsBare(Choice::keysKeepTlb) } else { Sem::pure(true) };
+        let drop = if kept && (! flush) { TlbOp::dropFailedWalks } else { TlbOp::dropAll };
+        let reloads = bne(x.pse, r.cr4.pse) || (bne(x.smep, r.cr4.smep) && (! (<- Sem::quirk(Quirk::pdptesOnDemand))));
+        if flush || reloads { reloadAfter(change, drop) } else { PageRoot::changeTlbAfter(change, drop) }
+    }
+
+    fn write(v: Bits(64), y: ControlReg) → Sem(Unit) {
+        match y {
+            cr0 => writeCr0(v),
+            cr2 => {
+                <- Sem::modifyRegs(|r| r with { cr2 = v });
+                Access::serialize
+            },
+            cr3 => writeCr3(v),
+            cr4 => writeCr4(v),
+            cr8 => {
+                <- Fault::gpIf(bne(v >> 4, bv(0, 64)));
+                // On AMD a write of the value that CR8 shows may change nothing, against APM 2 16.6.4.
+                let a <- Sem::ask(Req::readApic);
+                let same = (<- Sem::quirk(Quirk::amdApic)) && beq(Bits::slice(v, 0, 4), (<- Sem::regs).cr8);
+                let low <- Sem::anyOf(bv(0, 4), if same { [a.subPriority] } else { Nil });
+                let update = Registers::setTpr(BitVec::append(Bits::slice(v, 0, 4), low));
+                <- if (<- Sem::showsIf(Choice::initKeepsCr8, a.priorityReset && (! same))) { Sem::maybe(update) } else { update };
+                <- Sem::unlessShown(Choice::cr8WriteKeepsBuffer, Access::serialize);
+                Registers::writeApic(|b| b with { priorityMoved = true })
+            }
+        }
+    }
+
+    fn clobberFlags(moved: Gpr) → Sem(Unit) {
+        let old <- Sem::startRegs;
+        let r <- Sem::regs;
+        let same = beq(Cr0::toBits(r.cr0), Cr0::toBits(old.cr0)) && beq(Cr4::toBits(r.cr4), Cr4::toBits(old.cr4));
+        let u = if same { ChipResult::controlMove } else { ChipResult::modeChange };
+        Sem::whenQuirk(Quirk::controlMoveClobbersFlags, FlagChange::write(FlagChange::undefinedFlags(u, [(<- Registers::gpr(moved))])))
+    }
+}

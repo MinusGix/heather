@@ -1,0 +1,239 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The x87 functions of Intel's chips, fitted to their outputs. A small operand goes into a
+// polynomial. Otherwise the function is known at a nearby point, and a shorter polynomial covers
+// the rest. Most steps cut their result to 67 bits (`long`) or round it to 64 (`short`).
+// Translated from Rattle's X86/Chip/IntelFunctions.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Extended;
+import x86::Arith::Ieee;
+import x86::Arith::Series;
+import x86::Base::Prelude;
+import x86::Chip::X87Functions;
+import x86::Init::Basic;
+import x86::State::Mxcsr;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Ratio {
+    fn long(x: Ratio) → Ratio { Ratio::round(RoundMode::towardZero, 67, x) }
+
+    fn short(x: Ratio) → Ratio { Ratio::round(RoundMode::nearest, 64, x) }
+
+    // A constant as the chip holds it.
+    fn stored(x: Ratio) → Ratio { Ratio::round(RoundMode::nearest, 67, x) }
+
+    // A product uses 64 bits of its second factor.
+    fn times(x, y: Ratio) → Ratio { Ratio::mul(x, Ratio::round(RoundMode::towardZero, 64, y)) }
+
+    fn addLong(x, y: Ratio) → Ratio { long(Ratio::add(x, y)) }
+
+    fn addShort(x, y: Ratio) → Ratio { short(Ratio::add(x, y)) }
+
+    fn mulLong(x, y: Ratio) → Ratio { long(times(x, y)) }
+
+    fn mulShort(x, y: Ratio) → Ratio { short(times(x, y)) }
+
+    // The magnitude is below `2 ^ -places`.
+    fn below(x: Ratio, places: Nat) → Bool { blt(pow(2, places) * Ratio::size(x), x.bottom) }
+
+    // The middle of the numbers that share `bits` bits after the leading one with `x`, which is
+    // a result of `round`.
+    fn centre(x: Ratio, bits: Nat) → Ratio {
+        let width = pow(2, Nat::log2(Ratio::size(x)) - bits);
+        Ratio::signed(Ratio::negative(x), ((2 * (Ratio::size(x) / width)) + 1) * width, 2 * x.bottom)
+    }
+
+    fn ofExact(x: ExactResult) → Ratio {
+        match x {
+            ratio(s, a, b) => Ratio::signed(s, a, b * Extended::one),
+            _ => Ratio::plus(0, 0)
+        }
+    }
+}
+
+namespace IntelFunctions {
+    fn sinTerms → List<Ratio> { [Ratio::minus(0xAAAAAAAAAAAAAAAAA, 70), Ratio::plus(0x88888888888887C6A, 74), Ratio::minus(0xD00D00D00CEE78EE8, 80), Ratio::plus(0xB8EF1D29EA12ADAE0, 86), Ratio::minus(0xD7322245DF40A65E0, 93), Ratio::plus(0xB0607E04C29ABC9B0, 100)] }
+
+    fn cosTerms → List<Ratio> { [Ratio::minus(0xFFFFFFFFFFFFFFFFC, 69), Ratio::plus(0xAAAAAAAAAAAAA84EE, 72), Ratio::minus(0xB60B60B60B4314374, 77), Ratio::plus(0xD00D00CEB6AB3E59E, 83), Ratio::minus(0x93F275EC3EA692600, 89), Ratio::plus(0x8F49E4906A29835F0, 96)] }
+
+    fn expTerms → List<Ratio> { [Ratio::plus(0xAAAAAAAAAAAAAAB1C, 70), Ratio::plus(0xAAAAAAAAAAAAAAB16, 72), Ratio::plus(0x888888888887B6C42, 74), Ratio::plus(0xB60B60B60B5FA85E8, 77), Ratio::plus(0xD00D00D02C7688328, 80), Ratio::plus(0xD00D00D02BA36DB14, 83), Ratio::plus(0xB8EF1B1C07098E756, 86), Ratio::plus(0x93F27C1DE83AC10D6, 89), Ratio::plus(0xD7516CB681F3819D0, 93), Ratio::plus(0x8F8B6D2BA1A251350, 96)] }
+
+    fn arctanTerms → List<Ratio> { [Ratio::minus(0xAAAAAAAAAAAAAAA86, 69), Ratio::plus(0xCCCCCCCCCCCC2D6E6, 70), Ratio::minus(0x9249249241F948926, 70), Ratio::plus(0xE38E3897CDECC5922, 71), Ratio::minus(0xBA2DC17BC1625DDD0, 71), Ratio::plus(0x9C8077C7C78E4B540, 71)] }
+
+    fn logTerms → List<Ratio> { [Ratio::plus(0xA3FE9FFD641DA2E92, 72), Ratio::plus(0xBD19A0FD6304E8694, 76), Ratio::plus(0x81CA80C364DBADB84, 79), Ratio::plus(0xC20114D2C4F925F72, 83), Ratio::plus(0x9883CD9DA50F448D0, 86), Ratio::plus(0xFB5BA9D4787FDCC40, 90)] }
+
+    fn sinRest → List<Ratio> { [Ratio::minus(0xAAAAAAAAAAAAAA88A, 70), Ratio::plus(0x8888888888747FB6C, 74), Ratio::minus(0xD00D00C164089D35C, 80), Ratio::plus(0xB8EAE2DCC1E642480, 86)] }
+
+    fn cosRest → List<Ratio> { [Ratio::minus(0xFFFFFFFFFFFFFF450, 69), Ratio::plus(0xAAAAAAAAAA739F5CC, 72), Ratio::minus(0xB60B60A1E6365CE26, 77), Ratio::plus(0xD007311AADC77FE20, 83)] }
+
+    fn expRest → List<Ratio> { [Ratio::plus(1, 1), Ratio::plus(0xAAAAAAAAAAAAAB09E, 70), Ratio::plus(0xAAAAAAAAA72FFFFA8, 72), Ratio::plus(0x8888888884A19DA18, 74), Ratio::plus(0xB60B87BA72039D4A0, 77), Ratio::plus(0xD00D311271E9E4630, 80)] }
+
+    fn arctanRest → List<Ratio> { [Ratio::minus(0xAAAAAAAAAAAAA6BE0, 69), Ratio::plus(0xCCCCCCCCC8411602C, 70), Ratio::minus(0x924923C0CA7586F70, 70), Ratio::plus(0xE3707E826711365E0, 71)] }
+
+    fn logRest → List<Ratio> { [Ratio::plus(0xF6384EE1D0250F822, 68), Ratio::plus(0x93BB6280C94BA617A, 68), Ratio::plus(0xD310F370F269E25C0, 69)] }
+
+    fn polynomial(z: Ratio, y: List<Ratio>) → Ratio {
+        match y {
+            Nil => Ratio::plus(0, 0),
+            Cons(c, rest) => if List::isEmpty(rest) { c } else { Ratio::addShort(c, Ratio::mulLong(z, polynomial(z, rest))) }
+        }
+    }
+
+    // The same, but the sum with the first term is long.
+    fn longPolynomial(z: Ratio, terms: List<Ratio>) → Ratio { Ratio::addLong(List::getD(terms, 0, Ratio::plus(0, 0)), Ratio::mulLong(z, polynomial(z, List::drop(1, terms)))) }
+
+    fn evens(terms: List<Ratio>) → List<Ratio> { List::map(|i| List::getD(terms, 2 * i, Ratio::plus(0, 0)), List::range((List::length(terms) + 1) / 2)) }
+
+    fn odds(terms: List<Ratio>) → List<Ratio> { evens(List::drop(1, terms)) }
+
+    // `z` times the polynomial.
+    fn whole(z: Ratio, terms: List<Ratio>) → Ratio { Ratio::times(z, polynomial(z, terms)) }
+
+    // The same, as two polynomials in `z ^ 2`.
+    fn halves(z: Ratio, terms: List<Ratio>) → Ratio {
+        let w = Ratio::mulLong(z, z);
+        Ratio::add(Ratio::mulLong(z, polynomial(w, evens(terms))), Ratio::long(whole(w, odds(terms))))
+    }
+
+    fn ln2 → Ratio { Ratio::stored(Ratio::signed(false, Series::ln2, Series::unit)) }
+
+    fn trueF2xm1(x: Ratio) → Ratio { Ratio::ofExact(Series::f2xm1(FloatValue::finite(Ratio::negative(x), (Ratio::size(x) * Extended::one) / x.bottom))) }
+
+    fn f2xm1(x: Ratio) → Ratio {
+        if Ratio::below(x, 68) { Ratio::mul(ln2, x) } else if Ratio::below(x, 2) {
+            let u = Ratio::mulLong(ln2, x);
+            {
+                let z = Ratio::mulLong(u, Ratio::mulShort(ln2, x));
+                {
+                    let odd = Ratio::mulLong(u, Ratio::short(whole(z, evens(expTerms))));
+                    {
+                        let even = Ratio::mulLong(z, Ratio::short(whole(z, odds(expTerms))));
+                        Ratio::add(u, Ratio::addShort(Ratio::mul(z, Ratio::plus(1, 1)), Ratio::addShort(odd, even)))
+                    }
+                }
+            }
+        } else if Ratio::below(x, 0) {
+            let known = Ratio::stored(trueF2xm1(Ratio::centre(x, 4)));
+            {
+                let u = Ratio::mulShort(ln2, Ratio::sub(x, Ratio::centre(x, 4)));
+                {
+                    let z = Ratio::mulLong(u, u);
+                    {
+                        let odd = Ratio::mulLong(Ratio::long(whole(z, odds(expRest))), u);
+                        {
+                            let rest = Ratio::addShort(Ratio::addShort(u, Ratio::long(whole(z, evens(expRest)))), odd);
+                            Ratio::add(known, Ratio::mulLong(Ratio::addShort(known, Ratio::plus(1, 0)), rest))
+                        }
+                    }
+                }
+            }
+        } else { trueF2xm1(x) }
+    }
+
+    // The cosine of `c` for `k = 1`, and its sine over `c` for `k = 2`.
+    fn taylor(k: Nat, c: Ratio) → Ratio {
+        let square = (Ratio::size(c) * Ratio::size(c) * Series::unit) / (c.bottom * c.bottom);
+        Ratio::signed(false, Series::sum(true, square, |_| 1, |i| ((2 * i) + k) * ((2 * i) + k + 1)), Series::unit)
+    }
+
+    fn sinCos(series: Ratio → List<Ratio> → Ratio, x: Ratio) → Pair<Ratio, Ratio> {
+        if Ratio::below(x, 68) { MkPair(x, Ratio::plus(1, 0)) } else if Ratio::below(x, 2) {
+            let z = Ratio::mulLong(x, x);
+            MkPair(Ratio::add(x, Ratio::mulLong(x, Ratio::short(series(z, sinTerms)))), Ratio::add(Ratio::plus(1, 0), Ratio::long(series(z, cosTerms))))
+        } else {
+            let sine = Ratio::stored(Ratio::mul(Ratio::centre(x, 2), taylor(2, Ratio::centre(x, 2))));
+            {
+                let cosine = Ratio::stored(taylor(1, Ratio::centre(x, 2)));
+                {
+                    let r = Ratio::sub(x, Ratio::centre(x, 2));
+                    {
+                        let z = Ratio::mulLong(r, r);
+                        {
+                            let p = Ratio::addShort(r, Ratio::mulLong(Ratio::long(whole(z, sinRest)), r));
+                            {
+                                let q = Ratio::short(whole(z, cosRest));
+                                {
+                                    let moved: Ratio → Ratio → Ratio = |a, b| Ratio::add(a, Ratio::addLong(Ratio::mulLong(a, q), Ratio::mulLong(b, p)));
+                                    MkPair(moved(sine, cosine), moved(cosine, Ratio::flip(true, sine)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn tanParts(x: Ratio) → Pair<Ratio, Ratio> {
+        let parts = sinCos(whole, x);
+        MkPair(Ratio::long(parts.fst), Ratio::long(parts.snd))
+    }
+
+    fn arctanNear(terms: List<Ratio>, oddHalf: Ratio → List<Ratio> → Ratio, u: Ratio) → Ratio {
+        let z = Ratio::mulShort(u, u);
+        {
+            let w = Ratio::mulLong(z, z);
+            {
+                let p = Ratio::addShort(longPolynomial(w, evens(terms)), Ratio::mulLong(oddHalf(w, odds(terms)), z));
+                Ratio::add(u, Ratio::mulLong(Ratio::mulLong(u, z), p))
+            }
+        }
+    }
+
+    // The known points are the multiples of `1 / 32`. A tie takes the lower one.
+    fn arctan(low, high: Nat) → Ratio {
+        let j = (((64 * low) + high) - 1) / (2 * high);
+        {
+            let u = Ratio::long(Ratio::signed(false, low, high));
+            {
+                let top = Ratio::add(Ratio::plus(32 * low, 0), Ratio::minus(j * high, 0));
+                {
+                    let rest = Ratio::long(Ratio::div(top, Ratio::long(Ratio::plus((32 * high) + (j * low), 0))));
+                    {
+                        let known = Ratio::stored(Ratio::ofExact(Series::angle(false, false, 32, j)));
+                        if Ratio::below(u, 40) { u } else if blt(j, 2) { arctanNear(arctanTerms, longPolynomial, u) } else { Ratio::add(known, Ratio::long(arctanNear(arctanRest, polynomial, rest))) }
+                    }
+                }
+            }
+        }
+    }
+
+    fn twoOverLn2 → Ratio { Ratio::stored(Ratio::signed(false, 2 * Series::unit, Series::ln2)) }
+
+    fn logNearOne(x: Ratio) → Ratio {
+        let u = Ratio::long(Ratio::div(Ratio::mulLong(twoOverLn2, x), Ratio::addLong(x, Ratio::plus(2, 0))));
+        Ratio::addLong(u, Ratio::mulLong(u, Ratio::short(halves(Ratio::mulShort(u, u), logTerms))))
+    }
+
+    // The known logarithm is kept in two parts, the first of 40 bits.
+    fn logElsewhere(v: Ratio) → Ratio {
+        let x = Ratio::plus(Ratio::size(v), Nat::log2(Ratio::size(v)));
+        {
+            let c = Ratio::centre(x, 5);
+            {
+                let known = Ratio::ofExact(Series::timesLog2(FloatValue::finite(false, Extended::one), Ratio::size(c), c.bottom));
+                {
+                    let high = Ratio::round(RoundMode::nearest, 40, known);
+                    {
+                        let u = Ratio::short(Ratio::div(Ratio::sub(x, c), Ratio::addShort(x, c)));
+                        {
+                            let rest = Ratio::addShort(Ratio::mulLong(twoOverLn2, u), Ratio::mulLong(Ratio::long(whole(Ratio::mulLong(u, u), logRest)), u));
+                            {
+                                let exponent = Ratio::add(Ratio::plus(Nat::log2(Ratio::size(v)), 0), Ratio::minus(Nat::log2(v.bottom), 0));
+                                Ratio::addLong(Ratio::add(exponent, high), Ratio::addLong(rest, Ratio::stored(Ratio::sub(known, high))))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn log2(v: Ratio) → Ratio { if Ratio::below(Ratio::add(v, Ratio::minus(1, 0)), 3) { logNearOne(Ratio::add(v, Ratio::minus(1, 0))) } else { logElsewhere(v) } }
+
+    fn log2p1(x: Ratio) → Ratio { if Ratio::below(x, 3) { logNearOne(x) } else { logElsewhere(Ratio::addLong(x, Ratio::plus(1, 0))) } }
+
+    fn all → X87Functions { X87Functions(sinCos = sinCos(halves), pairedSinCos = sinCos(whole), tanParts = tanParts, arctan = arctan, roundAngle = Ratio::long, f2xm1 = f2xm1, log2 = log2, log2p1 = log2p1, cosineSetsC1 = true) }
+}

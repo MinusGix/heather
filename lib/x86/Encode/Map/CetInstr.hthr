@@ -1,0 +1,51 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of control-flow enforcement.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/CetInstr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Feature;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Init::Basic;
+import x86::Syntax::System;
+import x86::Encode::Field::{ Field::regGpr, Field::rmGpr };
+
+namespace CetInstr {
+    fn cetForms(x: CetInstr) → List<Form> {
+        match x {
+            endbr32 => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFB)], Nil),
+            endbr64 => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA)], Nil),
+            rdssp(sz, dst) => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(1)], [Field::opSize32or64(sz), Field::rmGpr(dst)]),
+            incssp(sz, count) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(5), When::has(Feature::cetSs)], [Field::opSize32or64(sz), Field::rmGpr(count)]),
+            rstorssp(token) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::memory, When::digit(5), When::has(Feature::cetSs)], [Field::mem(token)]),
+            saveprevssp => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEA), When::has(Feature::cetSs)], Nil),
+            wrss(sz, dst, src) => Form::withApx(0x0F38F6, 0x0466, [When::mandatory(MandatoryPrefix::np), When::memory, When::has(Feature::cetSs)], [Field::opSize32or64(sz), Field::mem(dst), Field::regGpr(src)]),
+            wruss(sz, dst, src) => Form::withApx(0x0F38F5, 0x0465, [When::mandatory(MandatoryPrefix::p66), When::memory, When::has(Feature::cetSs)], [Field::opSize32or64(sz), Field::mem(dst), Field::regGpr(src)]),
+            setssbsy => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xE8), When::has(Feature::cetSs)], Nil),
+            clrssbsy(token) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF3), When::memory, When::digit(6), When::has(Feature::cetSs)], [Field::mem(token)])
+        }
+    }
+}

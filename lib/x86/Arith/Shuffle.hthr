@@ -1,0 +1,120 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Results of shuffles, blends and packs.
+// Translated from Rattle's X86/Arith/Shuffle.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+
+namespace Shuffle {
+    fn packBlock({ n: Nat }, sign: Sign, size: PackSize, a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, Size::bits(PackSize::narrow(size)), |i| Sign::saturate(Size::bits(PackSize::narrow(size)), Bits::toInt(Bits::lane(BitVec::append(b, a), Size::bits(PackSize::wide(size)), i)), sign)) }
+
+    fn unpackBlock({ n: Nat }, half: Half, w: Nat, a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| Bits::lane(if beq(i % 2, 0) { a } else { b }, w, ((Half::index(half) * (n / w)) + i) / 2)) }
+
+    // In each group of two or four lanes, the low half comes from `a` and the high half from `b`.
+    // Successive fields of `control` number the lanes taken.
+    fn shuffleGroups({ n: Nat }, w, group: Nat, control: Byte, a, b: Bits(n)) → Bits(n) {
+        let half = group / 2;
+        Bits::ofLanes(n, w, |i| Bits::lane(if blt(i % group, half) { a } else { b }, w, ((i / group) * group) + Bits::field(control, (half * i) % 8, half)))
+    }
+
+    fn shuffleWords({ n: Nat }, half: Half, control: Byte, x: Bits(n)) → Bits(n) {
+        let words = Bits::lane(x, 64, Half::index(half));
+        Lanes::setLanes(x, [MkPair(Half::index(half), shuffleGroups(16, 4, control, words, words))])
+    }
+}
+
+namespace ShuffleOp {
+    fn apply({ n: Nat }, control: Byte, x: Bits(n), z: ShuffleOp) → Bits(n) {
+        match z {
+            pshuflw => Lanes::mapLanes(Lanes::blockBits(n), Shuffle::shuffleWords(Half::low, control), x),
+            pshufhw => Lanes::mapLanes(Lanes::blockBits(n), Shuffle::shuffleWords(Half::high, control), x),
+            pshufd => Shuffle::shuffleGroups(32, 4, control, x, x),
+            vpermilps => Shuffle::shuffleGroups(32, 4, control, x, x),
+            vpermilpd => Shuffle::shuffleGroups(64, 2, control, x, x),
+            vpermq => Shuffle::shuffleGroups(64, 4, control, x, x),
+            vpermpd => Shuffle::shuffleGroups(64, 4, control, x, x)
+        }
+    }
+}
+
+namespace Shuffle {
+    // Four bits of `control` per block: a block of either source, or zero.
+    fn chooseBlocks(control: Byte, a, b: Bits(256)) → Bits(256) { Bits::ofLanes(256, 128, |i| if Bits::bit(control, (4 * i) + 3) { bv(0, 128) } else { Bits::lane(BitVec::append(b, a), 128, Bits::field(control, 4 * i, 2)) }) }
+
+    fn blendLanes({ n: Nat }, w: Nat, takeRight: Nat → Bool, a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| Bits::lane(if takeRight(i) { b } else { a }, w, i)) }
+
+    fn laneSign({ n: Nat }, w: Nat, x: Bits(n), i: Nat) → Bool { Bits::msb(Bits::lane(x, w, i)) }
+
+    // Indices wrap at the size of the table.
+    fn pickLanes({ n, m: Nat }, w: Nat, table: Bits(m), indices: Bits(n)) → Bits(n) { Lanes::mapLanes(w, |k| Bits::lane(table, w, Bits::toNat(k) % (m / w)), indices) }
+}
+
+namespace VpermOp {
+    fn apply({ n: Nat }, w: Nat, old, a, b: Bits(n), v: VpermOp) → Bits(n) {
+        match v {
+            vperm => Shuffle::pickLanes(w, b, a),
+            vpermi2 => Shuffle::pickLanes(w, BitVec::append(b, a), old),
+            vpermt2 => Shuffle::pickLanes(w, BitVec::append(b, old), a)
+        }
+    }
+}
+
+namespace Shuffle {
+    // A negative index gives zero.
+    fn shuffleBytes({ n: Nat }, table, indices: Bits(n)) → Bits(n) { blendLanes(8, laneSign(8, indices), Lanes::zipLanes(Lanes::blockBits(n), pickLanes(8), table, indices), bv(0, n)) }
+
+    // A 64-bit index starts at bit 1.
+    fn pickInBlocks({ n: Nat }, table, indices: Bits(n), z: Size32Up) → Bits(n) {
+        match z {
+            b32 => Lanes::zipLanes(128, pickLanes(32), table, indices),
+            b64 => Lanes::zipLanes(128, pickLanes(64), table, indices >> 1)
+        }
+    }
+
+    // The bytes of `x` that start at the given bit positions, wrapping at the top.
+    fn bytesAt(positions, x: Bits(64)) → Bits(64) { Lanes::mapLanes(8, |k| Bits::slice(BitVec::append(x, x), Bits::toNat(k) % 64, 8), positions) }
+
+    fn alignRight({ n: Nat }, start: Nat, high, low: Bits(n)) → Bits(n) { Bits::slice(BitVec::append(high, low), start, n) }
+}
+
+namespace Direction {
+    fn shift({ n: Nat }, x: Bits(n), k: Nat, z: Direction) → Bits(n) {
+        match z {
+            left => x << k,
+            right => x >> k
+        }
+    }
+}
+
+namespace Shuffle {
+    fn replicate({ m: Nat }, n: Nat, x: Bits(m)) → Bits(n) { Bits::ofLanes(n, m, |_| x) }
+
+    // The given lanes of `x`, written over the lowest lanes of `rest`.
+    fn compressLanes({ n: Nat }, w: Nat, lanes: List<Nat>, rest, x: Bits(n)) → Bits(n) { Lanes::setLanes(rest, List::map(|l| MkPair(l.snd, Bits::lane(x, w, l.fst)), List::zipIdx(lanes))) }
+
+    // The lowest lanes of `x`, moved to the given lanes.
+    fn expandLanes({ n: Nat }, w: Nat, lanes: List<Nat>, x: Bits(n)) → Bits(n) { Lanes::setLanes(bv(0, n), List::map(|l| MkPair(l.fst, Bits::lane(x, w, l.snd)), List::zipIdx(lanes))) }
+
+    // One lane of each pair, copied to both.
+    fn duplicate({ n: Nat }, w: Nat, half: Half, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| Bits::lane(x, w, ((i / 2) * 2) + Half::index(half))) }
+
+    // In each 128 bits, the even or odd lanes of `x` followed by those of `y`.
+    fn alternateLanes({ n: Nat }, w, parity: Nat, x, y: Bits(n)) → Bits(n) { Bits::ofLanes(n, 128, |b| Bits::ofLanes(128, w, |i| Bits::lane(BitVec::append(Bits::lane(y, 128, b), Bits::lane(x, 128, b)), w, (2 * i) + parity))) }
+
+    // Zero the lanes of each 128 bits that are not selected.
+    fn keepLanes({ n: Nat }, w: Nat, selected: Bits(4), x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| if Bits::bit(selected, i % (128 / w)) { Bits::lane(x, w, i) } else { bv(0, w) }) }
+}

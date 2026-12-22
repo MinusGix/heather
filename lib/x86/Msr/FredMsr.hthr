@@ -1,0 +1,73 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The MSRs that configure FRED. SDM 3A 8.2.3, APM 2 Appendix A.
+// Translated from Rattle's X86/Msr/FredMsr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Delivery::FredDelivery;
+import x86::Init::Basic;
+import x86::Msr::MsrSpec;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::State::Fred;
+import x86::Std::BitVec;
+import x86::Std::List;
+
+inductive FredMsr {
+    config,
+    stklvls,
+    rsp(level: StackLevel),
+    ssp1,
+    ssp2,
+    ssp3
+}
+
+namespace FredMsr {
+    fn ofIndex(index: Bits(32)) → Option<FredMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x1CC, 32)) { Some(FredMsr::rsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [MkPair(bv(0x1D0, 32), FredMsr::stklvls), MkPair(bv(0x1D1, 32), FredMsr::ssp1), MkPair(bv(0x1D2, 32), FredMsr::ssp2), MkPair(bv(0x1D3, 32), FredMsr::ssp3), MkPair(bv(0x1D4, 32), FredMsr::config)]) } }
+
+    fn read(f: Fred, y: FredMsr) → Bits(64) {
+        match y {
+            config => FredConfig::toBits(f.config),
+            stklvls => f.stklvls,
+            rsp(level) => Table::get(f.rsp, level),
+            ssp1 => f.ssp1,
+            ssp2 => f.ssp2,
+            ssp3 => f.ssp3
+        }
+    }
+
+    fn valid(c: CpuModel, v: Bits(64), z: FredMsr) → Bool {
+        match z {
+            config => CpuModel::canonical(c, v) && beq(FredConfig::toBits(FredConfig::ofBits(v)), v),
+            stklvls => true,
+            rsp(_) => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 6), bv(0, 6)),
+            ssp1 => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 3), bv(0, 3)),
+            ssp2 => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 3), bv(0, 3)),
+            ssp3 => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 3), bv(0, 3))
+        }
+    }
+
+    fn assign(v: Bits(64), f: Fred, z: FredMsr) → Fred {
+        match z {
+            config => f with { config = FredConfig::ofBits(v) },
+            stklvls => f with { stklvls = v },
+            rsp(level) => f with { rsp = Table::set(f.rsp, level, v) },
+            ssp1 => f with { ssp1 = v },
+            ssp2 => f with { ssp2 = v },
+            ssp3 => f with { ssp3 = v }
+        }
+    }
+
+    fn write(reg: FredMsr, v: Bits(64)) → Sem(Unit) {
+        <- Fault::stuckUnless((<- Sem::quirk(Quirk::fredDocumented)));
+        <- Fault::gpIf(! valid((<- Sem::cpu), v, reg));
+        Sem::modifyRegs(FredDelivery::setFred(|f| assign(v, f, reg)))
+    }
+
+    fn spec(reg: FredMsr) → MsrSpec { MsrSpec::serializing(|x| CpuModel::has(x, Feature::fred), |r| Sem::pure(read(r.fred, reg)), write(reg)) }
+}

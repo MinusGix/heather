@@ -1,0 +1,129 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// From an instruction to bytes: `add rax, rcx` is `48 01 C8`.
+// Translated from Rattle's X86/Encode/Encoder.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Form;
+import x86::Encode::Map::Amx;
+import x86::Encode::Map::Arithmetic;
+import x86::Encode::Map::BitOps;
+import x86::Encode::Map::Branch;
+import x86::Encode::Map::CacheInstr;
+import x86::Encode::Map::CetInstr;
+import x86::Encode::Map::Confidential;
+import x86::Encode::Map::Crypto;
+import x86::Encode::Map::Exchange;
+import x86::Encode::Map::FarInstr;
+import x86::Encode::Map::FlagInstr;
+import x86::Encode::Map::MmxMove;
+import x86::Encode::Map::Move;
+import x86::Encode::Map::Opmask;
+import x86::Encode::Map::PortInstr;
+import x86::Encode::Map::Privileged;
+import x86::Encode::Map::SegmentInstr;
+import x86::Encode::Map::Shift;
+import x86::Encode::Map::SimdCompare;
+import x86::Encode::Map::SimdConvert;
+import x86::Encode::Map::SimdFloat;
+import x86::Encode::Map::SimdInt;
+import x86::Encode::Map::SimdMath;
+import x86::Encode::Map::SimdMove;
+import x86::Encode::Map::SimdShuffle;
+import x86::Encode::Map::StackInstr;
+import x86::Encode::Map::StateInstr;
+import x86::Encode::Map::StringInstr;
+import x86::Encode::Map::SystemInstr;
+import x86::Encode::Map::TsxInstr;
+import x86::Encode::Map::UintrInstr;
+import x86::Encode::Map::Virtualization;
+import x86::Encode::Map::WaitInstr;
+import x86::Encode::Map::X87Instr;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::Instr;
+
+namespace Encoder {
+    // The ways to write an instruction: one form for each decoder line that reads it, except a few
+    // aliases that the encoder never writes. Among forms of equal length `encode` takes the first.
+    fn forms(x: Instr) → List<Form> {
+        match x {
+            move(i) => Move::moveForms(i),
+            exchange(i) => Exchange::exchangeForms(i),
+            stack(i) => StackInstr::stackForms(i),
+            arithmetic(i) => Arithmetic::arithmeticForms(i),
+            shift(i) => Shift::shiftForms(i),
+            bitOps(i) => BitOps::bitOpsForms(i),
+            branch(i) => Branch::branchForms(i),
+            far(i) => FarInstr::farForms(i),
+            string(i) => StringInstr::stringForms(i),
+            port(i) => PortInstr::portForms(i),
+            flag(i) => FlagInstr::flagForms(i),
+            segment(i) => SegmentInstr::segmentForms(i),
+            cache(i) => CacheInstr::cacheForms(i),
+            x87(i) => X87Instr::x87Forms(i),
+            mmxMove(i) => MmxMove::mmxMoveForms(i),
+            simdMove(i) => SimdMove::simdMoveForms(i),
+            simdInt(i) => SimdInt::simdIntForms(i),
+            simdCompare(i) => SimdCompare::simdCompareForms(i),
+            simdShuffle(i) => SimdShuffle::simdShuffleForms(i),
+            opmask(i) => Opmask::opmaskForms(i),
+            simdFloat(i) => SimdFloat::simdFloatForms(i),
+            simdMath(i) => SimdMath::simdMathForms(i),
+            simdConvert(i) => SimdConvert::simdConvertForms(i),
+            crypto(i) => Crypto::cryptoForms(i),
+            amx(i) => Amx::amxForms(i),
+            state(i) => StateInstr::stateForms(i),
+            system(i) => SystemInstr::systemForms(i),
+            privileged(i) => Privileged::privilegedForms(i),
+            wait(i) => WaitInstr::waitForms(i),
+            tsx(i) => TsxInstr::tsxForms(i),
+            cet(i) => CetInstr::cetForms(i),
+            uintr(i) => UintrInstr::uintrForms(i),
+            vmx(i) => Virtualization::vmxForms(i),
+            svm(i) => Virtualization::svmForms(i),
+            confidential(i) => Confidential::confidentialForms(i)
+        }
+    }
+
+    // The first of the shortest.
+    fn leastBytes(x: List<List<Byte>>) → Option<List<Byte>> {
+        match x {
+            Nil => None,
+            Cons(bytes, rest) => Some(Option::getD(Option::filter(|other| blt(List::length(other), List::length(bytes)), leastBytes(rest)), bytes))
+        }
+    }
+}
+
+namespace Form {
+    // Forms that assemblers avoid outside 16-bit code: 16-bit MOVSXD and XBEGIN, and MOVQ with memory
+    // through REX.W.
+    fn unusual(f: Form) → Bool { (beq(f.operands.size, Some(Size16To32::b16)) && (beq(f.opcode, 0x63) || List::contains(f.variant.conditions, When::modrm(0xF8)))) || (RmField::isMemory(Form::rm(f)) && List::contains(f.variant.conditions, When::w(WBit::size64)) && List::contains([0x0F6E, 0x0F7E], f.opcode)) }
+}
+
+namespace Encoder {
+    // The shortest bytes, of a usual form if there is one.
+    fn best(write: Form → Option<List<Byte>>, fs: List<Form>) → Option<List<Byte>> { Option::or(leastBytes(List::filterMap(write, List::filter(|x| ! Form::unusual(x), fs))), leastBytes(List::filterMap(write, fs))) }
+
+    // Each form with each width of displacement. Bytes may repeat.
+    fn everyWidth(write: Nat → Form → Option<List<Byte>>, fs: List<Form>) → List<List<Byte>> { List::flatMap(|least| List::filterMap(write(least), fs), [0, 1, 2]) }
+
+    // The bytes of each form that the dialect allows, with each width of displacement. The list may
+    // repeat bytes. Another dialect may decode them differently.
+    fn encodings(d: Dialect, i: Instr) → List<List<Byte>> { everyWidth(|x| Form::bytes(x, d), forms(i)) }
+
+    // The shortest of the encodings without a forced displacement, preferring forms that assemblers
+    // use, or `none` if the dialect has none. Offsets, as of a jump or a RIP-relative address, count
+    // from the end of the instruction, so the length chosen changes what they reach. A displacement
+    // must be sign-extended, as the decoder returns it: address C0100000 in 32-bit code is
+    // FFFFFFFFC0100000.
+    fn encode(d: Dialect, i: Instr) → Option<List<Byte>> { best(Form::bytes(0, d), forms(i)) }
+}

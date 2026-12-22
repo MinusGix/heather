@@ -1,0 +1,361 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Moves of the lanes a mask selects. A gather loads, and a scatter stores, one lane at each of
+// several addresses; a fault keeps the lanes already done.
+// Translated from Rattle's X86/Insn/Simd/MaskedMove.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Lanes;
+import x86::Arith::Shuffle;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::Simd::VecMemory;
+import x86::Insn::Simd::VecOperand;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Sem::Access;
+import x86::Sem::Breakpoint;
+import x86::Sem::Fault;
+import x86::Sem::Interleave;
+import x86::Sem::Physical;
+import x86::Sem::Progress;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Std::Sum;
+import x86::Syntax::Operand;
+import x86::Syntax::VecShape;
+
+// The lanes still to do: the sign bits of a vector register, or a mask register.
+inductive LaneMask {
+    signBits(v: VReg),
+    opmask(k: KReg)
+}
+
+namespace LaneMask {
+    fn select(lane: Size, lanes: List<Nat>, z: LaneMask) → Sem(List<Nat>) {
+        match z {
+            signBits(v) => { Sem::pure(List::filter(Shuffle::laneSign(Size::bits(lane), (<- VecOperand::readVec(512, v))), lanes)) },
+            opmask(k) => { Sem::pure(List::filter(Bits::bit((<- VecMemory::readMask(k))), lanes)) }
+        }
+    }
+
+    // Select exactly the given lanes.
+    fn assign(lane: Size, lanes: List<Nat>, z: LaneMask) → Sem(Unit) {
+        match z {
+            signBits(v) => VecOperand::setVec(v, Lanes::setLanes(bv(0, 512), List::map(|i| MkPair(i, Bits::allOnes(Size::bits(lane))), lanes))),
+            opmask(k) => VecMemory::writeMask(k, Bits::ofFlags(64, List::map(|i| MkPair(i, true), lanes)))
+        }
+    }
+
+    // Deselect the given lanes and change nothing else.
+    fn clear(lane: Size, lanes: List<Nat>, z: LaneMask) → Sem(Unit) {
+        match z {
+            signBits(v) => { VecOperand::setVec(v, Lanes::setLanes((<- VecOperand::readVec(512, v)), List::map(|i| MkPair(i, bv(0, Size::bits(lane))), lanes))) },
+            opmask(k) => { VecMemory::writeMask(k, (<- VecMemory::readMask(k)) & (BitVec::complement(Bits::ofFlags(64, List::map(|i| MkPair(i, true), lanes))))) }
+        }
+    }
+}
+
+namespace MaskedMove {
+    // An unselected lane, or its first byte, may still be translated, and may fault.
+    fn probeLane(lane: Size, a: Address, kind: AccessKind, i: Nat) → Sem(Unit) {
+        Sem::whenShown(Choice::unselectedLaneTranslated, {
+            let firstByte = VecMemory::lanePiece(Size::b8, a, kind, i * Size::bytes(lane));
+            match (<- Sem::attempt(if (<- Sem::anyBool) { firstByte } else { VecMemory::lanePiece(lane, a, kind, i) })) {
+                inl(e) => { Sem::raiseIf((<- Sem::shows(Choice::maskedLaneFault)), e) },
+                inr(_) => Sem::pure(())
+            }
+        })
+    }
+
+    // A VEX masked move may be tried whole, without alignment checking. An operand that is found
+    // does not wrap, and all of it may match breakpoints.
+    fn trySignMasked(shape: VecShape::Shape, a: Address, kind: AccessKind) → Sem(Address) {
+        let loads = beq(kind, AccessKind::read);
+        let apart = VecMemory::laneBase(Sem::usually(Choice::maskedMadeWhole, true), a);
+        if ! (<- Sem::shows(if loads { Choice::maskedTriedWhole } else { Choice::maskedMadeWhole })) { apart } else {
+            let watched = if loads { Sem::quirk(Quirk::maskedLoadWatchedWhole) } else { Sem::shows(Choice::maskedMadeWhole) };
+            if (<- VecMemory::withoutAlignmentCheck(VecMemory::tryWhole(watched, Shape::bits(shape), a, kind))) { VecMemory::unwrapped(a) } else { apart }
+        }
+    }
+
+    // The selected lanes of a VEX masked move.
+    fn maskedLanes(shape: VecShape::Shape, mask: VReg, a: Address, kind: AccessKind) → Sem(List<Nat>) {
+        let lanes <- LaneMask::select(shape.lane, Shape::lanes(shape), LaneMask::signBits(mask));
+        <- Sem::forM(probeLane(shape.lane, a, kind), List::filter(|i| ! List::contains(lanes, i), Shape::lanes(shape)));
+        Sem::pure(lanes)
+    }
+
+    // A store masked by sign bits. It may write lane 0 and then all lanes, at once or after fetching
+    // the instruction again. RF prevents a second restart.
+    fn storeSignMasked({ n: Nat }, lane: Size, a: Address, lanes: List<Nat>, x: Bits(n)) → Sem(Unit) {
+        let tried <- Sem::showsIf(Choice::maskedStoreRestarts, beq(n, 128) && List::contains(lanes, 0));
+        let early <- if tried { VecMemory::succeeds(VecMemory::lanePieces(lane, a, AccessKind::write, lanes)) } else { Sem::pure(false) };
+        <- Sem::when(early, VecMemory::storeChecked(StoreKind::plain, lane, a, x, [0]));
+        if (<- Sem::anyBoolIf(early && (! (<- Sem::startRegs).systemFlags.rf))) {
+            <- Progress::setResumeFlag;
+            Progress::restart
+        } else { VecMemory::storeLanes(lane, a, lanes, x) }
+    }
+
+    // A store of some lanes that checks the others too: always (`id`) or `whenShown`.
+    fn storeCheckingAll({ n: Nat }, howOften: Sem(Unit) → Sem(Unit), kind: StoreKind, lane: Size, a: Address, lanes: List<Nat>, x: Bits(n)) → Sem(Unit) {
+        let all = List::range(n / Size::bits(lane));
+        let part: List<Nat> → Sem(Unit) = |group| {
+            <- howOften(Sem::void(VecMemory::lanePieces(lane, a, AccessKind::write, group)));
+            VecMemory::storeChecked(kind, lane, a, x, List::filter(List::contains(lanes), group))
+        };
+        <- howOften(Sem::void(Access::linearAligned(a.seg, (<- ReadWrite::effectiveAddress(a)), n / 8, AccessKind::write)));
+        if (<- Sem::shows(Choice::partialStoreOnFault)) {
+            <- Sem::unlessShown(Choice::laterFaultFirst, howOften(Sem::void(VecMemory::lanePieces(lane, a, AccessKind::write, all))));
+            Sem::forM(|i| part([i]), (<- Sem::lift(Prog::shuffle(Choice::accessesReorder, all))))
+        } else { part(all) }
+    }
+
+    // Unselected bytes may fault. SDM 2 and APM 4 MASKMOVDQU, APM 5 MASKMOVQ.
+    fn streamSelectedBytes({ n: Nat }, seg: Seg, addressSize: Size16Up, x, mask: Bits(n)) → Sem(Unit) {
+        let a = Address::inReg(seg, Gpr::rdi, addressSize);
+        let selected = List::filter(Shuffle::laneSign(8, mask), List::range(n / 8));
+        <- Sem::whenShownIf(Choice::maskmovAlignmentChecked, Access::checksAlignment((<- Sem::regs)) && bne(Bits::toNat((<- ReadWrite::linearStart(a))) % (n / 8), 0), Fault::alignmentFault);
+        <- Sem::whenShownIf(Choice::maskmovUpperFirst, beq(n, 128), Sem::void(ReadWrite::locateMem(Address::plus(a, 8), 8, AccessKind::write)));
+        <- Sem::whenShown(Choice::maskmovHalvesChecked, Sem::forM(|i| Sem::void(ReadWrite::locateMem(Address::plus(a, 8 * i), 8, AccessKind::write)), List::range(n / 64)));
+        let watched = Sem::quirk(Quirk::maskmovWatchedWhole);
+        <- Sem::forM(|i| { Breakpoint::watchRange(watched, (<- ReadWrite::linearStart(Address::plus(a, 8 * i))), 8, AccessKind::write) }, List::range(n / 64));
+        if (<- Sem::quirkIf(Quirk::maskmovInHalves, bne((<- ReadWrite::overhang(a, n / 8)), 0))) {
+            Sem::void(Sem::parAll(List::map(|i| {
+                let half <- VecMemory::unwrapped(Address::plus(a, 8 * i));
+                storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, half, List::filter(|j| List::contains(selected, (8 * i) + j), List::range(8)), Bits::lane(x, 64, i))
+            }, List::range(n / 64))))
+        } else { storeCheckingAll(Sem::whenShown(Choice::maskmovChecksAll), StoreKind::nonTemporal, Size::b8, a, selected, x) }
+    }
+
+    fn elementCount(shape: VecShape::Shape, indexSize: Size) → Nat { Shape::bits(shape) / max(Size::bits(shape.lane), Size::bits(indexSize)) }
+
+    fn elementOffset(indexSize: Size, a: Vsib, i: Nat) → Sem(Bits(64)) {
+        let index = Bits::sext(64, Bits::lane((<- VecOperand::readVec(512, a.index)), Size::bits(indexSize), i)) << Scale::shift(a.scale);
+        ReadWrite::effectiveAddress(Address(seg = a.seg, origin = AddrOrigin::regs(a.base, None), disp = a.disp + index, addressSize = a.addressSize))
+    }
+
+    // Try `f` on every lane, in any order under `d`.
+    fn attemptAll<α>(d: Choice, f: Nat → Sem(α), lanes: List<Nat>) → Sem(List<Pair<Nat, Sum<Exception, α>>>) {
+        let trees <- Sem::mapM(|i| Sem::detach(f(i)), lanes);
+        Sem::pure(List::zip(lanes, (<- Sem::lift(Prog::parAll(d, List::map(Prog::attempt, trees))))))
+    }
+
+    fn firstFault<α>(x: List<Pair<Nat, Sum<Exception, α>>>) → Option<Exception> {
+        match x {
+            Nil => None,
+            Cons(MkPair(_, inl(e)), _) => Some(e),
+            Cons(MkPair(_, inr(_)), rest) => firstFault(rest)
+        }
+    }
+
+    fn untilFault<α>(f: Nat → Sem(α), y: List<Nat>) → Sem(List<Pair<Nat, Sum<Exception, α>>>) {
+        match y {
+            Nil => Sem::pure(Nil),
+            Cons(i, rest) => {
+                match (<- Sem::attempt(f(i))) {
+                    inl(e) => Sem::pure([MkPair(i, Sum::inl(e))]),
+                    inr(x) => { Sem::pure(Cons(MkPair(i, Sum::inr(x)), (<- untilFault(f, rest)))) }
+                }
+            }
+        }
+    }
+
+    // Lanes above a fault may be tried.
+    fn attemptLanes<α>(d: Choice, f: Nat → Sem(α), lanes: List<Nat>) → Sem(List<Pair<Nat, Sum<Exception, α>>>) {
+        if ! (<- Sem::shows(Choice::laterLanesTried)) { untilFault(f, lanes) } else {
+            let k = List::length(lanes) - (<- Sem::anyUpTo(List::length(lanes)));
+            let low <- attemptAll(d, f, List::take(k, lanes));
+            if Option::isSome(firstFault(low)) { Sem::pure(low) } else { Sem::pure(append(low, (<- attemptAll(d, f, List::drop(k, lanes))))) }
+        }
+    }
+
+    // The lanes that `find` locates before its first fault may be loaded in any order.
+    fn attemptLoads<α>(find: Nat → Sem(Loc), f: Nat → Sem(α), lanes: List<Nat>) → Sem(List<Pair<Nat, Sum<Exception, α>>>) {
+        let found <- if (<- Sem::shows(Choice::loadsReorder)) { untilFault(find, lanes) } else { Sem::pure(Nil) };
+        let k = List::length(List::takeWhile(|x| Sum::isRight(x.snd), found));
+        let low <- attemptAll(Choice::loadsReorder, f, List::take(k, lanes));
+        if Option::isSome(firstFault(low)) { Sem::pure(low) } else { Sem::pure(append(low, (<- attemptLanes(Choice::loadsReorder, f, List::drop(k, lanes))))) }
+    }
+
+    // Lanes below the first fault complete; lanes above it may.
+    fn completed<α>(faulted: Bool, y: List<Pair<Nat, Sum<Exception, α>>>) → Sem(List<Pair<Nat, α>>) {
+        match y {
+            Nil => Sem::pure(Nil),
+            Cons(MkPair(_, inl(_)), rest) => completed(true, rest),
+            Cons(MkPair(i, inr(a)), rest) => {
+                let keep <- if faulted { Sem::shows(Choice::laterFaultFirst) } else { Sem::pure(true) };
+                let others <- completed(faulted, rest);
+                Sem::pure(if keep { Cons(MkPair(i, a), others) } else { others })
+            }
+        }
+    }
+}
+
+namespace LaneMask {
+    // Rewrite the mask to select exactly those of `lanes` that it selects now.
+    fn tidy(mask: LaneMask, lane: Size, lanes: List<Nat>) → Sem(Unit) { assign(lane, (<- select(lane, lanes, mask)), mask) }
+
+    fn tidied(x: LaneMask) → Choice {
+        match x {
+            signBits(_) => Choice::gatherTidiesMask,
+            opmask(_) => Choice::opmaskTidied
+        }
+    }
+}
+
+namespace MaskedMove {
+    // Record progress in the mask. After some progress a fault may wait for the next attempt.
+    fn finishLanes(shape: VecShape::Shape, mask: LaneMask, lanes, finished: List<Nat>, v: Option<Exception>) → Sem(Unit) {
+        match v {
+            None => LaneMask::assign(shape.lane, Nil, mask),
+            Some(e) => {
+                <- LaneMask::clear(shape.lane, finished, mask);
+                let pending = List::headD(List::filter(|i| ! List::contains(finished, i), lanes), 0);
+                <- Sem::whenShown(Choice::gatherClearsLowerMask, LaneMask::clear(shape.lane, List::range(pending), mask));
+                <- Sem::whenShown(LaneMask::tidied(mask), LaneMask::tidy(mask, shape.lane, Shape::lanes(shape)));
+                <- Sem::whenShown(Choice::gatherTidiesUsedMask, LaneMask::tidy(mask, shape.lane, lanes));
+                <- Progress::commitProgress;
+                <- Sem::raiseIf(List::isEmpty(finished) || (! (<- Sem::shows(Choice::gatherDefersFault))), e);
+                Progress::suspendInstruction
+            }
+        }
+    }
+
+    // How many low bits of a gather's destination or vector mask are not cleared.
+    fn keptBits(shape: VecShape::Shape, indexSize: Size, faulted: Bool, cuts: Choice) → Sem(Nat) { if (! faulted) || (<- Sem::showsIf(Choice::gatherClearsUnused, faulted)) { Sem::pure(elementCount(shape, indexSize) * Size::bits(shape.lane)) } else { Sem::pure(if (<- Sem::shows(cuts)) { Shape::bits(shape) } else { 512 }) } }
+}
+
+namespace LaneMask {
+    fn cutsResult(progress: Bool, y: LaneMask) → Choice {
+        match y {
+            signBits(_) => if progress { Choice::vexGatherCutsResult } else { Choice::idleGatherCutsResult },
+            opmask(_) => if progress { Choice::evexGatherCutsResult } else { Choice::idleGatherCutsResult }
+        }
+    }
+
+    fn keepLow(bits: Nat, y: LaneMask) → Sem(Unit) {
+        match y {
+            signBits(v) => VecOperand::keepLowBits(bits, v),
+            opmask(_) => Sem::pure(())
+        }
+    }
+}
+
+namespace MaskedMove {
+    // After a fault, the destination and the mask may keep different widths.
+    fn gatherLanes(shape: VecShape::Shape, indexSize: Size, dst: VReg, src: Vsib, mask: LaneMask) → Sem(Unit) {
+        let lanes <- LaneMask::select(shape.lane, List::range(elementCount(shape, indexSize)), mask);
+        let atomicity <- Access::atomicUnless(Choice::gatherElementTears);
+        let find: Nat → Sem(Loc) = |i| { VecMemory::locateLane(shape.lane, src.seg, (<- elementOffset(indexSize, src, i)), AccessKind::read) };
+        let results <- attemptLoads(find, |i| { Access::loadAs(atomicity, Size::bits(shape.lane), (<- find(i))) }, lanes);
+        let finished <- completed(false, results);
+        let cuts = LaneMask::cutsResult(! List::isEmpty(finished), mask);
+        let anyKept = keptBits(shape, indexSize, Option::isSome(firstFault(results)));
+        <- VecOperand::writeVec(shape.encoding, dst, Lanes::setLanes((<- VecOperand::readVec((<- anyKept(cuts)), dst)), finished));
+        <- LaneMask::keepLow((<- anyKept(Choice::gatherCutsMask)), mask);
+        finishLanes(shape, mask, lanes, List::map(|x| x.fst, finished), firstFault(results))
+    }
+}
+
+// A store of a scatter, with the offsets its lane covers in the segment.
+record Scattered {
+    offsets: List<Nat>,
+    piece: Piece
+}
+
+namespace MaskedMove {
+    fn locateScattered(lane, indexSize: Size, a: Vsib, i: Nat) → Sem(Scattered) {
+        let offset <- elementOffset(indexSize, a, i);
+        let loc <- VecMemory::locateLane(lane, a.seg, offset, AccessKind::write);
+        Sem::pure(Scattered(offsets = List::range'(Bits::toNat(offset), Size::bytes(lane)), piece = Piece(offset = i * Size::bytes(lane), loc = loc)))
+    }
+
+    // A lane that later lanes overwrite may be skipped.
+    fn skipOverwritten(x: List<Scattered>) → Sem(List<Scattered>) {
+        match x {
+            Nil => Sem::pure(Nil),
+            Cons(s, rest) => {
+                let later <- skipOverwritten(rest);
+                let covered = List::all(s.offsets, List::contains(List::flatMap(|x| x.offsets, later)));
+                let skip <- Sem::showsIf(Choice::accessesReorder, covered);
+                Sem::pure(if skip { later } else { Cons(s, later) })
+            }
+        }
+    }
+}
+
+namespace Scattered {
+    fn split(atomicity: Atomicity, s: Scattered) → Sem(List<Scattered>) { Sem::pure(List::map(|p| s with { piece = p }, (<- Sem::lift(Physical::split((<- Sem::cpu), atomicity, true, s.piece))))) }
+}
+
+namespace MaskedMove {
+    fn storeScattered({ n: Nat }, x: Bits(n), lanes: List<Scattered>) → Sem(Unit) {
+        let atomicity <- Access::atomicUnless(Choice::gatherElementTears);
+        let stores = List::flatten((<- Sem::mapM(Scattered::split(atomicity), (<- skipOverwritten(lanes)))));
+        let disjointPass <- Sem::shows(Choice::storesReorder);
+        let overlappingPass <- Sem::shows(Choice::scatterOverlapReorders);
+        let ordered <- Sem::lift(Prog::reorder(|later, earlier| if Address::overlap(later.offsets, earlier.offsets) { overlappingPass } else { disjointPass }, stores));
+        Sem::lift(Physical::storePieces(StoreKind::plain, x, List::map(|y| y.piece, ordered)))
+    }
+
+    // Whether no two lanes, starting at these offsets, overlap.
+    fn apart(lane: Size, y: List<Bits(64)>) → Bool {
+        match y {
+            Nil => true,
+            Cons(a, rest) => {
+                let covered: Bits(64) → List<Nat> = |b| List::range'(Bits::toNat(b), Size::bytes(lane));
+                (! Address::overlap(covered(a), List::flatMap(covered, rest))) && apart(lane, rest)
+            }
+        }
+    }
+
+    // The lanes in `done` that overlap no lower lane still to be stored. `waiting` holds the offsets
+    // of those met so far.
+    fn settled(lane: Size, done: List<Nat>, waiting: List<Bits(64)>, u: List<Pair<Nat, Bits(64)>>) → List<Nat> {
+        match u {
+            Nil => Nil,
+            Cons(MkPair(i, a), rest) => match List::contains(done, i) && List::all(waiting, |b| apart(lane, [a, b])) {
+                true => Cons(i, settled(lane, done, waiting, rest)),
+                false => settled(lane, done, Cons(a, waiting), rest)
+            }
+        }
+    }
+
+    // A lane stored above a fault is stored again if a lower lane will overwrite it.
+    fn countedLanes(lane: Size, done: List<Nat>, lanes: List<Pair<Nat, Bits(64)>>) → Sem(List<Nat>) {
+        let kept = settled(lane, done, Nil, lanes);
+        Sem::pure(if (<- Sem::showsIf(Choice::scatterOverlapReorders, bne(kept, done))) { done } else { kept })
+    }
+
+    // Every lane is located first, or under `partialStoreOnFault` just before its store.
+    fn scatterLanes(shape: VecShape::Shape, indexSize: Size, dst: Vsib, src: VReg, mask: KReg) → Sem(Unit) {
+        let lanes <- LaneMask::select(shape.lane, List::range(elementCount(shape, indexSize)), LaneMask::opmask(mask));
+        let x <- VecOperand::readVec(512, src);
+        let late <- Sem::shows(Choice::partialStoreOnFault);
+        let offsets <- Sem::mapM(elementOffset(indexSize, dst), lanes);
+        let stores = if apart(shape.lane, offsets) { Choice::storesReorder } else { Choice::scatterOverlapReorders };
+        let results <- attemptLanes(if late { stores } else { Choice::accessesReorder }, |i| {
+            let s <- locateScattered(shape.lane, indexSize, dst, i);
+            <- Sem::when(late, storeScattered(x, [s]));
+            Sem::pure(s)
+        }, lanes);
+        let stored = List::filterMap(|r| Option::map(|s| MkPair(r.fst, s), Sum::getRight_opt(r.snd)), results);
+        let finished <- if late { Sem::pure(stored) } else { completed(false, results) };
+        <- Sem::when(! late, storeScattered(x, List::map(|y| y.snd, finished)));
+        let counted <- countedLanes(shape.lane, List::map(|y| y.fst, finished), List::zip(lanes, offsets));
+        finishLanes(shape, LaneMask::opmask(mask), lanes, counted, firstFault(results))
+    }
+}

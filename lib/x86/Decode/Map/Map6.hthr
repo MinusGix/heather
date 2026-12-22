@@ -34,6 +34,7 @@ import x86::Init::Basic;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Decode::Field::{ Field::er, Field::floatScalar, Field::floatSource, Field::packed, Field::sae, Field::scalar, Field::unary, Field::unmasked, Field::vecMem, Field::vecSource };
 
 namespace Map6 {
     fn row061x → List<Line> {

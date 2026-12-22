@@ -1,0 +1,18 @@
+// Copyright (c) 2023 F. G. Dorais. No rights reserved.
+// Released under Apache 2.0 license as described in the file LICENSE.
+// Authors: F. G. Dorais
+// Modified by Anthropic, 2026-12-13
+// Modified from Lean 4's library, Copyright (c) Microsoft Corporation and F. G. Dorais (NOTICE).
+// Translated from Rattle's X86/Std/Bool.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Init::Basic;
+import x86::Std::Nat;
+
+namespace Bool {
+    fn toNat(x: Bool) → Nat {
+        match x {
+            false => 0,
+            true => 1
+        }
+    }
+}

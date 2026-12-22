@@ -1,0 +1,356 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The registers that each instruction uses beyond the general ones. The operating system must
+// have enabled them.
+// Translated from Rattle's X86/Insn/ExecUnit.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::Simd::MmxOperand;
+import x86::Insn::Simd::SimdMove;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Fault;
+import x86::Sem::Sem;
+import x86::Std::BitVec;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::System;
+import x86::Syntax::VecShape;
+import x86::Syntax::X87Instr;
+
+inductive ExecUnit {
+    general,
+    x87,
+    fwait,
+    mmx,
+    simd(encoding: Encoding),
+    // Naming a register twice gives #UD, before or after the other faults.
+    simdDistinct(encoding: Encoding, repeated: Bool),
+    sseAndMmx,
+    // MMX counts as used under `choice`.
+    sseAndMmxIf(choice: Choice),
+    // MMX, and on some processors SSE.
+    maskmovq,
+    // VLDMXCSR and VSTMXCSR, which some processors run without AVX state.
+    vexMxcsr,
+    amx,
+    xsave,
+    // XGETBV and XSETBV ignore CR0.TS.
+    xcr
+}
+
+namespace ExecUnit {
+    fn requireXsave → Sem(Unit) { Fault::udIf(! (<- Sem::regs).cr4.osxsave) }
+
+    // Fault if the registers are disabled. MMX then takes over the x87 registers. SDM 3A 2.5.
+    fn enter(x: ExecUnit) → Sem(Unit) {
+        match x {
+            general => Sem::pure(()),
+            x87 => {
+                let r <- Sem::regs;
+                Fault::nmIf(r.cr0.em || r.cr0.ts)
+            },
+            fwait => {
+                let r <- Sem::regs;
+                Fault::nmIf(r.cr0.mp && r.cr0.ts)
+            },
+            mmx => MmxOperand::beginMmx,
+            simd(encoding) => VecOperand::requireSimd(encoding),
+            simdDistinct(encoding, false) => VecOperand::requireSimd(encoding),
+            simdDistinct(encoding, true) => {
+                <- Sem::whenShown(Choice::repeatCheckedLast, VecOperand::requireSimd(encoding));
+                Fault::ud
+            },
+            sseAndMmx => {
+                <- VecOperand::requireSimd(Encoding::legacy);
+                MmxOperand::beginMmx
+            },
+            sseAndMmxIf(choice) => {
+                <- VecOperand::requireSimd(Encoding::legacy);
+                Sem::whenShown(choice, MmxOperand::beginMmx)
+            },
+            maskmovq => {
+                <- Sem::whenShownIf(Choice::maskmovqNeedsSse, ! (<- Sem::regs).cr4.osfxsr, VecOperand::requireSimd(Encoding::legacy));
+                MmxOperand::beginMmx
+            },
+            vexMxcsr => {
+                let r <- Sem::regs;
+                // Where VEX may need SSE, CR0.EM usually bars these forms.
+                <- Fault::udIf((<- Sem::usuallyIf(Choice::vexMxcsrIgnoresEm, true, r.cr0.em && (<- Sem::quirk(Quirk::avxMayNeedSse)))));
+                if r.cr4.osxsave && (! r.xcr0.avx) && (<- Sem::quirk(Quirk::mxcsrIgnoresXcr0)) {
+                    <- Fault::udIf((<- Sem::shows(Choice::vexMxcsrNeedsAvx)));
+                    Fault::nmIf(r.cr0.ts)
+                } else { VecOperand::requireSimd(Encoding::vex) }
+            },
+            amx => {
+                let r <- Sem::regs;
+                Fault::udIf(! (r.cr4.osxsave && r.xcr0.tilecfg && r.xcr0.tiledata))
+            },
+            xsave => {
+                <- requireXsave;
+                Fault::nmIf((<- Sem::regs).cr0.ts)
+            },
+            xcr => requireXsave
+        }
+    }
+}
+
+namespace OrMmx {
+    fn unit<α>(encoding: α → Encoding, y: OrMmx<α>) → ExecUnit {
+        match y {
+            mmx(_, _) => ExecUnit::mmx,
+            vec(v) => ExecUnit::simd(encoding(v))
+        }
+    }
+}
+
+namespace Operands {
+    fn sharesDst(v: VecShape::Operands) → Bool { beq(v.left, v.dst) || VecSource::names(v.dst, v.right) }
+}
+
+namespace MmxMove {
+    fn unit(x: MmxMove) → ExecUnit {
+        match x {
+            movq2dq(_, _) => ExecUnit::sseAndMmx,
+            movdq2q(_, _) => ExecUnit::sseAndMmx,
+            maskmovq(_, _, _, _) => ExecUnit::maskmovq,
+            _ => ExecUnit::mmx
+        }
+    }
+}
+
+namespace SimdMove {
+    fn unit(i: SimdMove) → ExecUnit {
+        match i {
+            vgatherVex(_, _, _, dst, src, mask) => ExecUnit::simdDistinct(Encoding::vex, beq(dst, src.index) || beq(mask, dst) || beq(mask, src.index)),
+            vgather(_, _, _, dst, src, _) => ExecUnit::simdDistinct(Encoding::evex, beq(dst, src.index)),
+            _ => ExecUnit::simd(SimdMove::shape(i).encoding)
+        }
+    }
+}
+
+namespace SimdInt {
+    fn unit(x: SimdInt) → ExecUnit {
+        match x {
+            binary(_, _, v) => OrMmx::unit(Packed::encoding, v),
+            unary(_, _, v) => OrMmx::unit(Unary::encoding, v),
+            horizontal(_, v) => OrMmx::unit(Packed::encoding, v),
+            shift(_, _, v) => OrMmx::unit(Packed::encoding, v),
+            pmadd(_, v) => OrMmx::unit(Packed::encoding, v),
+            shiftImm(_, _, v, _) => OrMmx::unit(Unary::encoding, Shifted::embed(v)),
+            psadbw(v) => OrMmx::unit(Unmasked::encoding, v),
+            floatLogic(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            doubleShift(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            doubleShiftImm(_, _, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            vpdp(_, _, _, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            vpmadd52(_, v) => ExecUnit::simd(Packed::encoding(v)),
+            vpternlog(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            slidingSum(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            vbmac(_, v) => ExecUnit::simd(Unmasked::encoding(v)),
+            phminposuw(encoding, _, _) => ExecUnit::simd(encoding)
+        }
+    }
+}
+
+namespace SimdCompare {
+    fn unit(x: SimdCompare) → ExecUnit {
+        match x {
+            pcmpeq(_, v) => OrMmx::unit(Packed::encoding, v),
+            pcmpgt(_, v) => OrMmx::unit(Packed::encoding, v),
+            ptest(form, _, _) => ExecUnit::simd(VecForm::encoding(form)),
+            vpconflict(_, v) => ExecUnit::simd(Unary::encoding(v)),
+            pcmpstr(encoding, _, _, _) => ExecUnit::simd(encoding),
+            vtest(_, _, _, _) => ExecUnit::simd(Encoding::vex),
+            vpcmp(_, _, _) => ExecUnit::simd(Encoding::evex),
+            vp2intersect(_, _, _, _, _) => ExecUnit::simd(Encoding::evex)
+        }
+    }
+}
+
+namespace SimdShuffle {
+    fn unit(x: SimdShuffle) → ExecUnit {
+        match x {
+            pack(_, _, v) => OrMmx::unit(Packed::encoding, v),
+            unpck(_, _, v) => OrMmx::unit(Packed::encoding, v),
+            pshufb(v) => OrMmx::unit(Packed::encoding, v),
+            palignr(v, _) => OrMmx::unit(Packed::encoding, v),
+            shuffle(_, v, _) => OrMmx::unit(Unary::encoding, v),
+            shiftBytes(_, v, _) => OrMmx::unit(Unary::encoding, Shifted::embed(v)),
+            shufp(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            vshuf(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            vpermil(_, v) => ExecUnit::simd(Packed::encoding(v)),
+            vperm(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            vpmultishiftqb(v) => ExecUnit::simd(Packed::encoding(v)),
+            valign(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            vblendm(_, v) => ExecUnit::simd(Packed::encoding(v)),
+            blend(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            blendv(_, v) => ExecUnit::simd(Unmasked::encoding(SignBlend::sources(v))),
+            vbroadcast(_, v) => ExecUnit::simd(Unary::encoding(v)),
+            vbroadcastBlock(_, _, form, _, _) => ExecUnit::simd(VecForm::encoding(form)),
+            vcompress(_, v) => ExecUnit::simd(VecDest::encoding(v)),
+            vperm2(_, _, _, _, _) => ExecUnit::simd(Encoding::vex),
+            vpshufbitqmb(_) => ExecUnit::simd(Encoding::evex),
+            vpbroadcastGpr(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
+            vbroadcast32x2(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
+            vexpand(_, _, _, _, _) => ExecUnit::simd(Encoding::evex)
+        }
+    }
+}
+
+namespace SimdFloat {
+    fn unit(x: SimdFloat) → ExecUnit {
+        match x {
+            scalar(_, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            sqrtScalar(_, v) => ExecUnit::simd(Scalar::encoding(v)),
+            fmaScalar(_, _, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            packed(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            fmaPacked(_, _, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            fmaAlternating(_, _, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            sqrtPacked(_, v) => ExecUnit::simd(Unary::encoding(v)),
+            // The destination may not be a source. SDM 2 VFMULCPH.
+            complexScalar(_, v) => ExecUnit::simdDistinct(Scalar::encoding(v), Operands::sharesDst(Scalar::operands(FloatScalar::source, Size::b32, v))),
+            complexPacked(_, v) => ExecUnit::simdDistinct(Packed::encoding(v), Operands::sharesDst(Packed::operands(FloatSource::source, Size::b32, v))),
+            addsub(_, v) => ExecUnit::simd(Packed::encoding(v)),
+            horizontal(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            dpp(_, v, _, _) => ExecUnit::simd(Packed::encoding(v)),
+            cmpPacked(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            dotPairs(_, v) => ExecUnit::simd(Packed::encoding(v)),
+            cmpScalar(_, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            comis(_, _, _, right) => ExecUnit::simd(ScalarSource::encoding(right)),
+            cmpScalarToMask(_, _, _, _, _, _) => ExecUnit::simd(Encoding::evex),
+            cmpPackedToMask(_, _, _) => ExecUnit::simd(Encoding::evex),
+            vcomx(_, _, _, _) => ExecUnit::simd(Encoding::evex)
+        }
+    }
+}
+
+namespace SimdMath {
+    fn unit(x: SimdMath) → ExecUnit {
+        match x {
+            unaryScalar(_, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            binaryScalar(_, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            unaryPacked(_, _, v) => ExecUnit::simd(Unary::encoding(v)),
+            binaryPacked(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            estimateScalar(_, v) => ExecUnit::simd(Scalar::encoding(v)),
+            estimatePacked(_, v) => ExecUnit::simd(Unary::encoding(v)),
+            fineEstimateScalar(_, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            fineEstimatePacked(_, _, v) => ExecUnit::simd(Unary::encoding(v)),
+            fpclassScalar(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
+            fpclassPacked(_, _, _, _, _, _) => ExecUnit::simd(Encoding::evex)
+        }
+    }
+}
+
+namespace SimdConvert {
+    fn unit(x: SimdConvert) → ExecUnit {
+        match x {
+            packed(_, v) => ExecUnit::simd(Unary::encoding(v)),
+            scalar(_, _, v) => ExecUnit::simd(Scalar::encoding(v)),
+            fromGpr(_, _, _, v) => ExecUnit::simd(Merged::encoding(v)),
+            toGpr(_, _, _, _, _, src) => ExecUnit::simd(ScalarSource::encoding(src)),
+            fromMmx(_, _, reg(_)) => ExecUnit::sseAndMmx,
+            toMmx(_, _, _, _) => ExecUnit::sseAndMmx,
+            fromMmx(single, _, mem(_)) => ExecUnit::sseAndMmxIf(Choice::cvtpi2psEntersMmx),
+            fromMmx(double, _, mem(_)) => ExecUnit::sseAndMmxIf(Choice::cvtpi2pdEntersMmx),
+            vcvtph2ps(v) => ExecUnit::simd(Unary::encoding(v)),
+            vcvtps2ph(v, _) => ExecUnit::simd(VecDest::encoding(v)),
+            vcvtneps2bf16(v) => ExecUnit::simd(Unary::encoding(v)),
+            halfToFp8(_, _, v) => ExecUnit::simd(Unary::encoding(v)),
+            vcvtne2ps2bf16(v) => ExecUnit::simd(Packed::encoding(v)),
+            halfPairToFp8(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            biasedToFp8(_, _, v) => ExecUnit::simd(Packed::encoding(v)),
+            vcvt2ps2phx(v) => ExecUnit::simd(Packed::encoding(v)),
+            vcvthf82ph(v) => ExecUnit::simd(Unary::encoding(v)),
+            loadSingles(_, _, _, _, _) => ExecUnit::simd(Encoding::vex),
+            fromGprStatic(_, _, _, _, _, _, _) => ExecUnit::simd(Encoding::evex),
+            toGprSaturated(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
+            vcvtps2phSae(_, _, _, _) => ExecUnit::simd(Encoding::evex)
+        }
+    }
+}
+
+namespace Crypto {
+    fn unit(x: Crypto) → ExecUnit {
+        match x {
+            aes(_, v) => ExecUnit::simd(Unmasked::encoding(v)),
+            sm4(_, v) => ExecUnit::simd(Unmasked::encoding(v)),
+            pclmulqdq(v, _, _) => ExecUnit::simd(Unmasked::encoding(v)),
+            gf2p8mulb(v) => ExecUnit::simd(Packed::encoding(v)),
+            gf2p8affine(_, v, _) => ExecUnit::simd(Packed::encoding(v)),
+            aesimc(encoding, _, _) => ExecUnit::simd(encoding),
+            aeskeygenassist(encoding, _, _, _) => ExecUnit::simd(encoding),
+            sha(_, _, _) => ExecUnit::simd(Encoding::legacy),
+            sha512msg(_, _, _) => ExecUnit::simd(Encoding::vex),
+            sha512rnds2(_, _, _) => ExecUnit::simd(Encoding::vex),
+            sm3(_, _, _, _) => ExecUnit::simd(Encoding::vex)
+        }
+    }
+}
+
+namespace StateInstr {
+    fn unit(x: StateInstr) → ExecUnit {
+        match x {
+            ldmxcsr(_) => ExecUnit::simd(Encoding::legacy),
+            stmxcsr(_) => ExecUnit::simd(Encoding::legacy),
+            vldmxcsr(_) => ExecUnit::vexMxcsr,
+            vstmxcsr(_) => ExecUnit::vexMxcsr,
+            vzeroupper => ExecUnit::simd(Encoding::vex),
+            vzeroall => ExecUnit::simd(Encoding::vex),
+            emms => ExecUnit::mmx,
+            fxsave(_, _) => ExecUnit::x87,
+            fxrstor(_, _) => ExecUnit::x87,
+            xsave(_, _, _) => ExecUnit::xsave,
+            xrstor(_, _, _) => ExecUnit::xsave,
+            xgetbv => ExecUnit::xcr,
+            xsetbv => ExecUnit::xcr
+        }
+    }
+}
+
+namespace Instr {
+    fn unit(x: Instr) → ExecUnit {
+        match x {
+            x87(fwait) => ExecUnit::fwait,
+            x87(_) => ExecUnit::x87,
+            mmxMove(i) => MmxMove::unit(i),
+            simdMove(i) => SimdMove::unit(i),
+            simdInt(i) => SimdInt::unit(i),
+            simdCompare(i) => SimdCompare::unit(i),
+            simdShuffle(i) => SimdShuffle::unit(i),
+            // Mask registers are part of the AVX-512 state, whatever the encoding.
+            opmask(_) => ExecUnit::simd(Encoding::evex),
+            simdFloat(i) => SimdFloat::unit(i),
+            simdMath(i) => SimdMath::unit(i),
+            simdConvert(i) => SimdConvert::unit(i),
+            crypto(i) => Crypto::unit(i),
+            amx(_) => ExecUnit::amx,
+            state(i) => StateInstr::unit(i),
+            move(_) => ExecUnit::general,
+            exchange(_) => ExecUnit::general,
+            stack(_) => ExecUnit::general,
+            arithmetic(_) => ExecUnit::general,
+            shift(_) => ExecUnit::general,
+            bitOps(_) => ExecUnit::general,
+            branch(_) => ExecUnit::general,
+            far(_) => ExecUnit::general,
+            string(_) => ExecUnit::general,
+            port(_) => ExecUnit::general,
+            flag(_) => ExecUnit::general,
+            segment(_) => ExecUnit::general,
+            cache(_) => ExecUnit::general,
+            system(_) => ExecUnit::general,
+            privileged(_) => ExecUnit::general,
+            wait(_) => ExecUnit::general,
+            tsx(_) => ExecUnit::general,
+            cet(_) => ExecUnit::general,
+            uintr(_) => ExecUnit::general,
+            vmx(_) => ExecUnit::general,
+            svm(_) => ExecUnit::general,
+            confidential(_) => ExecUnit::general
+        }
+    }
+}

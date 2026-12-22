@@ -37,8 +37,8 @@ namespace Adjusted {
 
     // AX after AAA or AAS, before the upper digit of AL is cleared.
     fn digits(result: Adjusted, carry: Bool) → Sem(Bits(16)) {
-        let x = apply((<- ReadWrite::readGpr(Size::b16, Gpr::rax)), if carry { bv(0x106, 16) } else { bv(0, 16) }, result);
-        let apart = Bits::splice(x, 8, apply((<- ReadWrite::readReg(Reg::high(HighByte::ah))), Bits::ofBool(8, carry), result));
+        let x = Adjusted::apply((<- ReadWrite::readGpr(Size::b16, Gpr::rax)), if carry { bv(0x106, 16) } else { bv(0, 16) }, result);
+        let apart = Bits::splice(x, 8, Adjusted::apply((<- ReadWrite::readReg(Reg::high(HighByte::ah))), Bits::ofBool(8, carry), result));
         Sem::pure(if (<- Sem::showsIf(Choice::digitsApart, bne(apart, x))) { apart } else { x })
     }
 }

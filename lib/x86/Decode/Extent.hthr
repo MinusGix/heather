@@ -1,0 +1,139 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// How many bytes a processor fetches before it finds that the bytes are invalid. The length
+// follows from the mode, the vendor, the prefixes, the opcode, ModRM and SIB.
+// Translated from Rattle's X86/Decode/Extent.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Init::Basic;
+import x86::State::Mode;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+
+namespace Extent {
+    fn among(c: Nat, ranges: List<Pair<Nat, Nat>>) → Bool { List::any(ranges, |r| ble(r.fst, c) && ble(c, r.snd)) }
+
+    fn skip(n: Nat) → DecodeM(Unit) { DecodeM::parse(Parser::bind(Parser::bytes(n), |_| Parser::ret(()))) }
+
+    // A constant has at most four bytes.
+    fn skipConstant(size: Size16Up) → DecodeM(Unit) { skip(min(4, Size16Up::bits(size) / 8)) }
+
+    // F6 and F7 are TEST, B8 to BF load a full-width constant, A0 to A3 take an address, E8 and E9
+    // an offset, and 9A and EA a far pointer.
+    fn oneByteConstant(c: Nat) → DecodeM(Unit) {
+        let tests <- if among(c, [MkPair(0xF6, 0xF7)]) { DecodeM::pure(beq(Bits::field((<- DecodeM::modrm), 4, 2), 0)) } else { DecodeM::pure(false) };
+        let accumulator = blt(c, 0x40) && among(c % 8, [MkPair(4, 5)]);
+        let sized = tests || accumulator || among(c, [MkPair(0x80, 0x81), MkPair(0xA8, 0xA9), MkPair(0xC6, 0xC7)]);
+        let oneMore = among(c, [MkPair(0x6A, 0x6B), MkPair(0x70, 0x7F), MkPair(0x82, 0x83), MkPair(0xB0, 0xB7), MkPair(0xC0, 0xC1), MkPair(0xCD, 0xCD), MkPair(0xD4, 0xD5), MkPair(0xE0, 0xE7), MkPair(0xEB, 0xEB)]);
+        if oneMore || (sized && beq(c % 2, 0)) { skip(1) } else if sized || among(c, [MkPair(0x68, 0x69)]) { skipConstant((<- DecodeM::opSize)) } else if among(c, [MkPair(0xB8, 0xBF)]) { skip(Size::bits(Size16Up::size((<- DecodeM::opSize))) / 8) } else if among(c, [MkPair(0xA0, 0xA3)]) { skip(Size::bits(Size16Up::size((<- DecodeM::addressSize))) / 8) } else if among(c, [MkPair(0xE8, 0xE9)]) { skipConstant((<- DecodeM::branchOpSize)) } else if beq(c, 0x9A) || beq(c, 0xEA) {
+            <- skipConstant((<- DecodeM::opSize));
+            skip(2)
+        } else { skip(Option::getD(List::lookup(c, [MkPair(0xC2, 2), MkPair(0xC8, 3), MkPair(0xCA, 2)]), 0)) }
+    }
+
+    // What follows 8F and the byte that names the map. Zen counts a constant only in map 10.
+    fn xop → DecodeM(Unit) {
+        let map = Bits::field((<- DecodeM::modrm), 0, 5);
+        <- DecodeM::changeHead(|h| h with { modrm = None });
+        <- skip(2);
+        <- DecodeM::skipOperand;
+        skip(if beq(map, 10) { 4 } else { 0 })
+    }
+
+    fn oneByte(c: Nat) → DecodeM(Unit) {
+        let operand = (blt(c, 0x40) && blt(c % 8, 4)) || among(c, [MkPair(0x62, 0x63), MkPair(0x69, 0x69), MkPair(0x6B, 0x6B), MkPair(0x80, 0x8F), MkPair(0xC0, 0xC1), MkPair(0xC4, 0xC7), MkPair(0xD0, 0xD3), MkPair(0xD8, 0xDF), MkPair(0xF6, 0xF7), MkPair(0xFE, 0xFF)]);
+        let isXop <- if beq(c, 0x8F) { DecodeM::pure(bne(Head::regOf((<- DecodeM::modrm)), 0)) } else { DecodeM::pure(false) };
+        <- if isXop && (<- DecodeM::amd) && (! (<- DecodeM::head).rex) { xop } else if operand { DecodeM::skipOperand } else { DecodeM::pure(()) };
+        oneByteConstant(c)
+    }
+
+    fn branchOffset → DecodeM(Unit) { if beq((<- DecodeM::head).encoding, Encoding::legacy) { skipConstant((<- DecodeM::branchOpSize)) } else { skip(if beq(Mode::codeSize((<- DecodeM::dialect).mode), Size16Up::b16) && (! (<- DecodeM::amd)) { 2 } else { 4 }) } }
+
+    // 20 to 23 move control and debug registers, 70 to 73 shuffle and shift, and 80 to 8F branch.
+    fn twoByte(c: Nat) → DecodeM(Unit) {
+        let sse4a = (<- DecodeM::amd) && bne((<- DecodeM::head).encoding, Encoding::evex);
+        let unused = if (<- DecodeM::amd) { List::contains([0xA6, 0xA7, 0xB9, 0xFF], c) } else { beq(c, 0x0F) };
+        let bare = among(c, [MkPair(0x04, 0x0C), MkPair(0x0E, 0x0E), MkPair(0x24, 0x27), MkPair(0x30, 0x3F), MkPair(0x77, 0x77), MkPair(0xA0, 0xA2), MkPair(0xA8, 0xAA), MkPair(0xC8, 0xCF)]);
+        let oneMore = among(c, [MkPair(0x70, 0x73), MkPair(0xC4, 0xC6)]) || List::contains([0x0F, 0xA4, 0xAC, 0xBA, 0xC2], c);
+        if bare || unused || (sse4a && among(c, [MkPair(0x7A, 0x7B)])) { DecodeM::pure(()) } else if among(c, [MkPair(0x20, 0x23)]) { skip(1) } else if among(c, [MkPair(0x80, 0x8F)]) { branchOffset } else {
+            <- DecodeM::skipOperand;
+            skip(if sse4a && beq(c, 0x78) { 2 } else if oneMore { 1 } else { 0 })
+        }
+    }
+
+    // The opcode of map 1, 2 or 3 and what follows it.
+    fn inMap(map: Nat) → DecodeM(Unit) {
+        let c <- DecodeM::parse(Parser::byte);
+        if beq(map, 1) { twoByte(Bits::toNat(c)) } else {
+            <- DecodeM::skipOperand;
+            skip(map - 2)
+        }
+    }
+
+    fn escaped → DecodeM(Unit) {
+        let c <- DecodeM::parse(Parser::byte);
+        let third = beq(c, bv(0x38, 8)) || beq(c, bv(0x3A, 8)) || (beq(Bits::field(c, 3, 5), 7) && (! (<- DecodeM::amd)));
+        if third { inMap(2 + Bits::field(c, 1, 1)) } else { twoByte(Bits::toNat(c)) }
+    }
+
+    // The map after C4, C5 or 62 and the byte `p`, or 0 if they are read as LES, LDS or BOUND.
+    // AMD reads an unknown map like map 2. The bytes of VEX and EVEX count also in the 8086 modes,
+    // where `Head.vector` rejects them.
+    fn vectorMap(c: Nat, p: Byte) → DecodeM(Nat) {
+        let named = if beq(c, 0xC5) { 1 } else { Bits::field(p, 0, 2) };
+        let legacy = ((! (<- DecodeM::in64BitMode)) && bne(Head::modOf(p), 3)) || ((<- DecodeM::amd) && (<- DecodeM::head).rex);
+        let unknown = (<- DecodeM::amd) && (beq(named, 0) || (beq(c, 0xC4) && bne(Bits::field(p, 2, 3), 0)));
+        DecodeM::pure(if legacy { 0 } else if unknown { 2 } else { named })
+    }
+
+    // EVEX without AVX-512 is covered only with `asBound`, which reads 62 as BOUND.
+    fn escapedVector(asBound: Bool, c: Nat) → DecodeM(Unit) {
+        let map <- vectorMap(c, (<- DecodeM::modrm));
+        if beq(map, 0) || (beq(c, 0x62) && asBound) { oneByte(c) } else {
+            if beq(c, 0x62) && (! (<- DecodeM::has(Feature::avx512f))) { DecodeM::unmodelled } else {
+                <- DecodeM::changeHead(|h| h with { encoding = if beq(c, 0x62) { Encoding::evex } else { Encoding::vex }, modrm = None });
+                <- skip(Option::getD(List::lookup(c, [MkPair(0xC4, 1), MkPair(0x62, 2)]), 0));
+                inMap(map)
+            }
+        }
+    }
+
+    fn prefixed(asBound: Bool, left: Nat) → DecodeM(Unit) {
+        match left {
+            Zero => DecodeM::parse(Parser::tooLong),
+            Succ(left) => {
+                let c <- DecodeM::parse(Parser::byte);
+                match Head::withPrefix((<- DecodeM::dialect), (<- DecodeM::head), c) {
+                    Some(h) => {
+                        <- DecodeM::changeHead(|_| h);
+                        prefixed(asBound, left)
+                    },
+                    None => if List::contains([0x62, 0xC4, 0xC5], Bits::toNat(c)) { escapedVector(asBound, Bits::toNat(c)) } else if beq(c, bv(0x0F, 8)) { escaped } else { oneByte(Bits::toNat(c)) }
+                }
+            }
+        }
+    }
+
+    // Reads exactly the bytes of one instruction, valid or not. It gives `unmodelled` for EVEX without
+    // AVX-512 unless `asBound`.
+    fn invalidLength(d: Dialect, asBound: Bool) → Parser<Unit> { Parser::upTo(Parser::bind(prefixed(asBound, Head::maxLength, DecodeState(dialect = d, head = Head::empty, tuple = TupleType::unscaled, address = None, unused = Nil)), |_| Parser::ret(())), Head::maxLength) }
+}
+
+namespace Parser {
+    // Give the parser a byte, if it wants one.
+    fn step(p: Parser<Unit>, b: Byte) → Parser<Unit> {
+        match p {
+            next(k) => k(b),
+            _ => p
+        }
+    }
+}

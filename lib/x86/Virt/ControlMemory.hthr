@@ -1,0 +1,78 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Access by physical address, and the memory that a processor leases for its guests.
+// Translated from Rattle's X86/Virt/ControlMemory.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Init::Basic;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Access;
+import x86::Sem::Physical;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Virt::Common;
+
+namespace Virt {
+    fn misusedIf(b: Bool) → Sem(Unit) { Sem::when(b, Sem::stuck(Unmodelled::controlBlock)) }
+
+    // Bytes within one page of ordinary memory.
+    fn physical(a: PAddr, bytes: Nat) → Sem(Loc) {
+        let onApic = Paging::onApicAccessPage(Regs::paging((<- Sem::regs)), a);
+        <- misusedIf(onApic || blt(Address::pageBytes, (a % Address::pageBytes) + bytes) || (! (<- Sem::ask(Req::virt(VirtReq::isRam(a))))));
+        Sem::pure(List::range'(a, bytes))
+    }
+
+    fn loadPhysical(n: Nat, a: PAddr) → Sem(Bits(n)) { Sem::lift(Physical::loadPiece(n, Piece(offset = 0, loc = (<- physical(a, n / 8))))) }
+
+    fn storePhysical({ n: Nat }, a: PAddr, v: Bits(n)) → Sem(Unit) { Sem::lift(Physical::storePiece(StoreKind::plain, v, Piece(offset = 0, loc = (<- physical(a, n / 8))))) }
+
+    // Atomic, and need not wait for older stores. Returns the old value.
+    fn updatePhysical({ n: Nat }, a: PAddr, f: Bits(n) → Bits(n)) → Sem(Bits(n)) { Access::implicitRmw((<- physical(a, n / 8)), f) }
+
+    fn anyPart(x: Lease) → Sem(Loc) {
+        let skipped <- Sem::anyUpTo(x.size - 1);
+        physical(x.start + skipped, (<- Sem::anyUpTo(x.size - skipped)))
+    }
+
+    fn setLeases(f: List<Lease> → List<Lease>) → Sem(Unit) { Virt::persistVirt(|v| v with { leases = f(v.leases) }) }
+
+    fn release(pages: List<PAddr>) → Sem(Unit) { setLeases(List::filter(|x| ! List::contains(pages, x.start - (x.start % Address::pageBytes)))) }
+
+    // Write any bytes to occupied memory, then remember any part of the lease. A store to any byte
+    // is then noticed in some run.
+    fn renew(x: Lease) → Sem(Unit) {
+        <- Sem::when(x.occupied, {
+            let loc <- anyPart(x);
+            Sem::ask(Req::store(StoreKind::plain, Loc::place(loc, (<- Sem::anyBits(8 * List::length(loc))))))
+        });
+        let loc <- anyPart(x);
+        let seen = Loc::place(loc, (<- Sem::ask(Req::load(loc))));
+        setLeases(|xs| Cons(x with { seen = seen }, List::filter(|y| bne(y.start, x.start), xs)))
+    }
+
+    fn lease(start: PAddr, size: Nat) → Sem(Unit) { renew(Lease(start = start, size = size, occupied = false, seen = Nil)) }
+
+    fn occupy(start: PAddr, size: Nat) → Sem(Unit) { renew(Lease(start = start, size = size, occupied = true, seen = Nil)) }
+
+    // What follows a store to leased memory is undefined. SDM 3C 27.11, APM 2 15.5.1.
+    fn checkLeases → Sem(Unit) { Sem::forM(|x| { misusedIf(bne(Loc::place(Bytes::loc(x.seen), (<- Sem::ask(Req::load(Bytes::loc(x.seen))))), x.seen)) }, (<- Sem::regs).virt.leases) }
+
+    // The leases may go unchecked, since loading them would hold back later loads.
+    fn mapBit(map: Bits(64), i: Nat) → Sem(Bool) {
+        let byte <- loadPhysical(8, Bits::toNat(map) + (i / 8));
+        <- Sem::maySkip(checkLeases);
+        Sem::pure(Bits::bit(byte, i % 8))
+    }
+
+    fn anyMapBit(map: Bits(64), bits: List<Nat>) → Sem(Bool) { Sem::pure(List::any((<- Sem::parAll(List::map(mapBit(map), bits))), |x| x)) }
+}

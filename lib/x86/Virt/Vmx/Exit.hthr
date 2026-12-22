@@ -1,0 +1,167 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// A VM exit saves the guest and loads the host. SDM 3C 30.4 to 30.7.
+// Translated from Rattle's X86/Virt/Vmx/Exit.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Vmx;
+import x86::Delivery::EventKind;
+import x86::Init::Basic;
+import x86::Machine::PageEntry;
+import x86::Msr::VmxSupport;
+import x86::Sem::Breakpoint;
+import x86::Sem::PageRoot;
+import x86::Sem::Progress;
+import x86::Sem::Registers;
+import x86::Sem::SegmentLoad;
+import x86::Sem::Sem;
+import x86::State::Apic;
+import x86::State::Control;
+import x86::State::Debug;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Virt;
+import x86::State::Vmcs;
+import x86::State::VmxControl;
+import x86::State::VmxExit;
+import x86::State::VmxState;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Virt::Common;
+import x86::Virt::ControlMemory;
+import x86::Virt::Space;
+import x86::Virt::VirtualApic;
+import x86::Virt::Vmx::Field;
+import x86::Virt::Vmx::Format;
+import x86::Virt::Vmx::Save;
+import x86::Virt::Vmx::Space;
+import x86::Virt::Vmx::Swap;
+
+namespace VmxRoot {
+    // The lease is on a VMXON region or an active VMCS, and so outlasts the guest's run.
+    fn makes(x: VmxRoot, y: Lease) → Bool { List::any(Cons(x.region, List::map(|z| z.fst, x.active)), |a| ble(a, y.start) && ble(y.start, a + 8)) }
+}
+
+namespace Exit {
+    // An unusable segment with any limit.
+    fn anyUnusable(s: Selector, base: Bits(64)) → Sem(Segment) { Sem::pure(Segment::null((<- Sem::anyBits(2))) with { selector = s, base = base, limit = (<- Sem::anyBits(32)), spareBits = (<- Sem::anyBits(16)) }) }
+}
+
+namespace VmxGuest {
+    // The processor touches memory no more, so it keeps no leases and walks no tables.
+    fn abort<α>(g: VmxGuest, indicator: Bits(32)) → Sem(α) {
+        <- Virt::storePhysical(g.address + 4, indicator);
+        <- Virt::setLeases(|_| Nil);
+        <- Virt::setMode(VirtMode::vmxAborted);
+        <- Sem::modifyRegs(|r| r with { cr0 = r.cr0 with { pg = false } });
+        Virt::resume(ActivityState::shutdown)
+    }
+
+    fn selectorIn(v: Vmcs, field: Nat) → Selector { Selector::ofBits(Bits::zext(16, Vmcs::get(v, field))) }
+
+    fn hostRegs(v: Vmcs, r: Regs) → Regs {
+        let long = Vmcs::has(v, VmxControl::host64);
+        {
+            let cr4 = Cr4::ofBits(Vmcs::get(v, Vmcs::hostCr4));
+            {
+                let code = selectorIn(v, Vmcs::hostSelector(Seg::cs));
+                Breakpoint::resetDue(false, r) with { cr0 = Cr0::ofBits(Vmcs::get(v, Vmcs::hostCr0)) with { cd = r.cr0.cd, nw = r.cr0.nw }, cr3 = Cr3::ofBits(Vmcs::get(v, Vmcs::hostCr3)), cr4 = cr4 with { pae = cr4.pae || long, pcide = cr4.pcide && long, fred = cr4.fred && long }, efer = r.efer with { lma = long, lme = long }, debug = r.debug with { dr7 = Dr7::ofBits(bv(0, 64)), debugCtl = DebugCtl::ofBits(bv(0, 64)) }, sysenter = Vmcs::sysenter(v, Vmcs::hostSysenterCs, Vmcs::hostSysenterEsp, Vmcs::hostSysenterEip), cs = if long { Segment::flatCode64(code, Segment::ring0) } else { Segment::flatCode32(code, Segment::ring0) }, cpl = Segment::ring0, tr = Tss(toSystemSegment = SystemSegment(selector = selectorIn(v, Vmcs::hostTrSelector), table = SystemTable(base = Vmcs::get(v, Vmcs::hostTrBase), limit = bv(0x67, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), ldtr = SystemSegment::empty(Selector::null(Segment::ring0)), gdtr = TableRegister(base = Vmcs::get(v, Vmcs::hostGdtrBase), limit = bv(0xFFFF, 16)), idtr = TableRegister(base = Vmcs::get(v, Vmcs::hostIdtrBase), limit = bv(0xFFFF, 16)), gpr = Table::set(r.gpr, Gpr::rsp, Vmcs::get(v, Vmcs::hostRsp)), rip = Vmcs::get(v, Vmcs::hostRip), flags = Flags::ofBits(bv(0, 64)), systemFlags = SystemFlags::ofBits(bv(0, 64)), interruptShadow = InterruptShadow::none, delivering = None, monitored = Nil }
+            }
+        }
+    }
+
+    fn loadHostData(v: Vmcs, seg: Seg) → Sem(Unit) {
+        let s = selectorIn(v, Vmcs::hostSelector(seg));
+        let given = Option::map(Vmcs::get(v), List::lookup(seg, [MkPair(Seg::fs, Vmcs::hostFsBase), MkPair(Seg::gs, Vmcs::hostGsBase)]));
+        if ! Selector::isNull(s) { SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = Option::getD(given, bv(0, 64)) }) } else {
+            let other = CpuModel::signExtend((<- Sem::cpu), (<- Sem::anyBits(64)));
+            let x <- Exit::anyUnusable(s, Option::getD(Option::filter(|_| Vmcs::has(v, VmxControl::host64), given), other));
+            SegmentLoad::setSegment(seg, if beq(seg, Seg::ss) { x with { dpl = Segment::ring0 } } else { x })
+        }
+    }
+
+    // The check may be skipped if the same tables were in use.
+    fn checkHostPdptes(g: VmxGuest, before: Regs) → Sem(Unit) {
+        let r <- Sem::regs;
+        <- PageRoot::checkShortRoot(Regs::paging(r));
+        let bad <- PageRoot::badPdptes(Regs::paging(r), (<- PageRoot::pdptes(Regs::paging(r))));
+        let same = Paging::usesPae(Regs::paging(before)) && beq(Cr3::toBits(before.cr3), Cr3::toBits(r.cr3));
+        let fail = abort(g, VmxAbort::pdptes);
+        Sem::when(List::any(bad, PageEntry::present), if same { Sem::maybe(fail) } else { fail })
+    }
+
+    fn withLog(v: Vmcs) → Sem(Vmcs) { if Vmcs::has(v, VmxControl::pml) { Sem::pure(Vmcs::set(v, Vmcs::pmlIndex, (<- Virt::closeLog(Vmcs::get(v, Vmcs::pmlAddress), Vmcs::get(v, Vmcs::pmlIndex))))) } else { Sem::pure(v) } }
+
+    // Also ends an entry that fails. SDM 3C 29.8.
+    fn loadHost<α>(g: VmxGuest, saved: Vmcs) → Sem(α) {
+        let v <- withLog(saved);
+        let before <- Sem::regs;
+        <- Virt::setLeases(List::filter(VmxRoot::makes(g.root)));
+        <- Registers::writeApic(|a| a with { preemptionTimer = PreemptionTimer::stopped });
+        <- Sem::modifyRegs(hostRegs(v));
+        <- Sem::forM(loadHostData(v), [Seg::es, Seg::ss, Seg::ds, Seg::fs, Seg::gs]);
+        <- Sem::forM(Vmcs::loadPlace(v), Vmcs::select(v, VmcsRegister::loadedAtExit));
+        <- Sem::forM(VmcsRegister::write(bv(0, 64)), Vmcs::select(v, VmcsRegister::clearedAtExit));
+        <- Virt::setVirt(|s| s with { mode = VirtMode::vmxRoot(VmxRoot::hold(g.root, g.address, v)), injected = None });
+        <- Virt::leaveSpace(Some(Vmcs::space(v, (<- Sem::startRegs), VmxSupport::eptVpid((<- Sem::cpu).vmx))));
+        <- checkHostPdptes(g, before);
+        <- Sem::forM(|a| Sem::onFault(Sem::void(Vmcs::loadMsr(a)), |_| abort(g, VmxAbort::loadingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrLoad, Vmcs::exitMsrLoadCount)));
+        Virt::resume(ActivityState::active)
+    }
+
+    fn apic(g: VmxGuest) → VirtualApic { Bits::toNat(Vmcs::get(g.vmcs, Vmcs::virtualApic)) }
+
+    fn delivers(g: VmxGuest) → Bool { Vmcs::has(g.vmcs, VmxControl::interruptDelivery) }
+
+    fn savePpr(g: VmxGuest) → Sem(Unit) { VirtualApic::write(apic(g), VirtualApic::ppr, Bits::zext(32, g.priority)) }
+
+    // The guest's own write to the virtual APIC breaks no lease.
+    fn excuseWrite(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) { Sem::when(Option::isSome(during.apicWrite), Virt::release([apic(g)])) }
+
+    // FRED 11.6.3 says that a delivery cut short changes no state, unlike SDM 3C 30.1. While stepping,
+    // blocking by STI is not restored, as the exit need not save the pending step that goes with it.
+    fn mayUndoBlocking → Sem(Unit) {
+        let start <- Sem::startRegs;
+        <- Sem::when(beq(start.interruptShadow, InterruptShadow::sti) && (! Regs::stepsInstructions(start)), Sem::maybe(Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::sti })));
+        Sem::maybe(Sem::modifyRegs(|r| r with { nmiBlocked = start.nmiBlocked }))
+    }
+
+    // After a time-out that reports the guest as lost, the guest fields that the exit writes and the
+    // general registers hold any value. SDM 3C 30.2.1.
+    fn loseGuest(fields: VmcsFields) → Sem(VmcsFields) {
+        <- Sem::forM(|k| { Registers::setGpr(Gpr::ofNumber(k), (<- Sem::anyBits(64))) }, List::range(32));
+        VmxGuest::anyFields(List::filter(Vmcs::holdsGuest, List::map(|x| x.fst, fields)))
+    }
+
+    // An instruction that exits clears RF. A delivery or #MF ends the delay after STI or MOV SS.
+    fn exit<α>(g: VmxGuest, x: VmxExit, during: Virt::ExitContext) → Sem(α) {
+        <- excuseWrite(g, during);
+        <- Virt::checkLeases;
+        <- Sem::when(delivers(g), savePpr(g));
+        <- Sem::when(Option::isSome(x.nextRip), Progress::clearResumeFlag);
+        let delivering = Option::isSome(during.event) || Option::isSome((<- Sem::regs).delivering);
+        <- Sem::when(delivering || VmxExit::byVector(x, VectorOf::x87Error), Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::none }));
+        <- Sem::when(delivering && (<- Sem::regs).cr4.fred, mayUndoBlocking);
+        <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), Registers::usuallyKeepUpperHalves(Choice::exitLosesUpperHalves));
+        <- SegmentLoad::mayDropUpperRsp;
+        let kept = (<- Sem::cpu).vmx.kept;
+        let fields = append((<- VmxGuest::report(g, x, during)), append((<- VmxGuest::guestState(g, x, during)), x.details));
+        let lost <- if Vmcs::lostGuest(Vmcs::setAll(g.vmcs, fields)) { loseGuest(fields) } else { Sem::pure(Nil) };
+        let v = Vmcs::setAll(g.vmcs, List::map(|f| MkPair(f.fst, f.snd & kept(f.fst)), append(fields, lost)));
+        <- Sem::forM(|a| Sem::onFault(Vmcs::storeMsr(v, a), |_| abort(g, VmxAbort::storingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
+        <- Sem::when((<- Sem::regs).efer.lma && (! Vmcs::has(v, VmxControl::host64)), { abort(g, (<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
+        <- Sem::modifyRegs(|r| r with { nmiBlocked = VmxExit::byVector(x, VectorOf::nmi) || (r.nmiBlocked && (! Vmcs::has(v, VmxControl::virtualNmis))) });
+        let left = Cons(MkPair(g.address, v), List::filter(|y| bne(y.fst, g.address), g.root.left));
+        loadHost(g with { root = g.root with { left = left } }, v)
+    }
+}

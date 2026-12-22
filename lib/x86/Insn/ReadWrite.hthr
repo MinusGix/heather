@@ -11,11 +11,16 @@ import x86::Base::Size;
 import x86::Base::Table;
 import x86::Config::Choice;
 import x86::Init::Basic;
+import x86::Machine::Memory;
 import x86::Sem::Access;
 import x86::Sem::BusLock;
+import x86::Sem::Fault;
+import x86::Sem::Order;
+import x86::Sem::Physical;
 import x86::Sem::Registers;
 import x86::Sem::Segmentation;
 import x86::Sem::Sem;
+import x86::State::Mode;
 import x86::State::Regs;
 import x86::State::Translation;
 import x86::Std::BitVec;
@@ -33,6 +38,11 @@ namespace AddrOrigin {
 
 namespace Address {
     fn width(a: Address) → Nat { Size16Up::bits(a.addressSize) }
+
+    // The address in a register, as some instructions imply it.
+    fn inReg(seg: Seg, base: Gpr, addressSize: Size16Up) → Address { Address(seg = seg, origin = AddrOrigin::regs(Some(base), None), disp = bv(0, 64), addressSize = addressSize) }
+
+    fn plus(a: Address, bytes: Nat) → Address { a with { disp = a.disp + Bits::ofNat(64, bytes) } }
 }
 
 namespace ReadWrite {
@@ -41,6 +51,18 @@ namespace ReadWrite {
 
     // The linear address of an operand, before any check.
     fn linearStart(a: Address) → Sem(Bits(64)) { Sem::pure(Segmentation::start((<- Sem::regs), a.seg, (<- effectiveAddress(a)))) }
+}
+
+namespace LoadableSeg {
+    fn seg(x: LoadableSeg) → Seg {
+        match x {
+            es => Seg::es,
+            ss => Seg::ss,
+            ds => Seg::ds,
+            fs => Seg::fs,
+            gs => Seg::gs
+        }
+    }
 }
 
 namespace HighByte {
@@ -83,11 +105,17 @@ namespace Ndd {
 }
 
 namespace ReadWrite {
+    fn readGprPair(sz: Size, high, low: Gpr) → Sem(Bits(Size::bits(sz) + Size::bits(sz))) { Sem::pure(BitVec::append((<- readGpr(sz, high)), (<- readGpr(sz, low)))) }
+
     // The high half wins if the registers are the same.
     fn writeGprPair({ n: Nat }, sz: Size, high, low: Gpr, x: Bits(n)) → Sem(Unit) {
         <- writeGpr(sz, low, Bits::slice(x, 0, Size::bits(sz)));
         writeGpr(sz, high, Bits::slice(x, Size::bits(sz), Size::bits(sz)))
     }
+
+    fn readEdxEax → Sem(Bits(64)) { readGprPair(Size::b32, Gpr::rdx, Gpr::rax) }
+
+    fn writeEdxEax(v: Bits(64)) → Sem(Unit) { writeGprPair(Size::b32, Gpr::rdx, Gpr::rax, v) }
 
     fn readReg({ sz: Size }, x: Reg(sz)) → Sem(Bits(Size::bits(sz))) {
         match x {
@@ -106,6 +134,71 @@ namespace ReadWrite {
     fn locateMem(a: Address, bytes: Nat, kind: AccessKind) → Sem(Loc) { Access::locate(a.seg, (<- effectiveAddress(a)), bytes, kind) }
 
     fn readMem(sz: Size, a: Address) → Sem(Bits(Size::bits(sz))) { Access::load(Size::bits(sz), (<- locateMem(a, Size::bytes(sz), AccessKind::read))) }
+
+    fn writeMem(sz: Size, a: Address, v: Bits(Size::bits(sz))) → Sem(Unit) { Access::store((<- locateMem(a, Size::bytes(sz), AccessKind::write)), v) }
+
+    // An operand of any width, whose pieces may be translated one by one.
+    fn readWide(atomicity: Atomicity, n: Nat, a: Address) → Sem(Bits(n)) { Access::loadAt(atomicity, a.seg, (<- effectiveAddress(a)), n) }
+
+    fn writeWide({ n: Nat }, atomicity: Atomicity, kind: StoreKind, a: Address, v: Bits(n)) → Sem(Unit) { Access::storeAt(atomicity, kind, a.seg, (<- effectiveAddress(a)), v) }
+
+    // The linear address of part of an operand that is exempt from alignment checking.
+    fn linearPart(a: Address, offset, bytes: Nat, kind: AccessKind) → Sem(Bits(64)) { Access::linearAddress(a.seg, (<- effectiveAddress(a)) + Bits::ofNat(64, offset), bytes, kind) }
+
+    fn locateRun(a: Address, offset, bytes: Nat, kind: AccessKind) → Sem(Loc) { if beq(bytes, 0) { Sem::pure(Nil) } else { Access::locatePages((<- linearPart(a, offset, bytes, kind)), bytes, kind) } }
+
+    // How many of the first `bytes` of an operand lie past the end of a 16-bit or 32-bit address
+    // range.
+    fn overhang(a: Address, bytes: Nat) → Sem(Nat) { if beq(a.addressSize, Size16Up::b64) { Sem::pure(0) } else { Sem::pure((Bits::toNat((<- effectiveAddress(a))) + bytes) - pow(2, Address::width(a))) } }
+
+    // Part of an operand that processors access in pieces, each with its own address. A part wholly
+    // past the end of the address range starts again at offset zero if it `wraps`. Under `wrapFree` any
+    // number of the last bytes past the end may wrap.
+    fn locateWrapping(wraps: Bool, a: Address, offset, bytes: Nat, kind: AccessKind) → Sem(Loc) {
+        let beyond = min(bytes, (<- overhang(a, offset + bytes)));
+        let wrapped <- if (<- Sem::usuallyIf(Choice::wrapFree, wraps, beq(beyond, bytes))) { Sem::pure(bytes) } else { if (<- Sem::showsIf(Choice::wrapFree, bne(beyond, 0))) { Sem::anyUpTo(beyond) } else { Sem::pure(0) } };
+        let head = locateRun(a, offset, bytes - wrapped, kind);
+        if beq(wrapped, 0) { head } else {
+            let pair <- Sem::par(head, locateRun(Address::plus(a, (offset + bytes) - wrapped), 0, wrapped, kind));
+            Sem::pure(append(pair.fst, pair.snd))
+        }
+    }
+
+    fn locatePart(a: Address, offset, bytes: Nat, kind: AccessKind) → Sem(Loc) { locateWrapping(true, a, offset, bytes, kind) }
+
+    // Two translations, in order except under `laterFaultFirst`.
+    fn locateBoth<α, β>(x: Sem(α), y: Sem(β)) → Sem(Pair<α, β>) { Sem::parUnder(Choice::laterFaultFirst, x, y) }
+
+    // One operand stored as two accesses, neither promised to be atomic. If `careful`, both are
+    // checked first.
+    fn storeInTwo({ m, n: Nat }, careful: Bool, a: Address, low: Bits(m), high: Bits(n)) → Sem(Unit) {
+        let first = locateMem(a, m / 8, AccessKind::write);
+        let second = locateMem(Address::plus(a, m / 8), n / 8, AccessKind::write);
+        let storeBoth: Sem(Loc) → Sem(Loc) → Sem(Unit) = |x, y| Sem::void(Order::inTurn(Choice::laterFaultFirst, { Access::storeAs(Atomicity::bytewise, StoreKind::plain, (<- x), low) }, { Access::storeAs(Atomicity::bytewise, StoreKind::plain, (<- y), high) }));
+        if ! (<- Sem::shows(Choice::partOrderFree)) {
+            <- Sem::when(careful, Sem::void(locateBoth(first, second)));
+            <- Access::storeAs(Atomicity::bytewise, StoreKind::plain, (<- first), low);
+            Access::storeAs(Atomicity::bytewise, StoreKind::plain, (<- second), high)
+        } else {
+            if (<- Sem::shows(Choice::partialStoreOnFault)) { storeBoth(first, second) } else {
+                let locs <- locateBoth(first, second);
+                storeBoth(Sem::pure(locs.fst), Sem::pure(locs.snd))
+            }
+        }
+    }
+
+    // A segment fault may be reported first.
+    fn misalignedGp(a: Address, bytes: Nat) → Sem(Unit) {
+        <- Sem::whenShown(Choice::segmentBeforeAlignment, Sem::void(Access::linearAddress(a.seg, (<- effectiveAddress(a)), bytes, AccessKind::read)));
+        Fault::gp
+    }
+
+    fn requireAligned(a: Address, bytes: Nat) → Sem(Unit) { Sem::when(bne(Bits::toNat((<- linearStart(a))) % bytes, 0), misalignedGp(a, bytes)) }
+
+    fn checkAlignedWrap(a: Address) → Sem(Unit) {
+        let wraps = beq(a.addressSize, Size16Up::b32) && (! Regs::in64BitMode((<- Sem::regs))) && ble(32, (<- overhang(a, 64)));
+        Sem::whenShownIf(Choice::alignedWrapFaults, wraps, Sem::raise(Segmentation::fault(a.seg)))
+    }
 }
 
 namespace RegMem {
@@ -136,6 +229,42 @@ namespace RegMemImm {
     }
 }
 
+namespace ShiftCount {
+    fn read(x: ShiftCount) → Sem(Bits(8)) {
+        match x {
+            cl => ReadWrite::readGpr(Size::b8, Gpr::rcx),
+            imm(k) => Sem::pure(k)
+        }
+    }
+}
+
+namespace RegMem {
+    fn write({ sz: Size }, x: RegMem(sz), v: Bits(Size::bits(sz))) → Sem(Unit) {
+        match x {
+            reg(r) => ReadWrite::writeReg(r, v),
+            mem(a) => ReadWrite::writeMem(sz, a, v)
+        }
+    }
+}
+
+namespace GprMem {
+    fn read(sz: Size, y: GprMem) → Sem(Bits(Size::bits(sz))) {
+        match y {
+            reg(r) => ReadWrite::readGpr(sz, r),
+            mem(a) => ReadWrite::readMem(sz, a),
+            anyRsp => { if (<- Sem::shows(Choice::evexMisreadsRsp)) { Sem::anyBits(Size::bits(sz)) } else { ReadWrite::readGpr(sz, Gpr::rsp) } }
+        }
+    }
+
+    fn write(sz: Size, y: GprMem, v: Bits(Size::bits(sz))) → Sem(Unit) {
+        match y {
+            reg(r) => ReadWrite::writeGprZx(r, v),
+            mem(a) => ReadWrite::writeMem(sz, a, v),
+            anyRsp => ReadWrite::writeGprZx(Gpr::rsp, v)
+        }
+    }
+}
+
 namespace TwoOperands {
     fn left({ sz: Size }, x: TwoOperands(sz)) → RegMem(sz) {
         match x {
@@ -152,7 +281,23 @@ namespace TwoOperands {
     }
 }
 
+namespace RegMem {
+    fn rmwDest({ sz: Size }, lock: Lock, y: RegMem(sz)) → RmwDest(sz) {
+        match y {
+            reg(r) => RmwDest::reg(r),
+            mem(a) => RmwDest::mem(lock, a)
+        }
+    }
+}
+
 namespace Ndd {
+    fn unlocked({ sz: Size }, x: Ndd<RegMem(sz), RegMem(sz)>) → Ndd<RmwDest(sz), RegMem(sz)> {
+        match x {
+            inPlace(x) => Ndd::inPlace(RegMem::rmwDest(Lock::unlocked, x)),
+            into(dst, src) => Ndd::into(dst, src)
+        }
+    }
+
     fn dest({ sz: Size }, x: Ndd<RmwOperands(sz), TwoOperands(sz)>) → Ndd<RmwDest(sz), RegMem(sz)> {
         match x {
             inPlace(reg(r, _)) => Ndd::inPlace(reg(r)),

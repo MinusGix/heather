@@ -1,0 +1,165 @@
+// Copyright (c) 2016 Intel Corporation
+// Copyright (c) 2019 Intel Corporation
+// Copyright (c) 2020 Intel Corporation
+// Copyright (c) 2021 Intel Corporation
+// Copyright (c) 2022 Intel Corporation
+// Copyright (c) 2023 Intel Corporation
+// Copyright (c) 2024 Intel Corporation
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// Modified by Anthropic, 2026-12-13
+// Mirrors the Lean file of the same name.
+// Forms of instructions on mask registers.
+//
+// Modified from the data files of Intel XED, Copyright (c) 2016-2024 Intel Corporation (NOTICE).
+// Translated from Rattle's X86/Encode/Map/Opmask.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Form;
+import x86::Encode::Operands;
+import x86::Init::Basic;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Simd;
+import x86::Encode::Field::{ Field::imm8, Field::maskReg, Field::maskRm, Field::regGpr, Field::rmGpr, Field::vecReg, Field::vecRm, Field::vvvvMask };
+
+namespace Opmask {
+    // The prefix and W give the size. `word` is the feature of the 16-bit form.
+    fn maskSizes(code: Nat, e: List<Feature> → WBit → Encodings, word: Feature, x: List<Operands>, v: Size) → List<Form> {
+        match v {
+            b8 => Form::vector(MandatoryPrefix::p66, code, [e([Feature::avx512dq], WBit::w0)], x),
+            b16 => Form::vector(MandatoryPrefix::np, code, [e([word], WBit::w0)], x),
+            b32 => Form::vector(MandatoryPrefix::p66, code, [e([Feature::avx512bw], WBit::w1)], x),
+            b64 => Form::vector(MandatoryPrefix::np, code, [e([Feature::avx512bw], WBit::w1)], x)
+        }
+    }
+
+    fn maskGprSizes(code: Nat, x: List<Operands>, z: Size) → List<Form> {
+        match z {
+            b8 => Form::vector(MandatoryPrefix::p66, code, [Line::vexOrApx([Feature::avx512dq], WBit::w0)], x),
+            b16 => Form::vector(MandatoryPrefix::np, code, [Line::vexOrApx([Feature::avx512f], WBit::w0)], x),
+            b32 => Form::vector(MandatoryPrefix::pF2, code, [Line::vexOrApx([Feature::avx512bw], WBit::size32)], x),
+            b64 => Form::vector(MandatoryPrefix::pF2, code, [Line::vexOrApx([Feature::avx512bw], WBit::size64)], x)
+        }
+    }
+
+    // KMOVB, KMOVW, KMOVD and KMOVQ.
+    fn kmov(x: MaskMove) → Size → List<Form> {
+        match x {
+            copy(dst, src) => maskSizes(0x0F90, Line::vexOrApx, Feature::avx512f, [Field::maskReg(dst), Field::maskRm(src)]),
+            fromMem(dst, src) => maskSizes(0x0F90, Line::vexOrApx, Feature::avx512f, [Field::maskReg(dst), Field::mem(src)]),
+            toMem(dst, src) => maskSizes(0x0F91, Line::vexOrApx, Feature::avx512f, [Field::mem(dst), Field::maskReg(src)]),
+            fromGpr(dst, src) => maskGprSizes(0x0F92, [Field::maskReg(dst), Field::rmGpr(src)]),
+            toGpr(dst, src) => maskGprSizes(0x0F93, [Field::regGpr(dst), Field::maskRm(src)])
+        }
+    }
+
+    // KADDB KADDW KADDD KADDQ
+    // KANDB KANDW KANDD KANDQ
+    // KANDNB KANDNW KANDND KANDNQ
+    // KORB KORW KORD KORQ
+    // KXNORB KXNORW KXNORD KXNORQ
+    // KXORB KXORW KXORD KXORQ
+    fn maskOp(x: MaskOp) → List<Operands> → Size → List<Form> {
+        match x {
+            kadd => maskSizes(0x0F4A, Line::vex256, Feature::avx512dq),
+            kand => maskSizes(0x0F41, Line::vex256, Feature::avx512f),
+            kandn => maskSizes(0x0F42, Line::vex256, Feature::avx512f),
+            kor => maskSizes(0x0F45, Line::vex256, Feature::avx512f),
+            kxnor => maskSizes(0x0F46, Line::vex256, Feature::avx512f),
+            kxor => maskSizes(0x0F47, Line::vex256, Feature::avx512f)
+        }
+    }
+
+    // KSHIFTLB
+    // KSHIFTLW
+    // KSHIFTLD
+    // KSHIFTLQ
+    // KSHIFTRB
+    // KSHIFTRW
+    // KSHIFTRD
+    // KSHIFTRQ
+    fn kshift(x: List<Operands>, y: Direction, z: Size) → List<Form> {
+        match (y, z) {
+            (left, b8) => Form::vector(MandatoryPrefix::p66, 0x0F3A32, [Line::vex128([Feature::avx512dq], WBit::w0)], x),
+            (left, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3A32, [Line::vex128([Feature::avx512f], WBit::w1)], x),
+            (left, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3A33, [Line::vex128([Feature::avx512bw], WBit::w0)], x),
+            (left, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3A33, [Line::vex128([Feature::avx512bw], WBit::w1)], x),
+            (right, b8) => Form::vector(MandatoryPrefix::p66, 0x0F3A30, [Line::vex128([Feature::avx512dq], WBit::w0)], x),
+            (right, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3A30, [Line::vex128([Feature::avx512f], WBit::w1)], x),
+            (right, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3A31, [Line::vex128([Feature::avx512bw], WBit::w0)], x),
+            (right, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3A31, [Line::vex128([Feature::avx512bw], WBit::w1)], x)
+        }
+    }
+
+    // KUNPCKBW
+    // KUNPCKWD
+    // KUNPCKDQ
+    fn kunpck(x: List<Operands>, y: Size32Down) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::p66, 0x0F4B, [Line::vex256([Feature::avx512f], WBit::w0)], x),
+            b16 => Form::vector(MandatoryPrefix::np, 0x0F4B, [Line::vex256([Feature::avx512bw], WBit::w0)], x),
+            b32 => Form::vector(MandatoryPrefix::np, 0x0F4B, [Line::vex256([Feature::avx512bw], WBit::w1)], x)
+        }
+    }
+
+    // VPMOVB2M
+    // VPMOVW2M
+    // VPMOVD2M
+    // VPMOVQ2M
+    fn signsToMask(x: List<Operands>, y: Size) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            b16 => Form::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            b32 => Form::vector(MandatoryPrefix::pF3, 0x0F3839, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            b64 => Form::vector(MandatoryPrefix::pF3, 0x0F3839, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x)
+        }
+    }
+
+    // VPMOVM2B
+    // VPMOVM2W
+    // VPMOVM2D
+    // VPMOVM2Q
+    fn maskToLanes(x: List<Operands>, y: Size) → List<Form> {
+        match y {
+            b8 => Form::vector(MandatoryPrefix::pF3, 0x0F3828, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x),
+            b16 => Form::vector(MandatoryPrefix::pF3, 0x0F3828, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], x),
+            b32 => Form::vector(MandatoryPrefix::pF3, 0x0F3838, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::full(4))], x),
+            b64 => Form::vector(MandatoryPrefix::pF3, 0x0F3838, [Line::evex([Feature::avx512dq], WBit::w1, TupleType::full(8))], x)
+        }
+    }
+
+    // KNOTB KNOTW KNOTD KNOTQ
+    // KTESTB KTESTW KTESTD KTESTQ
+    // KORTESTB KORTESTW KORTESTD KORTESTQ
+    fn opmaskForms(x: Opmask) → List<Form> {
+        match x {
+            kmov(sz, x) => kmov(x, sz),
+            binary(o, sz, dst, left, right) => maskOp(o, [Field::maskReg(dst), Field::vvvvMask(left), Field::maskRm(right)], sz),
+            knot(sz, dst, src) => maskSizes(0x0F44, Line::vex128, Feature::avx512f, [Field::maskReg(dst), Field::maskRm(src)], sz),
+            kshift(o, sz, dst, src, count) => kshift([Field::maskReg(dst), Field::maskRm(src), Field::imm8(count)], o, sz),
+            kunpck(half, dst, high, low) => kunpck([Field::maskReg(dst), Field::vvvvMask(high), Field::maskRm(low)], half),
+            ktest(sz, left, right) => maskSizes(0x0F99, Line::vex128, Feature::avx512dq, [Field::maskReg(left), Field::maskRm(right)], sz),
+            kortest(sz, left, right) => maskSizes(0x0F98, Line::vex128, Feature::avx512f, [Field::maskReg(left), Field::maskRm(right)], sz),
+            signsToMask(lane, l, dst, src) => signsToMask([Field::length(l), Field::maskReg(dst), Field::vecRm(src)], lane),
+            maskToLanes(lane, l, dst, src) => maskToLanes([Field::length(l), Field::vecReg(dst), Field::maskRm(src)], lane),
+            vpbroadcastmb2q(l, dst, src) => Form::vector(MandatoryPrefix::pF3, 0x0F382A, [Line::evex([Feature::avx512cd], WBit::w1, TupleType::fullMem)], [Field::length(l), Field::vecReg(dst), Field::maskRm(src)]),
+            vpbroadcastmw2d(l, dst, src) => Form::vector(MandatoryPrefix::pF3, 0x0F383A, [Line::evex([Feature::avx512cd], WBit::w0, TupleType::fullMem)], [Field::length(l), Field::vecReg(dst), Field::maskRm(src)])
+        }
+    }
+}

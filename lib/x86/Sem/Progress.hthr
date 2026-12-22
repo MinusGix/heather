@@ -1,0 +1,67 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Instructions that stop, or finish in several rounds.
+// Translated from Rattle's X86/Sem/Progress.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Mode;
+import x86::State::Regs;
+
+namespace Progress {
+    // The delay after STI or a load of SS may last until the next instruction is finished.
+    fn unfinishedShadow → Sem(InterruptShadow) {
+        let start = (<- Sem::startRegs).interruptShadow;
+        if beq(start, InterruptShadow::none) { Sem::pure(InterruptShadow::none) } else { Sem::anyOf(InterruptShadow::none, [start]) }
+    }
+
+    // Save all but RIP and RF, so a later fault restarts with the progress made.
+    fn commitProgress → Sem(Unit) {
+        let r <- Sem::regs;
+        let shadow <- unfinishedShadow;
+        Sem::ask(Req::persist(|saved| r with { rip = saved.rip, interruptShadow = shadow, systemFlags = r.systemFlags with { rf = saved.systemFlags.rf } }))
+    }
+
+    // Point the working registers at the same instruction again.
+    fn restart → Sem(Unit) {
+        let start <- Sem::startRegs;
+        let shadow <- unfinishedShadow;
+        Sem::modifyRegs(|r| r with { rip = start.rip, interruptShadow = shadow })
+    }
+
+    fn halt → Sem(Unit) {
+        <- Sem::commit;
+        Sem::stop(Stop::halted)
+    }
+
+    fn wait(masked: Bool) → Sem(Unit) {
+        <- Sem::commit;
+        Sem::stop(Stop::waiting(masked))
+    }
+
+    // `m` is skipped if a debug trap is due, and may be skipped if one is perhaps due. When
+    // stepping, `stopsStepped` decides.
+    fn unlessTrapped(stopsStepped: Sem(Bool), m: Sem(Unit)) → Sem(Unit) {
+        let r <- Sem::regs;
+        let untouched = if Regs::stepsInstructions(r) { stopsStepped } else { Sem::pure(true) };
+        Sem::when(! Regs::trapDue(r), { Sem::when((<- if Regs::trapPending(r) { Sem::anyBool } else { untouched }), m) })
+    }
+
+    fn setResumeFlag → Sem(Unit) { Registers::setSystemFlags(|f| f with { rf = true }) }
+
+    fn clearResumeFlag → Sem(Unit) { Registers::setSystemFlags(|f| f with { rf = false }) }
+
+    // Set RF, also for a fault or exit that follows.
+    fn persistResumeFlag → Sem(Unit) { Sem::persist(|r| r with { systemFlags = r.systemFlags with { rf = true } }) }
+
+    // Stop an instruction that is partly done, to run it again. RF is set (SDM 3B 20.3.1.1, APM 2
+    // 3.1.6), or on AMD may stay clear.
+    fn suspendInstruction → Sem(Unit) {
+        <- Sem::when((<- Sem::startRegs).systemFlags.rf || (! (<- Sem::shows(Choice::suspendKeepsRf))), setResumeFlag);
+        restart
+    }
+}

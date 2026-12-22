@@ -7,6 +7,7 @@
 import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::Std::BitVec;
+import x86::Std::Nat;
 
 // Field values, by the number that VMREAD and VMWRITE take.
 fn VmcsFields → Sort { List<Pair<Nat, Bits(64)>> }

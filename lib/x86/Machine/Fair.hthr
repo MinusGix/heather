@@ -1,0 +1,142 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Fairness is a premise on infinite runs; neither manual promises it.
+// Translated from Rattle's X86/Machine/Fair.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Table;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::Guest::Arrival;
+import x86::Machine::Guest::Route;
+import x86::Machine::Label;
+import x86::Machine::Machine;
+import x86::Machine::Memory;
+import x86::Machine::Platform;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::Machine::Wake;
+import x86::State::Apic;
+import x86::State::Interrupt;
+import x86::State::Regs;
+import x86::State::Virt;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace ProcessorEvent {
+    fn executes(x: ProcessorEvent) → Bool {
+        match x {
+            speculative(_) => false,
+            evict => false,
+            receive(_) => false,
+            tau => true,
+            memory(_) => true,
+            platform(_, _) => true,
+            commit(_, _) => true,
+            raise(_) => true,
+            interrupt(_) => true,
+            early(_) => true
+        }
+    }
+}
+
+namespace Status {
+    fn runnable(x: Status) → Bool {
+        match x {
+            running(_, exit(stuck(_))) => false,
+            stopped(_) => false,
+            running(_, _) => true,
+            ready => true
+        }
+    }
+
+    // Between two computations, or with no promise of getting there: stuck, or faulting while it
+    // delivers a fault.
+    fn atRest(x: Status) → Bool {
+        match x {
+            ready => true,
+            stopped(_) => true,
+            running(_, exit(stuck(_))) => true,
+            running(exception(_), exit(raise(_))) => true,
+            running(_, _) => false
+        }
+    }
+}
+
+namespace Memory {
+    // The buffer without its non-temporal stores, which may stay until something waits for them.
+    fn ordered<π>(m: Memory<π>, a: Agent<π>) → List<BufferEntry> { List::filter(|e| ! BufferEntry::isWrite(StoreKind::nonTemporal, e), Table::get(m.buffer, a)) }
+}
+
+namespace Processor {
+    // Fairness may demand that the event is taken.
+    fn promises(c: Processor, y: Accepted) → Bool {
+        match y {
+            deliver(external(vector)) => Apic::promises(c.apic, vector),
+            diverted(interrupt) => beq(c.regs.interruptShadow, InterruptShadow::none) && Processor::maskedPending(c),
+            diverted(nmi) => beq(c.regs.interruptShadow, InterruptShadow::none),
+            diverted(doorbell) => Virt::inSvmGuest(c.regs.virt) || (beq(c.regs.interruptShadow, InterruptShadow::none) && Processor::maskedPending(c)),
+            diverted(preemption) => ! Regs::waitsDeeply(c.regs),
+            _ => true
+        }
+    }
+
+    // A promised interrupt can be taken now, under every profile.
+    fn CanAccept(c: Processor, e: Accepted) → Sort { Pair<Status::accepts(c.status, e) == true, Pair<promises(c, e) == true, Sigma(|a: Apic| Accept(Profile::strict, c.regs, c.apic, e, a))>> }
+}
+
+namespace Accepted {
+    // The kinds of interrupt, most urgent first. Those that stay in a guest come after those that
+    // its host may wait for, and a notification still precedes user interrupts. An exit may leave its
+    // event pending, so it has a rank of its own. SDM 3A 7.9 and 9.4.2, 3C 28.2, APM 2 8.5.
+    fn rank(x: Accepted) → Nat {
+        match x {
+            init => 0,
+            ignoredInit => 0,
+            diverted(init) => 1,
+            sipi(_) => 2,
+            diverted(sipi) => 2,
+            diverted(preemption) => 3,
+            deliver(e) => if Interrupt::isNmi(e) { 4 } else { 6 },
+            diverted(nmi) => 5,
+            diverted(interrupt) => 7,
+            diverted(virtualNmi) => 8,
+            diverted(owed) => 9,
+            diverted(doorbell) => 10,
+            user => 11,
+            diverted(user) => 11
+        }
+    }
+}
+
+namespace Processor {
+    // `e` can be taken now, and nothing more urgent can.
+    fn MostUrgent(c: Processor, e: Accepted) → Sort { Pair<CanAccept(c, e), (other: Accepted) → CanAccept(c, other) → Le(Accepted::rank(e), Accepted::rank(other))> }
+
+    // Some interrupt is most urgent, and all that are so are of this kind.
+    fn MostUrgentIs(c: Processor, kind: Accepted → Bool) → Sort { Pair<Sigma(|e: Accepted| MostUrgent(c, e)), (e: Accepted) → MostUrgent(c, e) → kind(e) == true> }
+
+    // Processor `i`, in state `c`, takes an interrupt of this kind in its turn.
+    fn Takes({ n: Nat }, c: Processor, i: Fin(n), kind: Accepted → Bool, l: Label(n)) → Sort { Sigma(|e: Accepted| Pair<kind(e) == true, Pair<CanAccept(c, e), l == Label::processor(i, ProcessorEvent::interrupt(e))>>) }
+}
+
+// `P` holds again and again.
+fn Often(P: Nat → Sort) → Sort { (t: Nat) → Sigma(|u: Nat| Pair<Le(t, u), P(u)>) }
+
+// Processors that can run do run; `ordered` stores, messages, shootdowns, clocks and timers
+// advance; promised wake-ups and interrupts arrive. Stated for the machine states and labels of a
+// run, which may be a run of a larger system.
+record Fair(n: Nat, state: Nat → X86Machine(n), label: Nat → Label(n)) {
+    executes: (i: Fin(n)) → Often(|u| Sum<Status::runnable(Table::get(state(u).processors, i).status) == false, Sigma(|e: ProcessorEvent| Pair<label(u) == Label::processor(i, e), ProcessorEvent::executes(e) == true>)>),
+    // The oldest `ordered` entry leaves, or there is none.
+    drains: (a: Agent<Fin(n)>) → Often(|u| Memory::ordered(state(u + 1).mem, a) == List::drop(1, Memory::ordered(state(u).mem, a))),
+    receives: (i: Fin(n), m: ApicSignal) → Often(|u| Sum<¬(Member<_>(MkPair(i, m), state(u).platform.inFlight)), label(u) == Label::processor(i, ProcessorEvent::receive(m))>),
+    shootdowns: (x: PendingShootdown(n)) → Often(|u| Sum<¬(Member<_>(x, state(u).platform.shootdowns)), label(u) == Label::shootdown(x)>),
+    ticks: (i: Fin(n)) → Often(|u| label(u) == Label::tick(i)),
+    timers: (i: Fin(n), which: TimerKind) → Often(|u| label(u) == Label::timer(i, which)),
+    wakesOnStore: (t: Nat, i: Fin(n)) → MonitorTriggered(state, label, i, t) → Sigma(|u: Nat| Pair<Le(t, u), Status::isWaiting(Table::get(state(u).processors, i).status) == false>),
+    wakesOnInterrupt: (i: Fin(n)) → Often(|u| Processor::wakeDue(Table::get(state(u).processors, i)) == false),
+    // A kind is taken if from some time on it is most urgent whenever the processor rests.
+    interrupts: (i: Fin(n), kind: Accepted → Bool) → Often(|u| Sum<Pair<Status::atRest(Table::get(state(u).processors, i).status) == true, ¬Processor::MostUrgentIs(Table::get(state(u).processors, i), kind)>, Processor::Takes(Table::get(state(u).processors, i), i, kind, label(u))>)
+}

@@ -155,7 +155,7 @@ theorem rejects61: rejects(Nil, [0xF0, 0x68, 0xA1, 0x14, 0xD9, 0x5E, 0x65, 0x77,
 
 theorem rejects62: rejects(Nil, [0x62, 0x76, 0x04, 0x07, 0xEA, 0x10, 0x14, 0x04, 0x75, 0x2B, 0x58, 0x11, 0x66, 0x6B, 0xE2]) == true { Refl() }
 
-theorem decodes63: d([0xC4, 0xA2, 0x25, 0x93, 0x84, 0x0B, 0xF9, 0x0A, 0x35, 0xDD]) == Some(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::single, Size32Up::b64, VexLength::v256, bv(0x00, 5), Vsib(seg = Seg::ds, base = Some(Gpr::rbx), index = bv(0x09, 5), scale = Scale::x1, disp = bv(0xffffffffdd350af9, 64), addressSize = Size16Up::b64), bv(0x0b, 5)))) { Refl() }
+theorem decodes63: d([0xC4, 0xA2, 0x25, 0x93, 0x84, 0x0B, 0xF9, 0x0A, 0x35, 0xDD]) == Some(Instr::simdMove(x86::Syntax::Simd::SimdMove::vgatherVex(Lane32Up::single, Size32Up::b64, VexLength::v256, bv(0x00, 5), Vsib(seg = Seg::ds, base = Some(Gpr::rbx), index = bv(0x09, 5), scale = Scale::x1, disp = bv(0xffffffffdd350af9, 64), addressSize = Size16Up::b64), bv(0x0b, 5)))) { Refl() }
 
 theorem rejects64: rejects(Nil, [0xC5, 0xF4, 0x63, 0xC8, 0x17, 0xEA, 0xEA, 0xB6, 0x76, 0xE3, 0x6B, 0xF3, 0xAB]) == true { Refl() }
 
@@ -171,7 +171,7 @@ theorem decodes69: d([0x41, 0x66, 0xC8, 0x5E, 0x2F, 0x5E]) == Some(Instr::stack(
 
 theorem rejects70: rejects(Nil, [0x0F, 0x3A, 0xA0, 0xC8, 0x67, 0x1B, 0x3B, 0x2C, 0x70, 0x92, 0x81, 0xD8, 0x7F]) == true { Refl() }
 
-theorem decodes71: d([0x66, 0x0F, 0x38, 0x10, 0x00]) == Some(Instr::simdShuffle(SimdShuffle::blendv(Size::b8, SignBlend::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rax), None), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64)))))) { Refl() }
+theorem decodes71: d([0x66, 0x0F, 0x38, 0x10, 0x00]) == Some(Instr::simdShuffle(x86::Syntax::Simd::SimdShuffle::blendv(Size::b8, SignBlend::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rax), None), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64)))))) { Refl() }
 
 theorem decodes72: d([0x4C, 0x0F, 0xE9, 0x45, 0x4D]) == Some(Instr::simdInt(SimdInt::binary(PackedOp::psubs(Sign::signed), Size::b16, OrMmx::mmx(MReg(number = bv(0x0, 3)), MmxMem::mem(Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rbp), None), disp = bv(0x000000000000004d, 64), addressSize = Size16Up::b64)))))) { Refl() }
 
@@ -227,7 +227,7 @@ theorem rejects97: rejects(Nil, [0x62, 0x94, 0xDC, 0xDF, 0x7F, 0x6D, 0x11, 0xDB,
 
 theorem rejects98: rejects(Nil, [0x0F, 0x3A, 0x1E, 0x44, 0x95, 0x6A, 0x43, 0xC2, 0x11, 0xC3, 0xEA, 0x0C, 0x43]) == true { Refl() }
 
-theorem decodes99: d([0x66, 0x49, 0x0F, 0x76, 0x45, 0xB7]) == Some(Instr::simdCompare(SimdCompare::pcmpeq(Size::b32, OrMmx::vec(Packed::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::r13), None), disp = bv(0xffffffffffffffb7, 64), addressSize = Size16Up::b64))))))) { Refl() }
+theorem decodes99: d([0x66, 0x49, 0x0F, 0x76, 0x45, 0xB7]) == Some(Instr::simdCompare(x86::Syntax::Simd::SimdCompare::pcmpeq(Size::b32, OrMmx::vec(Packed::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::r13), None), disp = bv(0xffffffffffffffb7, 64), addressSize = Size16Up::b64))))))) { Refl() }
 
 theorem rejects100: rejects(Nil, [0xC5, 0xDC, 0x1F, 0x36, 0x84, 0x0C, 0x31, 0xBD, 0xE8, 0x87, 0x30, 0x91, 0x47]) == true { Refl() }
 
@@ -237,7 +237,7 @@ theorem rejects102: rejects(Nil, [0x62, 0xB3, 0x57, 0xB5, 0x17, 0x04, 0x6F, 0x9F
 
 theorem rejects103: rejects(Nil, [0x48, 0x0F, 0x38, 0x4B, 0x45, 0x6E, 0xCD, 0x39, 0x9F, 0x70, 0x94, 0xE4, 0xAC, 0x2A]) == true { Refl() }
 
-theorem decodes104: d([0x66, 0x0F, 0x38, 0x23, 0x04, 0x9D, 0x6D, 0x96, 0x9D, 0x87]) == Some(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::wd, Unary::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(None, Some(Index(reg = Gpr::rbx, scale = Scale::x4))), disp = bv(0xffffffff879d966d, 64), addressSize = Size16Up::b64)))))) { Refl() }
+theorem decodes104: d([0x66, 0x0F, 0x38, 0x23, 0x04, 0x9D, 0x6D, 0x96, 0x9D, 0x87]) == Some(Instr::simdMove(x86::Syntax::Simd::SimdMove::widen(Sign::signed, Widths::wd, Unary::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(None, Some(Index(reg = Gpr::rbx, scale = Scale::x4))), disp = bv(0xffffffff879d966d, 64), addressSize = Size16Up::b64)))))) { Refl() }
 
 theorem rejects105: rejects(Nil, [0x66, 0x49, 0x0F, 0x0E, 0x04, 0x45, 0x0D, 0xE1, 0x0E, 0x74, 0xF3, 0x58, 0x04, 0x72]) == true { Refl() }
 
@@ -285,7 +285,7 @@ theorem decodes126: d([0x0F, 0x80, 0x84, 0xBD, 0x61, 0x36]) == Some(Instr::branc
 
 theorem rejects127: rejects(Nil, [0xC4, 0xA3, 0x26, 0x83, 0x00, 0x73, 0xE0, 0x96, 0xD8, 0xCC, 0x02, 0x22, 0xCB, 0x4E]) == true { Refl() }
 
-theorem decodes128: d([0xC4, 0xE1, 0xD1, 0x6A, 0x00]) == Some(Instr::simdShuffle(SimdShuffle::unpck(Half::high, Lane::b32, OrMmx::vec(Packed::vex(VexLength::v128, bv(0x00, 5), bv(0x05, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rax), None), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64))))))) { Refl() }
+theorem decodes128: d([0xC4, 0xE1, 0xD1, 0x6A, 0x00]) == Some(Instr::simdShuffle(x86::Syntax::Simd::SimdShuffle::unpck(Half::high, Lane::b32, OrMmx::vec(Packed::vex(VexLength::v128, bv(0x00, 5), bv(0x05, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rax), None), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64))))))) { Refl() }
 
 theorem rejects129: rejects(Nil, [0x62, 0x53, 0x86, 0xAB, 0x14, 0xE2, 0xFD, 0x56, 0xC4, 0x14, 0x2F, 0x69, 0xA2, 0x1A, 0x9C]) == true { Refl() }
 
@@ -321,7 +321,7 @@ theorem rejects144: rejects(Nil, [0xC5, 0x05, 0x90, 0x00, 0xA3, 0xB7, 0xE7, 0x61
 
 theorem rejects145: rejects(Nil, [0xC4, 0xA3, 0x03, 0x05, 0x84, 0x6C, 0x14, 0x1A, 0x09, 0x5D, 0xEC, 0xA6, 0x12, 0x88]) == true { Refl() }
 
-theorem decodes146: d([0x41, 0x0F, 0x38, 0x8B, 0x04, 0xDF]) == Some(Instr::move(Move::movrs(Size::b32, Reg::low(_, Gpr::rax), Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::r15), Some(Index(reg = Gpr::rbx, scale = Scale::x8))), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64)))) { Refl() }
+theorem decodes146: d([0x41, 0x0F, 0x38, 0x8B, 0x04, 0xDF]) == Some(Instr::move(x86::Syntax::General::Move::movrs(Size::b32, Reg::low(_, Gpr::rax), Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::r15), Some(Index(reg = Gpr::rbx, scale = Scale::x8))), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64)))) { Refl() }
 
 theorem decodes147: d([0x48, 0x7E, 0x84]) == Some(Instr::branch(Branch::jcc(Cond::lessOrEqual, Size16Up::b64, bv(0xffffffffffffff84, 64)))) { Refl() }
 
@@ -369,7 +369,7 @@ theorem rejects168: rejects(Nil, [0x66, 0x49, 0x0F, 0x38, 0xE1, 0x6B, 0x73, 0x46
 
 theorem rejects169: rejects(Nil, [0x62, 0xD4, 0xE6, 0xEB, 0x3A, 0x04, 0x84, 0x42, 0x37, 0xD4, 0x66, 0xA7, 0x34, 0x02, 0x72]) == true { Refl() }
 
-theorem decodes170: d([0x66, 0x0F, 0x65, 0x00]) == Some(Instr::simdCompare(SimdCompare::pcmpgt(Size::b16, OrMmx::vec(Packed::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rax), None), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64))))))) { Refl() }
+theorem decodes170: d([0x66, 0x0F, 0x65, 0x00]) == Some(Instr::simdCompare(x86::Syntax::Simd::SimdCompare::pcmpgt(Size::b16, OrMmx::vec(Packed::legacy(bv(0x00, 5), VecMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rax), None), disp = bv(0x0000000000000000, 64), addressSize = Size16Up::b64))))))) { Refl() }
 
 theorem rejects171: rejects(Nil, [0xF3, 0x0F, 0x57, 0xC8, 0x3A, 0xC6, 0x9A, 0x8B, 0x1D, 0xF5, 0x8D, 0x1A, 0xFB]) == true { Refl() }
 
@@ -405,7 +405,7 @@ theorem rejects186: rejects(Nil, [0xF2, 0x0F, 0x38, 0xD7, 0x04, 0x4A, 0xEB, 0x26
 
 theorem rejects187: rejects(Nil, [0x66, 0x49, 0x16, 0xC1, 0x83, 0x56, 0xC8, 0x9A, 0x5C, 0xE8, 0xCB, 0x2F, 0xB6]) == true { Refl() }
 
-theorem decodes188: d([0x0F, 0xB6, 0x44, 0x6D, 0x03]) == Some(Instr::move(Move::extend(Sign::unsigned, Size16Up::b32, Gpr::rax, Size32Down::b8, RegMem::mem(Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rbp), Some(Index(reg = Gpr::rbp, scale = Scale::x2))), disp = bv(0x0000000000000003, 64), addressSize = Size16Up::b64))))) { Refl() }
+theorem decodes188: d([0x0F, 0xB6, 0x44, 0x6D, 0x03]) == Some(Instr::move(x86::Syntax::General::Move::extend(Sign::unsigned, Size16Up::b32, Gpr::rax, Size32Down::b8, RegMem::mem(Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rbp), Some(Index(reg = Gpr::rbp, scale = Scale::x2))), disp = bv(0x0000000000000003, 64), addressSize = Size16Up::b64))))) { Refl() }
 
 theorem rejects189: rejects(Nil, [0xC5, 0x0F, 0x4C, 0xB7, 0x1A, 0x7C, 0x3A, 0xE7, 0xFB, 0x75, 0xA2, 0x39, 0x9C]) == true { Refl() }
 

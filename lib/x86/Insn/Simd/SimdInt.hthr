@@ -1,0 +1,70 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Integer arithmetic and logic on lanes.
+// Translated from Rattle's X86/Insn/Simd/SimdInt.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Insn::Simd::MmxOperand;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Sem;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+
+namespace Shifted {
+    // Inactive words of memory are not read, except under `wordShiftReadsAll`.
+    fn source(x: Shifted, y: Size16Up) → Sem(VecShape::Shape → VecShape::Shape) {
+        match (x, y) {
+            (evex(_, merge(_), _, mem(_)), b16) => { Sem::pure(if (<- Sem::shows(Choice::wordShiftReadsAll)) { Shape::noFaultSuppression } else { Shape::faultSuppression }) },
+            (evex(_, zero(_), _, mem(_)), b16) => { Sem::pure(if (<- Sem::shows(Choice::wordShiftReadsAll)) { Shape::noFaultSuppression } else { Shape::faultSuppression }) },
+            (_, _) => Sem::pure(Shape::faultSuppression)
+        }
+    }
+}
+
+namespace Shape {
+    // A shift count is 128 bits at every vector length, and is read whatever the mask.
+    fn mem128(s: VecShape::Shape) → VecShape::Shape { Shape::noFaultSuppression(s) with { length = Length::v128 } }
+}
+
+namespace SimdInt {
+    // `f` takes a lane of the old destination and of each source.
+    fn runTernary(lane: Size, v: Packed<VecSource>, f: (old, left, right: Bits(Size::bits(lane))) → Bits(Size::bits(lane))) → Sem(Unit) { Operands::run(Packed::operands(|x| x, lane, v), Shape::faultSuppression, |_| Lanes::zipLanes3(Size::bits(lane), f)) }
+
+    // PSLLW PSRLD PSRAW and so on
+    // VPSHLDV VPSHRDV
+    // VPSHLD VPSHRD
+    fn run(x: SimdInt) → Sem(Unit) {
+        match x {
+            binary(op, lane, v) => OrMmx::run(Packed::operands(|x| x, lane), Shape::faultSuppression, |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op)), v),
+            floatLogic(op, p, v) => Operands::run(Packed::operands(|x| x, Precision::lane(SsePrecision::precision(p)), v), Shape::faultSuppression, |_, _| Lanes::zipLanes(Size::bits(Precision::lane(SsePrecision::precision(p))), |a, b| PackedOp::apply(a, b, LogicOp::packedOp(op)))),
+            unary(op, lane, v) => OrMmx::run(Unary::operands(|x| x, lane), Shape::faultSuppression, |_, _, _| Lanes::mapLanes(Size::bits(lane), |a| PackedUnaryOp::apply(a, op)), v),
+            horizontal(pair, v) => OrMmx::run(Packed::operands(Bottom::elim, PairwiseOp::lane(pair)), Shape::faultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Packed::pairwise(Size::bits(PairwiseOp::lane(pair)), |a, b| PackedOp::apply(a, b, PairwiseOp::op(pair)))), v),
+            shift(op, lane, vec(legacy(dst, mem(a)))) => VecOperand::runOnLowHalf(dst, a, Packed::shiftLanes(op, Size16Up::size(lane))),
+            shift(op, lane, v) => OrMmx::run(Packed::operands(VecMem::source, Size16Up::size(lane)), Shape::mem128, |_, _| Packed::shiftLanes(op, Size16Up::size(lane)), v),
+            shiftImm(op, lane, v, count) => { // the same by an immediate, VPROLD VPRORQ
+                OrMmx::run(Unary::operands(|x| x, Size16Up::size(lane)), (<- Shifted::source(v, lane)), |_, _, _| Lanes::mapLanes(Size16Up::bits(lane), |a| ShiftOp::apply(a, Bits::toNat(count), op)), Shifted::embed(v))
+            },
+            doubleShift(direction, lane, v) => runTernary(Size16Up::size(lane), v, |a, b, count| Direction::shiftIn(a, b, Bits::toNat(count) % Size16Up::bits(lane), direction)),
+            doubleShiftImm(direction, lane, v, count) => runTernary(Size16Up::size(lane), v, |_, a, b| Direction::shiftIn(a, b, Bits::toNat(count) % Size16Up::bits(lane), direction)),
+            pmadd(op, v) => OrMmx::run(Packed::operands(VecMem::source, PmaddOp::lane(op)), Shape::noFaultSuppression, |_, _| Lanes::zipLanes(Size::bits(PmaddOp::lane(op)), |a, b| PmaddOp::apply(a, b, op)), v),
+            psadbw(v) => OrMmx::run(Unmasked::operands, Shape::faultSuppression, |_, _| Lanes::zipLanes(64, Packed::byteDistance(64)), v),
+            slidingSum(op, v, control) => Operands::run(Packed::operands(VecMem::source, Size::b16, v), Shape::noFaultSuppression, |n, _, x, y| Bits::ofLanes(n, 128, |i| SlidingSumOp::apply(control, i, Bits::lane(x, 128, i), Bits::lane(y, 128, i), op))),
+            vpdp(element, left, right, overflow, v) => runTernary(Size::b32, v, |old, a, b| Overflow::add(Sign::times(left, right), old, Packed::dotProduct(Size::bits(Size16Down::size(element)), left, right, a, b), overflow)),
+            vpmadd52(half, v) => runTernary(Size::b64, v, |old, a, b| old + Bits::zext(64, Bits::lane(Packed::product52(a, b), 52, Half::index(half)))),
+            vbmac(sum, v) => Operands::run(Unmasked::operands(v), Shape::faultSuppression, |_| Lanes::zipLanes3(256, BitSum::multiplyAdd(sum))),
+            vpternlog(lane, v, table) => runTernary(Size32Up::size(lane), v, Lanes::zipLanes3(1, |a, b, c| Bits::slice(table, Bits::toNat(BitVec::append(BitVec::append(a, b), c)), 1))),
+            phminposuw(encoding, dst, src) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _| Packed::minimumWord)
+        }
+    }
+}

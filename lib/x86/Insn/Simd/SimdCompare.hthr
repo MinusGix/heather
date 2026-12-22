@@ -1,0 +1,58 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Comparison of integer lanes and strings.
+// Translated from Rattle's X86/Insn/Simd/SimdCompare.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Insn::Simd::MmxOperand;
+import x86::Insn::Simd::StrCompare;
+import x86::Insn::Simd::VecMemory;
+import x86::Insn::Simd::VecOperand;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+
+namespace SimdCompare {
+    fn setZeroCarry(zf, cf: Bool) → Sem(Unit) { Registers::setFlags(|f| f with { zf = zf, cf = cf, pf = false, af = false, sf = false, of = false }) }
+
+    // ZF: no bit of `b` is in `a`. CF: every bit of `b` is in `a`.
+    fn setTestFlags({ n: Nat }, a, b: Bits(n)) → Sem(Unit) { setZeroCarry(beq(a & b, bv(0, n)), beq(a & b, b)) }
+
+    fn compareLanes(predicate: IntPredicate, lane: Size, v: OrMmx<Packed<Bottom>>) → Sem(Unit) { OrMmx::run(Packed::operands(Bottom::elim, lane), Shape::faultSuppression, |_, _, a, b| Lanes::zipLanes(Size::bits(lane), |x, y| Packed::filled(Size::bits(lane), IntPredicate::holds(x, y, predicate)), a, b), v) }
+
+    fn run(x: SimdCompare) → Sem(Unit) {
+        match x {
+            pcmpeq(lane, v) => compareLanes(IntPredicate::equal, lane, v),
+            pcmpgt(lane, v) => compareLanes(IntPredicate::greater, lane, v),
+            vpcmp(predicate, lane, v) => { // VPCMP VPTESTM VPTESTNM
+                let pair <- VecOperand::readPair(MaskOperands::shape(lane, v), v.left, v.right);
+                VecOperand::writeBits(MaskOperands::shape(lane, v), v.dst, |i| IntPredicate::holds(Bits::lane(pair.fst, Size::bits(lane), i), Bits::lane(pair.snd, Size::bits(lane), i), predicate))
+            },
+            ptest(form, left, right) => {
+                let pair <- VecOperand::readPair(VecForm::shape(Bottom::elim, Size::b64, form), left, VecMem::source(right));
+                setTestFlags(pair.fst, pair.snd)
+            },
+            vtest(lane, length, left, right) => {
+                let pair <- VecOperand::readPair(Shape::whole(Encoding::vex, VexLength::length(length), Size32Up::size(lane)), left, VecMem::source(right));
+                setTestFlags(Packed::signBits(Size32Up::bits(lane), pair.fst), Packed::signBits(Size32Up::bits(lane), pair.snd))
+            },
+            vpconflict(lane, v) => Operands::run(Unary::operands(|x| x, Size32Up::size(lane), v), Shape::noFaultSuppression, |_, _, _, x| Packed::conflicts(Size32Up::bits(lane), x)),
+            vp2intersect(lane, length, pair, left, right) => {
+                let pair' <- VecOperand::readPair(Shape::whole(Encoding::evex, length, Size32Up::size(lane)), left, right);
+                <- VecMemory::writeMask(KReg(number = BitVec::append(pair, bv(0, 1))), Packed::occursIn(Size32Up::bits(lane), pair'.fst, pair'.snd));
+                VecMemory::writeMask(KReg(number = BitVec::append(pair, bv(1, 1))), Packed::occursIn(Size32Up::bits(lane), pair'.snd, pair'.fst))
+            },
+            pcmpstr(encoding, left, right, control) => StrCompare::run(control, encoding, left, right)
+        }
+    }
+}

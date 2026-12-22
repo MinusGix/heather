@@ -30,3 +30,10 @@ Xen and kvm-unit-tests (GPL-2.0), VirtualBox (GPL-3.0), illumos (CDDL), and Free
 OpenBSD (BSD licenses). The documents in docs name the project at many of them.
 
 The files from XED and Lean are in ../third_party, and links to them stand in their places here.
+
+The terms in ../third_party/cephes/readme are:
+
+Some software in this archive may be from the book _Methods and Programs for Mathematical
+Functions_ (Prentice-Hall or Simon & Schuster International, 1989) or from the Cephes Mathematical
+Library, a commercial product. In either event, it is copyrighted by the author. What you see here
+may be used freely but it comes with no support or guarantee. Stephen L. Moshier.

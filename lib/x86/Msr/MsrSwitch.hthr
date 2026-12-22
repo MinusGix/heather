@@ -1,0 +1,61 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Bits of platform MSRs that take something away from programs. `CpuModel.cpuid` describes the
+// processor with none applied. SDM 1 21.1.5 and 4 Tables 2-2 and 2-20, APM 2 3.2.10.
+// Translated from Rattle's X86/Msr/MsrSwitch.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Msr::AmdMsr;
+import x86::Msr::IntelMsr;
+import x86::Msr::PlatformMsr;
+import x86::Sem::Sem;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+// Applies when the bit has the given value.
+record MsrSwitch {
+    reg: Nat,
+    bit: Nat,
+    value: Bool
+}
+
+namespace MsrSwitch {
+    fn noSpeedStep → MsrSwitch { MsrSwitch(reg = IntelMsr::miscEnable, bit = 16, value = false) }
+
+    fn noMonitor → MsrSwitch { MsrSwitch(reg = IntelMsr::miscEnable, bit = 18, value = false) }
+
+    fn fewLeaves → MsrSwitch { MsrSwitch(reg = IntelMsr::miscEnable, bit = 22, value = true) }
+
+    fn noExecuteOff → MsrSwitch { MsrSwitch(reg = IntelMsr::miscEnable, bit = 34, value = true) }
+
+    fn noTurbo → MsrSwitch { MsrSwitch(reg = IntelMsr::miscEnable, bit = 38, value = true) }
+
+    fn kernelOnlyMonitor → MsrSwitch { MsrSwitch(reg = AmdMsr::hwcr, bit = 10, value = false) }
+
+    fn smmLocked → MsrSwitch { MsrSwitch(reg = AmdMsr::hwcr, bit = 0, value = true) }
+
+    fn svmDisabled → MsrSwitch { MsrSwitch(reg = AmdMsr::vmCr, bit = 4, value = true) }
+
+    fn hiddenRdseed → MsrSwitch { MsrSwitch(reg = AmdMsr::cpuid7Features, bit = 18, value = false) }
+
+    fn transactionControls → List<Nat> { [IntelMsr::tsxForceAbort, IntelMsr::tsxCtrl] }
+
+    fn transactionsAbort → List<MsrSwitch> { List::map(|reg| MsrSwitch(reg = reg, bit = 0, value = true), transactionControls) }
+
+    fn hiddenTransactions → List<MsrSwitch> { List::map(|reg| MsrSwitch(reg = reg, bit = 1, value = true), transactionControls) }
+
+    // Intel's bit is in application note 323850, not the SDM.
+    fn kernelOnlyCpuid → List<MsrSwitch> { [MsrSwitch(reg = IntelMsr::miscFeatureEnables, bit = 0, value = true), MsrSwitch(reg = AmdMsr::hwcr, bit = 35, value = true)] }
+
+    // The features that CPUID stops reporting.
+    fn hidden → List<Pair<MsrSwitch, List<Feature>>> { append([MkPair(noSpeedStep, [Feature::speedStep]), MkPair(noMonitor, [Feature::monitor, Feature::mwait]), MkPair(noExecuteOff, [Feature::nx]), MkPair(noTurbo, [Feature::turbo]), MkPair(hiddenRdseed, [Feature::rdseed])], List::map(|x| MkPair(x, [Feature::hle, Feature::rtm]), hiddenTransactions)) }
+
+    // Chosen again at each check if the platform does not hold the register.
+    fn applies(x: MsrSwitch) → Sem(Bool) { Sem::pure(Option::any(|v| beq(Bits::bit(v, x.bit), x.value), (<- PlatformMsr::setting(x.reg)))) }
+
+    fn anyApplies(all: List<MsrSwitch>) → Sem(Bool) { Sem::pure(List::contains((<- Sem::mapM(applies, all)), true)) }
+}

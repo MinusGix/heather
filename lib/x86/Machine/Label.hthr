@@ -1,0 +1,66 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// What a step of the machine shows.
+// Translated from Rattle's X86/Machine/Label.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Lts;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Platform;
+import x86::Machine::Processor;
+import x86::State::Apic;
+import x86::Std::Fin;
+import x86::Std::Nat;
+
+inductive Label(n: Nat) {
+    processor(i: Fin(n), e: ProcessorEvent),
+    // An internal step of the memory system, such as a store leaving a buffer.
+    memory(a: Agent<Fin(n)>),
+    device(d: Nat, e: DeviceAccess),
+    deviceInterrupt(m: ApicMessage),
+    // The clock of a processor advances.
+    tick(i: Fin(n)),
+    // A timer of processor `i` counts down or fires.
+    timer(i: Fin(n), which: TimerKind),
+    // A processor drops translations for INVLPGB.
+    shootdown(x: PendingShootdown(n)),
+    // A step of another part of a larger system. The machine itself never takes it.
+    silent
+}
+
+namespace Label {
+    // The event memory serves in a step, walks and prefetches included. A store leaving a buffer is not
+    // one, nor is a shootdown.
+    fn access({ n: Nat }, x: Label(n)) → Option<Pair<Agent<Fin(n)>, MemEvent>> {
+        match x {
+            processor(i, e) => Option::map(|x| MkPair(Agent::processor(i), x), ProcessorEvent::access(e)),
+            device(d, e) => Some(MkPair(Agent::device(d), DeviceAccess::event(e))),
+            memory(_) => None,
+            deviceInterrupt(_) => None,
+            tick(_) => None,
+            timer(_, _) => None,
+            shootdown(_) => None,
+            silent => None
+        }
+    }
+
+    fn closed({ n: Nat }, interrupts: ApicMessage → Bool, y: Label(n)) → Bool {
+        match y {
+            device(_, _) => false,
+            deviceInterrupt(m) => interrupts(m),
+            processor(_, _) => true,
+            memory(_) => true,
+            tick(_) => true,
+            timer(_, _) => true,
+            shootdown(_) => true,
+            silent => true
+        }
+    }
+}
+
+namespace Lts {
+    // The system whose devices start no access and send only the messages in `interrupts`, whatever
+    // processors do with ports. Stores that devices buffered earlier may still land. A processor's
+    // counters, sensors, error reports and power feedback count as devices.
+    fn closed<σ>({ n: Nat }, S: Lts(Label(n), σ), interrupts: ApicMessage → Bool) → Lts(Label(n), σ) { |s, l, t| Pair<S(s, l, t), Label::closed(interrupts, l) == true> }
+}

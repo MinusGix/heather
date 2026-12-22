@@ -1,0 +1,112 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// The events of a run, and the order in which they take effect.
+// Translated from Rattle's X86/Theory/Runs.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Init::Basic;
+import x86::Machine::Label;
+import x86::Machine::Memory;
+import x86::Machine::Processor;
+import x86::Machine::ReadAhead;
+import x86::Machine::Request;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace MemEvent {
+    fn isData(x: MemEvent) → Bool {
+        match x {
+            load(_) => true,
+            store(_, _) => true,
+            rmw(_, _) => true,
+            fence(_) => true,
+            fetch(_, _) => false,
+            prefetch(_) => false,
+            walkRead(_, _) => false,
+            walkUpdate(_) => false
+        }
+    }
+}
+
+namespace Label {
+    // The load, store, update or fence of a step, whether memory or bytes read `early` answer it.
+    fn dataAccess({ n: Nat }, x: Label(n)) → Option<Pair<Agent<Fin(n)>, MemEvent>> {
+        match x {
+            processor(i, memory(e)) => if MemEvent::isData(e) { Some(MkPair(Agent::processor(i), e)) } else { None },
+            processor(i, early(e)) => if MemEvent::isData(e) { Some(MkPair(Agent::processor(i), e)) } else { None },
+            device(d, e) => Some(MkPair(Agent::device(d), DeviceAccess::event(e))),
+            processor(_, _) => None,
+            memory(_) => None,
+            deviceInterrupt(_) => None,
+            tick(_) => None,
+            timer(_, _) => None,
+            shootdown(_) => None,
+            silent => None
+        }
+    }
+}
+
+namespace ReadAhead {
+    // No bytes are held, and a read ahead cannot miss a flag in a shared byte.
+    fn unused(shared: PAddr → Bool, x: ReadAhead) → Bool { List::isEmpty(x.reads) && (! List::any(x.marked, |y| shared(y.addr))) }
+}
+
+namespace ProcessorEvent {
+    // The event may take effect before it shows. An early answer takes effect when its bytes were read.
+    // So do the stores, and the fences other than `drain`, that its processor made in between.
+    fn moves(x: ProcessorEvent) → Bool {
+        match x {
+            memory(fence(drain)) => false,
+            early(_) => true,
+            memory(store(_, _)) => true,
+            memory(fence(_)) => true,
+            tau => false,
+            memory(_) => false,
+            platform(_, _) => false,
+            receive(_) => false,
+            commit(_, _) => false,
+            raise(_) => false,
+            interrupt(_) => false,
+            speculative(_) => false,
+            evict => false
+        }
+    }
+
+    // Later events of the same processor stay behind it.
+    fn blocks(x: ProcessorEvent) → Bool {
+        match x {
+            memory(walkRead(_, _)) => false,
+            memory(_) => true,
+            early(_) => true,
+            raise(_) => true,
+            interrupt(_) => true,
+            platform(portIn(_), _) => true,
+            platform(portOut(_, _), _) => true,
+            tau => false,
+            platform(_, _) => false,
+            receive(_) => false,
+            commit(_, _) => false,
+            speculative(_) => false,
+            evict => false
+        }
+    }
+}
+
+namespace Label {
+    // An event that moves passes all but the blocking events of its own processor. So each agent's
+    // loads, stores, updates and fences stay in order.
+    fn passes({ n: Nat }, later, earlier: Label(n)) → Bool {
+        match (later, earlier) {
+            (processor(i, e), processor(j, f)) => ProcessorEvent::moves(e) && (bne(i, j) || (! ProcessorEvent::blocks(f))),
+            (processor(_, e), _) => ProcessorEvent::moves(e),
+            (_, _) => false
+        }
+    }
+}
+
+// The orders reached by moving an element ahead of one that it `passes`.
+inductive Reordered<α>(passes: (later, earlier: α) → Bool, xs: List<α>): List<α> → Sort {
+    same: Reordered(passes, xs, xs),
+    swap(before: List<α>, x, y: α, after: List<α>, start: Reordered(passes, xs, append(before, Cons(x, Cons(y, after)))), allowed: passes(y, x) == true): Reordered(passes, xs, append(before, Cons(y, Cons(x, after))))
+}

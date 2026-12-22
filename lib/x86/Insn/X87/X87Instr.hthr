@@ -1,0 +1,349 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// x87 instructions: what each does, then the bookkeeping they share.
+// Translated from Rattle's X86/Insn/X87/X87Instr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Extended;
+import x86::Arith::Ieee;
+import x86::Arith::Scalar;
+import x86::Arith::Series;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::X87::Arithmetic;
+import x86::Insn::X87::Environment;
+import x86::Insn::X87::LoadStore;
+import x86::Insn::X87::Stack;
+import x86::Insn::X87::Wait;
+import x86::Sem::Access;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Translation;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::X87Instr;
+
+namespace X87Instr {
+    // FCOMI clears OF, SF and AF, except under `fcomiKeepsFlags`.
+    fn clearOtherFlags → Sem(Unit) {
+        let old = (<- Sem::regs).flags;
+        Sem::unlessShownIf(Choice::fcomiKeepsFlags, old.of || old.sf || old.af, Registers::setFlags(|f| f with { of = false, sf = false, af = false }))
+    }
+
+    // A denormal is pushed even if its exception is unmasked, except under `denormalLoadStops`. SDM
+    // 2 FLD.
+    fn pushLoaded(x: Bits(80)) → Sem(Unit) { Sem::unlessShownIf(Choice::denormalLoadStops, X87::stopped((<- Stack::x87), [FloatException::denormal]), Stack::pushSt(x)) }
+
+    fn popTwice → Sem(Unit) {
+        <- Stack::popSt;
+        Stack::popSt
+    }
+}
+
+namespace X87Cond {
+    fn toCond(x: X87Cond) → Cond {
+        match x {
+            below => Cond::below,
+            equal => Cond::equal,
+            belowOrEqual => Cond::belowOrEqual,
+            unordered => Cond::parityEven,
+            notBelow => Cond::aboveOrEqual,
+            notEqual => Cond::notEqual,
+            notBelowOrEqual => Cond::above,
+            notUnordered => Cond::parityOdd
+        }
+    }
+}
+
+namespace X87Numeric {
+    // FST FIST
+    // FCOM FICOM
+    // FCOMPP FUCOMPP
+    fn exec_match(cond: X87Cond, x, y: Option<Bits(80)>) → Sem(Unit) {
+        match (x, y) {
+            (Some(x), Some(y)) => { Stack::writeSt(X87::st0, if Cond::holds((<- Sem::regs).flags, X87Cond::toCond(cond)) { y } else { x }) },
+            (_, _) => Stack::writeSt(X87::st0, Extended::indefinite)
+        }
+    }
+
+    fn exec(x: X87Numeric) → Sem(Unit) {
+        match x {
+            fld(src) => { // FLD FILD FBLD
+                X87Instr::pushLoaded((<- StMem::loaded(src)))
+            },
+            fldConst(c) => { Stack::pushSt((<- Stack::beforePush(Extended::indefinite, X87Constant::value(c)))) },
+            fst(dst) => StMem::writeTop(X87Format::short, dst),
+            fstp(dst) => { // FSTP FISTP FBSTP
+                <- StMem::writeTop(|x| x, dst);
+                Stack::popSt
+            },
+            fstpnce(i) => {
+                let f <- Stack::x87;
+                <- Sem::when(X87::holds(f, X87::st0), Stack::writeSt(i, X87::st(f, X87::st0)));
+                Stack::popSt
+            },
+            fisttp(size, a) => {
+                <- LoadStore::writeConverted(a, |_| Extended::toSigned(Size16Up::bits(size), RoundMode::towardZero));
+                Stack::popSt
+            },
+            fxch(i) => {
+                let x <- Stack::copySt(X87::st0);
+                <- Stack::writeSt(X87::st0, (<- Stack::copySt(i)));
+                Stack::writeSt(i, x)
+            },
+            fcmov(cond, i) => { exec_match(cond, (<- Stack::readSt(X87::st0)), (<- Stack::readSt(i))) },
+            arithSt0(op, src) => { // FADD FSUBR FIADD FIDIVR and so on
+                X87Op::run(op, X87::st0, (<- StMem::value(src)))
+            },
+            arithSti(op, dst, after) => {
+                // FADD FMUL FSUB FSUBR FDIV FDIVR, and FADDP and so on
+                <- X87Op::run(op, dst, (<- Stack::valueSt(X87::st0)));
+                Pop::run(after)
+            },
+            fcom(src, after) => Arithmetic::compareTop(CompareKind::signaling, StMem::value(src), Pop::run(after), Arithmetic::setCodes),
+            fucom(src, after) => Arithmetic::compareTop(CompareKind::quiet, Stack::valueSt(src), Pop::run(after), Arithmetic::setCodes),
+            fcompp(kind) => Arithmetic::compareTop(kind, Stack::valueSt(X87::st1), X87Instr::popTwice, Arithmetic::setCodes),
+            fcomi(kind, src, after) => { // FCOMI FUCOMI
+                <- X87Instr::clearOtherFlags;
+                Arithmetic::compareTop(kind, Stack::valueSt(src), Pop::run(after), |zf, pf, cf| Registers::setFlags(|f| f with { zf = zf, pf = pf, cf = cf }))
+            },
+            ftst => Arithmetic::compareTop(CompareKind::signaling, Sem::pure(X87Value::number(FloatValue::finite(false, 0), false)), Sem::pure(()), Arithmetic::setCodes),
+            fxam => Arithmetic::execFxam,
+            fprem(op) => Arithmetic::adjustTop(X87Value::isInfinite, FpremOp::remainder(op)),
+            fscale => Arithmetic::adjustTop(X87Value::isZero, |x, y| Sem::pure(Extended::scale(x, y))),
+            fabs => Arithmetic::changeSign(|_| false),
+            fchs => Arithmetic::changeSign(|s| ! s),
+            fsqrt => {
+                let root: FloatValue → FloatValue → Sem(ExactResult) = |x, _| Sem::pure(Ieee::sqrt(Extended::format, x));
+                Arithmetic::computeInto(X87::st0, (<- Stack::chosenPrecision), root, (<- Stack::valueSt(X87::st0)))
+            },
+            frndint => { Arithmetic::computeInto(X87::st0, (<- Stack::fullPrecision), |x, _| Arithmetic::roundToWhole(x), (<- Stack::valueSt(X87::st0))) },
+            fxtract => {
+                let x <- Stack::beforePush(X87Value::unsupported, Stack::valueSt(X87::st0));
+                <- Stack::writeSt(X87::st0, (<- Stack::computeOne(Extended::exponent, x)));
+                Stack::pushSt((<- Stack::computeOne(Extended::significand, x)))
+            },
+            trigonometric(op) => Trigonometric::run(op),
+            fpatan => Arithmetic::approximatedTwo(ChipResult::atan, Series::fpatan),
+            f2xm1 => Arithmetic::execF2xm1,
+            fyl2x => Arithmetic::approximatedTwo(ChipResult::log2, Series::fyl2x),
+            fyl2xp1 => Arithmetic::execFyl2xp1,
+            ffree(i, after) => {
+                <- Stack::freeSt(i);
+                Pop::run(after)
+            },
+            fincstp => Stack::moveTop(bv(1, 3)),
+            fdecstp => Stack::moveTop(BitVec::neg(bv(1, 3))),
+            fnop => Sem::pure(())
+        }
+    }
+
+    // The condition codes that are zero unless the instruction sets them.
+    fn clearCodes(x: X87Numeric) → Sem(Unit) {
+        match x {
+            fcmov(_, _) => Sem::pure(()),
+            fnop => Sem::pure(()),
+            fcomi(_, _, _) => { Sem::whenShownIf(Choice::fcomiClearsC1, (<- Stack::x87).status.c1, Stack::setC1(false)) },
+            fprem(_) => Stack::setX87Status(|s| s with { c1 = false, c2 = false }),
+            trigonometric(_) => Stack::setX87Status(|s| s with { c1 = false, c2 = false }),
+            _ => Stack::setC1(false)
+        }
+    }
+}
+
+namespace X87Instr {
+    // Chips keep the codes that SDM 1 8.1.3.2 leaves undefined.
+    fn mayUndefine(codes: Sem(Unit)) → Sem(Unit) { Sem::whenShown(Choice::unsetCodesFree, codes) }
+}
+
+namespace X87Numeric {
+    fn undefineCodes(x: X87Numeric) → Sem(Unit) {
+        match x {
+            fcom(_, _) => Sem::pure(()),
+            fucom(_, _) => Sem::pure(()),
+            fcompp(_) => Sem::pure(()),
+            fcomi(_, _, _) => Sem::pure(()),
+            ftst => Sem::pure(()),
+            fxam => Sem::pure(()),
+            fprem(_) => Sem::pure(()),
+            trigonometric(_) => X87Instr::mayUndefine(Stack::undefineC3C0),
+            ffree(_, _) => X87Instr::mayUndefine(Stack::undefineAllCodes),
+            fnop => X87Instr::mayUndefine(Stack::undefineAllCodes),
+            _ => X87Instr::mayUndefine(Stack::undefineC3C2C0)
+        }
+    }
+
+    // The exceptions that stop the instruction if unmasked. Comparisons stop themselves.
+    fn stops(x: X87Numeric) → List<FloatException> {
+        match x {
+            fcom(_, _) => Nil,
+            fucom(_, _) => Nil,
+            fcompp(_) => Nil,
+            fcomi(_, _, _) => Nil,
+            ftst => Nil,
+            fld(_) => [FloatException::invalid],
+            fst(_) => Stack::storeStops,
+            fstp(_) => Stack::storeStops,
+            fisttp(_, _) => Stack::storeStops,
+            _ => Stack::operandStops
+        }
+    }
+
+    fn memory(x: X87Numeric) → Option<Address> {
+        match x {
+            fld(mem(_, a)) => Some(a),
+            fstp(mem(_, a)) => Some(a),
+            fisttp(_, a) => Some(a),
+            fst(mem(_, a)) => Some(a),
+            arithSt0(_, mem(_, a)) => Some(a),
+            fcom(mem(_, a), _) => Some(a),
+            fld(reg(_)) => None,
+            fstp(reg(_)) => None,
+            fst(reg(_)) => None,
+            arithSt0(_, reg(_)) => None,
+            fcom(reg(_), _) => None,
+            fldConst(_) => None,
+            fstpnce(_) => None,
+            fxch(_) => None,
+            fcmov(_, _) => None,
+            arithSti(_, _, _) => None,
+            fucom(_, _) => None,
+            fcompp(_) => None,
+            fcomi(_, _, _) => None,
+            fprem(_) => None,
+            trigonometric(_) => None,
+            ffree(_, _) => None,
+            ftst => None,
+            fxam => None,
+            fabs => None,
+            fchs => None,
+            fsqrt => None,
+            frndint => None,
+            fscale => None,
+            fxtract => None,
+            f2xm1 => None,
+            fyl2x => None,
+            fyl2xp1 => None,
+            fpatan => None,
+            fincstp => None,
+            fdecstp => None,
+            fnop => None
+        }
+    }
+}
+
+namespace X87Instr {
+    // Neither manual promises that an address tag is recorded. APM 2 5.10.3.
+    fn recordData(x: Option<Address>) → Sem(Unit) {
+        match x {
+            Some(a) => {
+                let r <- Sem::regs;
+                let offset <- ReadWrite::effectiveAddress(a);
+                let tag <- if Segmentation::tagged(r, offset) { Sem::anyBits(16) } else { Sem::pure(Bits::slice(offset, 48, 16)) };
+                let selector = Selector::toBits(Regs::segment(r, a.seg).selector);
+                Stack::setX87(|f| f with { lastData = Bits::splice(offset, 48, tag), lastDs = selector })
+            },
+            None => Sem::whenShown(Choice::dataPointerLost, {
+                let x <- Sem::anyBits(80);
+                Stack::setX87(|f| f with { lastData = Bits::zext(64, x), lastDs = Bits::slice(x, 64, 16) })
+            })
+        }
+    }
+
+    // Note the instruction for exception handlers. SDM 1 8.1.8 and 8.1.9, APM 1 6.2.5.
+    fn recordInstruction(opcode: Bits(11), data: Option<Address>) → Sem(Unit) {
+        let start <- Sem::startRegs;
+        let pending = X87::pending((<- Stack::x87));
+        <- Stack::setX87(|f| f with { lastIp = start.rip, lastCs = Selector::toBits(start.cs.selector) });
+        <- Sem::when(pending || (! (<- Sem::quirk(Quirk::opcodeOnException))), Stack::setX87(|f| f with { lastOpcode = opcode }));
+        Sem::when(pending || (! CpuModel::has((<- Sem::cpu), Feature::x87DataOnException)), recordData(data))
+    }
+
+    fn waits(x: X87Instr) → Bool {
+        match x {
+            numeric(_, _) => true,
+            fldcw(_) => true,
+            fldenv(_, _) => true,
+            frstor(_, _) => true,
+            fwait => true,
+            fnstcw(_) => false,
+            fnstsw(_) => false,
+            fnstenv(_, _) => false,
+            fnsave(_, _) => false,
+            fninit => false,
+            fnclex => false,
+            feni => false,
+            fdisi => false,
+            fsetpm => false
+        }
+    }
+
+    // FWAIT keeps the condition codes: FSTSW is FWAIT then FNSTSW, and must see them.
+    // FENI, FDISI and FSETPM are obsolete and do nothing.
+    fn exec(x: X87Instr) → Sem(Unit) {
+        match x {
+            numeric(opcode, i) => Stack::withOwnExceptions({
+                <- X87Numeric::clearCodes(i);
+                <- Stack::stoppable(X87Numeric::stops(i), X87Numeric::exec(i));
+                <- X87Numeric::undefineCodes(i);
+                recordInstruction(opcode, X87Numeric::memory(i))
+            }),
+            fldcw(src) => {
+                let x <- ReadWrite::readMem(Size::b16, src);
+                <- Stack::setX87(|f| f with { control = X87Control::ofBits(x) });
+                mayUndefine(Stack::undefineAllCodes)
+            },
+            fnstcw(dst) => {
+                <- Access::store((<- ReadWrite::locateMem(dst, 2, AccessKind::write)), X87Control::toBits((<- Stack::x87).control));
+                mayUndefine(Stack::undefineAllCodes)
+            },
+            fnstsw(Some(dst)) => {
+                <- Access::store((<- ReadWrite::locateMem(dst, 2, AccessKind::write)), X87::statusWord((<- Stack::x87)));
+                mayUndefine(Stack::undefineAllCodes)
+            },
+            fnstsw(None) => {
+                <- ReadWrite::writeGpr(Size::b16, Gpr::rax, X87::statusWord((<- Stack::x87)));
+                mayUndefine(Stack::undefineAllCodes)
+            },
+            fldenv(layout, src) => Environment::restoreX87(layout, 0, src),
+            fnstenv(layout, dst) => {
+                <- Environment::saveX87(layout, 0, dst);
+                <- Stack::setX87(|f| f with { control = f.control with { masked = Table::const_(true) } });
+                mayUndefine(Stack::undefineAllCodes)
+            },
+            frstor(layout, src) => Environment::restoreX87(layout, 8, src),
+            fnsave(layout, dst) => {
+                <- Environment::saveX87(layout, 8, dst);
+                Environment::execFninit
+            },
+            fninit => Environment::execFninit,
+            fnclex => {
+                <- Stack::setX87Status(|s| s with { raised = Table::const_(false), stackFault = false });
+                mayUndefine(Stack::undefineAllCodes)
+            },
+            fwait => Sem::pure(()),
+            feni => Sem::pure(()),
+            fdisi => Sem::pure(()),
+            fsetpm => Sem::pure(())
+        }
+    }
+
+    fn run(i: X87Instr) → Sem(Unit) {
+        <- Sem::when(waits(i), Wait::x87Wait);
+        exec(i)
+    }
+}

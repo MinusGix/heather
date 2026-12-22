@@ -1,0 +1,54 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The x86 instruction set: what a processor does at each entry point. The type `Isa` is in
+// `Machine/Processor`.
+// Translated from Rattle's X86/Isa.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Cycle;
+import x86::Delivery::Delivery;
+import x86::Delivery::Startup;
+import x86::Delivery::UserDelivery;
+import x86::Delivery::Yield;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Virt;
+import x86::Virt::Cycle;
+import x86::Virt::Svm::Branch;
+
+namespace EntryPoint {
+    fn run(cycle: Sem(Unit), y: EntryPoint) → Sem(Unit) {
+        match y {
+            instruction => cycle,
+            exception(e) => {
+                <- Yield::yieldToInit(e);
+                Delivery::afterRaise(e)
+            },
+            accepted(deliver(e), stopped) => {
+                <- Delivery::afterHiddenExit;
+                if Regs::notifiedBy((<- Sem::regs), e) { UserDelivery::notify(stopped) } else { Delivery::run(e) }
+            },
+            accepted(user, _) => {
+                <- Delivery::afterHiddenExit;
+                UserDelivery::run
+            },
+            accepted(init, _) => Startup::init,
+            accepted(ignoredInit, _) => Sem::stop(Stop::shutdown),
+            accepted(sipi(page), _) => Startup::sipi(page),
+            accepted(diverted(_), _) => Sem::stuck(Unmodelled::system)
+        }
+    }
+}
+
+namespace Isa {
+    // Stuck on encodings outside `subset`. Guests and their hosts use the cycle of `Virt/Cycle`.
+    fn isaWithin(subset: InstrSet) → Isa { |cpu, r, entry| if Regs::runsPlainly(r) { Sem::run(EntryPoint::run(Cycle::cycleWithin(subset), entry), cpu, r) } else if Virt::inGuest(r.virt) { Sem::run(Virt::asGuest(EntryPoint::run(Virt::cycleWithin(subset)), entry), cpu, Regs::before(r, entry)) } else { Sem::run(EntryPoint::run(Virt::cycleWithin(subset), entry), cpu, Regs::before(r, entry)) } }
+
+    // Every modelled instruction.
+    fn x86Isa → Isa { isaWithin(|_, _, _| true) }
+}

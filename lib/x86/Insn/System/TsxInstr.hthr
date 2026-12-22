@@ -1,0 +1,49 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Transactions. No modelled state has an RTM transaction. A lock that HLE elides shows only in
+// XTEST.
+// Translated from Rattle's X86/Insn/System/TsxInstr.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Size;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Msr::MsrSwitch;
+import x86::Sem::ControlFlow;
+import x86::Sem::Fault;
+import x86::Sem::Registers;
+import x86::Sem::Sem;
+import x86::Sem::Stack;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Syntax::System;
+
+namespace TsxInstr {
+    fn run(x: TsxInstr) → Sem(Unit) {
+        match x {
+            xbegin(offset) => {
+                let r <- Sem::regs;
+                let disabled <- MsrSwitch::anyApplies(MsrSwitch::transactionsAbort);
+                <- Fault::stuckUnless(disabled || CpuModel::has((<- Sem::cpu), Feature::rtmAlwaysAborts));
+                <- Stack::jump(Size32Up::wrap(Regs::addressWidth(r), r.rip + offset));
+                <- ReadWrite::writeGpr(Size::b32, Gpr::rax, bv(0, 32));
+                Sem::whenShown(Choice::xbeginResetsTracker, ControlFlow::setTracker(Tracker::idle))
+            },
+            xabort(_) => Sem::pure(()),
+            xsusldtrk => Sem::pure(()),
+            xresldtrk => Sem::pure(()),
+            xend => Fault::gp,
+            xtest => {
+                let elided <- Sem::showsIf(Choice::lockElided, CpuModel::has((<- Sem::cpu), Feature::hle));
+                Registers::setOnlyFlag(Flag::zf, ! elided)
+            }
+        }
+    }
+}

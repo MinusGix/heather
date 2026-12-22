@@ -1,0 +1,82 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Loading CR3 under PAE paging reads the four top entries. SDM 3A 5.4.1, APM 2 5.5.3.
+// Translated from Rattle's X86/Sem/PageRoot.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Machine::Guest::GuestWalk;
+import x86::Machine::Guest::NestedEntry;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Machine::Walk;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace PageRoot {
+    // The low bits of CR3 that count without context identifiers: two cache controls, and under PAE
+    // paging part of the address.
+    fn usedRootBits(r: Paging) → Bits(12) { if beq(Walk::topLevel(r), PageLevel::paePdpt) { bv(0xFF8, 12) } else { bv(0x18, 12) } }
+
+    // The physical address of a guest-physical one. Without nested paging they are equal.
+    fn hostAddress(a: PAddr, kind: AccessKind) → Sem(PAddr) { if Option::isSome(Paging::nested(Regs::paging((<- Sem::regs)))) { Sem::lift(Physical::translatePhysical(a, kind)) } else { Sem::pure(a) } }
+
+    // The top entries, if `r` loads them. APM 2 15.25.10, SDM 3C 32.4.6.2.
+    fn pdptes(r: Paging) → Sem(List<PageEntry>) {
+        if (! Paging::usesPae(r)) || Paging::usesNpt(r) { Sem::pure(Nil) } else {
+            let table <- hostAddress(Walk::topTable(r), AccessKind::read);
+            <- Sem::when((! Paging::usesEpt(r)) && Paging::onApicAccessPage(r, table), Sem::stuck(Unmodelled::controlBlock));
+            <- Sem::when(! (<- Sem::ask(Req::virt(VirtReq::isRam(table)))), Sem::stuck(Unmodelled::memory));
+            Sem::parAll(List::map(|i| Access::load(64, List::range'(table + (8 * i), 8)), List::range(4)))
+        }
+    }
+
+    // 32-bit paging with the upper half of CR3 set is not modelled where that half may count.
+    fn checkShortRoot(r: Paging) → Sem(Unit) {
+        let wide = r.cr0.pg && (! r.cr4.pae) && bne(r.cr3.frame >> 20, bv(0, 40));
+        Fault::stuckIf(wide && (<- Sem::quirk(Quirk::shortPagingWideRoot)))
+    }
+
+    // The top entries with reserved bits.
+    fn badPdptes(r: Paging, top: List<PageEntry>) → Sem(List<PageEntry>) {
+        let c <- Sem::cpu;
+        Sem::pure(List::filter(|e| PageEntry::hasReservedBit(e, c, r, PageLevel::paePdpt), top))
+    }
+
+    fn keepPdptes(top: List<PageEntry>) → Sem(Unit) { Sem::when(Paging::usesEpt(Regs::paging((<- Sem::regs))) && (! List::isEmpty(top)), Sem::persist(|r| r with { virt = r.virt with { space = r.virt.space with { pdptes = top } } })) }
+
+    fn dropPdptes → Sem(Unit) { Sem::when(Paging::usesPae(Regs::paging((<- Sem::regs))), Sem::ask(Req::changeTlb(TlbOp::dropPdptes))) }
+
+    // Run when an exception is raised (`Tlb.afterFault`). Faults in the second table are left to
+    // `TlbOp.settle`.
+    fn dropFaulted(x: Exception) → Sem(Unit) {
+        match x {
+            pageFault(_, _, nested(_)) => Sem::pure(()),
+            pageFault(la, acc, _) => Sem::ask(Req::changeTlb(TlbOp::faulted(la, acc))),
+            _ => Sem::pure(())
+        }
+    }
+
+    // Change the registers, then the cached translations. Older stores reach memory first.
+    fn changeTlbAfter(change: Regs → Regs, v: TlbOp) → Sem(Unit) {
+        <- Access::fence(Fence::drain);
+        <- Sem::persist(change);
+        <- Sem::ask(Req::changeTlb(v));
+        Access::serialize
+    }
+}

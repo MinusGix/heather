@@ -1,0 +1,264 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// The controls in a VMCS, and the fields that exist only with a control.
+// SDM 3C 27.6 to 27.8, 3D Appendix B.
+// Translated from Rattle's X86/State/VmxControl.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Config::Vmx;
+import x86::Init::Basic;
+import x86::State::Vmcs;
+import x86::Std::List;
+import x86::Std::Nat;
+
+record VmxControl {
+    field: Nat,
+    bit: Nat
+}
+
+namespace VmxControl {
+    fn interruptExiting → VmxControl { VmxControl(field = Vmcs::pinControls, bit = 0) }
+
+    fn nmiExiting → VmxControl { VmxControl(field = Vmcs::pinControls, bit = 3) }
+
+    fn virtualNmis → VmxControl { VmxControl(field = Vmcs::pinControls, bit = 5) }
+
+    fn preemption → VmxControl { VmxControl(field = Vmcs::pinControls, bit = 6) }
+
+    fn postedInterrupts → VmxControl { VmxControl(field = Vmcs::pinControls, bit = 7) }
+
+    fn interruptWindow → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 2) }
+
+    fn tscOffsetting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 3) }
+
+    fn hltExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 7) }
+
+    fn invlpgExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 9) }
+
+    fn mwaitExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 10) }
+
+    fn rdpmcExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 11) }
+
+    fn rdtscExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 12) }
+
+    fn cr3LoadExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 15) }
+
+    fn cr3StoreExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 16) }
+
+    fn tertiary → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 17) }
+
+    fn cr8LoadExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 19) }
+
+    fn cr8StoreExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 20) }
+
+    fn tprShadow → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 21) }
+
+    fn nmiWindow → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 22) }
+
+    fn movDrExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 23) }
+
+    fn ioExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 24) }
+
+    fn ioBitmaps → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 25) }
+
+    fn monitorTrap → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 27) }
+
+    fn useMsrBitmaps → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 28) }
+
+    fn monitorExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 29) }
+
+    fn pauseExiting → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 30) }
+
+    fn secondary → VmxControl { VmxControl(field = Vmcs::primaryControls, bit = 31) }
+
+    fn apicAccesses → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 0) }
+
+    fn ept → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 1) }
+
+    fn tableExiting → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 2) }
+
+    fn enableRdtscp → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 3) }
+
+    fn x2apicMode → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 4) }
+
+    fn enableVpid → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 5) }
+
+    fn wbinvdExiting → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 6) }
+
+    fn unrestricted → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 7) }
+
+    fn apicRegisters → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 8) }
+
+    fn interruptDelivery → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 9) }
+
+    fn pauseLoopExiting → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 10) }
+
+    fn rdrandExiting → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 11) }
+
+    fn enableInvpcid → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 12) }
+
+    fn functions → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 13) }
+
+    fn shadowing → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 14) }
+
+    fn enclsExits → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 15) }
+
+    fn rdseedExiting → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 16) }
+
+    fn pml → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 17) }
+
+    fn eptViolationVe → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 18) }
+
+    fn concealInGuest → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 19) }
+
+    fn enableXsaves → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 20) }
+
+    fn pasidTranslation → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 21) }
+
+    fn modeBasedExecute → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 22) }
+
+    fn subPageWrites → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 23) }
+
+    fn tracePhysical → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 24) }
+
+    fn tscScaling → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 25) }
+
+    fn enableUserWait → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 26) }
+
+    fn enablePconfig → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 27) }
+
+    fn busLockExiting → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 30) }
+
+    fn instructionTimeout → VmxControl { VmxControl(field = Vmcs::secondaryControls, bit = 31) }
+
+    fn loadiwkeyExiting → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 0) }
+
+    fn hlat → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 1) }
+
+    fn pagingWrite → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 2) }
+
+    fn pagingVerification → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 3) }
+
+    fn ipiVirtualization → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 4) }
+
+    fn seamWidth → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 5) }
+
+    fn enableMsrLists → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 6) }
+
+    fn virtualSpecCtrl → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 7) }
+
+    fn apicTimer → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 8) }
+
+    fn enablePbndkb → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 9) }
+
+    fn pebsPhysical → VmxControl { VmxControl(field = Vmcs::tertiaryControls, bit = 12) }
+
+    fn eptpSwitching → VmxControl { VmxControl(field = Vmcs::functionControls, bit = 0) }
+
+    fn saveDebug → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 2) }
+
+    fn host64 → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 9) }
+
+    fn loadHostPerf → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 12) }
+
+    fn acknowledge → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 15) }
+
+    fn savePat → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 18) }
+
+    fn loadHostPat → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 19) }
+
+    fn saveEfer → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 20) }
+
+    fn loadHostEfer → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 21) }
+
+    fn saveTimer → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 22) }
+
+    fn clearBndcfgs → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 23) }
+
+    fn concealAtExit → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 24) }
+
+    fn clearRtitCtl → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 25) }
+
+    fn clearLbrCtl → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 26) }
+
+    fn clearUinv → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 27) }
+
+    fn loadHostCet → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 28) }
+
+    fn loadHostPkrs → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 29) }
+
+    fn savePerf → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 30) }
+
+    fn secondaryExit → VmxControl { VmxControl(field = Vmcs::exitControls, bit = 31) }
+
+    fn saveFred → VmxControl { VmxControl(field = Vmcs::secondaryExitControls, bit = 0) }
+
+    fn loadHostFred → VmxControl { VmxControl(field = Vmcs::secondaryExitControls, bit = 1) }
+
+    fn loadHostSpecCtrl → VmxControl { VmxControl(field = Vmcs::secondaryExitControls, bit = 2) }
+
+    fn reportBusyStack → VmxControl { VmxControl(field = Vmcs::secondaryExitControls, bit = 3) }
+
+    fn loadDebug → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 2) }
+
+    fn guest64 → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 9) }
+
+    fn enterSmm → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 10) }
+
+    fn endDualMonitor → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 11) }
+
+    fn loadGuestPerf → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 13) }
+
+    fn loadGuestPat → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 14) }
+
+    fn loadGuestEfer → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 15) }
+
+    fn loadBndcfgs → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 16) }
+
+    fn concealAtEntry → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 17) }
+
+    fn loadRtitCtl → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 18) }
+
+    fn loadUinv → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 19) }
+
+    fn loadGuestCet → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 20) }
+
+    fn loadLbrCtl → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 21) }
+
+    fn loadGuestPkrs → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 22) }
+
+    fn loadGuestFred → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 23) }
+
+    fn loadGuestSpecCtrl → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 24) }
+
+    fn seamTelemetry → VmxControl { VmxControl(field = Vmcs::entryControls, bit = 25) }
+
+    // Entering with any other control changed from its default is stuck.
+    fn modelled → List<VmxControl> { [interruptExiting, nmiExiting, virtualNmis, preemption, interruptWindow, tscOffsetting, hltExiting, invlpgExiting, mwaitExiting, rdpmcExiting, rdtscExiting, cr3LoadExiting, cr3StoreExiting, tertiary, cr8LoadExiting, cr8StoreExiting, tprShadow, nmiWindow, movDrExiting, ioExiting, ioBitmaps, monitorTrap, useMsrBitmaps, monitorExiting, pauseExiting, secondary, ept, tableExiting, enableRdtscp, enableVpid, wbinvdExiting, unrestricted, pauseLoopExiting, rdrandExiting, enableInvpcid, functions, enclsExits, rdseedExiting, concealInGuest, enableXsaves, modeBasedExecute, tscScaling, enableUserWait, enablePconfig, busLockExiting, loadiwkeyExiting, enableMsrLists, virtualSpecCtrl, enablePbndkb, eptpSwitching, saveDebug, host64, loadHostPerf, acknowledge, savePat, loadHostPat, saveEfer, loadHostEfer, saveTimer, clearBndcfgs, concealAtExit, clearRtitCtl, clearLbrCtl, clearUinv, loadHostCet, loadHostPkrs, savePerf, secondaryExit, saveFred, loadHostFred, loadHostSpecCtrl, loadDebug, guest64, enterSmm, endDualMonitor, loadGuestPerf, loadGuestPat, loadGuestEfer, loadBndcfgs, concealAtEntry, loadRtitCtl, loadUinv, loadGuestCet, loadLbrCtl, loadGuestPkrs, loadGuestFred, loadGuestSpecCtrl, postedInterrupts, apicAccesses, x2apicMode, apicRegisters, interruptDelivery, shadowing, pml, eptViolationVe, ipiVirtualization, instructionTimeout, pagingWrite] }
+
+    // An entry checks these, and is stuck if it passes with one of them on.
+    fn checkedOnly → List<VmxControl> { [pasidTranslation, subPageWrites, tracePhysical, hlat, pagingVerification, seamWidth, apicTimer, pebsPhysical, reportBusyStack, seamTelemetry] }
+
+    // The controls that must be on for a field of controls to count.
+    fn activators → List<Pair<Nat, List<VmxControl>>> { [MkPair(Vmcs::secondaryControls, [secondary]), MkPair(Vmcs::tertiaryControls, [tertiary]), MkPair(Vmcs::functionControls, [secondary, functions]), MkPair(Vmcs::secondaryExitControls, [secondaryExit])] }
+}
+
+namespace Vmcs {
+    fn counts(v: Vmcs, field: Nat) → Bool { List::all(Option::getD(List::lookup(field, VmxControl::activators), Nil), |c| Bits::bit(Vmcs::get(v, c.field), c.bit)) }
+
+    fn has(v: Vmcs, c: VmxControl) → Bool { Bits::bit(Vmcs::get(v, c.field), c.bit) && counts(v, c.field) }
+
+    // Consecutive fields that exist if the processor allows one of the controls.
+    record Run {
+        first: Nat,
+        count: Nat,
+        needs: List<VmxControl>
+    }
+
+    fn Run_fields(x: Run) → List<Nat> { List::map(|y| x.first + (2 * y), List::range(x.count)) }
+
+    fn basicRuns → List<Run> { [Run(first = Vmcs::guestSelector(Slot::es), count = 8, needs = Nil), Run(first = Vmcs::hostEsSelector, count = 7, needs = Nil), Run(first = Vmcs::ioBitmapA, count = 2, needs = Nil), Run(first = Vmcs::exitMsrStore, count = 4, needs = Nil), Run(first = Vmcs::tscOffset, count = 1, needs = Nil), Run(first = Vmcs::linkPointer, count = 2, needs = Nil), Run(first = Vmcs::pinControls, count = 14, needs = Nil), Run(first = Vmcs::instructionError, count = 8, needs = Nil), Run(first = Vmcs::guestLimit(Slot::es), count = 22, needs = Nil), Run(first = Vmcs::hostSysenterCs, count = 1, needs = Nil), Run(first = Vmcs::cr0Mask, count = 8, needs = Nil), Run(first = Vmcs::exitQualification, count = 6, needs = Nil), Run(first = Vmcs::guestCr0, count = 20, needs = Nil), Run(first = Vmcs::hostCr0, count = 12, needs = Nil)] }
+
+    fn optionalRuns → List<Run> { [Run(first = Vmcs::vpid, count = 1, needs = [VmxControl::enableVpid]), Run(first = Vmcs::notificationVector, count = 1, needs = [VmxControl::postedInterrupts]), Run(first = Vmcs::eptpIndex, count = 1, needs = [VmxControl::eptViolationVe]), Run(first = Vmcs::hlatPrefixSize, count = 1, needs = [VmxControl::hlat]), Run(first = Vmcs::lastPidPointer, count = 1, needs = [VmxControl::ipiVirtualization]), Run(first = Vmcs::timerVector, count = 1, needs = [VmxControl::apicTimer]), Run(first = Vmcs::guestInterruptStatus, count = 1, needs = [VmxControl::interruptDelivery]), Run(first = Vmcs::pmlIndex, count = 1, needs = [VmxControl::pml]), Run(first = Vmcs::guestUinv, count = 1, needs = [VmxControl::clearUinv, VmxControl::loadUinv]), Run(first = Vmcs::msrBitmaps, count = 1, needs = [VmxControl::useMsrBitmaps]), Run(first = Vmcs::pmlAddress, count = 1, needs = [VmxControl::pml]), Run(first = Vmcs::virtualApic, count = 1, needs = [VmxControl::tprShadow]), Run(first = Vmcs::apicAccess, count = 1, needs = [VmxControl::apicAccesses]), Run(first = Vmcs::postedDescriptor, count = 1, needs = [VmxControl::postedInterrupts]), Run(first = Vmcs::functionControls, count = 1, needs = [VmxControl::functions]), Run(first = Vmcs::eptPointer, count = 1, needs = [VmxControl::ept]), Run(first = Vmcs::eoiExitBitmaps, count = 4, needs = [VmxControl::interruptDelivery]), Run(first = Vmcs::eptpList, count = 1, needs = [VmxControl::eptpSwitching]), Run(first = Vmcs::vmreadBitmap, count = 2, needs = [VmxControl::shadowing]), Run(first = Vmcs::veInformation, count = 1, needs = [VmxControl::eptViolationVe]), Run(first = Vmcs::xssExiting, count = 1, needs = [VmxControl::enableXsaves]), Run(first = Vmcs::enclsExiting, count = 1, needs = [VmxControl::enclsExits]), Run(first = Vmcs::subPageTable, count = 1, needs = [VmxControl::subPageWrites]), Run(first = Vmcs::tscMultiplier, count = 1, needs = [VmxControl::tscScaling]), Run(first = Vmcs::tertiaryControls, count = 1, needs = [VmxControl::tertiary]), Run(first = Vmcs::lowPasidDirectory, count = 2, needs = [VmxControl::pasidTranslation]), Run(first = Vmcs::sharedEptPointer, count = 1, needs = [VmxControl::seamWidth]), Run(first = Vmcs::pconfigExiting, count = 1, needs = [VmxControl::enablePconfig]), Run(first = Vmcs::hlatPointer, count = 1, needs = [VmxControl::hlat]), Run(first = Vmcs::pidPointerTable, count = 1, needs = [VmxControl::ipiVirtualization]), Run(first = Vmcs::secondaryExitControls, count = 1, needs = [VmxControl::secondaryExit]), Run(first = Vmcs::specCtrlMask, count = 2, needs = [VmxControl::virtualSpecCtrl]), Run(first = Vmcs::deadlineShadow, count = 1, needs = [VmxControl::apicTimer]), Run(first = Vmcs::guestPhysical, count = 1, needs = [VmxControl::ept]), Run(first = Vmcs::msrData, count = 1, needs = [VmxControl::enableMsrLists]), Run(first = Vmcs::guestPat, count = 1, needs = [VmxControl::loadGuestPat, VmxControl::savePat]), Run(first = Vmcs::guestEfer, count = 1, needs = [VmxControl::loadGuestEfer, VmxControl::saveEfer]), Run(first = Vmcs::guestPerfControl, count = 1, needs = [VmxControl::loadGuestPerf]), Run(first = Vmcs::guestPdpte0, count = 4, needs = [VmxControl::ept]), Run(first = Vmcs::guestBndcfgs, count = 1, needs = [VmxControl::loadBndcfgs, VmxControl::clearBndcfgs]), Run(first = Vmcs::guestRtitCtl, count = 1, needs = [VmxControl::loadRtitCtl, VmxControl::clearRtitCtl]), Run(first = Vmcs::guestLbrCtl, count = 1, needs = [VmxControl::loadLbrCtl, VmxControl::clearLbrCtl]), Run(first = Vmcs::guestPkrs, count = 1, needs = [VmxControl::loadGuestPkrs]), Run(first = Vmcs::guestFred(0), count = 8, needs = [VmxControl::loadGuestFred, VmxControl::saveFred]), Run(first = Vmcs::guestSpecCtrl, count = 1, needs = [VmxControl::loadGuestSpecCtrl]), Run(first = Vmcs::guestDeadline, count = 1, needs = [VmxControl::apicTimer]), Run(first = Vmcs::hostPat, count = 1, needs = [VmxControl::loadHostPat]), Run(first = Vmcs::hostEfer, count = 1, needs = [VmxControl::loadHostEfer]), Run(first = Vmcs::hostPerfControl, count = 1, needs = [VmxControl::loadHostPerf]), Run(first = Vmcs::hostPkrs, count = 1, needs = [VmxControl::loadHostPkrs]), Run(first = Vmcs::hostFred(0), count = 8, needs = [VmxControl::loadHostFred]), Run(first = Vmcs::hostSpecCtrl, count = 1, needs = [VmxControl::loadHostSpecCtrl]), Run(first = Vmcs::tprThreshold, count = 1, needs = [VmxControl::tprShadow]), Run(first = Vmcs::secondaryControls, count = 1, needs = [VmxControl::secondary]), Run(first = Vmcs::pauseGap, count = 2, needs = [VmxControl::pauseLoopExiting]), Run(first = Vmcs::timeoutControl, count = 1, needs = [VmxControl::instructionTimeout]), Run(first = Vmcs::seamKeyId, count = 1, needs = [VmxControl::seamWidth]), Run(first = Vmcs::preemptionTimer, count = 1, needs = [VmxControl::preemption]), Run(first = Vmcs::guestCet, count = 3, needs = [VmxControl::loadGuestCet]), Run(first = Vmcs::hostCet, count = 3, needs = [VmxControl::loadHostCet])] }
+}

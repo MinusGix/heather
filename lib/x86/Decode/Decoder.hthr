@@ -181,7 +181,7 @@ namespace Head {
     fn setFields(h: Head) → List<PrefixField> { List::filterMap(|x: Pair<PrefixField, Bool>| if x.snd { Some(x.fst) } else { None }, [MkPair(PrefixField::lock, h.lock), MkPair(PrefixField::x4, bne(h.x4, 0) && (! h.rex2)), MkPair(PrefixField::vvvv, bne(h.vvvv, 0)), MkPair(PrefixField::v4, bne(h.v4, 0)), MkPair(PrefixField::aaa, bne(h.aaa, bv(0, 3))), MkPair(PrefixField::z, h.z), MkPair(PrefixField::evexB, h.evexB), MkPair(PrefixField::nd, h.nd)]) }
 
     // UD1 and UD0 act as UD2 with an operand.
-    fn isUdWithOperand(h: Head) → Bool { beq(h.encoding, Encoding::legacy) && List::contains([0x0FB9, 0x0FFF], opcodeKey(h)) }
+    fn isUdWithOperand(h: Head) → Bool { beq(h.encoding, Encoding::legacy) && List::contains([0x0FB9, 0x0FFF], Head::opcodeKey(h)) }
 }
 
 namespace Decoder {

@@ -40,6 +40,8 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
 import x86::Syntax::X87Instr;
+import x86::Decode::Field::{ Field::byteImm, Field::cond, Field::fullImm, Field::imm, Field::imm8, Field::opSize16or32, Field::opcodeReg, Field::reg, Field::regGpr, Field::regMem16, Field::regSource, Field::rm, Field::rmOperands, Field::rmSource, Field::rmwDest, Field::rmwOperands, Field::signedFor, Field::signedImm8, Field::unsigned };
+import x86::Decode::GeneralField::{ GeneralField::exchanged, GeneralField::farConstant, GeneralField::loadableSeg, GeneralField::portSize, GeneralField::rep, GeneralField::segReg, GeneralField::times, GeneralField::tracking };
 
 namespace OneByte {
     fn row0x → List<Line> {

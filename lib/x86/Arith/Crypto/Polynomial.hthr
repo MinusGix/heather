@@ -1,0 +1,29 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Polynomials over the field of two elements. Bit `i` of a word is the coefficient of `x ^ i`,
+// so addition is exclusive or. A modulus `x ^ d + low` is given by `low`.
+// Translated from Rattle's X86/Arith/Crypto/Polynomial.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Crypto::Words;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace Polynomial {
+    fn mul({ n: Nat }, a, b: Bits(n)) → Bits(2 * n) { Words::xorAll(List::map(|i| Bits::zext(2 * n, a) << i, Bits::onePositions(b))) }
+
+    fn timesX({ d: Nat }, low, a: Bits(d)) → Bits(d) { (a << 1) ^ (if Bits::msb(a) { low } else { bv(0, d) }) }
+
+    // The remainder, by Horner's rule.
+    fn reduce({ n, d: Nat }, low: Bits(d), a: Bits(n)) → Bits(d) { List::foldr(|i, r| timesX(low, r) ^ Bits::ofBool(d, Bits::bit(a, i)), bv(0, d), List::range(n)) }
+
+    fn mulReduce({ d: Nat }, low, a, b: Bits(d)) → Bits(d) { reduce(low, mul(a, b)) }
+
+    fn square({ d: Nat }, low, a: Bits(d)) → Bits(d) { mulReduce(low, a, a) }
+
+    // `a ^ (2 ^ d - 2)`: the inverse if the modulus is irreducible, and zero for zero.
+    fn inverse({ d: Nat }, low, a: Bits(d)) → Bits(d) { List::foldl(|r, _| square(low, mulReduce(low, r, a)), bv(1, d), List::range(d - 1)) }
+}

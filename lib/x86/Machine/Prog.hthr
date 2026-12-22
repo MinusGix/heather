@@ -119,4 +119,15 @@ namespace Prog {
             ask(q, k) => Prog::ask(q, |a| attempt(k(a)))
         }
     }
+
+    // `none` if the tree faults or is stuck.
+    fn toOption<α>(x: Prog<α>) → Prog<Option<α>> {
+        match x {
+            ret(a) => Prog::ret(Some(a)),
+            exit(raise(_)) => Prog::ret(None),
+            exit(stuck(_)) => Prog::ret(None),
+            exit(x) => Prog::exit(x),
+            ask(q, k) => Prog::ask(q, |a| toOption(k(a)))
+        }
+    }
 }

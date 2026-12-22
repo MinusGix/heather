@@ -29,4 +29,40 @@ namespace Nat {
     fn ble(a, b: Nat) → Bool { leb(a, b) }
 
     fn blt(a, b: Nat) → Bool { leb(Succ(a), b) }
+
+    // `w` grows while 2^w fits, so this takes few steps.
+    fn log2Fuel(fuel, w, n: Nat) → Nat {
+        match fuel {
+            Zero => 0,
+            Succ(f) => if ble(pow(2, w), n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } }
+        }
+    }
+
+    fn log2(n: Nat) → Nat { log2Fuel(n, 1, n) }
+
+    // Newton's method, from a guess that is not too small.
+    fn sqrtFuel(fuel, n, guess: Nat) → Nat {
+        match fuel {
+            Zero => guess,
+            Succ(f) => {
+                let next = (guess + n / guess) / 2;
+                if blt(next, guess) { sqrtFuel(f, n, next) } else { guess }
+            }
+        }
+    }
+
+    fn sqrt(n: Nat) → Nat {
+        let guess = pow(2, Succ(log2(n) / 2));
+        sqrtFuel(guess, n, guess)
+    }
+
+    // One bit at a time, as long as either number has bits left.
+    fn xorFuel(fuel, a, b: Nat) → Nat {
+        match fuel {
+            Zero => 0,
+            Succ(f) => if ble(a + b, 0) { 0 } else { (a + b) % 2 + 2 * xorFuel(f, a / 2, b / 2) }
+        }
+    }
+
+    fn xor(a, b: Nat) → Nat { xorFuel(a + b, a, b) }
 }

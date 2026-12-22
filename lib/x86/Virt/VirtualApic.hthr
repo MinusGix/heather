@@ -1,0 +1,104 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// A guest's interrupt controller as a page of memory that the processor keeps up to date.
+// SDM 3C 32, APM 2 15.29.
+// Translated from Rattle's X86/Virt/VirtualApic.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Sem::Sem;
+import x86::State::Apic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Virt::ControlMemory;
+
+// The address of the page. Registers have 32 bits and lie 16 bytes apart.
+fn VirtualApic → Sort { PAddr }
+
+namespace VirtualApic {
+    fn apicId → Nat { 0x20 }
+
+    fn version → Nat { 0x30 }
+
+    fn tpr → Nat { 0x80 }
+
+    fn apr → Nat { 0x90 }
+
+    fn ppr → Nat { 0xA0 }
+
+    fn eoi → Nat { 0xB0 }
+
+    fn remoteRead → Nat { 0xC0 }
+
+    fn ldr → Nat { 0xD0 }
+
+    fn dfr → Nat { 0xE0 }
+
+    fn svr → Nat { 0xF0 }
+
+    fn isr → Nat { 0x100 }
+
+    fn tmr → Nat { 0x180 }
+
+    fn irr → Nat { 0x200 }
+
+    fn esr → Nat { 0x280 }
+
+    fn icrLow → Nat { 0x300 }
+
+    fn icrHigh → Nat { 0x310 }
+
+    fn timer → Nat { 0x320 }
+
+    fn currentCount → Nat { 0x390 }
+
+    fn divider → Nat { 0x3E0 }
+
+    fn selfIpi → Nat { 0x3F0 }
+
+    fn extended → Nat { 0x400 }
+
+    fn extendedLvt → Nat { 0x500 }
+
+    // The register behind an MSR of x2APIC mode.
+    fn ofMsr(index: Bits(32)) → Nat { 16 * Bits::field(index, 0, 8) }
+
+    fn read(p: VirtualApic, register: Nat) → Sem(Bits(32)) { Virt::loadPhysical(32, p + register) }
+
+    fn write(p: VirtualApic, register: Nat, v: Bits(32)) → Sem(Unit) { Virt::storePhysical(p + register, v) }
+
+    // The set held in eight registers.
+    fn vectors(p: VirtualApic, first: Nat) → Sem(VectorSet) {
+        let words <- Sem::parAll(List::map(|k| read(p, first + (16 * k)), List::range(8)));
+        Sem::pure(List::foldl(|x, w| Bits::splice(x, 32 * w.snd, w.fst), bv(0, 256), List::zipIdx(words)))
+    }
+
+    // Change one member of a set atomically.
+    fn assign(p: VirtualApic, first: Nat, vector: Bits(8), on: Bool) → Sem(Unit) { Sem::void(Virt::updatePhysical(p + first + (16 * Bits::field(vector, 5, 3)), |x: Bits(32)| Bits::setBit(x, Bits::field(vector, 0, 5), on))) }
+
+    // The same by a load and a store, for registers that the processor owns.
+    fn assignOwned(p: VirtualApic, first: Nat, vector: Bits(8), on: Bool) → Sem(Unit) {
+        let register = first + (16 * Bits::field(vector, 5, 3));
+        write(p, register, Bits::setBit((<- read(p, register)), Bits::field(vector, 0, 5), on))
+    }
+
+    // Wait for a write to reach the page, by an update that changes nothing.
+    fn awaitWrite(p: VirtualApic, register: Nat) → Sem(Unit) { Sem::void(Virt::updatePhysical(p + register, |v: Bits(32)| v)) }
+}
+
+namespace Virt {
+    // Stands for the controller's page, above all memory.
+    fn apicWindow → PAddr { pow(2, 64) }
+
+    // An access to the page, by offset and size.
+    record ApicUse {
+        offset: Nat,
+        size: Nat,
+        reads: Bool,
+        writes: Bool,
+        locks: Bool
+    }
+}

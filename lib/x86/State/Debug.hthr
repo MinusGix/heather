@@ -8,6 +8,7 @@ import x86::Base::Bits;
 import x86::Base::Table;
 import x86::Init::Basic;
 import x86::Std::BitVec;
+import x86::Std::List;
 import x86::Std::Nat;
 
 record Dr6 {
@@ -24,6 +25,13 @@ record Dr6 {
     noTransaction: Bool
 }
 
+namespace Dr6 {
+    // Most unused bits read as one.
+    fn toBits(d: Dr6) → Bits(64) { bv(0xFFFE07F0, 64) | Bits::zext(64, d.hits) | Bits::ofFlags(64, [MkPair(11, d.noBusLock), MkPair(13, d.bd), MkPair(14, d.bs), MkPair(15, d.bt), MkPair(16, d.noTransaction)]) }
+
+    fn ofBits(x: Bits(64)) → Dr6 { Dr6(hits = Bits::slice(x, 0, 4), noBusLock = Bits::bit(x, 11), bd = Bits::bit(x, 13), bs = Bits::bit(x, 14), bt = Bits::bit(x, 15), noTransaction = Bits::bit(x, 16)) }
+}
+
 record Dr7 {
     // Two bits for each breakpoint.
     enables: Bits(8),
@@ -35,6 +43,18 @@ record Dr7 {
     gd: Bool,
     // A kind and a length for each breakpoint.
     conditions: Bits(16)
+}
+
+namespace Dr7 {
+    fn toBits(d: Dr7) → Bits(64) {
+        let middle = Bits::ofFlags(6, [MkPair(0, true), MkPair(1, d.rtm), MkPair(3, d.gd)]);
+        Bits::zext(64, BitVec::append(BitVec::append(BitVec::append(d.conditions, middle), d.exact), d.enables))
+    }
+
+    fn ofBits(x: Bits(64)) → Dr7 { Dr7(enables = Bits::slice(x, 0, 8), exact = Bits::slice(x, 8, 2), rtm = Bits::bit(x, 11), gd = Bits::bit(x, 13), conditions = Bits::slice(x, 16, 16)) }
+
+    // The low bit of each pair holds for one task. Clear it in the first `pairs`.
+    fn clearLocal(d: Dr7, pairs: Nat) → Dr7 { ofBits(toBits(d) & (BitVec::complement(Bits::ofFlags(64, List::map(|x| MkPair(2 * x, true), List::range(pairs)))))) }
 }
 
 inductive BreakpointKind {
@@ -57,6 +77,20 @@ namespace BreakpointKind {
 
 instance DecidableEq<BreakpointKind> {
     beq := |a, b| beq(BreakpointKind::position(a), BreakpointKind::position(b))
+}
+
+namespace Dr7 {
+    fn kind(d: Dr7, i: Nat) → BreakpointKind {
+        let condition = Bits::lane(d.conditions, 4, i);
+        if beq(Bits::lane(d.enables, 2, i), bv(0, 2)) { BreakpointKind::off } else if Bits::bit(condition, 0) { BreakpointKind::memory } else if Bits::bit(condition, 1) { BreakpointKind::port } else { BreakpointKind::code }
+    }
+
+    fn enabled(d: Dr7) → Bits(4) { Bits::ofFlags(4, List::map(|i| MkPair(i, bne(kind(d, i), BreakpointKind::off)), List::range(4))) }
+
+    // The watched bytes, by the two length bits.
+    fn length(d: Dr7, i: Nat) → Nat { List::getD([1, 2, 8, 4], Bits::field(d.conditions, (4 * i) + 2, 2), 1) }
+
+    fn watchesReads(d: Dr7, i: Nat) → Bool { Bits::bit(d.conditions, (4 * i) + 1) }
 }
 
 // Whether a trap for memory or port breakpoints is due.
@@ -84,6 +118,15 @@ instance DecidableEq<PendingBreakpoint> {
     beq := PendingBreakpoint::same
 }
 
+namespace PendingBreakpoint {
+    fn hits(x: PendingBreakpoint) → Bits(4) {
+        match x {
+            matched(hits) => hits,
+            _ => bv(0, 4)
+        }
+    }
+}
+
 // The debug-control MSR.
 record DebugCtl {
     // The last branches are recorded.
@@ -96,6 +139,14 @@ record DebugCtl {
     stored: Bits(61)
 }
 
+namespace DebugCtl {
+    fn toBits(c: DebugCtl) → Bits(64) { BitVec::append(c.stored, Bits::ofFlags(3, [MkPair(0, c.lbr), MkPair(1, c.btf), MkPair(2, c.bld)])) }
+
+    fn ofBits(x: Bits(64)) → DebugCtl { DebugCtl(lbr = Bits::bit(x, 0), btf = Bits::bit(x, 1), bld = Bits::bit(x, 2), stored = Bits::slice(x, 3, 61)) }
+
+    fn afterDebugException(c: DebugCtl) → DebugCtl { c with { lbr = false, btf = false } }
+}
+
 record Debug {
     address: Table<Bits(2), Bits(64)>,
     dr6: Dr6,
@@ -103,4 +154,10 @@ record Debug {
     // Address bits that AMD leaves out of the comparison.
     mask: Table<Bits(2), Bits(32)>,
     debugCtl: DebugCtl
+}
+
+namespace Debug {
+    fn initial → Debug { Debug(address = Table::const_(bv(0, 64)), dr7 = Dr7::ofBits(bv(0, 64)), mask = Table::const_(bv(0, 32)), debugCtl = DebugCtl::ofBits(bv(0, 64)), dr6 = Dr6::ofBits(bv(0, 64)) with { noBusLock = true, noTransaction = true }) }
+
+    fn watching(d: Debug, w: BreakpointKind) → List<Nat> { List::filter(|i| beq(Dr7::kind(d.dr7, i), w), List::range(4)) }
 }

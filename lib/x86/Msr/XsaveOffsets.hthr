@@ -1,0 +1,100 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Where each state component lies in a save area. Components are numbered, and a 64-bit word
+// is a set of them. Components 0 and 1 share the first 512 bytes, a 64-byte header follows, and
+// CPUID describes the rest. SDM 1 13.2 and 13.4, APM 2 11.5.3.
+// Translated from Rattle's X86/Msr/XsaveOffsets.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+
+namespace XsaveOffsets {
+    fn saveLeaf → Nat { 0xD }
+
+    fn mxcsrStart → Nat { 24 }
+
+    fn headerStart → Nat { 512 }
+
+    fn headerEnd → Nat { 576 }
+}
+
+namespace CpuModel {
+    fn componentSize(c: CpuModel, i: Nat) → Nat { Bits::toNat(c.cpuid(XsaveOffsets::saveLeaf, i).eax) }
+
+    // The bits of XCR0 that may be set.
+    fn reportedComponents(c: CpuModel) → Bits(64) { BitVec::append(c.cpuid(XsaveOffsets::saveLeaf, 0).edx, c.cpuid(XsaveOffsets::saveLeaf, 0).eax) }
+
+    // Leaves out any that a hypervisor lists but gives no size.
+    fn userComponents(c: CpuModel) → Bits(64) { reportedComponents(c) & Bits::ofFlags(64, List::map(|i| MkPair(i, blt(i, 2) || bne(componentSize(c, i), 0)), List::range(63))) }
+
+    fn supervisorComponents(c: CpuModel) → Bits(64) { BitVec::append(c.cpuid(XsaveOffsets::saveLeaf, 1).edx, c.cpuid(XsaveOffsets::saveLeaf, 1).ecx) }
+
+    // Those that XFD can disable.
+    fn disableable(c: CpuModel) → Bits(64) { Bits::ofFlags(64, List::map(|i| MkPair(i, Bits::bit(c.cpuid(XsaveOffsets::saveLeaf, i).ecx, 2)), List::range'(2, 61))) }
+}
+
+namespace XsaveOffsets {
+    // The set with component 18 alone.
+    fn tileDataOnly → Bits(64) { bv(1, 64) << 18 }
+}
+
+namespace CpuModel {
+    // Where component `i` starts if packed at or after `free`.
+    fn packAt(c: CpuModel, i, free: Nat) → Nat { if Bits::bit(c.cpuid(XsaveOffsets::saveLeaf, i).ecx, 1) { ((free + 63) / 64) * 64 } else { free } }
+}
+
+inductive XsaveFormat {
+    standard,
+    // Only the `present` components take room.
+    compacted(present: Bits(64))
+}
+
+namespace XsaveFormat {
+    fn isCompacted(x: XsaveFormat) → Bool {
+        match x {
+            standard => false,
+            compacted(_) => true
+        }
+    }
+
+    // The second word of the header.
+    fn toBits(x: XsaveFormat) → Bits(64) {
+        match x {
+            standard => bv(0, 64),
+            compacted(present) => Bits::setBit(present, 63, true)
+        }
+    }
+
+    fn ofBits(x: Bits(64)) → XsaveFormat { if Bits::msb(x) { XsaveFormat::compacted(Bits::setBit(x, 63, false)) } else { XsaveFormat::standard } }
+
+    // The members of `set` below `bound` that lie after the header.
+    fn extended(set: Bits(64), bound: Nat) → List<Nat> { List::filter(Bits::bit(set), List::range'(2, bound - 2)) }
+
+    fn extendedOffset(c: CpuModel, i: Nat, z: XsaveFormat) → Nat {
+        match z {
+            standard => Bits::toNat(c.cpuid(XsaveOffsets::saveLeaf, i).ebx),
+            compacted(present) => CpuModel::packAt(c, i, List::foldl(|free, j| CpuModel::packAt(c, j, free) + CpuModel::componentSize(c, j), XsaveOffsets::headerEnd, extended(present, i)))
+        }
+    }
+
+    fn offset(l: XsaveFormat, c: CpuModel, i: Nat) → Nat { if blt(i, 2) { 0 } else { extendedOffset(c, i, l) } }
+
+    fn holds(i: Nat, y: XsaveFormat) → Bool {
+        match y {
+            standard => true,
+            compacted(present) => Bits::bit(present, i)
+        }
+    }
+
+    // The length of the area up to the last of `set` that it holds.
+    fn extent(l: XsaveFormat, c: CpuModel, set: Bits(64)) → Nat {
+        let held = List::filter(|i| holds(i, l), extended(set, 63));
+        List::foldl(max, XsaveOffsets::headerEnd, List::map(|i| offset(l, c, i) + CpuModel::componentSize(c, i), held))
+    }
+}

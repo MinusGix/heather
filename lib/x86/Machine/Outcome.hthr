@@ -1,0 +1,127 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Where a run has got to. `(x86 cfg).EndsIn s t .halted` says that some run from `s` reaches `t`,
+// where every processor has stopped, nothing under way can wake one, and no shootdown or
+// processor's store is pending. Even if devices then stay idle, accessed flags may be set, a store
+// that a device buffered may reach memory, and a processor may write memory that it leases or find
+// it changed.
+// Translated from Rattle's X86/Machine/Outcome.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::Machine::Accept;
+import x86::Machine::ApicRules;
+import x86::Machine::Guest::Arrival;
+import x86::Machine::Guest::Route;
+import x86::Machine::Machine;
+import x86::Machine::Memory;
+import x86::Machine::Processor;
+import x86::Machine::Prog;
+import x86::State::Apic;
+import x86::State::Interrupt;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+inductive Outcome {
+    // A processor has not stopped or may wake, or its store or a shootdown is pending. A timer or a
+    // message on its way counts even if held off by its priority or an illegal vector.
+    running,
+    // Every processor has stopped, and only a device could wake one.
+    halted,
+    // As `halted`, and some processor stopped on a fault it could not deliver.
+    shutdown,
+    // Some processor has left what the model covers.
+    stuck(reason: Unmodelled)
+}
+
+namespace Outcome {
+    fn same(a, b: Outcome) → Bool {
+        match (a, b) {
+            (running, running) => true,
+            (halted, halted) => true,
+            (shutdown, shutdown) => true,
+            (stuck(x0), stuck(y0)) => beq(x0, y0),
+            (_, _) => false
+        }
+    }
+}
+
+instance DecidableEq<Outcome> {
+    beq := Outcome::same
+}
+
+namespace Processor {
+    // An INIT, or an event for guest mode, can be taken.
+    fn initOrDivertedReady(c: Processor) → Bool { (Regs::takes(c.regs, c.apic, Arrival::init) && c.apic.initPending) || List::any(Arrival::all, |x| Status::accepts(c.status, Accepted::diverted(x)) && Regs::diverts(c.regs, c.apic, x)) }
+
+    // An NMI, INIT or event for guest mode can be taken.
+    fn nmiOrInitReady(c: Processor) → Bool { (Regs::takesNmi(c.regs, c.apic) && c.apic.nmiPending) || initOrDivertedReady(c) }
+
+    fn interruptReady(c: Processor) → Bool { Regs::takesInterrupts(c.regs, c.apic) && (Option::isSome(c.apic.extIntPending) || Apic::raced(c.apic) || Option::any(|v| ! Regs::masks(c.regs, v), Apic::deliverable(c.apic))) }
+
+    // A wait may end at any time, so a waiting processor counts as running.
+    fn outcome(c: Processor) → Outcome {
+        match c.status {
+            running(_, exit(stuck(reason))) => Outcome::stuck(reason),
+            running(_, _) => Outcome::running,
+            ready => Outcome::running,
+            stopped(waiting(_)) => Outcome::running,
+            stopped(halted) => if nmiOrInitReady(c) || interruptReady(c) { Outcome::running } else { Outcome::halted },
+            stopped(shutdown) => if nmiOrInitReady(c) { Outcome::running } else { Outcome::shutdown },
+            stopped(waitForSipi) => if initOrDivertedReady(c) || (Regs::takes(c.regs, c.apic, Arrival::sipi) && Option::isSome(c.apic.sipiVector)) { Outcome::running } else { Outcome::halted }
+        }
+    }
+}
+
+namespace Outcome {
+    // The outcome of two parts of a machine together.
+    fn join(x, y: Outcome) → Outcome {
+        match (x, y) {
+            (stuck(reason), _) => Outcome::stuck(reason),
+            (_, stuck(reason)) => Outcome::stuck(reason),
+            (running, _) => Outcome::running,
+            (_, running) => Outcome::running,
+            (shutdown, _) => Outcome::shutdown,
+            (_, shutdown) => Outcome::shutdown,
+            (halted, halted) => Outcome::halted
+        }
+    }
+}
+
+namespace Processor {
+    // The signal would not wake a stopped processor. The error for an illegal vector might.
+    // `ignoresTimer` covers what an expiry requests.
+    fn ignores(c: Processor, y: ApicSignal) → Bool {
+        match y {
+            fixed(vector, _) => Apic::legalVector(vector) && (! (Status::accepts(c.status, Accepted::deliver(Interrupt::external(vector))) && (Regs::takesInterrupts(c.regs, c.apic) || beq(Regs::route(c.regs, c.apic.preemptionTimer, Arrival::interrupt), Route::divert)))),
+            timer => true,
+            _ => false
+        }
+    }
+
+    fn ignoresTimer(c: Processor) → Bool { (Timer::silent(c.apic.timer) || ignores(c, ApicSignal::fixed(c.apic.timer.vector, Trigger::edge))) && Option::all(|vector| ignores(c, ApicSignal::fixed(vector, Trigger::edge)), c.apic.timerPending) && List::contains([PreemptionTimer::stopped, PreemptionTimer::expired], c.apic.preemptionTimer) }
+}
+
+namespace Machine {
+    // Messages and timers are ignored, and no shootdown or processor's store is pending.
+    fn quiescent({ n: Nat }, s: X86Machine(n)) → Bool { List::all(s.platform.inFlight, |x| Processor::ignores(Table::get(s.processors, x.fst), x.snd)) && List::isEmpty(s.platform.shootdowns) && List::all(List::finRange(n), |i| Memory::drained(s.mem, Agent::processor(i)) && Processor::ignoresTimer(Table::get(s.processors, i))) }
+
+    fn outcome({ n: Nat }, s: X86Machine(n)) → Outcome { List::foldr(|i, rest| Outcome::join(Processor::outcome(Table::get(s.processors, i)), rest), if quiescent(s) { Outcome::halted } else { Outcome::running }, List::finRange(n)) }
+}
+
+namespace Lts {
+    fn EndsIn<L>({ n: Nat }, S: Lts(L, X86Machine(n)), s, t: X86Machine(n), o: Outcome) → Sort { Pair<Lts::Reachable<_, _>(S, s, t), Machine::outcome(t) == o> }
+}
+
+namespace Machine {
+    // No processor is stuck.
+    fn NotStuck<Mem>({ n: Nat }, s: Machine<Mem>(n)) → Sort { (i: Fin(n), reason: Unmodelled) → ¬(Processor::outcome(Table::get(s.processors, i)) == Outcome::stuck(reason)) }
+}
+
+namespace Lts {
+    // The machine never leaves what the model covers. It may still shut down.
+    fn Defined<L, Mem>({ n: Nat }, S: Lts(L, Machine<Mem>(n)), s: Machine<Mem>(n)) → Sort { Always(S, s, Machine::NotStuck) }
+}

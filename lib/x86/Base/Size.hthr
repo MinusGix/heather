@@ -129,6 +129,10 @@ namespace Size16Up {
     fn bits(s: Size16Up) → Nat { Size::bits(size(s)) }
 }
 
+namespace Size32Up {
+    fn bits(s: Size32Up) → Nat { Size::bits(size(s)) }
+}
+
 namespace Size32Down {
     fn size(x: Size32Down) → Size {
         match x {
@@ -139,6 +143,39 @@ namespace Size32Down {
     }
 }
 
+namespace Size16Down {
+    fn size(x: Size16Down) → Size {
+        match x {
+            b8 => Size::b8,
+            b16 => Size::b16
+        }
+    }
+}
+
+namespace Size16To32 {
+    fn size(x: Size16To32) → Size {
+        match x {
+            b16 => Size::b16,
+            b32 => Size::b32
+        }
+    }
+}
+
 namespace Size {
     fn bytes(sz: Size) → Nat { bits(sz) / 8 }
+}
+
+namespace Size16Up {
+    fn bytes(s: Size16Up) → Nat { Size::bytes(size(s)) }
+}
+
+namespace Size32Up {
+    fn bytes(s: Size32Up) → Nat { Size::bytes(size(s)) }
+
+    fn embed(x: Size32Up) → Size16Up {
+        match x {
+            b32 => Size16Up::b32,
+            b64 => Size16Up::b64
+        }
+    }
 }

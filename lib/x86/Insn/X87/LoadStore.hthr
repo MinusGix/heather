@@ -1,0 +1,129 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Moving numbers between memory and the x87 stack.
+// Translated from Rattle's X86/Insn/X87/LoadStore.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Arith::Extended;
+import x86::Arith::Ieee;
+import x86::Arith::Series;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::ChipResult;
+import x86::Config::Choice;
+import x86::Config::Quirk;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Insn::X87::Stack;
+import x86::Sem::Access;
+import x86::Sem::Order;
+import x86::Sem::Physical;
+import x86::Sem::Sem;
+import x86::State::Translation;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Syntax::X87Instr;
+
+namespace LoadStore {
+    // A ten-byte number is accessed as eight bytes and two, neither promised to be atomic.
+    fn readTenBytes(a: Address) → Sem(Bits(80)) {
+        let pair <- Order::loadInTurn(Choice::laterFaultFirst, { Access::loadAs(Atomicity::bytewise, 64, (<- ReadWrite::locateMem(a, 8, AccessKind::read))) }, { Access::loadAs(Atomicity::bytewise, 16, (<- ReadWrite::locateMem(Address::plus(a, 8), 2, AccessKind::read))) });
+        Sem::pure(BitVec::append(pair.snd, pair.fst))
+    }
+
+    // A stopped store may still fault on its address.
+    fn writeNumber({ n: Nat }, a: Address, x: Bits(n)) → Sem(Unit) {
+        if X87::stopped((<- Stack::x87), Stack::storeStops) {
+            <- Sem::whenShown(Choice::stoppedStoreChecked, Sem::void(ReadWrite::locateMem(a, min(8, n / 8), AccessKind::write)));
+            Sem::whenShownIf(Choice::stoppedStoreChecked, beq(n, 80), Sem::void(ReadWrite::locateMem(Address::plus(a, 8), 2, AccessKind::write)))
+        } else if beq(n, 80) { ReadWrite::storeInTwo((<- Sem::quirk(Quirk::tenBytesCheckedFirst)), a, Bits::zext(64, x), Bits::slice(x, 64, 16)) } else { Access::store((<- ReadWrite::locateMem(a, n / 8, AccessKind::write)), x) }
+    }
+}
+
+namespace ShortFormat {
+    fn read(a: Address, y: ShortFormat) → Sem(X87Value) {
+        match y {
+            single => { Sem::pure(Extended::ofFloat(Ieee::single, (<- ReadWrite::readMem(Size::b32, a)))) },
+            double => { Sem::pure(Extended::ofFloat(Ieee::double, (<- ReadWrite::readMem(Size::b64, a)))) },
+            int16 => { Sem::pure(Extended::ofSigned((<- ReadWrite::readMem(Size::b16, a)))) },
+            int32 => { Sem::pure(Extended::ofSigned((<- ReadWrite::readMem(Size::b32, a)))) }
+        }
+    }
+}
+
+namespace StMem {
+    fn value(x: StMem<ShortFormat>) → Sem(X87Value) {
+        match x {
+            reg(i) => Stack::valueSt(i),
+            mem(format, a) => ShortFormat::read(a, format)
+        }
+    }
+}
+
+namespace LoadStore {
+    fn readDecimal(a: Address) → Sem(Bits(80)) {
+        let x <- readTenBytes(a);
+        if List::all(Extended::digits(x), |x'| blt(x', 10)) { Stack::computeOne(Ieee::exactly, Extended::ofDecimal(x)) } else { Sem::pure((<- Sem::undefinedResult(ChipResult::badDecimal, 80))([Bits::toNat(x)])) }
+    }
+}
+
+namespace StMem {
+    // The value a load pushes.
+    fn loaded(x: StMem<X87Format>) → Sem(Bits(80)) {
+        match x {
+            reg(i) => Stack::beforePush(Extended::indefinite, Stack::copySt(i)),
+            mem(short(format), a) => { Stack::computeOne(Ieee::exactly, (<- Stack::beforePush(X87Value::unsupported, ShortFormat::read(a, format)))) },
+            mem(extended, a) => Stack::beforePush(Extended::indefinite, LoadStore::readTenBytes(a)),
+            mem(int64, a) => Stack::beforePush(Extended::indefinite, { Stack::computeOne(Ieee::exactly, Extended::ofSigned((<- ReadWrite::readMem(Size::b64, a)))) }),
+            mem(bcd, a) => Stack::beforePush(Extended::indefinite, LoadStore::readDecimal(a))
+        }
+    }
+}
+
+namespace X87Constant {
+    fn exact(x: X87Constant) → ExactResult {
+        match x {
+            fldz => ExactResult::ratio(false, 0, 1),
+            fld1 => ExactResult::ratio(false, 1, 1),
+            fldpi => ExactResult::ratio(false, Series::pi, Series::unit),
+            fldl2t => ExactResult::ratio(false, Series::ln10, Series::ln2),
+            fldl2e => ExactResult::ratio(false, Series::unit, Series::ln2),
+            fldlg2 => ExactResult::ratio(false, Series::ln2, Series::ln10),
+            fldln2 => ExactResult::ratio(false, Series::ln2, Series::unit)
+        }
+    }
+
+    // Rounding a constant reports nothing. SDM 1 8.3.4.
+    fn value(c: X87Constant) → Sem(Bits(80)) { Sem::pure(Extended::round((<- Stack::fullPrecision), Nil, Ieee::scale(Extended::one, 1, exact(c))).value) }
+}
+
+namespace LoadStore {
+    fn writeConverted({ n: Nat }, a: Address, convert: X87Control → X87Value → Rounded(n)) → Sem(Unit) { writeNumber(a, (<- Rounded::report(convert((<- Stack::x87).control, (<- Stack::valueSt(X87::st0)))))) }
+}
+
+namespace X87Format {
+    fn write(a: Address, y: X87Format) → Sem(Unit) {
+        match y {
+            short(single) => LoadStore::writeConverted(a, Extended::toFloat(Ieee::single)),
+            short(double) => LoadStore::writeConverted(a, Extended::toFloat(Ieee::double)),
+            short(int16) => LoadStore::writeConverted(a, |c| Extended::toSigned(16, c.mode)),
+            short(int32) => LoadStore::writeConverted(a, |c| Extended::toSigned(32, c.mode)),
+            int64 => LoadStore::writeConverted(a, |c| Extended::toSigned(64, c.mode)),
+            bcd => LoadStore::writeConverted(a, |c| Extended::toDecimal(c.mode)),
+            extended => { LoadStore::writeNumber(a, (<- Stack::copySt(X87::st0))) }
+        }
+    }
+}
+
+namespace StMem {
+    fn writeTop<Format>(embed: Format → X87Format, y: StMem<Format>) → Sem(Unit) {
+        match y {
+            reg(i) => { Stack::writeSt(i, (<- Stack::copySt(X87::st0))) },
+            mem(f, a) => X87Format::write(a, embed(f))
+        }
+    }
+}
