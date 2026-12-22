@@ -141,6 +141,15 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn compile(&self, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        let (mut output, back, m) = self.within(name, unit, |m| compile_local(unit, unit.ast(), m))?;
+        expand(&mut output, &back, self.slots.len())?;
+        output.touched = Some(back);
+        Ok((output, m))
+    }
+
+    /// Run something in a module that has just the imports it asks for. It runs
+    /// again whenever it asked for more. Also returns the slots it got.
+    fn within<T>(&self, name: &str, unit: &Unit<'_>, run: impl Fn(&mut Module) -> Result<T>) -> Result<(T, Vec<usize>, Module)> {
         let view = self.view;
         let ast = unit.ast();
         let mut selected = BTreeSet::new();
@@ -278,7 +287,7 @@ impl<'a> Index<'a> {
                 }
                 m.import_registrations(&RegistryView::merge(&[&delta])).map_err(invalid)?;
                 m.take_registry();
-                compile_local(unit, unit.ast(), &mut m)
+                run(&mut m)
             })();
             let (requests, queries) = m.import_requests();
             let before = (selected.len(), unfold.len());
@@ -305,10 +314,7 @@ impl<'a> Index<'a> {
                 full = true;
                 continue
             }
-            let mut output = attempt?;
-            expand(&mut output, &back, self.slots.len())?;
-            output.touched = Some(back);
-            return Ok((output, m))
+            return Ok((attempt?, back, m))
         }
     }
 }
@@ -358,6 +364,68 @@ impl Build {
         if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
         run(&Client { name: name.to_owned(), index, original })
+    }
+}
+
+/// A library whose statements can be printed and elaborated again.
+pub struct Statements<'a> {
+    build: &'a Build,
+    project: Project<'a>,
+}
+
+impl Build {
+    pub fn statements(&self) -> Result<Statements<'_>> {
+        let project = self.modules.iter().map(|(name, seg)| Ok((name.clone(), Unit::parse(&seg.source)?))).collect::<Result<_>>()?;
+        Ok(Statements { build: self, project })
+    }
+}
+
+impl Statements<'_> {
+    /// Print each theorem and axiom of a module as an error there would show
+    /// it, and elaborate the text in the same place.
+    pub fn read_back(&self, name: &str) -> Result<Vec<(String, heather_elab_v2_arena::ReadBack)>> {
+        let modules = &self.build.modules;
+        let seg = modules.get(name).ok_or_else(|| invalid("missing module"))?;
+        let (slots, deps) = import_plan(&seg.dependencies, &self.project, modules)?;
+        let resolved;
+        let unit = if self.project[name].derives.is_empty() { &self.project[name] } else {
+            resolved = Unit::parse_in(&seg.source, &slots)?;
+            &resolved
+        };
+        let states = |ast: &s::Ast<'_>, root| matches!(ast[leaf(ast, root).1].kind.item, Item::Theorem(..) | Item::Axiom(..));
+        let ast = unit.ast();
+        if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
+        let mut parts = vec![];
+        imports(unit, seg, &mut parts);
+        let run = |m: &mut Module| {
+            let mut ast = unit.ast();
+            let roots = std::mem::take(&mut ast.roots);
+            let mut rows = seg.declarations().iter().peekable();
+            let mut found = vec![];
+            for part in &parts {
+                for i in part.roots.clone() {
+                    ast.roots.push(roots[i]);
+                    let width = unit.widths[i];
+                    let mut installs = false;
+                    if width != 0 { while rows.next_if(|sig| sig.name.starts_with('#')).is_some() { installs = true; } }
+                    // Proofs take most of the time and don't matter here,
+                    // unless the arithmetic of later statements comes from them.
+                    let sig = if width == 0 { None } else { rows.nth(width - 1) };
+                    if width == 1 && !installs && let Some(sig) = sig { import_signature(&mut ast, 0, part.phase, sig); }
+                    let stated = width == 1 && states(&ast, roots[i]);
+                    elaborate(m, &ast, false)?;
+                    ast.roots.clear();
+                    if !stated { continue }
+                    let id = m.len() as u32 - 1;
+                    found.push((sig.unwrap().name.clone(), m.read_back(id, &leaf(&ast, roots[i]).0).map_err(rejected)?));
+                }
+            }
+            Ok(found)
+        };
+        // As when compiling, load everything where the short way fails.
+        let scope = seg.scope.as_ref();
+        if !slots.is_empty() && let Ok((found, ..)) = Index::new(&deps, &slots, scope, &seg.registry_view)?.within(name, unit, run) { return Ok(found) }
+        run(&mut with_imports(name, &deps, &slots, None, false, &seg.registry_view, scope)?)
     }
 }
 

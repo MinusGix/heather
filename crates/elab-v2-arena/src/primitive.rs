@@ -159,8 +159,8 @@ impl Elab<'_, '_> {
                 let n = self.ctx.len();
                 let l = self.params(ps, d)?;
                 let (mut t, r) = self.ty(*b, d)?;
-                for &(_, a) in self.ctx[n..].iter().rev() {
-                    t = self.a.put(if name == "Pi" { Pi(a, t) } else { Sigma(a, t) })?;
+                for &(x, a) in self.ctx[n..].iter().rev() {
+                    t = self.a.binder(if name == "Pi" { Pi(a, t) } else { Sigma(a, t) }, x)?;
                 }
                 self.locals.retain(|&i| i < n);
                 self.ctx.truncate(n);

@@ -9,8 +9,11 @@ mod bridge;
 pub mod derive_wire;
 mod decreases;
 mod tactics;
+mod print;
+mod read_back;
 mod hooks;
 pub mod tac_host;
+pub use read_back::ReadBack;
 pub use hooks::TacticProducer;
 mod omega;
 mod defaults;
@@ -542,32 +545,7 @@ impl Module {
             else { self.qualified(ast[h.name.kind]) };
         self.fresh(&name).map_err(|e| e.at(h.name.span))?;
         arena.levels.bind(ast, h)?;
-        let mut el = Elab {
-            ast,
-            module: self,
-            function: None,
-            deep: false,
-            recursive_defaults: &[],
-            recursive_parent: None,
-            late: vec![],
-            children,
-            a: arena,
-            ctx,
-            lets: vec![],
-            pending: vec![],
-            inferred: vec![],
-            locals: vec![],
-            facts: vec![],
-            measured: None,
-            loops: vec![],
-            choices: vec![],
-            own: None,
-            ran: vec![],
-            open: vec![],
-            ends: vec![],
-            moved: vec![],
-            vars: vec![],
-        };
+        let mut el = Elab::new(ast, self, arena, ctx, children);
         let instance = ast[root].kind.instance;
         let defaults = el.header(h, matches!(item, Item::Fn(..)) && !instance)?;
         let function = matches!(item, Item::Fn(..));
@@ -783,6 +761,33 @@ struct Elab<'a, 'b> {
     // The names declared with `mut`.
     vars: Vec<SymId>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
+}
+impl<'a, 'b> Elab<'a, 'b> {
+    /// At the start of a declaration, with nothing found yet.
+    fn new(ast: &'a s::Ast<'a>, module: &'b Module, a: &'b mut Arena, ctx: &'b mut Vec<(Option<SymId>, E)>, children: &'b mut Vec<Child>) -> Self {
+        Self {
+            ast, module, a, ctx, children,
+            function: None,
+            deep: false,
+            recursive_defaults: &[],
+            recursive_parent: None,
+            late: vec![],
+            lets: vec![],
+            pending: vec![],
+            inferred: vec![],
+            locals: vec![],
+            facts: vec![],
+            measured: None,
+            loops: vec![],
+            choices: vec![],
+            own: None,
+            ran: vec![],
+            open: vec![],
+            ends: vec![],
+            moved: vec![],
+            vars: vec![],
+        }
+    }
 }
 impl<'a> Elab<'a, '_> {
     fn params(&mut self, ps: &[s::Node<s::Param>], d: usize) -> Result<u32> {
@@ -1055,7 +1060,7 @@ impl<'a> Elab<'a, '_> {
                     goal = cod;
                 }
                 let mut x = self.check(*body, goal, d + 1)?;
-                for &(_, dom) in self.ctx[start..].iter().rev() { x = self.a.put(Lam(dom, x))?; }
+                for &(name, dom) in self.ctx[start..].iter().rev() { x = self.a.binder(Lam(dom, x), name)?; }
                 self.ctx.truncate(start);
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
@@ -1311,9 +1316,9 @@ impl<'a> Elab<'a, '_> {
                 let n = self.ctx.len();
                 self.params(ps, d)?;
                 let (mut x, mut t) = self.infer(*b, d)?;
-                for &(_, a) in self.ctx[n..].iter().rev() {
-                    x = self.a.put(Lam(a, x))?;
-                    t = self.a.put(Pi(a, t))?;
+                for &(name, a) in self.ctx[n..].iter().rev() {
+                    x = self.a.binder(Lam(a, x), name)?;
+                    t = self.a.binder(Pi(a, t), name)?;
                 }
                 self.locals.retain(|&i| i < n);
                 self.ctx.truncate(n);

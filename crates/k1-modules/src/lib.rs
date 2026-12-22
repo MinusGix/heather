@@ -13,7 +13,7 @@ pub mod files;
 mod nominal;
 mod lazy;
 #[allow(unused_imports)] // k1-bench includes this file as a private module.
-pub use lazy::Client;
+pub use lazy::{Client, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
@@ -587,7 +587,15 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     // can already contain opaque signatures substituted for proofs.
     let live = view.table("tactic").iter().any(|row| row.tactic()
         .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
-    let mut m = if let Some(m) = prefix.filter(|_| !live) {
+    let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
+    let output = compile_local(unit, ast, &mut m)?;
+    Ok((output, m))
+}
+
+fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, live: bool,
+    view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<Module>
+{
+    let mut m = if let Some(m) = prefix {
         m
     } else {
         let mut m = Module::with_interning(true);
@@ -603,8 +611,7 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     }
     m.import_registrations(view).map_err(invalid)?;
     m.take_registry();
-    let output = compile_local(unit, ast, &mut m)?;
-    Ok((output, m))
+    Ok(m)
 }
 
 fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module) -> Result<Compiled> {
