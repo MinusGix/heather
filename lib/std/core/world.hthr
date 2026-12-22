@@ -4,25 +4,25 @@ struct Dne<P> {
     run: ¬¬P
 }
 
-fn Dne_pure<P>(p: P) → Dne<P> { MkDne<P>(λ k => k(p)) }
+fn Dne::pure<P>(p: P) → Dne<P> { MkDne<P>(λ k => k(p)) }
 
-fn Dne_bind<P, Q>(m: Dne<P>, f: P → Dne<Q>) → Dne<Q> { MkDne<Q>(λ k => m.run(λ p => f(p).run(k))) }
+fn Dne::bind<P, Q>(m: Dne<P>, f: P → Dne<Q>) → Dne<Q> { MkDne<Q>(λ k => m.run(λ p => f(p).run(k))) }
 
-inst fn bind_dne() → Bind(λ A => Dne<A>) { MkBind(λ A B m f => Dne_bind(m, f)) }
+inst fn bind_dne() → Bind(λ A => Dne<A>) { MkBind(λ A B m f => Dne::bind(m, f)) }
 
-inst fn pointed_dne() → Pointed(λ A => Dne<A>) { MkPointed(λ A a => Dne_pure(a)) }
+inst fn pointed_dne() → Pointed(λ A => Dne<A>) { MkPointed(λ A a => Dne::pure(a)) }
 
-theorem Dne_em(P: Sort): Dne<Or<P, ¬P>> { MkDne<Or<P, ¬P>>(λ k => k(Inr<P, ¬P>(|p: P| k(Inl<P, ¬P>(p))))) }
+theorem Dne::em(P: Sort): Dne<Or<P, ¬P>> { MkDne<Or<P, ¬P>>(λ k => k(Inr<P, ¬P>(|p: P| k(Inl<P, ¬P>(p))))) }
 
-theorem Dne_by_contradiction<P>(f: ¬P → Empty): Dne<P> { MkDne<P>(f) }
+theorem Dne::by_contradiction<P>(f: ¬P → Empty): Dne<P> { MkDne<P>(f) }
 
-theorem Dne_of<P>(h: ¬¬P): Dne<P> { MkDne<P>(h) }
+theorem Dne::of<P>(h: ¬¬P): Dne<P> { MkDne<P>(h) }
 
 class Stable<P> {
     dne: ¬¬P → P
 }
 
-theorem Stable_of_decide<P>(d: Decide<P>, h: ¬¬P): P {
+theorem Stable::of_decide<P>(d: Decide<P>, h: ¬¬P): P {
     match d.dec {
         Inl(p) => p,
         Inr(no) => false_elim(h(no))
@@ -37,23 +37,23 @@ inst fn stable_and<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<And<
 
 inst fn stable_iff<P, Q>(inst sp: Stable<P>, inst sq: Stable<Q>) → Stable<Iff<P, Q>> { MkStable<Iff<P, Q>>(λ h => MkIff<P, Q>(λ p => sq.dne(λ nq => h(λ pq => nq(pq.mp(p)))), λ q => sp.dne(λ np => h(λ pq => np(pq.mpr(q)))))) }
 
-fn Dne_exit<P>(m: Dne<P>, s: Stable<P>) → P { s.dne(m.run) }
+fn Dne::exit<P>(m: Dne<P>, s: Stable<P>) → P { s.dne(m.run) }
 
-fn Dne_exit_dec<P>(m: Dne<P>, d: Decide<P>) → P { Stable_of_decide(d, m.run) }
+fn Dne::exit_dec<P>(m: Dne<P>, d: Decide<P>) → P { Stable::of_decide(d, m.run) }
 
 struct Trunc<A> {
     val: Squash(A)
 }
 
-fn Trunc_of<A>(q: Squash(A)) → Trunc<A> { MkTrunc(q) }
+fn Trunc::of<A>(q: Squash(A)) → Trunc<A> { MkTrunc(q) }
 
-fn Trunc_pure<A>(a: A) → Trunc<A> { MkTrunc(MkSquash(a)) }
+fn Trunc::pure<A>(a: A) → Trunc<A> { MkTrunc(MkSquash(a)) }
 
-fn Trunc_bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> { MkTrunc(squash_bind<A, B>(q.val, λ a => f(a).val)) }
+fn Trunc::bind<A, B>(q: Trunc<A>, f: A → Trunc<B>) → Trunc<B> { MkTrunc(squash_bind<A, B>(q.val, λ a => f(a).val)) }
 
-inst fn bind_trunc() → Bind(λ A => Trunc<A>) { MkBind(λ A B q f => Trunc_bind(q, f)) }
+inst fn bind_trunc() → Bind(λ A => Trunc<A>) { MkBind(λ A B q f => Trunc::bind(q, f)) }
 
-inst fn pointed_trunc() → Pointed(λ A => Trunc<A>) { MkPointed(λ A a => Trunc_pure(a)) }
+inst fn pointed_trunc() → Pointed(λ A => Trunc<A>) { MkPointed(λ A a => Trunc::pure(a)) }
 
 class SquashOut<P> {
     out: Squash(P) → P
@@ -71,9 +71,9 @@ inst fn pointed_squash() → Pointed(λ A => Squash(A)) { MkPointed(λ A a => Mk
 
 fn Squash::exit<P>(q: Squash(P), o: SquashOut<P>) → P { o.out(q) }
 
-fn Trunc_exit<P>(q: Trunc<P>, o: SquashOut<P>) → P { o.out(q.val) }
+fn Trunc::exit<P>(q: Trunc<P>, o: SquashOut<P>) → P { o.out(q.val) }
 
-fn Trunc_exit_dec<P>(q: Trunc<P>, d: Decide<P>) → P { Squash::recover(d, q.val) }
+fn Trunc::exit_dec<P>(q: Trunc<P>, d: Decide<P>) → P { Squash::recover(d, q.val) }
 
 theorem nat_reflexive(n: Nat): n <= n { by omega }
 
@@ -93,24 +93,24 @@ struct Eventually<I>(le: I → I → Sort, P: I → Sort) {
     holds: (x: I) → le(since, x) → P(x),
 }
 
-fn Eventually_always<I>({ le: I → I → Sort }, { P: I → Sort }, f: (x: I) → P(x), d: Directed<I>(le)) → Eventually<I>(le, P) { MkEventually(d.base, λ x _ => f(x)) }
+fn Eventually::always<I>({ le: I → I → Sort }, { P: I → Sort }, f: (x: I) → P(x), d: Directed<I>(le)) → Eventually<I>(le, P) { MkEventually(d.base, λ x _ => f(x)) }
 
-fn Eventually_use<I>({ le: I → I → Sort }, { P, Q: I → Sort }, e: Eventually<I>(le, P), k: Eventually<I>(le, λ x => P(x) → Q(x)), d: Directed<I>(le)) → Eventually<I>(le, Q) {
+fn Eventually::use<I>({ le: I → I → Sort }, { P, Q: I → Sort }, e: Eventually<I>(le, P), k: Eventually<I>(le, λ x => P(x) → Q(x)), d: Directed<I>(le)) → Eventually<I>(le, Q) {
     let s = d.combine(e.since, k.since);
     MkEventually(s, λ x hx => k.holds(x, d.trans(k.since, s, x, d.right(e.since, k.since), hx))(e.holds(x, d.trans(e.since, s, x, d.left(e.since, k.since), hx))))
 }
 
-fn Eventually_extract<I, G>({ le: I → I → Sort }, e: Eventually<I>(le, λ _ => G), d: Directed<I>(le)) → G { e.holds(e.since, d.reflexive(e.since)) }
+fn Eventually::extract<I, G>({ le: I → I → Sort }, e: Eventually<I>(le, λ _ => G), d: Directed<I>(le)) → G { e.holds(e.since, d.reflexive(e.since)) }
 
-fn Eventually_extract_with<I, G>({ le: I → I → Sort }, { P: I → Sort }, e: Eventually<I>(le, P), f: (x: I) → P(x) → G, d: Directed<I>(le)) → G { f(e.since, e.holds(e.since, d.reflexive(e.since))) }
+fn Eventually::extract_with<I, G>({ le: I → I → Sort }, { P: I → Sort }, e: Eventually<I>(le, P), f: (x: I) → P(x) → G, d: Directed<I>(le)) → G { f(e.since, e.holds(e.since, d.reflexive(e.since))) }
 
-fn Eventually_from<I>(le: I → I → Sort, n: I) → Eventually<I>(le, λ x => le(n, x)) { MkEventually(n, λ x hx => hx) }
+fn Eventually::from<I>(le: I → I → Sort, n: I) → Eventually<I>(le, λ x => le(n, x)) { MkEventually(n, λ x hx => hx) }
 
-fn Eventually_at_least(n: Nat) → Eventually<Nat>(nat_order, λ x => n <= x) { MkEventually(n, λ x hx => hx) }
+fn Eventually::at_least(n: Nat) → Eventually<Nat>(nat_order, λ x => n <= x) { MkEventually(n, λ x hx => hx) }
 
-fn Eventually_of<I>({ le: I → I → Sort }, { P: I → Sort }, n: I, h: (x: I) → le(n, x) → P(x)) → Eventually<I>(le, P) { MkEventually(n, h) }
+fn Eventually::of<I>({ le: I → I → Sort }, { P: I → Sort }, n: I, h: (x: I) → le(n, x) → P(x)) → Eventually<I>(le, P) { MkEventually(n, h) }
 
-fn Eventually_map<I>({ le: I → I → Sort }, { P, Q: I → Sort }, e: Eventually<I>(le, P), f: (x: I) → P(x) → Q(x)) → Eventually<I>(le, Q) { MkEventually(e.since, λ x hx => f(x, e.holds(x, hx))) }
+fn Eventually::map<I>({ le: I → I → Sort }, { P, Q: I → Sort }, e: Eventually<I>(le, P), f: (x: I) → P(x) → Q(x)) → Eventually<I>(le, Q) { MkEventually(e.since, λ x hx => f(x, e.holds(x, hx))) }
 
 class DefaultOrder<I: Sort>: Sort(1) {
     le: I → I → Sort
@@ -118,11 +118,11 @@ class DefaultOrder<I: Sort>: Sort(1) {
 
 inst fn default_nat() → DefaultOrder<Nat> { MkDefaultOrder<Nat>(nat_order) }
 
-fn Eventually_synth<I: Sort>(P: I → Sort, o: DefaultOrder<I>, e: Eventually<I>(o.le, P)) → Eventually<I>(o.le, P) { e }
+fn Eventually::synth<I: Sort>(P: I → Sort, o: DefaultOrder<I>, e: Eventually<I>(o.le, P)) → Eventually<I>(o.le, P) { e }
 
-theorem Eventually_at_least_ev({ n: Nat }): Eventually<Nat>(nat_order, λ x => n <= x) { MkEventually(n, λ x hx => hx) }
+theorem Eventually::at_least_ev({ n: Nat }): Eventually<Nat>(nat_order, λ x => n <= x) { MkEventually(n, λ x hx => hx) }
 
-fn Eventually_both<I>({ le: I → I → Sort }, { P, Q: I → Sort }, a: Eventually<I>(le, P), b: Eventually<I>(le, Q), d: Directed<I>(le)) → Eventually<I>(le, λ x => And<P(x), Q(x)>) {
+fn Eventually::both<I>({ le: I → I → Sort }, { P, Q: I → Sort }, a: Eventually<I>(le, P), b: Eventually<I>(le, Q), d: Directed<I>(le)) → Eventually<I>(le, λ x => And<P(x), Q(x)>) {
     let s = d.combine(a.since, b.since);
     MkEventually(s, λ x hx => MkAnd(a.holds(x, d.trans(a.since, s, x, d.left(a.since, b.since), hx)), b.holds(x, d.trans(b.since, s, x, d.right(a.since, b.since), hx)),))
 }
