@@ -489,6 +489,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
     for dep in deps {
         let seg = dep.segment;
         m.enter(&seg.name);
+        m.scope_operators(|id| seg.slots.contains(&slots[id as usize]));
         if scoped {
             // Replay each source in its own scope, including its private locals.
             let visible: BTreeSet<_> = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
@@ -522,6 +523,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
         }
         compare(seg, &dep.rows, slots, rows, link)?;
     }
+    m.scope_operators(|_| true);
     Ok(())
 }
 
@@ -794,7 +796,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab10".to_vec();
+    let mut context = b"K1DB/modules10/elab11".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {

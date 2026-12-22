@@ -30,6 +30,10 @@ impl Family {
         self.ctors.iter().position(|c| c.name == name).map(|i| self.first_ctor + i as u32)
     }
 
+    pub(super) fn has_constructor(&self, id: u32) -> bool {
+        id.checked_sub(self.first_ctor).is_some_and(|i| (i as usize) < self.ctors.len())
+    }
+
     pub(super) fn constructor(&self) -> Result<u32> {
         ensure(!self.co && self.ctors.len() == 1, "expected record")?;
         Ok(self.first_ctor)

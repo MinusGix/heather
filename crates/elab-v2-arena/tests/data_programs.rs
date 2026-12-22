@@ -273,3 +273,45 @@ fn actions_inside_an_expression_run_first() {
     refuse("axiom a: f((<- b));", "a block, arm or lambda around this action");
     refuse("fn f -> M { while (<- c) { g; } x }", "a loop condition without actions");
 }
+
+const SIZED: &str = "inductive Pair<A, B> { both(a: A, b: B) }
+    inductive Size { b8, b16 }
+    inductive Reg: Size -> Sort { low(sz: Size, r: Nat): Reg(sz), high(r: Nat): Reg(Size::b8) }
+    inductive Sem<A> { run(a: A) }
+    namespace Sem {
+        fn pure<A>(a: A) -> Sem<A> { run(a) }
+        fn bind<A, B>(m: Sem<A>, f: A -> Sem<B>) -> Sem<B> { match m { run(a) => f(a) } }
+    }
+    fn sum(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(sum(k, b)) } }\n";
+
+#[test]
+fn the_expected_type_picks_the_constructor() {
+    accept("inductive Size { b8, b16 }
+        inductive Wide { b16, b32 }
+        namespace Wide {
+            fn size(x: Wide) -> Size { match x { b16 => b16, b32 => b8 } }
+            fn same(x: Wide) -> Wide { match x { b16 => b16, b32 => b32 } }
+        }
+        theorem t: Wide::size(Wide::b16) == Size::b16 { Refl() }");
+    refuse("inductive Size { b8, b16 } inductive Wide { b16, b32 } fn f -> Size { b32 }", "type mismatch");
+}
+
+#[test]
+fn arguments_wait_for_the_type_they_need() {
+    // `_` in the inner call is only known from the result type.
+    accept(&format!("{SIZED}{}", "
+        fn f(sz: Size) -> Sem<Reg(sz)> { Sem::pure(Reg::low(_, 3)) }
+        fn g(sz: Size, m: Sem<Nat>) -> Sem<Reg(sz)> { Sem::pure(Reg::low(_, (<- m))) }
+        fn i<A>(x: A) -> Pair<A, Nat> { both(x, 3) }
+        fn h(sz: Size) -> Pair<Reg(sz), Nat> { i(Reg::low(_, 3)) }
+        theorem t(sz: Size): h(sz) == both(Reg::low(sz, 3), 3) { Refl() }"));
+    // Waiting doesn't hide an error, or a hole that nothing fills.
+    refuse(&format!("{SIZED}fn f(sz: Size) -> Sem<Reg(sz)> {{ Sem::pure(Reg::low(_, Size::b8)) }}"), "type mismatch");
+    refuse(&format!("{SIZED}fn i<A>(x: A) -> Nat {{ 0 }} fn f -> Nat {{ i(Reg::low(_, 3)) }}"), "hole");
+}
+
+#[test]
+fn a_lambda_may_ignore_several_arguments() {
+    accept("fn k(f: Nat -> Nat -> Nat) -> Nat { f(1, 2) }
+        theorem t: k(|_, _| 7) == 7 { Refl() }");
+}

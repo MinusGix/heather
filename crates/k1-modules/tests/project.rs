@@ -1539,6 +1539,22 @@ fn a_shared_name_never_captures_a_dependency() {
 }
 
 #[test]
+fn an_operator_stays_out_of_modules_that_never_saw_it() {
+    // `core` is rebuilt beside `ops`, whose `+` it does not import.
+    let c = Cache::new();
+    let core = ("core", "inductive I { pos(n: Nat) } fn plus(a, b: I) -> I { match a { pos(m) => match b { pos(n) => pos(m + n) } } }");
+    let ops = ("ops", "class Add<A> { add: A -> A -> A } designation + := Add::add;
+        fn plain(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(plain(k, b)) } }
+        instance Add<Nat> { add := plain }");
+    for warm in [false, true] {
+        let b = build(&c.0, &[core, ops, ("app", "import ops; import core;
+            instance Add<I> { add := plus }
+            theorem t: pos(1) + pos(2) == pos(1 + 2) { Refl() }")]).unwrap();
+        checked(&b, if warm { &[] } else { &["core", "ops", "app"] });
+    }
+}
+
+#[test]
 fn shared_constructor_names_cross_modules() {
     let c = Cache::new();
     let sizes = ("sizes", "inductive S { b8, b16 } inductive T { b16, b32 }");

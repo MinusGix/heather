@@ -169,9 +169,22 @@ proofs leave the checked prefix and callback stream untouched.
 - Positional calls, typed lambdas, implicit pattern assignment,
   Nat elimination and equality. Nat literals accept decimal, hexadecimal
   (`0x`), binary (`0b`) and octal (`0o`) digits with optional underscore
-  separators and checked `u64` bounds. Local lets share their values under
+  separators, at any size. Local lets share their values under
   binders. A lambda application keeps even unused annotations and proofs
   subject to kernel checking.
+- An argument that fails to check while its type still has unknowns waits. It is
+  tried again whenever some of them are solved, and its first error is reported
+  if that never helps. A failed try leaves nothing behind (`tried`, `postpone`,
+  `settle`).
+- A type settles the class instances it can before anything is checked against
+  it, and so does a comparison that failed (`resolve_known`). Otherwise two
+  equal uses of an operator look different, and both sides are unfolded.
+- The expected type picks the constructor when types share a name, even if the
+  bare name already means another one here.
+- A solution may not mention variables its hole can't see. Holes inside it are
+  narrowed first, where that removes the variable (`prune`).
+- A comparison that gets expensive, in one step or in many, is given to the
+  kernel if it has no holes and no free variables (`ask.rs`).
 - Universe holes in `Sort(_)` and `Sort(?u)`, natural offsets and binary
   `max`. Level equality isolates a single hole plus offset and checks for
   cycles after substitution. Against a constant bound, each variable

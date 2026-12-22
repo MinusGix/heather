@@ -223,6 +223,8 @@ pub struct Module {
     reads: std::cell::RefCell<RegistryReads>,
     head_names: std::cell::RefCell<HashMap<u32, String>>,
     links: HashMap<String, (u32, String)>,
+    // Operators that the module being replayed knows nothing of.
+    unlinked: Vec<String>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
 }
@@ -274,6 +276,7 @@ impl Module {
             reads: Default::default(),
             head_names: Default::default(),
             links: HashMap::default(),
+            unlinked: vec![],
             explaining: false,
         }
     }
@@ -653,12 +656,13 @@ struct Child {
 }
 
 /// An argument that waits for its type. The hole stands for it meanwhile.
-#[derive(Clone, Copy)]
 struct Late {
     source: Index,
     ty: E,
     hole: E,
     depth: usize,
+    // Why the first try failed, and how much of the type was unknown then.
+    failed: Option<(Box<Error>, usize)>,
 }
 
 struct Elab<'a, 'b> {
@@ -713,6 +717,8 @@ impl<'a> Elab<'a, '_> {
         let Sort(l) = self.a.get(t) else {
             return Err("expected type".into());
         };
+        // A term checked against this type must see which instances it uses.
+        if !self.pending.is_empty() { self.resolve_known()?; }
         Ok((x, l))
     }
     fn check(&mut self, i: Index, t: E, d: usize) -> Result<E> {
@@ -731,10 +737,44 @@ impl<'a> Elab<'a, '_> {
         let hole = match &self.ast[i].kind {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
-            _ => return self.check(i, t, d),
+            _ if self.a.unsolved(t)? == 0 => return self.check(i, t, d),
+            _ => match self.tried(|el| el.check(i, t, d))? {
+                Ok(x) => return Ok(x),
+                Err(e) => return self.postpone(i, t, e),
+            },
         };
-        self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len() });
+        self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), failed: None });
         Ok(hole)
+    }
+
+    /// Leave an argument that failed for a second try, since its type wasn't
+    /// known in full. In `pure(low(_, x))` only the goal tells what `_` is.
+    fn postpone(&mut self, source: Index, ty: E, failed: Box<Error>) -> Result<E> {
+        let hole = self.a.fresh(self.ctx, ty)?;
+        let failed = Some((failed, self.a.unsolved(ty)?));
+        self.late.push(Late { source, ty, hole, depth: self.ctx.len(), failed });
+        Ok(hole)
+    }
+
+    /// Run `f`, and undo everything it did if it fails.
+    fn tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
+        let mark = self.a.mark();
+        let pending = self.pending.clone();
+        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.inferred.len(), self.children.len(), self.late.len()];
+        match f(self) {
+            Err(e) if !e.is_resource_error() => {
+                self.pending = pending;
+                self.ctx.truncate(sizes[0]);
+                self.lets.truncate(sizes[1]);
+                self.locals.truncate(sizes[2]);
+                self.inferred.truncate(sizes[3]);
+                self.children.truncate(sizes[4]);
+                self.late.truncate(sizes[5]);
+                self.a.rollback(mark);
+                Ok(Err(e))
+            }
+            x => x.map(Ok),
+        }
     }
 
     // Whether a parameter written without a type still has an unknown one.
@@ -763,15 +803,18 @@ impl<'a> Elab<'a, '_> {
         while self.late.len() > base {
             let mut next = base;
             for i in base..self.late.len() {
-                let Late { source, ty, .. } = self.late[i];
-                if let X::Lambda(ps, _) = &self.ast[source].kind && !self.awaits_domain(ps, ty, d)? {
-                    next = i;
-                    break;
-                }
+                let Late { source, ty, ref failed, .. } = self.late[i];
+                let ready = if let &Some((_, unknown)) = failed {
+                    self.a.unsolved(ty)? < unknown
+                } else if let X::Lambda(ps, _) = &self.ast[source].kind {
+                    !self.awaits_domain(ps, ty, d)?
+                } else { false };
+                if ready { next = i; break; }
                 // Plain holes are filled by the others, so they come last.
                 if matches!(self.ast[self.late[next].source].kind, X::Hole(_)) { next = i; }
             }
-            let Late { source, ty, hole, depth } = self.late.remove(next);
+            let Late { source, ty, hole, depth, failed } = self.late.remove(next);
+            if let Some((e, unknown)) = failed && self.a.unsolved(ty)? >= unknown { return Err(e) }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if matches!(self.ast[source].kind, X::Hole(_)) {
                 let found = self.a.whnf(self.module, hole, d)?;
@@ -854,7 +897,8 @@ impl<'a> Elab<'a, '_> {
                 for p in ps {
                     let head = self.a.whnf(self.module, goal, d)?;
                     let Pi(dom, cod) = self.a.get(head) else { return Err("expected function".into()) };
-                    ensure(!self.ctx[start..].iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
+                    ensure(self.ast[p.kind.name.kind] == "_"
+                        || !self.ctx[start..].iter().any(|x| x.0 == Some(p.kind.name.kind)), "bad parameter")?;
                     if matches!(self.ast[p.kind.ty].kind, X::Hole(None)) {
                         ensure(self.ctx.len() < 63 && p.kind.mode == Mode::Explicit, "bad parameter")?;
                         self.ctx.push((Some(p.kind.name.kind), dom));
@@ -881,7 +925,7 @@ impl<'a> Elab<'a, '_> {
                 }
             }
             X::Path(path) if let [name] = path.as_slice() && !self.module.constructors.is_empty()
-                && self.local(name.kind).is_none() && self.module.lookup(self.ast[name.kind]).is_none() => {
+                && self.local(name.kind).is_none() && self.module.lookup(self.ast[name.kind]).is_none_or(|id| self.module.built_by(id).is_some()) => {
                 if let Some(x) = self.expected_constructor(i, &[], t, d + 1)? { return Ok(x) }
             }
             X::Corec {
@@ -913,7 +957,10 @@ impl<'a> Elab<'a, '_> {
             self.a.attempt(self.module, ty, t, true)?;
             return Ok(parent);
         }
-        let comparison = self.a.attempt(self.module, u, t, true);
+        let mut comparison = self.a.attempt(self.module, u, t, true);
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
+            comparison = self.a.attempt(self.module, u, t, true);
+        }
         if let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")

@@ -219,6 +219,12 @@ impl Module {
 
     pub(super) fn names_exactly(&self, name: &str) -> bool { self.names.get(name).is_some() }
 
+    /// The type that a constructor builds.
+    pub(super) fn built_by(&self, id: u32) -> Option<u32> {
+        let end = self.constructors.partition_point(|&(first, _)| first <= id);
+        self.constructors[..end].last().map(|&(_, owner)| owner).filter(|owner| self.families[owner].has_constructor(id))
+    }
+
     pub(super) fn lookup_exact(&self, name: &str) -> Option<u32> {
         match self.search(name).0 {
             Found::One(id) => Some(id),

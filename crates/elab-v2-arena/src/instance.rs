@@ -118,6 +118,7 @@ impl Arena {
         Ok(size)
     }
 }
+#[derive(Clone)]
 pub(super) struct Goal {
     hole: E,
     ty: E,
@@ -148,6 +149,21 @@ impl Elab<'_, '_> {
             self.inferred.push(InferredType { term, level, ctx: self.ctx.clone() });
         }
         Ok(term)
+    }
+    /// Find the instances whose classes are known already. A comparison may
+    /// need the operations they supply. Tells whether there were any.
+    pub fn resolve_known(&mut self) -> Result<bool> {
+        let (mut ready, mut waiting) = (vec![], vec![]);
+        for goal in std::mem::take(&mut self.pending) {
+            if self.a.unsolved(goal.ty)? == 0 { ready.push(goal) } else { waiting.push(goal) }
+        }
+        self.pending = ready;
+        let found = !self.pending.is_empty();
+        let inferred = std::mem::take(&mut self.inferred);
+        let result = self.resolve();
+        self.inferred = inferred;
+        self.pending = waiting;
+        result.map(|()| found)
     }
     pub fn resolve(&mut self) -> Result<()> {
         for goal in self.pending.drain(..) {

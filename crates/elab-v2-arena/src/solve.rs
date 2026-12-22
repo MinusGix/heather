@@ -102,6 +102,22 @@ macro_rules! nodes {
                 }
                 true
             }
+            /// How many unsolved variables a term has left.
+            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> {
+                // A solution can mention more than the term it stands for.
+                let mut todo = vec![self.zonk(root)?];
+                let mut seen = HashSet::default();
+                let mut found = vec![];
+                while let Some(x) = todo.pop() {
+                    if !seen.insert(x) { continue; }
+                    match self.get(x) {
+                        Meta(m) => if !found.contains(&m) { found.push(m) },
+                        Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
+                        $($tag($($x),+) => { $(todo.push($x);)+ })*
+                    }
+                }
+                Ok(found.len())
+            }
             /// Canonical ground term key including resolved universe levels and every
             /// child node. Returns `None` on metas, unresolved levels, or >4,096 nodes.
             pub fn ground_term_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
@@ -619,7 +635,13 @@ impl Arena {
             domains.push(a);
             ty = b;
         }
-        let mut body = self.walk(rhs, 0, 0, Op::Invert(&vars))?;
+        let mut body = match self.walk(rhs, 0, 0, Op::Invert(&vars)) {
+            Err(e) if e.message == "scope escape" && self.prune(module, &vars, rhs)? => {
+                let rhs = self.zonk(rhs)?;
+                self.walk(rhs, 0, 0, Op::Invert(&vars))?
+            }
+            body => body?,
+        };
         for &a in domains.iter().rev() {
             body = self.put(Lam(a, body))?;
         }
@@ -632,6 +654,66 @@ impl Arena {
         self.normal.clear();
         Ok(true)
     }
+    /// An unknown made under more binders than `vars` may not depend on the
+    /// extra ones if it is to equal something from outside them. Replace each
+    /// such unknown in `x` by one that sees less. Tells whether any was.
+    fn prune(&mut self, module: &Module, vars: &Inverse, x: ExprId) -> Result<bool> {
+        let mut todo = vec![x];
+        let mut changed = false;
+        while let Some(x) = todo.pop() {
+            self.tick(0)?;
+            let (mut head, mut args) = (x, vec![]);
+            while let App(f, a) = self.get(head) { args.push(a); head = f; }
+            if let Meta(m) = self.get(head) && self.slots[m.0 as usize].solution.is_none() {
+                args.reverse();
+                let keep: Option<Vec<bool>> = args.iter().map(|&a| match self.get(a) {
+                    Var(i) => Some(vars.lookup(i).is_some()),
+                    _ => None,
+                }).collect();
+                if let Some(keep) = keep && keep.contains(&false) { changed |= self.restrict(module, m, &keep)?; }
+            } else {
+                todo.append(&mut args);
+            }
+        }
+        Ok(changed)
+    }
+
+    // Solve `m` by a new unknown applied to the arguments in `keep` only.
+    fn restrict(&mut self, module: &Module, m: MetaId, keep: &[bool]) -> Result<bool> {
+        let mut domains = Vec::with_capacity(keep.len());
+        let mut ty = self.slots[m.0 as usize].ty;
+        for _ in keep {
+            let t = self.whnf(module, ty, 0)?;
+            let Pi(a, b) = self.get(t) else { return Err("meta arity".into()) };
+            domains.push(a);
+            ty = b;
+        }
+        for (k, &a) in domains.iter().enumerate().rev() {
+            if keep[k] { ty = self.put(Pi(a, ty))?; continue }
+            // The rest of the type must not mention the dropped argument.
+            let mut others = Inverse::default();
+            for i in 1..=k as u32 { others.push(i); }
+            ty = self.zonk(ty)?;
+            ty = match self.walk(ty, 0, 0, Op::Invert(&others)) {
+                Err(e) if e.message == "scope escape" => return Ok(false),
+                ty => ty?,
+            };
+        }
+        let new = MetaId(self.slots.len().try_into().map_err(|_| "meta overflow")?);
+        let site = self.slots[m.0 as usize].site;
+        self.slots.push(Slot { site, ty, solution: None, watch: None });
+        let mut body = self.put(Meta(new))?;
+        for (k, _) in keep.iter().enumerate().filter(|(_, keep)| **keep) {
+            let v = self.put(Var((keep.len() - 1 - k) as u32))?;
+            body = self.put(App(body, v))?;
+        }
+        for &a in domains.iter().rev() { body = self.put(Lam(a, body))?; }
+        self.slots[m.0 as usize].solution = Some(body);
+        self.trail.push(m);
+        self.normal.clear();
+        Ok(true)
+    }
+
     fn occurs(&mut self, m: MetaId, x: ExprId) -> Result<()> {
         if matches!(
             self.get(x),
@@ -753,10 +835,12 @@ impl Arena {
         result
     }
     pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+        // Many cheap steps in a row are expensive too.
+        let start = self.levels.fuel;
         loop {
             if self.alike(a, b)? { return Ok(()); }
             if let Some(&same) = self.decided.get(&(a, b)) { return ensure(same, "type mismatch"); }
-            match self.compare_heads(module, a, b, d, defer) {
+            match self.compare_heads(module, a, b, start, d, defer) {
                 Ok(None) => {
                     if self.trying { self.decided.insert((a, b), true); }
                     return Ok(());
@@ -776,10 +860,9 @@ impl Arena {
     }
     // Two successors leave their predecessors to compare. Those come back to
     // the loop above, since a number can have thousands of them.
-    fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
+    fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, start: usize, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
         self.tick(d)?;
         let original = (a,b);
-        let start = self.levels.fuel;
         let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;

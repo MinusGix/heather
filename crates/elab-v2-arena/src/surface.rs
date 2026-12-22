@@ -366,6 +366,7 @@ impl Elab<'_, '_> {
         if !named && defaults.is_none() && receiver.is_none() && types.is_empty() {
             let mut inputs = args.iter();
             let mut modes = modes;
+            let mut failed = None;
             // For (implicit A : Sort, x : A), a synthesizing argument
             // supplies A directly. K1 still checks the universe of A.
             if modes.len() >= 2 && modes[0].mode == Mode::Implicit && modes[1].mode == Mode::Explicit
@@ -377,17 +378,21 @@ impl Elab<'_, '_> {
                 && self.a.get(dom) == Var(0)
                 && !matches!(&self.ast[first.kind.value].kind, X::Call(h, xs) if xs.is_empty() && self.unbound(*h, "Refl"))
             {
-                let (v, ty) = self.infer(first.kind.value, d)?;
-                if level != 0 {
-                    let actual = self.carrier_level(ty, d)?;
-                    self.a.levels.unify(actual, level)?;
+                match self.tried(|el| el.infer(first.kind.value, d))? {
+                    Ok((v, ty)) => {
+                        if level != 0 {
+                            let actual = self.carrier_level(ty, d)?;
+                            self.a.levels.unify(actual, level)?;
+                        }
+                        x = self.a.apply(x, &[ty, v])?;
+                        let tail = self.a.sub(body, ty)?;
+                        let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
+                        t = self.a.sub(cod, v)?;
+                        inputs.next();
+                        modes = &modes[2..];
+                    }
+                    Err(e) => failed = Some(e),
                 }
-                x = self.a.apply(x, &[ty, v])?;
-                let tail = self.a.sub(body, ty)?;
-                let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
-                t = self.a.sub(cod, v)?;
-                inputs.next();
-                modes = &modes[2..];
             }
             for param in modes {
                 let mode = param.mode;
@@ -402,7 +407,10 @@ impl Elab<'_, '_> {
                     Mode::Inst => self.defer(a)?,
                     _ => {
                         let Some(arg) = inputs.next() else { return Ok((x, t)) };
-                        self.argument(arg.kind.value, a, d)?
+                        match failed.take() {
+                            Some(e) => self.postpone(arg.kind.value, a, e)?,
+                            None => self.argument(arg.kind.value, a, d)?,
+                        }
                     }
                 };
                 x = self.a.put(App(x, arg))?;
@@ -616,12 +624,22 @@ impl Elab<'_, '_> {
         if self.local(sym).is_some() || self.lets.iter().any(|l| l.0 == Some(sym))
             || self.function.is_some_and(|(f, _)| f.name.kind == sym)
             || args.iter().any(|a| a.kind.name.is_some()) { return Ok(None) }
-        let known = self.module.lookup(self.ast[sym]);
-        let goal = if known.is_none() { self.a.whnf(self.module, goal, d)? } else { goal };
+        // Several types can share a constructor name. The expected type tells
+        // which one is meant, so a constructor of another type gives way.
+        let mut known = self.module.lookup(self.ast[sym]);
+        let mut goal = goal;
+        if known.is_none_or(|id| self.module.built_by(id).is_some_and(|owner| {
+            !matches!(self.a.head_args(goal).0, Global(id, _) if id == owner)
+        })) {
+            let head = self.a.whnf(self.module, goal, d)?;
+            let own = match self.a.head_args(head).0 {
+                Global(id, _) => self.module.families.get(&id).and_then(|f| f.named_constructor(self.ast[sym])),
+                _ => None,
+            };
+            if known.is_none() || own.is_some_and(|own| Some(own) != known) { (known, goal) = (None, head); }
+        }
         let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
         let Some(f) = self.module.families.get(&id) else { return Ok(None) };
-        // Several types can share a constructor name. The expected type tells
-        // which one is meant.
         let shared = if known.is_none() { f.named_constructor(self.ast[sym]) } else { None };
         let Some(ctor) = known.or(shared) else { return Ok(None) };
         if f.indices != 0 || shared.is_none() && !f.saturated_constructor(ctor, params.len(), args.len()) { return Ok(None) }

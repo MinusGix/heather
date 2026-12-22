@@ -16,7 +16,7 @@ const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
 
 impl Module {
     pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {
-        if let Some((id, method)) = self.links.get(symbol) {
+        if let Some((id, method)) = self.links.get(symbol) && !self.unlinked.iter().any(|s| s == symbol) {
             return Some((*id, method));
         }
         let (class, method) = match symbol {
@@ -26,6 +26,12 @@ impl Module {
         };
         let id = self.lookup(class)?;
         self.families.get(&id)?.projections.iter().any(|f| f == method).then_some((id, method))
+    }
+
+    /// Keep the operators whose class `known` accepts. A module is replayed
+    /// beside others that may have given `+` a meaning it never saw.
+    pub fn scope_operators(&mut self, known: impl Fn(u32) -> bool) {
+        self.unlinked = self.links.iter().filter(|(_, (class, _))| !known(*class)).map(|(op, _)| op.clone()).collect();
     }
 
     pub fn registry_delta(&self) -> &RegistryDelta { &self.delta }
