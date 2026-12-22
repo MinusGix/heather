@@ -290,9 +290,9 @@ theorem kruskal_spans(n: Nat, es: List<UEdge>, valid: EdgesValid(n, es)): Spans(
     MkAnd(p.subset, both_ways)
 }
 
-theorem kruskal_triangle: kruskal(3, Cons(MkUEdge(0, 2, 4), Cons(MkUEdge(1, 2, 2), Cons(MkUEdge(0, 1, 1), Nil)))) == Cons(MkUEdge(1, 2, 2), Cons(MkUEdge(0, 1, 1), Nil)) = Refl();
+theorem kruskal_triangle: kruskal(3, [MkUEdge(0, 2, 4), MkUEdge(1, 2, 2), MkUEdge(0, 1, 1)]) == [MkUEdge(1, 2, 2), MkUEdge(0, 1, 1)] = Refl();
 
-theorem kruskal_bad_endpoint: kruskal(2, Cons(MkUEdge(2, 1, 0), Cons(MkUEdge(0, 0, 0), Nil))) == Nil<UEdge> = Refl();
+theorem kruskal_bad_endpoint: kruskal(2, [MkUEdge(2, 1, 0), MkUEdge(0, 0, 0)]) == Nil<UEdge> = Refl();
 
 theorem kindex_choose(s, t: UnionFind, b: Bool, h: s.n == t.n): choose(b, s, t).n == s.n {
     match b {

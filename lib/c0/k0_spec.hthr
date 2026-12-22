@@ -17,7 +17,7 @@ inductive Or<P, Q> {
 
 theorem sym<A>({ x, y: A }, h: x == y): y == x = by rw(h);
 
-theorem trans<A>({ x, y, z: A }, h: x == y, g: y == z): x == z { J(|u: A, p: y == u| x == u, h, g) }
+theorem trans<A>({ x, y, z: A }, h: x == y, g: y == z): x == z = by rw_then(-g, h);
 
 theorem cong_fn<A, B>(f: A → B, { a, b: A }, h: a == b): f(a) == f(b) = by rw(h);
 
@@ -206,7 +206,7 @@ fn nth<A>(xs: List<A>, i: Nat) → Option<A> {
 
 fn snoc<A>(xs: List<A>, x: A) → List<A> {
     match xs {
-        Nil => Cons(x, Nil),
+        Nil => [x],
         Cons(y, rest) with (ih) => Cons(y, ih)
     }
 }

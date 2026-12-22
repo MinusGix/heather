@@ -13,9 +13,9 @@ theorem image_same_members<A, B>(xs, ys: List<A>, h: SameMembers(xs, ys), f: A �
 
 fn set_image<A>(f: A → A, xs: List<A>) → List<A> { map(xs, f) }
 
-fn list_operations<A> → SetOperations<List<A>, A> { MkSetOperations(Nil, set_image<A>, Mem<A>, |x: A| Cons(x, Nil)) }
+fn list_operations<A> → SetOperations<List<A>, A> { MkSetOperations(Nil, set_image<A>, Mem<A>, |x: A| [x]) }
 
-theorem set_singleton_iff<A>(a, b: A): Iff<Mem(a, Cons(b, Nil)), a == b> {
+theorem set_singleton_iff<A>(a, b: A): Iff<Mem(a, [b]), a == b> {
     MkIff(|h: Or<a == b, Empty>| match h {
         Inl(e) => e,
         Inr(m) => false_elim(m),

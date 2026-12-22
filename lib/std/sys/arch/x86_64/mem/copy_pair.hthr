@@ -2,7 +2,7 @@ import std::sys::arch::x86_64::asm::core;
 import self::copy_append;
 import std::sys::arch::x86_64::isa::block;
 
-fn copy_bump(r: Gpr) → List<Instruction> { Cons(AddRI8(r, BitVec::ofNat(8)), Nil) }
+fn copy_bump(r: Gpr) → List<Instruction> { [AddRI8(r, BitVec::ofNat(8))] }
 
 fn copy_high_load → WordLoad { MkWordLoad(Rcx, Rsi) }
 

@@ -46,7 +46,7 @@ fn Silent<A, E>(R: A → Option<E> → A → Sort) → A → A → Sort { λ a b
 fn Option::trace<E>(label: Option<E>) → List<E> {
     match label {
         None => Nil,
-        Some(e) => Cons(e, Nil)
+        Some(e) => [e]
     }
 }
 
@@ -62,7 +62,7 @@ theorem StarT::refl<A, E>(R: A → Option<E> → A → Sort, a: A): StarT<A, E>(
 
 theorem StarT::silent<A, E>(R: A → Option<E> → A → Sort, a, b: A, run: Star<A>(Silent<A, E>(R), a, b)): StarT<A, E>(R, Nil, a, b) { run }
 
-theorem StarT::event<A, E>(R: A → Option<E> → A → Sort, e: E, a, b: A, step: R(a, Some(e), b)): StarT<A, E>(R, Cons(e, Nil), a, b) { MkExists(a, MkAnd(Star::refl<A>(Silent<A, E>(R), a), MkExists(b, MkAnd(step, Star::refl<A>(Silent<A, E>(R), b))))) }
+theorem StarT::event<A, E>(R: A → Option<E> → A → Sort, e: E, a, b: A, step: R(a, Some(e), b)): StarT<A, E>(R, [e], a, b) { MkExists(a, MkAnd(Star::refl<A>(Silent<A, E>(R), a), MkExists(b, MkAnd(step, Star::refl<A>(Silent<A, E>(R), b))))) }
 
 // One step, whatever its label, produces its events.
 theorem StarT::step<A, E>(R: A → Option<E> → A → Sort, label: Option<E>): (a, b: A) → R(a, label, b) → StarT<A, E>(R, Option::trace<E>(label), a, b) {
@@ -104,7 +104,7 @@ theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (
 
 theorem StarT::cons<A, E>(R: A → Option<E> → A → Sort, e: E, trace: List<E>, a, b, c: A, step: R(a, Some(e), b), rest: StarT<A, E>(R, trace, b, c)): StarT<A, E>(R, Cons(e, trace), a, c) { MkExists(a, MkAnd(Star::refl<A>(Silent<A, E>(R), a), MkExists(b, MkAnd(step, rest)))) }
 
-theorem StarT::snoc<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, Some(e), c)): StarT<A, E>(R, append(trace, Cons(e, Nil)), a, c) { StarT::trans<A, E>(R, trace, Cons(e, Nil), a, b, c, run, StarT::event<A, E>(R, e, b, c, step)) }
+theorem StarT::snoc<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, Some(e), c)): StarT<A, E>(R, append(trace, [e]), a, c) { StarT::trans<A, E>(R, trace, [e], a, b, c, run, StarT::event<A, E>(R, e, b, c, step)) }
 
 // A step after a run, whatever its label.
 theorem StarT::then_step<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, label: Option<E>, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, label, c)): StarT<A, E>(R, append(trace, Option::trace<E>(label)), a, c) { StarT::trans<A, E>(R, trace, Option::trace<E>(label), a, b, c, run, StarT::step<A, E>(R, label, b, c, step)) }
@@ -212,7 +212,7 @@ theorem Determinate::silent_deterministic<A, E>(R: A → Option<E> → A → Sor
 fn TraceAnswer<B, E, I>(T: B → Option<E> → B → Sort, lt: I → I → Sort, i, j: I, label: Option<E>, b, b2: B) → Sort {
     match label {
         None => StarAnswer<B, I>(Silent<B, E>(T), lt, i, j, b, b2),
-        Some(e) => StarT<B, E>(T, Cons(e, Nil), b, b2),
+        Some(e) => StarT<B, E>(T, [e], b, b2),
     }
 }
 
@@ -250,9 +250,9 @@ theorem TraceLockstepDiagram::star<A, B, E, I>(S: A → Option<E> → A → Sort
 // Restricted to silent steps, a trace diagram is a star diagram.
 theorem TraceStarDiagram::silent<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match)): StarDiagram<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match) { λ i a a2 b matched step => diagram(i, a, None, a2, b, matched, step) }
 
-theorem StarT::join_event<B, E>(T: B → Option<E> → B → Sort, e: E, rest: List<E>, b, b1, b2, b3: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, Cons(e, Nil), b1, b2), after: StarT<B, E>(T, rest, b2, b3)): StarT<B, E>(T, Cons(e, rest), b, b3) { StarT::star_then<B, E>(T, Cons(e, rest), b, b1, b3, before, StarT::trans<B, E>(T, Cons(e, Nil), rest, b1, b2, b3, event, after)) }
+theorem StarT::join_event<B, E>(T: B → Option<E> → B → Sort, e: E, rest: List<E>, b, b1, b2, b3: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: StarT<B, E>(T, rest, b2, b3)): StarT<B, E>(T, Cons(e, rest), b, b3) { StarT::star_then<B, E>(T, Cons(e, rest), b, b1, b3, before, StarT::trans<B, E>(T, [e], rest, b1, b2, b3, event, after)) }
 
-theorem StarT::lift_event<A, B, E, I>(T: B → Option<E> → B → Sort, Match: I → A → B → Sort, a2: A, e: E, rest: List<E>, b, b1, b2: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, Cons(e, Nil), b1, b2), after: ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, rest, b2, b3), Match(j, a2, b3)>): ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, Cons(e, rest), b, b3), Match(j, a2, b3)> { MkExists(after.witness, MkExists(after.proof.witness, MkAnd(StarT::join_event<B, E>(T, e, rest, b, b1, b2, after.proof.witness, before, event, after.proof.proof.left), after.proof.proof.right))) }
+theorem StarT::lift_event<A, B, E, I>(T: B → Option<E> → B → Sort, Match: I → A → B → Sort, a2: A, e: E, rest: List<E>, b, b1, b2: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, rest, b2, b3), Match(j, a2, b3)>): ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, Cons(e, rest), b, b3), Match(j, a2, b3)> { MkExists(after.witness, MkExists(after.proof.witness, MkAnd(StarT::join_event<B, E>(T, e, rest, b, b1, b2, after.proof.witness, before, event, after.proof.proof.left), after.proof.proof.right))) }
 
 theorem TraceStarDiagram::event<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match), e: E, rest: List<E>, a1, a2: A, b: B, before: ∃ j: I, ∃ b1: B, And<Star<B>(Silent<B, E>(T), b, b1), Match(j, a1, b1)>, after: ∃ a: A, And<S(a1, Some(e), a), StarT<A, E>(S, rest, a, a2)>, ih: (i: I) → (x, y: A) → (z: B) → Match(i, x, z) → StarT<A, E>(S, rest, x, y) → ∃ j: I, ∃ b2: B, And<StarT<B, E>(T, rest, z, b2), Match(j, y, b2)>): ∃ j: I, ∃ b2: B, And<StarT<B, E>(T, Cons(e, rest), b, b2), Match(j, a2, b2)> {
     match before.proof {
@@ -294,7 +294,7 @@ theorem TraceStarDiagram::compose<A, B, C, E, I, J>(S: A → Option<E> → A →
         None => λ step => silent(k, a, a2, c, matched, step),
         Some(e) => λ step => match first(k.snd, a, Some(e), a2, matched.witness, matched.proof.left, step) {
             MkExists(i2, answer) => match answer {
-                MkExists(b2, one) => match TraceStarDiagram::runs<B, C, E, J>(T, U, second_lt, second_match, second, Cons(e, Nil), k.fst, matched.witness, b2, c, matched.proof.right, one.left) {
+                MkExists(b2, one) => match TraceStarDiagram::runs<B, C, E, J>(T, U, second_lt, second_match, second, [e], k.fst, matched.witness, b2, c, matched.proof.right, one.left) {
                     MkExists(j2, output) => match output {
                         MkExists(c2, two) => MkExists(MkPair(j2, i2), MkExists(c2, MkAnd(two.left, MkExists(b2, MkAnd(one.right, two.right))))),
                     },

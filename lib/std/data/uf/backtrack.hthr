@@ -53,7 +53,7 @@ fn buf_new<R>(n: Nat) → BacktrackUnionFind<R> { MkBacktrackUnionFind(MkUfImage
 
 fn buf_push<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> {
     let p := uf_push(u.current.forest);
-    MkBacktrackUnionFind(MkUfImage(p.fst, append(u.current.trees, Cons(UfLeaf<R>(p.snd), Nil))), u.saved)
+    MkBacktrackUnionFind(MkUfImage(p.fst, append(u.current.trees, [UfLeaf<R>(p.snd)])), u.saved)
 }
 
 fn buf_proof<R>(v: UfImage<R>, a: Nat) → ProofTree<R> { Option::unwrap_or(nth(v.trees, uf_find(v.forest, a)), UfLeaf<R>(a)) }
@@ -101,18 +101,10 @@ fn buf_rollback_n<R>(u: BacktrackUnionFind<R>, n: Nat) → BacktrackUnionFind<R>
     }
 }
 
-theorem buf_restore<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_checkpoint(u)) == u {
-    match u {
-        MkBacktrackUnionFind(v, t) => Refl(),
-    }
-}
+theorem buf_restore<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_checkpoint(u)) == u = Refl();
 
-theorem buf_restore_push<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_push(buf_checkpoint(u))) == u {
-    match u {
-        MkBacktrackUnionFind(v, t) => Refl(),
-    }
-}
+theorem buf_restore_push<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_push(buf_checkpoint(u))) == u = Refl();
 
 theorem buf_commit_push<R>(u: BacktrackUnionFind<R>): buf_commit(buf_push(buf_checkpoint(u))) == buf_push(u) = Refl();
 
-theorem buf_bridge_reverse<R>(r: R): uf_path(UfBridge(UfLeaf<R>(0), MkUfEdge(0, 1, r), UfLeaf<R>(1)), 1, 0, Nil) == Cons(MkUfStep(MkUfEdge(0, 1, r), false), Nil) = Refl();
+theorem buf_bridge_reverse<R>(r: R): uf_path(UfBridge(UfLeaf<R>(0), MkUfEdge(0, 1, r), UfLeaf<R>(1)), 1, 0, Nil) == [MkUfStep(MkUfEdge(0, 1, r), false)] = Refl();

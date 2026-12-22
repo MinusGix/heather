@@ -741,7 +741,7 @@ theorem int_sub_eq_zero(a, b: Int, h: a == b): engine_iadd(a, ineg(b)) == OfNat(
 
 theorem nat_eq_of_same_true(a, b: Nat, h: same(a, b) == true): a == b { same_sound(a, b, h) }
 
-theorem nat_same_true_of_eq(a, b: Nat, h: a == b): same(a, b) == true { J(|x: Nat, p: a == x| same(a, x) == true, same_self(a), h) }
+theorem nat_same_true_of_eq(a, b: Nat, h: a == b): same(a, b) == true = by rw_then(-h, same_self(a));
 
 theorem nat_ne_of_same_false(a, b: Nat, h: same(a, b) == false): a == b → Empty { |p: a == b| impossible(trans(false, same(a, b), true, sym(same(a, b), false, h), nat_same_true_of_eq(a, b, p))) }
 
@@ -783,7 +783,7 @@ theorem bool_or_true_imp(a, b: Bool): (a == false → b == true) → either(a, b
     }
 }
 
-theorem bool_not_is_true_of_false(b: Bool, h: b == false): Truth(b) → Empty { J(|x: Bool, p: false == x| Truth(x) → Empty, |e: Empty| e, sym(b, false, h)) }
+theorem bool_not_is_true_of_false(b: Bool, h: b == false): Truth(b) → Empty = by rw_then(h, |e: Empty| e);
 
 theorem bool_split_goal<G>(b: Bool): (b == true → G) → (b == false → G) → G {
     match b {
@@ -841,7 +841,7 @@ theorem intSameSelf(a: Int): intSame(a, a) == true {
     }
 }
 
-theorem int_same_true_of_eq(a, b: Int, h: a == b): intSame(a, b) == true { J(|x: Int, e: a == x| intSame(a, x) == true, intSameSelf(a), h) }
+theorem int_same_true_of_eq(a, b: Int, h: a == b): intSame(a, b) == true = by rw_then(-h, intSameSelf(a));
 
 theorem int_ne_of_same_false(a, b: Int, h: intSame(a, b) == false): a == b → Empty { |e: a == b| impossible(trans(false, intSame(a, b), true, sym(intSame(a, b), false, h), int_same_true_of_eq(a, b, e))) }
 
@@ -1357,7 +1357,7 @@ theorem db_rebuild_eq(b: Nat, m, even, odd: NatMap<CAtom>, i: Nat): db_rebuild(b
     }
 }
 
-theorem int_le_of_leb_true(a, b: Int, h: ile(a, b) == true): Truth(ile(a, b)) { J(|z: Bool, p: true == z| Truth(z), Triv, sym(ile(a, b), true, h)) }
+theorem int_le_of_leb_true(a, b: Int, h: ile(a, b) == true): Truth(ile(a, b)) = by rw_then(h, Triv);
 
 theorem int_lt_of_leb_false(a, b: Int, h: ile(a, b) == false): Truth(ile(a, b)) → Empty { bool_not_is_true_of_false(ile(a, b), h) }
 
@@ -1382,7 +1382,7 @@ theorem diffNonpos(i, j: Nat): leb(i, j) == true → ile(diff(i, j), OfNat(0)) =
     }
 }
 
-theorem transportLe(x, y: Int, h: x == y, g: ile(y, OfNat(0)) == true): ile(x, OfNat(0)) == true { J(|z: Int, p: y == z| ile(z, OfNat(0)) == true, g, sym(x, y, h)) }
+theorem transportLe(x, y: Int, h: x == y, g: ile(y, OfNat(0)) == true): ile(x, OfNat(0)) == true = by rw_then(h, g);
 
 theorem int_sub_le_zero(a, b: Int): ile(a, b) == true → ile(engine_iadd(a, ineg(b)), OfNat(0)) == true {
     match a {
@@ -2434,7 +2434,7 @@ theorem divideRow(dm: Nat, p: CPoly, qs: List<CTerm>, e: Nat → Int, h: engine_
 
 fn DvdRow(d: Nat, p: CPoly, e: Nat → Int) → Sort { engine_denote(CDvd(d, p), e) }
 
-theorem castDvd(a, b: Nat, p: CPoly, e: Nat → Int, h: DvdRow(a, p, e), g: a == b): DvdRow(b, p, e) { J(|n: Nat, t: a == n| DvdRow(n, p, e), h, g) }
+theorem castDvd(a, b: Nat, p: CPoly, e: Nat → Int, h: DvdRow(a, p, e), g: a == b): DvdRow(b, p, e) = by rw_then(-g, h);
 
 theorem scaledFactor(d: Nat, p: CPoly, k: Int, e: Nat → Int, h: DvdRow(d, p, e)): linear_eval(linear_scale(p, k), e) == engine_imul(OfNat(d), engine_imul(k, h.snd.witness)) {
     let x = h.snd.witness;

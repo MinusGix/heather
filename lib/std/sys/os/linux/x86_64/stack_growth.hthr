@@ -127,7 +127,7 @@ struct StackTouch(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at:
     fetched: X86FetchedFrom<X86Memory(x)>(X86Profile::fetch(x), at.memory, MkX86InstructionBytes(at.rip, memory_store_bytes(store))),
     address: MemoryStore::address(store, at.gprs) == io_stack_low(top, depth),
     above: BitVec::toNat(read_gpr(Rsp, at.gprs)) <= sub(top, depth),
-    grown: (m: X86Memory(x)) → StackGrown(x, top, depth, at.memory, m) → then(MkMachineState(at.gprs, at.flags, at.rip, m)),
+    grown: (m: X86Memory(x)) → StackGrown(x, top, depth, at.memory, m) → then(at with { memory = m }),
 }
 
 struct Alike(x, y: X86Profile, t: MachineState<X86Memory(x)>, u: MachineState<X86Memory(y)>) {
@@ -164,7 +164,7 @@ theorem before_touch_mono<M>(io: LinuxIo<M>, t: MachineState<M>, next, wider: Ma
 
 theorem stack_touch_mono(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at: MachineState<X86Memory(x)>, then, wider: MachineState<X86Memory(x)> → Sort, weaken: (s: MachineState<X86Memory(x)>) → then(s) → wider(s), touch: StackTouch(x, top, known, depth, store, at, then)): StackTouch(x, top, known, depth, store, at, wider) {
     match touch {
-        MkStackTouch(near, inside, reached, fetched, address, above, grown) => MkStackTouch(near, inside, reached, fetched, address, above, |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)| weaken(MkMachineState(at.gprs, at.flags, at.rip, m), grown(m, growth))),
+        MkStackTouch(near, inside, reached, fetched, address, above, grown) => MkStackTouch(near, inside, reached, fetched, address, above, |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)| weaken(at with { memory = m }, grown(m, growth))),
     }
 }
 

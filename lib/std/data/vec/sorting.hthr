@@ -49,7 +49,7 @@ fn ordered_step<A, P>(x, y: A, t, u: List<A>, cmp: Or<P, ¬P>) → List<A> {
 
 fn insert_ordered<A>(r: A → A → Sort, d: DecidableRel<A>(r), x: A, xs: List<A>) → List<A> {
     match xs {
-        Nil => Cons(x, Nil),
+        Nil => [x],
         Cons(y, t) with (ih) => ordered_step(x, y, t, ih, d.rel_dec(x, y)),
     }
 }
@@ -311,21 +311,21 @@ theorem sorted_append_left<A>(r: A → A → Sort, ys, zs: List<A>): Sorted(appe
     }
 }
 
-theorem le_head_snoc<A>(r: A → A → Sort, h, a, x: A, t: List<A>): LeHead(r, h, append(t, Cons(a, Nil))) → LeHead(r, h, append(t, Cons(a, Cons(x, Nil)))) {
+theorem le_head_snoc<A>(r: A → A → Sort, h, a, x: A, t: List<A>): LeHead(r, h, append(t, [a])) → LeHead(r, h, append(t, [a, x])) {
     match t {
         Nil => λ p => p,
         Cons(y, u) => λ p => p
     }
 }
 
-theorem sorted_snoc<A>(r: A → A → Sort, ys: List<A>, a, x: A): Sorted(append(ys, Cons(a, Nil)), r) → r(a, x) → Sorted(append(ys, Cons(a, Cons(x, Nil))), r) {
+theorem sorted_snoc<A>(r: A → A → Sort, ys: List<A>, a, x: A): Sorted(append(ys, [a]), r) → r(a, x) → Sorted(append(ys, [a, x]), r) {
     match ys {
         Nil => λ s ax => MkPair(ax, MkPair(Triv, Triv)),
         Cons(h, t) with (ih) => λ s ax => MkPair(le_head_snoc(r, h, a, x, t, s.fst), ih(s.snd, ax)),
     }
 }
 
-theorem ordered_step_first<A, P>(x, a: A, p: P, cmp: Or<P, ¬P>): ordered_step(x, a, Nil, Cons(x, Nil), cmp) == Cons(x, Cons(a, Nil)) {
+theorem ordered_step_first<A, P>(x, a: A, p: P, cmp: Or<P, ¬P>): ordered_step(x, a, Nil, [x], cmp) == [x, a] {
     match cmp {
         Inl(g) => Refl(),
         Inr(n) => false_elim(n(p))
@@ -339,11 +339,11 @@ theorem ordered_step_append<A, P>(x, y: A, t, u, v, zs: List<A>, e: v == append(
     }
 }
 
-theorem insert_ordered_snoc<A>(r: A → A → Sort, d: DecidableRel<A>(r), x, a: A, ys: List<A>, xa: r(x, a)): insert_ordered(r, d, x, append(ys, Cons(a, Nil))) == append(insert_ordered(r, d, x, ys), Cons(a, Nil)) {
+theorem insert_ordered_snoc<A>(r: A → A → Sort, d: DecidableRel<A>(r), x, a: A, ys: List<A>, xa: r(x, a)): insert_ordered(r, d, x, append(ys, [a])) == append(insert_ordered(r, d, x, ys), [a]) {
     match ys {
         Nil => ordered_step_first(x, a, xa, d.rel_dec(x, a)),
-        Cons(y, t) with (ih) => ordered_step_append(x, y, t, insert_ordered(r, d, x, t), insert_ordered(r, d, x, append(t, Cons(a, Nil))), Cons(a, Nil), ih, d.rel_dec(x, y)),
+        Cons(y, t) with (ih) => ordered_step_append(x, y, t, insert_ordered(r, d, x, t), insert_ordered(r, d, x, append(t, [a])), [a], ih, d.rel_dec(x, y)),
     }
 }
 
-theorem sort_repeated_key(): insertion_sort(Le, nat_le_decidable(), Cons(2, Cons(1, Cons(2, Nil)))) == Cons(1, Cons(2, Cons(2, Nil))) { Refl() }
+theorem sort_repeated_key(): insertion_sort(Le, nat_le_decidable(), [2, 1, 2]) == [1, 2, 2] { Refl() }

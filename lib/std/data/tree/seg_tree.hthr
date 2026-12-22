@@ -42,7 +42,7 @@ fn seg_from_list<A>(op: A → A → A, z: A, xs: List<A>) → SegTree<A> { seg_b
 fn seg_to_list<A>(t: SegTree<A>) → List<A> {
     match t {
         SEmpty => Nil,
-        SLeaf(x) => Cons(x, Nil),
+        SLeaf(x) => [x],
         SBranch(n, v, l, r) with (il, ir) => append(il, ir),
     }
 }
@@ -79,11 +79,11 @@ theorem seg_join_query_all<A>(op: A → A → A, z: A, l, r: SegTree<A>): seg_qu
 
 theorem seg_query_empty<A>(op: A → A → A, z: A, lo, hi: Nat): seg_query(op, z, SEmpty, lo, hi) == z { Refl() }
 
-theorem seg_query_pair<A>(op: A → A → A, z, x, y: A): seg_query(op, z, seg_from_list(op, z, Cons(x, Cons(y, Nil))), 0, 2) == op(x, y) { Refl() }
+theorem seg_query_pair<A>(op: A → A → A, z, x, y: A): seg_query(op, z, seg_from_list(op, z, [x, y]), 0, 2) == op(x, y) { Refl() }
 
-theorem seg_update_pair<A>(op: A → A → A, z, x, y, a: A): seg_query_all(seg_update(op, z, seg_from_list(op, z, Cons(x, Cons(y, Nil))), 1, a), z) == op(x, a) { Refl() }
+theorem seg_update_pair<A>(op: A → A → A, z, x, y, a: A): seg_query_all(seg_update(op, z, seg_from_list(op, z, [x, y]), 1, a), z) == op(x, a) { Refl() }
 
-theorem seg_range_example: seg_query(add, 0, seg_update(add, 0, seg_from_list(add, 0, Cons(1, Cons(2, Cons(3, Cons(4, Nil))))), 2, 5), 1, 3) == 7 { Refl() }
+theorem seg_range_example: seg_query(add, 0, seg_update(add, 0, seg_from_list(add, 0, [1, 2, 3, 4]), 2, 5), 1, 3) == 7 { Refl() }
 
 fn SegSizeOk<A>(t: SegTree<A>) → Sort {
     match t {

@@ -251,6 +251,6 @@ fn regex(name, source: String) → Option<RegexDefinition> {
 fn RegexDefinition::apply(p: RegexDefinition, s: String) → Bool { Regex::accepts(p.term, s) }
 
 // "[0-9]+" desugars to a digit followed by any number of digits.
-theorem Regex::parse_digits(): Regex::parse_codes(Cons(91, Cons(48, Cons(45, Cons(57, Cons(93, Cons(43, Nil))))))) == Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
+theorem Regex::parse_digits(): Regex::parse_codes([91, 48, 45, 57, 93, 43]) == Some(Seq(Range(48, 57), Star(Range(48, 57)))) { Refl() }
 
-theorem Regex::parse_unclosed(): Regex::parse_codes(Cons(40, Nil)) == None<Regex> { Refl() }
+theorem Regex::parse_unclosed(): Regex::parse_codes([40]) == None<Regex> { Refl() }

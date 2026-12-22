@@ -274,7 +274,7 @@ theorem falling_zero<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel)
 
 // Shift every factor past the head. The checked polynomial certificate
 // uses one as an atom, since the same cancellation works for any shift.
-theorem difference_shift<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x, y, u: A): rel(Ring::sub(r, r.add(x, u), r.add(y, u)), Ring::sub(r, x, y)) { sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(y, Cons(u, Nil))), RSub(RAdd(RAtom(0), RAtom(2)), RAdd(RAtom(1), RAtom(2))), RSub(RAtom(0), RAtom(1)), Refl()) }
+theorem difference_shift<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x, y, u: A): rel(Ring::sub(r, r.add(x, u), r.add(y, u)), Ring::sub(r, x, y)) { sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [x, y, u], RSub(RAdd(RAtom(0), RAtom(2)), RAdd(RAtom(1), RAtom(2))), RSub(RAtom(0), RAtom(1)), Refl()) }
 
 theorem Ring::falling_succ<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), x: A, n: Nat): rel(falling(r, r.add(x, r.one), Succ(n)), r.mul(r.add(x, r.one), falling(r, x, n))) {
     let s = c.ring.semiring;
@@ -292,7 +292,7 @@ theorem delta_falling<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r,
     let z = falling(r, x, m);
     let t = r.add(x, r.one);
     let w = r.inv(falling(r, x, Succ(m)));
-    s.eqv.join(r.add(falling(r, t, Succ(m)), w), r.add(r.mul(t, z), w), r.mul(r.add(y, r.one), z), s.sum.respect(falling(r, t, Succ(m)), r.mul(t, z), w, w, Ring::falling_succ(r, rel, c, x, m), s.eqv.selfRel(w)), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(y, Cons(z, Cons(r.one, Nil)))), RSub(RMul(RAdd(RAtom(0), RAtom(3)), RAtom(2)), RMul(RAtom(2), RSub(RAtom(0), RAtom(1)))), RMul(RAdd(RAtom(1), RAtom(3)), RAtom(2)), Refl()))
+    s.eqv.join(r.add(falling(r, t, Succ(m)), w), r.add(r.mul(t, z), w), r.mul(r.add(y, r.one), z), s.sum.respect(falling(r, t, Succ(m)), r.mul(t, z), w, w, Ring::falling_succ(r, rel, c, x, m), s.eqv.selfRel(w)), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [x, y, z, r.one], RSub(RMul(RAdd(RAtom(0), RAtom(3)), RAtom(2)), RMul(RAtom(2), RSub(RAtom(0), RAtom(1)))), RMul(RAdd(RAtom(1), RAtom(3)), RAtom(2)), Refl()))
 }
 
 theorem difference_sum<A>(r: RingOps<A>, rel: A → A → Sort, g: Ring<A>(r, rel), f, h: Nat → A, n: Nat, base: rel(f(0), r.zero), step: (k: Nat) → rel(GroupRel::delta(r.add, r.inv, f, k), h(k))): rel(rangeSum(r, n, h), f(n)) {
@@ -323,7 +323,7 @@ theorem geometric<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel
         let z = r.mul(y, x);
         let u = Ring::sub(r, r.one, z);
         let v = Ring::sub(r, r.one, y);
-        s.eqv.join(Ring::sub(r, u, v), Ring::sub(r, y, z), r.mul(Ring::sub(r, r.one, x), y), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(r.one, Cons(y, Cons(z, Nil))), RSub(RSub(RAtom(0), RAtom(2)), RSub(RAtom(0), RAtom(1))), RSub(RAtom(1), RAtom(2)), Refl()), s.eqv.join(Ring::sub(r, y, z), Ring::sub(r, r.mul(r.one, y), z), r.mul(Ring::sub(r, r.one, x), y), s.sum.respect(y, r.mul(r.one, y), r.inv(z), r.inv(z), s.eqv.swap(r.mul(r.one, y), y, s.one_mul(y)), s.eqv.selfRel(r.inv(z))), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(r.one, Cons(y, Cons(x, Nil))), RSub(RMul(RAtom(0), RAtom(1)), RMul(RAtom(1), RAtom(2))), RMul(RSub(RAtom(0), RAtom(2)), RAtom(1)), Refl())))
+        s.eqv.join(Ring::sub(r, u, v), Ring::sub(r, y, z), r.mul(Ring::sub(r, r.one, x), y), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [r.one, y, z], RSub(RSub(RAtom(0), RAtom(2)), RSub(RAtom(0), RAtom(1))), RSub(RAtom(1), RAtom(2)), Refl()), s.eqv.join(Ring::sub(r, y, z), Ring::sub(r, r.mul(r.one, y), z), r.mul(Ring::sub(r, r.one, x), y), s.sum.respect(y, r.mul(r.one, y), r.inv(z), r.inv(z), s.eqv.swap(r.mul(r.one, y), y, s.one_mul(y)), s.eqv.selfRel(r.inv(z))), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [r.one, y, x], RSub(RMul(RAtom(0), RAtom(1)), RMul(RAtom(1), RAtom(2))), RMul(RSub(RAtom(0), RAtom(2)), RAtom(1)), Refl())))
     })
 }
 
@@ -352,7 +352,7 @@ theorem difference_square_step<A>(r: RingOps<A>, rel: A → A → Sort, c: CommR
     let y = r.mul(x, x);
     let z = r.mul(Ring::nat_cast(r, 6), y);
     let w = Ring::sub(r, squarePrimitive(r, r.add(x, r.one)), squarePrimitive(r, x));
-    s.eqv.join(w, r.mul(r.one, z), z, sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(r.one, Nil)), RSub(squareExpr(RAdd(a, u), u), squareExpr(a, u)), RMul(u, RMul(RConst(OfNat(6)), RMul(a, a))), Refl()), s.one_mul(z))
+    s.eqv.join(w, r.mul(r.one, z), z, sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [x, r.one], RSub(squareExpr(RAdd(a, u), u), squareExpr(a, u)), RMul(u, RMul(RConst(OfNat(6)), RMul(a, a))), Refl()), s.one_mul(z))
 }
 
 theorem CommRing::sum_squares<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat): rel(r.mul(Ring::nat_cast(r, 6), rangeSum(r, n, λ k => r.mul(Ring::nat_cast(r, k), Ring::nat_cast(r, k)))), squarePrimitive(r, Ring::nat_cast(r, n))) {
@@ -365,7 +365,7 @@ theorem CommRing::sum_squares<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRi
 }
 
 // The discrete product rule, followed by telescoping and cancellation.
-theorem difference_product<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), a, b, x, y: A): rel(r.add(r.mul(a, Ring::sub(r, y, x)), r.mul(Ring::sub(r, b, a), y)), Ring::sub(r, r.mul(b, y), r.mul(a, x))) { sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(a, Cons(b, Cons(x, Cons(y, Nil)))), RAdd(RMul(RAtom(0), RSub(RAtom(3), RAtom(2))), RMul(RSub(RAtom(1), RAtom(0)), RAtom(3))), RSub(RMul(RAtom(1), RAtom(3)), RMul(RAtom(0), RAtom(2))), Refl()) }
+theorem difference_product<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), a, b, x, y: A): rel(r.add(r.mul(a, Ring::sub(r, y, x)), r.mul(Ring::sub(r, b, a), y)), Ring::sub(r, r.mul(b, y), r.mul(a, x))) { sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [a, b, x, y], RAdd(RMul(RAtom(0), RSub(RAtom(3), RAtom(2))), RMul(RSub(RAtom(1), RAtom(0)), RAtom(3))), RSub(RMul(RAtom(1), RAtom(3)), RMul(RAtom(0), RAtom(2))), Refl()) }
 
 theorem sum_by_parts<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, rel), n: Nat, f, g: Nat → A): rel(rangeSum(r, n, λ k => r.mul(f(k), GroupRel::delta(r.add, r.inv, g, k))), Ring::sub(r, Ring::sub(r, r.mul(f(n), g(n)), r.mul(f(0), g(0))), rangeSum(r, n, λ k => r.mul(GroupRel::delta(r.add, r.inv, f, k), g(Succ(k)))))) {
     let s = c.ring.semiring;
@@ -382,7 +382,7 @@ theorem sum_by_parts<A>(r: RingOps<A>, rel: A → A → Sort, c: CommRing<A>(r, 
     let split = range_op(rel, r.add, commMonoidOfLaws(rel, r.add, r.zero, e, s.sum), n, h, t);
     let rule = range_cong(rel, r.add, d.monoid, n, λ k => r.add(h(k), t(k)), GroupRel::delta(r.add, r.inv, p), λ k _ => difference_product(r, rel, c, f(k), f(Succ(k)), g(k), g(Succ(k))));
     let parts = e.join(r.add(x, y), u, z, e.swap(u, r.add(x, y), split), e.join(u, v, z, rule, telescope(rel, r.add, d, s.sum.comm, n, p)));
-    e.join(x, Ring::sub(r, r.add(x, y), y), Ring::sub(r, z, y), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), Cons(x, Cons(y, Nil)), RAtom(0), RSub(RAdd(RAtom(0), RAtom(1)), RAtom(1)), Refl()), s.sum.respect(r.add(x, y), z, r.inv(y), r.inv(y), parts, e.selfRel(r.inv(y))))
+    e.join(x, Ring::sub(r, r.add(x, y), y), Ring::sub(r, z, y), sound_rel(withIntCast(r), rel, CommRing::with_ints(r, rel, c), [x, y], RAtom(0), RSub(RAdd(RAtom(0), RAtom(1)), RAtom(1)), Refl()), s.sum.respect(r.add(x, y), z, r.inv(y), r.inv(y), parts, e.selfRel(r.inv(y))))
 }
 
 theorem telescope_le<A>(r: RingOps<A>, rel, lt, le: A → A → Sort, c: LocatedAddGroup<A>(r, rel, lt, le), n: Nat, f, g: Nat → A, h: (k: Nat) → k < n → le(GroupRel::delta(r.add, r.inv, f, k), g(k))): le(Ring::sub(r, f(n), f(0)), rangeSum(r, n, g)) {

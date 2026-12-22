@@ -263,7 +263,7 @@ fn Regex::index_in(states: List<Regex>, r: Regex) → Option<Nat> {
 fn Regex::add_state(states: List<Regex>, q: Regex) → List<Regex> {
     match Regex::index_in(states, q) {
         Some(_) => states,
-        None => append(states, Cons(q, Nil))
+        None => append(states, [q])
     }
 }
 
@@ -285,7 +285,7 @@ fn Regex::row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → RegexRow { 
 
 fn Regex::table_of(bs, reps: List<Nat>, states: List<Regex>) → RegexTable { MkRegexTable(bs, map(states, |q: Regex| Regex::row_of(reps, states, q))) }
 
-fn Regex::table_by(r: Regex, fuel: Nat, bs, reps: List<Nat>) → RegexTable { Regex::table_of(bs, reps, Regex::explore(fuel, reps, Cons(Regex::simplify(r), Nil), 0)) }
+fn Regex::table_by(r: Regex, fuel: Nat, bs, reps: List<Nat>) → RegexTable { Regex::table_of(bs, reps, Regex::explore(fuel, reps, [Regex::simplify(r)], 0)) }
 
 fn Regex::table_cut(r: Regex, fuel: Nat, bs: List<Nat>) → RegexTable { Regex::table_by(r, fuel, bs, map(range(Succ(len(bs))), |k: Nat| Regex::class_rep(bs, k))) }
 

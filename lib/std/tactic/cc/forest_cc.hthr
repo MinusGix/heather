@@ -89,7 +89,7 @@ fn forest_pass_with(join: ForestJoin, g: CCGraph, es: List<ProofEdge>, p: Forest
                 false => None,
                 true => match forest_ready(g, p.index, e) {
                     true => ih(MkForestPass(join(p.index, e), p.pending, true)),
-                    false => ih(MkForestPass(p.index, Cons(e, p.pending), p.progress)),
+                    false => ih(p with { pending = Cons(e, p.pending) }),
                 },
             }
         },

@@ -19,7 +19,7 @@ fn tree_image<A, B>(f: A → B, xs: SetTree<A>) → SetTree<B> {
 fn enumerate_tree<A>(xs: SetTree<A>) → List<A> {
     match xs {
         SetVacant => Nil,
-        SetItem(a) => Cons(a, Nil),
+        SetItem(a) => [a],
         SetJoin(l, r) with (il, ir) => append(il, ir),
     }
 }

@@ -77,7 +77,7 @@ theorem find_pointwise<A>(xs: List<A>): (f: A → Bool) → (g: A → Bool) → 
 
 fn split_by<A>(xs: List<A>, f: A → Bool) → List<List<A>> {
     match xs {
-        Nil => Cons(Nil, Nil),
+        Nil => [Nil],
         Cons(x, t) with (ih) => split_onto(f(x), x, ih)
     }
 }

@@ -69,7 +69,7 @@ fn MonoidRel::fold<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(
     }
 }
 
-theorem MonoidRel::fold_single<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), x: A): rel(MonoidRel::fold(rel, op, m, Cons(x, Nil)), x) = m.unit_r(x);
+theorem MonoidRel::fold_single<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), x: A): rel(MonoidRel::fold(rel, op, m, [x]), x) = m.unit_r(x);
 
 theorem MonoidRel::fold_append<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs, ys: List<A>): rel(MonoidRel::fold(rel, op, m, append(xs, ys)), op(MonoidRel::fold(rel, op, m, xs), MonoidRel::fold(rel, op, m, ys))) {
     let fold = MonoidRel::fold(rel, op, m);

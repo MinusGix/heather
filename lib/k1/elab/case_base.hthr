@@ -142,7 +142,7 @@ fn take_case(arms: STerm, accepts_name: List<Nat> → Bool, fields, count: Nat, 
                     },
                     false => match accepts_name(q.head) {
                         true => Option::map(case_fields(q, ih, fields, count, nat_step), |names: List<List<Nat>>| MkCaseArm(names, body, rest)),
-                        false => Option::map(later, |a: CaseArm| MkCaseArm(a.names, a.body, SArm(p, body, a.others))),
+                        false => Option::map(later, |a: CaseArm| a with { others = SArm(p, body, a.others) }),
                     },
                 },
             }

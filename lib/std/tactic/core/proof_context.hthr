@@ -23,7 +23,7 @@ fn statement_view(limit, ty: Nat) → Tac<StatementView> {
             false => view_result(ty, h),
             true => Ask<StatementView>(OpenBinder(ty), |reply: Option<Opened>| match reply {
                 None => fail<StatementView>(CannotOpen),
-                Some(o) => bind(ih(o.body), |rest: StatementView| Pure(MkStatementView(Cons(o, rest.binders), rest.result, rest.head))),
+                Some(o) => bind(ih(o.body), |rest: StatementView| Pure(rest with { binders = Cons(o, rest.binders) })),
             }),
         }),
     }

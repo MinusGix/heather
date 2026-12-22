@@ -11,7 +11,7 @@ namespace BitVec {
 
     fn all(n: Nat) → List<BitVec(n)> {
         match n {
-            Zero => Cons(BNil, Nil),
+            Zero => [BNil],
             Succ(k) with (ih) => both_heads(k, ih)
         }
     }

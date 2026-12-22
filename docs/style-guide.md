@@ -40,11 +40,18 @@ line-width limit.
 - Use `snake_case` for functions, methods, values and locals.
 - Use lowercase `true` and `false` for `Bool`. Write `False` or `⊥` for
   propositional bottom. Avoid raw `Empty` as a proof target for falsehood.
-- Put constructors and methods in `namespace Type { ... }`. Prefer
-  `XorFilter::empty`, `SwissTable::has`, `Bool::xor` and `Nat::pred` over
-  `type_foo` free functions.
+- Put constructors, methods and laws in the type's namespace, with
+  `fn Type::name` or `namespace Type { ... }`. Prefer `XorFilter::empty`,
+  `SwissTable::has`, `Bool::xor` and `Nat::pred` over `type_foo` free
+  functions. Never write `Type_foo`. See
+  [Names](library/program-and-proof-style.md#4-names) for what to do when a
+  name is taken.
 - Construct structs with `Type { field: expr }` or `Type::mk`. Avoid
   `MkFoo` names. Spell out the first field's colon even for one field.
+  `MkPair(a, b)`, `MkAnd(p, q)` and `MkExists(x, h)` are the exceptions, since
+  they have no literal yet.
+- Update a record with `r with { field = value }`, and write a closed list as
+  `[a, b]`.
 
 ## Class bounds and instances
 
@@ -103,7 +110,7 @@ Try `by decide` for closed decidable goals and `by grind` for facts that
 follow from the local context. Use `by omega`, `by ring`, `by abel` or
 `by linarith` for the corresponding arithmetic or algebraic reasoning.
 Keep routine steps inline with `by omega`, `by decide` or `by grind`.
-Avoid a one-use helper such as `Nat_atanh_split` when a single tactic
+Avoid a one-use helper such as `atanh_split` when a single tactic
 closes the goal. Use the bounds directly on algebraic theorems.
 
 ```heather

@@ -1003,7 +1003,7 @@ fn modrm_reg_base(register: Gpr) → Nat {
 
 fn modrm_rr(rm, reg: Gpr) → BitVec(8) { byte_from_fields(gpr_bit0(rm), gpr_bit1(rm), gpr_bit2(rm), gpr_bit0(reg), gpr_bit1(reg), gpr_bit2(reg), true, true) }
 
-fn rr_bytes(opcode: Nat, rm, reg: Gpr) → List<BitVec(8)> { Cons(rex_w_rr(rm, reg), Cons(BitVec::ofNat(opcode), Cons(modrm_rr(rm, reg), Nil))) }
+fn rr_bytes(opcode: Nat, rm, reg: Gpr) → List<BitVec(8)> { [rex_w_rr(rm, reg), BitVec::ofNat(opcode), modrm_rr(rm, reg)] }
 
 fn rex_plain_rr(rm, reg: Gpr) → BitVec(8) { byte_from_fields(gpr_extended(rm), false, gpr_extended(reg), false, false, false, true, false) }
 
@@ -1766,7 +1766,7 @@ fn ror32_value(value: BitVec(64), count: Nat) → BitVec(64) { BitVec::zero_exte
 fn ror32_defines(count: Nat, defined: DefinedFlags) → DefinedFlags {
     match count {
         Zero => defined,
-        Succ(_) => MkDefinedFlags(true, defined.pf, defined.af, defined.zf, defined.sf, false),
+        Succ(_) => defined with { cf = true, of = false },
     }
 }
 
@@ -2348,7 +2348,7 @@ fn Flags::fill(flags, other: Flags) → Flags { MkFlags(keep_defined(flags.defin
 
 fn Flags::erase(flags: Flags) → Flags { Flags::fill(flags, clear_flags()) }
 
-fn MachineState::with_flags<M>(state: MachineState<M>, flags: Flags) → MachineState<M> { MkMachineState(state.gprs, flags, state.rip, state.memory) }
+fn MachineState::with_flags<M>(state: MachineState<M>, flags: Flags) → MachineState<M> { state with { flags = flags } }
 
 fn erase_undefined<M>(state: MachineState<M>) → MachineState<M> { MachineState::with_flags(state, Flags::erase(state.flags)) }
 

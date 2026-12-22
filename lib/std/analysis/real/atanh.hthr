@@ -10,7 +10,7 @@ fn OrderedField::atanh_poly<A>(o: RingOps<A>, c: Nat → A, n: Nat, t: A) → A 
 // Sum powers of t squared so the geometric sum theorem applies directly.
 fn OrderedField::geom_sq_poly<A>(o: RingOps<A>, n: Nat, t: A) → A { rangeSum(o, n, rangePower(o, o.mul(t, t))) }
 
-theorem OrderedField::npow_index<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), t: A, a, b: Nat, e: a == b): eq(OrderedField::npow(o, t, a), OrderedField::npow(o, t, b)) { J(|j: Nat, p: a == j| eq(OrderedField::npow(o, t, a), OrderedField::npow(o, t, j)), k.ring.sem.located.add.strict.eqv.selfRel(OrderedField::npow(o, t, a)), e) }
+theorem OrderedField::npow_index<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), t: A, a, b: Nat, e: a == b): eq(OrderedField::npow(o, t, a), OrderedField::npow(o, t, b)) = by rw_then(-e, k.ring.sem.located.add.strict.eqv.selfRel(OrderedField::npow(o, t, a)));
 
 theorem OrderedField::npow_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x, y: A, h: eq(x, y), n: Nat): eq(OrderedField::npow(o, x, n), OrderedField::npow(o, y, n)) {
     match n {

@@ -86,7 +86,7 @@ theorem tactic_cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = map_eq
 
 theorem tactic_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
 
-theorem tactic_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { J(|u: A, p: y == u| x == u, h, g) }
+theorem tactic_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z = by rw_then(-g, h);
 
 fn minus(n, m: Nat) → Nat {
     match m generalizing (n) {
@@ -245,7 +245,7 @@ theorem engine_cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = by rw(
 
 theorem engine_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
 
-theorem engine_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { J(|u: A, p: y == u| x == u, h, g) }
+theorem engine_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z = by rw_then(-g, h);
 
 fn engine_minus(n, m: Nat) → Nat { minus(n, m) }
 

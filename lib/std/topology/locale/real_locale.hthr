@@ -154,7 +154,7 @@ theorem RealLine::compact_step(u: Opens<QInterval>, a: QInterval, k: RealAxiom):
 
 theorem RealLine::compact(u: Opens<QInterval>, a: QInterval, c: Cover(QInterval, QInterval::Le, RealLine::axioms, RealAxiom::open, u, a)): (lo, hi: Rat) → rLt(a.lo, lo) → rLt(hi, a.hi) → RealLine::FinSub(u, lo, hi) {
     match c {
-        Here(b, h) => λ lo hi hl hh => finite_subcover(u, lo, hi, Cons(b, Nil), MkAnd(h, Triv), λ x xl xh => Inl(MkAnd(rlt_trans(b.lo, lo, x, hl, xl), rlt_trans(x, hi, b.hi, xh, hh)))),
+        Here(b, h) => λ lo hi hl hh => finite_subcover(u, lo, hi, [b], MkAnd(h, Triv), λ x xl xh => Inl(MkAnd(rlt_trans(b.lo, lo, x, hl, xl), rlt_trans(x, hi, b.hi, xh, hh)))),
         Down(d, b, h, c1) with (ih) => λ lo hi hl hh => ih(lo, hi, rlt_of_le_of_lt(b.lo, d.lo, lo, h.left, hl), rlt_of_lt_of_le(hi, d.hi, b.hi, hh, h.right)),
         Axiom(b, k, f) with (ih) => RealLine::compact_step(u, b, k, ih),
     }
