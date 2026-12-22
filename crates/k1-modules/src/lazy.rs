@@ -152,6 +152,7 @@ impl<'a> Index<'a> {
                 seed(&path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
             }
         }
+        if ast.symbols.contains(&"read") { for name in Module::read_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord")] {
             if tokens.contains(op) { seed(class); }

@@ -22,6 +22,19 @@ const PLACES: &[(&str, &[&str])] = &[
     ("std::core::pair", &["Pair", "MkPair", "Pair::fst", "Pair::snd"]),
 ];
 
+/// What the reader uses of the standard library.
+const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
+
+impl crate::Module {
+    /// The names that `read` looks up in any use, to load them from the start.
+    pub fn read_names() -> impl Iterator<Item = String> {
+        // Constructors and fields come with their type.
+        PLACES.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
+            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| format!("{module}::{name}"))
+        })).chain(BASICS.iter().map(|&name| name.to_owned()))
+    }
+}
+
 /// A source term, and what the variables of its enclosing binders stand for.
 /// The others belong to the context, whose size was `level`.
 #[derive(Clone)]
