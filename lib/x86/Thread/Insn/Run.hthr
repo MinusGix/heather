@@ -39,6 +39,7 @@ import x86::Syntax::General::{ Sign };
 import x86::Syntax::General;
 import x86::Syntax::Operand;
 import x86::Thread::Act;
+import x86::Thread::Again;
 import x86::Thread::Ends::{ Ends, Refused, Views };
 import x86::Thread::Flags;
 import x86::Thread::Follows;
@@ -66,12 +67,12 @@ import x86::Thread::Insn::Shifts;
 import x86::Thread::Insn::Stacks;
 
 namespace Follows {
-    theorem arithmetic(cx: Running, i: Arithmetic, v: View, keeps: (u: Undefined) → Persists(cx, (Act::arithmetic(u, i)(v)).view.flags)): From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) {
+    theorem arithmetic(cx: Running, i: Arithmetic, v: View, keeps: Instr::savesFlags(Instr::arithmetic(i)) == true → (u: Undefined) → Persists(cx, (Act::arithmetic(u, i)(v)).view.flags)): From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) {
         have other: (i: Arithmetic) → From(cx, false, true, v, Arithmetic::run(i), |_| Act::never(())) = |i| never(cx := cx, a := false, b := true, Arithmetic::run(i), ())(v);
         have loads: (i: Arithmetic) → Follows(cx, false, false, Arithmetic::run(i), |u| Act::arithmetic(u, i)) → From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) = |i, h| later(cx := cx, a := false, code := Arithmetic::run(i), x := |u| Act::arithmetic(u, i), h)(v);
         match i generalizing (keeps) {
             alu(op, sz, d, e) => match d generalizing (keeps) {
-                inPlace(p) => alu(cx, op, sz, p, e, v, keeps),
+                inPlace(p) => alu(cx, op, sz, p, e, v, keeps(Refl())),
                 into(dst, p) => other(Arithmetic::alu(op, sz, Ndd::into(dst, p), e))
             },
             withCarry(op, sz, d) => match d {
@@ -79,7 +80,7 @@ namespace Follows {
                 into(dst, p) => other(Arithmetic::withCarry(op, sz, Ndd::into(dst, p)))
             },
             unary(op, sz, d, e) => match d generalizing (keeps) {
-                inPlace(d) => unary(cx, op, sz, d, e, v, keeps),
+                inPlace(d) => unary(cx, op, sz, d, e, v, keeps(Refl())),
                 into(dst, p) => other(Arithmetic::unary(op, sz, Ndd::into(dst, p), e))
             },
             not(sz, d) => match d {
@@ -99,7 +100,7 @@ namespace Follows {
         }
     }
 
-    theorem run(cx: Running, i: Instr, v: View, keeps: (u: Undefined) → Persists(cx, (Act::run(u, i)(v)).view.flags)): From(cx, false, true, v, Instr::exec(i), |u| Act::run(u, i)) {
+    theorem run(cx: Running, i: Instr, v: View, keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::run(u, i)(v)).view.flags)): From(cx, false, true, v, Instr::exec(i), |u| Act::run(u, i)) {
         match i generalizing (keeps) {
             move(i) => move(cx, i)(v),
             stack(i) => stack(cx, i)(v),
