@@ -1602,7 +1602,7 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     let missing: Vec<_> = heather_elab_v2_arena::Module::read_names().filter(|path| {
         let last = path.rsplit("::").next().unwrap();
         let word = last.strip_prefix("Mk").unwrap_or(last);
-        let file = path.match_indices("::").map(|(i, _)| lib.join(path[..i].replace("::", "/")).with_extension("hthr")).find(|f| f.is_file());
+        let file = path.match_indices("::").map(|(i, _)| lib.join(path[..i].replace("::", "/")).with_extension("hthr")).filter(|f| f.is_file()).last();
         let Some(file) = file else { return !names.contains(path) && path != "Some" };
         let text = fs::read_to_string(file).unwrap();
         !text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
