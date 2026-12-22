@@ -324,7 +324,11 @@ def report_spoiled(cases, rng, jobs, size):
     """Change one thing in each case, and see that no such case is proved."""
     spoiled = [spoil(c, rng) for c in cases]
     changed = [c for c, _ in spoiled]
-    rows = [(what, v) for (_, what), v in zip(spoiled, [v for v, _ in judge(changed, jobs, size)])]
+    verdicts = judge(changed, jobs, size)
+    rows = [(what, v) for (_, what), (v, _) in zip(spoiled, verdicts)]
+    for (c, what), (v, why) in zip(spoiled, verdicts):
+        if v != "differs":
+            print(f"{v}: {c['id']} {c['name']}, {what} changed. {why}")
     print(table(rows, VERDICTS))
     raise SystemExit(any(v != "differs" for _, v in rows))
 
@@ -340,13 +344,19 @@ def sample(path, about, cases, count, jobs, written_by):
 
 
 def spread(cases, count):
-    """At most `count` of them, going round the families and ways to end."""
-    groups = collections.defaultdict(list)
+    """At most `count` of them: going round the families, and in each round the ways to end."""
+    families = collections.defaultdict(lambda: collections.defaultdict(list))
     for c in cases:
-        groups[c["family"], c["fault"] or 0 if c["stop"] is None else (c["stop"] or [0])[0], c["kind"]].append(c)
-    out, rows = [], [g for _, g in sorted(groups.items())]
-    while rows and len(out) < count:
-        for g in rows[:count - len(out)]:
-            out.append(g.pop(0))
-        rows = [g for g in rows if g]
-    return out
+        families[c["family"]][c["fault"] or 0 if c["stop"] is None else (c["stop"] or [0])[0], c["kind"]].append(c)
+    rows, out = [], []
+    for _, groups in sorted(families.items()):
+        groups, row = [g for _, g in sorted(groups.items())], []
+        while groups:
+            row += [g.pop(0) for g in groups]
+            groups = [g for g in groups if g]
+        rows.append(row)
+    for at in range(max(map(len, rows))):
+        out += [row[at] for row in rows if at < len(row)]
+        if len(out) >= count:
+            break
+    return out[:count]

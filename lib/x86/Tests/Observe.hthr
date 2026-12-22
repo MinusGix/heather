@@ -68,8 +68,8 @@ record Page {
     runs: List<Run>
 }
 
-// Which chip ran the case, and the words of CPUID that say what it can do. No words stand for an unknown list. The model then has all that
-// the vendor may have.
+// Which chip ran the case, and the words of CPUID that say what it can do. No words stand for an
+// unknown list. The model then has all that the vendor may have.
 record Tested {
     chip: Chip,
     leaves: List<Word>
