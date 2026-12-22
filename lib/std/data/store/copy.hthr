@@ -55,17 +55,9 @@ fn pack_key(k: Key) → Pair<Nat, Nat> { MkPair(k.index, k.gen) }
 
 fn unpack_key(p: Pair<Nat, Nat>) → Key { MkKey(p.fst, p.snd) }
 
-theorem key_round(k: Key): unpack_key(pack_key(k)) == k {
-    match k {
-        MkKey(i, g) => Refl()
-    }
-}
+theorem key_round(k: Key): unpack_key(pack_key(k)) == k = Refl();
 
-theorem key_inverse(p: Pair<Nat, Nat>): pack_key(unpack_key(p)) == p {
-    match p {
-        MkPair(i, g) => Refl()
-    }
-}
+theorem key_inverse(p: Pair<Nat, Nat>): pack_key(unpack_key(p)) == p = Refl();
 
 fn rec() → RecInfo<Key> { MkRecInfo(Count, Count, pack_key, unpack_key, key_round, key_inverse) }
 

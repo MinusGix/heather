@@ -208,12 +208,6 @@ theorem cc_checkpoint_rollback<R>(s: IncrementalCC<R>): cc_rollback(cc_checkpoin
 
 fn cc_restack<R>(s: IncrementalCC<R>, h: Pair<List<UfImage<R>>, List<CCTables>>) → IncrementalCC<R> { MkIncrementalCC(MkBacktrackUnionFind(s.forest.current, h.fst), s.tables, h.snd) }
 
-theorem cc_restack_self<R>(s: IncrementalCC<R>): cc_restack(s, cc_history(s)) == s {
-    match s {
-        MkIncrementalCC(f, t, saved) => match f {
-            MkBacktrackUnionFind(v, vs) => Refl(),
-        },
-    }
-}
+theorem cc_restack_self<R>(s: IncrementalCC<R>): cc_restack(s, cc_history(s)) == s = Refl();
 
 theorem cc_undo_restore<R>(s, t: IncrementalCC<R>, p: CCUndo(cc_checkpoint(s), t)): cc_rollback(t) == s { trans(cc_rollback(t), cc_rollback(cc_restack(t, cc_history(t))), s, cong(cc_rollback<R>, t, cc_restack(t, cc_history(t)), data_sym(cc_restack(t, cc_history(t)), t, cc_restack_self(t))), trans(cc_rollback(cc_restack(t, cc_history(t))), cc_rollback(cc_checkpoint(s)), s, cong(|h: Pair<List<UfImage<R>>, List<CCTables>>| cc_rollback(cc_restack(t, h)), cc_history(t), cc_history(cc_checkpoint(s)), p), cc_checkpoint_rollback(s))) }

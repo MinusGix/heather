@@ -90,11 +90,7 @@ namespace Stored {
 
     theorem len_join(xs, ys: List<BitVec(8)>, n, m: Nat, h: len(xs) == n, g: len(ys) == m): len(append(xs, ys)) == n + m = trans(len(append(xs, ys)), len(xs) + len(ys), n + m, len_append(xs, ys), binary(|i, j: Nat| i + j, len(xs), n, len(ys), m, h, g));
 
-    theorem pair_back<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p {
-        match p {
-            MkPair(a, b) => Refl()
-        }
-    }
+    theorem pair_back<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p = Refl();
 
     fn then<A, B>(s: Stored<A>, t: Stored<B>) → Stored<Pair<A, B>> {
         let k := Layout::offset_of(s.layout, t.layout);

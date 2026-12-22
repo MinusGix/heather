@@ -79,11 +79,7 @@ namespace SInt {
         }
     }
 
-    theorem eta(n: Nat, a: SInt(n)): MkSInt(a.bits) == a {
-        match a {
-            MkSInt(x) => Refl()
-        }
-    }
+    theorem eta(n: Nat, a: SInt(n)): MkSInt(a.bits) == a = Refl();
 
     theorem eq_of_bits(n: Nat, a, b: SInt(n), h: a.bits == b.bits): a == b { trans(a, MkSInt(a.bits), b, sym(MkSInt(a.bits), a, eta(n, a)), trans(MkSInt(a.bits), MkSInt(b.bits), b, map_eq(|x: BitVec(n)| BitVec::as_signed(x), a.bits, b.bits, h), eta(n, b))) }
 

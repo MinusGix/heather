@@ -101,17 +101,9 @@ fn buf_rollback_n<R>(u: BacktrackUnionFind<R>, n: Nat) → BacktrackUnionFind<R>
     }
 }
 
-theorem buf_restore<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_checkpoint(u)) == u {
-    match u {
-        MkBacktrackUnionFind(v, t) => Refl(),
-    }
-}
+theorem buf_restore<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_checkpoint(u)) == u = Refl();
 
-theorem buf_restore_push<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_push(buf_checkpoint(u))) == u {
-    match u {
-        MkBacktrackUnionFind(v, t) => Refl(),
-    }
-}
+theorem buf_restore_push<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_push(buf_checkpoint(u))) == u = Refl();
 
 theorem buf_commit_push<R>(u: BacktrackUnionFind<R>): buf_commit(buf_push(buf_checkpoint(u))) == buf_push(u) = Refl();
 

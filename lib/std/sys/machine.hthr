@@ -25,17 +25,9 @@ namespace LaidExample {
 
     fn unpack(h: Header) → Pair<BitVec(8), BitVec(16)> { MkPair(h.tag, h.length) }
 
-    theorem back(h: Header): pack(unpack(h)) == h {
-        match h {
-            MkHeader(_, _) => Refl()
-        }
-    }
+    theorem back(h: Header): pack(unpack(h)) == h = Refl();
 
-    theorem forth(p: Pair<BitVec(8), BitVec(16)>): unpack(pack(p)) == p {
-        match p {
-            MkPair(_, _) => Refl()
-        }
-    }
+    theorem forth(p: Pair<BitVec(8), BitVec(16)>): unpack(pack(p)) == p = Refl();
 
     fn schema() → LaidFields<Header, LaidIndex<Unit>> {
         let tag = laid_derive<BitVec(8)>(BigEndian);

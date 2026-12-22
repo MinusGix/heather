@@ -290,11 +290,7 @@ fn real_neg(x: CReal) → CReal {
     }
 }
 
-theorem real_neg_at(x: CReal, i: Nat): rneg(x.at(i)) == real_neg(x).at(i) {
-    match x {
-        MkCReal(a, h) => Refl()
-    }
-}
+theorem real_neg_at(x: CReal, i: Nat): rneg(x.at(i)) == real_neg(x).at(i) = Refl();
 
 fn PreservesNear(f: CReal → CReal) → Sort { Pi(|x, y: CReal, r: Rat| Near(x, y, r) → Near(f(x), f(y), r)) }
 

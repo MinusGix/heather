@@ -102,11 +102,7 @@ theorem trail_overwrite<V>(xs: List<V>, i: Nat, f: V → V, v: V): update(update
 
 theorem trail_restore<V>(xs: List<V>, i: Nat, f: V → V, v: V, h: nth(xs, i) == Some(v)): update(update(xs, i, f), i, |x: V| v) == xs { trans(update(update(xs, i, f), i, |x: V| v), update(xs, i, |x: V| v), xs, trail_overwrite(xs, i, f, v), update_nth_self(xs, i, v, h)) }
 
-theorem trail_checkpoint_rollback<V>(a: TrailArray<V>): trail_rollback(trail_checkpoint(a)) == a {
-    match a {
-        MkTrailArray(xs, fs) => Refl()
-    }
-}
+theorem trail_checkpoint_rollback<V>(a: TrailArray<V>): trail_rollback(trail_checkpoint(a)) == a = Refl();
 
 theorem trail_push_rollback<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, v: V): trail_rollback(trail_push(MkTrailArray(xs, Cons(top, rest)), v)) == trail_rollback(MkTrailArray(xs, Cons(top, rest))) { cong_fn(|ys: List<V>| MkTrailArray(trail_apply_frame(ys, top), rest), trail_pop_push(xs, v)) }
 
