@@ -1,0 +1,167 @@
+// Control flow and types in many combinations: choices with three constructors
+// and fields that depend on a parameter, facts in arms, arms that nothing
+// reaches, loops used as values, and functions as arguments.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::order;
+import std::data::list::words;
+import native::native;
+import native::forms;
+import self::counting;
+
+// ## Matches
+fn choose(b: Bool, x, y: BitVec(32)) → BitVec(32) {
+    match b {
+        true => BitVec::add(x, y),
+        false => BitVec::sub(x, y)
+    }
+}
+
+fn choose_native → Native(choose) { by read }
+
+// What comes after a match is there once.
+fn larger(x, y: BitVec(64)) → BitVec(64) {
+    let m = match BitVec::unsigned_lt_bit(x, y) {
+        true => y,
+        false => x
+    };
+    BitVec::add(m, BitVec::mul(m, m))
+}
+
+fn larger_native → Native(larger) { by read }
+
+fn both(x, y: BitVec(64)) → Pair<BitVec(64), Bool> { MkPair(BitVec::add(x, y), BitVec::eq_bit(x, y)) }
+
+fn both_native → Native(both) { by read }
+
+fn swap(p: Pair<Pair<BitVec(64), Bool>, BitVec(8)>) → Pair<BitVec(8), Pair<Bool, BitVec(64)>> {
+    match p {
+        MkPair(q, c) => MkPair(c, MkPair(q.snd, q.fst))
+    }
+}
+
+fn swap_native → Native(swap) { by read }
+
+fn less_one(x: BitVec(64)) → Option<BitVec(64)> {
+    match BitVec::eq_bit(x, BitVec::zero()) {
+        true => None,
+        false => Some(BitVec::sub(x, BitVec::one()))
+    }
+}
+
+fn after_less(x: BitVec(64)) → BitVec(64) {
+    match less_one(x) {
+        None => x,
+        Some(y) => BitVec::add(y, x)
+    }
+}
+
+fn after_less_native → Native(after_less) { by read }
+
+// ## Three constructors, whose fields depend on a parameter
+inductive Move(n: BitVec(64)) {
+    stop,
+    ahead(k: BitVec(64), low: BitVec::toNat(k) < BitVec::toNat(n)),
+    write(k: BitVec(64), low: BitVec::toNat(k) < BitVec::toNat(n), v: BitVec(8))
+}
+
+fn plan(n, k: BitVec(64), v: BitVec(8)) → Move(n) {
+    Form::by_test(BitVec::unsigned_lt_bit(k, n), |h| match BitVec::eq_bit(v, BitVec::zero()) {
+        true => Move::ahead(k, le_of_leb(_, _, h)),
+        false => Move::write(k, le_of_leb(_, _, h), v)
+    }, |_| Move::stop)
+}
+
+fn plan_native → Native(plan) { by read }
+
+fn carry_out(n: BitVec(64), m: Move(n), xs: List<BitVec(8)>, room: BitVec::toNat(n) <= len(xs)) → List<BitVec(8)> {
+    match m {
+        stop => xs,
+        ahead(k, low) => put_at(xs, BitVec::toNat(k), at(xs, BitVec::toNat(k), le_trans(_, _, _, low, room)), le_trans(_, _, _, low, room)),
+        write(k, low, v) => put_at(xs, BitVec::toNat(k), v, le_trans(_, _, _, low, room))
+    }
+}
+
+// The choice is made and used without being stored.
+fn planned(n, k: BitVec(64), v: BitVec(8), xs: List<BitVec(8)>, room: BitVec::toNat(n) <= len(xs)) → List<BitVec(8)> { carry_out(n, plan(n, k, v), xs, room) }
+
+fn planned_native → Native(planned) { by read }
+
+// ## Facts, and arms that nothing reaches
+fn is_set(b: Bool) → Sort {
+    match b {
+        true => Unit,
+        false => Empty
+    }
+}
+
+theorem not_both(b: Bool, p: b == true, q: b == false): Empty { along(is_set, chain(flip(p), q), ()) }
+
+fn tested_twice(xs: List<BitVec(8)>, i, n: BitVec(64), room: BitVec::toNat(n) <= len(xs)) → BitVec(8) { Form::by_test(BitVec::unsigned_lt_bit(i, n), |h| Form::by_test(BitVec::unsigned_lt_bit(i, n), |g| at(xs, BitVec::toNat(i), in_buffer(i, n, _, g, room)), |g| false_elim(not_both(_, h, g))), |_| BitVec::zero()) }
+
+fn tested_twice_native → Native(tested_twice) { by read }
+
+// ## Functions as arguments
+fn twice_over({ A: Sort }, f: A → A, x: A) → A { f(f(x)) }
+
+fn add_four_times(x, y: BitVec(32)) → BitVec(32) { twice_over(|a: BitVec(32)| twice_over(|b: BitVec(32)| BitVec::add(b, y), a), x) }
+
+fn add_four_times_native → Native(add_four_times) { by read }
+
+// ## Loops
+fn total(n: BitVec(64)) → BitVec(64) { Loop_run(MkLoop(|s: Pair<BitVec(64), BitVec(64)>| steps_left(n, s.fst), |s| Form::by_test(BitVec::unsigned_lt_bit(s.fst, n), |h| Again(MkLower(MkPair(BitVec::add(s.fst, BitVec::one()), BitVec::add(s.snd, s.fst)), MkSquash(closer(n, s.fst, h)))), |_| Done(s.snd))), MkPair(BitVec::zero(), BitVec::zero())) }
+
+// A loop as a value, twice, and in one arm of a match.
+fn totals(n, m: BitVec(64)) → BitVec(64) {
+    let a = total(n);
+    let b = match BitVec::eq_bit(n, m) {
+        true => a,
+        false => total(BitVec::add(m, a))
+    };
+    BitVec::bxor(a, b)
+}
+
+fn totals_native → Native(totals) { by read }
+
+// Leave two loops at once: two equal bytes at different places.
+struct Pairs {
+    i: BitVec(64),
+    j: BitVec(64)
+}
+
+fn partner(xs: List<BitVec(8)>, n, i: BitVec(64), room: BitVec::toNat(n) <= len(xs), low: BitVec::unsigned_lt_bit(i, n) == true) → Option<BitVec(64)> {
+    Loop_run(MkLoop(|j: BitVec(64)| steps_left(n, j), |j| Form::by_test(BitVec::unsigned_lt_bit(j, n), |h| match Bool::and(BitVec::eq_bit(at(xs, BitVec::toNat(i), in_buffer(i, n, _, low, room)), at(xs, BitVec::toNat(j), in_buffer(j, n, _, h, room))), Bool::not(BitVec::eq_bit(i, j))) {
+        true => Done(Some(j)),
+        false => Again(MkLower(BitVec::add(j, BitVec::one()), MkSquash(closer(n, j, h))))
+    }, |_| Done(None))), BitVec::zero())
+}
+
+fn repeated(xs: List<BitVec(8)>, n: BitVec(64), room: BitVec::toNat(n) <= len(xs)) → Option<Pairs> {
+    Loop_run(MkLoop(|i: BitVec(64)| steps_left(n, i), |i| Form::by_test(BitVec::unsigned_lt_bit(i, n), |h| match partner(xs, n, i, room, h) {
+        Some(j) => Done(Some(MkPairs(i, j))),
+        None => Again(MkLower(BitVec::add(i, BitVec::one()), MkSquash(closer(n, i, h))))
+    }, |_| Done(None))), BitVec::zero())
+}
+
+fn repeated_native → Native(repeated) { by read }
+
+// ## A form of one's own
+// Written with numbers, which no word holds. The theorem says how to read it.
+fn pick(b: Bool, x, y: BitVec(16)) → BitVec(16) {
+    match b {
+        true => BitVec::ofNat(BitVec::toNat(x)),
+        false => BitVec::ofNat(BitVec::toNat(y))
+    }
+}
+
+fn greatest(x, y: BitVec(16)) → BitVec(16) { pick(leb(BitVec::toNat(y), BitVec::toNat(x)), x, y) }
+
+theorem greatest_is(x, y: BitVec(16)): greatest(x, y) == Form::by_test(leb(BitVec::toNat(y), BitVec::toNat(x)), |_| x, |_| y) { Form::by_test_is(_, _, _, _, |h| chain(mapped(|b| pick(b, x, y), h), BitVec::ofNat_toNat(x)), |h| chain(mapped(|b| pick(b, x, y), h), BitVec::ofNat_toNat(y))) }
+
+register native greatest_is;
+
+fn greatest_of_three(x, y, z: BitVec(16)) → BitVec(16) { greatest(greatest(x, y), z) }
+
+fn greatest_of_three_native → Native(greatest_of_three) { by read }

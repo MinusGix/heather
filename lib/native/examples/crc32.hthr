@@ -1,0 +1,47 @@
+// CRC-32 with its table, which the source computes.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::order;
+import std::data::bitvec::resize;
+import std::data::list::words;
+import native::native;
+import native::forms;
+import self::counting;
+
+// One entry of the table: eight steps of the polynomial.
+fn crc_step(c: BitVec(32)) → BitVec(32) {
+    match BitVec::bit_at(c, 0) {
+        true => BitVec::bxor(BitVec::shift_right(c, 1), BitVec::ofNat(3988292384)),
+        false => BitVec::shift_right(c, 1)
+    }
+}
+
+fn crc_entry(k: Nat) → BitVec(32) { crc_step(crc_step(crc_step(crc_step(crc_step(crc_step(crc_step(crc_step(BitVec::ofNat(k))))))))) }
+
+fn entries(count: Nat) → Nat → List<BitVec(32)> {
+    match count {
+        Zero => |_| Nil,
+        Succ(_) with (ih) => |k| Cons(crc_entry(k), ih(Succ(k)))
+    }
+}
+
+fn crc_table → List<BitVec(32)> { entries(256, 0) }
+
+theorem wide_byte(b: BitVec(8)): BitVec::toNat(BitVec::resize(b, 64)) < len(crc_table()) { along(|k: Nat| k < 256, flip(BitVec::resize_toNat(8, 64, le_of_leb(8, 64, Refl()), b)), BitVec::toNat_lt_pow(b)) }
+
+struct Crc {
+    i: BitVec(64),
+    crc: BitVec(32)
+}
+
+fn crc32(xs: List<BitVec(8)>, n: BitVec(64), fits: BitVec::toNat(n) <= len(xs)) → BitVec(32) {
+    Loop_run(MkLoop(|s: Crc| steps_left(n, s.i), |s| Form::by_test(BitVec::unsigned_lt_bit(s.i, n), |h| {
+        let b = BitVec::bxor(BitVec::resize(s.crc, 8), at(xs, BitVec::toNat(s.i), in_buffer(s.i, n, _, h, fits)));
+        let entry = at(crc_table(), BitVec::toNat(BitVec::resize(b, 64)), wide_byte(b));
+        Again(MkLower(MkCrc(BitVec::add(s.i, BitVec::one()), BitVec::bxor(BitVec::shift_right(s.crc, 8), entry)), MkSquash(closer(n, s.i, h))))
+    }, |_| Done(BitVec::complement(s.crc)))), MkCrc(BitVec::zero(), BitVec::all_ones()))
+}
+
+fn crc_native → Native(crc32) { by read }

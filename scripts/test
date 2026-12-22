@@ -60,6 +60,7 @@ if (( $# == 0 )); then
   "${check[@]}" --root lib "$together"
   "${check[@]}" --root lib lib/k1/entry.hthr
   "${check[@]}" --root lib lib/x86/entry.hthr
+  "${check[@]}" --root lib lib/native/entry.hthr
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr
   set -- --workspace --no-fail-fast
