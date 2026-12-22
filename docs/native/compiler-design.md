@@ -205,7 +205,7 @@ theorem code_is_step(s: Vals(state())): once(…, code(), s) == next_of(…, ste
     }
 }
 
-theorem code_computes: Computes(…, code(), Loop_run(adding())) { loop_computes(…, code_is_step) }
+theorem code_computes: Computes(…, code(), Loop::run(adding())) { loop_computes(…, code_is_step) }
 ```
 
 `loop_computes` is proved once, for every loop and every body. A wrong body is refused at

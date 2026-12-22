@@ -119,7 +119,7 @@ fn next_of<S, R>(m: S → Nat, s: S, p: Pass<S, R>(m, s)) → Next<S, R> {
     }
 }
 
-theorem one_round<S, R>(l: Loop<S, R>, s: S, rest: S → Option<R>, j: Nat, below: l.measure(s) < Succ(j), ih: (t: S) → l.measure(t) < j → rest(t) == Some(Loop_run(l, t)), p: Pass<S, R>(l.measure, s)): proceed(rest, next_of(l.measure, s, p)) == Some(Pass_fold(l.measure, s, p, |t, h| Loop_run(l, t))) {
+theorem one_round<S, R>(l: Loop<S, R>, s: S, rest: S → Option<R>, j: Nat, below: l.measure(s) < Succ(j), ih: (t: S) → l.measure(t) < j → rest(t) == Some(Loop::run(l, t)), p: Pass<S, R>(l.measure, s)): proceed(rest, next_of(l.measure, s, p)) == Some(Pass::fold(l.measure, s, p, |t, h| Loop::run(l, t))) {
     match p {
         Again(b) => ih(b.next, descend(l.measure(b.next), l.measure(s), j, recover_less(l.measure(b.next), l.measure(s), b.less), below)),
         Done(r) => Refl()
@@ -129,19 +129,19 @@ theorem one_round<S, R>(l: Loop<S, R>, s: S, rest: S → Option<R>, j: Nat, belo
 theorem under<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
 
 // The one theorem about loops: a body whose round is the loop's step computes the loop.
-theorem loop_runs(state: List<Ty>, answer: Ty, b: Body(state, answer, state), l: Loop<Vals(state), Val(answer)>, same: (s: Vals(state)) → once(state, answer, state, b, s) == next_of(l.measure, s, l.step(s)), k: Nat): (s: Vals(state)) → l.measure(s) < k → run(state, answer, b, k, s) == Some(Loop_run(l, s)) {
+theorem loop_runs(state: List<Ty>, answer: Ty, b: Body(state, answer, state), l: Loop<Vals(state), Val(answer)>, same: (s: Vals(state)) → once(state, answer, state, b, s) == next_of(l.measure, s, l.step(s)), k: Nat): (s: Vals(state)) → l.measure(s) < k → run(state, answer, b, k, s) == Some(Loop::run(l, s)) {
     match k {
         Zero => |s, h| false_elim(below_zero(l.measure(s), h)),
         Succ(j) with (ih) => |s, h| {
             let unfolds: run(state, answer, b, Succ(j), s) == proceed(run(state, answer, b, j), next_of(l.measure, s, l.step(s))) = under(|n| proceed(run(state, answer, b, j), n), same(s));
             let goes = one_round(l, s, run(state, answer, b, j), j, h, ih, l.step(s));
-            let back: Some(Loop_run(l, s)) == Some(Pass_fold(l.measure, s, l.step(s), |t, p| Loop_run(l, t))) = by rw(Loop_run_unfold(l, s));
+            let back: Some(Loop::run(l, s)) == Some(Pass::fold(l.measure, s, l.step(s), |t, p| Loop::run(l, t))) = by rw(Loop::run_unfold(l, s));
             chain(unfolds, chain(goes, flip(back)))
         }
     }
 }
 
-theorem loop_computes(state: List<Ty>, answer: Ty, b: Body(state, answer, state), l: Loop<Vals(state), Val(answer)>, same: (s: Vals(state)) → once(state, answer, state, b, s) == next_of(l.measure, s, l.step(s))): Computes(state, answer, b, Loop_run(l)) { |s| MkExists(Succ(l.measure(s)), loop_runs(state, answer, b, l, same, Succ(l.measure(s)), s, below_next(l.measure(s)))) }
+theorem loop_computes(state: List<Ty>, answer: Ty, b: Body(state, answer, state), l: Loop<Vals(state), Val(answer)>, same: (s: Vals(state)) → once(state, answer, state, b, s) == next_of(l.measure, s, l.step(s))): Computes(state, answer, b, Loop::run(l)) { |s| MkExists(Succ(l.measure(s)), loop_runs(state, answer, b, l, same, Succ(l.measure(s)), s, below_next(l.measure(s)))) }
 
 // ## An example: n + … + 2 + 1
 fn state → List<Ty> { [Ty::word, Ty::word] }
@@ -157,7 +157,7 @@ fn step(s: Vals(state())) → Pass<Vals(state()), Nat>(|t| t.fst, s) {
 
 fn adding → Loop<Vals(state()), Nat> { MkLoop(|t| t.fst, step) }
 
-fn total(n: Nat) → Nat { Loop_run(adding(), MkPair(n, MkPair(0, ()))) }
+fn total(n: Nat) → Nat { Loop::run(adding(), MkPair(n, MkPair(0, ()))) }
 
 theorem total_4: total(4) == 10 { Refl() }
 
@@ -173,7 +173,7 @@ theorem code_is_step(s: Vals(state())): once(state(), Ty::word, state(), code(),
     }
 }
 
-theorem code_computes: Computes(state(), Ty::word, code(), Loop_run(adding())) { loop_computes(state(), Ty::word, code(), adding(), code_is_step) }
+theorem code_computes: Computes(state(), Ty::word, code(), Loop::run(adding())) { loop_computes(state(), Ty::word, code(), adding(), code_is_step) }
 
 // ## Passes
 // A new body, and the proof that it computes whatever the old one did.
@@ -292,7 +292,7 @@ theorem swap_right(ts: List<Ty>, t: Ty, o: Op(ts, t), e: Vals(ts)): compute(ts, 
 fn swapped → Improved(state(), Ty::word, code()) { everywhere(Rule(apply = swap, right = swap_right), state(), Ty::word, code()) }
 
 // The optimized code still computes the loop. Nothing about it is checked again.
-theorem swapped_computes: Computes(state(), Ty::word, swapped().body, Loop_run(adding())) { swapped().keeps(Loop_run(adding()), code_computes()) }
+theorem swapped_computes: Computes(state(), Ty::word, swapped().body, Loop::run(adding())) { swapped().keeps(Loop::run(adding()), code_computes()) }
 
 // ## Choices that later stages rely on
 // A register assignment, a frame layout or a branch size, with the proof that it is legal.
