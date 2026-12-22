@@ -3,9 +3,10 @@
 
 mod hash;
 mod fmt;
+mod wrap;
 mod lex;
 mod parser;
-pub use fmt::{format_ast, format_source};
+pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file};
 

@@ -862,7 +862,10 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
 }
 
 /// Format a complete file, retaining comments and optional delimiters.
-pub fn format_source(source: &str) -> Result<String, Error> {
+pub fn format_source(source: &str) -> Result<String, Error> { format_width(source, None, false) }
+
+/// An experiment: also break lines that are wider than `width`.
+pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<String, Error> {
     let ast = parse_file(source);
     if let Some(error) = ast.errors.first() {
         return Err(error.clone());
@@ -871,37 +874,53 @@ pub fn format_source(source: &str) -> Result<String, Error> {
     let source = rewritten.as_deref().unwrap_or(source);
     let ast = if rewritten.is_some() { parse_file(source) } else { ast };
     if let Some(error) = ast.errors.first() { return Err(error.clone()) }
-    let layout = source_layout(source, &ast);
-    let mut out = String::with_capacity(source.len());
+    let mut layout = source_layout(source, &ast);
+    let tokens = &ast.tokens;
+    let gap = |i: usize| &source[if i == 0 { 0 } else { tokens[i-1].span.end as usize }..tokens[i].span.start as usize];
+    let text = |t: Token| if t.kind == Kind::Arrow { "→" } else { &source[t.span] };
+    let space = |i: usize, style: Layout| i > 0
+        && style.space.unwrap_or_else(|| space_between(source, tokens[i-1], tokens[i]));
+    let mut at = Vec::with_capacity(tokens.len());
     let mut indent = 0;
-    let mut end = 0;
-    for (i, (&token, style)) in ast.tokens.iter().zip(layout).enumerate() {
-        let gap = &source[end..token.span.start as usize];
+    for style in &layout {
+        if style.dedent { indent -= 1; }
+        at.push(indent);
+        if style.indent { indent += 1; }
+    }
+    if let Some(width) = width {
+        let mut end = 0;
+        let mut flat = Vec::with_capacity(tokens.len());
+        for (i, &t) in tokens.iter().enumerate() {
+            if !gap(i).trim().is_empty() { layout[i].lines = layout[i].lines.max(1); }
+            let start = end + usize::from(space(i, layout[i]));
+            end = start + text(t).chars().count();
+            flat.push((start, end));
+        }
+        crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
+    }
+    let mut out = String::with_capacity(source.len());
+    for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
+        // A closing bracket's comments stand inside it.
+        let inside = at[i] + usize::from(style.dedent);
         let mut lines = style.lines;
         // Only gaps can contain comments. In particular, never scan inside
         // strings, byte strings or character literals.
-        for (n, line) in gap.split(['\r', '\n']).enumerate() {
+        for (n, line) in gap(i).split(['\r', '\n']).enumerate() {
             let comment = line.trim();
             if comment.is_empty() { continue; }
             if n == 0 && i != 0 {
                 out.push(' ');
             } else {
-                line_break(&mut out, lines.max(1), indent);
+                line_break(&mut out, lines.max(1), inside);
                 lines = 1;
             }
             out.push_str(comment);
             lines = lines.max(1);
         }
         if token.kind == Kind::Eof { break; }
-        if style.dedent { indent -= 1; }
-        if lines > 0 {
-            line_break(&mut out, lines, indent);
-        } else if i > 0 && style.space.unwrap_or_else(|| space_between(source, ast.tokens[i-1], token)) {
-            out.push(' ');
-        }
-        out.push_str(if token.kind == Kind::Arrow { "→" } else { &source[token.span] });
-        if style.indent { indent += 1; }
-        end = token.span.end as usize;
+        if lines > 0 { line_break(&mut out, lines, at[i]); }
+        else if space(i, style) { out.push(' '); }
+        out.push_str(text(token));
     }
     out.push('\n');
     Ok(out)
@@ -915,8 +934,8 @@ fn line_break(out: &mut String, lines: usize, indent: usize) {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Layout {
-    lines: usize,
+pub(crate) struct Layout {
+    pub(crate) lines: usize,
     space: Option<bool>,
     indent: bool,
     dedent: bool,
