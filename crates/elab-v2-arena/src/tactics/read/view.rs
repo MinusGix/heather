@@ -265,7 +265,11 @@ impl Reader<'_, '_, '_> {
             let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
             if have > params {
                 let args = Self::take(e, params + 1);
-                match self.view(Exp { head: args[params].clone(), args: vec![] }, line)? {
+                let mut view = self.view(Exp { head: args[params].clone(), args: vec![] }, line)?;
+                // The fields of a held value are found by what they are. Their
+                // spelling as fields has its type in it, in one of many forms.
+                if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
+                match view {
                     View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
                     view => {
                         let stored = matches!(view, View::Cases(_) | View::Loop { .. } | View::Call { .. } | View::Same(..));
@@ -303,6 +307,20 @@ impl Reader<'_, '_, '_> {
         };
         e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: of })) };
         Ok(None)
+    }
+
+    /// A named value of the type `family`, if it is a constructor with its fields.
+    fn written_out(&mut self, key: Key, family: u32) -> Result<Option<View>> {
+        let Key::Fun(v) = key else { return Ok(None) };
+        let mut body = v.f;
+        for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return Ok(None) }; body = b; }
+        let (h, args) = self.t.el.a.head_args(body);
+        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        if !matches!(h, N::Global(c, _) if self.t.el.module.built_by(c) == Some(family)) || args.len() < params { return Ok(None) }
+        let mut parts: Vec<_> = args.iter().map(|&x| Src { x, env: None, level: v.level, of: None }).collect();
+        let fields = parts.split_off(params);
+        let params = parts.iter().map(|p| self.t.term(p)).collect::<Result<_>>()?;
+        Ok(Some(View::Make { head: self.t.put(h)?, params, fields }))
     }
 
     fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {

@@ -1,0 +1,45 @@
+// Tests that are decided propositions, as `if` and `while` make them.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::order;
+import std::data::list::words;
+import native::native;
+import native::forms;
+import self::counting;
+
+fn le_here(m, n: Nat) → Decide<m <= n> { MkDecide(le_decb(m, n), leb(m, n), MkAnd(leb_reflects(m, n).yes, leb_reflects(m, n).no)) }
+
+// The shape of a `while`, with a test that is a proposition about numbers.
+fn when_bit<S, R>(m: S → Nat, s: S, P: Sort, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, bit: Bool) → d.bit == bit → Pass<S, R>(m, s) {
+    match bit {
+        false => |e| Done(result),
+        true => |e| Again(MkLower(after(d.reflects.left(e)), MkSquash(less(d.reflects.left(e)))))
+    }
+}
+
+fn repeat_while<S, R>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S, less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R) → Loop<S, R> { MkLoop(m, |s| when_bit(m, s, P(s), test(s), after(s), less(s), result(s), test(s).bit, Refl())) }
+
+// The shape of an `if`: a test comes with the proof of what it says.
+fn choose<A>(P: Sort, d: Decide<P>, yes: P → A, no: A, b: Bool) → d.bit == b → A {
+    match b {
+        true => |e| yes(d.reflects.left(e)),
+        false => |_| no
+    }
+}
+
+fn choose_by<A>(P: Sort, d: Decide<P>, yes: P → A, no: A) → A { choose(P, d, yes, no, d.bit, Refl()) }
+
+fn at_most(n, limit: BitVec(64)) → BitVec(64) { choose_by(BitVec::toNat(n) <= BitVec::toNat(limit), le_here(_, _), |_| n, limit) }
+
+fn at_most_native → Native(at_most) { by read }
+
+struct At {
+    i: BitVec(64),
+    total: BitVec(8)
+}
+
+fn add_all(n: BitVec(64), step: BitVec(8)) → BitVec(8) { Loop_run(repeat_while<At, BitVec(8)>(|s| steps_left(n, s.i), |s| BitVec::toNat(s.i) < BitVec::toNat(n), |s| le_here(_, _), |s, _| MkAt(BitVec::add(s.i, BitVec::one()), BitVec::add(s.total, step)), |s, h| goes_down(_, _, _, next_word(s.i, n, h), h), |s| s.total), MkAt(BitVec::zero(), BitVec::zero())) }
+
+fn add_all_native → Native(add_all) { by read }
