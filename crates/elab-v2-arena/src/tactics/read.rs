@@ -211,7 +211,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// parts that a register or buffer holds don't count.
     fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
         if self.machine(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
-        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && matches!(self.t.el.arith_op(id), Some("<" | "<=")) { return Ok(None) }
+        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && matches!(self.t.el.module.arith_op(id), Some("<" | "<=")) { return Ok(None) }
         let ty = self.t.whnf(ty)?;
         if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && (id == self.word || id == self.list) { return Ok(Some(ty)) }
         match self.t.el.a.get(ty) {

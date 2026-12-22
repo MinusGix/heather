@@ -251,6 +251,11 @@ pub(super) struct Arena {
     decided: HashMap<(ExprId, ExprId), bool>,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
+    /// What the source called some binders, for printing. In node order.
+    labels: Vec<(ExprId, heather_syntax_v2::SymId)>,
+    /// The same for the parts that a pattern named, by context position, until
+    /// their arm is a function.
+    pub(super) parts: Vec<(usize, heather_syntax_v2::SymId)>,
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
@@ -299,6 +304,8 @@ impl Arena {
         self.slots.truncate(s);
         self.nodes.truncate(n);
         self.loose.truncate(n);
+        while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
+        self.parts.clear();
         self.normal.clear();
         // These name nodes and depend on solutions.
         self.decided.clear();
@@ -430,6 +437,16 @@ impl Arena {
         self.loose.push(loose);
         Ok(id)
     }
+    /// Make a binder that the source gives a name.
+    pub fn binder(&mut self, node: Node, name: Option<heather_syntax_v2::SymId>) -> Result<ExprId> {
+        let x = self.put(node)?;
+        // An older node can be shared, and keeps the name it has.
+        if let Some(name) = name && self.labels.last().is_none_or(|l| l.0.0 < x.0) { self.labels.push((x, name)) }
+        Ok(x)
+    }
+    pub fn labelled(&self, x: ExprId) -> Option<heather_syntax_v2::SymId> {
+        self.labels.binary_search_by_key(&x.0, |l| l.0.0).ok().map(|i| self.labels[i].1)
+    }
     // Large dependent substitutions rebuild the same spines. This table of IDs
     // finds every earlier copy, so a term's cost doesn't depend on which
     // hashes happen to collide. Rolling back leaves entries behind, which then
@@ -524,7 +541,10 @@ impl Arena {
             },
             n => n.map(|y, bind| go(y, cut + bind))?,
         };
-        let y = if original == node { x } else { self.put(node)? };
+        let y = if original == node { x } else {
+            let name = if !self.labels.is_empty() && matches!(node, Pi(..) | Lam(..) | Sigma(..)) { self.labelled(x) } else { None };
+            self.binder(node, name)?
+        };
         if matches!(op, Op::Zonk) {
             self.remember(x, y)
         }
@@ -580,6 +600,8 @@ impl Arena {
         }
         Ok(y)
     }
+    /// A bound on the variables a term mentions, except through metavariables.
+    pub fn bound(&self, x: ExprId) -> u32 { self.loose[x.index()] }
     /// Whether a term mentions no variables, except through metavariables.
     pub fn is_closed(&self, x: ExprId) -> bool { self.loose[x.index()] == 0 }
 
