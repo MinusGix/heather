@@ -1,6 +1,8 @@
 // The operators on words, over Heather's own `BitVec`. This file is ours.
 // Upstream stores a word as a number below 2^n, Heather as n bits.
 import x86::Std::Int;
+// Importers mean this model's `Option::map`, which takes the function first.
+import x86::Init::Basic::{ Option::map };
 import std::data::bitvec::core;
 import std::data::bitvec::div;
 
