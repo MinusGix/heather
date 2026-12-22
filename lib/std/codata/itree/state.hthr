@@ -103,9 +103,9 @@ fn ITree::thread<S, R>(t: ITree<R>(Events::sum(Events::state<S>(), Events::none(
 // `returned` is what the traces say.
 theorem ITree::returned_of_trace<R>(t: ITree<R>(Events::none()), r: R): IsTrace(Events::none(), t, TRet(r)) → ITree::returned(t) = Some(r) {
     match t {
-        Ret(x) => λ w => tree_cong<R, Option<R>>(λ z => Some(z), x, r, RetTrace_returns(Events::none(), x, r, w)),
+        Ret(x) => λ w => tree_cong<R, Option<R>>(λ z => Some(z), x, r, RetTrace::returns(Events::none(), x, r, w)),
         Tau(u) with (rec) => λ h => rec(h),
         Vis(c, _) => false_elim(c),
-        Cut => λ w => false_elim(tree_subst(CutTrace_ended<R>(Events::none(), TRet(r), w), λ tr _ => Trace_is_ret(Events::none(), tr), Triv)),
+        Cut => λ w => false_elim(tree_subst(CutTrace::ended<R>(Events::none(), TRet(r), w), λ tr _ => Trace::is_ret(Events::none(), tr), Triv)),
     }
 }

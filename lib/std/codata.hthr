@@ -19,7 +19,7 @@ fn counter_tick() → ITree<Nat>(Events::sum(Events::state<Nat>(), Events::none(
 theorem counter_tick_result(): ITree::thread<Nat, Nat>(counter_tick(), 41) == Some(MkPair(42, 41)) { Refl() }
 
 // The silent step consumes depth but does not change the trace.
-theorem silent_result(n: Nat): CallSystem_Holds(Events::none(), CallSystem_tree<Nat>(Events::none()), TRet(n), Tau(Ret(n))) { IsTrace_holds<Nat>(Events::none(), Tau(Ret(n)), TRet(n), TraceReturned(Refl())) }
+theorem silent_result(n: Nat): CallSystem::Holds(Events::none(), CallSystem::tree<Nat>(Events::none()), TRet(n), Tau(Ret(n))) { IsTrace::holds<Nat>(Events::none(), Tau(Ret(n)), TRet(n), TraceReturned(Refl())) }
 
 theorem silent_depth(): ITree::Deep<Nat>(Events::none(), Tau(Cut), 1) { Refl() }
 

@@ -74,7 +74,7 @@ theorem Io_replay<R>(t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutated<Io
             let p = ih(ans.value, ans.after, h);
             MkIoReplay(TAns(c, ans.value, p.tr), @Answered(R, Events::linux(), c, TAns(c, ans.value, p.tr), λ a x => IsTrace(Events::linux(), k(a), x), ans.value, p.tr, Refl(), p.trace), MkAnd::<ans.value = ans.value, Io_outputs(p.tr, ans.after, out)>(Refl(), p.run))
         },
-        Cut => λ h => MkIoReplay(TEnd, Ended(Refl()), CutTrace_ended(Events::none(), out, h))
+        Cut => λ h => MkIoReplay(TEnd, Ended(Refl()), CutTrace::ended(Events::none(), out, h))
     }
 }
 
@@ -86,7 +86,7 @@ theorem Io_replay_run<R>(t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutate
         },
         Tau(_) with (ih) => ih(io, tr),
         Vis(c, k) with (ih) => λ(h: VisTrace<R>(Events::linux(), c, tr, λ a x => IsTrace(Events::linux(), k(a), x))) run => match h {
-            Prefix(e) => tree_subst(tree_flip::<Trace<Mutated<Io, R>>(Events::none())>(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)), λ x _ => IsTrace(Events::none(), Io_read_tree<R>(Vis(c, k), io), x), IsTrace_nil(Events::none(), Io_read_tree<R>(Vis(c, k), io))),
+            Prefix(e) => tree_subst(tree_flip::<Trace<Mutated<Io, R>>(Events::none())>(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)), λ x _ => IsTrace(Events::none(), Io_read_tree<R>(Vis(c, k), io), x), IsTrace::nil(Events::none(), Io_read_tree<R>(Vis(c, k), io))),
             TracePending(e) => false_elim(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)),
             Answered(a, rest, e, sub) => {
                 let ans = Io_call(io, c);
@@ -94,11 +94,11 @@ theorem Io_replay_run<R>(t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutate
                 ih(ans.value, ans.after, rest, tree_subst(p.left, λ v _ => IsTrace(Events::linux(), k(v), rest), sub), p.right)
             }
         },
-        Cut => λ h run => Ended(tree_subst(CutTrace_ended(Events::linux(), tr, h), λ x _ => Io_outputs(x, io, out), run))
+        Cut => λ h run => Ended(tree_subst(CutTrace::ended(Events::linux(), tr, h), λ x _ => Io_outputs(x, io, out), run))
     }
 }
 
-theorem Io_against_co_mono<R>(t, u: CoTree<R>(Events::linux()), io: Io, h: Program_Refines(Events::linux(), CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u))): Program_Refines(Events::none(), CoTree::program(Events::none(), Io_against_co(t, io)), CoTree::program(Events::none(), Io_against_co(u, io))) {
+theorem Io_against_co_mono<R>(t, u: CoTree<R>(Events::linux()), io: Io, h: Program::Refines(Events::linux(), CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u))): Program::Refines(Events::none(), CoTree::program(Events::none(), Io_against_co(t, io)), CoTree::program(Events::none(), Io_against_co(u, io))) {
     λ out(c: Converges<Mutated<Io, R>>(Events::none(), CoTree::program(Events::none(), Io_against_co(t, io)).at, out)) => {
         let p = Io_replay(CoTree::approx(Events::linux(), c.n, t), io, out, tree_subst(Io_read_depth(c.n, t, io), λ v _ => IsTrace(Events::none(), v, out), c.h));
         let q = h(p.tr, MkConverges(c.n, p.trace));
@@ -325,7 +325,7 @@ inductive IoSync<S, X>(l, r: S → Partial<X>, s: S) {
     IoAgain(q: S, left: Io_Tick(l(s), l(q)), right: Io_Tick(r(s), r(q)))
 }
 
-theorem Io_sync_refines<S, X>(l, r: S → Partial<X>, step: (s: S) → IoSync<S, X>(l, r, s), s: S, tr: Trace<X>(Events::none()), n: Nat): IsTrace(Events::none(), CoTree::approx(Events::none(), n, l(s)), tr) → Program_Produces(Events::none(), CoTree::program(Events::none(), r(s)), tr) {
+theorem Io_sync_refines<S, X>(l, r: S → Partial<X>, step: (s: S) → IoSync<S, X>(l, r, s), s: S, tr: Trace<X>(Events::none()), n: Nat): IsTrace(Events::none(), CoTree::approx(Events::none(), n, l(s)), tr) → Program::Produces(Events::none(), CoTree::program(Events::none(), r(s)), tr) {
     match n generalizing (s) {
         Zero => λ(h: CutTrace<X>(Events::none(), tr)) => @MkConverges(X, Events::none(), CoTree::program(Events::none(), r(s)).at, tr, 0, h),
         Succ(m) with (ih) => λ(h: IsTrace(Events::none(), CoTree::approx(Events::none(), Succ(m), l(s)), tr)) => match step(s) {

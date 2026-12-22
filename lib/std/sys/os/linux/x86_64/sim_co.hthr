@@ -13,14 +13,14 @@ theorem LinuxSimCo_back<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()
 
 theorem LinuxSimCo_sim_program<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s)): SimProgram(io, CoTree::program(Events::linux(), t), s) {
     let u = CoTree::after(Events::linux(), sim.drop, t);
-    Program_sim_refines(io, CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u), Eutt::after(Events::linux(), sim.drop, t).forward, s, Program_sim_of_paid(io, CoTree::program(Events::linux(), u), s, sim.paid))
+    Program::sim_refines(io, CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u), Eutt::after(Events::linux(), sim.drop, t).forward, s, SimProgram::of_paid(io, CoTree::program(Events::linux(), u), s, sim.paid))
 }
 
 theorem LinuxSimCo_sim_at<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s), n: Nat): Sim(io, CoTree::approx(Events::linux(), n, t), s) { LinuxSimCo_sim_program(io, t, s, sim, n) }
 
-theorem LinuxSimCo_produced<M, S>(io: LinuxIo<M>, clock: CoITree(S, BitVec(64), Events::linux()), root: S, s: MachineState<M>, sim: LinuxSimCo<M>(io, @MkCoTree(BitVec(64), Events::linux(), S, root, clock), s), tr: Trace<BitVec(64)>(Events::linux()), produced: Program_Produces(Events::linux(), CoTree::program(Events::linux(), @MkCoTree(BitVec(64), Events::linux(), S, root, clock)), tr), valid: Trace_LinuxValid(tr)): RunsAs<M>(io, tr, s) {
+theorem LinuxSimCo_produced<M, S>(io: LinuxIo<M>, clock: CoITree(S, BitVec(64), Events::linux()), root: S, s: MachineState<M>, sim: LinuxSimCo<M>(io, @MkCoTree(BitVec(64), Events::linux(), S, root, clock), s), tr: Trace<BitVec(64)>(Events::linux()), produced: Program::Produces(Events::linux(), CoTree::program(Events::linux(), @MkCoTree(BitVec(64), Events::linux(), S, root, clock)), tr), valid: Trace::LinuxValid(tr)): RunsAs<M>(io, tr, s) {
     let t = @MkCoTree(BitVec(64), Events::linux(), S, root, clock);
-    Program_sim_produces(io, CoTree::program(Events::linux(), t), s, LinuxSimCo_sim_program(io, t, s, sim), tr, produced, valid)
+    Program::sim_produces(io, CoTree::program(Events::linux(), t), s, LinuxSimCo_sim_program(io, t, s, sim), tr, produced, valid)
 }
 
 // A forever-running process pays for each observation of spin.

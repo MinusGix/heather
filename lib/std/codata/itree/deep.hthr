@@ -8,7 +8,7 @@
 // a silent step before each round, so its cuts lie `n` deep
 // (`ITree::deep_iter`), and sequencing keeps the depth (`ITree::deep_bind`).
 // A program deepens when some fuel puts its cuts as deep as asked
-// (`Program_Deepens`).
+// (`Program::Deepens`).
 import self::core;
 import self::trace;
 import std::core::logic;
@@ -72,4 +72,4 @@ theorem ITree::deep_iter_le<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep
 theorem ITree::deep_iter<A, B>(E: Events, n: Nat, body: A → ITree<ITreeStep<A, B>>(E)): (a: A) → ((x: A) → ITree::Deep(E, body(x), n)) → ITree::Deep(E, ITree::iter(E, n, body, a), n) { λ a deep => ITree::deep_iter_le(E, n, body, n, le_refl(n), deep, a) }
 
 // A program deepens: for every depth, some fuel puts its cuts that deep.
-fn Program_Deepens<R>(E: Events, p: Program<R>(E)) → Sort { (d: Nat) → Exists<Nat>(λ n => ITree::Deep(E, p.at(n), d)) }
+fn Program::Deepens<R>(E: Events, p: Program<R>(E)) → Sort { (d: Nat) → Exists<Nat>(λ n => ITree::Deep(E, p.at(n), d)) }

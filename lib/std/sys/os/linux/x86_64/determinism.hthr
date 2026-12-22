@@ -84,19 +84,19 @@ struct LinuxResumed<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a:
     holds: next(state)
 }
 
-fn CallSystem_linux_runs<M>(io: LinuxIo<M>) → CallSystem<MachineState<M>, BitVec(64)>(Events::linux()) { @MkCallSystem(MachineState<M>, BitVec(64), Events::linux(), λ s t => LinuxStep<M>(io, s, t), λ at => LinuxSyscallAt(io, at), λ at status => LinuxExits(at, status), λ at c => LinuxAsks(io, at, c), λ at c a next => And<LinuxAsks(io, at, c), LinuxResumed<M>(io, at, c, a, next)>) }
+fn CallSystem::linux_runs<M>(io: LinuxIo<M>) → CallSystem<MachineState<M>, BitVec(64)>(Events::linux()) { @MkCallSystem(MachineState<M>, BitVec(64), Events::linux(), λ s t => LinuxStep<M>(io, s, t), λ at => LinuxSyscallAt(io, at), λ at status => LinuxExits(at, status), λ at c => LinuxAsks(io, at, c), λ at c a next => And<LinuxAsks(io, at, c), LinuxResumed<M>(io, at, c, a, next)>) }
 
-fn RunsAlong<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { CallSystem_Holds(Events::linux(), CallSystem_linux_runs(io), tr) }
+fn RunsAlong<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { CallSystem::Holds(Events::linux(), CallSystem::linux_runs(io), tr) }
 
 // The architectural obligations are local to silent instructions and
 // stopped states. The trace theorem needs no bound on the number of calls.
-theorem runs_as_determined<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), claim: RunsAs<M>(io, tr, s), run: RunsAlong(io, other, u), agree: CallSystem_Agree(Events::linux(), SameAnswer, tr, other)): tr = other { CallSystem_determined(Events::linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer, meets, tr, other, s, u, related, claim.holds, run, agree) }
+theorem runs_as_determined<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), claim: RunsAs<M>(io, tr, s), run: RunsAlong(io, other, u), agree: CallSystem::Agree(Events::linux(), SameAnswer, tr, other)): tr = other { CallSystem::determined(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer, meets, tr, other, s, u, related, claim.holds, run, agree) }
 
-theorem linux_steps_meet<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer), n, m: Nat, left, right, x, y: MachineState<M>, related: same_state(left, right), first: LinuxStepsN(io, n, left, x), second: LinuxStepsN(io, m, right, y), sx: LinuxSyscallAt(io, x), sy: LinuxSyscallAt(io, y)): same_state(x, y) { Meets_meet(Events::linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer, meets, n, m, left, right, x, y, related, first, second, sx, sy) }
+theorem linux_steps_meet<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), n, m: Nat, left, right, x, y: MachineState<M>, related: same_state(left, right), first: LinuxStepsN(io, n, left, x), second: LinuxStepsN(io, m, right, y), sx: LinuxSyscallAt(io, x), sy: LinuxSyscallAt(io, y)): same_state(x, y) { Meets::meet(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer, meets, n, m, left, right, x, y, related, first, second, sx, sy) }
 
 // A complete trace produces exactly its Linux events. Pending calls and
 // prefixes cannot supply a completed run.
-theorem runs_as_linux_runs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → Trace_Returns(Events::linux(), tr) → RunsAs<M>(io, tr, s) → LinuxRuns(io, Trace_linux_events(tr), s) {
+theorem runs_as_linux_runs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → Trace::Returns(Events::linux(), tr) → RunsAs<M>(io, tr, s) → LinuxRuns(io, Trace::linux_events(tr), s) {
     match tr {
         TEnd => λ s never h => false_elim(never),
         TCall(_) => λ s never h => false_elim(never),
@@ -106,23 +106,23 @@ theorem runs_as_linux_runs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linu
         TAns(c, a, rest) with (ih) => λ s done h => match h.holds {
             MkExists(at, p) => {
                 let answer = p.right.right;
-                let next = linux_resumes_mono(io, at, c, a, CallSystem_Holds(Events::linux(), CallSystem_linux_claims(io), rest), LinuxRuns(io, Trace_linux_events(rest)), λ u run => ih(u, done, MkRunsAs(run)), answer.resumes);
+                let next = linux_resumes_mono(io, at, c, a, CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), LinuxRuns(io, Trace::linux_events(rest)), λ u run => ih(u, done, MkRunsAs(run)), answer.resumes);
                 MkLinuxReached(at, p.left, p.right.left, MkLinuxAnswered(answer.requests, answer.answer, next))
             }
         }
     }
 }
 
-theorem sim_linux_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: Sim(io, t, state), tr: Trace<BitVec(64)>(Events::linux()), it: IsTrace(Events::linux(), t, tr), valid: Trace_LinuxValid(tr), done: Trace_Returns(Events::linux(), tr)): LinuxRuns(io, Trace_linux_events(tr), state) { runs_as_linux_runs(io, tr, state, done, sim(tr, it, valid)) }
+theorem sim_linux_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: Sim(io, t, state), tr: Trace<BitVec(64)>(Events::linux()), it: IsTrace(Events::linux(), t, tr), valid: Trace::LinuxValid(tr), done: Trace::Returns(Events::linux(), tr)): LinuxRuns(io, Trace::linux_events(tr), state) { runs_as_linux_runs(io, tr, state, done, sim(tr, it, valid)) }
 
-theorem linux_runs_runs_as<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → LinuxRuns(io, Trace_linux_events(tr), s) → RunsAs<M>(io, tr, s) {
+theorem linux_runs_runs_as<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux())): (s: MachineState<M>) → LinuxRuns(io, Trace::linux_events(tr), s) → RunsAs<M>(io, tr, s) {
     match tr {
         TEnd => λ s never => false_elim(never),
         TCall(_) => λ s never => false_elim(never),
-        TRet(status) => λ s h => MkRunsAs(linux_call_ret(Events::linux(), CallSystem_linux_claims(io), status, s, h.at, h.steps, h.syscall, h.tail.left)),
+        TRet(status) => λ s h => MkRunsAs(linux_call_ret(Events::linux(), CallSystem::linux_claims(io), status, s, h.at, h.steps, h.syscall, h.tail.left)),
         TAns(c, a, rest) with (ih) => λ s h => {
-            let next = linux_resumes_mono(io, h.at, c, a, LinuxRuns(io, Trace_linux_events(rest)), CallSystem_Holds(Events::linux(), CallSystem_linux_claims(io), rest), λ u run => ih(u, run).holds, h.tail.resumes);
-            MkRunsAs(call_answer(Events::linux(), CallSystem_linux_claims(io), c, a, rest, s, h.at, h.steps, h.syscall, MkLinuxAnswered(h.tail.requests, h.tail.answer, next)))
+            let next = linux_resumes_mono(io, h.at, c, a, LinuxRuns(io, Trace::linux_events(rest)), CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), λ u run => ih(u, run).holds, h.tail.resumes);
+            MkRunsAs(call_answer(Events::linux(), CallSystem::linux_claims(io), c, a, rest, s, h.at, h.steps, h.syscall, MkLinuxAnswered(h.tail.requests, h.tail.answer, next)))
         }
     }
 }
@@ -162,4 +162,4 @@ theorem claim_is_run_at<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>
     MkLinuxResumed(u, resumed, answer.resumes(u, resumed))
 }
 
-theorem sim_every_run<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem_linux_claims(io), CallSystem_linux_runs(io), same_state, SameAnswer), t: ITree<BitVec(64)>(Events::linux()), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), sim: Sim(io, t, s), it: IsTrace(Events::linux(), t, tr), valid: Trace_LinuxValid(tr), run: RunsAlong(io, other, u), agree: CallSystem_Agree(Events::linux(), SameAnswer, tr, other)): tr = other { runs_as_determined(io, same_state, meets, tr, other, s, u, related, sim(tr, it, valid), run, agree) }
+theorem sim_every_run<M>(io: LinuxIo<M>, same_state: MachineState<M> → MachineState<M> → Sort, meets: Meets<MachineState<M>, BitVec(64)>(Events::linux(), CallSystem::linux_claims(io), CallSystem::linux_runs(io), same_state, SameAnswer), t: ITree<BitVec(64)>(Events::linux()), tr, other: Trace<BitVec(64)>(Events::linux()), s, u: MachineState<M>, related: same_state(s, u), sim: Sim(io, t, s), it: IsTrace(Events::linux(), t, tr), valid: Trace::LinuxValid(tr), run: RunsAlong(io, other, u), agree: CallSystem::Agree(Events::linux(), SameAnswer, tr, other)): tr = other { runs_as_determined(io, same_state, meets, tr, other, s, u, related, sim(tr, it, valid), run, agree) }

@@ -171,12 +171,12 @@ fn CoTree::program<R>(E: Events, t: CoTree<R>(E)) → Program<R>(E) { MkProgram(
 
 theorem CoTree::spin_never_returns<R>(E: Events, n: Nat, r: R): IsTrace(E, CoTree::approx(E, n, CoTree::spin<R>(E)), TRet(r)) → Empty {
     match n {
-        Zero => λ w => tree_subst(CutTrace_ended<R>(E, TRet(r), w), λ tr _ => Trace_is_ret(E, tr), Triv),
+        Zero => λ w => tree_subst(CutTrace::ended<R>(E, TRet(r), w), λ tr _ => Trace::is_ret(E, tr), Triv),
         Succ(m) with (ih) => ih
     }
 }
 
-theorem CoTree::spin_diverges<R>(E: Events): Program_Diverges(E, CoTree::program(E, CoTree::spin<R>(E))) { λ r(c: Converges<R>(E, λ n => CoTree::approx(E, n, CoTree::spin<R>(E)), TRet(r))) => CoTree::spin_never_returns(E, c.n, r, c.h) }
+theorem CoTree::spin_diverges<R>(E: Events): Program::Diverges(E, CoTree::program(E, CoTree::spin<R>(E))) { λ r(c: Converges<R>(E, λ n => CoTree::approx(E, n, CoTree::spin<R>(E)), TRet(r))) => CoTree::spin_never_returns(E, c.n, r, c.h) }
 
 // Strong bisimilarity observes every finite depth, retaining every Tau.
 // Same compares the branches of Vis pointwise, avoiding function extensionality.

@@ -184,7 +184,7 @@ theorem Bisim::mrec_cong<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.
     }
 }
 
-theorem CoTree::mrec_bisim<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), r: R, n: Nat, t, u: CoTree<R>(Events::sum(D, E)), b: Bisim(Events::sum(D, E), t, u), h: IsTrace(E, CoTree::approx(E, n, CoTree::mrec(D, E, body, t)), TRet(r))): IsTrace(E, CoTree::approx(E, n, CoTree::mrec(D, E, body, u)), TRet(r)) { IsTrace_of_same(E, CoTree::approx(E, n, CoTree::mrec(D, E, body, t)), CoTree::approx(E, n, CoTree::mrec(D, E, body, u)), TRet(r), Bisim::mrec_cong(D, E, body, t, u, b, n), h) }
+theorem CoTree::mrec_bisim<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), r: R, n: Nat, t, u: CoTree<R>(Events::sum(D, E)), b: Bisim(Events::sum(D, E), t, u), h: IsTrace(E, CoTree::approx(E, n, CoTree::mrec(D, E, body, t)), TRet(r))): IsTrace(E, CoTree::approx(E, n, CoTree::mrec(D, E, body, u)), TRet(r)) { IsTrace::of_same(E, CoTree::approx(E, n, CoTree::mrec(D, E, body, t)), CoTree::approx(E, n, CoTree::mrec(D, E, body, u)), TRet(r), Bisim::mrec_cong(D, E, body, t, u, b, n), h) }
 
 // A map of the initial frame extends to the whole stack, preserving
 // every nested request and every outstanding reply.
@@ -356,7 +356,7 @@ struct CoReturns<R>(E: Events, t: CoTree<R>(E), r: R) {
     at: IsTrace(E, CoTree::approx(E, Succ(count), t), TRet(r)),
 }
 
-theorem no_cut_return<R>(E: Events, r: R, w: CutTrace<R>(E, TRet(r))): Empty { tree_subst(CutTrace_ended(E, TRet(r), w), λ tr _ => Trace_is_ret(E, tr), Triv) }
+theorem no_cut_return<R>(E: Events, r: R, w: CutTrace<R>(E, TRet(r))): Empty { tree_subst(CutTrace::ended(E, TRet(r), w), λ tr _ => Trace::is_ret(E, tr), Triv) }
 
 theorem CoReturns::of_at<R>(E: Events, t: CoTree<R>(E), r: R, n: Nat): IsTrace(E, CoTree::approx(E, n, t), TRet(r)) → CoReturns<R>(E, t, r) {
     match n {
@@ -365,16 +365,16 @@ theorem CoReturns::of_at<R>(E: Events, t: CoTree<R>(E), r: R, n: Nat): IsTrace(E
     }
 }
 
-theorem CoReturns::produces<R>(E: Events, t: CoTree<R>(E), r: R, w: CoReturns<R>(E, t, r)): Program_Produces(E, CoTree::program(E, t), TRet(r)) { MkConverges(Succ(w.count), w.at) }
+theorem CoReturns::produces<R>(E: Events, t: CoTree<R>(E), r: R, w: CoReturns<R>(E, t, r)): Program::Produces(E, CoTree::program(E, t), TRet(r)) { MkConverges(Succ(w.count), w.at) }
 
 theorem CoReturns::eutt<R>(E: Events, t, u: CoTree<R>(E), r: R, h: CoReturns<R>(E, t, r), e: Eutt<R>(E, t, u)): CoReturns<R>(E, u, r) {
     let w = e.forward(TRet(r), CoReturns::produces(E, t, r, h));
     CoReturns::of_at(E, u, r, w.n, w.h)
 }
 
-theorem CoReturns::unique<R>(E: Events, t: CoTree<R>(E), x, y: R, a: CoReturns<R>(E, t, x), b: CoReturns<R>(E, t, y)): x = y { Program_ret_unique(E, CoTree::program(E, t), x, y, CoReturns::produces(E, t, x, a), CoReturns::produces(E, t, y, b)) }
+theorem CoReturns::unique<R>(E: Events, t: CoTree<R>(E), x, y: R, a: CoReturns<R>(E, t, x), b: CoReturns<R>(E, t, y)): x = y { Program::ret_unique(E, CoTree::program(E, t), x, y, CoReturns::produces(E, t, x, a), CoReturns::produces(E, t, y, b)) }
 
-theorem CoReturns::ret<R>(E: Events, v, x: R, h: CoReturns<R>(E, CRet(E, v), x), P: R → Sort, p: P(v)): P(x) { tree_subst(RetTrace_returns(E, v, x, h.at), λ y _ => P(y), p) }
+theorem CoReturns::ret<R>(E: Events, v, x: R, h: CoReturns<R>(E, CRet(E, v), x), P: R → Sort, p: P(v)): P(x) { tree_subst(RetTrace::returns(E, v, x, h.at), λ y _ => P(y), p) }
 
 fn Obs::RetIs<S, R>(E: Events, o: Obs<S, R>(E), Q: R → Sort) → Sort {
     match o {
@@ -408,16 +408,16 @@ fn ITree::read_return<R>(E: Events, t: ITree<R>(E), r: R) → IsTrace(E, t, TRet
     match t {
         Ret(x) => λ _ => x,
         Tau(s) with (ih) => ih,
-        Vis(c, k) => λ w => false_elim(VisTrace_never_returns(E, c, r, λ a tr => IsTrace(E, k(a), tr), w)),
+        Vis(c, k) => λ w => false_elim(VisTrace::never_returns(E, c, r, λ a tr => IsTrace(E, k(a), tr), w)),
         Cut => λ w => false_elim(no_cut_return(E, r, w))
     }
 }
 
 theorem ITree::read_return_eq<R>(E: Events, t: ITree<R>(E), r: R): (w: IsTrace(E, t, TRet(r))) → ITree::read_return(E, t, r, w) = r {
     match t {
-        Ret(x) => λ w => RetTrace_returns(E, x, r, w),
+        Ret(x) => λ w => RetTrace::returns(E, x, r, w),
         Tau(s) with (ih) => ih,
-        Vis(c, k) => λ w => false_elim(VisTrace_never_returns(E, c, r, λ a tr => IsTrace(E, k(a), tr), w)),
+        Vis(c, k) => λ w => false_elim(VisTrace::never_returns(E, c, r, λ a tr => IsTrace(E, k(a), tr), w)),
         Cut => λ w => false_elim(no_cut_return(E, r, w))
     }
 }
@@ -434,7 +434,7 @@ theorem ITree::bind_return<A, B>(E: Events, t: ITree<A>(E), k: A → ITree<B>(E)
     match t {
         Ret(x) => λ h => MkExists(x, MkAnd(@TraceReturned(A, E, x, TRet(x), Refl()), h)),
         Tau(s) with (ih) => λ h => ih(h),
-        Vis(c, f) => λ h => false_elim(VisTrace_never_returns(E, c, b, λ a tr => IsTrace(E, ITree::bind(E, f(a), k), tr), h)),
+        Vis(c, f) => λ h => false_elim(VisTrace::never_returns(E, c, b, λ a tr => IsTrace(E, ITree::bind(E, f(a), k), tr), h)),
         Cut => λ h => false_elim(no_cut_return(E, b, h))
     }
 }
@@ -455,7 +455,7 @@ fn ITreeStep::Within<A, B>(I: A → Sort, Q: B → Sort, x: ITreeStep<A, B>) →
 theorem CoTree::iter_safe_next<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), I: A → Sort, Q: B → Sort, b: B, m: Nat, ih: (a: A) → I(a) → IsTrace(E, CoTree::approx(E, m, CoTree::iter(E, body, a)), TRet(b)) → Q(b), x: ITreeStep<A, B>): ITreeStep::Within(I, Q, x) → IsTrace(E, CoTree::approx(E, Succ(m), CoTree::iter_next(E, body, x)), TRet(b)) → Q(b) {
     match x {
         Continue(a) => λ next it => ih(a, next, CoTree::tau_traces(E, m, CoTree::iter(E, body, a), TRet(b), it)),
-        TreeBreak(y) => λ ok it => tree_subst(RetTrace_returns(E, y, b, it), λ z _ => Q(z), ok)
+        TreeBreak(y) => λ ok it => tree_subst(RetTrace::returns(E, y, b, it), λ z _ => Q(z), ok)
     }
 }
 
@@ -585,9 +585,9 @@ theorem CoTree::unfold_safe<S, R>(E: Events, f: S → Obs<S, R>(E), I: S → Sor
         Succ(m) with (ih) => {
             let k = |s: S| CoTree::approx(E, m, CoTree::unfold(E, f, s));
             let handle: (o: Obs<S, R>(E)) → Obs::preserves(E, I, Q, o) → IsTrace(E, Obs::fold(E, o, k), TRet(r)) → Q(r) = λ o => match o {
-                ORet(x) => λ q w => tree_subst(RetTrace_returns(E, x, r, w), λ y _ => Q(y), q),
+                ORet(x) => λ q w => tree_subst(RetTrace::returns(E, x, r, w), λ y _ => Q(y), q),
                 OTau(s) => ih(s),
-                OVis(c, g) => λ q w => false_elim(VisTrace_never_returns(E, c, r, λ a tr => IsTrace(E, k(g(a)), tr), w))
+                OVis(c, g) => λ q w => false_elim(VisTrace::never_returns(E, c, r, λ a tr => IsTrace(E, k(g(a)), tr), w))
             };
             λ s i => handle(f(s), step(s, i))
         }

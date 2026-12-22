@@ -64,4 +64,4 @@ theorem sim_of_paid<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): (
     }
 }
 
-theorem Program_sim_of_paid<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: SimPaidProgram(io, p, state)): SimProgram(io, p, state) { λ n => sim_of_paid(io, p.at(n), state, sim(n)) }
+theorem SimProgram::of_paid<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: SimPaidProgram(io, p, state)): SimProgram(io, p, state) { λ n => sim_of_paid(io, p.at(n), state, sim(n)) }

@@ -43,11 +43,11 @@ theorem CoTree::after_spin<R>(E: Events, n: Nat): CoTree::after(E, n, CoTree::sp
 // For deterministic trees we compare the observable traces both ways.
 // Unlike Bisim the two witnesses need not use the same depth.
 struct Eutt<R>(E: Events, t, u: CoTree<R>(E)) {
-    forward: Program_Refines(E, CoTree::program(E, t), CoTree::program(E, u)),
-    backward: Program_Refines(E, CoTree::program(E, u), CoTree::program(E, t))
+    forward: Program::Refines(E, CoTree::program(E, t), CoTree::program(E, u)),
+    backward: Program::Refines(E, CoTree::program(E, u), CoTree::program(E, t))
 }
 
-theorem Bisim::refines<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Program_Refines(E, CoTree::program(E, t), CoTree::program(E, u)) { λ tr(c: Converges<R>(E, CoTree::program(E, t).at, tr)) => MkConverges(c.n, IsTrace_of_same(E, CoTree::approx(E, c.n, t), CoTree::approx(E, c.n, u), tr, b(c.n), c.h)) }
+theorem Bisim::refines<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Program::Refines(E, CoTree::program(E, t), CoTree::program(E, u)) { λ tr(c: Converges<R>(E, CoTree::program(E, t).at, tr)) => MkConverges(c.n, IsTrace::of_same(E, CoTree::approx(E, c.n, t), CoTree::approx(E, c.n, u), tr, b(c.n), c.h)) }
 
 theorem Eutt::of_bisim<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Eutt<R>(E, t, u) { MkEutt(Bisim::refines(E, t, u, b), Bisim::refines(E, u, t, Bisim::sym(E, t, u, b))) }
 
@@ -57,26 +57,26 @@ theorem Eutt::sym<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)): Eutt<R
 
 theorem Eutt::trans<R>(E: Events, t, u, v: CoTree<R>(E), a: Eutt<R>(E, t, u), b: Eutt<R>(E, u, v)): Eutt<R>(E, t, v) { MkEutt(λ tr h => b.forward(tr, a.forward(tr, h)), λ tr h => a.backward(tr, b.backward(tr, h))) }
 
-theorem Eutt::traces<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), h: Program_Produces(E, CoTree::program(E, t), tr)): Program_Produces(E, CoTree::program(E, u), tr) { e.forward(tr, h) }
+theorem Eutt::traces<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), h: Program::Produces(E, CoTree::program(E, t), tr)): Program::Produces(E, CoTree::program(E, u), tr) { e.forward(tr, h) }
 
-theorem Eutt::refines<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)): Program_Refines(E, CoTree::program(E, t), CoTree::program(E, u)) { e.forward }
+theorem Eutt::refines<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)): Program::Refines(E, CoTree::program(E, t), CoTree::program(E, u)) { e.forward }
 
-theorem Eutt::refined<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)): Program_Refines(E, CoTree::program(E, u), CoTree::program(E, t)) { e.backward }
+theorem Eutt::refined<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u)): Program::Refines(E, CoTree::program(E, u), CoTree::program(E, t)) { e.backward }
 
 theorem Eutt::up_to_bisim<R>(E: Events, t, t2, u2, u: CoTree<R>(E), a: Bisim(E, t, t2), e: Eutt<R>(E, t2, u2), b: Bisim(E, u2, u)): Eutt<R>(E, t, u) { Eutt::trans(E, t, t2, u, Eutt::of_bisim(E, t, t2, a), Eutt::trans(E, t2, u2, u, e, Eutt::of_bisim(E, u2, u, b))) }
 
-theorem CoTree::tau_traces<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E), h: IsTrace(E, CoTree::approx(E, Succ(n), CTau(E, t)), tr)): IsTrace(E, CoTree::approx(E, n, t), tr) { IsTrace_of_same(E, CoTree::approx(E, Succ(n), CTau(E, t)), Tau(CoTree::approx(E, n, t)), tr, CoTree::approx_tau(E, n, t), h) }
+theorem CoTree::tau_traces<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E), h: IsTrace(E, CoTree::approx(E, Succ(n), CTau(E, t)), tr)): IsTrace(E, CoTree::approx(E, n, t), tr) { IsTrace::of_same(E, CoTree::approx(E, Succ(n), CTau(E, t)), Tau(CoTree::approx(E, n, t)), tr, CoTree::approx_tau(E, n, t), h) }
 
 theorem CoTree::tau_converges<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E), h: IsTrace(E, CoTree::approx(E, n, t), tr)): IsTrace(E, CoTree::approx(E, Succ(n), CTau(E, t)), tr) {
     let a = CoTree::approx(E, Succ(n), CTau(E, t));
     let b = @Tau(R, E, CoTree::approx(E, n, t));
-    IsTrace_of_same(E, b, a, tr, ITree::same_sym(E, a, b, CoTree::approx_tau(E, n, t)), h)
+    IsTrace::of_same(E, b, a, tr, ITree::same_sym(E, a, b, CoTree::approx_tau(E, n, t)), h)
 }
 
 theorem CoTree::tau_at<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E)): IsTrace(E, CoTree::approx(E, n, CTau(E, t)), tr) → IsTrace(E, CoTree::approx(E, n, t), tr) {
     match n {
         Zero => λ h => h,
-        Succ(m) => λ h => IsTrace_of_below(E, CoTree::approx(E, m, t), CoTree::approx(E, Succ(m), t), tr, CoTree::approx_grows(E, t, m), CoTree::tau_traces(E, m, t, tr, h))
+        Succ(m) => λ h => IsTrace::of_below(E, CoTree::approx(E, m, t), CoTree::approx(E, Succ(m), t), tr, CoTree::approx_grows(E, t, m), CoTree::tau_traces(E, m, t, tr, h))
     }
 }
 
@@ -134,7 +134,7 @@ theorem CoTree::trace_prepend<R>(E: Events, t: CoTree<R>(E), s: t.State, e: CoTr
     move(h)
 }
 
-theorem CoTree::trace_drop1<R>(E: Events, t: CoTree<R>(E), s: t.State, e: CoTree::obs(E, t) == OTau(s), n: Nat, tr: Trace<R>(E)): IsTrace(E, CoTree::approx(E, n, t), tr) → Program_Produces(E, CoTree::program(E, CoTree::resume(E, t, s)), tr) {
+theorem CoTree::trace_drop1<R>(E: Events, t: CoTree<R>(E), s: t.State, e: CoTree::obs(E, t) == OTau(s), n: Nat, tr: Trace<R>(E)): IsTrace(E, CoTree::approx(E, n, t), tr) → Program::Produces(E, CoTree::program(E, CoTree::resume(E, t, s)), tr) {
     match n {
         Zero => λ p => @MkConverges(R, E, CoTree::program(E, CoTree::resume(E, t, s)).at, tr, Zero, p),
         Succ(k) => λ p => @MkConverges(R, E, CoTree::program(E, CoTree::resume(E, t, s)).at, tr, k, CoTree::trace_resume(E, t, s, e, k, tr, p))
@@ -168,20 +168,20 @@ theorem Eutt::drop_r<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), n: N
 
 theorem Eutt::drop1<R>(E: Events, t, u: CoTree<R>(E), s: t.State, h: CoTree::obs(E, t) == OTau(s), e: Eutt<R>(E, t, u)): Eutt<R>(E, CoTree::resume(E, t, s), u) { Eutt::trans(E, CoTree::resume(E, t, s), t, u, Eutt::sym(E, t, CoTree::resume(E, t, s), Eutt::drop1_tau(E, t, s, h)), e) }
 
-theorem CoTree::converges_after<R>(E: Events, t: CoTree<R>(E), tr: Trace<R>(E), k: Nat, c: Program_Produces(E, CoTree::program(E, CoTree::after(E, k, t)), tr)): Program_Produces(E, CoTree::program(E, t), tr) { Eutt::after(E, k, t).backward(tr, c) }
+theorem CoTree::converges_after<R>(E: Events, t: CoTree<R>(E), tr: Trace<R>(E), k: Nat, c: Program::Produces(E, CoTree::program(E, CoTree::after(E, k, t)), tr)): Program::Produces(E, CoTree::program(E, t), tr) { Eutt::after(E, k, t).backward(tr, c) }
 
-theorem CoTree::after_converges<R>(E: Events, t: CoTree<R>(E), tr: Trace<R>(E), k: Nat, c: Program_Produces(E, CoTree::program(E, t), tr)): Program_Produces(E, CoTree::program(E, CoTree::after(E, k, t)), tr) { Eutt::after(E, k, t).forward(tr, c) }
+theorem CoTree::after_converges<R>(E: Events, t: CoTree<R>(E), tr: Trace<R>(E), k: Nat, c: Program::Produces(E, CoTree::program(E, t), tr)): Program::Produces(E, CoTree::program(E, CoTree::after(E, k, t)), tr) { Eutt::after(E, k, t).forward(tr, c) }
 
-fn Eutt::TracesAt<R>(E: Events, m: Nat) → Sort(1) { (t, u: CoTree<R>(E)) → Eutt<R>(E, t, u) → (tr: Trace<R>(E)) → IsTrace(E, CoTree::approx(E, m, t), tr) → Program_Produces(E, CoTree::program(E, u), tr) }
+fn Eutt::TracesAt<R>(E: Events, m: Nat) → Sort(1) { (t, u: CoTree<R>(E)) → Eutt<R>(E, t, u) → (tr: Trace<R>(E)) → IsTrace(E, CoTree::approx(E, m, t), tr) → Program::Produces(E, CoTree::program(E, u), tr) }
 
-theorem Eutt::traces_obs<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), m: Nat, o: Obs<t.State, R>(E), at: CoTree::obs(E, t) == o, h: IsTrace(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, t, s))), tr)): Program_Produces(E, CoTree::program(E, u), tr) {
+theorem Eutt::traces_obs<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), m: Nat, o: Obs<t.State, R>(E), at: CoTree::obs(E, t) == o, h: IsTrace(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, t, s))), tr)): Program::Produces(E, CoTree::program(E, u), tr) {
     let move = J(λ w _ => IsTrace(E, Obs::fold(E, w, λ s => CoTree::approx(E, m, CoTree::resume(E, t, s))), tr) → IsTrace(E, CoTree::approx(E, Succ(m), t), tr), λ p => p, at);
     e.forward(tr, @MkConverges(R, E, CoTree::program(E, t).at, tr, Succ(m), move(h)))
 }
 
-theorem Eutt::traces_ret<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), r: R, at: CoTree::obs(E, t) == ORet(r), h: RetTrace<R>(E, r, tr)): Program_Produces(E, CoTree::program(E, u), tr) { Eutt::traces_obs(E, t, u, e, tr, Zero, ORet(r), at, h) }
+theorem Eutt::traces_ret<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), r: R, at: CoTree::obs(E, t) == ORet(r), h: RetTrace<R>(E, r, tr)): Program::Produces(E, CoTree::program(E, u), tr) { Eutt::traces_obs(E, t, u, e, tr, Zero, ORet(r), at, h) }
 
-theorem Eutt::traces_vis<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), m: Nat, c: E.Cmd, k: E.Resp(c) → t.State, at: CoTree::obs(E, t) == OVis(c, k), h: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, CoTree::approx(E, m, CoTree::resume(E, t, k(a))), rest))): Program_Produces(E, CoTree::program(E, u), tr) { Eutt::traces_obs(E, t, u, e, tr, m, OVis(c, k), at, h) }
+theorem Eutt::traces_vis<R>(E: Events, t, u: CoTree<R>(E), e: Eutt<R>(E, t, u), tr: Trace<R>(E), m: Nat, c: E.Cmd, k: E.Resp(c) → t.State, at: CoTree::obs(E, t) == OVis(c, k), h: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, CoTree::approx(E, m, CoTree::resume(E, t, k(a))), rest))): Program::Produces(E, CoTree::program(E, u), tr) { Eutt::traces_obs(E, t, u, e, tr, m, OVis(c, k), at, h) }
 
 // Existentially count the silent steps actually taken. A settled source
 // can map to a silent target, so the original bound need not be exact.
