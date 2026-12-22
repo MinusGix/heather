@@ -233,15 +233,19 @@ out are spelled out. That is the elaborator and missing tactics, not the languag
 "move this through that" and better inference on the list. The one place where types cost something real was comparing two
 typed operations for equality. It took about 200 lines, once.
 
-**Places have to become numbers.** The sketch counts a place in steps: the third value is "one further than one
+**Elegant and fast (agreed).** Work on a program should grow like the program, in the kernel too. The sketch isn't there yet.
+
+*Places have to become numbers.* It counts a place in steps: the third value is "one further than one
 further than here". The kernel then does quadratic work. Folding constants over 100 operations took about 0.15 s,
 200 took 0.5 s, and 400 ran out of steps. Counting from the *outside* in, as a number with a proof of its type,
 means that a place never changes when something new comes into scope. The kernel has fast numbers, and the
-language's interface (look up, move, extend) stays as it is. This is the first thing to do when building it.
+language's interface (look up, move, extend) stays as it is. The values in scope, and what is known about them, then need a
+structure with quick lookup instead of a list. This is the first thing to do when building it, measured on programs
+of 100, 1,000 and 10,000 operations.
 
 **Memory** stays a value: an operation takes a list of bytes and gives a list of bytes.
 
-**Code that cares about addresses.** Most code is ignorant of addresses on purpose. Some isn't: tagged pointers
+**Code that cares about addresses (agreed in outline).** Most code is ignorant of addresses on purpose. Some isn't: tagged pointers
 as in V8, small strings, an allocator. I propose the same language with one type fewer hidden:
 
 - In ordinary code, a buffer or a tree is a value of its own type.
@@ -251,8 +255,15 @@ as in V8, small strings, an allocator. I propose the same language with one type
   *represent* a value, gives code for each operation, and proves that code right.
 
 A clever packing is then written once, as a representation, by whoever designs it. Its users see an ordinary
-type. Facts about a platform, such as "user addresses have 47 bits", are conditions of that representation, so they
-show in the final theorem of exactly those programs that use it.
+type. Minus's example is the pattern to aim for: a plain record with two fields, a small value and a pointer.
+
+- **Everywhere** it can be stored as two words. That representation needs no conditions.
+- **Where addresses leave bits free**, it can be one word, with the value in the free bits. This representation asks for a
+  fact: every address we are given is below 2^47.
+- The compiler picks the second when it has the fact, and the first otherwise. The program and its proofs are the same.
+
+The fact comes from the platform's description (§11), or from a test when memory is handed out. Either way it shows in the
+final theorem of exactly those programs that use it.
 
 **Style.** Types start with a capital and constructors with a small letter. `jump` and `branch` read as the
 operations they are.
@@ -261,8 +272,15 @@ operations they are.
 
 **Agreed:** one theorem for each form of control, and `Refl()` for the rest.
 
-An untrusted reader turns the elaborated function into code, along with the proof that
-the code computes the function. The previous compiler needed dozens of library files for
+The reader turns a function into code, along with the proof that the code computes the function.
+
+**It can't produce wrong code and find out later (agreed).** "The compiler generated bad code, so it failed" is a miserable
+message even when nothing unsound happened. So the reader never makes code first and looks for a proof
+second. It works with values that are both at once, "code that computes `e`", and has one way to join them for each form of
+control. What it can't read, it refuses at that expression of the *source*, before making any code. Which forms
+those are is written down, and a test covers each.
+
+The previous compiler needed dozens of library files for
 such proofs, by code shape: a file for windows, one for guarded arrays, one for heaps.
 
 The sketch does this for a byte search: 64-bit words, a buffer, two tests, an early return. Its proof has the
@@ -488,7 +506,8 @@ useful in itself: its exception is exactly the test to put in front of the fast 
 e-graph can be proved optimal for the model, with one known limit: when forms share parts, finding the
 optimum is hard, and we settle for good.
 
-[The earlier processor model](performance-models-design.md) comes back as one such model.
+**The earlier processor model comes back (agreed).** [It](performance-models-design.md) described ports, latencies and dependencies
+for real processors, and it was good. It returns as one such model as soon as part D gives it instructions to look at (§16).
 
 ## 10. Registers, stack and instructions
 
@@ -689,7 +708,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 | A | **Machine views** (§11): one thread, regions, every integer instruction we emit, and the tactics | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
 | C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
-| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files | every program from B compiles, with no failure branch |
+| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back | every program from B compiles, with no failure branch, and choices follow the model |
 | E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
 | F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |
 | G | **Programs** (§11, §14): the world, capabilities, start-up | `wc` and `grep` as static programs |
