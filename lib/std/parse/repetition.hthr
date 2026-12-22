@@ -10,7 +10,7 @@ fn many_at<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1), source: List<T
 
 fn many<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) → Parser<T, List<A>> { MkParser(λ source begin => many_at(p, progress, source, begin)) }
 
-fn some<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) → Parser<T, List<A>> { Parser_bind(p, |a: A| Parser_map(many(p, progress), |xs: List<A>| Cons(a, xs))) }
+fn some<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)) → Parser<T, List<A>> { Parser::bind(p, |a: A| Parser::map(many(p, progress), |xs: List<A>| Cons(a, xs))) }
 
 struct Counted<A>(count: Nat) {
     values: List<A>,
@@ -27,4 +27,4 @@ fn repeat_at<T, A>(count: Nat, p: Parser<T, A>, source: List<T>, begin: Cursor<T
 
 fn repeatN<T, A>(count: Nat, p: Parser<T, A>) → Parser<T, Counted<A>(count)> { MkParser(λ source begin => repeat_at(count, p, source, begin)) }
 
-theorem some_consumes<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)): Consumes<T, List<A>>(some(p, progress), 1) { bind_consumes(p, |a: A| Parser_map(many(p, progress), |xs: List<A>| Cons(a, xs)), 1, 0, progress, |a: A| consumes_zero(Parser_map(many(p, progress), |xs: List<A>| Cons(a, xs)))) }
+theorem some_consumes<T, A>(p: Parser<T, A>, progress: Consumes<T, A>(p, 1)): Consumes<T, List<A>>(some(p, progress), 1) { bind_consumes(p, |a: A| Parser::map(many(p, progress), |xs: List<A>| Cons(a, xs)), 1, 0, progress, |a: A| consumes_zero(Parser::map(many(p, progress), |xs: List<A>| Cons(a, xs)))) }

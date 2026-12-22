@@ -985,11 +985,11 @@ struct Utf8 {
     valid: utf8_valid(bytes),
 }
 
-fn Utf8_len(u: Utf8) → Nat { len(u.bytes) }
+fn Utf8::byte_len(u: Utf8) → Nat { len(u.bytes) }
 
 fn force_string(o: Option<String>, w: Bool::IsTrue(Option::is_some(o))) → String { Option::get(o, w) }
 
-fn Utf8_toString(u: Utf8) → String { force_string(decode(u.bytes), u.valid) }
+fn Utf8::toString(u: Utf8) → String { force_string(decode(u.bytes), u.valid) }
 
 theorem force_string_ok(o: Option<String>, w: Bool::IsTrue(Option::is_some(o))): o == Some(force_string(o, w)) {
     match o generalizing (w) {
@@ -998,9 +998,9 @@ theorem force_string_ok(o: Option<String>, w: Bool::IsTrue(Option::is_some(o))):
     }
 }
 
-theorem decode_toString(u: Utf8): decode(u.bytes) == Some(Utf8_toString(u)) { force_string_ok(decode(u.bytes), u.valid) }
+theorem decode_toString(u: Utf8): decode(u.bytes) == Some(Utf8::toString(u)) { force_string_ok(decode(u.bytes), u.valid) }
 
-theorem toString_of_decode(u: Utf8, s: String, p: decode(u.bytes) == Some(s)): Utf8_toString(u) == s { Option::some_inj(Utf8_toString(u), s, trans(Some(Utf8_toString(u)), decode(u.bytes), Some(s), sym(decode(u.bytes), Some(Utf8_toString(u)), decode_toString(u)), p)) }
+theorem toString_of_decode(u: Utf8, s: String, p: decode(u.bytes) == Some(s)): Utf8::toString(u) == s { Option::some_inj(Utf8::toString(u), s, trans(Some(Utf8::toString(u)), decode(u.bytes), Some(s), sym(decode(u.bytes), Some(Utf8::toString(u)), decode_toString(u)), p)) }
 
 theorem utf8_ext(u, v: Utf8, p: u.bytes == v.bytes): u == v { J(|bs: List<BitVec(8)>, q: u.bytes == bs| (w: utf8_valid(bs)) → u == MkUtf8(bs, w), λ w => J(|z: utf8_valid(u.bytes), e: u.valid == z| u == MkUtf8(u.bytes, z), Refl(), Bool::is_true_unique(is_utf8(u.bytes), u.valid, w)), p)(v.valid) }
 
@@ -1008,14 +1008,14 @@ theorem encoded_valid(s: String): is_utf8(encode(s)) == true { cong(Option::is_s
 
 fn ofString(s: String) → Utf8 { MkUtf8(encode(s), Bool::is_true_of_eq(is_utf8(encode(s)), encoded_valid(s))) }
 
-theorem toString_ofString(s: String): Utf8_toString(ofString(s)) == s { toString_of_decode(ofString(s), s, decode_encode(s)) }
+theorem toString_ofString(s: String): Utf8::toString(ofString(s)) == s { toString_of_decode(ofString(s), s, decode_encode(s)) }
 
-theorem ofString_toString(u: Utf8): ofString(Utf8_toString(u)) == u { utf8_ext(ofString(Utf8_toString(u)), u, encode_decode(u.bytes, Utf8_toString(u), decode_toString(u))) }
+theorem ofString_toString(u: Utf8): ofString(Utf8::toString(u)) == u { utf8_ext(ofString(Utf8::toString(u)), u, encode_decode(u.bytes, Utf8::toString(u), decode_toString(u))) }
 
 theorem is_utf8_iff(bs: List<BitVec(8)>): Iff::<is_utf8(bs) == true, ∃ s: String, encode(s) == bs> {
     MkIff::<is_utf8(bs) == true, ∃ s: String, encode(s) == bs>(λ p => {
         let u := MkUtf8(bs, Bool::is_true_of_eq(is_utf8(bs), p));
-        MkExists(Utf8_toString(u), encode_decode(bs, Utf8_toString(u), decode_toString(u)))
+        MkExists(Utf8::toString(u), encode_decode(bs, Utf8::toString(u), decode_toString(u)))
     }, λ e => J(|xs: List<BitVec(8)>, q: encode(e.witness) == xs| is_utf8(xs) == true, encoded_valid(e.witness), e.proof))
 }
 

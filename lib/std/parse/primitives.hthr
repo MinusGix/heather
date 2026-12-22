@@ -8,7 +8,7 @@ import std::num::nat;
 fn fail_at<T, A>(source: List<T>, begin: Cursor<T>(source), expected: List<Nat>) → ParserReply<T, A>(source, begin) { Err(MkParserFailure(begin, expected, Retryable)) }
 
 // Always fail retryably at the current cursor with one expected-token code.
-fn Parser_fail<T, A>(expected: Nat) → Parser<T, A> { MkParser(λ source begin => fail_at(source, begin, [expected])) }
+fn Parser::fail<T, A>(expected: Nat) → Parser<T, A> { MkParser(λ source begin => fail_at(source, begin, [expected])) }
 
 // The input has a head token which pick maps to Some(value).
 fn Selects<T, A>(pick: T → Option<A>, input: List<T>, value: A) → Sort {
@@ -56,7 +56,7 @@ fn recognize_certified<T, A>(pick: T → Option<A>, expected: Nat, source: List<
     match nat_le_dec(Succ(begin.offset), len(source)) {
         Inl(room) => match select_head(pick, rest(source, begin)) {
             None => Err(MkParserFailure(begin, [expected], Retryable)),
-            Some(p) => Ok(MkCertified(p.value, Cursor_advance(source, begin, room), self_succ(begin.offset), MkAnd(Refl(Succ(begin.offset)), p.selected))),
+            Some(p) => Ok(MkCertified(p.value, Cursor::advance(source, begin, room), self_succ(begin.offset), MkAnd(Refl(Succ(begin.offset)), p.selected))),
         },
         Inr(_) => Err(MkParserFailure(begin, [expected], Retryable)),
     }
@@ -86,7 +86,7 @@ fn eof<T>(expected: Nat) → Parser<T, Nat> { MkParser(λ source begin => eof_at
 
 // Require p to consume the whole remainder, retaining its value.
 // For example, complete(number, expected_end) rejects a number followed by extra tokens.
-fn complete<T, A>(p: Parser<T, A>, expected: Nat) → Parser<T, A> { Parser_before(p, eof<T>(expected)) }
+fn complete<T, A>(p: Parser<T, A>, expected: Nat) → Parser<T, A> { Parser::before(p, eof<T>(expected)) }
 
 theorem recognize_post<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)): Post<T, A>(source, begin, Recognized<T, A>(pick), recognize_at(pick, expected, source, begin)) { forget_post(source, begin, Recognized<T, A>(pick), recognize_certified(pick, expected, source, begin)) }
 
@@ -114,7 +114,7 @@ fn token_consumes<T>(expected: Nat) → Consumes<T, T>(token<T>(expected), 1) { 
 fn recognize_sound<T, A>(pick: T → Option<A>, expected: Nat) → Sound<T, A>(recognize(pick, expected), Recognized<T, A>(pick)) { MkSound(λ source begin => recognize_post(pick, expected, source, begin)) }
 
 // An always-failing parser satisfies every success-only consumption bound vacuously.
-fn fail_consumes<T, A>(expected, amount: Nat) → Consumes<T, A>(Parser_fail<T, A>(expected), amount) { MkConsumes(λ source begin => Triv) }
+fn fail_consumes<T, A>(expected, amount: Nat) → Consumes<T, A>(Parser::fail<T, A>(expected), amount) { MkConsumes(λ source begin => Triv) }
 
 // Recognition exposes a head token and an exact suffix boundary, so clients
 // can connect token predicates to independent grammar productions.
