@@ -126,8 +126,116 @@ The first comparison found a real mistake: the script had dropped the brackets i
 - Where the manuals leave a result open, the model asks a question. The comparison
   answers it the same way on both sides, with one answer per sample.
 - Some state isn't in the number, such as the tile data and the state of guests.
-- A mistake that Rattle's Lean model makes too. Only a comparison with real
-  processors finds those, and we haven't built that yet.
+- A mistake that Rattle's Lean model makes too. The next section looks for those.
+
+## Checking it against real processors
+
+Two scripts give the model the same bytes and the same starting state as a processor,
+and compare everything that was seen after it. Both use
+[`Observe.hthr`](../../lib/x86/Tests/Observe.hthr): the model fetches and decodes the
+bytes, runs them, gets its memory requests answered from a few pages, and lists what
+differs. Heather's kernel then proves that the list is empty, or that it isn't.
+
+```
+cargo build --release -p heather-k1-cli
+cargo build --release -p heather-k1-arena --example evaluate
+scripts/rattle-import/replay.py WORKDIR
+scripts/rattle-import/hardware.py run --count 6000
+```
+
+**`replay.py`** replays what Sequent recorded in the tests of
+[x86-hol](https://github.com/SequentAI/x86-hol) (commit `4f90811e3f49`) on an AMD EPYC
+9V74, a Zen 4. The model runs as `zen4`.
+
+**`hardware.py`** runs random instructions on the processor of the computer it is on,
+in user mode, in a process of its own with limits on time and memory. Only
+instructions that CPUID reports are run, from a list. The run below was on a cloud
+machine: GenuineIntel, "Intel(R) Xeon(R) Processor @ 2.30GHz", family 6, model 167,
+stepping 1, under KVM. That model number is the hypervisor's. CPUID also reports
+AMX-FP16, which of the chips in the model only Granite Rapids has, so the model runs
+as `graniteRapids` with the features that CPUID reported.
+
+**No difference was found.** Results on 2026-12-22:
+
+| | x86-hol's recording | This run |
+| --- | ---: | ---: |
+| Cases | 6,280 | 6,006 |
+| Proved to agree | 6,280 | 5,977 |
+| Proved to differ | 0 | 0 |
+| Undecided: the proof needs more than the 10 million steps a theorem gets | 0 | 29 |
+| Not covered: the model makes no claim | 0 | 0 |
+| Compared bits that the manual leaves open | 16, in 1 case | 1,063, in 767 cases |
+| CPU time, without counting the open bits | 1,318 s | 2,078 s |
+
+By kind, x86-hol has 5,143 `exec`, 516 `fp`, 441 `avx_fp` and 180 `avx` cases. This run
+(seed 1) has 4,278 with the old encodings, 961 with VEX and 767 with EVEX, over 918
+instruction names. In 372 of its cases the instruction faulted.
+
+| | x86-hol, agree | This run, agree | This run, undecided |
+| --- | ---: | ---: | ---: |
+| add, compare and logic | 504 | 313 | – |
+| AES, SHA, GFNI and carryless multiply | 221 | 307 | 6 |
+| atomic exchange | 60 | 191 | – |
+| bit manipulation | 290 | 235 | – |
+| conversion | 129 | 283 | – |
+| CRC32 | 21 | 313 | – |
+| flags and conditions | 201 | 313 | – |
+| floating-point arithmetic | 562 | 313 | – |
+| fused multiply-add | 260 | 313 | – |
+| gather, scatter and masked moves | 40 | 313 | – |
+| invalid encodings | 4 | – | – |
+| jumps and calls | 145 | 289 | – |
+| mask registers | – | 313 | – |
+| MMX | – | 313 | – |
+| moves and stack | 395 | 313 | – |
+| multiply and divide | 131 | 313 | – |
+| shifts and rotates | 370 | 313 | – |
+| string instructions | 92 | 313 | – |
+| text comparison | 341 | 313 | – |
+| vector integer, logic and moves | 2,514 | 313 | – |
+| x87 | – | 290 | 23 |
+| **All** | **6,280** | **5,977** | **29** |
+
+**Undecided** is not agreement. In all 29 cases the kernel, given more steps, computed
+that nothing differs, but there is no theorem. They are x87 arithmetic, and AES rounds or
+inversions in a finite field on 512-bit registers.
+
+**Bits left open.** Where the manual leaves a result open, the model has a rule for the
+chip. Those bits were compared too, and the rules were right each time. If the model
+leaves a choice even for one chip, the answer here is "no" or 0, and no case needed
+another.
+
+**Bits left out.** x86-hol didn't record 1,709 flags in 693 cases, because they are
+undefined. It has MXCSR in 950 cases only. Its `avx_fp` cases that fault list the MXCSR
+from before the instruction, so that isn't compared. In our own run only RF is left
+out, which the return from a signal handler changes.
+
+**One correction.** For a page fault at an address in the kernel's half, Linux always tells
+user code that the page was there (`sanitize_error_code` in its `arch/x86/mm/fault.c`).
+That is the operating system and not the processor, so `hardware.py` clears that bit of
+the error code. That happened in 11 cases, and the script prints the number.
+
+**Checking the check.** `--spoil` changes one thing in what was seen, such as one bit of
+a register or of memory, or the fault. Of 859 spoiled cases (430 recorded ones and 429
+of our own), none was accepted: 854 are proved to differ, and 5 are x87 cases too heavy
+for a proof, where the kernel computes the planted difference.
+
+[`Tests/Recorded.hthr`](../../lib/x86/Tests/Recorded.hthr) and
+[`Tests/Hardware.hthr`](../../lib/x86/Tests/Hardware.hthr) hold a sample of each and are
+checked with the library.
+
+**What was not tested:**
+
+- System instructions, anything in ring 0 to 2, 16- and 32-bit code, page walks, other
+  processors, interrupts and guests.
+- Instructions whose result doesn't follow from the state: RDTSC, RDRAND, CPUID and the
+  like. Also XSAVE, FXSAVE, transactions, AMX tiles and Key Locker.
+- The x87 functions whose results the manual only bounds: FSIN, FCOS, FPTAN, FPATAN,
+  F2XM1, FYL2X and FYL2XP1.
+- AMD's own instructions, and AVX-512 on AMD: x86-hol's cases have neither.
+- Our own run was on one cloud processor under a hypervisor, so other chips and bare
+  metal were not tried.
+- A few thousand random states are few. Rare inputs of an instruction can still be wrong.
 
 ## Cost
 
@@ -146,10 +254,11 @@ because the kernel unfolds them. State lemmas for words of any size `n`, as
 ## Licence
 
 The translated files stay under Apache-2.0 and keep upstream's copyright lines. See
-[`lib/x86/NOTICE`](../../lib/x86/NOTICE). Upstream's notice says that some facts about
-particular chips and hypervisors come from GPL sources such as Linux and Xen. One
-translated comment names such a source: `Config/Choice.hthr` cites a Linux function for
-how INVLPGA behaves. It states the fact and copies no code. That is still the
-only one, now that the chip and virtual machine files are here. Checked on 2026-12-22,
-before the first push: all 354 translated files keep their copyright lines and Apache
-notice.
+[`lib/x86/NOTICE`](../../lib/x86/NOTICE). `Tests/Recorded.hthr` has x86-hol's
+observations, under Sequent's BSD 3-Clause licence, which is in the same file.
+Upstream's notice says that some facts about particular chips and hypervisors come from
+GPL sources such as Linux and Xen. One translated comment names such a source:
+`Config/Choice.hthr` cites a Linux function for how INVLPGA behaves. It states the fact
+and copies no code. That is still the only one, now that the chip and virtual machine
+files are here. Checked on 2026-12-22, before the first push: all 354 translated files
+keep their copyright lines and Apache notice.
