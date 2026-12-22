@@ -28,7 +28,7 @@ fn wp_run<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat) → Machine
     }
 }
 
-fn Wp<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>) → Sort { Exists<Nat>(λ n => wp_run(io, SimNext(io, ITree_next(Events_linux(), t)), n, s)) }
+fn Wp<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s: MachineState<M>) → Sort { Exists<Nat>(λ n => wp_run(io, SimNext(io, ITree::next(Events::linux(), t)), n, s)) }
 
 theorem wp_run_goes<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat): (s: MachineState<M>) → wp_run(io, post, n, s) → Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), post(u)>) {
     match n {
@@ -40,20 +40,20 @@ theorem wp_run_goes<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, n: Nat): 
     }
 }
 
-theorem wp_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>, wp: Wp(io, t, s)): Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), SimNext(io, ITree_next(Events_linux(), t), u)>) { wp_run_goes(io, SimNext(io, ITree_next(Events_linux(), t)), wp.witness, s, wp.proof) }
+theorem wp_runs<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s: MachineState<M>, wp: Wp(io, t, s)): Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), SimNext(io, ITree::next(Events::linux(), t), u)>) { wp_run_goes(io, SimNext(io, ITree::next(Events::linux(), t)), wp.witness, s, wp.proof) }
 
-theorem wp_sound<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>, wp: Wp(io, t, s)): Sim(io, t, s) {
+theorem wp_sound<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s: MachineState<M>, wp: Wp(io, t, s)): Sim(io, t, s) {
     let run = wp_runs(io, t, s, wp);
     sim_back(io, t, s, run.witness, run.proof.left, sim_of_next(io, t, run.witness, run.proof.right))
 }
 
-theorem wp_leaf<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s: MachineState<M>, leaf: SimNext(io, ITree_next(Events_linux(), t), s)): Wp(io, t, s) { MkExists(0, leaf) }
+theorem wp_leaf<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s: MachineState<M>, leaf: SimNext(io, ITree::next(Events::linux(), t), s)): Wp(io, t, s) { MkExists(0, leaf) }
 
-theorem wp_after<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s, u: MachineState<M>, step: LinuxStep<M>(io, s, u), rest: Wp(io, t, u)): Wp(io, t, s) { MkExists(Succ(rest.witness), MkExists(u, MkAnd(step, rest.proof))) }
+theorem wp_after<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s, u: MachineState<M>, step: LinuxStep<M>(io, s, u), rest: Wp(io, t, u)): Wp(io, t, s) { MkExists(Succ(rest.witness), MkExists(u, MkAnd(step, rest.proof))) }
 
 // A variant counts passes, not machine instructions. Each pass may
 // traverse an arbitrary finite segment before restoring the invariant.
-theorem loop_variant<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), inv: Nat → MachineState<M> → Sort, exit: (s: MachineState<M>) → inv(0, s) → Wp(io, t, s), pass: (k: Nat) → (s: MachineState<M>) → inv(Succ(k), s) → Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), inv(k, u)>), n: Nat): (s: MachineState<M>) → inv(n, s) → Sim(io, t, s) {
+theorem loop_variant<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), inv: Nat → MachineState<M> → Sort, exit: (s: MachineState<M>) → inv(0, s) → Wp(io, t, s), pass: (k: Nat) → (s: MachineState<M>) → inv(Succ(k), s) → Exists<MachineState<M>>(λ u => And<LinuxSteps(io, s, u), inv(k, u)>), n: Nat): (s: MachineState<M>) → inv(n, s) → Sim(io, t, s) {
     match n {
         Zero => λ s h => wp_sound(io, t, s, exit(s, h)),
         Succ(k) with (ih) => λ s h => {
@@ -93,14 +93,14 @@ theorem wp_prepend<M>(io: LinuxIo<M>, post: MachineState<M> → Sort, m: Nat): (
     }
 }
 
-theorem wp_after_steps<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), s, u: MachineState<M>, run: LinuxSteps(io, s, u), rest: Wp(io, t, u)): Wp(io, t, s) { MkExists(run.witness + rest.witness, wp_prepend(io, SimNext(io, ITree_next(Events_linux(), t)), run.witness, rest.witness, s, u, run.proof, rest.proof)) }
+theorem wp_after_steps<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), s, u: MachineState<M>, run: LinuxSteps(io, s, u), rest: Wp(io, t, u)): Wp(io, t, s) { MkExists(run.witness + rest.witness, wp_prepend(io, SimNext(io, ITree::next(Events::linux(), t)), run.witness, rest.witness, s, u, run.proof, rest.proof)) }
 
-theorem wp_site<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), p: Prog, tail: List<BitVec(8)>, origin: BitVec(64), to: Nat, post: Gprs → Sort, s: MachineState<M>, reached: Site_Reaches(MkSite(io.fetch, io.data, p, tail, origin), s, to, post), rest: (u: MachineState<M>) → u.rip == advance_rip(origin, to) → u.memory == s.memory → post(u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
+theorem wp_site<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), p: Prog, tail: List<BitVec(8)>, origin: BitVec(64), to: Nat, post: Gprs → Sort, s: MachineState<M>, reached: Site_Reaches(MkSite(io.fetch, io.data, p, tail, origin), s, to, post), rest: (u: MachineState<M>) → u.rip == advance_rip(origin, to) → u.memory == s.memory → post(u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
     let done = reached.proof.right;
     wp_after_steps(io, t, s, reached.witness, linux_steps_of_fetched(io, s, reached.witness, reached.proof.left), rest(reached.witness, done.left, done.right.left, done.right.right))
 }
 
-theorem wp_called<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events_linux()), k: RegisterContract, bytes: List<BitVec(8)>, run: Contract_Runs(k, io.fetch, io.data, bytes), s: MachineState<M>, code: CodeResident(io.fetch, s.memory, bytes, s.rip), ready: k.pre(s.gprs), rest: (u: MachineState<M>) → u.rip == advance_rip(s.rip, len(bytes)) → u.memory == s.memory → k.post(s.gprs, u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
+theorem wp_called<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), k: RegisterContract, bytes: List<BitVec(8)>, run: Contract_Runs(k, io.fetch, io.data, bytes), s: MachineState<M>, code: CodeResident(io.fetch, s.memory, bytes, s.rip), ready: k.pre(s.gprs), rest: (u: MachineState<M>) → u.rip == advance_rip(s.rip, len(bytes)) → u.memory == s.memory → k.post(s.gprs, u.gprs) → Wp(io, t, u)): Wp(io, t, s) {
     let result = run(s, code, ready);
     let done = result.proof.right;
     wp_after_steps(io, t, s, result.witness, linux_steps_of_fetched(io, s, result.witness, result.proof.left), rest(result.witness, done.left, done.right.left, done.right.right))

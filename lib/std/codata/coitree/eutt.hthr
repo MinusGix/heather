@@ -70,7 +70,7 @@ theorem CoTree_tau_traces<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E)
 theorem CoTree_tau_converges<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E), h: IsTrace(E, CoTree_approx(E, n, t), tr)): IsTrace(E, CoTree_approx(E, Succ(n), CTau(E, t)), tr) {
     let a = CoTree_approx(E, Succ(n), CTau(E, t));
     let b = @Tau(R, E, CoTree_approx(E, n, t));
-    IsTrace_of_same(E, b, a, tr, ITree_same_sym(E, a, b, CoTree_approx_tau(E, n, t)), h)
+    IsTrace_of_same(E, b, a, tr, ITree::same_sym(E, a, b, CoTree_approx_tau(E, n, t)), h)
 }
 
 theorem CoTree_tau_at<R>(E: Events, n: Nat, t: CoTree<R>(E), tr: Trace<R>(E)): IsTrace(E, CoTree_approx(E, n, CTau(E, t)), tr) → IsTrace(E, CoTree_approx(E, n, t), tr) {
@@ -223,7 +223,7 @@ theorem CoTree_after_bind<A, B>(E: Events, h: A → CoTree<B>(E), k: Nat, t: CoT
 theorem CoTree_bisim_ret<R>(E: Events, t: CoTree<R>(E), r: R, e: CoTree_obs(E, t) == ORet(r)): Bisim(E, t, CRet(E, r)) {
     λ n => match n {
         Zero => Refl(),
-        Succ(m) => J(λ o _ => ITree_Same(E, CoTree_approx(E, Succ(m), t), Obs_fold(E, o, λ s => CoTree_approx(E, m, CoTree_resume(E, t, s)))), ITree_same_refl(E, CoTree_approx(E, Succ(m), t)), e)
+        Succ(m) => J(λ o _ => ITree::Same(E, CoTree_approx(E, Succ(m), t), Obs_fold(E, o, λ s => CoTree_approx(E, m, CoTree_resume(E, t, s)))), ITree::same_refl(E, CoTree_approx(E, Succ(m), t)), e)
     }
 }
 
@@ -242,7 +242,7 @@ theorem CoTree_iter_after<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E
 // The shape of one finite layer detects a silent root. A shared depth
 // suffices to compare both children because a strong bisimulation uses
 // the same number of silent steps on the two sides.
-fn ITree_tau_child<R>(E: Events, x: ITree<R>(E)) → ITree<R>(E) {
+fn ITree::tau_child<R>(E: Events, x: ITree<R>(E)) → ITree<R>(E) {
     match x {
         Cut => Cut,
         Ret(_) => Cut,
@@ -260,14 +260,14 @@ fn Eutt_silent_root<R>(E: Events, x: ITree<R>(E)) → Sort {
     }
 }
 
-theorem Eutt_tau_child<R>(E: Events, x, y: ITree<R>(E), h: ITree_Same(E, Tau(x), Tau(y))): ITree_Same(E, x, y) {
-    let w: SameTau<R>(E, Tau(y), λ z => ITree_Same(E, x, z)) = h;
-    let step = J(λ z _ => ITree_Same(E, x, ITree_tau_child(E, z)) → ITree_Same(E, x, y), λ u => u, w.at);
+theorem Eutt_tau_child<R>(E: Events, x, y: ITree<R>(E), h: ITree::Same(E, Tau(x), Tau(y))): ITree::Same(E, x, y) {
+    let w: SameTau<R>(E, Tau(y), λ z => ITree::Same(E, x, z)) = h;
+    let step = J(λ z _ => ITree::Same(E, x, ITree::tau_child(E, z)) → ITree::Same(E, x, y), λ u => u, w.at);
     step(w.sub)
 }
 
-theorem Eutt_settled_clash<R>(E: Events, x, y: ITree<R>(E), h: ITree_Same(E, Tau(x), y)): Eutt_silent_root(E, y) {
-    let w: SameTau<R>(E, y, λ z => ITree_Same(E, x, z)) = h;
+theorem Eutt_settled_clash<R>(E: Events, x, y: ITree<R>(E), h: ITree::Same(E, Tau(x), y)): Eutt_silent_root(E, y) {
+    let w: SameTau<R>(E, y, λ z => ITree::Same(E, x, z)) = h;
     let step = J(λ z _ => Eutt_silent_root(E, z) → Eutt_silent_root(E, y), λ u => u, w.at);
     step(Triv)
 }
@@ -280,23 +280,23 @@ fn Obs_drop_at<S, R>(E: Events, o: Obs<S, R>(E), f: S → ITree<R>(E), base: ITr
     }
 }
 
-theorem Obs_drop_silent<S, R>(E: Events, o: Obs<S, R>(E), f: S → ITree<R>(E), x, base: ITree<R>(E)): ITree_Same(E, Tau(x), Obs_fold(E, o, f)) → ITree_Same(E, x, Obs_drop_at(E, o, f, base)) {
+theorem Obs_drop_silent<S, R>(E: Events, o: Obs<S, R>(E), f: S → ITree<R>(E), x, base: ITree<R>(E)): ITree::Same(E, Tau(x), Obs_fold(E, o, f)) → ITree::Same(E, x, Obs_drop_at(E, o, f, base)) {
     match o {
-        ORet(r) => λ h => ElimEmpty(|_: Empty| ITree_Same(E, x, base), Eutt_settled_clash(E, x, Ret(r), h)),
+        ORet(r) => λ h => ElimEmpty(|_: Empty| ITree::Same(E, x, base), Eutt_settled_clash(E, x, Ret(r), h)),
         OTau(s) => λ h => Eutt_tau_child(E, x, f(s), h),
-        OVis(c, k) => λ h => ElimEmpty(|_: Empty| ITree_Same(E, x, base), Eutt_settled_clash(E, x, Vis(c, λ a => f(k(a))), h))
+        OVis(c, k) => λ h => ElimEmpty(|_: Empty| ITree::Same(E, x, base), Eutt_settled_clash(E, x, Vis(c, λ a => f(k(a))), h))
     }
 }
 
-theorem Obs_drop_settled<S, R>(E: Events, o: Obs<S, R>(E), f: S → ITree<R>(E), p, x, y: ITree<R>(E), stable: Eutt_silent_root(E, p) → Empty, b: ITree_Same(E, x, y)): ITree_Same(E, p, Obs_fold(E, o, f)) → ITree_Same(E, x, Obs_drop_at(E, o, f, y)) {
+theorem Obs_drop_settled<S, R>(E: Events, o: Obs<S, R>(E), f: S → ITree<R>(E), p, x, y: ITree<R>(E), stable: Eutt_silent_root(E, p) → Empty, b: ITree::Same(E, x, y)): ITree::Same(E, p, Obs_fold(E, o, f)) → ITree::Same(E, x, Obs_drop_at(E, o, f, y)) {
     match o {
         ORet(_) => λ _ => b,
-        OTau(s) => λ h => ElimEmpty(|_: Empty| ITree_Same(E, x, f(s)), stable(Eutt_settled_clash(E, f(s), p, ITree_same_sym(E, p, Tau(f(s)), h)))),
+        OTau(s) => λ h => ElimEmpty(|_: Empty| ITree::Same(E, x, f(s)), stable(Eutt_settled_clash(E, f(s), p, ITree::same_sym(E, p, Tau(f(s)), h)))),
         OVis(_, _) => λ _ => b
     }
 }
 
-theorem Obs_drop_same<S, T, R>(E: Events, o: Obs<S, R>(E), w: Obs<T, R>(E), f: S → ITree<R>(E), g: T → ITree<R>(E), x, y: ITree<R>(E), b: ITree_Same(E, x, y)): ITree_Same(E, Obs_fold(E, o, f), Obs_fold(E, w, g)) → ITree_Same(E, Obs_drop_at(E, o, f, x), Obs_drop_at(E, w, g, y)) {
+theorem Obs_drop_same<S, T, R>(E: Events, o: Obs<S, R>(E), w: Obs<T, R>(E), f: S → ITree<R>(E), g: T → ITree<R>(E), x, y: ITree<R>(E), b: ITree::Same(E, x, y)): ITree::Same(E, Obs_fold(E, o, f), Obs_fold(E, w, g)) → ITree::Same(E, Obs_drop_at(E, o, f, x), Obs_drop_at(E, w, g, y)) {
     match o {
         ORet(r) => Obs_drop_settled(E, w, g, Ret(r), x, y, λ p => p, b),
         OTau(s) => Obs_drop_silent(E, w, g, f(s), y),
@@ -319,8 +319,8 @@ theorem Bisim_drop<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Bisim(E
         let lt = CoTree_drop_at(E, t, CoTree_obs(E, t), n);
         let rt = CoTree_drop_at(E, u, CoTree_obs(E, u), n);
         let matched = Obs_drop_same(E, CoTree_obs(E, t), CoTree_obs(E, u), λ s => CoTree_approx(E, n, CoTree_resume(E, t, s)), λ s => CoTree_approx(E, n, CoTree_resume(E, u, s)), x, y, b(n), b(Succ(n)));
-        let move = J(λ p _ => (q: ITree<R>(E)) → ITree_Same(E, p, q) → ITree_Same(E, CoTree_approx(E, n, CoTree_drop(E, t)), q), λ q h => h, lt);
-        let finish = J(λ q _ => ITree_Same(E, CoTree_approx(E, n, CoTree_drop(E, t)), q) → ITree_Same(E, CoTree_approx(E, n, CoTree_drop(E, t)), CoTree_approx(E, n, CoTree_drop(E, u))), λ p => p, rt);
+        let move = J(λ p _ => (q: ITree<R>(E)) → ITree::Same(E, p, q) → ITree::Same(E, CoTree_approx(E, n, CoTree_drop(E, t)), q), λ q h => h, lt);
+        let finish = J(λ q _ => ITree::Same(E, CoTree_approx(E, n, CoTree_drop(E, t)), q) → ITree::Same(E, CoTree_approx(E, n, CoTree_drop(E, t)), CoTree_approx(E, n, CoTree_drop(E, u))), λ p => p, rt);
         finish(move(Obs_drop_at(E, CoTree_obs(E, u), λ s => CoTree_approx(E, n, CoTree_resume(E, u, s)), y), matched))
     }
 }

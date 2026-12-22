@@ -97,9 +97,9 @@ theorem CallSystem_claim_is_run<A, R>(E: Events, silent: A → A → Sort, stop:
 // A tree steps silently past a `Tau`, stops anywhere else, returns at a
 // `Ret`, asks at a `Vis`, and resumes at the continuation's answer: the one
 // resumption, so a run and a claim say the same.
-fn ITree_silent<R>(E: Events, t, u: ITree<R>(E)) → Sort { t = Tau(u) }
+fn ITree::silent<R>(E: Events, t, u: ITree<R>(E)) → Sort { t = Tau(u) }
 
-fn ITree_stopped<R>(E: Events, t: ITree<R>(E)) → Sort {
+fn ITree::stopped<R>(E: Events, t: ITree<R>(E)) → Sort {
     match t {
         Ret(_) => Unit,
         Tau(_) => Empty,
@@ -108,7 +108,7 @@ fn ITree_stopped<R>(E: Events, t: ITree<R>(E)) → Sort {
     }
 }
 
-fn ITree_returns<R>(E: Events, t: ITree<R>(E), r: R) → Sort {
+fn ITree::returns<R>(E: Events, t: ITree<R>(E), r: R) → Sort {
     match t {
         Ret(x) => x = r,
         Tau(_) => Empty,
@@ -120,7 +120,7 @@ fn ITree_returns<R>(E: Events, t: ITree<R>(E), r: R) → Sort {
 // `t` issues `c`, and its continuation at `x` meets `next`. The command is
 // the tree's own, so the answer is compared as a one-step trace, not
 // transported between response types.
-fn ITree_answers<R>(E: Events, t: ITree<R>(E), c: E.Cmd, x: E.Resp(c), next: ITree<R>(E) → Sort) → Sort {
+fn ITree::answers<R>(E: Events, t: ITree<R>(E), c: E.Cmd, x: E.Resp(c), next: ITree<R>(E) → Sort) → Sort {
     match t {
         Ret(_) => Empty,
         Tau(_) => Empty,
@@ -129,7 +129,7 @@ fn ITree_answers<R>(E: Events, t: ITree<R>(E), c: E.Cmd, x: E.Resp(c), next: ITr
     }
 }
 
-fn ITree_asks<R>(E: Events, t: ITree<R>(E), c: E.Cmd) → Sort {
+fn ITree::asks<R>(E: Events, t: ITree<R>(E), c: E.Cmd) → Sort {
     match t {
         Ret(_) => Empty,
         Tau(_) => Empty,
@@ -138,7 +138,7 @@ fn ITree_asks<R>(E: Events, t: ITree<R>(E), c: E.Cmd) → Sort {
     }
 }
 
-fn CallSystem_tree<R>(E: Events) → CallSystem<ITree<R>(E), R>(E) { MkCallSystem(λ t u => ITree_silent(E, t, u), λ t => ITree_stopped(E, t), λ t r => ITree_returns(E, t, r), λ t c => ITree_asks(E, t, c), λ t c x next => ITree_answers(E, t, c, x, next)) }
+fn CallSystem_tree<R>(E: Events) → CallSystem<ITree<R>(E), R>(E) { MkCallSystem(λ t u => ITree::silent(E, t, u), λ t => ITree::stopped(E, t), λ t r => ITree::returns(E, t, r), λ t c => ITree::asks(E, t, c), λ t c x next => ITree::answers(E, t, c, x, next)) }
 
 // ---------------------------------------------------------------------------
 // A tree's traces are what its trace says of it as a system
@@ -191,7 +191,7 @@ theorem IsTrace_prefix<R>(E: Events, t: ITree<R>(E)): IsTrace(E, t, TEnd) {
 }
 
 // A trace of where silent steps lead is one of where they start.
-theorem IsTrace_before<R>(E: Events, tr: Trace<R>(E), n: Nat): (t, u: ITree<R>(E)) → StarN<ITree<R>(E)>(λ x y => ITree_silent(E, x, y), n, t, u) → IsTrace(E, u, tr) → IsTrace(E, t, tr) {
+theorem IsTrace_before<R>(E: Events, tr: Trace<R>(E), n: Nat): (t, u: ITree<R>(E)) → StarN<ITree<R>(E)>(λ x y => ITree::silent(E, x, y), n, t, u) → IsTrace(E, u, tr) → IsTrace(E, t, tr) {
     match n {
         Zero => λ t u same w => tree_subst(tree_flip(same), λ x _ => IsTrace(E, x, tr), w),
         Succ(_) with (ih) => λ t u run w => tree_subst(tree_flip(run.proof.left), λ x _ => IsTrace(E, x, tr), ih(run.witness, u, run.proof.right, w)),
@@ -203,7 +203,7 @@ theorem CallSystem_tree_is_trace<R>(E: Events, tr: Trace<R>(E)): (t: ITree<R>(E)
         TEnd => λ t _ => IsTrace_prefix(E, t),
         TRet(r) => λ t holds => {
             let at = holds.witness;
-            let here: IsTrace(E, at, TRet(r)) = (match at as λ u => ITree_returns(E, u, r) → IsTrace(E, u, TRet(r)) {
+            let here: IsTrace(E, at, TRet(r)) = (match at as λ u => ITree::returns(E, u, r) → IsTrace(E, u, TRet(r)) {
                 Ret(x) => λ(same: x = r) => tree_subst(same, λ y _ => RetTrace<R>(E, x, Trace_returned(E, y)), TraceReturned(Refl())),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, _) => λ never => false_elim(never),
@@ -213,7 +213,7 @@ theorem CallSystem_tree_is_trace<R>(E: Events, tr: Trace<R>(E)): (t: ITree<R>(E)
         },
         TCall(c) => λ t holds => {
             let at = holds.witness;
-            let here: IsTrace(E, at, TCall(c)) = (match at as λ u => ITree_asks(E, u, c) → IsTrace(E, u, TCall(c)) {
+            let here: IsTrace(E, at, TCall(c)) = (match at as λ u => ITree::asks(E, u, c) → IsTrace(E, u, TCall(c)) {
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
                 Vis(d, _) => λ(same: c = d) => TracePending(call_cong(λ(e: E.Cmd) => Trace_calling<R>(E, e), same)),
@@ -223,7 +223,7 @@ theorem CallSystem_tree_is_trace<R>(E: Events, tr: Trace<R>(E)): (t: ITree<R>(E)
         },
         TAns(c, x, rest) => λ t holds => {
             let at = holds.witness;
-            let here: IsTrace(E, at, TAns(c, x, rest)) = (match at as λ u => ITree_answers(E, u, c, x, CallSystem_Holds(E, CallSystem_tree<R>(E), rest)) → IsTrace(E, u, TAns(c, x, rest)) {
+            let here: IsTrace(E, at, TAns(c, x, rest)) = (match at as λ u => ITree::answers(E, u, c, x, CallSystem_Holds(E, CallSystem_tree<R>(E), rest)) → IsTrace(E, u, TAns(c, x, rest)) {
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, k) => λ answer => Answered(answer.a, rest, call_cong(λ(u: Trace<R>(E)) => Trace_with_tail(E, u, rest), answer.at), CallSystem_tree_is_trace(E, rest, k(answer.a), answer.sub)),

@@ -4,7 +4,7 @@
 import std::codata::coitree::rec;
 import self::core;
 
-fn Io_against_co_obs<S, R>(o: Obs<S, R>(Events_linux()), io: Io) → Obs<Mutated<Io, S>, Mutated<Io, R>>(Events_none()) {
+fn Io_against_co_obs<S, R>(o: Obs<S, R>(Events::linux()), io: Io) → Obs<Mutated<Io, S>, Mutated<Io, R>>(Events::none()) {
     match o {
         ORet(r) => ORet(MkMutated(io, r)),
         OTau(s) => OTau(MkMutated(io, s)),
@@ -12,16 +12,16 @@ fn Io_against_co_obs<S, R>(o: Obs<S, R>(Events_linux()), io: Io) → Obs<Mutated
     }
 }
 
-fn Io_against_co_step<S, R>(p: Mutated<Io, CoPosition<S, R>(Events_linux())>) → Obs<Mutated<Io, CoPosition<S, R>(Events_linux())>, Mutated<Io, R>>(Events_none()) { Io_against_co_obs(CoPosition_step(Events_linux(), p.value), p.after) }
+fn Io_against_co_step<S, R>(p: Mutated<Io, CoPosition<S, R>(Events::linux())>) → Obs<Mutated<Io, CoPosition<S, R>(Events::linux())>, Mutated<Io, R>>(Events::none()) { Io_against_co_obs(CoPosition_step(Events::linux(), p.value), p.after) }
 
-fn Io_against_co<R>(t: CoTree<R>(Events_linux()), io: Io) → Partial<Mutated<Io, R>> { CoTree_unfold(Events_none(), Io_against_co_step::<t.State, R>, MkMutated(io, CoTree_start(Events_linux(), t))) }
+fn Io_against_co<R>(t: CoTree<R>(Events::linux()), io: Io) → Partial<Mutated<Io, R>> { CoTree_unfold(Events::none(), Io_against_co_step::<t.State, R>, MkMutated(io, CoTree_start(Events::linux(), t))) }
 
-theorem Io_against_co_at<R>(t: CoTree<R>(Events_linux()), o: Obs<t.State, R>(Events_linux()), e: CoTree_obs(Events_linux(), t) = o, io: Io): CoTree_obs(Events_none(), Io_against_co(t, io)) = Io_against_co_obs(Obs_map(Events_linux(), o, λ s => @MkCoPosition(t.State, R, Events_linux(), s, t.clock.next)), io) { tree_subst(e, λ x _ => CoTree_obs(Events_none(), Io_against_co(t, io)) = Io_against_co_obs(Obs_map(Events_linux(), x, λ s => @MkCoPosition(t.State, R, Events_linux(), s, t.clock.next)), io), Refl()) }
+theorem Io_against_co_at<R>(t: CoTree<R>(Events::linux()), o: Obs<t.State, R>(Events::linux()), e: CoTree_obs(Events::linux(), t) = o, io: Io): CoTree_obs(Events::none(), Io_against_co(t, io)) = Io_against_co_obs(Obs_map(Events::linux(), o, λ s => @MkCoPosition(t.State, R, Events::linux(), s, t.clock.next)), io) { tree_subst(e, λ x _ => CoTree_obs(Events::none(), Io_against_co(t, io)) = Io_against_co_obs(Obs_map(Events::linux(), x, λ s => @MkCoPosition(t.State, R, Events::linux(), s, t.clock.next)), io), Refl()) }
 
-theorem Io_against_co_after<R>(io: Io, n: Nat, t: CoTree<R>(Events_linux())): AfterIs<Mutated<Io, R>>(Events_none(), Io_against_co(t, io), Io_against_co(CoTree_after(Events_linux(), n, t), io)) { CoTree_after_map::<R, Mutated<Io, R>>(Events_linux(), Events_none(), λ x => Io_against_co(x, io), λ x s e => J(λ o _ => CoTree_drop(Events_none(), Io_against_co(x, io)) = CoTree_drop_obs(Events_none(), Io_against_co(x, io), o), Refl(), Io_against_co_at(x, OTau(s), e, io)), n, t) }
+theorem Io_against_co_after<R>(io: Io, n: Nat, t: CoTree<R>(Events::linux())): AfterIs<Mutated<Io, R>>(Events::none(), Io_against_co(t, io), Io_against_co(CoTree_after(Events::linux(), n, t), io)) { CoTree_after_map::<R, Mutated<Io, R>>(Events::linux(), Events::none(), λ x => Io_against_co(x, io), λ x s e => J(λ o _ => CoTree_drop(Events::none(), Io_against_co(x, io)) = CoTree_drop_obs(Events::none(), Io_against_co(x, io), o), Refl(), Io_against_co_at(x, OTau(s), e, io)), n, t) }
 
 // The same interpretation on finite approximations retains every Tau.
-fn Io_read_tree<R>(t: ITree<R>(Events_linux()), io: Io) → ITree<Mutated<Io, R>>(Events_none()) {
+fn Io_read_tree<R>(t: ITree<R>(Events::linux()), io: Io) → ITree<Mutated<Io, R>>(Events::none()) {
     match t generalizing (io) {
         Ret(r) => Ret(MkMutated(io, r)),
         Tau(_) with (ih) => Tau(ih(io)),
@@ -30,39 +30,39 @@ fn Io_read_tree<R>(t: ITree<R>(Events_linux()), io: Io) → ITree<Mutated<Io, R>
     }
 }
 
-theorem Io_read_depth_step<R>(t: CoTree<R>(Events_linux()), io: Io, n: Nat, ih: (v: CoTree<R>(Events_linux())) → (w: Io) → CoTree_approx(Events_none(), n, Io_against_co(v, w)) = Io_read_tree(CoTree_approx(Events_linux(), n, v), w), o: Obs<t.State, R>(Events_linux())): Obs_fold(Events_none(), Io_against_co_obs(Obs_map(Events_linux(), o, λ s => @MkCoPosition(t.State, R, Events_linux(), s, t.clock.next)), io), λ p => CoTree_approx(Events_none(), n, CoTree_unfold(Events_none(), Io_against_co_step::<t.State, R>, p))) = Io_read_tree(Obs_fold(Events_linux(), o, λ s => CoTree_approx(Events_linux(), n, CoTree_resume(Events_linux(), t, s))), io) {
+theorem Io_read_depth_step<R>(t: CoTree<R>(Events::linux()), io: Io, n: Nat, ih: (v: CoTree<R>(Events::linux())) → (w: Io) → CoTree_approx(Events::none(), n, Io_against_co(v, w)) = Io_read_tree(CoTree_approx(Events::linux(), n, v), w), o: Obs<t.State, R>(Events::linux())): Obs_fold(Events::none(), Io_against_co_obs(Obs_map(Events::linux(), o, λ s => @MkCoPosition(t.State, R, Events::linux(), s, t.clock.next)), io), λ p => CoTree_approx(Events::none(), n, CoTree_unfold(Events::none(), Io_against_co_step::<t.State, R>, p))) = Io_read_tree(Obs_fold(Events::linux(), o, λ s => CoTree_approx(Events::linux(), n, CoTree_resume(Events::linux(), t, s))), io) {
     match o {
         ORet(_) => Refl(),
-        OTau(s) => J(λ u _ => @Tau(Mutated<Io, R>, Events_none(), CoTree_approx(Events_none(), n, Io_against_co(CoTree_resume(Events_linux(), t, s), io))) = Tau(u), Refl(), ih(CoTree_resume(Events_linux(), t, s), io)),
-        OVis(c, k) => J(λ u _ => @Tau(Mutated<Io, R>, Events_none(), CoTree_approx(Events_none(), n, Io_against_co(CoTree_resume(Events_linux(), t, k(Io_call(io, c).value)), Io_call(io, c).after))) = Tau(u), Refl(), ih(CoTree_resume(Events_linux(), t, k(Io_call(io, c).value)), Io_call(io, c).after))
+        OTau(s) => J(λ u _ => @Tau(Mutated<Io, R>, Events::none(), CoTree_approx(Events::none(), n, Io_against_co(CoTree_resume(Events::linux(), t, s), io))) = Tau(u), Refl(), ih(CoTree_resume(Events::linux(), t, s), io)),
+        OVis(c, k) => J(λ u _ => @Tau(Mutated<Io, R>, Events::none(), CoTree_approx(Events::none(), n, Io_against_co(CoTree_resume(Events::linux(), t, k(Io_call(io, c).value)), Io_call(io, c).after))) = Tau(u), Refl(), ih(CoTree_resume(Events::linux(), t, k(Io_call(io, c).value)), Io_call(io, c).after))
     }
 }
 
-theorem Io_read_depth<R>(n: Nat, t: CoTree<R>(Events_linux()), io: Io): CoTree_approx(Events_none(), n, Io_against_co(t, io)) = Io_read_tree(CoTree_approx(Events_linux(), n, t), io) {
+theorem Io_read_depth<R>(n: Nat, t: CoTree<R>(Events::linux()), io: Io): CoTree_approx(Events::none(), n, Io_against_co(t, io)) = Io_read_tree(CoTree_approx(Events::linux(), n, t), io) {
     match n generalizing (t, io) {
         Zero => Refl(),
-        Succ(m) with (ih) => Io_read_depth_step(t, io, m, ih, CoTree_obs(Events_linux(), t))
+        Succ(m) with (ih) => Io_read_depth_step(t, io, m, ih, CoTree_obs(Events::linux(), t))
     }
 }
 
 // A Linux trace can be replayed in a world if all recorded answers
 // are those of the world. A pending call is not a completed interaction.
-fn Io_outputs<R>(tr: Trace<R>(Events_linux()), io: Io, out: Trace<Mutated<Io, R>>(Events_none())) → Sort {
+fn Io_outputs<R>(tr: Trace<R>(Events::linux()), io: Io, out: Trace<Mutated<Io, R>>(Events::none())) → Sort {
     match tr generalizing (io) {
         TEnd => out = TEnd,
-        TRet(r) => RetTrace<Mutated<Io, R>>(Events_none(), MkMutated(io, r), out),
+        TRet(r) => RetTrace<Mutated<Io, R>>(Events::none(), MkMutated(io, r), out),
         TCall(_) => Empty,
         TAns(c, a, _) with (ih) => And<a = Io_call(io, c).value, ih(Io_call(io, c).after)>
     }
 }
 
-struct IoReplay<R>(t: ITree<R>(Events_linux()), io: Io, out: Trace<Mutated<Io, R>>(Events_none())) {
-    tr: Trace<R>(Events_linux()),
-    trace: IsTrace(Events_linux(), t, tr),
+struct IoReplay<R>(t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutated<Io, R>>(Events::none())) {
+    tr: Trace<R>(Events::linux()),
+    trace: IsTrace(Events::linux(), t, tr),
     run: Io_outputs(tr, io, out)
 }
 
-theorem Io_replay<R>(t: ITree<R>(Events_linux()), io: Io, out: Trace<Mutated<Io, R>>(Events_none())): IsTrace(Events_none(), Io_read_tree(t, io), out) → IoReplay<R>(t, io, out) {
+theorem Io_replay<R>(t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutated<Io, R>>(Events::none())): IsTrace(Events::none(), Io_read_tree(t, io), out) → IoReplay<R>(t, io, out) {
     match t generalizing (io) {
         Ret(r) => λ h => MkIoReplay(TRet(r), TraceReturned(Refl()), h),
         Tau(_) with (ih) => λ h => {
@@ -72,118 +72,118 @@ theorem Io_replay<R>(t: ITree<R>(Events_linux()), io: Io, out: Trace<Mutated<Io,
         Vis(c, k) with (ih) => λ h => {
             let ans = Io_call(io, c);
             let p = ih(ans.value, ans.after, h);
-            MkIoReplay(TAns(c, ans.value, p.tr), @Answered(R, Events_linux(), c, TAns(c, ans.value, p.tr), λ a x => IsTrace(Events_linux(), k(a), x), ans.value, p.tr, Refl(), p.trace), MkAnd::<ans.value = ans.value, Io_outputs(p.tr, ans.after, out)>(Refl(), p.run))
+            MkIoReplay(TAns(c, ans.value, p.tr), @Answered(R, Events::linux(), c, TAns(c, ans.value, p.tr), λ a x => IsTrace(Events::linux(), k(a), x), ans.value, p.tr, Refl(), p.trace), MkAnd::<ans.value = ans.value, Io_outputs(p.tr, ans.after, out)>(Refl(), p.run))
         },
-        Cut => λ h => MkIoReplay(TEnd, Ended(Refl()), CutTrace_ended(Events_none(), out, h))
+        Cut => λ h => MkIoReplay(TEnd, Ended(Refl()), CutTrace_ended(Events::none(), out, h))
     }
 }
 
-theorem Io_replay_run<R>(t: ITree<R>(Events_linux()), io: Io, out: Trace<Mutated<Io, R>>(Events_none()), tr: Trace<R>(Events_linux())): IsTrace(Events_linux(), t, tr) → Io_outputs(tr, io, out) → IsTrace(Events_none(), Io_read_tree(t, io), out) {
+theorem Io_replay_run<R>(t: ITree<R>(Events::linux()), io: Io, out: Trace<Mutated<Io, R>>(Events::none()), tr: Trace<R>(Events::linux())): IsTrace(Events::linux(), t, tr) → Io_outputs(tr, io, out) → IsTrace(Events::none(), Io_read_tree(t, io), out) {
     match t generalizing (io, tr) {
-        Ret(r) => λ(h: RetTrace<R>(Events_linux(), r, tr)) run => match h {
+        Ret(r) => λ(h: RetTrace<R>(Events::linux(), r, tr)) run => match h {
             Stopped(e) => Stopped(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)),
             TraceReturned(e) => tree_subst(e, λ x _ => Io_outputs(x, io, out), run)
         },
         Tau(_) with (ih) => ih(io, tr),
-        Vis(c, k) with (ih) => λ(h: VisTrace<R>(Events_linux(), c, tr, λ a x => IsTrace(Events_linux(), k(a), x))) run => match h {
-            Prefix(e) => tree_subst(tree_flip::<Trace<Mutated<Io, R>>(Events_none())>(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)), λ x _ => IsTrace(Events_none(), Io_read_tree<R>(Vis(c, k), io), x), IsTrace_nil(Events_none(), Io_read_tree<R>(Vis(c, k), io))),
+        Vis(c, k) with (ih) => λ(h: VisTrace<R>(Events::linux(), c, tr, λ a x => IsTrace(Events::linux(), k(a), x))) run => match h {
+            Prefix(e) => tree_subst(tree_flip::<Trace<Mutated<Io, R>>(Events::none())>(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)), λ x _ => IsTrace(Events::none(), Io_read_tree<R>(Vis(c, k), io), x), IsTrace_nil(Events::none(), Io_read_tree<R>(Vis(c, k), io))),
             TracePending(e) => false_elim(tree_subst(e, λ x _ => Io_outputs(x, io, out), run)),
             Answered(a, rest, e, sub) => {
                 let ans = Io_call(io, c);
                 let p: And<a = ans.value, Io_outputs(rest, ans.after, out)> = tree_subst(e, λ x _ => Io_outputs(x, io, out), run);
-                ih(ans.value, ans.after, rest, tree_subst(p.left, λ v _ => IsTrace(Events_linux(), k(v), rest), sub), p.right)
+                ih(ans.value, ans.after, rest, tree_subst(p.left, λ v _ => IsTrace(Events::linux(), k(v), rest), sub), p.right)
             }
         },
-        Cut => λ h run => Ended(tree_subst(CutTrace_ended(Events_linux(), tr, h), λ x _ => Io_outputs(x, io, out), run))
+        Cut => λ h run => Ended(tree_subst(CutTrace_ended(Events::linux(), tr, h), λ x _ => Io_outputs(x, io, out), run))
     }
 }
 
-theorem Io_against_co_mono<R>(t, u: CoTree<R>(Events_linux()), io: Io, h: Program_Refines(Events_linux(), CoTree_program(Events_linux(), t), CoTree_program(Events_linux(), u))): Program_Refines(Events_none(), CoTree_program(Events_none(), Io_against_co(t, io)), CoTree_program(Events_none(), Io_against_co(u, io))) {
-    λ out(c: Converges<Mutated<Io, R>>(Events_none(), CoTree_program(Events_none(), Io_against_co(t, io)).at, out)) => {
-        let p = Io_replay(CoTree_approx(Events_linux(), c.n, t), io, out, tree_subst(Io_read_depth(c.n, t, io), λ v _ => IsTrace(Events_none(), v, out), c.h));
+theorem Io_against_co_mono<R>(t, u: CoTree<R>(Events::linux()), io: Io, h: Program_Refines(Events::linux(), CoTree_program(Events::linux(), t), CoTree_program(Events::linux(), u))): Program_Refines(Events::none(), CoTree_program(Events::none(), Io_against_co(t, io)), CoTree_program(Events::none(), Io_against_co(u, io))) {
+    λ out(c: Converges<Mutated<Io, R>>(Events::none(), CoTree_program(Events::none(), Io_against_co(t, io)).at, out)) => {
+        let p = Io_replay(CoTree_approx(Events::linux(), c.n, t), io, out, tree_subst(Io_read_depth(c.n, t, io), λ v _ => IsTrace(Events::none(), v, out), c.h));
         let q = h(p.tr, MkConverges(c.n, p.trace));
-        MkConverges(q.n, tree_subst(tree_flip(Io_read_depth(q.n, u, io)), λ v _ => IsTrace(Events_none(), v, out), Io_replay_run(CoTree_approx(Events_linux(), q.n, u), io, out, p.tr, q.h, p.run)))
+        MkConverges(q.n, tree_subst(tree_flip(Io_read_depth(q.n, u, io)), λ v _ => IsTrace(Events::none(), v, out), Io_replay_run(CoTree_approx(Events::linux(), q.n, u), io, out, p.tr, q.h, p.run)))
     }
 }
 
-theorem Io_against_co_cong<R>(t, u: CoTree<R>(Events_linux()), e: Eutt<R>(Events_linux(), t, u), io: Io): Eutt<Mutated<Io, R>>(Events_none(), Io_against_co(t, io), Io_against_co(u, io)) { MkEutt(Io_against_co_mono(t, u, io, e.forward), Io_against_co_mono(u, t, io, e.backward)) }
+theorem Io_against_co_cong<R>(t, u: CoTree<R>(Events::linux()), e: Eutt<R>(Events::linux(), t, u), io: Io): Eutt<Mutated<Io, R>>(Events::none(), Io_against_co(t, io), Io_against_co(u, io)) { MkEutt(Io_against_co_mono(t, u, io, e.forward), Io_against_co_mono(u, t, io, e.backward)) }
 
-theorem Io_against_co_respects<R>(io: Io): (t, u: CoTree<R>(Events_linux())) → Eutt<R>(Events_linux(), t, u) → Eutt<Mutated<Io, R>>(Events_none(), Io_against_co(t, io), Io_against_co(u, io)) { λ t u h => Io_against_co_cong(t, u, h, io) }
+theorem Io_against_co_respects<R>(io: Io): (t, u: CoTree<R>(Events::linux())) → Eutt<R>(Events::linux(), t, u) → Eutt<Mutated<Io, R>>(Events::none(), Io_against_co(t, io), Io_against_co(u, io)) { λ t u h => Io_against_co_cong(t, u, h, io) }
 
 // A pointwise comparison of Vis branches suffices because the same
 // deterministic world picks the same branch on both sides.
-theorem Io_read_same<R>(t, u: ITree<R>(Events_linux()), io: Io, e: ITree_Same(Events_linux(), t, u)): Io_read_tree(t, io) = Io_read_tree(u, io) {
+theorem Io_read_same<R>(t, u: ITree<R>(Events::linux()), io: Io, e: ITree::Same(Events::linux(), t, u)): Io_read_tree(t, io) = Io_read_tree(u, io) {
     match t generalizing (u, io, e) {
-        Ret(r) => tree_cong(|v: ITree<R>(Events_linux())| Io_read_tree(v, io), Ret(r), u, tree_sym(u, Ret(r), e)),
-        Cut => tree_cong(|v: ITree<R>(Events_linux())| Io_read_tree(v, io), Cut, u, tree_sym(u, Cut, e)),
+        Ret(r) => tree_cong(|v: ITree<R>(Events::linux())| Io_read_tree(v, io), Ret(r), u, tree_sym(u, Ret(r), e)),
+        Cut => tree_cong(|v: ITree<R>(Events::linux())| Io_read_tree(v, io), Cut, u, tree_sym(u, Cut, e)),
         Tau(s) with (ih) => {
-            let p: SameTau<R>(Events_linux(), u, λ v => ITree_Same(Events_linux(), s, v)) = e;
-            tree_subst(tree_flip(p.at), λ v _ => Io_read_tree<R>(Tau(s), io) = Io_read_tree(v, io), tree_cong::<ITree<Mutated<Io, R>>(Events_none()), ITree<Mutated<Io, R>>(Events_none())>(λ w => Tau(w), Io_read_tree(s, io), Io_read_tree(p.t, io), ih(p.t, io, p.sub)))
+            let p: SameTau<R>(Events::linux(), u, λ v => ITree::Same(Events::linux(), s, v)) = e;
+            tree_subst(tree_flip(p.at), λ v _ => Io_read_tree<R>(Tau(s), io) = Io_read_tree(v, io), tree_cong::<ITree<Mutated<Io, R>>(Events::none()), ITree<Mutated<Io, R>>(Events::none())>(λ w => Tau(w), Io_read_tree(s, io), Io_read_tree(p.t, io), ih(p.t, io, p.sub)))
         },
         Vis(c, k) with (ih) => {
-            let p: SameVis<R>(Events_linux(), c, u, λ a v => ITree_Same(Events_linux(), k(a), v)) = e;
+            let p: SameVis<R>(Events::linux(), c, u, λ a v => ITree::Same(Events::linux(), k(a), v)) = e;
             let a = Io_call(io, c);
-            tree_subst(tree_flip(p.at), λ v _ => Io_read_tree<R>(Vis(c, k), io) = Io_read_tree(v, io), tree_cong::<ITree<Mutated<Io, R>>(Events_none()), ITree<Mutated<Io, R>>(Events_none())>(λ w => Tau(w), Io_read_tree(k(a.value), a.after), Io_read_tree(p.k(a.value), a.after), ih(a.value, p.k(a.value), a.after, p.sub(a.value))))
+            tree_subst(tree_flip(p.at), λ v _ => Io_read_tree<R>(Vis(c, k), io) = Io_read_tree(v, io), tree_cong::<ITree<Mutated<Io, R>>(Events::none()), ITree<Mutated<Io, R>>(Events::none())>(λ w => Tau(w), Io_read_tree(k(a.value), a.after), Io_read_tree(p.k(a.value), a.after), ih(a.value, p.k(a.value), a.after, p.sub(a.value))))
         }
     }
 }
 
-fn Io_read_cont<A, B>(h: A → CoTree<B>(Events_linux()), m: Mutated<Io, A>) → Partial<Mutated<Io, B>> { Io_against_co(h(m.value), m.after) }
+fn Io_read_cont<A, B>(h: A → CoTree<B>(Events::linux()), m: Mutated<Io, A>) → Partial<Mutated<Io, B>> { Io_against_co(h(m.value), m.after) }
 
-theorem Io_read_bind_depth<A, B>(t: ITree<A>(Events_linux()), io: Io, h: A → CoTree<B>(Events_linux()), n: Nat): ITree_Same(Events_none(), Io_read_tree(ITree_bind_depth(Events_linux(), t, CoTree_layers(Events_linux(), h), n), io), ITree_bind_depth(Events_none(), Io_read_tree(t, io), CoTree_layers(Events_none(), Io_read_cont(h)), n)) {
+theorem Io_read_bind_depth<A, B>(t: ITree<A>(Events::linux()), io: Io, h: A → CoTree<B>(Events::linux()), n: Nat): ITree::Same(Events::none(), Io_read_tree(ITree::bind_depth(Events::linux(), t, CoTree_layers(Events::linux(), h), n), io), ITree::bind_depth(Events::none(), Io_read_tree(t, io), CoTree_layers(Events::none(), Io_read_cont(h)), n)) {
     match t generalizing (io, n) {
-        Ret(a) => tree_subst(Io_read_depth(n, h(a), io), λ v _ => ITree_Same(Events_none(), v, CoTree_approx(Events_none(), n, Io_against_co(h(a), io))), ITree_same_refl(Events_none(), CoTree_approx(Events_none(), n, Io_against_co(h(a), io)))),
+        Ret(a) => tree_subst(Io_read_depth(n, h(a), io), λ v _ => ITree::Same(Events::none(), v, CoTree_approx(Events::none(), n, Io_against_co(h(a), io))), ITree::same_refl(Events::none(), CoTree_approx(Events::none(), n, Io_against_co(h(a), io)))),
         Cut => Refl(),
         Tau(s) with (ih) => match n {
             Zero => Refl(),
-            Succ(m) => MkSameTau(ITree_bind_depth(Events_none(), Io_read_tree(s, io), CoTree_layers(Events_none(), Io_read_cont(h)), m), Refl(), ih(io, m))
+            Succ(m) => MkSameTau(ITree::bind_depth(Events::none(), Io_read_tree(s, io), CoTree_layers(Events::none(), Io_read_cont(h)), m), Refl(), ih(io, m))
         },
         Vis(c, k) with (ih) => match n {
             Zero => Refl(),
-            Succ(m) => MkSameTau(ITree_bind_depth(Events_none(), Io_read_tree(k(Io_call(io, c).value), Io_call(io, c).after), CoTree_layers(Events_none(), Io_read_cont(h)), m), Refl(), ih(Io_call(io, c).value, Io_call(io, c).after, m))
+            Succ(m) => MkSameTau(ITree::bind_depth(Events::none(), Io_read_tree(k(Io_call(io, c).value), Io_call(io, c).after), CoTree_layers(Events::none(), Io_read_cont(h)), m), Refl(), ih(Io_call(io, c).value, Io_call(io, c).after, m))
         }
     }
 }
 
-theorem Io_against_co_bind<A, B>(h: A → CoTree<B>(Events_linux()), t: CoTree<A>(Events_linux()), io: Io): Bisim(Events_none(), Io_against_co(CoTree_bind(Events_linux(), t, h), io), CoTree_bind(Events_none(), Io_against_co(t, io), Io_read_cont(h))) {
+theorem Io_against_co_bind<A, B>(h: A → CoTree<B>(Events::linux()), t: CoTree<A>(Events::linux()), io: Io): Bisim(Events::none(), Io_against_co(CoTree_bind(Events::linux(), t, h), io), CoTree_bind(Events::none(), Io_against_co(t, io), Io_read_cont(h))) {
     λ n => {
-        let a = CoTree_approx(Events_linux(), n, t);
-        let b = CoTree_bind(Events_linux(), t, h);
-        let k = CoTree_layers(Events_none(), Io_read_cont(h));
-        let v = ITree_bind_depth(Events_linux(), a, CoTree_layers(Events_linux(), h), n);
-        let p = tree_trans(Io_read_depth(n, b, io), Io_read_same(CoTree_approx(Events_linux(), n, b), v, io, CoTree_bind_depth(Events_linux(), t, h, n)));
-        let u = CoTree_approx(Events_none(), n, CoTree_bind(Events_none(), Io_against_co(t, io), Io_read_cont(h)));
-        let q = tree_subst(Io_read_depth(n, t, io), λ x _ => ITree_Same(Events_none(), u, ITree_bind_depth(Events_none(), x, k, n)), CoTree_bind_depth(Events_none(), Io_against_co(t, io), Io_read_cont(h), n));
-        tree_subst(tree_flip(p), λ x _ => ITree_Same(Events_none(), x, u), ITree_same_trans(Events_none(), Io_read_tree(v, io), ITree_bind_depth(Events_none(), Io_read_tree(a, io), k, n), u, Io_read_bind_depth(a, io, h, n), ITree_same_sym(Events_none(), u, ITree_bind_depth(Events_none(), Io_read_tree(a, io), k, n), q)))
+        let a = CoTree_approx(Events::linux(), n, t);
+        let b = CoTree_bind(Events::linux(), t, h);
+        let k = CoTree_layers(Events::none(), Io_read_cont(h));
+        let v = ITree::bind_depth(Events::linux(), a, CoTree_layers(Events::linux(), h), n);
+        let p = tree_trans(Io_read_depth(n, b, io), Io_read_same(CoTree_approx(Events::linux(), n, b), v, io, CoTree_bind_depth(Events::linux(), t, h, n)));
+        let u = CoTree_approx(Events::none(), n, CoTree_bind(Events::none(), Io_against_co(t, io), Io_read_cont(h)));
+        let q = tree_subst(Io_read_depth(n, t, io), λ x _ => ITree::Same(Events::none(), u, ITree::bind_depth(Events::none(), x, k, n)), CoTree_bind_depth(Events::none(), Io_against_co(t, io), Io_read_cont(h), n));
+        tree_subst(tree_flip(p), λ x _ => ITree::Same(Events::none(), x, u), ITree::same_trans(Events::none(), Io_read_tree(v, io), ITree::bind_depth(Events::none(), Io_read_tree(a, io), k, n), u, Io_read_bind_depth(a, io, h, n), ITree::same_sym(Events::none(), u, ITree::bind_depth(Events::none(), Io_read_tree(a, io), k, n), q)))
     }
 }
 
-fn Io_Reads<R>(t: CoTree<R>(Events_linux()), f: Io → Partial<Mutated<Io, R>>) → Sort { (io: Io) → Eutt<Mutated<Io, R>>(Events_none(), Io_against_co(t, io), f(io)) }
+fn Io_Reads<R>(t: CoTree<R>(Events::linux()), f: Io → Partial<Mutated<Io, R>>) → Sort { (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), Io_against_co(t, io), f(io)) }
 
-theorem Io_reads_ret<R>(r: R): Io_Reads<R>(CRet(Events_linux(), r), λ io => CRet(Events_none(), MkMutated(io, r))) {
-    λ io => Eutt_of_bisim(Events_none(), Io_against_co(CRet(Events_linux(), r), io), CRet(Events_none(), MkMutated(io, r)), λ n => match n {
+theorem Io_reads_ret<R>(r: R): Io_Reads<R>(CRet(Events::linux(), r), λ io => CRet(Events::none(), MkMutated(io, r))) {
+    λ io => Eutt_of_bisim(Events::none(), Io_against_co(CRet(Events::linux(), r), io), CRet(Events::none(), MkMutated(io, r)), λ n => match n {
         Zero => Refl(),
         Succ(_) => Refl()
     })
 }
 
-theorem Io_reads_eutt<R>(t, u: CoTree<R>(Events_linux()), e: Eutt<R>(Events_linux(), t, u), f: Io → Partial<Mutated<Io, R>>, ru: Io_Reads(u, f)): Io_Reads(t, f) { λ io => Eutt_trans(Events_none(), Io_against_co(t, io), Io_against_co(u, io), f(io), Io_against_co_cong(t, u, e, io), ru(io)) }
+theorem Io_reads_eutt<R>(t, u: CoTree<R>(Events::linux()), e: Eutt<R>(Events::linux(), t, u), f: Io → Partial<Mutated<Io, R>>, ru: Io_Reads(u, f)): Io_Reads(t, f) { λ io => Eutt_trans(Events::none(), Io_against_co(t, io), Io_against_co(u, io), f(io), Io_against_co_cong(t, u, e, io), ru(io)) }
 
-theorem Io_reads_trigger(c: LinuxCmd<Nat>): Io_Reads(CoTree_trigger(Events_linux(), c), λ io => CRet(Events_none(), Io_call(io, c))) {
+theorem Io_reads_trigger(c: LinuxCmd<Nat>): Io_Reads(CoTree_trigger(Events::linux(), c), λ io => CRet(Events::none(), Io_call(io, c))) {
     λ io => {
-        let x = Io_against_co(CoTree_trigger(Events_linux(), c), io);
-        let y = CRet(Events_none(), Io_call(io, c));
-        Eutt_trans(Events_none(), x, CTau(Events_none(), y), y, Eutt_of_bisim(Events_none(), x, CTau(Events_none(), y), λ n => match n {
+        let x = Io_against_co(CoTree_trigger(Events::linux(), c), io);
+        let y = CRet(Events::none(), Io_call(io, c));
+        Eutt_trans(Events::none(), x, CTau(Events::none(), y), y, Eutt_of_bisim(Events::none(), x, CTau(Events::none(), y), λ n => match n {
             Zero => Refl(),
             Succ(m) => match m {
                 Zero => MkSameTau(Cut, Refl(), Refl()),
                 Succ(_) => MkSameTau(Ret(Io_call(io, c)), Refl(), Refl())
             }
-        }), Eutt_tau_l(Events_none(), y))
+        }), Eutt_tau_l(Events::none(), y))
     }
 }
 
-theorem Io_reads_bind<A, B>(t: CoTree<A>(Events_linux()), f: Io → Partial<Mutated<Io, A>>, h: A → CoTree<B>(Events_linux()), g: A → Io → Partial<Mutated<Io, B>>, rt: Io_Reads(t, f), rh: (a: A) → Io_Reads(h(a), g(a))): Io_Reads(CoTree_bind(Events_linux(), t, h), λ io => CoTree_bind(Events_none(), f(io), λ m => g(m.value, m.after))) { λ io => Eutt_trans(Events_none(), Io_against_co(CoTree_bind(Events_linux(), t, h), io), CoTree_bind(Events_none(), Io_against_co(t, io), Io_read_cont(h)), CoTree_bind(Events_none(), f(io), λ m => g(m.value, m.after)), Eutt_of_bisim(Events_none(), Io_against_co(CoTree_bind(Events_linux(), t, h), io), CoTree_bind(Events_none(), Io_against_co(t, io), Io_read_cont(h)), Io_against_co_bind(h, t, io)), Eutt_bind_cong(Events_none(), Io_against_co(t, io), f(io), Io_read_cont(h), λ m => g(m.value, m.after), rt(io), λ m => rh(m.value, m.after))) }
+theorem Io_reads_bind<A, B>(t: CoTree<A>(Events::linux()), f: Io → Partial<Mutated<Io, A>>, h: A → CoTree<B>(Events::linux()), g: A → Io → Partial<Mutated<Io, B>>, rt: Io_Reads(t, f), rh: (a: A) → Io_Reads(h(a), g(a))): Io_Reads(CoTree_bind(Events::linux(), t, h), λ io => CoTree_bind(Events::none(), f(io), λ m => g(m.value, m.after))) { λ io => Eutt_trans(Events::none(), Io_against_co(CoTree_bind(Events::linux(), t, h), io), CoTree_bind(Events::none(), Io_against_co(t, io), Io_read_cont(h)), CoTree_bind(Events::none(), f(io), λ m => g(m.value, m.after)), Eutt_of_bisim(Events::none(), Io_against_co(CoTree_bind(Events::linux(), t, h), io), CoTree_bind(Events::none(), Io_against_co(t, io), Io_read_cont(h)), Io_against_co_bind(h, t, io)), Eutt_bind_cong(Events::none(), Io_against_co(t, io), f(io), Io_read_cont(h), λ m => g(m.value, m.after), rt(io), λ m => rh(m.value, m.after))) }
 
 // Move the world into the loop state. Both continuing and exiting
 // carry the world left by the step.
@@ -194,30 +194,30 @@ fn Io_shift<A, B>(m: Mutated<Io, ITreeStep<A, B>>) → ITreeStep<Mutated<Io, A>,
     }
 }
 
-fn Io_lift_step<A, B>(step: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, s: Mutated<Io, A>) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()) { CoTree_map(Events_none(), step(s.value, s.after), Io_shift::<A, B>) }
+fn Io_lift_step<A, B>(step: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, s: Mutated<Io, A>) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) { CoTree_map(Events::none(), step(s.value, s.after), Io_shift::<A, B>) }
 
-fn Io_iterate<A, B>(step: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, a: A, io: Io) → Partial<Mutated<Io, B>> { CoTree_iter(Events_none(), Io_lift_step(step), MkMutated(io, a)) }
+fn Io_iterate<A, B>(step: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, a: A, io: Io) → Partial<Mutated<Io, B>> { CoTree_iter(Events::none(), Io_lift_step(step), MkMutated(io, a)) }
 
-theorem Io_lift_step_cong<A, B>(step1, step2: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, hs: (a: A) → (io: Io) → Eutt<Mutated<Io, ITreeStep<A, B>>>(Events_none(), step1(a, io), step2(a, io)), s: Mutated<Io, A>): Eutt<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none(), Io_lift_step(step1, s), Io_lift_step(step2, s)) { Eutt_bind_cong_l::<Mutated<Io, ITreeStep<A, B>>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none(), step1(s.value, s.after), step2(s.value, s.after), λ m => CRet(Events_none(), Io_shift(m)), hs(s.value, s.after)) }
+theorem Io_lift_step_cong<A, B>(step1, step2: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, hs: (a: A) → (io: Io) → Eutt<Mutated<Io, ITreeStep<A, B>>>(Events::none(), step1(a, io), step2(a, io)), s: Mutated<Io, A>): Eutt<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none(), Io_lift_step(step1, s), Io_lift_step(step2, s)) { Eutt_bind_cong_l::<Mutated<Io, ITreeStep<A, B>>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none(), step1(s.value, s.after), step2(s.value, s.after), λ m => CRet(Events::none(), Io_shift(m)), hs(s.value, s.after)) }
 
-theorem Io_iterate_cong<A, B>(step1, step2: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, hs: (a: A) → (io: Io) → Eutt<Mutated<Io, ITreeStep<A, B>>>(Events_none(), step1(a, io), step2(a, io)), a: A, io: Io): Eutt<Mutated<Io, B>>(Events_none(), Io_iterate(step1, a, io), Io_iterate(step2, a, io)) { Eutt_iter_cong(Events_none(), Io_lift_step(step1), Io_lift_step(step2), Io_lift_step_cong(step1, step2, hs), MkMutated(io, a)) }
+theorem Io_iterate_cong<A, B>(step1, step2: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, hs: (a: A) → (io: Io) → Eutt<Mutated<Io, ITreeStep<A, B>>>(Events::none(), step1(a, io), step2(a, io)), a: A, io: Io): Eutt<Mutated<Io, B>>(Events::none(), Io_iterate(step1, a, io), Io_iterate(step2, a, io)) { Eutt_iter_cong(Events::none(), Io_lift_step(step1), Io_lift_step(step2), Io_lift_step_cong(step1, step2, hs), MkMutated(io, a)) }
 
-fn Io_total<A, B>(f: A → Io → Mutated<Io, ITreeStep<A, B>>) → A → Io → Partial<Mutated<Io, ITreeStep<A, B>>> { λ x io => CRet(Events_none(), f(x, io)) }
+fn Io_total<A, B>(f: A → Io → Mutated<Io, ITreeStep<A, B>>) → A → Io → Partial<Mutated<Io, ITreeStep<A, B>>> { λ x io => CRet(Events::none(), f(x, io)) }
 
 // The two machines for a loop can be compared directly, even inside a
 // pass. The lifted pass remembers its initial world w in its argument,
 // while io is the world at the current position.
-fn Io_pass_reading<A, B>(t: CoTree<ITreeStep<A, B>>(Events_linux()), io: Io) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()) { CoTree_map(Events_none(), Io_against_co(t, io), Io_shift::<A, B>) }
+fn Io_pass_reading<A, B>(t: CoTree<ITreeStep<A, B>>(Events::linux()), io: Io) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) { CoTree_map(Events::none(), Io_against_co(t, io), Io_shift::<A, B>) }
 
-fn Io_loop_reading<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), t: CoTree<ITreeStep<A, B>>(Events_linux()), io: Io) → Partial<Mutated<Io, B>> { Io_against_co(CoTree_iter_from(Events_linux(), body, t), io) }
+fn Io_loop_reading<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), t: CoTree<ITreeStep<A, B>>(Events::linux()), io: Io) → Partial<Mutated<Io, B>> { Io_against_co(CoTree_iter_from(Events::linux(), body, t), io) }
 
-fn Io_read_body<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), m: Mutated<Io, A>) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()) { Io_pass_reading(body(m.value), m.after) }
+fn Io_read_body<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), m: Mutated<Io, A>) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) { Io_pass_reading(body(m.value), m.after) }
 
-fn Io_loop_pos<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), p: IterState<A, B>(Events_linux(), body), w, io: Io) → IterState<Mutated<Io, A>, Mutated<Io, B>>(Events_none(), Io_read_body(body)) { @MkContinuation(Mutated<Io, A>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>, Events_none(), Io_read_body(body), MkMutated(w, p.arg), CoTree_start(Events_none(), Io_pass_reading(IterState_tree(Events_linux(), body, p), io))) }
+fn Io_loop_pos<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), p: IterState<A, B>(Events::linux(), body), w, io: Io) → IterState<Mutated<Io, A>, Mutated<Io, B>>(Events::none(), Io_read_body(body)) { @MkContinuation(Mutated<Io, A>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>, Events::none(), Io_read_body(body), MkMutated(w, p.arg), CoTree_start(Events::none(), Io_pass_reading(IterState_tree(Events::linux(), body, p), io))) }
 
-fn Io_read_loop_at<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), n: Nat, p: IterState<A, B>(Events_linux(), body), w, io: Io) → ITree<Mutated<Io, B>>(Events_none()) { CoTree_approx(Events_none(), n, CoTree_iter_cursor(Events_none(), Io_read_body(body), Io_loop_pos(body, p, w, io))) }
+fn Io_read_loop_at<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), n: Nat, p: IterState<A, B>(Events::linux(), body), w, io: Io) → ITree<Mutated<Io, B>>(Events::none()) { CoTree_approx(Events::none(), n, CoTree_iter_cursor(Events::none(), Io_read_body(body), Io_loop_pos(body, p, w, io))) }
 
-fn Io_pass_reading_obs<S, A, B>(o: Obs<S, ITreeStep<A, B>>(Events_linux()), io: Io) → Obs<Mutated<Io, S>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()) {
+fn Io_pass_reading_obs<S, A, B>(o: Obs<S, ITreeStep<A, B>>(Events::linux()), io: Io) → Obs<Mutated<Io, S>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) {
     match o {
         ORet(x) => ORet(Io_shift(MkMutated(io, x))),
         OTau(s) => OTau(MkMutated(io, s)),
@@ -227,43 +227,43 @@ fn Io_pass_reading_obs<S, A, B>(o: Obs<S, ITreeStep<A, B>>(Events_linux()), io: 
 
 fn Io_iter_layer<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), n: Nat, p: IterState<A, B>(E, body), o: Obs<body(p.arg).State, ITreeStep<A, B>>(E)) → ITree<B>(E) { Obs_fold(E, CoTree_iter_obs(E, body, Obs_map::<CoPosition<body(p.arg).State, ITreeStep<A, B>>(E), IterState<A, B>(E, body), ITreeStep<A, B>>(E, Obs_map(E, o, λ s => @MkCoPosition(body(p.arg).State, ITreeStep<A, B>, E, s, p.pos.machine.next)), λ q => MkContinuation(p.arg, q))), λ q => CoTree_approx(E, n, CoTree_iter_cursor(E, body, q))) }
 
-fn Io_pass_layer<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), p: IterState<A, B>(Events_linux(), body), io: Io, o: Obs<body(p.arg).State, ITreeStep<A, B>>(Events_linux())) → Obs<Io_pass_reading(body(p.arg), io).State, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()) { Obs_bind(Events_none(), Io_against_co_obs(Obs_map(Events_linux(), o, λ s => @MkCoPosition(body(p.arg).State, ITreeStep<A, B>, Events_linux(), s, p.pos.machine.next)), io), Io_against_co(body(p.arg), io).clock.next, |m: Mutated<Io, ITreeStep<A, B>>| CRet(Events_none(), Io_shift(m))) }
+fn Io_pass_layer<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), p: IterState<A, B>(Events::linux(), body), io: Io, o: Obs<body(p.arg).State, ITreeStep<A, B>>(Events::linux())) → Obs<Io_pass_reading(body(p.arg), io).State, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) { Obs_bind(Events::none(), Io_against_co_obs(Obs_map(Events::linux(), o, λ s => @MkCoPosition(body(p.arg).State, ITreeStep<A, B>, Events::linux(), s, p.pos.machine.next)), io), Io_against_co(body(p.arg), io).clock.next, |m: Mutated<Io, ITreeStep<A, B>>| CRet(Events::none(), Io_shift(m))) }
 
-theorem Io_loop_layer<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), n: Nat, ih: (q: IterState<A, B>(Events_linux(), body)) → (w, io: Io) → ITree_Same(Events_none(), Io_read_tree(CoTree_approx(Events_linux(), n, CoTree_iter_cursor(Events_linux(), body, q)), io), Io_read_loop_at(body, n, q, w, io)), p: IterState<A, B>(Events_linux(), body), w, io: Io, o: Obs<body(p.arg).State, ITreeStep<A, B>>(Events_linux())): ITree_Same(Events_none(), Io_read_tree(Io_iter_layer(Events_linux(), body, n, p, o), io), Io_iter_layer(Events_none(), Io_read_body(body), n, Io_loop_pos(body, p, w, io), Io_pass_layer(body, p, io, o))) {
+theorem Io_loop_layer<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), n: Nat, ih: (q: IterState<A, B>(Events::linux(), body)) → (w, io: Io) → ITree::Same(Events::none(), Io_read_tree(CoTree_approx(Events::linux(), n, CoTree_iter_cursor(Events::linux(), body, q)), io), Io_read_loop_at(body, n, q, w, io)), p: IterState<A, B>(Events::linux(), body), w, io: Io, o: Obs<body(p.arg).State, ITreeStep<A, B>>(Events::linux())): ITree::Same(Events::none(), Io_read_tree(Io_iter_layer(Events::linux(), body, n, p, o), io), Io_iter_layer(Events::none(), Io_read_body(body), n, Io_loop_pos(body, p, w, io), Io_pass_layer(body, p, io, o))) {
     match o {
         ORet(x) => match x {
             TreeBreak(_) => Refl(),
             Continue(a) => {
-                let q: IterState<A, B>(Events_linux(), body) = MkContinuation(a, CoTree_start(Events_linux(), body(a)));
+                let q: IterState<A, B>(Events::linux(), body) = MkContinuation(a, CoTree_start(Events::linux(), body(a)));
                 MkSameTau(Io_read_loop_at(body, n, q, io, io), Refl(), ih(q, io, io))
             }
         },
         OTau(s) => {
-            let q: IterState<A, B>(Events_linux(), body) = MkContinuation(p.arg, MkCoPosition(s, p.pos.machine.next));
+            let q: IterState<A, B>(Events::linux(), body) = MkContinuation(p.arg, MkCoPosition(s, p.pos.machine.next));
             MkSameTau(Io_read_loop_at(body, n, q, w, io), Refl(), ih(q, w, io))
         },
         OVis(c, k) => {
             let a = Io_call(io, c);
-            let q: IterState<A, B>(Events_linux(), body) = MkContinuation(p.arg, MkCoPosition(k(a.value), p.pos.machine.next));
+            let q: IterState<A, B>(Events::linux(), body) = MkContinuation(p.arg, MkCoPosition(k(a.value), p.pos.machine.next));
             MkSameTau(Io_read_loop_at(body, n, q, w, a.after), Refl(), ih(q, w, a.after))
         }
     }
 }
 
-theorem Io_loop_depth<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), n: Nat, p: IterState<A, B>(Events_linux(), body), w, io: Io): ITree_Same(Events_none(), Io_read_tree(CoTree_approx(Events_linux(), n, CoTree_iter_cursor(Events_linux(), body, p)), io), Io_read_loop_at(body, n, p, w, io)) {
+theorem Io_loop_depth<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), n: Nat, p: IterState<A, B>(Events::linux(), body), w, io: Io): ITree::Same(Events::none(), Io_read_tree(CoTree_approx(Events::linux(), n, CoTree_iter_cursor(Events::linux(), body, p)), io), Io_read_loop_at(body, n, p, w, io)) {
     match n generalizing (p, w, io) {
         Zero => Refl(),
         Succ(m) with (ih) => Io_loop_layer(body, m, ih, p, w, io, p.pos.machine.observe(p.pos.state))
     }
 }
 
-theorem Io_reads_loop<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), a: A, io: Io): Bisim(Events_none(), Io_against_co(CoTree_iter(Events_linux(), body, a), io), CoTree_iter(Events_none(), Io_read_body(body), MkMutated(io, a))) { λ n => tree_subst(tree_flip(Io_read_depth(n, CoTree_iter(Events_linux(), body, a), io)), λ v _ => ITree_Same(Events_none(), v, CoTree_approx(Events_none(), n, CoTree_iter(Events_none(), Io_read_body(body), MkMutated(io, a)))), Io_loop_depth(body, n, MkContinuation(a, CoTree_start(Events_linux(), body(a))), io, io)) }
+theorem Io_reads_loop<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), a: A, io: Io): Bisim(Events::none(), Io_against_co(CoTree_iter(Events::linux(), body, a), io), CoTree_iter(Events::none(), Io_read_body(body), MkMutated(io, a))) { λ n => tree_subst(tree_flip(Io_read_depth(n, CoTree_iter(Events::linux(), body, a), io)), λ v _ => ITree::Same(Events::none(), v, CoTree_approx(Events::none(), n, CoTree_iter(Events::none(), Io_read_body(body), MkMutated(io, a)))), Io_loop_depth(body, n, MkContinuation(a, CoTree_start(Events::linux(), body(a))), io, io)) }
 
-theorem Io_reads_iter<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events_linux()), step: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, rb: (a: A) → Io_Reads(body(a), step(a)), a: A): Io_Reads(CoTree_iter(Events_linux(), body, a), λ io => Io_iterate(step, a, io)) {
+theorem Io_reads_iter<A, B>(body: A → CoTree<ITreeStep<A, B>>(Events::linux()), step: A → Io → Partial<Mutated<Io, ITreeStep<A, B>>>, rb: (a: A) → Io_Reads(body(a), step(a)), a: A): Io_Reads(CoTree_iter(Events::linux(), body, a), λ io => Io_iterate(step, a, io)) {
     λ io => {
-        let t = Io_against_co(CoTree_iter(Events_linux(), body, a), io);
-        let u = CoTree_iter(Events_none(), Io_read_body(body), MkMutated(io, a));
-        Eutt_trans(Events_none(), t, u, Io_iterate(step, a, io), Eutt_of_bisim(Events_none(), t, u, Io_reads_loop(body, a, io)), Eutt_iter_cong(Events_none(), Io_read_body(body), Io_lift_step(step), λ s => Eutt_bind_cong_l::<Mutated<Io, ITreeStep<A, B>>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none(), Io_against_co(body(s.value), s.after), step(s.value, s.after), λ m => CRet(Events_none(), Io_shift(m)), rb(s.value, s.after)), MkMutated(io, a)))
+        let t = Io_against_co(CoTree_iter(Events::linux(), body, a), io);
+        let u = CoTree_iter(Events::none(), Io_read_body(body), MkMutated(io, a));
+        Eutt_trans(Events::none(), t, u, Io_iterate(step, a, io), Eutt_of_bisim(Events::none(), t, u, Io_reads_loop(body, a, io)), Eutt_iter_cong(Events::none(), Io_read_body(body), Io_lift_step(step), λ s => Eutt_bind_cong_l::<Mutated<Io, ITreeStep<A, B>>, ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none(), Io_against_co(body(s.value), s.after), step(s.value, s.after), λ m => CRet(Events::none(), Io_shift(m)), rb(s.value, s.after)), MkMutated(io, a)))
     }
 }
 
@@ -286,9 +286,9 @@ fn Io_write_all(io: Io, fd: BitVec(64), bytes: List<BitVec(8)>) → Partial<Muta
 
 // A successful finite reading survives the embedding, with one tick
 // for each Tau or answered command.
-theorem Io_against_returns<R>(t: ITree<R>(Events_linux())): (io: Io) → (m: Mutated<Io, R>) → Io_against(t, io) = Some(m) → CoReturns<Mutated<Io, R>>(Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), t), io), m) {
+theorem Io_against_returns<R>(t: ITree<R>(Events::linux())): (io: Io) → (m: Mutated<Io, R>) → Io_against(t, io) = Some(m) → CoReturns<Mutated<Io, R>>(Events::none(), Io_against_co(CoTree_of_tree(Events::linux(), t), io), m) {
     match t {
-        Ret(r) => λ io m e => tree_subst(Option::some_inj(MkMutated(io, r), m, e), λ y _ => CoReturns<Mutated<Io, R>>(Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), Ret(r)), io), y), @MkCoReturns(Mutated<Io, R>, Events_none(), Io_against_co(CoTree_of_tree(Events_linux(), Ret(r)), io), MkMutated(io, r), 0, @TraceReturned(Mutated<Io, R>, Events_none(), MkMutated(io, r), TRet(MkMutated(io, r)), Refl()))),
+        Ret(r) => λ io m e => tree_subst(Option::some_inj(MkMutated(io, r), m, e), λ y _ => CoReturns<Mutated<Io, R>>(Events::none(), Io_against_co(CoTree_of_tree(Events::linux(), Ret(r)), io), y), @MkCoReturns(Mutated<Io, R>, Events::none(), Io_against_co(CoTree_of_tree(Events::linux(), Ret(r)), io), MkMutated(io, r), 0, @TraceReturned(Mutated<Io, R>, Events::none(), MkMutated(io, r), TRet(MkMutated(io, r)), Refl()))),
         Tau(_) with (ih) => λ io m e => {
             let h = ih(io, m, e);
             MkCoReturns(Succ(h.count), h.at)
@@ -304,66 +304,66 @@ theorem Io_against_returns<R>(t: ITree<R>(Events_linux())): (io: Io) → (m: Mut
 // A silent step specified independently of the internal state type.
 // It shifts all approximation depths by one, so it also guards induction
 // on a trace witness when comparing possibly divergent loops.
-fn Io_Tick<X>(t, u: Partial<X>) → Sort { (n: Nat) → CoTree_approx(Events_none(), Succ(n), t) = Tau(CoTree_approx(Events_none(), n, u)) }
+fn Io_Tick<X>(t, u: Partial<X>) → Sort { (n: Nat) → CoTree_approx(Events::none(), Succ(n), t) = Tau(CoTree_approx(Events::none(), n, u)) }
 
-theorem Io_tick_bind<A, B>(t: Partial<A>, k: A → Partial<B>, s: t.State, e: CoTree_obs(Events_none(), t) = OTau(s)): Io_Tick(CoTree_bind(Events_none(), t, k), CoTree_bind(Events_none(), CoTree_resume(Events_none(), t, s), k)) {
+theorem Io_tick_bind<A, B>(t: Partial<A>, k: A → Partial<B>, s: t.State, e: CoTree_obs(Events::none(), t) = OTau(s)): Io_Tick(CoTree_bind(Events::none(), t, k), CoTree_bind(Events::none(), CoTree_resume(Events::none(), t, s), k)) {
     λ n => {
-        let b = CoTree_bind(Events_none(), t, k);
-        tree_subst(CoTree_obs_bind_at(Events_none(), t, k, OTau(s), e), λ o _ => CoTree_approx(Events_none(), Succ(n), b) = Obs_fold(Events_none(), o, λ q => CoTree_approx(Events_none(), n, CoTree_resume(Events_none(), b, q))), Refl())
+        let b = CoTree_bind(Events::none(), t, k);
+        tree_subst(CoTree_obs_bind_at(Events::none(), t, k, OTau(s), e), λ o _ => CoTree_approx(Events::none(), Succ(n), b) = Obs_fold(Events::none(), o, λ q => CoTree_approx(Events::none(), n, CoTree_resume(Events::none(), b, q))), Refl())
     }
 }
 
-theorem Io_tick_eutt<X>(t, u: Partial<X>, h: Io_Tick(t, u)): Eutt<X>(Events_none(), t, u) {
-    Eutt_trans(Events_none(), t, CTau(Events_none(), u), u, Eutt_of_bisim(Events_none(), t, CTau(Events_none(), u), λ n => match n {
+theorem Io_tick_eutt<X>(t, u: Partial<X>, h: Io_Tick(t, u)): Eutt<X>(Events::none(), t, u) {
+    Eutt_trans(Events::none(), t, CTau(Events::none(), u), u, Eutt_of_bisim(Events::none(), t, CTau(Events::none(), u), λ n => match n {
         Zero => Refl(),
-        Succ(m) => tree_subst(tree_flip(h(m)), λ x _ => ITree_Same(Events_none(), x, CoTree_approx(Events_none(), Succ(m), CTau(Events_none(), u))), ITree_same_sym(Events_none(), CoTree_approx(Events_none(), Succ(m), CTau(Events_none(), u)), Tau(CoTree_approx(Events_none(), m, u)), CoTree_approx_tau(Events_none(), m, u)))
-    }), Eutt_tau_l(Events_none(), u))
+        Succ(m) => tree_subst(tree_flip(h(m)), λ x _ => ITree::Same(Events::none(), x, CoTree_approx(Events::none(), Succ(m), CTau(Events::none(), u))), ITree::same_sym(Events::none(), CoTree_approx(Events::none(), Succ(m), CTau(Events::none(), u)), Tau(CoTree_approx(Events::none(), m, u)), CoTree_approx_tau(Events::none(), m, u)))
+    }), Eutt_tau_l(Events::none(), u))
 }
 
 inductive IoSync<S, X>(l, r: S → Partial<X>, s: S) {
-    IoFinish(agree: Eutt<X>(Events_none(), l(s), r(s))),
+    IoFinish(agree: Eutt<X>(Events::none(), l(s), r(s))),
     IoAgain(q: S, left: Io_Tick(l(s), l(q)), right: Io_Tick(r(s), r(q)))
 }
 
-theorem Io_sync_refines<S, X>(l, r: S → Partial<X>, step: (s: S) → IoSync<S, X>(l, r, s), s: S, tr: Trace<X>(Events_none()), n: Nat): IsTrace(Events_none(), CoTree_approx(Events_none(), n, l(s)), tr) → Program_Produces(Events_none(), CoTree_program(Events_none(), r(s)), tr) {
+theorem Io_sync_refines<S, X>(l, r: S → Partial<X>, step: (s: S) → IoSync<S, X>(l, r, s), s: S, tr: Trace<X>(Events::none()), n: Nat): IsTrace(Events::none(), CoTree_approx(Events::none(), n, l(s)), tr) → Program_Produces(Events::none(), CoTree_program(Events::none(), r(s)), tr) {
     match n generalizing (s) {
-        Zero => λ(h: CutTrace<X>(Events_none(), tr)) => @MkConverges(X, Events_none(), CoTree_program(Events_none(), r(s)).at, tr, 0, h),
-        Succ(m) with (ih) => λ(h: IsTrace(Events_none(), CoTree_approx(Events_none(), Succ(m), l(s)), tr)) => match step(s) {
+        Zero => λ(h: CutTrace<X>(Events::none(), tr)) => @MkConverges(X, Events::none(), CoTree_program(Events::none(), r(s)).at, tr, 0, h),
+        Succ(m) with (ih) => λ(h: IsTrace(Events::none(), CoTree_approx(Events::none(), Succ(m), l(s)), tr)) => match step(s) {
             IoFinish(e) => e.forward(tr, MkConverges(Succ(m), h)),
             IoAgain(q, a, b) => {
-                let c = ih(q, tree_subst(a(m), λ v _ => IsTrace(Events_none(), v, tr), h));
-                MkConverges(Succ(c.n), tree_subst(tree_flip(b(c.n)), λ v _ => IsTrace(Events_none(), v, tr), c.h))
+                let c = ih(q, tree_subst(a(m), λ v _ => IsTrace(Events::none(), v, tr), h));
+                MkConverges(Succ(c.n), tree_subst(tree_flip(b(c.n)), λ v _ => IsTrace(Events::none(), v, tr), c.h))
             }
         }
     }
 }
 
-theorem Io_sync<S, X>(l, r: S → Partial<X>, step: (s: S) → IoSync<S, X>(l, r, s), s: S): Eutt<X>(Events_none(), l(s), r(s)) {
+theorem Io_sync<S, X>(l, r: S → Partial<X>, step: (s: S) → IoSync<S, X>(l, r, s), s: S): Eutt<X>(Events::none(), l(s), r(s)) {
     let rev: (q: S) → IoSync<S, X>(r, l, q) = λ q => match step(q) {
-        IoFinish(e) => IoFinish(Eutt_sym(Events_none(), l(q), r(q), e)),
+        IoFinish(e) => IoFinish(Eutt_sym(Events::none(), l(q), r(q), e)),
         IoAgain(v, a, b) => IoAgain(v, b, a)
     };
-    MkEutt(λ tr(c: Converges<X>(Events_none(), CoTree_program(Events_none(), l(s)).at, tr)) => Io_sync_refines(l, r, step, s, tr, c.n, c.h), λ tr(c: Converges<X>(Events_none(), CoTree_program(Events_none(), r(s)).at, tr)) => Io_sync_refines(r, l, rev, s, tr, c.n, c.h))
+    MkEutt(λ tr(c: Converges<X>(Events::none(), CoTree_program(Events::none(), l(s)).at, tr)) => Io_sync_refines(l, r, step, s, tr, c.n, c.h), λ tr(c: Converges<X>(Events::none(), CoTree_program(Events::none(), r(s)).at, tr)) => Io_sync_refines(r, l, rev, s, tr, c.n, c.h))
 }
 
 // Running a total pass exposes either a Tick or the continuation.
 // These are the observation rules used by both loop simulations.
-fn Io_loop_run<A, B, X>(f: A → Io → Mutated<Io, ITreeStep<A, B>>, k: Mutated<Io, B> → Partial<X>, a: A, io: Io) → Partial<X> { CoTree_bind(Events_none(), Io_iterate(Io_total(f), a, io), k) }
+fn Io_loop_run<A, B, X>(f: A → Io → Mutated<Io, ITreeStep<A, B>>, k: Mutated<Io, B> → Partial<X>, a: A, io: Io) → Partial<X> { CoTree_bind(Events::none(), Io_iterate(Io_total(f), a, io), k) }
 
-fn Io_bound<A, B, X>(body: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), k: Mutated<Io, B> → Partial<X>, a: A, io: Io) → Partial<X> { CoTree_bind(Events_none(), CoTree_iter(Events_none(), body, MkMutated(io, a)), k) }
+fn Io_bound<A, B, X>(body: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), k: Mutated<Io, B> → Partial<X>, a: A, io: Io) → Partial<X> { CoTree_bind(Events::none(), CoTree_iter(Events::none(), body, MkMutated(io, a)), k) }
 
-fn Io_loop_obs<A, B, X>(body: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), k: Mutated<Io, B> → Partial<X>, t: Partial<X>, after: Io, x: ITreeStep<A, B>) → Sort {
+fn Io_loop_obs<A, B, X>(body: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), k: Mutated<Io, B> → Partial<X>, t: Partial<X>, after: Io, x: ITreeStep<A, B>) → Sort {
     match x {
         Continue(a) => Io_Tick(t, Io_bound(body, k, a, after)),
-        TreeBreak(b) => Eutt<X>(Events_none(), t, k(MkMutated(after, b)))
+        TreeBreak(b) => Eutt<X>(Events::none(), t, k(MkMutated(after, b)))
     }
 }
 
-theorem Io_iter_continue<A, B, X>(body: A → Partial<ITreeStep<A, B>>, k: B → Partial<X>, s, a: A, e: CoTree_obs(Events_none(), body(s)) = ORet(Continue(a))): Io_Tick(CoTree_bind(Events_none(), CoTree_iter(Events_none(), body, s), k), CoTree_bind(Events_none(), CoTree_iter(Events_none(), body, a), k)) { Io_tick_bind(CoTree_iter(Events_none(), body, s), k, @MkContinuation(A, ITreeStep<A, B>, Events_none(), body, a, CoTree_start(Events_none(), body(a))), CoTree_iter_continue(Events_none(), body, s, a, e)) }
+theorem Io_iter_continue<A, B, X>(body: A → Partial<ITreeStep<A, B>>, k: B → Partial<X>, s, a: A, e: CoTree_obs(Events::none(), body(s)) = ORet(Continue(a))): Io_Tick(CoTree_bind(Events::none(), CoTree_iter(Events::none(), body, s), k), CoTree_bind(Events::none(), CoTree_iter(Events::none(), body, a), k)) { Io_tick_bind(CoTree_iter(Events::none(), body, s), k, @MkContinuation(A, ITreeStep<A, B>, Events::none(), body, a, CoTree_start(Events::none(), body(a))), CoTree_iter_continue(Events::none(), body, s, a, e)) }
 
-theorem Io_iter_break<A, B, X>(body: A → Partial<ITreeStep<A, B>>, k: B → Partial<X>, s: A, b: B, e: CoTree_obs(Events_none(), body(s)) = ORet(TreeBreak(b))): Eutt<X>(Events_none(), CoTree_bind(Events_none(), CoTree_iter(Events_none(), body, s), k), k(b)) { Eutt_of_bisim(Events_none(), CoTree_bind(Events_none(), CoTree_iter(Events_none(), body, s), k), k(b), CoTree_bind_ret_here(Events_none(), CoTree_iter(Events_none(), body, s), k, b, CoTree_iter_break(Events_none(), body, s, b, e))) }
+theorem Io_iter_break<A, B, X>(body: A → Partial<ITreeStep<A, B>>, k: B → Partial<X>, s: A, b: B, e: CoTree_obs(Events::none(), body(s)) = ORet(TreeBreak(b))): Eutt<X>(Events::none(), CoTree_bind(Events::none(), CoTree_iter(Events::none(), body, s), k), k(b)) { Eutt_of_bisim(Events::none(), CoTree_bind(Events::none(), CoTree_iter(Events::none(), body, s), k), k(b), CoTree_bind_ret_here(Events::none(), CoTree_iter(Events::none(), body, s), k, b, CoTree_iter_break(Events::none(), body, s, b, e))) }
 
-theorem Io_loop_obs_step<A, B, X>(body: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), k: Mutated<Io, B> → Partial<X>, a: A, io, after: Io, x: ITreeStep<A, B>): CoTree_obs(Events_none(), body(MkMutated(io, a))) = ORet(Io_shift(MkMutated(after, x))) → Io_loop_obs(body, k, Io_bound(body, k, a, io), after, x) {
+theorem Io_loop_obs_step<A, B, X>(body: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), k: Mutated<Io, B> → Partial<X>, a: A, io, after: Io, x: ITreeStep<A, B>): CoTree_obs(Events::none(), body(MkMutated(io, a))) = ORet(Io_shift(MkMutated(after, x))) → Io_loop_obs(body, k, Io_bound(body, k, a, io), after, x) {
     match x {
         Continue(y) => λ e => Io_iter_continue(body, k, MkMutated(io, a), MkMutated(after, y), e),
         TreeBreak(b) => λ e => Io_iter_break(body, k, MkMutated(io, a), MkMutated(after, b), e)
@@ -392,13 +392,13 @@ struct IoRelated<A, C>(R: A → C → Sort) {
     io: Io
 }
 
-theorem Io_eutt_bridge<X>(t, a, b, u: Partial<X>, l: Eutt<X>(Events_none(), t, a), h: Eutt<X>(Events_none(), a, b), r: Eutt<X>(Events_none(), u, b)): Eutt<X>(Events_none(), t, u) { Eutt_trans(Events_none(), t, a, u, l, Eutt_trans(Events_none(), a, b, u, h, Eutt_sym(Events_none(), u, b, r))) }
+theorem Io_eutt_bridge<X>(t, a, b, u: Partial<X>, l: Eutt<X>(Events::none(), t, a), h: Eutt<X>(Events::none(), a, b), r: Eutt<X>(Events::none(), u, b)): Eutt<X>(Events::none(), t, u) { Eutt_trans(Events::none(), t, a, u, l, Eutt_trans(Events::none(), a, b, u, h, Eutt_sym(Events::none(), u, b, r))) }
 
-fn Io_rel_left<A, B, C, X>(R: A → C → Sort, l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), k: Mutated<Io, B> → Partial<X>, s: IoRelated<A, C>(R)) → Partial<X> { Io_bound(l, k, s.a, s.io) }
+fn Io_rel_left<A, B, C, X>(R: A → C → Sort, l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), k: Mutated<Io, B> → Partial<X>, s: IoRelated<A, C>(R)) → Partial<X> { Io_bound(l, k, s.a, s.io) }
 
-fn Io_rel_right<A, C, D, X>(R: A → C → Sort, r: Mutated<Io, C> → CoTree<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>(Events_none()), k: Mutated<Io, D> → Partial<X>, s: IoRelated<A, C>(R)) → Partial<X> { Io_bound(r, k, s.c, s.io) }
+fn Io_rel_right<A, C, D, X>(R: A → C → Sort, r: Mutated<Io, C> → CoTree<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>(Events::none()), k: Mutated<Io, D> → Partial<X>, s: IoRelated<A, C>(R)) → Partial<X> { Io_bound(r, k, s.c, s.io) }
 
-theorem Io_rel_pass<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), r: Mutated<Io, C> → CoTree<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>(Events_none()), R: A → C → Sort, Q: B → D → Sort, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events_none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), p: IoRelated<A, C>(R), after: Io, x: ITreeStep<A, B>, y: ITreeStep<C, D>): Io_StepRel(R, Q, x, y) → Io_loop_obs(l, k1, Io_rel_left(R, l, k1, p), after, x) → Io_loop_obs(r, k2, Io_rel_right(R, r, k2, p), after, y) → IoSync<IoRelated<A, C>(R), X>(Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), p) {
+theorem Io_rel_pass<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), r: Mutated<Io, C> → CoTree<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>(Events::none()), R: A → C → Sort, Q: B → D → Sort, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events::none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), p: IoRelated<A, C>(R), after: Io, x: ITreeStep<A, B>, y: ITreeStep<C, D>): Io_StepRel(R, Q, x, y) → Io_loop_obs(l, k1, Io_rel_left(R, l, k1, p), after, x) → Io_loop_obs(r, k2, Io_rel_right(R, r, k2, p), after, y) → IoSync<IoRelated<A, C>(R), X>(Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), p) {
     match x {
         Continue(a) => match y {
             Continue(c) => λ e u v => @IoAgain(IoRelated<A, C>(R), X, Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), p, @MkIoRelated(A, C, R, a, c, e, after), u, v),
@@ -411,12 +411,12 @@ theorem Io_rel_pass<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutate
     }
 }
 
-theorem Io_rel_step<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), r: Mutated<Io, C> → Partial<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>, fa: A → Io → Mutated<Io, ITreeStep<A, B>>, fc: C → Io → Mutated<Io, ITreeStep<C, D>>, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hl: (a: A) → (w: Io) → Io_loop_obs(l, k1, Io_bound(l, k1, a, w), fa(a, w).after, fa(a, w).value), hr: (c: C) → (w: Io) → Io_loop_obs(r, k2, Io_bound(r, k2, c, w), fc(c, w).after, fc(c, w).value), R: A → C → Sort, Q: B → D → Sort, hs: (a: A) → (c: C) → R(a, c) → (io: Io) → And<fa(a, io).after = fc(c, io).after, Io_StepRel(R, Q, fa(a, io).value, fc(c, io).value)>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events_none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), p: IoRelated<A, C>(R)): IoSync<IoRelated<A, C>(R), X>(Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), p) { @Io_rel_pass(A, B, C, D, X, l, r, R, Q, k1, k2, hk, p, fa(p.a, p.io).after, fa(p.a, p.io).value, fc(p.c, p.io).value, hs(p.a, p.c, p.rel, p.io).right, hl(p.a, p.io), tree_subst(tree_flip(hs(p.a, p.c, p.rel, p.io).left), λ w _ => Io_loop_obs(r, k2, Io_bound(r, k2, p.c, p.io), w, fc(p.c, p.io).value), hr(p.c, p.io))) }
+theorem Io_rel_step<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), r: Mutated<Io, C> → Partial<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>, fa: A → Io → Mutated<Io, ITreeStep<A, B>>, fc: C → Io → Mutated<Io, ITreeStep<C, D>>, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hl: (a: A) → (w: Io) → Io_loop_obs(l, k1, Io_bound(l, k1, a, w), fa(a, w).after, fa(a, w).value), hr: (c: C) → (w: Io) → Io_loop_obs(r, k2, Io_bound(r, k2, c, w), fc(c, w).after, fc(c, w).value), R: A → C → Sort, Q: B → D → Sort, hs: (a: A) → (c: C) → R(a, c) → (io: Io) → And<fa(a, io).after = fc(c, io).after, Io_StepRel(R, Q, fa(a, io).value, fc(c, io).value)>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events::none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), p: IoRelated<A, C>(R)): IoSync<IoRelated<A, C>(R), X>(Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), p) { @Io_rel_pass(A, B, C, D, X, l, r, R, Q, k1, k2, hk, p, fa(p.a, p.io).after, fa(p.a, p.io).value, fc(p.c, p.io).value, hs(p.a, p.c, p.rel, p.io).right, hl(p.a, p.io), tree_subst(tree_flip(hs(p.a, p.c, p.rel, p.io).left), λ w _ => Io_loop_obs(r, k2, Io_bound(r, k2, p.c, p.io), w, fc(p.c, p.io).value), hr(p.c, p.io))) }
 
-theorem Io_iterate_sim<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()), r: Mutated<Io, C> → Partial<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>, fa: A → Io → Mutated<Io, ITreeStep<A, B>>, fc: C → Io → Mutated<Io, ITreeStep<C, D>>, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hl: (a: A) → (w: Io) → CoTree_obs(Events_none(), l(MkMutated(w, a))) = ORet(Io_shift(MkMutated(fa(a, w).after, fa(a, w).value))), hr: (c: C) → (w: Io) → CoTree_obs(Events_none(), r(MkMutated(w, c))) = ORet(Io_shift(MkMutated(fc(c, w).after, fc(c, w).value))), R: A → C → Sort, Q: B → D → Sort, hs: (a: A) → (c: C) → R(a, c) → (io: Io) → And<fa(a, io).after = fc(c, io).after, Io_StepRel(R, Q, fa(a, io).value, fc(c, io).value)>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events_none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), a: A, c: C, rel: R(a, c), io: Io): Eutt<X>(Events_none(), Io_bound(l, k1, a, io), Io_bound(r, k2, c, io)) { Io_sync::<IoRelated<A, C>(R), X>(Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), Io_rel_step(l, r, fa, fc, k1, k2, λ a w => Io_loop_obs_step(l, k1, a, w, fa(a, w).after, fa(a, w).value, hl(a, w)), λ c w => Io_loop_obs_step(r, k2, c, w, fc(c, w).after, fc(c, w).value, hr(c, w)), R, Q, hs, hk), @MkIoRelated(A, C, R, a, c, rel, io)) }
+theorem Io_iterate_sim<A, B, C, D, X>(l: Mutated<Io, A> → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()), r: Mutated<Io, C> → Partial<ITreeStep<Mutated<Io, C>, Mutated<Io, D>>>, fa: A → Io → Mutated<Io, ITreeStep<A, B>>, fc: C → Io → Mutated<Io, ITreeStep<C, D>>, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hl: (a: A) → (w: Io) → CoTree_obs(Events::none(), l(MkMutated(w, a))) = ORet(Io_shift(MkMutated(fa(a, w).after, fa(a, w).value))), hr: (c: C) → (w: Io) → CoTree_obs(Events::none(), r(MkMutated(w, c))) = ORet(Io_shift(MkMutated(fc(c, w).after, fc(c, w).value))), R: A → C → Sort, Q: B → D → Sort, hs: (a: A) → (c: C) → R(a, c) → (io: Io) → And<fa(a, io).after = fc(c, io).after, Io_StepRel(R, Q, fa(a, io).value, fc(c, io).value)>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events::none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), a: A, c: C, rel: R(a, c), io: Io): Eutt<X>(Events::none(), Io_bound(l, k1, a, io), Io_bound(r, k2, c, io)) { Io_sync::<IoRelated<A, C>(R), X>(Io_rel_left(R, l, k1), Io_rel_right(R, r, k2), Io_rel_step(l, r, fa, fc, k1, k2, λ a w => Io_loop_obs_step(l, k1, a, w, fa(a, w).after, fa(a, w).value, hl(a, w)), λ c w => Io_loop_obs_step(r, k2, c, w, fc(c, w).after, fc(c, w).value, hr(c, w)), R, Q, hs, hk), @MkIoRelated(A, C, R, a, c, rel, io)) }
 
-fn Io_total_body<A, B>(f: A → Io → Mutated<Io, ITreeStep<A, B>>, s: Mutated<Io, A>) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events_none()) { Io_lift_step(Io_total(f), s) }
+fn Io_total_body<A, B>(f: A → Io → Mutated<Io, ITreeStep<A, B>>, s: Mutated<Io, A>) → CoTree<ITreeStep<Mutated<Io, A>, Mutated<Io, B>>>(Events::none()) { Io_lift_step(Io_total(f), s) }
 
-theorem Io_lift_total_obs<A, B>(f: A → Io → Mutated<Io, ITreeStep<A, B>>, a: A, w: Io): CoTree_obs(Events_none(), Io_total_body(f, MkMutated(w, a))) = ORet(Io_shift(MkMutated(f(a, w).after, f(a, w).value))) { Refl() }
+theorem Io_lift_total_obs<A, B>(f: A → Io → Mutated<Io, ITreeStep<A, B>>, a: A, w: Io): CoTree_obs(Events::none(), Io_total_body(f, MkMutated(w, a))) = ORet(Io_shift(MkMutated(f(a, w).after, f(a, w).value))) { Refl() }
 
-theorem Io_iterate_rel<A, B, C, D, X>(fa: A → Io → Mutated<Io, ITreeStep<A, B>>, fc: C → Io → Mutated<Io, ITreeStep<C, D>>, R: A → C → Sort, Q: B → D → Sort, hs: (a: A) → (c: C) → R(a, c) → (io: Io) → And<fa(a, io).after = fc(c, io).after, Io_StepRel(R, Q, fa(a, io).value, fc(c, io).value)>, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events_none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), a: A, c: C, rel: R(a, c), io: Io): Eutt<X>(Events_none(), Io_bound(Io_total_body(fa), k1, a, io), Io_bound(Io_total_body(fc), k2, c, io)) { @Io_iterate_sim(A, B, C, D, X, Io_total_body(fa), Io_total_body(fc), fa, fc, k1, k2, Io_lift_total_obs(fa), Io_lift_total_obs(fc), R, Q, hs, hk, a, c, rel, io) }
+theorem Io_iterate_rel<A, B, C, D, X>(fa: A → Io → Mutated<Io, ITreeStep<A, B>>, fc: C → Io → Mutated<Io, ITreeStep<C, D>>, R: A → C → Sort, Q: B → D → Sort, hs: (a: A) → (c: C) → R(a, c) → (io: Io) → And<fa(a, io).after = fc(c, io).after, Io_StepRel(R, Q, fa(a, io).value, fc(c, io).value)>, k1: Mutated<Io, B> → Partial<X>, k2: Mutated<Io, D> → Partial<X>, hk: (b: B) → (d: D) → Q(b, d) → (io: Io) → Eutt<X>(Events::none(), k1(MkMutated(io, b)), k2(MkMutated(io, d))), a: A, c: C, rel: R(a, c), io: Io): Eutt<X>(Events::none(), Io_bound(Io_total_body(fa), k1, a, io), Io_bound(Io_total_body(fc), k2, c, io)) { @Io_iterate_sim(A, B, C, D, X, Io_total_body(fa), Io_total_body(fc), fa, fc, k1, k2, Io_lift_total_obs(fa), Io_lift_total_obs(fc), R, Q, hs, hk, a, c, rel, io) }

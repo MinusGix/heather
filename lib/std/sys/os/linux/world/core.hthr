@@ -127,7 +127,7 @@ fn World_piped(chunks: List<List<BitVec(8)>>) → World() {
 // The tree reading
 // A tree read against a world: its commands put to it in order, and the
 // value it returns with the world after them; `None` where it is cut.
-fn Io_against<R>(t: ITree<R>(Events_linux()), io: Io) → Option<Mutated<Io, R>> {
+fn Io_against<R>(t: ITree<R>(Events::linux()), io: Io) → Option<Mutated<Io, R>> {
     match t generalizing (io) {
         Ret(r) => Some(MkMutated(io, r)),
         Tau(u) with (rec) => rec(io),
@@ -139,11 +139,11 @@ fn Io_against<R>(t: ITree<R>(Events_linux()), io: Io) → Option<Mutated<Io, R>>
 theorem Io_against_ret<R>(r: R, io: Io): Io_against<R>(Ret(r), io) = Some(MkMutated(io, r)) { Refl() }
 
 // A call issued is the call put to the world.
-theorem Io_against_trigger(c: LinuxCmd<Nat>, io: Io): Io_against(ITree_trigger(Events_linux(), c), io) = Some(Io_call(io, c)) { Refl() }
+theorem Io_against_trigger(c: LinuxCmd<Nat>, io: Io): Io_against(ITree::trigger(Events::linux(), c), io) = Some(Io_call(io, c)) { Refl() }
 
 // Sequencing is reading one tree after the other, from the world the first
 // leaves.
-theorem Io_against_bind<A, B>(t: ITree<A>(Events_linux()), h: A → ITree<B>(Events_linux())): (io: Io) → Io_against(ITree_bind(Events_linux(), t, h), io) = Option::and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after)) {
+theorem Io_against_bind<A, B>(t: ITree<A>(Events::linux()), h: A → ITree<B>(Events::linux())): (io: Io) → Io_against(ITree::bind(Events::linux(), t, h), io) = Option::and_then(Io_against(t, io), λ m => Io_against(h(m.value), m.after)) {
     match t {
         Ret(_) => λ io => Refl(),
         Tau(u) with (rec) => rec,
