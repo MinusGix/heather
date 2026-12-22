@@ -76,15 +76,15 @@ namespace Blind {
             rip => rip,
             regs(None, None) => pure(bv(0, 64)),
             regs(Some(b), None) => gpr(b),
-            regs(None, Some(i)) => bind(Act::gpr(i.reg), |x| Act::pure(x << Scale::shift(i.scale)), gpr(i.reg), |x| pure(x << Scale::shift(i.scale))),
-            regs(Some(b), Some(i)) => bind(Act::gpr(b), |x| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + (y << Scale::shift(i.scale)))), gpr(b), |x| bind(Act::gpr(i.reg), |y| Act::pure(x + (y << Scale::shift(i.scale))), gpr(i.reg), |y| pure(x + (y << Scale::shift(i.scale)))))
+            regs(None, Some(i)) => bind(Act::gpr(i.reg), |x| Act::pure(Act::scaled(x, i.scale)), gpr(i.reg), |x| pure(Act::scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(Act::gpr(b), |x| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale))), gpr(b), |x| bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale)), gpr(i.reg), |y| pure(x + Act::scaled(y, i.scale))))
         }
     }
 
     theorem address(a: Address): Blind<_>(Act::address(a)) {
         have offset: Blind<_>(Act::offset(a)) = match a {
             MkAddress(seg, o, disp, size) => match size {
-                b64 => bind(Act::origin(o), |x| Act::pure(x + disp), origin(o), |x| pure(x + disp)),
+                b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
         };
@@ -97,7 +97,7 @@ namespace Blind {
 
     theorem readReg({ sz: Size }, r: Reg(sz)): Blind<_>(Act::readReg(r)) {
         match r {
-            low(sz', g) => bind(Act::gpr(g), |x| Act::pure(Bits::zext(Size::bits(sz'), x)), gpr(g), |x| pure(Bits::zext(Size::bits(sz'), x))),
+            low(sz', g) => bind(Act::gpr(g), |x| Act::pure(Act::low(sz', x)), gpr(g), |x| pure(Act::low(sz', x))),
             high(h) => bind(Act::gpr(HighByte::gpr(h)), |x| Act::pure(Bits::slice(x, 8, 8)), gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
         }
     }
@@ -105,7 +105,7 @@ namespace Blind {
     theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))): Blind<_>(Act::writeReg(r, x)) {
         match r generalizing (x) {
             low(sz', g) => {
-                let value = |old: Bits(64)| if blt(Size::bits(sz'), 32) { Bits::splice(old, 0, x) } else { Bits::zext(64, x) };
+                let value = |old: Bits(64)| Act::merged(sz', old, x);
                 bind(Act::gpr(g), |old| Act::setGpr(g, value(old)), gpr(g), |old| setGpr(g, value(old)))
             },
             high(h) => bind(Act::gpr(HighByte::gpr(h)), |old| Act::setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)), gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))

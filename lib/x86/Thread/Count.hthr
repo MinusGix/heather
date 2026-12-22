@@ -2,3 +2,5 @@
 import std::num;
 
 theorem turn_below(j, k, n: Nat, h: j < k, g: k < Succ(n)): j < n { by omega }
+
+theorem within(i, x, y: Nat, h: i <= x, g: x < y): i < y { by omega }

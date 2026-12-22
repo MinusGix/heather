@@ -81,6 +81,8 @@ namespace Follows {
 
     theorem move_stack(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::moveStack(delta), |_| Act::moveStack(delta)) { then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), |sp| Stack::setStack(sp + delta), Act::gpr(Gpr::rsp), |sp, _| Act::setGpr(Gpr::rsp, sp + delta), gpr(cx := cx, b := b, Gpr::rsp), |sp| set_stack(cx, b := b, sp + delta)) }
 
+    theorem drop_stack(cx: Running, { b: Bool }, delta: Bits(64)): Follows(cx, b, b, Stack::moveStack(delta), |_| Act::dropStack(delta)) { then(cx := cx, a := b, b := b, c := b, Registers::gpr(Gpr::rsp), |sp| Stack::setStack(sp + delta), Act::gpr(Gpr::rsp), |sp, _| Act::setGpr(Gpr::rsp, Act::moved(sp, delta)), gpr(cx := cx, b := b, Gpr::rsp), |sp| eq_subst_r(|x: Bits(64)| Follows(cx, b, b, Stack::setStack(sp + delta), |_| Act::setGpr(Gpr::rsp, x)), moved_sum(sp, delta), set_stack(cx, b := b, sp + delta))) }
+
     // Where a slot of the stack is.
     fn slotAct(f: Frames, kind: AccessKind, delta: Bits(64), sz: Size) → Act(Loc) { Act::bind(Act::bind(Act::gpr(Gpr::rsp), |sp| Act::pure(sp + delta)), |la| Act::find(f, kind, la, Size::bytes(sz))) }
 

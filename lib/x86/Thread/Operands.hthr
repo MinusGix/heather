@@ -166,9 +166,26 @@ namespace Follows {
     // The same, where the value is known in a second form.
     theorem from_gpr_as({ cx: Running }, { b: Bool }, { n: Nat }, g: Gpr, f, f': Bits(64) → Bits(n), h: (x: Bits(64)) → f(x) == f'(x)): Follows(cx, b, b, Sem::bind(Registers::gpr(g), |x| Sem::pure(f(x))), |_| Act::bind(Act::gpr(g), |x| Act::pure(f'(x)))) { covered(cx := cx, a := b, b := b, Sem::bind(Registers::gpr(g), |x| Sem::pure(f(x))), |_| Act::bind(Act::gpr(g), |x| Act::pure(f(x))), |_| Act::bind(Act::gpr(g), |x| Act::pure(f'(x))), |_, v| covers(Act::bind(Act::gpr(g), |x| Act::pure(f(x)))(v), Act::bind(Act::gpr(g), |x| Act::pure(f'(x)))(v), h((Act::gpr(g)(v)).value), Refl(), |met| met), from_gpr(g, f)) }
 
-    theorem read_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr): Follows(cx, b, b, ReadWrite::readGpr(sz, g), |_| Act::readGpr(sz, g)) { from_gpr(g, |x| Bits::zext(Size::bits(sz), x)) }
+    theorem low_part(sz: Size, x: Bits(64)): Bits::zext(Size::bits(sz), x) == Act::low(sz, x) {
+        match sz {
+            b64 => same_width(x),
+            _ => Refl()
+        }
+    }
 
-    theorem write_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr, x: Bits(Size::bits(sz))): Follows(cx, b, b, ReadWrite::writeGpr(sz, g, x), |_| Act::writeGpr(sz, g, x)) { then(Registers::gpr(g), |old| Registers::setGpr(g, if blt(Size::bits(sz), 32) { Bits::splice(old, 0, x) } else { Bits::zext(64, x) }), Act::gpr(g), |old, _| Act::setGpr(g, if blt(Size::bits(sz), 32) { Bits::splice(old, 0, x) } else { Bits::zext(64, x) }), gpr(g), |old| set_gpr(g, _)) }
+    theorem merged_part(sz: Size, old: Bits(64), x: Bits(Size::bits(sz))): (if blt(Size::bits(sz), 32) { Bits::splice(old, 0, x) } else { Bits::zext(64, x) }) == Act::merged(sz, old, x) {
+        match sz generalizing (x) {
+            b64 => same_width(x),
+            _ => Refl()
+        }
+    }
+
+    theorem read_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr): Follows(cx, b, b, ReadWrite::readGpr(sz, g), |_| Act::readGpr(sz, g)) { from_gpr_as(g, |x| Bits::zext(Size::bits(sz), x), Act::low(sz), low_part(sz)) }
+
+    theorem write_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr, x: Bits(Size::bits(sz))): Follows(cx, b, b, ReadWrite::writeGpr(sz, g, x), |_| Act::writeGpr(sz, g, x)) {
+        let whole = |old: Bits(64)| if blt(Size::bits(sz), 32) { Bits::splice(old, 0, x) } else { Bits::zext(64, x) };
+        then(Registers::gpr(g), |old| Registers::setGpr(g, whole(old)), Act::gpr(g), |old, _| Act::setGpr(g, Act::merged(sz, old, x)), gpr(g), |old| eq_subst_r(|y: Bits(64)| Follows(cx, b, b, Registers::setGpr(g, whole(old)), |_| Act::setGpr(g, y)), merged_part(sz, old, x), set_gpr(g, whole(old))))
+    }
 
     theorem read_reg({ cx: Running }, { b: Bool }, { sz: Size }, r: Reg(sz)): Follows(cx, b, b, ReadWrite::readReg(r), |_| Act::readReg(r)) {
         match r {
@@ -189,6 +206,21 @@ namespace Follows {
 
     theorem never_at<α>({ cx: Running }, { stored: Bool }, v: View, x: α, t: Prog<Pair<α, Regs>>, s: Regs, m: Bytewise): Attains(cx, stored, v, |_| Act::never(x), t, s, m) { |met| false_elim(met(Undefined::some).fst) }
 
+    theorem scaled_shift(x: Bits(64), by': Scale): x << Scale::shift(by') == Act::scaled(x, by') {
+        match by' {
+            x1 => unshifted(x),
+            _ => Refl()
+        }
+    }
+
+    theorem moved_sum(x, disp: Bits(64)): x + disp == Act::moved(x, disp) {
+        have either: (c: Bool) → beq(disp, bv(0, 64)) == c → x + disp == (if c { x } else { x + disp }) = |c| match c {
+            true => |e| chain(map_eq(|d: Bits(64)| x + d, _, _, BitVec::toNat_inj(disp, bv(0, 64), same_sound(_, _, e))), BitVec::add_zero(x)),
+            false => |_| Refl()
+        };
+        either(beq(disp, bv(0, 64)), Refl())
+    }
+
     fn origin(o: AddrOrigin) → Sem(Bits(64)) { |c, r| Prog::ret(MkPair(AddrOrigin::value(r, o), r)) }
 
     theorem origin_value({ cx: Running }, { b: Bool }, o: AddrOrigin): Follows(cx, b, b, origin(o), |_| Act::origin(o)) {
@@ -196,8 +228,8 @@ namespace Follows {
             rip => |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = w.regs.rip, regs = w, mem = same, clean = clean)),
             regs(None, None) => |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)),
             regs(Some(r), None) => covered(cx := cx, a := b, b := b, origin(AddrOrigin::regs(Some(r), None)), |_| Act::bind(Act::gpr(r), |x| Act::pure(x)), |_| Act::gpr(r), |_, v| covers(Act::bind(Act::gpr(r), |x| Act::pure(x))(v), Act::gpr(r)(v), Refl(), Refl(), |met| each_nil(_, met)), from_gpr_as(cx := cx, b := b, r, |x| x + bv(0, 64), |x| x, |x| BitVec::add_zero(x))),
-            regs(None, Some(i)) => from_gpr_as(cx := cx, b := b, i.reg, |x| bv(0, 64) + (x << Scale::shift(i.scale)), |x| x << Scale::shift(i.scale), |x| BitVec::zero_add(_)),
-            regs(Some(r), Some(i)) => then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), |x| Sem::bind(Registers::gpr(i.reg), |y| Sem::pure(x + (y << Scale::shift(i.scale)))), Act::gpr(r), |x, _| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + (y << Scale::shift(i.scale)))), gpr(r), |x| from_gpr(i.reg, |y| x + (y << Scale::shift(i.scale))))
+            regs(None, Some(i)) => from_gpr_as(cx := cx, b := b, i.reg, |x| bv(0, 64) + (x << Scale::shift(i.scale)), |x| Act::scaled(x, i.scale), |x| chain(BitVec::zero_add(_), scaled_shift(x, i.scale))),
+            regs(Some(r), Some(i)) => then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), |x| Sem::bind(Registers::gpr(i.reg), |y| Sem::pure(x + (y << Scale::shift(i.scale)))), Act::gpr(r), |x, _| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale))), gpr(r), |x| from_gpr_as(cx := cx, b := b, i.reg, |y| x + (y << Scale::shift(i.scale)), |y| x + Act::scaled(y, i.scale), |y| map_eq(|z: Bits(64)| x + z, _, _, scaled_shift(y, i.scale))))
         }
     }
 
@@ -208,8 +240,8 @@ namespace Follows {
     theorem offset_at({ cx: Running }, { b: Bool }, seg: Seg, origin': AddrOrigin, disp: Bits(64), size: Size16Up): Follows(cx, b, b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = size)), |_| Act::offset(Address(seg = seg, origin = origin', disp = disp, addressSize = size))) {
         match size {
             b64 => {
-                have plain: (x: Bits(64)) → Bits::zext(64, Bits::zext(64, x + disp)) == x + disp = |x| same_width_twice(x + disp);
-                have there: Follows(cx, b, b, Sem::bind(origin(origin'), |x| Sem::pure(Bits::zext(64, Bits::zext(64, x + disp)))), |_| Act::bind(Act::origin(origin'), |x| Act::pure(x + disp))) = value_as(cx := cx, a := b, b := b, n := 64, k := 64, origin(origin'), Act::origin(origin'), origin_value(cx := cx, b := b, origin'), |x| Bits::zext(64, Bits::zext(64, x + disp)), |x| x + disp, plain);
+                have plain: (x: Bits(64)) → Bits::zext(64, Bits::zext(64, x + disp)) == Act::moved(x, disp) = |x| chain(same_width_twice(x + disp), moved_sum(x, disp));
+                have there: Follows(cx, b, b, Sem::bind(origin(origin'), |x| Sem::pure(Bits::zext(64, Bits::zext(64, x + disp)))), |_| Act::bind(Act::origin(origin'), |x| Act::pure(Act::moved(x, disp)))) = value_as(cx := cx, a := b, b := b, n := 64, k := 64, origin(origin'), Act::origin(origin'), origin_value(cx := cx, b := b, origin'), |x| Bits::zext(64, Bits::zext(64, x + disp)), |x| Act::moved(x, disp), plain);
                 there
             },
             b16 => never(α := Bits(64), cx := cx, a := b, b := b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = Size16Up::b16)), bv(0, 64)),

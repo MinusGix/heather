@@ -1,0 +1,64 @@
+// What a function may assume when it is called, and what it owes when it returns. This is the
+// convention of System V, as far as the view knows it. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Act;
+import x86::Thread::Arith;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::Words;
+
+// The registers that a function has to keep.
+record Saved {
+    rbx: Bits(64),
+    rbp: Bits(64),
+    r12: Bits(64),
+    r13: Bits(64),
+    r14: Bits(64),
+    r15: Bits(64)
+}
+
+namespace View {
+    fn saved(v: View) → Saved { Saved(rbx = v.gpr.rbx, rbp = v.gpr.rbp, r12 = v.gpr.r12, r13 = v.gpr.r13, r14 = v.gpr.r14, r15 = v.gpr.r15) }
+
+    // The address on top of the stack, where a function returns to.
+    fn returnTo(v: View) → Linear { Bytewise::word(v.mem, 64, 8, v.gpr.rsp) }
+}
+
+// The return address is there to be read, and is an address of ordinary code.
+record Called(own: Rights, v: View) {
+    readable: (j: Nat) → Lt(j, 8) → Rights::Readable(own, v.gpr.rsp + bv(j, 64)),
+    lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47))
+}
+
+// `w` is `v` after the function returned.
+record Returns(v, w: View) {
+    rip: w.rip == View::returnTo(v),
+    rsp: w.gpr.rsp == v.gpr.rsp + bv(8, 64),
+    saved: View::saved(w) == View::saved(v),
+    kept: w.kept == v.kept
+}
+
+namespace Bits {
+    // A number that is at most some word's is itself a word.
+    theorem small(i: Nat, x: Bits(64), h: Le(i, toNat(x))): toNat(bv(i, 64)) == i { BitVec::toNat_ofNat(64, i, within(i, toNat(x), _, h, BitVec::toNat_lt_pow(x))) }
+
+    theorem counted(i: Nat, x: Bits(64), h: Le(i, toNat(x)), e: bv(i, 64) == x): i == toNat(x) { chain(flip(small(i, x, h)), map_eq(|y: Bits(64)| toNat(y), _, _, e)) }
+
+    theorem count_up(i: Nat): bv(i, 64) + bv(1, 64) == bv(Succ(i), 64) { chain(flip(BitVec::ofNat_add(64, i, 1)), map_eq(|k: Nat| bv(k, 64), _, _, plus_one(i))) }
+}
+
+namespace Bytewise {
+    theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { chain(flip(Bits::only_lane(word(m, 8, 1, la))), chain(word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)), map_eq(m, _, _, Linear::plus_zero(la)))) }
+}

@@ -148,20 +148,30 @@ namespace Act {
         }
     }
 
+    // Parts of an address, in their shortest form.
+    fn scaled(x: Bits(64), by': Scale) → Bits(64) {
+        match by' {
+            x1 => x,
+            _ => x << Scale::shift(by')
+        }
+    }
+
+    fn moved(x, disp: Bits(64)) → Bits(64) { if beq(disp, bv(0, 64)) { x } else { x + disp } }
+
     fn origin(o: AddrOrigin) → Act(Bits(64)) {
         match o {
             rip => rip,
             regs(None, None) => pure(bv(0, 64)),
             regs(Some(b), None) => gpr(b),
-            regs(None, Some(i)) => bind(gpr(i.reg), |x| pure(x << Scale::shift(i.scale))),
-            regs(Some(b), Some(i)) => bind(gpr(b), |x| bind(gpr(i.reg), |y| pure(x + (y << Scale::shift(i.scale)))))
+            regs(None, Some(i)) => bind(gpr(i.reg), |x| pure(scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(gpr(b), |x| bind(gpr(i.reg), |y| pure(x + scaled(y, i.scale))))
         }
     }
 
     // The offset, for a 64-bit address.
     fn offset(a: Address) → Act(Bits(64)) {
         match a.addressSize {
-            b64 => bind(origin(a.origin), |x| pure(x + a.disp)),
+            b64 => bind(origin(a.origin), |x| pure(moved(x, a.disp))),
             _ => never(bv(0, 64))
         }
     }
@@ -170,10 +180,26 @@ namespace Act {
 
     fn address(a: Address) → Act(Linear) { addressOf(flat(a.seg), a) }
 
-    fn readGpr(sz: Size, g: Gpr) → Act(Bits(Size::bits(sz))) { bind(gpr(g), |x| pure(Bits::zext(Size::bits(sz), x))) }
+    // The low part of a register: `Bits::zext`, and just the register where that is the whole of it.
+    fn low(sz: Size, x: Bits(64)) → Bits(Size::bits(sz)) {
+        match sz {
+            b64 => x,
+            _ => Bits::zext(Size::bits(sz), x)
+        }
+    }
+
+    fn merged(sz: Size, old: Bits(64), x: Bits(Size::bits(sz))) → Bits(64) {
+        match sz generalizing (x) {
+            b64 => x,
+            b32 => Bits::zext(64, x),
+            _ => Bits::splice(old, 0, x)
+        }
+    }
+
+    fn readGpr(sz: Size, g: Gpr) → Act(Bits(Size::bits(sz))) { bind(gpr(g), |x| pure(low(sz, x))) }
 
     // A 32-bit result clears the upper half; a narrower one keeps the other bits.
-    fn writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))) → Act(Unit) { bind(gpr(g), |old| setGpr(g, if blt(Size::bits(sz), 32) { Bits::splice(old, 0, x) } else { Bits::zext(64, x) })) }
+    fn writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))) → Act(Unit) { bind(gpr(g), |old| setGpr(g, merged(sz, old, x))) }
 
     fn readReg({ sz: Size }, r: Reg(sz)) → Act(Bits(Size::bits(sz))) {
         match r {
@@ -264,7 +290,7 @@ namespace Act {
             mov(_, p) => bind(readRight(p), writeRegMem(TwoOperands::left(p))),
             extend(sign, size, dst, _, src) => bind(readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign))),
             cwd(size) => bind(readGpr(Size16Up::size(size), Gpr::rax), |x| writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size)))),
-            lea(size, dst, src) => bind(offset(src), |x| writeGpr(Size16Up::size(size), dst, Bits::zext(Size16Up::bits(size), x))),
+            lea(size, dst, src) => bind(offset(src), |x| writeGpr(Size16Up::size(size), dst, low(Size16Up::size(size), x))),
             // The source is read even if the condition fails.
             cmovcc(cond, size, inPlace(dst), src) => bind(flags, |f| bind(readGpr(Size16Up::size(size), dst), |old| bind(readRegMem(src), |new| writeGpr(Size16Up::size(size), dst, if Cond::holds(f, cond) { new } else { old })))),
             nop => pure(()),
@@ -376,6 +402,9 @@ namespace Act {
 
     fn moveStack(delta: Bits(64)) → Act(Unit) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, sp + delta)) }
 
+    // The same, in its shortest form. RET n drops n more bytes.
+    fn dropStack(delta: Bits(64)) → Act(Unit) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, moved(sp, delta))) }
+
     fn push(sz: Size, x: Bits(Size::bits(sz))) → Act(Unit) {
         let bytes = BitVec::neg(Bits::ofNat(64, Size::bytes(sz)));
         bind(gpr(Gpr::rsp), |sp| bind(store(sz, sp + bytes, x), |_| setGpr(Gpr::rsp, sp + bytes)))
@@ -399,7 +428,7 @@ namespace Act {
             jmpIndirect(_, b64, to) => bind(readRegMem(to), jump),
             call(b64, by) => bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(pc + by))),
             callIndirect(_, b64, to) => bind(readRegMem(to), |to| bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(to)))),
-            ret(b64, extra) => bind(pop(Size::b64), |to| bind(jump(to), |_| moveStack(Bits::zext(64, extra)))),
+            ret(b64, extra) => bind(pop(Size::b64), |to| bind(jump(to), |_| dropStack(Bits::zext(64, extra)))),
             _ => never(())
         }
     }

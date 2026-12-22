@@ -1,0 +1,49 @@
+// Short names for the instructions that programs here are made of. This file is ours.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Path;
+
+// A line of a program: its bytes, and what they mean.
+fn asm(bytes: List<Nat>, i: Instr) → AsmLine { AsmLine(bytes = List::map(|x| bv(x, 8), bytes), instr = i) }
+
+namespace Asm {
+    // A signed distance, backwards.
+    fn back(n: Nat) → Bits(64) { BitVec::neg(bv(n, 64)) }
+
+    // Memory at a register, or at one register plus a scaled other.
+    fn at(base: Gpr) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = bv(0, 64), addressSize = Size16Up::b64) }
+
+    fn index(base, index: Gpr, scale: Scale) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), Some(Index(reg = index, scale = scale))), disp = bv(0, 64), addressSize = Size16Up::b64) }
+
+    fn mov(sz: Size, dst, src: Gpr) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::reg(Reg::low(sz, src))))) }
+
+    fn load(sz: Size, dst: Gpr, src: Address) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::mem(src)))) }
+
+    fn store(sz: Size, dst: Address, src: Gpr) → Instr { Instr::move(Move::mov(sz, TwoOperands::mem(dst, RegImm::reg(Reg::low(sz, src))))) }
+
+    fn alu(op: AluOp, sz: Size, dst, src: Gpr) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::reg(Reg::low(sz, src)))), FlagEffect::set)) }
+
+    fn aluLoad(op: AluOp, sz: Size, dst: Gpr, src: Address) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::mem(src))), FlagEffect::set)) }
+
+    fn inc(sz: Size, dst: Gpr) → Instr { Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, sz, Ndd::inPlace(RmwDest::reg(Reg::low(sz, dst))), FlagEffect::set)) }
+
+    fn cmp(sz: Size, a, b: Gpr) → Instr { Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::reg(Reg::low(sz, a), RegMemImm::reg(Reg::low(sz, b))))) }
+
+    // Compare memory with a register.
+    fn cmpMem(sz: Size, a: Address, b: Gpr) → Instr { Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::mem(a, RegImm::reg(Reg::low(sz, b))))) }
+
+    fn jcc(c: Cond, by': Bits(64)) → Instr { Instr::branch(Branch::jcc(c, Size16Up::b64, by')) }
+
+    fn jmp(by': Bits(64)) → Instr { Instr::branch(Branch::jmp(Size16Up::b64, by')) }
+
+    fn call(by': Bits(64)) → Instr { Instr::branch(Branch::call(Size16Up::b64, by')) }
+
+    fn ret → Instr { Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16))) }
+}

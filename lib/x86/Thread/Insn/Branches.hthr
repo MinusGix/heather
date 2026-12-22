@@ -220,7 +220,7 @@ namespace Follows {
 
     theorem ret(cx: Running, extra: Bits(16)): Follows(cx, false, false, Branch::run(Branch::ret(Size16Up::b64, extra)), |_| Act::branch(Branch::ret(Size16Up::b64, extra))) {
         let up = Bits::zext(64, extra);
-        then(cx := cx, a := false, b := false, c := false, Branch::popReturn(Size::b64), |la| Sem::bind(Branch::jumpTo(Size::b64, la), |_| Stack::moveStack(up)), Act::pop(Size::b64), |la, _| Act::bind(Act::jump(la), |_| Act::moveStack(up)), pop_return(cx), |la| then(cx := cx, a := false, b := false, c := false, Branch::jumpTo(Size::b64, la), |_| Stack::moveStack(up), Act::jump(la), |_, _| Act::moveStack(up), jump_to(cx, b := false, la), |_| move_stack(cx, b := false, up)))
+        then(cx := cx, a := false, b := false, c := false, Branch::popReturn(Size::b64), |la| Sem::bind(Branch::jumpTo(Size::b64, la), |_| Stack::moveStack(up)), Act::pop(Size::b64), |la, _| Act::bind(Act::jump(la), |_| Act::dropStack(up)), pop_return(cx), |la| then(cx := cx, a := false, b := false, c := false, Branch::jumpTo(Size::b64, la), |_| Stack::moveStack(up), Act::jump(la), |_, _| Act::dropStack(up), jump_to(cx, b := false, la), |_| drop_stack(cx, b := false, up)))
     }
 
     theorem jmp(cx: Running, by': Bits(64)): Follows(cx, false, false, Branch::run(Branch::jmp(Size16Up::b64, by')), |_| Act::branch(Branch::jmp(Size16Up::b64, by'))) { jump_by(cx, b := false, by') }

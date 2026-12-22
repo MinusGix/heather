@@ -1,0 +1,54 @@
+// Facts about words that programs need: what a condition says after CMP, and a few identities. This
+// file is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::data::bitvec;
+import std::num;
+import std::tactic;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Control;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+
+namespace Compare {
+    // JE and JNE.
+    theorem same64(a, b: Bits(64), h: beq(a - b, bv(0, 64)) == true): a == b { by bv_decide }
+
+    theorem same32(a, b: Bits(32), h: beq(a - b, bv(0, 32)) == true): a == b { by bv_decide }
+
+    theorem same16(a, b: Bits(16), h: beq(a - b, bv(0, 16)) == true): a == b { by bv_decide }
+
+    theorem same8(a, b: Bits(8), h: beq(a - b, bv(0, 8)) == true): a == b { by bv_decide }
+
+    theorem zero64(a, b: Bits(64), e: a == b): beq(a - b, bv(0, 64)) == true { by bv_decide }
+
+    theorem zero32(a, b: Bits(32), e: a == b): beq(a - b, bv(0, 32)) == true { by bv_decide }
+
+    theorem zero16(a, b: Bits(16), e: a == b): beq(a - b, bv(0, 16)) == true { by bv_decide }
+
+    theorem zero8(a, b: Bits(8), e: a == b): beq(a - b, bv(0, 8)) == true { by bv_decide }
+
+    theorem differs64(a, b: Bits(64), h: beq(a - b, bv(0, 64)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero64(a, b, e))) }
+
+    theorem differs32(a, b: Bits(32), h: beq(a - b, bv(0, 32)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero32(a, b, e))) }
+
+    theorem differs16(a, b: Bits(16), h: beq(a - b, bv(0, 16)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero16(a, b, e))) }
+
+    theorem differs8(a, b: Bits(8), h: beq(a - b, bv(0, 8)) == false, e: a == b): Empty { impossible_ft(chain(flip(h), zero8(a, b, e))) }
+
+    // JB and JAE: the carry says which is smaller, without signs.
+    theorem below64(a, b: Bits(64)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+
+    theorem below32(a, b: Bits(32)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+
+    theorem below8(a, b: Bits(8)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+}
+
+namespace Bits {
+    // XOR of a register with itself.
+    theorem cleared(x: Bits(64)): zext(64, zext(32, x) ^ zext(32, x)) == bv(0, 64) { by bv_decide }
+
+    theorem only_lane(x: Bits(8)): lane(x, 8, 0) == x { by bv_decide }
+}
