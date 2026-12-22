@@ -11,7 +11,7 @@ export import self::codata::coitree::bridge;
 export import self::codata::coitree::lag;
 export import self::codata::coitree::rec;
 
-inst fn CoTree_iteration(implicit E: Events) → Iterate(λ R => CoTree<R>(E)) { MkIterate(λ A B body a => CoTree_iter(E, body, a)) }
+inst fn CoTree::iteration(implicit E: Events) → Iterate(λ R => CoTree<R>(E)) { MkIterate(λ A B body a => CoTree::iter(E, body, a)) }
 
 // Read the counter, increment it, and return the old value.
 fn counter_tick() → ITree<Nat>(Events::sum(Events::state<Nat>(), Events::none())) { Vis(Inl(Get), λ n => Vis(Inl(Put(Succ(n))), λ _ => Ret(n))) }
@@ -23,7 +23,7 @@ theorem silent_result(n: Nat): CallSystem_Holds(Events::none(), CallSystem_tree<
 
 theorem silent_depth(): ITree::Deep<Nat>(Events::none(), Tau(Cut), 1) { Refl() }
 
-theorem coinductive_depth(): CoTree_approx<Nat>(Events::none(), 2, CoTree_spin(Events::none())) == Tau(Tau(Cut)) { Refl() }
+theorem coinductive_depth(): CoTree::approx<Nat>(Events::none(), 2, CoTree::spin(Events::none())) == Tau(Tau(Cut)) { Refl() }
 
 theorem silent_equivalence(n: Nat): Eutt<Nat>(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n))) { Lag_eutt(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n)), Lag_tau_r(Events::none(), CRet(Events::none(), n))) }
 
@@ -32,17 +32,17 @@ theorem silent_equivalence(n: Nat): Eutt<Nat>(Events::none(), CRet(Events::none(
 fn countdown_body(n: Nat) → CoTree<Nat>(Events::sum(Events::calls(Nat, Nat), Events::none())) {
     match n {
         Zero => CRet(Events::sum(Events::calls(Nat, Nat), Events::none()), 0),
-        Succ(k) => CoTree_call<Nat, Nat>(Events::none(), k)
+        Succ(k) => CoTree::call<Nat, Nat>(Events::none(), k)
     }
 }
 
 fn countdown_post(n, x: Nat) → Sort { x = 0 }
 
-theorem countdown_reaches(n: Nat): CoTree_Reaches<Nat>(Events::calls(Nat, Nat), Events::none(), countdown_post, λ k => k < n, countdown_body(n), countdown_post(n)) {
+theorem countdown_reaches(n: Nat): CoTree::Reaches<Nat>(Events::calls(Nat, Nat), Events::none(), countdown_post, λ k => k < n, countdown_body(n), countdown_post(n)) {
     match n {
         Zero => MkExists(1, Refl()),
         Succ(k) => MkExists(2, MkAnd<k < Succ(k), (x: Nat) → x = 0 → x = 0>(le_refl(Succ(k)), λ x ok => ok))
     }
 }
 
-theorem countdown_terminates(n: Nat): Exists<Nat>(λ x => And<CoReturns<Nat>(Events::none(), CoTree_rec(Events::calls(Nat, Nat), Events::none(), countdown_body, n), x), x = 0>) { CoTree_rec_total(Events::calls(Nat, Nat), Events::none(), countdown_body, countdown_post, λ i => i, countdown_reaches, n) }
+theorem countdown_terminates(n: Nat): Exists<Nat>(λ x => And<CoReturns<Nat>(Events::none(), CoTree::rec(Events::calls(Nat, Nat), Events::none(), countdown_body, n), x), x = 0>) { CoTree::rec_total(Events::calls(Nat, Nat), Events::none(), countdown_body, countdown_post, λ i => i, countdown_reaches, n) }

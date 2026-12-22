@@ -403,7 +403,7 @@ theorem ITree::refuses_map<A, B>(E: Events, stop: A → Sort, stop2: B → Sort,
 }
 
 // What stops a loop's pass: leaving it at a stop.
-fn Step_stops<A, B>(stop: B → Sort) → ITreeStep<A, B> → Sort {
+fn ITreeStep::stops<A, B>(stop: B → Sort) → ITreeStep<A, B> → Sort {
     λ x => match x {
         Continue(_) => Empty,
         TreeBreak(b) => stop(b)
@@ -412,7 +412,7 @@ fn Step_stops<A, B>(stop: B → Sort) → ITreeStep<A, B> → Sort {
 
 // A loop with at least as much fuel, whose body refuses where its pass
 // leaves at a stop, refuses where it does.
-theorem ITree::iter_refuses<A, B>(E: Events, stop: B → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A → ITree<ITreeStep<A, B>>(E), each: (a: A) → ITree::Refuses(E, Step_stops<A, B>(stop), body(a), body2(a)), n, m: Nat, le: n <= m): (a: A) → ITree::Refuses(E, stop, ITree::iter(E, n, body, a), ITree::iter(E, m, body2, a)) {
+theorem ITree::iter_refuses<A, B>(E: Events, stop: B → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A → ITree<ITreeStep<A, B>>(E), each: (a: A) → ITree::Refuses(E, ITreeStep::stops<A, B>(stop), body(a), body2(a)), n, m: Nat, le: n <= m): (a: A) → ITree::Refuses(E, stop, ITree::iter(E, n, body, a), ITree::iter(E, m, body2, a)) {
     match n generalizing (m, le) {
         Zero => λ a => Triv,
         Succ(k) with (ih) => match m generalizing (le) {
@@ -423,11 +423,11 @@ theorem ITree::iter_refuses<A, B>(E: Events, stop: B → Sort, body: A → ITree
                     TreeBreak(b) => Inr<stop(b),
                     (Ret(b): ITree<B>(E)) = Ret(b)>(Refl()),
                 };
-                let stopped: (x: ITreeStep<A, B>) → Step_stops<A, B>(stop)(x) → (v: ITree<B>(E)) → ITree::Refuses(E, stop, ITree::iter_next(E, k, body, x), v) = λ x => match x {
+                let stopped: (x: ITreeStep<A, B>) → ITreeStep::stops<A, B>(stop)(x) → (v: ITree<B>(E)) → ITree::Refuses(E, stop, ITree::iter_next(E, k, body, x), v) = λ x => match x {
                     Continue(_) => λ never v => false_elim(never),
                     TreeBreak(b) => λ stops v => Inl(stops),
                 };
-                ITree::refuses_bind(E, Step_stops<A, B>(stop), stop, body(a), body2(a), λ x => ITree::iter_next(E, k, body, x), λ x => ITree::iter_next(E, l, body2, x), each(a), step, stopped)
+                ITree::refuses_bind(E, ITreeStep::stops<A, B>(stop), stop, body(a), body2(a), λ x => ITree::iter_next(E, k, body, x), λ x => ITree::iter_next(E, l, body2, x), each(a), step, stopped)
             },
         },
     }

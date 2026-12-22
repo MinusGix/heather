@@ -307,7 +307,7 @@ theorem Program_refines_of_simulates<R>(E: Events, p: Program<R>(E), q: Program<
 // Loops
 // How two loop passes' outcomes correspond: going round again from related
 // states, or leaving with the same result.
-fn Step_Rel<A, A2, B>(R: A → A2 → Sort, x: ITreeStep<A, B>, y: ITreeStep<A2, B>) → Sort {
+fn ITreeStep::Rel<A, A2, B>(R: A → A2 → Sort, x: ITreeStep<A, B>, y: ITreeStep<A2, B>) → Sort {
     match x {
         Continue(a) => match y {
             Continue(a2) => R(a, a2),
@@ -327,10 +327,10 @@ fn ITree::stay<A2, B>(F: Events, a2: A2) → ITree<ITreeStep<A2, B>>(F) { Ret(Co
 // simulates it, or it makes no call and goes round again from a state related
 // to the spec's unchanged one (simulated by `ITree::stay`, which has no call
 // to offer).
-fn ITree::PassSim<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), a: A, a2: A2) → Sort { Or<ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => Step_Rel(R, x, y), body(a), body2(a2)), ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => Step_Rel(R, x, y), body(a), ITree::stay<A2, B>(F, a2))> }
+fn ITree::PassSim<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), a: A, a2: A2) → Sort { Or<ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), body(a), body2(a2)), ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), body(a), ITree::stay<A2, B>(F, a2))> }
 
 // One pass's outcome, continued.
-theorem ITree::sim_iter_next<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), n: Nat, ih: (a: A) → (a2: A2) → R(a, a2) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2)), x: ITreeStep<A, B>, y: ITreeStep<A2, B>): Step_Rel(R, x, y) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter_next(E, n, body, x), ITree::iter_next(F, n, body2, y)) {
+theorem ITree::sim_iter_next<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), n: Nat, ih: (a: A) → (a2: A2) → R(a, a2) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2)), x: ITreeStep<A, B>, y: ITreeStep<A2, B>): ITreeStep::Rel(R, x, y) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter_next(E, n, body, x), ITree::iter_next(F, n, body2, y)) {
     match x {
         Continue(a) => match y {
             Continue(a2) => λ(r: R(a, a2)) => ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2), Tau(ITree::iter(F, n, body2, a2)), Refl(), ih(a, a2, r)),
@@ -350,10 +350,10 @@ theorem ITree::sim_iter<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: C
         Zero => λ a a2 r => Triv,
         Succ(k) => λ a a2 r => {
             let ih = sim_iter(E, F, m, ct, R, body, body2, pass, k);
-            let cont = λ(x: ITreeStep<A, B>)(y: ITreeStep<A2, B>)(q: Step_Rel(R, x, y)) => ITree::sim_iter_next(E, F, m, ct, R, body, body2, k, ih, x, y, q);
+            let cont = λ(x: ITreeStep<A, B>)(y: ITreeStep<A2, B>)(q: ITreeStep::Rel(R, x, y)) => ITree::sim_iter_next(E, F, m, ct, R, body, body2, k, ih, x, y, q);
             match pass(a, a2, r) {
-                Inl(moves) => ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => Step_Rel(R, x, y), λ x y => x = y, body(a), body2(a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, moves),
-                Inr(stays) => ITree::sim_below(E, F, m, ct, λ x y => x = y, ITree::iter(E, Succ(k), body, a), ITree::iter(F, k, body2, a2), ITree::iter(F, Succ(k), body2, a2), ITree::iter_grows(F, k, body2, a2), ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, Succ(k), body, a), Tau(ITree::iter(F, k, body2, a2)), ITree::iter(F, k, body2, a2), Refl(), ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => Step_Rel(R, x, y), λ x y => x = y, body(a), ITree::stay<A2, B>(F, a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, stays))),
+                Inl(moves) => ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), λ x y => x = y, body(a), body2(a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, moves),
+                Inr(stays) => ITree::sim_below(E, F, m, ct, λ x y => x = y, ITree::iter(E, Succ(k), body, a), ITree::iter(F, k, body2, a2), ITree::iter(F, Succ(k), body2, a2), ITree::iter_grows(F, k, body2, a2), ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, Succ(k), body, a), Tau(ITree::iter(F, k, body2, a2)), ITree::iter(F, k, body2, a2), Refl(), ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), λ x y => x = y, body(a), ITree::stay<A2, B>(F, a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, stays))),
             }
         },
     }
