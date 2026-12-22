@@ -4,7 +4,7 @@ status: open
 labels: [tactics,bitvec,performance]
 area: tactics
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 Found while proving `add rax, rcx` correct on Rattle's x86 model (`lib/x86`).
@@ -31,3 +31,7 @@ Ideas, cheapest first:
 
 Until then, state word lemmas for any `n` (`docs/proof-guide.md`).
 `lib/x86/Examples/Add.hthr` is the real case.
+
+## Log
+
+- 2026-12-22: `by bv_decide` proves `BitVec::ofNat(toNat(a) + toNat(b)) == a + b` directly at 64 bits (`wrapped_sum` in `lib/std/tactic/bv/tests.hthr`), so the lemma for any `n` isn't needed for goals like this one. `rw` and `calc` themselves are unchanged.

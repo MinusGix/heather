@@ -1,10 +1,10 @@
 ---
 title: Certified bitvector decisions: bit-blast, external SAT, kerneltime LRAT check
-status: open
+status: closed
 labels: [proofs,solver,bitvec,x86,design,research]
 area: tactics
 created: 2026-09-24
-updated: 2026-11-17
+updated: 2026-12-22
 ---
 
 Build (or first cost) a **kerneltime decision procedure for bitvector goals
@@ -171,3 +171,4 @@ before a generator is worth writing.
   [[bv-decide-parallel-stages]], [[bv-decide-literal-cost]],
   [[bv-decide-hypotheses]], [[bv-decide-goal-shapes]],
   [[bv-decide-multiplication-split]], [[bv-decide-fast-counterexample]].
+- 2026-12-22: Works in K1 (`docs/tactics/bv-decide-design.md`). The certificate changed from LRAT over maps to data over packed words: a clause is one word with two bits per variable, and `run` in `lib/std/tactic/bv/clause.hthr` follows the steps. Gates cover whole words, so 64-bit addition takes two lines. Flags of the x86-64 model are proved at 64 bits. What is left has its own issues: [[bv-decide-literal-cost]], [[bv-decide-goal-shapes]], [[bv-decide-multiplication-split]], [[bv-decide-small-kernel-replay]].
