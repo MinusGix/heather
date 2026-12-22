@@ -1114,3 +1114,35 @@ fn only_irrelevant_types_equate_different_variables() {
         assert_eq!(env.def_eq(0, &con(0), &con(0), GAS), Ok(true), "{t:?}");
     }
 }
+
+/// Fields that are written out are compared as they are written, so calls in
+/// them are compared by their arguments. Projecting would run the calls.
+#[test]
+fn written_fields_are_compared_without_evaluating_them() {
+    let mut env = Env::default();
+    add(&mut env, structure(vec![Plain(nat()), Plain(nat())]));
+    let count = ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), var(0))), var(0)).expr();
+    let unary = pi(nat(), nat());
+    let spin = env.add(&def(unary.clone(), lam(nat(), count)), GAS).unwrap().start;
+    let pair = pi(nat(), con(0));
+    let made = env.add(&def(pair.clone(), lam(nat(), con(1).app(con(spin).app(var(0))).app(var(0)))), GAS).unwrap().start;
+    let other = env.add(&axiom(con(0)), GAS).unwrap().start;
+    let big = lit(1 << 60);
+    let copy = |x: &Expr| lam(nat(), var(0)).app(x.clone());
+    let run = |x: Expr| con(spin).app(x);
+    let both = |x: Expr, y: Expr| con(1).app(x).app(y);
+    for (name, x, y, same) in [
+        ("both written", both(run(big.clone()), zero()), both(run(copy(&big)), zero()), true),
+        ("after unfolding", con(made).app(big.clone()), both(run(copy(&big)), big.clone()), true),
+        ("on the right", both(run(copy(&big)), big.clone()), con(made).app(big.clone()), true),
+        ("last field differs", both(run(big.clone()), zero()), both(run(copy(&big)), lit(1)), false),
+        ("first field differs", both(lit(1), zero()), both(run(lit(1)), zero()), false),
+        ("equal once run", both(zero(), zero()), both(run(lit(3)), zero()), true),
+        ("one side unknown", both(zero(), zero()), con(other), false),
+    ] {
+        for db in &mut env.1 {
+            let (a, b) = (db.import(&x).unwrap(), db.import(&y).unwrap());
+            assert_eq!(db.def_eq(0, a, b, 5000), Ok(same), "{name}");
+        }
+    }
+}

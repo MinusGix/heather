@@ -39,6 +39,18 @@ impl Checker<'_> {
         Ok(Some((l, r)))
     }
 
+    /// The arguments of the constructor `ctor`, if unfolding definitions is
+    /// enough to find it at the head of a term.
+    pub(super) fn as_made(&mut self, mut t: T, ctor: u32) -> Result<Option<Arc<[T]>>> {
+        loop {
+            let Some(c) = self.as_applied(t)? else { return Ok(None) };
+            if c.id == ctor { return Ok(Some(c.args)); }
+            if self.db.prefix.get(c.id as usize).is_none_or(|c| c.body.is_none()) { return Ok(None); }
+            let Some(u) = self.unfold(t, &c)? else { return Ok(None) };
+            t = u;
+        }
+    }
+
     /// Evaluate two terms, unless there is a quick yes.
     pub(super) fn unlike_values(&mut self, x: T, y: T) -> Result<Option<(V, V)>> {
         let Some((l, r)) = self.unlike(x, y)? else { return Ok(None) };
