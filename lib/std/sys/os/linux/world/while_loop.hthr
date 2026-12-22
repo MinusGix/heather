@@ -79,7 +79,7 @@ theorem Io_while_pass<S, X>(c: S → Bool, b: S → S, l, r, k, end: S → CoTre
         false => λ h => {
             let s = p.state;
             let q = b(s);
-            IoFinish(Io_eutt_bridge(l(s), k(q), end(q), r(s), Eutt_trans(Events::none(), l(s), l(q), k(q), Io_tick_eutt(l(s), l(q), at(s, p.holds)), exit(q, h)), rest(q), tree_subst(h, λ y _ => Io_while_next<X>(r(s), r(q), end(q), y), next(s))))
+            IoFinish(Io_eutt_bridge(l(s), k(q), end(q), r(s), Eutt::trans(Events::none(), l(s), l(q), k(q), Io_tick_eutt(l(s), l(q), at(s, p.holds)), exit(q, h)), rest(q), tree_subst(h, λ y _ => Io_while_next<X>(r(s), r(q), end(q), y), next(s))))
         }
     }
 }
@@ -104,7 +104,7 @@ theorem Io_while_inside<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(E
 theorem Io_while_agrees_at<S, V, X>(c: S → Bool, b: S → S, k: S → CoTree<X>(Events::none()), ce: V → Bool, fe: V → Io → Mutated<Io, V>, rest: Mutated<Io, V> → CoTree<X>(Events::none()), world: S → Io, vals: S → V, h: WhileAgrees<S, V, X>(c, b, k, ce, fe, rest, world, vals), s: S, t: Bool): c(s) = t → Eutt<X>(Events::none(), Io_surface_while<S, X>(c, b, k, s), CoTree::bind(Events::none(), Io_while_from(t, ce, fe, vals(s), world(s)), rest)) {
     match t {
         true => λ holds => Io_while_inside(c, b, k, ce, fe, rest, world, vals, h, s, holds),
-        false => λ done => Io_eutt_bridge(Io_surface_while<S, X>(c, b, k, s), k(s), rest(MkMutated(world(s), vals(s))), CoTree::bind(Events::none(), CRet(Events::none(), MkMutated(world(s), vals(s))), rest), Io_surface_obs_at(c, b, k, s, false, done), h.same_rest(s), Eutt_bind_ret_l(Events::none(), MkMutated(world(s), vals(s)), rest))
+        false => λ done => Io_eutt_bridge(Io_surface_while<S, X>(c, b, k, s), k(s), rest(MkMutated(world(s), vals(s))), CoTree::bind(Events::none(), CRet(Events::none(), MkMutated(world(s), vals(s))), rest), Io_surface_obs_at(c, b, k, s, false, done), h.same_rest(s), Eutt::bind_ret_l(Events::none(), MkMutated(world(s), vals(s)), rest))
     }
 }
 
@@ -123,10 +123,10 @@ fn Io_state_rest<A, B>(m: Mutated<A, B>) → B { m.value }
 // A tree that reads as `f` reads as anything `f` agrees with up to silent
 // steps: how a lowering's theorem, stated of the program's meaning, is
 // carried to the surface method the bridge relates it to.
-theorem Io_reads_then<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io_Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), f(io), g(io))): Io_Reads(t, g) { λ io => Eutt_trans(Events::none(), Io_against_co(t, io), f(io), g(io), r(io), e(io)) }
+theorem Io_reads_then<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io_Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), f(io), g(io))): Io_Reads(t, g) { λ io => Eutt::trans(Events::none(), Io_against_co(t, io), f(io), g(io), r(io), e(io)) }
 
 // The same, the agreement given surface first, as a bridge states it.
-theorem Io_reads_back<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io_Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), g(io), f(io))): Io_Reads(t, g) { Io_reads_then(t, f, g, r, λ io => Eutt_sym(Events::none(), g(io), f(io), e(io))) }
+theorem Io_reads_back<R>(t: CoTree<R>(Events::linux()), f, g: Io → Partial<Mutated<Io, R>>, r: Io_Reads(t, f), e: (io: Io) → Eutt<Mutated<Io, R>>(Events::none(), g(io), f(io))): Io_Reads(t, g) { Io_reads_then(t, f, g, r, λ io => Eutt::sym(Events::none(), g(io), f(io), e(io))) }
 
 // A statement at every world and every `b`, at one `b`: what instantiates
 // a bridge's parameters while keeping its world first.

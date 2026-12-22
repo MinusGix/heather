@@ -25,7 +25,7 @@ theorem silent_depth(): ITree::Deep<Nat>(Events::none(), Tau(Cut), 1) { Refl() }
 
 theorem coinductive_depth(): CoTree::approx<Nat>(Events::none(), 2, CoTree::spin(Events::none())) == Tau(Tau(Cut)) { Refl() }
 
-theorem silent_equivalence(n: Nat): Eutt<Nat>(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n))) { Lag_eutt(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n)), Lag_tau_r(Events::none(), CRet(Events::none(), n))) }
+theorem silent_equivalence(n: Nat): Eutt<Nat>(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n))) { Lag::eutt(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n)), Lag::tau_r(Events::none(), CRet(Events::none(), n))) }
 
 // Each nonzero activation calls its predecessor. Two observations per
 // body suffice, independently of the depth of the resulting call stack.

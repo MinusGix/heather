@@ -13,7 +13,7 @@ theorem LinuxSimCo_back<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()
 
 theorem LinuxSimCo_sim_program<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s)): SimProgram(io, CoTree::program(Events::linux(), t), s) {
     let u = CoTree::after(Events::linux(), sim.drop, t);
-    Program_sim_refines(io, CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u), Eutt_after(Events::linux(), sim.drop, t).forward, s, Program_sim_of_paid(io, CoTree::program(Events::linux(), u), s, sim.paid))
+    Program_sim_refines(io, CoTree::program(Events::linux(), t), CoTree::program(Events::linux(), u), Eutt::after(Events::linux(), sim.drop, t).forward, s, Program_sim_of_paid(io, CoTree::program(Events::linux(), u), s, sim.paid))
 }
 
 theorem LinuxSimCo_sim_at<M>(io: LinuxIo<M>, t: CoTree<BitVec(64)>(Events::linux()), s: MachineState<M>, sim: LinuxSimCo<M>(io, t, s), n: Nat): Sim(io, CoTree::approx(Events::linux(), n, t), s) { LinuxSimCo_sim_program(io, t, s, sim, n) }
