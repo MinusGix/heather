@@ -42,18 +42,18 @@ fn Allowed({ n: Nat }, own: Rights, j: Fin(n), l: Label(n)) → Sort { (e: Excep
 
 // What a run of the machine must respect.
 record Undisturbed(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg))) {
-    // The processor that runs the thread, or none while the kernel has it.
-    runs: Nat → Option<Fin(n)>,
-    // Nobody else writes the thread's memory while it runs.
-    alone: (t: Nat, j: Fin(n), f: Frames, tables: Tables, mem: Bytewise) → runs(t) == Some(j) → Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, tables, j, Table::get(run.state(t).processors, j), run.state(t).mem, mem) → (a: Agent<Fin(n)>, e: MemEvent) → Label::access(run.label(t)) == Some(MkPair(a, e)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, tables, e),
-    // Only an interrupt or an exception takes the processor away.
-    stays: (t: Nat, j: Fin(n)) → runs(t) == Some(j) → ¬EntersKernel(j, run.label(t)) → runs(t + 1) == Some(j),
+    // Where the thread is while it runs, and none while the kernel has it.
+    runs: Nat → Option<Home(n)>,
+    // Nobody else writes the thread's memory or its page tables while it runs.
+    alone: (t: Nat, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) == Some(h) → Label::access(run.label(t)) == Some(MkPair(a, e)) → beq(a, Agent::processor(h.processor)) == false → Harmless(own, h.frames, h.tables, e),
+    // Only an interrupt or an exception takes the processor away or moves the thread.
+    stays: (t: Nat, h: Home(n)) → runs(t) == Some(h) → ¬EntersKernel(h.processor, run.label(t)) → runs(t + 1) == Some(h),
     // The kernel handles it, and later the thread is back with the same view, perhaps on another
-    // processor, in other frames and with other page tables. Until then no processor runs it.
-    returns: (t: Nat, j: Fin(n), v: View) → runs(t) == Some(j) → Shows(_, cfg, own, run.state(t), j, v) → EntersKernel(j, run.label(t)) → Allowed(own, j, run.label(t)) → Sigma(|u: Nat| Pair<Pair<Lt(t, u), (w: Nat) → Lt(t, w) → Lt(w, u) → runs(w) == None>, Sigma(|k: Fin(n)| Pair<runs(u) == Some(k), Pair<Shows(_, cfg, own, run.state(u), k, v), Table::get(run.state(u).processors, k).status == Status::ready>>)>),
+    // processor, in other frames and with other page tables.
+    returns: (t: Nat, h: Home(n), v: View) → runs(t) == Some(h) → Shows(_, cfg, own, run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own, h.processor, run.label(t)) → Sigma(|u: Nat| Pair<Pair<Lt(t, u), (w: Nat) → Lt(t, w) → Lt(w, u) → runs(w) == None>, Sigma(|g: Home(n)| Pair<runs(u) == Some(g), Pair<Shows(_, cfg, own, run.state(u), g, v), Table::get(run.state(u).processors, g.processor).status == Status::ready>>)>),
     // Interrupts and page faults don't stop an instruction forever: from some later time on, the kernel
     // is entered only after an instruction has completed.
-    settles: (t: Nat) → Sigma(|u: Nat| Pair<Le(t, u), (w: Nat, j: Fin(n)) → Le(u, w) → runs(w) == Some(j) → EntersKernel(j, run.label(w)) → Sigma(|x: Nat| Pair<Pair<Le(u, x), Lt(x, w)>, Sigma(|k: Fin(n)| Pair<runs(x) == Some(k), Completes(k, run.label(x))>)>)>),
+    settles: (t: Nat) → Sigma(|u: Nat| Pair<Le(t, u), (w: Nat, h: Home(n)) → Le(u, w) → runs(w) == Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(|x: Nat| Pair<Pair<Le(u, x), Lt(x, w)>, Sigma(|g: Home(n)| Pair<runs(x) == Some(g), Completes(g.processor, run.label(x))>)>)>),
     // Processors keep running.
     fair: Fair(n, run.state, run.label)
 }

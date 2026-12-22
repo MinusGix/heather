@@ -141,12 +141,17 @@ record Backed(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Fram
     early: (x: ReadAhead) → c.readAhead == Some(x) → EarlyRight(own, f, mem, x)
 }
 
-// Processor `j` of machine `s` shows the thread's view `v`.
-record Shows(n: Nat, cfg: Config(n), own: Rights, s: X86Machine(n), j: Fin(n), v: View) {
+// Where a thread is: the processor that runs it, the frames of its pages, and its page tables.
+record Home(n: Nat) {
+    processor: Fin(n),
     frames: Frames,
-    tables: Tables,
-    backed: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, frames, tables, j, Table::get(s.processors, j), s.mem, v.mem),
-    regs: View::Registers(v, Table::get(s.processors, j).regs)
+    tables: Tables
+}
+
+// Machine `s` shows the view `v` of the thread that is at `h`.
+record Shows(n: Nat, cfg: Config(n), own: Rights, s: X86Machine(n), h: Home(n), v: View) {
+    backed: Backed(_, cfg.cpu(h.processor), Config::isRam(cfg), own, h.frames, h.tables, h.processor, Table::get(s.processors, h.processor), s.mem, v.mem),
+    regs: View::Registers(v, Table::get(s.processors, h.processor).regs)
 }
 
 namespace MemEvent {
