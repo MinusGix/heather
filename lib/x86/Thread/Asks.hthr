@@ -12,6 +12,7 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Act;
+import x86::Thread::Count;
 import x86::Thread::Eager;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Next;
@@ -57,12 +58,13 @@ namespace Path {
         }
     }
 
+    // The instruction with `k` more to come takes what it leaves undefined from `us(k)`.
     fn Asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us: Nat → Undefined, at: Nat, rest: Code, s: State) → Sort {
         match fuel {
             Zero => Q(State::view(s)),
             Succ(fuel) => match rest {
                 Nil => Q(State::view(s)),
-                Cons(l, rest) => AskStep(own, code, stops, base, Q, |at, rest, s| Asks(own, code, stops, base, Q, fuel, |k| us(Succ(k)), at, rest, s), Instr::flow(l.instr), Eager::next(us(0), l.instr, AsmLine::size(l))(s), at + AsmLine::size(l), rest, s)
+                Cons(l, rest) => AskStep(own, code, stops, base, Q, |at, rest, s| Asks(own, code, stops, base, Q, fuel, us, at, rest, s), Instr::flow(l.instr), Eager::next(us(fuel), l.instr, AsmLine::size(l))(s), at + AsmLine::size(l), rest, s)
             }
         }
     }
@@ -112,21 +114,24 @@ namespace Path {
         }
     }
 
-    // What the author shows is what the path needs.
-    theorem asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us: Nat → Undefined, at: Nat, rest: Code, s: State, h: Asks(own, code, stops, base, Q, fuel, us, at, rest, s)): Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s)) {
-        match fuel generalizing (us, at, rest, s, h) {
+    // What the author shows is what the path needs. The path counts its instructions from the front.
+    theorem asks'(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, us, vs: Nat → Undefined, alike: (j, k: Nat) → Succ(j + k) == fuel → us(j) == vs(k), at: Nat, rest: Code, s: State, h: Asks(own, code, stops, base, Q, fuel, vs, at, rest, s)): Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s)) {
+        match fuel generalizing (us, alike, at, rest, s, h) {
             Zero => h,
             Succ(fuel) => match rest generalizing (h) {
                 Nil => h,
                 Cons(l, rest) => {
                     let us': Nat → Undefined = |k| us(Succ(k));
-                    let M = |at: Nat, rest: Code, s: State| Asks(own, code, stops, base, Q, fuel, us', at, rest, s);
+                    let M = |at: Nat, rest: Code, s: State| Asks(own, code, stops, base, Q, fuel, vs, at, rest, s);
                     let M' = |at: Nat, rest: Code, v: View| Leads(own, code, stops, base, Q, fuel, us', at, rest, v);
-                    have more: (at: Nat, rest: Code, s: State) → M(at, rest, s) → M'(at, rest, State::view(s)) = |at, rest, s, h| asks(own, code, stops, base, Q, fuel, us', at, rest, s, h);
+                    have more: (at: Nat, rest: Code, s: State) → M(at, rest, s) → M'(at, rest, State::view(s)) = |at, rest, s, h| asks'(own, code, stops, base, Q, fuel, us', vs, |j, k, e| alike(Succ(j), k, map_eq(|x: Nat| Succ(x), _, _, e)), at, rest, s, h);
                     let n = AsmLine::size(l);
-                    eq_subst_r(|o: Outcome<Unit>| Step(own, code, stops, base, Q, M', Instr::flow(l.instr), o, at + n, rest, State::view(s)), (Mirrors::next(us(0), l.instr, n)).at(s), ask_step(own, code, stops, base, Q, M, M', more, Instr::flow(l.instr), Eager::next(us(0), l.instr, n)(s), at + n, rest, s, h))
+                    have step: Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(vs(fuel), l.instr, n)(State::view(s)), at + n, rest, State::view(s)) = eq_subst_r(|o: Outcome<Unit>| Step(own, code, stops, base, Q, M', Instr::flow(l.instr), o, at + n, rest, State::view(s)), (Mirrors::next(vs(fuel), l.instr, n)).at(s), ask_step(own, code, stops, base, Q, M, M', more, Instr::flow(l.instr), Eager::next(vs(fuel), l.instr, n)(s), at + n, rest, s, h));
+                    eq_subst_r(|u: Undefined| Step(own, code, stops, base, Q, M', Instr::flow(l.instr), Act::next(u, l.instr, n)(State::view(s)), at + n, rest, State::view(s)), flip(alike(0, fuel, Refl())), step)
                 }
             }
         }
     }
+
+    theorem asks(own: Rights, code: Code, stops: List<Nat>, base: Linear, Q: Views, fuel: Nat, at: Nat, rest: Code, s: State, h: (us: Nat → Undefined) → Asks(own, code, stops, base, Q, fuel, us, at, rest, s), us: Nat → Undefined): Leads(own, code, stops, base, Q, fuel, us, at, rest, State::view(s)) { asks'(own, code, stops, base, Q, fuel, us, |k| us(fuel - Succ(k)), |j, k, e| map_eq(us, _, _, from_the_end(j, k, fuel, e)), at, rest, s, h(|k| us(fuel - Succ(k)))) }
 }

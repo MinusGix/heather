@@ -1,0 +1,48 @@
+// The three programs on the full machine: Rattle's model with all its processors, devices, store
+// buffers, page tables and interrupts, in every run that leaves the thread undisturbed.
+//
+// `own` is what the program was given, `all` what the whole thread has. This file is ours.
+import std::num;
+// workaround: [[import-order-breaks-tactics]]. This has to come before `Assumptions`.
+import x86::Thread::Placed;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Std::Fin::{ Fin };
+import x86::Thread::Assumptions;
+import x86::Thread::Calls;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Inside;
+import x86::Thread::Program;
+import x86::Thread::Programs::Memchr;
+import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::Sum;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Theorem;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+
+// At time `t` of a run, some processor is between two instructions of the thread, whose view is `v`.
+record Stands(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), t: Nat, v: View) {
+    home: Home(n),
+    runs: calm.runs(t) == Some(home),
+    ready: Table::get((run.state(t)).processors, home.processor).status == Status::ready,
+    shows: Shows(_, cfg, own, run.state(t), home, v)
+}
+
+namespace Eventually {
+    // What the instructions of `v` lead to, the machine gets to.
+    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { Q: Views }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), h: Eventually(own, Q, v)): Arrives(n, cfg, all, run, calm, Keeping(own, v.mem, Q), t) { one_thread(cfg, all, run, calm, Keeping(own, v.mem, Q), t, at.home, v, at.runs, at.ready, at.shows, inside(own := own, all := all, sub, Q := Q, v := v, h)) }
+}
+
+theorem Memchr::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Memchr::code), given: Memchr::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Memchr::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Memchr::Done(v), t := t, v := v, at, Memchr::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+theorem Memcpy::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Memcpy::code), given: Memcpy::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Memcpy::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Memcpy::Done(v), t := t, v := v, at, Memcpy::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+theorem Sum::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Sum::code), given: Sum::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Sum::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Sum::Done(v), t := t, v := v, at, Sum::works(own := own, base := v.rip, p, v, given, Refl())) }

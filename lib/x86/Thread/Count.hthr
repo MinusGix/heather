@@ -46,3 +46,5 @@ theorem next_at_most(i, n: Nat, h: i < n): i + 1 <= n { by omega }
 theorem eight_parts'(i, n, x, y: Nat, hx: x == i + (i + (i + (i + (i + (i + (i + (i + 0))))))), hy: y == n + (n + (n + (n + (n + (n + (n + (n + 0))))))), h: i < n): x + 8 <= y { by omega }
 
 theorem eight_parts(i, n: Nat, h: i < n): mul(8, i) + 8 <= mul(8, n) { eight_parts'(i, n, mul(8, i), mul(8, n), Refl(), Refl(), h) }
+
+theorem from_the_end(j, k, n: Nat, h: Succ(j + k) == n): j == sub(n, Succ(k)) { trans(j, sub(j + k, k), sub(n, Succ(k)), nflip(add_sub_cancel(j, k)), nunder(|n: Nat| sub(n, Succ(k)), h)) }
