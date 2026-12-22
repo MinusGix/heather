@@ -259,6 +259,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     fn key(&mut self, x: Local) -> Result<Key> {
         if let N::Var(i) = self.t.el.a.get(x) { return Ok(Key::Var(self.t.level() - 1 - i as usize)) }
+        // The parameters of a field's type can have names of their own.
+        let x = if self.is_path(x) { self.t.written(x, &mut HashMap::default())? } else { x };
         Ok(Key::Fun(self.t.name(x)?))
     }
 
@@ -404,7 +406,16 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     if self.t.el.a.is_closed(x) { return self.constant_of(x, t, line) }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
                 }
-                let N::Global(id, ls) = self.t.el.a.get(head) else { return self.refuse(x, "there is no form for a pair of this kind") };
+                let N::Global(id, ls) = self.t.el.a.get(head) else {
+                    // The variables that a loop or an `if` changes, together.
+                    let ty = self.t.whnf(ty)?;
+                    let N::Sigma(a, b) = self.t.el.a.get(ty) else { return self.refuse(x, "there is no form for a pair of this kind") };
+                    let (x, first) = self.field_value(&fields[0], a, line)?;
+                    let b = self.t.sub(b, x)?;
+                    let (y, second) = self.field_value(&fields[1], b, line)?;
+                    let x = self.t.put(N::Pair(ty, x, y))?;
+                    return self.hold(x, ty, &[first, second].concat())
+                };
                 let (x, at) = self.made(id, ls, head, params, &fields, line)?;
                 self.hold(x, ty, &at)
             }
@@ -671,9 +682,15 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             (View::Same(rule, found), _) => {
                 let [ty_, x, y, is] = self.equation(&rule, found, line)?;
                 let e = self.t.exp(y);
-                let rest = self.tail(e, ty, line.scope.clone(), dest)?;
+                let ty1 = self.t.shift(ty, 1)?;
+                let rest = self.tail(e, ty1, line.scope.clone(), dest)?;
                 let (p, env, out, h, y) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
                 let proof = self.t.call("read_same", &[ty_, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
+                // The source doesn't mention that proof.
+                let x = self.t.without(x)?;
+                let h = self.t.leave(proof)?;
+                let (p, env, r) = (self.program()?, self.t.at(line.scope.env)?, self.out(dest, x)?);
+                let proof = self.t.call("with_small", &[p, dest.ways, line.scope.ts, rest.code, env, r, h])?;
                 self.done(rest.code, proof, x, dest)
             }
             (View::Call { f, by, args }, To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
@@ -824,6 +841,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(out)
     }
 
+    /// A field, and where its parts are if it is there at run time.
+    fn field_value(&mut self, f: &Src, ty: Local, line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        if !self.runs(ty)? { return Ok((self.t.term(f)?, vec![])) }
+        let held = self.value(&Exp { head: f.clone(), args: vec![] }, ty, line)?;
+        Ok((self.held(held.term)?, held.at))
+    }
+
     /// A constructor with its run-time fields in scope.
     fn made(&mut self, id: u32, ls: u32, head: Local, params: Vec<Local>, fields: &[Src], line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
         let (mut x, mut at, mut inputs) = (self.t.apply(head, &params)?, vec![], params);
@@ -831,11 +855,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let rest = self.t.el.a.fields(self.t.el.module, id, ls, &inputs)?;
             let N::Pi(dom, _) = self.t.el.a.get(rest) else { return Err(err("missing field")) };
             let dom = self.t.copy(dom)?;
-            let arg = if self.runs(dom)? {
-                let held = self.value(&Exp { head: f.clone(), args: vec![] }, dom, line)?;
-                at.extend(held.at);
-                self.held(held.term)?
-            } else { self.t.term(f)? };
+            let (arg, more) = self.field_value(f, dom, line)?;
+            at.extend(more);
             x = self.t.apply(x, &[arg])?;
             inputs.push(arg);
         }

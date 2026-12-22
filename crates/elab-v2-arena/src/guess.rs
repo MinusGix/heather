@@ -71,7 +71,7 @@ impl Elab<'_, '_> {
             || !(matches!(self.ast[rhs].kind, X::Path(_) | X::Call(..)) || self.element(rhs).is_some()) { return Ok(None) }
         let Ok((x, t)) = self.tried(|el| el.infer(rhs, d))? else { return Ok(None) };
         self.reconsider(lhs, t, d)?;
-        self.a.attempt(self.module, t, E::NAT, true)?;
+        self.a.attempt(self.module, t, E::NAT, true).map_err(|e| e.at(self.ast[rhs].span))?;
         Ok(Some(x))
     }
 }

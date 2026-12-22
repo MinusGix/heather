@@ -93,7 +93,7 @@ impl Elab<'_, '_> {
     }
 
     /// An instance of one of the operator classes.
-    fn operator_instance(&mut self, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
+    pub(super) fn operator_instance(&mut self, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
         let Some(id) = self.module.library(HOME, &format!("Operator::{class}")) else { return Ok(None) };
         let head = self.a.put(Global(id, 0))?;
         let goal = self.a.apply(head, args)?;
@@ -106,7 +106,7 @@ impl Elab<'_, '_> {
     }
 
     /// A field of an instance: what it was given, and not the way to it.
-    fn revealed(&mut self, (instance, class): (E, E), field: &str, d: usize) -> Result<E> {
+    pub(super) fn revealed(&mut self, (instance, class): (E, E), field: &str, d: usize) -> Result<E> {
         let (x, _) = self.project(instance, class, field)?;
         self.opened(x, d)
     }
@@ -173,7 +173,7 @@ impl Elab<'_, '_> {
             && let Ok((y, other)) = self.tried(|el| el.infer(second, d))?
         {
             self.reconsider(first, other, d)?;
-            self.a.attempt(self.module, other, t, true)?;
+            self.a.attempt(self.module, other, t, true).map_err(|e| e.at(self.ast[second].span))?;
             y
         } else { self.check(second, t, d)? };
         Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })

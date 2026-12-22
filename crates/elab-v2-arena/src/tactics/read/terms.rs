@@ -16,7 +16,7 @@ const PLACES: &[(&str, &[&str])] = &[
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
     ("std::core::loop", &["Loop", "MkLoop", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "MkLower"]),
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
-        "read_if", "read_loop", "read_call", "read_same", "never", "read_never", "with_items", "grown"]),
+        "read_if", "read_loop", "read_call", "read_same", "with_small", "never", "read_never", "with_items", "grown"]),
     ("native::native", &["NativeCode", "MkNativeCode", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "MkPair", "Pair::fst", "Pair::snd"]),
@@ -393,7 +393,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         if text.chars().count() > 160 { text.chars().take(157).chain("...".chars()).collect() } else { text }
     }
 
-    fn written(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+    pub fn written(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         let mut y = x;
         while let N::App(..) = self.el.a.get(y) {

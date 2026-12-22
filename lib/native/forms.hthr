@@ -7,6 +7,8 @@
 // equation `e == f` says to read `f` in place of `e`.
 import std::core;
 import std::core::loop;
+import std::core::range;
+import std::num::operators;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
@@ -16,6 +18,8 @@ import std::data::bitvec::div;
 import std::data::bitvec::div_resize;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
+import std::data::bitvec::loop;
+import std::data::list::loop;
 import std::data::list::words;
 import self::table;
 import self::value;
@@ -180,6 +184,13 @@ namespace Form {
     theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::signed_right, w), MkPair(x, MkPair(c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
 }
 
+// ## Loops with `for`
+// Going over a list is counting over its places, and counting to a number that
+// a word holds is counting with a word.
+theorem each_counts<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), MkPair(xs, s)) == Loop::run(Loop::count(len(xs), λ i s h => body(at(xs, i, h), s)), MkPair(0, s)) { Loop::each_is_count(body, xs, s) }
+
+theorem counts_by_word<S>(w: Width, m: Nat, body: (i: Nat) → S → i < m → S, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) == m): Loop::run(Loop::count(m, body), MkPair(0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), MkPair(BitVec::ofNat(0), s)) { J(λ m p => (body: (i: Nat) → S → i < m → S) → Loop::run(Loop::count(m, body), MkPair(0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), MkPair(BitVec::ofNat(0), s)), λ body => Loop::count_is_by(BitVec::op_count(), x, body, s), p)(body) }
+
 register native Form::add;
 
 register native Form::sub;
@@ -261,3 +272,7 @@ register native Form::remainder;
 register native Form::udiv;
 
 register native Form::urem;
+
+register native each_counts;
+
+register native counts_by_word;

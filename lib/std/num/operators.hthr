@@ -59,6 +59,15 @@ namespace Operator {
         position: A → Nat
     }
 
+    // `for i in n`, which counts from `first` up to `n`.
+    class Count<A: Sort> {
+        number: A → Nat,
+        first: A,
+        next: A → A,
+        starts: number(first) == 0,
+        steps: (i, n: A) → number(i) < number(n) → number(next(i)) == number(i) + 1,
+    }
+
     // `xs[i]`. The proof that `i` is in range is found with `omega`.
     class Index<C: Sort, I: Sort, A: Sort>: Sort(1) {
         within: C → I → Sort,

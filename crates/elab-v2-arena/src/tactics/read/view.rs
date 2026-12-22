@@ -45,7 +45,50 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
+impl View {
+    /// Whether code has to compute it before a field of it can be used.
+    fn stored(&self) -> bool { matches!(self, View::Cases(_) | View::Loop { .. } | View::Call { .. } | View::Same(..)) }
+}
+
 impl Reader<'_, '_, '_> {
+    /// The type of something that is stored.
+    fn type_of_view(&mut self, view: &View) -> Result<Local> {
+        let ty = match view {
+            View::Loop { r, .. } => return Ok(*r),
+            View::Same(rule, found) => {
+                let forms::Does::Same { ty, .. } = rule.does else { unreachable!() };
+                let env = self.filled(found);
+                self.t.term(&Src { x: ty, ..env })?
+            }
+            View::Cases(c) => {
+                let on = self.view_term(&c.on)?;
+                let mut ty = self.t.apply(c.motive, &[on])?;
+                for x in &c.extra {
+                    ty = self.t.whnf(ty)?;
+                    let N::Pi(_, b) = self.t.el.a.get(ty) else { return Err(err("`read`: a match has too many arguments")) };
+                    let x = self.t.term(x)?;
+                    ty = self.t.sub(b, x)?;
+                }
+                ty
+            }
+            View::Call { f, args, .. } => {
+                let N::Global(id, ls) = self.t.el.a.get(*f) else { return Err(err("`read`: a call of something else than a function")) };
+                let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
+                let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
+                let mut ty = self.t.copy(ty)?;
+                for x in args {
+                    ty = self.t.whnf(ty)?;
+                    let N::Pi(_, b) = self.t.el.a.get(ty) else { return Err(err("`read`: a call has too many arguments")) };
+                    let x = self.t.term(x)?;
+                    ty = self.t.sub(b, x)?;
+                }
+                ty
+            }
+            _ => return Err(err("`read`: a field of something without a type")),
+        };
+        self.t.whnf(ty)
+    }
+
     /// The view as a term again, for messages and for proofs.
     pub(super) fn view_term(&mut self, view: &View) -> Result<Local> {
         let (mut x, args) = match view {
@@ -161,7 +204,11 @@ impl Reader<'_, '_, '_> {
                     match self.view(Exp { head: self.t.child(&head, p), args: vec![] }, line)? {
                         View::Make { fields, .. } => e.head = fields[usize::from(!first)].clone(),
                         view => {
-                            let x = self.view_term(&view)?;
+                            let x = if view.stored() {
+                                let ty = self.type_of_view(&view)?;
+                                let held = self.value_of(view, ty, line)?;
+                                self.held(held.term)?
+                            } else { self.view_term(&view)? };
                             let x = self.t.put(if first { N::Fst(x) } else { N::Snd(x) })?;
                             if e.args.is_empty() && let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
                             return Ok(View::Opaque(x))
@@ -238,11 +285,6 @@ impl Reader<'_, '_, '_> {
             let x = args.pop().unwrap();
             return Ok(Some(View::ToNat(self.t.term(&args[0])?, x)))
         }
-        if id == self.t.id("Loop::run") && have == 4 {
-            let mut args = Self::take(e, 4);
-            let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
-            return Ok(Some(View::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start }))
-        }
         if let Some(rules) = self.rules.get(&id).cloned() {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             for rule in rules {
@@ -255,6 +297,12 @@ impl Reader<'_, '_, '_> {
                     }))
                 }
             }
+        }
+        // A loop that no theorem puts in another form.
+        if id == self.t.id("Loop::run") && have == 4 {
+            let mut args = Self::take(e, 4);
+            let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
+            return Ok(Some(View::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start }))
         }
         if let Some(&native) = self.natives.get(&id) {
             let args = Self::take(e, have);
@@ -272,8 +320,7 @@ impl Reader<'_, '_, '_> {
                 match view {
                     View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
                     view => {
-                        let stored = matches!(view, View::Cases(_) | View::Loop { .. } | View::Call { .. } | View::Same(..));
-                        let x = if stored {
+                        let x = if view.stored() {
                             let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                             let ty = self.t.put(N::Global(of_struct, ls))?;
                             let ty = self.t.apply(ty, &inputs)?;

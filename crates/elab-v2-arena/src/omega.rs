@@ -148,7 +148,7 @@ impl Module {
                 match state.env.add(&entry, GAS) {
                     // The fast kernel has checked this definition and checks
                     // the finished proof. Tactics can work without its body.
-                    Err(k::Error::Fuel) if let k::Decl::Def { univ_params, ty, .. } = entry => {
+                    Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { univ_params, ty, .. } = entry => {
                         state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
                     }
                     added => { added?; }

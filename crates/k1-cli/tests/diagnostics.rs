@@ -235,10 +235,13 @@ fn a_loop_says_why_it_was_refused() {
         ("while x == 3 decreasing y { x = x - 1; }", "while decrease proof failed: omega: counterexample to "),
         // One arm leaves the measure as it was.
         ("while 0 < x decreasing x { if y == 0 { x = x - 1; } else { y = 0; } }", "while decrease proof failed: omega: counterexample to "),
-        ("while 0 < x { x = x - 1; }", "K1 requires a bound, fuel or decreasing measure for while."),
+        // The distance is found, and doesn't go down.
+        ("while 0 < x { x = x + 1; }", "nothing shows that this loop ends: counterexample to "),
+        ("while x < y { }", "nothing shows that this loop ends: counterexample to "),
+        ("while x == 3 { x = x - 1; }", "nothing in this condition is a distance that could go down"),
         ("while f(x) decreasing x { x = x - 1; }", "no `Decide` instance"),
         ("for i in 3 { i = 1; }", "local var"),
-        ("for i in true { x = i; }", "expected List"),
+        ("for i in true { x = i; }", "`for` can't go over `Bool`. It takes a number, a list, or a type with an instance of `Operator::Count`"),
         ("for i in 2 { let wrong: i == 0 = Refl(); }", "`Refl()` proves an equality only when both sides compute to the same value"),
     ] {
         let source = format!("import std::core;\naxiom f(n: Nat): Sort;\nfn g(a, b: Nat) → Nat {{\n    var x = a; var y = b;\n    {body}\n    x\n}}");

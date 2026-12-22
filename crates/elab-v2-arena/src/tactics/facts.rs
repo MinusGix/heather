@@ -210,7 +210,7 @@ fn up(t: &E, by: usize) -> k::Result<E> { k::Fuel::new(GAS).shift(t, by, 0) }
 
 impl Problem<'_> {
     fn unknown(&mut self, term: E, reduced: Option<E>, literal: Option<Vec<u64>>) -> E {
-        let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced;
+        let same = |u: &Unknown| u.term == term || reduced.is_some() && u.reduced == reduced || literal.is_some() && u.literal == literal;
         let i = self.unknowns.iter().position(same)
             .or_else(|| if literal.is_none() { self.convertible(&term) } else { None })
             .unwrap_or_else(|| {
@@ -246,7 +246,11 @@ impl Problem<'_> {
     fn number(&mut self, t: &E, d: usize) -> Result<E> {
         if d > 200 { return Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit")) }
         if let Some(t) = self.linear(t, d)? { return Ok(t) }
-        if t.loose_bvars() == 0 && let Some(value) = self.value(t) { return self.number(&value, d + 1) }
+        if t.loose_bvars() == 0 && let Some(value) = self.value(t) {
+            // A large one keeps its spelling. Few proofs need its value.
+            let large = match &*value { NatLit(n) if *n > LARGE => vec![*n], NatBig(n) => n.clone(), _ => return self.number(&value, d + 1) };
+            return Ok(self.unknown(t.clone(), None, Some(large)))
+        }
         if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
             return Ok(self.unknown(t.clone(), None, None))
         }
@@ -282,7 +286,10 @@ impl Problem<'_> {
                 if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) =>
                 binary(self.signature.add, self.number(n, d + 1)?, self.number(base, d + 1)?),
             _ => {
-                let plain = super::super::omega::predecessors(t, self.env, &mut k::Fuel::new(GAS))?;
+                let plain = match super::super::omega::predecessors(t, self.env, &mut k::Fuel::new(SHORT)) {
+                    Err(k::Error::Fuel | k::Error::Depth) => return Ok(None),
+                    plain => plain?,
+                };
                 if plain == *t { return Ok(None) }
                 return self.linear(&plain, d + 1)
             }
@@ -347,6 +354,8 @@ impl Problem<'_> {
         self.cases += 1;
         let failed = match self.leaf(known, wanted, under) {
             Err(e @ Failure::Fits(_)) => e,
+            // Too hard as it is. Knowing which case it is can make it easy.
+            Err(Failure::Other(e)) if !choices.is_empty() && e.message.starts_with("omega: exhausted fuel") => Failure::Other(e),
             done => return done,
         };
         let Some((choice, rest)) = choices.split_first() else { return Err(failed) };
@@ -385,8 +394,9 @@ impl Problem<'_> {
         let goal = numbered(goal, &used, known.len())?;
         match self.laws.prove(&telescope, &goal, GAS) {
             Ok(k::Decl::Def { body, .. }) => {
-                let terms = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
-                Ok(body.apps(terms).apps(known.iter().map(|x| x.proof.clone())))
+                let mut args = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
+                args.extend(known.iter().map(|x| x.proof.clone()));
+                Ok(needed(&body, args)?)
             }
             Ok(_) => Err(err("omega expected a proof").into()),
             Err(OmegaError::Unproved(values)) => Err(Failure::Fits(values.into_iter().flatten()
@@ -398,6 +408,24 @@ impl Problem<'_> {
             Err(OmegaError::Unsupported) => Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)").into()),
         }
     }
+}
+
+/// A function of all these arguments, applied only to those that it uses.
+fn needed(f: &E, args: Vec<E>) -> k::Result<E> {
+    let (mut doms, mut body) = (vec![], f.clone());
+    for _ in &args {
+        let Lam(a, b) = &*body else { return Err(k::Error::Mismatch) };
+        doms.push(a.clone());
+        body = b.clone();
+    }
+    let mut kept = vec![];
+    for (dom, x) in doms.into_iter().zip(args).rev() {
+        if mentions(&body, 0) {
+            body = Lam(dom, body).expr();
+            kept.push(x);
+        } else { body = k::Fuel::new(GAS).sub(&body, &Zero.expr())? }
+    }
+    Ok(body.apps(kept.into_iter().rev()))
 }
 
 /// A proof read outside of a case, `under` earlier ones and its own binder.
@@ -491,6 +519,12 @@ impl Elab<'_, '_> {
 
     fn with_facts(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E]) -> Result<E> {
         let compare = self.module.library("std::num::nat", "le_of_leb");
+        let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
+        let pow = self.module.library("std::num::nat", "pow");
+        let power = |t: &E| match signature.pair(t, pow) {
+            Some((b, n)) if matches!(**b, NatLit(2)) => if let NatLit(n) = **n { Some(n) } else { None },
+            _ => None,
+        };
         let el = &*self;
         let laws = el.state().omega.as_ref().ok_or_else(|| err("omega needs Nat arithmetic"))?;
         let env = &el.state().env;
@@ -539,24 +573,38 @@ impl Elab<'_, '_> {
             }
             if before == (live.len(), assumed.len()) { break }
         }
-        // How the large literals compare.
+        // How the large literals compare. Each is more than the one before it by
+        // more than the small numbers here add up to.
         let mut large: Vec<_> = live.iter().filter_map(|&i| p.unknowns[i].literal.clone().map(|n| (n, i))).collect();
         large.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev())));
-        let mut last = (vec![LARGE], NatLit(LARGE).expr(), NatLit(LARGE).expr());
+        let mut most = 16;
+        for t in known.iter().map(|x| &x.claim).chain(choices.iter().map(|x| &x.claim)).chain([&wanted]) { largest(t, &mut most) }
+        let j = u64::from((8 * most).ilog2());
+        let mut last: Option<(Vec<u64>, E, E)> = None;
         for (n, i) in large {
             let (here, term) = (Const(FIRST - i as u32, vec![]).expr(), p.unknowns[i].term.clone());
-            let gap = k1_arena::nat::sub(&n, &last.0).unwrap_or_default();
-            let sum = |x: &E, k: u64| Const(signature.add, vec![]).expr().apps([NatLit(k).expr(), x.clone()]);
-            let near = match gap[..] { [] => Some(0), [k] if k <= LARGE => Some(k), _ => None };
-            if let Some(k) = near {
-                known.push(Known { claim: Id(Nat.expr(), sum(&last.1, k), here.clone()).expr(), proof: Refl(Nat.expr(), term.clone()).expr() });
+            let sum = |x: Option<&E>, k: u64| match x {
+                Some(x) => Const(signature.add, vec![]).expr().apps([NatLit(k).expr(), x.clone()]),
+                None => NatLit(k).expr(),
+            };
+            let (unknown, before) = (last.as_ref().map(|l| &l.1), last.as_ref().map(|l| &l.2));
+            let gap = k1_arena::nat::sub(&n, last.as_ref().map_or(&[], |l| &l.0)).unwrap_or_default();
+            if let [k] = gap[..] && k < 1 << j {
+                known.push(Known { claim: Id(Nat.expr(), sum(unknown, k), here.clone()).expr(), proof: Refl(Nat.expr(), term.clone()).expr() });
             } else if let Some(law) = compare {
                 let ty = env.decl(law)?.ty.clone();
                 let yes = truth(&ty).ok_or_else(|| err("omega: le_of_leb"))?;
-                known.push(Known { claim: Const(signature.le, vec![]).expr().apps([sum(&last.1, 1), here.clone()]),
-                    proof: Const(law, vec![]).expr().apps([sum(&last.2, 1), term.clone(), yes]) });
+                let call = |law, numbers: &[u64], shown: usize| Const(law, vec![]).expr()
+                    .apps(numbers.iter().map(|&n| NatLit(n).expr())).apps(vec![yes.clone(); shown]);
+                // The kernel would count to a power of two to find its value.
+                let proof = match (before.map(power), power(&term), large_power, power_gap) {
+                    (None, Some(n), Some(law), _) if n >= j => call(law, &[j, n], 1),
+                    (Some(Some(m)), Some(n), _, Some(law)) if m >= j && n > m => call(law, &[j, m, n], 2),
+                    _ => Const(law, vec![]).expr().apps([sum(before, 1 << j), term.clone(), yes]),
+                };
+                known.push(Known { claim: Const(signature.le, vec![]).expr().apps([sum(unknown, 1 << j), here.clone()]), proof });
             }
-            last = (n, here, term);
+            last = Some((n, here, term));
         }
         match p.settle(&known, &choices, (goal, &wanted), el, 0) {
             Ok(proof) => Ok(proof),
@@ -570,6 +618,12 @@ impl Elab<'_, '_> {
             }
         }
     }
+}
+
+/// The largest of the literals that the search computes with.
+fn largest(t: &E, most: &mut u64) {
+    if let NatLit(n) = **t && n <= LARGE { *most = n.max(*most) }
+    let _ = t.map(most, |most, x, _| { largest(x, most); Ok(x.clone()) }, |_, l| Ok(l.clone()));
 }
 
 /// `Refl(true)`, taken from the last assumption of `(a, b, leb(a, b) == true): a <= b`.

@@ -7,6 +7,7 @@
 use super::{condition::{Condition, is_loop, statements}, *};
 
 const LOOP: &str = "std::core::loop";
+const RANGE: &str = "std::core::range";
 const PAIR: &str = "std::core::pair";
 const LIST: &str = "std::data::list::core";
 
@@ -127,6 +128,8 @@ pub(super) enum Head {
     While(Index, Option<Index>),
     /// The name of the number, and the end.
     Count(SymId, E),
+    /// The same in another type, with its `Operator::Count`.
+    CountBy(SymId, Typed, Typed),
     /// The name and type of an item, and the list.
     Each(SymId, E, Typed),
 }
@@ -409,6 +412,7 @@ impl Elab<'_, '_> {
         match head {
             Head::While(..) => {}
             Head::Count(i, _) => self.ctx.push((Some(i), E::NAT)),
+            Head::CountBy(i, (_, ty), _) => self.ctx.push((Some(i), ty)),
             Head::Each(a, item, (_, list)) => {
                 self.ctx.push((Some(a), item));
                 let list = self.a.shift(list, 1)?;
@@ -433,10 +437,20 @@ impl Elab<'_, '_> {
                 }
                 Some(c)
             }
-            Head::Count(_, n) => {
+            Head::Count(..) | Head::CountBy(..) => {
                 let lt = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[3];
                 let lt = self.a.put(Global(lt, 0))?;
-                let (i, n) = (self.a.put(Var(bound - 1))?, self.a.shift(n, bound)?);
+                let mut ends = [self.a.put(Var(bound - 1))?, E::NAT];
+                match head {
+                    Head::Count(_, n) => ends[1] = self.a.shift(n, bound)?,
+                    Head::CountBy(_, (n, _), by) => {
+                        ends[1] = self.a.shift(n, bound)?;
+                        let by = (self.a.shift(by.0, bound)?, self.a.shift(by.1, bound)?);
+                        for x in &mut ends { *x = self.counting(by, "number", Some(*x), d)? }
+                    }
+                    _ => unreachable!(),
+                }
+                let [i, n] = ends;
                 let below = self.a.apply(lt, &[i, n])?;
                 let level = self.carrier_level(below, d)?;
                 let sort = self.a.put(Sort(level))?;
@@ -502,6 +516,11 @@ impl Elab<'_, '_> {
                 parts.extend([(n, E::NAT), (self.a.put(Lam(E::NAT, f))?, self.pi(E::NAT, ty)?)]);
                 ("Loop::count", ["Loop::count_unfold", "Loop::count_next"])
             }
+            Head::CountBy(_, n, by) => {
+                let (f, ty) = self.from_state(&state, lead, (whole, out))?;
+                parts.extend([by, n, (self.a.put(Lam(n.1, f))?, self.pi(n.1, ty)?)]);
+                ("Loop::count_by", ["Loop::count_by_unfold", "Loop::count_by_next"])
+            }
             Head::Each(_, item, _) => {
                 let (f, ty) = self.from_state(&state, lead, (whole, out))?;
                 // The body can't see the rest of the list.
@@ -510,7 +529,8 @@ impl Elab<'_, '_> {
                 ("Loop::each", ["Loop::each_unfold"; 2])
             }
         };
-        let (term, loop_ty) = self.known_call(LOOP, name, &parts)?;
+        let home = if matches!(head, Head::CountBy(..)) { RANGE } else { LOOP };
+        let (term, loop_ty) = self.known_call(home, name, &parts)?;
         let call = self.record(stmt, (term, loop_ty))?;
         let call = (call, loop_ty);
         let at = self.loops.len() - 1;
@@ -539,6 +559,19 @@ impl Elab<'_, '_> {
                 after = self.paired((more, E::NAT), (next, up))?.0;
                 self.ctx.pop();
                 parts.push((first, E::NAT));
+            }
+            Head::CountBy(_, (_, ty), by) => {
+                let up = |el: &mut Self, x| el.a.shift(x, bound + 1);
+                let (more_ty, by) = (up(self, ty)?, (up(self, by.0)?, up(self, by.1)?));
+                let ty = self.a.shift(ty, bound)?;
+                start = self.paired((first, ty), start)?;
+                let i = self.a.shift(first, 1)?;
+                let more = self.counting(by, "next", Some(i), d)?;
+                let up = self.a.shift(result, 1)?;
+                self.ctx.push((None, claim.0));
+                after = self.paired((more, more_ty), (next, up))?.0;
+                self.ctx.pop();
+                parts.push((first, ty));
             }
             Head::Each(_, _, (_, list)) => {
                 let list = self.a.shift(list, bound)?;
@@ -570,17 +603,29 @@ impl Elab<'_, '_> {
             }
         } else { (self.a.put(App(run, after))?, unfold[0]) };
         let ty = self.a.put(Id(result, left, right))?;
-        let proof = self.known_call(LOOP, unfold, &parts)?.0;
+        let proof = self.known_call(home, unfold, &parts)?.0;
         self.equation(at, outer, (proof, ty))?;
         self.lets.truncate(lets);
 
         let start = match head {
             Head::While(..) => (initial, state.ty),
             Head::Count(..) => { let zero = self.a.put(Zero)?; self.paired((zero, E::NAT), (initial, state.ty))? }
+            Head::CountBy(_, (_, ty), by) => {
+                let first = self.counting(by, "first", None, d)?;
+                self.paired((first, ty), (initial, state.ty))?
+            }
             Head::Each(_, _, list) => self.paired(list, (initial, state.ty))?,
         };
         let run = self.running(call, 0)?.0;
         self.a.put(App(run, start.0))
+    }
+
+    /// A field of `Operator::Count`.
+    fn counting(&mut self, by: Typed, field: &str, x: Option<E>, d: usize) -> Result<E> {
+        let f = self.revealed(by, field, d)?;
+        let Some(x) = x else { return Ok(f) };
+        let x = self.a.put(App(f, x))?;
+        self.a.beta(x)
     }
 
     /// What a `for` goes over: a number, or a list. Other types with the
@@ -589,7 +634,12 @@ impl Elab<'_, '_> {
         let (x, ty) = self.infer(iter, d)?;
         let ty = self.a.whnf(self.module, ty, d)?;
         if self.a.get(ty) == Nat { return Ok(Head::Count(capture, x)) }
-        let shape = self.state_shape(ty, true).map_err(|e| e.at(self.ast[iter].span))?;
+        if let Some(by) = self.operator_instance("Count", &[ty])? { return Ok(Head::CountBy(capture, (x, ty), by)) }
+        let shape = match self.state_shape(ty, true) {
+            Err(e) if !e.is_resource_error() => return Err(tactics::err(format!("`for` can't go over `{}`. It takes a number, a list, \
+                or a type with an instance of `Operator::Count`", self.format_local(ty, self.ctx.len()))).at(self.ast[iter].span)),
+            shape => shape?,
+        };
         let item = shape.element.unwrap();
         let id = self.library(LIST, "List")?;
         if let (Global(own, _), _) = self.a.head_args(ty) && own == id { return Ok(Head::Each(capture, item, (x, ty))) }

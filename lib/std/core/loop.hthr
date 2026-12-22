@@ -170,6 +170,27 @@ theorem Condition::choose_bit_plain<P, A>(d: Decide<P>, yes: P → A, no, plain:
 
 theorem Condition::choose_plain<P, A>(d: Decide<P>, yes: P → A, no, plain: A, same: (h: P) → yes(h) == plain): Condition::choose(d, yes, no) == Bool::select(d.bit, plain, no) { Condition::choose_bit_plain(d, yes, no, plain, same, d.bit, Refl()) }
 
+theorem Condition::choose_bit_is<P, A>(d: Decide<P>, yes: P → A, no, x: A, held: (h: P) → x == yes(h), failed: ¬P → x == no, bit: Bool): (e: d.bit == bit) → x == Condition::choose_bit(d, yes, no, bit, e) {
+    match bit {
+        false => λ e => failed(Condition::no(d, e)),
+        true => λ e => held(Condition::yes(d, e))
+    }
+}
+
+// What an `if` gives is what each branch gives, where it is taken.
+theorem Condition::choose_is<P, A>(d: Decide<P>, yes: P → A, no, x: A, held: (h: P) → x == yes(h), failed: ¬P → x == no): x == Condition::choose(d, yes, no) { Condition::choose_bit_is(d, yes, no, x, held, failed, d.bit, Refl()) }
+
+theorem Condition::choose_bit_same<P, A>(d: Decide<P>, f, g: P → A, a, b: A, held: (h: P) → f(h) == g(h), failed: ¬P → a == b, bit: Bool): (e: d.bit == bit) → Condition::choose_bit(d, f, a, bit, e) == Condition::choose_bit(d, g, b, bit, e) {
+    match bit {
+        false => λ e => failed(Condition::no(d, e)),
+        true => λ e => held(Condition::yes(d, e))
+    }
+}
+
+theorem Condition::choose_same<P, A>(d: Decide<P>, f, g: P → A, a, b: A, held: (h: P) → f(h) == g(h), failed: ¬P → a == b): Condition::choose(d, f, a) == Condition::choose(d, g, b) { Condition::choose_bit_same(d, f, g, a, b, held, failed, d.bit, Refl()) }
+
+theorem Condition::choose_no<P, A>(d: Decide<P>, yes: P → A, no: A, n: ¬P): Condition::choose(d, yes, no) == no { flip(Condition::choose_is(d, yes, no, no, λ h => false_elim(n(h)), λ n => Refl())) }
+
 // One round of a loop with a test: go on from `after` while it holds, or else
 // answer with `result`.
 fn Pass::when_bit<S, R, P>(m: S → Nat, s: S, d: Decide<P>, after: P → S, less: (h: P) → m(after(h)) < m(s), result: R, bit: Bool) → d.bit == bit → Pass<S, R>(m, s) {
@@ -225,6 +246,8 @@ theorem count_end(i, n: Nat, le: i <= n, stop: ¬(i < n)): i == n { by omega }
 // What holds before round `i`, for each `i`, holds at the end for `n`.
 theorem Loop::count_rule<S>({ n: Nat }, { body: (i: Nat) → S → i < n → S }, l: Loop<Pair<Nat, S>, S>, same: l == Loop::count(n, body), I: Nat → S → Sort, keeps: (i: Nat) → (s: S) → (h: i < n) → I(i, s) → I(Succ(i), body(i, s, h)), s: S, start: I(0, s)): I(n, Loop::run(l, MkPair(0, s))) { @Loop::repeat_rule(Pair<Nat, S>, S, λ p => sub(n, p.fst), λ p => p.fst < n, λ p => Nat::le_decide(), λ p h => MkPair(p.fst + 1, body(p.fst, p.snd, h)), λ p h => count_less(p.fst, n, h), λ p => p.snd, l, same, λ p => And<p.fst <= n, I(p.fst, p.snd)>, λ r => I(n, r), λ p h i => MkAnd(next_at_most(p.fst, n, h), eq_subst_l(λ k => I(k, body(p.fst, p.snd, h)), next_number(p.fst), keeps(p.fst, p.snd, h, i.right))), λ p stop i => eq_subst_l(λ k => I(k, p.snd), flip(count_end(p.fst, n, i.left, stop)), i.right), MkPair(0, s), MkAnd(nat_nonneg(n), start)) }
 
+theorem Loop::count_done<S>(n: Nat, body: (i: Nat) → S → i < n → S, i: Nat, s: S, stop: ¬(i < n)): Loop::run(Loop::count(n, body), MkPair(i, s)) == s { chain(Loop::count_unfold(n, body, Loop::count(n, body), Refl(), i, s), Condition::choose_no(Nat::le_decide(m = Succ(i), n = n), λ h => Loop::run(Loop::count(n, body), MkPair(i + 1, body(i, s, h))), s, stop)) }
+
 fn Pass::each<A, S>(body: A → S → S, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, S>(λ p => len(p.fst), MkPair(rest, s)) {
     match rest {
         Nil => Done(s),
@@ -242,6 +265,8 @@ fn Pass::each_state<A, S>(body: A → S → S, p: Pair<List<A>, S>) → Pass<Pai
 fn Loop::each<A, S>(body: A → S → S) → Loop<Pair<List<A>, S>, S> { MkLoop(λ p => len(p.fst), λ p => Pass::each_state(body, p)) }
 
 theorem Loop::each_unfold<A, S>(body: A → S → S, l: Loop<Pair<List<A>, S>, S>, known: l == Loop::each(body), a: A, rest: List<A>, s: S): Loop::run(l, MkPair(Cons(a, rest), s)) == Loop::run(l, MkPair(rest, body(a, s))) { eq_subst_l(λ l => Loop::run(l, MkPair(Cons(a, rest), s)) == Loop::run(l, MkPair(rest, body(a, s))), known, Loop::run_unfold(Loop::each(body), MkPair(Cons(a, rest), s))) }
+
+theorem Loop::each_done<A, S>(body: A → S → S, s: S): Loop::run(Loop::each(body), MkPair(Nil, s)) == s { Loop::run_unfold(Loop::each(body), MkPair(Nil, s)) }
 
 theorem each_keeps<A, S>(body: A → S → S, I: List<A> → S → Sort, keeps: (a: A) → (rest: List<A>) → (s: S) → I(Cons(a, rest), s) → I(rest, body(a, s)), list: List<A>): (s: S) → I(list, s) → I(Nil, Loop::run(Loop::each(body), MkPair(list, s))) {
     match list {
@@ -277,6 +302,9 @@ theorem Loop::unique<S: Sort, R: Sort>(l: Loop<S, R>, g: S → R, same: (s: S) �
 // A recursive function that takes these rounds is that loop. `same` is usually
 // its equation: `λ s => g_eq(s.fst, s.snd)` for a function of two numbers.
 theorem Loop::repeat_unique<S: Sort, R: Sort>({ m: S → Nat }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { next: S → S }, { less: (s: S) → (h: P(s)) → m(next(s)) < m(s) }, { result: S → R }, l: Loop<S, R>, known: l == Loop::repeat(m, P, test, λ s h => next(s), less, result), g: S → R, same: (s: S) → g(s) == Bool::select(test(s).bit, g(next(s)), result(s)), s: S): g(s) == Loop::run(l, s) { eq_subst_l(λ l => g(s) == Loop::run(l, s), known, Loop::unique(Loop::repeat(m, P, test, λ s h => next(s), less, result), g, λ s => chain(same(s), chain(flip(Condition::choose_plain(test(s), λ h => g(next(s)), result(s), g(next(s)), λ h => Refl())), flip(Pass::when_bit_fold(m, s, test(s), λ h => next(s), less(s), result(s), g, test(s).bit, Refl())))), s)) }
+
+// The same for rounds that use the proof of the test.
+theorem Loop::repeat_is<S: Sort, R: Sort>(m: S → Nat, P: S → Sort, test: (s: S) → Decide<P(s)>, after: (s: S) → P(s) → S, less: (s: S) → (h: P(s)) → m(after(s, h)) < m(s), result: S → R, g: S → R, same: (s: S) → g(s) == Condition::choose(test(s), λ h => g(after(s, h)), result(s)), s: S): g(s) == Loop::run(Loop::repeat(m, P, test, after, less, result), s) { Loop::unique(Loop::repeat(m, P, test, after, less, result), g, λ s => chain(same(s), flip(Pass::when_bit_fold(m, s, test(s), after(s), less(s), result(s), g, test(s).bit, Refl()))), s) }
 
 inductive LoopStep<S> {
     LoopNext(s: S),

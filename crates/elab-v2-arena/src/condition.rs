@@ -52,7 +52,7 @@ impl Module {
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "MkPair"]),
-            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
+            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
             (&["||"], &["Or", "Bool::or", "Condition::or", "Condition::not_left", "Condition::not_right"]),
@@ -427,7 +427,7 @@ impl Elab<'_, '_> {
     fn assuming_terms(&mut self, facts: &[(E, E)], name: Option<SymId>,
         body: impl FnOnce(&mut Self) -> Result<Vec<E>>) -> Result<Vec<E>>
     {
-        let (start, known) = (self.ctx.len(), self.facts.len());
+        let (start, known, before) = (self.ctx.len(), self.facts.len(), self.choices.len());
         for (i, &(_, ty)) in facts.iter().enumerate() {
             let ty = self.a.shift(ty, i as u32)?;
             self.facts.push(self.ctx.len());
@@ -445,6 +445,29 @@ impl Elab<'_, '_> {
                     let f = self.a.put(Lam(dom, *x))?;
                     self.a.put(App(f, proof))?
                 } else { self.a.sub(*x, proof)? };
+            }
+        }
+        // Outside, the terms have the proofs in place of the facts. A choice in
+        // them has to be recognised there.
+        if !facts.is_empty() {
+            for i in before..self.choices.len() {
+                let (ctx, c) = self.choices[i].clone();
+                if ctx.len() < start + facts.len() { continue }
+                let inner = &ctx[start + facts.len()..];
+                let put = |el: &mut Self, count: usize, x: E| -> Result<E> {
+                    let mut x = x;
+                    for &t in inner[..count].iter().rev() { x = el.a.put(Lam(t, x))? }
+                    for (i, &(proof, _)) in facts.iter().enumerate().rev() {
+                        let proof = el.a.shift(proof, i as u32)?;
+                        x = el.a.sub(x, proof)?;
+                    }
+                    for _ in 0..count { let Lam(_, b) = el.a.get(x) else { return Err("expected a function".into()) }; x = b; }
+                    Ok(x)
+                };
+                let mut types = ctx[..start].to_vec();
+                for k in 0..inner.len() { let t = put(self, k, inner[k])?; types.push(t) }
+                let c = self.over(&c, &mut |el, x| put(el, inner.len(), x))?;
+                self.choices[i] = (types.into(), c);
             }
         }
         self.ctx.truncate(start);

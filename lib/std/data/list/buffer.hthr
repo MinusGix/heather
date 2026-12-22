@@ -1,0 +1,29 @@
+// A list with room for `n` items, which stays so when something is stored in
+// it. A loop that stores to a plain list forgets how long the list was. With a
+// `Buffer(A, n)` the bound of `to[i]` is `i < n`, which the loop's test shows.
+import std::num::nat;
+import std::num::operators;
+import self::list;
+import self::words;
+import self::facts;
+
+struct Buffer(A: Sort, n: Nat) {
+    items: List<A>,
+    room: n <= len(items)
+}
+
+namespace Buffer {
+    theorem within<A>(n: Nat, b: Buffer(A, n), i: Nat, h: i < n): i < len(b.items) { lt_of_lt_of_le(_, _, _, h, b.room) }
+
+    theorem keeps_room<A>(n: Nat, xs: List<A>, i: Nat, v: A, h: i < len(xs), room: n <= len(xs)): n <= len(put_at(xs, i, v, h)) { by omega }
+
+    theorem kept<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n): n <= len(put_at(b.items, i, v, within(n, b, i, h))) { keeps_room(n, b.items, i, v, within(n, b, i, h), b.room) }
+
+    fn get<A>(n: Nat, b: Buffer(A, n), i: Nat, h: i < n) → A { at(b.items, i, within(n, b, i, h)) }
+
+    fn set<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n) → Buffer(A, n) { MkBuffer(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }
+
+    inst fn index<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Index<Buffer(A, n), I, A> { Operator::MkIndex(λ b i => p.position(i) < n, λ b i h => get(n, b, p.position(i), h)) }
+
+    inst fn store<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Store<Buffer(A, n), I, A> { Operator::MkStore(λ b i => p.position(i) < n, λ b i v h => set(n, b, p.position(i), v, h)) }
+}

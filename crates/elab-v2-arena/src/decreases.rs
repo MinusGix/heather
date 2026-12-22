@@ -623,8 +623,14 @@ impl Module {
             body: kbind(&step_doms, step_body_k.clone(), true),
             reducible: true,
         };
-        let step_id = self.tactics.as_mut().unwrap().env.add(&step_decl, GAS)
-            .map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(ast[body_expr].span))?
+        // The arena checks the step before anything is published. Tactics can
+        // work without its body if their kernel can't compute that far.
+        let view = &mut self.tactics.as_mut().unwrap().env;
+        let step_id = match view.add(&step_decl, GAS / 20) {
+            Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { ty, .. } = &step_decl =>
+                view.add(&k::Decl::Axiom { univ_params: universes, ty: ty.clone() }, GAS),
+            added => added,
+        }.map_err(|e| Error::kernel(e, "K1 rejected decreases step definition").at(ast[body_expr].span))?
             .start;
 
         let (fn_body_k,run) = wrapper(sup,laws.lt,whole.clone(),&doms_k,&ret_k,&measure_k,own(step_id))?;
