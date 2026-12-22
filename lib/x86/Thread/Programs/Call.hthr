@@ -1,0 +1,83 @@
+// A call: a function that calls `sum` and adds one to what it returns. It uses only what is proved of
+// `sum`, not its code. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Decoded;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::Copy;
+import x86::Thread::Programs::Sum;
+
+namespace SumPlusOne {
+    // `sum` follows at once.
+    fn code → Code { [asm([0xE8, 0x04, 0x00, 0x00, 0x00], Asm::call(bv(4, 64))), asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)), asm([0xC3], Asm::ret)] }
+
+    theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), |_, _| Refl(), |_, _| Refl()) }
+
+    // The 8 bytes below the stack, where the call puts its return address.
+    fn below(v: View) → Range { MkRange(View::down(v), 8) }
+
+    fn array(v: View) → Range { MkRange(v.gpr.rdi, 8 * Sum::count(v)) }
+
+    record Given(own: Rights, v: View) {
+        call: Called(own, v),
+        reads: Rights::Reads(own, array(v)),
+        stack: Rights::Writes(own, below(v)),
+        apart: Range::Apart(below(v), array(v)),
+        kept: Range::Apart(below(v), View::top(v))
+    }
+
+    record Done(v, w: View) {
+        returned: HasReturned(v, w),
+        result: w.gpr.rax == Sum::total(v.mem, v.gpr.rdi, Sum::count(v)) + bv(1, 64),
+        memory: (range: Range) → Range::Apart(below(v), range) → Bytewise::Agree(w.mem, v.mem, range)
+    }
+
+    // What it does, from what `sum` does.
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), sum: Program(own, base + bv(9, 64), Sum::code), v: View, g: Given(own, v), start: v.rip == base): Eventually(own, Done(v), v) {
+        let back: Linear = base + bv(5, 64);
+        let to: Linear = base + bv(9, 64);
+        let u = View::called(v, back, to);
+        have call: Called(own, u) = View::calls(own := own, v, back, to, g.stack, Program::lands(p, 5, ()));
+        have given: Sum::Given(own, u) = Sum::Given(v := u, call = call, reads = g.reads);
+        have calls: Eventually(own, |w| w == u, v) = Program::run(own := own, base := base, lines := code, p, [9], |w| w == u, 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Rights::writing(View::down(v), 8, g.stack), (Program::begins(sum, ()), Refl())));
+        have returns: (w: View) → Sum::Done(u, w) → Eventually(own, Done(v), w) = |w, h| {
+            let r = View::resumes(v, back, to, w, h.returned);
+            have kept: (range: Range) → Range::Apart(below(v), range) → Bytewise::Agree(w.mem, v.mem, range) = |range, apart, a, at| chain(map_eq(|m: Bytewise| m(a), _, _, h.memory), View::called_keeps(v, back, to, range, apart, a, at));
+            have goesTo: View::returnTo(w) == View::returnTo(v) = chain(map_eq(|a: Linear| Bytewise::word(w.mem, 64, 8, a), _, _, r.rsp), Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, kept(View::top(v), g.kept)));
+            have top: Rights::Reads(own, View::top(w)) = eq_subst_r(|a: Linear| Rights::Reads(own, MkRange(a, 8)), flip(r.rsp), g.call.readable);
+            have lands: Lt(Bits::toNat(View::returnTo(w)), pow(2, 47)) = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(goesTo), g.call.lands);
+            have result: w.gpr.rax == Sum::total(v.mem, v.gpr.rdi, Sum::count(v)) = chain(h.result, Sum::total_same(u.mem, v.mem, v.gpr.rdi, Sum::count(v), View::called_keeps(v, back, to, array(v), g.apart)));
+            let After: Views = |z| Pair<Pair<HasReturned(w, z), z.mem == w.mem>, z.gpr.rax == w.gpr.rax + bv(1, 64)>;
+            have ends: Eventually(own, After, w) = Program::run(own := own, base := base, lines := code, p, [], After, 5, w, r.rip, |us| (Rights::reading(w.gpr.rsp, 8, top), (lands, MkPair(MkPair(HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Refl()))));
+            Eventually::weaken(own := own, P := After, Q := Done(v), v := w, ends, |z, e| {
+                let f = e.fst.fst;
+                have returned: HasReturned(v, z) = HasReturned(rip = chain(f.rip, goesTo), rsp = chain(f.rsp, map_eq(|a: Linear| a + bv(8, 64), _, _, r.rsp)), saved = chain(f.saved, r.saved), kept = chain(f.kept, r.kept));
+                Done(returned = returned, result = chain(e.snd, map_eq(|x: Bits(64)| x + bv(1, 64), _, _, result)), memory = |range, apart, a, at| chain(map_eq(|m: Bytewise| m(a), _, _, e.fst.snd), kept(range, apart, a, at)))
+            })
+        };
+        Eventually::then(own := own, P := |w| w == u, Q := Done(v), v := v, calls, |w, e| Eventually::along(own := own, Q := Done(v), flip(e), Eventually::then(own := own, P := Sum::Done(u), Q := Done(v), v := u, Sum::works(own := own, base := base + bv(9, 64), sum, u, given, Refl()), returns)))
+    }
+}

@@ -1,4 +1,4 @@
-// The three programs on the full machine: Rattle's model with all its processors, devices, store
+// The programs on the full machine: Rattle's model with all its processors, devices, store
 // buffers, page tables and interrupts, in every run that leaves the thread undisturbed.
 //
 // `own` is what the program was given, `all` what the whole thread has. This file is ours.
@@ -20,6 +20,7 @@ import x86::Thread::Inside;
 import x86::Thread::Program;
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
 import x86::Thread::Shows;
 import x86::Thread::Steps::{ Eventually };
@@ -46,3 +47,5 @@ theorem Memchr::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights },
 theorem Memcpy::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Memcpy::code), given: Memcpy::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Memcpy::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Memcpy::Done(v), t := t, v := v, at, Memcpy::works(own := own, base := v.rip, p, v, given, Refl())) }
 
 theorem Sum::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Sum::code), given: Sum::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Sum::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Sum::Done(v), t := t, v := v, at, Sum::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+theorem SumPlusOne::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, SumPlusOne::code), sum: Program(own, v.rip + bv(9, 64), Sum::code), given: SumPlusOne::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, SumPlusOne::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := SumPlusOne::Done(v), t := t, v := v, at, SumPlusOne::works(own := own, base := v.rip, p, sum, v, given, Refl())) }

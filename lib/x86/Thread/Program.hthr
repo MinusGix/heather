@@ -103,3 +103,9 @@ namespace Program {
         Path::leads(own, p.sound, base, lines, whole, stops, Q, List::length(lines), k, Code::from(lines, k), v, here, MkSet(Code::right_from(lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), |us| eq_subst_r(|v: View| Path::Leads(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, List::length(lines), k, Code::from(lines, k), State::of(v), h, us)))
     }
 }
+
+// Every place in the program where an instruction starts can be jumped to.
+theorem Program::lands({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), k: Nat, some: Meets(own, Path::landing(base + bv(k, 64), Code::from(lines, k)))): Lt(Bits::toNat(base + bv(k, 64)), pow(2, 47)) { Code::lands(own, p.sound, base + bv(k, 64), Code::from(lines, k), Code::placed_from(own, base, lines, k, p.placed), Code::right_from(lines, k, p.right), some) }
+
+// The same for its first instruction.
+theorem Program::begins({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), some: Meets(own, Path::landing(base + bv(0, 64), Code::from(lines, 0)))): Lt(Bits::toNat(base), pow(2, 47)) { eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some)) }
