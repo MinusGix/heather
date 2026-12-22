@@ -1,0 +1,26 @@
+---
+title: The formatter writes the agreed spelling
+status: open
+labels: [tooling,syntax]
+area: language
+milestone: [none]
+created: 2026-12-22
+updated: 2026-12-22
+---
+
+`docs/library/surface-plan.md` has the decisions. The formatter should make
+these changes:
+
+- [ ] `|x| e` and `fun x => e` to `λ x => e`.
+- [ ] `theorem t: P = proof;` to `theorem t: P { proof }`.
+- [ ] `a == b` to `a = b` in a statement, and never where it is a `Bool` test.
+- [ ] `let x = e` and `have h = e` to `:=`. Assignment in a loop too.
+- [ ] `And<P, Q>`, `Or<P, Q>`, `Iff<P, Q>` and `Exists<A>(λ x => P)` to
+  `P ∧ Q`, `P ∨ Q`, `P ↔ Q` and `∃ x: A, P`.
+- [ ] `Pi(λ x: A => B)` to `(x: A) → B`.
+
+Then goals print the same way, and the old spellings stop parsing. Of 399
+`.hthr` files outside `lib/`, 367 need formatting and 18 don't parse, so
+`fmt --check` should cover them, and the code in the docs, afterwards.
+
+The pass over `lib/` is one commit, at a moment agreed with Minus.

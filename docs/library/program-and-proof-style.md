@@ -159,6 +159,10 @@ convergence of a program is `Converges`.
 `half(k)` in `fn T::half`. The qualified name isn't found there yet
 ([[qualified-recursive-call]]).
 
+**A constructor is `Type::mk` or `Type { … }`.** Write `SquashOut::mk(x)` or
+`SquashOut { out: x }`, not `MkSquashOut(x)`. Both work for any struct today
+([[constructors-without-mk]]).
+
 **Use the literal where there is one.** `[a, b]` for a closed list, and
 `state with { rip = next }` for a record that differs from another in some
 fields. Pairs, conjunctions and witnesses have no literal in K1
@@ -188,6 +192,9 @@ cargo run --release -p heather-syntax-v2 --example rename -- Regex Step=LoopStep
 ```
 
 ## Where this is tracked
+
+The notation, tactics and names that are still missing are listed in
+[the surface plan](surface-plan.md).
 
 The issues hold the library code each rule was read off and what is left
 to do; they close as the code is fixed, and this section shrinks with them.

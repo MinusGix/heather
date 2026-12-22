@@ -59,8 +59,9 @@ These exist because violating them breaks the machine or the repo:
   fails with `mold: cannot reserve … bytes of virtual memory`.
 - **Never run `cargo fmt`** (at any scope): the Rust code is intentionally not
   rustfmt-formatted (`issues/fmt-not-enforced-decision.md`). Match surrounding
-  style by hand. Do not run `heather fmt --write` over `lib/` either. Most of
-  it is not in that form, so a pass would bury real changes.
+  style by hand. Do not change what `heather fmt` writes and run it over `lib/`
+  without agreeing on a moment with Minus: `lib/` passes `fmt --check` today, and
+  a pass touches nearly every file that other branches are editing.
 - **Never share `CARGO_TARGET_DIR` across worktrees**: Cargo's mtime checks
   will clobber/rebuild the other worktree. Give each checkout its own
   `--cache` directory too (`target/k1-cache` is the one `scripts/test` uses).
