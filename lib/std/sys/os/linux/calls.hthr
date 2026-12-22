@@ -65,7 +65,7 @@ inductive LinuxCmd<Size> {
 }
 
 // What a call is answered with.
-fn LinuxCmd_Resp<Size>(c: LinuxCmd<Size>) → Sort {
+fn LinuxCmd::Resp<Size>(c: LinuxCmd<Size>) → Sort {
     match c {
         ReadCmd(_, _) => ReadResult,
         WriteCmd(_, _) => WriteResult,
@@ -78,7 +78,7 @@ fn LinuxCmd_Resp<Size>(c: LinuxCmd<Size>) → Sort {
 // What Linux may answer a call with: a read's bytes, as many as it asked for
 // or fewer (none at the end of the input); a prefix of a write's bytes; a
 // descriptor below 2^31; a whole `struct stat`; or an errno.
-fn LinuxCmd_Answers(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → Sort {
+fn LinuxCmd::Answers(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → Sort {
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) => match r {
             ReadBytes(bytes) => len(bytes) <= max,
@@ -116,7 +116,7 @@ fn descriptor(word: BitVec(64)) → BitVec(32) {
     }
 }
 
-fn WriteResult_bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult) → List<BitVec(8)> {
+fn WriteResult::bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult) → List<BitVec(8)> {
     match BitVec::eq_dec(descriptor(to), descriptor(fd)) {
         Inl(_) => match r {
             Wrote(count) => take(bytes, count),
@@ -126,7 +126,7 @@ fn WriteResult_bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult)
     }
 }
 
-fn ReadResult_bytes(from, fd: BitVec(64), r: ReadResult) → List<BitVec(8)> {
+fn ReadResult::bytes(from, fd: BitVec(64), r: ReadResult) → List<BitVec(8)> {
     match BitVec::eq_dec(descriptor(from), descriptor(fd)) {
         Inl(_) => match r {
             ReadBytes(bytes) => bytes,
@@ -139,19 +139,19 @@ fn ReadResult_bytes(from, fd: BitVec(64), r: ReadResult) → List<BitVec(8)> {
 // What a call sent to `fd`, and what it read from it: the first `count` of a
 // write's bytes, and a read's bytes. A call is to `fd` when its word names
 // the descriptor `fd` does.
-fn LinuxCmd_sent<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd_Resp(c) → List<BitVec(8)> {
+fn LinuxCmd::sent<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd::Resp(c) → List<BitVec(8)> {
     match c {
         ReadCmd(_, _) => λ _ => Nil,
-        WriteCmd(to, bytes) => λ r => WriteResult_bytes(to, fd, bytes, r),
+        WriteCmd(to, bytes) => λ r => WriteResult::bytes(to, fd, bytes, r),
         OpenCmd(_) => λ _ => Nil,
         CloseCmd(_) => λ _ => Nil,
         StatCmd(_) => λ _ => Nil,
     }
 }
 
-fn LinuxCmd_received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd_Resp(c) → List<BitVec(8)> {
+fn LinuxCmd::received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd::Resp(c) → List<BitVec(8)> {
     match c {
-        ReadCmd(from, _) => λ r => ReadResult_bytes(from, fd, r),
+        ReadCmd(from, _) => λ r => ReadResult::bytes(from, fd, r),
         WriteCmd(_, _) => λ _ => Nil,
         OpenCmd(_) => λ _ => Nil,
         CloseCmd(_) => λ _ => Nil,
@@ -163,7 +163,7 @@ fn LinuxCmd_received<Size>(c: LinuxCmd<Size>, fd: BitVec(64)) → LinuxCmd_Resp(
 // status is the full request word, as LinuxExitRequest states it; the parent
 // observes its low eight bits.
 inductive LinuxEvent {
-    CallEvent(c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c)),
+    CallEvent(c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c)),
     ExitEvent(status: BitVec(64)),
 }
 
@@ -172,7 +172,7 @@ fn sent_to(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
         Nil => Nil,
         Cons(event, rest) => match event {
-            CallEvent(c, a) => append(LinuxCmd_sent(c, fd, a), sent_to(fd, rest)),
+            CallEvent(c, a) => append(LinuxCmd::sent(c, fd, a), sent_to(fd, rest)),
             ExitEvent(_) => sent_to(fd, rest),
         },
     }
@@ -182,13 +182,13 @@ fn received_from(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
         Nil => Nil,
         Cons(event, rest) => match event {
-            CallEvent(c, a) => append(LinuxCmd_received(c, fd, a), received_from(fd, rest)),
+            CallEvent(c, a) => append(LinuxCmd::received(c, fd, a), received_from(fd, rest)),
             ExitEvent(_) => received_from(fd, rest),
         },
     }
 }
 
-fn Events::linux_sized<Size>() → Events { MkEvents(LinuxCmd<Size>, λ c => LinuxCmd_Resp(c)) }
+fn Events::linux_sized<Size>() → Events { MkEvents(LinuxCmd<Size>, λ c => LinuxCmd::Resp(c)) }
 
 // Linux's calls, a read naming its size.
 fn Events::linux() → Events { Events::linux_sized<Nat>() }

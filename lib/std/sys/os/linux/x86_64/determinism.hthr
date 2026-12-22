@@ -2,7 +2,7 @@ import self::sim;
 
 // Two calls got the same answer: the same kind of call, answered alike.
 // Requests are not compared; they are what is proved equal.
-fn SameAnswer(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → (d: LinuxCmd<Nat>) → LinuxCmd_Resp(d) → Sort {
+fn SameAnswer(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → (d: LinuxCmd<Nat>) → LinuxCmd::Resp(d) → Sort {
     match c {
         ReadCmd(_, _) => λ(result: ReadResult) d => match d {
             ReadCmd(_, _) => λ(other: ReadResult) => result = other,
@@ -52,7 +52,7 @@ fn SameResponses(claim: List<LinuxEvent>) → List<LinuxEvent> → Sort {
     }
 }
 
-theorem same_answer_refl(c: LinuxCmd<Nat>): (a: LinuxCmd_Resp(c)) → SameAnswer(c, a, c, a) {
+theorem same_answer_refl(c: LinuxCmd<Nat>): (a: LinuxCmd::Resp(c)) → SameAnswer(c, a, c, a) {
     match c {
         ReadCmd(_, _) => λ _ => Refl(),
         WriteCmd(_, _) => λ _ => Refl(),
@@ -78,7 +78,7 @@ theorem same_responses_refl(events: List<LinuxEvent>): SameResponses(events, eve
 
 // A concrete run chooses one allowed resumption, unlike a claim, which
 // must work for all values of the destroyed registers and buffer.
-struct LinuxResumed<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c), next: MachineState<M> → Sort) {
+struct LinuxResumed<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next: MachineState<M> → Sort) {
     state: MachineState<M>,
     resumed: LinuxResumedState<M>(io, at, c, a, state),
     holds: next(state)
@@ -155,7 +155,7 @@ theorem c_strings_alike(left: List<BitVec(8)>): (right: List<BitVec(8)>) → (so
 }
 
 // Choose a legal concrete resumption of a universal answer.
-theorem claim_is_run_at<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c), next: MachineState<M> → Sort, answer: LinuxAnswered<M>(io, at, c, a, next)): LinuxResumed<M>(io, at, c, a, next) {
+theorem claim_is_run_at<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next: MachineState<M> → Sort, answer: LinuxAnswered<M>(io, at, c, a, next)): LinuxResumed<M>(io, at, c, a, next) {
     let zero: BitVec(64) = BitVec::ofNat(0);
     let u = linux_answered(io, at, c, a, Nil, zero, zero);
     let resumed: LinuxResumedState<M>(io, at, c, a, u) = MkLinuxResumedState(Nil, linux_leaves_nil(c, a), zero, zero, Refl());

@@ -60,25 +60,25 @@ theorem call_answer<A, R>(E: Events, sys: CallSystem<A, R>(E), c: E.Cmd, a: E.Re
 
 theorem linux_pending<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c)): RunsAs<M>(io, @TCall(BitVec(64), Events::linux(), c), state) { MkRunsAs(call_pending(Events::linux(), CallSystem::linux_claims(io), c, state, at, steps, syscall, requests)) }
 
-theorem sim_vis_trace<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd_Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd_Resp(c)) → LinuxCmd_Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a))), tr: Trace<BitVec(64)>(Events::linux()), w: VisTrace<BitVec(64)>(Events::linux(), c, tr, λ a rest => IsTrace(Events::linux(), k(a), rest)), valid: Trace::LinuxValid(tr)): RunsAs<M>(io, tr, state) {
+theorem sim_vis_trace<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a))), tr: Trace<BitVec(64)>(Events::linux()), w: VisTrace<BitVec(64)>(Events::linux(), c, tr, λ a rest => IsTrace(Events::linux(), k(a), rest)), valid: Trace::LinuxValid(tr)): RunsAs<M>(io, tr, state) {
     match w {
         Prefix(e) => tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), @MkRunsAs(M, io, @TEnd(BitVec(64), Events::linux()), state, Triv)),
         TracePending(e) => tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), linux_pending(io, c, state, at, steps, syscall, requests)),
         Answered(a, rest, e, sub) => {
-            let moved: And<LinuxCmd_Answers(c, a), Trace::LinuxValid(rest)> = tree_subst(e, λ y _ => Trace::LinuxValid(y), valid);
+            let moved: And<LinuxCmd::Answers(c, a), Trace::LinuxValid(rest)> = tree_subst(e, λ y _ => Trace::LinuxValid(y), valid);
             tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), @MkRunsAs(M, io, @TAns(BitVec(64), Events::linux(), c, a, rest), state, call_answer(Events::linux(), CallSystem::linux_claims(io), c, a, rest, state, at, steps, syscall, MkLinuxAnswered(requests, moved.left, linux_resumes_mono(io, at, c, a, Sim(io, k(a)), CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), λ resumed sim => sim(rest, sub, moved.right).holds, answers(a, moved.left))))))
         },
     }
 }
 
-theorem sim_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd_Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd_Resp(c)) → LinuxCmd_Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a)))): Sim<M>(io, Vis(c, k), state) { λ tr w valid => sim_vis_trace(io, c, k, state, at, steps, syscall, requests, answers, tr, w, valid) }
+theorem sim_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a)))): Sim<M>(io, Vis(c, k), state) { λ tr w valid => sim_vis_trace(io, c, k, state, at, steps, syscall, requests, answers, tr, w, valid) }
 
 // What `Sim` asks of the tree's next move: the exit, the call, or nothing at
 // a cut. This is what a program logic evaluates.
 fn SimNext<M>(io: LinuxIo<M>, n: TreeNext<BitVec(64)>(Events::linux())) → MachineState<M> → Sort {
     match n {
         Exits(status) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), LinuxExits(at, status)>>),
-        Calls(c, k) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), And<LinuxRequests<M>(io, at, c), ((a: LinuxCmd_Resp(c)) → LinuxCmd_Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a))))>>>),
+        Calls(c, k) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), And<LinuxRequests<M>(io, at, c), ((a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a))))>>>),
         Stops => λ state => Unit,
     }
 }

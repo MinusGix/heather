@@ -14,14 +14,14 @@ import std::codata::itree::trace;
 import std::codata::itree::sim;
 
 // Forget each read's size.
-fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) { MkTraceMap(λ c => LinuxCmd_forget(c), λ c a => LinuxCmd_forget_answer(c, a)) }
+fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) { MkTraceMap(λ c => LinuxCmd::forget(c), λ c a => LinuxCmd::forget_answer(c, a)) }
 
 theorem Trace::along_forget<R>(tr: Trace<R>(Events::linux())): Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), tr) = Trace::forget(tr) {
     match tr {
         TEnd => Refl(),
         TRet(_) => Refl(),
         TCall(_) => Refl(),
-        TAns(c, a, rest) => tree_cong<Trace<R>(Events::linux_spec()), Trace<R>(Events::linux_spec())>(λ y => TAns(LinuxCmd_forget(c), LinuxCmd_forget_answer(c, a), y), Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), rest), Trace::forget(rest), along_forget(rest)),
+        TAns(c, a, rest) => tree_cong<Trace<R>(Events::linux_spec()), Trace<R>(Events::linux_spec())>(λ y => TAns(LinuxCmd::forget(c), LinuxCmd::forget_answer(c, a), y), Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), rest), Trace::forget(rest), along_forget(rest)),
     }
 }
 

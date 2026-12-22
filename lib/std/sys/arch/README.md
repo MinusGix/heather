@@ -59,7 +59,7 @@ describe the checked K1 interfaces.
   advances and normalization states. Guard, sret and wide proofs cover
   register blocks including the sixth argument reload. Full fetched adapter
   runs, call tracking, frame storage and scatter proofs remain open.
-* `X86Memory_loaded_resident` uses an explicit `ImageWindow`. Deriving that
+* `X86Memory::loaded_resident` uses an explicit `ImageWindow`. Deriving that
   window from ELF bounds remains open. The byte view and stack-growth proofs
   use permission and separation hypotheses. Full word and store soundness
   and execution of the generated probes remain open. Both entries still

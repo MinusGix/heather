@@ -5,7 +5,7 @@ fn SimPaid<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())) → Machine
     match t {
         Ret(status) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), LinuxExits(at, status)>>),
         Tau(u) with (ih) => λ state => Exists<MachineState<M>>(λ next => And<LinuxPlus(io, state, next), ih(next)>),
-        Vis(c, k) with (ih) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), And<LinuxRequests<M>(io, at, c), ((a: LinuxCmd_Resp(c)) → LinuxCmd_Answers(c, a) → LinuxResumes(io, at, c, a, ih(a)))>>>),
+        Vis(c, k) with (ih) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), And<LinuxRequests<M>(io, at, c), ((a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, ih(a)))>>>),
         Cut => λ state => Unit,
     }
 }
@@ -34,7 +34,7 @@ theorem paid_tau_step<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), 
 
 theorem paid_ret<M>(io: LinuxIo<M>, status: BitVec(64), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), exits: LinuxExits(at, status)): SimPaid<M>(io, Ret(status), state) { MkExists(at, MkAnd(steps, MkAnd(syscall, exits))) }
 
-theorem paid_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd_Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd_Resp(c)) → LinuxCmd_Answers(c, a) → LinuxResumes(io, at, c, a, SimPaid(io, k(a)))): SimPaid<M>(io, Vis(c, k), state) { MkExists(at, MkAnd(steps, MkAnd(syscall, MkAnd(requests, answers)))) }
+theorem paid_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, SimPaid(io, k(a)))): SimPaid<M>(io, Vis(c, k), state) { MkExists(at, MkAnd(steps, MkAnd(syscall, MkAnd(requests, answers)))) }
 
 // The same tree, constructor for constructor.
 theorem paid_of_same<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): (u: ITree<BitVec(64)>(Events::linux())) → ITree::Same(Events::linux(), t, u) → (state: MachineState<M>) → SimPaid(io, u, state) → SimPaid(io, t, state) {

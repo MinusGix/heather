@@ -149,7 +149,7 @@ struct LinuxRequests<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>) {
 
 // What Linux may leave in the buffer besides an answer: anything up to the
 // buffer's length after a failed read or stat, nothing otherwise.
-fn LinuxLeaves(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → List<BitVec(8)> → Sort {
+fn LinuxLeaves(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → List<BitVec(8)> → Sort {
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) junk => match r {
             ReadBytes(_) => junk = Nil,
@@ -167,7 +167,7 @@ fn LinuxLeaves(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → List<BitVec(8)> → So
 
 // The state Linux resumes the process in after answering `a`, having left
 // `junk` and the given RCX and R11.
-fn linux_answered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → List<BitVec(8)> → BitVec(64) → BitVec(64) → MachineState<M> {
+fn linux_answered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → List<BitVec(8)> → BitVec(64) → BitVec(64) → MachineState<M> {
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
             ReadBytes(bytes) => linux_read_return(io, at, bytes, rcx, r11),
@@ -188,7 +188,7 @@ fn linux_answered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>) → 
 
 // Every way Linux may resume the process after answering `a` meets `next`:
 // a claim cannot depend on what Linux leaves behind.
-struct LinuxResumedState<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c), state: MachineState<M>) {
+struct LinuxResumedState<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), state: MachineState<M>) {
     junk: List<BitVec(8)>,
     leaves: LinuxLeaves(c, a, junk),
     rcx: BitVec(64),
@@ -196,13 +196,13 @@ struct LinuxResumedState<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat
     resumed: state = linux_answered(io, at, c, a, junk, rcx, r11)
 }
 
-fn LinuxResumes<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c), next: MachineState<M> → Sort) → Sort { (state: MachineState<M>) → LinuxResumedState<M>(io, at, c, a, state) → next(state) }
+fn LinuxResumes<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next: MachineState<M> → Sort) → Sort { (state: MachineState<M>) → LinuxResumedState<M>(io, at, c, a, state) → next(state) }
 
 // The call at `at` is `c`, Linux answered it with `a`, as it may, and every
 // way it resumes the process meets `next`.
-struct LinuxAnswered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c), next: MachineState<M> → Sort) {
+struct LinuxAnswered<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next: MachineState<M> → Sort) {
     requests: LinuxRequests<M>(io, at, c),
-    answer: LinuxCmd_Answers(c, a),
+    answer: LinuxCmd::Answers(c, a),
     resumes: LinuxResumes<M>(io, at, c, a, next)
 }
 
@@ -221,7 +221,7 @@ fn linux_buffer(c: LinuxCmd<Nat>, gprs: Gprs) → Option<BitVec(64)> {
     }
 }
 
-fn linux_stored(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → List<BitVec(8)> → List<BitVec(8)> {
+fn linux_stored(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → List<BitVec(8)> → List<BitVec(8)> {
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk => match r {
             ReadBytes(bytes) => bytes,
@@ -237,7 +237,7 @@ fn linux_stored(c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) → List<BitVec(8)> → L
     }
 }
 
-fn linux_left<M>(io: LinuxIo<M>, memory: M, c: LinuxCmd<Nat>, gprs: Gprs, a: LinuxCmd_Resp(c), junk: List<BitVec(8)>) → M {
+fn linux_left<M>(io: LinuxIo<M>, memory: M, c: LinuxCmd<Nat>, gprs: Gprs, a: LinuxCmd::Resp(c), junk: List<BitVec(8)>) → M {
     match linux_buffer(c, gprs) {
         None => memory,
         Some(buffer) => io.store(memory, buffer, linux_stored(c, a, junk))
@@ -245,7 +245,7 @@ fn linux_left<M>(io: LinuxIo<M>, memory: M, c: LinuxCmd<Nat>, gprs: Gprs, a: Lin
 }
 
 // Every answer resumes past the SYSCALL, with that memory.
-theorem linux_answered_memory<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>): (a: LinuxCmd_Resp(c)) → (junk: List<BitVec(8)>) → (rcx, r11: BitVec(64)) → linux_answered(io, at, c, a, junk, rcx, r11).memory = linux_left(io, at.memory, c, at.gprs, a, junk) {
+theorem linux_answered_memory<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>): (a: LinuxCmd::Resp(c)) → (junk: List<BitVec(8)>) → (rcx, r11: BitVec(64)) → linux_answered(io, at, c, a, junk, rcx, r11).memory = linux_left(io, at.memory, c, at.gprs, a, junk) {
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
             ReadBytes(_) => Refl(),
@@ -264,7 +264,7 @@ theorem linux_answered_memory<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCm
     }
 }
 
-theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>): (a: LinuxCmd_Resp(c)) → (junk: List<BitVec(8)>) → (rcx, r11: BitVec(64)) → linux_answered(io, at, c, a, junk, rcx, r11).rip = advance_rip(at.rip, 2) {
+theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>): (a: LinuxCmd::Resp(c)) → (junk: List<BitVec(8)>) → (rcx, r11: BitVec(64)) → linux_answered(io, at, c, a, junk, rcx, r11).rip = advance_rip(at.rip, 2) {
     match c {
         ReadCmd(_, _) => λ(r: ReadResult) junk rcx r11 => match r {
             ReadBytes(_) => Refl(),
@@ -284,7 +284,7 @@ theorem linux_answered_rip<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<N
 }
 
 // Nothing left behind is always one choice.
-theorem linux_leaves_nil(c: LinuxCmd<Nat>): (a: LinuxCmd_Resp(c)) → LinuxLeaves(c, a, Nil) {
+theorem linux_leaves_nil(c: LinuxCmd<Nat>): (a: LinuxCmd::Resp(c)) → LinuxLeaves(c, a, Nil) {
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) => match r {
             ReadBytes(_) => Refl(),
@@ -300,7 +300,7 @@ theorem linux_leaves_nil(c: LinuxCmd<Nat>): (a: LinuxCmd_Resp(c)) → LinuxLeave
     }
 }
 
-theorem linux_resumes_mono<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd_Resp(c), next, more: MachineState<M> → Sort, weaker: (state: MachineState<M>) → next(state) → more(state), resumes: LinuxResumes(io, at, c, a, next)): LinuxResumes(io, at, c, a, more) { λ state h => weaker(state, resumes(state, h)) }
+theorem linux_resumes_mono<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>, a: LinuxCmd::Resp(c), next, more: MachineState<M> → Sort, weaker: (state: MachineState<M>) → next(state) → more(state), resumes: LinuxResumes(io, at, c, a, next)): LinuxResumes(io, at, c, a, more) { λ state h => weaker(state, resumes(state, h)) }
 
 fn LinuxEventRun<M>(io: LinuxIo<M>, at: MachineState<M>, event: LinuxEvent, rest: List<LinuxEvent>, next: MachineState<M> → Sort) → Sort {
     match event {

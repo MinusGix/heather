@@ -65,7 +65,7 @@ theorem loop_variant<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), i
 
 // A view can include the program itself if every admitted store keeps it
 // resident. Read and syscall rules simply forget the extra invariant.
-theorem View_with_code_sound<M, V>(limit: Nat, io: LinuxIo<M>, view: View<M, V>, sound: ViewSoundBelow<M, V>(limit, io, view), code: List<BitVec(8)>, at: BitVec(64), kept: (v: V) → (m: M) → (a: BitVec(64)) → (bytes: List<BitVec(8)>) → (post: V → Sort) → view.Holds(v, m) → view.Stores(v, a, bytes, post) → CodeResident(io.fetch, m, code, at) → CodeResident(io.fetch, io.store(m, a, bytes), code, at)): ViewSoundBelow<M, V>(limit, io, View_with_code(view, io.fetch, code, at)) {
+theorem View::with_code_sound<M, V>(limit: Nat, io: LinuxIo<M>, view: View<M, V>, sound: ViewSoundBelow<M, V>(limit, io, view), code: List<BitVec(8)>, at: BitVec(64), kept: (v: V) → (m: M) → (a: BitVec(64)) → (bytes: List<BitVec(8)>) → (post: V → Sort) → view.Holds(v, m) → view.Stores(v, a, bytes, post) → CodeResident(io.fetch, m, code, at) → CodeResident(io.fetch, io.store(m, a, bytes), code, at)): ViewSoundBelow<M, V>(limit, io, View::with_code(view, io.fetch, code, at)) {
     MkViewSoundBelow(λ v m a post holds got => sound.word(v, m, a, post, holds.left, got), λ v m a post holds got => sound.byte(v, m, a, post, holds.left, got), λ v m a bytes post holds place => {
         let done = sound.stores(v, m, a, bytes, post, holds.left, place);
         let saved = kept(v, m, a, bytes, post, holds.left, place, holds.right);

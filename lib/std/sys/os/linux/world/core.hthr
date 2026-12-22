@@ -40,12 +40,12 @@ import std::sys::os::linux::calls;
 // One call and its answer.
 struct Exchange {
     cmd: LinuxCmd<Nat>,
-    answer: LinuxCmd_Resp(cmd)
+    answer: LinuxCmd::Resp(cmd)
 }
 
 // The environment: how it answers a call, given every exchange before it
 // (newest first).
-fn World() → Sort { List<Exchange> → (c: LinuxCmd<Nat>) → LinuxCmd_Resp(c) }
+fn World() → Sort { List<Exchange> → (c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) }
 
 // The capability: a world and the exchanges so far, newest first.
 struct Io {
@@ -57,7 +57,7 @@ struct Io {
 fn Io::of(world: World()) → Io { MkIo(world, Nil) }
 
 // Put a call to the world: its answer, and the world after it.
-fn Io::call(io: Io, c: LinuxCmd<Nat>) → Mutated<Io, LinuxCmd_Resp(c)> {
+fn Io::call(io: Io, c: LinuxCmd<Nat>) → Mutated<Io, LinuxCmd::Resp(c)> {
     let a = io.world(io.past, c);
     MkMutated(MkIo(io.world, Cons(MkExchange(c, a), io.past)), a)
 }
@@ -83,27 +83,27 @@ fn Io::stat(io: Io, target: StatTarget) → Mutated<Io, StatResult> { Io::call(i
 // `linux_world_co`: a loop with no bound means a computation in `Partial`.
 // ---------------------------------------------------------------------------
 // What a program did: its history, oldest first
-fn Exchange_sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd_sent(e.cmd, fd, e.answer) }
+fn Exchange::sent(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd::sent(e.cmd, fd, e.answer) }
 
-fn Exchange_received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd_received(e.cmd, fd, e.answer) }
+fn Exchange::received(e: Exchange, fd: BitVec(64)) → List<BitVec(8)> { LinuxCmd::received(e.cmd, fd, e.answer) }
 
 // The bytes the program has written to `fd`, and read from it, in order.
-fn Io::sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange_sent(e, fd), acc), Nil) }
+fn Io::sent(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange::sent(e, fd), acc), Nil) }
 
-fn Io::received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange_received(e, fd), acc), Nil) }
+fn Io::received(io: Io, fd: BitVec(64)) → List<BitVec(8)> { foldl(io.past, λ acc e => append(Exchange::received(e, fd), acc), Nil) }
 
 // ---------------------------------------------------------------------------
 // Scripted worlds
 // How many reads the history holds.
-fn Exchange_reads(past: List<Exchange>) → Nat {
+fn Exchange::reads(past: List<Exchange>) → Nat {
     match past {
         Nil => 0,
         Cons(e, rest) => match e.cmd {
-            ReadCmd(_, _) => Exchange_reads(rest) + 1,
-            WriteCmd(_, _) => Exchange_reads(rest),
-            OpenCmd(_) => Exchange_reads(rest),
-            CloseCmd(_) => Exchange_reads(rest),
-            StatCmd(_) => Exchange_reads(rest),
+            ReadCmd(_, _) => reads(rest) + 1,
+            WriteCmd(_, _) => reads(rest),
+            OpenCmd(_) => reads(rest),
+            CloseCmd(_) => reads(rest),
+            StatCmd(_) => reads(rest),
         },
     }
 }
@@ -113,9 +113,9 @@ fn Exchange_reads(past: List<Exchange>) → Nat {
 // the input. Every write goes whole, opens and stats fail with ENOENT, and
 // closes succeed. A test's environment: a pipe into the program and a
 // terminal that takes everything.
-fn World_piped(chunks: List<List<BitVec(8)>>) → World() {
+fn World::piped(chunks: List<List<BitVec(8)>>) → World() {
     λ past c => match c {
-        ReadCmd(_, max) => ReadBytes(take(Option::unwrap_or(nth(chunks, Exchange_reads(past)), Nil), max)),
+        ReadCmd(_, max) => ReadBytes(take(Option::unwrap_or(nth(chunks, Exchange::reads(past)), Nil), max)),
         WriteCmd(_, bytes) => Wrote(len(bytes)),
         OpenCmd(_) => OpenFailed(2),
         CloseCmd(_) => Closed,
