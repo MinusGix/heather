@@ -1,5 +1,8 @@
 # Proving that the compiler will work
 
+> Taken up in [The native compiler](compiler-design.md#8-results-that-carry-their-proofs), which also
+> says when a proof can replace a check.
+
 **Design proposal · 18 December 2026**
 
 [Compilation vision](../compilation-vision.md) · [Current architecture](architecture.md) · [What compiling proves today](compiler-theorem.md)

@@ -113,7 +113,7 @@ Useful mechanics:
 |---|---|
 | **Writing Heather proofs** | `book/src/getting-started.md`, `docs/proof-guide.md` (K1 section first, the rest is legacy), `docs/library/program-and-proof-style.md` (style) |
 | **Choosing work / priorities** | `scripts/issue queue`, `work/README.md`, `docs/roadmap.md`, `scripts/issue areas`, `docs/agent-policy.md` |
-| **Native code** | `docs/compilation-vision.md` (direction), `crates/k1-cli/README.md` (what `heather build` does today) |
+| **Native code** | `docs/native/compiler-design.md` (the design and order of work), `docs/compilation-vision.md` (principles), `crates/k1-cli/README.md` (what `heather build` does today) |
 | **Elaborator schemas / lowerings / generated terms** | `docs/testing-generated-terms.md` (vary literal vs. neutral scrutinee, open type, checking position, negative control) |
 | **Type theory & kernel** | `docs/delam/README.md` (ch. 04–06 are target; 01–03 are warm-up), `docs/kernel/k1-spec.md` |
 | **Repo doc map** | `docs/README.md` |

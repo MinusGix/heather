@@ -307,8 +307,7 @@ opcode tables in about 0.14 s the first time and a few milliseconds after that. 
 runs the instruction on any registers. The whole model now checks in about 80 s from
 nothing. [What is there and how it was tested](rattle-x86-port.md).
 
-Compiler work reuses the archived design (one IR, untrusted register search, a
-proved lowering) and not its roughly 264,000 lines.
+[The native compiler](compiler-design.md) has the design and order of the compiler work.
 
 ## 8. Main risks
 

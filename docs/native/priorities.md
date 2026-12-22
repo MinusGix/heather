@@ -1,5 +1,8 @@
 # Native compiler priorities
 
+> **History.** These were the priorities for the compiler before the K1 cutover. The current order of
+> work is in [The native compiler](compiler-design.md#16-order-of-work).
+
 **16 December 2026** · [Architecture](architecture.md) · [Research map](../research-tree-map.md)
 
 **Goal** — prove that a call to the public System V symbol returns the

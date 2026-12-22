@@ -1,5 +1,8 @@
 # Compilation in Heather: the vision, what is settled, and the open questions
 
+> **The current design is [The native compiler](native/compiler-design.md).** The principles here still
+> hold. The state of the code and the names of files are from before the K1 cutover.
+
 Status: **a vision document, 2026-10-31**, written at Minus's request so that
 design rounds on compilation start from what has already been thought out
 instead of rediscovering it. It does not decide a round's details. Rounds

@@ -1,0 +1,310 @@
+// A sketch of the compiler's intermediate language, small enough to read at once.
+// docs/native/compiler-design.md explains it. Nothing imports this folder.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+
+inductive Ty {
+    word,
+    bit
+}
+
+fn Val(t: Ty) → Sort {
+    match t {
+        word => Nat,
+        bit => Bool
+    }
+}
+
+// The values in scope.
+fn Vals(ts: List<Ty>) → Sort {
+    match ts {
+        Nil => Unit,
+        Cons(t, rest) => Pair<Val(t), Vals(rest)>
+    }
+}
+
+inductive Var: List<Ty> → Ty → Sort {
+    here(ts: List<Ty>, t: Ty): Var(Cons(t, ts), t),
+    there(ts: List<Ty>, t, u: Ty, x: Var(ts, t)): Var(Cons(u, ts), t)
+}
+
+fn look(ts: List<Ty>, t: Ty, x: Var(ts, t)) → Vals(ts) → Val(t) {
+    match x {
+        here(_, _) => |e| e.fst,
+        there(_, _, _, y) with (ih) => |e| ih(e.snd)
+    }
+}
+
+inductive Vars(ts: List<Ty>): List<Ty> → Sort {
+    none: Vars(ts, Nil),
+    more(t: Ty, rest: List<Ty>, x: Var(ts, t), xs: Vars(ts, rest)): Vars(ts, Cons(t, rest))
+}
+
+fn read(ts, rs: List<Ty>, xs: Vars(ts, rs), e: Vals(ts)) → Vals(rs) {
+    match xs {
+        none => (),
+        more(t, _, x, _) with (ih) => MkPair(look(ts, t, x, e), ih)
+    }
+}
+
+inductive Op(ts: List<Ty>): Ty → Sort {
+    number(n: Nat): Op(ts, Ty::word),
+    add(x, y: Var(ts, Ty::word)): Op(ts, Ty::word),
+    minus(x, y: Var(ts, Ty::word)): Op(ts, Ty::word),
+    below(x, y: Var(ts, Ty::word)): Op(ts, Ty::bit)
+}
+
+fn take(a, b: Nat) → Nat { sub(a, b) }
+
+fn compute(ts: List<Ty>, t: Ty, o: Op(ts, t), e: Vals(ts)) → Val(t) {
+    match o {
+        number(n) => n,
+        add(x, y) => look(ts, Ty::word, x, e) + look(ts, Ty::word, y, e),
+        minus(x, y) => take(look(ts, Ty::word, x, e), look(ts, Ty::word, y, e)),
+        below(x, y) => leb(Succ(look(ts, Ty::word, x, e)), look(ts, Ty::word, y, e))
+    }
+}
+
+// A routine's body. It ends by answering, or by going round again with a new
+// state, so a loop is no separate form.
+inductive Body(state: List<Ty>, answer: Ty): List<Ty> → Sort {
+    done(ts: List<Ty>, x: Var(ts, answer)): Body(state, answer, ts),
+    again(ts: List<Ty>, xs: Vars(ts, state)): Body(state, answer, ts),
+    set(ts: List<Ty>, t: Ty, o: Op(ts, t), rest: Body(state, answer, Cons(t, ts))): Body(state, answer, ts),
+    branch(ts: List<Ty>, c: Var(ts, Ty::bit), yes, no: Body(state, answer, ts)): Body(state, answer, ts)
+}
+
+inductive Next<S, R> {
+    round(s: S),
+    stop(r: R)
+}
+
+// What one round does.
+fn once(state: List<Ty>, answer: Ty, ts: List<Ty>, b: Body(state, answer, ts)) → Vals(ts) → Next<Vals(state), Val(answer)> {
+    match b {
+        done(ts, x) => |e| Next::stop(look(ts, answer, x, e)),
+        again(ts, xs) => |e| Next::round(read(ts, state, xs, e)),
+        set(ts, t, o, _) with (ih) => |e| ih(MkPair(compute(ts, t, o, e), e)),
+        branch(ts, c, _, _) with (yes, no) => |e| match look(ts, Ty::bit, c, e) {
+            true => yes(e),
+            false => no(e)
+        }
+    }
+}
+
+fn proceed<S, R>(rest: S → Option<R>, n: Next<S, R>) → Option<R> {
+    match n {
+        round(s) => rest(s),
+        stop(r) => Some(r)
+    }
+}
+
+// At most `k` rounds. `None` says that they were not enough.
+fn run(state: List<Ty>, answer: Ty, b: Body(state, answer, state), k: Nat) → Vals(state) → Option<Val(answer)> {
+    match k {
+        Zero => |e| None,
+        Succ(_) with (ih) => |e| proceed(ih, once(state, answer, state, b, e))
+    }
+}
+
+// The body computes `f` when enough rounds give its answer.
+fn Computes(state: List<Ty>, answer: Ty, b: Body(state, answer, state), f: Vals(state) → Val(answer)) → Sort { (e: Vals(state)) → Exists<Nat>(|k| run(state, answer, b, k, e) == Some(f(e))) }
+
+// ## From a Heather function to a body
+fn next_of<S, R>(m: S → Nat, s: S, p: Pass<S, R>(m, s)) → Next<S, R> {
+    match p {
+        Again(b) => Next::round(b.next),
+        Done(r) => Next::stop(r)
+    }
+}
+
+theorem one_round<S, R>(l: Loop<S, R>, s: S, rest: S → Option<R>, j: Nat, below: l.measure(s) < Succ(j), ih: (t: S) → l.measure(t) < j → rest(t) == Some(Loop_run(l, t)), p: Pass<S, R>(l.measure, s)): proceed(rest, next_of(l.measure, s, p)) == Some(Pass_fold(l.measure, s, p, |t, h| Loop_run(l, t))) {
+    match p {
+        Again(b) => ih(b.next, descend(l.measure(b.next), l.measure(s), j, recover_less(l.measure(b.next), l.measure(s), b.less), below)),
+        Done(r) => Refl()
+    }
+}
+
+theorem under<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
+
+// The one theorem about loops: a body whose round is the loop's step computes the loop.
+theorem loop_runs(state: List<Ty>, answer: Ty, b: Body(state, answer, state), l: Loop<Vals(state), Val(answer)>, same: (s: Vals(state)) → once(state, answer, state, b, s) == next_of(l.measure, s, l.step(s)), k: Nat): (s: Vals(state)) → l.measure(s) < k → run(state, answer, b, k, s) == Some(Loop_run(l, s)) {
+    match k {
+        Zero => |s, h| false_elim(below_zero(l.measure(s), h)),
+        Succ(j) with (ih) => |s, h| {
+            let unfolds: run(state, answer, b, Succ(j), s) == proceed(run(state, answer, b, j), next_of(l.measure, s, l.step(s))) = under(|n| proceed(run(state, answer, b, j), n), same(s));
+            let goes = one_round(l, s, run(state, answer, b, j), j, h, ih, l.step(s));
+            let back: Some(Loop_run(l, s)) == Some(Pass_fold(l.measure, s, l.step(s), |t, p| Loop_run(l, t))) = by rw(Loop_run_unfold(l, s));
+            chain(unfolds, chain(goes, flip(back)))
+        }
+    }
+}
+
+theorem loop_computes(state: List<Ty>, answer: Ty, b: Body(state, answer, state), l: Loop<Vals(state), Val(answer)>, same: (s: Vals(state)) → once(state, answer, state, b, s) == next_of(l.measure, s, l.step(s))): Computes(state, answer, b, Loop_run(l)) { |s| MkExists(Succ(l.measure(s)), loop_runs(state, answer, b, l, same, Succ(l.measure(s)), s, below_next(l.measure(s)))) }
+
+// ## An example: n + … + 2 + 1
+fn state → List<Ty> { [Ty::word, Ty::word] }
+
+fn step(s: Vals(state())) → Pass<Vals(state()), Nat>(|t| t.fst, s) {
+    match s {
+        MkPair(i, rest) => match i {
+            Zero => Done(rest.fst),
+            Succ(j) => Again(MkLower(MkPair(j, MkPair(rest.fst + Succ(j), ())), MkSquash(below_next(j))))
+        }
+    }
+}
+
+fn adding → Loop<Vals(state()), Nat> { MkLoop(|t| t.fst, step) }
+
+fn total(n: Nat) → Nat { Loop_run(adding(), MkPair(n, MkPair(0, ()))) }
+
+theorem total_4: total(4) == 10 { Refl() }
+
+// if 0 < i { again(i - 1, s + i) } else { s }
+fn code → Body(state(), Ty::word, state()) { Body::set(_, _, Op::number(0), Body::set(_, _, Op::below(here(_, _), there(_, _, _, here(_, _))), Body::branch(_, here(_, _), Body::set(_, _, Op::number(1), Body::set(_, _, Op::minus(there(_, _, _, there(_, _, _, there(_, _, _, here(_, _)))), here(_, _)), Body::set(_, _, Op::add(there(_, _, _, there(_, _, _, there(_, _, _, there(_, _, _, there(_, _, _, here(_, _)))))), there(_, _, _, there(_, _, _, there(_, _, _, there(_, _, _, here(_, _)))))), Body::again(_, Vars::more(_, _, there(_, _, _, here(_, _)), Vars::more(_, _, here(_, _), Vars::none)))))), Body::done(_, there(_, _, _, there(_, _, _, there(_, _, _, here(_, _)))))))) }
+
+theorem code_is_step(s: Vals(state())): once(state(), Ty::word, state(), code(), s) == next_of(|t| t.fst, s, step(s)) {
+    match s {
+        MkPair(i, rest) => match i {
+            Zero => Refl(),
+            Succ(j) => Refl()
+        }
+    }
+}
+
+theorem code_computes: Computes(state(), Ty::word, code(), Loop_run(adding())) { loop_computes(state(), Ty::word, code(), adding(), code_is_step) }
+
+// ## Passes
+// A new body, and the proof that it computes whatever the old one did.
+record Improved(state: List<Ty>, answer: Ty, old: Body(state, answer, state)) {
+    body: Body(state, answer, state),
+    keeps: (f: Vals(state) → Val(answer)) → Computes(state, answer, old, f) → Computes(state, answer, body, f)
+}
+
+fn Pass_of(state: List<Ty>, answer: Ty) → Sort { (b: Body(state, answer, state)) → Improved(state, answer, b) }
+
+fn keep(state: List<Ty>, answer: Ty) → Pass_of(state, answer) { |b| Improved(body = b, keeps = |f, h| h) }
+
+fn after(state: List<Ty>, answer: Ty, first, second: Pass_of(state, answer)) → Pass_of(state, answer) {
+    |b| {
+        let one = first(b);
+        let two = second(one.body);
+        Improved(body = two.body, keeps = |f, h| two.keeps(f, one.keeps(f, h)))
+    }
+}
+
+// Any search becomes a pass, given a check that turns a good suggestion into a
+// proof. A bad suggestion, or none, leaves the body alone.
+fn searched<W>(state: List<Ty>, answer: Ty, suggest: Body(state, answer, state) → Option<W>, check: (b: Body(state, answer, state)) → W → Option<Improved(state, answer, b)>) → Pass_of(state, answer) {
+    |b| match suggest(b) {
+        None => keep(state, answer, b),
+        Some(w) => match check(b, w) {
+            None => keep(state, answer, b),
+            Some(better) => better
+        }
+    }
+}
+
+// Choosing between two results needs no proof, whatever `better` says.
+fn best(state: List<Ty>, answer: Ty, better: Body(state, answer, state) → Body(state, answer, state) → Bool, p, q: Pass_of(state, answer)) → Pass_of(state, answer) { |b| if better(p(b).body, q(b).body) { p(b) } else { q(b) } }
+
+// ## An optimization is a theorem
+record Rule {
+    apply: (ts: List<Ty>) → (t: Ty) → Op(ts, t) → Op(ts, t),
+    right: (ts: List<Ty>) → (t: Ty) → (o: Op(ts, t)) → (e: Vals(ts)) → compute(ts, t, apply(ts, t, o), e) == compute(ts, t, o, e)
+}
+
+fn rewrite_all(r: Rule, state: List<Ty>, answer: Ty, ts: List<Ty>, b: Body(state, answer, ts)) → Body(state, answer, ts) {
+    match b {
+        done(ts, x) => Body::done(ts, x),
+        again(ts, xs) => Body::again(ts, xs),
+        set(ts, t, o, _) with (ih) => Body::set(ts, t, r.apply(ts, t, o), ih),
+        branch(ts, c, _, _) with (yes, no) => Body::branch(ts, c, yes, no)
+    }
+}
+
+theorem under2<A>(c: Bool, { a, b, x, y: A }, p: a == x, q: b == y): (match c {
+    true => a,
+    false => b
+}) == (match c {
+    true => x,
+    false => y
+}) {
+    match c {
+        true => p,
+        false => q
+    }
+}
+
+theorem rewrite_all_once(r: Rule, state: List<Ty>, answer: Ty, ts: List<Ty>, b: Body(state, answer, ts)): (e: Vals(ts)) → once(state, answer, ts, rewrite_all(r, state, answer, ts, b), e) == once(state, answer, ts, b, e) {
+    match b {
+        done(ts, x) => |e| Refl(),
+        again(ts, xs) => |e| Refl(),
+        set(ts, t, o, rest) with (ih) => |e| chain(ih(MkPair(compute(ts, t, r.apply(ts, t, o), e), e)), under(|v| once(state, answer, Cons(t, ts), rest, MkPair(v, e)), r.right(ts, t, o, e))),
+        branch(ts, c, a, b) with (yes, no) => |e| under2(look(ts, Ty::bit, c, e), yes(e), no(e))
+    }
+}
+
+theorem proceed_same<S, R>(f, g: S → Option<R>, same: (s: S) → f(s) == g(s), n: Next<S, R>): proceed(f, n) == proceed(g, n) {
+    match n {
+        round(s) => same(s),
+        stop(r) => Refl()
+    }
+}
+
+theorem same_rounds(state: List<Ty>, answer: Ty, b, c: Body(state, answer, state), same: (e: Vals(state)) → once(state, answer, state, c, e) == once(state, answer, state, b, e), k: Nat): (e: Vals(state)) → run(state, answer, c, k, e) == run(state, answer, b, k, e) {
+    match k {
+        Zero => |e| Refl(),
+        Succ(j) with (ih) => |e| chain(under(|n| proceed(run(state, answer, c, j), n), same(e)), proceed_same(run(state, answer, c, j), run(state, answer, b, j), ih, once(state, answer, state, b, e)))
+    }
+}
+
+// Every rule is a pass, by this one proof.
+fn everywhere(r: Rule, state: List<Ty>, answer: Ty) → Pass_of(state, answer) {
+    |b| Improved(body = rewrite_all(r, state, answer, state, b), keeps = |f, h| |e| {
+        let was = h(e);
+        MkExists(was.witness, chain(same_rounds(state, answer, b, rewrite_all(r, state, answer, state, b), rewrite_all_once(r, state, answer, state, b), was.witness, e), was.proof))
+    })
+}
+
+// A rule that someone could add: write the operands of a sum the other way round.
+theorem sum_swaps(a, b: Nat): b + a == a + b { by omega }
+
+fn swap(ts: List<Ty>, t: Ty, o: Op(ts, t)) → Op(ts, t) {
+    match o {
+        number(n) => Op::number(n),
+        add(x, y) => Op::add(y, x),
+        minus(x, y) => Op::minus(x, y),
+        below(x, y) => Op::below(x, y)
+    }
+}
+
+theorem swap_right(ts: List<Ty>, t: Ty, o: Op(ts, t), e: Vals(ts)): compute(ts, t, swap(ts, t, o), e) == compute(ts, t, o, e) {
+    match o {
+        number(n) => Refl(),
+        add(x, y) => sum_swaps(look(ts, Ty::word, x, e), look(ts, Ty::word, y, e)),
+        minus(x, y) => Refl(),
+        below(x, y) => Refl()
+    }
+}
+
+fn swapped → Improved(state(), Ty::word, code()) { everywhere(Rule(apply = swap, right = swap_right), state(), Ty::word, code()) }
+
+// The optimized code still computes the loop. Nothing about it is checked again.
+theorem swapped_computes: Computes(state(), Ty::word, swapped().body, Loop_run(adding())) { swapped().keeps(Loop_run(adding()), code_computes()) }
+
+// ## Choices that later stages rely on
+// A register assignment, a frame layout or a branch size, with the proof that it is legal.
+record Chosen<W>(Legal: W → Sort) {
+    value: W,
+    legal: Legal(value)
+}
+
+// A proved algorithm builds one directly. This is the other way: test a suggestion.
+fn tested<W>(Legal: W → Sort, test: (w: W) → Option<Legal(w)>, w: W) → Option<Chosen<W>(Legal)> {
+    match test(w) {
+        None => None,
+        Some(yes) => Some(Chosen(value = w, legal = yes))
+    }
+}

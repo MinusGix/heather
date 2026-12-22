@@ -1,5 +1,8 @@
 # Ownership, Borrows, and Shared Mutation — Living Specification
 
+> The checker described here belongs to the toolchain before the K1 cutover. In K1, ownership comes at
+> step 5 of [the native compiler](../native/compiler-design.md#13-ownership), using these rules.
+
 > **History archived:** The 6,173-line session chronicle from 2026-11-24 to 2026-11-26 is preserved at `docs/archive/ownership-design-chronicle.md` (and the superseded 16k-line patched-invariant `sound*.hthr` proof remains in git history at `origin/claude/focused-darwin-it31c1`). This document is the compact, authoritative specification going forward.
 
 ---

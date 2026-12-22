@@ -1,5 +1,8 @@
 # A proved optimizer: plans replayed, rules as theorems, proofs requested
 
+> The compiler described here is the one before the K1 cutover. [The native compiler](compiler-design.md)
+> §8 and §9 carry its ideas forward, and refer here for the table of loop optimizations and the examples.
+
 Status: design agreed by Minus 2026-11-14 ("Good design"). See §9 for
 implementation history, [§12](#12-writing-passes-in-heather) for
 proposed pass interfaces and examples on the owned path,

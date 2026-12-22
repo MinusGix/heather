@@ -1,5 +1,8 @@
 # Native Compiler Architecture (Current State)
 
+> **History.** This describes the compiler before the K1 cutover, which still builds from the tag
+> `legacy-final-2026-12`. The new one is designed in [The native compiler](compiler-design.md).
+
 Updated **2026-12-16**. See the [priority graph and parallel work](priorities.md).
 
 A one-page map of Heather's **actual** native compilation pipelines today,

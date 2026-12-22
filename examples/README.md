@@ -22,6 +22,11 @@ target/release/heather check --root lib --cache target/k1-cache examples/first-s
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
 
+[`compiler-sketch`](compiler-sketch/sketch.hthr) is the design of the new native
+compiler in 300 lines: a small language, proofs that its code computes a Heather
+loop, and optimizations that carry their proofs. [The design](../docs/native/compiler-design.md)
+explains it.
+
 ## Needing the previous toolchain
 
 These need the tag `legacy-final-2026-12`. None of them checks or builds with
