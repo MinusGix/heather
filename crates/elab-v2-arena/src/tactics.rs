@@ -590,7 +590,7 @@ impl Elab<'_, '_> {
                     group: None,
                     product: None,
                 };
-                simp.abel(&goal, &laws).map_err(ProofError::from)
+                simp.with_names(&goal, |s, g| s.abel(g, &laws)).map_err(ProofError::from)
             }
             "nat_ring"|"ring" => {
                 let [add,mul,add_zero,zero_add,add_succ,add_assoc,add_comm,
@@ -605,9 +605,10 @@ impl Elab<'_, '_> {
                     left_distrib: left_distrib.clone(),
                 };
                 if self.rat_goal(&goal) {
-                    simp.rat_ring(&goal, self.rat_ids()?, &laws)
+                    let ids = self.rat_ids()?;
+                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws))
                 } else {
-                    simp.nat_ring(&goal,&laws)
+                    simp.with_names(&goal, |s, g| s.nat_ring(g, &laws))
                 }.map_err(ProofError::from)
             }
             "finite_cases" => {

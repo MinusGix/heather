@@ -266,6 +266,14 @@ pub(super) struct Arena {
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
+    /// Solutions that got a plainer name since, and what they were.
+    renamed: Vec<(MetaId, ExprId)>,
+    /// Equal terms with a filled hole on both sides. A new name for one side
+    /// is also one for the other.
+    pub(super) links: Vec<(ExprId, ExprId)>,
+    /// Holes before this one belong to a finished statement, whose proof must
+    /// not change what it says.
+    stated: usize,
     normal: Vec<Option<ExprId>>,
     stack: Vec<ExprId>,
     domains: Vec<ExprId>,
@@ -283,6 +291,7 @@ pub(super) struct Mark(
     usize,
     super::levels::Mark,
     (usize, usize, usize),
+    (usize, usize),
 );
 
 impl Arena {
@@ -293,9 +302,12 @@ impl Arena {
             self.trail.len(),
             self.levels.mark(),
             (self.waiting.len(), self.watches.len(), self.retired.len()),
+            (self.renamed.len(), self.links.len()),
         )
     }
-    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting): Mark) {
+    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links)): Mark) {
+        self.links.truncate(links);
+        for (m, old) in self.renamed.drain(renamed..).rev() { self.slots[m.0 as usize].solution = Some(old); }
         self.levels.rollback(levels);
         let (eq, edges, done) = waiting;
         for i in self.retired.drain(done..) {
@@ -342,8 +354,9 @@ impl Arena {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0)));
         self.leaves.clear();
+        self.stated = 0;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -357,6 +370,13 @@ impl Arena {
         self.fuel = super::GAS;
         self.next_ask = usize::MAX;
     }
+    /// Keep the names in what is elaborated so far.
+    pub(super) fn finish_statement(&mut self, module: &Module) -> Result<()> {
+        self.settle_links(module)?;
+        self.stated = self.slots.len();
+        Ok(())
+    }
+    pub(super) fn renames(&self) -> usize { self.renamed.len() }
     pub fn solved_since(&self, mark: &Mark) -> bool {
         self.slots[mark.1..].iter().all(|s| s.solution.is_some())
     }
@@ -722,6 +742,29 @@ impl Arena {
         self.normal.clear();
         Ok(true)
     }
+    /// The hole that a term is, what fills it, and the hole on its variables.
+    /// One hole can be filled by another.
+    pub(super) fn filled(&self, mut x: ExprId) -> Option<(MetaId, ExprId, ExprId)> {
+        loop {
+            let m = self.flex(x)?;
+            let solution = self.slots[m.0 as usize].solution?;
+            if !matches!(self.get(solution), Meta(_)) { return Some((m, solution, x)) }
+            x = solution;
+        }
+    }
+    /// Whether a hole belongs to a finished statement.
+    pub(super) fn finished_name(&self, m: MetaId) -> bool { (m.0 as usize) < self.stated }
+    /// Fill a hole again, with an equal value. `x` is the hole on its variables.
+    pub(super) fn rename(&mut self, module: &Module, m: MetaId, old: ExprId, x: ExprId, value: ExprId) -> Result<()> {
+        self.slots[m.0 as usize].solution = None;
+        let solved = self.trail.len();
+        let done = self.assign(module, x, value);
+        // It was in the trail before.
+        self.trail.truncate(solved);
+        if matches!(done, Ok(true)) { self.renamed.push((m, old)); return Ok(()) }
+        self.slots[m.0 as usize].solution = Some(old);
+        done.map(|_| ())
+    }
     /// An unknown made under more binders than `vars` may not depend on the
     /// extra ones if it is to equal something from outside them. Replace each
     /// such unknown in `x` by one that sees less. Tells whether any was.
@@ -894,6 +937,7 @@ impl Arena {
         }
         let mark = self.mark();
         let result = self.compare(module, a, b, 0, defer).and_then(|_| {
+            self.settle_names(module, a, b)?;
             // The assignment trail doubles as a FIFO wake queue. Retiring
             // before retry prevents duplicate delivery through other edges.
             let mut cursor = mark.2;
@@ -910,6 +954,7 @@ impl Arena {
                         self.retired.push(j);
                         let (a, b) = (eq.lhs, eq.rhs);
                         self.compare(module, a, b, 0, true)?;
+                        self.settle_names(module, a, b)?;
                     }
                 }
             }

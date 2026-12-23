@@ -3,6 +3,14 @@ use super::*;
 
 impl Arena {
     #[inline]
+    /// The type of a call's next argument, and of the rest. A filled hole in
+    /// them stays, since a later argument can still give it a plainer name.
+    pub(super) fn function(&mut self, module: &Module, t: E, d: usize) -> Result<(E, E)> {
+        if let Pi(a, b) = self.get(t) { return Ok((a, b)) }
+        let head = self.whnf(module, t, d)?;
+        let Pi(a, b) = self.get(head) else { return Err("expected function".into()) };
+        Ok((a, b))
+    }
     pub(super) fn whnf(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
         let original = self.zonk(x)?;
         match self.get(original) {

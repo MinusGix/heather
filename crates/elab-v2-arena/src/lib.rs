@@ -9,6 +9,7 @@ mod bridge;
 pub mod derive_wire;
 mod decreases;
 mod tactics;
+mod plainer;
 mod print;
 mod read_back;
 mod hooks;
@@ -586,6 +587,7 @@ impl Module {
             ty = el.returned(ty, lends.answers(), &el.lent_params(&h.params))?;
             el.own = Some((h.name.kind, lends.clone()));
         }
+        el.a.finish_statement(el.module)?;
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
@@ -628,6 +630,7 @@ impl Module {
         } else {
             None
         };
+        el.a.settle_links(el.module)?;
         let mut found = std::mem::take(&mut el.loops);
         let univ_params = arena.levels.generalize()?;
         arena.finish()?;

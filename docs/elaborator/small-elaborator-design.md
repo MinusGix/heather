@@ -113,11 +113,11 @@ The functions in the fifth row need their brackets: without them, `|x| x + 1 == 
 a guess. Only the names are a choice: a variable has its name from the source where that is kept, and otherwise one that fits its type (`n` for a number, `h` for a proof).
 A long term is cut at its innermost parts, and each cut shows as `…`.
 
-**The test that keeps it honest** prints each statement in the library, elaborates the text again, and compares. It must be the same term. So a form without a way back is found by a test, and not by a user in the middle of a proof.
+**The test that keeps it honest** prints each statement in the library, elaborates the text again, and asks the kernel whether both say the same. The text also may not bring in a type name in a place where the statement has none. So a form without a way back is found by a test, and not by a user in the middle of a proof.
 This also covers most of the third row in §2: if the statement can be shown and read back as itself, you can see what the kernel saw. `heather show NAME` will print it (§7).
 
-Of the 12,739 statements in `lib`, 12,721 read back. The other 18 are listed with their reasons in `crates/k1-modules/tests/read_back.rs`, and that list may only get shorter. In seventeen of them
-the text gives a type that computes to the original one without being spelled like it: `BitVec(13 + 13)` for `BitVec(26)`. In the last one, no single arm of a `match` says the whole type.
+Of the 12,746 statements in `lib`, 12,742 read back. The other four are in `crates/k1-modules/tests/read_back.rs` with their reasons: in one, no single arm of a `match` says the whole type, and three show a type name
+where the statement has what it stands for ([issue](../../issues/type-names-in-finished-calls.md)). That list may only get shorter.
 
 No statement in the library has a `↔`, an induction hypothesis or an `if h: …`, to name three. Such forms are in a small module inside the test, and a new form belongs there too.
 
@@ -126,6 +126,10 @@ What the test does not see:
 - **Names from the source.** A stored statement has none, so the test only covers the names the printer chooses.
 - **Proofs and unfinished terms.** It reads statements. A goal in the middle of a proof can hold terms that no statement in the library has.
 - **The named arrow next to a constructor called `Pi`.** There `(n: Nat) -> …` can't be read at all ([issue](../../issues/named-arrow-captured-by-pi-constructor.md)). Statements are printed with a header, which avoids it.
+
+**What a type is called.** `Byte` stands for `Bits(8)`, so both name one type. If you use a `Byte` and a `Bits(8)` where a function wants two values of one type, the hidden type argument
+is `Bits(8)`, in either order. With two bytes it is `Byte`. In general it is the first thing both names stand for, so you never see a name that nobody wrote there. The rule is in
+`crates/elab-v2-arena/src/plainer.rs`. `rw`, `simp`, `grind`, `linarith` and `ring` look through such names, so a fact about `Byte` also rewrites `Bits(8)`.
 
 A hidden argument is left out only if the text around it still gives it. Otherwise it is shown: `Nil<Nat>`, `Category.[u]`. That was the usual source of goals like `x == x` that
 don't hold. If two different terms would still print the same, both are printed with all their arguments, as `@f(…)`.

@@ -24,7 +24,8 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes
   it. Import `native::native` and `native::forms`. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
-- `by rw(h, k)` rewrites the goal with equations.
+- `by rw(h, k)` rewrites the goal with equations. What a type is called doesn't matter: a fact
+  about `Byte` also rewrites `Bits(8)`.
 - `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
   bare `by ...`. Name it with `have` first.
 - `?goal` prints what is left to prove and the hypotheses in scope. Goals and

@@ -56,7 +56,7 @@ if (( $# == 0 )); then
   # Keep the core facade small and check each promoted import graph separately.
   for entry in \
     std core num float data data/tier2 data/bitvec data/set data/egraph data/graph \
-    order algebra category analysis topology codata text parse crypto tactic tactic/bv/tests \
+    order algebra category analysis topology codata text parse crypto tactic tactic/bv/tests tactic/names/tests \
     sys/machine sys/regalloc sys/os/linux/base sys/arch/x86_64 sys/os/linux sys
   do
     "${check[@]}" --root lib "lib/std/$entry.hthr"
