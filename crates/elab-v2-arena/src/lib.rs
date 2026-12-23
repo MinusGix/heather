@@ -490,6 +490,22 @@ impl Module {
         }).unwrap_or_default()
     }
 
+    /// Report the definitions that the kernel opened since the last call.
+    pub(crate) fn count_opened(&self, doing: &'static str) {
+        if !trace::watched() { return }
+        let Some(found) = k1_arena::tally::take() else { return };
+        // The arithmetic that tactics install has no names.
+        let made = |id| match self.entry(id) {
+            Ok(k::Decl::Def { ty, univ_params, .. }) => format!("#{id} made by a tactic: {}", self.kernel_term(&ty, univ_params, None, vec![])),
+            _ => format!("#{id}"),
+        };
+        let name = |id| self.display_name(id).unwrap_or_else(|| match self.arith_op(id) {
+            Some(op) => format!("#{id} made by a tactic: {op}"),
+            None => made(id),
+        });
+        trace::opened(doing, found.steps, found.opened.iter().map(|(&id, &(times, steps))| (name(id), trace::Opened { times, steps })));
+    }
+
     /// What to call a declaration in a list of costs.
     fn title(&self, ast: &s::Ast<'_>, root: s::DeclId) -> String {
         let named = |h: &s::Header| format!("{}{}", self.scope, ast[h.name.kind]);
@@ -532,12 +548,16 @@ impl Module {
             self.presumed.set(false);
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
+            let outer = trace::watched();
             let _timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
+            let watched = !outer && trace::watched();
+            if watched { k1_arena::tally::start() }
             let result = self.item(ast, root, &mut emit, scratch)
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
+            if watched { self.count_opened("other"); k1_arena::tally::stop() }
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| e.at(ast[root].span))?;
@@ -599,6 +619,16 @@ impl Module {
     }
 
     fn item_once(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+    ) -> Result<()> {
+        if !trace::watched() { return self.item_now(ast, root, accept, scratch) }
+        let _whole = trace::span("the whole declaration", None, String::new);
+        let result = self.item_now(ast, root, accept, scratch);
+        if let Err(e) = &result { trace::annotate(e.message.to_string(), 0, trace::Outcome::Failed, 0) }
+        result
+    }
+    fn item_now(
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
@@ -774,8 +804,9 @@ impl Module {
                 .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
         } else {
             self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
-        }
-            .map_err(|e| {
+        };
+        self.count_opened("declarations");
+        let id = id.map_err(|e| {
                 let msg = if e == k::Error::Depth {
                     "K1 depth limit exceeded checking declaration"
                 } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
@@ -1029,11 +1060,26 @@ impl<'a> Elab<'a, '_> {
         self.check_at(i, t, d, false)
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
+        if trace::watched() { return self.traced("check", Some(i), String::new(), |el| el.check_now(i, t, d, body)) }
+        self.check_now(i, t, d, body)
+    }
+    fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         let (base, leave) = ((self.late.len(), self.guesses.len()), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
         if !leave || x.is_err() { return self.close(base, x, d) }
         self.settle(base, true, d)?;
         x
+    }
+
+    /// Run `f` as one part of the watched declaration.
+    #[cold]
+    fn traced<T>(&mut self, name: &'static str, at: Option<Index>, detail: String, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let at = at.map(|i| self.ast[i].span).map(|s| (s.start, s.end));
+        let (span, steps) = (trace::span(name, at, || detail), self.a.levels.steps());
+        let result = f(self);
+        let outcome = if result.is_err() { trace::Outcome::Failed } else { trace::Outcome::Done };
+        span.end(outcome, self.a.levels.steps() - steps);
+        result
     }
 
     /// Check an argument. One that needs a type which later arguments or the
@@ -1102,7 +1148,16 @@ impl<'a> Elab<'a, '_> {
     /// for outer calls come last and say more about the holes.
     fn guess(&mut self, base: usize) -> Result<()> {
         for (scope, x, y) in self.guesses.split_off(base).into_iter().rev() {
-            if self.a.unsolved(x)? + self.a.unsolved(y)? != 0 { let _ = self.tried(|el| el.match_sides(scope, x, y))?; }
+            if self.a.unsolved(x)? + self.a.unsolved(y)? == 0 { continue }
+            if trace::watched() {
+                let n = scope.len();
+                let outer = self.a.aside();
+                let detail = format!("{} == {}", self.a_line(x, n), self.a_line(y, n));
+                self.a.end_aside(outer);
+                let _ = self.traced("guess", None, detail, |el| el.tried(|el| el.match_sides(scope, x, y)))?;
+            } else {
+                let _ = self.tried(|el| el.match_sides(scope, x, y))?;
+            }
         }
         Ok(())
     }
@@ -1114,7 +1169,7 @@ impl<'a> Elab<'a, '_> {
         // An operation that isn't known yet would stop the evaluation.
         if !self.pending.is_empty() { self.resolve_known()?; }
         // Each such proof that is written may cost a declaration's worth.
-        self.a.levels.fuel += GAS as usize;
+        self.a.levels.raise(GAS as usize);
         self.a.expectant = true;
         self.equate_in(scope, x, y)
     }
@@ -1154,9 +1209,15 @@ impl<'a> Elab<'a, '_> {
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len()];
+        let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
+        let undone = undo(&result);
+        if span.is_on() {
+            let outcome = if result.is_err() { trace::Outcome::Failed } else if undone { trace::Outcome::Undone } else { trace::Outcome::Done };
+            span.end(outcome, self.a.levels.steps() - steps);
+        }
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
-        if undo(&result) {
+        if undone {
             (self.pending, self.inferred, self.late, self.unfilled, self.guesses) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
@@ -1689,6 +1750,7 @@ impl<'a> Elab<'a, '_> {
 
     // Infer, leaving open arguments to a caller that knows the expected type.
     fn infer_open(&mut self, i: Index, d: usize) -> Result<(E, E)> {
+        if trace::watched() { return self.traced("infer", Some(i), String::new(), |el| el.infer_inner(i, d).map_err(|e| e.at(el.ast[i].span))) }
         self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
     }
     fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {

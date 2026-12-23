@@ -1195,7 +1195,7 @@ fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build
         let _job = trace::job("parse", || (*name).clone());
         let reading = trace::phase("read receipts");
         let text = digest(file.source.as_bytes());
-        let old = if all { None } else { Receipt::read(&dirs[1], name) }.filter(|old| old.text == text);
+        let old = if all || trace::rechecks(name) { None } else { Receipt::read(&dirs[1], name) }.filter(|old| old.text == text);
         drop(reading);
         if old.is_none() { file.parse()?; }
         Ok((name.as_str(), (text, old)))

@@ -583,3 +583,33 @@ fn a_hidden_name_is_marked() {
     let text = dir.refused("fn f(n: Nat) -> Nat { let n = 1; ?goal }");
     assert!(text.ends_with("goal: Nat\ncontext:\n  n: Nat\n"), "{text}");
 }
+
+#[test]
+fn watching_shows_the_work_for_one_declaration() {
+    let dir = Dir::new("watch");
+    dir.write("main.hthr", "fn twice(n: Nat) -> Nat { match n { Zero => 0, Succ(k) => Succ(Succ(twice(k))) } }\n\
+        namespace N { theorem six(): twice(3) == 6 = Refl(); }\n\
+        theorem other(): twice(2) == 4 = Refl();");
+    let out = dir.0.join("out.json");
+    let out = out.to_str().unwrap();
+    let watched = ["main.hthr", "--cache", "cache", "--profile", out, "--watch", "six"];
+    // The second time everything is in the cache, but this has to be done again.
+    for _ in 0..2 {
+        let (ok, text) = dir.check(&watched);
+        assert!(ok, "{text}");
+        let profile = fs::read_to_string(out).unwrap();
+        assert_eq!(profile.matches("\"trees\":").count(), 1, "{profile}");
+        let tree = profile.split("\"trees\":").nth(1).unwrap();
+        assert!(tree.starts_with("[{\"name\":\"N::six\",\"spans\":[\n[-1,\"declaration\","), "{tree}");
+        assert!(tree.contains("[\"declarations\",\"twice\","), "{tree}");
+    }
+    // Without it nothing is recorded, and the cache is used.
+    let (ok, text) = dir.check(&watched[..5]);
+    assert!(ok && text.contains("1 hits, 0 misses"), "{text}");
+    assert!(!fs::read_to_string(out).unwrap().contains("\"trees\""));
+    let (ok, text) = dir.check(&["main.hthr", "--watch", "six"]);
+    assert!(!ok && text.contains("--watch requires --profile"), "{text}");
+    dir.write("second.hthr", "theorem t(): 1 == 1 = Refl();");
+    let (ok, text) = dir.check(&["main.hthr", "second.hthr", "--profile", out, "--watch", "six"]);
+    assert!(!ok && text.contains("--watch requires exactly one input file"), "{text}");
+}

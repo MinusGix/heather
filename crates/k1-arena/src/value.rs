@@ -479,6 +479,7 @@ impl Checker<'_> {
     pub(super) fn unfold(&mut self, t: T, call: &Call) -> Result<Option<T>> {
         if self.db.fast.contains_key(&call.id) { return Ok(None); }
         if let Some(&u) = self.vm.unfolded.get(&t) { return Ok(Some(u)); }
+        self.count_opened(call.id);
         self.f.charge(call.args.len() + 1)?;
         let entry = &self.db.prefix[call.id as usize];
         let (params, body) = (entry.params, entry.body.ok_or(Error::InvalidBlock)?);
@@ -549,7 +550,7 @@ impl Checker<'_> {
                 let dom = self.delay(a, env)?;
                 Return(self.vm.value(Val::Bind { tag: n.tag, dom, body: b, env })?)
             }
-            Const if let Some(&op) = self.db.fast.get(&a.0) => self.start_fast(a.0, op, stack)?,
+            Const if let Some(&op) = self.db.fast.get(&a.0) => { self.count_opened(a.0); self.start_fast(a.0, op, stack)? }
             Const => {
                 let entry = self.db.prefix.get(a.0 as usize).ok_or(Error::Unknown(a.0))?;
                 let (params, body) = (entry.params, entry.body);
@@ -557,7 +558,7 @@ impl Checker<'_> {
                 if args.len() != usize::from(params) { return Err(Error::Level); }
                 let ls = if args.is_empty() { 0 } else { self.list_in(args.to_vec(), ls)? };
                 match body {
-                    Some(body) => Term(body, self.vm.root(ls)),
+                    Some(body) => { self.count_opened(a.0); Term(body, self.vm.root(ls)) }
                     None => Return(self.vm.value(Val::Const(a.0, ls))?),
                 }
             }

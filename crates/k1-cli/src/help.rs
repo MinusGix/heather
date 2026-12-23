@@ -22,6 +22,8 @@ const PAGES: &[Page] = &[
                      longest chain of imports
   --profile <file>   Write every phase, module and declaration with its time,
                      as JSON
+  --watch <name>     Also write what was done for this declaration of the one
+                     input, in detail. `scripts/perf why` shows it
 
 Directories select .hthr files recursively. `self::` and `super::` import
 relative to the importing file. The first error is printed as

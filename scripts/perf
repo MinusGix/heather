@@ -7,6 +7,7 @@
     scripts/perf compare [OLD NEW]  what moved between two runs (default: the last two)
     scripts/perf ab REV             is this checkout faster than REV? Runs both in turns
     scripts/perf page [RUN]         write the page again, from the last run or RUN
+    scripts/perf why NAME [FILE]    what one declaration spends its time on
 
 A run checks each part of the library from an empty cache (cold), with nothing
 changed (warm), and after edits. `heather check --profile` says where the time
@@ -385,6 +386,152 @@ def ab(args):
             print(f"{mode:5} {p:9.2f} → {q:9.2f} {unit:15} {q / p - 1:+7.1%}{verdict}")
 
 
+def declared_in(name):
+    """The files of lib/ that could declare this name."""
+    *spaces, last = map(re.escape, name.split("::"))
+    pattern = re.compile(rf"^[^\n/]*\b(?:fn|theorem|axiom|instance|struct|class|inductive|coinductive)\s+(?:\w+::)*{last}(?![\w'])", re.M)
+    files = [(p, text) for p in sorted((ROOT / "lib").rglob("*.hthr")) if last in (text := p.read_text()) and pattern.search(text)]
+    if spaces:
+        space = re.compile(rf"^\s*namespace\s+(?:\w+::)*{spaces[-1]}\b|\b{spaces[-1]}::{last}\b", re.M)
+        files = [f for f in files if space.search(f[1])]
+    return [p for p, _ in files]
+
+
+def why(args):
+    """One declaration in detail. Its file is checked again, with all its imports from a cache."""
+    if args.file:
+        file = Path(args.file).resolve()
+    else:
+        files = declared_in(args.name)
+        if len(files) != 1:
+            found = "".join(f"\n  {p.relative_to(ROOT)}" for p in files)
+            sys.exit(f"{len(files)} files declare {args.name}. Say which one:{found}" if files else f"no file in lib/ declares {args.name}")
+        [file] = files
+    if not args.program:
+        subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    out = OUT / "why.json"
+    out.unlink(missing_ok=True)
+    root = next((r for r in (ROOT / "lib" / a for a in ALONE) if r in file.parents), ROOT / "lib")
+    if ROOT / "lib" not in file.parents:
+        root = file.parent
+    _, output = run([args.program or HEATHER, "check", "--root", root, "--cache", OUT / "why-cache", "--profile", out, "--watch", args.name, file], check=False)
+    jobs = json.loads(out.read_text())["jobs"] if out.exists() else []
+    trees = [tree for job in jobs for tree in job.get("trees", [])]
+    if not trees:
+        sys.exit(f"{output[-2000:]}\n{args.name} was not elaborated in {file}")
+    # Threads that share a file each elaborate all statements, but one of them
+    # the proof. Only that one gets to the kernel with it.
+    names = {t["name"] for t in trees}
+    if len(names) > 1:
+        sys.exit("several declarations match. Say more of the name:" + "".join(f"\n  {n}" for n in sorted(names)))
+    tree = max(trees, key=lambda t: (t["spans"][0][8], t["spans"][0][6] - t["spans"][0][5]))
+    print(explain(tree, file.read_bytes(), os.path.relpath(file), args.all))
+    others = [t["spans"][0] for t in trees if t is not tree]
+    if others:
+        # Some only need the statement, others stop when they see that they need more.
+        time = sum(s[6] - s[5] for s in others)
+        reasons = collections.Counter(s[2] for t in trees if t is not tree for s in t["spans"] if s[1] == "the whole declaration" and s[9] == 1)
+        print(f"\n{len(others)} other threads worked on it too, for {time / 1e6:.0f} ms together.")
+        for reason, times in reasons.most_common(5):
+            print(f"  {times} times that ended with: {short(reason, 120)}")
+
+
+def count(n):
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e4 else str(n)
+
+
+def short(text, width):
+    text = " ".join(text.split())
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def explain(tree, source, place, everything=False):
+    """The tree of one declaration as text."""
+    Span = collections.namedtuple("Span", "parent name detail first last start end steps kernel outcome key brief")
+    spans = [Span(*s) for s in tree["spans"]]
+    inside = collections.defaultdict(list)
+    for i, s in enumerate(spans):
+        inside[s.parent].append(i)
+    took = lambda i: spans[i].end - spans[i].start
+    all_ = max(took(0), 1)
+    # Not every part counts the elaborator's steps, but then those in it do.
+    steps = [s.steps for s in spans]
+    for i in reversed(range(len(spans))):
+        steps[i] = max(steps[i], sum(steps[j] for j in inside[i]))
+    line = lambda at: source.count(b"\n", 0, at) + 1
+
+    # What failed or was taken back, and questions asked before.
+    lost, seen, again, asked = [], set(), [], 0
+    todo = [0]
+    while todo:
+        i = todo.pop()
+        s = spans[i]
+        if s.key != "0":
+            asked += 1
+            if s.key in seen:
+                again.append(i)
+            seen.add(s.key)
+        if s.outcome and i:
+            lost.append(i)
+            continue
+        todo.extend(reversed(inside[i]))
+    first = next((s.first for s in spans if s.first >= 0), None)
+    share = lambda t: f"{t / 1e6:.0f} ms ({t / all_:.0%})"
+    text = [f"{tree['name']}  {place}" + (f":{line(first)}" if first is not None else ""),
+            f"{all_ / 1e6:.0f} ms. The elaborator took {count(steps[0])} steps, the kernel {count(spans[0].kernel)}.",
+            f"Thrown away: {share(sum(map(took, lost)))} in {len(lost)} parts that failed or were undone."]
+    if asked:
+        text.append(f"The kernel was asked {asked} questions, {len(again)} of them again, which took {share(sum(map(took, again)))}.")
+
+    text += ["", f"{'time':>9} {'':>5} {'own':>8} {'steps':>6} {'kernel':>6}"]
+    small = 0 if everything else 0.05
+    label = {"check": "", "infer": "", "the whole declaration": "elaborate the whole declaration"}
+
+    def show(i, depth):
+        s = spans[i]
+        parts = [j for j in inside[i] if took(j) >= small * all_]
+        if not parts and took(i) >= 0.1 * all_:
+            # Many small ones. The largest few still say what they are like.
+            parts = sorted(sorted(inside[i], key=took)[-3:])
+            parts = [j for j in parts if took(j) >= 0.005 * all_]
+        # Leave out a step that only leads to the next one.
+        place = s.name in ("check", "infer", "attempt")
+        if not everything and place and not s.outcome and len(parts) == 1 and took(parts[0]) >= 0.95 * took(i):
+            return show(parts[0], depth)
+        own = took(i) - sum(map(took, inside[i]))
+        words = [label.get(s.name, s.name), short(s.detail, 90)]
+        if s.first >= 0:
+            words = [f"{line(s.first)}:", short(source[s.first : s.last].decode(errors="replace"), 70)]
+        words.append(["", "— FAILED", "— undone"][s.outcome])
+        if s.name == "the whole declaration" and s.outcome:
+            words = [label[s.name], "— FAILED:", short(s.detail, 90)]
+        text.append(f"{took(i) / 1e6:7.1f}ms {took(i) / all_:5.0%} {own / 1e6:6.1f}ms {count(steps[i]):>6} {count(s.kernel):>6}  {'  ' * depth}{' '.join(filter(None, words))}")
+        for j in parts:
+            show(j, depth + 1)
+        rest = [j for j in inside[i] if j not in parts]
+        if rest and sum(map(took, rest)) >= small * all_:
+            text.append(f"{sum(map(took, rest)) / 1e6:7.1f}ms {sum(map(took, rest)) / all_:5.0%} {'':>23}  {'  ' * (depth + 1)}{len(rest)} smaller parts")
+
+    show(0, 0)
+
+    total = sum(o[3] for o in tree["opened"])
+    if total:
+        text += ["", "Definitions that the kernel opened. Steps are those until it opened the next one.",
+                 f"{'steps':>7} {'':>5} {'times':>7}"]
+        merged = collections.defaultdict(lambda: [0, 0, collections.Counter()])
+        for doing, name, times, n in tree["opened"]:
+            row = merged[name]
+            row[0] += n
+            row[1] += times
+            row[2][doing] += n
+        rows = sorted(merged.items(), key=lambda r: (-r[1][0], r[0]))
+        for name, (n, times, doing) in rows if everything else rows[:15]:
+            parts = ", ".join(f"{k} {v / max(n, 1):.0%}" for k, v in doing.most_common()) if len(doing) > 1 else next(iter(doing))
+            text.append(f"{count(n):>7} {n / total:5.0%} {times:7}  {short(name, 70)}  ({parts})")
+    return "\n".join(text)
+
+
 def page(record):
     history = [json.loads(line) for line in HISTORY.read_text().splitlines()] if HISTORY.exists() else []
     if not any(h["at"] == record["at"] for h in history):
@@ -411,6 +558,11 @@ def main():
     p.add_argument("revision")
     p.add_argument("--what", default="lib/std")
     p.add_argument("--times", type=int, default=3)
+    p = sub.add_parser("why")
+    p.add_argument("name", help="its full name, or the end of it")
+    p.add_argument("file", nargs="?")
+    p.add_argument("--all", action="store_true", help="also the small parts")
+    p.add_argument("--program", help="use this heather instead of building it")
     args = parser.parse_args()
     load = lambda p: json.loads(Path(p).read_text())
     if args.command == "compare":
@@ -422,6 +574,8 @@ def main():
         page(load(args.run or runs()[-1]))
     elif args.command == "ab":
         ab(args)
+    elif args.command == "why":
+        why(args)
     else:
         measure(args)
 

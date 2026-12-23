@@ -58,6 +58,10 @@ impl Arena {
         let result = run(&mut checker);
         *fuel = checker.f;
         let used = given - fuel.remaining();
+        if let Some(mut count) = checker.count {
+            count.settle(fuel.remaining());
+            count.finish(used);
+        }
         // Invalidate every judgment before scratch IDs can be reused,
         // including on error and the no-scratch fast return.
         (self.context, self.rows) = (checker.ctx, checker.vm.rows());

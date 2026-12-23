@@ -9,6 +9,7 @@ scripts/perf                # every part of the library as well
 scripts/perf --record       # also add the main numbers to history.jsonl
 scripts/perf compare        # what moved between the last two runs
 scripts/perf ab master      # is this checkout faster than master?
+scripts/perf why Nat::add_comm   # why is this declaration slow?
 ```
 
 `scripts/perf ab` builds both and runs them in turns. Use it to judge a
@@ -31,6 +32,35 @@ The page shows where the time of a check goes, by phase, by module and by
 declaration. `heather check --timings` prints the same for any file, and
 `--profile FILE` writes it down in full. `crates/trace` collects it. A phase
 counts without the phases inside it, so the parts add up.
+
+## Why a declaration is slow
+
+The page names the slowest declarations. `scripts/perf why NAME` takes one
+apart. It checks the file of that declaration again, with its imports from a
+cache, and prints
+
+- **a tree of the work**: expressions with their line, tactic calls, searches
+  and case splits of `ground`, and questions to the kernel. Each has its time,
+  its own time without the parts inside, and the steps of the elaborator and of
+  the kernel. Parts under 5% are left out, unless you say `--all`.
+- **what was thrown away**: parts that failed, or that went well and were
+  taken back.
+- **what was asked again**: the elaborator lets the kernel evaluate large
+  terms. This counts the questions about a term that it had asked about before.
+- **the definitions that the kernel opened**, for those questions and for the
+  final check. The steps of one run until the kernel opens the next. So they
+  include what comes after it has returned.
+
+Several threads share a large file. Each needs the statements, and one of them
+the proof, which is the tree that is printed. The last lines say what the other
+threads spent on the declaration, and why they stopped.
+
+Watching takes time too, so trust the shares more than the seconds. The steps
+are the same in every run.
+
+`heather check FILE --watch NAME --profile OUT` writes the same as JSON. The
+code reports parts with `heather_trace::span`. Add one where a tree ends in a
+large part that doesn't say what it does.
 
 ## Seconds or instructions
 

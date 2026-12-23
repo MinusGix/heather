@@ -221,7 +221,7 @@ impl Elab<'_, '_> {
     fn with_ground<T>(&mut self, listed: HashSet<u32>, d: usize, run: impl FnOnce(&mut Ground) -> Result<T>) -> Result<T> {
         self.synchronized()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
-        self.a.levels.fuel = self.a.levels.fuel.max(crate::CERTIFICATE_GAS as _);
+        self.a.levels.raise((crate::CERTIFICATE_GAS as usize).saturating_sub(self.a.levels.fuel));
         self.a.share_from_here();
         let mut ground = Ground::new(self, listed, d)?;
         let result = run(&mut ground);
@@ -434,19 +434,29 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         // Most goals only need the given facts, among many that are around.
         let fuel = self.el.a.levels.fuel;
         self.near = Some(fuel - fuel / 5);
-        let mut proof = self.solve(state.clone())?;
+        let mut proof = self.search("only near the goal", state.clone())?;
         self.near = None;
         if proof.is_none() {
             // Most of these would fail, but only after every case.
             if self.el.again && self.is_vague()? { return Err(err("ground: a fact isn't known in full")) }
             (self.splits, self.stuck) = (0, None);
-            proof = self.solve(state)?;
+            proof = self.search("in full", state)?;
         }
         let Some(proof) = proof else {
             return Err(err(format!("ground: {}", self.stuck.take().unwrap_or_else(|| "too many cases".into()))));
         };
         let vars = self.context.clone();
         self.abstracted(proof, &vars)
+    }
+
+    fn search(&mut self, how: &str, state: State) -> Result<Option<Local>> {
+        let (span, steps) = (trace::span("search", None, String::new), self.el.a.levels.steps());
+        let found = self.solve(state);
+        if span.is_on() {
+            let outcome = if matches!(found, Ok(Some(_))) { trace::Outcome::Done } else { trace::Outcome::Failed };
+            trace::annotate(format!("{how}, {} splits", self.splits), 0, outcome, self.el.a.levels.steps() - steps);
+        }
+        found
     }
 
     /// Whether something in the context isn't known yet.
@@ -1090,8 +1100,29 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(Some(proof))
     }
 
+    /// Run `f` as one part of the watched declaration.
+    fn traced(&mut self, name: &'static str, detail: impl FnOnce(&mut Self) -> Result<String>, f: impl FnOnce(&mut Self) -> Result<Option<Local>>) -> Result<Option<Local>> {
+        if !trace::watched() { return f(self) }
+        // What the text needs to know about terms must not save steps later.
+        let known = (std::mem::take(&mut self.masks), std::mem::take(&mut self.open));
+        let outer = self.el.a.aside();
+        let detail = detail(self).unwrap_or_else(|_| "…".into());
+        self.el.a.end_aside(outer);
+        (self.masks, self.open) = known;
+        let (span, steps) = (trace::span(name, None, || detail), self.el.a.levels.steps());
+        let found = f(self);
+        let outcome = if matches!(found, Ok(Some(_))) { trace::Outcome::Done } else { trace::Outcome::Failed };
+        span.end(outcome, self.el.a.levels.steps() - steps);
+        found
+    }
+
+    fn split(&mut self, s: State, wait: Wait) -> Result<Option<Local>> {
+        let term = wait.term;
+        self.traced("split on", |g| g.shown(term), |g| g.try_cases(s, wait))
+    }
+
     /// Try each constructor of what a computation waits for.
-    fn split(&mut self, mut s: State, wait: Wait) -> Result<Option<Local>> {
+    fn try_cases(&mut self, mut s: State, wait: Wait) -> Result<Option<Local>> {
         self.splits += 1;
         if self.splits > if self.near.is_some() { NEAR_SPLITS } else { SPLITS } || self.near.is_some_and(|least| self.el.a.levels.fuel < least) { return Ok(None) }
         let goal = s.goal;
@@ -1124,7 +1155,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             let proof = match self.recall(goal)? {
                 Some(proof) => Some(proof),
                 None => {
-                    let proof = self.solve(branch)?;
+                    let of = shape.constructors;
+                    let proof = self.traced("case", |_| Ok(format!("{} of {of}", ctor + 1)), |g| g.solve(branch))?;
                     if let Some(proof) = proof { self.remember(goal, proof)? }
                     proof
                 }

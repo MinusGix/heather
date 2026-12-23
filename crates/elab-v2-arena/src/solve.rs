@@ -240,6 +240,16 @@ struct Watch {
 /// From this many terms on, equal ones have equal IDs.
 const SHARED: usize = 128;
 
+/// What [Arena::aside] keeps.
+pub(super) struct Aside {
+    mark: Mark,
+    fuel: (usize, usize),
+    parts: Vec<(usize, heather_syntax_v2::SymId)>,
+    normal: Vec<Option<ExprId>>,
+    decided: HashMap<(ExprId, ExprId), Option<usize>>,
+    abandoned: HashSet<(ExprId, ExprId)>,
+}
+
 /// Results to find again, in the order they were found. Going back to a mark
 /// forgets the later ones, so the cost of a declaration only depends on it.
 struct Memo<K, V> { found: HashMap<K, V>, order: Vec<K> }
@@ -395,6 +405,22 @@ impl Arena {
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();
+    }
+    /// What follows leaves no trace after [Self::end_aside]: neither steps, nor terms, nor
+    /// answers that would save work later. Writing down what is done must not
+    /// change what is done.
+    pub(super) fn aside(&mut self) -> Aside {
+        let outer = Aside {
+            mark: self.mark(), fuel: (self.levels.fuel, self.next_ask), parts: self.parts.clone(),
+            normal: std::mem::take(&mut self.normal), decided: std::mem::take(&mut self.decided), abandoned: std::mem::take(&mut self.abandoned),
+        };
+        (self.levels.fuel, self.next_ask) = (super::print::FUEL, usize::MAX);
+        outer
+    }
+    pub(super) fn end_aside(&mut self, Aside { mark, fuel, parts, normal, decided, abandoned }: Aside) {
+        self.rollback(mark);
+        (self.levels.fuel, self.next_ask) = fuel;
+        (self.parts, self.normal, self.decided, self.abandoned) = (parts, normal, decided, abandoned);
     }
     fn forget(&mut self, [moved, imported, heads]: [usize; 3]) {
         self.moved.truncate(moved);
@@ -1954,6 +1980,33 @@ mod tests {
         a.finish()
     }
 
+    #[test]
+    fn what_is_done_aside_leaves_no_trace() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let n = a.put(Nat)?;
+        let (m, zero) = (a.fresh(&[], n)?, a.put(Zero)?);
+        let term = a.put(Succ(m))?;
+        a.unify(m, zero)?;
+        a.decided.insert((m, zero), None);
+        a.abandoned.insert((term, zero));
+        a.parts.push((3, heather_syntax_v2::SymId(0)));
+        a.levels.fuel = 5;
+        a.next_ask = 4;
+        let state = |a: &Arena| (a.nodes.len(), a.normal.clone(), a.decided.clone(), a.abandoned.clone(), a.parts.clone(), a.levels.fuel, a.next_ask, a.levels.steps());
+        let before = state(&a);
+        let outer = a.aside();
+        // More than the five steps that are left.
+        let mut x = a.zonk(term)?;
+        for _ in 0..10 { x = a.put(Succ(x))?; a.tick(0)?; }
+        assert!(!a.alike(x, term)?);
+        a.end_aside(outer);
+        assert_eq!(state(&a), before);
+        // The hole is still filled.
+        let filled = a.zonk(term)?;
+        assert_eq!(a.get(filled), Succ(zero));
+        Ok(())
+    }
     #[test]
     fn rollback_and_id_reuse() -> Result<()> {
         let mut a = Arena::default();

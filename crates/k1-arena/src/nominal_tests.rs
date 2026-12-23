@@ -1150,3 +1150,28 @@ fn written_fields_are_compared_without_evaluating_them() {
         }
     }
 }
+
+#[test]
+fn opened_definitions_are_counted() {
+    let mut db = Arena::default();
+    // `down n` counts to zero. `both` opens it twice.
+    let down = lam(nat(), ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), var(0))), var(0)).expr());
+    let def = |ty: Expr, body: Expr| k1::Decl::Def { univ_params: 0, ty, body, reducible: true };
+    insert(&mut db, &def(pi(nat(), nat()), down), GAS).unwrap();
+    let both = lam(nat(), con(0).app(con(0).app(var(0))));
+    insert(&mut db, &def(pi(nat(), nat()), both), GAS).unwrap();
+    let e = db.import(&con(1).app(lit(50))).unwrap();
+    let before = db.steps;
+    db.whnf(0, e, GAS).unwrap();
+    let plain = db.steps - before;
+    assert!(crate::tally::take().is_none());
+    crate::tally::start();
+    db.whnf(0, e, GAS).unwrap();
+    let found = crate::tally::take().unwrap();
+    crate::tally::stop();
+    // Counting changes nothing about the work itself.
+    assert_eq!(found.steps, plain);
+    assert_eq!((found.opened[&0].0, found.opened[&1].0), (2, 1));
+    let steps: u64 = found.opened.values().map(|x| x.1).sum();
+    assert!(found.opened[&0].1 > found.opened[&1].1 && steps <= found.steps && steps * 2 > found.steps, "{:?} of {}", found.opened, found.steps);
+}

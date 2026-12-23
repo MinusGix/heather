@@ -42,6 +42,7 @@ impl Arena {
             base: self.prefix.len(),
             db: self,
             params,
+            count: crate::tally::Count::new(fuel.remaining()),
             f: fuel,
             trying: false,
         }
@@ -122,11 +123,17 @@ struct Checker<'a> {
     f: Fuel,
     /// Inside an attempt to compare calls by their arguments.
     trying: bool,
+    /// Set while someone asks which definitions this opens.
+    count: Option<Box<crate::tally::Count>>,
     /// The telescope as terms. `vm` holds the same context as values.
     ctx: Vec<E>,
     vm: value::Values,
 }
 impl Checker<'_> {
+    #[inline]
+    fn count_opened(&mut self, id: u32) {
+        if let Some(count) = &mut self.count { count.open(id, self.f.remaining()) }
+    }
     fn enter(&mut self, ctx: &[k1::Expr]) -> Result<()> {
         for dom in ctx {
             let dom = self.db.import(dom)?;

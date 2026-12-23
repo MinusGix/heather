@@ -71,10 +71,12 @@ impl Checker<'_> {
         let limit = (self.f.remaining() / 8).min(TRIAL);
         let portion = self.f.portion(limit);
         let mut whole = std::mem::replace(&mut self.f, portion);
+        if let Some(count) = &mut self.count { count.settle(whole.remaining()); count.refill(limit); }
         self.trying = true;
         let answer = self.same_spines(p, q);
         self.trying = false;
         whole.charge((limit - self.f.remaining()) as usize)?;
+        if let Some(count) = &mut self.count { count.settle(self.f.remaining()); count.refill(whole.remaining()); }
         self.f = whole;
         match answer {
             Err(Error::Fuel | Error::Depth | Error::Overflow) => {

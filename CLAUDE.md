@@ -141,7 +141,8 @@ specific situation gives a clear reason not to:
   task is specifically about performance. When you *do* measure, use
   `scripts/perf` (`perf/README.md`): it times cold, warm and edited checks and
   the slopes of each construct, and writes `target/perf/index.html`.
-  `scripts/perf ab master` judges a change. A construct that costs more than it
+  `scripts/perf ab master` judges a change. `scripts/perf why NAME` shows what
+  one declaration spends its time on. A construct that costs more than it
   should gets a program in `crates/k1-bench/src/lib.rs`. In docs, describe
   costs by shape/scaling rather than fragile wall-clock numbers.
 - **Issue tracker (`issues/*.md`)**: managed via `scripts/issue`

@@ -15,7 +15,7 @@ use std::rc::Rc;
 /// How long a printed term may get. Beyond it, inner parts become `…`.
 const LENGTH: usize = 400;
 /// What analysing one term may cost, apart from the declaration's own budget.
-const FUEL: usize = 1 << 22;
+pub(super) const FUEL: usize = 1 << 22;
 
 const BOUND: &str = "$bound of ";
 
@@ -58,6 +58,14 @@ impl Module {
             .or_else(|| state.omega.as_ref().and_then(|o| of([o.add, o.mul, o.le, o.lt])))
     }
 
+    pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>) -> String {
+        let mut a = Arena::default();
+        a.reset();
+        a.levels.assume(params);
+        let Ok(t) = a.proof(self, t, &mut HashMap::default(), 0) else { return "…".into() };
+        Printer::new(self, &mut a, ast, names).show(t, LENGTH)
+    }
+
     fn is_arithmetic(&self, class: u32) -> bool {
         const CLASSES: [&str; 12] = ["AddSemigroup", "AddMonoid", "AddCommMonoid", "AddGroup", "AddCommGroup", "Semiring",
             "CommSemiring", "Ring", "CommRing", "OrderedAddCommGroup", "OrderedCommRing", "AddZero"];
@@ -66,6 +74,13 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
+    /// The beginning of a term, on one line.
+    pub(super) fn a_line(&mut self, t: E, depth: usize) -> String {
+        let text = self.format_local(t, depth);
+        let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some((i, _)) = line.char_indices().nth(200) { line.truncate(i); line.push('…'); }
+        line
+    }
     /// A term over the first `depth` entries of the context.
     pub(super) fn format_local(&mut self, t: E, depth: usize) -> String {
         let names = self.context_names(depth);
@@ -95,12 +110,7 @@ impl Elab<'_, '_> {
 
     /// The same for a term of the tactics, which keep their own.
     pub(super) fn tactic_term(&self, t: &k::Expr) -> String {
-        let mut a = Arena::default();
-        a.reset();
-        a.levels.assume(self.a.levels.tactic_params());
-        let Ok(t) = a.proof(self.module, t, &mut HashMap::default(), 0) else { return "…".into() };
-        let names = self.context_names(self.ctx.len());
-        Printer::new(self.module, &mut a, Some(self.ast), names).show(t, LENGTH)
+        self.module.kernel_term(t, self.a.levels.tactic_params(), Some(self.ast), self.context_names(self.ctx.len()))
     }
 
     // A name that a later one hides can't be written, so it is marked.

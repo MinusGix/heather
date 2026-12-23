@@ -253,7 +253,9 @@ impl Problem<'_> {
         let (mut t, mut over, mut fuel) = (t.clone(), 0u64, k::Fuel::new(GAS));
         // It can come one successor at a time, as the length of a list does.
         loop {
-            let value = self.module.db.borrow_mut().evaluate(self.universes, &[], &t, &mut fuel).ok()?;
+            let value = self.module.db.borrow_mut().evaluate(self.universes, &[], &t, &mut fuel);
+            self.module.count_opened("facts");
+            let value = value.ok()?;
             match &*value {
                 Succ(x) => (t, over) = (x.clone(), over + 1),
                 Zero => return Some(NatLit(over).expr()),

@@ -49,6 +49,15 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         }
     }
     drop(reading);
+    if let Some(name) = args.get("--watch") {
+        let [path] = &paths[..] else { return Err("--watch requires exactly one input file".into()) };
+        let full = |path: &Path| path.canonicalize().map_err(|e| format!("{}: {e}", path.display()));
+        let wanted = full(path.as_ref())?;
+        let file = graphs.iter().flat_map(|g| &g.1).find(|f| full(&f.path).is_ok_and(|p| p == wanted))
+            .ok_or("--watch: the input is not among the files read")?;
+        if args.get("--profile").is_none() { return Err("--watch requires --profile".into()) }
+        trace::watch(&file.name, name)
+    }
     for (path, files) in graphs {
         if let Some(out) = out {
             check_output(out, files.iter().map(|f| f.path.as_path()))?

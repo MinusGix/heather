@@ -579,7 +579,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
-    let translated = match File::open(&path).and_then(open) {
+    let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
+    let translated = match kept {
         Ok((mut seg, layout)) => {
             if seg.slots[..seg.import_count()] == slots {
                 seg.registry_view = imports.view;

@@ -50,6 +50,14 @@ impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let _phase = trace::phase_of("tactic", name);
+        if !trace::watched() { return self.call_tactic(name, args, goal, d) }
+        let steps = self.a.levels.steps();
+        let result = self.call_tactic(name, args, goal, d);
+        let outcome = if result.is_err() { trace::Outcome::Failed } else { trace::Outcome::Done };
+        trace::annotate(name.into(), 0, outcome, self.a.levels.steps() - steps);
+        result
+    }
+    fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }

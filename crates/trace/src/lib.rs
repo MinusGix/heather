@@ -8,6 +8,10 @@
 //!
 //! Put a phase around work that takes microseconds or more. Reading the clock
 //! twice takes about 50 ns.
+//!
+//! One declaration can be watched more closely. See [watch].
+mod watch;
+pub use watch::{Opened, Outcome, Span, SpanGuard, Tree, annotate, opened, rechecks, span, watch, watched};
 use std::{cell::RefCell, fmt::Write, sync::{Mutex, OnceLock, atomic::{AtomicBool, Ordering}}, time::Instant};
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -26,6 +30,8 @@ pub struct Job {
     /// Each declaration that was elaborated, with its time and how much of
     /// that the kernel took.
     pub declarations: Vec<(String, u64, u64)>,
+    /// What the watched declaration did, once for each time it was elaborated.
+    pub trees: Vec<Tree>,
 }
 #[derive(Clone, Debug)]
 pub struct Phase {
@@ -39,7 +45,7 @@ pub struct Phase {
     pub total: u64,
 }
 struct Running { job: Job, open: Vec<Open> }
-struct Open { phase: usize, start: u64, inside: u64 }
+struct Open { phase: usize, start: u64, inside: u64, span: Option<SpanGuard> }
 
 /// The phase in which [declaration] counts the kernel's part.
 pub const KERNEL: &str = "kernel";
@@ -89,10 +95,12 @@ fn begin(run: &mut Running, name: &'static str, detail: &str) {
         phases.push(Phase { name, detail: detail.to_owned(), count: 0, own: 0, total: 0 });
         phases.len() - 1
     });
-    run.open.push(Open { phase, start: now(), inside: 0 });
+    let span = watched().then(|| span(name, None, || detail.to_owned()));
+    run.open.push(Open { phase, start: now(), inside: 0, span });
 }
 fn finish(run: &mut Running) {
-    let Some(Open { phase, start, inside }) = run.open.pop() else { return };
+    let Some(Open { phase, start, inside, span }) = run.open.pop() else { return };
+    drop(span);
     let time = now() - start;
     let within = run.open.iter().any(|o| o.phase == phase);
     let entry = &mut run.job.phases[phase];
@@ -117,10 +125,14 @@ impl Drop for PhaseGuard {
 }
 
 #[must_use]
-pub struct DeclarationGuard(Option<(String, u64, u64)>);
+pub struct DeclarationGuard(Option<(String, u64, u64)>, bool);
 /// Record the time of one declaration, next to the phases.
 pub fn declaration(name: impl FnOnce() -> String) -> DeclarationGuard {
-    DeclarationGuard(on().then(|| (name(), now(), kernel_time())))
+    if !on() { return DeclarationGuard(None, false) }
+    let name = name();
+    let job = CURRENT.with_borrow(|all| all.last().map(|r| r.job.name.clone()));
+    let watching = job.is_some_and(|job| watch::begin(&job, &name));
+    DeclarationGuard(Some((name, now(), kernel_time())), watching)
 }
 fn kernel_time() -> u64 {
     CURRENT.with_borrow(|all| all.last().map_or(0, |r| r.job.phases.iter().filter(|p| p.name == KERNEL).map(|p| p.total).sum()))
@@ -129,24 +141,18 @@ impl Drop for DeclarationGuard {
     fn drop(&mut self) {
         let Some((name, start, kernel)) = self.0.take() else { return };
         let (time, kernel) = (now() - start, kernel_time() - kernel);
-        CURRENT.with_borrow_mut(|all| if let Some(run) = all.last_mut() { run.job.declarations.push((name, time, kernel)) });
+        let tree = if self.1 { watch::end() } else { None };
+        CURRENT.with_borrow_mut(|all| if let Some(run) = all.last_mut() {
+            run.job.declarations.push((name, time, kernel));
+            run.job.trees.extend(tree);
+        });
     }
 }
 
 /// `{"jobs": [{"kind", "name", "start", "end", "phases": [[name, detail, count, own, total]],
-/// "declarations": [[name, time, kernel]]}]}`
+/// "declarations": [[name, time, kernel]]}]}`, and for a watched declaration
+/// also "trees". See [Tree::json].
 pub fn json(jobs: &[Job]) -> String {
-    let text = |out: &mut String, s: &str| {
-        out.push('"');
-        for c in s.chars() {
-            match c {
-                '"' | '\\' => { out.push('\\'); out.push(c) }
-                c if c < ' ' => write!(out, "\\u{:04x}", c as u32).unwrap(),
-                c => out.push(c),
-            }
-        }
-        out.push('"');
-    };
     let mut out = String::from("{\"jobs\":[");
     for (i, job) in jobs.iter().enumerate() {
         out.push_str(if i == 0 { "\n" } else { ",\n" });
@@ -164,10 +170,27 @@ pub fn json(jobs: &[Job]) -> String {
             text(&mut out, name);
             write!(out, ",{time},{kernel}]").unwrap();
         }
-        out.push_str("]}");
+        out.push(']');
+        for (i, tree) in job.trees.iter().enumerate() {
+            out.push_str(if i == 0 { ",\"trees\":[" } else { "," });
+            tree.json(&mut out);
+        }
+        out.push_str(if job.trees.is_empty() { "}" } else { "]}" });
     }
     out.push_str("\n]}\n");
     out
+}
+
+fn text(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => { out.push('\\'); out.push(c) }
+            c if c < ' ' => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 #[test]

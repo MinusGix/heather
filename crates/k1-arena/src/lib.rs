@@ -5,5 +5,6 @@
 mod arena;
 pub use arena::*;
 pub mod nat;
+pub mod tally;
 #[cfg(test)]
 mod tests;

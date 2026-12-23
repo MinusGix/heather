@@ -104,7 +104,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             let args = Args::parse(
                 rest,
                 &["--json", "--deny-axioms", "--timings"],
-                &["--root", "--wire-out", "--cache", "--profile"],
+                &["--root", "--wire-out", "--cache", "--profile", "--watch"],
             )
             .map_err(usage)?;
             check::run(&args, args.get("--wire-out"))
