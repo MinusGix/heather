@@ -53,9 +53,10 @@ heather-k1 gc .k1-cache --dry-run
 `.hthr` files recursively in sorted order, skipping nested symlinks. The files
 of one project are checked together, with imports from its `src`. A file in no
 project resolves imports from its own directory. Imports of `std` and the other
-library folders work in both. With `--root`, no project is looked for, imports
-start in that directory before the library is tried, all inputs are one graph, and each module is checked once, as
-soon as its imports are. `--timings` prints the slowest modules and the
+library folders work in both. With `--root`, no project is looked for, and
+imports start in that directory before the library is tried. All inputs are
+then one graph, and each module is checked once, as soon as its imports are.
+`--timings` prints the slowest modules and the
 longest chain of imports, which no number of cores can shorten.
 `--profile FILE` writes what each phase and each declaration took as JSON,
 and `--watch NAME` adds what was done for one declaration of the input
