@@ -129,9 +129,10 @@ namespace Native {
 
     theorem above_frame({ own: Rights }, f: Frame(own), a: Linear, in_: Range::Has(return_range(f), a), h: Range::Has(frame_range(f), a)): Empty {
         let i := Bits::toNat(BitVec::sub(a, top(f)));
-        have a_is: BitVec::add(f.sp, BitVec::ofNat(8 * f.slots + i)) = a := chain(flip(Linear::plus_plus(f.sp, 8 * f.slots, i)), Linear::reach(top(f), a));
-        have far: Bits::toNat(BitVec::sub(a, f.sp)) = 8 * f.slots + i := chain(flip(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.sp)), _, _, a_is)), Linear::between(f.sp, 8 * f.slots + i, above_small(i, f.slots, _, _, in_, f.small, le_of_leb(pow(2, 31) + 8, pow(2, 64), Refl()))));
-        not_inside(i, f.slots, _, far, h)
+        let n := f.under + f.slots;
+        have a_is: BitVec::add(f.low, BitVec::ofNat(8 * n + i)) = a := chain(flip(from_low(f, f.slots, i)), Linear::reach(top(f), a));
+        have far: Bits::toNat(BitVec::sub(a, f.low)) = 8 * n + i := chain(flip(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.low)), _, _, a_is)), Linear::between(f.low, 8 * n + i, above_small(i, n, _, _, in_, f.small, le_of_leb(pow(2, 31) + 8, pow(2, 64), Refl()))));
+        not_inside(i, n, _, far, h)
     }
 
     // The thread has returned to `to`: the registers and the program's memory are as `s`
