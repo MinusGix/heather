@@ -1,6 +1,7 @@
 //! Whether the printer's text means the term it was made from.
 use super::*;
 use heather_k1::hash::HashSet;
+use std::collections::BTreeSet;
 
 /// How the statement of a declaration prints, and what became of the text.
 pub struct ReadBack {
@@ -82,7 +83,7 @@ impl Module {
 
     /// The definitions in a term that stand for types, and those behind them.
     fn type_names(&self, a: &Arena, x: E) -> std::collections::BTreeSet<u32> {
-        let (mut seen, mut todo, mut found, mut behind) = (HashSet::default(), vec![x], std::collections::BTreeSet::new(), vec![]);
+        let (mut seen, mut todo, mut found, mut behind) = (HashSet::default(), vec![x], BTreeSet::new(), vec![]);
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             match a.get(x) {
