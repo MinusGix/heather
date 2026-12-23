@@ -145,14 +145,19 @@ impl Module {
                 state.env.add(&decreases::acc_decl(), GAS)?;
             } else {
                 let entry = self.entry(id)?;
-                match state.env.add(&entry, GAS) {
-                    // The fast kernel has checked this definition and checks
-                    // the finished proof. Tactics can work without its body.
-                    Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { univ_params, ty, .. } = entry => {
-                        state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
-                    }
-                    added => { added?; }
-                }
+                let univ_params = match &entry {
+                    k::Decl::Def { univ_params, .. } | k::Decl::Axiom { univ_params, .. } => *univ_params,
+                    _ => { state.env.add(&entry, GAS)?; continue }
+                };
+                // The fast kernel has checked this and checks the finished
+                // proof. Tactics can work without a body that takes long
+                // here, and without what needs such a body to check.
+                if state.env.add(&entry, VIEW_GAS).is_ok() { continue }
+                let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = entry else { unreachable!() };
+                if state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS).is_ok() { continue }
+                // Even its type needs one. Proofs that name it aren't found.
+                let ty = k::Node::Unit(k::LevelExpr::zero()).expr();
+                state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
             }
         }
         Ok(())

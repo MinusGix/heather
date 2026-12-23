@@ -161,6 +161,9 @@ fn natural(text: &str) -> Result<u64> {
 }
 
 const GAS: u64 = 10_000_000;
+/// For what the fast kernel has checked, in the tactics' own view of it. Nearly
+/// all definitions take a tenth of this. Tactics do without the body of others.
+const VIEW_GAS: u64 = 1_000_000;
 /// What a declaration may cost when it has a machine-made certificate. Saved
 /// modules are replayed with the same limit.
 const CERTIFICATE_GAS: u64 = 100_000_000;
@@ -1042,6 +1045,13 @@ impl<'a> Elab<'a, '_> {
                     && let Err(e) = self.tried(|el| el.a.match_calls(el.module, x, y))? && e.is_resource_error() { return Err(e) }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 return self.a.put(Refl(a, x));
+            }
+            X::Call(h, args) if let [x] = &args[..] && self.unbound(*h, "MkSquash") => {
+                let goal = self.a.whnf(self.module, t, d)?;
+                if let Squash(a) = self.a.get(goal) {
+                    let x = self.check(x.kind.value, a, d + 1)?;
+                    return self.a.put(MkSquash(a, x))
+                }
             }
             X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..))
                 || matches!(self.ast[*body].kind, X::By(_))
