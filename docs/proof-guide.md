@@ -96,6 +96,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   class gives the fields of its parents the same way.
 - With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
   written like the laws of the class.
+- A proof that is in scope can be left out: `K.half_pos` instead of `K.half_pos(h)`, or
+  `_` for one argument. If two hypotheses fit and the choice shows later, it is an error
+  that names both. Data is never searched for.
+- `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
+  `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
   brings the `Setoid` along, and `class OrderedRing<A> extends CommRing<A>, Order<A>`
   gives `Order` the one from the ring. A law about only numbers needs a type,

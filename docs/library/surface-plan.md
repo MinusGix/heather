@@ -80,7 +80,7 @@ started) or **discuss**.
 | A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
 | A smaller tactic for a plain `Order`, without `+` | open | [[ring-for-any-class]] |
-| Theorems that find their arguments and proofs in scope | open, needs a design | [[proofs-from-the-context]] |
+| Theorems that find their arguments and proofs in scope | done, see [the design](../language/proofs-from-scope-design.md); used in `derivative.hthr` | [[proofs-from-the-context]] |
 | `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 

@@ -6,7 +6,7 @@
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
 use heather_k1::hash::{HashMap, HashSet};
-use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, derive_wire};
+use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
@@ -193,6 +193,20 @@ struct Unit<'a> {
     forms: HashMap<usize, Shape>,
     tokens: Hash,
     derives: Vec<derive_wire::Request>,
+    /// The declarations whose calls can run a tactic, by the last part of
+    /// their names, and which.
+    runs: Vec<(&'a str, Vec<String>)>,
+}
+
+/// The tactics that calls in this source can run without mentioning them.
+fn implied<'a>(ast: &s::Ast<'_>, deps: &'a [Import<'_>]) -> HashSet<&'a str> {
+    let mut found = HashSet::default();
+    if deps.iter().all(|d| d.unit.runs.is_empty()) { return found }
+    let names: HashSet<_> = ast.symbols.iter().copied().collect();
+    for (_, tactics) in deps.iter().flat_map(|d| &d.unit.runs).filter(|r| names.contains(r.0)) {
+        found.extend(tactics.iter().map(String::as_str));
+    }
+    found
 }
 
 // Keep a root per publication boundary, including inside namespaces.
@@ -250,6 +264,7 @@ impl<'a> Unit<'a> {
         let mut widths = Vec::new();
         let mut forms = HashMap::default();
         let mut derives = Vec::new();
+        let mut runs = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
         let tokens = digest(&token_bytes(source, &ast.tokens[..end]));
@@ -375,11 +390,18 @@ impl<'a> Unit<'a> {
             // A loop takes on the modes of the parameters that it uses.
             let explicit = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit);
             let measured = ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id));
-            if (loops == 0 || explicit) && !h.params.iter().any(|p| defaults.contains_key(&p.kind.ty)) {
-                let params = if explicit { vec![] } else {
+            // A default that is a value has to be elaborated again.
+            let given: Vec<_> = h.params.iter().enumerate()
+                .filter_map(|(i, p)| Some((i, defaults.get(&p.kind.ty).map(|&x| default_tactic(&ast, x))?))).collect();
+            let tactics: Vec<_> = given.iter().filter_map(|&(i, t)| Some((i, t?.to_owned()))).collect();
+            if !tactics.is_empty() {
+                runs.push((ast[h.name.kind], tactics.iter().map(|t| t.1.clone()).collect()));
+            }
+            if (loops == 0 || explicit) && given.len() == tactics.len() {
+                let params = if explicit && tactics.is_empty() { vec![] } else {
                     h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
                 };
-                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance }, measured));
+                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, tactics }, measured));
             }
             if measured {
                 if tag == MODULE_OPAQUE {
@@ -398,7 +420,7 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives })
+        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives, runs })
     }
 
     /// Whether each row is a declaration of its own that no search finds.
@@ -649,8 +671,9 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     let ast = unit.ast();
     // Live producers audit transitive assumptions. An inherited prefix
     // can already contain opaque signatures substituted for proofs.
+    let implied = implied(&ast, deps);
     let live = view.table("tactic").iter().any(|row| row.tactic()
-        .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
+        .is_some_and(|(_, name)| { let name = name.rsplit("::").next().unwrap(); ast.symbols.contains(&name) || implied.contains(name) }));
     let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
     let pass = pass::<()>(unit, 0, &mut m, &mut Everything, None)?;
     Ok((assemble(unit, pass, None, 0)?, m))
@@ -843,7 +866,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules10/elab56";
+const KEY: &[u8] = b"K1DB/modules10/elab57";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
@@ -1050,8 +1073,9 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         && deps.iter().any(|d| d.unit.rows.iter().any(|r| r.1 == 0))
     {
         let ast = unit.ast();
+        let implied = implied(&ast, &deps);
         if registry.view.table("tactic").iter().any(|row| row.tactic()
-            .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap()))) {
+            .is_some_and(|(_, name)| { let name = name.rsplit("::").next().unwrap(); ast.symbols.contains(&name) || implied.contains(name) })) {
             field(&mut context, b"live-assumptions/v1");
             for part in &deps {
                 for &i in &part.rows {
