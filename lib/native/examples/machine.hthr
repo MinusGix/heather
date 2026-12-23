@@ -1,0 +1,19 @@
+// Functions as machine code, and what is proved of the bytes.
+import std::word;
+import std::num;
+import native::native;
+import native::program;
+import native::examples::buffers;
+import native::machine::routine;
+import native::machine::compiled;
+
+namespace Native {
+    // The compiler's tests passed for these.
+    theorem sum_compiles: (compile_native(sum_native)).ok == true { Refl() }
+
+    theorem memchr_compiles: (compile_native(memchr_native)).ok == true { Refl() }
+
+    theorem memcmp_compiles: (compile_native(memcmp_native)).ok == true { Refl() }
+
+    theorem memcpy_compiles: (compile_native(memcpy_native)).ok == true { Refl() }
+}
