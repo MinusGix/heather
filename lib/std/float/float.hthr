@@ -376,7 +376,10 @@ theorem lsb_cases(k, m, e: Nat): Or::<And::<k == 0, And::<pow(2, k) == 1, lsb_at
 
 fn OppParity(a, b: Nat) → Sort { And::<(Even(a) → Empty) → Even(b), Even(a) → Even(b) → Empty> }
 
-theorem parity_step(a, b: Nat, st: b == Succ(a)): OppParity(a, b) { rw(-nflip(st)); And::mk(even_succ_of_not_even(a), not_even_succ_of_even(a)) }
+theorem parity_step(a, b: Nat, st: b == Succ(a)): OppParity(a, b) {
+    rw(-nflip(st));
+    And::mk(even_succ_of_not_even(a), not_even_succ_of_even(a))
+}
 
 theorem flsb_no_room(m: Nat, h: m + 2 <= 2, p: 1 <= m): Empty = by omega;
 

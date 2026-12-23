@@ -25,7 +25,10 @@ theorem hg_false_elim<G>(h: Empty): G { ElimEmpty(|e: Empty| G, h) }
 
 theorem hg_ne_symm<A>(a, b: A, h: a == b → Empty): b == a → Empty { |e: b == a| h(sym(b, a, e)) }
 
-theorem hg_same_true(a, b: Nat, h: a == b): same(a, b) == true { rw(-h); same_self(a) }
+theorem hg_same_true(a, b: Nat, h: a == b): same(a, b) == true {
+    rw(-h);
+    same_self(a)
+}
 
 theorem hg_same_false(a, b: Nat, h: a == b → Empty): same(a, b) == false { force_false(same(a, b), |e: same(a, b) == true| h(same_sound(a, b, e))) }
 

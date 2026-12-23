@@ -63,13 +63,16 @@ theorem max_exists<K: OrderedField + OrderComplete>(x, y: K): ∃ u: K, x <= u �
 }
 
 theorem in_a_branch(a, b: Nat, h: a = b ∨ b = a): a = b {
-    match h { Inl(p) => ?same, Inr(p) => sym(b, a, ?turned) };
+    match h {
+        Inl(p) => ?same,
+        Inr(p) => sym(b, a, ?turned)
+    };
     ?same := p;
     ?turned := p;
 }
 
 theorem in_a_step(a, b, c: Nat, h: a < b): a + 1 <= b {
-    have ⟨low, same⟩ := (⟨?low, ?same⟩: a + 1 <= b ∧ c = c);
+    have ⟨low, same⟩ := (⟨ ?low, ?same⟩: a + 1 <= b ∧ c = c);
     ?same := Refl();
     ?low := by omega;
     low
@@ -77,7 +80,10 @@ theorem in_a_step(a, b, c: Nat, h: a < b): a + 1 <= b {
 
 fn half_up(n: Nat, h: 0 < n) → Nat { n / 2 + 1 }
 
-fn after_one(n: Nat) → Nat { half_up(n + 1, ?positive); ?positive := by omega; }
+fn after_one(n: Nat) → Nat {
+    half_up(n + 1, ?positive);
+    ?positive := by omega;
+}
 
 // After `apply`, the goals have the names of the parameters.
 theorem join_by_parameter<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(f, e, a, z, g), right: Patch(f, e, z, b, g)): Patch(f, e, a, b, g) {
@@ -133,13 +139,31 @@ theorem join<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(
 
 theorem last<K: Order>(x, y, z: K, h: x <= y, k: y <= z): x <= z { Order::le_trans(g := k) }
 
-inductive Color { Red, Green, Blue }
+inductive Color {
+    Red,
+    Green,
+    Blue
+}
 
-fn code(c: Color) → Nat { match c { Red => 1, Green => 2, Blue => 3 } }
+fn code(c: Color) → Nat {
+    match c {
+        Red => 1,
+        Green => 2,
+        Blue => 3
+    }
+}
 
-theorem code_le(c: Color): code(c) <= 3 { match c { _ => by omega } }
+theorem code_le(c: Color): code(c) <= 3 {
+    match c {
+        _ => by omega
+    }
+}
 
-theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 2 { match (h, g) { _ => by omega } }
+theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 2 {
+    match (h, g) {
+        _ => by omega
+    }
+}
 
 // `rw` in a goal and in a hypothesis.
 theorem dijk_known(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: DijkOpt(g, s, u, d), v, c: Nat, h: nat_map_get(nat_map_set(st.dist, u, d), v) = Some(c)): DijkOpt(g, s, v, c) {
@@ -156,35 +180,71 @@ theorem dijk_known(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: DijkOpt
     }
 }
 
-theorem every_place<A>(P: A → A → Sort, a, b: A, h: a = b, p: P(b, b)): P(a, a) { rw(h); p }
+theorem every_place<A>(P: A → A → Sort, a, b: A, h: a = b, p: P(b, b)): P(a, a) {
+    rw(h);
+    p
+}
 
-theorem first_match(f: Nat → Nat, h: ∀ n: Nat, f(n) = n): f(3) + f(3) = 6 { rw(h); Refl() }
+theorem first_match(f: Nat → Nat, h: ∀ n: Nat, f(n) = n): f(3) + f(3) = 6 {
+    rw(h);
+    Refl()
+}
 
-theorem under_a_binder(a, b, c: Nat, h: a = b, p: ∀ n: Nat, n < b → n < c): ∀ n: Nat, n < a → n < c { rw(h); p }
+theorem under_a_binder(a, b, c: Nat, h: a = b, p: ∀ n: Nat, n < b → n < c): ∀ n: Nat, n < a → n < c {
+    rw(h);
+    p
+}
 
 // Along `≈`.
-theorem in_an_order<K: Order>(a, b, c: K, h: a ≈ b, p: b <= c): a <= c { rw(h); p }
+theorem in_an_order<K: Order>(a, b, c: K, h: a ≈ b, p: b <= c): a <= c {
+    rw(h);
+    p
+}
 
-theorem in_a_fact<K: Order>(a, b, c: K, h: a ≈ b, p: a < c): b < c { rw(h) in p; p }
+theorem in_a_fact<K: Order>(a, b, c: K, h: a ≈ b, p: a < c): b < c {
+    rw(h) in p;
+    p
+}
 
-theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈ K.sum(n, λ i => f(i) * b)): c ≈ K.sum(n, λ i => f(i) * a) { rw(h); p }
+theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈ K.sum(n, λ i => f(i) * b)): c ≈ K.sum(n, λ i => f(i) * a) {
+    rw(h);
+    p
+}
 
-theorem in_a_power<K: Ring>(a, b, c: K, h: a ≈ b, p: -(b ^ 3) - b ≈ c): -(a ^ 3) - a ≈ c { rw(h); p }
+theorem in_a_power<K: Ring>(a, b, c: K, h: a ≈ b, p: -(b ^ 3) - b ≈ c): -(a ^ 3) - a ≈ c {
+    rw(h);
+    p
+}
 
-theorem in_a_bound<K: OrderedField>(a, b, e: K, h: a ≈ b, p: |b| <= e): |a| <= e { rw(h); p }
+theorem in_a_bound<K: OrderedField>(a, b, e: K, h: a ≈ b, p: |b| <= e): |a| <= e {
+    rw(h);
+    p
+}
 
-theorem in_a_limit<K: OrderedField>(f: K → K, u, v, a, b: K, same: u ≈ v, h: HasIntegral(f, a, b, u)): HasIntegral(f, a, b, v) { rw(-same); h }
+theorem in_a_limit<K: OrderedField>(f: K → K, u, v, a, b: K, same: u ≈ v, h: HasIntegral(f, a, b, u)): HasIntegral(f, a, b, v) {
+    rw(-same);
+    h
+}
 
-theorem in_a_function<K: Ring>(f: K → K, hf: ∀ x, y: K, x ≈ y → f(x) ≈ f(y), a, b, c: K, h: a ≈ b, p: c ≈ f(b)): c ≈ f(a) { rw(h); p }
+theorem in_a_function<K: Ring>(f: K → K, hf: ∀ x, y: K, x ≈ y → f(x) ≈ f(y), a, b, c: K, h: a ≈ b, p: c ≈ f(b)): c ≈ f(a) {
+    rw(h);
+    p
+}
 
 // A rule of one's own.
 fn Twice<K: Ring>(x, y: K) → Sort { x ≈ y + y }
 
-theorem Twice::congr<K: Ring>({ x, x2, y, y2: K }, h: Twice(x, y), hx: x ≈ x2, hy: y ≈ y2): Twice(x2, y2) { rw(-hx, -hy); h }
+theorem Twice::congr<K: Ring>({ x, x2, y, y2: K }, h: Twice(x, y), hx: x ≈ x2, hy: y ≈ y2): Twice(x2, y2) {
+    rw(-hx, -hy);
+    h
+}
 
 register rw Twice::congr;
 
-theorem with_a_rule<K: Ring>(a, b, c: K, h: a ≈ b, p: Twice(c, b * b)): Twice(c, a * a) { rw(h); p }
+theorem with_a_rule<K: Ring>(a, b, c: K, h: a ≈ b, p: Twice(c, b * b)): Twice(c, a * a) {
+    rw(h);
+    p
+}
 
 // `linarith` with only an order.
 theorem max_congr<K: Order + Max>({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {

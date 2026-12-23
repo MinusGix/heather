@@ -158,7 +158,10 @@ theorem k0_weak_context(env: K0Env, x: K0Expr, extra, n: Nat, ctx: K0Ctx, step: 
     }
 }
 
-theorem transportPremise(env: K0Env, n: Nat, ctx: K0Ctx, e, a, b: K0Expr, h: a == b, p: K0Valid(n, env, ctx, JHasType(e, a))): K0Valid(n, env, ctx, JHasType(e, b)) { rw(-h); p }
+theorem transportPremise(env: K0Env, n: Nat, ctx: K0Ctx, e, a, b: K0Expr, h: a == b, p: K0Valid(n, env, ctx, JHasType(e, a))): K0Valid(n, env, ctx, JHasType(e, b)) {
+    rw(-h);
+    p
+}
 
 theorem k0_weak_has_type_pair_unit(env: K0Env, local: K0Expr, extra, n: Nat, ctx: K0Ctx, e, ty: K0Expr, cut: Nat, ok: K0InsertOk(env, local, extra, cut, ctx), step: HasTypePairUnitStep(env, K0WeakPremise(env, local, extra, n), ctx, e, ty)): HasTypePairUnitStep(env, K0Valid(n + extra, env), k0_insert(local, cut, ctx), k0_lift(e, 1, cut), k0_lift(ty, 1, cut)) {
     match step {
@@ -192,9 +195,15 @@ theorem liftBound3(c: Nat): 3 <= 3 + c = omega();
 
 theorem weakBudget(n, m: Nat): n <= n + m = omega();
 
-theorem moveCtx(env: K0Env, n: Nat, a, b: K0Ctx, q: K0Judge, h: a == b, g: K0Valid(n, env, a, q)): K0Valid(n, env, b, q) { rw(-h); g }
+theorem moveCtx(env: K0Env, n: Nat, a, b: K0Ctx, q: K0Judge, h: a == b, g: K0Valid(n, env, a, q)): K0Valid(n, env, b, q) {
+    rw(-h);
+    g
+}
 
-theorem moveJudge(env: K0Env, n: Nat, ctx: K0Ctx, a, b: K0Judge, h: a == b, g: K0Valid(n, env, ctx, a)): K0Valid(n, env, ctx, b) { rw(-h); g }
+theorem moveJudge(env: K0Env, n: Nat, ctx: K0Ctx, a, b: K0Judge, h: a == b, g: K0Valid(n, env, ctx, a)): K0Valid(n, env, ctx, b) {
+    rw(-h);
+    g
+}
 
 theorem k0_weak_def_eq_equiv(env: K0Env, closed: K0EnvClosed(env), local: K0Expr, extra, n: Nat, ctx: K0Ctx, ty, a, b: K0Expr, cut: Nat, ok: K0InsertOk(env, local, extra, cut, ctx), step: DefEqEquivStep(env, K0WeakPremise(env, local, extra, n), ctx, ty, a, b)): DefEqEquivStep(env, K0Valid(n + extra, env), k0_insert(local, cut, ctx), k0_lift(ty, 1, cut), k0_lift(a, 1, cut), k0_lift(b, 1, cut)) {
     match step {

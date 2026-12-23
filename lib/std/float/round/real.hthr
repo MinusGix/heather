@@ -1311,4 +1311,7 @@ theorem round_real_correct(F: Format, m: Mode, e: Enclosed, tries: Nat, r: Float
 
 theorem round_signed_as_at(F: Format, m: Mode, n: Bool, h: Nat, st: Bool): round_signed(F, m, n, h, st) == round_at(F, m, n, h, isub(qmin(F), OfNat(1)), st) = Refl();
 
-theorem round_signed_correct(F: Format, m: Mode, x: Rat, n: Bool, h: Nat, st: Bool, a: SignedApprox(F, x, n, h, st)): RoundsTo(F, m, x, round_signed(F, m, n, h, st)) { rw(round_signed_as_at(F, m, n, h, st)); round_signed_evidence(F, m, x, n, h, st, a).valid }
+theorem round_signed_correct(F: Format, m: Mode, x: Rat, n: Bool, h: Nat, st: Bool, a: SignedApprox(F, x, n, h, st)): RoundsTo(F, m, x, round_signed(F, m, n, h, st)) {
+    rw(round_signed_as_at(F, m, n, h, st));
+    round_signed_evidence(F, m, x, n, h, st, a).valid
+}

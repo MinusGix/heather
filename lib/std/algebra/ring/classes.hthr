@@ -39,7 +39,10 @@ inst fn Setoid::equivalence<K: Setoid> → Equivalence<K>(K.same) {
     Equivalence { rel_refl: K.refl, rel_sym: λ x y h => K.symm(h), rel_trans: λ x y z h g => K.trans(h, g) }
 }
 
-theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y { rw(h); K.refl(y) }
+theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y {
+    rw(h);
+    K.refl(y)
+}
 
 // The laws of `+` alone, for a type that has an equality.
 class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {

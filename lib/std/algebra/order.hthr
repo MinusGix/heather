@@ -77,6 +77,7 @@ namespace Order<K: Order> {
 }
 
 register rw Order::lt_congr;
+
 register rw Order::le_congr;
 
 class Max<A: Order> {

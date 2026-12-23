@@ -54,7 +54,10 @@ struct RawTyping(env: K0Env, ctx: K0Ctx, e: K0Expr, ty: K0Expr) {
 
 fn K0RawInv(env: K0Env, ctx: K0Ctx, e, ty: K0Expr) → Sort { RawTyping(env, ctx, e, ty) }
 
-theorem k0_raw_inv_cast(env: K0Env, ctx: K0Ctx, e, head, ty: K0Expr, he: e == head, h: K0RawInv(env, ctx, head, ty)): K0RawInv(env, ctx, e, ty) { rw(he); h }
+theorem k0_raw_inv_cast(env: K0Env, ctx: K0Ctx, e, head, ty: K0Expr, he: e == head, h: K0RawInv(env, ctx, head, ty)): K0RawInv(env, ctx, e, ty) {
+    rw(he);
+    h
+}
 
 theorem k0_raw_inv_base(env: K0Env, k: Nat, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, raw), conv: K0ConvOpt(env, ctx, raw, ty)): RawTyping(env, ctx, e, ty) { RawTyping::mk(raw, k, RawBase(step), conv) }
 
@@ -268,7 +271,10 @@ struct HeadProof(env: K0Env, ctx: K0Ctx, e: K0Expr, t: K0Expr) {
 
 theorem viewAt(env: K0Env, ctx: K0Ctx, e, x, t: K0Expr, h: e == x, p: HeadEvidence(env, ctx, x, t)): HeadProof(env, ctx, e, t) { HeadProof::mk(J(|y: K0Expr, q: x == y| HeadEvidence(env, ctx, y, t), p, flip(h))) }
 
-theorem rawViewConv(env: K0Env, ctx: K0Ctx, ty, x, t: K0Expr, h: ty == x, c: K0ConvOpt(env, ctx, ty, t)): K0ConvOpt(env, ctx, x, t) { rw(-h); c }
+theorem rawViewConv(env: K0Env, ctx: K0Ctx, ty, x, t: K0Expr, h: ty == x, c: K0ConvOpt(env, ctx, ty, t)): K0ConvOpt(env, ctx, x, t) {
+    rw(-h);
+    c
+}
 
 theorem viewBase(env: K0Env, ctx: K0Ctx, e, ty, t: K0Expr, k: Nat, s: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, ty), c: K0ConvOpt(env, ctx, ty, t)): HeadProof(env, ctx, e, t) {
     match s {
@@ -408,7 +414,10 @@ theorem sortedConst(env: K0Env, em: K0UniqMeta(env), id: Nat, d: K0Decl, get: k0
     }
 }
 
-theorem validCast(env: K0Env, ctx: K0Ctx, ty, x: K0Expr, h: ty == x, p: K0IsType(env, ctx, x)): K0IsType(env, ctx, ty) { rw(h); p }
+theorem validCast(env: K0Env, ctx: K0Ctx, ty, x: K0Expr, h: ty == x, p: K0IsType(env, ctx, x)): K0IsType(env, ctx, ty) {
+    rw(h);
+    p
+}
 
 theorem uniqPi(env: K0Env, ctx: K0Ctx, d, a, b: K0Expr, l: Nat, h: K0HasType(env, ctx, d, K0Sort(l)), g: K0DefEqTy(env, k0_ctx_push(ctx, d), a, b)): Derivation(env, ctx, JDefEqTy(K0Pi(d, a), K0Pi(d, b))) {
     let p = k0_def_eq_refl(env, ctx, d, K0Sort(l), h);
@@ -536,7 +545,10 @@ theorem uniqFinish(env: K0Env, ctx: K0Ctx, ty, x, t: K0Expr, p: K0DefEqTy(env, c
 
 theorem uniqSame(env: K0Env, ctx: K0Ctx, ty, x, t: K0Expr, v: K0IsType(env, ctx, ty), p: ty == x, c: K0ConvOpt(env, ctx, x, t)): K0DefEqTy(env, ctx, ty, t) { k0_conv_opt_to_def_eq_ty(env, ctx, ty, t, v, rawViewConv(env, ctx, x, ty, t, flip(p), c)) }
 
-theorem uniqCast(env: K0Env, ctx: K0Ctx, ty, x, y, t: K0Expr, h: ty == x, p: K0DefEqTy(env, ctx, x, y), c: K0ConvOpt(env, ctx, y, t)): K0DefEqTy(env, ctx, ty, t) { rw(h); uniqFinish(env, ctx, x, y, t, p, c) }
+theorem uniqCast(env: K0Env, ctx: K0Ctx, ty, x, y, t: K0Expr, h: ty == x, p: K0DefEqTy(env, ctx, x, y), c: K0ConvOpt(env, ctx, y, t)): K0DefEqTy(env, ctx, ty, t) {
+    rw(h);
+    uniqFinish(env, ctx, x, y, t, p, c)
+}
 
 theorem otherHead(env: K0Env, ctx: K0Ctx, e, x, t: K0Expr, h: e == x, p: K0HasType(env, ctx, e, t)): HeadEvidence(env, ctx, x, t) { headView(env, ctx, x, t, J(|z: K0Expr, q: e == z| K0HasType(env, ctx, z, t), p, h)).evidence }
 
@@ -803,7 +815,10 @@ theorem smallPi(env: K0Env, em: K0UniqMeta(env), ctx: K0Ctx, a, b, x, y: K0Expr,
     })
 }
 
-theorem smallTransport(env: K0Env, ctx: K0Ctx, a, b, x, y: K0Expr, ea: a == x, eb: b == y, p: K0SmallTyEquiv(env, ctx, x, y)): K0SmallTyEquiv(env, ctx, a, b) { rw(eb, ea); p }
+theorem smallTransport(env: K0Env, ctx: K0Ctx, a, b, x, y: K0Expr, ea: a == x, eb: b == y, p: K0SmallTyEquiv(env, ctx, x, y)): K0SmallTyEquiv(env, ctx, a, b) {
+    rw(eb, ea);
+    p
+}
 
 theorem smallTop(env: K0Env, em: K0UniqMeta(env), ctx: K0Ctx): K0SmallTyEquiv(env, ctx, K0Sort(k0_max_level), K0Sort(k0_max_level)) {
     let t = K0Sort(k0_max_level);

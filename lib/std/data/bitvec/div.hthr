@@ -32,7 +32,10 @@ theorem word_quot_bound(n, a, d: Nat, h: a < pow(2, n)): quot(word_division(n, a
 
 theorem word_rem_bound(n, a, d: Nat, h: a < pow(2, n)): rem(word_division(n, a, d)) < pow(2, n) = word_lt_trans(rem(word_division(n, a, d)), a, pow(2, n), remainder_bound(mul(quot(word_division(n, a, d)), d), rem(word_division(n, a, d)), a, word_division_spec(n, a, d, h).left), h);
 
-theorem word_spec_transfer(a, d: Nat, s: DivMod, h: Spec(a, d, s), q, r: Nat, u: q == quot(s), v: r == rem(s)): Spec(a, d, DivMod::mk(q, r)) { rw(-nflip(v), -nflip(u)); h }
+theorem word_spec_transfer(a, d: Nat, s: DivMod, h: Spec(a, d, s), q, r: Nat, u: q == quot(s), v: r == rem(s)): Spec(a, d, DivMod::mk(q, r)) {
+    rw(-nflip(v), -nflip(u));
+    h
+}
 
 namespace BitVec {
     fn long_division({ n: Nat }, a, d: BitVec(n)) → DivMod { word_division(n, toNat(a), toNat(d)) }

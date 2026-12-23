@@ -116,7 +116,10 @@ theorem cneg_neg(x: CReal): RealSame(real_neg(real_neg(x)), x) {
 
 theorem cneg_respects(x, y: CReal, h: RealSame(x, y)): RealSame(real_neg(x), real_neg(y)) = real_equal(real_neg(x), real_neg(y), neg_near(x, y, rzero(), equal_near(x, y, h)));
 
-theorem cneg_at(x: CReal, n: Nat): rSame(real_neg(x).at(n), rneg(x.at(n))) { rw(-real_neg_at(x, n)); same_refl(rneg(x.at(n))) }
+theorem cneg_at(x: CReal, n: Nat): rSame(real_neg(x).at(n), rneg(x.at(n))) {
+    rw(-real_neg_at(x, n));
+    same_refl(rneg(x.at(n)))
+}
 
 theorem cgap(x, y: CReal, k, s: Nat, p: Pi(|n: Nat| s <= n → rLe(radd(x.at(n), inv_succ(k)), y.at(n)))): cLt(x, y) = Gap::mk(k, s, p);
 

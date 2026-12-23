@@ -21,7 +21,10 @@ namespace Eventually({ P, Q: Nat → Sort }) {
 // A number from `j` on is `j + k`.
 theorem Eventually::at(P: Nat → Sort, { j, n: Nat }, hn: j <= n, p: ∀ k: Nat, P(j + k)): P(n) {
     have split: n = j + sub(n, j) := by omega;
-    { rw(split); p(sub(n, j)) }
+    {
+        rw(split);
+        p(sub(n, j))
+    }
 }
 
 // Induction that starts at `j`.
@@ -31,7 +34,10 @@ theorem Eventually::by_steps(P: Nat → Sort, { j, n: Nat }, hn: j <= n, start: 
         Succ(i) with (ih) => step(i + j, by omega, ih),
     };
     have split: n = sub(n, j) + j := by omega;
-    { rw(split); all(sub(n, j)) }
+    {
+        rw(split);
+        all(sub(n, j))
+    }
 }
 
 // `xs` comes and stays within `e` of `l`, for any `e`. From which place on is
