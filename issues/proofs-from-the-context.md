@@ -24,12 +24,13 @@ nobody gave a name.
 The previous toolchain had `h: P := infer` and `h: P := omega` for this, and
 `docs/proof-guide.md` still describes them. K1 has neither.
 
-To decide:
+**Proposed 2026-12-23:** [leaving out proofs that are in scope](../docs/language/proofs-from-scope-design.md).
+It looks through the scope wherever a proof is left out, and `h: P := by omega` runs at
+the call. In a prototype it finds 357 of 420 hypotheses that the library passes by name,
+beyond the 40 that matching finds, and code that checks today doesn't change.
 
-- Whether a proof that is left out is searched for by default, or only where the
-  theorem asks for it.
-- What fills in `x` when several hypotheses fit. The goal should come first.
-- What the error says when nothing fits.
-- What it costs. A search at every call is paid for on every check.
+- [ ] Look in scope for proofs that are left out, with the messages.
+- [ ] `h: P := by omega` runs at each call that leaves it out.
+- [ ] `derivative.hthr` written this way, to read and judge.
 
 Tracked in `docs/library/surface-plan.md`.
