@@ -95,6 +95,44 @@ inst fn number_laws<K: Number>() → RingLaws<K>(MkRingOps(K.zero, K.one, K.ofIn
     }
 }
 
+/// `linarith` for any ordered ring adds up what is in scope and what it is given.
+#[test]
+fn linarith_adds_up_inequalities_of_any_ordered_ring() {
+    let dir = Dir::new("linarith");
+    let lib = format!("{ROOT}/lib");
+    let run = |theorems: &str| {
+        dir.write("main.hthr", &format!("import std::algebra::bound;\nimport std::algebra::field;\n{theorems}"));
+        dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let (ok, text) = run("section<K: OrderedRing> {
+        theorem chain({ x, y, z: K }, h: x < y, g: y <= z): x < z { by linarith }
+        theorem divides({ x: K }, h: 0 < x + x + x): 0 < x { by linarith }
+        theorem multiplies({ x, y, z: K }, h: x + x + y <= z + z + y): x + 1 <= z + 1 { by linarith }
+        theorem rearranges(x, y: K): x + y <= y + x { by linarith }
+        theorem both({ x, y: K }, h: x <= y, g: y <= x): x ≈ y { by linarith }
+        theorem equations({ x, y, z: K }, h: x ≈ y + 1, g: y ≈ z): z < x { by linarith }
+        theorem never({ x, y: K }, h: x < y): ¬(y + 1 <= x) { λ g => by linarith }
+        theorem anything({ x, y, z: K }, h: x < y, g: y < x): z <= x { by linarith }
+        theorem negated({ x, y: K }, h: ¬(x < y)): y <= x { by linarith }
+        theorem named({ x, y, a, b: K }, h: Bound(x, a), g: Bound(y, b)): x - y <= a + b { by linarith }
+        theorem given(x, y: K): x * y + x * y <= x * x + y * y { by linarith(K.square_nonneg(x - y)) }
+        theorem local({ x, y: K }, h: x < y): x < y + 1 { have g: y < y + 1 := by linarith; by linarith }
+    }
+    theorem half_way<K: OrderedField>({ e, x, y: K }, h: x <= half(e), g: y < half(e)): x + y < e { by linarith(K.half_add_half(e)) }");
+    assert!(ok, "{text}");
+    for (theorem, reason) in [
+        ("theorem a<K: OrderedRing>({ x, y, z: K }, h: x < y, g: y <= z): z < x { by linarith }",
+            "linarith failed: no sum of these gives the goal\n"),
+        ("theorem a<K: OrderedRing>({ x, y, z: K }, h: x < y, g: y <= z): z < x { by linarith }", "\n  x < y\n  y <= z\n"),
+        ("theorem a<K: OrderedRing>({ x, y: K }, h: x <= y): x < y { by linarith }", "no sum of these"),
+        ("theorem a<K: OrderedRing>(x, y: K): x < y { by linarith }", "nothing here says anything about this order"),
+        ("theorem a<K: OrderedRing>(x, y: K, n: Nat): x < y { by linarith(n) }", "linarith takes proofs of `<`, `<=` and `≈`, and this proves `Nat`"),
+    ] {
+        let (ok, text) = run(theorem);
+        assert!(!ok && text.contains(reason), "{theorem}: {text}");
+    }
+}
+
 #[test]
 fn syntax_errors_quote_the_source() {
     let dir = Dir::new("syntax");

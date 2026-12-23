@@ -5,7 +5,7 @@ labels: [k1,tactics]
 area: tactics
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 `by ring` works for `Nat`, `Int` and carriers of the `Algebra` classes, with
@@ -16,7 +16,11 @@ example.
 
 - [x] `ring` proves `a ≈ b` for a class with the ring laws up to `≈`, and
   `ring(h, g)` uses equations. It needs an instance of `RingLaws`.
-- [ ] `linarith` proves `<` and `<=` for an ordered field.
+- [x] `linarith` proves `<`, `<=` and `≈` for any `OrderedRing`, from what is in scope
+  and from `linarith(h, g)`.
+- [ ] A tactic for a plain `Order`, which has no `+` to add facts with.
+- [ ] `linarith` multiplies pairs of facts, so that `by linarith` alone proves
+  `x * y <= a * b` from bounds.
 
 Depends on [[operators-for-any-class]] for how a class names its operations.
 Tracked in `docs/library/surface-plan.md`.

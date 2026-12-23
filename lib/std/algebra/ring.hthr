@@ -69,23 +69,23 @@ class Semiring<A> extends Setoid<A>, AddCommMonoid<A>, MulMonoid<A>, Distrib<A> 
     mul_zero: ∀ x: A, x * 0 ≈ 0,
 }
 
-section<K: Semiring> {
+namespace Semiring<K: Semiring> {
     // The number `1 + … + 1`, the power `x * … * x`, and `f(0) + … + f(n - 1)`.
-    fn Semiring::of_nat(n: Nat) → K {
+    fn of_nat(n: Nat) → K {
         match n {
             0 => 0,
             Succ(m) => of_nat(m) + 1
         }
     }
 
-    fn Semiring::pow(x: K, n: Nat) → K {
+    fn pow(x: K, n: Nat) → K {
         match n {
             0 => 1,
             Succ(m) => pow(x, m) * x
         }
     }
 
-    fn Semiring::sum(n: Nat, f: Nat → K) → K {
+    fn sum(n: Nat, f: Nat → K) → K {
         match n {
             0 => 0,
             Succ(m) => sum(m, f) + f(m)
@@ -103,12 +103,12 @@ class CommRing<A> extends Ring<A> {
 
 // What `by ring` reads. It keeps its own record of the laws, with the
 // operations as parameters, so that it can work for any relation.
-section<K: CommRing> {
-    fn CommRing::operations → RingOps<K> { MkRingOps(K.zero, K.one, λ _ => K.zero, K.neg, K.add, K.mul) }
+namespace CommRing<K: CommRing> {
+    fn operations → RingOps<K> { MkRingOps(K.zero, K.one, λ _ => K.zero, K.neg, K.add, K.mul) }
 
-    inst fn CommRing::ring_laws → RingLaws<K>(withIntCast(CommRing::operations<K>()), K.same) {
+    inst fn ring_laws → RingLaws<K>(withIntCast(operations<K>()), K.same) {
         let sum: MonoidLaws<K>(K.same, K.add, K.zero) := MkMonoidLaws(λ x y z w h g => K.add_congr(h, g), K.add_assoc, K.add_comm, K.zero_add, K.add_zero);
-        std::algebra::semiring::CommRing::with_ints(CommRing::operations<K>(), K.same, std::algebra::semiring::MkCommRing(
+        std::algebra::semiring::CommRing::with_ints(operations<K>(), K.same, std::algebra::semiring::MkCommRing(
             std::algebra::semiring::MkRing(std::algebra::semiring::MkSemiring(
                 MkEquiv(K.refl, λ x y h => K.symm(h), λ x y z h g => K.trans(h, g)),
                 sum,
@@ -121,8 +121,8 @@ section<K: CommRing> {
     }
 }
 
-section<K: CommRing> {
-    theorem Ring::neg_congr({ x, y: K }, h: x ≈ y): -x ≈ -y { by ring(h) }
+namespace Ring<K: CommRing> {
+    theorem neg_congr({ x, y: K }, h: x ≈ y): -x ≈ -y { by ring(h) }
 
-    theorem Ring::sub_congr({ x, x2, y, y2: K }, h: x ≈ x2, g: y ≈ y2): x - y ≈ x2 - y2 { by ring(h, g) }
+    theorem sub_congr({ x, x2, y, y2: K }, h: x ≈ x2, g: y ≈ y2): x - y ≈ x2 - y2 { by ring(h, g) }
 }

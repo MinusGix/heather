@@ -1,4 +1,7 @@
 // Ordered rings: how an order meets `+` and `*`.
+//
+// `by linarith` proves any `<`, `<=` or `≈` that follows by adding up what is
+// known, so the lemmas below are the ones that multiply, and short names.
 export import std::algebra::ring;
 export import std::algebra::order;
 
@@ -9,77 +12,104 @@ class OrderedRing<A> extends CommRing<A>, Order<A> {
     pos_of_mul_pos: ∀ { x, y: A }, 0 < x → 0 < x * y → 0 < y,
 }
 
-section<K: OrderedRing> {
-    namespace OrderedRing {
-        theorem add_le_right({ x, y: K }, h: x <= y, z: K): x + z <= y + z {
-            K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(K.add_lt(back, -z), by ring, by ring)))
+namespace OrderedRing<K: OrderedRing> {
+    theorem add_le_right({ x, y: K }, h: x <= y, z: K): x + z <= y + z {
+        K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(K.add_lt(back, -z), by ring, by ring)))
+    }
+
+    theorem add_le({ x, x2, y, y2: K }, h: x <= x2, g: y <= y2): x + y <= x2 + y2 {
+        calc {
+            x + y <= x2 + y := K.add_le_right(h, y),
+            ≈ y + x2 := by ring,
+            <= y2 + x2 := K.add_le_right(g, x2),
+            ≈ x2 + y2 := by ring,
         }
+    }
 
-        theorem add_le({ x, x2, y, y2: K }, h: x <= x2, g: y <= y2): x + y <= x2 + y2 {
-            calc {
-                x + y <= x2 + y := K.add_le_right(h, y),
-                ≈ y + x2 := by ring,
-                <= y2 + x2 := K.add_le_right(g, x2),
-                ≈ x2 + y2 := by ring,
-            }
+    theorem add_lt_le({ x, x2, y, y2: K }, h: x < x2, g: y <= y2): x + y < x2 + y2 {
+        calc {
+            x + y < x2 + y := K.add_lt(h, y),
+            ≈ y + x2 := by ring,
+            <= y2 + x2 := K.add_le_right(g, x2),
+            ≈ x2 + y2 := by ring,
         }
+    }
 
-        theorem neg_le({ x, y: K }, h: x <= y): -y <= -x { K.le_congr(K.add_le_right(h, -x - y), by ring, by ring) }
+    // `by linarith` adds up some facts and ends with one of these: `ring` proves
+    // that the sum says the same as the goal, or as `n + 1` times the goal.
+    theorem le_of_sum({ x, y, l, r: K }, h: l <= r, same: y - x ≈ r - l): x <= y {
+        K.le_congr(K.add_le_right(h, x - l), by ring, by ring(same))
+    }
 
-        theorem sub_nonneg({ x, y: K }, h: x <= y): 0 <= y - x { K.le_congr(K.add_le_right(h, -x), by ring, by ring) }
+    theorem lt_of_sum({ x, y, l, r: K }, h: l < r, same: y - x ≈ r - l): x < y {
+        K.lt_congr(K.add_lt(h, x - l), by ring, by ring(same))
+    }
 
-        theorem le_of_sub_nonneg({ x, y: K }, h: 0 <= y - x): x <= y { K.le_congr(K.add_le_right(h, x), by ring, by ring) }
+    theorem false_of_sum({ l, r: K }, h: l < r, same: l ≈ r): Empty { K.lt_irrefl(r, K.lt_congr(h, same, K.refl(r))) }
 
-        theorem add_nonneg({ x, y: K }, hx: 0 <= x, hy: 0 <= y): 0 <= x + y { K.le_congr(K.add_le(hx, hy), by ring, by ring) }
-
-        theorem le_add(x: K, { y: K }, hy: 0 <= y): x <= x + y { K.le_of_sub_nonneg(K.le_congr(hy, by ring, by ring)) }
-
-        theorem add_pos({ x, y: K }, hx: 0 < x, hy: 0 < y): 0 < x + y { K.lt_trans(hy, K.lt_congr(K.add_lt(hx, y), by ring, by ring)) }
-
-        theorem two_pos: K.zero < 1 + 1 { K.add_pos(K.zero_lt_one, K.zero_lt_one) }
-
-        theorem nonneg_of_double({ x: K }, h: 0 <= x + x): 0 <= x {
-            K.le_of_not_lt(λ neg => K.not_lt_of_le(h, K.lt_trans(K.lt_congr(K.add_lt(neg, x), by ring, by ring), neg)))
+    theorem of_nat_nonneg(n: Nat): 0 <= K.of_nat(n) {
+        match n {
+            0 => K.le_refl(0),
+            Succ(m) => by linarith(of_nat_nonneg(m)),
         }
+    }
 
-        // If `x * y < 0` then `x` can't be positive, so it is `0`, and so is `x * y`.
-        theorem mul_nonneg({ x, y: K }, hx: 0 <= x, hy: 0 <= y): 0 <= x * y {
-            K.le_of_not_lt(λ neg => {
-                have minus: 0 < x * -y := K.lt_congr(K.add_lt(neg, x * -y), by ring, by ring);
-                have low: x <= 0 := K.le_of_not_lt(λ px => K.not_lt_of_le(hy, K.lt_congr(K.add_lt(K.pos_of_mul_pos(px, minus), y), by ring, by ring)));
-                have zero: x ≈ 0 := K.le_antisymm(low, hx);
-                K.lt_irrefl(0, K.lt_congr(neg, by ring(zero), by ring))
-            })
-        }
+    theorem of_nat_succ_pos(n: Nat): 0 < K.of_nat(n) + 1 { by linarith(K.of_nat_nonneg(n)) }
 
-        theorem mul_le({ x, y, z: K }, h: x <= y, hz: 0 <= z): x * z <= y * z {
-            K.le_of_sub_nonneg(K.le_congr(K.mul_nonneg(K.sub_nonneg(h), hz), by ring, by ring))
-        }
+    theorem le_of_sums(n: Nat, { x, y, l, r: K }, h: l <= r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x <= y {
+        K.le_of_not_lt(λ back => {
+            have gap: 0 < x - y := by linarith;
+            by linarith(K.mul_pos(K.of_nat_succ_pos(n), gap))
+        })
+    }
 
-        theorem square_nonneg(x: K): 0 <= x * x {
-            K.le_of_not_lt(λ neg => {
-                have high: x <= 0 := K.le_of_not_lt(λ pos => K.lt_irrefl(0, K.lt_trans(K.mul_pos(pos, pos), neg)));
-                have low: 0 <= x := K.le_of_not_lt(λ below => {
-                    have pos: 0 < -x := K.lt_congr(K.add_lt(below, -x), by ring, by ring);
-                    K.lt_irrefl(0, K.lt_trans(K.lt_congr(K.mul_pos(pos, pos), by ring, by ring), neg))
-                });
-                have zero: x ≈ 0 := K.le_antisymm(high, low);
-                K.lt_irrefl(0, K.lt_congr(neg, by ring(zero), by ring))
-            })
-        }
+    theorem lt_of_sums(n: Nat, { x, y, l, r: K }, h: l < r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x < y {
+        have more: 0 < (K.of_nat(n) + 1) * (y - x) := by linarith;
+        by linarith(K.pos_of_mul_pos(K.of_nat_succ_pos(n), more))
+    }
 
-        theorem of_nat_nonneg(n: Nat): 0 <= K.of_nat(n) {
-            match n {
-                0 => K.le_refl(0),
-                Succ(m) => K.add_nonneg(of_nat_nonneg(m), K.le_of_lt(K.zero_lt_one)),
-            }
-        }
+    theorem neg_le({ x, y: K }, h: x <= y): -y <= -x { by linarith }
 
-        theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= K.pow(x, n) {
-            match n {
-                0 => K.le_of_lt(K.zero_lt_one),
-                Succ(m) => K.mul_nonneg(pow_nonneg(hx, m), hx),
-            }
+    theorem sub_nonneg({ x, y: K }, h: x <= y): 0 <= y - x { by linarith }
+
+    theorem le_of_sub_nonneg({ x, y: K }, h: 0 <= y - x): x <= y { by linarith }
+
+    theorem add_nonneg({ x, y: K }, hx: 0 <= x, hy: 0 <= y): 0 <= x + y { by linarith }
+
+    theorem le_add(x: K, { y: K }, hy: 0 <= y): x <= x + y { by linarith }
+
+    theorem add_pos({ x, y: K }, hx: 0 < x, hy: 0 < y): 0 < x + y { by linarith }
+
+    theorem add_one_pos({ x: K }, h: 0 <= x): 0 < x + 1 { by linarith }
+
+    theorem two_pos: K.zero < 1 + 1 { by linarith }
+
+    theorem nonneg_of_double({ x: K }, h: 0 <= x + x): 0 <= x { by linarith }
+
+    // If `x * y < 0` then `x` can't be positive, so it is `0`, and so is `x * y`.
+    theorem mul_nonneg({ x, y: K }, hx: 0 <= x, hy: 0 <= y): 0 <= x * y {
+        K.le_of_not_lt(λ neg => {
+            have minus: 0 < x * -y := by linarith;
+            have low: x <= 0 := K.le_of_not_lt(λ px => by linarith(K.pos_of_mul_pos(px, minus)));
+            have zero: x ≈ 0 := by linarith;
+            by linarith(K.mul_congr(zero, K.refl(y)))
+        })
+    }
+
+    theorem mul_le({ x, y, z: K }, h: x <= y, hz: 0 <= z): x * z <= y * z { by linarith(K.mul_nonneg(K.sub_nonneg(h), hz)) }
+
+    theorem square_nonneg(x: K): 0 <= x * x {
+        K.le_of_not_lt(λ neg => {
+            have high: x <= 0 := K.le_of_not_lt(λ pos => by linarith(K.mul_pos(pos, pos)));
+            have low: 0 <= -x := by linarith;
+            by linarith(K.mul_nonneg(low, low))
+        })
+    }
+
+    theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= K.pow(x, n) {
+        match n {
+            0 => K.le_of_lt(K.zero_lt_one),
+            Succ(m) => K.mul_nonneg(pow_nonneg(hx, m), hx),
         }
     }
 }

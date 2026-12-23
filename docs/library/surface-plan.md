@@ -78,7 +78,9 @@ started) or **discuss**.
 | `apply f; give a; b`, in proofs and programs | done, and hardly used | [[k1-open-goals]] |
 | Named goals filled later, and tactics over every goal | open, lost in the move to K1 | [[k1-open-goals]] |
 | A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
-| `linarith` for any ordered field | open | [[ring-for-any-class]] |
+| `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
+| A smaller tactic for a plain `Order`, without `+` | open | [[ring-for-any-class]] |
+| Theorems that find their arguments and proofs in scope | open, needs a design | [[proofs-from-the-context]] |
 | `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 
@@ -88,12 +90,13 @@ started) or **discuss**.
 |---|---|---|
 | One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class | done, see [the design](algebra-hierarchy-design.md). The files that use `RingOps` still have to move | [[one-algebra-hierarchy]] |
 | A class's laws can use its own operators, and leave arguments out | done | [[classes-share-parents]] |
-| Two parents share what they have in common | open, wanted for splitting `Semiring` and `OrderedRing` | [[classes-share-parents]] |
+| Two parents share what they have in common | done, by [needing a `Setoid`](algebra-hierarchy-design.md#parts-share-one-) | [[classes-share-parents]] |
 | `OrderedField { zero: …, add: … }` gives the fields of the parents too | done | [[one-algebra-hierarchy]] |
 | `K.half_pos(h)` for a theorem about the class, like a law | done | [[one-algebra-hierarchy]] |
 | A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
 | Library theorems over a class bound | the pilot is done, ten files to go | [[class-bounds-in-the-library]] |
-| `section<K: OrderedField> { … }` shares parameters | done | [[k1-section-parameters]] |
+| `section<K: OrderedField> { … }` shares parameters, and `namespace Bound<K: OrderedRing> { … }` does so under a name | done | [[k1-section-parameters]], [[parameters-on-a-namespace]] |
+| A theorem's name where a `∀` is expected, also when calls leave some of its arguments out | done | |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
 | Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
 
@@ -124,11 +127,11 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 |---|---|
 | `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | agreed, [[one-algebra-hierarchy]] |
 | `MkThing` goes everywhere in one move, and structs stop generating it | agreed, [[constructors-without-mk]] |
-| One indentation level for a namespace with parameters | agreed, spelling to pick: [[parameters-on-a-namespace]] |
+| One indentation level for a namespace with parameters | done: `namespace Bound<K: OrderedRing> { … }` |
 | `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
 | `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |
-| Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | agreed, [[ring-for-any-class]] |
-| `calc` over `<=`, `<` and `≈` of a class. It only needs seven instances of `Trans` | done |
+| Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
+| `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |
 | `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
 | `m + 1` as a pattern | agreed, not started |
 | A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |

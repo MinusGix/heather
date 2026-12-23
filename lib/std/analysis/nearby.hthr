@@ -8,25 +8,23 @@ fn Nearby<K: OrderedField>(d: K → Sort, P: K → K → K → Sort) → Sort {
     ∃ t: K, 0 < t ∧ (∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → h <= t → P(x, y, h))
 }
 
-section<K: OrderedField>({ d: K → Sort }) {
-    namespace Nearby {
-        theorem within({ t: K }, ht: 0 < t): Nearby(d, λ _ _ h => h <= t) { ⟨t, ht, λ x y h dx dy hxy small => small⟩ }
+namespace Nearby<K: OrderedField>({ d: K → Sort }) {
+    theorem within({ t: K }, ht: 0 < t): Nearby(d, λ _ _ h => h <= t) { ⟨t, ht, λ x y h dx dy hxy small => small⟩ }
 
-        theorem and({ P, Q: K → K → K → Sort }, hp: Nearby(d, P), hq: Nearby(d, Q)): Nearby(d, λ x y h => P(x, y, h) ∧ Q(x, y, h)) {
-            let ⟨s, hs, p⟩ := hp;
-            let ⟨t, ht, q⟩ := hq;
-            let ⟨v, hv, vs, vt⟩ := K.below_both(hs, ht);
-            ⟨v, hv, λ x y h dx dy hxy small => ⟨p(x, y, h, dx, dy, hxy, K.le_trans(small, vs)), q(x, y, h, dx, dy, hxy, K.le_trans(small, vt))⟩⟩
-        }
+    theorem and({ P, Q: K → K → K → Sort }, hp: Nearby(d, P), hq: Nearby(d, Q)): Nearby(d, λ x y h => P(x, y, h) ∧ Q(x, y, h)) {
+        let ⟨s, hs, p⟩ := hp;
+        let ⟨t, ht, q⟩ := hq;
+        let ⟨v, hv, vs, vt⟩ := K.below_both(hs, ht);
+        ⟨v, hv, λ x y h dx dy hxy small => ⟨p(x, y, h, dx, dy, hxy, by linarith), q(x, y, h, dx, dy, hxy, by linarith)⟩⟩
+    }
 
-        theorem map(
-            { P, Q: K → K → K → Sort },
-            hp: Nearby(d, P),
-            f: ∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → P(x, y, h) → Q(x, y, h),
-        ): Nearby(d, Q)
-        {
-            let ⟨t, ht, p⟩ := hp;
-            ⟨t, ht, λ x y h dx dy hxy small => f(x, y, h, dx, dy, hxy, p(x, y, h, dx, dy, hxy, small))⟩
-        }
+    theorem map(
+        { P, Q: K → K → K → Sort },
+        hp: Nearby(d, P),
+        f: ∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → P(x, y, h) → Q(x, y, h),
+    ): Nearby(d, Q)
+    {
+        let ⟨t, ht, p⟩ := hp;
+        ⟨t, ht, λ x y h dx dy hxy small => f(x, y, h, dx, dy, hxy, p(x, y, h, dx, dy, hxy, small))⟩
     }
 }

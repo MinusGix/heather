@@ -20,6 +20,18 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
   from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+- `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
+  the fields above, when it follows by adding up what is known. It takes whole
+  multiples, and it uses every hypothesis and `have` in scope, also through `∧`,
+  `¬(x < y)` and names such as `Bound(x, e)`. It doesn't multiply facts, so give it
+  the products: `by linarith(K.square_nonneg(x - y))` proves
+  `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
+  Where a value contains the proof, as in `K.inv(c + 1, Inr(pos))`, make `pos` a call
+  of a theorem: the kernel meets the whole proof wherever the value occurs.
+- `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
+  front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
+- A theorem's name can stand where a `∀` is expected, also when calls leave out some
+  of its arguments: `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }`.
 - `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
   `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`

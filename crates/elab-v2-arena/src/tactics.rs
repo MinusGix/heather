@@ -13,6 +13,7 @@ pub(super) mod grind;
 mod carrier;
 mod ground;
 mod linear;
+mod ordered;
 mod read;
 mod relation;
 
@@ -512,6 +513,9 @@ impl Elab<'_, '_> {
         }
         if name == "abel" && !args.is_empty() {
             return Err(err("abel takes no arguments").at(args[0].span));
+        }
+        if name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
+            return Ok(proof);
         }
         if name == "linarith" && args.is_empty() && let Some(proof) = self.generic_linarith(expected)? {
             return Ok(proof);

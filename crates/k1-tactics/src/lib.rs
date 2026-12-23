@@ -34,6 +34,8 @@ use names::Names;
 mod ring;
 mod ideal;
 pub use ideal::{combination, Poly};
+mod farkas;
+pub use farkas::contradiction;
 mod rat;
 pub use rat::RatIds;
 mod rw;
