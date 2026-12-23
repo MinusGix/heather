@@ -1,4 +1,45 @@
-import std::tactic::arith::ring;
+import std::tactic::arith::arithmetic;
+
+// Laws of `Int` with the operations that the checker computes with.
+theorem int_cong(f: Int → Int → Int, x, y, u, v: Int, h: x == u, g: y == v): f(x, y) == f(u, v) { trans(f(x, y), f(u, y), f(u, v), cong(|z: Int| f(z, y), x, u, h), cong(f(u), y, v, g)) }
+
+theorem intRightZero(x: Int): engine_iadd(x, OfNat(0)) == x { trans(engine_iadd(x, OfNat(0)), engine_iadd(OfNat(0), x), x, addCommInt(x, OfNat(0)), int_zero_add(x)) }
+
+theorem dropped_term(x, y: Int): y == engine_iadd(engine_imul(OfNat(0), x), y) { sym(engine_iadd(engine_imul(OfNat(0), x), y), y, trans(engine_iadd(engine_imul(OfNat(0), x), y), engine_iadd(OfNat(0), y), y, cong(|z: Int| engine_iadd(z, y), engine_imul(OfNat(0), x), OfNat(0), int_zero_mul(x)), int_zero_add(y))) }
+
+theorem engine_add_left_comm(x, y, z: Int): engine_iadd(x, engine_iadd(y, z)) = engine_iadd(y, engine_iadd(x, z)) {
+    calc {
+        engine_iadd(x, engine_iadd(y, z)) = engine_iadd(engine_iadd(x, y), z) := by rw(addAssocInt(x, y, z)),
+        = engine_iadd(engine_iadd(y, x), z) := by rw(addCommInt(x, y)),
+        = engine_iadd(y, engine_iadd(x, z)) := addAssocInt(y, x, z),
+    }
+}
+
+theorem int_add_swap_mid(a, b, c, d: Int): engine_iadd(engine_iadd(a, b), engine_iadd(c, d)) = engine_iadd(engine_iadd(a, c), engine_iadd(b, d)) {
+    calc {
+        engine_iadd(engine_iadd(a, b), engine_iadd(c, d)) = engine_iadd(a, engine_iadd(b, engine_iadd(c, d))) := addAssocInt(a, b, engine_iadd(c, d)),
+        = engine_iadd(a, engine_iadd(c, engine_iadd(b, d))) := by rw(engine_add_left_comm(b, c, d)),
+        = engine_iadd(engine_iadd(a, c), engine_iadd(b, d)) := by rw(addAssocInt(a, c, engine_iadd(b, d))),
+    }
+}
+
+theorem mulSum(k, x, y: Int): engine_iadd(engine_imul(k, x), engine_imul(k, y)) = engine_imul(k, engine_iadd(x, y)) {
+    calc {
+        engine_iadd(engine_imul(k, x), engine_imul(k, y)) = engine_iadd(engine_imul(x, k), engine_imul(y, k)) := by rw(mulCommInt(k, x), mulCommInt(k, y)),
+        = engine_imul(engine_iadd(x, y), k) := by rw(distribInt(x, y, k)),
+        = engine_imul(k, engine_iadd(x, y)) := mulCommInt(engine_iadd(x, y), k),
+    }
+}
+
+theorem eq_of_sub_zero(x, y: Int, h: engine_iadd(x, ineg(y)) = OfNat(0)): x = y {
+    calc {
+        x = engine_iadd(x, OfNat(0)) := by rw(intRightZero(x)),
+        = engine_iadd(x, engine_iadd(ineg(y), y)) := by rw(addCommInt(ineg(y), y), engine_sub_self(y)),
+        = engine_iadd(engine_iadd(x, ineg(y)), y) := by rw(addAssocInt(x, ineg(y), y)),
+        = engine_iadd(OfNat(0), y) := by rw(h),
+        = y := int_zero_add(y),
+    }
+}
 
 struct CTerm {
     coeff: Int,
@@ -1119,8 +1160,6 @@ theorem bv_one_toNat(k: Nat): wordOfNat(Succ(k), 1) == 1 { modSmall(1, wordModul
 
 // A zero coefficient contributes nothing, both when a product vanishes
 // and when two rows cancel at the same variable.
-theorem int_add_swap_mid(a, b, c, d: Int): engine_iadd(engine_iadd(a, b), engine_iadd(c, d)) == engine_iadd(engine_iadd(a, c), engine_iadd(b, d)) { engine_add_swap_middle(a, b, c, d) }
-
 theorem keepEval(z: Bool, c: Int, v: Nat, t: List<CTerm>, env: Nat → Int): izero(c) == z → terms_eval(keepTerm(z, c, v, t), env) == engine_iadd(engine_imul(c, env(v)), terms_eval(t, env)) {
     match z {
         false => |h: izero(c) == false| Refl(),
@@ -1132,8 +1171,6 @@ theorem keepEval(z: Bool, c: Int, v: Nat, t: List<CTerm>, env: Nat → Int): ize
         },
     }
 }
-
-theorem mulSum(k, x, y: Int): engine_iadd(engine_imul(k, x), engine_imul(k, y)) == engine_imul(k, engine_iadd(x, y)) { distributeLeft(integerOps, intRelation, integerLaws, k, x, y) }
 
 theorem terms_scale_go_eval(k: Int, ts: List<CTerm>, env: Nat → Int): terms_eval(terms_scale_go(k, ts), env) == engine_imul(k, terms_eval(ts, env)) {
     match ts {
@@ -1174,7 +1211,7 @@ theorem eval_scale(k: Int, p: CPoly, env: Nat → Int): linear_eval(linear_scale
 theorem mergeCoeff(c, d, x, y, z: Int, h: x == y): engine_iadd(engine_imul(engine_iadd(c, d), x), z) == engine_iadd(engine_imul(c, x), engine_iadd(engine_imul(d, y), z)) {
     let a = engine_imul(engine_iadd(c, d), x);
     let b = engine_iadd(engine_imul(c, x), engine_imul(d, y));
-    let k = combineCoeff(integerOps, intRelation, integerLaws, c, d, x, y, h);
+    let k = trans(a, engine_iadd(engine_imul(c, x), engine_imul(d, x)), b, distribInt(c, d, x), cong(λ v => engine_iadd(engine_imul(c, x), engine_imul(d, v)), x, y, h));
     trans(engine_iadd(a, z), engine_iadd(b, z), engine_iadd(engine_imul(c, x), engine_iadd(engine_imul(d, y), z)), cong(|i: Int| engine_iadd(i, z), a, b, k), addAssocInt(engine_imul(c, x), engine_imul(d, y), z))
 }
 

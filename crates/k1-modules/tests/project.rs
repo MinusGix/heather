@@ -995,6 +995,16 @@ fn laws_and_sections_reach_importers() {
     assert!(build(&c.0, &[("app", &app), ("class", &more)]).is_err());
 }
 
+/// A struct applied without its types can stand in a statement that others use.
+#[test]
+fn structs_without_their_types_reach_importers() {
+    let c = Cache::new();
+    let base = "struct Fixed<K>(f: K -> K, x: K) { same: f(x) == x }
+        theorem back<K>({ f: K -> K }, { x: K }, h: Fixed(f, x)): f(x) == x { h.same }";
+    let app = "import base; theorem again<K>(f: K -> K, x: K, h: Fixed(f, x)): f(x) == x { back(h) }";
+    checked(&build(&c.0, &[("app", app), ("base", base)]).unwrap(), &["base", "app"]);
+}
+
 /// A class that needs another one brings it along, from the cache too.
 #[test]
 fn needs_of_a_class_reach_importers() {
@@ -1345,7 +1355,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 67);
+    assert_eq!(cold.modules.len(), 70);
     // Nothing that was elaborated is thrown away.
     for (name, segment) in &cold.modules { assert_eq!(segment.restarts, 0, "{name}"); }
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());

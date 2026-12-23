@@ -638,6 +638,10 @@ fn section_parameters_go_in_front_of_every_declaration() {
             namespace Deep<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }}
         }}
         section<K: Ring>({{ d: K -> Sort }}, all: ∀ x: K, d(x)) {{ theorem at(x: K): d(x) {{ all(x) }} }}
+        section<K: Ring>({{ y: K }}) {{ theorem unused(x: K): 0 + x ≈ x {{ K.zero_add(x) }} }}
+        struct Under<K: Ring>(x, y: K) {{ below: x ≈ y }}
+        theorem under<K: Ring>({{ x, y: K }}, h: Under(x, y)): x ≈ y {{ h.below }}
+        theorem written<K: Ring>({{ x, y: K }}, h: Under<K>(x, y)): x ≈ y {{ under(h) }}
         fn twiceOut<K: Ring>(x: K) -> K {{ x + x }}
         fn firstOut<K: Ring, B, C>(x: K, b: B, c: C) -> K {{ x }}
         theorem one<K: Ring>(x: K): twice(x) == twiceOut(x) {{ Refl() }}

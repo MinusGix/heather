@@ -8,6 +8,23 @@ completeness notions relate constructively, and what comes next. The
 analysis layers above it are `docs/library/analysis-foundations-design.md`; the
 Cauchy reals below it are `docs/library/creal.md`.
 
+> **The current library**, since 2026-12-23. This note was written for the previous
+> toolchain, and its mathematics still holds. The files are now over
+> `<K: OrderedField>`, with `Archimedean`, `CauchyComplete` and `OrderComplete` as
+> classes beside it, and they are shorter:
+>
+> | Here | Now |
+> |---|---|
+> | `Converges(xs, l)` | `SeqConverges(xs, l)`, over `Eventually(P)` in `analysis/sequence.hthr` |
+> | `UnifContOn`, `LipschitzOn`, `ConvexOn` | `UnifCont`, `Lipschitz`, `Convex` in `analysis/continuous.hthr` |
+> | `Contraction::fixed_point` | the same, in `analysis/sequence.hthr` |
+> | Located suprema, and `OrderComplete` gives `CauchyComplete` | `analysis/supremum.hthr` |
+> | The walk along an interval | `by_halves` in `analysis/halves.hthr`: what holds on short intervals, and on an interval if it holds on both halves, holds on every interval |
+> | The bisection for a zero | `UnifCont::ivt` in `analysis/closed_interval.hthr` |
+>
+> `CReal` has no `OrderedField` instance yet, so its own completeness theorem in
+> `analysis/real/complete.hthr` is not connected to these classes.
+
 ## 1. What is built
 
 Everything is stated once over a section's `K: OrderedField(≈, <, <=, +,

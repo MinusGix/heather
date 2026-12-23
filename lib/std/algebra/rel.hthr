@@ -1,4 +1,4 @@
-import std::tactic::arith::ring;
+import std::core::relation::equivalence;
 import std::data::list::list;
 
 // The operation is an index so that one carrier may have multiple monoids.
@@ -17,8 +17,6 @@ class CommMonoidRel<A>(rel: A → A → Sort, op: A → A → A) {
     monoid: MonoidRel<A>(rel, op),
     comm: (x, y: A) → rel(op(x, y), op(y, x)),
 }
-
-fn commMonoidOfLaws<A>(rel: A → A → Sort, op: A → A → A, unit: A, eqv: Equiv<A>(rel), laws: MonoidLaws<A>(rel, op, unit)) → CommMonoidRel<A>(rel, op) { MkCommMonoidRel(MkMonoidRel(eqv.selfRel, eqv.swap, eqv.join, laws.respect, laws.assoc, unit, laws.leftUnit, laws.rightUnit), laws.comm) }
 
 class Respects2<A, B, C>(ra: A → A → Sort, rb: B → B → Sort, rc: C → C → Sort, op: A → B → C) {
     respects2: (x, x2: A) → ra(x, x2) → (y, y2: B) → rb(y, y2) → rc(op(x, y), op(x2, y2))
@@ -41,7 +39,7 @@ class Idempotent<A>(rel: A → A → Sort, op: A → A → A) {
 }
 
 class SemigroupRel<A>(rel: A → A → Sort, op: A → A → A) {
-    eqv: Equiv<A>(rel),
+    eqv: Equivalence<A>(rel),
     cong: (x, x2, y, y2: A) → rel(x, x2) → rel(y, y2) → rel(op(x, y), op(x2, y2)),
     assoc: (x, y, z: A) → rel(op(op(x, y), z), op(x, op(y, z)))
 }
@@ -52,7 +50,7 @@ class Mergeable<A>(rel: A → A → Sort, op: A → A → A) {
     idem: (x: A) → rel(op(x, x), x)
 }
 
-theorem merge_twice<A>(rel: A → A → Sort, op: A → A → A, m: Mergeable<A>(rel, op), s, x: A): rel(op(op(s, x), x), op(s, x)) { m.semi.eqv.join(op(op(s, x), x), op(s, op(x, x)), op(s, x), m.semi.assoc(s, x, x), m.semi.cong(s, s, op(x, x), x, m.semi.eqv.selfRel(s), m.idem(x))) }
+theorem merge_twice<A>(rel: A → A → Sort, op: A → A → A, m: Mergeable<A>(rel, op), s, x: A): rel(op(op(s, x), x), op(s, x)) { m.semi.eqv.rel_trans(op(op(s, x), x), op(s, op(x, x)), op(s, x), m.semi.assoc(s, x, x), m.semi.cong(s, s, op(x, x), x, m.semi.eqv.rel_refl(s), m.idem(x))) }
 
 class GroupRel<A>(rel: A → A → Sort, op: A → A → A) {
     monoid: MonoidRel<A>(rel, op),

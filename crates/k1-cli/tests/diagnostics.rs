@@ -68,12 +68,7 @@ fn a_mistake_in_a_proof_is_named_when_the_library_is_imported() {
 fn ring_says_how_the_sides_differ() {
     let dir = Dir::new("ring");
     let class = "import std::tactic::arith::ring;
-class Number<K> {
-    zero as 0: K, one as 1: K, ofInt: Int → K, neg as -: K → K, add as +: K → K → K, mul as *: K → K → K,
-    same as ≈: K → K → Sort, lt as <: K → K → Sort,
-    laws: RingLaws<K>(MkRingOps(zero, one, ofInt, neg, add, mul), same),
-}
-inst fn number_laws<K: Number>() → RingLaws<K>(MkRingOps(K.zero, K.one, K.ofInt, K.neg, K.add, K.mul), K.same) { K.laws }
+class Number<K> extends CommRing<K> { lt as <: K → K → Sort }
 ";
     let lib = format!("{ROOT}/lib");
     let run = |theorem: &str| {
@@ -116,13 +111,15 @@ fn linarith_adds_up_inequalities_of_any_ordered_ring() {
         theorem negated({ x, y: K }, h: ¬(x < y)): y <= x { by linarith }
         theorem named({ x, y, a, b: K }, h: Bound(x, a), g: Bound(y, b)): x - y <= a + b { by linarith }
         theorem given(x, y: K): x * y + x * y <= x * x + y * y { by linarith(K.square_nonneg(x - y)) }
+        theorem bound({ x, y, a, b: K }, h: Bound(x, a), g: Bound(y, b)): Bound(x - y, a + b) { by linarith }
+        theorem beside({ x, y: K }, { m, n: Nat }, h: x < y, g: m < n): x <= y ∧ m <= n { ⟨by linarith, by omega⟩ }
         theorem local({ x, y: K }, h: x < y): x < y + 1 { have g: y < y + 1 := by linarith; by linarith }
     }
     theorem half_way<K: OrderedField>({ e, x, y: K }, h: x <= half(e), g: y < half(e)): x + y < e { by linarith(K.half_add_half(e)) }");
     assert!(ok, "{text}");
     for (theorem, reason) in [
         ("theorem a<K: OrderedRing>({ x, y, z: K }, h: x < y, g: y <= z): z < x { by linarith }",
-            "linarith failed: no sum of these gives the goal\n"),
+            "linarith failed: no sum of these gives z < x\n"),
         ("theorem a<K: OrderedRing>({ x, y, z: K }, h: x < y, g: y <= z): z < x { by linarith }", "\n  x < y\n  y <= z\n"),
         ("theorem a<K: OrderedRing>({ x, y: K }, h: x <= y): x < y { by linarith }", "no sum of these"),
         ("theorem a<K: OrderedRing>(x, y: K): x < y { by linarith }", "nothing here says anything about this order"),

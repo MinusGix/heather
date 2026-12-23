@@ -48,6 +48,16 @@ namespace Order<K: Order> {
         }
     }
 
+    // Nothing decides between `x <= y` and `y <= x`, but a proof of some
+    // `z <= w` may look at both cases.
+    theorem le_of_either(x, y: K, { z, w: K }, up: x <= y → z <= w, down: y <= x → z <= w): z <= w {
+        K.le_of_not_lt(λ bad => {
+            have up_never: ¬(x <= y) := λ h => K.not_lt_of_le(up(h), bad);
+            have down_never: ¬(y <= x) := λ h => K.not_lt_of_le(down(h), bad);
+            up_never(K.le_of_not_lt(λ back => down_never(le_of_lt(back))))
+        })
+    }
+
     // The steps that `calc` can put after each other.
     instance Trans<K>(K.lt, K.lt, K.lt) { rel_chain := K.lt_trans }
 
@@ -64,4 +74,24 @@ namespace Order<K: Order> {
     instance Trans<K>(K.le, K.same, K.le) { rel_chain := λ x y z h same => K.le_congr(h, K.refl(x), same) }
 
     instance Trans<K>(K.same, K.le, K.le) { rel_chain := λ x y z same h => K.le_congr(h, K.symm(same), K.refl(z)) }
+}
+
+class Max<A: Order> {
+    max: A → A → A,
+    le_max_left: ∀ x, y: A, x <= max(x, y),
+    le_max_right: ∀ x, y: A, y <= max(x, y),
+    max_le: ∀ { x, y, z: A }, x <= z → y <= z → max(x, y) <= z,
+}
+
+namespace Max<K: Order + Max> {
+    theorem max_eq_right({ x, y: K }, h: x <= y): K.max(x, y) ≈ y { K.le_antisymm(K.max_le(h, K.le_refl(y)), K.le_max_right(x, y)) }
+
+    theorem max_eq_left({ x, y: K }, h: y <= x): K.max(x, y) ≈ x { K.le_antisymm(K.max_le(K.le_refl(x), h), K.le_max_left(x, y)) }
+
+    theorem max_congr({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
+        K.le_antisymm(
+            K.max_le(K.le_trans(K.le_of_same(h), K.le_max_left(y, z)), K.le_max_right(y, z)),
+            K.max_le(K.le_trans(K.le_of_same(K.symm(h)), K.le_max_left(x, z)), K.le_max_right(x, z)),
+        )
+    }
 }

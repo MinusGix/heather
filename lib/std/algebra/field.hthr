@@ -39,4 +39,12 @@ namespace OrderedField<K: OrderedField> {
             Inr(low) => ⟨y, hy, by linarith, by linarith⟩,
         }
     }
+
+    // What holds with any `e` to spare holds.
+    theorem le_of_close({ x, y: K }, h: ∀ e: K, 0 < e → x <= y + e): x <= y {
+        K.le_of_not_lt(λ gap => {
+            have pos: 0 < half(x - y) := K.half_pos(K.sub_pos(gap));
+            by linarith(h(_, pos), K.half_add_half(x - y))
+        })
+    }
 }

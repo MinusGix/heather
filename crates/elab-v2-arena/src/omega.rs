@@ -3,6 +3,8 @@ use super::*;
 use heather_k1_omega::NatArithLemmas;
 use heather_k1_tactics::NatOrder;
 
+/// `linarith` is about `Nat` after all.
+pub(super) const NAT_LINARITH: &str = "linarith: a goal about Nat";
 pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithmetic library. Add `import std::num;`";
 
 #[derive(Default)]
@@ -221,6 +223,30 @@ impl Module {
             && n.span.start >= span.start && n.span.end <= span.end);
         let (by,omega) = (by || loops || hole,omega || loops || hole);
         if !by && original.message != hooks::SYNC { return Err(original) }
+        // `linarith` has its own order of `Nat`, which `omega` can't read. In a
+        // proof about another type both mean the usual one.
+        if order && self.has_ordered_rings() {
+            match self.with_tactics(ast, root, accept, scratch, omega, false) {
+                Ok(true) => return Ok(()),
+                Err(e) if e.resource => return Err(e),
+                Err(e) if e.message != NAT_LINARITH && self.operations().is_some() => {
+                    // Nothing says which of the two reasons is the better one.
+                    // A proof with `omega` can only have meant the usual order.
+                    return match self.with_tactics(ast, root, accept, scratch, omega, true) {
+                        Ok(true) => Ok(()),
+                        _ => Err(e),
+                    }
+                }
+                _ => {}
+            }
+        }
+        if self.with_tactics(ast, root, accept, scratch, omega, order)? { Ok(()) } else { Err(original) }
+    }
+
+    /// Elaborate with tactics. False if they could not be prepared, which says
+    /// nothing about the declaration.
+    fn with_tactics(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
+        omega: bool, order: bool) -> Result<bool> {
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
         let new_order = order && state.order.is_none();
@@ -232,15 +258,14 @@ impl Module {
             Ok(())
         })();
         self.tactics = Some(state);
-        // Failing to prepare says nothing about the declaration.
         let result = match prepared {
-            Ok(()) => self.item(ast, root, accept, scratch),
-            Err(_) => Err(original),
+            Ok(()) => self.item(ast, root, accept, scratch).map(|()| true),
+            Err(_) => Ok(false),
         };
         let state = self.tactics.as_mut().unwrap();
         state.use_order = false;
         state.dispatching = false;
-        if result.is_err() && (new_omega || new_order) {
+        if !matches!(result, Ok(true)) && (new_omega || new_order) {
             state.env.truncate(self.count);
             state.pending.clear();
             if new_omega { state.omega = None; state.ring = Default::default() }

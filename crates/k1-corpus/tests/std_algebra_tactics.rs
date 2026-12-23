@@ -37,7 +37,7 @@ fn check() {
     let mut scopes = scopes::Scopes::default();
     for f in &sources { replay(&mut module, &mut env, &mut scopes, &f.name, &f.text, &f.imports) }
     // The examples use the classes over kernel equality.
-    let imports = ["std::algebra::classes".to_owned()];
+    let imports = ["std::algebra::classes", "std::num::rat::field"].map(str::to_owned);
     let start = Instant::now();
     replay(
         &mut module,

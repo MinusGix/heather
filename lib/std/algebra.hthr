@@ -3,11 +3,10 @@ export import self::algebra::rel;
 export import self::algebra::algebra;
 export import self::order::order;
 export import self::order::lattice;
-export import self::algebra::semiring;
-export import self::algebra::ordered_field;
-export import self::algebra::ordered_sign;
-export import self::algebra::field_division;
+export import self::algebra::ring;
+export import self::algebra::ring::sums;
 export import self::algebra::big_operator;
+export import self::algebra::binomial;
 export import self::algebra::difference;
 export import self::algebra::finite_fold;
 export import self::order::fixpoint;
@@ -18,16 +17,20 @@ export import self::algebra::pcm_share;
 export import self::algebra::classes;
 export import self::algebra::field;
 export import self::algebra::bound;
+export import self::num::int::ring;
+export import self::num::rat::field;
 import self::data::vec::sorting;
 import self::data::vec::vector;
 
-// The sum of the first four naturals and the second derivative of
-// the product of two exponential series both compute in the kernel.
-theorem sum_first_four(): rangeSum(natRingOps, 4, |i: Nat| i) == 6 { Refl() }
+// These compute: the sum of the first four naturals, and the second derivative
+// at zero of `exp(2 * x) * exp(3 * x)`.
+theorem sum_first_four: Semiring::sum(4, λ i => i) = 6 { Refl() }
 
-theorem exponential_product(): hurwitz_mul(natRingOps, hurwitz_exp(natRingOps, 2), hurwitz_exp(natRingOps, 3)).coeff(2) == 25 { Refl() }
+theorem exponential_product: (Hurwitz::exp(OfNat(2)) * Hurwitz::exp(OfNat(3))).coeff(2) = OfNat(25) { Refl() }
 
-theorem finite_index_sum(n: Nat): over(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring), finite_fin(n), fin_to_nat(n)) == rangeSum(natRingOps, n, |i: Nat| i) { over_fin(natRingEq, add, sumMonoid(natRingOps, natRingEq, naturalSemiring.semiring), n, |i: Nat| i) }
+theorem finite_index_sum(n: Nat): over(Nat::semiring.same, add, AddCommMonoid::monoid<Nat>().monoid, finite_fin(n), fin_to_nat(n)) = Semiring::sum(n, λ i => i) {
+    over_fin(Nat::semiring.same, add, AddCommMonoid::monoid<Nat>().monoid, n, λ i => i)
+}
 
 // Sorting the entries of a fixed-length vector preserves a commutative fold,
 // including multiplicities when the comparison has ties.

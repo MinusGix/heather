@@ -1,0 +1,61 @@
+// What holds on short intervals, and on an interval if it holds on its two
+// halves, holds on every interval.
+export import std::analysis::continuous;
+
+fn mid<K: OrderedField>(x, y: K) → K { half(x + y) }
+
+theorem mid_inside<K: OrderedField>({ x, y: K }, h: x <= y): Interval(x, y, mid(x, y)) { by linarith(K.half_add_half(x + y)) }
+
+theorem of_nat_lt_two_pow<K: OrderedField>(n: Nat): K.of_nat(n) + 1 <= K.pow(1 + 1, n) {
+    match n {
+        0 => by linarith,
+        Succ(m) with (ih) => by linarith(K.of_nat_nonneg(m)),
+    }
+}
+
+theorem halve_until<K: OrderedField>(
+    { d: K → Sort },
+    R: K → K → Sort,
+    { t: K },
+    cv: Convex(d),
+    short: ∀ x, y: K, d(x) → d(y) → x <= y → y - x <= t → R(x, y),
+    join: ∀ x, y: K, d(x) → d(y) → x <= y → R(x, mid(x, y)) → R(mid(x, y), y) → R(x, y),
+    n: Nat,
+    { x, y: K },
+    dx: d(x),
+    dy: d(y),
+    xy: x <= y,
+    width: y - x <= K.pow(1 + 1, n) * t,
+): R(x, y)
+{
+    match n generalizing (x, y, dx, dy, xy, width) {
+        0 => short(x, y, dx, dy, xy, by linarith),
+        Succ(m) with (ih) => {
+            let z := mid(x, y);
+            have hz: z + z ≈ x + y := K.half_add_half(x + y);
+            have dz: d(z) := cv(x, y, z, dx, dy, by linarith, by linarith);
+            join(x, y, dx, dy, xy, ih(x, z, dx, dz, by linarith, by linarith), ih(z, y, dz, dy, by linarith, by linarith))
+        },
+    }
+}
+
+theorem by_halves<K: OrderedField + Archimedean>(
+    { d: K → Sort },
+    R: K → K → Sort,
+    { t: K },
+    ht: 0 < t,
+    cv: Convex(d),
+    short: ∀ x, y: K, d(x) → d(y) → x <= y → y - x <= t → R(x, y),
+    join: ∀ x, y: K, d(x) → d(y) → x <= y → R(x, mid(x, y)) → R(mid(x, y), y) → R(x, y),
+    { x, y: K },
+    dx: d(x),
+    dy: d(y),
+    xy: x <= y,
+): R(x, y)
+{
+    let r := K.inv(t, Inr(ht));
+    let ⟨n, hn⟩ := K.below_nat((y - x) * r);
+    have times: (y - x) * r * t ≈ y - x := by ring(K.mul_inv(t, Inr(ht)));
+    have few: (y - x) * r <= K.pow(1 + 1, n) := by linarith(of_nat_lt_two_pow<K>(n));
+    halve_until(R, cv, short, join, n, dx, dy, xy, by linarith(K.mul_le(few, K.le_of_lt(ht))))
+}

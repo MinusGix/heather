@@ -211,6 +211,8 @@ impl Elab<'_, '_> {
         // A class with `+` and a prefix `-` has subtraction too.
         if op == "-" && let Some((neg, _)) = self.declared(NEGATE, carrier)?
             && let Some((add, t)) = self.declared("+", carrier)? {
+            // The type's own subtraction comes first.
+            if let Some(x) = self.operator_at("Sub", "sub", carrier, given, 0)? { return Ok(Some((x, carrier))) }
             let y = self.a.put(App(neg, given[1]))?;
             return self.apply_declared(add, t, &[given[0], y]).map(Some)
         }

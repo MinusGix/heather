@@ -32,7 +32,7 @@ fn disabled() → Bool {
 }
 
 fn vanishes(e: RingExpr) → Bool {
-    match norm(e) {
+    match RingExpr::norm(e) {
         PZero => true,
         PTerm(_, _, _) => false
     }

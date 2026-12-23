@@ -4,18 +4,17 @@ export import self::analysis::nearby;
 export import self::num::rat::field;
 export import self::analysis::sequence;
 export import self::analysis::supremum;
+export import self::analysis::continuous;
+export import self::analysis::halves;
 export import self::analysis::closed_interval;
-export import self::analysis::real::function;
-export import self::analysis::real::limit;
-export import self::analysis::real::atanh;
 export import self::analysis::real::log;
 export import self::analysis::real::log_law;
 export import self::analysis::calculus;
 
 // Exercise completeness and uniqueness on a constant sequence.
-theorem CReal::const_cauchy(x: CReal): CReal::CauchySeq(|i: Nat| x) { |k: Nat| MkExists(0, |m, n: Nat, hm: 0 <= m, hn: 0 <= n| self_near(x, inv_pow2(k), inv_pow2_nonneg(k))) }
+theorem CReal::const_cauchy(x: CReal): CReal::CauchySeq(λ _ => x) { λ k => ⟨0, λ m n hm hn => self_near(x, inv_pow2(k), inv_pow2_nonneg(k))⟩ }
 
-theorem CReal::const_limit(x: CReal): RealSame(CReal::cauchy_complete(|i: Nat| x, CReal::const_cauchy(x)).witness, x) {
-    let a = CReal::cauchy_complete(|i: Nat| x, CReal::const_cauchy(x));
-    CReal::converges_unique(|i: Nat| x, a.witness, x, a.proof, |k: Nat| MkExists(0, |n: Nat, hn: 0 <= n| self_near(x, inv_pow2(k), inv_pow2_nonneg(k))))
+theorem CReal::const_limit(x: CReal): RealSame(CReal::cauchy_complete(λ _ => x, CReal::const_cauchy(x)).witness, x) {
+    let limit := CReal::cauchy_complete(λ _ => x, CReal::const_cauchy(x));
+    CReal::converges_unique(λ _ => x, limit.witness, x, limit.proof, λ k => ⟨0, λ n hn => self_near(x, inv_pow2(k), inv_pow2_nonneg(k))⟩)
 }

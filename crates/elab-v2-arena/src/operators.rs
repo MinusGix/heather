@@ -239,7 +239,7 @@ impl Elab<'_, '_> {
         let (class, method) = meaning(symbol);
         if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
         let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
-        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.arithmetic_field(carrier, field)? {
+        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.algebra_op(carrier, field)? {
             return self.a.apply(f, &given)
         }
         Err(self.no_operator(symbol, class, carrier))
@@ -285,7 +285,7 @@ impl Elab<'_, '_> {
         if let Some(found) = self.declared_operation(declared::NEGATE, t, &[x])? { return Ok(found) }
         if let Some(x) = self.operator_at("Neg", "neg", t, &[x], d)? { return Ok((x, t)) }
         if self.has_algebra() {
-            let (f, _) = self.arithmetic_field(t, "neg")?.ok_or("missing negation instance")?;
+            let (f, _) = self.algebra_op(t, "neg")?.ok_or("missing negation instance")?;
             return Ok((self.a.put(App(f, x))?, t))
         }
         Err(self.no_operator("-", "Neg", t))
@@ -351,7 +351,7 @@ impl Elab<'_, '_> {
             }
         }
         if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
-            && let Some((v, ty)) = self.arithmetic_field(t, if text == "0" { "zero" } else { "one" })? {
+            && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
             self.a.attempt(self.module, ty, t, true)?;
             return Ok(Some(v))
         }

@@ -1,8 +1,9 @@
 # The algebra hierarchy: which operations go in the class
 
 Status: agreed and built, 2026-12-22, and split into parts on 2026-12-23. The classes
-are in `lib/std/algebra/ring.hthr`, `order.hthr`, `ordered_ring.hthr` and `field.hthr`, and `std::num::rat::field` is an instance. The
-rest of the library still uses `RingOps`. Work: `issues/one-algebra-hierarchy.md`.
+are in `lib/std/algebra/ring.hthr`, `order.hthr`, `ordered_ring.hthr` and `field.hthr`, and `Rat` and
+`Int` are instances (`std::num::rat::field`, `std::num::int::ring`). The older classes over
+`RingOps` are gone. Work: `issues/one-algebra-hierarchy.md`.
 
 ## The question
 
@@ -216,9 +217,8 @@ A small test with 400 theorems of 13 additions and 12 multiplications a side:
 ## Not settled
 
 - **`ring` for a second structure.** For `a ≡ b (mod n)`, `ring` should take the
-  ring from the relation in the goal. Today's law record allows that, since the
-  operations are its parameters. The new `ring` has to keep that ability inside,
-  and this is not tested.
+  ring from the relation in the goal. It reads a `CommRing` now, so this ring would be
+  a named value, and there is no way yet to give it to `ring`.
 - **Finding `op` from a goal.** `Monoid` theorems need the operation written,
   `fold(+, xs)`. The previous unifier could often find it. K1 says `no instance`.
 

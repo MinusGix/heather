@@ -54,3 +54,23 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
         <= y + z := OrderedRing::le_add(y, hz),
     }
 }
+
+theorem Rat::of_nat_eq(n: Nat): Semiring::of_nat<Rat>(n) ≈ ofInt(OfNat(n)) {
+    match n {
+        0 => same_refl(rzero()),
+        Succ(m) with (ih) => calc {
+            Semiring::of_nat<Rat>(m) + 1 ≈ ofInt(OfNat(m)) + 1 := radd_respects(_, _, _, _, ih, same_refl(rone())),
+            _ ≈ 1 + ofInt(OfNat(m)) := radd_comm(ofInt(OfNat(m)), rone()),
+            _ ≈ ofInt(OfNat(Succ(m))) := same_sym(_, _, ofInt_add(OfNat(1), OfNat(m))),
+        },
+    }
+}
+
+inst fn Rat::archimedean → Archimedean<Rat> {
+    Archimedean {
+        below_nat: λ x => {
+            let near := archimedean(x);
+            ⟨near.index, rlt_respects(x, x, ofInt(OfNat(near.index)), _, same_refl(x), same_sym(_, _, Rat::of_nat_eq(near.index)), near.proof)⟩
+        },
+    }
+}

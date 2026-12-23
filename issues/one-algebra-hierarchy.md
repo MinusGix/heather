@@ -5,7 +5,7 @@ labels: [k1,classes,stdlib]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 Agreed, and the classes are built. The analysis is in
@@ -14,16 +14,20 @@ Agreed, and the classes are built. The analysis is in
 - [x] The classes from `Zero` to `OrderedField`, and `Archimedean`, in
   `lib/std/algebra/{ring,ordered_ring,field}.hthr`.
 - [x] `Rat` is an instance, and the derivatives are proved over the classes.
-- [ ] Instances for `Int` and `CReal`.
-- [ ] The files that take a `RingOps` move over, and it goes, with the laws in
-  `semiring.hthr`, `ordered_field.hthr` and `classes.hthr`. Until then two
-  classes are called `CommRing`, and files that see both have to say which.
-- [ ] `ring` has its own record of laws, and `CommRing::ring_laws` leads there.
+- [x] An instance for `Int`, in `lib/std/num/int/ring.hthr`.
+- [ ] An instance for `CReal`. Then `uniform_integral` and the fundamental theorem hold
+  for the reals too. Until then `Rat::integral` gives integrals over rational points
+  with a real value.
+- [x] The files that took a `RingOps` have moved, and it is gone, with `RingLaws`,
+  `semiring.hthr`, `ordered_field.hthr`, `ordered_sign.hthr` and `field_division.hthr`.
+- [x] `ring` reads a `CommRing` itself.
+- [ ] The `Algebra` namespace in `classes.hthr` still has classes over `=` for `abel`,
+  `linarith` and the operators of `Int` and `Bool`. They should be the same classes.
 - [x] An instance over many levels can be one literal: [[deep-class-literal-cost]].
 
-The library has two hierarchies. `lib/std/algebra/classes.hthr` holds the
+The library had two hierarchies. `lib/std/algebra/classes.hthr` holds the
 operations but has laws only for kernel equality, and no file imports it.
-`semiring.hthr` and `ordered_field.hthr` allow any `≈`, but take the operations
+`semiring.hthr` and `ordered_field.hthr` allowed any `≈`, but take the operations
 as arguments: `OrderedField<A>(ops: RingOps<A>, rel, lt, le)`. `RealField` packs
 those arguments into a class, which adds a third layer.
 

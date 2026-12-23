@@ -1,0 +1,199 @@
+// Whole numbers in any ring. They add and multiply there as they do in `Int`.
+//
+// `by ring` computes with whole numbers and rests on this, so the proofs here
+// are by hand.
+export import self::classes;
+import std::num::int;
+
+namespace Semiring<K: Semiring> {
+    // The same number as `of_nat(n)`, where `0` and `1` are the `0` and `1` of
+    // the ring and not a sum.
+    fn count(n: Nat) → K {
+        match n {
+            0 => 0,
+            Succ(m) => match m {
+                0 => 1,
+                Succ(_) with (ih) => ih + 1,
+            },
+        }
+    }
+
+    theorem count_eq(n: Nat): K.count(n) ≈ K.of_nat(n) {
+        match n {
+            0 => K.refl(0),
+            Succ(m) => match m {
+                0 => K.symm(K.zero_add(1)),
+                Succ(_) with (ih) => K.add_congr(ih, K.refl(1)),
+            },
+        }
+    }
+
+    theorem of_nat_add(m, n: Nat): K.of_nat(m + n) ≈ K.of_nat(m) + K.of_nat(n) {
+        let b := K.of_nat(n);
+        match m {
+            0 => K.symm(K.zero_add(b)),
+            Succ(k) with (ih) => {
+                let a := K.of_nat(k);
+                calc {
+                    K.of_nat(k + n) + 1 ≈ (a + b) + 1 := K.add_congr(ih, K.refl(1)),
+                    ≈ a + (b + 1) := K.add_assoc(a, b, 1),
+                    ≈ a + (1 + b) := K.add_congr(K.refl(a), K.add_comm(b, 1)),
+                    ≈ (a + 1) + b := K.symm(K.add_assoc(a, 1, b)),
+                }
+            },
+        }
+    }
+
+    theorem of_nat_mul(m, n: Nat): K.of_nat(mul(m, n)) ≈ K.of_nat(m) * K.of_nat(n) {
+        let b := K.of_nat(n);
+        match m {
+            0 => K.symm(K.zero_mul(b)),
+            Succ(k) with (ih) => {
+                let a := K.of_nat(k);
+                calc {
+                    K.of_nat(n + mul(k, n)) ≈ b + K.of_nat(mul(k, n)) := K.of_nat_add(n, mul(k, n)),
+                    ≈ b + a * b := K.add_congr(K.refl(b), ih),
+                    ≈ a * b + b := K.add_comm(b, a * b),
+                    ≈ a * b + 1 * b := K.add_congr(K.refl(a * b), K.symm(K.one_mul(b))),
+                    ≈ (a + 1) * b := K.symm(K.add_mul(a, 1, b)),
+                }
+            },
+        }
+    }
+}
+
+namespace Ring<K: Ring> {
+    fn of_int(z: Int) → K {
+        match z {
+            OfNat(n) => K.count(n),
+            NegSucc(n) => -K.count(Succ(n)),
+        }
+    }
+
+    theorem of_int_nat(n: Nat): K.of_int(OfNat(n)) ≈ K.of_nat(n) { K.count_eq(n) }
+
+    theorem of_int_neg_nat(n: Nat): K.of_int(negOfNat(n)) ≈ -K.of_nat(n) {
+        match n {
+            0 => K.symm(K.neg_zero()),
+            Succ(m) => K.neg_congr(K.count_eq(Succ(m))),
+        }
+    }
+
+    theorem of_int_neg(z: Int): K.of_int(int_neg(z)) ≈ -K.of_int(z) {
+        match z {
+            OfNat(n) => K.trans(K.of_int_neg_nat(n), K.neg_congr(K.symm(K.count_eq(n)))),
+            NegSucc(n) => K.symm(K.neg_neg(K.count(Succ(n)))),
+        }
+    }
+
+    theorem of_int_diff(m, n: Nat): K.of_int(subNatNat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
+        match m generalizing (n) {
+            0 => K.trans(K.of_int_neg_nat(n), K.symm(K.zero_add(-K.of_nat(n)))),
+            Succ(i) with (ih) => match n {
+                0 => {
+                    let a := K.of_nat(Succ(i));
+                    calc {
+                        K.of_int(OfNat(Succ(i))) ≈ a := K.count_eq(Succ(i)),
+                        ≈ a + 0 := K.symm(K.add_zero(a)),
+                        ≈ a - 0 := K.add_congr(K.refl(a), K.symm(K.neg_zero())),
+                    }
+                },
+                Succ(j) => {
+                    let a := K.of_nat(i);
+                    let b := K.of_nat(j);
+                    calc {
+                        K.of_int(subNatNat(i, j)) ≈ a - b := ih(j),
+                        ≈ (a - b) + 0 := K.symm(K.add_zero(a - b)),
+                        ≈ (a - b) + (1 - 1) := K.add_congr(K.refl(a - b), K.symm(K.add_neg(1))),
+                        ≈ (a + 1) + (-b + -1) := K.add_add_comm(a, -b, 1, -1),
+                        ≈ (a + 1) - (b + 1) := K.add_congr(K.refl(a + 1), K.symm(K.neg_add(b, 1))),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem of_int_add(x, y: Int): K.of_int(iadd(x, y)) ≈ K.of_int(x) + K.of_int(y) {
+        match x {
+            OfNat(m) => match y {
+                OfNat(n) => calc {
+                    K.count(m + n) ≈ K.of_nat(m + n) := K.count_eq(m + n),
+                    ≈ K.of_nat(m) + K.of_nat(n) := K.of_nat_add(m, n),
+                    ≈ K.count(m) + K.count(n) := K.add_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
+                },
+                NegSucc(n) => K.trans(
+                    K.of_int_diff(m, Succ(n)),
+                    K.add_congr(K.symm(K.count_eq(m)), K.neg_congr(K.symm(K.count_eq(Succ(n))))),
+                ),
+            },
+            NegSucc(m) => match y {
+                OfNat(n) => K.trans(
+                    K.of_int_diff(n, Succ(m)),
+                    K.trans(
+                        K.add_congr(K.symm(K.count_eq(n)), K.neg_congr(K.symm(K.count_eq(Succ(m))))),
+                        K.add_comm(K.count(n), -K.count(Succ(m))),
+                    ),
+                ),
+                NegSucc(n) => {
+                    let a := K.of_nat(m);
+                    let b := K.of_nat(n);
+                    have total: K.count(Succ(Succ(m + n))) ≈ K.count(Succ(m)) + K.count(Succ(n)) := calc {
+                        K.count(Succ(Succ(m + n))) ≈ (K.of_nat(m + n) + 1) + 1 := K.count_eq(Succ(Succ(m + n))),
+                        ≈ K.of_nat(m + n) + (1 + 1) := K.add_assoc(K.of_nat(m + n), 1, 1),
+                        ≈ (a + b) + (1 + 1) := K.add_congr(K.of_nat_add(m, n), K.refl(1 + 1)),
+                        ≈ (a + 1) + (b + 1) := K.add_add_comm(a, b, 1, 1),
+                        ≈ K.count(Succ(m)) + K.count(Succ(n)) := K.add_congr(K.symm(K.count_eq(Succ(m))), K.symm(K.count_eq(Succ(n)))),
+                    };
+                    K.trans(K.neg_congr(total), K.neg_add(K.count(Succ(m)), K.count(Succ(n))))
+                },
+            },
+        }
+    }
+
+    theorem count_mul(m, n: Nat): K.count(mul(m, n)) ≈ K.count(m) * K.count(n) {
+        calc {
+            K.count(mul(m, n)) ≈ K.of_nat(mul(m, n)) := K.count_eq(mul(m, n)),
+            ≈ K.of_nat(m) * K.of_nat(n) := K.of_nat_mul(m, n),
+            ≈ K.count(m) * K.count(n) := K.mul_congr(K.symm(K.count_eq(m)), K.symm(K.count_eq(n))),
+        }
+    }
+
+    theorem of_int_mul(x, y: Int): K.of_int(imul(x, y)) ≈ K.of_int(x) * K.of_int(y) {
+        match x {
+            OfNat(m) => match y {
+                OfNat(n) => K.count_mul(m, n),
+                NegSucc(n) => {
+                    let a := K.count(m);
+                    let b := K.count(Succ(n));
+                    calc {
+                        K.of_int(negOfNat(mul(m, Succ(n)))) ≈ -K.count(mul(m, Succ(n))) := K.of_int_neg(OfNat(mul(m, Succ(n)))),
+                        ≈ -(a * b) := K.neg_congr(K.count_mul(m, Succ(n))),
+                        ≈ a * -b := K.symm(K.mul_neg(a, b)),
+                    }
+                },
+            },
+            NegSucc(m) => {
+                let a := K.count(Succ(m));
+                match y {
+                    OfNat(n) => {
+                        let b := K.count(n);
+                        calc {
+                            K.of_int(negOfNat(mul(Succ(m), n))) ≈ -K.count(mul(Succ(m), n)) := K.of_int_neg(OfNat(mul(Succ(m), n))),
+                            ≈ -(a * b) := K.neg_congr(K.count_mul(Succ(m), n)),
+                            ≈ -a * b := K.symm(K.neg_mul(a, b)),
+                        }
+                    },
+                    NegSucc(n) => {
+                        let b := K.count(Succ(n));
+                        calc {
+                            K.count(mul(Succ(m), Succ(n))) ≈ a * b := K.count_mul(Succ(m), Succ(n)),
+                            ≈ -(-(a * b)) := K.symm(K.neg_neg(a * b)),
+                            ≈ -(a * -b) := K.neg_congr(K.symm(K.mul_neg(a, b))),
+                            ≈ -a * -b := K.symm(K.neg_mul(a, -b)),
+                        }
+                    },
+                }
+            },
+        }
+    }
+}

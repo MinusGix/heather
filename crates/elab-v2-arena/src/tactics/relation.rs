@@ -1,10 +1,10 @@
-//! `ring` for a type with a [`RingLaws`] instance, such as a field with its
-//! own `≈`, and `ring(h1, h2)`, which may use equations that you have.
+//! `ring` for a type with a `CommRing` instance, such as a field with its own
+//! `≈`, and `ring(h1, h2)`, which may use equations that you have.
 //!
-//! The library proves that a normalizer of ring expressions is right over any
-//! relation with the ring laws (`std::tactic::arith::ring`). This reads the two
-//! sides as such expressions and finds how the given equations combine. The
-//! kernel runs the normalizer on both.
+//! The library proves that a normalizer of ring expressions is right in any
+//! commutative ring (`std::tactic::arith::ring`). This reads the two sides as
+//! such expressions and finds how the given equations combine. The kernel runs
+//! the normalizer on both.
 use super::*;
 use crate::solve::Node as S;
 use heather_k1::hash::HashMap;
@@ -14,23 +14,25 @@ const HOME: &str = "std::tactic::arith::ring";
 /// Where the names that `ring` uses are declared. A proof doesn't have to
 /// import them, or to have them mean the same thing.
 const HOMES: [&str; 3] = [HOME, "std::data::list::core", "std::num::int"];
-/// The classes that say which ring a type has.
-const RINGS: &str = "std::algebra::ring";
-const NAMES: &[&str] = &["RingLaws", "RingExpr", "RingPoly", "norm", "sound_rel", "sound_with_rel", "hyp_rel", "hyp_add_rel"];
+/// The class of the rings that `ring` works for.
+const CLASS: (&str, &str) = ("std::algebra::ring::classes", "CommRing");
+const NAMES: &[&str] = &["RingExpr", "RingPoly", "RingExpr::norm", "RingExpr::same_of_norm", "RingExpr::same_with",
+    "RingExpr::zero_of_same", "RingExpr::zero_add_zero"];
+const OF_INT: (&str, &str) = ("std::algebra::ring::integers", "Ring::of_int");
 
 /// A term and its type.
 type Typed = (Local, Local);
 
-/// The operations that the two sides are read with.
+/// A ring, and what is known about the terms seen so far.
 pub(super) struct Reader {
-    carrier: Local, ops: Local, relation: Local, laws: Typed,
-    // `add`, `mul`, `inv` and `ofInt`.
-    fields: [Local; 4],
-    pub zero: Local, pub one: Local,
+    carrier: Local, ring: Typed, relation: Local,
+    /// `+`, `*`, `-` of one argument, and the function from `Int`.
+    operations: [Local; 4],
+    zero: Local, one: Local,
     pub atoms: Vec<Local>,
     /// Whether to look inside definitions for operations.
     pub unfold: bool,
-    /// Which of `fields` a function is, for those seen so far.
+    /// Which of the operations a function is, for those seen so far.
     seen: HashMap<Local, Option<usize>>,
 }
 
@@ -41,14 +43,15 @@ impl crate::Module {
     /// What `ring` takes from the library, for a driver that loads on demand.
     pub fn ring_names() -> impl Iterator<Item = String> {
         NAMES.iter().map(|name| format!("{HOME}::{name}"))
+            .chain([CLASS, OF_INT].map(|(home, name)| format!("{home}::{name}")))
             .chain(["std::data::list::core::List", "std::num::int::Int"].map(str::to_owned))
     }
 }
 
 impl Elab<'_, '_> {
-    /// `None` when there are no ring laws for this relation.
+    /// `None` when no ring has this relation.
     pub(super) fn relation_ring(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
-        if self.module.library(HOME, "RingLaws").is_none() { return Ok(None) }
+        if self.module.library(HOME, "RingExpr::same_of_norm").is_none() { return Ok(None) }
         // In the arm of a match, the goal is still to be read at the pattern.
         let expected = self.a.beta(expected)?;
         let Some((relation, left, right)) = self.sides(expected)? else { return Ok(None) };
@@ -96,7 +99,7 @@ impl Elab<'_, '_> {
             let i = arg.kind.value;
             let (h, ty) = self.infer(i, d)?;
             self.resolve()?;
-            let (h, ty) = (self.a.zonk(h)?, self.a.zonk(ty)?);
+            let (h, ty) = (self.a.zonk(h)?, self.a.beta(ty)?);
             let same = match self.sides(ty)? {
                 Some((found, x, y)) if self.same(found, r.relation)? => Some((x, y)),
                 _ => None,
@@ -108,13 +111,6 @@ impl Elab<'_, '_> {
             let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
             given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
         }
-        // The numbers 0 and 1 are read as atoms, with what the laws say of them.
-        for (n, value, law) in [(0, r.zero, "castZero"), (1, r.one, "castOne")] {
-            let Some(i) = r.atoms.iter().position(|&x| x == value) else { continue };
-            let proof = self.project(r.laws.0, r.laws.1, law)?;
-            let (number, atom) = (self.ring_number(n)?, self.ring_atom(i)?);
-            given.push((number, atom, proof, Poly::constant(n).sub(&Poly::atom(i)).unwrap()));
-        }
         let xs = self.ring_atoms(r)?;
         let mut proof = None;
         if !goal.is_zero() {
@@ -123,23 +119,23 @@ impl Elab<'_, '_> {
             for ((x, y, h, _), c) in given.into_iter().zip(factors) {
                 if c.is_zero() { continue }
                 let c = self.ring_poly(&c)?;
-                let zero = self.ring_law(r, "hyp_rel", &[xs, c, x, y, h.0])?;
+                let zero = self.ring_law(r, "RingExpr::zero_of_same", &[xs, c, x, y, h.0])?;
                 let difference = self.ring_node("RSub", &[x, y])?;
                 let term = self.ring_node("RMul", &[c, difference])?;
                 proof = Some(match proof {
                     None => (term, zero),
                     Some((before, sum)) => (self.ring_node("RAdd", &[before, term])?,
-                        self.ring_law(r, "hyp_add_rel", &[xs, before, term, sum, zero])?),
+                        self.ring_law(r, "RingExpr::zero_add_zero", &[xs, before, term, sum, zero])?),
                 });
             }
         }
         let left = if proof.is_some() { self.ring_node("RSub", &[a, b])? } else { a };
-        let normal = self.ring_node("norm", &[left])?;
+        let normal = self.ring_node("RingExpr::norm", &[left])?;
         let ty = self.ring_node("RingPoly", &[])?;
         let refl = self.a.put(S::Refl(ty, normal))?;
         match proof {
-            None => self.ring_law(r, "sound_rel", &[xs, a, b, refl]),
-            Some((d, h)) => self.ring_law(r, "sound_with_rel", &[xs, a, b, d, h, refl]),
+            None => self.ring_law(r, "RingExpr::same_of_norm", &[xs, a, b, refl]),
+            Some((d, h)) => self.ring_law(r, "RingExpr::same_with", &[xs, a, b, d, h, refl]),
         }.map(Ok)
     }
 
@@ -169,72 +165,75 @@ impl Elab<'_, '_> {
         }
     }
 
-    /// The laws of the ring that a type has. On a type like `Rat`, `x ≈ y` is
-    /// the function that its instance names, and that doesn't lead back to it.
-    fn carrier_laws(&mut self, relation: Local) -> Result<Option<Typed>> {
-        let Some(id) = self.module.library(RINGS, "CommRing::ring_laws") else { return Ok(None) };
-        let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
+    /// The ring whose `≈` this relation is.
+    fn ring_of(&mut self, relation: Local) -> Result<Option<(Local, Typed)>> {
+        let (S::Global(own, ls), args) = self.a.head_args(relation) else {
+            let S::Lam(carrier, _) = self.a.get(relation) else { return Ok(None) };
+            return self.ring_on(carrier, relation)
+        };
         let ty = self.a.fields(self.module, own, ls, &args)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
         let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
+        if let Some(found) = self.ring_on(carrier, relation)? { return Ok(Some(found)) }
+        // The `≈` of a named ring `R` is `R.same`, or that of a part of `R`.
+        let mut from = args.last().copied();
+        while let Some(x) = from {
+            let ty = self.neutral_type(x, 0)?;
+            let ty = self.a.whnf(self.module, ty, 0)?;
+            let Some(class) = self.module.library(CLASS.0, CLASS.1) else { break };
+            let ring = if matches!(self.a.head_args(ty).0, S::Global(id, _) if id == class) { Some((x, ty)) }
+                else { self.a.inherited(self.module, x, ty, |id, _| id == class)? };
+            if ring.is_some() { return Ok(ring.map(|ring| (carrier, ring))) }
+            from = self.a.head_args(x).1.last().copied();
+        }
+        Ok(None)
+    }
+
+    /// The ring that a type has, if its `≈` is this relation. On a type like
+    /// `Rat`, `x ≈ y` is the function that its instance names, and that doesn't
+    /// lead back to the instance.
+    fn ring_on(&mut self, carrier: Local, relation: Local) -> Result<Option<(Local, Typed)>> {
         let mark = self.a.mark();
-        let (f, ty) = self.global(id, None)?;
-        let (f, ty) = (self.a.put(S::App(f, carrier))?, self.a.whnf(self.module, ty, 0)?);
-        let S::Pi(_, ty) = self.a.get(ty) else { return Ok(None) };
-        let ty = self.a.sub(ty, carrier)?;
-        let ty = self.a.whnf(self.module, ty, 0)?;
-        let S::Pi(class, ty) = self.a.get(ty) else { return Ok(None) };
-        let ring = match self.algebra_instance(class) {
-            Ok(ring) => ring,
+        let (_, ty) = self.law_at((HOME, "RingExpr::same_of_norm"), carrier)?;
+        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ring laws arity")) };
+        match self.algebra_instance(class) {
+            Ok(ring) => {
+                let ring = (ring, self.a.zonk(class)?);
+                let own = self.class_field(ring, "same")?.0;
+                if self.same(own, relation)? { return Ok(Some((carrier, ring))) }
+            }
             Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) => { self.a.rollback(mark); return Ok(None) }
-        };
-        let (laws, ty) = (self.a.put(S::App(f, ring))?, self.a.sub(ty, ring)?);
-        if let S::App(_, found) = self.a.get(ty) && self.same(found, relation)? { return Ok(Some((laws, ty))) }
+            Err(_) => {}
+        }
         self.a.rollback(mark);
         Ok(None)
     }
 
-    /// `RingLaws<A>(ops, relation)`, and its arguments with their types.
-    fn laws_type(&mut self, given: [Option<Local>; 3]) -> Result<(Local, Vec<Typed>)> {
-        let id = self.module.library(HOME, "RingLaws").unwrap();
-        let (mut ty, mut kind) = self.global(id, None)?;
-        let mut args = vec![];
-        for given in given {
-            kind = self.a.whnf(self.module, kind, 0)?;
-            let S::Pi(dom, rest) = self.a.get(kind) else { return Err(err("ring laws arity")) };
-            let arg = match given { Some(x) => x, None => self.a.fresh(self.ctx, dom)? };
-            args.push((arg, dom));
-            ty = self.a.put(S::App(ty, arg))?;
-            kind = self.a.sub(rest, arg)?;
+    /// A field of a class or of one of its parents, with its type.
+    pub(super) fn class_field(&mut self, (mut x, mut ty): Typed, name: &str) -> Result<Typed> {
+        let S::Global(own, _) = self.a.head_args(ty).0 else { return Err(err("expected a class")) };
+        let has = |f: &crate::nominal::Family| f.projections.iter().any(|p| p == name);
+        if !self.module.families.get(&own).is_some_and(has) {
+            (x, ty) = self.a.inherited(self.module, x, ty, |_, f| has(f))?
+                .ok_or_else(|| err(format!("there is no `{name}` in the class `{}`", self.module.declared_name(own).unwrap_or("?"))))?;
         }
-        Ok((ty, args))
+        self.project(x, ty, name)
     }
 
     pub(super) fn reader(&mut self, relation: Local) -> Result<Option<Reader>> {
-        let mark = self.a.mark();
-        let (mut ty, mut holes) = self.laws_type([None, None, Some(relation)])?;
-        let value = match self.algebra_instance(ty) {
-            Ok(value) => value,
-            Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) => {
-                self.a.rollback(mark);
-                let Some((value, found)) = self.carrier_laws(relation)? else { return Ok(None) };
-                let [carrier, ops, _] = self.a.head_args(found).1[..] else { return Err(err("ring laws arity")) };
-                (ty, holes) = self.laws_type([Some(carrier), Some(ops), Some(relation)])?;
-                self.a.attempt(self.module, ty, found, true)?;
-                value
-            }
-        };
-        let (carrier, ops, ops_ty) = (self.a.zonk(holes[0].0)?, self.a.zonk(holes[1].0)?, self.a.zonk(holes[1].1)?);
-        let ty = self.a.zonk(ty)?;
+        let Some((carrier, ring)) = self.ring_of(relation)? else { return Ok(None) };
         let mut field = |name| -> Result<Local> {
-            let (x, _) = self.project(ops, ops_ty, name)?;
+            let x = self.class_field(ring, name)?.0;
             self.a.whnf(self.module, x, 0)
         };
-        let fields = [field("add")?, field("mul")?, field("inv")?, field("ofInt")?];
-        let (zero, one) = (field("zero")?, field("one")?);
-        Ok(Some(Reader { carrier, ops, relation, laws: (value, ty), fields, zero, one, atoms: vec![], unfold: false, seen: HashMap::default() }))
+        let [add, mul, neg, zero, one] = [field("add")?, field("mul")?, field("neg")?, field("zero")?, field("one")?];
+        // This one takes a `Ring`, and `ring` is a `CommRing`.
+        let (f, ty) = self.law_at(OF_INT, carrier)?;
+        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ring laws arity")) };
+        let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
+        let part = self.a.inherited(self.module, ring.0, ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
+        let of_int = self.a.put(S::App(f, part))?;
+        Ok(Some(Reader { carrier, ring, relation, operations: [add, mul, neg, of_int], zero, one, atoms: vec![], unfold: false, seen: HashMap::default() }))
     }
 
     /// Read a term as a ring expression.
@@ -260,16 +259,15 @@ impl Elab<'_, '_> {
                     _ => {}
                 }
             }
-            let own = matches!(self.a.head_args(t).0, S::Global(id, _)
-                if self.module.declared_name(id).is_some_and(|name| matches!(name, "Ring::sub" | "Ring::neg")));
-            if !r.unfold && !own { break }
+            if !r.unfold { break }
             let mut next = self.a.unfold(self.module, t)?;
             if next == t { next = self.recursion_step(t)? }
+            if next == t { next = self.field_step(t)? }
             if next == t { break }
             t = next;
         }
-        for number in [r.zero, r.one] {
-            if self.same(t, number)? { return self.ring_leaf(r, number) }
+        for (n, number) in [(0, r.zero), (1, r.one)] {
+            if self.same(t, number)? { return Ok((self.ring_number(n)?, Poly::constant(n))) }
         }
         self.ring_leaf(r, x)
     }
@@ -293,11 +291,27 @@ impl Elab<'_, '_> {
         self.a.beta(next)
     }
 
+    /// A field of a record that a function makes, such as `mul(f, g).coeff(n)`.
+    fn field_step(&mut self, t: Local) -> Result<Local> {
+        let (S::Global(id, _), args) = self.a.head_args(t) else { return Ok(t) };
+        let Some(&(family, _)) = self.module.observations.get(&id) else { return Ok(t) };
+        let Some(f) = self.module.families.get(&family) else { return Ok(t) };
+        let params = f.params.len();
+        let Some(&record) = args.get(params) else { return Ok(t) };
+        if f.co { return Ok(t) }
+        let made = self.a.whnf(self.module, record, 0)?;
+        let (S::Global(ctor, _), parts) = self.a.head_args(made) else { return Ok(t) };
+        if f.constructor().ok() != Some(ctor) { return Ok(t) }
+        let field = *parts.get(params + (id - family - 2) as usize).ok_or_else(|| err("ring: missing field"))?;
+        let next = self.a.apply(field, &args[params + 1..])?;
+        self.a.beta(next)
+    }
+
     /// Which operation of the ring a function is.
     fn ring_field(&mut self, r: &mut Reader, f: Local) -> Result<Option<usize>> {
         if let Some(&found) = r.seen.get(&f) { return Ok(found) }
         let mut found = None;
-        for (i, own) in r.fields.into_iter().enumerate() {
+        for (i, own) in r.operations.into_iter().enumerate() {
             if self.same(f, own)? { found = Some(i); break }
         }
         r.seen.insert(f, found);
@@ -370,9 +384,9 @@ impl Elab<'_, '_> {
         Ok(list)
     }
 
-    /// A theorem about any relation with the ring laws, used at this one.
+    /// A theorem about any commutative ring, used at this one.
     fn ring_law(&mut self, r: &Reader, name: &str, rest: &[Local]) -> Result<Local> {
-        let mut args = vec![(r.carrier, None), (r.ops, None), (r.relation, None), (r.laws.0, Some(r.laws.1))];
+        let mut args = vec![(r.carrier, None), (r.ring.0, Some(r.ring.1))];
         args.extend(rest.iter().map(|&x| (x, None)));
         self.ring_call(name, &args)
     }

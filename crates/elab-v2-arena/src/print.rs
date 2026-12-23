@@ -678,12 +678,12 @@ impl<'a> Printer<'a> {
             if let Some(op) = found { return Some((op, vec![x, y])) }
         }
         if let [x] = args[..] && self.is(id, "std::core::bool", "Bool::not") && m.operator("!").is_none() { return Some(("!", vec![x])) }
-        // Rationals keep their own functions.
+        // `x + y` of rationals computes to `radd(x, y)` where their field is known.
         if args.len() <= 2 && let Some(name) = self.name(id) && let Some((op, n)) = match &*name {
             "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
             "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
             _ => None,
-        } && args.len() == n && m.is_taken("rationalCommRing") { return Some((op, args)) }
+        } && args.len() == n && m.is_taken("Rat::field") { return Some((op, args)) }
         if let [x, y] = args[..] && let Some(op) = [("div", "/", Binary::Div), ("mod", "%", Binary::Rem)].into_iter()
             .find(|x| self.is(id, "std::num::nat", x.0) && plain(x.2)) {
             return Some((op.1, vec![x, y]))

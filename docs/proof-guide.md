@@ -16,14 +16,14 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `by ring` proves polynomial identities. For `=` it takes no arguments and does
   not accept function applications such as `f(n)` as unknowns. State the identity
   for a variable and apply it, as `sums.hthr` does.
-- `by ring` also proves `a ≈ b` when the library has `RingLaws` for `≈`. There
+- `by ring` also proves `a ≈ b` in any `CommRing`. There
   `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
   from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,
-  `¬(x < y)` and names such as `Bound(x, e)`. It doesn't multiply facts, so give it
+  `¬(x < y)` and names such as `Bound(x, e)`, which it also proves. It doesn't multiply facts, so give it
   the products: `by linarith(K.square_nonneg(x - y))` proves
   `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
   Where a value contains the proof, as in `K.inv(c + 1, Inr(pos))`, make `pos` a call
