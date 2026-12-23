@@ -625,6 +625,14 @@ fn a_type_can_bring_its_own_relations() {
 }
 
 #[test]
+fn an_equation_can_be_written_from_its_other_end() {
+    calculates("
+        theorem last(a, b, c: Nat, h: a = b, g: c = b): a = c { calc { a = b := h, c = _ := g } }
+        theorem between(a, b, c, d: Nat, h: a = b, g: c = b, k: c = d): a = d { calc { a = b := h, c = _ := g, = d := k } }
+        theorem below(a, b, c: Nat, h: b < a, g: c = b): a > c { calc { a > b := h, c = _ := g } }");
+}
+
+#[test]
 fn steps_use_the_operators_of_a_class() {
     calculates("
         class Ordered<K> {

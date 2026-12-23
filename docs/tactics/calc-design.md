@@ -47,8 +47,9 @@ statement and then checks the proof against it. Four things follow.
   ```
 
   The two ends are the last two arguments. What comes before them, here `m`,
-  belongs to the relation. A step with a symmetric relation can also be written
-  from the other end, `ModEq(m, c, _)`, when the law at hand says it that way.
+  belongs to the relation. An equation, or a step with a symmetric relation, can
+  also be written from the other end, `ModEq(m, c, _)`, when the law at hand
+  says it that way.
 
 ## Joining two steps
 

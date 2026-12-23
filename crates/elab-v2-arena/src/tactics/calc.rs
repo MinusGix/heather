@@ -70,10 +70,10 @@ impl Elab<'_, '_> {
             done.push(step);
             self.one_way(&mut laws, &mut done, claim.span, d)?;
         }
-        if done.iter().any(|s| s.down) {
-            for s in done.iter_mut().filter(|s| !s.down) { *s = self.turned(&mut laws, s, d)?.ok_or("calc direction")?; }
-            done.reverse();
-        }
+        // Equations follow the other steps. Among themselves they go up.
+        let down = done.iter().any(|s| s.down && !s.equation);
+        for s in done.iter_mut().filter(|s| s.down != down) { *s = self.turned(&mut laws, s, d)?.ok_or("calc direction")?; }
+        if down { done.reverse() }
         let mut done = done.into_iter();
         let mut all = done.next().ok_or("empty calculation")?;
         for next in done {
