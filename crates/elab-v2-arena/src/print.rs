@@ -487,7 +487,7 @@ impl<'a> Printer<'a> {
             && (known || !args.is_empty())
         {
             // A sign doesn't hide what type a number has.
-            if known && let [x] = args[..] && op == "-" { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
+            if known && let [x] = args[..] && op == "-" && self.is_number(x) { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
             return self.infix(op, &args);
         }
         let (head, args) = self.a.head_args(t);

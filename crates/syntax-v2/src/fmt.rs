@@ -668,6 +668,10 @@ impl<'a> Printer<'a> {
                     && let [arg] = args.as_slice() && self.ast[*f].span.start == self.ast[id].span.start => {
                     todo.extend([S(self.ast[op.kind]), S(" "), E(arg.kind.value)]);
                 }
+                Call(f, args) if let [x] = args.as_slice() && let Path(path) = &self.ast[*f].kind
+                    && let [op] = path.as_slice() && self.ast[op.kind] == "|x|" => {
+                    todo.extend([S("|"), E(x.kind.value), S("|")]);
+                }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()
                     && matches!(self.ast[op.kind], "|-" | "~" | "↑" | ".." | "∙" | "⊓" | "⊔" | "⁻¹" | "<-" | "<<" | ">>" | "|" | "&" | "⊕" | "^") =>
