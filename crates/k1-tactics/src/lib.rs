@@ -30,6 +30,8 @@ mod order;
 mod producers;
 pub mod live;
 mod ring;
+mod ideal;
+pub use ideal::{combination, Poly};
 mod rat;
 pub use rat::RatIds;
 mod rw;

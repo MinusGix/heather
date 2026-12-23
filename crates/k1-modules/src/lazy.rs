@@ -162,6 +162,7 @@ impl<'a> Index<'a> {
             }
         }
         if ast.symbols.contains(&"read") { for name in Module::read_names() { seed(&name) } }
+        if ast.symbols.contains(&"ring") { for name in Module::ring_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }

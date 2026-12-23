@@ -68,6 +68,37 @@ fn a_mistake_in_a_proof_is_named_when_the_library_is_imported() {
 }
 
 #[test]
+fn ring_says_how_the_sides_differ() {
+    let dir = Dir::new("ring");
+    let class = "import std::tactic::arith::ring;
+class Number<K> {
+    zero as 0: K, one as 1: K, ofInt: Int → K, neg as -: K → K, add as +: K → K → K, mul as *: K → K → K,
+    same as ≈: K → K → Sort, lt as <: K → K → Sort,
+    laws: RingLaws<K>(MkRingOps(zero, one, ofInt, neg, add, mul), same),
+}
+inst fn number_laws<K: Number>() → RingLaws<K>(MkRingOps(K.zero, K.one, K.ofInt, K.neg, K.add, K.mul), K.same) { K.laws }
+";
+    let lib = format!("{ROOT}/lib");
+    let run = |theorem: &str| {
+        dir.write("main.hthr", &format!("{class}{theorem}"));
+        dir.check(&["main.hthr", "--root", &lib, "--cache", "cache"])
+    };
+    let (ok, text) = run("theorem a<K: Number>(x, y: K): (x + y) * (x - y) ≈ x * x - y * y { by ring }
+        theorem b<K: Number>(a, b, x, y: K, h: a * x ≈ 1, g: b * y ≈ 1): b * a * (x - y) ≈ b - a { by ring(h, g) }
+        theorem c<K: Number>(x, y, z: K, h: x ≈ y, g: x ≈ z): y ≈ z { by ring(h, g) }
+        theorem d<K: Number>(x: K, f: K → K): f(x) * x + 0 ≈ x * f(x) { by ring }");
+    assert!(ok, "{text}");
+    for (theorem, reason) in [
+        ("theorem a<K: Number>(x, y: K): x * y ≈ y { by ring }", "the two sides differ by x * y - y"),
+        ("theorem a<K: Number>(x, y: K, h: x ≈ y): x * x ≈ y { by ring(h) }", "the two sides differ by"),
+        ("theorem a<K: Number>(x, y: K, h: x < y): x ≈ y { by ring(h) }", "ring takes proofs of equations like the goal, and this proves `x < y`"),
+    ] {
+        let (ok, text) = run(theorem);
+        assert!(!ok && text.contains(reason), "{theorem}: {text}");
+    }
+}
+
+#[test]
 fn syntax_errors_quote_the_source() {
     let dir = Dir::new("syntax");
     dir.write("lib.hthr", "");

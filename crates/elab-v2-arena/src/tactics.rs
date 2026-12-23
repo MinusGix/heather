@@ -11,6 +11,7 @@ pub(super) mod grind;
 mod carrier;
 mod linear;
 mod read;
+mod relation;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -418,6 +419,10 @@ impl Elab<'_, '_> {
         if name == "linarith" && args.is_empty() && let Some(proof) = self.generic_linarith(expected)? {
             return Ok(proof);
         }
+        if name == "ring" && (!args.is_empty() || !matches!(self.a.get(self.a.solved(expected)), super::Id(..)))
+            && let Some(proof) = self.relation_ring(expected, args, d)? {
+            return Ok(proof);
+        }
         // Preserve the existing constructor and setoid views before
         // attempting normalization with an identity-based dictionary.
         if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
@@ -461,7 +466,9 @@ impl Elab<'_, '_> {
                 }
                 rest
             }
-            "ext_pi"|"omega"|"ring" if !args.is_empty() =>
+            "ring" if !args.is_empty() => return Err(err(
+                "`ring` can use equations for a type with a `RingLaws` instance, and there is none here").at(args[0].span)),
+            "ext_pi"|"omega" if !args.is_empty() =>
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
             "ext_pi"|"ext_sigma"|"omega"|"ring"|"abel"|"rw"|"rw_then"|"rewrite"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
