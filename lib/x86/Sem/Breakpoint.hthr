@@ -35,7 +35,7 @@ record Breakpoint {
 }
 
 namespace Breakpoint {
-    fn covers(b: Breakpoint, la: Bits(64)) → Bool { beq((la ^ b.address) & (BitVec::complement(b.ignored)), bv(0, 64)) }
+    fn covers(b: Breakpoint, la: Bits(64)) → Bool { beq((la ⊕ b.address) & (BitVec::complement(b.ignored)), bv(0, 64)) }
 
     // On the page of a byte within 64 of `la`, as unselected lanes of a vector may match too.
     fn near(b: Breakpoint, la: Bits(64)) → Bool { List::any([la - bv(64, 64), la + bv(64, 64)], covers(b with { ignored = b.ignored | bv(0xFFF, 64) })) }

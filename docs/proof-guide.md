@@ -26,6 +26,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `¬(x < y)` and names such as `Bound(x, e)`, which it also proves. It doesn't multiply facts, so give it
   the products: `by linarith(K.square_nonneg(x - y))` proves
   `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
+- `2 * x`, `x ^ 2`, `∑ i < n, f(i)`, `∏ i <= n, f(i)` and `|x| <= e` work in every class that has them.
+  A numeral takes its type from the other operand or from what is expected, and an exponent is always
+  a `Nat`. Where only numbers are written and a class is in scope, say which: `(0: K) < 2`.
+  `|x| <= e` means `-e <= x ∧ x <= e`, and `|x|` alone has no meaning. Exclusive or is `⊕`.
+  See [the design](language/class-notation-design.md).
+- `m + 1` is a pattern for `Succ(m)`, and `m + 2` for `Succ(Succ(m))`. As an expression, `m + 1` is still
+  a sum, and the goal in that arm shows `Succ(m)`. `ℕ` can be written for `Nat`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use

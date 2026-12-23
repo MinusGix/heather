@@ -144,7 +144,7 @@ fn operators_for_a_programs_own_types() {
         fn differ(a, b: B) -> B { match (a, b) { (off, b) => b, (on, off) => on, (on, on) => off } }
         class Bits<A> { band: A -> A -> A, bor: A -> A -> A, bxor: A -> A -> A, shl: A -> Nat -> A, shr: A -> Nat -> A }
         class Divide<A> { div: A -> A -> A, rem: A -> A -> A }
-        designation & := Bits::band; designation | := Bits::bor; designation ^ := Bits::bxor;
+        designation & := Bits::band; designation | := Bits::bor; designation ⊕ := Bits::bxor;
         designation << := Bits::shl; designation >> := Bits::shr;
         designation / := Divide::div; designation % := Divide::rem;
         instance Bits<B> { band := both, bor := either, bxor := differ, shl := |a, n| off, shr := |a, n| a }
@@ -152,7 +152,7 @@ fn operators_for_a_programs_own_types() {
     accept(&format!("{OPS}{}", r#"
         theorem t1: (on & off) == off { Refl() }
         theorem t2: (on | off) == on { Refl() }
-        theorem t3: (on ^ on) == off { Refl() }
+        theorem t3: (on ⊕ on) == off { Refl() }
         theorem t4: (on << 3) == off { Refl() }
         theorem t5: (on >> 3) == on { Refl() }
         theorem t6: (on / off) == on { Refl() }

@@ -70,9 +70,13 @@ Then there must be only one. If the proof goes on with `linarith`, which needs t
 which one is meant, and it checks. Taking the nearest would mean that a new hypothesis
 changes what the rest of the proof is about.
 
-The same holds in a function. In `K.inv(x, _)` the proof that `x` is apart from zero is
-part of the value, so two different proofs of it in scope are an error too. In a theorem
-they aren't, since nobody asks which proof it was. A type that holds data, such as
+In a function the proof is part of the value: `K.inv(x, h)` and `K.inv(x, g)` are two
+terms. There the **oldest** facts that are enough are used, so that a hypothesis added later
+changes nothing that was found before (decided 2026-12-23, and still to be built: today two
+proofs of one statement are an error). Two cases stay an error: the hypotheses say
+different things and the choice changes the result, as in `K.small_factor(_, _)`; and the
+statement is an `∃`, since that proof contains an answer and two of them can give different
+values. In a theorem nobody asks which proof it was. A type that holds data, such as
 `Vec(A, n)`, is never searched for.
 
 **5. When it looks.** At the end of the proof, or earlier where a tactic needs the

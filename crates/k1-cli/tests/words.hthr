@@ -13,7 +13,7 @@ theorem below_zero: sums(1, 2) == [3, 255, 2, 0, 1, 255] { Refl() }
 // Division by 0 gives the largest word, as in SMT-LIB.
 theorem by_zero: sums(7, 0) == [7, 7, 0, 255, 7, 249] { Refl() }
 
-fn bits(x, y: u8) → List<u8> { [x & y, x | y, x ^ y, x << 4, x >> y, x << 8] }
+fn bits(x, y: u8) → List<u8> { [x & y, x | y, x ⊕ y, x << 4, x >> y, x << 8] }
 
 theorem bits_are: bits(202, 3) == [2, 203, 201, 160, 25, 0] { Refl() }
 

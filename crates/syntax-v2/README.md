@@ -62,7 +62,10 @@ back their annotations together with their arena nodes.
 | `codata C { Step(next: C) }` | `Inductive` with a `Codata` annotation and ordinary constructor parameters. |
 | `generate decidable(P);` and `datarepr` | An annotated `Axiom` carries the generator and target path. An annotated `Fn` carries a representation target and a call containing the representation, abstraction and constructor mappings. |
 | `$x`, `${e}`, `xs[i]`, `&mut T` | Annotated calls to `Splice`, `Index` and `RefMut`. Splices retain their brace choice. |
-| `∑ i < n, e`, `∏ i < n, e` | `MonoidRel::range` applied to the operation, bound and a lambda over a natural index. The body includes arithmetic through the next comparison. |
+| `∑ i < n, e`, `∏ i <= n, e` | A call of the path `∑` or `∏` on the bound and a lambda over a natural index. The annotation says whether the bound itself counts. The body includes arithmetic through the next comparison. |
+| `\|x\| <= e` | The comparison `<=`, with a call of the path `\|x\|` on its left. |
+| `fn pow as ^(x: K, n: Nat)`, `add as +: A → A → A` | The declaration or field, with an `Alias` annotation that ties its name to the symbol. |
+| `m + 2` as a pattern | The pattern `Succ(Succ(m))`, whose names have the span of the `+`. |
 | `induct`, `if let`, destructuring `let ⟨x, y⟩ <- action;` | `Match` nodes. Induction and monadic binding retain their respective annotations. |
 | `require`, `invert`, `let { x := y } := t;` | Annotated evaluation statements carry the operand. The annotation retains the local names. |
 | `class C<A> extends P<A> { op: A → A }` | `Struct` with method types as fields. `Surface::Class` retains parents and optional tags. |
@@ -186,8 +189,8 @@ reads as `a + Concat(b, c + d)`. A lambda body consumes a full expression. Use
 << >>
 + - ++ ⊓ ⊔
 * / % ∙
-^
 - !                  prefix
+^                    right associative
 postfix              left to right on an atom
 ```
 

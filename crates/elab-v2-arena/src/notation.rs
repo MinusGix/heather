@@ -1,0 +1,209 @@
+//! Symbols that a function of the library says are its own:
+//!
+//! ```text
+//! fn pow as ^(x: K, n: Nat) → K { … }
+//! fn sum as ∑(n: Nat, f: Nat → K) → K { … }
+//! fn Bound as |_| <=(x, e: K) → Sort { … }
+//! ```
+//!
+//! `x ^ n` is then `pow(x, n)`, and there is no second operation. Several
+//! functions can have one symbol, and the type decides which is meant. A
+//! function about one type, such as the power on `Nat`, comes before one
+//! about all types of a class.
+use super::*;
+
+const POWER: &str = "^";
+/// `|x| <= e`.
+pub(super) const WITHIN: &str = "|_| <=";
+/// What the parser calls `|x|`.
+const BARS: &str = "|x|";
+const SYMBOLS: [&str; 4] = [POWER, "∑", "∏", WITHIN];
+
+/// Something written with one of the symbols that isn't an operator elsewhere.
+#[derive(Clone, Copy)]
+pub(super) enum Written { Power(Index, Index), Repeated { op: s::Name, bound: Index, closed: bool, body: Index }, Bars }
+
+impl Module {
+    /// Note the symbol that a function was declared with.
+    pub(super) fn declare_notation(&mut self, ast: &s::Ast<'_>, h: &s::Header, id: u32) -> Result<()> {
+        let Some(op) = ast.syntax.iter().find_map(|note| match note {
+            s::Surface::Alias(name, op) if name.span == h.name.span => Some(*op),
+            _ => None,
+        }) else { return Ok(()) };
+        let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
+        let refuse = |e: String| Err(tactics::err(e).at(op.span));
+        let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏` or `|_| <=`", ast[op.kind]))
+        };
+        if given != 2 { return refuse(format!("`{symbol}` takes two values, and this function takes {given}")) }
+        self.notations.push((symbol, id));
+        let name = self.global_name(id);
+        self.delta.designations.push(registry::DesignationRow { op: format!("{}{symbol}", declared::DECLARED), class_sym: name.clone(), method_sym: name });
+        Ok(())
+    }
+
+    /// The symbol that a declaration has, as its interface says it.
+    pub fn notation_of(ast: &s::Ast<'_>, h: &s::Header) -> Option<String> {
+        ast.syntax.iter().find_map(|note| match note {
+            s::Surface::Alias(name, op) if name.span == h.name.span => Some(ast[op.kind].to_owned()),
+            _ => None,
+        })
+    }
+
+    pub(super) fn import_notation(&mut self, symbol: &str, id: u32) {
+        if let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == symbol) { self.notations.push((symbol, id)); }
+    }
+
+    /// The symbol to print for a function.
+    pub(super) fn symbol_of(&self, id: u32) -> Option<&'static str> {
+        self.notations.iter().find(|n| n.1 == id && !self.hidden_classes.contains(&id)).map(|n| n.0)
+    }
+}
+
+impl Elab<'_, '_> {
+    /// Whether one of the symbols was written here.
+    pub(super) fn notated(&self, i: Index) -> Option<Written> {
+        let X::Call(h, args) = &self.ast[i].kind else { return None };
+        match (self.name(*h)?, args.as_slice()) {
+            (POWER, [x, n]) => Some(Written::Power(x.kind.value, n.kind.value)),
+            (BARS, [_]) => Some(Written::Bars),
+            ("∑" | "∏", [bound, body]) => self.ast.syntax.iter().find_map(|s| match s {
+                s::Surface::Range(x, op, closed) if *x == i =>
+                    Some(Written::Repeated { op: *op, bound: bound.kind.value, closed: *closed, body: body.kind.value }),
+                _ => None,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn notation(&mut self, i: Index, w: Written, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        match w {
+            Written::Power(x, n) => self.power(x, n, expected, d),
+            Written::Repeated { op, bound, closed, body } => self.repeated(op, bound, closed, body, expected, d),
+            Written::Bars => Err(tactics::err("`|x|` alone has no meaning here. `|x| <= e` says that `-e <= x` and `x <= e`").at(self.ast[i].span)),
+        }
+    }
+
+    /// `x ^ n`. The exponent is always a `Nat`.
+    fn power(&mut self, x: Index, n: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let (x, t) = if self.only_numbers(x) { let t = expected.unwrap_or(E::NAT); (self.check(x, t, d)?, t) } else { self.infer(x, d)? };
+        let t = self.a.zonk(t)?;
+        let t = if self.is_nat(t, d)? { E::NAT } else { t };
+        let f = self.symbol_at(POWER, t, d)?;
+        let n = self.check(n, E::NAT, d)?;
+        Ok((self.a.apply(f, &[x, n])?, t))
+    }
+
+    /// `∑ i < n, f(i)`, where `i <= n` counts one more.
+    fn repeated(&mut self, op: s::Name, bound: Index, closed: bool, body: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let mut n = self.check(bound, E::NAT, d)?;
+        if closed { n = self.a.put(Succ(n))?; }
+        // Numbers alone have the type that is expected of the sum.
+        let numbers = matches!(self.ast[body].kind, X::Lambda(_, x) if self.only_numbers(x));
+        let (f, item) = if numbers && let Some(t) = expected {
+            let item = self.a.shift(t, 1)?;
+            let ty = self.a.put(Pi(E::NAT, item))?;
+            (self.check(body, ty, d)?, t)
+        } else {
+            let (f, ty) = self.infer(body, d)?;
+            let ty = self.a.zonk(ty)?;
+            let Pi(_, item) = self.a.get(ty) else { return Err("the term of a sum".into()) };
+            // The type of the terms doesn't depend on `i`.
+            let zero = self.a.put(Zero)?;
+            (f, self.a.sub(item, zero)?)
+        };
+        let item = if self.is_nat(item, d)? { E::NAT } else { item };
+        let g = self.symbol_at(self.ast[op.kind], item, d).map_err(|e| e.at(op.span))?;
+        Ok((self.a.apply(g, &[n, f])?, item))
+    }
+
+    /// The `x` of `|x|`.
+    pub(super) fn bars(&self, i: Index) -> Option<Index> {
+        let X::Call(h, args) = &self.ast[i].kind else { return None };
+        let [x] = args.as_slice() else { return None };
+        (self.name(*h)? == BARS).then_some(x.kind.value)
+    }
+
+    /// `|x| <= e`.
+    pub(super) fn within(&mut self, x: Index, e: Index, d: usize) -> Result<(E, E)> {
+        let (x, e, carrier) = self.operands(x, e, None, d)?;
+        let f = self.symbol_at(WITHIN, carrier, d)?;
+        Ok((self.a.apply(f, &[x, e])?, self.a.put(Sort(0))?))
+    }
+
+    /// The function that a symbol stands for at a type, with the type and its
+    /// instance given.
+    fn symbol_at(&mut self, symbol: &str, carrier: E, d: usize) -> Result<E> {
+        let shown = if symbol == WITHIN { "|x| <= e" } else { symbol };
+        let carrier = self.a.zonk(carrier)?;
+        let ids: Vec<_> = self.module.notations.iter().filter(|n| n.0 == symbol && !self.module.hidden_classes.contains(&n.1)).map(|n| n.1).collect();
+        if ids.is_empty() { return Err(tactics::err(format!("`{shown}` has no meaning here: nothing that is imported declares it, as `fn name as {symbol}(…)` would"))) }
+        let mut needed = None;
+        let mut found: Vec<(u32, E)> = vec![];
+        for id in ids {
+            let (f, ty) = self.global(id, None)?;
+            if let Pi(sort, rest) = self.a.get(ty) && let Sort(_) = self.a.get(sort) {
+                let mark = self.a.mark();
+                match self.class_function(f, sort, rest, carrier, d)? {
+                    Ok(f) => found.push((id, f)),
+                    Err(class) => { self.a.rollback(mark); needed = needed.or(class); }
+                }
+            } else if self.is_about(ty, carrier)? { return Ok(f) }
+        }
+        let ty = |el: &mut Self| el.format_local(carrier, el.ctx.len());
+        match found[..] {
+            [(_, f)] => Ok(f),
+            [] => {
+                let ty = ty(self);
+                Err(tactics::err(match needed {
+                    Some(class) => format!("`{shown}` needs a type with an instance of `{class}`, and `{ty}` has none here"),
+                    None => format!("`{shown}` has no meaning for `{ty}`"),
+                }))
+            }
+            [(a, _), (b, _), ..] => {
+                let (a, b, ty) = (self.module.global_name(a), self.module.global_name(b), ty(self));
+                Err(tactics::err(format!("`{shown}` has two meanings for `{ty}`, `{a}` and `{b}`")))
+            }
+        }
+    }
+
+    // A function about all types of a class. If this isn't one of them, the
+    // name of the class.
+    #[allow(clippy::type_complexity)]
+    fn class_function(&mut self, f: E, sort: E, rest: E, carrier: E, d: usize) -> Result<std::result::Result<E, Option<String>>> {
+        let level = self.carrier_level(carrier, d)?;
+        let own = self.a.put(Sort(level))?;
+        self.a.attempt(self.module, sort, own, false)?;
+        let mut f = self.a.put(App(f, carrier))?;
+        let mut ty = self.a.sub(rest, carrier)?;
+        loop {
+            ty = self.a.whnf(self.module, ty, d)?;
+            let Pi(class, rest) = self.a.get(ty) else { return Ok(Err(None)) };
+            let Global(id, _) = self.a.head_of(class) else { break };
+            if !self.module.families.get(&id).is_some_and(|f| f.class) { break }
+            let instance = match self.algebra_instance(class) {
+                Ok(x) => x,
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => return Ok(Err(Some(self.module.families[&id].owner.clone()))),
+            };
+            f = self.a.put(App(f, instance))?;
+            ty = self.a.sub(rest, instance)?;
+        }
+        Ok(Ok(f))
+    }
+
+    // Whether a function without type parameters gives a value of this type, or
+    // is a statement about one.
+    fn is_about(&mut self, ty: E, carrier: E) -> Result<bool> {
+        let Pi(first, _) = self.a.get(ty) else { return Ok(false) };
+        let mut result = ty;
+        while let Pi(_, rest) = self.a.get(result) { result = rest; }
+        let own = if matches!(self.a.get(result), Sort(_)) { first } else { result };
+        if !self.a.is_ground(own) { return Ok(false) }
+        match self.a.attempt(self.module, own, carrier, false) {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => Ok(false),
+        }
+    }
+}
