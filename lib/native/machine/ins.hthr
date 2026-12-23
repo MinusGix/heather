@@ -67,7 +67,7 @@ namespace Native {
         save(d, l: Nat),
         alu(o: AluOp, size: Size, d: Nat, a: Arg),
         times(size: Size16Up, d, l: Nat),
-        flip(size: Size, d: Nat),
+        flip_bits(size: Size, d: Nat),
         negate(size: Size, d: Nat),
         // One if the test holds, and otherwise zero, in the low byte.
         flag(t: Test, d: Nat),
@@ -113,7 +113,7 @@ namespace Native {
             save(d, l) => Mach::set(s, d, s.at(l)),
             alu(o, size, d, a) => over(s, size, d, AluOp::apply(Act::low(size, s.at(d)), Act::low(size, arg_value(s, a)), o)),
             times(size, d, l) => over(s, Size16Up::size(size), d, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), s.at(d)), Act::low(Size16Up::size(size), s.at(l)))),
-            flip(size, d) => over(s, size, d, BitVec::complement(Act::low(size, s.at(d)))),
+            flip_bits(size, d) => over(s, size, d, BitVec::complement(Act::low(size, s.at(d)))),
             negate(size, d) => over(s, size, d, UnaryOp::apply(Act::low(size, s.at(d)), UnaryOp::neg)),
             flag(t, d) => over(s, Size::b8, d, Bits::ofBool(8, test_holds(t, s))),
             choose(t, d, l) => Mach::set(s, d, way(test_holds(t, s), s.at(l), s.at(d))),
@@ -150,7 +150,7 @@ namespace Native {
             save(d, l) => Pair<Pair<15 <= d, Within(f, d)>, l < 15>,
             alu(_, _, d, a) => Pair<d < 15, ArgIn(f, a)>,
             times(_, d, l) => Pair<d < 15, Within(f, l)>,
-            flip(_, d) => d < 15,
+            flip_bits(_, d) => d < 15,
             negate(_, d) => d < 15,
             flag(t, d) => Pair<TestIn(f, t), d < 15>,
             choose(t, d, l) => Pair<TestIn(f, t), Pair<d < 15, Within(f, l)>>,
@@ -162,7 +162,7 @@ namespace Native {
         }
     }
 
-    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(|i, s, t| Pair<InsFine(f, i, s), t == ins_after(i, s)>, test_holds) }
+    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(|i, s, t| Pair<InsFine(f, i, s), t == ins_after(i, s)>, |t, s, b| Pair<TestIn(f, t), test_holds(t, s) == b>) }
 
     // ## The processor's instructions
     fn ref_of(r: Ref) → Address {
@@ -208,7 +208,7 @@ namespace Native {
             save(d, l) => [Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l)))))],
             alu(o, size, d, a) => [Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), arg_source(size, a))), FlagEffect::set))],
             times(size, d, l) => [Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set))],
-            flip(size, d) => [Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d)))))],
+            flip_bits(size, d) => [Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d)))))],
             negate(size, d) => [Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set))],
             flag(t, d) => [compare_code(t), Instr::bitOps(BitOps::setcc(t.cond, RegMem::reg(at_reg(Size::b8, d))))],
             choose(t, d, l) => [compare_code(t), Instr::move(Move::cmovcc(t.cond, Size16Up::b64, Ndd::inPlace(reg(d)), place_operand(Size::b64, l)))],
@@ -247,7 +247,7 @@ namespace Native {
 
     theorem times_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set)), ins_after(Ins::times(size, d, l), s)) { |u| Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, _), Size16Up::size(size), d, below_, _, _, |w, g| g))))))) }
 
-    theorem flip_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))))), ins_after(Ins::flip(size, d), s)) { |u| Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), ((), g))))))))) }
+    theorem flip_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))))), ins_after(Ins::flip_bits(size, d), s)) { |u| Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), ((), g))))))))) }
 
     theorem negate_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set)), ins_after(Ins::negate(size, d), s)) { |u| Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), set_flags(g, _))))))))) }
 
