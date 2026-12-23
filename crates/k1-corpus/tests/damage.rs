@@ -3,14 +3,12 @@
 //! kernel accepting something the small one refuses would be a soundness bug.
 #![forbid(unsafe_code)]
 
-#[path = "support/arena.rs"]
-#[allow(dead_code)]
-mod arena;
 #[path = "../../k1-modules/src/files.rs"]
 #[allow(dead_code)]
 mod files;
 
-use heather_k1::{Decl, Error, Expr, Node, Node::*, wire};
+use heather_elab_v2_arena::Module;
+use heather_k1::{Decl, Env, Error, Expr, Node, Node::*, wire};
 use heather_syntax_v2::parse_file;
 use k1_arena::Arena;
 use std::{collections::HashMap, fs, path::Path};
@@ -67,25 +65,47 @@ fn damage(e: &Expr, spare: &Expr, rng: &mut Rng) -> Expr {
     }
 }
 
-fn load(entry: &str) -> (arena::Module, Vec<Decl>) {
+fn load(entry: &str) -> (Module, Vec<Decl>) {
     let root = Path::new(ROOT);
     let entry = root.join(entry);
-    let mut module = arena::Module::default();
+    let mut module = Module::with_interning(true);
     let mut decls = vec![];
     for file in files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap() {
         let mut ast = parse_file(&file.text);
         ast.roots.drain(..file.imports.len());
-        module.extend_with(&ast, |d| decls.push(d)).unwrap_or_else(|e| panic!("{}: {}", file.name, e.message));
+        extend(&mut module, &ast, &mut decls).unwrap_or_else(|e| panic!("{}: {e}", file.name));
     }
     (module, decls)
 }
+fn extend(module: &mut Module, ast: &heather_syntax_v2::Ast<'_>, decls: &mut Vec<Decl>) -> Result<(), String> {
+    let (start, mut batch) = (module.len(), vec![]);
+    module.extend_with(ast, |d| batch.push(d)).map_err(|e| e.message)?;
+    decls.extend(module.reference_batch(start, &batch).unwrap());
+    Ok(())
+}
+
+const LIMITS: wire::Limits = wire::Limits {
+    nodes: 1_000_000, elements: 2_000_000, offsets: 1_000_000, declarations: 100_000, fuel: u64::MAX,
+};
+/// The library with only the statements of its theorems. Both kernels check
+/// the proofs elsewhere, the small one in `tests/library.rs` of k1-cli.
+fn statements(decls: &[Decl]) -> Vec<u8> {
+    let assumed: Vec<_> = decls.iter().map(|d| match d {
+        Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
+        _ => d.clone(),
+    }).collect();
+    wire::encode(&assumed).unwrap()
+}
+fn fast_kernel(decls: &[Decl]) -> Arena { Arena::from_wire(&statements(decls), LIMITS, true).unwrap() }
+fn kernels(decls: &[Decl]) -> Pair {
+    Pair { small: wire::replay(&statements(decls), LIMITS).unwrap(), fast: fast_kernel(decls) }
+}
 
 fn compare(entry: &str, seed: u64, wanted: usize) {
-    let (module, decls) = load(entry);
+    let (_, decls) = load(entry);
     let mut rng = Rng(seed);
     // Both hold the whole library, so a changed constant still exists.
-    let small = module.env();
-    let mut fast = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits::default(), true).unwrap();
+    let Pair { small, mut fast } = kernels(&decls);
     // Spread the attempts over the library.
     let defs: Vec<_> = decls.iter().filter_map(|d| match d {
         Decl::Def { univ_params, ty, body, .. } => Some((*univ_params, ty, body)),
@@ -154,7 +174,7 @@ fn relink(e: &Expr, ids: &HashMap<u32, u32>) -> Expr {
     e.map(&mut (), |(), x, _| Ok(relink(x, ids)), |_, l| Ok(l.clone())).unwrap().expr()
 }
 
-struct Pair { small: heather_k1::Env, fast: Arena }
+struct Pair { small: Env, fast: Arena }
 impl Pair {
     fn add(&mut self, params: u16, ty: &Expr, body: &Expr) -> Option<u32> {
         let d = Decl::Def { univ_params: params, ty: ty.clone(), body: body.clone(), reducible: true };
@@ -178,11 +198,7 @@ impl Pair {
 
 fn damaged_shortcuts(seed: u64, wanted: usize) {
     let (module, decls) = load("std/data/bitvec/core.hthr");
-    let bytes = wire::encode(&decls).unwrap();
-    let mut both = Pair {
-        small: wire::replay(&bytes, wire::Limits { fuel: u64::MAX, ..Default::default() }).unwrap(),
-        fast: Arena::from_wire(&bytes, wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap(),
-    };
+    let mut both = kernels(&decls);
     for name in ["mul", "pow", "divmod", "BitVec::digit"] {
         assert!(both.fast.shortcut(module.lookup(name).unwrap()), "`{name}` is slow");
     }
@@ -227,9 +243,9 @@ fn near_misses_get_no_shortcut() {
     let mut fast = |src: &str| {
         let ast = parse_file(src);
         assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
-        module.extend_with(&ast, |d| decls.push(d)).unwrap_or_else(|e| panic!("{src}: {}", e.message));
-        let db = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap();
-        db.shortcut(module.env().len() as u32 - 1)
+        extend(&mut module, &ast, &mut decls).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let db = fast_kernel(&decls);
+        db.shortcut(module.len() as u32 - 1)
     };
     for (fits, src) in [
         (true, "fn mul_again(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => b + ih } }"),
@@ -284,9 +300,9 @@ fn near_misses_get_no_shortcut() {
 }
 
 /// The library's words, without the small kernel, which has no fast sums.
-fn words() -> heather_elab_v2_arena::Module {
+fn words() -> Module {
     let entry = Path::new(ROOT).join("std/data/bitvec/core.hthr");
-    let mut module = heather_elab_v2_arena::Module::default();
+    let mut module = Module::default();
     for file in files::discover(&entry, Some(Path::new(ROOT)), fs::read_to_string(&entry).unwrap()).unwrap() {
         let mut ast = parse_file(&file.text);
         ast.roots.drain(..file.imports.len());
@@ -555,7 +571,7 @@ const WORD_OPS: [(Shape, &[&str]); 11] = [
 ];
 struct Names { cons: u32, bit: u32, of_nat: u32, gates: Vec<u32> }
 impl Names {
-    fn new(m: &arena::Module) -> Self {
+    fn new(m: &Module) -> Self {
         let id = |n: &str| m.lookup(n).unwrap_or_else(|| panic!("no `{n}`"));
         Names { cons: id("BitVec") + 2, bit: id("Bool"), of_nat: id("BitVec::ofNat"),
             gates: ["Bool::or", "Bool::and", "Bool::xor"].map(id).to_vec() }
@@ -619,12 +635,9 @@ impl Pair {
         small
     }
 }
-fn both_kernels() -> (arena::Module, Pair) {
+fn both_kernels() -> (Module, Pair) {
     let (module, decls) = load("std/data/bitvec/core.hthr");
-    let bytes = wire::encode(&decls).unwrap();
-    let limits = || wire::Limits { fuel: u64::MAX, ..Default::default() };
-    let pair = Pair { small: wire::replay(&bytes, limits()).unwrap(), fast: Arena::from_wire(&bytes, limits(), true).unwrap() };
-    (module, pair)
+    (module, kernels(&decls))
 }
 fn big_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new().stack_size(128 << 20).spawn(f).unwrap().join().unwrap();
@@ -715,7 +728,7 @@ fn long_words() {
     big_stack(|| {
         let (module, decls) = load("std/data/bitvec/core.hthr");
         let names = Names::new(&module);
-        let mut db = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap();
+        let mut db = fast_kernel(&decls);
         let mut rng = Rng(0x5eed_0008);
         let id = |n: &str| Const(module.lookup(&format!("BitVec::{n}")).unwrap(), vec![]).expr();
         for width in [1usize, 2, 7, 63, 64, 65, 127, 128, 129, 512] {
@@ -765,9 +778,9 @@ fn near_misses_get_no_word_shortcut() {
     let mut fast = |src: &str| {
         let ast = parse_file(src);
         assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
-        module.extend_with(&ast, |d| decls.push(d)).unwrap_or_else(|e| panic!("{src}: {}", e.message));
-        let db = Arena::from_wire(&wire::encode(&decls).unwrap(), wire::Limits { fuel: u64::MAX, ..Default::default() }, true).unwrap();
-        db.word_shortcut(module.env().len() as u32 - 1)
+        extend(&mut module, &ast, &mut decls).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let db = fast_kernel(&decls);
+        db.word_shortcut(module.len() as u32 - 1)
     };
     let map = |name: &str, ty: &str, bit: &str| format!("fn {name}({{ n: Nat }}, w: {ty}(n)) -> {ty}(n) {{ match w {{
         No{ty} => No{ty}, Add{ty}(k, b, _) with (ih) => Add{ty}(k, {bit}, ih) }} }}");
