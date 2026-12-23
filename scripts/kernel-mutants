@@ -61,11 +61,13 @@ def changes(file):
 STAGES = [["-p", "heather-k1", "-p", "heather-k1-arena", "--no-fail-fast", "--", "--skip", "random_"],
           ["-p", "heather-k1-arena", "--test", "agree"]]
 
-def run(copy):
+LIBRARY = ["-p", "heather-k1-corpus", "--test", "damage"]
+
+def run(copy, stages=STAGES):
     """Whether the tests pass on a copy, and what failed. None when it doesn't compile."""
     env = dict(os.environ, RUST_TEST_THREADS="2", CARGO_BUILD_JOBS="2", CARGO_PROFILE_DEV_DEBUG="0", CARGO_TARGET_DIR=str(copy / "target"))
-    for args in STAGES:
-        done = subprocess.run(["timeout", "-k", "5", "300", "scripts/test", *args], cwd=copy, env=env, capture_output=True, text=True)
+    for args in stages:
+        done = subprocess.run(["timeout", "-k", "5", "600", "scripts/test", *args], cwd=copy, env=env, capture_output=True, text=True)
         if "error: could not compile" in done.stderr + done.stdout: return None, ""
         if done.returncode:
             failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", done.stdout, re.M)))
@@ -77,12 +79,19 @@ def main():
     options.add_argument("files", nargs="*", help="files, or parts of their paths")
     options.add_argument("--kind", action="append")
     options.add_argument("--jobs", type=int, default=2)
+    options.add_argument("--library", action="store_true", help="also break library proofs, on what the rest misses (minutes for each)")
+    options.add_argument("--again", help="run only what an earlier run, saved in this file, missed")
     options.add_argument("--sample", type=int, help="run only this many")
     options.add_argument("--seed", type=int, default=0)
     options.add_argument("--list", action="store_true")
     options = options.parse_args()
     files = [f for f in FILES if not options.files or any(p in f for p in options.files)]
     todo = [(f, *c) for f in files for c in changes(f) if not options.kind or c[0] in options.kind]
+    stages = [*STAGES, LIBRARY] if options.library else STAGES
+    if options.again:
+        missed = {l.split("]: ")[0].rsplit(" [", 1)[0] for l in Path(options.again).read_text().splitlines() if l.startswith("MISSED ")}
+        texts = {l.split("  =>  ")[1] for l in Path(options.again).read_text().splitlines() if l.startswith("MISSED ")}
+        todo = [t for t in todo if f"MISSED {t[0]}:{t[2] + 1} {t[1]}" in missed and (t[3].strip()[:150] or "(removed)") in texts]
     if options.sample and options.sample < len(todo):
         todo = sorted(random.Random(options.seed).sample(todo, options.sample))
     if options.list:
@@ -97,7 +106,7 @@ def main():
         with lock:
             if copy.exists(): subprocess.run(["git", "checkout", "-qf", "--detach", head], cwd=copy, check=True)
             else: subprocess.run(["git", "worktree", "add", "-q", "--detach", str(copy), head], cwd=ROOT, check=True)
-        ok, why = run(copy)
+        ok, why = run(copy, stages)
         if not ok:
             broken.append(f"the tests fail without any change: {why}")
             return
@@ -111,7 +120,7 @@ def main():
             path.write_text("\n".join(lines) + "\n")
             started = time.time()
             try:
-                ok, why = run(copy)
+                ok, why = run(copy, stages)
             finally: path.write_text(source)
             result = {None: "invalid", True: "MISSED", False: "caught"}[ok]
             with lock:

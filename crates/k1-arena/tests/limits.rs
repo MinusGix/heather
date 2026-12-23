@@ -1,0 +1,147 @@
+#![forbid(unsafe_code)]
+//! Input that is too large, too deep or damaged ends in a refusal that says so.
+mod build;
+use build::*;
+use k1::{Decl, Env, Error, Expr, Node::*, wire};
+use k1_arena::Arena;
+
+fn eq(a: Expr, b: Expr) -> (Expr, Expr) { (Id(nat(), a.clone(), b).expr(), Refl(nat(), a).expr()) }
+fn big(words: Vec<u64>) -> Expr { NatBig(words).expr() }
+fn rec(base: Expr, step: Expr, n: Expr) -> Expr { ElimNat(lam(nat(), nat()), base, lam(nat(), lam(nat(), step)), n).expr() }
+
+/// Numbers may have 16,384 words. Both kernels must stay below what they
+/// allow, and must not say that a result past the limit is another number.
+#[test]
+fn numbers_past_the_limit() {
+    const MOST: usize = 1 << 14;
+    let (mut small, mut db) = (Env::default(), Arena::new(true));
+    let binary = |step: Expr| def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), step)));
+    let add = |a: Expr, b: Expr| rec(a, succ(v(0)), b);
+    for d in [
+        // mul (Succ n) y = y + mul n y, and pow a (Succ n) = mul a (pow a n).
+        binary(rec(lit(0), rec(v(0), succ(v(0)), v(2)), v(1))),
+        binary(rec(lit(1), con(0).apps([v(3), v(0)]), v(0))),
+    ] {
+        small.add(&d, GAS).unwrap();
+        insert(&mut db, &d, GAS).unwrap();
+    }
+    let (mul, pow) = (|a, b| con(0).apps([a, b]), |a, b| con(1).apps([a, b]));
+    let two_to = |bits: usize| { let mut n = vec![0; bits / 64 + 1]; n[bits / 64] = 1 << (bits % 64); n };
+    let full = vec![u64::MAX; MOST];
+    let less = { let mut n = full.clone(); n[0] -= 1; n };
+    let gas = 1 << 30;
+    let fast = |(ty, proof): (Expr, Expr)| insert(&mut db.copy(), &theorem(ty, proof), gas).map(|_| ());
+    assert_eq!(fast(eq(mul(lit(1 << 40), lit(1 << 40)), big(two_to(80)))), Ok(()), "mul has no shortcut");
+    // Two numbers that are compared, added or multiplied have at most 16,385
+    // words together, so these are the largest to compare with each other.
+    let half = 64 * (MOST / 2) - 1;
+    assert_eq!(fast(eq(pow(lit(2), lit(half as u64)), big(two_to(half)))), Ok(()));
+    assert_eq!(fast(eq(pow(lit(2), lit(half as u64)), big(two_to(half - 1)))), Err(Error::Mismatch));
+    assert_eq!(fast(eq(pow(lit(2), lit(half as u64 + 65)), big(two_to(half + 65)))), Err(Error::Overflow));
+    assert_eq!(fast(eq(add(big(less), lit(1)), big(full.clone()))), Ok(()));
+    for (name, x) in [
+        ("one more", succ(big(full.clone()))),
+        ("a sum", add(big(full.clone()), lit(1))),
+        ("a product", mul(big(full.clone()), lit(2))),
+        ("a large product", mul(big(full.clone()), big(full.clone()))),
+        ("a power", pow(lit(2), lit(64 * MOST as u64))),
+        ("a far larger power", pow(lit(3), lit(u64::MAX))),
+        ("a power with a large exponent", pow(lit(2), big(vec![0, 1]))),
+    ] {
+        for other in [lit(0), big(full.clone())] {
+            let r = fast(eq(x.clone(), other.clone()));
+            assert!(matches!(r, Err(Error::Overflow | Error::Fuel | Error::Mismatch)), "{name}: {r:?}");
+            let (ty, proof) = eq(x.clone(), other);
+            let r = small.check_decl(&theorem(ty, proof), GAS).map(|_| ());
+            assert!(matches!(r, Err(Error::Overflow | Error::Fuel | Error::Mismatch | Error::Depth)), "small, {name}: {r:?}");
+        }
+        // The same term on both sides is equal, however large it is.
+        let r = fast(eq(x.clone(), x));
+        assert!(matches!(r, Ok(()) | Err(Error::Overflow)), "{name}: {r:?}");
+    }
+    assert!(matches!(fast(eq(big(vec![1; MOST + 1]), lit(0))), Err(Error::Overflow | Error::Mismatch)));
+}
+
+/// More parameters, indices or fields than terms may nest.
+#[test]
+fn wide_blocks() {
+    use k1::{CtorDecl, FieldDecl::Plain, IndBlock, IndDecl, LevelExpr as L};
+    for (n, good) in [(20, true), (400, false), (70_000, false)] {
+        let many = || vec![nat(); n];
+        let of = |params, indices, fields: Vec<_>| Decl::IndBlock(IndBlock { eta: false, univ_params: 0, params,
+            members: vec![IndDecl { indices, sort: L::zero(), ctors: vec![CtorDecl { fields, result_indices: vec![] }] }] });
+        let mut co = k1::CoIndDecl { univ_params: 0, params: many(), indices: vec![], sort: L::zero(), fields: vec![] };
+        let mut all = vec![of(many(), vec![], vec![]), of(vec![], vec![], many().into_iter().map(Plain).collect()), Decl::CoInd(co.clone())];
+        (co.params, co.fields) = (vec![], many().into_iter().map(Plain).collect());
+        all.push(Decl::CoInd(co));
+        if !good { all.push(of(vec![], many(), vec![])); }
+        for (i, d) in all.iter().enumerate() {
+            let small = Env::default().add(d, GAS).map(|r| r.len());
+            let fast = insert(&mut Arena::new(true), d, GAS).map(|r| r.len());
+            assert_eq!([small.is_ok(), fast.is_ok()], [good; 2], "{i}, {n} wide: {small:?} and {fast:?}");
+            if !good { assert!(limited(&small) && limited(&fast), "{i}, {n} wide: {small:?} and {fast:?}"); }
+        }
+    }
+}
+
+/// `decode_local` reads one simple declaration from a module, and nothing else.
+#[test]
+fn damaged_local_declarations() {
+    let decode = |bytes: &[u8]| Arena::new(false).decode_local(bytes, &mut Ok).map(|(params, _)| params);
+    let one = wire::encode(&[theorem(nat(), lit(3))]).unwrap();
+    assert_eq!(decode(&one), Ok(0));
+    for (why, bytes) in [
+        ("no declaration", wire::encode(&[]).unwrap()),
+        ("two of them", wire::encode(&[axiom(nat()), axiom(nat())]).unwrap()),
+        ("a type", wire::encode(&[bits()]).unwrap()),
+        ("something after it", [&one[..], &[0]].concat()),
+        ("neither a definition nor a theorem", { let mut b = one.clone(); *b.last_mut().unwrap() = 2; b }),
+        ("nothing", vec![]),
+    ] { assert_eq!(decode(&bytes), Err(Error::Wire), "{why}"); }
+    for end in 0..one.len() { assert_eq!(decode(&one[..end]), Err(Error::Wire), "the first {end} bytes"); }
+    // The caller says which declaration an ID means, and may refuse.
+    let bytes = wire::encode(&[axiom(con(7))]).unwrap();
+    let r = Arena::new(false).decode_local(&bytes, &mut |id| Err(Error::Unknown(id)));
+    assert_eq!(r.map(|_| ()), Err(Error::Unknown(7)));
+}
+
+/// Neither kernel writes or reads terms that are nested too deep.
+#[test]
+fn files_nested_too_deep() {
+    let nested = |n| (0..n).fold(nat(), |x, _| Squash(x).expr());
+    assert!(wire::encode(&[axiom(nested(150))]).is_ok());
+    assert_eq!(wire::encode(&[axiom(nested(300))]), Err(Error::Depth));
+    // A chain of nodes that no declaration refers to.
+    for (n, good) in [(150, true), (200, false)] {
+        let mut bytes = b"K1\0\x02".to_vec();
+        bytes.extend((n as u32).to_le_bytes());
+        bytes.push(25);
+        for i in 0..n as u32 - 1 { bytes.push(21); bytes.extend(i.to_le_bytes()); }
+        bytes.extend(wire::encode(&[axiom(nat())]).unwrap().split_off(9));
+        let small = wire::replay(&bytes, wire::Limits::default()).map(|_| ());
+        let fast = k1_arena::replay_with_interning(&bytes, wire::Limits::default(), true).map(|_| ());
+        let want = if good { Ok(()) } else { Err(Error::Wire) };
+        assert_eq!([small, fast], [want, if good { Ok(()) } else { Err(Error::Wire) }], "{n} nodes");
+    }
+}
+
+/// Leading zeros and small numbers written as large ones.
+#[test]
+fn large_numbers_have_one_spelling() {
+    for words in [vec![], vec![0], vec![7], vec![7, 0], vec![0, 0], vec![0, 1, 0]] {
+        for d in [def(nat(), big(words.clone())), theorem(nat(), succ(big(words.clone())))] {
+            assert!(matches!(Env::default().add(&d, GAS), Err(Error::Expected(_))), "{words:?}");
+            assert_eq!(insert(&mut Arena::new(true), &d, GAS), Err(Error::Wire), "{words:?}");
+        }
+    }
+}
+
+/// A recursion that needs its own answer first, 2^40 times.
+#[test]
+fn recursion_too_deep() {
+    let known = |x: Expr| rec(lit(1), lit(1), x);
+    let (ty, proof) = eq(rec(lit(0), known(v(0)), lit(1 << 40)), lit(1));
+    let d = theorem(ty, proof);
+    assert_eq!(insert(&mut Arena::new(true), &d, 1 << 34), Err(Error::Depth));
+    assert_eq!(Env::default().add(&d, 1 << 34).err(), Some(Error::Depth));
+}
