@@ -1,5 +1,9 @@
 # Type Theory Ledger: Kernel Rules, Formers, Subsumption & Open Extensions
 
+> **Before K1.** This describes the kernel that was removed on 2026-12-21 (tag
+> `legacy-final-2026-12`). For the kernel of today see [its specification](k1-spec.md) and
+> [the trust base](../trust-base.md). Don't update this file.
+
 Last updated: **2026-12-12**. This inventory describes the [production kernel](../../crates/kernel/src/lib.rs). The [K0 checker](../../crates/core-kernel/src/lib.rs) has a smaller, layer-free language. Its [primitive level bounds](k0-metatheory.md#primitive-level-bounds) are specific to the 64-bit K0 representation.
 
 Heather's kernel is **DeLaM** (Dependent Layered Modal Type Theory,

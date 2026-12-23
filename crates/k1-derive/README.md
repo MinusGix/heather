@@ -103,7 +103,7 @@ in import numbering forces recompilation of modules with derivations.
 ## Release benchmark
 
 ```sh
-cargo test --release -p heather-elab-v2-arena --test bench -- --ignored --nocapture
+scripts/test --release -p heather-elab-v2-arena --test bench -- --ignored --nocapture
 ```
 
 The ignored integration test lives in the elaborator crate so it can use both

@@ -13,7 +13,7 @@ CLAUDE.md says when each one applies.
 - [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - `roadmap.md`: the areas, their priority, the milestones.
 - `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
-- `kernel/type-theory-ledger.md`: living ledger of every kernel type former & rule, metatheory status, subsumption/replacement trade-offs, and open kernel-rule issues.
+- [The kernel's rules](kernel/k1-spec.md) and [what is proved about them](kernel/k1-metatheory.md). `kernel/type-theory-ledger.md` and `delam/` describe the kernel before K1.
 - [Kernel reduction model](kernel/kernel-model-design.md) explains the probe, run-fold and partial-evaluator proofs with an example and links to their tests.
 - [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
 - `kernel/trust-and-bootstrap-status.md`: end-to-end inventory of Heather's trust & bootstrap stack (`K0`, Lean 4 metatheory, `C0`/`c0_high`, `K0.5` ELF, `Ψ`/`bytes_level`), honest TCB gap audit, and staged roadmap to full verified bootstrap.

@@ -177,8 +177,8 @@ sharply uneven:
   Review the *statements*: every new or changed theorem, definition
   signature, axiom and class field, for whether it says what was wanted at
   the right generality. Proof bodies are skimmed for style at most.
-- **Kernel Rust** (`crates/kernel/`): the trusted base. Read in full.
-- **Elaborator and compiler Rust** (`crates/elab/`, `crates/cli/`): the
+- **Kernel Rust** (`crates/k1/`, `crates/k1-arena/`): the trusted base. Read in full.
+- **Elaborator and tactic Rust** (`crates/elab-v2-arena/`, `crates/k1-tactics/`): the
   kernel or a certificate backstops their output, so a bug costs a refusal,
   not unsoundness. Review the design and the risky hunks; skim the rest.
 - **Generated or certified output** (native certificates, generated terms):
