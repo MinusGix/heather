@@ -133,6 +133,9 @@ Try `by decide` for closed decidable goals and `by grind` for facts that
 follow from the local context. Use `by omega`, `by ring`, `by abel` or
 `by linarith` for the corresponding arithmetic or algebraic reasoning.
 Keep routine steps inline with `by omega`, `by decide` or `by grind`.
+Leave out a proof that is in scope when the statement says all there is to
+say, as in `K.half_pos`. Write it when it carries the argument, as in
+`K.lt_trans(below, small)`.
 Avoid a one-use helper such as `atanh_split` when a single tactic
 closes the goal. Use the bounds directly on algebraic theorems.
 

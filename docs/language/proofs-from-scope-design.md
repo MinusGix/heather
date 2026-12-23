@@ -1,7 +1,7 @@
 # Leaving out proofs that are in scope
 
-Status: proposed 2026-12-23, nothing is built. The rules were tried in a throwaway
-prototype, and the numbers below come from it. Issue:
+Status: built 2026-12-23, in `crates/elab-v2-arena/src/scope.rs`. The tactic for signs
+and apartness is not. Issue:
 [proofs-from-the-context](../../issues/proofs-from-the-context.md).
 
 Most hypotheses that a proof passes along could be found by looking. This says when
@@ -9,7 +9,7 @@ they can be left out, what is found, and what happens when several fit.
 
 ## What it looks like
 
-Each of these is a real line of the library, and each checked in the prototype.
+Each of these is a real line of the library.
 
 | Now | With this |
 |---|---|
@@ -54,8 +54,8 @@ theorem t({ x, y, z, w: K }, a: x < w, h: x < y, g: y < z, b: x < z): x < z { K.
 nothing says what stands in the middle. `a` starts at `x` too, but nothing goes on
 from `w`, so it ends with `h` and `g`.
 
-It doesn't use lemmas, run tactics or compute. So what was found is always one name,
-and one can say which.
+It doesn't use lemmas or compute, and runs no tactic that the theorem doesn't name. So
+what was found is always one name, and one can say which.
 
 **4. If several fit.** Once the statement is settled, any proof of it will do, and the
 nearest is taken. But a choice can also show in what comes after:
@@ -65,11 +65,15 @@ theorem t({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): … {
     let ⟨v, pv, hv⟩ := K.small_factor(_, _);      // hv: m * v <= u, or m * v <= m ?
 ```
 
-Then there must be only one. Here it is an error that names `hu` and `hw`. Taking the
-nearest would mean that a new hypothesis changes what the rest of the proof is about.
+Then there must be only one. If the proof goes on with `linarith`, which needs to know
+`hv`, it is an error that names `hu` and `hw`. If it ends with `⟨v, hv⟩`, the goal says
+which one is meant, and it checks. Taking the nearest would mean that a new hypothesis
+changes what the rest of the proof is about.
 
 The same holds in a function. In `K.inv(x, _)` the proof that `x` is apart from zero is
-part of the value, so two different proofs of it in scope are an error too.
+part of the value, so two different proofs of it in scope are an error too. In a theorem
+they aren't, since nobody asks which proof it was. A type that holds data, such as
+`Vec(A, n)`, is never searched for.
 
 **5. When it looks.** At the end of the proof, or earlier where a tactic needs the
 finished statement. At that earlier point rule 4 applies to everything that the goal
@@ -85,9 +89,12 @@ theorem mod_lt(n, d: Nat, pos: 0 < d := by omega): mod(n, d) < d
 ```
 
 If a call leaves `pos` out, it is searched for as above, and then `by omega` runs **at
-the call**, with the caller's hypotheses. A caller can still write a proof. Today this
-parses, and `by omega` runs once at the declaration, where it fails. A default that
-isn't a tactic, such as `b: Nat := 7`, stays as it is.
+the call**, with the caller's hypotheses. A caller can still write a proof. The caller's
+file doesn't have to mention `omega`. A default that isn't a tactic, such as
+`b: Nat := 7`, stays as it is.
+
+The tactic is a name alone. `by omega(n)` is refused, since `n` means nothing at the
+call. Defaults of struct fields still run once, at the struct.
 
 This is what `x⁻¹` and `a / b` need, `h: Apart(x) := by apart`. What such a tactic
 knows, for example that a product of positive numbers is positive, is added to the
@@ -99,35 +106,40 @@ plain `h` can be left out anyway.
 
 ## When nothing is found
 
-The message says which argument of which theorem is missing, and what came close:
+The message says what is missing, and what in scope is about the same names:
 
 ```
-error: `K.mul_pos` needs `hy: 0 < y`, and nothing in scope proves it
+error: `K.mul_pos` needs `0 < y`, and nothing in scope proves it
     theorem t({ x, y: K }, hx: 0 < x, hy: 0 <= y): 0 < x * y { K.mul_pos }
                                                                ^^^^^^^^^
-  about `y` in scope: hy: 0 <= y
+in scope:
+  hy: 0 <= y
 ```
 
-Someone who forgets an argument sees this too, in place of today's `type mismatch`.
+With a tactic, it also says why that failed:
+
+```
+error: `small` needs `0 < d`. Nothing in scope proves it, nor does `by omega`:
+theorem a(n, d: Nat, h: 0 <= d): 0 < n + d { small(n, d) }
+                                             ^^^^^
+omega: counterexample to 0 < d [d = 0]
+```
+
+If a tactic fails after a choice that wasn't clear, its message ends with a line about
+that choice.
 
 ## What was measured
 
-The prototype is under 200 lines in the elaborator. It looks where a hole that nothing
-filled is reported as an error today.
-
 - **How much it finds.** `lib/std` passes about 1,900 hypotheses to theorems by name,
   counting only the forms that a script can recognize. I replaced 420 of them with `_`,
-  one at a time. 40 are found by matching already, and the search finds 357 more. That
-  makes 397 of 420.
-- **What it doesn't find.** 23, of which 18 stand in the arguments of a tactic, as
-  in `by linarith(K.mul_le(h, hz))`. No goal says there what is meant, so those stay.
-- **How far it looks.** One hypothesis in the middle case, and 15 at most.
-- **What it costs others.** Nothing: all 409 files of `lib/std` give the same output
-  byte for byte, and take the same number of instructions within 1%. Code that checks
-  today has no such holes.
-
-Not tried: tactics that run at the call, the error message, and any whole file written
-in the new way. The cost there is unknown.
+  one at a time. 406 are found. Matching with the goal alone finds about 35.
+- **What it doesn't find.** 14. Twelve stand in the arguments of `linarith`, as in
+  `by linarith(K.mul_nonneg(h, _))`, where `_` already means that `linarith` picks. One
+  is the argument of a recursive call, and one could be either of two hypotheses.
+- **What it costs others.** All 409 files of `lib/std` as they were give the same output
+  byte for byte, and take as long as before.
+- **What it costs where it is used.** Checking `derivative.hthr` takes 3% more
+  instructions than before the rewrite.
 
 ## What the previous toolchain had
 
@@ -145,17 +157,20 @@ to know what is in the middle. The formatter doesn't decide this.
 
 ## Order of work
 
-1. Rules 1 to 5 and the messages. This helps every proof there is.
-2. Tactics as defaults, run at the call.
-3. Rewrite one file, `lib/std/analysis/calculus/derivative.hthr`, and read it.
-   Only then decide about the others.
+1. Rules 1 to 5 and the messages. Done.
+2. Tactics as defaults, run at the call. Done.
+3. [derivative.hthr](../../lib/std/analysis/calculus/derivative.hthr) written this way,
+   to read. Done. Whether to do the other files is open.
 4. The tactic for signs and apartness, with `x⁻¹` and `/`.
+
+## Decided
+
+- **No mark.** `K.half_pos` doesn't show that something was left out, and
+  `K.half_pos(..)` would. Minus prefers the plain name (2026-12-23): proofs have no side
+  effects, and are closer to data.
 
 ## Open
 
-- **A name alone, or a mark.** `K.half_pos` says nothing about having left something
-  out. `K.half_pos(..)` would, at the price of new syntax. I would take the plain name:
-  the statement is right there, and the message covers mistakes.
 - **Parts of `∧`.** From `h: 0 < x ∧ x < 1`, `K.half_pos` doesn't find `h.left`.
-  `linarith` does look inside. I would leave it out at first, since
+  `linarith` does look inside. It is left out for now, since
   `have ⟨pos, small⟩ := h;` puts both in scope.

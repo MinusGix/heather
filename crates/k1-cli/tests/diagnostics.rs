@@ -28,6 +28,14 @@ impl Dir {
         text
     }
 }
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() { copy(&entry.path(), &to) } else { fs::copy(entry.path(), to).unwrap(); }
+    }
+}
 impl Drop for Dir {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
@@ -167,6 +175,102 @@ fn linarith_adds_up_inequalities_of_any_ordered_ring() {
     ] {
         let (ok, text) = run(theorem);
         assert!(!ok && text.contains(reason), "{theorem}: {text}");
+    }
+}
+
+/// Proofs that a call leaves out are looked up in scope.
+#[test]
+fn a_call_can_leave_out_proofs_that_are_in_scope() {
+    let dir = Dir::new("scope");
+    let lib = format!("{ROOT}/lib");
+    let run = |source: &str| {
+        dir.write("main.hthr", &format!("import std::algebra::field;\nimport std::algebra::field::{{half}};\nimport std::core;\n{source}"));
+        dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let numbers = "inductive Has(x: Nat): List<Nat> → Sort { Here(xs: List<Nat>): Has(x, Cons(x, xs)), There(y: Nat, xs: List<Nat>, h: Has(x, xs)): Has(x, Cons(y, xs)) }
+        fn at(x: Nat, xs: List<Nat>, h: Has(x, xs)) → Nat { x }
+        fn takes(n: Nat, h: 0 < n) → Nat { n }
+        fn plus(n, m: Nat) → Nat { n + m }
+        theorem both_sides(n: Nat, h, g: 0 < n): 0 < n + 1 { by omega }
+        ";
+    let (ok, text) = run(&format!("{numbers}section<K: OrderedField> {{
+        theorem name({{ x: K }}, h: 0 < x): 0 < half(x) {{ K.half_pos }}
+        theorem nested({{ x: K }}, h: 0 < x): 0 < half(half(x)) {{ K.half_pos(K.half_pos) }}
+        theorem taken_apart({{ x, y: K }}, h: 0 < x ∧ y < 1): 0 < half(x) {{ have ⟨pos, small⟩ := h; K.half_pos }}
+        // `a` starts at `x` too, but nothing goes on from `w`.
+        theorem middle({{ x, y, z, w: K }}, a: x < w, h: x < y, g: y < z, b: x < z): x < z {{ K.lt_trans }}
+        theorem all_of_it({{ x, y: K }}, h: 0 < x, near: ∀ z: K, 0 < z → z < y): x < y {{ near }}
+        theorem before_a_tactic({{ m, u: K }}, hm: 0 <= m, hu: 0 < u): ∃ v: K, m * v <= u {{ let ⟨v, pv, hv⟩ := K.small_factor(_, _); ⟨v, by linarith⟩ }}
+        fn inverse(x: K, h: x < 0 ∨ 0 < x) → K {{ K.inv(x, _) }}
+    }}
+    // Any proof will do in a theorem.
+    theorem two(n: Nat, a, b: 0 < n): 0 < n + 1 {{ both_sides }}
+    fn one(n: Nat, h: 0 < n) → Nat {{ takes(n, _) }}
+    fn place(x: Nat, xs: List<Nat>, h: Has(x, xs)) → Nat {{ at(x, xs, _) }}"));
+    assert!(ok, "{text}");
+    for (source, reason) in [
+        ("theorem t<K: OrderedField>({ x, y: K }, hx: 0 < x, hy: 0 <= y): 0 < x * y { K.mul_pos }",
+            "error: `K.mul_pos` needs `0 < y`, and nothing in scope proves it\n"),
+        ("theorem t<K: OrderedField>({ x, y: K }, hx: 0 < x, hy: 0 <= y): 0 < x * y { K.mul_pos }", "\nin scope:\n  hy: 0 <= y\n"),
+        ("theorem t<K: OrderedField>({ x, y: K }, hx: 0 < x, hy: 0 <= y): 0 < x * y { K.mul_pos(hx, _) }",
+            "error: `_` stands for a proof of `0 < y`, and nothing in scope proves it\n"),
+        ("theorem t<K: OrderedField>({ x, y, z: K }, h: x < y, g: y <= z): x < z { K.lt_trans }", "and nothing in scope proves them together"),
+        // `v` depends on which of the two it is.
+        ("theorem t<K: OrderedField>({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): ∃ v: K, m * v <= u { let ⟨v, pv, hv⟩ := K.small_factor(_, _); ⟨v, by linarith⟩ }",
+            "both `hw` and `hu` fit `_`, and what follows depends on which it is"),
+        // The proof is a part of what the function returns.
+        ("fn two(n: Nat, h, g: 0 < n) → Nat { takes(n, _) }", "both `g` and `h` fit `_`, and the proof is a part of this value"),
+        // Data is never looked up.
+        ("fn guess(n: Nat) → Nat { plus(n, _) }", "unsolved hole `_`"),
+    ] {
+        let (ok, text) = run(&format!("{numbers}{source}"));
+        assert!(!ok && text.contains(reason), "{source}: {text}");
+    }
+}
+
+/// `h: P := by omega` runs at each call that leaves `h` out, also in a file that
+/// doesn't mention `omega`.
+#[test]
+fn a_default_tactic_runs_at_the_call() {
+    let dir = Dir::new("default");
+    // The files import each other, so they share a root with the library.
+    copy(format!("{ROOT}/lib/std").as_ref(), &dir.0.join("std"));
+    let run = |file: &str, source: &str| {
+        dir.write(file, source);
+        dir.check(&[file, "--root", ".", "--cache", "cache"])
+    };
+    let base = "import std::num;
+theorem small(n, d: Nat, pos: 0 < d := by omega): 0 < n + d { by omega }
+fn first(n, d: Nat, pos: 0 < d := by omega) → Nat { n }
+theorem any<A>(x: A, n: Nat, pos: 0 < n := by omega): x = x ∧ 0 < n { ⟨Refl(), pos⟩ }
+theorem down(n, d: Nat, pos: 0 < d := by omega): 0 < n + d {
+    match n { Zero => by omega, Succ(k) => { have h: 0 < k + d := down(k, d); by omega } }
+}
+theorem given(n, d: Nat, h: 0 < d): 0 < n + d { small(n, d, pos := h) }
+";
+    let (ok, text) = run("base.hthr", base);
+    assert!(ok, "{text}");
+    let client = "import base;
+theorem number(n: Nat): 0 < n + 3 { small(n, 3) }
+theorem from_scope(n, d: Nat, h: 5 < d): 0 < n + d { small }
+theorem generic(n: Nat, h: 2 < n): n = n ∧ 0 < n { any(n, n) }
+fn value(n, d: Nat, h: 3 < d) → Nat { first(n, d) }
+theorem same(n, d: Nat, h: 0 < d): first(n, d) = n { Refl() }
+";
+    // Once from source and once with everything but the client in the cache.
+    for change in ["", "theorem more(n: Nat): 0 < n + 1 { small }\n"] {
+        let (ok, text) = run("client.hthr", &format!("{client}{change}"));
+        assert!(ok, "{text}");
+    }
+    let (ok, text) = run("main.hthr", "import base;\ntheorem t(n, d: Nat, h: 0 <= d): 0 < n + d { small(n, d) }\n");
+    assert!(!ok && text.contains("error: `small` needs `0 < d`. Nothing in scope proves it, nor does `by omega`:\n"), "{text}");
+    assert!(text.contains("counterexample to 0 < d [d = 0]"), "{text}");
+    for (tactic, reason) in [
+        ("omega(n)", "this tactic runs at each call that leaves the argument out"),
+        ("nonsense", "unknown tactic `nonsense`"),
+    ] {
+        let (ok, text) = run("main.hthr", &format!("import std::num;\ntheorem t(n, d: Nat, pos: 0 < d := by {tactic}): 0 < n + d {{ by omega }}\n"));
+        assert!(!ok && text.contains(reason), "{tactic}: {text}");
     }
 }
 
