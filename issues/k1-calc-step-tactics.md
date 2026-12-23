@@ -32,4 +32,4 @@ against its statement. Steps without a proof are refused, a step under a
 function is `:= by rw(h)`, and the goal is compared by ordinary conversion. Not
 part of it: `ring` still refuses `triangle(k)` as an unknown
 ([[k1-ring-opaque-atoms]]), and `by rw` doesn't work along `≈`
-([[rewrite-on-any-goal]]).
+([[rewrite-on-any-goal]]). Found on the way: [[plus-before-first-decreases]].
