@@ -560,7 +560,8 @@ impl Module {
             let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
-            let result = self.item(ast, root, &mut emit, scratch)
+            let started = if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, &mut emit, scratch) };
+            let result = started
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))

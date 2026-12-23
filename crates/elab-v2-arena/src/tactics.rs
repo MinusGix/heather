@@ -124,8 +124,9 @@ impl Elab<'_, '_> {
     /// Whether the small kernel has what a tactic that asks it will need. The
     /// declaration starts over once it does.
     fn synchronized(&self) -> Result<()> {
-        if self.module.tactics.as_ref().is_some_and(|s| s.dispatching) { return Ok(()) }
-        Err(err(SYNC))
+        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) { return Err(err(SYNC)) }
+        // The declaration starts over with what it asked for, whatever this finds.
+        self.module.settled()
     }
 
     #[cold]

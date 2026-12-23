@@ -262,6 +262,14 @@ impl Module {
         Ok(())
     }
 
+    /// Whether the source of a declaration already says that it needs tactics,
+    /// and which. Otherwise it only starts over once it meets one.
+    pub(super) fn begins_with_tactics(&self, ast: &s::Ast<'_>, root: s::DeclId) -> bool {
+        if !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) || self.operations().is_none() || decreases::measure_for(ast, root).is_some() { return false }
+        let (by, _, order) = requested(ast, ast[root].span, false);
+        by && !order
+    }
+
     #[cold]
     pub(super) fn retry_tactics(&mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>) -> Result<()> {
