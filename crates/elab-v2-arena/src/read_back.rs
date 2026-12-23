@@ -82,7 +82,7 @@ impl Module {
     }
 
     /// The definitions in a term that stand for types, and those behind them.
-    fn type_names(&self, a: &Arena, x: E) -> BTreeSet<u32> {
+    fn type_names(&self, a: &Arena, x: E) -> std::collections::BTreeSet<u32> {
         let (mut seen, mut todo, mut found, mut behind) = (HashSet::default(), vec![x], BTreeSet::new(), vec![]);
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
