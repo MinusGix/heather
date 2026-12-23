@@ -155,7 +155,14 @@ impl<'a> Index<'a> {
         let view = self.view;
         let ast = unit.ast();
         let mut selected = BTreeSet::new();
-        let mut seed = |name: &str| selected.extend(self.named(name));
+        // Inside `namespace A`, `x` can be `A::x`. A name that isn't found here
+        // costs another round.
+        let mut scopes = BTreeSet::from([String::new()]);
+        for &root in &ast.roots {
+            let (scope, _) = leaf(&ast, root);
+            scopes.extend(scope.match_indices("::").map(|(i, _)| scope[..i + 2].to_owned()));
+        }
+        let mut seed = |name: &str| for scope in &scopes { selected.extend(self.named(&format!("{scope}{name}"))) };
         for name in &ast.symbols { seed(name); }
         for (name, ..) in &unit.rows { seed(name); }
         for expr in &ast.exprs {
@@ -311,6 +318,14 @@ impl<'a> Index<'a> {
             }
             unfold.extend(requests.iter().map(|&id| back[id as usize]));
             for key in queries {
+                // Each request costs a round, so take what the file's other
+                // operators mean on this type too.
+                if key[0].starts_with("Operator::") && let Some(of) = key.get(1) {
+                    for class in Module::operator_classes(|t| tokens.contains(t)) {
+                        selected.extend(view.instances(&class).iter()
+                            .filter(|row| row.heads.first().is_some_and(|h| h == of)).map(|row| row.decl_id as usize));
+                    }
+                }
                 for row in view.instances(&key[0]) {
                     if row.heads.len() == key.len()-1 && row.heads.iter().zip(&key[1..])
                         .all(|(a,b)| a == "_" || b == "_" || a == b) {

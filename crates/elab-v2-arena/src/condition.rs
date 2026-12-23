@@ -60,11 +60,24 @@ impl Module {
         ].into_iter().filter(move |(tokens, _)| tokens.iter().any(|t| has(t))).flat_map(|(_, names)| names.iter().copied())
     }
 
+    /// The classes behind the operators, given the tokens of a file. One that
+    /// uses the instance of a type for one of them likely needs the others.
+    pub fn operator_classes<'a>(has: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = String> + 'a {
+        let used = move |symbol: &str| match symbol {
+            "<" | "<=" => ["<", "<=", ">", ">="].iter().any(|t| has(t)),
+            // The lexer leaves the two halves of a shift apart.
+            "<<" | ">>" => has(&symbol[1..]),
+            "neg" => has("-"),
+            _ => has(symbol),
+        };
+        operators::OPERATORS.iter().filter(move |o| used(o.0)).map(|o| o.1)
+            .chain(["Literal", "Position", "Index", "Store", "Count"]).map(|class| format!("Operator::{class}"))
+    }
+
     /// The other library names that this crate looks up by text. Without one of
     /// them, what it is for stops working or `omega` finds less, in silence.
     pub fn library_names() -> impl Iterator<Item = String> {
-        let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
-        classes.map(|class| format!("Operator::{class}")).chain([
+        Self::operator_classes(|_| true).chain([
             "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
             "BitVec::toNat", "BitVec::ofNat", "Word::literal_value",
         ].map(str::to_owned))

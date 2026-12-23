@@ -894,7 +894,7 @@ impl<'a> Elab<'a, '_> {
             _ if self.a.unsolved(t)? == 0 => return self.while_waiting(false, |el| el.check(i, t, d)),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             // Not one that later types mention: they would be solved for it.
-            _ if !self.a.depends_on(rest, 0, d)? && self.is_open_number(i, t, d)? => self.a.fresh(self.ctx, t)?,
+            _ if self.is_open_number(i, t, d)? && !self.a.depends_on(rest, 0, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
             _ => match self.while_waiting(true, |el| el.tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),

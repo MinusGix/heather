@@ -8,6 +8,9 @@ pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithm
 #[derive(Default)]
 pub(super) struct State {
     pub env: k::Env,
+    /// Published definitions that `env` can't check in the steps it gets. It is
+    /// made anew more than once, and they would take all of them each time.
+    long: std::collections::BTreeSet<u32>,
     pub omega: Option<NatArithLemmas>,
     pub decreases: Option<decreases::Support>,
     pub order: Option<Order>,
@@ -133,6 +136,7 @@ impl Module {
     }
 
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
+        let native = self.library("native::native", "Native");
         while state.env.len() < self.count {
             let id = state.env.len() as u32;
             // Producers distinguish their sealed theorems from axioms
@@ -151,8 +155,14 @@ impl Module {
                 };
                 // The fast kernel has checked this and checks the finished
                 // proof. Tactics can work without a body that takes long
-                // here, and without what needs such a body to check.
-                if state.env.add(&entry, VIEW_GAS).is_ok() { continue }
+                // here, and without what needs such a body to check. Code
+                // with its proof always takes long, and no tactic opens it.
+                let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = &entry else { unreachable!() };
+                let code = native.is_some() && matches!(**ty.spine().0, k::Node::Const(id, _) if Some(id) == native);
+                if !code && !state.long.contains(&id) {
+                    if state.env.add(&entry, VIEW_GAS).is_ok() { continue }
+                    state.long.insert(id);
+                }
                 let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = entry else { unreachable!() };
                 if state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS).is_ok() { continue }
                 // Even its type needs one. Proofs that name it aren't found.
