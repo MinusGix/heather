@@ -844,8 +844,6 @@ struct Child {
     // For a function that collects the results at all parts: where in the
     // hypothesis those for this field are, `true` for a second component.
     below: Option<Vec<bool>>,
-    // The constructor that stands at the field once it is split.
-    split: Option<(E, usize)>,
 }
 
 #[derive(Clone)]
@@ -892,6 +890,8 @@ struct Elab<'a, 'b> {
     /// The type expected of the call that is elaborated next.
     aim: Option<E>,
     children: &'b mut Vec<Child>,
+    // The matches around this place, one entry for each constructor.
+    splits: Vec<nominal::Split>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
     pending: Vec<instance::Goal>,
@@ -935,6 +935,7 @@ impl<'a, 'b> Elab<'a, 'b> {
     fn new(ast: &'a s::Ast<'a>, module: &'b Module, a: &'b mut Arena, ctx: &'b mut Vec<(Option<SymId>, E)>, children: &'b mut Vec<Child>) -> Self {
         Self {
             ast, module, a, ctx, children,
+            splits: vec![],
             symbols: vec![],
             function: None,
             deep: false,
@@ -1140,7 +1141,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
@@ -1158,6 +1159,7 @@ impl<'a> Elab<'a, '_> {
             self.vars.truncate(sizes[10]);
             self.guessed.truncate(sizes[11]);
             self.starts.truncate(sizes[12]);
+            self.splits.truncate(sizes[13]);
             self.a.rollback(mark);
         }
         Ok(result)

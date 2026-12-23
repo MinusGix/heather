@@ -171,24 +171,74 @@ struct Matrix<'a> {
     nat_motive: Option<E>,
     // Context positions, in order, whose bindings the next split generalizes.
     rebind: Vec<usize>,
-    refined: Vec<Refined>,
+    // Where the splits of this match begin.
+    first: usize,
     // Whether the goal mentions the value being matched.
     dependent: bool,
     // Whether the next split also collects the results at everything below.
     below: bool,
 }
 
-// A context position that was split, with the constructor that stands there in
-// this branch, over a context of `depth`. Values that depend on the position
-// have the constructor in their types, so its name has to mean it too.
+// The rows of a match, by the constructor that they test for.
+struct Rows<'a> {
+    rows: Vec<Row>,
+    named: Vec<(&'a str, u32)>,
+    /// These apply to every constructor.
+    any: Vec<u32>,
+}
+
+impl<'a> Rows<'a> {
+    fn new(ast: &s::Ast<'a>, rows: Vec<Row>) -> Self {
+        let (mut named, mut any) = (vec![], vec![]);
+        for (i, row) in rows.iter().enumerate() {
+            let name = match row.test {
+                Some(Test::Nat(n)) => if n == 0 { "Zero" } else { "Succ" },
+                Some(Test::Path(pat)) if let Pattern::Path(path, _) = &ast[pat].kind => ast[path.last().unwrap().kind],
+                _ => { any.push(i as u32); continue }
+            };
+            named.push((name, i as u32));
+        }
+        named.sort_unstable();
+        Self { rows, named, any }
+    }
+
+    /// The rows for a constructor, in order.
+    fn of(&self, name: &str) -> impl Iterator<Item = &Row> {
+        let from = self.named.partition_point(|r| r.0 < name);
+        let mut found: Vec<_> = self.named[from..].iter().take_while(|r| r.0 == name).map(|r| r.1).chain(self.any.iter().copied()).collect();
+        found.sort_unstable();
+        found.into_iter().map(|i| &self.rows[i as usize])
+    }
+}
+
+/// One constructor of a match, around an arm. Later splits can take its fields
+/// apart. Nothing here is updated for that. See [Elab::standing].
+pub(super) struct Split {
+    refined: Option<Refined>,
+    /// How many entries the context had with the fields.
+    depth: usize,
+    /// The positions whose bindings are generalized. Copies of them follow.
+    moved: Vec<usize>,
+}
+
+/// A context position that was split, with the constructor that stands there in
+/// this branch. Values that depend on the position have the constructor in their
+/// types, so its name has to mean it too.
 #[derive(Clone, Copy)]
 struct Refined {
     pos: usize,
     value: E,
-    depth: usize,
     // The constructor's own type, where its indices can differ from the ones
     // that the position was declared with.
     ty: Option<E>,
+}
+
+/// What a name means now, after all splits.
+#[derive(Clone, Copy)]
+pub(super) struct Standing {
+    pub pos: usize,
+    pub value: E,
+    pub ty: E,
 }
 
 #[derive(Clone, Copy)]
@@ -1294,7 +1344,7 @@ impl Elab<'_, '_> {
             rows.push(Row { arm: i, test, columns: vec![], bindings: vec![] });
         }
         let mut matrix = Matrix {
-            arms, nat_motive: None, rebind: vec![], refined: vec![], used: vec![false; arms.len()],
+            arms, nat_motive: None, rebind: vec![], first: self.splits.len(), used: vec![false; arms.len()],
             general, varied, recursive, below, dependent,
             inferred: expected.is_none().then_some(goal),
         };
@@ -1448,7 +1498,7 @@ impl Elab<'_, '_> {
             rows.push(row);
         }
         let mut matrix = Matrix {
-            arms, nat_motive: None, rebind: vec![], refined: vec![], used: vec![false; arms.len()],
+            arms, nat_motive: None, rebind: vec![], first: self.splits.len(), used: vec![false; arms.len()],
             general: vec![], varied: 0, below: false, dependent: false,
             recursive: self.function.is_some_and(|(_, target)| target == scrutinee),
             inferred: expected.is_none().then_some(inner),
@@ -1459,7 +1509,7 @@ impl Elab<'_, '_> {
         let mut result = if let Some(pos) = first {
             self.split_together(scrutinee, pos, rows, inner, &mut matrix, d)?
         } else {
-            self.specialized_branch(&rows, ("", 0, 0), inner, &mut matrix, d, &[])?
+            self.specialized_branch(&Rows::new(self.ast, rows), ("", 0, 0), inner, &mut matrix, d, &[])?
         };
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
         self.ctx.truncate(outer);
@@ -1625,7 +1675,7 @@ impl Elab<'_, '_> {
     // Check an arm of a split that may also collect what lies below.
     #[allow(clippy::too_many_arguments)]
     fn collected(
-        &mut self, rows: &[Row], ctor: (&str, usize, usize), refined: Option<Refined>,
+        &mut self, rows: &Rows<'_>, ctor: (&str, usize, usize), refined: Option<Refined>,
         goal: E, below: bool, matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         if !below { return self.branch(rows, ctor, refined, goal, matrix, d) }
@@ -1644,7 +1694,7 @@ impl Elab<'_, '_> {
             let mut path = parent.below.clone().unwrap();
             path.extend(std::iter::repeat_n(true, k + 1));
             if k + 1 < parts.len() { path.push(false); }
-            self.children.push(Child { field: start + field, arity, below: Some(path), split: None, ..parent });
+            self.children.push(Child { field: start + field, arity, below: Some(path), ..parent });
         }
     }
 
@@ -1654,7 +1704,7 @@ impl Elab<'_, '_> {
             && let Var(index) = self.a.get(x)
         {
             self.children.push(Child {
-                parameter: n - 1 - index as usize, field: n, ih: n + 1, varied, arity: 0, below: self.deep.then(Vec::new), split: None,
+                parameter: n - 1 - index as usize, field: n, ih: n + 1, varied, arity: 0, below: self.deep.then(Vec::new),
             });
         } else if self.deep {
             self.part_children(x, n, &[(0, 0, 0)]);
@@ -1688,6 +1738,7 @@ impl Elab<'_, '_> {
                 _ => {}
             }
         }
+        let rows = Rows::new(self.ast, rows);
         if self.a.get(ty) == Nat {
             // Every specialization of a constant Nat motive is Nat, even
             // under the step binders. Share the closed lambda across splits.
@@ -1727,13 +1778,13 @@ impl Elab<'_, '_> {
                 (base, ih, self.a.put(App(lifted, succ))?)
             };
             let zero = self.a.put(Zero)?;
-            let zero = self.refined(x, self.ctx.len(), zero);
+            let zero = self.refined(x, self.ctx.len(), zero, None);
             let base = self.collected(&rows, ("Zero", 0, 0), zero, base_ty, below, matrix, d + 1)?;
             let saved = self.children.len();
             self.nat_child(x, matrix.recursive && annotation.is_none(), matrix.varied);
             let k = self.a.put(Var(1))?;
             let succ = self.a.put(Succ(k))?;
-            let succ = self.refined(x, self.ctx.len(), succ).map(|r| Refined { depth: r.depth + 2, ..r });
+            let succ = self.refined(x, self.ctx.len(), succ, None);
             self.ctx.push((None, ty));
             self.ctx.push((None, ih));
             let step = self.collected(&rows, ("Succ", 1, 1), succ, expected, below, matrix, d + 1)?;
@@ -1743,7 +1794,7 @@ impl Elab<'_, '_> {
             return self.a.put(ElimNat(motive, base, step, x));
         }
         // `match h {}`, where `h` is a contradiction.
-        if rows.is_empty() && matches!(self.a.get(ty), Empty(_)) {
+        if rows.rows.is_empty() && matches!(self.a.get(ty), Empty(_)) {
             let body = self.a.shift(goal, 1)?;
             let motive = self.a.put(Lam(ty, body))?;
             return self.a.put(ElimEmpty(motive, x))
@@ -1854,7 +1905,7 @@ impl Elab<'_, '_> {
                     for (index, &(pos, _, arity)) in shape.children.iter().enumerate() {
                         self.children.push(Child {
                             parameter, varied: matrix.varied, field: start + pos, ih: start + n + index, arity,
-                            below: self.deep.then(Vec::new), split: None,
+                            below: self.deep.then(Vec::new),
                         });
                     }
                 } else if self.deep && family.members == 1 && family.indices == 0 {
@@ -1868,8 +1919,7 @@ impl Elab<'_, '_> {
                     value = self.a.put(App(value, field))?;
                 }
                 let result = self.a.shift(t, ih as u32)?;
-                let refined = (member == id && follows).then(|| self.refined(x, start, value)).flatten()
-                    .map(|r| Refined { depth: start + n + ih, ty: (family.indices != 0).then_some(result), ..r });
+                let refined = (member == id && follows).then(|| self.refined(x, start, value, (family.indices != 0).then_some(result))).flatten();
                 let minor = if split.is_some() && impossible[k] {
                     self.a.put(Triv(level))?
                 } else if let Some(case) = split
@@ -1948,7 +1998,7 @@ impl Elab<'_, '_> {
     // index as a field is split on that field too: in the arm, the field is
     // `k`. `None` leaves an index of any other form to the general split.
     fn split_case(
-        &mut self, (x, ty): (E, E), case: KnownIndex, rows: &[Row], goal: E,
+        &mut self, (x, ty): (E, E), case: KnownIndex, rows: &Rows<'_>, goal: E,
         matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<Option<E>> {
         let KnownIndex::Case { family: cases, ls: case_ls, k } = case else { return Ok(None) };
@@ -2032,17 +2082,16 @@ impl Elab<'_, '_> {
             };
             let arm = |s: &mut Self, value: E, result: E, known: Option<Refined>, matrix: &mut Matrix<'_>| -> Result<E> {
                 let result = s.a.shift(result, ih as u32)?;
-                let refined = s.refined(x, start, value)
-                    .map(|r| Refined { depth: start + n + ih, ty: Some(result), ..r });
+                let refined = s.refined(x, start, value, Some(result));
                 let expected = s.a.abstract_vars(goal, &[x])?;
                 let expected = s.a.put(Lam(ty, expected))?;
                 let expected = s.a.shift(expected, (n + ih) as u32)?;
                 let Lam(_, expected) = s.a.get(expected) else { unreachable!() };
                 let expected = s.a.sub(expected, value)?;
-                let before = matrix.refined.len();
-                matrix.refined.extend(known);
+                let before = s.splits.len();
+                s.splits.extend(known.map(|known| Split { refined: Some(known), depth: start + n + ih, moved: vec![] }));
                 let body = s.branch(rows, (&shape.name, n, ih), refined, expected, matrix, d + 1)?;
-                matrix.refined.truncate(before);
+                s.splits.truncate(before);
                 Ok(body)
             };
             let minor = match place {
@@ -2081,7 +2130,7 @@ impl Elab<'_, '_> {
                         self.push_children(&shape.children, start, &[motive], params.len())?;
                         let body = if c == k {
                             let value = built(self, Some((f, known)))?;
-                            let field = Refined { pos: start + f, value: known, depth: start + n + ih, ty: None };
+                            let field = Refined { pos: start + f, value: known, ty: None };
                             arm(self, value, result, Some(field), matrix)?
                         } else { triv };
                         let body = self.a.bind(&self.ctx[after..], body)?;
@@ -2108,20 +2157,47 @@ impl Elab<'_, '_> {
     }
 
     // `value` stands for the variable `x` of a context of `depth`.
-    fn refined(&self, x: E, depth: usize, value: E) -> Option<Refined> {
+    fn refined(&self, x: E, depth: usize, value: E, ty: Option<E>) -> Option<Refined> {
         let Var(i) = self.a.get(x) else { return None };
-        Some(Refined { pos: depth - 1 - i as usize, value, depth, ty: None })
+        Some(Refined { pos: depth - 1 - i as usize, value, ty })
     }
 
-    // The constructor and its type, in the present context.
-    fn standing(&mut self, r: Refined) -> Result<(E, E)> {
+    // Which of the splits from `first` on put a constructor at a position.
+    pub(super) fn split_at(&self, first: usize, mut pos: usize) -> Option<usize> {
+        (first..self.splits.len()).rev().find(|&i| {
+            let split = &self.splits[i];
+            if let Some(&before) = pos.checked_sub(split.depth).and_then(|j| split.moved.get(j)) { pos = before; }
+            split.refined.is_some_and(|r| r.pos == pos)
+        })
+    }
+
+    // The constructors that the splits from `first` on found, in the present
+    // context. A later split may have taken a field of one apart, or have moved
+    // something it mentions, so this goes from the last split to the first.
+    pub(super) fn standing(&mut self, first: usize) -> Result<Vec<Standing>> {
         let here = self.ctx.len();
-        let value = self.a.shift(r.value, (here - r.depth) as u32)?;
-        let ty = match r.ty {
-            Some(ty) => self.a.shift(ty, (here - r.depth) as u32)?,
-            None => self.a.shift(self.ctx[r.pos].1, (here - r.pos) as u32)?,
-        };
-        Ok((value, ty))
+        // What the entries at some positions became, and where.
+        let (mut new, mut place) = (HashMap::default(), HashMap::<usize, usize>::default());
+        let mut found = vec![];
+        for split in self.splits[first..].iter().rev() {
+            for (j, &pos) in split.moved.iter().enumerate() {
+                let copy = split.depth + j;
+                let value = match new.get(&copy) { Some(&value) => value, None => self.a.put(Var((here - 1 - copy) as u32))? };
+                new.insert(pos, value);
+                place.insert(pos, place.get(&copy).copied().unwrap_or(copy));
+            }
+            let Some(r) = split.refined else { continue };
+            let pos = place.get(&r.pos).copied().unwrap_or(r.pos);
+            let value = self.a.transport(r.value, split.depth, here, &new)?;
+            let ty = match r.ty {
+                Some(ty) => self.a.transport(ty, split.depth, here, &new)?,
+                None => self.a.shift(self.ctx[pos].1, (here - pos) as u32)?,
+            };
+            new.insert(r.pos, value);
+            found.push(Standing { pos, value, ty });
+        }
+        found.reverse();
+        Ok(found)
     }
 
     fn specialize(&mut self, motive: E, start: usize, ty: E, params: usize, value: E) -> Result<E> {
@@ -2228,40 +2304,17 @@ impl Elab<'_, '_> {
     }
 
     fn branch(
-        &mut self, rows: &[Row], (name, fields, ih): (&str, usize, usize), refined: Option<Refined>,
+        &mut self, rows: &Rows<'_>, (name, fields, ih): (&str, usize, usize), refined: Option<Refined>,
         goal: E, matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         let start = self.ctx.len();
         let pending = std::mem::take(&mut matrix.rebind);
+        self.splits.push(Split { refined, depth: start, moved: pending.clone() });
         // The copies below take the place of the bindings they generalize.
-        let saved = (matrix.refined.clone(), self.children.clone());
-        let moved = |pos: usize| pending.binary_search(&pos).map_or(pos, |i| start + i);
-        let old = pending.iter().map(|&pos| self.a.put(Var((start - 1 - pos) as u32))).collect::<Result<Vec<_>>>()?;
-        // Earlier constructors contain the field that is split now.
-        let inner = match refined {
-            Some(r) => Some((self.a.put(Var((start - 1 - r.pos) as u32))?, r.value)),
-            None => None,
-        };
-        for r in &mut matrix.refined {
-            for e in [Some(&mut r.value), r.ty.as_mut()].into_iter().flatten() {
-                *e = self.a.shift(*e, (start - r.depth) as u32)?;
-                if let Some((x, split)) = inner {
-                    *e = self.a.abstract_vars(*e, &[x])?;
-                    *e = self.a.sub(*e, split)?;
-                }
-            }
-            r.depth = start;
-        }
-        matrix.refined.extend(refined);
-        for r in &mut matrix.refined {
-            for e in [Some(&mut r.value), r.ty.as_mut()].into_iter().flatten() {
-                *e = self.a.abstract_vars(*e, &old)?;
-            }
-            (r.pos, r.depth) = (moved(r.pos), start + pending.len());
-        }
-        for c in self.children.iter_mut() {
+        let children = (!pending.is_empty()).then(|| self.children.clone());
+        for c in self.children.iter_mut().filter(|_| !pending.is_empty()) {
+            let moved = |pos: usize| pending.binary_search(&pos).map_or(pos, |i| start + i);
             (c.field, c.ih) = (moved(c.field), moved(c.ih));
-            c.split = matrix.refined.iter().rev().find(|r| r.pos == c.field).map(|r| (r.value, r.depth));
         }
         let mut target = goal;
         let moves = self.moved.len();
@@ -2275,21 +2328,22 @@ impl Elab<'_, '_> {
         let value = self.specialized_branch(rows, (name, fields, ih), target, matrix, d, &pending)?;
         self.moved.truncate(moves);
         matrix.rebind = pending;
-        (matrix.refined, *self.children) = saved;
+        self.splits.pop();
+        if let Some(children) = children { *self.children = children; }
         let value = self.a.bind(&self.ctx[start..], value)?;
         self.ctx.truncate(start);
         Ok(value)
     }
 
     fn specialized_branch(
-        &mut self, rows: &[Row], (name, fields, ih): (&str, usize, usize),
+        &mut self, rows: &Rows<'_>, (name, fields, ih): (&str, usize, usize),
         goal: E, matrix: &mut Matrix<'_>, d: usize, pending: &[usize],
     ) -> Result<E> {
         self.a.tick(d)?;
         let rebound = self.ctx.len() - pending.len();
         let start = rebound - fields - ih;
         let mut selected = vec![];
-        for row in rows {
+        for row in rows.of(name) {
             self.a.tick(d)?;
             let mut row = row.clone();
             if !pending.is_empty() {
@@ -2303,12 +2357,8 @@ impl Elab<'_, '_> {
                 Some(Test::Path(pat)) => (pat, 0),
                 Some(Test::Tuple(pat, from)) => (pat, from),
                 Some(Test::Nat(n)) => {
-                    if n == 0 && name == "Zero" {
-                        selected.push(row);
-                    } else if n > 0 && name == "Succ" {
-                        row.columns.insert(0, (start, Test::Nat(n - 1)));
-                        selected.push(row);
-                    }
+                    if n > 0 { row.columns.insert(0, (start, Test::Nat(n - 1))); }
+                    selected.push(row);
                     continue;
                 }
                 None => {
@@ -2318,10 +2368,7 @@ impl Elab<'_, '_> {
             };
             let mut rest = None;
             let ps = match &self.ast[pat].kind {
-                Pattern::Path(path, ps) => {
-                    if self.ast[path.last().unwrap().kind] != name { continue }
-                    ps.as_deref().unwrap_or_default()
-                }
+                Pattern::Path(_, ps) => ps.as_deref().unwrap_or_default(),
                 // In `⟨x, hx, hy⟩` the last field is itself `⟨hx, hy⟩`.
                 Pattern::Tuple(ps) if fields > 0 && ps.len() - from > fields => {
                     rest = Some((start + fields - 1, Test::Tuple(pat, from + fields - 1)));
@@ -2430,10 +2477,16 @@ impl Elab<'_, '_> {
         let mut names = heather_k1::hash::HashSet::default();
         let lets = self.lets.len();
         let mut aliased = vec![];
+        // The generalized parameters have the constructor in their types, and
+        // so has the goal. A final `_` has no other name for the value.
+        let all = !matrix.general.is_empty()
+            || matrix.dependent && matches!(self.ast[matrix.arms[first.arm].kind.pat].kind, Pattern::Wild);
+        let known = if all || first.bindings.iter().any(|b| self.split_at(matrix.first, b.0).is_some()) {
+            self.standing(matrix.first)?
+        } else { vec![] };
         for &(pos, name) in &first.bindings {
             ensure(first.bindings.len() == 1 || names.insert(name), "duplicate binder")?;
-            if let Some(&r) = matrix.refined.iter().rev().find(|r| r.pos == pos) {
-                let (value, ty) = self.standing(r)?;
+            if let Some(&Standing { value, ty, .. }) = known.iter().rev().find(|k| k.pos == pos) {
                 self.lets.push((Some(name), self.ctx.len(), value, ty));
                 aliased.push(pos);
                 continue
@@ -2446,15 +2499,10 @@ impl Elab<'_, '_> {
             self.lets.push((Some(name), self.ctx.len(), value, ty));
             aliased.push(pos);
         }
-        // The generalized parameters have the constructor in their types, and
-        // so has the goal. A final `_` has no other name for the value.
-        if !matrix.general.is_empty()
-            || matrix.dependent && matches!(self.ast[matrix.arms[first.arm].kind.pat].kind, Pattern::Wild)
-        {
-            for &r in &matrix.refined {
-                let Some(name) = self.ctx[r.pos].0 else { continue };
+        if all {
+            for &Standing { pos, value, ty } in &known {
+                let Some(name) = self.ctx[pos].0 else { continue };
                 if first.bindings.iter().any(|b| b.1 == name) { continue }
-                let (value, ty) = self.standing(r)?;
                 self.lets.push((Some(name), self.ctx.len(), value, ty));
             }
         }

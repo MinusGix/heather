@@ -55,11 +55,11 @@ pub const CASES: &[Case] = &[
         join(n, ", ", |i| format!("p{}: λ a => Refl()", i + 1)))),
     case("constructors", 10, |n| format!("inductive T {{ {} }}\nfn code(t: T) → Nat {{ match t {{ {} }} }}",
         join(n, ", ", |i| format!("K{i}")), join(n, ", ", |i| format!("K{i} => {i}")))),
-    Case { issue: Some(("match-arms-quadratic", &[0])), ..case("pairs of constructors", 4, |n| {
+    case("pairs of constructors", 4, |n| {
         let arms = join(n, ", ", |i| format!("K{i} => {i}"));
         format!("inductive T {{ {} }}\nfn code(s, t: T) → Nat {{ match s {{ {} }} }}",
             join(n, ", ", |i| format!("K{i}")), join(n, ", ", |i| format!("K{i} => match t {{ {arms} }}")))
-    }) },
+    }),
     case("mutual types", 5, |n| format!("mutual {{ inductive A {{ Leaf, {} }} inductive B {{ Tip, {} }} }}",
         join(n, ", ", |i| format!("A{i}(b: B)")), join(n, ", ", |i| format!("B{i}(a: A)")))),
     case("instances", 20, |n| format!("class Pick<A> {{ pick as +: A → A → A }}\n{}\nfn use(x: T0) → T0 {{ x + x }}",
@@ -86,9 +86,9 @@ pub const CASES: &[Case] = &[
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
     case("nested calls", 20, |n| format!("fn f(x: Nat) → Nat {{ {}x{} }}", "Succ(".repeat(n), ")".repeat(n))),
-    Case { issue: Some(("match-arms-quadratic", &[0])), ..case("number patterns", 10, |n| format!("fn code(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}", join(n, ", ", |i| format!("{i} => {}", n - i)))) },
-    Case { issue: Some(("match-arms-quadratic", &[0])), ..case("nested patterns", 4, |n| format!("fn deep(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}",
-        join(n, ", ", |i| format!("{}Zero{} => {i}", "Succ(".repeat(i), ")".repeat(i))))) },
+    case("number patterns", 10, |n| format!("fn code(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}", join(n, ", ", |i| format!("{i} => {}", n - i)))),
+    case("nested patterns", 4, |n| format!("fn deep(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}",
+        join(n, ", ", |i| format!("{}Zero{} => {i}", "Succ(".repeat(i), ")".repeat(i))))),
     case("class bounds", 20, |n| format!("class C<A> {{ op as +: A → A → A }}\nfn g0<A: C>(x: A) → A {{ x + x }}\n{}",
         join(n, "\n", |i| format!("fn g{}<A: C>(x: A) → A {{ g{i}(x) + g{i}(x) }}", i + 1)))),
     case("grind", 4, |n| format!("axiom f(n: Nat): Nat;\ntheorem t({}: Nat, {}): f(a0) == f(a{n}) {{ by grind }}",

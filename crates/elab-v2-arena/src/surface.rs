@@ -629,10 +629,12 @@ impl Elab<'_, '_> {
     }
 
     fn split_child(&mut self, value: E) -> Result<Option<usize>> {
+        if !self.children.iter().any(|c| self.split_at(0, c.field).is_some()) { return Ok(None) }
+        let known = self.standing(0)?;
         for i in 0..self.children.len() {
-            let Child { field, split: Some((split, depth)), .. } = self.children[i] else { continue };
-            let split = self.a.shift(split, (self.ctx.len() - depth) as u32)?;
-            if self.a.alike(split, value)? { return Ok(Some(field)) }
+            let field = self.children[i].field;
+            let Some(split) = known.iter().rev().find(|k| k.pos == field) else { continue };
+            if self.a.alike(split.value, value)? { return Ok(Some(field)) }
         }
         Ok(None)
     }

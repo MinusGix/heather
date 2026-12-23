@@ -796,7 +796,7 @@ impl Arena {
             Op::Shift(n) if sharing => Some((0, n, x, cut)),
             Op::Sub(a) if sharing => Some((1, a.0, x, cut)),
             Op::Drop if sharing => Some((2, 0, x, cut)),
-            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if sharing => Some((3, self.rewrites, x, cut)),
+            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) | Op::Move(..) if sharing => Some((3, self.rewrites, x, cut)),
             _ => None,
         };
         if let Some(y) = key.and_then(|k| self.moved.get(k)) { return Ok(y); }
@@ -821,6 +821,14 @@ impl Arena {
                     Some(j) => cut + j as u32,
                     None => i.checked_add(vars.len() as u32).ok_or("index overflow")?,
                 }),
+                Op::Move(from, to, new) => {
+                    let pos = from.checked_sub(i - cut + 1).ok_or("invalid context position")?;
+                    match new.get(&(pos as usize)) {
+                        Some(&value) if cut == 0 => return Ok(value),
+                        Some(&value) => return self.walk(value, 0, d + 1, Op::Shift(cut)),
+                        None => Var(cut + to - 1 - pos),
+                    }
+                }
                 Op::Zonk => Var(i),
             },
             n => n.map(|y, bind| go(y, cut + bind))?,
@@ -928,6 +936,12 @@ impl Arena {
             _ => None,
         }).collect();
         self.rewrite(body, 0, Op::Abstract(&vars))
+    }
+
+    /// Put a term of a context with `from` entries into one with `to`, which only
+    /// adds some. `new` has what the entries at some positions became.
+    pub(super) fn transport(&mut self, x: ExprId, from: usize, to: usize, new: &HashMap<usize, ExprId>) -> Result<ExprId> {
+        self.rewrite(x, 0, Op::Move(from as u32, to as u32, new))
     }
 
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
@@ -1814,6 +1828,9 @@ enum Op<'a> {
     Apply(&'a [ExprId]),
     Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),
+    /// Out of a context with so many entries into one with so many. Some of the
+    /// entries, by position, stand for something else there.
+    Move(u32, u32, &'a HashMap<usize, ExprId>),
     Zonk,
 }
 
