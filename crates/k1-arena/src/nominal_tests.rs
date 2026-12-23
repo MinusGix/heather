@@ -1210,3 +1210,23 @@ fn matching_says_what_the_holes_must_agree_with() {
     assert_eq!(ask(&one, &[0], double(var(0)), lit(4)), Some(vec![(0, double(var(0)), lit(4))]));
     assert_eq!(ask(&[nat(), nat()], &[0], double(var(0)), lit(4)), None);
 }
+
+/// A pair that waits for a hole is refused inside an attempt to compare two
+/// calls by their arguments. That refusal must not outlive the attempt.
+#[test]
+fn matching_forgets_what_an_attempt_refused() {
+    let mut db = Arena::default();
+    let double = |x: Expr| ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), Succ(Succ(var(0)).expr()).expr())), x).expr();
+    insert(&mut db, &Decl::Axiom { univ_params: 0, ty: pi(nat(), nat()) }, GAS).unwrap();
+    let body = lam(nat(), con(0).app(var(0)));
+    insert(&mut db, &Decl::Def { univ_params: 0, ty: pi(nat(), nat()), body, reducible: true }, GAS).unwrap();
+    let mut ask = |f: u32| {
+        let (a, b) = (con(f).app(double(var(0))), con(f).app(lit(4)));
+        let found = db.matching(0, &[nat()], &[0], (&a, &b), &mut k1::Fuel::new(GAS)).unwrap();
+        found.map(|pairs| pairs.into_iter().map(|p| (p.left, p.right)).collect::<Vec<_>>())
+    };
+    let waits = Some(vec![(double(var(0)), lit(4))]);
+    assert_eq!(ask(0), waits);
+    // The same through a definition, which is unfolded after the attempt.
+    assert_eq!(ask(1), waits);
+}
