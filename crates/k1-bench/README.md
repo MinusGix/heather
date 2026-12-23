@@ -3,6 +3,10 @@
 Run from the workspace root on an idle machine. Compare the same build profile,
 CPU and mode across revisions. Unified reads the checked-in Wave files from `crates/k1-corpus/`.
 
+These measure time. How the *number of steps* grows with a program is checked by
+an ordinary test, `crates/k1-corpus/tests/growth.rs`. Its counts are the same on
+every machine. Add a case there when a construct turns out to cost too much.
+
 ```sh
 cargo run --release -p heather-k1-bench -- --quick
 cargo run --release -p heather-k1-bench -- --full --json

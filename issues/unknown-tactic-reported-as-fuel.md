@@ -35,8 +35,8 @@ every tactic after it fails with this message.
 
 So it isn't only about names that don't exist. A `by rw` that passes in its own
 module can fail when the same file is loaded after others. That happened in the
-corpus tests `k1_in_k1`, `std_algebra_itree` and `std_category` when files
-without tactics got their first `by rw`. In `k1_in_k1` the error was `Depth`,
+corpus test `k1_in_k1`, and in two that `crates/k1-cli/tests/library.rs` has
+since replaced, when files without tactics got their first `by rw`. In `k1_in_k1` the error was `Depth`,
 which may need more than gas.
 
 Using `CERTIFICATE_GAS` there gave the right message for the example above. The
