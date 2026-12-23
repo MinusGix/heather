@@ -156,6 +156,8 @@ pub(super) struct Printer<'a> {
     ast: Option<&'a s::Ast<'a>>,
     /// Names of the variables in scope, innermost last.
     scope: Vec<String>,
+    /// The types of those that the printer brought in, by their place there.
+    types: HashMap<usize, E>,
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
     decide: Option<Option<u32>>,
@@ -170,7 +172,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -357,6 +359,7 @@ impl<'a> Printer<'a> {
             let base = choices.clone().next().unwrap();
             (1..).map(|i| format!("{base}{i}")).find(|name| free(name)).unwrap()
         });
+        self.types.insert(self.scope.len(), ty);
         self.scope.push(name.clone());
         name
     }
@@ -778,11 +781,36 @@ impl<'a> Printer<'a> {
         match self.meant(t)? { ("count", given) => given.first().copied(), _ => None }
     }
 
+    /// Whether this is an operator at a type that its operands call something
+    /// else. With `x: Byte`, `BitVec::toNat(x + x)` adds in `BitVec(8)`, and
+    /// `(x + x).toNat()` would add in `Byte`.
+    fn renamed(&mut self, t: E) -> bool {
+        let (Global(id, _), args) = self.a.head_args(t) else { return false };
+        if self.projection(id).is_none() { return false }
+        let Some((_, operands)) = self.operation(t) else { return false };
+        let Some(&carrier) = args.first() else { return false };
+        operands.into_iter().any(|x| self.type_name(x).is_some_and(|name| !matches!(self.a.head_of(carrier), Global(id, _) if id == name)))
+    }
+
+    /// The name of a type that a variable or a call has, such as `Byte`.
+    fn type_name(&mut self, x: E) -> Option<u32> {
+        let ty = match self.a.head_args(x) {
+            (Var(i), args) if args.is_empty() => *self.types.get(&self.scope.len().checked_sub(i as usize + 1)?)?,
+            (Global(id, _), args) => {
+                let signature = self.signature(id)?;
+                if args.len() != signature.domains.len() { return None }
+                signature.result
+            }
+            _ => return None,
+        };
+        match self.a.head_of(ty) { Global(id, _) if self.m.names_type(id) => Some(id), _ => None }
+    }
+
     /// `i.toNat()`, where that is a method of the type of `i`.
     fn counted(&mut self, t: E) -> Option<String> {
         let x = self.position(t)?;
         let Global(id, _) = self.a.head_of(t) else { return None };
-        if self.full || self.projection(id).is_some() || self.is_number(x) { return None }
+        if self.full || self.projection(id).is_some() || self.is_number(x) || self.renamed(x) { return None }
         let name = self.name(id)?;
         let (owner, method) = name.rsplit_once("::")?;
         let signature = self.signature(id)?;
