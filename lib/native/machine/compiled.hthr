@@ -310,6 +310,10 @@ namespace Native {
         more_room(_, _, _, room_enough(target, conv, plans, parts, none, depth, f), f, vs, r, compiled_right(target, conv, plans, parts, ok, depth, f, vs, r, runs_next(program_of(parts), depth)(f, vs, r, h.proof)))
     }
 
-    // What a function returns, its bytes return. For recursive functions `compiled_right` says it, with the depth.
-    theorem native_answers(target: Target, parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), ok: (compile_native(target, parts)).ok = true, none: no_recursion(compile_native(target, parts), parts) = true, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, parts), room(compile_native(target, parts), len(parts))(n.routine), n.routine, vs, r) { compiled_returns(target, usual_convention, choose_plan(usual_convention), parts, ok, none, n.routine, vs, r, h) }
+    theorem le_same(a, b: Nat, h: a = b): a <= b { eq_subst_r(λ(b: Nat) => a <= b, h, le_refl(a)) }
+
+    // What a function returns, its bytes return, with this many words of stack for the
+    // routines that it calls. For a recursive function `compiled_right` says it, with the
+    // depth.
+    theorem native_answers(target: Target, parts: List<Part>, { A: Sort }, { f: A }, n: NativeCode(A, f), words: Nat, ok: (compile_native(target, parts)).ok = true, none: no_recursion(compile_native(target, parts), parts) = true, need: room(compile_native(target, parts), len(parts))(n.routine) = words, vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(program_of(parts))(n.routine, vs, r)): Answers(compile_native(target, parts), words, n.routine, vs, r) { more_room(_, _, _, le_same(_, _, need), n.routine, vs, r, compiled_returns(target, usual_convention, choose_plan(usual_convention), parts, ok, none, n.routine, vs, r, h)) }
 }
