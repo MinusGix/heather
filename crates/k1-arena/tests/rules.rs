@@ -240,8 +240,98 @@ fn eliminators_over_families() {
         ("at another type", lit(7), con(w.a), Mismatch),
         ("equal to the next", refl(nat(), lit(7)), id(nat(), lit(7), lit(8)), Mismatch),
         ("zero is no successor", refl(nat(), lit(0)), id(nat(), lit(0), succ(n())), Mismatch),
+        ("large numbers that differ", refl(nat(), NatBig(vec![5, 1]).expr()), id(nat(), NatBig(vec![5, 1]).expr(), NatBig(vec![6, 1]).expr()), Mismatch),
+        ("a large number and a small one", refl(nat(), NatBig(vec![5, 1]).expr()), id(nat(), NatBig(vec![5, 1]).expr(), lit(5)), Mismatch),
         ("2^64 isn't 0", refl(nat(), NatBig(vec![0, 1]).expr()), id(nat(), NatBig(vec![0, 1]).expr(), lit(0)), Mismatch),
     ]);
+}
+
+/// Parts that would compute to the right thing but have no type themselves. If a
+/// kernel looks at what they compute to only, it takes these.
+#[test]
+fn parts_without_a_type() {
+    let w = &mut world();
+    // `(λ (_ : A). t) 0`, where 0 isn't in A.
+    let (a, x) = (con(w.a), con(w.x));
+    let odd = |t: Expr| lam(a.clone(), t).app(lit(0));
+    let (n, bad, five) = (|| con(w.n), || odd(nat()), || odd(lit(5)));
+    let (squash, none, strict) = (|| Squash(nat()).expr(), || empty(0), || SEmpty(L::zero()).expr());
+    let from_n = |t: Expr| id(t, n(), v(0));
+    let pack = |t: Expr, x: Expr| MkSquash(t, x).expr();
+    let keep = || lam(nat(), lam(nat(), v(0)));
+    let sum = |a: Expr, b: Expr| Sigma(a, b).expr();
+    let refuse = |w: &World, cases: Vec<(&str, Expr, Expr)>| for (name, term, ty) in cases {
+        w.k.refuses(name, "a part without a type", &def(ty, term), Mismatch);
+    };
+    refuse(w, vec![
+        ("function type, left", pi(bad(), nat()), sort(0)),
+        ("function type, right", pi(nat(), bad()), sort(0)),
+        ("λ, its domain", lam(bad(), v(0)), pi(nat(), nat())),
+        ("λ, its domain, applied", lam(bad(), v(0)).app(lit(1)), nat()),
+        ("λ, its body", lam(nat(), five()), pi(nat(), nat())),
+        ("application, the function", odd(con(w.f)).app(n()), nat()),
+        ("application, the argument", con(w.f).app(five()), nat()),
+        ("an argument that is dropped", lam(nat(), lit(1)).app(five()), nat()),
+        ("pair type, left", sum(bad(), nat()), sort(0)),
+        ("pair type, right", sum(nat(), bad()), sort(0)),
+        ("pair, its type", Pair(sum(bad(), nat()), lit(1), lit(1)).expr(), sum(nat(), nat())),
+        ("pair, the first", Pair(sum(nat(), nat()), five(), lit(1)).expr(), sum(nat(), nat())),
+        ("pair, the second", Pair(sum(nat(), nat()), lit(1), five()).expr(), sum(nat(), nat())),
+        ("a second part that is dropped", Fst(Pair(sum(nat(), nat()), lit(1), five()).expr()).expr(), nat()),
+        ("equality, its type", id(bad(), n(), n()), sort(0)),
+        ("equality, left", id(nat(), five(), n()), sort(0)),
+        ("equality, right", id(nat(), n(), five()), sort(0)),
+        ("Refl, its type", refl(bad(), n()), id(nat(), n(), n())),
+        ("Refl, its side", refl(nat(), five()), id(nat(), lit(5), lit(5))),
+        ("strict equality, its type", SEq(bad(), n(), n()).expr(), sort(0)),
+        ("SRefl, its type", SRefl(bad(), n()).expr(), SEq(nat(), n(), n()).expr()),
+        ("squash", Squash(bad()).expr(), sort(0)),
+        ("MkSquash, its type", pack(bad(), n()), squash()),
+        ("MkSquash, its value", pack(nat(), five()), squash()),
+        ("a successor", succ(five()), nat()),
+        ("ElimEmpty, its value", ElimEmpty(lam(none(), nat()), odd(con(w.e))).expr(), nat()),
+        ("ElimEmpty, the domain of its family", ElimEmpty(lam(odd(none()), nat()), con(w.e)).expr(), nat()),
+        ("ElimEmpty, its family", ElimEmpty(lam(none(), bad()), con(w.e)).expr(), nat()),
+        ("ElimEmpty, its family as a whole", ElimEmpty(odd(lam(none(), nat())), con(w.e)).expr(), nat()),
+        ("ElimSEmpty, its family", ElimSEmpty(lam(strict(), bad()), con(w.se)).expr(), nat()),
+        ("ElimNat, the domain of its family", ElimNat(lam(bad(), nat()), lit(0), keep(), n()).expr(), nat()),
+        ("ElimNat, its family", ElimNat(lam(nat(), bad()), lit(0), keep(), n()).expr(), nat()),
+        ("ElimNat, its base", ElimNat(lam(nat(), nat()), five(), keep(), n()).expr(), nat()),
+        ("ElimNat, its step", ElimNat(lam(nat(), nat()), lit(0), odd(keep()), n()).expr(), nat()),
+        ("ElimNat, its number", ElimNat(lam(nat(), nat()), lit(0), keep(), five()).expr(), nat()),
+        ("a step that is dropped", ElimNat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), five())), lit(0)).expr(), nat()),
+        ("J, the first domain of its family", J(lam(bad(), lam(from_n(nat()), nat())), lit(0), refl(nat(), n())).expr(), nat()),
+        ("J, the second", J(lam(nat(), lam(from_n(bad()), nat())), lit(0), refl(nat(), n())).expr(), nat()),
+        ("J, its family", J(lam(nat(), lam(from_n(nat()), bad())), lit(0), refl(nat(), n())).expr(), nat()),
+        ("J, its base", J(lam(nat(), lam(from_n(nat()), nat())), five(), refl(nat(), n())).expr(), nat()),
+        ("J, its path", J(lam(nat(), lam(from_n(nat()), nat())), lit(0), odd(refl(nat(), n()))).expr(), nat()),
+        ("ElimSquash, the domain of its family", ElimSquash(lam(odd(squash()), nat()), lam(nat(), pack(nat(), v(0))), con(w.sq)).expr(), squash()),
+        ("ElimSquash, its family", ElimSquash(lam(squash(), bad()), lam(nat(), pack(nat(), v(0))), con(w.sq)).expr(), squash()),
+        ("ElimSquash, its branch", ElimSquash(lam(squash(), nat()), odd(lam(nat(), pack(nat(), v(0)))), con(w.sq)).expr(), squash()),
+        ("ElimSquash, its value", ElimSquash(lam(squash(), nat()), lam(nat(), pack(nat(), v(0))), odd(con(w.sq))).expr(), squash()),
+        ("UnsquashEmpty", UnsquashEmpty(odd(con(w.none))).expr(), none()),
+        ("the type of a definition", lit(0), bad()),
+    ]);
+    let eta = |fields| Decl::IndBlock({ let Decl::IndBlock(b) = block(true, vec![], vec![(fields, vec![])]) else { unreachable!() }; b });
+    let co = |params, indices, fields| Decl::CoInd(CoIndDecl { univ_params: 0, params, indices, sort: L::zero(), fields });
+    let list = |field: FieldDecl| family(vec![], vec![nat()], 0, vec![(vec![field], vec![lit(0)])]);
+    for (name, d) in [
+        ("axiom", axiom(bad())),
+        ("theorem", theorem(bad(), lit(0))),
+        ("a parameter", family(vec![bad()], vec![], 0, vec![])),
+        ("an index", family(vec![], vec![bad()], 0, vec![])),
+        ("a field", family(vec![], vec![], 0, vec![(vec![Plain(bad())], vec![])])),
+        ("a field of a structure", eta(vec![Plain(bad())])),
+        ("an argument of a recursive field", list(rec(0, vec![bad()], vec![lit(0)]))),
+        ("an index of a recursive field", list(rec(0, vec![], vec![five()]))),
+        ("an index of the result", family(vec![], vec![nat()], 0, vec![(vec![], vec![five()])])),
+        ("a parameter of a coinductive type", co(vec![bad()], vec![], vec![])),
+        ("an index of a coinductive type", co(vec![], vec![bad()], vec![])),
+        ("a field of a coinductive type", co(vec![], vec![], vec![Plain(bad())])),
+        ("an argument of a recursive field", co(vec![], vec![], vec![rec(0, vec![bad()], vec![])])),
+        ("an index of a recursive field", co(vec![], vec![nat()], vec![rec(0, vec![], vec![five()])])),
+    ] { w.k.refuses(name, "a part without a type", &d, Mismatch); }
+    w.k.takes("the same with a type", &def(nat(), lam(a, lit(5)).app(x)));
 }
 
 /// `lam(x: T, Refl x)` proves `x = y` at `T` when they are convertible.
