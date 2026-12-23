@@ -664,3 +664,17 @@ fn coinductive_types() {
         bad("what it shows isn't what it is", same(con(x), make(lam(nat(), head(con(x))), lam(nat(), v(0)), lit(0)))),
     ]);
 }
+
+/// Only a term that has a type can be reduced.
+#[test]
+fn reduction_needs_a_type() {
+    let w = &world();
+    let (good, bad) = (lam(nat(), succ(v(0))).app(lit(1)), lam(nat(), lit(1)).app(con(w.x)));
+    assert_eq!(w.k.0.whnf(0, &bad, GAS), Err(Mismatch));
+    for db in &w.k.1 {
+        let mut db = db.copy();
+        let (good, bad) = (db.import(&good).unwrap(), db.import(&bad).unwrap());
+        assert_eq!(db.whnf(0, good, GAS), Ok(succ(lit(1))));
+        assert_eq!(db.whnf(0, bad, GAS), Err(Mismatch));
+    }
+}
