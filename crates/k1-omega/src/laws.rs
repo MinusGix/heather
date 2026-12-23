@@ -93,6 +93,8 @@ pub(super) enum Aux {
     EvalMul = 1, MulOne, MulZero, Distrib, Spread, Product, Scale, Pad,
 }
 impl NatArithLemmas {
+    /// The law that `x*y` is what recursion on `x` computes.
+    pub fn mul_value(&self) -> Result<u32> { self.lt.checked_add(Aux::EvalMul as u32).ok_or(Overflow) }
     pub(super) fn aux(&self, law: Aux) -> Result<Expr> {
         Ok(c(self.lt.checked_add(law as u32).ok_or(Overflow)?))
     }

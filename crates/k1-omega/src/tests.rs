@@ -364,7 +364,7 @@ fn refute_before_disequalities() {
         vec![n(), eq(t.m(lit(2), v(0)), lit(1))],
     ] {
         ctx.extend(vec![ne(lit(0), lit(1)); 20]);
-        let proof = t.l.prove_with_limit(&ctx, &bot(), FUEL, 1).unwrap();
+        let proof = t.l.prove_with_limit(&ctx, &bot(), FUEL, 1, COUNTED).unwrap();
         t.env.add(&proof, FUEL).unwrap();
     }
 }
@@ -443,9 +443,32 @@ reject!(split_sat, t, 2, [eq(t.add(t.m(lit(2), v(0)), t.m(lit(3), v(1))), lit(3)
 #[test]
 fn cut_budget() {
     let mut t = Fixture::new();
+    // Repeating a claim costs nothing.
     let hs = vec![eq(t.m(lit(2), v(0)), lit(1)); 17];
-    assert_eq!(t.run(1, &hs, bot()), Err(Fuel));
+    t.run(1, &hs, bot()).unwrap();
+    // x + 1 <= y takes a cut at each step, and the end needs all of them.
+    let climb = |t: &Fixture, n: u32| {
+        let mut hs: Vec<_> = (1..n).map(|i| t.lt(t.m(lit(2), v(i)), t.m(lit(2), v(i - 1)))).collect();
+        hs.push(t.lt(v(0), lit((n - 1).into())));
+        hs
+    };
+    let hs = climb(&t, 12);
+    t.run(12, &hs, bot()).unwrap();
+    let hs = climb(&t, 40);
+    assert_eq!(t.run(40, &hs, bot()), Err(Fuel));
 }
+
+// k = 256*q + n, k = 2*p + r and n = 2*s + u with r, u < 2.
+check!(nested_remainder, t, 7, [
+    eq(t.add(t.m(lit(256), v(0)), v(1)), v(2)),
+    eq(t.add(t.m(lit(2), v(3)), v(4)), v(2)), t.lt(v(4), lit(2)),
+    eq(t.add(t.m(lit(2), v(5)), v(6)), v(1)), t.lt(v(6), lit(2))],
+    eq(v(4), v(6)));
+reject!(nested_remainder_not_dividing, t, 7, [
+    eq(t.add(t.m(lit(256), v(0)), v(1)), v(2)),
+    eq(t.add(t.m(lit(32), v(3)), v(4)), v(2)), t.lt(v(4), lit(32)),
+    eq(t.add(t.m(lit(16), v(5)), v(6)), v(1)), t.lt(v(6), lit(16))],
+    eq(v(4), v(6)), Unproved(Some(_)));
 
 check!(sub_bound, t, 2, [], t.le(nat_sub(v(1), v(0)), v(1)));
 check!(sub_cancel, t, 2, [t.le(v(0), v(1))],
@@ -463,7 +486,7 @@ fn sub_budget_and_model() {
     let mut t = Fixture::new();
     let d = nat_sub(v(1), v(0));
     let goal = t.le(d.clone(), v(1));
-    assert_eq!(t.l.prove_with_limit(&[n(), n()], &goal, FUEL, 2), Err(Fuel));
+    assert_eq!(t.l.prove_with_limit(&[n(), n()], &goal, FUEL, 2, COUNTED), Err(Fuel));
     t.l.prove_and_add(&mut t.env, &[n(), n()], &goal, FUEL).unwrap();
     let Err(Unproved(Some(model))) = t.run(2, &[], t.lt(d, v(1))) else { panic!() };
     assert!(model.keys().all(|&i| i < 2));

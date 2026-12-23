@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeSet;
 type Map = BTreeMap<u32, i128>;
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Linear {
     coeff: Map,
     constant: i128,
@@ -12,6 +12,22 @@ struct Row {
     lin: Linear,
     weights: Map,
 }
+/// A row divided by `factor` and rounded. `weights` give the row that it
+/// comes from, whose constant leaves `gap` when it is divided.
+struct Rounded {
+    lin: Linear,
+    weights: Map,
+    factor: i128,
+    gap: i128,
+}
+/// Most cuts turn out not to matter, so only the ones that a contradiction
+/// uses are proved.
+struct Inputs {
+    given: Vec<Bound>,
+    cuts: Vec<Rounded>,
+}
+const MAX_CUTS: usize = 4096;
+const MAX_PROVED_CUTS: usize = 32;
 
 fn plus(x: i128, y: i128) -> Result<i128> {
     x.checked_add(y).ok_or(Overflow)
@@ -34,6 +50,10 @@ impl Linear {
     fn accumulate(&mut self, other: &Self, k: i128) -> Result<()> {
         self.constant = plus(self.constant, times(other.constant, k)?)?;
         merge(&mut self.coeff, &other.coeff, k)
+    }
+    fn opposite(&self, other: &Self) -> bool {
+        self.constant.checked_neg() == Some(other.constant) && self.coeff.len() == other.coeff.len()
+            && self.coeff.iter().zip(&other.coeff).all(|((i, x), (j, y))| i == j && x.checked_neg() == Some(*y))
     }
     fn at(&self, i: u32) -> i128 {
         self.coeff.get(&i).copied().unwrap_or(0)
@@ -87,12 +107,12 @@ impl Work<'_> {
     }
     pub(super) fn solve(&mut self, bs: &[Bound], depth: u32) -> Result<Expr> {
         // Keep the inexpensive Farkas path for rational contradictions.
-        match self.eliminate(bs, depth, false, false) {
-            Err(Unproved(None)) => self.eliminate(bs, depth, true, true),
+        match self.eliminate(bs, depth, false, false, None) {
+            Err(Unproved(None)) => self.eliminate(bs, depth, true, true, None),
             result => result,
         }
     }
-    fn eliminate(&mut self, bs: &[Bound], depth: u32, cuts: bool, split: bool) -> Result<Expr> {
+    fn eliminate(&mut self, bs: &[Bound], depth: u32, cuts: bool, split: bool, mut first: Option<u32>) -> Result<Expr> {
         let mut vars = BTreeSet::new();
         let mut inputs = bs.to_vec();
         let mut rows = Vec::new();
@@ -129,12 +149,12 @@ impl Work<'_> {
                 p: c(self.l.nonneg).app(v(i)),
             });
         }
-        let original = inputs.len();
-        if cuts {
-            for row in &mut rows {
-                self.cut(row, &mut inputs, original)?;
-            }
+        let mut inputs = Inputs { given: inputs, cuts: vec![] };
+        let mut start = Vec::new();
+        for row in rows {
+            self.keep(row, &mut start, &mut inputs, cuts)?;
         }
+        let mut rows = start;
         let mut history = Vec::new();
         loop {
             self.f.charge(rows.len())?;
@@ -142,9 +162,10 @@ impl Work<'_> {
                 .iter()
                 .find(|r| r.lin.coeff.is_empty() && r.lin.constant > 0)
             {
-                return self.replay(&inputs, &r.weights, r.lin.constant);
+                return self.contradiction(&inputs, &r.weights, r.lin.constant);
             }
-            let Some(i) = vars.pop_first() else { break };
+            let Some(i) = (if let Some(i) = first.take() { Some(i) } else if cuts { self.exact(&rows, &vars)? } else { vars.first().copied() }) else { break };
+            vars.remove(&i);
             let (mut pos, mut neg, mut keep) = (vec![], vec![], vec![]);
             for r in rows {
                 match r.lin.at(i).cmp(&0) {
@@ -154,8 +175,20 @@ impl Work<'_> {
                     _ => {}
                 }
             }
-            for p in &pos {
-                for q in &neg {
+            // An equality gives the variable's value, so the other rows only
+            // have to be combined with it and not with each other.
+            let mut equality: Option<(usize, usize)> = None;
+            for (j, p) in pos.iter().enumerate() {
+                for (k, q) in neg.iter().enumerate() {
+                    self.f.tick()?;
+                    if p.lin.opposite(&q.lin) && equality.is_none_or(|(b, _)| p.lin.at(i) < pos[b].lin.at(i)) {
+                        equality = Some((j, k));
+                    }
+                }
+            }
+            for (j, p) in pos.iter().enumerate() {
+                for (k, q) in neg.iter().enumerate() {
+                    if equality.is_some_and(|(a, b)| (j == a) == (k == b)) { continue }
                     self.f.charge(
                         1 + p.lin.coeff.len()
                             + q.lin.coeff.len()
@@ -173,17 +206,13 @@ impl Work<'_> {
                     }
                     if lin.coeff.is_empty() {
                         if lin.constant > 0 {
-                            return self.replay(&inputs, &weights, lin.constant);
+                            return self.contradiction(&inputs, &weights, lin.constant);
                         }
                     } else {
                         if keep.len() >= 8192 {
                             return Err(Fuel);
                         }
-                        let mut row = Row { lin, weights };
-                        if cuts {
-                            self.cut(&mut row, &mut inputs, original)?;
-                        }
-                        keep.push(row);
+                        self.keep(Row { lin, weights }, &mut keep, &mut inputs, cuts)?;
                     }
                 }
             }
@@ -224,16 +253,17 @@ impl Work<'_> {
             if lower > upper {
                 // Fix one fractional interval by splitting at its floor.
                 // Both children rerun elimination with cuts, without further
-                // splits. In particular 2*x+3*y=1 needs x<=0 or 1<=x.
+                // splits, and start with the variable that is now bounded.
+                // In particular 2*x+3*y=1 needs x<=0 or 1<=x.
                 if split && upper >= 0 {
-                    let k = literal(upper)?;
+                    let k = self.literal(upper)?;
                     let mut next = self.under(bs)?;
                     let x = v(i.checked_add(1).ok_or(Overflow)?);
                     next.push(Bound { a: s(k.clone()), b: x.clone(), p: v(0) });
-                    let high = self.eliminate(&next, depth + 1, true, false)?;
+                    let high = self.eliminate(&next, depth + 1, true, false, Some(i + 1))?;
                     next.pop();
                     next.push(Bound { a: x, b: k.clone(), p: v(0) });
-                    let low = self.eliminate(&next, depth + 1, true, false)?;
+                    let low = self.eliminate(&next, depth + 1, true, false, Some(i + 1))?;
                     let lt = c(self.l.le).apps([s(k.clone()), v(i)]);
                     let le = c(self.l.le).apps([v(i), k.clone()]);
                     let bound = c(self.l.total).apps([k, v(i), lam(lt, high)]);
@@ -248,61 +278,124 @@ impl Work<'_> {
         )))
     }
 
+    // Eliminating a variable loses no integer solutions when it has
+    // coefficient one in all its upper bounds or in all its lower bounds.
+    // Take such a variable first, and then the one that makes the fewest rows.
+    fn exact(&mut self, rows: &[Row], vars: &BTreeSet<u32>) -> Result<Option<u32>> {
+        let mut best = None;
+        for &i in vars {
+            self.f.charge(rows.len())?;
+            let (mut above, mut below, mut high, mut low) = (0usize, 0usize, 1, -1);
+            for r in rows {
+                let k = r.lin.at(i);
+                if k > 0 { above += 1; high = high.max(k); }
+                if k < 0 { below += 1; low = low.min(k); }
+            }
+            low = low.checked_neg().ok_or(Overflow)?;
+            let rank = (high > 1 && low > 1, above * below, i);
+            if best.is_none_or(|b| rank < b) { best = Some(rank) }
+        }
+        Ok(best.map(|b| b.2))
+    }
+
+    /// Add a row unless a row with the same variables says at least as much.
+    fn keep(&mut self, mut row: Row, rows: &mut Vec<Row>, inputs: &mut Inputs, cuts: bool) -> Result<()> {
+        let rounded = if cuts { round(&mut row)? } else { None };
+        self.f.charge(rows.len())?;
+        if let Some(old) = rows.iter().position(|r| r.lin.coeff == row.lin.coeff) {
+            if rows[old].lin.constant >= row.lin.constant { return Ok(()) }
+            rows.swap_remove(old);
+        }
+        if let Some(cut) = rounded {
+            if inputs.cuts.len() >= MAX_CUTS {
+                return Err(Fuel);
+            }
+            row.weights = Map::from([((inputs.given.len() + inputs.cuts.len()) as u32, 1)]);
+            inputs.cuts.push(cut);
+        }
+        rows.push(row);
+        Ok(())
+    }
+
+    /// Prove the cuts behind a contradictory sum, and then the sum.
+    fn contradiction(&mut self, inputs: &Inputs, weights: &Map, gap: i128) -> Result<Expr> {
+        let given = inputs.given.len() as u32;
+        // A cut only builds on earlier ones.
+        let mut used: BTreeSet<u32> = weights.keys().copied().filter(|&i| i >= given).collect();
+        let mut next = used.last().copied();
+        while let Some(i) = next {
+            self.f.tick()?;
+            used.extend(inputs.cuts[(i - given) as usize].weights.keys().filter(|&&i| i >= given));
+            next = used.range(..i).next_back().copied();
+        }
+        if used.len() > MAX_PROVED_CUTS {
+            return Err(Fuel);
+        }
+        let mut proved = BTreeMap::new();
+        for i in used {
+            let bound = self.cut(&inputs.cuts[(i - given) as usize], inputs, &proved)?;
+            proved.insert(i, bound);
+        }
+        let (bounds, weights) = select(inputs, &proved, weights);
+        self.replay(&bounds, &weights, gap)
+    }
+
     // If g divides all variable coefficients, replace g*L+c <= 0 by
     // L+ceil(c/g) <= 0. Its strict opposite, scaled by g and added to
     // the source, leaves c mod g > 0. Exact rows need no rounding.
-    fn cut(&mut self, row: &mut Row, inputs: &mut Vec<Bound>, original: usize) -> Result<()> {
-        let mut g = 0;
-        for &k in row.lin.coeff.values() {
-            g = gcd(g, k.checked_abs().ok_or(Overflow)?);
-        }
-        if g <= 1 || row.lin.constant.rem_euclid(g) == 0 {
-            return Ok(());
-        }
-        if inputs.len() - original >= 32 {
-            return Err(Fuel);
-        }
-        let gap = row.lin.constant.rem_euclid(g);
-        row.lin.constant = plus(row.lin.constant.div_euclid(g), 1)?;
-        for k in row.lin.coeff.values_mut() {
-            *k /= g;
-        }
+    fn cut(&mut self, cut: &Rounded, inputs: &Inputs, proved: &BTreeMap<u32, Bound>) -> Result<Bound> {
         let mut a = z();
         let mut b = z();
         let mut append = |k: i128, x: Option<u32>| -> Result<()> {
             let dst = if k > 0 { &mut a } else { &mut b };
             let mag = k.checked_abs().ok_or(Overflow)?;
             let t = match x {
-                None => literal(mag)?,
+                None => self.literal(mag)?,
                 Some(i) if mag == 1 => v(i),
-                Some(i) => c(self.l.mul).apps([literal(mag)?, v(i)]),
+                Some(i) => c(self.l.mul).apps([self.literal(mag)?, v(i)]),
             };
             *dst = if matches!(**dst, Zero) { t } else { c(self.l.add).apps([t, dst.clone()]) };
             Ok(())
         };
-        if row.lin.constant != 0 {
-            append(row.lin.constant, None)?;
+        if cut.lin.constant != 0 {
+            append(cut.lin.constant, None)?;
         }
-        for (&i, &k) in &row.lin.coeff {
+        for (&i, &k) in &cut.lin.coeff {
             append(k, Some(i))?;
         }
-        let mut shifted = Vec::new();
-        let mut weights = Map::new();
-        for (&i, &k) in &row.weights {
-            weights.insert(shifted.len() as u32, k);
-            shifted.extend(self.under(std::slice::from_ref(&inputs[i as usize]))?);
-        }
-        weights.insert(shifted.len() as u32, g);
+        let (bounds, mut weights) = select(inputs, proved, &cut.weights);
+        let mut shifted = self.under(&bounds)?;
+        weights.insert(shifted.len() as u32, cut.factor);
         shifted.push(Bound {
             a: s(self.f.shift(&b, 1, 0)?),
             b: self.f.shift(&a, 1, 0)?,
             p: v(0),
         });
-        let contradiction = self.replay(&shifted, &weights, gap)?;
+        let contradiction = self.replay(&shifted, &weights, cut.gap)?;
         let p = c(self.l.total).apps([b.clone(), a.clone(),
             lam(c(self.l.le).apps([s(b.clone()), a.clone()]), contradiction)]);
-        row.weights = Map::from([(inputs.len() as u32, 1)]);
-        inputs.push(Bound { a, b, p });
-        Ok(())
+        Ok(Bound { a, b, p })
     }
+}
+
+fn round(row: &mut Row) -> Result<Option<Rounded>> {
+    let mut g = 0;
+    for &k in row.lin.coeff.values() {
+        g = gcd(g, k.checked_abs().ok_or(Overflow)?);
+    }
+    if g <= 1 || row.lin.constant.rem_euclid(g) == 0 {
+        return Ok(None);
+    }
+    let gap = row.lin.constant.rem_euclid(g);
+    row.lin.constant = plus(row.lin.constant.div_euclid(g), 1)?;
+    for k in row.lin.coeff.values_mut() {
+        *k /= g;
+    }
+    Ok(Some(Rounded { lin: row.lin.clone(), weights: row.weights.clone(), factor: g, gap }))
+}
+
+/// The bounds that `weights` use, and the weights counted from the first.
+fn select(inputs: &Inputs, proved: &BTreeMap<u32, Bound>, weights: &Map) -> (Vec<Bound>, Map) {
+    let given = |i: &u32| inputs.given.get(*i as usize).unwrap_or_else(|| &proved[i]).clone();
+    (weights.keys().map(given).collect(), weights.values().enumerate().map(|(i, &k)| (i as u32, k)).collect())
 }

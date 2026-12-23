@@ -86,7 +86,7 @@ impl Work<'_> {
             return Ok(Path { from, to: x.clone(), p: c(l.add_zero).app(x.clone()) });
         }
         if let (Some(i), Some(j)) = (number(x), number(y)) {
-            return Ok(Path { from, ..Path::same(literal(i + j)?) });
+            return Ok(Path { from, ..Path::same(self.literal(i + j)?) });
         }
         let first = |t: &Expr| split(t).map(|(_, h, _)| head(h)).transpose();
         let left = first(x)?;
@@ -115,10 +115,10 @@ impl Work<'_> {
             };
             let step = step.then(l, join.reverse(l));
             let combine = Path {
-                from: self.mul(&self.add(&literal(k)?, &literal(w)?), &v(i)), to: pair,
-                p: l.aux(Aux::Distrib)?.apps([literal(w)?, v(i), literal(k)?]),
+                from: self.mul(&self.add(&self.literal(k)?, &self.literal(w)?), &v(i)), to: pair,
+                p: l.aux(Aux::Distrib)?.apps([self.literal(w)?, v(i), self.literal(k)?]),
             };
-            let closed = Path { from: self.add(&literal(k)?, &literal(w)?), ..Path::same(literal(k + w)?) };
+            let closed = Path { from: self.add(&self.literal(k)?, &self.literal(w)?), ..Path::same(self.literal(k + w)?) };
             let reduced = Path::binary(l.mul, l.mul_cong, closed, Path::same(v(i)));
             let sum = combine.reverse(l).then(l, reduced);
             return Ok(step.then(l, Path::binary(l.add, l.add_cong, sum, tail)));
@@ -141,7 +141,7 @@ impl Work<'_> {
             return Err(Fuel);
         }
         let l = self.l;
-        let f = literal(k)?;
+        let f = self.literal(k)?;
         let from = self.mul(&f, x);
         if k == 0 {
             return Ok(Path { from, to: z(), p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
@@ -161,15 +161,15 @@ impl Work<'_> {
             if w == 0 {
                 return Ok(Path { from, to: z(), p: l.aux(Aux::MulZero)?.app(f) });
             }
-            return Ok(Path { from, to: literal(k * w)?, p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
+            return Ok(Path { from, to: self.literal(k * w)?, p: l.aux(Aux::EvalMul)?.apps([f, x.clone()]) });
         }
         let (_, h, t) = split(x).ok_or(Unsupported)?;
         let (w, i) = head(h)?;
         let factor = Path {
-            from: self.mul(&self.mul(&f, &literal(w)?), &v(i)), to: self.mul(&f, h),
-            p: l.aux(Aux::Product)?.apps([literal(w)?, v(i), f.clone()]),
+            from: self.mul(&self.mul(&f, &self.literal(w)?), &v(i)), to: self.mul(&f, h),
+            p: l.aux(Aux::Product)?.apps([self.literal(w)?, v(i), f.clone()]),
         };
-        let closed = self.scale(k, &literal(w)?, d + 1)?;
+        let closed = self.scale(k, &self.literal(w)?, d + 1)?;
         let reduced = Path::binary(l.mul, l.mul_cong, closed, Path::same(v(i)));
         let step = Path {
             from, to: self.add(&factor.to, &self.mul(&f, t)),
@@ -185,16 +185,16 @@ impl Work<'_> {
         let l = self.l;
         match &**t {
             Zero => Ok(Path::same(z())),
-            NatLit(k) => Ok(Path::same(literal((*k).into())?)),
+            NatLit(k) => Ok(Path::same(self.literal((*k).into())?)),
             Var(_) => {
-                let h = self.mul(&literal(1)?, t);
+                let h = self.mul(&self.literal(1)?, t);
                 let p = Path { from: h.clone(), to: t.clone(), p: l.aux(Aux::MulOne)?.app(t.clone()) };
                 let q = Path { from: self.add(&h, &z()), to: h.clone(), p: c(l.add_zero).app(h) };
                 Ok(q.then(l, p).reverse(l))
             }
             Succ(x) => {
                 let a = self.normalize(x, d + 1)?;
-                let end = self.merge(&literal(1)?, &a.to, 0)?;
+                let end = self.merge(&self.literal(1)?, &a.to, 0)?;
                 Ok(a.succ(l).then(l, end))
             }
             _ => {
@@ -237,7 +237,7 @@ impl Work<'_> {
             level.push(if k == 1 {
                 x.clone()
             } else {
-                let f = literal(k)?;
+                let f = self.literal(k)?;
                 Bound {
                     a: self.mul(&f, &x.a), b: self.mul(&f, &x.b),
                     p: l.aux(Aux::Scale)?.apps([x.a.clone(), x.b.clone(), f, x.p.clone()]),
@@ -266,7 +266,7 @@ impl Work<'_> {
         let (rhs, p) = if gap == 1 {
             (b.b, b.p)
         } else {
-            let extra = literal(gap.checked_sub(1).ok_or(Overflow)?)?;
+            let extra = self.literal(gap.checked_sub(1).ok_or(Overflow)?)?;
             (self.add(&extra, &b.b), l.aux(Aux::Pad)?.apps([b.a.clone(), b.b, extra, b.p]))
         };
         let right = self.normalize(&s(rhs.clone()), 0)?;

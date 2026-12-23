@@ -43,10 +43,13 @@ use OmegaError::*;
 pub use laws::{NatArithIds, NatArithLemmas};
 use std::collections::BTreeMap;
 
-fn literal(k: i128) -> Result<Expr> {
+// k1 computes closed Nat operations by successor reduction.
+const COUNTED: u64 = 1_000_000;
+
+fn literal(k: i128) -> Result<Expr> { literal_to(k, COUNTED) }
+fn literal_to(k: i128, most: u64) -> Result<Expr> {
     let k = u64::try_from(k).map_err(|_| Overflow)?;
-    // k1 computes closed Nat operations by successor reduction.
-    if k > 1_000_000 {
+    if k > most {
         return Err(Fuel);
     }
     Ok(NatLit(k).expr())
@@ -109,6 +112,7 @@ type Result<T> = std::result::Result<T, OmegaError>;
 // Shared by both directions of equality and every disequality branch.
 const MAX_REFUTATIONS: usize = 256;
 struct Work<'a> {
+    largest: u64,
     l: &'a NatArithLemmas,
     ctx: &'a [Expr],
     diff: Option<(Expr, Expr, Expr)>,
@@ -142,6 +146,8 @@ enum Relation {
 use Relation::*;
 
 impl Work<'_> {
+    fn literal(&self, k: i128) -> Result<Expr> { literal_to(k, self.largest) }
+
     fn relation(&mut self, t: &Expr) -> Result<Relation> {
         let reduced = self.lower(t, 0)?;
         let t = &reduced;
@@ -266,7 +272,13 @@ impl NatArithLemmas {
     /// only where the block was installed or replayed at the same IDs. Use
     /// [Self::prove_and_add] to check the destination automatically.
     pub fn prove(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
-        self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS)
+        self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS, COUNTED)
+    }
+
+    /// Like [Self::prove], with constants of any size, for a kernel that
+    /// doesn't count up to them.
+    pub fn prove_large(&self, ctx: &[Expr], goal: &Expr, fuel: u64) -> Result<Decl> {
+        self.prove_with_limit(ctx, goal, fuel, MAX_REFUTATIONS, u64::MAX)
     }
 
     fn prove_with_limit(
@@ -275,16 +287,18 @@ impl NatArithLemmas {
         goal: &Expr,
         fuel: u64,
         remaining: usize,
+        largest: u64,
     ) -> Result<Decl> {
         let mut w = Work {
             l: self,
+            largest,
             remaining,
             ctx,
             diff: None,
             local_nats: vec![],
             f: k1::Fuel::new(fuel.min(10_000_000)),
         };
-        if ctx.len() > 128 {
+        if ctx.len() > if largest == COUNTED { 128 } else { 512 } {
             return Err(Fuel);
         }
         w.f.charge(ctx.len() + 1)?;
