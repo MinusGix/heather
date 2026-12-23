@@ -13,8 +13,12 @@ opens 228 declarations in 11 files, and the five names are passed on about
 1,600 times. One class that holds the operations, the relations and the laws
 makes all of it `<K: OrderedField>`, and the arguments are then found.
 
-- [ ] One ordered-field class with its own `≈`.
-- [ ] Pilot: `lib/std/analysis/calculus/derivative.hthr` over that class.
+- [x] One ordered-field class with its own `≈`: `RealField` in
+  `lib/std/analysis/field.hthr`.
+- [x] Pilot: `lib/std/analysis/calculus/derivative.hthr` over that class.
+- [ ] `limit.hthr` keeps six declarations in the old form for `mean_value`,
+  `taylor` and `integral`. Remove them when those files are converted.
+- [ ] `RealField` has a field `ofInt` with no law, only because `RingOps` has one.
 - [ ] `section<K: OrderedField> { … }` gives the parameter to every declaration
   inside. Today it says `unknown name`.
 - [ ] The other ten files, once the pilot looks right.

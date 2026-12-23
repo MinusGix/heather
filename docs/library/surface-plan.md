@@ -64,7 +64,8 @@ started) or **discuss**.
 | `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | done | [[proposition-operators]] |
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
 | `[a] ++ xs` | open | [[list-literal-left-of-append]] |
-| `(a, b)` for a pair, `⟨a, b⟩` for a witness or a conjunction | open | [[k1-anonymous-constructor-literals]] |
+| `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
+| `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
 ### Proofs
@@ -72,7 +73,7 @@ started) or **discuss**.
 | Piece | State | Issue |
 |---|---|---|
 | `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | next | [[k1-calc-step-tactics]] |
-| `ring` over `≈`, and for any class with the laws | open | [[ring-for-any-class]] |
+| `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
 | `linarith` for any ordered field | open | [[ring-for-any-class]] |
 | `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
@@ -81,7 +82,7 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| One ordered-field class with its own `≈`, used as `<K: OrderedField>` | next, as the pilot | [[class-bounds-in-the-library]] |
+| One ordered-field class with its own `≈`, used as `<K: RealField>` | building: `field.hthr` and the pilot exist, ten files to go | [[class-bounds-in-the-library]] |
 | `section<K: OrderedField> { … }` shares parameters | open | [[class-bounds-in-the-library]] |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
 | Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
@@ -99,7 +100,8 @@ started) or **discuss**.
 | Piece | State | Issue |
 |---|---|---|
 | One spelling: `λ`, `∧`, `∃`, `:=`, `=`, `{ proof }` | after the pilot | [[one-spelling-pass]] |
-| Keep the author's line breaks and blank lines, and place `{` and commas | open | [[formatter-keeps-line-breaks]] |
+| Keep the author's line breaks and blank lines, and place `{` | done | [[formatter-keeps-line-breaks]] |
+| Trailing commas when there is one item per line | open | [[formatter-keeps-line-breaks]] |
 | A page for browsing the library and marking what is wrong: `scripts/library serve` | done | [[library-browser]] |
 | Examples and code in docs checked by the formatter | open | [[one-spelling-pass]] |
 | Comments that say what a file is for | discuss | [[stdlib-doc-comment-audit]] |
@@ -108,8 +110,8 @@ started) or **discuss**.
 
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.
 2. `calc`.
-3. The pilot: rewrite `derivative.hthr` over one class, and look at it
-   together.
+3. The pilot: `lib/std/analysis/calculus/derivative.hthr` over one class. It is
+   written, and we have not looked at it together yet.
 4. The formatter pass over the library, once the pilot looks right. It touches
    nearly every file, so it needs a moment when no other branch is open. It is
    one commit that changes only the spelling, and every file must elaborate to
