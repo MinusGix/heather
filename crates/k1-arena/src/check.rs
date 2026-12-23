@@ -15,6 +15,9 @@ mod value;
 mod judge;
 #[path = "calls.rs"]
 mod calls;
+#[path = "matching.rs"]
+mod matching;
+pub use matching::Pair;
 #[path = "fast.rs"]
 mod fast;
 #[path = "words.rs"]
@@ -45,6 +48,7 @@ impl Arena {
             count: crate::tally::Count::new(fuel.remaining()),
             f: fuel,
             trying: false,
+            open: None,
         }
     }
     /// Publish only after checking both type and body. Only Def unfolds.
@@ -63,6 +67,7 @@ impl Arena {
             self.validate_ids(&[b])?;
         }
         let id = self.transaction_metered(params, fuel, |c| {
+            assert!(c.open.is_none());
             c.sort_id(ty)?;
             let mut body = None;
             if let Decl::Def(_, b) | Decl::Theorem(_, b) = decl {
@@ -123,6 +128,8 @@ struct Checker<'a> {
     f: Fuel,
     /// Inside an attempt to compare calls by their arguments.
     trying: bool,
+    /// Set while someone asks how to fill holes, and never for a declaration.
+    open: Option<matching::Open>,
     /// Set while someone asks which definitions this opens.
     count: Option<Box<crate::tally::Count>>,
     /// The telescope as terms. `vm` holds the same context as values.

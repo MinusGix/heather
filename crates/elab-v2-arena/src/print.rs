@@ -74,9 +74,13 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    /// The beginning of a term, on one line.
+    /// The beginning of a term, on one line. What waited can be from deeper in
+    /// than where we are now, and those variables have no names any more.
     pub(super) fn a_line(&mut self, t: E, depth: usize) -> String {
-        let text = self.format_local(t, depth);
+        let known = depth.min(self.ctx.len());
+        let mut names = self.context_names(known);
+        names.extend((known..depth).map(|i| format!("@{}", depth - 1 - i)));
+        let text = self.format_named(t, names, LENGTH);
         let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some((i, _)) = line.char_indices().nth(200) { line.truncate(i); line.push('…'); }
         line

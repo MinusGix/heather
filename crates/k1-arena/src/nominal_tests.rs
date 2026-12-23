@@ -1054,6 +1054,14 @@ fn paired_countdown_matches_unbatched_successors() {
     assert_eq!(env.whnf(0, &different, GAS), Ok(lit(2)));
     let open = compare(lit(3), var(0), ih.clone());
     env.open_head(nat(), open);
+    // A number made one successor at a time, as in a range, is added up once.
+    let add = |a, b| ElimNat(lam(nat(), nat()), b, lam(nat(), lam(nat(), succ(var(0)))), a).expr();
+    let sum = (0..50).fold(lit(7), |sum, _| add(compare(var(0), var(0), ih.clone()), sum));
+    let many = lam(nat(), sum).app((0..200).fold(lit(0), |n, _| succ(n)));
+    for db in &mut env.1 {
+        let e = db.import(&many).unwrap();
+        assert_eq!(db.transaction(0, 5000, |c| { let e = head(c, e)?; c.db.export(e) }), Ok(lit(7)));
+    }
     let huge = compare(lit(u64::MAX), lit(u64::MAX), ih);
     assert_eq!(env.whnf(0, &huge, 100), Err(Error::Fuel));
     // The fast kernel walks both down in one step.
@@ -1171,7 +1179,35 @@ fn opened_definitions_are_counted() {
     crate::tally::stop();
     // Counting changes nothing about the work itself.
     assert_eq!(found.steps, plain);
-    assert_eq!((found.opened[&0].0, found.opened[&1].0), (2, 1));
-    let steps: u64 = found.opened.values().map(|x| x.1).sum();
-    assert!(found.opened[&0].1 > found.opened[&1].1 && steps <= found.steps && steps * 2 > found.steps, "{:?} of {}", found.opened, found.steps);
+    assert_eq!((found.opened[&0].times, found.opened[&1].times), (2, 1));
+    let steps: u64 = found.opened.values().map(|x| x.steps).sum();
+    assert!(found.opened[&0].steps > found.opened[&1].steps && steps <= found.steps && steps * 2 > found.steps, "{:?} of {}", found.opened, found.steps);
+}
+
+#[test]
+fn matching_says_what_the_holes_must_agree_with() {
+    let mut db = Arena::default();
+    let to_nat = |body: Expr| lam(nat(), body);
+    let mut ask = |ctx: &[Expr], holes: &[usize], a: Expr, b: Expr| -> Option<Vec<(usize, Expr, Expr)>> {
+        let found = db.matching(0, ctx, holes, (&a, &b), &mut k1::Fuel::new(GAS)).unwrap();
+        found.map(|pairs| pairs.into_iter().map(|p| (p.under.len(), p.left, p.right)).collect())
+    };
+    let succ = |x: Expr| Succ(x).expr();
+    let (one, f) = ([nat()], [pi(nat(), nat())]);
+    // ?n + 2 is 5 if ?n is 3, and never 1.
+    assert_eq!(ask(&one, &[0], succ(succ(var(0))), lit(5)), Some(vec![(0, var(0), lit(3))]));
+    assert_eq!(ask(&one, &[0], succ(succ(var(0))), lit(1)), None);
+    // The same variable, where it isn't a hole.
+    assert_eq!(ask(&one, &[], succ(succ(var(0))), lit(5)), None);
+    // A function that is a hole is found as a whole.
+    let next = to_nat(succ(var(0)));
+    assert_eq!(ask(&f, &[0], var(0), next.clone()), Some(vec![(0, var(0), next)]));
+    // Under a binder, the pair mentions its variable.
+    let calls = to_nat(succ(var(1).app(succ(var(0)))));
+    let sums = to_nat(succ(succ(var(0))));
+    assert_eq!(ask(&f, &[0], calls, sums), Some(vec![(1, var(1).app(succ(var(0))), succ(var(0)))]));
+    // What waits for a hole can still turn out equal. What doesn't, can't.
+    let double = |x: Expr| ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(succ(var(0))))), x).expr();
+    assert_eq!(ask(&one, &[0], double(var(0)), lit(4)), Some(vec![(0, double(var(0)), lit(4))]));
+    assert_eq!(ask(&[nat(), nat()], &[0], double(var(0)), lit(4)), None);
 }

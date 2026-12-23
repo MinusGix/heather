@@ -230,8 +230,8 @@ function showDeclaration(part, module, name, p) {
     box.append(tr); }); };
   draw();
   const all = sum(t.opened.map(o => o[1]));
-  if (all) { el(`<h3 style="margin:16px 0 4px">What the kernel opened</h3>`, apart); el(`<p class="quiet">The steps from opening a definition until it opened the next one.</p>`, apart);
-    table([["Definition"], [""], ["Steps", 1], ["Times", 1], ["For"]], t.opened.map(([n, s, k, doing]) => [`<code>${esc(n)}</code>`, barOf(s, t.opened[0][1], "kernel"), big(s), k.toLocaleString("en"), Object.entries(doing).sort((a, b) => b[1] - a[1]).map(([w, v]) => esc(w) + (Object.keys(doing).length > 1 ? ` ${(100 * v / (s || 1)).toFixed(0)}%` : "")).join(", ")]), apart); }
+  if (all) { el(`<h3 style="margin:16px 0 4px">What the kernel opened</h3>`, apart); el(`<p class="quiet">The time and steps from opening a definition until it opened the next one.</p>`, apart);
+    table([["Definition"], [""], ["Time", 1], ["Steps", 1], ["Times", 1], ["For"]], t.opened.map(([n, s, steps, k, doing]) => [`<code>${esc(n)}</code>`, barOf(s, t.opened[0][1], "kernel"), seconds(s / 1e9), big(steps), k.toLocaleString("en"), Object.entries(doing).sort((a, b) => b[1] - a[1]).map(([w, v]) => esc(w) + (Object.keys(doing).length > 1 ? ` ${(100 * v / (s || 1)).toFixed(0)}%` : "")).join(", ")]), apart); }
 }
 // The address says what is shown, so that "back" works and a view can be linked.
 const parsed = () => { const at = decodeURIComponent(location.hash.slice(1)).split("|"); return modulesOf[at[0]] && (!at[1] || modulesOf[at[0]][at[1]]) ? at : null; };

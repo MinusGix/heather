@@ -511,7 +511,7 @@ impl Module {
             Some(op) => format!("#{id} made by a tactic: {op}"),
             None => made(id),
         });
-        trace::opened(doing, found.steps, found.opened.iter().map(|(&id, &(times, steps))| (name(id), trace::Opened { times, steps })));
+        trace::opened(doing, found.steps, found.opened.iter().map(|(&id, &k1_arena::tally::Cost { times, steps, time })| (name(id), trace::Opened { times, steps, time })));
     }
 
     /// What to call a declaration in a list of costs.
@@ -920,7 +920,7 @@ struct Elab<'a, 'b> {
     again: bool,
     /// The sides of proofs by `Refl()` in such a place, with the types of the
     /// context, to be matched when nothing else fills them.
-    guesses: Vec<(Vec<E>, E, E)>,
+    guesses: Vec<ask::Sides>,
     /// Holes that nothing filled so far. A later argument of a call around
     /// them still can.
     unfilled: Vec<scope::Unfilled>,
@@ -1186,8 +1186,54 @@ impl<'a> Elab<'a, '_> {
         if !self.pending.is_empty() { self.resolve_known()?; }
         // Each such proof that is written may cost a declaration's worth.
         self.a.levels.raise(GAS as usize);
+        if !self.module.certain && !self.module.explaining {
+            let mark = self.a.mark();
+            if self.match_at_once(scope.clone(), x, y).unwrap_or(false) {
+                self.module.presumed.set(true);
+                return Ok(())
+            }
+            self.a.scope.clear();
+            self.a.rollback(mark);
+        }
         self.a.expectant = true;
         self.equate_in(scope, x, y)
+    }
+
+    /// [Self::match_sides] by one question to the kernel. It evaluates both
+    /// sides once, as it does to check them, and says what the holes have to
+    /// agree with. Doing it here takes thousands of small steps and questions.
+    /// Whether this filled every hole.
+    fn match_at_once(&mut self, scope: Vec<E>, x: E, y: E) -> Result<bool> {
+        let mut todo = vec![(scope, x, y)];
+        let mut asked = 0;
+        while let Some((scope, x, y)) = todo.pop() {
+            // The kernel leaves functions that are written out unapplied.
+            let (x, y) = (self.a.beta(x)?, self.a.beta(y)?);
+            if !self.a.has_holes(x) && !self.a.has_holes(y) { continue }
+            if self.a.is_flex(x) || self.a.is_flex(y) {
+                let (x, y) = self.a.without_last(x, y)?;
+                self.equate_in(scope, x, y)?;
+                continue
+            }
+            asked += 1;
+            if asked > 32 { return Ok(false) }
+            self.a.scope = scope;
+            let Some(mut pairs) = self.a.ask_matching(self.module, x, y)? else { return Ok(false) };
+            for (_, l, r) in &mut pairs { (*l, *r) = (self.a.beta(*l)?, self.a.beta(*r)?) }
+            // Nothing says yet what they wait for.
+            if let [(_, l, r)] = pairs[..] && self.a.alike(l, x)? && self.a.alike(r, y)? {
+                self.a.expectant = true;
+                let scope = std::mem::take(&mut self.a.scope);
+                self.equate_in(scope, x, y)?;
+                continue
+            }
+            // Fill the holes that are there before asking about what waits for them.
+            pairs.reverse();
+            pairs.sort_by_key(|&(_, l, r)| self.a.is_flex(l) || self.a.is_flex(r));
+            todo.extend(pairs);
+        }
+        self.a.scope.clear();
+        Ok(self.a.unsolved(x)? + self.a.unsolved(y)? == 0)
     }
 
     /// Leave an argument that failed for a second try, since its type wasn't
