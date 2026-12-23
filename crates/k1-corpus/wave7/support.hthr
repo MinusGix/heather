@@ -46,4 +46,4 @@ fn less(n, m: Nat) -> Bool {
     }
 }
 theorem next_larger(n: Nat): n < n + 1 = by omega;
-theorem order_refl(n: Nat): n == n = by calc(n);
+theorem order_refl(n: Nat): n == n = Refl();

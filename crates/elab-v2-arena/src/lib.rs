@@ -1065,6 +1065,10 @@ impl<'a> Elab<'a, '_> {
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
             }
+            X::Call(h, args) if let Some(steps) = self.steps(*h, args) => {
+                let (x, u) = self.calculation(steps, d + 1)?;
+                return self.proved(x, u, t);
+            }
             X::Call(h, args) => {
                 if !self.module.constructors.is_empty()
                     && let Some(x) = self.expected_constructor(*h, args, t, d + 1)?
@@ -1325,6 +1329,7 @@ impl<'a> Elab<'a, '_> {
                 return Ok((x, t));
             }
             X::Path(_) => return self.call(i, &[], false, d),
+            X::Call(h, args) if let Some(steps) = self.steps(*h, args) => return self.calculation(steps, d),
             X::Call(h, args) if let [a, b] = args.as_slice()
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);

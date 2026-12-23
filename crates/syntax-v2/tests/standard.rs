@@ -118,6 +118,42 @@ fn calculation_in_expression_positions() {
 }
 
 #[test]
+fn calculation_steps_are_statements() {
+    // Each step has the shape of the same statement written out, apart from
+    // the end it takes over. The weakest operator is the relation.
+    for (step, whole, printed) in [
+        ("= b + c * d", "end = b + c * d", "== b + c * d"), ("<= b ++ c", "end <= b ++ c", "<= Concat(b, c)"),
+        ("> b", "end > b", "> b"), ("≈ f(b)", "end ≈ f(b)", "≈ f(b)"), ("↔ b = c", "end ↔ b = c", "↔ b == c"),
+        ("≠ b", "end ≠ b", "!= b"), ("→ b", "end → b", "-> b"), ("ModEq(m, _, b)", "ModEq(m, end, b)", "ModEq(m, _, b)"),
+    ] {
+        let source = format!("theorem t: P {{ calc {{ x = a := p, {step} := q }} }}");
+        let ast = round_trip(&source);
+        let text = format_ast(&ast);
+        assert!(text.contains(&format!("\n        {printed} := q,\n")), "{text}");
+        let id = ast.syntax.iter().find_map(|s| if let Surface::Calculation(id) = s { Some(*id) } else { None }).unwrap();
+        let Expr::Call(_, args) = &ast[id].kind else { panic!() };
+        let [_, p, step, q] = args.as_slice() else { panic!("{args:?}") };
+        for proof in [p, q] { assert!(matches!(ast[proof.kind.value].kind, Expr::Path(_))); }
+        let whole = format!("axiom t: {whole};");
+        let alone = parse_decl(&whole).unwrap();
+        let Item::Axiom(_, ty) = &alone[alone.roots[0]].kind.item else { panic!() };
+        assert_eq!(format!("{:?}", std::mem::discriminant(&ast[step.kind.value].kind)),
+            format!("{:?}", std::mem::discriminant(&alone[*ty].kind)), "{whole}");
+        if let (Expr::Binary(a, ..), Expr::Binary(b, ..)) = (&ast[step.kind.value].kind, &alone[*ty].kind) { assert_eq!(a, b); }
+    }
+    // A hole in a proof is still a hole, and so is one in the first step.
+    let ast = round_trip("theorem t: P { calc { f(_, x) = a := p(_), = b := q(_) } }");
+    assert_eq!(ast.exprs.iter().filter(|e| matches!(e.kind, Expr::Hole(None))).count(), 3);
+}
+
+#[test]
+fn a_calculation_step_needs_a_proof() {
+    for bad in ["calc { a = b }", "calc { a = b := p, = c }", "calc { }", "calc { = b := p }", "calc { a = b := p, + c := q }"] {
+        assert!(parse_decl(&format!("theorem t: P {{ {bad} }}")).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn contextual_words_and_field_names() {
     round_trip("
         struct CTerm { var: Nat, const: Int }

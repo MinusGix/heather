@@ -47,5 +47,5 @@ fn len<A>(xs: List<A>) -> Nat {
     }
 }
 theorem next_larger(n: Nat): n < n + 1 = by omega;
-theorem order_refl(n: Nat): n == n = by calc(n);
+theorem order_refl(n: Nat): n == n = Refl();
 theorem lift_succ(a, b: Nat, h: a == b): Succ(a) == Succ(b) = by rw(h);

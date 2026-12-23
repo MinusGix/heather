@@ -160,7 +160,6 @@ fn typed_ascriptions_before_operators() {
         let ast = round_trip(&src);
         let expected = match suffix {
             " ++ y" => "Concat((x: T), y)".to_owned(),
-            " ≈ y" => "Same((x: T), y)".to_owned(),
             _ => format!("(x: T){suffix}"),
         };
         assert!(format_ast(&ast).contains(&expected), "{src}");

@@ -553,6 +553,7 @@ impl<'a> Printer<'a> {
             } else { (id, None) };
             match &self.ast[id].kind {
                 Path(_) if let Some(&value) = self.notes.actions.get(&id) => todo.extend([S("<- "), E(value)]),
+                Path(path) if let [end] = path.as_slice() && self.ast[end.kind] == ":end" => self.text("_"),
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
@@ -665,13 +666,21 @@ impl<'a> Printer<'a> {
                         _ => todo.extend([x, S(" "), S(op), S(" "), E(args[1].kind.value)]),
                     }
                 }
+                Call(f, args) if let [a, b] = args.as_slice() && let Path(path) = &self.ast[*f].kind
+                    && let [op] = path.as_slice() && self.ast[op.kind] == "Same"
+                    && self.ast[a.kind.value].span.end <= op.span.start => {
+                    todo.extend([E(a.kind.value), S(" ≈ "), E(b.kind.value)]);
+                }
                 Call(_, args) if self.notes.calculations.contains(&id) => {
                     self.text("calc ");
                     self.braces(|p| {
-                        p.line(); p.expr(args[0].kind.value);
-                        for step in args[1..].as_chunks::<2>().0 {
-                            p.line(); p.name(step[0].kind.name.unwrap()); p.text(" ");
-                            p.expr(step[0].kind.value); p.text(" := ");
+                        for step in args.as_chunks::<2>().0 {
+                            p.line();
+                            let start = p.out.len();
+                            p.expr(step[0].kind.value);
+                            // A step that starts with its relation continues from there.
+                            if p.out[start..].starts_with("_ ") { p.out.drain(start..start + 2); }
+                            p.text(" := ");
                             p.expr(step[1].kind.value); p.text(",");
                         }
                     });

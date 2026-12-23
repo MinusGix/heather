@@ -17,6 +17,28 @@ fn terms(module: &Module, checked: Vec<Checked>) -> Vec<heather_k1::Decl> {
     }).collect()
 }
 
+/// What `calc` finds in the library: `std::core::relation::laws` and
+/// `std::num::nat`.
+const JOINS: &str = "
+    class Trans<A>(R: A → A → Sort, S: A → A → Sort, T: A → A → Sort) {
+        rel_chain: (x, y, z: A) → R(x, y) → S(y, z) → T(x, z),
+    }
+    class Symmetric<A>(R: A → A → Sort) { rel_sym: (x, y: A) → R(x, y) → R(y, x) }
+    theorem le_le(a, b, c: Nat, p: a <= b, q: b <= c): a <= c { by omega }
+    theorem le_lt(a, b, c: Nat, p: a <= b, q: b < c): a < c { by omega }
+    theorem lt_le(a, b, c: Nat, p: a < b, q: b <= c): a < c { by omega }
+    theorem lt_lt(a, b, c: Nat, p: a < b, q: b < c): a < c { by omega }
+    fn Le(a, b: Nat) → Sort { a <= b }
+    fn Lt(a, b: Nat) → Sort { a < b }
+    inst fn nat_le_le() → Trans<Nat>(Le, Le, Le) { MkTrans(le_le) }
+    inst fn nat_le_lt() → Trans<Nat>(Le, Lt, Lt) { MkTrans(le_lt) }
+    inst fn nat_lt_le() → Trans<Nat>(Lt, Le, Lt) { MkTrans(lt_le) }
+    inst fn nat_lt_lt() → Trans<Nat>(Lt, Lt, Lt) { MkTrans(lt_lt) }
+";
+
+/// `x = x`, with the order that `linarith` works on.
+const ORDERED: &str = "{ have low: x <= x := by linarith; Refl() }";
+
 #[test]
 fn rewriting_a_function_preserves_the_local_argument() {
     let src = "
@@ -46,13 +68,13 @@ fn expression_position_tactics_and_calc() {
         theorem inline_arg(n: Nat): n <= n + 1 = use_lt(n, n + 1, omega());
         theorem inline_let(n: Nat): n < n + 1 = { let h: n < n + 1 = omega(); h };
         theorem shadow_local(omega: Nat -> Nat, x: Nat): Nat = omega(x);
-        theorem expr_calc(a, b, c: Nat, p: a == b, q: b < c): a < c := calc {
+        theorem expr_calc(a, b, c: Nat, p: a == b, q: b == c): a == c := calc {
             a = b := p,
-            < c := q,
+            = c := q,
         };
-        theorem by_calc_sugar(a, b, c: Nat, p: a <= b, q: b <= c): a <= c = by calc {
-            a <= b := p,
-            <= c := q,
+        theorem by_calc_sugar(a, b, c: Nat, p: a == b, q: b == c): a == c = by calc {
+            a = b := p,
+            = c := by rw(q),
         };
     ";
     let mut decls = vec![];
@@ -149,7 +171,7 @@ fn producer_errors_point_to_the_failing_argument_or_goal() {
 fn calculations_and_sparse_congruence() {
     let mut m = elaborate("
         axiom f: Nat -> Nat -> Nat -> Nat;
-        theorem calc(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z): x == z =
+        theorem chain(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z): x == z =
             by { chain_eq(x, (y, p), (z, q)) };
         theorem empty(x: Nat): x == x = by { chain_eq(x) };
         theorem deep(x: Nat, y: Nat, z: Nat, p: x == y, q: y == z):
@@ -469,12 +491,8 @@ fn unfold_eq_reports_residual_at_tactic() {
 }
 
 #[test]
-fn calculation_chains_replay_in_both_installation_orders() {
+fn weighted_chains_replay_in_both_installation_orders() {
     let chains = r#"
-        theorem mixed(a,b,c,d: Nat, p: a == b, q: b <= c, r: c < d): a < d =
-            by { calc(a, (Eq, b, p), (Le, c, q), (Lt, d, r)) };
-        theorem generic<A>(x,y,z: A, p: x == y, q: y == z): x == z =
-            by { calc(x, (Eq, y, p), (Eq, z, q)) };
         theorem weighted(a,b,c,d: Nat, p: a <= b, q: c < d):
             2 * a + 3 * c < 2 * b + 3 * d = by { linarith_chain((2,p), (3,q)) };
         theorem cycle(x,y: Nat, p: x < y, q: y <= x): Empty =
@@ -496,14 +514,10 @@ fn calculation_chains_replay_in_both_installation_orders() {
 }
 
 #[test]
-fn calculation_errors_are_atomic_and_step_indexed() {
+fn weighted_chain_errors_are_atomic_and_step_indexed() {
     let mut m = elaborate("fn keep -> Nat { 1 }").unwrap();
     let before = m.len();
     for (call,span,msg) in [
-        ("calc(x, (Eq,y,p), (Eq,y,p))","(Eq,y,p)","calc step 2 expected y, got x"),
-        ("calc(x, (Eq,y,p), (Eq,x,q))","(Eq,x,q)","calc step 2 endpoint mismatch, expected x, got z"),
-        ("calc(x, (Le,y,p))","(Le,y,p)","calc step 1 endpoint mismatch, expected x <= y, got x == y"),
-        ("calc(x, (Eq,y,p))","(Eq,y,p)","calc step 1 endpoint mismatch, expected x == z, got x == y"),
         ("linarith_chain((1,p), (0, 7))","(0, 7)","linarith_chain step 2 expected Nat equality or order"),
         ("linarith_chain((1,p), (2, 7))","(2, 7)","linarith_chain step 2 expected Nat equality or order"),
         ("linarith_chain((1,p), (0,h))","(0,h)","linarith_chain step 2 endpoint mismatch, expected Nat, got A"),
@@ -517,7 +531,142 @@ fn calculation_errors_are_atomic_and_step_indexed() {
         assert_eq!(m.len(),before);
         assert!(m.lookup("bad").is_none());
     }
-    m.extend(&parse_file("theorem bad(x: Nat): x == x = by { calc(x) };")).unwrap();
+}
+
+/// The theorems of `src` after `JOINS`, checked and replayed by the kernel.
+fn calculates(src: &str) {
+    let mut m = elaborate(JOINS).unwrap();
+    let before = m.len();
+    m.extend(&parse_file(src)).unwrap_or_else(|e| panic!("{e} at {}", &src[e.span]));
+    assert!(m.len() > before);
+}
+
+#[test]
+fn a_step_takes_any_proof() {
+    calculates("
+        theorem tactics(a, b, c: Nat, h: a = 2 * b, g: b < c): a < c + c {
+            calc { a = 2 * b := h, = b + b := by ring, < c + c := by omega }
+        }
+        theorem blocks(f: Nat → Nat, a, b, c: Nat, h: a = b, g: b = c): f(a) + 1 = f(c) + 1 {
+            calc {
+                f(a) + 1 = f(b) + 1 := by rw(h),
+                = f(c) + 1 := { have same: f(b) = f(c) := by { rw(g) }; calc { f(b) + 1 = f(c) + 1 := by rw(same) } },
+            }
+        }
+        theorem as_a_term(a, b: Nat, h: a = b): b = a {
+            let there = calc { a = b := h };
+            calc { b = a := by rw(there) }
+        }");
+}
+
+#[test]
+fn a_chain_over_products_takes_one_budget_for_each_step() {
+    // The first version for K1 checked every step's proof four times within
+    // one budget. These four are close to what `ring` itself can do.
+    calculates("
+        theorem next(t, k: Nat, h: 2 * t = k * (k + 1)): 2 * (t + Succ(k)) = Succ(k) * (Succ(k) + 1) {
+            calc {
+                2 * (t + Succ(k)) = 2 * t + 2 * Succ(k) := by ring,
+                = k * (k + 1) + 2 * Succ(k) := by rw(h),
+                = Succ(k) * (Succ(k) + 1) := by ring,
+            }
+        }
+        theorem more(a, b: Nat): (a + b) * (a + b) + (a + b) = b * (b + 2 * a + 1) + a * (a + 1) {
+            calc {
+                (a + b) * (a + b) + (a + b) = (a + b) * (a + b + 1) := by ring,
+                = a * (a + b + 1) + b * (a + b + 1) := by ring,
+                = a * a + a * b + a + (b * a + b * b + b) := by ring,
+                = b * (b + 2 * a + 1) + a * (a + 1) := by ring,
+            }
+        }");
+}
+
+#[test]
+fn a_chain_proves_what_its_relations_give() {
+    calculates("
+        theorem strict(a, b, c, e: Nat, p: a <= b, q: b < c, r: c = e): a < e {
+            calc { a <= b := p, < c := q, = e := r }
+        }
+        theorem down(a, b, c, e: Nat, p: a > b, q: b = c, r: c >= e): a > e {
+            calc { a > b := p, = c := q, >= e := r }
+        }
+        theorem unequal(a, b, c: Nat, p: a = b, q: b ≠ c): a ≠ c { calc { a = b := p, ≠ c := q } }
+        theorem family<A>(R: A → A → Sort, a, b, c, e: A, p: a = b, q: R(b, c), r: c = e): R(a, e) {
+            calc { a = b := p, R(_, c) := q, = e := r }
+        }");
+}
+
+#[test]
+fn a_type_can_bring_its_own_relations() {
+    calculates("
+        inductive Word { End, Letter(c: Nat, rest: Word) }
+        theorem here<A>(R, S: A → A → Sort, inst d: Trans<A>(R, S, S), a, b, c: A, p: R(a, b), q: S(b, c)): S(a, c) {
+            calc { R(a, b) := p, S(_, c) := q }
+        }
+        class Prefixes(Prefix, Before: Word → Word → Sort) {
+            joined: Trans<Word>(Prefix, Before, Before),
+            back: Symmetric<Word>(Prefix),
+        }
+        inst fn joins(implicit P, B: Word → Word → Sort, inst d: Prefixes(P, B)) → Trans<Word>(P, B, B) { d.joined }
+        inst fn turns(implicit P, B: Word → Word → Sort, inst d: Prefixes(P, B)) → Symmetric<Word>(P) { d.back }
+        // An ordinary parameter brings its laws along.
+        theorem words(P, B: Word → Word → Sort, d: Prefixes(P, B), a, b, c: Word, p: P(a, b), q: B(b, c)): B(a, c) {
+            calc { P(a, b) := p, B(_, c) := q }
+        }
+        theorem turned(P, B: Word → Word → Sort, d: Prefixes(P, B), a, b, c: Word, p: B(b, a), q: P(b, c)): B(c, a) {
+            calc { P(c, b) := d.back.rel_sym(b, c, q), B(_, a) := p }
+        }");
+}
+
+#[test]
+fn a_long_chain_needs_no_deep_stack() {
+    let n = 50;
+    let steps = (1..=n).map(|i| format!("< f({i}) := h({}), = f({i}) := Refl(),", i - 1)).collect::<String>();
+    calculates(&format!("theorem long(f: Nat → Nat, h: (n: Nat) → f(n) < f(n + 1)): f(0) < f({n}) {{
+        calc {{ f(0) = f(0) := Refl(), {steps} }}
+    }}"));
+}
+
+#[test]
+fn a_refused_step_is_named_and_shown_where_it_is() {
+    let mut m = elaborate(JOINS).unwrap();
+    let before = m.len();
+    for (steps, goal, span, lines) in [
+        // Up, then down.
+        ("a <= b := p, > c := r", "a < c", "> c",
+            "calc step 2 goes down and the steps before it go up\n step 1: a <= b\n step 2: c < b"),
+        ("b > c := r, = c := Refl(), <= d := by omega", "c < d", "<= d",
+            "calc step 3 goes up and the steps before it go down\n step 1: c < b\n step 3: c <= d"),
+        // Two relations that give nothing.
+        ("a ≠ b := s, ≠ c := t", "a ≠ c", "≠ c", "calc can't join these steps\n step 1: a != b\n step 2: b != c\n\
+            there is no instance of Trans<Nat>(|n, m| n != m, |n, m| n != m, _)"),
+        // A weaker goal is not filled in silently.
+        ("a <= b := p, < d + 1 := by omega", "a <= d + 1", "calc { a <= b := p, < d + 1 := by omega }",
+            "the steps of this calc don't prove the goal\n  goal: a <= d + 1\nproved: a < d + 1"),
+        // Proofs that fail.
+        ("a <= b := p, <= d := p", "a <= d", "p", "type mismatch\nexpected: b <= d\n   found: a <= b\nin calc step 2: b <= d"),
+        ("a <= b := p, <= c := by omega", "a <= c", "by omega", "in calc step 2: b <= c"),
+        ("a <= b := p, <= d := ?next", "a <= d", "?next", "unsolved hole `?next`\ngoal: b <= d\ncontext:\n  a: Nat\n"),
+        // Statements that are none, or start elsewhere.
+        ("a + b := p, <= d := q", "a <= d", "a + b", "expected type\nin calc step 1"),
+        ("a <= b := p, <= nowhere := q", "a <= d", "nowhere", "unknown name `nowhere`\nin calc step 2"),
+        ("a <= b := p, a <= d := q", "a <= d", "a <= d",
+            "calc step 2 doesn't continue from the step above\n above: … b\n  here: a <= d"),
+        ("Nat := a", "a <= d", "Nat", "calc step 1 isn't a relation between two ends: Nat"),
+    ] {
+        let src = format!("theorem bad(a, b, c, d: Nat, p: a <= b, q: b <= d, r: c < b, s: a ≠ b, t: b ≠ c): {goal} {{ calc {{ {steps} }} }}");
+        let e = m.extend_with(&parse_file(&src), |_| panic!("published {steps}")).unwrap_err();
+        assert_eq!(&src.as_str()[e.span], span, "{e}");
+        assert!(e.to_string().contains(lines), "{e}");
+        assert_eq!(m.len(), before);
+    }
+}
+
+#[test]
+fn a_chain_without_the_relation_laws_says_what_to_import() {
+    let src = "theorem order(a: Nat): a <= a { by omega } theorem bad(a, b, c: Nat, p: a <= b, q: b <= c): a <= c { calc { a <= b := p, <= c := q } }";
+    let e = Module::default().extend(&parse_file(src)).unwrap_err();
+    assert!(e.message.contains("Add `import std::core::relation::laws;`"), "{e}");
 }
 
 #[test]
@@ -526,7 +675,7 @@ fn calculation_publishes_exact_order_block_after_prefix() {
     let mut expected = heather_k1::Env::default();
     expected.add(&heather_k1::Decl::Axiom { univ_params:0, ty:heather_k1::Node::Nat.expr() },10_000).unwrap();
     let mut published = vec![];
-    m.extend_with(&parse_file("theorem same: keep == keep = by calc(keep);"),
+    m.extend_with(&parse_file("theorem same: keep == keep { have low: keep <= keep := by linarith; Refl() }"),
         |d|published.push(d)).unwrap();
     let (_,block) = heather_k1_tactics::NatOrder::install_with_decls(&mut expected).unwrap();
     let published = terms(&m,published);
@@ -611,12 +760,12 @@ fn rewrite_errors_locate_steps_and_body_without_publication() {
 fn incompatible_order_heads_are_diagnosed() {
     let mut m = Module::default();
     for prefix in ["","theorem sealed(x: Nat): x < Succ(x) = by omega;",
-                   "theorem comp(x: Nat): x == x = by calc(x);"] {
+                   &format!("theorem comp(x: Nat): x == x {ORDERED}")] {
         m.extend(&parse_file(prefix)).unwrap();
         let before = m.len();
         for rel in ["<","<="] {
             let src = format!("theorem bad(x: Nat): x {rel} Succ(x) {{
-                have same: x == x := by calc(x);
+                have same: x <= x := by linarith;
                 by omega
             }}");
             let e = m.extend_with(&parse_file(&src),|_|panic!("published mixed proof")).unwrap_err();
@@ -626,19 +775,19 @@ fn incompatible_order_heads_are_diagnosed() {
         }
     }
     m.extend(&parse_file("theorem independent(x,y: Nat, h: x < y): x == x {
-        have same: x == x := by calc(x);
+        have same: x <= x := by linarith;
         by omega
     }")).unwrap();
     let src = "theorem bad(x,y: Nat, h: x <= y, k: y <= x): x == y {
-        have same: x == x := by calc(x);
+        have same: x <= x := by linarith;
         by omega
     }";
     let e = m.extend(&parse_file(src)).unwrap_err();
     assert_eq!(&src[e.span],"by omega","{e:?}");
     assert!(e.message.contains("incompatible Nat order"),"{e:?}");
-    let src = "theorem bad(x: Nat): x < Succ(x) = by calc(x, (Lt, Succ(x), sealed(x)));";
+    let src = "theorem bad(x: Nat): x < Succ(x) = by linarith_chain((1, sealed(x)));";
     let e = m.extend(&parse_file(src)).unwrap_err();
-    assert_eq!(&src[e.span],"(Lt, Succ(x), sealed(x))","{e:?}");
+    assert_eq!(&src[e.span],"(1, sealed(x))","{e:?}");
     assert!(e.message.contains("incompatible Nat order"),"{e:?}");
 }
 
@@ -646,9 +795,9 @@ fn incompatible_order_heads_are_diagnosed() {
 fn late_kernel_failure_discards_the_entire_installation() {
     let mut m = elaborate("axiom prefix: Nat;").unwrap();
     let nodes = m.arena().nodes().to_vec();
-    for proof in ["by omega", "by calc(x)"] {
+    for proof in ["by omega", "by linarith"] {
         let src = format!("theorem retry(x: Nat): 0 == 1 {{
-            have valid: x == x := {proof};
+            have valid: x <= x := {proof};
             Refl()
         }}");
         let e = m.extend_with(&parse_file(&src), |_| panic!("published failed batch")).unwrap_err();
@@ -672,7 +821,7 @@ fn ordinary_rewrite_does_not_bootstrap_order() {
 fn failed_second_installation_preserves_sealed_laws() {
     let mut m = elaborate("theorem sealed(x: Nat): x <= x = by omega;").unwrap();
     let before = m.len();
-    m.extend_with(&parse_file("theorem bad(x: Nat): x == 0 = by calc(x);"),
+    m.extend_with(&parse_file("theorem bad(x: Nat): x < 0 = by linarith;"),
         |_| panic!("published failed calculation")).unwrap_err();
     m.extend(&parse_file("theorem next(x: Nat): x <= Succ(x) = by omega;")).unwrap();
     assert_eq!(m.len(), before + 1);

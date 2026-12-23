@@ -18,7 +18,7 @@ fn surface_forms_print_as_existing_core_syntax() {
         ("F<[C; k]>", "F<Vec(C, k)>"),
         ("a ++ b ++ c", "Concat(a, Concat(b, c))"),
         ("a + b ++ c + d * e", "a + Concat(b, c + d * e)"),
-        ("a * b ++ c ≈ d", "Same(Concat(a * b, c), d)"),
+        ("a * b ++ c ≈ d", "Concat(a * b, c) ≈ d"),
         ("⟨a, f(b),⟩", "AnonCtor(a, f(b))"),
         ("Frame { x: v, y: f(w), }", "Frame(x = v, y = f(w))"),
         ("Alg<A> { f: λ x => x }", "Alg<A>(f = |x: _| x)"),
@@ -108,7 +108,7 @@ fn malformed_surface_forms_recover_at_next_declaration() {
 #[test]
 fn generic_arguments_accept_surface_operators_and_constructors() {
     for (surface, core) in [
-        ("F<A ≈ B>", "F<Same(A, B)>"),
+        ("F<A ≈ B>", "F<A ≈ B>"),
         ("F<x ++ y>", "F<Concat(x, y)>"),
         ("F<⟨a, b⟩>", "F<AnonCtor(a, b)>"),
         ("F<⟨G<A>, ⟨b, c⟩⟩>", "F<AnonCtor(G<A>, AnonCtor(b, c))>"),

@@ -7,6 +7,7 @@ use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp}
 use heather_k1_omega::{NatArithLemmas, OmegaError};
 mod algebra;
 mod bv;
+mod calc;
 pub(super) mod grind;
 mod carrier;
 mod linear;
@@ -25,7 +26,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 }
 
 pub(super) fn is_tactic(name: &str) -> bool {
-    matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
+    matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
@@ -66,6 +67,7 @@ impl Elab<'_, '_> {
             X::Path(_) => (call,&[][..]),
             _ => return Err(err("expected one tactic call in by block")),
         };
+        if self.steps(h, args).is_some() { return self.check(call, goal, d) }
         let X::Path(p) = &self.ast[h].kind else { return Err(err("expected tactic name")) };
         let [n] = p.as_slice() else { return Err(err("expected one tactic call in by block")) };
         let name = self.ast[n.kind];
@@ -404,12 +406,7 @@ impl Elab<'_, '_> {
         } else { Ok(term) }
     }
     fn tactic(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
-        let surface_calc = name == "calc"
-            && args.len() >= 3
-            && (args.len() - 1).is_multiple_of(2)
-            && args[0].kind.name.is_none()
-            && args[1..].as_chunks::<2>().0.iter().all(|[r, p]| r.kind.name.is_some() && p.kind.name.is_none());
-        if !surface_calc && let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
+        if let Some(a) = args.iter().find(|a|a.kind.name.is_some()) {
             return Err(err("expected positional argument").at(a.span))
         }
         if name == "abel" && !args.is_empty() {
@@ -438,8 +435,8 @@ impl Elab<'_, '_> {
         if name == "grind" {
             return self.grind(expected, args);
         }
-        if matches!(name,"calc"|"linarith_chain"|"linarith") {
-            return self.calculation(name,expected,args,d)
+        if matches!(name,"linarith_chain"|"linarith") {
+            return self.linarith(name,expected,args,d)
         }
         // Fold names denote declarations, without implicit argument insertion.
         let mut folds = vec![];
@@ -684,23 +681,11 @@ impl Elab<'_, '_> {
         Ok(fuel.replace(&proof, proofs, 0, 0)?)
     }
 
-    fn calculation(&mut self, name: &str, expected: Local, args: &[Node<Arg>], d: usize) -> Result<E> {
-
+    fn linarith(&mut self, name: &str, expected: Local, steps: &[Node<Arg>], d: usize) -> Result<E> {
         let mut terms = vec![];
-        let mut relations = vec![];
         let mut weights = vec![];
-        let surface_calc = name == "calc"
-            && args.len() >= 3
-            && (args.len() - 1).is_multiple_of(2)
-            && args[0].kind.name.is_none()
-            && args[1..].as_chunks::<2>().0.iter().all(|[r, p]| r.kind.name.is_some() && p.kind.name.is_none());
-        let steps = if name=="calc" {
-            let (first,rest) = args.split_first().ok_or_else(||err("expected calc(start, steps...)"))?;
-            terms.push(self.rule(first.kind.value,d)?.0);
-            rest
-        } else { args };
         let mut calculation = None;
-        if name=="linarith" && args.is_empty() {
+        if name=="linarith" && steps.is_empty() {
             let ops = self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?.ops;
             let goal = self.kernel_term(expected)?;
             let (_, endpoints) = goal.spine();
@@ -735,38 +720,13 @@ impl Elab<'_, '_> {
                     calculation = Some((x.clone(),path));
                 }
             }
-        } else if surface_calc {
-            for [rhs, proof] in steps.as_chunks::<2>().0 {
-                let op = rhs.kind.name.unwrap();
-                relations.push(match self.ast[op.kind] {
-                    "=" | "==" => CalcRel::Eq,
-                    "<=" | "≤" => CalcRel::Le,
-                    "<" => CalcRel::Lt,
-                    other => return Err(err(format!("unsupported calc relation `{other}` (expected =, ==, <= or <)")).at(op.span)),
-                });
-                terms.push(self.rule(rhs.kind.value, d)?.0);
-                let (term, ty) = self.rule(proof.kind.value, d)?;
-                self.check_calc_order(&ty).map_err(|e| e.at(proof.span))?;
-                terms.push(term);
-            }
-        } else {
+        }
         for step in steps {
             let parts = match &self.ast[step.kind.value].kind {
                 X::Tuple(xs) => xs.as_slice(),
                 _ => &[],
             };
             let proof = match (name,parts) {
-                ("calc",[rel,rhs,p]) => {
-                    relations.push(match self.name(*rel) {
-                        Some("Eq") => CalcRel::Eq,
-                        Some("Le") => CalcRel::Le,
-                        Some("Lt") => CalcRel::Lt,
-                        _ => return Err(err("expected Eq, Le or Lt").at(self.ast[*rel].span)),
-                    });
-                    terms.push(self.rule(*rhs,d)?.0);
-                    *p
-                }
-                ("calc",_) => return Err(err("expected (relation, next, proof)").at(step.span)),
                 ("linarith",[]) if !matches!(self.ast[step.kind.value].kind, X::Tuple(_)) => {
                     weights.push(1);
                     step.kind.value
@@ -783,17 +743,12 @@ impl Elab<'_, '_> {
             self.check_calc_order(&ty).map_err(|e|e.at(step.span))?;
             terms.push(term);
         }
-        }
         let goal = self.kernel_term(expected)?;
         self.check_calc_order(&goal)?;
         let (ctx,levels) = self.tactic_ctx(&goal,&terms)?;
         let simp = Simp::in_context(&self.state().env,levels,&ctx);
         let order = &self.state().order.as_ref().ok_or_else(||err("missing Nat order"))?.laws;
-        let proof = if name=="calc" {
-            let path: Vec<_> = relations.into_iter().zip(terms[1..].as_chunks::<2>().0)
-                .map(|(rel,[rhs,proof])|CalcStep { rel,rhs:rhs.clone(),proof:proof.clone() }).collect();
-            simp.calc(order,&terms[0],&path)
-        } else if let Some((start,path)) = calculation {
+        let proof = if let Some((start,path)) = calculation {
             simp.calc(order,&start,&path)
         } else {
             let bounds: Vec<_> = weights.into_iter().zip(terms.iter().cloned()).collect();
@@ -864,7 +819,7 @@ impl Elab<'_, '_> {
                 // Producer indices include unchanged arguments.
                 let n = x.spine().1.iter().zip(y.spine().1).take(step).filter(|(a,b)| *a!=b).count();
                 (n,format!("argument {} ",step+1))
-            } else if matches!(name,"chain_eq"|"calc"|"linarith_chain") { (step,format!("step {} ",step+1)) }
+            } else if matches!(name,"chain_eq"|"linarith_chain") { (step,format!("step {} ",step+1)) }
             else { (step,String::new()) };
             let mut e = err(format!("{name} {label}{msg}"));
             if let Some(a) = steps.get(step) { e = e.at(a.span) }
@@ -923,7 +878,7 @@ fn omega_kernel_error(k: k::Error) -> Box<Error> {
 }
 
 fn incompatible_order() -> Box<Error> {
-    err("incompatible Nat order: calc/linarith_chain use computational <= and <, omega expects sealed order relations. Use one tactic family for the bounds and their proofs or split the declaration")
+    err("incompatible Nat order: linarith_chain uses computational <= and <, omega expects sealed order relations. Use one tactic family for the bounds and their proofs or split the declaration")
 }
 
 impl Elab<'_, '_> {

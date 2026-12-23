@@ -298,6 +298,16 @@ fn generate(name: &str, n: usize) -> (String, String) {
         }
         "linarith" | "calc" | "calc.fit" | "linarith.fit" | "calc.blocks" | "linarith.blocks" => {
             setup.push_str("axiom a(n: Nat): Nat; theorem init(x: Nat): x <= x = linarith(); ");
+            if name.starts_with("calc") {
+                // What `calc` finds in the library.
+                setup.push_str("
+                    class Trans<A>(R: A → A → Sort, S: A → A → Sort, T: A → A → Sort) {
+                        rel_chain: (x, y, z: A) → R(x, y) → S(y, z) → T(x, z),
+                    }
+                    theorem le_trans(x, y, z: Nat, p: x <= y, q: y <= z): x <= z { by omega }
+                    fn Le(x, y: Nat) → Sort { x <= y }
+                    inst fn le_le() → Trans<Nat>(Le, Le, Le) { MkTrans(le_trans) } ");
+            }
             let mut out = String::new();
             let block = if name.ends_with(".blocks") { 8 } else { n };
             for start in (0..n).step_by(block) {
@@ -307,15 +317,18 @@ fn generate(name: &str, n: usize) -> (String, String) {
                 });
                 let proof = if name.starts_with("calc") {
                     format!(
-                        "calc(a({start}),{})",
-                        join(block, |i| format!("(Le,a({}),h{i})", start + i + 1))
+                        "{{ calc {{ {} }} }}",
+                        join(block, |i| match i {
+                            0 => format!("a({start}) <= a({}) := h0", start + 1),
+                            _ => format!("<= a({}) := h{i}", start + i + 1),
+                        })
                     )
                 } else {
-                    "linarith()".into()
+                    "= linarith();".into()
                 };
                 write!(
                     out,
-                    "theorem chain{start}({hs}): a({start}) <= a({end}) = {proof}; "
+                    "theorem chain{start}({hs}): a({start}) <= a({end}) {proof} "
                 )
                 .unwrap();
             }
@@ -414,9 +427,11 @@ fn generated_inputs() {
                 let p = source(name, 8);
                 assert_eq!(p.limit, 0);
             }
-            for (name, n) in [("context", 80), ("calc", 64), ("linarith", 64)] {
+            for (name, n) in [("context", 80), ("linarith", 64)] {
                 assert_eq!(source(name, n).limit, 0, "{name} at {n}");
             }
+            // One proof inside the next, on a thread like the one of the CLI.
+            assert_eq!(heather_k1::nesting::deep(|| source("calc", 64).limit), 0);
             assert_eq!(source("context", 160).limit, 2);
             assert!(open_context(160).ns > 0);
         })
