@@ -245,7 +245,7 @@ namespace Native {
         (reg_ok(t.left, b.fst), arg_is_ok(f, t.right, b.snd))
     }
 
-    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(λ i s t => Pair<InsFine(f, i, s), t = ins_after(i, s)>, λ t s b => Pair<test_ok(f.slots, t) = true, test_holds(t, s) = b>) }
+    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(λ i s => InsFine(f, i, s), λ i s t => t = ins_after(i, s), λ t s b => Pair<test_ok(f.slots, t) = true, test_holds(t, s) = b>) }
 
     // ## The processor's instructions
     fn ref_of(r: Ref) → Address {

@@ -564,37 +564,29 @@ namespace Native {
     }
 
     // ## It does the same
-    // The instructions get to the same label. There the words are where they have to be.
-    fn Arrives({ own: Rights }, f: Frame(own), c: Native::Flow<Ins, Test>, ends: Nat → Know(), s: Mach, l: Nat, w: Mach) → Sort { Exists<Mach>(λ t => Pair<Ends(machine(f), c, s, l, t), Pair<Known(ends(l), w, t), t.mem = w.mem>>) }
+    // At a label where `Q` holds of the words, they are where they have to be.
+    fn Landed(ends: Nat → Know(), Q: Nat → Mach → Sort) → Nat → Mach → Sort { λ l t => Exists<Mach>(λ w => Pair<Q(l)(w), Pair<Known(ends(l), w, t), t.mem = w.mem>>) }
 
-    theorem runs_all({ own: Rights }, f: Frame(own), is_: List<Ins>, rest: Native::Flow<Ins, Test>, l: Nat, t: Mach): (s: Mach) → all_ok(f.slots, is_) = true → AllMem(f, is_)(s) → Ends(machine(f), rest, after_all(is_)(s), l, t) → Ends(machine(f), run_all(is_, rest), s, l, t) {
+    theorem runs_all({ own: Rights }, f: Frame(own), is_: List<Ins>, rest: Native::Flow<Ins, Test>, Q: Nat → Mach → Sort): (s: Mach) → all_ok(f.slots, is_) = true → AllMem(f, is_)(s) → Ends(machine(f), rest)(Q)(after_all(is_)(s)) → Ends(machine(f), run_all(is_, rest))(Q)(s) {
         match is_ {
             Nil => λ s ok mem h => h,
             Cons(i, is_) with (ih) => λ s ok mem h => {
                 let b := both_true(_, _, ok);
-                Ends::run(i, run_all(is_, rest), s, ins_after(i, s), t, l, ((b.fst, mem.fst), Refl()), ih(_, b.snd, mem.snd, h))
+                ((b.fst, mem.fst), λ u step => eq_subst_l(Ends(machine(f), run_all(is_, rest))(Q), step, ih(_, b.snd, mem.snd, h)))
             }
         }
     }
 
     // After instructions that passed, the rest is only asked about the state after them.
-    theorem made_right({ own: Rights }, f: Frame(own), m: Made, rest: Done, ends: Nat → Know(), v, w: Mach, s: Mach, l: Nat, ok: made_then(f.slots, m, rest).ok = true, first: m.ok = true → Follows_(f, m, v, s), then: rest.ok = true → (t: Mach) → Known(m.know, v, t) → t.mem = v.mem → Arrives(f, rest.code, ends, t, l, w)): Arrives(f, made_then(f.slots, m, rest).code, ends, s, l, w) {
+    theorem made_right({ own: Rights }, f: Frame(own), m: Made, rest: Done, Q: Nat → Mach → Sort, v: Mach, s: Mach, ok: made_then(f.slots, m, rest).ok = true, first: m.ok = true → Follows_(f, m, v, s), then: rest.ok = true → (t: Mach) → Known(m.know, v, t) → t.mem = v.mem → Ends(machine(f), rest.code)(Q)(t)): Ends(machine(f), made_then(f.slots, m, rest).code)(Q)(s) {
         let b := both_true(_, _, ok);
         let c := both_true(_, _, b.fst);
         let now := first(c.fst);
-        let more := then(b.snd, after_all(m.code)(s), now.snd.fst, now.snd.snd);
-        ⟨more.witness, (runs_all(f, m.code, rest.code, l, more.witness, s, c.snd, now.fst, more.proof.fst), more.proof.snd)⟩
+        runs_all(f, m.code, rest.code, Q, s, c.snd, now.fst, then(b.snd, after_all(m.code)(s), now.snd.fst, now.snd.snd))
     }
 
-    fn Assigned({ own: Rights }, f: Frame(own), c: Native::Flow<WordIns, Ask>, w: Mach, l: Nat, x: Mach) → Sort { (p: Plan) → (ends: Nat → Know()) → (hs: Know()) → (s: Mach) → assign(f.slots, c)(p, ends, hs).ok = true → Known(hs, w, s) → s.mem = w.mem → Arrives(f, assign(f.slots, c)(p, ends, hs).code, ends, s, l, x) }
-
-    // A loop that is running already, with its plan.
-    fn Repeats({ own: Rights }, f: Frame(own), c: Native::Flow<WordIns, Ask>, w: Mach, l: Nat, x: Mach) → Sort {
-        match c {
-            repeat(a) => (p: Plan) → (ends: Nat → Know()) → (want: Know()) → (s: Mach) → assign(f.slots, a)(p, with_know(want, ends), want).ok = true → Known(want, w, s) → s.mem = w.mem → Arrives(f, Native::Flow::repeat(assign(f.slots, a)(p, with_know(want, ends), want).code), ends, s, l, x),
-            _ => Unit
-        }
-    }
+    // However the words get to `Q`, the instructions do as well.
+    fn Assigned({ own: Rights }, f: Frame(own), c: Native::Flow<WordIns, Ask>) → Sort(1) { (Q: Nat → Mach → Sort) → (w: Mach) → Ends(word_machine(f), c)(Q)(w) → (p: Plan) → (ends: Nat → Know()) → (hs: Know()) → (s: Mach) → assign(f.slots, c)(p, ends, hs).ok = true → Known(hs, w, s) → s.mem = w.mem → Ends(machine(f), assign(f.slots, c)(p, ends, hs).code)(Landed(ends, Q))(s) }
 
     theorem asked({ own: Rights }, f: Frame(own), q: Ask, xs: List<Arg>, hs: Know(), w, s: Mach, b: Bool, k: Known(hs, w, s), ok: and_then(agree(hs, [q.left, q.right], nth_arg(xs)), and_then(is_at(nth_arg(xs)(0)), test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))))) = true, h: ask_holds(q, w) = b): Pair<test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))) = true, test_holds(test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1))), s) = b> {
         let o := both_true(_, _, ok);
@@ -605,104 +597,75 @@ namespace Native {
 
     theorem not_ok<T>(h: not_done().ok = true): T { impossible_ft(h) }
 
-    // Getting to a loop, given what it does once it runs.
-    theorem enters({ own: Rights }, f: Frame(own), a: Native::Flow<WordIns, Ask>, w: Mach, l: Nat, x: Mach, h: Repeats(f, Native::Flow::repeat(a), w, l, x)): Assigned(f, Native::Flow::repeat(a), w, l, x) {
-        λ p ends hs s ok k mem => match p generalizing (ok) {
-            repeat(cs, want, p) => made_right(f, copies(cs)(hs), _, ends, w, x, s, l, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
-                let b := both_true(_, _, ok);
-                h(p, ends, want, t, b.snd, all_known(want, _, w, t, k, b.fst), mem)
-            }),
-            go(_) => not_ok(ok),
-            run(_, _, _, _) => not_ok(ok),
-            branch(_, _, _, _) => not_ok(ok),
-            block(_, _, _) => not_ok(ok),
-            lost => not_ok(ok)
+    // The rounds of a loop, once it runs.
+    theorem turns_assigned({ own: Rights }, f: Frame(own), a: Native::Flow<WordIns, Ask>, round: Assigned(f, a), Q: Nat → Mach → Sort, p: Plan, ends: Nat → Know(), want: Know(), ok: assign(f.slots, a)(p, with_know(want, ends), want).ok = true, n: Nat): (w, s: Mach) → Turns(Ends(word_machine(f), a), Q, n)(w) → Known(want, w, s) → s.mem = w.mem → Turns(Ends(machine(f), assign(f.slots, a)(p, with_know(want, ends), want).code), Landed(ends, Q), n)(s) {
+        match n {
+            Zero => λ _ _ no _ _ => no,
+            Succ(n) with (more) => λ w s h k mem => ends_weaken(machine(f), _, _, _, λ l => match l {
+                Zero => λ t g => more(g.witness, t, g.proof.fst, g.proof.snd.fst, g.proof.snd.snd),
+                Succ(l) => λ t g => g
+            }, s, round(with_first(Turns(Ends(word_machine(f), a), Q, n), Q), w, h, p, with_know(want, ends), want, s, ok, k, mem))
         }
     }
 
-    theorem assign_both({ own: Rights }, f: Frame(own), c: Native::Flow<WordIns, Ask>, w: Mach, l: Nat, x: Mach, h: Ends(word_machine(f), c, w, l, x)): Pair<Assigned(f, c, w, l, x), Repeats(f, c, w, l, x)> {
-        match h {
-            go(l, w) => (λ p ends hs s ok k mem => match p generalizing (ok) {
-                go(cs) => made_right(f, copies(cs)(hs), _, ends, w, w, s, l, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => ⟨t, (Ends::go(l, t), (all_known(ends(l), _, w, t, k, ok), mem))⟩),
+    theorem assign_right({ own: Rights }, f: Frame(own), c: Native::Flow<WordIns, Ask>): Assigned(f, c) {
+        match c {
+            go(l) => λ Q w h p ends hs s ok k mem => match p generalizing (ok) {
+                go(cs) => made_right(f, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => ⟨w, (h, (all_known(ends(l), _, w, t, k, ok), mem))⟩),
                 run(_, _, _, _) => not_ok(ok),
                 branch(_, _, _, _) => not_ok(ok),
                 block(_, _, _) => not_ok(ok),
                 repeat(_, _, _) => not_ok(ok),
                 lost => not_ok(ok)
-            }, ()),
-            run(i, rest, w, u, x, l, does, _) with (more) => (λ p ends hs s ok k mem => match p generalizing (ok) {
-                run(cs, xs, d, p) => made_right(f, copies(cs)(hs), _, ends, w, x, s, l, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, make(i, xs, d, copies(cs)(hs).know), _, ends, u, x, t, l, ok, λ ok => eq_subst_l(λ(u: Mach) => Follows_(f, make(i, xs, d, copies(cs)(hs).know), u, t), does.snd, make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, does.fst, k, mem)), λ ok t k mem => more.fst(p, ends, _, t, ok, k, mem))),
-                go(_) => not_ok(ok),
-                branch(_, _, _, _) => not_ok(ok),
-                block(_, _, _) => not_ok(ok),
-                repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
-            }, ()),
-            yes(q, a, b, w, x, l, is_, _) with (more) => (λ p ends hs s ok k mem => match p generalizing (ok) {
-                branch(cs, xs, pa, pb) => made_right(f, copies(cs)(hs), _, ends, w, x, s, l, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
-                    let o := both_true(_, _, ok);
-                    let g := more.fst(pa, ends, copies(cs)(hs).know, t, both_true(_, _, o.snd).fst, k, mem);
-                    ⟨g.witness, (Ends::yes(_, _, _, t, g.witness, l, asked(f, q, xs, _, w, t, true, k, o.fst, is_), g.proof.fst), g.proof.snd)⟩
-                }),
-                go(_) => not_ok(ok),
-                run(_, _, _, _) => not_ok(ok),
-                block(_, _, _) => not_ok(ok),
-                repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
-            }, ()),
-            no(q, a, b, w, x, l, is_, _) with (more) => (λ p ends hs s ok k mem => match p generalizing (ok) {
-                branch(cs, xs, pa, pb) => made_right(f, copies(cs)(hs), _, ends, w, x, s, l, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
-                    let o := both_true(_, _, ok);
-                    let g := more.fst(pb, ends, copies(cs)(hs).know, t, both_true(_, _, o.snd).snd, k, mem);
-                    ⟨g.witness, (Ends::no(_, _, _, t, g.witness, l, asked(f, q, xs, _, w, t, false, k, o.fst, is_), g.proof.fst), g.proof.snd)⟩
-                }),
-                go(_) => not_ok(ok),
-                run(_, _, _, _) => not_ok(ok),
-                block(_, _, _) => not_ok(ok),
-                repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
-            }, ()),
-            past(a, b, w, x, l, _) with (one) => (λ p ends hs s ok k mem => match p generalizing (ok) {
-                block(want, pa, pb) => {
-                    let g := one.fst(pa, with_know(want, ends), hs, s, both_true(_, _, ok).fst, k, mem);
-                    ⟨g.witness, (Ends::past(_, _, s, g.witness, l, g.proof.fst), g.proof.snd)⟩
-                },
-                go(_) => not_ok(ok),
-                run(_, _, _, _) => not_ok(ok),
-                branch(_, _, _, _) => not_ok(ok),
-                repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
-            }, ()),
-            into(a, b, w, u, x, l, _, _) with (one, two) => (λ p ends hs s ok k mem => match p generalizing (ok) {
-                block(want, pa, pb) => {
-                    let o := both_true(_, _, ok);
-                    let g := one.fst(pa, with_know(want, ends), hs, s, o.fst, k, mem);
-                    let j := two.fst(pb, ends, want, g.witness, o.snd, g.proof.snd.fst, g.proof.snd.snd);
-                    ⟨j.witness, (Ends::into(_, _, s, g.witness, j.witness, l, g.proof.fst, j.proof.fst), j.proof.snd)⟩
-                },
-                go(_) => not_ok(ok),
-                run(_, _, _, _) => not_ok(ok),
-                branch(_, _, _, _) => not_ok(ok),
-                repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
-            }, ()),
-            last(a, w, x, l, _) with (one) => {
-                have loop_: Repeats(f, Native::Flow::repeat(a), w, l, x) := λ p ends want s ok k mem => {
-                    let g := one.fst(p, with_know(want, ends), want, s, ok, k, mem);
-                    ⟨g.witness, (Ends::last(_, s, g.witness, l, g.proof.fst), g.proof.snd)⟩
-                };
-                (enters(f, a, w, l, x, loop_), loop_)
             },
-            next(a, w, u, x, l, _, _) with (one, others) => {
-                have loop_: Repeats(f, Native::Flow::repeat(a), w, l, x) := λ p ends want s ok k mem => {
-                    let g := one.fst(p, with_know(want, ends), want, s, ok, k, mem);
-                    let j := others.snd(p, ends, want, g.witness, ok, g.proof.snd.fst, g.proof.snd.snd);
-                    ⟨j.witness, (Ends::next(_, s, g.witness, j.witness, l, g.proof.fst, j.proof.fst), j.proof.snd)⟩
-                };
-                (enters(f, a, w, l, x, loop_), loop_)
+            run(i, _) with (rest) => λ Q w h p ends hs s ok k mem => match p generalizing (ok) {
+                run(cs, xs, d, p) => made_right(f, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd(_, Refl()), p, ends, _, t, ok, k, mem))),
+                go(_) => not_ok(ok),
+                branch(_, _, _, _) => not_ok(ok),
+                block(_, _, _) => not_ok(ok),
+                repeat(_, _, _) => not_ok(ok),
+                lost => not_ok(ok)
+            },
+            branch(q, _, _) with (yes, no) => λ Q w h p ends hs s ok k mem => match p generalizing (ok) {
+                branch(cs, xs, pa, pb) => made_right(f, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
+                    let o := both_true(_, _, ok);
+                    let both := both_true(_, _, o.snd);
+                    match h {
+                        Inl(h) => Inl((asked(f, q, xs, _, w, t, true, k, o.fst, h.fst), yes(Q, w, h.snd, pa, ends, _, t, both.fst, k, mem))),
+                        Inr(h) => Inr((asked(f, q, xs, _, w, t, false, k, o.fst, h.fst), no(Q, w, h.snd, pb, ends, _, t, both.snd, k, mem)))
+                    }
+                }),
+                go(_) => not_ok(ok),
+                run(_, _, _, _) => not_ok(ok),
+                block(_, _, _) => not_ok(ok),
+                repeat(_, _, _) => not_ok(ok),
+                lost => not_ok(ok)
+            },
+            block(_, b) with (first, then) => λ Q w h p ends hs s ok k mem => match p generalizing (ok) {
+                block(want, pa, pb) => {
+                    let o := both_true(_, _, ok);
+                    ends_weaken(machine(f), _, _, _, λ l => match l {
+                        Zero => λ t g => then(Q, g.witness, g.proof.fst, pb, ends, want, t, o.snd, g.proof.snd.fst, g.proof.snd.snd),
+                        Succ(l) => λ t g => g
+                    }, s, first(with_first(Ends(word_machine(f), b)(Q), Q), w, h, pa, with_know(want, ends), hs, s, o.fst, k, mem))
+                },
+                go(_) => not_ok(ok),
+                run(_, _, _, _) => not_ok(ok),
+                branch(_, _, _, _) => not_ok(ok),
+                repeat(_, _, _) => not_ok(ok),
+                lost => not_ok(ok)
+            },
+            repeat(a) with (body) => λ Q w h p ends hs s ok k mem => match p generalizing (ok) {
+                repeat(cs, want, p) => made_right(f, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
+                    let b := both_true(_, _, ok);
+                    ⟨h.witness, turns_assigned(f, a, body, Q, p, ends, want, b.snd, h.witness)(w, t, h.proof, all_known(want, _, w, t, k, b.fst), mem)⟩
+                }),
+                go(_) => not_ok(ok),
+                run(_, _, _, _) => not_ok(ok),
+                branch(_, _, _, _) => not_ok(ok),
+                block(_, _, _) => not_ok(ok),
+                lost => not_ok(ok)
             }
         }
     }
-
-    theorem assign_right({ own: Rights }, f: Frame(own), c: Native::Flow<WordIns, Ask>, w: Mach, l: Nat, x: Mach, h: Ends(word_machine(f), c, w, l, x)): Assigned(f, c, w, l, x) { assign_both(f, c, w, l, x, h).fst }
 }

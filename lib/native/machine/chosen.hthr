@@ -71,10 +71,10 @@ namespace Native {
         }
     }
 
-    theorem run_words_ends({ own: Rights }, f: Frame(own), is_: List<WordIns>, rest: Native::Flow<WordIns, Ask>, l: Nat, t: Mach): (s: Mach) → AllFine(f, is_)(s) → Ends<WordIns, Ask, Mach>(word_machine(f), rest, run_all(is_)(s), l, t) → Ends<WordIns, Ask, Mach>(word_machine(f), run_words(is_, rest), s, l, t) {
+    theorem run_words_ends({ own: Rights }, f: Frame(own), is_: List<WordIns>, rest: Native::Flow<WordIns, Ask>, Q: Nat → Mach → Sort): (s: Mach) → AllFine(f, is_)(s) → Ends(word_machine(f), rest)(Q)(run_all(is_)(s)) → Ends(word_machine(f), run_words(is_, rest))(Q)(s) {
         match is_ {
             Nil => λ _ _ h => h,
-            Cons(i, more) with (ih) => λ s h g => Ends::run(i, run_words(more, rest), s, word_after(i, s), t, l, (h.fst, Refl()), ih(word_after(i, s), h.snd, g))
+            Cons(i, more) with (ih) => λ s h g => (h.fst, λ u step => eq_subst_l(Ends(word_machine(f), run_words(more, rest))(Q), step, ih(word_after(i, s), h.snd, g)))
         }
     }
 
