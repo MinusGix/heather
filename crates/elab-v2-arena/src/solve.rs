@@ -25,7 +25,7 @@ use k1_arena::Tag;
 macro_rules! nodes {
     (@id $x:ident) => { ExprId };
     ($($atom:ident),* ; $($level:ident),* ; $($tag:ident($($x:ident:$bind:literal),+)),*) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(u32)]
         pub(super) enum Node {
             Var(u32) = Tag::Var as u32,
@@ -96,7 +96,7 @@ macro_rules! nodes {
                 Ok(x)
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
-                if self.holes[root.index()] { return false; }
+                if self.about[root.index()].holes { return false; }
                 let mut todo = vec![root];
                 let mut seen = HashSet::default();
                 while let Some(x) = todo.pop() {
@@ -117,7 +117,7 @@ macro_rules! nodes {
                 let mut seen = HashSet::default();
                 let mut found = vec![];
                 while let Some(x) = todo.pop() {
-                    if !self.holes[x.index()] || !seen.insert(x) { continue; }
+                    if !self.about[x.index()].holes || !seen.insert(x) { continue; }
                     match self.get(x) {
                         Meta(m) => if !found.contains(&m) { found.push(m) },
                         Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
@@ -168,6 +168,25 @@ macro_rules! nodes {
             }
         }
         impl Node {
+            /// What tells it from other nodes: its kind, then up to four parts.
+            #[inline]
+            fn parts(self) -> (u32, [u32; 4]) {
+                let kind = self.tag().map_or(0, |t| t as u32);
+                match self {
+                    // The kinds that the kernel doesn't have, or not apart.
+                    Meta(m) => (Tag::ALL.len() as u32, [m.0, 0, 0, 0]),
+                    Rec(i, ls) => (Tag::ALL.len() as u32 + 1, [i, ls, 0, 0]),
+                    Global(i, ls) => (kind, [i, ls, 0, 0]),
+                    Var(i) | Big(i) => (kind, [i, 0, 0, 0]),
+                    Lit(n) => (kind, [n as u32, (n >> 32) as u32, 0, 0]),
+                    $($atom => (kind, [0; 4]),)*
+                    $($level(l) => (kind, [l, 0, 0, 0]),)*
+                    $($tag($($x),+) => {
+                        let mut parts = [$($x.0),+].into_iter();
+                        (kind, std::array::from_fn(|_| parts.next().unwrap_or(0)))
+                    })*
+                }
+            }
             pub fn tag(self) -> Option<Tag> {
                 Some(match self {
                     Meta(_) => return None,
@@ -219,6 +238,18 @@ nodes!(Nat, Zero; Sort, Unit, Triv, Empty, SEmpty;
     SRefl(a:0,b:0), ElimSEmpty(a:0,b:0), Squash(a:0), MkSquash(a:0,b:0),
     ElimSquash(a:0,b:0,c:0), UnsquashEmpty(a:0), Succ(a:0), ElimNat(a:0,b:0,c:0,d:0));
 
+/// Every new term is looked up by this, so it takes two parts at a time.
+impl std::hash::Hash for Node {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, to: &mut H) {
+        let (kind, [a, b, c, d]) = self.parts();
+        let pair = |a, b| u64::from(a) << 32 | u64::from(b);
+        to.write_u64(pair(kind, a));
+        if b | c != 0 { to.write_u64(pair(b, c)) }
+        if d != 0 { to.write_u32(d) }
+    }
+}
+
 /// Indices from here on don't belong to a variable of any context.
 const ASIDE: u32 = 1 << 30;
 
@@ -243,6 +274,18 @@ struct Watch {
     meta: MetaId,
     equation: usize,
     previous: Option<usize>,
+}
+/// What a term mentions. Walks and new terms ask for all of it at once.
+#[derive(Clone, Copy, Default)]
+struct About {
+    /// Bit `i` says that variable `i` is free in the term. The top bit stands
+    /// for every variable from 63 on.
+    free: u64,
+    /// A bound on the variables it mentions from outside.
+    loose: u32,
+    /// Whether a metavariable is written anywhere in it. If not, no solution
+    /// can change it.
+    holes: bool,
 }
 /// From this many terms on, equal ones have equal IDs.
 const SHARED: usize = 128;
@@ -283,14 +326,8 @@ struct Steps {
 #[derive(Default)]
 pub(super) struct Arena {
     nodes: Vec<Node>,
-    /// For each node, a bound on the variables it mentions from outside.
-    loose: Vec<u32>,
-    /// Bit `i` says that variable `i` is free in the term. The top bit stands
-    /// for every variable from 63 on.
-    free: Vec<u64>,
-    /// For each node, whether a metavariable is written anywhere in it. If
-    /// not, no solution can change it.
-    holes: Vec<bool>,
+    /// What is known about each node.
+    about: Vec<About>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     /// The low half of a node's hash, and its ID.
@@ -322,10 +359,10 @@ pub(super) struct Arena {
     decided: HashMap<(ExprId, ExprId), Option<usize>>,
     /// Whether equations stay asleep when their holes are filled.
     held: bool,
-    /// Terms after a shift or a substitution: which one, the term, and the
+    /// Terms after a shift or a substitution: which one, and the term with the
     /// binders above it. A value put under a binder is copied, and without
     /// this once for every path to each of its parts.
-    moved: Memo<(u8, u32, ExprId, u32), ExprId>,
+    moved: Memo<(u64, u64), ExprId>,
     /// The bodies of definitions and the types in signatures, at a list of
     /// universes. They are graphs, and unfolded again and again.
     imported: Memo<(k1_arena::ExprId, u32), ExprId>,
@@ -334,8 +371,8 @@ pub(super) struct Arena {
     /// Closed terms without holes, as the kernel has them.
     pub(super) sent: Memo<ExprId, heather_k1::Expr>,
     pub(super) questions: super::ask::Questions,
-    /// The number of the last [Arena::rewrite].
-    rewrites: u32,
+    /// The same for the current [Arena::rewrite] alone.
+    rewritten: super::side::Rewritten,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
     /// What the source called some binders, for printing. In node order.
@@ -405,9 +442,7 @@ impl Arena {
         self.slots.truncate(s);
         self.unshare(n);
         self.nodes.truncate(n);
-        self.loose.truncate(n);
-        self.free.truncate(n);
-        self.holes.truncate(n);
+        self.about.truncate(n);
         while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
         self.parts.clear();
         self.normal.clear();
@@ -452,9 +487,7 @@ impl Arena {
         if self.nodes.len() - n < 1 << 12 { return Ok(()) }
         self.unshare(n);
         let steps = self.nodes.split_off(n);
-        self.loose.truncate(n);
-        self.free.truncate(n);
-        self.holes.truncate(n);
+        self.about.truncate(n);
         let labels = self.labels.split_off(self.labels.partition_point(|l| l.0.index() < n));
         self.normal.clear();
         self.forget(found);
@@ -527,7 +560,6 @@ impl Arena {
         self.leaves.clear();
         self.questions.clear();
         self.stated = 0;
-        self.rewrites = 0;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -535,9 +567,7 @@ impl Arena {
         self.nodes.reserve(16);
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
-        self.loose.extend([0, 0]);
-        self.free.extend([0, 0]);
-        self.holes.extend([false, false]);
+        self.about.extend([About::default(); 2]);
         self.levels.reset();
         self.fuel = super::GAS;
         self.next_ask = usize::MAX;
@@ -668,19 +698,17 @@ impl Arena {
             let old = self.share(node, id);
             if old != id { return Ok(old); }
         }
-        let (mut loose, mut free) = if let Var(i) = node { (i.saturating_add(1), 1 << i.min(63)) } else { (0, 0) };
-        let mut holes = matches!(node, Meta(_));
+        let (loose, free) = if let Var(i) = node { (i.saturating_add(1), 1 << i.min(63)) } else { (0, 0) };
+        let mut about = About { free, loose, holes: matches!(node, Meta(_)) };
         node.map(|x, bind| {
-            loose = loose.max(self.loose[x.index()].saturating_sub(bind));
-            let inner = self.free[x.index()];
-            free |= inner >> bind | inner & 1 << 63;
-            holes |= self.holes[x.index()];
+            let inner = self.about[x.index()];
+            about.loose = about.loose.max(inner.loose.saturating_sub(bind));
+            about.free |= inner.free >> bind | inner.free & 1 << 63;
+            about.holes |= inner.holes;
             Ok(x)
         })?;
         self.nodes.push(node);
-        self.loose.push(loose);
-        self.free.push(free);
-        self.holes.push(holes);
+        self.about.push(about);
         Ok(id)
     }
     /// Make a binder that the source gives a name.
@@ -793,16 +821,14 @@ impl Arena {
     pub fn share_from_here(&mut self) {
         while !self.sharing() {
             self.nodes.push(Nat);
-            self.loose.push(0);
-            self.free.push(0);
-            self.holes.push(false);
+            self.about.push(About::default());
         }
     }
 
     /// Put several terms in for variables, or rename variables. What that does
-    /// to a part is remembered under a number, unlike for a single term.
+    /// to a part is only remembered until it is done, unlike for a single term.
     fn rewrite(&mut self, x: ExprId, d: usize, op: Op<'_>) -> Result<ExprId> {
-        self.rewrites += 1;
+        self.rewritten.start();
         self.walk(x, 0, d, op)
     }
 
@@ -810,10 +836,11 @@ impl Arena {
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
         // Nothing here can change. Without this, a term with much sharing is
         // copied once for every path to it.
-        if if matches!(op, Op::Zonk) { !self.holes[x.index()] } else { self.loose[x.index()] <= cut } { return Ok(x) }
+        let about = self.about[x.index()];
+        if if matches!(op, Op::Zonk) { !about.holes } else { about.loose <= cut } { return Ok(x) }
         // If the variable isn't here, it doesn't matter what it stands for.
         let op = match op {
-            Op::Sub(_) if cut < 63 && self.free[x.index()] >> cut & 1 == 0 => Op::Drop,
+            Op::Sub(_) if cut < 63 && about.free >> cut & 1 == 0 => Op::Drop,
             op => op,
         };
         self.tick(d)?;
@@ -828,14 +855,15 @@ impl Arena {
         let original = self.get(x);
         // Looking up what a variable became takes longer than doing it.
         let sharing = self.sharing() && !matches!(original, Var(_));
+        let at = |kind: u64, n: u32| Some((kind << 32 | u64::from(n), u64::from(x.0) << 32 | u64::from(cut)));
         let key = match op {
-            Op::Shift(n) if sharing => Some((0, n, x, cut)),
-            Op::Sub(a) if sharing => Some((1, a.0, x, cut)),
-            Op::Drop if sharing => Some((2, 0, x, cut)),
-            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) | Op::Move(..) if sharing => Some((3, self.rewrites, x, cut)),
+            Op::Shift(n) if sharing => at(0, n),
+            Op::Sub(a) if sharing => at(1, a.0),
+            Op::Drop if sharing => at(2, 0),
             _ => None,
         };
-        if let Some(y) = key.and_then(|k| self.moved.get(k)) { return Ok(y); }
+        let once = sharing && matches!(op, Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) | Op::Move(..));
+        if let Some(y) = if once { self.rewritten.get(x, cut) } else { key.and_then(|k| self.moved.get(k)) } { return Ok(y); }
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
             Var(i) if i >= cut => match op {
@@ -876,6 +904,7 @@ impl Arena {
         if matches!(op, Op::Zonk) {
             self.remember(x, y)
         }
+        if once { self.rewritten.insert(x, cut, y); }
         if let Some(k) = key { self.moved.insert(k, y); }
         Ok(y)
     }
@@ -940,12 +969,12 @@ impl Arena {
         Ok(y)
     }
     /// A bound on the variables a term mentions, except through metavariables.
-    pub fn bound(&self, x: ExprId) -> u32 { self.loose[x.index()] }
+    pub fn bound(&self, x: ExprId) -> u32 { self.about[x.index()].loose }
     /// Whether a term mentions no variables, except through metavariables.
-    pub fn is_closed(&self, x: ExprId) -> bool { self.loose[x.index()] == 0 }
+    pub fn is_closed(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
-        if self.loose[x.index()] <= index { return Ok(false) }
+        if self.about[x.index()].loose <= index { return Ok(false) }
         self.tick(d)?;
         let mut found = self.get(x) == Var(index);
         self.get(x).map(|child, bind| {
@@ -1002,7 +1031,7 @@ impl Arena {
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() || !self.holes[x.index()] { return Ok(x); }
+        if self.trail.is_empty() || !self.about[x.index()].holes { return Ok(x); }
         self.walk(x, 0, 0, Op::Zonk)
     }
 
@@ -1113,9 +1142,9 @@ impl Arena {
         }
     }
     /// Whether a term is the same everywhere: it mentions no variables and has no holes.
-    pub(super) fn stands_alone(&self, x: ExprId) -> bool { self.loose[x.index()] == 0 && !self.holes[x.index()] }
+    pub(super) fn stands_alone(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 && !self.about[x.index()].holes }
     /// Whether a term has holes, filled or not.
-    pub(super) fn has_holes(&self, x: ExprId) -> bool { self.holes[x.index()] }
+    pub(super) fn has_holes(&self, x: ExprId) -> bool { self.about[x.index()].holes }
     pub(super) fn is_filled(&self, m: MetaId) -> bool { self.slots[m.0 as usize].solution.is_some() }
     /// Whether a hole belongs to a finished statement.
     pub(super) fn finished_name(&self, m: MetaId) -> bool { (m.0 as usize) < self.stated }
@@ -1349,7 +1378,7 @@ impl Arena {
         while self.stack.len() > start {
             self.tick(0)?;
             let e = self.stack.pop().unwrap();
-            if !self.holes[e.index()] { continue }
+            if !self.about[e.index()].holes { continue }
             if let Meta(id) = self.get(e) {
                 ensure(id != m, "occurs check")?;
                 self.stack.extend(self.slots[id.0 as usize].solution);
@@ -1575,7 +1604,7 @@ impl Arena {
                         // as the instance of an inner operation.
                         self.rollback(mark);
                         let (a, b) = (self.zonk(a)?, self.zonk(b)?);
-                        if self.holes[a.index()] || self.holes[b.index()] { result = self.wait(a, b, [None; 2]); }
+                        if self.about[a.index()].holes || self.about[b.index()].holes { result = self.wait(a, b, [None; 2]); }
                     }
                     (self.patient, self.proving) = before;
                     self.waiting[j].scope = std::mem::replace(&mut self.scope, scope);
@@ -1632,7 +1661,7 @@ impl Arena {
         // the parts without any, and if they differ, `retry_certain` does too.
         if self.proving && !self.trying && !module.certain && !module.explaining {
             (a, b) = (self.zonk(a)?, self.zonk(b)?);
-            if !self.holes[a.index()] && !self.holes[b.index()] {
+            if !self.about[a.index()].holes && !self.about[b.index()].holes {
                 module.presumed.set(true);
                 return Ok(())
             }
@@ -1688,7 +1717,7 @@ impl Arena {
         if todo.is_empty() { todo.extend([a, b]); }
         while let Some(x) = todo.pop() {
             self.tick(0)?;
-            if !self.holes[x.index()] { continue }
+            if !self.about[x.index()].holes { continue }
             let x = self.solved(x);
             if let Meta(meta) = self.get(x) {
                 let previous = self.slots[meta.0 as usize]
