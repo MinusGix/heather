@@ -433,6 +433,25 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether a delayed term is written as a hole or a call of one.
+    pub(super) fn written_hole(&mut self, t: T) -> Result<bool> {
+        let mut at = t;
+        loop {
+            self.f.tick()?;
+            at = match self.vm.thunks[at.0 as usize] {
+                Thunk { src: Src::Term(mut e, env), .. } => {
+                    while self.db.node(e).tag == App { e = E(self.db.node(e).operands[0]); }
+                    let n = self.db.node(e);
+                    if n.tag != Var { return Ok(false); }
+                    self.entry(env, n.operands[0])?
+                }
+                Thunk { src: Src::Node(App, [f, ..]), .. } => f,
+                Thunk { val: Some(v), .. } => return Ok(self.is_hole(v)),
+                _ => return Ok(false),
+            };
+        }
+    }
+
     /// Read a delayed term as a call of a definition that can unfold.
     pub(super) fn as_call(&mut self, t: T) -> Result<Option<Call>> {
         Ok(self.as_applied(t)?.filter(|c| self.db.prefix.get(c.id as usize).is_some_and(|c| c.body.is_some())))
@@ -594,7 +613,7 @@ impl Checker<'_> {
         e
     }
     /// The only argument that a recursor or projection demands.
-    fn target_of(&self, id: u32) -> Option<usize> {
+    pub(super) fn target_of(&self, id: u32) -> Option<usize> {
         match self.db.kinds.get(&id)? {
             Kind::Rec { prefix, indices, .. } => Some(prefix + indices),
             Kind::StructProj { params: target, .. } | Kind::Proj { target, .. } => Some(*target),

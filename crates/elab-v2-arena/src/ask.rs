@@ -24,6 +24,8 @@ enum Unknown {
     Local(u32),
     Hole(super::solve::MetaId),
 }
+/// Two terms to make equal, after the types of the variables in scope there.
+pub(super) type Sides = (Vec<E>, E, E);
 /// A question, and the unknowns that its variables stand for.
 type Export = (Question, Vec<Unknown>);
 
@@ -31,12 +33,20 @@ type Export = (Question, Vec<Unknown>);
 /// The same question often comes up again, once an attempt was undone or for
 /// other unknowns.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Question { params: u16, ctx: Vec<k::Expr>, terms: Vec<k::Expr> }
+struct Question {
+    params: u16,
+    ctx: Vec<k::Expr>,
+    terms: Vec<k::Expr>,
+    /// Which unknowns the kernel may take to be whatever makes the terms equal.
+    holes: Vec<usize>,
+}
 
 #[derive(Clone)]
 enum Answer {
     Head(k::Expr),
     Same(bool),
+    /// What has to agree for two terms to be equal, if they can be.
+    Matching(Option<Vec<k1_arena::check::Pair>>),
     /// The kernel can't tell with this many steps.
     Unknown(u64),
 }
@@ -73,14 +83,30 @@ impl Arena {
     pub(super) fn ask_head(&mut self, module: &Module, x: E) -> Result<Option<E>> {
         let Some((question, unknowns)) = self.finished(&[x])? else { return Ok(None) };
         let Answer::Head(t) = self.answer(module, question, &[x]) else { return Ok(None) };
-        let head = self.proof(module, &t, &mut HashMap::default(), 0)?;
-        if unknowns.is_empty() { return Ok(Some(head)); }
-        let n = self.scope.len() as u32;
-        let args = unknowns.iter().map(|u| self.put(match *u {
+        self.read_back(module, &t, &unknowns, 0).map(Some)
+    }
+    /// A term of an answer, under `binders` variables of its own.
+    fn read_back(&mut self, module: &Module, t: &k::Expr, unknowns: &[Unknown], binders: u32) -> Result<E> {
+        let x = self.proof(module, t, &mut HashMap::default(), 0)?;
+        if unknowns.is_empty() { return Ok(x); }
+        let n = self.scope.len() as u32 + binders;
+        let args = unknowns.iter().map(|u| match *u {
             Unknown::Local(p) => Var(n - 1 - p),
             Unknown::Hole(m) => Meta(m),
-        })).collect::<Result<Vec<_>>>()?;
-        self.instantiate_domain(head, &args).map(Some)
+        }).chain((0..binders).rev().map(Var)).map(|x| self.put(x)).collect::<Result<Vec<_>>>()?;
+        self.instantiate_domain(x, &args)
+    }
+    /// What has to agree for `x` and `y` to be equal. `None` if they differ or the kernel can't tell.
+    pub(super) fn ask_matching(&mut self, module: &Module, x: E, y: E) -> Result<Option<Vec<Sides>>> {
+        let Some((mut question, unknowns)) = self.finished(&[x, y])? else { return Ok(None) };
+        question.holes = unknowns.iter().enumerate().filter(|(_, u)| matches!(u, Unknown::Hole(_))).map(|(i, _)| i).collect();
+        let Answer::Matching(Some(pairs)) = self.answer(module, question, &[x, y]) else { return Ok(None) };
+        pairs.iter().map(|p| {
+            let mut scope = self.scope.clone();
+            for (i, t) in p.under.iter().enumerate() { scope.push(self.read_back(module, t, &unknowns, i as u32)?); }
+            let n = p.under.len() as u32;
+            Ok((scope, self.read_back(module, &p.left, &unknowns, n)?, self.read_back(module, &p.right, &unknowns, n)?))
+        }).collect::<Result<_>>().map(Some)
     }
     /// Whether `x` and `y` are equal, if the kernel can tell.
     pub(super) fn ask_same(&mut self, module: &Module, x: E, y: E) -> Result<Option<bool>> {
@@ -132,18 +158,19 @@ impl Arena {
         }
         let _kernel = trace::phase_of(trace::KERNEL, "questions");
         let mut fuel = k::Fuel::new(half);
-        let Question { params, ctx, terms: sent } = &question;
+        let Question { params, ctx, terms: sent, holes } = &question;
         let answer = {
             let mut db = module.db.borrow_mut();
             match &sent[..] {
                 [x] => db.evaluate(*params, ctx, x, &mut fuel).map(Answer::Head),
+                [x, y] if !holes.is_empty() => db.matching(*params, ctx, holes, (x, y), &mut fuel).map(Answer::Matching),
                 [x, y] => db.agree(*params, ctx, x, y, &mut fuel).map(Answer::Same),
                 _ => unreachable!("one term or two"),
             }
         }.unwrap_or(Answer::Unknown(half));
         if trace::watched() {
             module.count_opened("questions");
-            let detail = terms.iter().map(|&x| self.a_question(module, x)).collect::<Vec<_>>().join(" =? ");
+            let detail = terms.iter().map(|&x| self.a_question(module, x)).collect::<Vec<_>>().join(if holes.is_empty() { " =? " } else { " ≟ " });
             let key = sent.iter().fold(0, |key: u64, t| key.rotate_left(1) ^ t.structural_hash());
             let outcome = if matches!(answer, Answer::Unknown(_)) { trace::Outcome::Failed } else { trace::Outcome::Done };
             trace::annotate(detail, key, outcome, 0);
@@ -179,7 +206,7 @@ impl Arena {
             let Some(t) = self.send(root, base, &unknowns)? else { return Ok(None) };
             terms.push(t);
         }
-        Ok(Some((Question { params: self.levels.tactic_params(), ctx, terms }, unknowns)))
+        Ok(Some((Question { params: self.levels.tactic_params(), ctx, terms, holes: vec![] }, unknowns)))
     }
 
     /// The type of a variable or hole, and how many variables it can mention.

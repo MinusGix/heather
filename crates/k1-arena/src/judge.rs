@@ -312,16 +312,23 @@ impl Checker<'_> {
         if self.alike(x, y)? { return Ok(true); }
         let keys = (self.spell(x)?, self.spell(y)?);
         if let Some(&ok) = self.vm.decided.get(&keys) { return Ok(ok); }
-        let ok = self.same_inner(x, y, ty)?;
-        self.vm.decided.insert(keys, ok);
+        let noted = self.noted();
+        let ok = self.same_inner(x, y, ty)? || self.put_off(x, y, noted)?;
+        // An attempt that fails forgets what it noted, so such an answer
+        // can't be used again.
+        if self.noted() == noted { self.vm.decided.insert(keys, ok); }
         Ok(ok)
     }
     fn same_inner(&mut self, x: T, y: T, ty: T) -> Result<bool> {
         let t = self.force(ty)?;
         match self.vm.val(t) {
-            Val::Atom(Unit | Empty | SEmpty, _) | Val::Node(SEq | Squash, _) => return Ok(true),
+            Val::Atom(Unit | Empty | SEmpty, _) | Val::Node(SEq | Squash, _) => {
+                self.fills_written(x, y)?;
+                return Ok(true);
+            }
             Val::Bind { tag: tag @ (Pi | Sigma), dom, body, env } => {
                 let Some((x, y)) = self.unlike(x, y)? else { return Ok(true) };
+                if self.fills(x, y)? { return Ok(true); }
                 self.f.enter()?;
                 let ok = self.same_eta(x, y, tag, (dom, body, env))?;
                 self.f.leave();
@@ -334,6 +341,7 @@ impl Checker<'_> {
                 {
                     if params != args.len() { return Err(Error::Mismatch); }
                     let Some((x, y)) = self.unlike(x, y)? else { return Ok(true) };
+                    if self.fills(x, y)? { return Ok(true); }
                     self.f.enter()?;
                     let ok = self.same_struct(x, y, (id, ls), &args, fields)?;
                     self.f.leave();
@@ -343,15 +351,17 @@ impl Checker<'_> {
             _ => {}
         }
         let Some((l, r)) = self.unlike_values(x, y)? else { return Ok(true) };
+        if self.fills(x, y)? { return Ok(true); }
         self.same_values(l, r)
     }
     /// Compare functions at a fresh argument, and pairs by projection.
     fn same_eta(&mut self, x: T, y: T, tag: Tag, (dom, body, env): (T, E, N)) -> Result<bool> {
         if tag == Pi {
-            let v = self.vm.fresh(dom)?;
-            let (l, r) = (self.vm.apply(x, v)?, self.vm.apply(y, v)?);
-            let cod = self.close(body, env, v)?;
-            return self.same_term(l, r, cod);
+            return self.under(dom, |k, v| {
+                let (l, r) = (k.vm.apply(x, v)?, k.vm.apply(y, v)?);
+                let cod = k.close(body, env, v)?;
+                k.same_term(l, r, cod)
+            });
         }
         let (a, b) = (self.value_node(Fst, &[x])?, self.value_node(Fst, &[y])?);
         if !self.same_term(a, b, dom)? { return Ok(false); }
@@ -388,8 +398,10 @@ impl Checker<'_> {
 
     /// Compare two types.
     pub(super) fn same_type(&mut self, x: T, y: T) -> Result<bool> {
+        let noted = self.noted();
         let Some((l, r)) = self.unlike_values(x, y)? else { return Ok(true) };
-        self.same_values(l, r)
+        if self.fills(x, y)? { return Ok(true); }
+        Ok(self.same_values(l, r)? || self.put_off(x, y, noted)?)
     }
 
     /// Compare types, numbers, or terms of a type without eta.
@@ -400,6 +412,7 @@ impl Checker<'_> {
         Ok(ok)
     }
     fn same_shapes(&mut self, mut l: V, mut r: V) -> Result<bool> {
+        let noted = self.noted();
         // Cancel the successors both sides show, without nesting Rust calls.
         let (p, q) = loop {
             self.f.tick()?;
@@ -409,10 +422,14 @@ impl Checker<'_> {
             };
             let k = if self.compare(n, m)?.is_lt() { n } else { m };
             // One side is exactly 0, and the other starts with a successor or is 0.
-            if k == ZERO { return Ok(n == m); }
+            if k == ZERO {
+                if n != m { self.set_apart(); }
+                return Ok(n == m);
+            }
             let (n, m) = (self.minus(n, k)?, self.minus(m, k)?);
             let (x, y) = (self.vm.joined(n, x)?, self.vm.joined(m, y)?);
             let Some(next) = self.unlike_values(x, y)? else { return Ok(true) };
+            if self.fills(x, y)? { return Ok(true); }
             (l, r) = next;
         };
         let (l, r, p, q) = match (p, q) {
@@ -431,11 +448,10 @@ impl Checker<'_> {
             (Val::Bind { tag, dom, body, env }, Val::Bind { tag: t, dom: d, body: b, env: e })
                 if tag == t && tag != Lam =>
             {
-                self.same_type(dom, d)? && {
-                    let x = self.vm.fresh(dom)?;
-                    let (l, r) = (self.close(body, env, x)?, self.close(b, e, x)?);
-                    self.same_type(l, r)?
-                }
+                self.same_type(dom, d)? && self.under(dom, |k, x| {
+                    let (l, r) = (k.close(body, env, x)?, k.close(b, e, x)?);
+                    k.same_type(l, r)
+                })?
             }
             (Val::Node(Squash, x), Val::Node(Squash, y)) => self.same_type(x[0], y[0])?,
             (Val::Node(s @ (Id | SEq), x), Val::Node(t, y)) if s == t =>
@@ -445,7 +461,7 @@ impl Checker<'_> {
             // Already counted by `same_values`.
             _ => self.same_stuck_inner(l, r)?.is_some(),
         };
-        if ok { self.vm.converted.insert((l, r)); }
+        if ok && self.noted() == noted { self.vm.converted.insert((l, r)); }
         Ok(ok)
     }
 

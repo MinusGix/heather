@@ -1431,6 +1431,20 @@ impl Arena {
         while let Meta(m) = self.get(x) && let Some(y) = self.slots[m.0 as usize].solution { x = y; }
         x
     }
+    /// Drop the last arguments that a call of a hole has in common with the
+    /// other side, so that the hole is `f` and not `|x| f(x)`.
+    pub(super) fn without_last(&mut self, mut x: ExprId, mut y: ExprId) -> Result<(ExprId, ExprId)> {
+        let Some(m) = self.flex(x).or(self.flex(y)) else { return Ok((x, y)) };
+        let own = self.hole_scope(m);
+        while let (App(f, a), App(g, b)) = (self.get(x), self.get(y))
+            && self.head_args(if self.flex(x) == Some(m) { x } else { y }).1.len() > own && self.alike(a, b)?
+        {
+            (x, y) = (f, g);
+        }
+        Ok((x, y))
+    }
+    /// Whether a term is a hole or a call of one.
+    pub(super) fn is_flex(&self, x: ExprId) -> bool { self.flex(x).is_some() }
     fn flex(&self, mut e: ExprId) -> Option<MetaId> {
         while let App(f, _) = self.get(e) {
             e = f

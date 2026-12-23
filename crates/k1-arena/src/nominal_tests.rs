@@ -1175,3 +1175,31 @@ fn opened_definitions_are_counted() {
     let steps: u64 = found.opened.values().map(|x| x.steps).sum();
     assert!(found.opened[&0].steps > found.opened[&1].steps && steps <= found.steps && steps * 2 > found.steps, "{:?} of {}", found.opened, found.steps);
 }
+
+#[test]
+fn matching_says_what_the_holes_must_agree_with() {
+    let mut db = Arena::default();
+    let to_nat = |body: Expr| lam(nat(), body);
+    let mut ask = |ctx: &[Expr], holes: &[usize], a: Expr, b: Expr| -> Option<Vec<(usize, Expr, Expr)>> {
+        let found = db.matching(0, ctx, holes, (&a, &b), &mut k1::Fuel::new(GAS)).unwrap();
+        found.map(|pairs| pairs.into_iter().map(|p| (p.under.len(), p.left, p.right)).collect())
+    };
+    let succ = |x: Expr| Succ(x).expr();
+    let (one, f) = ([nat()], [pi(nat(), nat())]);
+    // ?n + 2 is 5 if ?n is 3, and never 1.
+    assert_eq!(ask(&one, &[0], succ(succ(var(0))), lit(5)), Some(vec![(0, var(0), lit(3))]));
+    assert_eq!(ask(&one, &[0], succ(succ(var(0))), lit(1)), None);
+    // The same variable, where it isn't a hole.
+    assert_eq!(ask(&one, &[], succ(succ(var(0))), lit(5)), None);
+    // A function that is a hole is found as a whole.
+    let next = to_nat(succ(var(0)));
+    assert_eq!(ask(&f, &[0], var(0), next.clone()), Some(vec![(0, var(0), next)]));
+    // Under a binder, the pair mentions its variable.
+    let calls = to_nat(succ(var(1).app(succ(var(0)))));
+    let sums = to_nat(succ(succ(var(0))));
+    assert_eq!(ask(&f, &[0], calls, sums), Some(vec![(1, var(1).app(succ(var(0))), succ(var(0)))]));
+    // What waits for a hole can still turn out equal. What doesn't, can't.
+    let double = |x: Expr| ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(succ(var(0))))), x).expr();
+    assert_eq!(ask(&one, &[0], double(var(0)), lit(4)), Some(vec![(0, double(var(0)), lit(4))]));
+    assert_eq!(ask(&[nat(), nat()], &[0], double(var(0)), lit(4)), None);
+}
