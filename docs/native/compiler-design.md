@@ -1055,9 +1055,41 @@ between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost gr
 thirds of it is encoding, where each instruction is encoded once for its bytes and again for the test. `encodePortablyDecodes` can replace the test. As one theorem may take 10 million steps, `Refl()` does for
 about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
 
-**Not built:** the object file. It needs a second small language for the file format, with the claim that a loader which follows the format puts these bytes
-at some address in the lower half, so that `Answers` applies. `Answers` holds for every address, and the code has no relocations as long as it has no calls and tables, so the bytes of
-one routine can already be placed anywhere. Until then a C program can load the raw bytes, which is how the four functions were run.
+### The object file
+
+**Proposed, and being built** in [lib/native/object](../../lib/native/object). Questions 20 to 24 in §19 are about it.
+
+`heather build --proved` writes an ELF64 file for the linker, a header for C, and on request the proof. The parts:
+
+| Part | What it is | Trusted? |
+| --- | --- | --- |
+| `Elf::read` | the format: a function that takes a file apart into sections and symbols, or refuses it | yes, it is the specification |
+| `Elf::Linked` | what a linker and a loader make of such a file | yes, an assumption about them |
+| `object` | writes the file from names and code | no, `object_reads` says what `Elf::read` finds in it |
+| `Exported` | the claim about one function in the file | read it to know what you get |
+
+**The format is a reader, not a list of bytes.** `Elf::read` says what a file *means*, for any file that it accepts, and knows nothing of our writer. So the
+writer's theorem can't hold by both making the same mistake with a layout that only they share. The reader accepts only what it can explain: a file with
+relocations, or with a kind of section that isn't described, is refused. Accepting more later means describing more.
+
+**What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
+addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
+
+**What the theorem says.** `Exported(file, name, n)`: for all arguments of the function, whoever links and loads this file and calls the address of `name` with the arguments in
+place gets the function's result, as in `Answers` (§10). The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to
+their first byte, come from `Linked`. The others stay with the caller: the stack, the return address, the buffers.
+
+**What the kernel evaluates: all of it.** For each function the kernel checks that `compile` gives these literal bytes, and once that `object` gives this literal file. A theorem that evaluates
+a program may take 100 million steps, ten times as many as others, so there is room for about 2,500 bytes of code in one function, or 1,000 for code like `lower_bound`'s. A
+longer function is refused, with that reason. So there is one kind of file, and no file whose bytes were only computed by a program that nobody checked. When the compiled compiler
+runs (stage 3 below), that will be a second kind, and the output must say which one it is.
+
+**Tables, more routines and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. A table is one more section. A relocation is
+one more section that `Elf::read` accepts, and one more sentence in `Linked`: which four bytes the linker changes, and to what. A static program has segments instead of sections. It shares the header and the numbers in it, and has its own reading.
+
+**Which path a function takes** is said by whoever builds it: `--proved`, or the C backend without it. All functions of one file go the same way. If one can't,
+nothing is written, and the message names the function and the reason. The two paths can't be exchanged silently, because they take *different types*: the C backend knows `Nat` and `List<Nat>`, and the
+new compiler machine words and buffers of them. A choice made by the program would change a function's C signature when somebody changes its body.
 
 **Agreed:** the kernel gets the compiler off the ground, and then the compiler does the work.
 

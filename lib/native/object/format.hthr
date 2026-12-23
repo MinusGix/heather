@@ -1,0 +1,357 @@
+// The object file format: ELF64 for x86-64, as a linker reads it.
+//
+// `Elf::read` is a specification. It takes a file apart into sections and symbols, or
+// refuses it, and knows nothing of the program that wrote the file. It accepts what it can
+// explain and no more: relocations, local symbols and other kinds of sections are refused
+// until someone describes what they mean.
+//
+// The numbers and the order of the fields are from the ELF gABI, chapters "Object Files",
+// "Sections" and "Symbol Table", and from the x86-64 psABI for the machine's number.
+// docs/native/compiler-design.md, section 12, explains the design.
+import std::core;
+import std::num;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+
+namespace Elf {
+    fn Byte → Sort { BitVec(8) }
+
+    // `let x <- a; …` goes on with what `a` found, and `<- check(…);` only if the test holds.
+    fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> {
+        match o {
+            None => None,
+            Some(a) => next(a)
+        }
+    }
+
+    fn check(ok: Bool) → Option<Unit> { if ok { Some(()) } else { None } }
+
+    // ## Rows of numbers
+    // All tables of the format are rows of numbers of fixed widths. The lowest byte comes first.
+    // Each of these gives what it read, and the rest of the file.
+    fn read_number(width: Nat) → List<Byte> → Option<Pair<Nat, List<Byte>>> {
+        match width {
+            Zero => λ file => Some((0, file)),
+            Succ(_) with (upper) => λ file => match file {
+                Nil => None,
+                Cons(b, file) => {
+                    let x <- upper(file);
+                    Some((mul(x.fst, 256) + BitVec::toNat(b), x.snd))
+                }
+            }
+        }
+    }
+
+    // One number for each width.
+    fn Row(widths: List<Nat>) → Sort {
+        match widths {
+            Nil => Unit,
+            Cons(_, _) with (rest) => Pair<Nat, rest>
+        }
+    }
+
+    fn read_row(widths: List<Nat>) → List<Byte> → Option<Pair<Row(widths), List<Byte>>> {
+        match widths {
+            Nil => λ file => Some(((), file)),
+            Cons(w, _) with (more) => λ file => {
+                let x <- read_number(w)(file);
+                let y <- more(x.snd);
+                Some(((x.fst, y.fst), y.snd))
+            }
+        }
+    }
+
+    fn read_rows(widths: List<Nat>, count: Nat) → List<Byte> → Option<List<Row(widths)>> {
+        match count {
+            Zero => λ _ => Some(Nil),
+            Succ(_) with (more) => λ file => {
+                let x <- read_row(widths)(file);
+                let rows <- more(x.snd);
+                Some(Cons(x.fst, rows))
+            }
+        }
+    }
+
+    fn all_zero(widths: List<Nat>) → Row(widths) → Bool {
+        match widths {
+            Nil => λ _ => true,
+            Cons(_, _) with (rest) => λ row => same(row.fst, 0) && rest(row.snd)
+        }
+    }
+
+    // Number 0 of a table stands for "none", and its row has only zeros. The others follow.
+    fn after_none(widths: List<Nat>, rows: List<Row(widths)>) → Option<List<Row(widths)>> {
+        match rows {
+            Nil => None,
+            Cons(none, rows) => {
+                <- check(all_zero(widths)(none));
+                Some(rows)
+            }
+        }
+    }
+
+    // ## The tables
+    // 0x7f 'E' 'L' 'F' as one number, then: class, byte order, version, system and version of the
+    // system's rules with padding | type, machine, version | entry, segments, sections (as places
+    // in the file) | flags | sizes and counts: header, segment row, segments, section row,
+    // sections | which section has the names of the sections.
+    fn header_widths → List<Nat> { [4, 1, 1, 1, 9, 2, 2, 4, 8, 8, 8, 4, 2, 2, 2, 2, 2, 2] }
+
+    // name (a place in the names), kind, flags, address, place in the file, size, link, info,
+    // alignment, size of a row
+    fn section_widths → List<Nat> { [4, 4, 8, 8, 8, 8, 4, 4, 8, 8] }
+
+    // name (a place in the names), binding and type, visibility, section, value, size
+    fn symbol_widths → List<Nat> { [4, 1, 1, 2, 8, 8] }
+
+    // What differs between two object files for x86-64.
+    struct Header {
+        // Where the table of sections is in the file, and how many rows it has.
+        sections: Nat,
+        count: Nat,
+        // The section that has the names of the sections.
+        names: Nat
+    }
+
+    // 64 bits, lowest byte first, version 1, System V. A relocatable file for x86-64, without
+    // an entry, segments or flags.
+    fn header_of(row: Row(header_widths)) → Option<Header> {
+        let (magic, class, order, version, system, kind, machine, version', entry, segments, sections, flags, size, segment_size, segment_count, section_size, count, names, _) := row;
+        <- check(same(magic, 0x464c457f) && same(class, 2) && same(order, 1) && same(version, 1) && same(system, 0));
+        <- check(same(kind, 1) && same(machine, 62) && same(version', 1) && same(entry, 0) && same(segments, 0) && same(flags, 0));
+        <- check(same(size, 64) && same(segment_size, 0) && same(segment_count, 0) && same(section_size, 64));
+        Some(Header::mk(sections, count, names))
+    }
+
+    // ## Sections
+    inductive Kind {
+        // Code or data, whatever the program means by it.
+        bytes,
+        symbols,
+        names
+    }
+
+    fn kind_of(n: Nat) → Option<Kind> {
+        match n {
+            1 => Some(Kind::bytes),
+            2 => Some(Kind::symbols),
+            3 => Some(Kind::names),
+            _ => None
+        }
+    }
+
+    // What the program has of a section when it runs.
+    inductive Use {
+        // Nothing. It is for the linker.
+        none,
+        // The section is in memory, and the program may run it.
+        code
+    }
+
+    // 2 is "in memory" and 4 "may be run".
+    fn use_of(flags: Nat) → Option<Use> {
+        match flags {
+            0 => Some(Use::none),
+            6 => Some(Use::code),
+            _ => None
+        }
+    }
+
+    // One row of the table, with the bytes that it speaks of.
+    struct Part {
+        name: Nat,
+        kind: Kind,
+        use_: Use,
+        link: Nat,
+        info: Nat,
+        align: Nat,
+        row: Nat,
+        content: List<Byte>
+    }
+
+    // `size` bytes from a place on.
+    fn slice(file: List<Byte>, at_, size: Nat) → Option<List<Byte>> {
+        <- check(leb(at_ + size, len(file)));
+        Some(take(drop(file, at_), size))
+    }
+
+    // An object file gives no addresses. That is the linker's work.
+    fn read_part(file: List<Byte>, row: Row(section_widths)) → Option<Part> {
+        let (name, kind, flags, address, at_, size, link, info, align, row, _) := row;
+        let kind <- kind_of(kind);
+        let use_ <- use_of(flags);
+        let content <- slice(file, at_, size);
+        <- check(same(address, 0));
+        Some(Part::mk(name, kind, use_, link, info, align, row, content))
+    }
+
+    // No byte of the file belongs to two sections. Here they also have to be in order, each
+    // after the end of the one before.
+    fn read_parts(file: List<Byte>, rows: List<Row(section_widths)>) → Nat → Option<List<Part>> {
+        match rows {
+            Nil => λ _ => Some(Nil),
+            Cons(row, _) with (more) => λ end => {
+                let at_ := row.snd.snd.snd.snd.fst;
+                let size := row.snd.snd.snd.snd.snd.fst;
+                <- check(leb(end, at_));
+                let part <- read_part(file, row);
+                let parts <- more(at_ + size);
+                Some(Cons(part, parts))
+            }
+        }
+    }
+
+    // What a number in the file means, when 0 is "none".
+    fn numbered<A>(xs: List<A>, k: Nat) → Option<A> {
+        match k {
+            Zero => None,
+            Succ(j) => nth(xs, j)
+        }
+    }
+
+    // ## Names
+    // A name goes from its place to the next zero.
+    fn read_name(names: List<Byte>) → Option<List<Byte>> {
+        match names {
+            Nil => None,
+            Cons(b, _) with (rest) => if same(BitVec::toNat(b), 0) { Some(Nil) } else {
+                let name <- rest;
+                Some(Cons(b, name))
+            }
+        }
+    }
+
+    fn names_in(parts: List<Part>, k: Nat) → Option<List<Byte>> {
+        let part <- numbered(parts, k);
+        match part.kind {
+            names => Some(part.content),
+            _ => None
+        }
+    }
+
+    // ## The file as a whole
+    struct Section {
+        name: List<Byte>,
+        use_: Use,
+        content: List<Byte>
+    }
+
+    // A function that other files can call. It starts `value` bytes after the start of its section.
+    struct Symbol {
+        name: List<Byte>,
+        section: Nat,
+        value: Nat,
+        size: Nat
+    }
+
+    struct Object {
+        sections: List<Section>,
+        symbols: List<Symbol>
+    }
+
+    fn read_sections(names: List<Byte>, parts: List<Part>) → Option<List<Section>> {
+        match parts {
+            Nil => Some(Nil),
+            Cons(part, _) with (more) => {
+                let name <- read_name(drop(names, part.name));
+                let sections <- more;
+                Some(Cons(Section::mk(name, part.use_, part.content), sections))
+            }
+        }
+    }
+
+    // 18 is a global function, and visibility 0 is the usual one. It lies inside a section.
+    fn read_symbol(names: List<Byte>, parts: List<Part>, row: Row(symbol_widths)) → Option<Symbol> {
+        let (name, binding, visibility, section, value, size, _) := row;
+        let name <- read_name(drop(names, name));
+        let part <- numbered(parts, section);
+        <- check(same(binding, 18) && same(visibility, 0) && leb(value + size, len(part.content)));
+        Some(Symbol::mk(name, section, value, size))
+    }
+
+    fn read_symbols(names: List<Byte>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
+        match rows {
+            Nil => Some(Nil),
+            Cons(row, _) with (more) => {
+                let symbol <- read_symbol(names, parts, row);
+                let symbols <- more;
+                Some(Cons(symbol, symbols))
+            }
+        }
+    }
+
+    fn same_name(xs: List<Byte>) → List<Byte> → Bool {
+        match xs {
+            Nil => λ ys => match ys {
+                Nil => true,
+                Cons(_, _) => false
+            },
+            Cons(x, _) with (rest) => λ ys => match ys {
+                Nil => false,
+                Cons(y, ys) => same(BitVec::toNat(x), BitVec::toNat(y)) && rest(ys)
+            }
+        }
+    }
+
+    fn is_among(name: List<Byte>, names: List<List<Byte>>) → Bool {
+        match names {
+            Nil => false,
+            Cons(other, _) with (rest) => same_name(name)(other) || rest
+        }
+    }
+
+    fn all_differ(names: List<List<Byte>>) → Bool {
+        match names {
+            Nil => true,
+            Cons(name, names) with (rest) => ! is_among(name, names) && rest
+        }
+    }
+
+    fn symbol_tables(parts: List<Part>) → List<Part> {
+        match parts {
+            Nil => Nil,
+            Cons(part, _) with (rest) => match part.kind {
+                symbols => Cons(part, rest),
+                _ => rest
+            }
+        }
+    }
+
+    fn only<A>(xs: List<A>) → Option<A> {
+        match xs {
+            Cons(x, Nil) => Some(x),
+            _ => None
+        }
+    }
+
+    // `info` counts the symbols that other files can't see. That is only number 0, "none".
+    // Two functions with one name are an error.
+    fn read_table(parts: List<Part>, table: Part) → Option<List<Symbol>> {
+        <- check(same(table.row, 24) && same(mod(len(table.content), 24), 0) && same(table.info, 1));
+        let names <- names_in(parts, table.link);
+        let rows <- read_rows(symbol_widths, div(len(table.content), 24))(table.content);
+        let rows <- after_none(symbol_widths, rows);
+        let symbols <- read_symbols(names, parts, rows);
+        <- check(all_differ(map(symbols, λ s => s.name)));
+        Some(symbols)
+    }
+
+    fn read_object(names: Nat, parts: List<Part>) → Option<Object> {
+        let names <- names_in(parts, names);
+        let sections <- read_sections(names, parts);
+        let table <- only(symbol_tables(parts));
+        let symbols <- read_table(parts, table);
+        Some(Object::mk(sections, symbols))
+    }
+
+    // What a file says, if it follows the format.
+    fn read(file: List<Byte>) → Option<Object> {
+        let first <- read_row(header_widths)(file);
+        let header <- header_of(first.fst);
+        let rows <- read_rows(section_widths, header.count)(drop(file, header.sections));
+        let rows <- after_none(section_widths, rows);
+        let parts <- read_parts(file, rows)(64);
+        read_object(header.names, parts)
+    }
+}
