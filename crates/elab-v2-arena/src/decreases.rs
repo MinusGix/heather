@@ -513,7 +513,7 @@ impl Module {
             ret_ty = el.returned(ret_ty, lends.answers(), &el.lent_params(&h.params))?;
             el.own = Some((h.name.kind, lends.clone()));
         }
-        let measure_ty = el.check(measure_expr, E::NAT, 0).map_err(|e| {
+        let measure_ty = el.measure(measure_expr, 0).map_err(|e| {
             Box::new(Error {
                 span: if e.span.end == 0 { ast[measure_expr].span } else { e.span },
                 message: format!("decreases measure must have type Nat: {}", e.message),

@@ -1316,7 +1316,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 65);
+    assert_eq!(cold.modules.len(), 66);
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
     let rebuild = || heather_k1_modules::build_file(
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)
@@ -1594,8 +1594,9 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     let mut names = std::collections::BTreeSet::new();
     let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
     declared(&lib, &mut names);
-    let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true)
-        .filter(|name| !names.contains(*name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
+    let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true).map(str::to_owned)
+        .chain(heather_elab_v2_arena::Module::library_names())
+        .filter(|name| !names.contains(name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
     assert_eq!(missing, [""; 0]);
     // These have their module in front. They may be constructors or fields, so
     // look for the last word in the module's file. The rest has no module.

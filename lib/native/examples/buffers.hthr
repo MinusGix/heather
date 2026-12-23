@@ -21,6 +21,22 @@ fn memchr(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → Option<u6
 
 fn memchr_native → Native(memchr) { by read }
 
+// The first place in a sorted table that isn't below `c`. The test says
+// `hi <= n` in each round, since nothing else keeps it for `omega`.
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < c { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+
+theorem lower_bound_is: lower_bound([2, 3, 5, 8], 4, 4, by omega) == 2 { Refl() }
+
+fn lower_bound_native → Native(lower_bound) { by read }
+
 inductive Order {
     less,
     same,

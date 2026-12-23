@@ -153,6 +153,7 @@ impl Elab<'_, '_> {
         let mut input = vec![];
         for &(name, ty) in &state.slots {
             let ty = self.a.shift(ty, (self.ctx.len() - outer) as u32)?;
+            self.starts.push((self.ctx.len(), name));
             self.ctx.push((None, ty));
             let value = self.a.put(Var(0))?;
             let ty = self.a.shift(ty, 1)?;
@@ -403,7 +404,7 @@ impl Elab<'_, '_> {
 
     /// Elaborate a loop to `Loop::run` of it.
     pub(super) fn library_loop(&mut self, stmt: s::StmtId, head: Head, body: Index, slots: &[usize], d: usize) -> Result<E> {
-        let (outer, lets, known) = (self.ctx.len(), self.lets.len(), self.facts.len());
+        let (outer, lets, known, starts) = (self.ctx.len(), self.lets.len(), self.facts.len(), self.starts.len());
         let (initial, ty) = self.pack(slots)?;
         let mut state = State { slots: vec![], ty };
         for &i in slots { state.slots.push((self.lets[i].0.unwrap(), self.read_slot(i)?.1)) }
@@ -426,7 +427,7 @@ impl Elab<'_, '_> {
         let mut measures = vec![];
         let test = match head {
             Head::While(cond, measure) => {
-                if let Some(m) = measure { measures.push(self.check(m, E::NAT, d)?) }
+                if let Some(m) = measure { measures.push(self.measure(m, d)?) }
                 let c = self.condition(cond, d)?;
                 if measure.is_none() {
                     measures = self.distances(&c, d)?;
@@ -606,6 +607,7 @@ impl Elab<'_, '_> {
         let proof = self.known_call(home, unfold, &parts)?.0;
         self.equation(at, outer, (proof, ty))?;
         self.lets.truncate(lets);
+        self.starts.truncate(starts);
 
         let start = match head {
             Head::While(..) => (initial, state.ty),

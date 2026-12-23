@@ -1,6 +1,6 @@
 ---
 title: `by read` refuses for loops over a number or a list
-status: open
+status: closed
 labels: [native,compiler,proofs]
 area: heather-in-heather
 created: 2026-12-22
@@ -32,3 +32,11 @@ argument with bound variables, like `body`, has not been tried.
 ## Done when
 
 `sum` written with `for x in xs`, and a counted loop to a word, are read without a proof by hand.
+
+## Log
+
+- 2026-12-22: Done, with theorems and no new case in the reader. `for i in w` over a word counts with a word (`Loop::count_by`).
+  `counts_by_word` turns a count to `BitVec::toNat(w)` into that, and `each_counts` turns `for x in xs` into a count over the
+  places. Both have `register native` in [forms.hthr](../lib/native/forms.hthr). A theorem with a function argument works there. The
+  length of a list has to be in a register, which it is for a buffer that is passed. `for i in n` over a `Nat` that no term in the loop ties to
+  a word is refused: write `for i in w`.

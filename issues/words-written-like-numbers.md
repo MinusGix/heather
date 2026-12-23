@@ -1,6 +1,6 @@
 ---
 title: Arithmetic on machine words can't be written like arithmetic
-status: open
+status: closed
 labels: [elaborator,bitvec,native]
 area: language
 created: 2026-12-22
@@ -30,3 +30,13 @@ the functions of `BitVec`, or a `register native` theorem that says they equal o
 
 The five functions check, `by read` reads the ones on words, and the loops in `lib/native/examples` are
 written with them.
+
+## Log
+
+- 2026-12-22: Done. `import std::word;` brings `u8` to `u64`, the operators, numbers and `xs[i]`. Each operator is a class in
+  [operators.hthr](../lib/std/num/operators.hthr), and the elaborated term is what the instance says, so `x + y` is
+  `BitVec::add(x, y)`. All five functions of the table check, except that `x < y` is a proposition and gives a `Bool` where one is
+  expected. `NatArith` didn't become the class: its operations need a proof that the result fits, and `+` on words wraps
+  ([section 5](../docs/native/compiler-design.md#5-the-source-and-numbers)). The examples are written with these forms, and
+  [words.hthr](../crates/k1-cli/tests/words.hthr) says what they compute. What is left: [[loop-invariant-in-source-k1]] and
+  [[element-of-element-bound-k1]].

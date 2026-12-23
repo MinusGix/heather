@@ -107,7 +107,10 @@ impl Elab<'_, '_> {
             // An unnamed bound is reached through the type it is on.
             Some((_, "$bound")) if let App(_, x) = self.a.get(ctx[i].1) && let Var(of) = self.a.get(x)
                 && let Some((Some(n), _)) = ctx[..i].iter().rev().nth(of as usize) => format!("{BOUND}{}", self.ast[*n]),
-            None => format!("@{}", depth - 1 - i),
+            None => match self.starts.iter().rev().find(|s| s.0 == i) {
+                Some(&(_, n)) => self.ast[n].to_owned(),
+                None => format!("@{}", depth - 1 - i),
+            },
             Some((_, "_")) => "_".into(),
             Some((n, text)) => {
                 let later = ctx[i + 1..].iter().filter(|x| x.0 == Some(n)).count() + self.visible(n).is_some() as usize;
@@ -135,6 +138,15 @@ enum Shown {
     All,
 }
 
+/// What an instance says that an operator, a count or `xs[i]` is, as a term
+/// over the parameters of the instance and then the operands.
+struct Meaning {
+    symbol: &'static str,
+    params: usize,
+    operands: usize,
+    term: E,
+}
+
 pub(super) struct Printer<'a> {
     m: &'a Module,
     a: &'a mut Arena,
@@ -144,6 +156,8 @@ pub(super) struct Printer<'a> {
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
     decide: Option<Option<u32>>,
+    /// Under the function that each of them calls.
+    meanings: Option<Rc<HashMap<u32, Vec<Meaning>>>>,
     left: usize,
     deep: usize,
     max: usize,
@@ -153,7 +167,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, signatures: HashMap::default(), names: HashMap::default(), decide: None, left: 0, deep: 0, max: 0, full: false }
+        Self { m, a, ast, scope, signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -416,7 +430,7 @@ impl<'a> Printer<'a> {
             return if op == "==" { (ATOM, text) } else { (ARROW, format!("{text} -> Empty")) };
         }
         // The left side gives the type, unless it is a number.
-        let number = matches!(self.a.get(x), Lit(_) | Big(_)) || self.operation(x).is_some_and(|(_, args)| args.is_empty());
+        let number = self.is_number(x);
         let (p, q) = (x, y);
         let (mut x, mut y) = (self.term(p, COMPARE + 1, number), self.term(q, COMPARE + 1, !number));
         // `x == x` would hide what is different.
@@ -432,6 +446,10 @@ impl<'a> Printer<'a> {
 
     fn spine(&mut self, t: E, known: bool) -> (u8, String) {
         if let Some(text) = self.literal(t) { return (ATOM, text) }
+        if known && let Some(n) = self.word(t) { return (ATOM, self.write(n)) }
+        if let Some(found) = self.joined(t) { return found }
+        if let Some(found) = self.element(t) { return found }
+        if let Some(text) = self.counted(t) { return (ATOM, text) }
         if let Some((op, args)) = self.operation(t)
             && (known || !args.is_empty())
         {
@@ -655,6 +673,17 @@ impl<'a> Printer<'a> {
             "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
             _ => None,
         } && args.len() == n && m.is_taken("rationalCommRing") { return Some((op, args)) }
+        if let [x, y] = args[..] && let Some(op) = [("div", "/"), ("mod", "%")].into_iter().find(|x| self.is(id, "std::num::nat", x.0)) {
+            return Some((op.1, vec![x, y]))
+        }
+        if let Some((op, given)) = self.meant(t) && !matches!(op, "count" | "[]") {
+            let kind = match op {
+                "+" => Some(Binary::Add), "-" if given.len() == 2 => Some(Binary::Sub), "*" => Some(Binary::Mul),
+                "/" => Some(Binary::Div), "%" => Some(Binary::Rem), "<" => Some(Binary::Lt), "<=" => Some(Binary::Le),
+                _ => None,
+            };
+            if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) { return Some((op, given)) }
+        }
         let (class, field) = self.projection(id)?;
         let f = &m.families[&class];
         if !f.class { return None }
@@ -673,12 +702,151 @@ impl<'a> Printer<'a> {
         (given.len() == n && kind.is_none_or(plain)).then_some((op, given))
     }
 
+    /// What the instances of the operator classes say.
+    fn meanings(&mut self) -> Rc<HashMap<u32, Vec<Meaning>>> {
+        if let Some(found) = &self.meanings { return found.clone() }
+        let m = self.m;
+        let mut found: HashMap<u32, Vec<Meaning>> = HashMap::default();
+        let symbols = operators::OPERATORS.into_iter().chain([("count", "Position", "position"), ("[]", "Index", "get")]);
+        for (symbol, class, method) in symbols {
+            let Some(class) = m.library(operators::HOME, &format!("Operator::{class}")) else { continue };
+            let family = &m.families[&class];
+            let Some(field) = family.projections.iter().position(|p| p == method) else { continue };
+            let ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
+                .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).collect();
+            for id in ids {
+                let Some((params, operands, term)) = self.method(id, class, field) else { continue };
+                let (Global(head, _), args) = self.a.head_args(term) else { continue };
+                // One that only passes its operands on would be found everywhere.
+                if args.is_empty() { continue }
+                let symbol = if symbol == "neg" { "-" } else { symbol };
+                found.entry(head).or_default().push(Meaning { symbol, params, operands, term });
+            }
+        }
+        let found = Rc::new(found);
+        self.meanings = Some(found.clone());
+        found
+    }
+
+    // The body of a method in an instance, under all its parameters.
+    fn method(&mut self, id: u32, class: u32, field: usize) -> Option<(usize, usize, E)> {
+        let m = self.m;
+        let &body = m.definitions.get(id as usize)?.as_ref()?;
+        let ls = self.a.levels.list(vec![0; m.arity(id) as usize]).ok()?;
+        let mut body = self.a.import(m, body, ls, 0).ok()?;
+        let mut params = 0;
+        while let Lam(_, inner) = self.a.get(body) { body = inner; params += 1; }
+        let (Global(ctor, _), fields) = self.a.head_args(body) else { return None };
+        if m.built_by(ctor) != Some(class) { return None }
+        let mut body = *fields.get(m.families[&class].params.len() + field)?;
+        let mut operands = 0;
+        while let Lam(_, inner) = self.a.get(body) { body = inner; operands += 1; }
+        Some((params, operands, body))
+    }
+
+    /// The symbol that an instance gives to this call, with its operands.
+    fn meant(&mut self, t: E) -> Option<(&'static str, Vec<E>)> {
+        let Global(id, _) = self.a.head_args(t).0 else { return None };
+        let meanings = self.meanings();
+        for x in meanings.get(&id)? {
+            let mut found = vec![None; x.params + x.operands];
+            if !self.matches(x.term, t, &mut found) { continue }
+            let Some(given) = found.split_off(x.params).into_iter().collect() else { continue };
+            return Some((x.symbol, given))
+        }
+        None
+    }
+
+    // `i`, for the number that `i` counts as.
+    fn position(&mut self, t: E) -> Option<E> {
+        match self.meant(t)? { ("count", given) => given.first().copied(), _ => None }
+    }
+
+    /// `i.toNat()`, where that is a method of the type of `i`.
+    fn counted(&mut self, t: E) -> Option<String> {
+        let x = self.position(t)?;
+        let Global(id, _) = self.a.head_args(t).0 else { return None };
+        if self.full || self.projection(id).is_some() || self.is_number(x) { return None }
+        let name = self.name(id)?;
+        let (owner, method) = name.rsplit_once("::")?;
+        let signature = self.signature(id)?;
+        let Global(family, _) = self.a.head_args(*signature.domains.last()?).0 else { return None };
+        if self.m.families.get(&family)?.owner != owner { return None }
+        let x = self.term(x, ATOM, false);
+        Some(format!("{x}.{method}()"))
+    }
+
+    /// `xs[i]`. Its proof is found again, unless it is one that has a name.
+    fn element(&mut self, t: E) -> Option<(u8, String)> {
+        let ("[]", given) = self.meant(t)? else { return None };
+        let [xs, i, proof] = given[..] else { return None };
+        if self.full || matches!(self.a.head_args(proof).0, Var(_)) { return None }
+        let i = self.position(i).unwrap_or(i);
+        let (xs, i) = (self.term(xs, ATOM, false), self.term(i, 0, false));
+        Some((ATOM, format!("{xs}[{i}]")))
+    }
+
+    /// `x && y` and `x || y`, where `y` needs what `x` says.
+    fn joined(&mut self, t: E) -> Option<(u8, String)> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        let [x, next] = args[..] else { return None };
+        let Lam(_, y) = self.a.get(next) else { return None };
+        if !self.mentions(y, 0) { return None }
+        let (op, _) = [("&&", "Condition::also"), ("||", "Condition::unless")].into_iter().find(|x| self.is(id, "std::core::condition", x.1))?;
+        if self.m.designated(if op == "&&" { &Binary::And } else { &Binary::Or }).is_some() || self.full { return None }
+        let (own, l, r) = powers(op);
+        let x = self.condition(x, l);
+        self.scope.push("_".into());
+        let y = self.condition(y, r);
+        self.scope.pop();
+        Some((own, format!("{x} {op} {y}")))
+    }
+
+    /// An order that an instance defines by this one, as `x < y` on words is
+    /// by their numbers. Both give the same test.
+    fn compared(&mut self, claim: E) -> Option<(&'static str, [E; 2])> {
+        let (Global(id, _), args) = self.a.head_args(claim) else { return None };
+        let given = *<&[E; 2]>::try_from(&args[..]).ok()?;
+        let op = self.m.arith_op(id)?;
+        let (op, given) = match self.a.get(given[0]) { Succ(x) if op == "<=" => ("<", [x, given[1]]), _ => (op, given) };
+        for x in self.meanings().values().flatten().filter(|x| x.symbol == op && x.operands == 2) {
+            let (Global(order, _), args) = self.a.head_args(x.term) else { continue };
+            let Some(&Some(body)) = self.m.definitions.get(order as usize) else { continue };
+            let Ok(body) = self.a.levels.list(vec![0; self.m.arity(order) as usize]).and_then(|ls| self.a.import(self.m, body, ls, 0))
+                .and_then(|f| self.a.apply(f, &args)).and_then(|x| self.a.beta(x)) else { continue };
+            let (Global(id, _), sides) = self.a.head_args(body) else { continue };
+            if self.m.arith_op(id) != Some(op) || sides.len() != 2 { continue }
+            let mut found = vec![None; x.params + 2];
+            if !(self.matches(sides[0], given[0], &mut found) && self.matches(sides[1], given[1], &mut found)) { continue }
+            if let [Some(p), Some(q)] = found[x.params..] { return Some((op, [p, q])) }
+        }
+        None
+    }
+
+    /// Whether this is only a number, so that its text doesn't tell its type.
+    fn is_number(&mut self, x: E) -> bool {
+        matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || self.operation(x).is_some_and(|(_, args)| args.is_empty())
+    }
+
+    // The number of a word that could be written as one.
+    fn word(&mut self, t: E) -> Option<String> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        let [width, code] = args[..] else { return None };
+        if self.full || !self.is(id, "std::data::bitvec::core", "BitVec::ofNat") { return None }
+        let n = self.a.words(self.a.get(code))?.to_vec();
+        let fits = n.is_empty() || matches!(self.a.get(width), Lit(w) if (n.len() as u64 * 64 - u64::from(n.last()?.leading_zeros())) <= w);
+        (fits && self.m.library(operators::HOME, "Operator::Literal").is_some()).then(|| k1_arena::nat::decimal(&n))
+    }
+
     fn infix(&mut self, op: &str, args: &[E]) -> (u8, String) {
         match *args {
             [x] => (PREFIX, format!("{op}{}", self.term(x, PREFIX, false))),
             [x, y] => {
                 let (own, l, r) = powers(op);
-                let number = self.operation(x).is_some_and(|(_, args)| args.is_empty());
+                // A count has a type of its own.
+                let count = matches!(op, "<<" | ">>");
+                let number = !count && self.is_number(x);
+                let y = if count { self.position(y).unwrap_or(y) } else { y };
                 let (x, y) = (self.term(x, l, number), self.term(y, r, !number));
                 (own, format!("{x} {op} {y}"))
             }
@@ -1004,6 +1172,11 @@ impl<'a> Printer<'a> {
                 _ => unreachable!(),
             }
         } else if let Some(claim) = self.claim(bit) {
+            if let Some((op, [x, y])) = self.compared(claim) {
+                let number = self.is_number(x);
+                let text = format!("{} {op} {}", self.term(x, COMPARE + 1, number), self.term(y, COMPARE + 1, !number));
+                return if COMPARE < level { format!("({text})") } else { text }
+            }
             // `n < k` is another name for `Succ(n) <= k`.
             let (head, args) = self.a.head_args(claim);
             if let Global(id, _) = head && self.m.arith_op(id) == Some("<=") && self.m.designated(&Binary::Lt).is_none()
@@ -1051,6 +1224,14 @@ impl<'a> Printer<'a> {
                     Some(old) => self.same(old, t),
                     None => { found[i] = Some(t); true }
                 }
+            }
+            // The place of an index, whatever says what it counts.
+            (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, _), of) = self.a.head_args(f)
+                && let [_, of] = of[..] && let Var(_) = self.a.get(of)
+                && self.projection(id).is_some_and(|(class, _)| self.m.families[&class].owner == "Operator::Position") => {
+                let i = found.len() - 1 - i as usize;
+                found[i] = Some(t);
+                true
             }
             (App(f, x), App(g, y)) => self.matches(f, g, found) && self.matches(x, y, found),
             (Succ(x), Succ(y)) => self.matches(x, y, found),

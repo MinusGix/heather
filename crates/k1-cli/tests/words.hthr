@@ -1,0 +1,143 @@
+// Programs on machine words, and what they compute. Checked by
+// `words_are_written_like_numbers`.
+import std::word;
+import std::data::list::buffer;
+
+// Arithmetic wraps, and so does going below 0.
+fn sums(x, y: u8) → List<u8> { [x + y, x - y, x * y, x / y, x % y, -x] }
+
+theorem sums_wrap: sums(200, 100) == [44, 100, 32, 2, 0, 56] { Refl() }
+
+theorem below_zero: sums(1, 2) == [3, 255, 2, 0, 1, 255] { Refl() }
+
+// Division by 0 gives the largest word, as in SMT-LIB.
+theorem by_zero: sums(7, 0) == [7, 7, 0, 255, 7, 249] { Refl() }
+
+fn bits(x, y: u8) → List<u8> { [x & y, x | y, x ^ y, x << 4, x >> y, x << 8] }
+
+theorem bits_are: bits(202, 3) == [2, 203, 201, 160, 25, 0] { Refl() }
+
+fn compared(x, y: u16) → List<Bool> { [x < y, x <= y, x > y, x >= y, x == y, x != y, x < y && !(x == 0) || y == 9] }
+
+theorem compared_are: compared(1, 500) == [true, true, false, false, false, true, true] { Refl() }
+
+// `*` before `+`, and shifts after them, as in a book on C.
+theorem order(x, y: u32): x + y * 2 << 1 == (x + (y * 2)) << 1 { Refl() }
+
+theorem named(x, y: u64): x + y == BitVec::add(x, y) { Refl() }
+
+theorem largest: (255: u8) + 1 == 0 { Refl() }
+
+// A number takes its type from what is around it.
+fn some(b: Bool) → Option<u8> { Bool::select(b, Some(7), None) }
+
+fn listed(x: u8) → List<u8> { Cons(1, Cons(2, [x, 3])) }
+
+fn both(x: u8) → Pair<u8, Nat> { MkPair(3, 3) }
+
+// `omega` knows how words count.
+theorem next(i, n: u64, h: i < n): (i + 1).toNat() == i.toNat() + 1 { by omega }
+
+theorem middle(lo, hi: u64, h: lo < hi): lo + (hi - lo) / 2 < hi { by omega }
+
+theorem nibble(x: u8): x & 15 < 16 { by omega }
+
+// Loops. Each one finds by itself that it ends and that its places are there.
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] != c { i := i + 1; }
+    i
+}
+
+theorem memchr_found: memchr([5, 6, 7], 6, 3, by omega) == 1 { Refl() }
+
+theorem memchr_absent: memchr([5, 6, 7], 9, 3, by omega) == 3 { Refl() }
+
+fn sum(xs: List<u64>) → u64 {
+    let mut t = 0;
+    for x in xs { t := t + x; }
+    t
+}
+
+theorem sum_is: sum([1, 2, 3]) == 6 { Refl() }
+
+fn down(n: u32) → u32 {
+    let mut left = n;
+    let mut steps = 0;
+    while left != 0 {
+        left := left / 2;
+        steps := steps + 1;
+    }
+    steps
+}
+
+theorem down_is: down(9) == 4 { Refl() }
+
+// Counting up to `n` ends even without `i <= n`, since words wrap.
+fn around(from, n: u8) → u8 {
+    let mut i = from;
+    let mut steps = 0;
+    while i != n {
+        i := i + 1;
+        steps := steps + 1;
+    }
+    steps
+}
+
+theorem around_is: around(250, 4) == 10 { Refl() }
+
+fn places(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut t = 0;
+    for i in n { if xs[i] == 1 { t := t + i; } }
+    t
+}
+
+theorem places_are: places([1, 0, 1, 1], 3, by omega) == 2 { Refl() }
+
+// What a `have` proved is known after it.
+fn told(xs: List<u8>, i: u64, long: (n: u64) → n < 9 → n.toNat() < len(xs), h: i < 9) → u8 {
+    have there: i.toNat() < len(xs) := long(i, h);
+    xs[i]
+}
+
+// A place in a list can be a number too.
+fn first_two(xs: List<u8>, h: 2 <= len(xs)) → u8 { xs[0] + xs[1] }
+
+fn swapped(xs: List<u8>, h: 2 <= len(xs)) → List<u8> {
+    let mut ys = xs;
+    ys[0] := xs[1];
+    ys[1] := xs[0];
+    ys
+}
+
+theorem swapped_is: swapped([1, 2, 3], by omega) == [2, 1, 3] { Refl() }
+
+fn copy(n: u64, from: Buffer(u8, n.toNat()), to: Buffer(u8, n.toNat())) → Buffer(u8, n.toNat()) {
+    let mut out = to;
+    for i in n { out[i] := from[i]; }
+    out
+}
+
+theorem copy_is: copy(2, MkBuffer([1, 2], by omega), MkBuffer([0, 0, 9], by omega)).items == [1, 2, 9] { Refl() }
+
+// A function that calls itself with a smaller word.
+fn gcd(a, b: u32) → u32 decreases b { if b == 0 { a } else { gcd(b, a % b) } }
+
+theorem gcd_is: gcd(12, 18) == 6 { Refl() }
+
+// Another type can have the operators, numbers and places.
+struct Seconds { count: Nat }
+
+namespace Seconds {
+    inst fn add → Operator::Add<Seconds> { Operator::MkAdd(λ x y => MkSeconds(x.count + y.count)) }
+
+    inst fn literal → Operator::Literal<Seconds> { Operator::MkLiteral(Some(60), λ n => MkSeconds(n)) }
+
+    inst fn order → Operator::Order<Seconds> { Operator::MkOrder(λ x y => x.count < y.count, λ x y => x.count <= y.count) }
+
+    inst fn position → Operator::Position<Seconds> { Operator::MkPosition(λ x => x.count) }
+}
+
+theorem later(t: Seconds): t < t + 59 { by omega }
+
+fn at_second(xs: List<Nat>, t: Seconds, h: t.count < len(xs)) → Nat { xs[t] }

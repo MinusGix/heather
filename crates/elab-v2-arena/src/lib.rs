@@ -775,6 +775,11 @@ struct Elab<'a, 'b> {
     vars: Vec<SymId>,
     // What decides the types of names bound to numbers.
     guessed: Vec<guess::Guess>,
+    /// The next term to check is an argument, and what it leaves open can wait
+    /// for the arguments after it.
+    leaves: bool,
+    /// Where the context has the variables of a loop as a round starts.
+    starts: Vec<(usize, SymId)>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a, 'b> Elab<'a, 'b> {
@@ -802,6 +807,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             moved: vec![],
             vars: vec![],
             guessed: vec![],
+            leaves: false,
+            starts: vec![],
         }
     }
 }
@@ -862,27 +869,41 @@ impl<'a> Elab<'a, '_> {
         self.check_at(i, t, d, false)
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        let base = self.late.len();
+        let (base, leave) = (self.late.len(), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
-        self.close(base, x, d)
+        if !leave || x.is_err() { return self.close(base, x, d) }
+        self.settle(base, true, d)?;
+        x
     }
 
     /// Check an argument. One that needs a type which later arguments or the
-    /// goal still have to supply is left open for [Self::settle].
-    fn argument(&mut self, mut i: Index, t: E, d: usize) -> Result<E> {
+    /// goal still have to supply is left open for [Self::settle]. `rest` is the
+    /// type of the call after it.
+    fn argument(&mut self, mut i: Index, (t, rest): (E, E), d: usize) -> Result<E> {
         while let X::Group(x) = self.ast[i].kind { i = x; }
         let hole = match &self.ast[i].kind {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.check(i, t, d),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
-            _ => match self.tried(|el| el.check(i, t, d))? {
+            // Not one that later types mention: they would be solved for it.
+            _ if !self.a.depends_on(rest, 0, d)? && self.is_open_number(i, t, d)? => self.a.fresh(self.ctx, t)?,
+            // `Some(0)` still has a number that waits for its type.
+            _ => match self.tried(|el| { el.leaves = true; el.check(i, t, d) })? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
             },
         };
         self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), failed: None });
         Ok(hole)
+    }
+
+    /// Whether this is a number of a type that something else has to tell.
+    /// It is one of `Nat` if nothing does.
+    fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
+        if !self.only_numbers(i) || self.module.library(operators::HOME, "Operator::Literal").is_none() { return Ok(false) }
+        let t = self.a.whnf(self.module, t, d)?;
+        Ok(self.a.open_head(t))
     }
 
     /// Leave an argument that failed for a second try, since its type wasn't
@@ -910,7 +931,7 @@ impl<'a> Elab<'a, '_> {
         let mark = self.a.mark();
         let (pending, inferred) = (self.pending.clone(), self.inferred.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
@@ -928,6 +949,7 @@ impl<'a> Elab<'a, '_> {
             self.moved.truncate(sizes[10]);
             self.vars.truncate(sizes[11]);
             self.guessed.truncate(sizes[12]);
+            self.starts.truncate(sizes[13]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -949,29 +971,32 @@ impl<'a> Elab<'a, '_> {
 
     fn close<T>(&mut self, base: usize, result: Result<T>, d: usize) -> Result<T> {
         if self.late.len() == base { return result }
-        let result = result.and_then(|x| self.settle(base, d).map(|()| x));
+        let result = result.and_then(|x| self.settle(base, false, d).map(|()| x));
         self.late.truncate(base);
         result
     }
 
     /// Finish the arguments left open since `base`, those with known types first.
-    fn settle(&mut self, base: usize, d: usize) -> Result<()> {
+    /// If `leave`, stop where numbers are next that could be of any type.
+    fn settle(&mut self, base: usize, leave: bool, d: usize) -> Result<()> {
         while self.late.len() > base {
             // An argument that failed can wait for what the untried ones find.
             // Plain holes are filled by the others, so they come last.
-            let mut best = (4, base);
+            let mut best = (5, base);
             for i in base..self.late.len() {
                 let Late { source, ty, ref failed, .. } = self.late[i];
                 let unknown = failed.as_ref().map(|f| f.1);
                 let rank = match (&self.ast[source].kind, unknown) {
-                    (_, Some(unknown)) => if self.a.unsolved(ty)? < unknown { 0 } else { 2 },
+                    (_, Some(unknown)) => if self.a.unsolved(ty)? < unknown { 0 } else { 3 },
                     (X::Lambda(ps, _), _) if !self.awaits_domain(ps, ty, d)? => 0,
-                    (X::Hole(_), _) => 3,
+                    (X::Hole(_), _) => 4,
+                    _ if self.is_open_number(source, ty, d)? => 2,
                     _ => 1,
                 };
                 best = best.min((rank, i));
                 if rank == 0 { break; }
             }
+            if leave && best.0 >= 2 { return Ok(()) }
             let next = best.1;
             let Late { source, ty, hole, depth, failed } = self.late.remove(next);
             let unknown = self.a.unsolved(ty)?;
@@ -1217,7 +1242,10 @@ impl<'a> Elab<'a, '_> {
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
         } else {
-            let (x, a) = self.infer(x, d)?;
+            let (i, (x, a)) = (x, self.infer(x, d)?);
+            // The other side can tell the type of a number.
+            if a == E::NAT && self.guess_of(i).is_some() && !self.only_numbers(y) && self.guess_of(y).is_none()
+                && let Ok((_, other)) = self.tried(|el| el.infer(y, d))? { self.reconsider(i, other, d)? }
             (a, x, self.carrier_level(a, d)?)
         };
         let y = self.check(y, a, d)?;

@@ -40,6 +40,8 @@ pub(super) fn is_tactic(name: &str) -> bool {
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
 
+pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
+
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
@@ -58,11 +60,50 @@ impl Elab<'_, '_> {
             _ => {}
         }
         if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
-            return Err(err("tactic needs a synchronized kernel context"))
+            return Err(err(SYNC))
         }
         self.resolve()?;
-        let proof = self.tactic(name, goal, args, d)?;
-        self.a.proof(self.module, &proof, &mut Default::default(), d)
+        let failed = match self.tactic(name, goal, args, d) {
+            Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
+            Err(e) => e,
+        };
+        if name != "omega" || failed.is_resource_error() { return Err(failed) }
+        // What was proved with a name before can be what is missing.
+        let facts = self.claims_in_scope(d)?;
+        if facts.is_empty() { return Err(failed) }
+        let goal = self.a.shift(goal, facts.len() as u32)?;
+        self.assuming(&facts, None, |el| {
+            let proof = el.tactic(name, goal, args, d)?;
+            el.a.proof(el.module, &proof, &mut Default::default(), d)
+        })
+    }
+
+    /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
+    fn claims_in_scope(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+        let mut facts = vec![];
+        for id in 0..self.lets.len() {
+            let (Some(name), depth, x, ty) = self.lets[id] else { continue };
+            if self.visible(name) != Some(id) || self.a.unsolved(ty)? != 0 { continue }
+            let ty = self.a.zonk(ty)?;
+            if !self.is_claim(ty, d)? { continue }
+            let by = (self.ctx.len() - depth) as u32;
+            let x = self.a.zonk(x)?;
+            facts.push((self.a.shift(x, by)?, self.a.shift(ty, by)?));
+        }
+        Ok(facts)
+    }
+
+    // An equation, an order, or some of them together.
+    fn is_claim(&mut self, ty: Local, d: usize) -> Result<bool> {
+        let orders = self.orders();
+        let joined = ["And", "Or"].map(|name| self.module.library("std::core::logic", name));
+        let stops = |id: u32| orders.contains(&id) || joined.contains(&Some(id));
+        let ty = self.a.expose(self.module, ty, &stops, d)?;
+        Ok(match self.a.get(ty) {
+            super::solve::Node::Id(..) => true,
+            super::solve::Node::Pi(_, never) => matches!(self.a.get(never), super::solve::Node::Empty(_)),
+            _ => matches!(self.a.head_args(ty).0, super::solve::Node::Global(id, _) if orders.contains(&id) || joined.contains(&Some(id))),
+        })
     }
 
     #[cold]

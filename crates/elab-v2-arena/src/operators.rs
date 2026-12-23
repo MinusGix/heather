@@ -262,8 +262,17 @@ impl Elab<'_, '_> {
         if self.only_numbers(i) { return self.check(i, E::NAT, d) }
         let (x, t) = self.infer(i, d)?;
         if self.is_nat(t, d)? { return Ok(x) }
-        self.operator_at("Position", "position", t, &[x], d)?
-            .ok_or_else(|| self.no_operator("a count", "Position", t).at(self.ast[i].span))
+        if let Some(n) = self.operator_at("Position", "position", t, &[x], d)? { return Ok(n) }
+        let ty = self.format_local(t, self.ctx.len());
+        Err(tactics::err(format!("a number has to be here, and `{ty}` doesn't count as one. An instance of `Operator::Position` from `{HOME}` would say how"))
+            .at(self.ast[i].span))
+    }
+
+    /// What goes down in a recursion or a loop: a number, or a value that
+    /// counts as one.
+    pub(super) fn measure(&mut self, i: Index, d: usize) -> Result<E> {
+        let e = match self.tried(|el| el.check(i, E::NAT, d))? { Ok(x) => return Ok(x), Err(e) => e };
+        self.tried(|el| el.position(i, d))?.map_err(|_| e)
     }
 
     pub(super) fn negated(&mut self, a: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {

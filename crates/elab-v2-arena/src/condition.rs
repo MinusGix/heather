@@ -59,6 +59,16 @@ impl Module {
             (&["-"], &["sub"]),
         ].into_iter().filter(move |(tokens, _)| tokens.iter().any(|t| has(t))).flat_map(|(_, names)| names.iter().copied())
     }
+
+    /// The other library names that this crate looks up by text. Without one of
+    /// them, what it is for stops working or `omega` finds less, in silence.
+    pub fn library_names() -> impl Iterator<Item = String> {
+        let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
+        classes.map(|class| format!("Operator::{class}")).chain([
+            "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
+            "BitVec::toNat", "BitVec::ofNat", "BitVec::literal_value",
+        ].map(str::to_owned))
+    }
 }
 
 /// The expressions directly inside an expression, and its statements.
@@ -723,10 +733,27 @@ impl Elab<'_, '_> {
                     (Some(false), true) => { let b = self.a.put(Succ(b))?; left(self, a, b)? }
                     (Some(true), false) => { let a = self.a.put(Succ(a))?; left(self, b, a)? }
                     (Some(false), false) => left(self, b, a)?,
-                    (None, false) => { left(self, b, a)?; left(self, a, b)? }
+                    (None, false) => {
+                        left(self, b, a)?;
+                        left(self, a, b)?;
+                        self.around(claim, out, d)?
+                    }
                     (None, true) => {}
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// `x - y` and `y - x` as they are in the type itself, for a claim `x == y`.
+    /// On words they wrap, so `while i != n` ends wherever `i` starts.
+    fn around(&mut self, claim: E, out: &mut Vec<E>, d: usize) -> Result<()> {
+        let claim = self.a.whnf(self.module, claim, d)?;
+        let Id(ty, x, y) = self.a.get(claim) else { return Ok(()) };
+        if self.is_nat(ty, d)? { return Ok(()) }
+        for given in [[y, x], [x, y]] {
+            let Some(left) = self.operator_at("Sub", "sub", ty, &given, d)? else { return Ok(()) };
+            out.extend(self.operator_at("Position", "position", ty, &[left], d)?);
         }
         Ok(())
     }
