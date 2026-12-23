@@ -164,6 +164,9 @@ impl Elab<'_, '_> {
             goal = inside;
             rule = self.rule_of(i, goal, reverse, d)?;
         }
+        if !self.a.has_part(rule.from, goal)? && let Some((inside, found)) = self.inside_a_side(i, goal, reverse, d)? {
+            (goal, rule) = (inside, found);
+        }
         if !self.a.has_part(rule.from, goal)? {
             let under = self.a.unsolved(rule.from)? != 0 && self.under_a_binder(rule.from, goal)?;
             let from = self.with_blanks(rule.from)?;
@@ -201,6 +204,33 @@ impl Elab<'_, '_> {
         let [start, from, to] = [start, walk.rule.from, walk.rule.to].map(|t| self.format_local(t, self.ctx.len()));
         let stuck = walk.stuck.unwrap_or(start);
         Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
+    }
+
+    /// The goal with one side written out until the rule fits, as in
+    /// `card(a) <= n` for a rule about `len(a.elems)`.
+    fn inside_a_side(&mut self, i: Index, goal: Local, reverse: bool, d: usize) -> Result<Option<(Local, Rule)>> {
+        for side in 0..2 {
+            let (mut goal, mut fuel) = (goal, 8);
+            loop {
+                let next = match self.a.get(goal) {
+                    S::Id(ty, x, y) if side == 0 => S::Id(ty, self.a.unfold(self.module, x)?, y),
+                    S::Id(ty, x, y) => S::Id(ty, x, self.a.unfold(self.module, y)?),
+                    S::App(f, y) if side == 1 => S::App(f, self.a.unfold(self.module, y)?),
+                    S::App(f, y) => {
+                        let S::App(r, x) = self.a.get(f) else { return Ok(None) };
+                        let x = self.a.unfold(self.module, x)?;
+                        S::App(self.a.put(S::App(r, x))?, y)
+                    }
+                    _ => return Ok(None),
+                };
+                let next = self.a.put(next)?;
+                if next == goal || fuel == 0 { break }
+                (goal, fuel) = (next, fuel - 1);
+                let rule = self.rule_of(i, goal, reverse, d)?;
+                if self.a.has_part(rule.from, goal)? { return Ok(Some((goal, rule))) }
+            }
+        }
+        Ok(None)
     }
 
     /// Whether a call of the same function has a variable of a binder in it.

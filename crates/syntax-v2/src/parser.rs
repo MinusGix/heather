@@ -2695,18 +2695,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             before = self.goals.len();
             let kind = match self.kind() {
                 _ if let Some(stmt) = self.surface_statement()? => stmt,
-                // A statement rewrite scopes over the remaining proof.
-                // Parenthesized rewrite(p, ..., body) is already a call.
-                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("rewrite") => {
-                    let f = self.head(self.ast[TokId(self.pos.0-1)].span, "rewrite");
-                    let mut args = vec![self.expr()?];
-                    while self.eat(Comma) { args.push(self.expr()?); }
-                    self.need(Semi, "; after rewrite")?;
-                    if self.kind() == RBrace { return self.error("proof after rewrite"); }
-                    args.push(self.nested(|p| p.statements(p.start()))?);
-                    tail = Some(self.call(start, f, &args));
-                    break;
-                }
                 Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("apply") => {
                     tail = Some(self.apply(start)?);
                     break;

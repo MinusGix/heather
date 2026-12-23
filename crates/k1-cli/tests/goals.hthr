@@ -246,6 +246,14 @@ theorem with_a_rule<K: Ring>(a, b, c: K, h: a ≈ b, p: Twice(c, b * b)): Twice(
     p
 }
 
+// `count` is written out until the rule fits.
+fn count(xs: List<Nat>) → Nat { len(xs) + 0 }
+
+theorem inside_a_function(xs: List<Nat>, n: Nat, h: len(xs) = n, p: n + 0 <= 3): count(xs) <= 3 {
+    rw(h);
+    p
+}
+
 // `linarith` with only an order.
 theorem max_congr<K: Order + Max>({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
     K.le_antisymm(

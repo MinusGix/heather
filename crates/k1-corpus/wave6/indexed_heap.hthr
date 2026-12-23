@@ -15,7 +15,8 @@ theorem heap_neighbors(i: Nat): heap_left(i) + 1 == heap_right(i) {
     right_next(i)
 }
 theorem heap_child_gt(i, c: Nat, h: c == heap_left(i)): i < c {
-    by rewrite(h, left_gt(i))
+    rw(h);
+    left_gt(i)
 }
 theorem child_order(i, j: Nat, h: i <= j): 2 * i <= 2 * j {
     by {

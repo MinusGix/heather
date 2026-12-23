@@ -4,5 +4,6 @@ theorem cg_spend_case(h, l, m, k: Nat, lt: m < l, enough: h + l < k + 1): h + m 
 theorem cg_spend_head(h, l, m, k: Nat, lt: m < h, enough: h + l < k + 1): m + l < k {
     let swap: m + l == l + m := by omega;
     let room: l + h < k + 1 := by omega;
-    by rw_then(swap, cg_spend_case(l, h, m, k, lt, room))
+    rw(swap);
+    cg_spend_case(l, h, m, k, lt, room)
 }
