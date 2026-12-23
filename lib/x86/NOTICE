@@ -4,8 +4,10 @@ translations, by scripts/rattle-import, of the AnTT files of Rattle's x86-model
 3237c1496bb7566637d2bacf51c67d8c984d4e56). Copyright 2026 Anthropic PBC, licensed
 under the Apache License, Version 2.0 (LICENSE). They are modified: they were
 rewritten in Heather, with the differences listed in
-docs/native/rattle-x86-port.md. The files under Tests record answers of Rattle's
-Lean model, except Observe and Hardware, which are our own, and Recorded.
+docs/native/rattle-x86-port.md. A proof marked "By hand." is our own, for upstream's
+theorem. The files Laws, Members, Native and Published under Proofs are our own. The
+files under Tests record answers of Rattle's Lean model, except Observe and Hardware,
+which are our own, and Recorded.
 
 Tests/Recorded.hthr has hardware observations from the tests of SequentAI/x86-hol
 (https://github.com/SequentAI/x86-hol, commit

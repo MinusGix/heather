@@ -358,9 +358,11 @@ the one below:
 A program for one thread is then a program under those assumptions. Threads later mean a
 weaker assumption and another layer, not another machine.
 
-**Encoding.** We use Rattle's own encoder and decoder. That they agree is one of upstream's
-12 theorems. Its statement is translated and its proof isn't, so either we port that proof or
-the kernel decodes the bytes we emit.
+**Encoding.** We use Rattle's own encoder and decoder. That they agree
+[is proved](rattle-x86-port.md#the-encoder-and-the-decoder-agree): `encode_decodes` in
+`lib/x86/Proofs/Published.hthr` says that whatever the encoder gives for an instruction decodes
+to it. So the compiler can work with instructions, and the kernel doesn't have to decode the
+bytes that we emit.
 
 **Tactics.** Each layer needs a tactic to match: stepping through an instruction, reading memory
 after writes, deciding whether two ranges overlap, and `bv_decide` for the words.
@@ -479,7 +481,7 @@ In the order they start to matter. My preference comes first.
 1. **How is code requested?** `build --export` for any function, and `Compiled(f)` for libraries (§5).
 2. **How do loops nest?** Routines used once are placed inside their caller (§6).
 3. **What exactly may we assume about the operating system** in the single-thread layer (§11)?
-4. **Port the proof that Rattle's encoder and decoder agree, or decode in the kernel?** Decode at first (§11).
+4. **Port the proof that Rattle's encoder and decoder agree, or decode in the kernel?** Settled: the proof is ported (§11).
 5. **What is a rule allowed to look at?** Operations on values first, memory after that (§9).
 6. **Rewriting to a fixed point, or e-graphs?** Start with rewriting and keep the interface neutral (§9).
 7. **How is a stage's result named in the theorem?** The kernel runs it, until that is too slow (§12).

@@ -1,9 +1,11 @@
-// Everything here: the translated model, two examples, and recorded comparisons
-// with Rattle's Lean model and with real processors.
+// Everything here: the translated model, the proof that its encoder and decoder
+// agree, two examples, and recorded comparisons with Rattle's Lean model and
+// with real processors.
 import x86::Chip::Claim;
 import x86::Examples::Add;
 import x86::Examples::StoreBuffering;
 import x86::Machine::Fresh;
+import x86::Proofs::Published;
 import x86::Reset;
 import x86::Tests::Base;
 import x86::Tests::Decode;

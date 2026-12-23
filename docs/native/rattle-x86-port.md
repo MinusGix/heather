@@ -18,11 +18,12 @@ upstream's.
 | The interpreter that runs that machine | translated |
 | The approximations that particular chips compute, and which chips the model claims | translated |
 | What upstream's 12 published theorems say | translated, as statements |
-| Upstream's proofs (84 files) | not yet |
+| That the encoder and the decoder agree: 6 of the 12 theorems | [proved](#the-encoder-and-the-decoder-agree) |
+| The other 6: memory ordering, the interpreter, larger instruction sets and profiles | not yet |
 
-That is 6,745 definitions in 353 of upstream's files, and one of its two examples.
-Everything checks with `--deny-axioms`. Nothing was replaced by a stub. Two small
-proofs are left out, listed below.
+That is 6,745 definitions in 353 of upstream's files, one of its two examples, and 47 of
+its 84 files of proofs. Everything checks with `--deny-axioms`. Nothing was replaced by a
+stub. Two small proofs are left out, listed below.
 
 [Examples/Add.hthr](../../lib/x86/Examples/Add.hthr) follows one instruction the
 whole way: the bytes `48 01 C8` decode to `add rax, rcx`, and running that on any
@@ -39,8 +40,60 @@ scripts/rattle-import/translate.py RATTLE_CHECKOUT OUTPUT_FOLDER all
 
 It writes the files that hold those definitions and everything they need. Copy
 them over `lib/x86` and format those files. To translate less, name definitions
-instead of `all`. **Don't edit a file marked "Translated from"**: change the script. When
+instead of `all`. For the proofs, name the theorems:
+
+```
+scripts/rattle-import/translate.py RATTLE_CHECKOUT OUTPUT_FOLDER \
+    X86.Proofs.Encode.RoundTrip.{encodeDecodes,encodingsDecode,encodeComplete} \
+    X86.Proofs.Encode.RoundTrip.{encodePortablyDecodes,portableEncodingsDecode,encodePortablyComplete}
+```
+
+From that output, copy only the `Proofs` folder. The other files in it have just what the
+proofs need. `Proofs/{Native,Laws,Members,Published}.hthr` are ours and aren't written by
+the script, so keep them. On 2026-12-23 both commands gave exactly the files that are here. **Don't edit a file marked "Translated from"**: change the script. When
 the script meets something it can't express, it stops and says where.
+
+## The encoder and the decoder agree
+
+[`Proofs/Published.hthr`](../../lib/x86/Proofs/Published.hthr) proves these, exactly as
+`Theory/Theorems` states them:
+
+| Theorem | What it says |
+| --- | --- |
+| `EncodeDecodes` | If the encoder gives bytes for an instruction, they decode to it. |
+| `EncodingsDecode` | So does every other encoding that the encoder knows of. |
+| `EncodeComplete` | If some bytes decode to an instruction, the encoder gives bytes for it. |
+| `EncodePortablyDecodes` | Bytes from the portable encoder decode to the instruction on either vendor, and on chips with more features. |
+| `PortableEncodingsDecode` | So does every other portable encoding. |
+| `EncodePortablyComplete` | If every dialect that extends the base has an encoding of the instruction, the portable encoder gives bytes for it. |
+
+The proof is upstream's: the same files, lemmas and names, about 3,000 theorems. The
+script `proofs.py` translates each lemma's statement like any other type. In its proof,
+`match`, function calls and constructors stay as they are. A chain of rewriting steps, or
+a call of a solver such as `grind_qf`, becomes one call of
+[`ground`](../tactics/ground-design.md), a tactic made for this. It gets the lemmas that
+the step names and the functions that upstream unfolds there.
+
+**Proofs by hand.** Where that didn't work, the proof is in
+[`scripts/rattle-import/by-hand`](../../scripts/rattle-import/by-hand), and the translated
+file says "By hand." above it. That is so for 282 of upstream's theorems. Many of them
+unfold large terms, where `ground` or the kernel would take too long, or recurse on a
+proof that something is in a list. The statements are still upstream's: on 2026-12-23 they
+were compared with what the script translates, and only the names of variables differ. The
+small lemmas above such a proof are ours. The script reports an entry there that no longer
+names anything.
+
+**What else is different in the proofs:**
+
+- Upstream's `DecidableEq` carries a proof that the test is right. Here
+  [`Proofs/Equality.hthr`](../../lib/x86/Proofs/Equality.hthr), written by the script, and
+  `Proofs/Laws.hthr` have those proofs for every type that is compared.
+- `Proofs/Members.hthr` takes a list apart where upstream takes apart the proof that
+  something is in it.
+- A row of the opcode maps that is too much work for one theorem gets a theorem for each
+  line, such as `encodes_row0F0x_3` (`SPLIT` in `proofs.py`).
+- `Proofs/Unfold.antt`, 5,872 lines of names to unfold, isn't needed. Heather's kernel
+  computes without such a list.
 
 ## Every difference from upstream
 
@@ -77,9 +130,10 @@ own types: `Init`, `Init/Basic`, `Std/Nat`, `Std/Int`, `Std/Fin`, `Std/BitVec`,
 | two files declare the same name, such as `Tlb::setDirty` | `import … ::{ Tlb::setDirty }`, or the full path | a Heather import covers what its module imports too |
 | a file has one namespace | namespaces close and open again | this keeps upstream's order |
 
-**Left out.** `Table.ext` says that two tables with equal entries are equal, which
-Heather can't prove for functions. `StoreBuffering.bothZero` needs upstream's proofs
-about the interpreter. So does upstream's example `Add`. Ours is a different one.
+**Left out.** `Table.ext` says that two tables with equal entries are equal, which Heather
+can't prove for functions. `StoreBuffering.bothZero` needs upstream's proofs about the
+interpreter. So does upstream's example `Add`. Ours is a different one.
+`GetsField.evident` only serves upstream's checks by evaluation, which are `Refl()` here.
 
 **One place only.** `toReg` in `Decode/GeneralField.hthr` states its type, which
 upstream leaves to be worked out.
@@ -240,9 +294,15 @@ checked with the library.
 ## Cost
 
 Decoding needs the whole opcode table. The first decode in a file takes about 0.14 s
-and later ones a few milliseconds. Checking all of `lib/x86` from nothing takes about
+and later ones a few milliseconds. Checking the definitions from nothing takes about
 80 s, and a few seconds when nothing changed. Most of those few seconds go into
 [sorting out names](../../issues/many-imports-rescope-names.md).
+
+The proofs take much longer: about 25 minutes from nothing on 16 cores. That is 28 minutes
+of work for one core, so nearly all of the cores wait
+([why](../../issues/modules-build-in-waves.md)). The slowest file is `Encode/Head`, with
+about 2 minutes. `entry.hthr` imports the proofs. To check the definitions alone, name the
+files that you need, such as `Theory/Theorems.hthr`.
 
 Repeated string instructions may prepare as many elements as RCX says, so running one
 with a large RCX is slow, in Lean too.
@@ -260,5 +320,5 @@ Upstream's notice says that some facts about particular chips and hypervisors co
 GPL sources such as Linux and Xen. One translated comment names such a source:
 `Config/Choice.hthr` cites a Linux function for how INVLPGA behaves. It states the fact
 and copies no code. That is still the only one, now that the chip and virtual machine
-files are here. Checked on 2026-12-22, before the first push: all 354 translated files
-keep their copyright lines and Apache notice.
+files are here. Checked on 2026-12-23: all 401 translated files, 47 of them proofs, keep
+their copyright lines and Apache notice.

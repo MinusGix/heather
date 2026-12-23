@@ -1,0 +1,23 @@
+// The published theorems of the model that are proved here, stated as in
+// `Theory/Theorems`.
+import x86::Proofs::Encode::RoundTrip;
+import x86::Theory::Theorems;
+
+// If the encoder gives bytes for an instruction, they decode to it.
+theorem encode_decodes: EncodeDecodes { RoundTrip::encodeDecodes }
+
+// So does every other encoding that the encoder knows of.
+theorem encodings_decode: EncodingsDecode { RoundTrip::encodingsDecode }
+
+// Bytes from the portable encoder decode to the instruction on either vendor
+// and with more features.
+theorem encode_portably_decodes: EncodePortablyDecodes { RoundTrip::encodePortablyDecodes }
+
+theorem portable_encodings_decode: PortableEncodingsDecode { RoundTrip::portableEncodingsDecode }
+
+// If some bytes decode to an instruction, the encoder gives bytes for it.
+theorem encode_complete: EncodeComplete { RoundTrip::encodeComplete }
+
+// If every dialect that extends the base has an encoding of the instruction, the
+// portable encoder gives bytes for it.
+theorem encode_portably_complete: EncodePortablyComplete { RoundTrip::encodePortablyComplete }

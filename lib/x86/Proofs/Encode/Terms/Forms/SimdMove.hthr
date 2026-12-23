@@ -1,0 +1,367 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Translated from Rattle's X86/Proofs/Encode/Terms/Forms/SimdMove.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::Line;
+import x86::Encode::Field;
+import x86::Encode::Map::SimdMove;
+import x86::Init::Basic;
+import x86::Proofs::Encode::PutsAddress;
+import x86::Proofs::Encode::PutsConstant;
+import x86::Proofs::Encode::PutsGeneral;
+import x86::Proofs::Encode::PutsOperand;
+import x86::Proofs::Encode::PutsPrefix;
+import x86::Proofs::Encode::PutsRow;
+import x86::Proofs::Encode::PutsVector;
+import x86::Proofs::Encode::Reads;
+import x86::Proofs::Encode::Sound;
+import x86::Proofs::Encode::Tactic;
+import x86::Proofs::Equality;
+import x86::Proofs::Laws;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Encode::Field::{ Field::encoding, Field::gprMem, Field::masking, Field::merged, Field::vecReg, Field::vecRm };
+import x86::Proofs::Encode::Tactic::{ Decodes };
+
+namespace SimdMove {
+    theorem decodes_mmxMove_maskmovq(seg: Seg, addressSize: Size16Up, src, mask: MReg): Decodes(Instr::mmxMove(MmxMove::maskmovq(seg, addressSize, src, mask))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::mmxRm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_mmxMove_movFromInt(size: Size32Up, dst: MReg, src: GprMem): Decodes(Instr::mmxMove(MmxMove::movFromInt(size, dst, src))) { Tactic::joined(Tactic::when(size, Size32Up::b64, |e| by ground(e, then = Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+
+    theorem decodes_mmxMove_movToInt(size: Size32Up, dst: GprMem, src: MReg): Decodes(Instr::mmxMove(MmxMove::movToInt(size, dst, src))) { Tactic::joined(Tactic::when(size, Size32Up::b64, |e| by ground(e, then = Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+
+    theorem decodes_mmxMove_movdq2q(dst: MReg, src: VReg): Decodes(Instr::mmxMove(MmxMove::movdq2q(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_mmxMove_movntq(dst: Address, src: MReg): Decodes(Instr::mmxMove(MmxMove::movntq(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_mmxMove_movq(dst, src: MReg): Decodes(Instr::mmxMove(MmxMove::movq(dst, src))) { Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::mmxRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxRm, Puts::bind(_, Puts::mmxReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())) }
+
+    theorem decodes_mmxMove_movq2dq(dst: VReg, src: MReg): Decodes(Instr::mmxMove(MmxMove::movq2dq(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mmxRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_mmxMove_pextrw(dst: Gpr, src: MReg, index: Bits(8)): Decodes(Instr::mmxMove(MmxMove::pextrw(dst, src, index))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mmxRm, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_mmxMove_pinsrw(dst: MReg, src: GprMem, index: Bits(8)): Decodes(Instr::mmxMove(MmxMove::pinsrw(dst, src, index))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mmxReg, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_mmxMove_pmovmskb(dst: Gpr, src: MReg): Decodes(Instr::mmxMove(MmxMove::pmovmskb(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mmxRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_duplicateHalf(half: Half, operands: Unary<VecMem>): Decodes(Instr::simdMove(SimdMove::duplicateHalf(half, operands))) {
+        match half {
+            low => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            high => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_extractps(encoding: Encoding, dst: GprMem, src: VReg, index: Bits(8)): Decodes(Instr::simdMove(SimdMove::extractps(encoding, dst, src, index))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_extrq(dst, control: VReg): Decodes(Instr::simdMove(SimdMove::extrq(dst, control))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_extrqImm(dst: VReg, length, index: Bits(6)): Decodes(Instr::simdMove(SimdMove::extrqImm(dst, length, index))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::imm6, Puts::bind(_, Puts::imm6, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_insertps(operands: Merged<Unit, VecMem>, srcIndex, dstIndex: Bits(2), zeroed: Bits(4)): Decodes(Instr::simdMove(SimdMove::insertps(operands, srcIndex, dstIndex, zeroed))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Puts::Row_insertps, Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_insertq(dst, src: VReg): Decodes(Instr::simdMove(SimdMove::insertq(dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_insertqImm(dst, src: VReg, length, index: Bits(6)): Decodes(Instr::simdMove(SimdMove::insertqImm(dst, src, length, index))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::imm6, Puts::bind(_, Puts::imm6, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_lddqu(form: VecForm<Bottom>, dst: VReg, src: Address): Decodes(Instr::simdMove(SimdMove::lddqu(form, dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_invalid, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_maskmovdqu(encoding: Encoding, seg: Seg, addressSize: Size16Up, src, mask: VReg): Decodes(Instr::simdMove(SimdMove::maskmovdqu(encoding, seg, addressSize, src, mask))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_mov(alignment: Alignment, lane: Lane, form: VecForm<Masking>, dst: VReg, src: VecMem): Decodes(Instr::simdMove(SimdMove::mov(alignment, lane, form, dst, src))) {
+        match (alignment, lane, src) {
+            (unaligned, b8, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (unaligned, b8, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unaligned, _, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (unaligned, _, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (aligned, b8, reg(_)) => Good::nil,
+            (aligned, b8, mem(_)) => Good::nil,
+            (aligned, b16, reg(_)) => Good::nil,
+            (aligned, b16, mem(_)) => Good::nil,
+            (aligned, _, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (aligned, _, mem(_)) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movFromInt(encoding: Encoding, lane: Size16Up, dst: VReg, src: GprMem): Decodes(Instr::simdMove(SimdMove::movFromInt(encoding, lane, dst, src))) {
+        Tactic::joined(Tactic::of(SimdMove::fromInt([Field::encoding(encoding), Field::vecReg(dst), Field::gprMem(src)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }), Tactic::of(SimdMove::lowestLoad(When::memory, [Field::encoding(encoding), Field::vecReg(dst), Field::gprMem(src)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::gprMem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }))
+    }
+
+    theorem decodes_simdMove_movHalf(precision: SsePrecision, half: Half, operands: Merged<Unit, VecMem>): Decodes(Instr::simdMove(SimdMove::movHalf(precision, half, operands))) {
+        match (precision, half) {
+            (single, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (single, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (double, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::vecMem), Tactic::end, Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movHalfStore(precision: SsePrecision, half: Half, encoding: Encoding, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movHalfStore(precision, half, encoding, dst, src))) {
+        match (precision, half) {
+            (single, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (single, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (double, low) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (double, high) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movLowest(encoding: Encoding, lane: Size16Up, dst, src: VReg): Decodes(Instr::simdMove(SimdMove::movLowest(encoding, lane, dst, src))) {
+        Tactic::joined(Tactic::of(SimdMove::lowestLoad(When::register, [Field::encoding(encoding), Field::vecReg(dst), Field::vecRm(src)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }), Tactic::of(SimdMove::lowestStore(When::register, [Field::encoding(encoding), Field::vecRm(dst), Field::vecReg(src)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }))
+    }
+
+    theorem decodes_simdMove_movScalar(lane: Size16Up, operands: Merged<Masking, VReg>): Decodes(Instr::simdMove(SimdMove::movScalar(lane, operands))) {
+        Tactic::joined(Tactic::of(SimdMove::scalarMove(16, When::register, [Field::merged(Field::masking, Field::vecReg, Field::vecRm, operands)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecReg, |_| Puts::vecRm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecReg, |_| Puts::vecRm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+        }), Tactic::of(SimdMove::scalarMove(17, When::register, [Field::merged(Field::masking, Field::vecRm, Field::vecReg, operands)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecRm, |_| Puts::vecReg, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::merged(_, _, _, |_| Puts::masking, |_| Puts::vecRm, |_| Puts::vecReg, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+        }))
+    }
+
+    theorem decodes_simdMove_movScalarLoad(lane: Size16Up, form: ScalarForm<Masking>, dst: VReg, src: Address): Decodes(Instr::simdMove(SimdMove::movScalarLoad(lane, form, dst, src))) {
+        match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::masking, Refl(), Refl(), Refl()), Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movScalarStore(lane: Size16Up, form: ScalarForm<Option<Writemask>>, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movScalarStore(lane, form, dst, src))) {
+        match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::scalarForm(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movStore(alignment: Alignment, lane: Lane, form: VecForm<Option<Writemask>>, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movStore(alignment, lane, form, dst, src))) {
+        match (alignment, lane) {
+            (unaligned, b8) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unaligned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (aligned, b8) => Good::nil,
+            (aligned, b16) => Good::nil,
+            (aligned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form(_, |_| Puts::mergeMask, Refl(), Refl(), Refl()), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movToInt(encoding: Encoding, lane: Size16Up, dst: GprMem, src: VReg): Decodes(Instr::simdMove(SimdMove::movToInt(encoding, lane, dst, src))) {
+        Tactic::joined(Tactic::of(SimdMove::toInt([Field::encoding(encoding), Field::gprMem(dst), Field::vecReg(src)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }), Tactic::of(SimdMove::lowestStore(When::memory, [Field::encoding(encoding), Field::gprMem(dst), Field::vecReg(src)], lane), match lane {
+            b16 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }))
+    }
+
+    theorem decodes_simdMove_movddup(operands: Unary<VecMem>): Decodes(Instr::simdMove(SimdMove::movddup(operands))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_movmsk(lane: Size32Up, form: VecForm<Bottom>, dst: Gpr, src: VReg): Decodes(Instr::simdMove(SimdMove::movmsk(lane, form, dst, src))) {
+        match lane {
+            b32 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_invalid, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            b64 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_invalid, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movntScalar(lane: Size32Up, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movntScalar(lane, dst, src))) {
+        match lane {
+            b32 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            b64 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_movntdq(form: VecForm<Unit>, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movntdq(form, dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_nothing, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_movntdqa(form: VecForm<Unit>, dst: VReg, src: Address): Decodes(Instr::simdMove(SimdMove::movntdqa(form, dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_nothing, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_movntp(precision: SsePrecision, form: VecForm<Unit>, dst: Address, src: VReg): Decodes(Instr::simdMove(SimdMove::movntp(precision, form, dst, src))) {
+        match precision {
+            single => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_nothing, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            double => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_nothing, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_narrow(narrowing: Narrowing, widths: Widths, operands: VecDest): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::narrow(narrowing, widths, operands))) {
+        match (narrowing, widths) {
+            (truncate, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (truncate, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (saturate(unsigned), bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (saturate(unsigned), _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (saturate(signed), bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (saturate(signed), _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Tactic::end, Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_pextr(encoding: Encoding, lane: Size, dst: GprMem, src: VReg, index: Bits(8)): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::pextr(encoding, lane, dst, src, index))) {
+        match (lane, dst) {
+            (b16, reg(_)) => Tactic::joined(Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vecRm, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (b16, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::gprMem, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_pinsr(lane: Size, operands: Merged<Unit, GprMem>, index: Bits(8)): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::pinsr(lane, operands, index))) {
+        match lane {
+            b8 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::gprMem), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::mergeInto(_, |_| Puts::gprMem), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_pmovmskb(form: VecForm<Bottom>, dst: Gpr, src: VReg): Decodes(Instr::simdMove(SimdMove::pmovmskb(form, dst, src))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::form_invalid, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vecRm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+
+    theorem decodes_simdMove_vextract(lane: Lane32Up, block: VexLength, operands: VecDest, index: Bits(8)): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vextract(lane, block, operands, index))) {
+        match (lane, block) {
+            (b32, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (b32, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vecDest, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vgather(lane: Lane32Up, index: Size32Up, length: Length, dst: VReg, src: Vsib, mask: Writemask): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vgather(lane, index, length, dst, src, mask))) {
+        match (lane, index) {
+            (b32, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (b32, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vgatherVex(lane: Lane32Up, index: Size32Up, length: VexLength, dst: VReg, src: Vsib, mask: VReg): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vgatherVex(lane, index, length, dst, src, mask))) {
+        match (lane, index) {
+            (b32, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (b32, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vvvvVec, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vinsert(lane: Lane32Up, block: VexLength, operands: Packed<VecMem>, index: Bits(8)): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vinsert(lane, block, operands, index))) {
+        match (lane, block) {
+            (b32, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (b32, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, v128) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, v256) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::packed(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vmaskmovLoad(lane: Lane32Up, length: VexLength, dst, mask: VReg, src: Address): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vmaskmovLoad(lane, length, dst, mask, src))) {
+        match lane {
+            b32 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vvvvVec, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vmaskmovStore(lane: Lane32Up, length: VexLength, dst: Address, mask, src: VReg): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vmaskmovStore(lane, length, dst, mask, src))) {
+        match lane {
+            b32 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vvvvVec, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::vexLength, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::vvvvVec, Puts::bind(_, Puts::vecReg, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vmovrs(lane: Size, length: Length, masking: Masking, dst: VReg, src: Address): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vmovrs(lane, length, masking, dst, src))) {
+        match lane {
+            b8 => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::masking, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::masking, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_vscatter(lane: Lane32Up, index: Size32Up, length: Length, dst: Vsib, src: VReg, mask: Writemask): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::vscatter(lane, index, length, dst, src, mask))) {
+        match (lane, index) {
+            (b32, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (b32, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, b32) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (_, b64) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::length, Puts::bind(_, Puts::vsib, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::neededMask, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_simdMove_widen(sign: Sign, widths: Widths, operands: Unary<VecMem>): Decodes(Instr::simdMove(x86::Syntax::Simd::SimdMove::widen(sign, widths, operands))) {
+        match (sign, widths) {
+            (unsigned, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (unsigned, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, bw) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            (signed, _) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::unary(_, |_| Puts::vecMem, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl(), Refl(), Refl())
+        }
+    }
+
+    theorem decodes_mmxMove(i: MmxMove): Decodes(Instr::mmxMove(i)) {
+        match i {
+            movFromInt(size, dst, src) => decodes_mmxMove_movFromInt(size, dst, src),
+            movToInt(size1, dst1, src1) => decodes_mmxMove_movToInt(size1, dst1, src1),
+            movq(dst2, src2) => decodes_mmxMove_movq(dst2, src2),
+            movq2dq(dst3, src3) => decodes_mmxMove_movq2dq(dst3, src3),
+            movdq2q(dst4, src4) => decodes_mmxMove_movdq2q(dst4, src4),
+            movntq(dst5, src5) => decodes_mmxMove_movntq(dst5, src5),
+            pinsrw(dst6, src6, index) => decodes_mmxMove_pinsrw(dst6, src6, index),
+            pextrw(dst7, src7, index1) => decodes_mmxMove_pextrw(dst7, src7, index1),
+            pmovmskb(dst8, src8) => decodes_mmxMove_pmovmskb(dst8, src8),
+            maskmovq(seg, addressSize, src9, mask) => decodes_mmxMove_maskmovq(seg, addressSize, src9, mask)
+        }
+    }
+
+    theorem decodes_simdMove(i: SimdMove): Decodes(Instr::simdMove(i)) {
+        match i {
+            mov(alignment, lane, form, dst, src) => decodes_simdMove_mov(alignment, lane, form, dst, src),
+            movStore(alignment1, lane1, form1, dst1, src1) => decodes_simdMove_movStore(alignment1, lane1, form1, dst1, src1),
+            lddqu(form2, dst2, src2) => decodes_simdMove_lddqu(form2, dst2, src2),
+            vmovrs(lane2, length, masking, dst3, src3) => decodes_simdMove_vmovrs(lane2, length, masking, dst3, src3),
+            movntdq(form3, dst4, src4) => decodes_simdMove_movntdq(form3, dst4, src4),
+            movntp(precision, form4, dst5, src5) => decodes_simdMove_movntp(precision, form4, dst5, src5),
+            movntdqa(form5, dst6, src6) => decodes_simdMove_movntdqa(form5, dst6, src6),
+            movntScalar(lane3, dst7, src7) => decodes_simdMove_movntScalar(lane3, dst7, src7),
+            movFromInt(encoding, lane4, dst8, src8) => decodes_simdMove_movFromInt(encoding, lane4, dst8, src8),
+            movToInt(encoding1, lane5, dst9, src9) => decodes_simdMove_movToInt(encoding1, lane5, dst9, src9),
+            movLowest(encoding2, lane6, dst10, src10) => decodes_simdMove_movLowest(encoding2, lane6, dst10, src10),
+            movScalar(lane7, operands) => decodes_simdMove_movScalar(lane7, operands),
+            movScalarLoad(lane8, form6, dst11, src11) => decodes_simdMove_movScalarLoad(lane8, form6, dst11, src11),
+            movScalarStore(lane9, form7, dst12, src12) => decodes_simdMove_movScalarStore(lane9, form7, dst12, src12),
+            movHalf(precision1, half, operands1) => decodes_simdMove_movHalf(precision1, half, operands1),
+            movHalfStore(precision2, half1, encoding3, dst13, src13) => decodes_simdMove_movHalfStore(precision2, half1, encoding3, dst13, src13),
+            movddup(operands2) => decodes_simdMove_movddup(operands2),
+            duplicateHalf(half2, operands3) => decodes_simdMove_duplicateHalf(half2, operands3),
+            pinsr(lane10, operands4, index) => decodes_simdMove_pinsr(lane10, operands4, index),
+            pextr(encoding4, lane11, dst14, src14, index1) => decodes_simdMove_pextr(encoding4, lane11, dst14, src14, index1),
+            extractps(encoding5, dst15, src15, index2) => decodes_simdMove_extractps(encoding5, dst15, src15, index2),
+            insertps(operands5, srcIndex, dstIndex, zeroed) => decodes_simdMove_insertps(operands5, srcIndex, dstIndex, zeroed),
+            vinsert(lane12, block, operands6, index3) => decodes_simdMove_vinsert(lane12, block, operands6, index3),
+            vextract(lane13, block1, operands7, index4) => decodes_simdMove_vextract(lane13, block1, operands7, index4),
+            extrq(dst16, control) => decodes_simdMove_extrq(dst16, control),
+            extrqImm(dst17, length1, index5) => decodes_simdMove_extrqImm(dst17, length1, index5),
+            insertq(dst18, src16) => decodes_simdMove_insertq(dst18, src16),
+            insertqImm(dst19, src17, length2, index6) => decodes_simdMove_insertqImm(dst19, src17, length2, index6),
+            widen(sign, widths, operands8) => decodes_simdMove_widen(sign, widths, operands8),
+            narrow(narrowing, widths1, operands9) => decodes_simdMove_narrow(narrowing, widths1, operands9),
+            movmsk(lane14, form8, dst20, src18) => decodes_simdMove_movmsk(lane14, form8, dst20, src18),
+            pmovmskb(form9, dst21, src19) => decodes_simdMove_pmovmskb(form9, dst21, src19),
+            maskmovdqu(encoding6, seg, addressSize, src20, mask) => decodes_simdMove_maskmovdqu(encoding6, seg, addressSize, src20, mask),
+            vmaskmovLoad(lane15, length3, dst22, mask1, src21) => decodes_simdMove_vmaskmovLoad(lane15, length3, dst22, mask1, src21),
+            vmaskmovStore(lane16, length4, dst23, mask2, src22) => decodes_simdMove_vmaskmovStore(lane16, length4, dst23, mask2, src22),
+            vgatherVex(lane17, index7, length5, dst24, src23, mask3) => decodes_simdMove_vgatherVex(lane17, index7, length5, dst24, src23, mask3),
+            vgather(lane18, index8, length6, dst25, src24, mask4) => decodes_simdMove_vgather(lane18, index8, length6, dst25, src24, mask4),
+            vscatter(lane19, index9, length7, dst26, src25, mask5) => decodes_simdMove_vscatter(lane19, index9, length7, dst26, src25, mask5)
+        }
+    }
+}

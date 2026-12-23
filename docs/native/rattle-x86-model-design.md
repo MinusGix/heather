@@ -266,7 +266,8 @@ use of that. The proofs do, so they need rewriting and not just translating.
 5. **Port the 12 published theorems after the definitions.** The most useful are
    that the interpreter matches the machine and that the encoder and decoder
    agree. They don't affect what the model means, so they need not hold up the
-   compiler.
+   compiler. [The six about the encoder](rattle-x86-port.md#the-encoder-and-the-decoder-agree)
+   are proved.
 6. **Write our own program logic.** Their theorems don't say what any particular
    instruction does. Rattle's Lean demo has a small one (183 lines) to learn from.
    Prove once that a single thread sees its own stores in order on the full
@@ -290,7 +291,7 @@ Each step has a check that says it is finished.
 | 1 | Repair the cutover: **done**, except nine tests that need GCC 14.2 | the README and Getting Started work, and the full test suite is green on master |
 | 2 | Fast numbers, sharing and honest fuel (§3): **done** | every row in §3's table checks, and a wrong native operation is refused at registration |
 | 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, **done**) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
-| 4 | Translate the whole model (§6): **done**, 6,745 definitions. Upstream's proofs come later | all definitions check, with an empty or explained list of differences |
+| 4 | Translate the whole model (§6): **done**, 6,745 definitions. Of upstream's 12 theorems, the 6 about the encoder are proved | all definitions check, with an empty or explained list of differences |
 | 5 | Compare with Lean and with real processors: **done** for single instructions in user mode, [no difference](rattle-x86-port.md#checking-it-against-real-processors) | no unexplained difference |
 | 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |
 | 7 | The compiler, retargeted | `sum`, `memchr` and CRC-32 compile from a user's file to an object whose proof names its exact bytes |
@@ -305,7 +306,7 @@ definitions is affordable before all 88,594 lines are in.
 **That test passed.** The kernel decodes the bytes of `add rax, rcx` with the real
 opcode tables in about 0.14 s the first time and a few milliseconds after that. It
 runs the instruction on any registers. The whole model now checks in about 80 s from
-nothing. [What is there and how it was tested](rattle-x86-port.md).
+nothing, without the proofs. [What is there and how it was tested](rattle-x86-port.md).
 
 [The native compiler](compiler-design.md) has the design and order of the compiler work.
 

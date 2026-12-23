@@ -1,0 +1,23 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+// Mirrors the Lean file of the same name.
+// Translated from Rattle's X86/Proofs/Encode/Terms/Lines/Map7.antt (commit 3237c1496bb7) by
+// scripts/rattle-import. Change the script, not this file.
+import x86::Base::Prelude;
+import x86::Decode::Map::Map7;
+import x86::Encode::Encoder;
+import x86::Init::Basic;
+import x86::Proofs::Encode::Complete;
+import x86::Proofs::Encode::GetsBase;
+import x86::Proofs::Encode::GetsRow;
+import x86::Proofs::Encode::Tactic;
+import x86::Proofs::Encode::Yields;
+import x86::Std::BitVec;
+import x86::Std::Fin;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+
+namespace Map7 {
+    theorem encodes_map7Lines: Every(Covers(Encoder::forms), Map7::map7Lines) { Tactic::added(Covers::gets(|_, a| Gets::skip(_, Gets::checkMsrImmW((Refl(), Gets::step(_, Undoes::rmGpr, |_| Gets::step(_, Undoes::unsigned, |_| Gets::pure(_, Tactic::done(Tactic::vector(_), a, Refl())), Refl()), Refl()))), Refl()), Refl()), Tactic::added(Covers::gets(|_, a| Gets::skip(_, Gets::checkMsrImmW((Refl(), Gets::step(_, Undoes::rmGpr, |_| Gets::step(_, Undoes::unsigned, |_| Gets::pure(_, Tactic::done(Tactic::vector(_), a, Refl())), Refl()), Refl()))), Refl()), Refl()), Tactic::added(Covers::gets(|_, a| Gets::step(_, Undoes::rmGpr, |_| Gets::Row_uwrmsr(_, |_| Tactic::done(Tactic::vector(_), a, Refl())), Refl()), Refl()), Tactic::added(Covers::gets(|_, a| Gets::step(_, Undoes::rmGpr, |_| Gets::Row_urdmsr(_, |_| Tactic::done(Tactic::vector(_), a, Refl())), Refl()), Refl()), Every::nil)))) }
+}
