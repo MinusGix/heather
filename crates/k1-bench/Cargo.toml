@@ -7,12 +7,10 @@ publish = false
 
 [dependencies]
 heather-elab-v2-arena = { path = "../elab-v2-arena" }
-heather-k1-omega = { path = "../k1-omega" }
-heather-k1-tactics = { path = "../k1-tactics" }
-heather-k1-store = { path = "../k1-store" }
-heather-k1-arena = { path = "../k1-arena" }
 heather-k1 = { path = "../k1" }
+heather-k1-modules = { path = "../k1-modules" }
 heather-syntax-v2 = { path = "../syntax-v2" }
+heather-trace = { path = "../trace" }
 
 [lints]
 workspace = true

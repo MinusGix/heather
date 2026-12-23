@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heather performance</title>
+<style>
+:root {
+  color-scheme: light;
+  --plane: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --ring: rgba(11,11,11,.10); --good: #006c10; --bad: #b02a2b; --bad-mark: #dc3c3d; --quiet: #cfcfcf;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2;
+}
+@media (prefers-color-scheme: dark) { :root {
+  color-scheme: dark;
+  --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
+  --ring: rgba(255,255,255,.10); --good: #53c556; --bad: #f08a8a; --bad-mark: #dc3c3d; --quiet: #4a4a4a;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef;
+} }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plane); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 28px 16px 80px; }
+h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 44px 0 4px; } h3 { font-size: 14px; margin: 0; font-weight: 600; }
+p { margin: 0 0 12px; max-width: 80ch; } .quiet { color: var(--ink-2); } code { font-size: 12.5px; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 14px 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 18px 0; }
+.tile .value { font-size: 28px; font-weight: 600; line-height: 1.2; } .tile .label, .tile .delta { color: var(--ink-2); font-size: 13px; }
+.up { color: var(--bad); } .down { color: var(--good); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; } th { font-weight: 500; color: var(--ink-2); font-size: 12.5px; }
+th, td { text-align: left; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); vertical-align: baseline; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } tr:last-child td { border-bottom: 0; }
+.bar { display: inline-block; height: 8px; border-radius: 0 4px 4px 0; background: var(--s1); vertical-align: middle; }
+.controls { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
+button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring); border-radius: 7px; padding: 4px 11px; cursor: pointer; }
+button[aria-pressed=true] { border-color: var(--ink-2); font-weight: 600; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.stack { display: flex; gap: 2px; height: 28px; } .stack > div { border-radius: 4px; min-width: 1px; padding: 0 7px; font-size: 12.5px; line-height: 28px; white-space: nowrap; overflow: visible; }
+.rowed { display: grid; grid-template-columns: 130px 1fr 78px; gap: 6px 14px; align-items: center; margin: 14px 0; } .rowed .n { text-align: right; font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-2); font-size: 13px; } .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.slope { display: flex; flex-direction: column; } .slope svg { margin-top: auto; }
+.slope .growth { font-size: 13px; color: var(--ink-2); min-height: 2.9em; margin: 2px 0 4px; } .slope b { color: var(--ink); font-weight: 600; }
+.flag { color: var(--bad); } svg { display: block; width: 100%; height: auto; overflow: visible; } svg text { fill: var(--ink-2); font-size: 11px; }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); box-shadow: 0 4px 16px rgba(0,0,0,.16); border-radius: 8px; padding: 8px 11px; font-size: 12.5px; max-width: 360px; z-index: 9; display: none; }
+#tip b { font-weight: 600; } #tip td { border: 0; padding: 1px 10px 1px 0; }
+.note { border-left: 3px solid var(--s4); padding: 6px 12px; margin: 12px 0; background: var(--surface); }
+</style>
+</head>
+<body><main id="page"></main><div id="tip" role="status"></div>
+<script>
+const DATA = /*DATA*/null;
+const { run, history } = DATA;
+const page = document.getElementById("page"), tip = document.getElementById("tip");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const el = (html, parent = page) => { const t = document.createElement("template"); t.innerHTML = html.trim(); const n = t.content.firstElementChild; parent.append(n); return n; };
+const sum = xs => xs.reduce((a, b) => a + b, 0);
+const seconds = s => s == null ? "–" : s >= 100 ? s.toFixed(0) + " s" : s >= 10 ? s.toFixed(1) + " s" : s >= 1 ? s.toFixed(2) + " s" : s >= .001 ? Number((s * 1e3).toPrecision(3)) + " ms" : s ? Math.round(s * 1e6) + " µs" : "0";
+const big = x => x == null ? "–" : x >= 1e12 ? (x / 1e12).toPrecision(3) + "T" : x >= 1e9 ? (x / 1e9).toPrecision(3) + "G" : x >= 1e6 ? (x / 1e6).toPrecision(3) + "M" : x >= 1e4 ? (x / 1e3).toPrecision(3) + "K" : Math.round(x).toLocaleString("en");
+const memory = b => b == null ? "–" : b >= 2 ** 30 ? (b / 2 ** 30).toFixed(1) + " GiB" : (b / 2 ** 20).toFixed(0) + " MiB";
+function hover(node, html) {
+  const show = e => { tip.innerHTML = html(e); tip.style.display = "block"; const b = tip.getBoundingClientRect(), r = node.getBoundingClientRect(), x = e.clientX ?? r.left, y = e.clientY ?? r.bottom;
+    tip.style.left = Math.max(4, Math.min(x + 14, innerWidth - b.width - 8)) + "px"; tip.style.top = (y + b.height + 24 > innerHeight ? y - b.height - 12 : y + 16) + "px"; };
+  node.addEventListener("pointermove", show); node.addEventListener("focus", show);
+  for (const e of ["pointerleave", "blur"]) node.addEventListener(e, () => tip.style.display = "none");
+}
+function choices(parent, names, pick, first = names[0]) {
+  const box = el(`<div class="controls"></div>`, parent), all = names.map(n => { const b = el(`<button>${esc(n)}</button>`, box); b.onclick = () => set(n); return b; });
+  const set = n => { all.forEach((b, i) => b.setAttribute("aria-pressed", names[i] === n)); pick(n); };
+  set(first);
+}
+
+// ---- What each phase belongs to. Colours follow the group, everywhere.
+const GROUPS = ["read files", "parse", "imports", "elaborate", "tactics", "kernel", "write cache"];
+const colour = g => `var(--s${GROUPS.indexOf(g) + 1})`;
+const group = (name, detail) => name === "read files" || name === "parse" || name === "write cache" ? name
+  : name === "tactic" || name === "copy for tactics" ? "tactics"
+  : name === "kernel" ? (detail === "imports" ? "imports" : "kernel")
+  : /import|read cache/.test(name) ? "imports" : "elaborate";
+const phaseName = (name, detail) => name === "tactic" ? "by " + detail : name === "kernel" ? "kernel: " + detail : name + (detail ? ": " + detail : "");
+function groups(profile) { const out = Object.fromEntries(GROUPS.map(g => [g, 0])); for (const [, name, detail, , own] of profile.phases) out[group(name, detail)] += own / 1e9; return out; }
+
+// ---- Heading and main numbers.
+const std = run.parts.std, when = new Date(run.at);
+const before = history.filter(h => h.at < run.at && h.machine.cpu === run.machine.cpu && !h.unrecorded).at(-1);
+el(`<div><h1>Heather performance</h1><p class="quiet">${esc(run.commit.slice(0, 9))}${run.changed ? " with changes" : ""}, “${esc(run.subject)}”. Measured ${when.toLocaleString()} on ${esc(run.machine.cpu)}, ${run.machine.threads} threads.</p></div>`);
+if (run.machine.load > 2) el(`<div class="note"><b>The machine was busy</b> (load ${run.machine.load}), so seconds are too high and vary. Instructions are still right.</div>`);
+const tiles = el(`<div class="tiles"></div>`);
+function tile(label, value, key, part, sub) {
+  let delta = sub ?? "";
+  const was = before?.values[key]?.[part], now = DATA.run && history.at(-1).at === run.at ? history.at(-1).values[key]?.[part] : null;
+  if (was && now) { const d = now / was - 1; delta = Math.abs(d) < .02 ? `as in ${before.commit.slice(0, 7)}` : `<span class="${d > 0 ? "up" : "down"}">${d > 0 ? "▲" : "▼"} ${Math.abs(d * 100).toFixed(0)}%</span> since ${before.commit.slice(0, 7)}`; }
+  el(`<div class="card tile"><div class="label">${label}</div><div class="value">${value}</div><div class="delta">${delta}</div></div>`, tiles);
+}
+tile("Standard library, cold", seconds(std.cold.wall), "std, cold", "wall", `${std.lines.toLocaleString("en")} lines`);
+tile("Nothing changed", seconds(std.warm.wall), "std, warm", "wall", "should be next to nothing");
+if (std["edit a leaf"]) tile("After an edit to one file", seconds(std["edit a leaf"].wall), "std, edit a leaf", "wall", "that nothing imports");
+if (std["one core"]) tile("Cold on one core", seconds(std["one core"].wall), "std, one core", "wall", `${Math.round(std.lines / std["one core"].wall).toLocaleString("en")} lines a second`);
+if (std.cold.instructions) tile("Instructions for one line", big(std.cold.instructions / std.lines), "std, cold", "instructions", "of source, on average");
+tile("Memory, cold", memory(std.cold.peak), "std, cold", "peak", "at its highest");
+
+// ---- How long things take.
+el(`<h2>How long things take</h2>`);
+el(`<p class="quiet">Cold means an empty cache, warm that nothing changed. The core is <code>std/num/nat</code>, which nearly everything imports.</p>`);
+const waits = el(`<div></div>`), MODES = ["cold", "one core", "warm", "edit a comment", "edit a leaf", "edit the core"];
+const UNITS = { Seconds: c => seconds(c.wall), "CPU time": c => seconds(c.cpu), Instructions: c => big(c.instructions), Memory: c => memory(c.peak) };
+let waitTable; choices(waits, Object.keys(UNITS), unit => {
+  waitTable?.remove(); const show = UNITS[unit], modes = MODES.filter(m => Object.values(run.parts).some(p => p[m]));
+  waitTable = el(`<div class="card scroll"><table><thead><tr><th>What</th><th class="n">Lines</th>${modes.map(m => `<th class="n">${m}</th>`).join("")}</tr></thead><tbody>
+    ${Object.entries(run.parts).map(([n, p]) => `<tr><td><b>${n}</b> <span class="quiet">${esc(p.what)}</span></td><td class="n">${p.lines.toLocaleString("en")}</td>${modes.map(m => `<td class="n">${p[m] ? show(p[m]) : ""}</td>`).join("")}</tr>`).join("")}
+    ${Object.entries(run.commands).map(([n, c]) => `<tr><td>${esc(n)}</td><td></td><td class="n">${show(c)}</td>${modes.slice(1).map(() => "<td></td>").join("")}</tr>`).join("")}
+  </tbody></table></div>`, waits);
+});
+
+// ---- Where the time goes.
+el(`<h2>Where the time goes</h2>`);
+el(`<p class="quiet">The time of all threads together. Each phase counts without the phases inside it: a tactic that asks the kernel doesn't include the kernel's answer.</p>`);
+const where = el(`<div class="card"></div>`);
+el(`<div class="legend">${GROUPS.map(g => `<span><i style="background:${colour(g)}"></i>${g}</span>`).join("")}</div>`, where);
+const rows = el(`<div class="rowed"></div>`, where);
+const views = Object.keys(run.parts).flatMap(n => [[n, "cold"], [n, "warm"]]);
+for (const [n, mode] of views) {
+  const by = groups(run.parts[n][mode + " profile"]), total = sum(Object.values(by));
+  el(`<div>${n}, ${mode}</div>`, rows); const stack = el(`<div class="stack"></div>`, rows); el(`<div class="n">${seconds(total)}</div>`, rows);
+  for (const g of GROUPS) if (by[g] > 0) {
+    const share = by[g] / total, seg = el(`<div tabindex="0" style="flex:${share} 1 0;background:${colour(g)};color:${["read files", "kernel", "write cache"].includes(g) ? "#fff" : "#0b0b0b"}" aria-label="${g}: ${seconds(by[g])}, ${(share * 100).toFixed(0)}%">${share > .055 ? (share * 100).toFixed(0) + "%" : ""}</div>`, stack);
+    if (share <= .055) seg.style.padding = 0;
+    hover(seg, () => `<b>${g}</b><br>${seconds(by[g])}, ${(share * 100).toFixed(1)}% of ${n}, ${mode}`);
+  }
+}
+const detail = el(`<div></div>`); let detailBody;
+choices(detail, views.map(v => v.join(", ")), key => {
+  detailBody?.remove(); const [n, mode] = key.split(", "), p = run.parts[n][mode + " profile"], wall = p.end / 1e9;
+  detailBody = el(`<div></div>`, detail); timeline(el(`<div class="card" style="margin-bottom:12px"></div>`, detailBody), p, n, mode);
+  const phases = p.phases.map(([alone, name, d, count, own]) => ({ alone, name: phaseName(name, d), g: group(name, d), count, own: own / 1e9 })).filter(x => x.own > .0005).sort((a, b) => b.own - a.own), top = phases[0]?.own ?? 1, total = sum(phases.map(x => x.own));
+  el(`<div class="card scroll"><table><thead><tr><th>Phase</th><th></th><th class="n">Time</th><th class="n">Share</th><th class="n">Times</th><th class="n">Each</th></tr></thead><tbody>${phases.slice(0, 30).map(x => `<tr><td>${esc(x.name)}${x.alone ? ` <span class="quiet">on one thread, while the others wait</span>` : ""}</td><td style="width:26%"><span class="bar" style="width:${100 * x.own / top}%;background:${colour(x.g)}"></span></td><td class="n">${seconds(x.own)}</td><td class="n">${(100 * x.own / total).toFixed(1)}%</td><td class="n">${x.count.toLocaleString("en")}</td><td class="n">${seconds(x.own / x.count)}</td></tr>`).join("")}</tbody></table></div>`, detailBody);
+});
+
+// Which modules ran when. A gap means that a thread had nothing to do.
+function timeline(box, p, n, mode) {
+  const lanes = [], items = [...p.modules].sort((a, b) => a[1] - b[1]).map(([name, s, e, own]) => { let l = lanes.findIndex(t => t <= s); if (l < 0) l = lanes.push(0) - 1; lanes[l] = e; return { name, s, e, own, l }; });
+  const H = 13, W = 1180, left = 0, x = t => left + t / p.end * (W - left), busy = sum(items.map(i => i.e - i.s)), first = Math.min(...items.map(i => i.s), p.end);
+  const alone = p.phases.filter(q => q[0]).map(q => [phaseName(q[1], q[2]), q[4] / 1e9]).sort((a, b) => b[1] - a[1]);
+  el(`<h3>Modules over time: ${n}, ${mode}</h3>`, box);
+  el(`<p class="quiet">${seconds(p.end / 1e9)} in all. ${(busy / (p.end || 1)).toFixed(1)} threads were busy on average. Before the first module, ${seconds(first / 1e9)} went by on ${alone[0] ? esc(alone[0][0]) : "other work"}.</p>`, box);
+  const ticks = [0, .25, .5, .75, 1], height = Math.max(1, lanes.length) * H;
+  const svg = el(`<svg viewBox="0 0 ${W} ${height + 20}" role="img" aria-label="Modules over time">${ticks.map(t => `<line x1="${x(t * p.end)}" x2="${x(t * p.end)}" y1="0" y2="${height}" stroke="var(--grid)"/><text x="${x(t * p.end)}" y="${height + 15}" text-anchor="${t === 1 ? "end" : t ? "middle" : "start"}">${seconds(t * p.end / 1e9)}</text>`).join("")}
+    <rect x="0" y="0" width="${Math.max(0, x(first) - 1)}" height="${height}" fill="var(--s1)" opacity=".10"/>
+    ${items.map((i, k) => `<rect data-k="${k}" x="${x(i.s)}" y="${i.l * H + 1}" width="${Math.max(.6, x(i.e) - x(i.s) - .7)}" height="${H - 3}" rx="1.5" fill="var(--s4)"/>`).join("")}</svg>`, box);
+  svg.addEventListener("pointermove", e => { const i = items[e.target.dataset?.k]; if (!i) { tip.style.display = "none"; return; }
+    tip.innerHTML = `<b>${esc(i.name)}</b><br>${seconds((i.e - i.s) / 1e9)}<table>${Object.entries(i.own).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${seconds(v / 1e9)}</td></tr>`).join("")}</table>`;
+    tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(e.clientY + 16, innerHeight - tip.offsetHeight - 8) + "px"; });
+  svg.addEventListener("pointerleave", () => tip.style.display = "none");
+}
+
+// ---- Slopes.
+const LINES = [["elaborate and tactics", p => p.elaborate + p.tactic], ["kernel", p => p.kernel], ["small kernel", p => p.small]];
+const PLINES = [["cold", p => p.cold], ["warm", p => p.warm], ["edit the first file", p => p["edit the first"]]];
+const FAST = 2.6;
+// What twice the size costs, from the last sizes that take long enough to time.
+function doubling(points, f) { const q = points.map(p => [p.n, f(p)]).filter(r => r[1] >= 5e4).slice(-3); return q.length < 3 ? null : 2 ** (Math.log(q.at(-1)[1] / q[0][1]) / Math.log(q.at(-1)[0] / q[0][0])); }
+el(`<h2>Slopes</h2>`);
+el(`<p class="quiet">The same program at growing sizes, until it takes too long or Heather refuses it. Both axes are logarithmic. Along the grey line, twice the size costs twice as much. Steeper is a problem waiting for a large program.</p>`);
+const slopes = el(`<div></div>`);
+const cases = [...run.slopes.cases.map(c => ({ ...c, lines: LINES })), ...run.slopes.projects.map(c => ({ ...c, lines: PLINES, unit: "files" }))].filter(c => c.points.length).map(c => {
+  const growth = c.lines.map(([name, f]) => [name, doubling(c.points, f)]), shown = c.lines === LINES ? growth.slice(0, 2) : growth;
+  return { ...c, growth, worst: Math.max(...growth.map(g => g[1] ?? 0)), mine: Math.max(...shown.map(g => g[1] ?? 0)) };
+});
+let cards; choices(slopes, ["Steepest first", "Too steep only", "Refused early", "As written"], how => {
+  cards?.remove(); cards = el(`<div class="grid"></div>`, slopes);
+  let list = [...cases]; if (how !== "As written") list.sort((a, b) => b.mine - a.mine);
+  if (how === "Too steep only") list = list.filter(c => c.mine > FAST); if (how === "Refused early") list = list.filter(c => c.stopped).sort((a, b) => a.stopped[0] - b.stopped[0]);
+  list.forEach(c => slope(c, cards));
+});
+function slope(c, parent) {
+  const W = 270, H = 150, L = 42, B = 20, T = 6, R = 6, all = c.points.flatMap(p => c.lines.map(([, f]) => f(p)).filter(v => v > 0));
+  const n0 = c.points[0].n, n1 = Math.max(c.points.at(-1).n, c.stopped?.[0] ?? 0, n0 * 2), lo = 10 ** Math.floor(Math.log10(Math.min(...all))), hi = 10 ** Math.ceil(Math.log10(Math.max(...all)));
+  const x = n => L + Math.log(n / n0) / Math.log(n1 / n0) * (W - L - R), y = t => T + (1 - Math.log(t / lo) / Math.log(hi / lo)) * (H - T - B);
+  const steep = c.growth.filter(g => g[1] > FAST), worst = c.growth.filter(g => g[1]).sort((a, b) => b[1] - a[1])[0];
+  const words = [steep.length ? `<span class="flag">▲</span> Twice the size costs ${steep.map(g => `<b>${g[1].toFixed(1)}×</b> in ${g[0]}`).join(", ")}.` : worst ? `Twice the size costs at most ${worst[1].toFixed(1)}×.` : "Too quick to tell.",
+    c.stopped ? `Refused at ${c.stopped[0].toLocaleString("en")}.` : ""].join(" ");
+  const card = el(`<div class="card slope"><h3>${esc(c.name)}</h3><div class="growth">${words}</div></div>`, parent), decades = []; for (let t = lo; t <= hi * 1.01; t *= 10) decades.push(t);
+  const start = Math.min(...c.lines.map(([, f]) => f(c.points[0]) || Infinity)), flat = Math.min(hi, start * n1 / n0), end = n0 * flat / start;
+  const svg = el(`<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${esc(c.name)}: time by size">
+    ${decades.map((t, i) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--${i ? "grid" : "axis"})"/>${decades.length < 6 || i % 2 === 0 ? `<text x="${L - 5}" y="${y(t) + 4}" text-anchor="end">${seconds(t / 1e9)}</text>` : ""}`).join("")}
+    <text x="${L}" y="${H - 4}">${n0.toLocaleString("en")}</text><text x="${W - R}" y="${H - 4}" text-anchor="end">${n1.toLocaleString("en")}${c.unit ? " " + c.unit : ""}</text>
+    <line x1="${x(n0)}" y1="${y(start)}" x2="${x(end)}" y2="${y(flat)}" stroke="var(--axis)" stroke-width="1.5"/>
+    ${c.stopped ? `<line x1="${x(c.stopped[0])}" x2="${x(c.stopped[0])}" y1="${T}" y2="${H - B}" stroke="var(--ink-2)" stroke-width="1.5" stroke-dasharray="6 4"/>` : ""}
+    ${c.lines.map(([, f], i) => { const q = c.points.filter(p => f(p) > 0); return q.length ? `<polyline fill="none" stroke="var(--s${i + 1})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${q.map(p => `${x(p.n)},${y(f(p))}`).join(" ")}"/><circle cx="${x(q.at(-1).n)}" cy="${y(f(q.at(-1)))}" r="4" fill="var(--s${i + 1})" stroke="var(--surface)" stroke-width="2"/>` : ""; }).join("")}</svg>`, card);
+  hover(svg, e => { const r = svg.getBoundingClientRect(), at = e.clientX == null ? W : (e.clientX - r.left) / r.width * W, p = c.points.reduce((a, b) => Math.abs(x(b.n) - at) < Math.abs(x(a.n) - at) ? b : a);
+    return `<b>${esc(c.name)}, ${p.n.toLocaleString("en")}</b><table>${c.lines.map(([name, f], i) => `<tr><td><span style="display:inline-block;width:10px;height:3px;background:var(--s${i + 1});vertical-align:middle;margin-right:6px"></span>${name}</td><td class="n">${f(p) ? seconds(f(p) / 1e9) : "gives up"}</td></tr>`).join("")}${c.lines === LINES ? `<tr><td>parse</td><td class="n">${seconds(p.parse / 1e9)}</td></tr><tr><td>write out</td><td class="n">${seconds(p.write / 1e9)}</td></tr><tr><td>source, proof</td><td class="n">${big(p.source)}, ${big(p.bytes)} bytes</td></tr>` : ""}</table>${c.stopped ? `<span class="quiet">At ${c.stopped[0]}: ${esc(c.stopped[1].split("\n")[0].slice(0, 160))}</span>` : ""}`; });
+}
+slopes.before(el(`<div><div class="legend">${LINES.map(([n], i) => `<span><i style="background:var(--s${i + 1})"></i>${n}</span>`).join("")}</div><div class="legend">For files: ${PLINES.map(([n], i) => `<span><i style="background:var(--s${i + 1})"></i>${n}</span>`).join("")}</div></div>`));
+const slopeTable = el(`<details><summary>As a table</summary><div class="card scroll" style="margin-top:10px"><table><thead><tr><th>Program</th><th class="n">Largest size</th>${["parse", "elaborate", "tactic", "kernel", "small"].map(k => `<th class="n">${k === "small" ? "small kernel" : k}</th><th class="n">×2 costs</th>`).join("")}<th>Refused</th></tr></thead><tbody>${run.slopes.cases.filter(c => c.points.length).map(c => `<tr><td>${esc(c.name)}</td><td class="n">${c.points.at(-1).n.toLocaleString("en")}</td>${["parse", "elaborate", "tactic", "kernel", "small"].map(k => { const d = doubling(c.points, p => p[k]); return `<td class="n">${c.points.at(-1)[k] ? seconds(c.points.at(-1)[k] / 1e9) : "–"}</td><td class="n${d > FAST ? " flag" : ""}">${d ? d.toFixed(1) + "×" : ""}</td>`; }).join("")}<td>${c.stopped ? c.stopped[0] + ": " + esc(c.stopped[1].split("\n")[0].slice(0, 70)) : ""}</td></tr>`).join("")}</tbody></table></div></details>`);
+
+// ---- The slowest things.
+el(`<h2>The slowest things</h2>`);
+const slow = el(`<div></div>`); let slowTable;
+const list = (head, lines) => el(`<div class="card scroll"><table><thead><tr>${head.map(([h, n]) => `<th${n ? ' class="n"' : ""}>${h}</th>`).join("")}</tr></thead><tbody>${lines.map(r => `<tr>${r.map((c, i) => `<td${head[i][1] ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`, slow);
+const profiles = Object.entries(run.parts).map(([n, p]) => [n, p["cold profile"]]);
+choices(slow, ["Declarations", "Modules", "Tactics", ...(run.tests ? ["Tests"] : [])], what => {
+  slowTable?.remove();
+  if (what === "Declarations") slowTable = list([["Declaration"], ["Module"], ["Time", 1], ["Kernel", 1]], profiles.flatMap(([, p]) => p.declarations).sort((a, b) => b[0] - a[0]).slice(0, 40).map(([t, k, m, d]) => [`<code>${esc(d)}</code>`, esc(m), seconds(t / 1e9), seconds(k / 1e9)]));
+  if (what === "Modules") slowTable = list([["Module"], ["Time", 1], ["Mostly"]], profiles.flatMap(([, p]) => p.modules).sort((a, b) => (b[2] - b[1]) - (a[2] - a[1])).slice(0, 40).map(([m, s, e, own]) => [esc(m), seconds((e - s) / 1e9), Object.entries(own).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${seconds(v / 1e9)}`).join(", ")]));
+  if (what === "Tactics") { const by = {}; for (const [, p] of profiles) for (const [, name, d, count, own, total] of p.phases) if (name === "tactic") { const r = by[d] ??= [0, 0, 0]; r[0] += count; r[1] += own; r[2] += total; }
+    slowTable = list([["Tactic"], ["Uses", 1], ["Its own time", 1], ["With what it calls", 1], ["Each", 1]], Object.entries(by).sort((a, b) => b[1][1] - a[1][1]).map(([d, [c, o, t]]) => [`<code>by ${esc(d)}</code>`, c.toLocaleString("en"), seconds(o / 1e9), seconds(t / 1e9), seconds(t / c / 1e9)])); }
+  if (what === "Tests") slowTable = list([["Test program"], ["Time in the last full run", 1], ["Memory", 1]], run.tests.rows.slice(0, 40).map(([s, m, n]) => [esc(n), seconds(s), memory(m)]));
+});
+el(`<p class="quiet" style="margin-top:8px">${profiles.map(([n, p]) => `In ${n}, ${p.half.toLocaleString("en")} of ${p.declared.toLocaleString("en")} declarations take half of the time.`).join(" ")}</p>`);
+
+// ---- History.
+el(`<h2>Over time</h2>`);
+const mine = history.filter(h => h.machine.cpu === run.machine.cpu);
+if (mine.length < 2) el(`<p class="quiet">This is the only run on record for this machine. Add one with <code>scripts/perf --record</code>.</p>`);
+else {
+  const box = el(`<div></div>`); let charts;
+  choices(box, ["Instructions", "Seconds"], unit => {
+    charts?.remove(); charts = el(`<div class="grid"></div>`, box); const key = unit === "Seconds" ? "wall" : "instructions", show = unit === "Seconds" ? seconds : big;
+    for (const name of Object.keys(history.at(-1).values)) {
+      const pts = mine.map(h => [h, h.values[name]?.[key]]).filter(p => p[1]); if (pts.length < 2) continue;
+      const W = 270, H = 96, top = Math.max(...pts.map(p => p[1])) * 1.08, x = i => 6 + i / (pts.length - 1) * (W - 12), y = v => 6 + (1 - v / top) * (H - 12), last = pts.at(-1)[1];
+      const card = el(`<div class="card"><h3>${esc(name)}</h3><div class="quiet">${show(last)}, at first ${show(pts[0][1])}</div></div>`, charts);
+      const svg = el(`<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${esc(name)} over time"><line x1="0" x2="${W}" y1="${H - 6}" y2="${H - 6}" stroke="var(--axis)"/><polyline fill="none" stroke="var(--s1)" stroke-width="2" stroke-linejoin="round" points="${pts.map((p, i) => `${x(i)},${y(p[1])}`).join(" ")}"/><circle cx="${x(pts.length - 1)}" cy="${y(last)}" r="4" fill="var(--s1)" stroke="var(--surface)" stroke-width="2"/></svg>`, card);
+      hover(svg, e => { const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(pts.length - 1, Math.round(((e.clientX ?? r.right) - r.left) / r.width * (pts.length - 1)))), [h, v] = pts[i]; return `<b>${show(v)}</b><br>${esc(h.commit.slice(0, 9))}${h.unrecorded ? ", not recorded" : ""}<br><span class="quiet">${esc(h.subject)}<br>${new Date(h.at).toLocaleString()}</span>`; });
+    }
+  });
+}
+</script></body></html>

@@ -3,11 +3,8 @@
 //! kernel accepting something the small one refuses would be a soundness bug.
 #![forbid(unsafe_code)]
 
-#[path = "support/statements.rs"]
-mod library;
-
 use heather_elab_v2_arena::Module;
-use library::{LIMITS, extend, files, load, statements};
+use heather_k1_bench::library::{LIMITS, extend, files, load, statements};
 use heather_k1::{Decl, Env, Error, Expr, Node, Node::*, wire};
 use heather_syntax_v2::parse_file;
 use k1_arena::Arena;

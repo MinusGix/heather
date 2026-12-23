@@ -1,6 +1,5 @@
-//! The library, straight from its sources, for tests that use it in the
-//! reference kernel but aren't about its proofs.
-#![allow(dead_code)] // Each test uses a part of this.
+//! The library, straight from its sources, for programs and tests that use it
+//! in both kernels but aren't about its proofs.
 use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, wire};
 use heather_syntax_v2::parse_file;

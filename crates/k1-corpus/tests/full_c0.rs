@@ -2,13 +2,10 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "support/statements.rs"]
-mod library;
-
 use heather_k1::{Decl, wire};
 use heather_k1_modules::{files, reference};
 use heather_syntax_v2::{Item, parse_file};
-use library::{LIMITS, statements};
+use heather_k1_bench::library::{LIMITS, statements};
 use std::collections::BTreeMap;
 use std::{fs, path::Path};
 
