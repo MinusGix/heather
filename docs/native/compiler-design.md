@@ -1239,18 +1239,20 @@ Mine first where I have a preference.
 6. **What may we assume about the operating system** in the one-thread view (§11)?
 7. **How far can the third row of §14 go?** Which measures give a useful bound on depth?
 
-**For Minus, from the way down** (§10). Each works in the recommended way today unless it says otherwise.
+**From the way down** (§10). Minus answered 8, 9 and 11 on 2026-12-23. 10, 12 and 13 are still open, and until there is an answer each works in the way that
+it says here.
 
-8. **How is a buffer passed?** As two words, pointer and length, in that order. A C function that takes `(const char *s, size_t n)` then fits a Heather function on one
-   list, but `memchr(xs, n, c)` has both a length and an `n`. *Recommended:* keep two words for every buffer, and let the optimizer drop a parameter that nobody reads. Then the
-   exported `memchr` takes three words again. The other way, a length only on request, makes the calling convention depend on proofs.
-9. **How does a routine with several ways to return say which one it was?** In `rax`, with the values in `rdx`, `rcx` and so on. C can read `rax` and `rdx`, so an
-   `Option<u64>` is a struct of two words for C. *Recommended:* keep this for exported functions. Calls between our own routines should use the flags or two return addresses later. That
-   is only another `Convention`.
-10. **Which processors do we compile for?** Now: every x86-64 processor. *Recommended:* keep that as the default, and make the list of features a parameter of `compile`,
-   as it already is for the encoder. Counting bits then has a form for old processors and a shorter one with `popcnt`, `lzcnt` and `tzcnt`.
-11. **What if a routine is too large?** Code over 2 GiB and frames over 2 GiB are refused, by a test. *Recommended:* leave it. It is the one kind of refusal that should stay, since the
-   file format has the same limit. It means that "every program compiles" has the condition "if it is smaller than 2 GiB".
+8. **How is a buffer passed?** *Settled:* a buffer is a pointer and a length, as two words in that order. Dropping a parameter that nobody reads is the optimizer's
+   work. Arrays of a fixed size on the stack may come later. They are another thing than `List` and `Vec`: their length is in the type, so it takes no word, and they need room in the
+   frame. Nothing is built for them, but a type decides by itself how many words it takes (`words_in`), and a frame has room besides its slots, so there is a place for them.
+9. **Which calling convention?** *Settled:* the convention between our own routines is ours to design for speed. It is whatever the current compiler does, and nothing
+   more is promised. Heather code can look it up, as the compiler is written in Heather. The C convention is for functions that are declared external in C's style, as with
+   `extern "C"` in Rust. So `Convention` stays a parameter, also for each routine that is called, and no limit of the C one may be built into calls between our own routines. The number of the
+   way to return is in `rax` today, with the values in `rdx`, `rcx` and so on. Flags or two return addresses would be faster, and are a later change to the convention.
+10. **Which processors do we compile for?** Now: code that runs on every x86-64 processor, and it stays that way until there is an answer. *Recommended:* keep that as the default, and make the list of newer
+   instructions that may be used a parameter of `compile`, as it already is for the encoder. Counting bits then has a form for old processors and a shorter one with `popcnt`, `lzcnt` and `tzcnt`.
+11. **What if a routine is too large?** *Settled:* code and frames over 2 GiB stay refused, by a test. So "every program compiles" has the condition "if it is
+   smaller than 2 GiB". Lifting it is [something to think about later](../../issues/native-code-over-two-gib.md).
 12. **Who removes the double loops** (§10): the reader, or the optimizer? *Recommended:* the reader. `sort` can't be compiled without it, so it isn't an optimization, and the reader
    knows that both values come from one loop. The optimizer would have to find out again.
 13. **Do we take a plan from outside?** `compile_with` accepts any plan, so an allocator that runs natively could suggest one. *Recommended:* not yet. The kernel runs ours fast enough.
