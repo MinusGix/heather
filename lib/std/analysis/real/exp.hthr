@@ -7,7 +7,7 @@ fn exp_local_series(x: Rat, h: rLe(rabs(x), rone())) → Series { Series::mk(ron
 theorem exp_local_term(x: Rat, h: rLe(rabs(x), rone()), n: Nat): rSame(series_term(exp_series(x), n), series_term(exp_local_series(x, h), n)) {
     match n {
         Zero => same_refl(rone()),
-        Succ(i) with (ih) => mul_same_r(series_term(exp_series(x), i), series_term(exp_local_series(x, h), i), exp_ratio(x, i), ih),
+        i + 1 with (ih) => mul_same_r(series_term(exp_series(x), i), series_term(exp_local_series(x, h), i), exp_ratio(x, i), ih),
     }
 }
 
@@ -16,7 +16,7 @@ theorem exp_local_sum(x: Rat, h: rLe(rabs(x), rone()), n: Nat): rSame(series_sum
     let b = exp_local_series(x, h);
     match n {
         Zero => same_refl(rzero()),
-        Succ(i) with (ih) => radd_respects(series_sum(a, i), series_sum(b, i), series_term(a, i), series_term(b, i), ih, exp_local_term(x, h, i)),
+        i + 1 with (ih) => radd_respects(series_sum(a, i), series_sum(b, i), series_term(a, i), series_term(b, i), ih, exp_local_term(x, h, i)),
     }
 }
 
@@ -65,7 +65,7 @@ theorem CReal::exp_rat_sub_lin(x: Rat, h: rLe(rabs(x), rone())): ExpApprox(exp_s
 theorem analysis_series_gap_step(s, t: Series, a, b: Rat, k: Nat, base: rLe(radd(b, series_sum(s, k)), radd(a, series_sum(t, k))), terms: Pi(|n: Nat| rLe(series_term(s, n), series_term(t, n))), j: Nat): rLe(radd(b, series_sum(s, j + k)), radd(a, series_sum(t, j + k))) {
     match j {
         Zero => base,
-        Succ(i) with (ih) => {
+        i + 1 with (ih) => {
             let n = i + k;
             let x = series_sum(s, n);
             let y = series_sum(t, n);

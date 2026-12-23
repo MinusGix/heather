@@ -98,21 +98,21 @@ namespace Semiring<K: Semiring> {
     fn pow(x: K, n: Nat) → K {
         match n {
             0 => 1,
-            Succ(m) => pow(x, m) * x
+            m + 1 => pow(x, m) * x
         }
     }
 
     fn prod(n: Nat, f: Nat → K) → K {
         match n {
             0 => 1,
-            Succ(m) => prod(m, f) * f(m)
+            m + 1 => prod(m, f) * f(m)
         }
     }
 
     fn sum(n: Nat, f: Nat → K) → K {
         match n {
             0 => 0,
-            Succ(m) => sum(m, f) + f(m)
+            m + 1 => sum(m, f) + f(m)
         }
     }
 }

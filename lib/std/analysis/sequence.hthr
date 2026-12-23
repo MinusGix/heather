@@ -28,7 +28,7 @@ theorem Eventually::at(P: Nat → Sort, { j, n: Nat }, hn: j <= n, p: ∀ k: Nat
 theorem Eventually::by_steps(P: Nat → Sort, { j, n: Nat }, hn: j <= n, start: P(j), step: ∀ m: Nat, j <= m → P(m) → P(Succ(m))): P(n) {
     have all: ∀ k: Nat, P(k + j) := λ k => match k {
         0 => start,
-        Succ(i) with (ih) => step(i + j, by omega, ih),
+        i + 1 with (ih) => step(i + j, by omega, ih),
     };
     have split: n = sub(n, j) + j := by omega;
     by rw_then(split, all(sub(n, j)))
@@ -37,12 +37,12 @@ theorem Eventually::by_steps(P: Nat → Sort, { j, n: Nat }, hn: j <= n, start: 
 // `xs` comes and stays within `e` of `l`, for any `e`. From which place on is
 // data, so a proof also tells how fast `xs` gets there.
 fn SeqConverges<K: OrderedField>(xs: Nat → K, l: K) → Sort {
-    ∀ e: K, 0 < e → Eventually(λ n => Bound(xs(n) - l, e))
+    ∀ e: K, 0 < e → Eventually(λ n => |xs(n) - l| <= e)
 }
 
 // From some place on, the members of `xs` stay within `e` of each other.
 fn CauchySeq<K: OrderedField>(xs: Nat → K) → Sort {
-    ∀ e: K, 0 < e → ∃ j: Nat, ∀ m, n: Nat, j <= m → j <= n → Bound(xs(m) - xs(n), e)
+    ∀ e: K, 0 < e → ∃ j: Nat, ∀ m, n: Nat, j <= m → j <= n → |xs(m) - xs(n)| <= e
 }
 
 class CauchyComplete<A: OrderedField> {
@@ -72,7 +72,7 @@ namespace SeqConverges<K: OrderedField> {
 
     theorem scale({ xs: Nat → K }, { x: K }, c: K, hx: SeqConverges(xs, x)): SeqConverges(λ n => c * xs(n), c * x) {
         λ e he => {
-            have hc: Bound(c, c * c + 1) := Bound::square_add_one(c);
+            have hc: |c| <= c * c + 1 := Bound::square_add_one(c);
             let ⟨v, pv, hv⟩ := K.small_factor(Bound::nonneg(hc), he);
             Eventually::map(hx(v, pv), λ n near => by linarith(Bound::mul(hc, near)))
         }
@@ -106,22 +106,22 @@ namespace SeqConverges<K: OrderedField> {
 struct Contraction<K: OrderedField>(f: K → K, c: K) {
     nonneg: 0 <= c,
     lt_one: c < 1,
-    closer: ∀ { x, y, h: K }, Bound(y - x, h) → Bound(f(y) - f(x), c * h),
+    closer: ∀ { x, y, h: K }, |y - x| <= h → |f(y) - f(x)| <= c * h,
 }
 
 fn Contraction::orbit<K: OrderedField>(f: K → K, x: K, n: Nat) → K {
     match n {
         0 => x,
-        Succ(_) with (ih) => f(ih),
+        _ + 1 with (ih) => f(ih),
     }
 }
 
 // Each step takes `c` times what is left, so a budget of `n` times `e - c * e`
 // lasts for `n` steps.
-theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1: c < 1, he: 0 < e, n: Nat, hw: w <= K.of_nat(n) * (e - c * e) + e): K.pow(c, n) * w <= e {
+theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1: c < 1, he: 0 < e, n: Nat, hw: w <= K.of_nat(n) * (e - c * e) + e): c ^ n * w <= e {
     match n generalizing (w, hw) {
         0 => by linarith,
-        Succ(m) with (ih) => {
+        m + 1 with (ih) => {
             let d := e - c * e;
             have hd: 0 <= d := by linarith(K.mul_le(K.le_of_lt(h1), K.le_of_lt(he)));
             have spent: c * w <= K.of_nat(m) * d + e := by linarith(
@@ -133,7 +133,7 @@ theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1
     }
 }
 
-theorem OrderedField::small_power<K: OrderedField + Archimedean>({ c, e: K }, w: K, hc: 0 <= c, h1: c < 1, he: 0 < e): ∃ n: Nat, K.pow(c, n) * w <= e {
+theorem OrderedField::small_power<K: OrderedField + Archimedean>({ c, e: K }, w: K, hc: 0 <= c, h1: c < 1, he: 0 < e): ∃ n: Nat, c ^ n * w <= e {
     have hd: 0 < e - c * e := by linarith(K.mul_pos(K.sub_pos(h1), he));
     let ⟨n, hn⟩ := K.below_nat(w * K.inv(e - c * e, Inr(hd)));
     have enough: w <= K.of_nat(n) * (e - c * e) := by linarith(
@@ -147,7 +147,7 @@ namespace Contraction<K: OrderedField>({ f: K → K }, { c: K }) {
     // Two fixed points at a distance `d` would give `d <= c * d`.
     theorem fixed_le({ x, y: K }, hf: Contraction(f, c), hx: f(x) ≈ x, hy: f(y) ≈ y): y <= x {
         K.le_of_not_lt(λ gap => {
-            have same: Bound(y - x, y - x) := by linarith;
+            have same: |y - x| <= y - x := by linarith;
             by linarith(hf.closer(same), K.mul_pos(K.sub_pos(hf.lt_one), K.sub_pos(gap)))
         })
     }
@@ -170,17 +170,17 @@ namespace Contraction<K: OrderedField>({ f: K → K }, { c: K }) {
 
     // If the first step is at most `d`, all of them together are at most
     // `w = d / (1 - c)`.
-    theorem ball({ x, d, w: K }, hf: Contraction(f, c), first: Bound(f(x) - x, d), hw: 0 <= w, total: c * w + d ≈ w, n: Nat): Bound(orbit(f, x, n) - x, w) {
+    theorem ball({ x, d, w: K }, hf: Contraction(f, c), first: |f(x) - x| <= d, hw: 0 <= w, total: c * w + d ≈ w, n: Nat): |orbit(f, x, n) - x| <= w {
         match n {
             0 => by linarith,
-            Succ(m) with (ih) => by linarith(hf.closer(ih), first),
+            m + 1 with (ih) => by linarith(hf.closer(ih), first),
         }
     }
 
-    theorem tail({ x, w: K }, hf: Contraction(f, c), near: ∀ n: Nat, Bound(orbit(f, x, n) - x, w), n, k: Nat): Bound(orbit(f, x, n + k) - orbit(f, x, n), K.pow(c, n) * w) {
+    theorem tail({ x, w: K }, hf: Contraction(f, c), near: ∀ n: Nat, |orbit(f, x, n) - x| <= w, n, k: Nat): |orbit(f, x, n + k) - orbit(f, x, n)| <= c ^ n * w {
         match n {
             0 => by linarith(near(k)),
-            Succ(_) with (ih) => by linarith(hf.closer(ih)),
+            _ + 1 with (ih) => by linarith(hf.closer(ih)),
         }
     }
 }
@@ -188,7 +188,7 @@ namespace Contraction<K: OrderedField>({ f: K → K }, { c: K }) {
 theorem Contraction::cauchy<K: OrderedField + Archimedean>({ f: K → K }, { c: K }, hf: Contraction(f, c), x: K): CauchySeq(Contraction::orbit(f, x)) {
     let xs := Contraction::orbit(f, x);
     let d := (f(x) - x) * (f(x) - x) + 1;
-    have first: Bound(f(x) - x, d) := Bound::square_add_one(f(x) - x);
+    have first: |f(x) - x| <= d := Bound::square_add_one(f(x) - x);
     have rest: 0 < 1 - c := K.sub_pos(hf.lt_one);
     let r := K.inv(1 - c, Inr(rest));
     let w := d * r;
@@ -197,8 +197,8 @@ theorem Contraction::cauchy<K: OrderedField + Archimedean>({ f: K → K }, { c: 
     λ e he => {
         let ⟨j, small⟩ := OrderedField::small_power(w, hf.nonneg, hf.lt_one, K.half_pos(he));
         let inside := Contraction::tail(hf, Contraction::ball(hf, first, hw, total), j);
-        have near: ∀ n: Nat, j <= n → Bound(xs(n) - xs(j), half(e)) :=
-            λ n hn => Eventually::at(λ n => Bound(xs(n) - xs(j), half(e)), hn, λ k => by linarith(inside(k)));
+        have near: ∀ n: Nat, j <= n → |xs(n) - xs(j)| <= half(e) :=
+            λ n hn => Eventually::at(λ n => |xs(n) - xs(j)| <= half(e), hn, λ k => by linarith(inside(k)));
         ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn), K.half_add_half(e))⟩
     }
 }

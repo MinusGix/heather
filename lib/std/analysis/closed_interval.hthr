@@ -59,7 +59,7 @@ theorem UnifCont::zero_of_nested<K: OrderedField + CauchyComplete>(
 {
     let ⟨x, hx⟩ := K.cauchy_limit(Nested::cauchy(close));
     have dx: Interval(a, b, x) := SeqConverges::inside(hx, λ n => (inside(n)).left);
-    have zero: Bound(f(x), 0) := Bound::of_close(λ e he => {
+    have zero: |f(x)| <= 0 := Bound::of_close(λ e he => {
         let ⟨t, ht, near⟩ := hf(e, he);
         let ⟨i, near_x⟩ := hx(half(t), K.half_pos(ht));
         let ⟨j, narrow⟩ := close(half(t), K.half_pos(ht));
@@ -81,20 +81,20 @@ struct Bracket<K: OrderedField>(a, b: K, f: K → K, c: K, n: Nat) {
     hi: K,
     inside: a <= lo ∧ lo < hi ∧ hi <= b,
     signs: f(lo) <= 0 ∧ 0 <= f(hi),
-    narrow: hi - lo <= K.pow(c, n) * (b - a),
+    narrow: hi - lo <= c ^ n * (b - a),
 }
 
 namespace Bracket<K: OrderedField>({ a, b: K }, { f: K → K }, { c: K }) {
     // Look at the middle half. A point `z` there with `f(z)` apart from zero
     // becomes one of the ends, and at least a quarter of the interval goes.
-    theorem cut({ n: Nat }, hf: LocallyNonconst(Interval(a, b), f), hc: c + c + c + c ≈ 1 + 1 + 1, h: Bracket(a, b, f, c, n)):
+    theorem cut({ n: Nat }, hf: LocallyNonconst(Interval(a, b), f), hc: 4 * c ≈ 3, h: Bracket(a, b, f, c, n)):
         ∃ g: Bracket(a, b, f, c, Succ(n)), h.lo <= g.lo ∧ g.hi <= h.hi
     {
         let ⟨lo, hi, inside, signs, narrow⟩ := h;
         have wide: 0 < hi - lo := by linarith;
         have ⟨q, pos, quarter⟩ := K.quarter(wide);
         have ⟨z, near, apart⟩ := hf(lo + q, hi - q, 0, by linarith, by linarith, by linarith);
-        let less := K.mul_congr(hc, K.refl(K.pow(c, n) * (b - a)));
+        let less := K.mul_congr(hc, K.refl(c ^ n * (b - a)));
         match apart {
             Inl(neg) => ⟨Bracket { lo: z, hi: hi, inside: by linarith, signs: by linarith, narrow: by linarith(less) }, by linarith⟩,
             Inr(pos) => ⟨Bracket { lo: lo, hi: z, inside: by linarith, signs: by linarith, narrow: by linarith(less) }, by linarith⟩,
@@ -103,14 +103,14 @@ namespace Bracket<K: OrderedField>({ a, b: K }, { f: K → K }, { c: K }) {
 
     theorem ends({ n: Nat }, h: Bracket(a, b, f, c, n)): Interval(a, b, h.lo) ∧ Interval(a, b, h.hi) { by linarith(h.inside) }
 
-    fn after(hf: LocallyNonconst(Interval(a, b), f), hc: c + c + c + c ≈ 1 + 1 + 1, first: Bracket(a, b, f, c, 0), n: Nat) → Bracket(a, b, f, c, n) {
+    fn after(hf: LocallyNonconst(Interval(a, b), f), hc: 4 * c ≈ 3, first: Bracket(a, b, f, c, 0), n: Nat) → Bracket(a, b, f, c, n) {
         match n {
             0 => first,
-            Succ(_) with (ih) => cut(hf, hc, ih).witness,
+            _ + 1 with (ih) => cut(hf, hc, ih).witness,
         }
     }
 
-    theorem nested(hf: LocallyNonconst(Interval(a, b), f), hc: c + c + c + c ≈ 1 + 1 + 1, first: Bracket(a, b, f, c, 0), { n, m: Nat }, h: n <= m):
+    theorem nested(hf: LocallyNonconst(Interval(a, b), f), hc: 4 * c ≈ 3, first: Bracket(a, b, f, c, 0), { n, m: Nat }, h: n <= m):
         after(hf, hc, first, n).lo <= after(hf, hc, first, m).lo ∧ after(hf, hc, first, m).hi <= after(hf, hc, first, n).hi
     {
         let g := after(hf, hc, first);
@@ -128,7 +128,7 @@ theorem UnifCont::ivt_nonconst<K: OrderedField + Archimedean + CauchyComplete>(
     high: 0 <= f(b),
 ): ∃ x: K, Interval(a, b, x) ∧ f(x) ≈ 0
 {
-    have three: 0 < K.one + 1 + 1 := by linarith;
+    have three: 0 < (3: K) := by linarith;
     have ⟨c, pos, hc⟩ := K.quarter(three);
     have small: c < 1 := by linarith;
     have first: Bracket(a, b, f, c, 0) := Bracket { lo: a, hi: b, inside: by linarith, signs: by linarith, narrow: by linarith };

@@ -5,50 +5,50 @@ import self::ordered_ring;
 import std::num::int;
 
 namespace Ring<K: CommRing> {
-    theorem telescope(n: Nat, f: Nat → K): K.sum(n, λ k => f(Succ(k)) - f(k)) ≈ f(n) - f(0) {
+    theorem telescope(n: Nat, f: Nat → K): ∑ k < n, f(Succ(k)) - f(k) ≈ f(n) - f(0) {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
-    theorem sum_of_step(n: Nat, { F, f: Nat → K }, start: F(0) ≈ 0, step: ∀ k: Nat, F(Succ(k)) - F(k) ≈ f(k)): K.sum(n, f) ≈ F(n) {
+    theorem sum_of_step(n: Nat, { F, f: Nat → K }, start: F(0) ≈ 0, step: ∀ k: Nat, F(Succ(k)) - F(k) ≈ f(k)): ∑ i < n, f(i) ≈ F(n) {
         match n {
             0 => K.symm(start),
-            Succ(m) with (ih) => by ring(ih, step(m)),
+            m + 1 with (ih) => by ring(ih, step(m)),
         }
     }
 
     // The discrete product rule, summed.
     theorem sum_by_parts(n: Nat, f, g: Nat → K):
-        K.sum(n, λ k => f(k) * (g(Succ(k)) - g(k))) ≈ f(n) * g(n) - f(0) * g(0) - K.sum(n, λ k => (f(Succ(k)) - f(k)) * g(Succ(k)))
+        ∑ k < n, f(k) * (g(Succ(k)) - g(k)) ≈ f(n) * g(n) - f(0) * g(0) - ∑ k < n, (f(Succ(k)) - f(k)) * g(Succ(k))
     {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
-    theorem geometric(x: K, n: Nat): (1 - x) * K.sum(n, K.pow(x)) ≈ 1 - K.pow(x, n) {
+    theorem geometric(x: K, n: Nat): (1 - x) * K.sum(n, K.pow(x)) ≈ 1 - x ^ n {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
-    theorem sum_id(n: Nat): K.of_nat(2) * K.sum(n, K.of_nat) ≈ K.of_nat(n) * (K.of_nat(n) - 1) {
+    theorem sum_id(n: Nat): 2 * K.sum(n, K.of_nat) ≈ K.of_nat(n) * (K.of_nat(n) - 1) {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
     theorem sum_squares(n: Nat):
-        K.of_nat(6) * K.sum(n, λ k => K.of_nat(k) * K.of_nat(k)) ≈ K.of_nat(n) * (K.of_nat(n) - 1) * (K.of_nat(n) + K.of_nat(n) - 1)
+        6 * ∑ k < n, K.of_nat(k) * K.of_nat(k) ≈ K.of_nat(n) * (K.of_nat(n) - 1) * (K.of_nat(n) + K.of_nat(n) - 1)
     {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
@@ -57,21 +57,21 @@ namespace Ring<K: CommRing> {
     fn falling(x: K, n: Nat) → K {
         match n {
             0 => 1,
-            Succ(m) with (ih) => ih * (x - K.of_nat(m)),
+            m + 1 with (ih) => ih * (x - K.of_nat(m)),
         }
     }
 
     theorem falling_zero(n: Nat): falling((0: K), Succ(n)) ≈ 0 {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
     theorem falling_add_one(x: K, n: Nat): falling(x + 1, Succ(n)) ≈ (x + 1) * falling(x, n) {
         match n {
             0 => by ring,
-            Succ(m) with (ih) => by ring(ih),
+            m + 1 with (ih) => by ring(ih),
         }
     }
 
@@ -82,46 +82,46 @@ namespace Ring<K: CommRing> {
     theorem falling_congr({ x, y: K }, h: x ≈ y, n: Nat): falling(x, n) ≈ falling(y, n) {
         match n {
             0 => by ring,
-            Succ(_) with (ih) => by ring(ih, h),
+            _ + 1 with (ih) => by ring(ih, h),
         }
     }
 
-    theorem sum_falling(m, n: Nat): K.sum(n, λ k => K.of_nat(Succ(m)) * falling(K.of_nat(k), m)) ≈ falling(K.of_nat(n), Succ(m)) {
+    theorem sum_falling(m, n: Nat): ∑ k < n, K.of_nat(Succ(m)) * falling(K.of_nat(k), m) ≈ falling(K.of_nat(n), Succ(m)) {
         sum_of_step(n, K.trans(falling_congr(K.of_nat_zero, Succ(m)), falling_zero(m)), λ k => K.trans(K.sub_congr(falling_congr(K.of_nat_succ(k), Succ(m)), K.refl(_)), falling_step(K.of_nat(k), m)))
     }
 }
 
 namespace OrderedRing<K: OrderedRing> {
-    theorem sum_le(n: Nat, { f, g: Nat → K }, h: ∀ i: Nat, i < n → f(i) <= g(i)): K.sum(n, f) <= K.sum(n, g) {
+    theorem sum_le(n: Nat, { f, g: Nat → K }, h: ∀ i: Nat, i < n → f(i) <= g(i)): ∑ i < n, f(i) <= ∑ i < n, g(i) {
         match n generalizing (h) {
             0 => K.le_refl(0),
-            Succ(m) with (ih) => K.add_le(ih(λ i hi => h(i, by omega)), h(m, by omega)),
+            m + 1 with (ih) => K.add_le(ih(λ i hi => h(i, by omega)), h(m, by omega)),
         }
     }
 
-    theorem sum_nonneg(n: Nat, { f: Nat → K }, h: ∀ i: Nat, i < n → 0 <= f(i)): 0 <= K.sum(n, f) {
+    theorem sum_nonneg(n: Nat, { f: Nat → K }, h: ∀ i: Nat, i < n → 0 <= f(i)): 0 <= ∑ i < n, f(i) {
         match n generalizing (h) {
             0 => K.le_refl(0),
-            Succ(m) with (ih) => K.add_nonneg(ih(λ i hi => h(i, by omega)), h(m, by omega)),
+            m + 1 with (ih) => K.add_nonneg(ih(λ i hi => h(i, by omega)), h(m, by omega)),
         }
     }
 
-    theorem telescope_le(n: Nat, { f, g: Nat → K }, h: ∀ k: Nat, k < n → f(Succ(k)) - f(k) <= g(k)): f(n) - f(0) <= K.sum(n, g) {
+    theorem telescope_le(n: Nat, { f, g: Nat → K }, h: ∀ k: Nat, k < n → f(Succ(k)) - f(k) <= g(k)): f(n) - f(0) <= ∑ i < n, g(i) {
         match n generalizing (h) {
             0 => by linarith,
-            Succ(m) with (ih) => by linarith(ih(λ k hk => h(k, by omega)), h(m, by omega)),
+            m + 1 with (ih) => by linarith(ih(λ k hk => h(k, by omega)), h(m, by omega)),
         }
     }
 
     // A sequence that shrinks by the factor `q` from `n` on.
-    theorem geometric_le({ x: Nat → K }, { q: K }, n: Nat, hq: 0 <= q, step: ∀ k: Nat, n <= k → x(Succ(k)) <= x(k) * q, j: Nat): x(n + j) <= x(n) * K.pow(q, j) {
+    theorem geometric_le({ x: Nat → K }, { q: K }, n: Nat, hq: 0 <= q, step: ∀ k: Nat, n <= k → x(Succ(k)) <= x(k) * q, j: Nat): x(n + j) <= x(n) * q ^ j {
         match j {
             0 => {
                 have same: x(n + 0) = x(n) := by rw(plus_zero_right(n));
                 K.le_of_same(K.trans(K.same_of_eq(same), K.symm(K.mul_one(x(n)))))
             },
-            Succ(i) with (ih) => {
-                let p := K.pow(q, i);
+            i + 1 with (ih) => {
+                let p := q ^ i;
                 have here: x(Succ(n + i)) <= x(n + i) * q := step(n + i, by omega);
                 have before: x(n + i) * q <= (x(n) * p) * q := K.mul_le(ih, hq);
                 have same: x(n + Succ(i)) = x(Succ(n + i)) := by rw(plus_succ(n, i));

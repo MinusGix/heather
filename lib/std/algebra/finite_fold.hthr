@@ -105,7 +105,7 @@ theorem over_pair<A, I, K>(rel: A → A → Sort, op: A → A → A, m: MonoidRe
 theorem over_fin<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: Nat): (g: Nat → A) → rel(over(rel, op, m, finite_fin(n), |i: DataFin(n)| g(fin_to_nat(n, i))), rangeFold(op, m.unit, n, g)) {
     match n {
         Zero => |g: Nat → A| m.refl(m.unit),
-        Succ(k) with (ih) => |g: Nat → A| {
+        k + 1 with (ih) => |g: Nat → A| {
             let f = |i: DataFin(Succ(k))| g(fin_to_nat(Succ(k), i));
             let x = over(rel, op, m, finite_fin(k), |i: DataFin(k)| f(Some(i)));
             let y = rangeFold(op, m.unit, k, |i: Nat| g(Succ(i)));

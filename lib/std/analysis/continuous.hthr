@@ -9,11 +9,11 @@ theorem Interval::convex<K: OrderedField>(a, b: K): Convex(Interval(a, b)) { λ 
 
 // On `d`, `f` changes by at most `e` between points that are close enough, for
 // any `e`. How close is the same everywhere.
-fn UnifCont<K: OrderedField>(d: K → Sort, f: K → K) → Sort { ∀ e: K, 0 < e → Nearby(d, λ x y _ => Bound(f(y) - f(x), e)) }
+fn UnifCont<K: OrderedField>(d: K → Sort, f: K → K) → Sort { ∀ e: K, 0 < e → Nearby(d, λ x y _ => |f(y) - f(x)| <= e) }
 
 // On `d`, `f` changes by at most `l` times the distance.
 fn Lipschitz<K: OrderedField>(d: K → Sort, f: K → K, l: K) → Sort {
-    0 <= l ∧ (∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → Bound(f(y) - f(x), l * h))
+    0 <= l ∧ (∀ x, y, h: K, d(x) → d(y) → |y - x| <= h → |f(y) - f(x)| <= l * h)
 }
 
 namespace UnifCont<K: OrderedField>({ d: K → Sort }, { f: K → K }) {

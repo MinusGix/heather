@@ -47,11 +47,11 @@ namespace IsSup<K: OrderedField>({ s: K → Sort }, { u: K }) {
 fn EventuallyBelow<K: OrderedField>(xs: Nat → K, y: K) → Sort { Eventually(λ n => y <= xs(n)) }
 
 namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat }) {
-    theorem member(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → Bound(xs(i) - xs(j), d)): EventuallyBelow(xs, xs(m) - d) {
+    theorem member(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → |xs(i) - xs(j)| <= d): EventuallyBelow(xs, xs(m) - d) {
         ⟨n, λ i hi => by linarith(near(i, m, hi, hm))⟩
     }
 
-    theorem bound(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → Bound(xs(i) - xs(j), d)): UpperBound(EventuallyBelow(xs), xs(m) + d) {
+    theorem bound(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → |xs(i) - xs(j)| <= d): UpperBound(EventuallyBelow(xs), xs(m) + d) {
         λ y below => {
             let ⟨j, low⟩ := below;
             by linarith(low(n + j, by omega), near(n + j, m, by omega, hm))

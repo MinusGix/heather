@@ -10,9 +10,9 @@ namespace Semiring<K: Semiring> {
     fn count(n: Nat) → K {
         match n {
             0 => 0,
-            Succ(m) => match m {
+            m + 1 => match m {
                 0 => 1,
-                Succ(_) => K.of_nat(n),
+                _ + 1 => K.of_nat(n),
             },
         }
     }
@@ -24,9 +24,9 @@ namespace Semiring<K: Semiring> {
     theorem count_eq(n: Nat): K.count(n) ≈ K.of_nat(n) {
         match n {
             0 => K.symm(K.of_nat_zero),
-            Succ(m) => match m {
+            m + 1 => match m {
                 0 => K.symm(K.of_nat_one),
-                Succ(_) => K.refl(_),
+                _ + 1 => K.refl(_),
             },
         }
     }
@@ -35,7 +35,7 @@ namespace Semiring<K: Semiring> {
         let b := K.of_nat(n);
         match m {
             0 => K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(b)), K.zero_add(b))),
-            Succ(k) with (ih) => {
+            k + 1 with (ih) => {
                 let a := K.of_nat(k);
                 calc {
                     K.of_nat(Succ(k + n)) ≈ K.of_nat(k + n) + 1 := K.of_nat_succ(k + n),
@@ -53,7 +53,7 @@ namespace Semiring<K: Semiring> {
         let b := K.of_nat(n);
         match m {
             0 => K.trans(K.of_nat_zero, K.symm(K.trans(K.mul_congr(K.of_nat_zero, K.refl(b)), K.zero_mul(b)))),
-            Succ(k) with (ih) => {
+            k + 1 with (ih) => {
                 let a := K.of_nat(k);
                 calc {
                     K.of_nat(n + mul(k, n)) ≈ b + K.of_nat(mul(k, n)) := K.of_nat_add(n, mul(k, n)),
@@ -68,25 +68,25 @@ namespace Semiring<K: Semiring> {
     }
 
     // `by ring` uses these for exponents that aren't numbers.
-    theorem pow_zero(x: K): K.pow(x, 0) ≈ 1 { K.refl(1) }
+    theorem pow_zero(x: K): x ^ 0 ≈ 1 { K.refl(1) }
 
-    theorem pow_succ(x: K, n: Nat): K.pow(x, Succ(n)) ≈ K.pow(x, n) * x { K.refl(_) }
+    theorem pow_succ(x: K, n: Nat): x ^ Succ(n) ≈ x ^ n * x { K.refl(_) }
 
-    theorem pow_comm(x: K, n: Nat): K.pow(x, n) * x ≈ x * K.pow(x, n) {
+    theorem pow_comm(x: K, n: Nat): x ^ n * x ≈ x * x ^ n {
         match n {
             0 => K.trans(K.one_mul(x), K.symm(K.mul_one(x))),
-            Succ(k) with (ih) => K.trans(K.mul_congr(ih, K.refl(x)), K.mul_assoc(x, K.pow(x, k), x)),
+            k + 1 with (ih) => K.trans(K.mul_congr(ih, K.refl(x)), K.mul_assoc(x, x ^ k, x)),
         }
     }
 
-    theorem pow_add(x: K, m, n: Nat): K.pow(x, m + n) ≈ K.pow(x, m) * K.pow(x, n) {
-        let b := K.pow(x, n);
+    theorem pow_add(x: K, m, n: Nat): x ^ (m + n) ≈ x ^ m * x ^ n {
+        let b := x ^ n;
         match m {
             0 => K.symm(K.one_mul(b)),
-            Succ(k) with (ih) => {
-                let a := K.pow(x, k);
+            k + 1 with (ih) => {
+                let a := x ^ k;
                 calc {
-                    K.pow(x, k + n) * x ≈ (a * b) * x := K.mul_congr(ih, K.refl(x)),
+                    x ^ (k + n) * x ≈ (a * b) * x := K.mul_congr(ih, K.refl(x)),
                     ≈ a * (b * x) := K.mul_assoc(a, b, x),
                     ≈ a * (x * b) := K.mul_congr(K.refl(a), pow_comm(x, n)),
                     ≈ (a * x) * b := K.symm(K.mul_assoc(a, x, b)),
@@ -95,15 +95,15 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem pow_mul(x: K, m, n: Nat): K.pow(x, mul(m, n)) ≈ K.pow(K.pow(x, n), m) {
+    theorem pow_mul(x: K, m, n: Nat): x ^ mul(m, n) ≈ (x ^ n) ^ m {
         match m {
             0 => K.refl(1),
-            Succ(k) with (ih) => {
-                let b := K.pow(x, n);
+            k + 1 with (ih) => {
+                let b := x ^ n;
                 calc {
-                    K.pow(x, n + mul(k, n)) ≈ b * K.pow(x, mul(k, n)) := pow_add(x, n, mul(k, n)),
-                    ≈ b * K.pow(b, k) := K.mul_congr(K.refl(b), ih),
-                    ≈ K.pow(b, k) * b := K.symm(pow_comm(b, k)),
+                    x ^ (n + mul(k, n)) ≈ b * x ^ mul(k, n) := pow_add(x, n, mul(k, n)),
+                    ≈ b * b ^ k := K.mul_congr(K.refl(b), ih),
+                    ≈ b ^ k * b := K.symm(pow_comm(b, k)),
                 }
             },
         }
@@ -123,7 +123,7 @@ namespace Ring<K: Ring> {
     theorem of_int_neg_nat(n: Nat): K.of_int(negOfNat(n)) ≈ -K.of_nat(n) {
         match n {
             0 => K.trans(K.symm(K.neg_zero), K.neg_congr(K.symm(K.of_nat_zero))),
-            Succ(m) => K.neg_congr(K.count_eq(Succ(m))),
+            m + 1 => K.neg_congr(K.count_eq(Succ(m))),
         }
     }
 
@@ -137,7 +137,7 @@ namespace Ring<K: Ring> {
     theorem of_int_diff(m, n: Nat): K.of_int(subNatNat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
         match m generalizing (n) {
             0 => K.trans(K.of_int_neg_nat(n), K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(_)), K.zero_add(-K.of_nat(n))))),
-            Succ(i) with (ih) => match n {
+            i + 1 with (ih) => match n {
                 0 => {
                     let a := K.of_nat(Succ(i));
                     calc {
@@ -146,7 +146,7 @@ namespace Ring<K: Ring> {
                         ≈ a - K.of_nat(0) := K.add_congr(K.refl(a), K.trans(K.symm(K.neg_zero), K.neg_congr(K.symm(K.of_nat_zero)))),
                     }
                 },
-                Succ(j) => {
+                j + 1 => {
                     let a := K.of_nat(i);
                     let b := K.of_nat(j);
                     calc {

@@ -12,7 +12,7 @@ class Archimedean<A: OrderedField> {
     below_nat: ∀ x: A, ∃ n: Nat, x < A.of_nat(n),
 }
 
-fn half<K: OrderedField>(x: K) → K { x * K.inv(1 + 1, Inr(K.two_pos)) }
+fn half<K: OrderedField>(x: K) → K { x * K.inv(2, Inr(K.two_pos)) }
 
 namespace OrderedField<K: OrderedField> {
     theorem inv_pos({ x: K }, h: 0 < x): 0 < K.inv(x, Inr(h)) {
@@ -21,9 +21,9 @@ namespace OrderedField<K: OrderedField> {
 
     theorem half_pos({ x: K }, h: 0 < x): 0 < half(x) { K.mul_pos(h, K.inv_pos(K.two_pos)) }
 
-    theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(1 + 1, Inr(K.two_pos))) }
+    theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(2, Inr(K.two_pos))) }
 
-    theorem quarter({ x: K }, h: 0 < x): ∃ q: K, 0 < q ∧ q + q + q + q ≈ x {
+    theorem quarter({ x: K }, h: 0 < x): ∃ q: K, 0 < q ∧ 4 * q ≈ x {
         ⟨half(half(x)), K.half_pos(K.half_pos(h)), by linarith(K.half_add_half(half(x)), K.half_add_half(x))⟩
     }
 

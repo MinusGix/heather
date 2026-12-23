@@ -47,14 +47,14 @@ theorem CReal::atanh_ratio_nonneg(t: Rat, n: Nat): NonNeg(atanh_rat_ratio(t, n))
 theorem CReal::atanh_term_nonneg(t: Rat, ht: rLe(rabs(t), inv_succ(1)), p: NonNeg(t), n: Nat): NonNeg(series_term(atanh_series(t, ht), n)) {
     match n {
         Zero => p,
-        Succ(i) with (ih) => rmul_nonneg(series_term(atanh_series(t, ht), i), atanh_rat_ratio(t, i), ih, CReal::atanh_ratio_nonneg(t, i)),
+        i + 1 with (ih) => rmul_nonneg(series_term(atanh_series(t, ht), i), atanh_rat_ratio(t, i), ih, CReal::atanh_ratio_nonneg(t, i)),
     }
 }
 
 theorem CReal::atanh_term_mono(a, b: Rat, u: rLe(rabs(a), inv_succ(1)), v: rLe(rabs(b), inv_succ(1)), ha: NonNeg(a), h: rLe(a, b), n: Nat): rLe(series_term(atanh_series(a, u), n), series_term(atanh_series(b, v), n)) {
     match n {
         Zero => h,
-        Succ(i) with (ih) => {
+        i + 1 with (ih) => {
             let g = rmul_le_mono_r(rmul(a, a), rmul(b, b), atanh_factor(i), mul_le_mul(a, b, a, b, h, h, ha, ha), atanh_factor_nonneg(i));
             mul_le_mul(series_term(atanh_series(a, u), i), series_term(atanh_series(b, v), i), atanh_rat_ratio(a, i), atanh_rat_ratio(b, i), ih, g, CReal::atanh_term_nonneg(a, u, ha, i), CReal::atanh_ratio_nonneg(a, i))
         },

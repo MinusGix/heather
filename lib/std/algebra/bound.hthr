@@ -2,64 +2,65 @@
 //
 // There is no absolute value here: finding one means deciding the sign.
 export import std::algebra::field;
+import std::core::relation::laws;
 
 // `Bound(x, e)` says that `|x| ≤ e`.
 fn Bound<K: OrderedRing>(x, e: K) → Sort { -e <= x ∧ x <= e }
 
 namespace Bound<K: OrderedRing> {
-    theorem nonneg({ x, e: K }, h: Bound(x, e)): 0 <= e { by linarith }
+    theorem nonneg({ x, e: K }, h: |x| <= e): 0 <= e { by linarith }
 
-    theorem zero({ x, e: K }, hx: x ≈ 0, he: 0 <= e): Bound(x, e) { by linarith }
+    theorem zero({ x, e: K }, hx: x ≈ 0, he: 0 <= e): |x| <= e { by linarith }
 
-    theorem of_nonneg({ x: K }, h: 0 <= x): Bound(x, x) { by linarith }
+    theorem of_nonneg({ x: K }, h: 0 <= x): |x| <= x { by linarith }
 
     // The same number, written in another way, and a larger bound.
-    theorem weaken({ x, y, a, b: K }, h: Bound(x, a), hx: x ≈ y, hb: a <= b): Bound(y, b) { by linarith }
+    theorem weaken({ x, y, a, b: K }, h: |x| <= a, hx: x ≈ y, hb: a <= b): |y| <= b { by linarith }
 
     // The order of `a` and `b` can't be decided, but a proof may look at both.
-    theorem of_either(a, b: K, { x, e: K }, up: a <= b → Bound(x, e), down: b <= a → Bound(x, e)): Bound(x, e) {
+    theorem of_either(a, b: K, { x, e: K }, up: a <= b → |x| <= e, down: b <= a → |x| <= e): |x| <= e {
         ⟨K.le_of_either(a, b, λ h => (up(h)).left, λ h => (down(h)).left), K.le_of_either(a, b, λ h => (up(h)).right, λ h => (down(h)).right)⟩
     }
 
-    theorem neg({ x, e: K }, h: Bound(x, e)): Bound(-x, e) { by linarith }
+    theorem neg({ x, e: K }, h: |x| <= e): |-x| <= e { by linarith }
 
-    theorem add({ x, y, a, b: K }, hx: Bound(x, a), hy: Bound(y, b)): Bound(x + y, a + b) { by linarith }
+    theorem add({ x, y, a, b: K }, hx: |x| <= a, hy: |y| <= b): |x + y| <= a + b { by linarith }
 
     // `2 * (a * b - x * y)` is `(a - x) * (b + y) + (a + x) * (b - y)`.
-    theorem mul_high({ x, y, a, b: K }, hx: Bound(x, a), hy: Bound(y, b)): x * y <= a * b {
+    theorem mul_high({ x, y, a, b: K }, hx: |x| <= a, hy: |y| <= b): x * y <= a * b {
         have first: 0 <= (a - x) * (b + y) := K.mul_nonneg(by linarith, by linarith);
         have second: 0 <= (a + x) * (b - y) := K.mul_nonneg(by linarith, by linarith);
         by linarith
     }
 
-    theorem mul({ x, y, a, b: K }, hx: Bound(x, a), hy: Bound(y, b)): Bound(x * y, a * b) {
+    theorem mul({ x, y, a, b: K }, hx: |x| <= a, hy: |y| <= b): |x * y| <= a * b {
         ⟨by linarith(mul_high(neg(hx), hy)), mul_high(hx, hy)⟩
     }
 
-    theorem pow({ x, a: K }, h: Bound(x, a), n: Nat): Bound(K.pow(x, n), K.pow(a, n)) {
+    theorem pow({ x, a: K }, h: |x| <= a, n: Nat): |x ^ n| <= a ^ n {
         match n {
             0 => by linarith,
-            Succ(_) with (ih) => mul(ih, h),
+            _ + 1 with (ih) => mul(ih, h),
         }
     }
 
-    theorem square_add_one(x: K): Bound(x, x * x + 1) {
+    theorem square_add_one(x: K): |x| <= x * x + 1 {
         have square: 0 <= x * x := K.square_nonneg(x);
         ⟨by linarith(K.square_nonneg(x + 1)), by linarith(K.square_nonneg(x - 1))⟩
     }
 }
 
 // A bound that can be missed by any `e` holds.
-theorem Bound::of_close<K: OrderedField>({ x, a: K }, h: ∀ e: K, 0 < e → Bound(x, a + e)): Bound(x, a) {
+theorem Bound::of_close<K: OrderedField>({ x, a: K }, h: ∀ e: K, 0 < e → |x| <= a + e): |x| <= a {
     ⟨K.le_of_close(λ e he => by linarith(h(e, he))), K.le_of_close(λ e he => by linarith(h(e, he)))⟩
 }
 
 // On `d`, `f` stays within `m`.
-fn Bounded<K: OrderedRing>(d: K → Sort, f: K → K, m: K) → Sort { 0 <= m ∧ (∀ x: K, d(x) → Bound(f(x), m)) }
+fn Bounded<K: OrderedRing>(d: K → Sort, f: K → K, m: K) → Sort { 0 <= m ∧ (∀ x: K, d(x) → |f(x)| <= m) }
 
 namespace Bounded<K: OrderedRing>({ d: K → Sort }) {
     theorem constant(c: K): Bounded(d, λ _ => c, c * c + 1) {
-        have h: Bound(c, c * c + 1) := Bound::square_add_one(c);
+        have h: |c| <= c * c + 1 := Bound::square_add_one(c);
         ⟨Bound::nonneg(h), λ _ _ => h⟩
     }
 
@@ -75,7 +76,12 @@ namespace Bounded<K: OrderedRing>({ d: K → Sort }) {
         ⟨K.mul_nonneg(hf.left, hg.left), λ x dx => Bound::mul(hf.right(x, dx), hg.right(x, dx))⟩
     }
 
-    theorem pow({ f: K → K }, { m: K }, hf: Bounded(d, f, m), n: Nat): Bounded(d, λ x => K.pow(f(x), n), K.pow(m, n)) {
+    theorem pow({ f: K → K }, { m: K }, hf: Bounded(d, f, m), n: Nat): Bounded(d, λ x => f(x) ^ n, m ^ n) {
         ⟨K.pow_nonneg(hf.left, n), λ x dx => Bound::pow(hf.right(x, dx), n)⟩
     }
 }
+
+// `calc { |x| <= a := h, <= b := g }`.
+inst fn Bound::trans_le<K: OrderedRing> → Trans<K>(λ x a => |x| <= a, K.le, λ x b => |x| <= b) { Trans::mk(λ x a b h g => by linarith) }
+
+inst fn Bound::trans_same<K: OrderedRing> → Trans<K>(λ x a => |x| <= a, K.same, λ x b => |x| <= b) { Trans::mk(λ x a b h g => by linarith) }

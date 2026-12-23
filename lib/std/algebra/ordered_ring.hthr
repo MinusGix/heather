@@ -50,7 +50,7 @@ namespace OrderedRing<K: OrderedRing> {
     theorem of_nat_nonneg(n: Nat): 0 <= K.of_nat(n) {
         match n {
             0 => by linarith,
-            Succ(_) with (ih) => by linarith,
+            _ + 1 with (ih) => by linarith,
         }
     }
 
@@ -84,7 +84,7 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem add_one_pos({ x: K }, h: 0 <= x): 0 < x + 1 { by linarith }
 
-    theorem two_pos: K.zero < 1 + 1 { by linarith }
+    theorem two_pos: (0: K) < 2 { by linarith }
 
     theorem nonneg_of_double({ x: K }, h: 0 <= x + x): 0 <= x { by linarith }
 
@@ -117,32 +117,32 @@ namespace OrderedRing<K: OrderedRing> {
         })
     }
 
-    theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= K.pow(x, n) {
+    theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= x ^ n {
         match n {
             0 => K.le_of_lt(K.zero_lt_one),
-            Succ(m) => K.mul_nonneg(pow_nonneg(hx, m), hx),
+            m + 1 => K.mul_nonneg(pow_nonneg(hx, m), hx),
         }
     }
 
-    theorem pow_le({ x, y: K }, hx: 0 <= x, h: x <= y, n: Nat): K.pow(x, n) <= K.pow(y, n) {
+    theorem pow_le({ x, y: K }, hx: 0 <= x, h: x <= y, n: Nat): x ^ n <= y ^ n {
         match n {
             0 => K.le_refl(1),
-            Succ(m) with (ih) => by linarith(K.mul_le(ih, hx), K.mul_le(h, K.pow_nonneg(K.le_trans(hx, h), m))),
+            m + 1 with (ih) => by linarith(K.mul_le(ih, hx), K.mul_le(h, K.pow_nonneg(K.le_trans(hx, h), m))),
         }
     }
 
     // Powers of a number below one get smaller.
-    theorem pow_add_le({ x: K }, hx: 0 <= x, h1: x <= 1, m, d: Nat): K.pow(x, d + m) <= K.pow(x, m) {
+    theorem pow_add_le({ x: K }, hx: 0 <= x, h1: x <= 1, m, d: Nat): x ^ (d + m) <= x ^ m {
         match d {
             0 => K.le_refl(_),
-            Succ(e) with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, e + m))),
+            e + 1 with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, e + m))),
         }
     }
 
-    theorem pow_le_one({ x: K }, hx: 0 <= x, h1: x <= 1, n: Nat): K.pow(x, n) <= 1 {
+    theorem pow_le_one({ x: K }, hx: 0 <= x, h1: x <= 1, n: Nat): x ^ n <= 1 {
         match n {
             0 => K.le_refl(1),
-            Succ(m) with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, m))),
+            m + 1 with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, m))),
         }
     }
 }

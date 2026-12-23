@@ -5,7 +5,7 @@ export import std::algebra::field;
 // `P(x, y, h)` holds for all points `x` and `y` of `d` that are close enough,
 // where `h` is any bound on their distance.
 fn Nearby<K: OrderedField>(d: K → Sort, P: K → K → K → Sort) → Sort {
-    ∃ t: K, 0 < t ∧ (∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → h <= t → P(x, y, h))
+    ∃ t: K, 0 < t ∧ (∀ x, y, h: K, d(x) → d(y) → |y - x| <= h → h <= t → P(x, y, h))
 }
 
 namespace Nearby<K: OrderedField>({ d: K → Sort }) {
@@ -21,7 +21,7 @@ namespace Nearby<K: OrderedField>({ d: K → Sort }) {
     theorem map(
         { P, Q: K → K → K → Sort },
         hp: Nearby(d, P),
-        f: ∀ x, y, h: K, d(x) → d(y) → Bound(y - x, h) → P(x, y, h) → Q(x, y, h),
+        f: ∀ x, y, h: K, d(x) → d(y) → |y - x| <= h → P(x, y, h) → Q(x, y, h),
     ): Nearby(d, Q)
     {
         let ⟨t, ht, p⟩ := hp;

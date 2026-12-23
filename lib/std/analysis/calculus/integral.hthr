@@ -8,14 +8,14 @@ export import std::analysis::halves;
 fn riemann_sum<K: OrderedField>(f: K → K, n: Nat, x, y: K) → K {
     match n generalizing (x, y) {
         0 => f(x) * (y - x),
-        Succ(_) with (ih) => ih(x, mid(x, y)) + ih(mid(x, y), y),
+        _ + 1 with (ih) => ih(x, mid(x, y)) + ih(mid(x, y), y),
     }
 }
 
 fn HasIntegral<K: OrderedField>(f: K → K, x, y, v: K) → Sort { SeqConverges(λ n => riemann_sum(f, n, x, y), v) }
 
 // After enough cuts the sum is `c`, up to `e` times the width.
-fn SumNear<K: OrderedField>(f: K → K, e, x, y, c: K) → Sort { Eventually(λ n => Bound(riemann_sum(f, n, x, y) - c, e * (y - x))) }
+fn SumNear<K: OrderedField>(f: K → K, e, x, y, c: K) → Sort { Eventually(λ n => |riemann_sum(f, n, x, y) - c| <= e * (y - x)) }
 
 // If each rectangle is about as large as what `g` gains there, so is the sum.
 theorem riemann_sum_near<K: OrderedField>(
@@ -23,13 +23,13 @@ theorem riemann_sum_near<K: OrderedField>(
     g: K → K,
     { x, y, e: K },
     xy: x <= y,
-    rect: ∀ u, v: K, x <= u → u <= v → v <= y → Bound(f(u) * (v - u) - (g(v) - g(u)), e * (v - u)),
+    rect: ∀ u, v: K, x <= u → u <= v → v <= y → |f(u) * (v - u) - (g(v) - g(u))| <= e * (v - u),
     n: Nat,
-): Bound(riemann_sum(f, n, x, y) - (g(y) - g(x)), e * (y - x))
+): |riemann_sum(f, n, x, y) - (g(y) - g(x))| <= e * (y - x)
 {
     match n generalizing (x, y, xy, rect) {
         0 => rect(x, y, K.le_refl(x), xy, K.le_refl(y)),
-        Succ(_) with (ih) => {
+        _ + 1 with (ih) => {
             let z := mid(x, y);
             have hz: Interval(x, y, z) := mid_inside(xy);
             let left := ih(x, z, hz.left, λ u v xu uv vz => rect(u, v, xu, uv, K.le_trans(vz, hz.right)));
@@ -48,7 +48,7 @@ namespace SumNear<K: OrderedField>({ f: K → K }, { e: K }) {
                 have never: Empty := by omega;
                 false_elim(never)
             },
-            Succ(m) => {
+            m + 1 => {
                 let h := near(m, by omega);
                 by linarith(h)
             },
@@ -61,9 +61,9 @@ namespace SumNear<K: OrderedField + Archimedean>({ d: K → Sort }, { f: K → K
     theorem exists(cv: Convex(d), hf: UnifCont(d, f), { e: K }, he: 0 < e, { x, y: K }, dx: d(x), dy: d(y), xy: x <= y): ∃ c: K, SumNear(f, e, x, y, c) {
         let ⟨t, ht, near⟩ := hf(e, he);
         by_halves(λ x y => ∃ c: K, SumNear(f, e, x, y, c), ht, cv, λ x y dx dy xy short => {
-            have rect: ∀ u, v: K, x <= u → u <= v → v <= y → Bound(f(u) * (v - u) - (f(x) * v - f(x) * u), e * (v - u)) := λ u v xu uv vy => {
-                have close: Bound(f(u) - f(x), e) := near(x, u, t, dx, cv(x, y, u, dx, dy, xu, by linarith), by linarith, K.le_refl(t));
-                have width: Bound(v - u, v - u) := by linarith;
+            have rect: ∀ u, v: K, x <= u → u <= v → v <= y → |f(u) * (v - u) - (f(x) * v - f(x) * u)| <= e * (v - u) := λ u v xu uv vy => {
+                have close: |f(u) - f(x)| <= e := near(x, u, t, dx, cv(x, y, u, dx, dy, xu, by linarith), by linarith, K.le_refl(t));
+                have width: |v - u| <= v - u := by linarith;
                 by linarith(Bound::mul(close, width))
             };
             ⟨f(x) * y - f(x) * x, 0, λ n _ => riemann_sum_near(λ z => f(x) * z, xy, rect, n)⟩
@@ -101,7 +101,7 @@ namespace riemann_sum<K: OrderedField>({ f, g: K → K }) {
     theorem mono({ a, b, x, y: K }, h: ∀ u: K, Interval(a, b, u) → f(u) <= g(u), n: Nat, ax: a <= x, xy: x <= y, yb: y <= b): riemann_sum(f, n, x, y) <= riemann_sum(g, n, x, y) {
         match n generalizing (x, y, ax, xy, yb) {
             0 => K.mul_le(h(x, by linarith), K.sub_nonneg(xy)),
-            Succ(_) with (ih) => {
+            _ + 1 with (ih) => {
                 have hz: Interval(x, y, mid(x, y)) := mid_inside(xy);
                 K.add_le(ih(x, _, ax, hz.left, by linarith), ih(_, y, by linarith, hz.right, yb))
             },
@@ -111,7 +111,7 @@ namespace riemann_sum<K: OrderedField>({ f, g: K → K }) {
     theorem add(n: Nat, x, y: K): riemann_sum(λ u => f(u) + g(u), n, x, y) ≈ riemann_sum(f, n, x, y) + riemann_sum(g, n, x, y) {
         match n generalizing (x, y) {
             0 => by ring,
-            Succ(_) with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
+            _ + 1 with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
         }
     }
 }
@@ -119,14 +119,14 @@ namespace riemann_sum<K: OrderedField>({ f, g: K → K }) {
 theorem riemann_sum::scale<K: OrderedField>(f: K → K, c: K, n: Nat, x, y: K): riemann_sum(λ u => c * f(u), n, x, y) ≈ c * riemann_sum(f, n, x, y) {
     match n generalizing (x, y) {
         0 => by ring,
-        Succ(_) with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
+        _ + 1 with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
     }
 }
 
 theorem riemann_sum::constant<K: OrderedField>(c: K, n: Nat, x, y: K): riemann_sum(λ _ => c, n, x, y) ≈ c * (y - x) {
     match n generalizing (x, y) {
         0 => by ring,
-        Succ(_) with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
+        _ + 1 with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
     }
 }
 
@@ -155,7 +155,7 @@ namespace HasIntegral<K: OrderedField>({ f: K → K }, { a, b, u: K }) {
         SeqConverges::congr(SeqConverges::scale(c, h), λ n => K.symm(riemann_sum::scale(f, c, n, a, b)), K.refl(c * u))
     }
 
-    theorem bound({ m: K }, ab: a <= b, hf: HasIntegral(f, a, b, u), h: Bounded(Interval(a, b), f, m)): Bound(u, m * (b - a)) {
+    theorem bound({ m: K }, ab: a <= b, hf: HasIntegral(f, a, b, u), h: Bounded(Interval(a, b), f, m)): |u| <= m * (b - a) {
         let low := HasIntegral::mono(ab, constant(-m), hf, λ x dx => (h.right(x, dx)).left);
         let high := HasIntegral::mono(ab, hf, constant(m), λ x dx => (h.right(x, dx)).right);
         by linarith(low, high)
@@ -178,14 +178,14 @@ fn Respects<K: OrderedField>(g: K → K) → Sort { ∀ x, y: K, x ≈ y → g(x
 // Where `f` is within `e` of `c`, `g` gains `c` times the width, up to `2 * e`
 // times the width.
 fn Patch<K: OrderedField>(f: K → K, e, a, b: K, g: K → K) → Sort {
-    ∀ u, v, c: K, a <= u → u <= v → v <= b → (∀ w: K, u <= w → w <= v → Bound(f(w) - c, e)) → Bound(c * (v - u) - (g(v) - g(u)), (e + e) * (v - u))
+    ∀ u, v, c: K, a <= u → u <= v → v <= b → (∀ w: K, u <= w → w <= v → |f(w) - c| <= e) → |c * (v - u) - (g(v) - g(u))| <= (e + e) * (v - u)
 }
 
 namespace Patch<K: OrderedField>({ f, g: K → K }, { e, a, b: K }) {
-    theorem line(h: ∀ u: K, a <= u → u <= b → Bound(f(u) - f(a), e)): Patch(f, e, a, b, λ z => f(a) * z) {
+    theorem line(h: ∀ u: K, a <= u → u <= b → |f(u) - f(a)| <= e): Patch(f, e, a, b, λ z => f(a) * z) {
         λ u v c au uv vb near => {
-            have slopes: Bound(c - f(a), e + e) := by linarith(near(u, K.le_refl(u), uv), h(u, au, K.le_trans(uv, vb)));
-            have width: Bound(v - u, v - u) := by linarith;
+            have slopes: |c - f(a)| <= e + e := by linarith(near(u, K.le_refl(u), uv), h(u, au, K.le_trans(uv, vb)));
+            have width: |v - u| <= v - u := by linarith;
             by linarith(Bound::mul(slopes, width))
         }
     }
@@ -238,7 +238,7 @@ namespace follow<K: OrderedField + Max>({ g, h: K → K }, hg: Respects(g), hh: 
 theorem Patch::exists<K: OrderedField + Archimedean + Max>({ f: K → K }, { a, b, e: K }, hf: UnifCont(Interval(a, b), f), he: 0 < e, ab: a <= b): ∃ g: K → K, Respects(g) ∧ Patch(f, e, a, b, g) {
     let ⟨t, ht, near⟩ := hf(e, he);
     by_halves(λ x y => ∃ g: K → K, Respects(g) ∧ Patch(f, e, x, y, g), ht, Interval::convex(a, b), λ x y dx dy xy short => {
-        have close: ∀ u: K, x <= u → u <= y → Bound(f(u) - f(x), e) := λ u xu uy => near(x, u, t, dx, by linarith, by linarith, K.le_refl(t));
+        have close: ∀ u: K, x <= u → u <= y → |f(u) - f(x)| <= e := λ u xu uy => near(x, u, t, dx, by linarith, by linarith, K.le_refl(t));
         ⟨λ z => f(x) * z, λ x y same => by linarith(K.mul_congr(K.refl(f(_)), same)), Patch::line(close)⟩
     }, λ x y _ _ xy left right => {
         let ⟨g, hg, pg⟩ := left;
@@ -259,7 +259,7 @@ theorem SumNear::everywhere<K: OrderedField + Archimedean + Max>({ f: K → K },
     let ⟨g, _, patch⟩ := Patch::exists(hf, he, ab);
     let ⟨t, ht, near⟩ := hf(e, he);
     ⟨g, λ x y ax xy yb => by_halves(λ x y => SumNear(f, e + e, x, y, g(y) - g(x)), ht, Interval::convex(a, b), λ x y dx dy xy short => {
-        have rect: ∀ u, v: K, x <= u → u <= v → v <= y → Bound(f(u) * (v - u) - (g(v) - g(u)), (e + e) * (v - u)) := λ u v xu uv vy =>
+        have rect: ∀ u, v: K, x <= u → u <= v → v <= y → |f(u) * (v - u) - (g(v) - g(u))| <= (e + e) * (v - u) := λ u v xu uv vy =>
             patch(u, v, f(u), by linarith, uv, by linarith, λ w uw wv => near(u, w, t, by linarith, by linarith, by linarith, K.le_refl(t)));
         ⟨0, λ n _ => riemann_sum_near(g, xy, rect, n)⟩
     }, λ x y _ _ _ left right => SumNear::join(left, right, by ring), by linarith, by linarith, xy)⟩

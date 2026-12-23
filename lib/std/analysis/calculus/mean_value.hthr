@@ -6,11 +6,11 @@
 export import std::analysis::halves;
 
 namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → K }) {
-    theorem mean_value({ m: K }, cv: Convex(d), hf: Deriv(d, f, p), bp: Bounded(d, p, m), { a, b: K }, da: d(a), db: d(b), ab: a <= b): Bound(f(b) - f(a), m * (b - a)) {
-        have near: ∀ e: K, 0 < e → Bound(f(b) - f(a), (m + e) * (b - a)) := λ e he => {
+    theorem mean_value({ m: K }, cv: Convex(d), hf: Deriv(d, f, p), bp: Bounded(d, p, m), { a, b: K }, da: d(a), db: d(b), ab: a <= b): |f(b) - f(a)| <= m * (b - a) {
+        have near: ∀ e: K, 0 < e → |f(b) - f(a)| <= (m + e) * (b - a) := λ e he => {
             let ⟨t, ht, error⟩ := hf(e, he);
-            by_halves(λ x y => Bound(f(y) - f(x), (m + e) * (y - x)), ht, cv, λ x y dx dy xy short => {
-                have hw: Bound(y - x, y - x) := by linarith;
+            by_halves(λ x y => |f(y) - f(x)| <= (m + e) * (y - x), ht, cv, λ x y dx dy xy short => {
+                have hw: |y - x| <= y - x := by linarith;
                 by linarith(error(x, y, y - x, dx, dy, hw, short), Bound::mul(bp.right(x, dx), hw))
             }, λ x y _ _ _ left right => by linarith(left, right), da, db, ab)
         };
