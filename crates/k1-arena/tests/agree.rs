@@ -551,3 +551,24 @@ fn random_bytes() {
     eprintln!("{taken} taken, {refused} refused");
     assert!(taken > 20 && refused > 100);
 }
+
+/// Nodes that no declaration refers to are read by both kernels in the same way.
+#[test]
+fn unused_nodes() {
+    let bytes = wire::encode(&[axiom(nat())]).unwrap();
+    let words = |n: &[u64]| [vec![30], (n.len() as u32).to_le_bytes().to_vec(), n.iter().flat_map(|n| n.to_le_bytes()).collect()].concat();
+    let var = |i: u32| [vec![0], i.to_le_bytes().to_vec()].concat();
+    for (node, good) in [
+        (vec![26], true), (vec![31], false), (vec![27, 0, 0, 0, 0], true), (vec![27, 1, 0, 0, 0], false),
+        (var(7), true), (var(u32::MAX - 1), true), (var(u32::MAX), false),
+        (words(&[5, 1]), true), (words(&[]), false), (words(&[1]), false), (words(&[5, 0]), false), (words(&[0, 0, 1]), true),
+    ] {
+        let mut more = bytes.clone();
+        // One node comes first, and takes one byte.
+        more[4] = 2;
+        more.splice(9..9, node.iter().copied());
+        let small = wire::replay(&more, wire::Limits::default()).map(|env| env.len());
+        let fast = k1_arena::replay_with_interning(&more, wire::Limits::default(), true).map(|x| x.0);
+        assert_eq!([small.is_ok(), fast.is_ok()], [good; 2], "{node:?}: small {small:?}, fast {fast:?}");
+    }
+}

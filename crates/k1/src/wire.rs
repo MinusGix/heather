@@ -357,7 +357,13 @@ pub fn decode_within(bytes: &[u8], limits: Limits) -> Result<Vec<Decl>> {
     for _ in 0..count {
         r.depth = 1;
         let node = Node::read(&mut r)?;
-        if r.depth > nesting::limit() {
+        // Each number has one spelling, also where no declaration refers to it.
+        let odd = match &node {
+            Node::NatBig(n) => n.len() < 2 || n.last() == Some(&0),
+            Node::Var(i) => *i == u32::MAX,
+            _ => false,
+        };
+        if odd || r.depth > nesting::limit() {
             return Err(Error::Wire);
         }
         r.nodes.push((node.expr(), r.depth));
