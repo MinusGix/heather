@@ -1,0 +1,34 @@
+Mistakes that people make every day, tried with the checker of 2026-12-23. The message
+says what the elaborator missed, and not what the reader should do.
+
+| Written | Printed | Should say |
+|---|---|---|
+| `fn g(xs: Lst<Nat>) → …` | `unexpected primitive arguments` | unknown name `Lst` |
+| `fn f(n: Nat) → Nat { f(n + 1) }` | `unknown name `f`` | the call doesn't go down, and which `decreases` was tried |
+| `f(n, 1, 2)` for a function of two | `expected function` | `f` takes 2 arguments, and 3 were given |
+| `f(n)` for a function of two | `expected Nat, found Nat -> Nat` | `b` is missing |
+| `go(x)` with `<A: S>` and no instance | `no instance` | no instance of `S<Option<Bool>>`, because it needs `S<Bool>` |
+| `n + 1; n` | `expected an `if` statement` | this value is not used |
+| `Some(x, y) => …` | `pattern arity`, under the whole match | `Some` has 1 field, and 2 are written |
+| `match b { x => 1, true => 2 }` | `missing arm` | the second arm is never reached |
+| `match h { Refl() => … }` for `h: a = b` | `expected inductive` | use `rw(h)` or `J` |
+| `Fin(f)` where a constructor `Float::Fin` was meant | `expected Nat, found Bool` | the type `Fin` was found; `Float::Fin` is the constructor |
+| `tw(Succ, 1)` | `` `Succ` takes 1 argument, got 0 `` | nothing: `mapo(Some, 2)` works, so this should too |
+| `fn f(n: Nat, h: n = 0 := Refl())` | `K1 rejected default`, under the whole function | a proof that depends on the call: write `:= by decide` |
+| `x + y ≈ y + x` in a `Ring`, `by ring` | `ring expected a Id` | `ring` needs a `CommRing` |
+| `m - n` on `Int` with only `std::num` | make an instance of `Operator::Sub` | see [[feature-implicit-module-dependencies]] |
+
+`crates/elab-v2-arena/src` has about 90 messages of the form "expected inductive" or
+"missing field" without a name in them. The table has the ones that a reader meets.
+
+A mistake inside a dependent call can be reported in the wrong place, as in
+the old checker. Give such a case its own line here when it comes up.
+
+Not here: a missing match arm ([[inner-column-diagnostic-span]]), reporting more
+than one error ([[check-reports-only-the-first-error]]), and codes
+([[error-codes-and-explain-k1]]).
+
+## Done when
+
+Each line prints what the last column asks for, with a test in
+`crates/k1-cli/tests/diagnostics.rs`.
