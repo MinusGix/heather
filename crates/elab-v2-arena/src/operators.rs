@@ -246,6 +246,9 @@ impl Elab<'_, '_> {
     }
 
     fn no_operator(&mut self, symbol: &str, class: &str, carrier: E) -> Box<Error> {
+        if self.has_declared() && self.module.library(HOME, &format!("Operator::{class}")).is_none() {
+            return self.meaningless(if symbol == "neg" { "-" } else { symbol }, carrier)
+        }
         let ty = self.format_local(carrier, self.ctx.len());
         tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Give it one with an instance of `Operator::{class}` from `{HOME}`"))
     }
