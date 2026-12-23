@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Browse the library in a browser and mark what looks wrong.
+
+    scripts/library serve [--port 8767]   the page, for this checkout
+    scripts/library marks                 the marks as a list, for whoever fixes them
+    scripts/library list [--hint KIND]    declarations, or those with one hint
+
+The marks are kept outside the checkout, in $XDG_STATE_HOME/heather, so every
+worktree shows the same ones. A mark names a declaration, so it survives edits
+and moves, and disappears from the page when the declaration is renamed.
+"""
+import argparse, json, os, re, subprocess, sys, threading
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = Path(__file__).with_name("library-web.html")
+MARKS = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "heather/library-marks.json"
+KINDS = "theorem|fn|struct|inductive|coinductive|codata|class|axiom|instance|record|def"
+DECL = re.compile(rf"((?:pub |inst |spec |private |implicit )*)({KINDS})\b(.*)")
+NAME = re.compile(r"[ <({]*([\w:.⁻¹']+)")
+OPEN = re.compile(r"(?:pub )?(namespace|section|mutual)\b *([\w:]*).*\{$")
+
+def files():
+    out = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/*.hthr"], capture_output=True, text=True, check=True)
+    return out.stdout.split()
+
+def split(text, open_, close):
+    """The part of `text` inside the first brackets, or an empty string."""
+    depth, start = 0, None
+    for i, c in enumerate(text):
+        if c == open_ and start is None: start = i + 1
+        if start is not None:
+            depth += (c == open_) - (c == close and text[i - 1] not in "-=")
+            if depth == 0: return text[start:i]
+    return ""
+
+def parameters(line):
+    """How many values a declaration takes, from its first line."""
+    inside, depth, count, some = split(line, "(", ")"), 0, 0, False
+    for i, c in enumerate(inside):
+        if c in "([{": depth += 1
+        elif c in ")]}": depth -= 1
+        elif c == "," and depth == 0: count += 1
+        some = some or not c.isspace()
+    return count + 1 if some else 0
+
+def hints(kind, name, space, line, body):
+    last = name.split("::")[-1]
+    found = []
+    if parameters(line) >= 12: found.append("many arguments")
+    if len(line) > 400: found.append("very long line")
+    if kind in ("fn", "theorem"):
+        if not space and "::" not in name: found.append("no namespace")
+        if re.search(r"[a-z][A-Z]", last): found.append("camelCase")
+    if re.search(r"(^|::)[A-Z]\w*[a-z]\w*_\w", name): found.append("Type_name")
+    if re.search(r"\bMk[A-Z]", body): found.append("MkThing")
+    if re.search(r"\bJ\(|\bPi\(", body): found.append("J or Pi")
+    return found
+
+def parse(path):
+    """The declarations of one formatted file, in order."""
+    lines = (ROOT / path).read_text().split("\n")
+    imports, head, decls, stack, comment = [], [], [], [], []
+    i = 0
+    while i < len(lines):
+        line = lines[i]; text = line.strip(); indent = len(line) - len(line.lstrip(" "))
+        while stack and text and indent <= stack[-1][0]:
+            stack.pop()
+            if text == "}": break
+        if not text or text == "}":
+            if comment and not decls and not head: head = comment
+            comment = []; i += 1; continue
+        if text.startswith("//"):
+            comment.append(text.lstrip("/").strip()); i += 1; continue
+        if text.startswith(("import ", "export import ")):
+            if comment and not head: head = comment
+            comment = []; imports.append(text); i += 1; continue
+        if m := OPEN.fullmatch(text):
+            stack.append((indent, m[2] if m[1] == "namespace" else "")); comment = []; i += 1; continue
+        end = i + 1
+        while end < len(lines) and lines[end].strip() and len(lines[end]) - len(lines[end].lstrip(" ")) > indent: end += 1
+        if end < len(lines) and lines[end].strip().startswith("}") and lines[end].startswith(" " * indent + "}"): end += 1
+        if m := DECL.match(text):
+            kind, rest = m[2], m[3]
+            space = "::".join(s for _, s in stack if s)
+            n = NAME.match(rest)
+            name = rest.strip(" {") if kind == "instance" else n[1] if n else "?"
+            body = "\n".join(l[indent:] for l in lines[i:end])
+            decls.append({"kind": (m[1] + kind).strip(), "name": f"{space}::{name}" if space and kind != "instance" else name, "line": i + 1,
+                          "doc": comment, "text": body, "hints": hints(kind, name, space, text, body)})
+        comment = []; i = end
+    return {"path": path, "imports": imports, "doc": head, "decls": decls}
+
+class Library:
+    def __init__(self): self.seen, self.lock = {}, threading.Lock()
+    def file(self, path):
+        stamp = (ROOT / path).stat().st_mtime_ns
+        if self.seen.get(path, (None,))[0] != stamp: self.seen[path] = (stamp, parse(path))
+        return self.seen[path][1]
+    def index(self):
+        with self.lock:
+            parsed = [self.file(p) for p in files() if (ROOT / p).exists()]
+        return [{"path": f["path"], "decls": [[d["name"], d["kind"], d["line"], d["hints"]] for d in f["decls"]]} for f in parsed]
+    def search(self, words):
+        words, found = words.lower().split(), []
+        for path in files():
+            for d in self.file(path)["decls"]:
+                text = d["text"].lower()
+                if all(w in text for w in words): found.append([path, d["name"], d["line"]])
+                if len(found) == 300: return found
+        return found
+
+def marks(): return json.loads(MARKS.read_text()) if MARKS.exists() else {}
+
+def save(key, mark):
+    all_ = marks()
+    if mark and (mark.get("kind") or mark.get("note")): all_[key] = mark
+    else: all_.pop(key, None)
+    MARKS.parent.mkdir(parents=True, exist_ok=True)
+    new = MARKS.with_suffix(".new")
+    new.write_text(json.dumps(all_, indent=1, ensure_ascii=False)); new.replace(MARKS)
+    return all_
+
+def listing():
+    lines, last = [], None
+    for key, m in sorted(marks().items()):
+        path, name = key.split("#", 1)
+        if path != last: lines += ["", f"## {path}", ""]; last = path
+        lines.append(f"- `{name}`: {m.get('kind') or 'note'}" + (f". {m['note']}" if m.get("note") else ""))
+    return "\n".join(["# Library marks", *lines, ""])
+
+def serve(args):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs, urlsplit
+    library, lock = Library(), threading.Lock()
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, body, kind="application/json"):
+            body = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)).encode()
+            self.send_response(200)
+            for k, v in (("Content-Type", kind + "; charset=utf-8"), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")): self.send_header(k, v)
+            self.end_headers(); self.wfile.write(body)
+        def local(self): return self.headers.get("Host", "").rsplit(":", 1)[0] in ("127.0.0.1", "localhost", args.host)
+        def do_GET(self):
+            url = urlsplit(self.path); q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            if not self.local(): return self.send_error(403)
+            if url.path == "/": self.reply(PAGE.read_bytes(), "text/html")
+            elif url.path == "/api/index": self.reply({"files": library.index(), "marks": marks(), "root": str(ROOT)})
+            elif url.path == "/api/file" and q.get("path") in files(): self.reply(library.file(q["path"]))
+            elif url.path == "/api/search": self.reply(library.search(q.get("q", "")))
+            elif url.path == "/api/marks": self.reply(listing(), "text/plain")
+            else: self.send_error(404)
+        def do_POST(self):
+            # A page on another site can't send this type without asking first.
+            if not self.local() or self.headers.get("Content-Type") != "application/json": return self.send_error(403)
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/api/mark":
+                with lock: self.reply(save(data["key"], data.get("mark")))
+            elif self.path == "/api/open" and data["path"] in files():
+                try: subprocess.Popen([args.editor, f"{ROOT / data['path']}:{int(data['line'])}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                except OSError as e: return self.reply({"error": f"{args.editor}: {e.strerror}"})
+                self.reply({})
+            else: self.send_error(404)
+        def log_message(self, *_): pass
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"the library is at http://{args.host}:{server.server_address[1]}/ (Ctrl-C to stop)", flush=True)
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass
+
+def show(args):
+    total = Counter()
+    for f in Library().index():
+        for name, kind, line, found in f["decls"]:
+            total["declarations"] += 1; total.update(found)
+            if args.hint is None or args.hint in found:
+                if args.hint or not args.count: print(f"{f['path']}:{line}: {kind} {name}")
+    if args.count:
+        for k, n in total.most_common(): print(f"{n:7}  {k}")
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+sub = parser.add_subparsers(required=True)
+p = sub.add_parser("serve"); p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8767)
+p.add_argument("--editor", default="zed", help="opened with PATH:LINE (default: zed)"); p.set_defaults(run=serve)
+p = sub.add_parser("marks"); p.set_defaults(run=lambda _: print(listing()))
+p = sub.add_parser("list"); p.add_argument("--hint"); p.add_argument("--count", action="store_true", help="only how many have each hint"); p.set_defaults(run=show)
+args = parser.parse_args()
+args.run(args)

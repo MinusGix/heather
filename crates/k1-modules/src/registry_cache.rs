@@ -78,7 +78,7 @@ impl<'a> Imports<'a> {
         }
         context.extend((view.all_designations().len() as u64).to_le_bytes());
         for rows in view.all_designations().values() {
-            if let [a, b, ..] = rows.as_slice() {
+            if let [a, b, ..] = rows.as_slice() && !heather_elab_v2_arena::Module::declares(a) {
                 return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}` and `{}`",
                     a.op, a.method_sym, b.method_sym)))
             }

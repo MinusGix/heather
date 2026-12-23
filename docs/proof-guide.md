@@ -41,7 +41,9 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
-- `a ↔ b` is a pair of functions: `h.fst` goes from left to right, `h.snd` back.
+- `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
+  `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
+  for `Bool`.
 - Arms that the type rules out aren't needed, such as a constructor for 8-bit registers
   when the value is a 16-bit one.
 - `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several

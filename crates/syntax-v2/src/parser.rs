@@ -463,7 +463,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         }
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Concat | Lt | Le |
-            Gt | Ge | Bang | Pipe | Eq | Ne | And | Or)
+            Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
             && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~")
         { return self.error("operator"); }
         let first = self.bump().span;
@@ -922,6 +922,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             let name = if matches!(self.kind(), Var | Const | Implicit | By) { self.symbol() } else { self.name()? };
             if spec { self.ast.syntax.push(Surface::SpecField(name)); }
+            if sep == Colon && self.keyword("as") {
+                let op = if self.kind() == Nat { self.symbol() } else { self.operator_name()? };
+                self.ast.syntax.push(Surface::Alias(name, op));
+            }
             self.need(sep, match sep { Colon => ":", Define => ":=", _ => "=>" })?;
             let value = if sep == Colon { self.type_expr()? } else { self.expr()? };
             if sep == Colon && self.eat(Define) {
@@ -935,14 +939,16 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 }
 
-// Binding powers of the operator and its right operand. Only arrows
+// Binding powers of the operator and its right operand. Arrows, `∧` and `∨`
 // associate to the right. Postfix operators always bind first.
 fn infix(k: Kind) -> Option<(Binary, u8, u8)> {
     use Binary as B;
     let (op, power) = match k {
         Arrow => return Some((B::Arrow, 1, 1)),
         Iff => (B::Iff, 2),
+        Disj => return Some((B::Disj, 3, 3)),
         Or => (B::Or, 3),
+        Conj => return Some((B::Conj, 4, 4)),
         And => (B::And, 4),
         Eq => (B::Eq, 5), Ne => (B::Ne, 5),
         Lt => (B::Lt, 5), Le => (B::Le, 5),
@@ -1164,7 +1170,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Colon | Pipe => {}
                 Semi if brackets > 0 => {}
                 Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
-                Not | Squash | Assign | Eq | Then | Compose | Approx | Concat | Ge | Le | Ne | And | Or | Iff => {}
+                Not | Squash | Assign | Eq | Then | Compose | Approx | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
                 _ => return None,
             }
         }

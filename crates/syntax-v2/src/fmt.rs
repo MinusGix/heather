@@ -379,7 +379,9 @@ impl<'a> Printer<'a> {
         self.braces(|p| for f in fs {
             p.line();
             if !p.method(f.kind.name) {
-                p.name(f.kind.name); p.text(sep); p.expr(f.kind.value);
+                p.name(f.kind.name);
+                if let Some(&op) = p.notes.aliases.get(&f.kind.name.span.start) { p.text(" as "); p.name(op); }
+                p.text(sep); p.expr(f.kind.value);
             }
             if let Some(&e) = p.defaults.get(&f.kind.value) { p.text(" := "); p.expr(e); }
             p.text(",");
@@ -769,7 +771,7 @@ impl<'a> Printer<'a> {
 fn operator(op: Binary) -> &'static str {
     use Binary::*;
     match op {
-        Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ",
+        Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ", Disj => " ∨ ", Conj => " ∧ ",
         Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ",
         Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
         Then => " ≫ ", Compose => " ∘ ",
@@ -793,7 +795,7 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
         match &expr.kind {
             Expr::Binary(op, l, _) => {
                 left.insert(ast[*l].span.end);
-                if !matches!(op, Binary::Arrow | Binary::Iff | Binary::And | Binary::Or) {
+                if !matches!(op, Binary::Arrow | Binary::Iff | Binary::And | Binary::Or | Binary::Conj | Binary::Disj) {
                     tight.insert(ast[*l].span.end);
                 }
             }

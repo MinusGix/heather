@@ -185,26 +185,6 @@ proved: {claim}").into());
                     relation = self.on_ends(sides, |el| el.a.put(Pi(v1, v2)))?;
                 }
             }
-            // Both directions, as `↔` writes them.
-            Sigma(there, back) => {
-                if self.a.depends_on(back, 0, d)? { return Ok(None) }
-                let back = self.a.sub(back, there)?;
-                let (Pi(a, b), Pi(c, e)) = (self.a.get(there), self.a.get(back)) else { return Ok(None) };
-                if self.a.depends_on(b, 0, d)? || self.a.depends_on(e, 0, d)? { return Ok(None) }
-                let (b, e) = (self.a.sub(b, a)?, self.a.sub(e, c)?);
-                if !self.a.alike(a, e)? || !self.a.alike(b, c)? { return Ok(None) }
-                let [i, j] = [self.carrier_level(a, d)?, self.carrier_level(b, d)?];
-                (ends, sides, level) = ([a, b], [self.a.put(Sort(i))?, self.a.put(Sort(j))?], self.a.levels.max(i, j)?);
-                equation = false;
-                let [v3, v2] = [self.a.put(Var(2))?, self.a.put(Var(1))?];
-                relation = self.on_ends(sides, |el| {
-                    let there = el.a.put(Pi(v1, v2))?;
-                    // Under the proof of the first direction.
-                    let (from, to) = (v2, el.a.shift(v3, 1)?);
-                    let back = el.a.put(Pi(from, to))?;
-                    el.a.put(Sigma(there, back))
-                })?;
-            }
             _ => return Ok(None),
         }
         let ([x, y], [from, to]) = (ends, sides);

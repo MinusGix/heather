@@ -28,6 +28,7 @@ mod instance;
 pub mod registry;
 pub mod sha;
 mod linked;
+mod operators;
 mod registrations;
 mod hydration;
 pub use linked::OPERATOR_PRELUDE;
@@ -248,6 +249,9 @@ pub struct Module {
     links: HashMap<String, (u32, String)>,
     // Operators that the module being replayed knows nothing of.
     unlinked: Vec<String>,
+    // Classes that declare operators, and those a replayed module doesn't know.
+    operator_classes: Vec<u32>,
+    hidden_classes: Vec<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
 }
@@ -301,6 +305,8 @@ impl Module {
             head_names: Default::default(),
             links: HashMap::default(),
             unlinked: vec![],
+            operator_classes: vec![],
+            hidden_classes: vec![],
             explaining: false,
         }
     }
@@ -984,10 +990,9 @@ impl<'a> Elab<'a, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
-            X::Nat(n) if t != E::NAT && self.has_algebra()
+            X::Nat(n) if t != E::NAT && self.has_operators()
                 && matches!(self.ast[*n], "0" | "1") && self.a.is_ground(t) => {
-                let field = if self.ast[*n] == "0" { "zero" } else { "one" };
-                if let Some((v, ty)) = self.arithmetic_field(t, field)? {
+                if let Some((v, ty)) = self.operator_at(self.ast[*n], t)? {
                     self.a.attempt(self.module, ty, t, true)?;
                     return Ok(v);
                 }
@@ -1196,7 +1201,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_algebra() {
+        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_operators() {
             let (y, a) = self.infer(y, d)?;
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
@@ -1256,13 +1261,12 @@ impl<'a> Elab<'a, '_> {
             X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
                 return self.linked_call(class, method, [*a, *b], d);
             }
-            X::Unary(s::Unary::Neg, a) if self.has_algebra() => {
-                let (x, carrier) = self.infer(*a, d)?;
-                let (neg, _) = self.arithmetic_field(carrier, "neg")?.ok_or("missing negation instance")?;
-                return Ok((self.a.put(App(neg, x))?, carrier));
-            }
+            X::Unary(s::Unary::Neg, a) if self.has_operators() => return self.negation(*a, d),
             X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) if self.has_algebra() => {
+                | Binary::Gt | Binary::Ge), a, b) if self.has_operators() => {
+                return self.algebra_binary(*op, *a, *b, d);
+            }
+            X::Binary(op @ (Binary::Div | Binary::Rem), a, b) if self.module.has_operators() => {
                 return self.algebra_binary(*op, *a, *b, d);
             }
             X::Binary(Binary::Ne, a, b) => {
@@ -1305,6 +1309,8 @@ impl<'a> Elab<'a, '_> {
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
+            X::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Iff), a, b)
+                if let Some(term) = self.connective(*op, *a, *b, d)? => return Ok(term),
             X::Binary(Binary::Iff, a, b) => {
                 // Both directions, as a pair.
                 let (a, i) = self.ty(*a, d)?;
@@ -1333,6 +1339,12 @@ impl<'a> Elab<'a, '_> {
             X::Call(h, args) if let [a, b] = args.as_slice()
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);
+            }
+            X::Call(h, args) if self.module.has_operators() && let [a, b] = args.as_slice() && self.written_approx(*h) => {
+                return match self.similar(a.kind.value, b.kind.value, d)? {
+                    Ok(term) => Ok(term),
+                    Err(missing) => self.call(*h, args, true, d).map_err(|e| missing.unwrap_or(e)),
+                }
             }
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),

@@ -71,7 +71,7 @@ fn project() {
             ("std::core::option", 29, 16),
             ("std::core::option_result", 3, 2),
             ("std::core::pair", 3, 1),
-            ("std::core::relation::laws", 8, 0),
+            ("std::core::relation::laws", 9, 0),
             ("std::core::result", 10, 2),
             ("std::core::when", 34, 22),
             ("std::core::world", 60, 13),

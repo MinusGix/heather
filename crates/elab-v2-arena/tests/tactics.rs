@@ -625,6 +625,30 @@ fn a_type_can_bring_its_own_relations() {
 }
 
 #[test]
+fn steps_use_the_operators_of_a_class() {
+    calculates("
+        class Ordered<K> {
+            join as +: K → K → K,
+            same as ≈: K → K → Sort,
+            le as <=: K → K → Sort,
+            lt as <: K → K → Sort,
+            turn: (x, y: K) → same(x, y) → same(y, x),
+            le_same: (x, y, z: K) → le(x, y) → same(y, z) → le(x, z),
+            le_lt: (x, y, z: K) → le(x, y) → lt(y, z) → lt(x, z),
+        }
+        inst fn turns<K>(inst d: Ordered<K>) → Symmetric<K>(d.same) { MkSymmetric(d.turn) }
+        inst fn then_same<K>(inst d: Ordered<K>) → Trans<K>(d.le, d.same, d.le) { MkTrans(d.le_same) }
+        inst fn then_lt<K>(inst d: Ordered<K>) → Trans<K>(d.le, d.lt, d.lt) { MkTrans(d.le_lt) }
+        theorem mixed<K>(inst d: Ordered<K>, a, b, c, e: K, p: a <= b + c, q: b + c ≈ c + b, r: c + b < e): a < e {
+            calc { a <= b + c := p, ≈ c + b := q, < e := r }
+        }
+        // Down, an equation of the class turns around.
+        theorem down<K>(d: Ordered<K>, a, b, c: K, p: a ≈ b, q: c <= b): a >= c {
+            calc { a ≈ b := p, >= c := q }
+        }");
+}
+
+#[test]
 fn a_long_chain_needs_no_deep_stack() {
     let n = 50;
     let steps = (1..=n).map(|i| format!("< f({i}) := h({}), = f({i}) := Refl(),", i - 1)).collect::<String>();

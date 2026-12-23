@@ -123,7 +123,7 @@ fn precedence() {
     use Binary::*;
     let a = clean("axiom p(): -x*y+z == t ∧ a || b ↔ c → d -> e;");
     let mut e = ty(&a);
-    for op in [Arrow, Iff, Or, And, Eq, Add, Mul] {
+    for op in [Arrow, Iff, Or, Conj, Eq, Add, Mul] {
         let Expr::Binary(actual, left, right) = a[e].kind else { panic!() };
         assert_eq!(actual, op);
         if op == Arrow { assert!(matches!(a[right].kind, Expr::Binary(Arrow, ..))); }

@@ -72,6 +72,36 @@ fn cong(f: A -> B, self p: x = y): f(x) = f(y) { ... }
 Then `p.cong(f)` supplies `p` at that position. Class and record members also
 participate in receiver dispatch based on the receiver's type.
 
+## Operators of a class
+
+A class says which method an operator means, beside the method:
+
+```heather
+class Field<K> {
+    zero as 0: K,
+    one as 1: K,
+    neg as -: K → K,
+    add as +: K → K → K,
+    mul as *: K → K → K,
+    same as ≈: K → K → Sort,
+    lt as <: K → K → Sort,
+}
+
+theorem positive<K: Field>(x, y: K, h: 0 < x ∧ x ≈ y): 0 < x { h.left }
+```
+
+`x + y` takes its class from the type of `x`. A class given for that type in
+the context comes first, the innermost one before the others. For a type such
+as `Rat`, it is the class with an instance, and the operator then means the
+function that the instance names. When two instances disagree, the error names
+both classes.
+
+- The operators are `+ - * / % < <= ≈`, a prefix `-`, and the numbers `0` and
+  `1`. `x > y` is `y < x`, and `x >= y` is `y <= x`.
+- With `+` and a prefix `-` but no binary one, `x - y` means `x + -y`.
+- A class that extends another has its operators too.
+- The class has one type parameter.
+
 ## Operator designations
 
 ```heather

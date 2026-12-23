@@ -12,7 +12,7 @@ fn surface_forms_print_as_existing_core_syntax() {
         ("λ (p: P) (q: Q) => f(p, q)", "|p: P, q: Q| f(p, q)"),
         ("λ(x)", "λ(x)"),
         ("(k: ¬P) ⊢ k(p)", "|k: Not(P)| k(p)"),
-        ("¬¬a = b ∧ !c", "Not(Not(a == b)) && !c"),
+        ("¬¬a = b && !c", "Not(Not(a == b)) && !c"),
         ("[]", "Nil"),
         ("[List<A>; n + 1]", "Vec(List<A>, n + 1)"),
         ("F<[C; k]>", "F<Vec(C, k)>"),
