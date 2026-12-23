@@ -149,7 +149,8 @@ pub enum Surface {
     /// True for a braced splice.
     Splice(ExprId, bool),
     Index(ExprId),
-    Range(ExprId, Name),
+    /// `∑ i < n, f`, or `∑ i <= n, f` if the flag is set.
+    Range(ExprId, Name, bool),
     LoopMeasure(StmtId, ExprId),
     Modifier(DeclId, Name),
     Tactics(DeclId),

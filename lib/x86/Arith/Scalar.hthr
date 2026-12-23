@@ -24,7 +24,7 @@ namespace AluOp {
             sub => a - b,
             and => a & b,
             or => a | b,
-            xor => a ^ b
+            xor => a ⊕ b
         }
     }
 }
@@ -203,10 +203,10 @@ namespace Scalar {
     fn resultFlags({ n: Nat }, x: Bits(n), f: Flags) → Flags { f with { zf = beq(x, bv(0, n)), sf = Bits::msb(x), pf = beq(List::length(List::filter(Bits::bit(x), List::range(8))) % 2, 0) } }
 
     // Flags after `x = a + b`, with or without a carry in.
-    fn addFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (BitVec::complement(x)))), af = Bits::bit(a ^ b ^ x, 4), of = Bits::msb((a ^ x) & (b ^ x)) } }
+    fn addFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (BitVec::complement(x)))), af = Bits::bit(a ⊕ b ⊕ x, 4), of = Bits::msb((a ⊕ x) & (b ⊕ x)) } }
 
     // Flags after `x = a - b`, with or without a borrow in.
-    fn subFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & x)), af = Bits::bit(a ^ b ^ x, 4), of = Bits::msb((a ^ b) & (a ^ x)) } }
+    fn subFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & x)), af = Bits::bit(a ⊕ b ⊕ x, 4), of = Bits::msb((a ⊕ b) & (a ⊕ x)) } }
 
     fn compareFlags({ n: Nat }, a, b: Bits(n)) → Flags → Flags { subFlags(a, b, a - b) }
 }
@@ -303,7 +303,7 @@ namespace BlsOp {
     fn apply({ n: Nat }, x: Bits(n), y: BlsOp) → Bits(n) {
         match y {
             blsi => x & BitVec::neg(x),
-            blsmsk => x ^ (x - bv(1, n)),
+            blsmsk => x ⊕ (x - bv(1, n)),
             blsr => x & (x - bv(1, n))
         }
     }

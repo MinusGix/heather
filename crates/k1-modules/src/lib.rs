@@ -401,7 +401,7 @@ impl<'a> Unit<'a> {
                 let params = if explicit && tactics.is_empty() { vec![] } else {
                     h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
                 };
-                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, tactics }, measured));
+                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, tactics, notation: Module::notation_of(&ast, h) }, measured));
             }
             if measured {
                 if tag == MODULE_OPAQUE {
@@ -866,7 +866,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules10/elab57";
+const KEY: &[u8] = b"K1DB/modules10/notation-2";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);

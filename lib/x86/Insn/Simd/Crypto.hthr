@@ -32,7 +32,7 @@ namespace Crypto {
 
     fn run(x: Crypto) → Sem(Unit) {
         match x {
-            aes(round, v) => Unmasked::runBlocks(v, |state, key| AesRound::apply(state, round) ^ key),
+            aes(round, v) => Unmasked::runBlocks(v, |state, key| AesRound::apply(state, round) ⊕ key),
             aesimc(encoding, dst, src) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _, x| Aes::invMixColumns(x)),
             aeskeygenassist(encoding, dst, src, roundConstant) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _, x| Lanes::mapLanes(64, Aes::keyWords(roundConstant), x)),
             sha(op, dst, src) => { VecOperand::writeVec(Encoding::legacy, dst, ShaOp::apply((<- VecOperand::readVec(128, dst)), (<- readShaSource(src)), (<- VecOperand::readVec(128, VecShape::xmm0)), op)) },

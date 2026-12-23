@@ -1,4 +1,4 @@
-use heather_syntax_v2::{Ast, Binary, Expr, Item, Surface, format_ast, parse_decl, parse_file};
+use heather_syntax_v2::{Ast, Binary, Expr, Item, Surface, format_ast, format_source, parse_decl, parse_file};
 
 #[path = "std400/shape.rs"]
 mod shape;
@@ -58,7 +58,7 @@ fn arithmetic_range_body_stops_at_comparison() {
     let Item::Axiom(_, ty) = ast[ast.roots[0]].kind.item else { panic!() };
     let Expr::Binary(Binary::Eq, left, _) = ast[ty].kind else { panic!() };
     let Expr::Call(_, args) = &ast[left].kind else { panic!() };
-    let Expr::Lambda(_, body) = ast[args[2].kind.value].kind else { panic!() };
+    let Expr::Lambda(_, body) = ast[args[1].kind.value].kind else { panic!() };
     assert!(matches!(ast[body].kind, Expr::Binary(Binary::Add, ..)));
     assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::Range(..))).count(), 2);
 }
@@ -163,5 +163,20 @@ fn typed_ascriptions_before_operators() {
             _ => format!("(x: T){suffix}"),
         };
         assert!(format_ast(&ast).contains(&expected), "{src}");
+    }
+}
+
+/// What the author wrote stays, where there are two ways to write it.
+#[test]
+fn mathematical_notation_is_kept() {
+    for source in [
+        "fn pow as ^<K: Semiring>(x: K, n: ℕ) -> K {\n    match n {\n        0 => 1,\n        m + 2 with (ih) => x * ih,\n        Succ(m) => 1,\n    }\n}\n",
+        "fn Bound as |_| <=<K: OrderedRing>(x, e: K) -> Type {\n    -e <= x ∧ x <= e\n}\n",
+        "axiom p<K: CommRing>(x: K, n: Nat): ∑ i <= n, 2 * x ^ i ≈ ∏ _ < n + 1, (x ⊕ 2);\n",
+        "axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n",
+    ] {
+        round_trip(source);
+        assert_eq!(format_ast(&parse_file(source)), source);
+        assert_eq!(format_source(source).unwrap(), source.replace("->", "→"));
     }
 }

@@ -22,52 +22,52 @@ fn AddCommMonoid::monoid<K: AddCommMonoid> → CommMonoidRel<K>(K.same, K.add) {
 }
 
 namespace Semiring<K: Semiring> {
-    theorem sum_congr(n: Nat, { f, g: Nat → K }, h: ∀ i: Nat, i < n → f(i) ≈ g(i)): K.sum(n, f) ≈ K.sum(n, g) {
+    theorem sum_congr(n: Nat, { f, g: Nat → K }, h: ∀ i: Nat, i < n → f(i) ≈ g(i)): ∑ i < n, f(i) ≈ ∑ i < n, g(i) {
         range_cong(K.same, K.add, K.monoid.monoid, n, f, g, h)
     }
 
-    theorem sum_zero(n: Nat, { f: Nat → K }, h: ∀ i: Nat, i < n → f(i) ≈ 0): K.sum(n, f) ≈ 0 {
+    theorem sum_zero(n: Nat, { f: Nat → K }, h: ∀ i: Nat, i < n → f(i) ≈ 0): ∑ i < n, f(i) ≈ 0 {
         range_unit(K.same, K.add, K.monoid.monoid, n, f, h)
     }
 
-    theorem sum_add(n: Nat, f, g: Nat → K): K.sum(n, λ i => f(i) + g(i)) ≈ K.sum(n, f) + K.sum(n, g) {
+    theorem sum_add(n: Nat, f, g: Nat → K): ∑ i < n, f(i) + g(i) ≈ (∑ i < n, f(i)) + ∑ i < n, g(i) {
         range_op(K.same, K.add, K.monoid, n, f, g)
     }
 
     // The first term apart from the others.
-    theorem sum_first(n: Nat, f: Nat → K): K.sum(Succ(n), f) ≈ f(0) + K.sum(n, λ i => f(Succ(i))) {
+    theorem sum_first(n: Nat, f: Nat → K): ∑ i < Succ(n), f(i) ≈ f(0) + ∑ i < n, f(Succ(i)) {
         range_succ_l(K.same, K.add, K.monoid.monoid, n, f)
     }
 
-    theorem sum_append(m, n: Nat, f: Nat → K): K.sum(m + n, f) ≈ K.sum(m, f) + K.sum(n, λ i => f(m + i)) {
+    theorem sum_append(m, n: Nat, f: Nat → K): ∑ i < m + n, f(i) ≈ (∑ i < m, f(i)) + ∑ i < n, f(m + i) {
         range_add(K.same, K.add, K.monoid.monoid, m, n, f)
     }
 
-    theorem sum_swap(m, n: Nat, f: Nat → Nat → K): K.sum(m, λ i => K.sum(n, f(i))) ≈ K.sum(n, λ j => K.sum(m, λ i => f(i, j))) {
+    theorem sum_swap(m, n: Nat, f: Nat → Nat → K): ∑ i < m, K.sum(n, f(i)) ≈ ∑ j < n, ∑ i < m, f(i, j) {
         range_swap(K.same, K.add, K.monoid, m, n, f)
     }
 
-    theorem mul_sum(c: K, n: Nat, f: Nat → K): c * K.sum(n, f) ≈ K.sum(n, λ i => c * f(i)) {
+    theorem mul_sum(c: K, n: Nat, f: Nat → K): c * ∑ i < n, f(i) ≈ ∑ i < n, c * f(i) {
         match n {
             0 => K.mul_zero(c),
-            Succ(m) with (ih) => K.trans(K.mul_add(c, K.sum(m, f), f(m)), K.add_congr(ih, K.refl(c * f(m)))),
+            m + 1 with (ih) => K.trans(K.mul_add(c, ∑ i < m, f(i), f(m)), K.add_congr(ih, K.refl(c * f(m)))),
         }
     }
 
-    theorem sum_mul(n: Nat, f: Nat → K, c: K): K.sum(n, f) * c ≈ K.sum(n, λ i => f(i) * c) {
+    theorem sum_mul(n: Nat, f: Nat → K, c: K): (∑ i < n, f(i)) * c ≈ ∑ i < n, f(i) * c {
         match n {
             0 => K.zero_mul(c),
-            Succ(m) with (ih) => K.trans(K.add_mul(K.sum(m, f), f(m), c), K.add_congr(ih, K.refl(f(m) * c))),
+            m + 1 with (ih) => K.trans(K.add_mul(∑ i < m, f(i), f(m), c), K.add_congr(ih, K.refl(f(m) * c))),
         }
     }
 
-    theorem sum_mul_sum(m, n: Nat, f, g: Nat → K): K.sum(m, f) * K.sum(n, g) ≈ K.sum(m, λ i => K.sum(n, λ j => f(i) * g(j))) {
-        K.trans(K.sum_mul(m, f, K.sum(n, g)), K.sum_congr(m, λ i _ => K.mul_sum(f(i), n, g)))
+    theorem sum_mul_sum(m, n: Nat, f, g: Nat → K): (∑ i < m, f(i)) * ∑ i < n, g(i) ≈ ∑ i < m, ∑ j < n, f(i) * g(j) {
+        K.trans(K.sum_mul(m, f, ∑ i < n, g(i)), K.sum_congr(m, λ i _ => K.mul_sum(f(i), n, g)))
     }
 
     // The products `f(i) * g(j)` with `i + j < n`, by `i + j` and by `i`.
     theorem sum_cauchy(n: Nat, f, g: Nat → K):
-        K.sum(n, λ k => K.sum(Succ(k), λ i => f(i) * g(sub(k, i)))) ≈ K.sum(n, λ i => f(i) * K.sum(sub(n, i), g))
+        ∑ k < n, ∑ i < Succ(k), f(i) * g(sub(k, i)) ≈ ∑ i < n, f(i) * ∑ k < sub(n, i), g(k)
     {
         K.trans(
             range_antidiag(K.same, K.add, K.monoid, n, λ i j => f(i) * g(j)),

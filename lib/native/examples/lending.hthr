@@ -29,7 +29,7 @@ fn both(p, q: u64) → u64 {
     let mut t = Two::mk(p, q);
     add_to(&mut t.a, q);
     add_to(&mut t.b, p);
-    t.a ^ t.b
+    t.a ⊕ t.b
 }
 
 fn both_native → Native(both) { by read }

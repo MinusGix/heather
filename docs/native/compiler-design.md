@@ -820,7 +820,7 @@ in the first pass of the optimizer ([issue](../../issues/native-reader-one-loop-
 ### Calls
 
 ```heather
-fn mix(a, b: u64) → u64 { (a * b) ^ (a + b) }
+fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
 

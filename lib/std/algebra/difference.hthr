@@ -79,8 +79,15 @@ namespace Ring<K: CommRing> {
         by ring(falling_add_one(x, n))
     }
 
+    theorem falling_congr({ x, y: K }, h: x ≈ y, n: Nat): falling(x, n) ≈ falling(y, n) {
+        match n {
+            0 => by ring,
+            m + 1 with (ih) => by ring(ih, h),
+        }
+    }
+
     theorem sum_falling(m, n: Nat): K.sum(n, λ k => K.of_nat(Succ(m)) * falling(K.of_nat(k), m)) ≈ falling(K.of_nat(n), Succ(m)) {
-        sum_of_step(n, falling_zero(m), λ k => falling_step(K.of_nat(k), m))
+        sum_of_step(n, K.trans(falling_congr(K.of_nat_zero, Succ(m)), falling_zero(m)), λ k => K.trans(K.sub_congr(falling_congr(K.of_nat_succ(k), Succ(m)), K.refl(_)), falling_step(K.of_nat(k), m)))
     }
 }
 
