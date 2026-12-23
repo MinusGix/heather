@@ -903,11 +903,51 @@ impl Arena {
             }
         }
     }
+    /// Compare these once one of their holes is filled.
+    fn wait(&mut self, a: ExprId, b: ExprId) -> Result<()> {
+        let equation = self.waiting.len();
+        self.waiting.push(Equation {
+            lhs: a,
+            rhs: b,
+            active: true,
+        });
+        // An argument can become a pattern variable before the head
+        // itself is assigned, so watch the whole zonked equation.
+        let mut todo = vec![a, b];
+        while let Some(x) = todo.pop() {
+            self.tick(0)?;
+            if let Meta(meta) = self.get(x) {
+                let previous = self.slots[meta.0 as usize]
+                    .watch
+                    .replace(self.watches.len());
+                self.watches.push(Watch {
+                    meta,
+                    equation,
+                    previous,
+                });
+            } else {
+                todo.extend(self.get(x).children())
+            }
+        }
+        Ok(())
+    }
     // Two successors leave their predecessors to compare. Those come back to
     // the loop above, since a number can have thousands of them.
     fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, start: usize, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
         self.tick(d)?;
+        let (a, wait_a) = self.settle(module, a, d)?;
+        let (b, wait_b) = self.settle(module, b, d)?;
+        if self.alike(a, b)? { return Ok(None) }
         let original = (a,b);
+        // The other side may be the function that the instance will name, so
+        // don't unfold it before the instance is found.
+        let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
+        if defer && !self.trying && wait_a.is_some() != wait_b.is_some() && self.flex(a).is_none() && self.flex(b).is_none()
+            && differ(self.head_args(a).0, self.head_args(b).0)
+        {
+            self.wait(a, b)?;
+            return Ok(None);
+        }
         let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;
@@ -943,30 +983,7 @@ impl Arena {
         if left.or(right).is_some() {
             ensure(!self.trying, super::calls::UNDECIDED)?;
             ensure(defer, "non-pattern")?;
-            let equation = self.waiting.len();
-            self.waiting.push(Equation {
-                lhs: a,
-                rhs: b,
-                active: true,
-            });
-            // An argument can become a pattern variable before the head
-            // itself is assigned, so watch the whole zonked equation.
-            let mut todo = vec![a, b];
-            while let Some(x) = todo.pop() {
-                self.tick(0)?;
-                if let Meta(meta) = self.get(x) {
-                    let previous = self.slots[meta.0 as usize]
-                        .watch
-                        .replace(self.watches.len());
-                    self.watches.push(Watch {
-                        meta,
-                        equation,
-                        previous,
-                    });
-                } else {
-                    todo.extend(self.get(x).children())
-                }
-            }
+            self.wait(a, b)?;
             return Ok(None);
         }
         let mut eq = |x, y| self.compare(module, x, y, d + 1, defer);

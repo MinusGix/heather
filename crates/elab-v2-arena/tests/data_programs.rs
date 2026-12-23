@@ -453,6 +453,22 @@ fn numbers_take_the_type_of_the_other_side() {
         theorem c<K: Field>(f: K -> K, h: f(-1) ≈ 0): f(K.neg(K.one)) ≈ 0 {{ h }}"));
 }
 
+/// A theorem about any class with an operation, used where the goal names the
+/// function that the instance gives for it.
+#[test]
+fn a_general_theorem_fits_the_functions_an_instance_names() {
+    let ring = "class Add<A> { add as +: A -> A -> A }
+        class Magma<A> extends Add<A> { law: ∀ x, y: A, x + y == x + y }
+        theorem keep<K: Magma>({ x, y, z: K }, h: x + y == z): x + y == z { h }
+        fn f(a, b: Nat) -> Nat { match a { 0 => b, Succ(n) => Succ(f(n, b)) } }
+        fn g(a, b: Nat) -> Nat { match a { 0 => 0, Succ(n) => Succ(g(n, b)) } }
+        inst fn natMagma -> Magma<Nat> { MkMagma(MkAdd(f), λ x y => Refl()) }";
+    accept(&format!("{ring}
+        theorem at(x, y, z: Nat, h: f(x, y) == z): f(x, y) == z {{ keep(h) }}"));
+    refuse(&format!("{ring}
+        theorem at(x, y, z: Nat, h: f(x, y) == z): g(x, y) == z {{ keep(h) }}"), "type mismatch");
+}
+
 const EXISTS: &str = "inductive Exists<A>(P: A -> Sort) { MkExists(x: A, h: P(x)) }\n";
 
 #[test]

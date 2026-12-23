@@ -364,6 +364,13 @@ impl Elab<'_, '_> {
 
     pub(super) fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
         let (x,t) = self.infer(i,d)?;
+        self.resolve()?;
+        let t = self.a.zonk(t)?;
+        let settled = self.a.settle_all(self.module, t, &mut Default::default(), d)?;
+        if settled != t {
+            let (term, ty) = self.checked_argument(i, x, settled)?;
+            return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty))
+        }
         let (term, ty) = self.checked_argument(i, x, t)?;
         // A local proof says what its `have` says, not what its value does.
         let named = matches!(&self.ast[i].kind, X::Path(p) if p.len() == 1 && self.visible(p[0].kind).is_some());
