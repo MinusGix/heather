@@ -50,16 +50,19 @@ namespace Native {
         }
     }
 
-    // How far it is to `to` from the end of an instruction of `n` bytes at `la`.
-    fn from_to(la: Linear, n: Nat, to: Linear) → Bits(64) { BitVec::sub(to, BitVec::add(la, BitVec::ofNat(n))) }
+    // Places are counted in bytes from the start of the program, so that the bytes of
+    // a program don't depend on where it is loaded.
+    //
+    // How far it is to `to` from the end of an instruction of `n` bytes at `k`.
+    fn from_to(k, n, to: Nat) → Bits(64) { BitVec::sub(BitVec::ofNat(to), BitVec::ofNat(k + n)) }
 
     fn jmp_line(by_: Bits(64)) → AsmLine { AsmLine::mk(Cons(BitVec::ofNat(233), distance(by_)), Asm::jmp(by_)) }
 
     fn jcc_line(c: Cond, by_: Bits(64)) → AsmLine { AsmLine::mk(Cons(BitVec::ofNat(15), Cons(BitVec::ofNat(128 + cond_code(c)), distance(by_))), Asm::jcc(c, by_)) }
 
-    fn jump_to(la, to: Linear) → AsmLine { jmp_line(from_to(la, 5, to)) }
+    fn jump_to(k, to: Nat) → AsmLine { jmp_line(from_to(k, 5, to)) }
 
-    fn jump_if(la: Linear, c: Cond, to: Linear) → AsmLine { jcc_line(c, from_to(la, 6, to)) }
+    fn jump_if(k: Nat, c: Cond, to: Nat) → AsmLine { jcc_line(c, from_to(k, 6, to)) }
 
     // ## Places
     fn after_bytes(la: Linear, n: Nat) → Linear { BitVec::add(la, BitVec::ofNat(n)) }
@@ -108,11 +111,14 @@ namespace Native {
         }
     }
 
-    // The sizes of the lines, which don't depend on where they are.
-    struct Sizes<I, C, S>(own: Rights, m: Machine<I, C, S>, w: Written<I, C, S>(own, m)) {
+    // The lines for each instruction, by its place in the program, and their sizes,
+    // which don't depend on the place.
+    struct Sizes<I, C, S>(own: Rights, base: Linear, m: Machine<I, C, S>, w: Written<I, C, S>(own, m)) {
+        lines: Nat → I → Code,
         ins: I → Nat,
         test: C → Nat,
-        ins_right: (i: I) → (la: Linear) → code_size(w.lines(la, i)) == ins(i),
+        writes: (i: I) → (k: Nat) → w.writes(i, after_bytes(base, k), lines(k, i)),
+        ins_right: (i: I) → (k: Nat) → code_size(lines(k, i)) == ins(i),
         test_right: (c: C) → code_size(w.test(c)) == test(c)
     }
 
@@ -134,29 +140,36 @@ namespace Native {
         }
     }
 
-    fn Placing → Sort { Linear → (Nat → Linear) → Option<Nat> → Code }
+    fn Placing → Sort { Nat → (Nat → Nat) → Option<Nat> → Code }
 
-    // The conditional jump at `la`, and what follows it. `size` is that of the code
-    // for `yes`, when it comes first.
-    fn arms_lines(a: Arms, c: Cond, size: Nat, yes, no: Placing()) → Placing() {
-        |la, to, next| match a {
-            yes_leaves(l) => Cons(jump_if(la, c, to(l)), no(after_bytes(la, 6), to, next)),
-            no_leaves(l) => Cons(jump_if(la, opposite(c), to(l)), yes(after_bytes(la, 6), to, next)),
-            neither => Cons(jump_if(la, opposite(c), after_bytes(after_bytes(la, 6), size)), append(yes(after_bytes(la, 6), to, None), no(after_bytes(after_bytes(la, 6), size), to, next)))
+    fn label_at(k: Nat, to: Nat → Nat) → Nat → Nat {
+        |l| match l {
+            Zero => k,
+            Succ(l) => to(l)
         }
     }
 
-    // The lines of the code when it is at `la`, and each label where `to` says.
-    fn place<I, C>(ins: I → Nat, test: C → Nat, lines: Linear → I → Code, tests: C → Code, cond: C → Cond, f: Native::Flow<I, C>) → Placing() {
+    // The conditional jump at `k`, and what follows it. `size` is that of the code for
+    // `yes`, when it comes first.
+    fn arms_lines(a: Arms, c: Cond, size: Nat, yes, no: Placing()) → Placing() {
+        |k, to, next| match a {
+            yes_leaves(l) => Cons(jump_if(k, c, to(l)), no(k + 6, to, next)),
+            no_leaves(l) => Cons(jump_if(k, opposite(c), to(l)), yes(k + 6, to, next)),
+            neither => Cons(jump_if(k, opposite(c), (k + 6) + size), append(yes(k + 6, to, None), no((k + 6) + size, to, next)))
+        }
+    }
+
+    // The lines of the code when it is at `k`, and each label where `to` says.
+    fn place<I, C>(ins: I → Nat, test: C → Nat, lines: Nat → I → Code, tests: C → Code, cond: C → Cond, f: Native::Flow<I, C>) → Placing() {
         match f {
-            go(l) => |la, to, next| way(is_next(next, l), Nil, [jump_to(la, to(l))]),
-            run(i, _) with (rest) => |la, to, next| append(lines(la, i), rest(after_bytes(la, ins(i)), to, next)),
-            branch(c, a, b) with (yes, no) => |la, to, next| append(tests(c), arms_lines(arms_if(leaves(a), leaves(b), next), cond(c), flow_size(ins, test, a)(None), yes, no)(after_bytes(la, test(c)), to, next)),
-            block(a, _) with (first, then) => |la, to, next| {
-                let k = after_bytes(la, flow_size(ins, test, a)(Some(0)));
-                append(first(la, with_label(k, to), Some(0)), then(k, to, next))
+            go(l) => |k, to, next| way(is_next(next, l), Nil, [jump_to(k, to(l))]),
+            run(i, _) with (rest) => |k, to, next| append(lines(k, i), rest(k + ins(i), to, next)),
+            branch(c, a, b) with (yes, no) => |k, to, next| append(tests(c), arms_lines(arms_if(leaves(a), leaves(b), next), cond(c), flow_size(ins, test, a)(None), yes, no)(k + test(c), to, next)),
+            block(a, _) with (first, then) => |k, to, next| {
+                let j = k + flow_size(ins, test, a)(Some(0));
+                append(first(k, label_at(j, to), Some(0)), then(j, to, next))
             },
-            repeat(_) with (body) => |la, to, next| body(la, with_label(la, to), next_in(next))
+            repeat(_) with (body) => |k, to, next| body(k, label_at(k, to), next_in(next))
         }
     }
 }
@@ -216,10 +229,10 @@ namespace Native {
 }
 
 namespace Native {
-    // ## The places are right
-    fn SizeIs(at_: Placing(), size: Option<Nat> → Nat) → Sort { (la: Linear) → (to: Nat → Linear) → (next: Option<Nat>) → code_size(at_(la, to, next)) == size(next) }
+    // ## The sizes are right
+    fn SizeIs(at_: Placing(), size: Option<Nat> → Nat) → Sort { (k: Nat) → (to: Nat → Nat) → (next: Option<Nat>) → code_size(at_(k, to, next)) == size(next) }
 
-    theorem arms_size_right(a: Arms, c: Cond, yes, no: Placing(), m, n: Option<Nat> → Nat, p: SizeIs(yes, m), q: SizeIs(no, n), la: Linear, to: Nat → Linear, next: Option<Nat>): code_size(arms_lines(a, c, m(None), yes, no)(la, to, next)) == 6 + arms_size(a, m, n, next) {
+    theorem arms_size_right(a: Arms, c: Cond, yes, no: Placing(), m, n: Option<Nat> → Nat, p: SizeIs(yes, m), q: SizeIs(no, n), k: Nat, to: Nat → Nat, next: Option<Nat>): code_size(arms_lines(a, c, m(None), yes, no)(k, to, next)) == 6 + arms_size(a, m, n, next) {
         match a {
             yes_leaves(l) => map_eq(|n: Nat| 6 + n, _, _, q(_, to, next)),
             no_leaves(l) => map_eq(|n: Nat| 6 + n, _, _, p(_, to, next)),
@@ -227,32 +240,32 @@ namespace Native {
         }
     }
 
-    theorem place_size<I, C, S>(own: Rights, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, m, w), f: Native::Flow<I, C>): SizeIs(place(z.ins, z.test, w.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f)) {
+    theorem place_size<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>): SizeIs(place(z.ins, z.test, z.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f)) {
         match f {
-            go(l) => |la, to, next| way_size(is_next(next, l), _, _, _, _, Refl(), Refl()),
-            run(i, _) with (rest) => |la, to, next| both_sums(_, _, _, _, z.ins_right(i, la), rest(_, to, next)),
-            branch(c, a, b) with (yes, no) => |la, to, next| chain(both_sums(_, _, _, _, z.test_right(c), arms_size_right(_, w.cond(c), _, _, _, _, yes, no, _, to, next)), add_assoc_r(_, _, _)),
-            block(_, _) with (first, then) => |la, to, next| both_sums(_, _, _, _, first(la, _, Some(0)), then(_, to, next)),
-            repeat(_) with (body) => |la, to, next| body(la, _, next_in(next))
+            go(l) => |k, to, next| way_size(is_next(next, l), _, _, _, _, Refl(), Refl()),
+            run(i, _) with (rest) => |k, to, next| both_sums(_, _, _, _, z.ins_right(i, k), rest(_, to, next)),
+            branch(c, a, b) with (yes, no) => |k, to, next| chain(both_sums(_, _, _, _, z.test_right(c), arms_size_right(_, w.cond(c), _, _, _, _, yes, no, _, to, next)), add_assoc_r(_, _, _)),
+            block(_, _) with (first, then) => |k, to, next| both_sums(_, _, _, _, first(k, _, Some(0)), then(_, to, next)),
+            repeat(_) with (body) => |k, to, next| body(k, _, next_in(next))
         }
     }
 
     // ## The parts are joined
-    fn NextAt(next: Option<Nat>, to: Nat → Linear, end: Linear) → Sort {
+    fn NextAt(next: Option<Nat>, to: Nat → Nat, end: Nat) → Sort {
         match next {
             None => Unit,
             Some(l) => end == to(l)
         }
     }
 
-    theorem next_is(next: Option<Nat>, l: Nat, to: Nat → Linear, end: Linear, h: NextAt(next, to, end), p: is_next(next, l) == true): end == to(l) {
+    theorem next_is(next: Option<Nat>, l: Nat, to: Nat → Nat, end: Nat, h: NextAt(next, to, end), p: is_next(next, l) == true): end == to(l) {
         match next generalizing (h, p) {
             None => false_elim(impossible_ft(p)),
             Some(n) => chain(h, map_eq(to, _, _, same_sound(n, l, p)))
         }
     }
 
-    theorem next_inside(next: Option<Nat>, k: Linear, to: Nat → Linear, end: Linear, h: NextAt(next, to, end)): NextAt(next_in(next), with_label(k, to), end) {
+    theorem next_inside(next: Option<Nat>, k: Nat, to: Nat → Nat, end: Nat, h: NextAt(next, to, end)): NextAt(next_in(next), label_at(k, to), end) {
         match next generalizing (h) {
             None => (),
             Some(_) => h
@@ -260,21 +273,33 @@ namespace Native {
     }
 
     // The jump gets there.
-    theorem there(pc, to: Linear): BitVec::add(pc, BitVec::sub(to, pc)) == to { chain(BitVec::add_comm(_, _), BitVec::sub_add_cancel(to, pc)) }
+    theorem jump_there(base: Linear, k, n, to: Nat): BitVec::add(after_bytes(after_bytes(base, k), n), from_to(k, n, to)) == after_bytes(base, to) { chain(map_eq(|a: Linear| BitVec::add(a, from_to(k, n, to)), _, _, after_two(base, k, n)), chain(BitVec::add_assoc(base, _, _), map_eq(|x: Bits(64)| BitVec::add(base, x), _, _, chain(BitVec::add_comm(_, _), BitVec::sub_add_cancel(_, _))))) }
 
-    theorem jump_joins(own: Rights, la, to: Linear, h: Lines(own, la, [jump_to(la, to)])): Joins(own, la, to) { Joins::jump(_, _, h, there(_, to)) }
+    theorem jump_joins(own: Rights, base: Linear, k, to: Nat, h: Lines(own, after_bytes(base, k), [jump_to(k, to)])): Joins(own, after_bytes(base, k), after_bytes(base, to)) { Joins::jump(_, _, h, jump_there(base, k, 5, to)) }
 
-    theorem go_joins(own: Rights, la, to, end: Linear, b: Bool, near: b == true → end == to, h: Lines(own, la, way(b, Nil, [jump_to(la, to)])), p: end == after_bytes(la, way(b, 0, 5))): Joins(own, la, to) {
+    theorem plus_none(k: Nat): k == k + 0 { by omega }
+
+    theorem go_joins(own: Rights, base: Linear, k, to, end: Nat, b: Bool, near: b == true → end == to, h: Lines(own, after_bytes(base, k), way(b, Nil, [jump_to(k, to)])), p: end == k + way(b, 0, 5)): Joins(own, after_bytes(base, k), after_bytes(base, to)) {
         match b generalizing (near, h, p) {
-            true => Joins::here(chain(flip(chain(p, after_none(la))), near(Refl()))),
-            false => jump_joins(own, la, to, h)
+            true => Joins::here(map_eq(after_bytes(base), _, _, chain(plus_none(k), chain(flip(p), near(Refl()))))),
+            false => jump_joins(own, base, k, to, h)
         }
     }
 
-    theorem if_forks(own: Rights, la: Linear, c: Cond, yes, no: Linear, h: Lines(own, la, [jump_if(la, c, yes)]), on: Joins(own, after_bytes(la, 6), no)): Forks(own, la, c, yes, no) { Forks::mk(_, _, h, there(_, yes), on) }
+    theorem if_forks(own: Rights, base: Linear, k: Nat, c: Cond, yes: Nat, no: Linear, h: Lines(own, after_bytes(base, k), [jump_if(k, c, yes)]), on: Joins(own, after_bytes(base, k + 6), no)): Forks(own, after_bytes(base, k), c, after_bytes(base, yes), no) { Forks::mk(_, _, h, jump_there(base, k, 6, yes), eq_subst_l(|a: Linear| Joins(own, a, no), after_two(base, k, 6), on)) }
+
+    // `far` is where the labels are in memory.
+    fn Agrees(base: Linear, to: Nat → Nat, far: Nat → Linear) → Sort { (l: Nat) → far(l) == after_bytes(base, to(l)) }
+
+    theorem agrees_with(base: Linear, to: Nat → Nat, far: Nat → Linear, h: Agrees(base, to, far), k: Nat): Agrees(base, label_at(k, to), with_label(after_bytes(base, k), far)) {
+        |l| match l {
+            Zero => Refl(),
+            Succ(l) => h(l)
+        }
+    }
 
     // What the theorem says of a part of the code.
-    fn Joined(own: Rights, at_: Placing(), size: Option<Nat> → Nat, laid: Linear → (Nat → Linear) → Sort) → Sort { (la: Linear) → (to: Nat → Linear) → (next: Option<Nat>) → LowLabels(to) → Low(after_bytes(la, size(next))) → NextAt(next, to, after_bytes(la, size(next))) → Lines(own, la, at_(la, to, next)) → laid(la, to) }
+    fn Joined(own: Rights, base: Linear, at_: Placing(), size: Option<Nat> → Nat, laid: Linear → (Nat → Linear) → Sort) → Sort { (k: Nat) → (to: Nat → Nat) → (far: Nat → Linear) → Agrees(base, to, far) → (next: Option<Nat>) → LowLabels(far) → Low(after_bytes(base, k + size(next))) → NextAt(next, to, k + size(next)) → Lines(own, after_bytes(base, k), at_(k, to, next)) → laid(after_bytes(base, k), far) }
 
     theorem leaves_is<I, C>(f: Native::Flow<I, C>, l: Nat, p: leaves(f) == Some(l)): f == Native::Flow::go(l) {
         match f generalizing (p) {
@@ -316,76 +341,85 @@ namespace Native {
     // Where the two ways of a branch are.
     fn Arrive(own: Rights, la: Linear, c: Cond, yes, no: Linear → Sort) → Sort { Exists<Linear>(|a| Exists<Linear>(|b| Pair<Pair<Low(a), Low(b)>, Pair<Or::<Forks(own, la, c, a, b), Forks(own, la, opposite(c), b, a)>, Pair<yes(a), no(b)>>>)) }
 
+    // The lines after the first `n` bytes.
+    theorem lines_after(own: Rights, base: Linear, k, n: Nat, xs, ls: Code, size: code_size(xs) == n, h: Lines(own, after_bytes(after_bytes(base, k), code_size(xs)), ls)): Lines(own, after_bytes(base, k + n), ls) { eq_subst_r(|a: Linear| Lines(own, a, ls), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, size), after_two(base, k, n)), h) }
+
+    theorem low_code(own: Rights, sound: Rights::Sound(own), base: Linear, at_: Placing(), size: Option<Nat> → Nat, is_: SizeIs(at_, size), k: Nat, to: Nat → Nat, next: Option<Nat>, end: Low(after_bytes(base, k + size(next))), h: Lines(own, after_bytes(base, k), at_(k, to, next))): Low(after_bytes(base, k)) { low_start(own, sound, _, _, h, low_at(_, _, chain(map_eq(after_bytes(after_bytes(base, k)), _, _, is_(k, to, next)), after_two(base, k, _)), end)) }
+
     theorem first_line(own: Rights, la: Linear, l: AsmLine, ls: Code, h: Lines(own, la, Cons(l, ls))): Pair<Lines(own, la, [l]), Lines(own, past_line(la, l.bytes), ls)> { (((h.fst.fst, ()), (h.snd.fst, ())), (h.fst.snd, h.snd.snd)) }
 
-    theorem arms_joined(own: Rights, sound: Rights::Sound(own), a: Arms, c: Cond, yes, no: Placing(), m, n: Option<Nat> → Nat, laid_yes, laid_no: Linear → (Nat → Linear) → Sort, ends_yes, ends_no: Option<Nat>, are: ArmsAre(a, ends_yes, ends_no), go_yes: (l: Nat) → ends_yes == Some(l) → (to: Nat → Linear) → laid_yes(to(l), to), go_no: (l: Nat) → ends_no == Some(l) → (to: Nat → Linear) → laid_no(to(l), to), sizes_yes: SizeIs(yes, m), sizes_no: SizeIs(no, n), joined_yes: Joined(own, yes, m, laid_yes), joined_no: Joined(own, no, n, laid_no), la: Linear, to: Nat → Linear, next: Option<Nat>, low: LowLabels(to), low_end: Low(after_bytes(la, 6 + arms_size(a, m, n, next))), ends: NextAt(next, to, after_bytes(la, 6 + arms_size(a, m, n, next))), h: Lines(own, la, arms_lines(a, c, m(None), yes, no)(la, to, next))): Arrive(own, la, c, |a| laid_yes(a, to), |b| laid_no(b, to)) {
-        let k = after_bytes(la, 6);
-        have start: (at_: Placing()) → (size: Option<Nat> → Nat) → SizeIs(at_, size) → (la: Linear) → (next: Option<Nat>) → Low(after_bytes(la, size(next))) → Lines(own, la, at_(la, to, next)) → Low(la) = |at_, size, is_, la, next, end, h| low_start(own, sound, la, _, h, eq_subst_l(|n: Nat| Low(after_bytes(la, n)), is_(la, to, next), end));
+    theorem both_ends(k, t, s: Nat): k + ((t + 6) + s) == (k + t) + (6 + s) { by omega }
+
+    theorem arms_joined(own: Rights, sound: Rights::Sound(own), base: Linear, a: Arms, c: Cond, yes, no: Placing(), m, n: Option<Nat> → Nat, laid_yes, laid_no: Linear → (Nat → Linear) → Sort, ends_yes, ends_no: Option<Nat>, are: ArmsAre(a, ends_yes, ends_no), go_yes: (l: Nat) → ends_yes == Some(l) → (to: Nat → Linear) → (x: Linear) → to(l) == x → laid_yes(x, to), go_no: (l: Nat) → ends_no == Some(l) → (to: Nat → Linear) → (x: Linear) → to(l) == x → laid_no(x, to), sizes_yes: SizeIs(yes, m), sizes_no: SizeIs(no, n), joined_yes: Joined(own, base, yes, m, laid_yes), joined_no: Joined(own, base, no, n, laid_no), k: Nat, to: Nat → Nat, far: Nat → Linear, agree: Agrees(base, to, far), next: Option<Nat>, low: LowLabels(far), low_end: Low(after_bytes(base, k + (6 + arms_size(a, m, n, next)))), ends: NextAt(next, to, k + (6 + arms_size(a, m, n, next))), h: Lines(own, after_bytes(base, k), arms_lines(a, c, m(None), yes, no)(k, to, next))): Arrive(own, after_bytes(base, k), c, |a| laid_yes(a, far), |b| laid_no(b, far)) {
+        let lands = |l: Nat| low_at(_, _, flip(agree(l)), low(l));
         match a generalizing (are, low_end, ends, h) {
             yes_leaves(l) => {
-                let two = first_line(own, la, _, _, h);
-                let end = after_two(la, 6, n(next));
-                have low_end: Low(after_bytes(k, n(next))) = low_at(_, _, end, low_end);
-                let low_k = start(no, n, sizes_no, k, next, low_end, two.snd);
-                ⟨to(l), k, ((low(l), low_k), (Inl(if_forks(own, la, c, to(l), k, two.fst, Joins::here(Refl()))), (go_yes(l, are, to), joined_no(k, to, next, low, low_end, eq_subst_l(NextAt(next, to), end, ends), two.snd))))⟩
+                let two = first_line(own, _, _, _, h);
+                let end = add_assoc_r(k, 6, n(next));
+                have low_end: Low(after_bytes(base, (k + 6) + n(next))) = low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end);
+                have at_: Lines(own, after_bytes(base, k + 6), no(k + 6, to, next)) = eq_subst_r(|a: Linear| Lines(own, a, no(k + 6, to, next)), after_two(base, k, 6), two.snd);
+                let low_k = low_code(own, sound, base, no, n, sizes_no, k + 6, to, next, low_end, at_);
+                ⟨after_bytes(base, to(l)), after_bytes(base, k + 6), ((lands(l), low_k), (Inl(if_forks(own, base, k, c, to(l), _, two.fst, Joins::here(Refl()))), (go_yes(l, are, far, _, agree(l)), joined_no(k + 6, to, far, agree, next, low, low_end, eq_subst_r(NextAt(next, to), end, ends), at_))))⟩
             },
             no_leaves(l) => {
-                let two = first_line(own, la, _, _, h);
-                let end = after_two(la, 6, m(next));
-                have low_end: Low(after_bytes(k, m(next))) = low_at(_, _, end, low_end);
-                let low_k = start(yes, m, sizes_yes, k, next, low_end, two.snd);
-                ⟨k, to(l), ((low_k, low(l)), (Inr(if_forks(own, la, opposite(c), to(l), k, two.fst, Joins::here(Refl()))), (joined_yes(k, to, next, low, low_end, eq_subst_l(NextAt(next, to), end, ends), two.snd), go_no(l, are, to))))⟩
+                let two = first_line(own, _, _, _, h);
+                let end = add_assoc_r(k, 6, m(next));
+                have low_end: Low(after_bytes(base, (k + 6) + m(next))) = low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end);
+                have at_: Lines(own, after_bytes(base, k + 6), yes(k + 6, to, next)) = eq_subst_r(|a: Linear| Lines(own, a, yes(k + 6, to, next)), after_two(base, k, 6), two.snd);
+                let low_k = low_code(own, sound, base, yes, m, sizes_yes, k + 6, to, next, low_end, at_);
+                ⟨after_bytes(base, k + 6), after_bytes(base, to(l)), ((low_k, lands(l)), (Inr(if_forks(own, base, k, opposite(c), to(l), _, two.fst, Joins::here(Refl()))), (joined_yes(k + 6, to, far, agree, next, low, low_end, eq_subst_r(NextAt(next, to), end, ends), at_), go_no(l, are, far, _, agree(l)))))⟩
             },
             neither => {
-                let two = first_line(own, la, _, _, h);
-                let j = after_bytes(k, m(None));
-                let parts = lines_append(own, k, _, _, two.snd);
-                have at_j: Lines(own, j, no(j, to, next)) = eq_subst_r(|s: Nat| Lines(own, after_bytes(k, s), no(j, to, next)), sizes_yes(k, to, None), parts.snd);
-                have end: after_bytes(j, n(next)) == after_bytes(la, 6 + (m(None) + n(next))) = chain(after_two(k, m(None), n(next)), after_two(la, 6, m(None) + n(next)));
-                have low_end: Low(after_bytes(j, n(next))) = low_at(_, _, end, low_end);
-                let low_j = start(no, n, sizes_no, j, next, low_end, at_j);
-                let low_k = start(yes, m, sizes_yes, k, None, low_j, parts.fst);
-                ⟨k, j, ((low_k, low_j), (Inr(if_forks(own, la, opposite(c), j, k, two.fst, Joins::here(Refl()))), (joined_yes(k, to, None, low, low_j, (), parts.fst), joined_no(j, to, next, low, low_end, eq_subst_l(NextAt(next, to), end, ends), at_j))))⟩
+                let two = first_line(own, _, _, _, h);
+                let j = (k + 6) + m(None);
+                have at_: Lines(own, after_bytes(base, k + 6), append(yes(k + 6, to, None), no(j, to, next))) = eq_subst_r(|a: Linear| Lines(own, a, append(yes(k + 6, to, None), no(j, to, next))), after_two(base, k, 6), two.snd);
+                let parts = lines_append(own, _, _, _, at_);
+                have at_j: Lines(own, after_bytes(base, j), no(j, to, next)) = lines_after(own, base, k + 6, m(None), _, _, sizes_yes(k + 6, to, None), parts.snd);
+                have end: k + (6 + (m(None) + n(next))) == j + n(next) = chain(add_assoc_r(k, 6, _), add_assoc_r(k + 6, _, _));
+                have low_end: Low(after_bytes(base, j + n(next))) = low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end);
+                let low_j = low_code(own, sound, base, no, n, sizes_no, j, to, next, low_end, at_j);
+                let low_k = low_code(own, sound, base, yes, m, sizes_yes, k + 6, to, None, low_j, parts.fst);
+                ⟨after_bytes(base, k + 6), after_bytes(base, j), ((low_k, low_j), (Inr(if_forks(own, base, k, opposite(c), j, _, two.fst, Joins::here(Refl()))), (joined_yes(k + 6, to, far, agree, None, low, low_j, (), parts.fst), joined_no(j, to, far, agree, next, low, low_end, eq_subst_r(NextAt(next, to), end, ends), at_j))))⟩
             }
         }
     }
 
-    theorem go_laid<I, C, S>(own: Rights, { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>, l: Nat, p: leaves(f) == Some(l), to: Nat → Linear): Laid(own, w, f)(to(l), to) { eq_subst_l(|f: Native::Flow<I, C>| Laid(own, w, f)(to(l), to), leaves_is(f, l, p), Joins::here(Refl())) }
+    theorem go_laid<I, C, S>(own: Rights, { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>, l: Nat, p: leaves(f) == Some(l), to: Nat → Linear, x: Linear, q: to(l) == x): Laid(own, w, f)(x, to) { eq_subst_l(|f: Native::Flow<I, C>| Laid(own, w, f)(x, to), leaves_is(f, l, p), Joins::here(flip(q))) }
 
     // Lines that `place` made and that are in memory are joined. What is left to show
     // of a program is that the bytes of each line are right, and that they are there.
-    theorem place_joined<I, C, S>(own: Rights, sound: Rights::Sound(own), { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, m, w), f: Native::Flow<I, C>): Joined(own, place(z.ins, z.test, w.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f), Laid(own, w, f)) {
+    theorem place_joined<I, C, S>(own: Rights, sound: Rights::Sound(own), base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>): Joined(own, base, place(z.ins, z.test, z.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f), Laid(own, w, f)) {
         match f {
-            go(l) => |la, to, next, low, low_end, ends, h| go_joins(own, la, to(l), _, is_next(next, l), |p| next_is(next, l, to, _, ends, p), h, Refl()),
-            run(i, f) with (rest) => |la, to, next, low, low_end, ends, h| {
-                let parts = lines_append(own, la, _, _, h);
-                let k = after_bytes(la, z.ins(i));
-                have size: code_size(w.lines(la, i)) == z.ins(i) = z.ins_right(i, la);
-                have at_: past_lines(la, w.lines(la, i)) == k = chain(past_size(la, _), map_eq(after_bytes(la), _, _, size));
-                have rest_: Laid(own, w, f)(k, to) = rest(k, to, next, low, low_at(_, _, after_two(la, _, _), low_end), eq_subst_l(NextAt(next, to), after_two(la, _, _), ends), eq_subst_r(|n: Nat| Lines(own, after_bytes(la, n), place(z.ins, z.test, w.lines, w.test, w.cond, f)(k, to, next)), size, parts.snd));
-                (parts.fst, eq_subst_l(|a: Linear| Laid(own, w, f)(a, to), at_, rest_))
+            go(l) => |k, to, far, agree, next, low, low_end, ends, h| eq_subst_l(|a: Linear| Joins(own, after_bytes(base, k), a), agree(l), go_joins(own, base, k, to(l), _, is_next(next, l), |p| next_is(next, l, to, _, ends, p), h, Refl())),
+            run(i, f) with (rest) => |k, to, far, agree, next, low, low_end, ends, h| {
+                let parts = lines_append(own, _, _, _, h);
+                let end = add_assoc_r(k, z.ins(i), flow_size(z.ins, z.test, f)(next));
+                have at_: past_lines(after_bytes(base, k), z.lines(k, i)) == after_bytes(base, k + z.ins(i)) = chain(past_size(_, _), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, z.ins_right(i, k)), after_two(base, k, _)));
+                have rest_: Laid(own, w, f)(after_bytes(base, k + z.ins(i)), far) = rest(k + z.ins(i), to, far, agree, next, low, low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end), eq_subst_r(NextAt(next, to), end, ends), lines_after(own, base, k, z.ins(i), _, _, z.ins_right(i, k), parts.snd));
+                ⟨z.lines(k, i), ((z.writes(i, k), parts.fst), eq_subst_l(|a: Linear| Laid(own, w, f)(a, far), at_, rest_))⟩
             },
-            branch(c, a, b) with (yes, no) => |la, to, next, low, low_end, ends, h| {
-                let parts = lines_append(own, la, _, _, h);
-                let k = after_bytes(la, z.test(c));
-                have at_: past_lines(la, w.test(c)) == k = chain(past_size(la, _), map_eq(after_bytes(la), _, _, z.test_right(c)));
+            branch(c, a, b) with (yes, no) => |k, to, far, agree, next, low, low_end, ends, h| {
+                let parts = lines_append(own, _, _, _, h);
+                let j = k + z.test(c);
+                have at_: past_lines(after_bytes(base, k), w.test(c)) == after_bytes(base, j) = chain(past_size(_, _), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, z.test_right(c)), after_two(base, k, _)));
                 let ways = arms_if(leaves(a), leaves(b), next);
                 let size = arms_size(ways, flow_size(z.ins, z.test, a), flow_size(z.ins, z.test, b), next);
-                have end: after_bytes(k, 6 + size) == after_bytes(la, (z.test(c) + 6) + size) = chain(after_two(la, _, _), map_eq(after_bytes(la), _, _, add_assoc_r(z.test(c), 6, size)));
-                have arms: Arrive(own, k, w.cond(c), |x| Laid(own, w, a)(x, to), |x| Laid(own, w, b)(x, to)) = arms_joined(own, sound, ways, w.cond(c), _, _, _, _, Laid(own, w, a), Laid(own, w, b), leaves(a), leaves(b), arms_are(leaves(a), leaves(b), next), |l, p, to| go_laid(own, w, a, l, p, to), |l, p, to| go_laid(own, w, b, l, p, to), place_size(own, z, a), place_size(own, z, b), yes, no, k, to, next, low, low_at(_, _, end, low_end), eq_subst_l(NextAt(next, to), end, ends), eq_subst_r(|n: Nat| Lines(own, after_bytes(la, n), arms_lines(ways, w.cond(c), flow_size(z.ins, z.test, a)(None), place(z.ins, z.test, w.lines, w.test, w.cond, a), place(z.ins, z.test, w.lines, w.test, w.cond, b))(k, to, next)), z.test_right(c), parts.snd));
-                (parts.fst, eq_subst_l(|x: Linear| Arrive(own, x, w.cond(c), |x| Laid(own, w, a)(x, to), |x| Laid(own, w, b)(x, to)), at_, arms))
+                have end: k + ((z.test(c) + 6) + size) == j + (6 + size) = both_ends(k, z.test(c), size);
+                have arms: Arrive(own, after_bytes(base, j), w.cond(c), |x| Laid(own, w, a)(x, far), |x| Laid(own, w, b)(x, far)) = arms_joined(own, sound, base, ways, w.cond(c), _, _, _, _, Laid(own, w, a), Laid(own, w, b), leaves(a), leaves(b), arms_are(leaves(a), leaves(b), next), |l, p, to, x, q| go_laid(own, w, a, l, p, to, x, q), |l, p, to, x, q| go_laid(own, w, b, l, p, to, x, q), place_size(own, base, z, a), place_size(own, base, z, b), yes, no, j, to, far, agree, next, low, low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end), eq_subst_r(NextAt(next, to), end, ends), lines_after(own, base, k, z.test(c), _, _, z.test_right(c), parts.snd));
+                (parts.fst, eq_subst_l(|x: Linear| Arrive(own, x, w.cond(c), |x| Laid(own, w, a)(x, far), |x| Laid(own, w, b)(x, far)), at_, arms))
             },
-            block(a, b) with (first, then) => |la, to, next, low, low_end, ends, h| {
-                let parts = lines_append(own, la, _, _, h);
-                let k = after_bytes(la, flow_size(z.ins, z.test, a)(Some(0)));
-                have there: Lines(own, k, place(z.ins, z.test, w.lines, w.test, w.cond, b)(k, to, next)) = eq_subst_r(|n: Nat| Lines(own, after_bytes(la, n), place(z.ins, z.test, w.lines, w.test, w.cond, b)(k, to, next)), place_size(own, z, a)(la, _, _), parts.snd);
-                have low_end: Low(after_bytes(k, flow_size(z.ins, z.test, b)(next))) = low_at(_, _, after_two(la, _, _), low_end);
-                have low_k: Low(k) = low_start(own, sound, k, _, there, eq_subst_l(|n: Nat| Low(after_bytes(k, n)), place_size(own, z, b)(k, to, next), low_end));
-                ⟨k, (low_k, (first(la, _, Some(0), low_with(k, to, low_k, low), low_k, Refl(), parts.fst), then(k, to, next, low, low_end, eq_subst_l(NextAt(next, to), after_two(la, _, _), ends), there)))⟩
+            block(a, b) with (first, then) => |k, to, far, agree, next, low, low_end, ends, h| {
+                let parts = lines_append(own, _, _, _, h);
+                let j = k + flow_size(z.ins, z.test, a)(Some(0));
+                have there: Lines(own, after_bytes(base, j), place(z.ins, z.test, z.lines, w.test, w.cond, b)(j, to, next)) = lines_after(own, base, k, _, _, _, place_size(own, base, z, a)(k, _, _), parts.snd);
+                have end: k + (flow_size(z.ins, z.test, a)(Some(0)) + flow_size(z.ins, z.test, b)(next)) == j + flow_size(z.ins, z.test, b)(next) = add_assoc_r(k, _, _);
+                have low_end: Low(after_bytes(base, j + flow_size(z.ins, z.test, b)(next))) = low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end);
+                have low_j: Low(after_bytes(base, j)) = low_code(own, sound, base, _, _, place_size(own, base, z, b), j, to, next, low_end, there);
+                ⟨after_bytes(base, j), (low_j, (first(k, _, _, agrees_with(base, to, far, agree, j), Some(0), low_with(_, far, low_j, low), low_j, Refl(), parts.fst), then(j, to, far, agree, next, low, low_end, eq_subst_r(NextAt(next, to), end, ends), there)))⟩
             },
-            repeat(a) with (body) => |la, to, next, low, low_end, ends, h| {
-                have low_la: Low(la) = low_start(own, sound, la, _, h, eq_subst_l(|n: Nat| Low(after_bytes(la, n)), place_size(own, z, a)(la, _, next_in(next)), low_end));
-                ⟨la, (low_la, (Joins::here(Refl()), body(la, _, next_in(next), low_with(la, to, low_la, low), low_end, next_inside(next, la, to, _, ends), h)))⟩
+            repeat(a) with (body) => |k, to, far, agree, next, low, low_end, ends, h| {
+                have low_k: Low(after_bytes(base, k)) = low_code(own, sound, base, place(z.ins, z.test, z.lines, w.test, w.cond, a), flow_size(z.ins, z.test, a), place_size(own, base, z, a), k, _, next_in(next), low_end, h);
+                ⟨after_bytes(base, k), (low_k, (Joins::here(Refl()), body(k, _, _, agrees_with(base, to, far, agree, k), next_in(next), low_with(_, far, low_k, low), low_end, next_inside(next, k, to, _, ends), h)))⟩
             }
         }
     }
