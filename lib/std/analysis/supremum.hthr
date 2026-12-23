@@ -42,6 +42,8 @@ namespace IsSup<K: OrderedField>({ s: K → Sort }, { u: K }) {
     }
 }
 
+register rw IsSup::congr;
+
 // The limit of `xs` is the least upper bound of what stays below `xs` from some
 // place on.
 fn EventuallyBelow<K: OrderedField>(xs: Nat → K, y: K) → Sort { Eventually(λ n => y <= xs(n)) }

@@ -11,6 +11,7 @@ mod decreases;
 mod tactics;
 mod plainer;
 mod scope;
+mod goals;
 mod print;
 mod read_back;
 mod hooks;
@@ -78,6 +79,21 @@ impl PartialEq for Error {
 }
 impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
+
+    /// The cases that one proof fails in, as one error.
+    fn each(by: &str, failed: Vec<(String, Box<Error>)>, of: usize, what: &str) -> Option<Box<Error>> {
+        let count = failed.len();
+        let text = |e: &Error| e.shown.as_deref().unwrap_or(&e.message).replace('\n', "\n    ");
+        let mut failed = failed.into_iter();
+        let (case, mut first) = failed.next()?;
+        let mut all = format!("{by} fails in {count} of {of} {what}\n  {case}\n    {}", text(&first));
+        for (case, e) in failed { all += &format!("\n  {case}\n    {}", text(&e)); }
+        first.shown = Some(all.into());
+        Some(first)
+    }
+
+    /// Whether the declaration has to begin again, with what a tactic needs.
+    fn wants_more(&self) -> bool { [tactics::SYNC, hooks::SYNC, omega::MISSING_ARITHMETIC].contains(&&*self.message) }
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
@@ -236,6 +252,12 @@ impl Parameter {
             Some(Label::Inline(key)) => Names::inline(name).as_ref() == Some(key),
             Some(Label::Long(s)) => &**s == name,
             None => false,
+        }
+    }
+    fn label(&self) -> Option<&str> {
+        match self.name.as_ref()? {
+            Label::Inline(key) => Some(Names::spelling(key)),
+            Label::Long(s) => Some(s),
         }
     }
 }
@@ -841,7 +863,7 @@ impl Module {
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
         let modes: Vec<_> =
-            if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
+            if instance || matches!(item, Item::Theorem(..)) || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                 h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
             } else {
                 vec![]
@@ -1103,7 +1125,7 @@ impl<'a> Elab<'a, '_> {
     /// goal still have to supply is left open for [Self::settle]. `rest` is the
     /// type of the call after it.
     fn argument(&mut self, mut i: Index, (t, rest): (E, E), d: usize) -> Result<E> {
-        while let X::Group(x) = self.ast[i].kind { i = x; }
+        while let X::Group(x) = self.ast[i].kind && !self.is_named_goal(i, x) { i = x; }
         let hole = match &self.ast[i].kind {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
@@ -1126,7 +1148,7 @@ impl<'a> Elab<'a, '_> {
     /// Leave an argument until the type of the whole call has been compared
     /// with what is expected.
     fn leave(&mut self, mut source: Index, (ty, rest): (E, E), d: usize) -> Result<E> {
-        while let X::Group(x) = self.ast[source].kind { source = x; }
+        while let X::Group(x) = self.ast[source].kind && !self.is_named_goal(source, x) { source = x; }
         if self.a.unsolved(ty)? == 0 { return self.argument(source, (ty, rest), d) }
         let hole = if matches!(self.ast[source].kind, X::Hole(None)) { self.implicit(ty)? } else { self.a.fresh(self.ctx, ty)? };
         let proof = self.proving && !self.gives_data(rest);
@@ -1352,7 +1374,7 @@ impl<'a> Elab<'a, '_> {
                 if self.waiting { return Err(e) }
                 // A tactic can look for the proofs that `_` stands for, so put
                 // those aside and try it again.
-                let holes: Vec<_> = self.late.extract_if(base.., |l| matches!(self.ast[l.source].kind, X::Hole(_))).collect();
+                let holes: Vec<_> = self.late.extract_if(base.., |l| matches!(self.ast[l.source].kind, X::Hole(None))).collect();
                 if !holes.is_empty() {
                     for l in holes { self.leave_open(l.source, l.ty, l.hole, l.proof, None); }
                     self.late.push(Late { source, ty, hole, depth, proof, failed: None });
@@ -1374,7 +1396,8 @@ impl<'a> Elab<'a, '_> {
                 continue;
             }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
-            if matches!(self.ast[source].kind, X::Hole(_)) {
+            if let X::Hole(Some(name)) = self.ast[source].kind { return Err(self.hole(Some(name.kind), ty).at(self.ast[source].span)) }
+            if matches!(self.ast[source].kind, X::Hole(None)) {
                 let found = self.a.whnf(self.module, hole, d)?;
                 if self.a.open_head(found) { self.leave_open(source, ty, hole, proof, None); }
                 continue;
@@ -1425,7 +1448,10 @@ impl<'a> Elab<'a, '_> {
             X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
             // This call ran before its statement.
             X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
-            X::Group(x) => return self.check_at(*x, t, d + 1, body),
+            &X::Group(x) => {
+                if self.is_named_goal(i, x) { self.only_a_proof(i, t)?; }
+                return self.check_at(x, t, d + 1, body)
+            }
             X::Block(ss, Some(x)) if ss.is_empty() => return self.check_at(*x, t, d + 1, body),
             X::Block(ss, tail) => return Ok(self.local_block(ss, *tail, Some(t), &[], d + 1)?.0),
             X::Tuple(xs) if xs.is_empty() => {
@@ -1535,6 +1561,8 @@ impl<'a> Elab<'a, '_> {
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
             }
+            X::Call(h, args) if self.name(*h) == Some(":apply") => return self.goals(args, t, d + 1),
+            X::Call(h, args) if self.name(*h) == Some(":rw") => return self.rw_step(args, t, d + 1),
             X::Call(h, args) if let Some(steps) = self.steps(*h, args) => {
                 let (x, u) = self.calculation(steps, d + 1)?;
                 return self.proved(x, u, t);
@@ -1826,7 +1854,11 @@ impl<'a> Elab<'a, '_> {
         let (x, t) = match &self.ast[i].kind {
             X::By(block) => return self.by_alone(*block, d),
             X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),
-            X::Group(x) => return self.infer_open(*x, d),
+            &X::Group(x) => {
+                let found = self.infer_open(x, d)?;
+                if self.is_named_goal(i, x) { self.only_a_proof(i, found.1)?; }
+                return Ok(found)
+            }
             X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),
             X::Match(x, n, motive, arms) if n.is_empty() => {
                 return self.cases((*x, n), arms, *motive, None, d);
@@ -1897,6 +1929,9 @@ impl<'a> Elab<'a, '_> {
             }
             X::Path(_) => return self.call(i, &[], false, d),
             X::Call(h, args) if let Some(steps) = self.steps(*h, args) => return self.calculation(steps, d),
+            X::Call(h, args) if self.name(*h) == Some(":rw_in") => return self.rw_hypothesis(args, d + 1),
+            X::Call(h, _) if matches!(self.name(*h), Some(":apply" | ":rw")) =>
+                return Err(tactics::err(format!("`{}` works on a goal, and nothing here says what to prove", &self.name(*h).unwrap()[1..]))),
             X::Call(h, args) if let [a, b] = args.as_slice()
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);

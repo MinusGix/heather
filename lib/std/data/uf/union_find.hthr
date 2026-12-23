@@ -304,7 +304,7 @@ theorem uf_count_roots_le(ps: List<Nat>, k: Nat): uf_count_roots(ps, k) <= k {
     }
 }
 
-theorem uf_components_le_len(s: UnionFind, h: UFValid(s)): s.comps <= s.n = by rw_then(-h.snd.snd.snd, uf_count_roots_le(s.parent, s.n));
+theorem uf_components_le_len(s: UnionFind, h: UFValid(s)): s.comps <= s.n { rw(-h.snd.snd.snd); uf_count_roots_le(s.parent, s.n) }
 
 theorem uf_count_fixed(ps: List<Nat>, k: Nat): ((i: Nat) → i < k → i == uf_read(ps, i)) → uf_count_roots(ps, k) == k {
     match k {
@@ -384,7 +384,7 @@ theorem uf_find_compress_direct(s: UnionFind, i: Nat, h: UFValid(s), u: i < s.n)
 // Pushing a singleton preserves every old edge and adds exactly one root.
 theorem uf_snoc_old(xs: List<Nat>, x, n, i: Nat, e: len(xs) == n, u: i < n): uf_read(append(xs, [x]), i) == uf_read(xs, i) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_append_lt(xs, [x], i, J(|j: Nat, p: n == j| i < j, u, nflip(e)))) }
 
-theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(xs, [x]), n) == x = by rw_then(-e, cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), list_nth_snoc_here(xs, x)));
+theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(xs, [x]), n) == x { rw(-e); cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), list_nth_snoc_here(xs, x)) }
 
 theorem uf_snoc_inc(m, n: Nat, e: m == n): m + 1 == Succ(n) = by omega;
 

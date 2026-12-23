@@ -41,7 +41,7 @@ theorem range_ext<A>(op: A → A → A, u: A, n: Nat, f, g: Nat → A, h: (k: Na
     }
 }
 
-theorem range_eq<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n, k: Nat, f: Nat → A, h: n == k): rel(rangeFold(op, m.unit, n, f), rangeFold(op, m.unit, k, f)) = by rw_then(-h, m.refl(rangeFold(op, m.unit, n, f)));
+theorem range_eq<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n, k: Nat, f: Nat → A, h: n == k): rel(rangeFold(op, m.unit, n, f), rangeFold(op, m.unit, k, f)) { rw(-h); m.refl(rangeFold(op, m.unit, n, f)) }
 
 theorem range_unit<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: Nat, f: Nat → A): ((k: Nat) → k < n → rel(f(k), m.unit)) → rel(rangeFold(op, m.unit, n, f), m.unit) {
     match n {

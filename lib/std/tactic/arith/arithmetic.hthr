@@ -242,7 +242,7 @@ theorem natRightZero(i: Nat): i + 0 == i = ring();
 
 theorem nnNext(i, j: Nat): Succ(Succ(i + j)) + 0 == Succ(i) + Succ(j) = ring();
 
-theorem adjustRep(x: Int, p, n, u, v: Nat, h: Represents(x, p, n), a: u == p, b: v == n): Represents(x, u, v) = by rw_then(b, a, h);
+theorem adjustRep(x: Int, p, n, u, v: Nat, h: Represents(x, p, n), a: u == p, b: v == n): Represents(x, u, v) { rw(b, a); h }
 
 theorem succRight(a, b: Nat): a + Succ(b) == Succ(a + b) = ring();
 

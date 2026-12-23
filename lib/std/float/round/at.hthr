@@ -381,7 +381,7 @@ theorem round_choose_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int
 
 theorem round_quot_at_defeq(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int): round_quot_at(F, mode, neg, n, d, e, s) == choose_round(F, quot_over(F, n, d, s), round_quot_grid(F, mode, neg, n, d, e), quot_pick(F, mode, neg, n, d, e, s, ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F)))) = Refl();
 
-theorem round_quot_at_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int): SignIs(F, round_quot_at(F, mode, neg, n, d, e, s), neg) = by rw_then(round_quot_at_defeq(F, mode, neg, n, d, e, s), round_choose_sign(F, mode, neg, n, d, e, s, ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))));
+theorem round_quot_at_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int): SignIs(F, round_quot_at(F, mode, neg, n, d, e, s), neg) { rw(round_quot_at_defeq(F, mode, neg, n, d, e, s)); round_choose_sign(F, mode, neg, n, d, e, s, ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))) }
 
 theorem round_quot_sign(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int): SignIs(F, round_quot(F, mode, neg, n, d, e), neg) = round_quot_at_sign(F, mode, neg, n, d, e, quot_shift(F, n, d));
 

@@ -154,7 +154,7 @@ namespace BitVec {
 
 // Reduction modulo the width is precisely the equivalence induced by ofNat.
 namespace BitVec {
-    theorem toNat_ofNat_le(n, x: Nat): toNat(ofNat(x, n := n)) <= x = by rw_then(-nflip(toNat_ofNat_mod(n, x)), mod_le(x, bv_limit(n)));
+    theorem toNat_ofNat_le(n, x: Nat): toNat(ofNat(x, n := n)) <= x { rw(-nflip(toNat_ofNat_mod(n, x))); mod_le(x, bv_limit(n)) }
 
     theorem ofNat_modeq(n, x, y: Nat, h: mod(x, bv_limit(n)) == mod(y, bv_limit(n))): ofNat(x, n := n) == ofNat(y, n := n) { toNat_inj(ofNat(x, n := n), ofNat(y, n := n), nchain(toNat_ofNat_mod(n, x), nchain(h, nflip(toNat_ofNat_mod(n, y))))) }
 

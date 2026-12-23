@@ -16,6 +16,15 @@ mod linear;
 mod ordered;
 mod read;
 mod relation;
+mod step;
+
+/// Refuse a rule that the tactic could never use.
+pub(super) fn rule(tactic: &str, name: &str, ty: &heather_k1::Expr) -> Result<()> {
+    if tactic == "rw" && !step::respects(ty) {
+        return Err(err(format!("`{name}` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values, as `add_congr` and `lt_congr` do")))
+    }
+    Ok(())
+}
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -403,7 +412,7 @@ impl Elab<'_, '_> {
 
     /// The names in scope and their types. One that a later name hides is
     /// listed only if something shown here is about it.
-    fn format_context(&mut self, goal: &str) -> String {
+    pub(super) fn format_context(&mut self, goal: &str) -> String {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {

@@ -397,7 +397,7 @@ fn payload_width(w: Width) → Nat {
 
 theorem bound_pow(code, bnd, limit: Nat, h: Bool::IsTrue(leb(Succ(code), bnd)), le: bnd <= limit): code < limit { le_trans(Succ(code), bnd, limit, le_of_leb(Succ(code), bnd, eq_true_of_is_true(leb(Succ(code), bnd), h)), le) }
 
-theorem utf8_power_le(n, x: Nat, e: n == x): x <= n = by rw_then(-nflip(e), le_refl(x));
+theorem utf8_power_le(n, x: Nat, e: n == x): x <= n { rw(-nflip(e)); le_refl(x) }
 
 // Keep conversion bounded by checking one subtraction per certificate.
 struct Utf8Sum(a, b, c: Nat) {

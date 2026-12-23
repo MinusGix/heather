@@ -204,7 +204,7 @@ theorem ccHigh(r: Nat, a: CCActive(34 + r)): Empty { impossible(34 + r, 34, a.hi
 
 theorem ccAddZero(n: Nat): n + 0 == n { sysvZero(n) }
 
-theorem ccAddSucc(n, m, r: Nat, h: Succ(n) == m): n + Succ(r) == m + r = by rw_then(-h, shiftNext(n, r));
+theorem ccAddSucc(n, m, r: Nat, h: Succ(n) == m): n + Succ(r) == m + r { rw(-h); shiftNext(n, r) }
 
 fn ccCase(p: Nat → Sort, n, m: Nat, h: Succ(n) == m, zero: p(n), succ: Pi(|r: Nat| p(m + r)), r: Nat) → p(n + r) {
     match r {

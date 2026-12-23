@@ -75,3 +75,5 @@ namespace Semiring<K: Semiring> {
         )
     }
 }
+
+register rw Semiring::sum_congr;

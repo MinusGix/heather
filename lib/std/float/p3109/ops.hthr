@@ -444,7 +444,7 @@ theorem quot_grid_scaled(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, la
 
 theorem quot_grid_def(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int): round_divmod(F, mode, neg, isub(qmin(F), OfNat(1)), ldiv(quot_num(n, isub(e, isub(qmin(F), OfNat(1)))), quot_den(d, isub(e, isub(qmin(F), OfNat(1)))))) == round_quot_grid(F, mode, neg, n, d, e) = Refl();
 
-theorem quot_grid_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) = by rw_then(-quot_grid_def(F, mode, neg, n, d, e), quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F)));
+theorem quot_grid_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) { rw(-quot_grid_def(F, mode, neg, n, d, e)); quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F)) }
 
 theorem quot_pick_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, slow: Float(F), c: Int, dm: DivMod, grid: P(slow), h: SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm)))): P(choose_round(F, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow)) = quot_choice(F, P, quot_wide(F, dm), round_divmod(F, mode, neg, c, dm), slow, |w: quot_wide(F, dm) == true| quot_divmod_correct(F, mode, x, P, law, neg, c, dm, h, quot_short_fine(F, dm, c, w)), |short: quot_wide(F, dm) == false| grid);
 
@@ -454,7 +454,7 @@ theorem quot_try_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, la
 
 theorem quot_at_def(F: Format, mode: Mode, neg: Bool, n, d: Nat, e, s: Int): round_quot_at(F, mode, neg, n, d, e, s) == quot_try(F, mode, neg, round_quot_grid(F, mode, neg, n, d, e), isub(e, s), quot_over(F, n, d, s), ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F))) = Refl();
 
-theorem quot_at_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g, s: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) → P(round_quot_at(F, mode, neg, n, d, e, s)) = by rw_then(quot_at_def(F, mode, neg, n, d, e, s), quot_try_correct(F, mode, x, P, law, neg, round_quot_grid(F, mode, neg, n, d, e), isub(e, s), quot_over(F, n, d, s), ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F)), quot_fast_brackets(F, x, neg, n, d, e, g, s, dp, h)));
+theorem quot_at_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g, s: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): P(round_quot_grid(F, mode, neg, n, d, e)) → P(round_quot_at(F, mode, neg, n, d, e, s)) { rw(quot_at_def(F, mode, neg, n, d, e, s)); quot_try_correct(F, mode, x, P, law, neg, round_quot_grid(F, mode, neg, n, d, e), isub(e, s), quot_over(F, n, d, s), ldiv_fuel(quot_num(n, s), quot_den(d, s), quot_bits(F)), quot_fast_brackets(F, x, neg, n, d, e, g, s, dp, h)) }
 
 theorem quot_def(F: Format, mode: Mode, neg: Bool, n, d: Nat, e: Int): round_quot(F, mode, neg, n, d, e) == round_quot_at(F, mode, neg, n, d, e, quot_shift(F, n, d)) = Refl();
 
@@ -462,7 +462,7 @@ struct QuotientEvidence(F: Format, m: Mode, P: Float(F) → Sort, neg: Bool, n, 
     valid: P(round_quot(F, m, neg, n, d, e))
 }
 
-theorem round_quot_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): QuotientEvidence(F, mode, P, neg, n, d, e) = QuotientEvidence::mk(by rw_then(quot_def(F, mode, neg, n, d, e), quot_at_correct(F, mode, x, P, law, neg, n, d, e, g, quot_shift(F, n, d), dp, h, by rw_then(-quot_grid_def(F, mode, neg, n, d, e), quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F))))));
+theorem round_quot_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): QuotientEvidence(F, mode, P, neg, n, d, e) = QuotientEvidence::mk({ rw(quot_def(F, mode, neg, n, d, e)); quot_at_correct(F, mode, x, P, law, neg, n, d, e, g, quot_shift(F, n, d), dp, h, { rw(-quot_grid_def(F, mode, neg, n, d, e)); quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F)) }) });
 
 theorem quot_fraction(n, j: Nat): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNat(0), OfNat(0)) {
     let x = Rat::mk(OfNat(n), j);

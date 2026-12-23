@@ -1,0 +1,203 @@
+// The examples of docs/language/working-on-goals-design.md. The library has
+// most of these theorems too, with the proof that the design starts from.
+import std::algebra::order;
+import std::algebra::ordered_ring;
+import std::algebra::ring::sums;
+import std::analysis::calculus::integral;
+import std::analysis::calculus::mean_value;
+import std::analysis::supremum;
+import std::data::bitvec::bits;
+import std::data::graph::dijkstra;
+import std::num;
+
+// A goal has a name where it is used, and its proof comes later in the block.
+// That proof sees what is in scope at the use.
+theorem join_by_name<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(f, e, a, z, g), right: Patch(f, e, z, b, g)): Patch(f, e, a, b, g) {
+    λ u v c au uv vb near => {
+        Bound::of_either(v, z, ?below, ?above);
+        ?below := λ vz => left(u, v, c, au, uv, vz, near);
+        ?above := λ zv => {
+            Bound::of_either(u, z, ?across, ?beyond);
+            ?beyond := λ zu => right(u, v, c, zu, uv, vb, near);
+            ?across := λ uz => {
+                let first := left(u, z, c, au, uz, K.le_refl(z), λ w uw wz => near(w, uw, K.le_trans(wz, zv)));
+                let second := right(z, v, c, K.le_refl(z), zv, vb, λ w zw wv => near(w, K.le_trans(uz, zw), wv));
+                by linarith(first, second)
+            };
+        };
+    }
+}
+
+theorem mean_value<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → K }, { m: K }, cv: Convex(d), hf: Deriv(d, f, p), bp: Bounded(d, p, m), { a, b: K }, da: d(a), db: d(b), ab: a <= b): Bound(f(b) - f(a), m * (b - a)) {
+    have near: ∀ e: K, 0 < e → Bound(f(b) - f(a), (m + e) * (b - a)) := λ e he => {
+        let ⟨t, ht, error⟩ := hf(e, he);
+        by_halves(λ x y => Bound(f(y) - f(x), (m + e) * (y - x)), ht, cv, ?short, λ x y _ _ _ left right => by linarith(left, right), da, db, ab);
+        ?short := λ x y dx dy xy short => {
+            have hw: Bound(y - x, y - x) := by linarith;
+            by linarith(error(x, y, y - x, dx, dy, hw, short), Bound::mul(bp.right(x, dx), hw))
+        };
+    };
+    Bound::of_close(λ e he => {
+        let ⟨v, pv, hv⟩ := K.small_factor(K.sub_nonneg(ab), he);
+        by linarith(near(v, pv))
+    })
+}
+
+theorem max_exists<K: OrderedField + OrderComplete>(x, y: K): ∃ u: K, x <= u ∧ y <= u ∧ (∀ t: K, x <= t → y <= t → u <= t) {
+    have left: BelowBoth(x, y, x) := λ t hx hy => hx;
+    have right: BelowBoth(x, y, y) := λ t hx hy => hy;
+    let ⟨u, sup⟩ := K.located_sup(⟨x, left⟩, ⟨(x * x + 1) + (y * y + 1), ?above⟩, ?located);
+    ?above: UpperBound(BelowBoth(x, y), (x * x + 1) + (y * y + 1)) := λ z below => {
+        let hx := Bound::square_add_one(x);
+        let hy := Bound::square_add_one(y);
+        below(_, by linarith(hx, hy, Bound::nonneg(hy)), by linarith(hx, hy, Bound::nonneg(hx)))
+    };
+    ?located: UpperLocated(BelowBoth(x, y)) := λ a b ab => match K.lt_split(ab, x) {
+        Inl(low) => Inr(⟨x, left, low⟩),
+        Inr(hx) => match K.lt_split(ab, y) {
+            Inl(low) => Inr(⟨y, right, low⟩),
+            Inr(hy) => Inl(λ z below => below(b, K.le_of_lt(hx), K.le_of_lt(hy))),
+        },
+    };
+    ⟨u, sup.left(x, left), sup.left(y, right), λ t hx hy => IsSup::le_upper(sup, λ z below => below(t, hx, hy))⟩
+}
+
+theorem in_a_branch(a, b: Nat, h: a = b ∨ b = a): a = b {
+    match h { Inl(p) => ?same, Inr(p) => sym(b, a, ?turned) };
+    ?same := p;
+    ?turned := p;
+}
+
+theorem in_a_step(a, b, c: Nat, h: a < b): a + 1 <= b {
+    have ⟨low, same⟩ := (⟨?low, ?same⟩: a + 1 <= b ∧ c = c);
+    ?same := Refl();
+    ?low := by omega;
+    low
+}
+
+fn half_up(n: Nat, h: 0 < n) → Nat { n / 2 + 1 }
+
+fn after_one(n: Nat) → Nat { half_up(n + 1, ?positive); ?positive := by omega; }
+
+// After `apply`, the goals have the names of the parameters.
+theorem join_by_parameter<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(f, e, a, z, g), right: Patch(f, e, z, b, g)): Patch(f, e, a, b, g) {
+    λ u v c au uv vb near => {
+        apply Bound::of_either(v, z);
+        ?up := λ vz => left(u, v, c, au, uv, vz, near);
+        ?down: z <= v → Bound(c * (v - u) - (g(v) - g(u)), (e + e) * (v - u)) := λ zv => {
+            apply Bound::of_either(u, z, down := λ zu => right(u, v, c, zu, uv, vb, near));
+            λ uz => {
+                let first := left(u, z, c, au, uz, K.le_refl(z), λ w uw wz => near(w, uw, K.le_trans(wz, zv)));
+                let second := right(z, v, c, K.le_refl(z), zv, vb, λ w zw wv => near(w, K.le_trans(uz, zw), wv));
+                by linarith(first, second)
+            }
+        };
+    }
+}
+
+// One goal is left, and the rest of the block proves it.
+theorem band_comm(n: Nat, x, y: BitVec(n)): BitVec::band(x, y) = BitVec::band(y, x) {
+    apply BitVec::ext_bit_at;
+    λ i h => {
+        let a := BitVec::bit_at_band(n, x, y, i);
+        let b := BitVec::bit_at_band(n, y, x, i);
+        let c := Bool::and_comm(BitVec::bit_at(x, i), BitVec::bit_at(y, i));
+        by rw(a, b, c)
+    }
+}
+
+theorem mul_nonneg<K: OrderedRing>({ x, y: K }, hx: 0 <= x, hy: 0 <= y): 0 <= x * y {
+    apply K.le_of_not_lt;
+    λ neg => {
+        have minus: 0 < x * -y := by linarith;
+        have low: x <= 0 := K.le_of_not_lt(λ px => by linarith(K.pos_of_mul_pos(px, minus)));
+        have zero: x ≈ 0 := by linarith;
+        by linarith(K.mul_congr(zero, K.refl(y)))
+    }
+}
+
+// A goal by its name, before or after the others.
+theorem join<K: OrderedField>({ f, g: K → K }, { e, a, b, z: K }, left: Patch(f, e, a, z, g), right: Patch(f, e, z, b, g)): Patch(f, e, a, b, g) {
+    λ u v c au uv vb near => {
+        apply Bound::of_either(v, z, up := λ vz => left(u, v, c, au, uv, vz, near));
+        λ zv => {
+            apply Bound::of_either(u, z, down := λ zu => right(u, v, c, zu, uv, vb, near));
+            λ uz => {
+                let first := left(u, z, c, au, uz, K.le_refl(z), λ w uw wz => near(w, uw, K.le_trans(wz, zv)));
+                let second := right(z, v, c, K.le_refl(z), zv, vb, λ w zw wv => near(w, K.le_trans(uz, zw), wv));
+                by linarith(first, second)
+            }
+        }
+    }
+}
+
+theorem last<K: Order>(x, y, z: K, h: x <= y, k: y <= z): x <= z { Order::le_trans(g := k) }
+
+inductive Color { Red, Green, Blue }
+
+fn code(c: Color) → Nat { match c { Red => 1, Green => 2, Blue => 3 } }
+
+theorem code_le(c: Color): code(c) <= 3 { match c { _ => by omega } }
+
+theorem two_ors(a, b, c: Nat, h: a = 0 ∨ a = 1, g: b = 0 ∨ b = 1): a + b <= 2 { match (h, g) { _ => by omega } }
+
+// `rw` in a goal and in a hypothesis.
+theorem dijk_known(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: DijkOpt(g, s, u, d), v, c: Nat, h: nat_map_get(nat_map_set(st.dist, u, d), v) = Some(c)): DijkOpt(g, s, v, c) {
+    match eq_dec(u, v) {
+        Inl(eq) => {
+            rw(-eq, nat_map_get_set_same(st.dist, u, d)) in h;
+            rw(-eq, -Option::some_inj(d, c, h));
+            opt
+        },
+        Inr(ne) => {
+            rw(nat_map_get_set_other(st.dist, u, d, v, ne)) in h;
+            st.known(v, c, h)
+        },
+    }
+}
+
+theorem every_place<A>(P: A → A → Sort, a, b: A, h: a = b, p: P(b, b)): P(a, a) { rw(h); p }
+
+theorem first_match(f: Nat → Nat, h: ∀ n: Nat, f(n) = n): f(3) + f(3) = 6 { rw(h); Refl() }
+
+theorem under_a_binder(a, b, c: Nat, h: a = b, p: ∀ n: Nat, n < b → n < c): ∀ n: Nat, n < a → n < c { rw(h); p }
+
+// Along `≈`.
+theorem in_an_order<K: Order>(a, b, c: K, h: a ≈ b, p: b <= c): a <= c { rw(h); p }
+
+theorem in_a_fact<K: Order>(a, b, c: K, h: a ≈ b, p: a < c): b < c { rw(h) in p; p }
+
+theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈ K.sum(n, λ i => f(i) * b)): c ≈ K.sum(n, λ i => f(i) * a) { rw(h); p }
+
+theorem in_a_power<K: Ring>(a, b, c: K, h: a ≈ b, p: -(b ^ 3) - b ≈ c): -(a ^ 3) - a ≈ c { rw(h); p }
+
+theorem in_a_bound<K: OrderedField>(a, b, e: K, h: a ≈ b, p: |b| <= e): |a| <= e { rw(h); p }
+
+theorem in_a_limit<K: OrderedField>(f: K → K, u, v, a, b: K, same: u ≈ v, h: HasIntegral(f, a, b, u)): HasIntegral(f, a, b, v) { rw(-same); h }
+
+theorem in_a_function<K: Ring>(f: K → K, hf: ∀ x, y: K, x ≈ y → f(x) ≈ f(y), a, b, c: K, h: a ≈ b, p: c ≈ f(b)): c ≈ f(a) { rw(h); p }
+
+// A rule of one's own.
+fn Twice<K: Ring>(x, y: K) → Sort { x ≈ y + y }
+
+theorem Twice::congr<K: Ring>({ x, x2, y, y2: K }, h: Twice(x, y), hx: x ≈ x2, hy: y ≈ y2): Twice(x2, y2) { rw(-hx, -hy); h }
+
+register rw Twice::congr;
+
+theorem with_a_rule<K: Ring>(a, b, c: K, h: a ≈ b, p: Twice(c, b * b)): Twice(c, a * a) { rw(h); p }
+
+// `linarith` with only an order.
+theorem max_congr<K: Order + Max>({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
+    K.le_antisymm(
+        K.max_le(by linarith(K.le_max_left(y, z)), K.le_max_right(y, z)),
+        K.max_le(by linarith(K.le_max_left(x, z)), K.le_max_right(x, z)),
+    )
+}
+
+section<K: Order> {
+    theorem chain({ a, b, c, d, e: K }, h: a <= b, g: b ≈ c, k: c < d, l: ¬(e < d)): a < e { by linarith }
+
+    theorem turned({ a, b, c: K }, h: a <= b, g: b <= c, k: c <= a): a ≈ c { by linarith }
+
+    theorem anything({ a, b, c: K }, h: a < b, g: b <= a): c <= a { by linarith }
+}

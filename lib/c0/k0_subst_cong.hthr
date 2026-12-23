@@ -112,7 +112,7 @@ theorem moveSnoc(xs, ctx: K0Ctx, a: K0Expr): append(append(xs, [a]), ctx) == app
     }
 }
 
-theorem changeContext(env: K0Env, src, dst: K0Ctx, e, t: K0Expr, g: src == dst, h: K0HasType(env, src, e, t)): K0HasType(env, dst, e, t) = by rw_then(-g, h);
+theorem changeContext(env: K0Env, src, dst: K0Ctx, e, t: K0Expr, g: src == dst, h: K0HasType(env, src, e, t)): K0HasType(env, dst, e, t) { rw(-g); h }
 
 theorem k0_move_push(env: K0Env, closed: K0EnvClosed(env), src, dst: K0Ctx, a, b: K0Expr, move: K0MoveTyping(env, src, dst), wf: K0CtxWF(env, k0_ctx_push(dst, b)), eq: K0DefEqTy(env, dst, a, b)): K0MoveTyping(env, k0_ctx_push(src, a), k0_ctx_push(dst, b)) {
     |xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append(xs, k0_ctx_push(src, a)), e, t)| {
@@ -223,7 +223,7 @@ theorem k0_sub_pair_pi(env: K0Env, closed: K0EnvClosed(env), valid: K0SortValidi
     k0_pi_cong_ty(env, closed, k0_drop_binder(v, k, src), k0_subst_at(d, v, k), b, k0_subst_at(c, v, Succ(k)), k0_subst_at(c, w, Succ(k)), l, k0_sub_pair_sort(env, closed, valid, src, v, w, i, jx, k, p, d, l, hd), hb, hc)
 }
 
-theorem varyCast(env: K0Env, src: K0Ctx, v, w: K0Expr, k: Nat, a, b: K0Expr, h: a == b, g: K0VariedType(env, src, v, w, k, b)): K0VariedType(env, src, v, w, k, a) = by rw_then(h, g);
+theorem varyCast(env: K0Env, src: K0Ctx, v, w: K0Expr, k: Nat, a, b: K0Expr, h: a == b, g: K0VariedType(env, src, v, w, k, b)): K0VariedType(env, src, v, w, k, a) { rw(h); g }
 
 theorem k0_sub_pair_types(env: K0Env, closed: K0EnvClosed(env), valid: K0SortValidity(env), reg: K0DefEqRegular(env), v, w: K0Expr, i, jx, n: Nat, src: K0Ctx, k: Nat): K0SubPair(env, src, v, w, i, jx, k) → (a: K0Expr) → (b: K0Expr) → K0Valid(n, env, src, JDefEqTy(a, b)) → And::<K0VariedType(env, src, v, w, k, a), K0VariedType(env, src, v, w, k, b)> {
     match n generalizing (src, k) {
