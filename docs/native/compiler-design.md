@@ -10,9 +10,9 @@ Each section in Part 2 is marked:
 - **Proposed**: a recommendation that is still to be discussed.
 - **Open**: needs a decision or an experiment first.
 
-Status on 2026-12-22: the machine model and `bv_decide` are done. The central ideas are
-checked in Heather in [a sketch](../../examples/compiler-sketch/sketch.hthr) of about
-1,400 lines. The compiler itself isn't built yet.
+Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
+to bytes exists, with one theorem over all of it, for functions that don't call others, divide, or use tables of constants (§10).
+`sum`, `memchr`, `memcmp` and `memcpy` run as machine code. The optimizer isn't started.
 
 ---
 
@@ -619,25 +619,270 @@ for real processors, and it was good. It returns as one such model as soon as pa
 
 ## 10. Registers, stack and instructions
 
-**Agreed.**
+**Built** in [lib/native/machine](../../lib/native/machine), for all operations but those in the table at the end of this
+section. Where a choice is still Minus's, §19 has it.
 
-**Register choice** produces an assignment with its proof (§8). *Legal* means that two values
-needed at the same time never share a place. The library
-already has [an allocator](../../lib/std/sys/regalloc.hthr), and it shows a useful middle way: a scan
-suggests places, then a proved *repair* moves any clash to the stack. The result is proved free
-of clashes whatever the scan suggested, so it can't fail. What is still missing is a proof that
-the scan never needs the repair, which would let us drop it. Better scans can go in front of the
-same repair at once.
+This is the way down: from a program of the language (§6) to bytes. It is one function, `compile`, and one theorem.
 
-**Instruction choice** goes from language operations to x86 instructions. Each choice is a
-small theorem about that instruction, so it extends the way rules do, and it can take part in the
-e-graph: an address with a scaled index is one more equal form. Which instructions may
-be used depends on the processor: a proof that the target has BMI2 is a fact like any other.
+```heather
+theorem compiled_right(D, v, params, ways, code,
+    ok: compile(v, params, ways, code).ok = true,
+    vs: Vals(params), r: Left(ways),
+    goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r))
+    : Answers(v, params, ways, compile(v, params, ways, code), vs, r)
+```
 
-**The stack.** Frame sizes are computed. A program without recursion has a known maximum, and
-a caller's promise of enough stack is a condition in the contract. For recursion, see §14.
+If the program, started with the values `vs`, leaves by `r`, then a call of the *bytes* with `vs` comes back with `r`. `v` is
+the calling convention, which is data. `Answers` says it for every place where the bytes and the stack can be:
+the results are in the registers that the convention names, the stack pointer and the registers that a routine keeps are as before,
+and no memory has changed but the routine's part of the stack and the buffers in `wrote`.
 
-**Vector instructions** are in the machine model from the start, and a vector is one more type of value.
+For `sum` this joins up with what the reader proves, and the whole chain is one statement:
+
+```heather
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(…, compile_native(sum_native), (xs, ()), Inl((sum(xs), ())))
+```
+
+### The stages, and what each gives the next
+
+Every stage speaks about the same kind of code. A `Flow` has jumps to labels, instructions, two-way branches, blocks and loops, and
+nothing else. What the instructions and tests *are* is a parameter, and so is the state that they work on:
+
+```heather
+inductive Flow<I, C> {
+    go(l: Nat),
+    run(i: I, rest: Flow<I, C>),
+    branch(c: C, yes, no: Flow<I, C>),
+    block(first, then: Flow<I, C>),
+    repeat(body: Flow<I, C>)
+}
+
+// From state `s` the code leaves to label `l`, in state `t`.
+Ends(m, code, s, l, t)
+```
+
+The central theorem of each stage has one form: **if the code before the stage ends at `l` in `t`, the code after it ends at `l` in a
+state that agrees with `t`.** So stages compose by putting one theorem into the next, and no theorem is about a shape of code such
+as "a loop with two exits".
+
+| Stage | From, to | "Agrees" means | Theorem |
+| --- | --- | --- | --- |
+| Instruction choice, `select_code` | the language → code on *words*, numbered without end | each value is what its *description* says | `code_right` |
+| Places, `assign` | words → registers and stack slots | the listed places hold the listed words | `assign_right` |
+| Layout, `place` | a tree → lines, one after the other, with jumps | the processor is at the address of label `l` | `place_joined`, `laid_runs` |
+| Frame and return | the flow → a routine that can be called | the caller finds its registers and stack again | `whole_runs` |
+| Encoding | lines → bytes | every 64-bit processor reads the bytes as these instructions | `lines_decode` |
+
+Each stage may refuse (`ok = false`), and the theorem holds whenever it doesn't. So a choice that comes from a guess needs no
+proof. It is tried, and the test is an ordinary function that the kernel evaluates.
+
+### Descriptions, not values
+
+Instruction choice keeps a *description* of every value of the program. This is what lets it pick good instructions without a pass that
+cleans up after it:
+
+| Description | Meaning | Example |
+| --- | --- | --- |
+| `word(a)` | the low bits of a word, or a constant | `7`, or word 3. The upper bits may be anything |
+| `known(b)` | a bit that is known | |
+| `asked(q)` | a comparison that hasn't been made | `i < n` becomes one `cmp` and one jump, at the branch |
+| `held(a)` | a word that is 0 or 1 | a bit that crosses a label |
+| `buffer(…)` | a pointer, a length, an *area* and a *version* | |
+| `gone` | nothing is known any more | a buffer whose memory has changed |
+
+**Buffers become memory here.** The language has buffers as values: `store` gives a *new* buffer. In memory there is
+one. Each area of memory has a version, which a store increases, and a description has the version that it was made with. A read
+through a description with an old version is refused. That is the only place where a program can be wrong for the machine but right as
+a function, so it is the only test about memory.
+
+### Register choice is a suggestion
+
+`plan_flow` proposes a place for every word: it walks the code backwards to find what is needed, then forwards, with hints such as "this
+word ends up in `rax`". Nothing is proved about it. `assign` walks the code with the plan, and keeps a list of what each place
+holds. An instruction whose operands aren't where the plan says is refused. This is less than 700 lines with its proof, for any
+allocator that we may write later, also one outside Heather.
+
+Registers and slots have numbers in one row: 0 to 14 are registers, and from 15 on slots. A register that the caller
+wants back is no special case. What it holds at the start is a word like any other, and the convention says that this word must be there
+again at the end.
+
+### `sum`, through every stage
+
+```heather
+fn sum(xs: List<u8>) → u8 {
+    let mut total = 0;
+    for x in xs { total := total + x; }
+    total
+}
+```
+
+**1. From the reader.** Its proof says that this program returns `sum(xs)`. Numbers are values in the order in which they were made.
+
+```
+v1 = 0                       v0 is the buffer
+v2 = size v0
+repeat (v4 = 0, v5 = 0) {    v4 is the index, v5 the total
+    v6 = v4 < v2
+    if v6 { v9 = load v0 v4;  v10 = v5 + v9;  v8 = v4 + 1;  again (v8, v10) }
+    else  { return v5 }
+}
+```
+
+*Known here:* `v4 < v2` inside the first branch. The reader used it to prove that the load is inside the buffer, so the
+stages below never ask again.
+
+**2. Words.** The buffer is two words, pointer `w0` and length `w1`. `size` costs nothing: it describes `v2` as `w1`. The comparison
+waits until the branch. The addition is done on 32 bits, since nobody looks at the upper ones.
+
+```
+w3, w4 := 0, 0
+repeat {
+    if w3 below w1 {
+        w5 := w3 + 1
+        w6 := byte at [w0 + w3]
+        w7 := w4 + w6         (32 bits)
+        w3, w4 := w5, w7
+    } else { w0 := w4;  leave }
+}
+```
+
+*Proved here:* the low 8 bits of `w4` are the total, `w3` is the index, and memory is unchanged. The load may read there, since the buffer
+lies in area 0, and the caller gave the right to read all of it.
+
+**3. Places.** The plan puts `w0` in `rdi` and `w1` in `rsi`, where they arrive, `w3` in `rax` and `w4` in `rcx`. The six registers that the
+caller wants back are never touched, so nothing is saved.
+
+*Tested here:* before each instruction, the places that it reads hold the right words. At the end of a round, `rax` and `rcx` hold
+the *new* `w3` and `w4`, as they did at the start.
+
+**4. Lines.** The code for a label that comes next needs no jump. A branch with one side that only leaves becomes one conditional jump.
+
+```
+        mov  rax, 0
+        mov  rcx, 0
+again:  cmp  rax, rsi
+        jae  done
+        mov  rdx, rax
+        add  rdx, 1
+        movzx eax, byte [rdi + rax]
+        add  ecx, eax
+        mov  rax, rdx
+        jmp  again
+done:   mov  rax, rcx
+        ret
+```
+
+*Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands on the line that its label names.
+
+**5. Bytes.** Each line is tested to be one of the encodings that Rattle's encoder gives, and the encoder's theorem says that every
+processor with 64-bit mode reads it back as the same instruction.
+
+The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,000 times from C on random input, with the
+results compared to C and all kept registers compared. There was no difference. (One thing is left out above: the
+real output has the loop twice. That is the reader's doing, see [below](#what-the-optimizer-should-send).)
+
+### A program that is refused
+
+The in-place `sort` of the examples has this inner loop, which moves larger words up, and gives back two values, the buffer and the place
+where it stopped:
+
+```heather
+while j > 0 && a[j - 1] > x { a[j] := a[j - 1];  j := j - 1; }
+```
+
+The reader makes *a loop for each value that a loop gives back*. The first loop computes `a`, and throws `j` away. The second
+starts again **from the old `a`**, to compute `j`. As functions both are right. On the machine, the first loop has already
+moved the words in the only copy there is.
+
+So the second loop reads a buffer with an old version, its description is `gone`, and the test fails. This is the right answer: the
+bytes would have returned something wrong. The missing piece isn't here. One loop has to give back both values, in the reader or
+in the first pass of the optimizer. Copying the buffer would also make it compile, and nobody would want that.
+
+### What isn't compiled yet
+
+`compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
+program. We haven't yet *proved* that there is always a plan that passes.
+
+| Missing | What it needs |
+| --- | --- |
+| division and remainder | `rax` and `rdx` are fixed for it. An instruction that changes more than one place needs a list of the places that `assign` then forgets |
+| counting bits, leading and trailing zeros | instructions of newer processors, or longer code for older ones (§19) |
+| tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
+| calls | the same list of places to forget as for division, and the callee's `Answers` as the meaning of the call. The stack below must be large enough |
+| more than six words of arguments, or more than eight of results | places in the caller's frame |
+
+**How a plan can never fail.** Give each word its own slot, and compute through two or three registers that hold nothing in between.
+Such a plan passes for a simple reason: each word is always where its number says. So the work is one theorem, "`assign` accepts the
+slot plan", by the same recursion as `assign_right`. `compile` then takes the good plan if it passes, and otherwise this one, and the word `ok`
+goes from the theorem. It needs a store in the frame for each step of a parallel move, which exists.
+
+### The processor model
+
+Nothing here is guided by a model yet. The choices are fixed ones that are good on every processor since 2013 or so. [The tables from
+LLVM](../../profiles/llvm) and [the earlier model](performance-models-design.md) are ready to use, and there are three places for them:
+
+1. **Between equal forms of one operation.** Each is a pair of instructions and a small proof, such as `lea`, `add` or `imul` for a multiplication by 5.
+   The model names the cheaper one. Such a choice sees a few instructions, so latency and size are enough.
+2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep.
+3. **In the order of instructions**, where ports and dependencies matter. This is a stage of its own, on words, before places. It isn't started, and wide
+   processors gain little from it.
+
+The model is never part of a proof about the result.
+
+### What the optimizer should send
+
+Time stamp ticks for a byte, over 4,096 bytes that are in the cache. Each is the best of 300 runs, and came out the same (±0.02) in at least three of
+six repetitions, on one Xeon of a cloud machine. gcc is version 13 with `-O2` and without vectors.
+
+| | ours | gcc | why |
+| --- | --- | --- | --- |
+| `sum` | 1.44 | 0.63 | the loop is there twice. With one of them, written by hand, 0.72 |
+| `memchr` | 1.60 | 0.64 | the test is made twice, and turned into a 0 or 1 and back |
+| `memcmp` | 1.91 | 0.64 | the same |
+| `memcpy` | 0.64 | 0.43 | |
+
+By hand, `sum` with one loop and without the two copies of the index takes 0.64, the same as gcc. A loop with its test at the bottom made no
+difference on this processor. **So instruction choice and registers are close to what we want, and the rest is in the code that arrives.** In order of what it brings:
+
+| Please send | Instead of | Because |
+| --- | --- | --- |
+| one loop that gives back all its values | one for each value | half of the time in `sum`, and `sort` can't be compiled otherwise |
+| a branch in a branch for `a && b` | a block that gives back a bit, and a branch on it | a bit that crosses a label costs three instructions and a second test |
+| nothing that isn't used, loops and parameters included | dead operations | this stage doesn't look for them. An unused parameter holds a register |
+| the new index computed **last** in a round | first | then it takes the place of the old one. Otherwise the old one is still needed, which costs two copies in each round |
+| constants at their use | one value at the start | a constant in an instruction is free. As a value that crosses a loop it holds a register |
+| shifts for division by powers of two, and multiplication by a reciprocal for other constants | `divide` | 17 to 102 cycles in the tables, against 1 to 4 |
+
+**What it must not undo, and needn't do:**
+
+- *Leave comparisons next to their branches.* A comparison that is used once costs nothing extra. One that is shared by two branches is made twice, and that
+  is still cheaper than keeping its answer.
+- *Leave `load v (i)` with the index alone.* Base plus scaled index is one operand here. Computing the address with `add` and `shift` first makes the code longer.
+- *Don't widen or mask small words.* A `u8` addition is done on 32 bits, with the rubbish above it ignored. Bits are cleared only where they are seen: when it is compared, divided, shifted
+  right or made wider.
+- *Keep each buffer in one line of stores.* Every store must go to the newest version. Moving a load from before a store to after it is refused here, even if the indices differ, until
+  the optimizer has rewritten it to read the new buffer.
+- *Don't choose places.* Fewer values that live at the same time is the most useful thing an optimizer can do for this stage. More than about 13 in a loop go to the stack.
+
+**Costs for the choice of a form**, until the model does it. The unit is one simple instruction. Latencies are the range over the seven
+processors in the tables, and the counts are what this stage makes of the operation:
+
+| Operation | Cost | Remarks |
+| --- | --- | --- |
+| add, subtract, and, or, xor, negate, invert, shift by a constant | 1 | |
+| compare | 1 with the branch or choice that uses it, 3 when kept as a value | |
+| `size`, `resize` to a smaller width, a constant, a bit that is known | 0 | |
+| `resize` to a larger width | 1 | |
+| multiply | 1, with a latency of 3 or 4 | |
+| shift by a variable | 2 | the count must be in `rcx` |
+| load | 1, with a latency of 4 or 5 | |
+| store | 1 | |
+| `select` | 2, with a latency of 2 | a branch that is guessed right is cheaper, a wrong guess costs 13 to 17 |
+| divide | a latency of 17 to 102 | |
+| a value more than fit in registers | 2 for each use, times the rounds of the loop | |
+
+**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places. Nothing here
+depends on there being only one row.
 
 ## 11. The machine underneath
 
@@ -770,6 +1015,14 @@ it later, and the programs above don't notice.
 
 ## 12. The bytes in the file
 
+**Built** up to the bytes of one routine: `compile` (§10) returns them, and `ok = true` is checked by the kernel with `Refl()`, in
+[examples/machine.hthr](../../lib/native/examples/machine.hthr). That is stage 1 below, and it is cheap: evaluating `compile` for one of the four functions there takes
+between 1.4 and 3.4 million kernel steps, less than a tenth of a second. So there is no need for a test of a stage in place of running it.
+
+**Not built:** the object file. It needs a second small language for the file format, with the claim that a loader which follows the format puts these bytes
+at some address in the lower half, so that `Answers` applies. `Answers` holds for every address, and the code has no relocations as long as it has no calls and tables, so the bytes of
+one routine can already be placed anywhere. Until then a C program can load the raw bytes, which is how the four functions were run.
+
 **Agreed:** the kernel gets the compiler off the ground, and then the compiler does the work.
 
 The theorem names the literal bytes, so someone has to evaluate the compiler. In stages:
@@ -889,7 +1142,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 | A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
 | C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
-| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back | every program from B compiles, with no failure branch, and choices follow the model |
+| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for one routine without calls, division and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
 | E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
 | F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |
 | G | **Programs** (§11, §14): the world, capabilities, start-up | `wc` and `grep` as static programs |
@@ -949,6 +1202,22 @@ Mine first where I have a preference.
 5. **What does a published `Compiled(f)` contain** (§5): bytes, code, or both, so that callers can place it inside?
 6. **What may we assume about the operating system** in the one-thread view (§11)?
 7. **How far can the third row of §14 go?** Which measures give a useful bound on depth?
+
+**For Minus, from the way down** (§10). Each works in the recommended way today unless it says otherwise.
+
+8. **How is a buffer passed?** As two words, pointer and length, in that order. A C function that takes `(const char *s, size_t n)` then fits a Heather function on one
+   list, but `memchr(xs, n, c)` has both a length and an `n`. *Recommended:* keep two words for every buffer, and let the optimizer drop a parameter that nobody reads. Then the
+   exported `memchr` takes three words again. The other way, a length only on request, makes the calling convention depend on proofs.
+9. **How does a routine with several ways to return say which one it was?** In `rax`, with the values in `rdx`, `rcx` and so on. C can read `rax` and `rdx`, so an
+   `Option<u64>` is a struct of two words for C. *Recommended:* keep this for exported functions. Calls between our own routines should use the flags or two return addresses later. That
+   is only another `Convention`.
+10. **Which processors do we compile for?** Now: every x86-64 processor. *Recommended:* keep that as the default, and make the list of features a parameter of `compile`,
+   as it already is for the encoder. Counting bits then has a form for old processors and a shorter one with `popcnt`, `lzcnt` and `tzcnt`.
+11. **What if a routine is too large?** Code over 2 GiB and frames over 2 GiB are refused, by a test. *Recommended:* leave it. It is the one kind of refusal that should stay, since the
+   file format has the same limit. It means that "every program compiles" has the condition "if it is smaller than 2 GiB".
+12. **Who removes the double loops** (§10): the reader, or the optimizer? *Recommended:* the reader. `sort` can't be compiled without it, so it isn't an optimization, and the reader
+   knows that both values come from one loop. The optimizer would have to find out again.
+13. **Do we take a plan from outside?** `compile_with` accepts any plan, so an allocator that runs natively could suggest one. *Recommended:* not yet. The kernel runs ours fast enough.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.
