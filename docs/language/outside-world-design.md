@@ -326,7 +326,7 @@ fn map<S, A, B>(xs: List<A>, f: Closure<S, A, B>) → …
 **For now one writes the record, like any other** (agreed 2026-12-22). There is no inference for closures:
 
 ```heather
-let step = Closure(state = w, call = |w, name| { let w = greet(w, name); MkPair(len(name), w) });
+let step = Closure(state = w, call = |w, name| { let w = greet(w, name); (len(name), w) });
 let result = map(names, step);      // the lengths, and w
 ```
 

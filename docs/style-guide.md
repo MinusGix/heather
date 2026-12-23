@@ -61,10 +61,10 @@ missing, and where each piece stands.
   functions. Never write `Type_foo`. See
   [Names](library/program-and-proof-style.md#4-names) for what to do when a
   name is taken.
-- Construct structs with `Type { field: expr }` or `Type::mk`. Avoid
+- Construct structs with `Type { field: expr }` or `Type::mk(…)`. There are no
   `MkFoo` names. Spell out the first field's colon even for one field.
-  `MkPair(a, b)`, `MkAnd(p, q)` and `MkExists(x, h)` are the exceptions, since
-  they have no literal yet.
+- Write a pair `(a, b)`. Write `⟨p, q⟩` for a proof of `P ∧ Q` or `P ↔ Q`, and
+  `⟨x, h⟩` for a proof of `∃ x, P(x)`. The same forms are patterns.
 - Update a record with `r with { field = value }`, and write a closed list as
   `[a, b]`.
 

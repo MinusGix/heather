@@ -131,10 +131,10 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   values come back: `bump : Nat → Nat`. `Pair` needs `import std::core;`.
 - `f(&mut x)` puts the new value into `x`, and stands for the answer. One can lend a `let mut`, a `&mut` or `mut` parameter, a field of one, or
   a field of a field. Several places in one call must not overlap.
-- A call without any `&mut` is the plain function: `next(3) == MkPair(3, 4)`. Goals show calls this way, and you can write them back like that.
+- A call without any `&mut` is the plain function: `next(3) == (3, 4)`. Goals show calls this way, and you can write them back like that.
 - A method with `self: &mut T` lends what stands before the dot: `app.note()`. `T::note(x)` is the plain function.
 - A class field can lend too: `class Write<W> { write: &mut W → Text → Unit }`. Its type is `W → Text → W`, so an instance is still
-  `MkWrite(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
+  `Write::mk(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
 - It works in `if`, `match`, `while` and `for`, and with recursion of both kinds. A value from a branch that lends needs its type:
   `let r: Nat = if b { next(&mut x) } else { 0 };`.
 - **Theorems use the same step.** Statements can stand before the claim, as above. They may change the theorem's parameters, and the claim is about the values at the
@@ -164,7 +164,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   `f::loop(n)`. So does its equation, before the variables.
 - The state of a loop is a tuple of the variables that its body assigns, in the order of
   their declarations. One variable is the state by itself. A `for` puts the round's
-  number, or the rest of the list, in front: `MkPair(i, state)`.
+  number, or the rest of the list, in front: `(i, state)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.

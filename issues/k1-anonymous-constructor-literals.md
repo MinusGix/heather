@@ -1,24 +1,20 @@
 ---
-title: K1 has no literal for Pair, And or Exists
+title: Tuples of three or more
 status: open
 labels: [frontend,elaborator,ergonomics]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
-The library writes `MkPair(a, b)`, `MkAnd(p, q)` and `MkExists(x, h)` about
-2,000 times because K1 has no shorter form for them:
+`(a, b, c)` is `unsupported expression`. It should be `(a, (b, c))`, as
+`⟨a, b, c⟩` is `⟨a, ⟨b, c⟩⟩`, also as a pattern. The library nests a few hundred
+pairs by hand, most of them in the translated `lib/x86`.
 
-- `(a, b)` is checked against a `Sigma` only. For `Pair<A, B>` it says
-  `expected Sigma`, and a pattern `(a, b)` says `expected constructor`.
-- `(a, b, c)` is `unsupported expression`.
+## Log
 
-`match (a, b) { (x, y) => … }` does work, so the pattern reads as if the
-expression would too.
-
-`⟨a, b⟩` does work since 2026-12-22, as a value and as a pattern. It means the only
-constructor of its type and flattens to the right, as in the previous toolchain
-([[conjunction-introduction-syntax]]). `(a, b)` could do the same at `Pair`. After that the library's calls can be
-rewritten by a script: `docs/library/program-and-proof-style.md` §4 has the
-rule they fall short of.
+- 2026-12-22: `⟨a, b⟩` works as a value and as a pattern
+  ([[conjunction-introduction-syntax]]).
+- 2026-12-23: `(a, b)` makes a library `Pair` also where no type is expected. It
+  used to make a kernel `Sigma` there. The library now writes all its pairs and
+  conjunctions this way ([[constructors-without-mk]]).

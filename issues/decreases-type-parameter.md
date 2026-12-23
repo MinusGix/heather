@@ -9,7 +9,7 @@ updated: 2026-12-22
 A measure on a function with a type parameter is refused:
 
     fn in_pairs<A>(x: List<A>) → List<Pair<A, A>> decreases List::length(x) {
-        match x { Cons(a, Cons(b, rest)) => Cons(MkPair(a, b), in_pairs(rest)), _ => Nil }
+        match x { Cons(a, Cons(b, rest)) => Cons((a, b), in_pairs(rest)), _ => Nil }
     }
 
 The error is a type mismatch, `expected: Sort`, `found: List(A)`: the generated helper seems to
