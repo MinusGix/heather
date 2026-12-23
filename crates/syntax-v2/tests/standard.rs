@@ -178,3 +178,24 @@ fn recovery_drops_annotations_and_keeps_scope() {
     assert!(!a.syntax.iter().any(|s| matches!(s, Surface::Modifier(..))));
     round_trip(&format_ast(&a));
 }
+
+#[test]
+fn section_parameters_are_spliced() {
+    let splice = |src: &'static str| { let mut a = parse_file(src); assert!(a.errors.is_empty(), "{:?}", a.errors); a.splice_sections(); a };
+    let a = splice("section<A>(x: A) { fn f<B>(y: B) → A { x } section(z: A) { theorem t: x = z { p } } } fn g → Nat { 0 }");
+    assert!(a.errors.is_empty(), "{:?}", a.errors);
+    let heads: Vec<_> = a.roots.iter().map(|&id| {
+        let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &a[id].kind.item else { panic!() };
+        (a[h.name.kind], h.params.iter().map(|p| a[p.kind.name.kind]).collect::<Vec<_>>())
+    }).collect();
+    assert_eq!(heads, [("f", vec!["A", "B", "x", "y"]), ("t", vec!["A", "x", "z"]), ("g", vec![])]);
+    for (src, why) in [
+        ("section<A>(x: A) { theorem t(x: A): P { p } }", "doesn't already use"),
+        ("section<A>(x: A) { section(x: A) { fn f → A { x } } }", "doesn't already use"),
+        ("section<A>({ d: A → Sort }) { fn f(x: A) → A { x } }", "uses every parameter"),
+        ("section<A>(x: A) { struct T { a: A } }", "only `fn`, `theorem`"),
+    ] {
+        let a = splice(src);
+        assert!(a.errors[0].describe(src).contains(why), "{src}: {}", a.errors[0].describe(src));
+    }
+}

@@ -67,7 +67,7 @@ back their annotations together with their arena nodes.
 | `require`, `invert`, `let { x := y } := t;` | Annotated evaluation statements carry the operand. The annotation retains the local names. |
 | `class C<A> extends P<A> { op: A → A }` | `Struct` with method types as fields. `Surface::Class` retains parents and optional tags. |
 | `instance(n: Nat) C<Fin(n)> { op := f(n) }` | Instance-marked `Fn` named by the `instance` token, with the target as its result and an `AnonCtor` call with named arguments as its body. `requires` adds instance parameters. |
-| `section<A>(x: A) { ... }` | `Namespace` with the section token as its name. `Surface::Section` owns the parameters. |
+| `section<A>(x: A) { ... }` | `Namespace` with the section token as its name. `Surface::Section` owns the parameters, and `Ast::splice_sections` puts them in front of each member. |
 | `export import m;`, `export m::{A, B};`, `import m for tactics;` | `Import` with the public flag for exports, the usual selections and a separate tactics annotation. |
 | `def n: Nat = 1;` and `designation + at Nat := Nat::add` | `Fn` with expression body. For a designation the name is the operator, the result is the carrier and the body is the target path. |
 | `spec fn`, `priv fn`, `evidence theorem`, `register def` | The underlying declaration with modifier and any name qualifier recorded separately. A `decreases` clause retains its expression ID. |

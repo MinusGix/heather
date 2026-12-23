@@ -1,0 +1,106 @@
+//! `section<K: Ring>(x: K) { … }` means that every `fn` and `theorem` inside
+//! has these parameters in front of its own, as if they were written there.
+use crate::*;
+
+const UNUSED: &str = "a statement that uses every parameter that its section leaves for calls to fill in";
+const REPEATED: &str = "a name that the section doesn't already use for a parameter";
+const OTHER: &str = "only `fn`, `theorem` and `instance` inside a section with parameters";
+
+struct Sections {
+    heads: Vec<(DeclId, Vec<Node<Param>>)>,
+    /// Where each name is used, in order.
+    used: Vec<(u32, SymId)>,
+}
+
+impl Sections {
+    fn names(&self, span: Span) -> &[(u32, SymId)] {
+        let at = |i| self.used.partition_point(|u| u.0 < i);
+        &self.used[at(span.start)..at(span.end)]
+    }
+}
+
+impl Ast<'_> {
+    pub fn has_sections(&self) -> bool { self.syntax.iter().any(|s| matches!(s, Surface::Section(..))) }
+
+    /// Write out the sections. The formatter works on the tree before this.
+    pub fn splice_sections(&mut self) {
+        let sections: Vec<_> = self.syntax.extract_if(.., |s| matches!(s, Surface::Section(..))).filter_map(|s| match s {
+            Surface::Section(id, params) => Some((id, params)),
+            _ => None,
+        }).collect();
+        if sections.is_empty() { return }
+        let mut used: Vec<_> = self.exprs.iter().filter_map(|e| match &e.kind {
+            Expr::Path(path) => Some((path[0].span.start, path[0].kind)),
+            _ => None,
+        }).collect();
+        used.sort_unstable_by_key(|u| u.0);
+        let roots = std::mem::take(&mut self.roots);
+        self.roots = self.flatten(roots, &[], &Sections { heads: sections, used });
+    }
+
+    fn flatten(&mut self, ids: Vec<DeclId>, around: &[Node<Param>], sections: &Sections) -> Vec<DeclId> {
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let span = self[id].span;
+            match &mut self.decls[id.0 as usize].kind.item {
+                Item::Namespace(_, children) => {
+                    let children = std::mem::take(children);
+                    if let Some((_, own)) = sections.heads.iter().find(|s| s.0 == id) {
+                        self.check_names(around, own);
+                        let params = joined(around, own);
+                        out.extend(self.flatten(children, &params, sections));
+                        continue
+                    }
+                    let members = self.flatten(children, around, sections);
+                    let Item::Namespace(_, children) = &mut self.decls[id.0 as usize].kind.item else { unreachable!() };
+                    *children = members;
+                }
+                _ if around.is_empty() => {}
+                Item::Fn(h, _, body) | Item::Theorem(h, _, body) => {
+                    let (name, body) = (h.name, *body);
+                    let own = std::mem::take(&mut h.params);
+                    self.check_section(name, Span { start: span.start, end: self[body].span.start }, around, &own, sections);
+                    let params = joined(around, &own);
+                    let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &mut self.decls[id.0 as usize].kind.item else { unreachable!() };
+                    h.params = params;
+                }
+                _ => self.errors.push(Error { span, expected: OTHER, found: Kind::Invalid }),
+            }
+            out.push(id);
+        }
+        out
+    }
+
+    // A parameter that calls leave out has to occur in the statement, or in the
+    // type of a parameter that calls do give.
+    fn check_section(&mut self, name: Name, head: Span, around: &[Node<Param>], own: &[Node<Param>], sections: &Sections) {
+        self.check_names(around, own);
+        let mut todo = vec![head];
+        let mut missing = Vec::new();
+        for p in around {
+            let ty = self[p.kind.ty].span;
+            if p.kind.generic || p.kind.mode == Mode::Implicit { missing.push((p.kind.name.kind, ty)) } else { todo.push(ty) }
+        }
+        while let Some(span) = todo.pop() {
+            let names = sections.names(span);
+            missing.retain(|&(name, ty)| {
+                let used = names.iter().any(|n| n.1 == name);
+                if used { todo.push(ty) }
+                !used
+            });
+        }
+        if !missing.is_empty() { self.errors.push(Error { span: name.span, expected: UNUSED, found: Kind::Ident }); }
+    }
+
+    fn check_names(&mut self, around: &[Node<Param>], own: &[Node<Param>]) {
+        if let Some(p) = own.iter().find(|p| around.iter().any(|q| q.kind.name.kind == p.kind.name.kind)) {
+            self.errors.push(Error { span: p.kind.name.span, expected: REPEATED, found: Kind::Ident });
+        }
+    }
+}
+
+fn joined(outer: &[Node<Param>], inner: &[Node<Param>]) -> Vec<Node<Param>> {
+    let split = |ps: &[Node<Param>]| ps.partition_point(|p| p.kind.generic);
+    let (a, b) = (split(outer), split(inner));
+    [&outer[..a], &inner[..b], &outer[a..], &inner[b..]].concat()
+}

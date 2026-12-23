@@ -375,6 +375,11 @@ impl Module {
         if let Some(e) = ast.errors.first() {
             return Err(Error { span: e.span, .."parse error".into() });
         }
+        if ast.has_sections() {
+            let mut ast = ast.clone();
+            ast.splice_sections();
+            return self.extend_with(&ast, accept)
+        }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         self.grind.begin(ast, self.count);
