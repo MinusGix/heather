@@ -467,7 +467,14 @@ impl Checker<'_> {
         };
         self.same_stuck(l, r)
     }
-    fn same_stuck_inner(&mut self, l: V, r: V) -> Result<Option<T>> {
+    fn same_stuck_inner(&mut self, mut l: V, mut r: V) -> Result<Option<T>> {
+        // A division can stop before a step or after it.
+        match (self.vm.val(l), self.vm.val(r)) {
+            (Val::Node(ElimNat, _), Val::Node(ElimNat, _)) => {}
+            (Val::Node(ElimNat, _), _) => if let Some(v) = self.stepped(l)? { l = v },
+            (_, Val::Node(ElimNat, _)) => if let Some(v) = self.stepped(r)? { r = v },
+            _ => {}
+        }
         Ok(Some(match (self.vm.val(l), self.vm.val(r)) {
             (Val::Var(i), Val::Var(j)) if i == j => self.vm.var_ty(i),
             (Val::Const(i, a), Val::Const(j, b)) if (i, a) == (j, b) => self.const_ty(i, a)?,
@@ -550,7 +557,8 @@ impl Checker<'_> {
                 return self.apply2(xs[0], y, xs[2]).map(Some);
             }
             ElimNat => {
-                if self.same_target(xs[3], ys[3])?.is_none() { return Ok(None); }
+                // A division can stop at a sum that starts with a known number.
+                if !self.same_type(xs[3], ys[3])? { return Ok(None); }
                 let nat = self.nat()?;
                 let n = self.vm.fresh(nat)?;
                 let (l, r) = (self.vm.apply(xs[0], n)?, self.vm.apply(ys[0], n)?);

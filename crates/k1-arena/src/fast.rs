@@ -166,6 +166,7 @@ impl Checker<'_> {
             return Err(Error::Mismatch);
         }
         let (pack, bits) = self.parts(id, op)?;
+        let made = self.head_of(pack);
         let pack = self.quote(pack)?;
         if op == Op::Digit {
             // digit 0 = (0, no), and digit (Succ n) = s (digit n), where
@@ -195,6 +196,11 @@ impl Checker<'_> {
         let s = self.step_of(last, n)?;
         let (l, e) = (self.call(f, &[sn, sp])?, self.call(s, &[last])?);
         self.agree(l, e)?;
+        // A step on an unknown answer gives none itself. `divide_stuck` relies
+        // on this to stop early, which could otherwise miss that terms agree.
+        let t = self.delay(e, self.vm.env())?;
+        let v = self.force(t)?;
+        if self.head_of(v) == made { return Err(Error::Mismatch); }
         // s (q, r) = pick (full p r), where `full` says whether p <= r:
         let packed = self.call(pack, &[q, r])?;
         let stepped = self.call(s, &[packed])?;
@@ -218,6 +224,9 @@ impl Checker<'_> {
         self.agree(l, e)?;
         let (l, e) = (self.call(pick, &[no])?, self.call(pack, &[q, sr])?);
         self.agree(l, e)
+    }
+    fn head_of(&self, v: V) -> Val {
+        match self.vm.val(v) { Val::App { head, .. } => self.vm.val(head), v => v }
     }
     /// The step of a recursion stopped at the unknown `n`, applied to `n`.
     fn step_of(&mut self, e: E, n: E) -> Result<E> {
