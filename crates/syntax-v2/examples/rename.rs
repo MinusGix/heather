@@ -166,7 +166,7 @@ impl Source {
                 inner.extend(qualifier(ast, h.name).iter().map(|n| ast[n.kind].to_owned()));
                 let name = full(&inner, ast[h.name.kind]);
                 for f in fields { add(format!("{name}::{}", ast[f.kind.name.kind]), None, Some(&name)) }
-                add(full(&inner, &format!("Mk{}", ast[h.name.kind])), None, Some(&name));
+                add(format!("{name}::mk"), None, Some(&name));
                 add(name, Some(h.name.span), None);
             }
         }
@@ -455,14 +455,10 @@ fn main() {
             }
             let last = full.rsplit("::").next().unwrap();
             if lex(last)[0].kind != Kind::Ident { eprintln!("`{}` cannot become `{full}`: `{last}` is a keyword", d.name) }
-            // Constructors `MkT` and projections `T::field` follow their type.
+            // Constructors `T::mk` and projections `T::field` follow their type.
             for (k, m) in f.declared.iter().enumerate().filter(|(_, m)| m.owner.as_ref() == Some(&d.name)) {
-                let moved = match m.name.strip_prefix(&format!("{}::", d.name)) {
-                    Some(member) => format!("{full}::{member}"),
-                    None if m.header.is_none() => format!("{}Mk{last}", &full[..full.len() - last.len()]),
-                    None => continue,
-                };
-                p.renamed.insert((i, k), moved);
+                let Some(member) = m.name.strip_prefix(&format!("{}::", d.name)) else { continue };
+                p.renamed.insert((i, k), format!("{full}::{member}"));
             }
             p.renamed.insert((i, j), full);
         }

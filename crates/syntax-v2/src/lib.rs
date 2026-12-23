@@ -78,9 +78,10 @@ pub struct Ast<'s> {
 impl Ast<'_> {
     /// Whether another declaration beside this constructor's type has the same
     /// name. Such a constructor is published as `Type::name` alone, and one
-    /// that no other declaration competes with also by its bare name.
+    /// that no other declaration competes with also by its bare name. `mk`
+    /// is the usual name for an only constructor, so it is never bare.
     pub fn shares_name(&self, constructor: Name) -> bool {
-        self.shared.binary_search(&constructor.span.start).is_ok()
+        self[constructor.kind] == "mk" || self.shared.binary_search(&constructor.span.start).is_ok()
     }
 }
 

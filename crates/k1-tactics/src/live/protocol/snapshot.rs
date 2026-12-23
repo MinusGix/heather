@@ -31,7 +31,7 @@ impl<H: Host> Run<'_, H> {
                 .map_err(kernel)?;
             let ty = self.visit(s, &mut dag, ty, depth)?;
             let handle = s.intern(Var((ctx.len() - 1 - i) as u32).expr())?;
-            locals.push(self.sym("MkLocalInfo")?.apps([handle, ty]));
+            locals.push(self.sym("LocalInfo::mk")?.apps([handle, ty]));
         }
         let mut roots = roots.clone();
         loop {
@@ -49,7 +49,7 @@ impl<H: Host> Run<'_, H> {
         }
         let nodes = self.list(self.sym("SNode")?, dag.nodes)?;
         let locals = self.list(self.sym("LocalInfo")?, locals)?;
-        Ok(self.sym("MkSnapInfo")?.apps([nodes, locals, goal]))
+        Ok(self.sym("SnapInfo::mk")?.apps([nodes, locals, goal]))
     }
 
     fn snapshot_global(&mut self, id: u32) -> Result<Expr> {
@@ -105,7 +105,7 @@ impl<H: Host> Run<'_, H> {
             ids.push(self.visit(s, dag, arg, depth)?);
         }
         let node = self
-            .sym("MkSNode")?
+            .sym("SNode::mk")?
             .apps([head, self.list(Nat.expr(), ids)?, handle]);
         let i = dag.nodes.len();
         dag.nodes.push(node);

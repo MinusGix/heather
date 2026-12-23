@@ -496,7 +496,7 @@ def convert(source):
     if constructors:
         names = "|".join(sorted(constructors))
         for call in re.finditer(r"(?<![\w.:'?])(?:" + names + r")(?=\()", code):
-            edits.append((call.start(), call.start(), "Mk"))
+            edits.append((call.end(), call.end(), "::mk"))
 
     pieces = []
     cursor = 0
@@ -620,7 +620,7 @@ def self_test():
         ("λ /*refl*/ (x: T) => x", "/*refl*/ |x: T| x"),
         ("fn id<A>(x: List<A>) → List<A> { x }", "fn id<A>(x: List<A>) → List<A> { x }"),
         ("record R<A> { x: A } fn f<A>(x: A) → R<A> { R(x) }",
-         "struct R<A> { x: A } fn f<A>(x: A) → R<A> { MkR(x) }"),
+         "struct R<A> { x: A } fn f<A>(x: A) → R<A> { R::mk(x) }"),
         ("record D(n: Nat) { x: Nat } fn f(n: Nat) → D(n) { D(n) }",
          "struct D(n: Nat) { x: Nat } fn f(n: Nat) → D(n) { D(n) }"),
         ("record Choice { A, B }", "record Choice { A, B }"),

@@ -8,7 +8,6 @@ use super::{condition::{Condition, is_loop, statements}, *};
 
 const LOOP: &str = "std::core::loop";
 const RANGE: &str = "std::core::range";
-const PAIR: &str = "std::core::pair";
 const LIST: &str = "std::data::list::core";
 
 /// A loop that was elaborated, closed over the context positions in `uses`.
@@ -392,7 +391,7 @@ impl Elab<'_, '_> {
         self.known_call(LOOP, "Loop::run", &[given])
     }
 
-    fn paired(&mut self, a: Typed, b: Typed) -> Result<Typed> { self.known_call(PAIR, "MkPair", &[a, b]) }
+    pub(super) fn paired(&mut self, a: Typed, b: Typed) -> Result<Typed> { self.known_call(PAIR, "Pair::mk", &[a, b]) }
 
     fn cons(&mut self, list: E, a: E, rest: E) -> Result<E> {
         let (Global(id, ls), mut args) = self.a.head_args(list) else { return Err("expected List".into()) };

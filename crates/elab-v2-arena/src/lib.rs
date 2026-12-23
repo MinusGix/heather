@@ -126,6 +126,7 @@ impl From<&'static str> for Box<Error> {
     fn from(message: &'static str) -> Self { Box::new(Error::from(message)) }
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
+const PAIR: &str = "std::core::pair";
 const NOT_A_PART: &str = "expected recursive child";
 
 fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {
@@ -1314,7 +1315,7 @@ impl<'a> Elab<'a, '_> {
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
             }
             X::Tuple(xs) if xs.len() == 2 => {
-                let mut goal = self.a.whnf(self.module, t, d)?;
+                let mut goal = self.a.built(self.module, t, d)?;
                 if self.guessing && self.a.open_head(goal) && let Some(pair) = self.module.known("Pair") {
                     let (mut pair, mut ty) = self.global(pair, None)?;
                     while let Pi(a, b) = self.a.get(ty) {
@@ -1333,7 +1334,11 @@ impl<'a> Elab<'a, '_> {
                     let y = self.component_of(xs[1], (b, last), d + 1)?;
                     return self.a.apply(make, &[x, y]);
                 }
-                let Sigma(a, b) = self.a.get(goal) else { return Err("expected Sigma or Pair".into()) };
+                let Sigma(a, b) = self.a.get(goal) else {
+                    // The type of an argument can become known later.
+                    if self.waiting && self.a.open_head(goal) { return Err("expected Sigma or Pair".into()) }
+                    return self.check_inferred(i, t, d, body)
+                };
                 let x = self.component_of(xs[0], (a, b), d + 1)?;
                 let b = self.a.supply(self.module, b, x)?;
                 let y = self.component_of(xs[1], (b, t), d + 1)?;
@@ -1378,7 +1383,7 @@ impl<'a> Elab<'a, '_> {
                 let x = self.a.shorter(x, y)?;
                 return self.a.put(Refl(a, x));
             }
-            X::Call(h, args) if let [x] = &args[..] && self.unbound(*h, "MkSquash") => {
+            X::Call(h, args) if let [x] = &args[..] && self.packs(*h) => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Squash(a) = self.a.get(goal) {
                     let x = self.check(x.kind.value, a, d + 1)?;
@@ -1717,6 +1722,8 @@ impl<'a> Elab<'a, '_> {
             X::Tuple(xs) if xs.len() == 2 => {
                 let (x, a) = self.infer(xs[0], d)?;
                 let (y, b) = self.infer(xs[1], d)?;
+                // The library's pair, or the kernel's where that isn't imported.
+                if self.module.library(PAIR, "Pair::mk").is_some() { return self.paired((x, a), (y, b)) }
                 let b = self.a.shift(b, 1)?;
                 let t = self.a.put(Sigma(a, b))?;
                 return Ok((self.a.put(Pair(t, x, y))?, t));
@@ -1794,6 +1801,12 @@ impl<'a> Elab<'a, '_> {
             && !self.lets.iter().any(|l| l.0 == Some(head.kind))
             && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
             && self.module.lookup(name).is_none()
+    }
+    /// Whether this is `Squash::mk` of the built-in `Squash`.
+    fn packs(&self, i: Index) -> bool {
+        let X::Path(path) = &self.ast[i].kind else { return false };
+        let [owner, make] = path.as_slice() else { return false };
+        self.ast[owner.kind] == "Squash" && self.ast[make.kind] == "mk" && self.module.lookup("Squash").is_none()
     }
     fn unbound_tactic(&self, i: Index) -> Option<&'a str> {
         let X::Path(path) = &self.ast[i].kind else { return None };

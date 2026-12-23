@@ -273,6 +273,7 @@ impl<'a> Index<'a> {
         if uses("read") { for name in Module::read_names() { seed(&name) } }
         if uses("ground") { for name in Module::ground_names() { seed(name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
+        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
         if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
         if uses("linarith") { for name in Module::order_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();

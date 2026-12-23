@@ -103,11 +103,11 @@ impl<H: Host> Run<'_, H> {
             for t in ctor.fields {
                 self.step()?;
                 let h = t.map(|e| s.intern(e)).transpose()?;
-                fields.push(self.sym("MkFieldInfo")?.app(self.option(Nat.expr(), h)?));
+                fields.push(self.sym("FieldInfo::mk")?.app(self.option(Nat.expr(), h)?));
             }
             let head = self.option(Nat.expr(), Some(s.intern(ctor.term)?))?;
             results.push(
-                self.sym("MkConstructor")?
+                self.sym("Constructor::mk")?
                     .apps([head, self.list(self.sym("FieldInfo")?, fields)?]),
             );
         }
@@ -144,7 +144,7 @@ impl<H: Host> Run<'_, H> {
             quoted.push(self.option(expr.clone(), q)?);
         }
         let list = self.list(self.sym("Option")?.app(expr), quoted)?;
-        self.option(slot_ty, Some(self.sym("MkTypedSlots")?.app(list)))
+        self.option(slot_ty, Some(self.sym("TypedSlots::mk")?.app(list)))
     }
 
     pub(super) fn complete(
@@ -160,7 +160,7 @@ impl<H: Host> Run<'_, H> {
         let [target, _] = fs.as_slice() else {
             return Err("invalid goal".into());
         };
-        if !self.is(op, "MkGoalInfo") {
+        if !self.is(op, "GoalInfo::mk") {
             return Err("invalid goal".into());
         }
         let target = s.get(self.number(target)?)?;
@@ -171,7 +171,7 @@ impl<H: Host> Run<'_, H> {
         let [list] = fs.as_slice() else {
             return Err("invalid slots".into());
         };
-        if !self.is(op, "MkTypedSlots") {
+        if !self.is(op, "TypedSlots::mk") {
             return Err("invalid slots".into());
         }
         let mut tail = list.clone();

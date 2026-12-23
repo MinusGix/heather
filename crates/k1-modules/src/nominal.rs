@@ -13,7 +13,7 @@ pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)
     let roots = match &ast[id].kind.item {
         Item::Struct(h, _, fields) => {
             let owner = ast[h.name.kind];
-            let mut names = vec![owner.to_owned(), format!("Mk{owner}")];
+            let mut names = vec![owner.to_owned(), format!("{owner}::mk")];
             names.extend(heather_elab_v2_arena::parents(ast, h).iter()
                 .map(|(sym, _)| format!("{owner}::{}", ast[*sym])));
             names.extend(fields.iter().map(|f| format!("{owner}::{}", ast[f.kind.name.kind])));
@@ -41,7 +41,7 @@ pub(super) fn names(ast: &s::Ast<'_>, id: s::DeclId) -> Result<(u8, Vec<String>)
                 h
             }
             Item::Struct(h, ..) => {
-                ctors.push(format!("Mk{}", ast[h.name.kind]));
+                ctors.push(format!("{}::mk", ast[h.name.kind]));
                 h
             }
             _ => return Err(invalid("expected inductive member")),

@@ -218,7 +218,7 @@ impl Reader<'_, '_, '_> {
         while self.t.level() > 0 { right = self.t.leave(right)?; }
         let needs = self.t.lam(program, needs)?;
         let how = self.passing(a, &shape, &dest)?;
-        self.t.call("MkNativeCode", &[a, f, routine, how, read.code, needs, right])
+        self.t.call("NativeCode::mk", &[a, f, routine, how, read.code, needs, right])
     }
 
     /// The routine. Its name only has to differ from those of others.
@@ -229,7 +229,7 @@ impl Reader<'_, '_, '_> {
         let digest = crate::sha::digest(name.as_bytes());
         let name = self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))?;
         let us = self.t.tys(&shape.us)?;
-        self.t.call("MkRoutine", &[name, us, dest.ways])
+        self.t.call("Routine::mk", &[name, us, dest.ways])
     }
 
     /// `v`, in a context in which entry `i` of its own is entry `vars[i]`.
@@ -421,7 +421,7 @@ impl Reader<'_, '_, '_> {
                 s = self.t.call(if j == i { "Pair::fst" } else { "Pair::snd" }, &[a, b, s])?;
             }
             let (a, b) = (self.small(us[i], xs[i])?, self.small_all(&us[i + 1..], &xs[i + 1..])?);
-            out = self.t.call("MkPair", &[a, b, s, out])?;
+            out = self.t.call("Pair::mk", &[a, b, s, out])?;
         }
         Ok(out)
     }
@@ -653,7 +653,7 @@ impl Reader<'_, '_, '_> {
                 s = self.t.call(if j == i { "Pair::fst" } else { "Pair::snd" }, &[a, b, s])?;
             }
             let (a, b) = (self.small(us[i], xs[i])?, self.small_all(&us[i + 1..from + n], &xs[i + 1..from + n])?);
-            out = self.t.call("MkPair", &[a, b, s, out])?;
+            out = self.t.call("Pair::mk", &[a, b, s, out])?;
         }
         Ok(out)
     }

@@ -235,7 +235,7 @@ impl<H: Host> Run<'_, H> {
         {
             let ids = crate::RatIds {
                 same: id,
-                mk_rat: self.id("MkRat")?,
+                mk_rat: self.id("Rat::mk")?,
                 int: self.id("Int")?,
                 of_nat: self.id("OfNat")?,
                 neg_succ: self.id("NegSucc")?,
@@ -284,7 +284,7 @@ impl<H: Host> Run<'_, H> {
                     .sym("Nil")?
                     .app(self.sym("Option")?.app(self.sym("Expr")?));
                 self.sym("Some")?
-                    .apps([slots, self.sym("MkTypedSlots")?.app(empty)])
+                    .apps([slots, self.sym("TypedSlots::mk")?.app(empty)])
             }
             Err(k1::Error::Mismatch) => self.sym("None")?.app(slots),
             Err(e) => return Err(kernel(e)),

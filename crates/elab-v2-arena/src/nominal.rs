@@ -580,7 +580,7 @@ impl Module {
                 parent_count = fields.len();
                 fields.extend(fs.iter().map(|f| (f.kind.name.kind, f.kind.value)));
                 projections = fields.iter().map(|(sym, _)| ast[*sym].to_owned()).collect();
-                specs.push(((format!("Mk{name}"), false), None, fields));
+                specs.push((("mk".to_owned(), true), None, fields));
             }
             _ => unreachable!(),
         }
@@ -898,6 +898,16 @@ impl Arena {
         if !module.built_by(ctor).is_some_and(|of| module.families[&of].eta) { return Ok(after) }
         let after = self.zonk(after)?;
         self.given_fields(module, after, &mut HashMap::default(), 0)
+    }
+
+    /// The type that a goal unfolds to, to build a value of it. What the
+    /// definitions leave in its arguments goes into every field's type, so
+    /// `r.x` becomes what `x` was given there too.
+    pub(super) fn built(&mut self, module: &Module, goal: E, d: usize) -> Result<E> {
+        let ty = self.whnf(module, goal, d)?;
+        if self.head_of(ty) == self.head_of(goal) { return Ok(ty) }
+        let ty = self.zonk(ty)?;
+        self.given_fields(module, ty, &mut HashMap::default(), 0)
     }
 
     fn given_fields(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
@@ -1723,11 +1733,16 @@ impl Elab<'_, '_> {
             match row.test {
                 Some(Test::Nat(_)) => ensure(self.a.get(ty) == Nat, "numeric pattern requires Nat")?,
                 Some(Test::Path(pat)) if let Pattern::Path(path, _) = &self.ast[pat].kind
-                    && path.len() != 1 => {
-                    let (head, _) = self.a.head_args(ty);
-                    ensure(path.len() == 2 && matches!(head, Global(id, _)
-                        if self.module.denotes(self.ast[path[0].kind], id)),
-                        "unexpected qualified constructor")?;
+                    && let [owner @ .., name] = path.as_slice() && !owner.is_empty() => {
+                    let owner = owner.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+                    let of = match self.a.head_of(ty) {
+                        Global(id, _) if self.module.denotes(&owner, id) => self.module.families.get(&id),
+                        _ => None,
+                    };
+                    if of.is_none_or(|f| f.named_constructor(self.ast[name.kind]).is_none()) {
+                        let ty = self.format_local(ty, self.ctx.len());
+                        return Err(tactics::err(format!("`{owner}::{}` isn't a constructor of `{ty}`", self.ast[name.kind])).at(self.ast[pat].span))
+                    }
                 }
                 Some(Test::Tuple(pat, _)) => {
                     let single = matches!(self.a.head_of(ty), Global(id, _)
@@ -2408,6 +2423,7 @@ impl Elab<'_, '_> {
                             row.columns.push((start + i, Test::Path(p)));
                         }
                     }
+                    Pattern::Path(..) if i < fields => row.columns.push((start + i, Test::Path(p))),
                     Pattern::Tuple(_) if i < fields => row.columns.push((start + i, Test::Tuple(p, 0))),
                     _ => return Err("expected binder or constructor".into()),
                 }
@@ -2607,7 +2623,7 @@ impl Elab<'_, '_> {
     /// for the last field builds that field in the same way.
     pub(super) fn anonymous(&mut self, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<E> {
         self.a.tick(d)?;
-        let ty = self.a.whnf(self.module, goal, d)?;
+        let ty = self.a.built(self.module, goal, d)?;
         if let Sigma(a, b) = self.a.get(ty) && args.len() > 1 {
             let x = self.check(args[0].kind.value, a, d + 1)?;
             let b = self.a.supply(self.module, b, x)?;

@@ -10,7 +10,7 @@ impl Elab<'_, '_> {
 
     pub(super) fn rat_ids(&self) -> Result<RatIds> {
         let id = |name| self.module.known(name).ok_or_else(|| err(format!("missing Rat operation {name}")));
-        Ok(RatIds { same: id("rSame")?, mk_rat: id("MkRat")?, int: id("Int")?,
+        Ok(RatIds { same: id("rSame")?, mk_rat: id("Rat::mk")?, int: id("Int")?,
             of_nat: id("OfNat")?, neg_succ: id("NegSucc")?, neg_of_nat: id("negOfNat")? })
     }
 
@@ -48,7 +48,7 @@ impl Elab<'_, '_> {
         if self.rat_goal(&goal) {
             // Keep the cross-multiplication path for two explicit
             // fractions, including modules with no symbolic Rat laws.
-            let explicit = self.module.known("MkRat").is_some_and(|mk|
+            let explicit = self.module.known("Rat::mk").is_some_and(|mk|
                 goal.spine().1.iter().all(|x| constant(x) == Some(mk)));
             if !explicit {
                 let (ctx, levels) = self.tactic_ctx(&goal, &[])?;

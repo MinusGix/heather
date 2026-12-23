@@ -1,7 +1,7 @@
 // Load after cutsat_cert. A constant equality row has no variables.
 // Transporting checker success along c == 0 would make zero nonzero.
 fn cs_constant_db(c: Int) -> NatMap<CAtom> {
-    db_set(vacant(), 0, CEq(MkCPoly(Nil, c)))
+    db_set(vacant(), 0, CEq(CPoly::mk(Nil, c)))
 }
 fn cs_constant_check(c: Int) -> Bool {
     check_proof(cs_constant_db(c), PFalseEq(0))

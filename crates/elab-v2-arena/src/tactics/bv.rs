@@ -138,7 +138,7 @@ const LIBRARY: &[&str] = &[
     "BvDecide::Also", "BvDecide::AndBit", "BvDecide::AndFamily", "BvDecide::AndPart", "BvDecide::Both",
     "BvDecide::Done", "BvDecide::Earlier", "BvDecide::Family", "BvDecide::First", "BvDecide::Fixed",
     "BvDecide::Given", "BvDecide::Here", "BvDecide::Hint", "BvDecide::Inverted", "BvDecide::Join",
-    "BvDecide::Minus", "BvDecide::MkStatement", "BvDecide::NoBit", "BvDecide::NoFamily", "BvDecide::NoHint",
+    "BvDecide::Minus", "BvDecide::Statement::mk", "BvDecide::NoBit", "BvDecide::NoFamily", "BvDecide::NoHint",
     "BvDecide::NoPart", "BvDecide::Num", "BvDecide::Part", "BvDecide::Plus", "BvDecide::Says", "BvDecide::Second",
     "BvDecide::Skip", "BvDecide::Spread", "BvDecide::Step", "BvDecide::Then", "BvDecide::Times",
     "BvDecide::TimesFixed", "BvDecide::Unused", "BvDecide::add_line", "BvDecide::again_bit", "BvDecide::again_row",
@@ -405,7 +405,7 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
         all[..inputs.len()].copy_from_slice(inputs);
         let mut args = vec![self.gate(kind)?, self.small(count)?];
         for w in all { args.push(self.wire(w)?); }
-        let statement = self.call("BvDecide::MkStatement", &args)?;
+        let statement = self.call("BvDecide::Statement::mk", &args)?;
         self.lines.push(Stated { kind, line: Line { gate: kind.truth(), count, inputs: all }, statement, proof });
         Ok(())
     }

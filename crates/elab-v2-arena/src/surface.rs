@@ -7,7 +7,7 @@ impl Module {
     fn bind_here(&self) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(outer) = scope.strip_suffix("::") {
-            if let Some(id) = self.lookup_exact(&format!("{scope}bind")) { return Some(id) }
+            if let Some(id) = self.lookup(&format!("{scope}bind")) { return Some(id) }
             scope = &outer[..outer.rfind("::").map_or(0, |i| i + 2)];
         }
         None
@@ -36,15 +36,6 @@ impl Module {
             let ctor = match name { "true" => "True", "false" => "False", _ => return None };
             let boolean = self.families.get(&self.lookup("Bool")?)?;
             boolean.named_constructor(name).or_else(|| boolean.named_constructor(ctor))
-        })
-    }
-
-    pub fn lookup(&self, name: &str) -> Option<u32> {
-        self.lookup_exact(name).or_else(|| {
-            // A real declaration always wins over the synthetic alias.
-            let owner = name.strip_suffix("::mk")?;
-            let family = self.families.get(&self.lookup_exact(owner)?)?;
-            if family.eta { family.constructor().ok() } else { None }
         })
     }
 }
@@ -795,7 +786,7 @@ impl Elab<'_, '_> {
         let Some(ctor) = self.owned_constructor(path) else { return Ok(None) };
         let owner = self.module.built_by(ctor);
         let mut goal = goal;
-        if !matches!(self.a.head_of(goal), Global(id, _) if Some(id) == owner) { goal = self.a.whnf(self.module, goal, d)?; }
+        if !matches!(self.a.head_of(goal), Global(id, _) if Some(id) == owner) { goal = self.a.built(self.module, goal, d)?; }
         let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
         if Some(id) != owner || params.is_empty() || self.module.families[&id].indices != 0
             || !self.module.families[&id].takes(ctor, args.len()) { return Ok(None) }

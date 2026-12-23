@@ -1,7 +1,7 @@
-//! Cross multiplication for full/num's unreduced MkRat constructor.
+//! Cross multiplication for full/num's unreduced `Rat::mk`.
 use super::*;
 
-/// Module IDs for rSame (MkRat numerator denominator_index) (...).
+/// Module IDs for rSame (Rat::mk numerator denominator_index) (...).
 /// Negative products reduce to negOfNat ((k+1) * den).
 #[derive(Clone, Copy, Debug)]
 pub struct RatIds {
