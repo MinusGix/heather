@@ -172,7 +172,7 @@ namespace TaskSwitch {
         Sem::maybe(Sem::void(SystemTable::locate(new.table, last, 1, AccessKind::read, Tss::invalidTss(new))))
     }
 
-    fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> { Cons(Tss::probe(old), Cons(Tss::probe(new), Cons(probeEnd(new), append(List::map(|x| Tss::save(old, x.fst, x.snd), Tss::slots(old)), links(old, new, how))))) }
+    fn writes(how: TaskSwitch, old, new: Tss) → List<Sem(Unit)> { append(Cons(Tss::probe(old), Cons(Tss::probe(new), Cons(probeEnd(new), List::map(|x| Tss::save(old, x.fst, x.snd), Tss::slots(old))))), links(old, new, how)) }
 
     fn unchanged(m: Sem(Unit)) → Sem(Regs → Regs) {
         <- m;
@@ -233,7 +233,7 @@ namespace TaskSwitch {
             let before <- Sem::regs;
             let undo = Cons(Sem::ask(Req::persist(|r| r with { cr3 = before.cr3 })), unlinks(old, new, how));
             let reads = List::map(|x| Sem::void(Tss::restore(new, x.fst, x.snd)), Tss::slots(new));
-            Sem::parModify(List::map(|m| unchanged(Sem::maybe(Sem::void(Sem::attempt(m)))), append(writes(how, old, new), append(reads, undo))))
+            Sem::parModify(List::map(|m| unchanged(Sem::maybe(Sem::void(Sem::attempt(m)))), append(append(writes(how, old, new), reads), undo)))
         })
     }
 

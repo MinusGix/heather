@@ -1,0 +1,11 @@
+// Proofs of X86.Proofs.Encode.Feed that we write ourselves.
+
+// X86.Proofs.Encode.Feed.shift_eq
+{ Basics::by_cases(ble(lo, n), |e| {
+        let small: Lt(v / pow(2, lo), pow(2, n)) = by ground(Native::div_le_self(v, pow(2, lo)));
+        by ground(Native::min_eq_left(Native::leb_iff(lo, n).fst(e)), Native::mod_eq_of_lt(small))
+    }, |e| {
+        let le: Le(n, lo) = by ground();
+        let big: Lt(v, pow(2, lo)) = by ground(Native::pow_le_pow_right(n = 2, by ground(), le));
+        by ground(Native::min_eq_right(le), Native::div_eq_of_lt(big), Native::div_eq_of_lt(h), then = Native::zero_mod(pow(2, n)))
+    }) }

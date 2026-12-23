@@ -1,0 +1,124 @@
+// Proofs of X86.Proofs.Encode.PutsRow that we write ourselves.
+
+// X86.Proofs.Encode.PutsRow.Twin-Row-bfloat16
+{ let relaxed: Reads::relax(Operands::merge(Field::needing(Need::noRounding), o)) == Operands::merge(Field::needing(Need::noRounding), Reads::relax(o)) = Reads::relax_merge(_, _);
+    let reader: Bool → DecodeM(α) = |x| DecodeM::bind(DecodeM::require(!x), |_| m);
+    Twin(
+        only = Path::carry(Only(U), Path::back(relaxed), Only::both(Puts::noRounding.only, h.only, Refl())),
+        finds = Path::carry(Finds(U, DecodeM::bind(DecodeM::hasEmbeddedRounding, reader), |_| Unit), Path::back(relaxed),
+            Finds::bind(T = Nil, reader, |x| x == false, |_| Unit, Puts::noRounding.finds, |b, e| Path::carry(|b: Bool| Finds(U, reader(b), |_| Unit, Reads::relax(o)), Path::back(e), h.finds), Puts::noRounding.only, h.only, Refl()))
+    ) }
+
+// X86.Proofs.Encode.PutsRow.Puts-Row-hreset
+theorem Row_hreset_byte(m: Byte, a: Bits::field(m, 6, 2) == 3, b: Bits::field(m, 0, 3) == 0, c: Bits::field(m, 3, 3) == 0): beq(m, bv(0xC0, 8)) == true {
+    let top: (Bits::toNat(m) / 64) % 4 == 3 = Path::then(Path::back(Feed::field_eq(m, 6, 2)), a);
+    let low: (Bits::toNat(m) / 1) % 8 == 0 = Path::then(Path::back(Feed::field_eq(m, 0, 3)), b);
+    let mid: (Bits::toNat(m) / 8) % 8 == 0 = Path::then(Path::back(Feed::field_eq(m, 3, 3)), c);
+    let lt: Bits::toNat(m) < 256 = Native::toNat_lt(m);
+    let number: Bits::toNat(m) == 192 = by ground(top, low, mid, lt);
+    let same: m == bv(0xC0, 8) = Native::word_ext(_, _, number);
+    Path::carry(|x: Byte| beq(x, bv(0xC0, 8)) == true, Path::back(same), Refl())
+}
+
+theorem Row_hreset_twice(x: Phase): PutsRule::afterModrm(x) == PutsRule::afterModrm(PutsRule::afterModrm(x)) { match x { address => Refl(), _ => Refl() } }
+
+theorem Row_hreset<α>({ U: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, h: Puts<_>(U, m, a, o), k: Slots::apart(Cons(Slots::Slot::reg, Slots::inRmSlots), U) == true): Puts<_>(Slots::seq(Cons(Slots::Slot::reg, Slots::inRmSlots), U), DecodeM::bind(DecodeM::modrm, |x| DecodeM::bind(DecodeM::mayRejectUnless(Choice::hresetOperand, beq(x, bv(0xC0, 8))), |_| DecodeM::bind(DecodeM::skipOperand, |_| m))), a, Operands::merge(Field::inReg(RegField::plain(0)), Operands::merge(Field::anyRegister, o))) {
+    let reg: Puts<_>([Slots::Slot::reg], DecodeM::pure(()), (), Field::inReg(RegField::plain(0))) = Puts::of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |_, _, _, _| Reads::pure);
+    let both: Puts<_>(Slots::seq(Cons(Slots::Slot::reg, Slots::inRmSlots), U), DecodeM::bind(DecodeM::bind(DecodeM::pure(()), |_| DecodeM::skipOperand), |_| m), a, Operands::merge(Operands::merge(Field::inReg(RegField::plain(0)), Field::anyRegister), o)) =
+        Puts::bind(|_| m, Puts::bind(|_| DecodeM::skipOperand, reg, Puts::skipOperand_register, Refl()), h, k);
+    Path::carry(Puts<_>(Slots::seq(Cons(Slots::Slot::reg, Slots::inRmSlots), U), _, a), Slots::merge_assoc(Field::inReg(RegField::plain(0)), Field::anyRegister, o), PutsRow::like(both, |f, c, p, q, b, x, r| {
+        let e: f.operands.rm == Some(RmField::reg(RegField::plain(0))) = Path::along(|o: Operands| o.rm, x.same);
+        let reg: Form::reg(f) == RegField::plain(0) = PutsOperand::form_reg(f, _, Path::along(|o: Operands| o.reg, x.same));
+        let zero = PutsRow::zero_rm(c, e);
+        let digit: Bits::field(c.m, 3, 3) == 0 = Path::then(c.digit, Path::along(|r: RegField| RegField::number(r) % 8, reg));
+        let twice: Pos::sawModrm(p) == Pos::sawModrm(Pos::sawModrm(p)) = Path::along(|x: Phase| p with { phase = x }, Row_hreset_twice(p.phase));
+        Reads::bind(_, Reads::modrm(x.modrm(Refl())), Reads::bind(_, PutsOperand::reads_unless(_, Row_hreset_byte(c.m, zero.fst, zero.snd, digit)),
+            Reads::bind(_, PutsRow::skips(c, e, _), Path::carry(|t: Pos| Reads<_>(f, c, m, t, b, q), twice, PutsRow::skipped(c, e, p = p, q = q, m, a = b, r)))))
+    }))
+}
+
+// X86.Proofs.Encode.PutsRow.Puts-Row-insertps
+theorem Row_insertps_total(c, i, s, d, z: Nat, hs: s < 4, hd: d < 4, hz: z < 16, inner: i == (s * 4 + d) % 16, outer: c == (i * 16 + z) % 256): c == 64 * s + 16 * d + z {
+    let i': i == s * 4 + d = by ground(inner, hs, hd);
+    by ground(outer, i', hs, hd, hz)
+}
+
+theorem Row_insertps_high(c, s, d, z: Nat, hs: s < 4, hd: d < 4, hz: z < 16, total: c == 64 * s + 16 * d + z): (c / 64) % 4 == s { by ground(total, hs, hd, hz) }
+
+theorem Row_insertps_mid(c, s, d, z: Nat, hs: s < 4, hd: d < 4, hz: z < 16, total: c == 64 * s + 16 * d + z): (c / 16) % 4 == d { by ground(total, hs, hd, hz) }
+
+theorem Row_insertps_low(c, s, d, z: Nat, hs: s < 4, hd: d < 4, hz: z < 16, total: c == 64 * s + 16 * d + z): (c / 1) % 16 == z { by ground(total, hs, hd, hz) }
+
+theorem Row_insertps_parts(s, d: Bits(2), z: Bits(4)): { let c = BitVec::append(BitVec::append(s, d), z); Pair::<Bits::slice(c, 6, 2) == s, Pair::<Bits::slice(c, 4, 2) == d, Bits::slice(c, 0, 4) == z>> } {
+    let c: Byte = BitVec::append(BitVec::append(s, d), z);
+    let hs: Bits::toNat(s) < 4 = Native::toNat_lt(s);
+    let hd: Bits::toNat(d) < 4 = Native::toNat_lt(d);
+    let hz: Bits::toNat(z) < 16 = Native::toNat_lt(z);
+    let inner: Bits::toNat(BitVec::append(s, d)) == (Bits::toNat(s) * 4 + Bits::toNat(d)) % 16 = Native::toNat_ofNat(4, Bits::toNat(s) * 4 + Bits::toNat(d));
+    let outer: Bits::toNat(c) == (Bits::toNat(BitVec::append(s, d)) * 16 + Bits::toNat(z)) % 256 = Native::toNat_ofNat(8, Bits::toNat(BitVec::append(s, d)) * 16 + Bits::toNat(z));
+    let total: Bits::toNat(c) == 64 * Bits::toNat(s) + 16 * Bits::toNat(d) + Bits::toNat(z) = Row_insertps_total(_, _, _, _, _, hs, hd, hz, inner, outer);
+    (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 6, 2), Row_insertps_high(_, _, _, _, hs, hd, hz, total))),
+        (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 4, 2), Row_insertps_mid(_, _, _, _, hs, hd, hz, total))),
+            Native::word_ext(_, _, Path::then(Feed::field_eq(c, 0, 4), Row_insertps_low(_, _, _, _, hs, hd, hz, total)))))
+}
+
+theorem Row_insertps({ x: Merged<Unit, VecMem> }, { src, dst: Bits(2) }, { zeroed: Bits(4) }): Puts<_>(Slots::immSlots, DecodeM::bind(Field::imm8, |c| DecodeM::pure(Instr::simdMove(SimdMove::insertps(x, Bits::slice(c, 6, 2), Bits::slice(c, 4, 2), Bits::slice(c, 0, 4))))), Instr::simdMove(SimdMove::insertps(x, src, dst, zeroed)), Operands::join([x86::Encode::Field::Field::imm8(BitVec::append(BitVec::append(src, dst), zeroed))])) {
+    let parts = Row_insertps_parts(src, dst, zeroed);
+    let c: Byte = BitVec::append(BitVec::append(src, dst), zeroed);
+    let same: Instr::simdMove(SimdMove::insertps(x, Bits::slice(c, 6, 2), Bits::slice(c, 4, 2), Bits::slice(c, 0, 4))) == Instr::simdMove(SimdMove::insertps(x, src, dst, zeroed)) =
+        Path::then(Path::along(|s: Bits(2)| Instr::simdMove(SimdMove::insertps(x, s, Bits::slice(c, 4, 2), Bits::slice(c, 0, 4))), parts.fst),
+            Path::then(Path::along(|d: Bits(2)| Instr::simdMove(SimdMove::insertps(x, src, d, Bits::slice(c, 0, 4))), parts.snd.fst), Path::along(|z: Bits(4)| Instr::simdMove(SimdMove::insertps(x, src, dst, z)), parts.snd.snd)));
+    Puts::last(Puts::to(Puts::map(|c: Byte| Instr::simdMove(SimdMove::insertps(x, Bits::slice(c, 6, 2), Bits::slice(c, 4, 2), Bits::slice(c, 0, 4))), Puts::imm8), same))
+}
+
+// X86.Proofs.Encode.PutsRow.Puts-Row-dpp
+theorem Row_dpp_high(c, a, b: Nat, ha: a < 16, hb: b < 16, total: c == (a * 16 + b) % 256): (c / 16) % 16 == a { by ground(total, ha, hb) }
+
+theorem Row_dpp_low(c, a, b: Nat, ha: a < 16, hb: b < 16, total: c == (a * 16 + b) % 256): (c / 1) % 16 == b { by ground(total, ha, hb) }
+
+theorem Row_dpp_parts(a, b: Bits(4)): { let c = BitVec::append(a, b); Pair::<Bits::slice(c, 4, 4) == a, Bits::slice(c, 0, 4) == b> } {
+    let c: Byte = BitVec::append(a, b);
+    let ha: Bits::toNat(a) < 16 = Native::toNat_lt(a);
+    let hb: Bits::toNat(b) < 16 = Native::toNat_lt(b);
+    let total: Bits::toNat(c) == (Bits::toNat(a) * 16 + Bits::toNat(b)) % 256 = Native::toNat_ofNat(8, Bits::toNat(a) * 16 + Bits::toNat(b));
+    (Native::word_ext(_, _, Path::then(Feed::field_eq(c, 4, 4), Row_dpp_high(_, _, _, ha, hb, total))), Native::word_ext(_, _, Path::then(Feed::field_eq(c, 0, 4), Row_dpp_low(_, _, _, ha, hb, total))))
+}
+
+theorem Row_dpp({ p: SsePrecision }, { x: Packed<Bottom> }, { a, b: Bits(4) }): Puts<_>(Slots::immSlots, DecodeM::bind(Field::imm8, |c| DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, Bits::slice(c, 4, 4), Bits::slice(c, 0, 4))))), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)), Operands::join([x86::Encode::Field::Field::imm8(BitVec::append(a, b))])) {
+    let parts = Row_dpp_parts(a, b);
+    let c: Byte = BitVec::append(a, b);
+    let same: Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, Bits::slice(c, 4, 4), Bits::slice(c, 0, 4))) == Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)) =
+        Path::then(Path::along(|a: Bits(4)| Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, Bits::slice(c, 0, 4))), parts.fst), Path::along(|b: Bits(4)| Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, a, b)), parts.snd));
+    Puts::last(Puts::to(Puts::map(|c: Byte| Instr::simdFloat(x86::Syntax::Simd::SimdFloat::dpp(p, x, Bits::slice(c, 4, 4), Bits::slice(c, 0, 4))), Puts::imm8), same))
+}
+
+// X86.Proofs.Encode.PutsRow.Puts-Row-cmpScalarToMask
+{ let parts: List<Operands> = [x86::Encode::Field::Field::mergeMask(k), x86::Encode::Field::Field::maskReg(dst), x86::Encode::Field::Field::vvvvVec(left), x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right)];
+    let last: Operands = Operands::merge(x86::Encode::SimdField::SimdField::floatPredicate(q), Operands::blank);
+    let read: Length → DecodeM(MaskOperands<FloatScalar>) = |l| DecodeM::bind(x86::Decode::Field::Field::mergeMask, |a| DecodeM::bind(x86::Decode::Field::Field::maskReg, |b| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |c| DecodeM::bind(x86::Decode::Field::Field::floatScalar(x86::Decode::Field::Field::sae), |d| DecodeM::pure(MaskOperands(length = l, mask = a, dst = b, left = c, right = d))))));
+    let next: MaskOperands<FloatScalar> → DecodeM(Instr) = |v| DecodeM::bind(SimdField::floatPredicate, |x| DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))));
+    let found: Length → MaskOperands<FloatScalar> = |l| MaskOperands(length = l, mask = k, dst = dst, left = left, right = right);
+    Path::carry(Puts<_>(Cons(Slots::Slot::imm, PutsVector::scalarSlots(Cons(Slots::Slot::rounding, Slots::rmSlots))), DecodeM::bind(DecodeM::bind(DecodeM::length, read), next), Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(q, p, k, dst, left, right))), Path::back(Slots::merge_join(parts, last)),
+        Puts::widen(PutsRow::any_length(o = Operands::join(parts), o' = last, U = Slots::immSlots, read, next, found,
+            |l| Puts::next(_, Puts::mergeMask, Puts::next(_, Puts::maskReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::floatScalar(_, |_| Puts::sae, Refl(), Refl()), Steps::done)))).out(Refl()),
+            |l| Puts::last(Puts::map(|x: FloatPredicate| Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, k, dst, left, right)), Puts::floatPredicate)), Refl()), Refl()))
+}
+
+// X86.Proofs.Encode.PutsRow.Twin-Row-cmpScalarToMask
+{ let length: Twin<_>(Nil, DecodeM::length, Operands::blank) = Twin(only = Only::blank, finds = Finds::length);
+    let parts: List<Operands> = [x86::Encode::Field::Field::mergeMask(k), x86::Encode::Field::Field::maskReg(dst), x86::Encode::Field::Field::vvvvVec(left), x86::Encode::Field::Field::floatScalar(x86::Encode::Field::Field::sae, right)];
+    let last: Operands = Operands::merge(x86::Encode::SimdField::SimdField::floatPredicate(q), Operands::blank);
+    let T: Slots = PutsVector::scalarSlots(Cons(Slots::Slot::rounding, Slots::rmSlots));
+    let read: DecodeM(MaskOperands<FloatScalar>) = Field::maskOperands(Field::floatScalar(Field::sae));
+    let next: MaskOperands<FloatScalar> → DecodeM(Instr) = |v| DecodeM::bind(SimdField::floatPredicate, |x| DecodeM::pure(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))));
+    let first: Twin<_>(T, read, Operands::merge(Operands::blank, Operands::join(parts))) = Twins::to(Twin::next(_, length, Length::v128, |l| Puts::still(_, Puts::mergeMask(k = k), Refl(), |a| Puts::still(_, Puts::maskReg(v = dst), Refl(), |b| Puts::still(_, Puts::vvvvVec(v = left), Refl(), |c| Twin::next(_, Twin::floatScalar(_, Twin::sae, Refl(), Refl(), right), right, |d| Twins::done(MaskOperands(length = l, mask = a, dst = b, left = c, right = d))))))), Refl());
+    let first': Twin<_>(T, read, Operands::join(parts)) = Path::carry(Twin<_>(T, read), Slots::blank_merge(Operands::join(parts)), first);
+    Path::carry(Twin<_>(Cons(Slots::Slot::imm, T), DecodeM::bind(read, next)), Path::back(Slots::merge_join(parts, last)),
+        Twins::to(Twin::next(next, first', MaskOperands(length = Length::v128, mask = k, dst = dst, left = left, right = right), |v| Puts::still(_, Puts::floatPredicate(v = q), Refl(), |x| Twins::done(Instr::simdFloat(x86::Syntax::Simd::SimdFloat::cmpScalarToMask(x, p, v.mask, v.dst, v.left, v.right))))), Refl()))
+}
+
+// X86.Proofs.Encode.PutsRow.like
+{ Puts(only = h.only, finds = |f, c, p, r, x, e, i| {
+        let one = h.finds(f, c, p, r, x, e, i);
+        (one.fst, (one.snd.fst, (one.snd.snd.fst, (k(f, c, p, one.snd.fst, one.fst, x, one.snd.snd.snd.fst), one.snd.snd.snd.snd))))
+    }) }

@@ -1,0 +1,12 @@
+// Proofs of X86.Proofs.Encode.GetsField that we write ourselves.
+
+// X86.Proofs.Encode.GetsField.Gets-registerPair
+theorem registerPair_nd(n, x, y: Bool, e: (n && x && y) == true): n == true { match n generalizing (e) { true => Refl(), false => e } }
+
+theorem registerPair_rest(n, x, y: Bool, e: (n && x && y) == true): (x && y) == true { match n generalizing (e) { true => e, false => false_elim(Ground::differ(e)) } }
+
+theorem registerPair({ w: Seen }, { R: Pair::<Gpr, Gpr> → Operands → Sort }, k: (a, b: Gpr) → R((a, b), GeneralField::registerPair(a, b))): Gets<_>(w, append([Slots::Slot::nd, Slots::Slot::vvvv, Slots::Slot::loose], Slots::inRmSlots), x86::Decode::GeneralField::GeneralField::registerPair, R) {
+    GetsField::up(Gets::consume(_, GetsField::step(Undoes::vvvvGpr, |a| GetsField::step(U = [Slots::Slot::nd], Undoes::rmGpr, |b| Gets::head(_, |_| Gets::require(|e| Gets::give((a, b),
+        Path::carry(R((a, b)), Path::back(GetsField::pair(a, b, registerPair_rest(_, _, _, e))), k(a, b)),
+        Gives::ndBit(registerPair_nd(_, _, _, e)), Refl()))), Refl()), Refl())), Refl())
+}

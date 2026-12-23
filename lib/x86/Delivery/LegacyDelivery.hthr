@@ -68,7 +68,7 @@ namespace Delivery {
         <- Delivery::startHandler(gate);
         <- Sem::when(bne(cpl, r.cpl), Tss::switchStack(Interrupt::setsExt(e)));
         let stack = (<- Sem::regs).ss.selector;
-        <- Delivery::saveFrames(e, ReturnFrame::interrupted(frame, r), size, Sem::pure(None), Gate::pushGateFrame(Interrupt::faultCode(e, if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(|w| Sem::pure(MoveSource::value(Bits::zext(Size::bits(size), w))), append(data, append(outer, inner))), gate.target));
+        <- Delivery::saveFrames(e, ReturnFrame::interrupted(frame, r), size, Sem::pure(None), Gate::pushGateFrame(Interrupt::faultCode(e, if beq(cpl, r.cpl) { ErrorIndex::none } else { ErrorIndex::segment(stack) }), 0, List::map(|w| Sem::pure(MoveSource::value(Bits::zext(Size::bits(size), w))), append(append(data, outer), inner)), gate.target));
         Sem::forM(clearSegment, leftBehind(r))
     }
 

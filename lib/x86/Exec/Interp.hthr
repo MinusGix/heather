@@ -111,7 +111,7 @@ namespace Interp {
             load(bytes) => Paging::guardThen(Memory::canLoad(p, m, i, Bytes::loc(bytes)) && Contents::holds(Memory::view(m, i), bytes), m),
             store(kind, bytes) => Some(Memory::noteWrites(Memory::enqueue(m, i, BufferEntry::write(kind, bytes)), i, kind, Bytes::loc(bytes))),
             rmw(who, changes) => Paging::guardThen(Memory::canRmw(p, m, i, List::map(|x| x.addr, changes), who) && Contents::holds(m.contents, Address::oldBytes(changes)), Memory::noteWrites(Memory::land(m, Agent::isProcessor(i) && beq(who, RmwKind::lock), Address::newBytes(changes)), i, StoreKind::plain, RmwKind::noticed(changes, who))),
-            fence(buffered(k)) => Some(Memory::enqueue(m, i, BufferEntry::fence(k))),
+            fence(buffered(k')) => Some(Memory::enqueue(m, i, BufferEntry::fence(k'))),
             fence(lfence) => Paging::guardThen(! Memory::fenced(m, i), m),
             fence(drain) => Paging::guardThen(Memory::drained(m, i), m),
             fence(discardPrefetch) => Some(Memory::setPrefetched(m, i, Nil)),

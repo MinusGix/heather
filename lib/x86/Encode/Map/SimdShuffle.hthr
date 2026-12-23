@@ -230,8 +230,8 @@ namespace SimdShuffle {
             b16 => Form::vector(MandatoryPrefix::p66, 0x0F3879, [Line::vex([Feature::avx2], WBit::w0), Line::evex([Feature::avx512bw], WBit::w0, TupleType::bytes(2))], x),
             b32 => Form::vector(MandatoryPrefix::p66, 0x0F3858, [Line::vex([Feature::avx2], WBit::w0), Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x),
             b64 => Form::vector(MandatoryPrefix::p66, 0x0F3859, [Line::vex([Feature::avx2], WBit::w0), Line::evex(Nil, WBit::w1, TupleType::bytes(8))], x),
-            single => append(Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx], WBit::w0)], x), append(Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx2], WBit::w0)], x), Form::vector(MandatoryPrefix::p66, 0x0F3818, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x))),
-            double => append(Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx], WBit::w0)], x), append(Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx2], WBit::w0)], x), Form::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up(Nil, WBit::w1, TupleType::bytes(8))], x)))
+            single => append(append(Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx], WBit::w0)], x), Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx2], WBit::w0)], x)), Form::vector(MandatoryPrefix::p66, 0x0F3818, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], x)),
+            double => append(append(Form::vectorIf([When::memory], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx], WBit::w0)], x), Form::vectorIf([When::register], MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx2], WBit::w0)], x)), Form::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up(Nil, WBit::w1, TupleType::bytes(8))], x))
         }
     }
 

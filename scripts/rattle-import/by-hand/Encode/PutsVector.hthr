@@ -1,0 +1,47 @@
+// Proofs of X86.Proofs.Encode.PutsVector that we write ourselves.
+
+// X86.Proofs.Encode.PutsVector.Puts-merged
+{
+    let vvvv = x86::Decode::Field::Field::vvvvVec;
+    match x {
+        legacy(dst1, src1) => Steps::legacy(_, _,
+            Puts::next(|a| DecodeM::bind(s, |b| DecodeM::pure(Merged::legacy(a, b))), dst(dst1),
+                Puts::next(|b| DecodeM::pure(Merged::legacy(dst1, b)), src(src1), Steps::done)), k₁),
+        vex(dst2, left, src2) => Steps::vex(_, _,
+            Puts::next(|a| DecodeM::bind(vvvv, |b| DecodeM::bind(s, |c| DecodeM::pure(Merged::vex(a, b, c)))), dst(dst2),
+                Puts::next(|b| DecodeM::bind(s, |c| DecodeM::pure(Merged::vex(dst2, b, c))), Puts::vvvvVec,
+                    Puts::next(|c| DecodeM::pure(Merged::vex(dst2, left, c)), src(src2), Steps::done))), k₂),
+        evex(mask1, dst3, left1, src3) => Steps::evex(_, _,
+            Puts::next(|a| DecodeM::bind(d, |b| DecodeM::bind(vvvv, |c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(a, b, c, e))))), mask(mask1),
+                Puts::next(|b| DecodeM::bind(vvvv, |c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(mask1, b, c, e)))), dst(dst3),
+                    Puts::next(|c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(mask1, dst3, c, e))), Puts::vvvvVec,
+                        Puts::next(|e| DecodeM::pure(Merged::evex(mask1, dst3, left1, e)), src(src3), Steps::done)))), k₃)
+    }
+}
+
+// X86.Proofs.Encode.PutsVector.Twin-packed
+{ match x {
+    legacy(dst, right) => Twins::legacy(_, _, Puts::still(_, Puts::vecReg(v = dst), Refl(), |x1| Puts::still(_, Puts::vecMem(x = right), Refl(), |x2| Twins::done(Packed::legacy(x1, x2)))), k₁),
+    vex(l, dst, left, right) => Twins::vex(_, _, Twin::next(_, Twin::vexLength(l), VexLength::v128, |x3| Puts::still(_, Puts::vecReg(v = dst), Refl(), |x4| Puts::still(_, Puts::vvvvVec(v = left), Refl(), |x5| Puts::still(_, Puts::vecMem(x = right), Refl(), |x6| Twins::done(Packed::vex(x3, x4, x5, x6)))))), k₂),
+    evex(l, k, dst, left, right) => Twins::evex(_, _, Twin::next(_, Twin::length(l), Length::v128, |x7| Puts::still(_, Puts::masking(k = k), Refl(), |x8| Puts::still(_, Puts::vecReg(v = dst), Refl(), |x9| Puts::still(_, Puts::vvvvVec(v = left), Refl(), |x10| Twin::next(_, last(right), right, |x11| Twins::done(Packed::evex(x7, x8, x9, x10, x11))))))), k₃)
+} }
+
+// X86.Proofs.Encode.PutsVector.Puts-packed
+{ match x {
+    legacy(dst, right) => Steps::legacy(_, _, Puts::next(|a| DecodeM::bind(x86::Decode::Field::Field::vecMem, |b| DecodeM::pure(Packed::legacy(a, b))), Puts::vecReg, Puts::next(|b| DecodeM::pure(Packed::legacy(dst, b)), vecMem, Steps::done)), k₁),
+    vex(l, dst, left, right) => Steps::vex(_, _, Puts::next(|a| DecodeM::bind(x86::Decode::Field::Field::vecReg, |b| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |c| DecodeM::bind(x86::Decode::Field::Field::vecMem, |d| DecodeM::pure(Packed::vex(a, b, c, d))))), Puts::vexLength, Puts::next(|b| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |c| DecodeM::bind(x86::Decode::Field::Field::vecMem, |d| DecodeM::pure(Packed::vex(l, b, c, d)))), Puts::vecReg, Puts::next(|c| DecodeM::bind(x86::Decode::Field::Field::vecMem, |d| DecodeM::pure(Packed::vex(l, dst, c, d))), Puts::vvvvVec, Puts::next(|d| DecodeM::pure(Packed::vex(l, dst, left, d)), vecMem, Steps::done)))), k₂),
+    evex(l, k, dst, left, right) => Steps::evex(_, _, Puts::next(|a| DecodeM::bind(x86::Decode::Field::Field::masking, |b| DecodeM::bind(x86::Decode::Field::Field::vecReg, |c| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |d| DecodeM::bind(m, |e| DecodeM::pure(Packed::evex(a, b, c, d, e)))))), Puts::length, Puts::next(|b| DecodeM::bind(x86::Decode::Field::Field::vecReg, |c| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |d| DecodeM::bind(m, |e| DecodeM::pure(Packed::evex(l, b, c, d, e))))), Puts::masking, Puts::next(|c| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |d| DecodeM::bind(m, |e| DecodeM::pure(Packed::evex(l, k, c, d, e)))), Puts::vecReg, Puts::next(|d| DecodeM::bind(m, |e| DecodeM::pure(Packed::evex(l, k, dst, d, e))), Puts::vvvvVec, Puts::next(|e| DecodeM::pure(Packed::evex(l, k, dst, left, e)), last(right), Steps::done))))), k₃)
+} }
+
+// X86.Proofs.Encode.PutsVector.Puts-scalar
+{ match x {
+    legacy(dst, right) => Steps::legacy(_, _, Puts::next(|b| DecodeM::bind(x86::Decode::Field::Field::vecMem, |d| DecodeM::pure(Scalar::legacy(b, d))), Puts::vecReg, Puts::next(|d| DecodeM::pure(Scalar::legacy(dst, d)), vecMem, Steps::done)), k₁),
+    vex(dst, left, right) => Steps::vex(_, _, Puts::next(|b| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |c| DecodeM::bind(x86::Decode::Field::Field::vecMem, |d| DecodeM::pure(Scalar::vex(b, c, d)))), Puts::vecReg, Puts::next(|c| DecodeM::bind(x86::Decode::Field::Field::vecMem, |d| DecodeM::pure(Scalar::vex(dst, c, d))), Puts::vvvvVec, Puts::next(|d| DecodeM::pure(Scalar::vex(dst, left, d)), vecMem, Steps::done))), k₂),
+    evex(k, dst, left, right) => Steps::evex(_, _, Puts::next(|a| DecodeM::bind(x86::Decode::Field::Field::vecReg, |b| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |c| DecodeM::bind(m, |d| DecodeM::pure(Scalar::evex(a, b, c, d))))), Puts::masking, Puts::next(|b| DecodeM::bind(x86::Decode::Field::Field::vvvvVec, |c| DecodeM::bind(m, |d| DecodeM::pure(Scalar::evex(k, b, c, d)))), Puts::vecReg, Puts::next(|c| DecodeM::bind(m, |d| DecodeM::pure(Scalar::evex(k, dst, c, d))), Puts::vvvvVec, Puts::next(|d| DecodeM::pure(Scalar::evex(k, dst, left, d)), last(right), Steps::done)))), k₃)
+} }
+
+// X86.Proofs.Encode.PutsVector.Twin-convertToHalves_plain
+{ Twin::other(Path::carry(Puts<_>(Cons(Slots::Slot::rounding, Cons(Slots::Slot::imm, PutsVector::unarySlots(Slots::rmSlots))), SimdField::convertToHalves, SimdConvert::vcvtps2ph(PutsVector::shortened(x), r)), Path::back(PutsVector::relax_dest(x, r)), Puts::convertToHalves_plain(x = PutsVector::shortened(x), r = r))) }
+
+// X86.Proofs.Encode.PutsVector.Puts-convertToHalves_sae
+{ Steps::to(Puts::next(_, Puts::sae, PutsVector::unread(T = Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), PutsVector::unread(T = [Slots::Slot::length], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Puts::next(_, Puts::masking, Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, PutsVector::mode(SimdConvert::vcvtps2phSae(k, dst, src), r))))))), Refl()) }

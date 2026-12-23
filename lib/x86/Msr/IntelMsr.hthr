@@ -270,5 +270,5 @@ namespace IntelMsr {
     fn errorLogs → MsrTable { [MkPair(MsrRule::inert, [mcCtl2, MsrRange::one(mcgExtCtl)])] }
 
     // Counters may be hidden by a hypervisor that CPUID does not report.
-    fn table(c: CpuModel, r: Regs) → MsrTable { append(capabilities, append(switches(CpuModel::asReported(c), r), append(speculation(CpuModel::asReported(c)), append(power, append(thermal, append(counters(c), append(branchRecords, append(tracing, errorLogs)))))))) }
+    fn table(c: CpuModel, r: Regs) → MsrTable { append(append(append(append(append(append(append(append(capabilities, switches(CpuModel::asReported(c), r)), speculation(CpuModel::asReported(c))), power), thermal), counters(c)), branchRecords), tracing), errorLogs) }
 }

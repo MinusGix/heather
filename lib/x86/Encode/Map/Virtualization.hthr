@@ -71,7 +71,7 @@ namespace Virtualization {
             vmload(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDA), When::has(Feature::svm)], [Field::addressSize(asz)]),
             vmsave(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDB), When::has(Feature::svm)], [Field::addressSize(asz)]),
             vmmcall => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xD9), When::has(Feature::svm)], Nil),
-            stgi => append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svm)], Nil), append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svmLock)], Nil), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::skinit)], Nil))),
+            stgi => append(append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svm)], Nil), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::svmLock)], Nil)), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDC), When::has(Feature::skinit)], Nil)),
             clgi => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDD), When::has(Feature::svm)], Nil),
             skinit => append(Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::skinit)], Nil), Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::svm)], [Field::needing(Need::fails(When::has(Feature::svmLock)))]))
         }

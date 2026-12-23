@@ -254,7 +254,7 @@ namespace XsaveComponent {
     // The retired MPX registers stay zero and tracing stays off.
     fn contents(a: XsaveView, y: XsaveComponent) → List<XsaveField> {
         match y {
-            x87 => Cons(XsaveField::x87Words, append(XsaveField::x87Last(a), List::map(XsaveField::stack, List::range(8)))),
+            x87 => append(Cons(XsaveField::x87Words, XsaveField::x87Last(a)), List::map(XsaveField::stack, List::range(8))),
             sse => append(if XsaveFormat::isCompacted(a.format) { [XsaveField::mxcsr(a.cpu)] } else { Nil }, XsaveField::vectors(160, 0, Mode::lowVectors(a.mode), 0, 128)),
             avx => XsaveField::vectors(0, 0, Mode::lowVectors(a.mode), 128, 128),
             bndregs => [XsaveField::absent(64, |x| beq(x, bv(0, 512)))],

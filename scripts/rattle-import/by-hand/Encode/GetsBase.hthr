@@ -1,0 +1,122 @@
+// Proofs of X86.Proofs.Encode.GetsBase that we write ourselves.
+
+// X86.Proofs.Encode.GetsBase.guard_code
+{ Basics::eq_of_beq(_, _, Address::all_range(|k: Nat| beq(GeneralField::sourceCode(Option::getD(List::lookup(k, [(10, SourceCond::always), (11, SourceCond::never)]), SourceCond::cond(Field::condOf(k)))), Some(k)), 16, 0, n, Refl(), by omega, a)) }
+
+// X86.Proofs.Encode.GetsBase.guard_bits
+theorem guard_bits_zero(n: Nat): 0 <= n { by omega }
+
+theorem guard_bits(n: Nat, a: Lt(n, 32), a': Bits(3)): Pair::<Lt((8 * Bits::field(BitVec::complement(Bits::ofNat(5, n)), 4, 1)) + Bits::toNat(a'), 16), Pair::<Bits::ofNat(3, (8 * Bits::field(BitVec::complement(Bits::ofNat(5, n)), 4, 1)) + Bits::toNat(a')) == a', (31 - ((16 * (((8 * Bits::field(BitVec::complement(Bits::ofNat(5, n)), 4, 1)) + Bits::toNat(a')) / 8)) + ((8 * Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 3))) + (4 * Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 2))) + (2 * Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 1))) + Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 0))))) == n>> {
+    let test: Nat → Bits(3) → Bool = |n, y| (blt(((8 * Bits::field(BitVec::complement(Bits::ofNat(5, n)), 4, 1)) + Bits::toNat(y)), 16) && (beq(Bits::ofNat(3, ((8 * Bits::field(BitVec::complement(Bits::ofNat(5, n)), 4, 1)) + Bits::toNat(y))), y) && beq((31 - ((16 * (((8 * Bits::field(BitVec::complement(Bits::ofNat(5, n)), 4, 1)) + Bits::toNat(y)) / 8)) + ((8 * Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 3))) + (4 * Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 2))) + (2 * Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 1))) + Prefixes::flag(Bits::bit(BitVec::complement(Bits::ofNat(5, n)), 0))))), n)));
+    let rows: List::all(List::range'(0, 8), |m| test(n, Bits::ofNat(3, m))) == true = Address::all_range(|n: Nat| List::all(List::range'(0, 8), |m| test(n, Bits::ofNat(3, m))), 32, 0, n, Refl(), guard_bits_zero(n), a);
+    let at: test(n, Bits::ofNat(3, Bits::toNat(a'))) == true = Address::all_range(|m: Nat| test(n, Bits::ofNat(3, m)), 8, 0, Bits::toNat(a'), rows, guard_bits_zero(_), Native::toNat_lt(a'));
+    let word: Bits::ofNat(3, Bits::toNat(a')) == a' = Address::zext_self(3, a');
+    let own: test(n, a') == true = Path::carry(|y: Bits(3)| test(n, y) == true, word, at);
+    let rest = Basics::and_right(_, _, own);
+    (Native::ltb_iff(_, _).fst(Basics::and_left(_, _, own)), (Basics::eq_of_beq(_, _, Basics::and_left(_, _, rest)), Basics::eq_of_beq(_, _, Basics::and_right(_, _, rest))))
+}
+
+// X86.Proofs.Encode.GetsBase.Gets-noRounding
+theorem noRounding_never(a: Bool, n: Nat, e: (!(a && beq(n, 3))) == true, x: a == true, y: n == 3): Empty {
+    let f: (!(true && beq(n, 3))) == true = Path::carry(|b: Bool| (!(b && beq(n, 3))) == true, x, e);
+    Ground::differ(Path::carry(|m: Nat| (!(true && beq(m, 3))) == true, y, f))
+}
+
+theorem noRounding<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }, { x: DecodeM(α) }, h: Gives(w, Nil, Field::needing(Need::noRounding), 0) → Gets<_>(w, T, x, R)): Gets<_>(w, Cons(Slots::Slot::modrm, T), DecodeM::bind(DecodeM::hasEmbeddedRounding, |x1| DecodeM::bind(DecodeM::require(!x1), |_| x)), R) {
+    Gets(out = |p, a| Yields::bind(_, Yields::hasEmbeddedRounding(|_| a.modrm(Refl()), Yields::bind(_, Yields::require(|e| {
+        let own: Gets<_>(w, T, x, R) = h(Gives::need(Need::noRounding, |r| noRounding_never(_, _, e, r.fst, r.snd), Refl()));
+        let blank: Gives(w, [Slots::Slot::modrm], Operands::blank, 0) = Gives::up(Gives::blank, Refl());
+        let more: Gets<_>(w, T, x, |b, o| R(b, Operands::merge(Operands::blank, o))) = Gets::mono(own, |b, o, y| Path::carry(R(b), Path::back(Slots::blank_merge(o)), y));
+        let all: Gets<_>(w, Cons(Slots::Slot::modrm, T), x, R) = Gets::add(T = [Slots::Slot::modrm], R = R, blank, more, Refl());
+        all.out(p, a)
+    })))))
+}
+
+// X86.Proofs.Encode.GetsBase.Gets-controlReg
+{ Gets(out = |p, a'| Yields::bind(_, Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::has(_, Yields::ite(|e| Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::mayRejectUnless(_, |_| Yields::map(_, Yields::peek(a'.modrm(Refl()), Yields::orInvalid(|c, k| Arrives::same(p, R, c, Path::carry(|z: ControlReg| R(z, SystemField::lockedControlReg(ControlReg::cr8)), Path::back(GetsBase::locked_control(_, Address::field_lt(w.m, 3), c, k)), b), Gives::needing(Need::holds(When::has(Feature::altMovCr8)), Gives::merge(Gives::lock(Lock::locked, |_| Basics::and_left(_, _, e)), Gives::reg(_, RegOk::small(w, 0, le_of_leb(1, 8, Refl()))), Refl()), (Refl(), Basics::and_right(w.h.lock, _, e)), Refl()), Refl())))))))))), |_| Yields::regNumber(a'.modrm(Refl()), |n, i| Yields::orInvalid(|c, k| Arrives::same(p, R, c, a(c), Gives::up(Gives::controlReg(n, i, k), Refl()), Refl())))))))))) }
+
+// X86.Proofs.Encode.GetsBase.Undoes-dfv
+theorem dfv_own(w: Seen, n: Nat, x: VvvvOk(w, RegField::vec(n))): Gives(w, [Slots::Slot::vvvv, Slots::Slot::mask], Field::inVvvv(RegField::plain(n)) with { mask = Some(w.h.aaa) }, 0) {
+    Gives::merge(Gives::vvvv(RegField::plain(n), (Refl(), x.snd)), Gives::maskBits(x = Some(w.h.aaa), |x| x), Refl())
+}
+
+theorem dfv_gives(w: Seen, n: Nat, x: VvvvOk(w, RegField::vec(n)), g: Guard, code: Nat, e: GeneralField::sourceCode(g.cond) == Some(code), low: Bits::ofNat(3, code) == w.h.aaa, all: (31 - ((16 * (code / 8)) + ((8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf)))) == n): Gives(w, [Slots::Slot::vvvv, Slots::Slot::mask], GeneralField::dfv(g), 0) {
+    let flags: Nat = (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
+    let body: Option<Nat> → Operands = |o| match o { Some(code) => Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + flags))) with { mask = Some(Bits::ofNat(3, code)) }, None => Field::impossible };
+    let T: Slots = [Slots::Slot::vvvv, Slots::Slot::mask];
+    let one: Gives(w, T, Field::inVvvv(RegField::plain(n)) with { mask = Some(Bits::ofNat(3, code)) }, 0) = Path::carry(|b: Bits(3)| Gives(w, T, Field::inVvvv(RegField::plain(n)) with { mask = Some(b) }, 0), Path::back(low), dfv_own(w, n, x));
+    let two: Gives(w, T, body(Some(code)), 0) = Path::carry(|m: Nat| Gives(w, T, Field::inVvvv(RegField::plain(m)) with { mask = Some(Bits::ofNat(3, code)) }, 0), Path::back(all), one);
+    Path::carry(|o: Option<Nat>| Gives(w, T, body(o), 0), Path::back(e), two)
+}
+
+theorem dfv({ w: Seen }): Undoes<_>(w, [Slots::Slot::vvvv, Slots::Slot::mask], x86::Decode::GeneralField::GeneralField::dfv, GeneralField::dfv) {
+    GetsBase::undo(|p, a| Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::vvvvNumber(|n, lt, x| {
+        let k = GetsBase::guard_bits(n, lt, w.h.aaa);
+        Yields::map(_, Yields::head(|_| GetsBase::same(dfv_gives(w, n, x, _, _, GetsBase::guard_code(_, k.fst), k.snd.fst, k.snd.snd), Refl())))
+    })))))
+}
+
+// X86.Proofs.Encode.GetsBase.origin
+theorem origin_parts(P: Address → Sort, x: (g: Seg, d: Bits(64), s: Size16Up) → P(Address(seg = g, origin = AddrOrigin::rip, disp = d, addressSize = s)), y: (b: Option<Gpr>, i: Option<Index>, g: Seg, d: Bits(64), s: Size16Up) → P(Address(seg = g, origin = AddrOrigin::regs(b, i), disp = d, addressSize = s)), g: Seg, o: AddrOrigin, d: Bits(64), s: Size16Up): P(Address(seg = g, origin = o, disp = d, addressSize = s)) {
+    match o {
+        rip => x(g, d, s),
+        regs(b, i) => y(b, i, g, d, s)
+    }
+}
+
+theorem origin(P: Address → Sort, x: (g: Seg, d: Bits(64), s: Size16Up) → P(Address(
+seg = g,
+origin = AddrOrigin::rip,
+disp = d,
+addressSize = s
+)), y: (b: Option<Gpr>, i: Option<Index>, g: Seg, d: Bits(64), s: Size16Up) → P(Address(
+seg = g,
+origin = AddrOrigin::regs(b, i),
+disp = d,
+addressSize = s
+)), a: Address): P(a) { origin_parts(P, x, y, a.seg, a.origin, a.disp, a.addressSize) }
+
+// X86.Proofs.Encode.GetsBase.Undoes-vsib
+theorem vsib_gives(w: Seen, A: ModrmAddress, n: Nat, x: GetsValue::Found(w, A, n), e: (bne(Seen::size(w), Size16Up::b16) && beq(Bits::field(w.m, 0, 3), 4)) == true): Gives(w, Cons(Slots::Slot::vsib, Slots::memSlots), Field::vsib(Vsib(seg = Option::getD(w.h.seg, DecodeM::usualSeg(A.base)), base = A.base, index = Bits::ofNat(5, Option::getD(A.index, 0) + w.h.v4), scale = A.scale, disp = A.disp, addressSize = Seen::size(w))), n) {
+    let wide: bne(Seen::size(w), Size16Up::b16) == true = Basics::and_left(_, _, e);
+    let four: Bits::field(w.m, 0, 3) == 4 = Basics::eq_of_beq(_, 4, Basics::and_right(_, _, e));
+    let not16: ¬(Seen::size(w) == Size16Up::b16) = |q| Ground::differ(Path::carry(|s: Size16Up| bne(s, Size16Up::b16) == true, q, wide));
+    let v: Vsib = Vsib(seg = Option::getD(w.h.seg, DecodeM::usualSeg(A.base)), base = A.base, index = Bits::ofNat(5, Option::getD(A.index, 0) + w.h.v4), scale = A.scale, disp = A.disp, addressSize = Seen::size(w));
+    GetsBase::indexed(Seen::size(w), v, wide, Gives::address(T = Cons(Slots::Slot::vsib, Slots::memSlots), s = Seen::size(w), x = RmField::vsib(v.base, Bits::toNat(v.index), v.scale, v.disp), b = false, Refl(), Found::vsib(x, not16, four), |c| false_elim(Ground::differ(c)), Refl()))
+}
+
+theorem vsib({ w: Seen }): Undoes<_>(w, Cons(Slots::Slot::vsib, Slots::memSlots), DecodeM::vsib, Field::vsib) {
+    GetsBase::undo(|p, a| Yields::bind(_, Yields::addressSize(Yields::bind(_, Yields::peek(a.modrm(Refl()), Yields::bind(_, Yields::require(|e| Yields::bind(_, Yields::modrmAddress(a.early(Refl(), Refl()), |A, n, x| Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::segFor(_, Yields::map(_, Yields::addressSize(
+        Arrives::address(|v: Vsib, o: Operands| o == Field::vsib(v), _, Refl(), vsib_gives(w, A, n, x, e), Refl()))))))))))))))))))
+}
+
+// X86.Proofs.Encode.GetsBase.Undoes-bf16Sae
+theorem bf16Sae_never(a: Bool, n: Nat, e: (!(a && beq(n, 3))) == true, x: a == true, y: n == 3): Empty {
+    let f: (!(true && beq(n, 3))) == true = Path::carry(|b: Bool| (!(b && beq(n, 3))) == true, x, e);
+    Ground::differ(Path::carry(|m: Nat| (!(true && beq(m, 3))) == true, y, f))
+}
+
+theorem bf16Sae({ w: Seen }): Undoes<_>(w, GetsParts::roundSlots, x86::Decode::SimdField::SimdField::bf16Sae, SimdField::bf16Sae) {
+    GetsBase::undo(|p, a| Yields::bind(_, Yields::hasEmbeddedRounding(|_| a.modrm(Refl()), Yields::bind(_, Yields::mayRejectUnless(_, |e| Yields::embedded(|_| Rounding::sae, a.modrm(Refl()), |r, _| false_elim(bf16Sae_never(_, _, e, r.fst, r.snd)), GetsBase::same(Gives::up(Gives::blank, Refl()), Refl())))))))
+}
+
+// X86.Proofs.Encode.GetsBase.Undoes-offset
+{ GetsBase::undo(|p, _| Yields::signed(64, n, le, std::num::nat::le_refl(_), |v, j, g| GetsBase::constant(Path::carry(|x: Bits(64)| Gives(w, Slots::immSlots, Field::signed(n, x), j), Address::zext_self(64, v), g)))) }
+
+// X86.Proofs.Encode.GetsBase.Undoes-signedPredicate
+theorem signedPredicate_at(n: Nat): Sigma(|c: Byte| Field::imm8(c) == SimdField::signedPredicate(List::getD([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater], n, IntPredicate::always))) {
+    match n { 0 => (bv(0, 8), Refl()), Succ(n1) => match n1 { 0 => (bv(1, 8), Refl()), Succ(n2) => match n2 { 0 => (bv(2, 8), Refl()), Succ(n3) => match n3 { 0 => (bv(3, 8), Refl()), Succ(n4) => match n4 { 0 => (bv(4, 8), Refl()), Succ(n5) => match n5 { 0 => (bv(5, 8), Refl()), Succ(n6) => match n6 { 0 => (bv(6, 8), Refl()), Succ(n7) => (bv(7, 8), Refl()) } } } } } } }
+}
+
+theorem signedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::signedPredicate, SimdField::signedPredicate) {
+    Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| signedPredicate_at(Bits::field(b, 0, 3)))))
+}
+
+// X86.Proofs.Encode.GetsBase.Undoes-unsignedPredicate
+theorem unsignedPredicate_at(n: Nat): Sigma(|c: Byte| Field::imm8(c) == SimdField::unsignedPredicate(List::getD([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above], n, IntPredicate::always))) {
+    match n { 0 => (bv(0, 8), Refl()), Succ(n1) => match n1 { 0 => (bv(1, 8), Refl()), Succ(n2) => match n2 { 0 => (bv(2, 8), Refl()), Succ(n3) => match n3 { 0 => (bv(3, 8), Refl()), Succ(n4) => match n4 { 0 => (bv(4, 8), Refl()), Succ(n5) => match n5 { 0 => (bv(5, 8), Refl()), Succ(n6) => match n6 { 0 => (bv(6, 8), Refl()), Succ(n7) => (bv(7, 8), Refl()) } } } } } } }
+}
+
+theorem unsignedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::unsignedPredicate, SimdField::unsignedPredicate) {
+    Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| unsignedPredicate_at(Bits::field(b, 0, 3)))))
+}

@@ -133,7 +133,7 @@ namespace VmxGuest {
         let v = g.vmcs;
         {
             let sized: Nat → Nat → Pair<Nat, Nat> = |field, size| MkPair(Bits::toNat(Vmcs::get(v, field)), size);
-            append(List::map(|x| MkPair(x, Address::pageBytes), Cons(g.root.region, append(List::ofOption(Vmcs::shadowVmcs(v)), List::map(|x| x.fst, g.root.active)))), append(List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages)), append(List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists), Vmcs::select(v, [MkPair(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), MkPair(VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])]))))
+            append(append(append(List::map(|x| MkPair(x, Address::pageBytes), append(Cons(g.root.region, List::ofOption(Vmcs::shadowVmcs(v))), List::map(|x| x.fst, g.root.active))), List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages))), List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists)), Vmcs::select(v, [MkPair(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), MkPair(VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])]))
         }
     }
 

@@ -1,0 +1,82 @@
+// Proofs of X86.Proofs.Encode.Rows that we write ourselves.
+
+// X86.Proofs.Encode.Rows.Covers-Row-xchg
+theorem Row_xchg({ first, count: Nat }, { us: List<Variant> }, n: Rows::notRax(first, count, us) == true, k: Complete::covers(Rows::xchgSlots, first, count, us, Sound::opRows(0x90, Nil)) == true): Covers(Encoder::forms, Line(
+first = first,
+count = count,
+variants = us,
+read = Rows::xchgRead
+)) { Covers::gets(E = Slots::seq(Slots::sizeSlots, Slots::seq(GetsParts::opcodeSlots, Nil)), |w, p| Gets::step(_, Undoes::opSize, |s| Gets::bind(_, Gets::Row_numbered(|r, e| Gets::pure(_, Done::left(_, Done::withRax(s, r, |q| Picks::notRax(p, n, Path::then(Path::back(e), q)), Path::carry(|z: Nat| Lt(z, 32), Path::back(e), (GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)).fst), Done::entry([(0x90, Rows::variant(Encoding::legacy, Nil))], p, k))))), Refl()), Refl()), Row_xchg_allowed(us)) }
+
+// X86.Proofs.Encode.Rows.Covers-Row-skinit
+// Stated for any `f`, so that no line is looked up.
+theorem Row_skinit_move(f: Nat → Variant → Bool, k, n: Nat, v, u: Variant, a: k == n, b: v == u, c: f(n, u) == true): f(k, v) == true {
+    Path::then(Path::along(|x: Nat| f(x, v), a), Path::then(Path::along(f(n), b), c))
+}
+
+theorem Row_skinit: Covers(Encoder::forms, Line(
+first = 0xF01,
+count = 1,
+variants = [Variant(encoding = Encoding::legacy, conditions = [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::svm)], tuple = TupleType::unscaled)],
+read = DecodeM::pure(Instr::svm(SvmOp::skinit))
+)) { let u = Rows::variant(Encoding::legacy, Rows::skinit(Feature::svm));
+  Covers::gets(E = Nil, |w, p| {
+    let one = Picks::one(p);
+    let before = Row_skinit_move(Complete::precedes(Rows::skinit(Feature::svmLock)), Head::opcodeKey(w.h), 0xF01, w.v, u, one.fst, one.snd, Rows::checked.fst);
+    let e = Seen::earlier(w, Rows::skinit(Feature::svmLock), before);
+    let holds = |c: When, m: Member<_>(c, u.conditions)| w.holds(c, Path::carry(|v: Variant| Member<_>(c, v.conditions), Path::back(one.snd), m));
+    let free = Row_skinit_middle(_, _, _, holds(_, Member::head(_)), holds(_, Member::tail(_, _, Member::head(_))), e);
+    Gets::pure(_, Done::given(Need::fails(When::has(Feature::svmLock)), (Refl(), (|q| by ground(q), free)), Only(formed = Refl(), within = Refl(), marked = Refl()), Done::right([_], Done::entry([(0xF01, u)], p, Rows::checked.snd.fst))))
+  }, Refl()) }
+
+// X86.Proofs.Encode.Rows.only_go
+theorem only_go_nil<α>(a: α, { xs: List<α> }, x: Member<_>(a, xs), e: List::isEmpty(xs) == true): Empty {
+    match x generalizing (e) {
+        head(_) => Ground::differ(e),
+        tail(_, _, _) => Ground::differ(e)
+    }
+}
+
+theorem only_go<α>(a, b: α, { xs: List<α> }, x: Member<_>(a, xs), e: xs == [b]): a == b {
+    match x generalizing (e) {
+        head(_) => Path::along(|l: List<α>| List::headD(l, a), e),
+        tail(_, _, k) => false_elim(only_go_nil(a, k, Path::along(|l: List<α>| List::isEmpty(List::drop(1, l)), e)))
+    }
+}
+
+// X86.Proofs.Encode.Rows.bytes_rexB
+{ let plain: Form = Form(opcode = code, variant = Variant(encoding = Encoding::legacy, conditions = Nil, tuple = TupleType::unscaled), operands = o);
+    let f: Form = Form(opcode = code, variant = Variant(encoding = Encoding::legacy, conditions = [When::noRep, When::rexB], tuple = TupleType::unscaled), operands = o);
+    let rep: Form::meets(d, f, When::noRep) == true = Path::along(|r: Option<Rep>| beq(Option::getD(r, Rep::none), Rep::none), r);
+    let rexB: Form::meets(d, f, When::rexB) == true = Path::along(|x: Bool| !x, Basics::beq_false_of_ne(Form::head(d, plain).b, 0, b));
+    let both: List::all(f.variant.conditions, Form::meets(d, f)) == true = Path::then(Path::along(|x: Bool| x && (Form::meets(d, f, When::rexB) && true), rep), Path::along(|x: Bool| x && true, rexB));
+    let h: Head = Form::head(d, plain);
+    let body: Bool → Option<List<Byte>> = |c| Option::bind(Form::operandBytes(0, d, plain), |operands| {
+        let all = append(append(Prefixes::headBytes(h), operands), o.imm);
+        let recorded = BitVec::append(Bits::zext(3, h.opcode), List::headD(operands, bv(0, 8)));
+        if (Prefixes::headValid(d, h) && c && List::all(o.needs, Form::grants(d, plain)) && List::all([Form::reg(plain), RmField::register(Form::rm(plain)), Form::vvvv(plain)], RegField::fits(d, h)) && Option::all(RegField::fits(d, h), RmField::vectorIndex(Form::rm(plain))) && Form::segmentFits(h, plain) && Form::broadcastFits(plain) && Form::roundingFits(plain)) && Option::all(|x| beq(x, recorded), o.recorded) && ble(List::length(all), Head::maxLength) { Some(all) } else { None }
+    });
+    Path::along(body, both)
+}
+
+// X86.Proofs.Encode.Rows.Done-withRax
+theorem withRax_bytes({ w: Seen }, { E: Slots }, { o: Operands }, parts: List<Operands>, r: Operands::join(parts).rep == None, b: ¬(Form::head(w.d, Form(opcode = 0x90, variant = Rows::variant(Encoding::legacy, Nil), operands = Operands::join(parts))).b == 0),
+    h: Done(w, E, Form::op(0x90, Nil, parts), o)): Done(w, E, Form::op(0x90, [When::noRep, When::rexB], parts), o) {
+    let f: Form = Form(opcode = 0x90, variant = Variant(encoding = Encoding::legacy, conditions = [When::noRep, When::rexB], tuple = TupleType::unscaled), operands = Operands::join(parts));
+    Done(out = |k, seen, x, y, z, t| {
+        let pair = h.out(k, seen, x, y, z, t);
+        (f, (Member::head(_), Path::then(Path::along(|x: Option<List<Byte>>| Option::isSome(x), Rows::bytes_rexB(w.d, 0x90, Operands::join(parts), r, b)),
+            Path::carry(|g: Form| Option::isSome(Form::bytes(0, w.d, g)) == true, Rows::only(pair.snd.fst), pair.snd.snd))))
+    })
+}
+
+theorem withRax({ w: Seen }, { E: Slots }, { o: Operands }, s: Size16Up, r: Reg(Size16Up::size(s)), n: ¬(RegField::number(Field::register(sz = Size16Up::size(s), r)) == 0), lt: Lt(RegField::number(Field::register(sz = Size16Up::size(s), r)), 32), h: Done(w, E, Form::op(0x90, Nil, [Field::opSize(s), Field::opcodeReg(sz = Size16Up::size(s), r)]), o)): Done(w, E, Exchange::exchangeWithRax(Size16Up::size(s), RegMem::reg(r), Reg::low(_, Gpr::rax)), o) {
+    let number: Nat = RegField::number(Field::register(sz = Size16Up::size(s), r));
+    let parts: List<Operands> = [Field::opSize(s), Field::opcodeReg(sz = Size16Up::size(s), r)];
+    let sh = Rows::shape(s, r);
+    let forms: Bool → Sort = |b| Done(w, E, Form::op(0x90, if b { [When::noRep, When::rexB] } else { Nil }, parts), o);
+    let found: forms(beq(number % 8, 0)) = Basics::by_cases(beq(number % 8, 0),
+        |c| Path::carry(forms, Path::back(c), withRax_bytes(parts, sh.snd.fst, |q| Rows::high(number, n, lt, c, Path::then(Path::back(sh.snd.snd.fst(w.d)), q)), h)),
+        |c| Path::carry(forms, Path::back(c), h));
+    Path::carry(|fs: List<Form>| Done(w, E, fs, o), Path::back(sh.fst), found)
+}

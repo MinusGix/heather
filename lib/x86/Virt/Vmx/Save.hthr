@@ -133,7 +133,7 @@ namespace VmxGuest {
         let free <- anyFields([Vmcs::msrData, Vmcs::extendedInfo, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip]);
         let idle <- Sem::mapM(|x| x, [idleField(Vmcs::instructionInfo, 32, Sem::pure(bv(0, 64))), idleField(Vmcs::guestPhysical, 64, Sem::pure(Vmcs::get(g.vmcs, Vmcs::guestPhysical))), idleField(Vmcs::guestSmbase, 32, Sem::anyOf(bv(0, 64), [Vmcs::get(g.vmcs, Vmcs::guestSmbase)]))]);
         let linear <- Option::getD(Option::map(reportedAddress, x.linear), Sem::anyBits(64));
-        Sem::pure(append(free, append(idle, append((<- originalFields(Option::map(|y| y.fst, during.event))), append((<- eventFields(Vmcs::exitingEvent, x.event)), [(<- lengthField(x, during)), MkPair(Vmcs::guestLinear, linear), MkPair(Vmcs::exitReason, reasonWord(x.code, locked)), MkPair(Vmcs::exitQualification, (<- VmxExit::savedQualification(x))), MkPair(Vmcs::injectedEvent, Bits::setBit(Vmcs::get(g.vmcs, Vmcs::injectedEvent), 31, false))])))))
+        Sem::pure(append(append(append(append(free, idle), (<- originalFields(Option::map(|y| y.fst, during.event)))), (<- eventFields(Vmcs::exitingEvent, x.event))), [(<- lengthField(x, during)), MkPair(Vmcs::guestLinear, linear), MkPair(Vmcs::exitReason, reasonWord(x.code, locked)), MkPair(Vmcs::exitQualification, (<- VmxExit::savedQualification(x))), MkPair(Vmcs::injectedEvent, Bits::setBit(Vmcs::get(g.vmcs, Vmcs::injectedEvent), 31, false))]))
     }
 
     fn fieldsOf(k: Slot, s: SystemSegment, rights: Bits(64)) → VmcsFields { [MkPair(Vmcs::guestSelector(k), Bits::zext(64, Selector::toBits(s.selector))), MkPair(Vmcs::guestBase(k), s.table.base), MkPair(Vmcs::guestLimit(k), Bits::zext(64, s.table.limit)), MkPair(Vmcs::guestRights(k), rights)] }

@@ -80,7 +80,7 @@ namespace Vmcs {
         }
     }
 
-    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { append(systemSegmentRules(v, c), append(baseRules(v, c), if Vmcs::flags(v).vm { [MkPair(true, List::map(|s| SegmentFields::like8086(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(s))), Seg::all))] } else { protectedRules(v) })) }
+    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { append(append(systemSegmentRules(v, c), baseRules(v, c)), if Vmcs::flags(v).vm { [MkPair(true, List::map(|s| SegmentFields::like8086(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(s))), Seg::all))] } else { protectedRules(v) }) }
 
     fn activityRules(v: Vmcs, c: CpuModel) → EntryRules {
         let injecting = EventWord::valid(Vmcs::injected(v));
@@ -107,7 +107,7 @@ namespace Vmcs {
         }
     }
 
-    fn eventRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules { append(activityRules(v, c), append(blockingRules(v, c, hidden), pendingDebugRules(v, c, host, hidden))) }
+    fn eventRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules { append(append(activityRules(v, c), blockingRules(v, c, hidden)), pendingDebugRules(v, c, host, hidden)) }
 
     fn segmentNumbers → List<Nat> { List::flatMap(|k| [Vmcs::guestSelector(k), Vmcs::guestBase(k), Vmcs::guestLimit(k), Vmcs::guestRights(k)], Slot::all) }
 

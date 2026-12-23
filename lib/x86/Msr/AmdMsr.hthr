@@ -78,7 +78,7 @@ namespace AmdMsr {
 
     // Bits that kernels set against speculation and the errata of docs/ERRATA.md. Family 17H is Zen 1
     // (groups 0 to 2) and Zen 2. 19H starts with Zen 3, and its groups 1 and 10 are Zen 4's servers.
-    fn workarounds(c: CpuModel) → MsrTable { if beq(family(c), 0x17) { append(if blt(modelGroup(c), 3) { append(optionalBits(lsCfg, [4, 10, 57]), append(optionalBits(fpCfg, [4, 9]), append(optionalBits(deCfg, [1, 9, 13]), optionalBits(lsCfg2, [34])))) } else { append(optionalBits(lsCfg, [10]), optionalBits(deCfg, [1, 9])) }, append(optionalBits(bpCfg, [33]), optionalBits(deCfg2, [1]))) } else { append(optionalBits(deCfg, if beq(family(c), 0x19) && List::contains([1, 10], modelGroup(c)) { [1, 56] } else { [1] }), optionalBits(bpCfg, if ble(0x19, family(c)) { [4, 5] } else { Nil })) } }
+    fn workarounds(c: CpuModel) → MsrTable { if beq(family(c), 0x17) { append(append(if blt(modelGroup(c), 3) { append(append(append(optionalBits(lsCfg, [4, 10, 57]), optionalBits(fpCfg, [4, 9])), optionalBits(deCfg, [1, 9, 13])), optionalBits(lsCfg2, [34])) } else { append(optionalBits(lsCfg, [10]), optionalBits(deCfg, [1, 9])) }, optionalBits(bpCfg, [33])), optionalBits(deCfg2, [1])) } else { append(optionalBits(deCfg, if beq(family(c), 0x19) && List::contains([1, 10], modelGroup(c)) { [1, 56] } else { [1] }), optionalBits(bpCfg, if ble(0x19, family(c)) { [4, 5] } else { Nil })) } }
 
     fn pStateLimit → Nat { 0xC0010061 }
 
@@ -147,5 +147,5 @@ namespace AmdMsr {
 
     fn cachePartitions → MsrTable { [MkPair(MsrRule::inert, [l3QosBwControl, l3QosSettings])] }
 
-    fn table(c: CpuModel, r: Regs) → MsrTable { append(switches(c), append(virtualMachines(c, r), append(speculation(c), append(workarounds(c), append(power, append(counters(c.cpuid(0x80000022, 0)), append(branchRecords, append(errorLogs, cachePartitions)))))))) }
+    fn table(c: CpuModel, r: Regs) → MsrTable { append(append(append(append(append(append(append(append(switches(c), virtualMachines(c, r)), speculation(c)), workarounds(c)), power), counters(c.cpuid(0x80000022, 0))), branchRecords), errorLogs), cachePartitions) }
 }

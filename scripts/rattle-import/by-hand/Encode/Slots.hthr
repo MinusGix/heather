@@ -1,0 +1,42 @@
+// Proofs of X86.Proofs.Encode.Slots that we write ourselves.
+
+// X86.Proofs.Encode.Slots.Only-both
+theorem both_or(p, q, m, n, both: Bool, x: (p || m) == true, y: (q || n) == true, h: m == true → n == true → both == true): ((p || q) || both) == true {
+    match p generalizing (x) {
+        true => Refl(),
+        false => match q generalizing (y) {
+            true => Refl(),
+            false => h(x, y)
+        }
+    }
+}
+
+theorem both({ T, U: Slots }, { a, b: Operands }, x: Only(T, a), y: Only(U, b), k: Slots::apart(T, U) == true): Only(Slots::seq(T, U), Operands::merge(a, b)) {
+    let marked = both_or(_, _, _, _, _, x.marked, y.marked, both_marks(T, U, a, b, x, y, k));
+    Only(
+        formed = Slots::formed_seq(T, U, x.formed, y.formed),
+        within = Slots::within_of(_, _, both_out(T, U, a, b, x, y), |e| {
+            let left: a.imm == Nil = imm(x, both_left(T, U, Slots::Slot::imm, e));
+            let right: b.imm == Nil = imm(y, both_right(T, U, Slots::Slot::imm, Refl(), e));
+            Path::then(Path::along(|l: List<Byte>| append(l, b.imm), left), right)
+        }),
+        marked = Path::carry(|s: Bool| (s || Slots::marked(Slots::seq(T, U), Operands::merge(a, b))) == true, Path::back(Slots::any_append(a.needs, b.needs, Need::never)), marked)
+    )
+}
+
+// X86.Proofs.Encode.Slots.Only-need
+theorem need_marks(p, c, never, nevers, old, olds, ok, oks, q: Bool, x: (nevers || (p && (c || olds) && oks && q)) == true, k: ok == true): ((never || nevers) || (p && (c || (old || olds)) && (ok && oks) && q)) == true {
+    match nevers generalizing (x) {
+        true => Path::carry(|b: Bool| (b || (p && (c || (old || olds)) && (ok && oks) && q)) == true, Path::back(Basics::or_true(never)), Refl()),
+        false => by ground(x, k)
+    }
+}
+
+theorem need({ T: Slots }, { a: Operands }, n: Need, x: Only(T, a), k: Need::steady(T, n) == true): Only(T, Operands::merge(Field::needing(n), a)) {
+    let after: Only(T, a with { needs = Cons(n, a.needs) }) = Only(
+        formed = x.formed,
+        within = Path::along(|o: Operands| o with { needs = Cons(n, a.needs) }, x.within),
+        marked = need_marks(_, _, _, _, _, _, _, _, _, x.marked, k)
+    );
+    Path::carry(Only(T), Path::back(Slots::need_merge(n, a)), after)
+}

@@ -81,7 +81,7 @@ namespace SvmGuest {
     // The count, the bytes, and unusually anything after them.
     fn codeSlots(bytes: List<Byte>) → Sem(List<Vmcb::Slot>) {
         let spare <- if (<- Sem::shows(Choice::svmReportsFree)) { Sem::pure(Bits::toBytes((<- Sem::anyBits(120)))) } else { Sem::pure(Nil) };
-        let all = Cons(Bits::ofNat(8, List::length(bytes)), append(bytes, List::drop(List::length(bytes), spare)));
+        let all = append(Cons(Bits::ofNat(8, List::length(bytes)), bytes), List::drop(List::length(bytes), spare));
         Sem::pure(List::map(|x| Vmcb::Slot(offset = Vmcb::instructionBytes + x.snd, bytes = 1, value = Bits::zext(64, x.fst)), List::zipIdx(all)))
     }
 
@@ -100,7 +100,7 @@ namespace SvmGuest {
 
     fn report(x: SvmExit, event: EventWord) → Sem(List<Vmcb::Slot>) {
         let c <- Sem::cpu;
-        Sem::pure(append(Vmcb::words([MkPair(Vmcb::exitCode, Bits::ofNat(64, x.code)), MkPair(Vmcb::exitInfo1, (<- orZero(x.info1, reservedInfo(x).fst))), MkPair(Vmcb::exitInfo2, (<- orZero(x.info2, reservedInfo(x).snd))), MkPair(Vmcb::exitIntInfo, event)]), append(Vmcb::slotsIf(CpuModel::has(c, Feature::nrips), Vmcb::words([MkPair(Vmcb::nextRip, Option::getD(x.nextRip, bv(0, 64)))])), Vmcb::slotsIf(CpuModel::has(c, Feature::decodeAssists), (<- codeSlots(x.bytes))))))
+        Sem::pure(append(append(Vmcb::words([MkPair(Vmcb::exitCode, Bits::ofNat(64, x.code)), MkPair(Vmcb::exitInfo1, (<- orZero(x.info1, reservedInfo(x).fst))), MkPair(Vmcb::exitInfo2, (<- orZero(x.info2, reservedInfo(x).snd))), MkPair(Vmcb::exitIntInfo, event)]), Vmcb::slotsIf(CpuModel::has(c, Feature::nrips), Vmcb::words([MkPair(Vmcb::nextRip, Option::getD(x.nextRip, bv(0, 64)))]))), Vmcb::slotsIf(CpuModel::has(c, Feature::decodeAssists), (<- codeSlots(x.bytes)))))
     }
 
     // Two fields for encrypted guests may be cleared.
@@ -205,7 +205,7 @@ namespace SvmGuest {
         <- SegmentLoad::mayDropUpperRsp;
         let log <- logged(g, x.code);
         let state <- savedState(g, x.code, event);
-        let slots = append(log, append(state, append((<- report(x, event)), (<- cleared(g)))));
+        let slots = append(append(append(log, state), (<- report(x, event))), (<- cleared(g)));
         <- Vmcb::storeSlots(g.address, slots);
         <- loadHost(g);
         <- Virt::setVirt(|s| s with { mode = VirtMode::bare, gif = false, leases = List::filter(|y| beq(y.start / Address::pageBytes, g.saveArea / Address::pageBytes), s.leases) });

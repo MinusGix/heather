@@ -229,7 +229,7 @@ namespace StateInstr {
         let unknown <- Sem::mapM(XsaveComponent::anyWrites(view), List::filter(|x| ! XsaveComponent::tracked(x), written));
         let saved <- Area::savedRegs;
         <- Sem::when(List::contains(used, XsaveComponent::uintr), Sem::maybe(Area::stopNotifications));
-        <- Area::writeArea(Choice::accessesReorder, a, append((<- Area::fieldWrites(saved, append(fields, loose))), append(List::flatten(unknown), (<- headerWrites(a, requested, XsaveComponent::toBits(used), view.format)))));
+        <- Area::writeArea(Choice::accessesReorder, a, append(append((<- Area::fieldWrites(saved, append(fields, loose))), List::flatten(unknown)), (<- headerWrites(a, requested, XsaveComponent::toBits(used), view.format))));
         Sem::when(List::contains(written, XsaveComponent::uintr), Area::stopNotifications)
     }
 

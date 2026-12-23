@@ -59,7 +59,7 @@ instance DecidableEq<TaskField> {
 }
 
 namespace Tss {
-    fn fieldsAfterRoot(segments: List<Seg>) → List<TaskField> { append([TaskField::ip, TaskField::flags], append(List::map(|i| TaskField::general(Gpr::ofNumber(i)), List::range(8)), append(List::map(TaskField::selector, segments), [TaskField::localTable]))) }
+    fn fieldsAfterRoot(segments: List<Seg>) → List<TaskField> { append(append(append([TaskField::ip, TaskField::flags], List::map(|i| TaskField::general(Gpr::ofNumber(i)), List::range(8))), List::map(TaskField::selector, segments)), [TaskField::localTable]) }
 
     // The registers in slot order.
     fn fields(t: Tss) → List<TaskField> {
@@ -223,7 +223,7 @@ namespace Tss {
         });
         {
             let extra = if beq(t.size, Size16To32::b16) { enterUnsaved } else { enterSegment };
-            BusLock::parModifyLocking(Cons(table, append(List::map(enterSegment, [Seg::es, Seg::cs, Seg::ss, Seg::ds]), List::map(extra, [Seg::fs, Seg::gs]))))
+            BusLock::parModifyLocking(append(Cons(table, List::map(enterSegment, [Seg::es, Seg::cs, Seg::ss, Seg::ds])), List::map(extra, [Seg::fs, Seg::gs])))
         }
     }
 

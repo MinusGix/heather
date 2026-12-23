@@ -163,7 +163,7 @@ namespace Choice {
             startupLost => Standing::onBoth,
             // ## Tearing
             tearInLine => Standing::onAmd,
-            tearAligned16 => Standing::onBoth with { neverOn = append(Standing::intelChips, append([Chip::zen2], Standing::kernelAmdChips)) },
+            tearAligned16 => Standing::onBoth with { neverOn = append(append(Standing::intelChips, [Chip::zen2]), Standing::kernelAmdChips) },
             tearUnpromised => Standing::onBoth,
             stringElementTears => Standing::onAmd with { neverOn = [Chip::zen1, Chip::zen2, Chip::zen4, Chip::zen5] },
             gatherElementTears => Standing::onBoth with { neverOn = Standing::everyChip },
@@ -242,7 +242,7 @@ namespace Choice {
             evexReadAsBound => Standing::onBoth with { alwaysOn = [Chip::zen2, Chip::zen3] },
             udSkipsOperand => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::amdChips },
             overlongFetchesOn => Standing::onBoth with { neverOn = append([Chip::skylake, Chip::cascadeLake, Chip::iceLake], Standing::kernelAmdChips) },
-            overlongFetchesNext => Standing::onBoth with { neverOn = append(Standing::kernelAmdChips, append(Standing::fromSapphireRapids, [Chip::zen2])) },
+            overlongFetchesNext => Standing::onBoth with { neverOn = append(append(Standing::kernelAmdChips, Standing::fromSapphireRapids), [Chip::zen2]) },
             // ## Reserved bits of an encoding
             scalarVexLength => Standing::onIntel with { neverOn = Standing::intelChips },
             pauseWithRexInvalid => Standing::onBoth with { neverOn = Standing::kernelChips },

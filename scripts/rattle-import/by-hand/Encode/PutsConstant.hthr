@@ -1,0 +1,152 @@
+// Proofs of X86.Proofs.Encode.PutsConstant that we write ourselves.
+
+// X86.Proofs.Encode.PutsConstant.Puts-bytes
+{
+    let r = PutsConstant::parsed(Parser::unsigned(n), |x: Bits(64)| x == Bits::zext(64, v), Some(Bits::toBytes(v)), |bs, xs, e| (Bits::zext(64, v), (
+        Path::carry(|y: Option<List<Byte>>| Parser::feed(Parser::unsigned(n), append(Option::getD(y, Nil), bs)) == Some((Bits::zext(64, v), bs)), e, Address::unsigned_sound(bs, n, Basics::eq_of_beq(_, _, k), v)),
+        Refl())));
+    Puts(only = r.fst, finds = r.snd)
+}
+
+// X86.Proofs.Encode.PutsConstant.Puts-strControl
+theorem strControl_low(c: Size16Down, a: Aggregation, p: Polarity, out: StrOutput): { let b = Prefixes::byte(SimdField::charBit(c) + SimdField::aggregationBits(a) + SimdField::polarityBits(p) + SimdField::outputBit(out)); Pair::<(if Bits::bit(b, 0) { Size16Down::b16 } else { Size16Down::b8 }) == c, Pair::<DecodeM::byTwoBits(b, 2, Aggregation::equalAny, Aggregation::ranges(if Bits::bit(b, 1) { Sign::signed } else { Sign::unsigned }), Aggregation::equalEach, Aggregation::equalOrdered) == a, Pair::<DecodeM::byTwoBits(b, 4, Polarity::positive, Polarity::negative, Polarity::positive, Polarity::maskedNegative) == p, Bits::bit(b, 6) == !beq(SimdField::outputBit(out), 0)>>> } {
+    match c {
+        b8 => match a {
+            ranges(s) => match s { signed => match p { positive => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) }, _ => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) } }, unsigned => match p { positive => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) }, _ => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) } } },
+            _ => match p { positive => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) }, _ => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) } }
+        },
+        b16 => match a {
+            ranges(s) => match s { signed => match p { positive => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) }, _ => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) } }, unsigned => match p { positive => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) }, _ => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) } } },
+            _ => match p { positive => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) }, _ => match out { firstIndex => (Refl(), (Refl(), (Refl(), Refl()))), _ => (Refl(), (Refl(), (Refl(), Refl()))) } }
+        }
+    }
+}
+
+theorem strControl_same(l: StrLength, { c, c': Size16Down }, { a, a': Aggregation }, { p, p': Polarity }, { o, o': StrOutput }, e₀: c == c', e₁: a == a', e₂: p == p', e₃: o == o'): StrCompare(char = c, length = l, aggregation = a, polarity = p, output = o) == StrCompare(char = c', length = l, aggregation = a', polarity = p', output = o') { by ground() }
+
+theorem strControl_output(x, y, out: StrOutput, b: Bool, e: b == !beq(SimdField::outputBit(out), 0), k: out == (if beq(SimdField::outputBit(out), 0) { x } else { y })): (if b { y } else { x }) == out { by ground(e, -k) }
+
+theorem strControl({ c: Size16Down }, { l: StrLength }, { a: Aggregation }, { p: Polarity }, x, y: StrOutput, { out: StrOutput }, k: out == (if beq(SimdField::outputBit(out), 0) { x } else { y })): Puts<_>(Slots::immSlots, SimdField::strControl(l, x, y), StrCompare(
+char = c,
+length = l,
+aggregation = a,
+polarity = p,
+output = out
+), x86::Encode::SimdField::SimdField::strControl(StrCompare(
+char = c,
+length = l,
+aggregation = a,
+polarity = p,
+output = out
+))) {
+    let t = strControl_low(c, a, p, out);
+    Puts::to(Puts::map(|c: Byte| StrCompare(char = if Bits::bit(c, 0) { Size16Down::b16 } else { Size16Down::b8 }, length = l, aggregation = DecodeM::byTwoBits(c, 2, Aggregation::equalAny, Aggregation::ranges(if Bits::bit(c, 1) { Sign::signed } else { Sign::unsigned }), Aggregation::equalEach, Aggregation::equalOrdered), polarity = DecodeM::byTwoBits(c, 4, Polarity::positive, Polarity::negative, Polarity::positive, Polarity::maskedNegative), output = if Bits::bit(c, 6) { y } else { x }), imm8),
+        strControl_same(l, t.fst, t.snd.fst, t.snd.snd.fst, strControl_output(x, y, out, _, t.snd.snd.snd, k)))
+}
+
+// X86.Proofs.Encode.PutsConstant.grid_back
+import std::data::bitvec::signed;
+theorem grid_back_number(p: Bits(4), f: Nat, m: Byte, h: f <= 1, k: BitVec::toNat(m) < 8): BitVec::toNat(Prefixes::byte(16 * Bits::toNat(p) + 8 * f) + m) == 16 * BitVec::toNat(p) + (8 * f + BitVec::toNat(m)) {
+    by ground(BitVec::toNat_add_mod(Prefixes::byte(16 * Bits::toNat(p) + 8 * f), m), Native::toNat_ofNat, Native::toNat_lt(p), Prefixes::byte, Bits::ofNat, Bits::toNat)
+}
+
+theorem grid_back_zero(y: Byte, e: BitVec::toNat(y) == 0): bne(y, bv(0, 8)) == false {
+    Path::carry(|z: Byte| bne(z, bv(0, 8)) == false, Path::back(Native::word_ext(y, bv(0, 8), e)), Refl())
+}
+
+theorem grid_back_small(n, p, r: Nat, e: n == 16 * p + r, h: r < 16, z: p == 0): n < 16 { by ground() }
+
+theorem grid_back_digit(n, p, r: Nat, e: n == 16 * p + r, h: r < 16, l: p < 16): (n / 16) % 16 == p { by ground() }
+
+theorem grid_back_low(n, p, r: Nat, e: n == 16 * p + r): Pair::<(r / 4) % 2 == (n / 4) % 2, Pair::<(r / 8) % 2 == (n / 8) % 2, (n / 1) % 4 == r % 4>> { (by ground(), (by ground(), by ground())) }
+
+theorem grid_back_high(b: Byte, p: Bits(4), r: Nat, s: Bool, e: BitVec::toNat(b) == 16 * BitVec::toNat(p) + r, h: r < 16, k: (beq(p, bv(0, 4)) || s) == true): bne(b >> (if s { 8 } else { 4 }), bv(0, 8)) == false {
+    match s generalizing (k) {
+        true => grid_back_zero(b >> 8, Path::then(Native::shr_number(b, 8), div_of_lt(BitVec::toNat(b), 256, Native::toNat_lt(b)))),
+        false => {
+            let z: BitVec::toNat(p) == 0 = Path::along(|q: Bits(4)| BitVec::toNat(q), Basics::eq_of_beq(p, bv(0, 4), by ground(k)));
+            grid_back_zero(b >> 4, Path::then(Native::shr_number(b, 4), div_of_lt(BitVec::toNat(b), 16, grid_back_small(_, _, _, e, h, z))))
+        }
+    }
+}
+
+theorem grid_back_places(b: Byte, p: Bits(4), r: Nat, s: Bool, e: BitVec::toNat(b) == 16 * BitVec::toNat(p) + r, h: r < 16, k: (beq(p, bv(0, 4)) || s) == true): (if s { Bits::slice(b, 4, 4) } else { bv(0, 4) }) == p {
+    match s generalizing (k) {
+        true => Native::word_ext(Bits::slice(b, 4, 4), p, Path::then(Native::toNat_ofNat(4, BitVec::toNat(b >> 4)), Path::then(Path::along(|q: Nat| q % 16, Native::shr_number(b, 4)), grid_back_digit(_, _, r, e, h, Native::toNat_lt(p))))),
+        false => Path::back(Basics::eq_of_beq(p, bv(0, 4), by ground(k)))
+    }
+}
+
+theorem grid_back_bit(b: Byte, i, n, r: Nat, e: BitVec::toNat(b) == 16 * n + r, k: (r / pow(2, i)) % 2 == ((16 * n + r) / pow(2, i)) % 2): Bits::bit(b, i) == beq((r / pow(2, i)) % 2, 1) {
+    Path::then(Native::bit_number(b, i), Path::along(|q: Nat| beq(q, 1), Path::then(Path::along(|q: Nat| (q / pow(2, i)) % 2, e), Path::back(k))))
+}
+
+theorem grid_back_rest(b: Byte, n, r: Nat, e: BitVec::toNat(b) == 16 * n + r): Pair::<Bits::bit(b, 2) == beq((r / 4) % 2, 1), Pair::<Bits::bit(b, 3) == beq((r / 8) % 2, 1), BitVec::toNat(Bits::slice(b, 0, 2)) == r % 4>> {
+    let t = grid_back_low(_, _, _, e);
+    let u = grid_back_low(16 * n + r, n, r, Refl());
+    (grid_back_bit(b, 2, n, r, e, u.fst), (grid_back_bit(b, 3, n, r, e, u.snd.fst),
+        Path::then(Native::toNat_ofNat(2, BitVec::toNat(b >> 0)), Path::then(Path::along(|q: Nat| q % 4, Native::shr_number(b, 0)), t.snd.snd))))
+}
+
+theorem grid_back_mode(b: Byte, m: Option<RoundMode>, c: Bool, h: Bits::bit(b, 2) == c, r: Nat, u: BitVec::toNat(Bits::slice(b, 0, 2)) == r, k: (if c { None } else { Some(List::getD([RoundMode::nearest, RoundMode::down, RoundMode::up], r, RoundMode::towardZero)) }) == m): Field::modeIn(b) == m {
+    Path::carry(|c: Bool| (if c { None } else { Some(RoundMode::ofBits(Bits::slice(b, 0, 2))) }) == m, Path::back(h),
+        Path::carry(|r: Nat| (if c { None } else { Some(List::getD([RoundMode::nearest, RoundMode::down, RoundMode::up], r, RoundMode::towardZero)) }) == m, Path::back(u), k))
+}
+
+theorem grid_back_inexact(b: Byte, i: Inexact, c: Bool, h: Bits::bit(b, 3) == c, k: (if c { Inexact::suppressed } else { Inexact::reported }) == i): (if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }) == i {
+    Path::carry(|c: Bool| (if c { Inexact::suppressed } else { Inexact::reported }) == i, Path::back(h), k)
+}
+
+theorem grid_back_at(g: RoundGrid, scales: Bool, k: (beq(g.places, bv(0, 4)) || scales) == true, f: Nat, m: Byte, hf: 8 * f + BitVec::toNat(m) < 16, b: Byte, e: BitVec::toNat(b) == 16 * BitVec::toNat(g.places) + (8 * f + BitVec::toNat(m)), hm: (if beq(((8 * f + BitVec::toNat(m)) / 4) % 2, 1) { None } else { Some(List::getD([RoundMode::nearest, RoundMode::down, RoundMode::up], (8 * f + BitVec::toNat(m)) % 4, RoundMode::towardZero)) }) == g.mode, hi: (if beq(((8 * f + BitVec::toNat(m)) / 8) % 2, 1) { Inexact::suppressed } else { Inexact::reported }) == g.inexact): Pair::<bne(b >> (if scales { 8 } else { 4 }), bv(0, 8)) == false, Pair::<(if scales { Bits::slice(b, 4, 4) } else { bv(0, 4) }) == g.places, Pair::<Field::modeIn(b) == g.mode, (if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }) == g.inexact>>> {
+    let t = grid_back_rest(b, BitVec::toNat(g.places), 8 * f + BitVec::toNat(m), e);
+    (grid_back_high(b, g.places, _, scales, e, hf, k), (grid_back_places(b, g.places, _, scales, e, hf, k), (grid_back_mode(b, g.mode, _, t.fst, _, t.snd.snd, hm), grid_back_inexact(b, g.inexact, _, t.snd.fst, hi))))
+}
+
+theorem grid_back_each(p: Bits(4), m: Option<RoundMode>, i: Inexact, scales: Bool, k: (beq(p, bv(0, 4)) || scales) == true): { let g = RoundGrid(places = p, mode = m, inexact = i); let b = Prefixes::byte((16 * Bits::toNat(g.places)) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode); Pair::<bne(b >> (if scales { 8 } else { 4 }), bv(0, 8)) == false, Pair::<(if scales { Bits::slice(b, 4, 4) } else { bv(0, 4) }) == g.places, Pair::<Field::modeIn(b) == g.mode, (if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }) == g.inexact>>> } {
+    match i {
+        reported => match m {
+            None => grid_back_at(RoundGrid(places = p, mode = None, inexact = Inexact::reported), scales, k, 0, Field::modeByte(None), by ground(), _, grid_back_number(p, 0, Field::modeByte(None), by ground(), by ground()), Refl(), Refl()),
+            Some(r) => match r {
+                nearest => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::nearest), inexact = Inexact::reported), scales, k, 0, Field::modeByte(Some(RoundMode::nearest)), by ground(), _, grid_back_number(p, 0, Field::modeByte(Some(RoundMode::nearest)), by ground(), by ground()), Refl(), Refl()),
+                down => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::down), inexact = Inexact::reported), scales, k, 0, Field::modeByte(Some(RoundMode::down)), by ground(), _, grid_back_number(p, 0, Field::modeByte(Some(RoundMode::down)), by ground(), by ground()), Refl(), Refl()),
+                up => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::up), inexact = Inexact::reported), scales, k, 0, Field::modeByte(Some(RoundMode::up)), by ground(), _, grid_back_number(p, 0, Field::modeByte(Some(RoundMode::up)), by ground(), by ground()), Refl(), Refl()),
+                towardZero => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::towardZero), inexact = Inexact::reported), scales, k, 0, Field::modeByte(Some(RoundMode::towardZero)), by ground(), _, grid_back_number(p, 0, Field::modeByte(Some(RoundMode::towardZero)), by ground(), by ground()), Refl(), Refl())
+            }
+        },
+        suppressed => match m {
+            None => grid_back_at(RoundGrid(places = p, mode = None, inexact = Inexact::suppressed), scales, k, 1, Field::modeByte(None), by ground(), _, grid_back_number(p, 1, Field::modeByte(None), by ground(), by ground()), Refl(), Refl()),
+            Some(r) => match r {
+                nearest => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::nearest), inexact = Inexact::suppressed), scales, k, 1, Field::modeByte(Some(RoundMode::nearest)), by ground(), _, grid_back_number(p, 1, Field::modeByte(Some(RoundMode::nearest)), by ground(), by ground()), Refl(), Refl()),
+                down => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::down), inexact = Inexact::suppressed), scales, k, 1, Field::modeByte(Some(RoundMode::down)), by ground(), _, grid_back_number(p, 1, Field::modeByte(Some(RoundMode::down)), by ground(), by ground()), Refl(), Refl()),
+                up => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::up), inexact = Inexact::suppressed), scales, k, 1, Field::modeByte(Some(RoundMode::up)), by ground(), _, grid_back_number(p, 1, Field::modeByte(Some(RoundMode::up)), by ground(), by ground()), Refl(), Refl()),
+                towardZero => grid_back_at(RoundGrid(places = p, mode = Some(RoundMode::towardZero), inexact = Inexact::suppressed), scales, k, 1, Field::modeByte(Some(RoundMode::towardZero)), by ground(), _, grid_back_number(p, 1, Field::modeByte(Some(RoundMode::towardZero)), by ground(), by ground()), Refl(), Refl())
+            }
+        }
+    }
+}
+
+theorem grid_back(g: RoundGrid, scales: Bool, k: (beq(g.places, bv(0, 4)) || scales) == true): { let b = Prefixes::byte((16 * Bits::toNat(g.places)) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode); Pair::<bne(b >> (if scales { 8 } else { 4 }), bv(0, 8)) == false, Pair::<(if scales { Bits::slice(b, 4, 4) } else { bv(0, 4) }) == g.places, Pair::<Field::modeIn(b) == g.mode, (if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }) == g.inexact>>> } { grid_back_each(g.places, g.mode, g.inexact, scales, k) }
+
+// X86.Proofs.Encode.PutsConstant.Puts-grid
+theorem grid_same(g: RoundGrid, p: Bits(4), m: Option<RoundMode>, i: Inexact, y: p == g.places, z: m == g.mode, w: i == g.inexact): RoundGrid(places = p, mode = m, inexact = i) == g { by ground(y, z, w) }
+
+theorem grid_scaled(g: RoundGrid): Puts<_>(Slots::immSlots, DecodeM::bind(DecodeM::head, |h: Head| DecodeM::bind(Field::controlByte(Choice::roundImmediate, if beq(h.encoding, Encoding::evex) { 8 } else { 4 }), |b: Byte| DecodeM::pure(RoundGrid(places = if beq(h.encoding, Encoding::evex) { Bits::slice(b, 4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported })))), g, Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, x86::Encode::Field::Field::imm8(Prefixes::byte((16 * Bits::toNat(g.places)) + (8 * Prefixes::flag(SimdField::suppresses(g.inexact)))) + Field::modeByte(g.mode))])) {
+    PutsConstant::look(_, _, _, Need::encoding(Encoding::evex), |x| beq(x, Encoding::evex), Only(formed = Refl(), within = Refl(), marked = Refl()), |_, _| Refl(), |h, e| {
+        let t = PutsConstant::grid_back(g, beq(h.encoding, Encoding::evex), e);
+        PutsConstant::control(Choice::roundImmediate, if beq(h.encoding, Encoding::evex) { 8 } else { 4 }, _, |b: Byte| RoundGrid(places = if beq(h.encoding, Encoding::evex) { Bits::slice(b, 4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }), (t.fst, grid_same(g, _, _, _, t.snd.fst, t.snd.snd.fst, t.snd.snd.snd)))
+    })
+}
+
+theorem grid_places(p: Bits(4)): Bits::slice(Prefixes::byte(16 * Bits::toNat(p)), 4, 4) == p {
+    let e: BitVec::toNat(Prefixes::byte(16 * Bits::toNat(p))) == 16 * BitVec::toNat(p) + 0 = by ground(Native::toNat_ofNat, Native::toNat_lt(p), Prefixes::byte, Bits::ofNat, Bits::toNat);
+    PutsConstant::grid_back_places(_, p, 0, true, e, by ground(), Basics::or_true(_))
+}
+
+theorem grid_kept(i: Inexact, h: SimdField::suppresses(i) == true): Inexact::suppressed == i { by ground(h, SimdField::suppresses) }
+
+theorem grid(p: Precision, { g: RoundGrid }): Puts<_>(Slots::immSlots, SimdField::grid(p), g, x86::Encode::SimdField::SimdField::grid(p, g)) {
+    match p {
+        bfloat16 => Puts::bind(|b: Byte| DecodeM::pure(RoundGrid(places = Bits::slice(b, 4, 4), mode = Some(RoundMode::nearest), inexact = Inexact::suppressed)), imm8, Steps::doneIf(ok = beq(g.mode, Some(RoundMode::nearest)) && SimdField::suppresses(g.inexact), |h| grid_same(g, _, _, _, grid_places(g.places), Path::back(Basics::eq_of_beq(_, _, Basics::and_left(_, _, h))), grid_kept(_, Basics::and_right(beq(g.mode, Some(RoundMode::nearest)), _, h)))).out(Refl()), Refl()),
+        _ => grid_scaled(g)
+    }
+}

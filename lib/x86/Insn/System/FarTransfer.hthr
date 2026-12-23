@@ -188,7 +188,7 @@ namespace FarTransfer {
         let free <- Sem::showsIf(Choice::errorCodeFree, bne(count, 0));
         let code: ErrorCode = ErrorCode(index = (<- Sem::anyOf(stack, if free { [ErrorIndex::none] } else { Nil })), external = false);
         let copied = List::map(|p| Sem::onFault(Sem::lift(p), if free { Gate::frameFault(code) } else { Sem::raise }), parameters);
-        <- Gate::pushGateFrame(code, count, append(far(r.ss.selector, Table::get(r.gpr, Gpr::rsp)), append(copied, far(r.cs.selector, r.rip))), rip);
+        <- Gate::pushGateFrame(code, count, append(append(far(r.ss.selector, Table::get(r.gpr, Gpr::rsp)), copied), far(r.cs.selector, r.rip)), rip);
         <- Stack::jump(rip);
         enforceCall(size, r)
     }

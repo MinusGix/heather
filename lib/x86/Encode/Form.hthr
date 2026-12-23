@@ -217,7 +217,7 @@ namespace Form {
     // full width (2).
     fn bytes(least: Nat, d: Dialect, f: Form) → Option<List<Byte>> {
         Option::bind(operandBytes(least, d, f), |operands| {
-            let all = append(Prefixes::headBytes(head(d, f)), append(operands, f.operands.imm));
+            let all = append(append(Prefixes::headBytes(head(d, f)), operands), f.operands.imm);
             {
                 let recorded = BitVec::append(Bits::zext(3, head(d, f).opcode), List::headD(operands, bv(0, 8)));
                 if valid(d, f) && Option::all(|x| beq(x, recorded), f.operands.recorded) && ble(List::length(all), Head::maxLength) { Some(all) } else { None }

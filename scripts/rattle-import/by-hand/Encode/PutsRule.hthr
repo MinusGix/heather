@@ -1,0 +1,59 @@
+// Proofs of X86.Proofs.Encode.PutsRule that we write ourselves.
+
+// X86.Proofs.Encode.PutsRule.Puts-of
+theorem of_phase(ph: Phase → Phase, t: Bool, x: Phase, a: beq(ph(Phase::address), Phase::address) == true, k: ((!t) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address))) == true, u: (beq(x, Phase::address) || t) == true): ph(x) == Phase::address {
+    match x generalizing (u) {
+        start => Basics::eq_of_beq(_, _, by ground(k, u)),
+        modrm => Basics::eq_of_beq(_, _, by ground(k, u)),
+        address => Basics::eq_of_beq(_, _, a)
+    }
+}
+
+theorem of<α>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { o: Operands }, ph: Phase → Phase, gs: List<PrefixField>, l: Only(T, o), k: (PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address) && ((!List::contains(T, Slots::Slot::operand)) || (beq(ph(Phase::start), Phase::address) && beq(ph(Phase::modrm), Phase::address)))) == true, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = ph(p.phase), used = append(gs, p.used), imm = p.imm))): Puts<_>(T, m, a, o) {
+    let j = Basics::and_left(PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address), _, k);
+    let r = Basics::and_right(PutsRule::setsOnly(o, gs) && beq(ph(Phase::address), Phase::address), _, k);
+    Puts(only = l, finds = Finds::of(_, gs, Basics::and_left(PutsRule::setsOnly(o, gs), _, j), |f, c, p, x| (a, (ph(p.phase), (Refl(), (h(f, c, p, x), |u| of_phase(ph, List::contains(T, Slots::Slot::operand), p.phase, Basics::and_right(PutsRule::setsOnly(o, gs), _, j), r, u)))))))
+}
+
+// X86.Proofs.Encode.PutsRule.Finds-ifReg
+theorem ifReg<α>({ T: Slots }, { o: Operands }, x, y: DecodeM(α), P: α → Sort, h: Finds(T, x, P, o), l: Only(T, o), k: (List::contains(T, Slots::Slot::operand) && (!List::contains(T, Slots::Slot::memory))) == true): Finds(T, DecodeM::bind(DecodeM::isRegister, |b| if b { x } else { y }), P, o) {
+    Finds::test(_, P, l, by ground(PutsRule::operand_at(T, l.formed), List::contains, List::any), |b, n, r| {
+        let e: b == true = by ground(PutsRule::memory_at(T, o, n), r, k);
+        Path::carry(|b: Bool| Finds(T, if b { x } else { y }, P, o), Path::back(e), h)
+    })
+}
+
+// X86.Proofs.Encode.PutsRule.Steps-ifReg
+theorem ifReg<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { a: α }, { o: Operands }, h: PutsRule::Steps<_>(Ts, x, a, o), k: PutsRule::fitReg(Ts, U) == true): Puts<_>(U, DecodeM::bind(DecodeM::isRegister, |x1| if x1 { x } else { y }), a, o) {
+    let q: PutsRule::fit(None, Ts, U) == true = Basics::and_right(_, PutsRule::fit(None, Ts, U), k);
+    Steps::to(Ts = Ts, PutsRule::Steps(out = |e| { let t = h.out(e); Puts(only = t.only, finds = Finds::ifReg(x, y, _, t.finds, t.only, Basics::and_left(_, _, k))) }), q)
+}
+
+// X86.Proofs.Encode.PutsRule.Twins-ifReg
+theorem ifReg<α>({ U: Slots }, { Ts: List<Slots> }, { x: DecodeM(α) }, y: DecodeM(α), { o: Operands }, h: Twins<_>(Ts, x, o), k: PutsRule::fitReg(Ts, U) == true): Twin<_>(U, DecodeM::bind(DecodeM::isRegister, |x1| if x1 { x } else { y }), o) {
+    let q: PutsRule::fit(None, Ts, U) == true = Basics::and_right(_, PutsRule::fit(None, Ts, U), k);
+    to(Ts = Ts, _(out = |e| { let t = h.out(e); _(only = t.only, finds = Finds::ifReg(x, y, _, t.finds, t.only, Basics::and_left(_, _, k))) }), q)
+}
+
+// X86.Proofs.Encode.PutsRule.Puts-then
+theorem then_finds<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), u: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == append(o.imm, rest)): Sigma(|y: β| Sigma(|q: Pos| Pair::<y == b, Pair::<Reads<_>(_, c, DecodeM::bind(m, k), p, y, q), Passes(T, o, p, q, rest)>>)) {
+    let r = h.finds(f, c, p, rest, x, u, i);
+    (b, (r.snd.fst, (Refl(), (Reads::bind(k, Reads::to(r.snd.snd.snd.fst, r.snd.snd.fst), g(f, c, r.snd.fst, x)), r.snd.snd.snd.snd))))
+}
+
+theorem then<α, β>({ T: Slots }, { m: DecodeM(α) }, { a: α }, { b: β }, { o: Operands }, k: α → DecodeM(β), h: Puts<_>(T, m, a, o), g: (f: Form, c: Ctx(f), q: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, k(a), q, b, q)): Puts<_>(T, DecodeM::bind(m, k), b, o) { Puts(only = h.only, finds = then_finds(k, h, g)) }
+
+// X86.Proofs.Encode.PutsRule.seg_is
+theorem seg_is_all(s: Seg, n, a: Bool, o: Option<Seg>, b, base: Option<Gpr>, e: o == Some(s), k: b == base, h: ((!n) || Option::all(|s: Seg| Option::all(|x: Seg| beq(x, s), if n && a { Some(Seg::ds) } else { Option::filter(|x: Seg| bne(x, DecodeM::usualSeg(b)), o) }) && Option::all(|x: Seg| beq(x, Seg::ds), Option::filter(|x: Seg| bne(x, DecodeM::usualSeg(b)), o)), o)) == true): Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(|x: Seg| bne(x, DecodeM::usualSeg(b)), o) }, DecodeM::usualSeg(base)) == s {
+    match o generalizing (e, h) {
+        None => by ground(e),
+        Some(t) => Path::carry(|y: Option<Gpr>| Option::getD(if n && a { Some(Seg::ds) } else { Option::filter(|x: Seg| bne(x, DecodeM::usualSeg(b)), Some(t)) }, DecodeM::usualSeg(y)) == s, k, {
+            let q: t == s = by ground(e);
+            Path::then(seg_is_go(t, n, a, DecodeM::usualSeg(b), h), q)
+        })
+    }
+}
+
+theorem seg_is({ f: Form }, c: Ctx(f), s: Seg, base: Option<Gpr>, e: f.operands.seg == Some(s), k: RmField::base(Form::rm(f)) == base): Option::getD(Ctx::h(c).seg, if beq(base, Some(Gpr::rsp)) || beq(base, Some(Gpr::rbp)) { Seg::ss } else { Seg::ds }) == s {
+    seg_is_all(s, f.operands.noTrack, c.d.allSegments || (!Dialect::is64Bit(c.d)), f.operands.seg, RmField::base(Form::rm(f)), base, e, k, Ctx::facts(c).noTrack)
+}

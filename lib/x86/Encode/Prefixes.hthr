@@ -51,7 +51,7 @@ namespace Prefixes {
 
     fn addressPrefixes(h: Head) → List<Byte> { append(if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(segPrefix, h.seg)) }, byteIf(h.prefix67, bv(0x67, 8))) }
 
-    fn legacyPrefixes(h: Head) → List<Byte> { append(byteIf(h.lock, bv(0xF0, 8)), append(byteIf(h.prefix66, bv(0x66, 8)), append(byteIf(beq(h.rep, Rep::rep), bv(0xF3, 8)), byteIf(beq(h.rep, Rep::repne), bv(0xF2, 8))))) }
+    fn legacyPrefixes(h: Head) → List<Byte> { append(append(append(byteIf(h.lock, bv(0xF0, 8)), byteIf(h.prefix66, bv(0x66, 8))), byteIf(beq(h.rep, Rep::rep), bv(0xF3, 8))), byteIf(beq(h.rep, Rep::repne), bv(0xF2, 8))) }
 
     fn wrxb(h: Head) → Nat { (8 * flag(h.w)) + (4 * bit3(h.r)) + (2 * bit3(h.x)) + bit3(h.b) }
 
@@ -75,7 +75,7 @@ namespace Prefixes {
         }
     }
 
-    fn headBytes(h: Head) → List<Byte> { append(addressPrefixes(h), append(escape(h), [h.opcode])) }
+    fn headBytes(h: Head) → List<Byte> { append(append(addressPrefixes(h), escape(h)), [h.opcode]) }
 
     fn noEvexFields(h: Head) → Bool { beq(h.v4, 0) && beq(h.aaa, bv(0, 3)) && (! h.z) && (! h.evexB) && (! h.nd) }
 

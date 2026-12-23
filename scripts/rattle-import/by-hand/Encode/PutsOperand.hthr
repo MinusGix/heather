@@ -1,0 +1,169 @@
+// Proofs of X86.Proofs.Encode.PutsOperand that we write ourselves.
+
+// X86.Proofs.Encode.PutsOperand.reads_rmByte
+theorem reads_rmByte_unused(f: Form, c: Ctx(f), r: RegField, e: Form::rm(f) == RmField::reg(r), lt: Lt(RegField::number(r), 32), m: Member<_>(PrefixField::x4, Head::setFields(Ctx::h(c)))): Void {
+    let small: 16 * Prefixes::bit4(RmField::indexNumber(RmField::reg(r))) == 0 = match r generalizing (lt) {
+        vec(n) => by ground(lt, RegField::number, RmField::indexNumber, Prefixes::bit4),
+        _ => Refl()
+    };
+    let zero: (Ctx::h(c)).x4 == 0 = Path::then(Path::along(|y: RmField| 16 * Prefixes::bit4(RmField::indexNumber(y)), e), small);
+    by ground(has_mem(m), no_x4(Ctx::h(c), zero))
+}
+
+theorem reads_rmByte_from(f: Form, c: Ctx(f), p: Pos, r: RegField, e: Form::rm(f) == RmField::reg(r), lt: Lt(RegField::number(r), 32), x: Phase): Reads<_>(_, c, DecodeM::modrm, p with { phase = x }, c.m, Pos::sawRm(p)) {
+    let bare: RmField::bare(Form::rm(f)) == false = Path::along(RmField::bare, e);
+    let rest = c.notMem(Path::along(RmField::isMemory, e)).snd.snd;
+    match x {
+        address => Reads::modrm(bare),
+        _ => at_address(p, by ground(Reads::skip(PrefixField::x4, Reads::modrm(c = c, p = p with { phase = x }, bare), reads_rmByte_unused(f, c, r, e, lt)).out, rest.fst, rest.snd, Pos::sawModrm, Pos::use, Ctx::stateWith, Ctx::bytes))
+    }
+}
+
+theorem reads_rmByte({ f: Form }, { c: Ctx(f) }, p: Pos, r: RegField, e: Form::rm(f) == RmField::reg(r), lt: Lt(RegField::number(r), 32)): Reads<_>(_, c, DecodeM::modrm, p, c.m, Pos::sawRm(p)) { reads_rmByte_from(f, c, p, r, e, lt, p.phase) }
+
+// X86.Proofs.Encode.PutsOperand.reads_register
+theorem reads_register_byte({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(Nat) }, r: Reg(Size::b8), x: Reads<_>(_, c, m, p, RegField::number(Field::register(r)), q),
+    e: Option::getD(Option::map(Reg::high, if (Ctx::h(c)).rex { None } else { List::lookup(RegField::number(Field::register(r)), [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(_, Gpr::ofNumber(RegField::number(Field::register(r))))) == r):
+    Reads<_>(_, c, x86::Decode::Field::Field::register(Size::b8, m), p, r, q) { Reads::bind(_, x, Reads::to(Reads::map(_, Reads::head), e)) }
+
+theorem reads_register_low(rex: Bool, n: Nat, h: (if beq(n / 4, 1) { rex } else { true }) == true):
+    (if rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }) == None {
+    match rex generalizing (h) {
+        true => Refl(),
+        false => {
+            let far: beq(n / 4, 1) == false = by ground(h);
+            by ground(far, List::lookup)
+        }
+    }
+}
+
+theorem reads_register({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, { m: DecodeM(Nat) }, sz: Size, r: Reg(sz), k: Fits(c, Field::register(r)), x: Reads<_>(_, c, m, p, RegField::number(Field::register(r)), q)): Reads<_>(_, c, x86::Decode::Field::Field::register(sz, m), p, r, q) {
+    match (sz, r) {
+        (b8, high(r)) => {
+            let plain: (Ctx::h(c)).rex == false = by ground(k, Field::register, RegField::fits);
+            reads_register_byte(_, x, match r { ah => by ground(plain, List::lookup, Field::register), ch => by ground(plain, List::lookup, Field::register), dh => by ground(plain, List::lookup, Field::register), bh => by ground(plain, List::lookup, Field::register) })
+        },
+        (b8, low(sz', r)) => {
+            let number: RegField::number(Field::register(Reg::low(Size::b8, r))) == Gpr::number(r) = by ground(Field::register, RegField::number);
+            let none = reads_register_low((Ctx::h(c)).rex, Gpr::number(r), by ground(k, Field::register, RegField::fits));
+            reads_register_byte(_, x, Path::carry(|n: Nat| Option::getD(Option::map(Reg::high, if (Ctx::h(c)).rex { None } else { List::lookup(n, [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)]) }), Reg::low(Size::b8, Gpr::ofNumber(n))) == Reg::low(Size::b8, r), Path::back(number),
+                Path::then(Path::along(|o: Option<HighByte>| Option::getD(Option::map(Reg::high, o), Reg::low(Size::b8, Gpr::ofNumber(Gpr::number(r)))), none), Path::along(Reg::low(Size::b8), Address::ofNumber_number(r)))))
+        },
+        (_, low(sz', r)) => Reads::map(_, reads_gpr(r, k, x))
+    }
+}
+
+// X86.Proofs.Encode.PutsOperand.Puts-vecRm
+theorem vecRm_number(evex: Bool, n, x: Nat, lt: n < 32, fits: (blt(n, 16) || evex) == true, index: x == 8 * Prefixes::bit3((n / 16) * 8)):
+    ((n % 16) % 16) + (if evex { 2 * x } else { 0 }) == n {
+    let top: 2 * x == 16 * (n / 16) = by ground(index, Prefixes::bit3);
+    match evex generalizing (fits) {
+        true => by ground(top),
+        false => by ground(fits)
+    }
+}
+
+theorem vecRm({ v: VReg }): Puts<_>(Slots::inRmSlots, Field::vecRm, v, x86::Encode::Field::Field::vecRm(v)) {
+    let lt: Lt(BitVec::toNat(v), 32) = Native::toNat_lt(v);
+    PutsOperand::in_rm(_, |f, c, p, e| {
+        let fits: RegField::fits(c.d, Ctx::h(c), RegField::vec(BitVec::toNat(v))) == true = Path::carry(|y: RmField| RegField::fits(c.d, Ctx::h(c), RmField::register(y)) == true, e, Ctx::facts(c).rm);
+        let number: ((BitVec::toNat(v) % 16) % 16) + (if beq((Ctx::h(c)).encoding, Encoding::evex) { 2 * (Ctx::h(c)).x } else { 0 }) == BitVec::toNat(v) =
+            vecRm_number(_, _, _, lt, fits, Path::along(|y: RmField| 8 * Prefixes::bit3(RmField::indexNumber(y)), e));
+        Reads::to(Reads::map(_, PutsOperand::reads_only(_, e, lt, Reads::bind(_, Reads::head, Reads::map(_, PutsOperand::reads_rm(_, e, lt))))), Path::then(Path::along(Bits::ofNat(5), number), PutsOperand::ofNat_toNat(v)))
+    })
+}
+
+// X86.Proofs.Encode.PutsOperand.Puts-maskPair
+{ let lt: BitVec::toNat(v) < 4 = Native::toNat_lt(v);
+    let e: ((2 * Bits::toNat(v)) % 8) == (2 * Bits::toNat(v)) = by ground(Bits::toNat);
+    let number: Bits::toNat(Bits::ofNat(3, 2 * Bits::toNat(v))) == 2 * Bits::toNat(v) = Path::then(Native::toNat_ofNat(3, 2 * Bits::toNat(v)), e);
+    let half: Bits::slice(Bits::ofNat(3, 2 * Bits::toNat(v)), 1, 2) == v = Native::word_ext(_, _, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Bits::toNat, Bits::ofNat));
+    Path::carry(|n: Nat| Puts<_>(Slots::regSlots, SimdField::maskPair, v, Field::inReg(RegField::plain(n))), number,
+        Puts::to(Puts::map(|k: KReg| Bits::slice(k.number, 1, 2), Puts::map(|n: Bits(3)| KReg(number = n), maskOrTileReg(v = Bits::ofNat(3, 2 * Bits::toNat(v))))), half)) }
+
+// X86.Proofs.Encode.PutsOperand.Puts-registerPair
+theorem registerPair_put(a, b: Gpr, k: (bne(a, Gpr::rsp) && bne(b, Gpr::rsp)) == true): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, Slots::inRmSlots)), GeneralField::registerPair, (a, b), Operands::join([x86::Encode::Field::Field::vvvvGpr(a), x86::Encode::Field::Field::rmGpr(b)]) with { nd = true }) {
+    Puts::of(|_| Phase::address, [PrefixField::v4, PrefixField::vvvv, PrefixField::nd], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, x| {
+        let v: Form::vvvv(f) == Field::gpr(a) = PutsOperand::form_vvvv(f, _, Path::along(|o: Operands| o.vvvv, x.same));
+        let e: Form::rm(f) == RmField::reg(Field::gpr(b)) = PutsOperand::form_rm(f, _, Path::along(|o: Operands| o.rm, x.same));
+        let on: f.operands.nd == true = Path::along(|o: Operands| o.nd, x.same);
+        let first: RegField::fits(c.d, Ctx::h(c), Field::gpr(a)) == true = Path::carry(|y: RegField| RegField::fits(c.d, Ctx::h(c), y) == true, v, Ctx::facts(c).vvvv);
+        let second: RegField::fits(c.d, Ctx::h(c), Field::gpr(b)) == true = Path::carry(|y: RmField| RegField::fits(c.d, Ctx::h(c), RmField::register(y)) == true, e, Ctx::facts(c).rm);
+        let good: (f.operands.nd && bne(a, Gpr::rsp) && bne(b, Gpr::rsp)) == true = by ground(on, k);
+        Reads::bind(_, Reads::consume(PrefixField::nd), Reads::bind(_, PutsOperand::reads_gpr(a, first, PutsOperand::reads_vvvv(_, v, Address::gpr_lt(a))),
+            Reads::bind(_, PutsOperand::reads_gpr(b, second, PutsOperand::reads_rm(_, e, Address::gpr_lt(b))),
+                Reads::bind(_, Reads::head, Reads::bind(_, Reads::require(good), Reads::pure)))))
+    })
+}
+
+theorem registerPair({ a, b: Gpr }): Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, Slots::inRmSlots)), GeneralField::registerPair, (a, b), x86::Encode::GeneralField::GeneralField::registerPair(a, b)) {
+    let claim: Bool → Sort = |ok| Puts<_>(Cons(Slots::Slot::nd, Cons(Slots::Slot::vvvv, Slots::inRmSlots)), GeneralField::registerPair, (a, b), Operands::join([x86::Encode::Field::Field::vvvvGpr(a), x86::Encode::Field::Field::rmGpr(b), Field::require(ok)]) with { nd = true });
+    Basics::by_cases(bne(a, Gpr::rsp) && bne(b, Gpr::rsp),
+        |k| Path::carry(claim, Path::back(k), registerPair_put(a, b, k)),
+        |k| Path::carry(claim, Path::back(k), PutsOperand::never(Only(formed = Refl(), within = Refl(), marked = Refl()), Member::head(_))))
+}
+
+// X86.Proofs.Encode.PutsOperand.flags_back
+{ match hi generalizing (lt) {
+        Zero => match (a, b, c, d) { (true, true, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, true, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, true, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, true, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))) },
+        Succ(Zero) => match (a, b, c, d) { (true, true, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, true, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, true, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, true, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (true, false, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, true, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, true, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, true, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, false, true) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))), (false, false, false, false) => (Refl(), (Refl(), (Refl(), (Refl(), Refl())))) },
+        Succ(Succ(k)) => false_elim(by omega)
+    } }
+
+// X86.Proofs.Encode.PutsOperand.Puts-dfv
+theorem dfv_guard(g: Guard, code, hi: Nat, m: Bits(3), o, s, z, c: Bool, sum: (8 * hi) + Bits::toNat(m) == code, back: Option::getD(List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]), SourceCond::cond(Field::condOf(code))) == g.cond, eo: o == g.of, es: s == g.sf, ez: z == g.zf, ec: c == g.cf):
+    { let code = (8 * hi) + Bits::toNat(m); Guard(cond = Option::getD(List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]), SourceCond::cond(Field::condOf(code))), of = o, sf = s, zf = z, cf = c) } == g {
+    let cond = Path::then(Path::along(|code: Nat| Option::getD(List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]), SourceCond::cond(Field::condOf(code))), sum), back);
+    by ground(cond, eo, es, ez, ec)
+}
+
+theorem dfv_put(g: Guard, code: Nat, lt: Lt(code, 16), back: Option::getD(List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]), SourceCond::cond(Field::condOf(code))) == g.cond):
+    Puts<_>([Slots::Slot::mask, Slots::Slot::vvvv], GeneralField::dfv, g, Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + ((8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf))))) with { mask = Some(Bits::ofNat(3, code)) }) {
+    let parts = PutsOperand::flags_back(code / 8, g.of, g.sf, g.zf, g.cf, by ground(lt));
+    let sum: (8 * (code / 8)) + Bits::toNat(Bits::ofNat(3, code)) == code = by ground(Native::toNat_ofNat(3, code), Bits::toNat, Bits::ofNat);
+    Puts::of(|x| x, [PrefixField::v4, PrefixField::vvvv, PrefixField::aaa], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, x| {
+        let mask: f.operands.mask == Some(Bits::ofNat(3, code)) = Path::along(|o: Operands| o.mask, x.same);
+        let held: (Ctx::h(c)).aaa == Bits::ofNat(3, code) = Path::along(|o: Option<Bits(3)>| Option::getD(o, bv(0, 3)), mask);
+        let total = Path::then(Path::along(|n: Nat| (8 * n) + Bits::toNat((Ctx::h(c)).aaa), parts.fst), Path::then(Path::along(|m: Bits(3)| (8 * (code / 8)) + Bits::toNat(m), held), sum));
+        Reads::bind(_, Reads::consume(PrefixField::aaa), Reads::bind(_, PutsOperand::reads_vvvv(_, PutsOperand::form_vvvv(f, _, Path::along(|o: Operands| o.vvvv, x.same)), by ground(RegField::number)),
+            Reads::to(Reads::map(_, Reads::head), dfv_guard(g, code, _, _, _, _, _, _, total, back, parts.snd.fst, parts.snd.snd.fst, parts.snd.snd.snd.fst, parts.snd.snd.snd.snd))))
+    })
+}
+
+theorem dfv({ g: Guard }): Puts<_>([Slots::Slot::mask, Slots::Slot::vvvv], GeneralField::dfv, g, x86::Encode::GeneralField::GeneralField::dfv(g)) {
+    let claim: Option<Nat> → Sort = |s| Puts<_>([Slots::Slot::mask, Slots::Slot::vvvv], GeneralField::dfv, g, match s {
+        Some(code) => {
+            let flags = (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
+            Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + flags))) with { mask = Some(Bits::ofNat(3, code)) }
+        },
+        None => Field::impossible
+    });
+    Basics::by_option(GeneralField::sourceCode(g.cond),
+        |e| Path::carry(claim, Path::back(e), Puts::impossible(Refl())),
+        |code, e| {
+            let pair = PutsOperand::code_back(_, _, e);
+            Path::carry(claim, Path::back(e), dfv_put(g, code, pair.fst, pair.snd))
+        })
+}
+
+// X86.Proofs.Encode.PutsOperand.unlocked
+{ Puts::of(PutsRule::afterModrm, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, x| {
+        let off: (f.operands.lock && CpuModel::has(c.d.cpu, Feature::altMovCr8)) == false = Path::along(|o: Operands| o.lock && CpuModel::has(c.d.cpu, Feature::altMovCr8), x.same);
+        let number: Form::reg(f) == RegField::plain(n) = form_reg(f, _, Path::along(|o: Operands| o.reg, x.same));
+        Reads::bind(_, Reads::head, Reads::bind(_, Reads::map(_, Reads::dialect), Reads::no(_, off, reads_reg(_, number, by ground(lt, RegField::number), x.modrm(Refl())))))
+    }) }
+
+// X86.Proofs.Encode.PutsOperand.Puts-controlReg_locked
+{ match r {
+        cr8 => Puts::of(PutsRule::afterModrm, [PrefixField::lock], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, x| {
+            let on: f.operands.lock == true = Path::along(|o: Operands| o.lock, x.same);
+            let has: CpuModel::has(c.d.cpu, Feature::altMovCr8) == true = x.needs(_, Member::head(_));
+            let zero: Form::reg(f) == RegField::plain(0) = PutsOperand::form_reg(f, _, Path::along(|o: Operands| o.reg, x.same));
+            let r0: beq((Ctx::state(c, p).head).r, 0) == true = Path::along(|r: RegField| beq(Form::upper(RegField::number(r)), 0), zero);
+            let digit: Bits::field(c.m, 3, 3) == 0 = by ground(c.digit, zero, RegField::number);
+            Reads::bind(_, Reads::bind(_, Reads::head, Reads::bind(_, Reads::map(_, Reads::dialect), Reads::yes(_, by ground(on, has, Ctx::stateWith, Ctx::h, Form::head),
+                Reads::bind(_, Reads::consume(PrefixField::lock), Reads::bind(_, Reads::head, Reads::bind(_, PutsOperand::reads_unless(_, r0), Reads::map(_, Reads::modrm(x.modrm(Refl()))))))))),
+                Path::carry(|n: Nat| Reads<_>(f, c, DecodeM::orInvalid(List::lookup(n + 8, [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)])), Pos::sawModrm(Pos::use(p, PrefixField::lock)), ControlReg::cr8, Pos::sawModrm(Pos::use(p, PrefixField::lock))), Path::back(digit), Reads::pure))
+        }),
+        _ => Puts::impossible(Refl())
+    } }

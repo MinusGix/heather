@@ -1,6 +1,6 @@
 """A parser for the part of AnTT that Rattle's x86 model is written in.
 
-It covers types, functions, `do` blocks and tables, not proofs. Anything it
+It covers types, functions, `do` blocks, tables and proof terms. Anything it
 does not know is an error, so nothing is ever dropped without a word."""
 import re
 
@@ -8,17 +8,17 @@ TOKEN = re.compile(r"""(?P<space>\s+)|(?P<comment>--[^\n]*)|"(?:[^"\\]|\\.)*"|[(
 NUMBER = re.compile(r"0x[0-9A-Fa-f]+$|[0-9]+$")
 MODIFIERS = {"unfoldable", "abbrev", "instance", "pub", "opaque", "private", "partial"}
 RESERVED = {"λ", "let", "in", "do", "elim", "record", "if", "then", "else", "where", "=", ":", "←", "↦", "|", ".",
-            "→", "×", "⊎", "data", "module", "use", "open", "unfolding"}
+            "→", "×", "⊎", "data", "module", "use", "open", "unfolding", "unfold"}
 # Fixities as their `infix` lines state them. `&&` and `||` have none here. The
 # Lean files show the same formulas, and there `&&` binds tighter.
-# `∷` and `++` come from a library without its source here. They bind tighter
-# than `∈`, and a wrong guess elsewhere would not type-check.
-INFIX = {"→": (2, "r"), "×": (3, "r"), "⊎": (3, "r"), "||": (30, "r"), "&&": (35, "r"), "∷": (51, "r"), "++": (51, "r"),
+# `∷`, `++`, `×` and `⊎` come from a library without its source here. The proofs
+# show how they group: `left _ (left _ …)` goes along a chain of `++`.
+INFIX = {"→": (2, "r"), "×": (3, "r"), "⊎": (2.8, "r"), "||": (30, "r"), "&&": (35, "r"), "∷": (67, "r"), "++": (65, "l"),
          "≤": (50, "n"), "<": (50, "n"), "∈": (50, "n"),
          "==": (50, "n"), "!=": (50, "n"), "<ᵇ": (50, "n"), "≤ᵇ": (50, "n"), "↔": (2.5, "n"), "≡": (4, "n"), "≢": (4, "n"),
          "|||": (55, "l"), "^^^": (58, "l"), "&&&": (60, "l"), "+": (65, "l"), "-": (65, "l"), "+++": (65, "l"),
          "*": (70, "l"), "/": (70, "l"), "%": (70, "l"), "<<<": (75, "l"), ">>>": (75, "l"), "^": (75, "r"),
-         "#": (95, "n")}
+         "#": (95, "n"), "∙": (30, "r"), "∘": (90, "r"), "⧺": (5, "l"), "⸬": (5, "r")}
 PREFIX = {"!": 40, "¬": 40, "~~~": 90}
 OPEN, CLOSE = {"(": ")", "{": "}", "[": "]", "⦃": "⦄"}, {")", "}", "]", "⦄"}
 
@@ -55,7 +55,8 @@ class Decl:
 
     def __init__(self, kind, name, line, params):
         self.kind, self.name, self.line, self.section = kind, name, line, params
-        self.instance = False
+        self.instance = self.abbrev = False
+        self.unfolding = []
         self.doc, self.clauses, self.type, self.last = [], [], None, line
 
 
@@ -85,7 +86,7 @@ def lex(text):
 
 class Parser:
     def __init__(self, tokens, layout):
-        self.t, self.i, self.layout, self.exempt = tokens, 0, [layout], 0
+        self.t, self.i, self.layout, self.exempt, self.tuples = tokens, 0, [layout], 0, 0
 
     # The next token, or None where the layout or a closing bracket ends things.
     def peek(self, ahead=0):
@@ -185,7 +186,7 @@ class Parser:
         # The end of a section, as in `(x ≤ᵇ◌)`.
         if t[-1] == "◌" and t[:-1] in INFIX:
             return False
-        return t in ("λ", "do", "elim", "record", "let", "if") or t not in RESERVED
+        return t in ("λ", "do", "elim", "record", "let", "if", "unfold") or t not in RESERVED
 
     def application(self):
         line = self.line()
@@ -219,7 +220,10 @@ class Parser:
         return Node("app", line, head=head, args=args) if args else head
 
     def arms_here(self):
-        """Whether the bracket here holds the arms of an `elim`."""
+        """Whether the bracket here holds the arms of an `elim`. `[ ]` with a
+        space is an `elim` without arms, `[]` the empty list."""
+        if self.i + 1 < len(self.t) and self.t[self.i + 1].text == "]" and not self.t[self.i + 1].tight:
+            return True
         depth, k = 0, self.i
         while k < len(self.t):
             t = self.t[k].text
@@ -247,6 +251,12 @@ class Parser:
             return self.block()
         if t == "let":
             return self.let()
+        if t == "unfold":
+            self.take()
+            names = []
+            while not self.eat("in"):
+                names.append(self.take())
+            return Node("unfold", line, names=names, body=self.expr())
         if t == "if":
             self.take()
             cond = self.expr()
@@ -298,15 +308,15 @@ class Parser:
     def items(self, close):
         out = []
         while self.raw() and self.raw().text != close:
-            out.append(self.expr())
+            line = self.line()
+            # A rule that is used from right to left.
+            out.append(Node("action", line, value=self.expr()) if self.eat("←") else self.expr())
             if not self.eat(","):
                 break
         return out
 
     def parens(self):
         line = self.line()
-        if self.eat("←"):
-            return Node("action", line, value=self.expr())
         t = self.peek()
         if t and t.startswith("◌") and not t.endswith("◌") and t[1:] in INFIX:
             self.take()
@@ -323,13 +333,22 @@ class Parser:
     def function(self):
         line = self.line()
         self.take("λ")
-        binders, names = [], []
+        binders, names, parts = [], [], []
         while True:
             if self.binder_group():
                 binders += [([n], None) for n in names]
                 names = []
                 b = self.binder()
                 binders.append((b.names, b.type))
+                if self.eat("."):
+                    break
+                continue
+            if self.peek() == "(":
+                # `λ (a, b). …` takes a tuple apart.
+                self.tuples += 1
+                name = f"tuple{self.tuples}"
+                parts.append((name, self.atom()))
+                names.append(name)
                 if self.eat("."):
                     break
                 continue
@@ -341,11 +360,14 @@ class Parser:
                 break
             names.append(t)
         binders += [([n], None) for n in names]
-        return Node("lambda", line, binders=binders, body=self.expr())
+        body = self.expr()
+        for name, pattern in reversed(parts):
+            body = Node("let", line, name=pattern, type=None, value=Node("name", line, text=name), body=body)
+        return Node("lambda", line, binders=binders, body=body)
 
     def binding(self):
         self.take("let")
-        name = self.take()
+        name = self.atom() if self.peek() == "(" else self.take()
         type = self.expr() if self.eat(":") else None
         self.take("=")
         return name, type, self.expr()
@@ -434,7 +456,7 @@ class Source:
         self.name = name
         self.tokens, self.comments = lex(text)
         self.scope, self.modules, self.reexports, self.decls, self.skipped = {}, {}, [], [], []
-        self.header = []
+        self.header, self.rulesets = [], {}
         first = self.tokens[0].line if self.tokens else 0
         for line in sorted(self.comments):
             if line < first:
@@ -454,7 +476,11 @@ class Source:
         t = p.peek()
         if t == "use":
             return self.use([x.text for x in toks[p.i + 1:]], "pub" in mods)
-        if t in ("mod", "infix", "infixl", "infixr", "unfolding"):
+        if t in ("mod", "infix", "infixl", "infixr"):
+            return None
+        if t == "unfolding":
+            # It stands between a signature and the clauses.
+            self.decls[-1].unfolding += [x.text for x in toks[p.i + 1:]]
             return None
         if t == "module":
             p.take()
@@ -466,6 +492,12 @@ class Source:
             p.take("where")
             rest = toks[p.i:]
             return self.group(rest, rest[0].col, params + groups) if rest else None
+        if t == "ruleset":
+            p.take()
+            name = p.take()
+            p.take("=")
+            self.rulesets[name] = p.expr()
+            return None
         try:
             if t in ("data", "record"):
                 d = self.type(p, params)
@@ -475,7 +507,7 @@ class Source:
             name = next((x.text for x in toks if x.text not in MODIFIERS and x.text not in ("data", "record")), "?")
             return self.skipped.append((toks[0].line, name, str(e)))
         if d:
-            d.instance = "instance" in mods
+            d.instance, d.abbrev = "instance" in mods, "abbrev" in mods
             d.doc = self.above(d.line)
             d.last = toks[-1].line
             self.decls.append(d)

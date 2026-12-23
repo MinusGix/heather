@@ -107,10 +107,10 @@ namespace Interp {
             let held = List::zipIdx(GuestTlb::lookup(c.guestTlb, Regs::paging(c.regs), x.address));
             {
                 let tables = List::filter(|y| y.fst.permissions.accessed && Option::isSome(WalkResult::table_opt(y.fst.result)) && List::isEmpty(y.fst.settled), held);
-                Cons(lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), append(List::map(|y| lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))), held), List::flatMap(|y| List::flatMap(|table| {
+                append(Cons(lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), List::map(|y| lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))), held)), List::flatMap(|y| List::flatMap(|table| {
                     let e = entry(Memory::view(s.mem, Agent::processor(i)), List::headD(NestedWalk::entry(y.fst, table, x.address), 0));
                     [lookUp(i, e, TranslateOracle::nested(j, TranslateOracle::fault(y.snd))), Action::propagate(Agent::processor(i), 0), Action::processor(i, ProcessorAction::guestSetDirty(e, GuestDirtyOracle::nested(j, DirtyOracle::mark(y.snd))), 0), Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::setAccessed(y.snd, x.address)), 0), Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::extend(y.snd, x.address)), 0)]
-                }, List::ofOption(WalkResult::table_opt(y.fst.result))), lowest(|y| NestedWalk::shift(y.fst), tables))))
+                }, List::ofOption(WalkResult::table_opt(y.fst.result))), lowest(|y| NestedWalk::shift(y.fst), tables)))
             }
         }
     }
@@ -190,7 +190,7 @@ namespace Interp {
     // The events to try, most urgent first.
     fn events({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: Nat) → List<AcceptOracle> {
         let rivals: List<Bits(8)> = if Profile::allows(cfg.profile, Choice::earlierVectorFirst) { [rival(s, i, value)] } else { Nil };
-        append([AcceptOracle::init, AcceptOracle::sipi, AcceptOracle::nmi, AcceptOracle::extInt], append(List::map(AcceptOracle::earlier, rivals), [AcceptOracle::vector, AcceptOracle::user]))
+        append(append([AcceptOracle::init, AcceptOracle::sipi, AcceptOracle::nmi, AcceptOracle::extInt], List::map(AcceptOracle::earlier, rivals)), [AcceptOracle::vector, AcceptOracle::user])
     }
 
     // What only a guest needs between instructions.
@@ -205,9 +205,9 @@ namespace Interp {
     fn progress({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: Nat) → List<Action(n)> {
         let work: List<Action(n)> = match Table::get(s.processors, i).status {
             running(_, ask(q, _)) => respond(cfg, s, i, value, q),
-            _ => append(makeRoom(s, i), append(shootdownSometimes(s, i, value), append(List::map(interrupt(i), events(cfg, s, i, value)), append(tendGuest(s, i), [Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0)]))))
+            _ => append(append(append(append(makeRoom(s, i), shootdownSometimes(s, i, value)), List::map(interrupt(i), events(cfg, s, i, value))), tendGuest(s, i)), [Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0)])
         };
-        append(work, Cons(Action::propagate(Agent::processor(i), 0), append(receives(s, i), [if beq(value % 2, 0) { Action::tick(i) } else { chooseTimer(s, i, value) }])))
+        append(append(work, Cons(Action::propagate(Agent::processor(i), 0), receives(s, i))), [if beq(value % 2, 0) { Action::tick(i) } else { chooseTimer(s, i, value) }])
     }
 
     fn walks({ n: Nat }, s: X86Machine(n), i: Fin(n), memory: Contents, la: Bits(64)) → List<Action(n)> {
@@ -237,7 +237,7 @@ namespace Interp {
         let slot = value % List::length(Table::get(s.mem.buffer, Agent::processor(i)));
         {
             let la = Bits::ofNat(64, value);
-            append([Action::propagate(Agent::processor(i), 0), Action::propagate(Agent::processor(i), slot), Action::repeatStore(Agent::processor(i), slot), Action::processor(i, ProcessorAction::evict(value % List::length(Table::get(s.processors, i).tlb)), 0), Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0), Action::tick(i), chooseTimer(s, i, value)], append(receives(s, i), append(shootdowns(s, i, beq(value % 2, 1)), append(leaseUses(s, i, value), append(walks(s, i, Memory::view(s.mem, Agent::processor(i)), la), append(walks(s, i, s.mem.contents, la), if blt(List::length(Table::get(s.mem.prefetched, Agent::processor(i))), 64) { [Action::processor(i, ProcessorAction::prefetch(value), 0)] } else { Nil }))))))
+            append(append(append(append(append(append([Action::propagate(Agent::processor(i), 0), Action::propagate(Agent::processor(i), slot), Action::repeatStore(Agent::processor(i), slot), Action::processor(i, ProcessorAction::evict(value % List::length(Table::get(s.processors, i).tlb)), 0), Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0), Action::tick(i), chooseTimer(s, i, value)], receives(s, i)), shootdowns(s, i, beq(value % 2, 1))), leaseUses(s, i, value)), walks(s, i, Memory::view(s.mem, Agent::processor(i)), la)), walks(s, i, s.mem.contents, la)), if blt(List::length(Table::get(s.mem.prefetched, Agent::processor(i))), 64) { [Action::processor(i, ProcessorAction::prefetch(value), 0)] } else { Nil })
         }
     }
 

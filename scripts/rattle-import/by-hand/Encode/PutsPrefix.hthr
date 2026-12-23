@@ -1,0 +1,215 @@
+// Proofs of X86.Proofs.Encode.PutsPrefix that we write ourselves.
+
+// X86.Proofs.Encode.PutsPrefix.Carries-byte
+theorem byte_reads({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::opSize, p, if Dialect::is64Bit(c.d) && Ctx::h(c).w { Size16Up::b64 } else if bne(beq(Mode::codeSize(c.d.mode), Size16Up::b16), Ctx::h(c).prefix66) { Size16Up::b16 } else { Size16Up::b32 }, p) { Reads(out = Refl()) }
+
+theorem byte_size(s: Size16Up, i, b, w, q: Bool, hw: w == Field::opSize(s).w, hq: q == Option::any(|x: Size16To32| bne(beq(x, Size16To32::b16), b), Field::opSize(s).size), hi: beq(s, Size16Up::b64) == true → i == true): (if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) == s {
+    Path::carry(|w: Bool| (if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) == s, Path::back(hw), Path::carry(|q: Bool| (if i && Field::opSize(s).w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) == s, Path::back(hq),
+        match s generalizing (hw, hq, hi) {
+            b16 => match i { true => match b { true => Refl(), false => Refl() }, false => match b { true => Refl(), false => Refl() } },
+            b32 => match i { true => match b { true => Refl(), false => Refl() }, false => match b { true => Refl(), false => Refl() } },
+            b64 => Path::carry(|i: Bool| (if i && true { Size16Up::b64 } else if bne(b, false) { Size16Up::b16 } else { Size16Up::b32 }) == Size16Up::b64, Path::back(hi(Refl())), Refl())
+        }))
+}
+
+theorem byte_low(n: Nat, e: n % 2 == 0): Pair::<beq((((n + 0) % 256) / 1) % 2, 1) == false, beq((((n + 1) % 256) / 1) % 2, 1) == true> { (by ground(e), by ground(e)) }
+
+theorem byte_even(n: Nat, e: n % 2 == 0): Pair::<Bits::bit(Prefixes::byte(n + 0), 0) == false, Bits::bit(Prefixes::byte(n + 1), 0) == true> {
+    let at = |m: Nat| Path::then(Native::bit_number(Prefixes::byte(m), 0), Path::along(|x: Nat| beq((x / 1) % 2, 1), Native::toNat_ofNat(8, m)));
+    (Path::then(at(n + 0), byte_low(n, e).fst), Path::then(at(n + 1), byte_low(n, e).snd))
+}
+
+theorem byte_wide({ f: Form }, { c: Ctx(f) }, { p: Pos }, s: Size16Up, odd: Bits::bit(Ctx::h(c).opcode, 0) == true, hw: Ctx::h(c).w == Field::opSize(s).w, hq: Ctx::h(c).prefix66 == Option::any(|x: Size16To32| bne(beq(x, Size16To32::b16), beq(Mode::codeSize(c.d.mode), Size16Up::b16)), Field::opSize(s).size), hi: beq(s, Size16Up::b64) == true → Dialect::is64Bit(c.d) == true): Reads<_>(_, c, DecodeM::opSizeOrByte, p, Size16Up::size(s), p) {
+    Reads::bind(_, Reads::head, Reads::yes(_, odd, Reads::map(|x: Size16Up| Size16Up::size(x), Reads::to(byte_reads, byte_size(s, _, _, _, _, hw, hq, hi)))))
+}
+
+theorem byte_case({ f: Form }, { c: Ctx(f) }, { p: Pos }, sz: Size, bits: Pair::<Bits::bit(Prefixes::byte(f.opcode + 0), 0) == false, Bits::bit(Prefixes::byte(f.opcode + 1), 0) == true>, t: Pair::<Ctx::h(c).w == Field::opSizeOrByte(sz).w, Ctx::h(c).prefix66 == Option::any(|x| bne(beq(x, Size16To32::b16), beq(Mode::codeSize(c.d.mode), Size16Up::b16)), Field::opSizeOrByte(sz).size)>, o: Bits::bit(Ctx::h(c).opcode, 0) == Bits::bit(Prefixes::byte(f.opcode + Field::opSizeOrByte(sz).low), 0), needs: (n: Need) → Member<_>(n, Field::opSizeOrByte(sz).needs) → Form::grants(c.d, f, n) == true): Reads<_>(_, c, DecodeM::opSizeOrByte, p, sz, p) {
+    match sz generalizing (t, o, needs) {
+        b8 => Reads::bind(_, Reads::head, Reads::no(_, Path::then(o, bits.fst), Reads::bind(_, Reads::require(Path::then(Path::along(|q: Bool| beq(f.variant.encoding, Encoding::legacy) || (!q), t.snd), Basics::or_true(_))), Reads::pure))),
+        b16 => byte_wide(Size16Up::b16, Path::then(o, bits.snd), t.fst, t.snd, |u| false_elim(Ground::differ(u))),
+        b32 => byte_wide(Size16Up::b32, Path::then(o, bits.snd), t.fst, t.snd, |u| false_elim(Ground::differ(u))),
+        b64 => byte_wide(Size16Up::b64, Path::then(o, bits.snd), t.fst, t.snd, |_| needs(_, Member::head(_)))
+    }
+}
+
+theorem byte({ f: Form }, { c: Ctx(f) }, { p: Pos }, { T: Slots }, sz: Size, k: Carries(_, c, T, Field::opSizeOrByte(sz)), a: Slots::align(T) == 2, e: List::all([Slots::Slot::size, Slots::Slot::w, Slots::Slot::low], List::contains(T)) == true): Reads<_>(_, c, DecodeM::opSizeOrByte, p, sz, p) {
+    let has = |s: Slots::Slot, i: List::contains([Slots::Slot::size, Slots::Slot::w, Slots::Slot::low], s) == true| Slots::all_has([Slots::Slot::size, Slots::Slot::w, Slots::Slot::low], List::contains(T), s, e, i);
+    byte_case(sz, byte_even(f.opcode, Path::carry(|n: Nat| f.opcode % n == 0, a, k.low)), sized(k, has(Slots::Slot::size, Refl()), has(Slots::Slot::w, Refl())), Path::along(|b: Byte| Bits::bit(b, 0), opcode(k, has(Slots::Slot::low, Refl()))), k.needs)
+}
+
+// X86.Proofs.Encode.PutsPrefix.Reads-hasRounding
+theorem hasRounding_rm(x: RmField, b, u, v: Bool, r: Option<Rounding>, e: (b || Option::isSome(r)) == true, h: ((!b) || (RmField::isMemory(x) && u)) == true, g: (Option::isNone(r) || (RmField::isRegister(x) && v)) == true): Pair::<RmField::bare(x) == false, (!RmField::isMemory(x)) == Option::isSome(r)> {
+    by ground(e, h, g, RmField::bare, RmField::isMemory, RmField::isRegister, Option::isSome, Option::isNone)
+}
+
+theorem hasRounding({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::hasEmbeddedRounding, p, Option::isSome(f.operands.rounding), p with { phase = PutsPrefix::afterLength(f, p.phase) }) {
+    let v = Ctx::facts(c);
+    let P = |b: Bool| Reads<_>(_, c, if b { DecodeM::isRegister } else { DecodeM::pure(false) }, p, Option::isSome(f.operands.rounding), p with { phase = if b { PutsRule::afterModrm(p.phase) } else { p.phase } });
+    Reads::bind(_, Reads::head, Basics::by_cases(f.operands.broadcast || Option::isSome(f.operands.rounding),
+        |e| { let t = hasRounding_rm(Form::rm(f), f.operands.broadcast, _, _, f.operands.rounding, e, v.broadcast, v.rounding); Path::carry(P, Path::back(e), Reads::to(Reads::isRegister(t.fst), t.snd)) },
+        |e| Path::carry(P, Path::back(e), Reads::to(Reads::pure, Path::back(Ground::neither(f.operands.broadcast, Option::isSome(f.operands.rounding), e).right)))))
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-branchOpSize
+theorem branchOpSize_if<α>({ f: Form }, { c: Ctx(f) }, { p, q: Pos }, b: Bool, { x, y: DecodeM(α) }, { u, v: α }, g: Reads<_>(_, c, x, p, u, q), h: Reads<_>(_, c, y, p, v, q)): Reads<_>(_, c, if b { x } else { y }, p, if b { u } else { v }, q) { match b { true => g, false => h } }
+
+theorem branchOpSize_wide(m: Mode, h: Mode::is64Bit(m) == true): beq(Mode::codeSize(m), Size16Up::b16) == false { by ground(h, Mode::is64Bit, Mode::codeSize) }
+
+theorem branchOpSize_value(s: Size16Up, i, m, b, w, q: Bool, hw: w == Field::branchOpSize(s).w, hq: q == Option::any(|x: Size16To32| bne(beq(x, Size16To32::b16), b), Field::branchOpSize(s).size), hi: (if beq(s, Size16Up::b16) { (!i) || m } else if beq(s, Size16Up::b32) { !i } else { i }) == true, hb: i == true → b == false): (if i && (!m) { Size16Up::b64 } else { let z = if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }; if i && beq(z, Size16Up::b32) { Size16Up::b64 } else { z } }) == s {
+    Path::carry(|w: Bool| (if i && (!m) { Size16Up::b64 } else { let z = if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }; if i && beq(z, Size16Up::b32) { Size16Up::b64 } else { z } }) == s, Path::back(hw),
+        Path::carry(|q: Bool| (if i && (!m) { Size16Up::b64 } else { let z = if i && Field::branchOpSize(s).w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }; if i && beq(z, Size16Up::b32) { Size16Up::b64 } else { z } }) == s, Path::back(hq),
+            match s generalizing (hw, hq, hi) {
+                b16 => match i generalizing (hi, hb) {
+                    false => match b { true => Refl(), false => Refl() },
+                    true => match m generalizing (hi) { true => match b { true => Refl(), false => Refl() }, false => false_elim(Ground::differ(hi)) }
+                },
+                b32 => match i generalizing (hi, hb) { false => match b { true => Refl(), false => Refl() }, true => false_elim(Ground::differ(hi)) },
+                b64 => match i generalizing (hi, hb) {
+                    false => false_elim(Ground::differ(hi)),
+                    true => match b generalizing (hb) { true => false_elim(Ground::differ(Path::back(hb(Refl())))), false => match m { true => Refl(), false => Refl() } }
+                }
+            }))
+}
+
+theorem branchOpSize_reads(s: Size16Up, { f: Form }, { c: Ctx(f) }, { p: Pos }, t: Pair::<Ctx::h(c).w == Field::branchOpSize(s).w, Ctx::h(c).prefix66 == Option::any(|x| bne(beq(x, Size16To32::b16), beq(Mode::codeSize(c.d.mode), Size16Up::b16)), Field::branchOpSize(s).size)>, hi: (if beq(s, Size16Up::b16) { (!Dialect::is64Bit(c.d)) || CpuModel::hasQuirk(c.d.cpu, Quirk::amdEncodings) } else if beq(s, Size16Up::b32) { !Dialect::is64Bit(c.d) } else { Dialect::is64Bit(c.d) }) == true): Reads<_>(_, c, DecodeM::branchOpSize, p, s, p) {
+    Reads::to(Reads::bind(_, Reads::long, Reads::bind(_, Reads(out = Refl()), branchOpSize_if(_, Reads::pure, Reads::bind(_, Carries::byte_reads, Reads::bind(_, Reads::long, Reads::pure))))), branchOpSize_value(s, _, _, _, _, _, t.fst, t.snd, hi, branchOpSize_wide(c.d.mode)))
+}
+
+theorem branchOpSize({ s: Size16Up }): Puts<_>(Slots::sizeSlots, DecodeM::branchOpSize, s, Field::branchOpSize(s)) {
+    match s {
+        b16 => of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| branchOpSize_reads(Size16Up::b16, Carries::sized(k, Refl(), Refl()), k.needs(_, Member::head(_)))),
+        b32 => of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| branchOpSize_reads(Size16Up::b32, Carries::sized(k, Refl(), Refl()), k.needs(_, Member::head(_)))),
+        b64 => of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| branchOpSize_reads(Size16Up::b64, Carries::sized(k, Refl(), Refl()), k.needs(_, Member::head(_))))
+    }
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-addressSize
+theorem addressSize_value(s: Size16Up, m: Mode, h: (if beq(s, Size16Up::b16) { !Mode::is64Bit(m) } else if beq(s, Size16Up::b32) { true } else { Mode::is64Bit(m) }) == true, o: Option<Size16Up>, e: o == Some(s)): (if Option::any(|x: Size16Up| bne(x, Mode::codeSize(m)), o) { if beq(Mode::codeSize(m), Size16Up::b32) { Size16Up::b16 } else { Size16Up::b32 } } else { Mode::codeSize(m) }) == s {
+    Path::carry(|o: Option<Size16Up>| (if Option::any(|x: Size16Up| bne(x, Mode::codeSize(m)), o) { if beq(Mode::codeSize(m), Size16Up::b32) { Size16Up::b16 } else { Size16Up::b32 } } else { Mode::codeSize(m) }) == s, Path::back(e), match s generalizing (h) {
+        b16 => by ground(h, Mode::is64Bit, Mode::codeSize),
+        b32 => by ground(h, Mode::is64Bit, Mode::codeSize),
+        b64 => by ground(h, Mode::is64Bit, Mode::codeSize)
+    })
+}
+
+theorem addressSize_reads({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::addressSize, p, Address::addressSizeOf(c.d, Option::any(|x: Size16Up| bne(x, Mode::codeSize(c.d.mode)), f.operands.addressSize)), p) { Reads(out = Address::run_addressSize(Ctx::state(c, p), _)) }
+
+theorem addressSize({ s: Size16Up }): Puts<_>([Slots::Slot::addr], DecodeM::addressSize, s, Field::addressSize(s)) {
+    match s {
+        b16 => of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| Reads::to(addressSize_reads, addressSize_value(Size16Up::b16, c.d.mode, k.needs(_, Member::head(_)), _, Path::along(|y: Operands| y.addressSize, k.same)))),
+        b32 => of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| Reads::to(addressSize_reads, addressSize_value(Size16Up::b32, c.d.mode, Refl(), _, Path::along(|y: Operands| y.addressSize, k.same)))),
+        b64 => of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| Reads::to(addressSize_reads, addressSize_value(Size16Up::b64, c.d.mode, k.needs(_, Member::head(_)), _, Path::along(|y: Operands| y.addressSize, k.same))))
+    }
+}
+
+// X86.Proofs.Encode.PutsPrefix.Reads-lengthCode
+theorem lengthCode_bits(l: Length): Bits::toNat(Bits::ofNat(2, Length::code(l))) == Length::code(l) { match l { v128 => Refl(), v256 => Refl(), v512 => Refl() } }
+
+theorem lengthCode_none(f: Form, e: f.operands.rounding == None): Bits::toNat(Form::lengthBits(f)) == Length::code(Form::length(f)) {
+    Path::then(by ground(e, Form::lengthBits, Bits::toNat), lengthCode_bits(Form::length(f)))
+}
+
+theorem lengthCode({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::lengthCode, p, if Option::isSome(f.operands.rounding) { 2 } else { Length::code(Form::length(f)) }, p with { phase = PutsPrefix::afterLength(f, p.phase) }) {
+    let P = |b: Bool| Reads<_>(_, c, if b { DecodeM::pure(2) } else { DecodeM::bind(DecodeM::head, |h: Head| DecodeM::pure(Bits::toNat(h.ll))) }, p with { phase = PutsPrefix::afterLength(f, p.phase) }, if b { 2 } else { Length::code(Form::length(f)) }, p with { phase = PutsPrefix::afterLength(f, p.phase) });
+    Reads::bind(_, Reads::hasRounding, Basics::by_option(f.operands.rounding,
+        |e| Path::carry(P, Path::back(Path::along(|r: Option<Rounding>| Option::isSome(r), e)), Reads::to(Reads::map(|h: Head| Bits::toNat(h.ll), Reads::head), lengthCode_none(f, e))),
+        |r, e| Path::carry(P, Path::back(Path::along(|r: Option<Rounding>| Option::isSome(r), e)), Reads::pure)))
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-lengthCode
+theorem lengthCode_value(r: Option<Rounding>, i: Bool, o: Option<Length>, x: Option<Length>, l: Length, e: o == Some(l), h: (Option::isNone(r) || (i && Option::all(|x: Length| beq(x, Length::v512), o))) == true): (if Option::isSome(r) { 2 } else { Length::code(Option::getD(Option::or(o, x), Length::v128)) }) == Length::code(l) {
+    by ground(e, h, Option::isSome, Option::isNone, Option::all, Option::or, Length::code)
+}
+
+theorem lengthCode(l: Length): Puts<_>([Slots::Slot::length], DecodeM::lengthCode, Length::code(l), Field::length(l)) {
+    rounding(Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Refl(), |f, c, p, k| Reads::to(Reads::lengthCode, lengthCode_value(f.operands.rounding, RmField::isRegister(Form::rm(f)), f.operands.length, _, l, Path::along(|y: Operands| y.length, k.same), Ctx::facts(c).rounding)))
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-lock
+theorem lock_value(l: Lock, b: Bool, e: b == beq(l, Lock::locked)): (if b { Lock::locked } else { Lock::unlocked }) == l {
+    match l generalizing (e) { locked => Path::carry(|b: Bool| (if b { Lock::locked } else { Lock::unlocked }) == Lock::locked, Path::back(e), Refl()), unlocked => Path::carry(|b: Bool| (if b { Lock::locked } else { Lock::unlocked }) == Lock::unlocked, Path::back(e), Refl()) }
+}
+
+theorem lock({ l: Lock }): Puts<_>([Slots::Slot::lock], Field::lock, l, x86::Encode::Field::Field::lock(l)) {
+    of(|x| x, [PrefixField::lock], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| Reads::bind(_, Reads::consume(PrefixField::lock), Reads::to(Reads::map(|h: Head| if h.lock { Lock::locked } else { Lock::unlocked }, Reads::head), lock_value(l, _, Path::along(|y: Operands| y.lock, k.same)))))
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-er
+theorem er_mode(m: RoundMode): RoundMode::ofBits(RoundMode::toBits(m)) == m { match m { nearest => Refl(), down => Refl(), up => Refl(), towardZero => Refl() } }
+
+theorem er_value(f: Form, m: RoundMode, e: f.operands.rounding == Some(Rounding::static(m))): Rounding::static(RoundMode::ofBits(Form::lengthBits(f))) == Rounding::static(m) {
+    let b: Form::lengthBits(f) == RoundMode::toBits(m) = by ground(e, Form::lengthBits);
+    Path::along(|x: RoundMode| Rounding::static(x), Path::then(Path::along(|x: Bits(2)| RoundMode::ofBits(x), b), er_mode(m)))
+}
+
+theorem er({ r: Rounding }): Puts<_>([Slots::Slot::rounding, Slots::Slot::static], Field::er, r, x86::Encode::Field::Field::er(r)) {
+    match r {
+        mxcsr => Puts::widen(embedded(Rounding::static), Refl()),
+        static(m) => rounding([PrefixField::evexB], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Refl(), |f, c, p, k| {
+            let e: f.operands.rounding == Some(Rounding::static(m)) = Path::along(|y: Operands| y.rounding, k.same);
+            Reads::bind(_, Reads::to(Reads::hasRounding, Path::along(|y: Option<Rounding>| Option::isSome(y), e)), Reads::bind(_, Reads::consume(PrefixField::evexB), Reads::to(Reads::map(|h: Head| Rounding::static(RoundMode::ofBits(h.ll)), Reads::head), er_value(f, m, e))))
+        }),
+        _ => Puts::impossible(Refl())
+    }
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-bf16Sae
+theorem bf16Sae_phase(f: Form, x: Phase, u: (beq(x, Phase::address) || false) == true): PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, x)) == Phase::address {
+    let e: x == Phase::address = by ground(u);
+    Path::carry(|x: Phase| PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, x)) == Phase::address, Path::back(e), by ground(PutsPrefix::afterLength, PutsRule::afterModrm))
+}
+
+theorem bf16Sae({ r: Rounding }): Puts<_>([Slots::Slot::rounding], SimdField::bf16Sae, r, x86::Encode::SimdField::SimdField::bf16Sae(r)) {
+    match r {
+        mxcsr => Puts(only = Only(formed = Refl(), within = Refl(), marked = Refl()), finds = Finds::of(|y: Rounding| y == Rounding::mxcsr, Nil, Refl(), |f, c, p, k| {
+            let n: Option::isSome(f.operands.rounding) == false = Path::along(|y: Operands| Option::isSome(y.rounding), k.same);
+            let e = |q: Pos| Reads::to(Reads::hasRounding(c = c, p = q), n);
+            (Rounding::mxcsr, (PutsPrefix::afterLength(f, PutsPrefix::afterLength(f, p.phase)), (Refl(), (Reads::bind(_, e(p), Reads::bind(_, Reads::pure, Reads::bind(_, e(p with { phase = PutsPrefix::afterLength(f, p.phase) }), Reads::pure))), |u| bf16Sae_phase(f, p.phase, u)))))
+        })),
+        _ => Puts::impossible(Refl())
+    }
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-zeroUpper
+theorem zeroUpper_free(e, l, x, r: Bool, n: Nat, h: (e && (if l { x } else { r && blt(n, 8) })) == true): (beq(n, 8) && (!l)) == false { by ground(h) }
+
+theorem zeroUpper: Puts<_>(Nil, SystemField::zeroUpper, StateInstr::vzeroupper, Operands::blank) {
+    of(|x| x, Nil, Only::blank, Refl(), |f, c, p, k| Reads::bind(_, Reads::head, Reads::bind(_, Reads::long, Reads::bind(_, Reads::no(_, zeroUpper_free(_, _, _, _, _, Ctx::facts(c).head), Reads::pure), Reads::pure))))
+}
+
+// X86.Proofs.Encode.PutsPrefix.Puts-tableOpSize
+theorem tableOpSize_reads({ f: Form }, { c: Ctx(f) }, { p: Pos }): Reads<_>(_, c, DecodeM::tableOpSize, p, if Dialect::is64Bit(c.d) { Size16Up::b64 } else if Dialect::is64Bit(c.d) && Ctx::h(c).w { Size16Up::b64 } else if bne(beq(Mode::codeSize(c.d.mode), Size16Up::b16), Ctx::h(c).prefix66) { Size16Up::b16 } else { Size16Up::b32 }, p) {
+    Reads::bind(_, Reads::long, Puts::branchOpSize_if(_, Reads::pure, Carries::byte_reads))
+}
+
+theorem tableOpSize_value(s: Size16Up, i, b, w, q: Bool, hw: w == Field::tableOpSize(s).w, hq: q == Option::any(|x: Size16To32| bne(beq(x, Size16To32::b16), b), Field::tableOpSize(s).size), hi: (if beq(s, Size16Up::b64) { i } else { !i }) == true): (if i { Size16Up::b64 } else if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) == s {
+    Path::carry(|q: Bool| (if i { Size16Up::b64 } else if i && w { Size16Up::b64 } else if bne(b, q) { Size16Up::b16 } else { Size16Up::b32 }) == s, Path::back(hq), match s generalizing (hw, hq, hi) {
+        b16 => match i generalizing (hi) { false => match b { true => Refl(), false => Refl() }, true => false_elim(Ground::differ(hi)) },
+        b32 => match i generalizing (hi) { false => match b { true => Refl(), false => Refl() }, true => false_elim(Ground::differ(hi)) },
+        b64 => match i generalizing (hi) { true => Refl(), false => false_elim(Ground::differ(hi)) }
+    })
+}
+
+theorem tableOpSize({ s: Size16Up }): Puts<_>(Slots::sizeSlots, DecodeM::tableOpSize, s, Field::tableOpSize(s)) {
+    match s {
+        b16 => Puts::of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| { let t = Carries::sized(k, Refl(), Refl()); Reads::to(tableOpSize_reads, tableOpSize_value(Size16Up::b16, _, _, _, _, t.fst, t.snd, k.needs(_, Member::head(_)))) }),
+        b32 => Puts::of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| { let t = Carries::sized(k, Refl(), Refl()); Reads::to(tableOpSize_reads, tableOpSize_value(Size16Up::b32, _, _, _, _, t.fst, t.snd, k.needs(_, Member::head(_)))) }),
+        b64 => Puts::of(|x| x, Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), |f, c, p, k| { let t = Carries::sized(k, Refl(), Refl()); Reads::to(tableOpSize_reads, tableOpSize_value(Size16Up::b64, _, _, _, _, t.fst, t.snd, k.needs(_, Member::head(_)))) })
+    }
+}
+
+// X86.Proofs.Encode.PutsPrefix.Twin-tableOpSize
+theorem tableOpSize_phase(x: Phase, u: (beq(x, Phase::address) || false) == true): x == Phase::address { by ground(u) }
+
+// Here the size is whatever the reader finds.
+theorem tableOpSize_finds(o: Operands, k: PutsRule::setsOnly(o, Nil) == true): Finds(Slots::sizeSlots, DecodeM::tableOpSize, |_| Unit, o) {
+    Finds::of(|_| Unit, Nil, k, |f, c, p, _| (_, (p.phase, ((), (Puts::tableOpSize_reads, |u| tableOpSize_phase(p.phase, u))))))
+}
+
+theorem tableOpSize(s: Size16Up): Twin<_>(Slots::sizeSlots, DecodeM::tableOpSize, Field::tableOpSize(s)) {
+    match s {
+        b16 => Twin(only = Only(formed = Refl(), within = Refl(), marked = Refl()), finds = tableOpSize_finds(_, Refl())),
+        b32 => Twin(only = Only(formed = Refl(), within = Refl(), marked = Refl()), finds = tableOpSize_finds(_, Refl())),
+        b64 => Twin(only = Only(formed = Refl(), within = Refl(), marked = Refl()), finds = tableOpSize_finds(_, Refl()))
+    }
+}

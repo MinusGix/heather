@@ -155,7 +155,7 @@ namespace VmxGuest {
         <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), Registers::usuallyKeepUpperHalves(Choice::exitLosesUpperHalves));
         <- SegmentLoad::mayDropUpperRsp;
         let kept = (<- Sem::cpu).vmx.kept;
-        let fields = append((<- VmxGuest::report(g, x, during)), append((<- VmxGuest::guestState(g, x, during)), x.details));
+        let fields = append(append((<- VmxGuest::report(g, x, during)), (<- VmxGuest::guestState(g, x, during))), x.details);
         let lost <- if Vmcs::lostGuest(Vmcs::setAll(g.vmcs, fields)) { loseGuest(fields) } else { Sem::pure(Nil) };
         let v = Vmcs::setAll(g.vmcs, List::map(|f| MkPair(f.fst, f.snd & kept(f.fst)), append(fields, lost)));
         <- Sem::forM(|a| Sem::onFault(Vmcs::storeMsr(v, a), |_| abort(g, VmxAbort::storingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));

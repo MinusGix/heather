@@ -1,0 +1,16 @@
+// Proofs of X86.Proofs.Encode.RoundTrip that we write ourselves.
+
+// X86.Proofs.Encode.RoundTrip.best_some
+theorem best_some_first(a, b: Option<List<Byte>>, x: List<Byte>, h: b == Some(x)): Sigma(|bs: List<Byte>| Option::or(a, b) == Some(bs)) {
+    match a { Some(y) => (y, Refl()), None => (x, h) }
+}
+
+theorem best_some_have<A>(o: Option<A>, k: Option::isSome(o) == true): Sigma(|a: A| o == Some(a)) {
+    match o generalizing (k) { Some(a) => (a, Refl()), None => false_elim(Ground::differ(k)) }
+}
+
+theorem best_some(write: Form → Option<List<Byte>>, fs: List<Form>, f: Form, m: Member<_>(f, fs), k: Option::isSome(write(f)) == true): Sigma(|bs: List<Byte>| Encoder::best(write, fs) == Some(bs)) {
+    let one = best_some_have(write(f), k);
+    let all = least_some(Portable::in_filterMap(write, one.fst, f, fs, m, one.snd));
+    best_some_first(_, _, all.fst, all.snd)
+}

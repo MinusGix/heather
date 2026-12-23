@@ -36,13 +36,17 @@ FUNCTIONS = {("std.List", "map"): "List::map", ("std.List", "foldr"): "List::fol
              ("X86.Std.Nat", "sqrt"): "Nat::sqrt", ("Prim.Native.Nat", "bit_xor"): "Nat::xor",
              ("X86.Std.Fin", "first"): "Fin::first", ("X86.Std.Fin", "succ"): "Fin::succ",
              ("X86.Std.Empty", "«elim»"): "Bottom::elim"}
+# The comment on what we wrote ourselves.
+OURS = "By hand."
 # Left out: a proof that needs functions to be equal when their values are.
 OMITTED = {("X86.Base.Table", "ext"),
            # This one needs Rattle's proofs about the interpreter.
-           ("X86.Examples.StoreBuffering", "bothZero")}
+           ("X86.Examples.StoreBuffering", "bothZero"),
+           # For upstream's checks by evaluation, which are `Refl()` here.
+           ("X86.Proofs.Encode.GetsField", "evident")}
 # Propositions about numbers, and upstream's name for membership in a list.
 RELATIONS = {"≤": "Le", "<": "Lt"}
-NAMES = {"◌∈◌": "Member"}
+NAMES = {"◌∈◌": "Member", "◌⧺◌": "joined", "◌⸬◌": "added"}
 OPERATORS = {"+": "+", "-": "-", "*": "*", "/": "/", "%": "%", "&&": "&&", "||": "||",
              "&&&": "&", "|||": "|", "^^^": "^", "<<<": "<<", ">>>": ">>"}
 # Types that upstream leaves to inference and Heather needs in place, by module,
@@ -57,9 +61,7 @@ WORDS = {"import", "pub", "fn", "theorem", "axiom", "inductive", "coinductive", 
 
 def ident(name):
     name = NAMES.get(name, name).strip("«»")
-    if name.endswith("?"):
-        name = name[:-1] + "_opt"
-    name = name.replace("-", "_")
+    name = name.replace("?", "_opt").replace("-", "_")
     if not re.match(r"[^\W\d][\w']*$|_$", name):
         raise Unsupported(f"name {name!r}")
     return name + "_" if name in WORDS else name
@@ -81,6 +83,7 @@ class World:
                         if not name.endswith(".Lib"):
                             self.files.setdefault(name, path)
         self.sources, self.types, self.shared = {}, None, None
+        self.built = None
 
     def source(self, name):
         if name not in self.sources:
@@ -124,15 +127,15 @@ class World:
             return None
         return ("outside", path, name)
 
-    def shared_type(self, name):
+    def shared_type(self, name, module=""):
         """Whether several types of the model have this name."""
         if self.types is None:
             self.types = {}
             for m in self.files:
-                for d in self.source(m).decls:
-                    if (d.kind != "def" or Emitter.is_type(d.type)) and not m.startswith("X86.Proofs"):
+                for d in self.source(m).decls if not m.startswith("X86.Proofs") else ():
+                    if d.kind != "def" or Emitter.is_type(d.type):
                         self.types[d.name] = self.types.get(d.name, 0) + 1
-        return self.types.get(name, 0) > 1 or name in RELATIONS.values()
+        return self.types.get(name, 0) > (not module.startswith("X86.Proofs")) or name in RELATIONS.values() or name in STANDARD_TYPES
 
     def twins(self, emitter):
         """The Heather paths that several modules declare, with the modules."""
@@ -148,7 +151,25 @@ class World:
                             for c in names:
                                 at.setdefault((space, emitter.constructor_name(d, c)), set()).add(m)
             self.shared = {p: ms for p, ms in at.items() if len(ms) > 1}
+            self.everything = at
         return self.shared
+
+    def constructors(self, emitter):
+        """The Heather paths of all constructors, with the modules."""
+        if self.built is None:
+            self.built = {}
+            for m, decls in emitter.closure.need.items():
+                for d in decls:
+                    if m not in BY_HAND and d.kind == "data":
+                        for names, _, _ in d.members:
+                            for c in names:
+                                self.built.setdefault((ident(d.name), emitter.constructor_name(d, c)), set()).add(m)
+        return self.built
+
+    def functions(self, emitter):
+        """The Heather paths of all declarations, with the modules."""
+        self.twins(emitter)
+        return self.everything
 
     def meanings(self, module, name):
         """All meanings of a name as written in `module`, with leftover fields."""
@@ -158,6 +179,10 @@ class World:
             out.append((self.target(path, old), []))
         if not out and name in s.by_name:
             out.append((("decl", s.by_name[name]), []))
+        if not out and name.startswith("X86."):
+            module = max((m for m in self.files if name.startswith(m + ".")), key=len, default=None)
+            if module:
+                return [(self.target(module, name[len(module) + 1:]), [])]
         if not out:
             out += [(("ctor", d, name), []) for d in s.constructors.get(name, ())]
         if not out and "." in name:
@@ -229,10 +254,15 @@ def is_discrete(d):
     return d.instance and type.kind == "app" and type.head.kind == "name" and type.head.text == "DecidableEq"
 
 
+# Types of the standard library that upstream's own would clash with.
+STANDARD_TYPES = {"Facts"}
+
+
 class Closure:
     """The declarations that some roots need, in upstream's own order. The root
-    `all` is the whole model: everything but the proofs about it, and of the
-    small libraries under it only what it uses."""
+    `Module.*` is a whole file, and `all` the whole model: everything but the proofs about it
+    and the example `Add`, which needs them and which we have our own of. Of the small
+    libraries under it, `all` takes only what the model uses."""
 
     def __init__(self, world, roots):
         self.world, self.need, self.edges = world, {}, {}
@@ -240,10 +270,13 @@ class Closure:
         for r in roots:
             if r == "all":
                 for m in sorted(world.files):
-                    if m.startswith("X86.") and not m.startswith(("X86.Proofs", "X86.Std", "X86.Init")):
+                    if m.startswith("X86.") and not m.startswith(("X86.Proofs", "X86.Std", "X86.Init", "X86.Examples.Add")):
                         todo += world.source(m).decls
                 continue
             module, _, name = r.rpartition(".")
+            if name == "*":
+                todo += world.source(module).decls
+                continue
             todo.append(world.source(module).by_name[name])
         while todo:
             d = todo.pop()
@@ -257,14 +290,22 @@ class Closure:
 
     def references(self, d):
         w, s, out = self.world, self.world.source(d.module), []
-        for x in nodes(d):
+        todo = list(nodes(d))
+        opened = set()
+        for x in todo:
+            # A set of rules stands for the lemmas in it.
+            if x.kind == "name" and x.text in s.rulesets and x.text not in opened:
+                opened.add(x.text)
+                todo += nodes(s.rulesets[x.text])
             names = [x.text] if x.kind == "name" else [mixfix(x)] if mixfix(x) else ["◌>>=◌"] if x.kind == "do" else []
             for name in names:
                 if name.startswith("◌>>") and name not in s.scope and name not in s.by_name:
                     continue
                 for found, _ in w.meanings(d.module, name):
                     if found[0] in ("decl", "ctor"):
-                        out.append(found[1])
+                        # A bound variable can have the name of something later.
+                        if found[1].module != d.module or found[1].line <= d.last:
+                            out.append(found[1])
                 if x.kind == "do" and "bind" in s.by_name:
                     out.append(s.by_name["bind"])
         # Instances are found by their type, so the ones in reach count.
@@ -291,13 +332,15 @@ def enclosed(text):
 
 class Emitter:
     """One file of Heather."""
+    # Whether a file may come out without some of its declarations.
+    partial = False
 
     def __init__(self, world, closure, module):
         self.world, self.module, self.source = world, module, world.source(module)
         self.closure, self.imports, self.space = closure, set(), None
         self.used_comments = set()
         self.local_wants = {}
-        self.locals = {}
+        self.locals, self.lifted = {}, set()
         self.current, self.chosen = None, {}
 
     # --- names
@@ -313,14 +356,14 @@ class Emitter:
             if dash:
                 return ident(owner), ident(rest)
             owner = d.module.rpartition(".")[2]
-            return ident(owner) if d.name != owner and self.world.shared_type(d.name) else None, ident(d.name)
+            return ident(owner) if d.name != owner and self.world.shared_type(d.name, d.module) else None, ident(d.name)
         name = {"◌>>=◌": "bind"}.get(d.name, d.name)
         owner, dash, rest = name.partition("-")
         if dash and (owner[:1].isupper()):
             return ident(owner), ident(rest)
         if self.is_type(d.type):
             owner = d.module.rpartition(".")[2]
-            return ident(owner) if d.name != owner and self.world.shared_type(d.name) else None, ident(name)
+            return ident(owner) if d.name != owner and self.world.shared_type(d.name, d.module) else None, ident(name)
         return ident(d.module.rpartition(".")[2]), ident(name)
 
     @staticmethod
@@ -400,7 +443,10 @@ class Emitter:
         return f"({text})" if loose and not enclosed(text) else text
 
     def expr(self, x, env, want=None):
-        return getattr(self, "e_" + x.kind)(x, env, want)
+        form = getattr(self, "e_" + x.kind, None)
+        if form is None:
+            self.fail(x, f"{x.kind} outside a proof")
+        return form(x, env, want)
 
     def e_number(self, x, env, want):
         return x.text
@@ -440,9 +486,13 @@ class Emitter:
             return self.call(text, args, env)
         # A local variable, with fields after dots.
         first, *fields = name.split(".")
+        if fields and first in self.locals and first not in env:
+            text, outer = self.locals[first]
+            whole = self.call(text, [("explicit", None, Node("name", head.line, text=n)) for n in outer], env)
+            return self.call(whole + self.fields_text(first, fields), args, env)
         if first in env:
             wants = self.local_wants.get(first, ()) if not fields else ()
-            return self.call(env[first] + "".join("." + self.component(first, f) for f in fields), args, env, wants=wants)
+            return self.call(env[first] + self.fields_text(first, fields), args, env, wants=wants)
         if len(name) > 2 and name[0] == name[-1] == "◌" and not args and name[1:-1] in syntax.INFIX:
             a, b = self.name_apart("a", env), self.name_apart("b", env)
             node = Node("infix", head.line, op=name[1:-1], left=Node("name", head.line, text=a), right=Node("name", head.line, text=b))
@@ -471,14 +521,14 @@ class Emitter:
                     return self.call(names.pop(), args, env, holes.pop(), wants=self.wants(found[0][0][1], found[0][0][2]))
             self.fail(head, f"{name} has {len(found)} meanings")
         meaning, rest = found[0]
-        fields = "".join("." + self.field(f) for f in rest)
+        fields = "".join("." + self.field(f) for f in rest) if meaning[0] != "decl" else "".join("." + f for f in rest)
         if meaning[0] == "ctor" and meaning[1].module in BY_HAND:
             self.imports.add("x86::" + meaning[1].module[4:].replace(".", "::"))
             return self.call(self.constructor_name(meaning[1], meaning[2]), args, env)
         if meaning[0] == "ctor":
             d, c = meaning[1], meaning[2]
             self.reach(d)
-            return self.call(f"{self.reference(d, env, head)}::{self.constructor_name(d, c)}{fields}", args, env, self.constructor_holes(d, c), wants=self.wants(d, c))
+            return self.call(f"{self.constructor_owner(d, c, env, head)}::{self.constructor_name(d, c)}{fields}", args, env, self.constructor_holes(d, c), wants=self.wants(d, c))
         if meaning[0] == "outside" or meaning[1].module in BY_HAND:
             path, plain = (meaning[1], meaning[2]) if meaning[0] == "outside" else (meaning[1].module, meaning[1].name)
             text = self.outside(path, plain, head)
@@ -491,8 +541,12 @@ class Emitter:
                 return f"bv({self.expr(args[1][2], env)}, {self.expr(args[0][2], env)})"
             return self.call(text, args, env, wants=[want])
         d = meaning[1]
-        text = self.reference(d, env, head) + fields
-        args = self.section_arguments(d, head) + args
+        text = self.reference(d, env, head) + self.fields_text(name[:len(name) - len(".".join(rest)) - 1] if rest else name, rest)
+        around = self.section_arguments(d, head, env)
+        if rest and around and d.kind == "def":
+            text = self.call(self.reference(d, env, head), around, env) + text[len(self.reference(d, env, head)):]
+            return self.call(text, args, env)
+        args = around + args
         if d.kind != "def":
             if fields:
                 self.fail(head, "a field of a type")
@@ -536,10 +590,10 @@ class Emitter:
         self.reach(found[0][0][1])
         return f"|{x}: {self.reference(found[0][0][1], env, node)}| {x}.{self.field(field)}"
 
-    def section_arguments(self, d, node):
+    def section_arguments(self, d, node, env):
         """What a neighbour in the same section takes without saying so."""
         shared = {id(b) for b in self.current.section}
-        return [("explicit", None, Node("name", node.line, text=n))
+        return [("explicit", None, Node("name", node.line, text=f"(own) {n}" if f"(own) {n}" in env else n))
                 for b in d.section if id(b) in shared and b.mode == "explicit" for n in b.names]
 
     def wants(self, d, constructor=None, want=None):
@@ -590,7 +644,9 @@ class Emitter:
             if name is None:
                 name, k = implicits[k], k + 1
             out.append(f"{ident(name)} = {self.expr(a, env)}")
-        out = self.fill(holes, (), out) if out else out
+        # A constructor whose arguments are all left out still takes them.
+        bare = not out and holes and not any(True for _ in wants)
+        out = self.fill(holes, (), out) if out else ["_"] * len(holes) if bare else out
         return f"{text}({', '.join(out)})" if out else text
 
     def type_call(self, text, kinds, args, env, own=False, wants=()):
@@ -634,6 +690,9 @@ class Emitter:
             t = t.result
         return out
 
+    def constructor_owner(self, d, c, env, node):
+        return self.reference(d, env, node)
+
     def constructor_name(self, d, c):
         return {"ofNat": "OfNat", "negSucc": "NegSucc"}[c] if d.module == "X86.Std.Int" else ident(c)
 
@@ -668,6 +727,9 @@ class Emitter:
         """A field of a variable. `y.1` is the middle of a triple, and only
         the uses of `y.2` tell a triple from a pair."""
         return "snd.fst" if field == "1" and first in self.triples else self.field(field)
+
+    def fields_text(self, first, fields):
+        return "".join("." + self.component(first, f) for f in fields)
 
     def find_triples(self, body):
         self.triples = {x.text.split(".")[0] for x in nodes(body) if x.kind == "name" and re.match(r"[^.]+\.2(\.|$)", x.text)}
@@ -727,7 +789,7 @@ class Emitter:
             names += [(self.bind(n, env), type) for n in b.names]
         out = self.expr(x.result, env)
         for n, type in reversed(names):
-            out = f"Sigma(|{n}: {type}| {out})"
+            out = f"Sigma(|{n}: {type}| {out})" if type != "_" else f"Sigma(|{n}| {out})"
         return out
 
     def standard(self, x):
@@ -812,7 +874,7 @@ class Emitter:
             shown = f": {self.expr(type, env)}" if type else ""
             for n in names:
                 out.append((self.bind(n, env) if n != "_" else "_") + shown)
-        return f"|{', '.join(out)}| {self.expr(x.body, env)}"
+        return f"|{', '.join(out)}| {self.expr(x.body, env, want)}"
 
     def e_let(self, x, env, want):
         self.no_action(x.body)
@@ -821,11 +883,20 @@ class Emitter:
         return "{ " + line + " " + self.expr(x.body, env, want) + " }"
 
     def set_line(self, x, env):
-        value = self.expr(x.value, env, self.head_type(x.type, self.module) if x.type else None)
         type = f": {self.expr(x.type, env)}" if x.type else ""
-        if (self.module, self.function_name, x.name) in ANNOTATIONS:
+        if not isinstance(x.name, Node) and (self.module, self.function_name, x.name) in ANNOTATIONS:
             type = ": " + ANNOTATIONS[self.module, self.function_name, x.name]
+        value = self.expr(x.value, env, self.head_type(x.type, self.module) if x.type else None) if type else self.inferred(x.value, env)
+        if isinstance(x.name, Node):
+            v = self.name_apart("pair", env)
+            env["(pair)"] = v
+            self.parts(x.name, v, env)
+            return f"let {v}{type} = {value};"
         return f"let {self.bind(x.name, env)}{type} = {value};"
+
+    def inferred(self, x, env):
+        """An expression where nothing else says what its type is."""
+        return self.expr(x, env)
 
     def e_do(self, x, env, want):
         env, lines = dict(env), []
@@ -874,8 +945,13 @@ class Emitter:
         rows = []
         for pattern, body, line in x.arms:
             inner = dict(env)
-            rows.append(self.commented(line, f"{self.pattern(pattern, inner)} => {self.expr(body, inner, want)}"))
-        return f"match {self.expr(x.value, env)} {{\n" + ",\n".join(rows) + "\n}"
+            shown = self.arm(x.value, pattern, inner)
+            rows.append(self.commented(line, f"{shown} => {self.expr(body, inner, want)}"))
+        return f"match {self.inferred(x.value, env)} {{\n" + ",\n".join(rows) + "\n}"
+
+    def arm(self, value, pattern, env):
+        """The pattern of an arm of a match on `value`."""
+        return self.pattern(pattern, env)
 
     # --- records
 
@@ -970,11 +1046,16 @@ class Emitter:
     def name_apart(self, name, env):
         """A name that hides nothing still in use."""
         name = ident(name)
-        while name in env.values():
+        # A name can stand for a part, such as `pair.snd.fst`.
+        used = {t for v in env.values() for t in re.findall(r"[\w']+", v)}
+        while name in used:
             name += "'"
         return name
 
     def bind(self, name, env):
+        # A neighbour's call still means the section's variable of this name.
+        if name in env and self.current and any(name in b.names for b in self.current.section):
+            env.setdefault(f"(own) {name}", env[name])
         env[name] = name if name == "_" else ident(name)
         taken = [k for k, v in env.items() if v == env[name] and k != name]
         if taken:
@@ -999,7 +1080,8 @@ class Emitter:
             names = {self.constructor_name(d, n) if d else n for d, n in c}
             if len(names) != 1:
                 self.fail(x, "pattern")
-            return names.pop()
+            hidden = {len(self.constructor_holes(d, n)) if d else 0 for d, n in c}
+            return names.pop() + (f"({', '.join('_' * max(hidden))})" if max(hidden) else "")
         if x.kind == "number":
             return x.text
         if x.kind == "list":
@@ -1139,14 +1221,24 @@ class Emitter:
         if isinstance(x, Node):
             if x.kind == "name" and x.text in names:
                 return names[x.text]
+            if x.kind == "name" and (first := x.text.split(".")[0]) and first in names:
+                y = names[first]
+                for f in x.text.split(".")[1:]:
+                    y = Node("name", y.line, text=f"{y.text}.{f}", paren=False, module=getattr(y, "module", None)) if y.kind == "name" else Node("project", x.line, value=y, field=f)
+                return y
             if x.kind in ("pi", "sigma", "lambda", "let", "do", "elim"):
-                self.fail(x, "an abbreviation that binds names")
+                names = self.captured(x, names)
             y = Node(x.kind, x.line, **{k: self.replaced(v, names, module) for k, v in x.__dict__.items() if k not in ("kind", "line", "paren", "module")})
             y.paren, y.module = x.paren, getattr(x, "module", None) or module
             return y
         if isinstance(x, (list, tuple)):
             return type(x)(self.replaced(y, names, module) for y in x)
+        if isinstance(x, syntax.Binder):
+            return syntax.Binder(x.names, self.replaced(x.type, names, module), x.mode)
         return x
+
+    def captured(self, x, names):
+        self.fail(x, "an abbreviation that binds names")
 
     def signature(self, d):
         """Binders one by one, as (name or None, type, mode), and the result."""
@@ -1205,14 +1297,12 @@ class Emitter:
 
     def function(self, d, name):
         """One `fn`. Clauses become a match on the columns that test something."""
-        if len(d.clauses) == 1 and d.clauses[0][1].kind == "name" and d.clauses[0][1].text == "refl":
+        if len(d.clauses) == 1 and d.clauses[0][1].kind == "name" and d.clauses[0][1].text == "refl" and not any(
+                m == "implicit" for m, _, _ in d.clauses[0][0]):
             params, result = self.signature(d)
-            if any(m == "implicit" for m, _, _ in d.clauses[0][0]):
-                self.fail(d.line, "an implicit pattern")
             env = {}
             types, values = self.generics([syntax.Binder([n], t, m) for n, t, m in params], env)
-            return f"theorem {name}" + (f"<{', '.join(types)}>" if types else "") + \
-                (f"({', '.join(values)})" if values else "") + f": {self.expr(result, env)} {{ Refl() }}"
+            return f"{self.claim_heading(name, types, f"({', '.join(values)})" if values else '', self.expr(result, env))} {{ Refl() }}"
         self.function_name = d.name
         self.local_wants = {n: self.explicit(t, lambda t: self.head_type(t, d.module)) for n, t, _ in self.signature(d)[0] if n}
         section = sum(len(b.names) for b in d.section)
@@ -1235,6 +1325,12 @@ class Emitter:
         columns = [i for i in explicit[:count]]
         env, types, values = {}, [], []
         variable = lambda x: x.kind == "name" and (x.text == "_" or self.constructor(x.text, x) is None)
+        # Implicit arguments that a clause takes apart are columns as well.
+        hidden = [self.implicit_arguments(params, section, given) for given, _, _, _ in d.clauses]
+        apart = sorted({i for h in hidden for i, x in h.items() if not variable(x)})
+        columns += apart
+        patterns = [p + [h.get(i, Node("name", d.line, text="_")) for i in apart] for p, h in zip(patterns, hidden)]
+        count = len(columns)
         for i, (n, type, mode) in enumerate(params):
             if n is None or n == "_":
                 rows = [p[columns.index(i)] for p in patterns] if i in columns else []
@@ -1250,40 +1346,32 @@ class Emitter:
             else:
                 values.append((("{", shown) if mode == "implicit" else shown, t))
         out = self.expr(self.rebuild(rest, result), env)
-        head = f"fn {name}" + (f"<{', '.join(types)}>" if types else "") + self.parameters(values) + f" → {out}"
+        head = self.heading(name, types, values, out)
         want = self.result_type(self.rebuild(rest, result), self.module)
         tested = [k for k in range(count) if not all(variable(p[k]) for p in patterns)]
-        bodies = []
-        for (given, body, where, line), row in zip(d.clauses, patterns):
+        bodies, around = [], self.locals
+        self.inner_sizes = set()
+        for (given, body, where, line), row, h in zip(d.clauses, patterns, hidden):
             inner = dict(env)
             shown = []
-            implicit = [a for m, _, a in given if m != "explicit"]
-            names = [params[i][0] for i in range(section, len(params)) if params[i][2] != "explicit"]
-            # `{n}` is the implicit argument `n`, wherever it stands.
-            if all(x.kind == "name" and x.text in names for x in implicit):
-                names = [x.text for x in implicit]
-            for x, n in zip(implicit, names):
-                if x.kind != "name":
-                    self.fail(line, "an implicit pattern")
-                if x.text != "_":
-                    inner[x.text] = env[n]
+            for i, x in h.items():
+                if variable(x) and x.text != "_":
+                    inner[x.text] = env[params[i][0]]
             for k, x in enumerate(row):
                 if variable(x) and x.text != "_":
                     inner[x.text] = env[params[columns[k]][0]]
             for k in tested:
                 shown.append("_" if variable(row[k]) else self.indexed(params[columns[k]][1], row[k], inner))
-            if where:
-                self.locals = where.names
-            bodies.append((shown, body, inner, line))
+            bodies.append((shown, body, inner, line, where.names if where else around))
         if not tested:
             if len(bodies) != 1:
                 self.fail(d.line, "clauses that test nothing")
-            _, body, inner, line = bodies[0]
+            _, body, inner, line, self.locals = bodies[0]
             self.find_triples(body)
             return head + " " + self.commented(line, self.braced(body, inner, want))
         subject = [env[params[columns[k]][0]] for k in tested]
         rows = []
-        for shown, body, inner, line in bodies:
+        for shown, body, inner, line, self.locals in bodies:
             self.no_action(body)
             self.find_triples(body)
             left = shown[0] if len(shown) == 1 else f"({', '.join(shown)})"
@@ -1291,14 +1379,37 @@ class Emitter:
         on = subject[0] if len(subject) == 1 else f"({', '.join(subject)})"
         # Other arguments whose types mention the tested one or its size.
         first = params[columns[tested[0]]]
-        moved = [env[n] for i, (n, t, _) in enumerate(params) if n not in [params[columns[k]][0] for k in tested]
-                 for v in self.index_names(first[1]) + [first[0]]
-                 if v != n and any(x.kind == "name" and x.text == v for x in nodes(t))]
+        sizes = {*self.index_names(first[1]), *self.inner_sizes, first[0]}
+        moved = [env[n] for n, t, _ in params if n not in [params[columns[k]][0] for k in tested]
+                 and any(x.kind == "name" and x.text in sizes - {n} for x in nodes(t))]
         if moved:
             # A match on several values moves them by itself.
             if len(subject) == 1:
                 on += f" generalizing ({', '.join(moved)})"
         return f"{head} {{\nmatch {on} {{\n" + ",\n".join(rows) + "\n}\n}"
+
+    def implicit_arguments(self, params, section, given):
+        """What a clause says about implicit arguments, by their positions."""
+        at = [i for i in range(section, len(params)) if params[i][2] != "explicit"]
+        names, out, k = {params[i][0]: i for i in at}, {}, 0
+        implicit = [(name, x) for m, name, x in given if m != "explicit"]
+        # `{n}` is the implicit argument `n`, wherever it stands.
+        alone = all(name is None and x.kind == "name" and x.text in names for name, x in implicit)
+        for name, x in implicit:
+            if name is None:
+                name, k = x.text if alone else params[at[k]][0] if k < len(at) else None, k + 1
+            if name not in names:
+                self.fail(x, f"implicit argument {name}")
+            k = max(k, at.index(names[name]) + 1)
+            out[names[name]] = x
+        return out
+
+    @staticmethod
+    def claim_heading(name, types, values, out):
+        return f"theorem {name}" + (f"<{', '.join(types)}>" if types else "") + f"{values}: {out}"
+
+    def heading(self, name, types, values, out):
+        return f"fn {name}" + (f"<{', '.join(types)}>" if types else "") + self.parameters(values) + f" → {out}"
 
     @staticmethod
     def rebuild(rest, result):
@@ -1341,19 +1452,40 @@ class Emitter:
         arguments they mention."""
         params, _ = self.signature(d)
         shown = [t for _, t, mode in params if mode == "explicit"]
-        params = params + [(n, t, "explicit") for t, (_, _, x) in zip(shown[len(d.section):], [a for a in given if a[0] == "explicit"])
+        params = params + [(n, t, "explicit") for t, (_, _, x) in zip(shown[sum(len(b.names) for b in d.section if b.mode == "explicit"):], [a for a in given if a[0] == "explicit"])
                            for n, t in self.bound(t, x)]
-        where.names, out = {}, []
+        self.around = {n for n, _, _ in params if n}
+        where.names, out = where.names if isinstance(getattr(where, 'names', None), dict) else {}, []
         for w in where.decls:
             w.module = self.module
-            bound = {x.text for ps, _, _, _ in w.clauses for x in nodes([p[2] for p in ps]) if x.kind == "name"}
-            used = {x.text.split(".")[0] for x in nodes(w) if x.kind == "name"} - bound
-            outer = [(n, t) for n, t, mode in params if n in used and mode == "explicit"]
-            w.section = [syntax.Binder([n], t, "explicit") for n, t in outer]
+            # What the function unfolds is open in its local ones too.
+            w.unfolding = [*dict.fromkeys([*d.unfolding, *w.unfolding])]
+            outer = self.outer(params, self.free(w), w, given)
             space, name = self.path(d)
-            where.names[w.name] = (f"{name}_{w.name}", [n for n, _ in outer])
-            out.append((space, self.function(w, f"{name}_{w.name}")))
+            full = f"{name}_{w.name}"
+            while (space, full) in self.lifted:
+                full += "'"
+            self.lifted.add((space, full))
+            where.names[w.name] = (full, outer)
+            out.append((space, self.function(w, full)))
         return out
+
+    def free(self, w):
+        """What a local function mentions and doesn't bind."""
+        text = lambda x: {y.text.split(".")[0] for y in nodes(x) if y.kind == "name"}
+        own = {n for n, _, _ in self.pieces(w.type, [])[0] if n}
+        inner = set()
+        for given, body, where, _ in w.clauses:
+            inner |= text([body, where]) - text([p[2] for p in given])
+        if clash := own & inner & {n for n, _, mode in self.signature(w)[0] if mode == "explicit"} & set(getattr(self, "around", ())):
+            self.fail(w.line, f"{w.name} hides {', '.join(sorted(clash))}")
+        return (text(w.type) - own) | inner
+
+    def outer(self, params, used, w, given):
+        """The outer arguments that a local function takes."""
+        out = [(n, t) for n, t, mode in params if n in used and mode == "explicit"]
+        w.section = [syntax.Binder([n], t, "explicit") for n, t in out]
+        return [n for n, _ in out]
 
     # --- equality tests
 
@@ -1415,9 +1547,12 @@ class Emitter:
             try:
                 blocks += self.declaration(d)
             except Unsupported as e:
-                refused.append(str(e))
+                refused.append(str(e) if ":" in str(e) else f"{self.module}:{d.line}: {e}")
+        self.missing = []
         if refused:
-            raise Unsupported("\n".join(refused))
+            if not self.partial:
+                raise Unsupported("\n".join(refused))
+            self.missing = refused
         return self.assemble(blocks, commit)
 
     def declaration(self, d):
@@ -1482,6 +1617,8 @@ class Emitter:
         header = [f"// {c}".rstrip() for c in self.source.header]
         header.append(f"// Translated from Rattle's {self.module.replace('.', '/')}.antt (commit {commit[:12]}) by")
         header.append("// scripts/rattle-import. Change the script, not this file.")
+        if any(f"// {OURS}\n" in text for _, text in blocks):
+            header.append(f"// What says \"{OURS}\" isn't upstream's proof. It comes from the script's folder `by-hand`.")
         me = "x86::" + "::".join(self.module.split(".")[1:])
         imports = [f"import {m};" for m in sorted(self.imports) if m != me]
         for home in sorted(set(self.chosen.values())):

@@ -27,7 +27,7 @@ namespace CpuModel {
     // The fields that the manual lists, and whether the processor has them.
     fn listedFields(c: CpuModel) → List<Pair<Nat, Bool>> {
         let moreTargets: Vmcs::Run = Vmcs::Run(first = Vmcs::cr3Targets + 8, count = VmxSupport::cr3TargetLimit(c.vmx) - 4, needs = Nil);
-        append(List::map(|x| MkPair(x, true), List::flatMap(Vmcs::Run_fields, Cons(moreTargets, Vmcs::basicRuns))), append(List::flatMap(|x| List::map(|y| MkPair(y, List::any(x.needs, VmxSupport::allows(c.vmx))), Vmcs::Run_fields(x)), Vmcs::optionalRuns), [MkPair(Vmcs::injectedData, CpuModel::has(c, Feature::fred)), MkPair(Vmcs::originalData, CpuModel::has(c, Feature::fred)), MkPair(Vmcs::extendedInfo, CpuModel::has(c, Feature::apx))]))
+        append(append(List::map(|x| MkPair(x, true), List::flatMap(Vmcs::Run_fields, Cons(moreTargets, Vmcs::basicRuns))), List::flatMap(|x| List::map(|y| MkPair(y, List::any(x.needs, VmxSupport::allows(c.vmx))), Vmcs::Run_fields(x)), Vmcs::optionalRuns)), [MkPair(Vmcs::injectedData, CpuModel::has(c, Feature::fred)), MkPair(Vmcs::originalData, CpuModel::has(c, Feature::fred)), MkPair(Vmcs::extendedInfo, CpuModel::has(c, Feature::apx))])
     }
 
     // Fields for system management mode and unused CR3 targets, which a hypervisor may omit.

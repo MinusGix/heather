@@ -1,0 +1,135 @@
+// Proofs that translate.py takes from here instead of translating upstream's.
+// Each follows a line with upstream's name for it, and states the same.
+
+// X86.Proofs.Basics.eq_of_beq
+theorem eq_of_beq<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) == true): a == b { l.sound(a, b, h) }
+
+// X86.Proofs.Basics.beq_self
+theorem beq_self<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a: A): beq(a, a) == true { l.same(a) }
+
+// X86.Proofs.Encode.Address.all_mem
+import x86::Proofs::Members;
+{ Members::all(p, u, h) }
+
+// X86.Proofs.Encode.PutsOperand.has_mem
+import x86::Proofs::Members;
+{ Members::contains(x) }
+
+// X86.Proofs.Encode.Yields.all_one
+import x86::Proofs::Members;
+{ match Members::parts(u) {
+        inl(e) => Path::carry(P, Path::back(e), g),
+        inr(k) => match Members::parts(k) {}
+    } }
+
+// X86.Proofs.Encode.Yields.forall_append
+import x86::Proofs::Members;
+{ match Members::apart(xs, ys, m) {
+        inl(k) => f(x, k),
+        inr(k) => g(x, k)
+    } }
+
+// X86.Proofs.Encode.Sound.map_mem
+import x86::Proofs::Members;
+{ Members::same_maps(f, g, z, e) }
+
+// X86.Proofs.Encode.Rows.of_all
+import x86::Proofs::Members;
+{ Members::all(f, y, h) }
+
+// X86.Proofs.Encode.Reads.mem_left
+import x86::Proofs::Members;
+{ Members::left(ys, y) }
+
+// X86.Proofs.Encode.Select.of_all
+import x86::Proofs::Members;
+{ Members::all(p, x, h) }
+
+// X86.Proofs.Encode.Select.row_holds
+import x86::Proofs::Members;
+{ Members::all(|y: Pair::<Nat, List<Line>>| List::all(y.snd, inRow(y.fst)), x, h) }
+
+// X86.Proofs.Encode.Portable.of_all
+import x86::Proofs::Members;
+{ Members::all(p, u, a) }
+
+// X86.Proofs.Encode.Portable.in_left
+import x86::Proofs::Members;
+{ Members::left(ys, y) }
+
+// X86.Proofs.Encode.Portable.of_append
+import x86::Proofs::Members;
+{ Members::apart(xs, ys, m) }
+
+// X86.Proofs.Encode.Portable.in_flatMap
+import x86::Proofs::Members;
+{ Members::flat(g, y, z, m) }
+
+// X86.Proofs.Encode.Portable.in_contains
+import x86::Proofs::Members;
+{ Members::contains(x') }
+
+// X86.Proofs.Encode.Complete.all_mem
+import x86::Proofs::Members;
+{ Members::all(p, y, e) }
+
+// X86.Proofs.Encode.Complete.any_of
+import x86::Proofs::Members;
+{ Members::any(p, y, e) }
+
+// X86.Proofs.Encode.Complete.mem_append
+import x86::Proofs::Members;
+{ Members::apart(xs, ys, m) }
+
+// X86.Proofs.Encode.Complete.mem_map
+import x86::Proofs::Members;
+{ Members::map(g, y) }
+
+// X86.Proofs.Encode.Portable.in_filter
+import x86::Proofs::Members;
+{ Members::filter(p, y, e) }
+
+// X86.Proofs.Encode.RoundTrip.least_some
+import x86::Proofs::Members;
+{ match all generalizing (x) {
+        Nil => match Members::parts(x) {},
+        Cons(y, ys) => (_, Refl())
+    } }
+
+// X86.Proofs.Encode.Portable.of_cons
+import x86::Proofs::Members;
+{ Members::parts(u) }
+
+// X86.Proofs.Encode.RoundTrip.least_mem
+import x86::Proofs::Laws;
+{ match all generalizing (bs, e) {
+        Nil => by ground(e, Encoder::leastBytes),
+        Cons(x, rest) => {
+            let here: x == bs → Member<_>(bs, Cons(x, rest)) = |s| Path::carry(|z| Member<_>(z, Cons(x, rest)), s, Member::head(_));
+            Basics::by_option(Encoder::leastBytes(rest),
+                |k| here(by ground(e, k, Encoder::leastBytes, Option::filter, List::length)),
+                |y, k| Basics::by_cases(blt(List::length(y), List::length(x)),
+                    |b| {
+                        let s: y == bs = by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length);
+                        Member::tail(_, _, Path::carry(|z| Member<_>(z, rest), s, least_mem(rest, y, k)))
+                    },
+                    |b| here(by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length))))
+        }
+    } }
+
+// X86.Proofs.Encode.Complete.not_found
+import x86::Proofs::Members;
+{ match xs generalizing (y, e) {
+        Nil => match Members::parts(y) {},
+        Cons(z, rest) with (ih) => {
+            let first: g(z) == None = by ground(e, List::findSome_opt);
+            match Members::parts(y) {
+                inl(s) => by ground(s, first),
+                inr(m) => ih(m, by ground(e, first, List::findSome_opt))
+            }
+        }
+    } }
+// X86.Proofs.Encode.Complete.mem_cons
+import x86::Proofs::Members;
+{ match Members::parts(x') { inl(e) => Sum::inl(e), inr(k) => Sum::inr(k) } }
+

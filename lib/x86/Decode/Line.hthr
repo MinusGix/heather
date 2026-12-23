@@ -272,13 +272,13 @@ namespace Line {
         })
     }
 
-    fn sinceMmx → Encodings { |p| append(mmx([Feature::mmx], p), append(sse([Feature::sse2], p), vexInt(WBit::wig, p))) }
+    fn sinceMmx → Encodings { |p| append(append(mmx([Feature::mmx], p), sse([Feature::sse2], p)), vexInt(WBit::wig, p)) }
 
-    fn sinceSse1 → Encodings { |p| append(mmxOfSse(p), append(sse([Feature::sse2], p), vexInt(WBit::wig, p))) }
+    fn sinceSse1 → Encodings { |p| append(append(mmxOfSse(p), sse([Feature::sse2], p)), vexInt(WBit::wig, p)) }
 
-    fn sinceSse2 → Encodings { |p| append(mmx([Feature::mmx, Feature::sse2], p), append(sse([Feature::sse2], p), vexInt(WBit::wig, p))) }
+    fn sinceSse2 → Encodings { |p| append(append(mmx([Feature::mmx, Feature::sse2], p), sse([Feature::sse2], p)), vexInt(WBit::wig, p)) }
 
-    fn sinceSsse3 → Encodings { |p| append(mmx([Feature::mmx, Feature::ssse3], p), append(sse([Feature::ssse3], p), vexInt(WBit::wig, p))) }
+    fn sinceSsse3 → Encodings { |p| append(append(mmx([Feature::mmx, Feature::ssse3], p), sse([Feature::ssse3], p)), vexInt(WBit::wig, p)) }
 
     fn sinceSse41 → Encodings { |p| append(sse([Feature::sse41], p), vexInt(WBit::wig, p)) }
 }

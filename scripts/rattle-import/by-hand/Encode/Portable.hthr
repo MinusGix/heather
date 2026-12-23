@@ -1,0 +1,89 @@
+// Proofs of X86.Proofs.Encode.Portable that we write ourselves.
+
+// X86.Proofs.Encode.Portable.Above-needs
+theorem needs_by({ f: Form }, { d, c: Dialect }, p: Need → Bool, h: (n: Need) → p(n) == true → Need::lasts(n) == true → Form::grants(c, f, n) == true → Form::grants(d, f, n) == true, s: List::all(f.operands.needs, p) == true, l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true {
+    Portable::all_both(|n| p(n) && Need::lasts(n), Form::grants(c, f), Form::grants(d, f), f.operands.needs, |n, k| h(n, Basics::and_left(_, _, k), Basics::and_right(_, _, k)), Portable::all_both(p, Need::lasts, |n| p(n) && Need::lasts(n), f.operands.needs, |n, x, y| by ground(x, y), s, l))
+}
+
+theorem needs({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true {
+    match a.vendor {
+        inl(s) => Portable::all_both(Need::lasts, Form::grants(c, f), Form::grants(d, f), f.operands.needs, |n| grants(a, Nil, n, Sum::inl(s)), l),
+        inr(s) => needs_by(Need::steady(s.snd.snd.fst), |n, k| grants(a, s.snd.snd.fst, n, Sum::inr((s.fst, k))), s.snd.snd.snd, l)
+    }
+}
+
+// X86.Proofs.Encode.Portable.same_operands
+// Only the address size depends on the dialect.
+theorem same_writing(w: Nat, d, c: Dialect, f: Form, sib: Bool): Form::writing(w, d, f, sib) == Form::writing(w, c, f, sib) { Refl() }
+
+theorem same_operands(w: Nat, d, c: Dialect, f: Form, mode: Mode::codeSize(d.mode) == Mode::codeSize(c.mode)): Form::operandBytes(w, d, f) == Form::operandBytes(w, c, f) { by ground(mode, long_eq(d, c, mode), same_writing(w, d, c, f), Form::operandBytes) }
+
+// X86.Proofs.Encode.Portable.Only-steady
+{
+    let g = Portable::needs_of_valid(c, f, v);
+    let n = Reads::granted(c, f, f.operands.needs, |x, m| Portable::of_all(Form::grants(c, f), x, _, m, g));
+    let k: Slots::marked(E, f.operands) == true = Path::carry(|b: Bool| (b || Slots::marked(E, f.operands)) == true, n, l.marked);
+    by ground(k, Slots::marked)
+}
+
+// X86.Proofs.Encode.Portable.Somewhere-skinit
+// `base` as an Intel processor that has `g` too.
+fn fuller(base: Dialect, g: Feature) → Dialect { base with { cpu = base.cpu with { vendor = Vendor::intel, features = |x| beq(x, g) || CpuModel::has(base.cpu, x) }, allSegments = false } }
+
+theorem fuller_has(a, b: Bool, k: b == true): (a || b) == true { match a { true => Refl(), false => k } }
+
+theorem fuller_extends(base: Dialect, g: Feature, same: CpuModel::avx10Version(base.cpu) == CpuModel::avx10Version(fuller(base, g).cpu)): Dialect::Extends(fuller(base, g), base) {
+    let least: Le(CpuModel::avx10Version(base.cpu), CpuModel::avx10Version(fuller(base, g).cpu)) = Path::carry(|n: Nat| Le(CpuModel::avx10Version(base.cpu), n), same, by ground());
+    Dialect::Extends(codeSize = Refl(), vex = |k| k, features = |f, k| fuller_has(beq(f, g), CpuModel::has(base.cpu, f), k), avx10 = least, apx = |k| k)
+}
+
+// A form that `d` has is one whose needs it grants.
+theorem fuller_grants(d: Dialect, { f, g: Form }, s: f == g, { bs: List<Byte> }, e: Form::bytes(0, d, f) == Some(bs)): List::all(g.operands.needs, Form::grants(d, g)) == true {
+    Path::carry(|x: Form| List::all(x.operands.needs, Form::grants(d, x)) == true, s, Portable::needs_of_valid(d, f, Portable::valid_of_bytes(0, d, f, bs, e)))
+}
+
+theorem skinit(base: Dialect, h: Somewhere(base, Instr::svm(SvmOp::skinit))): Everywhere(base, Instr::svm(SvmOp::skinit)) {
+    let d = fuller(base, Feature::svmLock);
+    let x = h(d, fuller_extends(base, Feature::svmLock, Refl()));
+    match Portable::of_cons(x.fst, _, _, x.snd.fst) {
+        inl(s) => {
+            let l = Path::carry(|g: Form| Only(Nil, g.operands), Path::back(s), Only::blank);
+            let n = Path::carry(|g: Form| Portable::anyVendor(g) == true, Path::back(s), Refl());
+            let same = Path::carry(|g: Form| Form::bytes(0, Portable::vary(base, Vendor::intel, false), g) == Form::bytes(0, d, g), Path::back(s), Refl());
+            Everywhere::of(E = Nil, x.fst, l, base, _, x.snd.snd.fst, x.snd.fst, Refl(), n, Path::then(same, x.snd.snd.snd))
+        },
+        inr(k) => {
+            let s = Portable::last(|_| false, x.fst, _, Nil, k, Refl(), Refl());
+            false_elim(Ground::differ(fuller_grants(d, s, x.snd.snd.snd)))
+        }
+    }
+}
+
+// X86.Proofs.Encode.Portable.Somewhere-tdcall
+theorem tdcall(base: Dialect, h: Somewhere(base, Instr::confidential(Confidential::tdcall))): Everywhere(base, Instr::confidential(Confidential::tdcall)) {
+    let d = fuller(base, Feature::hypervisor);
+    let x = h(d, fuller_extends(base, Feature::hypervisor, Refl()));
+    match Portable::of_cons(x.fst, _, _, x.snd.fst) {
+        inl(s) => false_elim(Ground::differ(fuller_grants(d, s, x.snd.snd.snd))),
+        inr(k) => {
+            let s = Portable::last(|_| false, x.fst, _, Nil, k, Refl(), Refl());
+            false_elim(Ground::differ(fuller_grants(d, s, x.snd.snd.snd)))
+        }
+    }
+}
+
+// X86.Proofs.Encode.Portable.Somewhere-extend
+{
+    let i = Portable::movsx(sz, dst, half, src);
+    let x = Portable::varied(base, i, h, Vendor::intel, false);
+    let y = good.slots(x.fst, x.snd.fst);
+    Basics::by_cases(Portable::anyVendor(x.fst), |n| Everywhere::of(x.fst, y.snd.fst, base, i, x.snd.snd.fst, x.snd.fst, y.snd.snd, n, x.snd.snd.snd), |n| match Portable::of_append(Move::extendRax(sz, dst, _, src), _, x.snd.fst) {
+        inl(u) => false_elim(Ground::differ(Path::then(Path::back(n), Portable::of_all(Portable::anyVendor, x.fst, _, u, Portable::neutral_extendRax(sz, dst, _, src))))),
+        inr(u) => Portable::intel_only(base, sz, dst, half, src, good, h, x.fst, u, n, |o, s, t| {
+            let m = Path::carry(|g: Form| Member<_>(g, Encoder::forms(i)), s, x.snd.fst);
+            let l = Path::carry(|g: Form| Only(y.fst, g.operands), s, y.snd.fst);
+            let e = Path::carry(|g: Form| Form::bytes(0, Portable::vary(base, Vendor::intel, false), g) == Some(x.snd.snd.fst), s, x.snd.snd.snd);
+            Everywhere::twins(base, i, x.snd.snd.fst, o, m, Portable::in_right(_, t), l, y.snd.snd, e)
+        })
+    })
+}
