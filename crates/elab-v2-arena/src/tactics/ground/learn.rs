@@ -510,6 +510,13 @@ impl Ground<'_, '_, '_> {
     /// Rewriting can put the call back, so the `done` ones don't count.
     pub(super) fn unlocked(&mut self, s: &State, x: Local, done: &HashSet<Local>) -> Result<Option<(Local, Local)>> {
         if s.equations.is_empty() { return Ok(None) }
+        self.unlocked_in(s, x, done, &mut HashMap::default(), &mut HashSet::default())
+    }
+
+    /// `memo` is for `mentions_too`. The `locked` terms have no value.
+    fn unlocked_in(
+        &mut self, s: &State, x: Local, done: &HashSet<Local>, memo: &mut HashMap<(Local, Local), bool>, locked: &mut HashSet<Local>,
+    ) -> Result<Option<(Local, Local)>> {
         let mut todo = vec![x];
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
@@ -517,10 +524,9 @@ impl Ground<'_, '_, '_> {
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
             let Some(&on) = self.blocked.get(&x) else { continue };
-            if on == x || done.contains(&x) || self.mentions(x, on)? { continue }
-            if (self.redex(s, on)?.is_some() || self.unlocked(s, on, done)?.is_some()) && let Some(y) = self.opened(x)? && y != x {
-                return Ok(Some((x, y)));
-            }
+            if on == x || done.contains(&x) || locked.contains(&on) || self.mentions_too(x, on, memo)? { continue }
+            if self.redex(s, on)?.is_none() && self.unlocked_in(s, on, done, memo, locked)?.is_none() { locked.insert(on); continue }
+            if let Some(y) = self.opened(x)? && y != x { return Ok(Some((x, y))) }
         }
         Ok(None)
     }
@@ -802,7 +808,7 @@ impl Ground<'_, '_, '_> {
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if x == part { return Ok(true) }
-            if !self.may_have(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
+            if !self.may_wait_for(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
             todo.extend(self.blocked.get(&x));

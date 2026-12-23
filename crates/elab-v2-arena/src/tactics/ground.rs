@@ -139,7 +139,7 @@ struct Ground<'e, 'a, 'b> {
     small: HashMap<u32, bool>,
     folds: HashMap<u32, Option<evaluate::Fold>>,
     sizes: Table<u64>,
-    open: Table<bool>,
+    open: Table<u128>,
     claims: Table<bool>,
     lawful: HashMap<(Local, Local), Option<Local>>,
     /// What a stuck call waits for.
@@ -545,14 +545,20 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     }
 
     /// Whether any of our variables is in a term.
-    fn is_open(&mut self, x: Local) -> Result<bool> {
-        if let Some(&b) = self.open.get(&x) { return Ok(b) }
+    fn is_open(&mut self, x: Local) -> Result<bool> { Ok(self.open(x)? != 0) }
+
+    /// A bit for each variable in a term. Some share one, but few variables
+    /// are in use at once, so this says much more than `mask` for a large term.
+    fn open(&mut self, x: Local) -> Result<u128> {
+        if let Some(&m) = self.open.get(&x) { return Ok(m) }
         self.el.a.tick(0)?;
-        let mut open = matches!(self.el.a.get(x), N::Meta(_));
-        for y in self.el.a.get(x).children() { open = open || self.is_open(y)?; }
-        self.open.insert(x, open);
-        Ok(open)
+        let mut m = self.variable_bit(x);
+        for y in self.el.a.get(x).children() { m |= self.open(y)?; }
+        self.open.insert(x, m);
+        Ok(m)
     }
+
+    fn variable_bit(&self, x: Local) -> u128 { if let N::Meta(m) = self.el.a.get(x) { 1 << (m.index() % 128) } else { 0 } }
 
     /// A few bits for the terms in `x` and what the calls among them wait for.
     /// One without all bits of another can't have that in it.
@@ -567,8 +573,14 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(m)
     }
 
-    /// Whether `x` may have `part` in it.
-    fn may_have(&mut self, x: Local, part: Local) -> Result<bool> { Ok(self.mask(x)? & own_bit(part) != 0) }
+    /// Whether `x` or what a call in it waits for may have `part` in it.
+    fn may_wait_for(&mut self, x: Local, part: Local) -> Result<bool> { Ok(self.mask(x)? & own_bit(part) != 0) }
+
+    /// Whether `x` itself may have `part` in it.
+    fn may_have(&mut self, x: Local, part: Local) -> Result<bool> {
+        let bit = self.variable_bit(part);
+        Ok(if bit != 0 { self.open(x)? & bit != 0 } else { self.mask(x)? & own_bit(part) != 0 })
+    }
 
     /// Remember what a stuck call waits for.
     fn block(&mut self, x: Local, on: Local) -> Result<()> {
@@ -589,18 +601,19 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Turn variables into the innermost bound ones, the last into `Var(0)`.
     fn abstracted(&mut self, x: Local, vars: &[Local]) -> Result<Local> {
-        self.abstract_at(x, 0, vars, &mut HashMap::default())
+        // Those that stand for a larger term need the wider test.
+        let mut bits = (0, 0);
+        for &v in vars { match self.variable_bit(v) { 0 => bits.1 |= own_bit(v), b => bits.0 |= b } }
+        self.abstract_at(x, 0, vars, bits, &mut HashMap::default())
     }
 
-    fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
-        if !self.is_open(x)? { return Ok(x) }
-        let mut any = false;
-        for &v in vars { any = any || self.may_have(x, v)?; }
-        if !any { return Ok(x) }
+    fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], bits: (u128, u128), memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        let open = self.open(x)?;
+        if open == 0 || open & bits.0 == 0 && (bits.1 == 0 || self.mask(x)? & bits.1 == 0) { return Ok(x) }
         if let Some(i) = vars.iter().rev().position(|&v| v == x) { return self.el.a.put(N::Var(cut + i as u32)) }
         if let Some(&y) = memo.get(&(x, cut)) { return Ok(y) }
         self.el.a.tick(0)?;
-        let node = self.el.a.get(x).map(|y, n| self.abstract_at(y, cut + n, vars, memo))?;
+        let node = self.el.a.get(x).map(|y, n| self.abstract_at(y, cut + n, vars, bits, memo))?;
         let y = self.el.a.put(node)?;
         memo.insert((x, cut), y);
         Ok(y)
@@ -755,11 +768,26 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(false)
     }
 
+    /// The same for many terms, with what was found for the parts of others.
+    fn mentions_too(&mut self, x: Local, part: Local, memo: &mut HashMap<(Local, Local), bool>) -> Result<bool> {
+        if x == part { return Ok(true) }
+        if !self.may_have(x, part)? { return Ok(false) }
+        if let Some(&b) = memo.get(&(x, part)) { return Ok(b) }
+        self.el.a.tick(0)?;
+        let mut found = false;
+        if !self.is_fixed(x, part)? {
+            for y in self.el.a.get(x).children() { found = found || self.mentions_too(y, part, memo)?; }
+        }
+        memo.insert((x, part), found);
+        Ok(found)
+    }
+
     /// Whether a proof needs one of these, also where a theorem hides it.
     fn uses(&mut self, x: Local, binders: &[(Local, Local)]) -> Result<bool> {
         let (mut todo, mut seen) = (vec![x], self.walks.start());
+        let bits = binders.iter().fold(0, |m, b| m | self.variable_bit(b.0));
         while let Some(x) = todo.pop() {
-            if !seen.insert(x) { continue }
+            if self.open(x)? & bits == 0 || !seen.insert(x) { continue }
             if binders.iter().any(|b| b.0 == x) { return Ok(true) }
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
@@ -1104,8 +1132,13 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         self.el.a.apply(rec, &[term, refl]).map(Some)
     }
 
-    fn binding(&mut self, binders: &[(Local, Local)], mut body: Local) -> Result<Local> {
-        for &(x, ty) in binders.iter().rev() { body = self.lambda(ty, x, body)?; }
+    fn binding(&mut self, binders: &[(Local, Local)], body: Local) -> Result<Local> {
+        let vars: Vec<Local> = binders.iter().map(|b| b.0).collect();
+        let mut body = self.abstracted(body, &vars)?;
+        for (i, &(_, ty)) in binders.iter().enumerate().rev() {
+            let ty = self.abstracted(ty, &vars[..i])?;
+            body = self.el.a.put(N::Lam(ty, body))?;
+        }
         Ok(body)
     }
 
