@@ -3,8 +3,8 @@
 Status, 2026-12-23: `heather new`, `init`, `check`, `watch`, `run`, `build` and
 `fmt` work in a project of your own, with an installed copy of Heather. §1 to §4
 describe what is there, and everything in them was run. §5 compares it with the
-previous toolchain. **§6 lists decisions for Minus**, three of which differ from
-what was decided on 2026-12-18. §8 and §9 are plans.
+previous toolchain. **§6 lists decisions for Minus**. The first three, which differ from
+what was decided on 2026-12-18, are settled. §8 and §9 are plans.
 
 The first version of this document (2026-12-18) described the previous toolchain,
 where its phases 1 and 2 were built. The move to K1 dropped that code. Both are at
@@ -262,8 +262,9 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 
 ## 6. Decisions for Minus
 
-Each one is built as recommended unless it says otherwise. The first three differ
-from your decisions of 2026-12-18, because the reasons for those have changed.
+**1 to 3 are decided: Minus agreed to them as built on 2026-12-23.** They replace
+the decisions of 2026-12-18, because the reasons for those have changed. The others
+are open. Each one is built as recommended unless it says otherwise.
 
 1. **Where checked modules are kept.** You decided on one cache for all projects in
    `~/.cache/heather`. I put them in each project's `target/cache`. That decision
