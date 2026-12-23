@@ -138,17 +138,17 @@ choices(detail, views.map(v => v.join(", ")), key => {
 
 // Which modules ran when. A gap means that a thread had nothing to do.
 function timeline(box, p, n, mode) {
-  const lanes = [], items = [...p.modules].sort((a, b) => a[1] - b[1]).map(([name, s, e, own]) => { let l = lanes.findIndex(t => t <= s); if (l < 0) l = lanes.push(0) - 1; lanes[l] = e; return { name, s, e, own, l }; });
-  const H = 13, W = 1180, left = 0, x = t => left + t / p.end * (W - left), busy = sum(items.map(i => i.e - i.s)), first = Math.min(...items.map(i => i.s), p.end);
+  const lanes = [], items = [...p.modules, ...(p.helped ?? []).map(h => [...h, true])].sort((a, b) => a[1] - b[1]).map(([name, s, e, own, helps]) => { let l = lanes.findIndex(t => t <= s); if (l < 0) l = lanes.push(0) - 1; lanes[l] = e; return { name, s, e, own, l, helps }; });
+  const H = 13, W = 1180, left = 0, x = t => left + t / p.end * (W - left), busy = sum(items.flatMap(i => Object.entries(i.own)).filter(([k]) => !k.startsWith("wait")).map(([, v]) => v)), first = Math.min(...items.map(i => i.s), p.end);
   const alone = p.phases.filter(q => q[0]).map(q => [phaseName(q[1], q[2]), q[4] / 1e9]).sort((a, b) => b[1] - a[1]);
   el(`<h3>Modules over time: ${n}, ${mode}</h3>`, box);
   el(`<p class="quiet">${seconds(p.end / 1e9)} in all. ${(busy / (p.end || 1)).toFixed(1)} threads were busy on average. Before the first module, ${seconds(first / 1e9)} went by on ${alone[0] ? esc(alone[0][0]) : "other work"}.</p>`, box);
   const ticks = [0, .25, .5, .75, 1], height = Math.max(1, lanes.length) * H;
   const svg = el(`<svg viewBox="0 0 ${W} ${height + 20}" role="img" aria-label="Modules over time">${ticks.map(t => `<line x1="${x(t * p.end)}" x2="${x(t * p.end)}" y1="0" y2="${height}" stroke="var(--grid)"/><text x="${x(t * p.end)}" y="${height + 15}" text-anchor="${t === 1 ? "end" : t ? "middle" : "start"}">${seconds(t * p.end / 1e9)}</text>`).join("")}
     <rect x="0" y="0" width="${Math.max(0, x(first) - 1)}" height="${height}" fill="var(--s1)" opacity=".10"/>
-    ${items.map((i, k) => `<rect data-k="${k}" x="${x(i.s)}" y="${i.l * H + 1}" width="${Math.max(.6, x(i.e) - x(i.s) - .7)}" height="${H - 3}" rx="1.5" fill="var(--s4)"/>`).join("")}</svg>`, box);
+    ${items.map((i, k) => `<rect data-k="${k}" x="${x(i.s)}" y="${i.l * H + 1}" width="${Math.max(.6, x(i.e) - x(i.s) - .7)}" height="${H - 3}" rx="1.5" fill="var(--s4)"${i.helps ? ` opacity=".5"` : ""}/>`).join("")}</svg>`, box);
   svg.addEventListener("pointermove", e => { const i = items[e.target.dataset?.k]; if (!i) { tip.style.display = "none"; return; }
-    tip.innerHTML = `<b>${esc(i.name)}</b><br>${seconds((i.e - i.s) / 1e9)}<table>${Object.entries(i.own).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${seconds(v / 1e9)}</td></tr>`).join("")}</table>`;
+    tip.innerHTML = `<b>${esc(i.name)}</b>${i.helps ? ", another thread helping" : ""}<br>${seconds((i.e - i.s) / 1e9)}<table>${Object.entries(i.own).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${seconds(v / 1e9)}</td></tr>`).join("")}</table>`;
     tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(e.clientY + 16, innerHeight - tip.offsetHeight - 8) + "px"; });
   svg.addEventListener("pointerleave", () => tip.style.display = "none");
 }

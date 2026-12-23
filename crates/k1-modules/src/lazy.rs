@@ -6,7 +6,7 @@
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
 use heather_elab_v2_arena::Imports;
-use std::{cell::RefCell, sync::Arc};
+use std::sync::Arc;
 
 struct Source<'a> {
     ast: s::Ast<'a>,
@@ -31,7 +31,14 @@ struct Catalog {
     access: Vec<Access>,
     instances: HashMap<String, Vec<(Vec<String>, u32)>>,
     /// Theorems for `omega`, with the slots that each name in its term can mean.
-    facts: Vec<(Vec<Vec<u32>>, u32)>,
+    facts: Vec<Mentions>,
+}
+
+/// The slots that each of some names can mean, and the declaration they are for.
+type Mentions = (Vec<Vec<u32>>, u32);
+
+fn applies((names, _): &Mentions, loaded: impl Fn(u32) -> bool) -> bool {
+    names.iter().all(|slots| slots.iter().any(|&s| loaded(s)))
 }
 
 const END: u32 = u32::MAX;
@@ -52,14 +59,15 @@ impl Catalog {
             (class.clone(), rows.iter().map(|r| (r.heads.clone(), r.decl_id)).collect())).collect();
         let mut catalog = Self { ids, names, next, access, instances, facts: vec![] };
         catalog.facts = view.table("omega").iter().filter_map(|row| {
-            let terms = row.fact()?.0.map(|name| {
-                let mut slots = vec![];
-                catalog.each(name, &mut |id| slots.push(id));
-                slots
-            }).collect();
-            Some((terms, row.decl_id))
+            Some((row.fact()?.0.map(|name| catalog.meanings(name)).collect(), row.decl_id))
         }).collect();
         catalog
+    }
+
+    fn meanings(&self, name: &str) -> Vec<u32> {
+        let mut slots = vec![];
+        self.each(name, &mut |id| slots.push(id));
+        slots
     }
 
     // Slots for a source name, including a full module path to one of them.
@@ -89,9 +97,7 @@ impl Imports for Catalog {
     }
 
     fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32)) {
-        for (terms, id) in &self.facts {
-            if terms.iter().all(|slots| slots.iter().any(|&s| loaded(s))) { found(*id) }
-        }
+        self.facts.iter().filter(|fact| applies(fact, loaded)).for_each(|(_, id)| found(*id))
     }
 
     fn has_facts(&self) -> bool { !self.facts.is_empty() }
@@ -103,7 +109,6 @@ pub(super) struct Index<'a> {
     deps: &'a [Import<'a>],
     slots: &'a [Symbol],
     helpers: Vec<usize>,
-    sources: RefCell<HashMap<usize, Source<'a>>>,
     view: &'a RegistryView,
     // Importers may use different tactics with one name. Keep every candidate
     // so the elaborator can report the ambiguity where the name is used.
@@ -111,12 +116,16 @@ pub(super) struct Index<'a> {
     rules: HashMap<&'a str, Vec<&'a RegistryRow>>,
     rows: Vec<Row>,
     catalog: Arc<Catalog>,
+    /// Instances, with their class and the types that they are for.
+    instances: Vec<Mentions>,
     scope: Option<&'a BTreeSet<Symbol>>,
 }
 
 /// The imports of one module so far.
 struct Loaded<'i, 'a> {
     index: &'i Index<'a>,
+    /// The parts whose text is elaborated again.
+    sources: HashMap<usize, Source<'a>>,
     slots: Vec<bool>,
     /// Live producers audit the proofs that they use, too.
     live: bool,
@@ -182,7 +191,12 @@ impl<'a> Index<'a> {
         }
         let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.name.starts_with('#').then_some(i)).collect();
         let catalog = Arc::new(Catalog::new(slots, scope, &private_slots(deps), view));
-        Ok(Self { deps, slots, rows, catalog, scope, helpers, tactics, rules, view, sources: RefCell::default() })
+        let instances = catalog.instances.iter().flat_map(|(class, rows)| rows.iter().map(|(heads, id)| {
+            // A type that no import declares is always there.
+            let types = heads.iter().filter(|head| *head != "_").map(|head| catalog.meanings(head)).filter(|slots| !slots.is_empty());
+            (std::iter::once(catalog.meanings(class)).chain(types).collect(), *id)
+        })).collect();
+        Ok(Self { deps, slots, rows, instances, catalog, scope, helpers, tactics, rules, view })
     }
 
     fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
@@ -212,9 +226,33 @@ impl<'a> Index<'a> {
         tokens.flat_map(Module::declared_rows).flat_map(|op| view.designations(op)).map(|row| self.class_of(row)).collect()
     }
 
-    pub(super) fn compile(&self, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
-        let Found { value, module, touched, restarts } = self.within(name, unit, |m, load| compile_local(unit, unit.ast(), m, load))?;
-        Ok((Compiled { touched: Some(touched), restarts, ..value }, module))
+    pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        let ast = unit.ast();
+        // A tactic written in Heather looks at the proofs of what it uses, and
+        // `grind` uses all theorems of its module, but no axioms. The first
+        // use of `omega` in a project adds declarations.
+        let together = !ast.symbols.iter().any(|name| *name == "grind" || self.tactics.contains_key(name))
+            && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
+            && (self.slots.iter().any(|s| phase_of(&s.name) == 2) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
+        let theorems: Vec<_> = ast.roots.iter()
+            .map(|&root| together && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
+        let (mut passes, owners) = together::run(crew, name, &theorems, |walker|
+            self.within(name, unit, |m, load| pass(unit, unit.ast(), m, load, Some(walker))))?;
+        let others = passes.split_off(1);
+        let mut first = passes.pop().unwrap();
+        let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints).all(|(a, b)| a == b));
+        if !agreed { first = self.within(name, unit, |m, load| pass::<()>(unit, unit.ast(), m, load, None))?; }
+        let mut touched: BTreeSet<_> = first.touched.into_iter().collect();
+        for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
+            for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
+                if *owner == mine { *all = rows }
+            }
+            first.value.reads.classes.extend(other.value.reads.classes);
+            first.value.reads.tables.extend(other.value.reads.tables);
+            touched.extend(other.touched);
+            first.restarts = first.restarts.max(other.restarts);
+        }
+        Ok((assemble(unit, first.value, Some(touched.into_iter().collect()), first.restarts)?, first.module))
     }
 
     /// Run something in a module that has just the imports it asks for.
@@ -232,6 +270,8 @@ impl<'a> Index<'a> {
         }
         let uses = |name| ast.symbols.contains(&name);
         if uses("read") { for name in Module::read_names() { seed(&name) } }
+        if uses("ground") { for name in Module::ground_names() { seed(name) } }
+        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
         if uses("ring") { for name in Module::ring_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
@@ -264,7 +304,7 @@ impl<'a> Index<'a> {
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         let mut restarts = 0;
         loop {
-            let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: uses("grind"), restart: None };
+            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: uses("grind"), restart: None };
             let mut m = Module::with_interning(true);
             loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
             let result = run(&mut m, &mut |m, published| loaded.supply(m, published));
@@ -279,7 +319,7 @@ impl<'a> Index<'a> {
     }
 
     /// Import the declaration that starts at a slot.
-    fn import(&self, m: &mut Module, i: usize, live: bool) -> Result<()> {
+    fn import(&self, m: &mut Module, i: usize, live: bool, sources: &mut HashMap<usize, Source<'a>>) -> Result<()> {
         let r = self.rows[i];
         let dep = &self.deps[r.part];
         let seg = dep.segment;
@@ -314,7 +354,6 @@ impl<'a> Index<'a> {
             None => {
                 // Elaborate the source again, which has the default arguments.
                 // Parse it once for each part.
-                let mut sources = self.sources.borrow_mut();
                 let source = sources.entry(r.part).or_insert_with(|| {
                     let mut ast = dep.unit.ast();
                     let roots = std::mem::take(&mut ast.roots);
@@ -350,12 +389,18 @@ impl<'a> Index<'a> {
 
 impl Loaded<'_, '_> {
     /// Mark these slots and what they mention, with the bodies that can unfold.
-    /// Returns the new ones in order.
+    /// An instance comes with its class and its types, since a search for it
+    /// would have to begin the declaration again. Returns the new ones in order.
     fn close(&mut self, wanted: &[usize]) -> Result<Vec<usize>> {
         let index = self.index;
         let mut pending = wanted.to_vec();
         let mut new = vec![];
-        while let Some(i) = pending.pop() {
+        loop {
+            let Some(i) = pending.pop() else {
+                pending.extend(index.instances.iter().filter(|x| !self.slots[x.1 as usize] && applies(x, |i| self.slots[i as usize])).map(|x| x.1 as usize));
+                if pending.is_empty() { break }
+                continue
+            };
             if std::mem::replace(&mut self.slots[i], true) { continue }
             new.push(i);
             let r = index.rows[i];
@@ -410,7 +455,7 @@ impl Loaded<'_, '_> {
             first += dep.rows.len() as u32;
         }
         m.expect(name, runs, index.slots.len(), index.catalog.clone());
-        for i in all { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
+        for i in all { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
         for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
         m.begin();
         m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
@@ -433,7 +478,7 @@ impl Loaded<'_, '_> {
             self.restart = Some(new);
             return Err(invalid("begin again"))
         }
-        for i in new { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
+        for i in new { if i == index.rows[i].first { index.import(m, i, self.live, &mut self.sources)?; } }
         Ok(true)
     }
 }
@@ -533,7 +578,9 @@ impl Client<'_> {
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let (out, _) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&self.name, &unit) {
+        let crew = Crew::new(1);
+        let _busy = crew.at_work();
+        let (out, _) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&crew, &self.name, &unit) {
             result
         } else {
             compile_full(&self.name, &unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)?
@@ -545,6 +592,42 @@ impl Client<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walkers_find_what_one_finds() {
+        let dir = std::env::temp_dir().join(format!("k1-walkers-{}", std::process::id()));
+        let base = "inductive Color { Red, Blue }
+            theorem kept({ α: Type }, x: α): x == x { Refl() }
+            fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
+        // The proof of `narrow` says that `α` is small.
+        let some = |i: usize| format!("
+            fn color{i} -> Color {{ swap(swap(Red)) }}
+            theorem any{i}<α>(x: α): x == x {{ Refl() }}
+            theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
+            theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
+            theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}");
+        let good = format!("import base;{}", (0..40).map(some).collect::<String>());
+        let bad = format!("{good} theorem wrong: swap(Red) == Red {{ Refl() }}");
+        let build = build(&dir, &[("base", base), ("client", &good)]).unwrap();
+        build.with_client("client", |client| {
+            let find = |crew: &Crew, source| {
+                let _busy = crew.at_work();
+                client.index.compile(crew, "client", &Unit::parse_in(source, client.index.slots)?)
+            };
+            let (one, mut many) = (Crew::new(1), Crew::new(8));
+            many.eager = true;
+            let alone = find(&one, &good)?.0;
+            for _ in 0..20 {
+                let found = find(&many, &good)?.0;
+                assert_eq!((&found.output, &found.layout, &found.delta), (&alone.output, &alone.layout, &alone.delta));
+                assert_eq!((&found.reads, &found.touched), (&alone.reads, &alone.touched));
+                assert!(find(&many, &bad).is_err());
+            }
+            assert!(find(&one, &bad).is_err());
+            Ok(())
+        }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn compact_output_matches_full_replay() {
@@ -560,7 +643,9 @@ mod tests {
         build.with_client("client", |client| {
             let index = &client.index;
             let unit = &client.original;
-            let (small, m) = index.compile("client", unit)?;
+            let crew = Crew::new(1);
+            let _busy = crew.at_work();
+            let (small, m) = index.compile(&crew, "client", unit)?;
             let (all, full) = compile_full("client", unit, index.deps, index.slots, None, index.view, index.scope)?;
             assert_eq!(small.touched.as_ref().unwrap().len() + 2, index.slots.len());
             assert_eq!((small.restarts, m.len()), (0, full.len()));

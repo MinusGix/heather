@@ -5,7 +5,7 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: of several failing modules, the first in the order of
 //! `Build::batches` is reported.
-use super::{trace, Build, Hash, Module, Project, Segment, build_one, invalid, receipt::{self, Offer, Receipt}, render};
+use super::{trace, Build, Crew, Hash, Module, Project, Segment, build_one, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic, path::PathBuf,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
@@ -150,7 +150,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipt
 {
     let mut graph = Graph::new(&build.batches, project, receipts);
     graph.consider((0..graph.order.len()).filter(|&i| graph.imports[i].is_empty()).collect());
-    let width = width();
+    let crew = Crew::new(width());
+    let width = crew.width;
     let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
     let mut arenas: HashMap<usize, Module> = HashMap::default();
     let mut failed: Option<(usize, std::io::Error)> = None;
@@ -162,7 +163,8 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipt
             while running < width && let Some((_, i)) = graph.ready.pop_first() {
                 // Only an earlier module could still change what is reported.
                 if failed.as_ref().is_some_and(|(first, _)| i > *first) { continue }
-                let (name, prefix, send, done) = (graph.order[i], arenas.remove(&i), send.clone(), &done);
+                let (name, prefix, send, done, busy) = (graph.order[i], arenas.remove(&i), send.clone(), &done, crew.at_work());
+                let crew = &crew;
                 let imports = graph.offers[i].is_none().then(|| graph.offered(i));
                 let text = graph.receipts[i].0;
                 heather_k1::nesting::spawn(scope, move || {
@@ -170,7 +172,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipt
                     let job = trace::job("module", || name.to_owned());
                     let work = panic::AssertUnwindSafe(|| {
                         let declared = &project.0[name].parse()?.declared;
-                        let (segment, arena) = build_one(name, project, done, dir, prefix)?;
+                        let (segment, arena) = build_one(crew, name, project, done, dir, prefix)?;
                         let receipt = imports.map(|imports| {
                             let _phase = trace::phase("write receipts");
                             let offer = Offer::of(&segment, declared, &imports);
@@ -181,7 +183,7 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipt
                     });
                     let outcome = panic::catch_unwind(work)
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
-                    drop(job);
+                    drop((job, busy));
                     // The receiver outlives every worker.
                     let _ = send.send((i, start.elapsed(), outcome));
                 });

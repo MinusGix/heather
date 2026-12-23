@@ -190,9 +190,10 @@ impl Module {
 
     /// Call this before publishing. Something that is still vacant could give
     /// the declaration another meaning.
-    pub(super) fn settled(&self) -> Result<()> {
-        ensure(self.names.demand.as_ref().is_none_or(|d| d.wanted.borrow().is_empty()), "an import isn't loaded yet")
-    }
+    pub(super) fn settled(&self) -> Result<()> { ensure(!self.lacks_import(), "an import isn't loaded yet") }
+
+    /// Whether the declaration asked for an import, so that it begins again.
+    pub(super) fn lacks_import(&self) -> bool { self.names.demand.as_ref().is_some_and(|d| !d.wanted.borrow().is_empty()) }
 
     pub(super) fn on_demand(&self) -> bool { self.names.demand.is_some() }
 

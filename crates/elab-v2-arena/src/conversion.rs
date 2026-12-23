@@ -1,6 +1,9 @@
 //! Head reduction for conversion only. Keep the original terms for K1.
 use super::*;
 
+/// How many steps to take after a declaration asked for an import.
+const LAST: usize = 20_000;
+
 impl Arena {
     #[inline]
     /// The type of a call's next argument, and of the rest. A filled hole in
@@ -12,6 +15,9 @@ impl Arena {
         Ok((a, b))
     }
     pub(super) fn whnf(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
+        // It may still find more that is missing, but not at any price: a
+        // search can go far astray without an instance that it needs.
+        if module.lacks_import() { self.levels.leave(LAST) }
         let original = self.zonk(x)?;
         match self.get(original) {
             App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) =>

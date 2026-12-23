@@ -28,6 +28,20 @@ const NEAR_SPLITS: usize = 150;
 /// How often one branch may take a list or a number apart.
 const DEEP: usize = 3;
 
+/// The library's lemmas that a proof can use without their being listed.
+const LEMMAS: &[&str] = &[
+    "Ground::and_right", "Ground::apart", "Ground::at_most", "Ground::bit", "Ground::both", "Ground::differ",
+    "Ground::distinct", "Ground::divided", "Ground::last", "Ground::more", "Ground::neither",
+    "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive", "Ground::product",
+    "Ground::rest", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
+    "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
+];
+
+impl crate::Module {
+    /// What `ground` takes from the library, for a driver that loads on demand.
+    pub fn ground_names() -> impl Iterator<Item = &'static str> { LEMMAS.iter().copied() }
+}
+
 #[derive(Clone, Copy)]
 struct Fact { prop: Local, proof: Local }
 

@@ -24,12 +24,14 @@ pub use reference::{Report, reference};
 mod receipt;
 mod schedule;
 mod storage;
+mod together;
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
 use receipt::Receipt;
 use schedule::Finished;
 use sha::{Sha256, digest};
+use together::{Crew, Turn, Walker};
 pub use storage::{Segment, prune_registry_sidecars};
 
 pub type Hash = [u8; 32];
@@ -423,12 +425,22 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signatu
     if (phase == 1 && Module::uses_tactics(ast, span))
         || (phase == 2 && Module::uses_order(ast, span)) { return }
     let (_, id) = leaf(ast, ast.roots[index]);
+    state(ast, id, Some((sig.univ_params, &sig.ty)));
+}
+
+/// Whether the proof of a theorem can narrow its universes.
+fn infers_universe(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
+    matches!(&ast[id].kind.item, Item::Theorem(h, ..) if h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)))
+}
+
+/// Leave the body out of a declaration. The type that it was found to have is
+/// needed if the body can narrow its universes.
+fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // Restore proof-specialized small universes from the checked Pi
     // telescope. Each remaining inferred sort can generalize at most one
     // parameter. Keep the proof for more complex constraints (e.g. two
     // binders unified by its body). Replay still compares the entire type.
-    if let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
-        let mut ty = &sig.ty;
+    if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
         let mut small = Vec::new();
         for p in &h.params {
@@ -442,7 +454,7 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signatu
                 }
             }
         }
-        if usize::from(sig.univ_params) != arity { return }
+        if usize::from(univ_params) != arity { return }
         for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
@@ -521,6 +533,17 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
 
 fn phase_of(name: &str) -> u8 {
     if name.starts_with("#omega/") { 2 } else if name.starts_with("#order/") { 1 } else { 0 }
+}
+
+/// What one pass over a module found, by its roots. A walker that left early
+/// has fewer.
+struct Pass {
+    roots: Vec<Output>,
+    delta: RegistryDelta,
+    reads: RegistryReads,
+    /// What each root declares, apart from proofs of theorems. Empty for a
+    /// pass that no other has to agree with.
+    prints: Vec<Hash>,
 }
 
 struct Compiled {
@@ -618,22 +641,6 @@ fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
     Ok(())
 }
 
-fn compile(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
-    view: &RegistryView, scope: Option<&BTreeSet<Symbol>>)
-    -> Result<(Compiled, Module)>
-{
-    let mut restarts = 0;
-    if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty() {
-        let indexing = trace::phase("index imports");
-        let index = lazy::Index::new(deps, slots, scope, view)?;
-        drop(indexing);
-        if let Ok(result) = index.compile(name, unit) { return Ok(result) }
-        restarts = 1;
-    }
-    let (output, m) = compile_full(name, unit, deps, slots, prefix, view, scope)?;
-    Ok((Compiled { restarts, ..output }, m))
-}
-
 fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
     view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<(Compiled, Module)>
 {
@@ -643,8 +650,8 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     let live = view.table("tactic").iter().any(|row| row.tactic()
         .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
     let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
-    let output = compile_local(unit, ast, &mut m, &mut |_, _| Ok(false))?;
-    Ok((output, m))
+    let pass = pass::<()>(unit, ast, &mut m, &mut |_, _| Ok(false), None)?;
+    Ok((assemble(unit, pass, None, 0)?, m))
 }
 
 fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, live: bool,
@@ -685,15 +692,55 @@ fn attempt<T>(m: &mut Module, load: &mut Load<'_>, mut step: impl FnMut(&mut Mod
     }
 }
 
-fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mut Load<'_>) -> Result<Compiled> {
+/// Go over the declarations of a module, perhaps with others.
+fn pass<T: Send>(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mut Load<'_>, walker: Option<&Walker<'_, '_, T>>) -> Result<Pass> {
+    let mut roots = Vec::with_capacity(unit.widths.len());
+    for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate() {
+        let turn = walker.map_or(Ok(Turn::Check), |w| w.turn(i))?;
+        if turn == Turn::Leave { break }
+        ast.roots.push(root);
+        let (_, id) = leaf(&ast, root);
+        let open = walker.filter(|_| infers_universe(&ast, id));
+        if turn == Turn::State {
+            let known = open.map(|w| w.statement(i)).transpose()?;
+            state(&mut ast, id, known.as_ref().map(|(params, ty)| (*params, ty)));
+        }
+        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
+        ast.roots.clear();
+        if turn == Turn::Check && let Some(w) = open && let Some((Decl::Def { univ_params, ty, .. }, _)) = rows.last() {
+            w.publish(i, (*univ_params, ty.clone()));
+        }
+        roots.push(rows);
+    }
+    if unit.rows.iter().any(|row| row.0 == "bool_taut") && roots.len() == unit.widths.len() {
+        attempt(m, load, |m| m.register_bool_taut().map_err(invalid))?;
+    }
+    let (delta, reads) = m.take_registry();
+    let prints = if walker.is_none_or(Walker::alone) { vec![] } else {
+        let _phase = trace::phase("compare walkers");
+        roots.iter().map(print).collect::<Result<_>>()?
+    };
+    Ok(Pass { roots, delta, reads, prints })
+}
+
+/// What a root declares, without how its theorem is proved.
+fn print(rows: &Output) -> Result<Hash> {
+    let decls: Vec<_> = rows.iter().flat_map(|(d, block)| {
+        let d = match d {
+            Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
+            d => d.clone(),
+        };
+        [Some(d), block.clone()].into_iter().flatten()
+    }).collect();
+    Ok(digest(&wire::encode(&decls).map_err(invalid)?))
+}
+
+fn assemble(unit: &Unit<'_>, pass: Pass, touched: Option<Vec<usize>>, restarts: usize) -> Result<Compiled> {
     // Helpers are emitted immediately before the root that requested them.
     // Record their source boundary and kinds, including roots after blocks.
     let mut output = Vec::new();
     let mut layout = Vec::new();
-    for (root, &width) in std::mem::take(&mut ast.roots).into_iter().zip(&unit.widths) {
-        ast.roots.push(root);
-        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
-        ast.roots.clear();
+    for (rows, &width) in pass.roots.into_iter().zip(&unit.widths) {
         let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
         if extra != 0 {
             layout.extend(u32::try_from(output.len()).map_err(invalid)?.to_le_bytes());
@@ -710,11 +757,7 @@ fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mu
         }
         output.extend(rows);
     }
-    if unit.rows.iter().any(|row| row.0 == "bool_taut") {
-        attempt(m, load, |m| m.register_bool_taut().map_err(invalid))?;
-    }
-    let (delta, reads) = m.take_registry();
-    Ok(Compiled { output, layout, delta, reads, touched: None, restarts: 0 })
+    Ok(Compiled { output, layout, delta: pass.delta, reads: pass.reads, touched, restarts })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -914,7 +957,7 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
     Ok((slots, deps))
 }
 
-fn build_one(name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path,
+fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path,
     prefix: Option<Module>) -> Result<(Segment, Option<Module>)>
 {
     let planning = trace::phase("plan imports");
@@ -1012,7 +1055,18 @@ fn build_one(name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path
         [parent] if done[parent.as_str()].slots == slots && !done[parent.as_str()].rows_opaque()));
     drop(planning);
     let (mut seg, checked) = storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
-        |slots, view| compile(name, unit, &deps, slots, prefix, view, scope.as_ref()))?;
+        |slots, view| {
+            let mut restarts = 0;
+            if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty() {
+                let indexing = trace::phase("index imports");
+                let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
+                drop(indexing);
+                if let Ok(result) = index.compile(crew, name, unit) { return Ok(result) }
+                restarts = 1;
+            }
+            let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
+            Ok((Compiled { restarts, ..output }, m))
+        })?;
     hidden.extend(unit.private.iter().map(|n| symbol(name, n)));
     seg.hidden = hidden;
     seg.scope = scope;

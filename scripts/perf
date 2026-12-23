@@ -108,18 +108,25 @@ def summary(path):
     """What the page needs of a profile."""
     jobs = json.loads(path.read_text())["jobs"]
     phases = collections.defaultdict(lambda: [0, 0, 0])
-    modules, declarations = [], []
+    modules, helped, declarations = [], [], []
     for job in jobs:
         own = collections.Counter()
         for name, detail, count, mine, total in job["phases"]:
             if job["kind"] == "main" and name == "build":
                 continue  # waits for the others
+            if name.startswith("wait"):
+                own[name] += mine
+                continue
             row = phases[(job["kind"] == "main", name, detail)]
             for i, x in enumerate((count, mine, total)):
                 row[i] += x
             own[name] += mine
         if job["kind"] == "module":
             modules.append([job["name"], job["start"], job["end"], dict(own)])
+        # Other threads can help with a module. They take most of it as stated.
+        if job["kind"] == "proofs":
+            helped.append([job["name"], job["start"], job["end"], dict(own)])
+        if job["kind"] in ("module", "proofs"):
             declarations += [[time, kernel, job["name"], name] for name, time, kernel in job["declarations"]]
     main = next(j for j in jobs if j["kind"] == "main")
     at, alone = main["start"], []
@@ -127,6 +134,7 @@ def summary(path):
     return {
         "phases": [[alone_, name, detail, *row] for (alone_, name, detail), row in phases.items()],
         "modules": modules,
+        "helped": helped,
         "parsing": [[j["start"], j["end"]] for j in jobs if j["kind"] == "parse"],
         "end": max(j["end"] for j in jobs),
         "declarations": declarations[:150],
