@@ -92,6 +92,9 @@ pub(super) enum Frame {
     Elim(Tag, [T; 4]),
     /// A saturated recursor or projection waiting for its last argument.
     Rec(V),
+    /// The same as a term in its environment, with that argument. Its other
+    /// arguments aren't looked at before this one is known.
+    Match(E, N, T),
     /// Discard the result and go on with another.
     Then(T),
     /// Add up a sum to its end, on behalf of the first thunk. The number
@@ -525,6 +528,7 @@ impl Checker<'_> {
                         Some(next) => next,
                         None => Return(app),
                     },
+                    Some(Frame::Match(e, env, t)) => self.choose(e, env, t, v, &mut stack)?,
                 },
             };
         }
@@ -536,12 +540,7 @@ impl Checker<'_> {
         let ls = self.vm.envs[env.0 as usize].ls;
         Ok(match n.tag {
             Var => Force(self.entry(env, a.0)?),
-            App => {
-                let x = self.delay(b, env)?;
-                stack.push(Frame::Arg(x));
-                // Put a long match that mentions no variables together once.
-                if self.is_long_match(a) { Force(self.delay(a, env)?) } else { Term(a, env) }
-            }
+            App => self.enter_call(e, env, stack)?,
             Lam if let Some(&Frame::Arg(x)) = stack.last() => {
                 stack.pop();
                 Term(b, self.vm.extend(env, x)?)
@@ -579,16 +578,113 @@ impl Checker<'_> {
         })
     }
 
-    /// Whether this closed term is a recursor with at least four arguments.
-    fn is_long_match(&self, mut e: E) -> bool {
-        let mut n = self.db.node(e);
-        if n.loose_bvars != 0 { return false; }
-        let mut args = 0;
+    /// The head of a call and how many arguments it has.
+    fn call_of(&self, mut e: E) -> (Node, usize) {
+        let (mut n, mut args) = (self.db.node(e), 0);
         while n.tag == App {
             (e, args) = (E(n.operands[0]), args + 1);
             n = self.db.node(e);
         }
-        args >= 4 && n.tag == Const && matches!(self.db.kinds.get(&n.operands[0]), Some(Kind::Rec { .. }))
+        (n, args)
+    }
+    /// A call without its last arguments, this many of them.
+    fn before(&self, mut e: E, after: usize) -> E {
+        for _ in 0..after { e = E(self.db.node(e).operands[0]); }
+        e
+    }
+    /// The only argument that a recursor or projection demands.
+    fn target_of(&self, id: u32) -> Option<usize> {
+        match self.db.kinds.get(&id)? {
+            Kind::Rec { prefix, indices, .. } => Some(prefix + indices),
+            Kind::StructProj { params: target, .. } | Kind::Proj { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+
+    fn enter_call(&mut self, mut e: E, env: N, stack: &mut Vec<Frame>) -> Result<State> {
+        let (head, args) = self.call_of(e);
+        self.f.charge(args)?;
+        let target = if head.tag == Const { self.target_of(head.operands[0]) } else { None };
+        for left in (0..args).rev() {
+            let n = self.db.node(e);
+            let x = self.delay(E(n.operands[1]), env)?;
+            if target == Some(left) {
+                stack.push(Frame::Match(e, env, x));
+                return Ok(Force(x));
+            }
+            stack.push(Frame::Arg(x));
+            e = E(n.operands[0]);
+            // Put a long match that mentions no variables together once.
+            if left >= 4 && target.is_some_and(|t| left <= t) && self.db.node(e).loose_bvars == 0 {
+                return Ok(Force(self.delay(e, env)?));
+            }
+        }
+        Ok(Term(e, env))
+    }
+
+    /// Go on with the arm of a match that the target `v` takes, or with the
+    /// field that is projected.
+    fn choose(&mut self, e: E, env: N, t: T, v: V, stack: &mut Vec<Frame>) -> Result<State> {
+        let target = self.open(v)?;
+        let made = match self.vm.val(target) { Val::App { head, .. } => head, _ => target };
+        let (head, n) = self.call_of(e);
+        let id = head.operands[0];
+        if let Val::Const(made, _) = self.vm.val(made) {
+            let values = self.vm.spine(target).1;
+            self.f.charge(n + values.len())?;
+            match (self.db.kinds.get(&id), self.db.kinds.get(&made)) {
+                (Some(&Kind::StructProj { ctor, params, field }), _) if ctor == made =>
+                    return Ok(Force(*values.get(params + field).ok_or(Error::InvalidBlock)?)),
+                (Some(&Kind::Rec { params, prefix, .. }), Some(&Kind::Ctor { rec, minor, ref fields }))
+                    if rec == id && values.len() == params + fields.len() =>
+                {
+                    let recursive = fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. }));
+                    if recursive {
+                        let ls = self.db.arguments(head).to_vec();
+                        let ls = self.list_in(ls, self.vm.envs[env.0 as usize].ls)?;
+                        let (mut at, mut xs) = (self.before(e, n - prefix), vec![NONE; prefix]);
+                        for x in xs.iter_mut().rev() {
+                            let n = self.db.node(at);
+                            *x = self.delay(E(n.operands[1]), env)?;
+                            at = E(n.operands[0]);
+                        }
+                        self.hypotheses(made, ls, &xs, &values[params..], stack)?;
+                    }
+                    stack.extend(values[params..].iter().rev().map(|&x| Frame::Arg(x)));
+                    let arm = E(self.db.node(self.before(e, n - 1 - minor)).operands[1]);
+                    return Ok(if self.db.node(arm).tag == Lam { Term(arm, env) } else { Force(self.delay(arm, env)?) });
+                }
+                _ => {}
+            }
+        }
+        // Stuck, or a corecursor. Write the call out as a value.
+        let mut xs = vec![t];
+        let mut at = E(self.db.node(e).operands[0]);
+        for _ in 1..n {
+            let n = self.db.node(at);
+            xs.push(self.delay(E(n.operands[1]), env)?);
+            at = E(n.operands[0]);
+        }
+        let ls = self.db.arguments(head).to_vec();
+        let ls = self.list_in(ls, self.vm.envs[env.0 as usize].ls)?;
+        let head = self.vm.value(Val::Const(id, ls))?;
+        let mut app = head;
+        for (i, &x) in xs.iter().rev().enumerate() {
+            app = self.vm.value(Val::App { f: app, x, head, n: i as u32 + 1 })?;
+        }
+        Ok(self.iota_value(app, v, stack)?.unwrap_or(Return(app)))
+    }
+
+    /// Put what the recursion gives for the fields of a constructor on the stack.
+    fn hypotheses(&mut self, made: u32, ls: Ls, prefix: &[T], fields: &[T], stack: &mut Vec<Frame>) -> Result<()> {
+        let templates = self.templates(made)?;
+        let env = self.telescope(ls, prefix)?;
+        let env = fields.iter().try_fold(env, |env, &x| self.vm.extend(env, x))?;
+        for &e in templates.iter().rev().flatten() {
+            let ih = self.delay(e, env)?;
+            stack.push(Frame::Arg(ih));
+        }
+        Ok(())
     }
 
     /// Demand the target of an eliminator. Other formers are values already.
@@ -881,12 +977,7 @@ impl Checker<'_> {
         let app = self.vm.value(Val::App { f, x, head, n })?;
         let Val::Const(id, _) = self.vm.val(head) else { return Ok(Return(app)) };
         // Only the last argument of a saturated eliminator is demanded.
-        let target = match self.db.kinds.get(&id) {
-            Some(Kind::Rec { prefix, indices, .. }) => prefix + indices,
-            Some(Kind::StructProj { params: target, .. } | Kind::Proj { target, .. }) => *target,
-            _ => return Ok(Return(app)),
-        };
-        if n as usize != target + 1 { return Ok(Return(app)); }
+        if self.target_of(id).is_none_or(|target| n as usize != target + 1) { return Ok(Return(app)); }
         stack.push(Frame::Rec(app));
         Ok(Force(x))
     }
@@ -921,13 +1012,8 @@ impl Checker<'_> {
                 if values.len() != params + fields.len() { return Ok(None); }
                 let recursive = fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. }));
                 if recursive {
-                    let templates = self.templates(made)?;
-                    let env = self.telescope(ls, &self.vm.spine(elim).1[..prefix])?;
-                    let env = values[params..].iter().try_fold(env, |env, &x| self.vm.extend(env, x))?;
-                    for &e in templates.iter().rev().flatten() {
-                        let ih = self.delay(e, env)?;
-                        stack.push(Frame::Arg(ih));
-                    }
+                    let given = self.vm.spine(elim).1;
+                    self.hypotheses(made, ls, &given[..prefix], &values[params..], stack)?;
                 }
                 stack.extend(values[params..].iter().rev().map(|&x| Frame::Arg(x)));
                 Ok(Some(Force(self.vm.argument(elim, n as usize - 1 - minor).ok_or(Error::InvalidBlock)?)))

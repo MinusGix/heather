@@ -919,13 +919,17 @@ fn neutral_spine_collection_costs_fuel() {
 
 #[test]
 fn repeated_iota_pays_for_retained_arguments() {
-    let mut db = Arena::default();
-    insert(&mut db, &block(vec![member(vec![ctor(vec![])])]), GAS).unwrap();
-    let f = (0..16).fold(zero(), |minor, _| poly(2).apps([nat(), minor, con(1)]));
-    let root = db.import(&f.apps(vec![zero(); 64])).unwrap();
-    assert_eq!(db.transaction(0, 400, |c| head(c, root)), Err(Error::Fuel));
-    db.transaction(0, GAS, |c| head(c, root).map(|_| ()))
-        .unwrap();
+    for (depth, width) in [(16, 64), (64, 64), (16, 256), (256, 1024)] {
+        let mut db = Arena::default();
+        insert(&mut db, &block(vec![member(vec![ctor(vec![])])]), GAS).unwrap();
+        let f = (0..depth).fold(zero(), |minor, _| poly(2).apps([nat(), minor, con(1)]));
+        let root = db.import(&f.apps(vec![zero(); width])).unwrap();
+        // Each match pays for its call and for the arm it takes, and each
+        // argument for being put aside and for being applied in the end.
+        let least = 12 * depth + 2 * width as u64;
+        assert_eq!(db.transaction(0, least, |c| head(c, root)), Err(Error::Fuel));
+        db.transaction(0, GAS, |c| head(c, root).map(|_| ())).unwrap();
+    }
 }
 
 include!("../../k1/src/eta_tests.rs");
