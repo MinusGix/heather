@@ -18,7 +18,7 @@ namespace Galois {
     // One update of CRC-32C, RFC 3720 12.1, with no first or last complement. The lowest bit of each
     // operand is its leading coefficient.
     fn crc32c({ n: Nat }, crc: Bits(32), input: Bits(n)) → Bits(32) {
-        let message = Lanes::reverseLanes(1, Bits::zext(n + 32, crc) ^ Bits::zext(n + 32, input));
+        let message = Lanes::reverseLanes(1, Bits::zext(n + 32, crc) ⊕ Bits::zext(n + 32, input));
         Lanes::reverseLanes(1, Polynomial::reduce(bv(0x1EDC6F41, 32), message))
     }
 
@@ -36,5 +36,5 @@ namespace AffineInput {
         }
     }
 
-    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) { Lanes::mapLanes(8, |x| Galois::matrixTimes(matrix, apply(x, input)) ^ constant, xs) }
+    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) { Lanes::mapLanes(8, |x| Galois::matrixTimes(matrix, apply(x, input)) ⊕ constant, xs) }
 }

@@ -135,7 +135,7 @@ namespace Vmcs {
             let usual = Option::getD(Option::map(|y| y.default1, List::find_opt(|y| beq(y.field, x.fst), Default1Field::all)), bv(0, 64));
             {
                 let named = Masks::bitsAt(List::map(|y| y.bit, List::filter(|y| beq(y.field, x.fst), known)));
-                (! Vmcs::counts(v, x.fst)) || Bits::subsetOf((Vmcs::get(v, x.fst) ^ usual) & x.snd.allowed & (BitVec::complement(x.snd.required)), named)
+                (! Vmcs::counts(v, x.fst)) || Bits::subsetOf((Vmcs::get(v, x.fst) ⊕ usual) & x.snd.allowed & (BitVec::complement(x.snd.required)), named)
             }
         })
     }

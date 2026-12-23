@@ -44,7 +44,7 @@ namespace PackedOp {
             pand => a & b,
             pandn => (BitVec::complement(a)) & b,
             por => a | b,
-            pxor => a ^ b,
+            pxor => a ⊕ b,
             pavg => Bits::ofNat(n, (Bits::toNat(a) + Bits::toNat(b) + 1) / 2),
             pmull => a * b,
             padds(sign) => Sign::saturate(n, Sign::toInt(a, sign) + Sign::toInt(b, sign), sign),
@@ -163,7 +163,7 @@ namespace BitSum {
     fn apply({ n: Nat }, a, b: Bits(n), z: BitSum) → Bits(n) {
         match z {
             or => a | b,
-            xor => a ^ b
+            xor => a ⊕ b
         }
     }
 
@@ -191,8 +191,8 @@ namespace MaskOp {
             kand => a & b,
             kandn => (BitVec::complement(a)) & b,
             kor => a | b,
-            kxnor => BitVec::complement(a ^ b),
-            kxor => a ^ b
+            kxnor => BitVec::complement(a ⊕ b),
+            kxor => a ⊕ b
         }
     }
 }

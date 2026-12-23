@@ -56,7 +56,7 @@ designation & := Bitwise::and;
 
 designation | := Bitwise::or;
 
-designation ^ := Bitwise::xor;
+designation ⊕ := Bitwise::xor;
 
 designation << := Bitwise::shl;
 

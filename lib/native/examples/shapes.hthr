@@ -103,7 +103,7 @@ fn total(n: u64) → u64 {
 fn totals(n, m: u64) → u64 {
     let a = total(n);
     let b = if n == m { a } else { total(m + a) };
-    a ^ b
+    a ⊕ b
 }
 
 fn totals_native → Native(totals) { by read }

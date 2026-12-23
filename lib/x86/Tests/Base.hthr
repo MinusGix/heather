@@ -145,7 +145,7 @@ theorem base13: {
     let l: Nat = 1;
     let i = OfNat(0);
     let j = NegSucc(483523907511809640340);
-    BitVec::toNat(n = 64, a ^ b)
+    BitVec::toNat(n = 64, a ⊕ b)
 } == 13502833323180485268 { Refl() }
 
 theorem base14: {
@@ -545,7 +545,7 @@ theorem base53: {
     let l: Nat = 0;
     let i = NegSucc(6);
     let j = OfNat(7);
-    BitVec::toNat(n = 13, a ^ b)
+    BitVec::toNat(n = 13, a ⊕ b)
 } == 4095 { Refl() }
 
 theorem base54: {
@@ -945,7 +945,7 @@ theorem base93: {
     let l: Nat = 46;
     let i = OfNat(7);
     let j = NegSucc(132);
-    BitVec::toNat(n = 13, a ^ b)
+    BitVec::toNat(n = 13, a ⊕ b)
 } == 8190 { Refl() }
 
 theorem base94: {
@@ -1345,7 +1345,7 @@ theorem base133: {
     let l: Nat = 46;
     let i = OfNat(7);
     let j = OfNat(1);
-    BitVec::toNat(n = 64, a ^ b)
+    BitVec::toNat(n = 64, a ⊕ b)
 } == 14844421043031899807 { Refl() }
 
 theorem base134: {
@@ -1745,7 +1745,7 @@ theorem base173: {
     let l: Nat = 0;
     let i = NegSucc(6);
     let j = NegSucc(0);
-    BitVec::toNat(n = 1, a ^ b)
+    BitVec::toNat(n = 1, a ⊕ b)
 } == 0 { Refl() }
 
 theorem base174: {

@@ -1,33 +1,6 @@
 //! Programs on machine words, and what their author sees when one is refused.
-use std::{fs, path::PathBuf, process::Command, thread};
-
-const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-
-fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
-
-/// Check each source, and give whether it passed and the output.
-fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
-    let dir = std::env::temp_dir().join(format!("heather-words-{}-{name}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
-    let run = |(i, source): (usize, &String)| {
-        let file = dir.join(format!("f{i}.hthr"));
-        fs::write(&file, source).unwrap();
-        let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
-            .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(&file).output().unwrap();
-        (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
-    };
-    // The first one fills the cache.
-    let mut found: Vec<_> = sources.iter().enumerate().take(1).map(run).collect();
-    let rest: Vec<_> = sources.iter().enumerate().skip(1).collect();
-    for some in rest.chunks(4) {
-        thread::scope(|scope| {
-            let runs: Vec<_> = some.iter().map(|&x| scope.spawn(move || run(x))).collect();
-            found.extend(runs.into_iter().map(|x| x.join().unwrap()));
-        });
-    }
-    fs::remove_dir_all(&dir).unwrap();
-    found
-}
+mod programs;
+use programs::{check, wrong_refusals};
 
 #[test]
 fn words_are_written_like_numbers() {
@@ -72,9 +45,4 @@ const REFUSED: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn a_refusal_says_what_is_missing() {
-    let sources: Vec<_> = REFUSED.iter().map(|(source, _)| format!("import std::word;\n{source}\n")).collect();
-    let wrong: Vec<_> = REFUSED.iter().zip(check("refused", &sources)).filter(|((_, why), (ok, text))| *ok || !text.contains(why))
-        .map(|((source, why), (_, text))| format!("{source}\nexpected `{why}` in\n{text}")).collect();
-    assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), REFUSED.len(), wrong.join("\n\n"));
-}
+fn a_refusal_says_what_is_missing() { wrong_refusals("refused", "import std::word;\n", REFUSED) }

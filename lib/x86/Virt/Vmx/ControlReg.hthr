@@ -139,7 +139,7 @@ namespace VmxGuest {
     // CLTS and LMSW exit if they would change what the host shows.
     fn changeCr0(g: VmxGuest, x: Sem(ExitReport), f: Cr0 → Cr0) → Sem(Unit) {
         let shown = Cr0::ofBits(readShadow(g, ControlReg::cr0));
-        <- Sem::when(bne((Cr0::toBits(f(shown)) ^ Cr0::toBits(shown)) & guestHostMask(g, ControlReg::cr0), bv(0, 64)), { VmxGuest::exitWith(VmxExit::controlReg, (<- x)) });
+        <- Sem::when(bne((Cr0::toBits(f(shown)) ⊕ Cr0::toBits(shown)) & guestHostMask(g, ControlReg::cr0), bv(0, 64)), { VmxGuest::exitWith(VmxExit::controlReg, (<- x)) });
         let v <- allowedValue(g, ControlReg::cr0, Cr0::toBits(f((<- Sem::regs).cr0)));
         Sem::modifyRegs(|r| r with { cr0 = Cr0::ofBits(v) })
     }

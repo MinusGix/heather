@@ -359,6 +359,7 @@ impl<'a> Index<'a> {
                     lends: form.lends.clone().filter(|_| main),
                     instance: form.instance,
                     tactics: if main || left == 1 { form.tactics.clone() } else { vec![] },
+                    notation: form.notation.clone().filter(|_| main),
                 };
                 let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
                 let bytes = if sig.reducible() || live && sig.proof.is_some() { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
